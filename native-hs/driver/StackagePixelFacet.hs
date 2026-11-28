@@ -10,7 +10,7 @@ module StackagePixelFacet
 
 import Data.Bits (shiftR, xor, (.&.))
 import Data.Char (ord)
-import Data.List (intercalate)
+import Data.List (intercalate, nub, sort)
 import Data.Word (Word32, Word8)
 import StackageReportEmitter (CampaignReport (..), PackageRecord (..), SuiteRecord (..))
 import StackageSnapshotModel (jsonEscape)
@@ -52,14 +52,36 @@ cellsOf r =
 emitPixelJson :: CampaignReport -> String
 emitPixelJson r =
   "{\"cells\":["
-    ++ intercalate "," (map emitCell (cellsOf r))
-    ++ "]}"
+    ++ intercalate "," (map emitCell cells)
+    ++ "],\"summary\":" ++ emitSummary cells
+    ++ "}"
   where
+    cells = cellsOf r
     emitCell c =
       "{\"package\":" ++ q (pxPackage c)
         ++ ",\"suite\":" ++ q (pxSuite c)
         ++ ",\"target\":" ++ q (pxTarget c)
         ++ ",\"verdict\":" ++ q (pxVerdict c)
+        ++ "}"
+    -- Pixel verdict buckets mirror the campaign taxonomy: the slug before
+    -- the first colon (@pass-exact@, @compile-failure@, @native-pass@,
+    -- ...). Cell, per-target and per-bucket counts stay mutually
+    -- consistent by construction (all three derive from the same cells).
+    emitSummary cs =
+      "{\"cells\":" ++ show (length cs)
+        ++ ",\"targets\":" ++ emitPairs [(t, countTarget t cs) | t <- targets]
+        ++ ",\"verdicts\":" ++ emitPairs [(b, countBucket b cs) | b <- buckets cs]
+        ++ "}"
+    targets = ["native-ghc914", "jvm-temurin25", "jvm-graalvm25"]
+    countTarget t cs = length [c | c <- cs, pxTarget c == t]
+    buckets cs = nub (sort (map bucketOf cs))
+    bucketOf c = takeWhile (/= ':') (pxVerdict c)
+    countBucket b cs = length [c | c <- cs, bucketOf c == b]
+    emitPairs ps =
+      "{"
+        ++ intercalate
+             ","
+             ["\"" ++ jsonEscape b ++ "\":" ++ show n | (b, n) <- ps]
         ++ "}"
 
 -- ------------------------------------------------------- minimal PNG writer

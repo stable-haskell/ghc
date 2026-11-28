@@ -43,9 +43,12 @@ module StackageBuilder
   , nativeCodeSkip
   , resolveUnlit
   , unlitArgs
+  , unlitArgsFor
+  , waveUnitFlags
   , generatePathsModule
   , collectObjects
   , splitBucket
+  , classifyGhcError
   , archiveObjects
   , pkgArchivePath
   , safeWarningFlags
@@ -70,7 +73,7 @@ module StackageBuilder
   ) where
 
 import Control.Exception (SomeException, try)
-import Data.Char (isAlphaNum, isDigit, toLower)
+import Data.Char (isAlphaNum, isDigit, isSpace, toLower)
 import Data.List (intercalate, isPrefixOf, isSuffixOf, nub, sort)
 import System.Directory
   ( createDirectoryIfMissing, doesDirectoryExist, doesFileExist
@@ -141,6 +144,7 @@ data LinkEnv = LinkEnv
   , leDepVersions :: [(String, String)]
   , lePackages :: [String]
   , lePkgDb :: Maybe FilePath
+  , leWaveUnits :: [String]
   } deriving (Eq, Show)
 
 -- | Boot libraries provided by the oracle global package DB (no build
@@ -446,6 +450,22 @@ unlitArgs tc = do
   m <- resolveUnlit tc
   return (case m of Just p -> ["-pgml", p]; Nothing -> [])
 
+-- | @-pgml@ args for one @ghc@ invocation over the given EXPLICIT source
+-- files, passed ONLY when a literate source (@.lhs@) is listed. An
+-- explicitly pinned @-pgml@ program is observed to leak into the C
+-- compiler probe that GHC runs after Template-Haskell bytecode linking
+-- (@phase `gcc`: @--print-file-name libiconv.dylib@ executed via
+-- @unlit@, which only accepts literate input): every TH-using library
+-- (QuickCheck's @Test.QuickCheck.All@, generic-random, ...) then fails
+-- with @`unlit' failed in phase `gcc'@ even though @-pgml@ is meaningless
+-- for plain @.hs@ files. Omitting it for @.hs@-only compiles removes the
+-- hazard; @.lhs@ compiles keep the pin (a missing literate preprocessor
+-- is otherwise an environment-dependent failure).
+unlitArgsFor :: Toolchain -> [FilePath] -> IO [String]
+unlitArgsFor tc srcs
+  | any (".lhs" `isSuffixOf`) srcs = unlitArgs tc
+  | otherwise = return []
+
 -- | Frontend-side @unlit@ probe without a 'Toolchain' (the JVM leg only
 -- knows the frontend path).
 resolveUnlitPath :: IO (Maybe FilePath)
@@ -654,6 +674,24 @@ wavePkgDb work = work </> "pkgdb"
 pkgDbFlag :: Maybe FilePath -> [String]
 pkgDbFlag Nothing = []
 pkgDbFlag (Just db) = ["-package-db", db]
+
+-- | Compile-time wave-unit exposure: the wave package DB plus one
+-- @-package \<unit\>@ flag per registered from-source built library
+-- ('leWaveUnits'). GHC resolves imports of built wave libraries (the
+-- depending package's own library included) through installed @.hi@
+-- files in the wave DB. Upstream @.hi@ dirs on @-i@ alone are NOT
+-- enough: @ghc --make@ only treats a module as a home module (and
+-- consults any @.hi@) once its SOURCE is found on @-i@, so a bare
+-- @-i@ build dir yields @Could not find module@ for every unit whose
+-- sources live under a stanza @hs-source-dirs@ subdir (e.g. Diff's
+-- @src\/Data\/Algorithm\/Diff.hs@, Wave-2 @driver-compile:
+-- missing-module-dep@). Boot libraries never appear here (they resolve
+-- to the oracle global DB via @-package@ 'packageFlags'); the wave map
+-- only ever holds non-boot packages, so no boot\/wave unit can collide.
+waveUnitFlags :: LinkEnv -> [String]
+waveUnitFlags lenv =
+  pkgDbFlag (lePkgDb lenv)
+    ++ concatMap (\u -> ["-package", u]) (leWaveUnits lenv)
 
 -- | Installed unit ids (@name-ver@) for a stanza's direct library
 -- dependencies, drawn from the macro version table (boot packages first,
@@ -1422,9 +1460,10 @@ compileLibrary
   -> [FilePath]
   -> [FilePath]
   -> [(String, String)]
+  -> [String]
   -> Maybe FilePath
   -> IO BuildOutcome
-compileLibrary tc _tp cf srcDir buildDir upstreamHiDirs upstreamIncDirs depVers mPkgDb = do
+compileLibrary tc _tp cf srcDir buildDir upstreamHiDirs upstreamIncDirs depVers builtUnits mPkgDb = do
   r <- try (buildIt :: IO BuildOutcome)
   case r of
     Right o -> return o
@@ -1476,7 +1515,7 @@ compileLibrary tc _tp cf srcDir buildDir upstreamHiDirs upstreamIncDirs depVers 
                           case cmmRes of
                             Left err -> return (BuildFailed "cmm-compile-failure" err)
                             Right _ -> do
-                              unlit <- unlitArgs tc
+                              unlit <- unlitArgsFor tc (hsFiles ++ genHs)
                               let srcDirs = map (srcDir </>) (libSrcDirsOf lib)
                                   -- Pack the collected objects into
                                   -- @libpkg.a@: suite\/driver links use
@@ -1537,6 +1576,15 @@ compileLibrary tc _tp cf srcDir buildDir upstreamHiDirs upstreamIncDirs depVers 
                                              , cfName cf ++ "-" ++ cfVersion cf
                                              ]
                                           ++ pkgDbFlag mPkgDb
+                                          -- Expose already-built upstream
+                                          -- wave units (registered in the
+                                          -- wave DB by earlier waves) so
+                                          -- cross-package imports resolve
+                                          -- to installed units instead of
+                                          -- recompiling unpacked sources.
+                                          ++ concatMap
+                                               (\u -> ["-package", u])
+                                               (nub builtUnits)
                                           ++ incFlags ++ iFlags
                                           ++ stanzaExtensions lib
                                           ++ sanitizedGhcOptions lib
@@ -1628,7 +1676,7 @@ compileTestMain tc cf suite srcDir buildDir lenv = do
                       ++ intercalate "," (take 3 mainCands)))
             Just mainAbs -> do
               otherMods <- suiteOtherSources suite
-              unlit <- unlitArgs tc
+              unlit <- unlitArgsFor tc ([mainAbs] ++ otherMods)
               entry <- suiteMainEntry mainAbs
               -- Fresh objdir: the link phase below globs its objects, so
               -- stale outputs from older runs must never leak in.
@@ -1651,7 +1699,12 @@ compileTestMain tc cf suite srcDir buildDir lenv = do
                       ++ sanitizedGhcOptions suite
                       ++ map ("-optP" ++) (stanzaCppOptions suite)
                       ++ macrosIncludeArgs (objDir </> "cabal_macros.h")
-                      ++ pkgDbFlag (lePkgDb lenv)
+                      -- Wave package DB plus one @-package@ per
+                      -- registered built library (own library included):
+                      -- suite imports resolve to installed units even
+                      -- when the module sources live under a stanza
+                      -- @hs-source-dirs@ subdir invisible to @-i@.
+                      ++ waveUnitFlags lenv
                       ++ [mainAbs] ++ otherMods
                       ++ safeWarningFlags
                       ++ ["-main-is", entry, "-Wwarn"]
@@ -1730,7 +1783,11 @@ linkTestMain tc objDir outExe entry linkArchives linkOpts mPkgDb = do
                (classifyGhcError (prStderr res) ++ ": "
                   ++ take 1500 (prStdout res ++ "\n" ++ prStderr res)))
 
--- | Root-cause bucket for a GHC failure log.
+-- | Root-cause bucket for a GHC failure log. Matching runs over
+-- leading-whitespace-stripped lines: real GHC diagnostics indent the
+-- message body (@    Could not find module ...@ under the
+-- @file:line:col: error: [GHC-...]@ header), and an unstripped match
+-- misbuckets library missing-module failures as @ghc-compile-failure@.
 classifyGhcError :: String -> String
 classifyGhcError msg
   | "Could not find module" `isPrefixOf'` msg = "missing-module-dep"
@@ -1742,7 +1799,7 @@ classifyGhcError msg
   | "C compiler" `isInfixOf'` msg = "c-compiler-failure"
   | otherwise = "ghc-compile-failure"
   where
-    isPrefixOf' p s = any (p `isPrefixOf`) (lines s)
+    isPrefixOf' p s = any (p `isPrefixOf`) (map (dropWhile isSpace) (lines s))
     isInfixOf' p s = any (contains p) (lines s)
     contains p l = any (p `isPrefixOf`) (tails' l)
     tails' [] = []

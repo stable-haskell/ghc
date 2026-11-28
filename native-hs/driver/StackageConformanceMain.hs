@@ -35,8 +35,8 @@ import StackageBuilder
   , probeJvmTarget, registerUnit, runJvmGraalLeg, runJvmLeg, safeWarningFlags, splitBucket
   , stanzaCppOptions, stanzaExtensions
   , stanzaIncludeDirs, stanzaLinkOpts, suiteMainEntry, targetProbeStatus
-  , graalProbeStatus, unitConfText
-  , unlitArgs, unpackSdist, wavePkgDb, writeCabalMacros, macrosIncludeArgs, generatePathsModule
+  , graalProbeStatus, unitConfText, waveUnitFlags
+  , unlitArgsFor, unpackSdist, wavePkgDb, writeCabalMacros, macrosIncludeArgs, generatePathsModule
   )
 import StackageCabalParser
   ( CabalFile (..), RawStanza (..), parseCabalFile, stanzaDepNames
@@ -869,10 +869,15 @@ ownLibSrcDirs cf srcDir =
        [s | s <- cfStanzas cf, rsKind s == "library"])
 
 -- | Dependency versions for @cabal_macros.h@: boot packages first, then
--- every built library.
-depVersions :: [(String, String)] -> Map.Map String BuiltLib -> [(String, String)]
-depVersions bootVers bl =
-  bootVers ++ [(blName b, blVersion b) | b <- Map.elems bl]
+-- every closure package version (the snapshot-selected version, whether or
+-- not the dependency built), then every built library. A macro for an
+-- UNBUILT dependency (e.g. @MIN_VERSION_QuickCheck@ in a package whose
+-- QuickCheck did not build) must still expand to the selected version:
+-- restricting the table to built libraries breaks every downstream
+-- @#if@ guard with @function-like macro is not defined@.
+depVersions :: [(String, String)] -> Map.Map String BuiltLib -> [(String, String)] -> [(String, String)]
+depVersions bootVers bl cloVers =
+  nub (bootVers ++ cloVers ++ [(blName b, blVersion b) | b <- Map.elems bl])
 
 -- | Boot dependencies of one compile unit (suite or driver), drawn from
 -- the package's own name plus its stanza dependencies: exactly these
@@ -912,38 +917,52 @@ jvmBootSplit boots =
 -- | Link environment over all built libraries: @.hi@ build dirs for
 -- typechecking, one static archive per built library for linking (never
 -- the raw @.o@ list, so link lines stay far below @ARG_MAX@),
--- transitive link options, and @-package@ exposure for the given
--- installed boot dependencies.
-allBuiltLinkEnv :: [(String, String)] -> Map.Map String BuiltLib -> [String] -> Maybe FilePath -> LinkEnv
-allBuiltLinkEnv bootVers bl boots mPkgDb =
+-- transitive link options, @-package@ exposure for the given installed
+-- boot dependencies, and @-package@ exposure for every registered wave
+-- unit (see 'waveUnitFlags').
+allBuiltLinkEnv :: [(String, String)] -> Map.Map String BuiltLib -> [(String, String)] -> [String] -> Maybe FilePath -> LinkEnv
+allBuiltLinkEnv bootVers bl cloVers boots mPkgDb =
   LinkEnv
     { leHiDirs = [blBuildDir b | b <- Map.elems bl]
     , leFallbackSrcs = []
     , leArchives = [a | Just a <- map blArchive (Map.elems bl)]
     , leLinkOpts = nub (concatMap blLinkOpts (Map.elems bl))
-    , leDepVersions = depVersions bootVers bl
+    , leDepVersions = depVersions bootVers bl cloVers
     , lePackages = boots
     , lePkgDb = mPkgDb
+    , leWaveUnits = waveUnitsOf bl
     }
+
+-- | Registered wave unit ids (@name-ver@) for compile-time @-package@
+-- exposure: built libraries that produced an archive (registration is
+-- skipped exactly when no objects exist, so archived units are the
+-- registered ones). Boot libraries never appear here (they are never
+-- inserted into the built map), so no boot\/wave unit can collide.
+waveUnitsOf :: Map.Map String BuiltLib -> [String]
+waveUnitsOf bl =
+  nub [blName b ++ "-" ++ blVersion b | b <- Map.elems bl, hasArchive b]
+  where
+    hasArchive b = case blArchive b of Just _ -> True; Nothing -> False
 
 -- | Link environment for a bundled driver: as above, plus the unpacked
 -- source dirs of still-unbuilt library dependencies (compiled from source
 -- into the disposable driver objdir) and the package's own stanza link
 -- options.
 driverLinkEnv
-  :: [(String, String)] -> Map.Map String BuiltLib -> Map.Map String [FilePath] -> CabalFile
+  :: [(String, String)] -> Map.Map String BuiltLib -> [(String, String)] -> Map.Map String [FilePath] -> CabalFile
   -> Maybe FilePath
   -> LinkEnv
-driverLinkEnv bootVers bl fbMap cf mPkgDb =
+driverLinkEnv bootVers bl cloVers fbMap cf mPkgDb =
   LinkEnv
     { leHiDirs = [blBuildDir b | b <- Map.elems bl]
     , leFallbackSrcs =
         nub (concatMap (\d -> Map.findWithDefault [] d fbMap) unbuiltDeps)
     , leArchives = [a | Just a <- map blArchive (Map.elems bl)]
     , leLinkOpts = nub (ownLinkOpts ++ concatMap blLinkOpts (Map.elems bl))
-    , leDepVersions = depVersions bootVers bl
+    , leDepVersions = depVersions bootVers bl cloVers
     , lePackages = bootDepPkgs (cfName cf) libDeps
     , lePkgDb = mPkgDb
+    , leWaveUnits = waveUnitsOf bl
     }
   where
     libDeps =
@@ -974,11 +993,15 @@ buildWaves tc snap entryMap cfMap plan work sdists _seeds seedCfg artifactAbi ta
   -- upstream libraries (test edges delay suites, never libraries).
   -- Drivers additionally see unpacked sources of unbuilt dependencies.
   let readyOrder = sortBy (comparing snd) (wpTestReady plan)
-  recsB <- runSuitePhase builtLibs libRecs ctxs fallbackMap bootVers readyOrder
+      -- Snapshot-selected version of every closure package, for
+      -- @cabal_macros.h@ headers of suites and drivers (macros must
+      -- expand for unbuilt dependencies too, not just built ones).
+      cloVers = Map.toList verMap
+  recsB <- runSuitePhase builtLibs libRecs ctxs fallbackMap bootVers cloVers readyOrder
   -- Phase C: bundled drivers for packages whose library did not build
   -- (their upstream suites never ran). Records already carrying a
   -- driver-origin suite are left untouched.
-  finalRecs <- runDriverPhase builtLibs recsB allCtxs fallbackMap bootVers readyOrder
+  finalRecs <- runDriverPhase builtLibs recsB allCtxs fallbackMap bootVers cloVers readyOrder
   -- Every wave package yields exactly one record, so misses (fresh
   -- unpack+compile) are total records minus receipt-key hits.
   hits <- readIORef hitsRef
@@ -1001,13 +1024,13 @@ buildWaves tc snap entryMap cfMap plan work sdists _seeds seedCfg artifactAbi ta
             Nothing -> actx
             Just c -> Map.insert pkg c actx
       foldLib hits bv bl2 (Map.insert pkg r rec) ctx2 all2 pkgs
-    runSuitePhase _bl recs _ctx _fb _bv [] = return recs
-    runSuitePhase bl recs ctx fb bv ((pkg, tw):rest) = do
+    runSuitePhase _bl recs _ctx _fb _bv _cv [] = return recs
+    runSuitePhase bl recs ctx fb bv cv ((pkg, tw):rest) = do
       recs2 <- case (Map.lookup pkg recs, Map.lookup pkg ctx) of
         (Just r, Just (cf, srcDir, buildDir, bKey, name, ver))
           | prBuildStatus r == "built" -> do
               putStrLn ("Suites " ++ pkg ++ " (test-ready wave " ++ show tw ++ ")")
-              suites <- buildSuites tc cf srcDir buildDir bl fb bv seedCfg work name ver bKey
+              suites <- buildSuites tc cf srcDir buildDir bl fb bv cv seedCfg work name ver bKey
               let r2 = r {prSuites = suites}
                   -- The receipt keeps THIS package's own sources\/objects:
                   -- storing the global concat here once poisoned every
@@ -1019,9 +1042,9 @@ buildWaves tc snap entryMap cfMap plan work sdists _seeds seedCfg artifactAbi ta
               writeReceipt work r2 ownSrcs ownObjs
               return (Map.insert pkg r2 recs)
         _ -> return recs
-      runSuitePhase bl recs2 ctx fb bv rest
-    runDriverPhase _bl recs _actx _fb _bv [] = return recs
-    runDriverPhase bl recs actx fb bv ((pkg, _):rest) = do
+      runSuitePhase bl recs2 ctx fb bv cv rest
+    runDriverPhase _bl recs _actx _fb _bv _cv [] = return recs
+    runDriverPhase bl recs actx fb bv cv ((pkg, _):rest) = do
       recs2 <- case (Map.lookup pkg recs, Map.lookup pkg actx) of
         (Just r, Just (cf, srcDir, buildDir, bKey, name, ver))
           | prBuildStatus r /= "built"
@@ -1032,7 +1055,7 @@ buildWaves tc snap entryMap cfMap plan work sdists _seeds seedCfg artifactAbi ta
                     nub (concatMap suiteSrcDirsOf [s | s <- cfStanzas cf, rsKind s == "test-suite"])
               libFiles <- libSourceFiles cf srcDir allSuiteDirs
               d <-
-                runDriverSuite tc cf srcDir buildDir bl fb bv work name ver
+                runDriverSuite tc cf srcDir buildDir bl fb bv cv work name ver
                   "driver" "exitcode-stdio-1.0" (testKey bKey "driver" seedCfg) bKey src libFiles
               let r2 = r {prSuites = prSuites r ++ [d]}
                   -- Unbuilt library: no own objects; never the global
@@ -1043,7 +1066,7 @@ buildWaves tc snap entryMap cfMap plan work sdists _seeds seedCfg artifactAbi ta
               writeReceipt work r2 ownSrcs ownObjs
               return (Map.insert pkg r2 recs)
         _ -> return recs
-      runDriverPhase bl recs2 actx fb bv rest
+      runDriverPhase bl recs2 actx fb bv cv rest
     waveNum pkg =
       firstOr 0 [i | (i, w) <- zip [0 :: Int ..] (wpWaves plan), pkg `elem` w]
     firstOr :: Int -> [Int] -> Int
@@ -1251,8 +1274,24 @@ buildLibOne tc _snap entryMap cfMap work sdists builtLibs bootVers seedCfg artif
             ownObjs <- collectObjects buildDir
             arch <- ensurePkgArchive buildDir ownObjs
             return (mkBl ownSrcs ownObjs arch)
-          -- Macro versions: boot packages, then built library deps.
-          depVers = bootVers ++ [(blName b, blVersion b) | b <- depLibs]
+          -- Unit versions for the wave package-DB registration: boot
+          -- packages, then built library deps (only units that exist as
+          -- installed @.hi@ files may appear in a unit @depends:@ field).
+          unitDepVers = bootVers ++ [(blName b, blVersion b) | b <- depLibs]
+          -- Macro versions for @cabal_macros.h@: boot packages, then the
+          -- snapshot-selected version of EVERY library dependency, whether
+          -- or not it built. An unbuilt dependency (e.g. a failed
+          -- QuickCheck under quickcheck-classes-base) must still expand
+          -- @MIN_VERSION_@ guards to its selected version.
+          verByName =
+            Map.fromList
+              [(n, v) | k <- Map.keys cfMap, let (n, v) = splitPkgId k]
+          macroVers =
+            bootVers
+              ++ [(d, v) | d <- libDepNames, Just v <- [Map.lookup d verByName]]
+          -- Registered unit ids of the already-built library deps, for
+          -- compile-time @-package@ exposure of the library itself.
+          depUnits = [blName b ++ "-" ++ blVersion b | b <- depLibs]
           -- Parse context for Phase C drivers, whether or not the
           -- library itself built.
           ctx = (realCf, srcDir, buildDir, bKey, name, ver)
@@ -1277,7 +1316,7 @@ buildLibOne tc _snap entryMap cfMap work sdists builtLibs bootVers seedCfg artif
             _ -> do
               createDirectoryIfMissing True buildDir
               _ <- generatePathsModule name ver srcDir buildDir
-              writeCabalMacros buildDir name ver depVers
+              writeCabalMacros buildDir name ver macroVers
               let r =
                     mkRec name ver profLabel' (reasons ++ ["oracle-boot-library"]) wave bKey "built" []
               writeReceipt work r [] []
@@ -1292,7 +1331,7 @@ buildLibOne tc _snap entryMap cfMap work sdists builtLibs bootVers seedCfg artif
                   bl <- resumeBl
                   -- Re-register the unit: the build tree survived but the
                   -- @pkgdb@ may not have, and downstream units require it.
-                  reg <- registerBuilt tc work realCf buildDir bKey depVers
+                  reg <- registerBuilt tc work realCf buildDir bKey unitDepVers
                   case reg of
                     Right () -> return (Map.insert name bl builtLibs, r, Nothing, Just ctx)
                     Left err -> do
@@ -1303,7 +1342,7 @@ buildLibOne tc _snap entryMap cfMap work sdists builtLibs bootVers seedCfg artif
               let hiDirs = [blBuildDir b | b <- depLibs]
                   incDirs = nub (ownIncDirs ++ concatMap blIncDirs depLibs)
               bo <-
-                compileLibrary tc defaultTargetProfile realCf srcDir buildDir hiDirs incDirs depVers
+                compileLibrary tc defaultTargetProfile realCf srcDir buildDir hiDirs incDirs macroVers depUnits
                   (Just (wavePkgDb work))
               case bo of
                 BuildFailed bucket blog -> do
@@ -1314,7 +1353,7 @@ buildLibOne tc _snap entryMap cfMap work sdists builtLibs bootVers seedCfg artif
                   return (builtLibs, r, Nothing, Just ctx)
                 Built arts -> do
                   let bl = mkBl (baSrcDirs arts) (baObjects arts) (baArchive arts)
-                  reg <- registerBuilt tc work realCf buildDir bKey depVers
+                  reg <- registerBuilt tc work realCf buildDir bKey unitDepVers
                   case reg of
                     Left err -> do
                       let r =
@@ -1440,17 +1479,18 @@ buildSuites
   -> Map.Map String BuiltLib
   -> Map.Map String [FilePath]
   -> [(String, String)]
+  -> [(String, String)]
   -> String
   -> FilePath
   -> String
   -> String
   -> String
   -> IO [SuiteRecord]
-buildSuites tc cf srcDir buildDir builtLibs fallbackMap bootVers seedCfg work name ver bKey = do
+buildSuites tc cf srcDir buildDir builtLibs fallbackMap bootVers cloVers seedCfg work name ver bKey = do
   let suites = [s | s <- cfStanzas cf, rsKind s == "test-suite"]
   ups <-
     mapM
-      (buildSuite tc cf srcDir buildDir builtLibs fallbackMap bootVers seedCfg work name ver bKey)
+      (buildSuite tc cf srcDir buildDir builtLibs fallbackMap bootVers cloVers seedCfg work name ver bKey)
       suites
   let hasDriver = any ((== "driver") . srOrigin) ups
   extra <- case (driverFor name, hasDriver) of
@@ -1459,7 +1499,7 @@ buildSuites tc cf srcDir buildDir builtLibs fallbackMap bootVers seedCfg work na
             nub (concatMap suiteSrcDirsOf [s | s <- cfStanzas cf, rsKind s == "test-suite"])
       libFiles <- libSourceFiles cf srcDir allSuiteDirs
       r <-
-        runDriverSuite tc cf srcDir buildDir builtLibs fallbackMap bootVers work name ver
+        runDriverSuite tc cf srcDir buildDir builtLibs fallbackMap bootVers cloVers work name ver
           "driver" "exitcode-stdio-1.0" (testKey bKey "driver" seedCfg) bKey src libFiles
       return [r]
     _ -> return []
@@ -1473,6 +1513,7 @@ buildSuite
   -> Map.Map String BuiltLib
   -> Map.Map String [FilePath]
   -> [(String, String)]
+  -> [(String, String)]
   -> String
   -> FilePath
   -> String
@@ -1480,7 +1521,7 @@ buildSuite
   -> String
   -> RawStanza
   -> IO SuiteRecord
-buildSuite tc cf srcDir buildDir builtLibs fallbackMap bootVers seedCfg work name ver bKey suite = do
+buildSuite tc cf srcDir buildDir builtLibs fallbackMap bootVers cloVers seedCfg work name ver bKey suite = do
   let sName = rsName suite
       sType = case testSuiteType suite of
         TExitcodeStdio -> "exitcode-stdio-1.0"
@@ -1519,7 +1560,7 @@ buildSuite tc cf srcDir buildDir builtLibs fallbackMap bootVers seedCfg work nam
         let allSuiteDirs =
               nub (concatMap suiteSrcDirsOf [s | s <- cfStanzas cf, rsKind s == "test-suite"])
         libFiles <- libSourceFiles cf srcDir allSuiteDirs
-        runDriverSuite tc cf srcDir buildDir builtLibs fallbackMap bootVers work name ver
+        runDriverSuite tc cf srcDir buildDir builtLibs fallbackMap bootVers cloVers work name ver
           (sName ++ "-driver") sType tKey bKey src libFiles
       Nothing ->
         -- Neither JVM leg could run (same missing test-only inputs), so
@@ -1530,7 +1571,7 @@ buildSuite tc cf srcDir buildDir builtLibs fallbackMap bootVers seedCfg work nam
             , srVerdict = "compile-failure:missing-deps:" ++ intercalate "," (take 5 missing)
             , srGraalVerdict = "compile-failure:missing-deps:" ++ intercalate "," (take 5 missing)
             }
-    else runUpstreamSuite tc cf suite srcDir buildDir builtLibs fallbackMap bootVers work base
+    else runUpstreamSuite tc cf suite srcDir buildDir builtLibs fallbackMap bootVers cloVers work base
 
 -- | Record a compile failure with a clean taxonomy-slug verdict; the
 -- raw compiler output rides in @srDetail@, never appended to the
@@ -1605,12 +1646,13 @@ runUpstreamSuite
   -> Map.Map String BuiltLib
   -> Map.Map String [FilePath]
   -> [(String, String)]
+  -> [(String, String)]
   -> FilePath
   -> SuiteRecord
   -> IO SuiteRecord
-runUpstreamSuite tc cf suite srcDir buildDir builtLibs fallbackMap bootVers work base = do
+runUpstreamSuite tc cf suite srcDir buildDir builtLibs fallbackMap bootVers cloVers work base = do
   let boots = bootDepPkgs (cfName cf) (stanzaDepNames suite)
-      lenv = allBuiltLinkEnv bootVers builtLibs boots (Just (wavePkgDb work))
+      lenv = allBuiltLinkEnv bootVers builtLibs cloVers boots (Just (wavePkgDb work))
   ec <- compileTestMain tc cf suite srcDir buildDir lenv
   case ec of
     -- The native leg never compiled, so neither JVM leg has a comparison
@@ -1674,7 +1716,7 @@ runUpstreamSuite tc cf suite srcDir buildDir builtLibs fallbackMap bootVers work
             let isJvmBoot = isJvmBootUnit (cfName cf)
                 boots = bootDepPkgs (cfName cf) (stanzaDepNames suite)
                 (jvmBoots, jvmFeExtra) = jvmBootSplit boots
-                lenv = allBuiltLinkEnv bootVers builtLibs boots (Just (wavePkgDb work))
+                lenv = allBuiltLinkEnv bootVers builtLibs cloVers boots (Just (wavePkgDb work))
                 suiteDirs = map (srcDir </>) (suiteSrcDirsOf suite)
                 ownBootDirs =
                   if isJvmBoot
@@ -1735,6 +1777,7 @@ runDriverSuite
   -> Map.Map String BuiltLib
   -> Map.Map String [FilePath]
   -> [(String, String)]
+  -> [(String, String)]
   -> FilePath
   -> String
   -> String
@@ -1745,12 +1788,12 @@ runDriverSuite
   -> String
   -> [FilePath]
   -> IO SuiteRecord
-runDriverSuite tc cf srcDir buildDir builtLibs fallbackMap bootVers work name ver fullSuite sType tKey bKey src libFiles = do
+runDriverSuite tc cf srcDir buildDir builtLibs fallbackMap bootVers cloVers work name ver fullSuite sType tKey bKey src libFiles = do
   let tag = map toLower (filter (/= ' ') fullSuite)
       drvDir = buildDir ++ "-driver-" ++ tag
       drvMain = drvDir </> "DriverMain.hs"
       drvExe = drvDir </> ("driver-" ++ tag)
-      lenv0 = driverLinkEnv bootVers builtLibs fallbackMap cf (Just (wavePkgDb work))
+      lenv0 = driverLinkEnv bootVers builtLibs cloVers fallbackMap cf (Just (wavePkgDb work))
       -- Own library sources ride along only when the library did NOT
       -- build (nothing else provides its modules) and it is not an
       -- installed boot library (the oracle units provide its modules;
@@ -1889,7 +1932,7 @@ runDriverSuite tc cf srcDir buildDir builtLibs fallbackMap bootVers work name ve
 
 -- | Compile a driver main against installed boot units (@-package@) or
 -- already-built library archives plus stanza link options, in a
--- per-driver objdir with @-main-is@, @-pgml unlit@, a @cabal_macros.h@
+-- per-driver objdir with @-main-is@, a @cabal_macros.h@
 -- for the driver's version guards and a trailing @-Wwarn@; driver
 -- failures carry their own bucket (@\"bucket: detail\"@ with a clean
 -- slug). The compile runs with
@@ -1906,12 +1949,16 @@ runDriverSuite tc cf srcDir buildDir builtLibs fallbackMap bootVers work name ve
 compileDriver
   :: Toolchain -> CabalFile -> FilePath -> FilePath -> LinkEnv -> String -> String -> [FilePath] -> FilePath -> FilePath -> String
   -> IO (Either String FilePath)
-compileDriver tc cf srcDir buildDir lenv ownName ownVer libFiles drvMain drvExe tag = do
+compileDriver tc cf _srcDir buildDir lenv ownName ownVer libFiles drvMain drvExe tag = do
   let objDir = buildDir ++ "-driver-obj-" ++ tag
-      -- An installed boot package's own unpacked root stays off @-i@;
-      -- its modules resolve to the oracle units via @-package@.
-      rootDirs =
-        if ownName `elem` bootOracleLibs then [buildDir] else [srcDir, buildDir]
+      -- The unpacked source root stays off @-i@ (its rooted
+      -- @hs-source-dirs@ ride along only through 'leFallbackSrcs' for
+      -- unbuilt libraries): a source root on @-i@ would expose colocated
+      -- library sources of a BUILT library as home modules and force
+      -- their recompilation with driver flags. Built units resolve
+      -- through the wave package DB (see 'waveUnitFlags' below) and boot
+      -- units through the oracle DB via @-package@.
+      rootDirs = [buildDir]
       iFlags =
         concatMap (\d -> ["-i" ++ d])
           (rootDirs ++ leHiDirs lenv ++ leFallbackSrcs lenv)
@@ -1920,7 +1967,7 @@ compileDriver tc cf srcDir buildDir lenv ownName ownVer libFiles drvMain drvExe 
   haveObj <- doesDirectoryExist objDir
   if haveObj then removeDirectoryRecursive objDir else return ()
   createDirectoryIfMissing True objDir
-  unlit <- unlitArgs tc
+  unlit <- unlitArgsFor tc ([drvMain] ++ libFiles)
   entry <- suiteMainEntry drvMain
   writeCabalMacros objDir ownName ownVer (nub ((ownName, ownVer) : leDepVersions lenv))
   let pkgFlags = packageFlags (lePackages lenv)
@@ -1938,6 +1985,12 @@ compileDriver tc cf srcDir buildDir lenv ownName ownVer libFiles drvMain drvExe 
           ++ ["-I" ++ objDir]
           ++ iFlags
           ++ pkgFlags
+          -- Wave package DB plus one @-package@ per registered built
+          -- library: the driver main resolves built wave imports
+          -- (including the package's own library) through installed
+          -- units, fixing @driver-compile:missing-module-dep@ for Diff
+          -- and siblings whose sources live under a stanza subdir.
+          ++ waveUnitFlags lenv
       libArgs =
         baseArgs
           ++ libExts

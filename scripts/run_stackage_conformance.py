@@ -202,6 +202,163 @@ def check_reports_present(report_dir: Path) -> list[str]:
     return problems
 
 
+CAMPAIGN_SUMMARY_KEYS = frozenset({
+    "snapshot",
+    "upstream",
+    "compiler",
+    "targetId",
+    "targetStatus",
+    "graalStatus",
+    "cacheHits",
+    "cacheMisses",
+    "packageCount",
+    "summary",
+    "targetSummary",
+    "waveCounts",
+    "statusCounts",
+    "packages",
+})
+
+PIXEL_TARGETS = ("native-ghc914", "jvm-temurin25", "jvm-graalvm25")
+
+
+def _status_bucket(status: str) -> str:
+    """Build-status bucket: the slug before the first colon."""
+    return status.split(":", 1)[0]
+
+
+def _expected_pixel_cells(doc: dict) -> list[dict]:
+    """Pixel cells the Haskell ``cellsOf`` facet must emit for *doc*.
+
+    Mirrors ``StackagePixelFacet.cellsOf`` exactly: three targets per
+    suite (native-ghc914, jvm-temurin25, jvm-graalvm25) with
+    native-pass/native-fail:N/native-not-built and the recorded Temurin
+    and GraalVM verdicts (or the explicit not-run markers).
+    """
+    cells: list[dict] = []
+    for package in doc.get("packages", []):
+        for suite in package.get("suites", []):
+            native_exit = suite.get("nativeExit")
+            if native_exit == 0:
+                native = "native-pass"
+            elif native_exit is None:
+                native = "native-not-built"
+            else:
+                native = "native-fail:%d" % native_exit
+            cells.append({"package": package.get("name", ""),
+                          "suite": suite.get("suite", ""),
+                          "target": "native-ghc914",
+                          "verdict": native})
+            cells.append({"package": package.get("name", ""),
+                          "suite": suite.get("suite", ""),
+                          "target": "jvm-temurin25",
+                          "verdict": suite.get("verdict") or "temurin-not-run"})
+            cells.append({"package": package.get("name", ""),
+                          "suite": suite.get("suite", ""),
+                          "target": "jvm-graalvm25",
+                          "verdict": suite.get("graalVerdict") or "graal-not-run"})
+    return cells
+
+
+def campaign_summary_problems(report_dir: Path) -> list[str]:
+    """Validate Wave 1-5 summary counts and the pixel facet (offline).
+
+    Recomputes every aggregate from the package/suite records and
+    compares it with the emitted ``summary``/``targetSummary``/
+    ``waveCounts``/``statusCounts`` fields plus the ``pixel-matrix.json``
+    cells and summary, and checks the ``pixel-matrix.png`` framing.
+    Returns the problem list (empty means the gate passes). Never
+    invents defaults: a missing key or a count mismatch is a problem.
+    """
+    problems: list[str] = []
+    urls = report_urls(report_dir)
+    try:
+        doc = json.loads(urls["json"].read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError) as exc:
+        return ["bad-json:" + str(exc)]
+    if not isinstance(doc, dict):
+        return ["bad-json:not-object"]
+    for key in sorted(CAMPAIGN_SUMMARY_KEYS):
+        if key not in doc:
+            problems.append("missing:" + key)
+    if problems:
+        return problems
+    packages = doc["packages"]
+    if not isinstance(packages, list):
+        return ["bad-json:packages-not-list"]
+    suites = [s for p in packages if isinstance(p, dict)
+              for s in p.get("suites", [])]
+    if doc["packageCount"] != len(packages):
+        problems.append("count:packageCount!=%d" % len(packages))
+    wave_counts: dict[str, int] = {}
+    for package in packages:
+        wave = str(package.get("wave"))
+        wave_counts[wave] = wave_counts.get(wave, 0) + 1
+    if {str(k): v for k, v in doc["waveCounts"].items()} != wave_counts:
+        problems.append("count:waveCounts-mismatch")
+    status_counts: dict[str, int] = {}
+    for package in packages:
+        bucket = _status_bucket(str(package.get("buildStatus", "")))
+        status_counts[bucket] = status_counts.get(bucket, 0) + 1
+    if dict(doc["statusCounts"]) != status_counts:
+        problems.append("count:statusCounts-mismatch")
+    summary = doc["summary"]
+    native_passed = sum(1 for s in suites if s.get("nativeExit") == 0)
+    native_total = sum(1 for s in suites if s.get("nativeExit") is not None)
+    target_blocked = sum(1 for s in suites
+                         if "target-backend-unavailable" in (s.get("verdict") or ""))
+    if summary != {"nativePassed": native_passed,
+                   "nativeTotal": native_total,
+                   "targetBlocked": target_blocked}:
+        problems.append("count:summary-mismatch")
+    target_summary = doc["targetSummary"]
+    temurin = sum(1 for s in suites
+                  if s.get("verdict") in ("pass-exact", "pass-normalized"))
+    graal = sum(1 for s in suites
+                if s.get("graalVerdict") in ("pass-exact", "pass-normalized"))
+    if target_summary != {"temurinPassed": temurin,
+                          "graalPassed": graal,
+                          "totalPassed": temurin + graal}:
+        problems.append("count:targetSummary-mismatch")
+    try:
+        pixel = json.loads(urls["pixel_json"].read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError) as exc:
+        return problems + ["bad-pixel-json:" + str(exc)]
+    if not isinstance(pixel, dict) or not isinstance(pixel.get("cells"), list):
+        return problems + ["bad-pixel-json:not-object"]
+    expected = _expected_pixel_cells(doc)
+    got = pixel["cells"]
+    if sorted((c.get("package"), c.get("suite"), c.get("target"), c.get("verdict"))
+              for c in got) != sorted(
+                  (c["package"], c["suite"], c["target"], c["verdict"])
+                  for c in expected):
+        problems.append("pixel:cells-mismatch")
+    summary_cells = pixel.get("summary", {})
+    targets = {t: sum(1 for c in got if c.get("target") == t)
+               for t in PIXEL_TARGETS}
+    if set(targets) != set(PIXEL_TARGETS) or any(
+            v != len(suites) for v in targets.values()):
+        problems.append("pixel:targets-mismatch")
+    verdicts: dict[str, int] = {}
+    for cell in got:
+        bucket = _status_bucket(str(cell.get("verdict", "")))
+        verdicts[bucket] = verdicts.get(bucket, 0) + 1
+    if (not isinstance(summary_cells, dict)
+            or summary_cells.get("cells") != len(got)
+            or dict(summary_cells.get("targets", {})) != targets
+            or dict(summary_cells.get("verdicts", {})) != verdicts):
+        problems.append("pixel:summary-mismatch")
+    try:
+        raw = urls["pixel_png"].read_bytes()
+    except OSError as exc:
+        return problems + ["bad-pixel-png:" + str(exc)]
+    if not raw.startswith(bytes([137, 80, 78, 71, 13, 10, 26, 10])):
+        problems.append("bad-pixel-png:signature")
+    elif not raw.endswith(bytes([0, 0, 0, 0, 73, 69, 78, 68, 174, 66, 96, 130])):
+        problems.append("bad-pixel-png:trailer")
+    return problems
+
+
 def diff_triage_urls(report_dir: Path) -> dict[str, Path]:
     """Expected Wave 4 differential test-suite artifact paths."""
     return {
@@ -304,6 +461,10 @@ def build_parser() -> argparse.ArgumentParser:
     c = sub.add_parser("report", help="verify campaign artifacts")
     c.add_argument("--report-dir", type=Path, required=True)
 
+    g = sub.add_parser("gates",
+                       help="validate Wave 1-5 summary counts and pixel facet")
+    g.add_argument("--report-dir", type=Path, required=True)
+
     d = sub.add_parser("diff-triage", help="run one seeded differential suite")
     d.add_argument("--binary", type=Path, required=True)
     d.add_argument("--native-bin", type=Path, required=True)
@@ -333,6 +494,11 @@ def main(argv: list[str] | None = None) -> int:
                        args.report_dir, args.cabal_dir, tiers, args.timeout)
     if args.command == "report":
         problems = check_reports_present(args.report_dir)
+        for problem in problems:
+            print(problem)
+        return 1 if problems else 0
+    if args.command == "gates":
+        problems = campaign_summary_problems(args.report_dir)
         for problem in problems:
             print(problem)
         return 1 if problems else 0

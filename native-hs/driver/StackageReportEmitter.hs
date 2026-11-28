@@ -8,11 +8,14 @@ module StackageReportEmitter
   , emptyReport
   , campaignSummary
   , campaignTargetSummary
+  , waveCounts
+  , statusBucket
+  , statusCounts
   , emitReportJson
   , emitReportMarkdown
   ) where
 
-import Data.List (intercalate, sortBy)
+import Data.List (intercalate, nub, sort, sortBy)
 import Data.Ord (comparing)
 import StackageSnapshotModel (jsonEscape)
 
@@ -84,6 +87,30 @@ campaignTargetSummary r = (temurinPass, graalPass, temurinPass + graalPass)
     graalPass =
       length [s | s <- allSuites, srGraalVerdict s `elem` ["pass-exact", "pass-normalized"]]
 
+-- | Package records per build wave: @[(wave, count)]@ in ascending wave
+-- order. Every wave package yields exactly one record, so the counts sum
+-- to @packageCount@.
+waveCounts :: CampaignReport -> [(Int, Int)]
+waveCounts r =
+  [(w, length [p | p <- crPackages r, prWave p == w]) | w <- waves]
+  where
+    waves = nub (sort (map prWave (crPackages r)))
+
+-- | Build-status bucket: the slug before the first colon (@built@,
+-- @build-failed@, @missing-sdist@, @hash-mismatch@, @unpack-failed@,
+-- @no-cabal-file@, @cabal-parse-failed@). Raw compiler chatter after the
+-- first colon never enters the bucket.
+statusBucket :: String -> String
+statusBucket s = takeWhile (/= ':') s
+
+-- | Package records per build-status bucket: @[(bucket, count)]@ in
+-- sorted bucket order. The counts sum to @packageCount@.
+statusCounts :: CampaignReport -> [(String, Int)]
+statusCounts r =
+  [(b, length [p | p <- crPackages r, statusBucket (prBuildStatus p) == b]) | b <- buckets]
+  where
+    buckets = nub (sort (map (statusBucket . prBuildStatus) (crPackages r)))
+
 emptyReport :: CampaignReport
 emptyReport =
   CampaignReport
@@ -146,14 +173,41 @@ emitReportJson r =
     ++ ",\"artifactAbi\":" ++ q (crArtifactAbi r)
     ++ ",\"seedConfig\":" ++ q (crSeedConfig r)
     ++ ",\"graalStatus\":" ++ q (crGraalStatus r)
+    ++ ",\"targetStatus\":" ++ q (crTargetStatus r)
     ++ ",\"cacheHits\":" ++ show (crCacheHits r)
     ++ ",\"cacheMisses\":" ++ show (crCacheMisses r)
     ++ ",\"packageCount\":" ++ show (length (crPackages r))
+    ++ ",\"summary\":" ++ emitSummary r
+    ++ ",\"targetSummary\":" ++ emitTargetSummary r
+    ++ ",\"waveCounts\":" ++ emitIntPairs (waveCounts r)
+    ++ ",\"statusCounts\":" ++ emitStrPairs (statusCounts r)
     ++ ",\"packages\":["
     ++ intercalate "," (map emitPackage sorted)
     ++ "]}"
   where
     sorted = sortBy (comparing prName) (crPackages r)
+    (nativePass, nativeTotal, targetBlocked) = campaignSummary r
+    (temurinPass, graalPass, totalPass) = campaignTargetSummary r
+    emitSummary _ =
+      "{\"nativePassed\":" ++ show nativePass
+        ++ ",\"nativeTotal\":" ++ show nativeTotal
+        ++ ",\"targetBlocked\":" ++ show targetBlocked ++ "}"
+    emitTargetSummary _ =
+      "{\"temurinPassed\":" ++ show temurinPass
+        ++ ",\"graalPassed\":" ++ show graalPass
+        ++ ",\"totalPassed\":" ++ show totalPass ++ "}"
+    emitIntPairs ps =
+      "{"
+        ++ intercalate
+             ","
+             ["\"" ++ show w ++ "\":" ++ show n | (w, n) <- ps]
+        ++ "}"
+    emitStrPairs ps =
+      "{"
+        ++ intercalate
+             ","
+             ["\"" ++ jsonEscape b ++ "\":" ++ show n | (b, n) <- ps]
+        ++ "}"
 
 emitReportMarkdown :: CampaignReport -> String
 emitReportMarkdown r =

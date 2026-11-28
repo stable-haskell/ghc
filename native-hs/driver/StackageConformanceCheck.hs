@@ -18,12 +18,14 @@ import System.Exit (ExitCode (..), exitFailure)
 import System.FilePath ((</>))
 import System.IO (hPutStrLn, stderr)
 import StackageBuilder
-  ( TargetProbe (..), archiveObjects, bootOracleLibs, dependsUnitIds
+  ( LinkEnv (..), TargetProbe (..), Toolchain (..), archiveObjects
+  , bootOracleLibs, classifyGhcError, dependsUnitIds
   , docModuleOf
   , linkBootLibs, linkPackageFlags, macrosIncludeArgs, packageFlags
   , pkgArchivePath, pkgDbFlag
   , probeJvmTarget, safeWarningFlags, splitBucket, stanzaCmmSources
-  , graalProbeStatus, targetProbeStatus, unitConfText, wavePkgDb
+  , graalProbeStatus, targetProbeStatus, unitConfText, unlitArgsFor
+  , wavePkgDb, waveUnitFlags
   )
 import StackageCabalParser
   ( CabalFile (..), parseCabalFile, parseCond, evalCond, splitOnComma
@@ -49,6 +51,7 @@ import StackageProcess (ProcResult (..), runBounded)
 import StackageReportEmitter
   ( CampaignReport (..), PackageRecord (..), SuiteRecord (..)
   , campaignTargetSummary, emitReportJson, emitReportMarkdown, emptyReport
+  , statusBucket, statusCounts, waveCounts
   )
 import StackageSnapshotModel
   ( HashKind (..), PackageEntry (..), PackageSource (..), Snapshot (..)
@@ -881,9 +884,26 @@ testReports ctx = do
   let js2 = emitReportJson fixtureReport
   check ctx ("\"graalVerdict\":\"pass-exact\"" `isInfixOf` js2) "json graal verdict"
   check ctx ("\"graalStatus\":\"unknown: probe not run\"" `isInfixOf` js2) "json graal status"
+  check ctx ("\"targetStatus\":\"unknown: probe not run\"" `isInfixOf` js2) "json target status"
   check ctx ("\"cacheHits\":0" `isInfixOf` js2) "json cache hits"
   check ctx ("\"cacheMisses\":0" `isInfixOf` js2) "json cache misses"
   check ctx ("\"repro\":\"\"" `isInfixOf` js2) "json repro key"
+  -- Tier\/wave\/status summary counts ride in the report JSON and stay
+  -- consistent with the package records by construction.
+  check ctx (waveCounts fixtureReport == [(0, 1), (1, 1)]) "json wave counts"
+  check ctx (statusCounts fixtureReport == [("built", 2)]) "json status counts"
+  check ctx (statusBucket "hash-mismatch:expected abcd" == "hash-mismatch") "status bucket hash"
+  check ctx (statusBucket "build-failed:ghc-compile-failure:x" == "build-failed") "status bucket failed"
+  check ctx (statusBucket "missing-sdist:pure:x" == "missing-sdist") "status bucket sdist"
+  check ctx (statusBucket "built" == "built") "status bucket built"
+  check ctx
+    ("\"summary\":{\"nativePassed\":3,\"nativeTotal\":3,\"targetBlocked\":2}" `isInfixOf` js2)
+    "json native summary counts"
+  check ctx
+    ("\"targetSummary\":{\"temurinPassed\":1,\"graalPassed\":1,\"totalPassed\":2}" `isInfixOf` js2)
+    "json target summary counts"
+  check ctx ("\"waveCounts\":{\"0\":1,\"1\":1}" `isInfixOf` js2) "json wave counts emitted"
+  check ctx ("\"statusCounts\":{\"built\":2}" `isInfixOf` js2) "json status counts emitted"
   let (tPass, gPass, totalPass) = campaignTargetSummary fixtureReport
   check ctx (tPass == 1) "target summary temurin"
   check ctx (gPass == 1) "target summary graal"
@@ -1090,6 +1110,26 @@ testLinkContracts ctx = do
     (splitBucket "jvm-native-code-unsupported:foreign-import"
        == ("jvm-native-code-unsupported", "foreign-import"))
     "slug jvm-native-code-unsupported foreign-import"
+  -- Library missing-module diagnostics indent the message body under the
+  -- @file:line:col: error:@ header; the classifier strips leading
+  -- whitespace so they bucket as @missing-module-dep@ instead of a bare
+  -- @ghc-compile-failure@ (Wave-5 @w5ghostdep@ outside-closure dep).
+  check ctx
+    (classifyGhcError
+       "[1 of 1] Compiling W5GhostDep ( /w/src/W5GhostDep.hs, /w/W5GhostDep.o )\n\n/w/src/W5GhostDep.hs:3:1: error: [GHC-87110]\n    Could not find module ‘W5NoSuchPkg’.\n    Use -v to see a list of the files searched for.\n"
+       == "missing-module-dep")
+    "classify indented missing-module"
+  check ctx
+    (classifyGhcError
+       "[1 of 1] Compiling X\n\n/x.hs:1:1: error:\n    Could not load module ‘B’.\n"
+       == "missing-module-dep")
+    "classify indented missing-module-load"
+  check ctx
+    (classifyGhcError "Could not find module Foo" == "missing-module-dep")
+    "classify unindented missing-module"
+  check ctx
+    (classifyGhcError "whatever failed" == "ghc-compile-failure")
+    "classify fallback"
   check ctx
     (docModuleOf "/w/binary-0.8.9.3_Data.Binary.jstg.json" == "Data.Binary")
     "doc module strips unit prefix"
@@ -1132,6 +1172,22 @@ testLinkContracts ctx = do
   check ctx (countSub "\"target\":\"jvm-temurin25\"" pxBoth == 1) "pixel single temurin cell"
   check ctx (countSub "\"target\":\"jvm-graalvm25\"" pxBoth == 1) "pixel single graal cell"
   check ctx (countSub "\"target\":\"native-ghc914\"" pxBoth == 1) "pixel single native cell"
+  -- Pixel summary: cell, per-target and per-bucket counts derive from the
+  -- same cells, so they stay mutually consistent (Wave-5 gate fields).
+  check ctx ("\"summary\":{\"cells\":3" `isInfixOf` pxBoth) "pixel summary cells"
+  check ctx
+    ("\"targets\":{\"native-ghc914\":1,\"jvm-temurin25\":1,\"jvm-graalvm25\":1}" `isInfixOf` pxBoth)
+    "pixel summary targets"
+  check ctx
+    ("\"verdicts\":{\"native-pass\":1,\"pass-exact\":1,\"pass-normalized\":1}" `isInfixOf` pxBoth)
+    "pixel summary verdicts"
+  let pxFix = emitPixelJson fixtureReport
+  check ctx ("\"summary\":{\"cells\":9" `isInfixOf` pxFix) "pixel fixture summary cells"
+  check ctx
+    ("\"targets\":{\"native-ghc914\":3,\"jvm-temurin25\":3,\"jvm-graalvm25\":3}" `isInfixOf` pxFix)
+    "pixel fixture summary targets"
+  check ctx ("\"native-pass\":3" `isInfixOf` pxFix) "pixel fixture native buckets"
+  check ctx ("\"graal-not-run\":1" `isInfixOf` pxFix) "pixel fixture graal buckets"
 
 -- ------------------------------------------------------- K: Wave-3 closure
 
@@ -1251,6 +1307,43 @@ testWave3UnitDb ctx = do
   -- GHC's own @z-encoding@-free autogen convention used by Cabal.
   let conf2 = unitConfText "regex-base" "0.94.0.3" ["Text.Regex.Base"] [] "/b" "k"
   check ctx (any ("Paths_regex_base" `isInfixOf`) (lines conf2)) "unit conf hyphen fix"
+  -- Compile-time wave-unit exposure: the wave package DB plus one
+  -- @-package@ per registered built library, so suite\/driver compiles
+  -- resolve built wave imports through installed units (Wave-5 Diff
+  -- @driver-compile:missing-module-dep@ repair).
+  let envFull =
+        LinkEnv ["/h"] [] [] [] [] ["base"] (Just "/db") ["w5mid-0.1", "w5top-0.1"]
+  check ctx
+    (waveUnitFlags envFull
+       == ["-package-db", "/db", "-package", "w5mid-0.1", "-package", "w5top-0.1"])
+    "wave flags db plus units"
+  check ctx
+    (waveUnitFlags (LinkEnv [] [] [] [] [] [] Nothing [])
+       == [])
+    "wave flags empty"
+  check ctx
+    (waveUnitFlags (LinkEnv [] [] [] [] [] [] Nothing ["a-1"])
+       == ["-package", "a-1"])
+    "wave flags units without db"
+  check ctx
+    (waveUnitFlags (LinkEnv [] [] [] [] [] ["base"] (Just "/db") [])
+       == ["-package-db", "/db"])
+    "wave flags db without units"
+  -- @-pgml@ is pinned only for literate sources: @.hs@-only compiles
+  -- (including every Template-Haskell module) must not receive it, since
+  -- the pinned program leaks into the post-bytecode-link C-compiler probe
+  -- and fails @`unlit' failed in phase `gcc'@ on plain Haskell sources
+  -- (Wave-5 QuickCheck/generic-random @w5th@ repair).
+  let dummyTc = Toolchain "ghc" "hsc2hs" Nothing Nothing Nothing
+  hsFlags <- unlitArgsFor dummyTc ["W5TH.hs", "W5Base.hs"]
+  check ctx (hsFlags == []) "unlitArgsFor hs-only omits pgml"
+  lhsFlags <- unlitArgsFor dummyTc ["W5.lhs"]
+  case lhsFlags of
+    [] -> check ctx True "unlitArgsFor lhs empty when unlit missing"
+    ["-pgml", p] -> do
+      e <- doesFileExist p
+      check ctx e "unlitArgsFor lhs pins existing unlit"
+    _ -> check ctx False "unlitArgsFor lhs shape"
 
 -- ------------------------------------------------------- K2: poisoned PATH
 
