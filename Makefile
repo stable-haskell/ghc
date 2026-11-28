@@ -174,6 +174,7 @@ release-manifest-check: ## Verify Goal 0019 reproducible release manifest, SPDX 
 # post-build, so a passing target already proves the archives unpack and
 # audit clean from any prefix.
 DIST_VERSION ?= 0.1.0
+GHCUP_BASE_URL ?= https://example.com/ghc-jvm
 .PHONY: dist-relocatable-archive
 dist-relocatable-archive: ## Build unzip-and-run relocatable archives for all target triples into dist/
 	@mkdir -p dist
@@ -182,6 +183,21 @@ dist-relocatable-archive: ## Build unzip-and-run relocatable archives for all ta
 	@$(PYTHON) scripts/build_relocatable_archive.py --version "$(DIST_VERSION)" --target linux-arm64 --archive "dist/ghc-jvm-$(DIST_VERSION)-linux-arm64.tar.gz"
 	@$(PYTHON) scripts/build_relocatable_archive.py --version "$(DIST_VERSION)" --target windows-x86_64 --archive "dist/ghc-jvm-$(DIST_VERSION)-windows-x86_64.tar.gz"
 	@$(PYTHON) -m unittest tests.foundation.test_dist_relocatable_archive_triad
+
+# Verified ghcup metadata channel (dist-ghcup-channel): consumes the
+# relocatable archives in dist/ (built by dist-relocatable-archive),
+# emits a ghcup v0.0.8+ channel YAML with recomputed SHA-256 dlHash
+# values, then verifies it fail-closed (digest, subdir, URL, platform
+# and duplicate checks) alongside the + / - / regression triad and the
+# flag-sprawl registry gate. Pass GHCUP_BASE_URL to point dlUri entries
+# at the real download root; no network access is performed.
+.PHONY: dist-ghcup-channel
+dist-ghcup-channel: dist-relocatable-archive ## Emit and strictly verify the ghcup YAML metadata channel from dist/ archives
+	@mkdir -p dist
+	@$(PYTHON) scripts/build_ghcup_channel.py --version "$(DIST_VERSION)" --dist-dir dist --base-url "$(GHCUP_BASE_URL)" --output "dist/ghcup-$(DIST_VERSION).yaml" --force
+	@$(PYTHON) scripts/build_ghcup_channel.py --verify --input "dist/ghcup-$(DIST_VERSION).yaml" --dist-dir dist
+	@$(PYTHON) -m unittest tests.foundation.test_dist_ghcup_channel_triad
+	@$(PYTHON) scripts/audit_flag_sprawl.py --check
 
 # Focused standalone Phase 27 gate: tests/foundation/test_upstream_testsuite_campaign.py
 # is discovered by `foundation-tests` (via `unittest discover -s tests/foundation`,

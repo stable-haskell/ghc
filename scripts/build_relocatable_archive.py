@@ -1007,8 +1007,30 @@ def main(argv=None) -> int:
         )
         write_archive(top, archive, args.mtime)
         digest = sha256_of(archive)
-        (archive.parent / "SHA256SUMS").write_text(
-            "%s  %s\n" % (digest, archive.name),
+        # Note [Relocatable distribution layout]: several target triples
+        # share one ``dist/`` directory (see ``dist-relocatable-archive``),
+        # so ``SHA256SUMS`` is upsert-merged per archive name instead of
+        # overwritten; otherwise only the last-built triple would verify.
+        sums_path = archive.parent / "SHA256SUMS"
+        sums_entries: dict = {}
+        if sums_path.is_file():
+            for line in sums_path.read_text(encoding="utf-8").splitlines():
+                if not line.strip():
+                    continue
+                parts = line.split()
+                if len(parts) < 2:
+                    print(
+                        "error: malformed SHA256SUMS line: %r" % line,
+                        file=sys.stderr,
+                    )
+                    return 1
+                sums_entries[parts[-1]] = parts[0]
+        sums_entries[archive.name] = digest
+        sums_path.write_text(
+            "".join(
+                "%s  %s\n" % (entry_digest, name)
+                for name, entry_digest in sorted(sums_entries.items())
+            ),
             encoding="utf-8",
         )
         manifest = build_manifest(archive, args.version, args.target, args.mtime)

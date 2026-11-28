@@ -1,33 +1,34 @@
 # SPDX-License-Identifier: Apache-2.0
 # Copyright (c) 2026 Moritz Angermann, zw3rk pte. ltd.
-"""INV-QUAL-007 triad for the GHCup release-distribution channel slice.
+"""INV-QUAL-007 triad for the verified ghcup channel slice.
 
-Covers ``scripts/generate_ghcup_channel.py``: the deterministic GHCup
-YAML v2 channel fragment (``ghcup-jvm-ghc-<version>.yaml``) generated
-from the release archive manifests / ``SHA256SUMS`` produced by
-``scripts/build_relocatable_archive.py``.
+Covers ``scripts/build_ghcup_channel.py`` (``dist-ghcup-channel``): the
+generator consumes the relocatable archives built by
+``scripts/build_relocatable_archive.py`` and emits a ``ghcup`` v0.0.8+
+channel YAML (``ghc`` / ``toolRequirements`` / ``viTags`` /
+per-platform ``dlUri`` / ``dlSubdir`` / ``dlHash`` / ``viChangeLog`` /
+``viSource``) for all four platform triples, and the verifier refuses
+fail-closed any missing/mismatched SHA-256, non-HTTPS URL, missing
+platform, or duplicate version entry.
 
-Regression: two consecutive generations from the same staged
-``dist/`` are byte-identical, and a channel generated from real
-``build_relocatable_archive.py`` outputs round-trips through strict
-``--verify`` with every ``dlHash`` matching its staged tarball.
+Regression: a channel entry with an unverified (missing) ``dlHash`` or
+a wrong ``dlSubdir`` is refused, and sequential multi-target archive
+builds keep one ``SHA256SUMS`` entry per archive (the builder used to
+overwrite the file, leaving only the last triple verifiable).
 
-Positive (+): the full multi-arch matrix (``A_ARM64`` Darwin/Linux,
-``A_64`` Linux/Windows) carries correct ``dlUri`` / ``dlSubdir`` /
-``dlHash`` cells plus ``viTags`` (``latest``, ``JVM-25``),
-``viChangeLog``, and ``viPostInstall``; ``SHA256SUMS`` and relocation
-manifests agree with the staged bytes.
+Positive (+): all four platform triples build real relocatable tarballs
+via ``build_relocatable_archive.py``, generate a channel, and verify
+clean with every ``dlHash`` matching the recomputed archive digest and
+every schema field structurally sound.
 
-Negative (-): an HTTP ``dlUri``, a truncated digest, a digest mismatch,
-a duplicate (non-monotonic) version, and a missing platform archive
-each fail closed deterministically with a nonzero exit and no channel
-bytes left behind.
+Negative (-): a tampered tarball byte, a bad URL scheme, a dropped
+platform entry, and malformed YAML each fail ``--verify`` closed with a
+nonzero exit and a diagnostic naming the defect.
 """
 
 from __future__ import annotations
 
 import hashlib
-import shutil
 import subprocess
 import sys
 import tempfile
@@ -35,48 +36,50 @@ import unittest
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
-BUILDER = ROOT / "scripts" / "build_relocatable_archive.py"
-CHANNEL = ROOT / "scripts" / "generate_ghcup_channel.py"
-
-VERSION = "0.1.0"
-BASE_URI = "https://downloads.example.invalid/ghc-jvm/0.1.0"
-CHANGELOG = "https://example.invalid/ghc-jvm/notes/0.1.0"
+ARCHIVE_SCRIPT = ROOT / "scripts" / "build_relocatable_archive.py"
+CHANNEL_SCRIPT = ROOT / "scripts" / "build_ghcup_channel.py"
 
 TARGETS = ("darwin-arm64", "linux-x86_64", "linux-arm64", "windows-x86_64")
-# Relocatable target triple -> (GHCup arch, GHCup platform).
-CELLS = {
-    "darwin-arm64": ("A_ARM64", "Darwin"),
-    "linux-arm64": ("A_ARM64", "Linux"),
-    "linux-x86_64": ("A_64", "Linux"),
-    "windows-x86_64": ("A_64", "Windows"),
-}
+VERSION = "0.1.0"
+BASE_URL = "https://downloads.example.com/ghc-jvm"
 
-_SHARED_TMP = None
-_SHARED_DIST = None
-_SHARED_CHANNEL = None
+EXPECTED_LEAVES = (
+    ("A_ARM64", "Darwin", "darwin-arm64"),
+    ("A_64", "Linux", "linux-x86_64"),
+    ("A_ARM64", "Linux", "linux-arm64"),
+    ("A_64", "Windows", "windows-x86_64"),
+)
 
 
 def _load_channel():
     import importlib.util
 
     spec = importlib.util.spec_from_file_location(
-        "generate_ghcup_channel", CHANNEL)
+        "build_ghcup_channel", CHANNEL_SCRIPT)
     mod = importlib.util.module_from_spec(spec)
-    sys.modules["generate_ghcup_channel"] = mod
+    sys.modules["build_ghcup_channel"] = mod
     spec.loader.exec_module(mod)
     return mod
 
 
-def _run_builder(*args: str) -> subprocess.CompletedProcess:
+def _run_archive(*args: str) -> subprocess.CompletedProcess:
     return subprocess.run(
-        [sys.executable, str(BUILDER), *args],
-        cwd=str(ROOT), capture_output=True, text=True, timeout=300)
+        [sys.executable, str(ARCHIVE_SCRIPT), *args],
+        cwd=str(ROOT),
+        capture_output=True,
+        text=True,
+        timeout=300,
+    )
 
 
 def _run_channel(*args: str) -> subprocess.CompletedProcess:
     return subprocess.run(
-        [sys.executable, str(CHANNEL), *args],
-        cwd=str(ROOT), capture_output=True, text=True, timeout=300)
+        [sys.executable, str(CHANNEL_SCRIPT), *args],
+        cwd=str(ROOT),
+        capture_output=True,
+        text=True,
+        timeout=300,
+    )
 
 
 def _sha256(path: Path) -> str:
@@ -87,249 +90,228 @@ def _sha256(path: Path) -> str:
     return digest.hexdigest()
 
 
-def _build_dist(dist: Path) -> None:
+def _build_all(dist: Path) -> dict:
+    """Build all four archives sequentially into one directory."""
     dist.mkdir(parents=True, exist_ok=True)
+    archives = {}
     for target in TARGETS:
-        stage = dist / ("stage-" + target)
         archive = dist / ("ghc-jvm-%s-%s.tar.gz" % (VERSION, target))
-        proc = _run_builder("--target", target, "--archive", str(archive),
-                            "--stage-dir", str(stage))
-        assert proc.returncode == 0, \
-            "builder failed for %s: %s" % (target, proc.stderr[-2000:])
-    # Each builder invocation writes a single-entry SHA256SUMS; a real
-    # release staging aggregates one entry per shipped archive.
-    lines = []
-    for target in TARGETS:
-        name = "ghc-jvm-%s-%s.tar.gz" % (VERSION, target)
-        lines.append("%s  %s\n" % (_sha256(dist / name), name))
-    (dist / "SHA256SUMS").write_text("".join(sorted(lines)),
-                                     encoding="utf-8")
+        proc = _run_archive("--version", VERSION, "--target", target,
+                            "--archive", str(archive))
+        assert proc.returncode == 0, "build failed: " + proc.stderr[-2000:]
+        assert archive.is_file(), "archive missing: " + str(archive)
+        archives[target] = archive
+    return archives
 
 
-def _generate(dist: Path, out: Path) -> subprocess.CompletedProcess:
-    return _run_channel("--dist-dir", str(dist), "--version", VERSION,
-                        "--base-uri", BASE_URI, "--changelog", CHANGELOG,
-                        "--output", str(out))
+def _emit(dist: Path, channel: Path) -> subprocess.CompletedProcess:
+    return _run_channel("--version", VERSION, "--dist-dir", str(dist),
+                        "--base-url", BASE_URL, "--output", str(channel))
 
 
-def setUpModule() -> None:
-    global _SHARED_TMP, _SHARED_DIST, _SHARED_CHANNEL
-    _SHARED_TMP = Path(tempfile.mkdtemp(prefix="ghcup-shared-"))
-    _SHARED_DIST = _SHARED_TMP / "dist"
-    _build_dist(_SHARED_DIST)
-    _SHARED_CHANNEL = _SHARED_TMP / ("ghcup-jvm-ghc-%s.yaml" % VERSION)
-    proc = _generate(_SHARED_DIST, _SHARED_CHANNEL)
-    assert proc.returncode == 0, \
-        "shared channel generation failed: " + proc.stderr[-2000:]
+def _verify(dist: Path, channel: Path) -> subprocess.CompletedProcess:
+    return _run_channel("--verify", "--input", str(channel),
+                        "--dist-dir", str(dist))
 
 
-def tearDownModule() -> None:
-    shutil.rmtree(_SHARED_TMP, ignore_errors=True)
-
-
-def _fresh_work() -> tuple:
-    tmp = Path(tempfile.mkdtemp(prefix="ghcup-triad-"))
-    dist = tmp / "dist"
-    shutil.copytree(_SHARED_DIST, dist)
-    return tmp, dist
-
-
-class ChannelRegression(unittest.TestCase):
-    def test_two_generations_are_byte_identical(self) -> None:
-        """Regression: consecutive generations yield identical bytes."""
-        tmp, dist = _fresh_work()
-        try:
-            first = tmp / "a" / ("ghcup-jvm-ghc-%s.yaml" % VERSION)
-            second = tmp / "b" / ("ghcup-jvm-ghc-%s.yaml" % VERSION)
-            for out in (first, second):
-                proc = _generate(dist, out)
-                self.assertEqual(proc.returncode, 0,
-                                 "generation failed: " + proc.stderr[-2000:])
-            self.assertEqual(first.read_bytes(), second.read_bytes(),
-                             "non-reproducible channel bytes")
-        finally:
-            shutil.rmtree(tmp, ignore_errors=True)
-
-    def test_round_trip_against_relocatable_archives(self) -> None:
-        """Regression: channel from real builder outputs verifies cleanly."""
-        tmp, dist = _fresh_work()
-        try:
-            out = tmp / ("ghcup-jvm-ghc-%s.yaml" % VERSION)
-            proc = _generate(dist, out)
+class GhcupChannelRegression(unittest.TestCase):
+    def test_unverified_hash_or_wrong_subdir_is_refused(self) -> None:
+        """Regression: missing dlHash / wrong dlSubdir never verify."""
+        with tempfile.TemporaryDirectory(prefix="ghcup-regress-") as tmp:
+            work = Path(tmp)
+            dist = work / "dist"
+            _build_all(dist)
+            channel = work / "ghcup.yaml"
+            proc = _emit(dist, channel)
             self.assertEqual(proc.returncode, 0,
-                             "generation failed: " + proc.stderr[-2000:])
-            check = _run_channel("--verify", "--channel", str(out),
-                                 "--dist-dir", str(dist))
-            self.assertEqual(check.returncode, 0,
-                             "--verify refused a fresh channel: "
-                             + check.stderr[-2000:])
-            # Every dlHash matches its staged tarball byte for byte.
+                             "emit failed: " + proc.stderr[-2000:])
+            text = channel.read_text(encoding="utf-8")
+
+            no_hash = work / "no-hash.yaml"
+            digest = _sha256(dist / ("ghc-jvm-%s-linux-x86_64.tar.gz" % VERSION))
+            mutated = text.replace("          dlHash: %s\n" % digest, "", 1)
+            self.assertNotEqual(mutated, text, "dlHash line not found")
+            no_hash.write_text(mutated, encoding="utf-8")
+            refused = _verify(dist, no_hash)
+            self.assertNotEqual(refused.returncode, 0,
+                                "verifier accepted a missing dlHash")
+            self.assertIn("dlHash", refused.stderr,
+                          "refusal names no hash defect: " + refused.stderr[-1000:])
+
+            bad_subdir = work / "bad-subdir.yaml"
+            mutated = text.replace(
+                "          dlSubdir: ghc-jvm-%s-linux-x86_64\n" % VERSION,
+                "          dlSubdir: ghc-jvm-%s-linux-x86_64-evil\n" % VERSION, 1)
+            self.assertNotEqual(mutated, text, "dlSubdir line not found")
+            bad_subdir.write_text(mutated, encoding="utf-8")
+            refused = _verify(dist, bad_subdir)
+            self.assertNotEqual(refused.returncode, 0,
+                                "verifier accepted a wrong dlSubdir")
+            self.assertIn("dlSubdir", refused.stderr,
+                          "refusal names no subdir defect: "
+                          + refused.stderr[-1000:])
+
+    def test_duplicate_version_entry_is_refused(self) -> None:
+        """Regression: a duplicated version block never verifies."""
+        with tempfile.TemporaryDirectory(prefix="ghcup-dup-") as tmp:
+            work = Path(tmp)
+            dist = work / "dist"
+            _build_all(dist)
+            channel = work / "ghcup.yaml"
+            proc = _emit(dist, channel)
+            self.assertEqual(proc.returncode, 0,
+                             "emit failed: " + proc.stderr[-2000:])
+            text = channel.read_text(encoding="utf-8")
+            block = text.split("  %s:\n" % VERSION, 1)[1]
+            dup = work / "dup.yaml"
+            dup.write_text(text + "  %s:\n" % VERSION + block,
+                           encoding="utf-8")
+            refused = _verify(dist, dup)
+            self.assertNotEqual(refused.returncode, 0,
+                                "verifier accepted a duplicate version")
+            self.assertIn("duplicate", refused.stderr.lower(),
+                          "refusal names no duplicate: "
+                          + refused.stderr[-1000:])
+
+    def test_sequential_builds_keep_shared_sums(self) -> None:
+        """Regression: SHA256SUMS keeps one entry per archive built in dir."""
+        with tempfile.TemporaryDirectory(prefix="ghcup-sums-") as tmp:
+            dist = Path(tmp) / "dist"
+            archives = _build_all(dist)
+            sums = dist / "SHA256SUMS"
+            self.assertTrue(sums.is_file(), "SHA256SUMS missing")
+            names = sorted(
+                line.split()[-1]
+                for line in sums.read_text(encoding="utf-8").splitlines()
+                if line.strip()
+            )
+            self.assertEqual(names, sorted(a.name for a in archives.values()),
+                             "SHA256SUMS does not cover every archive")
+            for target, archive in archives.items():
+                with self.subTest(target=target):
+                    proc = _run_archive("--verify", "--archive", str(archive),
+                                        "--target", target)
+                    self.assertEqual(
+                        proc.returncode, 0,
+                        "--verify failed for %s: %s" % (target, proc.stderr[-2000:]))
+
+
+class GhcupChannelPositive(unittest.TestCase):
+    def test_real_archives_generate_verified_channel(self) -> None:
+        """Positive (+): real tarballs yield a fully verified channel."""
+        with tempfile.TemporaryDirectory(prefix="ghcup-pos-") as tmp:
+            work = Path(tmp)
+            dist = work / "dist"
+            archives = _build_all(dist)
+            channel = work / "ghcup.yaml"
+            proc = _emit(dist, channel)
+            self.assertEqual(proc.returncode, 0,
+                             "emit failed: " + proc.stderr[-2000:])
+            proc = _verify(dist, channel)
+            self.assertEqual(proc.returncode, 0,
+                             "verify failed: " + proc.stderr[-2000:])
+
             mod = _load_channel()
-            doc = mod.parse_subset_yaml(out.read_text(encoding="utf-8"))
-            ghc = doc["GHCupDownloads"]["GHC"][VERSION]
-            for target, (arch, platform) in CELLS.items():
-                leaf = ghc[arch][platform]
-                name = "ghc-jvm-%s-%s.tar.gz" % (VERSION, target)
-                self.assertEqual(leaf["dlHash"], _sha256(dist / name),
-                                 "dlHash drift for " + name)
-        finally:
-            shutil.rmtree(tmp, ignore_errors=True)
+            text = channel.read_text(encoding="utf-8")
+            doc, parse_errors = mod.parse_channel_yaml(text)
+            self.assertEqual(parse_errors, [],
+                             "emitted YAML does not parse: %r" % parse_errors)
+            self.assertEqual(mod.verify_channel_doc(doc, dist), [],
+                             "emitted channel does not verify in-process")
+            entry = doc["ghc"][VERSION]
+            self.assertTrue(entry["viTags"], "viTags empty")
+            for field in ("viChangeLog", "viSource"):
+                self.assertTrue(entry[field].startswith("https://"),
+                                field + " is not https: %r" % entry[field])
+            self.assertEqual(set(entry["toolRequirements"]), {"Darwin", "Linux", "Windows"})
+            for arch, plat, target in EXPECTED_LEAVES:
+                with self.subTest(platform="%s/%s" % (arch, plat)):
+                    leaf = entry["viArch"][arch][plat]
+                    archive = archives[target]
+                    self.assertEqual(leaf["dlSubdir"], archive.name[:-len(".tar.gz")],
+                                     "dlSubdir is not the top dir")
+                    self.assertEqual(leaf["dlHash"], _sha256(archive),
+                                     "dlHash is not the archive digest")
+                    self.assertTrue(leaf["dlUri"].startswith("https://"),
+                                    "dlUri is not https")
+                    self.assertTrue(leaf["dlUri"].endswith("/" + archive.name),
+                                    "dlUri does not name the archive")
 
 
-class ChannelPositive(unittest.TestCase):
-    def test_multi_arch_matrix_cells(self) -> None:
-        """Positive (+): all four arch/platform cells are valid and live."""
-        mod = _load_channel()
-        text = _SHARED_CHANNEL.read_text(encoding="utf-8")
-        doc = mod.parse_subset_yaml(text)
-        self.assertTrue(text.endswith("\n") and not text.endswith("\n\n"),
-                        "channel must end with exactly one newline")
-        ghc = doc["GHCupDownloads"]["GHC"][VERSION]
-        self.assertEqual(sorted(ghc["viTags"]), ["JVM-25", "latest"],
-                         "viTags must hold latest and JVM-25")
-        self.assertTrue(ghc["viChangeLog"].startswith("https://"),
-                        "viChangeLog must be HTTPS")
-        self.assertTrue(ghc["viPostInstall"].strip(),
-                        "viPostInstall must be non-empty")
-        for target, (arch, platform) in CELLS.items():
-            with self.subTest(target=target):
-                name = "ghc-jvm-%s-%s.tar.gz" % (VERSION, target)
-                leaf = ghc[arch][platform]
-                self.assertEqual(leaf["dlUri"], BASE_URI + "/" + name)
-                self.assertEqual(leaf["dlSubdir"],
-                                 "ghc-jvm-%s-%s" % (VERSION, target))
-                self.assertRegex(leaf["dlHash"], r"^[0-9a-f]{64}$")
-                self.assertEqual(leaf["dlHash"], _sha256(_SHARED_DIST / name))
+class GhcupChannelNegative(unittest.TestCase):
+    def _good_channel(self, work: Path) -> tuple:
+        dist = work / "dist"
+        _build_all(dist)
+        channel = work / "ghcup.yaml"
+        proc = _emit(dist, channel)
+        self.assertEqual(proc.returncode, 0,
+                         "emit failed: " + proc.stderr[-2000:])
+        return dist, channel
 
-    def test_sums_and_manifests_agree_with_channel(self) -> None:
-        """Positive (+): SHA256SUMS/manifest corpus agrees with the channel."""
-        import json
+    def test_tampered_tarball_byte_is_refused(self) -> None:
+        """Negative (-): one flipped archive byte fails verification."""
+        with tempfile.TemporaryDirectory(prefix="ghcup-neg-tamper-") as tmp:
+            work = Path(tmp)
+            dist, channel = self._good_channel(work)
+            victim = dist / ("ghc-jvm-%s-linux-arm64.tar.gz" % VERSION)
+            data = bytearray(victim.read_bytes())
+            data[len(data) // 2] ^= 0x01
+            victim.write_bytes(bytes(data))
+            refused = _verify(dist, channel)
+            self.assertNotEqual(refused.returncode, 0,
+                                "verifier accepted a tampered tarball")
+            self.assertIn("dlHash", refused.stderr,
+                          "refusal names no digest defect: "
+                          + refused.stderr[-1000:])
 
-        mod = _load_channel()
-        sums = mod.read_sums(_SHARED_DIST)
-        doc = mod.parse_subset_yaml(
-            _SHARED_CHANNEL.read_text(encoding="utf-8"))
-        ghc = doc["GHCupDownloads"]["GHC"][VERSION]
-        for target, (arch, platform) in CELLS.items():
-            with self.subTest(target=target):
-                name = "ghc-jvm-%s-%s.tar.gz" % (VERSION, target)
-                digest = ghc[arch][platform]["dlHash"]
-                self.assertEqual(sums.get(name), digest,
-                                 "SHA256SUMS disagrees for " + name)
-                manifest = json.loads(
-                    (_SHARED_DIST / (name + ".relocation.json")).read_text(
-                        encoding="utf-8"))
-                self.assertEqual(manifest["sha256"], digest,
-                                 "relocation manifest disagrees for " + name)
+    def test_bad_url_scheme_is_refused(self) -> None:
+        """Negative (-): a non-HTTPS dlUri fails verification."""
+        with tempfile.TemporaryDirectory(prefix="ghcup-neg-url-") as tmp:
+            work = Path(tmp)
+            dist, channel = self._good_channel(work)
+            text = channel.read_text(encoding="utf-8")
+            mutated = text.replace("https://downloads.example.com/",
+                                   "http://downloads.example.com/", 1)
+            self.assertNotEqual(mutated, text, "dlUri not found")
+            bad = work / "bad-url.yaml"
+            bad.write_text(mutated, encoding="utf-8")
+            refused = _verify(dist, bad)
+            self.assertNotEqual(refused.returncode, 0,
+                                "verifier accepted an http:// dlUri")
+            self.assertIn("scheme", refused.stderr,
+                          "refusal names no scheme defect: "
+                          + refused.stderr[-1000:])
 
+    def test_missing_arch_entry_is_refused(self) -> None:
+        """Negative (-): a dropped platform leaf fails verification."""
+        with tempfile.TemporaryDirectory(prefix="ghcup-neg-arch-") as tmp:
+            work = Path(tmp)
+            dist, channel = self._good_channel(work)
+            lines = channel.read_text(encoding="utf-8").splitlines(keepends=True)
+            start = next(i for i, line in enumerate(lines)
+                         if line == "        Windows:\n")
+            del lines[start:start + 4]
+            missing = work / "missing-arch.yaml"
+            missing.write_text("".join(lines), encoding="utf-8")
+            refused = _verify(dist, missing)
+            self.assertNotEqual(refused.returncode, 0,
+                                "verifier accepted a missing platform")
+            self.assertIn("Windows", refused.stderr,
+                          "refusal names no platform defect: "
+                          + refused.stderr[-1000:])
 
-class ChannelNegative(unittest.TestCase):
-    def _tampered_copy(self, dist: Path, old: str, new: str,
-                       count: int = 1) -> Path:
-        text = _SHARED_CHANNEL.read_text(encoding="utf-8")
-        self.assertIn(old, text, "tamper anchor missing: " + old)
-        out = dist / ("ghcup-jvm-ghc-%s.yaml" % VERSION)
-        out.write_text(text.replace(old, new, count), encoding="utf-8")
-        return out
-
-    def _assert_verify_refuses(self, channel: Path, dist: Path,
-                               hint: str, *extra: str) -> None:
-        proc = _run_channel("--verify", "--channel", str(channel),
-                            "--dist-dir", str(dist), *extra)
-        self.assertNotEqual(proc.returncode, 0,
-                            "verifier accepted " + hint)
-        self.assertIn("verify:", proc.stderr,
-                      "refusal must name the cause for " + hint)
-
-    def test_http_dluri_fails_closed(self) -> None:
-        """Negative (-): an HTTP dlUri is refused with no channel emitted."""
-        tmp, dist = _fresh_work()
-        try:
-            target = "linux-x86_64"
-            good_uri = (BASE_URI + "/ghc-jvm-%s-%s.tar.gz"
-                        % (VERSION, target))
-            channel = self._tampered_copy(
-                dist, good_uri,
-                "http://insecure.example.invalid/ghc-jvm-%s-%s.tar.gz"
-                % (VERSION, target))
-            self._assert_verify_refuses(channel, dist, "an HTTP dlUri")
-            # Generation itself refuses a non-HTTPS base URI fail-closed.
-            out = tmp / ("ghcup-jvm-ghc-%s.yaml" % VERSION)
-            if out.is_file():
-                out.unlink()
-            proc = _run_channel("--dist-dir", str(dist), "--version", VERSION,
-                                "--base-uri",
-                                "http://insecure.example.invalid/r",
-                                "--changelog", CHANGELOG,
-                                "--output", str(out))
-            self.assertNotEqual(proc.returncode, 0,
-                                "generator accepted an HTTP base URI")
-            self.assertFalse(out.is_file(),
-                             "generator left channel bytes for HTTP base")
-        finally:
-            shutil.rmtree(tmp, ignore_errors=True)
-
-    def test_truncated_hash_fails_closed(self) -> None:
-        """Negative (-): a truncated (63-hex) digest is refused."""
-        tmp, dist = _fresh_work()
-        try:
-            target = "linux-arm64"
-            good = _sha256(dist / ("ghc-jvm-%s-%s.tar.gz"
-                                   % (VERSION, target)))
-            channel = self._tampered_copy(dist, good, good[:63])
-            self._assert_verify_refuses(channel, dist, "a truncated digest")
-        finally:
-            shutil.rmtree(tmp, ignore_errors=True)
-
-    def test_digest_mismatch_fails_closed(self) -> None:
-        """Negative (-): a digest mismatch against staged bytes is refused."""
-        tmp, dist = _fresh_work()
-        try:
-            target = "darwin-arm64"
-            path = dist / ("ghc-jvm-%s-%s.tar.gz" % (VERSION, target))
-            raw = bytearray(path.read_bytes())
-            raw[len(raw) // 2] ^= 0xFF
-            path.write_bytes(bytes(raw))
-            channel = tmp / ("ghcup-jvm-ghc-%s.yaml" % VERSION)
-            shutil.copy(_SHARED_CHANNEL, channel)
-            self._assert_verify_refuses(channel, dist, "a digest mismatch")
-        finally:
-            shutil.rmtree(tmp, ignore_errors=True)
-
-    def test_duplicate_version_fails_closed(self) -> None:
-        """Negative (-): a duplicate (non-monotonic) version is refused."""
-        tmp, dist = _fresh_work()
-        try:
-            channel = tmp / ("ghcup-jvm-ghc-%s.yaml" % VERSION)
-            shutil.copy(_SHARED_CHANNEL, channel)
-            prev = tmp / "prev.yaml"
-            shutil.copy(_SHARED_CHANNEL, prev)
-            self._assert_verify_refuses(channel, dist,
-                                        "a duplicate version",
-                                        "--previous", str(prev))
-        finally:
-            shutil.rmtree(tmp, ignore_errors=True)
-
-    def test_missing_platform_archive_fails_closed(self) -> None:
-        """Negative (-): a missing platform archive refuses end to end."""
-        tmp, dist = _fresh_work()
-        try:
-            missing = dist / ("ghc-jvm-%s-windows-x86_64.tar.gz" % VERSION)
-            missing.unlink()
-            # Generation fails closed and leaves no channel behind.
-            out = tmp / ("ghcup-jvm-ghc-%s.yaml" % VERSION)
-            proc = _generate(dist, out)
-            self.assertNotEqual(proc.returncode, 0,
-                                "generator accepted a missing archive")
-            self.assertFalse(out.is_file(),
-                             "generator left channel bytes for missing input")
-            # Verification against the incomplete dist also refuses.
-            channel = tmp / "stale.yaml"
-            shutil.copy(_SHARED_CHANNEL, channel)
-            self._assert_verify_refuses(channel, dist,
-                                        "a missing platform archive")
-        finally:
-            shutil.rmtree(tmp, ignore_errors=True)
+    def test_malformed_yaml_is_refused(self) -> None:
+        """Negative (-): truncated garbage YAML fails verification."""
+        with tempfile.TemporaryDirectory(prefix="ghcup-neg-yaml-") as tmp:
+            work = Path(tmp)
+            dist, channel = self._good_channel(work)
+            broken = work / "broken.yaml"
+            broken.write_text("ghc:\n  %s:\n    viTags: [Latest\n\tbad-tab: {oops"
+                              % VERSION,
+                              encoding="utf-8")
+            refused = _verify(dist, broken)
+            self.assertNotEqual(refused.returncode, 0,
+                                "verifier accepted malformed YAML")
 
 
 if __name__ == "__main__":
