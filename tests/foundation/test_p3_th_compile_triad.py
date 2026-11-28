@@ -6,8 +6,15 @@ Cluster (``th/`` on ``jvm-temurin/normal`` at ``matrix:a285ee726``): 81
 ``FAIL:COMPILE`` rows, 79 of which pass on the stock oracle; every one
 of the 81 details is a PureTH ``[beforeFrontend]`` refusal from
 ``PureThPhaseHook``. Named exemplars: ``GadtConSigs_th_pprint1``,
-``QQInQuote``, ``T10734`` (still correctly refused, see below) and the
+``QQInQuote``, ``T2700`` (still correctly refused, see below) and the
 already-passing neighbors ``T10697_source``, ``T10704``, ``T10819``.
+
+Slot-5 follow-up (Batch 67): the 17 runtime-only ``runQ`` members
+that carry no executable splice position (15 mains led by ``T10734``
+plus the ``T7064a`` / ``TH_ExplicitForAllRules_a`` helpers) moved to
+``tests/foundation/test_pixel_th_cluster_triad.py``, which pins their
+splice-scoped admission on all three gate mirrors. They no longer
+appear in ``STILL_REFUSED`` below; everything else here is unchanged.
 
 Failure analysis (reproduced live at HEAD against the pinned GHC 9.14.1
 source, gate verdict vs oracle ``ghc``): the impurity scan ran over
@@ -22,9 +29,11 @@ is quotation data, and the frontend rejects that ``compile_fail`` test
 with the golden ``GHC-95774`` diagnostic itself once admitted. Genuine
 compile-time effects keep refusing: ``runIO`` inside an executed
 ``$(...)`` (``T2700``, ``T2222``, ``GadtConSigs_th_pprint1`` and 30
-more), unknown quasi-quoters (``QQInQuote``, ``T13473``), runtime
-``runQ`` (``T10734`` and 19 more), and FFI module imports (``T3319``,
-``TH_foreignInterruptible``).
+more), unknown quasi-quoters (``QQInQuote``, ``T13473``), and FFI
+module imports (``T3319``, ``TH_foreignInterruptible``). Bare
+runtime-position ``runQ`` with no executable splice is no
+compile-time effect (``T10734`` and 16 more); those moved to the
+Slot-5 triad, which pins their admission.
 
 The defect (fixed in ``PureThPhaseHook.java`` plus the new
 ``PureThQuoteMask.java``): ``findImpurityWithDefines`` scanned the
@@ -39,10 +48,11 @@ empty-splice and unclosed-quasiquote checks keep their exact verdicts.
 
 Regression legs: the exact failing-first shapes -- the three flipped
 files refused before the fix with the recorded category/symbol and
-admit after; every other cluster member (86 files incl. the ``wasm``
-helper) refuses identically before and after; crafted nested
-executables, unclosed quotes, empty splices, and binder-plus-real-use
-shapes refuse; the banned table and refusal format are untouched.
+admit after; every other cluster member (69 files after the Slot-5
+move of the 17 runtime-only ``runQ`` members) refuses identically
+before and after; crafted nested executables, unclosed quotes, empty
+splices, and binder-plus-real-use shapes refuse; the banned table
+and refusal format are untouched.
 
 Positive (+) legs: the real pinned ``T3467`` / ``T4124`` sources admit
 through the real gate and the real frontend emits JSTG for both; the
@@ -55,7 +65,7 @@ Negative (-) legs: ``runIO`` hidden in a nested ``$(...)`` inside a
 quotation still refuses; unknown quoters nested in quotations still
 report by name; unclosed quotations and empty splices fail closed;
 a local binder does not hide a real banned use in an executed splice;
-all 86 non-remediated cluster files still refuse with attribution.
+all 69 non-remediated cluster files still refuse with attribution.
 
 Execution note: gate legs run one ``javac`` + one ``java`` probe over
 the built classes (milliseconds per file); frontend legs run the real
@@ -63,7 +73,10 @@ the built classes (milliseconds per file); frontend legs run the real
 excluded: the 33 genuine compile-time-``runIO`` regressions and the
 other true positives stay refused (hermetic policy intact; the
 frontend evaluates ``runIO`` today, so admitting those would bless
-unhermetic builds -- out of scope for this slot).
+unhermetic builds -- out of scope for this slot). The 17
+runtime-only ``runQ`` members moved with their verdicts, not their
+coverage: the Slot-5 triad pins their admission on all three gate
+mirrors plus crafted boundary shapes.
 """
 
 import os
@@ -100,7 +113,6 @@ STILL_REFUSED = (
     ("GadtConSigs_th_pprint1.hs", "CatRunIO", "runIO"),
     ("QQInQuote.hs", "CatRunIO", "quasiquoter"),
     ("QQTopError.hs", "CatRunIO", "quasiquoter"),
-    ("T10734.hs", "CatRunIO", "runQ"),
     ("T10828.hs", "CatRunIO", "runIO"),
     ("T10891.hs", "CatRunIO", "runIO"),
     ("T11341.hs", "CatRunIO", "runIO"),
@@ -117,39 +129,27 @@ STILL_REFUSED = (
     ("T17305.hs", "CatRunIO", "runIO"),
     ("T17688a.hs", "CatRunIO", "runIO"),
     ("T17688b.hs", "CatRunIO", "runIO"),
-    ("T19363.hs", "CatRunIO", "runQ"),
     ("T19373.hs", "CatRunIO", "runQ"),
     ("T19709c.hs", "CatRunIO", "runIO"),
     ("T20454.hs", "CatRunIO", "runQ"),
     ("T21077_Lib.hs", "CatRunIO", "runIO"),
     ("T21077.hs", "CatRunIO", "runIO"),
-    ("T21942.hs", "CatRunIO", "runQ"),
     ("T2222.hs", "CatRunIO", "runIO"),
     ("T22818.hs", "CatRunIO", "runIO"),
     ("T22819.hs", "CatRunIO", "runIO"),
     ("T23309.hs", "CatRunIO", "runIO"),
     ("T23378.hs", "CatRunIO", "runIO"),
-    ("T23927.hs", "CatRunIO", "runQ"),
-    ("T23954.hs", "CatRunIO", "runQ"),
-    ("T23962.hs", "CatRunIO", "runQ"),
-    ("T23968.hs", "CatRunIO", "runQ"),
-    ("T23971.hs", "CatRunIO", "runQ"),
-    ("T23986.hs", "CatRunIO", "runQ"),
-    ("T24111.hs", "CatRunIO", "runQ"),
     ("T24299.hs", "CatRunIO", "runIO"),
-    ("T24308.hs", "CatRunIO", "runQ"),
     ("T24997.hs", "CatRunIO", "runQ"),
     ("T25083_A.hs", "CatRunIO", "runIO"),
     ("T25083_B.hs", "CatRunIO", "runIO"),
     ("T25252.hs", "CatForeignPtr", "Foreign.StablePtr"),
-    ("T25256.hs", "CatRunIO", "runQ"),
     ("T2700.hs", "CatRunIO", "runIO"),
     ("T3319.hs", "CatForeignPtr", "Foreign.Ptr"),
     ("T4135.hs", "CatRunIO", "runIO"),
     ("T4188.hs", "CatRunIO", "runIO"),
     ("T5037.hs", "CatRunIO", "runIO"),
     ("T5362.hs", "CatRunIO", "runIO"),
-    ("T7064a.hs", "CatRunIO", "runQ"),
     ("T8761.hs", "CatRunIO", "runIO"),
     ("T8884.hs", "CatRunIO", "runIO"),
     ("T8953.hs", "CatRunIO", "runIO"),
@@ -157,11 +157,9 @@ STILL_REFUSED = (
     ("T9262.hs", "CatRunIO", "runIO"),
     ("T9692.hs", "CatRunIO", "runIO"),
     ("T9738.hs", "CatRunIO", "runIO"),
-    ("TH_ExplicitForAllRules_a.hs", "CatRunIO", "runQ"),
     ("TH_foreignCallingConventions.hs", "CatRunIO", "runIO"),
     ("TH_foreignInterruptible.hs", "CatForeignPtr", "Foreign.Ptr"),
     ("TH_fun_par.hs", "CatRunIO", "runIO"),
-    ("TH_MultilineStrings.hs", "CatRunIO", "runQ"),
     ("TH_PprStar.hs", "CatRunIO", "runIO"),
     ("TH_reifyDecl1.hs", "CatRunIO", "runIO"),
     ("TH_reifyDecl2.hs", "CatRunIO", "runIO"),
@@ -180,8 +178,6 @@ STILL_REFUSED = (
     ("TH_runIO.hs", "CatRunIO", "runIO"),
     ("TH_StringPrimL.hs", "CatForeignPtr", "Addr#"),
     ("TH_unresolvedInfix.hs", "CatRunIO", "runQ"),
-    ("TH_viewPatPrint.hs", "CatRunIO", "runQ"),
-    ("TH_where.hs", "CatRunIO", "runQ"),
     ("wasm/T25473B.hs", "CatRunIO", "runIO"),
 )
 

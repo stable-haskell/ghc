@@ -1773,9 +1773,60 @@ def _pureth_find_quasi(source: str) -> str | None:
 
 def pureth_has_splice_markers(source: str) -> bool:
     """Whether the source carries any splice or quotation marker
-    (mirrors ``hasSpliceMarkers``)."""
+    (mirrors ``hasSpliceMarkers``). A single-dollar ``$name`` splice
+    counts as well; a false positive only costs a scan."""
     return (any(tok in source for tok in PURETH_SPLICE_TOKENS)
+            or _pureth_has_dollar_name(source)
             or _pureth_find_quasi(source) is not None)
+
+
+def _pureth_has_dollar_name(source: str) -> bool:
+    """Whether the source carries a single-dollar ``$name`` splice:
+    a ``$`` followed by a name-start character (mirrors
+    ``hasDollarNameSplice``)."""
+    for i in range(len(source) - 1):
+        if source[i] == "$" and (
+                ("a" <= source[i + 1] <= "z")
+                or ("A" <= source[i + 1] <= "Z")
+                or source[i + 1] == "_"):
+            return True
+    return False
+
+
+def pureth_has_executable_splice(gate: str) -> bool:
+    """Whether the gate text carries a compile-time splice position.
+
+    Mirrors ``hasExecutableSplice``.
+    See Note [PureTH splice-scoped admission].
+    An untyped ``$(...)`` or typed ``$$(...)`` splice, a
+    single-dollar ``$name`` splice, or a top-level ``do`` line, which
+    the oracle parses as a declaration splice. Bracket quotations on
+    their own are data, and quasi-quoters need no clause: an unknown
+    one fails closed in the quoter check first, while a blessed one
+    executes nothing the banned table polices. Runs on the
+    dependency-stripped raw source (this lane documents the raw-text
+    boundary); strings or comments can only over-trigger toward a
+    scan, never toward a wrong admission, because the banned table
+    still judges every executable unit.
+    """
+    n = len(gate)
+    i = 0
+    while i < n:
+        if gate[i] == "$" and i + 1 < n:
+            following = gate[i + 1]
+            if following == "(":
+                return True
+            if following == "$" and i + 2 < n and gate[i + 2] == "(":
+                return True
+            if ("a" <= following <= "z") or ("A" <= following <= "Z") \
+                    or following == "_":
+                return True
+        i += 1
+    for line in gate.split("\n"):
+        if line.startswith("do") and (len(line) == 2
+                                      or not _pureth_is_token_char(line[2])):
+            return True
+    return False
 
 
 def _pureth_has_empty_splice(source: str) -> bool:
@@ -1876,9 +1927,14 @@ def pureth_find_impurity(source: str) -> tuple[str, str] | None:
     ``(category, symbol)`` (mirrors ``findImpurity`` over raw source).
     ``None`` means the source is clean for hermetic splice expansion."""
     gate = _pureth_strip_sandboxed_deps(source)
-    for category, token in PURETH_BANNED_TOKENS:
-        if _pureth_token_hit(token, gate):
-            return (category, token)
+    # See Note [PureTH splice-scoped admission] in
+    # ``frontend/src/GhcJvm/Frontend/PureThSplice.hs``: units with no
+    # executable splice position skip the banned table; ill-scoped
+    # shapes and unknown quoters still fail closed below.
+    if pureth_has_executable_splice(gate):
+        for category, token in PURETH_BANNED_TOKENS:
+            if _pureth_token_hit(token, gate):
+                return (category, token)
     quoter = _pureth_find_quasi(gate)
     if quoter is not None and quoter not in PURETH_BLESSED_QUOTERS:
         return ("CatRunIO", "quasiquoter " + quoter)

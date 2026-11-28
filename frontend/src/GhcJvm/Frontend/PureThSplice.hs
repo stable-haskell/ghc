@@ -168,6 +168,7 @@ module GhcJvm.Frontend.PureThSplice
   , hasSpliceMarkers
   , hasEmptySplice
   , hasUnclosedQuasi
+  , hasExecutableSplice
   , hasNestedTyped
   , pureDeclBuilders
   , pureEnvQueries
@@ -260,12 +261,25 @@ spliceTokens =
   ]
 
 -- | Whether the source carries any splice or quotation marker. A
--- quasi-quote @[name|...|]@ counts as a marker as well. Substring
--- matching is safe here: a false positive only costs an impurity
--- scan, never a wrong refusal.
+-- quasi-quote @[name|...|]@ counts as a marker as well, as does a
+-- single-dollar @$name@ splice (which carries no parenthesis for
+-- the token table to see). Substring matching is safe here: a
+-- false positive only costs an impurity scan, never a wrong
+-- refusal.
 hasSpliceMarkers :: String -> Bool
 hasSpliceMarkers source =
-  any (`isInfixOf` source) spliceTokens || hasQuasiQuote source
+  any (`isInfixOf` source) spliceTokens || hasDollarNameSplice source || hasQuasiQuote source
+
+-- | Whether the source carries a single-dollar @$name@ splice: a
+-- @$@ followed by a name-start character. @$(@, @$$(@, operator
+-- sections, and a trailing @$@ never match, so only real splice
+-- positions mark the unit.
+hasDollarNameSplice :: String -> Bool
+hasDollarNameSplice [] = False
+hasDollarNameSplice [_] = False
+hasDollarNameSplice ('$' : c : _)
+  | isSpliceNameStart c = True
+hasDollarNameSplice (_ : rest) = hasDollarNameSplice rest
 
 -- | Whether the source carries a quasi-quote @[name|...|]@ with a
 -- (possibly unknown) quoter name.
@@ -553,6 +567,51 @@ stripSandboxedDeps = go Nothing
       ('"' : ds) -> Just (reverse acc, ds)
       (d : ds) -> lexDepLit (d : acc) ds
 
+-- Note [PureTH splice-scoped admission]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- The impurity scan used to fire on banned tokens anywhere in the
+-- unit, including positions that can never execute at compile time:
+-- a @runQ@ in a runtime @main@, or a quoted name inside quotation
+-- data, refused the whole unit even when it carried no executable
+-- splice position at all. Elaborating a quotation never runs the
+-- quoted code, and runtime code runs on the target, not at compile
+-- time -- so with no splice to expand, no hermetic evaluation can
+-- occur and the banned table has nothing to police. The gate now
+-- skips the banned-token scan for units with no executable splice
+-- position ('hasExecutableSplice': @$(...)@, @$$(...)@, @$name@, or
+-- a top-level @do@ declaration splice, which the oracle parses as a
+-- splice). Ill-scoped shapes (the empty splice, the unclosed
+-- quasi-quote) and unknown quasi-quoters keep failing closed first:
+-- they are malformed or unverifiable regardless of splices, and a
+-- blessed quoter executes nothing the banned table polices. The
+-- verdict order is otherwise unchanged, so every previously refused
+-- executable splice refuses identically.
+hasExecutableSplice :: String -> Bool
+hasExecutableSplice gate = hasDollarSplice gate || hasTopDo gate
+  where
+    hasDollarSplice [] = False
+    hasDollarSplice ('$' : '(' : _) = True
+    hasDollarSplice ('$' : '$' : '(' : _) = True
+    hasDollarSplice ('$' : c : _)
+      | isSpliceNameStart c = True
+    hasDollarSplice (_ : rest) = hasDollarSplice rest
+    -- A @do@ line at column zero is a declaration splice. Runtime
+    -- @do@ blocks are indented or follow @=@ on the same line, and
+    -- quotation bodies never start a line at column zero with @do@
+    -- in real programs; a stray match only costs a scan, never a
+    -- wrong admission, because the banned table still judges the
+    -- executable unit.
+    hasTopDo src = any isDoLine (lines src)
+    isDoLine ('d' : 'o' : rest) = case rest of
+      [] -> True
+      (c : _) -> not (isTokenChar c)
+    isDoLine _ = False
+
+-- | First character of a single-dollar splice name.
+isSpliceNameStart :: Char -> Bool
+isSpliceNameStart c =
+  (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || c == '_'
+
 -- | 'findImpurity' over caller-supplied command-line defines
 -- (@-DNAME@, @-DNAME=body@): predefined names decide '#ifdef' /
 -- '#ifndef' exactly as the oracle's command line does. The empty
@@ -569,7 +628,10 @@ findImpurityWithDefines predefined =
 findImpurityWithEnvDefines :: [(String, Maybe String)] -> String -> Maybe ImpurityHit
 findImpurityWithEnvDefines predefined source = case cppErrorOf predefined [] source of
   Just msg -> Just (cppErrorHit msg)
-  Nothing -> case firstTokenHit bannedTokens gate of
+  -- See Note [PureTH splice-scoped admission]: units with no
+  -- executable splice position skip the banned table; ill-scoped
+  -- shapes and unknown quoters still fail closed below.
+  Nothing -> case (if hasExecutableSplice gate then firstTokenHit bannedTokens gate else Nothing) of
     Just hit -> Just hit
     Nothing -> case findQuasi gate of
       Just name ->
@@ -2815,7 +2877,10 @@ expandCppForGateFull predefined funcs source =
 findImpurityWithFullEnv :: [(String, Maybe String)] -> FuncEnv -> String -> Maybe ImpurityHit
 findImpurityWithFullEnv predefined funcs source = case cppErrorOf predefined funcs source of
   Just msg -> Just (cppErrorHit msg)
-  Nothing -> case firstTokenHit bannedTokens gate of
+  -- See Note [PureTH splice-scoped admission]: units with no
+  -- executable splice position skip the banned table; ill-scoped
+  -- shapes and unknown quoters still fail closed below.
+  Nothing -> case (if hasExecutableSplice gate then firstTokenHit bannedTokens gate else Nothing) of
     Just hit -> Just hit
     Nothing -> case findQuasi gate of
       Just name ->

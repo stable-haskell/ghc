@@ -19,11 +19,20 @@ cost (residual, shared with 1300+ run-lane timeouts across suites --
 out of scope for this slot; no deadline is touched):
 
 * 20 entry-impure (``CatRunIO``/``CatForeignImport``/
-  ``CatForeignPtr`` in the entry module, e.g. ``th:T10734``,
+  ``CatForeignPtr`` in the entry module, e.g. ``th:T2700``,
   ``th:T16180``),
 * 2 helper-impure behind a pure entry (``th:T25083`` helpers,
   ``th:T7064a``),
 * 48 pure-admitted (e.g. ``th:Lift_ByteArray``).
+
+Slot-5 follow-up (Batch 67): the former ``th:T10734`` exemplar now
+admits the gate on purpose -- its ``runQ`` calls run at program
+runtime and the unit carries no executable splice position (see
+Note [PureTH splice-scoped admission] and
+``tests/foundation/test_pixel_th_cluster_triad.py``). The
+entry-impure exemplar below is ``th:T2700`` (``runIO`` inside an
+executed ``$(...)``), which keeps refusing fast with the same
+category and timing contract.
 
 The defect: the fast-fail plumbing was missing on both JVM lanes.
 ``PureThPhaseHook`` existed with full entry+sibling coverage but was
@@ -98,7 +107,7 @@ FAST_FAIL_WALL_S = 20.0
 # Corpus rows: (test id, staged files, expectation). Expectations are
 # verdict classes, never golden text: both lanes must refuse/admit
 # identically without byte-coupled diagnostics.
-IMPURE_ENTRY = ("th:T10734", ["T10734.hs"], "CatRunIO")
+IMPURE_ENTRY = ("th:T2700", ["T2700.hs"], "CatRunIO")
 IMPURE_ENTRY_FFI = ("th:T16180", ["T16180.hs"], "CatForeignImport")
 IMPURE_HELPERS = ("th:T25083",
                   ["T25083.hs", "T25083_A.hs", "T25083_B.hs"], "CatRunIO")
@@ -152,7 +161,7 @@ def _have_toolchain():
             and COMPILER_CLASSES.is_dir() and RTS_CLASSES.is_dir()
             and VALIDATOR_CLASSES.is_dir()
             and PINNED_SRC.is_dir()
-            and (PINNED_SRC / TH_DIR / "T10734.hs").is_file())
+            and (PINNED_SRC / TH_DIR / "T2700.hs").is_file())
 
 
 def _import_ghc_jvm():

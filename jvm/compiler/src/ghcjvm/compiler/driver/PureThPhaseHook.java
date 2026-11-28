@@ -3209,7 +3209,10 @@ public final class PureThPhaseHook implements DriverPhaseHooks {
 
   /**
    * Whether the source carries any splice or quotation marker. A
-   * quasi-quote {@code [name|...|]} counts as a marker as well.
+   * quasi-quote {@code [name|...|]} counts as a marker as well, as
+   * does a single-dollar {@code $name} splice (which carries no
+   * parenthesis for the token table to see). A false positive only
+   * costs a scan, never a wrong refusal.
    */
   public static boolean hasSpliceMarkers(String source) {
     Objects.requireNonNull(source, "source");
@@ -3218,7 +3221,26 @@ public final class PureThPhaseHook implements DriverPhaseHooks {
         return true;
       }
     }
+    if (hasDollarNameSplice(source)) {
+      return true;
+    }
     return findQuasiQuoter(source) != null;
+  }
+
+  /**
+   * Whether the source carries a single-dollar {@code $name} splice:
+   * a {@code $} followed by a name-start character. {@code $(},
+   * {@code $$(}, operator sections, and trailing {@code $} never
+   * match, so only real splice positions mark the unit.
+   */
+  static boolean hasDollarNameSplice(String source) {
+    Objects.requireNonNull(source, "source");
+    for (int i = 0; i + 1 < source.length(); i++) {
+      if (source.charAt(i) == '$' && isSpliceNameStart(source.charAt(i + 1))) {
+        return true;
+      }
+    }
+    return false;
   }
 
   /**
@@ -3400,10 +3422,19 @@ public final class PureThPhaseHook implements DriverPhaseHooks {
     // GhcJvm.Frontend.PureThSplice}.
     String gate = PureThQuoteMask.maskInertQuoteRegions(
         expandCppForGate(predefined, stripSandboxedDeps(source)));
-    for (BannedToken banned : BANNED_TOKENS) {
-      if (tokenHit(banned.token(), gate)) {
-        return Optional.of(
-            new ImpurityHit(banned.category(), banned.token(), banned.remediation()));
+    // Splice-scoped admission: banned tokens in runtime-only or
+    // quotation-data positions never execute at compile time, so a
+    // unit with no executable splice position skips the banned table
+    // outright. Ill-scoped shapes and unknown quasi-quoters already
+    // failed closed above.
+    // See Note [PureTH splice-scoped admission] in {@code
+    // GhcJvm.Frontend.PureThSplice}.
+    if (hasExecutableSplice(gate)) {
+      for (BannedToken banned : BANNED_TOKENS) {
+        if (tokenHit(banned.token(), gate)) {
+          return Optional.of(
+              new ImpurityHit(banned.category(), banned.token(), banned.remediation()));
+        }
       }
     }
     String quoter = findQuasiQuoter(gate);
@@ -3413,6 +3444,52 @@ public final class PureThPhaseHook implements DriverPhaseHooks {
               + " use one of sql, regex, uri, fmt"));
     }
     return findIllScoped(gate);
+  }
+
+  /**
+   * Whether the masked gate text carries a compile-time splice
+   * position: an untyped {@code $(...)} or typed {@code $$(...)}
+   * splice, a single-dollar {@code $name} splice (nested ones
+   * execute while elaborating the enclosing quotation, so every
+   * depth counts), or a top-level {@code do} line, which the oracle
+   * parses as a declaration splice. Bracket quotations on their own
+   * are data, and quasi-quoters need no clause here: an unknown one
+   * fails closed in the quoter check first, while a blessed one
+   * executes nothing the banned table polices. Runs on the masked
+   * gate text, where strings, comments, and quotation bodies are
+   * already blank and newlines are preserved, so only real code
+   * positions count. See Note [PureTH splice-scoped admission] in
+   * {@code GhcJvm.Frontend.PureThSplice}.
+   */
+  static boolean hasExecutableSplice(String maskedGate) {
+    Objects.requireNonNull(maskedGate, "maskedGate");
+    int n = maskedGate.length();
+    for (int i = 0; i < n; i++) {
+      char c = maskedGate.charAt(i);
+      if (c == '$' && i + 1 < n) {
+        char d = maskedGate.charAt(i + 1);
+        if (d == '(') {
+          return true;
+        }
+        if (d == '$' && i + 2 < n && maskedGate.charAt(i + 2) == '(') {
+          return true;
+        }
+        if (isSpliceNameStart(d)) {
+          return true;
+        }
+      }
+      if (c == 'd' && (i == 0 || maskedGate.charAt(i - 1) == '\n')
+          && maskedGate.startsWith("do", i)
+          && (i + 2 >= n || !isTokenChar(maskedGate.charAt(i + 2)))) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  /** First character of a single-dollar splice name. */
+  private static boolean isSpliceNameStart(char c) {
+    return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || c == '_';
   }
 
   /**
