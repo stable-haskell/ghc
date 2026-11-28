@@ -1350,10 +1350,15 @@ public final class Main {
           if (id == null || id.module() == null || id.ord() >= 0) {
             continue;
           }
+          // See Note [Linker entry roots survive pruning] below (same
+          // entry shape as entryRootBinderKeys: the :Main wrapper plus
+          // the user-facing Main entry the linker resolves by name).
+          boolean entryModule =
+              ":Main".equals(id.module()) || "Main".equals(id.module());
           if (!"v".equals(id.ns())
               || !"binding".equals(id.entity())
               || !"main".equals(id.unit())
-              || !":Main".equals(id.module())
+              || !entryModule
               || !"main".equals(id.name())) {
             continue;
           }
@@ -1461,9 +1466,25 @@ public final class Main {
   /**
    * Identity keys of the entry-shaped binders over parsed documents:
    * the same shape {@link #recordEntry} requires (a value-namespace,
-   * ord-less {@code :Main.main} binding). The declaring modules of
-   * these binders seed {@link #reachableModules}; the keys themselves
-   * seed {@link #reachableBinderKeys}.
+   * ord-less {@code :Main.main} binding), plus the user-facing {@code
+   * Main.main} the link lane resolves as the program entry. The
+   * declaring modules of these binders seed {@link #reachableModules};
+   * the keys themselves seed {@link #reachableBinderKeys}.
+   *
+   * <p>Note [Linker entry roots survive pruning]
+   * ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+   * The RTS entry wrapper ({@code :Main.main}) calls the run-wrapped
+   * body ({@code Main.main4}) directly, bypassing the user-facing
+   * {@code Main.main} binding, so no verdict reference ever reaches
+   * {@code Main.main} -- yet the link lane resolves the requested
+   * entry by (module, name) from the emitted manifest ({@code
+   * Linker.findEntry}: "the launcher asks for Main.main"). Pruning an
+   * unreferenced {@code Main.main} keeps every verdict edge but drops
+   * the entry itself, and the link then refuses with "no exported
+   * binding Main.main". Seeding matches the exact entry shape (main
+   * unit, value namespace, ord-less {@code main} in {@code Main} or
+   * {@code :Main}): over-approximating only retains one extra
+   * top-level binding, and absent shapes seed nothing.
    */
   static Set<String> entryRootBinderKeys(Map<String, Doc> program) {
     Set<String> roots = new LinkedHashSet<>();
@@ -1477,10 +1498,13 @@ public final class Main {
           if (id == null || id.module() == null || id.ord() >= 0) {
             continue;
           }
+          // See Note [Linker entry roots survive pruning] above.
+          boolean entryModule =
+              ":Main".equals(id.module()) || "Main".equals(id.module());
           if (!"v".equals(id.ns())
               || !"binding".equals(id.entity())
               || !"main".equals(id.unit())
-              || !":Main".equals(id.module())
+              || !entryModule
               || !"main".equals(id.name())) {
             continue;
           }

@@ -24,6 +24,7 @@ import ghcjvm.compiler.Jstg.LitE;
 import ghcjvm.compiler.Jstg.Op;
 import ghcjvm.compiler.Jstg.OpE;
 import ghcjvm.compiler.Jstg.Rep;
+import ghcjvm.compiler.Jstg.Rhs;
 import ghcjvm.compiler.Jstg.StringItem;
 import ghcjvm.compiler.Jstg.TickE;
 import ghcjvm.compiler.Jstg.TyConEntry;
@@ -1231,9 +1232,134 @@ public final class Admission {
         }
       }
     } catch (Refusal r) {
-      return new Verdict(bind.binder().id(), r.getMessage(), Set.copyOf(c.refs));
+      // See Note [Refused bindings keep observable body references] below.
+      return new Verdict(bind.binder().id(), r.getMessage(), refusedRefs(bind, c.refs));
     }
     return new Verdict(bind.binder().id(), null, Set.copyOf(c.refs));
+  }
+
+  /**
+   * Note [Refused bindings keep observable body references]
+   * ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+   * A refused binding is still emitted (as a manifest-recorded stub the
+   * main loop retries around; see Note [Refused bindings stay reachable]
+   * in Main), so its verdict references must cover every body reference
+   * the program can observe: the link-lane reachability walk retains
+   * exactly the referenced binders, and a pruned document missing one
+   * fails JstgVerify capture checking. Checking collects references as
+   * it goes, so any refusal -- a missing module ("value/call X ... not
+   * in the program"), a missing binding, a tick, an arity mismatch --
+   * used to truncate the verdict to whatever was visited before the
+   * throw. The walk then lost the unvisited edges and pruned live
+   * dependencies (a top-level closure kept while its callee was dropped,
+   * e.g. Main.main1 surviving without Main.main2, and the th/ splice
+   * closures hanging off them).
+   *
+   * Generalizes Note [Tick refusals keep body references] (which keeps
+   * checking through the tick body so a nested refusal refines the
+   * message; that behavior is unchanged): on every check-time refusal
+   * the verdict unions the checked references with the binding's
+   * syntactic body references that resolve to a program binder. Keys
+   * with no binder anywhere in the program stay out, so "program
+   * binding X not found" still carries no refs and dangling input
+   * never resolves to a silent edge. Admitted verdicts are untouched.
+   */
+  private Set<String> refusedRefs(Bind bind, Set<String> checked) {
+    Set<String> out = new LinkedHashSet<>(checked);
+    Set<String> defined = new LinkedHashSet<>();
+    for (Map<String, Doc> docs : List.of(program, overlayProgram)) {
+      for (Doc d : docs.values()) {
+        if (d == null || d.bindings() == null) {
+          continue;
+        }
+        for (Item item : d.bindings()) {
+          // Mirror the top-index universe: group binds plus string
+          // items both name program binders the walk can retain.
+          if (item instanceof BindGroup g) {
+            for (Bind b : g.binds()) {
+              if (b.binder() != null && b.binder().id() != null) {
+                defined.add(b.binder().id().key());
+              }
+            }
+          } else if (item instanceof StringItem s) {
+            if (s.binder() != null && s.binder().id() != null) {
+              defined.add(s.binder().id().key());
+            }
+          }
+        }
+      }
+    }
+    for (String key : bodyKeys(bind.rhs())) {
+      if (defined.contains(key)) {
+        out.add(key);
+      }
+    }
+    return Set.copyOf(out);
+  }
+
+  /**
+   * Every non-local identity key the right-hand side can observe,
+   * syntactically. Scope is ignored on purpose: callers intersect
+   * with the binders the program actually defines, so the set can
+   * only name real program edges, never more.
+   */
+  private static Set<String> bodyKeys(Rhs rhs) {
+    Set<String> out = new LinkedHashSet<>();
+    if (rhs instanceof Closure c) {
+      for (Ident f : c.free()) {
+        noteKey(out, f);
+      }
+      exprKeys(c.body(), out);
+    } else if (rhs instanceof ConRhs cr) {
+      argKeys(cr.args(), out);
+    }
+    return out;
+  }
+
+  private static void exprKeys(Expr e, Set<String> out) {
+    if (e instanceof App a) {
+      noteKey(out, a.fun());
+      argKeys(a.args(), out);
+    } else if (e instanceof ConE c) {
+      argKeys(c.args(), out);
+    } else if (e instanceof OpE o) {
+      argKeys(o.args(), out);
+    } else if (e instanceof LitE) {
+      // No variable references.
+    } else if (e instanceof CaseE c) {
+      exprKeys(c.scrut(), out);
+      for (Alt alt : c.alts()) {
+        exprKeys(alt.rhs(), out);
+      }
+    } else if (e instanceof LetE l) {
+      for (Bind b : l.binds()) {
+        if (b.rhs() instanceof Closure c) {
+          for (Ident f : c.free()) {
+            noteKey(out, f);
+          }
+          exprKeys(c.body(), out);
+        } else if (b.rhs() instanceof ConRhs cr) {
+          argKeys(cr.args(), out);
+        }
+      }
+      exprKeys(l.body(), out);
+    } else if (e instanceof TickE t) {
+      exprKeys(t.body(), out);
+    }
+  }
+
+  private static void argKeys(List<Arg> args, Set<String> out) {
+    for (Arg a : args) {
+      if (a instanceof VarArg v) {
+        noteKey(out, v.id());
+      }
+    }
+  }
+
+  private static void noteKey(Set<String> out, Ident id) {
+    if (id != null && !id.isLocal()) {
+      out.add(id.key());
+    }
   }
 
   enum Local { VALUE, CON_VALUE, JOIN, FUNCTION, THUNK, FUN_VALUE }
