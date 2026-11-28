@@ -224,6 +224,28 @@ encMsub64 rd rn rm ra =
 encAsr64 :: Word8 -> Word8 -> Word32 -> Word32
 encAsr64 rd rn sh = 0x93400000 .|. ((sh .&. 0x3F) `shiftL` 16) .|. (63 `shiftL` 10) .|. ((fromIntegral rn .&. 0x1F) `shiftL` 5) .|. (fromIntegral rd .&. 0x1F)
 
+-- Note [General variable shifts]
+-- GHC 9.14 emits @uncheckedShiftL#@\/@uncheckedShiftRL#@ (Word#) and
+-- @uncheckedIShiftL#@\/@uncheckedIShiftRA#@\/@uncheckedIShiftRL#@ (Int#)
+-- with variable counts (e.g. tier2 @bytestring-builder-binary@ word
+-- assembly); the legacy @uncheckedIShl#@\/@uncheckedIShr#@ spellings
+-- never occur but stay accepted as aliases. Literal counts use
+-- immediate shifts; variable counts use @LSLV@\/@LSRV@\/@ASRV@, whose
+-- counts are the low 6 bits -- the same mod-64 masking as WasmGC
+-- @i64.shl@ (INV-TEST-004 parity).
+--
+-- | @LSLV Xd, Xn, Xm@ (logical shift left by register).
+encLslv64 :: Word8 -> Word8 -> Word8 -> Word32
+encLslv64 rd rn rm = 0x9AC02000 .|. ((fromIntegral rm .&. 0x1F) `shiftL` 16) .|. ((fromIntegral rn .&. 0x1F) `shiftL` 5) .|. (fromIntegral rd .&. 0x1F)
+
+-- | @LSRV Xd, Xn, Xm@ (logical shift right by register).
+encLsrv64 :: Word8 -> Word8 -> Word8 -> Word32
+encLsrv64 rd rn rm = 0x9AC02400 .|. ((fromIntegral rm .&. 0x1F) `shiftL` 16) .|. ((fromIntegral rn .&. 0x1F) `shiftL` 5) .|. (fromIntegral rd .&. 0x1F)
+
+-- | @ASRV Xd, Xn, Xm@ (arithmetic shift right by register).
+encAsrv64 :: Word8 -> Word8 -> Word8 -> Word32
+encAsrv64 rd rn rm = 0x9AC02800 .|. ((fromIntegral rm .&. 0x1F) `shiftL` 16) .|. ((fromIntegral rn .&. 0x1F) `shiftL` 5) .|. (fromIntegral rd .&. 0x1F)
+
 -- | Inverted condition (for @CSET@ via @CSINC@).
 invCond :: Cond -> Cond
 invCond CondEQ = CondNE
@@ -465,15 +487,20 @@ emitPrimOp env ctx op args b = case (op, args) of
   ("xorI#", _) -> refuse "arity: xorI# wants 2 args"
   ("xor#", [a, c]) -> arith encEorReg64 a c b
   ("xor#", _) -> refuse "arity: xor# wants 2 args"
-  ("uncheckedIShl#", [a, c]) -> shiftOp True a c b
+  ("uncheckedIShl#", [a, c]) -> shiftOp encLslv64 encLsl64 a c b
   ("uncheckedIShl#", _) -> refuse "arity: uncheckedIShl# wants 2 args"
-  ("uncheckedIShr#", [a, c]) -> shiftOp False a c b
+  ("uncheckedIShr#", [a, c]) -> shiftOp encAsrv64 encAsr64 a c b
   ("uncheckedIShr#", _) -> refuse "arity: uncheckedIShr# wants 2 args"
-  ("uncheckedShiftRL#", [a, c]) -> do
-    b1 <- emitArgInto env ctx 9 a b
-    v <- argConst c
-    Right (emitW (encLsr64 0 9 (fromIntegral (v .&. 63))) b1)
+  ("uncheckedShiftL#", [a, c]) -> shiftOp encLslv64 encLsl64 a c b
+  ("uncheckedShiftL#", _) -> refuse "arity: uncheckedShiftL# wants 2 args"
+  ("uncheckedShiftRL#", [a, c]) -> shiftOp encLsrv64 encLsr64 a c b
   ("uncheckedShiftRL#", _) -> refuse "arity: uncheckedShiftRL# wants 2 args"
+  ("uncheckedIShiftL#", [a, c]) -> shiftOp encLslv64 encLsl64 a c b
+  ("uncheckedIShiftL#", _) -> refuse "arity: uncheckedIShiftL# wants 2 args"
+  ("uncheckedIShiftRA#", [a, c]) -> shiftOp encAsrv64 encAsr64 a c b
+  ("uncheckedIShiftRA#", _) -> refuse "arity: uncheckedIShiftRA# wants 2 args"
+  ("uncheckedIShiftRL#", [a, c]) -> shiftOp encLsrv64 encLsr64 a c b
+  ("uncheckedIShiftRL#", _) -> refuse "arity: uncheckedIShiftRL# wants 2 args"
   ("tagToEnum#", [a]) -> do
     b1 <- emitArgInto env ctx 0 a b
     Right b1
@@ -495,13 +522,16 @@ emitPrimOp env ctx op args b = case (op, args) of
     cmpOp cond a c b0 = do
       b1 <- evalBinOperands a c b0
       Right (emitW (encCset64 0 cond) (emitW (encCmpReg64 9 10) b1))
-    shiftOp isLeft a c b0 = do
-      b1 <- emitArgInto env ctx 9 a b0
-      v <- argConst c
-      let sh = fromIntegral (v .&. 63) :: Word32
-      Right (emitW (if isLeft then encLsl64 0 9 sh else encAsr64 0 9 sh) b1)
-    argConst (MLitArg lit) = litWord lit
-    argConst (MVarArg _) = refuse "shift amount must be a literal"
+    -- See Note [General variable shifts].
+    shiftOp encR encI a c b0 = case c of
+      MLitArg lit -> do
+        v <- litWord lit
+        b1 <- emitArgInto env ctx 9 a b0
+        let sh = fromIntegral (v .&. 63) :: Word32
+        Right (emitW (encI 0 9 sh) b1)
+      MVarArg _ -> do
+        b1 <- evalBinOperands a c b0
+        Right (emitW (encR 0 9 10) b1)
 
 -- ------------------------------------------------------------ expressions
 

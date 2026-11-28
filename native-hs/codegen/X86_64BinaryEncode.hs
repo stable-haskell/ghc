@@ -66,6 +66,9 @@ module X86_64BinaryEncode
   , encShlRI8
   , encSarRI8
   , encShrRI8
+  , encShlByCL
+  , encSarByCL
+  , encShrByCL
   , encSetCC
   , encMovzx8
   , encJmpRel32
@@ -448,6 +451,30 @@ encSarRI8 = shiftRI8 7
 -- | @shr dst,imm8@ (logical shift right): @\/5@.
 encShrRI8 :: Reg -> Word8 -> B.ByteString
 encShrRI8 = shiftRI8 5
+
+-- Note [General variable shifts]
+-- The count operand of @D3 \/digit@ is always @CL@; the caller stages
+-- the variable count there (see @MstgToX86_64Atoms.shiftOp@). Counts
+-- are the low 6 bits -- the same mod-64 masking as WasmGC @i64.shl@
+-- (INV-TEST-004 parity).
+--
+-- | Shared @0xD3 \/digit@ shift-by-CL form (64-bit).
+shiftByCL :: Int -> Reg -> B.ByteString
+shiftByCL digit dst =
+  rex True 0 0 (extBit dst)
+    <> B.pack [0xD3, modRM 3 digit (low3 dst)]
+
+-- | @shl dst,%cl@ (logical shift left by CL): @\/4@.
+encShlByCL :: Reg -> B.ByteString
+encShlByCL = shiftByCL 4
+
+-- | @sar dst,%cl@ (arithmetic shift right by CL): @\/7@.
+encSarByCL :: Reg -> B.ByteString
+encSarByCL = shiftByCL 7
+
+-- | @shr dst,%cl@ (logical shift right by CL): @\/5@.
+encShrByCL :: Reg -> B.ByteString
+encShrByCL = shiftByCL 5
 
 -- ------------------------------------------------------------ byte ops
 

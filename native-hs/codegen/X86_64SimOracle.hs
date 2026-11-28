@@ -789,6 +789,40 @@ execInsn mem cpu textOff textSize rip raw =
                         putArith cpu res cfS of_
                         setRip cpu ripNext
                         return ExecNext
+              0xD3 ->
+                if not w then bad "D3 group without REX.W"
+                else do
+                  mb <- atB xs 1
+                  let (md, regF, rmF) = splitRm mb
+                  if md /= 3 then bad "D3 memory form"
+                  else if regF /= 4 && regF /= 5 && regF /= 7 then bad "D3 group"
+                  else do
+                    cl <- getReg cpu 1
+                    let dst = fromIntegral rmF + (if bb then 8 else 0)
+                        ripNext = rip + fromIntegral rx + 2
+                        c = fromIntegral (cl .&. 63) :: Int
+                    a <- getReg cpu dst
+                    if c == 0
+                      then do
+                        setRip cpu ripNext
+                        return ExecNext
+                      else do
+                        let trio = case regF of
+                              4 ->
+                                let rs4 = a `shiftL` c
+                                    cf4 = testBit a (64 - c)
+                                 in (rs4, cf4, if c == 1 then testBit rs4 63 /= cf4 else False)
+                              5 ->
+                                (a `shiftR` c, testBit a (c - 1),
+                                  if c == 1 then testBit a 63 else False)
+                              _ ->
+                                (fromIntegral (shiftR (fromIntegral a :: Int64) c) :: Word64,
+                                  testBit a (c - 1), False)
+                            (res, cfS, of_) = trio
+                        setReg cpu dst res
+                        putArith cpu res cfS of_
+                        setRip cpu ripNext
+                        return ExecNext
               0xF7 ->
                 if not w then bad "F7 group without REX.W"
                 else do

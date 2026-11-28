@@ -692,6 +692,61 @@ progBitops =
             )
         ))
 
+-- | Variable-count shifts over the real GHC 9.14 primop names
+-- (@uncheckedShiftL#@\/@uncheckedShiftRL#@ and @uncheckedIShiftL#@\/
+-- @uncheckedIShiftRA#@\/@uncheckedIShiftRL#@). Amounts arrive as
+-- function parameters, so both the 0-pass and 6-pass runs must take
+-- the register-count path (@LSLV@\/@LSRV@\/@ASRV@); on
+-- @aarch64-darwin@ the Mach-O image live-runs to @125@.
+progVarShift :: Prog
+progVarShift =
+  ( "varShift"
+  , mkModule [] [] [fnItem shf, fnItem mainFn]
+  , "125\n"
+  )
+  where
+    shf =
+      gFn
+        "shf"
+        [lInt "v" 1, lInt "w" 2, lInt "u" 3, lInt "n" 4, lInt "m" 5]
+        ( mlet
+            (lInt "s1" 6)
+            (thunkRhs (iop "uncheckedShiftL#" [varA (lId "v" 1), varA (lId "n" 4)]))
+            ( mlet
+                (lInt "s2" 7)
+                (thunkRhs (iop "uncheckedShiftRL#" [varA (lId "w" 2), varA (lId "m" 5)]))
+                ( mlet
+                    (lInt "s3" 8)
+                    (thunkRhs (iop "uncheckedIShiftL#" [varA (lId "v" 1), varA (lId "n" 4)]))
+                    ( mlet
+                        (lInt "s4" 9)
+                        (thunkRhs (iop "uncheckedIShiftRA#" [varA (lId "u" 3), varA (lId "m" 5)]))
+                        ( mlet
+                            (lInt "s5" 10)
+                            (thunkRhs (iop "uncheckedIShiftRL#" [varA (lId "w" 2), varA (lId "m" 5)]))
+                            ( mlet
+                                (lInt "t1" 11)
+                                (thunkRhs (iop "+#" [varA (lId "s1" 6), varA (lId "s2" 7)]))
+                                ( mlet
+                                    (lInt "t2" 12)
+                                    (thunkRhs (iop "+#" [varA (lId "t1" 11), varA (lId "s3" 8)]))
+                                    ( mlet
+                                        (lInt "t3" 13)
+                                        (thunkRhs (iop "+#" [varA (lId "t2" 12), varA (lId "s4" 9)]))
+                                        (iop "+#" [varA (lId "t3" 13), varA (lId "s5" 10)])
+                                    )
+                                )
+                            )
+                        )
+                    )
+                )
+            )
+        )
+    -- Amounts 68 alias to 4 on every lane (@LSLV@ low 6 bits, @D3@ CL
+    -- masking, WasmGC @i64.shl@ mod 64), so @125@ also pins masking
+    -- parity across backends.
+    mainFn = gFn "main" [] (dcall "shf" [numA 3, numA 240, numA (-16), numA 68, numA 68])
+
 -- | Multi-module pair: @Lib.bmstg@ defines @libAdd7@, @Main.bmstg@ calls it.
 libModule :: MstgModule
 libModule =
@@ -810,6 +865,7 @@ allProgs =
   , progDiamond
   , progQuotRem
   , progBitops
+  , progVarShift
   ]
 
 -- | Compile one program (both opt levels, three targets), verify all

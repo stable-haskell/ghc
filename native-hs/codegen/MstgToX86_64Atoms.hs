@@ -152,9 +152,12 @@ import X86_64BinaryEncode
   , encPop
   , encPush
   , encRet
+  , encSarByCL
   , encSarRI8
   , encSetCC
+  , encShlByCL
   , encShlRI8
+  , encShrByCL
   , encShrRI8
   , encStoreM8
   , encSubRI32
@@ -512,12 +515,20 @@ emitPrimOp env ctx op args b = case (op, args) of
   ("xorI#", _) -> refuse "arity: xorI# wants 2 args"
   ("xor#", [a, c]) -> arith encXorRR a c b
   ("xor#", _) -> refuse "arity: xor# wants 2 args"
-  ("uncheckedIShl#", [a, c]) -> shiftOp encShlRI8 a c b
+  ("uncheckedIShl#", [a, c]) -> shiftOp encShlRI8 encShlByCL a c b
   ("uncheckedIShl#", _) -> refuse "arity: uncheckedIShl# wants 2 args"
-  ("uncheckedIShr#", [a, c]) -> shiftOp encSarRI8 a c b
+  ("uncheckedIShr#", [a, c]) -> shiftOp encSarRI8 encSarByCL a c b
   ("uncheckedIShr#", _) -> refuse "arity: uncheckedIShr# wants 2 args"
-  ("uncheckedShiftRL#", [a, c]) -> shiftOp encShrRI8 a c b
+  ("uncheckedShiftL#", [a, c]) -> shiftOp encShlRI8 encShlByCL a c b
+  ("uncheckedShiftL#", _) -> refuse "arity: uncheckedShiftL# wants 2 args"
+  ("uncheckedShiftRL#", [a, c]) -> shiftOp encShrRI8 encShrByCL a c b
   ("uncheckedShiftRL#", _) -> refuse "arity: uncheckedShiftRL# wants 2 args"
+  ("uncheckedIShiftL#", [a, c]) -> shiftOp encShlRI8 encShlByCL a c b
+  ("uncheckedIShiftL#", _) -> refuse "arity: uncheckedIShiftL# wants 2 args"
+  ("uncheckedIShiftRA#", [a, c]) -> shiftOp encSarRI8 encSarByCL a c b
+  ("uncheckedIShiftRA#", _) -> refuse "arity: uncheckedIShiftRA# wants 2 args"
+  ("uncheckedIShiftRL#", [a, c]) -> shiftOp encShrRI8 encShrByCL a c b
+  ("uncheckedIShiftRL#", _) -> refuse "arity: uncheckedIShiftRL# wants 2 args"
   ("tagToEnum#", [a]) -> do
     b1 <- emitArgInto env ctx RAX a b
     Right b1
@@ -541,12 +552,18 @@ emitPrimOp env ctx op args b = case (op, args) of
       let b2 = emitB (encCmpRR R10 R11) b1
           b3 = emitB (encSetCC cond RAX) b2
       Right (emitB (encMovzx8 RAX RAX) b3)
-    shiftOp enc a c b0 = do
-      b1 <- emitArgInto env ctx RAX a b0
-      v <- argConst c
-      Right (emitB (enc RAX (fromIntegral (v .&. 63))) b1)
-    argConst (MLitArg lit) = litWord lit
-    argConst (MVarArg _) = refuse "shift amount must be a literal"
+    -- See Note [General variable shifts] in X86_64BinaryEncode.
+    shiftOp encI encR a c b0 = case c of
+      MLitArg lit -> do
+        v <- litWord lit
+        b1 <- emitArgInto env ctx RAX a b0
+        Right (emitB (encI RAX (fromIntegral (v .&. 63))) b1)
+      MVarArg _ -> do
+        b1 <- emitArgInto env ctx RAX a b0
+        let b2 = emitB (encMovStore RAX RBP primScratchSlot) b1
+        b3 <- emitArgInto env ctx RCX c b2
+        let b4 = emitB (encMovLoad RAX RBP primScratchSlot) b3
+        Right (emitB (encR RAX) b4)
 
 -- ------------------------------------------------------------ expressions
 
