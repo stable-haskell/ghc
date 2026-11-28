@@ -90,6 +90,7 @@ import hashlib
 import json
 import os
 import re
+import shlex
 import shutil
 import signal
 import subprocess
@@ -970,16 +971,50 @@ def way_ineligible(test: dict, way: str) -> tuple[bool, str]:
 # "no profiling" and the test SKIPs honestly instead of burning its
 # budget on a predetermined ``FAIL:COMPILE``. A lane that later gains
 # profiling re-passes the probe and runs the tests again.
+# Note [Shell-quoted hc flags ride one token]
+#
+# Upstream ``.T`` flag strings are shell words: the testsuite driver
+# splices ``extra_hc_opts`` into a shell command line, so quoting is
+# significant -- ``-package "base(Prelude, Text.Printf as P')"`` is two
+# tokens (``-package`` plus the thinning), never five. A naive
+# whitespace split shreds such flags into garbage the compiler loudly
+# rejects (``Can't parse package flag: "base(Prelude,``), which owned
+# the ``rename/should_compile:T24732`` ``FAIL:COMPILE`` on
+# ``jvm-temurin/O2`` (the stock oracle passes the same test through
+# its shell lane). The same shredding hit every quoted carrier:
+# ``-this-unit-id="me"``, ``-with-rtsopts="..."``,
+# ``-package "containers (...)"``, ``-main-is "..."``.
+#
+# Tokenization is therefore shell-aware (:func:`shlex.split`, POSIX
+# mode): quote-free fragments split exactly as before (verified over
+# the whole catalog -- only quote-carrying fragments change), while
+# quoted flags ride as the single tokens upstream's shell produces.
+# An unbalanced fragment (``shlex`` ``ValueError``) is never a
+# refusal: it keeps the historical whitespace split so the driver
+# stays the loud judge of the raw tokens. Staging
+# (``stage_sources``) keeps its own existence-guarded whitespace
+# scan -- a multiword flag never names a file either way -- and run
+# opts (``ro_extra``) are a different lane, untouched.
+def _split_hc_flags(fragment) -> list[str]:
+    """Shell-aware tokenization of one ``hc`` flag fragment."""
+    text = str(fragment)
+    try:
+        return shlex.split(text)
+    except ValueError:
+        return text.split()
+
+
 def _effective_hc_extra(test: dict, ghcsource) -> list[str]:
     """File flags first, then per-test flags, exactly as upstream orders them."""
     file_flags, test_frags = _t_file_hc_opts(test, ghcsource)
-    out = [str(x) for frag in file_flags for x in frag.split()]
+    out = [str(x) for frag in file_flags for x in _split_hc_flags(frag)]
     if test_frags is None:
         hc = test.get("hc")
-        rest = (hc.split() if isinstance(hc, str) else [])
+        rest = (_split_hc_flags(hc) if isinstance(hc, str) else [])
         out += [str(x) for x in rest]
     else:
-        out += [str(x) for frag in test_frags for x in frag.split()]
+        out += [str(x) for frag in test_frags
+                for x in _split_hc_flags(frag)]
     return out
 
 
