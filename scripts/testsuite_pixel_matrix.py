@@ -902,38 +902,108 @@ def format_synthesized_summary(run):
     return _render_uniform_summary_block(run, tally, len(outcomes))
 
 
-def format_uniform_summary_text(run, counts=None):
-    """Uniform hover ``SUMMARY`` block for every run row.
+def _canonical_summary_tally(run, counts=None):
+    """Tally exact recorded outcomes into canonical summary buckets.
 
-    ``stock-ghc-oracle`` runs ingested from upstream ``runtests.py``
-    already carry a verbatim ``summary_text`` block: it is preserved
-    verbatim so the oracle's own words are never paraphrased.
-    ``jvm-temurin`` / ``jvm-graal`` runs without one (older
-    warm-worker shards, legacy stores) get an identical-format
-    structured block synthesized from exact recorded counts:
     *counts*, when given, is a raw-status ``->`` count mapping (as
     written by the matrix runner's ``summary.json``); otherwise the
-    run's own ``outcomes`` dict is tallied.  Either way the text
-    matches :func:`format_synthesized_summary` exactly (total tests,
-    expected passes, expected failures, unexpected passes,
-    unexpected failures split into runtime FAIL / FAIL:COMPILE /
-    FAIL:COMPILE_TIMEOUT, blocked, skipped, plus the
-    target/way/commit harness header), so hovering any row shows the
-    same apples-to-apples summary format.
+    run's own ``outcomes`` dict is tallied at weight 1 per test.
+    Returns ``(tally, total)`` where *tally* is the
+    :func:`_tally_summary_counts` bucket dict and *total* the number
+    of recorded tests.  Genuinely unknown statuses raise
+    ``ValueError`` via :func:`canonical_status` instead of silently
+    misreporting (fail closed).
     """
     run = run if isinstance(run, dict) else {}
-    stored = run.get("summary_text") or ""
-    if stored:
-        return stored
     if counts is None:
-        return format_synthesized_summary(run)
+        outcomes = run.get("outcomes") or {}
+        tally = _tally_summary_counts((status, 1)
+                                      for status in outcomes.values())
+        return tally, len(outcomes)
     tally = _tally_summary_counts((status, n)
                                   for status, n in
                                   (counts or {}).items())
-    return _render_uniform_summary_block(
-        run, tally, sum(tally[k] for k in (
-            "passed", "xpass", "xfail", "fail", "blocked",
-            "skipped", "notrun")))
+    return tally, sum(tally[k] for k in (
+        "passed", "xpass", "xfail", "fail", "blocked",
+        "skipped", "notrun"))
+
+
+def _render_canonical_summary_block(run, tally, total):
+    """Render the ONE canonical ``SUMMARY`` hover block (Lane 53).
+
+    Identical layout for every target (``stock-ghc-oracle``,
+    ``jvm-temurin``, ``jvm-graal``): the header names the target,
+    the canonical way-group title (:func:`way_group_title`, exact
+    compiler flags live on the matrix column header via
+    ``WAY_GROUP_FLAGS``) and the short commit; every count derives
+    from the exact recorded outcomes.  ``FAIL (runtime)`` is the
+    residual coarse FAIL after the ``FAIL:COMPILE`` and
+    ``FAIL:COMPILE_TIMEOUT`` splits; ``SKIPPED / NOT_RUN`` merges
+    both non-executed buckets.  The ``% of executed`` note divides
+    ``PASS`` by the executed denominator (``PASS + UNEXPECTED_PASS +
+    FAIL + BLOCKED`` -- everything that actually ran, excluding
+    ``EXPECTED_BROKEN`` / ``SKIPPED`` / ``NOT_RUN``); a zero
+    executed denominator renders ``n/a`` instead of dividing by zero.
+    """
+    run = run if isinstance(run, dict) else {}
+    target = run.get("target") or "?"
+    way = run.get("way")
+    title = (way_group_title(way_group_key(way))
+             if isinstance(way, str) and way else "?")
+    commit = _short_hash(run.get("commit", "")) if run.get("commit") else "?"
+    executed = (tally["passed"] + tally["xpass"] + tally["fail"]
+                + tally["blocked"])
+    if executed > 0:
+        exec_note = "(%.1f%% of executed)" % (
+            100.0 * tally["passed"] / executed)
+    else:
+        exec_note = "(n/a of executed)"
+
+    def num(n):
+        return "%d" % n if isinstance(n, int) else "%s" % n
+    # Fixed label column (23) keeps every target's block byte-aligned.
+    lines = [
+        "SUMMARY \u2014 %s / %s (%s)" % (target, title, commit),
+        "%-23s%7s" % ("Total catalog tests:", num(total)),
+        "%-23s%7s  %s" % ("PASS:", num(tally["passed"]), exec_note),
+        "%-23s%7s" % ("EXPECTED_BROKEN:", num(tally["xfail"])),
+        "%-23s%7s" % ("UNEXPECTED_PASS:", num(tally["xpass"])),
+        "%-23s%7s" % ("FAIL (runtime):", num(tally["runtime_fail"])),
+        "%-23s%7s" % ("FAIL:COMPILE:", num(tally["compile_fail"])),
+        "%-23s%7s" % ("FAIL:COMPILE_TIMEOUT:", num(tally["timeouts"])),
+        "%-23s%7s" % ("BLOCKED:", num(tally["blocked"])),
+        "%-23s%7s" % ("SKIPPED / NOT_RUN:",
+                       num(tally["skipped"] + tally["notrun"])),
+    ]
+    return "\n".join(lines)
+
+
+def format_uniform_summary_text(run, counts=None):
+    """Uniform hover ``SUMMARY`` block for every run row.
+
+    Every target (``stock-ghc-oracle``, ``jvm-temurin``,
+    ``jvm-graal``) renders the ONE canonical structured summary from
+    :func:`_render_canonical_summary_block` built from the exact
+    recorded outcomes (or from *counts*, a raw-status ``->`` count
+    mapping as written by the matrix runner's ``summary.json``), so
+    hovering any row shows the same apples-to-apples summary format.
+
+    The raw upstream ``runtests.py`` text is never lost: the run
+    store keeps it verbatim in ``run["summary_text"]``
+    (``INV-TEST-001``: ingestion in :func:`ingest_runtests` and
+    :func:`ingest_matrix_runs` is untouched), and when a stored block
+    differs from the canonical rendering it is appended after a
+    clean ``--- Raw runtests.py ---`` tail.  Runs whose stored text
+    already equals the canonical block render it exactly once
+    (idempotent: re-rendering never duplicates the tail).
+    """
+    run = run if isinstance(run, dict) else {}
+    tally, total = _canonical_summary_tally(run, counts)
+    text = _render_canonical_summary_block(run, tally, total)
+    stored = (run.get("summary_text") or "").strip()
+    if stored and stored != text.strip() and stored not in text:
+        text += "\n--- Raw runtests.py ---\n" + stored
+    return text
 
 
 def _runtests_resolve(directory, testname, by_id, by_name):
@@ -3345,9 +3415,10 @@ def _unified_row_label_html(catalog, run, prev_run, stock_row):
     Keeps the ``urowlabel`` hook plus target/way, short SHA, PASS count,
     longitudinal delta and stock parity, and the uniform hover payload
     (``title`` + hidden ``.usummary`` holding
-    :func:`format_uniform_summary_text`: verbatim upstream text when
-    the run carries it, otherwise the identical-format synthesized
-    block).  The cell pins via ``.u-sticky`` while the strip scrolls.
+    :func:`format_uniform_summary_text`: the ONE canonical
+    ``SUMMARY`` block for every target, with the raw upstream text
+    appended after a ``--- Raw runtests.py ---`` tail when present).
+    The cell pins via ``.u-sticky`` while the strip scrolls.
     """
     passed, delta, parity_pct, parity_denom = unified_row_stat(
         catalog, run, prev_run, stock_row)
@@ -3360,10 +3431,10 @@ def _unified_row_label_html(catalog, run, prev_run, stock_row):
         bits.append("%s%d vs prior" % ("+" if delta >= 0 else "", delta))
     else:
         bits.append("first row")
-    # Uniform hover summary: verbatim upstream ``runtests.py`` text
-    # when the run carries it, otherwise the identical-format block
-    # synthesized from this run's exact outcome counts, so every
-    # target (stock / temurin / graal) hovers the same SUMMARY shape.
+    # Uniform hover summary: the ONE canonical SUMMARY block from this
+    # run's exact outcome counts (raw upstream text appended after the
+    # --- Raw runtests.py --- tail), so every target (stock / temurin
+    # / graal) hovers the same SUMMARY shape.
     summary = format_uniform_summary_text(run)
     pill_cls, pill_text = _target_pill_class(run.get("target", ""))
     delta_cls = ""
@@ -3472,6 +3543,190 @@ def _unified_row_html(catalog, run, prev_run, stock_row, key, ncols,
            width,
            html.escape(run.get("run_id", ""), quote=True),
            html.escape(key, quote=True)))
+
+
+# Canonical top-level conformance rows (Lane 53): stock first, then the
+# managed targets in viewer order; any other present target follows
+# sorted so no ingested run is ever dropped from the card.
+CONFORMANCE_TARGET_ORDER = ("stock-ghc-oracle", "jvm-temurin", "jvm-graal")
+
+
+def conformance_targets(runs_data):
+    """Canonical card row order: known targets first, extras sorted."""
+    present = sorted({r.get("target", "") for r in runs_data.get("runs", [])})
+    ordered = [t for t in CONFORMANCE_TARGET_ORDER if t in present]
+    return ordered + [t for t in present if t not in CONFORMANCE_TARGET_ORDER]
+
+
+def _conformance_group_rows(runs_data, target, group_key):
+    """Oldest-first runs of one ``(target, way-group)`` card cell."""
+    rows = [r for r in runs_data.get("runs", [])
+            if r.get("target") == target
+            and way_group_key(r.get("way")) == group_key]
+    rows.sort(key=lambda r: (r.get("timestamp", ""), r.get("commit", ""),
+                             r.get("run_id", "")))
+    return rows
+
+
+def _coarse_counts(catalog, run):
+    """Coarse-bucket counts of one run over every catalog column.
+
+    Missing outcomes mirror :func:`facet_matrix` (way-excluded tests
+    count as SKIPPED, everything else as NOT_RUN); genuinely unknown
+    statuses raise ``ValueError`` via :func:`canonical_status`.
+    """
+    matrix = facet_matrix(catalog, [run])
+    counts = {s: 0 for s in STATUSES}
+    for status in matrix[0] if matrix else []:
+        counts[canonical_status(status)] += 1
+    return counts
+
+
+def _conformance_tint(pct):
+    """Soft semantic tint class for a card percentage (or unrun)."""
+    if pct is None:
+        return "c-unrun"
+    if pct >= 95.0:
+        return "c-excellent"
+    if pct >= 80.0:
+        return "c-good"
+    if pct >= 60.0:
+        return "c-fair"
+    return "c-poor"
+
+
+def conformance_cell_stat(catalog, runs_data, target, group_key):
+    """Display stat for one ``(target, way-group)`` conformance cell.
+
+    Returns a dict with a ``kind`` of ``"unrun"`` (no run ingested
+    yet, or a degenerate zero-executed run -- both render the muted
+    ``--`` and never divide by zero), ``"stock"`` (executed pass
+    rate), ``"parity"`` (stock-parity vs the way-group baseline) or
+    ``"exec"`` (honest executed rate when no stock baseline exists
+    for the way group).  ``pct`` is the headline percentage,
+    ``passed`` / ``denom`` the exact counts underneath, ``delta``
+    the longitudinal PASS delta vs the previous run of the same
+    ``(target, way-group)`` (``None`` for the first run).
+    """
+    rows = _conformance_group_rows(runs_data, target, group_key)
+    if not rows:
+        return {"kind": "unrun", "pct": None, "passed": 0, "denom": 0,
+                "delta": None}
+    latest = rows[-1]
+    counts = _coarse_counts(catalog, latest)
+    passed = counts["PASS"]
+    executed = (counts["PASS"] + counts["UNEXPECTED_PASS"]
+                + counts["FAIL"] + counts["BLOCKED"])
+    prev = rows[-2] if len(rows) > 1 else None
+    delta = None
+    if prev is not None:
+        delta = passed - _coarse_counts(catalog, prev)["PASS"]
+    if target == "stock-ghc-oracle":
+        if not executed:
+            return {"kind": "unrun", "pct": None, "passed": 0,
+                    "denom": 0, "delta": delta}
+        return {"kind": "stock", "pct": 100.0 * passed / executed,
+                "passed": passed, "denom": executed, "delta": delta}
+    group_rows = [r for r in runs_data.get("runs", [])
+                  if way_group_key(r.get("way")) == group_key]
+    stock_row = unified_group_stock(group_rows)
+    if stock_row is not None:
+        stock_pass = _coarse_counts(catalog, stock_row)["PASS"]
+        if stock_pass > 0:
+            return {"kind": "parity",
+                    "pct": 100.0 * passed / stock_pass,
+                    "passed": passed, "denom": stock_pass, "delta": delta}
+    if not executed:
+        return {"kind": "unrun", "pct": None, "passed": 0, "denom": 0,
+                "delta": delta}
+    return {"kind": "exec", "pct": 100.0 * passed / executed,
+            "passed": passed, "denom": executed, "delta": delta}
+
+
+def _conformance_cell_html(stat, target, group_key):
+    """One card ``<td>``: headline pct, exact counts, delta or ``--``."""
+    kind = stat["kind"]
+    if kind == "unrun":
+        return ("<td class=\"c-unrun\"><span class=\"cempty\" "
+                "title=\"not yet run\">\u2014</span></td>")
+    if stat["pct"] is None:  # fail-closed: never render a NaN cell
+        return ("<td class=\"c-unrun\"><span class=\"cempty\" "
+                "title=\"not yet run\">\u2014</span></td>")
+    tint = _conformance_tint(stat["pct"])
+    delta_txt = ""
+    if stat["delta"] is not None:
+        delta_txt = ("<span class=\"cdelta\">%s%d vs prior</span>"
+                     % ("+" if stat["delta"] >= 0 else "",
+                        stat["delta"]))
+    if kind == "stock":
+        sub = "%s / %s executed" % ("{:,}".format(stat["passed"]),
+                                    "{:,}".format(stat["denom"]))
+        tip = ("%s / %s: executed pass rate "
+               "(PASS over PASS + FAIL + BLOCKED)" % (target, group_key))
+    elif kind == "parity":
+        sub = "%s / %s of stock" % ("{:,}".format(stat["passed"]),
+                                    "{:,}".format(stat["denom"]))
+        tip = ("%s / %s: stock parity "
+               "(PASS over stock-passing columns)" % (target, group_key))
+    else:
+        sub = "%s / %s vs exec (no stock)" % (
+            "{:,}".format(stat["passed"]), "{:,}".format(stat["denom"]))
+        tip = ("%s / %s: executed pass rate, no stock baseline yet"
+               % (target, group_key))
+    return (
+        "<td class=\"%s\" title=\"%s\"><b>%.1f%%</b>"
+        "<span class=\"csub\">%s</span>%s</td>"
+        % (tint, html.escape(tip, quote=True), stat["pct"],
+           html.escape(sub), delta_txt))
+
+
+def conformance_summary_card_html(catalog, runs_data):
+    """Top-level Target x Way conformance matrix card (Lane 53).
+
+    Rows are targets in canonical order
+    (``stock-ghc-oracle``, ``jvm-temurin``, ``jvm-graal``, then any
+    other present target); columns are the canonical way groups
+    (``Normal``, ``Opt / Optasm``, ``O2``) with the exact compiler
+    flags on the column-header hover via ``WAY_GROUP_FLAGS``.
+    ``stock-ghc-oracle`` cells show the executed pass rate;
+    ``jvm-*`` cells show stock parity when a baseline exists for the
+    way group (plus the longitudinal delta when the cell holds more
+    than one run) and the honest executed rate with a ``no stock``
+    sublabel otherwise; cells with no run yet render the muted
+    ``--`` (``not yet run``).  Soft semantic tinting (``>= 95%``
+    green, ``>= 80%`` teal, ``>= 60%`` amber, ``< 60%`` soft red,
+    unrun muted) uses theme-aware CSS variables.
+    """
+    head_cells = "".join(
+        "<th scope=\"col\" title=\"%s\">%s</th>"
+        % (html.escape(WAY_GROUP_FLAGS.get(key, ""), quote=True),
+           html.escape(way_group_title(key)))
+        for key in WAY_GROUP_ORDER)
+    body = ""
+    for target in conformance_targets(runs_data):
+        cells = "".join(
+            _conformance_cell_html(
+                conformance_cell_stat(catalog, runs_data, target, key),
+                target, key)
+            for key in WAY_GROUP_ORDER)
+        body += ("<tr><th scope=\"row\">%s</th>%s</tr>\n"
+                 % (html.escape(str(target)), cells))
+    if not body:
+        body = ("<tr><td colspan=\"%d\" class=\"c-unrun\">"
+                "<span class=\"cempty\" title=\"not yet run\">"
+                "no runs ingested yet \u2014</span></td></tr>\n"
+                % (len(WAY_GROUP_ORDER) + 1))
+    return (
+        "<section id=\"conformanceSummaryCard\" class=\"card\">\n"
+        "<h2>Conformance Matrix \u2014 Target \u00d7 Way</h2>\n"
+        "<p class=\"hint\">Stock cells show the executed pass rate; "
+        "JVM cells show stock parity where a stock baseline exists "
+        "(with the longitudinal delta once a cell holds a second run) "
+        "and the honest executed rate marked no stock otherwise. "
+        "Hover a column header for the exact compiler flags.</p>\n"
+        "<table class=\"conformance-tbl\">\n<thead><tr>"
+        "<th scope=\"col\">Target</th>%s</tr></thead>\n<tbody>\n%s"
+        "</tbody>\n</table>\n</section>\n" % (head_cells, body))
 
 
 def unified_section_html(catalog, runs_data):
@@ -4012,6 +4267,30 @@ def render_html(catalog, runs_data, title="Testsuite pixel matrix",
            ".segbtn.on{background:#14532d;color:#dcfce7;border-color:#22c55e}\n"
            "#unifiedMatrix{margin:0 0 12px}\n"
            "#unifiedMatrix h2{font-size:15px;margin:0 0 4px}\n"
+           "#conformanceSummaryCard{margin:0 0 12px}\n"
+           "#conformanceSummaryCard h2{font-size:15px;margin:0 0 4px}\n"
+           ".conformance-tbl{width:100%;border-collapse:collapse;"
+           "font-size:12px;margin-top:8px}\n"
+           ".conformance-tbl th,.conformance-tbl td{"
+           "border:1px solid var(--border-hairline);padding:6px 10px;"
+           "text-align:center}\n"
+           ".conformance-tbl thead th{background:var(--bg-page);"
+           "font-size:11px;color:var(--text-muted)}\n"
+           ".conformance-tbl tbody th{text-align:left;font-size:11px;"
+           "font-family:ui-monospace,SFMono-Regular,Menlo,monospace;"
+           "font-weight:600}\n"
+           ".conformance-tbl td b{font-size:15px;display:block;"
+           "font-variant-numeric:tabular-nums}\n"
+           ".conformance-tbl .csub{display:block;font-size:10px;"
+           "color:var(--text-muted);font-variant-numeric:tabular-nums}\n"
+           ".conformance-tbl .cdelta{display:block;font-size:10px;"
+           "color:#4ade80;font-variant-numeric:tabular-nums}\n"
+           ".conformance-tbl .cempty{color:var(--text-muted)}\n"
+           "td.c-excellent{background:rgba(34,197,94,0.16)}\n"
+           "td.c-good{background:rgba(56,189,248,0.14)}\n"
+           "td.c-fair{background:rgba(245,158,11,0.15)}\n"
+           "td.c-poor{background:rgba(239,68,68,0.13)}\n"
+           "td.c-unrun{background:transparent}\n"
            ".umatrix-scroll{overflow-x:auto;max-width:100%;border:1px solid var(--border-hairline);border-radius:8px}\n"
            ".umatrix-tbl{--u-zoom:1;width:calc(var(--u-zoom, 1) * 100%);min-width:100%;"
            "border-collapse:separate;border-spacing:0;table-layout:fixed}\n"
@@ -4209,6 +4488,7 @@ def render_html(catalog, runs_data, title="Testsuite pixel matrix",
            "fragile " + str(badges["fragile"]) + "</span>"
            "<span class=\"badge extra\" title=\"tests with extra_ways markers\">"
            "extra-opts " + str(badges["extra_opts"]) + "</span></div>\n"
+           + conformance_summary_card_html(catalog, runs_data)
            + cluster_html
            + cross_html
            + "<nav id=\"bands\" aria-label=\"Band filter\">" + chips + "</nav>\n"

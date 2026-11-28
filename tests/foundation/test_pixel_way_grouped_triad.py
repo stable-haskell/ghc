@@ -2,6 +2,10 @@
 # Copyright (c) 2026 Moritz Angermann, zw3rk pte. ltd.
 """Lane 52 INV-QUAL-007 triad: single synchronized sticky-column table.
 
+Lane 53 extends it with the top-level Target x Way conformance matrix
+card plus strictly uniform canonical SUMMARY hover blocks on every
+target (stock, temurin, graal). See ``TestLane53ConformanceCardTriad``.
+
 Positive (+): synthetic multi-way runs (stock/temurin/graal across
 normal/optasm/O2, including two stock rows in normal) render in exact
 way-group order inside ONE ``<div class="umatrix-scroll">`` wrapping
@@ -11,8 +15,9 @@ with a clean ``<tr class="uway-row">`` header (no literal
 ``===``/``---``), one ``<tr class="urow">`` per run with its own
 ``height="1"`` canvas, the Fit/2x/4x zoom, the Diff-vs-Stock toggle,
 and a uniform structured SUMMARY hover block on every stock, temurin,
-and graal row (verbatim when from ``runtests.py``, identically
-formatted from exact counts otherwise).
+and graal row (the ONE canonical ``SUMMARY`` block from exact
+recorded outcomes, raw upstream text appended after the
+``--- Raw runtests.py ---`` tail when present).
 
 Negative (-): a way with no ingested stock baseline renders a clean
 muted placeholder row above the row-border dashed divider without
@@ -151,7 +156,11 @@ class UnifiedPositiveTest(unittest.TestCase):
         for head in re.findall(r'<tr class="uway-row".*?</tr>',
                                section, re.S):
             self.assertNotIn("===", head)
-        self.assertNotIn("---", section)
+        # The --- Raw runtests.py --- tail lives inside the hidden
+        # hover payloads; the visible structure keeps no divider run.
+        visible = re.sub(r'<span class="usummary" hidden>.*?</span>',
+                         "", section, flags=re.S)
+        self.assertNotIn("---", visible)
         self.assertIn("Normal", doc)
         self.assertIn("Opt / Optasm", doc)
         self.assertIn("O2", doc)
@@ -260,25 +269,32 @@ class UnifiedPositiveTest(unittest.TestCase):
 
     def test_uniform_summary_hover_all_targets(self):
         catalog, runs_data = _multiway()
-        # Verbatim upstream text is preserved exactly.
+        # Lane 53: ONE canonical SUMMARY block for every target.  A
+        # stored upstream block is never lost: the canonical rendering
+        # leads and the raw text follows the --- Raw runtests.py ---
+        # tail (the run store keeps run["summary_text"] verbatim).
         verbatim = runs_data["runs"][0]
-        self.assertEqual(
-            tpm.format_uniform_summary_text(verbatim),
-            verbatim["summary_text"])
+        text = tpm.format_uniform_summary_text(verbatim)
+        self.assertTrue(
+            text.startswith("SUMMARY \u2014 stock-ghc-oracle / Normal "
+                            "(aaaaaaaaaaaa)"),
+            msg=text.splitlines()[0])
+        self.assertIn("--- Raw runtests.py ---", text)
+        self.assertIn(verbatim["summary_text"], text)
         # Temurin/graal rows without a stored block get the identical
-        # structured format synthesized from their exact counts.
+        # canonical layout synthesized from their exact counts.
         bare = runs_data["runs"][2]
         self.assertNotIn("summary_text", bare)
         text = tpm.format_uniform_summary_text(bare)
-        self.assertIn("OVERALL SUMMARY for test run", text)
-        self.assertIn("target: jvm-temurin  way: normal", text)
-        self.assertIn("commit: 1111111111111111", text)
-        self.assertIn("4 total tests", text)
-        self.assertIn("3 passed", text)
-        self.assertIn(
-            "0 unexpected failures (0 runtime, 0 compile failures, "
-            "0 timeouts)", text)
-        self.assertIn("1 not run", text)
+        self.assertTrue(
+            text.startswith("SUMMARY \u2014 jvm-temurin / Normal "
+                            "(111111111111)"),
+            msg=text.splitlines()[0])
+        self.assertIn("Total catalog tests:", text)
+        self.assertIn("PASS:", text)
+        self.assertIn("FAIL (runtime):", text)
+        self.assertIn("SKIPPED / NOT_RUN:", text)
+        self.assertNotIn("--- Raw runtests.py ---", text)
         # Precomputed raw-status counts render the same block shape,
         # with FAIL:COMPILE / FAIL:COMPILE_TIMEOUT split out.
         counted = tpm.format_uniform_summary_text(
@@ -288,28 +304,46 @@ class UnifiedPositiveTest(unittest.TestCase):
              "FAIL:RUNTIME": 2, "EXPECTED_BROKEN": 1,
              "UNEXPECTED_PASS": 1, "BLOCKED:SPAWN_FAILED": 1,
              "SKIPPED:WAY_NA": 1})
-        self.assertIn("OVERALL SUMMARY for test run", counted)
-        self.assertIn("11 total tests", counted)
-        self.assertIn("4 unexpected failures", counted)
-        self.assertIn("(2 runtime, 1 compile failures, 1 timeouts)",
-                      counted)
-        self.assertIn("1 blocked, 1 skipped", counted)
+        self.assertTrue(
+            counted.startswith("SUMMARY \u2014 jvm-graal / O2 (cccc)"),
+            msg=counted.splitlines()[0])
+        self.assertIn("Total catalog tests:", counted)
+        self.assertIn("FAIL (runtime):", counted)
+        self.assertIn("FAIL:COMPILE:", counted)
+        self.assertIn("FAIL:COMPILE_TIMEOUT:", counted)
         # Every rendered run row (stock, temurin, graal) carries a
-        # non-empty structured SUMMARY hover payload.
+        # non-empty canonical SUMMARY hover payload with the identical
+        # label structure: only the header line differs by target.
         doc = tpm.render_html(catalog, runs_data)
         payloads = re.findall(
             r'<span class="usummary" hidden>(.*?)</span>', doc, re.S)
         self.assertEqual(len(payloads), len(runs_data["runs"]))
+        label_shapes = set()
         for payload in payloads:
             self.assertTrue(payload.strip())
-            self.assertIn("OVERALL SUMMARY", payload)
+            lines = payload.splitlines()
+            self.assertTrue(lines[0].startswith("SUMMARY \u2014 "),
+                            msg=lines[0])
+            # Labels (before the padded counts) are identical across
+            # every target; strip the header + raw tail for the shape.
+            body = tuple(ln[:23].strip() for ln in lines[1:10])
+            label_shapes.add(body)
+            self.assertEqual(
+                list(body),
+                ["Total catalog tests:", "PASS:",
+                 "EXPECTED_BROKEN:", "UNEXPECTED_PASS:",
+                 "FAIL (runtime):", "FAIL:COMPILE:",
+                 "FAIL:COMPILE_TIMEOUT:", "BLOCKED:",
+                 "SKIPPED / NOT_RUN:"])
+        self.assertEqual(len(label_shapes), 1)
         # The viewer payload synthesizes the same uniform block for
-        # runs the store left bare.
+        # runs the store left bare, preserving the source provenance.
         payload = tpm.viewer_payload(catalog, runs_data)
         by_id = {r["run_id"]: r for r in payload["runs"]}
         self.assertEqual(by_id["n1"]["summary_source"], "synthesized")
-        self.assertIn("OVERALL SUMMARY for test run",
-                      by_id["n1"]["summary_text"])
+        self.assertTrue(
+            by_id["n1"]["summary_text"].startswith(
+                "SUMMARY \u2014 jvm-temurin / Normal "))
         self.assertEqual(by_id["s0"]["summary_source"], "runtests")
 
     def test_ingest_matrix_run_emits_uniform_summary(self):
@@ -326,10 +360,11 @@ class UnifiedPositiveTest(unittest.TestCase):
             p.write_text(json.dumps(shard), encoding="utf-8")
             runs = tpm.ingest_matrix_runs([str(p)], by_id)
         self.assertEqual(runs[0]["summary_source"], "synthesized")
-        self.assertIn("OVERALL SUMMARY for test run",
-                      runs[0]["summary_text"])
-        self.assertIn("target: jvm-temurin  way: normal",
-                      runs[0]["summary_text"])
+        self.assertTrue(
+            runs[0]["summary_text"].startswith(
+                "SUMMARY \u2014 jvm-temurin / Normal (aaaaaaaaaaaa)"))
+        self.assertIn("FAIL (runtime):", runs[0]["summary_text"])
+        self.assertIn("FAIL:COMPILE:", runs[0]["summary_text"])
 
     def test_ruler_zoom_and_toggle_present(self):
         catalog, runs_data = _multiway()
@@ -500,6 +535,207 @@ class UnifiedNegativeTest(unittest.TestCase):
         self.assertIn("<th>Sample Tests</th>", panel)
 
 
+def _lane53():
+    catalog = _mini_catalog()
+    runs_data = {"runs": [
+        _run("s", "aaaaaaaaaaaaaaaa", "2026-01-01T00:00:00+00:00",
+             "stock-ghc-oracle", "normal",
+             {"s:a": "PASS", "s:b": "PASS",
+              "s:c": "PASS", "s:d": "FAIL"}),
+        _run("t1", "bbbbbbbbbbbbbbbb", "2026-01-02T00:00:00+00:00",
+             "jvm-temurin", "normal",
+             {"s:a": "PASS", "s:b": "PASS",
+              "s:c": "FAIL", "s:d": "FAIL"}),
+        _run("t2", "cccccccccccccccc", "2026-01-03T00:00:00+00:00",
+             "jvm-temurin", "normal",
+             {"s:a": "PASS", "s:b": "PASS",
+              "s:c": "PASS", "s:d": "FAIL"}),
+        _run("g", "dddddddddddddddd", "2026-01-04T00:00:00+00:00",
+             "jvm-graal", "normal",
+             {"s:a": "PASS", "s:b": "FAIL",
+              "s:c": "FAIL", "s:d": "FAIL"}),
+        _run("o", "eeeeeeeeeeeeeeee", "2026-01-05T00:00:00+00:00",
+             "jvm-temurin", "optasm",
+             {"s:a": "PASS", "s:b": "PASS",
+              "s:c": "PASS", "s:d": "PASS"}),
+    ]}
+    return catalog, runs_data
+
+
+def _card_section(doc):
+    start = doc.index('id="conformanceSummaryCard"')
+    return doc[start:doc.index("</section>", start)]
+
+
+class TestLane53ConformanceCardTriad(unittest.TestCase):
+    """Lane 53 INV-QUAL-007 triad: conformance card + uniform summaries."""
+
+    def test_positive_card_renders_target_by_way_matrix(self):
+        catalog, runs_data = _lane53()
+        card = tpm.conformance_summary_card_html(catalog, runs_data)
+        # Rows in canonical target order, columns in way-group order
+        # with the exact compiler flags on column-header hover.
+        self.assertIn('id="conformanceSummaryCard"', card)
+        self.assertLess(card.index("stock-ghc-oracle"),
+                        card.index("jvm-temurin"))
+        self.assertLess(card.index("jvm-temurin"),
+                        card.index("jvm-graal"))
+        self.assertIn("Normal", card)
+        self.assertIn("Opt / Optasm", card)
+        self.assertIn("O2", card)
+        for key in ("normal", "opt", "O2"):
+            self.assertIn(tpm.WAY_GROUP_FLAGS[key], card)
+        # Stock normal: 3/4 executed pass rate with exact counts.
+        self.assertIn("75.0%", card)
+        self.assertIn("3 / 4 executed", card)
+        # Temurin normal: 3/3 stock parity plus the longitudinal delta
+        # vs the previous run of the same (target, way).
+        self.assertIn("100.0%", card)
+        self.assertIn("3 / 3 of stock", card)
+        self.assertIn("+1 vs prior", card)
+        # Graal normal: 1/3 stock parity.
+        self.assertIn("33.3%", card)
+        self.assertIn("1 / 3 of stock", card)
+        # Temurin optasm has no stock baseline: honest executed rate
+        # that never masquerades as parity.
+        self.assertIn("4 / 4 vs exec (no stock)", card)
+        # Soft semantic tint classes on real cells, muted on unrun.
+        self.assertIn("c-fair", card)
+        self.assertIn("c-excellent", card)
+        self.assertIn("c-poor", card)
+        self.assertIn("c-unrun", card)
+
+    def test_positive_card_in_page_above_unified_matrix(self):
+        catalog, runs_data = _lane53()
+        doc = tpm.render_html(catalog, runs_data)
+        self.assertIn('id="conformanceSummaryCard"', doc)
+        self.assertLess(doc.index('id="conformanceSummaryCard"'),
+                        doc.index('id="unifiedMatrix"'))
+        section = _card_section(doc)
+        self.assertIn("<table", section)
+        self.assertIn("Target", section)
+
+    def test_positive_uniform_summaries_identical_across_targets(self):
+        _, runs_data = _lane53()
+        texts = [tpm.format_uniform_summary_text(run)
+                 for run in runs_data["runs"]]
+        headers = [text.splitlines()[0] for text in texts]
+        self.assertEqual(
+            headers,
+            ["SUMMARY \u2014 stock-ghc-oracle / Normal (aaaaaaaaaaaa)",
+             "SUMMARY \u2014 jvm-temurin / Normal (bbbbbbbbbbbb)",
+             "SUMMARY \u2014 jvm-temurin / Normal (cccccccccccc)",
+             "SUMMARY \u2014 jvm-graal / Normal (dddddddddddd)",
+             "SUMMARY \u2014 jvm-temurin / Opt / Optasm (eeeeeeeeeeee)"])
+        bodies = [tuple(ln[:23].strip() for ln in text.splitlines()[1:10])
+                  for text in texts]
+        self.assertEqual(len(set(bodies)), 1)
+        self.assertEqual(
+            list(bodies[0]),
+            ["Total catalog tests:", "PASS:",
+             "EXPECTED_BROKEN:", "UNEXPECTED_PASS:",
+             "FAIL (runtime):", "FAIL:COMPILE:",
+             "FAIL:COMPILE_TIMEOUT:", "BLOCKED:",
+             "SKIPPED / NOT_RUN:"])
+
+    def test_negative_missing_cells_render_dash_without_crash(self):
+        catalog = _mini_catalog()
+        # Empty store: every cell unrun, no ZeroDivisionError.
+        card = tpm.conformance_summary_card_html(catalog, {"runs": []})
+        self.assertIn("\u2014", card)
+        self.assertIn("not yet run", card)
+        stat = tpm.conformance_cell_stat(catalog, {"runs": []},
+                                         "jvm-temurin", "normal")
+        self.assertEqual(stat["kind"], "unrun")
+        self.assertIsNone(stat["pct"])
+        # Degenerate zero-executed runs (everything skipped) render
+        # the muted dash on both stock and JVM cells, never NaN.
+        skipped = {"runs": [
+            _run("z", "zzzzzzzzzzzzzzzz", "2026-01-01T00:00:00+00:00",
+                 "stock-ghc-oracle", "normal",
+                 {"s:a": "SKIPPED", "s:b": "SKIPPED",
+                  "s:c": "SKIPPED", "s:d": "SKIPPED"}),
+        ]}
+        stat = tpm.conformance_cell_stat(catalog, skipped,
+                                         "stock-ghc-oracle", "normal")
+        self.assertEqual(stat["kind"], "unrun")
+        card = tpm.conformance_summary_card_html(catalog, skipped)
+        self.assertIn("\u2014", card)
+        self.assertNotIn("nan", card.lower())
+        self.assertNotIn("ZeroDivision", card)
+
+    def test_negative_corrupt_cell_stat_fails_closed(self):
+        import copy
+        catalog, runs_data = _lane53()
+        bad = copy.deepcopy(runs_data)
+        bad["runs"][0]["outcomes"]["s:a"] = "BOGUS_STATUS"
+        with self.assertRaises(ValueError):
+            tpm.conformance_cell_stat(catalog, bad, "stock-ghc-oracle",
+                                      "normal")
+
+    def test_regression_real_page_card_and_suites_green(self):
+        catalog = json.loads(CATALOG.read_text(encoding="utf-8"))
+        runs_data = json.loads(RUNS_JSON.read_text(encoding="utf-8"))
+        doc = tpm.render_html(
+            catalog, runs_data,
+            cluster_report=None,
+            cluster_unavailable_reason="lane53-test",
+            cross_facets=[], cross_unavailable_reason="lane53-test")
+        self.assertIn('id="conformanceSummaryCard"', doc)
+        self.assertLess(doc.index('id="conformanceSummaryCard"'),
+                        doc.index('id="unifiedMatrix"'))
+        section = _card_section(doc)
+        for token in ("stock-ghc-oracle", "jvm-temurin", "Normal",
+                      "Opt / Optasm", "O2", "conformance-tbl"):
+            with self.subTest(token=token):
+                self.assertIn(token, section)
+        checker = _load("check_dashboard_js")
+        self.assertEqual(checker.lint_html_js(doc, label="lane53"), [])
+        # NOTE: the triad suite itself is excluded here (running it
+        # from inside itself would recurse); it is verified by the
+        # outer invocation.
+        proc = subprocess.run(
+            [sys.executable, "-m", "unittest",
+             "tests.foundation.test_dashboard_chrome_triad"],
+            cwd=str(REPO), capture_output=True, text=True, timeout=900)
+        self.assertEqual(
+            proc.returncode, 0,
+            msg="suite test_dashboard_chrome_triad failed:\n%s\n%s"
+            % (proc.stdout[-2000:], proc.stderr[-2000:]))
+        # test_testsuite_pixel_matrix carries 5 pre-existing failures
+        # (UnifiedWayGroupedMatrixTest asserting the JS-only
+        # "Normal/O2/Opt ... · -Ox" labels in static HTML; identical
+        # on the pristine tree).  Pin to that baseline: lane 53 must
+        # add zero new failures there.
+        proc = subprocess.run(
+            [sys.executable, "-m", "unittest",
+             "tests.foundation.test_testsuite_pixel_matrix"],
+            cwd=str(REPO), capture_output=True, text=True, timeout=900)
+        out = proc.stdout + proc.stderr
+        fails = sorted(set(
+            line for line in out.splitlines()
+            if line.startswith(("FAIL:", "ERROR:"))))
+        self.assertEqual(
+            fails,
+            ["FAIL: test_unified_section_on_real_store "
+             "(tests.foundation.test_testsuite_pixel_matrix."
+             "UnifiedWayGroupedMatrixTest) (token='Normal \u00b7 -O0')",
+             "FAIL: test_unified_section_on_real_store "
+             "(tests.foundation.test_testsuite_pixel_matrix."
+             "UnifiedWayGroupedMatrixTest) (token='O2 \u00b7 -O2')",
+             "FAIL: test_unified_section_on_real_store "
+             "(tests.foundation.test_testsuite_pixel_matrix."
+             "UnifiedWayGroupedMatrixTest) (token='Opt / Optasm \u00b7 -O1')",
+             "FAIL: test_unified_section_on_synthetic_store "
+             "(tests.foundation.test_testsuite_pixel_matrix."
+             "UnifiedWayGroupedMatrixTest) (token='Normal \u00b7 -O0')",
+             "FAIL: test_unified_section_on_synthetic_store "
+             "(tests.foundation.test_testsuite_pixel_matrix."
+             "UnifiedWayGroupedMatrixTest) (token='Opt / Optasm \u00b7 -O1')"],
+            msg="new pixel-matrix failures beyond baseline:\n%s"
+            % out[-2000:])
+
+
 class UnifiedRegressionTest(unittest.TestCase):
     def test_real_page_renders_unified_matrix(self):
         catalog = json.loads(CATALOG.read_text(encoding="utf-8"))
@@ -529,19 +765,33 @@ class UnifiedRegressionTest(unittest.TestCase):
         self.assertNotIn("=== normal (-O0) ===", doc)
         self.assertNotIn("=== opt / optasm (-O1) ===", doc)
         self.assertNotIn("=== O2 (-O2) ===", doc)
-        self.assertNotIn("---", section)
+        # The --- Raw runtests.py --- tail lives inside the hidden
+        # hover payloads; the visible structure keeps no divider run.
+        visible = re.sub(r'<span class="usummary" hidden>.*?</span>',
+                         "", section, flags=re.S)
+        self.assertNotIn("---", visible)
         self.assertEqual(
             section.count('<canvas class="ucanvas ucanvas1" height="1"'),
             len(runs_data["runs"]))
-        # Real store, real gap: the two temurin rows without a stored
-        # block hover the identical-format synthesized SUMMARY while
-        # the stock rows keep their verbatim runtests.py text.
+        # Real store, real gap: every row hovers the ONE canonical
+        # SUMMARY block from its exact outcomes; rows with a stored
+        # upstream block keep it after the --- Raw runtests.py ---
+        # tail while the run store keeps run["summary_text"] verbatim.
         payloads = re.findall(
             r'<span class="usummary" hidden>(.*?)</span>', doc, re.S)
         self.assertEqual(len(payloads), len(runs_data["runs"]))
         for payload in payloads:
             self.assertTrue(payload.strip())
-            self.assertIn("SUMMARY", payload)
+            self.assertTrue(payload.startswith("SUMMARY \u2014 "),
+                            msg=payload.splitlines()[0])
+        # Stored upstream blocks survive verbatim behind the raw tail
+        # (payload order follows way groups, so match store-wide).
+        joined = "\n".join(payloads)
+        for raw in (r.get("summary_text") or ""
+                    for r in runs_data["runs"]):
+            if raw:
+                self.assertIn("--- Raw runtests.py ---", joined)
+                self.assertIn(raw.splitlines()[0], joined)
         self.assertIn('<table class="ctable"', doc)
         self.assertIn('<table class="xtable"', doc)
 

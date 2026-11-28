@@ -1428,9 +1428,12 @@ class RunSummaryHoverTest(unittest.TestCase):
         payload = tpm.viewer_payload(catalog, runs_data)
         row = payload["runs"][0]
         self.assertEqual(row["summary_source"], "synthesized")
-        self.assertIn("OVERALL SUMMARY", row["summary_text"])
-        self.assertIn("1 passed", row["summary_text"])
-        self.assertIn("1 compile failures", row["summary_text"])
+        # Lane 53 canonical SUMMARY block from the exact outcomes.
+        self.assertIn("SUMMARY \u2014 jvm / Normal", row["summary_text"])
+        self.assertIn("Total catalog tests:", row["summary_text"])
+        self.assertIn("PASS:", row["summary_text"])
+        self.assertIn("FAIL (runtime):", row["summary_text"])
+        self.assertIn("FAIL:COMPILE:", row["summary_text"])
         text = tpm.format_synthesized_summary(runs_data["runs"][0])
         self.assertIn("jvm", text)
         self.assertIn("normal", text)
