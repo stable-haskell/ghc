@@ -69,8 +69,10 @@ import CodeAtom
 import qualified Data.Map.Strict as Map
 import Data.Bits ((.&.), (.|.), shiftL, shiftR)
 import Data.Word (Word8, Word16, Word32, Word64)
+import GHC.Float (castDoubleToWord64, castWord32ToFloat)
 import GotImageSection (ghcEntryGotSymbol)
 import Control.Monad (foldM)
+import Numeric (readHex)
 import GotInfoLayout
   ( ClosureKind (..)
   , ColdInfoEntry (..)
@@ -293,6 +295,92 @@ encAddvB rd vn = 0x0E31B800 .|. ((fromIntegral vn .&. 0x1F) `shiftL` 5) .|. (fro
 encUmovWB0 :: Word8 -> Word8 -> Word32
 encUmovWB0 rd vn = 0x0E013C00 .|. ((fromIntegral vn .&. 0x1F) `shiftL` 5) .|. (fromIntegral rd .&. 0x1F)
 
+-- Note [Double-precision floating point]
+-- GHC 9.14 lowers the @tier2@ @Double#@ family to the @##@ primops
+-- (@+##@, @-##@, @*##@, @/##@, @negateDouble#@, @sqrtDouble#@,
+-- @==##@\/@\/=##@\/@<##@\/@<=##@\/@>##@\/@>=##@, @int2Double#@,
+-- @word2Double#@, @double2Int#@), while @MstgToWasmGc@ already accepts
+-- the whole family on its @f64@ lane: this is the native lane that
+-- agrees with it bit-for-bit (the spectral slice). Values ride GPRs as
+-- their @u64@ bit patterns (the 64-bit machine model, INV-COMP-003):
+-- @FMOV@ stages bits into @D0@\/@D1@, the scalar-double op runs, and
+-- @FMOV@ stages the result bits back. @FMUL@\/@FDIV@\/@FADD@\/@FSUB@
+-- are the scalar-double forms (@0x1E600800@\/@0x1E601800@\/
+-- @0x1E602800@\/@0x1E603800@, @Rm@\/@Rn@\/@Rd@ in the usual fields),
+-- @FNEG@\/@FSQRT@ are @0x1E614000@\/@0x1E61C000@, @FCMP@ is
+-- @0x1E602000@, @SCVTF@\/@UCVTF Dd, Xn@ are @0x9E620000@\/
+-- @0x9E630000@ (signed\/unsigned 64-bit integer to double) and
+-- @FCVTZS Xd, Dn@ is @0x9E780000@ (double truncated to signed 64-bit;
+-- out of range yields @0x8000000000000000@ on every lane, out of
+-- contract like GHC). Only @D0@\/@D1@ are clobbered and no FP state
+-- lives across primops (the backend is scalar), so no save\/restore.
+-- Comparisons are @FCMP@ plus @CSET@: @==##@\/@\/=##@\/@>##@\/@>=##@
+-- are single @CSET@s (unordered already reads false for @==##@,
+-- @>##@, @>=##@ and true for @\/=##@), while @<##@\/@<=##@ and the
+-- result with @CSET Xd, VC@ (unordered sets @N=0,V=1@, so a bare @LT@
+-- would wrongly read true). Every base is verified against
+-- @clang -target arm64-apple-macos@ (@otool -t@ raw words) and
+-- live-executed on @aarch64-darwin@ by @progDoubleSpectral@ and
+-- @progDoubleStraight@ in 'MstgDirectNativeCheck'. The narrow @Float#@
+-- spellings stay refused (the documented next gap).
+--
+-- | @FADD Dd, Dn, Dm@ (scalar double add).
+encFadd64 :: Word8 -> Word8 -> Word8 -> Word32
+encFadd64 rd rn rm = 0x1E602800 .|. ((fromIntegral rm .&. 0x1F) `shiftL` 16) .|. ((fromIntegral rn .&. 0x1F) `shiftL` 5) .|. (fromIntegral rd .&. 0x1F)
+
+-- | @FSUB Dd, Dn, Dm@ (scalar double subtract).
+encFsub64 :: Word8 -> Word8 -> Word8 -> Word32
+encFsub64 rd rn rm = 0x1E603800 .|. ((fromIntegral rm .&. 0x1F) `shiftL` 16) .|. ((fromIntegral rn .&. 0x1F) `shiftL` 5) .|. (fromIntegral rd .&. 0x1F)
+
+-- | @FMUL Dd, Dn, Dm@ (scalar double multiply).
+encFmul64 :: Word8 -> Word8 -> Word8 -> Word32
+encFmul64 rd rn rm = 0x1E600800 .|. ((fromIntegral rm .&. 0x1F) `shiftL` 16) .|. ((fromIntegral rn .&. 0x1F) `shiftL` 5) .|. (fromIntegral rd .&. 0x1F)
+
+-- | @FDIV Dd, Dn, Dm@ (scalar double divide).
+encFdiv64 :: Word8 -> Word8 -> Word8 -> Word32
+encFdiv64 rd rn rm = 0x1E601800 .|. ((fromIntegral rm .&. 0x1F) `shiftL` 16) .|. ((fromIntegral rn .&. 0x1F) `shiftL` 5) .|. (fromIntegral rd .&. 0x1F)
+
+-- | @FNEG Dd, Dn@ (scalar double negate).
+encFneg64 :: Word8 -> Word8 -> Word32
+encFneg64 rd rn = 0x1E614000 .|. ((fromIntegral rn .&. 0x1F) `shiftL` 5) .|. (fromIntegral rd .&. 0x1F)
+
+-- | @FSQRT Dd, Dn@ (scalar double square root).
+encFsqrt64 :: Word8 -> Word8 -> Word32
+encFsqrt64 rd rn = 0x1E61C000 .|. ((fromIntegral rn .&. 0x1F) `shiftL` 5) .|. (fromIntegral rd .&. 0x1F)
+
+-- | @FCMP Dn, Dm@ (scalar double compare, sets @NZCV@; unordered sets
+-- @N=0,Z=0,C=1,V=1@).
+encFcmp64 :: Word8 -> Word8 -> Word32
+encFcmp64 rn rm = 0x1E602000 .|. ((fromIntegral rm .&. 0x1F) `shiftL` 16) .|. ((fromIntegral rn .&. 0x1F) `shiftL` 5)
+
+-- | @SCVTF Dd, Xn@ (signed 64-bit integer to double).
+encScvtf64 :: Word8 -> Word8 -> Word32
+encScvtf64 rd rn = 0x9E620000 .|. ((fromIntegral rn .&. 0x1F) `shiftL` 5) .|. (fromIntegral rd .&. 0x1F)
+
+-- | @UCVTF Dd, Xn@ (unsigned 64-bit integer to double).
+encUcvtf64 :: Word8 -> Word8 -> Word32
+encUcvtf64 rd rn = 0x9E630000 .|. ((fromIntegral rn .&. 0x1F) `shiftL` 5) .|. (fromIntegral rd .&. 0x1F)
+
+-- | @FCVTZS Xd, Dn@ (double truncated to signed 64-bit).
+encFcvtzs64 :: Word8 -> Word8 -> Word32
+encFcvtzs64 rd rn = 0x9E780000 .|. ((fromIntegral rn .&. 0x1F) `shiftL` 5) .|. (fromIntegral rd .&. 0x1F)
+
+-- | @FMOV Xd, Dn@ (move SIMD bits to a GPR).
+encFmovXFromD :: Word8 -> Word8 -> Word32
+encFmovXFromD rd rn = 0x9E660000 .|. ((fromIntegral rn .&. 0x1F) `shiftL` 5) .|. (fromIntegral rd .&. 0x1F)
+
+-- | @CSET Xd, VC@ (@CSINC Xd, XZR, XZR, VS@: the shared @Cond@ type
+-- does not name @VC = 0x7@, whose inverse is @VS = 0x6@). Guards the
+-- unordered-sensitive @<##@\/@<=##@ rows (see Note [Double-precision
+-- floating point]).
+encCsetVC :: Word8 -> Word32
+encCsetVC rd =
+  0x9A800400
+    .|. ((31 :: Word32) `shiftL` 16)
+    .|. ((0x6 :: Word32) `shiftL` 12)
+    .|. ((31 :: Word32) `shiftL` 5)
+    .|. (fromIntegral rd .&. 0x1F)
+
 -- | Inverted condition (for @CSET@ via @CSINC@).
 invCond :: Cond -> Cond
 invCond CondEQ = CondNE
@@ -477,7 +565,23 @@ litWord (CharLit text) = case text of
   [c] -> Right (fromIntegral (fromEnum c))
   _ -> refuse ("bad char literal: " ++ text)
 litWord NullAddrLit = Right 0
+-- See Note [Double-precision floating point]: @DoubleBits@ holds 16
+-- hex digits of the IEEE-754 binary64 pattern; @FloatBits@ holds 8 hex
+-- digits of the binary32 pattern, widened exactly like
+-- 'MstgToWasmGc.litDouble' (every @f32@ value is exact in @f64@).
+litWord (DoubleBits bits) = doubleBits 16 bits
+litWord (FloatBits bits) = do
+  w <- doubleBits 8 bits
+  Right (castDoubleToWord64 (realToFrac (castWord32ToFloat (fromIntegral w :: Word32)) :: Double))
 litWord lit = refuse ("unsupported literal: " ++ show lit)
+
+-- | Decode an exact-width hex bit pattern (see 'litWord').
+doubleBits :: Int -> String -> Either String Word64
+doubleBits width bits = case (length bits == width, readHex bits) of
+  (True, [(w, "")]) | w <= limit -> Right w
+  _ -> refuse ("bad float bits: " ++ bits)
+  where
+    limit = if width == 8 then 0xFFFFFFFF else 0xFFFFFFFFFFFFFFFF
 
 -- | Evaluate an argument into a register (forcing thunks).
 emitArgInto :: Env -> Ctx -> Word8 -> MstgArg -> Asm -> Either String Asm
@@ -655,6 +759,40 @@ emitPrimOp env ctx op args b = case (op, args) of
   ("byteSwap64#", _) -> refuse "arity: byteSwap64# wants 1 arg"
   ("byteSwap#", [a]) -> unOp encRev64 a b
   ("byteSwap#", _) -> refuse "arity: byteSwap# wants 1 arg"
+  -- See Note [Double-precision floating point]: doubles ride GPRs as
+  -- their @u64@ bit patterns; @D0@\/@D1@ are scratch.
+  ("+##", [a, c]) -> f64bin encFadd64 a c b
+  ("+##", _) -> refuse "arity: +## wants 2 args"
+  ("-##", [a, c]) -> f64bin encFsub64 a c b
+  ("-##", _) -> refuse "arity: -## wants 2 args"
+  ("*##", [a, c]) -> f64bin encFmul64 a c b
+  ("*##", _) -> refuse "arity: *## wants 2 args"
+  ("/##", [a, c]) -> f64bin encFdiv64 a c b
+  ("/##", _) -> refuse "arity: /## wants 2 args"
+  ("negateDouble#", [a]) -> f64un encFneg64 a b
+  ("negateDouble#", _) -> refuse "arity: negateDouble# wants 1 arg"
+  ("sqrtDouble#", [a]) -> f64un encFsqrt64 a b
+  ("sqrtDouble#", _) -> refuse "arity: sqrtDouble# wants 1 arg"
+  ("==##", [a, c]) -> f64cmp CondEQ False a c b
+  ("==##", _) -> refuse "arity: ==## wants 2 args"
+  ("/=##", [a, c]) -> f64cmp CondNE False a c b
+  ("/=##", _) -> refuse "arity: /=## wants 2 args"
+  ("<##", [a, c]) -> f64cmp CondLT True a c b
+  ("<##", _) -> refuse "arity: <## wants 2 args"
+  ("<=##", [a, c]) -> f64cmp CondLE True a c b
+  ("<=##", _) -> refuse "arity: <=## wants 2 args"
+  (">##", [a, c]) -> f64cmp CondGT False a c b
+  (">##", _) -> refuse "arity: >## wants 2 args"
+  (">=##", [a, c]) -> f64cmp CondGE False a c b
+  (">=##", _) -> refuse "arity: >=## wants 2 args"
+  ("int2Double#", [a]) -> f64cvt encScvtf64 a b
+  ("int2Double#", _) -> refuse "arity: int2Double# wants 1 arg"
+  ("word2Double#", [a]) -> f64cvt encUcvtf64 a b
+  ("word2Double#", _) -> refuse "arity: word2Double# wants 1 arg"
+  ("double2Int#", [a]) -> do
+    b1 <- emitArgInto env ctx 9 a b
+    Right (emitW (encFcvtzs64 0 0) (emitW (encFmovDFromX 0 9) b1))
+  ("double2Int#", _) -> refuse "arity: double2Int# wants 1 arg"
   ("tagToEnum#", [a]) -> do
     b1 <- emitArgInto env ctx 0 a b
     Right b1
@@ -683,6 +821,39 @@ emitPrimOp env ctx op args b = case (op, args) of
     unOp enc a b0 = do
       b1 <- emitArgInto env ctx 9 a b0
       Right (emitW (enc 0 9) b1)
+    -- See Note [Double-precision floating point]: binary op through
+    -- @D0@\/@D1@ (@FADD D0, D0, D1@ shape), result bits back to @X0@.
+    f64bin enc a c b0 = do
+      b1 <- evalBinOperands a c b0
+      let b2 = emitW (encFmovDFromX 0 9) b1
+          b3 = emitW (encFmovDFromX 1 10) b2
+          b4 = emitW (enc 0 0 1) b3
+      Right (emitW (encFmovXFromD 0 0) b4)
+    -- See Note [Double-precision floating point]: unary op through
+    -- @D0@ (@FNEG D0, D0@ shape), result bits back to @X0@.
+    f64un enc a b0 = do
+      b1 <- emitArgInto env ctx 9 a b0
+      let b2 = emitW (encFmovDFromX 0 9) b1
+          b3 = emitW (enc 0 0) b2
+      Right (emitW (encFmovXFromD 0 0) b3)
+    -- See Note [Double-precision floating point]: @FCMP D0, D1@ then
+    -- @CSET@; the unordered-sensitive @<##@\/@<=##@ rows and the result
+    -- with @CSET X11, VC@ (via 'encCsetVC').
+    f64cmp cond vc a c b0 = do
+      b1 <- evalBinOperands a c b0
+      let b2 = emitW (encFmovDFromX 0 9) b1
+          b3 = emitW (encFmovDFromX 1 10) b2
+          b4 = emitW (encFcmp64 0 1) b3
+          b5 = emitW (encCset64 0 cond) b4
+      if vc
+        then Right (emitW (encAndReg64 0 0 11) (emitW (encCsetVC 11) b5))
+        else Right b5
+    -- See Note [Double-precision floating point]: integer conversion
+    -- through @D0@ (@SCVTF D0, X9@ shape), result bits back to @X0@.
+    f64cvt enc a b0 = do
+      b1 <- emitArgInto env ctx 9 a b0
+      let b2 = emitW (enc 0 9) b1
+      Right (emitW (encFmovXFromD 0 0) b2)
     -- See Note [Word bit-count and byteswap]: @FMOV@\/@CNT@\/@ADDV@\/
     -- @UMOV@ through @V0@ (scalar-only pipeline: no vector state lives
     -- across primops, so no save\/restore).

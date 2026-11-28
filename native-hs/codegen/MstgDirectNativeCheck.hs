@@ -2,7 +2,7 @@
 -- | End-to-end differential suite for the general @MSTG 3.0 -> CAS CodeAtom
 -- -> direct native image@ compiler.
 --
--- Thirteen real @.mstg@\/@.bmstg@\/@.jstg.json@ programs are built as
+-- Fifteen real @.mstg@\/@.bmstg@\/@.jstg.json@ programs are built as
 -- 'MstgModule's, round-tripped through 'freezeText'\/'thawText' and
 -- 'freezeBinary'\/'thawBinary', compiled 0-pass and 6-pass
 -- ('compileMstgModuleWithOpt'), lowered to CAS 'CodeAtom's, linked with
@@ -112,6 +112,11 @@ lPtr n k = MstgBinder (lId n k) [ptrRep] Nothing
 
 numA :: Integer -> MstgArg
 numA n = MLitArg (NumberLit "int" (show n))
+
+-- | A @Double#@ bit-pattern literal (see Note [Double-precision floating
+-- point] in 'MstgToArm64Atoms').
+dblA :: String -> MstgArg
+dblA hex = MLitArg (DoubleBits hex)
 
 varA :: MstgIdent -> MstgArg
 varA = MVarArg
@@ -833,6 +838,231 @@ progBitCount =
             (mlet (lInt "r2" 18) (thunkRhs (dcall "bc" [numA 1, numA 81985529216486895])) (iop "+#" [varA (lId "r1" 17), varA (lId "r2" 18)]))
         )
 
+-- | Spectral-style @Double#@ loop over the real GHC 9.14 primops
+-- (@int2Double#@, @/##@, @sqrtDouble#@, @*##@, @+##@ with an @Int#@
+-- counter): @acc = sum_{i=1..1250} sqrt (i/3) * i@, the seed-1 point
+-- of the triad's embedded spectral oracle. The loop counter stays on
+-- the proven @Int#@ lane (@>#@\/@+#@); only the accumulator and the
+-- summand ride the @Double#@ lane as @u64@ bit patterns. On
+-- @aarch64-darwin@ the Mach-O image live-runs to
+-- @4713117730984616526@.
+progDoubleSpectral :: Prog
+progDoubleSpectral =
+  ( "doubleSpectral"
+  , mkModule [] [] [fnItem ds, fnItem mainFn]
+  , "4713117730984616526\n"
+  )
+  where
+    acc = lId "acc" 1
+    i = lId "i" 2
+    sv = lId "sv" 3
+    ds =
+      gFn
+        "ds"
+        [lInt "acc" 1, lInt "i" 2, lInt "sv" 3]
+        ( caseInt
+            (iop ">#" [varA i, numA 1250])
+            (lInt "c" 4)
+            [ litAlt 1 (MVar acc)
+            , defAlt
+                []
+                ( mlet
+                    (lInt "di" 5)
+                    (thunkRhs (iop "int2Double#" [varA i]))
+                    ( mlet
+                        (lInt "t" 6)
+                        (thunkRhs (iop "/##" [varA (lId "di" 5), varA sv]))
+                        ( mlet
+                            (lInt "r" 7)
+                            (thunkRhs (iop "sqrtDouble#" [varA (lId "t" 6)]))
+                            ( mlet
+                                (lInt "p" 8)
+                                (thunkRhs (iop "*##" [varA (lId "r" 7), varA (lId "di" 5)]))
+                                ( mlet
+                                    (lInt "a" 9)
+                                    (thunkRhs (iop "+##" [varA acc, varA (lId "p" 8)]))
+                                    ( mlet
+                                        (lInt "j" 10)
+                                        (thunkRhs (iop "+#" [varA i, numA 1]))
+                                        (dcall "ds" [varA (lId "a" 9), varA (lId "j" 10), varA sv])
+                                    )
+                                )
+                            )
+                        )
+                    )
+                )
+            ]
+        )
+    mainFn =
+      gFn
+        "main"
+        []
+        ( mlet
+            (lInt "sv" 11)
+            (thunkRhs (iop "int2Double#" [numA 3]))
+            (dcall "ds" [numA 0, numA 1, varA (lId "sv" 11)])
+        )
+
+-- | Straight-line @Double#@ checksum over the whole spectral-slice
+-- family: @+##@\/@-##@\/@*##@\/@/##@, @negateDouble#@, @sqrtDouble#@,
+-- all six @Double#@ comparisons (including @NaN@ vectors, which read
+-- @0@ for @==##@\/@<##@\/@<=##@\/@>##@\/@>=##@ and @1@ for @\/=##@),
+-- @int2Double#@, @word2Double#@ (of @maxBound@, rounding once to
+-- @2^64@), and @double2Int#@ (of @-83.0@ and the register @41.0@).
+-- Register operands arrive as parameters (@1.5@, @2.5@, @maxBound@,
+-- @41@); the rest are @DoubleBits@ literals. Every term is summed as
+-- @u64@ mod @2^64@ (like @progBitCount@), so the single printed word
+-- @322260700836030019@ pins all fifteen primops bit-for-bit on every
+-- lane.
+progDoubleStraight :: Prog
+progDoubleStraight =
+  ( "doubleStraight"
+  , mkModule [] [] [fnItem dqA, fnItem dqB, fnItem dqC, fnItem mainFn]
+  , "322260700836030019\n"
+  )
+  where
+    nan = dblA "7FF8000000000000"
+    -- | Arithmetic rows plus their @u64@ partial sum (12 frame slots).
+    dqA =
+      gFn
+        "dqA"
+        [lInt "a" 1, lInt "b" 2]
+        ( mlet
+            (lInt "d1" 3)
+            (thunkRhs (iop "+##" [varA (lId "a" 1), dblA "4002000000000000"]))
+            ( mlet
+                (lInt "d2" 4)
+                (thunkRhs (iop "-##" [dblA "4016000000000000", varA (lId "b" 2)]))
+                ( mlet
+                    (lInt "d3" 5)
+                    (thunkRhs (iop "*##" [varA (lId "a" 1), dblA "C000000000000000"]))
+                    ( mlet
+                        (lInt "d4" 6)
+                        (thunkRhs (iop "/##" [dblA "401C000000000000", varA (lId "b" 2)]))
+                        ( mlet
+                            (lInt "d5" 7)
+                            (thunkRhs (iop "negateDouble#" [varA (lId "a" 1)]))
+                            ( mlet
+                                (lInt "d6" 8)
+                                (thunkRhs (iop "sqrtDouble#" [dblA "4062000000000000"]))
+                                (sumLets [("d1", 3), ("d2", 4), ("d3", 5), ("d4", 6), ("d5", 7), ("d6", 8)] 9)
+                            )
+                        )
+                    )
+                )
+            )
+        )
+    -- | Ordered-comparison rows plus their partial sum (12 slots).
+    dqB =
+      gFn
+        "dqB"
+        [lInt "a" 1, lInt "b" 2]
+        ( mlet
+            (lInt "e1" 3)
+            (thunkRhs (iop "==##" [varA (lId "a" 1), dblA "3FF8000000000000"]))
+            ( mlet
+                (lInt "e2" 4)
+                (thunkRhs (iop "/=##" [varA (lId "a" 1), varA (lId "b" 2)]))
+                ( mlet
+                    (lInt "e3" 5)
+                    (thunkRhs (iop "<##" [varA (lId "a" 1), varA (lId "b" 2)]))
+                    ( mlet
+                        (lInt "e4" 6)
+                        (thunkRhs (iop "<=##" [varA (lId "b" 2), varA (lId "b" 2)]))
+                        ( mlet
+                            (lInt "e5" 7)
+                            (thunkRhs (iop ">##" [varA (lId "b" 2), varA (lId "a" 1)]))
+                            ( mlet
+                                (lInt "e6" 8)
+                                (thunkRhs (iop ">=##" [varA (lId "b" 2), varA (lId "b" 2)]))
+                                (sumLets [("e1", 3), ("e2", 4), ("e3", 5), ("e4", 6), ("e5", 7), ("e6", 8)] 9)
+                            )
+                        )
+                    )
+                )
+            )
+        )
+    -- | @NaN@ vectors, conversions, and their partial sum (23 slots:
+    -- four params plus ten terms plus nine partial sums).
+    dqC =
+      gFn
+        "dqC"
+        [lInt "a" 1, lInt "b" 2, lInt "c" 3, lInt "n" 4]
+        ( mlet
+            (lInt "f1" 5)
+            (thunkRhs (iop "==##" [nan, nan]))
+            ( mlet
+                (lInt "f2" 6)
+                (thunkRhs (iop "/=##" [nan, dblA "3FF0000000000000"]))
+                ( mlet
+                    (lInt "f3" 7)
+                    (thunkRhs (iop "<##" [nan, varA (lId "a" 1)]))
+                    ( mlet
+                        (lInt "f4" 8)
+                        (thunkRhs (iop "<=##" [varA (lId "a" 1), nan]))
+                        ( mlet
+                            (lInt "f5" 9)
+                            (thunkRhs (iop ">##" [nan, varA (lId "b" 2)]))
+                            ( mlet
+                                (lInt "f6" 10)
+                                (thunkRhs (iop ">=##" [nan, nan]))
+                                ( mlet
+                                    (lInt "w" 11)
+                                    (thunkRhs (iop "word2Double#" [varA (lId "c" 3)]))
+                                    ( mlet
+                                        (lInt "v" 12)
+                                        (thunkRhs (iop "int2Double#" [varA (lId "n" 4)]))
+                                        ( mlet
+                                            (lInt "z1" 13)
+                                            (thunkRhs (iop "double2Int#" [dblA "C054C00000000000"]))
+                                            ( mlet
+                                                (lInt "z2" 14)
+                                                (thunkRhs (iop "double2Int#" [varA (lId "v" 12)]))
+                                                (sumLets [("f1", 5), ("f2", 6), ("f3", 7), ("f4", 8), ("f5", 9), ("f6", 10), ("w", 11), ("v", 12), ("z1", 13), ("z2", 14)] 15)
+                                            )
+                                        )
+                                    )
+                                )
+                            )
+                        )
+                    )
+                )
+            )
+        )
+    mainFn =
+      gFn
+        "main"
+        []
+        ( mlet
+            (lInt "r1" 15)
+            (thunkRhs (dcall "dqA" [dblA "3FF8000000000000", dblA "4004000000000000"]))
+            ( mlet
+                (lInt "r2" 16)
+                (thunkRhs (dcall "dqB" [dblA "3FF8000000000000", dblA "4004000000000000"]))
+                ( mlet
+                    (lInt "r3" 17)
+                    (thunkRhs (dcall "dqC" [dblA "3FF8000000000000", dblA "4004000000000000", numA 18446744073709551615, numA 41]))
+                    ( mlet
+                        (lInt "s" 18)
+                        (thunkRhs (iop "+#" [varA (lId "r1" 15), varA (lId "r2" 16)]))
+                        (iop "+#" [varA (lId "s" 18), varA (lId "r3" 17)])
+                    )
+                )
+            )
+        )
+    -- | Left-nested @+#@ sum of the bound terms (mod @2^64@), one let
+    -- per partial sum starting at the given ord.
+    sumLets :: [(String, Integer)] -> Integer -> MstgExpr
+    sumLets [] _ = MLit (NumberLit "int" "0")
+    sumLets (first : more) k = go first more k
+      where
+        go acc [] _ = MVar (lId (fst acc) (snd acc))
+        go acc ((nm2, od2) : rest) j =
+          mlet
+            (lInt ("t" ++ show j) j)
+            (thunkRhs (iop "+#" [varA (lId (fst acc) (snd acc)), varA (lId nm2 od2)]))
+            (go ("t" ++ show j, j) rest (j + 1))
+
 -- | Multi-module pair: @Lib.bmstg@ defines @libAdd7@, @Main.bmstg@ calls it.
 libModule :: MstgModule
 libModule =
@@ -953,6 +1183,8 @@ allProgs =
   , progBitops
   , progVarShift
   , progBitCount
+  , progDoubleSpectral
+  , progDoubleStraight
   ]
 
 -- | Compile one program (both opt levels, three targets), verify all

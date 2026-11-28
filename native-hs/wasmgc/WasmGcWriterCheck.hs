@@ -476,6 +476,9 @@ t34Var name ord = MVarArg (localIdent name ord)
 t34Op :: String -> [MstgArg] -> [MstgRep] -> MstgExpr
 t34Op op args reps = MOp (MPrimOp op) args reps Nothing
 
+t34Dbl :: String -> MstgArg
+t34Dbl hex = MLitArg (DoubleBits hex)
+
 t34Let :: String -> Integer -> MstgRep -> MstgExpr -> MstgExpr -> MstgExpr
 t34Let name ord rep rhs body =
   MLet False [MstgBind (MstgBinder (localIdent name ord) [rep] Nothing) (MThunk rhs)] body
@@ -508,6 +511,7 @@ tier34Programs =
   , ("DoubleNeg", t34DoubleNeg, [-83])
   , ("FloatWide", t34FloatWide, [3])
   , ("Sqrt", t34Sqrt, [12])
+  , ("Spectral", t34Spectral, [45])
   ]
 
 -- (6*7) + quotInt#(100,7) + remInt#(100,7) = 42 + 14 + 2.
@@ -644,6 +648,46 @@ t34Sqrt =
     t34Let "s" 2 t34DblR (t34Op "sqrtDouble#" [t34Var "d" 1] [t34DblR]) $
       t34Op "double2Int#" [t34Var "s" 2] [t34IntR]
 
+-- | Spectral-slice coverage for the @Double#@ primops the older probes
+-- miss: @-##@(5.5, 2.5) = 3.0, @*##@(1.5, -2.0) = -3.0,
+-- @/##@(7.0, 2.5) = 2.8, @word2Double#@(41) = 41.0, truncated and
+-- summed with the six comparisons (@1.5 <## 2.5@ = 1, @nan <=## 1.5@
+-- = 0, @nan >## 2.5@ = 0, @nan >=## nan@ = 0, @nan ==## nan@ = 0,
+-- @nan /=## 1.0@ = 1): 3 - 3 + 2 + 41 + 1 + 0 + 0 + 0 + 0 + 1 = 45.
+-- The same input values feed the native-lane straight-line checksum;
+-- here they are observed through truncation because the sim value
+-- channel is @VI64 !Int64@.
+t34Spectral :: MstgExpr
+t34Spectral =
+  t34Let "m" 1 t34DblR (t34Op "-##" [t34Dbl "4016000000000000", t34Dbl "4004000000000000"] [t34DblR]) $
+    t34Let "u" 2 t34DblR (t34Op "*##" [t34Dbl "3FF8000000000000", t34Dbl "C000000000000000"] [t34DblR]) $
+      t34Let "d" 3 t34DblR (t34Op "/##" [t34Dbl "401C000000000000", t34Dbl "4004000000000000"] [t34DblR]) $
+        t34Let "w" 4 t34DblR (t34Op "word2Double#" [t34Num 41] [t34DblR]) $
+          t34Let "i1" 5 t34IntR (t34Op "double2Int#" [t34Var "m" 1] [t34IntR]) $
+            t34Let "i2" 6 t34IntR (t34Op "double2Int#" [t34Var "u" 2] [t34IntR]) $
+              t34Let "i3" 7 t34IntR (t34Op "double2Int#" [t34Var "d" 3] [t34IntR]) $
+                t34Let "i4" 8 t34IntR (t34Op "double2Int#" [t34Var "w" 4] [t34IntR]) $
+                  t34Let "c1" 9 t34IntR (t34Op "<##" [t34Dbl "3FF8000000000000", t34Dbl "4004000000000000"] [t34IntR]) $
+                    t34Let "c2" 10 t34IntR (t34Op "<=##" [t34Dbl "7FF8000000000000", t34Dbl "3FF8000000000000"] [t34IntR]) $
+                      t34Let "c3" 11 t34IntR (t34Op ">##" [t34Dbl "7FF8000000000000", t34Dbl "4004000000000000"] [t34IntR]) $
+                        t34Let "c4" 12 t34IntR (t34Op ">=##" [t34Dbl "7FF8000000000000", t34Dbl "7FF8000000000000"] [t34IntR]) $
+                          t34Let "c5" 13 t34IntR (t34Op "==##" [t34Dbl "7FF8000000000000", t34Dbl "7FF8000000000000"] [t34IntR]) $
+                            t34Let "c6" 14 t34IntR (t34Op "/=##" [t34Dbl "7FF8000000000000", t34Dbl "3FF0000000000000"] [t34IntR]) $
+                              t34Add "s1" 15 "i1" 5 "i2" 6 $
+                                t34Add "s2" 16 "s1" 15 "i3" 7 $
+                                  t34Add "s3" 17 "s2" 16 "i4" 8 $
+                                    t34Add "s4" 18 "s3" 17 "c1" 9 $
+                                      t34Add "s5" 19 "s4" 18 "c2" 10 $
+                                        t34Add "s6" 20 "s5" 19 "c3" 11 $
+                                          t34Add "s7" 21 "s6" 20 "c4" 12 $
+                                            t34Add "s8" 22 "s7" 21 "c5" 13 $
+                                              t34Op "+#" [t34Var "s8" 22, t34Var "c6" 14] [t34IntR]
+  where
+    t34Add :: String -> Integer -> String -> Integer -> String -> Integer -> MstgExpr -> MstgExpr
+    t34Add s os x ox y oy body =
+      t34Let s os t34IntR (t34Op "+#" [t34Var x ox, t34Var y oy] [t34IntR]) body
+
+
 -- | Opcode presence pins over the emitted bytes: @f64.neg@ must encode
 -- as @0x9A@ (@f64.neg@ per the MVP numeric table, never @0x8C@, which
 -- is @f32.neg@) and @f64.sqrt@ as @0x9F@.
@@ -658,6 +702,9 @@ checkTier34Opcodes ref tag name bytes = do
     check ref ("tier34 i64clz opcode 0x79 " ++ tag) (0x79 `elem` ws)
     check ref ("tier34 i64ctz opcode 0x7A " ++ tag) (0x7A `elem` ws)
     check ref ("tier34 i64popcnt opcode 0x7B " ++ tag) (0x7B `elem` ws)
+  when (name == "Spectral") $ do
+    check ref ("tier34 f64div opcode 0xA3 " ++ tag) (0xA3 `elem` ws)
+    check ref ("tier34 f64lt opcode 0x63 " ++ tag) (0x63 `elem` ws)
 
 checkTier34Program :: IORef Tally -> (String, MstgExpr, [Integer]) -> IO ()
 checkTier34Program ref (name, body, expected) = forM_ [0, 6] $ \level -> do

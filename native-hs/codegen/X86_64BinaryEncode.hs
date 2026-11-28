@@ -73,6 +73,17 @@ module X86_64BinaryEncode
   , encLzcntRR
   , encTzcntRR
   , encBswapR
+  , encAddsdRR
+  , encSubsdRR
+  , encMulsdRR
+  , encDivsdRR
+  , encSqrtsdR
+  , encMovqToXmm
+  , encMovqFromXmm
+  , encXorpdRR
+  , encUcomisdRR
+  , encCvtsi2sdR64
+  , encCvttsd2siR64
   , encSetCC
   , encMovzx8
   , encJmpRel32
@@ -140,6 +151,9 @@ data Cond
   | CGE
   | CLE
   | CG
+  | CS
+  | CP
+  | CNP
   deriving (Eq, Ord, Show, Enum, Bounded)
 
 -- | @Jcc@ opcode-extension byte (@0x80 | n@) for a condition.
@@ -155,6 +169,9 @@ condJccCode c = case c of
   CG -> 0x8F
   CE -> 0x84
   CNE -> 0x85
+  CS -> 0x88
+  CP -> 0x8A
+  CNP -> 0x8B
 
 -- | @SETcc@ opcode-extension byte (@0x90 | n@) for a condition.
 condSetccCode :: Cond -> Word8
@@ -169,6 +186,9 @@ condSetccCode c = case c of
   CG -> 0x9F
   CE -> 0x94
   CNE -> 0x95
+  CS -> 0x98
+  CP -> 0x9A
+  CNP -> 0x9B
 
 -- ------------------------------------------------------------ primitives
 
@@ -515,6 +535,114 @@ encTzcntRR = bitOpRR 0xBC
 encBswapR :: Reg -> B.ByteString
 encBswapR r =
   rex True 0 0 (extBit r) <> B.pack [0x0F, 0xC8 + fromIntegral (low3 r)]
+
+-- Note [Double-precision floating point]
+-- The @tier2@ @Double#@ family lowers to scalar-double SSE2 with the
+-- value riding a GPR as its @u64@ bit pattern (the 64-bit machine
+-- model, INV-COMP-003): @MOVQ@ stages bits into @XMM0@\/@XMM1@, the
+-- scalar op runs, and @MOVQ@ stages the result bits back. @WasmGC@
+-- already accepts the whole family on its @f64@ lane ('MstgToWasmGc');
+-- this is the native lane that agrees with it bit-for-bit.
+-- @+##@\/@-##@\/@*##@\/@/##@ are @ADDSD@\/@SUBSD@\/@MULSD@\/@DIVSD@
+-- (@F2 + 0F 58\/5C\/59\/5E \/r@, never @REX.W@), @negateDouble#@ zeroes
+-- @XMM0@ (@XORPD@) then subtracts, @sqrtDouble#@ is @SQRTSD@ (@F2 + 0F
+-- 51 \/r@), @int2Double#@ is @CVTSI2SD r64@ (@F2 + REX.W + 0F 2A\/r@,
+-- signed, exact for the loop indices the spectral kernel uses),
+-- @double2Int#@ is @CVTTSD2SI r64@ (@F2 + REX.W + 0F 2C\/r@; out of
+-- range yields the @0x8000000000000000@ indefinite value on every lane,
+-- out of contract like GHC), and @word2Double#@ is the compiler
+-- expansion GHC itself emits: @TEST@ the sign bit, @JNS@ past the
+-- correction, else subtract @2^63@, convert signed, and add @2^63@
+-- (materialized from its @u64@ bits through @MOVQ@ so no FP constant
+-- pool is needed). @XMM0@\/@XMM1@ are caller scratch: no FP state
+-- lives across primops.
+-- Comparisons are @UCOMISD@ (@66 + 0F 2E \/r@: unordered sets
+-- @ZF=PF=CF=1@) plus @SETcc@: @==##@ is @SETE@ and'ed with @SETNP@
+-- (unordered would otherwise read equal), @\/=##@ is @SETNE@ or'ed with
+-- @SETP@, @<##@\/@<=##@ are @SETB@\/@SETBE@ and'ed with @SETNP@, while
+-- @>##@\/@>=##@ are single @SETA@\/@SETAE@ (unordered already reads
+-- false there). Every base is verified against @llvm-mc@ goldens in
+-- 'X86_64CodegenCheck' and executed by the 'X86_64SimOracle' (which
+-- decodes the @F2@\/@66@ prefixes) on both slides by @progDoubleSpectral@
+-- and @progDoubleStraight@. The narrow @Float#@ spellings stay refused
+-- (the documented next gap).
+--
+-- | XMM index helpers (only @XMM0@\/@XMM1@ are used; the high-bit form
+-- keeps @XMM8+@ encodable for future slices).
+xmmLow :: Word8 -> Int
+xmmLow x = fromIntegral (x .&. 7)
+
+xmmExt :: Word8 -> Int
+xmmExt x = fromIntegral ((x `shiftR` 3) .&. 1)
+
+-- | Shared @F2 0F op \/r@ scalar-double form (never @REX.W@; @REX.R@\/@B@
+-- extend the XMM ids, mirroring 'bitOpRR').
+sseF2 :: Word8 -> Word8 -> Word8 -> B.ByteString
+sseF2 op xd xn =
+  B.singleton 0xF2 <> rex False (xmmExt xd) 0 (xmmExt xn)
+    <> B.pack [0x0F, op, modRM 3 (xmmLow xd) (xmmLow xn)]
+
+-- | @addsd xd,xn@: @F2 + 0F 58 \/r@.
+encAddsdRR :: Word8 -> Word8 -> B.ByteString
+encAddsdRR = sseF2 0x58
+
+-- | @subsd xd,xn@: @F2 + 0F 5C \/r@.
+encSubsdRR :: Word8 -> Word8 -> B.ByteString
+encSubsdRR = sseF2 0x5C
+
+-- | @mulsd xd,xn@: @F2 + 0F 59 \/r@.
+encMulsdRR :: Word8 -> Word8 -> B.ByteString
+encMulsdRR = sseF2 0x59
+
+-- | @divsd xd,xn@: @F2 + 0F 5E \/r@ (@0x5D@ would be @MINSD@).
+encDivsdRR :: Word8 -> Word8 -> B.ByteString
+encDivsdRR = sseF2 0x5E
+
+-- | @sqrtsd xd,xn@: @F2 + 0F 51 \/r@.
+encSqrtsdR :: Word8 -> Word8 -> B.ByteString
+encSqrtsdR = sseF2 0x51
+
+-- | @movq xd,rn@ (GPR bits into XMM): @66 + REX.W + 0F 6E \/r@.
+encMovqToXmm :: Word8 -> Reg -> B.ByteString
+encMovqToXmm xd rn =
+  B.singleton 0x66 <> rex True (xmmExt xd) 0 (extBit rn)
+    <> B.pack [0x0F, 0x6E, modRM 3 (xmmLow xd) (low3 rn)]
+
+-- | @movq rn,xd@ (XMM bits into a GPR): @66 + REX.W + 0F 7E \/r@
+-- (@REX.R@ extends the XMM source in the reg field, @REX.B@ the GPR
+-- destination in the r\/m field).
+encMovqFromXmm :: Reg -> Word8 -> B.ByteString
+encMovqFromXmm rn xd =
+  B.singleton 0x66 <> rex True (xmmExt xd) 0 (extBit rn)
+    <> B.pack [0x0F, 0x7E, modRM 3 (xmmLow xd) (low3 rn)]
+
+-- | @xorpd xd,xn@ (packed xor; @XORPD XMM0,XMM0@ zeroes): @66 + 0F
+-- 57 \/r@, never @REX.W@.
+encXorpdRR :: Word8 -> Word8 -> B.ByteString
+encXorpdRR xd xn =
+  B.singleton 0x66 <> rex False (xmmExt xd) 0 (xmmExt xn)
+    <> B.pack [0x0F, 0x57, modRM 3 (xmmLow xd) (xmmLow xn)]
+
+-- | @ucomisd xd,xn@ (unordered compare, sets @ZF@\/@PF@\/@CF@):
+-- @66 + 0F 2E \/r@, never @REX.W@.
+encUcomisdRR :: Word8 -> Word8 -> B.ByteString
+encUcomisdRR xd xn =
+  B.singleton 0x66 <> rex False (xmmExt xd) 0 (xmmExt xn)
+    <> B.pack [0x0F, 0x2E, modRM 3 (xmmLow xd) (xmmLow xn)]
+
+-- | @cvtsi2sd xd,rn@ (signed 64-bit integer to double):
+-- @F2 + REX.W + 0F 2A \/r@.
+encCvtsi2sdR64 :: Word8 -> Reg -> B.ByteString
+encCvtsi2sdR64 xd rn =
+  B.singleton 0xF2 <> rex True (xmmExt xd) 0 (extBit rn)
+    <> B.pack [0x0F, 0x2A, modRM 3 (xmmLow xd) (low3 rn)]
+
+-- | @cvttsd2si rd,xn@ (double truncated to signed 64-bit):
+-- @F2 + REX.W + 0F 2C \/r@.
+encCvttsd2siR64 :: Reg -> Word8 -> B.ByteString
+encCvttsd2siR64 rd xn =
+  B.singleton 0xF2 <> rex True (extBit rd) 0 (xmmExt xn)
+    <> B.pack [0x0F, 0x2C, modRM 3 (low3 rd) (xmmLow xn)]
 
 -- ------------------------------------------------------------ byte ops
 

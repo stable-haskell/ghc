@@ -22,6 +22,7 @@ import Data.Bits ((.&.), (.|.), complement, countLeadingZeros, countTrailingZero
 import Data.Int (Int8, Int32, Int64)
 import Data.IORef (IORef, modifyIORef, newIORef, readIORef, writeIORef)
 import Data.Word (Word8, Word32, Word64, byteSwap64)
+import GHC.Float (castDoubleToWord64, castWord64ToDouble)
 
 -- ------------------------------------------------------------ result types
 
@@ -321,10 +322,12 @@ readGuestBytes mem addr n = do
 
 -- ------------------------------------------------------------ CPU state
 
--- | Register file (indices 0..15 = RAX..RDI,R8..R15), RIP, flags word,
--- mmap bump pointer, and captured stdout chunks (newest first).
+-- | Register file (indices 0..15 = RAX..RDI,R8..R15), XMM file
+-- (@Word64@ bit patterns, indices 0..15 = XMM0..XMM15), RIP, flags
+-- word, mmap bump pointer, and captured stdout chunks (newest first).
 data SimCpu = SimCpu
   { scRegs :: IOUArray Int Word64
+  , scXmm :: IOUArray Int Word64
   , scRip :: IORef Word64
   , scFlags :: IORef Word64
   , scMmapNext :: IORef Word64
@@ -336,6 +339,12 @@ getReg cpu i = simLift (readArray (scRegs cpu) i)
 
 setReg :: SimCpu -> Int -> Word64 -> SimIO ()
 setReg cpu i v = simLift (writeArray (scRegs cpu) i v)
+
+getXmm :: SimCpu -> Int -> SimIO Word64
+getXmm cpu i = simLift (readArray (scXmm cpu) i)
+
+setXmm :: SimCpu -> Int -> Word64 -> SimIO ()
+setXmm cpu i v = simLift (writeArray (scXmm cpu) i v)
 
 setRip :: SimCpu -> Word64 -> SimIO ()
 setRip cpu v = simLift (writeIORef (scRip cpu) v)
@@ -460,6 +469,8 @@ execInsn mem cpu textOff textSize rip raw =
     [] -> simFail ("sim: truncated instruction at RIP 0x" ++ hex64 rip)
     (pfx : _)
       | pfx == 0xF3 -> bitOpDispatch (drop 1 raw) 1
+      | pfx == 0xF2 -> sseF2Dispatch (drop 1 raw) 1
+      | pfx == 0x66 -> sse66Dispatch (drop 1 raw) 1
       | pfx >= 0x40 && pfx <= 0x4F ->
           dispatch (testBit pfx 3) (testBit pfx 2) (testBit pfx 1) (testBit pfx 0) (drop 1 raw) 1
       | otherwise -> dispatch False False False False raw 0
@@ -588,6 +599,153 @@ execInsn mem cpu textOff textSize rip raw =
                     putLogic cpu res
                     setRip cpu ripNext
                     return ExecNext
+
+    -- | @F2 + [REX] + 0F op \/r@: scalar-double arithmetic, square
+    -- root, and 64-bit conversions.
+    -- See Note [Double-precision floating point] in X86_64BinaryEncode.
+    -- @REX.W@ is refused on the pure arithmetic forms and required on
+    -- the conversion forms, so an emitter slip fails closed instead of
+    -- simulating a different width. Haskell 'Double' arithmetic is
+    -- IEEE-754 correctly rounded like hardware; @sqrt@ likewise.
+    sseF2Dispatch :: [Word8] -> Int -> SimIO ExecOut
+    sseF2Dispatch xs rx = do
+      b0 <- atB xs 0
+      (w, r, bb, rest, rx1) <-
+        if b0 >= 0x40 && b0 <= 0x4F
+          then return (testBit b0 3, testBit b0 2, testBit b0 0, drop 1 xs, rx + 1)
+          else return (False, False, False, xs, rx)
+      esc <- atB rest 0
+      if esc /= 0x0F
+        then bad "F2 without 0F escape"
+        else do
+          op2 <- atB rest 1
+          mb <- atB rest 2
+          let (md, regF, rmF) = splitRm mb
+          if md /= 3
+            then bad "F2 SSE memory form"
+            else do
+              let ripNext = rip + fromIntegral rx1 + 3
+                  xd = fromIntegral regF + (if r then 8 else 0)
+                  xn = fromIntegral rmF + (if bb then 8 else 0)
+              case op2 of
+                0x58 -> if w then bad "addsd with REX.W" else sseArith (+) xd xn ripNext
+                0x5C -> if w then bad "subsd with REX.W" else sseArith (-) xd xn ripNext
+                0x59 -> if w then bad "mulsd with REX.W" else sseArith (*) xd xn ripNext
+                0x5E -> if w then bad "divsd with REX.W" else sseArith (/) xd xn ripNext
+                0x51 ->
+                  if w
+                    then bad "sqrtsd with REX.W"
+                    else do
+                      v <- getXmm cpu xn
+                      setXmm cpu xd (castDoubleToWord64 (sqrt (castWord64ToDouble v)))
+                      setRip cpu ripNext
+                      return ExecNext
+                0x2A ->
+                  if not w
+                    then bad "cvtsi2sd without REX.W"
+                    else do
+                      v <- getReg cpu xn
+                      setXmm cpu xd (castDoubleToWord64 (fromIntegral (fromIntegral v :: Int64) :: Double))
+                      setRip cpu ripNext
+                      return ExecNext
+                0x2C ->
+                  if not w
+                    then bad "cvttsd2si without REX.W"
+                    else do
+                      v <- getXmm cpu xn
+                      setReg cpu xd (cvtSD2SI (castWord64ToDouble v))
+                      setRip cpu ripNext
+                      return ExecNext
+                _ -> bad ("F2-0F escape 0x" ++ hex8 op2)
+      where
+        sseArith :: (Double -> Double -> Double) -> Int -> Int -> Word64 -> SimIO ExecOut
+        sseArith f xd xn ripNext = do
+          a <- getXmm cpu xd
+          b <- getXmm cpu xn
+          setXmm cpu xd (castDoubleToWord64 (f (castWord64ToDouble a) (castWord64ToDouble b)))
+          setRip cpu ripNext
+          return ExecNext
+        -- | Truncate toward zero with the hardware indefinite value
+        -- (@0x8000000000000000@) on NaN and out-of-range inputs,
+        -- matching @CVTTSD2SI r64@ (out of contract like GHC).
+        cvtSD2SI :: Double -> Word64
+        cvtSD2SI d
+          | isNaN d = 0x8000000000000000
+          | d >= 9223372036854775808.0 = 0x8000000000000000
+          | d < -9223372036854775808.0 = 0x8000000000000000
+          | otherwise = fromIntegral (truncate d :: Int64)
+
+    -- | @66 + [REX] + 0F op \/r@: @MOVQ@ bit moves, @XORPD@, and
+    -- @UCOMISD@. See Note [Double-precision floating point] in
+    -- X86_64BinaryEncode. @UCOMISD@ sets @ZF=PF=CF=1@ on unordered
+    -- inputs and clears @OF@\/@SF@, matching hardware.
+    sse66Dispatch :: [Word8] -> Int -> SimIO ExecOut
+    sse66Dispatch xs rx = do
+      b0 <- atB xs 0
+      (w, r, bb, rest, rx1) <-
+        if b0 >= 0x40 && b0 <= 0x4F
+          then return (testBit b0 3, testBit b0 2, testBit b0 0, drop 1 xs, rx + 1)
+          else return (False, False, False, xs, rx)
+      esc <- atB rest 0
+      if esc /= 0x0F
+        then bad "66 without 0F escape"
+        else do
+          op2 <- atB rest 1
+          mb <- atB rest 2
+          let (md, regF, rmF) = splitRm mb
+          if md /= 3
+            then bad "66 SSE memory form"
+            else do
+              let ripNext = rip + fromIntegral rx1 + 3
+                  xd = fromIntegral regF + (if r then 8 else 0)
+                  xn = fromIntegral rmF + (if bb then 8 else 0)
+              case op2 of
+                0x6E ->
+                  if not w
+                    then bad "movq-to-xmm without REX.W"
+                    else do
+                      v <- getReg cpu xn
+                      setXmm cpu xd v
+                      setRip cpu ripNext
+                      return ExecNext
+                0x7E ->
+                  if not w
+                    then bad "movq-from-xmm without REX.W"
+                    else do
+                      v <- getXmm cpu xn
+                      setReg cpu xd v
+                      setRip cpu ripNext
+                      return ExecNext
+                0x57 ->
+                  if w
+                    then bad "xorpd with REX.W"
+                    else do
+                      a <- getXmm cpu xd
+                      b <- getXmm cpu xn
+                      setXmm cpu xd (a `xor` b)
+                      setRip cpu ripNext
+                      return ExecNext
+                0x2E ->
+                  if w
+                    then bad "ucomisd with REX.W"
+                    else do
+                      a <- getXmm cpu xd
+                      b <- getXmm cpu xn
+                      putUcomisd a b
+                      setRip cpu ripNext
+                      return ExecNext
+                _ -> bad ("66-0F escape 0x" ++ hex8 op2)
+      where
+        putUcomisd :: Word64 -> Word64 -> SimIO ()
+        putUcomisd a b = do
+          let da = castWord64ToDouble a
+              db = castWord64ToDouble b
+              fl
+                | isNaN da || isNaN db = flagCF .|. flagPF .|. flagZF
+                | da > db = 0
+                | da < db = flagCF
+                | otherwise = flagZF
+          simLift (writeIORef (scFlags cpu) fl)
 
     dispatch :: Bool -> Bool -> Bool -> Bool -> [Word8] -> Int -> SimIO ExecOut
     dispatch w r x bb xs rx = do
@@ -1242,11 +1400,12 @@ runX86ImageIO bs slide fuel = runSimIO $ do
   if entryI > toInteger (maxBound :: Word64) then simFail "sim: entry address overflow" else return ()
   let entry = fromInteger entryI :: Word64
   regs <- simLift (newArray (0, 15) 0 :: IO (IOUArray Int Word64))
+  xmm <- simLift (newArray (0, 15) 0 :: IO (IOUArray Int Word64))
   ripR <- simLift (newIORef entry)
   flR <- simLift (newIORef 0)
   mmR <- simLift (newIORef mmapBaseC)
   chR <- simLift (newIORef [])
-  let cpu = SimCpu regs ripR flR mmR chR
+  let cpu = SimCpu regs xmm ripR flR mmR chR
   simLift (writeArray regs 4 (stackTopC - 8))
   runLoop mem cpu textOff textSize fuel 0
   where

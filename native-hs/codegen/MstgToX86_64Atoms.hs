@@ -84,7 +84,8 @@ import Data.Maybe (catMaybes)
 import Data.Ord (comparing)
 import qualified Data.Map.Strict as Map
 import qualified Data.Set as Set
-import Data.Word (Word16, Word64)
+import Data.Word (Word16, Word32, Word64)
+import GHC.Float (castDoubleToWord64, castWord32ToFloat)
 import GotInfoLayout
   ( ClosureKind (..)
   , ColdInfoEntry (..)
@@ -120,11 +121,13 @@ import MstgAst
 import MstgBridge (fromJstgDoc)
 import MstgLint (LintError (..))
 import MstgOpt (defaultOptEnv, defaultPipeline, runMstgPipeline)
+import Numeric (readHex)
 import X86_64BinaryEncode
   ( Cond (..)
   , Reg (..)
   , encAddRI32
   , encAddRR
+  , encAddsdRR
   , encAndRI32
   , encAndRR
   , encBswapR
@@ -135,11 +138,21 @@ import X86_64BinaryEncode
   , encCmpRI8
   , encCmpRR
   , encCqo
+  , encCvtsi2sdR64
+  , encCvttsd2siR64
   , encDivR
+  , encDivsdRR
   , encIdivR
   , encImulRR
   , encJccRel32
   , encJmpRel32
+  , encMovqFromXmm
+  , encMovqToXmm
+  , encMulsdRR
+  , encSubsdRR
+  , encSqrtsdR
+  , encUcomisdRR
+  , encXorpdRR
   , encLeaRip
   , encLzcntRR
   , encMovAbs64
@@ -445,7 +458,23 @@ litWord (CharLit text) = case text of
   [c] -> Right (fromIntegral (fromEnum c))
   _ -> refuse ("bad char literal: " ++ text)
 litWord NullAddrLit = Right 0
+-- See Note [Double-precision floating point] in X86_64BinaryEncode:
+-- @DoubleBits@ holds 16 hex digits of the IEEE-754 binary64 pattern;
+-- @FloatBits@ holds 8 hex digits of the binary32 pattern, widened
+-- exactly like 'MstgToWasmGc.litDouble'.
+litWord (DoubleBits bits) = doubleBits 16 bits
+litWord (FloatBits bits) = do
+  w <- doubleBits 8 bits
+  Right (castDoubleToWord64 (realToFrac (castWord32ToFloat (fromIntegral w :: Word32)) :: Double))
 litWord lit = refuse ("unsupported literal: " ++ show lit)
+
+-- | Decode an exact-width hex bit pattern (see 'litWord').
+doubleBits :: Int -> String -> Either String Word64
+doubleBits width bits = case (length bits == width, readHex bits) of
+  (True, [(w, "")]) | w <= limit -> Right w
+  _ -> refuse ("bad float bits: " ++ bits)
+  where
+    limit = if width == 8 then 0xFFFFFFFF else 0xFFFFFFFFFFFFFFFF
 
 -- | Evaluate an argument into a register (forcing thunks).
 emitArgInto :: Env -> Ctx -> Reg -> MstgArg -> AsmX -> Either String AsmX
@@ -647,6 +676,46 @@ emitPrimOp env ctx op args b = case (op, args) of
   ("byteSwap64#", _) -> refuse "arity: byteSwap64# wants 1 arg"
   ("byteSwap#", [a]) -> bswapOp a b
   ("byteSwap#", _) -> refuse "arity: byteSwap# wants 1 arg"
+  -- See Note [Double-precision floating point] in X86_64BinaryEncode:
+  -- doubles ride GPRs as their @u64@ bit patterns; @XMM0@\/@XMM1@ are
+  -- scratch. Result in @RAX@; scratch @R10@, @R11@ (@RCX@ for the
+  -- two-@SETcc@ comparisons, as in 'shiftOp').
+  ("+##", [a, c]) -> f64bin encAddsdRR a c b
+  ("+##", _) -> refuse "arity: +## wants 2 args"
+  ("-##", [a, c]) -> f64bin encSubsdRR a c b
+  ("-##", _) -> refuse "arity: -## wants 2 args"
+  ("*##", [a, c]) -> f64bin encMulsdRR a c b
+  ("*##", _) -> refuse "arity: *## wants 2 args"
+  ("/##", [a, c]) -> f64bin encDivsdRR a c b
+  ("/##", _) -> refuse "arity: /## wants 2 args"
+  ("negateDouble#", [a]) -> f64neg a b
+  ("negateDouble#", _) -> refuse "arity: negateDouble# wants 1 arg"
+  ("sqrtDouble#", [a]) -> f64sqrt a b
+  ("sqrtDouble#", _) -> refuse "arity: sqrtDouble# wants 1 arg"
+  ("==##", [a, c]) -> f64cmp2 CE CNP encAndRR a c b
+  ("==##", _) -> refuse "arity: ==## wants 2 args"
+  ("/=##", [a, c]) -> f64cmp2 CNE CP encOrRR a c b
+  ("/=##", _) -> refuse "arity: /=## wants 2 args"
+  ("<##", [a, c]) -> f64cmp2 CB CNP encAndRR a c b
+  ("<##", _) -> refuse "arity: <## wants 2 args"
+  ("<=##", [a, c]) -> f64cmp2 CBE CNP encAndRR a c b
+  ("<=##", _) -> refuse "arity: <=## wants 2 args"
+  (">##", [a, c]) -> f64cmp1 CA a c b
+  (">##", _) -> refuse "arity: >## wants 2 args"
+  (">=##", [a, c]) -> f64cmp1 CAE a c b
+  (">=##", _) -> refuse "arity: >=## wants 2 args"
+  ("int2Double#", [a]) -> do
+    b1 <- emitArgInto env ctx R10 a b
+    let b2 = emitB (encCvtsi2sdR64 0 R10) b1
+    Right (emitB (encMovqFromXmm RAX 0) b2)
+  ("int2Double#", _) -> refuse "arity: int2Double# wants 1 arg"
+  ("word2Double#", [a]) -> f64word a b
+  ("word2Double#", _) -> refuse "arity: word2Double# wants 1 arg"
+  ("double2Int#", [a]) -> do
+    b1 <- emitArgInto env ctx R10 a b
+    let b2 = emitB (encMovqToXmm 0 R10) b1
+    Right (emitB (encCvttsd2siR64 RAX 0) b2)
+  ("double2Int#", _) -> refuse "arity: double2Int# wants 1 arg"
   ("tagToEnum#", [a]) -> do
     b1 <- emitArgInto env ctx RAX a b
     Right b1
@@ -684,6 +753,71 @@ emitPrimOp env ctx op args b = case (op, args) of
     bswapOp a b0 = do
       b1 <- emitArgInto env ctx RAX a b0
       Right (emitB (encBswapR RAX) b1)
+    -- See Note [Double-precision floating point] in X86_64BinaryEncode:
+    -- binary op through @XMM0@\/@XMM1@ (@ADDSD XMM0, XMM1@ shape),
+    -- result bits back to @RAX@.
+    f64bin enc a c b0 = do
+      b1 <- evalBinOperands a c b0
+      let b2 = emitB (encMovqToXmm 0 R10) b1
+          b3 = emitB (encMovqToXmm 1 R11) b2
+          b4 = emitB (enc 0 1) b3
+      Right (emitB (encMovqFromXmm RAX 0) b4)
+    -- See Note [Double-precision floating point]: @XORPD XMM0, XMM0@
+    -- zeroes, then @SUBSD XMM0, XMM1@ negates through @XMM1@.
+    f64neg a b0 = do
+      b1 <- emitArgInto env ctx R10 a b0
+      let b2 = emitB (encXorpdRR 0 0) b1
+          b3 = emitB (encMovqToXmm 1 R10) b2
+          b4 = emitB (encSubsdRR 0 1) b3
+      Right (emitB (encMovqFromXmm RAX 0) b4)
+    -- See Note [Double-precision floating point]: @SQRTSD XMM0, XMM0@.
+    f64sqrt a b0 = do
+      b1 <- emitArgInto env ctx R10 a b0
+      let b2 = emitB (encMovqToXmm 0 R10) b1
+          b3 = emitB (encSqrtsdR 0 0) b2
+      Right (emitB (encMovqFromXmm RAX 0) b3)
+    -- See Note [Double-precision floating point]: @UCOMISD@ plus two
+    -- @SETcc@ combined (unordered-sensitive rows only); @RAX@\/@RCX@
+    -- are zeroed before the flags read because @SETcc@ writes one byte.
+    f64cmp2 cc1 cc2 comb a c b0 = do
+      b1 <- evalBinOperands a c b0
+      let b2 = emitB (encXorRR RAX RAX) b1
+          b3 = emitB (encXorRR RCX RCX) b2
+          b4 = emitB (encMovqToXmm 0 R10) b3
+          b5 = emitB (encMovqToXmm 1 R11) b4
+          b6 = emitB (encUcomisdRR 0 1) b5
+          b7 = emitB (encSetCC cc1 RAX) b6
+          b8 = emitB (encSetCC cc2 RCX) b7
+      Right (emitB (comb RAX RCX) b8)
+    -- See Note [Double-precision floating point]: @UCOMISD@ plus one
+    -- @SETcc@ (unordered already reads false for @>@\/@>=@).
+    f64cmp1 cc a c b0 = do
+      b1 <- evalBinOperands a c b0
+      let b2 = emitB (encXorRR RAX RAX) b1
+          b3 = emitB (encMovqToXmm 0 R10) b2
+          b4 = emitB (encMovqToXmm 1 R11) b3
+          b5 = emitB (encUcomisdRR 0 1) b4
+      Right (emitB (encSetCC cc RAX) b5)
+    -- See Note [Double-precision floating point]: the @word2Double#@
+    -- round-to-odd expansion (@TEST@\/@JS@ past the correction, else
+    -- @t = (x>>1)|(x&1)@, convert signed, double).
+    f64word a b0 = do
+      b1 <- emitArgInto env ctx R10 a b0
+      let (lBig, b2) = newLabelX b1
+          (lDone, b3) = newLabelX b2
+          b4 = emitB (encTestRR R10 R10) b3
+          b5 = branchLocalX (encJccRel32 CS 0) lBig b4
+          b6 = emitB (encCvtsi2sdR64 0 R10) b5
+          b7 = branchLocalX (encJmpRel32 0) lDone b6
+          b8 = defLabelX lBig b7
+          b9 = emitB (encMovRR R11 R10) b8
+          b10 = emitB (encShrRI8 R11 1) b9
+          b11 = emitB (encAndRI32 R10 1) b10
+          b12 = emitB (encOrRR R11 R10) b11
+          b13 = emitB (encCvtsi2sdR64 0 R11) b12
+          b14 = emitB (encAddsdRR 0 0) b13
+          b15 = defLabelX lDone b14
+      Right (emitB (encMovqFromXmm RAX 0) b15)
     narrowMask mask a b0 = do
       b1 <- emitArgInto env ctx RAX a b0
       Right (emitB (encAndRI32 RAX mask) b1)
