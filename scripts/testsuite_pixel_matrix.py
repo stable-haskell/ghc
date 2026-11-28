@@ -3419,6 +3419,15 @@ WAY_GROUP_FLAGS = {
     "O2": "-O2",
 }
 
+# Short flag chips shown inline in the unified-matrix way headers
+# (``Normal · -O0``), matching the canonical viewer ``wayGroupTitle``
+# strings.  Unknown way groups render their bare title with no suffix.
+WAY_GROUP_SHORT_FLAGS = {
+    "normal": "-O0",
+    "opt": "-O1",
+    "O2": "-O2",
+}
+
 
 def way_group_key(way) -> str:
     """Map a ``.T`` gate-key way to its unified-matrix group key."""
@@ -3634,12 +3643,19 @@ def _unified_ruler_bands_html(catalog):
 def _unified_way_head_html(key, pill_text):
     """Clean way header row: sticky left way title + parity pill.
 
-    Semantic ``<tr class="uway-row">`` whose emphasis comes from CSS,
-    never from literal ``===``/``---`` runs.  The right strip cell is
-    an empty filler so the header spans the same two columns as every
-    run row and scrolls with them.
+    The title carries the short flag chip for known groups (``Normal
+    · -O0``, see ``WAY_GROUP_SHORT_FLAGS``); unknown groups render
+    their bare title with no fabricated suffix.  Semantic ``<tr
+    class="uway-row">`` whose emphasis comes from CSS, never from
+    literal ``===``/``---`` runs.  The right strip cell is an empty
+    filler so the header spans the same two columns as every run row
+    and scrolls with them.
     """
     flag_tip = WAY_GROUP_FLAGS.get(key, "")
+    title = way_group_title(key)
+    short = WAY_GROUP_SHORT_FLAGS.get(key)
+    if short:
+        title = "%s \u00b7 %s" % (title, short)
     return (
         "<tr class=\"uway-row\" data-waygroup=\"%s\">"
         "<th class=\"u-sticky uway-head\" scope=\"row\" title=\"%s\">"
@@ -3648,7 +3664,7 @@ def _unified_way_head_html(key, pill_text):
         "<td class=\"u-strip uway-fill\" aria-hidden=\"true\"></td></tr>"
         % (html.escape(key, quote=True),
            html.escape(flag_tip, quote=True),
-           html.escape(way_group_title(key)),
+           html.escape(title),
            html.escape(pill_text)))
 
 

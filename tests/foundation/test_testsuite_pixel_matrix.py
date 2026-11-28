@@ -2,6 +2,7 @@
 # Copyright (c) 2026 Moritz Angermann, zw3rk pte. ltd.
 """Unit and integration tests for the longitudinal testsuite pixel matrix."""
 
+import html
 import importlib.util
 import json
 import unittest
@@ -1571,6 +1572,52 @@ class UnifiedWayGroupedMatrixTest(unittest.TestCase):
                       "Diff vs Stock Oracle", "ucanvas"):
             with self.subTest(token=token):
                 self.assertIn(token, doc)
+
+
+class UnifiedWayHeadTriadTest(unittest.TestCase):
+    """INV-QUAL-007 triad for the unified way-header flag-chip fix.
+
+    Regression: ``_unified_way_head_html`` used to emit the bare
+    group title (``Normal``), so the server-rendered unified section
+    missed the canonical viewer ``wayGroupTitle`` strings (``Normal
+    · -O0``) that ``UnifiedWayGroupedMatrixTest`` requires; the two
+    store tests above are the failing-first regression reproducers.
+    Positive (+): every known group header carries its short flag
+    chip, and an unknown-but-valid group renders its bare title.
+    Negative (-): unknown or adversarial group keys never gain a
+    fabricated flag suffix and never break out of the header cell.
+    """
+
+    def test_positive_known_groups_carry_flag_chip(self):
+        expected = {
+            "normal": "Normal \u00b7 -O0",
+            "opt": "Opt / Optasm \u00b7 -O1",
+            "O2": "O2 \u00b7 -O2",
+        }
+        for key, token in expected.items():
+            with self.subTest(key=key):
+                cell = tpm._unified_way_head_html(key, "50.0% of stock")
+                self.assertIn(token, cell)
+                self.assertIn("wayname", cell)
+
+    def test_positive_unknown_group_renders_bare_title(self):
+        cell = tpm._unified_way_head_html("threaded1", "no stock baseline")
+        self.assertIn("threaded1", cell)
+        self.assertNotIn("\u00b7", cell)
+
+    def test_negative_unknown_group_gains_no_suffix(self):
+        for key in ("threaded2", "", "O3"):
+            with self.subTest(key=key):
+                cell = tpm._unified_way_head_html(key, "no stock baseline")
+                self.assertNotIn("\u00b7", cell)
+                self.assertIn("uway-row", cell)
+
+    def test_negative_adversarial_key_stays_escaped(self):
+        evil = "<script>alert(1)</script>"
+        cell = tpm._unified_way_head_html(evil, "no stock baseline")
+        self.assertNotIn(evil, cell)
+        self.assertIn(html.escape(evil), cell)
+        self.assertNotIn("\u00b7", cell)
 
 
 if __name__ == "__main__":
