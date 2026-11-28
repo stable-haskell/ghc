@@ -445,6 +445,10 @@ final class Codegen {
       CD_String, CD_String, CD_long, CD_long, CD_long, CD_long, CD_long);
   static final MethodTypeDesc MT_MALLOCOPS_INVOKE_PLAN_6L = MethodTypeDesc.of(CD_long, CD_Object,
       CD_String, CD_String, CD_long, CD_long, CD_long, CD_long, CD_long, CD_long);
+  static final MethodTypeDesc MT_MALLOCOPS_INVOKE_PLAN_P1L = MethodTypeDesc.of(CD_long, CD_Object,
+      CD_String, CD_String, CD_Object, CD_long);
+  static final MethodTypeDesc MT_MALLOCOPS_INVOKE_PLAN_P2L = MethodTypeDesc.of(CD_long, CD_Object,
+      CD_String, CD_String, CD_Object, CD_long, CD_long);
   static final ClassDesc CD_MEMMOVEOPS = ClassDesc.of("ghcjvm.rts.MemMoveOps");
   static final MethodTypeDesc MT_MEMMOVEOPS_MOVE =
       MethodTypeDesc.of(CD_ADDR, CD_ADDR, CD_ADDR, CD_long);
@@ -977,6 +981,25 @@ final class Codegen {
    * stay on the plan-call path with identical semantics.
    */
   static boolean isIndyWordRep(String repName) {
+    return switch (repName) {
+      case "int8", "word8", "int16", "word16", "int32", "word32", "int64", "word64",
+          "int", "word", "long", "ulong", "size", "ssize" ->
+        true;
+      default -> false;
+    };
+  }
+
+  /**
+   * P2 remediation (general FFI fast path): whether a user-FFI rep name is a
+   * pure integer/word lane eligible for the zero-alloc pointer+scalar
+   * entries ({@code invokeForeignPlanP1L/P2L}). Mirrors {@link
+   * ghcjvm.rts.MallocOps} lane classification over the same rep vocabulary:
+   * every fixed-width and machine-word integer rep, signed and unsigned.
+   * Pointer ({@code addr}, {@code unlifted}) and floating ({@code float},
+   * {@code double}) reps are never eligible. Rep-driven only: no symbol,
+   * benchmark, or constant is special-cased.
+   */
+  static boolean isPureIntWordRep(String repName) {
     return switch (repName) {
       case "int8", "word8", "int16", "word16", "int32", "word32", "int64", "word64",
           "int", "word", "long", "ulong", "size", "ssize" ->
@@ -27586,6 +27609,39 @@ final class Codegen {
         && n >= 0
         && n <= 6
         && vals.stream().allMatch(v -> !v.ref());
+    // P2 remediation (general FFI fast path): addr-first pointer+scalar
+    // static shapes take the zero-alloc invokeForeignPlanP1L/P2L entries
+    // (no caller-side Object[] or boxing) instead of the boxed plan call.
+    // Rep-driven only (an addr lane plus pure integer/word lanes, void or
+    // pure integer/word result): float/double lanes, addr results (which
+    // need the args-array provenance), dynamic targets, and wrapper/&
+    // labels stay on the legacy path with identical semantics. The callee
+    // re-validates the cached plan shape per call and falls back to the
+    // boxed path on any miss, so an ineligible plan can never misbehave.
+    boolean ptrUnboxed = planIdx != null
+        && !dynamic
+        && "static".equals(o.target())
+        && !"wrapper".equals(label)
+        && !"<wrapper>".equals(label)
+        && !label.startsWith("&")
+        && !label.startsWith("<")
+        && !refResult
+        && (n == 2 || n == 3)
+        && vals.get(0).ref()
+        && "addr".equals(argRepNames.get(0))
+        && ("void".equals(resRepName) || isPureIntWordRep(resRepName));
+    if (ptrUnboxed) {
+      // Allocation-free lane scan (indexed reads only: no streams and no
+      // sub-list views): float/double lanes and lifted scalar lanes stay on
+      // the legacy path with identical semantics. The gate itself must not
+      // allocate, so partial matches never perturb downstream lowering.
+      for (int i = 1; i < n; i++) {
+        if (vals.get(i).ref() || !isPureIntWordRep(argRepNames.get(i))) {
+          ptrUnboxed = false;
+          break;
+        }
+      }
+    }
     // W20-2: ccall unsafe non-interruptible static C symbols with 0..6
     // scalar long-lane arguments and a void/long result emit an
     // invokedynamic FfiDowncallBootstrap site (ADR 0012 §1b) instead of
@@ -27637,7 +27693,7 @@ final class Codegen {
       // exactly like the unboxed plan path below.
       unboxedTmp = m.alloc(false);
       cb.lstore(unboxedTmp.slot());
-    } else if (!unboxed) {
+    } else if (!unboxed && !ptrUnboxed) {
       cb.ldc(n);
       cb.anewarray(CD_Object);
       for (int i = 0; i < n; i++) {
@@ -27656,6 +27712,25 @@ final class Codegen {
       cb.invokestatic(CD_MALLOCOPS,
           planIdx != null ? "invokeForeignPlan" : "invokeForeign",
           planIdx != null ? MT_MALLOCOPS_INVOKE_PLAN : MT_MALLOCOPS_INVOKE_FOREIGN);
+    } else if (ptrUnboxed) {
+      // P2 remediation: the plan, symbol, and signature ride first (exactly
+      // like the plan path above); the Addr carrier rides as a plain Object
+      // and each scalar lane as an unboxed long: no Object[] and no
+      // per-argument boxing. The callee falls back to the boxed plan path
+      // on any lane miss, so every other shape keeps identical semantics.
+      load(vals.get(0), cb);
+      for (int i = 1; i < n; i++) {
+        load(vals.get(i), cb);
+      }
+      if (n == 2) {
+        cb.invokestatic(CD_MALLOCOPS, "invokeForeignPlanP1L", MT_MALLOCOPS_INVOKE_PLAN_P1L);
+      } else {
+        cb.invokestatic(CD_MALLOCOPS, "invokeForeignPlanP2L", MT_MALLOCOPS_INVOKE_PLAN_P2L);
+      }
+      // Two-slot values cannot ride the swap dance below (it would not
+      // verify): stash the long first, exactly like the unboxed plan path.
+      unboxedTmp = m.alloc(false);
+      cb.lstore(unboxedTmp.slot());
     } else {
       for (Val v : vals) {
         load(v, cb);
@@ -27679,7 +27754,7 @@ final class Codegen {
     cb.invokestatic(CD_MALLOCOPS, "checkPostCall", MT_MALLOCOPS_CHECK_POST_CALL);
     cb.dup();
     cb.ifeq(postCallOk);
-    if (!unboxed && !indy) {
+    if (!unboxed && !indy && !ptrUnboxed) {
       cb.swap();
       cb.pop();
       cb.ireturn();

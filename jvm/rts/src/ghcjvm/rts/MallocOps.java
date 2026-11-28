@@ -5180,6 +5180,222 @@ public final class MallocOps {
     return unboxPlanWordResult(res, symbol);
   }
 
+  /**
+   * P2 remediation (general FFI fast path): true zero-allocation
+   * {@code (addr, long)} downcall for pure integer/word results (and
+   * {@code void}, answering {@code 0L}). The caller passes the already
+   * materialized pointer carrier and the unboxed scalar directly: no
+   * caller-side {@code Object[]}, no per-argument boxing. The callee runs
+   * the exact {@link #tryRawAddrPrim} lane validation and the shared
+   * {@link #rawPrimInvoke} protocol (sticky marks, errno publish/capture,
+   * stdio marks, unsigned-narrow mask, INV-FFI-002 fences), so results,
+   * errno, and borrow/lease semantics are bit-identical to the boxed plan
+   * path.
+   *
+   * <p>Hit shape (checked on the cached plan, never on the symbol name, so
+   * no benchmark, symbol, or constant is special-cased): a static plan
+   * with the pre-adapted raw-addr handle, arity 2, lane 0 an {@code addr}
+   * lane, lane 1 a pure integer/word lane, and a {@code void} or pure
+   * integer/word result. Any other shape — a {@code null} or non-plan
+   * argument, a dynamic/upcall target, a closed owner, a non-{@code Addr}
+   * lane-0 value, a float/pointer lane or result, an fd-ordering call, or
+   * an armed heap-critical plan — misses to the boxed {@link
+   * #invokeForeignPlan} fallback with byte-identical errors.
+   */
+  public static long invokeForeignPlanP1L(
+      Object planObj, String symbol, String sig, Object p0, long a1) {
+    if (planObj instanceof DowncallPlan plan
+        && plan.rawAddrPrimMh() != null
+        && plan.arity() == 2
+        && plan.startIdx() == 0
+        && plan.addrArgMask() == 0x1
+        && plan.rawArgReps().length > 1
+        && isPureIntWordRep(plan.rawArgReps()[1])
+        && ("void".equals(plan.resRep()) || isPureIntWordRep(plan.resRep()))) {
+      // WT-8-5: the bound-symbol fast path reuses the plan-time fd-ordering
+      // bit; any other symbol recomputes it. Fd-ordering and armed
+      // heap-critical plans miss to the boxed path, which drains first and
+      // runs the heap-buffer path with identical semantics.
+      boolean fdOrdering =
+          isPlanBoundSymbol(plan, symbol) ? plan.fdOrdering() : isFdOrderingSymbol(symbol);
+      if (!fdOrdering && !plan.heapCriticalArmed()) {
+        // Phase 1 lane-0 validation, verbatim from tryRawAddrPrim: C NULL,
+        // unowned raw tokens, and live NativeSegment owners resolve with
+        // zero allocation; anything else (closed owners, static carriers,
+        // non-Addr values) misses to the boxed path, which refuses loudly
+        // with the exact legacy error.
+        long w0;
+        Object keepNs0 = null;
+        Object keepBase0 = null;
+        if (p0 == null) {
+          w0 = 0L;
+        } else if (p0 instanceof Addr a) {
+          Object owner = a.owner;
+          if (owner == null) {
+            w0 = a.token;
+          } else if (owner instanceof NativeSegment ns) {
+            if (ns.isClosed()) {
+              return invokeForeignPlanP1LMiss(planObj, symbol, sig, p0, a1);
+            }
+            java.lang.foreign.MemorySegment base;
+            try {
+              base = ns.segment();
+            } catch (RuntimeException e) {
+              return invokeForeignPlanP1LMiss(planObj, symbol, sig, p0, a1);
+            }
+            long tok = a.token;
+            long size = base.byteSize();
+            if (tok < 0L || tok > size) {
+              return invokeForeignPlanP1LMiss(planObj, symbol, sig, p0, a1);
+            }
+            w0 = base.address() + tok;
+            keepNs0 = ns;
+            keepBase0 = base;
+          } else {
+            return invokeForeignPlanP1LMiss(planObj, symbol, sig, p0, a1);
+          }
+        } else {
+          return invokeForeignPlanP1LMiss(planObj, symbol, sig, p0, a1);
+        }
+        // P2-5: mark BEFORE the downcall, exactly like executePlan, so C
+        // code that prints and then re-enters Haskell is already dirty at
+        // upcall entry. Verified leaves never touch stdio (their bit is
+        // false), so they skip both bumps, exactly like invokeForeignPlan1L.
+        if (plan.touchesStdio()) {
+          markCStdioDirty();
+        }
+        return rawPrimInvoke(
+            plan,
+            plan.rawAddrPrimMh(),
+            2,
+            w0,
+            a1,
+            0L,
+            0L,
+            keepNs0,
+            keepBase0,
+            null,
+            null,
+            null,
+            null,
+            null,
+            null,
+            p0,
+            symbol);
+      }
+    }
+    return invokeForeignPlanP1LMiss(planObj, symbol, sig, p0, a1);
+  }
+
+  /**
+   * Boxed-plan fallback behind {@link #invokeForeignPlanP1L}: builds the
+   * caller-side vector the plan path would have built and delegates, so
+   * every miss observes identical borrow/lease/errno/refusal semantics.
+   */
+  private static long invokeForeignPlanP1LMiss(
+      Object planObj, String symbol, String sig, Object p0, long a1) {
+    Object res = invokeForeignPlan(planObj, symbol, sig, new Object[] {p0, Long.valueOf(a1)});
+    return unboxPlanWordResult(res, symbol);
+  }
+
+  /**
+   * P2 remediation (general FFI fast path): true zero-allocation
+   * {@code (addr, long, long)} downcall, the three-lane sibling of {@link
+   * #invokeForeignPlanP1L} with the identical hit contract (static plan,
+   * pre-adapted raw-addr handle, arity 3, lane 0 an {@code addr} lane,
+   * lanes 1-2 pure integer/word lanes, {@code void} or pure integer/word
+   * result) and the identical boxed fallback on any miss.
+   */
+  public static long invokeForeignPlanP2L(
+      Object planObj, String symbol, String sig, Object p0, long a1, long a2) {
+    if (planObj instanceof DowncallPlan plan
+        && plan.rawAddrPrimMh() != null
+        && plan.arity() == 3
+        && plan.startIdx() == 0
+        && plan.addrArgMask() == 0x1
+        && plan.rawArgReps().length > 2
+        && isPureIntWordRep(plan.rawArgReps()[1])
+        && isPureIntWordRep(plan.rawArgReps()[2])
+        && ("void".equals(plan.resRep()) || isPureIntWordRep(plan.resRep()))) {
+      boolean fdOrdering =
+          isPlanBoundSymbol(plan, symbol) ? plan.fdOrdering() : isFdOrderingSymbol(symbol);
+      if (!fdOrdering && !plan.heapCriticalArmed()) {
+        // Phase 1 lane-0 validation, verbatim from tryRawAddrPrim (see
+        // invokeForeignPlanP1L): zero allocation on the hit path, the
+        // boxed fallback on any miss with the exact legacy error.
+        long w0;
+        Object keepNs0 = null;
+        Object keepBase0 = null;
+        if (p0 == null) {
+          w0 = 0L;
+        } else if (p0 instanceof Addr a) {
+          Object owner = a.owner;
+          if (owner == null) {
+            w0 = a.token;
+          } else if (owner instanceof NativeSegment ns) {
+            if (ns.isClosed()) {
+              return invokeForeignPlanP2LMiss(planObj, symbol, sig, p0, a1, a2);
+            }
+            java.lang.foreign.MemorySegment base;
+            try {
+              base = ns.segment();
+            } catch (RuntimeException e) {
+              return invokeForeignPlanP2LMiss(planObj, symbol, sig, p0, a1, a2);
+            }
+            long tok = a.token;
+            long size = base.byteSize();
+            if (tok < 0L || tok > size) {
+              return invokeForeignPlanP2LMiss(planObj, symbol, sig, p0, a1, a2);
+            }
+            w0 = base.address() + tok;
+            keepNs0 = ns;
+            keepBase0 = base;
+          } else {
+            return invokeForeignPlanP2LMiss(planObj, symbol, sig, p0, a1, a2);
+          }
+        } else {
+          return invokeForeignPlanP2LMiss(planObj, symbol, sig, p0, a1, a2);
+        }
+        // P2-5 pre-mark, exactly like executePlan (see invokeForeignPlanP1L).
+        if (plan.touchesStdio()) {
+          markCStdioDirty();
+        }
+        return rawPrimInvoke(
+            plan,
+            plan.rawAddrPrimMh(),
+            3,
+            w0,
+            a1,
+            a2,
+            0L,
+            keepNs0,
+            keepBase0,
+            null,
+            null,
+            null,
+            null,
+            null,
+            null,
+            p0,
+            symbol);
+      }
+    }
+    return invokeForeignPlanP2LMiss(planObj, symbol, sig, p0, a1, a2);
+  }
+
+  /**
+   * Boxed-plan fallback behind {@link #invokeForeignPlanP2L}: builds the
+   * caller-side vector the plan path would have built and delegates, so
+   * every miss observes identical borrow/lease/errno/refusal semantics.
+   */
+  private static long invokeForeignPlanP2LMiss(
+      Object planObj, String symbol, String sig, Object p0, long a1, long a2) {
+    Object res =
+        invokeForeignPlan(
+            planObj, symbol, sig, new Object[] {p0, Long.valueOf(a1), Long.valueOf(a2)});
+    return unboxPlanWordResult(res, symbol);
+  }
+
   private static long unboxPlanWordResult(Object res, String symbol) {
     if (res == null) {
       return 0L;
@@ -5873,6 +6089,138 @@ public final class MallocOps {
   }
 
   /**
+   * P2 remediation (general FFI fast path): shared Phase 2/3 behind every
+   * zero-alloc raw-addr+primitive downcall entry ({@link #tryRawAddrPrim},
+   * {@link #invokeForeignPlanP1L}, {@link #invokeForeignPlanP2L}). Sticky
+   * D-109/D-137 marks, the errno publish/capture protocol, the post-call
+   * stdio mark, the unsigned-narrow mask, and the INV-FFI-002
+   * reachability fences run exactly as the generic pointer path applies
+   * them. Returns the masked call result ({@code 0L} for {@code void});
+   * callers box it for the legacy {@code Object} contract or return it
+   * directly on the unboxed entries.
+   */
+  private static long rawPrimInvoke(
+      DowncallPlan plan,
+      java.lang.invoke.MethodHandle mh,
+      int arity,
+      long a0,
+      long a1,
+      long a2,
+      long a3,
+      Object keepNs0,
+      Object keepBase0,
+      Object keepNs1,
+      Object keepBase1,
+      Object keepNs2,
+      Object keepBase2,
+      Object keepNs3,
+      Object keepBase3,
+      Object fenceExtra,
+      String symbol) {
+    // Phase 2: the hit path owns the call — sticky D-109/D-137 marks, exactly
+    // as the generic path's toNativeAddress would apply them.
+    if (keepNs0 != null) {
+      try {
+        ((NativeSegment) keepNs0).markNativeTouched();
+      } catch (RuntimeException ignored) {
+      }
+    }
+    if (keepNs1 != null) {
+      try {
+        ((NativeSegment) keepNs1).markNativeTouched();
+      } catch (RuntimeException ignored) {
+      }
+    }
+    if (keepNs2 != null) {
+      try {
+        ((NativeSegment) keepNs2).markNativeTouched();
+      } catch (RuntimeException ignored) {
+      }
+    }
+    if (keepNs3 != null) {
+      try {
+        ((NativeSegment) keepNs3).markNativeTouched();
+      } catch (RuntimeException ignored) {
+      }
+    }
+    try {
+      boolean leaf = plan.verifiedErrnoFreeLeaf();
+      java.lang.foreign.MemorySegment errnoState = null;
+      java.lang.foreign.MemorySegment errnoCell = null;
+      if (!leaf) {
+        CarrierFfiState ffi = fastCarrierState();
+        errnoState = ffi.captureState;
+        int preErrno = DeviceErrno.get();
+        errnoCell = Thread.currentThread().isVirtual() ? null : carrierErrnoCell(ffi);
+        if (errnoCell != null) {
+          errnoCell.set(java.lang.foreign.ValueLayout.JAVA_INT_UNALIGNED, 0L, preErrno);
+        } else {
+          setNativeErrno(preErrno);
+        }
+      }
+      long raw;
+      if (leaf) {
+        if (arity == 1) {
+          raw = (long) mh.invokeExact(a0);
+        } else if (arity == 2) {
+          raw = (long) mh.invokeExact(a0, a1);
+        } else if (arity == 3) {
+          raw = (long) mh.invokeExact(a0, a1, a2);
+        } else {
+          raw = (long) mh.invokeExact(a0, a1, a2, a3);
+        }
+      } else {
+        if (arity == 1) {
+          raw = (long) mh.invokeExact(errnoState, a0);
+        } else if (arity == 2) {
+          raw = (long) mh.invokeExact(errnoState, a0, a1);
+        } else if (arity == 3) {
+          raw = (long) mh.invokeExact(errnoState, a0, a1, a2);
+        } else {
+          raw = (long) mh.invokeExact(errnoState, a0, a1, a2, a3);
+        }
+      }
+      if (!leaf) {
+        int postErrno = (int) CAPTURED_ERRNO_HANDLE.get(errnoState, 0L);
+        DeviceErrno.set(postErrno);
+        markCStdioDirty();
+        if (errnoCell != null) {
+          errnoCell.set(java.lang.foreign.ValueLayout.JAVA_INT_UNALIGNED, 0L, postErrno);
+        } else {
+          setNativeErrno(postErrno);
+        }
+      }
+      long result = "void".equals(plan.resRep()) ? 0L : (raw & plan.wordResMask());
+      // INV-FFI-002: every owner and scope stays strongly reachable through
+      // native call completion (reachabilityFence is a zero-cost JIT intrinsic).
+      java.lang.ref.Reference.reachabilityFence(keepNs0);
+      java.lang.ref.Reference.reachabilityFence(keepNs1);
+      java.lang.ref.Reference.reachabilityFence(keepNs2);
+      java.lang.ref.Reference.reachabilityFence(keepNs3);
+      java.lang.ref.Reference.reachabilityFence(keepBase0);
+      java.lang.ref.Reference.reachabilityFence(keepBase1);
+      java.lang.ref.Reference.reachabilityFence(keepBase2);
+      java.lang.ref.Reference.reachabilityFence(keepBase3);
+      java.lang.ref.Reference.reachabilityFence(fenceExtra);
+      return result;
+    } catch (Throwable t) {
+      throw new IllegalStateException("FFI call to " + symbol + " failed: " + t, t);
+    }
+  }
+
+  /**
+   * Box a shared-core result for the legacy {@code Object} contract:
+   * {@code null} for {@code void}, {@link Long} otherwise (the core already
+   * applied the unsigned-narrow mask, so the box is canonical).
+   */
+  private static Object rawPrimBoxed(DowncallPlan plan, long result) {
+    if ("void".equals(plan.resRep())) {
+      return null;
+    }
+    return Long.valueOf(result);
+  }
+
+  /**
    * W29N: zero-alloc raw-addr+primitive downcall fast path. Engages only when
    * the plan carries a pre-adapted {@code rawAddrPrimMh} (arities 1..4, every
    * lane a pure integer/word or an unowned raw {@code Addr}, void/int/word
@@ -6000,101 +6348,28 @@ public final class MallocOps {
         a3 = w;
       }
     }
-    // Phase 2: the hit path owns the call — sticky D-109/D-137 marks, exactly
-    // as the generic path's toNativeAddress would apply them.
-    if (keepNs0 != null) {
-      try {
-        ((NativeSegment) keepNs0).markNativeTouched();
-      } catch (RuntimeException ignored) {
-      }
-    }
-    if (keepNs1 != null) {
-      try {
-        ((NativeSegment) keepNs1).markNativeTouched();
-      } catch (RuntimeException ignored) {
-      }
-    }
-    if (keepNs2 != null) {
-      try {
-        ((NativeSegment) keepNs2).markNativeTouched();
-      } catch (RuntimeException ignored) {
-      }
-    }
-    if (keepNs3 != null) {
-      try {
-        ((NativeSegment) keepNs3).markNativeTouched();
-      } catch (RuntimeException ignored) {
-      }
-    }
-    try {
-      boolean leaf = plan.verifiedErrnoFreeLeaf();
-      java.lang.foreign.MemorySegment errnoState = null;
-      java.lang.foreign.MemorySegment errnoCell = null;
-      if (!leaf) {
-        CarrierFfiState ffi = fastCarrierState();
-        errnoState = ffi.captureState;
-        int preErrno = DeviceErrno.get();
-        errnoCell = Thread.currentThread().isVirtual() ? null : carrierErrnoCell(ffi);
-        if (errnoCell != null) {
-          errnoCell.set(java.lang.foreign.ValueLayout.JAVA_INT_UNALIGNED, 0L, preErrno);
-        } else {
-          setNativeErrno(preErrno);
-        }
-      }
-      long raw;
-      if (leaf) {
-        if (arity == 1) {
-          raw = (long) mh.invokeExact(a0);
-        } else if (arity == 2) {
-          raw = (long) mh.invokeExact(a0, a1);
-        } else if (arity == 3) {
-          raw = (long) mh.invokeExact(a0, a1, a2);
-        } else {
-          raw = (long) mh.invokeExact(a0, a1, a2, a3);
-        }
-      } else {
-        if (arity == 1) {
-          raw = (long) mh.invokeExact(errnoState, a0);
-        } else if (arity == 2) {
-          raw = (long) mh.invokeExact(errnoState, a0, a1);
-        } else if (arity == 3) {
-          raw = (long) mh.invokeExact(errnoState, a0, a1, a2);
-        } else {
-          raw = (long) mh.invokeExact(errnoState, a0, a1, a2, a3);
-        }
-      }
-      if (!leaf) {
-        int postErrno = (int) CAPTURED_ERRNO_HANDLE.get(errnoState, 0L);
-        DeviceErrno.set(postErrno);
-        markCStdioDirty();
-        if (errnoCell != null) {
-          errnoCell.set(java.lang.foreign.ValueLayout.JAVA_INT_UNALIGNED, 0L, postErrno);
-        } else {
-          setNativeErrno(postErrno);
-        }
-      }
-      String resRep = plan.resRep();
-      Object out;
-      if ("void".equals(resRep)) {
-        out = null;
-      } else {
-        out = Long.valueOf(raw & plan.wordResMask());
-      }
-      // INV-FFI-002: every owner and scope stays strongly reachable through
-      // native call completion (reachabilityFence is a zero-cost JIT intrinsic).
-      java.lang.ref.Reference.reachabilityFence(args);
-      java.lang.ref.Reference.reachabilityFence(keepNs0);
-      java.lang.ref.Reference.reachabilityFence(keepNs1);
-      java.lang.ref.Reference.reachabilityFence(keepNs2);
-      java.lang.ref.Reference.reachabilityFence(keepNs3);
-      java.lang.ref.Reference.reachabilityFence(keepBase0);
-      java.lang.ref.Reference.reachabilityFence(keepBase1);
-      java.lang.ref.Reference.reachabilityFence(keepBase2);
-      java.lang.ref.Reference.reachabilityFence(keepBase3);
-      return out;
-    } catch (Throwable t) {
-      throw new IllegalStateException("FFI call to " + symbol + " failed: " + t, t);
-    }
+    // Phase 2/3 runs in the shared core (identical marks, errno protocol,
+    // mask, and fences); the legacy contract boxes the masked result.
+    return rawPrimBoxed(
+        plan,
+        rawPrimInvoke(
+            plan,
+            mh,
+            arity,
+            a0,
+            a1,
+            a2,
+            a3,
+            keepNs0,
+            keepBase0,
+            keepNs1,
+            keepBase1,
+            keepNs2,
+            keepBase2,
+            keepNs3,
+            keepBase3,
+            args,
+            symbol));
   }
 
   private static Addr createAdjustorStub(Object hptr, Object typeStrArg) {
