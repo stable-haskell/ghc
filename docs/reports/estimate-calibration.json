@@ -1118,6 +1118,19 @@
       "started_at": "2026-11-28T13:52:02+09:00",
       "status": "completed",
       "track_id": "stackage-conformance"
+    },
+    {
+      "actual_min": 23,
+      "completed_at": "2026-11-28T15:16:59+09:00",
+      "delta_min": 3,
+      "est_min": 20,
+      "notes": "Fold ghc-jvm-umbrella into native-hs/mstg (14->13 dirs) + triad (1c59c8a21)",
+      "ratio": 1.15,
+      "resource_class": "L",
+      "slice_id": "qual-folds-s6",
+      "started_at": "2026-11-28T14:54:17+09:00",
+      "status": "completed",
+      "track_id": "qual-consolidation"
     }
   ],
   "schema": "estimate-calibration.v1"

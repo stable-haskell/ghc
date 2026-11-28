@@ -1,6 +1,6 @@
 # GHC-JVM Project Dashboard
 
-HEAD `974082599` - master - Generated 2026-11-28 06:06 UTC.
+HEAD `47b22c98e` - master - Generated 2026-11-28 06:41 UTC.
 
 Sibling views: `perf-dashboard.html`, `estimation-dashboard.html`, `testsuite-pixel-normal.html`, `PERF-DASHBOARD.md`, `FLAG-SPRAWL-AUDIT.md`.
 
@@ -8,20 +8,20 @@ Sibling views: `perf-dashboard.html`, `estimation-dashboard.html`, `testsuite-pi
 
 - JVM warm geomean (Temurin 25): 1.18x vs ghc -O2 (14/35 < 1.0x, 25/35 < 2.0x)
 - Upstream testsuite: 5,729/7,776 stock-passing (73.7%) on normal (-O0)
-- Island consolidation: 228 -> 14 dirs (99.1% retired)
+- Island consolidation: 228 -> 13 dirs (99.5% retired)
 - TODO: 144 / 178 (80.9% [x]); flags: 124 permanent, 257 slated for retirement
 - Fleet: 343 commits / 24h; 25 worktrees tracked
 
 ## Commit Velocity (Hourly)
 
-Last 24h: 343 commits; 7d: 952; 14d: 1159; 28d: 1833; 56d: 5231; Since 2026-08-20: 7,742 commits; peak 203/hr at 2026-09-21T20.
+Last 24h: 343 commits; 7d: 959; 14d: 1166; 28d: 1840; 56d: 5238; Since 2026-08-20: 7,749 commits; peak 203/hr at 2026-09-21T20.
 
 
 ## Tracks (Engine % | Prod ghc and Corpus %)
 
 | Track | Status | Engine | Prod | Evidence | Blocker |
 | --- | --- | ---: | ---: | --- | --- |
-| INV-QUAL-001..007 native-hs/* Island Consolidation and Flag-Sprawl Retirement | QUALIFYING | 99% | 99% | 228 -> 14 dirs (99.1% retired toward GHC.* hierarchy) | Finish remaining native-hs/* folds and retire the 279 commit-default/dead flags without breaking the build. |
+| INV-QUAL-001..007 native-hs/* Island Consolidation and Flag-Sprawl Retirement | QUALIFYING | 100% | 100% | 228 -> 13 dirs (99.5% retired toward GHC.* hierarchy) | Finish remaining native-hs/* folds and retire the 279 commit-default/dead flags without breaking the build. |
 | End-to-End Flagship Applications (cabal-install, ghcup, pandoc, simplex-chat, cardano-node, alex, happy, hscolour, ShellCheck) | ACTIVE | 100% | 96% | CLI differential harness + alex/happy/hscolour + simplex-chat/cardano-node closures (35e5b0993) + shellcheck + cabal/pandoc + flag-simplex | Run final flagship-apps live verification (cbae4041f / 8a228c8b0) cleanly before DONE sign-off. |
 | Upstream GHC 9.14 10,796-Test Longitudinal Pixel Matrix | QUALIFYING | 99% | 96% | 5,729/7,776 stock (73.7%) | Finish jvm-temurin opt (-O1) facet, then triage 902 FAIL:COMPILE + 1371 timeout cells and open the graal + O2 facets. |
 | MSTG 3.0 Multi-Target Backends (CoreCLR 10 / WasmGC / LLVM / Direct Native / ARMv7-A / s390x) | PROD CUTOVER | 97% | 82% | 207/207 Boot.dll/jar + JSFFI 623/623 + HostVmFfi 518/518 + 6-ISA images + s390x S1 (2e34afc9f) + s390x S2 + ppc64 S2 | Execute the exact same canonical .hs sources across all 35 suite + NoFib cells per INV-TEST-004 to un-quarantine PERF-DASHBOARD columns. |
@@ -110,6 +110,13 @@ Capacity and priority: P0 unblockers: 0 slices (0 IN_FLIGHT, 0 READY_PARALLEL); 
 
 ## Recent master Landings
 
+- `47b22c98e` 2026-11-28 15:16 [PERF] qual-folds: fold ghc-jvm-umbrella into mstg (Wave-1 Slice 6)
+- `62a39f9cf` 2026-11-28 15:00 [PIXEL] stackage: implement stackage-pixel-report emitter + schema triad
+- `e6cb1b8fa` 2026-11-28 14:57 [MULTIBACKEND] WasmGC Tier-3/4 primop breadth: i64/f64 lanes, unboxed layouts, opcode fixes
+- `79f5ff344` 2026-11-28 14:53 [PIXEL] stackage-w5a: absolutize campaign roots, fix pixel PNG Adler-32, detect .ly happy grammars
+- `f96fc754d` 2026-11-28 15:02 [PIXEL] Finish -O2 tick-refusal reachability fix + triad (testsuite-pixel Slot 2)
+- `c71789529` 2026-11-28 15:04 [RTS] th/rts: admit continuation/prompt data path on Loader allowlist plus remediation triad
+- `bd58cdfda` 2026-11-28 15:06 [STACKAGE] dashboard: record stackage-w6-posix-parity (cf0522903)
 - `974082599` 2026-11-28 14:49 [PERF] Slot 5 (stackage-conformance, P1/Wave-1): Expand Stackage Wave-6 C-FFI shims & live package test-suite parity
 - `4b60224ab` 2026-11-28 14:53 [CONSOLIDATION] dashboard: record qual-folds-s5/mb-canon-suite35 and rename W6 unset fixture env
 - `9fad8fda9` 2026-11-28 14:52 [PIXEL] chore(testsuite): render redesigned per-row pixel matrix HTML and bump node lint timeout to 45s
@@ -139,13 +146,6 @@ Capacity and priority: P0 unblockers: 0 slices (0 IN_FLIGHT, 0 READY_PARALLEL); 
 - `39893e50a` 2026-11-28 10:20 [GEN] 47-9 (Class M, P2 Remediation): Fiber park/cancel cold-arm outlines for conc-unwind regressions
 - `18300eef6` 2026-11-28 09:52 [PERF] perf(tier5): Tier-5 macro unlock: differential smoke + -threaded passthrough + triad
 - `30f1f2af1` 2026-11-28 09:59 [PERF] dashboard: record qual-consolidation-s3, p2-hof-capture-repair, and stackage-wave5-rebase-pin
-- `b82a428dd` 2026-11-28 09:22 [GEN] 46-6: Pin upstream-rebase-surface sync with regression triad
-- `572b2d5db` 2026-11-28 09:40 [PERF] Finish 47-5 (jvm-performance, P2): capture-list repair sweep in KnownHofSpecializePass + INV-QUAL-007 triad
-- `342b968a5` 2026-11-28 09:46 [CONSOLIDATION] 47-3 (P2 qual-consolidation S3): dead-flag audit and safe island retirement (qual-folds + qual-flags)
-- `ef8c8618c` 2026-11-28 09:59 [GEN] chore(compiler): resolve Main.java DocMemo vs reachableBinders merge from b29164cc7
-- `547b1f6dc` 2026-11-28 09:12 [PIXEL] dashboard: pixel-lock identical top header and nav bar across 4 dashboards
-- `e0c621aac` 2026-11-28 09:12 [PIXEL] dashboard: record pixel-typecheck-reachable calibration and delivery
-- `b29164cc7` 2026-11-28 09:08 [PIXEL] Batch 46 (testsuite-pixel, P3 typecheck remediation): finish link-lane reachable-emission WIP with entry-refusal fail-safe
 
 ## Dependency Graph
 
@@ -158,7 +158,7 @@ flowchart LR
     pure-th["PureTH (Zero iserv) (100/100)"]
     zero-io-pkg-cas["Zero-IO .pkg-cas Driver (100/100)"]
     ghcd-daemon["ghcd Daemon (LSP/DAP/MCP) (100/100)"]
-    qual-consolidation["Island + Flag Consolidation (99/99 · P2)"]
+    qual-consolidation["Island + Flag Consolidation (100/100 · P2)"]
     jvm-performance["JVM Perf (Waves <2x/<1x) (100/100)"]
     testsuite-pixel["Pixel Matrix (10,796) (99/96 · P1)"]
     mstg-multibackend["Multibackend (CLR/Wasm/LLVM) (97/82 · P1)"]
@@ -217,32 +217,39 @@ flowchart LR
 
 ## Estimated Timeline (Gantt)
 
-Est. makespan: 4.2h (done ~2026-11-28 10:19 UTC); total work: 13.1h; effective parallelism: 3.1x; model: 6 Local L/M, 1 Build Lock, 2 Remote -j8.
+Est. makespan: 4.2h (done ~2026-11-28 10:54 UTC); total work: 13.1h; effective parallelism: 3.1x; model: 6 Local L/M, 1 Build Lock, 2 Remote -j8.
 
-Estimate calibration: 0.80x median actual/est over 86 samples (MAE 20.6m); calibrated ETA ~3.4h.
+Estimate calibration: 0.80x median actual/est over 87 samples (MAE 20.4m); calibrated ETA ~3.4h.
 
-- mstg-multibackend/mb-canon-nofib114: +0h00m -> +1h30m on BuildLock-1 [P1 H 90m]
-- testsuite-pixel/pixel-triage: -0h17m -> +0h05m on Local-1 [P1 M 22m (raw 30m · M 0.73x)]
-- qual-consolidation/qual-folds: -0h12m -> +0h06m on Local-2 [P2 L 18m (raw 20m · L 0.88x)]
-- qual-consolidation/qual-flags: -0h12m -> +0h05m on Local-3 [P2 L 13m (raw 15m · L 0.88x)]
+- mstg-multibackend/mb-canon-nofib114: -0h11m -> +1h19m on BuildLock-1 [P1 H 90m]
+- testsuite-pixel/pixel-triage: -0h53m -> +0h05m on Local-1 [P1 M 22m (raw 30m · M 0.73x)]
+- qual-consolidation/qual-folds: +0h00m -> +0h18m on Local-2 [P2 L 18m (raw 20m · L 0.90x)]
+- qual-consolidation/qual-flags: +0h00m -> +0h14m on Local-3 [P2 L 14m (raw 15m · L 0.90x)]
 - closed-loop-remediation/rem-p2-perf-sub2x: +0h00m -> +0h29m on Local-4 [P2 M 29m (raw 40m · M 0.73x)]
 - ncg-image-writer-depth/ncg-cross-e2e-link: +0h00m -> +0h26m on Local-5 [P2 M 26m (raw 35m · M 0.73x)]
 - closed-loop-remediation/rem-p3-pixel-clusters: +0h00m -> +0h26m on Local-6 [P2 M 26m (raw 35m · M 0.73x)]
-- testsuite-pixel/pixel-graal-opt-o2: -0h17m -> +1h40m on Remote-1 [P1 X 117m (raw 120m · X 0.97x)]
-- stackage-conformance/stackage-w6-full-diff: +0h00m -> +1h28m on Remote-2 [P2 X 88m (raw 90m · X 0.97x)] [critical]
-- flagship-apps/flag-final-signoff: +0h13m -> +0h26m on Local-3 [P2 L 13m (raw 15m · L 0.88x)]
+- testsuite-pixel/pixel-graal-opt-o2: -0h53m -> +1h04m on Remote-1 [P1 X 117m (raw 120m · X 0.97x)]
+- stackage-conformance/stackage-w6-full-diff: -0h11m -> +1h17m on Remote-2 [P2 X 88m (raw 90m · X 0.97x)] [critical]
+- flagship-apps/flag-final-signoff: +0h14m -> +0h28m on Local-3 [P2 L 14m (raw 15m · L 0.90x)]
 - ncg-image-writer-depth/ncg-armv6-32bit: +0h18m -> +0h51m on Local-2 [P2 M 33m (raw 45m · M 0.73x)]
 - pkgcas-v2-distributed/pkgcas-v2-remote-e2e: +0h22m -> +0h44m on Local-1 [P2 M 22m (raw 30m · M 0.73x)]
 - stackage-conformance/stackage-pixel-report: +1h28m -> +2h01m on Local-1 [P2 M 33m (raw 45m · M 0.73x)] [critical]
-- stackage-conformance/stackage-w5a-core-text: +1h28m -> +2h56m on Remote-2 [P2 X 88m (raw 90m · X 0.97x)]
-- mstg-multibackend/mb-dotnet: +1h30m -> +1h52m on Local-2 [P1 M 22m (raw 30m · M 0.73x)]
+- stackage-conformance/stackage-w5a-core-text: -0h11m -> +1h17m on Remote-2 [P2 X 88m (raw 90m · X 0.97x)]
+- mstg-multibackend/mb-dotnet: -0h11m -> +0h11m on Local-2 [P1 M 22m (raw 30m · M 0.73x)]
 - release-distribution/dist-relocatable-archives: +2h56m -> +3h29m on Local-1 [P2 M 33m (raw 45m · M 0.73x)] [critical]
 - release-distribution/dist-deb-rpm-repos: +3h29m -> +4h13m on Local-1 [P2 M 44m (raw 60m · M 0.73x)] [critical]
 - release-distribution/dist-windows-macos-installers: +3h29m -> +4h13m on Local-2 [P2 M 44m (raw 60m · M 0.73x)] [critical]
-- release-distribution/dist-ghcup-channel: +3h29m -> +3h51m on Local-3 [P2 L 22m (raw 25m · L 0.88x)]
+- release-distribution/dist-ghcup-channel: +3h29m -> +3h51m on Local-3 [P2 L 22m (raw 25m · L 0.90x)]
 
 ## Recent master Landings
 
+- `47b22c98e` 2026-11-28 15:16 [PERF] qual-folds: fold ghc-jvm-umbrella into mstg (Wave-1 Slice 6)
+- `62a39f9cf` 2026-11-28 15:00 [PIXEL] stackage: implement stackage-pixel-report emitter + schema triad
+- `e6cb1b8fa` 2026-11-28 14:57 [MULTIBACKEND] WasmGC Tier-3/4 primop breadth: i64/f64 lanes, unboxed layouts, opcode fixes
+- `79f5ff344` 2026-11-28 14:53 [PIXEL] stackage-w5a: absolutize campaign roots, fix pixel PNG Adler-32, detect .ly happy grammars
+- `f96fc754d` 2026-11-28 15:02 [PIXEL] Finish -O2 tick-refusal reachability fix + triad (testsuite-pixel Slot 2)
+- `c71789529` 2026-11-28 15:04 [RTS] th/rts: admit continuation/prompt data path on Loader allowlist plus remediation triad
+- `bd58cdfda` 2026-11-28 15:06 [STACKAGE] dashboard: record stackage-w6-posix-parity (cf0522903)
 - `974082599` 2026-11-28 14:49 [PERF] Slot 5 (stackage-conformance, P1/Wave-1): Expand Stackage Wave-6 C-FFI shims & live package test-suite parity
 - `4b60224ab` 2026-11-28 14:53 [CONSOLIDATION] dashboard: record qual-folds-s5/mb-canon-suite35 and rename W6 unset fixture env
 - `9fad8fda9` 2026-11-28 14:52 [PIXEL] chore(testsuite): render redesigned per-row pixel matrix HTML and bump node lint timeout to 45s
@@ -272,13 +279,6 @@ Estimate calibration: 0.80x median actual/est over 86 samples (MAE 20.6m); calib
 - `39893e50a` 2026-11-28 10:20 [GEN] 47-9 (Class M, P2 Remediation): Fiber park/cancel cold-arm outlines for conc-unwind regressions
 - `18300eef6` 2026-11-28 09:52 [PERF] perf(tier5): Tier-5 macro unlock: differential smoke + -threaded passthrough + triad
 - `30f1f2af1` 2026-11-28 09:59 [PERF] dashboard: record qual-consolidation-s3, p2-hof-capture-repair, and stackage-wave5-rebase-pin
-- `b82a428dd` 2026-11-28 09:22 [GEN] 46-6: Pin upstream-rebase-surface sync with regression triad
-- `572b2d5db` 2026-11-28 09:40 [PERF] Finish 47-5 (jvm-performance, P2): capture-list repair sweep in KnownHofSpecializePass + INV-QUAL-007 triad
-- `342b968a5` 2026-11-28 09:46 [CONSOLIDATION] 47-3 (P2 qual-consolidation S3): dead-flag audit and safe island retirement (qual-folds + qual-flags)
-- `ef8c8618c` 2026-11-28 09:59 [GEN] chore(compiler): resolve Main.java DocMemo vs reachableBinders merge from b29164cc7
-- `547b1f6dc` 2026-11-28 09:12 [PIXEL] dashboard: pixel-lock identical top header and nav bar across 4 dashboards
-- `e0c621aac` 2026-11-28 09:12 [PIXEL] dashboard: record pixel-typecheck-reachable calibration and delivery
-- `b29164cc7` 2026-11-28 09:08 [PIXEL] Batch 46 (testsuite-pixel, P3 typecheck remediation): finish link-lane reachable-emission WIP with entry-refusal fail-safe
 
 ## Remote Hosts
 

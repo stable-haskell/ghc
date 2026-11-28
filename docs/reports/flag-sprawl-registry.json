@@ -15302,7 +15302,7 @@
       "default": "unset",
       "production_reads": 2,
       "production_mentions": 2,
-      "test_refs": 25,
+      "test_refs": 26,
       "override_refs": 1,
       "hot_reads": 0,
       "first_hot_read": "",
@@ -15425,6 +15425,12 @@
         {
           "file": "tests/foundation/test_p3_th_compile_timeout_triad.py",
           "line": 88,
+          "role": "mention",
+          "detail": "mention"
+        },
+        {
+          "file": "tests/foundation/test_p3_th_rts_pure_remediation_triad.py",
+          "line": 76,
           "role": "mention",
           "detail": "mention"
         },
@@ -16012,7 +16018,7 @@
       "defining": [
         {
           "file": "native-hs/driver/StackageBuilder.hs",
-          "line": 1155,
+          "line": 1178,
           "role": "mention",
           "detail": "mention"
         },
@@ -17168,13 +17174,13 @@
         },
         {
           "file": "jvm/compiler/src/ghcjvm/compiler/Admission.java",
-          "line": 2066,
+          "line": 2081,
           "role": "read",
           "detail": "Boolean.getBoolean=false"
         },
         {
           "file": "jvm/compiler/src/ghcjvm/compiler/Admission.java",
-          "line": 3960,
+          "line": 3977,
           "role": "read",
           "detail": "Boolean.getBoolean=false"
         },
@@ -21197,24 +21203,24 @@
       "test_refs": 6,
       "override_refs": 7,
       "hot_reads": 1,
-      "first_hot_read": "jvm/rts/src/ghcjvm/rts/Loader.java:1584",
+      "first_hot_read": "jvm/rts/src/ghcjvm/rts/Loader.java:1600",
       "values_seen": [],
       "defining": [
         {
           "file": "jvm/rts/src/ghcjvm/rts/Loader.java",
-          "line": 1564,
+          "line": 1580,
           "role": "override",
           "detail": "-D=true"
         },
         {
           "file": "jvm/rts/src/ghcjvm/rts/Loader.java",
-          "line": 1579,
+          "line": 1595,
           "role": "override",
           "detail": "-Dflag"
         },
         {
           "file": "jvm/rts/src/ghcjvm/rts/Loader.java",
-          "line": 1584,
+          "line": 1600,
           "role": "read",
           "detail": "parseBoolean(getProperty)=false"
         },
@@ -21267,24 +21273,24 @@
       "test_refs": 6,
       "override_refs": 7,
       "hot_reads": 1,
-      "first_hot_read": "jvm/rts/src/ghcjvm/rts/Loader.java:1595",
+      "first_hot_read": "jvm/rts/src/ghcjvm/rts/Loader.java:1611",
       "values_seen": [],
       "defining": [
         {
           "file": "jvm/rts/src/ghcjvm/rts/Loader.java",
-          "line": 1565,
+          "line": 1581,
           "role": "override",
           "detail": "-Dflag"
         },
         {
           "file": "jvm/rts/src/ghcjvm/rts/Loader.java",
-          "line": 1589,
+          "line": 1605,
           "role": "override",
           "detail": "-D=com.acme.*"
         },
         {
           "file": "jvm/rts/src/ghcjvm/rts/Loader.java",
-          "line": 1595,
+          "line": 1611,
           "role": "read",
           "detail": "System.getProperty="
         },
@@ -22994,7 +23000,7 @@
         },
         {
           "file": "native-hs/driver/StackageBuilder.hs",
-          "line": 1126,
+          "line": 1149,
           "role": "override",
           "detail": "-Dflag"
         },
