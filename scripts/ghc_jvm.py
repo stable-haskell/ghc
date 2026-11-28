@@ -450,7 +450,14 @@ def normalize_opt_level(flag: str) -> str | None:
 # RTS library is ever linked.
 _FRONTEND_BOOL_FLAGS = frozenset({
     "-w", "-cpp", "-haddock", "-no-haddock", "-no-hs-main",
-    "-static", "-hide-all-packages", "-prof", "-px", "-threaded",
+    "-static", "-hide-all-packages", "-prof", "-px",
+    # ``-threaded``: accepted by GHC and inert under the driver's
+    # ``-no-link`` frontend step (like ``-static``/``-prof`` above),
+    # so the Tier-5 canonical benchmark argv
+    # (``-O1 -Wall -Werror -threaded -rtsopts ...``) and SMP-enabled
+    # profiling ways reach the real pipeline instead of dying in
+    # argparse. Threading on the JVM target is RTS-managed.
+    "-threaded",
 })
 
 # Flags taking a separate value token (``-package base``,

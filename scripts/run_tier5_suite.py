@@ -30,6 +30,18 @@ Modes:
   ``--variants``. Zero wall-clock performance claims are recorded.
   ``aeson-megaparsec`` is reported as
   ``skipped-pending-pin-approval``, never as a pass.
+- ``--mode smoke``: differential native-vs-JVM smoke parity
+  (INV-TEST-004). Each selected runnable family is compiled from the
+  SAME canonical ``.hs`` sources with both the native oracle
+  (``--ghc``) and ``jvm-unknown-java25-ghc`` (``--jvm-ghc``), then
+  both binaries run the smoke-scale workload across ``--seeds``
+  (default ``11,23``); a record passes only on byte-identical
+  stdout per seed plus matching ``checksum`` lines. JVM builds that
+  die on modules outside the JVM boot closure are recorded as
+  ``blocked-jvm-package-gap`` with the driver diagnostic -- never a
+  pass, never silent. Zero wall-clock performance claims are
+  recorded; the ``< 2.0x`` sequencing gate is untouched (it lives
+  exclusively in ``--mode measure``).
 
 Compilation note: the shared ``benchmarks/harness/BenchmarkHarness.hs``
 (which this slice must not modify) carries one grandfathered
@@ -365,13 +377,16 @@ def validate_smoke_output(stdout: str) -> int:
     return int(match.group(1))
 
 
-def run_child(argv: list[str], timeout_s: int) -> tuple[int, str, str]:
+def run_child(
+    argv: list[str], timeout_s: int, cwd: Path | None = None
+) -> tuple[int, str, str]:
     proc = subprocess.Popen(
         argv,
         stdout=subprocess.PIPE,
         stderr=subprocess.PIPE,
         text=True,
         start_new_session=True,
+        cwd=str(cwd) if cwd is not None else None,
     )
     try:
         stdout, stderr = proc.communicate(timeout=timeout_s)
@@ -413,6 +428,127 @@ def smoke_family(exe: Path, bench: dict, variant: str, timeout_s: int) -> int:
     if outs[0] != outs[1]:
         raise RuntimeError(f"smoke {exe.name}/{variant} stdout not deterministic across runs")
     return validate_smoke_output(outs[0])
+
+
+def jvm_compile_argv(
+    jvm_ghc: Path, family: dict, jar: Path, bench: dict | None = None
+) -> list[str]:
+    """Argv compiling one Tier 5 family with ``jvm-unknown-java25-ghc``.
+
+    The driver takes a single entry source (module ``Main``) and
+    resolves sibling imports ``ghc --make``-style through ``-i``
+    include paths, so every import directory of the canonical
+    closure rides as a *joined* ``-i<dir>`` token (a lone ``-i``
+    never consumes its neighbour, which would leak a directory
+    into the driver's source positionals). ``-O1 -Wall -Werror``
+    mirror the native baseline (plus the shared-harness
+    ``-Wno-error=unused-local-binds`` demotion); ``-threaded`` and
+    ``-rtsopts`` ride verbatim for the frontend (accepted, inert
+    under ``-no-link``); per-family ``-package`` pairs ride through
+    ``check_ghc_flags`` exactly like the native path. ``--make``
+    is deliberately absent: the driver owns make-closure semantics.
+    """
+    src_dir = TIER5_DIR / family["path"]
+    argv = [
+        str(jvm_ghc),
+        "-O1",
+        "-Wall",
+        "-Werror",
+        "-Wno-error=unused-local-binds",
+        "-threaded",
+        "-rtsopts",
+        f"-i{TIER5_DIR}",
+        f"-i{HARNESS_DIR}",
+        f"-i{src_dir}",
+        str(src_dir / "Main.hs"),
+        "-o",
+        str(jar),
+    ]
+    if bench:
+        # Insert package pairs before the entry source.
+        argv[10:10] = check_ghc_flags(bench.get("ghc_flags"), str(family.get("id", "?")))
+    return argv
+
+
+def compile_family_jvm(
+    jvm_ghc: Path, family: dict, bench: dict | None, out: Path, timeout_s: int
+) -> Path:
+    """Compile one family with the JVM toolchain; fail closed with a reason."""
+    fid = family["id"]
+    work = out / "work-jvm" / fid
+    work.mkdir(parents=True, exist_ok=True)
+    bin_dir = out / "bin-jvm"
+    bin_dir.mkdir(parents=True, exist_ok=True)
+    jar = bin_dir / f"{fid}.jar"
+    argv = jvm_compile_argv(jvm_ghc, family, jar, bench)
+    code, stdout, stderr = run_child(argv, timeout_s, cwd=work)
+    log = stdout + stderr
+    if code != 0:
+        lowered = log.lower()
+        if (
+            "could not find module" in lowered
+            or "unknown package" in lowered
+            or "unknown module" in lowered
+            or "not in boot" in lowered
+            or "hidden package" in lowered
+        ):
+            raise RuntimeError(f"JVM-BACKEND-PACKAGE-GAP {fid}:\n{log}")
+        raise RuntimeError(f"jvm compile {fid} failed (exit {code}):\n{log}")
+    return jar
+
+
+def smoke_compare(
+    native_exe: Path,
+    jar: Path,
+    java: str,
+    bench: dict,
+    variant: str,
+    seeds: list[int],
+    timeout_s: int,
+) -> tuple[int, int]:
+    """Run native and JVM builds across seeds; require byte-identical stdout.
+
+    Returns ``(native_checksum, jvm_checksum)`` (equal by construction).
+    Raises ``RuntimeError``/``ValueError`` on any exit-code, checksum, or
+    cross-toolchain mismatch -- never a silent pass.
+    """
+    fid = native_exe.name
+    native_outs: dict[int, str] = {}
+    for seed in seeds:
+        code, stdout, stderr = run_child(smoke_argv(native_exe, bench, variant, seed), timeout_s)
+        if code != 0:
+            raise RuntimeError(f"smoke {fid}/{variant} native seed {seed} exit {code}:\n{stderr}")
+        native_outs[seed] = stdout
+    # Native determinism on the first seed (mirrors --mode oracle-smoke).
+    code, redo, stderr = run_child(
+        smoke_argv(native_exe, bench, variant, seeds[0]), timeout_s
+    )
+    if code != 0:
+        raise RuntimeError(f"smoke {fid}/{variant} native rerun exit {code}:\n{stderr}")
+    if redo != native_outs[seeds[0]]:
+        raise RuntimeError(f"smoke {fid}/{variant} native stdout not deterministic across runs")
+    jvm_outs: dict[int, str] = {}
+    for seed in seeds:
+        code, stdout, stderr = run_child(
+            [java, "-jar", str(jar), *smoke_argv(native_exe, bench, variant, seed)[1:]],
+            timeout_s,
+        )
+        if code != 0:
+            raise RuntimeError(f"smoke {fid}/{variant} jvm seed {seed} exit {code}:\n{stderr}")
+        jvm_outs[seed] = stdout
+    for seed in seeds:
+        if jvm_outs[seed] != native_outs[seed]:
+            raise RuntimeError(
+                f"smoke {fid}/{variant} seed {seed}: JVM stdout differs from native "
+                f"(native {len(native_outs[seed])} bytes, jvm {len(jvm_outs[seed])} bytes)"
+            )
+    native_sum = validate_smoke_output(native_outs[seeds[0]])
+    jvm_sum = validate_smoke_output(jvm_outs[seeds[0]])
+    if native_sum != jvm_sum:
+        raise RuntimeError(
+            f"smoke {fid}/{variant}: checksum mismatch native={native_sum} jvm={jvm_sum}"
+        )
+    return native_sum, jvm_sum
 
 
 def resolve_out(raw: str) -> Path:
@@ -516,11 +652,139 @@ def cmd_oracle_smoke(args: argparse.Namespace) -> int:
     return 0
 
 
+def parse_seeds(raw: str | None) -> list[int]:
+    if raw is None:
+        return [11, 23]
+    try:
+        seeds = [int(tok) for tok in raw.split(",") if tok.strip() != ""]
+    except ValueError:
+        raise UsageError(f"--seeds must be a comma-separated integer list (got {raw!r})")
+    if not seeds or any(s < 0 for s in seeds):
+        raise UsageError(f"--seeds must be a non-empty list of non-negative ints (got {raw!r})")
+    return seeds
+
+
+def resolve_jvm_ghc(raw: str | None) -> Path:
+    if not raw:
+        raise UsageError("--jvm-ghc is required for --mode smoke")
+    import shutil as _shutil
+
+    found = _shutil.which(raw) if "/" not in raw else raw
+    path = Path(found) if found else Path(raw)
+    if not path.is_file() or not os.access(path, os.X_OK):
+        raise UsageError(f"--jvm-ghc not executable: {raw}")
+    return path
+
+
+def resolve_java(raw: str) -> str:
+    import shutil as _shutil
+
+    found = _shutil.which(raw) if "/" not in raw else (raw if Path(raw).is_file() else None)
+    if found is None:
+        raise UsageError(f"--java not found: {raw}")
+    return found
+
+
+def cmd_smoke(args: argparse.Namespace) -> int:
+    """Differential native-vs-JVM smoke parity (INV-TEST-004).
+
+    Every selected runnable family is compiled from the SAME
+    canonical ``.hs`` sources with the native oracle and with
+    ``jvm-unknown-java25-ghc``, then both binaries run the
+    smoke-scale workload across ``--seeds``. A record passes only
+    on byte-identical stdout per seed plus matching ``checksum``
+    lines; any mismatch, missing checksum, or non-zero exit fails
+    closed. JVM builds that die on modules outside the JVM boot
+    closure are recorded as ``blocked-jvm-package-gap`` with the
+    driver diagnostic (never a pass, never silent). This mode
+    records zero timing claims and never touches the ``< 2.0x``
+    sequencing gate enforced by ``--mode measure``.
+    """
+    ghc = Path(args.ghc)
+    if not ghc.is_file():
+        raise UsageError(f"--ghc not found: {ghc}")
+    jvm_ghc = resolve_jvm_ghc(args.jvm_ghc)
+    java = resolve_java(args.java)
+    seeds = parse_seeds(args.seeds)
+    out = resolve_out(args.out)
+    manifest = load_tier5_manifest()
+    only = sorted(set(args.family or []) | set(args.families or [])) or None
+    fams = select_families(manifest, args.layer, only, args.include_blocked)
+    results: list[dict] = []
+    failed = 0
+    for family, bench in fams:
+        fid = family["id"]
+        if bench is None:
+            print(f"SKIP {fid} skipped-pending-pin-approval")
+            results.append({"id": fid, "status": "skipped-pending-pin-approval"})
+            continue
+        variants = bench.get("variants", ["default"]) or ["default"]
+        if args.variants:
+            wanted = [v for v in variants if v in args.variants]
+            if not wanted:
+                print(f"SKIP {fid} no matching --variants")
+                results.append({"id": fid, "status": "skipped-no-matching-variant"})
+                continue
+            variants = wanted
+        try:
+            exe = compile_family(ghc, family, bench, out, args.timeout)
+        except (RuntimeError, TimeoutError) as exc:
+            print(f"FAIL {fid} native compile: {exc}", file=sys.stderr)
+            results.append({"id": fid, "status": "native-compile-failed"})
+            failed += 1
+            continue
+        try:
+            jar = compile_family_jvm(jvm_ghc, family, bench, out, args.timeout)
+        except (RuntimeError, TimeoutError) as exc:
+            text = str(exc)
+            status = (
+                "blocked-jvm-package-gap"
+                if text.startswith("JVM-BACKEND-PACKAGE-GAP")
+                else "jvm-compile-failed"
+            )
+            print(f"FAIL {fid} {status}: {exc}", file=sys.stderr)
+            results.append({"id": fid, "status": status})
+            failed += 1
+            continue
+        for variant in variants:
+            try:
+                native_sum, jvm_sum = smoke_compare(
+                    exe, jar, java, bench, variant, seeds, args.timeout
+                )
+            except (RuntimeError, TimeoutError, ValueError) as exc:
+                print(f"FAIL {fid}/{variant}: {exc}", file=sys.stderr)
+                results.append({"id": fid, "variant": variant, "status": "smoke-mismatch"})
+                failed += 1
+                continue
+            print(f"PASS {fid}/{variant} (differential-smoke, checksum {native_sum})")
+            results.append(
+                {
+                    "id": fid,
+                    "variant": variant,
+                    "status": "pass",
+                    "native_checksum": native_sum,
+                    "jvm_checksum": jvm_sum,
+                    "seeds": seeds,
+                }
+            )
+    with open(out / "tier5-differential-smoke-results.json", "w", encoding="utf-8") as fh:
+        json.dump({"mode": "smoke", "results": results}, fh, indent=2, sort_keys=True)
+        fh.write("\n")
+    if failed:
+        print(f"tier5 differential-smoke: {failed} failure(s)", file=sys.stderr)
+        return 1
+    print(f"tier5 differential-smoke: all {len(results)} record(s) ok (zero timing claims recorded)")
+    return 0
+
+
 def build_parser() -> argparse.ArgumentParser:
-    parser = argparse.ArgumentParser(prog=TOOL, description="Tier 5 suite runner: <2.0x gate, manifest validation, listing, and oracle smoke.")
-    parser.add_argument("--mode", choices=["measure", "oracle-smoke", "list", "validate-manifest"], required=True)
-    parser.add_argument("--out", default=None, help="External scratch directory (required for oracle-smoke; must be outside the repo).")
+    parser = argparse.ArgumentParser(prog=TOOL, description="Tier 5 suite runner: <2.0x gate, manifest validation, listing, oracle smoke, and differential smoke.")
+    parser.add_argument("--mode", choices=["measure", "oracle-smoke", "smoke", "list", "validate-manifest"], required=True)
+    parser.add_argument("--out", default=None, help="External scratch directory (required for oracle-smoke/smoke; must be outside the repo).")
     parser.add_argument("--ghc", default=str(DEFAULT_GHC))
+    parser.add_argument("--jvm-ghc", default=None, help="jvm-unknown-java25-ghc binary (required for --mode smoke).")
+    parser.add_argument("--java", default="java", help="java launcher for --mode smoke jars (default: java on PATH).")
+    parser.add_argument("--seeds", default="11,23", help="Comma-separated smoke seeds for --mode smoke (default: 11,23).")
     parser.add_argument("--perf-history", default=str(DEFAULT_PERF_HISTORY))
     parser.add_argument("--families", nargs="*", default=None, help="Subset of family ids to select (default: all).")
     parser.add_argument("--family", action="append", default=None, help="Select one family id (repeatable; merges with --families).")
@@ -541,7 +805,9 @@ def main(argv: list[str] | None = None) -> int:
         if args.mode == "validate-manifest":
             return cmd_validate_manifest(args)
         if not args.out:
-            raise UsageError("--out is required for --mode oracle-smoke")
+            raise UsageError(f"--out is required for --mode {args.mode}")
+        if args.mode == "smoke":
+            return cmd_smoke(args)
         return cmd_oracle_smoke(args)
     except UsageError as exc:
         print(f"{TOOL}: usage error: {exc}", file=sys.stderr)
