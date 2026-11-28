@@ -84,11 +84,12 @@ public final class SourceDriver {
    *     {@code -j1} except invalid {@code -j0}), {@code -m} machine
    *     flags, and {@code -g}/{@code -g<n>}; never null
    *     (an empty list keeps the argv byte-identical to the plain form)
-   * @param extraSourceSpellings redundant same-file spellings of the
-   *     entry source (typed order, entry excluded), forwarded as
-   *     additional frontend target operands so GHC itself reports the
-   *     duplicate; never null (empty for the single-source case, which
-   *     keeps the argv byte-identical to the plain form)
+   * @param extraSourceSpellings additional frontend target operands in
+   *     typed order (entry excluded): redundant same-file spellings, so
+   *     GHC itself reports the duplicate, plus additional bare-top roots
+   *     in {@code ghc --make} mode, so GHC builds the upstream union;
+   *     never null (empty for the single-source case, which keeps the
+   *     argv byte-identical to the plain form)
    */
   public record Request(
       String sourceSpelling,
@@ -777,10 +778,16 @@ public final class SourceDriver {
     // non-flag operand as a target wherever it appears and reports the
     // duplicate itself (GHC-29235, byte-identical to stock), so the
     // driver forwards every spelling resolving to the single entry file
-    // instead of refusing it. Distinct files stay a usage error (exit 2),
-    // exactly as before. The entry keeps the first .hs spelling; the
-    // remaining spellings ride the request in typed order for GHC's own
-    // duplicate report.
+    // instead of refusing it. An explicit `.hs` operand selects file
+    // mode: distinct files stay a usage error (exit 2), exactly as
+    // before. All-bare positionals select `ghc --make` mode: every
+    // spelling resolving to a distinct `.hs` file rides as an additional
+    // frontend root, because upstream builds the union of its roots
+    // (rename/should_compile T17832 passes `T17832M1 T17832M2` and its
+    // golden records both `[1 of 2]`/`[2 of 2]` progress lines, which no
+    // single-entry lane can ever produce). The entry keeps the first .hs
+    // spelling; the remaining spellings ride the request in typed order
+    // for GHC's own duplicate-or-union report.
     String source = null;
     java.util.List<String> extraSourceSpellings = new java.util.ArrayList<>();
     java.util.List<Path> resolvedSources = new java.util.ArrayList<>();
@@ -813,6 +820,17 @@ public final class SourceDriver {
       return usageError("need one existing .hs file, got: " + sourceArgs.get(0));
     }
     Path entryPath = resolvedSources.get(entryIndex);
+    // File mode (any explicit `.hs` operand, the `ghc -c` shape) keeps
+    // the single-file contract: only same-file spellings ride. Make mode
+    // (all-bare tops, the `ghc --make` shape) forwards every additional
+    // resolved `.hs` root so the frontend builds the upstream union.
+    boolean fileMode = false;
+    for (String spelling : sourceArgs) {
+      if (spelling.endsWith(".hs")) {
+        fileMode = true;
+        break;
+      }
+    }
     for (int k = 0; k < sourceArgs.size(); k++) {
       if (k == entryIndex) {
         continue;
@@ -821,7 +839,11 @@ public final class SourceDriver {
         return usageError("need one existing .hs file, got: " + sourceArgs.get(k));
       }
       if (!resolvedSources.get(k).equals(entryPath)) {
-        return usageError("only one source file is supported, got: " + sourceArgs.get(k));
+        if (fileMode || !resolvedSources.get(k).toString().endsWith(".hs")) {
+          return usageError("only one source file is supported, got: " + sourceArgs.get(k));
+        }
+        extraSourceSpellings.add(sourceArgs.get(k));
+        continue;
       }
       extraSourceSpellings.add(sourceArgs.get(k));
     }
@@ -834,9 +856,19 @@ public final class SourceDriver {
         : src.getFileName().toString().replaceFirst("\\.hs$", "") + ".jar";
     java.nio.file.Path out = cwd.resolve(jarName).toAbsolutePath();
     // CLI-side identity refusal before any discovery or staging (the
-    // pipeline re-checks with isSameFile for alias coverage).
+    // pipeline re-checks with isSameFile for alias coverage). Every
+    // forwarded root is covered, so `-o` naming any entry file refuses
+    // instead of atomically replacing a Haskell source.
     if (src.toAbsolutePath().normalize().equals(out.normalize())) {
       return usageError("output is the source file (" + src + "); refusing to overwrite it");
+    }
+    for (String extra : extraSourceSpellings) {
+      java.nio.file.Path extraResolved = resolveSourceOperand(cwd, extra);
+      if (extraResolved != null
+          && extraResolved.toAbsolutePath().normalize().equals(out.normalize())) {
+        return usageError(
+            "output is the source file (" + extraResolved + "); refusing to overwrite it");
+      }
     }
     if (compileOnly && prune) {
       return usageError("-c cannot be combined with --prune-metadata");
@@ -883,7 +915,8 @@ public final class SourceDriver {
           + "       (also: -O (= -O1), -Onot (= -O0), -O<n> with n >= 2 clamps to -O2)\n"
           + "       [-c|-fno-link] [-v] [--timeout S] [--timings] [--prune-metadata]\n"
           + "       [--pkg-cas-dir DIR] [--frontend-cotune|--no-frontend-cotune] Main.hs\n"
-      + "       (or a bare module top, the ghc --make shape: Top beside Top.hs)\n"
+      + "       (or a bare module top, the ghc --make shape: Top beside Top.hs;\n"
+      + "       Top1 [Top2 ...] builds the union of its roots)\n"
           + "  Compile Haskell source to an executable JAR (target jvm-unknown-java25).\n"
           + "  -c (or -fno-link) compiles only: .hs -> .jstg -> .class plus\n"
           + "  Loader.check, with no :Main.main entry, no Main-pruning, and no\n"

@@ -132,6 +132,7 @@ public final class DriverPipeline {
     DriverPhaseHooks active = hooks == null ? DriverPhaseHooks.NOOP : hooks;
     Diagnostics diagnostics = new Diagnostics();
     diagnostics.note("request", "source=" + request.sourceSpelling()
+        + " extraSources=" + request.extraSourceSpellings()
         + " cwd=" + request.invocationCwd()
         + " out=" + request.output()
         + " opt=" + request.opt()
@@ -169,6 +170,30 @@ public final class DriverPipeline {
     } catch (IOException e) {
       return failed(request, diagnostics, "cannot compare source and output: " + message(e));
     }
+    // Every forwarded root is covered, not just the entry: publishing
+    // would atomically REPLACE_EXISTING the output path, so `-o` naming
+    // any `--make`-mode root refuses exactly like the entry itself.
+    for (String extraSpelling : request.extraSourceSpellings()) {
+      Path extraResolved = SourceDriver.resolveSourceOperand(
+          request.invocationCwd(), extraSpelling);
+      if (extraResolved == null) {
+        return failed(request, diagnostics,
+            "cannot resolve source operand: " + extraSpelling);
+      }
+      Path extraAbs = extraResolved.toAbsolutePath().normalize();
+      if (extraAbs.equals(outputAbs)) {
+        return failed(request, diagnostics,
+            "output is the source file (" + extraAbs + "); refusing to overwrite it");
+      }
+      try {
+        if (Files.exists(outputAbs) && Files.isSameFile(extraAbs, outputAbs)) {
+          return failed(request, diagnostics,
+              "output aliases the source file (" + extraAbs + "); refusing to overwrite it");
+        }
+      } catch (IOException e) {
+        return failed(request, diagnostics, "cannot compare source and output: " + message(e));
+      }
+    }
     // Phase-hooks gate 1 (beforeFrontend): runs before resource
     // discovery and staging, so a refusal fails fast without touching
     // the toolchain or the filesystem. A throw fails closed the same
@@ -178,6 +203,39 @@ public final class DriverPipeline {
         () -> active.beforeFrontend(new DriverPhaseHooks.FrontendStageContext(request)));
     if (earlyRefusal.isPresent()) {
       return refused(request, diagnostics, attributed(earlyRefusal.get()));
+    }
+    // Every `--make`-mode root observes the same gate under its own
+    // spelling: the unmodified gate classifies the request source plus
+    // the siblings the oracle compiles with it, so each additional root
+    // rides a derived sub-request (same flags, same directory, empty
+    // extras) instead of bypassing classification. The first refusal
+    // wins; a throw fails closed the same way (see checkHook).
+    for (String extraSpelling : request.extraSourceSpellings()) {
+      SourceDriver.Request extraRequest;
+      try {
+        extraRequest = new SourceDriver.Request(
+            extraSpelling,
+            request.invocationCwd(),
+            request.output(),
+            request.opt(),
+            request.timeout(),
+            request.timings(),
+            request.prune(),
+            request.frontendCotune(),
+            request.compileOnly(),
+            request.verbose(),
+            request.verbosityExplicit(),
+            request.extraFrontendArgs(),
+            List.of());
+      } catch (IllegalArgumentException e) {
+        return failed(request, diagnostics, e.getMessage());
+      }
+      Optional<DriverPhaseHooks.HookRefusal> extraRefusal = checkHook(
+          "beforeFrontend",
+          () -> active.beforeFrontend(new DriverPhaseHooks.FrontendStageContext(extraRequest)));
+      if (extraRefusal.isPresent()) {
+        return refused(request, diagnostics, attributed(extraRefusal.get()));
+      }
     }
     Resources resources;
     try {
