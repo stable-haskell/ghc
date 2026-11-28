@@ -9,7 +9,7 @@ and benchmark runners. See ``docs/architecture/COMPILER-VARIANTS.md``.
 Source trees (9.14 series):
   - ``stock``: unmodified upstream ``ghc-9.14``
   - ``stock-stable-ghc``: ``stable-haskell/ghc`` ``stable-ghc-9.14`` branch
-  - ``ghc-ng-9.14``: next-generation compiler (our current latest source)
+  - ``stable-ghc-ng-9.14``: next-generation compiler (our current latest source)
 
 All variants are in principle cross-compilers (``host -> target``).
 """
@@ -61,7 +61,7 @@ COMPILER_VARIANTS: tuple[CompilerVariant, ...] = (
         key="ghc-ng-ncg",
         label="ghc-ng (NCG)",
         short_label="ghc-ng NCG",
-        source_tree="ghc-ng-9.14 (next generation)",
+        source_tree="stable-ghc-ng-9.14 (next generation)",
         host_runtime="native (aarch64-darwin)",
         backend="ncg",
         target_output="native binary (-fasm NCG)",
@@ -75,7 +75,7 @@ COMPILER_VARIANTS: tuple[CompilerVariant, ...] = (
         key="ghc-ng-llvm",
         label="ghc-ng (LLVM)",
         short_label="ghc-ng LLVM",
-        source_tree="ghc-ng-9.14 (next generation)",
+        source_tree="stable-ghc-ng-9.14 (next generation)",
         host_runtime="native (aarch64-darwin)",
         backend="llvm",
         target_output="native binary (LLVM)",
@@ -89,7 +89,7 @@ COMPILER_VARIANTS: tuple[CompilerVariant, ...] = (
         key="temurin-jar",
         label="Temurin (.jar)",
         short_label="Temurin .jar",
-        source_tree="ghc-ng-9.14 (next generation)",
+        source_tree="stable-ghc-ng-9.14 (next generation)",
         host_runtime="Eclipse Temurin 25",
         backend="jar",
         target_output="JVM bytecode (.jar)",
@@ -102,7 +102,7 @@ COMPILER_VARIANTS: tuple[CompilerVariant, ...] = (
         key="temurin-ncg",
         label="Temurin (NCG)",
         short_label="Temurin NCG",
-        source_tree="ghc-ng-9.14 (next generation)",
+        source_tree="stable-ghc-ng-9.14 (next generation)",
         host_runtime="Eclipse Temurin 25",
         backend="ncg",
         target_output="native binary (-fasm NCG)",
@@ -115,7 +115,7 @@ COMPILER_VARIANTS: tuple[CompilerVariant, ...] = (
         key="temurin-llvm",
         label="Temurin (LLVM)",
         short_label="Temurin LLVM",
-        source_tree="ghc-ng-9.14 (next generation)",
+        source_tree="stable-ghc-ng-9.14 (next generation)",
         host_runtime="Eclipse Temurin 25",
         backend="llvm",
         target_output="native binary (LLVM)",
@@ -128,7 +128,7 @@ COMPILER_VARIANTS: tuple[CompilerVariant, ...] = (
         key="graal-jar",
         label="GraalVM (.jar)",
         short_label="Graal .jar",
-        source_tree="ghc-ng-9.14 (next generation)",
+        source_tree="stable-ghc-ng-9.14 (next generation)",
         host_runtime="GraalVM 25",
         backend="jar",
         target_output="JVM bytecode (.jar) on GraalVM",
