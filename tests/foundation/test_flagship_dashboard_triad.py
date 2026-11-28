@@ -1,30 +1,36 @@
 # SPDX-License-Identifier: Apache-2.0
 # Copyright (c) 2026 Moritz Angermann, zw3rk pte. ltd.
-"""INV-QUAL-007 triad for Lane 54 ``flagship-dashboard``.
+"""INV-QUAL-007 triad for Lane 56 ``flagship-dashboard``.
 
-Positive (+): a synthetic 9-app status document with recorded build
-stdout blocks, on-disk build products (real size + SHA-256), and
-test-suite run logs renders all 9 apps, the KPI strip, the build-product
-table, and the expandable log viewers; ``--check`` passes
-deterministically (identical inputs render byte-identical HTML).
+Positive (+): the 8-variant matrix columns come from
+``scripts/compiler_variants.py`` (keys, short labels, hover descriptions)
+for all 9 flagship apps; the real process-tree sampler
+(``scripts/flagship_telemetry.py``) captures ``wall_seconds``,
+``peak_rss_mb``, ``peak_cpu_pct`` and non-empty ``samples`` on a real
+child subprocess; executed targets emit a dual-axis SVG memory/CPU chart;
+``--check`` and the external ``node`` JS gate in
+``scripts/check_dashboard_js.py`` pass deterministically.
 
-Negative (-): a missing status JSON fails closed (``--check`` exits
-nonzero, no traceback); corrupt JSON fails closed the same way;
-hostile ``<script>`` markup inside build/test logs renders escaped
-(never as a live element); missing artifact files render as
-``not built locally`` instead of crashing or inventing digests.
+Negative (-): malformed/truncated telemetry JSON, negative/NaN samples,
+missing target keys, a bad status word, and fabricated PENDING telemetry
+all fail closed (PENDING with empty samples, or validator problems) —
+never a crash, never invented numbers, never an orphan process.
 
-Regression: the real ``docs/reports/flagship-apps-status.json`` renders
-all 9 apps deterministically, passes ``--check``, and passes the
-external ``node --check`` gate in ``scripts/check_dashboard_js.py``.
+Regression: targets with no recorded run stay honestly PENDING with
+empty ``samples`` (never fabricated), and all 8 canonical variants appear
+for all 9 flagship apps in the matrix, the dossiers, and the snapshot.
 """
 
 from __future__ import annotations
 
 import importlib.util
 import json
+import math
+import shutil
+import subprocess
 import sys
 import tempfile
+import time
 import unittest
 from pathlib import Path
 
@@ -41,8 +47,14 @@ def _load(name):
 
 
 render = _load("render_flagship_dashboard")
+telemetry = _load("flagship_telemetry")
+variants_mod = _load("compiler_variants")
+matrix = _load("run_flagship_apps_matrix")
 
 NAMES = list(render.EXPECTED_APPS)
+VARIANT_KEYS = list(variants_mod.VARIANT_ORDER)
+EXPECTED_VARIANTS = ("stock", "stock-stable-ghc", "ghc-ng-ncg", "ghc-ng-llvm",
+                     "temurin-jar", "temurin-ncg", "temurin-llvm", "graal-jar")
 
 
 def _probe(name, verdict="pass", detail="byte-identical stdout"):
@@ -103,6 +115,31 @@ def _synthetic_doc(hostile: bool = False):
     return {"apps": apps, "probes": probes}
 
 
+def _executed_raw_target(app: str, key: str, tel: dict) -> dict:
+    """Wrap real sampler output as one executed target record."""
+    ok = tel["exit_code"] == 0 and not tel["timed_out"]
+    return {
+        "app": app,
+        "variant": key,
+        "status": "PROBED" if ok else "FAIL",
+        "wall_seconds": tel["wall_seconds"],
+        "peak_rss_mb": tel["peak_rss_mb"],
+        "avg_cpu_pct": tel["avg_cpu_pct"],
+        "peak_cpu_pct": tel["peak_cpu_pct"],
+        "samples": tel["samples"],
+        "truncated": tel["truncated"],
+        "build": {"command": tel["command"], "exit_code": tel["exit_code"],
+                  "timed_out": tel["timed_out"], "stdout": tel["stdout"],
+                  "stderr": tel["stderr"]},
+        "tests": {"command": tel["command"], "exit_code": tel["exit_code"],
+                  "passed": 1 if ok else 0, "failed": 0 if ok else 1,
+                  "total": 1, "stdout": tel["stdout"],
+                  "stderr": tel["stderr"]},
+        "products": [],
+        "note": "synthetic test record wrapping real sampler output",
+    }
+
+
 def _write_repo(files: dict[str, str]) -> Path:
     """Create a scratch repo dir with the given relative files; return it."""
     tmp = Path(tempfile.mkdtemp(prefix="flagship-dash-"))
@@ -113,80 +150,127 @@ def _write_repo(files: dict[str, str]) -> Path:
     return tmp
 
 
-class PositiveTest(unittest.TestCase):
-    """Synthetic recorded data renders every required surface cleanly."""
+def _run_short_build() -> dict:
+    """One real sampled build (~0.5s) shared by the positive legs."""
+    return telemetry.sample_build(
+        ["sh", "-c", "echo lane56-probe; sleep 0.5; echo done"],
+        cwd=str(REPO), timeout=60.0)
 
-    def test_nine_apps_kpis_products_and_logs(self):
+
+class PositiveTest(unittest.TestCase):
+    """Executed code paths render every required surface cleanly."""
+
+    def test_eight_variants_from_registry_for_all_nine_apps(self):
+        self.assertEqual(tuple(VARIANT_KEYS), EXPECTED_VARIANTS)
+        self.assertEqual(tuple(render.VARIANT_ORDER), EXPECTED_VARIANTS)
         repo = _write_repo({
             "docs/reports/flagship-apps-status.json":
                 json.dumps(_synthetic_doc()),
-            "scripts/eco_cabal_install.py": "INSTALL_VERSION = 1\n",
         })
         try:
-            generated, records, summary, snapshot, html_text = render.build(
-                repo)
-            self.assertEqual(summary["apps_total"], 9)
-            self.assertEqual(summary["apps_passing"], 9)
-            self.assertEqual(summary["probe_pass"], 10)
-            self.assertEqual(summary["probe_total"], 10)
-            self.assertEqual(summary["cli_byte_identical_apps"], 6)
-            names = [r["name"] for r in records]
-            self.assertEqual(names, NAMES)
-            for name in NAMES:
-                self.assertIn(name, html_text)
-            for token in ("Executive KPIs", "Per-App Summary Matrix",
-                          "Per-App Dossiers", "Build products", "Build log",
-                          "Test-suite run log", "Check commands",
-                          "cabal-solver ok vectors=4",
-                          "shellcheck-lint", "cockpit-nav-wrap",
-                          "ghc_jvm_theme", "scrollbar-gutter: stable",
-                          "max-width: 1440px"):
-                self.assertIn(token, html_text)
-            # On-disk product carries its real size and SHA-256 prefix.
-            cabal = next(r for r in records if r["name"] == "cabal-install")
-            eco = next(p for p in cabal["products"]
-                       if p["path"] == "scripts/eco_cabal_install.py")
-            self.assertTrue(eco["present"])
-            self.assertEqual(eco["size_bytes"], len("INSTALL_VERSION = 1\n"))
-            self.assertEqual(len(eco["sha_prefix"]), 12)
-            self.assertEqual(len(eco["sha_full"]), 64)
-            # Every recorded stdout block is shown, escaped, in a log viewer.
-            self.assertIn("<pre class=\"log\">", html_text)
-            self.assertIn("cabal-solver ok vectors=4", html_text)
-            # No scope claim beyond probe/admission honesty.
-            self.assertNotIn("Full Upstream", html_text)
-            problems = render.check_outputs(html_text, snapshot, records)
-            self.assertEqual(problems, [])
+            _, records, summary, snapshot, html_text = render.build(repo)
+            self.assertEqual([r["name"] for r in records], NAMES)
+            for rec in records:
+                self.assertEqual(
+                    [t["variant"] for t in rec["targets"]],
+                    list(EXPECTED_VARIANTS))
+                for target in rec["targets"]:
+                    meta = variants_mod.VARIANT_BY_KEY[target["variant"]]
+                    self.assertEqual(target["short_label"], meta.short_label)
+                    self.assertEqual(target["description"], meta.description)
+                    self.assertIn(target["status"],
+                                  ("PASS", "PROBED", "FAIL", "BLOCKED",
+                                   "PENDING"))
+            self.assertEqual(summary["target_cells_total"], 72)
+            self.assertEqual(snapshot["variants"],
+                             variants_mod.variant_dicts())
+            for key in EXPECTED_VARIANTS:
+                meta = variants_mod.VARIANT_BY_KEY[key]
+                self.assertIn(meta.short_label, html_text)
+                self.assertIn(f'title="{render._esc(meta.description)}"',
+                                html_text)
+            for rec in records:
+                for target in rec["targets"]:
+                    anchor = render._target_anchor(rec["name"],
+                                                   target["variant"])
+                    self.assertIn(f'id="{anchor}"', html_text)
+                    self.assertIn(f'href="#{anchor}"', html_text)
+            self.assertIn("Conformance &amp; Target Matrix", html_text)
+            self.assertIn("All apps (aggregate)", html_text)
         finally:
-            import shutil
             shutil.rmtree(repo, ignore_errors=True)
 
-    def test_check_passes_deterministically(self):
+    def test_real_sampler_captures_telemetry(self):
+        tel = _run_short_build()
+        self.assertEqual(telemetry.validate_telemetry(tel), [])
+        self.assertGreater(tel["wall_seconds"], 0.2)
+        self.assertGreater(tel["peak_rss_mb"], 0.0)
+        self.assertGreaterEqual(tel["peak_cpu_pct"], 0.0)
+        self.assertTrue(len(tel["samples"]) >= 1)
+        self.assertEqual(tel["exit_code"], 0)
+        self.assertFalse(tel["timed_out"])
+        self.assertIn("lane56-probe", tel["stdout"])
+
+    def test_executed_target_emits_dual_axis_svg_chart(self):
+        tel = _run_short_build()
+        doc = _synthetic_doc()
+        doc["targets"] = {
+            name: {} for name in NAMES
+        }
+        doc["targets"]["pandoc"] = {
+            "stock": _executed_raw_target("pandoc", "stock", tel),
+        }
+        repo = _write_repo({
+            "docs/reports/flagship-apps-status.json": json.dumps(doc),
+        })
+        try:
+            _, records, _, _, html_text = render.build(repo)
+            pandoc = next(r for r in records if r["name"] == "pandoc")
+            stock = next(t for t in pandoc["targets"]
+                         if t["variant"] == "stock")
+            self.assertEqual(stock["status"], "PROBED")
+            self.assertTrue(stock["samples"])
+            chart = render.render_telemetry_chart(stock)
+            self.assertIn("<svg", chart)
+            self.assertIn("MiB", chart)
+            self.assertIn("data-t=", chart)
+            self.assertIn("data-r=", chart)
+            self.assertIn("data-c=", chart)
+            self.assertIn(chart.split('data-t="')[1].split('"')[0][:8],
+                          html_text)
+            for chip in ("Build Time", "Peak RSS", "Avg CPU", "Peak CPU",
+                         "Product Size", "Test Suite",
+                         "Memory &amp; CPU over time"):
+                self.assertIn(chip, html_text)
+            problems = render.check_outputs(
+                html_text,
+                render.render_snapshot("t", records, render.summarize(
+                    records)), records)
+            self.assertEqual(problems, [])
+        finally:
+            shutil.rmtree(repo, ignore_errors=True)
+
+    def test_check_and_js_lint_pass(self):
         repo = _write_repo({
             "docs/reports/flagship-apps-status.json":
                 json.dumps(_synthetic_doc()),
         })
         try:
-            args = {"repo-root": str(repo), "status-json":
-                    "docs/reports/flagship-apps-status.json",
-                    "out-html": "docs/reports/flagship-dashboard.html",
-                    "out-json": "docs/reports/flagship-dashboard.json",
-                    "out-md": "docs/reports/FLAGSHIP-DASHBOARD.md"}
+            self.assertEqual(render.main(["--repo-root", str(repo),
+                                          "--check"]), 0)
             first = render.build(repo)
             second = render.build(repo)
             self.assertEqual(first[4], second[4])
-            self.assertEqual(first[2], second[2])
-            self.assertEqual(render.main(["--repo-root", str(repo),
-                                          "--check"]), 0)
-            self.assertEqual(render.main(["--repo-root", str(repo),
-                                          "--check"]), 0)
+            checker = _load("check_dashboard_js")
+            errors = checker.lint_html_js(first[4],
+                                          label="flagship-dashboard.html")
+            self.assertEqual(errors, [])
         finally:
-            import shutil
             shutil.rmtree(repo, ignore_errors=True)
 
 
 class NegativeTest(unittest.TestCase):
-    """Corrupt inputs and hostile logs fail closed; never crash or inject."""
+    """Corrupt inputs and wedged children fail closed; never crash."""
 
     def test_missing_json_fails_closed(self):
         repo = _write_repo({})
@@ -194,18 +278,17 @@ class NegativeTest(unittest.TestCase):
             self.assertEqual(render.main(["--repo-root", str(repo),
                                           "--check"]), 1)
         finally:
-            import shutil
             shutil.rmtree(repo, ignore_errors=True)
 
-    def test_corrupt_json_fails_closed(self):
+    def test_truncated_json_fails_closed(self):
         repo = _write_repo({
-            "docs/reports/flagship-apps-status.json": "{not json{{{",
+            "docs/reports/flagship-apps-status.json":
+                json.dumps(_synthetic_doc())[:120],
         })
         try:
             self.assertEqual(render.main(["--repo-root", str(repo),
                                           "--check"]), 1)
         finally:
-            import shutil
             shutil.rmtree(repo, ignore_errors=True)
 
     def test_hostile_logs_escape_cleanly(self):
@@ -214,40 +297,124 @@ class NegativeTest(unittest.TestCase):
                 json.dumps(_synthetic_doc(hostile=True)),
         })
         try:
-            generated, records, summary, snapshot, html_text = render.build(
-                repo)
+            _, records, summary, snapshot, html_text = render.build(repo)
             self.assertNotIn("<script>alert('xss')</script>", html_text)
             self.assertIn("&lt;script&gt;alert(", html_text)
-            problems = render.check_inline_js(html_text)
-            self.assertEqual(problems, [])
-            # Hostile text must not break the JS gate either.
+            self.assertEqual(render.check_inline_js(html_text), [])
             self.assertEqual(render.main(["--repo-root", str(repo),
                                           "--check"]), 0)
         finally:
-            import shutil
             shutil.rmtree(repo, ignore_errors=True)
 
-    def test_missing_artifacts_fail_closed(self):
+    def test_negative_nan_unsorted_samples_degrade_to_pending(self):
+        bad_samples = [
+            {"t": 0.0, "rss_mb": 4.0, "cpu_pct": 1.0},
+            {"t": -1.0, "rss_mb": 5.0, "cpu_pct": 2.0},
+        ]
+        rec = render._normalize_target(
+            "pandoc", "stock",
+            {"status": "PROBED", "wall_seconds": 1.0, "peak_rss_mb": 5.0,
+             "avg_cpu_pct": 1.5, "peak_cpu_pct": 2.0,
+             "samples": bad_samples, "build": {}, "tests": {}})
+        self.assertEqual(rec["status"], "PENDING")
+        self.assertEqual(rec["samples"], [])
+        self.assertIsNone(rec["peak_rss_mb"])
+        nan_rec = render._normalize_target(
+            "pandoc", "stock",
+            {"status": "PROBED", "wall_seconds": float("nan"),
+             "peak_rss_mb": 5.0, "avg_cpu_pct": 1.5, "peak_cpu_pct": 2.0,
+             "samples": [{"t": 0.0, "rss_mb": 5.0, "cpu_pct": 1.0}],
+             "build": {}, "tests": {}})
+        self.assertEqual(nan_rec["status"], "PENDING")
+        self.assertEqual(nan_rec["samples"], [])
+        neg = render._normalize_target(
+            "pandoc", "temurin-jar",
+            {"status": "PROBED", "wall_seconds": 0.5,
+             "peak_rss_mb": -3.0, "avg_cpu_pct": 0.0, "peak_cpu_pct": 0.0,
+             "samples": [{"t": 0.0, "rss_mb": -3.0, "cpu_pct": 0.0}],
+             "build": {}, "tests": {}})
+        self.assertEqual(neg["status"], "PENDING")
+
+    def test_missing_target_keys_and_bad_status_fail_closed(self):
+        doc = _synthetic_doc()
+        doc["targets"] = {"pandoc": {"stock": {"status": "PROBED"}}}
+        repo = _write_repo({
+            "docs/reports/flagship-apps-status.json": json.dumps(doc),
+        })
+        try:
+            _, records, _, _, html_text = render.build(repo)
+            for rec in records:
+                self.assertEqual([t["variant"] for t in rec["targets"]],
+                                 list(EXPECTED_VARIANTS))
+                for target in rec["targets"]:
+                    self.assertEqual(target["status"], "PENDING")
+                    self.assertEqual(target["samples"], [])
+            # Malformed executed record (missing peaks) also degrades.
+            weird = render._normalize_target("x", "stock", {"status": "WAT"})
+            self.assertEqual(weird["status"], "PENDING")
+            # The runner validator rejects fabricated/ragged matrices.
+            bad_matrix = {
+                name: {key: dict(matrix._pending_target(
+                    name, key, "r", None),
+                    samples=[{"t": 0.0, "rss_mb": 1.0,
+                              "cpu_pct": 1.0}] if key == "stock"
+                    else [])
+                    for key in EXPECTED_VARIANTS}
+                for name in matrix.EXPECTED_APP_NAMES}
+            problems = matrix.validate_targets(bad_matrix)
+            self.assertTrue(any("never fabricated" in p for p in problems),
+                            problems)
+            self.assertTrue(matrix.validate_targets(
+                {n: {} for n in matrix.EXPECTED_APP_NAMES}))
+        finally:
+            shutil.rmtree(repo, ignore_errors=True)
+
+    def test_timed_out_child_cleans_up_no_orphans(self):
+        tel = telemetry.sample_build(["sh", "-c", "exec sleep 47"],
+                                     cwd=str(REPO), timeout=1.0)
+        self.assertTrue(tel["timed_out"])
+        self.assertNotEqual(tel["exit_code"], 0)
+        self.assertEqual(telemetry.validate_telemetry(tel), [])
+        time.sleep(0.5)
+        ps = subprocess.run(["ps", "-A", "-o", "command="],
+                            capture_output=True, text=True, timeout=30)
+        self.assertNotIn("sleep 47", ps.stdout)
+
+
+class RegressionTest(unittest.TestCase):
+    """No-run targets stay PENDING; the 8x9 matrix is total."""
+
+    def test_no_run_targets_stay_honestly_pending(self):
         repo = _write_repo({
             "docs/reports/flagship-apps-status.json":
                 json.dumps(_synthetic_doc()),
         })
         try:
-            _, records, _, _, html_text = render.build(repo)
-            cabal = next(r for r in records if r["name"] == "cabal-install")
-            self.assertTrue(all(not p["present"]
-                                for p in cabal["products"]))
-            self.assertIn("not built locally", html_text)
-            self.assertNotIn("sha_prefix-placeholder", html_text)
+            _, records, summary, snapshot, html_text = render.build(repo)
+            self.assertEqual(summary["target_cells_total"], 72)
+            self.assertEqual(summary["target_pending"], 72)
+            for rec in records:
+                for target in rec["targets"]:
+                    self.assertEqual(target["status"], "PENDING")
+                    self.assertEqual(target["samples"], [])
+                    self.assertIsNone(target["wall_seconds"])
+                    self.assertIsNone(target["peak_rss_mb"])
+            self.assertIn("No build telemetry recorded yet for this target",
+                          html_text)
+            self.assertIn("no telemetry", html_text)
+            self.assertNotIn("<svg", html_text.split("tchart")[0]
+                             if "tchart" in html_text else html_text)
+            snap_targets = snapshot["apps"][0]["targets"]
+            self.assertEqual(len(snap_targets), 8)
+            self.assertTrue(all(t["samples"] == [] for t in snap_targets))
+            problems = render.check_outputs(html_text, snapshot, records)
+            self.assertEqual(problems, [])
+            self.assertEqual(render.main(["--repo-root", str(repo),
+                                          "--check"]), 0)
         finally:
-            import shutil
             shutil.rmtree(repo, ignore_errors=True)
 
-
-class RegressionTest(unittest.TestCase):
-    """The real matrix status renders deterministically and passes all gates."""
-
-    def test_real_status_renders_and_passes(self):
+    def test_real_status_renders_all_variants_all_apps(self):
         status = REPO / "docs/reports/flagship-apps-status.json"
         self.assertTrue(status.is_file(), "real status JSON must exist")
         first = render.build(REPO)
@@ -255,19 +422,20 @@ class RegressionTest(unittest.TestCase):
         self.assertEqual(first[4], second[4])
         _, records, summary, snapshot, html_text = first
         self.assertEqual([r["name"] for r in records], NAMES)
-        self.assertEqual(summary["apps_total"], 9)
-        self.assertEqual(summary["probe_pass"], 10)
-        self.assertEqual(summary["probe_total"], 10)
+        for rec in records:
+            self.assertEqual([t["variant"] for t in rec["targets"]],
+                             list(EXPECTED_VARIANTS))
+        self.assertEqual(summary["target_cells_total"], 72)
         problems = render.check_outputs(html_text, snapshot, records)
         self.assertEqual(problems, [])
         self.assertEqual(render.main(["--repo-root", str(REPO),
                                       "--check"]), 0)
 
     def test_real_html_passes_node_gate(self):
-        html_path = REPO / "docs/reports/flagship-dashboard.html"
-        self.assertTrue(html_path.is_file(), "rendered HTML must exist")
+        _, _, _, _, html_text = render.build(REPO)
         checker = _load("check_dashboard_js")
-        errors = checker.lint_file(html_path)
+        errors = checker.lint_html_js(html_text,
+                                      label="flagship-dashboard.html")
         self.assertEqual(errors, [])
 
 

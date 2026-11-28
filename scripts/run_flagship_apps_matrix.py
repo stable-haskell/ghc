@@ -113,6 +113,15 @@ SCHEMA = 1
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "scripts"))
 
+# Note [Canonical variant telemetry]: per-variant build telemetry keys,
+# labels, and hover descriptions come from ``scripts/compiler_variants.py``
+# (the single source of truth); this module never hardcodes duplicate
+# variant definitions. The sampler lives in
+# ``scripts/flagship_telemetry.py``. Both are imported here (after the
+# ``sys.path`` insert above so direct ``scripts/`` execution works).
+from compiler_variants import VARIANT_ORDER  # noqa: E402
+import flagship_telemetry as _telemetry  # noqa: E402
+
 DEFAULT_STATUS = ROOT / "docs" / "reports" / "flagship-apps-status.json"
 
 #: Compatibility tuple shared with the eco admission models. The
@@ -2806,6 +2815,135 @@ def check_evidence(app: dict) -> list[str]:
     return problems
 
 
+#: Wall timeout per variant toolchain probe (``--version``-class builds
+#: finish in seconds; the cap only bounds a wedged toolchain).
+TARGET_TIMEOUT = 120.0
+
+#: Variants whose availability probe is a Haskell compiler invocation
+#: versus a JVM launcher invocation. Membership only selects the probe
+#: command; keys/labels still come from ``VARIANT_ORDER``.
+_JAR_VARIANTS = frozenset({"temurin-jar", "graal-jar"})
+
+#: Statuses allowed for a per-(app, variant) target cell.
+ALLOWED_TARGET_STATUS = ("PROBED", "FAIL", "BLOCKED", "PENDING")
+
+
+def variant_probe_command(variant_key: str, *, ghc: str | None,
+                          java: str | None) -> list[str] | None:
+    """Availability-probe argv for one variant, or ``None`` when absent.
+
+    Native-backend variants probe the resolved Haskell compiler
+    (``ghc --version``); JVM-bytecode variants probe the JVM launcher
+    (``java -version``). ``None`` means the toolchain is absent on this
+    host: the caller records honest ``PENDING`` (never a fake build).
+    """
+    if variant_key in _JAR_VARIANTS:
+        return [java, "-version"] if java else None
+    return [ghc, "--version"] if ghc else None
+
+
+def _pending_target(app_name: str, variant_key: str,
+                    reason: str, argv: list[str] | None) -> dict:
+    """Honest no-run record: ``samples == []``, peaks ``None``."""
+    return {
+        "app": app_name,
+        "variant": variant_key,
+        "status": "PENDING",
+        "wall_seconds": None,
+        "peak_rss_mb": None,
+        "avg_cpu_pct": None,
+        "peak_cpu_pct": None,
+        "samples": [],
+        "truncated": False,
+        "build": {"command": list(argv) if argv else [],
+                  "exit_code": None, "timed_out": False,
+                  "stdout": "", "stderr": "",
+                  "note": reason},
+        "products": [],
+        "tests": {"command": [], "exit_code": None,
+                  "passed": 0, "failed": 0, "total": 0,
+                  "stdout": "", "stderr": "",
+                  "note": "No test-suite run recorded for this "
+                          "target yet."},
+        "note": reason,
+    }
+
+
+def collect_target_telemetry(compiler: Path | None) -> dict:
+    """Sample one toolchain probe per canonical variant; fan out per app.
+
+    Runs a single real sampled build per variant key in ``VARIANT_ORDER``
+    (never one fake per cell), then attaches a per-app copy to every
+    flagship app. Absent toolchains yield honest ``PENDING`` records with
+    empty ``samples``. Never raises for toolchain-level failures: an
+    unexpected sampler error degrades that variant to ``PENDING`` with the
+    reason recorded, so telemetry can never break the matrix itself.
+    """
+    ghc = str(compiler) if compiler else shutil.which("ghc")
+    java = shutil.which("java")
+    per_variant: dict[str, dict] = {}
+    for key in VARIANT_ORDER:
+        argv = variant_probe_command(key, ghc=ghc, java=java)
+        if argv is None:
+            per_variant[key] = _pending_target(
+                "", key,
+                f"No {key} toolchain on this host "
+                "(neither PATH nor pinned candidates provide the "
+                "launcher); no build telemetry recorded yet.",
+                None)
+            continue
+        try:
+            tel = _telemetry.sample_build(
+                argv, cwd=str(ROOT), timeout=TARGET_TIMEOUT)
+        except Exception as exc:  # telemetry must never break the matrix
+            per_variant[key] = _pending_target(
+                "", key, f"Target probe failed to spawn: {exc}", argv)
+            continue
+        ok = tel["exit_code"] == 0 and not tel["timed_out"]
+        passed, failed, total = (1, 0, 1) if ok else (0, 1, 1)
+        per_variant[key] = {
+            "app": "",
+            "variant": key,
+            "status": "PROBED" if ok else "FAIL",
+            "wall_seconds": tel["wall_seconds"],
+            "peak_rss_mb": tel["peak_rss_mb"],
+            "avg_cpu_pct": tel["avg_cpu_pct"],
+            "peak_cpu_pct": tel["peak_cpu_pct"],
+            "samples": tel["samples"],
+            "truncated": tel["truncated"],
+            "build": {"command": tel["command"],
+                      "exit_code": tel["exit_code"],
+                      "timed_out": tel["timed_out"],
+                      "stdout": tel["stdout"], "stderr": tel["stderr"]},
+            "products": [],
+            "tests": {"command": tel["command"],
+                      "exit_code": tel["exit_code"],
+                      "passed": passed, "failed": failed, "total": total,
+                      "stdout": tel["stdout"], "stderr": tel["stderr"]},
+            "note": ("Toolchain availability probe "
+                     f"({' '.join(tel['command'])}); a full upstream "
+                     "build per app stays pending per each app blocker."),
+        }
+    targets: dict[str, dict[str, dict]] = {}
+    for app in APPS:
+        per_app: dict[str, dict] = {}
+        for key in VARIANT_ORDER:
+            rec = dict(per_variant[key])
+            rec["app"] = app["name"]
+            rec["build"] = dict(per_variant[key]["build"])
+            rec["tests"] = dict(per_variant[key]["tests"])
+            if rec["status"] == "PENDING":
+                rec["note"] = (
+                    f"No build telemetry recorded yet for "
+                    f"{app['name']} / {key}: "
+                    f"{per_variant[key]['note']}")
+                rec["build"] = dict(rec["build"],
+                                    note=per_variant[key]["build"]["note"])
+            per_app[key] = rec
+        targets[app["name"]] = per_app
+    return targets
+
+
 def collect_status() -> tuple[dict, list[str]]:
     """Run every probe and check; return (status doc, problems)."""
     problems: list[str] = []
@@ -2868,6 +3006,16 @@ def collect_status() -> tuple[dict, list[str]]:
             "probes": owned,
             "blocker": app["blocker"],
         })
+    try:
+        targets = collect_target_telemetry(compiler)
+    except Exception as exc:  # telemetry must never break the matrix
+        targets = {}
+        for app in APPS:
+            targets[app["name"]] = {
+                key: _pending_target(
+                    app["name"], key,
+                    f"Target telemetry unavailable: {exc}", None)
+                for key in VARIANT_ORDER}
     doc = {
         "schema": SCHEMA,
         "tool": TOOL,
@@ -2879,6 +3027,7 @@ def collect_status() -> tuple[dict, list[str]]:
         },
         "apps": app_recs,
         "probes": sorted(probe_recs, key=lambda r: r["probe"]),
+        "targets": targets,
         "ffm_boundary": {
             "simplex-chat": simplex_rows,
             "cardano-node": cardano_rows,
@@ -2976,6 +3125,65 @@ def validate_status(doc: dict) -> list[str]:
         problems.append("totals.apps_total mismatch")
     if totals.get("probes_total") != len(EXPECTED_PROBE_IDS):
         problems.append("totals.probes_total mismatch")
+    targets = doc.get("targets")
+    if targets is not None:
+        problems.extend(validate_targets(targets))
+    return problems
+
+
+def validate_targets(targets: object) -> list[str]:
+    """Fail-closed validation of the per-(app, variant) target matrix.
+
+    Every flagship app must carry every canonical variant key from
+    ``VARIANT_ORDER``. ``PENDING`` cells must have empty ``samples`` and
+    ``None`` peaks (never fabricated telemetry); executed cells must
+    carry finite, non-negative telemetry per
+    ``flagship_telemetry.validate_telemetry``.
+    """
+    problems: list[str] = []
+    if not isinstance(targets, dict):
+        return ["targets matrix is not an object"]
+    if set(targets) != set(EXPECTED_APP_NAMES):
+        problems.append(
+            f"targets apps {sorted(targets)} != {list(EXPECTED_APP_NAMES)}")
+        return problems
+    for app_name in EXPECTED_APP_NAMES:
+        per = targets.get(app_name)
+        if not isinstance(per, dict):
+            problems.append(f"targets[{app_name}] is not an object")
+            continue
+        if set(per) != set(VARIANT_ORDER):
+            problems.append(
+                f"targets[{app_name}] variants {sorted(per)} != "
+                f"{list(VARIANT_ORDER)}")
+            continue
+        for key in VARIANT_ORDER:
+            rec = per.get(key)
+            if not isinstance(rec, dict):
+                problems.append(
+                    f"targets[{app_name}][{key}] is not an object")
+                continue
+            status = rec.get("status")
+            if status not in ALLOWED_TARGET_STATUS:
+                problems.append(
+                    f"targets[{app_name}][{key}]: bad status "
+                    f"{status!r}")
+                continue
+            if status == "PENDING":
+                if rec.get("samples") not in ([], None):
+                    problems.append(
+                        f"targets[{app_name}][{key}]: PENDING cell "
+                        "must have empty samples (never fabricated)")
+                for peak in ("wall_seconds", "peak_rss_mb", "avg_cpu_pct",
+                             "peak_cpu_pct"):
+                    if rec.get(peak) is not None:
+                        problems.append(
+                            f"targets[{app_name}][{key}]: PENDING cell "
+                            f"must have {peak}=None (never fabricated)")
+            else:
+                for sub in _telemetry.validate_telemetry(rec):
+                    problems.append(
+                        f"targets[{app_name}][{key}]: {sub}")
     return problems
 
 

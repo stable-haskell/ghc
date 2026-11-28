@@ -1,36 +1,25 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: Apache-2.0
 # Copyright (c) 2026 Moritz Angermann, zw3rk pte. ltd.
-"""Flagship Applications dashboard (Lane 54).
+"""Flagship Applications dashboard (Lane 56).
 
 Reads ``docs/reports/flagship-apps-status.json`` (written by
-``scripts/run_flagship_apps_matrix.py --check``) plus the evidence files
-it pins on disk, and renders three deterministic, zero-LLM, fully
-offline artifacts:
+``scripts/run_flagship_apps_matrix.py --check``, including its per-(app,
+variant) ``targets`` telemetry matrix) plus the evidence files it pins
+on disk, and renders three deterministic, zero-LLM, fully offline
+artifacts:
 
 - ``docs/reports/flagship-dashboard.html`` (self-contained, inline CSS/JS)
 - ``docs/reports/flagship-dashboard.json`` (machine-readable snapshot)
 - ``docs/reports/FLAGSHIP-DASHBOARD.md`` (human-readable summary table)
 
-Only the Python standard library is used. Every field shown is ingested
-from a real recorded artifact; nothing is fabricated:
-
-- Build status comes from each app's recorded ``status`` (``probed-pass``
-  becomes ``PROBE_PASS``, ``driver-evidence`` becomes ``PROBE_PASS``
-  with a driver qualifier, anything else becomes ``FAIL``/``UNRUN``).
-  Wall time and commit SHA are not recorded by the matrix, so the
-  dashboard says so honestly instead of inventing values.
-- Build logs are the recorded per-probe ``stdout`` blocks (plus the exact
-  ``compile_rc``/``run_rc`` codes). No captured build stdout/stderr log
-  file exists beyond those blocks, so the viewer says so and prints the
-  exact check command that reproduces them.
-- Build products are evidence files present on disk (report markdown,
-  driver scripts), each with real byte size and SHA-256. No ``.jar`` or
-  native binary is produced by the probe matrix, so the dashboard states
-  that plainly instead of listing phantom artifacts.
-- Test-suite results are the recorded per-probe ``verdict`` counts with
-  CLI differential parity (``byte-identical`` detail) and the recorded
-  run ``stdout`` as the run log.
+Only the Python standard library is used. Canonical variant columns come
+from ``scripts/compiler_variants.py`` (keys, short labels, hover
+descriptions); this module defines no duplicate variant registry. Every
+number shown was recorded by a real sampled build
+(``scripts/flagship_telemetry.py``); targets with no recorded run render
+an honest ``PENDING`` / ``NOT YET RUN`` with empty samples, never
+fabricated telemetry (``INV-TEST-002``).
 
 Usage::
 
@@ -53,6 +42,7 @@ import datetime
 import hashlib
 import html
 import json
+import math
 import re
 from pathlib import Path
 
@@ -70,6 +60,17 @@ except ImportError:  # direct ``scripts/`` execution puts helpers on sys.path
     )
 
 try:
+    from scripts.compiler_variants import (
+        VARIANT_ORDER as _VARIANT_ORDER,
+        variant_dicts as _variant_dicts,
+    )
+except ImportError:  # direct ``scripts/`` execution puts helpers on sys.path
+    from compiler_variants import (
+        VARIANT_ORDER as _VARIANT_ORDER,
+        variant_dicts as _variant_dicts,
+    )
+
+try:
     from scripts.check_dashboard_js import (
         lint_html_js as _lint_html_js,
     )
@@ -83,10 +84,11 @@ except ImportError:  # direct ``scripts/`` execution puts helpers on sys.path
 
 
 # Note [Dashboard JS lint gate]: every rendered dashboard carries inline
-# JavaScript (early theme restore, Moon/Sun toggle). A stray brace kills
-# all of it at runtime, so --check lints the final HTML with the external
-# node parser (See scripts/check_dashboard_js.py, INV-QUAL-002) and any
-# syntax error fails the gate immediately.
+# JavaScript (early theme restore, Moon/Sun toggle, chart hover tooltips,
+# details expand-on-hash). A stray brace kills all of it at runtime, so
+# --check lints the final HTML with the external node parser (See
+# scripts/check_dashboard_js.py, INV-QUAL-002) and any syntax error fails
+# the gate immediately.
 def check_inline_js(html_text: str,
                     label: str = "flagship-dashboard.html") -> list[str]:
     """Lint inline ``<script>`` blocks; [] means valid (or no linter)."""
@@ -104,13 +106,27 @@ HTML_REL = Path("docs/reports/flagship-dashboard.html")
 MD_REL = Path("docs/reports/FLAGSHIP-DASHBOARD.md")
 JSON_REL = Path("docs/reports/flagship-dashboard.json")
 
-SCHEMA_VERSION = 1
+SCHEMA_VERSION = 2
 
 # The nine flagship applications, in canonical display order.
 EXPECTED_APPS = (
     "cabal-install", "ghcup", "pandoc", "simplex-chat", "cardano-node",
     "alex", "happy", "hscolour", "ShellCheck",
 )
+
+# Canonical build-target columns: imported, never redefined here.
+VARIANT_ORDER: tuple[str, ...] = tuple(_VARIANT_ORDER)
+_VARIANT_META: dict[str, dict[str, str]] = {
+    v["key"]: v for v in _variant_dicts() if isinstance(v, dict)}
+
+# Display statuses for a per-(app, variant) target cell.
+TARGET_CLASSES = {
+    "PASS": "green",
+    "PROBED": "blue",
+    "FAIL": "red",
+    "BLOCKED": "amber",
+    "PENDING": "slate",
+}
 
 # Build products pinned per app: (repo-relative path, kind label). These
 # mirror the evidence map in ``scripts/run_flagship_apps_matrix.py``
@@ -201,6 +217,16 @@ def _human_size(n: int) -> str:
     return f"{n} B"
 
 
+def _finite_nonneg(value: object) -> float | None:
+    """Return ``value`` as a float when finite and >= 0, else ``None``."""
+    if isinstance(value, bool):
+        return None
+    if isinstance(value, (int, float)) and math.isfinite(float(value)):
+        if float(value) >= 0:
+            return float(value)
+    return None
+
+
 def _file_identity(path: Path) -> tuple[int, str] | None:
     """Return (size_bytes, sha256_hex) for a file, or None when unreadable."""
     try:
@@ -259,6 +285,124 @@ def _scope_badge(kind: object) -> tuple[str, str]:
     return ("Unknown scope", "slate")
 
 
+def _normalize_target(app_name: str, key: str, raw: object) -> dict:
+    """Normalize one raw target record; malformed input degrades to PENDING.
+
+    Strict honesty rule: anything that is not a well-formed executed
+    record renders ``PENDING`` with empty ``samples`` and ``None`` peaks,
+    never zeros-as-data and never invented samples.
+    """
+    meta = _VARIANT_META.get(key, {})
+    base = {
+        "app": app_name,
+        "variant": key,
+        "label": meta.get("label", key),
+        "short_label": meta.get("short_label", key),
+        "description": meta.get("description", ""),
+    }
+    pending = dict(base, status="PENDING",
+                   status_class=TARGET_CLASSES["PENDING"],
+                   wall_seconds=None, peak_rss_mb=None, avg_cpu_pct=None,
+                   peak_cpu_pct=None, samples=[], truncated=False,
+                   build={"command": [], "exit_code": None,
+                          "timed_out": False, "stdout": "", "stderr": ""},
+                   tests={"command": [], "exit_code": None, "passed": 0,
+                          "failed": 0, "total": 0, "stdout": "", "stderr": ""},
+                   products=[], product_bytes=0,
+                   note=("No build telemetry recorded yet for this target."),
+                   invalid=False)
+    if not isinstance(raw, dict):
+        return pending
+    status = str(raw.get("status", "PENDING")).upper()
+    if status not in TARGET_CLASSES:
+        return dict(pending, note=("Recorded status "
+                                   f"{raw.get('status')!r} is not a known "
+                                   "target status; shown as PENDING."))
+    if status == "PENDING":
+        note = raw.get("note")
+        if isinstance(note, str) and note.strip():
+            pending["note"] = note
+        build = raw.get("build")
+        if isinstance(build, dict):
+            pending["build"] = {
+                "command": build.get("command", []),
+                "exit_code": build.get("exit_code"),
+                "timed_out": bool(build.get("timed_out", False)),
+                "stdout": str(build.get("stdout", "")),
+                "stderr": str(build.get("stderr", "")),
+            }
+        return pending
+    wall = _finite_nonneg(raw.get("wall_seconds"))
+    rss = _finite_nonneg(raw.get("peak_rss_mb"))
+    avg = _finite_nonneg(raw.get("avg_cpu_pct"))
+    peak_cpu = _finite_nonneg(raw.get("peak_cpu_pct"))
+    samples: list[dict] = []
+    valid = (wall is not None and rss is not None and avg is not None
+             and peak_cpu is not None)
+    raw_samples = raw.get("samples")
+    if valid and isinstance(raw_samples, list) and raw_samples:
+        last_t = -math.inf
+        for entry in raw_samples:
+            if not isinstance(entry, dict):
+                valid = False
+                break
+            t = _finite_nonneg(entry.get("t"))
+            r = _finite_nonneg(entry.get("rss_mb"))
+            c = _finite_nonneg(entry.get("cpu_pct"))
+            if t is None or r is None or c is None or t < last_t:
+                valid = False
+                break
+            last_t = t
+            samples.append({"t": t, "rss_mb": r, "cpu_pct": c})
+        valid = valid and bool(samples)
+    else:
+        valid = False
+    if not valid:
+        return dict(pending, status="PENDING",
+                    note=("Recorded telemetry for this target is malformed "
+                          "or empty; shown as PENDING instead of inventing "
+                          "values."))
+    build_raw = raw.get("build") if isinstance(raw.get("build"), dict) \
+        else {}
+    tests_raw = raw.get("tests") if isinstance(raw.get("tests"), dict) \
+        else {}
+    products_raw = raw.get("products")
+    products = [p for p in products_raw
+                if isinstance(p, dict)] if isinstance(
+                    products_raw, list) else []
+    product_bytes = sum(p.get("size_bytes", 0) for p in products
+                        if isinstance(p.get("size_bytes"), int))
+    note = raw.get("note")
+    return dict(base, status=status,
+                status_class=TARGET_CLASSES[status],
+                wall_seconds=wall, peak_rss_mb=rss, avg_cpu_pct=avg,
+                peak_cpu_pct=peak_cpu, samples=samples,
+                truncated=bool(raw.get("truncated", False)),
+                build={
+                    "command": list(build_raw.get("command", [])),
+                    "exit_code": build_raw.get("exit_code"),
+                    "timed_out": bool(build_raw.get("timed_out", False)),
+                    "stdout": str(build_raw.get("stdout", "")),
+                    "stderr": str(build_raw.get("stderr", "")),
+                },
+                tests={
+                    "command": list(tests_raw.get("command", [])),
+                    "exit_code": tests_raw.get("exit_code"),
+                    "passed": tests_raw.get("passed", 0),
+                    "failed": tests_raw.get("failed", 0),
+                    "total": tests_raw.get("total", 0),
+                    "stdout": str(tests_raw.get("stdout", "")),
+                    "stderr": str(tests_raw.get("stderr", "")),
+                },
+                products=products, product_bytes=product_bytes,
+                note=(note if isinstance(note, str) else ""), invalid=False)
+
+
+def _target_anchor(app_name: str, key: str) -> str:
+    slug = re.sub(r"[^a-zA-Z0-9]+", "-", app_name).strip("-")
+    return f"app-{slug}--{key}"
+
+
 def collect_apps(repo: Path, doc: dict) -> list[dict]:
     """Join recorded apps with recorded probes; unknown shapes fail closed."""
     raw_apps = doc.get("apps")
@@ -269,6 +413,9 @@ def collect_apps(repo: Path, doc: dict) -> list[dict]:
     for probe in raw_probes:
         if isinstance(probe, dict) and isinstance(probe.get("probe"), str):
             by_probe.setdefault(str(probe["probe"]), probe)
+    raw_targets = doc.get("targets")
+    targets_by_app: dict[str, dict] = (raw_targets if isinstance(
+        raw_targets, dict) else {})
     records: list[dict] = []
     order = {name: idx for idx, name in enumerate(EXPECTED_APPS)}
     seen: set[str] = set()
@@ -295,6 +442,11 @@ def collect_apps(repo: Path, doc: dict) -> list[dict]:
         prod_bytes = sum(pr["size_bytes"] for pr in products
                          if pr["present"] and pr["size_bytes"] is not None)
         pass_pct = (100.0 * passed / total) if total else None
+        per_app_targets = targets_by_app.get(name)
+        if not isinstance(per_app_targets, dict):
+            per_app_targets = {}
+        targets = [_normalize_target(name, key, per_app_targets.get(key))
+                   for key in VARIANT_ORDER]
         records.append({
             "name": name,
             "package": app.get("package") if isinstance(
@@ -331,6 +483,7 @@ def collect_apps(repo: Path, doc: dict) -> list[dict]:
             "products_total": len(products),
             "products_bytes": prod_bytes,
             "check_cmd": CHECK_CMD.get(name, MATRIX_CHECK),
+            "targets": targets,
         })
     records.sort(key=lambda r: (order.get(r["name"], 999), r["name"]))
     return records
@@ -344,6 +497,7 @@ def summarize(records: list[dict]) -> dict:
     probe_total = sum(r["probes_total"] for r in records)
     cli_ok = sum(1 for r in records if r["cli_byte_identical"])
     cli_apps = sum(1 for r in records if r["probes_total"] > 0)
+    cells = [t for r in records for t in r["targets"]]
     return {
         "apps_total": len(records),
         "apps_passing": passing,
@@ -354,6 +508,14 @@ def summarize(records: list[dict]) -> dict:
                            if probe_total else None),
         "cli_byte_identical_apps": cli_ok,
         "cli_probed_apps": cli_apps,
+        "target_cells_total": len(cells),
+        "target_probed": sum(1 for t in cells if t["status"] == "PROBED"),
+        "target_pass": sum(1 for t in cells if t["status"] == "PASS"),
+        "target_fail": sum(1 for t in cells if t["status"] == "FAIL"),
+        "target_blocked": sum(1 for t in cells
+                              if t["status"] == "BLOCKED"),
+        "target_pending": sum(1 for t in cells
+                              if t["status"] == "PENDING"),
     }
 
 
@@ -367,7 +529,7 @@ body { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto,
   color: var(--text-primary); margin: 0; padding: 0; font-size: 14px;
   line-height: 1.45; }
 .shell a { color: var(--accent-prod); }
-.kpis { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr));
+.kpis { display: grid; grid-template-columns: repeat(6, minmax(0, 1fr));
   gap: 12px; margin: 16px 0; }
 .kpi { background: var(--bg-surface); border: 1px solid var(--border-hairline);
   border-radius: 10px; padding: 12px 14px; box-shadow: var(--shadow-card); }
@@ -375,9 +537,13 @@ body { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto,
 .kpi .l { font-size: 12px; color: var(--text-muted); margin-top: 2px; }
 .card { background: var(--bg-surface); border: 1px solid var(--border-hairline);
   border-radius: 10px; box-shadow: var(--shadow-card); overflow: hidden; }
+.matrix-wrap { overflow-x: auto; }
 section { margin: 22px 0; }
 section h2 { font-size: 16px; font-weight: 700; margin: 0 0 10px; }
 section h2 .side { font-size: 12px; font-weight: 400;
+  color: var(--text-muted); }
+section h3.apphead { font-size: 14px; margin: 18px 0 8px; }
+section h3.apphead .meta { font-weight: 400; font-size: 12px;
   color: var(--text-muted); }
 table.grid { width: 100%; border-collapse: collapse; font-size: 13px; }
 table.grid th, table.grid td { text-align: left; padding: 8px 10px;
@@ -385,6 +551,18 @@ table.grid th, table.grid td { text-align: left; padding: 8px 10px;
 table.grid th { font-size: 12px; color: var(--text-muted); font-weight: 600;
   background: var(--bg-subtle); }
 table.grid tr:last-child td { border-bottom: none; }
+table.matrix td.cell { padding: 4px; }
+a.cell-link { display: block; border: 1px solid var(--border-hairline);
+  border-radius: 8px; padding: 6px 8px; text-decoration: none;
+  color: var(--text-primary); background: var(--bg-surface); }
+a.cell-link:hover { border-color: var(--border-strong);
+  background: var(--bg-hover); }
+.cell-suite { display: block; font-size: 12px; font-weight: 600;
+  margin-top: 3px; }
+.cell-tele { display: block; font-size: 11px; color: var(--text-muted);
+  margin-top: 1px; }
+tr.agg td { font-size: 12px; color: var(--text-secondary);
+  background: var(--bg-subtle); }
 .pill { display: inline-block; border: 1px solid; border-radius: 999px;
   padding: 2px 9px; font-size: 12px; font-weight: 600; white-space: nowrap; }
 .pill.green { background: var(--pill-green-bg); color: var(--pill-green-fg);
@@ -398,6 +576,20 @@ table.grid tr:last-child td { border-bottom: none; }
 .pill.red { background: #fee2e2; color: #991b1b; border-color: #fecaca; }
 [data-theme="dark"] .pill.red { background: rgba(239,68,68,0.14);
   color: #fca5a5; border-color: rgba(239,68,68,0.32); }
+.chips { display: flex; flex-wrap: wrap; gap: 8px; margin: 10px 0; }
+.chip { border: 1px solid var(--border-hairline); border-radius: 8px;
+  padding: 6px 10px; font-size: 12px; background: var(--bg-subtle); }
+.chip b { display: block; font-size: 14px; }
+.chip span { color: var(--text-muted); font-size: 11px; }
+.tchart { position: relative; border: 1px solid var(--border-hairline);
+  border-radius: 8px; background: var(--bg-surface); margin: 6px 0 0; }
+.tchart svg { display: block; width: 100%; height: auto; }
+.tchart .tip { position: absolute; display: none; pointer-events: none;
+  background: var(--bg-surface); border: 1px solid var(--border-strong);
+  border-radius: 6px; padding: 4px 8px; font-size: 12px; white-space: nowrap;
+  box-shadow: var(--shadow-card); z-index: 2; }
+.empty { border: 1px dashed var(--border-strong); border-radius: 8px;
+  padding: 14px; font-size: 12px; color: var(--text-muted); margin: 6px 0 0; }
 .bar { position: relative; height: 8px; min-width: 90px;
   background: var(--bg-subtle); border: 1px solid var(--border-hairline);
   border-radius: 999px; overflow: hidden; }
@@ -423,6 +615,7 @@ code.cmd { font-size: 12px; background: var(--bg-subtle);
 .sha { font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
   font-size: 12px; }
 footer { font-size: 12px; color: var(--text-muted); margin-top: 18px; }
+@media (max-width: 1100px) { .kpis { grid-template-columns: 1fr 1fr 1fr; } }
 @media (max-width: 900px) { .kpis { grid-template-columns: 1fr 1fr; } }
 """
 
@@ -433,10 +626,17 @@ def _pct_text(passed: int, total: int) -> str:
     return f"{100.0 * passed / total:.1f}%"
 
 
-def _bar(passed: int, total: int) -> str:
-    width = (100.0 * passed / total) if total else 0.0
-    return (f'<span class="bar" role="img" aria-label="{passed}/{total}">'
-            f'<i style="width:{width:.1f}%"></i></span>')
+def _tele_summary(target: dict) -> str:
+    if target["wall_seconds"] is None or target["peak_rss_mb"] is None:
+        return "no telemetry"
+    return f"{target['wall_seconds']:.1f}s · {target['peak_rss_mb']:.0f} MB"
+
+
+def _suite_badge(target: dict) -> str:
+    total = target["tests"].get("total", 0)
+    if not isinstance(total, int) or total <= 0:
+        return "—"
+    return f"{target['tests'].get('passed', 0)}/{total}"
 
 
 def render_kpi_strip(summary: dict) -> str:
@@ -444,6 +644,8 @@ def render_kpi_strip(summary: dict) -> str:
     rate_txt = f"{pass_rate:.1f}%" if pass_rate is not None else "n/a"
     cli_txt = (f"{summary['cli_byte_identical_apps']}/"
                f"{summary['cli_probed_apps']}")
+    cells = summary["target_cells_total"]
+    probed = summary["target_probed"] + summary["target_pass"]
     cards = (
         (str(summary["apps_total"]), "Flagship apps"),
         (str(summary["apps_passing"]), "Builds passing (PROBE_PASS)"),
@@ -451,6 +653,8 @@ def render_kpi_strip(summary: dict) -> str:
         (f"{summary['probe_pass']}/{summary['probe_total']} ({rate_txt})",
          "Test-suite pass rate"),
         (cli_txt, "CLI differential parity (byte-identical)"),
+        (f"{probed}/{cells} ({summary['target_pending']} pending)",
+         "Variant target cells with telemetry"),
     )
     return '<div class="kpis">' + "".join(
         f'<div class="kpi"><div class="v">{_esc(v)}</div>'
@@ -459,82 +663,314 @@ def render_kpi_strip(summary: dict) -> str:
     ) + "</div>"
 
 
-def render_matrix(records: list[dict]) -> str:
+def render_target_matrix(records: list[dict], summary: dict) -> str:
+    header_cells = "".join(
+        f"<th><span title=\"{_esc(_VARIANT_META[key]['description'])}\">"
+        f"{_esc(_VARIANT_META[key]['short_label'])}</span></th>"
+        for key in VARIANT_ORDER
+    )
     rows = []
     for rec in records:
-        anchor = "app-" + re.sub(r"[^a-zA-Z0-9]+", "-", rec["name"]).strip("-")
-        prod_txt = (f"{rec['products_verified']}/{rec['products_total']} "
-                    f"({_human_size(rec['products_bytes'])})")
-        suite_txt = f"{rec['probes_pass']}/{rec['probes_total']}"
+        cells = []
+        for target in rec["targets"]:
+            anchor = _target_anchor(rec["name"], target["variant"])
+            tip = (f"{rec['name']} on {target['label']}: "
+                   f"{target['description']}")
+            cells.append(
+                f"<td class=\"cell\"><a class=\"cell-link\" href=\"#{anchor}\" "
+                f"title=\"{_esc(tip)}\">"
+                f"<span class=\"pill {target['status_class']}\">"
+                f"{_esc(target['status'])}</span>"
+                f"<span class=\"cell-suite\">{_esc(_suite_badge(target))}</span>"
+                f"<span class=\"cell-tele\">"
+                f"{_esc(_tele_summary(target))}</span></a></td>"
+            )
         rows.append(
             "<tr>"
             f"<td><strong>{_esc(rec['name'])}</strong><br>"
             f"<span class=\"notice\">{_esc(rec['package'])} "
             f"{_esc(rec['version'])}</span></td>"
-            f"<td><span class=\"pill {rec['scope_class']}\">"
-            f"{_esc(rec['scope'])}</span></td>"
-            f"<td><span class=\"pill {rec['verdict_class']}\">"
-            f"{_esc(rec['verdict'])}</span><br>"
-            f"<span class=\"notice\">{_esc(rec['wall_time'])}</span></td>"
-            f"<td>{_esc(prod_txt)}</td>"
-            f"<td>{_esc(suite_txt)} {_bar(rec['probes_pass'], rec['probes_total'])}<br>"
-            f"<span class=\"notice\">{_esc(_pct_text(rec['probes_pass'], rec['probes_total']))}</span></td>"
-            f"<td><span class=\"pill {'green' if rec['cli_byte_identical'] else 'slate'}\">"
-            f"{_esc(rec['cli_parity'])}</span></td>"
-            f"<td><a href=\"#{anchor}\">details</a></td>"
-            "</tr>"
+            + "".join(cells) + "</tr>"
         )
+    agg = []
+    for key in VARIANT_ORDER:
+        col = [t for r in records for t in r["targets"]
+               if t["variant"] == key]
+        counts = {s: sum(1 for t in col if t["status"] == s)
+                  for s in ("PASS", "PROBED", "FAIL", "BLOCKED", "PENDING")}
+        parts = [f"{n} {s}" for s, n in counts.items() if n]
+        agg.append(f"<td>{_esc(' · '.join(parts) if parts else '—')}</td>")
+    rows.append("<tr class=\"agg\"><td><strong>All apps "
+                "(aggregate)</strong></td>" + "".join(agg) + "</tr>")
     return (
-        '<div class="card"><table class="grid">'
-        "<thead><tr><th>App</th><th>Scope</th><th>Build</th>"
-        "<th>Build products</th><th>Test suite</th><th>CLI diff</th>"
-        "<th></th></tr></thead><tbody>"
+        '<div class="card matrix-wrap"><table class="grid matrix">'
+        f"<thead><tr><th>App</th>{header_cells}</tr></thead><tbody>"
         + "".join(rows) + "</tbody></table></div>"
+        "<p class=\"notice\">All 8 columns come from "
+        "<code class=\"cmd\">scripts/compiler_variants.py</code> "
+        "(canonical <code class=\"cmd\">VARIANT_ORDER</code>; every variant "
+        "is in principle a cross-compiler). Clicking a cell jumps to and "
+        "expands that (app, target) detail panel below.</p>"
     )
 
 
-def _product_table(rec: dict) -> str:
+# Note [Dual-axis telemetry charts]: each executed (app, target) cell
+# renders one inline SVG: elapsed build time on the X axis, Memory RSS
+# (MiB) as a teal filled area + line on the left axis, CPU utilization
+# (%) as an amber dashed line on the right axis. Colors come from the
+# shared theme variables (See scripts/dashboard_chrome.py) via inline
+# ``style`` so light and dark mode both stay legible. Hover tooltips are
+# driven by the ``.tchart`` script in ``CHART_JS`` reading the numeric
+# ``data-t``/``data-r``/``data-c`` attributes. Points are downsampled to
+# at most 240 for SVG size; the JSON snapshot keeps every sample.
+_CHART_W = 640
+_CHART_H = 230
+_CHART_PAD_L = 46
+_CHART_PAD_R = 46
+_CHART_PAD_T = 12
+_CHART_PAD_B = 24
+_CHART_MAX_POINTS = 240
+
+
+def _fmt_num(value: float) -> str:
+    text = f"{value:.3f}"
+    return text
+
+
+def render_telemetry_chart(target: dict) -> str:
+    """Inline SVG memory/CPU-over-time chart, or an honest empty-state box."""
+    samples = target["samples"]
+    if not samples:
+        return (
+            '<div class="empty">No build telemetry recorded yet for this '
+            "target: no sampled build has been executed, so there is no "
+            "memory/CPU-over-time series to chart.</div>"
+        )
+    stride = max(1, -(-len(samples) // _CHART_MAX_POINTS))
+    pts = samples[::stride]
+    if len(pts) == 1:
+        pts = [pts[0], dict(pts[0], t=pts[0]["t"] + 0.001)]
+    wall = target["wall_seconds"] or 0.0
+    x_max = max(wall, pts[-1]["t"], 0.001)
+    y_max_l = max(target["peak_rss_mb"] or 0.0,
+                  max(p["rss_mb"] for p in pts), 0.001)
+    y_max_r = max(target["peak_cpu_pct"] or 0.0,
+                  max(p["cpu_pct"] for p in pts), 1.0)
+    plot_w = _CHART_W - _CHART_PAD_L - _CHART_PAD_R
+    plot_h = _CHART_H - _CHART_PAD_T - _CHART_PAD_B
+
+    def x_of(t: float) -> float:
+        return _CHART_PAD_L + (t / x_max) * plot_w
+
+    def yl_of(v: float) -> float:
+        return _CHART_PAD_T + plot_h - (v / y_max_l) * plot_h
+
+    def yr_of(v: float) -> float:
+        return _CHART_PAD_T + plot_h - (v / y_max_r) * plot_h
+
+    coords = [(x_of(p["t"]), yl_of(p["rss_mb"]), yr_of(p["cpu_pct"]))
+              for p in pts]
+    line = "M" + " L".join(f"{x:.1f},{y:.1f}" for x, y, _ in coords)
+    base = _CHART_PAD_T + plot_h
+    area = (f"M{coords[0][0]:.1f},{base:.1f} L"
+            + " L".join(f"{x:.1f},{y:.1f}" for x, y, _ in coords)
+            + f" L{coords[-1][0]:.1f},{base:.1f} Z")
+    cpu_line = "M" + " L".join(f"{x:.1f},{yc:.1f}" for x, _, yc in coords)
+    grid = []
+    for frac, lab_l, lab_r in ((0.0, "0", "0"),
+                               (0.5, f"{y_max_l / 2:.0f}",
+                                f"{y_max_r / 2:.0f}"),
+                               (1.0, f"{y_max_l:.0f}", f"{y_max_r:.0f}")):
+        gy = _CHART_PAD_T + plot_h - frac * plot_h
+        grid.append(
+            f"<line x1=\"{_CHART_PAD_L}\" y1=\"{gy:.1f}\" "
+            f"x2=\"{_CHART_W - _CHART_PAD_R}\" y2=\"{gy:.1f}\" "
+            "style=\"stroke:var(--border-hairline);stroke-width:1\"/>"
+            f"<text x=\"{_CHART_PAD_L - 5}\" y=\"{gy + 4:.1f}\" "
+            "text-anchor=\"end\" font-size=\"10\" "
+            "style=\"fill:var(--text-muted)\">{_esc(lab_l)}</text>"
+            f"<text x=\"{_CHART_W - _CHART_PAD_R + 5}\" y=\"{gy + 4:.1f}\" "
+            "text-anchor=\"start\" font-size=\"10\" "
+            "style=\"fill:var(--text-muted)\">{_esc(lab_r)}</text>"
+        )
+    xticks = []
+    for frac in (0.0, 0.5, 1.0):
+        gx = _CHART_PAD_L + frac * plot_w
+        xticks.append(
+            f"<text x=\"{gx:.1f}\" y=\"{_CHART_H - 6}\" "
+            "text-anchor=\"middle\" font-size=\"10\" "
+            f"style=\"fill:var(--text-muted)\">{x_max * frac:.1f}s</text>")
+    cpu_dots = "".join(
+        f"<circle cx=\"{x:.1f}\" cy=\"{yc:.1f}\" r=\"1.6\" "
+        "style=\"fill:var(--accent-active)\"/>"
+        for x, _, yc in coords[:: max(1, len(coords) // 60)])
+    data_t = ",".join(_fmt_num(p["t"]) for p in pts)
+    data_r = ",".join(_fmt_num(p["rss_mb"]) for p in pts)
+    data_c = ",".join(_fmt_num(p["cpu_pct"]) for p in pts)
+    return (
+        f"<div class=\"tchart\" data-t=\"{data_t}\" data-r=\"{data_r}\" "
+        f"data-c=\"{data_c}\" data-w=\"{_CHART_W}\" "
+        f"data-pad=\"{_CHART_PAD_L}\" data-plot=\"{plot_w}\">"
+        f"<svg viewBox=\"0 0 {_CHART_W} {_CHART_H}\" role=\"img\" "
+        f"aria-label=\"Memory RSS and CPU utilization over "
+        f"{x_max:.1f} seconds\">"
+        + "".join(grid) + "".join(xticks) +
+        f"<text x=\"{_CHART_PAD_L - 5}\" y=\"{_CHART_PAD_T - 2}\" "
+        "text-anchor=\"end\" font-size=\"10\" "
+        "style=\"fill:var(--accent-engine)\">MiB</text>"
+        f"<text x=\"{_CHART_W - _CHART_PAD_R + 5}\" "
+        f"y=\"{_CHART_PAD_T - 2}\" text-anchor=\"start\" font-size=\"10\" "
+        "style=\"fill:var(--accent-active)\">%</text>"
+        f"<path d=\"{area}\" style=\"fill:var(--accent-engine)\" "
+        "fill-opacity=\"0.18\" stroke=\"none\"/>"
+        f"<path d=\"{line}\" fill=\"none\" "
+        "style=\"stroke:var(--accent-engine)\" stroke-width=\"2\"/>"
+        f"<path d=\"{cpu_line}\" fill=\"none\" "
+        "style=\"stroke:var(--accent-active)\" stroke-width=\"1.5\" "
+        "stroke-dasharray=\"5,3\"/>"
+        + cpu_dots +
+        f"<rect x=\"{_CHART_PAD_L}\" y=\"{_CHART_PAD_T}\" width=\"{plot_w}\" "
+        f"height=\"{plot_h}\" fill=\"transparent\" class=\"hover-zone\"/>"
+        "</svg><div class=\"tip\"></div></div>"
+    )
+
+
+CHART_JS = """
+(function(){
+function openHash(){
+  var h=location.hash;
+  if(!h||h.length<2){return;}
+  var el=document.getElementById(h.slice(1));
+  if(el&&el.tagName==="DETAILS"){el.open=true;}
+}
+window.addEventListener("hashchange",openHash);
+openHash();
+document.querySelectorAll("a.cell-link").forEach(function(a){
+  a.addEventListener("click",function(){
+    var id=a.getAttribute("href");
+    if(!id||id.charAt(0)!=="#"){return;}
+    var el=document.getElementById(id.slice(1));
+    if(el&&el.tagName==="DETAILS"){el.open=true;}
+  });
+});
+document.querySelectorAll(".tchart").forEach(function(box){
+  var svg=box.querySelector("svg");
+  var tip=box.querySelector(".tip");
+  if(!svg||!tip){return;}
+  var ts=box.getAttribute("data-t").split(",").map(Number);
+  var rs=box.getAttribute("data-r").split(",").map(Number);
+  var cs=box.getAttribute("data-c").split(",").map(Number);
+  var w=parseFloat(box.getAttribute("data-w"));
+  var pad=parseFloat(box.getAttribute("data-pad"));
+  var plot=parseFloat(box.getAttribute("data-plot"));
+  if(!ts.length||!w||!plot){return;}
+  svg.addEventListener("mousemove",function(ev){
+    var rect=svg.getBoundingClientRect();
+    var sx=(ev.clientX-rect.left)/rect.width*w;
+    var idx=Math.round((sx-pad)/plot*(ts.length-1));
+    if(idx<0){idx=0;}
+    if(idx>=ts.length){idx=ts.length-1;}
+    tip.style.display="block";
+    tip.textContent="t="+ts[idx].toFixed(2)+"s RSS="+rs[idx].toFixed(1)+
+      " MiB CPU="+cs[idx].toFixed(1)+"%";
+    var px=(pad+plot*(ts[idx]/ts[ts.length-1]||0))/w*100;
+    if(!isFinite(px)){px=(sx-pad)/plot*100;}
+    if(px<0){px=0;}
+    if(px>100){px=100;}
+    tip.style.left=px+"%";
+    tip.style.top="4px";
+  });
+  svg.addEventListener("mouseleave",function(){tip.style.display="none";});
+});
+})();
+"""
+
+
+def _metric_chips(target: dict) -> str:
+    wall = ("—" if target["wall_seconds"] is None
+            else f"{target['wall_seconds']:.2f} s")
+    rss = ("—" if target["peak_rss_mb"] is None
+           else f"{target['peak_rss_mb']:.1f} MiB")
+    avg = ("—" if target["avg_cpu_pct"] is None
+           else f"{target['avg_cpu_pct']:.1f}%")
+    peak = ("—" if target["peak_cpu_pct"] is None
+            else f"{target['peak_cpu_pct']:.1f}%")
+    size = (_human_size(target["product_bytes"])
+            if target["product_bytes"] else "—")
+    total = target["tests"].get("total", 0)
+    suite = ("—" if not isinstance(total, int) or total <= 0
+             else f"{target['tests'].get('passed', 0)}/{total}")
+    chips = (
+        (wall, "Build Time"),
+        (rss, "Peak RSS"),
+        (avg, "Avg CPU"),
+        (peak, "Peak CPU"),
+        (size, "Product Size"),
+        (suite, "Test Suite"),
+    )
+    return '<div class="chips">' + "".join(
+        f'<div class="chip"><b>{_esc(v)}</b><span>{_esc(label)}</span></div>'
+        for v, label in chips
+    ) + "</div>"
+
+
+def _target_products_table(target: dict) -> str:
     rows = []
-    for prod in rec["products"]:
-        if prod["present"]:
-            sha_cell = (f"<span class=\"sha\" title=\"{_esc(prod['sha_full'])}\">"
-                        f"{_esc(prod['sha_prefix'])}</span>")
-            size_cell = (f"{_esc(prod['size_human'])} "
-                         f"({_esc(str(prod['size_bytes']))} B)")
-        else:
-            sha_cell = "<span class=\"notice\">missing</span>"
-            size_cell = "<span class=\"notice\">missing</span>"
+    for prod in target["products"]:
+        present = bool(prod.get("present", False))
+        size = prod.get("size_bytes")
+        size_cell = (_human_size(size) if present and isinstance(
+            size, int) else "<span class=\"notice\">missing</span>")
+        sha = prod.get("sha_full", "") if present else ""
+        sha_cell = (f"<span class=\"sha\">"
+                    f"{_esc(prod.get('sha_prefix', ''))}</span>"
+                    if present else "<span class=\"notice\">missing</span>")
         rows.append(
             "<tr>"
-            f"<td><span class=\"sha\">{_esc(prod['path'])}</span></td>"
-            f"<td>{_esc(prod['kind'])}</td>"
+            f"<td><span class=\"sha\">{_esc(prod.get('path', ''))}</span></td>"
+            f"<td>{_esc(prod.get('kind', ''))}</td>"
             f"<td>{size_cell}</td>"
             f"<td>{sha_cell}</td>"
-            f"<td>{_esc(prod['verifier'])}</td>"
+            f"<td>{_esc(prod.get('verifier', ''))}</td>"
             "</tr>"
         )
     if not rows:
-        return ("<p class=\"notice\">No recorded build products for this app. "
-                "No .jar or native binary is produced by the probe matrix; "
-                "probe kernels run in-process.</p>")
+        return ("<p class=\"notice\">No build products recorded for this "
+                "target yet: the sampled probe build emits no "
+                "``.jar``/native-binary artifact. Full-executable linkage "
+                "stays pending per the app blocker.</p>")
     return (
         '<table class="grid">'
         "<thead><tr><th>Artifact</th><th>Kind</th><th>Size</th><th>SHA-256</th>"
         "<th>Verifier</th></tr></thead><tbody>"
         + "".join(rows) + "</tbody></table>"
-        + "<p class=\"notice\">No .jar or native binary is produced by the "
-        "probe matrix; probe kernels compile and execute in-process. "
-        "Full-executable linkage stays pending per each blocker below.</p>"
     )
 
 
-def _build_log_block(rec: dict) -> str:
+def _target_log_block(title: str, cmd: list, exit_code: object,
+                      timed_out: bool, stdout: str, stderr: str,
+                      empty_note: str) -> str:
+    if not cmd and not stdout and not stderr:
+        return f"<p class=\"notice\">{_esc(empty_note)}</p>"
+    cmd_txt = " ".join(str(c) for c in cmd) if cmd else "(no command recorded)"
+    header = (f"$ {cmd_txt}\nexit_code={exit_code} "
+              f"timed_out={timed_out}")
+    body = header + "\n" + stdout
+    if stderr:
+        body += "\n--- stderr ---\n" + stderr
+    return (
+        f"<details><summary>{_esc(title)}</summary>"
+        f"<pre class=\"log\">{_esc(body.rstrip(chr(10)))}\n</pre></details>"
+    )
+
+
+def _probe_kernel_log_block(rec: dict) -> str:
+    """Recorded oracle probe stdout per app (escaped), or an honest note."""
     if not rec["probes"]:
         return (
-            "<p class=\"notice\">No captured build stdout/stderr log file "
-            "exists for this app (library-driver admission: no probe kernel "
-            "ran). Reproduce with "
-            f"<code class=\"cmd\">{_esc(rec['check_cmd'])}</code>.</p>"
+            "<p class=\"notice\">No probe kernel ran for this app "
+            "(library-driver admission: no oracle probe kernel was "
+            "compiled or executed).</p>"
         )
     parts = []
     for probe in rec["probes"]:
@@ -544,26 +980,10 @@ def _build_log_block(rec: dict) -> str:
                   f"detail={probe['detail']}")
         parts.append(_esc(header) + "\n" + _esc(probe["stdout"]).rstrip("\n"))
     return (
-        "<p class=\"notice\">Recorded probe stdout from "
-        "flagship-apps-status.json (no separate captured build log file "
-        "exists beyond these blocks).</p>"
-        "<details><summary>Build log</summary>"
-        f"<pre class=\"log\">{chr(10).join(parts)}\n</pre></details>"
-    )
-
-
-def _test_log_block(rec: dict) -> str:
-    if not rec["probes"]:
-        return ("<p class=\"notice\">No test-suite run log recorded for this "
-                "app (library-driver admission: no probe kernel ran).</p>")
-    parts = []
-    for probe in rec["probes"]:
-        header = (f"$ testsuite {probe['probe']}: "
-                  f"verdict={probe['verdict']} detail={probe['detail']} "
-                  f"source_sha256={probe['source_sha256']}")
-        parts.append(_esc(header) + "\n" + _esc(probe["stdout"]).rstrip("\n"))
-    return (
-        "<details><summary>Test-suite run log</summary>"
+        "<p class=\"notice\">Recorded oracle probe stdout from "
+        "flagship-apps-status.json (byte-compared differential kernels; "
+        "see each target panel for sampled build logs).</p>"
+        "<details><summary>Probe kernel logs</summary>"
         f"<pre class=\"log\">{chr(10).join(parts)}\n</pre></details>"
     )
 
@@ -571,30 +991,60 @@ def _test_log_block(rec: dict) -> str:
 def render_dossiers(records: list[dict]) -> str:
     out = []
     for rec in records:
-        anchor = "app-" + re.sub(r"[^a-zA-Z0-9]+", "-", rec["name"]).strip("-")
-        title = (f"{rec['name']} "
-                 f"{rec['package']} {rec['version']} "
-                 f"{rec['verdict']} {rec['probes_pass']}/{rec['probes_total']}")
-        out.append(
-            f'<details class="dossier" id="{_esc(anchor)}">'
-            f"<summary>{_esc(title)}<br>"
-            f"<span class=\"meta\">{_esc(rec['scope'])} &middot; "
-            f"{_esc(rec['cli_parity'])} &middot; blocker: "
-            f"{_esc(rec['blocker'])}</span></summary>"
-            '<div class="body">'
-            f"<p class=\"notice\">Build wall time: {_esc(rec['wall_time'])}; "
-            f"commit SHA: {_esc(rec['commit'])}.</p>"
-            "<h3>Build products</h3>"
-            f"{_product_table(rec)}"
-            "<h3>Build log</h3>"
-            f"{_build_log_block(rec)}"
-            "<h3>Test-suite run log</h3>"
-            f"{_test_log_block(rec)}"
-            "<h3>Check commands</h3>"
-            f"<p><code class=\"cmd\">{_esc(rec['check_cmd'])}</code><br>"
-            f"<code class=\"cmd\">{_esc(MATRIX_CHECK)}</code></p>"
-            "</div></details>"
+        head = (
+            f"<h3 class=\"apphead\">{_esc(rec['name'])} "
+            f"{_esc(rec['package'])} {_esc(rec['version'])} "
+            f"<span class=\"pill {rec['verdict_class']}\">"
+            f"{_esc(rec['verdict'])}</span> "
+            f"<span class=\"pill {rec['scope_class']}\">"
+            f"{_esc(rec['scope'])}</span><br>"
+            f"<span class=\"meta\">{_esc(rec['cli_parity'])} &middot; "
+            f"probes {_esc(str(rec['probes_pass']))}/"
+            f"{_esc(str(rec['probes_total']))} &middot; blocker: "
+            f"{_esc(rec['blocker'])}</span></h3>"
+            f"{_probe_kernel_log_block(rec)}"
         )
+        panels = [head]
+        for target in rec["targets"]:
+            anchor = _target_anchor(rec["name"], target["variant"])
+            title = (f"{rec['name']} on {target['label']} "
+                     f"{target['status']} "
+                     f"{_suite_badge(target)} {_tele_summary(target)}")
+            build = target["build"]
+            tests = target["tests"]
+            panels.append(
+                f"<details class=\"dossier\" id=\"{_esc(anchor)}\">"
+                f"<summary>{_esc(title)}<br>"
+                f"<span class=\"meta\">{_esc(target['label'])} &middot; "
+                f"{_esc(target['note'] if target['note'] else '')}</span>"
+                "</summary>"
+                '<div class="body">'
+                f"{_metric_chips(target)}"
+                "<h3>Memory &amp; CPU over time</h3>"
+                f"{render_telemetry_chart(target)}"
+                "<h3>Build products</h3>"
+                f"{_target_products_table(target)}"
+                "<h3>Build log</h3>"
+                + _target_log_block(
+                    "Build log", build.get("command", []),
+                    build.get("exit_code"), bool(build.get("timed_out")),
+                    str(build.get("stdout", "")),
+                    str(build.get("stderr", "")),
+                    "No captured build stdout/stderr log exists for this "
+                    "target yet (no sampled build has been executed).")
+                + "<h3>Test-suite run log</h3>"
+                + _target_log_block(
+                    "Test-suite run log", tests.get("command", []),
+                    tests.get("exit_code"), False,
+                    str(tests.get("stdout", "")),
+                    str(tests.get("stderr", "")),
+                    "No test-suite run log recorded for this target yet.")
+                + "<h3>Check commands</h3>"
+                f"<p><code class=\"cmd\">{_esc(rec['check_cmd'])}</code><br>"
+                f"<code class=\"cmd\">{_esc(MATRIX_CHECK)}</code></p>"
+                "</div></details>"
+            )
+        out.append("".join(panels))
     return "".join(out)
 
 
@@ -603,7 +1053,8 @@ def render_html(generated: str, records: list[dict], summary: dict) -> str:
         '<header class="topbar cockpit-header"><div>'
         "<h1>Flagship Applications</h1>"
         '<p class="sub">Build logs, build products, and test-suite results '
-        "for all nine flagship applications</p>"
+        "for all nine flagship applications across all 8 canonical "
+        "compiler/runtime target variants</p>"
         f"<p class=\"meta\">Generated {_esc(generated)} &middot; "
         f"source: {_esc(str(STATUS_REL))}</p></div></header>")
     return (
@@ -617,20 +1068,27 @@ def render_html(generated: str, records: list[dict], summary: dict) -> str:
         + _render_nav() + "\n"
         f'<div class="shell cockpit-page">{topbar}'
         '<section><h2>Executive KPIs <span class="side">recomputed from '
-        "recorded probe verdicts and on-disk evidence</span></h2>"
+        "recorded probe verdicts, on-disk evidence, and sampled target "
+        "telemetry</span></h2>"
         f"{render_kpi_strip(summary)}</section>"
-        '<section><h2>Per-App Summary Matrix <span class="side">one row per '
-        "flagship application</span></h2>"
-        f"{render_matrix(records)}</section>"
-        '<section><h2>Per-App Dossiers <span class="side">expandable build '
-        "products, build logs, and test-suite run logs</span></h2>"
+        '<section><h2>Conformance &amp; Target Matrix <span class="side">'
+        "rows: 9 flagship apps plus aggregate footer; columns: canonical "
+        "VARIANT_ORDER</span></h2>"
+        f"{render_target_matrix(records, summary)}</section>"
+        '<section><h2>Build Telemetry Dossiers <span class="side">'
+        "expandable (app, target) panels: metric chips, memory/CPU-over-time "
+        "charts, build products, build logs, and test-suite run logs</span></h2>"
         f"{render_dossiers(records)}</section>"
         "<footer>Deterministic zero-LLM render of flagship-apps-status.json. "
-        "No full-executable upstream build is claimed: every app is a probe "
+        "Every variant column comes from scripts/compiler_variants.py; "
+        "every telemetry number comes from a real sampled build, and "
+        "targets with no recorded run stay honestly PENDING. No "
+        "full-executable upstream build is claimed: every app is a probe "
         "closure or admission-evidence slice until its blocker is linked. "
-        'Sibling view: <a href="project-dashboard.html">project-dashboard.html'
-        "</a>.</footer></div>\n"
+        'Sibling view: <a href="project-dashboard.html">'
+        "project-dashboard.html</a>.</footer></div>\n"
         "<script>\n" + _theme_toggle_js() + "\n</script>\n"
+        "<script>\n" + CHART_JS + "\n</script>\n"
         "</body>\n</html>\n")
 
 
@@ -641,6 +1099,7 @@ def render_snapshot(generated: str, records: list[dict],
         "generated_utc": generated,
         "source": {"file": str(STATUS_REL)},
         "summary": summary,
+        "variants": _variant_dicts(),
         "apps": [
             {
                 "name": r["name"], "package": r["package"],
@@ -656,6 +1115,25 @@ def render_snapshot(generated: str, records: list[dict],
                 "products_bytes": r["products_bytes"],
                 "check_cmd": r["check_cmd"],
                 "products": r["products"],
+                "targets": [
+                    {
+                        "variant": t["variant"],
+                        "label": t["label"],
+                        "short_label": t["short_label"],
+                        "status": t["status"],
+                        "wall_seconds": t["wall_seconds"],
+                        "peak_rss_mb": t["peak_rss_mb"],
+                        "avg_cpu_pct": t["avg_cpu_pct"],
+                        "peak_cpu_pct": t["peak_cpu_pct"],
+                        "samples": t["samples"],
+                        "truncated": t["truncated"],
+                        "build": t["build"],
+                        "tests": t["tests"],
+                        "products": t["products"],
+                        "note": t["note"],
+                    }
+                    for t in r["targets"]
+                ],
             }
             for r in records
         ],
@@ -663,29 +1141,53 @@ def render_snapshot(generated: str, records: list[dict],
 
 
 def render_markdown(generated: str, records: list[dict], summary: dict) -> str:
+    short = {key: _VARIANT_META[key]["short_label"]
+             for key in VARIANT_ORDER}
     lines = [
-        "# FLAGSHIP-DASHBOARD — nine-app build & test status",
+        "# FLAGSHIP-DASHBOARD — nine-app, eight-variant build & telemetry status",
         "",
         f"Generated {generated}; source `{STATUS_REL}`.",
+        "",
+        "Canonical variants (from `scripts/compiler_variants.py`, "
+        "`VARIANT_ORDER`; all in principle cross-compilers): "
+        + "; ".join(f"{key} ({short[key]})" for key in VARIANT_ORDER)
+        + ".",
         "",
         f"Apps passing: {summary['apps_passing']}/{summary['apps_total']}; "
         f"build products verified: {summary['products_verified']}; "
         f"test-suite: {summary['probe_pass']}/{summary['probe_total']}; "
         f"CLI byte-identical apps: {summary['cli_byte_identical_apps']}/"
-        f"{summary['cli_probed_apps']}.",
+        f"{summary['cli_probed_apps']}; target cells with telemetry: "
+        f"{summary['target_probed'] + summary['target_pass']}/"
+        f"{summary['target_cells_total']} "
+        f"({summary['target_pending']} pending, "
+        f"{summary['target_fail']} fail).",
         "",
-        "| app | scope | build | build products | test suite | CLI diff |",
-        "| --- | --- | --- | --- | --- | --- |",
+        "| app | " + " | ".join(short[k] for k in VARIANT_ORDER)
+        + " | probe suite |",
+        "| --- | " + " | ".join("---" for _ in VARIANT_ORDER) + " | --- |",
     ]
     for rec in records:
+        cells = []
+        for target in rec["targets"]:
+            if target["wall_seconds"] is None:
+                cells.append(target["status"])
+            else:
+                cells.append(
+                    f"{target['status']} "
+                    f"{target['wall_seconds']:.1f}s/"
+                    f"{target['peak_rss_mb']:.0f}MB")
         suite = (f"{rec['probes_pass']}/{rec['probes_total']}"
                  if rec["probes_total"] else "n/a (driver)")
         lines.append(
-            f"| {rec['name']} | {rec['scope']} | {rec['verdict']} | "
-            f"{rec['products_verified']}/{rec['products_total']} | "
-            f"{suite} | {rec['cli_parity']} |"
+            f"| {rec['name']} | " + " | ".join(cells) + f" | {suite} |"
         )
     lines += [
+        "",
+        "Each variant cell shows the recorded build status plus wall time "
+        "and peak RSS when telemetry exists (PENDING = no sampled build "
+        "recorded yet). Probe suite is the oracle-compiled live-probe or "
+        "driver-admission result per app.",
         "",
         "No full-executable upstream build is claimed: every app is a probe "
         "closure or admission-evidence slice until its blocker links.",
@@ -714,17 +1216,44 @@ def check_outputs(html_text: str, snapshot: dict,
     if sorted(names) != sorted(EXPECTED_APPS):
         problems.append(
             f"apps mismatch: got {sorted(names)}, want {sorted(EXPECTED_APPS)}")
-    for token in ("Executive KPIs", "Per-App Summary Matrix", "Per-App Dossiers",
+    for rec in records:
+        got = [t["variant"] for t in rec["targets"]]
+        if got != list(VARIANT_ORDER):
+            problems.append(
+                f"{rec['name']}: target columns {got} != "
+                f"{list(VARIANT_ORDER)}")
+    for token in ("Executive KPIs", "Conformance &amp; Target Matrix",
+                  "Build Telemetry Dossiers", "Memory &amp; CPU over time",
                   "Build products", "Build log", "Test-suite run log",
-                  "Check commands", "cockpit-nav-wrap", "ghc_jvm_theme",
-                  "scrollbar-gutter: stable", "max-width: 1440px"):
+                  "Probe kernel logs", "Check commands", "cockpit-nav-wrap",
+                  "ghc_jvm_theme", "scrollbar-gutter: stable",
+                  "max-width: 1440px", "scripts/compiler_variants.py",
+                  "VARIANT_ORDER"):
         if token not in html_text:
             problems.append(f"HTML: missing required section/token {token!r}")
+    for key in VARIANT_ORDER:
+        meta = _VARIANT_META[key]
+        if _esc(meta["short_label"]) not in html_text:
+            problems.append(f"HTML: missing variant header {key!r}")
+        if f'title="{_esc(meta["description"])}"' not in html_text:
+            problems.append(f"HTML: missing hover description {key!r}")
+    has_samples = any(t["samples"] for r in records for t in r["targets"])
+    if has_samples:
+        if "tchart" not in html_text or "<svg" not in html_text:
+            problems.append("HTML: executed targets must render SVG charts")
+    pending = sum(1 for r in records for t in r["targets"]
+                  if t["status"] == "PENDING")
+    if ("No build telemetry recorded yet for this target" not in html_text
+            and pending > 0):
+        problems.append("HTML: missing honest empty-state box")
     for rec in records:
-        anchor = "app-" + re.sub(
-            r"[^a-zA-Z0-9]+", "-", rec["name"]).strip("-")
-        if f'id="{anchor}"' not in html_text:
-            problems.append(f"HTML: missing dossier anchor #{anchor}")
+        for target in rec["targets"]:
+            anchor = _target_anchor(rec["name"], target["variant"])
+            if f'id="{anchor}"' not in html_text:
+                problems.append(f"HTML: missing dossier anchor #{anchor}")
+            cell_href = f'href="#{anchor}"'
+            if cell_href not in html_text:
+                problems.append(f"HTML: matrix cell missing link {cell_href}")
     problems += check_inline_js(html_text)
     return problems
 
@@ -739,7 +1268,8 @@ def build(repo: Path, status_rel: Path = STATUS_REL
                 {"schema_version": SCHEMA_VERSION,
                  "generated_utc": generated,
                  "source": {"file": str(status_rel)},
-                 "summary": summarize([]), "apps": []}, "")
+                 "summary": summarize([]), "variants": _variant_dicts(),
+                 "apps": []}, "")
     records = collect_apps(repo, doc)
     summary = summarize(records)
     snapshot = render_snapshot(generated, records, summary)
@@ -773,7 +1303,9 @@ def main(argv: list[str] | None = None) -> int:
                 print(f"- {prob}")
             return 1
         print(f"flagship-dashboard --check OK ({summary['apps_total']} apps, "
-              f"{summary['probe_pass']}/{summary['probe_total']} probes pass)")
+              f"{summary['probe_pass']}/{summary['probe_total']} probes pass, "
+              f"{summary['target_probed'] + summary['target_pass']}/"
+              f"{summary['target_cells_total']} target cells with telemetry)")
         return 0
     if problems:
         print("flagship-dashboard FAILED:")

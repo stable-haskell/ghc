@@ -223,7 +223,7 @@
     ]
   },
   "oracle": {
-    "compiler": "/nix/store/0rrzas9hvjkyh0qm7aqimc4ks6sxk03x-ghc-jvm-native-oracle-9.14/bin/ghc",
+    "compiler": "/nix/store/yvg3dxx4hl7dn6r0m4vxzvgdw80zngyi-ghc-jvm-native-oracle-9.14/bin/ghc",
     "version": "The Glorious Glasgow Haskell Compilation System, version 9.14 (Stable Haskell Edition)"
   },
   "probes": [
@@ -319,6 +319,2978 @@
     }
   ],
   "schema": 1,
+  "targets": {
+    "ShellCheck": {
+      "ghc-ng-llvm": {
+        "app": "ShellCheck",
+        "avg_cpu_pct": 0.0,
+        "build": {
+          "command": [
+            "/nix/store/yvg3dxx4hl7dn6r0m4vxzvgdw80zngyi-ghc-jvm-native-oracle-9.14/bin/ghc",
+            "--version"
+          ],
+          "exit_code": 0,
+          "stderr": "",
+          "stdout": "The Glorious Glasgow Haskell Compilation System, version 9.14 (Stable Haskell Edition)\n",
+          "timed_out": false
+        },
+        "note": "Toolchain availability probe (/nix/store/yvg3dxx4hl7dn6r0m4vxzvgdw80zngyi-ghc-jvm-native-oracle-9.14/bin/ghc --version); a full upstream build per app stays pending per each app blocker.",
+        "peak_cpu_pct": 0.0,
+        "peak_rss_mb": 45.172,
+        "products": [],
+        "samples": [
+          {
+            "cpu_pct": 0.0,
+            "rss_mb": 45.172,
+            "t": 0.0
+          }
+        ],
+        "status": "PROBED",
+        "tests": {
+          "command": [
+            "/nix/store/yvg3dxx4hl7dn6r0m4vxzvgdw80zngyi-ghc-jvm-native-oracle-9.14/bin/ghc",
+            "--version"
+          ],
+          "exit_code": 0,
+          "failed": 0,
+          "passed": 1,
+          "stderr": "",
+          "stdout": "The Glorious Glasgow Haskell Compilation System, version 9.14 (Stable Haskell Edition)\n",
+          "total": 1
+        },
+        "truncated": false,
+        "variant": "ghc-ng-llvm",
+        "wall_seconds": 0.068
+      },
+      "ghc-ng-ncg": {
+        "app": "ShellCheck",
+        "avg_cpu_pct": 0.0,
+        "build": {
+          "command": [
+            "/nix/store/yvg3dxx4hl7dn6r0m4vxzvgdw80zngyi-ghc-jvm-native-oracle-9.14/bin/ghc",
+            "--version"
+          ],
+          "exit_code": 0,
+          "stderr": "",
+          "stdout": "The Glorious Glasgow Haskell Compilation System, version 9.14 (Stable Haskell Edition)\n",
+          "timed_out": false
+        },
+        "note": "Toolchain availability probe (/nix/store/yvg3dxx4hl7dn6r0m4vxzvgdw80zngyi-ghc-jvm-native-oracle-9.14/bin/ghc --version); a full upstream build per app stays pending per each app blocker.",
+        "peak_cpu_pct": 0.0,
+        "peak_rss_mb": 0.0,
+        "products": [],
+        "samples": [
+          {
+            "cpu_pct": 0.0,
+            "rss_mb": 0.0,
+            "t": 0.0
+          }
+        ],
+        "status": "PROBED",
+        "tests": {
+          "command": [
+            "/nix/store/yvg3dxx4hl7dn6r0m4vxzvgdw80zngyi-ghc-jvm-native-oracle-9.14/bin/ghc",
+            "--version"
+          ],
+          "exit_code": 0,
+          "failed": 0,
+          "passed": 1,
+          "stderr": "",
+          "stdout": "The Glorious Glasgow Haskell Compilation System, version 9.14 (Stable Haskell Edition)\n",
+          "total": 1
+        },
+        "truncated": false,
+        "variant": "ghc-ng-ncg",
+        "wall_seconds": 0.189
+      },
+      "graal-jar": {
+        "app": "ShellCheck",
+        "avg_cpu_pct": 0.0,
+        "build": {
+          "command": [
+            "/usr/bin/java",
+            "-version"
+          ],
+          "exit_code": 1,
+          "stderr": "The operation couldn\u2019t be completed. Unable to locate a Java Runtime.\nPlease visit http://www.java.com for information on installing Java.\n\n",
+          "stdout": "",
+          "timed_out": false
+        },
+        "note": "Toolchain availability probe (/usr/bin/java -version); a full upstream build per app stays pending per each app blocker.",
+        "peak_cpu_pct": 0.0,
+        "peak_rss_mb": 0.0,
+        "products": [],
+        "samples": [
+          {
+            "cpu_pct": 0.0,
+            "rss_mb": 0.0,
+            "t": 0.0
+          }
+        ],
+        "status": "FAIL",
+        "tests": {
+          "command": [
+            "/usr/bin/java",
+            "-version"
+          ],
+          "exit_code": 1,
+          "failed": 1,
+          "passed": 0,
+          "stderr": "The operation couldn\u2019t be completed. Unable to locate a Java Runtime.\nPlease visit http://www.java.com for information on installing Java.\n\n",
+          "stdout": "",
+          "total": 1
+        },
+        "truncated": false,
+        "variant": "graal-jar",
+        "wall_seconds": 0.174
+      },
+      "stock": {
+        "app": "ShellCheck",
+        "avg_cpu_pct": 0.0,
+        "build": {
+          "command": [
+            "/nix/store/yvg3dxx4hl7dn6r0m4vxzvgdw80zngyi-ghc-jvm-native-oracle-9.14/bin/ghc",
+            "--version"
+          ],
+          "exit_code": 0,
+          "stderr": "",
+          "stdout": "The Glorious Glasgow Haskell Compilation System, version 9.14 (Stable Haskell Edition)\n",
+          "timed_out": false
+        },
+        "note": "Toolchain availability probe (/nix/store/yvg3dxx4hl7dn6r0m4vxzvgdw80zngyi-ghc-jvm-native-oracle-9.14/bin/ghc --version); a full upstream build per app stays pending per each app blocker.",
+        "peak_cpu_pct": 0.0,
+        "peak_rss_mb": 5.078,
+        "products": [],
+        "samples": [
+          {
+            "cpu_pct": 0.0,
+            "rss_mb": 5.078,
+            "t": 0.0
+          }
+        ],
+        "status": "PROBED",
+        "tests": {
+          "command": [
+            "/nix/store/yvg3dxx4hl7dn6r0m4vxzvgdw80zngyi-ghc-jvm-native-oracle-9.14/bin/ghc",
+            "--version"
+          ],
+          "exit_code": 0,
+          "failed": 0,
+          "passed": 1,
+          "stderr": "",
+          "stdout": "The Glorious Glasgow Haskell Compilation System, version 9.14 (Stable Haskell Edition)\n",
+          "total": 1
+        },
+        "truncated": false,
+        "variant": "stock",
+        "wall_seconds": 0.059
+      },
+      "stock-stable-ghc": {
+        "app": "ShellCheck",
+        "avg_cpu_pct": 0.0,
+        "build": {
+          "command": [
+            "/nix/store/yvg3dxx4hl7dn6r0m4vxzvgdw80zngyi-ghc-jvm-native-oracle-9.14/bin/ghc",
+            "--version"
+          ],
+          "exit_code": 0,
+          "stderr": "",
+          "stdout": "The Glorious Glasgow Haskell Compilation System, version 9.14 (Stable Haskell Edition)\n",
+          "timed_out": false
+        },
+        "note": "Toolchain availability probe (/nix/store/yvg3dxx4hl7dn6r0m4vxzvgdw80zngyi-ghc-jvm-native-oracle-9.14/bin/ghc --version); a full upstream build per app stays pending per each app blocker.",
+        "peak_cpu_pct": 0.0,
+        "peak_rss_mb": 18.188,
+        "products": [],
+        "samples": [
+          {
+            "cpu_pct": 0.0,
+            "rss_mb": 18.188,
+            "t": 0.0
+          }
+        ],
+        "status": "PROBED",
+        "tests": {
+          "command": [
+            "/nix/store/yvg3dxx4hl7dn6r0m4vxzvgdw80zngyi-ghc-jvm-native-oracle-9.14/bin/ghc",
+            "--version"
+          ],
+          "exit_code": 0,
+          "failed": 0,
+          "passed": 1,
+          "stderr": "",
+          "stdout": "The Glorious Glasgow Haskell Compilation System, version 9.14 (Stable Haskell Edition)\n",
+          "total": 1
+        },
+        "truncated": false,
+        "variant": "stock-stable-ghc",
+        "wall_seconds": 0.059
+      },
+      "temurin-jar": {
+        "app": "ShellCheck",
+        "avg_cpu_pct": 0.0,
+        "build": {
+          "command": [
+            "/usr/bin/java",
+            "-version"
+          ],
+          "exit_code": 1,
+          "stderr": "The operation couldn\u2019t be completed. Unable to locate a Java Runtime.\nPlease visit http://www.java.com for information on installing Java.\n\n",
+          "stdout": "",
+          "timed_out": false
+        },
+        "note": "Toolchain availability probe (/usr/bin/java -version); a full upstream build per app stays pending per each app blocker.",
+        "peak_cpu_pct": 0.0,
+        "peak_rss_mb": 0.0,
+        "products": [],
+        "samples": [
+          {
+            "cpu_pct": 0.0,
+            "rss_mb": 0.0,
+            "t": 0.0
+          }
+        ],
+        "status": "FAIL",
+        "tests": {
+          "command": [
+            "/usr/bin/java",
+            "-version"
+          ],
+          "exit_code": 1,
+          "failed": 1,
+          "passed": 0,
+          "stderr": "The operation couldn\u2019t be completed. Unable to locate a Java Runtime.\nPlease visit http://www.java.com for information on installing Java.\n\n",
+          "stdout": "",
+          "total": 1
+        },
+        "truncated": false,
+        "variant": "temurin-jar",
+        "wall_seconds": 0.061
+      },
+      "temurin-llvm": {
+        "app": "ShellCheck",
+        "avg_cpu_pct": 0.0,
+        "build": {
+          "command": [
+            "/nix/store/yvg3dxx4hl7dn6r0m4vxzvgdw80zngyi-ghc-jvm-native-oracle-9.14/bin/ghc",
+            "--version"
+          ],
+          "exit_code": 0,
+          "stderr": "",
+          "stdout": "The Glorious Glasgow Haskell Compilation System, version 9.14 (Stable Haskell Edition)\n",
+          "timed_out": false
+        },
+        "note": "Toolchain availability probe (/nix/store/yvg3dxx4hl7dn6r0m4vxzvgdw80zngyi-ghc-jvm-native-oracle-9.14/bin/ghc --version); a full upstream build per app stays pending per each app blocker.",
+        "peak_cpu_pct": 0.0,
+        "peak_rss_mb": 10.25,
+        "products": [],
+        "samples": [
+          {
+            "cpu_pct": 0.0,
+            "rss_mb": 10.25,
+            "t": 0.0
+          }
+        ],
+        "status": "PROBED",
+        "tests": {
+          "command": [
+            "/nix/store/yvg3dxx4hl7dn6r0m4vxzvgdw80zngyi-ghc-jvm-native-oracle-9.14/bin/ghc",
+            "--version"
+          ],
+          "exit_code": 0,
+          "failed": 0,
+          "passed": 1,
+          "stderr": "",
+          "stdout": "The Glorious Glasgow Haskell Compilation System, version 9.14 (Stable Haskell Edition)\n",
+          "total": 1
+        },
+        "truncated": false,
+        "variant": "temurin-llvm",
+        "wall_seconds": 0.075
+      },
+      "temurin-ncg": {
+        "app": "ShellCheck",
+        "avg_cpu_pct": 4.9,
+        "build": {
+          "command": [
+            "/nix/store/yvg3dxx4hl7dn6r0m4vxzvgdw80zngyi-ghc-jvm-native-oracle-9.14/bin/ghc",
+            "--version"
+          ],
+          "exit_code": 0,
+          "stderr": "",
+          "stdout": "The Glorious Glasgow Haskell Compilation System, version 9.14 (Stable Haskell Edition)\n",
+          "timed_out": false
+        },
+        "note": "Toolchain availability probe (/nix/store/yvg3dxx4hl7dn6r0m4vxzvgdw80zngyi-ghc-jvm-native-oracle-9.14/bin/ghc --version); a full upstream build per app stays pending per each app blocker.",
+        "peak_cpu_pct": 4.9,
+        "peak_rss_mb": 35.469,
+        "products": [],
+        "samples": [
+          {
+            "cpu_pct": 4.9,
+            "rss_mb": 35.469,
+            "t": 0.0
+          }
+        ],
+        "status": "PROBED",
+        "tests": {
+          "command": [
+            "/nix/store/yvg3dxx4hl7dn6r0m4vxzvgdw80zngyi-ghc-jvm-native-oracle-9.14/bin/ghc",
+            "--version"
+          ],
+          "exit_code": 0,
+          "failed": 0,
+          "passed": 1,
+          "stderr": "",
+          "stdout": "The Glorious Glasgow Haskell Compilation System, version 9.14 (Stable Haskell Edition)\n",
+          "total": 1
+        },
+        "truncated": false,
+        "variant": "temurin-ncg",
+        "wall_seconds": 0.078
+      }
+    },
+    "alex": {
+      "ghc-ng-llvm": {
+        "app": "alex",
+        "avg_cpu_pct": 0.0,
+        "build": {
+          "command": [
+            "/nix/store/yvg3dxx4hl7dn6r0m4vxzvgdw80zngyi-ghc-jvm-native-oracle-9.14/bin/ghc",
+            "--version"
+          ],
+          "exit_code": 0,
+          "stderr": "",
+          "stdout": "The Glorious Glasgow Haskell Compilation System, version 9.14 (Stable Haskell Edition)\n",
+          "timed_out": false
+        },
+        "note": "Toolchain availability probe (/nix/store/yvg3dxx4hl7dn6r0m4vxzvgdw80zngyi-ghc-jvm-native-oracle-9.14/bin/ghc --version); a full upstream build per app stays pending per each app blocker.",
+        "peak_cpu_pct": 0.0,
+        "peak_rss_mb": 45.172,
+        "products": [],
+        "samples": [
+          {
+            "cpu_pct": 0.0,
+            "rss_mb": 45.172,
+            "t": 0.0
+          }
+        ],
+        "status": "PROBED",
+        "tests": {
+          "command": [
+            "/nix/store/yvg3dxx4hl7dn6r0m4vxzvgdw80zngyi-ghc-jvm-native-oracle-9.14/bin/ghc",
+            "--version"
+          ],
+          "exit_code": 0,
+          "failed": 0,
+          "passed": 1,
+          "stderr": "",
+          "stdout": "The Glorious Glasgow Haskell Compilation System, version 9.14 (Stable Haskell Edition)\n",
+          "total": 1
+        },
+        "truncated": false,
+        "variant": "ghc-ng-llvm",
+        "wall_seconds": 0.068
+      },
+      "ghc-ng-ncg": {
+        "app": "alex",
+        "avg_cpu_pct": 0.0,
+        "build": {
+          "command": [
+            "/nix/store/yvg3dxx4hl7dn6r0m4vxzvgdw80zngyi-ghc-jvm-native-oracle-9.14/bin/ghc",
+            "--version"
+          ],
+          "exit_code": 0,
+          "stderr": "",
+          "stdout": "The Glorious Glasgow Haskell Compilation System, version 9.14 (Stable Haskell Edition)\n",
+          "timed_out": false
+        },
+        "note": "Toolchain availability probe (/nix/store/yvg3dxx4hl7dn6r0m4vxzvgdw80zngyi-ghc-jvm-native-oracle-9.14/bin/ghc --version); a full upstream build per app stays pending per each app blocker.",
+        "peak_cpu_pct": 0.0,
+        "peak_rss_mb": 0.0,
+        "products": [],
+        "samples": [
+          {
+            "cpu_pct": 0.0,
+            "rss_mb": 0.0,
+            "t": 0.0
+          }
+        ],
+        "status": "PROBED",
+        "tests": {
+          "command": [
+            "/nix/store/yvg3dxx4hl7dn6r0m4vxzvgdw80zngyi-ghc-jvm-native-oracle-9.14/bin/ghc",
+            "--version"
+          ],
+          "exit_code": 0,
+          "failed": 0,
+          "passed": 1,
+          "stderr": "",
+          "stdout": "The Glorious Glasgow Haskell Compilation System, version 9.14 (Stable Haskell Edition)\n",
+          "total": 1
+        },
+        "truncated": false,
+        "variant": "ghc-ng-ncg",
+        "wall_seconds": 0.189
+      },
+      "graal-jar": {
+        "app": "alex",
+        "avg_cpu_pct": 0.0,
+        "build": {
+          "command": [
+            "/usr/bin/java",
+            "-version"
+          ],
+          "exit_code": 1,
+          "stderr": "The operation couldn\u2019t be completed. Unable to locate a Java Runtime.\nPlease visit http://www.java.com for information on installing Java.\n\n",
+          "stdout": "",
+          "timed_out": false
+        },
+        "note": "Toolchain availability probe (/usr/bin/java -version); a full upstream build per app stays pending per each app blocker.",
+        "peak_cpu_pct": 0.0,
+        "peak_rss_mb": 0.0,
+        "products": [],
+        "samples": [
+          {
+            "cpu_pct": 0.0,
+            "rss_mb": 0.0,
+            "t": 0.0
+          }
+        ],
+        "status": "FAIL",
+        "tests": {
+          "command": [
+            "/usr/bin/java",
+            "-version"
+          ],
+          "exit_code": 1,
+          "failed": 1,
+          "passed": 0,
+          "stderr": "The operation couldn\u2019t be completed. Unable to locate a Java Runtime.\nPlease visit http://www.java.com for information on installing Java.\n\n",
+          "stdout": "",
+          "total": 1
+        },
+        "truncated": false,
+        "variant": "graal-jar",
+        "wall_seconds": 0.174
+      },
+      "stock": {
+        "app": "alex",
+        "avg_cpu_pct": 0.0,
+        "build": {
+          "command": [
+            "/nix/store/yvg3dxx4hl7dn6r0m4vxzvgdw80zngyi-ghc-jvm-native-oracle-9.14/bin/ghc",
+            "--version"
+          ],
+          "exit_code": 0,
+          "stderr": "",
+          "stdout": "The Glorious Glasgow Haskell Compilation System, version 9.14 (Stable Haskell Edition)\n",
+          "timed_out": false
+        },
+        "note": "Toolchain availability probe (/nix/store/yvg3dxx4hl7dn6r0m4vxzvgdw80zngyi-ghc-jvm-native-oracle-9.14/bin/ghc --version); a full upstream build per app stays pending per each app blocker.",
+        "peak_cpu_pct": 0.0,
+        "peak_rss_mb": 5.078,
+        "products": [],
+        "samples": [
+          {
+            "cpu_pct": 0.0,
+            "rss_mb": 5.078,
+            "t": 0.0
+          }
+        ],
+        "status": "PROBED",
+        "tests": {
+          "command": [
+            "/nix/store/yvg3dxx4hl7dn6r0m4vxzvgdw80zngyi-ghc-jvm-native-oracle-9.14/bin/ghc",
+            "--version"
+          ],
+          "exit_code": 0,
+          "failed": 0,
+          "passed": 1,
+          "stderr": "",
+          "stdout": "The Glorious Glasgow Haskell Compilation System, version 9.14 (Stable Haskell Edition)\n",
+          "total": 1
+        },
+        "truncated": false,
+        "variant": "stock",
+        "wall_seconds": 0.059
+      },
+      "stock-stable-ghc": {
+        "app": "alex",
+        "avg_cpu_pct": 0.0,
+        "build": {
+          "command": [
+            "/nix/store/yvg3dxx4hl7dn6r0m4vxzvgdw80zngyi-ghc-jvm-native-oracle-9.14/bin/ghc",
+            "--version"
+          ],
+          "exit_code": 0,
+          "stderr": "",
+          "stdout": "The Glorious Glasgow Haskell Compilation System, version 9.14 (Stable Haskell Edition)\n",
+          "timed_out": false
+        },
+        "note": "Toolchain availability probe (/nix/store/yvg3dxx4hl7dn6r0m4vxzvgdw80zngyi-ghc-jvm-native-oracle-9.14/bin/ghc --version); a full upstream build per app stays pending per each app blocker.",
+        "peak_cpu_pct": 0.0,
+        "peak_rss_mb": 18.188,
+        "products": [],
+        "samples": [
+          {
+            "cpu_pct": 0.0,
+            "rss_mb": 18.188,
+            "t": 0.0
+          }
+        ],
+        "status": "PROBED",
+        "tests": {
+          "command": [
+            "/nix/store/yvg3dxx4hl7dn6r0m4vxzvgdw80zngyi-ghc-jvm-native-oracle-9.14/bin/ghc",
+            "--version"
+          ],
+          "exit_code": 0,
+          "failed": 0,
+          "passed": 1,
+          "stderr": "",
+          "stdout": "The Glorious Glasgow Haskell Compilation System, version 9.14 (Stable Haskell Edition)\n",
+          "total": 1
+        },
+        "truncated": false,
+        "variant": "stock-stable-ghc",
+        "wall_seconds": 0.059
+      },
+      "temurin-jar": {
+        "app": "alex",
+        "avg_cpu_pct": 0.0,
+        "build": {
+          "command": [
+            "/usr/bin/java",
+            "-version"
+          ],
+          "exit_code": 1,
+          "stderr": "The operation couldn\u2019t be completed. Unable to locate a Java Runtime.\nPlease visit http://www.java.com for information on installing Java.\n\n",
+          "stdout": "",
+          "timed_out": false
+        },
+        "note": "Toolchain availability probe (/usr/bin/java -version); a full upstream build per app stays pending per each app blocker.",
+        "peak_cpu_pct": 0.0,
+        "peak_rss_mb": 0.0,
+        "products": [],
+        "samples": [
+          {
+            "cpu_pct": 0.0,
+            "rss_mb": 0.0,
+            "t": 0.0
+          }
+        ],
+        "status": "FAIL",
+        "tests": {
+          "command": [
+            "/usr/bin/java",
+            "-version"
+          ],
+          "exit_code": 1,
+          "failed": 1,
+          "passed": 0,
+          "stderr": "The operation couldn\u2019t be completed. Unable to locate a Java Runtime.\nPlease visit http://www.java.com for information on installing Java.\n\n",
+          "stdout": "",
+          "total": 1
+        },
+        "truncated": false,
+        "variant": "temurin-jar",
+        "wall_seconds": 0.061
+      },
+      "temurin-llvm": {
+        "app": "alex",
+        "avg_cpu_pct": 0.0,
+        "build": {
+          "command": [
+            "/nix/store/yvg3dxx4hl7dn6r0m4vxzvgdw80zngyi-ghc-jvm-native-oracle-9.14/bin/ghc",
+            "--version"
+          ],
+          "exit_code": 0,
+          "stderr": "",
+          "stdout": "The Glorious Glasgow Haskell Compilation System, version 9.14 (Stable Haskell Edition)\n",
+          "timed_out": false
+        },
+        "note": "Toolchain availability probe (/nix/store/yvg3dxx4hl7dn6r0m4vxzvgdw80zngyi-ghc-jvm-native-oracle-9.14/bin/ghc --version); a full upstream build per app stays pending per each app blocker.",
+        "peak_cpu_pct": 0.0,
+        "peak_rss_mb": 10.25,
+        "products": [],
+        "samples": [
+          {
+            "cpu_pct": 0.0,
+            "rss_mb": 10.25,
+            "t": 0.0
+          }
+        ],
+        "status": "PROBED",
+        "tests": {
+          "command": [
+            "/nix/store/yvg3dxx4hl7dn6r0m4vxzvgdw80zngyi-ghc-jvm-native-oracle-9.14/bin/ghc",
+            "--version"
+          ],
+          "exit_code": 0,
+          "failed": 0,
+          "passed": 1,
+          "stderr": "",
+          "stdout": "The Glorious Glasgow Haskell Compilation System, version 9.14 (Stable Haskell Edition)\n",
+          "total": 1
+        },
+        "truncated": false,
+        "variant": "temurin-llvm",
+        "wall_seconds": 0.075
+      },
+      "temurin-ncg": {
+        "app": "alex",
+        "avg_cpu_pct": 4.9,
+        "build": {
+          "command": [
+            "/nix/store/yvg3dxx4hl7dn6r0m4vxzvgdw80zngyi-ghc-jvm-native-oracle-9.14/bin/ghc",
+            "--version"
+          ],
+          "exit_code": 0,
+          "stderr": "",
+          "stdout": "The Glorious Glasgow Haskell Compilation System, version 9.14 (Stable Haskell Edition)\n",
+          "timed_out": false
+        },
+        "note": "Toolchain availability probe (/nix/store/yvg3dxx4hl7dn6r0m4vxzvgdw80zngyi-ghc-jvm-native-oracle-9.14/bin/ghc --version); a full upstream build per app stays pending per each app blocker.",
+        "peak_cpu_pct": 4.9,
+        "peak_rss_mb": 35.469,
+        "products": [],
+        "samples": [
+          {
+            "cpu_pct": 4.9,
+            "rss_mb": 35.469,
+            "t": 0.0
+          }
+        ],
+        "status": "PROBED",
+        "tests": {
+          "command": [
+            "/nix/store/yvg3dxx4hl7dn6r0m4vxzvgdw80zngyi-ghc-jvm-native-oracle-9.14/bin/ghc",
+            "--version"
+          ],
+          "exit_code": 0,
+          "failed": 0,
+          "passed": 1,
+          "stderr": "",
+          "stdout": "The Glorious Glasgow Haskell Compilation System, version 9.14 (Stable Haskell Edition)\n",
+          "total": 1
+        },
+        "truncated": false,
+        "variant": "temurin-ncg",
+        "wall_seconds": 0.078
+      }
+    },
+    "cabal-install": {
+      "ghc-ng-llvm": {
+        "app": "cabal-install",
+        "avg_cpu_pct": 0.0,
+        "build": {
+          "command": [
+            "/nix/store/yvg3dxx4hl7dn6r0m4vxzvgdw80zngyi-ghc-jvm-native-oracle-9.14/bin/ghc",
+            "--version"
+          ],
+          "exit_code": 0,
+          "stderr": "",
+          "stdout": "The Glorious Glasgow Haskell Compilation System, version 9.14 (Stable Haskell Edition)\n",
+          "timed_out": false
+        },
+        "note": "Toolchain availability probe (/nix/store/yvg3dxx4hl7dn6r0m4vxzvgdw80zngyi-ghc-jvm-native-oracle-9.14/bin/ghc --version); a full upstream build per app stays pending per each app blocker.",
+        "peak_cpu_pct": 0.0,
+        "peak_rss_mb": 45.172,
+        "products": [],
+        "samples": [
+          {
+            "cpu_pct": 0.0,
+            "rss_mb": 45.172,
+            "t": 0.0
+          }
+        ],
+        "status": "PROBED",
+        "tests": {
+          "command": [
+            "/nix/store/yvg3dxx4hl7dn6r0m4vxzvgdw80zngyi-ghc-jvm-native-oracle-9.14/bin/ghc",
+            "--version"
+          ],
+          "exit_code": 0,
+          "failed": 0,
+          "passed": 1,
+          "stderr": "",
+          "stdout": "The Glorious Glasgow Haskell Compilation System, version 9.14 (Stable Haskell Edition)\n",
+          "total": 1
+        },
+        "truncated": false,
+        "variant": "ghc-ng-llvm",
+        "wall_seconds": 0.068
+      },
+      "ghc-ng-ncg": {
+        "app": "cabal-install",
+        "avg_cpu_pct": 0.0,
+        "build": {
+          "command": [
+            "/nix/store/yvg3dxx4hl7dn6r0m4vxzvgdw80zngyi-ghc-jvm-native-oracle-9.14/bin/ghc",
+            "--version"
+          ],
+          "exit_code": 0,
+          "stderr": "",
+          "stdout": "The Glorious Glasgow Haskell Compilation System, version 9.14 (Stable Haskell Edition)\n",
+          "timed_out": false
+        },
+        "note": "Toolchain availability probe (/nix/store/yvg3dxx4hl7dn6r0m4vxzvgdw80zngyi-ghc-jvm-native-oracle-9.14/bin/ghc --version); a full upstream build per app stays pending per each app blocker.",
+        "peak_cpu_pct": 0.0,
+        "peak_rss_mb": 0.0,
+        "products": [],
+        "samples": [
+          {
+            "cpu_pct": 0.0,
+            "rss_mb": 0.0,
+            "t": 0.0
+          }
+        ],
+        "status": "PROBED",
+        "tests": {
+          "command": [
+            "/nix/store/yvg3dxx4hl7dn6r0m4vxzvgdw80zngyi-ghc-jvm-native-oracle-9.14/bin/ghc",
+            "--version"
+          ],
+          "exit_code": 0,
+          "failed": 0,
+          "passed": 1,
+          "stderr": "",
+          "stdout": "The Glorious Glasgow Haskell Compilation System, version 9.14 (Stable Haskell Edition)\n",
+          "total": 1
+        },
+        "truncated": false,
+        "variant": "ghc-ng-ncg",
+        "wall_seconds": 0.189
+      },
+      "graal-jar": {
+        "app": "cabal-install",
+        "avg_cpu_pct": 0.0,
+        "build": {
+          "command": [
+            "/usr/bin/java",
+            "-version"
+          ],
+          "exit_code": 1,
+          "stderr": "The operation couldn\u2019t be completed. Unable to locate a Java Runtime.\nPlease visit http://www.java.com for information on installing Java.\n\n",
+          "stdout": "",
+          "timed_out": false
+        },
+        "note": "Toolchain availability probe (/usr/bin/java -version); a full upstream build per app stays pending per each app blocker.",
+        "peak_cpu_pct": 0.0,
+        "peak_rss_mb": 0.0,
+        "products": [],
+        "samples": [
+          {
+            "cpu_pct": 0.0,
+            "rss_mb": 0.0,
+            "t": 0.0
+          }
+        ],
+        "status": "FAIL",
+        "tests": {
+          "command": [
+            "/usr/bin/java",
+            "-version"
+          ],
+          "exit_code": 1,
+          "failed": 1,
+          "passed": 0,
+          "stderr": "The operation couldn\u2019t be completed. Unable to locate a Java Runtime.\nPlease visit http://www.java.com for information on installing Java.\n\n",
+          "stdout": "",
+          "total": 1
+        },
+        "truncated": false,
+        "variant": "graal-jar",
+        "wall_seconds": 0.174
+      },
+      "stock": {
+        "app": "cabal-install",
+        "avg_cpu_pct": 0.0,
+        "build": {
+          "command": [
+            "/nix/store/yvg3dxx4hl7dn6r0m4vxzvgdw80zngyi-ghc-jvm-native-oracle-9.14/bin/ghc",
+            "--version"
+          ],
+          "exit_code": 0,
+          "stderr": "",
+          "stdout": "The Glorious Glasgow Haskell Compilation System, version 9.14 (Stable Haskell Edition)\n",
+          "timed_out": false
+        },
+        "note": "Toolchain availability probe (/nix/store/yvg3dxx4hl7dn6r0m4vxzvgdw80zngyi-ghc-jvm-native-oracle-9.14/bin/ghc --version); a full upstream build per app stays pending per each app blocker.",
+        "peak_cpu_pct": 0.0,
+        "peak_rss_mb": 5.078,
+        "products": [],
+        "samples": [
+          {
+            "cpu_pct": 0.0,
+            "rss_mb": 5.078,
+            "t": 0.0
+          }
+        ],
+        "status": "PROBED",
+        "tests": {
+          "command": [
+            "/nix/store/yvg3dxx4hl7dn6r0m4vxzvgdw80zngyi-ghc-jvm-native-oracle-9.14/bin/ghc",
+            "--version"
+          ],
+          "exit_code": 0,
+          "failed": 0,
+          "passed": 1,
+          "stderr": "",
+          "stdout": "The Glorious Glasgow Haskell Compilation System, version 9.14 (Stable Haskell Edition)\n",
+          "total": 1
+        },
+        "truncated": false,
+        "variant": "stock",
+        "wall_seconds": 0.059
+      },
+      "stock-stable-ghc": {
+        "app": "cabal-install",
+        "avg_cpu_pct": 0.0,
+        "build": {
+          "command": [
+            "/nix/store/yvg3dxx4hl7dn6r0m4vxzvgdw80zngyi-ghc-jvm-native-oracle-9.14/bin/ghc",
+            "--version"
+          ],
+          "exit_code": 0,
+          "stderr": "",
+          "stdout": "The Glorious Glasgow Haskell Compilation System, version 9.14 (Stable Haskell Edition)\n",
+          "timed_out": false
+        },
+        "note": "Toolchain availability probe (/nix/store/yvg3dxx4hl7dn6r0m4vxzvgdw80zngyi-ghc-jvm-native-oracle-9.14/bin/ghc --version); a full upstream build per app stays pending per each app blocker.",
+        "peak_cpu_pct": 0.0,
+        "peak_rss_mb": 18.188,
+        "products": [],
+        "samples": [
+          {
+            "cpu_pct": 0.0,
+            "rss_mb": 18.188,
+            "t": 0.0
+          }
+        ],
+        "status": "PROBED",
+        "tests": {
+          "command": [
+            "/nix/store/yvg3dxx4hl7dn6r0m4vxzvgdw80zngyi-ghc-jvm-native-oracle-9.14/bin/ghc",
+            "--version"
+          ],
+          "exit_code": 0,
+          "failed": 0,
+          "passed": 1,
+          "stderr": "",
+          "stdout": "The Glorious Glasgow Haskell Compilation System, version 9.14 (Stable Haskell Edition)\n",
+          "total": 1
+        },
+        "truncated": false,
+        "variant": "stock-stable-ghc",
+        "wall_seconds": 0.059
+      },
+      "temurin-jar": {
+        "app": "cabal-install",
+        "avg_cpu_pct": 0.0,
+        "build": {
+          "command": [
+            "/usr/bin/java",
+            "-version"
+          ],
+          "exit_code": 1,
+          "stderr": "The operation couldn\u2019t be completed. Unable to locate a Java Runtime.\nPlease visit http://www.java.com for information on installing Java.\n\n",
+          "stdout": "",
+          "timed_out": false
+        },
+        "note": "Toolchain availability probe (/usr/bin/java -version); a full upstream build per app stays pending per each app blocker.",
+        "peak_cpu_pct": 0.0,
+        "peak_rss_mb": 0.0,
+        "products": [],
+        "samples": [
+          {
+            "cpu_pct": 0.0,
+            "rss_mb": 0.0,
+            "t": 0.0
+          }
+        ],
+        "status": "FAIL",
+        "tests": {
+          "command": [
+            "/usr/bin/java",
+            "-version"
+          ],
+          "exit_code": 1,
+          "failed": 1,
+          "passed": 0,
+          "stderr": "The operation couldn\u2019t be completed. Unable to locate a Java Runtime.\nPlease visit http://www.java.com for information on installing Java.\n\n",
+          "stdout": "",
+          "total": 1
+        },
+        "truncated": false,
+        "variant": "temurin-jar",
+        "wall_seconds": 0.061
+      },
+      "temurin-llvm": {
+        "app": "cabal-install",
+        "avg_cpu_pct": 0.0,
+        "build": {
+          "command": [
+            "/nix/store/yvg3dxx4hl7dn6r0m4vxzvgdw80zngyi-ghc-jvm-native-oracle-9.14/bin/ghc",
+            "--version"
+          ],
+          "exit_code": 0,
+          "stderr": "",
+          "stdout": "The Glorious Glasgow Haskell Compilation System, version 9.14 (Stable Haskell Edition)\n",
+          "timed_out": false
+        },
+        "note": "Toolchain availability probe (/nix/store/yvg3dxx4hl7dn6r0m4vxzvgdw80zngyi-ghc-jvm-native-oracle-9.14/bin/ghc --version); a full upstream build per app stays pending per each app blocker.",
+        "peak_cpu_pct": 0.0,
+        "peak_rss_mb": 10.25,
+        "products": [],
+        "samples": [
+          {
+            "cpu_pct": 0.0,
+            "rss_mb": 10.25,
+            "t": 0.0
+          }
+        ],
+        "status": "PROBED",
+        "tests": {
+          "command": [
+            "/nix/store/yvg3dxx4hl7dn6r0m4vxzvgdw80zngyi-ghc-jvm-native-oracle-9.14/bin/ghc",
+            "--version"
+          ],
+          "exit_code": 0,
+          "failed": 0,
+          "passed": 1,
+          "stderr": "",
+          "stdout": "The Glorious Glasgow Haskell Compilation System, version 9.14 (Stable Haskell Edition)\n",
+          "total": 1
+        },
+        "truncated": false,
+        "variant": "temurin-llvm",
+        "wall_seconds": 0.075
+      },
+      "temurin-ncg": {
+        "app": "cabal-install",
+        "avg_cpu_pct": 4.9,
+        "build": {
+          "command": [
+            "/nix/store/yvg3dxx4hl7dn6r0m4vxzvgdw80zngyi-ghc-jvm-native-oracle-9.14/bin/ghc",
+            "--version"
+          ],
+          "exit_code": 0,
+          "stderr": "",
+          "stdout": "The Glorious Glasgow Haskell Compilation System, version 9.14 (Stable Haskell Edition)\n",
+          "timed_out": false
+        },
+        "note": "Toolchain availability probe (/nix/store/yvg3dxx4hl7dn6r0m4vxzvgdw80zngyi-ghc-jvm-native-oracle-9.14/bin/ghc --version); a full upstream build per app stays pending per each app blocker.",
+        "peak_cpu_pct": 4.9,
+        "peak_rss_mb": 35.469,
+        "products": [],
+        "samples": [
+          {
+            "cpu_pct": 4.9,
+            "rss_mb": 35.469,
+            "t": 0.0
+          }
+        ],
+        "status": "PROBED",
+        "tests": {
+          "command": [
+            "/nix/store/yvg3dxx4hl7dn6r0m4vxzvgdw80zngyi-ghc-jvm-native-oracle-9.14/bin/ghc",
+            "--version"
+          ],
+          "exit_code": 0,
+          "failed": 0,
+          "passed": 1,
+          "stderr": "",
+          "stdout": "The Glorious Glasgow Haskell Compilation System, version 9.14 (Stable Haskell Edition)\n",
+          "total": 1
+        },
+        "truncated": false,
+        "variant": "temurin-ncg",
+        "wall_seconds": 0.078
+      }
+    },
+    "cardano-node": {
+      "ghc-ng-llvm": {
+        "app": "cardano-node",
+        "avg_cpu_pct": 0.0,
+        "build": {
+          "command": [
+            "/nix/store/yvg3dxx4hl7dn6r0m4vxzvgdw80zngyi-ghc-jvm-native-oracle-9.14/bin/ghc",
+            "--version"
+          ],
+          "exit_code": 0,
+          "stderr": "",
+          "stdout": "The Glorious Glasgow Haskell Compilation System, version 9.14 (Stable Haskell Edition)\n",
+          "timed_out": false
+        },
+        "note": "Toolchain availability probe (/nix/store/yvg3dxx4hl7dn6r0m4vxzvgdw80zngyi-ghc-jvm-native-oracle-9.14/bin/ghc --version); a full upstream build per app stays pending per each app blocker.",
+        "peak_cpu_pct": 0.0,
+        "peak_rss_mb": 45.172,
+        "products": [],
+        "samples": [
+          {
+            "cpu_pct": 0.0,
+            "rss_mb": 45.172,
+            "t": 0.0
+          }
+        ],
+        "status": "PROBED",
+        "tests": {
+          "command": [
+            "/nix/store/yvg3dxx4hl7dn6r0m4vxzvgdw80zngyi-ghc-jvm-native-oracle-9.14/bin/ghc",
+            "--version"
+          ],
+          "exit_code": 0,
+          "failed": 0,
+          "passed": 1,
+          "stderr": "",
+          "stdout": "The Glorious Glasgow Haskell Compilation System, version 9.14 (Stable Haskell Edition)\n",
+          "total": 1
+        },
+        "truncated": false,
+        "variant": "ghc-ng-llvm",
+        "wall_seconds": 0.068
+      },
+      "ghc-ng-ncg": {
+        "app": "cardano-node",
+        "avg_cpu_pct": 0.0,
+        "build": {
+          "command": [
+            "/nix/store/yvg3dxx4hl7dn6r0m4vxzvgdw80zngyi-ghc-jvm-native-oracle-9.14/bin/ghc",
+            "--version"
+          ],
+          "exit_code": 0,
+          "stderr": "",
+          "stdout": "The Glorious Glasgow Haskell Compilation System, version 9.14 (Stable Haskell Edition)\n",
+          "timed_out": false
+        },
+        "note": "Toolchain availability probe (/nix/store/yvg3dxx4hl7dn6r0m4vxzvgdw80zngyi-ghc-jvm-native-oracle-9.14/bin/ghc --version); a full upstream build per app stays pending per each app blocker.",
+        "peak_cpu_pct": 0.0,
+        "peak_rss_mb": 0.0,
+        "products": [],
+        "samples": [
+          {
+            "cpu_pct": 0.0,
+            "rss_mb": 0.0,
+            "t": 0.0
+          }
+        ],
+        "status": "PROBED",
+        "tests": {
+          "command": [
+            "/nix/store/yvg3dxx4hl7dn6r0m4vxzvgdw80zngyi-ghc-jvm-native-oracle-9.14/bin/ghc",
+            "--version"
+          ],
+          "exit_code": 0,
+          "failed": 0,
+          "passed": 1,
+          "stderr": "",
+          "stdout": "The Glorious Glasgow Haskell Compilation System, version 9.14 (Stable Haskell Edition)\n",
+          "total": 1
+        },
+        "truncated": false,
+        "variant": "ghc-ng-ncg",
+        "wall_seconds": 0.189
+      },
+      "graal-jar": {
+        "app": "cardano-node",
+        "avg_cpu_pct": 0.0,
+        "build": {
+          "command": [
+            "/usr/bin/java",
+            "-version"
+          ],
+          "exit_code": 1,
+          "stderr": "The operation couldn\u2019t be completed. Unable to locate a Java Runtime.\nPlease visit http://www.java.com for information on installing Java.\n\n",
+          "stdout": "",
+          "timed_out": false
+        },
+        "note": "Toolchain availability probe (/usr/bin/java -version); a full upstream build per app stays pending per each app blocker.",
+        "peak_cpu_pct": 0.0,
+        "peak_rss_mb": 0.0,
+        "products": [],
+        "samples": [
+          {
+            "cpu_pct": 0.0,
+            "rss_mb": 0.0,
+            "t": 0.0
+          }
+        ],
+        "status": "FAIL",
+        "tests": {
+          "command": [
+            "/usr/bin/java",
+            "-version"
+          ],
+          "exit_code": 1,
+          "failed": 1,
+          "passed": 0,
+          "stderr": "The operation couldn\u2019t be completed. Unable to locate a Java Runtime.\nPlease visit http://www.java.com for information on installing Java.\n\n",
+          "stdout": "",
+          "total": 1
+        },
+        "truncated": false,
+        "variant": "graal-jar",
+        "wall_seconds": 0.174
+      },
+      "stock": {
+        "app": "cardano-node",
+        "avg_cpu_pct": 0.0,
+        "build": {
+          "command": [
+            "/nix/store/yvg3dxx4hl7dn6r0m4vxzvgdw80zngyi-ghc-jvm-native-oracle-9.14/bin/ghc",
+            "--version"
+          ],
+          "exit_code": 0,
+          "stderr": "",
+          "stdout": "The Glorious Glasgow Haskell Compilation System, version 9.14 (Stable Haskell Edition)\n",
+          "timed_out": false
+        },
+        "note": "Toolchain availability probe (/nix/store/yvg3dxx4hl7dn6r0m4vxzvgdw80zngyi-ghc-jvm-native-oracle-9.14/bin/ghc --version); a full upstream build per app stays pending per each app blocker.",
+        "peak_cpu_pct": 0.0,
+        "peak_rss_mb": 5.078,
+        "products": [],
+        "samples": [
+          {
+            "cpu_pct": 0.0,
+            "rss_mb": 5.078,
+            "t": 0.0
+          }
+        ],
+        "status": "PROBED",
+        "tests": {
+          "command": [
+            "/nix/store/yvg3dxx4hl7dn6r0m4vxzvgdw80zngyi-ghc-jvm-native-oracle-9.14/bin/ghc",
+            "--version"
+          ],
+          "exit_code": 0,
+          "failed": 0,
+          "passed": 1,
+          "stderr": "",
+          "stdout": "The Glorious Glasgow Haskell Compilation System, version 9.14 (Stable Haskell Edition)\n",
+          "total": 1
+        },
+        "truncated": false,
+        "variant": "stock",
+        "wall_seconds": 0.059
+      },
+      "stock-stable-ghc": {
+        "app": "cardano-node",
+        "avg_cpu_pct": 0.0,
+        "build": {
+          "command": [
+            "/nix/store/yvg3dxx4hl7dn6r0m4vxzvgdw80zngyi-ghc-jvm-native-oracle-9.14/bin/ghc",
+            "--version"
+          ],
+          "exit_code": 0,
+          "stderr": "",
+          "stdout": "The Glorious Glasgow Haskell Compilation System, version 9.14 (Stable Haskell Edition)\n",
+          "timed_out": false
+        },
+        "note": "Toolchain availability probe (/nix/store/yvg3dxx4hl7dn6r0m4vxzvgdw80zngyi-ghc-jvm-native-oracle-9.14/bin/ghc --version); a full upstream build per app stays pending per each app blocker.",
+        "peak_cpu_pct": 0.0,
+        "peak_rss_mb": 18.188,
+        "products": [],
+        "samples": [
+          {
+            "cpu_pct": 0.0,
+            "rss_mb": 18.188,
+            "t": 0.0
+          }
+        ],
+        "status": "PROBED",
+        "tests": {
+          "command": [
+            "/nix/store/yvg3dxx4hl7dn6r0m4vxzvgdw80zngyi-ghc-jvm-native-oracle-9.14/bin/ghc",
+            "--version"
+          ],
+          "exit_code": 0,
+          "failed": 0,
+          "passed": 1,
+          "stderr": "",
+          "stdout": "The Glorious Glasgow Haskell Compilation System, version 9.14 (Stable Haskell Edition)\n",
+          "total": 1
+        },
+        "truncated": false,
+        "variant": "stock-stable-ghc",
+        "wall_seconds": 0.059
+      },
+      "temurin-jar": {
+        "app": "cardano-node",
+        "avg_cpu_pct": 0.0,
+        "build": {
+          "command": [
+            "/usr/bin/java",
+            "-version"
+          ],
+          "exit_code": 1,
+          "stderr": "The operation couldn\u2019t be completed. Unable to locate a Java Runtime.\nPlease visit http://www.java.com for information on installing Java.\n\n",
+          "stdout": "",
+          "timed_out": false
+        },
+        "note": "Toolchain availability probe (/usr/bin/java -version); a full upstream build per app stays pending per each app blocker.",
+        "peak_cpu_pct": 0.0,
+        "peak_rss_mb": 0.0,
+        "products": [],
+        "samples": [
+          {
+            "cpu_pct": 0.0,
+            "rss_mb": 0.0,
+            "t": 0.0
+          }
+        ],
+        "status": "FAIL",
+        "tests": {
+          "command": [
+            "/usr/bin/java",
+            "-version"
+          ],
+          "exit_code": 1,
+          "failed": 1,
+          "passed": 0,
+          "stderr": "The operation couldn\u2019t be completed. Unable to locate a Java Runtime.\nPlease visit http://www.java.com for information on installing Java.\n\n",
+          "stdout": "",
+          "total": 1
+        },
+        "truncated": false,
+        "variant": "temurin-jar",
+        "wall_seconds": 0.061
+      },
+      "temurin-llvm": {
+        "app": "cardano-node",
+        "avg_cpu_pct": 0.0,
+        "build": {
+          "command": [
+            "/nix/store/yvg3dxx4hl7dn6r0m4vxzvgdw80zngyi-ghc-jvm-native-oracle-9.14/bin/ghc",
+            "--version"
+          ],
+          "exit_code": 0,
+          "stderr": "",
+          "stdout": "The Glorious Glasgow Haskell Compilation System, version 9.14 (Stable Haskell Edition)\n",
+          "timed_out": false
+        },
+        "note": "Toolchain availability probe (/nix/store/yvg3dxx4hl7dn6r0m4vxzvgdw80zngyi-ghc-jvm-native-oracle-9.14/bin/ghc --version); a full upstream build per app stays pending per each app blocker.",
+        "peak_cpu_pct": 0.0,
+        "peak_rss_mb": 10.25,
+        "products": [],
+        "samples": [
+          {
+            "cpu_pct": 0.0,
+            "rss_mb": 10.25,
+            "t": 0.0
+          }
+        ],
+        "status": "PROBED",
+        "tests": {
+          "command": [
+            "/nix/store/yvg3dxx4hl7dn6r0m4vxzvgdw80zngyi-ghc-jvm-native-oracle-9.14/bin/ghc",
+            "--version"
+          ],
+          "exit_code": 0,
+          "failed": 0,
+          "passed": 1,
+          "stderr": "",
+          "stdout": "The Glorious Glasgow Haskell Compilation System, version 9.14 (Stable Haskell Edition)\n",
+          "total": 1
+        },
+        "truncated": false,
+        "variant": "temurin-llvm",
+        "wall_seconds": 0.075
+      },
+      "temurin-ncg": {
+        "app": "cardano-node",
+        "avg_cpu_pct": 4.9,
+        "build": {
+          "command": [
+            "/nix/store/yvg3dxx4hl7dn6r0m4vxzvgdw80zngyi-ghc-jvm-native-oracle-9.14/bin/ghc",
+            "--version"
+          ],
+          "exit_code": 0,
+          "stderr": "",
+          "stdout": "The Glorious Glasgow Haskell Compilation System, version 9.14 (Stable Haskell Edition)\n",
+          "timed_out": false
+        },
+        "note": "Toolchain availability probe (/nix/store/yvg3dxx4hl7dn6r0m4vxzvgdw80zngyi-ghc-jvm-native-oracle-9.14/bin/ghc --version); a full upstream build per app stays pending per each app blocker.",
+        "peak_cpu_pct": 4.9,
+        "peak_rss_mb": 35.469,
+        "products": [],
+        "samples": [
+          {
+            "cpu_pct": 4.9,
+            "rss_mb": 35.469,
+            "t": 0.0
+          }
+        ],
+        "status": "PROBED",
+        "tests": {
+          "command": [
+            "/nix/store/yvg3dxx4hl7dn6r0m4vxzvgdw80zngyi-ghc-jvm-native-oracle-9.14/bin/ghc",
+            "--version"
+          ],
+          "exit_code": 0,
+          "failed": 0,
+          "passed": 1,
+          "stderr": "",
+          "stdout": "The Glorious Glasgow Haskell Compilation System, version 9.14 (Stable Haskell Edition)\n",
+          "total": 1
+        },
+        "truncated": false,
+        "variant": "temurin-ncg",
+        "wall_seconds": 0.078
+      }
+    },
+    "ghcup": {
+      "ghc-ng-llvm": {
+        "app": "ghcup",
+        "avg_cpu_pct": 0.0,
+        "build": {
+          "command": [
+            "/nix/store/yvg3dxx4hl7dn6r0m4vxzvgdw80zngyi-ghc-jvm-native-oracle-9.14/bin/ghc",
+            "--version"
+          ],
+          "exit_code": 0,
+          "stderr": "",
+          "stdout": "The Glorious Glasgow Haskell Compilation System, version 9.14 (Stable Haskell Edition)\n",
+          "timed_out": false
+        },
+        "note": "Toolchain availability probe (/nix/store/yvg3dxx4hl7dn6r0m4vxzvgdw80zngyi-ghc-jvm-native-oracle-9.14/bin/ghc --version); a full upstream build per app stays pending per each app blocker.",
+        "peak_cpu_pct": 0.0,
+        "peak_rss_mb": 45.172,
+        "products": [],
+        "samples": [
+          {
+            "cpu_pct": 0.0,
+            "rss_mb": 45.172,
+            "t": 0.0
+          }
+        ],
+        "status": "PROBED",
+        "tests": {
+          "command": [
+            "/nix/store/yvg3dxx4hl7dn6r0m4vxzvgdw80zngyi-ghc-jvm-native-oracle-9.14/bin/ghc",
+            "--version"
+          ],
+          "exit_code": 0,
+          "failed": 0,
+          "passed": 1,
+          "stderr": "",
+          "stdout": "The Glorious Glasgow Haskell Compilation System, version 9.14 (Stable Haskell Edition)\n",
+          "total": 1
+        },
+        "truncated": false,
+        "variant": "ghc-ng-llvm",
+        "wall_seconds": 0.068
+      },
+      "ghc-ng-ncg": {
+        "app": "ghcup",
+        "avg_cpu_pct": 0.0,
+        "build": {
+          "command": [
+            "/nix/store/yvg3dxx4hl7dn6r0m4vxzvgdw80zngyi-ghc-jvm-native-oracle-9.14/bin/ghc",
+            "--version"
+          ],
+          "exit_code": 0,
+          "stderr": "",
+          "stdout": "The Glorious Glasgow Haskell Compilation System, version 9.14 (Stable Haskell Edition)\n",
+          "timed_out": false
+        },
+        "note": "Toolchain availability probe (/nix/store/yvg3dxx4hl7dn6r0m4vxzvgdw80zngyi-ghc-jvm-native-oracle-9.14/bin/ghc --version); a full upstream build per app stays pending per each app blocker.",
+        "peak_cpu_pct": 0.0,
+        "peak_rss_mb": 0.0,
+        "products": [],
+        "samples": [
+          {
+            "cpu_pct": 0.0,
+            "rss_mb": 0.0,
+            "t": 0.0
+          }
+        ],
+        "status": "PROBED",
+        "tests": {
+          "command": [
+            "/nix/store/yvg3dxx4hl7dn6r0m4vxzvgdw80zngyi-ghc-jvm-native-oracle-9.14/bin/ghc",
+            "--version"
+          ],
+          "exit_code": 0,
+          "failed": 0,
+          "passed": 1,
+          "stderr": "",
+          "stdout": "The Glorious Glasgow Haskell Compilation System, version 9.14 (Stable Haskell Edition)\n",
+          "total": 1
+        },
+        "truncated": false,
+        "variant": "ghc-ng-ncg",
+        "wall_seconds": 0.189
+      },
+      "graal-jar": {
+        "app": "ghcup",
+        "avg_cpu_pct": 0.0,
+        "build": {
+          "command": [
+            "/usr/bin/java",
+            "-version"
+          ],
+          "exit_code": 1,
+          "stderr": "The operation couldn\u2019t be completed. Unable to locate a Java Runtime.\nPlease visit http://www.java.com for information on installing Java.\n\n",
+          "stdout": "",
+          "timed_out": false
+        },
+        "note": "Toolchain availability probe (/usr/bin/java -version); a full upstream build per app stays pending per each app blocker.",
+        "peak_cpu_pct": 0.0,
+        "peak_rss_mb": 0.0,
+        "products": [],
+        "samples": [
+          {
+            "cpu_pct": 0.0,
+            "rss_mb": 0.0,
+            "t": 0.0
+          }
+        ],
+        "status": "FAIL",
+        "tests": {
+          "command": [
+            "/usr/bin/java",
+            "-version"
+          ],
+          "exit_code": 1,
+          "failed": 1,
+          "passed": 0,
+          "stderr": "The operation couldn\u2019t be completed. Unable to locate a Java Runtime.\nPlease visit http://www.java.com for information on installing Java.\n\n",
+          "stdout": "",
+          "total": 1
+        },
+        "truncated": false,
+        "variant": "graal-jar",
+        "wall_seconds": 0.174
+      },
+      "stock": {
+        "app": "ghcup",
+        "avg_cpu_pct": 0.0,
+        "build": {
+          "command": [
+            "/nix/store/yvg3dxx4hl7dn6r0m4vxzvgdw80zngyi-ghc-jvm-native-oracle-9.14/bin/ghc",
+            "--version"
+          ],
+          "exit_code": 0,
+          "stderr": "",
+          "stdout": "The Glorious Glasgow Haskell Compilation System, version 9.14 (Stable Haskell Edition)\n",
+          "timed_out": false
+        },
+        "note": "Toolchain availability probe (/nix/store/yvg3dxx4hl7dn6r0m4vxzvgdw80zngyi-ghc-jvm-native-oracle-9.14/bin/ghc --version); a full upstream build per app stays pending per each app blocker.",
+        "peak_cpu_pct": 0.0,
+        "peak_rss_mb": 5.078,
+        "products": [],
+        "samples": [
+          {
+            "cpu_pct": 0.0,
+            "rss_mb": 5.078,
+            "t": 0.0
+          }
+        ],
+        "status": "PROBED",
+        "tests": {
+          "command": [
+            "/nix/store/yvg3dxx4hl7dn6r0m4vxzvgdw80zngyi-ghc-jvm-native-oracle-9.14/bin/ghc",
+            "--version"
+          ],
+          "exit_code": 0,
+          "failed": 0,
+          "passed": 1,
+          "stderr": "",
+          "stdout": "The Glorious Glasgow Haskell Compilation System, version 9.14 (Stable Haskell Edition)\n",
+          "total": 1
+        },
+        "truncated": false,
+        "variant": "stock",
+        "wall_seconds": 0.059
+      },
+      "stock-stable-ghc": {
+        "app": "ghcup",
+        "avg_cpu_pct": 0.0,
+        "build": {
+          "command": [
+            "/nix/store/yvg3dxx4hl7dn6r0m4vxzvgdw80zngyi-ghc-jvm-native-oracle-9.14/bin/ghc",
+            "--version"
+          ],
+          "exit_code": 0,
+          "stderr": "",
+          "stdout": "The Glorious Glasgow Haskell Compilation System, version 9.14 (Stable Haskell Edition)\n",
+          "timed_out": false
+        },
+        "note": "Toolchain availability probe (/nix/store/yvg3dxx4hl7dn6r0m4vxzvgdw80zngyi-ghc-jvm-native-oracle-9.14/bin/ghc --version); a full upstream build per app stays pending per each app blocker.",
+        "peak_cpu_pct": 0.0,
+        "peak_rss_mb": 18.188,
+        "products": [],
+        "samples": [
+          {
+            "cpu_pct": 0.0,
+            "rss_mb": 18.188,
+            "t": 0.0
+          }
+        ],
+        "status": "PROBED",
+        "tests": {
+          "command": [
+            "/nix/store/yvg3dxx4hl7dn6r0m4vxzvgdw80zngyi-ghc-jvm-native-oracle-9.14/bin/ghc",
+            "--version"
+          ],
+          "exit_code": 0,
+          "failed": 0,
+          "passed": 1,
+          "stderr": "",
+          "stdout": "The Glorious Glasgow Haskell Compilation System, version 9.14 (Stable Haskell Edition)\n",
+          "total": 1
+        },
+        "truncated": false,
+        "variant": "stock-stable-ghc",
+        "wall_seconds": 0.059
+      },
+      "temurin-jar": {
+        "app": "ghcup",
+        "avg_cpu_pct": 0.0,
+        "build": {
+          "command": [
+            "/usr/bin/java",
+            "-version"
+          ],
+          "exit_code": 1,
+          "stderr": "The operation couldn\u2019t be completed. Unable to locate a Java Runtime.\nPlease visit http://www.java.com for information on installing Java.\n\n",
+          "stdout": "",
+          "timed_out": false
+        },
+        "note": "Toolchain availability probe (/usr/bin/java -version); a full upstream build per app stays pending per each app blocker.",
+        "peak_cpu_pct": 0.0,
+        "peak_rss_mb": 0.0,
+        "products": [],
+        "samples": [
+          {
+            "cpu_pct": 0.0,
+            "rss_mb": 0.0,
+            "t": 0.0
+          }
+        ],
+        "status": "FAIL",
+        "tests": {
+          "command": [
+            "/usr/bin/java",
+            "-version"
+          ],
+          "exit_code": 1,
+          "failed": 1,
+          "passed": 0,
+          "stderr": "The operation couldn\u2019t be completed. Unable to locate a Java Runtime.\nPlease visit http://www.java.com for information on installing Java.\n\n",
+          "stdout": "",
+          "total": 1
+        },
+        "truncated": false,
+        "variant": "temurin-jar",
+        "wall_seconds": 0.061
+      },
+      "temurin-llvm": {
+        "app": "ghcup",
+        "avg_cpu_pct": 0.0,
+        "build": {
+          "command": [
+            "/nix/store/yvg3dxx4hl7dn6r0m4vxzvgdw80zngyi-ghc-jvm-native-oracle-9.14/bin/ghc",
+            "--version"
+          ],
+          "exit_code": 0,
+          "stderr": "",
+          "stdout": "The Glorious Glasgow Haskell Compilation System, version 9.14 (Stable Haskell Edition)\n",
+          "timed_out": false
+        },
+        "note": "Toolchain availability probe (/nix/store/yvg3dxx4hl7dn6r0m4vxzvgdw80zngyi-ghc-jvm-native-oracle-9.14/bin/ghc --version); a full upstream build per app stays pending per each app blocker.",
+        "peak_cpu_pct": 0.0,
+        "peak_rss_mb": 10.25,
+        "products": [],
+        "samples": [
+          {
+            "cpu_pct": 0.0,
+            "rss_mb": 10.25,
+            "t": 0.0
+          }
+        ],
+        "status": "PROBED",
+        "tests": {
+          "command": [
+            "/nix/store/yvg3dxx4hl7dn6r0m4vxzvgdw80zngyi-ghc-jvm-native-oracle-9.14/bin/ghc",
+            "--version"
+          ],
+          "exit_code": 0,
+          "failed": 0,
+          "passed": 1,
+          "stderr": "",
+          "stdout": "The Glorious Glasgow Haskell Compilation System, version 9.14 (Stable Haskell Edition)\n",
+          "total": 1
+        },
+        "truncated": false,
+        "variant": "temurin-llvm",
+        "wall_seconds": 0.075
+      },
+      "temurin-ncg": {
+        "app": "ghcup",
+        "avg_cpu_pct": 4.9,
+        "build": {
+          "command": [
+            "/nix/store/yvg3dxx4hl7dn6r0m4vxzvgdw80zngyi-ghc-jvm-native-oracle-9.14/bin/ghc",
+            "--version"
+          ],
+          "exit_code": 0,
+          "stderr": "",
+          "stdout": "The Glorious Glasgow Haskell Compilation System, version 9.14 (Stable Haskell Edition)\n",
+          "timed_out": false
+        },
+        "note": "Toolchain availability probe (/nix/store/yvg3dxx4hl7dn6r0m4vxzvgdw80zngyi-ghc-jvm-native-oracle-9.14/bin/ghc --version); a full upstream build per app stays pending per each app blocker.",
+        "peak_cpu_pct": 4.9,
+        "peak_rss_mb": 35.469,
+        "products": [],
+        "samples": [
+          {
+            "cpu_pct": 4.9,
+            "rss_mb": 35.469,
+            "t": 0.0
+          }
+        ],
+        "status": "PROBED",
+        "tests": {
+          "command": [
+            "/nix/store/yvg3dxx4hl7dn6r0m4vxzvgdw80zngyi-ghc-jvm-native-oracle-9.14/bin/ghc",
+            "--version"
+          ],
+          "exit_code": 0,
+          "failed": 0,
+          "passed": 1,
+          "stderr": "",
+          "stdout": "The Glorious Glasgow Haskell Compilation System, version 9.14 (Stable Haskell Edition)\n",
+          "total": 1
+        },
+        "truncated": false,
+        "variant": "temurin-ncg",
+        "wall_seconds": 0.078
+      }
+    },
+    "happy": {
+      "ghc-ng-llvm": {
+        "app": "happy",
+        "avg_cpu_pct": 0.0,
+        "build": {
+          "command": [
+            "/nix/store/yvg3dxx4hl7dn6r0m4vxzvgdw80zngyi-ghc-jvm-native-oracle-9.14/bin/ghc",
+            "--version"
+          ],
+          "exit_code": 0,
+          "stderr": "",
+          "stdout": "The Glorious Glasgow Haskell Compilation System, version 9.14 (Stable Haskell Edition)\n",
+          "timed_out": false
+        },
+        "note": "Toolchain availability probe (/nix/store/yvg3dxx4hl7dn6r0m4vxzvgdw80zngyi-ghc-jvm-native-oracle-9.14/bin/ghc --version); a full upstream build per app stays pending per each app blocker.",
+        "peak_cpu_pct": 0.0,
+        "peak_rss_mb": 45.172,
+        "products": [],
+        "samples": [
+          {
+            "cpu_pct": 0.0,
+            "rss_mb": 45.172,
+            "t": 0.0
+          }
+        ],
+        "status": "PROBED",
+        "tests": {
+          "command": [
+            "/nix/store/yvg3dxx4hl7dn6r0m4vxzvgdw80zngyi-ghc-jvm-native-oracle-9.14/bin/ghc",
+            "--version"
+          ],
+          "exit_code": 0,
+          "failed": 0,
+          "passed": 1,
+          "stderr": "",
+          "stdout": "The Glorious Glasgow Haskell Compilation System, version 9.14 (Stable Haskell Edition)\n",
+          "total": 1
+        },
+        "truncated": false,
+        "variant": "ghc-ng-llvm",
+        "wall_seconds": 0.068
+      },
+      "ghc-ng-ncg": {
+        "app": "happy",
+        "avg_cpu_pct": 0.0,
+        "build": {
+          "command": [
+            "/nix/store/yvg3dxx4hl7dn6r0m4vxzvgdw80zngyi-ghc-jvm-native-oracle-9.14/bin/ghc",
+            "--version"
+          ],
+          "exit_code": 0,
+          "stderr": "",
+          "stdout": "The Glorious Glasgow Haskell Compilation System, version 9.14 (Stable Haskell Edition)\n",
+          "timed_out": false
+        },
+        "note": "Toolchain availability probe (/nix/store/yvg3dxx4hl7dn6r0m4vxzvgdw80zngyi-ghc-jvm-native-oracle-9.14/bin/ghc --version); a full upstream build per app stays pending per each app blocker.",
+        "peak_cpu_pct": 0.0,
+        "peak_rss_mb": 0.0,
+        "products": [],
+        "samples": [
+          {
+            "cpu_pct": 0.0,
+            "rss_mb": 0.0,
+            "t": 0.0
+          }
+        ],
+        "status": "PROBED",
+        "tests": {
+          "command": [
+            "/nix/store/yvg3dxx4hl7dn6r0m4vxzvgdw80zngyi-ghc-jvm-native-oracle-9.14/bin/ghc",
+            "--version"
+          ],
+          "exit_code": 0,
+          "failed": 0,
+          "passed": 1,
+          "stderr": "",
+          "stdout": "The Glorious Glasgow Haskell Compilation System, version 9.14 (Stable Haskell Edition)\n",
+          "total": 1
+        },
+        "truncated": false,
+        "variant": "ghc-ng-ncg",
+        "wall_seconds": 0.189
+      },
+      "graal-jar": {
+        "app": "happy",
+        "avg_cpu_pct": 0.0,
+        "build": {
+          "command": [
+            "/usr/bin/java",
+            "-version"
+          ],
+          "exit_code": 1,
+          "stderr": "The operation couldn\u2019t be completed. Unable to locate a Java Runtime.\nPlease visit http://www.java.com for information on installing Java.\n\n",
+          "stdout": "",
+          "timed_out": false
+        },
+        "note": "Toolchain availability probe (/usr/bin/java -version); a full upstream build per app stays pending per each app blocker.",
+        "peak_cpu_pct": 0.0,
+        "peak_rss_mb": 0.0,
+        "products": [],
+        "samples": [
+          {
+            "cpu_pct": 0.0,
+            "rss_mb": 0.0,
+            "t": 0.0
+          }
+        ],
+        "status": "FAIL",
+        "tests": {
+          "command": [
+            "/usr/bin/java",
+            "-version"
+          ],
+          "exit_code": 1,
+          "failed": 1,
+          "passed": 0,
+          "stderr": "The operation couldn\u2019t be completed. Unable to locate a Java Runtime.\nPlease visit http://www.java.com for information on installing Java.\n\n",
+          "stdout": "",
+          "total": 1
+        },
+        "truncated": false,
+        "variant": "graal-jar",
+        "wall_seconds": 0.174
+      },
+      "stock": {
+        "app": "happy",
+        "avg_cpu_pct": 0.0,
+        "build": {
+          "command": [
+            "/nix/store/yvg3dxx4hl7dn6r0m4vxzvgdw80zngyi-ghc-jvm-native-oracle-9.14/bin/ghc",
+            "--version"
+          ],
+          "exit_code": 0,
+          "stderr": "",
+          "stdout": "The Glorious Glasgow Haskell Compilation System, version 9.14 (Stable Haskell Edition)\n",
+          "timed_out": false
+        },
+        "note": "Toolchain availability probe (/nix/store/yvg3dxx4hl7dn6r0m4vxzvgdw80zngyi-ghc-jvm-native-oracle-9.14/bin/ghc --version); a full upstream build per app stays pending per each app blocker.",
+        "peak_cpu_pct": 0.0,
+        "peak_rss_mb": 5.078,
+        "products": [],
+        "samples": [
+          {
+            "cpu_pct": 0.0,
+            "rss_mb": 5.078,
+            "t": 0.0
+          }
+        ],
+        "status": "PROBED",
+        "tests": {
+          "command": [
+            "/nix/store/yvg3dxx4hl7dn6r0m4vxzvgdw80zngyi-ghc-jvm-native-oracle-9.14/bin/ghc",
+            "--version"
+          ],
+          "exit_code": 0,
+          "failed": 0,
+          "passed": 1,
+          "stderr": "",
+          "stdout": "The Glorious Glasgow Haskell Compilation System, version 9.14 (Stable Haskell Edition)\n",
+          "total": 1
+        },
+        "truncated": false,
+        "variant": "stock",
+        "wall_seconds": 0.059
+      },
+      "stock-stable-ghc": {
+        "app": "happy",
+        "avg_cpu_pct": 0.0,
+        "build": {
+          "command": [
+            "/nix/store/yvg3dxx4hl7dn6r0m4vxzvgdw80zngyi-ghc-jvm-native-oracle-9.14/bin/ghc",
+            "--version"
+          ],
+          "exit_code": 0,
+          "stderr": "",
+          "stdout": "The Glorious Glasgow Haskell Compilation System, version 9.14 (Stable Haskell Edition)\n",
+          "timed_out": false
+        },
+        "note": "Toolchain availability probe (/nix/store/yvg3dxx4hl7dn6r0m4vxzvgdw80zngyi-ghc-jvm-native-oracle-9.14/bin/ghc --version); a full upstream build per app stays pending per each app blocker.",
+        "peak_cpu_pct": 0.0,
+        "peak_rss_mb": 18.188,
+        "products": [],
+        "samples": [
+          {
+            "cpu_pct": 0.0,
+            "rss_mb": 18.188,
+            "t": 0.0
+          }
+        ],
+        "status": "PROBED",
+        "tests": {
+          "command": [
+            "/nix/store/yvg3dxx4hl7dn6r0m4vxzvgdw80zngyi-ghc-jvm-native-oracle-9.14/bin/ghc",
+            "--version"
+          ],
+          "exit_code": 0,
+          "failed": 0,
+          "passed": 1,
+          "stderr": "",
+          "stdout": "The Glorious Glasgow Haskell Compilation System, version 9.14 (Stable Haskell Edition)\n",
+          "total": 1
+        },
+        "truncated": false,
+        "variant": "stock-stable-ghc",
+        "wall_seconds": 0.059
+      },
+      "temurin-jar": {
+        "app": "happy",
+        "avg_cpu_pct": 0.0,
+        "build": {
+          "command": [
+            "/usr/bin/java",
+            "-version"
+          ],
+          "exit_code": 1,
+          "stderr": "The operation couldn\u2019t be completed. Unable to locate a Java Runtime.\nPlease visit http://www.java.com for information on installing Java.\n\n",
+          "stdout": "",
+          "timed_out": false
+        },
+        "note": "Toolchain availability probe (/usr/bin/java -version); a full upstream build per app stays pending per each app blocker.",
+        "peak_cpu_pct": 0.0,
+        "peak_rss_mb": 0.0,
+        "products": [],
+        "samples": [
+          {
+            "cpu_pct": 0.0,
+            "rss_mb": 0.0,
+            "t": 0.0
+          }
+        ],
+        "status": "FAIL",
+        "tests": {
+          "command": [
+            "/usr/bin/java",
+            "-version"
+          ],
+          "exit_code": 1,
+          "failed": 1,
+          "passed": 0,
+          "stderr": "The operation couldn\u2019t be completed. Unable to locate a Java Runtime.\nPlease visit http://www.java.com for information on installing Java.\n\n",
+          "stdout": "",
+          "total": 1
+        },
+        "truncated": false,
+        "variant": "temurin-jar",
+        "wall_seconds": 0.061
+      },
+      "temurin-llvm": {
+        "app": "happy",
+        "avg_cpu_pct": 0.0,
+        "build": {
+          "command": [
+            "/nix/store/yvg3dxx4hl7dn6r0m4vxzvgdw80zngyi-ghc-jvm-native-oracle-9.14/bin/ghc",
+            "--version"
+          ],
+          "exit_code": 0,
+          "stderr": "",
+          "stdout": "The Glorious Glasgow Haskell Compilation System, version 9.14 (Stable Haskell Edition)\n",
+          "timed_out": false
+        },
+        "note": "Toolchain availability probe (/nix/store/yvg3dxx4hl7dn6r0m4vxzvgdw80zngyi-ghc-jvm-native-oracle-9.14/bin/ghc --version); a full upstream build per app stays pending per each app blocker.",
+        "peak_cpu_pct": 0.0,
+        "peak_rss_mb": 10.25,
+        "products": [],
+        "samples": [
+          {
+            "cpu_pct": 0.0,
+            "rss_mb": 10.25,
+            "t": 0.0
+          }
+        ],
+        "status": "PROBED",
+        "tests": {
+          "command": [
+            "/nix/store/yvg3dxx4hl7dn6r0m4vxzvgdw80zngyi-ghc-jvm-native-oracle-9.14/bin/ghc",
+            "--version"
+          ],
+          "exit_code": 0,
+          "failed": 0,
+          "passed": 1,
+          "stderr": "",
+          "stdout": "The Glorious Glasgow Haskell Compilation System, version 9.14 (Stable Haskell Edition)\n",
+          "total": 1
+        },
+        "truncated": false,
+        "variant": "temurin-llvm",
+        "wall_seconds": 0.075
+      },
+      "temurin-ncg": {
+        "app": "happy",
+        "avg_cpu_pct": 4.9,
+        "build": {
+          "command": [
+            "/nix/store/yvg3dxx4hl7dn6r0m4vxzvgdw80zngyi-ghc-jvm-native-oracle-9.14/bin/ghc",
+            "--version"
+          ],
+          "exit_code": 0,
+          "stderr": "",
+          "stdout": "The Glorious Glasgow Haskell Compilation System, version 9.14 (Stable Haskell Edition)\n",
+          "timed_out": false
+        },
+        "note": "Toolchain availability probe (/nix/store/yvg3dxx4hl7dn6r0m4vxzvgdw80zngyi-ghc-jvm-native-oracle-9.14/bin/ghc --version); a full upstream build per app stays pending per each app blocker.",
+        "peak_cpu_pct": 4.9,
+        "peak_rss_mb": 35.469,
+        "products": [],
+        "samples": [
+          {
+            "cpu_pct": 4.9,
+            "rss_mb": 35.469,
+            "t": 0.0
+          }
+        ],
+        "status": "PROBED",
+        "tests": {
+          "command": [
+            "/nix/store/yvg3dxx4hl7dn6r0m4vxzvgdw80zngyi-ghc-jvm-native-oracle-9.14/bin/ghc",
+            "--version"
+          ],
+          "exit_code": 0,
+          "failed": 0,
+          "passed": 1,
+          "stderr": "",
+          "stdout": "The Glorious Glasgow Haskell Compilation System, version 9.14 (Stable Haskell Edition)\n",
+          "total": 1
+        },
+        "truncated": false,
+        "variant": "temurin-ncg",
+        "wall_seconds": 0.078
+      }
+    },
+    "hscolour": {
+      "ghc-ng-llvm": {
+        "app": "hscolour",
+        "avg_cpu_pct": 0.0,
+        "build": {
+          "command": [
+            "/nix/store/yvg3dxx4hl7dn6r0m4vxzvgdw80zngyi-ghc-jvm-native-oracle-9.14/bin/ghc",
+            "--version"
+          ],
+          "exit_code": 0,
+          "stderr": "",
+          "stdout": "The Glorious Glasgow Haskell Compilation System, version 9.14 (Stable Haskell Edition)\n",
+          "timed_out": false
+        },
+        "note": "Toolchain availability probe (/nix/store/yvg3dxx4hl7dn6r0m4vxzvgdw80zngyi-ghc-jvm-native-oracle-9.14/bin/ghc --version); a full upstream build per app stays pending per each app blocker.",
+        "peak_cpu_pct": 0.0,
+        "peak_rss_mb": 45.172,
+        "products": [],
+        "samples": [
+          {
+            "cpu_pct": 0.0,
+            "rss_mb": 45.172,
+            "t": 0.0
+          }
+        ],
+        "status": "PROBED",
+        "tests": {
+          "command": [
+            "/nix/store/yvg3dxx4hl7dn6r0m4vxzvgdw80zngyi-ghc-jvm-native-oracle-9.14/bin/ghc",
+            "--version"
+          ],
+          "exit_code": 0,
+          "failed": 0,
+          "passed": 1,
+          "stderr": "",
+          "stdout": "The Glorious Glasgow Haskell Compilation System, version 9.14 (Stable Haskell Edition)\n",
+          "total": 1
+        },
+        "truncated": false,
+        "variant": "ghc-ng-llvm",
+        "wall_seconds": 0.068
+      },
+      "ghc-ng-ncg": {
+        "app": "hscolour",
+        "avg_cpu_pct": 0.0,
+        "build": {
+          "command": [
+            "/nix/store/yvg3dxx4hl7dn6r0m4vxzvgdw80zngyi-ghc-jvm-native-oracle-9.14/bin/ghc",
+            "--version"
+          ],
+          "exit_code": 0,
+          "stderr": "",
+          "stdout": "The Glorious Glasgow Haskell Compilation System, version 9.14 (Stable Haskell Edition)\n",
+          "timed_out": false
+        },
+        "note": "Toolchain availability probe (/nix/store/yvg3dxx4hl7dn6r0m4vxzvgdw80zngyi-ghc-jvm-native-oracle-9.14/bin/ghc --version); a full upstream build per app stays pending per each app blocker.",
+        "peak_cpu_pct": 0.0,
+        "peak_rss_mb": 0.0,
+        "products": [],
+        "samples": [
+          {
+            "cpu_pct": 0.0,
+            "rss_mb": 0.0,
+            "t": 0.0
+          }
+        ],
+        "status": "PROBED",
+        "tests": {
+          "command": [
+            "/nix/store/yvg3dxx4hl7dn6r0m4vxzvgdw80zngyi-ghc-jvm-native-oracle-9.14/bin/ghc",
+            "--version"
+          ],
+          "exit_code": 0,
+          "failed": 0,
+          "passed": 1,
+          "stderr": "",
+          "stdout": "The Glorious Glasgow Haskell Compilation System, version 9.14 (Stable Haskell Edition)\n",
+          "total": 1
+        },
+        "truncated": false,
+        "variant": "ghc-ng-ncg",
+        "wall_seconds": 0.189
+      },
+      "graal-jar": {
+        "app": "hscolour",
+        "avg_cpu_pct": 0.0,
+        "build": {
+          "command": [
+            "/usr/bin/java",
+            "-version"
+          ],
+          "exit_code": 1,
+          "stderr": "The operation couldn\u2019t be completed. Unable to locate a Java Runtime.\nPlease visit http://www.java.com for information on installing Java.\n\n",
+          "stdout": "",
+          "timed_out": false
+        },
+        "note": "Toolchain availability probe (/usr/bin/java -version); a full upstream build per app stays pending per each app blocker.",
+        "peak_cpu_pct": 0.0,
+        "peak_rss_mb": 0.0,
+        "products": [],
+        "samples": [
+          {
+            "cpu_pct": 0.0,
+            "rss_mb": 0.0,
+            "t": 0.0
+          }
+        ],
+        "status": "FAIL",
+        "tests": {
+          "command": [
+            "/usr/bin/java",
+            "-version"
+          ],
+          "exit_code": 1,
+          "failed": 1,
+          "passed": 0,
+          "stderr": "The operation couldn\u2019t be completed. Unable to locate a Java Runtime.\nPlease visit http://www.java.com for information on installing Java.\n\n",
+          "stdout": "",
+          "total": 1
+        },
+        "truncated": false,
+        "variant": "graal-jar",
+        "wall_seconds": 0.174
+      },
+      "stock": {
+        "app": "hscolour",
+        "avg_cpu_pct": 0.0,
+        "build": {
+          "command": [
+            "/nix/store/yvg3dxx4hl7dn6r0m4vxzvgdw80zngyi-ghc-jvm-native-oracle-9.14/bin/ghc",
+            "--version"
+          ],
+          "exit_code": 0,
+          "stderr": "",
+          "stdout": "The Glorious Glasgow Haskell Compilation System, version 9.14 (Stable Haskell Edition)\n",
+          "timed_out": false
+        },
+        "note": "Toolchain availability probe (/nix/store/yvg3dxx4hl7dn6r0m4vxzvgdw80zngyi-ghc-jvm-native-oracle-9.14/bin/ghc --version); a full upstream build per app stays pending per each app blocker.",
+        "peak_cpu_pct": 0.0,
+        "peak_rss_mb": 5.078,
+        "products": [],
+        "samples": [
+          {
+            "cpu_pct": 0.0,
+            "rss_mb": 5.078,
+            "t": 0.0
+          }
+        ],
+        "status": "PROBED",
+        "tests": {
+          "command": [
+            "/nix/store/yvg3dxx4hl7dn6r0m4vxzvgdw80zngyi-ghc-jvm-native-oracle-9.14/bin/ghc",
+            "--version"
+          ],
+          "exit_code": 0,
+          "failed": 0,
+          "passed": 1,
+          "stderr": "",
+          "stdout": "The Glorious Glasgow Haskell Compilation System, version 9.14 (Stable Haskell Edition)\n",
+          "total": 1
+        },
+        "truncated": false,
+        "variant": "stock",
+        "wall_seconds": 0.059
+      },
+      "stock-stable-ghc": {
+        "app": "hscolour",
+        "avg_cpu_pct": 0.0,
+        "build": {
+          "command": [
+            "/nix/store/yvg3dxx4hl7dn6r0m4vxzvgdw80zngyi-ghc-jvm-native-oracle-9.14/bin/ghc",
+            "--version"
+          ],
+          "exit_code": 0,
+          "stderr": "",
+          "stdout": "The Glorious Glasgow Haskell Compilation System, version 9.14 (Stable Haskell Edition)\n",
+          "timed_out": false
+        },
+        "note": "Toolchain availability probe (/nix/store/yvg3dxx4hl7dn6r0m4vxzvgdw80zngyi-ghc-jvm-native-oracle-9.14/bin/ghc --version); a full upstream build per app stays pending per each app blocker.",
+        "peak_cpu_pct": 0.0,
+        "peak_rss_mb": 18.188,
+        "products": [],
+        "samples": [
+          {
+            "cpu_pct": 0.0,
+            "rss_mb": 18.188,
+            "t": 0.0
+          }
+        ],
+        "status": "PROBED",
+        "tests": {
+          "command": [
+            "/nix/store/yvg3dxx4hl7dn6r0m4vxzvgdw80zngyi-ghc-jvm-native-oracle-9.14/bin/ghc",
+            "--version"
+          ],
+          "exit_code": 0,
+          "failed": 0,
+          "passed": 1,
+          "stderr": "",
+          "stdout": "The Glorious Glasgow Haskell Compilation System, version 9.14 (Stable Haskell Edition)\n",
+          "total": 1
+        },
+        "truncated": false,
+        "variant": "stock-stable-ghc",
+        "wall_seconds": 0.059
+      },
+      "temurin-jar": {
+        "app": "hscolour",
+        "avg_cpu_pct": 0.0,
+        "build": {
+          "command": [
+            "/usr/bin/java",
+            "-version"
+          ],
+          "exit_code": 1,
+          "stderr": "The operation couldn\u2019t be completed. Unable to locate a Java Runtime.\nPlease visit http://www.java.com for information on installing Java.\n\n",
+          "stdout": "",
+          "timed_out": false
+        },
+        "note": "Toolchain availability probe (/usr/bin/java -version); a full upstream build per app stays pending per each app blocker.",
+        "peak_cpu_pct": 0.0,
+        "peak_rss_mb": 0.0,
+        "products": [],
+        "samples": [
+          {
+            "cpu_pct": 0.0,
+            "rss_mb": 0.0,
+            "t": 0.0
+          }
+        ],
+        "status": "FAIL",
+        "tests": {
+          "command": [
+            "/usr/bin/java",
+            "-version"
+          ],
+          "exit_code": 1,
+          "failed": 1,
+          "passed": 0,
+          "stderr": "The operation couldn\u2019t be completed. Unable to locate a Java Runtime.\nPlease visit http://www.java.com for information on installing Java.\n\n",
+          "stdout": "",
+          "total": 1
+        },
+        "truncated": false,
+        "variant": "temurin-jar",
+        "wall_seconds": 0.061
+      },
+      "temurin-llvm": {
+        "app": "hscolour",
+        "avg_cpu_pct": 0.0,
+        "build": {
+          "command": [
+            "/nix/store/yvg3dxx4hl7dn6r0m4vxzvgdw80zngyi-ghc-jvm-native-oracle-9.14/bin/ghc",
+            "--version"
+          ],
+          "exit_code": 0,
+          "stderr": "",
+          "stdout": "The Glorious Glasgow Haskell Compilation System, version 9.14 (Stable Haskell Edition)\n",
+          "timed_out": false
+        },
+        "note": "Toolchain availability probe (/nix/store/yvg3dxx4hl7dn6r0m4vxzvgdw80zngyi-ghc-jvm-native-oracle-9.14/bin/ghc --version); a full upstream build per app stays pending per each app blocker.",
+        "peak_cpu_pct": 0.0,
+        "peak_rss_mb": 10.25,
+        "products": [],
+        "samples": [
+          {
+            "cpu_pct": 0.0,
+            "rss_mb": 10.25,
+            "t": 0.0
+          }
+        ],
+        "status": "PROBED",
+        "tests": {
+          "command": [
+            "/nix/store/yvg3dxx4hl7dn6r0m4vxzvgdw80zngyi-ghc-jvm-native-oracle-9.14/bin/ghc",
+            "--version"
+          ],
+          "exit_code": 0,
+          "failed": 0,
+          "passed": 1,
+          "stderr": "",
+          "stdout": "The Glorious Glasgow Haskell Compilation System, version 9.14 (Stable Haskell Edition)\n",
+          "total": 1
+        },
+        "truncated": false,
+        "variant": "temurin-llvm",
+        "wall_seconds": 0.075
+      },
+      "temurin-ncg": {
+        "app": "hscolour",
+        "avg_cpu_pct": 4.9,
+        "build": {
+          "command": [
+            "/nix/store/yvg3dxx4hl7dn6r0m4vxzvgdw80zngyi-ghc-jvm-native-oracle-9.14/bin/ghc",
+            "--version"
+          ],
+          "exit_code": 0,
+          "stderr": "",
+          "stdout": "The Glorious Glasgow Haskell Compilation System, version 9.14 (Stable Haskell Edition)\n",
+          "timed_out": false
+        },
+        "note": "Toolchain availability probe (/nix/store/yvg3dxx4hl7dn6r0m4vxzvgdw80zngyi-ghc-jvm-native-oracle-9.14/bin/ghc --version); a full upstream build per app stays pending per each app blocker.",
+        "peak_cpu_pct": 4.9,
+        "peak_rss_mb": 35.469,
+        "products": [],
+        "samples": [
+          {
+            "cpu_pct": 4.9,
+            "rss_mb": 35.469,
+            "t": 0.0
+          }
+        ],
+        "status": "PROBED",
+        "tests": {
+          "command": [
+            "/nix/store/yvg3dxx4hl7dn6r0m4vxzvgdw80zngyi-ghc-jvm-native-oracle-9.14/bin/ghc",
+            "--version"
+          ],
+          "exit_code": 0,
+          "failed": 0,
+          "passed": 1,
+          "stderr": "",
+          "stdout": "The Glorious Glasgow Haskell Compilation System, version 9.14 (Stable Haskell Edition)\n",
+          "total": 1
+        },
+        "truncated": false,
+        "variant": "temurin-ncg",
+        "wall_seconds": 0.078
+      }
+    },
+    "pandoc": {
+      "ghc-ng-llvm": {
+        "app": "pandoc",
+        "avg_cpu_pct": 0.0,
+        "build": {
+          "command": [
+            "/nix/store/yvg3dxx4hl7dn6r0m4vxzvgdw80zngyi-ghc-jvm-native-oracle-9.14/bin/ghc",
+            "--version"
+          ],
+          "exit_code": 0,
+          "stderr": "",
+          "stdout": "The Glorious Glasgow Haskell Compilation System, version 9.14 (Stable Haskell Edition)\n",
+          "timed_out": false
+        },
+        "note": "Toolchain availability probe (/nix/store/yvg3dxx4hl7dn6r0m4vxzvgdw80zngyi-ghc-jvm-native-oracle-9.14/bin/ghc --version); a full upstream build per app stays pending per each app blocker.",
+        "peak_cpu_pct": 0.0,
+        "peak_rss_mb": 45.172,
+        "products": [],
+        "samples": [
+          {
+            "cpu_pct": 0.0,
+            "rss_mb": 45.172,
+            "t": 0.0
+          }
+        ],
+        "status": "PROBED",
+        "tests": {
+          "command": [
+            "/nix/store/yvg3dxx4hl7dn6r0m4vxzvgdw80zngyi-ghc-jvm-native-oracle-9.14/bin/ghc",
+            "--version"
+          ],
+          "exit_code": 0,
+          "failed": 0,
+          "passed": 1,
+          "stderr": "",
+          "stdout": "The Glorious Glasgow Haskell Compilation System, version 9.14 (Stable Haskell Edition)\n",
+          "total": 1
+        },
+        "truncated": false,
+        "variant": "ghc-ng-llvm",
+        "wall_seconds": 0.068
+      },
+      "ghc-ng-ncg": {
+        "app": "pandoc",
+        "avg_cpu_pct": 0.0,
+        "build": {
+          "command": [
+            "/nix/store/yvg3dxx4hl7dn6r0m4vxzvgdw80zngyi-ghc-jvm-native-oracle-9.14/bin/ghc",
+            "--version"
+          ],
+          "exit_code": 0,
+          "stderr": "",
+          "stdout": "The Glorious Glasgow Haskell Compilation System, version 9.14 (Stable Haskell Edition)\n",
+          "timed_out": false
+        },
+        "note": "Toolchain availability probe (/nix/store/yvg3dxx4hl7dn6r0m4vxzvgdw80zngyi-ghc-jvm-native-oracle-9.14/bin/ghc --version); a full upstream build per app stays pending per each app blocker.",
+        "peak_cpu_pct": 0.0,
+        "peak_rss_mb": 0.0,
+        "products": [],
+        "samples": [
+          {
+            "cpu_pct": 0.0,
+            "rss_mb": 0.0,
+            "t": 0.0
+          }
+        ],
+        "status": "PROBED",
+        "tests": {
+          "command": [
+            "/nix/store/yvg3dxx4hl7dn6r0m4vxzvgdw80zngyi-ghc-jvm-native-oracle-9.14/bin/ghc",
+            "--version"
+          ],
+          "exit_code": 0,
+          "failed": 0,
+          "passed": 1,
+          "stderr": "",
+          "stdout": "The Glorious Glasgow Haskell Compilation System, version 9.14 (Stable Haskell Edition)\n",
+          "total": 1
+        },
+        "truncated": false,
+        "variant": "ghc-ng-ncg",
+        "wall_seconds": 0.189
+      },
+      "graal-jar": {
+        "app": "pandoc",
+        "avg_cpu_pct": 0.0,
+        "build": {
+          "command": [
+            "/usr/bin/java",
+            "-version"
+          ],
+          "exit_code": 1,
+          "stderr": "The operation couldn\u2019t be completed. Unable to locate a Java Runtime.\nPlease visit http://www.java.com for information on installing Java.\n\n",
+          "stdout": "",
+          "timed_out": false
+        },
+        "note": "Toolchain availability probe (/usr/bin/java -version); a full upstream build per app stays pending per each app blocker.",
+        "peak_cpu_pct": 0.0,
+        "peak_rss_mb": 0.0,
+        "products": [],
+        "samples": [
+          {
+            "cpu_pct": 0.0,
+            "rss_mb": 0.0,
+            "t": 0.0
+          }
+        ],
+        "status": "FAIL",
+        "tests": {
+          "command": [
+            "/usr/bin/java",
+            "-version"
+          ],
+          "exit_code": 1,
+          "failed": 1,
+          "passed": 0,
+          "stderr": "The operation couldn\u2019t be completed. Unable to locate a Java Runtime.\nPlease visit http://www.java.com for information on installing Java.\n\n",
+          "stdout": "",
+          "total": 1
+        },
+        "truncated": false,
+        "variant": "graal-jar",
+        "wall_seconds": 0.174
+      },
+      "stock": {
+        "app": "pandoc",
+        "avg_cpu_pct": 0.0,
+        "build": {
+          "command": [
+            "/nix/store/yvg3dxx4hl7dn6r0m4vxzvgdw80zngyi-ghc-jvm-native-oracle-9.14/bin/ghc",
+            "--version"
+          ],
+          "exit_code": 0,
+          "stderr": "",
+          "stdout": "The Glorious Glasgow Haskell Compilation System, version 9.14 (Stable Haskell Edition)\n",
+          "timed_out": false
+        },
+        "note": "Toolchain availability probe (/nix/store/yvg3dxx4hl7dn6r0m4vxzvgdw80zngyi-ghc-jvm-native-oracle-9.14/bin/ghc --version); a full upstream build per app stays pending per each app blocker.",
+        "peak_cpu_pct": 0.0,
+        "peak_rss_mb": 5.078,
+        "products": [],
+        "samples": [
+          {
+            "cpu_pct": 0.0,
+            "rss_mb": 5.078,
+            "t": 0.0
+          }
+        ],
+        "status": "PROBED",
+        "tests": {
+          "command": [
+            "/nix/store/yvg3dxx4hl7dn6r0m4vxzvgdw80zngyi-ghc-jvm-native-oracle-9.14/bin/ghc",
+            "--version"
+          ],
+          "exit_code": 0,
+          "failed": 0,
+          "passed": 1,
+          "stderr": "",
+          "stdout": "The Glorious Glasgow Haskell Compilation System, version 9.14 (Stable Haskell Edition)\n",
+          "total": 1
+        },
+        "truncated": false,
+        "variant": "stock",
+        "wall_seconds": 0.059
+      },
+      "stock-stable-ghc": {
+        "app": "pandoc",
+        "avg_cpu_pct": 0.0,
+        "build": {
+          "command": [
+            "/nix/store/yvg3dxx4hl7dn6r0m4vxzvgdw80zngyi-ghc-jvm-native-oracle-9.14/bin/ghc",
+            "--version"
+          ],
+          "exit_code": 0,
+          "stderr": "",
+          "stdout": "The Glorious Glasgow Haskell Compilation System, version 9.14 (Stable Haskell Edition)\n",
+          "timed_out": false
+        },
+        "note": "Toolchain availability probe (/nix/store/yvg3dxx4hl7dn6r0m4vxzvgdw80zngyi-ghc-jvm-native-oracle-9.14/bin/ghc --version); a full upstream build per app stays pending per each app blocker.",
+        "peak_cpu_pct": 0.0,
+        "peak_rss_mb": 18.188,
+        "products": [],
+        "samples": [
+          {
+            "cpu_pct": 0.0,
+            "rss_mb": 18.188,
+            "t": 0.0
+          }
+        ],
+        "status": "PROBED",
+        "tests": {
+          "command": [
+            "/nix/store/yvg3dxx4hl7dn6r0m4vxzvgdw80zngyi-ghc-jvm-native-oracle-9.14/bin/ghc",
+            "--version"
+          ],
+          "exit_code": 0,
+          "failed": 0,
+          "passed": 1,
+          "stderr": "",
+          "stdout": "The Glorious Glasgow Haskell Compilation System, version 9.14 (Stable Haskell Edition)\n",
+          "total": 1
+        },
+        "truncated": false,
+        "variant": "stock-stable-ghc",
+        "wall_seconds": 0.059
+      },
+      "temurin-jar": {
+        "app": "pandoc",
+        "avg_cpu_pct": 0.0,
+        "build": {
+          "command": [
+            "/usr/bin/java",
+            "-version"
+          ],
+          "exit_code": 1,
+          "stderr": "The operation couldn\u2019t be completed. Unable to locate a Java Runtime.\nPlease visit http://www.java.com for information on installing Java.\n\n",
+          "stdout": "",
+          "timed_out": false
+        },
+        "note": "Toolchain availability probe (/usr/bin/java -version); a full upstream build per app stays pending per each app blocker.",
+        "peak_cpu_pct": 0.0,
+        "peak_rss_mb": 0.0,
+        "products": [],
+        "samples": [
+          {
+            "cpu_pct": 0.0,
+            "rss_mb": 0.0,
+            "t": 0.0
+          }
+        ],
+        "status": "FAIL",
+        "tests": {
+          "command": [
+            "/usr/bin/java",
+            "-version"
+          ],
+          "exit_code": 1,
+          "failed": 1,
+          "passed": 0,
+          "stderr": "The operation couldn\u2019t be completed. Unable to locate a Java Runtime.\nPlease visit http://www.java.com for information on installing Java.\n\n",
+          "stdout": "",
+          "total": 1
+        },
+        "truncated": false,
+        "variant": "temurin-jar",
+        "wall_seconds": 0.061
+      },
+      "temurin-llvm": {
+        "app": "pandoc",
+        "avg_cpu_pct": 0.0,
+        "build": {
+          "command": [
+            "/nix/store/yvg3dxx4hl7dn6r0m4vxzvgdw80zngyi-ghc-jvm-native-oracle-9.14/bin/ghc",
+            "--version"
+          ],
+          "exit_code": 0,
+          "stderr": "",
+          "stdout": "The Glorious Glasgow Haskell Compilation System, version 9.14 (Stable Haskell Edition)\n",
+          "timed_out": false
+        },
+        "note": "Toolchain availability probe (/nix/store/yvg3dxx4hl7dn6r0m4vxzvgdw80zngyi-ghc-jvm-native-oracle-9.14/bin/ghc --version); a full upstream build per app stays pending per each app blocker.",
+        "peak_cpu_pct": 0.0,
+        "peak_rss_mb": 10.25,
+        "products": [],
+        "samples": [
+          {
+            "cpu_pct": 0.0,
+            "rss_mb": 10.25,
+            "t": 0.0
+          }
+        ],
+        "status": "PROBED",
+        "tests": {
+          "command": [
+            "/nix/store/yvg3dxx4hl7dn6r0m4vxzvgdw80zngyi-ghc-jvm-native-oracle-9.14/bin/ghc",
+            "--version"
+          ],
+          "exit_code": 0,
+          "failed": 0,
+          "passed": 1,
+          "stderr": "",
+          "stdout": "The Glorious Glasgow Haskell Compilation System, version 9.14 (Stable Haskell Edition)\n",
+          "total": 1
+        },
+        "truncated": false,
+        "variant": "temurin-llvm",
+        "wall_seconds": 0.075
+      },
+      "temurin-ncg": {
+        "app": "pandoc",
+        "avg_cpu_pct": 4.9,
+        "build": {
+          "command": [
+            "/nix/store/yvg3dxx4hl7dn6r0m4vxzvgdw80zngyi-ghc-jvm-native-oracle-9.14/bin/ghc",
+            "--version"
+          ],
+          "exit_code": 0,
+          "stderr": "",
+          "stdout": "The Glorious Glasgow Haskell Compilation System, version 9.14 (Stable Haskell Edition)\n",
+          "timed_out": false
+        },
+        "note": "Toolchain availability probe (/nix/store/yvg3dxx4hl7dn6r0m4vxzvgdw80zngyi-ghc-jvm-native-oracle-9.14/bin/ghc --version); a full upstream build per app stays pending per each app blocker.",
+        "peak_cpu_pct": 4.9,
+        "peak_rss_mb": 35.469,
+        "products": [],
+        "samples": [
+          {
+            "cpu_pct": 4.9,
+            "rss_mb": 35.469,
+            "t": 0.0
+          }
+        ],
+        "status": "PROBED",
+        "tests": {
+          "command": [
+            "/nix/store/yvg3dxx4hl7dn6r0m4vxzvgdw80zngyi-ghc-jvm-native-oracle-9.14/bin/ghc",
+            "--version"
+          ],
+          "exit_code": 0,
+          "failed": 0,
+          "passed": 1,
+          "stderr": "",
+          "stdout": "The Glorious Glasgow Haskell Compilation System, version 9.14 (Stable Haskell Edition)\n",
+          "total": 1
+        },
+        "truncated": false,
+        "variant": "temurin-ncg",
+        "wall_seconds": 0.078
+      }
+    },
+    "simplex-chat": {
+      "ghc-ng-llvm": {
+        "app": "simplex-chat",
+        "avg_cpu_pct": 0.0,
+        "build": {
+          "command": [
+            "/nix/store/yvg3dxx4hl7dn6r0m4vxzvgdw80zngyi-ghc-jvm-native-oracle-9.14/bin/ghc",
+            "--version"
+          ],
+          "exit_code": 0,
+          "stderr": "",
+          "stdout": "The Glorious Glasgow Haskell Compilation System, version 9.14 (Stable Haskell Edition)\n",
+          "timed_out": false
+        },
+        "note": "Toolchain availability probe (/nix/store/yvg3dxx4hl7dn6r0m4vxzvgdw80zngyi-ghc-jvm-native-oracle-9.14/bin/ghc --version); a full upstream build per app stays pending per each app blocker.",
+        "peak_cpu_pct": 0.0,
+        "peak_rss_mb": 45.172,
+        "products": [],
+        "samples": [
+          {
+            "cpu_pct": 0.0,
+            "rss_mb": 45.172,
+            "t": 0.0
+          }
+        ],
+        "status": "PROBED",
+        "tests": {
+          "command": [
+            "/nix/store/yvg3dxx4hl7dn6r0m4vxzvgdw80zngyi-ghc-jvm-native-oracle-9.14/bin/ghc",
+            "--version"
+          ],
+          "exit_code": 0,
+          "failed": 0,
+          "passed": 1,
+          "stderr": "",
+          "stdout": "The Glorious Glasgow Haskell Compilation System, version 9.14 (Stable Haskell Edition)\n",
+          "total": 1
+        },
+        "truncated": false,
+        "variant": "ghc-ng-llvm",
+        "wall_seconds": 0.068
+      },
+      "ghc-ng-ncg": {
+        "app": "simplex-chat",
+        "avg_cpu_pct": 0.0,
+        "build": {
+          "command": [
+            "/nix/store/yvg3dxx4hl7dn6r0m4vxzvgdw80zngyi-ghc-jvm-native-oracle-9.14/bin/ghc",
+            "--version"
+          ],
+          "exit_code": 0,
+          "stderr": "",
+          "stdout": "The Glorious Glasgow Haskell Compilation System, version 9.14 (Stable Haskell Edition)\n",
+          "timed_out": false
+        },
+        "note": "Toolchain availability probe (/nix/store/yvg3dxx4hl7dn6r0m4vxzvgdw80zngyi-ghc-jvm-native-oracle-9.14/bin/ghc --version); a full upstream build per app stays pending per each app blocker.",
+        "peak_cpu_pct": 0.0,
+        "peak_rss_mb": 0.0,
+        "products": [],
+        "samples": [
+          {
+            "cpu_pct": 0.0,
+            "rss_mb": 0.0,
+            "t": 0.0
+          }
+        ],
+        "status": "PROBED",
+        "tests": {
+          "command": [
+            "/nix/store/yvg3dxx4hl7dn6r0m4vxzvgdw80zngyi-ghc-jvm-native-oracle-9.14/bin/ghc",
+            "--version"
+          ],
+          "exit_code": 0,
+          "failed": 0,
+          "passed": 1,
+          "stderr": "",
+          "stdout": "The Glorious Glasgow Haskell Compilation System, version 9.14 (Stable Haskell Edition)\n",
+          "total": 1
+        },
+        "truncated": false,
+        "variant": "ghc-ng-ncg",
+        "wall_seconds": 0.189
+      },
+      "graal-jar": {
+        "app": "simplex-chat",
+        "avg_cpu_pct": 0.0,
+        "build": {
+          "command": [
+            "/usr/bin/java",
+            "-version"
+          ],
+          "exit_code": 1,
+          "stderr": "The operation couldn\u2019t be completed. Unable to locate a Java Runtime.\nPlease visit http://www.java.com for information on installing Java.\n\n",
+          "stdout": "",
+          "timed_out": false
+        },
+        "note": "Toolchain availability probe (/usr/bin/java -version); a full upstream build per app stays pending per each app blocker.",
+        "peak_cpu_pct": 0.0,
+        "peak_rss_mb": 0.0,
+        "products": [],
+        "samples": [
+          {
+            "cpu_pct": 0.0,
+            "rss_mb": 0.0,
+            "t": 0.0
+          }
+        ],
+        "status": "FAIL",
+        "tests": {
+          "command": [
+            "/usr/bin/java",
+            "-version"
+          ],
+          "exit_code": 1,
+          "failed": 1,
+          "passed": 0,
+          "stderr": "The operation couldn\u2019t be completed. Unable to locate a Java Runtime.\nPlease visit http://www.java.com for information on installing Java.\n\n",
+          "stdout": "",
+          "total": 1
+        },
+        "truncated": false,
+        "variant": "graal-jar",
+        "wall_seconds": 0.174
+      },
+      "stock": {
+        "app": "simplex-chat",
+        "avg_cpu_pct": 0.0,
+        "build": {
+          "command": [
+            "/nix/store/yvg3dxx4hl7dn6r0m4vxzvgdw80zngyi-ghc-jvm-native-oracle-9.14/bin/ghc",
+            "--version"
+          ],
+          "exit_code": 0,
+          "stderr": "",
+          "stdout": "The Glorious Glasgow Haskell Compilation System, version 9.14 (Stable Haskell Edition)\n",
+          "timed_out": false
+        },
+        "note": "Toolchain availability probe (/nix/store/yvg3dxx4hl7dn6r0m4vxzvgdw80zngyi-ghc-jvm-native-oracle-9.14/bin/ghc --version); a full upstream build per app stays pending per each app blocker.",
+        "peak_cpu_pct": 0.0,
+        "peak_rss_mb": 5.078,
+        "products": [],
+        "samples": [
+          {
+            "cpu_pct": 0.0,
+            "rss_mb": 5.078,
+            "t": 0.0
+          }
+        ],
+        "status": "PROBED",
+        "tests": {
+          "command": [
+            "/nix/store/yvg3dxx4hl7dn6r0m4vxzvgdw80zngyi-ghc-jvm-native-oracle-9.14/bin/ghc",
+            "--version"
+          ],
+          "exit_code": 0,
+          "failed": 0,
+          "passed": 1,
+          "stderr": "",
+          "stdout": "The Glorious Glasgow Haskell Compilation System, version 9.14 (Stable Haskell Edition)\n",
+          "total": 1
+        },
+        "truncated": false,
+        "variant": "stock",
+        "wall_seconds": 0.059
+      },
+      "stock-stable-ghc": {
+        "app": "simplex-chat",
+        "avg_cpu_pct": 0.0,
+        "build": {
+          "command": [
+            "/nix/store/yvg3dxx4hl7dn6r0m4vxzvgdw80zngyi-ghc-jvm-native-oracle-9.14/bin/ghc",
+            "--version"
+          ],
+          "exit_code": 0,
+          "stderr": "",
+          "stdout": "The Glorious Glasgow Haskell Compilation System, version 9.14 (Stable Haskell Edition)\n",
+          "timed_out": false
+        },
+        "note": "Toolchain availability probe (/nix/store/yvg3dxx4hl7dn6r0m4vxzvgdw80zngyi-ghc-jvm-native-oracle-9.14/bin/ghc --version); a full upstream build per app stays pending per each app blocker.",
+        "peak_cpu_pct": 0.0,
+        "peak_rss_mb": 18.188,
+        "products": [],
+        "samples": [
+          {
+            "cpu_pct": 0.0,
+            "rss_mb": 18.188,
+            "t": 0.0
+          }
+        ],
+        "status": "PROBED",
+        "tests": {
+          "command": [
+            "/nix/store/yvg3dxx4hl7dn6r0m4vxzvgdw80zngyi-ghc-jvm-native-oracle-9.14/bin/ghc",
+            "--version"
+          ],
+          "exit_code": 0,
+          "failed": 0,
+          "passed": 1,
+          "stderr": "",
+          "stdout": "The Glorious Glasgow Haskell Compilation System, version 9.14 (Stable Haskell Edition)\n",
+          "total": 1
+        },
+        "truncated": false,
+        "variant": "stock-stable-ghc",
+        "wall_seconds": 0.059
+      },
+      "temurin-jar": {
+        "app": "simplex-chat",
+        "avg_cpu_pct": 0.0,
+        "build": {
+          "command": [
+            "/usr/bin/java",
+            "-version"
+          ],
+          "exit_code": 1,
+          "stderr": "The operation couldn\u2019t be completed. Unable to locate a Java Runtime.\nPlease visit http://www.java.com for information on installing Java.\n\n",
+          "stdout": "",
+          "timed_out": false
+        },
+        "note": "Toolchain availability probe (/usr/bin/java -version); a full upstream build per app stays pending per each app blocker.",
+        "peak_cpu_pct": 0.0,
+        "peak_rss_mb": 0.0,
+        "products": [],
+        "samples": [
+          {
+            "cpu_pct": 0.0,
+            "rss_mb": 0.0,
+            "t": 0.0
+          }
+        ],
+        "status": "FAIL",
+        "tests": {
+          "command": [
+            "/usr/bin/java",
+            "-version"
+          ],
+          "exit_code": 1,
+          "failed": 1,
+          "passed": 0,
+          "stderr": "The operation couldn\u2019t be completed. Unable to locate a Java Runtime.\nPlease visit http://www.java.com for information on installing Java.\n\n",
+          "stdout": "",
+          "total": 1
+        },
+        "truncated": false,
+        "variant": "temurin-jar",
+        "wall_seconds": 0.061
+      },
+      "temurin-llvm": {
+        "app": "simplex-chat",
+        "avg_cpu_pct": 0.0,
+        "build": {
+          "command": [
+            "/nix/store/yvg3dxx4hl7dn6r0m4vxzvgdw80zngyi-ghc-jvm-native-oracle-9.14/bin/ghc",
+            "--version"
+          ],
+          "exit_code": 0,
+          "stderr": "",
+          "stdout": "The Glorious Glasgow Haskell Compilation System, version 9.14 (Stable Haskell Edition)\n",
+          "timed_out": false
+        },
+        "note": "Toolchain availability probe (/nix/store/yvg3dxx4hl7dn6r0m4vxzvgdw80zngyi-ghc-jvm-native-oracle-9.14/bin/ghc --version); a full upstream build per app stays pending per each app blocker.",
+        "peak_cpu_pct": 0.0,
+        "peak_rss_mb": 10.25,
+        "products": [],
+        "samples": [
+          {
+            "cpu_pct": 0.0,
+            "rss_mb": 10.25,
+            "t": 0.0
+          }
+        ],
+        "status": "PROBED",
+        "tests": {
+          "command": [
+            "/nix/store/yvg3dxx4hl7dn6r0m4vxzvgdw80zngyi-ghc-jvm-native-oracle-9.14/bin/ghc",
+            "--version"
+          ],
+          "exit_code": 0,
+          "failed": 0,
+          "passed": 1,
+          "stderr": "",
+          "stdout": "The Glorious Glasgow Haskell Compilation System, version 9.14 (Stable Haskell Edition)\n",
+          "total": 1
+        },
+        "truncated": false,
+        "variant": "temurin-llvm",
+        "wall_seconds": 0.075
+      },
+      "temurin-ncg": {
+        "app": "simplex-chat",
+        "avg_cpu_pct": 4.9,
+        "build": {
+          "command": [
+            "/nix/store/yvg3dxx4hl7dn6r0m4vxzvgdw80zngyi-ghc-jvm-native-oracle-9.14/bin/ghc",
+            "--version"
+          ],
+          "exit_code": 0,
+          "stderr": "",
+          "stdout": "The Glorious Glasgow Haskell Compilation System, version 9.14 (Stable Haskell Edition)\n",
+          "timed_out": false
+        },
+        "note": "Toolchain availability probe (/nix/store/yvg3dxx4hl7dn6r0m4vxzvgdw80zngyi-ghc-jvm-native-oracle-9.14/bin/ghc --version); a full upstream build per app stays pending per each app blocker.",
+        "peak_cpu_pct": 4.9,
+        "peak_rss_mb": 35.469,
+        "products": [],
+        "samples": [
+          {
+            "cpu_pct": 4.9,
+            "rss_mb": 35.469,
+            "t": 0.0
+          }
+        ],
+        "status": "PROBED",
+        "tests": {
+          "command": [
+            "/nix/store/yvg3dxx4hl7dn6r0m4vxzvgdw80zngyi-ghc-jvm-native-oracle-9.14/bin/ghc",
+            "--version"
+          ],
+          "exit_code": 0,
+          "failed": 0,
+          "passed": 1,
+          "stderr": "",
+          "stdout": "The Glorious Glasgow Haskell Compilation System, version 9.14 (Stable Haskell Edition)\n",
+          "total": 1
+        },
+        "truncated": false,
+        "variant": "temurin-ncg",
+        "wall_seconds": 0.078
+      }
+    }
+  },
   "tool": "run_flagship_apps_matrix.py",
   "tool_version": "1.3",
   "totals": {
