@@ -114,7 +114,9 @@ scanCmds bs off n f
       size <- getU32 bs (off + 4)
       if size < 8 || off + fromIntegral size > B.length bs
         then Left "verifier: bad load-command size"
-        else do
+        else if size `mod` 8 /= 0
+          then Left "verifier: load-command size is not a multiple of 8"
+          else do
           x <- f off cmd (fromIntegral size)
           xs <- scanCmds bs (off + fromIntegral size) (n - 1) f
           Right (x : xs)

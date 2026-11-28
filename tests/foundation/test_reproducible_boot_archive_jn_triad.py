@@ -173,17 +173,21 @@ class BootArchiveJnFiles(unittest.TestCase):
 
 class _BootArchiveJnBase(unittest.TestCase):
     # The environment-identity oracle (validator files + interpreter +
-    # jsonschema closure) only resolves under /nix/store; this runner is
-    # not a store runner, so the gate is stubbed to a feed-order-
-    # independent constant. The same value is returned before and after
-    # validation, so the before/after mutation gate still runs for real,
-    # and receipt minting still refuses as non-store. Every validator,
-    # pin, drift, sorting, and atomic-write gate runs unmodified.
+    # jsonschema closure) only resolves under /nix/store; the gate is
+    # stubbed to a feed-order-independent constant. The same value is
+    # returned before and after validation, so the before/after mutation
+    # gate still runs for real. The stubbed executable/module paths are
+    # hermetic non-store paths (never sys.executable, which IS
+    # store-resident under a nix-managed runner), so receipt minting
+    # refuses deterministically on every host and no
+    # validation-receipt.json is minted here. Every validator, pin,
+    # drift, sorting, and atomic-write gate runs unmodified.
     _FIXED_IDENTITY = {
         "validator_files": {"jstg2/validate.py": "0" * 64},
-        "interpreter": {"executable": sys.executable,
+        "interpreter": {"executable": "/tmp/repro-boot-jn-fake-interp",
                         "version": sys.version},
-        "jsonschema": {"version": "0", "module": sys.executable,
+        "jsonschema": {"version": "0",
+                       "module": "/tmp/repro-boot-jn-fake-jsonschema.py",
                        "closure": [], "uninstalled": []},
     }
 

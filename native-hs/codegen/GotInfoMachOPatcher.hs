@@ -52,6 +52,7 @@ import CodeAtom
   (ArchABI (..), RelocFixup (..), RelocKind (..), CodeAtom (..),
    LinkedImage (..), applyCodeReloc, layoutAtoms, mkAtom, placeAndPatch,
    alignUp)
+import MachOWriter (dylinkerCmdSize)
 import MstgCasHasher (sha256)
 
 -- ---------------------------------------------------------------------------
@@ -590,10 +591,10 @@ buildHeaders dataOff sigOff codeLen nsyms symAbs strAbs strLen sigAbs sigSize tr
   , BB.word32LE (fromIntegral nsyms)
   , BB.word32LE 0
   , BB.byteString (B.replicate 48 0)
-  , BB.word32LE 0xE -- LC_LOAD_DYLINKER
-  , BB.word32LE (fromIntegral (12 + alignUp (length ("/usr/lib/dyld" :: String) + 1) 8))
+  , BB.word32LE 0xE -- LC_LOAD_DYLINKER (whole-command 8-byte multiple)
+  , BB.word32LE (fromIntegral (dylinkerCmdSize ("/usr/lib/dyld" :: String)))
   , BB.word32LE 12
-  , putStrPadded (alignUp (length ("/usr/lib/dyld" :: String) + 1) 8) "/usr/lib/dyld"
+  , putStrPadded (dylinkerCmdSize ("/usr/lib/dyld" :: String) - 12) "/usr/lib/dyld"
   , BB.word32LE 0x1B -- LC_UUID
   , BB.word32LE 24
   , BB.byteString (B.take 16 (B.concat [uuid, B.replicate 16 0]))
@@ -623,7 +624,7 @@ buildHeaders dataOff sigOff codeLen nsyms symAbs strAbs strLen sigAbs sigSize tr
   where
     sizeofcmds :: Int
     sizeofcmds = 72 + (72 + 80) + (72 + 80) + 72 + 48 + 16 + 24 + 80
-      + (12 + alignUp (length ("/usr/lib/dyld" :: String) + 1) 8)
+      + dylinkerCmdSize ("/usr/lib/dyld" :: String)
       + 24 + 24 + 24
       + (24 + alignUp (length ("/usr/lib/libSystem.B.dylib" :: String) + 1) 8)
       + 16

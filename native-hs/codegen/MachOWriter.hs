@@ -19,6 +19,7 @@ module MachOWriter
   , machOSegAlign
   , buildTrie
   , buildTrieMulti
+  , dylinkerCmdSize
   , emitMachODylib
   , emitMachOWithGot
   , patchMachOAtomInPlace
@@ -112,6 +113,17 @@ putStrPadded n s =
 putZeros :: Int -> BB.Builder
 putZeros n = BB.byteString (B.replicate n 0)
 
+-- | @LC_LOAD_DYLINKER@ command size for @path@: the 12-byte
+-- @dylinker_command@ prefix plus the NUL-terminated name, rounded up as a
+-- whole to a multiple of 8. 64-bit load-command sizes must be 8-byte
+-- multiples; rounding the name alone (@12 + alignUp (len + 1) 8@) mints
+-- 28 for @\/usr\/lib\/dyld@, which @otool@ refuses with
+-- @truncated or malformed object (load command cmdsize not a multiple
+-- of 8)@. The name field below is always @dylinkerCmdSize path - 12@
+-- bytes wide.
+dylinkerCmdSize :: String -> Int
+dylinkerCmdSize path = alignUp (12 + length path + 1) 8
+
 -- ------------------------------------------------------------ emission
 
 -- | Emit a complete Mach-O executable.
@@ -141,7 +153,7 @@ emitMachO atoms entry ident = do
       exportsTrieSize = 16
       symtabSize = 24
       dysymtabSize = 80
-      dylinkerSize = 12 + alignUp (length ("/usr/lib/dyld" :: String) + 1) 8
+      dylinkerSize = dylinkerCmdSize ("/usr/lib/dyld" :: String)
       uuidSize = 24
       buildVerSize = 24
       mainSize = 24
@@ -243,7 +255,7 @@ emitMachODylib atoms entry ident = do
       exportsTrieSize = 16
       symtabSize = 24
       dysymtabSize = 80
-      dylinkerSize = 12 + alignUp (length ("/usr/lib/dyld" :: String) + 1) 8
+      dylinkerSize = dylinkerCmdSize ("/usr/lib/dyld" :: String)
       uuidSize = 24
       buildVerSize = 24
       idDylibSize = 24 + alignUp (length ident + 1) 8
@@ -490,9 +502,9 @@ buildHeaders ncmds sizeofcmds textOff rodataOff sigOff nsects codeLen rodataLen 
             , putZeros 48
             -- LC_LOAD_DYLINKER
             , BB.word32LE lcLoadDylinker
-            , BB.word32LE (fromIntegral (12 + alignUp (length ("/usr/lib/dyld" :: String) + 1) 8))
+            , BB.word32LE (fromIntegral (dylinkerCmdSize ("/usr/lib/dyld" :: String)))
             , BB.word32LE 12
-            , putStrPadded (alignUp (length ("/usr/lib/dyld" :: String) + 1) 8) "/usr/lib/dyld"
+            , putStrPadded (dylinkerCmdSize ("/usr/lib/dyld" :: String) - 12) "/usr/lib/dyld"
             -- LC_UUID (content-hash derived; zero while hashing)
             , BB.word32LE lcUuid
             , BB.word32LE 24
@@ -641,9 +653,9 @@ buildHeadersDylib ncmds sizeofcmds textOff rodataOff sigOff nsects codeLen rodat
             , putZeros 48
             -- LC_LOAD_DYLINKER
             , BB.word32LE lcLoadDylinker
-            , BB.word32LE (fromIntegral (12 + alignUp (length ("/usr/lib/dyld" :: String) + 1) 8))
+            , BB.word32LE (fromIntegral (dylinkerCmdSize ("/usr/lib/dyld" :: String)))
             , BB.word32LE 12
-            , putStrPadded (alignUp (length ("/usr/lib/dyld" :: String) + 1) 8) "/usr/lib/dyld"
+            , putStrPadded (dylinkerCmdSize ("/usr/lib/dyld" :: String) - 12) "/usr/lib/dyld"
             -- LC_UUID (content-hash derived; zero while hashing)
             , BB.word32LE lcUuid
             , BB.word32LE 24
@@ -1047,7 +1059,7 @@ emitMachOWithGot atoms entry ident coldBytes gotSyms = do
       exportsTrieSize = 16
       symtabSize = 24
       dysymtabSize = 80
-      dylinkerSize = 12 + alignUp (length ("/usr/lib/dyld" :: String) + 1) 8
+      dylinkerSize = dylinkerCmdSize ("/usr/lib/dyld" :: String)
       uuidSize = 24
       buildVerSize = 24
       mainSize = 24
@@ -1341,9 +1353,9 @@ buildHeadersGot nsectsText textOff rodataOff constOff dataOff sigOff codeLen rod
             , putZeros 48
             -- LC_LOAD_DYLINKER
             , BB.word32LE lcLoadDylinker
-            , BB.word32LE (fromIntegral (12 + alignUp (length ("/usr/lib/dyld" :: String) + 1) 8))
+            , BB.word32LE (fromIntegral (dylinkerCmdSize ("/usr/lib/dyld" :: String)))
             , BB.word32LE 12
-            , putStrPadded (alignUp (length ("/usr/lib/dyld" :: String) + 1) 8) "/usr/lib/dyld"
+            , putStrPadded (dylinkerCmdSize ("/usr/lib/dyld" :: String) - 12) "/usr/lib/dyld"
             -- LC_UUID (content-hash derived; zero while hashing)
             , BB.word32LE lcUuid
             , BB.word32LE 24
@@ -1377,7 +1389,7 @@ buildHeadersGot nsectsText textOff rodataOff constOff dataOff sigOff codeLen rod
         )
     )
   where
-    dylinkerSize = 12 + alignUp (length ("/usr/lib/dyld" :: String) + 1) 8
+    dylinkerSize = dylinkerCmdSize ("/usr/lib/dyld" :: String)
     dylibSize = 24 + alignUp (length ("/usr/lib/libSystem.B.dylib" :: String) + 1) 8
     ncmds = (14 :: Int)
     sizeofcmds =

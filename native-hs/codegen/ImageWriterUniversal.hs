@@ -102,7 +102,7 @@ import Data.Bits ((.&.), (.|.), shiftL, shiftR)
 import Data.List (sortOn)
 import Data.Word (Word32, Word64)
 import ImageWriterUnwindBuildId (decodeFunctionStarts, emitFunctionStarts)
-import MachOWriter (buildTrie)
+import MachOWriter (buildTrie, dylinkerCmdSize)
 import MstgCasHasher (sha256)
 
 -- ------------------------------------------------------------ constants
@@ -395,7 +395,8 @@ emitThinSlice arch code ident = do
   let segAlign = archSegAlign arch
       codeLen = B.length code
       dylinkerPath = "/usr/lib/dyld" :: String
-      dylinkerSize = 12 + alignUp (length dylinkerPath + 1) 8
+      -- Whole-command 8-byte multiple (see 'dylinkerCmdSize').
+      dylinkerSize = dylinkerCmdSize dylinkerPath
       pagezeroSize = 72
       segTextSize = 72 + 80
       segDataSize = 72
@@ -531,7 +532,7 @@ emitThinSlice arch code ident = do
                   , BB.word32LE lcLoadDylinker
                   , BB.word32LE (fromIntegral dylinkerSize)
                   , BB.word32LE 12
-                  , putStrPadded (alignUp (length dylinkerPath + 1) 8) dylinkerPath
+                  , putStrPadded (dylinkerSize - 12) dylinkerPath
                   -- LC_DYLD_EXPORTS_TRIE
                   , BB.word32LE lcDyldExportsTrie
                   , BB.word32LE 16
