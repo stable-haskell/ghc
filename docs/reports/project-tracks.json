@@ -342,7 +342,8 @@
         "pixel-memcmp-memchr-admission: Admission + MemchrIntrinsic memcmp/memchr lowering-chain fix + 12/12 triad (f27064f9f, est 45m / actual 44m, 2026-11-28)",
         "pixel-stderr-normalizer-testlib: align matrix stderr normalizer with upstream testlib + triad (c50b164ad, est 45m / actual 7m, 2026-11-28)",
         "pixel-th-boot-inventory-stage: stage snapshot-absent TH boot inventory (5 modules) + 9/9 triad (96fc9659b, est 45m / actual 24m, 2026-11-28)",
-        "pixel-numeric-o2-archive-contract: pin numeric/should_run O0/O2 archive-closure contract + CarryOverflow residuals (2c339ef29, est 45m / actual 18m, 2026-11-28)"
+        "pixel-numeric-o2-archive-contract: pin numeric/should_run O0/O2 archive-closure contract + CarryOverflow residuals (2c339ef29, est 45m / actual 18m, 2026-11-28)",
+        "pixel-th-quote-mask-compile: blank TH quotation/decl-binder bodies in PureThQuoteMask + 15/15 triad (759e57d6a, est 45m / actual 33m, 2026-11-28)"
       ],
       "engine_pct": 99,
       "evidence": "dynamic: enriched live from docs/reports/testsuite-pixel-normal.json",

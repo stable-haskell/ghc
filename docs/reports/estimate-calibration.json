@@ -1690,6 +1690,19 @@
       "started_at": "2026-11-28T21:44:36+09:00",
       "status": "completed",
       "track_id": "stackage-conformance"
+    },
+    {
+      "actual_min": 33,
+      "completed_at": "2026-11-28T22:17:13+09:00",
+      "delta_min": -12,
+      "est_min": 45,
+      "notes": "Blank TH quotation/decl-binder bodies in PureThQuoteMask + 15/15 triad (759e57d6a)",
+      "ratio": 0.73,
+      "resource_class": "M",
+      "slice_id": "pixel-th-quote-mask-compile",
+      "started_at": "2026-11-28T21:44:36+09:00",
+      "status": "completed",
+      "track_id": "testsuite-pixel"
     }
   ],
   "schema": "estimate-calibration.v1"
