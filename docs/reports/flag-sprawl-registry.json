@@ -6796,13 +6796,13 @@
         },
         {
           "file": "jvm/compiler/src/ghcjvm/compiler/SourceDriver.java",
-          "line": 874,
+          "line": 878,
           "role": "mention",
           "detail": "mention"
         },
         {
           "file": "jvm/compiler/src/ghcjvm/compiler/SourceDriver.java",
-          "line": 877,
+          "line": 881,
           "role": "mention",
           "detail": "mention"
         },
@@ -11207,10 +11207,10 @@
       "rationale": "CI/harness orchestration plumbing that load-bearing workflows depend on (not a user contract; revisit if the workflow retires).",
       "default": "unset",
       "production_reads": 0,
-      "production_mentions": 5,
-      "test_refs": 4,
+      "production_mentions": 9,
+      "test_refs": 6,
       "override_refs": 0,
-      "hot_reads": 5,
+      "hot_reads": 9,
       "first_hot_read": "jvm/compiler/src/ghcjvm/compiler/SourceDriver.java:868",
       "values_seen": [],
       "defining": [
@@ -11221,26 +11221,50 @@
           "detail": "mention"
         },
         {
+          "file": "jvm/compiler/src/ghcjvm/compiler/SourceDriver.java",
+          "line": 870,
+          "role": "mention",
+          "detail": "mention"
+        },
+        {
           "file": "jvm/compiler/src/ghcjvm/compiler/driver/DriverPipeline.java",
-          "line": 313,
+          "line": 319,
+          "role": "mention",
+          "detail": "mention"
+        },
+        {
+          "file": "jvm/compiler/src/ghcjvm/compiler/driver/DriverPipeline.java",
+          "line": 680,
           "role": "mention",
           "detail": "mention"
         },
         {
           "file": "jvm/compiler/src/ghcjvm/compiler/driver/PkgCasDriverCache.java",
-          "line": 36,
+          "line": 37,
           "role": "mention",
           "detail": "mention"
         },
         {
           "file": "jvm/compiler/src/ghcjvm/compiler/driver/PkgCasDriverCache.java",
-          "line": 51,
+          "line": 42,
           "role": "mention",
           "detail": "mention"
         },
         {
           "file": "jvm/compiler/src/ghcjvm/compiler/driver/PkgCasDriverCache.java",
-          "line": 107,
+          "line": 45,
+          "role": "mention",
+          "detail": "mention"
+        },
+        {
+          "file": "jvm/compiler/src/ghcjvm/compiler/driver/PkgCasDriverCache.java",
+          "line": 61,
+          "role": "mention",
+          "detail": "mention"
+        },
+        {
+          "file": "jvm/compiler/src/ghcjvm/compiler/driver/PkgCasDriverCache.java",
+          "line": 121,
           "role": "mention",
           "detail": "mention"
         },
@@ -11265,6 +11289,18 @@
         {
           "file": "tests/foundation/test_pkg_cas_slice4_triad.py",
           "line": 282,
+          "role": "mention",
+          "detail": "mention"
+        },
+        {
+          "file": "tests/foundation/test_pkgcas_p1_default_triad.py",
+          "line": 11,
+          "role": "mention",
+          "detail": "mention"
+        },
+        {
+          "file": "tests/foundation/test_pkgcas_p1_default_triad.py",
+          "line": 260,
           "role": "mention",
           "detail": "mention"
         }
@@ -11518,7 +11554,7 @@
         },
         {
           "file": "scripts/ghc_jvm.py",
-          "line": 2444,
+          "line": 2447,
           "role": "mention",
           "detail": "mention"
         },
@@ -20751,18 +20787,18 @@
       "test_refs": 7,
       "override_refs": 4,
       "hot_reads": 3,
-      "first_hot_read": "jvm/compiler/src/ghcjvm/compiler/driver/DriverPipeline.java:841",
+      "first_hot_read": "jvm/compiler/src/ghcjvm/compiler/driver/DriverPipeline.java:862",
       "values_seen": [],
       "defining": [
         {
           "file": "jvm/compiler/src/ghcjvm/compiler/driver/DriverPipeline.java",
-          "line": 841,
+          "line": 862,
           "role": "mention",
           "detail": "literal"
         },
         {
           "file": "jvm/compiler/src/ghcjvm/compiler/driver/DriverPipeline.java",
-          "line": 845,
+          "line": 866,
           "role": "read",
           "detail": "System.getProperty=false"
         },
@@ -22198,37 +22234,37 @@
         },
         {
           "file": "jvm/compiler/src/ghcjvm/compiler/driver/DriverPipeline.java",
-          "line": 854,
+          "line": 875,
           "role": "mention",
           "detail": "literal"
         },
         {
           "file": "jvm/compiler/src/ghcjvm/compiler/driver/DriverPipeline.java",
-          "line": 891,
+          "line": 912,
           "role": "read",
           "detail": "System.getProperty=unset"
         },
         {
           "file": "jvm/compiler/src/ghcjvm/compiler/driver/DriverPipeline.java",
-          "line": 918,
+          "line": 939,
           "role": "read",
           "detail": "System.getProperty=unset"
         },
         {
           "file": "jvm/compiler/src/ghcjvm/compiler/driver/DriverPipeline.java",
-          "line": 921,
+          "line": 942,
           "role": "override",
           "detail": "setProperty"
         },
         {
           "file": "jvm/compiler/src/ghcjvm/compiler/driver/DriverPipeline.java",
-          "line": 925,
+          "line": 946,
           "role": "override",
           "detail": "clearProperty"
         },
         {
           "file": "jvm/compiler/src/ghcjvm/compiler/driver/DriverPipeline.java",
-          "line": 1034,
+          "line": 1055,
           "role": "override",
           "detail": "-D+const"
         },
@@ -22698,11 +22734,11 @@
       "bucket": "retire-commit-default",
       "rationale": "Experimental pkgCasDir wave/ISO switch: commit to a single default (in-repo default 'unset') and delete the alternate branch plus the property lookup/plumbing in the final hardening pass.",
       "default": "unset",
-      "production_reads": 1,
+      "production_reads": 2,
       "production_mentions": 6,
       "test_refs": 5,
       "override_refs": 0,
-      "hot_reads": 7,
+      "hot_reads": 8,
       "first_hot_read": "jvm/compiler/src/ghcjvm/compiler/SourceDriver.java:527",
       "values_seen": [],
       "defining": [
@@ -22720,31 +22756,37 @@
         },
         {
           "file": "jvm/compiler/src/ghcjvm/compiler/driver/PkgCasDriverCache.java",
-          "line": 104,
+          "line": 118,
           "role": "mention",
           "detail": "const-ref"
         },
         {
           "file": "jvm/compiler/src/ghcjvm/compiler/driver/PkgCasDriverCache.java",
-          "line": 115,
+          "line": 129,
           "role": "mention",
           "detail": "literal"
         },
         {
           "file": "jvm/compiler/src/ghcjvm/compiler/driver/PkgCasDriverCache.java",
-          "line": 181,
+          "line": 195,
           "role": "mention",
           "detail": "const-ref"
         },
         {
           "file": "jvm/compiler/src/ghcjvm/compiler/driver/PkgCasDriverCache.java",
-          "line": 182,
+          "line": 196,
           "role": "mention",
           "detail": "const-ref"
         },
         {
           "file": "jvm/compiler/src/ghcjvm/compiler/driver/PkgCasDriverCache.java",
-          "line": 187,
+          "line": 201,
+          "role": "read",
+          "detail": "System.getProperty=unset"
+        },
+        {
+          "file": "jvm/compiler/src/ghcjvm/compiler/driver/PkgCasDriverCache.java",
+          "line": 246,
           "role": "read",
           "detail": "System.getProperty=unset"
         },

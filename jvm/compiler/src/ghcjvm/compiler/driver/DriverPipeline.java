@@ -184,19 +184,25 @@ public final class DriverPipeline {
       return failed(request, diagnostics, message(e));
     }
 
-    Path tmp = null;
+    Path workStage = null;
     Path publishStage = null;
     Path pruneStage = null;
     try {
-      tmp = Files.createTempDirectory("jvm-unknown-java25-");
+      // WO-P1 zero-/tmp cutover (default-on): every intermediate (the
+      // fresh JSTG export, the quiet GHC -outputdir scratch, the
+      // unverified program jar) lives in an output-adjacent owned
+      // stage, never in /tmp, so default builds succeed with a
+      // read-only or unwritable TMPDIR and create zero
+      // jvm-unknown-java25-* staging directories.
+      workStage = Publish.newPublishStage(request.output(), "work");
       publishStage = Publish.newPublishStage(request.output(), "staging");
-      diagnostics.note("staging", tmp + " + " + publishStage);
+      diagnostics.note("staging", workStage + " + " + publishStage);
 
       SourceCompile.Identity identity =
           SourceCompile.identify(request.sourceSpelling(), request.invocationCwd());
       SourceCompile.checkSpelling(identity, diagnostics);
 
-      Path jstgDir = tmp.resolve("jstg");
+      Path jstgDir = workStage.resolve("jstg");
       // GHC renders -outputdir verbatim in its [i of n] Compiling
       // progress lines, so the spelling is verbosity-dependent: quiet
       // builds keep the owned scratch (rendering is invisible), while
@@ -204,7 +210,7 @@ public final class DriverPipeline {
       // exactly like `ghc --make`), rendering stock-identical relative
       // object paths (testsuite driver:T20030/test2). Scripts parity:
       // scripts/ghc_jvm.py executable_frontend_argv keeps the same rule.
-      Path ghcDir = request.verbose() ? Path.of(".") : tmp.resolve("ghc");
+      Path ghcDir = request.verbose() ? Path.of(".") : workStage.resolve("ghc");
       Files.createDirectories(jstgDir);
       Files.createDirectories(ghcDir);
       // No driver progress chatter in any mode: GHC's own [i of n]
@@ -309,11 +315,12 @@ public final class DriverPipeline {
           return refused(request, diagnostics, e.getMessage());
         }
         Path staged = publishStage.resolve("out.jar");
-        // Slice 4 program cache (opt-in via --pkg-cas-dir /
-        // GHC_JVM_PKG_CAS_DIR, off when unset): a verified hit
-        // restores the exact compiler output and skips the compiler
-        // subprocess; the loader check, publish gate, and publish
-        // below still run over the restored bytes.
+        // WO-P1 default-on program cache (explicit --pkg-cas-dir /
+        // GHC_JVM_PKG_CAS_DIR overrides, output-adjacent
+        // .ghcjvm-pkg-cas by default): a verified hit restores the
+        // exact compiler output and skips the compiler subprocess;
+        // the loader check, publish gate, and publish below still run
+        // over the restored bytes.
         PkgCasReady pkgCasReady = pkgCasBefore(request, resources, userDocs, diagnostics);
         if (pkgCasReady.failure() != null) {
           return failed(request, diagnostics, pkgCasReady.failure());
@@ -370,7 +377,7 @@ public final class DriverPipeline {
         return refused(request, diagnostics, e.getMessage());
       }
 
-      Path programJar = tmp.resolve("program.jar");
+      Path programJar = workStage.resolve("program.jar");
       // See Note [Bound boot archive reuse] in {@code BootArchive}:
       // when the install tree ships a bound prebuilt boot archive,
       // the link lane compiles only the fresh user documents (the
@@ -396,9 +403,10 @@ public final class DriverPipeline {
         diagnostics.note("boot-archive",
             "absent or unbound; ordinary compile owns boot docs");
       }
-      // Slice 4 program cache on the link lane too: a verified hit
-      // restores the exact compiler output; assembly still runs over
-      // the restored bytes, so the final artifact is unchanged.
+      // WO-P1 default-on program cache on the link lane too: a
+      // verified hit restores the exact compiler output; assembly
+      // still runs over the restored bytes, so the final artifact is
+      // unchanged.
       PkgCasReady linkPkgCas = pkgCasBefore(request, resources, freshDocs, diagnostics);
       if (linkPkgCas.failure() != null) {
         return failed(request, diagnostics, linkPkgCas.failure());
@@ -479,9 +487,9 @@ public final class DriverPipeline {
     } catch (IOException e) {
       return failed(request, diagnostics, message(e));
     } finally {
-      if (tmp != null) {
-        Publish.deleteTree(tmp);
-        noteRemains(diagnostics, "tmp", tmp);
+      if (workStage != null) {
+        Publish.deleteTree(workStage);
+        noteRemains(diagnostics, "work stage", workStage);
       }
       if (publishStage != null) {
         Publish.deleteTree(publishStage);
@@ -661,27 +669,40 @@ public final class DriverPipeline {
   /**
    * The outcome of {@link #pkgCasBefore}: a ready attempt, or a
    * failure message when the cache is enabled but unusable. A null
-   * attempt with a null failure is the identity opt-out (unset
-   * directory): the build proceeds exactly as without the cache.
+   * attempt with a null failure is the identity opt-out (explicitly
+   * blank directory spelling): the build proceeds exactly as without
+   * the cache.
    */
   private record PkgCasReady(PkgCasAttempt attempt, String failure) {}
 
   /**
-   * Slice 4 lookup gate. Returns the identity opt-out when no cache
-   * directory is configured; otherwise plans the program entry over
-   * the fresh documents and the discovery boot snapshot, then looks
-   * it up ({@code -fforce-recomp} skips the lookup and repopulates).
-   * Every anomaly becomes a failure message: a corrupt entry fails
-   * the build with its attributed stage, and nothing publishes.
+   * WO-P1 default-on lookup gate. An explicit directory ({@code
+   * --pkg-cas-dir} / {@code GHC_JVM_PKG_CAS_DIR}) wins; an explicitly
+   * blank spelling is the identity opt-out; when both sides are unset
+   * the output-adjacent default ({@link
+   * PkgCasDriverCache#defaultCacheDirFor}) owns the pipeline, so plain
+   * builds hit without any opt-in flag. Otherwise plans the program
+   * entry over the fresh documents and the discovery boot snapshot,
+   * then looks it up ({@code -fforce-recomp} skips the lookup and
+   * repopulates). Every anomaly becomes a failure message: a corrupt
+   * entry fails the build with its attributed stage, and nothing
+   * publishes. (See Note [PkgCas Driver Cache] in {@code
+   * PkgCasDriverCache}.)
    */
   private static PkgCasReady pkgCasBefore(
       SourceDriver.Request request,
       Resources resources,
       List<Path> freshDocs,
       Diagnostics diagnostics) {
-    Optional<Path> dir = PkgCasDriverCache.resolveCacheDir();
-    if (dir.isEmpty()) {
+    Optional<Path> explicit = PkgCasDriverCache.resolveCacheDir();
+    final Path dir;
+    if (explicit.isPresent()) {
+      dir = explicit.get();
+    } else if (PkgCasDriverCache.isExplicitlyDisabled()) {
       return new PkgCasReady(null, null);
+    } else {
+      dir = PkgCasDriverCache.defaultCacheDirFor(request.output());
+      diagnostics.note("pkg-cas", "default cache dir: " + dir);
     }
     try {
       List<String> extraArgs =
@@ -701,10 +722,10 @@ public final class DriverPipeline {
           System.out.flush();
         }
         return new PkgCasReady(
-            new PkgCasAttempt(dir.get(), plan.program(), Optional.empty()), null);
+            new PkgCasAttempt(dir, plan.program(), Optional.empty()), null);
       }
       Optional<byte[]> hit =
-          PkgCasDriverCache.lookupProgram(dir.get(), plan.program().keyHex());
+          PkgCasDriverCache.lookupProgram(dir, plan.program().keyHex());
       diagnostics.note("pkg-cas",
           (hit.isPresent() ? "hit: program " : "miss: program ") + plan.program().keyHex());
       if (request.verbose()) {
@@ -713,7 +734,7 @@ public final class DriverPipeline {
         System.out.flush();
       }
       return new PkgCasReady(
-          new PkgCasAttempt(dir.get(), plan.program(), hit), null);
+          new PkgCasAttempt(dir, plan.program(), hit), null);
     } catch (PkgCasModuleCache.CacheCorruptException e) {
       return new PkgCasReady(null, "pkg-cas cache corrupt: " + e.getMessage());
     } catch (IOException | RuntimeException e) {

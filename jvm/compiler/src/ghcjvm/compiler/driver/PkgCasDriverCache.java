@@ -32,13 +32,21 @@ import java.util.TreeMap;
  * truncated, or skew entry fails the build closed with an attributed
  * stage instead of silently poisoning outputs.
  *
- * <p>Opt-in and default-off: with no directory configured ({@code
- * ghcjvm.pkgCasDir} unset and {@code GHC_JVM_PKG_CAS_DIR} unset or
- * blank) every method below is unreachable from the driver and the
- * build stays byte-identical to the uncached path. {@code -fforce-recomp}
- * (a real GHC flag that rides verbatim to the frontend) bypasses lookup
- * for that build while still repopulating the entry, so the next plain
- * build hits again.
+ * <p>Default-on since the WO-P1 zero-{@code /tmp} cutover: with no
+ * directory configured ({@code ghcjvm.pkgCasDir} unset and {@code
+ * GHC_JVM_PKG_CAS_DIR} unset) the driver owns the pipeline through
+ * the default cache directory ({@link #defaultCacheDirFor}, an
+ * output-adjacent {@code .ghcjvm-pkg-cas} sibling that never touches
+ * {@code /tmp}), so a clean rebuild is a verified entry hit with zero
+ * compiler subprocess invocations. An explicit directory ({@code
+ * --pkg-cas-dir DIR} or {@code GHC_JVM_PKG_CAS_DIR=DIR}) overrides the
+ * default deterministically; an explicitly blank spelling on either
+ * side ({@code --pkg-cas-dir=} is rejected by the CLI, but {@code
+ * GHC_JVM_PKG_CAS_DIR=} or a blank property reaches the driver) is
+ * the explicit opt-out, and every method below is unreachable from the
+ * driver on that path. {@code -fforce-recomp} (a real GHC flag that
+ * rides verbatim to the frontend) bypasses lookup for that build while
+ * still repopulating the entry, so the next plain build hits again.
  *
  * <p>Note [PkgCas Driver Cache]
  * ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
@@ -46,10 +54,16 @@ import java.util.TreeMap;
  * anomaly fails closed before anything publishes:
  *
  * <ol>
- *   <li>Resolution ({@link #resolveCacheDir}): the system property
- *       {@code ghcjvm.pkgCasDir} (set by {@code --pkg-cas-dir}) wins
- *       over the {@code GHC_JVM_PKG_CAS_DIR} environment; a blank
- *       value on both sides is the identity opt-out.</li>
+ *   <li>Resolution ({@link #resolveCacheDir}, {@link
+ *       #isExplicitlyDisabled}, {@link #defaultCacheDirFor}): a
+ *       non-blank system property {@code ghcjvm.pkgCasDir} (set by
+ *       {@code --pkg-cas-dir}) wins, then a non-blank {@code
+ *       GHC_JVM_PKG_CAS_DIR} environment. An explicitly blank spelling
+ *       on either side is the identity opt-out (the driver skips the
+ *       cache exactly as before). When both sides are unset the
+ *       WO-P1 default owns the pipeline through {@link
+ *       #defaultCacheDirFor}: the output-adjacent {@code
+ *       .ghcjvm-pkg-cas} sibling, never {@code /tmp}.</li>
  *   <li>Planning ({@link #planForDocuments}): every fresh document is
  *       hashed, its {@code module.name} and {@code
  *       interface.imports} (module plus interface hash) are parsed,
@@ -197,6 +211,53 @@ public final class PkgCasDriverCache {
       return Optional.empty();
     }
     return Optional.of(Path.of(raw.strip()));
+  }
+
+  /**
+   * The WO-P1 default cache directory for one build: the {@code
+   * .ghcjvm-pkg-cas} sibling of the requested output (same parent
+   * directory, hence the same filesystem, so entry publication stays
+   * an atomic rename). Output-adjacent by construction, so the default
+   * path never stages through {@code /tmp} and never consults {@code
+   * TMPDIR}: a read-only or unwritable {@code TMPDIR} leaves default
+   * builds untouched. Deterministic in the output path, so a repeat
+   * build reuses the same directory and hits. The caller creates the
+   * directory (via the entry store) and fails closed when it is
+   * unwritable; this method itself touches nothing.
+   */
+  public static Path defaultCacheDirFor(Path output) {
+    Objects.requireNonNull(output, "output");
+    Path parent = output.toAbsolutePath().getParent();
+    if (parent == null) {
+      parent = Path.of(".").toAbsolutePath();
+    }
+    return parent.resolve(".ghcjvm-pkg-cas");
+  }
+
+  /**
+   * True when the cache is explicitly disabled: either spelling is set
+   * but blank, while neither spells a directory. A non-blank spelling
+   * on either side names a directory (see {@link #resolveCacheDir})
+   * and is never an opt-out; both sides unset selects the WO-P1
+   * default ({@link #defaultCacheDirFor}), never this opt-out.
+   */
+  public static boolean isExplicitlyDisabled() {
+    return isExplicitlyDisabled(
+        System.getProperty("ghcjvm.pkgCasDir"), System.getenv(ENV_DIR));
+  }
+
+  /**
+   * Pure disablement seam for tests: blank-but-set on either side with
+   * no directory spelled anywhere is the explicit opt-out.
+   */
+  static boolean isExplicitlyDisabled(String propValue, String envValue) {
+    if (propValue != null && !propValue.isBlank()) {
+      return false;
+    }
+    if (envValue != null && !envValue.isBlank()) {
+      return false;
+    }
+    return propValue != null || envValue != null;
   }
 
   /** True when the request carries {@code -fforce-recomp}: skip lookup, repopulate. */

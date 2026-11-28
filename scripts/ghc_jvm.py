@@ -1281,7 +1281,7 @@ def doc_base_separator_bad(doc_base: str) -> bool:
     return not doc_base or "/" in doc_base or "\\" in doc_base or doc_base in (".", "..")
 
 
-def lower_worker(args: argparse.Namespace, tmp: Path, src: Path, user_docs: list[str]) -> int:
+def lower_worker(args: argparse.Namespace, stage: Path, src: Path, user_docs: list[str]) -> int:
     """Opt-in Haskell worker lowering: run the encoder tool on the selected
     exported user document and write the sidecar the Java bridge discovers.
     Returns 0 on success (or when the flag is absent), 1 on build failure,
@@ -1335,7 +1335,7 @@ def lower_worker(args: argparse.Namespace, tmp: Path, src: Path, user_docs: list
         # Production selection: exact qualified identity via the
         # encoder's --worker mode (never the TEST-ONLY short-name CLI).
         r = procgroup.run([str(enc), str(doc), "--worker", unit, module, name, ns],
-                          cwd=str(tmp), timeout=args.timeout,
+                          cwd=str(stage), timeout=args.timeout,
                           env=build_env())
     except subprocess.TimeoutExpired:
         print(f"{DEMO_PROG}: worker-encode timed out", file=sys.stderr)
@@ -1360,7 +1360,7 @@ def lower_worker(args: argparse.Namespace, tmp: Path, src: Path, user_docs: list
     return 0
 
 
-def lower_plan(args: argparse.Namespace, tmp: Path, src: Path, user_docs: list[str]) -> int:
+def lower_plan(args: argparse.Namespace, stage: Path, src: Path, user_docs: list[str]) -> int:
     """Opt-in whole-method plan lowering: run the native plan encoder on the
     selected exported user document and write the sidecar the Java plan
     bridge discovers. Returns 0 on success (or when the flag is absent),
@@ -1430,7 +1430,7 @@ def lower_plan(args: argparse.Namespace, tmp: Path, src: Path, user_docs: list[s
                            "--doc-sha256", hashlib.sha256(doc_bytes).hexdigest(),
                            "--source-sha256", hashlib.sha256(hs.read_bytes()).hexdigest(),
                            "--method-owner", owner, "--method-name", method_name],
-                          cwd=str(tmp), timeout=args.timeout,
+                          cwd=str(stage), timeout=args.timeout,
                           env=build_env())
     except subprocess.TimeoutExpired:
         print(f"{DEMO_PROG}: plan-encode timed out", file=sys.stderr)
@@ -1988,7 +1988,7 @@ def pureth_module_of(source_path: str, source: str) -> str:
 
 
 def executable_frontend_argv(args: argparse.Namespace, tools: dict[str, Path],
-                             src: Path, tmp: Path) -> list[str]:
+                             src: Path, stage: Path) -> list[str]:
     """Frontend argv for the executable pipeline.
 
     The pinned frontend runs with ``--jstg-out``, the bare opt level,
@@ -2049,7 +2049,7 @@ def executable_frontend_argv(args: argparse.Namespace, tools: dict[str, Path],
     # that need silence pass it explicitly (it rides verbatim in the
     # extras), and its absence leaves the frontend's ``ghc``-binary
     # default (verbosity 1, progress only for multi-module builds).
-    fe_argv = [str(tools["frontend"]), "--jstg-out", str(tmp / "jstg"),
+    fe_argv = [str(tools["frontend"]), "--jstg-out", str(stage / "jstg"),
                args.opt, *getattr(args, "extra_frontend_args", []),
                "-no-link", "-outputdir", ".",
                "-i" + str(src.parent), spelling,
@@ -2091,11 +2091,15 @@ def executable_build(args: argparse.Namespace, tools: dict[str, Path], boot_docs
     # filesystem (same dir => same filesystem => atomic os.replace). We
     # never delete a predictable OUT.building we do not own; the previous
     # successful artifact stays untouched until the rename.
+    # WO-P1 zero-/tmp cutover (default-on): the single output-adjacent
+    # stage owns every intermediate (the fresh JSTG export, the
+    # unverified program jar); no jvm-unknown-java25-* /tmp staging
+    # directory is created, so default builds succeed with a read-only
+    # or unwritable TMPDIR and produce byte-identical outputs.
     stage = Path(tempfile.mkdtemp(prefix=out.name + ".staging-", dir=out.parent))
     building = stage / "out.jar"
-    tmp = Path(tempfile.mkdtemp(prefix="jvm-unknown-java25-"))
     try:
-        jstg = tmp / "jstg"
+        jstg = stage / "jstg"
         jstg.mkdir()
         src = Path(args.source).resolve()
         # Pinned GHC dependency handling for the documented local-module
@@ -2117,7 +2121,7 @@ def executable_build(args: argparse.Namespace, tools: dict[str, Path], boot_docs
         # warnings and errors always print (they are diagnostics, not
         # progress). GHC-namespaced extras (upstream TEST_HC_OPTS
         # baseline) ride along verbatim.
-        fe_argv = executable_frontend_argv(args, tools, src, tmp)
+        fe_argv = executable_frontend_argv(args, tools, src, stage)
         # Verbatim: the frontend's exact stdout/stderr reach the caller
         # unframed, and its exit status is the driver's (zero wrapper
         # framing: no "failed: frontend exited N" / "--- stderr ---").
@@ -2141,11 +2145,11 @@ def executable_build(args: argparse.Namespace, tools: dict[str, Path], boot_docs
             print(f"{DEMO_PROG}: frontend produced no JSTG document", file=sys.stderr)
             return 1
         mark("worker-lowering")
-        if lower_worker(args, tmp, src, user_docs) != 0:
+        if lower_worker(args, stage, src, user_docs) != 0:
             return 1
         done("worker-lowering")
         mark("plan-lowering")
-        if lower_plan(args, tmp, src, user_docs) != 0:
+        if lower_plan(args, stage, src, user_docs) != 0:
             return 1
         done("plan-lowering")
         all_docs = [str(p) for p in boot_docs] + user_docs
@@ -2181,7 +2185,7 @@ def executable_build(args: argparse.Namespace, tools: dict[str, Path], boot_docs
                 return 4
             os.replace(building, out)
             return 0
-        prog = tmp / "program.jar"
+        prog = stage / "program.jar"
         # See Note [Bound boot archive reuse] above: when the
         # install tree ships a bound prebuilt boot archive, the
         # link lane compiles only the fresh user documents (the
@@ -2225,7 +2229,6 @@ def executable_build(args: argparse.Namespace, tools: dict[str, Path], boot_docs
         os.replace(building, out)
         return 0
     finally:
-        shutil.rmtree(tmp, ignore_errors=True)
         shutil.rmtree(stage, ignore_errors=True)
 
 
