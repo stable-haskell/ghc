@@ -364,6 +364,7 @@ pInstr bs o = do
     0x87 -> Right (I_I64ShrS, o1)
     0x88 -> Right (I_I64ShrU, o1)
     0x9F -> Right (I_F64Sqrt, o1)
+    0x9A -> Right (I_F64Neg, o1)
     0xA0 -> Right (I_F64Add, o1)
     0xA1 -> Right (I_F64Sub, o1)
     0xA2 -> Right (I_F64Mul, o1)
@@ -373,6 +374,7 @@ pInstr bs o = do
     0xAD -> Right (I_I64ExtendI32U, o1)
     0xB0 -> Right (I_I64TruncSF64, o1)
     0xB9 -> Right (I_F64ConvertSI64, o1)
+    0xBA -> Right (I_F64ConvertUI64, o1)
     _ -> Left ("unsupported opcode: " ++ show b)
   where
     pU con o' = do

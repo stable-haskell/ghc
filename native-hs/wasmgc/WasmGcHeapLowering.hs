@@ -440,6 +440,7 @@ tailSites instr =
     I_F64Mul -> none
     I_F64Div -> none
     I_F64Sqrt -> none
+    I_F64Neg -> none
     I_F64Eq -> none
     I_F64Ne -> none
     I_F64Lt -> none
@@ -447,6 +448,7 @@ tailSites instr =
     I_F64Le -> none
     I_F64Ge -> none
     I_F64ConvertSI64 -> none
+    I_F64ConvertUI64 -> none
     I_I64TruncSF64 -> none
     I_LocalGet _ -> none
     I_LocalSet _ -> none
@@ -675,6 +677,7 @@ checkTailPositions mod_ =
     checkLast _ (I_F64Mul) = Right ()
     checkLast _ (I_F64Div) = Right ()
     checkLast _ (I_F64Sqrt) = Right ()
+    checkLast _ (I_F64Neg) = Right ()
     checkLast _ (I_F64Eq) = Right ()
     checkLast _ (I_F64Ne) = Right ()
     checkLast _ (I_F64Lt) = Right ()
@@ -682,6 +685,7 @@ checkTailPositions mod_ =
     checkLast _ (I_F64Le) = Right ()
     checkLast _ (I_F64Ge) = Right ()
     checkLast _ (I_F64ConvertSI64) = Right ()
+    checkLast _ (I_F64ConvertUI64) = Right ()
     checkLast _ (I_I64TruncSF64) = Right ()
     checkLast _ (I_LocalGet _) = Right ()
     checkLast _ (I_LocalSet _) = Right ()

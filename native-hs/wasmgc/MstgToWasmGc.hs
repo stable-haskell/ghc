@@ -4,13 +4,16 @@
 --
 -- Supported subset (fail closed with @refuse-wasmgc: ...@ otherwise):
 --
--- * Binder rep spellings: @int@ (also @int8\/16\/32\/64@, @word*@)
---   becomes @i64@; @fun@ becomes a @funcref@ of a resolved signature
---   (the common one-argument shape is @$SigI64 = func(i64)->(i64)@);
---   @ref:\<TyConName\>@ becomes @(ref null $Ty_\<name\>)@; @ref:ByteArr@
---   and @ref:MutVar@ denote the array\/mutvar types below. Constructor
---   field sorts come from the constructor's @FieldReps@ layout with the
---   same convention (only self-recursive @ref@ fields are supported).
+-- * Binder rep spellings: @int@ (also @int8\/16\/32\/64@, @word*@,
+--   @char@) becomes @i64@; @double@ (and @float@, widened — see
+--   Note [Float widening]) becomes @f64@; @fun@ becomes a @funcref@
+--   of a resolved signature (the common one-argument shape is
+--   @$SigI64 = func(i64)->(i64)@); @ref:\<TyConName\>@ becomes
+--   @(ref null $Ty_\<name\>)@; @ref:ByteArr@ and @ref:MutVar@ denote
+--   the array\/mutvar types below. Constructor field sorts come from
+--   the constructor's @FieldReps@ layout with the same convention
+--   (only self-recursive @ref@ fields are supported, plus @i64@ and
+--   @f64@ scalar fields).
 -- * Types: one leading recursive group holding @$Closure@ (index 0),
 --   @$Thunk@ (index 1), then per tycon @$Ty_\<name\>@ followed by its
 --   @$Con_\<name\>@ entries in declaration order, then @$ByteArr@
@@ -32,9 +35,15 @@
 --   agree (a global function in a higher-order position compiles to
 --   @ref.func@ and is listed in the declarative element segment).
 -- * Expressions: 'MLit' number literals (@int@-family decimal) and
---   decimal 'CharLit' become @i64.const@; 'MVar'; saturated
---   'MApp'\/'MDirectCall'\/'MPureRecCall'; arithmetic 'MOp' 'MPrimOp'
---   in @+#,-#,*,==#,/=#,<#,<=#,>#,>=#,negateInt#@; 'MCase' over an
+--   decimal 'CharLit' become @i64.const@; @double@\/@float@ bit-pattern
+--   literals ('DoubleBits'\/'FloatBits') become @f64.const@; 'MVar';
+--   saturated 'MApp'\/'MDirectCall'\/'MPureRecCall'; single-result
+--   'MOp' 'MPrimOp' in the Tier-3 families (see
+--   Note [Tier-3 primop families]): @Int#@\/@Word#@\/@Int64#@\/@Word64#@
+--   arithmetic, bitwise, shifts, comparisons and conversions on @i64@
+--   lanes, @Double#@\/@Float#@ arithmetic, comparisons and conversions
+--   on @f64@ lanes; multi-result primops (@quotRemInt#@, @plusWord2#@,
+--   @quotRemWord#@, ...) are refused; 'MCase' over an
 --   @i64@ scrutinee with 'MLitAlt' plus a trailing 'MDefaultAlt'
 --   ('MPrimAlt' is accepted the same way); 'MCase' 'MAlgAlt' with
 --   'MDataAlt' plus a trailing 'MDefaultAlt' over declared constructors
@@ -49,7 +58,11 @@
 --   'MCon'\/'MRegionVirtualCon'\/'MAllocCon' construction (@struct.new@
 --   with the tag followed by the fields); 'MSpeculativeEval' compiles
 --   the fast branch; 'MChargeBytes' and 'MTick' compile the body;
---   tail 'MUnboxedReturn' yields multi-value results.
+--   tail 'MUnboxedReturn' yields multi-value results. Unboxed tuple
+--   and sum constructors are declared with @UnboxedLayout@ (see
+--   Note [Unboxed layouts in WasmGC]): declarations are accepted and
+--   arity-checked, values only flow through 'MUnboxedReturn' \/
+--   'MMultiAlt' lanes, and every heap use is refused.
 -- * Intrinsics ('MPrimOp' spellings outside the evaluator's vocabulary,
 --   parity-exempt by design): @wasmByteArrayNew#@, @wasmByteArraySet#@
 --   (leaves @i64@ 0), @wasmByteArrayGet#@, @wasmByteArrayLen#@,
@@ -69,10 +82,13 @@
 --  -carried bindings sound.
 -- * 'MStringItem' items are ignored. Everything else (foreign calls,
 --   'MPrimCall', 'MManagedSlice', 'MMakeHaskellWeak', 'MTmcLoop',
---   'MSimdCountedLoop', unknown primops, unknown constructors\/tycons,
---   non-tail 'MUnboxedReturn' outside 'MMultiAlt', recursive or
---   multi-binding lets, 'MLetNoEscape', 'MPolyAlt', unbound variables,
---   global data used as values) is refused.
+--   'MSimdCountedLoop', unknown primops, multi-result primops, unknown
+--   constructors\/tycons, unboxed constructors in heap positions
+--   ('MCon', 'MAllocCon', 'MRegionVirtualCon', 'MConRhs', 'MSelector',
+--   'MAllocSelector', algebraic data alternatives), over-budget
+--   unboxed lanes, non-tail 'MUnboxedReturn' outside 'MMultiAlt',
+--   recursive or multi-binding lets, 'MLetNoEscape', 'MPolyAlt',
+--   unbound variables, global data used as values) is refused.
 --
 -- Output is deterministic: type indices follow declaration order,
 -- functions follow top-level order (then synthetics), signatures are
@@ -85,7 +101,9 @@ import qualified Data.Map.Strict as Map
 import qualified Data.Set as Set
 import Data.Char (isDigit)
 import Data.List (nub)
-import Data.Word (Word32)
+import Data.Word (Word32, Word64)
+import GHC.Float (castWord32ToFloat, castWord64ToDouble)
+import Numeric (readHex)
 import MstgJsFfiSites
   ( JsImportEntry (..)
   , jsImportModule
@@ -140,6 +158,65 @@ import WasmGcAst
 
 -- ------------------------------------------------------------ utilities
 
+-- Note [Tier-3 primop families]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- Tier-3 (primop breadth) lowers every single-result GHC 9.14 scalar
+-- primop that fits the two supported lanes, verified name-by-name
+-- against @ghc-prim@: @Int#@/@Word#@/@Int64#@/@Word64#@ arithmetic,
+-- bitwise, shifts, comparisons and conversions on the @i64@ lane, and
+-- @Double#@/@Float#@ arithmetic, comparisons and conversions on the
+-- @f64@ lane. The table ('primSpec') is data-driven: each entry names
+-- its arity, operand lane, result lane and a pure fragment emitter, so
+-- adding a primop is adding a row. Multi-result primops (@quotRemInt#@,
+-- @plusWord2#@, @quotRemWord#@, ...) stay refused: 'MOp' produces one
+-- 'ValType' and unboxed multi-results only flow through
+-- 'MUnboxedReturn' (see Note [Unboxed layouts in WasmGC]).
+--
+-- Quotient semantics: 'quotInt#'/'remInt#' (and the @Int64#@ twins)
+-- guard the @minBound \`quot\` (-1)@ overflow with an explicit
+-- @if@: divisor @-1@ takes the @0 - n@ (quotient) or @0@ (remainder)
+-- branch, which matches Haskell exactly. A zero divisor still traps
+-- (@i64.div_s@/@rem_s@), which the 'WasmGcSimOracle' reports as a
+-- run failure: fail closed, documented, never silently miscompiled.
+-- Unsigned division traps only on zero. Shifts mask the count @mod 64@
+-- (wasm semantics); the @unchecked*@ primops permit any out-of-range
+-- behaviour, so masking is a valid implementation choice.
+-- Re-emitted divisor fragments stay pure: int-lane argument code is
+-- @const@, @local.get@ or an idempotent memo force, so evaluating the
+-- divisor twice cannot change the value.
+--
+-- Note [Quotient guards]
+-- ~~~~~~~~~~~~~~~~~~~~~~
+-- The signed-quotient guard duplicates the divisor fragment (once for
+-- the @-1@ test, once for the division). That is sound because
+-- 'cmpIntArg' fragments are effect-free: literals compile to
+-- @i64.const@, variables to @local.get@ (or an idempotent memoized
+-- thunk force, which is value-stable after the first run), so the
+-- second evaluation observes the same value.
+--
+-- Note [Float widening]
+-- ~~~~~~~~~~~~~~~~~~~~~
+-- @Float#@ rides the @f64@ lane (widened), mirroring the JVM backend's
+-- @DoubleLane@ for @float@ ('JvmPrimopLower.laneOfRep'). Every
+-- @f32@-representable value is exactly representable in @f64@, so
+-- comparisons and conversions of @Float#@ values are exact; only
+-- @Float#@ arithmetic rounds once (in @f64@) instead of rounding to
+-- @f32@ after every operation.
+--
+-- Note [Unboxed layouts in WasmGC]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- 'MstgOpt' classifies unboxed tuple and sum constructors with
+-- @UnboxedLayout "tuple"@\/@"sum"@. Declarations are accepted and
+-- recorded in 'teUnboxedArity'; values only flow through the
+-- multi-value paths ('MUnboxedReturn' scrutinees and results,
+-- 'MMultiAlt' cases), where lane sorts come from the use-site binders
+-- and the declaration only contributes its rep arity. Every heap use
+-- ('MCon', 'MAllocCon', 'MRegionVirtualCon', 'MConRhs', 'MSelector',
+-- 'MAllocSelector', algebraic data alternatives) is refused, since an
+-- unboxed value has no heap descriptor. 'conKindOf' is the single
+-- discriminator; 'heapFieldsOf' gates heap paths and 'conLaneArity'
+-- gates multi-value paths.
+
 -- | Fail closed with the mandated refusal prefix.
 refuse :: String -> Either String a
 refuse reason = Left ("refuse-wasmgc: " ++ reason)
@@ -172,11 +249,228 @@ intRepSpellings =
 isIntRep :: MstgRep -> Bool
 isIntRep (MstgRep spelling) = spelling `elem` intRepSpellings
 
-arithPrimops :: [(String, Int)]
-arithPrimops =
-  [("+#", 2), ("-#", 2), ("*#", 2), ("==#", 2), ("/=#", 2)
-  , ("<#", 2), ("<=#", 2), (">#", 2), (">=#", 2), ("negateInt#", 1)
-  ]
+-- See Note [Tier-3 primop families].
+data PrimLane = LaneI64 | LaneF64
+  deriving (Eq, Show)
+
+-- | One Tier-3 primop: operand lanes, result lane and a pure
+-- emitter over the compiled operand fragments (arity is checked
+-- before emission, so the fallthrough arm is unreachable by
+-- construction and fails closed with a trap).
+data PrimSpec = PrimSpec
+  { psLanes :: [PrimLane]
+  , psResult :: ValType
+  , psEmit :: [[Instr]] -> [Instr]
+  }
+
+-- | Operand count of a Tier-3 primop.
+psArity :: PrimSpec -> Int
+psArity = length . psLanes
+
+unary :: ([Instr] -> [Instr]) -> [[Instr]] -> [Instr]
+unary f [a] = f a
+unary _ _ = [I_Unreachable]
+
+binary :: ([Instr] -> [Instr] -> [Instr]) -> [[Instr]] -> [Instr]
+binary f [a, b] = f a b
+binary _ _ = [I_Unreachable]
+
+binI64 :: Instr -> [Instr] -> [Instr] -> [Instr]
+binI64 op a b = a ++ b ++ [op]
+
+cmpI64 :: Instr -> [Instr] -> [Instr] -> [Instr]
+cmpI64 op a b = a ++ b ++ [op, I_I64ExtendI32U]
+
+binF64 :: Instr -> [Instr] -> [Instr] -> [Instr]
+binF64 op a b = a ++ b ++ [op]
+
+cmpF64 :: Instr -> [Instr] -> [Instr] -> [Instr]
+cmpF64 op a b = a ++ b ++ [op, I_I64ExtendI32U]
+
+-- | Masked narrow-word arithmetic (@plusWord8#@ etc.): the operation
+-- followed by the width mask, which implements wraparound exactly.
+narrowBin :: Integer -> Instr -> [Instr] -> [Instr] -> [Instr]
+narrowBin mask op a b = a ++ b ++ [op, I_I64Const mask, I_I64And]
+
+narrowMask :: Integer -> [Instr] -> [Instr]
+narrowMask mask a = a ++ [I_I64Const mask, I_I64And]
+
+-- | Signed quotient/remainder with the @minBound \`quot\` (-1)@
+-- overflow guard (see Note [Quotient guards]). The @then@ fragment
+-- computes the guarded result, the @else@ fragment divides.
+guardDivS :: [Instr] -> [Instr] -> [Instr] -> [Instr] -> [Instr]
+guardDivS thenCode divOp n d =
+  d ++ [I_I64Const (-1), I_I64Eq, I_If (BT_Val VT_I64) thenCode (n ++ d ++ divOp)]
+
+quotS :: [Instr] -> [Instr] -> [Instr]
+quotS n d = guardDivS ([I_I64Const 0] ++ n ++ [I_I64Sub]) [I_I64DivS] n d
+
+remS :: [Instr] -> [Instr] -> [Instr]
+remS n d = guardDivS [I_I64Const 0] [I_I64RemS] n d
+
+negI64 :: [Instr] -> [Instr]
+negI64 a = [I_I64Const 0] ++ a ++ [I_I64Sub]
+
+notI64 :: [Instr] -> [Instr]
+notI64 a = a ++ [I_I64Const (-1), I_I64Xor]
+
+-- | Sign-extending narrow (@narrow8Int#@ etc.): shift the low @w@
+-- bits to the top and arithmetic-shift back.
+narrowS :: Integer -> [Instr] -> [Instr]
+narrowS width a =
+  a ++ [I_I64Const (64 - width), I_I64Shl, I_I64Const (64 - width), I_I64ShrS]
+
+-- See Note [Tier-3 primop families]: every name verified against
+-- @ghc-prim@ of the pinned GHC. @Word#@ bitwise operators are
+-- @Word#@-typed since GHC 9.14; @Double#@ arithmetic uses the @##@
+-- spellings; @Float#@ rides @f64@ (see Note [Float widening]).
+primSpec :: String -> Maybe PrimSpec
+primSpec name = lookup name table
+  where
+    i2 = PrimSpec [LaneI64, LaneI64] VT_I64
+    i1 = PrimSpec [LaneI64] VT_I64
+    f2 = PrimSpec [LaneF64, LaneF64] VT_F64
+    f1 = PrimSpec [LaneF64] VT_F64
+    g2 = PrimSpec [LaneF64, LaneF64] VT_I64
+    i2f = PrimSpec [LaneI64] VT_F64
+    f2i = PrimSpec [LaneF64] VT_I64
+    table =
+      [ ("+#", i2 (binary (binI64 I_I64Add)))
+      , ("-#", i2 (binary (binI64 I_I64Sub)))
+      , ("*#", i2 (binary (binI64 I_I64Mul)))
+      , ("==#", i2 (binary (cmpI64 I_I64Eq)))
+      , ("/=#", i2 (binary (cmpI64 I_I64Ne)))
+      , ("<#", i2 (binary (cmpI64 I_I64LtS)))
+      , ("<=#", i2 (binary (cmpI64 I_I64LeS)))
+      , (">#", i2 (binary (cmpI64 I_I64GtS)))
+      , (">=#", i2 (binary (cmpI64 I_I64GeS)))
+      , ("negateInt#", i1 (unary negI64))
+      , ("quotInt#", i2 (binary quotS))
+      , ("remInt#", i2 (binary remS))
+      , ("uncheckedIShiftL#", i2 (binary (binI64 I_I64Shl)))
+      , ("uncheckedIShiftRA#", i2 (binary (binI64 I_I64ShrS)))
+      , ("uncheckedIShiftRL#", i2 (binary (binI64 I_I64ShrU)))
+      , ("narrow8Int#", i1 (unary (narrowS 8)))
+      , ("narrow16Int#", i1 (unary (narrowS 16)))
+      , ("narrow32Int#", i1 (unary (narrowS 32)))
+      , ("chr#", i1 (unary id))
+      , ("ord#", i1 (unary id))
+      , ("eqChar#", i2 (binary (cmpI64 I_I64Eq)))
+      , ("neChar#", i2 (binary (cmpI64 I_I64Ne)))
+      , ("ltChar#", i2 (binary (cmpI64 I_I64LtS)))
+      , ("leChar#", i2 (binary (cmpI64 I_I64LeS)))
+      , ("gtChar#", i2 (binary (cmpI64 I_I64GtS)))
+      , ("geChar#", i2 (binary (cmpI64 I_I64GeS)))
+      , ("int2Word#", i1 (unary id))
+      , ("word2Int#", i1 (unary id))
+      , ("plusWord#", i2 (binary (binI64 I_I64Add)))
+      , ("minusWord#", i2 (binary (binI64 I_I64Sub)))
+      , ("timesWord#", i2 (binary (binI64 I_I64Mul)))
+      , ("quotWord#", i2 (binary (binI64 I_I64DivU)))
+      , ("remWord#", i2 (binary (binI64 I_I64RemU)))
+      , ("and#", i2 (binary (binI64 I_I64And)))
+      , ("or#", i2 (binary (binI64 I_I64Or)))
+      , ("xor#", i2 (binary (binI64 I_I64Xor)))
+      , ("not#", i1 (unary notI64))
+      , ("uncheckedShiftL#", i2 (binary (binI64 I_I64Shl)))
+      , ("uncheckedShiftRL#", i2 (binary (binI64 I_I64ShrU)))
+      , ("eqWord#", i2 (binary (cmpI64 I_I64Eq)))
+      , ("neWord#", i2 (binary (cmpI64 I_I64Ne)))
+      , ("ltWord#", i2 (binary (cmpI64 I_I64LtU)))
+      , ("leWord#", i2 (binary (cmpI64 I_I64LeU)))
+      , ("gtWord#", i2 (binary (cmpI64 I_I64GtU)))
+      , ("geWord#", i2 (binary (cmpI64 I_I64GeU)))
+      , ("plusInt64#", i2 (binary (binI64 I_I64Add)))
+      , ("subInt64#", i2 (binary (binI64 I_I64Sub)))
+      , ("timesInt64#", i2 (binary (binI64 I_I64Mul)))
+      , ("quotInt64#", i2 (binary quotS))
+      , ("remInt64#", i2 (binary remS))
+      , ("negateInt64#", i1 (unary negI64))
+      , ("eqInt64#", i2 (binary (cmpI64 I_I64Eq)))
+      , ("neInt64#", i2 (binary (cmpI64 I_I64Ne)))
+      , ("ltInt64#", i2 (binary (cmpI64 I_I64LtS)))
+      , ("leInt64#", i2 (binary (cmpI64 I_I64LeS)))
+      , ("gtInt64#", i2 (binary (cmpI64 I_I64GtS)))
+      , ("geInt64#", i2 (binary (cmpI64 I_I64GeS)))
+      , ("intToInt64#", i1 (unary id))
+      , ("int64ToInt#", i1 (unary id))
+      , ("plusWord64#", i2 (binary (binI64 I_I64Add)))
+      , ("subWord64#", i2 (binary (binI64 I_I64Sub)))
+      , ("timesWord64#", i2 (binary (binI64 I_I64Mul)))
+      , ("quotWord64#", i2 (binary (binI64 I_I64DivU)))
+      , ("remWord64#", i2 (binary (binI64 I_I64RemU)))
+      , ("eqWord64#", i2 (binary (cmpI64 I_I64Eq)))
+      , ("neWord64#", i2 (binary (cmpI64 I_I64Ne)))
+      , ("ltWord64#", i2 (binary (cmpI64 I_I64LtU)))
+      , ("leWord64#", i2 (binary (cmpI64 I_I64LeU)))
+      , ("gtWord64#", i2 (binary (cmpI64 I_I64GtU)))
+      , ("geWord64#", i2 (binary (cmpI64 I_I64GeU)))
+      , ("int64ToWord64#", i1 (unary id))
+      , ("word64ToInt64#", i1 (unary id))
+      , ("word64ToWord#", i1 (unary id))
+      , ("wordToWord64#", i1 (unary id))
+      , ("narrow8Word#", i1 (unary (narrowMask 0xFF)))
+      , ("narrow16Word#", i1 (unary (narrowMask 0xFFFF)))
+      , ("narrow32Word#", i1 (unary (narrowMask 0xFFFFFFFF)))
+      , ("word8ToWord#", i1 (unary id))
+      , ("word16ToWord#", i1 (unary id))
+      , ("word32ToWord#", i1 (unary id))
+      , ("plusWord8#", i2 (binary (narrowBin 0xFF I_I64Add)))
+      , ("plusWord16#", i2 (binary (narrowBin 0xFFFF I_I64Add)))
+      , ("plusWord32#", i2 (binary (narrowBin 0xFFFFFFFF I_I64Add)))
+      , ("subWord8#", i2 (binary (narrowBin 0xFF I_I64Sub)))
+      , ("subWord16#", i2 (binary (narrowBin 0xFFFF I_I64Sub)))
+      , ("subWord32#", i2 (binary (narrowBin 0xFFFFFFFF I_I64Sub)))
+      , ("timesWord8#", i2 (binary (narrowBin 0xFF I_I64Mul)))
+      , ("timesWord16#", i2 (binary (narrowBin 0xFFFF I_I64Mul)))
+      , ("timesWord32#", i2 (binary (narrowBin 0xFFFFFFFF I_I64Mul)))
+      , ("andWord8#", i2 (binary (binI64 I_I64And)))
+      , ("orWord8#", i2 (binary (binI64 I_I64Or)))
+      , ("xorWord8#", i2 (binary (binI64 I_I64Xor)))
+      , ("notWord8#", i1 (unary notI64))
+      , ("eqWord8#", i2 (binary (cmpI64 I_I64Eq)))
+      , ("neWord8#", i2 (binary (cmpI64 I_I64Ne)))
+      , ("ltWord8#", i2 (binary (cmpI64 I_I64LtU)))
+      , ("leWord8#", i2 (binary (cmpI64 I_I64LeU)))
+      , ("gtWord8#", i2 (binary (cmpI64 I_I64GtU)))
+      , ("geWord8#", i2 (binary (cmpI64 I_I64GeU)))
+      , ("andWord16#", i2 (binary (binI64 I_I64And)))
+      , ("orWord16#", i2 (binary (binI64 I_I64Or)))
+      , ("xorWord16#", i2 (binary (binI64 I_I64Xor)))
+      , ("ltWord16#", i2 (binary (cmpI64 I_I64LtU)))
+      , ("ltWord32#", i2 (binary (cmpI64 I_I64LtU)))
+      , ("+##", f2 (binary (binF64 I_F64Add)))
+      , ("-##", f2 (binary (binF64 I_F64Sub)))
+      , ("*##", f2 (binary (binF64 I_F64Mul)))
+      , ("/##", f2 (binary (binF64 I_F64Div)))
+      , ("negateDouble#", f1 (unary (++ [I_F64Neg])))
+      , ("sqrtDouble#", f1 (unary (++ [I_F64Sqrt])))
+      , ("==##", g2 (binary (cmpF64 I_F64Eq)))
+      , ("/=##", g2 (binary (cmpF64 I_F64Ne)))
+      , ("<##", g2 (binary (cmpF64 I_F64Lt)))
+      , ("<=##", g2 (binary (cmpF64 I_F64Le)))
+      , (">##", g2 (binary (cmpF64 I_F64Gt)))
+      , (">=##", g2 (binary (cmpF64 I_F64Ge)))
+      , ("int2Double#", i2f (unary (++ [I_F64ConvertSI64])))
+      , ("double2Int#", f2i (unary (++ [I_I64TruncSF64])))
+      , ("word2Double#", i2f (unary (++ [I_F64ConvertUI64])))
+      , ("plusFloat#", f2 (binary (binF64 I_F64Add)))
+      , ("minusFloat#", f2 (binary (binF64 I_F64Sub)))
+      , ("timesFloat#", f2 (binary (binF64 I_F64Mul)))
+      , ("divideFloat#", f2 (binary (binF64 I_F64Div)))
+      , ("negateFloat#", f1 (unary (++ [I_F64Neg])))
+      , ("eqFloat#", g2 (binary (cmpF64 I_F64Eq)))
+      , ("neFloat#", g2 (binary (cmpF64 I_F64Ne)))
+      , ("ltFloat#", g2 (binary (cmpF64 I_F64Lt)))
+      , ("leFloat#", g2 (binary (cmpF64 I_F64Le)))
+      , ("gtFloat#", g2 (binary (cmpF64 I_F64Gt)))
+      , ("geFloat#", g2 (binary (cmpF64 I_F64Ge)))
+      , ("int2Float#", i2f (unary (++ [I_F64ConvertSI64])))
+      , ("float2Int#", f2i (unary (++ [I_I64TruncSF64])))
+      , ("word2Float#", i2f (unary (++ [I_F64ConvertUI64])))
+      , ("float2Double#", f1 (unary id))
+      , ("double2Float#", f1 (unary id))
+      ]
 
 intrinsicArgCounts :: [(String, Int)]
 intrinsicArgCounts =
@@ -191,6 +485,7 @@ intrinsicArgCounts =
 -- higher-order position; every other case is concrete.
 data RawSort
   = RInt
+  | RDouble
   | RRefTy MstgIdent
   | RByteArr
   | RMutVar
@@ -202,6 +497,8 @@ data RawSort
 parseRep :: MstgRep -> Either String RawSort
 parseRep rep@(MstgRep spelling)
   | isIntRep rep = Right RInt
+  | spelling == "char" = Right RInt
+  | spelling == "double" || spelling == "float" = Right RDouble
   | spelling == "fun" = Right RRawFun
   | spelling == "ref:ByteArr" = Right RByteArr
   | spelling == "ref:MutVar" = Right RMutVar
@@ -231,12 +528,46 @@ data TypeEnv = TypeEnv
   , teConTycon :: Map.Map MstgIdent MstgIdent
   , teConTag :: Map.Map MstgIdent Integer
   , teConFields :: Map.Map MstgIdent [RawSort]
+  , teUnboxedArity :: Map.Map MstgIdent Integer
   , teTyIdx :: Map.Map MstgIdent Word32
   , teTyByName :: Map.Map String MstgIdent
   , teRecGroup :: RecGroup
   , teByteArrIdx :: Word32
   , teMutVarIdx :: Word32
   } deriving (Show)
+
+-- See Note [Unboxed layouts in WasmGC].
+data ConKind
+  = HeapCon [RawSort]
+  | UnboxedCon Integer
+  deriving (Eq, Show)
+
+-- | Classify a constructor: heap constructors carry their field
+-- sorts, unboxed tuple\/sum constructors carry their declared rep
+-- arity. Unknown constructors fail closed.
+conKindOf :: TypeEnv -> MstgIdent -> Either String ConKind
+conKindOf te con = case Map.lookup con (teUnboxedArity te) of
+  Just arity -> Right (UnboxedCon arity)
+  Nothing -> HeapCon <$> orRefuse (Map.lookup con (teConFields te)) ("unknown constructor: " ++ show con)
+
+-- | Heap field sorts, refusing unboxed constructors (which have no
+-- heap descriptor) with a dedicated message.
+heapFieldsOf :: TypeEnv -> MstgIdent -> Either String [RawSort]
+heapFieldsOf te con = do
+  kind <- conKindOf te con
+  case kind of
+    HeapCon fields -> Right fields
+    UnboxedCon _ ->
+      refuse ("unboxed constructor cannot be heap-allocated: " ++ show con)
+
+-- | Multi-value lane arity: heap constructors contribute their field
+-- count, unboxed constructors their declared rep arity.
+conLaneArity :: TypeEnv -> MstgIdent -> Either String Integer
+conLaneArity te con = do
+  kind <- conKindOf te con
+  case kind of
+    HeapCon fields -> Right (fromIntegral (length fields))
+    UnboxedCon arity -> Right arity
 
 normalizeRawByName :: Map.Map String MstgIdent -> RawSort -> RawSort
 normalizeRawByName tyByName (RRefTy ident)
@@ -259,17 +590,24 @@ mutI32Field = FieldType True (ST_Val VT_I32)
 mutI64Field :: FieldType
 mutI64Field = FieldType True (ST_Val VT_I64)
 
+f64Field :: FieldType
+f64Field = FieldType False (ST_Val VT_F64)
+
 -- | Build the leading recursive group: @$Closure@, @$Thunk@, then per
 -- tycon its base followed by constructors in tycon order, then
 -- @$ByteArr@ and @$MutVar@.
 buildTypeEnv :: MstgModule -> Either String TypeEnv
 buildTypeEnv mod_ = do
   conInfos <- mapM (conInfo tyMap) (mstgDataCons mod_)
-  let fieldMap = Map.fromList [(con, fields) | (con, _, _, fields) <- conInfos]
-      parentMap = Map.fromList [(con, ty) | (con, ty, _, _) <- conInfos]
-      -- Ordered entries: per tycon its base, then its constructors.
+  let fieldMap = Map.fromList [(con, fields) | (con, _, _, Just fields, _) <- conInfos]
+      parentMap = Map.fromList [(con, ty) | (con, ty, _, _, _) <- conInfos]
+      -- Unboxed constructors carry no fields; only their rep arity.
+      unboxedMap = Map.fromList [(con, arity) | (con, _, _, _, Just arity) <- conInfos]
+      -- Ordered entries: per tycon its base, then its heap
+      -- constructors (unboxed constructors get no heap index).
       entries = concatMap tyEntries (mstgTyCons mod_)
-      tyEntries (MstgTyCon ty pairs) = Right ty : [Left con | (con, _) <- pairs]
+      tyEntries (MstgTyCon ty pairs) =
+        Right ty : [Left con | (con, _) <- pairs, Map.notMember con unboxedMap]
       assignIdx _ [] = []
       assignIdx next (entry : rest) = (entry, next) : assignIdx (next + 1) rest
       idxOf = Map.fromList (assignIdx 2 entries)
@@ -293,8 +631,9 @@ buildTypeEnv mod_ = do
     TypeEnv
       { teConIdx = conIdx
       , teConTycon = parentMap
-      , teConTag = Map.fromList [(con, tag) | (con, _, tag, _) <- conInfos]
+      , teConTag = Map.fromList [(con, tag) | (con, _, tag, _, _) <- conInfos]
       , teConFields = fieldMap
+      , teUnboxedArity = unboxedMap
       , teTyIdx = tyIdx
       , teTyByName = tyByName
       , teRecGroup = RecGroup full
@@ -324,21 +663,32 @@ buildTypeEnv mod_ = do
         return (SubType True [parentIdx] (CT_Struct (i32Field : fieldTypes)))
     fieldType tyIdx field = case field of
       RInt -> Right i64Field
+      RDouble -> Right f64Field
       RRefTy other -> case Map.lookup other tyIdx of
         Just idx -> Right (FieldType False (ST_Val (VT_Ref (RefType True (HT_Var idx)))))
         Nothing -> refuse ("unknown tycon in field layout: " ++ show other)
-      _ -> refuse "only int and self-recursive ref fields supported in layouts"
+      RByteArr -> refuse "only int, double and self-recursive ref fields supported in layouts"
+      RMutVar -> refuse "only int, double and self-recursive ref fields supported in layouts"
+      RExtern -> refuse "only int, double and self-recursive ref fields supported in layouts"
+      RRawFun -> refuse "only int, double and self-recursive ref fields supported in layouts"
+    -- See Note [Unboxed layouts in WasmGC].
     conInfo tys (MstgDataCon con ty tag arity layout) = do
       _ <- orRefuse (Map.lookup ty tys) ("constructor parent tycon not declared: " ++ show con)
-      fields <- case layout of
-        FieldReps reps -> map (normalizeRawByName tyByName) <$> mapM parseRep reps
-        UnboxedLayout _ -> refuse ("unboxed-layout constructors unsupported: " ++ show con)
-      _ <- case length fields == fromIntegral arity of
-        True -> Right ()
-        False -> refuse ("constructor rep arity disagrees with field count: " ++ show con)
-      mapM_ (checkSelfField ty con) fields
-      return (con, ty, tag, fields)
+      case layout of
+        FieldReps reps -> do
+          fields <- map (normalizeRawByName tyByName) <$> mapM parseRep reps
+          _ <- case length fields == fromIntegral arity of
+            True -> Right ()
+            False -> refuse ("constructor rep arity disagrees with field count: " ++ show con)
+          mapM_ (checkSelfField ty con) fields
+          return (con, ty, tag, Just fields, Nothing)
+        UnboxedLayout kind -> case kind of
+          "tuple" -> Right (con, ty, tag, Nothing, Just arity)
+          "sum" -> Right (con, ty, tag, Nothing, Just arity)
+          _ -> refuse ("unsupported unboxed layout: " ++ kind ++ " for constructor: " ++ show con)
     checkSelfField ty con field = case field of
+      RInt -> Right ()
+      RDouble -> Right ()
       RRefTy other
         | other == ty -> Right ()
         | otherwise -> refuse ("only self-recursive ref fields supported: " ++ show con)
@@ -346,7 +696,6 @@ buildTypeEnv mod_ = do
       RMutVar -> refuse ("only self-recursive ref fields supported: " ++ show con)
       RExtern -> refuse ("externref fields unsupported in constructor layouts: " ++ show con)
       RRawFun -> refuse ("higher-order fields unsupported: " ++ show con)
-      _ -> Right ()
 
 -- ------------------------------------------------------------ functions
 
@@ -582,7 +931,7 @@ rawValueSorts
   -> MstgExpr
   -> Either String [RawSort]
 rawValueSorts te callee env expr = case expr of
-  MLit lit -> litSort lit >> Right [RInt]
+  MLit lit -> (: []) <$> litRaw lit
   MVar ident -> (: []) <$> rawVar env ident
   MApp fun _ -> callee fun
   MDirectCall fun _ _ -> callee fun
@@ -628,10 +977,11 @@ rawValueSorts te callee env expr = case expr of
       Just raw -> Right raw
       Nothing -> refuse ("unbound variable: " ++ show ident)
     rawConSort con = do
+      _ <- heapFieldsOf te con
       parent <- orRefuse (Map.lookup con (teConTycon te)) ("unknown constructor: " ++ show con)
       return (RRefTy parent)
     rawFieldSort con field = do
-      fields <- orRefuse (Map.lookup con (teConFields te)) ("unknown constructor: " ++ show con)
+      fields <- heapFieldsOf te con
       case field >= 0 && field < length fields of
         True -> Right (fields !! field)
         False -> refuse "selector field out of range"
@@ -649,17 +999,27 @@ rawValueSorts te callee env expr = case expr of
         [single] -> Right single
         _ -> refuse "let-bound right-hand side must produce exactly one value"
     rawOpSorts op resReps = case op of
-      MPrimOp name
-        | name `elem` map fst arithPrimops -> Right [RInt]
-        | name == "wasmByteArrayNew#" -> Right [RByteArr]
-        | name == "wasmByteArraySet#" -> Right [RInt]
-        | name == "wasmByteArrayGet#" -> Right [RInt]
-        | name == "wasmByteArrayLen#" -> Right [RInt]
-        | name == "mutVarNew#" -> Right [RMutVar]
-        | name == "mutVarRead#" -> Right [RInt]
-        | name == "mutVarWrite#" -> Right [RInt]
-        | otherwise -> refuse ("unsupported primop: " ++ name)
-      _ | isJavascriptOp op -> jsResSorts resReps
+      MPrimOp name -> case primSpec name of
+        Just spec -> case psResult spec of
+          VT_I64 -> Right [RInt]
+          VT_F64 -> Right [RDouble]
+          VT_I32 -> refuse "internal: Tier-3 primop result is not a scalar lane"
+          VT_Ref _ -> refuse "internal: Tier-3 primop result is not a scalar lane"
+        Nothing
+          | name == "wasmByteArrayNew#" -> Right [RByteArr]
+          | name == "wasmByteArraySet#" -> Right [RInt]
+          | name == "wasmByteArrayGet#" -> Right [RInt]
+          | name == "wasmByteArrayLen#" -> Right [RInt]
+          | name == "mutVarNew#" -> Right [RMutVar]
+          | name == "mutVarRead#" -> Right [RInt]
+          | name == "mutVarWrite#" -> Right [RInt]
+          | otherwise -> refuse ("unsupported primop: " ++ name)
+      MPrimCall _ _ -> refuse "foreign calls and primcalls are unsupported"
+      MForeignDynamic _ _
+        | isJavascriptOp op -> jsResSorts resReps
+        | otherwise -> refuse "foreign calls and primcalls are unsupported"
+      MForeignStatic _ _ _ _
+        | isJavascriptOp op -> jsResSorts resReps
         | otherwise -> refuse "foreign calls and primcalls are unsupported"
     jsResSorts resReps = do
       sorts <- mapM (rawOfVal te Map.empty <=< jsLaneOfRep) resReps
@@ -683,14 +1043,24 @@ inferArmEnv te scrutSorts binder altType (MstgAlt altCon binders _) =
   case altType of
     MPrimAlt _ -> do
       _ <- litBinders binders
-      return [(binderIdent binder, RInt)]
+      raw <- case scrutSorts of
+        [single] -> Right single
+        _ -> refuse "primitive case scrutinee must produce one int or double"
+      case raw of
+        RInt -> return [(binderIdent binder, RInt)]
+        RDouble -> return [(binderIdent binder, RDouble)]
+        RRefTy _ -> refuse "primitive case scrutinee must produce one int or double"
+        RByteArr -> refuse "primitive case scrutinee must produce one int or double"
+        RMutVar -> refuse "primitive case scrutinee must produce one int or double"
+        RExtern -> refuse "primitive case scrutinee must produce one int or double"
+        RRawFun -> refuse "primitive case scrutinee must produce one int or double"
     MPolyAlt -> refuse "MPolyAlt is unsupported"
     MAlgAlt tycon -> do
       _ <- orRefuse (Map.lookup tycon (teTyIdx te)) ("unknown tycon: " ++ show tycon)
       let base = [(binderIdent binder, RRefTy tycon)]
       extra <- case altCon of
         MDataAlt con -> do
-          fields <- orRefuse (Map.lookup con (teConFields te)) ("unknown constructor: " ++ show con)
+          fields <- heapFieldsOf te con
           parent <- orRefuse (Map.lookup con (teConTycon te)) ("unknown constructor: " ++ show con)
           _ <- case parent == tycon of
             True -> Right ()
@@ -725,8 +1095,8 @@ multiScrutLanes
   -> Either String [RawSort]
 multiScrutLanes te callee env arity scrut = case scrut of
   MUnboxedReturn con args -> do
-    fields <- orRefuse (Map.lookup con (teConFields te)) ("unknown constructor: " ++ show con)
-    _ <- case length args == length fields of
+    laneArity <- conLaneArity te con
+    _ <- case fromIntegral (length args) == laneArity of
       True -> Right ()
       False -> refuse "unboxed return arity disagrees with constructor fields"
     _ <- case fromIntegral (length args) == arity of
@@ -743,7 +1113,7 @@ multiScrutLanes te callee env arity scrut = case scrut of
         True -> Right lanes
         False -> refuse "multi arity disagrees with callee result lane count"
     laneRaw arg = case arg of
-      MLitArg lit -> litSort lit >> Right RInt
+      MLitArg lit -> litRaw lit
       MVarArg ident -> case Map.lookup ident env of
         Just raw -> Right raw
         Nothing -> refuse ("unbound variable: " ++ show ident)
@@ -763,8 +1133,8 @@ multiLaneEnv te callee env arity scrut (MstgAlt altCon binders _) = do
   _ <- case altCon of
     MDefaultAlt -> Right ()
     MDataAlt con -> do
-      fields <- orRefuse (Map.lookup con (teConFields te)) ("unknown constructor: " ++ show con)
-      case fromIntegral (length fields) == arity of
+      laneArity <- conLaneArity te con
+      case laneArity == arity of
         True -> Right ()
         False -> refuse "multi-value data alternative arity disagrees with constructor fields"
     _ -> refuse "multi-value case wants a single default or data alternative"
@@ -786,8 +1156,8 @@ tailLanes
   -> Either String (Maybe [RawSort])
 tailLanes te callee env expr = case expr of
   MUnboxedReturn con args -> do
-    fields <- orRefuse (Map.lookup con (teConFields te)) ("unknown constructor: " ++ show con)
-    _ <- case length args == length fields of
+    laneArity <- conLaneArity te con
+    _ <- case fromIntegral (length args) == laneArity of
       True -> Right ()
       False -> refuse "unboxed return arity disagrees with constructor fields"
     Just <$> mapM (laneRaw env) args
@@ -831,7 +1201,7 @@ tailLanes te callee env expr = case expr of
         True -> Right sorts
         False -> refuse "mstg-jsffi: multi-value JavaScript results are unsupported"
     laneRaw env0 arg = case arg of
-      MLitArg lit -> litSort lit >> Right RInt
+      MLitArg lit -> litRaw lit
       MVarArg ident -> case Map.lookup ident env0 of
         Just raw -> Right raw
         Nothing -> refuse ("unbound variable: " ++ show ident)
@@ -950,10 +1320,10 @@ classifyLet te callee liftBind key binder rhs = case rhs of
   MThunk sub -> classifyThunk sub
   MSingleEntry sub -> classifyThunk sub
   MConRhs _ con _ _ -> do
-    _ <- orRefuse (Map.lookup con (teConFields te)) ("unknown constructor: " ++ show con)
+    _ <- heapFieldsOf te con
     return LCPlain
   MSelector field con _ -> do
-    fields <- orRefuse (Map.lookup con (teConFields te)) ("unknown constructor: " ++ show con)
+    fields <- heapFieldsOf te con
     _ <- case field >= 0 && field < length fields of
       True -> Right ()
       False -> refuse "selector field out of range"
@@ -1066,12 +1436,13 @@ collectWalk te rawRes defs globOf liftBind key = do
             | null cargs -> singleRaw (rawValueSorts te walkCallee env cbody)
             | otherwise -> Right RRawFun
           MConRhs _ con _ _ -> do
+            _ <- heapFieldsOf te con
             parent <- orRefuse (Map.lookup con (teConTycon te)) ("unknown constructor: " ++ show con)
             return (RRefTy parent)
           MThunk sub -> singleRaw (rawValueSorts te walkCallee env sub)
           MSingleEntry sub -> singleRaw (rawValueSorts te walkCallee env sub)
           MSelector field con _ -> do
-            fields <- orRefuse (Map.lookup con (teConFields te)) ("unknown constructor: " ++ show con)
+            fields <- heapFieldsOf te con
             case field >= 0 && field < length fields of
               True -> Right (fields !! field)
               False -> refuse "selector field out of range"
@@ -1541,17 +1912,23 @@ buildLayout ctx classMap thunkNames cyclic key globBase = do
       case cls of
         LCPlain -> case rhs of
           MConRhs _ con _ _ -> do
+            _ <- heapFieldsOf te con
             parent <- orRefuse (Map.lookup con (teConTycon te)) ("unknown constructor: " ++ show con)
             (st1, _) <- allocStack st0 binder =<< concreteSort te (RRefTy parent)
             walkLay st1 body
           MSelector field con _ -> do
-            fields <- orRefuse (Map.lookup con (teConFields te)) ("unknown constructor: " ++ show con)
+            fields <- heapFieldsOf te con
             _ <- case field >= 0 && field < length fields of
               True -> Right ()
               False -> refuse "selector field out of range"
             _ <- case fields !! field of
               RRawFun -> refuse "higher-order fields unsupported"
-              _ -> Right ()
+              RInt -> Right ()
+              RDouble -> Right ()
+              RRefTy _ -> Right ()
+              RByteArr -> Right ()
+              RMutVar -> Right ()
+              RExtern -> Right ()
             (st1, _) <- allocStack st0 binder =<< concreteSort te (fields !! field)
             walkLay st1 body
           _ -> refuse "internal: plain let over unexpected right-hand side"
@@ -1611,11 +1988,6 @@ buildLayout ctx classMap thunkNames cyclic key globBase = do
           walkLay st1 rhs
         _ -> refuse "multi-value case wants a single alternative"
       otherAlt -> do
-        rawScrut <- case otherAlt of
-          MPrimAlt _ -> Right [RInt]
-          MAlgAlt tycon -> do
-            _ <- orRefuse (Map.lookup tycon (teTyIdx te)) ("unknown tycon: " ++ show tycon)
-            return [RRefTy tycon]
         _ <- case alts of
           [] -> refuse "case needs at least one alternative"
           _ -> Right ()
@@ -1626,6 +1998,17 @@ buildLayout ctx classMap thunkNames cyclic key globBase = do
             _ -> refuse "case needs a trailing default alternative"
         st1 <- walkLay st scrut
         rawEnv <- rawEnvOf st1
+        let rawCallee ident = layCallee st1 ident >>= mapM (rawOfVal te idxToRaw)
+        rawScrut <- case otherAlt of
+          MPrimAlt _ -> do
+            sorts <- rawValueSorts te rawCallee rawEnv scrut
+            case sorts of
+              [RInt] -> Right [RInt]
+              [RDouble] -> Right [RDouble]
+              _ -> refuse "primitive case scrutinee must produce one int or double"
+          MAlgAlt tycon -> do
+            _ <- orRefuse (Map.lookup tycon (teTyIdx te)) ("unknown tycon: " ++ show tycon)
+            return [RRefTy tycon]
         scrutRaw <- case rawScrut of
           [single] -> Right single
           _ -> refuse "case scrutinee must produce exactly one sort"
@@ -1646,7 +2029,12 @@ buildLayout ctx classMap thunkNames cyclic key globBase = do
       _ <- checkBinderRep binder raw
       _ <- case raw of
         RRawFun -> refuse "higher-order binders only in parameter positions"
-        _ -> Right ()
+        RInt -> Right ()
+        RDouble -> Right ()
+        RRefTy _ -> Right ()
+        RByteArr -> Right ()
+        RMutVar -> Right ()
+        RExtern -> Right ()
       sort <- concreteSort te raw
       (st1, _) <- allocStack st binder sort
       foldExt st1 binderMap rest
@@ -1765,7 +2153,40 @@ checkTail env sorts tail
 litInt :: MstgLit -> Either String Integer
 litInt (NumberLit _ text) = orRefuse (parseDecimal text) ("bad number literal: " ++ text)
 litInt (CharLit text) = orRefuse (parseDecimal text) ("bad char literal: " ++ text)
-litInt _ = refuse "only int-family and char literals are supported"
+litInt (DoubleBits bits) = refuse ("double literal is not an integer: " ++ bits)
+litInt (FloatBits bits) = refuse ("float literal is not an integer: " ++ bits)
+litInt NullAddrLit = refuse "null address literal is not an integer"
+litInt (RubbishLit _) = refuse "rubbish literals are unsupported"
+litInt (LabelLit _ _) = refuse "label literals are unsupported"
+litInt (StringLit _) = refuse "string literals are unsupported"
+
+-- | Decode a floating literal to a 'Double': 'DoubleBits' holds 16
+-- hex digits of the IEEE-754 binary64 pattern, 'FloatBits' 8 hex
+-- digits of the binary32 pattern (exactly representable in 'Double').
+-- Int-family and char literals convert exactly.
+litDouble :: MstgLit -> Either String Double
+litDouble (DoubleBits bits) = castWord64ToDouble <$> hexBits 16 bits
+litDouble (FloatBits bits) = do
+  w64 <- hexBits 8 bits
+  return (realToFrac (castWord32ToFloat (fromIntegral w64 :: Word32)))
+litDouble (NumberLit typ text)
+  | MstgRep typ `elem` map MstgRep intRepSpellings =
+      fromIntegral <$> orRefuse (parseDecimal text) ("bad number literal: " ++ text)
+  | otherwise = refuse ("unsupported number literal type: " ++ typ)
+litDouble (CharLit text) =
+  fromIntegral <$> orRefuse (parseDecimal text) ("bad char literal: " ++ text)
+litDouble NullAddrLit = refuse "null address literal is not a double"
+litDouble (RubbishLit _) = refuse "rubbish literals are unsupported"
+litDouble (LabelLit _ _) = refuse "label literals are unsupported"
+litDouble (StringLit _) = refuse "string literals are unsupported"
+
+-- | Decode an exact-width hex bit pattern (see 'litDouble').
+hexBits :: Int -> String -> Either String Word64
+hexBits width bits = case (length bits == width, readHex bits) of
+  (True, [(w, "")]) | w <= limit -> Right w
+  _ -> refuse ("bad float bits: " ++ bits)
+  where
+    limit = if width == 8 then 0xFFFFFFFF else 0xFFFFFFFFFFFFFFFF
 
 -- | Caller-side memoization force sequence: 0 claims and evaluates,
 -- 1 traps as a black hole, 2 reads the cached value.
@@ -1812,7 +2233,28 @@ cmpIntArg ctx env arg = case arg of
     (code, sort) <- cmpVar ctx env ident
     case sort of
       VT_I64 -> Right code
-      _ -> refuse "argument sort disagrees (expected int)"
+      VT_I32 -> refuse "argument sort disagrees (expected int)"
+      VT_F64 -> refuse "argument sort disagrees (expected int)"
+      VT_Ref _ -> refuse "argument sort disagrees (expected int)"
+
+-- | One argument expected to be @f64@ (see Note [Float widening]).
+cmpDblArg :: Ctx -> Env -> MstgArg -> Either String [Instr]
+cmpDblArg ctx env arg = case arg of
+  MLitArg lit -> (: []) . I_F64Const <$> litDouble lit
+  MVarArg ident -> do
+    (code, sort) <- cmpVar ctx env ident
+    case sort of
+      VT_F64 -> Right code
+      VT_I32 -> refuse "argument sort disagrees (expected double)"
+      VT_I64 -> refuse "argument sort disagrees (expected double)"
+      VT_Ref _ -> refuse "argument sort disagrees (expected double)"
+
+-- | Compile one primop operand against its Tier-3 lane
+-- (see Note [Tier-3 primop families]).
+cmpPrimLane :: Ctx -> Env -> PrimLane -> MstgArg -> Either String [Instr]
+cmpPrimLane ctx env lane = case lane of
+  LaneI64 -> cmpIntArg ctx env
+  LaneF64 -> cmpDblArg ctx env
 
 -- | One argument expected to be exactly the given reference sort
 -- (null literals are accepted for nullable sorts).
@@ -1850,6 +2292,7 @@ resolveCallTarget ctx env fun
 cmpCallArg :: Ctx -> Env -> ValType -> MstgArg -> Either String [Instr]
 cmpCallArg ctx env expected arg = case expected of
   VT_I64 -> cmpIntArg ctx env arg
+  VT_F64 -> cmpDblArg ctx env arg
   VT_Ref (RefType True _) -> cmpRefArg ctx env expected arg
   VT_Ref (RefType False (HT_Var sigIdx)) -> case arg of
     MVarArg ident
@@ -1899,36 +2342,28 @@ cmpCall ctx env fun args tail = do
       | results == envResults env = (argCode ++ [ret], results)
       | otherwise = (argCode ++ plain ++ [I_Return], results)
 
--- | Compile an arithmetic primop or an effect intrinsic.
+-- | Compile a Tier-3 primop (see Note [Tier-3 primop families]) or an
+-- effect intrinsic.
 cmpOp :: Ctx -> Env -> MstgOp -> [MstgArg] -> [MstgRep] -> Bool -> Either String ([Instr], [ValType])
 cmpOp ctx env op args resReps tail = case op of
-  _ | isJavascriptOp op -> cmpJsCall ctx env op args resReps tail
-  MPrimOp name -> case lookup name arithPrimops of
-    Just arity -> do
-      _ <- checkCount arity
-      argCode <- concat <$> mapM (cmpIntArg ctx env) args
-      code <- case name of
-        "+#" -> Right [I_I64Add]
-        "-#" -> Right [I_I64Sub]
-        "*#" -> Right [I_I64Mul]
-        "==#" -> Right [I_I64Eq, I_I64ExtendI32U]
-        "/=#" -> Right [I_I64Ne, I_I64ExtendI32U]
-        "<#" -> Right [I_I64LtS, I_I64ExtendI32U]
-        "<=#" -> Right [I_I64LeS, I_I64ExtendI32U]
-        ">#" -> Right [I_I64GtS, I_I64ExtendI32U]
-        ">=#" -> Right [I_I64GeS, I_I64ExtendI32U]
-        "negateInt#" -> Right [I_I64Const 0]
-        _ -> refuse ("unsupported primop: " ++ name)
-      _ <- checkTail env [VT_I64] tail
-      case name of
-        "negateInt#" -> return (code ++ argCode ++ [I_I64Sub], [VT_I64])
-        _ -> return (argCode ++ code, [VT_I64])
+  MPrimOp name -> case primSpec name of
+    Just spec -> do
+      _ <- checkCount (psArity spec)
+      frags <- mapM (uncurry (cmpPrimLane ctx env)) (zip (psLanes spec) args)
+      _ <- checkTail env [psResult spec] tail
+      return (psEmit spec frags, [psResult spec])
     Nothing -> case lookup name intrinsicArgCounts of
       Just arity -> do
         _ <- checkCount arity
         cmpIntrinsic ctx env name args tail
       Nothing -> refuse ("unsupported primop: " ++ name)
-  _ -> refuse "foreign calls and primcalls are unsupported"
+  MPrimCall _ _ -> refuse "foreign calls and primcalls are unsupported"
+  MForeignDynamic _ _
+    | isJavascriptOp op -> cmpJsCall ctx env op args resReps tail
+    | otherwise -> refuse "foreign calls and primcalls are unsupported"
+  MForeignStatic _ _ _ _
+    | isJavascriptOp op -> cmpJsCall ctx env op args resReps tail
+    | otherwise -> refuse "foreign calls and primcalls are unsupported"
   where
     checkCount arity = case length args == arity of
       True -> Right ()
@@ -2021,8 +2456,8 @@ cmpIntrinsic ctx env name args tail = do
 cmpCon :: Ctx -> Env -> MstgIdent -> [MstgArg] -> Bool -> Either String ([Instr], [ValType])
 cmpCon ctx env con args tail = do
   let te = cxTe ctx
+  fields <- heapFieldsOf te con
   cidx <- orRefuse (Map.lookup con (teConIdx te)) ("unknown constructor: " ++ show con)
-  fields <- orRefuse (Map.lookup con (teConFields te)) ("unknown constructor: " ++ show con)
   tag <- orRefuse (Map.lookup con (teConTag te)) ("unknown constructor: " ++ show con)
   parent <- orRefuse (Map.lookup con (teConTycon te)) ("unknown constructor: " ++ show con)
   _ <- case length args == length fields of
@@ -2039,8 +2474,8 @@ cmpCon ctx env con args tail = do
 cmpSel :: Ctx -> Env -> Int -> MstgIdent -> MstgArg -> Bool -> Either String ([Instr], [ValType])
 cmpSel ctx env field con scrut tail = do
   let te = cxTe ctx
+  fields <- heapFieldsOf te con
   cidx <- orRefuse (Map.lookup con (teConIdx te)) ("unknown constructor: " ++ show con)
-  fields <- orRefuse (Map.lookup con (teConFields te)) ("unknown constructor: " ++ show con)
   _ <- case field >= 0 && field < length fields of
     True -> Right ()
     False -> refuse "selector field out of range"
@@ -2050,7 +2485,9 @@ cmpSel ctx env field con scrut tail = do
       (code, sort) <- cmpVar ctx env ident
       case sort of
         VT_Ref _ -> Right code
-        _ -> refuse "selector scrutinee must be a reference"
+        VT_I32 -> refuse "selector scrutinee must be a reference"
+        VT_I64 -> refuse "selector scrutinee must be a reference"
+        VT_F64 -> refuse "selector scrutinee must be a reference"
     MLitArg NullAddrLit -> do
       parent <- orRefuse (Map.lookup con (teConTycon te)) ("unknown constructor: " ++ show con)
       pidx <- orRefuse (Map.lookup parent (teTyIdx te)) ("unknown tycon: " ++ show parent)
@@ -2060,22 +2497,37 @@ cmpSel ctx env field con scrut tail = do
   let cast = I_RefCast (RefType False (HT_Var cidx))
   return (scrutCode ++ [cast, I_StructGet cidx (fromIntegral field + 1)], [fieldSort])
 
--- | Compile an @i64@ case: the scrutinee is bound, then literal
--- tests plus a required trailing default chain as nested ifs.
+-- | Compile a primitive case: the scrutinee is bound, then literal
+-- tests plus a required trailing default chain as nested ifs. Both
+-- @i64@ (integer) and @f64@ (double, see Note [Float widening])
+-- scrutinees are supported with lane-matching literals.
 cmpPrimCase :: Ctx -> Env -> MstgExpr -> MstgBinder -> [MstgAlt] -> Bool -> Either String ([Instr], [ValType])
 cmpPrimCase ctx env scrut binder alts tail = do
-  _ <- checkBinderRep binder RInt
-  binderIdx <- stackIdxOf ctx env binder VT_I64
   (litAlts, defAlt) <- splitAlts alts
   (scrutCode, scrutSorts) <- cmpExpr ctx env scrut False
-  _ <- case scrutSorts of
-    [VT_I64] -> Right ()
-    _ -> refuse "integer case scrutinee must produce one int"
-  resultT <- singleResult env tail
-  base <- cmpDefaultArm ctx env defAlt binderIdx VT_I64 resultT tail
-  chain <- foldr (wrapLit binderIdx resultT) (Right base) litAlts
+  lane <- case scrutSorts of
+    [VT_I64] -> do
+      _ <- checkBinderRep binder RInt
+      return LaneI64
+    [VT_F64] -> do
+      _ <- checkBinderRep binder RDouble
+      return LaneF64
+    _ -> refuse "primitive case scrutinee must produce one int or double"
+  binderIdx <- stackIdxOf ctx env binder (laneSort lane)
+  (defCode, defSorts) <- cmpExpr ctx env (altRhs defAlt) tail
+  resultT <- case tail of
+    True -> singleResult env True
+    False -> case defSorts of
+      [sort] -> Right sort
+      _ -> refuse "default alternative must produce exactly one value"
+  base <- cmpDefaultArmCode ctx env (altBinders defAlt) binderIdx (laneSort lane) resultT (defCode, defSorts)
+  chain <- foldr (wrapLit lane binderIdx resultT) (Right base) litAlts
   return (scrutCode ++ [I_LocalSet binderIdx] ++ chain, [resultT])
   where
+    laneSort LaneI64 = VT_I64
+    laneSort LaneF64 = VT_F64
+    altRhs (MstgAlt _ _ rhs) = rhs
+    altBinders (MstgAlt _ binders _) = binders
     splitAlts [] = refuse "case needs at least one alternative"
     splitAlts xs = case last xs of
       MstgAlt MDefaultAlt _ _ -> do
@@ -2083,28 +2535,54 @@ cmpPrimCase ctx env scrut binder alts tail = do
         return (lits, last xs)
       _ -> refuse "case needs a trailing default alternative"
     checkLit (MstgAlt (MLitAlt lit) [] rhs) = do
-      n <- litInt lit
-      return (n, rhs)
+      key <- case laneOfLit lit of
+        Just key -> Right key
+        Nothing -> refuse "literal alternative sort disagrees with scrutinee"
+      return (key, rhs)
     checkLit _ = refuse "literal alternative binds no variables"
-    wrapLit binderIdx resultT (val, rhs) restM = do
+    laneOfLit lit = case lit of
+      NumberLit typ _
+        | MstgRep typ `elem` map MstgRep intRepSpellings -> Just (Left lit)
+        | otherwise -> Nothing
+      CharLit _ -> Just (Left lit)
+      DoubleBits _ -> Just (Right lit)
+      FloatBits _ -> Just (Right lit)
+      NullAddrLit -> Nothing
+      RubbishLit _ -> Nothing
+      LabelLit _ _ -> Nothing
+      StringLit _ -> Nothing
+    wrapLit LaneI64 binderIdx resultT (Left lit, rhs) restM = do
+      n <- litInt lit
+      wrapEq binderIdx resultT [I_I64Const n, I_I64Eq] rhs restM
+    wrapLit LaneF64 binderIdx resultT (Right lit, rhs) restM = do
+      x <- litDouble lit
+      wrapEq binderIdx resultT [I_F64Const x, I_F64Eq] rhs restM
+    wrapLit _ _ _ _ _ = refuse "literal alternative sort disagrees with scrutinee"
+    wrapEq binderIdx resultT test rhs restM = do
       rest <- restM
       (rhsCode, rhsSorts) <- cmpExpr ctx env rhs tail
       _ <- case rhsSorts == [resultT] of
         True -> Right ()
         False -> refuse "case alternatives disagree"
-      return [I_LocalGet binderIdx, I_I64Const val, I_I64Eq, I_If (BT_Val resultT) rhsCode rest]
+      return ([I_LocalGet binderIdx] ++ test ++ [I_If (BT_Val resultT) rhsCode rest])
 
 -- | Compile the default arm: optionally bind the scrutinee value,
 -- then the right-hand side.
 cmpDefaultArm :: Ctx -> Env -> MstgAlt -> Word32 -> ValType -> ValType -> Bool -> Either String [Instr]
 cmpDefaultArm ctx env (MstgAlt _ binders rhs) binderIdx scrutSort resultT tail = do
+  (rhsCode, rhsSorts) <- cmpExpr ctx env rhs tail
+  cmpDefaultArmCode ctx env binders binderIdx scrutSort resultT (rhsCode, rhsSorts)
+
+-- | Bind the default alternative around already-compiled code (used
+-- when the caller compiles the default first to learn its sorts).
+cmpDefaultArmCode :: Ctx -> Env -> [MstgBinder] -> Word32 -> ValType -> ValType -> ([Instr], [ValType]) -> Either String [Instr]
+cmpDefaultArmCode ctx env binders binderIdx scrutSort resultT (rhsCode, rhsSorts) = do
   prefix <- case binders of
     [] -> Right []
     [single] -> do
       idx <- stackIdxOf ctx env single scrutSort
       return [I_LocalGet binderIdx, I_LocalSet idx]
     _ -> refuse "default alternative binds at most one variable"
-  (rhsCode, rhsSorts) <- cmpExpr ctx env rhs tail
   _ <- case rhsSorts == [resultT] of
     True -> Right ()
     False -> refuse "case alternatives disagree"
@@ -2154,6 +2632,7 @@ cmpAlgCase ctx env scrut tycon binder alts tail = do
       _ -> refuse "case needs a trailing default alternative"
     checkData (MstgAlt (MDataAlt con) binders rhs) = do
       let te2 = cxTe ctx
+      _ <- heapFieldsOf te2 con
       parent <- orRefuse (Map.lookup con (teConTycon te2)) ("unknown constructor: " ++ show con)
       _ <- case parent == tycon of
         True -> Right ()
@@ -2164,7 +2643,7 @@ cmpAlgCase ctx env scrut tycon binder alts tail = do
       rest <- restM
       let te2 = cxTe ctx
       cidx <- orRefuse (Map.lookup con (teConIdx te2)) ("unknown constructor: " ++ show con)
-      fields <- orRefuse (Map.lookup con (teConFields te2)) ("unknown constructor: " ++ show con)
+      fields <- heapFieldsOf te2 con
       tag <- orRefuse (Map.lookup con (teConTag te2)) ("unknown constructor: " ++ show con)
       _ <- case length binders == length fields of
         True -> Right ()
@@ -2207,7 +2686,7 @@ cmpMultiCase ctx env binder arity scrut alts tail = do
     False -> refuse "unboxed return lanes exceed target budget"
   pushCode <- case scrut of
     MUnboxedReturn con args -> do
-      _ <- orRefuse (Map.lookup con (teConFields te)) ("unknown constructor: " ++ show con)
+      _ <- conKindOf te con
       concat <$> mapM (uncurry (cmpCallArg ctx env)) (zip laneSorts args)
     MApp fun args -> compileMultiCall fun args laneSorts
     MDirectCall fun args _ -> compileMultiCall fun args laneSorts
@@ -2309,9 +2788,17 @@ cmpLet ctx env binder rhs body tail = do
 cmpExpr :: Ctx -> Env -> MstgExpr -> Bool -> Either String ([Instr], [ValType])
 cmpExpr ctx env expr tail = case expr of
   MLit lit -> do
-    n <- litInt lit
-    _ <- checkTail env [VT_I64] tail
-    return ([I_I64Const n], [VT_I64])
+    sort <- litSort lit
+    _ <- checkTail env [sort] tail
+    case sort of
+      VT_I64 -> do
+        n <- litInt lit
+        return ([I_I64Const n], [VT_I64])
+      VT_F64 -> do
+        x <- litDouble lit
+        return ([I_F64Const x], [VT_F64])
+      VT_I32 -> refuse "literal sort is not a scalar lane"
+      VT_Ref _ -> refuse "literal sort is not a scalar lane"
   MVar ident -> do
     (code, sort) <- cmpVar ctx env ident
     _ <- checkTail env [sort] tail
@@ -2345,8 +2832,8 @@ cmpExpr ctx env expr tail = case expr of
   MUnboxedReturn con args
     | tail -> do
         let te = cxTe ctx
-        fields <- orRefuse (Map.lookup con (teConFields te)) ("unknown constructor: " ++ show con)
-        _ <- case length args == length fields of
+        laneArity <- conLaneArity te con
+        _ <- case fromIntegral (length args) == laneArity of
           True -> Right ()
           False -> refuse "unboxed return arity disagrees with constructor fields"
         laneRaws <- mapM laneRaw args
@@ -2359,7 +2846,7 @@ cmpExpr ctx env expr tail = case expr of
         return (pushCode, laneSorts)
     | otherwise -> refuse "non-tail MUnboxedReturn outside MMultiAlt"
     where
-      laneRaw (MLitArg lit) = litSort lit >> Right RInt
+      laneRaw (MLitArg lit) = litRaw lit
       laneRaw (MVarArg ident) = case Map.lookup ident (envVars env) of
         Just info -> rawOfVar info
         Nothing -> refuse ("unbound variable: " ++ show ident)
@@ -2405,12 +2892,22 @@ cmpFunc ctx key = do
 rawOfVal :: TypeEnv -> Map.Map Word32 RawSort -> ValType -> Either String RawSort
 rawOfVal _te idxToRaw val = case val of
   VT_I64 -> Right RInt
-  VT_Ref (RefType _ HT_Extern) -> Right RExtern
-  VT_Ref (RefType True (HT_Var idx)) -> case Map.lookup idx idxToRaw of
-    Just raw -> Right raw
-    Nothing -> refuse "cannot name heap type in this position"
-  VT_Ref (RefType False (HT_Var _)) -> Right RRawFun
-  _ -> refuse "unsupported value sort in this position"
+  VT_F64 -> Right RDouble
+  VT_I32 -> refuse "unsupported value sort in this position"
+  VT_Ref (RefType nullable heap) -> case (nullable, heap) of
+    (_, HT_Extern) -> Right RExtern
+    (True, HT_Var idx) -> case Map.lookup idx idxToRaw of
+      Just raw -> Right raw
+      Nothing -> refuse "cannot name heap type in this position"
+    (False, HT_Var _) -> Right RRawFun
+    (_, HT_Any) -> refuse "unsupported value sort in this position"
+    (_, HT_Eq) -> refuse "unsupported value sort in this position"
+    (_, HT_I31) -> refuse "unsupported value sort in this position"
+    (_, HT_Struct) -> refuse "unsupported value sort in this position"
+    (_, HT_Array) -> refuse "unsupported value sort in this position"
+    (_, HT_Func) -> refuse "unsupported value sort in this position"
+    (_, HT_NoFunc) -> refuse "unsupported value sort in this position"
+    (_, HT_NoExtern) -> refuse "unsupported value sort in this position"
 
 -- ------------------------------------------------------------ ref.funcs
 
@@ -2683,7 +3180,7 @@ valSortsResolved
   -> MstgExpr
   -> Either String [ValType]
 valSortsResolved te idxToRaw callee env expr = case expr of
-  MLit lit -> litSort lit >> Right [VT_I64]
+  MLit lit -> (: []) <$> litSort lit
   MVar ident -> case Map.lookup ident env of
     Just sort -> case sort of
       VT_Ref (RefType False _) -> refuse "funcref used as a plain value"
@@ -2693,17 +3190,23 @@ valSortsResolved te idxToRaw callee env expr = case expr of
   MDirectCall fun _ _ -> callee fun
   MPureRecCall fun _ _ _ -> callee fun
   MOp op _ resReps _ -> case op of
-    MPrimOp name
-      | name `elem` map fst arithPrimops -> Right [VT_I64]
-      | name == "wasmByteArrayNew#" -> Right [byteArrSort]
-      | name == "wasmByteArraySet#" -> Right [VT_I64]
-      | name == "wasmByteArrayGet#" -> Right [VT_I64]
-      | name == "wasmByteArrayLen#" -> Right [VT_I64]
-      | name == "mutVarNew#" -> Right [mutVarSort]
-      | name == "mutVarRead#" -> Right [VT_I64]
-      | name == "mutVarWrite#" -> Right [VT_I64]
-      | otherwise -> refuse ("unsupported primop: " ++ name)
-    _ | isJavascriptOp op -> jsResLanes resReps
+    MPrimOp name -> case primSpec name of
+      Just spec -> Right [psResult spec]
+      Nothing
+        | name == "wasmByteArrayNew#" -> Right [byteArrSort]
+        | name == "wasmByteArraySet#" -> Right [VT_I64]
+        | name == "wasmByteArrayGet#" -> Right [VT_I64]
+        | name == "wasmByteArrayLen#" -> Right [VT_I64]
+        | name == "mutVarNew#" -> Right [mutVarSort]
+        | name == "mutVarRead#" -> Right [VT_I64]
+        | name == "mutVarWrite#" -> Right [VT_I64]
+        | otherwise -> refuse ("unsupported primop: " ++ name)
+    MPrimCall _ _ -> refuse "foreign calls and primcalls are unsupported"
+    MForeignDynamic _ _
+      | isJavascriptOp op -> jsResLanes resReps
+      | otherwise -> refuse "foreign calls and primcalls are unsupported"
+    MForeignStatic _ _ _ _
+      | isJavascriptOp op -> jsResLanes resReps
       | otherwise -> refuse "foreign calls and primcalls are unsupported"
     where
       byteArrSort = VT_Ref (RefType True (HT_Var (teByteArrIdx te)))
@@ -2762,12 +3265,18 @@ valSortsResolved te idxToRaw callee env expr = case expr of
       goSorts (foldr (uncurry Map.insert) env extVals) rhs
     concreteVarPair _ (ident, raw) = case raw of
       RRawFun -> refuse "higher-order binders only in parameter positions"
-      _ -> fmap ((,) ident) (concreteSort te raw)
+      RInt -> fmap ((,) ident) (concreteSort te raw)
+      RDouble -> fmap ((,) ident) (concreteSort te raw)
+      RRefTy _ -> fmap ((,) ident) (concreteSort te raw)
+      RByteArr -> fmap ((,) ident) (concreteSort te raw)
+      RMutVar -> fmap ((,) ident) (concreteSort te raw)
+      RExtern -> fmap ((,) ident) (concreteSort te raw)
     conValSort con = do
+      _ <- heapFieldsOf te con
       parent <- orRefuse (Map.lookup con (teConTycon te)) ("unknown constructor: " ++ show con)
       concreteSort te (RRefTy parent)
     fieldValSort con field = do
-      fields <- orRefuse (Map.lookup con (teConFields te)) ("unknown constructor: " ++ show con)
+      fields <- heapFieldsOf te con
       case field >= 0 && field < length fields of
         True -> concreteSort te (fields !! field)
         False -> refuse "selector field out of range"
@@ -2780,7 +3289,8 @@ valSortsResolved te idxToRaw callee env expr = case expr of
       MSelector field con scrut -> MAllocSelector field con scrut
 
 -- | Sort a literal: @int@-family decimal (and decimal 'CharLit')
--- become @i64@; everything else is refused.
+-- become @i64@; 'DoubleBits' and 'FloatBits' bit patterns become
+-- @f64@; everything else is refused.
 litSort :: MstgLit -> Either String ValType
 litSort lit = case lit of
   NumberLit typ text
@@ -2791,13 +3301,31 @@ litSort lit = case lit of
   CharLit text -> do
     _ <- orRefuse (parseDecimal text) ("bad char literal: " ++ text)
     return VT_I64
-  _ -> refuse "only int-family and char literals are supported"
+  DoubleBits _ -> VT_F64 <$ litDouble lit
+  FloatBits _ -> VT_F64 <$ litDouble lit
+  NullAddrLit -> refuse "null address literal needs a reference sort"
+  RubbishLit _ -> refuse "rubbish literals are unsupported"
+  LabelLit _ _ -> refuse "label literals are unsupported"
+  StringLit _ -> refuse "string literals are unsupported"
+
+-- | Raw lane of a literal: @i64@ sorts ride 'RInt', @f64@ sorts ride
+-- 'RDouble'.
+litRaw :: MstgLit -> Either String RawSort
+litRaw lit = do
+  sort <- litSort lit
+  case sort of
+    VT_I64 -> Right RInt
+    VT_F64 -> Right RDouble
+    VT_I32 -> refuse "literal sort is not a scalar lane"
+    VT_Ref _ -> refuse "literal sort is not a scalar lane"
 
 -- | Resolve a concrete raw sort to a wasm value type (higher-order
--- positions are resolved separately by class analysis).
+-- positions are resolved separately by class analysis). 'RDouble'
+-- covers @double@ and widened @float@ (see Note [Float widening]).
 concreteSort :: TypeEnv -> RawSort -> Either String ValType
 concreteSort te raw = case raw of
   RInt -> Right VT_I64
+  RDouble -> Right VT_F64
   RRefTy ty -> do
     idx <- orRefuse (Map.lookup ty (teTyIdx te)) ("unknown tycon: " ++ show ty)
     return (VT_Ref (RefType True (HT_Var idx)))

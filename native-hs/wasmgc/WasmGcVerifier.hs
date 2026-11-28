@@ -465,6 +465,7 @@ pInstr bs o = do
     0x87 -> Right (I_I64ShrS, o1)
     0x88 -> Right (I_I64ShrU, o1)
     0x9F -> Right (I_F64Sqrt, o1)
+    0x9A -> Right (I_F64Neg, o1)
     0xA0 -> Right (I_F64Add, o1)
     0xA1 -> Right (I_F64Sub, o1)
     0xA2 -> Right (I_F64Mul, o1)
@@ -474,6 +475,7 @@ pInstr bs o = do
     0xAD -> Right (I_I64ExtendI32U, o1)
     0xB0 -> Right (I_I64TruncSF64, o1)
     0xB9 -> Right (I_F64ConvertSI64, o1)
+    0xBA -> Right (I_F64ConvertUI64, o1)
     _ -> Left ("unsupported opcode: " ++ show b)
   where
     pU con o' = do
@@ -1408,6 +1410,7 @@ checkInstr cx _ st I_F64Sub = alu2 cx st VT_F64
 checkInstr cx _ st I_F64Mul = alu2 cx st VT_F64
 checkInstr cx _ st I_F64Div = alu2 cx st VT_F64
 checkInstr cx _ st I_F64Sqrt = alu1 cx st VT_F64
+checkInstr cx _ st I_F64Neg = alu1 cx st VT_F64
 checkInstr cx _ st I_F64Eq = cmp2 cx st VT_F64
 checkInstr cx _ st I_F64Ne = cmp2 cx st VT_F64
 checkInstr cx _ st I_F64Lt = cmp2 cx st VT_F64
@@ -1415,6 +1418,7 @@ checkInstr cx _ st I_F64Gt = cmp2 cx st VT_F64
 checkInstr cx _ st I_F64Le = cmp2 cx st VT_F64
 checkInstr cx _ st I_F64Ge = cmp2 cx st VT_F64
 checkInstr cx _ st I_F64ConvertSI64 = alu10r cx st VT_I64 VT_F64
+checkInstr cx _ st I_F64ConvertUI64 = alu10r cx st VT_I64 VT_F64
 checkInstr cx _ st I_I64TruncSF64 = alu10r cx st VT_F64 VT_I64
 
 -- | @[t] -> [t]@.

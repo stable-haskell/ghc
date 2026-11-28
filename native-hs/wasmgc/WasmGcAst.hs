@@ -141,9 +141,9 @@ data Instr
   | I_I64LeS | I_I64LeU | I_I64GeS | I_I64GeU
   | I_I64ExtendI32S | I_I64ExtendI32U
   | I_I32WrapI64
-  | I_F64Add | I_F64Sub | I_F64Mul | I_F64Div | I_F64Sqrt
+  | I_F64Add | I_F64Sub | I_F64Mul | I_F64Div | I_F64Sqrt | I_F64Neg
   | I_F64Eq | I_F64Ne | I_F64Lt | I_F64Gt | I_F64Le | I_F64Ge
-  | I_F64ConvertSI64 | I_I64TruncSF64
+  | I_F64ConvertSI64 | I_F64ConvertUI64 | I_I64TruncSF64
   | I_LocalGet Word32 | I_LocalSet Word32 | I_LocalTee Word32
   | I_GlobalGet Word32 | I_GlobalSet Word32
   | I_Block BlockType [Instr]
