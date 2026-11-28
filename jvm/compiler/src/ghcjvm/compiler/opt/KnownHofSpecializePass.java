@@ -26,6 +26,7 @@ import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -78,6 +79,21 @@ import java.util.TreeMap;
  * {@code rec = true} (with its {@code TopFun} marked non-single), so a
  * self-recursive clone is never mistaken for a non-recursive wrapper or
  * lifted as one.
+ *
+ * <p>Capture lists are recomputed exactly after every round that rewrote
+ * something (or landed clones the previous round): a {@code Lam}/{@code Pap}
+ * call-site rewrite swaps the specialized function argument for the carried
+ * variables, so any local closure enclosing the rewritten call may reference
+ * newly captured locals (carried variables, including a mutually-recursive
+ * sibling of the specialized lambda) while its recorded {@code free} list
+ * still names the old argument. Every nested {@code free} list is therefore
+ * reset to exactly the referenced outer locals (order-preserving and
+ * idempotent, so unaffected documents stay byte-identical); a missing entry
+ * would otherwise fail verification and miscompile the closure layout, a
+ * stale entry would pointlessly retain a dead variable and its wrapper
+ * allocation. Rounds with no rewrite and no newly landed clones skip the
+ * sweep, so a refused (or absent) specialization returns the document
+ * unchanged.
  *
  * <p>Never matches benchmark-specific names, labels, or modules: matching
  * is purely structural over binding shape, saturation, and node budgets,
@@ -285,6 +301,7 @@ public final class KnownHofSpecializePass implements JstgPass {
     extKeys = doc.externals() == null ? Set.of() : Set.copyOf(doc.externals().keySet());
     List<Item> items = new ArrayList<>(doc.bindings());
     boolean changed = false;
+    boolean appendedLastRound = false;
     for (int round = 0; round < MAX_ROUNDS; round++) {
       List<BindGroup> pending = new ArrayList<>();
       List<Item> next = rewriteItems(ctx, items, pending, new Scope());
@@ -292,6 +309,18 @@ public final class KnownHofSpecializePass implements JstgPass {
       if (fixed != next) {
         next = fixed;
         changed = true;
+      }
+      // Repair capture lists only when this round rewrote something or the
+      // previous round landed clones: a refused (or absent) specialization
+      // leaves the document byte-identical, while every rewrite and every
+      // appended clone is still swept exactly once (clones land after the
+      // sweep, so the round after an append always re-sweeps).
+      if (next != items || appendedLastRound) {
+        List<Item> recaptured = repairLocalCapture(ctx, next);
+        if (recaptured != next) {
+          next = recaptured;
+          changed = true;
+        }
       }
       if (pending.isEmpty()) {
         if (next != items) {
@@ -310,6 +339,7 @@ public final class KnownHofSpecializePass implements JstgPass {
           taken.add(b.binder().id().key());
         }
       }
+      appendedLastRound = true;
       changed = true;
     }
     unit = null;
@@ -525,6 +555,255 @@ public final class KnownHofSpecializePass implements JstgPass {
       out.add(item);
     }
     return any ? out : items;
+  }
+
+  /**
+   * Recompute every nested {@code free} list in {@code items} exactly.
+   *
+   * <p>A {@code Lam}/{@code Pap} call-site rewrite replaces the specialized
+   * function argument with the lambda's carried variables, so any local
+   * closure enclosing the rewritten call can gain newly referenced locals
+   * (the carried variables, including a mutually-recursive sibling of the
+   * specialized lambda) and lose its only reference to the old argument.
+   * The rebuilt ancestors keep their old {@code free} lists, which then
+   * disagree with the rewritten bodies: a missing entry fails
+   * {@link JstgVerify} (and silently miscompiles the closure layout with
+   * lint off), a stale entry pointlessly retains a dead variable.
+   *
+   * <p>The sweep recomputes each closure's {@code free} as exactly the set
+   * of referenced outer locals: entries still referenced keep their order
+   * and identity, newly referenced locals are appended in first-use order,
+   * and unreferenced entries are dropped. The walk is purely structural
+   * (binding shape and saturation only, never names or modules), runs to a
+   * fixpoint-free single pass because capture sets compose, and returns
+   * the input list unchanged when every list is already exact, so
+   * unaffected documents stay byte-identical. The caller ({@link #apply})
+   * runs the sweep only after rounds that rewrote something or landed
+   * clones, so refused specializations never churn the document.
+   */
+  private List<Item> repairLocalCapture(OptCtx ctx, List<Item> items) {
+    boolean any = false;
+    List<Item> out = new ArrayList<>(items.size());
+    for (Item item : items) {
+      if (item instanceof BindGroup g) {
+        List<Bind> binds = new ArrayList<>(g.binds().size());
+        boolean groupChanged = false;
+        for (Bind b : g.binds()) {
+          Bind nb = recaptureBind(ctx, b);
+          binds.add(nb);
+          groupChanged |= nb != b;
+        }
+        if (groupChanged) {
+          any = true;
+          out.add(new BindGroup(g.rec(), List.copyOf(binds)));
+        } else {
+          out.add(item);
+        }
+      } else {
+        out.add(item);
+      }
+    }
+    return any ? out : items;
+  }
+
+  /** Recompute one binding's nested capture lists, or return it unchanged. */
+  private Bind recaptureBind(OptCtx ctx, Bind b) {
+    if (!(b.rhs() instanceof Closure c)) {
+      return b;
+    }
+    Expr body = recaptureExpr(ctx, c.body());
+    LinkedHashSet<String> used = new LinkedHashSet<>();
+    Map<String, Ident> idents = new LinkedHashMap<>();
+    Map<String, Integer> bound = new HashMap<>();
+    for (Binder fa : c.args()) {
+      scopeAdd(bound, fa.id().key());
+      idents.putIfAbsent(fa.id().key(), fa.id());
+    }
+    collectUsedKeys(body, bound, used, idents);
+    List<Ident> free = new ArrayList<>(c.free().size() + used.size());
+    Set<String> have = new HashSet<>();
+    for (Ident f : c.free()) {
+      if (used.contains(f.key())) {
+        free.add(f);
+        have.add(f.key());
+      }
+    }
+    for (String key : used) {
+      if (!have.contains(key)) {
+        Ident id = idents.get(key);
+        if (id == null || !id.isLocal()) {
+          // Fail closed: never invent an identity. Keep the old capture
+          // list (a later lint still flags the underlying rewrite exactly
+          // as before).
+          return body == c.body() ? b
+              : new Bind(b.binder(), new Closure(c.update(), c.ccs(), c.free(), c.args(),
+                  body, c.typeReps(), c.deadEnd()));
+        }
+        free.add(id);
+        have.add(key);
+      }
+    }
+    boolean sameFree = free.equals(c.free());
+    if (body == c.body() && sameFree) {
+      return b;
+    }
+    if (!sameFree) {
+      ctx.recordMatch(NAME, "capture-repair");
+      ctx.recordRewrite(NAME, "capture-repair");
+    }
+    return new Bind(b.binder(), new Closure(c.update(), c.ccs(), List.copyOf(free),
+        c.args(), body, c.typeReps(), c.deadEnd()));
+  }
+
+  /** Repair nested capture lists under {@code e}, returning it unchanged when clean. */
+  private Expr recaptureExpr(OptCtx ctx, Expr e) {
+    if (e instanceof App || e instanceof ConE || e instanceof OpE || e instanceof LitE) {
+      return e;
+    }
+    if (e instanceof CaseE c) {
+      Expr scrut = recaptureExpr(ctx, c.scrut());
+      List<Alt> alts = new ArrayList<>(c.alts().size());
+      boolean changed = scrut != c.scrut();
+      for (Alt a : c.alts()) {
+        Expr rhs = recaptureExpr(ctx, a.rhs());
+        changed |= rhs != a.rhs();
+        alts.add(rhs == a.rhs() ? a
+            : new Alt(a.c(), a.con(), a.lit(), a.binders(), rhs));
+      }
+      return changed ? new CaseE(scrut, c.binder(), c.altType(), List.copyOf(alts)) : c;
+    }
+    if (e instanceof LetE l) {
+      List<Bind> binds = new ArrayList<>(l.binds().size());
+      boolean changed = false;
+      for (Bind b : l.binds()) {
+        Bind nb = recaptureBind(ctx, b);
+        binds.add(nb);
+        changed |= nb != b;
+      }
+      Expr body = recaptureExpr(ctx, l.body());
+      changed |= body != l.body();
+      return changed ? new LetE(l.noEscape(), l.rec(), List.copyOf(binds), body) : l;
+    }
+    if (e instanceof TickE t) {
+      Expr body = recaptureExpr(ctx, t.body());
+      return body == t.body() ? t : new TickE(t.tick(), body);
+    }
+    return e;
+  }
+
+  /** Collect referenced outer-local keys in first-use order, harvesting identities. */
+  private static void collectUsedKeys(Expr e, Map<String, Integer> bound,
+      LinkedHashSet<String> used, Map<String, Ident> idents) {
+    if (e instanceof App a) {
+      noteUsed(a.fun(), bound, used, idents);
+      for (Arg arg : a.args()) {
+        if (arg instanceof VarArg v) {
+          noteUsed(v.id(), bound, used, idents);
+        }
+      }
+      return;
+    }
+    if (e instanceof ConE ce) {
+      for (Arg arg : ce.args()) {
+        if (arg instanceof VarArg v) {
+          noteUsed(v.id(), bound, used, idents);
+        }
+      }
+      return;
+    }
+    if (e instanceof OpE o) {
+      for (Arg arg : o.args()) {
+        if (arg instanceof VarArg v) {
+          noteUsed(v.id(), bound, used, idents);
+        }
+      }
+      return;
+    }
+    if (e instanceof LitE) {
+      return;
+    }
+    if (e instanceof CaseE c) {
+      collectUsedKeys(c.scrut(), bound, used, idents);
+      scopeAdd(bound, c.binder().id().key());
+      idents.putIfAbsent(c.binder().id().key(), c.binder().id());
+      for (Alt a : c.alts()) {
+        for (Binder bd : a.binders()) {
+          scopeAdd(bound, bd.id().key());
+          idents.putIfAbsent(bd.id().key(), bd.id());
+        }
+        collectUsedKeys(a.rhs(), bound, used, idents);
+        for (Binder bd : a.binders()) {
+          scopeRemove(bound, bd.id().key());
+        }
+      }
+      scopeRemove(bound, c.binder().id().key());
+      return;
+    }
+    if (e instanceof LetE l) {
+      if (l.rec()) {
+        for (Bind b : l.binds()) {
+          scopeAdd(bound, b.binder().id().key());
+          idents.putIfAbsent(b.binder().id().key(), b.binder().id());
+        }
+      }
+      for (Bind b : l.binds()) {
+        if (b.rhs() instanceof Closure cl) {
+          for (Binder fa : cl.args()) {
+            scopeAdd(bound, fa.id().key());
+            idents.putIfAbsent(fa.id().key(), fa.id());
+          }
+          collectUsedKeys(cl.body(), bound, used, idents);
+          for (Binder fa : cl.args()) {
+            scopeRemove(bound, fa.id().key());
+          }
+        } else if (b.rhs() instanceof ConRhs cr) {
+          for (Arg arg : cr.args()) {
+            if (arg instanceof VarArg v) {
+              noteUsed(v.id(), bound, used, idents);
+            }
+          }
+        }
+        if (!l.rec()) {
+          scopeAdd(bound, b.binder().id().key());
+          idents.putIfAbsent(b.binder().id().key(), b.binder().id());
+        }
+      }
+      collectUsedKeys(l.body(), bound, used, idents);
+      for (Bind b : l.binds()) {
+        scopeRemove(bound, b.binder().id().key());
+      }
+      return;
+    }
+    if (e instanceof TickE t) {
+      collectUsedKeys(t.body(), bound, used, idents);
+    }
+  }
+
+  /** Record one local reference outside the bound set, harvesting its identity. */
+  private static void noteUsed(Ident id, Map<String, Integer> bound,
+      LinkedHashSet<String> used, Map<String, Ident> idents) {
+    if (id == null || !id.isLocal()) {
+      return;
+    }
+    idents.putIfAbsent(id.key(), id);
+    if (!bound.containsKey(id.key())) {
+      used.add(id.key());
+    }
+  }
+
+  /** Depth-counted scope push (shadowing the same key restores exactly). */
+  private static void scopeAdd(Map<String, Integer> scope, String key) {
+    scope.put(key, scope.getOrDefault(key, 0) + 1);
+  }
+
+  /** Depth-counted scope pop. */
+  private static void scopeRemove(Map<String, Integer> scope, String key) {
+    int n = scope.getOrDefault(key, 0);
+    if (n <= 1) {
+      scope.remove(key);
+    } else {
+      scope.put(key, n - 1);
+    }
   }
 
   private Bind rewriteBind(OptCtx ctx, Bind b, List<BindGroup> pending, Scope scope) {
