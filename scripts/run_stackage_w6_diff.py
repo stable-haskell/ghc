@@ -175,12 +175,66 @@ def sha256_text(text: str) -> str:
     return hashlib.sha256(text.encode("utf-8")).hexdigest()
 
 
-def normalize_output(text: str) -> str:
-    """Normalize volatile tokens (timings, paths, seeds).
+# Note [Wave-4 normalization]
+# ~~~~~~~~~~~~~~~~~~~~~~~~~~~
+# The Wave-4 ``directory``-1.3.11.0 live leg echoes hermetic per-leg
+# temp dirs (quoted: ``"..." equals "..."``) and raw file mtimes
+# (``FileTime``: ``YYYY-MM-DD HH:MM:SS.frac UTC is near ...``). Both
+# are wall-clock incidentals that can never agree byte-identically
+# across legs run at different times in different workdirs, so the
+# differential compares them modulo normalization: leading
+# quote/paren wrappers are stripped before the absolute-path check,
+# and bare ISO calendar dates / wall-clock times map to ``<stamp>``.
+# The matchers are deliberately narrow (full-token date/time shapes
+# only, so CRC hex and ``w6-`` tags never match): the pinned
+# ``1970-01-01 00:00:00 UTC`` epoch line normalizes identically on
+# both legs, preserving agreement, and ``<stamp>`` still
+# distinguishes dates from paths from timings.
+def _strip_probe_prefix(word: str) -> str:
+    """Word without leading quote/paren wrappers.
 
-    Port of ``StackageTestRunner.normalizeOutput``: equivalent runs
-    compare equal after normalization; stable outputs compare equal to
-    themselves. Single-line inputs stay single-line.
+    Real upstream suites echo paths wrapped in quotes (the
+    ``directory`` ``Util`` reporter prints ``"..." equals "..."``);
+    the wrapper is incidental while the path underneath is volatile.
+    """
+    return word.lstrip("\"'(")
+
+
+def _is_iso_date(token: str) -> bool:
+    """True for a bare ``YYYY-MM-DD`` calendar-date token."""
+    core = token.strip("\"',().;:")
+    if len(core) != 10 or core[4] != "-" or core[7] != "-":
+        return False
+    digits = core[:4] + core[5:7] + core[8:]
+    return len(digits) == 8 and all(ch.isdigit() for ch in digits)
+
+
+def _is_clock_time(token: str) -> bool:
+    """True for a bare ``HH:MM:SS[.frac]`` wall-clock token."""
+    core = token.strip("\"',().;:")
+    head, dot, frac = core.partition(".")
+    if dot and (not frac or not all(ch.isdigit() for ch in frac)):
+        return False
+    parts = head.split(":")
+    if len(parts) != 3:
+        return False
+    if len(parts[0]) not in (1, 2) or len(parts[1]) != 2 or len(parts[2]) != 2:
+        return False
+    return all(part.isdigit() for part in parts)
+
+
+def normalize_output(text: str) -> str:
+    """Normalize volatile tokens (timings, paths, seeds, dates, clocks).
+
+    Port of ``StackageTestRunner.normalizeOutput`` with two deliberate,
+    fail-closed extensions the Wave-4 ``directory`` leg requires (see
+    Note [Wave-4 normalization] above): quoted/parenthesized absolute
+    paths (the upstream ``Util`` reporter echoes ``"..." equals
+    "..."`` with per-leg hermetic temp dirs) and bare ISO calendar
+    dates / wall-clock times (``FileTime`` prints raw mtimes that can
+    never agree across legs run at different wall times). Equivalent
+    runs compare equal after normalization; stable outputs compare
+    equal to themselves. Single-line inputs stay single-line.
     """
     out: list[str] = []
     for line in text.split("\n"):
@@ -190,7 +244,10 @@ def normalize_output(text: str) -> str:
             if any(ch.isdigit() for ch in word) and any(
                     tag in lowered for tag in ("ms", "sec", "s)", "ms,", "s,")):
                 toks.append("<time>")
-            elif word.startswith("/") or word.startswith("./"):
+            elif _is_iso_date(word) or _is_clock_time(word):
+                toks.append("<stamp>")
+            elif _strip_probe_prefix(word).startswith(
+                    ("/", "./")):
                 toks.append("<path>")
             elif "seed" in lowered and any(ch.isdigit() for ch in word):
                 toks.append("<seed>")
@@ -725,7 +782,8 @@ def suite_report_path(report_dir: Path, package: str, suite: str) -> Path:
 
 
 def compile_leg(compiler: str, source: Path, out_bin: Path,
-                timeout_secs: int) -> dict:
+                timeout_secs: int,
+                ghc_opts: tuple[str, ...] | list[str] = ()) -> dict:
     """Compile one leg; never raises on compiler failure (fail closed).
 
     Real Stackage suites are multi-module (``hs-source-dirs`` layouts):
@@ -733,8 +791,13 @@ def compile_leg(compiler: str, source: Path, out_bin: Path,
     so sibling modules resolve no matter which directory the driver runs
     from. Single-file probes are unaffected (no sibling imports); a
     genuinely missing module still fails closed via the compiler error.
+
+    ``ghc_opts`` carries a real suite's own documented build flags
+    (``default-extensions``, ``ghc-options``) identically to both legs,
+    so same-source/same-flags differential integrity holds; suites that
+    need no flags compile exactly as before.
     """
-    cmd = [compiler, "-i" + str(source.parent),
+    cmd = [compiler, *ghc_opts, "-i" + str(source.parent),
            "-o", str(out_bin), str(source)]
     try:
         proc = subprocess.run(cmd, capture_output=True, text=True,
@@ -805,13 +868,16 @@ def reproducer_for(native_bin: Path | None, target_bin: Path | None,
 def run_suite(package: str, suite: str, source: Path, native_ghc: str,
               target_ghc: str, work: Path, report_dir: Path, seed: str,
               timeout_secs: int, compile_timeout_secs: int,
-              profile: str = "pure", origin: str = "upstream") -> tuple[dict, int]:
+              profile: str = "pure", origin: str = "upstream",
+              ghc_opts: tuple[str, ...] | list[str] = ()) -> tuple[dict, int]:
     """Compile + execute one suite on both legs; write its JSON report.
 
     Returns ``(doc, exit_code)``: 0 when the legs agree byte-identically
     (``pass``), 1 when they diverge or a leg fails to build (report
     still written, fail closed). Raises ``FileNotFoundError`` when the
     source is missing -- a harness error with no report and no pass.
+    ``ghc_opts`` (a real suite's documented ``default-extensions`` /
+    ``ghc-options``) is passed identically to both leg compiles.
     """
     if not source.is_file():
         raise FileNotFoundError("suite source missing: %s" % source)
@@ -824,9 +890,9 @@ def run_suite(package: str, suite: str, source: Path, native_ghc: str,
     target_bin.parent.mkdir(parents=True, exist_ok=True)
 
     native_cc = compile_leg(native_ghc, source, native_bin,
-                            compile_timeout_secs)
+                            compile_timeout_secs, ghc_opts)
     target_cc = compile_leg(target_ghc, source, target_bin,
-                            compile_timeout_secs)
+                            compile_timeout_secs, ghc_opts)
 
     native_leg: dict | None = None
     target_leg: dict | None = None
@@ -961,14 +1027,19 @@ def check_report_dir(report_dir: Path) -> list[str]:
 def run_wave(probe_dir: Path, work: Path, report_dir: Path, native_ghc: str,
              target_ghc: str, seed: str, timeout_secs: int,
              compile_timeout_secs: int,
-             extra_sources: list[tuple[str, str, str, str]] | None = None
+             extra_sources: list[tuple[str, str, str, str]] | None = None,
+             ghc_opts: tuple[str, ...] | list[str] = ()
              ) -> tuple[dict, int]:
     """Run the full Wave-6 corpus; write per-suite JSON + ``w6-wave.json``.
 
     ``extra_sources`` carries real upstream suites as
     ``(package, suite, source_path, profile)`` tuples; they run through
     the identical ``run_suite`` path with ``origin=upstream``.
-    Returns ``(wave_doc, exit_code)``: 0 when every suite passes.
+    ``ghc_opts`` (a real suite's documented ``default-extensions`` /
+    ``ghc-options``) is passed identically to both leg compiles of
+    every suite in the wave, probes included (the pinned probes build
+    cleanly with or without them). Returns ``(wave_doc, exit_code)``: 0
+    when every suite passes.
     """
     sources = probe_sources()
     entries: list[tuple[str, str, Path, str, str]] = []
@@ -987,7 +1058,7 @@ def run_wave(probe_dir: Path, work: Path, report_dir: Path, native_ghc: str,
                 package, suite, src, native_ghc, target_ghc,
                 work / ("%s-%s" % (package, suite)), report_dir, seed,
                 timeout_secs, compile_timeout_secs, profile=profile,
-                origin=origin)
+                origin=origin, ghc_opts=ghc_opts)
         except FileNotFoundError as exc:
             return ({"error": str(exc)}, 2)
         worst = max(worst, code)
@@ -1039,6 +1110,10 @@ def build_parser() -> argparse.ArgumentParser:
     r.add_argument("--origin", default="upstream")
     r.add_argument("--work", type=Path, required=True)
     r.add_argument("--report-dir", type=Path, required=True)
+    r.add_argument("--ghc-opt", action="append", default=None,
+                   help="extra GHC flag for both leg compiles "
+                   "(repeatable as --ghc-opt=FLAG; e.g. "
+                   "--ghc-opt=-XOverloadedStrings)")
 
     w = sub.add_parser("run-wave", help="run the Wave-6 corpus")
     w.add_argument("--probe-dir", type=Path, required=True)
@@ -1047,6 +1122,10 @@ def build_parser() -> argparse.ArgumentParser:
     w.add_argument("--extra-source", action="append", default=[],
                    help="real upstream suite as "
                    "package:suite:/path/to/Main.hs[:profile]")
+    w.add_argument("--ghc-opt", action="append", default=None,
+                   help="extra GHC flag for both leg compiles of every "
+                   "suite (repeatable as --ghc-opt=FLAG; a real suite's "
+                   "documented default-extensions / ghc-options)")
 
     c = sub.add_parser("check", help="validate a report dir")
     c.add_argument("--report-dir", type=Path, required=True)
@@ -1081,7 +1160,8 @@ def main(argv: list[str] | None = None) -> int:
                 args.package, args.suite, args.source, args.native_ghc,
                 args.target_ghc, args.work, args.report_dir, args.seed,
                 args.timeout, args.compile_timeout,
-                profile=args.profile, origin=args.origin)
+                profile=args.profile, origin=args.origin,
+                ghc_opts=args.ghc_opt or ())
         except FileNotFoundError as exc:
             print("harness-error: %s" % exc)
             return 2
@@ -1098,7 +1178,7 @@ def main(argv: list[str] | None = None) -> int:
         wave, code = run_wave(
             args.probe_dir, args.work, args.report_dir, args.native_ghc,
             args.target_ghc, args.seed, args.timeout, args.compile_timeout,
-            extra_sources=extras)
+            extra_sources=extras, ghc_opts=args.ghc_opt or ())
         if "error" in wave:
             print("harness-error: %s" % wave["error"])
             return 2
