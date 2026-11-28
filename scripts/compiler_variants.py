@@ -6,6 +6,11 @@ Single source of truth for compiler/runtime variant keys, display labels, and
 hover descriptions used across dashboards, testsuite matrices, flagship builds,
 and benchmark runners. See ``docs/architecture/COMPILER-VARIANTS.md``.
 
+Source trees:
+  - ``stock``: unmodified upstream ``ghc-9.14``
+  - ``stock-stable-ghc``: ``stable-haskell/ghc`` ``stable-ghc-9.14`` branch
+  - ``ghc-ng``: next-generation compiler (our current latest source)
+
 All variants are in principle cross-compilers (``host -> target``).
 """
 from __future__ import annotations
@@ -20,6 +25,7 @@ class CompilerVariant:
     short_label: str
     source_tree: str
     host_runtime: str
+    backend: str
     target_output: str
     description: str
 
@@ -29,71 +35,106 @@ COMPILER_VARIANTS: tuple[CompilerVariant, ...] = (
         key="stock",
         label="Stock GHC 9.14",
         short_label="Stock",
-        source_tree="unmodified upstream ghc-9.14",
+        source_tree="stock (unmodified upstream ghc-9.14)",
         host_runtime="native",
-        target_output="native binary",
+        backend="ncg",
+        target_output="native binary (-fasm NCG)",
         description=(
-            "Unmodified upstream ghc-9.14 baseline compiler "
-            "(cross-capable; default host -> host native binary)."
+            "Unmodified upstream ghc-9.14 baseline compiler emitting native code "
+            "via NCG (-fasm; cross-capable)."
         ),
     ),
     CompilerVariant(
         key="stock-stable-ghc",
         label="Stock Stable GHC",
         short_label="Stable GHC",
-        source_tree="stable-haskell/ghc (stable-ghc-9.14 branch)",
+        source_tree="stock-stable-ghc (stable-haskell/ghc stable-ghc-9.14)",
         host_runtime="native",
-        target_output="native binary",
+        backend="ncg",
+        target_output="native binary (-fasm NCG)",
         description=(
             "stable-haskell/ghc stable-ghc-9.14 branch built as a native compiler "
-            "(cross-capable)."
+            "emitting native code via NCG (-fasm; cross-capable)."
         ),
     ),
     CompilerVariant(
-        key="native",
-        label="Native (current)",
-        short_label="Native",
-        source_tree="current latest jvm-ghc source",
+        key="ghc-ng-ncg",
+        label="ghc-ng (NCG)",
+        short_label="ghc-ng NCG",
+        source_tree="ghc-ng (next generation)",
         host_runtime="native (aarch64-darwin)",
-        target_output="native binary (aarch64-darwin)",
+        backend="ncg",
+        target_output="native binary (-fasm NCG)",
         description=(
-            "Our current latest source built as a native "
-            "(aarch64-darwin [-> aarch64-darwin]) compiler (cross-capable)."
+            "ghc-ng (next generation) built as a native "
+            "(aarch64-darwin [-> aarch64-darwin]) compiler emitting native code "
+            "via NCG (-fasm; cross-capable)."
+        ),
+    ),
+    CompilerVariant(
+        key="ghc-ng-llvm",
+        label="ghc-ng (LLVM)",
+        short_label="ghc-ng LLVM",
+        source_tree="ghc-ng (next generation)",
+        host_runtime="native (aarch64-darwin)",
+        backend="llvm",
+        target_output="native binary (LLVM)",
+        description=(
+            "ghc-ng (next generation) built as a native "
+            "(aarch64-darwin [-> aarch64-darwin]) compiler emitting native code "
+            "via LLVM (cross-capable)."
         ),
     ),
     CompilerVariant(
         key="temurin-jar",
         label="Temurin (.jar)",
         short_label="Temurin .jar",
-        source_tree="current latest jvm-ghc source",
+        source_tree="ghc-ng (next generation)",
         host_runtime="Eclipse Temurin 25",
+        backend="jar",
         target_output="JVM bytecode (.jar)",
         description=(
-            "GHC-JVM running on Eclipse Temurin 25 producing JVM bytecode (.jar) "
+            "ghc-ng running on Eclipse Temurin 25 producing JVM bytecode (.jar) "
             "(cross-capable)."
         ),
     ),
     CompilerVariant(
-        key="temurin-native",
-        label="Temurin (native)",
-        short_label="Temurin native",
-        source_tree="current latest jvm-ghc source",
+        key="temurin-ncg",
+        label="Temurin (NCG)",
+        short_label="Temurin NCG",
+        source_tree="ghc-ng (next generation)",
         host_runtime="Eclipse Temurin 25",
-        target_output="native code",
+        backend="ncg",
+        target_output="native binary (-fasm NCG)",
         description=(
-            "GHC-JVM running on Eclipse Temurin 25 producing native machine code "
+            "ghc-ng running on Eclipse Temurin 25 producing native code via NCG "
+            "(-fasm; cross-capable)."
+        ),
+    ),
+    CompilerVariant(
+        key="temurin-llvm",
+        label="Temurin (LLVM)",
+        short_label="Temurin LLVM",
+        source_tree="ghc-ng (next generation)",
+        host_runtime="Eclipse Temurin 25",
+        backend="llvm",
+        target_output="native binary (LLVM)",
+        description=(
+            "ghc-ng running on Eclipse Temurin 25 producing native code via LLVM "
             "(cross-capable)."
         ),
     ),
     CompilerVariant(
-        key="graal",
-        label="GraalVM",
-        short_label="Graal",
-        source_tree="current latest jvm-ghc source",
+        key="graal-jar",
+        label="GraalVM (.jar)",
+        short_label="Graal .jar",
+        source_tree="ghc-ng (next generation)",
         host_runtime="GraalVM 25",
-        target_output="JVM bytecode on Graal JIT / Graal native-image",
+        backend="jar",
+        target_output="JVM bytecode (.jar) on GraalVM",
         description=(
-            "GHC-JVM running on GraalVM 25 (cross-capable)."
+            "ghc-ng running on GraalVM 25 producing JVM bytecode (.jar) "
+            "(cross-capable)."
         ),
     ),
 )
