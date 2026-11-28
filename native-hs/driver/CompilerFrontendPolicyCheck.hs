@@ -173,7 +173,22 @@ asmExecs = ["/private/tmp/frontend-tools/as", "/private/tmp/frontend-tools/ld"]
 wiredInputs :: StageInputs
 wiredInputs =
   compilerStageInputs frontendInvocation frontendTarget supInvocation supTarget
-    frontendReq frontendJstgDir frontendGhcDir frontendStage asmExecs frontendEnv
+    frontendReq frontendSource frontendJstgDir frontendGhcDir frontendStage asmExecs frontendEnv
+
+-- | Symlinked entry fixture: @.run/@-style layout where the entry
+-- path (@dirA@) differs from the resolved target (@dirB@) while the
+-- driver cwd stays @dirA@. The wired inputs must grant all three
+-- source roots without widening anything else.
+symlinkReq :: JarRequest
+symlinkReq = frontendReq
+  { jrSource = "/private/tmp/frontend-src/Main.hs"
+  , jrDriverCwd = "/private/tmp/frontend-src"
+  }
+
+symlinkInputs :: StageInputs
+symlinkInputs =
+  compilerStageInputs frontendInvocation frontendTarget supInvocation supTarget
+    symlinkReq "/private/tmp/real-src/Main.hs" frontendJstgDir frontendGhcDir frontendStage asmExecs frontendEnv
 
 -- | API presence only: the staged-frontend entry must exist with
 -- the staged-policy shape. Referenced (never applied): no IO
@@ -240,6 +255,17 @@ main = do
               && (frontendStage </> "frontend-policy") `notElem` readPaths
               && writes == [frontendJstgDir, frontendGhcDir, childTmp]
               && length readPaths == length (nub readPaths))
+        , ("symlinked entry grants symlink, cwd, and target roots without widening",
+            let symlinkReads = readablePaths symlinkInputs
+                symlinkWrites = writableRoots symlinkInputs
+            in "/private/tmp/frontend-src" `elem` symlinkReads
+              && "/private/tmp/real-src" `elem` symlinkReads
+              && childTmp `elem` symlinkReads
+              && frontendStage `notElem` symlinkReads
+              && frontendStage `notElem` symlinkWrites
+              && symlinkWrites == [frontendJstgDir, frontendGhcDir, childTmp]
+              && length symlinkReads == length (nub symlinkReads)
+              && "/" `notElem` symlinkReads)
         , ("rendered frontend policy denies network with finite exec",
             "(deny network*)" `isInfixOf` frontendRendered
               && not ("allow network" `isInfixOf` frontendRendered)

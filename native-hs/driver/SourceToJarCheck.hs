@@ -70,7 +70,7 @@ import Control.Exception
   )
 import qualified Data.ByteString as BS
 import Data.IORef (modifyIORef', newIORef, readIORef, writeIORef)
-import Data.List (isInfixOf)
+import Data.List (isInfixOf, nub)
 import Data.Word (Word8)
 import DriverBinding (bindSchemaFile, readToolRecord)
 import InstalledResources
@@ -117,8 +117,10 @@ import SourceToJar
   , compileRecordCommand
   , checkDiscoveredEntry
   , digestDiscoveredHelpers
+  , canonicalEntrySource
   , discoveryArgs
   , discoveryManifestName
+  , entrySourceReadableRoots
   , envelopeJavaCommand
   , envelopeProducerArgs
   , digestSource
@@ -1477,6 +1479,51 @@ discoveryLegs sandbox = do
         _ -> False)
   return (sum [parsedGood, parsedSchema, parsedShape, parsedDup, parsedRelative, parsedEmptyName, parsedEmpty, entryOk, entryWrong, entryAbsent, argvSame, gateAnchorOk, gateManifestOk])
 
+-- | Symlinked entry readable-roots legs (pure helper plus IO
+-- resolver, no tools): a @.run/@-style symlink layout grants the
+-- symlink parent, the driver cwd, and the resolved target parent;
+-- the non-symlink layout collapses to one root; @/@ is never
+-- granted; and the resolver follows the symlink to the real target.
+symlinkRootsLegs :: FilePath -> IO Int
+symlinkRootsLegs sandbox = do
+  let dir = sandbox </> "symlink-roots"
+      dirA = dir </> "dirA"
+      dirB = dir </> "dirB"
+      link = dirA </> "cgrun003.hs"
+      target = dirB </> "cgrun003.hs"
+  createDirectoryIfMissing True dirA
+  createDirectoryIfMissing True dirB
+  writeFile target "module Main where\nmain :: IO ()\nmain = putStrLn \"cgrun003\"\n"
+  createSymbolicLink target link
+  let req = (baseReq link (dir </> "o.jar")) { jrDriverCwd = dirA }
+  canonLink <- canonicalizePath link
+  canonTarget <- canonicalizePath target
+  canonSrc <- canonicalEntrySource req
+  let roots = entrySourceReadableRoots req canonSrc
+  canonDirA <- canonicalizePath dirA
+  canonDirB <- canonicalizePath dirB
+  grantsAll <-
+    check
+      "symlinked entry grants symlink, cwd, and target roots"
+      (canonDirA `elem` roots && canonDirB `elem` roots && length roots == length (nub roots))
+  resolvesTarget <-
+    check
+      "canonical resolver follows the symlink to the real target"
+      (canonSrc == canonTarget && takeDirectory canonSrc == canonDirB && canonLink == canonTarget)
+  let plainReq = baseReq target (dir </> "p.jar")
+  plainCanon <- canonicalEntrySource plainReq
+  collapses <-
+    check
+      "non-symlink layout collapses to the single source root"
+      (entrySourceReadableRoots plainReq plainCanon == [canonDirB])
+  let rootReq = req { jrDriverCwd = "/" }
+      rootRoots = entrySourceReadableRoots rootReq canonSrc
+  neverRoot <-
+    check
+      "filesystem root is never granted"
+      ("/" `notElem` rootRoots && all (/= "/") rootRoots && canonDirA `elem` rootRoots && canonDirB `elem` rootRoots)
+  return (sum [grantsAll, resolvesTarget, collapses, neverRoot])
+
 main :: IO ()
 main = do
   cwd <- getCurrentDirectory
@@ -1486,7 +1533,7 @@ main = do
       (createDirectoryIfMissing True sandbox >> return sandbox)
       (\root -> removeDirectoryRecursive root)
       (\root -> do
-        own <- sequence (pureLegs ++ [stagingLeg root, noOutputLeg root, recordLegs root, renderLegs, bootJavaLegs, announceLegs, schemaLegs root, pruneLegs, asyncLegs, pruneRenderLegs, autoLegs, autoGuardLegs root, receiptLegs, envelopeLegs root, helperStabilityLegs root, provenanceLegs, gateRouteLegs root, discoveryLegs root])
+        own <- sequence (pureLegs ++ [stagingLeg root, noOutputLeg root, recordLegs root, renderLegs, bootJavaLegs, announceLegs, schemaLegs root, pruneLegs, asyncLegs, pruneRenderLegs, autoLegs, autoGuardLegs root, receiptLegs, envelopeLegs root, helperStabilityLegs root, provenanceLegs, gateRouteLegs root, discoveryLegs root, symlinkRootsLegs root])
         return (sum own))
   if fails /= 0
     then do

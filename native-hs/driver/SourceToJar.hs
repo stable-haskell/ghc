@@ -156,6 +156,8 @@ module SourceToJar
   , assembleCommand
   , pipelineRequest
   , compilerStageInputs
+  , entrySourceReadableRoots
+  , canonicalEntrySource
   , runSourceToJar
   , runSourceToJarAnnounced
   , runSourceToJarAnnouncedTimed
@@ -384,7 +386,7 @@ import System.Directory
   , removeDirectoryRecursive
   , removeFile
   )
-import System.FilePath ((</>), isAbsolute, splitDirectories, takeDirectory, takeFileName)
+import System.FilePath ((</>), isAbsolute, normalise, splitDirectories, takeDirectory, takeFileName)
 import System.IO (IOMode (ReadMode), hClose, hGetBuf, hPutStrLn, stderr, withBinaryFile)
 import System.IO.Error (isAlreadyExistsError, isDoesNotExistError)
 import System.Posix.Files (FileStatus, deviceID, fileID, fileMode, fileOwner, getFileStatus, getSymbolicLinkStatus, isDirectory, isRegularFile, setFileMode)
@@ -2355,12 +2357,12 @@ digestDiscoveredHelpers req manifest =
 -- directory), so sharing @stage/child-tmp@ would make the second
 -- creation fail -- or worse, reuse a non-empty tmp.
 discoveryStageInputs :: FilePath -> FilePath -> FilePath -> FilePath -> JarRequest
-  -> FilePath -> FilePath -> [FilePath] -> StageEnv
+  -> FilePath -> FilePath -> FilePath -> [FilePath] -> StageEnv
   -> StageInputs
 discoveryStageInputs frontendInvocation frontendTarget supInvocation supTarget
-    req ghcDir stage asmExecs env =
+    req canonicalSrc ghcDir stage asmExecs env =
   let base = compilerStageInputs frontendInvocation frontendTarget supInvocation supTarget
-        req ghcDir ghcDir stage asmExecs env
+        req canonicalSrc ghcDir ghcDir stage asmExecs env
       owned = stage </> "child-tmp"
       tmp = stage </> "discovery-tmp"
   in base
@@ -2405,10 +2407,11 @@ runFrontendDiscovery timing req layout ghcDir stage toolsDirs bind = do
                 Left why ->
                   return (Left ("frontend assembler unbound: " ++ why))
                 Right asmExecs -> do
+                  canonSrc <- canonicalEntrySource req
                   let feInvocation = frontendExe layout
                       supInvocation = jrSupervisor req
                       inputs = discoveryStageInputs feInvocation fe supInvocation supTarget
-                        req ghcDir stage asmExecs env
+                        req canonSrc ghcDir stage asmExecs env
                       policyDir = stage </> "discovery-policy"
                   madeTmp <- makeOwnedDir (stage </> "discovery-tmp")
                   case madeTmp of
@@ -3284,6 +3287,48 @@ readHeadBytes path limit =
     ioLeft :: IOException -> IO (Either String String)
     ioLeft err = pure (Left ("cannot read pinned tool target " ++ path ++ ": " ++ show err))
 
+-- Note [Symlinked entry source readable roots]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- Upstream testsuite/runtests.py runs each test inside a @.run/@
+-- directory and symlinks the entry source there
+-- (@dirA/cgrun003.hs -> dirB/cgrun003.hs@), invoking the driver with
+-- cwd @dirA@. The sandboxed frontend runs with 'jrDriverCwd' as its
+-- cwd and follows the symlink, so under macOS @sandbox-exec@ the
+-- read of @dirB/cgrun003.hs@ is denied unless the policy grants it:
+-- granting only @takeDirectory (jrSource req)@ (@dirA@) reproduces
+-- @withBinaryFile: permission denied (Operation not permitted)@.
+-- The compile, discovery, and envelope stages therefore grant all
+-- three source roots: the symlink-parent directory
+-- (@takeDirectory (jrSource req)@, @dirA@), the driver cwd
+-- ('jrDriverCwd', home of sibling helpers and of the relative
+-- display spelling), and the resolved target-parent directory
+-- (@takeDirectory canonicalSrc@, @dirB@). Grants stay allowlist
+-- literals: @/@, non-absolute, and non-normal spellings are dropped
+-- here, and the existing 'StagePolicyIO'/'CompilerPolicy' validation
+-- still refuses anything malformed (deny-only fallback), so no
+-- arbitrary filesystem path can ever be granted.
+entrySourceReadableRoots :: JarRequest -> FilePath -> [FilePath]
+entrySourceReadableRoots req canonicalSrc =
+  nub (filter readableRoot [takeDirectory (jrSource req), jrDriverCwd req, takeDirectory canonicalSrc])
+  where
+    readableRoot path =
+      not (null path)
+        && isAbsolute path
+        && normalise path == path
+        && path /= "/"
+        && ".." `notElem` splitDirectories path
+
+-- | Resolve the entry source to its canonical target for sandbox
+-- grants. Falls back to the (absolute) 'jrSource' spelling when
+-- resolution fails; staging ('resolveReadPaths' in 'StagePolicyIO')
+-- still refuses unreadable paths fail-closed with a precise message.
+canonicalEntrySource :: JarRequest -> IO FilePath
+canonicalEntrySource req = do
+  resolved <- try (canonicalizePath (jrSource req)) :: IO (Either IOException FilePath)
+  case resolved of
+    Right actual -> pure actual
+    Left _ -> pure (jrSource req)
+
 -- | Caller-bound per-stage inputs for the Pipeline frontend child.
 -- Roots come from request + layout fields only, never argv-derived
 -- (the frontend argv carries -i/-o flags that must not widen the
@@ -3298,18 +3343,19 @@ readHeadBytes path limit =
 -- runs GHC merge and link.
 compilerStageInputs
   :: FilePath -> FilePath -> FilePath -> FilePath -> JarRequest
-  -> FilePath -> FilePath -> FilePath -> [FilePath] -> StageEnv
+  -> FilePath -> FilePath -> FilePath -> FilePath -> [FilePath] -> StageEnv
   -> StageInputs
 compilerStageInputs frontendInvocation frontendTarget supInvocation supTarget
-    req jstgDir ghcDir stage asmExecs (toolReads, pathVar) =
+    req canonicalSrc jstgDir ghcDir stage asmExecs (toolReads, pathVar) =
   StageInputs
     -- Reversible frontend candidate: the canonical fresh owned
     -- stage/child-tmp joins the frontend readable set (data reads
     -- for the clang response file) alongside the existing entries.
     -- The parent stage directory and the policy directory are NOT
     -- added to readable or writable paths: the grant is the leaf
-    -- only, never the parent.
-    { readablePaths = nub (takeDirectory (jrSource req) : ghcDir : (stage </> "child-tmp") : toolReads)
+    -- only, never the parent. Source roots cover the symlinked
+    -- entry (see Note [Symlinked entry source readable roots]).
+    { readablePaths = nub (entrySourceReadableRoots req canonicalSrc ++ [ghcDir, stage </> "child-tmp"] ++ toolReads)
     , writableRoots = [jstgDir, ghcDir, stage </> "child-tmp"]
     , allowedExecs = nub ([supInvocation, supTarget, frontendInvocation, frontendTarget,
         "/usr/bin/env", "/usr/bin/sandbox-exec"] ++ asmExecs)
@@ -3348,12 +3394,15 @@ javaStageInputs layout supInvocation supTarget toolInvocation toolTarget
 -- full invocation argv).
 envelopeStageInputs
   :: FilePath -> FilePath -> FilePath -> FilePath -> FilePath -> FilePath
-  -> FilePath -> FilePath -> FilePath -> StageEnv -> StageInputs
+  -> JarRequest -> FilePath -> FilePath -> FilePath -> StageEnv -> StageInputs
 envelopeStageInputs supInvocation supTarget toolInvocation toolTarget shaInvocation shaTarget
-    sourceDir stage jstgDir (toolReads, pathVar) =
+    req canonicalSrc stage jstgDir (toolReads, pathVar) =
   StageInputs
-    { readablePaths = sort (toolReads ++ [stage, jstgDir, sourceDir, toolTarget, shaTarget,
-        takeDirectory toolTarget, takeDirectory shaTarget])
+    -- Source roots cover the symlinked entry (see Note [Symlinked
+    -- entry source readable roots]); 'nub' keeps the allowlist
+    -- duplicate-free as 'validPathList' requires.
+    { readablePaths = sort (nub (toolReads ++ [stage, jstgDir, toolTarget, shaTarget,
+        takeDirectory toolTarget, takeDirectory shaTarget] ++ entrySourceReadableRoots req canonicalSrc))
     , writableRoots = [stage]
     , allowedExecs = [supInvocation, supTarget, toolInvocation, toolTarget, shaInvocation, shaTarget,
         "/usr/bin/env", "/usr/bin/sandbox-exec"]
@@ -3384,10 +3433,11 @@ runStagedPipeline verifier timing req layout jstgDir ghcDir jstgFile stage tools
         (_, _, Left why, _) -> pure (Left (ToolUnbound (frontendExe layout) ("frontend assembler unbound: " ++ why)))
         (_, _, _, Left why) -> pure (Left (ToolUnbound (frontendExe layout) ("frontend linker unbound: " ++ why)))
         (Right fe, Right supTarget, Right asmExecs, Right linkExecs) -> do
+          canonSrc <- canonicalEntrySource req
           let feInvocation = frontendExe layout
               supInvocation = jrSupervisor req
               inputs = compilerStageInputs feInvocation fe supInvocation supTarget
-                req jstgDir ghcDir stage (nub (asmExecs ++ linkExecs)) env
+                req canonSrc jstgDir ghcDir stage (nub (asmExecs ++ linkExecs)) env
               policyDir = stage </> "frontend-policy"
           madeTmp <- makeOwnedDir (stage </> "child-tmp")
           case madeTmp of
@@ -4579,13 +4629,14 @@ attemptNativeEnvelope resources req stage jstgFile docs timeout cpu caps penv he
                                     Just (Left why) ->
                                       pure (Left ("native envelope stage environment unavailable: " ++ why))
                                     Just (Right stageEnv) -> do
+                                      canonSrc <- canonicalEntrySource req
                                       tempAlias <- getTemporaryDirectory
                                       parentResult <- try (canonicalizePath tempAlias) :: IO (Either IOException FilePath)
                                       case parentResult of
                                         Left err -> pure (Left ("cannot canonicalize stage policy parent: " ++ show err))
                                         Right parent -> do
                                           fresh <- withFreshPolicyRoot parent "envelope" $ \policyDir -> do
-                                            let inputs = envelopeStageInputs (jrSupervisor req) sexec (envelopeToolPath resources) texe shaRaw sha (takeDirectory (jrSource req)) stage (takeDirectory jstgFile) stageEnv
+                                            let inputs = envelopeStageInputs (jrSupervisor req) sexec (envelopeToolPath resources) texe shaRaw sha req canonSrc stage (takeDirectory jstgFile) stageEnv
                                             withStagedFrontendPolicy policyDir inputs $ \(eff, profile) ->
                                               case wrapRequestArgv eff profile logical of
                                                 Left why -> pure (Left ("native envelope stage policy refused: " ++ why))

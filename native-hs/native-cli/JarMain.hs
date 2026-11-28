@@ -95,8 +95,9 @@ import SourceToJar
   , runSourceToJarPrunedAnnouncedTimedWithVerifier
   , validateBootJava
   )
+import Control.Exception (IOException, try)
 import SupervisedCapture (CaptureCaps (..))
-import System.Directory (getCurrentDirectory)
+import System.Directory (canonicalizePath, getCurrentDirectory)
 import System.Environment (getArgs, getProgName)
 import System.Exit (ExitCode (..), exitWith)
 import System.FilePath ((</>), takeBaseName)
@@ -286,12 +287,16 @@ parseArgs argv = go argv emptyOpts
 -- the CALLER spelling alongside the canonical absolute source, the
 -- absolute output, and the absolute driver cwd: the compile frontend
 -- receives the caller spelling (so GHC records native-style relative
--- SrcSpans) while running with the driver cwd.
+-- SrcSpans) while running with the driver cwd. Canonicalization
+-- resolves symlinks (upstream @.run/@ layouts symlink the entry
+-- source), so the sandbox grants cover the resolved target parent;
+-- a resolution failure keeps the absolute spelling and later stages
+-- refuse fail-closed.
 resolvePaths :: JarCliOpts -> IO (FilePath, FilePath, FilePath, FilePath)
 resolvePaths opts = do
   cwd <- getCurrentDirectory
   let display = coSource opts
-      src
+      rawSrc
         | isAbsolutePath display = display
         | otherwise = cwd </> display
       out = case coJarOut opts of
@@ -299,6 +304,8 @@ resolvePaths opts = do
           | isAbsolutePath given -> given
           | otherwise -> cwd </> given
         Nothing -> cwd </> (takeBaseName display ++ ".jar")
+  resolved <- try (canonicalizePath rawSrc) :: IO (Either IOException FilePath)
+  let src = either (const rawSrc) id resolved
   return (display, src, out, cwd)
 
 -- | Explicit all-or-nothing boot Java validation from CLI flags:
