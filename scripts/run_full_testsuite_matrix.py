@@ -1295,6 +1295,134 @@ def _resolve_in(suite_dir: Path, stem: str) -> str | None:
     return None
 
 
+_STAGE_IMPORT_RE = re.compile(
+    r"^[ \t]*import[ \t]+(?:\{-#\s*SOURCE\s*#-\}\s+)?"
+    r"(?:qualified\s+)?([A-Za-z][\w.]*)",
+    re.MULTILINE,
+)
+
+
+def _stage_include_dirs(test: dict) -> list[str]:
+    """Suite-relative ``-i`` search dirs from the test's own hc flags.
+
+    Upstream passes helper include dirs joined (``-iGEq``), never bare
+    (GHC ``OptPrefix``: a bare ``-i`` adds an empty path and consumes
+    nothing, so consuming the next token would steal a source file).
+    Only joined, relative, confined dirs ride; anything else is ignored
+    so a flag never becomes a staged path. One general rule over the
+    data, never per-test.
+    """
+    hc_raw = test.get("hc") if isinstance(test.get("hc"), str) else ""
+    dirs: list[str] = []
+    for tok in (hc_raw or "").split():
+        if not tok.startswith("-i") or len(tok) <= 2:
+            continue
+        rest = tok[2:]
+        if (not rest or os.path.isabs(rest) or rest.startswith("-")
+                or ".." in Path(rest).parts or rest in dirs):
+            continue
+        dirs.append(rest)
+    return dirs
+
+
+def _stage_suite_path(suite_dir: Path, rel: str, staging: Path,
+                      staged: list[Path], do_not_stage) -> bool:
+    """Copy one suite-relative file or directory tree into staging.
+
+    Layout-preserving (``T1735_Help/Basics.hs`` lands at
+    ``staging/T1735_Help/Basics.hs``) so GHC's module finder resolves
+    it exactly as upstream's ``cwd=testdir`` run does. Only regular
+    files are copied; symlinks, hidden entries, and ``do_not_stage``
+    suffixes are skipped; every write stays confined to ``staging``.
+    Returns True when at least one new path joined ``staged``.
+    """
+    if not rel or os.path.isabs(rel):
+        return False
+    parts = Path(rel).parts
+    if (not parts or any(not p or p in (".", "..") or p.startswith(".")
+                         for p in parts)):
+        return False
+    src = suite_dir.joinpath(*parts)
+    try:
+        if src.is_symlink():
+            return False
+    except OSError:
+        return False
+    added = False
+    if src.is_file():
+        dst = staging.joinpath(*parts)
+        try:
+            dst.parent.mkdir(parents=True, exist_ok=True)
+            if not dst.exists():
+                shutil.copy2(src, dst)
+            if dst not in staged:
+                staged.append(dst)
+                added = True
+        except OSError:
+            return False
+        return added
+    if not src.is_dir():
+        return False
+    try:
+        entries: list[tuple[Path, Path]] = []
+        for root, dirnames, filenames in os.walk(src):
+            dirnames[:] = sorted(
+                d for d in dirnames if not d.startswith("."))
+            for fn in sorted(filenames):
+                if fn.startswith("."):
+                    continue
+                if os.path.splitext(fn)[1] in do_not_stage:
+                    continue
+                full = Path(root) / fn
+                if full.is_symlink() or not full.is_file():
+                    continue
+                try:
+                    sub = full.relative_to(src)
+                except ValueError:
+                    continue
+                if any(p.startswith(".") for p in sub.parts):
+                    continue
+                entries.append((full, staging.joinpath(*parts,
+                                                       *sub.parts)))
+    except OSError:
+        return False
+    for full, dst in entries:
+        try:
+            dst.parent.mkdir(parents=True, exist_ok=True)
+            if not dst.exists():
+                shutil.copy2(full, dst)
+            if dst not in staged:
+                staged.append(dst)
+                added = True
+        except OSError:
+            continue
+    return added
+
+
+def _confined_suite_file(suite_dir: Path, rel: str) -> Path | None:
+    """Suite-relative file confined to the suite dir, or None.
+
+    Sandbox confinement for the copy loop below: catalog entries are
+    upstream data, and a ``..``/absolute entry (or a symlink escaping
+    the suite) must never pull outside files into the scratch dir.
+    In-suite symlinks stay allowed (resolved target inside the suite);
+    the explicit ghcsource fallback keeps its own allowlisted root.
+    """
+    if not rel or os.path.isabs(rel):
+        return None
+    if ".." in Path(rel).parts:
+        return None
+    cand = suite_dir / rel
+    try:
+        resolved = cand.resolve()
+        resolved.relative_to(suite_dir.resolve())
+    except (OSError, ValueError, RuntimeError):
+        return None
+    if not resolved.is_file():
+        return None
+    return cand
+
+
 def _split_top_modules(mm) -> list[str]:
     """Whitespace-separated multimod tops, in ``.T`` order, deduplicated.
 
@@ -1379,14 +1507,17 @@ def stage_sources(suite_dir: Path, test: dict, staging: Path,
             wanted.append(tok)
     staged: list[Path] = []
     for filename in wanted:
-        cand = suite_dir / filename
-        if not cand.is_file() and ghcsource is not None:
+        # Sandbox confinement (see _confined_suite_file): catalog
+        # entries never read outside the suite dir. The explicit
+        # ghcsource fallback keeps its own allowlisted root.
+        cand = _confined_suite_file(suite_dir, filename)
+        if cand is None and ghcsource is not None:
             # Catalog "c" entries may be ghcsource-rooted
             # (e.g. codeGen/should_run/CallConv_x86_64.s).
             alt = Path(ghcsource) / "testsuite" / "tests" / filename
             if alt.is_file():
                 cand = alt
-        if cand.is_file():
+        if cand is not None:
             dst = staging / cand.name
             if not dst.exists():
                 shutil.copy2(cand, dst)
@@ -1394,9 +1525,102 @@ def stage_sources(suite_dir: Path, test: dict, staging: Path,
             # "c" entries resolving to an already-staged file): keep one.
             if dst not in staged:
                 staged.append(dst)
+    # Note [Import-directed helper-subdir staging]
+    # ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+    # Upstream runs every test with ``cwd=testdir``, so helper
+    # subdirectories (``T1735_Help/``, ``Monad/``, ``GEnum/``/``GEq/``/
+    # ``GFunctor/``) and same-dir helpers that share no filename prefix
+    # with the test (``Vector.hs`` beside ``qdorun001.hs``) are visible
+    # to GHC's module finder with no declaration. The sandbox above
+    # copies only declared files, so any helper the catalog does not
+    # name (no ``ef`` entry, no ``mm`` top, no filename-prefix match)
+    # is silently absent and the lane dies ``FAIL:COMPILE`` on a
+    # missing import -- observed live on 10 stock-PASS rows
+    # (``typecheck/should_run:T1735``, ``generics:T5462Yes1``/
+    # ``T5462No1``, ``qualifieddo/should_run:qdorun00[1-3,5-7]``).
+    # Two general rules close the loop, never per-test: explicit
+    # ``ef``/``csrc``/``cs``/``c`` directory entries (upstream
+    # ``extra_files``, verbatim) stage as layout-preserving trees, and
+    # an import-directed fixpoint stages every suite-relative module
+    # the staged sources actually reference (the test's own ``-i``
+    # flags extend the search exactly like GHC's). Unresolvable
+    # imports (boot libraries, ``Prelude``) simply miss; nothing
+    # outside the suite dir is ever read.
+    include_dirs = _stage_include_dirs(test)
+    for extra in extras:
+        rel = str(extra).strip().rstrip("/")
+        if not rel or rel.startswith("-"):
+            continue
+        cand = suite_dir / rel
+        try:
+            is_dir = (not cand.is_symlink()) and cand.is_dir()
+        except OSError:
+            is_dir = False
+        if is_dir:
+            _stage_suite_path(suite_dir, rel, staging, staged,
+                              _DO_NOT_STAGE)
+
+    def _import_roots(paths: list[Path]) -> list[str]:
+        roots: list[str] = []
+        seen: set[str] = set()
+        for path in paths:
+            if path.suffix not in (".hs", ".lhs"):
+                continue
+            try:
+                text = path.read_text(encoding="utf-8",
+                                      errors="replace")
+            except OSError:
+                continue
+            for mod in _STAGE_IMPORT_RE.findall(text):
+                if mod in ("Prelude",) or mod in seen:
+                    continue
+                seen.add(mod)
+                roots.append(mod)
+        return roots
+
+    scanned: set[Path] = set()
+    while True:
+        pending = [p for p in staged
+                   if p.suffix in (".hs", ".lhs") and p not in scanned]
+        if not pending:
+            break
+        for path in pending:
+            scanned.add(path)
+        progressed = False
+        for mod in _import_roots(pending):
+            parts = mod.split(".")
+            if any(not p or not p[0].isalpha() for p in parts):
+                continue
+            rel_base = "/".join(parts)
+            candidates = [rel_base] + [
+                d + "/" + rel_base for d in include_dirs]
+            for cand_rel in candidates:
+                done = False
+                for suff in (".hs", ".lhs"):
+                    if _stage_suite_path(suite_dir, cand_rel + suff,
+                                         staging, staged,
+                                         _DO_NOT_STAGE):
+                        progressed = True
+                        done = True
+                        break
+                if done:
+                    break
+                cand = suite_dir / cand_rel
+                try:
+                    is_dir = ((not cand.is_symlink())
+                              and cand.is_dir())
+                except OSError:
+                    is_dir = False
+                if is_dir:
+                    if _stage_suite_path(suite_dir, cand_rel, staging,
+                                         staged, _DO_NOT_STAGE):
+                        progressed = True
+                    break
+        if not progressed:
+            break
     # Upstream run fallback: ``<name>.stdin`` doubles as staged input.
-    stdin_cand = suite_dir / f"{name}.stdin"
-    if stdin_cand.is_file():
+    stdin_cand = _confined_suite_file(suite_dir, f"{name}.stdin")
+    if stdin_cand is not None:
         dst = staging / stdin_cand.name
         if not dst.exists():
             shutil.copy2(stdin_cand, dst)
