@@ -16,6 +16,7 @@ import ghcjvm.compiler.Jstg.Expr;
 import ghcjvm.compiler.Jstg.Ident;
 import ghcjvm.compiler.Jstg.Item;
 import ghcjvm.compiler.Jstg.LetE;
+import ghcjvm.compiler.Jstg.LitArg;
 import ghcjvm.compiler.Jstg.LitE;
 import ghcjvm.compiler.Jstg.OpE;
 import ghcjvm.compiler.Jstg.Rhs;
@@ -123,6 +124,19 @@ import java.util.TreeMap;
  * specialized path; saturated, oversaturated, or dead-end callees, value
  * uses of the formal, arity mismatches, recursive PAPs, shadowed carried
  * variables, and {@code no-escape} captures all fail closed.
+ *
+ * <p>See Note [Box actual specialization]: besides function-valued
+ * arguments, a saturated call also specializes at a kept argument
+ * naming a locally-built constructor box (e.g. {@code let t = C w in
+ * hof t} with unboxed field {@code w}). The clone drops the formal,
+ * gains the box fields as extra formals (unboxed where the definition
+ * site proves it), and completes every free use of the formal with the
+ * known constructor: {@code case} scrutinees fold to the matching arm
+ * and a bare force rebuilds the already-evaluated box. The box
+ * allocation disappears from the specialized path whenever every use
+ * folds. Cyclic boxes, shadowed fields, {@code no-escape} captures,
+ * uses under nested closures, missing alternatives, and representation
+ * mismatches all fail closed.
  */
 public final class KnownHofSpecializePass implements JstgPass {
   /** Stable pass name for specs, stats, and lint attribution. */
@@ -226,6 +240,43 @@ public final class KnownHofSpecializePass implements JstgPass {
    * costs the same as one beta-reduced lambda call.
    */
 
+  /*
+   * Note [Box actual specialization]
+   * ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+   * A higher-order call {@code App(hof, args)} also specializes when a
+   * kept argument position names a locally-built constructor box: a
+   * non-recursive {@code let}-bound {@link ConRhs} right-hand side whose
+   * fields are all variables or literals. The clone drops the formal,
+   * gains one formal per local field (top-level and external fields are
+   * referenced directly and gain none), and every free use of the formal
+   * is completed with the known constructor: a {@code case} scrutinee
+   * folds to the matching data alternative (or the binder-free default
+   * arm) with representation-checked field substitution, and a nullary
+   * {@code App} of the formal (a strict force of an already-evaluated
+   * box) rebuilds it. Call sites pass the carried fields alongside the
+   * kept arguments, so no box allocation remains on the specialized
+   * path whenever every use folds. The same mapping may mix box
+   * positions with known, lambda, and staged-PAP positions; when box
+   * completion fails the site retries without its box positions, so a
+   * surviving lambda or PAP specialization is never lost.
+   * Soundness guards (all fail closed, generic call kept): the box must
+   * not reference itself; fields must not reference dropped formals
+   * (they would be unbound in the clone); carried keys must be unbound
+   * in the HOF body (no capture); fields need definition-site binders
+   * carrying representations; shadowing of the box, carried, or
+   * directly-referenced keys fails the per-site shadow check; value
+   * uses outside case scrutinees and nullary forces veto the rewrite,
+   * as do uses under nested closures (which could re-execute the
+   * allocation), missing alternatives, case-binder uses in folded arms,
+   * and binder representation mismatches. A constructor box is already
+   * in weak-head normal form, so completing its uses neither forces
+   * evaluation earlier nor duplicates work beyond the bounded rebuilt
+   * forces (at most two, each firing at most as often as the removed
+   * box construction in straight-line code).
+   * The shared use-site budget ({@link #MAX_LAM_CALL_SITES}) and clone
+   * budgets apply unchanged.
+   */
+
   /**
    * One eligible local function value visible at a call site, with the
    * definition-site binders of its local free variables snapshotted (for
@@ -249,6 +300,21 @@ public final class KnownHofSpecializePass implements JstgPass {
       Map<String, Binder> carriedBinders) {}
 
   /**
+   * One constructor-allocated box usable as a specialization argument,
+   * with the definition-site binders of its local field variables
+   * snapshotted (for the representations of synthesized clone formals).
+   * Non-local (top-level or external) fields need no formals and are
+   * referenced directly by the clone, exactly as for lambdas. The
+   * snapshot also detects shadowing at use sites: a use under a
+   * different binder for the box or any carried field key fails closed.
+   * Structural record equality shares one clone across call sites with
+   * the same constructor and the same field keys. See Note [Box actual
+   * specialization].
+   */
+  private record BoxDef(Bind bind, Ident con, List<Arg> fieldArgs,
+      Map<String, Binder> carriedBinders, Set<String> directKeys) {}
+
+  /**
    * Lexical scope threaded through the traversal: locally-defined
    * function values and staged partial applications usable as
    * specialization arguments, plus the innermost enclosing binder for
@@ -258,6 +324,7 @@ public final class KnownHofSpecializePass implements JstgPass {
   private static final class Scope {
     final Map<String, LamDef> lams = new LinkedHashMap<>();
     final Map<String, PapDef> paps = new LinkedHashMap<>();
+    final Map<String, BoxDef> boxes = new LinkedHashMap<>();
     final Map<String, Binder> binders = new LinkedHashMap<>();
 
     Scope() {}
@@ -265,6 +332,7 @@ public final class KnownHofSpecializePass implements JstgPass {
     Scope(Scope parent) {
       lams.putAll(parent.lams);
       paps.putAll(parent.paps);
+      boxes.putAll(parent.boxes);
       binders.putAll(parent.binders);
     }
   }
@@ -513,6 +581,45 @@ public final class KnownHofSpecializePass implements JstgPass {
       }
     }
     return new PapDef(bind, inner.fun().key(), List.copyOf(inner.args()), Map.copyOf(carried));
+  }
+
+  /**
+   * Eligible constructor-allocated box for {@code bind} in {@code scope},
+   * or null: a non-recursive {@code let}-bound nullary-argument
+   * constructor application (a {@link ConRhs} right-hand side) whose
+   * fields are all variables or literals. Every local field variable
+   * resolves to a definition-site binder carrying representations;
+   * top-level and external field variables need no formals. Cyclic
+   * boxes (a field naming the box itself) fail closed, as do missing
+   * representations. See Note [Box actual specialization].
+   */
+  private static BoxDef boxDefOf(Bind bind, Scope scope) {
+    if (!(bind.rhs() instanceof ConRhs c)) {
+      return null;
+    }
+    String boxKey = bind.binder().id().key();
+    Map<String, Binder> carried = new LinkedHashMap<>();
+    Set<String> direct = new LinkedHashSet<>();
+    for (Arg arg : c.args()) {
+      if (arg instanceof VarArg v) {
+        if (v.id().key().equals(boxKey)) {
+          return null;
+        }
+        if (v.id().isLocal()) {
+          Binder fb = scope.binders.get(v.id().key());
+          if (fb == null || fb.reps() == null || fb.reps().isEmpty()) {
+            return null;
+          }
+          carried.putIfAbsent(v.id().key(), fb);
+        } else {
+          direct.add(v.id().key());
+        }
+      } else if (!(arg instanceof LitArg)) {
+        return null;
+      }
+    }
+    return new BoxDef(bind, c.con(), List.copyOf(c.args()), Map.copyOf(carried),
+        Set.copyOf(direct));
   }
 
   private List<Item> rewriteItems(OptCtx ctx, List<Item> items, List<BindGroup> pending,
@@ -827,6 +934,7 @@ public final class KnownHofSpecializePass implements JstgPass {
     for (Binder a : c.args()) {
       inner.lams.remove(a.id().key());
       inner.paps.remove(a.id().key());
+      inner.boxes.remove(a.id().key());
       inner.binders.put(a.id().key(), a);
     }
     Expr body = rewriteExpr(ctx, c.body(), pending, inner);
@@ -855,6 +963,7 @@ public final class KnownHofSpecializePass implements JstgPass {
         for (Binder bd : a.binders()) {
           altScope.lams.remove(bd.id().key());
           altScope.paps.remove(bd.id().key());
+          altScope.boxes.remove(bd.id().key());
           altScope.binders.put(bd.id().key(), bd);
         }
         Expr rhs = rewriteExpr(ctx, a.rhs(), pending, altScope);
@@ -906,6 +1015,12 @@ public final class KnownHofSpecializePass implements JstgPass {
             bodyScope.paps.put(nb.binder().id().key(), pap);
           } else {
             bodyScope.paps.remove(nb.binder().id().key());
+          }
+          BoxDef box = boxDefOf(nb, bodyScope);
+          if (box != null) {
+            bodyScope.boxes.put(nb.binder().id().key(), box);
+          } else {
+            bodyScope.boxes.remove(nb.binder().id().key());
           }
           bodyScope.binders.put(nb.binder().id().key(), nb.binder());
         }
@@ -1091,13 +1206,15 @@ public final class KnownHofSpecializePass implements JstgPass {
   }
 
   /** One function-valued argument: a top-level function, a local lambda, or a staged PAP. */
-  private sealed interface FunSpec permits FunSpec.Known, FunSpec.Lam, FunSpec.Pap {
+  private sealed interface FunSpec permits FunSpec.Known, FunSpec.Lam, FunSpec.Pap, FunSpec.Box {
     /** Argument naming a top-level function binding. */
     record Known(String topKey) implements FunSpec {}
     /** Argument naming a locally-defined function value. */
     record Lam(LamDef lam) implements FunSpec {}
     /** Argument naming a staged partial application of a known function. */
     record Pap(PapDef pap) implements FunSpec {}
+    /** Argument naming a locally-built constructor box unboxed into the clone. */
+    record Box(BoxDef box) implements FunSpec {}
   }
 
   /**
@@ -1125,17 +1242,27 @@ public final class KnownHofSpecializePass implements JstgPass {
             PapDef pap = scope.paps.get(v.id().key());
             if (pap != null) {
               mapping.put(i, new FunSpec.Pap(pap));
+            } else {
+              BoxDef box = scope.boxes.get(v.id().key());
+              if (box != null) {
+                mapping.put(i, new FunSpec.Box(box));
+              }
             }
           }
         }
       }
     }
-    if (mapping.isEmpty() || mapping.size() >= hof.closure().args().size()) {
+    if (mapping.isEmpty()) {
+      return null;
+    }
+    boolean hasBox =
+        mapping.values().stream().anyMatch(s -> s instanceof FunSpec.Box);
+    if (mapping.size() >= hof.closure().args().size() && !hasBox) {
       return null;
     }
     boolean hasLam = mapping.values().stream().anyMatch(s -> s instanceof FunSpec.Lam);
     boolean hasPap = mapping.values().stream().anyMatch(s -> s instanceof FunSpec.Pap);
-    if (hasLam || hasPap) {
+    if (hasLam || hasPap || hasBox) {
       for (Map.Entry<Integer, FunSpec> en : mapping.entrySet()) {
         if (en.getValue() instanceof FunSpec.Lam lam
             && !lamShadowIntact(lam.lam(), scope)) {
@@ -1145,9 +1272,46 @@ public final class KnownHofSpecializePass implements JstgPass {
             && !papShadowIntact(pap.pap(), scope)) {
           return null;
         }
+        if (en.getValue() instanceof FunSpec.Box box
+            && !boxShadowIntact(box.box(), scope)) {
+          return null;
+        }
       }
     }
-    ctx.recordMatch(NAME, hasPap ? "pap-fun-arg" : hasLam ? "lam-fun-arg" : "hof-call");
+    ctx.recordMatch(NAME,
+        hasBox ? "box-fun-arg" : hasPap ? "pap-fun-arg" : hasLam ? "lam-fun-arg" : "hof-call");
+    Expr specialized = specializeWithMapping(ctx, a, hof, mapping, pending, scope, hasBox
+        ? "apply-box-clone" : hasPap ? "apply-pap-clone" : hasLam ? "apply-lam-clone" : "apply-clone");
+    if (specialized != null) {
+      return specialized;
+    }
+    if (!hasBox) {
+      return null;
+    }
+    Map<Integer, FunSpec> fallback = new TreeMap<>(mapping);
+    fallback.values().removeIf(s -> s instanceof FunSpec.Box);
+    if (fallback.isEmpty()
+        || fallback.values().stream().noneMatch(
+            s -> s instanceof FunSpec.Lam || s instanceof FunSpec.Pap || s instanceof FunSpec.Known)) {
+      return null;
+    }
+    boolean fallbackLam =
+        fallback.values().stream().anyMatch(s -> s instanceof FunSpec.Lam);
+    boolean fallbackPap =
+        fallback.values().stream().anyMatch(s -> s instanceof FunSpec.Pap);
+    ctx.recordMatch(NAME,
+        fallbackPap ? "pap-fun-arg" : fallbackLam ? "lam-fun-arg" : "hof-call");
+    return specializeWithMapping(ctx, a, hof, fallback, pending, scope,
+        fallbackPap ? "apply-pap-clone" : fallbackLam ? "apply-lam-clone" : "apply-clone");
+  }
+
+  /**
+   * Build (or reuse) the clone for {@code (hof, mapping)} and rewrite the
+   * call site to it. Returns null when the layout is impossible or the
+   * clone cannot be synthesized. See Note [Box actual specialization].
+   */
+  private Expr specializeWithMapping(OptCtx ctx, App a, TopFun hof,
+      Map<Integer, FunSpec> mapping, List<BindGroup> pending, Scope scope, String rewriteName) {
     String mapKey = hof.bind().binder().id().key() + "|" + mapping;
     String cloneKey = cloneForMapping.get(mapKey);
     if (cloneKey == null) {
@@ -1170,7 +1334,9 @@ public final class KnownHofSpecializePass implements JstgPass {
       if (spec instanceof FunSpec.Known) {
         continue;
       }
-      if (spec instanceof FunSpec.Lam || spec instanceof FunSpec.Pap) {
+      if (spec instanceof FunSpec.Lam
+          || spec instanceof FunSpec.Pap
+          || spec instanceof FunSpec.Box) {
         for (CloneShape.Carried c : shape.lamFormals.get(i)) {
           if (c.owned()) {
             callArgs.add(new VarArg(c.binder().id()));
@@ -1184,7 +1350,7 @@ public final class KnownHofSpecializePass implements JstgPass {
     if (clone == null || callArgs.size() != clone.closure().args().size()) {
       return null;
     }
-    ctx.recordRewrite(NAME, hasPap ? "apply-pap-clone" : hasLam ? "apply-lam-clone" : "apply-clone");
+    ctx.recordRewrite(NAME, rewriteName);
     return new App(clone.bind().binder().id(), List.copyOf(callArgs));
   }
 
@@ -1232,6 +1398,15 @@ public final class KnownHofSpecializePass implements JstgPass {
       if (spec instanceof FunSpec.Pap pap) {
         List<CloneShape.Carried> extra =
             carryVars(pap.pap().carriedBinders(), formals, added);
+        if (extra == null) {
+          return null;
+        }
+        lamFormals.put(i, extra);
+        continue;
+      }
+      if (spec instanceof FunSpec.Box box) {
+        List<CloneShape.Carried> extra =
+            carryVars(box.box().carriedBinders(), formals, added);
         if (extra == null) {
           return null;
         }
@@ -1312,6 +1487,29 @@ public final class KnownHofSpecializePass implements JstgPass {
   }
 
   /**
+   * True when the box and every carried field still name their
+   * definition-site binders at the use site, and no local binding
+   * shadows a directly-referenced (top-level or external) field key.
+   * See Note [Box actual specialization].
+   */
+  private static boolean boxShadowIntact(BoxDef box, Scope scope) {
+    if (scope.binders.get(box.bind().binder().id().key()) != box.bind().binder()) {
+      return false;
+    }
+    for (Map.Entry<String, Binder> en : box.carriedBinders().entrySet()) {
+      if (scope.binders.get(en.getKey()) != en.getValue()) {
+        return false;
+      }
+    }
+    for (String key : box.directKeys()) {
+      if (scope.binders.containsKey(key)) {
+        return false;
+      }
+    }
+    return true;
+  }
+
+  /**
    * Synthesize one clone for {@code (hof, mapping)} and queue it in
    * {@code pending}. Returns the clone's top-level key, or null when the
    * rewrite cannot be performed soundly (substitution refused, oversized
@@ -1338,7 +1536,9 @@ public final class KnownHofSpecializePass implements JstgPass {
         }
         sub.put(hc.args().get(i).id().key(), new VarArg(fun.bind().binder().id()));
         droppedFormals.add(hc.args().get(i).id().key());
-      } else if (spec instanceof FunSpec.Lam || spec instanceof FunSpec.Pap) {
+      } else if (spec instanceof FunSpec.Lam
+          || spec instanceof FunSpec.Pap
+          || spec instanceof FunSpec.Box) {
         droppedFormals.add(hc.args().get(i).id().key());
       }
     }
@@ -1372,6 +1572,12 @@ public final class KnownHofSpecializePass implements JstgPass {
       } else if (spec instanceof FunSpec.Pap pap) {
         body = betaReplacePap(body, hc.args().get(i).id().key(), pap.pap(), droppedFormals,
             carriedKeys, keptKeys, shape.formals());
+        if (body == null) {
+          return null;
+        }
+      } else if (spec instanceof FunSpec.Box box) {
+        body = betaReplaceBox(body, hc.args().get(i).id().key(), box.box(), droppedFormals,
+            carriedKeys, shape.formals());
         if (body == null) {
           return null;
         }
@@ -1762,6 +1968,256 @@ public final class KnownHofSpecializePass implements JstgPass {
       return be == null ? null : (be == t.body() ? e : new TickE(t.tick(), be));
     }
     return e;
+  }
+
+  /**
+   * Complete every free use of the specialized formal {@code formalKey}
+   * with a constructor-allocated box argument: each {@code case} on the
+   * formal folds against the known constructor, and a bare force of the
+   * formal rebuilds the (already-evaluated) box. Any other value use of
+   * the formal vetoes the rewrite (null), as does a use under a nested
+   * closure (which could re-execute the allocation), a missing
+   * constructor alternative, a use of the case binder in the folded
+   * right-hand side, or a representation mismatch on a folded binder.
+   * Nested {@code free} lists gain the carried fields and lose the
+   * dropped formal (See Note [Box actual specialization]).
+   */
+  private Expr betaReplaceBox(Expr body, String formalKey, BoxDef box,
+      Set<String> droppedFormals, Set<String> carriedKeys, List<Binder> newFormals) {
+    Set<String> hofBound = new HashSet<>();
+    collectBoundKeys(body, hofBound);
+    for (String ck : carriedKeys) {
+      if (hofBound.contains(ck)) {
+        return null;
+      }
+    }
+    for (Arg fa : box.fieldArgs()) {
+      if (fa instanceof VarArg v && droppedFormals.contains(v.id().key())) {
+        return null;
+      }
+    }
+    Map<String, Ident> newIdents = new LinkedHashMap<>();
+    for (Binder fb : newFormals) {
+      newIdents.put(fb.id().key(), fb.id());
+    }
+    List<Arg> prefix = new ArrayList<>(box.fieldArgs().size());
+    for (Arg fa : box.fieldArgs()) {
+      if (fa instanceof VarArg v && v.id().isLocal()) {
+        Ident carried = newIdents.get(v.id().key());
+        if (carried == null) {
+          return null;
+        }
+        prefix.add(new VarArg(carried));
+      } else {
+        prefix.add(fa);
+      }
+    }
+    // uses[0] counts folded cases, uses[1] counts rebuilt forces; both are
+    // bounded so one pathological body cannot bloat the clone.
+    int[] uses = new int[2];
+    Expr out = boxAll(
+        body, formalKey, box.con(), prefix, box.carriedBinders(), new HashSet<>(), false, uses);
+    if (out == null) {
+      return null;
+    }
+    Set<String> skip = new HashSet<>(taken);
+    skip.addAll(extKeys);
+    return repairFree(out, newIdents, droppedFormals, skip, new HashSet<>());
+  }
+
+  /**
+   * Replace every free use of the box formal {@code key} with the known
+   * constructor, in one traversal: a {@code case} scrutinee (through any
+   * profiling ticks) folds to the matching data alternative or the
+   * default arm, and a nullary application (a strict force of the
+   * already-evaluated box) rebuilds it. Any other occurrence vetoes the
+   * rewrite (null), as does an occurrence under a nested closure, which
+   * could re-execute the allocation once per entry. Bound occurrences
+   * are left for their shadower. See Note [Box actual specialization].
+   */
+  private static Expr boxAll(Expr e, String key, Ident con, List<Arg> prefix,
+      Map<String, Binder> carried, Set<String> bound, boolean underClosure, int[] uses) {
+    if (e instanceof App a) {
+      if (!bound.contains(a.fun().key()) && a.fun().key().equals(key)) {
+        if (underClosure || !a.args().isEmpty()) {
+          return null;
+        }
+        // A rebuilt force allocates once per execution; more than a couple
+        // of them risks exceeding the one box this rewrite removes.
+        if (++uses[1] > 2) {
+          return null;
+        }
+        return new ConE(con, List.copyOf(prefix), List.of());
+      }
+      return argsUseKey(a.args(), key, bound) ? null : e;
+    }
+    if (e instanceof ConE c) {
+      return argsUseKey(c.args(), key, bound) ? null : e;
+    }
+    if (e instanceof OpE o) {
+      return argsUseKey(o.args(), key, bound) ? null : e;
+    }
+    if (e instanceof LitE) {
+      return e;
+    }
+    if (e instanceof CaseE c) {
+      Expr scrut = boxAll(c.scrut(), key, con, prefix, carried, bound, underClosure, uses);
+      if (scrut == null) {
+        return null;
+      }
+      Expr bare = scrut;
+      List<String> ticks = new ArrayList<>();
+      while (bare instanceof TickE t) {
+        ticks.add(t.tick());
+        bare = t.body();
+      }
+      if (bare instanceof ConE ce) {
+        // Each fold consumes one case node, so the count bounds both the
+        // added constructor nodes and any pathological fold chains.
+        if (++uses[0] > 2 * MAX_LAM_CALL_SITES) {
+          return null;
+        }
+        return foldBoxCase(c, ce, ticks, key, carried, bound, underClosure, uses, con, prefix);
+      }
+      Set<String> inner = new HashSet<>(bound);
+      inner.add(c.binder().id().key());
+      List<Alt> alts = new ArrayList<>(c.alts().size());
+      boolean changed = scrut != c.scrut();
+      for (Alt a : c.alts()) {
+        Set<String> alt = new HashSet<>(inner);
+        for (Binder b : a.binders()) {
+          alt.add(b.id().key());
+        }
+        Expr rhs = boxAll(a.rhs(), key, con, prefix, carried, alt, underClosure, uses);
+        if (rhs == null) {
+          return null;
+        }
+        changed |= rhs != a.rhs();
+        alts.add(rhs == a.rhs() ? a : new Alt(a.c(), a.con(), a.lit(), a.binders(), rhs));
+      }
+      return changed ? new CaseE(scrut, c.binder(), c.altType(), List.copyOf(alts)) : e;
+    }
+    if (e instanceof LetE l) {
+      Set<String> group = new HashSet<>();
+      for (Bind b : l.binds()) {
+        group.add(b.binder().id().key());
+      }
+      // Binder keys are unique within one function, so a nested binder can
+      // never shadow the box formal; the guard below is defense-in-depth
+      // (fail closed on unexpected input).
+      if (group.contains(key) && !bound.contains(key)) {
+        return e;
+      }
+      Set<String> rhsScope = new HashSet<>(bound);
+      if (l.rec()) {
+        rhsScope.addAll(group);
+      }
+      List<Bind> binds = new ArrayList<>(l.binds().size());
+      boolean changed = false;
+      for (Bind b : l.binds()) {
+        if (b.rhs() instanceof Closure c) {
+          Set<String> inner = new HashSet<>(rhsScope);
+          for (Binder fa : c.args()) {
+            inner.add(fa.id().key());
+          }
+          Expr rhs = boxAll(c.body(), key, con, prefix, carried, inner, true, uses);
+          if (rhs == null) {
+            return null;
+          }
+          changed |= rhs != c.body();
+          binds.add(rhs == c.body() ? b : new Bind(b.binder(), new Closure(c.update(),
+              c.ccs(), c.free(), c.args(), rhs, c.typeReps(), c.deadEnd())));
+        } else if (b.rhs() instanceof ConRhs cr) {
+          if (argsUseKey(cr.args(), key, rhsScope)) {
+            return null;
+          }
+          binds.add(b);
+        } else {
+          binds.add(b);
+        }
+      }
+      Expr be = boxAll(l.body(), key, con, prefix, carried, union(bound, group), underClosure, uses);
+      if (be == null) {
+        return null;
+      }
+      changed |= be != l.body();
+      return changed ? new LetE(l.noEscape(), l.rec(), List.copyOf(binds), be) : e;
+    }
+    if (e instanceof TickE t) {
+      Expr be = boxAll(t.body(), key, con, prefix, carried, bound, underClosure, uses);
+      return be == null ? null : (be == t.body() ? e : new TickE(t.tick(), be));
+    }
+    return e;
+  }
+
+  /**
+   * Fold a {@code case} whose scrutinee is the known box constructor:
+   * the matching data alternative substitutes its binders for the box
+   * fields (representation-checked), and the default arm is taken only
+   * when it binds nothing. A use of the case binder in the folded arm,
+   * a missing alternative, a binder representation mismatch, or a
+   * non-constructor field vetoes the rewrite (null). The folded arm is
+   * re-driven through {@link #boxAll} for nested uses. Profiling ticks
+   * around the scrutinee are preserved around the result.
+   * See Note [Box actual specialization].
+   */
+  private static Expr foldBoxCase(CaseE c, ConE scrut, List<String> ticks, String key,
+      Map<String, Binder> carried, Set<String> bound, boolean underClosure, int[] uses,
+      Ident con, List<Arg> prefix) {
+    Alt hit = null;
+    Alt dflt = null;
+    for (Alt a : c.alts()) {
+      if ("data".equals(a.c()) && a.con() != null && a.con().key().equals(con.key())) {
+        if (a.binders().size() == scrut.args().size()) {
+          hit = a;
+          break;
+        }
+      } else if ("default".equals(a.c()) && dflt == null) {
+        dflt = a;
+      }
+    }
+    Alt chosen = hit != null ? hit : dflt;
+    if (chosen == null) {
+      return null;
+    }
+    Expr rhs;
+    if (hit != null) {
+      Map<String, Arg> sub = new LinkedHashMap<>();
+      for (int i = 0; i < chosen.binders().size(); i++) {
+        Binder altBinder = chosen.binders().get(i);
+        Arg field = scrut.args().get(i);
+        if (!(field instanceof VarArg v) || !v.id().isLocal()) {
+          return null;
+        }
+        Binder fieldBinder = carried.get(v.id().key());
+        if (fieldBinder == null
+            || fieldBinder.reps() == null
+            || !fieldBinder.reps().equals(altBinder.reps())) {
+          return null;
+        }
+        sub.put(altBinder.id().key(), field);
+      }
+      rhs = Substitution.apply(sub, chosen.rhs());
+      if (rhs == null) {
+        return null;
+      }
+    } else {
+      if (!chosen.binders().isEmpty()) {
+        return null;
+      }
+      rhs = chosen.rhs();
+    }
+    if (PeepholeLicmPass.occursFree(rhs, c.binder().id().key(), new HashSet<>())) {
+      return null;
+    }
+    rhs = boxAll(rhs, key, con, prefix, carried, bound, underClosure, uses);
+    if (rhs == null) {
+      return null;
+    }
+    for (int i = ticks.size() - 1; i >= 0; i--) {
+      rhs = new TickE(ticks.get(i), rhs);
+    }
+    return rhs;
   }
 
   /**
