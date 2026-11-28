@@ -107,6 +107,20 @@ header h1{font-size:22px;font-weight:700;margin:0 0 4px}
 .controls .search{display:flex;align-items:center;gap:6px}
 #searchCount{color:var(--text-muted);min-width:70px}
 #searchClear{background:var(--border-hairline);color:var(--text-primary);border:1px solid var(--border-strong);border-radius:6px;cursor:pointer}
+.segbtn{background:var(--border-hairline);color:var(--text-muted);border:1px solid var(--border-strong);border-radius:999px;font-size:12px;padding:5px 14px;cursor:pointer}
+.segbtn.on{background:#14532d;color:#dcfce7;border-color:#22c55e}
+#unifiedMatrix{margin:0 0 12px}
+#unifiedMatrix h2{font-size:15px;margin:0 0 4px}
+.waygroup{margin:14px 0 6px}
+.wayband{font-weight:700;font-size:13px;color:var(--text-primary);background:var(--border-hairline);border:1px solid var(--border-strong);border-radius:8px;padding:6px 10px;margin:0 0 6px}
+.uframe{display:flex;align-items:flex-start;gap:8px}
+.ugutter{display:flex;flex-direction:column;min-width:280px;max-width:420px;flex:0 1 420px;overflow:hidden}
+.urowlabel{font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:10px;font-variant-numeric:tabular-nums;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;color:var(--text-primary)}
+.urowlabel .ulabel{color:var(--text-secondary)}
+.urowlabel .umetrics{color:var(--text-muted)}
+.ubasedivider{color:#475569;font-size:10px;letter-spacing:2px;overflow:hidden}
+.ustock-missing{font-size:11px;color:var(--text-muted);font-style:italic;white-space:nowrap;overflow:hidden}
+.ucanvas{image-rendering:pixelated;border:1px solid var(--border-hairline);border-radius:6px;cursor:crosshair;max-width:100%}
 #onlyStock{background:var(--border-hairline);color:var(--text-muted);border:1px solid var(--border-strong);border-radius:999px;font-size:12px;padding:5px 14px;cursor:pointer}
 #onlyStock.on{background:#14532d;color:#dcfce7;border-color:#22c55e}
 #raster{image-rendering:pixelated;border:1px solid var(--border-hairline);border-radius:6px;cursor:crosshair;max-width:100%}
@@ -251,6 +265,7 @@ compared 10796 · diverged 2571 · identical 8225 · PASS-&gt;FAIL* <b>606</b> �
 <button id="onlyStock" aria-pressed="false">Only stock-passing (7776)</button>
 <label>Highlight newly green <select id="highlight"><option value="off">Off</option><option value="vs prior row">vs prior</option><option value="vs stock">vs stock</option></select></label>
 <label>XOR diff <select id="difffacet"></select></label>
+<span role="group" aria-label="Unified matrix outcome mode"><button id="modeAll" class="segbtn on" aria-pressed="true" title="Show every unified-matrix cell at full strength">All Outcomes</button> <button id="modeDiff" class="segbtn" aria-pressed="false" title="Dim cells matching the way stock oracle; flag stock-only failures and JVM-only passes">Diff vs Stock Oracle</button></span>
 </div>
 <div class="card" id="compCard" style="margin-bottom:12px;font-variant-numeric:tabular-nums">
 <div id="compHead" style="display:flex;justify-content:space-between;align-items:baseline;gap:12px;flex-wrap:wrap;margin-bottom:8px">
@@ -261,6 +276,86 @@ compared 10796 · diverged 2571 · identical 8225 · PASS-&gt;FAIL* <b>606</b> �
 </div>
 <div id="matrixWrap"><div id="rowlabels"></div><canvas id="raster"></canvas></div>
 <p class="hint">Hover any pixel or commit hash for details · Click a band to zoom · Esc to reset</p>
+<section id="unifiedMatrix" class="card">
+<h2>All Ways, All Targets — Unified Longitudinal Matrix</h2>
+<p class="hint">Every row shares the same horizontal test column: hovering a column highlights it across all way groups and reports Stock vs Temurin vs Graal for that way. Within each way the stock-ghc-oracle baseline rows pin above the dashed divider; JVM rows follow chronologically.</p>
+<div class="waygroup" data-waygroup="normal">
+<div class="wayband">=== normal (-O0) ===</div>
+<div class="uframe">
+<div class="ugutter">
+<div class="urowlabel" data-commit="stock-ghc-9.14.1" data-target="stock-ghc-oracle" data-way="normal" title="stock-ghc-9. | PASS 7776 (72.0%) · first row"><span class="ulabel">stock-ghc-oracle / normal (-O0)</span> <span class="uhash">stock-ghc-9.</span> <span class="umetrics">PASS 7776 (72.0%) · first row</span><span class="usummary" hidden>SUMMARY for test run started at Thu Nov 26 16:26:03 2026 
+0:21:59.619582 spent to go through
+   10463 total tests, which gave rise to
+   37327 test cases, of which
+   28717 were skipped
+       0 had missing libraries
+
+    7780 expected passes
+      93 expected failures
+
+      75 caused framework failures
+       0 caused framework warnings
+       0 unexpected passes
+     647 unexpected failures
+       0 unexpected stat failures
+      15 fragile tests</span></div><div class="urowlabel" data-commit="stock-ghc-9.14.1-full" data-target="stock-ghc-oracle" data-way="normal" title="stock-ghc-9. | PASS 8462 (78.4%) · +686 vs prior"><span class="ulabel">stock-ghc-oracle / normal (-O0)</span> <span class="uhash">stock-ghc-9.</span> <span class="umetrics">PASS 8462 (78.4%) · +686 vs prior</span><span class="usummary" hidden>SUMMARY for test run started at Fri Nov 27 15:11:46 2026 
+0:37:14.841323 spent to go through
+   10463 total tests, which gave rise to
+   37327 test cases, of which
+   28545 were skipped
+       0 had missing libraries
+
+    8539 expected passes
+      93 expected failures
+
+      63 caused framework failures
+       0 caused framework warnings
+       0 unexpected passes
+      74 unexpected failures
+       0 unexpected stat failures
+      16 fragile tests</span></div><div class="ubasedivider uguttergap">---</div>
+<div class="urowlabel" data-commit="eb61c3980" data-target="jvm-temurin" data-way="normal" title="eb61c3980 | PASS 5729 (53.1%) · 67.0% of stock · first row"><span class="ulabel">jvm-temurin / normal (-O0)</span> <span class="uhash">eb61c3980</span> <span class="umetrics">PASS 5729 (53.1%) · 67.0% of stock · first row</span><span class="usummary" hidden></span></div><div class="urowlabel" data-commit="18550f0b55" data-target="jvm-temurin" data-way="normal" title="18550f0b55 | PASS 6042 (56.0%) · 70.7% of stock · +313 vs prior"><span class="ulabel">jvm-temurin / normal (-O0)</span> <span class="uhash">18550f0b55</span> <span class="umetrics">PASS 6042 (56.0%) · 70.7% of stock · +313 vs prior</span><span class="usummary" hidden>OVERALL SUMMARY for test run started at 2026-11-27T03:59:59Z
+  target: jvm-temurin  way: normal  commit: 18550f0b55
+  10796 total tests: 6042 passed, 15 unexpected passes, 48 expected failures, 1985 unexpected failures (307 compile failures, 1383 timeouts), 2004 blocked, 702 skipped
+  elapsed: 14965.5s  jobs: 8</span></div><div class="urowlabel" data-commit="2ce50adda4" data-target="jvm-graal" data-way="normal" title="2ce50adda4 | PASS 5471 (50.7%) · 63.9% of stock · first row"><span class="ulabel">jvm-graal / normal (-O0)</span> <span class="uhash">2ce50adda4</span> <span class="umetrics">PASS 5471 (50.7%) · 63.9% of stock · first row</span><span class="usummary" hidden>OVERALL SUMMARY for test run started at 2026-11-27T12:46:50Z
+  target: jvm-graal  way: normal  commit: 2ce50adda4
+  10796 total tests: 5471 passed, 13 unexpected passes, 45 expected failures, 2832 unexpected failures (282 compile failures, 2264 timeouts), 2004 blocked, 431 skipped
+  elapsed: 42179.7s  jobs: 4</span></div></div>
+<canvas class="ucanvas" data-waygroup="normal"></canvas>
+</div>
+</div>
+<div class="waygroup" data-waygroup="opt">
+<div class="wayband">=== opt / optasm (-O1) ===</div>
+<div class="uframe">
+<div class="ugutter">
+<div class="ustock-missing">stock-ghc-oracle / optasm — not yet ingested</div>
+<div class="ubasedivider uguttergap">---</div>
+<div class="urowlabel" data-commit="64e2d170f" data-target="jvm-temurin" data-way="optasm" title="64e2d170f | PASS 5488 (50.8%) · first row"><span class="ulabel">jvm-temurin / opt (-O1)</span> <span class="uhash">64e2d170f</span> <span class="umetrics">PASS 5488 (50.8%) · first row</span><span class="usummary" hidden></span></div><div class="urowlabel" data-commit="5bcaed6c36" data-target="jvm-temurin" data-way="optasm" title="5bcaed6c36 | PASS 5837 (54.1%) · +349 vs prior"><span class="ulabel">jvm-temurin / opt (-O1)</span> <span class="uhash">5bcaed6c36</span> <span class="umetrics">PASS 5837 (54.1%) · +349 vs prior</span><span class="usummary" hidden>OVERALL SUMMARY for test run started at 2026-11-27T06:17:08Z
+  target: jvm-temurin  way: optasm  commit: 5bcaed6c36
+  10796 total tests: 5837 passed, 12 unexpected passes, 45 expected failures, 2146 unexpected failures (277 compile failures, 1537 timeouts), 2004 blocked, 752 skipped
+  elapsed: 16685.4s  jobs: 8</span></div></div>
+<canvas class="ucanvas" data-waygroup="opt"></canvas>
+</div>
+</div>
+<div class="waygroup" data-waygroup="O2">
+<div class="wayband">=== O2 (-O2) ===</div>
+<div class="uframe">
+<div class="ugutter">
+<div class="ustock-missing">stock-ghc-oracle / O2 — not yet ingested</div>
+<div class="ubasedivider uguttergap">---</div>
+<div class="urowlabel" data-commit="ca79117dd2" data-target="jvm-temurin" data-way="O2" title="ca79117dd2 | PASS 5589 (51.8%) · first row"><span class="ulabel">jvm-temurin / O2 (-O2)</span> <span class="uhash">ca79117dd2</span> <span class="umetrics">PASS 5589 (51.8%) · first row</span><span class="usummary" hidden>OVERALL SUMMARY for test run started at 2026-11-26T23:32:40Z
+  target: jvm-temurin  way: O2  commit: ca79117dd2
+  10796 total tests: 5589 passed, 11 unexpected passes, 46 expected failures, 2266 unexpected failures (769 compile failures, 1190 timeouts), 2004 blocked, 880 skipped</span></div><div class="urowlabel" data-commit="f57e700085" data-target="jvm-temurin" data-way="O2" title="f57e700085 | PASS 5745 (53.2%) · +156 vs prior"><span class="ulabel">jvm-temurin / O2 (-O2)</span> <span class="uhash">f57e700085</span> <span class="umetrics">PASS 5745 (53.2%) · +156 vs prior</span><span class="usummary" hidden>OVERALL SUMMARY for test run started at 2026-11-27T07:45:31Z
+  target: jvm-temurin  way: O2  commit: f57e700085
+  10796 total tests: 5745 passed, 11 unexpected passes, 43 expected failures, 1856 unexpected failures (298 compile failures, 1258 timeouts), 2004 blocked, 1137 skipped
+  elapsed: 13321.4s  jobs: 8</span></div><div class="urowlabel" data-commit="7b48a7069a" data-target="jvm-temurin" data-way="O2" title="7b48a7069a | PASS 5535 (51.3%) · -210 vs prior"><span class="ulabel">jvm-temurin / O2 (-O2)</span> <span class="uhash">7b48a7069a</span> <span class="umetrics">PASS 5535 (51.3%) · -210 vs prior</span><span class="usummary" hidden>OVERALL SUMMARY for test run started at 2026-11-27T21:46:02Z
+  target: jvm-temurin  way: O2  commit: 7b48a7069a
+  10796 total tests: 5535 passed, 11 unexpected passes, 45 expected failures, 2320 unexpected failures (607 compile failures, 1429 timeouts), 2004 blocked, 881 skipped
+  elapsed: 25312.4s  jobs: 4</span></div></div>
+<canvas class="ucanvas" data-waygroup="O2"></canvas>
+</div>
+</div>
+</section>
 <div id="tip" role="tooltip"></div>
 </div>
 <script>
@@ -1080,8 +1175,209 @@ function renderComposition(fr, colIdx, base, showBase) {
   svg.innerHTML = compSvg(series, showBase);
   wireCompBars(svg, series);
 }
+// ---- Unified all-ways matrix grouped by optimization way ----
+// Every row across all way groups shares the same column order
+// (PAY.columns), so column x is the same test in every group.
+// Stock-ghc-oracle rows pin above a dashed divider inside each
+// group; JVM rows follow chronologically (temurin, graal, others).
+function wayGroupKey(w) {
+  if (w === 'normal') return 'normal';
+  if (w === 'opt' || w === 'optasm' || w === 'O1') return 'opt';
+  if (w === 'O2') return 'O2';
+  return w;
+}
+function wayGroupTitle(k) {
+  if (k === 'normal') return '=== normal (-O0) ===';
+  if (k === 'opt') return '=== opt / optasm (-O1) ===';
+  if (k === 'O2') return '=== O2 (-O2) ===';
+  return '=== ' + k + ' ===';
+}
+const U_WAY_ORDER = ['normal', 'opt', 'O2'];
+const U_GAP = 6;
+let umode = 'all';
+let uhoverX = -1;
+function uTargetRank(t) {
+  if (t === STOCK_TARGET) return 0;
+  if (t === 'jvm-temurin') return 1;
+  if (t === 'jvm-graal') return 2;
+  return 3;
+}
+function unifiedGroups() {
+  const buckets = {};
+  runs.forEach(r => {
+    const k = wayGroupKey(r.way);
+    (buckets[k] = buckets[k] || []).push(r);
+  });
+  const keys = U_WAY_ORDER.filter(k => buckets[k]).concat(
+    Object.keys(buckets).filter(k => U_WAY_ORDER.indexOf(k) < 0).sort());
+  return keys.map(k => ({
+    key: k,
+    rows: buckets[k].slice().sort((a, b) =>
+      (uTargetRank(a.target) - uTargetRank(b.target)) ||
+      (a.timestamp < b.timestamp ? -1 : (a.timestamp > b.timestamp ? 1 : 0)))
+  }));
+}
+function uGroupStock(grows) {
+  const s = grows.filter(r => r.target === STOCK_TARGET)
+    .sort((a, b) => (a.timestamp < b.timestamp ? -1 : 1));
+  return s.length ? s[s.length - 1] : null;
+}
+function uParseHex(hex) {
+  return [parseInt(hex.slice(1, 3), 16), parseInt(hex.slice(3, 5), 16),
+    parseInt(hex.slice(5, 7), 16)];
+}
+const U_BG = [11, 17, 32];
+const U_DIFF_DIM = 0.18;
+const U_CYAN = '#22d3ee';
+function uCellFill(ch, sch, isJvm) {
+  if (umode !== 'diff' || !isJvm || sch == null) return CHAR_RGB[ch];
+  if (ch === sch) return 'dim:' + ch;
+  if (sch === 'P' && ch !== 'P') return ch === 'F' ? CHAR_RGB.F : '#f59e0b';
+  if (ch === 'P' && sch !== 'P') return U_CYAN;
+  return CHAR_RGB[ch];
+}
+function uFillToRgb(fill, ch) {
+  if (typeof fill === 'string' && fill.indexOf('dim:') === 0) {
+    const base = uParseHex(CHAR_RGB[ch]);
+    return base.map(v => Math.round(U_BG[0] + (v - U_BG[0]) * U_DIFF_DIM));
+  }
+  return uParseHex(fill);
+}
+function uRowCount(g) { return g.rows.length; }
+function drawUnified(g) {
+  const wrap = document.querySelector('.waygroup[data-waygroup="' + g.key + '"]');
+  if (!wrap) return;
+  const cv2 = wrap.querySelector('.ucanvas');
+  const gut = wrap.querySelector('.ugutter');
+  if (!cv2) return;
+  const W = cols.length, H = uRowCount(g);
+  if (!W || !H) return;
+  const rowH = rowHeightFor(H);
+  const nStock = g.rows.filter(r => r.target === STOCK_TARGET).length;
+  const off = document.createElement('canvas');
+  off.width = W; off.height = H;
+  const octx = off.getContext('2d');
+  const img = octx.createImageData(W, H);
+  const stock = uGroupStock(g.rows);
+  const stockOut = stock ? stock.outcomes : null;
+  for (let y = 0; y < H; y++) {
+    const row = g.rows[y];
+    const isJvm = row.target !== STOCK_TARGET;
+    for (let x = 0; x < W; x++) {
+      const ch = row.outcomes[String(x)] || 'N';
+      const sch = stockOut ? (stockOut[String(x)] || 'N') : null;
+      const rgb = uFillToRgb(uCellFill(ch, sch, isJvm), ch);
+      const o = (y * W + x) * 4;
+      img.data[o] = rgb[0]; img.data[o + 1] = rgb[1]; img.data[o + 2] = rgb[2];
+      img.data[o + 3] = 255;
+    }
+  }
+  octx.putImageData(img, 0, 0);
+  const ctx2 = cv2.getContext('2d');
+  ctx2.imageSmoothingEnabled = false;
+  const vw = W;
+  cv2.width = Math.min(vw, 1600);
+  cv2.height = rowH * H + (nStock > 0 && nStock < H ? U_GAP : 0);
+  ctx2.fillStyle = '#0b1120';
+  ctx2.fillRect(0, 0, cv2.width, cv2.height);
+  const topH = rowH * nStock;
+  if (nStock > 0) {
+    ctx2.drawImage(off, 0, 0, W, nStock, 0, 0, cv2.width, topH);
+    if (nStock < H) {
+      ctx2.fillStyle = '#1f2937';
+      ctx2.fillRect(0, topH, cv2.width, U_GAP);
+      ctx2.fillStyle = '#475569';
+      for (let dx = 0; dx < cv2.width; dx += 6) ctx2.fillRect(dx, topH + (U_GAP / 2 | 0), 3, 1);
+    }
+  }
+  const restY = topH + ((nStock > 0 && nStock < H) ? U_GAP : 0);
+  if (nStock < H) {
+    ctx2.drawImage(off, 0, nStock, W, H - nStock, 0, restY, cv2.width, rowH * (H - nStock));
+  }
+  ctx2.fillStyle = 'rgba(148,163,184,0.20)';
+  for (let k = 1; k < H; k++) {
+    const yy = (k <= nStock) ? k * rowH - 1 : restY + (k - nStock) * rowH - 1;
+    ctx2.fillRect(0, yy, cv2.width, 1);
+  }
+  if (uhoverX >= 0 && uhoverX < W) {
+    const cx = Math.floor(uhoverX / W * cv2.width);
+    const cw = Math.max(1, Math.floor(cv2.width / W));
+    ctx2.fillStyle = 'rgba(226,232,240,0.16)';
+    ctx2.fillRect(cx, 0, cw, cv2.height);
+  }
+  if (gut) {
+    const labels = gut.querySelectorAll('.urowlabel');
+    labels.forEach(el => { el.style.height = rowH + 'px'; el.style.lineHeight = rowH + 'px'; });
+    const miss = gut.querySelector('.ustock-missing');
+    if (miss) { miss.style.height = rowH + 'px'; miss.style.lineHeight = rowH + 'px'; }
+    const gap = gut.querySelector('.uguttergap');
+    if (gap) { gap.style.height = U_GAP + 'px'; gap.style.lineHeight = U_GAP + 'px'; }
+  }
+}
+function redrawUnified() { unifiedGroups().forEach(drawUnified); }
+function uStatusLine(g, x) {
+  const c = cols[x];
+  const id = c.s + ':' + c.n;
+  const stock = uGroupStock(g.rows);
+  const pick = (t) => {
+    const rs = g.rows.filter(r => r.target === t)
+      .sort((a, b) => (a.timestamp < b.timestamp ? -1 : 1));
+    if (!rs.length) return null;
+    return {t, ch: rs[rs.length - 1].outcomes[String(x)] || 'N'};
+  };
+  const bits = [pick(STOCK_TARGET), pick('jvm-temurin'), pick('jvm-graal')]
+    .filter(Boolean)
+    .map(o => '<div class="tip-row"><span>' + esc(o.t) + '</span><b>' +
+      esc(CHAR_NAME[o.ch] || o.ch) + '</b></div>').join('');
+  return '<div class="tip-head"><span class="tip-test">' + esc(id) + '</span></div>' +
+    '<div class="tip-row"><span>way</span><b>' + esc(wayGroupTitle(g.key)) + '</b></div>' + bits;
+}
+function wireUnified() {
+  const all = document.getElementById('modeAll'), df = document.getElementById('modeDiff');
+  function setMode(m) {
+    umode = m;
+    if (all) { all.classList.toggle('on', m === 'all'); all.setAttribute('aria-pressed', String(m === 'all')); }
+    if (df) { df.classList.toggle('on', m === 'diff'); df.setAttribute('aria-pressed', String(m === 'diff')); }
+    redrawUnified();
+  }
+  if (all) all.onclick = () => setMode('all');
+  if (df) df.onclick = () => setMode('diff');
+  unifiedGroups().forEach(g => {
+    const wrap = document.querySelector('.waygroup[data-waygroup="' + g.key + '"]');
+    if (!wrap) return;
+    const cv2 = wrap.querySelector('.ucanvas');
+    if (!cv2) return;
+    cv2.addEventListener('mousemove', (ev) => {
+      const r = cv2.getBoundingClientRect();
+      const px = (ev.clientX - r.left) * (cv2.width / Math.max(r.width, 1));
+      const x = Math.floor(px / Math.max(cv2.width, 1) * cols.length);
+      if (x < 0 || x >= cols.length) { hideTip(); return; }
+      uhoverX = x;
+      redrawUnified();
+      showTip(uStatusLine(g, x), ev.clientX, ev.clientY);
+    });
+    cv2.addEventListener('mouseleave', () => {
+      uhoverX = -1;
+      redrawUnified();
+      hideTip();
+    });
+    const gut = wrap.querySelector('.ugutter');
+    if (gut) gut.querySelectorAll('.urowlabel').forEach(el => {
+      el.addEventListener('mousemove', (ev) => {
+        const pre = el.querySelector('.usummary');
+        showTip('<div class="tip-head"><span class="tip-test">' +
+          esc(el.getAttribute('data-target') + ' / ' + el.getAttribute('data-way')) +
+          '</span></div><div class="tip-row"><b>' + esc(el.title || '') +
+          '</b></div>' + (pre && pre.textContent ? '<pre class="comp-summary-pre">' +
+          esc(pre.textContent) + '</pre>' : ''), ev.clientX, ev.clientY);
+      });
+      el.addEventListener('mouseleave', hideTip);
+    });
+  });
+}
 view.facet = defaultFacet();
 buildBar(); buildFacets(); render();
+redrawUnified(); wireUnified();
 
 </script>
 <script>
