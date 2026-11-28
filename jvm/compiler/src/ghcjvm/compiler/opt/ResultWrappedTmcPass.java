@@ -159,6 +159,62 @@ public final class ResultWrappedTmcPass implements JstgPass {
   private String flipRevKey;
   private List<Bind> pendingHelpers;
 
+  // Note [Result-wrapped-TMC loop-invariant hoisting]
+  //
+  // matchSite used to re-scan document-invariant tables for every
+  // top-level binding: five whole-constructor-table findCon lookups plus
+  // a whole-externals-table sweep, O(bindings x (constructors +
+  // externals)) per apply() with zero rewrites on modules that lack the
+  // list-producer shape (measured pre-fix: 451 ms best-of-3 on a
+  // 6000-binding call ring beside 1500 constructors and 3000 externals,
+  // zero rewrites, full document rebuild). The hoist below resolves each
+  // input once per document in apply() (see TmcScope). Documents missing
+  // any required ident return the identical Doc immediately, and
+  // documents where no site fires return the identical Doc instead of a
+  // content-equal rebuild. This is semantics-preserving: the hoisted
+  // values are pure functions of the immutable input Doc, so every
+  // per-binding match decision is unchanged; the per-binding body walks
+  // (shape gates, use counts, descents) are untouched. Identical-reference
+  // returns carry no new bytes downstream (JstgOpt skips the post-pass
+  // lint re-verify on identical references; carryFacts already
+  // early-outs on identity).
+  //
+  // Per-document loop-invariant TMC matcher inputs.
+  // See Note [Result-wrapped-TMC loop-invariant hoisting].
+  private record TmcScope(Ident cons, Ident right, Ident pair, Ident left,
+      Ident nilCons, Ident reverse, Set<String> nilKeys) {
+    /** True exactly when the old per-binding gates could pass. */
+    boolean armed() {
+      return cons != null && right != null && pair != null && left != null
+          && nilCons != null && reverse != null && !nilKeys.isEmpty();
+    }
+
+    static TmcScope of(Doc doc) {
+      Map<String, Constructor> ctors =
+          doc.constructors() == null ? Map.of() : doc.constructors();
+      Map<String, External> exts =
+          doc.externals() == null ? Map.of() : doc.externals();
+      Ident cons = findCon(ctors, ":", 2);
+      Ident right = findCon(ctors, "Right", 1);
+      Ident pair = findCon(ctors, "(,)", 2);
+      Ident left = findCon(ctors, "Left", 1);
+      Ident nilCons = findCon(ctors, "[]", 0);
+      Ident reverse = null;
+      Set<String> nilKeys = new HashSet<>();
+      for (External e : exts.values()) {
+        if ("reverse".equals(e.id().name()) && "GHC.Internal.List".equals(e.id().module())
+            && e.arity() == 1) {
+          reverse = e.id();
+        }
+        if ("[]".equals(e.id().name()) && e.arity() == 0) {
+          nilKeys.add(e.id().key());
+        }
+      }
+      return new TmcScope(cons, right, pair, left, nilCons, reverse,
+          Set.copyOf(nilKeys));
+    }
+  }
+
   @Override
   public String name() {
     return NAME;
@@ -167,6 +223,14 @@ public final class ResultWrappedTmcPass implements JstgPass {
   @Override
   public Doc apply(OptCtx ctx, Doc doc) {
     if (w34qDisabled()) {
+      return doc;
+    }
+    // Loop-invariant matcher inputs, computed once per document. A
+    // document missing any required ident can never match, so it returns
+    // identically without the taken scan, the rewrite loop, or a rebuild.
+    // See Note [Result-wrapped-TMC loop-invariant hoisting].
+    TmcScope scope = TmcScope.of(doc);
+    if (!scope.armed()) {
       return doc;
     }
     freshSeq = 0;
@@ -195,9 +259,14 @@ public final class ResultWrappedTmcPass implements JstgPass {
       taken.addAll(doc.tycons().keySet());
     }
     List<Item> items = new ArrayList<>();
+    boolean changed = false;
     for (Item item : doc.bindings()) {
       if (item instanceof BindGroup g) {
-        items.add(rewriteGroup(ctx, doc, g));
+        BindGroup ng = rewriteGroup(ctx, g, scope);
+        if (ng != g) {
+          changed = true;
+        }
+        items.add(ng);
       } else {
         items.add(item);
       }
@@ -205,12 +274,20 @@ public final class ResultWrappedTmcPass implements JstgPass {
     for (Bind w : pendingHelpers) {
       items.add(new BindGroup(false, List.of(w)));
     }
+    boolean helpersPending = !pendingHelpers.isEmpty();
     taken = null;
     docUnit = null;
     docModule = null;
     flipRevHelper = null;
     flipRevKey = null;
     pendingHelpers = null;
+    // No site fired and no helper was minted: return the identical
+    // document instead of a content-equal rebuild, so downstream stages
+    // (carryFacts, post-pass lint) see the same verified bytes.
+    // See Note [Result-wrapped-TMC loop-invariant hoisting].
+    if (!changed && !helpersPending) {
+      return doc;
+    }
     return new Doc(doc.unit(), doc.module(), doc.requires(), List.copyOf(items),
         doc.constructors(), doc.tycons(), doc.externals(), doc.iface());
   }
@@ -241,7 +318,7 @@ public final class ResultWrappedTmcPass implements JstgPass {
     return helper;
   }
 
-  private BindGroup rewriteGroup(OptCtx ctx, Doc doc, BindGroup g) {
+  private BindGroup rewriteGroup(OptCtx ctx, BindGroup g, TmcScope scope) {
     if (!g.rec()) {
       return g;
     }
@@ -249,7 +326,7 @@ public final class ResultWrappedTmcPass implements JstgPass {
     List<Bind> workers = new ArrayList<>();
     boolean changed = false;
     for (Bind b : g.binds()) {
-      TmcSite site = matchSite(ctx, doc, b);
+      TmcSite site = matchSite(ctx, b, scope);
       if (site == null) {
         binds.add(b);
         continue;
@@ -273,42 +350,26 @@ public final class ResultWrappedTmcPass implements JstgPass {
    * Attempt the worker-lifting rewrite of one top-level bind. Returns null
    * fail-closed (the bind is left untouched) unless every gate holds.
    */
-  private TmcSite matchSite(OptCtx ctx, Doc doc, Bind b) {
+  private TmcSite matchSite(OptCtx ctx, Bind b, TmcScope scope) {
     if (!(b.rhs() instanceof Closure cl)) {
       return null;
     }
     if (!cl.free().isEmpty() || cl.args().isEmpty()) {
       return null;
     }
-    if (doc.externals() == null || doc.constructors() == null) {
-      return null;
-    }
-    Ident consIdent = findCon(doc, ":", 2);
-    Ident rightIdent = findCon(doc, "Right", 1);
-    Ident pairIdent = findCon(doc, "(,)", 2);
-    Ident leftIdent = findCon(doc, "Left", 1);
+    // Document-invariant inputs arrive hoisted in scope (computed once per
+    // apply()); an unarmed scope never reaches a matchSite call.
+    // See Note [Result-wrapped-TMC loop-invariant hoisting].
+    Ident consIdent = scope.cons();
+    Ident rightIdent = scope.right();
+    Ident pairIdent = scope.pair();
+    Ident leftIdent = scope.left();
     // Alt-con idents are constructor-entity keys (unlike the external-entity
     // nil references used in value position), so the outer nil arm resolves
     // through the constructors table.
-    Ident nilConsIdent = findCon(doc, "[]", 0);
-    if (consIdent == null || rightIdent == null || pairIdent == null || leftIdent == null
-        || nilConsIdent == null) {
-      return null;
-    }
-    Ident reverseIdent = null;
-    Set<String> nilKeys = new HashSet<>();
-    for (External e : doc.externals().values()) {
-      if ("reverse".equals(e.id().name()) && "GHC.Internal.List".equals(e.id().module())
-          && e.arity() == 1) {
-        reverseIdent = e.id();
-      }
-      if ("[]".equals(e.id().name()) && e.arity() == 0) {
-        nilKeys.add(e.id().key());
-      }
-    }
-    if (reverseIdent == null || nilKeys.isEmpty()) {
-      return null;
-    }
+    Ident nilConsIdent = scope.nilCons();
+    Ident reverseIdent = scope.reverse();
+    Set<String> nilKeys = scope.nilKeys();
     Expr body = stripTicks(cl.body());
     if (!(body instanceof CaseE outer) || !"alg".equals(outer.altType().t())) {
       return null;
@@ -1131,8 +1192,8 @@ public final class ResultWrappedTmcPass implements JstgPass {
     return e;
   }
 
-  private static Ident findCon(Doc doc, String name, int fields) {
-    for (Constructor c : doc.constructors().values()) {
+  private static Ident findCon(Map<String, Constructor> ctors, String name, int fields) {
+    for (Constructor c : ctors.values()) {
       if (!name.equals(c.id().name())) {
         continue;
       }

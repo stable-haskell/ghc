@@ -105,13 +105,19 @@ public final class JstgOpt {
     }
     Doc out = doc;
     for (JstgPass p : passes) {
+      Doc prev = out;
       out = p.apply(c, out);
       if (out == null) {
         throw new IllegalStateException("pass " + p.name() + " returned null");
       }
-      carryFacts(doc, out);
+      carryFacts(prev, out);
+      // A pass that returns the identical reference changed no bytes: the
+      // pre-pass verification (which covered this exact object) still
+      // holds, so the post-pass re-verify is skipped. Any new object is
+      // still verified below, exactly as before.
+      boolean same = (out == prev);
       doc = out;
-      if (c.lintEnabled()) {
+      if (c.lintEnabled() && !same) {
         try {
           JstgVerify.verify(out);
         } catch (JstgVerifyException e) {
