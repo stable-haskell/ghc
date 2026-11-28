@@ -1,6 +1,6 @@
 # GHC-JVM Project Dashboard
 
-HEAD `779f7f201` - master - Generated 2026-11-28 20:40 UTC.
+HEAD `0857674f2` - master - Generated 2026-11-28 21:37 UTC.
 
 Sibling views: `perf-dashboard.html`, `estimation-dashboard.html`, `testsuite-pixel-normal.html`, `PERF-DASHBOARD.md`, `FLAG-SPRAWL-AUDIT.md`.
 
@@ -10,11 +10,11 @@ Sibling views: `perf-dashboard.html`, `estimation-dashboard.html`, `testsuite-pi
 - Upstream testsuite: 5,729/7,776 stock-passing (73.7%) on normal (-O0)
 - Island consolidation: 228 -> 12 dirs (100.0% retired)
 - TODO: 148 / 180 (82.2% [x]); flags: 126 permanent, 257 slated for retirement
-- Fleet: 260 commits / 24h; 26 worktrees tracked
+- Fleet: 243 commits / 24h; 26 worktrees tracked
 
 ## Commit Velocity (Hourly)
 
-Last 24h: 260 commits; 7d: 1027; 14d: 1283; 28d: 1870; 56d: 5369; Since 2026-08-20: 7,902 commits; peak 203/hr at 2026-09-21T20.
+Last 24h: 243 commits; 7d: 1032; 14d: 1288; 28d: 1875; 56d: 5374; Since 2026-08-20: 7,907 commits; peak 203/hr at 2026-09-21T20.
 
 
 ## Tracks (Engine % | Prod ghc and Corpus %)
@@ -103,6 +103,11 @@ Capacity and priority: P0 unblockers: 0 slices (0 IN_FLIGHT, 0 READY_PARALLEL); 
 
 ## Recent master Landings
 
+- `0857674f2` 2026-11-29 05:59 [GEN] Batch 73 Slot 11 (higher-order-pap, P2): box-actual HOF specialization
+- `51c503e85` 2026-11-29 06:02 [CAS/IR] Batch 73 Slot 10: ghcd daemon and shared CAS -j1 == -j8 determinism
+- `1e7edf5ef` 2026-11-29 05:47 [PIXEL] Batch 73 Slot 5 (testsuite-pixel): fix child-env haddock leak & upstream runtests variant parity
+- `496138137` 2026-11-29 05:59 [GEN] Batch 73 Slot 1: sync native CLI schema pin 28acda00 -> 840136148b
+- `6a3347df8` 2026-11-29 05:40 [GEN] dashboard: calibrate Batch 72 slices (slot3/slot5/slot6) & refresh all 6 dashboards
 - `779f7f201` 2026-11-29 04:53 [PERF] Batch 72 Slot 6 (stackage-conformance): Wave-6 full-diff live campaign & closeout
 - `29a831f72` 2026-11-29 05:15 [PIXEL] Batch 72 slot5 (testsuite-pixel): dual-style threaded/SMP -e facts; explicit ghc-pkg fail-closed
 - `9c1e00e13` 2026-11-29 05:01 [PIXEL] Batch 72 Slot 3 (testsuite-pixel): helper-subdir staging + sandbox confinement + triad
@@ -134,11 +139,6 @@ Capacity and priority: P0 unblockers: 0 slices (0 IN_FLIGHT, 0 READY_PARALLEL); 
 - `6d08558ea` 2026-11-29 02:16 [STACKAGE] dist(ghcup-channel): verified ghcup YAML metadata channel for relocatable archives
 - `3344562e1` 2026-11-29 02:07 [GEN] dashboard: calibrate 5 Batch 67 slices & promote ncg-image-writer-depth to DONE
 - `889cfd3b1` 2026-11-29 01:53 [GEN] Slot 7 (ncg-cross-e2e-link): cross-arch DWARFv5/ELF live link and unwind verification
-- `3dca184a2` 2026-11-29 01:38 [PIXEL] Batch 67 Slot 12 (User-Promoted #3): cross-compiler runtests.py target wrapper for QEMU/cross-arch and variant matrix
-- `7007ea076` 2026-11-29 01:45 [STACKAGE] Batch 67 Slot 9 (User-Promoted #1 + Stackage): deterministic -jN multi-module/boot/package builds
-- `75b8f2c15` 2026-11-29 01:38 [PIXEL] testsuite-pixel: align Backpack lane refusal signal across drivers
-- `1735100bb` 2026-11-29 01:48 [PERF] Slot 1 (stackage-conformance, W6 Wave-5): CBOR float bridge + live corpus + triad
-- `d9a01ffdd` 2026-11-29 01:27 [PERF] dashboard: calibrate Batch 66 slices & close mb-canon-nofib114 / dist-relocatable-archives
 
 ## Dependency Graph
 
@@ -204,24 +204,29 @@ flowchart LR
     classDef doneC fill:#dcfce7,stroke:#16a34a,color:#166534
     classDef workC fill:#fef3c7,stroke:#d97706,color:#92400e
     class cas-declscc ccs-profiling pure-th zero-io-pkg-cas ghcd-daemon qual-consolidation jvm-performance flagship-apps release-distribution done-core-jvm-rts done-resumable-irs done-llvm-bitcode-got done-direct-native-images done-artifact-abi done-host-vm-ffi done-perf-provenance-auditor done-transcript-archiver ncg-image-writer-depth pkgcas-v2-distributed doneC
-    class closed-loop-remediation mstg-multibackend stackage-conformance testsuite-pixel workC
+    class ccs-profiling closed-loop-remediation jvm-performance mstg-multibackend stackage-conformance testsuite-pixel workC
 ```
 
 
 ## Estimated Timeline (Gantt)
 
-Est. makespan: 1.1h (done ~2026-11-28 21:43 UTC); total work: 2.5h; effective parallelism: 2.4x; model: 6 Local L/M, 1 Build Lock, 2 Remote -j8.
+Est. makespan: 1.1h (done ~2026-11-28 22:40 UTC); total work: 2.5h; effective parallelism: 2.4x; model: 6 Local L/M, 1 Build Lock, 2 Remote -j8.
 
 Estimate calibration: 0.67x median actual/est over 176 samples (MAE 21.1m); calibrated ETA ~0.7h.
 
-- mstg-multibackend/mb-dotnet: +0h00m -> +0h19m on Local-1 [P1 M 19m (raw 30m · M 0.64x)]
-- testsuite-pixel/pixel-triage: +0h00m -> +0h19m on Local-2 [P1 M 19m (raw 30m · M 0.64x)]
+- mstg-multibackend/mb-dotnet: -0h57m -> +0h05m on Local-1 [P1 M 19m (raw 30m · M 0.64x)]
+- testsuite-pixel/pixel-triage: -0h57m -> +0h05m on Local-2 [P1 M 19m (raw 30m · M 0.64x)]
 - closed-loop-remediation/rem-p2-perf-sub2x: +0h00m -> +0h26m on Local-3 [P2 M 26m (raw 40m · M 0.64x)]
 - closed-loop-remediation/rem-p3-pixel-clusters: +0h00m -> +0h22m on Local-4 [P2 M 22m (raw 35m · M 0.64x)]
 - stackage-conformance/stackage-w6-full-diff: +0h00m -> +1h03m on Remote-1 [P2 X 63m (raw 90m · X 0.70x)] [critical]
 
 ## Recent master Landings
 
+- `0857674f2` 2026-11-29 05:59 [GEN] Batch 73 Slot 11 (higher-order-pap, P2): box-actual HOF specialization
+- `51c503e85` 2026-11-29 06:02 [CAS/IR] Batch 73 Slot 10: ghcd daemon and shared CAS -j1 == -j8 determinism
+- `1e7edf5ef` 2026-11-29 05:47 [PIXEL] Batch 73 Slot 5 (testsuite-pixel): fix child-env haddock leak & upstream runtests variant parity
+- `496138137` 2026-11-29 05:59 [GEN] Batch 73 Slot 1: sync native CLI schema pin 28acda00 -> 840136148b
+- `6a3347df8` 2026-11-29 05:40 [GEN] dashboard: calibrate Batch 72 slices (slot3/slot5/slot6) & refresh all 6 dashboards
 - `779f7f201` 2026-11-29 04:53 [PERF] Batch 72 Slot 6 (stackage-conformance): Wave-6 full-diff live campaign & closeout
 - `29a831f72` 2026-11-29 05:15 [PIXEL] Batch 72 slot5 (testsuite-pixel): dual-style threaded/SMP -e facts; explicit ghc-pkg fail-closed
 - `9c1e00e13` 2026-11-29 05:01 [PIXEL] Batch 72 Slot 3 (testsuite-pixel): helper-subdir staging + sandbox confinement + triad
@@ -253,11 +258,6 @@ Estimate calibration: 0.67x median actual/est over 176 samples (MAE 21.1m); cali
 - `6d08558ea` 2026-11-29 02:16 [STACKAGE] dist(ghcup-channel): verified ghcup YAML metadata channel for relocatable archives
 - `3344562e1` 2026-11-29 02:07 [GEN] dashboard: calibrate 5 Batch 67 slices & promote ncg-image-writer-depth to DONE
 - `889cfd3b1` 2026-11-29 01:53 [GEN] Slot 7 (ncg-cross-e2e-link): cross-arch DWARFv5/ELF live link and unwind verification
-- `3dca184a2` 2026-11-29 01:38 [PIXEL] Batch 67 Slot 12 (User-Promoted #3): cross-compiler runtests.py target wrapper for QEMU/cross-arch and variant matrix
-- `7007ea076` 2026-11-29 01:45 [STACKAGE] Batch 67 Slot 9 (User-Promoted #1 + Stackage): deterministic -jN multi-module/boot/package builds
-- `75b8f2c15` 2026-11-29 01:38 [PIXEL] testsuite-pixel: align Backpack lane refusal signal across drivers
-- `1735100bb` 2026-11-29 01:48 [PERF] Slot 1 (stackage-conformance, W6 Wave-5): CBOR float bridge + live corpus + triad
-- `d9a01ffdd` 2026-11-29 01:27 [PERF] dashboard: calibrate Batch 66 slices & close mb-canon-nofib114 / dist-relocatable-archives
 
 ## Remote Hosts
 
