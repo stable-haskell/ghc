@@ -158,6 +158,21 @@ public final class StackageFfiShimsCheck {
         StackageFfiShims.encodeInt(1000000), parseHex("1a000f4240"));
     checkBytes("cbor:max32",
         StackageFfiShims.encodeInt(4294967295L), parseHex("1affffffff"));
+    // Positive boundary regression pinning the highest high-bit-clear
+    // 8-byte encodings (first 8-byte width at 2^32, top of the positive
+    // signed-long range, bottom of the negative range). Shorter widths
+    // would be non-shortest form here, so these goldens guard the
+    // width-selection boundary next to the diagnosed high-bit-set
+    // refusal (uint 2^63..2^64-1, tracked for the owning lane).
+    checkBytes("cbor:first64",
+        StackageFfiShims.encodeInt(4294967296L),
+        parseHex("1b0000000100000000"));
+    checkBytes("cbor:int63max",
+        StackageFfiShims.encodeInt(9223372036854775807L),
+        parseHex("1b7fffffffffffffff"));
+    checkBytes("cbor:nint63min",
+        StackageFfiShims.encodeInt(-9223372036854775808L),
+        parseHex("3b7fffffffffffffff"));
     checkBytes("cbor:-1", StackageFfiShims.encodeInt(-1), parseHex("20"));
     checkBytes("cbor:-24", StackageFfiShims.encodeInt(-24), parseHex("37"));
     checkBytes("cbor:-25", StackageFfiShims.encodeInt(-25), parseHex("3818"));
@@ -238,8 +253,8 @@ public final class StackageFfiShimsCheck {
 
   private static void positiveCbor() {
     long[] ints = {0, 1, 23, 24, 255, 256, 65535, 65536,
-        4294967295L, Long.MAX_VALUE, -1, -24, -25, -256, -257,
-        -65536, Long.MIN_VALUE};
+        4294967295L, 4294967296L, Long.MAX_VALUE, -1, -24, -25, -256,
+        -257, -65536, Long.MIN_VALUE};
     for (long v : ints) {
       byte[] enc = StackageFfiShims.encodeInt(v);
       check("cbor:rt:int:" + v,

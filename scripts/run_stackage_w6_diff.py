@@ -245,8 +245,15 @@ def parse_framework_summary(exit_code: int, output: str) -> tuple[int, int]:
         if "Cases:" in line:
             nums = _all_ints(line)
             if len(nums) >= 3:
+                # HUnit ``Counts`` prints ``Cases tried errors failures``;
+                # a failing case increments both ``tried`` and
+                # ``failures``, so passing cases exclude both error and
+                # failure counts (a ``Failures: 1`` line must not report
+                # ``(tried, 0)``).
                 _cases, tried, errs = nums[0], nums[1], nums[2]
-                return (max(tried - errs, 0), max(errs, 0))
+                fails = nums[3] if len(nums) >= 4 else 0
+                return (max(tried - errs - fails, 0),
+                        max(errs + fails, 0))
     if exit_code == 0:
         return (1, 0)
     return (0, 1)
@@ -661,8 +668,16 @@ def suite_report_path(report_dir: Path, package: str, suite: str) -> Path:
 
 def compile_leg(compiler: str, source: Path, out_bin: Path,
                 timeout_secs: int) -> dict:
-    """Compile one leg; never raises on compiler failure (fail closed)."""
-    cmd = [compiler, "-o", str(out_bin), str(source)]
+    """Compile one leg; never raises on compiler failure (fail closed).
+
+    Real Stackage suites are multi-module (``hs-source-dirs`` layouts):
+    the suite source's own directory is added to the import search path
+    so sibling modules resolve no matter which directory the driver runs
+    from. Single-file probes are unaffected (no sibling imports); a
+    genuinely missing module still fails closed via the compiler error.
+    """
+    cmd = [compiler, "-i" + str(source.parent),
+           "-o", str(out_bin), str(source)]
     try:
         proc = subprocess.run(cmd, capture_output=True, text=True,
                               timeout=timeout_secs)
