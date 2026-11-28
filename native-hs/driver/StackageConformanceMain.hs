@@ -41,7 +41,7 @@ import StackageBuilder
   )
 import StackageCabalParser
   ( CabalFile (..), RawStanza (..), parseCabalFile, stanzaDepNames
-  , closureDepNames, stanzaField, stanzaFieldList, stanzaModules
+  , closureDepNames, stanzaField, stanzaFieldList
   )
 import StackageClassifier
   ( Profile (..)
@@ -1142,7 +1142,16 @@ registerBuilt tc work realCf buildDir bKey depVers = do
         then return (Right ())
         else do
           let libs = [s | s <- cfStanzas realCf, rsKind s == "library"]
-              mods = case libs of (l:_) -> stanzaModules l; [] -> []
+              -- Only @exposed-modules@ (plus Backpack @signatures@) are
+              -- registered: @other-modules@ are private implementation
+              -- units (tasty vendors Control.Concurrent.Async, hspec-core
+              -- vendors async/Diff/DList). Registering them exposed the
+              -- same module from two units and killed every downstream
+              -- importer with "Ambiguous module name" (live:
+              -- typed-process). Compilation still uses stanzaModules
+              -- (private sources must build into the unit); registration
+              -- exposes only the public face.
+              mods = nub [m | s <- libs, m <- stanzaFieldList s "exposed-modules" ++ stanzaFieldList s "signatures"]
               libDeps = nub [d | s <- libs, d <- stanzaDepNames s]
               confPath = buildDir </> (cfName realCf ++ "-wave-unit.conf")
           writeFile confPath

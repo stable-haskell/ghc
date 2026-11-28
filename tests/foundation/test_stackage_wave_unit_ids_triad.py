@@ -396,5 +396,261 @@ class MissingDepNegative(unittest.TestCase):
         self.assertFalse((reports / "stackage-914-conformance.json").exists())
 
 
+# Hidden-module registration seeds mirroring the live Wave-5A failure
+# shape (tasty-1.5.5 vendors a private ``Control.Concurrent.Async`` in
+# ``other-modules``; hspec-core-2.11.18 vendors async/Diff/DList;
+# hspec-meta-2.11.18 bundles hspec-core sources). Pre-fix the wave unit
+# conf exposed hidden ``other-modules`` alongside ``exposed-modules``,
+# so any two units sharing a vendored module name both exposed it and
+# every downstream importer died with ``Ambiguous module name``
+# (live: ``typed-process``). Post-fix only ``exposed-modules`` (plus
+# Backpack ``signatures``) are registered and downstream imports
+# resolve to the single owning unit.
+MINI_OWNER_CABAL = """\
+cabal-version: 2.0
+name: wuidowner
+version: 1.0
+license: BSD3
+author: Test
+maintainer: test@example.com
+category: Test
+synopsis: Owner fixture exposing a module another unit vendors privately.
+build-type: Simple
+library
+  hs-source-dirs: src
+  exposed-modules: WuidShared.Mod
+  build-depends: base >= 4 && < 5
+  default-language: Haskell2010
+"""
+
+MINI_OWNER_HS = """\
+module WuidShared.Mod (sharedVal) where
+
+sharedVal :: Int
+sharedVal = 1
+"""
+
+MINI_VENGO_CABAL = """\
+cabal-version: 2.0
+name: wuidvengo
+version: 1.0
+license: BSD3
+author: Test
+maintainer: test@example.com
+category: Test
+synopsis: Vendor fixture hiding a private copy of the shared module.
+build-type: Simple
+library
+  hs-source-dirs: src
+  exposed-modules: WuidVengo.Mod
+  other-modules: WuidShared.Mod
+  build-depends: base >= 4 && < 5
+  default-language: Haskell2010
+"""
+
+MINI_VENGO_MOD = """\
+module WuidVengo.Mod (vengoVal) where
+
+import WuidShared.Mod (sharedVal)
+
+vengoVal :: Int
+vengoVal = sharedVal + 1
+"""
+
+# Private vendored copy: same module name, different implementation.
+MINI_VENGO_SHARED = """\
+module WuidShared.Mod (sharedVal) where
+
+sharedVal :: Int
+sharedVal = 99
+"""
+
+MINI_DOWN_CABAL = """\
+cabal-version: 2.0
+name: wuiddown
+version: 1.0
+license: BSD3
+author: Test
+maintainer: test@example.com
+category: Test
+synopsis: Downstream fixture importing both the shared and vengo modules.
+build-type: Simple
+library
+  hs-source-dirs: src
+  exposed-modules: WuidDown.Mod
+  build-depends: base >= 4 && < 5, wuidowner, wuidvengo
+  default-language: Haskell2010
+"""
+
+MINI_DOWN_HS = """\
+module WuidDown.Mod (downVal) where
+
+import WuidShared.Mod (sharedVal)
+import WuidVengo.Mod (vengoVal)
+
+downVal :: Int
+downVal = sharedVal + vengoVal
+"""
+
+# Negative (-) seeds: two units genuinely exposing the same module (an
+# upstream lie, not a vendored private copy). The fix must not silently
+# prefer one unit: the downstream importer still fails closed with an
+# ambiguity ``build-failed`` bucket while the campaign completes.
+MINI_DUP_A_CABAL = """\
+cabal-version: 2.0
+name: wuiddupa
+version: 1.0
+license: BSD3
+author: Test
+maintainer: test@example.com
+category: Test
+synopsis: First genuine duplicate exposer.
+build-type: Simple
+library
+  hs-source-dirs: src
+  exposed-modules: WuidDup.Mod
+  build-depends: base >= 4 && < 5
+  default-language: Haskell2010
+"""
+
+MINI_DUP_A_HS = """\
+module WuidDup.Mod (dupVal) where
+
+dupVal :: Int
+dupVal = 10
+"""
+
+MINI_DUP_B_CABAL = """\
+cabal-version: 2.0
+name: wuiddupb
+version: 1.0
+license: BSD3
+author: Test
+maintainer: test@example.com
+category: Test
+synopsis: Second genuine duplicate exposer.
+build-type: Simple
+library
+  hs-source-dirs: src
+  exposed-modules: WuidDup.Mod
+  build-depends: base >= 4 && < 5
+  default-language: Haskell2010
+"""
+
+MINI_DUP_B_HS = """\
+module WuidDup.Mod (dupVal) where
+
+dupVal :: Int
+dupVal = 20
+"""
+
+MINI_DUP_DOWN_CABAL = """\
+cabal-version: 2.0
+name: wuiddupdown
+version: 1.0
+license: BSD3
+author: Test
+maintainer: test@example.com
+category: Test
+synopsis: Downstream of a genuine duplicate exposure.
+build-type: Simple
+library
+  hs-source-dirs: src
+  exposed-modules: WuidDupDown.Mod
+  build-depends: base >= 4 && < 5, wuiddupa, wuiddupb
+  default-language: Haskell2010
+"""
+
+MINI_DUP_DOWN_HS = """\
+module WuidDupDown.Mod (dupDownVal) where
+
+import WuidDup.Mod (dupVal)
+
+dupDownVal :: Int
+dupDownVal = dupVal
+"""
+
+
+class HiddenModuleRegression(unittest.TestCase):
+    """Fix regression: hidden ``other-modules`` stay out of the unit conf.
+
+    Mirrors the live Wave-5A ``typed-process`` failure: the vengo unit
+    compiles a private copy of the shared module, but only the owner
+    exposes it, so the downstream library resolves the import to the
+    single owning unit and builds. Pre-fix both units exposed it and
+    the downstream died with ``Ambiguous module name``.
+    """
+
+    def test_vendored_module_resolves_to_owner(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            _stage(root, {
+                "wuidowner": (MINI_OWNER_CABAL,
+                              {"src/WuidShared/Mod.hs": MINI_OWNER_HS}),
+                "wuidvengo": (MINI_VENGO_CABAL,
+                              {"src/WuidVengo/Mod.hs": MINI_VENGO_MOD,
+                               "src/WuidShared/Mod.hs": MINI_VENGO_SHARED}),
+                "wuiddown": (MINI_DOWN_CABAL,
+                             {"src/WuidDown/Mod.hs": MINI_DOWN_HS}),
+            })
+            res = _run_all(root, "wuidowner,wuidvengo,wuiddown")
+        doc = res["doc"]
+        for pkg in ("wuidowner", "wuidvengo", "wuiddown"):
+            self.assertEqual("built", _build_status(doc, pkg),
+                             f"{pkg} did not build: {doc.get('packages')}")
+
+
+class HiddenModulePositive(unittest.TestCase):
+    """Valid (+) shapes keep working after the registration fix."""
+
+    def test_exposed_modules_still_resolve_downstream(self) -> None:
+        """The downstream library imports the vengo unit's genuinely
+        exposed module alongside the shared one: both resolve, proving
+        the fix hides only ``other-modules`` and keeps every real
+        public module visible."""
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            _stage(root, {
+                "wuidowner": (MINI_OWNER_CABAL,
+                              {"src/WuidShared/Mod.hs": MINI_OWNER_HS}),
+                "wuidvengo": (MINI_VENGO_CABAL,
+                              {"src/WuidVengo/Mod.hs": MINI_VENGO_MOD,
+                               "src/WuidShared/Mod.hs": MINI_VENGO_SHARED}),
+                "wuiddown": (MINI_DOWN_CABAL,
+                             {"src/WuidDown/Mod.hs": MINI_DOWN_HS}),
+            })
+            res = _run_all(root, "wuidowner,wuidvengo,wuiddown")
+        self.assertEqual("built", _build_status(res["doc"], "wuiddown"),
+                         "downstream imports of genuinely exposed modules "
+                         f"must resolve: {res['doc'].get('packages')}")
+
+
+class HiddenModuleNegative(unittest.TestCase):
+    """Invalid (-) shapes fail closed deterministically."""
+
+    def test_genuine_duplicate_exposure_still_refused(self) -> None:
+        """Two units genuinely exposing the same module keep failing
+        closed with ``build-failed`` (ambiguity is refused, never
+        silently resolved to one unit) while the campaign completes
+        and emits the report."""
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            _stage(root, {
+                "wuiddupa": (MINI_DUP_A_CABAL,
+                             {"src/WuidDup/Mod.hs": MINI_DUP_A_HS}),
+                "wuiddupb": (MINI_DUP_B_CABAL,
+                             {"src/WuidDup/Mod.hs": MINI_DUP_B_HS}),
+                "wuiddupdown": (MINI_DUP_DOWN_CABAL,
+                                {"src/WuidDupDown/Mod.hs": MINI_DUP_DOWN_HS}),
+            })
+            res = _run_all(root, "wuiddupa,wuiddupb,wuiddupdown")
+        self.assertEqual(0, res["returncode"],
+                         "campaign must complete despite the refusal")
+        status = _build_status(res["doc"], "wuiddupdown")
+        self.assertTrue(
+            status.startswith("build-failed"),
+            f"genuine duplicate exposure must fail closed, got: {status}")
+
+
 if __name__ == "__main__":
     unittest.main()
