@@ -697,6 +697,12 @@ Keep dynamic/modular runtime linking intact (build-time pre-linking is intention
 - [ ] **`ghcd` v2 IDE/Debugger & `PureTH + NativeHsCpp` v2 Follow-On Polish:** Track any further IDE/LSP/DAP (`Slices 19–21`, `2821bf16b`), macro/pattern-splice (`Slices 13–14`, `a3480f1f7`), or 1,000-module DeclSCC `.hie` symbol cache (`51384b393`) extensions strictly as Wave 2 idle-slot cards rather than expanding `DONE` v1 tracks.
 - [ ] **Closed-Loop `P2`/`P3` Perf & Testsuite Remediation Queue (`remediation-backlog.json`):** Drain ranked `stock=PASS` vs `jvm!=PASS` clusters and `>= 2.0×` perf outliers via `python3 scripts/generate_remediation_backlog.py --next-filler N` whenever free slots open.
 
+## Distant Goals (Long-Horizon Research & Next-Gen Foundations)
+
+- [ ] **Linear Haskell, Linear RTS & Linear `base` (Full Linearity-Aware Compiler, Runtime & Standard Library):**
+  - Extend `stable-ghc-ng-9.14` with end-to-end **Linear Haskell** support across Core/STG/MSTG, a **linear-aware RTS** (deterministic linear-resource ownership, in-place reuse / non-GC linear arenas & safe zero-copy buffer handoff across native/JVM/LLVM/WasmGC/CLR backends without compromising `INV-HEAP-001..005`), and a **linear `base`** (`linear-base`-grade linear arrays, mutable buffers, handles, concurrency primitives, and FFI regions).
+
+
 
 
 

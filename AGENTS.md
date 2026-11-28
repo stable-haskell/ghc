@@ -251,9 +251,11 @@ benchmark-overfitted shortcut, mock seam, or disconnected prototype island.
   uncontrolled logs, build products, native signing materials or worktrees.
   Raw/compressed agent session logs are never committed into Git; instead,
   sanitized, `jvm-ghc`-scoped, secret-scrubbed `.zst` chat transcript copies
-  (`claude`/`codex`/`gemini`/`muse`/`grok` plus Gemini `scratch/` prompts) are
-  archived out-of-repo to Google Drive (`moritz.angermann@gmail.com`,
-  `My Drive/jvm-ghc-agent-logs/`) and refreshed periodically via
+  (`claude`/`codex`/`gemini`/`muse`/`grok` plus Gemini `scratch/` prompts) and
+  large out-of-repo build/telemetry artifacts (`My Drive/jvm-ghc-artifacts/`)
+  are archived exclusively to the **`moritz.angermann@gmail.com`** Google Drive
+  mount (`~/Library/CloudStorage/GoogleDrive-moritz.angermann@gmail.com/`;
+  **never** `GoogleDrive-moritz@zw3rk.com`), refreshed periodically via
   `make archive-agent-logs` (`scripts/archive_agent_transcripts.py`, updating
   `docs/reports/agent-logs-gdrive-receipt.json`). Raw auth caches
   (`auth.json`, `.claude.json`), unredacted secrets, and non-`jvm-ghc`
