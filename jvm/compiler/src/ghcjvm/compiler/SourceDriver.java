@@ -750,7 +750,11 @@ public final class SourceDriver {
     // instead of refusing it. Distinct files stay a usage error (exit 2),
     // exactly as before. The entry keeps the first .hs spelling; the
     // remaining spellings ride the request in typed order for GHC's own
-    // duplicate report.
+    // duplicate report. A lone bare module top (ghc --make Top, the
+    // upstream multimod shape) resolves to its file through the same
+    // probe and becomes the entry under the resolved file spelling, so
+    // downstream file-anchored stages (-o naming, -i parent, frontend
+    // target) observe exactly the historical file-spelling behavior.
     String source = null;
     java.util.List<String> extraSourceSpellings = new java.util.ArrayList<>();
     java.util.List<Path> resolvedSources = new java.util.ArrayList<>();
@@ -762,6 +766,20 @@ public final class SourceDriver {
       if (sourceArgs.get(k).endsWith(".hs") && resolvedSources.get(k) != null) {
         entryIndex = k;
         break;
+      }
+    }
+    if (entryIndex < 0) {
+      // No .hs-suffixed spelling names a file: fall back to the first
+      // spelling that resolves to one (the bare multimod top). The .hs
+      // preference above keeps every historical diagnostic shape
+      // (duplicate forwarding, distinct-file and missing-file refusals)
+      // byte-identical; only the previously-impossible bare-top
+      // spellings take this lane.
+      for (int k = 0; k < sourceArgs.size(); k++) {
+        if (resolvedSources.get(k) != null) {
+          entryIndex = k;
+          break;
+        }
       }
     }
     if (entryIndex < 0) {
@@ -781,6 +799,15 @@ public final class SourceDriver {
       extraSourceSpellings.add(sourceArgs.get(k));
     }
     source = sourceArgs.get(entryIndex);
+    if (!source.endsWith(".hs") && entryPath.getFileName().toString().endsWith(".hs")) {
+      // Bare top spelling (ghc --make Top): the probe above resolved it
+      // to the entry file, so anchor downstream stages on that file
+      // spelling (identical to an explicit file invocation). The bare
+      // spelling IS the entry, so the k == entryIndex skip in the
+      // extras loop already excluded it from the duplicate extras;
+      // only additional spellings ride for GHC's own duplicate report.
+      source = sourceArgs.get(entryIndex) + ".hs";
+    }
     java.nio.file.Path src = cwd.resolve(source);
     if (!source.endsWith(".hs") || !java.nio.file.Files.isRegularFile(src)) {
       return usageError("need one existing .hs file, got: " + source);
