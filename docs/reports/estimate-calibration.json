@@ -871,6 +871,45 @@
       "started_at": "2026-11-28T08:41:42+09:00",
       "status": "completed",
       "track_id": "testsuite-pixel"
+    },
+    {
+      "actual_min": 22,
+      "completed_at": "2026-11-28T09:22:48+09:00",
+      "delta_min": 2,
+      "est_min": 20,
+      "notes": "Pin Stackage upstream-rebase-surface sync + regression triad",
+      "ratio": 1.1,
+      "resource_class": "L",
+      "slice_id": "stackage-wave5-rebase-pin",
+      "started_at": "2026-11-28T09:01:07+09:00",
+      "status": "completed",
+      "track_id": "stackage-conformance"
+    },
+    {
+      "actual_min": 40,
+      "completed_at": "2026-11-28T09:40:34+09:00",
+      "delta_min": 0,
+      "est_min": 40,
+      "notes": "KnownHofSpecializePass capture-list repair sweep + triad",
+      "ratio": 1.0,
+      "resource_class": "M",
+      "slice_id": "p2-hof-capture-repair",
+      "started_at": "2026-11-28T09:00:00+09:00",
+      "status": "completed",
+      "track_id": "jvm-performance"
+    },
+    {
+      "actual_min": 25,
+      "completed_at": "2026-11-28T09:46:56+09:00",
+      "delta_min": -5,
+      "est_min": 30,
+      "notes": "qual-consolidation S3 dead-flag & safe island audit",
+      "ratio": 0.83,
+      "resource_class": "L",
+      "slice_id": "qual-consolidation-s3",
+      "started_at": "2026-11-28T09:22:28+09:00",
+      "status": "completed",
+      "track_id": "qual-consolidation"
     }
   ],
   "schema": "estimate-calibration.v1"
