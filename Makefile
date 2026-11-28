@@ -264,12 +264,22 @@ demo-highlights-build: ## Strict single-job build of the WO72 demo-highlights bu
 	  $(CAS_CRYPTO_LD) \
 	  -outputdir "$$OUTDIR" -o "$(BUILD_ROOT)/native-cli/bin/demo-highlights-check"; \
 	FEOUTDIR="$(BUILD_ROOT)/frontend-obj"; mkdir -p "$$FEOUTDIR" "$(BUILD_ROOT)/frontend/bin"; \
-	timeout -k 60 900 "$(PINNED_GHC)" --make -O1 -hide-all-packages \
+	timeout -k 60 900 "$(PINNED_GHC)" --make -O1 -Wall -rtsopts -hide-all-packages \
 	  -package base -package bytestring -package containers -package directory -package filepath -package transformers \
 	  -package ghc -package ghc-boot -package ghc-boot-th \
 	 -ifrontend/src -ifrontend/app \
 	  frontend/app/Main.hs \
 	  -outputdir "$$FEOUTDIR" -o "$(BUILD_ROOT)/frontend/bin/ghc-jvm-frontend"
+
+# Note [Frontend rebuild keeps the -rtsopts linkage]: the frontend GHC
+# invocation in demo-highlights-build above carries -O1 -Wall -rtsopts in
+# lockstep with nix/ghc-jvm-frontend.nix, which links the frontend with
+# -rtsopts so both JVM drivers' verbatim +RTS ... -RTS forwarding is
+# honored (heap/behavior caps apply exactly like stock ghc). A rebuild
+# without -rtsopts yields a binary whose C RTS refuses every such argv at
+# startup ("Most RTS options are disabled") instead of honoring it --
+# silently inverting compile_fail heap-cap verdicts (testsuite rts/T25198
+# class) and drifting from the canonical install-tree binary.
 
 .PHONY: demo-highlights-check
 demo-highlights-check: demo-highlights-build ## Run the WO72 demo-highlights differential acceptance campaign (writes docs/reports/demo-highlights-results.json + DEMO-HIGHLIGHTS-SUITE.md)
