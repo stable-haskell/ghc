@@ -442,6 +442,7 @@ data St = St
   , stTriple :: String
   , stCap :: Maybe LlvmValue
   , stBswap :: [Int]
+  , stBitIntrin :: [String]
   , stClosures :: [ClosureSite]
   }
 
@@ -652,6 +653,7 @@ withFuncBody entry env (M g) = M $ \st ->
                   , stGlobals = stGlobals local'
                   , stStrs = stStrs local'
                   , stBswap = stBswap local'
+                  , stBitIntrin = stBitIntrin local'
                   , stClosures = stClosures local'
                   }
            in Right ((a, blocks, stBack local'), kept)
@@ -1028,6 +1030,19 @@ noteBswap width = M $ \st ->
         else st { stBswap = stBswap st ++ [width] }
     )
 
+-- | Record use of a bit-manipulation intrinsic declaration (see Note
+-- [Canonical Bit-Manipulation Lowering]): the full intrinsic name
+-- (e.g. @"llvm.ctpop.i64"@) is accumulated so its declaration can be
+-- emitted once per module.
+noteBitIntrin :: String -> M ()
+noteBitIntrin name = M $ \st ->
+  Right
+    ( ()
+    , if name `elem` stBitIntrin st
+        then st
+        else st { stBitIntrin = stBitIntrin st ++ [name] }
+    )
+
 -- | Parameter attributes for a signature: the leading '%cap' (when
 -- present) is @noalias nonnull@; every other parameter is plain.
 sigParamAttrs :: Sig -> [(LlvmType, [LlvmAttr])]
@@ -1074,6 +1089,7 @@ docInterfaceProtosFor (triple, _) doc = case unM collect initSt of
       , stTriple = triple
       , stCap = Nothing
       , stBswap = []
+      , stBitIntrin = []
       , stClosures = []
       }
     collect = do
@@ -2405,10 +2421,63 @@ oneRet ts name =
 -- loudly at 'lowerPrimop': unsupported, never approximated.
 -- See Note [Canonical Float Symbolic Primops] at 'lowerPrimop'.
 --
+-- Note [Canonical Bit-Manipulation Lowering]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- The tier-2 canonical suite counts bits, finds leading/trailing
+-- zeros, and byte-swaps across every machine width
+-- ('word-bitops' exercises the 'popCntW#', 'clzW#', 'ctzW#' and
+-- 'byteSwapW#' primops directly plus the 'Data.Word.byteSwap16/32/64'
+-- wrappers that survive @-O2@ as out-of-line calls). These lower to
+-- the exact LLVM intrinsics, never to hand-rolled loops:
+--
+-- * 'popCnt#'/'popCnt8/16/32/64#' -> @llvm.ctpop.iN@ (narrow widths
+--   count the low @N@ bits of the machine word, exactly like GHC;
+--   the count itself is a full machine word);
+-- * 'clz#'/'clzW#' -> @llvm.ctlz.iN@ and 'ctz#'/'ctzW#' ->
+--   @llvm.cttz.iN@, both with @is_zero_undef = false@, so zero maps
+--   to the full width exactly like GHC (GHC's 'clz# 0##' is 64);
+-- * 'byteSwap16/32/64#' -> @llvm.bswap.iN@ (see the pre-existing
+--   'byteSwap' helper and the ADR 0033 endian audit);
+-- * the boxed wrappers 'GHC.Internal.Word.byteSwap16/32/64'
+--   ('Data.Word.byteSwap16/32/64') unbox one 'W16#\/W32#\/W64#'
+--   level, run the same intrinsic, and rebox (see
+--   'byteSwapWordBuiltin'). Anything else from that module still
+--   refuses loudly at the 'unknown callee' gate.
+--
+-- Every intrinsic used is recorded ('noteBitIntrin') and declared
+-- exactly once per module ('bitIntrinDecl'); an unrecognized
+-- intrinsic name is a loud internal error, never a guessed
+-- prototype. See Note [Canonical Carry Lowering] for the
+-- overflow-pair intrinsics.
+--
+-- Note [Canonical Carry Lowering]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- The tier-2 canonical suite checks multi-word carry chains
+-- ('carry-overflow' runs 'plusWord2#', 'addIntC#' and 'subIntC#'
+-- against an 'Integer' reference). These lower to the exact LLVM
+-- overflow intrinsics, never to flag guessing:
+--
+-- * 'plusWord2#' -> @llvm.uadd.with.overflow.i64@: the pair carries
+--   @(sum, i1-flag)@; the sum is the low word and the zero-extended
+--   flag (0 or 1) is the exact high word;
+-- * 'addIntC#' -> @llvm.sadd.with.overflow.i64@ and 'subIntC#' ->
+--   @llvm.ssub.with.overflow.i64@: SIGNED overflow semantics -- the
+--   carry is 1 if and only if the exact result does not fit in
+--   'Int64', 0 otherwise (the canonical probe checks exactly this:
+--   e.g. @(-1) + 1@ carries 0 despite the unsigned carry-out being
+--   1, so 'uadd' would miscompile it).
+--
+-- Results pack high-first via 'buildStruct', matching the primop
+-- @(high, low)@ / @(result, carry)@ order. See Note [Canonical
+-- Bit-Manipulation Lowering] for the sibling intrinsics.
+--
 -- | Lower a machine operation. Integer/word/address/float/double
 -- arithmetic, comparisons and conversions map to single LLVM
 -- instructions; multi-value results (quotRem, seq#, state pairs) map
 -- to struct builds; tagToEnum# allocates from the constructor table.
+-- See Note [Canonical Bit-Manipulation Lowering] for the
+-- bit-counting intrinsics and Note [Canonical Carry Lowering] for
+-- the multi-word carry primops.
 lowerPrimop
   :: Ctx
   -> String
@@ -2657,6 +2726,31 @@ lowerPrimop ctx name args rets tycon = case name of
   "byteSwap16#" -> byteSwap 16
   "byteSwap32#" -> byteSwap 32
   "byteSwap64#" -> byteSwap 64
+  -- Population count (see Note [Canonical Bit-Manipulation
+  -- Lowering]): exact bit counts, narrow widths counting the low
+  -- @w@ bits of the machine word.
+  "popCnt#" -> popCount 64
+  "popCnt8#" -> popCount 8
+  "popCnt16#" -> popCount 16
+  "popCnt32#" -> popCount 32
+  "popCnt64#" -> popCount 64
+  -- Leading/trailing zeros (same Note): defined on zero (the full
+  -- width), matching GHC exactly.
+  "clz#" -> leadZero 64
+  "clz8#" -> leadZero 8
+  "clz16#" -> leadZero 16
+  "clz32#" -> leadZero 32
+  "clz64#" -> leadZero 64
+  "ctz#" -> trailZero 64
+  "ctz8#" -> trailZero 8
+  "ctz16#" -> trailZero 16
+  "ctz32#" -> trailZero 32
+  "ctz64#" -> trailZero 64
+  -- Multi-word carry arithmetic (see Note [Canonical Carry
+  -- Lowering]): exact high words and 0/1 carry flags.
+  "plusWord2#" -> carryPrim "llvm.uadd.with.overflow.i64"
+  "addIntC#" -> carryPrim "llvm.sadd.with.overflow.i64"
+  "subIntC#" -> carryPrim "llvm.ssub.with.overflow.i64"
   _ ->
     lowerFail
       ("MstgToLlvmBitcode: unsupported primop: " ++ name)
@@ -2751,6 +2845,66 @@ lowerPrimop ctx name args rets tycon = case name of
         out <- coerceTo (swapped, narrow) ret
         pure (out, ret)
       _ -> lowerFail ("MstgToLlvmBitcode: " ++ name ++ " needs 1 arg")
+    -- See Note [Canonical Bit-Manipulation Lowering]: @llvm.ctpop@
+    -- counts the @w@-wide lanes exactly (narrow widths count the low
+    -- bits of the machine word, matching the @popCntW#@ primops).
+    popCount w = case args of
+      [a] -> do
+        ret <- oneRet rets name
+        let narrow = TyInt w
+        x <- coerceTo a narrow
+        let intrin = "llvm.ctpop.i" ++ show w
+        noteBitIntrin intrin
+        counted <-
+          emitV
+            (ICall TailNone CCC (TyFun narrow [narrow] False)
+              (ValGlobal intrin) [x] [])
+        out <- coerceTo (counted, narrow) ret
+        pure (out, ret)
+      _ -> lowerFail ("MstgToLlvmBitcode: " ++ name ++ " needs 1 arg")
+    -- See Note [Canonical Bit-Manipulation Lowering]: @llvm.ctlz@ /
+    -- @llvm.cttz@ with @is_zero_undef = false@, so zero maps to the
+    -- full width exactly like the @clzW#@ / @ctzW#@ primops.
+    countZero intrin w = case args of
+      [a] -> do
+        ret <- oneRet rets name
+        let narrow = TyInt w
+        x <- coerceTo a narrow
+        noteBitIntrin intrin
+        counted <-
+          emitV
+            (ICall TailNone CCC (TyFun narrow [narrow, i1] False)
+              (ValGlobal intrin) [x, intConst i1 0] [])
+        out <- coerceTo (counted, narrow) ret
+        pure (out, ret)
+      _ -> lowerFail ("MstgToLlvmBitcode: " ++ name ++ " needs 1 arg")
+    leadZero w = countZero ("llvm.ctlz.i" ++ show w) w
+    trailZero w = countZero ("llvm.cttz.i" ++ show w) w
+    -- See Note [Canonical Carry Lowering]: the @with.overflow@
+    -- pair carries @(result, i1-flag)@; the flag zero-extends to the
+    -- exact high word / 0-or-1 carry the primop specifies.
+    carryPrim intrin = case args of
+      [a, b] -> case rets of
+        [tHi, tLo] -> do
+          -- The carry primops are 64-bit only (@Word#@/@Int#@); the
+          -- intrinsic declaration is fixed at @i64@, so coerce
+          -- explicitly rather than trusting the incoming width.
+          u <- coerceTo a i64
+          v <- coerceTo b i64
+          noteBitIntrin intrin
+          pair <-
+            emitV
+              (ICall TailNone CCC
+                (TyFun (TyStruct False [i64, TyInt 1]) [i64, i64] False)
+                (ValGlobal intrin) [u, v] [])
+          lo <- emitV (IExtractValue pair [0])
+          ov <- emitV (IExtractValue pair [1])
+          hi <- emitV (ICast CZExt ov i64)
+          lo' <- coerceTo (lo, i64) tLo
+          hi' <- coerceTo (hi, i64) tHi
+          buildStruct rets [(hi', tHi), (lo', tLo)]
+        _ -> lowerFail ("MstgToLlvmBitcode: " ++ name ++ " needs 2 results")
+      _ -> lowerFail ("MstgToLlvmBitcode: " ++ name ++ " needs 2 args")
     floatBinop op = case args of
       [a, b] -> do
         ret <- oneRet rets name
@@ -10225,6 +10379,33 @@ bswapDecl w =
   mkDecl ("llvm.bswap.i" ++ show w) LExternal CCC (TyInt w)
     [(TyInt w, [])] [] []
 
+-- | Declaration for one used bit-manipulation intrinsic (see Note
+-- [Canonical Bit-Manipulation Lowering]). The name determines the
+-- prototype: @llvm.ctpop.iN@ takes one @iN@; @llvm.ctlz.iN@ and
+-- @llvm.cttz.iN@ take @iN@ plus the @i1 is_zero_undef@ flag (always
+-- @false@ at use sites, matching GHC's defined zero behavior);
+-- @llvm.[us][usub/add].with.overflow.iN@ take two @iN@ and return
+-- the @(result, overflow)@ pair. Anything else is a loud internal
+-- error, never a guessed prototype.
+bitIntrinDecl :: String -> LlvmFunc
+bitIntrinDecl name = case splitDots name of
+  ["llvm", "ctpop", 'i' : w] | [(n, "")] <- reads w ->
+    mkDecl name LExternal CCC (TyInt n) [(TyInt n, [])] [] []
+  ["llvm", "ctlz", 'i' : w] | [(n, "")] <- reads w ->
+    mkDecl name LExternal CCC (TyInt n) [(TyInt n, []), (i1, [])] [] []
+  ["llvm", "cttz", 'i' : w] | [(n, "")] <- reads w ->
+    mkDecl name LExternal CCC (TyInt n) [(TyInt n, []), (i1, [])] [] []
+  ["llvm", op, "with", "overflow", 'i' : w]
+    | op `elem` ["uadd", "usub", "sadd", "ssub"]
+    , [(n, "")] <- reads w ->
+      mkDecl name LExternal CCC (TyStruct False [TyInt n, TyInt 1])
+        [(TyInt n, []), (TyInt n, [])] [] []
+  _ -> error ("MstgToLlvmBitcode: unknown bit intrinsic: " ++ name)
+  where
+    splitDots s = case break (== '.') s of
+      (h, '.' : t) -> h : splitDots t
+      (h, _) -> [h]
+
 -- | Heap-check coalescing (ADR 0033 mitigation 2, basic-block tier).
 -- Within one basic block, maximal runs of adjacent @call
 -- @mstg.alloc@ slab requests separated only by slab-initializing
@@ -10879,6 +11060,7 @@ docSigMapFor (triple, _) doc = case unM collect initSt of
       , stTriple = triple
       , stCap = Nothing
       , stBswap = []
+      , stBitIntrin = []
       , stClosures = []
       }
     collect = do
@@ -10919,6 +11101,7 @@ lowerDocWithLayoutTarget layout mainOverride (triple, datalayout) extraProtos si
       , stTriple = triple
       , stCap = Nothing
       , stBswap = []
+      , stBitIntrin = []
       , stClosures = []
       }
     items = astItems doc
@@ -10963,6 +11146,7 @@ lowerDocWithLayoutTarget layout mainOverride (triple, datalayout) extraProtos si
             [mallocDecl, trapDecl, putcharDecl, writeDecl, exitDecl, callocDecl, clockGettimeDecl, ecvtDecl, strtodDecl, fopenDecl, fcloseDecl, fwriteDecl, fputcDecl, strlenDecl, freeDecl, memcmpDecl, memmoveDecl, memsetDecl]
               ++ [mstgAbort, mstgAlloc, mstgAllocSlow, mstgForce, printU64, printI64]
               ++ map bswapDecl (stBswap st)
+              ++ map bitIntrinDecl (stBitIntrin st)
               ++ map coalesceAllocSlabsFunc (stFuncs st)
               ++ [func | Just func <- [mainFunc]]
           raw =
