@@ -24,7 +24,9 @@
 --   directly with the threaded token (unchanged on tail edges,
 --   @depth + 1@ otherwise); tail edges carry the @tail.@ prefix and
 --   are method-terminal (see 'endArm'). A same-named wrapper forwards
---   with @depth 0@ for depth-less callers and Pap dispatch.
+--   with @depth 0@ for depth-less callers and Pap dispatch, itself
+--   with @tail.@ so Pap-mediated tail cycles retain no frame on any
+--   hop (See Note [Pap tail transparency]).
 -- * Non-recursive bindings outside any tail cycle compile to one
 --   plain static method.
 --
@@ -2431,6 +2433,37 @@ scalarArg ptypes arg = case arg of
 --    budget, so they neither overflow nor bounce; 'fixTailCalls'
 --    stays as a verification-hygiene backstop for any @tail.@ prefix
 --    the method epilogue does not immediately return from.
+--
+-- Note [Pap tail transparency]
+--
+-- A tail cycle routed through a Pap value retains three CIL frames
+-- per lap even after the repair above: the fiber applies its Pap
+-- with a plain @PapApplyK@ call, the dispatch arm calls the target
+-- wrapper with a plain call, and the wrapper calls the worker with a
+-- plain call. The canonical @collatz@ per-start loop
+-- (@main2$l2$w -> PapApply2 -> $llLift1__..$fiber -> main2$l2@)
+-- overflows the host stack this way (observed live at ~2903 laps on
+-- one host, ~11700 on another: the threshold is environmental, the
+-- accumulation is structural). The repair makes every hop of a
+-- 'TObject' Pap cycle method-terminal (see Note [Tail call
+-- verification]), with no benchmark-specific logic:
+--
+-- * 'emitApply' at a method-terminal 'TObject' site emits @tail.@
+--   (any other site stays a plain call; 'fixTailCalls' strips the
+--   prefix wherever the epilogue does not immediately return from
+--   it, so non-terminal shapes are unchanged).
+-- * 'lowerPapApplyMethods' exact arms call 'TObject'-returning
+--   targets with @tail.@ (no post-call boxing exists, so the prefix
+--   verifies); scalar\/@void@ targets keep the plain call plus
+--   re-boxing, exactly as before.
+-- * 'lowerWorker' wrappers forward to their worker with @tail.@, so
+--   the dispatch-to-wrapper hop releases its frame too.
+--
+-- Every hop releases its frame before entering the next method, so a
+-- 'TObject' Pap cycle is O(1) native stack by construction. The
+-- depth token still resets through the wrapper (as before); that is
+-- sound because no frame accumulates on the cycle, and genuinely
+-- consuming (non-tail) edges keep their existing discipline.
 --
 -- | Call targets of an expression. With @tailOnly@, only
 -- tail-position call sites count (case scrutinees, let-bound right
@@ -4904,13 +4937,22 @@ papApplyName k = "PapApply" ++ show k
 -- | Apply a Pap value to @k@ extra arguments through the per-assembly
 -- @PapApplyK@ dispatch (switches on the code, checks the captured
 -- count, unboxes, calls, re-boxes; the default arm yields null).
--- Extras are canonically boxed; the result rides 'TObject'.
+-- Extras are canonically boxed; the result rides 'TObject'. A
+-- method-terminal application (tail position returning 'TObject')
+-- carries @tail.@ so Pap-mediated tail cycles release the caller
+-- frame (see Note [Pap tail transparency]); every other site stays
+-- a plain call. 'fixTailCalls' strips the prefix wherever the method
+-- epilogue does not immediately return from it, so the non-terminal
+-- shape is always a plain call with the same continuation. Inner
+-- split links (@k > 'maxPapApply@) feed the outer link, so they
+-- never take the tail fast-path.
 emitApply :: Int -> (CilType, [CilInstr]) -> [(CilType, [CilInstr])]
   -> Lower (CilType, [CilInstr])
 emitApply k pap extras
   | k > maxPapApply
   , (e0 : rest) <- extras = do
-      mid <- emitApply 1 pap [e0]
+      mid <- localEnv (\e -> e { leTail = False }) $
+        emitApply 1 pap [e0]
       emitApply (length rest) mid rest
 emitApply k (papTy, papCode) extras = do
   papObj <- case coerceTo TObject (papTy, papCode) of
@@ -4920,9 +4962,11 @@ emitApply k (papTy, papCode) extras = do
     Left err -> throwL err
     Right parts -> return parts
   env <- askEnv
-  let site = CallSite (lePapHost env) (papApplyName k) False []
+  let tailCall = leTail env && leRet env == TObject
+      site = CallSite (lePapHost env) (papApplyName k) False []
         TObject (TObject : replicate k TObject)
-  return (TObject, papObj ++ concat boxed ++ [ICall site])
+      call = if tailCall then ITail (ICall site) else ICall site
+  return (TObject, papObj ++ concat boxed ++ [call])
 
 -- | Pap targets in code order (deterministic switch emission).
 papTargets :: Map.Map String PapTarget -> [PapTarget]
@@ -5025,11 +5069,17 @@ lowerPapApplyMethods targets =
     -- | Complete an exact application: load captured lanes from the
     -- array plus extras from the arguments (the split is static here
     -- because @total == plen@), unbox per the target signature,
-    -- call, and re-box.
+    -- call, and re-box. A 'TObject'-returning target needs no
+    -- post-call boxing, so the arm releases the dispatch frame with
+    -- @tail.@ (see Note [Pap tail transparency]); every other
+    -- signature keeps the plain call with its re-boxing. Each arm
+    -- ends in @ret@ directly, which is the only verifiable @tail.@
+    -- shape (see Note [Tail call verification]).
     complete :: Int -> PapTarget -> Either String [CilInstr]
     complete k tgt = do
       loads <- concat <$> mapM (uncurry loadLane) (zip [0 ..] params)
-      let call = loads ++ [ICall site]
+      let call = loads ++ [if ret == TObject then ITail (ICall site)
+                           else ICall site]
       case ret of
         TVoid -> Right (call ++ [ILdNull, IRet])
         _ -> do
@@ -5599,6 +5649,13 @@ unboxCell cellCode = do
         , ILdcI8 1, ICall bigNatFromInt64
         , ILdcI8 64, ICall bigNatShiftL, IStLoc twoSlot
         ]
+      -- A negative limb word (high bit set) reinterprets as
+      -- unsigned by converting first and then adding @2^64@: the
+      -- non-negative path converts at @nonNegL@, so each path leaves
+      -- exactly one carrier for @joinL@ to spill. Sharing a single
+      -- trailing conversion would feed the adder a raw word on one
+      -- path (unverifiable call) and double-convert the sum on the
+      -- other.
       foldFrag loopL foldDoneL nonNegL joinL =
         [ ILabel loopL
         , ILdLoc iSlot, ILdcI4 0, IBle foldDoneL
@@ -5606,10 +5663,12 @@ unboxCell cellCode = do
         , ILdLoc iSlot, ILdcI4 1, ISub, IDup, IStLoc iSlot
         , IConv ConvI8, ICall byteArrayGetWord
         , IDup, ILdcI8 0, IClt, IBrFalse nonNegL
-        , ILdLoc twoSlot, ICall bigNatAdd, IBr joinL
+        , ICall bigNatFromInt64, ILdLoc twoSlot, ICall bigNatAdd
+        , IBr joinL
         , ILabel nonNegL
+        , ICall bigNatFromInt64
         , ILabel joinL
-        , ICall bigNatFromInt64, IStLoc limbSlot
+        , IStLoc limbSlot
         , ILdLoc accSlot, ILdcI8 64, ICall bigNatShiftL
         , ILdLoc limbSlot, ICall bigNatAdd, IStLoc accSlot
         , IBr loopL
@@ -5669,10 +5728,23 @@ reboxInteger carrierCode = do
   fillL <- freshLabel "canon$intFill"
   fillDoneL <- freshLabel "canon$intFillDone"
   let is32 t = ILdcI4 (fromInteger t :: Int32)
+      -- An object-lane cell ('IP'\/'IN': the buffer rides 'r0', every
+      -- other lane zero\/null).
       conCell tagCode payload =
         tagCode
         ++ [ILdcI8 0, ILdcI8 0, ILdcI8 0, ILdcR8 0]
         ++ payload ++ replicate 7 ILdNull
+        ++ [ILdcI4 0, INewArr TObject]
+        ++ [INewObj conDataCtor]
+      -- The small-Integer cell ('IS'): the value rides the 'x0' word
+      -- lane with every object lane null. Sharing 'conCell' here
+      -- would plant the word in the 'r0' object lane, which the host
+      -- verifier rejects ('InvalidProgramException' at JIT time,
+      -- observed on every 'Integer' addition that reboxes small).
+      isCell =
+        [is32 isTag, ILdLoc loSlot]
+        ++ [ILdcI8 0, ILdcI8 0, ILdcR8 0]
+        ++ replicate 8 ILdNull
         ++ [ILdcI4 0, INewArr TObject]
         ++ [INewObj conDataCtor]
   return $
@@ -5683,7 +5755,7 @@ reboxInteger carrierCode = do
     ++ [ ILdLoc backSlot, ILdLoc cSlot, ICall bigNatCmp
        , ILdcI4 0, ICeq, IBrTrue smallL, IBr bigL ]
     ++ [ILabel smallL]
-    ++ conCell [is32 isTag] [ILdLoc loSlot]
+    ++ isCell
     ++ [IBr doneL]
     ++ [ ILabel bigL
        , ILdLoc cSlot, ILdLoc zeroSlot, ICall bigNatCmp
@@ -7857,8 +7929,15 @@ lowerWorker codeRef papHost table conMap tyconMap lenient ctx paps exts extVals
         Nothing False
       callSite = CallSite codeRef (bpEmitWorker plan) False []
         (bpRet plan) (map snd workerParams)
+      -- The wrapper forwards with @tail.@ so a Pap-dispatch arm (or
+      -- any depth-less caller) that tail-calls the wrapper retains no
+      -- frame across the hop: wrapper, dispatch, and worker edges are
+      -- all method-terminal releases, which keeps Pap-mediated tail
+      -- cycles (see Note [Pap tail transparency]) O(1). 'finishBody'
+      -- keeps the prefix (it is immediately returned from, so it
+      -- verifies for any return type including @void@).
       forward = concatMap (\(idx, _) -> [ILdArg idx])
-        (zip [0 ..] params) ++ [ILdcI4 0, ICall callSite]
+        (zip [0 ..] params) ++ [ILdcI4 0, ITail (ICall callSite)]
   wrapCode <- finishBody (bpRet plan) (bpRet plan, forward)
   let wrapper = CilMethod (bpEmit plan) (bpRet plan) params True True False
         True [] Nothing (wrapCode ++ [IRet]) Nothing False
