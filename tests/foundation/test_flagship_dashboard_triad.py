@@ -438,6 +438,15 @@ class RegressionTest(unittest.TestCase):
                                       label="flagship-dashboard.html")
         self.assertEqual(errors, [])
 
+    def test_svg_chart_labels_have_no_uninterpolated_python_tokens(self):
+        _, _, _, _, html_text = render.build(REPO)
+        self.assertNotIn("{_esc(", html_text)
+        self.assertNotIn("{lab_l}", html_text)
+        self.assertNotIn("{lab_r}", html_text)
+        # Verify real numeric Y-axis zero ticks render in SVG chart text nodes.
+        self.assertIn('text-anchor="end" font-size="10" style="fill:var(--text-muted)">0</text>', html_text)
+        self.assertIn('text-anchor="start" font-size="10" style="fill:var(--text-muted)">0</text>', html_text)
+
 
 if __name__ == "__main__":
     unittest.main()
