@@ -4068,13 +4068,13 @@
       "defining": [
         {
           "file": "native-hs/driver/StackageBuilder.hs",
-          "line": 260,
+          "line": 264,
           "role": "mention",
           "detail": "mention"
         },
         {
           "file": "native-hs/driver/StackageBuilder.hs",
-          "line": 266,
+          "line": 270,
           "role": "mention",
           "detail": "mention"
         }
@@ -6368,13 +6368,13 @@
       "defining": [
         {
           "file": "native-hs/driver/StackageBuilder.hs",
-          "line": 259,
+          "line": 263,
           "role": "mention",
           "detail": "mention"
         },
         {
           "file": "native-hs/driver/StackageBuilder.hs",
-          "line": 269,
+          "line": 273,
           "role": "mention",
           "detail": "mention"
         },
@@ -7954,13 +7954,13 @@
       "defining": [
         {
           "file": "native-hs/driver/StackageBuilder.hs",
-          "line": 259,
+          "line": 263,
           "role": "mention",
           "detail": "mention"
         },
         {
           "file": "native-hs/driver/StackageBuilder.hs",
-          "line": 272,
+          "line": 276,
           "role": "mention",
           "detail": "mention"
         }
@@ -15982,7 +15982,7 @@
       "defining": [
         {
           "file": "native-hs/driver/StackageBuilder.hs",
-          "line": 1117,
+          "line": 1155,
           "role": "mention",
           "detail": "mention"
         },
@@ -19406,8 +19406,8 @@
       "default": "false",
       "production_reads": 1,
       "production_mentions": 2,
-      "test_refs": 31,
-      "override_refs": 35,
+      "test_refs": 34,
+      "override_refs": 36,
       "hot_reads": 3,
       "first_hot_read": "jvm/compiler/src/ghcjvm/compiler/Codegen.java:202",
       "values_seen": [],
@@ -19647,10 +19647,10 @@
           "detail": "-D=true"
         },
         {
-          "file": "tests/foundation/test_ccs_prof_slice5.py",
-          "line": 152,
-          "role": "mention",
-          "detail": "literal"
+          "file": "tests/foundation/test_ccs_prof_frame_wire_triad.py",
+          "line": 41,
+          "role": "override",
+          "detail": "-Dflag"
         }
       ]
     },
@@ -20860,8 +20860,8 @@
       "default": "false",
       "production_reads": 27,
       "production_mentions": 1,
-      "test_refs": 408,
-      "override_refs": 313,
+      "test_refs": 409,
+      "override_refs": 314,
       "hot_reads": 28,
       "first_hot_read": "jvm/rts/src/ghcjvm/rts/Apply.java:36",
       "values_seen": [],
@@ -22910,7 +22910,7 @@
         },
         {
           "file": "native-hs/driver/StackageBuilder.hs",
-          "line": 1088,
+          "line": 1126,
           "role": "override",
           "detail": "-Dflag"
         },
@@ -24304,7 +24304,7 @@
       "default": "false",
       "production_reads": 1,
       "production_mentions": 1,
-      "test_refs": 15,
+      "test_refs": 16,
       "override_refs": 23,
       "hot_reads": 2,
       "first_hot_read": "jvm/rts/src/ghcjvm/rts/Reexec.java:342",
@@ -24479,6 +24479,12 @@
           "detail": "-D=true"
         },
         {
+          "file": "tests/foundation/test_ccs_prof_frame_wire_triad.py",
+          "line": 180,
+          "role": "mention",
+          "detail": "literal"
+        },
+        {
           "file": "tests/foundation/test_ccs_prof_slice4.py",
           "line": 156,
           "role": "mention",
@@ -24544,13 +24550,13 @@
         },
         {
           "file": "jvm/rts/src/ghcjvm/rts/ProfReportEmitter.java",
-          "line": 488,
+          "line": 498,
           "role": "override",
           "detail": "-D=...}"
         },
         {
           "file": "jvm/rts/src/ghcjvm/rts/ProfReportEmitter.java",
-          "line": 499,
+          "line": 509,
           "role": "read",
           "detail": "System.getProperty=unset"
         },

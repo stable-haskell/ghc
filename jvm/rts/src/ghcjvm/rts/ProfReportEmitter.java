@@ -262,7 +262,17 @@ public final class ProfReportEmitter {
     if (!RtsSwitchPoints.isProfilingEnabled() || cc == null || bytes <= 0) {
       return;
     }
-    long[] cell = LIVE.computeIfAbsent(cc, k -> new long[3]);
+    // Slice-7 budget (frame-wire): refuse new keys past MAX_LIVE_CENTRES
+    // exactly like noteEntry, so allocation-only centres cannot grow the
+    // live map without bound; existing keys still update, so hot centres
+    // never starve. Same fail-closed, silent, approximate contract.
+    long[] cell = LIVE.get(cc);
+    if (cell == null) {
+      if (LIVE.size() >= MAX_LIVE_CENTRES) {
+        return;
+      }
+      cell = LIVE.computeIfAbsent(cc, k -> new long[3]);
+    }
     synchronized (cell) {
       cell[1] += bytes;
     }
