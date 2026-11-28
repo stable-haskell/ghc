@@ -2420,8 +2420,209 @@ function renderComposition(fr, colIdx, base, showBase) {
   svg.innerHTML = compSvg(series, showBase);
   wireCompBars(svg, series);
 }
+// ---- Unified all-ways matrix grouped by optimization way ----
+// Every row across all way groups shares the same column order
+// (PAY.columns), so column x is the same test in every group.
+// Stock-ghc-oracle rows pin above a dashed divider inside each
+// group; JVM rows follow chronologically (temurin, graal, others).
+function wayGroupKey(w) {
+  if (w === 'normal') return 'normal';
+  if (w === 'opt' || w === 'optasm' || w === 'O1') return 'opt';
+  if (w === 'O2') return 'O2';
+  return w;
+}
+function wayGroupTitle(k) {
+  if (k === 'normal') return '=== normal (-O0) ===';
+  if (k === 'opt') return '=== opt / optasm (-O1) ===';
+  if (k === 'O2') return '=== O2 (-O2) ===';
+  return '=== ' + k + ' ===';
+}
+const U_WAY_ORDER = ['normal', 'opt', 'O2'];
+const U_GAP = 6;
+let umode = 'all';
+let uhoverX = -1;
+function uTargetRank(t) {
+  if (t === STOCK_TARGET) return 0;
+  if (t === 'jvm-temurin') return 1;
+  if (t === 'jvm-graal') return 2;
+  return 3;
+}
+function unifiedGroups() {
+  const buckets = {};
+  runs.forEach(r => {
+    const k = wayGroupKey(r.way);
+    (buckets[k] = buckets[k] || []).push(r);
+  });
+  const keys = U_WAY_ORDER.filter(k => buckets[k]).concat(
+    Object.keys(buckets).filter(k => U_WAY_ORDER.indexOf(k) < 0).sort());
+  return keys.map(k => ({
+    key: k,
+    rows: buckets[k].slice().sort((a, b) =>
+      (uTargetRank(a.target) - uTargetRank(b.target)) ||
+      (a.timestamp < b.timestamp ? -1 : (a.timestamp > b.timestamp ? 1 : 0)))
+  }));
+}
+function uGroupStock(grows) {
+  const s = grows.filter(r => r.target === STOCK_TARGET)
+    .sort((a, b) => (a.timestamp < b.timestamp ? -1 : 1));
+  return s.length ? s[s.length - 1] : null;
+}
+function uParseHex(hex) {
+  return [parseInt(hex.slice(1, 3), 16), parseInt(hex.slice(3, 5), 16),
+    parseInt(hex.slice(5, 7), 16)];
+}
+const U_BG = [11, 17, 32];
+const U_DIFF_DIM = 0.18;
+const U_CYAN = '#22d3ee';
+function uCellFill(ch, sch, isJvm) {
+  if (umode !== 'diff' || !isJvm || sch == null) return CHAR_RGB[ch];
+  if (ch === sch) return 'dim:' + ch;
+  if (sch === 'P' && ch !== 'P') return ch === 'F' ? CHAR_RGB.F : '#f59e0b';
+  if (ch === 'P' && sch !== 'P') return U_CYAN;
+  return CHAR_RGB[ch];
+}
+function uFillToRgb(fill, ch) {
+  if (typeof fill === 'string' && fill.indexOf('dim:') === 0) {
+    const base = uParseHex(CHAR_RGB[ch]);
+    return base.map(v => Math.round(U_BG[0] + (v - U_BG[0]) * U_DIFF_DIM));
+  }
+  return uParseHex(fill);
+}
+function uRowCount(g) { return g.rows.length; }
+function drawUnified(g) {
+  const wrap = document.querySelector('.waygroup[data-waygroup="' + g.key + '"]');
+  if (!wrap) return;
+  const cv2 = wrap.querySelector('.ucanvas');
+  const gut = wrap.querySelector('.ugutter');
+  if (!cv2) return;
+  const W = cols.length, H = uRowCount(g);
+  if (!W || !H) return;
+  const rowH = rowHeightFor(H);
+  const nStock = g.rows.filter(r => r.target === STOCK_TARGET).length;
+  const off = document.createElement('canvas');
+  off.width = W; off.height = H;
+  const octx = off.getContext('2d');
+  const img = octx.createImageData(W, H);
+  const stock = uGroupStock(g.rows);
+  const stockOut = stock ? stock.outcomes : null;
+  for (let y = 0; y < H; y++) {
+    const row = g.rows[y];
+    const isJvm = row.target !== STOCK_TARGET;
+    for (let x = 0; x < W; x++) {
+      const ch = row.outcomes[String(x)] || 'N';
+      const sch = stockOut ? (stockOut[String(x)] || 'N') : null;
+      const rgb = uFillToRgb(uCellFill(ch, sch, isJvm), ch);
+      const o = (y * W + x) * 4;
+      img.data[o] = rgb[0]; img.data[o + 1] = rgb[1]; img.data[o + 2] = rgb[2];
+      img.data[o + 3] = 255;
+    }
+  }
+  octx.putImageData(img, 0, 0);
+  const ctx2 = cv2.getContext('2d');
+  ctx2.imageSmoothingEnabled = false;
+  const vw = W;
+  cv2.width = Math.min(vw, 1600);
+  cv2.height = rowH * H + (nStock > 0 && nStock < H ? U_GAP : 0);
+  ctx2.fillStyle = '#0b1120';
+  ctx2.fillRect(0, 0, cv2.width, cv2.height);
+  const topH = rowH * nStock;
+  if (nStock > 0) {
+    ctx2.drawImage(off, 0, 0, W, nStock, 0, 0, cv2.width, topH);
+    if (nStock < H) {
+      ctx2.fillStyle = '#1f2937';
+      ctx2.fillRect(0, topH, cv2.width, U_GAP);
+      ctx2.fillStyle = '#475569';
+      for (let dx = 0; dx < cv2.width; dx += 6) ctx2.fillRect(dx, topH + (U_GAP / 2 | 0), 3, 1);
+    }
+  }
+  const restY = topH + ((nStock > 0 && nStock < H) ? U_GAP : 0);
+  if (nStock < H) {
+    ctx2.drawImage(off, 0, nStock, W, H - nStock, 0, restY, cv2.width, rowH * (H - nStock));
+  }
+  ctx2.fillStyle = 'rgba(148,163,184,0.20)';
+  for (let k = 1; k < H; k++) {
+    const yy = (k <= nStock) ? k * rowH - 1 : restY + (k - nStock) * rowH - 1;
+    ctx2.fillRect(0, yy, cv2.width, 1);
+  }
+  if (uhoverX >= 0 && uhoverX < W) {
+    const cx = Math.floor(uhoverX / W * cv2.width);
+    const cw = Math.max(1, Math.floor(cv2.width / W));
+    ctx2.fillStyle = 'rgba(226,232,240,0.16)';
+    ctx2.fillRect(cx, 0, cw, cv2.height);
+  }
+  if (gut) {
+    const labels = gut.querySelectorAll('.urowlabel');
+    labels.forEach(el => { el.style.height = rowH + 'px'; el.style.lineHeight = rowH + 'px'; });
+    const miss = gut.querySelector('.ustock-missing');
+    if (miss) { miss.style.height = rowH + 'px'; miss.style.lineHeight = rowH + 'px'; }
+    const gap = gut.querySelector('.uguttergap');
+    if (gap) { gap.style.height = U_GAP + 'px'; gap.style.lineHeight = U_GAP + 'px'; }
+  }
+}
+function redrawUnified() { unifiedGroups().forEach(drawUnified); }
+function uStatusLine(g, x) {
+  const c = cols[x];
+  const id = c.s + ':' + c.n;
+  const stock = uGroupStock(g.rows);
+  const pick = (t) => {
+    const rs = g.rows.filter(r => r.target === t)
+      .sort((a, b) => (a.timestamp < b.timestamp ? -1 : 1));
+    if (!rs.length) return null;
+    return {t, ch: rs[rs.length - 1].outcomes[String(x)] || 'N'};
+  };
+  const bits = [pick(STOCK_TARGET), pick('jvm-temurin'), pick('jvm-graal')]
+    .filter(Boolean)
+    .map(o => '<div class="tip-row"><span>' + esc(o.t) + '</span><b>' +
+      esc(CHAR_NAME[o.ch] || o.ch) + '</b></div>').join('');
+  return '<div class="tip-head"><span class="tip-test">' + esc(id) + '</span></div>' +
+    '<div class="tip-row"><span>way</span><b>' + esc(wayGroupTitle(g.key)) + '</b></div>' + bits;
+}
+function wireUnified() {
+  const all = document.getElementById('modeAll'), df = document.getElementById('modeDiff');
+  function setMode(m) {
+    umode = m;
+    if (all) { all.classList.toggle('on', m === 'all'); all.setAttribute('aria-pressed', String(m === 'all')); }
+    if (df) { df.classList.toggle('on', m === 'diff'); df.setAttribute('aria-pressed', String(m === 'diff')); }
+    redrawUnified();
+  }
+  if (all) all.onclick = () => setMode('all');
+  if (df) df.onclick = () => setMode('diff');
+  unifiedGroups().forEach(g => {
+    const wrap = document.querySelector('.waygroup[data-waygroup="' + g.key + '"]');
+    if (!wrap) return;
+    const cv2 = wrap.querySelector('.ucanvas');
+    if (!cv2) return;
+    cv2.addEventListener('mousemove', (ev) => {
+      const r = cv2.getBoundingClientRect();
+      const px = (ev.clientX - r.left) * (cv2.width / Math.max(r.width, 1));
+      const x = Math.floor(px / Math.max(cv2.width, 1) * cols.length);
+      if (x < 0 || x >= cols.length) { hideTip(); return; }
+      uhoverX = x;
+      redrawUnified();
+      showTip(uStatusLine(g, x), ev.clientX, ev.clientY);
+    });
+    cv2.addEventListener('mouseleave', () => {
+      uhoverX = -1;
+      redrawUnified();
+      hideTip();
+    });
+    const gut = wrap.querySelector('.ugutter');
+    if (gut) gut.querySelectorAll('.urowlabel').forEach(el => {
+      el.addEventListener('mousemove', (ev) => {
+        const pre = el.querySelector('.usummary');
+        showTip('<div class="tip-head"><span class="tip-test">' +
+          esc(el.getAttribute('data-target') + ' / ' + el.getAttribute('data-way')) +
+          '</span></div><div class="tip-row"><b>' + esc(el.title || '') +
+          '</b></div>' + (pre && pre.textContent ? '<pre class="comp-summary-pre">' +
+          esc(pre.textContent) + '</pre>' : ''), ev.clientX, ev.clientY);
+      });
+      el.addEventListener('mouseleave', hideTip);
+    });
+  });
+}
 view.facet = defaultFacet();
 buildBar(); buildFacets(); render();
+redrawUnified(); wireUnified();
 """
 
 
@@ -2824,6 +3025,206 @@ def cross_facet_panel_html(cross_facets, unavailable_reason=None,
              "<code>cross_facets</code> · analyzer: "
              "scripts/analyze_pixel_clusters.py</p>\n")
     return head + body + "</details>\n"
+
+
+# Canonical unified-matrix way groups (Lane 50): the optimized batch
+# way renders as one ``opt`` group matching the ``opt``/``optasm`` (and
+# legacy ``O1``) gate keys; every other present way follows ``O2`` in
+# sorted order so no run is ever dropped from the page.
+WAY_GROUP_ORDER = ("normal", "opt", "O2")
+
+WAY_GROUP_FLAGS = {"normal": "-O0", "opt": "-O1", "O2": "-O2"}
+
+
+def way_group_key(way) -> str:
+    """Map a ``.T`` gate-key way to its unified-matrix group key."""
+    if way == "normal":
+        return "normal"
+    if way in ("opt", "optasm", "O1"):
+        return "opt"
+    if way == "O2":
+        return "O2"
+    return str(way)
+
+
+def way_group_title(key) -> str:
+    """Bold way header band text spanning the gutter and the matrix."""
+    if key == "normal":
+        return "=== normal (-O0) ==="
+    if key == "opt":
+        return "=== opt / optasm (-O1) ==="
+    if key == "O2":
+        return "=== O2 (-O2) ==="
+    return "=== %s ===" % key
+
+
+def unified_way_groups(runs_data):
+    """Group run-store rows for the unified all-ways matrix.
+
+    Returns a list of ``(group_key, rows)`` in canonical order
+    (``normal``, ``opt``, ``O2``, then any other present way sorted).
+    Within each group, ``stock-ghc-oracle`` rows come first
+    (chronological), then ``jvm-temurin``, then ``jvm-graal``, then any
+    other target (sorted, chronological inside each target) so
+    progression reads top to bottom.
+    """
+    buckets = {}
+    for run in runs_data.get("runs", []):
+        buckets.setdefault(way_group_key(run.get("way")), []).append(run)
+
+    def target_rank(run):
+        target = run.get("target", "")
+        if target == "stock-ghc-oracle":
+            return (0, "")
+        if target == "jvm-temurin":
+            return (1, "")
+        if target == "jvm-graal":
+            return (2, "")
+        return (3, str(target))
+
+    ordered = []
+    for key in list(WAY_GROUP_ORDER) + sorted(
+            k for k in buckets if k not in WAY_GROUP_ORDER):
+        rows = buckets.get(key, [])
+        if not rows:
+            continue
+        rows = sorted(rows, key=lambda r: (
+            target_rank(r), r.get("timestamp", ""),
+            r.get("commit", ""), r.get("run_id", "")))
+        ordered.append((key, rows))
+    return ordered
+
+
+def unified_group_stock(rows):
+    """Latest ``stock-ghc-oracle`` row of a way group, or ``None``."""
+    stock = [r for r in rows if r.get("target") == "stock-ghc-oracle"]
+    if not stock:
+        return None
+    return sorted(stock, key=lambda r: (
+        r.get("timestamp", ""), r.get("commit", ""),
+        r.get("run_id", "")))[-1]
+
+
+def unified_row_stat(catalog, run, prev_run=None, stock_row=None):
+    """``(pass_count, delta_vs_prev, parity_pct_or_None, parity_denom)``.
+
+    Counts are coarse statuses over every catalog column (missing
+    outcomes mirror :func:`facet_matrix`: way-excluded tests count as
+    SKIPPED, everything else as NOT_RUN).  *delta_vs_prev* is the net
+    PASS-count delta vs the previous row of the same
+    ``(target, way)`` (``None`` for the first row).  Parity is the
+    share of the way group's stock-passing columns this row also
+    passes (``None`` when the group has no stock baseline yet).
+    """
+    matrix = facet_matrix(catalog, [run])
+    row = matrix[0] if matrix else []
+    passed = sum(1 for s in row if s == "PASS")
+    delta = None
+    if prev_run is not None:
+        prev = facet_matrix(catalog, [prev_run])
+        prev_passed = sum(1 for s in prev[0] if s == "PASS") if prev else 0
+        delta = passed - prev_passed
+    parity_pct, parity_denom = None, 0
+    if stock_row is not None:
+        base = facet_matrix(catalog, [stock_row])
+        stock_pass = {i for i, s in enumerate(base[0]) if s == "PASS"} \
+            if base else set()
+        parity_denom = len(stock_pass)
+        if parity_denom:
+            hit = sum(1 for i in stock_pass if row[i] == "PASS")
+            parity_pct = 100.0 * hit / parity_denom
+    return passed, delta, parity_pct, parity_denom
+
+
+def _unified_row_label_html(catalog, run, prev_run, stock_row):
+    """One gutter label for the unified matrix (metrics + hover hooks)."""
+    passed, delta, parity_pct, parity_denom = unified_row_stat(
+        catalog, run, prev_run, stock_row)
+    total = len(catalog.get("tests", []))
+    pct = (100.0 * passed / total) if total else 0.0
+    bits = ["PASS %d (%.1f%%)" % (passed, pct)]
+    if parity_pct is not None:
+        bits.append("%.1f%% of stock" % parity_pct)
+    if delta is not None:
+        bits.append("%s%d vs prior" % ("+" if delta >= 0 else "", delta))
+    else:
+        bits.append("first row")
+    summary = run.get("summary_text") or ""
+    return (
+        "<div class=\"urowlabel\" data-commit=\"%s\" data-target=\"%s\" "
+        "data-way=\"%s\" title=\"%s\">"
+        "<span class=\"ulabel\">%s</span> "
+        "<span class=\"uhash\">%s</span> "
+        "<span class=\"umetrics\">%s</span>"
+        "<span class=\"usummary\" hidden>%s</span>"
+        "</div>"
+        % (html.escape(run.get("commit", ""), quote=True),
+           html.escape(run.get("target", ""), quote=True),
+           html.escape(run.get("way", ""), quote=True),
+           html.escape("%s | %s" % (
+               _short_hash(run.get("commit", "")), " · ".join(bits)),
+               quote=True),
+           html.escape(facet_display_label(run.get("target", ""),
+                                           run.get("way", ""))),
+           html.escape(_short_hash(run.get("commit", ""))),
+           html.escape(" · ".join(bits)),
+           html.escape(summary)))
+
+
+def unified_section_html(catalog, runs_data):
+    """Server-rendered unified all-ways matrix section (static first paint).
+
+    One ``.waygroup`` block per present way group in canonical order.
+    Stock rows render above a dashed ``.ubasedivider``; groups without
+    an ingested stock baseline render an honest ``.ustock-missing``
+    placeholder so the structure stays consistent.  Every row label
+    carries target/way, short SHA, PASS count, longitudinal delta and
+    stock parity plus the verbatim ``summary_text`` hover payload; the
+    canvases are painted by the viewer script over the shared column
+    order.
+    """
+    parts = [
+        "<section id=\"unifiedMatrix\" class=\"card\">\n"
+        "<h2>All Ways, All Targets — Unified Longitudinal Matrix</h2>\n"
+        "<p class=\"hint\">Every row shares the same horizontal test "
+        "column: hovering a column highlights it across all way groups "
+        "and reports Stock vs Temurin vs Graal for that way. Within "
+        "each way the stock-ghc-oracle baseline rows pin above the "
+        "dashed divider; JVM rows follow chronologically.</p>\n"]
+    for key, rows in unified_way_groups(runs_data):
+        parts.append(
+            "<div class=\"waygroup\" data-waygroup=\"%s\">\n"
+            "<div class=\"wayband\">%s</div>\n"
+            % (html.escape(key, quote=True), html.escape(
+                way_group_title(key))))
+        stock = [r for r in rows if r.get("target") == "stock-ghc-oracle"]
+        rest = [r for r in rows if r.get("target") != "stock-ghc-oracle"]
+        latest_stock = unified_group_stock(rows)
+        prev_by_facet = {}
+        parts.append("<div class=\"uframe\">\n<div class=\"ugutter\">\n")
+        if stock:
+            for run in stock:
+                facet = (run.get("target"), run.get("way"))
+                parts.append(_unified_row_label_html(
+                    catalog, run, prev_by_facet.get(facet), None))
+                prev_by_facet[facet] = run
+        else:
+            sample_way = rows[0].get("way", key)
+            parts.append(
+                "<div class=\"ustock-missing\">stock-ghc-oracle / %s — "
+                "not yet ingested</div>\n"
+                % html.escape(str(sample_way)))
+        parts.append("<div class=\"ubasedivider uguttergap\">---</div>\n")
+        for run in rest:
+            facet = (run.get("target"), run.get("way"))
+            parts.append(_unified_row_label_html(
+                catalog, run, prev_by_facet.get(facet), latest_stock))
+            prev_by_facet[facet] = run
+        parts.append(
+            "</div>\n<canvas class=\"ucanvas\" data-waygroup=\"%s\">"
+            "</canvas>\n</div>\n</div>\n" % html.escape(key, quote=True))
+    parts.append("</section>\n")
+    return "".join(parts)
 
 
 def _default_facet_target_way(runs_data):
@@ -3259,6 +3660,25 @@ def render_html(catalog, runs_data, title="Testsuite pixel matrix",
            ".controls .search{display:flex;align-items:center;gap:6px}\n"
            "#searchCount{color:var(--text-muted);min-width:70px}\n"
            "#searchClear{background:var(--border-hairline);color:var(--text-primary);border:1px solid var(--border-strong);border-radius:6px;cursor:pointer}\n"
+           ".segbtn{background:var(--border-hairline);color:var(--text-muted);border:1px solid var(--border-strong);border-radius:999px;"
+           "font-size:12px;padding:5px 14px;cursor:pointer}\n"
+           ".segbtn.on{background:#14532d;color:#dcfce7;border-color:#22c55e}\n"
+           "#unifiedMatrix{margin:0 0 12px}\n"
+           "#unifiedMatrix h2{font-size:15px;margin:0 0 4px}\n"
+           ".waygroup{margin:14px 0 6px}\n"
+           ".wayband{font-weight:700;font-size:13px;color:var(--text-primary);"
+           "background:var(--border-hairline);border:1px solid var(--border-strong);"
+           "border-radius:8px;padding:6px 10px;margin:0 0 6px}\n"
+           ".uframe{display:flex;align-items:flex-start;gap:8px}\n"
+           ".ugutter{display:flex;flex-direction:column;min-width:280px;max-width:420px;flex:0 1 420px;overflow:hidden}\n"
+           ".urowlabel{font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:10px;"
+           "font-variant-numeric:tabular-nums;white-space:nowrap;overflow:hidden;"
+           "text-overflow:ellipsis;color:var(--text-primary)}\n"
+           ".urowlabel .ulabel{color:var(--text-secondary)}\n"
+           ".urowlabel .umetrics{color:var(--text-muted)}\n"
+           ".ubasedivider{color:#475569;font-size:10px;letter-spacing:2px;overflow:hidden}\n"
+           ".ustock-missing{font-size:11px;color:var(--text-muted);font-style:italic;white-space:nowrap;overflow:hidden}\n"
+           ".ucanvas{image-rendering:pixelated;border:1px solid var(--border-hairline);border-radius:6px;cursor:crosshair;max-width:100%}\n"
            "#onlyStock{background:var(--border-hairline);color:var(--text-muted);border:1px solid var(--border-strong);border-radius:999px;"
            "font-size:12px;padding:5px 14px;cursor:pointer}\n"
            "#onlyStock.on{background:#14532d;color:#dcfce7;border-color:#22c55e}\n"
@@ -3400,13 +3820,21 @@ def render_html(catalog, runs_data, title="Testsuite pixel matrix",
            "<option value=\"vs prior row\">vs prior</option>"
            "<option value=\"vs stock\">vs stock</option></select></label>\n"
            "<label>XOR diff <select id=\"difffacet\"></select></label>\n"
+           "<span role=\"group\" aria-label=\"Unified matrix outcome mode\">"
+           "<button id=\"modeAll\" class=\"segbtn on\" aria-pressed=\"true\" "
+           "title=\"Show every unified-matrix cell at full strength\">"
+           "All Outcomes</button> "
+           "<button id=\"modeDiff\" class=\"segbtn\" aria-pressed=\"false\" "
+           "title=\"Dim cells matching the way stock oracle; flag stock-only "
+           "failures and JVM-only passes\">Diff vs Stock Oracle</button></span>\n"
            "</div>\n"
            + _composition_card_html(catalog, runs_data)
            + "<div id=\"matrixWrap\"><div id=\"rowlabels\"></div>"
            "<canvas id=\"raster\"></canvas></div>\n"
            "<p class=\"hint\">Hover any pixel or commit hash for details · "
            "Click a band to zoom · Esc to reset</p>\n"
-           "<div id=\"tip\" role=\"tooltip\"></div>\n"
+           + unified_section_html(catalog, runs_data)
+           + "<div id=\"tip\" role=\"tooltip\"></div>\n"
            "</div>\n"
            "<script>\nwindow.PIXEL_MATRIX = " + data + ";\n</script>\n"
            "<script>\n" + VIEWER_JS + "\n</script>\n"

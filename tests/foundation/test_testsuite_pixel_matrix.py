@@ -1500,5 +1500,73 @@ class RunSummaryHoverTest(unittest.TestCase):
         self.assertNotIn("Unexpected failures:", blk)
 
 
+class UnifiedWayGroupedMatrixTest(unittest.TestCase):
+    """Lane 50: unified all-ways matrix grouped by optimization way.
+
+    Additive coverage only: the single-facet viewer, composition chart,
+    cluster panel, and every invariant above are untouched.  The unified
+    section renders every present way group in canonical order with the
+    stock baseline above the dashed divider and the Diff-vs-Stock
+    toggle in the matrix toolbar.
+    """
+
+    def _two_way(self):
+        catalog = {"bands": [{"order": 1, "id": "b-one"}],
+                   "tests": [
+                       {"id": "s:a", "b": 1, "s": "s",
+                        "f": "s/all.T", "l": 1, "n": "a",
+                        "r": "compile", "col": 0},
+                       {"id": "s:b", "b": 1, "s": "s",
+                        "f": "s/all.T", "l": 2, "n": "b",
+                        "r": "compile", "col": 1},
+                   ]}
+
+        def run(rid, commit, ts, target, way, outcomes):
+            return {"run_id": rid, "commit": commit, "timestamp": ts,
+                    "target": target, "way": way, "outcomes": outcomes}
+
+        runs_data = {"runs": [
+            run("s0", "aaaaaaaaaaaaaaaa", "2026-01-01T00:00:00+00:00",
+                "stock-ghc-oracle", "normal",
+                {"s:a": "PASS", "s:b": "PASS"}),
+            run("n1", "1111111111111111", "2026-01-02T00:00:00+00:00",
+                "jvm-temurin", "normal",
+                {"s:a": "PASS", "s:b": "FAIL"}),
+            run("o1", "2222222222222222", "2026-01-03T00:00:00+00:00",
+                "jvm-temurin", "optasm",
+                {"s:a": "PASS", "s:b": "PASS"}),
+        ]}
+        return catalog, runs_data
+
+    def test_unified_section_on_synthetic_store(self):
+        catalog, runs_data = self._two_way()
+        groups = tpm.unified_way_groups(runs_data)
+        self.assertEqual([k for k, _ in groups], ["normal", "opt"])
+        doc = tpm.render_html(catalog, runs_data)
+        for token in ("unifiedMatrix", "=== normal (-O0) ===",
+                      "=== opt / optasm (-O1) ===", "ubasedivider",
+                      "urowlabel", "All Outcomes", "Diff vs Stock Oracle",
+                      "modeAll", "modeDiff", "ucanvas"):
+            with self.subTest(token=token):
+                self.assertIn(token, doc)
+
+    def test_unified_section_on_real_store(self):
+        catalog = json.loads(CATALOG.read_text(encoding="utf-8"))
+        runs_data = json.loads(
+            (REPO / "docs" / "reports" / "testsuite-pixel-normal.json")
+            .read_text(encoding="utf-8"))
+        groups = tpm.unified_way_groups(runs_data)
+        self.assertEqual([k for k, _ in groups],
+                         ["normal", "opt", "O2"])
+        doc = tpm.render_html(catalog, runs_data)
+        for token in ("=== normal (-O0) ===",
+                      "=== opt / optasm (-O1) ===",
+                      "=== O2 (-O2) ===",
+                      "ustock-missing", "not yet ingested",
+                      "Diff vs Stock Oracle", "ucanvas"):
+            with self.subTest(token=token):
+                self.assertIn(token, doc)
+
+
 if __name__ == "__main__":
     unittest.main()
