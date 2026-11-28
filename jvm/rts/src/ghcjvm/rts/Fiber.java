@@ -2333,6 +2333,31 @@ public final class Fiber implements Stack {
     return parkImpl(fiber, blocker, edge, true);
   }
 
+  /**
+   * Cold outline of {@link #parkImpl}'s throwTo-replacement prune arm (P2
+   * conc-unwind remediation): throwTo parks are vanishingly rare next to
+   * MVar/STM/timer parks, so the owner/index resolution plus the conditional
+   * monitor acquisition live here, keeping the hot {@code parkImpl} entry
+   * under HotSpot C2 {@code FreqInlineSize} (325 B). Pure code motion: the
+   * lockHeld leg prunes inline under the already-held guard, the other leg
+   * under {@link RtsLock#LOCK}, exactly as before.
+   */
+  private static void parkImplPruneThrowTo(
+      Fiber fiber, Blocker blocker, ThrowToBlocker tb, boolean lockHeld) {
+    Scheduler owner = tb.owner();
+    ThrowToWaitIndex newIndex =
+        owner != null
+            ? owner.throwToWaitIndex
+            : (fiber.scheduler != null ? fiber.scheduler.throwToWaitIndex : null);
+    if (lockHeld) {
+      Scheduler.pruneReplacedThrowToWait(fiber, blocker, newIndex);
+    } else {
+      synchronized (RtsLock.LOCK) {
+        Scheduler.pruneReplacedThrowToWait(fiber, blocker, newIndex);
+      }
+    }
+  }
+
   private static Object parkImpl(Fiber fiber, Blocker blocker, WaitEdge edge, boolean lockHeld) {
     if (fiber == null || blocker == null || edge == null) {
       throw new NullPointerException("park(fiber, blocker, edge)");
@@ -2373,18 +2398,7 @@ public final class Fiber implements Stack {
     // ThrowToBlocker.link repeats this idempotently for the throwTo shape;
     // a non-throwTo park ends any prior throwTo wait outright.
     if (blocker instanceof ThrowToBlocker tb) {
-      Scheduler owner = tb.owner();
-      ThrowToWaitIndex newIndex =
-          owner != null
-              ? owner.throwToWaitIndex
-              : (fiber.scheduler != null ? fiber.scheduler.throwToWaitIndex : null);
-      if (lockHeld) {
-        Scheduler.pruneReplacedThrowToWait(fiber, blocker, newIndex);
-      } else {
-        synchronized (RtsLock.LOCK) {
-          Scheduler.pruneReplacedThrowToWait(fiber, blocker, newIndex);
-        }
-      }
+      parkImplPruneThrowTo(fiber, blocker, tb, lockHeld);
     } else if (lockHeld) {
       // Wave 29AI: the prune is a proven no-op when no throwTo wait was ever
       // recorded (lastThrowToWaitIndex == null) and no wait is live
@@ -3775,6 +3789,47 @@ public final class Fiber implements Stack {
    *     legacy wait already settled (a wake is in flight or applied; the
    *     fiber fields stay untouched for the owner apply)
    */
+  /*
+   * Cold outline of clearBlockForAsync's legacy direct-throwTo-pin arm (P2
+   * conc-unwind remediation): the direct-pin shape predates the ThrowToBlocker
+   * index and never fires on MVar/STM/TVar/timer waits, so its two-scheduler
+   * unlink plus settle sequence lives here, keeping the hot per-delivery
+   * clearBlockForAsync entry under HotSpot C2 FreqInlineSize (325 B). Pure
+   * code motion, verbatim semantics: reentrant under RtsLock.LOCK, same
+   * live-pin guard, same REMOVED settle.
+   */
+  private CancelResult clearBlockForAsyncDirectPin(Fiber target, Object block) {
+    // Legacy direct throwTo pin (sender.blockedOn == target): drop this
+    // registration's index edge through every scheduler that may hold it,
+    // then settle exactly like a REMOVED Blocker clear. Reentrant under
+    // RtsLock.LOCK (callers may or may not hold it); no new lock, no new
+    // lock order.
+    Scheduler home = scheduler;
+    Scheduler targetSched = target.scheduler;
+    synchronized (RtsLock.LOCK) {
+      if (home != null) {
+        home.throwToWaitIndex.unlink(target, this, target);
+      }
+      if (targetSched != null && targetSched != home) {
+        targetSched.throwToWaitIndex.unlink(target, this, target);
+      }
+      // Only the live pin's end retires the index tracking: a superseded
+      // pin cleared after a re-park must leave the newer wait alone.
+      if (blockedOn == block) {
+        blockedOn = null;
+        if (lastThrowToWaitIndex != null) {
+          lastThrowToWaitIndex.removeSender(this);
+          lastThrowToWaitIndex = null;
+        }
+      }
+    }
+    waitToken = null;
+    if (state == FiberState.BLOCKED) {
+      state = FiberState.READY;
+    }
+    return CancelResult.REMOVED;
+  }
+
   CancelResult clearBlockForAsync() {
     Object block = blockedOn;
     if (block instanceof Blocker blocker) {
@@ -3802,35 +3857,7 @@ public final class Fiber implements Stack {
       return result;
     }
     if (block instanceof Fiber target) {
-      // Legacy direct throwTo pin (sender.blockedOn == target): drop this
-      // registration's index edge through every scheduler that may hold it,
-      // then settle exactly like a REMOVED Blocker clear. Reentrant under
-      // RtsLock.LOCK (callers may or may not hold it); no new lock, no new
-      // lock order.
-      Scheduler home = scheduler;
-      Scheduler targetSched = target.scheduler;
-      synchronized (RtsLock.LOCK) {
-        if (home != null) {
-          home.throwToWaitIndex.unlink(target, this, target);
-        }
-        if (targetSched != null && targetSched != home) {
-          targetSched.throwToWaitIndex.unlink(target, this, target);
-        }
-        // Only the live pin's end retires the index tracking: a superseded
-        // pin cleared after a re-park must leave the newer wait alone.
-        if (blockedOn == block) {
-          blockedOn = null;
-          if (lastThrowToWaitIndex != null) {
-            lastThrowToWaitIndex.removeSender(this);
-            lastThrowToWaitIndex = null;
-          }
-        }
-      }
-      waitToken = null;
-      if (state == FiberState.BLOCKED) {
-        state = FiberState.READY;
-      }
-      return CancelResult.REMOVED;
+      return clearBlockForAsyncDirectPin(target, block);
     }
     if (block instanceof TVar) {
       Stm.cancel(this);
