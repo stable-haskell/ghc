@@ -21,6 +21,9 @@ import java.util.Set;
  */
 public final class PromptTagFamily implements PrimopFamilySpi {
   // Self-contained descriptors: never read Codegen's static constants here.
+  // The tag and op-facade classes named here must stay on the Loader's
+  // runtime allowlist (See Note [Continuation classes on the Loader
+  // allowlist] in Loader).
   private static final ClassDesc CD_PROMPT_TAG = ClassDesc.of("ghcjvm.rts.PromptTag");
   private static final MethodTypeDesc MT_FRESH = MethodTypeDesc.of(CD_PROMPT_TAG);
   private static final ClassDesc CD_FIBER = ClassDesc.of("ghcjvm.rts.Fiber");

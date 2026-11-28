@@ -26,6 +26,9 @@ import java.util.Set;
  */
 public final class ContinuationFamily implements PrimopFamilySpi {
   // Independent descriptors avoid a Codegen/family class-initialization cycle.
+  // The tag and op-facade classes named here must stay on the Loader's
+  // runtime allowlist (See Note [Continuation classes on the Loader
+  // allowlist] in Loader).
   private static final ClassDesc CD_FIBER = ClassDesc.of("ghcjvm.rts.Fiber");
   private static final ClassDesc CD_TAG = ClassDesc.of("ghcjvm.rts.PromptTag");
   private static final ClassDesc CD_OPS = ClassDesc.of("ghcjvm.rts.ContinuationOps");
