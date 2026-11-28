@@ -6796,13 +6796,13 @@
         },
         {
           "file": "jvm/compiler/src/ghcjvm/compiler/SourceDriver.java",
-          "line": 880,
+          "line": 907,
           "role": "mention",
           "detail": "mention"
         },
         {
           "file": "jvm/compiler/src/ghcjvm/compiler/SourceDriver.java",
-          "line": 883,
+          "line": 910,
           "role": "mention",
           "detail": "mention"
         },
@@ -7354,7 +7354,7 @@
       "default": "unset",
       "production_reads": 8,
       "production_mentions": 63,
-      "test_refs": 123,
+      "test_refs": 125,
       "override_refs": 3,
       "hot_reads": 3,
       "first_hot_read": "jvm/compiler/src/ghcjvm/compiler/driver/Resources.java:21",
@@ -11211,18 +11211,18 @@
       "test_refs": 6,
       "override_refs": 0,
       "hot_reads": 9,
-      "first_hot_read": "jvm/compiler/src/ghcjvm/compiler/SourceDriver.java:870",
+      "first_hot_read": "jvm/compiler/src/ghcjvm/compiler/SourceDriver.java:897",
       "values_seen": [],
       "defining": [
         {
           "file": "jvm/compiler/src/ghcjvm/compiler/SourceDriver.java",
-          "line": 870,
+          "line": 897,
           "role": "mention",
           "detail": "mention"
         },
         {
           "file": "jvm/compiler/src/ghcjvm/compiler/SourceDriver.java",
-          "line": 872,
+          "line": 899,
           "role": "mention",
           "detail": "mention"
         },
@@ -15290,7 +15290,7 @@
       "default": "unset",
       "production_reads": 2,
       "production_mentions": 2,
-      "test_refs": 22,
+      "test_refs": 25,
       "override_refs": 1,
       "hot_reads": 0,
       "first_hot_read": "",
@@ -15381,6 +15381,18 @@
           "detail": "mention"
         },
         {
+          "file": "tests/foundation/test_p2_o2_dependent_ann_cpr_triad.py",
+          "line": 53,
+          "role": "mention",
+          "detail": "mention"
+        },
+        {
+          "file": "tests/foundation/test_p2_o2_dependent_ann_cpr_triad.py",
+          "line": 108,
+          "role": "mention",
+          "detail": "mention"
+        },
+        {
           "file": "tests/foundation/test_p2_runner_triage_sync_triad.py",
           "line": 69,
           "role": "mention",
@@ -15389,6 +15401,12 @@
         {
           "file": "tests/foundation/test_p3_concurrent_rts_timeout_triad.py",
           "line": 80,
+          "role": "mention",
+          "detail": "mention"
+        },
+        {
+          "file": "tests/foundation/test_p3_o2_cluster_remediation_triad.py",
+          "line": 68,
           "role": "mention",
           "detail": "mention"
         },
@@ -24312,7 +24330,7 @@
       "defining": [
         {
           "file": "jvm/compiler/src/ghcjvm/compiler/SourceDriver.java",
-          "line": 867,
+          "line": 894,
           "role": "override",
           "detail": "-Dflag"
         },
@@ -24408,13 +24426,13 @@
         },
         {
           "file": "scripts/run_full_testsuite_matrix.py",
-          "line": 516,
+          "line": 534,
           "role": "override",
           "detail": "-Dflag"
         },
         {
           "file": "scripts/run_full_testsuite_matrix.py",
-          "line": 556,
+          "line": 574,
           "role": "override",
           "detail": "-D=true"
         },
@@ -24664,19 +24682,19 @@
         },
         {
           "file": "scripts/run_full_testsuite_matrix.py",
-          "line": 518,
+          "line": 536,
           "role": "override",
           "detail": "-Dflag"
         },
         {
           "file": "scripts/run_full_testsuite_matrix.py",
-          "line": 566,
+          "line": 584,
           "role": "override",
           "detail": "-Dflag"
         },
         {
           "file": "scripts/run_full_testsuite_matrix.py",
-          "line": 569,
+          "line": 587,
           "role": "override",
           "detail": "-Dflag"
         },
@@ -25072,7 +25090,7 @@
         },
         {
           "file": "jvm/compiler/src/ghcjvm/compiler/SourceDriver.java",
-          "line": 867,
+          "line": 894,
           "role": "override",
           "detail": "-Dflag"
         },
@@ -25174,13 +25192,13 @@
         },
         {
           "file": "scripts/run_full_testsuite_matrix.py",
-          "line": 517,
+          "line": 535,
           "role": "override",
           "detail": "-Dflag"
         },
         {
           "file": "scripts/run_full_testsuite_matrix.py",
-          "line": 558,
+          "line": 576,
           "role": "override",
           "detail": "-D=true"
         },
