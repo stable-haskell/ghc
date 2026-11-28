@@ -307,6 +307,14 @@ def main() -> int:
     ap.add_argument("--out", required=True, help="NEW receipt JSON path")
     ap.add_argument("--tiers", default=",".join(DEFAULT_TIERS))
     ap.add_argument("--targets", default=",".join(TARGETS))
+    ap.add_argument("--benchmarks", default=None,
+                    help="comma-separated benchmark ids to run "
+                         "(default: every benchmark in the selected tiers). "
+                         "A general campaign filter: only cells whose "
+                         "benchmark id is listed run; unknown ids fail the "
+                         "campaign with exit 2 and no receipt. Enables "
+                         "focused representative NoFib-114 campaigns "
+                         "without editing tiers or manifests.")
     ap.add_argument("--iterations", type=int, default=3)
     ap.add_argument("--warmup", type=int, default=1)
     ap.add_argument("--seed", type=int, default=1)
@@ -334,6 +342,16 @@ def main() -> int:
 
     tiers = [t for t in args.tiers.split(",") if t]
     cells = load_cells(suite_root, tiers)
+    if args.benchmarks is not None:
+        wanted = [b for b in args.benchmarks.split(",") if b]
+        known = {c["benchmark"] for c in cells}
+        unknown = [b for b in wanted if b not in known]
+        if unknown:
+            print(f"unknown benchmark(s): {','.join(unknown)} "
+                  f"(known in tiers {','.join(tiers)}: "
+                  f"{','.join(sorted(known))})", file=sys.stderr)
+            return 2
+        cells = [c for c in cells if c["benchmark"] in set(wanted)]
     if not cells:
         print("no canonical cells found", file=sys.stderr)
         return 2
@@ -398,6 +416,7 @@ def main() -> int:
         "invocation": {
             "tiers": tiers,
             "targets": targets,
+            "benchmarks": args.benchmarks,
             "iterations": args.iterations,
             "warmup": args.warmup,
             "seed": args.seed,

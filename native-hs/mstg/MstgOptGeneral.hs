@@ -794,7 +794,12 @@ fuseExpr expr = case expr of
           Just fused -> fused
           Nothing -> MLet rec binds2 body2
   MLetNoEscape rec binds body ->
-    MLetNoEscape rec [MstgBind binder (fuseBindRhs rhs) | MstgBind binder rhs <- binds] (fuseExpr body)
+    let binds2 = [MstgBind binder (fuseBindRhs rhs) | MstgBind binder rhs <- binds]
+        body2 = fuseExpr body
+     in case tryFuseJoin binds2 body2 rec of
+          -- See Note [Single-Use Join Inlining].
+          Just inlined -> inlined
+          Nothing -> MLetNoEscape rec binds2 body2
   MTick tick body -> MTick tick (fuseExpr body)
   MSpeculativeEval budget fast fallback ->
     MSpeculativeEval budget (fuseExpr fast) (fuseExpr fallback)
@@ -954,6 +959,362 @@ effectFreeAlloc rhs = case rhs of
   MSelector _ _ _ -> True
   MClosure _ _ _ [] _ _ _ -> True
   MClosure _ _ _ _ _ _ _ -> False
+
+-- Note [Single-Use Join Inlining]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- A non-recursive @MLetNoEscape@ single binding whose right-hand side
+-- is a function closure (@MClosure@ with explicit parameters) and
+-- whose binder has exactly one unshadowed use in the continuation, a
+-- saturated application, is inlined at that call site: the call is
+-- replaced by the closure body with site actuals substituted for the
+-- parameters (capture-avoiding, via 'substJoinArg'), and the binding
+-- disappears. The result is returned as is: every group is tried
+-- exactly once, so the pass terminates by construction; redexes that
+-- only form across the splice boundary simply wait for a later pass.
+--
+-- Why this exists: GHC expresses loops with guards as a recursive
+-- join point applied through a chain of single-use non-recursive
+-- joins (one per guard scoping level). The backend outlines every
+-- join as a native function, so each loop iteration costs one native
+-- frame per join and any bounded loop overflows the native stack.
+-- Inlining the single-use joins leaves the recursive join point
+-- directly self-recursive, which the backend already lowers to a
+-- phi-backedge loop ('isSelfTail'/'lowerLoopFun').
+--
+-- Soundness gates (every violation fails closed with 'Nothing'):
+--
+-- * Exactly one unshadowed occurrence, and it is a saturated
+--   application ('collectUses' counts every position; a bare,
+--   under-applied, or argument-position occurrence refuses). A
+--   function body evaluates once per call, so splicing it at its
+--   single static call site duplicates neither work nor effects, and
+--   no heap closure object is ever needed.
+-- * The binder never occurs free in its own right-hand side
+--   ('freeVarsRhsSet', which traverses every managed node): direct
+--   and loop-back recursion through nested joins stays put.
+-- * The closure body binds no nested function closure
+--   ('hasClosureRhs'): only @MClosure@ right-hand sides carry
+--   declared capture lists, so a splice with none underneath needs
+--   no list surgery at all -- no entry can strand, and none is
+--   added. Nested thunks and single-entry code carry no lists and
+--   substitute soundly in place.
+-- * Scope is untouched: the binding and every use site share the
+--   enclosing scope, so closure free locals (minus parameters) must
+--   not be rebound anywhere in the continuation, parameters must not
+--   be rebound in the body or the continuation, and each site
+--   actual's free locals must not be rebound in the body.
+-- * Every parameter vanishes from the splice ('residual' check):
+--   a surviving occurrence fails the site closed instead of
+--   dangling once the binding is removed.
+-- * Occurrences under a shadowing binder are never the counted use
+--   ('collectUses' hides them) and never rewritten (the rewriter
+--   stops at the same shadows), so shadowing is safe by
+--   construction; any target shadowing in the continuation refuses.
+-- See Note [Single-Use Join Inlining] at 'fuseExpr' and
+-- 'fuseJoinSingle'.
+
+-- | Attempt R-join on one single-binding non-recursive join group.
+tryFuseJoin :: [MstgBind] -> MstgExpr -> Bool -> Maybe MstgExpr
+tryFuseJoin [MstgBind binder rhs] body False = fuseJoinSingle binder rhs body
+tryFuseJoin _ _ _ = Nothing
+
+-- | R-join: inline a non-recursive function closure at its unique
+-- saturated call site (see Note [Single-Use Join Inlining]).
+fuseJoinSingle :: MstgBinder -> MstgRhs -> MstgExpr -> Maybe MstgExpr
+fuseJoinSingle binder rhs body = case rhs of
+  MClosure _ _ _ args@(_ : _) closureBody _ _ ->
+    let target = binderIdent binder
+        arity = length args
+        paramSet = Set.fromList (map binderIdent args)
+        needed =
+          Set.filter isLocalIdent (freeVarsExprSet closureBody)
+            `Set.difference` paramSet
+     in case collectUses (Map.singleton target arity) False body of
+          [(_, _, True)]
+            | target `Set.notMember` freeVarsRhsSet rhs
+            , not (hasClosureRhs closureBody)
+            , target `Set.notMember` boundIdentsExpr body
+            , Set.null (needed `Set.intersection` boundIdentsExpr body)
+            , Set.null (paramSet `Set.intersection` boundIdentsExpr closureBody)
+            , Set.null (paramSet `Set.intersection` boundIdentsExpr body) ->
+              inlineJoinSite target args closureBody body
+          _ -> Nothing
+  _ -> Nothing
+
+-- | Replace the unique unshadowed saturated application of @target@
+-- by the beta-reduced closure body (see Note [Single-Use Join
+-- Inlining]). Exactly one site is rewritten; zero sites, a failing
+-- beta-reduction, or any inconsistency fails closed.
+inlineJoinSite :: MstgIdent -> [MstgBinder] -> MstgExpr -> MstgExpr -> Maybe MstgExpr
+inlineJoinSite target params closureBody body =
+  case go Set.empty body of
+    (inlined, 1) -> Just inlined
+    _ -> Nothing
+  where
+    arity = length params
+    paramSet = Set.fromList (map binderIdent params)
+    bodyBinders = boundIdentsExpr closureBody
+    go :: Set.Set MstgIdent -> MstgExpr -> (MstgExpr, Int)
+    go blocked e = case e of
+      MApp fun actuals
+        | fun == target
+        , fun `Set.notMember` blocked
+        , length actuals == arity ->
+            case betaAt actuals of
+              Just spliced -> (spliced, 1)
+              Nothing -> (e, 0)
+        | otherwise -> (e, 0)
+      MVar _ -> (e, 0)
+      MLit _ -> (e, 0)
+      MCon con args ->
+        let (args2, n) = mapCount (goArg blocked) args
+         in (MCon con args2, n)
+      MOp op args reps tycon ->
+        let (args2, n) = mapCount (goArg blocked) args
+         in (MOp op args2 reps tycon, n)
+      MCase scrut binder altType alts ->
+        let (scrut2, n0) = go blocked scrut
+            (alts2, n1) = mapCount (goAlt blocked binder) alts
+         in (MCase scrut2 binder altType alts2, n0 + n1)
+      MLet rec binds bodyInner ->
+        let (binds2, n0) = mapCount (goBind blocked rec) binds
+            (bodyInner2, n1) = go (hideBinds binds blocked) bodyInner
+         in (MLet rec binds2 bodyInner2, n0 + n1)
+      MLetNoEscape rec binds bodyInner ->
+        let (binds2, n0) = mapCount (goBind blocked rec) binds
+            (bodyInner2, n1) = go (hideBinds binds blocked) bodyInner
+         in (MLetNoEscape rec binds2 bodyInner2, n0 + n1)
+      MTick tick bodyInner ->
+        let (bodyInner2, n) = go blocked bodyInner
+         in (MTick tick bodyInner2, n)
+      MDirectCall fun actuals _
+        | fun == target
+        , fun `Set.notMember` blocked
+        , length actuals == arity ->
+            case betaAt actuals of
+              Just spliced -> (spliced, 1)
+              Nothing -> (e, 0)
+        | otherwise -> (e, 0)
+      MPureRecCall fun actuals _ _
+        | fun == target
+        , fun `Set.notMember` blocked
+        , length actuals == arity ->
+            case betaAt actuals of
+              Just spliced -> (spliced, 1)
+              Nothing -> (e, 0)
+        | otherwise -> (e, 0)
+      MUnboxedReturn con args ->
+        let (args2, n) = mapCount (goArg blocked) args
+         in (MUnboxedReturn con args2, n)
+      MAllocCon mode con args ->
+        let (args2, n) = mapCount (goArg blocked) args
+         in (MAllocCon mode con args2, n)
+      MAllocSelector field con scrut ->
+        let (scrut2, n) = goArg blocked scrut
+         in (MAllocSelector field con scrut2, n)
+      MSpeculativeEval budget fast fallback ->
+        let (fast2, n0) = go blocked fast
+            (fallback2, n1) = go blocked fallback
+         in (MSpeculativeEval budget fast2 fallback2, n0 + n1)
+      MRegionVirtualCon con args ->
+        let (args2, n) = mapCount (goArg blocked) args
+         in (MRegionVirtualCon con args2, n)
+      MTmcLoop hole input nil cons elemFn tailFn ->
+        let (input2, n0) = goArg blocked input
+            (nil2, n1) = go (hideOne hole blocked) nil
+         in (MTmcLoop hole input2 nil2 cons elemFn tailFn, n0 + n1)
+      MManagedSlice owner off len ->
+        let (owner2, n0) = goArg blocked owner
+            (off2, n1) = goArg blocked off
+            (len2, n2) = goArg blocked len
+         in (MManagedSlice owner2 off2 len2, n0 + n1 + n2)
+      MSimdCountedLoop width idx bound stmt ->
+        let (bound2, n0) = goArg blocked bound
+            (stmt2, n1) = go (hideOne idx blocked) stmt
+         in (MSimdCountedLoop width idx bound2 stmt2, n0 + n1)
+      MMakeHaskellWeak key val fin ->
+        let (key2, n0) = goArg blocked key
+            (val2, n1) = goArg blocked val
+            (fin2, n2) = case fin of
+              Nothing -> (Nothing, 0)
+              Just f ->
+                let (f2, m) = goArg blocked f
+                 in (Just f2, m)
+         in (MMakeHaskellWeak key2 val2 fin2, n0 + n1 + n2)
+      MChargeBytes nbytes bodyInner ->
+        let (bodyInner2, n) = go blocked bodyInner
+         in (MChargeBytes nbytes bodyInner2, n)
+    -- Argument positions admit only variables and literals: neither
+    -- can hide the saturated application site, so no count accrues.
+    goArg _ arg = (arg, 0)
+    goAlt blocked2 binder (MstgAlt con binders rhs) =
+      let (rhs2, n) = go (hideList (binder : binders) blocked2) rhs
+       in (MstgAlt con binders rhs2, n)
+    goBind blocked2 _ (MstgBind b rhs) =
+      let (rhs2, n) = goRhs (hideOne b blocked2) rhs
+       in (MstgBind b rhs2, n)
+    goRhs blocked2 rhs = case rhs of
+      MClosure u c free cargs cbody tr dd ->
+        let (cbody2, n) = go (hideList cargs blocked2) cbody
+         in (MClosure u c free cargs cbody2 tr dd, n)
+      MConRhs c con args ticks ->
+        let (args2, n) = mapCount (goArg blocked2) args
+         in (MConRhs c con args2 ticks, n)
+      MThunk tbody ->
+        let (tbody2, n) = go blocked2 tbody
+         in (MThunk tbody2, n)
+      MSingleEntry tbody ->
+        let (tbody2, n) = go blocked2 tbody
+         in (MSingleEntry tbody2, n)
+      MSelector field con scrut ->
+        let (scrut2, n) = goArg blocked2 scrut
+         in (MSelector field con scrut2, n)
+    hideOne binder blocked
+      | binderIdent binder == target = Set.insert target blocked
+      | otherwise = blocked
+    hideList binders blocked
+      | any ((== target) . binderIdent) binders = Set.insert target blocked
+      | otherwise = blocked
+    hideBinds binds blocked = hideList [binder | MstgBind binder _ <- binds] blocked
+    mapCount f xs = foldr step ([], 0) xs
+      where
+        step x (ys, n) = let (y, m) = f x in (y : ys, n + m)
+    -- Beta-reduce one saturated call: substitute site actuals for
+    -- closure parameters. An actual whose free locals would be
+    -- captured by closure-body binders, or a surviving parameter
+    -- occurrence (a position the substitution cannot represent),
+    -- fails the site closed.
+    betaAt :: [MstgArg] -> Maybe MstgExpr
+    betaAt actuals =
+      let actualFree = Set.filter isLocalIdent (Set.unions (map argFree actuals))
+          spliced =
+            foldl
+              (\b (p, a) -> substJoinArg (binderIdent p) a b)
+              closureBody
+              (zip params actuals)
+          residual = paramSet `Set.intersection` freeVarsExprSet spliced
+       in if not (Set.null (actualFree `Set.intersection` bodyBinders))
+            then Nothing
+            else if not (Set.null residual) then Nothing else Just spliced
+    argFree :: MstgArg -> Set.Set MstgIdent
+    argFree (MVarArg v) = Set.singleton v
+    argFree (MLitArg _) = Set.empty
+
+-- | Substitute one join parameter by a site actual (always a
+-- variable or a literal). Occurrences under a shadowing binder are
+-- left alone; a function-position occurrence splices only a variable
+-- actual (a literal callee is ill-typed and left for the residual
+-- check to fail closed). See Note [Single-Use Join Inlining].
+substJoinArg :: MstgIdent -> MstgArg -> MstgExpr -> MstgExpr
+substJoinArg target actual = go Set.empty
+  where
+    actualExpr = case actual of
+      MVarArg v -> MVar v
+      MLitArg l -> MLit l
+    go blocked e = case e of
+      MVar v
+        | v == target && v `Set.notMember` blocked -> actualExpr
+        | otherwise -> e
+      MApp fun args
+        | fun == target && fun `Set.notMember` blocked ->
+            case actual of
+              MVarArg w -> MApp w (map (goArg blocked) args)
+              MLitArg _ -> MApp fun (map (goArg blocked) args)
+        | otherwise -> MApp fun (map (goArg blocked) args)
+      MLit _ -> e
+      MCon con args -> MCon con (map (goArg blocked) args)
+      MOp op args reps tycon -> MOp op (map (goArg blocked) args) reps tycon
+      MCase scrut binder altType alts ->
+        MCase (go blocked scrut) binder altType (map (goAlt blocked binder) alts)
+      MLet rec binds body ->
+        MLet rec (map (goBind blocked) binds) (go (hideBinds binds blocked) body)
+      MLetNoEscape rec binds body ->
+        MLetNoEscape rec (map (goBind blocked) binds) (go (hideBinds binds blocked) body)
+      MTick tick body -> MTick tick (go blocked body)
+      MDirectCall fun args reps
+        | fun == target && fun `Set.notMember` blocked ->
+            case actual of
+              MVarArg w -> MDirectCall w (map (goArg blocked) args) reps
+              MLitArg _ -> MDirectCall fun (map (goArg blocked) args) reps
+        | otherwise -> MDirectCall fun (map (goArg blocked) args) reps
+      MPureRecCall fun args depth reps
+        | fun == target && fun `Set.notMember` blocked ->
+            case actual of
+              MVarArg w -> MPureRecCall w (map (goArg blocked) args) depth reps
+              MLitArg _ -> MPureRecCall fun (map (goArg blocked) args) depth reps
+        | otherwise -> MPureRecCall fun (map (goArg blocked) args) depth reps
+      MUnboxedReturn con args -> MUnboxedReturn con (map (goArg blocked) args)
+      MAllocCon mode con args -> MAllocCon mode con (map (goArg blocked) args)
+      MAllocSelector field con scrut -> MAllocSelector field con (goArg blocked scrut)
+      MSpeculativeEval budget fast fallback ->
+        MSpeculativeEval budget (go blocked fast) (go blocked fallback)
+      MRegionVirtualCon con args -> MRegionVirtualCon con (map (goArg blocked) args)
+      MTmcLoop hole input nil cons elemFn tailFn ->
+        MTmcLoop hole (goArg blocked input) (go (hideOne hole blocked) nil) cons elemFn tailFn
+      MManagedSlice owner off len ->
+        MManagedSlice (goArg blocked owner) (goArg blocked off) (goArg blocked len)
+      MSimdCountedLoop width idx bound stmt ->
+        MSimdCountedLoop width idx (goArg blocked bound) (go (hideOne idx blocked) stmt)
+      MMakeHaskellWeak key val fin ->
+        MMakeHaskellWeak (goArg blocked key) (goArg blocked val) (fmap (goArg blocked) fin)
+      MChargeBytes nbytes body -> MChargeBytes nbytes (go blocked body)
+    goAlt blocked binder (MstgAlt con binders rhs) =
+      MstgAlt con binders (go (hideList (binder : binders) blocked) rhs)
+    goBind blocked (MstgBind binder rhs) = MstgBind binder (goRhs (hideOne binder blocked) rhs)
+    goRhs blocked rhs = case rhs of
+      MClosure u c free cargs cbody tr dd ->
+        MClosure u c free cargs (go (hideList cargs blocked) cbody) tr dd
+      MConRhs c con args ticks -> MConRhs c con (map (goArg blocked) args) ticks
+      MThunk body -> MThunk (go blocked body)
+      MSingleEntry body -> MSingleEntry (go blocked body)
+      MSelector field con scrut -> MSelector field con (goArg blocked scrut)
+    goArg blocked (MVarArg v)
+      | v == target && v `Set.notMember` blocked = actual
+      | otherwise = MVarArg v
+    goArg _ arg = arg
+    hideOne binder blocked
+      | binderIdent binder == target = Set.insert target blocked
+      | otherwise = blocked
+    hideList binders blocked
+      | any ((== target) . binderIdent) binders = Set.insert target blocked
+      | otherwise = blocked
+    hideBinds binds blocked = hideList [binder | MstgBind binder _ <- binds] blocked
+
+-- | True when an expression binds a nested function closure
+-- (@MClosure@ right-hand side): inlining across one would need
+-- declared capture-list surgery, so the join stays put instead (see
+-- Note [Single-Use Join Inlining]).
+hasClosureRhs :: MstgExpr -> Bool
+hasClosureRhs expr = case expr of
+  MApp _ _ -> False
+  MVar _ -> False
+  MLit _ -> False
+  MCon _ _ -> False
+  MOp _ _ _ _ -> False
+  MCase scrut _ _ alts -> hasClosureRhs scrut || any (hasClosureRhs . altRhs) alts
+  MLet _ binds body -> any hasClosureRhsBind binds || hasClosureRhs body
+  MLetNoEscape _ binds body -> any hasClosureRhsBind binds || hasClosureRhs body
+  MTick _ body -> hasClosureRhs body
+  MDirectCall _ _ _ -> False
+  MPureRecCall _ _ _ _ -> False
+  MUnboxedReturn _ _ -> False
+  MAllocCon _ _ _ -> False
+  MAllocSelector _ _ _ -> False
+  MSpeculativeEval _ fast fallback -> hasClosureRhs fast || hasClosureRhs fallback
+  MRegionVirtualCon _ _ -> False
+  MTmcLoop _ _ nil _ _ _ -> hasClosureRhs nil
+  MManagedSlice _ _ _ -> False
+  MSimdCountedLoop _ _ _ stmt -> hasClosureRhs stmt
+  MMakeHaskellWeak _ _ _ -> False
+  MChargeBytes _ body -> hasClosureRhs body
+  where
+    altRhs (MstgAlt _ _ rhs) = rhs
+    hasClosureRhsBind (MstgBind _ rhs) = case rhs of
+      MClosure _ _ _ _ _ _ _ -> True
+      MConRhs _ _ _ _ -> False
+      MThunk body -> hasClosureRhs body
+      MSingleEntry body -> hasClosureRhs body
+      MSelector _ _ _ -> False
 
 -- Note [Case-Known Constructor and Literal Elimination]
 -- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~

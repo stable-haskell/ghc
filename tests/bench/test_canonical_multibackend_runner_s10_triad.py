@@ -53,12 +53,13 @@ Honest non-paired legs pinned here (no fabricated runs, no ratios):
   pattern-match/filter closure -- the same family as the S9
   ``wheel-sieve1`` ``ds1`` gap): exit 3,
   ``CANONICAL_COMPILE_UNSUPPORTED``, zero artifacts.
-* ``primes`` on ``llvm-pb`` compiles, links, then dies with ``SIGSEGV``
-  at the canonical ``count=2000`` (depth-dependent: ``count<=500``
-  runs byte-identically; the trial-division worker/wrapper loop grows
-  native stack per iteration instead of tail-calling). The runner
-  records ``target-execute-failed`` with no pairing. A future tail-call
-  slice owns the fix; this suite pins the honest failure.
+* ``primes`` on ``llvm-pb`` at the canonical ``count=2000`` used to
+  compile, link, then die with ``SIGSEGV`` (depth-dependent native
+  stack growth in the trial-division worker/wrapper loop); the
+  mb-canon-nofib114 slice repaired the loop codegen, so ``primes``
+  now pairs live -- pinned as a positive leg under
+  ``LiveParityTests`` (regression: fails with
+  ``target-execute-failed`` on the pre-fix tree).
 * CLR execution needs ``dotnet``, absent on this host: emission is
   verified (``.dll`` + sidecar) and execution closes honestly via the
   new ``OSError`` path instead of crashing the campaign.
@@ -71,15 +72,16 @@ Test triad (INV-QUAL-007) for the Slot 10 defects:
   source-contract legs (token ``-5`` vs black-hole ``-4``, ``keyEqBox``
   emission and use, runner ``OSError`` handlers) fail there and pass
   here, and the live legs below pair here.
-* Positive (+): ``collatz`` and ``higher-order-pap`` run live on
-  ``llvm-pb`` on both canary seeds with byte-identical (never
-  prebaked) stdout, source-hash proofs, metrics sidecars and a passing
-  seeded canary, driven through the runner's own ``run_cell`` path;
-  ``collatz``/``higher-order-pap`` emit verified CLR ``.dll`` images.
+* Positive (+): ``collatz``, ``higher-order-pap`` and ``primes``
+  run live on ``llvm-pb`` on both canary seeds with byte-identical
+  (never prebaked) stdout, source-hash proofs, metrics sidecars and a
+  passing seeded canary, driven through the runner's own ``run_cell``
+  path; ``collatz``/``higher-order-pap`` emit verified CLR ``.dll``
+  images.
 * Negative (-): SHA-256 mismatch refuses pairing; single-seed,
   tampered-seed and constant (prebaked) canaries fail closed; no
   hand-coded kernel marker may appear on the canonical product path;
-  ``thunk-sieve``/``primes``/missing-toolchain legs close honestly with
+  ``thunk-sieve``/missing-toolchain legs close honestly with
   zero paired ratios.
 """
 from __future__ import annotations
@@ -110,8 +112,9 @@ LLVM_BACKEND = ROOT / "native-hs" / "llvm" / "MstgToLlvmBitcode.hs"
 RUNNER = ROOT / "scripts" / "run_canonical_multibackend.py"
 
 # (tier, benchmark, runner parameters): canonical cells Slot 10 wires
-# live on llvm-pb (collatz + higher-order-pap pair; primes and
-# thunk-sieve close honestly, pinned below).
+# live on llvm-pb (collatz + higher-order-pap pair; primes pairs since
+# the mb-canon-nofib114 loop-codegen repair; thunk-sieve closes
+# honestly, pinned below).
 LIVE_LLVM_CASES: tuple[tuple[str, str, dict[str, int]], ...] = (
     ("tier1", "collatz", {"starts": 10000}),
     ("tier1", "higher-order-pap", {"items": 50000}),
@@ -307,6 +310,13 @@ class LiveParityTests(unittest.TestCase):
     def test_higher_order_pap_two_seed_live_parity(self) -> None:
         self.live_pair("tier1", "higher-order-pap", {"items": 50000})
 
+    def test_primes_two_seed_live_parity(self) -> None:
+        # Regression for the mb-canon-nofib114 loop-codegen repair:
+        # on the pre-fix tree this leg died with SIGSEGV at the
+        # canonical count=2000 (target-execute-failed, no pairing).
+        # It now pairs byte-identically on both canary seeds.
+        self.live_pair("tier2", "primes", {"count": 2000})
+
 
 class ClrEmissionTests(unittest.TestCase):
     """Positive (+): canonical programs emit verified CLR images.
@@ -378,13 +388,10 @@ class HonestGapTests(unittest.TestCase):
     ``thunk-sieve`` on ``llvm-pb`` refuses at ``emit-target`` (free
     ``ds`` case-binder capture through the self-recursive
     pattern-match/filter closure -- same family as the S9
-    ``wheel-sieve1`` ``ds1`` gap, which stays an honest gap too);
-    ``primes`` on ``llvm-pb`` compiles and links but dies with
-    ``SIGSEGV`` at the canonical ``count=2000`` (depth-dependent native
-    stack growth in the trial-division worker/wrapper loop: ``count <=
-    500`` runs byte-identically, so this pins the honest failure, not a
-    wrong-output claim). Both close with no artifact pairing and no
-    fabricated run.
+    ``wheel-sieve1`` ``ds1`` gap, which stays an honest gap too).
+    It closes with no artifact pairing and no fabricated run.
+    (``primes`` used to pin its SIGSEGV here; the loop-codegen repair
+    moved it to ``LiveParityTests``.)
     """
 
     def test_thunk_sieve_llvm_gap_names_free_variable(self) -> None:
@@ -406,35 +413,6 @@ class HonestGapTests(unittest.TestCase):
             self.assertNotIn("CANONICAL_COMPILE_OK", stdout)
             self.assertFalse(artifact.exists(),
                              msg="honest gap must emit no artifact")
-
-    def test_primes_llvm_execute_failed_no_pairing(self) -> None:
-        ghc = which("ghc")
-        clang = which("clang")
-        if ghc is None or clang is None:
-            self.skipTest("leg needs ghc and clang on PATH")
-        assert ghc is not None and clang is not None
-        libdir = ghc_libdir(ghc)
-        if libdir is None:
-            self.skipTest("cannot determine ghc libdir")
-        source = SUITE_DIR / "tier2" / "primes" / "Main.hs"
-        cell = {"benchmark": "primes", "variant": "default",
-                "tier": "tier2", "source": str(source),
-                "parameters": {"count": 2000}}
-        args = make_args(ghc=ghc, clang=clang, libdir=libdir)
-        with tempfile.TemporaryDirectory(prefix="canon-s10-primes-") as tmp:
-            # Must not raise (pre-fix runner crashed only on missing
-            # toolchains, but the fail-closed contract covers backend
-            # execution faults too): the cell closes honestly.
-            record = cmb.run_cell(cell, "llvm-pb", args,  # type: ignore[arg-type]
-                                  HARNESS_DIR, SUITE_DIR, Path(tmp))
-        self.assertEqual(record.get("status"),
-                         cmb.STATUS_TARGET_EXEC_FAILED,
-                         msg=f"expected honest exec failure, got "
-                         f"{record.get('status')}: {record.get('note')}")
-        self.assertEqual(record.get("verdict"), cmb.VERDICT_COMPILE_ERROR)
-        self.assertNotIn("ratio_target_over_native", record,
-                         msg="no ratio may pair on a failed leg")
-        self.assertIsNot(record.get("seeded_canary_passed"), True)
 
     def test_gap_never_pairs_a_ratio(self) -> None:
         with self.assertRaises(ValueError):

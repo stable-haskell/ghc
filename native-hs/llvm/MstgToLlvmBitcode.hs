@@ -417,8 +417,12 @@ data ClosureSite = ClosureSite
 -- from it via 'targetFastccGprLimit'). 'stCap' is the current
 -- function's '%cap' value for forwarding ('Nothing' outside a
 -- capability-carrying function). 'stBswap' accumulates the
--- @llvm.bswap.iN@ widths used by the module so their declarations
--- can be emitted once. 'stClosures' accumulates every outlined
+-- @llvm.bswap.iN@ widths used by the module, 'stBitIntrin'
+-- accumulates the exact canonical bit-manipulation intrinsic names
+-- (see Note [Canonical Bit-Manipulation Lowering] and Note
+-- [Canonical Carry Lowering]), and 'stIntrins' accumulates the
+-- boxed-dictionary count intrinsics ('ICtpop'/'ICtlz'/'ICttz') so
+-- their declarations can be emitted once. 'stClosures' accumulates every outlined
 -- function (top-level, local, rec-group member) as a generic-apply
 -- candidate (see Note [First-Class Function Values]). 'stCode' is
 -- the dedicated module-level code-label counter: outlining sites
@@ -443,6 +447,7 @@ data St = St
   , stCap :: Maybe LlvmValue
   , stBswap :: [Int]
   , stBitIntrin :: [String]
+  , stIntrins :: [UsedIntrinsic]
   , stClosures :: [ClosureSite]
   }
 
@@ -654,6 +659,7 @@ withFuncBody entry env (M g) = M $ \st ->
                   , stStrs = stStrs local'
                   , stBswap = stBswap local'
                   , stBitIntrin = stBitIntrin local'
+                  , stIntrins = stIntrins local'
                   , stClosures = stClosures local'
                   }
            in Right ((a, blocks, stBack local'), kept)
@@ -729,6 +735,9 @@ rtsInterface = Map.fromList
   , entry "mstg.putStr" (TyStruct False [TyPtr]) [TyPtr, i1] CCFast
   , entry "mstg.putErr" (TyStruct False [TyPtr]) [TyPtr, i1] CCFast
   , entry "mstg.revAppend" TyPtr [TyPtr, TyPtr] CCFast
+  , entry "mstg.index" TyPtr [TyPtr, i64] CCFast
+  , entry "mstg.unsafeTake" TyPtr [i64, TyPtr] CCFast
+  , entry "mstg.lenAcc" i64 [TyPtr, i64] CCFast
   , entry "mstg.unpackAppendCString" TyPtr [TyPtr, TyPtr] CCFast
   , entry "mstg.unpackAppendCStringUtf8" TyPtr [TyPtr, TyPtr] CCFast
   , entry "mstg.consChar" TyPtr [i64, TyPtr] CCFast
@@ -760,6 +769,8 @@ rtsInterface = Map.fromList
   , entry "mstg.integerToInt" i64 [TyPtr] CCFast
   , entry "mstg.integerPow" TyPtr [TyPtr, i64] CCFast
   , entry "mstg.integerPowLoop" TyPtr [TyPtr, TyPtr, i64] CCFast
+  , entry "mstg.wordPow" i64 [i64, i64] CCFast
+  , entry "mstg.wordPowLoop" i64 [i64, i64, i64] CCFast
   , entry "mstg.integerGcd" TyPtr [TyPtr, TyPtr] CCFast
   , entry "mstg.integerBitwise" TyPtr [TyPtr, TyPtr, i64] CCFast
   , entry "mstg.integerBitwiseLoop" TyVoid
@@ -1020,6 +1031,27 @@ capActual = do
   found <- getCap
   pure (maybe (ValGlobal capGlobalName) id found)
 
+-- | LLVM bit-counting intrinsics the lowerings record for
+-- once-only declaration emission: @llvm.bswap.iN@ widths plus the
+-- fixed @llvm.ctpop.i64@, @llvm.ctlz.i64@ and @llvm.cttz.i64@
+-- spellings behind the 'Bits Word64' methods.
+data UsedIntrinsic
+  = IBswap Int
+  | ICtpop
+  | ICtlz
+  | ICttz
+  deriving (Eq, Show)
+
+-- | Record use of an intrinsic declaration.
+noteIntrinsic :: UsedIntrinsic -> M ()
+noteIntrinsic intr = M $ \st ->
+  Right
+    ( ()
+    , if intr `elem` stIntrins st
+        then st
+        else st { stIntrins = stIntrins st ++ [intr] }
+    )
+
 -- | Record use of an @llvm.bswap.iN@ intrinsic declaration.
 noteBswap :: Int -> M ()
 noteBswap width = M $ \st ->
@@ -1090,6 +1122,7 @@ docInterfaceProtosFor (triple, _) doc = case unM collect initSt of
       , stCap = Nothing
       , stBswap = []
       , stBitIntrin = []
+      , stIntrins = []
       , stClosures = []
       }
     collect = do
@@ -1201,6 +1234,11 @@ builtinInferredType callee
   | isBaseFn callee "GHC.Internal.Show" "itos" = Just [TyPtr]
   | isBaseFn callee "GHC.Internal.Show" "$fShowCallStack_itos'" = Just [TyPtr]
   | isBaseFn callee "GHC.Internal.Show" "showWord" = Just [TyPtr]
+  -- Boxed fixed-width byte swaps (see Note [Boxed Word Byte Swaps]):
+  -- each takes and returns one boxed word.
+  | isBaseFn callee "GHC.Internal.Word" "byteSwap16" = Just [TyPtr]
+  | isBaseFn callee "GHC.Internal.Word" "byteSwap32" = Just [TyPtr]
+  | isBaseFn callee "GHC.Internal.Word" "byteSwap64" = Just [TyPtr]
   | isBaseFn callee "GHC.Internal.Show" "$fShowInt_$cshow" = Just [TyPtr]
   | isBaseFn callee "GHC.Internal.Show" "$fShowTuple2_go" = Just [TyPtr]
   | isBaseFn callee "GHC.Internal.Show" "$fShowTuple3_go" = Just [TyPtr]
@@ -1211,6 +1249,17 @@ builtinInferredType callee
   | isBaseFn callee "GHC.Internal.Base" "map" = Just [TyPtr]
   | isBaseFn callee "GHC.Internal.List" "zip" = Just [TyPtr]
   | isBaseFn callee "GHC.Internal.List" "lookup" = Just [TyPtr]
+  | isBaseFn callee "GHC.Internal.Word" "$fBitsWord64_$cpopCount" =
+      Just [TyPtr]
+  | isBaseFn callee "GHC.Internal.Word" "$fFiniteBitsWord64_$ccountLeadingZeros" =
+      Just [TyPtr]
+  | isBaseFn callee "GHC.Internal.Word" "$fFiniteBitsWord64_$ccountTrailingZeros" =
+      Just [TyPtr]
+  | isBaseFn callee "GHC.Internal.List" "$w!!" = Just [TyPtr]
+  | isBaseFn callee "GHC.Internal.List" "$wunsafeTake" = Just [TyPtr]
+  | isBaseFn callee "GHC.Internal.List" "iterate" = Just [TyPtr]
+  | isBaseFn callee "GHC.Internal.List" "lvl" = Just [TyPtr]
+  | isBaseFn callee "GHC.Internal.List" "$wlenAcc" = Just [i64]
   | isBaseFn callee "GHC.Internal.Foreign.Marshal.Alloc" "$wallocaBytesAligned" =
       Just [TyStruct False [TyPtr]]
   | isBaseFn callee "GHC.Internal.Err" "error" = Just [TyPtr]
@@ -1243,7 +1292,16 @@ builtinInferredType callee
   | isBaseFn callee "GHC.Internal.Bignum.Integer" "integerOr" = Just [TyPtr]
   | isBaseFn callee "GHC.Internal.Bignum.Integer" "integerXor" = Just [TyPtr]
   | isBaseFn callee "GHC.Internal.Bignum.Integer" "integerToInt#" = Just [i64]
+  | isBaseFn callee "GHC.Internal.Bignum.Integer" "integerFromWord#" =
+      Just [TyPtr]
+  | isBaseFn callee "GHC.Internal.Bignum.Integer" "integerToWord#" =
+      Just [i64]
   | isBaseFn callee "GHC.Internal.Real" "$w$spowImpl1" = Just [TyPtr]
+  -- Unboxed @(^)@-at-machine-word worker (see Note [Word Power
+  -- Worker]): same base name as the @Integer@ worker above under a
+  -- different GHC unique, but a different shape: two bare words in,
+  -- one bare word out.
+  | isBaseFn callee "GHC.Internal.Real" "$w$spowImpl" = Just [i64]
   | isBaseFn callee "GHC.Internal.Real" "$w$s%" =
       Just [TyStruct False [TyPtr, TyPtr]]
   | isBaseFn callee "GHC.Internal.Real" "$w$sreduce" =
@@ -2728,7 +2786,9 @@ lowerPrimop ctx name args rets tycon = case name of
   "byteSwap64#" -> byteSwap 64
   -- Population count (see Note [Canonical Bit-Manipulation
   -- Lowering]): exact bit counts, narrow widths counting the low
-  -- @w@ bits of the machine word.
+  -- @w@ bits of the machine word. The 64-bit spellings below also
+  -- cover the raw 'popCnt64#'/'clz64#'/'ctz64#' primops GHC emits for
+  -- the inlined direct bit-count paths.
   "popCnt#" -> popCount 64
   "popCnt8#" -> popCount 8
   "popCnt16#" -> popCount 16
@@ -2755,6 +2815,10 @@ lowerPrimop ctx name args rets tycon = case name of
     lowerFail
       ("MstgToLlvmBitcode: unsupported primop: " ++ name)
   where
+    -- Carry primops lower through the canonical with-overflow
+    -- intrinsics (see Note [Canonical Carry Lowering] and
+    -- 'carryPrim' below): exact high words and 0/1 carry flags,
+    -- verified against the pinned native oracle.
     intBinop signed op = case args of
       [a, b] -> do
         (x, y, t) <- ints2 signed a b
@@ -2958,6 +3022,16 @@ lowerPrimop ctx name args rets tycon = case name of
           buildStruct rets [(q', tq), (r', tr)]
         _ -> lowerFail "MstgToLlvmBitcode: quotRemWord# needs 2 results"
       _ -> lowerFail "MstgToLlvmBitcode: quotRemWord# needs 2 args"
+    -- Note [tagToEnum 1-based data tags]
+    -- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+    -- 'tagToEnum#' takes a 0-based 'Int#' ('0#' is the first
+    -- constructor, matching 'dataToTag#'), but constructor tags in
+    -- this backend are GHC 1-based 'dataConTag' values (e.g. 'False'
+    -- is 1, 'True' is 2, '[]' is 1, '(:)' is 2). The emitted tag is
+    -- therefore the argument plus one; emitting the raw argument
+    -- mis-takes every 'True' for 'False', and a '0#' result builds a
+    -- tag-0 object that the forcer mistakes for an unevaluated thunk
+    -- (see Note [Thunk Blackholing and Update Frames]).
     tagToEnum = case (args, tycon) of
       ([a], Just tc) -> do
         ret <- oneRet rets name
@@ -2973,7 +3047,8 @@ lowerPrimop ctx name args rets tycon = case name of
             let maxArity =
                   maximum (0 : [fromInteger n | AstConstructor _ _ _ n _ <- cons])
                 zeros = replicate (fromInteger maxArity) (intConst i64 0, i64)
-            (obj, _) <- allocObject tag zeros
+            tag1 <- emitV (IBinop BAdd [] i64 tag (intConst i64 1))
+            (obj, _) <- allocObject tag1 zeros
             out <- coerceTo (obj, TyPtr) ret
             pure (out, ret)
       _ ->
@@ -6667,9 +6742,13 @@ clockMonotonicBuiltin retTys = do
 -- wraps modulo 2^64 (the low limb, negated for negatives), division
 -- by zero traps ('mstg.abort': callers guard with an explicit zero
 -- check that lowers to 'divZeroError', so the trap is unreachable on
--- taken paths). Negative exponents to the power worker trap the same
--- way (native raises @"Negative exponent"@; both fail, and taken
--- paths never supply one).
+-- taken paths). The restoring loop is top-aligned over the dividend:
+-- it visits bits from @64*nA - 1@ down and writes quotient bits only
+-- while the limb index is below the @qn1 = nA - nB + 1@-limb quotient
+-- (a quotient-width-aligned start silently drops the dividend's top
+-- bits against multi-limb divisors). Negative exponents to the power
+-- worker trap the same way (native raises @"Negative exponent"@;
+-- both fail, and taken paths never supply one).
 -- See Note [Read-Int Token Lowering] for the @(^)@--adjacent
 -- 'read @Int' chain the same benchmarks need.
 --
@@ -6988,6 +7067,62 @@ integerToIntBuiltin ctx args = case args of
   _ -> lowerFail
     "MstgToLlvmBitcode: integerToInt# needs 1 heap argument"
 
+-- Note [Integer From Word]
+-- ~~~~~~~~~~~~~~~~~~~~~~~
+-- 'GHC.Internal.Bignum.Integer.integerFromWord#' is the unboxed
+-- @Word# -> Integer@ conversion: one bare word in, one heap
+-- 'Integer' out. The lowering stores the word as the single
+-- magnitude limb of a one-limb buffer and normalizes through the
+-- shared 'intEncode' (see Note [Canonical Integer Bignum
+-- Lowering]), which boxes zero and small magnitudes as 'IS' and
+-- high-bit-set words as a one-limb 'IP' via its unsigned fit check,
+-- exactly the pinned oracle's representation in every case. Any
+-- other arity or a non-word argument is a loud refusal, never a
+-- guessed box.
+integerFromWordBuiltin :: Ctx -> [AstArg] -> M (LlvmValue, LlvmType)
+integerFromWordBuiltin ctx args = case args of
+  [wArg] -> do
+    tags <- resolveIntTags ctx
+    (wv, wt) <- lowerArg wArg
+    case wt of
+      TyInt 64 -> do
+        ensureIntegerCore tags
+        buf <- callocMagBuf (intConst i64 1)
+        _ <- limbStore buf (intConst i64 0) wv
+        v <- intEncode tags (intConst i64 1) (intConst i64 1) buf
+        pure (v, TyPtr)
+      _ -> lowerFail
+        "MstgToLlvmBitcode: integerFromWord# needs a bare Word#"
+  _ -> lowerFail
+    "MstgToLlvmBitcode: integerFromWord# needs 1 word argument"
+
+-- Note [Integer To Word]
+-- ~~~~~~~~~~~~~~~~~~~~~
+-- 'GHC.Internal.Bignum.Integer.integerToWord#' is the unboxed
+-- @Integer -> Word#@ conversion: one heap 'Integer' in, the low 64
+-- bits out (wrapping, exactly like the pinned oracle: the magnitude
+-- limbs are base-2^64 digits, so limb 0 is the value mod 2^64
+-- regardless of sign, and an empty limb vector is zero). The
+-- lowering forces the heap object and dispatches on its tag through
+-- the shared 'intDecode' (see Note [Canonical Integer Bignum
+-- Lowering]). Any other arity or a non-heap argument is a loud
+-- refusal, never a guessed word.
+integerToWordBuiltin :: Ctx -> [AstArg] -> M (LlvmValue, LlvmType)
+integerToWordBuiltin ctx args = case args of
+  [xArg] -> do
+    tags <- resolveIntTags ctx
+    ensureIntegerCore tags
+    x <- forceHeapArg xArg
+    (_s, n, p) <- intDecode tags x
+    isZero <- emitV (ICmp ICmpEq i64 n (intConst i64 0))
+    out <- branchVal i64 isZero
+      (pure (intConst i64 0, i64))
+      (do lo <- limbLoad p (intConst i64 0)
+          pure (lo, i64))
+    pure (out, i64)
+  _ -> lowerFail
+    "MstgToLlvmBitcode: integerToWord# needs 1 heap argument"
+
 -- | '$w$spowImpl1': @Integer -> Int# -> Integer@. The exponent arrives
 -- as a bare 'i64' (or a box that coerces to one); anything else is a
 -- loud refusal, never a guessed exponent.
@@ -7005,6 +7140,40 @@ integerPowBuiltin ctx args = case args of
     pure (v, TyPtr)
   _ -> lowerFail
     "MstgToLlvmBitcode: $w$spowImpl1 needs a heap base and an Int# exponent"
+
+-- Note [Word Power Worker]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~
+-- 'GHC.Internal.Real.$w$spowImpl' is the strict worker for '(^)' at
+-- machine word ('Word#' -> 'Int#' -> 'Word#'): the exact shape GHC's
+-- worker/wrapper split leaves behind for monomorphic '(^)' at
+-- 'Word' (and, by two's-complement identity, at 'Int'). It shares
+-- its base name with the 'Integer' worker '$w$spowImpl1' under a
+-- different GHC unique, but the shapes are unrelated: the 'Integer'
+-- worker takes a heap base through 'mstg.integerPow', while this
+-- worker takes two bare words through 'mstg.wordPow'. The builtin
+-- enforces the unboxed shape on both arguments (workers take
+-- unboxed values by construction): anything arriving boxed or
+-- heaped -- notably an 'Integer'-shaped name collision -- is a loud
+-- refusal, never a miscompile. Wrapping 'mul' is exact for both
+-- 'timesWord#' and 'timesInt#', and the negative-exponent trap
+-- matches the pinned oracle (which raises, exiting nonzero) without
+-- fabricating a value.
+wordPowBuiltin :: Ctx -> [AstArg] -> M (LlvmValue, LlvmType)
+wordPowBuiltin _ctx args = case args of
+  [bArg, eArg] -> do
+    (bv, bt) <- lowerArg bArg
+    (ev, et) <- lowerArg eArg
+    case (bt, et) of
+      (TyInt 64, TyInt 64) -> do
+        ensureHelper "mstg.wordPow" emitWordPowHelpers
+        v <- emitV
+          (ICall TailNone CCFast (TyFun i64 [i64, i64] False)
+            (ValGlobal "mstg.wordPow") [bv, ev] [])
+        pure (v, i64)
+      _ -> lowerFail
+        "MstgToLlvmBitcode: $w$spowImpl needs two bare words (Word# -> Int# -> Word#)"
+  _ -> lowerFail
+    "MstgToLlvmBitcode: $w$spowImpl needs a word base and an Int# exponent"
 
 -- | Specialized 'Ratio Integer' pair builtin: call the named helper
 -- with two forced heap arguments and reify the @(num, den)@ struct
@@ -7378,8 +7547,10 @@ emitIntegerCmpScan =
 -- | @mstg.integerDivMag(q, qn, r, rn, a, bPad, shift)@: one binary
 -- restoring-division bit step, recursing down to @-1@ (see Note
 -- [Canonical Integer Bignum Lowering]). @bPad@ holds the divisor in
--- @rn@ limbs; @shift@ starts at @64*qn - 1@ so every index stays in
--- range by construction.
+-- @rn@ limbs; @shift@ starts at @64*nA - 1@ (top-aligned over the
+-- dividend) so every examined dividend bit is visited, while the
+-- quotient write is guarded by @qn@: early steps only feed the
+-- remainder, keeping every quotient index in range by construction.
 emitIntegerDivMag :: M ()
 emitIntegerDivMag =
   emitIntHelper "mstg.integerDivMag" TyVoid
@@ -7422,10 +7593,21 @@ emitIntegerDivMag =
     _ <- emitV
       (ICall TailNone CCFast subSig (ValGlobal "mstg.integerSubMag")
         [r, r, bPad, rn, intConst i64 0, intConst i64 0] [])
+    -- The restoring loop is top-aligned over the dividend's 'nA'
+    -- limbs, so early steps (limb index at or above the 'qn1'-limb
+    -- quotient) only feed the remainder: guard the quotient write
+    -- with the threaded 'qn' bound instead of writing out of range.
+    inQ <- emitV (ICmp ICmpUlt i64 li qn)
+    tQ <- fresh "divmag.q"
+    tNoQ <- fresh "divmag.noq"
+    _ <- emit (ICondBr inQ tQ tNoQ)
+    beginBlock tQ
     one <- emitV (IBinop BShl [] i64 (intConst i64 1) bi)
     ql <- limbLoad q li
     ql' <- emitV (IBinop BOr [] i64 ql one)
     _ <- limbStore q li ql'
+    _ <- emit (IBr tNoQ)
+    beginBlock tNoQ
     _ <- emit (IBr tRec)
     beginBlock tNext
     _ <- emit (IBr tRec)
@@ -7489,7 +7671,7 @@ computeQR tags sA nA pA sB nB pB floorF = do
   _ <- emit
     (ICall TailNone CCFast (TyFun TyVoid [TyPtr, TyPtr, i64] False)
       (ValGlobal "mstg.integerCopyDown") [bPad, pB, nB] [])
-  t64 <- emitV (IBinop BMul [] i64 qn1 (intConst i64 64))
+  t64 <- emitV (IBinop BMul [] i64 nA (intConst i64 64))
   shift0 <- emitV (IBinop BSub [] i64 t64 (intConst i64 1))
   _ <- emit
     (ICall TailNone CCFast
@@ -7517,10 +7699,13 @@ computeQR tags sA nA pA sB nB pB floorF = do
             (ValGlobal "mstg.integerCopyDown") [onePad, one, intConst i64 1] [])
         qn2 <- emitV (IBinop BAdd [] i64 qn1 (intConst i64 1))
         need <- callocMagBuf qn2
-        _ <- emitV
+        qCarry <- emitV
           (ICall TailNone CCFast
             (TyFun i64 [TyPtr, TyPtr, TyPtr, i64, i64, i64] False)
             (ValGlobal "mstg.integerAddMag") [need, q, onePad, qn1, intConst i64 0, intConst i64 0] [])
+        -- The floor-adjust increment can carry out of the 'qn1'-limb
+        -- quotient (the spare limb is allocated for exactly that).
+        _ <- limbStore need qn1 qCarry
         negSq <- emitV (IBinop BSub [] i64 (intConst i64 0) sq)
         q2 <- intEncode tags negSq qn2 need
         sub <- callocMagBuf nB
@@ -7560,11 +7745,15 @@ emitIntegerAddBody tags sA nA pA sB nB pB = do
                   (ICall TailNone CCFast (TyFun TyVoid [TyPtr, TyPtr, i64] False)
                     (ValGlobal "mstg.integerCopyDown") [padB, pB, nB] [])
                 dst <- callocMagBuf mx1
-                _ <- emitV
+                carryOut <- emitV
                   (ICall TailNone CCFast
                     (TyFun i64 [TyPtr, TyPtr, TyPtr, i64, i64, i64] False)
                     (ValGlobal "mstg.integerAddMag")
                     [dst, padA, padB, mx, intConst i64 0, intConst i64 0] [])
+                -- The top limb holds the final carry out: without it
+                -- a carry out of the widest limb is silently dropped
+                -- (e.g. @2^64 - 1 + 1@ normalizes to @0@).
+                _ <- limbStore dst mx carryOut
                 v <- intEncode tags sA mx1 dst
                 pure (v, TyPtr))
             (do c <- emitV
@@ -7754,6 +7943,61 @@ emitIntegerPowLoop =
           pure (v, TyPtr))
     _ <- emit (IRet (Just (TyPtr, out)))
     pure ()
+
+-- | @mstg.wordPow(base, exp)@: exponentiation by squaring over
+-- wrapping machine words; negative exponents trap (see Note [Word
+-- Power Worker]).
+emitWordPowOp :: M ()
+emitWordPowOp =
+  emitIntHelper "mstg.wordPow" i64 [(i64, []), (i64, [])] $ do
+    let base = ValArg 0
+        e = ValArg 1
+    neg <- emitV (ICmp ICmpSlt i64 e (intConst i64 0))
+    tBad <- fresh "wpow.bad"
+    tOk <- fresh "wpow.ok"
+    _ <- emit (ICondBr neg tBad tOk)
+    beginBlock tBad
+    trapHere
+    beginBlock tOk
+    out <- emitV
+      (ICall TailNone CCFast (TyFun i64 [i64, i64, i64] False)
+        (ValGlobal "mstg.wordPowLoop")
+        [intConst i64 1, base, e] [])
+    _ <- emit (IRet (Just (i64, out)))
+    pure ()
+
+-- | Word power loop: @loop(r, b, e) = e == 0 ? r : loop(e`&`1 ? r*b
+-- : r, b*b, e>>1)@ with wrapping 'mul' (see Note [Word Power
+-- Worker]).
+emitWordPowLoop :: M ()
+emitWordPowLoop =
+  emitIntHelper "mstg.wordPowLoop" i64 [(i64, []), (i64, []), (i64, [])] $ do
+    let r = ValArg 0
+        b = ValArg 1
+        e = ValArg 2
+        loopSig = TyFun i64 [i64, i64, i64] False
+    done <- emitV (ICmp ICmpEq i64 e (intConst i64 0))
+    out <- branchVal i64 done
+      (pure (r, i64))
+      (do bit <- emitV (IBinop BAnd [] i64 e (intConst i64 1))
+          isOdd <- emitV (ICmp ICmpNe i64 bit (intConst i64 0))
+          b2 <- emitV (IBinop BMul [] i64 b b)
+          r2 <- branchVal i64 isOdd
+            (do m <- emitV (IBinop BMul [] i64 r b)
+                pure (m, i64))
+            (pure (r, i64))
+          e2 <- emitV (IBinop BLShr [] i64 e (intConst i64 1))
+          v <- emitV (ICall TailNone CCFast loopSig (ValGlobal "mstg.wordPowLoop") [r2, b2, e2] [])
+          pure (v, i64))
+    _ <- emit (IRet (Just (i64, out)))
+    pure ()
+
+-- | Emit the word power core once per document (see 'ensureHelper'):
+-- the key is a function the group always defines.
+emitWordPowHelpers :: M ()
+emitWordPowHelpers = do
+  emitWordPowOp
+  emitWordPowLoop
 
 -- | Emit the whole integer core (see 'ensureIntegerCore').
 emitIntegerHelpers :: IntTags -> M ()
@@ -8607,6 +8851,13 @@ lowerBuiltinApp ctx callee args
       Just <$> itosBuiltin ctx args
   | isBaseFn callee "GHC.Internal.Show" "showWord" =
       Just <$> showWordBuiltin ctx args
+  -- Boxed fixed-width byte swaps (see Note [Boxed Word Byte Swaps]).
+  | isBaseFn callee "GHC.Internal.Word" "byteSwap16" =
+      Just <$> byteSwapWordBuiltin ctx args 16
+  | isBaseFn callee "GHC.Internal.Word" "byteSwap32" =
+      Just <$> byteSwapWordBuiltin ctx args 32
+  | isBaseFn callee "GHC.Internal.Word" "byteSwap64" =
+      Just <$> byteSwapWordBuiltin ctx args 64
   | isBaseFn callee "GHC.Internal.Show" "$fShowInt_$cshow" =
       Just <$> cshowIntBuiltin ctx args
   | isBaseFn callee "GHC.Internal.Show" "$fShowTuple2_go" =
@@ -8629,6 +8880,35 @@ lowerBuiltinApp ctx callee args
   -- never a dictionary-method call.
   | isBaseFn callee "GHC.Internal.List" "lookup" =
       Just <$> lookupBuiltin ctx args
+  -- 'Bits'/'FiniteBits Word64' counting methods (see Note
+  -- [Word64 Bits Methods]): each takes one boxed word and returns a
+  -- boxed 'Int'.
+  | isBaseFn callee "GHC.Internal.Word" "$fBitsWord64_$cpopCount" =
+      Just <$> bitsWord64Builtin ctx args ICtpop
+  | isBaseFn callee "GHC.Internal.Word" "$fFiniteBitsWord64_$ccountLeadingZeros" =
+      Just <$> bitsWord64Builtin ctx args ICtlz
+  | isBaseFn callee "GHC.Internal.Word" "$fFiniteBitsWord64_$ccountTrailingZeros" =
+      Just <$> bitsWord64Builtin ctx args ICttz
+  -- List index worker (see Note [List Index Worker]): call stack,
+  -- spine and bare 'Int#' index in, element out.
+  | isBaseFn callee "GHC.Internal.List" "$w!!" =
+      Just <$> indexBuiltin ctx args
+  -- List take worker (see Note [List Unsafe Take]): bare 'Int#'
+  -- count and spine in, prefix list out.
+  | isBaseFn callee "GHC.Internal.List" "$wunsafeTake" =
+      Just <$> unsafeTakeBuiltin ctx args
+  -- Lazy infinite spine builder (see Note [List Iterate]): known
+  -- lifted-to-lifted function and variable seed in, spine out.
+  | isBaseFn callee "GHC.Internal.List" "iterate" =
+      Just <$> iterateBuiltin ctx args
+  -- Pinned-base floated 'tail'-empty error closure (see Note [List
+  -- Tail Empty]): call stack in, never returns.
+  | isBaseFn callee "GHC.Internal.List" "lvl" =
+      Just <$> tailEmptyBuiltin args
+  -- List length worker (see Note [List Length Worker]): spine plus
+  -- bare 'Int#' accumulator in, bare 'Int#' out.
+  | isBaseFn callee "GHC.Internal.List" "$wlenAcc" =
+      Just <$> lenAccBuiltin ctx args
   -- See Note [Program Arguments]: the @allocaBytesAligned#@ worker
   -- applied to @getArgs2@ materializes the argument vector.
   | isBaseFn callee "GHC.Internal.Foreign.Marshal.Alloc" "$wallocaBytesAligned" =
@@ -8706,12 +8986,24 @@ lowerBuiltinApp ctx callee args
       Just <$> integerBitwiseBuiltin ctx args 2
   | isBaseFn callee "GHC.Internal.Bignum.Integer" "integerToInt#" =
       Just <$> integerToIntBuiltin ctx args
+  -- 'Word#' to 'Integer' conversion (see Note [Integer From Word]):
+  -- one bare word in, one heap 'Integer' out.
+  | isBaseFn callee "GHC.Internal.Bignum.Integer" "integerFromWord#" =
+      Just <$> integerFromWordBuiltin ctx args
+  -- 'Integer' to bare 'Word#' conversion (see Note [Integer To
+  -- Word]): one heap 'Integer' in, low 64 bits out.
+  | isBaseFn callee "GHC.Internal.Bignum.Integer" "integerToWord#" =
+      Just <$> integerToWordBuiltin ctx args
   -- Integer power worker (see Note [Canonical Integer Bignum
   -- Lowering]): the strict worker for '(^)' at 'Integer', exact shape
   -- 'Integer -> Int# -> Integer'. Any other arity or exponent
   -- representation falls through to the honest refusal.
   | isBaseFn callee "GHC.Internal.Real" "$w$spowImpl1" =
       Just <$> integerPowBuiltin ctx args
+  -- Unboxed machine-word @(^)@ worker (see Note [Word Power
+  -- Worker]); never the @Integer@ helper above.
+  | isBaseFn callee "GHC.Internal.Real" "$w$spowImpl" =
+      Just <$> wordPowBuiltin ctx args
   -- Specialized 'Ratio Integer' workers (see Note [Canonical Integer
   -- Bignum Lowering]): '$w$s%' (@(%)@), '$w$sreduce' (@reduce@) and
   -- '$w$s$c+' (@(+)@). Anything else from 'GHC.Internal.Real'
@@ -8833,6 +9125,562 @@ showWordBuiltin ctx args = case args of
         (ValGlobal "mstg.showWord") [w, rest] [])
     pure (v, TyPtr)
   _ -> lowerFail "MstgToLlvmBitcode: showWord needs 2 args"
+
+-- Note [Boxed Word Byte Swaps]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- 'GHC.Internal.Word.byteSwap16/32/64' are the boxed entry points
+-- behind 'Data.Word.byteSwap16/32/64' (and the 'NOINLINE'-wrapped
+-- call sites '-O2' leaves behind): each takes one boxed fixed-width
+-- word ('W16#'/'W32#'/'W64#') and returns the byte-reversed box.
+-- The lowering unboxes by constructor tag (the same tag-checked
+-- 'unboxMachineInt' every other machine-word builtin uses),
+-- truncates to the named width, calls the matching @llvm.bswap.iN@
+-- intrinsic (the same declaration 'noteBswap' records for the
+-- 'byteSwapN#' primop family, so the declaration is emitted exactly
+-- once), zero-extends back to the word lane ('coerceWord': the
+-- swapped value is unsigned, so sign extension would corrupt bit
+-- @w-1@), and allocates the result box with the input's constructor
+-- tag. Any other arity, a missing constructor entry, or a non-word
+-- argument is a loud refusal, never a guessed box.
+byteSwapWordBuiltin :: Ctx -> [AstArg] -> Int -> M (LlvmValue, LlvmType)
+byteSwapWordBuiltin ctx args w = case args of
+  [xArg] -> do
+    cons <- getCons
+    tag <- case [t | AstConstructor con _ t _ _ <- cons
+                   , identName con == "W" ++ show w ++ "#"] of
+      (t : _) -> pure t
+      [] -> lowerFail
+        ("MstgToLlvmBitcode: W" ++ show w
+           ++ "# constructor missing (cannot box byteSwap" ++ show w ++ ")")
+    xVal <- lowerArg xArg
+    x <- unboxMachineInt ctx tag xVal
+    noteBswap w
+    let narrow = TyInt w
+    xn <- coerceTo (x, i64) narrow
+    let bswapTy = TyFun narrow [narrow] False
+    swapped <-
+      emitV
+        (ICall TailNone CCC bswapTy
+          (ValGlobal ("llvm.bswap.i" ++ show w)) [xn] [])
+    out <- coerceWord (swapped, narrow)
+    allocObject (intConst i64 tag) [(out, i64)]
+  _ -> lowerFail
+    "MstgToLlvmBitcode: byteSwapN needs 1 word argument"
+
+-- Note [Word64 Bits Methods]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- 'GHC.Internal.Word.$fBitsWord64_$cpopCount' is the pinned 'Bits'
+-- dictionary method behind 'Data.Bits.popCount' at 'Word64', and
+-- '$fFiniteBitsWord64_$ccountLeadingZeros' /
+-- '$ccountTrailingZeros' are the pinned 'FiniteBits' dictionary
+-- methods behind 'Data.Bits.countLeadingZeros' and
+-- 'countTrailingZeros' at 'Word64' (and the 'NOINLINE'-wrapped call
+-- sites '-O2' leaves behind): each takes one boxed 'W64#' and
+-- returns a boxed 'Int'. The lowering unboxes by constructor tag
+-- (the same tag-checked 'unboxMachineInt' every other machine-word
+-- builtin uses), calls the matching width-exact @llvm.ctpop.i64@\/
+-- @llvm.ctlz.i64@\/@llvm.cttz.i64@ intrinsic (the declaration
+-- 'noteIntrinsic' records, so it is emitted exactly once; the
+-- @is_zero_undef@ lane is pinned to false, matching the pinned
+-- oracle: counts of zero are the width, never poison), and boxes the
+-- 'i64' count with the shared 'I#' box. Any other arity, a missing
+-- 'W64#' entry, or a non-word argument is a loud refusal, never a
+-- guessed count.
+bitsWord64Builtin :: Ctx -> [AstArg] -> UsedIntrinsic -> M (LlvmValue, LlvmType)
+bitsWord64Builtin ctx args intr = case args of
+  [xArg] -> do
+    cons <- getCons
+    tag <- case [t | AstConstructor con _ t _ _ <- cons
+                   , identName con == "W64#"] of
+      (t : _) -> pure t
+      [] -> lowerFail
+        "MstgToLlvmBitcode: W64# constructor missing (cannot unbox Bits/FiniteBits Word64 method)"
+    xVal <- lowerArg xArg
+    x <- unboxMachineInt ctx tag xVal
+    v <- case intr of
+      ICtpop -> do
+        noteIntrinsic ICtpop
+        emitV
+          (ICall TailNone CCC (TyFun i64 [i64] False)
+            (ValGlobal "llvm.ctpop.i64") [x] [])
+      ICtlz -> countIntrinsic "llvm.ctlz.i64" ICtlz x
+      ICttz -> countIntrinsic "llvm.cttz.i64" ICttz x
+      IBswap _ -> lowerFail
+        "MstgToLlvmBitcode: internal: byteSwap is not a Bits count method"
+    (boxed, _) <- boxInt (v, i64)
+    pure (boxed, TyPtr)
+  _ -> lowerFail
+    "MstgToLlvmBitcode: Bits/FiniteBits Word64 method needs 1 word argument"
+  where
+    countIntrinsic name note x = do
+      noteIntrinsic note
+      let flag = ValConst (ConstInt (TyInt 1) 0)
+      emitV
+        (ICall TailNone CCC (TyFun i64 [i64, TyInt 1] False)
+          (ValGlobal name) [x, flag] [])
+
+-- Note [List Length Worker]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~
+-- 'GHC.Internal.List.$wlenAcc' is the strict worker behind
+-- 'length': @[a] -> 'Int#' -> 'Int#'@, the exact shape GHC's
+-- worker/wrapper split leaves behind for monomorphic 'length' at
+-- any element type. The lowering forces the spine, checks the
+-- list head (the same 'checkListHead' every other list builtin
+-- uses), and calls the per-module @mstg.lenAcc@ helper, which walks
+-- the spine with direct self-recursion (the supported fragment's
+-- rule for tail recursion, exactly like 'mstg.revAppend'), forcing
+-- each tail and trapping loudly on a malformed spine instead of
+-- returning a fabricated count. The accumulator arrives bare (the
+-- worker takes unboxed values by construction); anything else is a
+-- loud refusal. Wrapping 'add' is exact for GHC's unchecked
+-- accumulator step.
+lenAccBuiltin :: Ctx -> [AstArg] -> M (LlvmValue, LlvmType)
+lenAccBuiltin ctx args = case args of
+  [xsArg, accArg] -> do
+    tags <- resolveRtTags ctx
+    xs <- forceHeapArg xsArg
+    checkListHead tags xs
+    (av, at) <- lowerArg accArg
+    case at of
+      TyInt 64 -> do
+        ensureHelper "mstg.lenAcc" (emitLenAccHelp tags)
+        v <- emitV
+          (ICall TailNone CCFast (TyFun i64 [TyPtr, i64] False)
+            (ValGlobal "mstg.lenAcc") [xs, av] [])
+        pure (v, i64)
+      _ -> lowerFail
+        "MstgToLlvmBitcode: $wlenAcc needs a bare Int# accumulator"
+  _ -> lowerFail
+    "MstgToLlvmBitcode: $wlenAcc needs a spine and an Int# accumulator"
+
+-- Note [List Tail Empty]
+-- ~~~~~~~~~~~~~~~~~~~~~~~
+-- 'GHC.Internal.List.lvl' is the pinned-base (9.14) full-laziness
+-- floater for the 'tail []' error closure: 'tail' unfolds to
+-- @case xs of { [] -> lvl @a cs; ... }@ and 'lvl ::
+-- 'HasCallStack' => [a]@ takes the call stack ('--show-iface'
+-- evidence: @lvl :: HasCallStack => [a]@, arity 1). Entering it
+-- means the pinned oracle raises (exiting nonzero), so the lowering
+-- traps loudly instead of returning a fabricated list. Any other
+-- arity is a loud refusal, never a guessed closure.
+tailEmptyBuiltin :: [AstArg] -> M (LlvmValue, LlvmType)
+tailEmptyBuiltin args = case args of
+  [_csArg] -> do
+    _ <- emit
+      (ICall TailNone CCFast (TyFun TyVoid [] False)
+        (ValGlobal "mstg.abort") [] [])
+    _ <- emit IUnreachable
+    cont <- fresh "tailempty.cont"
+    beginBlock cont
+    pure (ValConstTy TyPtr ConstUndef, TyPtr)
+  _ -> lowerFail
+    "MstgToLlvmBitcode: tail-empty closure needs 1 call-stack argument"
+
+-- Note [List Unsafe Take]
+-- ~~~~~~~~~~~~~~~~~~~~~~
+-- 'GHC.Internal.List.$wunsafeTake' is the strict worker behind
+-- 'take': @'Int#' -> [a] -> [a]@ ('--show-iface' evidence: arity 2,
+-- never inlined). The per-module @mstg.unsafeTake@ helper walks the
+-- spine with direct self-recursion (the supported fragment's rule
+-- for tail recursion, exactly like 'mstg.revAppend'): @n <= 0@
+-- returns @[]@ without forcing the spine (so @take 0 undefined ==
+-- []@ exactly like base), @[]@ returns @[]@ (so over-long takes
+-- degrade to the spine, exactly like 'take'), and a cons cell copies
+-- its lazy head pointer verbatim (never forced, so element thunks
+-- stay lazy exactly like base) ahead of the recursion on @n-1@. The
+-- count arrives bare (workers take unboxed values by construction);
+-- anything else is a loud refusal.
+unsafeTakeBuiltin :: Ctx -> [AstArg] -> M (LlvmValue, LlvmType)
+unsafeTakeBuiltin ctx args = case args of
+  [nArg, xsArg] -> do
+    rt <- resolveRtTags ctx
+    (nv, nt) <- lowerArg nArg
+    (xsv, xst) <- lowerArg xsArg
+    case (nt, xst) of
+      (TyInt 64, TyPtr) -> do
+        ensureHelper "mstg.unsafeTake" (emitUnsafeTakeHelp rt)
+        -- The spine rides unforced: the helper checks @n <= 0@ first,
+        -- so @take 0 undefined == []@ exactly like base.
+        v <- emitV
+          (ICall TailNone CCFast (TyFun TyPtr [i64, TyPtr] False)
+            (ValGlobal "mstg.unsafeTake") [nv, xsv] [])
+        pure (v, TyPtr)
+      _ -> lowerFail
+        "MstgToLlvmBitcode: $wunsafeTake needs a bare Int# count and a spine"
+  _ -> lowerFail
+    "MstgToLlvmBitcode: $wunsafeTake needs a count and a spine"
+
+-- | @mstg.unsafeTake(n, spine) -> ptr@: strict prefix onto a
+-- bare-'Int#' count (see Note [List Unsafe Take]). A flat
+-- destination-passing loop, never native self-recursion: @n <= 0@ or
+-- @[]@ yields a fresh tag-only @[]@ object (observably identical to
+-- the shared global: immutable nullaries carry no identity), the
+-- first cell is built up front, and every further cell is linked
+-- through the previous cell's tail slot. A 200000-long prefix is an
+-- ordinary heap spine, not 200000 native frames. Heads ride lazy
+-- (the helper copies each head pointer verbatim, never forcing it),
+-- and a malformed spine traps loudly instead of returning a
+-- fabricated prefix.
+emitUnsafeTakeHelp :: RtTags -> M ()
+emitUnsafeTakeHelp tags = do
+  let name = "mstg.unsafeTake"
+      entryBlk = name ++ ".entry"
+      hdrBlk = name ++ ".loop"
+      doneBlk = name ++ ".done"
+  ((), blocks, backs) <- withFuncBody entryBlk [] $ do
+    let n = ValArg 0
+        cur = ValArg 1
+    (nilObj, _) <- allocObject (intConst i64 (rtNil tags)) []
+    exhausted <- emitV (ICmp ICmpSle i64 n (intConst i64 0))
+    out <- branchVal TyPtr exhausted
+      (pure (nilObj, TyPtr))
+      (do obj <- forceObj cur
+          tag <- loadTag obj
+          isNil <- emitV (ICmp ICmpEq i64 tag (intConst i64 (rtNil tags)))
+          branchValP TyPtr isNil
+            (pure (nilObj, TyPtr))
+            (do isCons <- emitV (ICmp ICmpEq i64 tag (intConst i64 (rtCons tags)))
+                tBad <- fresh "take.bad"
+                tCons <- fresh "take.cons"
+                _ <- emit (ICondBr isCons tCons tBad)
+                beginBlock tBad
+                trapHere
+                beginBlock tCons
+                e0 <- loadPtr obj 0
+                tail0 <- forceObj =<< loadPtr obj 1
+                headCell <- consCell (rtCons tags) (e0, TyPtr) (nilObj, TyPtr)
+                hole0 <- fieldAddr headCell (objView 1) (ptrField 1)
+                i0 <- emitV (IBinop BSub [] i64 n (intConst i64 1))
+                _ <- emit (IBr hdrBlk)
+                beginBlock hdrBlk
+                phiI <- emitV (IPhi i64 [(i0, tCons)])
+                phiCur <- emitV (IPhi TyPtr [(tail0, tCons)])
+                phiHole <- emitV (IPhi TyPtr [(hole0, tCons)])
+                finished <- emitV (ICmp ICmpSle i64 phiI (intConst i64 0))
+                tBody <- fresh "take.body"
+                _ <- emit (ICondBr finished doneBlk tBody)
+                beginBlock tBody
+                objL <- forceObj phiCur
+                tagL <- loadTag objL
+                isNilL <- emitV (ICmp ICmpEq i64 tagL (intConst i64 (rtNil tags)))
+                tNil <- fresh "take.nil"
+                tStep <- fresh "take.step"
+                _ <- emit (ICondBr isNilL tNil tStep)
+                beginBlock tNil
+                _ <- emit (IStore nilObj phiHole Nothing False)
+                _ <- emit (IBr doneBlk)
+                beginBlock tStep
+                isConsL <- emitV (ICmp ICmpEq i64 tagL (intConst i64 (rtCons tags)))
+                tBadL <- fresh "take.badloop"
+                tLink <- fresh "take.link"
+                _ <- emit (ICondBr isConsL tLink tBadL)
+                beginBlock tBadL
+                trapHere
+                beginBlock tLink
+                eL <- loadPtr objL 0
+                tailL <- forceObj =<< loadPtr objL 1
+                cellL <- consCell (rtCons tags) (eL, TyPtr) (nilObj, TyPtr)
+                _ <- emit (IStore cellL phiHole Nothing False)
+                holeL <- fieldAddr cellL (objView 1) (ptrField 1)
+                iL <- emitV (IBinop BSub [] i64 phiI (intConst i64 1))
+                _ <- recordBackedge tLink [iL, tailL, holeL]
+                _ <- emit (IBr hdrBlk)
+                beginBlock doneBlk
+                pure (headCell, TyPtr)))
+    _ <- emit (IRet (Just (TyPtr, out)))
+    pure ()
+  patched <- patchTakeLoop hdrBlk blocks backs
+  checkBlocks patched
+  addFunc (mkFunc name LInternal CCFast TyPtr [(i64, []), (TyPtr, [])] [] [] patched)
+  where
+    -- Complete the loop-header phis once the latch block is known.
+    -- The header must open with exactly the three single-edge phis
+    -- and there must be exactly one back edge; anything else is a
+    -- code-generation bug, refused loudly. Entry-edge blocks are
+    -- preserved as emitted.
+    patchTakeLoop hdr blks backs = mapM patch blks
+      where
+        patch blk
+          | blockName blk == hdr =
+              case (splitAt 3 (blockInsts blk), backs) of
+                (([IPhi ti [(i0, e0)], IPhi tc [(c0, e1)], IPhi th [(h0, e2)]], rest)
+                 ,[(latch, [iL, cL, hL])]) ->
+                  pure blk { blockInsts =
+                    [ IPhi ti [(i0, e0), (iL, latch)]
+                    , IPhi tc [(c0, e1), (cL, latch)]
+                    , IPhi th [(h0, e2), (hL, latch)]
+                    ] ++ rest }
+                _ -> lowerFail
+                  "MstgToLlvmBitcode: take loop header shape drift"
+          | otherwise = pure blk
+
+-- Note [List Iterate]
+-- ~~~~~~~~~~~~~~~~~~~~~
+-- 'GHC.Internal.List.iterate' (@(a -> a) -> a -> [a]@) builds the
+-- infinite spine @x0 : f x0 : f (f x0) : ...@: the element function
+-- must be a backend-known lifted-to-lifted closed function (the same
+-- resolution discipline as 'mapBuiltin', plus the no-environment
+-- requirement below: top-level or outlined closures with no overflow
+-- or environment parameters; the '%cap' register is forwarded by
+-- 'callWith', so capability-carrying functions apply as well;
+-- anything else is a loud refusal, never an indirect guess), and
+-- the seed must be a
+-- scope-resolvable variable (captures are ident-keyed). The lowering
+-- allocates the head cons cell with the lazy seed and a tail thunk
+-- per step (see 'emitIterateStepHelp'): forcing the tail re-enters
+-- the step with the head thunk as its seed, and the element
+-- application itself rides behind a second head thunk, so evaluation
+-- is demand-driven exactly like base -- @take 0 (iterate f
+-- undefined) == []@, over-long takes degrade to the spine, and a
+-- diverging element function diverges only when its value is
+-- consumed. The initial tail captures the first application thunk,
+-- never the bare seed: @iterate f x0@ is @x0 : <t0>@ with @t0@
+-- capturing @f x0@, so forcing @t0@ builds @f x0 : <t1>@ exactly
+-- like every later step (whose tail captures the step's own
+-- application). Capturing the seed instead would duplicate @x0@ as
+-- the second spine element. Direct self-recursion (the supported
+-- fragment's rule for tail recursion, exactly like 'mstg.revAppend')
+-- threads the steps; a malformed spine traps loudly instead of
+-- fabricating elements.
+-- Capture discipline across the outline boundary: the host call-site
+-- 'caps' name SSA temporaries of the enclosing host function, so
+-- neither outlined body may reuse those values. Each body re-resolves
+-- the seed from its own unpacked environment ('unpackValueEnv' plus a
+-- fresh 'lowerArg'); the app thunk captures exactly that fresh seed
+-- under the same shape, and global (capture-free) seeds capture
+-- nothing. Reusing host values across the boundary references
+-- temporaries that do not dominate (or are not defined in) the
+-- outlined body, which the LLVM verifier rejects.
+iterateBuiltin :: Ctx -> [AstArg] -> M (LlvmValue, LlvmType)
+iterateBuiltin ctx args = case args of
+  [fArg, xArg] -> do
+    (funCode, funSig) <- case fArg of
+      AstVar f -> do
+        found <- lookupEnv f
+        mine <- case found of
+          Just (EVFun funCode funSig freevals) ->
+            pure (funCode, funSig, freevals)
+          _ -> case lookup f (ctxTops ctx) of
+            Just (EVFun funCode funSig freevals) ->
+              pure (funCode, funSig, freevals)
+            _ -> lowerFail
+              ("MstgToLlvmBitcode: iterate needs a known function, got: "
+                ++ show f)
+        case mine of
+          (funCode, funSig, freevals)
+            | null (sigOverflow funSig)
+            , null freevals
+            , sigCallParams funSig == [TyPtr]
+            , sigRet funSig == TyPtr ->
+                pure (funCode, funSig)
+            | otherwise -> lowerFail
+                ("MstgToLlvmBitcode: iterate needs a closed "
+                  ++ "lifted-to-lifted function, got: " ++ show f
+                  ++ " sig=" ++ show funSig
+                  ++ " freevals=" ++ show (length freevals))
+      _ -> lowerFail "MstgToLlvmBitcode: iterate needs a function variable"
+    xIdent <- case xArg of
+      AstVar x -> pure x
+      _ -> lowerFail
+        "MstgToLlvmBitcode: iterate needs a variable seed (captures are ident-keyed)"
+    (xv, xt) <- lowerArg xArg
+    case xt of
+      TyPtr -> do
+        tags <- resolveRtTags ctx
+        stepCode <- fmap ("mstg.iterate.step." ++) (fresh "iterate")
+        appCode <- fmap ("mstg.iterate.app." ++) (fresh "iterate")
+        caps <- resolveCaptured ctx [xIdent]
+        emitIterateStepHelp ctx tags stepCode appCode funCode funSig caps xIdent
+        -- The initial tail captures the first application, never the
+        -- bare seed (see Note [List Iterate]): forcing @t0@ runs
+        -- stepCode with the capture as its seed and builds the head
+        -- from that capture, so capturing @x0@ would duplicate the
+        -- seed as the second spine element. The capture shape mirrors
+        -- the step's own application capture (global seeds capture
+        -- nothing); anything else is a loud refusal, never a
+        -- mis-stepped spine.
+        appCaps0 <- case caps of
+          [] -> pure []
+          [CapVal _ _] -> pure [CapVal xIdent (xv, xt)]
+          _ ->
+            lowerFail
+              "MstgToLlvmBitcode: iterate needs a value seed (function seeds are unsupported)"
+        tfx0 <- allocThunkObject appCode appCaps0
+        t0 <- allocThunkObject stepCode [CapVal xIdent (tfx0, TyPtr)]
+        cell <- consCell (rtCons tags) (xv, TyPtr) (t0, TyPtr)
+        pure (cell, TyPtr)
+      _ -> lowerFail
+        "MstgToLlvmBitcode: iterate needs a lifted seed"
+  _ -> lowerFail "MstgToLlvmBitcode: iterate needs a function and a seed"
+
+-- | Emit the iterate step pair once per call site (see Note [List
+-- Iterate]): @stepCode@ is the spine-tail thunk code (self plus
+-- capability, exactly like 'emitThunkCode'), building @x : <tail
+-- thunk>@ with the head riding lazy; @appCode@ is the element
+-- thunk code evaluating one @f x@ application to WHNF. Forcing the
+-- tail re-enters @stepCode@ with the head thunk as its seed, so each
+-- element is computed at most once, on demand.
+emitIterateStepHelp
+  :: Ctx -> RtTags -> String -> String -> String -> Sig -> [Capture] -> AstIdent
+  -> M ()
+emitIterateStepHelp ctx tags stepCode appCode funCode funSig caps xIdent = do
+  let thunkParams = [(TyPtr, []), (TyPtr, [ANoAlias, ANonNull])]
+  ((), appBlocks, _) <-
+    withFuncBody (appCode ++ ".entry") (ctxTops ctx) $ do
+      setCap (Just (ValArg 1))
+      unpackValueEnv caps
+      (xv, _) <- lowerArg (AstVar xIdent)
+      (fx, _) <- callWith TailNone ctx funCode funSig [(xv, TyPtr)]
+      res <- thunkResult (fx, TyPtr)
+      _ <- emit (IRet (Just (thunkRetTy, res)))
+      pure ()
+  checkBlocks appBlocks
+  addFunc (mkFunc appCode LInternal CCFast thunkRetTy thunkParams [] [] appBlocks)
+  ((), stepBlocks, _) <-
+    withFuncBody (stepCode ++ ".entry") (ctxTops ctx) $ do
+      setCap (Just (ValArg 1))
+      unpackValueEnv caps
+      (xv, xvt) <- lowerArg (AstVar xIdent)
+      -- 'caps' values name SSA temporaries from the enclosing host
+      -- function, which do not exist in this outlined body (see Note
+      -- [List Iterate]): the app thunk re-captures the freshly
+      -- unpacked seed instead, keeping the capture shape. A global
+      -- (capture-free) seed needs no capture; a function seed has no
+      -- first-order value to re-capture and is refused loudly rather
+      -- than smuggling stale temporaries across the outline boundary.
+      appCaps <- case caps of
+        [] -> pure []
+        [CapVal _ _] -> pure [CapVal xIdent (xv, xvt)]
+        _ ->
+          lowerFail
+            "MstgToLlvmBitcode: iterate needs a value seed (function seeds are unsupported)"
+      tfx <- allocThunkObject appCode appCaps
+      t1 <- allocThunkObject stepCode [CapVal xIdent (tfx, TyPtr)]
+      cell <- consCell (rtCons tags) (xv, TyPtr) (t1, TyPtr)
+      res <- thunkResult (cell, TyPtr)
+      _ <- emit (IRet (Just (thunkRetTy, res)))
+      pure ()
+  checkBlocks stepBlocks
+  addFunc (mkFunc stepCode LInternal CCFast thunkRetTy thunkParams [] [] stepBlocks)
+
+-- Note [List Index Worker]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~
+-- 'GHC.Internal.List.$w!!' is the strict worker behind '(!!)' at a
+-- 'HasCallStack' call site: @CallStack -> [a] -> 'Int#' -> a@. The
+-- call stack is pure data (never inspected, exactly like
+-- 'errorBuiltin'), the spine is forced and head-checked (the same
+-- 'checkListHead' every other list builtin uses), and the index
+-- arrives bare (workers take unboxed values by construction). The
+-- per-module @mstg.index@ helper walks the spine with direct
+-- self-recursion (the supported fragment's rule for tail recursion,
+-- exactly like 'mstg.revAppend'): index 0 returns the head element
+-- pointer lazy (never forced, so element thunks stay lazy exactly
+-- like base), a positive index forces the tail and recurs with
+-- @idx-1@, and a negative index or an exhausted spine traps loudly
+-- (matching the pinned oracle, which raises, exiting nonzero)
+-- instead of returning a fabricated element.
+indexBuiltin :: Ctx -> [AstArg] -> M (LlvmValue, LlvmType)
+indexBuiltin ctx args = case args of
+  [_csArg, xsArg, nArg] -> do
+    tags <- resolveRtTags ctx
+    xs <- forceHeapArg xsArg
+    checkListHead tags xs
+    (nv, nt) <- lowerArg nArg
+    case nt of
+      TyInt 64 -> do
+        ensureHelper "mstg.index" (emitIndexHelp tags)
+        v <- emitV
+          (ICall TailNone CCFast (TyFun TyPtr [TyPtr, i64] False)
+            (ValGlobal "mstg.index") [xs, nv] [])
+        pure (v, TyPtr)
+      _ -> lowerFail
+        "MstgToLlvmBitcode: $w!! needs a bare Int# index"
+  _ -> lowerFail
+    "MstgToLlvmBitcode: $w!! needs a call stack, a spine and an Int# index"
+
+-- | @mstg.index(spine, idx) -> ptr@: strict spine indexing onto a
+-- bare-'Int#' index (see Note [List Index Worker]). Direct
+-- self-recursion (the supported fragment's rule for tail recursion,
+-- exactly like 'mstg.revAppend'): a negative index or @[]@ traps
+-- loudly, index 0 returns the lazy head element, and a positive
+-- index forces the tail and recurs with @idx-1@.
+emitIndexHelp :: RtTags -> M ()
+emitIndexHelp tags = do
+  let name = "mstg.index"
+      sig = TyFun TyPtr [TyPtr, i64] False
+  ((), blocks, _) <- withFuncBody (name ++ ".entry") [] $ do
+    let cur = ValArg 0
+        idx = ValArg 1
+    neg <- emitV (ICmp ICmpSlt i64 idx (intConst i64 0))
+    out <- branchVal TyPtr neg
+      (do trapHere
+          cont <- fresh "idx.negtrap"
+          beginBlock cont
+          pure (ValConstTy TyPtr ConstUndef, TyPtr))
+      (do obj <- forceObj cur
+          tag <- loadTag obj
+          isNil <- emitV (ICmp ICmpEq i64 tag (intConst i64 (rtNil tags)))
+          branchValP TyPtr isNil
+            (do trapHere
+                cont <- fresh "idx.niltrap"
+                beginBlock cont
+                pure (ValConstTy TyPtr ConstUndef, TyPtr))
+            (do isCons <- emitV (ICmp ICmpEq i64 tag (intConst i64 (rtCons tags)))
+                tBad <- fresh "idx.bad"
+                tCons <- fresh "idx.cons"
+                _ <- emit (ICondBr isCons tCons tBad)
+                beginBlock tBad
+                trapHere
+                beginBlock tCons
+                isZero <- emitV (ICmp ICmpEq i64 idx (intConst i64 0))
+                branchValP TyPtr isZero
+                  (do e <- loadPtr obj 0
+                      pure (e, TyPtr))
+                  (do nextTail <- forceObj =<< loadPtr obj 1
+                      idx1 <- emitV (IBinop BSub [] i64 idx (intConst i64 1))
+                      v <- emitV
+                        (ICall TailNone CCFast sig (ValGlobal name) [nextTail, idx1] [])
+                      pure (v, TyPtr))))
+    _ <- emit (IRet (Just (TyPtr, out)))
+    pure ()
+  checkBlocks blocks
+  addFunc (mkFunc name LInternal CCFast TyPtr [(TyPtr, []), (i64, [])] [] [] blocks)
+
+-- | @mstg.lenAcc(spine, acc) -> i64@: strict spine length onto a
+-- bare-'Int#' accumulator (see Note [List Length Worker]). Direct
+-- self-recursion (the supported fragment's rule for tail recursion,
+-- exactly like 'mstg.revAppend'): @[]@ returns the accumulator, a
+-- cons forces its tail and recurs with @acc+1@ (wrapping 'add' is
+-- exact for GHC's unchecked accumulator step), and anything else
+-- traps loudly instead of returning a fabricated count.
+emitLenAccHelp :: RtTags -> M ()
+emitLenAccHelp tags = do
+  let name = "mstg.lenAcc"
+      sig = TyFun i64 [TyPtr, i64] False
+  ((), blocks, _) <- withFuncBody (name ++ ".entry") [] $ do
+    let cur = ValArg 0
+        acc = ValArg 1
+    obj <- forceObj cur
+    tag <- loadTag obj
+    isNil <- emitV (ICmp ICmpEq i64 tag (intConst i64 (rtNil tags)))
+    out <- branchVal i64 isNil
+      (pure (acc, i64))
+      (do isCons <- emitV (ICmp ICmpEq i64 tag (intConst i64 (rtCons tags)))
+          tBad <- fresh "len.bad"
+          tCons <- fresh "len.cons"
+          _ <- emit (ICondBr isCons tCons tBad)
+          beginBlock tBad
+          trapHere
+          beginBlock tCons
+          nextTail <- forceObj =<< loadPtr obj 1
+          acc1 <- emitV (IBinop BAdd [] i64 acc (intConst i64 1))
+          v <- emitV
+            (ICall TailNone CCFast sig (ValGlobal name) [nextTail, acc1] [])
+          pure (v, i64))
+    _ <- emit (IRet (Just (i64, out)))
+    pure ()
+  checkBlocks blocks
+  addFunc (mkFunc name LInternal CCFast i64 [(TyPtr, []), (i64, [])] [] [] blocks)
 
 -- | Specialized @show :: Int -> String@.
 cshowIntBuiltin :: Ctx -> [AstArg] -> M (LlvmValue, LlvmType)
@@ -10406,6 +11254,24 @@ bitIntrinDecl name = case splitDots name of
       (h, '.' : t) -> h : splitDots t
       (h, _) -> [h]
 
+-- | Declaration for one used boxed-dictionary count intrinsic
+-- ('bitsWord64Builtin', pinned GHC 9.14 'Bits Word64' methods): the
+-- count intrinsics are width-exact @i64@ with the
+-- @is_zero_undef=false@ lane pinned at the call site. 'IBswap' shares
+-- 'bswapDecl' but is never recorded (see the emission site), so that
+-- branch only documents the constructor's canonical spelling.
+intrinsicDecl :: UsedIntrinsic -> LlvmFunc
+intrinsicDecl intr = case intr of
+  IBswap w -> bswapDecl w
+  ICtpop ->
+    mkDecl "llvm.ctpop.i64" LExternal CCC i64 [(i64, [])] [] []
+  ICtlz ->
+    mkDecl "llvm.ctlz.i64" LExternal CCC i64
+      [(i64, []), (TyInt 1, [])] [] []
+  ICttz ->
+    mkDecl "llvm.cttz.i64" LExternal CCC i64
+      [(i64, []), (TyInt 1, [])] [] []
+
 -- | Heap-check coalescing (ADR 0033 mitigation 2, basic-block tier).
 -- Within one basic block, maximal runs of adjacent @call
 -- @mstg.alloc@ slab requests separated only by slab-initializing
@@ -11061,6 +11927,7 @@ docSigMapFor (triple, _) doc = case unM collect initSt of
       , stCap = Nothing
       , stBswap = []
       , stBitIntrin = []
+      , stIntrins = []
       , stClosures = []
       }
     collect = do
@@ -11102,6 +11969,7 @@ lowerDocWithLayoutTarget layout mainOverride (triple, datalayout) extraProtos si
       , stCap = Nothing
       , stBswap = []
       , stBitIntrin = []
+      , stIntrins = []
       , stClosures = []
       }
     items = astItems doc
@@ -11147,6 +12015,11 @@ lowerDocWithLayoutTarget layout mainOverride (triple, datalayout) extraProtos si
               ++ [mstgAbort, mstgAlloc, mstgAllocSlow, mstgForce, printU64, printI64]
               ++ map bswapDecl (stBswap st)
               ++ map bitIntrinDecl (stBitIntrin st)
+              -- Boxed-dictionary count intrinsics ('bitsWord64Builtin').
+              -- 'noteBswap' records only 'stBswap', so 'stIntrins' never
+              -- holds 'IBswap' and this list cannot duplicate the
+              -- 'bswapDecl' declarations above.
+              ++ map intrinsicDecl (stIntrins st)
               ++ map coalesceAllocSlabsFunc (stFuncs st)
               ++ [func | Just func <- [mainFunc]]
           raw =
