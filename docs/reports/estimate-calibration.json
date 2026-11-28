@@ -1417,6 +1417,71 @@
       "started_at": "2026-11-28T17:59:08+09:00",
       "status": "completed",
       "track_id": "mstg-multibackend"
+    },
+    {
+      "actual_min": 10,
+      "completed_at": "2026-11-28T19:01:43+09:00",
+      "delta_min": -50,
+      "est_min": 60,
+      "notes": "Validator SHA-256 content memo (10s->73ms) + Structure fast path + 215 jstg2 fixtures (b0dc217e2)",
+      "ratio": 0.17,
+      "resource_class": "L",
+      "slice_id": "pixel-validator-perf",
+      "started_at": "2026-11-28T18:51:24+09:00",
+      "status": "completed",
+      "track_id": "testsuite-pixel"
+    },
+    {
+      "actual_min": 11,
+      "completed_at": "2026-11-28T19:02:48+09:00",
+      "delta_min": -34,
+      "est_min": 45,
+      "notes": "CBOR 8-byte high-bit uint64 + StackageFfiShimsCheck n=164 + Wave-6 probes (42520b872)",
+      "ratio": 0.24,
+      "resource_class": "M",
+      "slice_id": "stackage-w6-cbor-uint64",
+      "started_at": "2026-11-28T18:51:24+09:00",
+      "status": "completed",
+      "track_id": "stackage-conformance"
+    },
+    {
+      "actual_min": 23,
+      "completed_at": "2026-11-28T19:19:23+09:00",
+      "delta_min": -22,
+      "est_min": 45,
+      "notes": "Shell-aware shlex.split hc tokenization in run_full_testsuite_matrix.py + triad (34fd95615)",
+      "ratio": 0.51,
+      "resource_class": "M",
+      "slice_id": "pixel-o2-rename-shlex",
+      "started_at": "2026-11-28T18:56:32+09:00",
+      "status": "completed",
+      "track_id": "testsuite-pixel"
+    },
+    {
+      "actual_min": 28,
+      "completed_at": "2026-11-28T19:19:41+09:00",
+      "delta_min": -32,
+      "est_min": 60,
+      "notes": "Parallel module pipeline in Compiler Main.java (~16s->~10s) + triad (02fb6c195)",
+      "ratio": 0.47,
+      "resource_class": "L",
+      "slice_id": "pixel-compiler-cold-latency",
+      "started_at": "2026-11-28T18:51:24+09:00",
+      "status": "completed",
+      "track_id": "testsuite-pixel"
+    },
+    {
+      "actual_min": 32,
+      "completed_at": "2026-11-28T19:28:30+09:00",
+      "delta_min": -28,
+      "est_min": 60,
+      "notes": "Direct Native ARM64+x86_64+WasmGC popCnt/clz/ctz/byteSwap + rt.print_u64 fix (80106a0da)",
+      "ratio": 0.53,
+      "resource_class": "M",
+      "slice_id": "mb-native-wasmgc-bitops",
+      "started_at": "2026-11-28T18:56:32+09:00",
+      "status": "completed",
+      "track_id": "mstg-multibackend"
     }
   ],
   "schema": "estimate-calibration.v1"

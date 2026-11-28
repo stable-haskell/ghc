@@ -35,13 +35,13 @@
     ]
   },
   "summary": {
-    "total": 381,
+    "total": 382,
     "keep-user": 46,
     "keep-diagnostic": 78,
     "retire-commit-default": 42,
-    "retire-dead": 215,
+    "retire-dead": 216,
     "sysprop": 95,
-    "env": 272,
+    "env": 273,
     "compiler-flag": 14
   },
   "flags": [
@@ -226,7 +226,7 @@
       "default": "off unless passed (bare --opt-mstg runs default 6-pass pipeline; --opt-mstg=<passes> selects passes)",
       "production_reads": 126,
       "production_mentions": 0,
-      "test_refs": 3,
+      "test_refs": 4,
       "override_refs": 0,
       "hot_reads": 12,
       "first_hot_read": "native-hs/codegen/Arm32DirectCodegenCheck.hs:1237",
@@ -376,7 +376,7 @@
         },
         {
           "file": "native-hs/codegen/MstgToArm64Atoms.hs",
-          "line": 731,
+          "line": 816,
           "role": "read",
           "detail": "flag"
         },
@@ -388,7 +388,7 @@
         },
         {
           "file": "native-hs/codegen/MstgToX86_64Atoms.hs",
-          "line": 800,
+          "line": 832,
           "role": "read",
           "detail": "flag"
         },
@@ -8453,6 +8453,34 @@
       ]
     },
     {
+      "name": "GHC_JVM_LIBDIR",
+      "kind": "env",
+      "bucket": "retire-dead",
+      "rationale": "Unread in production: referenced only in tests/Makefile or via bare mentions with no production reader. Delete the lookup/plumbing.",
+      "default": "unset",
+      "production_reads": 0,
+      "production_mentions": 0,
+      "test_refs": 2,
+      "override_refs": 0,
+      "hot_reads": 0,
+      "first_hot_read": "",
+      "values_seen": [],
+      "defining": [
+        {
+          "file": "tests/foundation/test_p3_o2_rename_cluster_triad.py",
+          "line": 90,
+          "role": "mention",
+          "detail": "mention"
+        },
+        {
+          "file": "tests/foundation/test_p3_o2_rename_cluster_triad.py",
+          "line": 148,
+          "role": "mention",
+          "detail": "mention"
+        }
+      ]
+    },
+    {
       "name": "GHC_JVM_LIST_THREADS_INSTALL_HOME",
       "kind": "env",
       "bucket": "retire-dead",
@@ -15350,7 +15378,7 @@
       "default": "unset",
       "production_reads": 2,
       "production_mentions": 2,
-      "test_refs": 34,
+      "test_refs": 35,
       "override_refs": 1,
       "hot_reads": 0,
       "first_hot_read": "",
@@ -15509,6 +15537,12 @@
         {
           "file": "tests/foundation/test_p3_o2_polykinds_simplcore_triad.py",
           "line": 95,
+          "role": "mention",
+          "detail": "mention"
+        },
+        {
+          "file": "tests/foundation/test_p3_o2_rename_cluster_triad.py",
+          "line": 85,
           "role": "mention",
           "detail": "mention"
         },
@@ -19648,7 +19682,7 @@
         },
         {
           "file": "scripts/run_full_testsuite_matrix.py",
-          "line": 187,
+          "line": 188,
           "role": "override",
           "detail": "-Dflag"
         },
@@ -24594,13 +24628,13 @@
         },
         {
           "file": "scripts/run_full_testsuite_matrix.py",
-          "line": 541,
+          "line": 542,
           "role": "override",
           "detail": "-Dflag"
         },
         {
           "file": "scripts/run_full_testsuite_matrix.py",
-          "line": 581,
+          "line": 582,
           "role": "override",
           "detail": "-D=true"
         },
@@ -24850,19 +24884,19 @@
         },
         {
           "file": "scripts/run_full_testsuite_matrix.py",
-          "line": 543,
+          "line": 544,
           "role": "override",
           "detail": "-Dflag"
         },
         {
           "file": "scripts/run_full_testsuite_matrix.py",
-          "line": 591,
+          "line": 592,
           "role": "override",
           "detail": "-Dflag"
         },
         {
           "file": "scripts/run_full_testsuite_matrix.py",
-          "line": 594,
+          "line": 595,
           "role": "override",
           "detail": "-Dflag"
         },
@@ -25360,13 +25394,13 @@
         },
         {
           "file": "scripts/run_full_testsuite_matrix.py",
-          "line": 542,
+          "line": 543,
           "role": "override",
           "detail": "-Dflag"
         },
         {
           "file": "scripts/run_full_testsuite_matrix.py",
-          "line": 583,
+          "line": 584,
           "role": "override",
           "detail": "-D=true"
         },

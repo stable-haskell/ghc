@@ -328,7 +328,10 @@
         "pixel-o2-literate-lhs: remediate parser/rename -O2 literate .lhs failures in frontend/app/Main.hs + triad (bea4e04e1, est 45m / actual 25m, 2026-11-28)",
         "pixel-o2-codegen-run: GrinPointsToEvalDevirtPass repairCapture + KnownHofSpecializePass + T10245/T10246 -O2 parity (9952e2cc0, est 45m / actual 32m, 2026-11-28)",
         "pixel-o2-driver-module: ghc_jvm.py GHC-95379 -o no-entry parity + -v1 chatter gating (9a7cf5723, est 45m / actual 30m, 2026-11-28)",
-        "pixel-rts-rtsopts-link: demo-highlights-build -rtsopts linkage + rts/T25198 heap-cap triad (1e8089928, est 45m / actual 45m, 2026-11-28)"
+        "pixel-rts-rtsopts-link: demo-highlights-build -rtsopts linkage + rts/T25198 heap-cap triad (1e8089928, est 45m / actual 45m, 2026-11-28)",
+        "pixel-validator-perf: Validator SHA-256 content memo (10s->73ms) + Structure fast path (b0dc217e2, est 60m / actual 10m, 2026-11-28)",
+        "pixel-compiler-cold-latency: parallel module pipeline in Compiler Main.java ~16s->~10s (02fb6c195, est 60m / actual 28m, 2026-11-28)",
+        "pixel-o2-rename-shlex: shell-aware shlex.split hc tokenization in matrix runner (34fd95615, est 45m / actual 23m, 2026-11-28)"
       ],
       "engine_pct": 99,
       "evidence": "dynamic: enriched live from docs/reports/testsuite-pixel-normal.json",
@@ -383,7 +386,8 @@
         "mb-canon-suite35: canonical suite35 campaign driver + LLVM bit-count/carry lowering + 10/10 triad (5a0aaf7d4, est 60m / actual 105m, 2026-11-28)",
         "wasmgc-writer-full-depth: check-wasmgc-writer 1024/0 + wasmtime 1038/0 + 27/27 triad (064505ed9, est 45m / actual 28m, 2026-11-28)",
         "mb-native-wasmgc-varshift: Direct Native ARM64/x86_64 + WasmGC variable-shift execution parity + triad (9ddbf0c20, est 60m / actual 33m, 2026-11-28)",
-        "mb-native-wasmgc-wordarith: Direct Native ARM64/x86_64 28-primop Word/Word64/Int64 family + ARM64 remInt# MSUB fix + 23/23 tier2 triad (6f9f3cb48, est 60m / actual 48m, 2026-11-28)"
+        "mb-native-wasmgc-wordarith: Direct Native ARM64/x86_64 28-primop Word/Word64/Int64 family + ARM64 remInt# MSUB fix + 23/23 tier2 triad (6f9f3cb48, est 60m / actual 48m, 2026-11-28)",
+        "mb-native-wasmgc-bitops: Direct Native ARM64+x86_64+WasmGC popCnt/clz/ctz/byteSwap + rt.print_u64 fix (80106a0da, est 60m / actual 32m, 2026-11-28)"
       ],
       "engine_pct": 99,
       "evidence": "207/207 Boot.dll/jar + JSFFI 623/623 + HostVmFfi 518/518 + 6-ISA images + s390x S1 (2e34afc9f) + s390x S2 + ppc64 S2",
@@ -412,7 +416,7 @@
           "dep": "mb-canon-nofib114"
         }
       ],
-      "prod_pct": 88,
+      "prod_pct": 92,
       "sources": [
         "native-hs/canonical-multibackend",
         "native-hs/cil-writer",
@@ -451,9 +455,10 @@
         "stackage-w5a-live-run: StackageCabalParser import: stanzas + -I include-dirs + boot-lib skip + jvmProbe wiring (84e0368ab, est 90m / actual 32m, 2026-11-28)",
         "stackage-w5a-other-extensions: stop enabling other-extensions as global -X flags in StackageBuilder/CabalParser + triad (82bd19d0e, est 45m / actual 25m, 2026-11-28)",
         "stackage-w6-live-corpus: run_stackage_w6_diff HUnit Failures + suite -i dir + CBOR high-bit goldens (6beccb9eb, est 45m / actual 14m, 2026-11-28)",
-        "stackage-w5a-th-unlit: StackageBuilder ghciLoadOpts TH frameworks + -pgmL unlit pin (393466e8e, est 45m / actual 35m, 2026-11-28)"
+        "stackage-w5a-th-unlit: StackageBuilder ghciLoadOpts TH frameworks + -pgmL unlit pin (393466e8e, est 45m / actual 35m, 2026-11-28)",
+        "stackage-w6-cbor-uint64: StackageFfiShims CBOR 8-byte high-bit uint64 + Wave-6 diff corpus (42520b872, est 45m / actual 11m, 2026-11-28)"
       ],
-      "engine_pct": 98,
+      "engine_pct": 99,
       "evidence": "Wave 4 exitcode-stdio-1.0 differential runner landed + stackage-ffi shims",
       "id": "stackage-conformance",
       "invariants": [
@@ -479,7 +484,7 @@
           "dep": "stackage-w5b-aeson-net"
         }
       ],
-      "prod_pct": 96,
+      "prod_pct": 97,
       "sources": [
         "native-hs/stackage-conformance",
         "docs/reports/stackage-914-conformance.json"
