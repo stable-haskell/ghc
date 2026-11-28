@@ -1,0 +1,36 @@
+{
+  "id": "incremental-ast-transform",
+  "tier": 5,
+  "module": "Main",
+  "source": "Main.hs",
+  "variants": [
+    "const-fold",
+    "inline-let"
+  ],
+  "parameters": {
+    "exprs": 4000,
+    "depth": 10
+  },
+  "smoke_parameters": {
+    "exprs": 120,
+    "depth": 4
+  },
+  "parameter_bounds": {
+    "exprs": [
+      10,
+      20000
+    ],
+    "depth": [
+      1,
+      16
+    ]
+  },
+  "dependencies": [
+    "base",
+    "bytestring",
+    "containers"
+  ],
+  "immutable_setup": "expression and depth counts fixed in prepare; per-iteration corpus generation allocates fresh bytes and ASTs",
+  "oracle": "corpus line count matches, direct/folded/inlined evaluations agree exactly, deterministic checksum across runs",
+  "notes": "Incremental byte-stream transformer over a deterministic strict ByteString corpus of prefix-notation arithmetic/let expressions: the corpus is re-chunked into fixed 512-byte slices, reassembled into lines across chunk boundaries, parsed to a persistent Expr AST, rewritten by constant folding plus single-use let inlining, and evaluated three ways that must agree."
+}

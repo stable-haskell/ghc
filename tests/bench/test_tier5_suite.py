@@ -167,9 +167,9 @@ class SmokeArgvTests(unittest.TestCase):
 
 
 class ManifestTests(unittest.TestCase):
-    def test_tier5_manifest_loads_with_eleven_families(self) -> None:
+    def test_tier5_manifest_loads_with_thirteen_families(self) -> None:
         manifest = R.load_tier5_manifest()
-        self.assertEqual(len(manifest.get("families", [])), 11)
+        self.assertEqual(len(manifest.get("families", [])), 13)
 
     def test_blocked_family_maps_to_skip(self) -> None:
         manifest = R.load_tier5_manifest()
@@ -179,7 +179,7 @@ class ManifestTests(unittest.TestCase):
     def test_runnable_families_have_schema_and_small_smoke(self) -> None:
         manifest = R.load_tier5_manifest()
         runnable = [(f, b) for f, b in R.runnable_families(manifest) if b is not None]
-        self.assertEqual(len(runnable), 10)
+        self.assertEqual(len(runnable), 12)
         for family, bench in runnable:
             for key in ("id", "tier", "variants", "parameters", "smoke_parameters", "dependencies"):
                 self.assertIn(key, bench, f"{family['id']} missing {key}")
@@ -230,10 +230,10 @@ class OutDirTests(unittest.TestCase):
 
 
 class LayerSelectionTests(unittest.TestCase):
-    def test_layer_1_selects_six_families(self) -> None:
+    def test_layer_1_selects_eight_families(self) -> None:
         manifest = R.load_tier5_manifest()
         fams = R.select_families(manifest, "1")
-        self.assertEqual(len(fams), 6)
+        self.assertEqual(len(fams), 8)
         for family, _ in fams:
             self.assertEqual(family["layer"], 1)
 
@@ -249,7 +249,7 @@ class LayerSelectionTests(unittest.TestCase):
         manifest = R.load_tier5_manifest()
         fams = R.select_families(manifest, "all")
         ids = [f["id"] for f, _ in fams]
-        self.assertEqual(len(fams), 10)
+        self.assertEqual(len(fams), 12)
         self.assertNotIn("aeson-megaparsec", ids)
 
     def test_include_blocked_reports_skip_never_build(self) -> None:
@@ -257,7 +257,7 @@ class LayerSelectionTests(unittest.TestCase):
         fams = R.select_families(manifest, "all", include_blocked=True)
         blocked = {f["id"]: b for f, b in fams if b is None}
         self.assertEqual(set(blocked), {"aeson-megaparsec"})
-        self.assertEqual(len(fams), 11)
+        self.assertEqual(len(fams), 13)
 
     def test_single_family_selection(self) -> None:
         manifest = R.load_tier5_manifest()
@@ -283,18 +283,18 @@ class ListModeTests(unittest.TestCase):
             code = R.main(argv)
         return code, buf.getvalue()
 
-    def test_list_all_reports_ten_runnable(self) -> None:
+    def test_list_all_reports_twelve_runnable(self) -> None:
         code, out = self.run_main_capturing(["--mode", "list"])
         self.assertEqual(code, 0)
         lines = [line for line in out.splitlines() if line.startswith("FAMILY ")]
-        self.assertEqual(len(lines), 10)
+        self.assertEqual(len(lines), 12)
         self.assertNotIn("aeson-megaparsec", out)
 
-    def test_list_layer_1_reports_six(self) -> None:
+    def test_list_layer_1_reports_eight(self) -> None:
         code, out = self.run_main_capturing(["--mode", "list", "--layer", "1"])
         self.assertEqual(code, 0)
         lines = [line for line in out.splitlines() if line.startswith("FAMILY ")]
-        self.assertEqual(len(lines), 6)
+        self.assertEqual(len(lines), 8)
         self.assertTrue(all("layer=1" in line for line in lines))
 
     def test_list_layer_2_reports_four(self) -> None:

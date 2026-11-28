@@ -1,0 +1,35 @@
+{
+  "id": "graph-shortest-path",
+  "tier": 5,
+  "module": "Main",
+  "source": "Main.hs",
+  "variants": [
+    "dijkstra",
+    "bellman-ford"
+  ],
+  "parameters": {
+    "nodes": 3000,
+    "edges_per_node": 4
+  },
+  "smoke_parameters": {
+    "nodes": 120,
+    "edges_per_node": 3
+  },
+  "parameter_bounds": {
+    "nodes": [
+      8,
+      10000
+    ],
+    "edges_per_node": [
+      1,
+      8
+    ]
+  },
+  "dependencies": [
+    "base",
+    "containers"
+  ],
+  "immutable_setup": "node and edge counts fixed in prepare; per-iteration graph generation allocates fresh maps",
+  "oracle": "Dijkstra (Set heap) and Bellman-Ford distances agree exactly on every iteration, all nodes reachable, deterministic checksum across runs",
+  "notes": "Deterministic sparse directed weighted graphs with non-negative weights over a persistent IntMap adjacency map: a Hamiltonian chain guarantees reachability plus seeded jump edges. Both algorithms solve the same single-source problem every iteration and must agree, so both variants share one deterministic checksum."
+}

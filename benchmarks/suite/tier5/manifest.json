@@ -149,6 +149,51 @@
       ]
     },
     {
+      "id": "graph-shortest-path",
+      "tier": 5,
+      "layer": 1,
+      "path": "layer1/graph-shortest-path",
+      "variants": [
+        "dijkstra",
+        "bellman-ford"
+      ],
+      "parameters": {
+        "nodes": 3000,
+        "edges_per_node": 4
+      },
+      "smoke_parameters": {
+        "nodes": 120,
+        "edges_per_node": 3
+      },
+      "dependencies": [
+        "base",
+        "containers"
+      ]
+    },
+    {
+      "id": "incremental-ast-transform",
+      "tier": 5,
+      "layer": 1,
+      "path": "layer1/incremental-ast-transform",
+      "variants": [
+        "const-fold",
+        "inline-let"
+      ],
+      "parameters": {
+        "exprs": 4000,
+        "depth": 10
+      },
+      "smoke_parameters": {
+        "exprs": 120,
+        "depth": 4
+      },
+      "dependencies": [
+        "base",
+        "bytestring",
+        "containers"
+      ]
+    },
+    {
       "id": "pandoc-doc-convert",
       "tier": 5,
       "layer": 2,
