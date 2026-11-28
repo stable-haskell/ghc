@@ -1,6 +1,6 @@
 # STACKAGE-DASHBOARD — 71-package, eight-variant build & telemetry status
 
-Generated 2026-11-28 21:59 UTC; sources `docs/reports/stackage-matrix-runs.json` + `docs/reports/stackage-914-conformance.json`.
+Generated 2026-11-28 22:03 UTC; sources `docs/reports/stackage-matrix-runs.json` + `docs/reports/stackage-914-conformance.json`.
 
 Canonical variants (from `scripts/compiler_variants.py`, `VARIANT_ORDER`; all in principle cross-compilers): stock (Stock); stock-stable-ghc (Stable GHC); ghc-ng-ncg (ghc-ng NCG); ghc-ng-llvm (ghc-ng LLVM); temurin-jar (Temurin .jar); temurin-ncg (Temurin NCG); temurin-llvm (Temurin LLVM); graal-jar (Graal .jar) (`stock` is the ground-truth oracle column).
 

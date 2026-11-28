@@ -1,6 +1,6 @@
 # GHC-JVM Project Dashboard
 
-HEAD `2b5549e5d` - master - Generated 2026-11-28 21:59 UTC.
+HEAD `aa28683f4` - master - Generated 2026-11-28 22:03 UTC.
 
 Sibling views: `perf-dashboard.html`, `estimation-dashboard.html`, `testsuite-pixel-normal.html`, `PERF-DASHBOARD.md`, `FLAG-SPRAWL-AUDIT.md`.
 
@@ -10,11 +10,11 @@ Sibling views: `perf-dashboard.html`, `estimation-dashboard.html`, `testsuite-pi
 - Upstream testsuite: 5,729/7,776 stock-passing (73.7%) on normal (-O0)
 - Island consolidation: 228 -> 12 dirs (100.0% retired)
 - TODO: 148 / 180 (82.2% [x]); flags: 126 permanent, 257 slated for retirement
-- Fleet: 237 commits / 24h; 26 worktrees tracked
+- Fleet: 239 commits / 24h; 26 worktrees tracked
 
 ## Commit Velocity (Hourly)
 
-Last 24h: 237 commits; 7d: 1033; 14d: 1289; 28d: 1876; 56d: 5375; Since 2026-08-20: 7,908 commits; peak 203/hr at 2026-09-21T20.
+Last 24h: 239 commits; 7d: 1036; 14d: 1292; 28d: 1879; 56d: 5378; Since 2026-08-20: 7,911 commits; peak 203/hr at 2026-09-21T20.
 
 
 ## Tracks (Engine % | Prod ghc and Corpus %)
@@ -103,6 +103,9 @@ Capacity and priority: P0 unblockers: 0 slices (0 IN_FLIGHT, 0 READY_PARALLEL); 
 
 ## Recent master Landings
 
+- `aa28683f4` 2026-11-29 06:45 [PIXEL] Batch 73 Slot 7 (testsuite-pixel): identity-stable no-op opt passes for -O2 concurrent/deSugar timeouts
+- `edf3fd35c` 2026-11-29 06:41 [PIXEL] Batch 74 Slot 5 (testsuite-pixel): fix nested-basename JUnit boot1..3 ingest mapping
+- `c4bdd4f0e` 2026-11-29 06:59 [GEN] dashboard: calibrate Batch 73 slices & ingest darwin-3 threaded2/ghci-opt (19 runs)
 - `2b5549e5d` 2026-11-29 06:37 [GEN] dashboards: 06:35 JST unified 6-dashboard refresh (--probe-remotes)
 - `0857674f2` 2026-11-29 05:59 [GEN] Batch 73 Slot 11 (higher-order-pap, P2): box-actual HOF specialization
 - `51c503e85` 2026-11-29 06:02 [CAS/IR] Batch 73 Slot 10: ghcd daemon and shared CAS -j1 == -j8 determinism
@@ -136,9 +139,6 @@ Capacity and priority: P0 unblockers: 0 slices (0 IN_FLIGHT, 0 READY_PARALLEL); 
 - `f3e4c0568` 2026-11-29 02:36 [GEN] dashboards: 02:35 JST unified 6-dashboard refresh (--probe-remotes)
 - `fe56251eb` 2026-11-29 02:21 [PERF] Batch 68 Slot 12 (stackage-conformance): Wave-6 differential package test-suite execution
 - `b27c71f06` 2026-11-29 02:07 [MULTIBACKEND] Batch 67 Slot 10 (User-Promoted #1 + NCG/LLVM): bit-for-bit reproducible -jN objects, archives and native/LLVM links
-- `82c60ade3` 2026-11-29 02:14 [GEN] Batch 68 Slot 9: extend tier5 with lsm-sorted-run-merge + huffman-codec-roundtrip
-- `6d08558ea` 2026-11-29 02:16 [STACKAGE] dist(ghcup-channel): verified ghcup YAML metadata channel for relocatable archives
-- `3344562e1` 2026-11-29 02:07 [GEN] dashboard: calibrate 5 Batch 67 slices & promote ncg-image-writer-depth to DONE
 
 ## Dependency Graph
 
@@ -210,18 +210,21 @@ flowchart LR
 
 ## Estimated Timeline (Gantt)
 
-Est. makespan: 1.1h (done ~2026-11-28 23:02 UTC); total work: 2.5h; effective parallelism: 2.4x; model: 6 Local L/M, 1 Build Lock, 2 Remote -j8.
+Est. makespan: 1.1h (done ~2026-11-28 23:06 UTC); total work: 2.5h; effective parallelism: 2.4x; model: 6 Local L/M, 1 Build Lock, 2 Remote -j8.
 
 Estimate calibration: 0.67x median actual/est over 176 samples (MAE 21.1m); calibrated ETA ~0.7h.
 
-- mstg-multibackend/mb-dotnet: -1h19m -> +0h05m on Local-1 [P1 M 19m (raw 30m · M 0.64x)]
-- testsuite-pixel/pixel-triage: -1h19m -> +0h05m on Local-2 [P1 M 19m (raw 30m · M 0.64x)]
+- mstg-multibackend/mb-dotnet: -1h23m -> +0h05m on Local-1 [P1 M 19m (raw 30m · M 0.64x)]
+- testsuite-pixel/pixel-triage: -1h23m -> +0h05m on Local-2 [P1 M 19m (raw 30m · M 0.64x)]
 - closed-loop-remediation/rem-p2-perf-sub2x: +0h00m -> +0h26m on Local-3 [P2 M 26m (raw 40m · M 0.64x)]
 - closed-loop-remediation/rem-p3-pixel-clusters: +0h00m -> +0h22m on Local-4 [P2 M 22m (raw 35m · M 0.64x)]
 - stackage-conformance/stackage-w6-full-diff: +0h00m -> +1h03m on Remote-1 [P2 X 63m (raw 90m · X 0.70x)] [critical]
 
 ## Recent master Landings
 
+- `aa28683f4` 2026-11-29 06:45 [PIXEL] Batch 73 Slot 7 (testsuite-pixel): identity-stable no-op opt passes for -O2 concurrent/deSugar timeouts
+- `edf3fd35c` 2026-11-29 06:41 [PIXEL] Batch 74 Slot 5 (testsuite-pixel): fix nested-basename JUnit boot1..3 ingest mapping
+- `c4bdd4f0e` 2026-11-29 06:59 [GEN] dashboard: calibrate Batch 73 slices & ingest darwin-3 threaded2/ghci-opt (19 runs)
 - `2b5549e5d` 2026-11-29 06:37 [GEN] dashboards: 06:35 JST unified 6-dashboard refresh (--probe-remotes)
 - `0857674f2` 2026-11-29 05:59 [GEN] Batch 73 Slot 11 (higher-order-pap, P2): box-actual HOF specialization
 - `51c503e85` 2026-11-29 06:02 [CAS/IR] Batch 73 Slot 10: ghcd daemon and shared CAS -j1 == -j8 determinism
@@ -255,9 +258,6 @@ Estimate calibration: 0.67x median actual/est over 176 samples (MAE 21.1m); cali
 - `f3e4c0568` 2026-11-29 02:36 [GEN] dashboards: 02:35 JST unified 6-dashboard refresh (--probe-remotes)
 - `fe56251eb` 2026-11-29 02:21 [PERF] Batch 68 Slot 12 (stackage-conformance): Wave-6 differential package test-suite execution
 - `b27c71f06` 2026-11-29 02:07 [MULTIBACKEND] Batch 67 Slot 10 (User-Promoted #1 + NCG/LLVM): bit-for-bit reproducible -jN objects, archives and native/LLVM links
-- `82c60ade3` 2026-11-29 02:14 [GEN] Batch 68 Slot 9: extend tier5 with lsm-sorted-run-merge + huffman-codec-roundtrip
-- `6d08558ea` 2026-11-29 02:16 [STACKAGE] dist(ghcup-channel): verified ghcup YAML metadata channel for relocatable archives
-- `3344562e1` 2026-11-29 02:07 [GEN] dashboard: calibrate 5 Batch 67 slices & promote ncg-image-writer-depth to DONE
 
 ## Remote Hosts
 
