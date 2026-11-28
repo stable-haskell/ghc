@@ -1768,6 +1768,71 @@
       "started_at": "2026-11-28T22:24:23+09:00",
       "status": "completed",
       "track_id": "testsuite-pixel"
+    },
+    {
+      "actual_min": 27,
+      "completed_at": "2026-11-28T22:55:14+09:00",
+      "delta_min": -33,
+      "est_min": 60,
+      "notes": "Direct Native ARM64+x86_64 + WasmGC 6-primop ByteArray/MutableByteArray parity + triad (86fd4cdcf)",
+      "ratio": 0.45,
+      "resource_class": "M",
+      "slice_id": "mb-native-wasmgc-arrays",
+      "started_at": "2026-11-28T22:28:46+09:00",
+      "status": "completed",
+      "track_id": "mstg-multibackend"
+    },
+    {
+      "actual_min": 13,
+      "completed_at": "2026-11-28T23:04:02+09:00",
+      "delta_min": -32,
+      "est_min": 45,
+      "notes": "Wire upstream runtests.py + ingest --from-runtests across all 8 canonical compiler variants + triad (e47527cba)",
+      "ratio": 0.29,
+      "resource_class": "M",
+      "slice_id": "upstream-runtests-8variants",
+      "started_at": "2026-11-28T22:50:58+09:00",
+      "status": "completed",
+      "track_id": "testsuite-pixel"
+    },
+    {
+      "actual_min": 37,
+      "completed_at": "2026-11-28T23:05:57+09:00",
+      "delta_min": -23,
+      "est_min": 60,
+      "notes": "Honor --jobs with canonical parallel cut-point wave checker (-j1..-jN bit-identical digests) + triad (03d0eb5ec)",
+      "ratio": 0.62,
+      "resource_class": "H",
+      "slice_id": "reproducible-jn-determinism",
+      "started_at": "2026-11-28T22:28:46+09:00",
+      "status": "completed",
+      "track_id": "pkgcas-v2-distributed"
+    },
+    {
+      "actual_min": 10,
+      "completed_at": "2026-11-28T23:06:07+09:00",
+      "delta_min": -35,
+      "est_min": 45,
+      "notes": "Make installed unit stores, package.conf.d & bootlib metadata ${dbroot}-relocatable + triad (4058aef69)",
+      "ratio": 0.22,
+      "resource_class": "M",
+      "slice_id": "relocatable-dbroot-unit-stores",
+      "started_at": "2026-11-28T22:56:35+09:00",
+      "status": "completed",
+      "track_id": "pkgcas-v2-distributed"
+    },
+    {
+      "actual_min": 17,
+      "completed_at": "2026-11-28T23:07:46+09:00",
+      "delta_min": -28,
+      "est_min": 45,
+      "notes": "Wire ghc_testsuite_target_wrapper + compiler_adapter for Temurin/Graal extensionless JARs + triad (6c3dc6c08)",
+      "ratio": 0.38,
+      "resource_class": "M",
+      "slice_id": "target-wrapper-temurin-graal",
+      "started_at": "2026-11-28T22:50:58+09:00",
+      "status": "completed",
+      "track_id": "testsuite-pixel"
     }
   ],
   "schema": "estimate-calibration.v1"

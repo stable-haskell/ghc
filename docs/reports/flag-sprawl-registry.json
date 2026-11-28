@@ -376,7 +376,7 @@
         },
         {
           "file": "native-hs/codegen/MstgToArm64Atoms.hs",
-          "line": 987,
+          "line": 1130,
           "role": "read",
           "detail": "flag"
         },
@@ -388,7 +388,7 @@
         },
         {
           "file": "native-hs/codegen/MstgToX86_64Atoms.hs",
-          "line": 966,
+          "line": 1098,
           "role": "read",
           "detail": "flag"
         },
@@ -2220,19 +2220,19 @@
       "defining": [
         {
           "file": "scripts/ghc_testsuite_compiler_adapter.py",
-          "line": 51,
+          "line": 54,
           "role": "mention",
           "detail": "mention"
         },
         {
           "file": "scripts/ghc_testsuite_compiler_adapter.py",
-          "line": 51,
+          "line": 54,
           "role": "set",
           "detail": "set"
         },
         {
           "file": "scripts/ghc_testsuite_compiler_adapter.py",
-          "line": 432,
+          "line": 465,
           "role": "mention",
           "detail": "mention"
         },
@@ -2888,13 +2888,13 @@
       "defining": [
         {
           "file": "scripts/ghc_testsuite_compiler_adapter.py",
-          "line": 314,
+          "line": 344,
           "role": "mention",
           "detail": "mention"
         },
         {
           "file": "scripts/ghc_testsuite_compiler_adapter.py",
-          "line": 314,
+          "line": 344,
           "role": "set",
           "detail": "set"
         },
@@ -5354,7 +5354,7 @@
       "defining": [
         {
           "file": "scripts/ghc_testsuite_compiler_adapter.py",
-          "line": 55,
+          "line": 58,
           "role": "mention",
           "detail": "mention"
         },
@@ -7542,55 +7542,55 @@
         },
         {
           "file": "scripts/build_relocatable_archive.py",
-          "line": 94,
+          "line": 132,
           "role": "mention",
           "detail": "mention"
         },
         {
           "file": "scripts/build_relocatable_archive.py",
-          "line": 98,
+          "line": 136,
           "role": "mention",
           "detail": "mention"
         },
         {
           "file": "scripts/build_relocatable_archive.py",
-          "line": 98,
+          "line": 136,
           "role": "set",
           "detail": "set"
         },
         {
           "file": "scripts/build_relocatable_archive.py",
-          "line": 114,
+          "line": 152,
           "role": "mention",
           "detail": "mention"
         },
         {
           "file": "scripts/build_relocatable_archive.py",
-          "line": 117,
+          "line": 155,
           "role": "mention",
           "detail": "mention"
         },
         {
           "file": "scripts/build_relocatable_archive.py",
-          "line": 126,
+          "line": 164,
           "role": "mention",
           "detail": "mention"
         },
         {
           "file": "scripts/build_relocatable_archive.py",
-          "line": 140,
+          "line": 178,
           "role": "mention",
           "detail": "mention"
         },
         {
           "file": "scripts/build_relocatable_archive.py",
-          "line": 281,
+          "line": 643,
           "role": "mention",
           "detail": "mention"
         },
         {
           "file": "scripts/build_relocatable_archive.py",
-          "line": 282,
+          "line": 644,
           "role": "mention",
           "detail": "mention"
         },
@@ -9368,7 +9368,7 @@
       "defining": [
         {
           "file": "scripts/ghc_testsuite_compiler_adapter.py",
-          "line": 54,
+          "line": 57,
           "role": "mention",
           "detail": "mention"
         },
@@ -11492,7 +11492,7 @@
         },
         {
           "file": "scripts/ghc_testsuite_compiler_adapter.py",
-          "line": 306,
+          "line": 336,
           "role": "mention",
           "detail": "mention"
         },
@@ -12956,7 +12956,7 @@
         },
         {
           "file": "scripts/ghc_testsuite_compiler_adapter.py",
-          "line": 52,
+          "line": 55,
           "role": "mention",
           "detail": "mention"
         },
@@ -12992,7 +12992,7 @@
         },
         {
           "file": "scripts/ghc_testsuite_target_wrapper.py",
-          "line": 53,
+          "line": 59,
           "role": "mention",
           "detail": "mention"
         },
@@ -13080,7 +13080,7 @@
       "defining": [
         {
           "file": "scripts/ghc_testsuite_compiler_adapter.py",
-          "line": 53,
+          "line": 56,
           "role": "mention",
           "detail": "mention"
         },
@@ -13524,13 +13524,13 @@
         },
         {
           "file": "scripts/ghc_testsuite_target_wrapper.py",
-          "line": 9,
+          "line": 15,
           "role": "mention",
           "detail": "mention"
         },
         {
           "file": "scripts/ghc_testsuite_target_wrapper.py",
-          "line": 55,
+          "line": 61,
           "role": "mention",
           "detail": "mention"
         },
@@ -15338,7 +15338,7 @@
         },
         {
           "file": "scripts/ghc_testsuite_compiler_adapter.py",
-          "line": 305,
+          "line": 335,
           "role": "mention",
           "detail": "mention"
         }
@@ -15372,43 +15372,43 @@
         },
         {
           "file": "scripts/build_platform_installers_provenance.py",
-          "line": 101,
+          "line": 155,
           "role": "mention",
           "detail": "mention"
         },
         {
           "file": "scripts/build_platform_installers_provenance.py",
-          "line": 107,
+          "line": 161,
           "role": "mention",
           "detail": "mention"
         },
         {
           "file": "scripts/build_platform_installers_provenance.py",
-          "line": 302,
+          "line": 356,
           "role": "mention",
           "detail": "mention"
         },
         {
           "file": "scripts/build_platform_installers_provenance.py",
-          "line": 327,
+          "line": 381,
           "role": "mention",
           "detail": "mention"
         },
         {
           "file": "scripts/build_platform_installers_provenance.py",
-          "line": 337,
+          "line": 391,
           "role": "mention",
           "detail": "mention"
         },
         {
           "file": "scripts/build_platform_installers_provenance.py",
-          "line": 425,
+          "line": 483,
           "role": "mention",
           "detail": "mention"
         },
         {
           "file": "scripts/build_platform_installers_provenance.py",
-          "line": 428,
+          "line": 486,
           "role": "mention",
           "detail": "mention"
         }
@@ -15704,67 +15704,67 @@
         },
         {
           "file": "scripts/run_upstream_runtests.py",
-          "line": 327,
+          "line": 434,
           "role": "read",
           "detail": "get"
         },
         {
           "file": "scripts/run_upstream_runtests.py",
-          "line": 333,
+          "line": 440,
           "role": "mention",
           "detail": "shell-ref"
         },
         {
           "file": "scripts/run_upstream_runtests.py",
-          "line": 341,
+          "line": 448,
           "role": "mention",
           "detail": "mention"
         },
         {
           "file": "scripts/run_upstream_runtests.py",
-          "line": 350,
+          "line": 457,
           "role": "mention",
           "detail": "shell-ref"
         },
         {
           "file": "scripts/run_upstream_runtests.py",
-          "line": 351,
+          "line": 458,
           "role": "mention",
           "detail": "shell-ref"
         },
         {
           "file": "scripts/run_upstream_runtests.py",
-          "line": 605,
+          "line": 718,
           "role": "mention",
           "detail": "mention"
         },
         {
           "file": "scripts/run_upstream_runtests.py",
-          "line": 610,
+          "line": 723,
           "role": "read",
           "detail": "get"
         },
         {
           "file": "scripts/run_upstream_runtests.py",
-          "line": 611,
+          "line": 724,
           "role": "mention",
           "detail": "shell-ref"
         },
         {
           "file": "scripts/run_upstream_runtests.py",
-          "line": 890,
+          "line": 1016,
           "role": "read",
           "detail": "get"
         },
         {
           "file": "scripts/run_upstream_runtests.py",
-          "line": 920,
+          "line": 1048,
           "role": "mention",
           "detail": "mention"
         },
         {
           "file": "scripts/run_upstream_runtests.py",
-          "line": 927,
+          "line": 1055,
           "role": "mention",
           "detail": "mention"
         },
@@ -24666,13 +24666,13 @@
         },
         {
           "file": "scripts/ghc_testsuite_target_wrapper.py",
-          "line": 189,
+          "line": 215,
           "role": "override",
           "detail": "-D=true"
         },
         {
           "file": "scripts/ghc_testsuite_target_wrapper.py",
-          "line": 228,
+          "line": 254,
           "role": "override",
           "detail": "-D=true"
         },
@@ -24916,19 +24916,19 @@
         },
         {
           "file": "scripts/ghc_testsuite_target_wrapper.py",
-          "line": 190,
+          "line": 216,
           "role": "override",
           "detail": "-D=PATH"
         },
         {
           "file": "scripts/ghc_testsuite_target_wrapper.py",
-          "line": 234,
+          "line": 260,
           "role": "override",
           "detail": "-Dflag"
         },
         {
           "file": "scripts/ghc_testsuite_target_wrapper.py",
-          "line": 237,
+          "line": 263,
           "role": "override",
           "detail": "-Dflag"
         },
@@ -25432,13 +25432,13 @@
         },
         {
           "file": "scripts/ghc_testsuite_target_wrapper.py",
-          "line": 189,
+          "line": 215,
           "role": "override",
           "detail": "-D=true"
         },
         {
           "file": "scripts/ghc_testsuite_target_wrapper.py",
-          "line": 230,
+          "line": 256,
           "role": "override",
           "detail": "-D=true"
         },

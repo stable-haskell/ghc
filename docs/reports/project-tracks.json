@@ -347,7 +347,9 @@
         "pixel-multimod-missing-top: fail closed SKIPPED:MISSING_TOP_MODULE on multimod missing tops + 19/19 triad (c2d49c91a, est 45m / actual 52m, 2026-11-28)",
         "pixel-unified-way-head-chips: render WAY_GROUP_SHORT_FLAGS chips in unified way headers + triad (bcfac69ee, est 30m / actual 4m, 2026-11-28)",
         "pixel-concurrent-o2-admission-cache: cache defined-key universe across Admission refused verdicts + concurrent O2 triad (9eaa4b32d, est 45m / actual 50m, 2026-11-28)",
-        "pixel-rename-compile-multiroot: remediate rename FAIL:COMPILE multi-root cluster + triad (646f821ff, est 45m / actual 30m, 2026-11-28)"
+        "pixel-rename-compile-multiroot: remediate rename FAIL:COMPILE multi-root cluster + triad (646f821ff, est 45m / actual 30m, 2026-11-28)",
+        "upstream-runtests-8variants: wire upstream runtests.py + ingest --from-runtests across 8 variants + triad (e47527cba, est 45m / actual 13m, 2026-11-28)",
+        "target-wrapper-temurin-graal: ghc_testsuite_target_wrapper Temurin/Graal extensionless JAR support + triad (6c3dc6c08, est 45m / actual 17m, 2026-11-28)"
       ],
       "engine_pct": 99,
       "evidence": "dynamic: enriched live from docs/reports/testsuite-pixel-normal.json",
@@ -404,7 +406,8 @@
         "mb-native-wasmgc-varshift: Direct Native ARM64/x86_64 + WasmGC variable-shift execution parity + triad (9ddbf0c20, est 60m / actual 33m, 2026-11-28)",
         "mb-native-wasmgc-wordarith: Direct Native ARM64/x86_64 28-primop Word/Word64/Int64 family + ARM64 remInt# MSUB fix + 23/23 tier2 triad (6f9f3cb48, est 60m / actual 48m, 2026-11-28)",
         "mb-native-wasmgc-bitops: Direct Native ARM64+x86_64+WasmGC popCnt/clz/ctz/byteSwap + rt.print_u64 fix (80106a0da, est 60m / actual 32m, 2026-11-28)",
-        "mb-native-wasmgc-spectral-fp: Direct Native ARM64+x86_64 + WasmGC Double# spectral parity (61828216f, est 60m / actual 50m, 2026-11-28)"
+        "mb-native-wasmgc-spectral-fp: Direct Native ARM64+x86_64 + WasmGC Double# spectral parity (61828216f, est 60m / actual 50m, 2026-11-28)",
+        "mb-native-wasmgc-arrays: Direct Native ARM64+x86_64 + WasmGC ByteArray#/MutableByteArray# parity + triad (86fd4cdcf, est 60m / actual 27m, 2026-11-28)"
       ],
       "engine_pct": 99,
       "evidence": "207/207 Boot.dll/jar + JSFFI 623/623 + HostVmFfi 518/518 + 6-ISA images + s390x S1 (2e34afc9f) + s390x S2 + ppc64 S2",
@@ -1019,7 +1022,9 @@
         "Slice 15: Remote batch index, signed tombstone GC & invariant audit (926d2d595)",
         "Slice 16: Self-healing mirror fallback, streaming repair & canonical SLSA/in-toto provenance (0806ededa)",
         "Slice 17: Canonical trained-dictionary compression, bomb ceiling & corrupt-stream fuzz (93fa7be10)",
-        "DeclSCC Slice 13: 1,000-module Stackage-scale SCC/backpack replay + .hie symbol cache (51384b393)"
+        "DeclSCC Slice 13: 1,000-module Stackage-scale SCC/backpack replay + .hie symbol cache (51384b393)",
+        "relocatable-dbroot-unit-stores: ${dbroot}-relocatable unit stores & bootlib metadata + triad (4058aef69, est 45m / actual 10m, 2026-11-28)",
+        "reproducible-jn-determinism: honor --jobs canonical parallel wave checker (-N8 == -N1 digests) + triad (03d0eb5ec, est 60m / actual 37m, 2026-11-28)"
       ],
       "missing_to_100": [
         {

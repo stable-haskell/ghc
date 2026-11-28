@@ -1,6 +1,6 @@
 # GHC-JVM Project Dashboard
 
-HEAD `260181df0` - master - Generated 2026-11-28 14:13 UTC.
+HEAD `03d0eb5ec` - master - Generated 2026-11-28 14:33 UTC.
 
 Sibling views: `perf-dashboard.html`, `estimation-dashboard.html`, `testsuite-pixel-normal.html`, `PERF-DASHBOARD.md`, `FLAG-SPRAWL-AUDIT.md`.
 
@@ -10,11 +10,11 @@ Sibling views: `perf-dashboard.html`, `estimation-dashboard.html`, `testsuite-pi
 - Upstream testsuite: 5,729/7,776 stock-passing (73.7%) on normal (-O0)
 - Island consolidation: 228 -> 12 dirs (100.0% retired)
 - TODO: 144 / 180 (80.0% [x]); flags: 124 permanent, 257 slated for retirement
-- Fleet: 313 commits / 24h; 25 worktrees tracked
+- Fleet: 303 commits / 24h; 25 worktrees tracked
 
 ## Commit Velocity (Hourly)
 
-Last 24h: 313 commits; 7d: 1045; 14d: 1252; 28d: 1926; 56d: 5324; Since 2026-08-20: 7,835 commits; peak 203/hr at 2026-09-21T20.
+Last 24h: 303 commits; 7d: 1051; 14d: 1258; 28d: 1932; 56d: 5330; Since 2026-08-20: 7,841 commits; peak 203/hr at 2026-09-21T20.
 
 
 ## Tracks (Engine % | Prod ghc and Corpus %)
@@ -111,6 +111,12 @@ Capacity and priority: P0 unblockers: 0 slices (0 IN_FLIGHT, 0 READY_PARALLEL); 
 
 ## Recent master Landings
 
+- `03d0eb5ec` 2026-11-28 23:05 [PERF] Slot 10 (reproducible -jN): honor --jobs with a canonical parallel wave checker + triad
+- `6c3dc6c08` 2026-11-28 23:06 [PIXEL] testsuite-pixel: report Temurin/Graal JVM variant across target wrapper
+- `86fd4cdcf` 2026-11-28 22:54 [MULTIBACKEND] Slot 7: direct native + WasmGC heap byte-array parity with arrays triad
+- `e47527cba` 2026-11-28 23:03 [PIXEL] testsuite-pixel: wire upstream runtests + ingest across canonical 8 variants
+- `4058aef69` 2026-11-28 23:05 [GEN] Slot 2 (Spare Slot): relocatable ${dbroot} unit stores + reinstallable boot libs
+- `aa5935021` 2026-11-28 23:14 [GEN] dashboards: fix estimation-dashboard.json trailing backslash-n bug and live-probe project remotes
 - `260181df0` 2026-11-28 22:56 [GEN] dashboard: refresh sprawl audit + calibrate Batch 62 slot 2
 - `646f821ff` 2026-11-28 22:53 [PERF] Slot 2 (testsuite-pixel, P1/Wave-1): Remediate rename FAIL:COMPILE multi-root cluster + triad
 - `a7cebe8fb` 2026-11-28 22:50 [GEN] dashboard: calibrate Batch 62 slots 5 and 9 (3 slices)
@@ -141,12 +147,6 @@ Capacity and priority: P0 unblockers: 0 slices (0 IN_FLIGHT, 0 READY_PARALLEL); 
 - `7f3661bbc` 2026-11-28 21:43 [CONSOLIDATION] dashboard: fix GHC_PATHS flag-sprawl drift + calibrate Batch 60 (7 slices)
 - `9e4cca6ff` 2026-11-28 21:27 [PIXEL] testsuite-pixel: Lane 53 conformance card + uniform summaries
 - `110ae697d` 2026-11-28 21:36 [PERF] ops: add 24h perf-snapshot freshness watchdog to audit_token_burn.py
-- `96fc9659b` 2026-11-28 21:04 [PERF] Slot 10 (testsuite-pixel, P1/Wave-1): stage snapshot-absent TH boot inventory + triad
-- `c50b164ad` 2026-11-28 20:48 [PIXEL] Slot 9 (testsuite-pixel, P1/P3): align matrix stderr normalizer with upstream testlib + triad
-- `61828216f` 2026-11-28 20:39 [PERF] Slot 7 (mstg-multibackend, P1/Wave-1): Direct Native + WasmGC Floating-Point / Tier-2 spectral parity (INV-TEST-004)
-- `307d7da39` 2026-11-28 20:43 [PERF] Slot 6 (stackage-conformance, P1/Wave-1): synthesize ghc-paths configure -D defines + triad
-- `b3f38fcea` 2026-11-28 20:54 [PIXEL] Slot 5 (testsuite-pixel, P1): ingest darwin-4 jvm-temurin/normal b56 + backlog + triad
-- `f27064f9f` 2026-11-28 21:25 [PIXEL] Slot 2 (testsuite-pixel, P1/P3): remediate memcmp/memchr lowering-chain gap + triad
 
 ## Dependency Graph
 
@@ -212,33 +212,39 @@ flowchart LR
     classDef doneC fill:#dcfce7,stroke:#16a34a,color:#166534
     classDef workC fill:#fef3c7,stroke:#d97706,color:#92400e
     class cas-declscc ccs-profiling pure-th zero-io-pkg-cas ghcd-daemon qual-consolidation jvm-performance flagship-apps done-core-jvm-rts done-resumable-irs done-llvm-bitcode-got done-direct-native-images done-artifact-abi done-host-vm-ffi done-perf-provenance-auditor done-transcript-archiver doneC
-    class closed-loop-remediation jvm-performance mstg-multibackend ncg-image-writer-depth stackage-conformance testsuite-pixel workC
+    class ccs-profiling closed-loop-remediation jvm-performance mstg-multibackend ncg-image-writer-depth stackage-conformance testsuite-pixel workC
 ```
 
 
 ## Estimated Timeline (Gantt)
 
-Est. makespan: 2.6h (done ~2026-11-28 16:52 UTC); total work: 9.6h; effective parallelism: 3.6x; model: 6 Local L/M, 1 Build Lock, 2 Remote -j8.
+Est. makespan: 2.6h (done ~2026-11-28 17:10 UTC); total work: 9.5h; effective parallelism: 3.6x; model: 6 Local L/M, 1 Build Lock, 2 Remote -j8.
 
-Estimate calibration: 0.73x median actual/est over 136 samples (MAE 19.9m); calibrated ETA ~1.9h.
+Estimate calibration: 0.73x median actual/est over 141 samples (MAE 20.3m); calibrated ETA ~1.9h.
 
-- mstg-multibackend/mb-canon-nofib114: +0h00m -> +1h30m on BuildLock-1 [P1 H 90m]
-- testsuite-pixel/pixel-triage: +0h00m -> +0h22m on Local-1 [P1 M 22m (raw 30m · M 0.73x)]
-- closed-loop-remediation/rem-p2-perf-sub2x: +0h00m -> +0h29m on Local-2 [P2 M 29m (raw 40m · M 0.73x)]
-- ncg-image-writer-depth/ncg-cross-e2e-link: +0h00m -> +0h26m on Local-3 [P2 M 26m (raw 35m · M 0.73x)]
-- closed-loop-remediation/rem-p3-pixel-clusters: +0h00m -> +0h26m on Local-4 [P2 M 26m (raw 35m · M 0.73x)]
-- ncg-image-writer-depth/ncg-armv6-32bit: +0h00m -> +0h33m on Local-5 [P2 M 33m (raw 45m · M 0.73x)]
-- pkgcas-v2-distributed/pkgcas-v2-remote-e2e: +0h00m -> +0h22m on Local-6 [P2 M 22m (raw 30m · M 0.73x)]
+- mstg-multibackend/mb-canon-nofib114: +0h00m -> +1h35m on BuildLock-1 [P1 H 95m (raw 90m · H 1.06x)]
+- testsuite-pixel/pixel-triage: +0h00m -> +0h21m on Local-1 [P1 M 21m (raw 30m · M 0.71x)]
+- closed-loop-remediation/rem-p2-perf-sub2x: +0h00m -> +0h28m on Local-2 [P2 M 28m (raw 40m · M 0.71x)]
+- ncg-image-writer-depth/ncg-cross-e2e-link: +0h00m -> +0h25m on Local-3 [P2 M 25m (raw 35m · M 0.71x)]
+- closed-loop-remediation/rem-p3-pixel-clusters: +0h00m -> +0h25m on Local-4 [P2 M 25m (raw 35m · M 0.71x)]
+- ncg-image-writer-depth/ncg-armv6-32bit: +0h00m -> +0h32m on Local-5 [P2 M 32m (raw 45m · M 0.71x)]
+- pkgcas-v2-distributed/pkgcas-v2-remote-e2e: +0h00m -> +0h21m on Local-6 [P2 M 21m (raw 30m · M 0.71x)]
 - stackage-conformance/stackage-w5a-core-text: +0h00m -> +1h22m on Remote-1 [P2 X 82m (raw 90m · X 0.91x)] [critical]
 - stackage-conformance/stackage-w6-full-diff: +0h00m -> +1h22m on Remote-2 [P2 X 82m (raw 90m · X 0.91x)] [critical]
-- release-distribution/dist-relocatable-archives: +1h22m -> +1h55m on Local-1 [P2 M 33m (raw 45m · M 0.73x)] [critical]
-- mstg-multibackend/mb-dotnet: +1h30m -> +1h52m on Local-2 [P1 M 22m (raw 30m · M 0.73x)]
-- release-distribution/dist-deb-rpm-repos: +1h55m -> +2h39m on Local-1 [P2 M 44m (raw 60m · M 0.73x)] [critical]
-- release-distribution/dist-windows-macos-installers: +1h55m -> +2h39m on Local-2 [P2 M 44m (raw 60m · M 0.73x)] [critical]
-- release-distribution/dist-ghcup-channel: +1h55m -> +2h16m on Local-3 [P2 L 21m (raw 25m · L 0.83x)]
+- release-distribution/dist-relocatable-archives: +1h22m -> +1h54m on Local-1 [P2 M 32m (raw 45m · M 0.71x)] [critical]
+- mstg-multibackend/mb-dotnet: +1h35m -> +1h56m on Local-2 [P1 M 21m (raw 30m · M 0.71x)]
+- release-distribution/dist-deb-rpm-repos: +1h54m -> +2h37m on Local-1 [P2 M 43m (raw 60m · M 0.71x)] [critical]
+- release-distribution/dist-windows-macos-installers: +1h54m -> +2h37m on Local-3 [P2 M 43m (raw 60m · M 0.71x)] [critical]
+- release-distribution/dist-ghcup-channel: +1h54m -> +2h15m on Local-4 [P2 L 21m (raw 25m · L 0.83x)]
 
 ## Recent master Landings
 
+- `03d0eb5ec` 2026-11-28 23:05 [PERF] Slot 10 (reproducible -jN): honor --jobs with a canonical parallel wave checker + triad
+- `6c3dc6c08` 2026-11-28 23:06 [PIXEL] testsuite-pixel: report Temurin/Graal JVM variant across target wrapper
+- `86fd4cdcf` 2026-11-28 22:54 [MULTIBACKEND] Slot 7: direct native + WasmGC heap byte-array parity with arrays triad
+- `e47527cba` 2026-11-28 23:03 [PIXEL] testsuite-pixel: wire upstream runtests + ingest across canonical 8 variants
+- `4058aef69` 2026-11-28 23:05 [GEN] Slot 2 (Spare Slot): relocatable ${dbroot} unit stores + reinstallable boot libs
+- `aa5935021` 2026-11-28 23:14 [GEN] dashboards: fix estimation-dashboard.json trailing backslash-n bug and live-probe project remotes
 - `260181df0` 2026-11-28 22:56 [GEN] dashboard: refresh sprawl audit + calibrate Batch 62 slot 2
 - `646f821ff` 2026-11-28 22:53 [PERF] Slot 2 (testsuite-pixel, P1/Wave-1): Remediate rename FAIL:COMPILE multi-root cluster + triad
 - `a7cebe8fb` 2026-11-28 22:50 [GEN] dashboard: calibrate Batch 62 slots 5 and 9 (3 slices)
@@ -269,12 +275,6 @@ Estimate calibration: 0.73x median actual/est over 136 samples (MAE 19.9m); cali
 - `7f3661bbc` 2026-11-28 21:43 [CONSOLIDATION] dashboard: fix GHC_PATHS flag-sprawl drift + calibrate Batch 60 (7 slices)
 - `9e4cca6ff` 2026-11-28 21:27 [PIXEL] testsuite-pixel: Lane 53 conformance card + uniform summaries
 - `110ae697d` 2026-11-28 21:36 [PERF] ops: add 24h perf-snapshot freshness watchdog to audit_token_burn.py
-- `96fc9659b` 2026-11-28 21:04 [PERF] Slot 10 (testsuite-pixel, P1/Wave-1): stage snapshot-absent TH boot inventory + triad
-- `c50b164ad` 2026-11-28 20:48 [PIXEL] Slot 9 (testsuite-pixel, P1/P3): align matrix stderr normalizer with upstream testlib + triad
-- `61828216f` 2026-11-28 20:39 [PERF] Slot 7 (mstg-multibackend, P1/Wave-1): Direct Native + WasmGC Floating-Point / Tier-2 spectral parity (INV-TEST-004)
-- `307d7da39` 2026-11-28 20:43 [PERF] Slot 6 (stackage-conformance, P1/Wave-1): synthesize ghc-paths configure -D defines + triad
-- `b3f38fcea` 2026-11-28 20:54 [PIXEL] Slot 5 (testsuite-pixel, P1): ingest darwin-4 jvm-temurin/normal b56 + backlog + triad
-- `f27064f9f` 2026-11-28 21:25 [PIXEL] Slot 2 (testsuite-pixel, P1/P3): remediate memcmp/memchr lowering-chain gap + triad
 
 ## Remote Hosts
 
