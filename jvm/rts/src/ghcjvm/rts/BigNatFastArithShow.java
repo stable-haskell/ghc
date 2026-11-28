@@ -18,57 +18,55 @@ final class BigNatFastArithShow {
 
   private static final int INVALID = Integer.MIN_VALUE;
 
-  private static int conSign(Con c) {
+  /**
+   * P2 sub2x remediation: single-pass {@code (sign, eff)} probe. Walks the
+   * backing once and packs {@code sign} in the high 32 bits ({@link
+   * #INVALID} when malformed, exactly the old {@code conSign} contract) and
+   * {@code eff} in the low 32 (exactly the old {@code conEff} contract,
+   * including {@code 0} for a zero magnitude). Replaces the old sign-walk
+   * plus eff-walk pair on every divmod pair leg (two full limb walks per
+   * operand per {@code quotRem}/{@code divMod} become one); pure probe
+   * fusion, zero behavior change.
+   */
+  private static long signEffOf(Con c) {
     if (c instanceof Con.W1 w) {
       if (c.info == null || c.info.tag != 1) {
-        return INVALID;
+        return (((long) INVALID) << 32) | (0xFFFFFFFFL);
       }
-      return Long.signum(w.w0);
+      int sign = Long.signum(w.w0);
+      int eff = w.w0 == 0L ? 0 : 1;
+      return (((long) sign) << 32) | (eff & 0xFFFFFFFFL);
     }
     if (c instanceof Con.R1 r && c.info != null && r.r0 instanceof ByteArray ba) {
       int tag = c.info.tag;
       if (tag != 2 && tag != 3) {
-        return INVALID;
+        return (((long) INVALID) << 32) | (0xFFFFFFFFL);
       }
       int raw = ba.length();
       if (raw == 0 || (raw & 7) != 0) {
-        return INVALID;
+        return (((long) INVALID) << 32) | (0xFFFFFFFFL);
       }
       int n = raw >>> 3;
       while (n > 0 && ba.readInt64((n - 1) << 3) == 0L) {
         n--;
       }
       if (n == 0) {
-        return INVALID;
+        return (((long) INVALID) << 32);
       }
-      return tag == 2 ? 1 : -1;
+      int sign = tag == 2 ? 1 : -1;
+      return (((long) sign) << 32) | (n & 0xFFFFFFFFL);
     }
-    return INVALID;
+    return (((long) INVALID) << 32) | (0xFFFFFFFFL);
   }
 
-  private static int conEff(Con c) {
-    if (c instanceof Con.W1 w) {
-      if (c.info == null || c.info.tag != 1) {
-        return -1;
-      }
-      return w.w0 == 0L ? 0 : 1;
-    }
-    if (c instanceof Con.R1 r && c.info != null && r.r0 instanceof ByteArray ba) {
-      int tag = c.info.tag;
-      if (tag != 2 && tag != 3) {
-        return -1;
-      }
-      int raw = ba.length();
-      if (raw == 0 || (raw & 7) != 0) {
-        return -1;
-      }
-      int n = raw >>> 3;
-      while (n > 0 && ba.readInt64((n - 1) << 3) == 0L) {
-        n--;
-      }
-      return n;
-    }
-    return -1;
+  /** Sign half of {@link #signEffOf} (kept tiny so probe sites inline). */
+  private static int packedSign(long packed) {
+    return (int) (packed >> 32);
+  }
+
+  /** Effective-limb half of {@link #signEffOf} (kept tiny so probe sites inline). */
+  private static int packedEff(long packed) {
+    return (int) packed;
   }
 
   private static long conLimb(Con c, int i) {
@@ -134,24 +132,30 @@ final class BigNatFastArithShow {
     if (is == null || ip == null || in == null || q == null || r == null) {
       return null;
     }
-    int rs = conSign(r);
-    if (rs == INVALID || conSign(q) == INVALID) {
+    // P2 sub2x: one fused probe per operand (was seven separate walks), with
+    // the original laziness (exact divisions return before touching ca/cb).
+    long pr = signEffOf(r);
+    long pq = signEffOf(q);
+    int rs = packedSign(pr);
+    if (rs == INVALID || packedSign(pq) == INVALID) {
       return null;
     }
     if (rs == 0) {
       return new UnboxedRet.RetRR(q, r);
     }
-    int sa = conSign(ca);
-    int sb = conSign(cb);
+    long pa = signEffOf(ca);
+    long pb = signEffOf(cb);
+    int sa = packedSign(pa);
+    int sb = packedSign(pb);
     if (sa == INVALID || sb == INVALID || sa == 0 || sb == 0) {
       return null;
     }
     if (sa == sb) {
       return new UnboxedRet.RetRR(q, r);
     }
-    int qn = conEff(q);
-    int bn = conEff(cb);
-    int rn = conEff(r);
+    int qn = packedEff(pq);
+    int bn = packedEff(pb);
+    int rn = packedEff(pr);
     if (qn < 0 || bn <= 0 || rn <= 0 || bn < rn) {
       return null;
     }
@@ -267,13 +271,16 @@ final class BigNatFastArithShow {
     if (ca == null || cb == null || is == null || ip == null || in == null) {
       return null;
     }
-    int sa = conSign(ca);
-    int sb = conSign(cb);
+    // P2 sub2x: one fused probe per operand (was four separate walks).
+    long pa = signEffOf(ca);
+    long pb = signEffOf(cb);
+    int sa = packedSign(pa);
+    int sb = packedSign(pb);
     if (sa == INVALID || sb == INVALID || sb == 0 || sa == 0) {
       return null;
     }
-    int an = conEff(ca);
-    int bn = conEff(cb);
+    int an = packedEff(pa);
+    int bn = packedEff(pb);
     if (an <= 0 || bn <= 0 || bn > 4 || an > 5 || an < bn) {
       return null;
     }

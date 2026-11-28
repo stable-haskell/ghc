@@ -13168,7 +13168,24 @@ public final class BigNatOps {
     while (eff > 0 && mag[eff - 1] == 0L) {
       eff--;
     }
-    if (eff == 0) {
+    return decimalBytesFromEff(mag, eff);
+  }
+
+  /**
+   * P2 sub2x remediation: ASCII decimal bytes of an already-measured
+   * magnitude ({@code mag[0..eff)} with {@code eff} the exact trimmed limb
+   * count; {@code mag} may be longer than {@code eff} when it is a no-copy
+   * backing view). Same rendering as {@link #decimalBytesFromMag} without
+   * re-walking the magnitude: {@code eff == 0} answers {@code "0"}, wider
+   * shapes ride the intrinsified {@link BigInteger} leg, everything else the
+   * in-place base-{@code 10^19} engine (which copies into its own work area
+   * first, so a shared view is never mutated). Callers pass the trimmed
+   * count they already measured; a ragged view ({@code eff} past the backing
+   * or a non-zero limb at {@code mag[eff]} when {@code mag.length == eff})
+   * is a caller bug, never a silent misrender.
+   */
+  static byte[] decimalBytesFromEff(long[] mag, int eff) {
+    if (eff <= 0) {
       return new byte[]{(byte) '0'};
     }
     if (eff > BIGINTEGER_SHOW_CROSSOVER) {
@@ -13201,11 +13218,25 @@ public final class BigNatOps {
       return null;
     }
     int sign = intSignOfValid(c);
-    long[] mag = magLimbsCons(c);
-    if (mag.length > SHOW_LIMB_CAP) {
+    // P2 sub2x remediation: zero-copy magnitude view. The decimal engines
+    // copy into their own work areas first (rented scratch below the limb
+    // cap, exact-size buffers above), so the backing is never mutated and
+    // the per-show clone vanishes on every shape (unpinned views read the
+    // live limbs; pinned/ragged backings keep the exact clone fallback).
+    // Small words keep the trivial single-limb clone.
+    long[] mag;
+    int eff;
+    if (c instanceof Con.W1) {
+      mag = magLimbsCons(c);
+      eff = mag.length;
+    } else {
+      eff = intEffOfValid(c);
+      mag = readMagLimbsNoCopy(c, eff);
+    }
+    if (eff > SHOW_LIMB_CAP) {
       return null;
     }
-    byte[] digits = decimalBytesFromMag(mag);
+    byte[] digits = decimalBytesFromEff(mag, eff);
     if (sign >= 0) {
       return digits;
     }
@@ -13368,9 +13399,20 @@ public final class BigNatOps {
       return false;
     }
     if (isValidIntCon(c) && intSignOfValid(c) >= 0) {
-      long[] mag = magLimbsCons(c);
-      if (mag.length <= SHOW_LIMB_CAP) {
-        byte[] bytes = decimalBytesFromMag(mag);
+      // P2 sub2x remediation: same zero-copy magnitude view as
+      // integerToStringBytes (the decimal engine copies into its own work
+      // area first, so the backing is never mutated).
+      long[] mag;
+      int eff;
+      if (c instanceof Con.W1) {
+        mag = magLimbsCons(c);
+        eff = mag.length;
+      } else {
+        eff = intEffOfValid(c);
+        mag = readMagLimbsNoCopy(c, eff);
+      }
+      if (eff <= SHOW_LIMB_CAP) {
+        byte[] bytes = decimalBytesFromEff(mag, eff);
         f.r[0] = prependDigitsFromAscii(f, bytes, 0, bytes.length, cs, infoCons, infoChar);
         return true;
       }
@@ -13419,10 +13461,21 @@ public final class BigNatOps {
       return false;
     }
     if (isValidIntCon(c)) {
-      long[] mag = magLimbsCons(c);
-      if (mag.length <= SHOW_LIMB_CAP) {
+      // P2 sub2x remediation: same zero-copy magnitude view as
+      // integerToStringBytes (the decimal engine copies into its own work
+      // area first, so the backing is never mutated).
+      long[] mag;
+      int eff;
+      if (c instanceof Con.W1) {
+        mag = magLimbsCons(c);
+        eff = mag.length;
+      } else {
+        eff = intEffOfValid(c);
+        mag = readMagLimbsNoCopy(c, eff);
+      }
+      if (eff <= SHOW_LIMB_CAP) {
         boolean neg = intSignOfValid(c) < 0;
-        byte[] digits = decimalBytesFromMag(mag);
+        byte[] digits = decimalBytesFromEff(mag, eff);
         if (!neg) {
           f.r[0] = prependDigitsFromAscii(f, digits, 0, digits.length, r, infoCons, infoChar);
           return true;
