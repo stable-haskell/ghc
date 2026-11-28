@@ -17,41 +17,50 @@ import java.util.Objects;
  * <ul>
  *   <li>Regression: CRC-32/Adler-32 of {@code "123456789"} pinned to
  *       the C {@code zlib} check values, a pinned zlib stream for a
- *       fixed vector, and RFC 8949 Appendix A CBOR goldens.</li>
+ *       fixed vector, RFC 8949 Appendix A CBOR goldens (integers plus
+ *       the half/single/double float vectors, including canonical
+ *       NaN {@code f97e00}), and the {@code cborg}
+ *       {@code Tests.Reference.TestVectors} float vectors.</li>
  *   <li>Positive ({@code +}): zlib roundtrips (levels 1/6/9, empty and
  *       1 MiB inputs, chunked streams), CBOR encode/decode roundtrips
- *       (integer edges, nested array/map/tag, empty payloads), the
- *       SQLite bridge script (insert/select with every binding type,
- *       WHERE filtering, reset/reuse, {@code SELECT *}), POSIX
- *       {@code getenv} parity against the host lookup, and the Wave-6
- *       POSIX bridge (ordered monotonic samples, positive wall clock,
- *       known clock ids, positive pid, stat size over a pinned
- *       fixture, code-point-ordered directory listing pinned by an
+ *       (integer edges, binary floats across all three widths with an
+ *       exhaustive 65536-pattern half roundtrip, nested
+ *       array/map/tag, empty payloads), the SQLite bridge script
+ *       (insert/select with every binding type, WHERE filtering,
+ *       reset/reuse, {@code SELECT *}), POSIX {@code getenv} parity
+ *       against the host lookup, and the Wave-6 POSIX bridge (ordered
+ *       monotonic samples, positive wall clock, known clock ids,
+ *       positive pid, stat size over a pinned fixture,
+ *       code-point-ordered directory listing pinned by an
  *       astral-plane pair).</li>
  *   <li>Negative ({@code -}): corrupt/truncated zlib streams, tiny
- *       decompression caps, truncated CBOR, invalid UTF-8, oversized
- *       and non-shortest-form length prefixes, wrong major types,
- *       trailing bytes, SQLite misuse (bad SQL, unbound/step-past/
- *       closed-statement, arity mismatch), malformed {@code getenv}
- *       names (null, empty, NUL, {@code '='}, over-cap), malformed
- *       stat/readdir paths (null, empty, NUL, over-cap, missing,
- *       not-a-directory), unknown/null clock ids, and spawn attempts
- *       (process-free refusal) all refused fail-closed with {@link
- *       StackageFfiShims.ShimException}.</li>
+ *       decompression caps, truncated CBOR (including truncated
+ *       half/single/double payloads), invalid UTF-8, oversized
+ *       and non-shortest-form length prefixes, wrong major types
+ *       (including integer/float cursor mismatches), still-unsupported
+ *       simple values, trailing bytes, SQLite misuse (bad SQL,
+ *       unbound/step-past/ closed-statement, arity mismatch),
+ *       malformed {@code getenv} names (null, empty, NUL, {@code
+ *       '='}, over-cap), malformed stat/readdir paths (null, empty,
+ *       NUL, over-cap, missing, not-a-directory), unknown/null clock
+ *       ids, and spawn attempts (process-free refusal) all refused
+ *       fail-closed with {@link StackageFfiShims.ShimException}.</li>
  * </ul>
  *
  * <p>Differential CLI for {@code
  * tests/foundation/test_stackage_ffi_shims_triad.py} (Python {@code
- * zlib} / independent CBOR oracle / stdlib {@code sqlite3}) and {@code
+ * zlib} / independent CBOR oracle / stdlib {@code sqlite3}), {@code
+ * tests/foundation/test_stackage_w6_cbor_uint64_triad.py} (high-bit
+ * uints), and {@code
  * tests/foundation/test_stackage_w6_posix_parity_triad.py} (POSIX
  * time/clock/stat/directory parity):
  * {@code --compress-hex <hex> <level>}, {@code --decompress-hex
  * <hex>}, {@code --cbor-decode-hex <hex>}, {@code --cbor-encode-uint64
- * <unsigned-decimal>}, {@code --posix-stat-hex
- * <hex>}, {@code --posix-size-hex <hex>}, {@code --posix-ls-hex
- * <hex>}, {@code --clock-res <id>}, {@code --pid}, {@code
- * --refuse-spawn [prog]}; each prints one result line or exits
- * nonzero with {@code REFUSED <reason>}. With no arguments
+ * <unsigned-decimal>}, {@code --cbor-encode-double <decimal>},
+ * {@code --posix-stat-hex <hex>}, {@code --posix-size-hex <hex>},
+ * {@code --posix-ls-hex <hex>}, {@code --clock-res <id>}, {@code
+ * --pid}, {@code --refuse-spawn [prog]}; each prints one result line
+ * or exits nonzero with {@code REFUSED <reason>}. With no arguments
  * the full self-check runs and prints machine-readable goldens
  * ({@code ZLIB_LEVEL<n>_HEX}, {@code CBOR_GOLDEN}, {@code
  * SQLITE_ROWS}) followed by {@code SHIMSCHECK PASS n=<count>}.
@@ -214,6 +223,156 @@ public final class StackageFfiShimsCheck {
         StackageFfiShims.encodeTag(0),
         StackageFfiShims.encodeText("2013-03-21T20:04:00Z")),
         parseHex("c074323031332d30332d32315432303a30343a30305a"));
+    // Wave-5 regression: RFC 8949 Appendix A float vectors plus the
+    // cborg Tests.Reference.TestVectors float vectors. Before the
+    // binary-float bridge every one of these decoded to REFUSED
+    // (unsupported simple value 0xf9/0xfa/0xfb); the canonical encoder
+    // emits the shortest width and the decoder accepts all three.
+    checkBytes("cbor:float-0", StackageFfiShims.encodeDouble(0.0),
+        parseHex("f90000"));
+    checkBytes("cbor:float-n0", StackageFfiShims.encodeDouble(-0.0),
+        parseHex("f98000"));
+    checkBytes("cbor:float-1", StackageFfiShims.encodeDouble(1.0),
+        parseHex("f93c00"));
+    checkBytes("cbor:float-1.5", StackageFfiShims.encodeDouble(1.5),
+        parseHex("f93e00"));
+    checkBytes("cbor:float-65504", StackageFfiShims.encodeDouble(65504.0),
+        parseHex("f97bff"));
+    checkBytes("cbor:float-100000",
+        StackageFfiShims.encodeDouble(100000.0), parseHex("fa47c35000"));
+    checkBytes("cbor:float-3.4e38",
+        StackageFfiShims.encodeDouble(3.4028234663852886e38),
+        parseHex("fa7f7fffff"));
+    checkBytes("cbor:float-1e300", StackageFfiShims.encodeDouble(1.0e300),
+        parseHex("fb7e37e43c8800759c"));
+    checkBytes("cbor:float-minsub",
+        StackageFfiShims.encodeDouble(5.960464477539063e-8),
+        parseHex("f90001"));
+    checkBytes("cbor:float-6103515625e-14",
+        StackageFfiShims.encodeDouble(0.00006103515625),
+        parseHex("f90400"));
+    checkBytes("cbor:float-n4", StackageFfiShims.encodeDouble(-4.0),
+        parseHex("f9c400"));
+    checkBytes("cbor:float-n4.1", StackageFfiShims.encodeDouble(-4.1),
+        parseHex("fbc010666666666666"));
+    checkBytes("cbor:float-1.1", StackageFfiShims.encodeDouble(1.1),
+        parseHex("fb3ff199999999999a"));
+    checkBytes("cbor:float-tagged", StackageFfiShims.concat(
+        StackageFfiShims.encodeTag(1),
+        StackageFfiShims.encodeDouble(1363896240.5)),
+        parseHex("c1fb41d452d9ec200000"));
+    checkBytes("cbor:float-inf",
+        StackageFfiShims.encodeDouble(Double.POSITIVE_INFINITY),
+        parseHex("f97c00"));
+    checkBytes("cbor:float-ninf",
+        StackageFfiShims.encodeDouble(Double.NEGATIVE_INFINITY),
+        parseHex("f9fc00"));
+    checkBytes("cbor:float-nan-canonical",
+        StackageFfiShims.encodeDouble(Double.NaN), parseHex("f97e00"));
+    check("cbor:float-1.5:decode",
+        StackageFfiShims.CborValue.decode(parseHex("f93e00"))
+            .describe().equals("float(1.5)"), "float(1.5)");
+    check("cbor:float-n0:decode",
+        StackageFfiShims.CborValue.decode(parseHex("f98000"))
+            .describe().equals("float(-0.0)"), "float(-0.0)");
+    check("cbor:float-nan:decode",
+        StackageFfiShims.CborValue.decode(parseHex("f97e00"))
+            .describe().equals("float(NaN)"), "float(NaN)");
+  }
+
+  private static void positiveFloats() {
+    // Canonical widths (see Note [CBOR binary floats] in
+    // StackageFfiShims): half when the half roundtrip is bit-identical
+    // (this keeps 0.0, -0.0, and both infinities in two bytes), single
+    // when the float roundtrip is bit-identical, else double.
+    double[] halves = {0.0, -0.0, 1.0, 1.5, -4.0, 65504.0,
+        5.960464477539063e-8, Double.POSITIVE_INFINITY,
+        Double.NEGATIVE_INFINITY};
+    for (double v : halves) {
+      byte[] enc = StackageFfiShims.encodeDouble(v);
+      check("cbor:float:half-width:" + v,
+          enc.length == 3 && (enc[0] & 0xFF) == 0xF9, hexOf(enc));
+      check("cbor:float:half-rt:" + v,
+          Double.doubleToLongBits(
+              StackageFfiShims.CborValue.decode(enc).doubleValue())
+              == Double.doubleToLongBits(v), hexOf(enc));
+    }
+    double[] singles = {100000.0, 3.4028234663852886e38, 0.1f};
+    for (double v : singles) {
+      byte[] enc = StackageFfiShims.encodeDouble(v);
+      check("cbor:float:single-width:" + v,
+          enc.length == 5 && (enc[0] & 0xFF) == 0xFA, hexOf(enc));
+      check("cbor:float:single-rt:" + v,
+          Double.doubleToLongBits(
+              StackageFfiShims.CborValue.decode(enc).doubleValue())
+              == Double.doubleToLongBits(v), hexOf(enc));
+    }
+    double[] doubles = {1.1, -4.1, 1.0e300, 1363896240.5, Math.PI};
+    for (double v : doubles) {
+      byte[] enc = StackageFfiShims.encodeDouble(v);
+      check("cbor:float:double-width:" + v,
+          enc.length == 9 && (enc[0] & 0xFF) == 0xFB, hexOf(enc));
+      check("cbor:float:double-rt:" + v,
+          Double.doubleToLongBits(
+              StackageFfiShims.CborValue.decode(enc).doubleValue())
+              == Double.doubleToLongBits(v), hexOf(enc));
+    }
+    // NaN payloads decode to NaN and canonicalize on encode.
+    check("cbor:float:nan-payload",
+        Double.isNaN(StackageFfiShims.CborValue.decode(
+            parseHex("fb7ff8000000000000")).doubleValue()), "payload");
+    checkBytes("cbor:float:nan-encode-canonical",
+        StackageFfiShims.encodeDouble(Double.longBitsToDouble(
+            0x7FF8000000000001L)), parseHex("f97e00"));
+    // Exhaustive half roundtrip: every 16-bit pattern decodes and
+    // re-encodes byte-identically, except NaN payloads, which decode
+    // to NaN and canonicalize to f97e00.
+    for (int h = 0; h < 65536; h++) {
+      byte[] e = new byte[] {
+        (byte) 0xF9, (byte) (h >>> 8), (byte) h
+      };
+      double v = StackageFfiShims.CborValue.decode(e).doubleValue();
+      boolean isNan = (h & 0x7C00) == 0x7C00 && (h & 0x03FF) != 0;
+      byte[] rt = StackageFfiShims.encodeDouble(v);
+      if (isNan) {
+        check("cbor:float:half-nan:" + h,
+            Double.isNaN(v) && rt.length == 3
+                && (rt[0] & 0xFF) == 0xF9
+                && (rt[1] & 0xFF) == 0x7E && rt[2] == 0,
+            hexOf(e));
+      } else {
+        check("cbor:float:half-exact:" + h,
+            rt.length == 3 && rt[1] == e[1] && rt[2] == e[2],
+            hexOf(e) + "->" + v + "->" + hexOf(rt));
+      }
+    }
+    // Cursor-level reads with headers, plus a tagged float and a
+    // float nested in an array.
+    StackageFfiShims.CborReader r =
+        new StackageFfiShims.CborReader(StackageFfiShims.concat(
+            StackageFfiShims.encodeDouble(1.5),
+            StackageFfiShims.encodeDouble(100000.0),
+            StackageFfiShims.encodeDouble(1.1)));
+    check("cbor:cursor:floats",
+        r.readDouble() == 1.5 && r.readDouble() == 100000.0
+            && r.readDouble() == 1.1 && r.atEnd(), "cursor");
+    StackageFfiShims.CborReader rh =
+        new StackageFfiShims.CborReader(StackageFfiShims.concat(
+            StackageFfiShims.encodeArrayHeader(2),
+            StackageFfiShims.encodeDouble(-0.0),
+            StackageFfiShims.encodeTag(1)));
+    check("cbor:cursor:float-array", rh.readArrayHeader() == 2
+        && Double.doubleToLongBits(rh.readDouble())
+            == Double.doubleToLongBits(-0.0)
+        && rh.readTag() == 1 && rh.atEnd(), "mixed");
+    check("cbor:rt:float-array",
+        StackageFfiShims.CborValue.decode(StackageFfiShims.concat(
+            StackageFfiShims.encodeArrayHeader(2),
+            StackageFfiShims.encodeDouble(1.5),
+            StackageFfiShims.encodeDouble(
+                Double.POSITIVE_INFINITY)))
+            .describe().equals("array[float(1.5), float(Infinity)]"),
+        "nested");
   }
 
   private static void positiveZlib() {
@@ -492,7 +651,11 @@ public final class StackageFfiShimsCheck {
         StackageFfiShims.concat(
             StackageFfiShims.encodeInt(1), StackageFfiShims.encodeInt(2))));
     expectRefused("cbor:unsupported-simple", () -> StackageFfiShims.CborValue
-        .decode(new byte[] {(byte) 0xF9, (byte) 0x00, (byte) 0x00}));
+        .decode(new byte[] {(byte) 0xF8, (byte) 0x00}));
+    expectRefused("cbor:undefined", () -> StackageFfiShims.CborValue
+        .decode(new byte[] {(byte) 0xF7}));
+    expectRefused("cbor:break", () -> StackageFfiShims.CborValue
+        .decode(new byte[] {(byte) 0xFF}));
     expectRefused("cbor:null-doc",
         () -> StackageFfiShims.CborValue.decode(null));
     // Unsigned-64 fail-closed edges: a negative-integer argument >=
@@ -509,6 +672,31 @@ public final class StackageFfiShimsCheck {
         .decode(parseHex("1b0000000000000000")));
     expectRefused("cbor:uint-truncated-8b", () -> StackageFfiShims.CborValue
         .decode(parseHex("1bffffffff")));
+    expectRefused("cbor:float-truncated-half",
+        () -> StackageFfiShims.CborValue.decode(parseHex("f93e")));
+    expectRefused("cbor:float-truncated-single",
+        () -> StackageFfiShims.CborValue.decode(parseHex("fa47c350")));
+    expectRefused("cbor:float-truncated-double",
+        () -> StackageFfiShims.CborValue
+            .decode(parseHex("fb3ff19999999999")));
+    expectRefused("cbor:float-wrong-major-int", () -> {
+      StackageFfiShims.CborReader reader = new StackageFfiShims.CborReader(
+          StackageFfiShims.encodeInt(5));
+      reader.readDouble();
+    });
+    expectRefused("cbor:int-wrong-major-float", () -> {
+      StackageFfiShims.CborReader reader = new StackageFfiShims.CborReader(
+          StackageFfiShims.encodeDouble(1.5));
+      reader.readInt();
+    });
+    expectRefused("cbor:float-not-float", () -> StackageFfiShims.CborValue
+        .decode(parseHex("f93e00")).uintValue());
+    expectRefused("cbor:uint-not-float", () -> StackageFfiShims.CborValue
+        .decode(parseHex("00")).doubleValue());
+    expectRefused("cbor:float-trailing", () -> StackageFfiShims.CborValue.decode(
+        StackageFfiShims.concat(
+            StackageFfiShims.encodeDouble(1.5),
+            StackageFfiShims.encodeInt(1))));
   }
 
   private static void negativeSqlite() {
@@ -729,6 +917,7 @@ public final class StackageFfiShimsCheck {
     regression();
     positiveZlib();
     positiveCbor();
+    positiveFloats();
     positiveSqlite();
     positivePosixEnv();
     positivePosixFiles();
@@ -759,6 +948,14 @@ public final class StackageFfiShimsCheck {
         + hexOf(StackageFfiShims.encodeUint64(-1L)));
     System.out.println("CBOR_GOLDEN text(IETF)="
         + hexOf(StackageFfiShims.encodeText("IETF")));
+    double[] goldenFloats = {0.0, 1.5, 100000.0, 1.1,
+        Double.POSITIVE_INFINITY, Double.NEGATIVE_INFINITY};
+    for (double v : goldenFloats) {
+      System.out.println("CBOR_GOLDEN float(" + v + ")="
+          + hexOf(StackageFfiShims.encodeDouble(v)));
+    }
+    System.out.println("CBOR_GOLDEN float(NaN)="
+        + hexOf(StackageFfiShims.encodeDouble(Double.NaN)));
     System.out.println("CBOR_GOLDEN array123="
         + hexOf(StackageFfiShims.concat(StackageFfiShims.encodeArrayHeader(3),
             StackageFfiShims.encodeInt(1), StackageFfiShims.encodeInt(2),
@@ -798,6 +995,11 @@ public final class StackageFfiShimsCheck {
       if (args[0].equals("--cbor-encode-uint64") && args.length == 2) {
         System.out.println(hexOf(StackageFfiShims.encodeUint64(
             Long.parseUnsignedLong(args[1]))));
+        return;
+      }
+      if (args[0].equals("--cbor-encode-double") && args.length == 2) {
+        System.out.println(hexOf(StackageFfiShims.encodeDouble(
+            Double.parseDouble(args[1]))));
         return;
       }
       if (args[0].equals("--getenv-hex") && args.length == 2) {
@@ -840,7 +1042,7 @@ public final class StackageFfiShimsCheck {
       }
       System.err.println("usage: StackageFfiShimsCheck [--compress-hex HEX LEVEL"
           + " | --decompress-hex HEX | --cbor-decode-hex HEX"
-          + " | --cbor-encode-uint64 DEC"
+          + " | --cbor-encode-uint64 DEC | --cbor-encode-double DEC"
           + " | --getenv-hex HEX | --posix-stat-hex HEX"
           + " | --posix-size-hex HEX | --posix-ls-hex HEX"
           + " | --clock-res ID | --pid | --refuse-spawn [PROG]]");

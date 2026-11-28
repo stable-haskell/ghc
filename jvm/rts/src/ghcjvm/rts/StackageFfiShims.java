@@ -42,7 +42,11 @@ import java.util.zip.Inflater;
  *
  * <p>CBOR follows RFC 8949 with deterministic (shortest-form) encoding;
  * the decoder rejects indefinite lengths, non-shortest length prefixes,
- * over-bound allocations, and invalid UTF-8 fail-closed.
+ * over-bound allocations, and invalid UTF-8 fail-closed. Binary
+ * floating-point (half/single/double, major type 7) is supported: the
+ * encoder emits the canonical shortest width (see Note [CBOR binary
+ * floats]) and the decoder accepts all three widths, matching
+ * {@code cborg}; unsupported simple values stay refused.
  *
  * <p>SQLite is a bounded in-memory prepared-statement bridge over a
  * documented SQL subset ({@code CREATE TABLE}, {@code INSERT INTO ...
@@ -521,6 +525,146 @@ public final class StackageFfiShims {
     return new byte[] {(byte) (v ? 0xF5 : 0xF4)};
   }
 
+  // ------------------------------------------------------------------
+  // CBOR binary floating-point (RFC 8949 section 5.4, major type 7).
+  // ------------------------------------------------------------------
+  //
+  // Note [CBOR binary floats]
+  // ~~~~~~~~~~~~~~~~~~~~~~~~~
+  // Half (ai 25), single (ai 26), and double (ai 27) precision floats
+  // cover the {@code cborg} reference vectors (Appendix A and
+  // {@code Tests.Reference.TestVectors}: {@code 0.0} as {@code
+  // f90000}, {@code 100000.0} as {@code fa47c35000}, {@code 1.1} as
+  // {@code fb3ff199999999999a}, canonical NaN {@code f97e00}). The
+  // encoder emits the canonical shortest width: every NaN maps to
+  // {@code f97e00} (NaN payloads never survive a canonical encode),
+  // then half when the half roundtrip is bit-identical (this keeps
+  // signed zero and both infinities in two bytes), then single when
+  // the {@code float} roundtrip is bit-identical, else double. The
+  // decoder accepts all three widths (matching {@code cborg}): a
+  // wider-than-shortest float is well-formed CBOR, so refusing it
+  // would false-diverge against real encoders. Half conversion rounds
+  // ties-to-even, mirroring IEEE 754.
+  //
+  // Half-precision layout: 1 sign bit, 5 exponent bits (bias 15),
+  // 10 significand bits.
+
+  /**
+   * Converts a {@code double} to raw 16-bit half-precision bits
+   * (round-to-nearest-even; overflow maps to infinity).
+   */
+  private static int doubleToHalfBits(double v) {
+    long bits = Double.doubleToLongBits(v);
+    int sign = (int) ((bits >>> 63) << 15);
+    int exp = (int) ((bits >>> 52) & 0x7FFL);
+    long mant = bits & 0xFFFFFFFFFFFFFL;
+    if (exp == 0x7FF) {
+      return sign | 0x7C00 | (mant == 0 ? 0 : 0x0200);
+    }
+    int unbiased = exp - 1023;
+    if (unbiased > 15) {
+      return sign | 0x7C00;
+    }
+    if (unbiased >= -14) {
+      int hexp = unbiased + 15;
+      long shifted = mant >>> 42;
+      long rest = mant & 0x3FFFFFFFFFFL;
+      long halfway = 1L << 41;
+      if (rest > halfway || (rest == halfway && (shifted & 1L) == 1L)) {
+        shifted++;
+      }
+      if (shifted == 0x400L) {
+        shifted = 0;
+        hexp++;
+        if (hexp == 31) {
+          return sign | 0x7C00;
+        }
+      }
+      return sign | (hexp << 10) | (int) shifted;
+    }
+    if (unbiased < -24) {
+      return sign;
+    }
+    long sig = mant | 0x10000000000000L;
+    int shift = 28 - unbiased;
+    long kept = sig >>> shift;
+    long rest = sig & ((1L << shift) - 1L);
+    long halfway = 1L << (shift - 1);
+    if (rest > halfway || (rest == halfway && (kept & 1L) == 1L)) {
+      kept++;
+    }
+    if (kept == 0x400L) {
+      return sign | 0x0400;
+    }
+    return sign | (int) kept;
+  }
+
+  /**
+   * Expands raw 16-bit half-precision bits to a {@code double}.
+   */
+  private static double halfBitsToDouble(int h) {
+    int sign = (h >>> 15) & 1;
+    int exp = (h >>> 10) & 0x1F;
+    int mant = h & 0x3FF;
+    long dbits;
+    if (exp == 0) {
+      if (mant == 0) {
+        dbits = ((long) sign) << 63;
+      } else {
+        int e = -14;
+        while ((mant & 0x400) == 0) {
+          mant <<= 1;
+          e--;
+        }
+        mant &= 0x3FF;
+        dbits = ((long) sign << 63) | ((long) (e + 1023) << 52)
+            | ((long) mant << 42);
+      }
+    } else if (exp == 31) {
+      dbits = ((long) sign << 63) | (0x7FFL << 52) | ((long) mant << 42);
+    } else {
+      dbits = ((long) sign << 63) | ((long) (exp - 15 + 1023) << 52)
+          | ((long) mant << 42);
+    }
+    return Double.longBitsToDouble(dbits);
+  }
+
+  /**
+   * Encodes a {@code double} in the canonical shortest floating-point
+   * width (see Note [CBOR binary floats]): NaN as {@code 0xF97E00},
+   * then half, single, or double whichever is the narrowest
+   * bit-identical roundtrip.
+   */
+  public static byte[] encodeDouble(double v) {
+    if (Double.isNaN(v)) {
+      return new byte[] {(byte) 0xF9, (byte) 0x7E, (byte) 0x00};
+    }
+    int half = doubleToHalfBits(v);
+    if (Double.doubleToLongBits(halfBitsToDouble(half))
+        == Double.doubleToLongBits(v)) {
+      return new byte[] {
+        (byte) 0xF9, (byte) (half >>> 8), (byte) half
+      };
+    }
+    float f = (float) v;
+    if (Double.doubleToLongBits((double) f) == Double.doubleToLongBits(v)) {
+      int bits = Float.floatToIntBits(f);
+      return new byte[] {
+        (byte) 0xFA,
+        (byte) (bits >>> 24), (byte) (bits >>> 16),
+        (byte) (bits >>> 8), (byte) bits
+      };
+    }
+    long bits = Double.doubleToLongBits(v);
+    return new byte[] {
+      (byte) 0xFB,
+      (byte) (bits >>> 56), (byte) (bits >>> 48),
+      (byte) (bits >>> 40), (byte) (bits >>> 32),
+      (byte) (bits >>> 24), (byte) (bits >>> 16),
+      (byte) (bits >>> 8), (byte) bits
+    };
+  }
+
   /** Concatenates already-encoded CBOR items (array/map bodies). */
   public static byte[] concat(byte[]... parts) {
     int total = 0;
@@ -741,12 +885,61 @@ public final class StackageFfiShims {
       }
       throw new ShimException("cbor: expected bool");
     }
+
+    /**
+     * Reads a binary floating-point value (major type 7 with additional
+     * information 25/26/27: half, single, or double; see Note [CBOR
+     * binary floats]). All three widths are accepted; truncated
+     * payloads and non-float simples are refused fail-closed.
+     */
+    public double readDouble() {
+      if (pos >= buf.length) {
+        throw new ShimException("cbor: truncated float");
+      }
+      int head = buf[pos] & 0xFF;
+      if ((head >>> 5) != MAJOR_SIMPLE) {
+        throw new ShimException("cbor: expected float, found major "
+            + (head >>> 5));
+      }
+      int ai = head & 0x1F;
+      if (ai == 25) {
+        if (pos + 3 > buf.length) {
+          throw new ShimException("cbor: truncated half float");
+        }
+        int h = ((buf[pos + 1] & 0xFF) << 8) | (buf[pos + 2] & 0xFF);
+        pos += 3;
+        return halfBitsToDouble(h);
+      }
+      if (ai == 26) {
+        if (pos + 5 > buf.length) {
+          throw new ShimException("cbor: truncated single float");
+        }
+        int w = ((buf[pos + 1] & 0xFF) << 24)
+            | ((buf[pos + 2] & 0xFF) << 16)
+            | ((buf[pos + 3] & 0xFF) << 8)
+            | (buf[pos + 4] & 0xFF);
+        pos += 5;
+        return (double) Float.intBitsToFloat(w);
+      }
+      if (ai == 27) {
+        if (pos + 9 > buf.length) {
+          throw new ShimException("cbor: truncated double float");
+        }
+        long w = 0;
+        for (int i = 1; i <= 8; i++) {
+          w = (w << 8) | (buf[pos + i] & 0xFF);
+        }
+        pos += 9;
+        return Double.longBitsToDouble(w);
+      }
+      throw new ShimException("cbor: expected float, found simple ai " + ai);
+    }
   }
 
   /** Decoded CBOR value tree (definite lengths only). */
   public static final class CborValue {
     /** Value kinds. */
-    public enum Kind { UINT, NINT, BYTES, TEXT, ARRAY, MAP, TAG, NULL, BOOL }
+    public enum Kind { UINT, NINT, BYTES, TEXT, ARRAY, MAP, TAG, NULL, BOOL, FLOAT }
 
     /** Kind of this value. */
     public final Kind kind;
@@ -760,15 +953,18 @@ public final class StackageFfiShims {
     public final List<CborValue> children;
     /** Boolean payload for BOOL. */
     public final boolean flag;
+    /** Floating-point payload for FLOAT. */
+    public final double dbl;
 
     private CborValue(Kind kind, long num, byte[] bytes, String text,
-        List<CborValue> children, boolean flag) {
+        List<CborValue> children, boolean flag, double dbl) {
       this.kind = kind;
       this.num = num;
       this.bytes = bytes;
       this.text = text;
       this.children = children;
       this.flag = flag;
+      this.dbl = dbl;
     }
 
     /** Decodes exactly one value; trailing bytes are refused. */
@@ -787,16 +983,16 @@ public final class StackageFfiShims {
       }
       int major = r.peekMajor();
       if (major == MAJOR_UINT) {
-        return new CborValue(Kind.UINT, r.readInt(), null, null, null, false);
+        return new CborValue(Kind.UINT, r.readInt(), null, null, null, false, 0.0);
       }
       if (major == MAJOR_NINT) {
-        return new CborValue(Kind.NINT, r.readInt(), null, null, null, false);
+        return new CborValue(Kind.NINT, r.readInt(), null, null, null, false, 0.0);
       }
       if (major == MAJOR_BYTES) {
-        return new CborValue(Kind.BYTES, 0, r.readBytes(), null, null, false);
+        return new CborValue(Kind.BYTES, 0, r.readBytes(), null, null, false, 0.0);
       }
       if (major == MAJOR_TEXT) {
-        return new CborValue(Kind.TEXT, 0, null, r.readText(), null, false);
+        return new CborValue(Kind.TEXT, 0, null, r.readText(), null, false, 0.0);
       }
       if (major == MAJOR_ARRAY) {
         long n = r.readArrayHeader();
@@ -804,7 +1000,7 @@ public final class StackageFfiShims {
         for (long i = 0; i < n; i++) {
           items.add(decodeInto(r, depth + 1));
         }
-        return new CborValue(Kind.ARRAY, n, null, null, items, false);
+        return new CborValue(Kind.ARRAY, n, null, null, items, false, 0.0);
       }
       if (major == MAJOR_MAP) {
         long n = r.readMapHeader();
@@ -813,25 +1009,31 @@ public final class StackageFfiShims {
           pairs.add(decodeInto(r, depth + 1));
           pairs.add(decodeInto(r, depth + 1));
         }
-        return new CborValue(Kind.MAP, n, null, null, pairs, false);
+        return new CborValue(Kind.MAP, n, null, null, pairs, false, 0.0);
       }
       if (major == MAJOR_TAG) {
         long tag = r.readTag();
         CborValue content = decodeInto(r, depth + 1);
         List<CborValue> inner = new ArrayList<>(1);
         inner.add(content);
-        return new CborValue(Kind.TAG, tag, null, null, inner, false);
+        return new CborValue(Kind.TAG, tag, null, null, inner, false, 0.0);
       }
       if (major == MAJOR_SIMPLE) {
-        // Only null and booleans are supported simple values.
+        // Null, booleans, and binary floats (half/single/double) are
+        // supported; every other simple value stays refused (see Note
+        // [CBOR binary floats]).
         int b = r.peekByte();
         if (b == 0xF6) {
           r.readNull();
-          return new CborValue(Kind.NULL, 0, null, null, null, false);
+          return new CborValue(Kind.NULL, 0, null, null, null, false, 0.0);
         }
         if (b == 0xF4 || b == 0xF5) {
           boolean v = r.readBool();
-          return new CborValue(Kind.BOOL, 0, null, null, null, v);
+          return new CborValue(Kind.BOOL, 0, null, null, null, v, 0.0);
+        }
+        if (b == 0xF9 || b == 0xFA || b == 0xFB) {
+          return new CborValue(Kind.FLOAT, 0, null, null, null, false,
+              r.readDouble());
         }
         throw new ShimException("cbor: unsupported simple value 0x"
             + Integer.toHexString(b));
@@ -858,6 +1060,17 @@ public final class StackageFfiShims {
         throw new ShimException("cbor: not a uint");
       }
       return toUnsignedBigInteger(num);
+    }
+
+    /**
+     * Floating-point payload of a {@link Kind#FLOAT} value (see Note
+     * [CBOR binary floats]); refused for every other kind.
+     */
+    public double doubleValue() {
+      if (kind != Kind.FLOAT) {
+        throw new ShimException("cbor: not a float");
+      }
+      return dbl;
     }
 
     /**
@@ -902,6 +1115,8 @@ public final class StackageFfiShims {
           return "tag(" + num + "):" + children.get(0).describe();
         case NULL:
           return "null";
+        case FLOAT:
+          return "float(" + dbl + ")";
         default:
           return "bool(" + flag + ")";
       }
