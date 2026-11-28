@@ -11626,7 +11626,7 @@
         },
         {
           "file": "scripts/ghc_jvm.py",
-          "line": 2583,
+          "line": 2584,
           "role": "mention",
           "detail": "mention"
         },
@@ -12610,13 +12610,13 @@
         },
         {
           "file": "tests/foundation/test_stock_ghc_testsuite.py",
-          "line": 436,
+          "line": 441,
           "role": "mention",
           "detail": "mention"
         },
         {
           "file": "tests/foundation/test_stock_ghc_testsuite.py",
-          "line": 584,
+          "line": 589,
           "role": "mention",
           "detail": "mention"
         },
@@ -18268,7 +18268,7 @@
         },
         {
           "file": "scripts/ghc_testsuite_hc_wrapper.py",
-          "line": 502,
+          "line": 516,
           "role": "override",
           "detail": "-D=true"
         },
@@ -23302,7 +23302,7 @@
         },
         {
           "file": "scripts/ghc_testsuite_hc_wrapper.py",
-          "line": 618,
+          "line": 632,
           "role": "override",
           "detail": "-Dflag"
         },
@@ -26096,7 +26096,7 @@
         },
         {
           "file": "scripts/ghc_testsuite_hc_wrapper.py",
-          "line": 500,
+          "line": 514,
           "role": "override",
           "detail": "-D={user_lib}"
         },

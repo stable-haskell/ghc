@@ -2028,6 +2028,71 @@
       "started_at": "2026-11-29T00:56:01.582810+09:00",
       "status": "completed",
       "track_id": "mstg-multibackend"
+    },
+    {
+      "actual_min": 40,
+      "completed_at": "2026-11-29T02:07:08.650538+09:00",
+      "delta_min": -5,
+      "est_min": 45,
+      "notes": "1735100bb: CBOR float bridge + live Stackage W6 Wave-5 corpus + triad",
+      "ratio": 0.89,
+      "resource_class": "M",
+      "slice_id": "stackage-w6-wave5-cbor",
+      "started_at": "2026-11-29T01:27:08.650538+09:00",
+      "status": "completed",
+      "track_id": "stackage-conformance"
+    },
+    {
+      "actual_min": 10,
+      "completed_at": "2026-11-29T02:07:08.724436+09:00",
+      "delta_min": -20,
+      "est_min": 30,
+      "notes": "75b8f2c15: align Backpack lane refusal signal across drivers + triad",
+      "ratio": 0.33,
+      "resource_class": "M",
+      "slice_id": "pixel-backpack-refusal",
+      "started_at": "2026-11-29T01:57:08.724436+09:00",
+      "status": "completed",
+      "track_id": "testsuite-pixel"
+    },
+    {
+      "actual_min": 17,
+      "completed_at": "2026-11-29T02:07:08.806402+09:00",
+      "delta_min": -28,
+      "est_min": 45,
+      "notes": "7007ea076: deterministic -jN multi-module/.hs-boot/package builds + triad",
+      "ratio": 0.38,
+      "resource_class": "M",
+      "slice_id": "reproducible-jn-multimod-boot",
+      "started_at": "2026-11-29T01:50:08.806402+09:00",
+      "status": "completed",
+      "track_id": "pkgcas-v2-distributed"
+    },
+    {
+      "actual_min": 11,
+      "completed_at": "2026-11-29T02:07:08.884446+09:00",
+      "delta_min": -34,
+      "est_min": 45,
+      "notes": "3dca184a2: QEMU/Wine/cross-arch upstream runtests target_wrapper & variant matrix + triad",
+      "ratio": 0.24,
+      "resource_class": "M",
+      "slice_id": "cross-testsuite-runner",
+      "started_at": "2026-11-29T01:56:08.884446+09:00",
+      "status": "completed",
+      "track_id": "testsuite-pixel"
+    },
+    {
+      "actual_min": 40,
+      "completed_at": "2026-11-29T02:07:08.971332+09:00",
+      "delta_min": 5,
+      "est_min": 35,
+      "notes": "ddad149da: cross-arch DWARFv5/ELF/Mach-O/PE live link & unwind verification + triad (closes ncg-image-writer-depth to 100%)",
+      "ratio": 1.14,
+      "resource_class": "M",
+      "slice_id": "ncg-cross-e2e-link",
+      "started_at": "2026-11-29T01:27:08.971332+09:00",
+      "status": "completed",
+      "track_id": "ncg-image-writer-depth"
     }
   ],
   "schema": "estimate-calibration.v1"

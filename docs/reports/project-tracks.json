@@ -355,7 +355,9 @@
         "upstream-runtests-ways-e2e: ghc_testsuite_run ways (normal/opt/O2) + target_wrapper + triad (c6d2ea162, est 45m / actual 27m, 2026-11-29)",
         "upstream-runtests-adapter-probe: delegate jar-prefix runtests probing & TEST_HC through adapter + triad (26bcf99d0, est 30m / actual 16m, 2026-11-29)",
         "result-wrapped-tmc-o2: hoist ResultWrappedTmcPass setup & ref-identity on no-op (b517ddc52, est 30m / actual 18m, 2026-11-29)",
-        "installed-prefix-testsuite-e2e: fix ghc_jvm installed-prefix crash outside git checkouts (9e83ac75a, est 45m / actual 12m, 2026-11-29)"
+        "installed-prefix-testsuite-e2e: fix ghc_jvm installed-prefix crash outside git checkouts (9e83ac75a, est 45m / actual 12m, 2026-11-29)",
+        "pixel-backpack-refusal: align Backpack lane refusal signal across drivers + triad (75b8f2c15, est 30m / actual 10m, 2026-11-29)",
+        "cross-testsuite-runner: cross-arch/QEMU runtests target_wrapper & variant matrix + triad (3dca184a2, est 45m / actual 11m, 2026-11-29)"
       ],
       "engine_pct": 99,
       "evidence": "dynamic: enriched live from docs/reports/testsuite-pixel-normal.json",
@@ -482,7 +484,8 @@
         "stackage-w6-tasty-counts: fix parse_framework_summary tasty failure-line counts + Wave-3 corpus + triad (047694358, est 45m / actual 30m, 2026-11-28)",
         "stackage-w5b-internal-sublib: fold internal sublibraries into one build unit (attoparsec unblocked) + 5/5 triad (fabe7d2b2, est 45m / actual 38m, 2026-11-28)",
         "stackage-w6-wave4-norm: Wave-4 normalization + 26-test triad (b0b6e498c, est 45m / actual 25m, 2026-11-28)",
-        "stackage-w5b-configure-scripts: run Configure scripts before compiling Stackage units + triad (20ec2d6ce, est 45m / actual 39m, 2026-11-29)"
+        "stackage-w5b-configure-scripts: run Configure scripts before compiling Stackage units + triad (20ec2d6ce, est 45m / actual 39m, 2026-11-29)",
+        "stackage-w6-wave5-cbor: CBOR float bridge + live W6 Wave-5 corpus + triad (1735100bb, est 45m / actual 40m, 2026-11-29)"
       ],
       "engine_pct": 99,
       "evidence": "Wave 4 exitcode-stdio-1.0 differential runner landed + stackage-ffi shims",
@@ -894,10 +897,10 @@
       "id": "ncg-image-writer-depth",
       "title": "Native Codegen & Image Writer Hardening (AArch64 PAC/BTI, s390x VX/TLS, PowerPC64 ELFv2, DWARFv5)",
       "short_title": "NCG & Image Writer Depth",
-      "status": "ACTIVE",
-      "priority": "P2",
-      "engine_pct": 94,
-      "prod_pct": 88,
+      "status": "DONE",
+      "priority": "DONE",
+      "engine_pct": 100,
+      "prod_pct": 100,
       "depends_on": [
         "done-direct-native-images",
         "cas-declscc"
@@ -908,24 +911,16 @@
         "INV-QUAL-007"
       ],
       "evidence": "AArch64 S6-8 (PAC/BTI, SVE, chained-fixup GOT) + s390x S8-10 (VX SIMD, FMA, stack-clash, dynamic CFA) + PowerPC64 S11 (ELFv2 PLT/IFUNC/TLS) + image-writer DWARFv5/Universal Mach-O",
-      "blocker": "Complete cross-arch DWARFv5 live-link qualification and add 32-bit ARMv6 NCG (stable-haskell/ghc#198).",
+      "blocker": "",
       "delivered": [
         "AArch64 NCG S6-8: eh_frame CFA, crypto/SVE, Darwin/ELF TLS, PAC/BTI signing, chained-fixup GOT stubs (d01cf3ee7)",
         "s390x NCG S8-10: variadic prologue, packed SIMD/FMA, stack-clash probes, dynamic CFA, TLS GD/LD relaxation (dfdb1c324)",
         "PowerPC64 NCG S11: ELFv2 dynamic PLT calls, GD/IE TLS, GNU IFUNC resolvers (bb8a87647)",
         "image-writer: Universal/Fat Mach-O + DWARFv5 .debug_line/.debug_aranges, LC_SYMTAB, ELF .gnu.hash, PE CODEVIEW (aa03e8ad4)",
-        "ncg-armv6-32bit: ARMv6 32-bit NCG legality guard, VFPv2 lowering, ELF32 + check-armv6-ncg triad (02ac1bce3, est 45m / actual 26m, 2026-11-28)"
+        "ncg-armv6-32bit: ARMv6 32-bit NCG legality guard, VFPv2 lowering, ELF32 + check-armv6-ncg triad (02ac1bce3, est 45m / actual 26m, 2026-11-28)",
+        "ncg-cross-e2e-link: cross-arch DWARFv5/ELF/Mach-O/PE live link & unwind + triad (ddad149da, est 35m / actual 40m, 2026-11-29)"
       ],
-      "missing_to_100": [
-        {
-          "id": "ncg-cross-e2e-link",
-          "title": "Cross-arch DWARFv5/ELF/Mach-O/PE live link and unwind verification",
-          "state": "IN_FLIGHT",
-          "resource_class": "M",
-          "est_min": 35,
-          "dep": "none"
-        }
-      ],
+      "missing_to_100": [],
       "sources": [
         "native-hs/codegen/",
         "native-hs/image-writer/"
@@ -1015,7 +1010,8 @@
         "reproducible-jn-determinism: honor --jobs canonical parallel wave checker (-N8 == -N1 digests) + triad (03d0eb5ec, est 60m / actual 37m, 2026-11-28)",
         "reproducible-pkgcas-jn: wire -jN deterministic emission into PkgCasBundle & DeclSccCachePar + triad (71c251705, est 45m / actual 22m, 2026-11-28)",
         "pkgcas-v2-remote-e2e: end-to-end signed replica pull & SLSA attestation check + triad (13beb3eec, est 30m / actual 12m, 2026-11-29)",
-        "reproducible-jn-driver: bit-for-bit -j1==-j8 driver/jar finalization & fixed timestamps (e0ac6fcfd, est 45m / actual 27m, 2026-11-29)"
+        "reproducible-jn-driver: bit-for-bit -j1==-j8 driver/jar finalization & fixed timestamps (e0ac6fcfd, est 45m / actual 27m, 2026-11-29)",
+        "reproducible-jn-multimod-boot: deterministic -jN multi-module/boot/package builds + triad (7007ea076, est 45m / actual 17m, 2026-11-29)"
       ],
       "missing_to_100": [],
       "sources": [
