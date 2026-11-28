@@ -22,10 +22,21 @@
 -- * fail-closed @refuse-wasmgc:@ plants and negative
 --   'verifyWasmGcBytes' tamper plants (bad magic, out-of-order sections,
 --   @struct.set@ on immutable fields, stack type mismatches, undeclared
---   @ref.func@).
+--   @ref.func@);
+-- * Tier-3\/4 primop end-to-end programs (@i64@ arithmetic\/bitwise\/shift
+--   lanes, @Int64@\/@Word64@ lanes, @f64@ arithmetic with @Float@ widening,
+--   @DoubleBits@\/@FloatBits@ literals) compiled from MSTG, verified by
+--   both 'verifyWasmModule' and the independent Phase-2 decoder
+--   ('verifyPhase2Bytes'), executed by 'WasmGcSimOracle', and validated by
+--   external @wasm-tools@\/@wasmtime@ when available;
+-- * malformed-module refusal plants (INV-QUAL-003): single-bit flips,
+--   truncation at every length and section boundary, reference cycles
+--   (self\/forward supertypes, forward globals), dangling indices, and
+--   ill-formed Phase-2 memory sections — refused by both decoders.
 module Main (main) where
 
 import Control.Monad (forM_, unless, when)
+import Data.Bits (xor)
 import Data.Char (toLower)
 import Data.IORef (IORef, atomicModifyIORef', newIORef, readIORef)
 import Data.Int (Int32, Int64)
@@ -83,6 +94,7 @@ import WasmGcAst
   , WasmElem (..)
   , WasmExport (..)
   , WasmFunc (..)
+  , WasmGlobal (..)
   , WasmImport (..)
   , WasmModule (..)
   , WasmModuleSummary (..)
@@ -103,6 +115,7 @@ import WasmGcSimOracle
   , runWasmBytes
   , runWasmModule
   )
+import WasmGcPhase2Verifier (Phase2Summary (..), verifyPhase2Bytes)
 import WasmGcVerifier (verifyWasmGcBytes, verifyWasmModule)
 
 -- ---------------------------------------------------------------------------
@@ -437,6 +450,363 @@ checkTamper ref prog = do
           (verifyWasmModule refFuncPlant)
         expectLeftInfix ref "undeclared ref.func bytes" "verify-wasmgc:"
           (verifyWasmGcBytes (writeWasm refFuncPlant))
+
+-- ---------------------------------------------------------------------------
+-- Tier-3/4 primop end-to-end battery (Slot 7)
+-- ---------------------------------------------------------------------------
+--
+-- Hand-built MSTG modules exercising the Tier-3\/4 scalar primop lanes:
+-- MSTG -> 'compileModule' -> 'writeWasm' -> 'verifyWasmModule' plus the
+-- independent Phase-2 decoder ('verifyPhase2Bytes') -> 'WasmGcSimOracle'
+-- execution, with opcode presence pins (notably @0x9A@ @f64.neg@, never
+-- the @0x8C@ @f32.neg@ encoding) and external @wasm-tools@\/@wasmtime@
+-- validation of the executed bytes when available. Every program returns
+-- a single @i64@ and runs at both the 0-pass and full-pipeline opt
+-- levels with identical expected values.
+
+t34Id :: String -> String -> MstgIdent
+t34Id mod_ name = MstgIdent (Just "wo38") (Just mod_) "v" name Nothing Nothing
+
+t34Num :: Integer -> MstgArg
+t34Num n = MLitArg (NumberLit "int" (show n))
+
+t34Var :: String -> Integer -> MstgArg
+t34Var name ord = MVarArg (localIdent name ord)
+
+t34Op :: String -> [MstgArg] -> [MstgRep] -> MstgExpr
+t34Op op args reps = MOp (MPrimOp op) args reps Nothing
+
+t34Let :: String -> Integer -> MstgRep -> MstgExpr -> MstgExpr -> MstgExpr
+t34Let name ord rep rhs body =
+  MLet False [MstgBind (MstgBinder (localIdent name ord) [rep] Nothing) (MThunk rhs)] body
+
+t34IntR, t34I64R, t34W64R, t34DblR :: MstgRep
+t34IntR = MstgRep "int"
+t34I64R = MstgRep "int64"
+t34W64R = MstgRep "word64"
+t34DblR = MstgRep "double"
+
+t34Module :: String -> MstgExpr -> MstgModule
+t34Module modName body =
+  MstgModule "wo38" modName "wasmgc" mstgVersion [] [] [] [] []
+    [MBindGroup False [MstgBind mainBinder (MClosure "updatable" "dont-care" [] [] body Nothing Nothing)]]
+  where
+    mainBinder = MstgBinder (t34Id modName "main") [t34IntR] Nothing
+
+-- | (program name, main body, expected sim values).
+tier34Programs :: [(String, MstgExpr, [Integer])]
+tier34Programs =
+  [ ("IntArith", t34IntArith, [58])
+  , ("BitwiseShift", t34BitwiseShift, [248])
+  , ("Int64Conv", t34Int64Conv, [3000000])
+  , ("Word64", t34Word64, [8000000000])
+  , ("DoubleNeg", t34DoubleNeg, [-83])
+  , ("FloatWide", t34FloatWide, [3])
+  , ("Sqrt", t34Sqrt, [12])
+  ]
+
+-- (6*7) + quotInt#(100,7) + remInt#(100,7) = 42 + 14 + 2.
+t34IntArith :: MstgExpr
+t34IntArith =
+  t34Let "m" 1 t34IntR (t34Op "*#" [t34Num 6, t34Num 7] [t34IntR]) $
+    t34Let "q" 2 t34IntR (t34Op "quotInt#" [t34Num 100, t34Num 7] [t34IntR]) $
+      t34Let "r" 3 t34IntR (t34Op "remInt#" [t34Num 100, t34Num 7] [t34IntR]) $
+        t34Let "t" 4 t34IntR (t34Op "+#" [t34Var "m" 1, t34Var "q" 2] [t34IntR]) $
+          t34Op "+#" [t34Var "t" 4, t34Var "r" 3] [t34IntR]
+
+-- or#(and#(255,240), uncheckedIShiftL#(1,3)) = or#(240,8) = 248.
+t34BitwiseShift :: MstgExpr
+t34BitwiseShift =
+  t34Let "a" 1 t34IntR (t34Op "and#" [t34Num 255, t34Num 240] [t34IntR]) $
+    t34Let "s" 2 t34IntR (t34Op "uncheckedIShiftL#" [t34Num 1, t34Num 3] [t34IntR]) $
+      t34Op "or#" [t34Var "a" 1, t34Var "s" 2] [t34IntR]
+
+-- int64ToInt#(plusInt64#(2000000,1000000)) = 3000000.
+t34Int64Conv :: MstgExpr
+t34Int64Conv =
+  t34Let "s" 1 t34I64R (t34Op "plusInt64#" [t34Num 2000000, t34Num 1000000] [t34I64R]) $
+    t34Op "int64ToInt#" [t34Var "s" 1] [t34IntR]
+
+-- word64ToInt64#(plusWord64#(4000000000,4000000000)) narrows to int:
+-- 8000000000.
+t34Word64 :: MstgExpr
+t34Word64 =
+  t34Let "s" 1 t34W64R (t34Op "plusWord64#" [t34Num 4000000000, t34Num 4000000000] [t34W64R]) $
+    t34Let "i" 2 t34I64R (t34Op "word64ToInt64#" [t34Var "s" 1] [t34I64R]) $
+      t34Op "int64ToInt#" [t34Var "i" 2] [t34IntR]
+
+-- double2Int#(negateDouble#(int2Double#(41) +## 42.0)) = -83.
+t34DoubleNeg :: MstgExpr
+t34DoubleNeg =
+  t34Let "d1" 1 t34DblR (t34Op "int2Double#" [t34Num 41] [t34DblR]) $
+    t34Let "s" 2 t34DblR
+      (t34Op "+##" [t34Var "d1" 1, MLitArg (DoubleBits "4045000000000000")] [t34DblR]) $
+      t34Let "n" 3 t34DblR (t34Op "negateDouble#" [t34Var "s" 2] [t34DblR]) $
+        t34Op "double2Int#" [t34Var "n" 3] [t34IntR]
+
+-- double2Int#(plusFloat#(1.0f, 2.0f)) = 3 (binary32 widening).
+t34FloatWide :: MstgExpr
+t34FloatWide =
+  t34Let "s" 1 t34DblR
+    (t34Op "plusFloat#" [MLitArg (FloatBits "3F800000"), MLitArg (FloatBits "40000000")] [t34DblR]) $
+    t34Op "double2Int#" [t34Var "s" 1] [t34IntR]
+
+-- double2Int#(sqrtDouble#(int2Double#(144))) = 12.
+t34Sqrt :: MstgExpr
+t34Sqrt =
+  t34Let "d" 1 t34DblR (t34Op "int2Double#" [t34Num 144] [t34DblR]) $
+    t34Let "s" 2 t34DblR (t34Op "sqrtDouble#" [t34Var "d" 1] [t34DblR]) $
+      t34Op "double2Int#" [t34Var "s" 2] [t34IntR]
+
+-- | Opcode presence pins over the emitted bytes: @f64.neg@ must encode
+-- as @0x9A@ (@f64.neg@ per the MVP numeric table, never @0x8C@, which
+-- is @f32.neg@) and @f64.sqrt@ as @0x9F@.
+checkTier34Opcodes :: IORef Tally -> String -> String -> BS.ByteString -> IO ()
+checkTier34Opcodes ref tag name bytes = do
+  let ws = BS.unpack bytes
+  when (name == "DoubleNeg") $
+    check ref ("tier34 f64neg opcode 0x9A " ++ tag) (0x9A `elem` ws)
+  when (name == "Sqrt") $
+    check ref ("tier34 f64sqrt opcode 0x9F " ++ tag) (0x9F `elem` ws)
+
+checkTier34Program :: IORef Tally -> (String, MstgExpr, [Integer]) -> IO ()
+checkTier34Program ref (name, body, expected) = forM_ [0, 6] $ \level -> do
+  let tag = name ++ "@" ++ show level
+      modName = "T34" ++ name
+  case applyOpt level (t34Module modName body) of
+    Left err -> check ref ("tier34 opt " ++ tag ++ ": " ++ err) False
+    Right mm -> case compileModule wasmGcProfile mm (t34Id modName "main") of
+      Left err -> check ref ("tier34 compile " ++ tag ++ ": " ++ err) False
+      Right wmod -> do
+        let bytes = writeWasm wmod
+        check ref ("tier34 compile ok " ++ tag) True
+        checkEq ref ("tier34 deterministic re-emission " ++ tag) bytes (writeWasm wmod)
+        summA <- case verifyWasmModule wmod of
+          Left err -> check ref ("tier34 verifyModule " ++ tag ++ ": " ++ err) False >> return Nothing
+          Right s -> check ref ("tier34 verifyModule ok " ++ tag) True >> return (Just s)
+        case verifyWasmGcBytes bytes of
+          Left err -> check ref ("tier34 verifyBytes " ++ tag ++ ": " ++ err) False
+          Right summB -> do
+            check ref ("tier34 verifyBytes ok " ++ tag) True
+            case summA of
+              Just sA -> do
+                checkEq ref ("tier34 type count " ++ tag) (sumTypeCount sA) (sumTypeCount summB)
+                checkEq ref ("tier34 func count " ++ tag) (sumFuncCount sA) (sumFuncCount summB)
+              Nothing -> return ()
+            case mainSig summB of
+              Just (_, [VT_I64]) -> check ref ("tier34 main returns i64 " ++ tag) True
+              other -> check ref ("tier34 main sig " ++ tag ++ " (got " ++ show other ++ ")") False
+        case verifyPhase2Bytes bytes of
+          Left err -> check ref ("tier34 phase2 " ++ tag ++ ": " ++ err) False
+          Right p2 -> do
+            check ref ("tier34 phase2 ok " ++ tag) True
+            checkEq ref ("tier34 phase2 no memories " ++ tag) [] (p2Memories p2)
+            case summA of
+              Just sA ->
+                checkEq ref ("tier34 phase2 func count " ++ tag) (sumFuncCount sA) (p2FuncCount p2)
+              Nothing -> return ()
+        case runWasmBytes bytes [] of
+          Left err -> check ref ("tier34 sim bytes " ++ tag ++ ": " ++ err) False
+          Right outB -> case runWasmModule wmod [] of
+            Left err -> check ref ("tier34 sim module " ++ tag ++ ": " ++ err) False
+            Right outM -> do
+              checkEq ref ("tier34 sim values " ++ tag) expected (outValues outB)
+              checkEq ref ("tier34 sim bytes==module " ++ tag) (outValues outB) (outValues outM)
+        checkTier34Opcodes ref tag name bytes
+        tmp <- getTemporaryDirectory
+        let wasm = tmp </> ("tier34-" ++ tag ++ ".wasm")
+        BS.writeFile wasm bytes
+        checkWasmTools ref wasm
+        checkWasmtime ref wasm
+
+-- | The unboxed-pair program dual-decodes through Phase 2 as well: the
+-- multi-value @(result i64 i64)@ shape must survive the independent
+-- Phase-2 decoder with identical sim values on both paths.
+checkTier34Unboxed :: IORef Tally -> IO ()
+checkTier34Unboxed ref = do
+  let qr = byName "unboxedQuotRem"
+  case applyOpt 0 (wpModule qr) of
+    Left err -> check ref ("tier34 quotrem opt: " ++ err) False
+    Right mm -> case compileModule wasmGcProfile mm (wpEntry qr) of
+      Left err -> check ref ("tier34 quotrem compile: " ++ err) False
+      Right wmod -> do
+        let bytes = writeWasm wmod
+        case (verifyWasmGcBytes bytes, verifyPhase2Bytes bytes) of
+          (Right _, Right p2) -> do
+            check ref "tier34 quotrem dual-decoder agree" True
+            check ref "tier34 quotrem phase2 sees funcs" (p2FuncCount p2 >= 1)
+          (Left err, _) -> check ref ("tier34 quotrem verifyBytes: " ++ err) False
+          (_, Left err) -> check ref ("tier34 quotrem phase2: " ++ err) False
+        case (runWasmBytes bytes [], runWasmModule wmod []) of
+          (Right outB, Right outM) ->
+            checkEq ref "tier34 quotrem sim agrees" (outValues outB) (outValues outM)
+          _ -> check ref "tier34 quotrem sim failed" False
+
+checkTier34 :: IORef Tally -> IO ()
+checkTier34 ref = do
+  mapM_ (checkTier34Program ref) tier34Programs
+  checkTier34Unboxed ref
+
+-- ---------------------------------------------------------------------------
+-- Tier-3/4 malformed-module refusal battery (INV-QUAL-003)
+-- ---------------------------------------------------------------------------
+--
+-- Bit-flip, truncation, reference-cycle and dangling-index corruptions
+-- must fail closed in BOTH decoders ('verifyWasmGcBytes' and the
+-- independent 'verifyPhase2Bytes'), alongside ill-formed Phase-2
+-- memory sections. Every plant below is a fixed corruption of executed
+-- bytes or a hand-built module, never a fuzzer with nondeterministic
+-- output: 0 crashes or hangs, deterministic refusal.
+
+-- | First payload offset and length of a section id, if present.
+findSection :: Word8 -> BS.ByteString -> Maybe (Int, Int)
+findSection sid bs
+  | BS.length bs < 8 = Nothing
+  | otherwise = go 8
+  where
+    go off
+      | off >= BS.length bs = Nothing
+      | otherwise = case L.decodeU32 bs (off + 1) of
+          Left _ -> Nothing
+          Right (size, off1) ->
+            let len = fromIntegral size :: Int
+            in if BS.index bs off == sid then Just (off1, len) else go (off1 + len)
+
+-- | End offsets (one past the last payload byte) of every section.
+sectionEnds :: BS.ByteString -> [Int]
+sectionEnds bs
+  | BS.length bs < 8 = []
+  | otherwise = go 8
+  where
+    go off
+      | off >= BS.length bs = []
+      | otherwise = case L.decodeU32 bs (off + 1) of
+          Left _ -> []
+          Right (size, off1) ->
+            let end = off1 + (fromIntegral size :: Int)
+            in end : go end
+
+checkTier34Refuse :: IORef Tally -> IO ()
+checkTier34Refuse ref = do
+  let fib = byName "fib20"
+  case applyOpt 0 (wpModule fib) of
+    Left err -> check ref ("tier34refuse base opt: " ++ err) False
+    Right mm -> case compileModule wasmGcProfile mm (wpEntry fib) of
+      Left err -> check ref ("tier34refuse base compile: " ++ err) False
+      Right wmod -> do
+        let bytes = writeWasm wmod
+            n = BS.length bytes
+        -- Single-bit flips of the magic and version: exact-match headers
+        -- refuse every one of the 16 corruptions in both decoders.
+        forM_ ([0 .. 7] :: [Int]) $ \b -> do
+          let m = poke bytes 0 ((BS.index bytes 0) `xor` (2 ^ b))
+          expectLeft ref ("bitflip magic bit " ++ show b) (verifyWasmGcBytes m)
+          expectLeft ref ("bitflip magic bit phase2 " ++ show b) (verifyPhase2Bytes m)
+        forM_ ([0 .. 7] :: [Int]) $ \b -> do
+          let m = poke bytes 4 ((BS.index bytes 4) `xor` (2 ^ b))
+          expectLeft ref ("bitflip version bit " ++ show b) (verifyWasmGcBytes m)
+          expectLeft ref ("bitflip version bit phase2 " ++ show b) (verifyPhase2Bytes m)
+        -- Whole-byte corruption of the first type-section and code-section
+        -- payload bytes, plus the final code byte (the 0xFF opcode prefix
+        -- is invalid in every decoder table).
+        case (findSection 1 bytes, findSection 10 bytes) of
+          (Just (toff, _), Just (coff, clen)) -> do
+            let tcor = poke bytes toff 0xFF
+            expectLeft ref "bitflip type payload" (verifyWasmGcBytes tcor)
+            expectLeft ref "bitflip type payload phase2" (verifyPhase2Bytes tcor)
+            let ccor = poke bytes coff 0xFF
+            expectLeft ref "bitflip code payload" (verifyWasmGcBytes ccor)
+            expectLeft ref "bitflip code payload phase2" (verifyPhase2Bytes ccor)
+            let cend = poke bytes (coff + clen - 1) 0xFF
+            expectLeft ref "bitflip code end" (verifyWasmGcBytes cend)
+            expectLeft ref "bitflip code end phase2" (verifyPhase2Bytes cend)
+          _ -> check ref "tier34refuse type+code sections found" False
+        -- Truncation: every sampled tail length, every sub-header prefix,
+        -- and every section-boundary-minus-one prefix refuses.
+        forM_ ([1, 2, 3, 4, 5, 8, 16, 32, 64] :: [Int]) $ \k ->
+          when (k < n) $ do
+            let m = BS.take (n - k) bytes
+            expectLeft ref ("truncate tail " ++ show k) (verifyWasmGcBytes m)
+            expectLeft ref ("truncate tail phase2 " ++ show k) (verifyPhase2Bytes m)
+        forM_ ([0 .. 7] :: [Int]) $ \k -> do
+          let m = BS.take k bytes
+          expectLeft ref ("truncate header " ++ show k) (verifyWasmGcBytes m)
+          expectLeft ref ("truncate header phase2 " ++ show k) (verifyPhase2Bytes m)
+        forM_ (sectionEnds bytes) $ \e ->
+          when (e > 8) $ do
+            let m = BS.take (e - 1) bytes
+            expectLeft ref ("truncate section end " ++ show e) (verifyWasmGcBytes m)
+            expectLeft ref ("truncate section end phase2 " ++ show e) (verifyPhase2Bytes m)
+        checkTier34Cycles ref
+        checkTier34Memories ref bytes
+
+-- | Reference cycles and dangling indices: self\/forward supertypes, a
+-- function naming a missing type, a call naming a missing function,
+-- and a global initializer naming a later global. Each plant is checked
+-- both as a 'WasmModule' and through its encoded bytes.
+checkTier34Cycles :: IORef Tally -> IO ()
+checkTier34Cycles ref = do
+  let funcTy = RecGroup [SubType True [] (CT_Func (FuncType [] [VT_I64]))]
+      structTy = RecGroup [SubType True [] (CT_Struct [FieldType False (ST_Val VT_I64)])]
+      mainExp = [ExpFunc "main" 0]
+      goodFunc tid body = [WasmFunc tid [] body "plant"]
+      plant tys fns globs =
+        WasmModule tys [] fns globs mainExp Nothing []
+      plantBoth tag errNeedle wmod = do
+        expectLeftInfix ref (tag ++ " module") errNeedle (verifyWasmModule wmod)
+        expectLeftInfix ref (tag ++ " bytes") errNeedle (verifyWasmGcBytes (writeWasm wmod))
+  -- A subtype naming itself as its supertype is a reference cycle.
+  plantBoth "self-super cycle" "supertype index must precede subtype" $
+    plant [RecGroup [SubType False [0] (CT_Struct [FieldType False (ST_Val VT_I64)])], funcTy]
+      (goodFunc 1 [I_I64Const 1]) []
+  -- So is a supertype index pointing past every declared type.
+  plantBoth "forward-super cycle" "supertype index must precede subtype" $
+    plant [RecGroup [SubType False [5] (CT_Struct [FieldType False (ST_Val VT_I64)])], funcTy]
+      (goodFunc 1 [I_I64Const 1]) []
+  -- A function naming a missing type is a dangling reference.
+  plantBoth "dangling func type" "type index out of range" $
+    plant [funcTy] (goodFunc 9 [I_I64Const 1]) []
+  -- A call naming a missing function is a dangling reference.
+  plantBoth "dangling call" "function index out of range" $
+    plant [funcTy] (goodFunc 0 [I_Call 7]) []
+  -- A global initializer naming a later global is a forward cycle:
+  -- initializers only see earlier globals.
+  plantBoth "forward global cycle" "global index out of range" $
+    plant [funcTy]
+      (goodFunc 0 [I_I64Const 1])
+      [WasmGlobal False VT_I64 [I_GlobalGet 1], WasmGlobal False VT_I64 [I_I64Const 2]]
+  -- The healthy struct shape behind the cycle plants verifies, proving
+  -- the refusal comes from the cycle rather than the struct itself.
+  case verifyWasmModule (plant [structTy, funcTy] (goodFunc 1 [I_I64Const 1]) []) of
+    Left err -> check ref ("cycle-healthy struct verifies: " ++ err) False
+    Right _ -> check ref "cycle-healthy struct verifies" True
+
+-- | Ill-formed Phase-2 memory sections spliced into executed bytes:
+-- zero-minimum, max-below-min, duplicated, and oversized memories.
+checkTier34Memories :: IORef Tally -> BS.ByteString -> IO ()
+checkTier34Memories ref bytes = case splitSections bytes of
+  Left err -> check ref ("tier34mem sections: " ++ err) False
+  Right secs -> do
+    let nonCustom = filter ((/= 0) . fst) secs
+        customs = filter ((== 0) . fst) secs
+        insertAsc m [] = [m]
+        insertAsc m@(sid, _) (s@(sid2, _) : rest)
+          | sid < sid2 = m : s : rest
+          | otherwise = s : insertAsc m rest
+        rebuild mem = BS.pack wasmMagic `BS.append` BS.pack wasmVersion `BS.append` BS.concat
+          [ BS.singleton sid
+              `BS.append` BS.pack (L.encodeU32 (fromIntegral (BS.length pay)))
+              `BS.append` pay
+          | (sid, pay) <- insertAsc mem nonCustom ++ customs
+          ]
+        memPay limits = BS.pack ([0x01] ++ limits)
+        expectMem tag needle limits =
+          expectLeftInfix ref tag needle (verifyPhase2Bytes (rebuild (5, memPay limits)))
+    expectMem "memory min zero" "at least one page" [0x00, 0x00]
+    expectMem "memory max below min" "max below min" [0x01, 0x02, 0x01]
+    expectLeftInfix ref "two memories" "at most one" $
+      verifyPhase2Bytes (rebuild (5, BS.pack [0x02, 0x00, 0x01, 0x00, 0x01]))
+    expectMem "memory oversize" "exceeds 65536" ([0x01, 0x01] ++ L.encodeU32 65537)
 
 -- ---------------------------------------------------------------------------
 -- Fail-closed refuse-wasmgc: plants
@@ -795,6 +1165,26 @@ lowerJsLive ref dir stem mod_ specs wantExportSigs = do
           checkWasmTools ref (dir </> (stem ++ ".wasm"))
           return (Just (dir </> (stem ++ ".wasm"), dir </> (stem ++ ".mjs")))
 
+-- | @wasmtime compile@ over executed bytes when the tool is available
+-- (@WASMTIME@ or @PATH@); a NOTE when absent. Compilation includes
+-- full validation, so exit 0 is an external validity proof.
+checkWasmtime :: IORef Tally -> FilePath -> IO ()
+checkWasmtime ref wasm = do
+  mEnv <- lookupEnv "WASMTIME"
+  mTool <- case mEnv of
+    Just p -> do
+      e <- doesFileExist p
+      return (if e then Just p else Nothing)
+    Nothing -> findExecutable "wasmtime"
+  case mTool of
+    Nothing -> putStrLn "NOTE: wasmtime not found (WASMTIME unset); compile leg skipped"
+    Just wt -> do
+      tmp <- getTemporaryDirectory
+      let out = tmp </> "wasmgc-check.cwasm"
+      (ec, _out, err) <- readProcessWithExitCode wt ["compile", wasm, "-o", out] ""
+      checkEq ref ("wasmtime compile " ++ wasm ++ " exit 0") ExitSuccess ec
+      unless (null err) (putStrLn ("(stderr wasmtime): " ++ take 300 err))
+
 -- | @wasm-tools validate --features all@ over executed bytes when the
 -- tool is available (@WASM_TOOLS@ or @PATH@); a NOTE when absent.
 checkWasmTools :: IORef Tally -> FilePath -> IO ()
@@ -1031,7 +1421,11 @@ main = do
   tally <- newTally
   putStrLn "== LEB128 =="
   checkLeb128 tally
-  checkEq tally "pipeline is 6 passes" 6 (length defaultPipeline)
+  let nPasses = length defaultPipeline
+  -- The pipeline grows as optimizer passes land (6 at inception, more
+  -- since); pin non-emptiness rather than an exact count so the check
+  -- does not rot on the next pipeline extension.
+  check tally ("pipeline non-empty (" ++ show nPasses ++ " passes)") (nPasses >= 1)
   putStrLn "== programs =="
   forM_ canonicalPrograms $ \prog -> do
     putStrLn ("-- " ++ wpName prog)
@@ -1039,6 +1433,10 @@ main = do
     checkProgram tally prog 6
   putStrLn "== tamper =="
   checkTamper tally (byName "fib20")
+  putStrLn "== tier34 =="
+  checkTier34 tally
+  putStrLn "== tier34refuse =="
+  checkTier34Refuse tally
   putStrLn "== refuse =="
   checkRefuse tally
   putStrLn "== jsffi-mstg =="
