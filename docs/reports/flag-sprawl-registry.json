@@ -35,13 +35,13 @@
     ]
   },
   "summary": {
-    "total": 382,
+    "total": 383,
     "keep-user": 46,
-    "keep-diagnostic": 79,
+    "keep-diagnostic": 80,
     "retire-commit-default": 42,
     "retire-dead": 215,
     "sysprop": 95,
-    "env": 273,
+    "env": 274,
     "compiler-flag": 14
   },
   "flags": [
@@ -12986,19 +12986,19 @@
         },
         {
           "file": "scripts/ghc_testsuite_target_wrapper.py",
-          "line": 63,
+          "line": 77,
           "role": "mention",
           "detail": "mention"
         },
         {
           "file": "scripts/run_upstream_runtests.py",
-          "line": 415,
+          "line": 560,
           "role": "mention",
           "detail": "mention"
         },
         {
           "file": "scripts/run_upstream_runtests.py",
-          "line": 481,
+          "line": 626,
           "role": "mention",
           "detail": "mention"
         },
@@ -13530,13 +13530,13 @@
         },
         {
           "file": "scripts/ghc_testsuite_target_wrapper.py",
-          "line": 19,
+          "line": 32,
           "role": "mention",
           "detail": "mention"
         },
         {
           "file": "scripts/ghc_testsuite_target_wrapper.py",
-          "line": 65,
+          "line": 79,
           "role": "mention",
           "detail": "mention"
         },
@@ -13648,7 +13648,7 @@
         },
         {
           "file": "scripts/ghc_testsuite_target_wrapper.py",
-          "line": 66,
+          "line": 80,
           "role": "mention",
           "detail": "mention"
         }
@@ -15756,67 +15756,67 @@
         },
         {
           "file": "scripts/run_upstream_runtests.py",
-          "line": 630,
+          "line": 775,
           "role": "read",
           "detail": "get"
         },
         {
           "file": "scripts/run_upstream_runtests.py",
-          "line": 638,
+          "line": 783,
           "role": "mention",
           "detail": "shell-ref"
         },
         {
           "file": "scripts/run_upstream_runtests.py",
-          "line": 646,
+          "line": 791,
           "role": "mention",
           "detail": "mention"
         },
         {
           "file": "scripts/run_upstream_runtests.py",
-          "line": 655,
+          "line": 800,
           "role": "mention",
           "detail": "shell-ref"
         },
         {
           "file": "scripts/run_upstream_runtests.py",
-          "line": 656,
+          "line": 801,
           "role": "mention",
           "detail": "shell-ref"
         },
         {
           "file": "scripts/run_upstream_runtests.py",
-          "line": 926,
+          "line": 1071,
           "role": "mention",
           "detail": "mention"
         },
         {
           "file": "scripts/run_upstream_runtests.py",
-          "line": 931,
+          "line": 1076,
           "role": "read",
           "detail": "get"
         },
         {
           "file": "scripts/run_upstream_runtests.py",
-          "line": 932,
+          "line": 1077,
           "role": "mention",
           "detail": "shell-ref"
         },
         {
           "file": "scripts/run_upstream_runtests.py",
-          "line": 1231,
+          "line": 1376,
           "role": "read",
           "detail": "get"
         },
         {
           "file": "scripts/run_upstream_runtests.py",
-          "line": 1269,
+          "line": 1422,
           "role": "mention",
           "detail": "mention"
         },
         {
           "file": "scripts/run_upstream_runtests.py",
-          "line": 1276,
+          "line": 1429,
           "role": "mention",
           "detail": "mention"
         },
@@ -16755,6 +16755,58 @@
           "line": 193,
           "role": "read",
           "detail": "get=GHC_REV_DEFAULT"
+        }
+      ]
+    },
+    {
+      "name": "GHC_TARGET_EMULATOR",
+      "kind": "env",
+      "bucket": "keep-diagnostic",
+      "rationale": "CI/harness orchestration plumbing that load-bearing workflows depend on (not a user contract; revisit if the workflow retires).",
+      "default": "unset",
+      "production_reads": 0,
+      "production_mentions": 6,
+      "test_refs": 0,
+      "override_refs": 0,
+      "hot_reads": 0,
+      "first_hot_read": "",
+      "values_seen": [],
+      "defining": [
+        {
+          "file": "scripts/ghc_testsuite_target_wrapper.py",
+          "line": 24,
+          "role": "mention",
+          "detail": "mention"
+        },
+        {
+          "file": "scripts/ghc_testsuite_target_wrapper.py",
+          "line": 85,
+          "role": "mention",
+          "detail": "mention"
+        },
+        {
+          "file": "scripts/ghc_testsuite_target_wrapper.py",
+          "line": 336,
+          "role": "mention",
+          "detail": "mention"
+        },
+        {
+          "file": "scripts/run_upstream_runtests.py",
+          "line": 281,
+          "role": "mention",
+          "detail": "mention"
+        },
+        {
+          "file": "scripts/run_upstream_runtests.py",
+          "line": 286,
+          "role": "mention",
+          "detail": "mention"
+        },
+        {
+          "file": "scripts/run_upstream_runtests.py",
+          "line": 356,
+          "role": "mention",
+          "detail": "mention"
         }
       ]
     },
@@ -24718,13 +24770,13 @@
         },
         {
           "file": "scripts/ghc_testsuite_target_wrapper.py",
-          "line": 247,
+          "line": 422,
           "role": "override",
           "detail": "-D=true"
         },
         {
           "file": "scripts/ghc_testsuite_target_wrapper.py",
-          "line": 286,
+          "line": 461,
           "role": "override",
           "detail": "-D=true"
         },
@@ -24968,19 +25020,19 @@
         },
         {
           "file": "scripts/ghc_testsuite_target_wrapper.py",
-          "line": 248,
+          "line": 423,
           "role": "override",
           "detail": "-D=PATH"
         },
         {
           "file": "scripts/ghc_testsuite_target_wrapper.py",
-          "line": 292,
+          "line": 467,
           "role": "override",
           "detail": "-Dflag"
         },
         {
           "file": "scripts/ghc_testsuite_target_wrapper.py",
-          "line": 295,
+          "line": 470,
           "role": "override",
           "detail": "-Dflag"
         },
@@ -25484,13 +25536,13 @@
         },
         {
           "file": "scripts/ghc_testsuite_target_wrapper.py",
-          "line": 247,
+          "line": 422,
           "role": "override",
           "detail": "-D=true"
         },
         {
           "file": "scripts/ghc_testsuite_target_wrapper.py",
-          "line": 288,
+          "line": 463,
           "role": "override",
           "detail": "-D=true"
         },

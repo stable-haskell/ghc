@@ -14,8 +14,21 @@ The recorded JDK may be a Temurin 25 or a GraalVM 25 build: either
 satisfies the Java-major-25 binding below, and the install record alone
 selects which one backs a run. jdk_variant labels that choice for
 reporting ('temurin', 'graal', otherwise 'host-jdk') and never admits
-or refuses a JDK. Native cross targets need no JVM launch and stay
-outside this wrapper by design.
+or refuses a JDK.
+
+Cross-compiled native test executables (ELF for armv6/aarch64/riscv64/
+s390x/x86_64, PE for Windows) that cannot run on the build host take a
+second route through this same wrapper: the target file magic selects it
+(``detect_target_kind``), the ELF ``e_machine``/PE machine header selects
+the default emulator (``qemu-<arch>`` for ELF, ``wine``/``wine64`` for
+PE), and ``GHC_TARGET_EMULATOR`` overrides it with an absolute emulator
+path or a ``PATH`` name. The emulator is exec'd with the target and the
+program arguments verbatim (the real guest RTS consumes ``+RTS`` itself,
+so no translation; ``GHCRTS`` stays in force), inheriting
+stdin/stdout/stderr so exit codes and streams carry the guest result
+exactly. A missing, non-executable, or unknown-machine emulator refuses
+fail-closed (INV-TEST-002/003): cross binaries are never executed
+directly here.
 GHC_JVM_TEST_RUNTIME_PROFILE must name an absolute caller-owned runtime.sb.
 The current supported host is Darwin: exec sandbox-exec -f PROFILE Java
 -Xmx1g -XX:ActiveProcessorCount=4 -jar TARGET once, with no unsandboxed
@@ -53,6 +66,7 @@ from __future__ import annotations
 import os
 from pathlib import Path
 import re
+import shutil
 import signal
 import sys
 from typing import Mapping, Sequence
@@ -64,6 +78,31 @@ COMPILER_ENV = "GHC_JVM_TEST_COMPILER"
 COMPILER_NAME = "jvm-unknown-java25-ghc"
 PROFILE_ENV = "GHC_JVM_TEST_RUNTIME_PROFILE"
 VARIANT_ENV = "GHC_JVM_TEST_VARIANT"
+# Caller-selected target emulator for the cross-native route: an absolute
+# emulator path or a PATH name (e.g. qemu-arm). Unset selects the default
+# from the target file magic below. Honored by the wrapper only, never by
+# the compiler adapter; unknown/missing values refuse fail-closed.
+EMULATOR_ENV = "GHC_TARGET_EMULATOR"
+# Default emulator per ELF e_machine (see _elf_machine): armv6/armv7,
+# aarch64, riscv64, s390x, plus the 32/64-bit x86 lanes. Machines outside
+# this table refuse: inventing an emulator mapping would mis-execute.
+ELF_MACHINE_EMULATORS = {
+    3: "qemu-i386",
+    20: "qemu-ppc",
+    21: "qemu-ppc64",
+    22: "qemu-s390x",
+    40: "qemu-arm",
+    62: "qemu-x86_64",
+    183: "qemu-aarch64",
+    243: "qemu-riscv64",
+}
+# Default emulator per PE machine (see _pe_machine): 64-bit images run
+# under wine64, 32-bit i386 images under wine.
+PE_MACHINE_EMULATORS = {
+    0x014c: "wine",
+    0x8664: "wine64",
+    0xaa64: "wine64",
+}
 SANDBOX_EXEC = "/usr/bin/sandbox-exec"
 # Native-cross variants run test executables directly and must never be
 # routed through this JAR launcher (mirrors NATIVE_BACKEND_VARIANTS in
@@ -219,6 +258,142 @@ def check_target(target: str) -> None:
         raise Refused("target JAR lacks the packaged native-access grant")
 
 
+def detect_target_kind(target: str) -> str:
+    """Classify the produced target by file magic: ``jar``, ``elf``, ``pe``.
+
+    ``PK\\x03\\x04`` (ZIP) selects the packaged-JAR route (whose manifest
+    ``check_target`` still validates); ``\\x7fELF`` selects the qemu route;
+    ``MZ`` selects the wine route. Anything else -- missing files, shell
+    scripts, empty or truncated images -- raises :class:`Refused`, never
+    a guessed execution.
+    """
+    if not target or "\0" in target:
+        raise Refused("target must be the existing produced test executable")
+    try:
+        with Path(target).open("rb") as stream:
+            magic = stream.read(4)
+    except (OSError, RuntimeError, UnicodeError) as exc:
+        raise Refused(f"target is not a readable produced executable: {target}") from exc
+    if magic[:2] == b"MZ":
+        return "pe"
+    if magic == b"\x7fELF":
+        return "elf"
+    if magic[:2] == b"PK":
+        return "jar"
+    raise Refused("target is neither a packaged JAR (PK) nor a "
+                  f"cross-compiled ELF/PE executable: {target}")
+
+
+def _elf_machine(target: str) -> int:
+    """Read the ELF ``e_machine`` field honoring the image's own byte order.
+
+    ``EI_DATA`` selects little/big-endian decoding of the ``e_machine``
+    halfword at offset 18; unknown encodings and truncated headers raise
+    :class:`Refused` instead of decoding garbage.
+    """
+    try:
+        with Path(target).open("rb") as stream:
+            head = stream.read(20)
+    except (OSError, RuntimeError, UnicodeError) as exc:
+        raise Refused(f"target is not a readable ELF executable: {target}") from exc
+    if len(head) < 20 or head[:4] != b"\x7fELF":
+        raise Refused(f"target is not a complete ELF executable: {target}")
+    encoding = head[5]
+    if encoding == 1:
+        order = "little"
+    elif encoding == 2:
+        order = "big"
+    else:
+        raise Refused(f"unsupported ELF data encoding in target: {target}")
+    return int.from_bytes(head[18:20], order)
+
+
+def _pe_machine(target: str) -> int:
+    """Read the PE machine field via the ``e_lfanew`` header offset.
+
+    The ``MZ`` stub names the ``PE\\0\\0`` signature offset at byte 60;
+    the machine halfword follows the signature. Out-of-range offsets,
+    missing signatures, and truncated images raise :class:`Refused`.
+    """
+    try:
+        with Path(target).open("rb") as stream:
+            head = stream.read(4096)
+    except (OSError, RuntimeError, UnicodeError) as exc:
+        raise Refused(f"target is not a readable PE executable: {target}") from exc
+    if len(head) < 64 or head[:2] != b"MZ":
+        raise Refused(f"target is not a complete PE executable: {target}")
+    offset = int.from_bytes(head[60:64], "little")
+    if offset < 0 or offset + 6 > len(head):
+        raise Refused(f"target has no readable PE signature: {target}")
+    if head[offset:offset + 4] != b"PE\0\0":
+        raise Refused(f"target has no PE signature: {target}")
+    return int.from_bytes(head[offset + 4:offset + 6], "little")
+
+
+def resolve_emulator(target: str, kind: str, env: Mapping[str, str]) -> str:
+    """Select the cross-native emulator for an ELF/PE target (fail closed).
+
+    An explicit ``GHC_TARGET_EMULATOR`` names an absolute emulator path
+    (must be an executable file) or a ``PATH`` name (must resolve via
+    ``shutil.which``). Unset selects the default from the image machine
+    (``qemu-<arch>`` for ELF, ``wine``/``wine64`` for PE). Missing,
+    non-executable, NUL-carrying, and unknown-machine selections raise
+    :class:`Refused` with the missing binary, the target, and the env
+    knob named: a cross binary is never executed directly or guessed.
+    """
+    raw = env.get(EMULATOR_ENV, "")
+    if "\0" in raw:
+        raise Refused(f"{EMULATOR_ENV} must not contain NUL")
+    # Resolve PATH names against the caller-provided environment, never
+    # the ambient one: the wrapper runs with a scrubbed child env.
+    search_path = env.get("PATH")
+    if raw:
+        if Path(raw).is_absolute():
+            if not Path(raw).is_file() or not os.access(raw, os.X_OK):
+                raise Refused(f"{EMULATOR_ENV} names no executable emulator: {raw}")
+            return raw
+        found = shutil.which(raw, path=search_path)
+        if found is None or not os.access(found, os.X_OK):
+            raise Refused(f"{EMULATOR_ENV} emulator {raw!r} is not on PATH "
+                          f"for target {target}")
+        return found
+    if kind == "elf":
+        machine = _elf_machine(target)
+        name = ELF_MACHINE_EMULATORS.get(machine)
+    elif kind == "pe":
+        machine = _pe_machine(target)
+        name = PE_MACHINE_EMULATORS.get(machine)
+    else:  # pragma: no cover - detect_target_kind owns the vocabulary
+        raise Refused(f"no emulator route for target kind {kind!r}: {target}")
+    if name is None:
+        raise Refused(f"target {target} has an unsupported machine "
+                      f"{machine} (kind {kind}); set {EMULATOR_ENV} to an "
+                      "explicit emulator or rebuild for a supported target")
+    found = shutil.which(name, path=search_path)
+    if found is None or not os.access(found, os.X_OK):
+        raise Refused(f"cross target {target} needs {name} on PATH "
+                      f"(or set {EMULATOR_ENV}=<emulator>); refusing to "
+                      "execute a cross binary directly")
+    return found
+
+
+def check_native_arguments(args: Sequence[str]) -> None:
+    """Validate cross-native program arguments without RTS translation.
+
+    The guest image carries a real GHC RTS, so ``+RTS`` brackets and
+    ``GHCRTS`` stay in force verbatim (unlike the packaged-JAR route,
+    which translates profiling controls). Only NUL bytes and
+    non-UTF-8 arguments refuse here.
+    """
+    for arg in args:
+        if "\0" in arg:
+            raise Refused("program arguments cannot contain NUL")
+        try:
+            arg.encode("utf-8", errors="strict")
+        except UnicodeError as exc:
+            raise Refused("program arguments require the supported UTF-8 profile") from exc
+
+
 def check_arguments(args: Sequence[str], env: Mapping[str, str]) -> None:
     if env.get("GHCRTS", ""):
         raise Refused("nonempty GHCRTS is unsupported by the packaged runtime")
@@ -336,24 +511,46 @@ def main(argv: Sequence[str] | None = None,
         if not args:
             raise Refused("usage: ghc_testsuite_target_wrapper.py TARGET [PROGRAM_ARG ...]")
         target, *program_args = args
-        check_variant_route(env)
-        check_arguments(program_args, env)
-        rts_opts, program_args = translate_rts_args(program_args)
-        profile = runtime_profile(env)
-        java = resolve_java(env)
-        check_target(target)
-        clean = child_environment(env)
-        restore_python_signals()
-        # Inherit fd 0/1/2, cwd and process group. Never spawn, pipe, wait,
-        # normalize a status, select an entry, or add program flags. The fixed
-        # test JVM caps precede -jar and cannot be replaced by program args;
-        # translated profiling properties ride between the caps and -jar, and
-        # the consumed +RTS bracket never reaches the program.
-        os.execve(SANDBOX_EXEC,
-                  [SANDBOX_EXEC, "-f", profile, str(java), "-Xmx1g",
-                   "-XX:ActiveProcessorCount=4", *rts_opts,
-                   "-jar", target, *program_args],
-                  clean)
+        # The file magic owns the route: JAR images keep the sandboxed
+        # java -jar launch below; ELF/PE images are cross-native test
+        # binaries and run under their emulator. Native-matching binaries
+        # never reach this wrapper (the runner emits no wrapper command
+        # for them), so every ELF/PE target here is emulated, never
+        # executed directly.
+        kind = detect_target_kind(target)
+        if kind == "jar":
+            check_variant_route(env)
+            check_arguments(program_args, env)
+            rts_opts, program_args = translate_rts_args(program_args)
+            profile = runtime_profile(env)
+            java = resolve_java(env)
+            check_target(target)
+            clean = child_environment(env)
+            restore_python_signals()
+            # Inherit fd 0/1/2, cwd and process group. Never spawn, pipe,
+            # wait, normalize a status, select an entry, or add program
+            # flags. The fixed test JVM caps precede -jar and cannot be
+            # replaced by program args; translated profiling properties
+            # ride between the caps and -jar, and the consumed +RTS
+            # bracket never reaches the program.
+            exec_path = SANDBOX_EXEC
+            exec_argv = [SANDBOX_EXEC, "-f", profile, str(java), "-Xmx1g",
+                         "-XX:ActiveProcessorCount=4", *rts_opts,
+                         "-jar", target, *program_args]
+        else:
+            # Cross-native route: no variant routing (the magic above is
+            # the authority), no sandbox-exec profile (a Darwin JAR
+            # profile cannot admit a guest ELF/PE), no RTS translation
+            # (the real guest RTS consumes +RTS/GHCRTS itself). The
+            # emulator inherits fd 0/1/2, cwd and the process group, so
+            # the guest exit code and streams propagate exactly.
+            check_native_arguments(program_args)
+            emulator = resolve_emulator(target, kind, env)
+            clean = child_environment(env)
+            restore_python_signals()
+            exec_path = emulator
+            exec_argv = [emulator, target, *program_args]
+        os.execve(exec_path, exec_argv, clean)
     except (Refused, OSError, UnicodeError, ValueError) as exc:
         print(f"ghc-testsuite-target-wrapper: UNSUPPORTED: {exc}", file=sys.stderr)
         return 2

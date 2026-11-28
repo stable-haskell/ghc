@@ -46,6 +46,7 @@ import argparse
 import hashlib
 import json
 import os
+import platform
 import re
 import shlex
 import shutil
@@ -221,14 +222,16 @@ def needs_target_wrapper(target) -> bool:
 TARGET_WRAPPER_FILENAME = "ghc_testsuite_target_wrapper.py"
 
 
-def resolve_target_wrapper(target, explicit, python):
-    """Shell command launching managed-target test executables (or ``""``).
+def resolve_target_wrapper(target, explicit, python, facts=None, env=None):
+    """Shell command launching managed/cross-target test executables (or ``""``).
 
     Returns ``shlex.join([python, "-B", wrapper])`` for targets needing
-    the wrapper (:func:`needs_target_wrapper`), ``""`` for native
-    targets (clean direct execution).  ``explicit`` (``--target-wrapper``)
-    overrides the repo-sibling default; a needed-but-missing wrapper
-    file raises ``SystemExit`` (fail closed: executing JVM bytecode
+    the wrapper (:func:`needs_target_wrapper`, or a probed cross compiler
+    whose executables need emulation per :func:`cross_emulator_for_facts`),
+    ``""`` for directly runnable native targets (clean direct execution).
+    ``explicit`` (``--target-wrapper``) overrides the repo-sibling
+    default; a needed-but-missing wrapper file raises ``SystemExit``
+    (fail closed: executing JVM bytecode or a foreign-arch binary
     directly would fail every test opaquely).
 
     Note [Why both wrapper channels]
@@ -244,7 +247,16 @@ def resolve_target_wrapper(target, explicit, python):
     ``--dry-run`` shows both, and the executed driver honors the flag.
     """
     if not needs_target_wrapper(target):
-        return ""
+        emulator = cross_emulator_for_facts(facts or {}, env)
+        if not emulator:
+            return ""
+        wrapper = Path(explicit) if explicit else HERE / TARGET_WRAPPER_FILENAME
+        if not wrapper.is_file():
+            raise SystemExit(
+                "cross target %r (emulator %s) needs the target wrapper "
+                "at %s (pass --target-wrapper or restore %s)"
+                % (target, emulator, wrapper, TARGET_WRAPPER_FILENAME))
+        return shlex.join([python, "-B", str(wrapper)])
     wrapper = Path(explicit) if explicit else HERE / TARGET_WRAPPER_FILENAME
     if not wrapper.is_file():
         raise SystemExit(
@@ -252,6 +264,139 @@ def resolve_target_wrapper(target, explicit, python):
             "(pass --target-wrapper or restore %s)"
             % (target, wrapper, TARGET_WRAPPER_FILENAME))
     return shlex.join([python, "-B", str(wrapper)])
+
+
+# Cross-native target emulation, inferred from the probed compiler --
+# no new CLI flags (see Note below).  The wrapper script dispatches on
+# the produced target's file magic, so the runner only decides
+# wrapper-vs-direct here.
+#
+# Note [Cross inference without new flags]
+# ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+# A cross compiler (``<hc> --info`` reporting e.g. the
+# ``armv6-linux-gnueabihf`` triple on an ``aarch64-darwin`` host)
+# produces test executables the host cannot run directly.  The runner
+# therefore emits the same target-wrapper script already used for
+# managed targets; the wrapper selects ``qemu-<arch>``/``wine`` from
+# the ELF/PE image itself.  ``GHC_TARGET_EMULATOR`` (an absolute path
+# or a ``PATH`` name) overrides the inferred emulator when the default
+# is absent or a site wrapper is preferred; it is read from the
+# environment only, never added as a driver flag, so the audit keeps
+# exactly one registered knob for this route.
+TARGET_EMULATOR_ENV = "GHC_TARGET_EMULATOR"
+
+# Default emulator per normalized target arch (see
+# :func:`_normalize_target_arch`); mirrors the ELF ``e_machine`` table
+# in ``ghc_testsuite_target_wrapper.py`` (machine detail is the
+# wrapper's job -- this table only decides wrapper-vs-direct).
+QEMU_BY_ARCH = {
+    "arm": "qemu-arm",
+    "aarch64": "qemu-aarch64",
+    "riscv64": "qemu-riscv64",
+    "s390x": "qemu-s390x",
+    "x86_64": "qemu-x86_64",
+    "i386": "qemu-i386",
+}
+
+# ``target os string`` values (plus platform-substring fallbacks in
+# :func:`cross_emulator_for_facts`) that denote a Windows/PE target.
+WINDOWS_OS_NAMES = frozenset({"mingw32", "cygwin32", "windows", "mingw"})
+
+
+def _normalize_target_arch(arch) -> str:
+    """Normalize a ``--info``/``uname`` arch string to a QEMU arch key.
+
+    Returns ``""`` for unrecognized architectures (the caller fails
+    closed with guidance instead of inventing an emulator mapping).
+    """
+    text = str(arch or "").strip().lower().replace("_", "-")
+    if text.startswith(("aarch64", "arm64")):
+        return "aarch64"
+    if text.startswith("arm"):
+        return "arm"
+    if text.startswith("riscv64"):
+        return "riscv64"
+    if text == "s390x":
+        return "s390x"
+    if text in ("x86-64", "x86-64-v1", "amd64"):
+        return "x86_64"
+    if text in ("i386", "i486", "i586", "i686", "x86"):
+        return "i386"
+    return ""
+
+
+def _host_os_arch():
+    """Host ``(os, arch)`` pair in ``--info`` vocabulary.
+
+    The OS follows ``target os string`` spelling (``darwin`` /
+    ``linux`` / ``windows``); the arch reuses
+    :func:`_normalize_target_arch` over ``platform.machine()``.
+    """
+    plat = sys.platform
+    if plat == "darwin":
+        os_name = "darwin"
+    elif plat.startswith("linux"):
+        os_name = "linux"
+    elif plat in ("win32", "cygwin"):
+        os_name = "windows"
+    else:
+        os_name = plat
+    try:
+        machine = platform.machine()
+    except (OSError, AttributeError):  # pragma: no cover - uname rarely fails
+        machine = ""
+    return os_name, _normalize_target_arch(machine)
+
+
+def cross_emulator_for_facts(facts, env=None) -> str:
+    """Emulator binary name for probed compiler facts, or ``""`` if direct.
+
+    ``facts`` is the :func:`probe_compiler` dict (``os``/``arch``/
+    ``wordsize`` in ``--info`` vocabulary).  An explicit non-empty
+    ``GHC_TARGET_EMULATOR`` wins verbatim (the wrapper resolves it and
+    fails closed when it is missing); otherwise Windows/PE targets map
+    to ``wine64``/``wine``, and ELF targets whose ``(os, arch)`` differ
+    from the host map to ``qemu-<arch>``.  Matching host triples run
+    directly (``""``).  Unknown architectures and NUL-carrying
+    overrides raise ``SystemExit`` (fail closed: never guess how to
+    execute a foreign binary).
+    """
+    env = os.environ if env is None else env
+    override = env.get(TARGET_EMULATOR_ENV, "")
+    if "\0" in override:
+        raise SystemExit(
+            "refusing NUL in $%s: set an absolute emulator path or a "
+            "PATH name" % TARGET_EMULATOR_ENV)
+    if override:
+        return override
+    if not facts:
+        return ""
+    target_os = str(facts.get("os") or "").strip().lower()
+    target_platform = str(facts.get("platform") or "").lower()
+    target_arch = _normalize_target_arch(facts.get("arch"))
+    host_os, host_arch = _host_os_arch()
+    is_windows = (target_os in WINDOWS_OS_NAMES
+                  or "mingw" in target_os or "cygwin" in target_os
+                  or "mingw" in target_platform or "windows" in target_platform)
+    if is_windows:
+        if host_os == "windows":
+            return ""
+        wordsize = str(facts.get("wordsize") or "64").strip()
+        return "wine64" if wordsize == "64" else "wine"
+    if not target_arch:
+        raise SystemExit(
+            "cross target arch %r (platform %r) needs an explicit "
+            "$%s emulator: no default mapping exists"
+            % (facts.get("arch"), facts.get("platform"),
+               TARGET_EMULATOR_ENV))
+    if target_os == host_os and target_arch == host_arch:
+        return ""
+    name = QEMU_BY_ARCH.get(target_arch)
+    if name is None:  # pragma: no cover - table covers every normalized key
+        raise SystemExit(
+            "cross target arch %r has no emulator mapping: set $%s"
+            % (facts.get("arch"), TARGET_EMULATOR_ENV))
+    return name
 
 
 def validate_only_names(names):
@@ -888,7 +1033,7 @@ def build_argv(args, facts, tools):
              "-e", "config.have_RTS_linker=%s" % facts["have_rts_linker"],
              "-e", "config.have_interp=%s"
              % (facts["have_interp"] and facts["stage"] != "1"),
-             "-e", "config.cross=False",
+             "-e", "config.cross=%s" % tools.get("cross", False),
              "-e", "config.interp_force_dyn=False",
              "-e", "config.unregisterised=%s" % facts["unregisterised"],
              "-e", "config.tables_next_to_code=%s"
@@ -1241,12 +1386,20 @@ def main(argv=None) -> int:
     timeout_prog = resolve_timeout_prog(args.timeout_prog, ghc_src, top,
                                         python)
     have_gdb, have_readelf = have_gdb_readelf()
+    # Cross-native route: the probed target triple (not a new flag)
+    # decides emulation.  Managed targets always wrap; other targets wrap
+    # exactly when the probed (os, arch) needs an emulator.  ``cross``
+    # marks genuine emulator runs so the driver records the honest
+    # cross-compiling setting (jar runs keep the historical False).
+    cross_emulator = ("" if needs_target_wrapper(args.target)
+                      else cross_emulator_for_facts(facts))
     tools = {
         "ghc_pkg": ghc_pkg,
         "test_hc": test_hc,
         "timeout_prog": timeout_prog,
+        "cross": bool(cross_emulator),
         "target_wrapper": resolve_target_wrapper(
-            args.target, args.target_wrapper, python),
+            args.target, args.target_wrapper, python, facts),
         "haddock": resolve_tool("haddock", args.hc, ghc_pkg, args.haddock),
         "hp2ps": resolve_tool("hp2ps", args.hc, ghc_pkg, args.hp2ps),
         "hpc": resolve_tool("hpc", args.hc, ghc_pkg, args.hpc),
