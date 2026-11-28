@@ -225,9 +225,10 @@ def parse_framework_summary(exit_code: int, output: str) -> tuple[int, int]:
     """Parse (passed, failed) from framework output, else exit-only.
 
     Port of ``StackageTestRunner.parseFrameworkSummary``: QuickCheck
-    ``+++ OK``, tasty ``All N tests passed``, hspec ``examples,
-    failures``, HUnit ``Cases:``; bare ``exitcode-stdio-1.0`` binaries
-    count one pseudo-test so a passing leg reports ``(1, 0)``.
+    ``+++ OK``, tasty ``All N tests passed`` / ``F out of N tests
+    failed``, hspec ``examples, failures``, HUnit ``Cases:``; bare
+    ``exitcode-stdio-1.0`` binaries count one pseudo-test so a passing
+    leg reports ``(1, 0)``.
     """
     for line in output.splitlines():
         if "+++ OK, passed" in line:
@@ -235,6 +236,22 @@ def parse_framework_summary(exit_code: int, output: str) -> tuple[int, int]:
     for line in output.splitlines():
         if line.startswith("All ") and "tests passed" in line:
             return (max(_first_int(line), 0), 0)
+    for line in output.splitlines():
+        if " out of " in line and "tests failed" in line:
+            # Real tasty failure shape (``Test.Tasty.Runners`` /
+            # ``ConsoleReporter.reportStatistics``: ``"%d out of %d
+            # tests failed"`` with the failure count first, then the
+            # total, plus a ``(0.01s)`` timing word that ``_all_ints``
+            # skips as a non-standalone number). Passed is the
+            # difference; contradictory counts (zero failures, failures
+            # above the total, fewer than two integers) fall through to
+            # the exit-only shape fail-closed instead of emitting a
+            # bogus pair.
+            nums = _all_ints(line)
+            if len(nums) >= 2:
+                failed, total = nums[0], nums[1]
+                if 0 < failed <= total:
+                    return (total - failed, failed)
     for line in output.splitlines():
         if "examples," in line and "failure" in line:
             nums = _all_ints(line)
