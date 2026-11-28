@@ -314,6 +314,22 @@ classifyLine raw@(c:_)
             ("if":rest) -> LIf (unwords rest)
             ("elif":rest) -> LElif (unwords rest)
             ("else":_) -> LElse
+            -- Cabal permits the opening paren to glue directly onto the
+            -- keyword (@if(flag(x))@, @elif(os(y))@): without the cases
+            -- below such a guard is misread as a continuation of the
+            -- previous field, so its guarded stanza (e.g. tasty's
+            -- @if(!arch(...))@\/@if(!impl(ghc >= 8.4))@ dependency guards)
+            -- is ingested unconditionally, poisoning wave edges, unit
+            -- @depends:@ registration and @cabal_macros.h@ tables with
+            -- dependencies the selected configuration never builds
+            -- against. The keyword stays lowercase-only, matching the
+            -- spaced forms above; an unparseable remainder still fails
+            -- closed at evaluation (@evalC@), never silently included.
+            (w:rest)
+              | "if(" `isPrefixOf` w ->
+                  LIf (drop 2 w ++ if null rest then "" else " " ++ unwords rest)
+              | "elif(" `isPrefixOf` w ->
+                  LElif (drop 4 w ++ if null rest then "" else " " ++ unwords rest)
             _ -> case break (== ':') t of
               (k, ':':v) | isKnownField (map toLower (trim k)) ->
                 LField (map toLower (trim k)) (trim v)

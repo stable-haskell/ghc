@@ -437,6 +437,50 @@ testCabalParser ctx = do
     Left e -> check ctx False ("elif else fixture: " ++ e)
     Right cf ->
       check ctx (firstDeps cf == ["base"]) "elif else branch"
+  -- regression (wave-5A core/text): glued @if(@ guards (tasty-1.5.5 style)
+  -- evaluate as conditionals, never as field continuations. On
+  -- darwin\/aarch64\/ghc-9.14 both guards below are false, so only the
+  -- unconditional dep survives; before the repair both guarded
+  -- dependencies leaked into waves, unit @depends:@ and @cabal_macros.h@.
+  let gluedFix = unlines
+        [ "name: g", "version: 1", "library"
+        , "  build-depends: base"
+        , "  if(!arch(x86_64) && !arch(aarch64))"
+        , "    build-depends: unbounded-delays"
+        , "  if(!impl(ghc >= 8.4))"
+        , "    build-depends: time"
+        ]
+  case parseCabalFile defaultTargetProfile Map.empty gluedFix "g" of
+    Left e -> check ctx False ("glued-if fixture: " ++ e)
+    Right cf ->
+      check ctx (firstDeps cf == ["base"]) "glued if-paren guards excluded"
+  -- positive: a glued @elif(@ selects the darwin branch.
+  let gluedElifFix = unlines
+        [ "name: ge", "version: 1", "library"
+        , "  build-depends: base"
+        , "  if(os(windows))"
+        , "    build-depends: win-only"
+        , "  elif(os(darwin) || os(freebsd))"
+        , "    build-depends: posix-dep"
+        , "  else"
+        , "    build-depends: fallback-dep"
+        ]
+  case parseCabalFile defaultTargetProfile Map.empty gluedElifFix "ge" of
+    Left e -> check ctx False ("glued-elif fixture: " ++ e)
+    Right cf ->
+      check ctx (firstDeps cf == ["base", "posix-dep"]) "glued elif darwin branch"
+  -- negative: an unparseable glued guard fails closed (its block is
+  -- skipped, never included, never a crash).
+  let gluedBadFix = unlines
+        [ "name: gb", "version: 1", "library"
+        , "  build-depends: base"
+        , "  if(this is not a condition ((("
+        , "    build-depends: phantom-dep"
+        ]
+  case parseCabalFile defaultTargetProfile Map.empty gluedBadFix "gb" of
+    Left e -> check ctx False ("glued-bad fixture: " ++ e)
+    Right cf ->
+      check ctx (firstDeps cf == ["base"]) "glued bad guard skipped"
 
 -- ------------------------------------------------------- D: classifier
 

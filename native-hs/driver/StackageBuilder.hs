@@ -77,7 +77,7 @@ import Data.Char (isAlphaNum, isDigit, isSpace, toLower)
 import Data.List (intercalate, isPrefixOf, isSuffixOf, nub, sort)
 import System.Directory
   ( createDirectoryIfMissing, doesDirectoryExist, doesFileExist
-  , getDirectoryContents, removeDirectoryRecursive
+  , getDirectoryContents, makeAbsolute, removeDirectoryRecursive
   )
 import System.Environment (getEnvironment)
 import System.Exit (ExitCode (..))
@@ -1325,6 +1325,14 @@ runHsc2hsFor
   -> IO (Either String FilePath)
 runHsc2hsFor tc genRoot incDirs cppOpts (modName, hscAbs) = do
   hsc2hs <- resolveHsc2hs tc
+  -- The generated @cabal_macros.h@ is auto-included into @.hsc@
+  -- preprocessing too, exactly like the GHC leg's @-optP-include@:
+  -- real-world @.hsc@ files guard on @MIN_VERSION_@ (clock's
+  -- @System.Clock@ on @MIN_VERSION_base@), and without the header the C
+  -- preprocessor fails every version-guarded @.hsc@ deterministically.
+  -- Absolute path: the preprocessor runs with the source dir as cwd, so
+  -- a build-tree-relative header path would miss.
+  absMacros <- makeAbsolute (takeDirectory genRoot </> "cabal_macros.h")
   let out = genRoot </> map dotSlash modName ++ ".hs"
       dotSlash '.' = '/'
       dotSlash c = c
@@ -1333,6 +1341,7 @@ runHsc2hsFor tc genRoot incDirs cppOpts (modName, hscAbs) = do
     runBounded 300 hsc2hs
       (concatMap (\d -> ["-I" ++ d, "--cflag=-I" ++ d]) incDirs
         ++ map ("--cflag=" ++) cppOpts
+        ++ ["--cflag=-include", "--cflag=" ++ absMacros]
         ++ ["-o", out, hscAbs])
       (Just (takeDirectory hscAbs))
       []
