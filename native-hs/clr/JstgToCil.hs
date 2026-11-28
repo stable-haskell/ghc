@@ -13,23 +13,33 @@
 --   scalar ('TInt64'\/'TFloat64') compiles to @\<name\>$clrDirect@
 --   with a trailing @(int depth)@ parameter. The prologue throws the
 --   dedicated 'GhcClrRtsGen' @BounceException@ once
---   @depth >= 'maxClrDirectDepth'@, and tail-position self-calls emit
---   the @tail.@ prefix with @depth+1@.
--- * @$fiber@: any other self-recursive binding compiles to
---   @\<name\>$fiber@ with the same depth parameter and guard, but
---   recursive calls stay plain calls (no @tail.@ prefix): the general
---   Fiber-stack path. A same-named wrapper forwards with @depth 0@.
--- * Non-recursive bindings compile to one plain static method.
+--   @depth >= 'maxClrDirectDepth'@. Direct self-tail calls compile to
+--   a CIL back-edge (see 'emitSelfLoop'), so they consume neither
+--   stack nor budget.
+-- * @$fiber@: any other depth-set binding compiles to
+--   @\<name\>$fiber@ with the same depth parameter and guard. The
+--   depth set holds every self-recursive binding plus every helper on
+--   a tail cycle with one (see 'tailDepthSet'). Calls from a
+--   depth-having method to a depth-set callee target the worker
+--   directly with the threaded token (unchanged on tail edges,
+--   @depth + 1@ otherwise); tail edges carry the @tail.@ prefix and
+--   are method-terminal (see 'endArm'). A same-named wrapper forwards
+--   with @depth 0@ for depth-less callers and Pap dispatch.
+-- * Non-recursive bindings outside any tail cycle compile to one
+--   plain static method.
 --
 -- Bounce decision: the bounce is a @newobj BounceException@
 -- followed by @throw@ (NOT a @tail. call@ to a @Dispatcher.Bounce@
 -- stub). Rationale: a single verifiable sequence that is return-type
 -- agnostic (a @tail. call@ to a @void@ stub would not verify in
 -- non-@void@ methods), needs no cross-type call-site plumbing, and
--- keeps CIL frame depth bounded by construction: 'maxClrDirectDepth'
--- frames can never accumulate, so 'StackOverflowException' cannot
--- surface from lowered recursion. A future dispatcher loop catches
--- @BounceException@ and resumes on the explicit 'Fiber' stack.
+-- keeps genuinely stack-consuming (non-tail) nesting bounded by
+-- construction: 'maxClrDirectDepth' consuming frames can never
+-- accumulate silently, so 'StackOverflowException' cannot surface
+-- from lowered recursion. Tail cycles retain no frames and consume
+-- no budget, so they neither overflow nor bounce. A future
+-- dispatcher loop catches @BounceException@ and resumes on the
+-- explicit 'Fiber' stack.
 --
 -- Day-1 deviations (documented, not hidden): 0-argument
 -- @updatable@\/@single-entry@ closures lower strictly (one 'Thunk'
@@ -142,8 +152,9 @@ lowerDocWithNameEntry ment asmName doc = do
     ordered
   (paps, exts, extVals) <- planAssembly [(codeRef, p) | p <- ordered]
     [(codeRef, e) | e <- Ast.astExternals doc]
+  let dSet = tailDepthSet ordered
   methodGroups <- mapM (\plan -> do
-      ctx <- buildLocalCtx plan
+      ctx <- buildLocalCtx dSet plan
       fst <$> lowerBinding codeRef codeRef table conMap tyconMap False ctx paps exts
         extVals plan)
     ordered
@@ -232,7 +243,8 @@ lowerDocLenient doc = do
       table = Map.union siblings (Map.fromList exts0)
   (paps, extMap, extVals) <- planAssembly [(codeRef, p) | p <- ordered]
     [(codeRef, e) | e <- Ast.astExternals doc]
-  lowered <- mapM (tryBinding codeRef table conMap tyconMap paps extMap extVals)
+  let dSet = tailDepthSet ordered
+  lowered <- mapM (tryBinding codeRef table conMap tyconMap paps extMap extVals dSet)
     ordered
   papApplies <- lowerPapApplyMethods (papTargets paps)
   let methods = sortOn metName (concatMap fst lowered ++ papApplies)
@@ -255,10 +267,10 @@ lowerDocLenient doc = do
     tryBinding :: CilTypeRef -> Map.Map String Callee
       -> Map.Map String ConShape -> Map.Map String [(Integer, String)]
       -> Map.Map String PapTarget -> Map.Map (String, Int) Callee
-      -> Map.Map String PapTarget -> BindingPlan
+      -> Map.Map String PapTarget -> Set.Set String -> BindingPlan
       -> Either String ([CilMethod], Maybe (String, String))
-    tryBinding codeRef table conMap tyconMap paps exts extVals plan = do
-      ctx <- case buildLocalCtx plan of
+    tryBinding codeRef table conMap tyconMap paps exts extVals dSet plan = do
+      ctx <- case buildLocalCtx dSet plan of
         Left _ -> Right (LocalCtx Map.empty [])
         Right c -> Right c
       case lowerBinding codeRef codeRef table conMap tyconMap True ctx paps exts
@@ -308,8 +320,9 @@ lowerBootAssembly asmName docs = do
                             , e <- Ast.astExternals d]
       papHostRef = CilTypeRef Nothing asmName "PapDispatch"
   (paps, extMap, extVals) <- planAssembly planPairs extPairs
+  let dSet = tailDepthSet plans
   lowered <- Map.size paps `seq` Map.size conMap `seq` Map.size tyconMap `seq`
-    mapM (tryJoint papHostRef table conMap tyconMap paps extMap extVals homeOf)
+    mapM (tryJoint papHostRef table conMap tyconMap paps extMap extVals homeOf dSet)
       plans
   let usedPapCodes = Set.unions [u | (_, _, u, _) <- lowered]
       livePapTargets = [t | t <- papTargets paps
@@ -369,13 +382,13 @@ lowerBootAssembly asmName docs = do
       -> Map.Map String ConShape -> Map.Map String [(Integer, String)]
       -> Map.Map String PapTarget -> Map.Map (String, Int) Callee
       -> Map.Map String PapTarget -> Map.Map String CilTypeRef
-      -> BindingPlan
+      -> Set.Set String -> BindingPlan
       -> Either String (CilTypeRef, [CilMethod], Set.Set Int, Maybe (String, String))
-    tryJoint papHost table conMap tyconMap paps exts extVals homeOf plan = do
+    tryJoint papHost table conMap tyconMap paps exts extVals homeOf dSet plan = do
       home <- case Map.lookup (planKey plan) homeOf of
         Just h -> Right h
         Nothing -> Left ("internal: no home class for " ++ planKey plan)
-      ctx <- case buildLocalCtx plan of
+      ctx <- case buildLocalCtx dSet plan of
         Left _ -> Right (LocalCtx Map.empty [])
         Right c -> Right c
       case lowerBinding home papHost table conMap tyconMap True ctx paps exts
@@ -441,9 +454,11 @@ data LocalCtx = LocalCtx
 -- local plan with its lifted free variables (all boxed to @object@)
 -- and record the direct-call signature. Planning a local reuses
 -- 'planBinding', so depth guards and worker\/wrapper splits apply to
--- join-point loops exactly as they do at top level.
-buildLocalCtx :: BindingPlan -> Either String LocalCtx
-buildLocalCtx plan = case bpBind plan of
+-- join-point loops exactly as they do at top level. @dSet@ is the
+-- document 'tailDepthSet': tail-cycle locals join the depth
+-- discipline even when they never call themselves.
+buildLocalCtx :: Set.Set String -> BindingPlan -> Either String LocalCtx
+buildLocalCtx dSet plan = case bpBind plan of
   Ast.AstBind _ (Ast.AstConRhs _ _ _ _) ->
     Right (LocalCtx Map.empty [])
   Ast.AstBind _ (Ast.AstClosure _ _ _ _ _ _ _) -> do
@@ -453,18 +468,24 @@ buildLocalCtx plan = case bpBind plan of
     -- 'bpName' would collide in the joint namespace.
     let topName = planKey plan
         funs = collectLocalFuns topName (bpBind plan)
-    pairs <- mapM (extendLocal topName) funs
+    pairs <- mapM (extendLocal dSet topName) funs
     let sigs = Map.fromList [(lfKey lf, sig) | (lf, sig, _) <- pairs]
     return (LocalCtx sigs [(lfKey f, p, lfFree f) | (f, _, p) <- pairs])
 
 -- | Lift one local function: the extended plan (free-variable slots
 -- first, all boxed) plus its direct-call signature. Shared by
 -- 'buildLocalCtx' and the assembly Pap pre-pass so method names and
--- lifted signatures agree by construction.
-extendLocal :: String -> LocalFun
+-- lifted signatures agree by construction. A tail-cycle local in
+-- @dSet@ takes the guarded worker\/wrapper split (see Note [Tail
+-- cycles and depth threading]) exactly like a self-recursive one.
+extendLocal :: Set.Set String -> String -> LocalFun
   -> Either String (LocalFun, LocalCallee, BindingPlan)
-extendLocal topName lf@(LocalFun bind frees method key _) = do
-  base <- planBinding bind
+extendLocal dSet topName lf@(LocalFun bind frees method key _) = do
+  base0 <- planBinding bind
+  let base
+        | not (bpDepth base0) && Set.member key dSet =
+            base0 { bpDepth = True }
+        | otherwise = base0
   -- A recursive local lists itself among its free variables, but the
   -- lifted method must not take itself as a parameter: recursive
   -- references resolve to the method itself (direct calls) or its Pap
@@ -674,7 +695,8 @@ planAssembly :: [(CilTypeRef, BindingPlan)] -> [(CilTypeRef, Ast.AstExternal)]
   -> Either String (Map.Map String PapTarget, Map.Map (String, Int) Callee
                    , Map.Map String PapTarget)
 planAssembly taggedPlans taggedExts = do
-  localRows <- concat <$> mapM localTargets taggedPlans
+  let dSet = tailDepthSet [plan | (_, plan) <- taggedPlans]
+  localRows <- concat <$> mapM (localTargets dSet) taggedPlans
   extCals <- mapM extCal taggedExts
   let tops = [ PapTop (planKey plan) (bpEmit plan) (map snd (bpParams plan))
                  (bpRet plan) code home
@@ -699,9 +721,9 @@ planAssembly taggedPlans taggedExts = do
     isTopPlan (_, plan) = case bpBind plan of
       Ast.AstBind _ (Ast.AstClosure _ _ _ _ _ _ _) -> True
       Ast.AstBind _ (Ast.AstConRhs _ _ _ _) -> True
-    localTargets :: (CilTypeRef, BindingPlan)
+    localTargets :: Set.Set String -> (CilTypeRef, BindingPlan)
       -> Either String [(String, CilTypeRef, BindingPlan)]
-    localTargets (home, plan) = case bpBind plan of
+    localTargets dSet (home, plan) = case bpBind plan of
       Ast.AstBind _ (Ast.AstClosure _ _ _ _ _ _ _) -> do
         -- Local Pap keys are qualified by the top-level plan key
         -- (unit, module, name): bare binder names repeat across
@@ -709,7 +731,7 @@ planAssembly taggedPlans taggedExts = do
         -- while per-binding 'leLocals' lookups keep the bare key.
         let topName = planKey plan
             funs = collectLocalFuns topName (bpBind plan)
-        pairs <- mapM (extendLocal topName) funs
+        pairs <- mapM (extendLocal dSet topName) funs
         return [(topName ++ "$" ++ lfKey lf, home, p) | (lf, _, p) <- pairs]
       _ -> return []
     extCal :: (CilTypeRef, Ast.AstExternal)
@@ -2125,8 +2147,10 @@ data BindingPlan = BindingPlan
 -- | Callee entry: wrapper name (always callable, never depth-guarded),
 -- worker name (the method holding a depth-guarded body; equal to the
 -- wrapper for unguarded bindings), signature, and depth discipline.
--- Non-self calls always target the wrapper; direct self-recursion
--- targets the worker with the threaded depth token. 'calHome' names
+-- Calls from a depth-having method to a depth-set callee target the
+-- worker with the threaded depth token; calls from depth-less
+-- methods target the wrapper, which forwards @depth 0@. 'calHome'
+-- names
 -- the declaring module's code class: in single-document lowering it
 -- is the document's own class, while joint boot lowering resolves
 -- cross-module calls to the target's home class in the same assembly.
@@ -2177,11 +2201,15 @@ planBindings :: [Ast.AstBind] -> Either String [BindingPlan]
 planBindings binds = do
   let ordered = sortOn planName binds
   plans <- mapM planBinding ordered
-  checkDistinct "name collision: " (map planKey plans)
-  checkDistinct "name collision: " (concatMap workerNames plans)
-  mapM_ checkParams plans
-  let emitted = disambiguate (concatMap emitNames plans)
-  return (assignEmitted plans emitted)
+  -- Promote tail-cycle helpers (see Note [Tail cycles and depth
+  -- threading]) before names are assigned, so worker\/wrapper splits
+  -- and disambiguation see the final depth discipline.
+  let plansD = map (flipDepth (tailDepthSet plans)) plans
+  checkDistinct "name collision: " (map planKey plansD)
+  checkDistinct "name collision: " (concatMap workerNames plansD)
+  mapM_ checkParams plansD
+  let emitted = disambiguate (concatMap emitNames plansD)
+  return (assignEmitted plansD emitted)
   where
     planName :: Ast.AstBind -> String
     planName (Ast.AstBind binder _) = identKey (Ast.binderIdent binder)
@@ -2361,6 +2389,149 @@ scalarArg ptypes arg = case arg of
     Just ty -> isScalarType ty
     Nothing -> False
 
+-- --------------------------------------- tail-cycle depth analysis
+--
+-- Note [Tail cycles and depth threading]
+--
+-- A depth-guarded worker threads a @(depth)@ token along direct
+-- self-calls and throws 'BounceException' at 'maxClrDirectDepth'.
+-- That bounds the CIL stack only while every cycle edge threads the
+-- token. Two shapes break the budget without ever firing the guard:
+--
+-- * A worker tail-calls a lifted helper (a join point MstgOpt hoisted
+--   to a top-level @$llLift@ worker, or a @let-no-escape@ join the
+--   binder keeps local) that tail-calls the worker's wrapper. The
+--   wrapper forwards @depth 0@, so each cycle step resets the budget
+--   while retaining three CIL frames. The canonical @collatz@ loop
+--   (@$wgo$fiber@ @\<-\>@ @$wgo@ @\<-\>@ @$llLift__v_main_Main_u0@)
+--   overflows the host stack this way instead of bouncing.
+-- * A deep direct self-tail loop (canonical @primes@,
+--   @higher-order-pap@) increments the token per step and dies with
+--   an unhandled 'BounceException' at depth 64, even though every
+--   step is a tail call that retains no frame.
+--
+-- The repair has three coordinated parts (all in this module):
+--
+-- 1. 'tailDepthSet' computes the depth set: self-recursive bindings
+--    plus bindings that reach one through tail calls only (helpers on
+--    a tail cycle, however many hops). Bindings that recurse only
+--    through non-tail positions (the Day-1\/2 mutual @_aux@ kernels,
+--    whose results feed arithmetic) stay out: their discipline is
+--    unchanged.
+-- 2. Every depth-set member lowers to a worker plus a depth-0
+--    wrapper. Calls from a depth-having method to a depth-set callee
+--    target the worker directly (never the wrapper): tail edges pass
+--    the token unchanged, non-tail edges pass @depth + 1@. Tail edges
+--    additionally carry the @tail.@ prefix ('endArm' makes them
+--    method-terminal so the prefix verifies), and direct self-tail
+--    edges compile to a CIL back-edge ('emitSelfLoop'), which is
+--    O(1) by construction rather than by JIT cooperation.
+-- 3. The guard remains as a fail-closed net for genuinely
+--    stack-consuming (non-tail) nesting. Tail cycles never consume
+--    budget, so they neither overflow nor bounce; 'fixTailCalls'
+--    stays as a verification-hygiene backstop for any @tail.@ prefix
+--    the method epilogue does not immediately return from.
+--
+-- | Call targets of an expression. With @tailOnly@, only
+-- tail-position call sites count (case scrutinees, let-bound right
+-- sides, and state\/scrutinee positions never do). Bodies of lifted
+-- locals (their keys in @lifted@) are separate methods after
+-- lifting, so only their uses (as 'AstApp' targets) count, never
+-- their bodies; inline thunk bodies evaluate strictly at the bind
+-- site and count as non-tail.
+callTargets :: Bool -> Set.Set String -> Ast.AstExpr -> Set.Set String
+callTargets tailOnly lifted = go True
+  where
+    go _ (Ast.AstLit _) = Set.empty
+    go _ (Ast.AstCon _ _ _) = Set.empty
+    go _ (Ast.AstOp _ _ _ _) = Set.empty
+    go isTail (Ast.AstApp fun _)
+      | tailOnly && not isTail = Set.empty
+      | otherwise = Set.singleton (identKey fun)
+    go isTail (Ast.AstCase scrut _ _ alts) =
+      go False scrut <> mconcat [go isTail e | Ast.AstAlt _ _ e <- alts]
+    go isTail (Ast.AstLet _ binds body) =
+      goBinds binds <> go isTail body
+    go isTail (Ast.AstLetNoEscape _ binds body) =
+      goBinds binds <> go isTail body
+    go isTail (Ast.AstTick _ e) = go isTail e
+    goBinds binds = mconcat [goBind b | b <- binds]
+    goBind (Ast.AstBind binder rhs)
+      | Set.member (identKey (Ast.binderIdent binder)) lifted = Set.empty
+      | otherwise = case rhs of
+          Ast.AstClosure _ _ _ _ cbody _ _ -> go False cbody
+          _ -> Set.empty
+
+-- | Body of a binding when it is a closure; constructor right-hand
+-- sides make no calls.
+bodyOfBind :: Ast.AstBind -> Maybe Ast.AstExpr
+bodyOfBind (Ast.AstBind _ rhs) = case rhs of
+  Ast.AstClosure _ _ _ _ body _ _ -> Just body
+  _ -> Nothing
+
+-- | The depth set for one document's plans: self-recursive nodes
+-- plus nodes that reach a self-recursive or tail-cyclic node through
+-- tail edges only. Computed over top-level bindings and lifted
+-- locals uniformly (a lifted join that tail-calls its worker joins,
+-- while mutual non-tail @_aux@ kernels stay out).
+tailDepthSet :: [BindingPlan] -> Set.Set String
+tailDepthSet plans = close seed
+  where
+    tops = [(planKey p, bpBind p) | p <- plans]
+    locs = [(lfKey lf, lfBind lf)
+           | (_, b) <- tops, lf <- collectLocalFuns "" b]
+    bodies :: Map.Map String [Ast.AstExpr]
+    bodies = Map.fromListWith (++)
+      ([(k, [b]) | (k, bind) <- tops, Just b <- [bodyOfBind bind]] ++
+       [(k, [b]) | (k, bind) <- locs, Just b <- [bodyOfBind bind]])
+    lifted = Set.fromList [k | (k, _) <- locs]
+    -- Reachable nodes through @edge@ steps (transitive closure).
+    reach edge start = go Set.empty [start]
+      where
+        go seen [] = seen
+        go seen (n : rest)
+          | Set.member n seen = go seen rest
+          | otherwise = case Map.lookup n bodies of
+              Nothing -> go (Set.insert n seen) rest
+              Just bs ->
+                let next = Set.toList (mconcat (map (edge lifted) bs))
+                in go (Set.insert n seen) (next ++ rest)
+    allReach = reach (callTargets False)
+    tailReach = reach (callTargets True)
+    -- One-step successors; self-recursion and tail cycles are
+    -- reachability back to the node in one or more steps (the
+    -- transitive closure itself always contains the start node, so a
+    -- direct membership test would seed everything).
+    succWith edge n = maybe Set.empty
+      (mconcat . map (edge lifted)) (Map.lookup n bodies)
+    selfRec n = any (\m -> Set.member n (allReach m))
+      (Set.toList (succWith (callTargets False) n))
+    tailCyc n = any (\m -> Set.member n (tailReach m))
+      (Set.toList (succWith (callTargets True) n))
+    -- A node is depth-seeded when it calls itself (any position, as
+    -- in 'planBinding') or sits on a tail-only cycle; the set closes
+    -- backwards over tail edges so helpers feeding a cycle thread the
+    -- token too.
+    seed = Set.fromList
+      [n | n <- Map.keys bodies, selfRec n || tailCyc n]
+    close s =
+      let s' = Set.union s (Set.fromList
+                [n | n <- Map.keys bodies
+                   , not (Set.member n s)
+                   , not (Set.null (Set.intersection (tailReach n) s))])
+      in if s' == s then s else close s'
+
+-- | Promote a non-self-recursive depth-set member to a guarded
+-- worker. Self-recursive bindings already carry the discipline from
+-- 'planBinding'; flipped members take the @$fiber@ tier (no scalar
+-- self-tail claim) with the worker name the plan namespace expects.
+flipDepth :: Set.Set String -> BindingPlan -> BindingPlan
+flipDepth ds p
+  | bpDepth p = p
+  | Set.member (planKey p) ds =
+      p { bpDepth = True, bpDirect = False, bpWorker = bpName p ++ "$fiber" }
+  | otherwise = p
+
 -- ---------------------------------------------------------- lowering
 
 -- | Lowering environment: code target, callees, constructor and
@@ -2389,6 +2560,8 @@ data LEnv = LEnv
   , lePapStack :: [String]
   , leExts :: Map.Map (String, Int) Callee
   , leExtVals :: Map.Map String PapTarget
+  , leRet :: CilType
+  , leLoop :: Maybe Label
   }
 
 -- | A lambda-lifted local function (join point, loop worker, or local
@@ -4514,10 +4687,12 @@ lowerTagToEnum tycon args = case args of
       return ([ILabel lbl] ++ code ++ [IBr endL])
 
 -- | Lower a same-module call: coerce arguments and emit @tail.@ for
--- tail-position scalar self-calls ('$clrDirect'); everything else is
--- a plain call (the general Fiber-stack path). Direct self-recursion
--- targets the depth-guarded worker with the threaded depth token;
--- every other call targets the wrapper, which forwards @depth 0@.
+-- tail-position calls into the depth set (see Note [Tail cycles and
+-- depth threading]); a direct self-tail call compiles to a CIL
+-- back-edge instead. Calls from a depth-having method to a
+-- depth-guarded callee target the worker with the threaded token
+-- (unchanged on tail edges, @depth + 1@ otherwise); every other call
+-- targets the wrapper, which forwards @depth 0@.
 -- Under-application builds a defunctionalized 'Pap' (code plus
 -- captured arguments); over-application calls the exact prefix and
 -- applies the remainder through the per-assembly 'PapApplyK'
@@ -4527,10 +4702,21 @@ lowerKnownCall :: LEnv -> Ast.AstIdent -> [Ast.AstArg] -> Callee
 lowerKnownCall env fun args cal = do
   lowered <- mapM lowerArg args
   let wanteds = calParams cal
-      selfCall = identKey fun == leSelfKey env && calDepth cal
-      target = if selfCall then calWorker cal else calWrapper cal
-      sigParams = if selfCall then wanteds ++ [TInt32] else wanteds
       key = identKey fun
+      isSelf = key == leSelfKey env
+      -- Worker targeting needs depth on both sides: depth-set
+      -- callees called from depth-less methods still enter through
+      -- the depth-0 wrapper, exactly as before.
+      workerTarget = calDepth cal && leHasDepth env
+      target = if workerTarget then calWorker cal else calWrapper cal
+      sigParams = if workerTarget then wanteds ++ [TInt32] else wanteds
+      site = CallSite (calHome cal) target False []
+        (calRet cal) sigParams
+      -- A tail edge retains no frame, so it consumes no budget; the
+      -- return must match the enclosing method (otherwise the early
+      -- @ret@ 'endArm' emits would carry the wrong type).
+      tailEdge = leTail env && workerTarget
+        && csReturn site == leRet env
   case compare (length lowered) (length wanteds) of
     LT | leLenient env -> case Map.lookup ("top:" ++ key) (lePaps env) of
       Just tgt -> emitPap tgt lowered
@@ -4546,40 +4732,68 @@ lowerKnownCall env fun args cal = do
         codes -> case sequence codes of
           Left err -> throwL err
           Right parts -> return (concat parts)
-      depthCode <- if selfCall
-        then if leHasDepth env
-          then return [ILdArg (leDepthIdx env), ILdcI4 1, IAdd]
-          else return [ILdcI4 0]
+      -- Over-application applies extra arguments after the call, so
+      -- the edge is never terminal: it keeps the consuming
+      -- discipline and stays a plain call.
+      depthCode <- if workerTarget
+        then return [ILdArg (leDepthIdx env), ILdcI4 1, IAdd]
         else return []
-      let site = CallSite (calHome cal) target False []
-            (calRet cal) sigParams
       tmp <- freshSlot (calRet cal)
       rest <- emitApply (length extra) (calRet cal,
         coerced ++ depthCode ++ [ICall site, IStLoc tmp, ILdLoc tmp]) extra
       return rest
-    EQ -> do
-      coerced <- case zipWith coerceTo wanteds lowered of
-        codes -> case sequence codes of
-          Left err -> throwL err
-          Right parts -> return (concat parts)
-      depthCode <- if selfCall
-        then if leHasDepth env
-          then return [ILdArg (leDepthIdx env), ILdcI4 1, IAdd]
-          else return [ILdcI4 0]
-        else return []
-      let site = CallSite (calHome cal) target False []
-            (calRet cal) sigParams
-          isSelfTail = leTail env
-            && selfCall
-            && all (isScalarType . fst) lowered
-          call = if isSelfTail then ITail (ICall site) else ICall site
-      return (calRet cal, coerced ++ depthCode ++ [call])
+    EQ -> case (leLoop env, tailEdge, isSelf) of
+      (Just loopL, True, True) ->
+        (calRet cal,) <$> emitSelfLoop loopL (calRet cal) 0
+          wanteds lowered
+      _ -> do
+        coerced <- case zipWith coerceTo wanteds lowered of
+          codes -> case sequence codes of
+            Left err -> throwL err
+            Right parts -> return (concat parts)
+        depthCode <- if workerTarget
+          then if tailEdge
+            then return [ILdArg (leDepthIdx env)]
+            else return [ILdArg (leDepthIdx env), ILdcI4 1, IAdd]
+          else return []
+        let call = if tailEdge then ITail (ICall site) else ICall site
+        return (calRet cal, coerced ++ depthCode ++ [call])
+
+-- | End a case arm: a method-terminal tail call keeps its @tail.@
+-- prefix and returns directly (the only verifiable @tail.@ shape, see
+-- Note [Tail call verification]); every other arm rejoins the merge
+-- label. The call-site gate already requires the call's return to
+-- match the enclosing method's return, so the early @ret@ always
+-- carries exactly the method result.
+endArm :: Label -> [CilInstr] -> [CilInstr]
+endArm endL code = case reverse code of
+  (ITail _ : _) -> code ++ [IRet]
+  _ -> code ++ [IBr endL]
+
+-- | Compile a direct self-tail call as a CIL back-edge: evaluate the
+-- declared arguments into fresh temporaries (later arguments may
+-- still read the current parameters), store them into the parameter
+-- slots, and branch to the method loop head. The depth token is
+-- untouched: a loop iteration retains no frame, so it consumes no
+-- budget. A dead default value follows the branch so the unreachable
+-- fallthrough still verifies.
+emitSelfLoop :: Label -> CilType -> Word32 -> [CilType]
+  -> [(CilType, [CilInstr])] -> Lower [CilInstr]
+emitSelfLoop loopL ret baseIdx wanteds lowered = do
+  parts <- case sequence (zipWith coerceTo wanteds lowered) of
+    Left err -> throwL err
+    Right ps -> return ps
+  tmps <- mapM freshSlot wanteds
+  let fill = concat [code ++ [IStLoc t] | (code, t) <- zip parts tmps]
+      back = concat [[ILdLoc t, IStArg idx]
+                    | (t, idx) <- zip tmps [baseIdx ..]]
+  return (fill ++ back ++ [IBr loopL] ++ defaultFor ret)
 
 -- | Lower a direct call to a lambda-lifted local function. Free
 -- variables ride first (all boxed to @object@), then the declared
--- parameters. Calling convention mirrors 'lowerKnownCall' (worker
--- for depth-guarded self-recursion, wrapper otherwise; under- and
--- over-application through 'Pap').
+-- parameters. Calling convention mirrors 'lowerKnownCall': a
+-- depth-set callee reached from a depth-having method targets the
+-- worker with the threaded token.
 lowerDirectLocal :: LEnv -> Ast.AstIdent -> [Ast.AstArg] -> LocalCallee
   -> Lower (CilType, [CilInstr])
 lowerDirectLocal env fun args local = do
@@ -4591,13 +4805,19 @@ lowerDirectLocal env fun args local = do
   -- exactly as before.
   freeVals <- mapM loadFreeVar (lcFreeVars local)
   let wanteds = lcParams local
-      selfCall = identKey fun == leSelfKey env && lcDepth local
-      target = case (selfCall, lcWorker local) of
+      key = identKey fun
+      isSelf = key == leSelfKey env
+      nFree = length (lcFreeVars local)
+      workerTarget = lcDepth local && leHasDepth env
+      target = case (workerTarget, lcWorker local) of
         (True, Just worker) -> worker
         _ -> lcMethod local
-      sigParams = if selfCall then wanteds ++ [TInt32] else wanteds
-      key = identKey fun
+      sigParams = if workerTarget then wanteds ++ [TInt32] else wanteds
+      site = CallSite (leCode env) target False []
+        (lcRet local) sigParams
       full = freeVals ++ lowered
+      tailEdge = leTail env && workerTarget
+        && csReturn site == leRet env
   if length freeVals > length wanteds
     then throwL ("internal: lifted arity mismatch: " ++ key)
     else case compare (length lowered) (length wanteds - length freeVals) of
@@ -4612,33 +4832,34 @@ lowerDirectLocal env fun args local = do
           codes -> case sequence codes of
             Left err -> throwL err
             Right parts -> return (concat parts)
-        depthCode <- if selfCall
-          then if leHasDepth env
-            then return [ILdArg (leDepthIdx env), ILdcI4 1, IAdd]
-            else return [ILdcI4 0]
+        -- Over-application applies extra arguments after the call, so
+        -- the edge is never terminal: it keeps the consuming
+        -- discipline and stays a plain call.
+        depthCode <- if workerTarget
+          then return [ILdArg (leDepthIdx env), ILdcI4 1, IAdd]
           else return []
-        let site = CallSite (leCode env) target False []
-              (lcRet local) sigParams
         tmp <- freshSlot (lcRet local)
         emitApply (length extra) (lcRet local,
           coerced ++ depthCode ++ [ICall site, IStLoc tmp, ILdLoc tmp]) extra
-      EQ -> do
-        coerced <- case zipWith coerceTo wanteds full of
-          codes -> case sequence codes of
-            Left err -> throwL err
-            Right parts -> return (concat parts)
-        depthCode <- if selfCall
-          then if leHasDepth env
-            then return [ILdArg (leDepthIdx env), ILdcI4 1, IAdd]
-            else return [ILdcI4 0]
-          else return []
-        let site = CallSite (leCode env) target False []
-              (lcRet local) sigParams
-            isSelfTail = leTail env
-              && selfCall
-              && all (isScalarType . fst) full
-            call = if isSelfTail then ITail (ICall site) else ICall site
-        return (lcRet local, coerced ++ depthCode ++ [call])
+      EQ -> case (leLoop env, tailEdge, isSelf) of
+        -- Loop back-edges only reassign the declared parameters: the
+        -- leading capture slots are loop-invariant (the call would
+        -- just reload them), so they are skipped here.
+        (Just loopL, True, True) ->
+          (lcRet local,) <$> emitSelfLoop loopL (lcRet local)
+            (fromIntegral nFree) (drop nFree wanteds) lowered
+        _ -> do
+          coerced <- case zipWith coerceTo wanteds full of
+            codes -> case sequence codes of
+              Left err -> throwL err
+              Right parts -> return (concat parts)
+          depthCode <- if workerTarget
+            then if tailEdge
+              then return [ILdArg (leDepthIdx env)]
+              else return [ILdArg (leDepthIdx env), ILdcI4 1, IAdd]
+            else return []
+          let call = if tailEdge then ITail (ICall site) else ICall site
+          return (lcRet local, coerced ++ depthCode ++ [call])
 
 -- | Build a 'Pap' value for a lambda-lifted local in value position:
 -- the code plus the lifted free variables. The Pap construction guard
@@ -6860,7 +7081,7 @@ lowerPrimCase scrut binder alts = do
       armCodes <- mapM (\(lbl, _cmp, ty, code) ->
         case coerceTo caseTy (ty, code) of
           Left _ -> throwL ("case arm type mismatch: have " ++ show ty ++ ", want " ++ show caseTy)
-          Right c -> return ([ILabel lbl, IPop] ++ c ++ [IBr endL])) loweredArms
+          Right c -> return ([ILabel lbl, IPop] ++ endArm endL c)) loweredArms
       let dispatch
             | objBind = []
             | otherwise = bound
@@ -6869,7 +7090,7 @@ lowerPrimCase scrut binder alts = do
           suffix
             | objBind = defCode
             | otherwise = dispatch ++ concat armCodes
-                ++ [ILabel defL, IPop] ++ defCode ++ [IBr endL]
+                ++ [ILabel defL, IPop] ++ endArm endL defCode
                 ++ [ILabel endL, INop]
       if objBind
         then return (caseTy, storePrefix ++ suffix)
@@ -6960,7 +7181,7 @@ lowerDataCase scrut binder _tycon alts = do
       armCodes <- mapM (\(lbl, prefixes, ty, code) ->
         case coerceTo caseTy (ty, code) of
           Left _ -> throwL ("case arm type mismatch: have " ++ show ty ++ ", want " ++ show caseTy)
-          Right c -> return ([ILabel lbl] ++ prefixes ++ c ++ [IBr endL])) rawArms
+          Right c -> return ([ILabel lbl] ++ prefixes ++ endArm endL c)) rawArms
       let tagOf = if intScrut then [ILdLoc slot]
                   else [ILdLoc slot, ILdFld conDataTagSite]
           dispatch
@@ -6973,7 +7194,7 @@ lowerDataCase scrut binder _tycon alts = do
                     tagOf ++ [ILdcI4 (fromInteger tag), IBeq lbl]) dataArms
                 ++ [IBr defL]
       return (caseTy, dispatch ++ concat armCodes
-        ++ [ILabel defL] ++ defCode ++ [IBr endL]
+        ++ [ILabel defL] ++ endArm endL defCode
         ++ [ILabel endL, INop])
       where
         armLabel (lbl, _, _, _) = lbl
@@ -7280,7 +7501,7 @@ lowerMultiCase scrut binder alts = do
                 ]
               else []
       return (retTy, objCode ++ [IStLoc slot]
-        ++ exnGuard ++ prefixes ++ defCode ++ [IBr endL]
+        ++ exnGuard ++ prefixes ++ endArm endL defCode
         ++ [ILabel endL, INop])
       where
         -- | Accept one unboxed arm exactly as the strict single-arm
@@ -7568,7 +7789,7 @@ lowerPlan :: CilTypeRef -> CilTypeRef -> Map.Map String Callee
 lowerPlan codeRef papHost table conMap tyconMap lenient ctx paps exts extVals plan selfKey =
   case bpBind plan of
   Ast.AstBind _ (Ast.AstConRhs _ con cargs _) -> do
-    let env = mkEnv Map.empty False
+    let env = mkEnv Map.empty False TObject Nothing
     (lowered, _, stubs, used) <- execLower env (mapM lowerArg cargs)
     (cty, ccode) <- case Map.lookup (conKey con) conMap of
       Just shape -> lowerConShape (conKey con) shape lowered
@@ -7587,21 +7808,24 @@ lowerPlan codeRef papHost table conMap tyconMap lenient ctx paps exts extVals pl
       then lowerWorker codeRef papHost table conMap tyconMap lenient ctx paps
         exts extVals plan selfKey params ptypes cbody
       else do
-        let env = mkEnv ptypes False
+        let loopL = Label (bpEmit plan ++ "$loop")
+            env = mkEnv ptypes False (bpRet plan) (Just loopL)
         (body, methodLocals, stubs, used) <- execLower env (lowerExpr cbody)
         finalCode <- finishBody (bpRet plan) body
         Right ((CilMethod (bpEmit plan) (bpRet plan) params True True False
-          True methodLocals Nothing (finalCode ++ [IRet]) Nothing False
+          True methodLocals Nothing ([ILabel loopL] ++ finalCode ++ [IRet]) Nothing False
           : map stubMethodFor (Map.toList stubs)), used)
   where
-    mkEnv :: Map.Map String (Word32, CilType) -> Bool -> LEnv
-    mkEnv ptypes hasDepth = LEnv codeRef papHost table selfKey hasDepth 0
-      ptypes True False conMap tyconMap lenient (lcxSigs ctx) paps [] exts
-      extVals
+    mkEnv :: Map.Map String (Word32, CilType) -> Bool -> CilType
+      -> Maybe Label -> LEnv
+    mkEnv ptypes hasDepth ret loop = LEnv codeRef papHost table selfKey
+      hasDepth 0 ptypes True False conMap tyconMap lenient (lcxSigs ctx)
+      paps [] exts extVals ret loop
 
 -- | Lower a depth-guarded worker plus its depth-0 wrapper. The guard
--- throws 'BounceException' at the budget; tail self-calls in the
--- body carry @tail.@ (see 'lowerLocalCall').
+-- throws 'BounceException' at the budget; direct self-tail calls in
+-- the body compile to CIL back-edges and other tail edges carry
+-- @tail.@ (see Note [Tail cycles and depth threading]).
 lowerWorker :: CilTypeRef -> CilTypeRef -> Map.Map String Callee
   -> Map.Map String ConShape -> Map.Map String [(Integer, String)]
   -> Bool -> LocalCtx -> Map.Map String PapTarget
@@ -7613,9 +7837,10 @@ lowerWorker codeRef papHost table conMap tyconMap lenient ctx paps exts extVals
     plan selfKey params ptypes body = do
   let depthIdx = fromIntegral (length params) :: Word32
       workerParams = params ++ [("depth", TInt32)]
+      loopL = Label (bpEmitWorker plan ++ "$loop")
       env = LEnv codeRef papHost table selfKey True depthIdx ptypes
         True (bpDirect plan) conMap tyconMap lenient (lcxSigs ctx) paps [] exts
-        extVals
+        extVals (bpRet plan) (Just loopL)
   (lowered, methodLocals, stubs, used) <- execLower env (lowerExpr body)
   finalCode <- finishBody (bpRet plan) lowered
   let guard =
@@ -7627,7 +7852,8 @@ lowerWorker codeRef papHost table conMap tyconMap lenient ctx paps exts extVals
         , ILabel (Label "depth$ok")
         ]
       worker = CilMethod (bpEmitWorker plan) (bpRet plan) workerParams
-        True True False True methodLocals Nothing (guard ++ finalCode ++ [IRet])
+        True True False True methodLocals Nothing
+        (guard ++ [ILabel loopL] ++ finalCode ++ [IRet])
         Nothing False
       callSite = CallSite codeRef (bpEmitWorker plan) False []
         (bpRet plan) (map snd workerParams)
@@ -7642,14 +7868,17 @@ lowerWorker codeRef papHost table conMap tyconMap lenient ctx paps exts extVals
 -- A @tail.@-prefixed call verifies only when @ret@ is the very next
 -- instruction (ECMA-335 I.12.4.2.8.2.3): any intervening branch,
 -- label, or nop fails host verification with
--- @InvalidProgramException@ at JIT time. Lowering marks scalar
--- self-calls in tail position with 'ITail', but case-alt and join
--- continuations may still append forwarding sleds after the call
--- (observed live in the tak\/collatz workers). 'fixTailCalls'
--- strips the prefix from every @tail.@ call the method epilogue
--- does not immediately return from; a plain call with the same
--- continuation is semantically identical, only the unverifiable
--- prefix is gone.
+-- @InvalidProgramException@ at JIT time. Lowering marks tail-position
+-- calls into the depth set with 'ITail' (see Note [Tail cycles and
+-- depth threading]), and every case-alt merge site ends such an arm
+-- with @ret@ directly ('endArm') instead of branching to the merge
+-- label (the old forwarding sleds, observed live in the tak\/collatz
+-- workers). 'fixTailCalls' strips the prefix from every @tail.@ call
+-- the method epilogue does not immediately return from; a plain call
+-- with the same continuation is semantically identical, only the
+-- unverifiable prefix is gone. Direct self-tail calls never reach
+-- this normalizer: they compile to a CIL back-edge ('emitSelfLoop')
+-- at the call site.
 fixTailCalls :: [CilInstr] -> [CilInstr]
 fixTailCalls [] = []
 fixTailCalls [ITail c] = [ITail c]
