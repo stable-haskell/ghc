@@ -723,6 +723,42 @@ public final class Admission {
   static final String STRLEN_LABEL = "strlen";
 
   /**
+   * MEMCMP row: the exact {@code foreign ccall unsafe static} function
+   * {@code memcmp} with shape {@code (addr, addr, word, void#) -> int32}
+   * observed in the pinned {@code bytestring} closure JSTG ({@code
+   * Data.ByteString.Internal.Type.memcmp1} compares the two {@code Addr#}
+   * bases with a {@code Word64} length; the default optimizer inlines that
+   * leaf into {@code eq} / {@code $fEqByteString_$c/=} and the ordering
+   * methods, so without this row the optimized document refuses bindings
+   * the unoptimized document admits). Lowers through {@link
+   * MemchrIntrinsic#emitMemcmpIfApplicable} to the synchronous {@code
+   * MallocOps.memcmpCrossSpace} leg (zero pinning, zero FFI downcall).
+   * The result rep stays pinned to {@code int32}: {@code word32} would
+   * change the sign convention the intrinsic documents. The length lane
+   * accepts any single word rep, exactly like the intrinsic's word-lane
+   * read; reference and zero-width lanes stay refused. Every other conv,
+   * safety, target, label, function flag, arity, or rep stays refused.
+   */
+  static final String MEMCMP_LABEL = "memcmp";
+
+  /**
+   * MEMCHR row: the exact {@code foreign ccall unsafe static} function
+   * {@code memchr} (plus the {@code c_memchr} wrapper alias and the
+   * {@code bytestring}-shimmed {@code hs_bytestring_memchr} spelling, the
+   * same covered set {@link MemchrIntrinsic} lowers) with shape {@code
+   * (addr, word, word, void#) -> addr} observed in the pinned {@code
+   * bytestring} closure JSTG ({@code
+   * Data.ByteString.Internal.Type.memchr1}). Lowers through {@link
+   * MemchrIntrinsic#emitIfApplicable} to {@code MallocOps.memchrOffset}
+   * (owner-preserving, no pin, no FFI downcall; {@code len == 0} answers
+   * null without dereferencing, matching POSIX). The base stays
+   * reference-lane and both small lanes stay word-lane, mirroring the
+   * intrinsic; every other conv, safety, target, label, function flag,
+   * arity, or rep stays refused.
+   */
+  static final Set<String> MEMCHR_LABELS = Set.of("memchr", "c_memchr", "hs_bytestring_memchr");
+
+  /**
    * FLOAT/DOUBLE-CLASSIFICATION foreign rows: the ten exact {@code
    * foreign ccall unsafe static} classifier labels pinned by the
    * float/double-classification fixtures ({@code
@@ -1984,7 +2020,7 @@ public final class Admission {
               // every other foreign op still dies in needFeature (ADR 0015).
               if (h1Write(op) || md5Foreign(op) || libdwDisabled(op) || ipeForeign(op) || iconvLocaleEncoding(op) || iconvOpen(op) || iconvClose(op) || iconvConvert(op) || fdGetErrno(op) || fdStrerror(op) || fdBoundThreads(op) || fdReadUnsafe(op) || fdWriteUnsafe(op) || fdReadSafe(op) || fdWriteSafe(op) || fdReady(op) || hsFreeStablePtr(op) || eventManagerStore(op) || termiosField(op) || termiosConst(op) || termiosSize(op) || tcgetattrWrapper(op) || sigemptysetWrapper(op) || sigaddsetWrapper(op) || sigprocmaskWrapper(op) || tcsetattrWrapper(op) || savedTermios(op) || mallocFree(op) || memmoveCopy(op) || strlenCString(op) || floatNaN(op) || floatInfinite(op) || floatDenormal(op) || floatNegZero(op) || floatFinite(op) || doubleNaN(op) || doubleInfinite(op) || doubleDenormal(op) || doubleNegZero(op) || doubleFinite(op) || hscoreFstat(op) || statFields(op) || modeTests(op) || fdDup(op) || fdUnlock(op) || fdClose(op) || stdioPutchar(op) || fdIsatty(op) || fdLseek(op) || fdSeekConsts(op) || fdFtruncate(op) || fdDup2(op) || setMainThread(op) || sigInstall(op) || reportStackOverflow(op) || errorBelch(op) || reportHeapOverflow(op) || progArgv(op)
           || shutdownExit(op) || shutdownSignal(op) || primFloat(op)
-      || clockMonotonicNsec(op) || ioManagerThreadStore(op) || s0ManagedSnapshotForeign(op) || performGcForeign(op) || rintForeign(op) || userForeign(op)) {
+      || clockMonotonicNsec(op) || ioManagerThreadStore(op) || s0ManagedSnapshotForeign(op) || performGcForeign(op) || rintForeign(op) || userForeign(op) || memcmpForeign(op) || memchrForeign(op)) {
                 for (Arg a : op.args()) {
                   arg(a, env);
                 }
@@ -3247,6 +3283,75 @@ public final class Admission {
         return false;
       }
       List<Rep> token = argReps(op.args().get(1));
+      return token != null && (token.isEmpty() || (token.size() == 1 && token.get(0).isVoid()));
+    }
+
+    /**
+     * MEMCMP row (see {@link #MEMCMP_LABEL}): exact {@code foreign ccall
+     * unsafe static} function {@code memcmp} with shape {@code (addr,
+     * addr, word, void#) -> int32}. The two bases stay reference-lane
+     * and the length accepts any single word rep, mirroring {@code
+     * MemchrIntrinsic} lane reads; the result stays {@code int32}.
+     */
+    boolean memcmpForeign(OpE op) {
+      Op o = op.op();
+      if (!MEMCMP_LABEL.equals(o.name())
+          || !"ccall".equals(o.conv())
+          || !"unsafe".equals(o.safety())
+          || !"static".equals(o.target())
+          || !Boolean.TRUE.equals(o.isFunction())
+          || op.args().size() != 4
+          || !List.of(Rep.INT32).equals(op.resultReps())) {
+        return false;
+      }
+      if (!List.of(Rep.ADDR).equals(argReps(op.args().get(0)))
+          || !List.of(Rep.ADDR).equals(argReps(op.args().get(1)))
+          || !wordLane(argReps(op.args().get(2)))) {
+        return false;
+      }
+      return foreignToken(argReps(op.args().get(3)));
+    }
+
+    /**
+     * MEMCHR row (see {@link #MEMCHR_LABELS}): exact {@code foreign ccall
+     * unsafe static} function {@code memchr} (plus the covered wrapper
+     * spellings) with shape {@code (addr, word, word, void#) -> addr}.
+     * The base stays reference-lane and the needle and length accept any
+     * single word rep, mirroring {@code MemchrIntrinsic} lane reads.
+     */
+    boolean memchrForeign(OpE op) {
+      Op o = op.op();
+      if (!MEMCHR_LABELS.contains(o.name())
+          || !"ccall".equals(o.conv())
+          || !"unsafe".equals(o.safety())
+          || !"static".equals(o.target())
+          || !Boolean.TRUE.equals(o.isFunction())
+          || op.args().size() != 4
+          || !List.of(Rep.ADDR).equals(op.resultReps())) {
+        return false;
+      }
+      if (!List.of(Rep.ADDR).equals(argReps(op.args().get(0)))
+          || !wordLane(argReps(op.args().get(1)))
+          || !wordLane(argReps(op.args().get(2)))) {
+        return false;
+      }
+      return foreignToken(argReps(op.args().get(3)));
+    }
+
+    /**
+     * One value lane that is neither a reference nor zero-width: the
+     * admission mirror of the intrinsic word-lane read (a word local or
+     * a word literal). Vector and lifted lanes stay refused.
+     */
+    boolean wordLane(List<Rep> reps) {
+      return reps != null && reps.size() == 1 && !reps.get(0).isRef() && !reps.get(0).isVoid();
+    }
+
+    /**
+     * The zero-width {@code State#} token: no reps (the {@code void#}
+     * external declares none) or one explicit void rep.
+     */
+    boolean foreignToken(List<Rep> token) {
       return token != null && (token.isEmpty() || (token.size() == 1 && token.get(0).isVoid()));
     }
 

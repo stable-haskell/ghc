@@ -142,10 +142,15 @@ final class MemchrIntrinsic {
   /**
    * True for the call's zero-width {@code State#} token: a local with no
    * lane (recorded in {@code Method.zeroWidth} at intake, exactly what
-   * {@code Codegen.zeroWidthArg} accepts for locals), or the global unboxed
-   * {@code GHC.Internal.Prim void#} the pinned frontend emits at saturated
-   * foreign call sites (an unboxed void carries no runtime value by
-   * construction). Every other spelling refuses.
+   * {@code Codegen.zeroWidthArg} accepts for locals), or one of the two
+   * unslotted globals the pinned frontend threads at saturated foreign
+   * call sites: the unboxed {@code void#} or the {@code realWorld#} state
+   * token (both from {@code GHC.Internal.Prim}; the pinned bytestring
+   * closure threads {@code realWorld#} at most {@code memcmp} sites, e.g.
+   * {@code $wcompareBytes}, while {@code memchr1} uses {@code void#}).
+   * Either carries no runtime value by construction, so the intrinsic
+   * ignores it, exactly like {@code AllocationCounterFamily} does.
+   * Every other spelling refuses.
    */
   private static boolean isVoidToken(Arg token, Codegen.Method m) {
     if (!(token instanceof VarArg va)) {
@@ -154,7 +159,8 @@ final class MemchrIntrinsic {
     if (va.id().isLocal()) {
       return m.zeroWidth.contains(va.id().key());
     }
-    return "void#".equals(va.id().name()) && "GHC.Internal.Prim".equals(va.id().module());
+    return ("void#".equals(va.id().name()) || "realWorld#".equals(va.id().name()))
+        && "GHC.Internal.Prim".equals(va.id().module());
   }
 
   /**
