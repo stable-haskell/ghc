@@ -46,6 +46,8 @@ module StackageBuilder
   , ghcIncludeDir
   , nativeCodeSkip
   , resolveUnlit
+  , runConfigureScript
+  , packageBuildType
   , unlitArgs
   , unlitArgsFor
   , ghciLoadOpts
@@ -89,8 +91,8 @@ import System.Exit (ExitCode (..))
 import System.FilePath ((</>), dropExtension, makeRelative, takeDirectory, takeFileName)
 import StackageTestRunner (LegResult (..), parseFrameworkSummary)
 import StackageCabalParser
-  ( CabalFile (..), RawStanza (..), stanzaDepNames, stanzaField
-  , stanzaFieldList, stanzaModules
+  ( CabalFile (..), RawStanza (..), cabalBuildType, stanzaDepNames
+  , stanzaField, stanzaFieldList, stanzaModules
   )
 import StackageProcess (ProcResult (..), runBounded)
 import StackageSnapshotModel (TargetProfile (..))
@@ -1502,6 +1504,69 @@ generatePathsModule pkg ver unpackedDir outDir = do
       [(n, _)] -> n
       _ -> 0
 
+-- Note [Configure packages run their own configure script]
+-- Packages with top-level @build-type: Configure@ (e.g. network-3.2.14.0)
+-- generate build inputs with the package's own @configure@ script before
+-- any compiler runs: @AC_CONFIG_HEADERS@ materializes headers such as
+-- @include\/HsNetworkConfig.h@ (probed from the live C toolchain), which
+-- shipped headers (@include\/HsNetDef.h@) and every @.hsc@ including
+-- them unconditionally @#include@. The driver never ran that script, so
+-- the whole class died deterministically at the first @.hsc@ with
+-- @fatal error: 'HsNetworkConfig.h' file not found@ (live Wave-5B probe:
+-- @build-failed:hsc2hs-failure@ on @Network.Socket.ByteString.IO@),
+-- blocking every downstream package (http-client\/http-conduit\/...).
+-- Cabal runs @configure@ for exactly this class (@Setup configure@), so
+-- the driver does the same: when the package's build type (see
+-- 'StackageCabalParser.cabalBuildType') is @Configure@ (case-insensitive)
+-- AND a @configure@ script ships in the unpacked sources, it runs via
+-- @sh@ with the unpacked dir as cwd (no exec bit required), the
+-- toolchain C compiler pinned via @CC@, and a bounded wall clock. A
+-- failing script is an honest @configure-failure@ bucket, never a crash.
+-- Narrow by construction: @Simple@\/other-typed packages never execute
+-- the script (many ship an inert file named @configure@), and a
+-- @Configure@ package shipping no script keeps the old path (later
+-- stages fail honestly if generated inputs were truly needed).
+-- @Custom@-setup packages (@Setup.hs@ hooks such as ghc-paths' defines)
+-- stay out of scope: their hooks run Haskell, not a script (see
+-- Note [ghc-paths configure defines] for the synthesis precedent).
+--
+-- | The package's @build-type:@ read from its @.cabal@ file (@""@ when
+-- the file is missing or unreadable, i.e. Simple semantics).
+packageBuildType :: FilePath -> IO String
+packageBuildType srcDir = do
+  mCabal <- findCabalFile srcDir
+  case mCabal of
+    Nothing -> return ""
+    Just p -> do
+      r <- try (readFile p >>= \c -> length c `seq` return c) :: IO (Either SomeException String)
+      case r of
+        Left _ -> return ""
+        Right content -> return (cabalBuildType content)
+
+-- | Run a @Configure@-type package's own @configure@ script (see
+-- Note [Configure packages run their own configure script]). Non-Configure
+-- packages and Configure packages shipping no script are a no-op success.
+runConfigureScript :: Toolchain -> FilePath -> String -> IO (Either String ())
+runConfigureScript tc srcDir buildType
+  | map toLower (trimAscii buildType) /= "configure" = return (Right ())
+  | otherwise = do
+      have <- doesFileExist (srcDir </> "configure")
+      if not have
+        then return (Right ())
+        else do
+          r <- runBounded 300 "sh" ["configure"] (Just srcDir) ccEnv
+          case prExit r of
+            ExitSuccess -> return (Right ())
+            _ ->
+              return
+                (Left
+                   ("configure-failure: "
+                      ++ take 400 (oneLine (prStdout r ++ "\n" ++ prStderr r))))
+  where
+    ccEnv = case tcCc tc of Just c -> [("CC", c)]; Nothing -> []
+    trimAscii = reverse . dropWhile isSpace . reverse . dropWhile isSpace
+    oneLine = map (\c -> if c == '\n' then ' ' else c)
+
 -- | Run @hsc2hs@ on one @.hsc@ source into the generated tree, preserving
 -- the module's relative path so @--make@ attributes the output @.o@ to
 -- the right module. Include dirs ride along as @-I@\/@--cflag@.
@@ -1672,180 +1737,185 @@ compileLibrary tc _tp cf srcDir buildDir upstreamHiDirs upstreamIncDirs depVers 
       case libs of
         [] -> return (BuildFailed "no-library-stanza" "no library stanza to build")
         _ -> do
-          codegen <- libCodegenNeedAll srcDir libs
-          case checkCodegen codegen of
-            Just b -> return (BuildFailed b ("needs codegen: " ++ show codegen))
-            Nothing -> do
-              srcs <- libModuleFilesAll srcDir libs
-              case srcs of
-                Left err -> return (BuildFailed "missing-module-source" err)
-                Right modFiles -> do
-                  -- Wipe first: generated trees (@hscgen@) and stale
-                  -- objects from older globs must never leak into the
-                  -- collected link set.
-                  haveDir <- doesDirectoryExist buildDir
-                  if haveDir then removeDirectoryRecursive buildDir else return ()
-                  _ <- generatePathsModule (cfName cf) (cfVersion cf) srcDir buildDir
-                  writeCabalMacros buildDir (cfName cf) (cfVersion cf) depVers
-                  createDirectoryIfMissing True buildDir
-                  -- Configure-step defines for @ghc-paths@ (only that
-                  -- package; see Note [ghc-paths configure defines]).
-                  -- Every other package keeps its stanza options alone.
-                  extraCppOpts <-
-                    if cfName cf == "ghc-paths"
-                      then ghcPathsCppOptions tc
-                      else return []
-                  let isHsc (_, p) = ".hsc" `isSuffixOf` p
-                      (hscFiles, hsFiles) =
-                        (filter isHsc modFiles, [p | (_, p) <- filter (not . isHsc) modFiles])
-                      -- The generated @cabal_macros.h@ lives in the build
-                      -- dir, so it is always on the preprocessor path.
-                      -- All stanzas' dirs and defines ride along (file
-                      -- order); options stay un-deduplicated because flag
-                      -- order is significant to GHC and the C compiler.
-                      incDirs =
-                        nub
-                          (buildDir
-                            : concatMap (stanzaIncludeDirs srcDir) libs
-                              ++ upstreamIncDirs)
-                      cppOpts = concatMap stanzaCppOptions libs ++ extraCppOpts
-                  hscRes <- mapM (runHsc2hsFor tc (buildDir </> "hscgen") incDirs cppOpts) hscFiles
-                  case sequence hscRes of
-                    Left err -> return (BuildFailed "hsc2hs-failure" err)
-                    Right genHs -> do
-                      cRes <-
-                        compileCSources tc (buildDir </> "cbits") incDirs
-                          (concatMap (stanzaCSources srcDir) libs)
-                          (concatMap stanzaCcOptions libs)
-                      case cRes of
-                        Left err -> return (BuildFailed "c-compile-failure" err)
-                        Right _ -> do
-                          cmmRes <-
-                            compileCmmSources tc (buildDir </> "cmm") incDirs
-                              (concatMap (stanzaCmmSources srcDir) libs)
-                              cppOpts
-                          case cmmRes of
-                            Left err -> return (BuildFailed "cmm-compile-failure" err)
+          buildType <- packageBuildType srcDir
+          conf <- runConfigureScript tc srcDir buildType
+          case conf of
+            Left err -> return (BuildFailed "configure-failure" err)
+            Right () -> do
+              codegen <- libCodegenNeedAll srcDir libs
+              case checkCodegen codegen of
+                Just b -> return (BuildFailed b ("needs codegen: " ++ show codegen))
+                Nothing -> do
+                  srcs <- libModuleFilesAll srcDir libs
+                  case srcs of
+                    Left err -> return (BuildFailed "missing-module-source" err)
+                    Right modFiles -> do
+                      -- Wipe first: generated trees (@hscgen@) and stale
+                      -- objects from older globs must never leak into the
+                      -- collected link set.
+                      haveDir <- doesDirectoryExist buildDir
+                      if haveDir then removeDirectoryRecursive buildDir else return ()
+                      _ <- generatePathsModule (cfName cf) (cfVersion cf) srcDir buildDir
+                      writeCabalMacros buildDir (cfName cf) (cfVersion cf) depVers
+                      createDirectoryIfMissing True buildDir
+                      -- Configure-step defines for @ghc-paths@ (only that
+                      -- package; see Note [ghc-paths configure defines]).
+                      -- Every other package keeps its stanza options alone.
+                      extraCppOpts <-
+                        if cfName cf == "ghc-paths"
+                          then ghcPathsCppOptions tc
+                          else return []
+                      let isHsc (_, p) = ".hsc" `isSuffixOf` p
+                          (hscFiles, hsFiles) =
+                            (filter isHsc modFiles, [p | (_, p) <- filter (not . isHsc) modFiles])
+                          -- The generated @cabal_macros.h@ lives in the build
+                          -- dir, so it is always on the preprocessor path.
+                          -- All stanzas' dirs and defines ride along (file
+                          -- order); options stay un-deduplicated because flag
+                          -- order is significant to GHC and the C compiler.
+                          incDirs =
+                            nub
+                              (buildDir
+                                : concatMap (stanzaIncludeDirs srcDir) libs
+                                  ++ upstreamIncDirs)
+                          cppOpts = concatMap stanzaCppOptions libs ++ extraCppOpts
+                      hscRes <- mapM (runHsc2hsFor tc (buildDir </> "hscgen") incDirs cppOpts) hscFiles
+                      case sequence hscRes of
+                        Left err -> return (BuildFailed "hsc2hs-failure" err)
+                        Right genHs -> do
+                          cRes <-
+                            compileCSources tc (buildDir </> "cbits") incDirs
+                              (concatMap (stanzaCSources srcDir) libs)
+                              (concatMap stanzaCcOptions libs)
+                          case cRes of
+                            Left err -> return (BuildFailed "c-compile-failure" err)
                             Right _ -> do
-                              unlit <- unlitArgsFor tc (hsFiles ++ genHs)
-                              let srcDirs =
-                                    nub
-                                      (concatMap
-                                         (\s -> map (srcDir </>) (libSrcDirsOf s))
-                                         libs)
-                                  -- Installed boot units the library
-                                  -- stanzas name directly, minus units
-                                  -- already shadowed by a from-source wave
-                                  -- build (exposed by unit id above).
-                                  bootExpose =
-                                    [ d
-                                    | d <- nub (concatMap stanzaDepNames libs)
-                                    , d `elem` bootOracleLibs
-                                    , not (isWaveShadow d)
-                                    ]
-                                  isWaveShadow d =
-                                    case lookup d depVers of
-                                      Just v -> (d ++ "-" ++ v) `elem` builtUnits
-                                      Nothing -> False
-                                  -- Pack the collected objects into
-                                  -- @libpkg.a@: suite\/driver links use
-                                  -- the archive, never the raw @.o@
-                                  -- list, so link lines stay far below
-                                  -- @ARG_MAX@.
-                                  mkArts objs = do
-                                    ae <- archiveObjects buildDir objs
-                                    case ae of
-                                      Left err ->
-                                        let (b, d) = splitBucket err
-                                         in return (BuildFailed b d)
-                                      Right ma ->
-                                        return
-                                          (Built
-                                             BuildArtifacts
-                                               { baName = cfName cf
-                                               , baVersion = cfVersion cf
-                                               , baSrcDir = srcDir
-                                               , baBuildDir = buildDir
-                                               , baSrcDirs = srcDirs
-                                               , baObjects = objs
-                                               , baArchive = ma
-                                               , baTestExes = []
-                                               })
-                              if null hsFiles && null genHs
-                                then do
-                                  -- Re-export shim (e.g. @tar@ over
-                                  -- @tar-internal@): no sources of its own;
-                                  -- downstream links the dependency objects.
-                                  -- Anything else with zero modules is a bug.
-                                  if any hasReexports libs
-                                    then collectObjects buildDir >>= mkArts
-                                    else
-                                      return
-                                        (BuildFailed
-                                           "no-library-modules"
-                                           "library names no modules and has no reexports")
-                                else do
-                                  let iFlags =
-                                        concatMap (\d -> ["-i" ++ d])
-                                          (srcDirs ++ [buildDir] ++ upstreamHiDirs)
-                                      incFlags =
-                                        concatMap (\d -> ["-I" ++ d]) incDirs
-                                      args =
-                                        unlit ++ ["--make"]
-                                          ++ [ "-outputdir", buildDir
-                                             , "-hidir", buildDir
-                                             , "-odir", buildDir
-                                             , "-O1", "-Wall"
-                                             -- Stamp the campaign unit id on
-                                             -- the library's own @.hi@
-                                             -- files so downstream units
-                                             -- resolve them through the
-                                             -- wave package DB instead of
-                                             -- recompiling sources.
-                                             , "-this-unit-id"
-                                             , cfName cf ++ "-" ++ cfVersion cf
-                                             ]
-                                          ++ pkgDbFlag mPkgDb
-                                          -- Expose already-built upstream
-                                          -- wave units (registered in the
-                                          -- wave DB by earlier waves) so
-                                          -- cross-package imports resolve
-                                          -- to installed units instead of
-                                          -- recompiling unpacked sources.
-                                          ++ concatMap
-                                               (\u -> ["-package", u])
-                                               (nub builtUnits)
-                                          -- Expose installed boot libraries
-                                          -- this stanza directly depends on
-                                          -- (e.g. @ghc@ for
-                                          -- inspection-testing's GHC-API
-                                          -- imports): the oracle hides some
-                                          -- boot packages by default (the
-                                          -- @ghc@ unit is hidden), so
-                                          -- default exposure misses them
-                                          -- with @Could not load module ...
-                                          -- hidden package@. Units already
-                                          -- shadowed by a from-source wave
-                                          -- build stay unexposed by bare
-                                          -- name (their wave unit id above
-                                          -- is the single resolution).
-                                          ++ packageFlags bootExpose
-                                          ++ incFlags ++ iFlags
-                                          ++ nub (concatMap stanzaExtensions libs)
-                                          ++ concatMap sanitizedGhcOptions libs
-                                          ++ map ("-optP" ++) cppOpts
-                                          ++ macrosIncludeArgs (buildDir </> "cabal_macros.h")
-                                          ++ hsFiles ++ genHs
-                                          ++ safeWarningFlags
-                                          ++ ["-Wwarn"]
-                                  res <- runBounded 600 (tcGhc tc) args (Just srcDir) []
-                                  case prExit res of
-                                    ExitSuccess -> collectObjects buildDir >>= mkArts
-                                    _ ->
-                                      return
-                                        (BuildFailed
-                                           (classifyGhcError (prStderr res))
-                                           (take 2000 (prStdout res ++ "\n" ++ prStderr res)))
+                              cmmRes <-
+                                compileCmmSources tc (buildDir </> "cmm") incDirs
+                                  (concatMap (stanzaCmmSources srcDir) libs)
+                                  cppOpts
+                              case cmmRes of
+                                Left err -> return (BuildFailed "cmm-compile-failure" err)
+                                Right _ -> do
+                                  unlit <- unlitArgsFor tc (hsFiles ++ genHs)
+                                  let srcDirs =
+                                        nub
+                                          (concatMap
+                                             (\s -> map (srcDir </>) (libSrcDirsOf s))
+                                             libs)
+                                      -- Installed boot units the library
+                                      -- stanzas name directly, minus units
+                                      -- already shadowed by a from-source wave
+                                      -- build (exposed by unit id above).
+                                      bootExpose =
+                                        [ d
+                                        | d <- nub (concatMap stanzaDepNames libs)
+                                        , d `elem` bootOracleLibs
+                                        , not (isWaveShadow d)
+                                        ]
+                                      isWaveShadow d =
+                                        case lookup d depVers of
+                                          Just v -> (d ++ "-" ++ v) `elem` builtUnits
+                                          Nothing -> False
+                                      -- Pack the collected objects into
+                                      -- @libpkg.a@: suite\/driver links use
+                                      -- the archive, never the raw @.o@
+                                      -- list, so link lines stay far below
+                                      -- @ARG_MAX@.
+                                      mkArts objs = do
+                                        ae <- archiveObjects buildDir objs
+                                        case ae of
+                                          Left err ->
+                                            let (b, d) = splitBucket err
+                                             in return (BuildFailed b d)
+                                          Right ma ->
+                                            return
+                                              (Built
+                                                 BuildArtifacts
+                                                   { baName = cfName cf
+                                                   , baVersion = cfVersion cf
+                                                   , baSrcDir = srcDir
+                                                   , baBuildDir = buildDir
+                                                   , baSrcDirs = srcDirs
+                                                   , baObjects = objs
+                                                   , baArchive = ma
+                                                   , baTestExes = []
+                                                   })
+                                  if null hsFiles && null genHs
+                                    then do
+                                      -- Re-export shim (e.g. @tar@ over
+                                      -- @tar-internal@): no sources of its own;
+                                      -- downstream links the dependency objects.
+                                      -- Anything else with zero modules is a bug.
+                                      if any hasReexports libs
+                                        then collectObjects buildDir >>= mkArts
+                                        else
+                                          return
+                                            (BuildFailed
+                                               "no-library-modules"
+                                               "library names no modules and has no reexports")
+                                    else do
+                                      let iFlags =
+                                            concatMap (\d -> ["-i" ++ d])
+                                              (srcDirs ++ [buildDir] ++ upstreamHiDirs)
+                                          incFlags =
+                                            concatMap (\d -> ["-I" ++ d]) incDirs
+                                          args =
+                                            unlit ++ ["--make"]
+                                              ++ [ "-outputdir", buildDir
+                                                 , "-hidir", buildDir
+                                                 , "-odir", buildDir
+                                                 , "-O1", "-Wall"
+                                                 -- Stamp the campaign unit id on
+                                                 -- the library's own @.hi@
+                                                 -- files so downstream units
+                                                 -- resolve them through the
+                                                 -- wave package DB instead of
+                                                 -- recompiling sources.
+                                                 , "-this-unit-id"
+                                                 , cfName cf ++ "-" ++ cfVersion cf
+                                                 ]
+                                              ++ pkgDbFlag mPkgDb
+                                              -- Expose already-built upstream
+                                              -- wave units (registered in the
+                                              -- wave DB by earlier waves) so
+                                              -- cross-package imports resolve
+                                              -- to installed units instead of
+                                              -- recompiling unpacked sources.
+                                              ++ concatMap
+                                                   (\u -> ["-package", u])
+                                                   (nub builtUnits)
+                                              -- Expose installed boot libraries
+                                              -- this stanza directly depends on
+                                              -- (e.g. @ghc@ for
+                                              -- inspection-testing's GHC-API
+                                              -- imports): the oracle hides some
+                                              -- boot packages by default (the
+                                              -- @ghc@ unit is hidden), so
+                                              -- default exposure misses them
+                                              -- with @Could not load module ...
+                                              -- hidden package@. Units already
+                                              -- shadowed by a from-source wave
+                                              -- build stay unexposed by bare
+                                              -- name (their wave unit id above
+                                              -- is the single resolution).
+                                              ++ packageFlags bootExpose
+                                              ++ incFlags ++ iFlags
+                                              ++ nub (concatMap stanzaExtensions libs)
+                                              ++ concatMap sanitizedGhcOptions libs
+                                              ++ map ("-optP" ++) cppOpts
+                                              ++ macrosIncludeArgs (buildDir </> "cabal_macros.h")
+                                              ++ hsFiles ++ genHs
+                                              ++ safeWarningFlags
+                                              ++ ["-Wwarn"]
+                                      res <- runBounded 600 (tcGhc tc) args (Just srcDir) []
+                                      case prExit res of
+                                        ExitSuccess -> collectObjects buildDir >>= mkArts
+                                        _ ->
+                                          return
+                                            (BuildFailed
+                                               (classifyGhcError (prStderr res))
+                                               (take 2000 (prStdout res ++ "\n" ++ prStderr res)))
     checkCodegen needs
       | ".x" `elem` needs && tcAlex tc == Nothing = Just "codegen-tool-missing:alex"
       | ".y" `elem` needs && tcHappy tc == Nothing = Just "codegen-tool-missing:happy"

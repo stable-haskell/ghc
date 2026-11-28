@@ -20,6 +20,7 @@ module StackageCabalParser
   , parseVersion
   , cmpVersion
   , mergeLibraryStanzas
+  , cabalBuildType
   ) where
 
 import Data.Char (isDigit, isSpace, toLower)
@@ -382,6 +383,26 @@ isKnownField k =
            , "manual", "exposed", "code-generators", "custom-setup-file"
            , "import"
            ]
+
+-- | Top-level @build-type:@ of a raw @.cabal@ file (@""@ when absent):
+-- the package property (@Simple@\/@Configure@\/@Custom@\/...) deciding
+-- whether the driver runs the package's own @configure@ script before
+-- compiling (see Note [Configure packages run their own configure
+-- script] in 'StackageBuilder'). Only column-0 lines count: indented
+-- lines are stanza fields or continuations, never package properties
+-- (mirroring 'classifyLine'); the match is case-insensitive and the
+-- value is trimmed.
+cabalBuildType :: String -> String
+cabalBuildType content = go (lines content)
+  where
+    go [] = ""
+    go (l:ls) = case l of
+      (c:_)
+        | not (isSpace c)
+        , let (k, rest) = break (== ':') l
+        , map toLower (trim k) == "build-type"
+        , not (null rest) -> trim (drop 1 rest)
+      _ -> go ls
 
 -- Note [Implicit top-level library]
 -- Small\/legacy @.cabal@ files (e.g. erf-2.0.0.0) omit the @library@
