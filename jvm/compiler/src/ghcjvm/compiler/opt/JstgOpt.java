@@ -65,6 +65,18 @@ import java.util.Set;
  * value-level {@code tag_sig} / {@code cpr} survive), so
  * {@link ghcjvm.compiler.Writer} round-trips optimized documents and
  * {@link ghcjvm.compiler.Admission} keeps its facts.
+ *
+ * <p>Note [Identity-stable no-op passes]
+ * ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+ * A pass that rewrites nothing must return its input document identically
+ * ({@code out == in}). {@link #runPasses} skips the post-pass re-verify on
+ * an identical reference, and {@link #carryFacts} files nothing for an
+ * unchanged document, so a no-op pass costs one discovery walk instead of
+ * a full rebuild plus two bookkeeping walks. Returning a structurally
+ * equal copy instead forces all three on every document; on binder-heavy
+ * {@code -O2} link closures that overhead dominates the per-test compile
+ * budget, so the promise is load-bearing. Every pass in the default
+ * pipeline upholds it (see the per-pass {@code See Note} sites).
  */
 public final class JstgOpt {
   private JstgOpt() {}
@@ -115,6 +127,7 @@ public final class JstgOpt {
       // pre-pass verification (which covered this exact object) still
       // holds, so the post-pass re-verify is skipped. Any new object is
       // still verified below, exactly as before.
+      // See Note [Identity-stable no-op passes].
       boolean same = (out == prev);
       doc = out;
       if (c.lintEnabled() && !same) {
@@ -212,6 +225,8 @@ public final class JstgOpt {
    * map while every carried {@code Bind} keeps its own exact facts.
    */
   static void carryFacts(Doc from, Doc to) {
+    // See Note [Identity-stable no-op passes]: an identical reference
+    // changed no bytes, so there is nothing to file.
     if (to == null || from == to) {
       return;
     }

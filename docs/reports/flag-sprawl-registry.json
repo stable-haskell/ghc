@@ -15492,7 +15492,7 @@
       "default": "unset",
       "production_reads": 2,
       "production_mentions": 2,
-      "test_refs": 52,
+      "test_refs": 53,
       "override_refs": 1,
       "hot_reads": 0,
       "first_hot_read": "",
@@ -20470,13 +20470,13 @@
         },
         {
           "file": "jvm/compiler/src/ghcjvm/compiler/opt/JstgOpt.java",
-          "line": 436,
+          "line": 451,
           "role": "mention",
           "detail": "literal"
         },
         {
           "file": "jvm/compiler/src/ghcjvm/compiler/opt/JstgOpt.java",
-          "line": 498,
+          "line": 513,
           "role": "read",
           "detail": "parseBoolean(getProperty)=true"
         },
@@ -25310,13 +25310,13 @@
         },
         {
           "file": "jvm/compiler/src/ghcjvm/compiler/opt/JstgOpt.java",
-          "line": 437,
+          "line": 452,
           "role": "mention",
           "detail": "literal"
         },
         {
           "file": "jvm/compiler/src/ghcjvm/compiler/opt/JstgOpt.java",
-          "line": 499,
+          "line": 514,
           "role": "read",
           "detail": "parseBoolean(getProperty)=true"
         },
@@ -26392,7 +26392,7 @@
         },
         {
           "file": "jvm/compiler/src/ghcjvm/compiler/opt/JstgOpt.java",
-          "line": 145,
+          "line": 158,
           "role": "override",
           "detail": "-D=true"
         },
@@ -26428,13 +26428,13 @@
         },
         {
           "file": "jvm/compiler/src/ghcjvm/compiler/opt/StreamFoldFusionPass.java",
-          "line": 6923,
+          "line": 6936,
           "role": "override",
           "detail": "-D=true}"
         },
         {
           "file": "jvm/compiler/src/ghcjvm/compiler/opt/StreamFoldFusionPass.java",
-          "line": 6929,
+          "line": 6942,
           "role": "read",
           "detail": "System.getProperty=false"
         },

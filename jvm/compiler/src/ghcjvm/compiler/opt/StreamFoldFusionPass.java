@@ -219,13 +219,21 @@ public final class StreamFoldFusionPass implements JstgPass {
     Set<String> taken = new HashSet<>(topKeys);
     taken.addAll(exts.keySet());
     List<Item> items = new ArrayList<>();
+    // See Note [Identity-stable no-op passes] in JstgOpt: keep input
+    // groups (and the document) identically when nothing fired, so the
+    // pipeline skips the carry/verify bookkeeping walks.
+    boolean changed = false;
     for (Item item : doc.bindings()) {
       if (item instanceof BindGroup g) {
         List<Bind> binds = new ArrayList<>();
+        boolean groupChanged = false;
         for (Bind b : g.binds()) {
-          binds.add(rewriteTopBind(ctx, b, ctors, exts, topKeys, taken, scope, doc, topClosures));
+          Bind nb = rewriteTopBind(ctx, b, ctors, exts, topKeys, taken, scope, doc, topClosures);
+          binds.add(nb);
+          groupChanged |= nb != b;
         }
-        items.add(new BindGroup(g.rec(), List.copyOf(binds)));
+        changed |= groupChanged;
+        items.add(groupChanged ? new BindGroup(g.rec(), List.copyOf(binds)) : item);
       } else {
         items.add(item);
       }
@@ -238,6 +246,7 @@ public final class StreamFoldFusionPass implements JstgPass {
           ((Closure) b.rhs()).body(), b.binder().id().key(), new HashSet<>());
       items.add(new BindGroup(selfRec, List.of(b)));
     }
+    changed |= !pendingTop.isEmpty();
     Map<String, Constructor> outCtors = doc.constructors();
     Map<String, TyConEntry> outTycons = doc.tycons();
     if (needUnitCon) {
@@ -249,9 +258,13 @@ public final class StreamFoldFusionPass implements JstgPass {
       mt.putIfAbsent(SYNTH_UNIT_TYCON_ID.key(),
           new TyConEntry(SYNTH_UNIT_TYCON_ID, List.of(SYNTH_UNIT_CON_ID), List.of(1)));
       outTycons = Map.copyOf(mt);
+      changed = true;
     }
-    return new Doc(doc.unit(), doc.module(), doc.requires(), List.copyOf(items),
-        outCtors, outTycons, doc.externals(), doc.iface());
+    // See Note [Identity-stable no-op passes] in JstgOpt.
+    return changed
+        ? new Doc(doc.unit(), doc.module(), doc.requires(), List.copyOf(items),
+            outCtors, outTycons, doc.externals(), doc.iface())
+        : doc;
   }
 
   // Per-binding entry: seed the shared avoidance set once, then run every

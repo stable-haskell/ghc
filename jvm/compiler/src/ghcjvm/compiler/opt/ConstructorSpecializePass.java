@@ -148,20 +148,23 @@ public final class ConstructorSpecializePass implements JstgPass {
       if (item instanceof BindGroup g) {
         List<Bind> binds = new ArrayList<>();
         for (Bind b : g.binds()) {
-          Bind nb = rewriteTop(ctx, c, g.rec(), b);
-          binds.add(nb);
-          if (nb != b) {
-            changed = true;
-          }
+          binds.add(rewriteTop(ctx, c, g.rec(), b));
         }
-        items.add(changed && sameRefs(binds, g.binds()) ? item
-            : new BindGroup(g.rec(), List.copyOf(binds)));
+        // See Note [Identity-stable no-op passes] in JstgOpt: keep the
+        // input group (and document) identically when nothing fired, so
+        // the pipeline skips the carry/verify bookkeeping walks.
+        boolean groupChanged = !sameRefs(binds, g.binds());
+        changed |= groupChanged;
+        items.add(groupChanged ? new BindGroup(g.rec(), List.copyOf(binds)) : item);
       } else {
         items.add(item);
       }
     }
-    return new Doc(doc.unit(), doc.module(), doc.requires(), List.copyOf(items),
-        doc.constructors(), doc.tycons(), doc.externals(), doc.iface());
+    // See Note [Identity-stable no-op passes] in JstgOpt.
+    return changed
+        ? new Doc(doc.unit(), doc.module(), doc.requires(), List.copyOf(items),
+            doc.constructors(), doc.tycons(), doc.externals(), doc.iface())
+        : doc;
   }
 
   private static boolean sameRefs(List<Bind> a, List<Bind> b) {
