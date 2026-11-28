@@ -43,7 +43,7 @@ CATALOG = REPO / "docs" / "testing" / "testsuite-catalog.json"
 # Exact pair reconciled by this slot: the stamped (ingested-from)
 # revision and the live catalog revision.
 OLD_SHA = "fe702fc544e9b64d6f72e1c431281509b74bcd660135a73a7cf6fa94ac4b8c70"
-LIVE_SHA = "79bf0d49ad826aa7ab5c7e93f922be2de7767c4078342f0501914d94531c9fc2"
+LIVE_SHA = "fd13505f5de837ad85dd84caee142344e7acf29e46aead47114b4082cb899072"
 GRAAL_RUN_ID = "matrix:2ce50adda4:jvm-graal:normal"
 TEMURIN_O2_D3_RUN_ID = "matrix:7b48a7069a:jvm-temurin:O2"
 GRAAL_O2_RUN_ID = "matrix:7b48a7069a:jvm-graal:O2"

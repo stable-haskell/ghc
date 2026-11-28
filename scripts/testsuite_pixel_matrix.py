@@ -1063,20 +1063,99 @@ def format_uniform_summary_text(run, counts=None):
     return text
 
 
+# Marker locating the testsuite tree inside an absolute driver
+# ``testdir`` (see Note [Nested testsuite paths in runtests evidence]).
+_TESTSUITE_TESTS_MARKER = "testsuite/tests/"
+
+# Test names whose same-suite catalog IDs differ only by a ``#runner``
+# phase suffix (the ``if fast(): test('X', ..., compile) else:
+# test('X', ..., compile_and_run)`` conditional-duplicate shape).
+# JUnit carries no suite directory and the SUMMARY section (when the
+# test even reaches one) cannot split the phases either, so these
+# resolve deterministically to the default-speed branch: upstream
+# ``config.speed`` defaults to ``1`` (``testglobals.py``), hence
+# ``fast()`` is ``False`` and the ``not(fast())`` branch runs.  Our
+# runner leaves ``--speed`` unset by default (same default), and
+# refuses ``--ingest-into`` under ``--speed 2`` outright, so the map
+# can never silently misattribute a fast-mode run.  Entries are
+# validated against the live catalog (unknown/foreign targets fail
+# closed); genuinely unknown IDs are NOT added here.
+_RUNTTESTS_KNOWN_AMBIGUOUS = {
+    "records": "gadt:records#compile_and_run",
+}
+
+
+def _normalize_runtests_dir(directory, testname):
+    """Relativize a nested/absolute runtests directory to suite form.
+
+    Upstream records ``str(opts.testdir)`` as the SUMMARY directory,
+    so tests running in a per-test ``<test>.run`` directory under the
+    testsuite tree arrive as full paths such as
+    ``.../testsuite/tests/driver/boot-target/boot1.run``.  Plain
+    suite directories (``gadt``, ``driver``) pass through untouched;
+    anything else without a ``testsuite/tests/`` marker (bare
+    ``<test>.run``, unrooted oddities) is returned as-is so the
+    caller falls back to by-name resolution or fails closed honestly.
+    """
+    if not directory:
+        return directory
+    text = str(directory).replace("\\", "/")
+    if ("/" not in text and not text.endswith(".run")
+            and not text.startswith("/")):
+        return directory
+    if _TESTSUITE_TESTS_MARKER in text:
+        rel = text.split(_TESTSUITE_TESTS_MARKER)[-1]
+    else:
+        rel = text
+    parts = [p for p in rel.split("/") if p not in ("", ".")]
+    if parts and parts[-1].endswith(".run"):
+        parts = parts[:-1]
+    suite = "/".join(parts).lstrip("/")
+    return suite or directory
+
+
 def _runtests_resolve(directory, testname, by_id, by_name):
     """Resolve ``(directory, testname)`` to a catalog id or ``None``.
 
-    An exact ``suite:name`` hit wins; otherwise a test name unique across
-    the catalog resolves by name.  Ambiguous or unknown names return
-    ``None`` so the caller can fail closed with the full list.
+    An exact ``suite:name`` hit wins; otherwise a nested/absolute
+    ``<test>.run`` directory is relativized to suite form (see
+    :func:`_normalize_runtests_dir`) and retried.  Failing that, a
+    test name unique across the catalog resolves by name, then the
+    pinned default-speed disambiguation in
+    :data:`_RUNTTESTS_KNOWN_AMBIGUOUS` (validated against the live
+    catalog).  Anything else returns ``None`` so the caller can fail
+    closed with the full list.
     """
     if directory:
         cid = "%s:%s" % (directory, testname)
         if cid in by_id:
             return cid
+        norm = _normalize_runtests_dir(directory, testname)
+        if norm != directory:
+            cid = "%s:%s" % (norm, testname)
+            if cid in by_id:
+                return cid
     cands = by_name.get(testname, [])
     if len(cands) == 1:
         return cands[0]
+    if len(cands) > 1:
+        # Note [Default-speed disambiguation of conditional duplicates]
+        # ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+        # Fact: ``gadt/all.T`` registers ``records`` twice under
+        # complementary ``fast()``/``not(fast())`` guards (``compile``
+        # vs ``compile_and_run``); exactly one runs per sweep.
+        # Fact: neither JUnit (``name=testname(way)``, no directory)
+        # nor SUMMARY (``dir=testdir``, same suite either way) can
+        # split the phases.  Inference: with the default
+        # ``config.speed == 1`` the ``not(fast())`` branch runs, so a
+        # directory-less/phase-ambiguous ``records`` verdict belongs
+        # on ``gadt:records#compile_and_run``.  The pinned map entry
+        # is honored only when it names a live same-name candidate
+        # (else ``None``: fail closed, never redirect to a foreign
+        # test and never invent a catalog ID).
+        mapped = _RUNTTESTS_KNOWN_AMBIGUOUS.get(testname)
+        if mapped is not None and mapped in by_id and mapped in cands:
+            return mapped
     return None
 
 

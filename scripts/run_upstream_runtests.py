@@ -1347,6 +1347,17 @@ def main(argv=None) -> int:
             raise SystemExit(str(exc))
     if args.cluster_report and not args.ingest_into:
         raise SystemExit("--cluster-report requires --ingest-into")
+    if args.ingest_into and args.speed == 2:
+        # The pixel-matrix ingest maps phase-ambiguous conditional
+        # duplicates (``gadt/records``: ``compile`` under ``fast()``
+        # vs ``compile_and_run`` otherwise) to the default-speed
+        # branch; a ``--speed 2`` sweep runs the other branch, so
+        # ingesting it would misattribute a real verdict.  Refuse
+        # honestly instead of silently misrecording.
+        raise SystemExit("--ingest-into refuses --speed 2 (fast mode runs "
+                         "the alternate branch of conditional-duplicate "
+                         "tests such as gadt/records, which ingest maps "
+                         "to the default-speed branch)")
     if not args.hc:
         raise SystemExit("no compiler: pass --hc or set $TEST_HC")
     driver = Path(args.ghc_src) / "testsuite" / "driver" / "runtests.py"
