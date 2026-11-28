@@ -814,7 +814,7 @@ cmdRunAll m = do
       verMap = Map.fromList [(n, v) | (n, v, _, _) <- closure]
   putStrLn ("waves: " ++ show (length (wpWaves plan)))
   (built, (cacheHits, cacheMisses)) <-
-    buildWaves tc snap entryMap cfMap plan work sdists seeds seedCfg artifactAbi targetId resume verMap
+    buildWaves jvmProbe tc snap entryMap cfMap plan work sdists seeds seedCfg artifactAbi targetId resume verMap
   writeFile (work </> "cache-counts") ("hits=" ++ show cacheHits ++ " misses=" ++ show cacheMisses ++ "\n")
   let pkgs =
         sortBy
@@ -844,7 +844,8 @@ cmdRunAll m = do
        ++ show (length (concatMap prSuites pkgs)) ++ " suites")
 
 buildWaves
-  :: Toolchain
+  :: TargetProbe
+  -> Toolchain
   -> Snapshot
   -> Map.Map String PackageEntry
   -> Map.Map String (String, CabalFile)
@@ -999,7 +1000,7 @@ driverLinkEnv bootVers bl cloVers fbMap cf mPkgDb =
     ownLinkOpts =
       concatMap stanzaLinkOpts [s | s <- cfStanzas cf, rsKind s == "library"]
 
-buildWaves tc snap entryMap cfMap plan work sdists _seeds seedCfg artifactAbi targetId resume verMap = do
+buildWaves jvmProbe tc snap entryMap cfMap plan work sdists _seeds seedCfg artifactAbi targetId resume verMap = do
   fallbackMap <- unpackedSrcMap cfMap work
   bootVers <- bootPackageVersions tc
   -- Incremental CAS cache accounting: a receipt HIT means the stored
@@ -1050,7 +1051,7 @@ buildWaves tc snap entryMap cfMap plan work sdists _seeds seedCfg artifactAbi ta
         (Just r, Just (cf, srcDir, buildDir, bKey, name, ver))
           | prBuildStatus r == "built" -> do
               putStrLn ("Suites " ++ pkg ++ " (test-ready wave " ++ show tw ++ ")")
-              suites <- buildSuites tc cf srcDir buildDir bl fb bv cv seedCfg work name ver bKey
+              suites <- buildSuites jvmProbe tc cf srcDir buildDir bl fb bv cv seedCfg work name ver bKey
               let r2 = r {prSuites = suites}
                   -- The receipt keeps THIS package's own sources\/objects:
                   -- storing the global concat here once poisoned every
@@ -1075,7 +1076,7 @@ buildWaves tc snap entryMap cfMap plan work sdists _seeds seedCfg artifactAbi ta
                     nub (concatMap suiteSrcDirsOf [s | s <- cfStanzas cf, rsKind s == "test-suite"])
               libFiles <- libSourceFiles cf srcDir allSuiteDirs
               d <-
-                runDriverSuite tc cf srcDir buildDir bl fb bv cv work name ver
+                runDriverSuite jvmProbe tc cf srcDir buildDir bl fb bv cv work name ver
                   "driver" "exitcode-stdio-1.0" (testKey bKey "driver" seedCfg) bKey src libFiles
               let r2 = r {prSuites = prSuites r ++ [d]}
                   -- Unbuilt library: no own objects; never the global
@@ -1492,7 +1493,8 @@ suiteMainFiles suite srcDir = do
 -- verdict even when its upstream suites cannot run (missing test-only
 -- dependencies are the common case).
 buildSuites
-  :: Toolchain
+  :: TargetProbe
+  -> Toolchain
   -> CabalFile
   -> FilePath
   -> FilePath
@@ -1506,11 +1508,11 @@ buildSuites
   -> String
   -> String
   -> IO [SuiteRecord]
-buildSuites tc cf srcDir buildDir builtLibs fallbackMap bootVers cloVers seedCfg work name ver bKey = do
+buildSuites jvmProbe tc cf srcDir buildDir builtLibs fallbackMap bootVers cloVers seedCfg work name ver bKey = do
   let suites = [s | s <- cfStanzas cf, rsKind s == "test-suite"]
   ups <-
     mapM
-      (buildSuite tc cf srcDir buildDir builtLibs fallbackMap bootVers cloVers seedCfg work name ver bKey)
+      (buildSuite jvmProbe tc cf srcDir buildDir builtLibs fallbackMap bootVers cloVers seedCfg work name ver bKey)
       suites
   let hasDriver = any ((== "driver") . srOrigin) ups
   extra <- case (driverFor name, hasDriver) of
@@ -1525,14 +1527,15 @@ buildSuites tc cf srcDir buildDir builtLibs fallbackMap bootVers cloVers seedCfg
           then return []
           else libSourceFiles cf srcDir allSuiteDirs
       r <-
-        runDriverSuite tc cf srcDir buildDir builtLibs fallbackMap bootVers cloVers work name ver
+        runDriverSuite jvmProbe tc cf srcDir buildDir builtLibs fallbackMap bootVers cloVers work name ver
           "driver" "exitcode-stdio-1.0" (testKey bKey "driver" seedCfg) bKey src libFiles
       return [r]
     _ -> return []
   return (ups ++ extra)
 
 buildSuite
-  :: Toolchain
+  :: TargetProbe
+  -> Toolchain
   -> CabalFile
   -> FilePath
   -> FilePath
@@ -1547,7 +1550,7 @@ buildSuite
   -> String
   -> RawStanza
   -> IO SuiteRecord
-buildSuite tc cf srcDir buildDir builtLibs fallbackMap bootVers cloVers seedCfg work name ver bKey suite = do
+buildSuite jvmProbe tc cf srcDir buildDir builtLibs fallbackMap bootVers cloVers seedCfg work name ver bKey suite = do
   let sName = rsName suite
       sType = case testSuiteType suite of
         TExitcodeStdio -> "exitcode-stdio-1.0"
@@ -1589,7 +1592,7 @@ buildSuite tc cf srcDir buildDir builtLibs fallbackMap bootVers cloVers seedCfg 
           if name `elem` bootOracleLibs
             then return []
             else libSourceFiles cf srcDir allSuiteDirs
-        runDriverSuite tc cf srcDir buildDir builtLibs fallbackMap bootVers cloVers work name ver
+        runDriverSuite jvmProbe tc cf srcDir buildDir builtLibs fallbackMap bootVers cloVers work name ver
           (sName ++ "-driver") sType tKey bKey src libFiles
       Nothing ->
         -- Neither JVM leg could run (same missing test-only inputs), so
@@ -1600,7 +1603,7 @@ buildSuite tc cf srcDir buildDir builtLibs fallbackMap bootVers cloVers seedCfg 
             , srVerdict = "compile-failure:missing-deps:" ++ intercalate "," (take 5 missing)
             , srGraalVerdict = "compile-failure:missing-deps:" ++ intercalate "," (take 5 missing)
             }
-    else runUpstreamSuite tc cf suite srcDir buildDir builtLibs fallbackMap bootVers cloVers work base
+    else runUpstreamSuite jvmProbe tc cf suite srcDir buildDir builtLibs fallbackMap bootVers cloVers work base
 
 -- | Record a compile failure with a clean taxonomy-slug verdict; the
 -- raw compiler output rides in @srDetail@, never appended to the
@@ -1667,7 +1670,8 @@ mkRepro nativeExe jvmWork graalWork entry s
 
 -- | Compile and run an upstream test-suite main; compare with the JVM leg.
 runUpstreamSuite
-  :: Toolchain
+  :: TargetProbe
+  -> Toolchain
   -> CabalFile
   -> RawStanza
   -> FilePath
@@ -1679,7 +1683,7 @@ runUpstreamSuite
   -> FilePath
   -> SuiteRecord
   -> IO SuiteRecord
-runUpstreamSuite tc cf suite srcDir buildDir builtLibs fallbackMap bootVers cloVers work base = do
+runUpstreamSuite jvmProbe tc cf suite srcDir buildDir builtLibs fallbackMap bootVers cloVers work base = do
   let boots = bootDepPkgs (cfName cf) (stanzaDepNames suite)
       lenv = allBuiltLinkEnv bootVers builtLibs cloVers boots (Just (wavePkgDb work))
   ec <- compileTestMain tc cf suite srcDir buildDir lenv
@@ -1697,8 +1701,9 @@ runUpstreamSuite tc cf suite srcDir buildDir builtLibs fallbackMap bootVers cloV
       -- compiler/RTS jars, boot docs, Temurin 25) is present; otherwise
       -- each target leg is an explicit compile-failure, never an implicit
       -- skip. Temurin 25 and GraalVM 25 run the same sources with the
-      -- same seed into separate work dirs.
-      probe <- probeJvmTarget
+      -- same seed into separate work dirs. Honors @--target-ghc none@
+      -- pinned in 'main'.
+      let probe = jvmProbe
       (tgt, jvmNote, graal, graalNote, jvmWork, graalWork, entry) <-
         attemptSuiteJvms probe
       let (gExit, gVerdict, gDetail) = graalLegFields False nat (graal, graalNote) probe
@@ -1799,7 +1804,8 @@ runUpstreamSuite tc cf suite srcDir buildDir builtLibs fallbackMap bootVers cloV
 
 -- | Compile and run a bundled driver suite (origin=driver).
 runDriverSuite
-  :: Toolchain
+  :: TargetProbe
+  -> Toolchain
   -> CabalFile
   -> FilePath
   -> FilePath
@@ -1817,7 +1823,7 @@ runDriverSuite
   -> String
   -> [FilePath]
   -> IO SuiteRecord
-runDriverSuite tc cf srcDir buildDir builtLibs fallbackMap bootVers cloVers work name ver fullSuite sType tKey bKey src libFiles = do
+runDriverSuite jvmProbe tc cf srcDir buildDir builtLibs fallbackMap bootVers cloVers work name ver fullSuite sType tKey bKey src libFiles = do
   let tag = map toLower (filter (/= ' ') fullSuite)
       drvDir = buildDir ++ "-driver-" ++ tag
       drvMain = drvDir </> "DriverMain.hs"
@@ -1870,8 +1876,9 @@ runDriverSuite tc cf srcDir buildDir builtLibs fallbackMap bootVers cloVers work
       -- Differential JVM legs for the bundled driver (same sources the
       -- native leg ran); an absent backend stays an explicit
       -- compile-failure. Temurin 25 and GraalVM 25 share seed and
-      -- sources, each with its own work dir.
-      probe <- probeJvmTarget
+      -- sources, each with its own work dir. Honors @--target-ghc none@
+      -- pinned in 'main'.
+      let probe = jvmProbe
       (tgt, jvmNote, graal, graalNote, jvmWork, graalWork, entry) <- case probe of
         TargetUnavailable _ -> return (Nothing, "", Nothing, "", "", "", "")
         TargetAvailable {} -> do

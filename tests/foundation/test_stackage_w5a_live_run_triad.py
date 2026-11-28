@@ -305,6 +305,58 @@ class LiveRunPositive(unittest.TestCase):
         self.assertIn("target-backend-unavailable",
                       diff_suites[0].get("verdict", ""))
 
+    def test_target_ghc_none_honored_over_ambient_frontend(self) -> None:
+        """Regression: ``--target-ghc none`` must reach suite runners even when
+        ``.build/frontend/bin/ghc-jvm-frontend`` is present locally (pre-fix,
+        ``buildWaves`` ignored ``jvmProbe`` and re-probed ambient artifacts)."""
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            _stage(root, {
+                "Diff": (MINI_DIFF_CABAL,
+                         {"src/Data/Algorithm/Diff.hs": MINI_DIFF_SRC,
+                          "include/mini-diff.h": MINI_DIFF_HEADER,
+                          "test/Main.hs": MINI_DIFF_TEST_MAIN}),
+            })
+            res = _run_all(root, "Diff")
+        self.assertIn("pinned: --target-ghc none", res["stdout"])
+        self.assertIn("target-backend-unavailable",
+                      _suites(res["doc"], "Diff")[0].get("verdict", ""))
+
+    def test_target_ghc_none_positive_native_passes(self) -> None:
+        """Positive: valid ``--target-ghc none`` wave still builds native lib & suite."""
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            _stage(root, {
+                "Diff": (MINI_DIFF_CABAL,
+                         {"src/Data/Algorithm/Diff.hs": MINI_DIFF_SRC,
+                          "include/mini-diff.h": MINI_DIFF_HEADER,
+                          "test/Main.hs": MINI_DIFF_TEST_MAIN}),
+            })
+            res = _run_all(root, "Diff")
+        self.assertEqual("built", _build_status(res["doc"], "Diff"))
+        self.assertEqual(0, _suites(res["doc"], "Diff")[0].get("nativeExit"))
+
+    def test_target_ghc_negative_unknown_option_refused(self) -> None:
+        """Negative: missing snapshot & unknown subcommand fail closed without emitting report."""
+        binary = str(_require_binary())
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            reports = root / "reports"
+            proc_bad_sub = subprocess.run(
+                [binary, "bogus-subcommand", "--target-ghc", "none"],
+                capture_output=True, text=True, timeout=60,
+            )
+            self.assertNotEqual(0, proc_bad_sub.returncode)
+            proc_missing_snap = subprocess.run(
+                [binary, "run-all", "--snapshot", str(root / "missing-snapshot.json"),
+                 "--sdists", str(root / "sdists"), "--work", str(root / "work"),
+                 "--report-dir", str(reports), "--cabal-dir", str(root / "cabals"),
+                 "--target-ghc", "none"],
+                capture_output=True, text=True, timeout=60,
+            )
+        self.assertNotEqual(0, proc_missing_snap.returncode)
+        self.assertFalse((reports / "stackage-914-conformance.json").exists())
+
 
 class LiveRunRefusalNegative(unittest.TestCase):
     """Corrupt inputs fail closed: no crash, no hang, honest buckets."""
