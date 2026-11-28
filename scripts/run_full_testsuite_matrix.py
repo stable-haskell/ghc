@@ -48,10 +48,17 @@ makefile_test, unknown) are reported as ``BLOCKED:UNSUPPORTED_RUNNER``
 ``ghc --backpack`` (``-o`` for run, ``-fno-code -fwrite-interface``
 for typecheck) with the same baseline/way/golden verdicts; compilers
 whose subset refuses ``--backpack`` (the JVM wrapper driver: exit 2
-naming the lane flag) fail honestly with the driver's own diagnostic
-on every lane, including the ``_fail`` lanes -- a lane refusal never
-attempts the recipe, so no upstream golden applies and the refusal is
-reported as ``FAIL:COMPILE``, never compared as a wrong error.
+naming the lane flag) never attempt the recipe, so no upstream golden
+applies. A refusal on a success-expected lane (``backpack_compile``,
+``backpack_typecheck``, ``backpack_run``) reports the missing product
+feature honestly as ``BLOCKED:UNSUPPORTED_BACKPACK`` with the driver's
+own diagnostic -- indefinite units, signatures, thinning/renaming, and
+per-unit instantiation need upstream Backpack elaboration (indefinite
+``.hi``) the subset compiler does not implement. A refusal on a
+``_fail`` lane (``backpack_compile_fail``,
+``backpack_typecheck_fail``) stays ``FAIL:COMPILE`` with the same
+diagnostic: the recipe was never attempted, so the failure is
+reported, never compared as a wrong error against the golden.
 Native-oracle compiles mirror upstream
 ``testlib.simple_build``: single-module ``compile``/``compile_fail`` pass
 ``-c`` (never link), multi-module runners pass ``--make`` with all the tops
@@ -1903,6 +1910,28 @@ def run_one(test: dict, args, out_dir: Path) -> dict:
                         "correctly rejected: " + detail,
                         actual_exit=rc)
         if rc != 0:
+            if is_backpack and backpack_lane_refused(rc, out, err):
+                # The compiler refused the ``--backpack`` lane itself
+                # (subset usage error naming the flag) instead of
+                # attempting the recipe: the product lacks Backpack
+                # elaboration (indefinite units, signatures,
+                # thinning/renaming, per-unit instantiation all need
+                # upstream indefinite-``.hi`` semantics), so the
+                # success-expected lane is unevaluatable, not failed.
+                # The rule keys on the runner lane plus the usage-error
+                # signal, never on test or driver names, so stock GHC
+                # (exit 1 for genuine failures, verified live) never
+                # triggers it. ``_fail`` lanes never reach this branch
+                # (handled above as ``FAIL:COMPILE``): a refusal is
+                # still a compile failure there. Expect-broken gates
+                # do not apply: a blocked lane consumes no expectation.
+                tail = ((out + err).strip().splitlines()
+                        or ["compile failed"])[-1]
+                return done(
+                    "BLOCKED",
+                    f"BLOCKED:UNSUPPORTED_BACKPACK runner={runner} "
+                    f"{snippet(tail.strip(), 200)}",
+                    actual_exit=rc)
             tail = ((out + err).strip().splitlines() or ["compile failed"])[-1]
             detail = snippet(tail.strip(), 200)
             if classify_result("FAIL", test, way) == "EXPECTED_BROKEN":

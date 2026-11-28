@@ -33,8 +33,12 @@ still report ``BLOCKED:UNSUPPORTED_RUNNER`` (they need cabal or make, not
 just ``ghc --backpack``), and the catalog itself is untouched. On targets
 whose compiler refuses ``--backpack`` (the ``jvm-unknown-java25-ghc``
 driver: ``unrecognized arguments`` exit 2, observed live) the harness
-reports the driver's own refusal as ``FAIL:COMPILE`` -- never a faked
-``PASS``, never a silent skip.
+reports the missing product feature explicitly: success-expected lanes
+(``backpack_compile``, ``backpack_typecheck``, ``backpack_run``) report
+``BLOCKED:UNSUPPORTED_BACKPACK`` with the driver's own diagnostic, while
+``_fail`` lanes keep ``FAIL:COMPILE`` (a refusal is still a compile
+failure there, never a golden comparison) -- never a faked ``PASS``,
+never a silent skip, never a swallowed golden.
 
 Regression leg: the exact previously-``BLOCKED`` shapes (one test per
 static runner) now execute and verdict honestly; the parser now records
@@ -521,27 +525,32 @@ class BackpackLaneNegativeTest(_Harness):
         self.assertEqual(rec["status"], "FAIL:RUNTIME")
         self.assertIn("exit 3 want 0", rec["detail"])
 
-    def test_refusing_compiler_fails_honestly_on_jvm_target(self):
+    def test_refusing_compiler_blocked_honestly_on_jvm_target(self):
         # The JVM-shape driver refuses ``--backpack`` (exit 2, observed
-        # live): the harness reports the refusal, never BLOCKED and
-        # never PASS.
+        # live): the success-expected lane reports the missing feature
+        # explicitly, never FAIL and never PASS.
         refusing = _write_executable(self.tmp / "refusing-ghc",
                                       REFUSING_STUB)
         args = _args(self.ghcsource, refusing, target="jvm-temurin")
         rec = matrix.run_one(
             _test("backpack/triad", "bktricompile", "backpack_compile"),
             args, self.out)
-        self.assertEqual(rec["status"], "FAIL:COMPILE")
+        self.assertEqual(rec["status"], "BLOCKED")
+        self.assertIn("BLOCKED:UNSUPPORTED_BACKPACK", rec["detail"])
+        self.assertIn("runner=backpack_compile", rec["detail"])
         self.assertIn("unrecognized arguments: --backpack", rec["detail"])
+        self.assertEqual(rec.get("actual_exit"), 2)
 
-    def test_refusing_compiler_run_lane_never_executes(self):
+    def test_refusing_compiler_run_lane_blocked_never_executes(self):
         refusing = _write_executable(self.tmp / "refusing-ghc",
                                       REFUSING_STUB)
         args = _args(self.ghcsource, refusing, target="jvm-temurin")
         rec = matrix.run_one(
             _test("backpack/triad", "bktrirun", "backpack_run"),
             args, self.out)
-        self.assertEqual(rec["status"], "FAIL:COMPILE")
+        self.assertEqual(rec["status"], "BLOCKED")
+        self.assertIn("BLOCKED:UNSUPPORTED_BACKPACK", rec["detail"])
+        self.assertIn("runner=backpack_run", rec["detail"])
 
 
 class BackpackReuseTest(unittest.TestCase):

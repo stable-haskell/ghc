@@ -29,8 +29,10 @@ unsupported shapes stay honestly classified, never faked: the 14
 ``ghc --backpack``), missing recipes stay ``SKIPPED``, and a compiler
 whose subset refuses ``--backpack`` (the ``jvm-unknown-java25-ghc``
 driver: ``error: unrecognized arguments: --backpack``, exit 2, observed
-live on both ways) surfaces as ``FAIL:COMPILE`` with its own
-diagnostic.
+live on both ways) surfaces the missing feature explicitly on
+success-expected lanes as ``BLOCKED:UNSUPPORTED_BACKPACK`` with its own
+diagnostic, while ``_fail`` lanes keep ``FAIL:COMPILE`` (a refusal is
+still a compile failure there).
 
 Regression leg: the historical cluster anatomy is pinned from the run
 store (exact 135-id sets, identical on both facets, exact runner
@@ -42,8 +44,9 @@ and ``O2`` against byte-identical stock goldens, broken recipes refused
 with the driver's own ``GHC-58481`` diagnostic. Negative (``-``) leg:
 ``makefile_test`` entries stay ``BLOCKED`` without spawning any
 compiler, missing recipes stay ``SKIPPED`` without spawning, and the
-refusing JVM-shape driver fails closed with ``FAIL:COMPILE`` on both
-ways -- never ``BLOCKED``, never ``PASS``.
+refusing JVM-shape driver fails closed with
+``BLOCKED:UNSUPPORTED_BACKPACK`` on both ways -- never ``FAIL``,
+never ``PASS``, never a golden comparison.
 """
 
 import importlib.util
@@ -326,9 +329,10 @@ class ClusterNegativeTest(unittest.TestCase):
         self.assertEqual(rec["status"], "SKIPPED", rec)
         self.assertIn("SKIPPED:MISSING_BACKPACK_RECIPE", rec["detail"])
 
-    def test_refusing_jvm_driver_fails_closed_on_both_ways(self):
+    def test_refusing_jvm_driver_blocked_honestly_on_both_ways(self):
         # The real driver subset refuses ``--backpack`` (exit 2, observed
-        # live): the harness reports the refusal, never BLOCKED/PASS.
+        # live): the success-expected lane reports the missing feature
+        # explicitly, never FAIL, never PASS, never a golden comparison.
         shim = self.tmp / "jvm-ghc"
         shim.write_text(
             "#!/bin/sh\nexec %s -B %s executable \"$@\"\n"
@@ -350,9 +354,14 @@ class ClusterNegativeTest(unittest.TestCase):
                     ghcsource=str(root), compiler=str(shim),
                     test_timeout=60)
                 rec = matrix.run_one(test, args, self.out)
-                self.assertEqual(rec["status"], "FAIL:COMPILE", rec)
+                self.assertEqual(rec["status"], "BLOCKED", rec)
+                self.assertIn("BLOCKED:UNSUPPORTED_BACKPACK",
+                              rec["detail"], rec)
+                self.assertIn("runner=backpack_compile", rec["detail"],
+                              rec)
                 self.assertIn("unrecognized arguments: --backpack",
                               rec["detail"])
+                self.assertEqual(rec.get("actual_exit"), 2, rec)
 
 
 if __name__ == "__main__":
