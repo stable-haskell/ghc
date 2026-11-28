@@ -3344,8 +3344,11 @@ public final class PureThPhaseHook implements DriverPhaseHooks {
    * The first impurity finding in deterministic scan order, if any:
    * banned tokens first, then unknown quasi-quoters, then ill-scoped
    * splice shapes (See Note [PureTH Slice 3 splice shapes] in {@code
-   * GhcJvm.Frontend.PureThSplice}). Empty means the source is clean
-   * for hermetic splice expansion.
+   * GhcJvm.Frontend.PureThSplice}). The scan runs over {@link
+   * PureThQuoteMask#maskInertQuoteRegions}: quotation bodies and
+   * declaration binders that can never execute at compile time never
+   * count. Empty means the source is clean for hermetic splice
+   * expansion.
    *
    * <p>Slice 5 classifies the gate text (see {@link
    * #expandCppForGate}) when the source carries column-zero
@@ -3395,7 +3398,8 @@ public final class PureThPhaseHook implements DriverPhaseHooks {
     // expansion could never match. See Note [PureTH Slice 13 radix
     // literals, short-circuit, and decl splices] in {@code
     // GhcJvm.Frontend.PureThSplice}.
-    String gate = expandCppForGate(predefined, stripSandboxedDeps(source));
+    String gate = PureThQuoteMask.maskInertQuoteRegions(
+        expandCppForGate(predefined, stripSandboxedDeps(source)));
     for (BannedToken banned : BANNED_TOKENS) {
       if (tokenHit(banned.token(), gate)) {
         return Optional.of(
