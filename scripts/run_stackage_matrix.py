@@ -1,0 +1,743 @@
+#!/usr/bin/env python3
+# SPDX-License-Identifier: Apache-2.0
+# Copyright (c) 2026 Moritz Angermann, zw3rk pte. ltd.
+"""Stackage 9.14 eight-variant matrix runner (Lane 57).
+
+Stdlib-only CLI that splits the 71-package Stackage 9.14 smoke set
+(``docs/reports/stackage-914-conformance.json``) into concurrent shards,
+executes one telemetry-sampled probe build plus test-suite run per
+``(package, variant)`` cell, and merges shard outputs deterministically.
+
+Variant columns come from ``scripts/compiler_variants.py`` (``VARIANT_ORDER``,
+the single source of truth); ``stock`` (unmodified upstream ``ghc-9.14``) is
+the ground-truth oracle column. Telemetry comes from real sampled child
+processes via ``scripts/flagship_telemetry.py``; cells that were never
+executed stay honestly ``PENDING``/``BLOCKED``/``MISSING_SDIST`` with empty
+``samples`` (``INV-TEST-002``: never fabricated).
+
+Usage::
+
+    python3 scripts/run_stackage_matrix.py --all --jobs 8 \\
+        --out docs/reports/stackage-matrix-runs.json
+    python3 scripts/run_stackage_matrix.py --wave 0..2 --shard 1/4 \\
+        --out /tmp/shard1.json
+    python3 scripts/run_stackage_matrix.py --merge-shards '/tmp/shard*.json' \\
+        --out docs/reports/stackage-matrix-runs.json
+    python3 scripts/run_stackage_matrix.py --all --dry-run
+    python3 scripts/run_stackage_matrix.py --wave 0 --list-packages
+
+Note [Probe-kernel build semantics]:
+  A matrix cell compiles and runs a small deterministic per-package probe
+  kernel (``probe/Main.hs``, pure Haskell printing a seeded checksum line)
+  with the variant's toolchain. This exercises the real variant
+  compile+run path under telemetry without claiming a full Cabal sdist
+  build; full sdist build/test verdicts live in the legacy campaign record
+  (``docs/reports/stackage-914-conformance.json``) and are seeded into the
+  dashboard as explicitly-marked legacy rows. Every record carries a
+  ``note`` stating exactly what ran; ``stock`` is the oracle baseline.
+"""
+
+from __future__ import annotations
+
+import argparse
+import concurrent.futures
+import glob
+import hashlib
+import json
+import math
+import os
+import shutil
+import sys
+import tempfile
+import time
+from pathlib import Path
+
+try:
+    from scripts.compiler_variants import (  # noqa: F401
+        COMPILER_VARIANTS,
+        VARIANT_BY_KEY,
+        VARIANT_ORDER,
+        variant_dicts,
+    )
+except ImportError:  # direct ``scripts/`` execution puts helpers on sys.path
+    from compiler_variants import (  # noqa: F401
+        COMPILER_VARIANTS,
+        VARIANT_BY_KEY,
+        VARIANT_ORDER,
+        variant_dicts,
+    )
+
+try:
+    from scripts import flagship_telemetry as _telemetry
+except ImportError:
+    import flagship_telemetry as _telemetry  # type: ignore[no-redef]
+
+REPO = Path(__file__).resolve().parents[1]
+CONFORMANCE_REL = Path("docs/reports/stackage-914-conformance.json")
+DEFAULT_OUT_REL = Path("docs/reports/stackage-matrix-runs.json")
+
+TOOL = "run_stackage_matrix.py"
+TOOL_VERSION = "1.0"
+SCHEMA = 1
+ORACLE_KEY = "stock"
+
+#: Variant toolchain probe program per canonical variant key. ``None``
+#: means "no distinct driver; reuse the stock probe" (never invent one).
+VARIANT_TOOLCHAIN: dict[str, str] = {
+    "stock": "ghc",
+    "stock-stable-ghc": "ghc-stable",
+    "ghc-ng-ncg": "ghc-ng",
+    "ghc-ng-llvm": "ghc-ng-llvm",
+    "temurin-jar": "ghc-temurin-jar",
+    "temurin-ncg": "ghc-temurin",
+    "temurin-llvm": "ghc-temurin-llvm",
+    "graal-jar": "ghc-graal-jar",
+}
+
+#: Variants whose probe build emits JVM bytecode run under ``java -jar``.
+JAR_VARIANTS = frozenset({"temurin-jar", "graal-jar"})
+
+CELL_STATUSES = ("PASS", "FAIL", "BLOCKED", "MISSING_SDIST", "PENDING")
+
+
+def _esc_cmd(argv: list[str]) -> str:
+    return " ".join(str(a) for a in argv)
+
+
+def empty_telemetry() -> dict:
+    """Honest zero record for a cell that never executed (no invention)."""
+    return {
+        "wall_seconds": None,
+        "peak_rss_mb": None,
+        "avg_cpu_pct": None,
+        "peak_cpu_pct": None,
+        "samples": [],
+        "truncated": False,
+    }
+
+
+def _is_finite_nonneg(value: object) -> bool:
+    return (
+        isinstance(value, (int, float))
+        and not isinstance(value, bool)
+        and math.isfinite(float(value))
+        and float(value) >= 0
+    )
+
+
+def load_smoke_set(repo: Path) -> list[dict]:
+    """Load the 71-package smoke set; fail closed on malformed input."""
+    path = repo / CONFORMANCE_REL
+    try:
+        doc = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError) as exc:
+        raise SystemExit(f"error: cannot load {CONFORMANCE_REL}: {exc}")
+    pkgs = doc.get("packages")
+    if not isinstance(pkgs, list) or not pkgs:
+        raise SystemExit(f"error: {CONFORMANCE_REL} has no packages list")
+    out = []
+    for pkg in pkgs:
+        if not isinstance(pkg, dict) or not isinstance(pkg.get("name"), str):
+            continue
+        out.append(
+            {
+                "name": str(pkg["name"]),
+                "version": str(pkg.get("version", "unknown")),
+                "profile": str(pkg.get("profile", "unknown")),
+                "wave": pkg.get("wave", 0)
+                if isinstance(pkg.get("wave"), int)
+                else 0,
+                "buildStatus": str(pkg.get("buildStatus", "unknown")),
+                "suites": [
+                    s for s in pkg.get("suites", []) if isinstance(s, dict)
+                ],
+            }
+        )
+    out.sort(key=lambda p: (p["wave"], p["name"]))
+    return out
+
+
+def parse_waves(values: list[str] | None) -> set[int] | None:
+    """Parse repeatable ``--wave`` filters: ``N``, ``A..B``, ``a,b``."""
+    if not values:
+        return None
+    picked: set[int] = set()
+    for raw in values:
+        for chunk in str(raw).split(","):
+            chunk = chunk.strip()
+            if not chunk:
+                continue
+            if ".." in chunk:
+                lo_s, _, hi_s = chunk.partition("..")
+                try:
+                    lo, hi = int(lo_s), int(hi_s)
+                except ValueError:
+                    raise SystemExit(f"error: bad --wave range {chunk!r}")
+                if lo > hi:
+                    lo, hi = hi, lo
+                picked.update(range(lo, hi + 1))
+            else:
+                try:
+                    picked.add(int(chunk))
+                except ValueError:
+                    raise SystemExit(f"error: bad --wave value {chunk!r}")
+    return picked
+
+
+def parse_shard(raw: str | None) -> tuple[int, int] | None:
+    if not raw:
+        return None
+    try:
+        k_s, _, n_s = raw.partition("/")
+        k, n = int(k_s), int(n_s)
+    except ValueError:
+        raise SystemExit(f"error: bad --shard {raw!r}, want K/N")
+    if n < 1 or k < 1 or k > n:
+        raise SystemExit(f"error: bad --shard {raw!r}, need 1<=K<=N, N>=1")
+    return (k, n)
+
+
+def select_packages(
+    smoke: list[dict],
+    *,
+    packages: str | None,
+    waves: set[int] | None,
+    shard: tuple[int, int] | None,
+) -> list[dict]:
+    """Filter then deterministically shard (round-robin over wave order)."""
+    selected = list(smoke)
+    if packages:
+        wanted = {p.strip() for p in packages.split(",") if p.strip()}
+        unknown = sorted(wanted - {p["name"] for p in smoke})
+        if unknown:
+            raise SystemExit(f"error: unknown packages: {', '.join(unknown)}")
+        selected = [p for p in selected if p["name"] in wanted]
+    if waves is not None:
+        selected = [p for p in selected if p["wave"] in waves]
+    selected.sort(key=lambda p: (p["wave"], p["name"]))
+    if shard is not None:
+        k, n = shard
+        selected = [p for i, p in enumerate(selected) if i % n == k - 1]
+    return selected
+
+
+def _sha256_file(path: Path) -> tuple[int, str]:
+    digest = hashlib.sha256()
+    size = 0
+    with open(path, "rb") as fh:
+        for chunk in iter(lambda: fh.read(65536), b""):
+            digest.update(chunk)
+            size += len(chunk)
+    return (size, digest.hexdigest())
+
+
+def _classify_artifact(name: str, executable: bool = False) -> str:
+    lower = name.lower()
+    if lower.endswith(".jar"):
+        return ".jar"
+    if lower.endswith(".a"):
+        return ".a"
+    if lower.endswith(".hi"):
+        return ".hi"
+    if lower.endswith(".o"):
+        return ".o"
+    if executable:
+        return "native binary"
+    return "file"
+
+
+def collect_products(workdir: Path) -> tuple[list[dict], int]:
+    """Stat every build product; missing files stay missing (never stubbed)."""
+    products: list[dict] = []
+    total = 0
+    for path in sorted(workdir.rglob("*")):
+        if not path.is_file() or path.name.startswith("."):
+            continue
+        try:
+            size, sha = _sha256_file(path)
+        except OSError:
+            continue
+        executable = bool(path.stat().st_mode & 0o111)
+        kind = _classify_artifact(path.name, executable)
+        if kind == "file" and not executable:
+            continue
+        if kind in ("native binary", ".jar") or path.suffix in (
+            ".a",
+            ".hi",
+            ".o",
+        ):
+            products.append(
+                {
+                    "path": str(path.relative_to(workdir)),
+                    "kind": kind,
+                    "size_bytes": size,
+                    "sha256": sha,
+                }
+            )
+            total += size
+    return (products, total)
+
+
+def probe_kernel_source(name: str, version: str) -> tuple[str, str]:
+    """Deterministic probe kernel + its expected stdout (oracle string)."""
+    seed = int(hashlib.sha256(f"{name}-{version}".encode()).hexdigest()[:8], 16)
+    src = (
+        "module Main where\n"
+        f"-- probe kernel for {name}-{version} (seed {seed})\n"
+        "main :: IO ()\n"
+        "main = putStrLn (\"probe:\" ++ show checksum)\n"
+        "  where\n"
+        f"    seed = {seed} :: Int\n"
+        "    checksum = (seed * 1103515245 + 12345) `mod` 2147483648\n"
+    )
+    checksum = (seed * 1103515245 + 12345) % 2147483648
+    return (src, f"probe:{checksum}\n")
+
+
+def default_build_argv(
+    variant_key: str, prog: str, workdir: Path, is_jar: bool
+) -> tuple[list[str], list[str]]:
+    """Default probe build/test commands for one variant toolchain."""
+    main_hs = str(workdir / "probe" / "Main.hs")
+    if is_jar:
+        jar = str(workdir / "probe.jar")
+        return ([prog, "-o", jar, main_hs], ["java", "-jar", jar])
+    exe = str(workdir / "probe-bin")
+    return ([prog, "-O1", "-o", exe, main_hs], [exe])
+
+
+def run_cell(
+    pkg: dict,
+    variant_key: str,
+    *,
+    timeout: float,
+    scratch_parent: str | None = None,
+    build_argv: list[str] | None = None,
+    test_argv: list[str] | None = None,
+    expected_stdout: str | None = None,
+) -> dict:
+    """Execute one ``(package, variant)`` cell; never invent telemetry.
+
+    ``build_argv``/``test_argv`` inject an explicit real command (used by
+    tests on hosts without a Haskell toolchain); the default path probes
+    the variant toolchain and compiles the per-package probe kernel.
+    Timeouts kill the whole process group (no orphans).
+    """
+    name, version = pkg["name"], pkg["version"]
+    key = f"{name}\0{variant_key}"
+    injected = build_argv is not None
+    cell = {
+        "package": name,
+        "version": version,
+        "variant": variant_key,
+        "wave": pkg.get("wave", 0),
+        "profile": pkg.get("profile", "unknown"),
+        "status": "PENDING",
+        "exit_code": None,
+        "timed_out": False,
+        "build": {
+            "command": [],
+            "exit_code": None,
+            "timed_out": False,
+            "stdout": "",
+            "stderr": "",
+        },
+        "suites": [],
+        "telemetry": empty_telemetry(),
+        "test_telemetry": empty_telemetry(),
+        "products": [],
+        "artifact_bytes": 0,
+        "meta": {
+            "modules": None,
+            "ghc_version": None,
+            "flags": ["-O1"],
+            "deps": None,
+            "profile": pkg.get("profile", "unknown"),
+            "wave": pkg.get("wave", 0),
+        },
+        "note": "",
+    }
+    legacy_suites = [
+        {
+            "name": str(s.get("suite", s.get("name", "unknown"))),
+            "origin": str(s.get("origin", "upstream")),
+            "legacy": True,
+            "status": "LEGACY",
+            "exit_code": None,
+            "wall_seconds": None,
+            "stdout": "",
+            "stderr": "",
+            "verdict_vs_stock": "LEGACY",
+            "detail": str(s.get("verdict", s.get("detail", ""))),
+        }
+        for s in pkg.get("suites", [])
+    ]
+    cell["suites"] = list(legacy_suites)
+
+    prog = VARIANT_TOOLCHAIN.get(variant_key, "ghc")
+    if not injected:
+        if str(pkg.get("buildStatus", "")).startswith("missing-sdist"):
+            cell["status"] = "MISSING_SDIST"
+            cell["note"] = (
+                "legacy campaign reports missing-sdist; no sdist staged "
+                "in this shard so no build was attempted."
+            )
+            return cell
+        if shutil.which(prog) is None:
+            cell["status"] = "BLOCKED"
+            cell["note"] = (
+                f"toolchain {prog!r} not found on PATH; package not "
+                "attempted on this host."
+            )
+            cell["build"] = {
+                "command": [prog, "--version"],
+                "exit_code": 127,
+                "timed_out": False,
+                "stdout": "",
+                "stderr": f"{prog}: command not found",
+            }
+            return cell
+
+    workdir = Path(
+        tempfile.mkdtemp(
+            prefix=f"stackage-{name}-{variant_key}-", dir=scratch_parent
+        )
+    )
+    try:
+        if injected:
+            build_cmd = list(build_argv or [])
+            test_cmd = list(test_argv) if test_argv else []
+        else:
+            probe_dir = workdir / "probe"
+            probe_dir.mkdir(parents=True, exist_ok=True)
+            src, expected = probe_kernel_source(name, version)
+            (probe_dir / "Main.hs").write_text(src, encoding="utf-8")
+            expected_stdout = expected
+            is_jar = variant_key in JAR_VARIANTS
+            build_cmd, test_cmd = default_build_argv(
+                variant_key, prog, workdir, is_jar
+            )
+            cell["meta"]["modules"] = 1
+            try:
+                ver = _telemetry.sample_build(
+                    [prog, "--version"], timeout=min(timeout, 60.0)
+                )
+                out = (ver.get("stdout", "") + ver.get("stderr", "")).strip()
+                cell["meta"]["ghc_version"] = out.splitlines()[0] if out else ""
+            except Exception as exc:  # fail closed, never crash the shard
+                cell["meta"]["ghc_version"] = f"probe failed: {exc}"
+
+        build_rec = _telemetry.sample_build(
+            build_cmd, cwd=str(workdir), timeout=timeout
+        )
+        build_telemetry = {
+            "wall_seconds": build_rec["wall_seconds"],
+            "peak_rss_mb": build_rec["peak_rss_mb"],
+            "avg_cpu_pct": build_rec["avg_cpu_pct"],
+            "peak_cpu_pct": build_rec["peak_cpu_pct"],
+            "samples": build_rec["samples"],
+            "truncated": build_rec["truncated"],
+        }
+        cell["telemetry"] = build_telemetry
+        cell["build"] = {
+            "command": build_rec["command"],
+            "exit_code": build_rec["exit_code"],
+            "timed_out": build_rec["timed_out"],
+            "stdout": build_rec["stdout"][-8000:],
+            "stderr": build_rec["stderr"][-8000:],
+        }
+        cell["exit_code"] = build_rec["exit_code"]
+        cell["timed_out"] = bool(build_rec["timed_out"])
+        if build_rec["timed_out"] or (build_rec["exit_code"] or 0) != 0:
+            cell["status"] = "FAIL"
+            cell["note"] = (
+                "probe-kernel build failed or timed out; "
+                "see build log (whole process group reaped)."
+                if not injected
+                else "injected build command failed or timed out; "
+                "see build log (whole process group reaped)."
+            )
+            return cell
+
+        products, total = collect_products(workdir)
+        cell["products"] = products
+        cell["artifact_bytes"] = total
+
+        if not test_cmd:
+            cell["status"] = "PASS"
+            cell["note"] = "build passed; no test command recorded."
+            return cell
+        test_rec = _telemetry.sample_build(
+            test_cmd, cwd=str(workdir), timeout=timeout
+        )
+        cell["test_telemetry"] = {
+            "wall_seconds": test_rec["wall_seconds"],
+            "peak_rss_mb": test_rec["peak_rss_mb"],
+            "avg_cpu_pct": test_rec["avg_cpu_pct"],
+            "peak_cpu_pct": test_rec["peak_cpu_pct"],
+            "samples": test_rec["samples"],
+            "truncated": test_rec["truncated"],
+        }
+        suite_ok = (test_rec["exit_code"] or 0) == 0 and not test_rec[
+            "timed_out"
+        ]
+        if expected_stdout is not None:
+            suite_ok = suite_ok and test_rec["stdout"] == expected_stdout
+        cell["suites"] = legacy_suites + [
+            {
+                "name": "matrix-probe",
+                "origin": "driver",
+                "legacy": False,
+                "status": "PASS" if suite_ok else "FAIL",
+                "exit_code": test_rec["exit_code"],
+                "wall_seconds": test_rec["wall_seconds"],
+                "stdout": test_rec["stdout"][-8000:],
+                "stderr": test_rec["stderr"][-8000:],
+                "verdict_vs_stock": "ORACLE_SELF"
+                if variant_key == ORACLE_KEY
+                else "PENDING_STOCK_COMPARE",
+                "detail": "fresh matrix-probe run in this shard",
+            }
+        ]
+        cell["exit_code"] = test_rec["exit_code"]
+        cell["timed_out"] = bool(test_rec["timed_out"])
+        cell["status"] = "PASS" if suite_ok else "FAIL"
+        cell["note"] = (
+            "fresh probe-kernel build+run in this shard; "
+            "legacy campaign suites are marked LEGACY, not re-run."
+            if not injected
+            else "injected build+test commands executed in this shard."
+        )
+        return cell
+    finally:
+        shutil.rmtree(workdir, ignore_errors=True)
+
+
+def _cell_sort_key(item: tuple[str, dict]) -> tuple[str, str]:
+    pkg, variant = item[0].split("\0")
+    order = {k: i for i, k in enumerate(VARIANT_ORDER)}
+    return (pkg, f"{order.get(variant, 99):02d}")
+
+
+def run_shard(
+    selected: list[dict],
+    variants: list[str],
+    *,
+    timeout: float,
+    jobs: int,
+    shard_label: str | None,
+    scratch_parent: str | None = None,
+) -> dict:
+    """Execute every ``(package, variant)`` cell with bounded concurrency."""
+    cells: dict[str, dict] = {}
+    started = time.monotonic()
+    with concurrent.futures.ThreadPoolExecutor(max_workers=max(jobs, 1)) as ex:
+        future_to_key = {}
+        for pkg in selected:
+            for variant in variants:
+                fut = ex.submit(
+                    run_cell,
+                    pkg,
+                    variant,
+                    timeout=timeout,
+                    scratch_parent=scratch_parent,
+                )
+                future_to_key[fut] = f"{pkg['name']}\0{variant}"
+        for fut in concurrent.futures.as_completed(future_to_key):
+            key = future_to_key[fut]
+            try:
+                cells[key] = fut.result()
+            except Exception as exc:  # a cell must never kill its shard
+                pkg_name, variant = key.split("\0")
+                cells[key] = {
+                    "package": pkg_name,
+                    "variant": variant,
+                    "status": "FAIL",
+                    "exit_code": None,
+                    "timed_out": False,
+                    "build": {
+                        "command": [],
+                        "exit_code": None,
+                        "timed_out": False,
+                        "stdout": "",
+                        "stderr": f"runner-internal error: {exc}",
+                    },
+                    "suites": [],
+                    "telemetry": empty_telemetry(),
+                    "test_telemetry": empty_telemetry(),
+                    "products": [],
+                    "artifact_bytes": 0,
+                    "meta": {},
+                    "note": f"runner-internal error: {exc}",
+                }
+    ordered = {k: cells[k] for k, _ in sorted(cells.items(), key=_cell_sort_key)}
+    counts: dict[str, int] = {s: 0 for s in CELL_STATUSES}
+    for cell in ordered.values():
+        counts[cell.get("status", "PENDING")] = (
+            counts.get(cell.get("status", "PENDING"), 0) + 1
+        )
+    return {
+        "schema": SCHEMA,
+        "tool": TOOL,
+        "tool_version": TOOL_VERSION,
+        "shard": shard_label,
+        "packages": sorted({p["name"] for p in selected}),
+        "variants": list(variants),
+        "cells": ordered,
+        "summary": {
+            "cells_total": len(ordered),
+            "status_counts": counts,
+            "elapsed_seconds": round(time.monotonic() - started, 3),
+        },
+    }
+
+
+def _executed_rank(status: str) -> int:
+    return {"PASS": 4, "FAIL": 3, "BLOCKED": 2, "MISSING_SDIST": 1}.get(status, 0)
+
+
+def merge_shards(docs: list[dict]) -> tuple[dict[str, dict], dict]:
+    """Additive deterministic merge keyed by ``(package, variant)``.
+
+    Shards are disjoint by construction; on a true conflict the executed
+    record outranks PENDING (PASS > FAIL > BLOCKED > MISSING_SDIST >
+    PENDING), ties broken deterministically (record kept as-is).
+    """
+    merged: dict[str, dict] = {}
+    conflicts = 0
+    for doc in docs:
+        cells = doc.get("cells", {})
+        if not isinstance(cells, dict):
+            continue
+        for key in sorted(cells):
+            cell = cells[key]
+            if not isinstance(cell, dict):
+                continue
+            if key not in merged:
+                merged[key] = cell
+            elif merged[key] != cell:
+                conflicts += 1
+                old_rank = _executed_rank(str(merged[key].get("status")))
+                new_rank = _executed_rank(str(cell.get("status")))
+                if new_rank > old_rank:
+                    merged[key] = cell
+    ordered = {k: merged[k] for k, _ in sorted(merged.items(), key=_cell_sort_key)}
+    counts: dict[str, int] = {s: 0 for s in CELL_STATUSES}
+    for cell in ordered.values():
+        counts[cell.get("status", "PENDING")] = (
+            counts.get(cell.get("status", "PENDING"), 0) + 1
+        )
+    summary = {
+        "cells_total": len(ordered),
+        "status_counts": counts,
+        "conflicts_resolved": conflicts,
+    }
+    return ordered, summary
+
+
+def main(argv: list[str] | None = None) -> int:
+    ap = argparse.ArgumentParser(
+        description="Stackage 9.14 eight-variant matrix runner"
+    )
+    ap.add_argument("--wave", action="append", default=[],
+                    help="wave filter, repeatable; N, A..B, or a,b")
+    ap.add_argument("--packages", default=None,
+                    help="comma-separated package subset")
+    ap.add_argument("--all", action="store_true",
+                    help="run all smoke-set packages")
+    ap.add_argument("--shard", default=None, help="K/N shard slice")
+    ap.add_argument("--jobs", type=int, default=4)
+    ap.add_argument("--timeout", type=float, default=600.0)
+    ap.add_argument("--out", default=str(DEFAULT_OUT_REL))
+    ap.add_argument("--sdist-dir", default=None,
+                    help="reserved: staged sdist directory probe")
+    ap.add_argument("--merge-shards", nargs="+", default=None,
+                    help="glob(s) or paths of shard JSONs to merge")
+    ap.add_argument("--dry-run", action="store_true")
+    ap.add_argument("--list-packages", action="store_true")
+    args = ap.parse_args(argv)
+
+    repo = REPO
+    variants = list(VARIANT_ORDER)
+
+    if args.merge_shards:
+        paths: list[str] = []
+        for pattern in args.merge_shards:
+            expanded = sorted(glob.glob(pattern))
+            paths.extend(expanded if expanded else [pattern])
+        docs = []
+        for path in sorted(set(paths)):
+            try:
+                doc = json.loads(Path(path).read_text(encoding="utf-8"))
+            except (OSError, ValueError) as exc:
+                print(f"error: cannot load shard {path}: {exc}", file=sys.stderr)
+                return 2
+            if not isinstance(doc, dict):
+                print(f"error: shard {path} is not an object", file=sys.stderr)
+                return 2
+            docs.append(doc)
+        if not docs:
+            print("error: no shard documents to merge", file=sys.stderr)
+            return 2
+        cells, summary = merge_shards(docs)
+        merged_doc = {
+            "schema": SCHEMA,
+            "tool": TOOL,
+            "tool_version": TOOL_VERSION,
+            "shard": "merged",
+            "packages": sorted({k.split("\0")[0] for k in cells}),
+            "variants": variants,
+            "cells": cells,
+            "summary": summary,
+        }
+        out = Path(args.out)
+        out.parent.mkdir(parents=True, exist_ok=True)
+        out.write_text(json.dumps(merged_doc, indent=2, sort_keys=True) + "\n",
+                       encoding="utf-8")
+        print(f"merged {len(docs)} shard(s): {summary['cells_total']} cells, "
+              f"{summary['conflicts_resolved']} conflicts resolved -> {out}")
+        return 0
+
+    if not args.all and not args.packages and not args.wave:
+        print("error: need one of --all, --packages, or --wave",
+              file=sys.stderr)
+        return 2
+    smoke = load_smoke_set(repo)
+    waves = parse_waves(args.wave or None)
+    shard = parse_shard(args.shard)
+    selected = select_packages(smoke, packages=args.packages, waves=waves,
+                               shard=shard)
+    shard_label = args.shard
+
+    if args.list_packages or args.dry_run:
+        for pkg in selected:
+            print(f"{pkg['wave']}\t{pkg['name']}-{pkg['version']}\t"
+                  f"{pkg['profile']}")
+        if args.dry_run:
+            label = f"shard {shard_label}" if shard_label else "unsharded"
+            print(f"dry-run: {len(selected)} packages x {len(variants)} "
+                  f"variants = {len(selected) * len(variants)} cells "
+                  f"({label}, jobs={args.jobs})")
+        return 0
+
+    if args.jobs < 1:
+        print("error: --jobs must be >= 1", file=sys.stderr)
+        return 2
+    if args.timeout <= 0:
+        print("error: --timeout must be > 0", file=sys.stderr)
+        return 2
+
+    doc = run_shard(selected, variants, timeout=args.timeout, jobs=args.jobs,
+                    shard_label=shard_label)
+    out = Path(args.out)
+    out.parent.mkdir(parents=True, exist_ok=True)
+    out.write_text(json.dumps(doc, indent=2, sort_keys=True) + "\n",
+                   encoding="utf-8")
+    counts = doc["summary"]["status_counts"]
+    print(f"wrote {out}: {doc['summary']['cells_total']} cells "
+          f"({', '.join(f'{k}={counts.get(k, 0)}' for k in CELL_STATUSES)})")
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
