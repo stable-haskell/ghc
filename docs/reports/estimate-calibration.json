@@ -1755,6 +1755,19 @@
       "started_at": "2026-11-28T22:33:10+09:00",
       "status": "completed",
       "track_id": "testsuite-pixel"
+    },
+    {
+      "actual_min": 30,
+      "completed_at": "2026-11-28T22:54:05+09:00",
+      "delta_min": -15,
+      "est_min": 45,
+      "notes": "Remediate rename FAIL:COMPILE multi-root cluster in DriverPipeline/SourceDriver + triad (646f821ff)",
+      "ratio": 0.67,
+      "resource_class": "M",
+      "slice_id": "pixel-rename-compile-multiroot",
+      "started_at": "2026-11-28T22:24:23+09:00",
+      "status": "completed",
+      "track_id": "testsuite-pixel"
     }
   ],
   "schema": "estimate-calibration.v1"
