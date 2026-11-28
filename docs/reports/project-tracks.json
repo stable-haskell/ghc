@@ -528,7 +528,7 @@
       "priority": "P2"
     },
     {
-      "blocker": "None -- flag-final-signoff complete: both --check modes green (5/5 + 4/4 MATCH), final-signoff + simplex-live + cardano-live triads green.",
+      "blocker": "Only kernel probes (10/10 PROBED) have run so far; full upstream executables + upstream test-suites across stock/ghc-ng/temurin/graal (with Nix-flake + iohk-nix native libs per INV-FFI-004) are not yet built.",
       "checks": [
         "python3 scripts/eco_cabal_install.py --check",
         "python3 scripts/eco_pandoc.py --check"
@@ -546,7 +546,7 @@
         "flag-final-signoff: eco_cabal_install.py + eco_pandoc.py --check fast verification (native-oracle slice legs, byte-pinned) + final-signoff triad (test_flagship_final_signoff_triad, 15 tests) (est 15m / actual 12m, 2026-11-28)",
         "flag-final-signoff: eco_cabal_install.py (5/5) + eco_pandoc.py (4/4) --check + final-signoff triad 15/15 (a1403a53c, est 15m / actual 14m, 2026-11-28)"
       ],
-      "engine_pct": 100,
+      "engine_pct": 85,
       "evidence": "CLI differential harness + alex/happy/hscolour + simplex-chat/cardano-node closures (35e5b0993) + shellcheck + cabal/pandoc + flag-simplex + --check 5/5 & 4/4 MATCH + final-signoff/simplex-live/cardano-live triads green",
       "id": "flagship-apps",
       "invariants": [
@@ -554,21 +554,38 @@
         "INV-FFI-001",
         "INV-COMP-006"
       ],
-      "missing_to_100": [],
-      "prod_pct": 100,
+      "missing_to_100": [
+        {
+          "id": "flag-full-upstream-pure",
+          "title": "Build & test full upstream alex, happy, hscolour, ShellCheck, cabal-install, pandoc, ghcup across canonical variants",
+          "est_min": 90,
+          "resource_class": "X",
+          "state": "READY_PARALLEL",
+          "dep": "none"
+        },
+        {
+          "id": "flag-full-upstream-native-ffi",
+          "title": "Provision zlib/sqlite + iohk-nix (blst, secp256k1, libsodium-vrf) via Nix flakes and build/test full simplex-chat & cardano-node",
+          "est_min": 120,
+          "resource_class": "X",
+          "state": "READY_PARALLEL",
+          "dep": "none"
+        }
+      ],
+      "prod_pct": 35,
       "sources": [
         "scripts/eco_cabal_install.py",
         "scripts/eco_ghcup.py",
         "scripts/eco_pandoc.py"
       ],
-      "status": "DONE",
+      "status": "ACTIVE",
       "title": "End-to-End Flagship Applications (cabal-install, ghcup, pandoc, simplex-chat, cardano-node, alex, happy, hscolour, ShellCheck)",
       "depends_on": [
         "testsuite-pixel",
         "mstg-multibackend"
       ],
       "short_title": "Flagship Apps (Cabal/Pandoc)",
-      "priority": "DONE"
+      "priority": "P1"
     },
     {
       "blocker": "",
@@ -1002,6 +1019,48 @@
       ],
       "checks": [
         "python3 scripts/check_pkgcas_cpp_gate.py"
+      ]
+    },
+    {
+      "id": "toolchain-liblink-alpha1",
+      "title": "Alpha.1 Toolchain Cleanup: Standalone liblink + Abolish ghc-toolchain & system-cxx-std-lib",
+      "short_title": "liblink & Toolchain Cleanup",
+      "priority": "P1",
+      "status": "ACTIVE",
+      "prod_pct": 0,
+      "engine_pct": 0,
+      "depends_on": [],
+      "invariants": [
+        "INV-QUAL-001",
+        "INV-QUAL-004",
+        "INV-FFI-004"
+      ],
+      "sources": [
+        "TODO.md"
+      ],
+      "checks": [
+        "python3 scripts/check_all_dashboards.py"
+      ],
+      "delivered": [],
+      "evidence": "Promoted into alpha.1 scope (2026-11-29): standalone liblink (stable-haskell/ghc PR #202, #201) + abolish system-cxx-std-lib & ghc-toolchain (#10, #20, #18, #13).",
+      "blocker": "Queued for alpha.1 implementation on spare local muse lanes.",
+      "missing_to_100": [
+        {
+          "id": "alpha1-liblink-timermanager",
+          "title": "Standalone liblink RTS linker extraction + TimerManager strict queue fix (stable-haskell/ghc PR #202, #201)",
+          "est_min": 60,
+          "resource_class": "M",
+          "state": "READY_PARALLEL",
+          "dep": "none"
+        },
+        {
+          "id": "alpha1-abolish-ghc-toolchain",
+          "title": "Abolish system-cxx-std-lib and replace ghc-toolchain / platform-toolchain probing (stable-haskell/ghc#10, #20, #18, #13)",
+          "est_min": 60,
+          "resource_class": "M",
+          "state": "READY_PARALLEL",
+          "dep": "none"
+        }
       ]
     }
   ]
