@@ -161,7 +161,8 @@ adlerBytes bs =
       step (x, y) w =
         let x1 = (x + fromIntegral w) `mod` 65521
          in (x1, (y + x1) `mod` 65521)
-      s = a * 65536 + b
+      -- Adler-32 layout is (b .<<. 16) .|. a: the sums word rides high.
+      s = b * 65536 + a
    in [ fromIntegral ((s `shiftR` 24) .&. 0xFF)
       , fromIntegral ((s `shiftR` 16) .&. 0xFF)
       , fromIntegral ((s `shiftR` 8) .&. 0xFF)

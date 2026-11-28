@@ -74,7 +74,7 @@ module StackageBuilder
 
 import Control.Exception (SomeException, try)
 import Data.Char (isAlphaNum, isDigit, isSpace, toLower)
-import Data.List (intercalate, isPrefixOf, isSuffixOf, nub, sort)
+import Data.List (intercalate, isPrefixOf, isSuffixOf, nub, sort, stripPrefix)
 import System.Directory
   ( createDirectoryIfMissing, doesDirectoryExist, doesFileExist
   , getDirectoryContents, makeAbsolute, removeDirectoryRecursive
@@ -535,8 +535,10 @@ libModuleSources :: FilePath -> RawStanza -> IO (Either String [FilePath])
 libModuleSources srcDir lib =
   fmap (fmap (map snd)) (libModuleFiles srcDir lib)
 
--- | Lexer\/parser generators needed by the named library modules: @.x@
--- and @.y@ files sitting next to the mapped sources.
+-- | Lexer\/parser generators needed by the named library modules: @.x@,
+-- @.y@ and literate Happy @.ly@ files sitting next to the mapped
+-- sources (e.g. haskell-src-exts' @InternalParser.ly@, declared via
+-- @Build-Tools: happy@).
 libCodegenNeed :: FilePath -> RawStanza -> IO [String]
 libCodegenNeed srcDir lib = do
   let dirs = libSrcDirsOf lib
@@ -547,7 +549,10 @@ libCodegenNeed srcDir lib = do
     mapM
       (\rel ->
         firstPresent
-          [srcDir </> d </> rel ++ ext | d <- dirs, ext <- [".x", ".y"]])
+          [ srcDir </> d </> rel ++ ext
+          | d <- dirs
+          , ext <- [".x", ".y", ".ly"]
+          ])
       rels
   return (nub [takeExt p | Just p <- have])
   where
@@ -777,18 +782,36 @@ ghcGlobalDb tc = do
        in return (if null db then Nothing else Just db)
     _ -> return Nothing
 
--- | @ghc --print-libdir@ @\/include@ (home of @HsFFI.h@), for C compiles
--- of third-party @c-sources@.
+-- | Include dirs carrying the RTS headers (home of @HsFFI.h@), for C
+-- compiles of third-party @c-sources@. The classic @libdir\/include@
+-- layout is tried first; the pinned oracle splits per-package includes
+-- (its @rts@ @include-dirs@ live outside @--print-libdir@), so the RTS
+-- dirs are additionally resolved from the oracle global package DB via
+-- the same explicit-DB plumbing as 'bootPackageVersions'. Only existing
+-- dirs are returned, so a stale candidate never breaks the C compile.
 ghcIncludeDir :: Toolchain -> IO [FilePath]
 ghcIncludeDir tc = do
   r <- runBounded 30 (tcGhc tc) ["--print-libdir"] Nothing []
-  case prExit r of
-    ExitSuccess ->
-      let libdir = takeWhile (/= '\n') (prStdout r)
-       in if null libdir
-            then return []
-            else return [libdir </> "include"]
-    _ -> return []
+  let libInc = case prExit r of
+        ExitSuccess ->
+          let libdir = takeWhile (/= '\n') (prStdout r)
+           in [libdir </> "include" | not (null libdir)]
+        _ -> []
+  ghcPkg <- resolveGhcPkg tc
+  mDb <- ghcGlobalDb tc
+  let dbArgs = case mDb of
+        Just d -> ["--global-package-db=" ++ d]
+        Nothing -> []
+  rr <- runBounded 60 ghcPkg (dbArgs ++ ["field", "rts", "include-dirs"]) Nothing []
+  let rtsInc = case prExit rr of
+        ExitSuccess -> words (unwords (map stripField (lines (prStdout rr))))
+        _ -> []
+      stripField l = case stripPrefix "include-dirs:" l of
+        Just rest -> rest
+        Nothing -> l
+      cands = nub (libInc ++ rtsInc)
+  have <- mapM doesDirectoryExist cands
+  return [d | (d, True) <- zip cands have]
 
 -- | @ghc-pkg@ binary next to the toolchain GHC (oracle layout aware).
 resolveGhcPkg :: Toolchain -> IO FilePath
@@ -1613,6 +1636,8 @@ compileLibrary tc _tp cf srcDir buildDir upstreamHiDirs upstreamIncDirs depVers 
     checkCodegen needs
       | ".x" `elem` needs && tcAlex tc == Nothing = Just "codegen-tool-missing:alex"
       | ".y" `elem` needs && tcHappy tc == Nothing = Just "codegen-tool-missing:happy"
+      -- Literate Happy grammars (@.ly@) need happy too.
+      | ".ly" `elem` needs && tcHappy tc == Nothing = Just "codegen-tool-missing:happy"
       | otherwise = Nothing
 
 collectObjects :: FilePath -> IO [FilePath]

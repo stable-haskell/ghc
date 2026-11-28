@@ -14,7 +14,7 @@ import qualified Data.ByteString.Char8 as BC8
 import qualified Data.Map.Strict as Map
 import System.Directory
   ( createDirectoryIfMissing, doesDirectoryExist, doesFileExist
-  , getDirectoryContents, removeDirectoryRecursive
+  , getDirectoryContents, makeAbsolute, removeDirectoryRecursive
   )
 import Control.Concurrent (threadDelay)
 import Data.IORef (IORef, modifyIORef, newIORef, readIORef)
@@ -729,11 +729,21 @@ findTarball dir name ver = do
 
 cmdRunAll :: Map.Map String String -> IO ()
 cmdRunAll m = do
-  snap <- loadSnapshot (opt m "snapshot" "stackage-914-snapshot.json")
-  let sdists = opt m "sdists" "sdists"
-      work = opt m "work" "work"
-      reportDir = opt m "report-dir" (work </> "reports")
-      seeds = tierKeys m
+  -- Absolute campaign roots: library/suite/driver compiles run with
+  -- per-package build dirs as cwd, so every invocation-relative path
+  -- (package DB, -outputdir, -i dirs, .hsc inputs, C sources, archives,
+  -- receipts) must already be absolute. A relative --work otherwise
+  -- resolves under each package's own source dir and fails the whole
+  -- from-source wave with a missing package DB. 'makeAbsolute' is pure
+  -- (no existence requirement), so missing dirs still absolutize.
+  snapPath <- makeAbsolute (opt m "snapshot" "stackage-914-snapshot.json")
+  sdists <- makeAbsolute (opt m "sdists" "sdists")
+  work <- makeAbsolute (opt m "work" "work")
+  reportDir <-
+    makeAbsolute (opt m "report-dir" (opt m "work" "work" </> "reports"))
+  mCacheDir <- mapM makeAbsolute (cacheOpt m)
+  snap <- loadSnapshot snapPath
+  let seeds = tierKeys m
       resume = Map.member "resume" m
       seedCfg = "seed-42"
       -- v4: suite\/driver links consume one @libpkg.a@ static archive
@@ -773,7 +783,7 @@ cmdRunAll m = do
   case jvmProbe of
     TargetAvailable {} -> putStrLn "jvm target: available"
     TargetUnavailable why -> putStrLn ("jvm target: UNAVAILABLE (" ++ take 120 why ++ ")")
-  closure <- resolveClosure snap seeds (cacheOpt m)
+  closure <- resolveClosure snap seeds mCacheDir
   requireSeeds seeds closure
   let entryMap =
         Map.fromList [(entryKey e, e) | e <- snapPackages snap]
