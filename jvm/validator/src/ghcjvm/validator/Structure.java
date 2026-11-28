@@ -65,6 +65,16 @@ final class Structure {
   }
 
   private void identity(Value node, String path, List<String> allowed, String wrongRule) {
+    // Fast path: when the discriminated kind (see closestIdentity) validates
+    // and is allowed, the scan below would find it allowed and return with
+    // no findings, so return early. Anything else falls through to the
+    // identical full scan, preserving every refusal bit-for-bit. The check
+    // itself is pure (balanced depth accounting, benign pattern cache), so
+    // the extra probe on the fall-through path changes no verdict.
+    String guess = closestIdentity(node);
+    if (allowed.contains(guess) && Schema.isValid(defs, defs.get(guess), node, depth, path)) {
+      return;
+    }
     ArrayList<String> kinds = new ArrayList<>();
     for (String kind : IDENTITY_KINDS) {
       if (Schema.isValid(defs, defs.get(kind), node, depth, path)) {

@@ -68,6 +68,43 @@ public final class Validator {
   /** Stack reserved for the validation worker thread; bounds recursion, never the verdict. */
   private static final long VALIDATOR_STACK_BYTES = 256L * 1024L * 1024L;
 
+  // Note [Validator content memo]: whole-document validation is a pure
+  // function of the input bytes (findings plus evidence; see Validation),
+  // so outcomes are memoized by the SHA-256 of the snapshot. A full
+  // boot/app closure revalidates the same unchanged module documents once
+  // per program (Slot 10 measured validator[full] at 122.7s, receipt-less,
+  // on real testsuite closures); the memo turns every repeat into one hash
+  // plus a lookup while returning the identical Validation object, so every
+  // semantic and malformed-input refusal is bit-for-bit preserved. The map
+  // is a bounded LRU holding findings and evidence only, never document
+  // trees; results with more than MAX_MEMO_FINDINGS findings are recomputed
+  // instead of retained, bounding memory on pathological inputs. All access
+  // is synchronized; concurrent validation of the same bytes computes twice
+  // and keeps one identical copy.
+  /** Maximum memoized entries: covers a full boot closure with headroom. */
+  private static final int MEMO_CAPACITY = 1024;
+
+  /** Maximum retained findings per memoized refusal; larger refusals recompute. */
+  private static final int MAX_MEMO_FINDINGS = 4096;
+
+  private static final java.util.LinkedHashMap<String, Validation> MEMO =
+      new java.util.LinkedHashMap<>() {
+        @Override
+        protected boolean removeEldestEntry(java.util.Map.Entry<String, Validation> eldest) {
+          return size() > MEMO_CAPACITY;
+        }
+      };
+
+  private static synchronized Validation memoGet(String documentSha256) {
+    return MEMO.get(documentSha256);
+  }
+
+  private static synchronized void memoPut(String documentSha256, Validation validation) {
+    if (validation.findings().size() <= MAX_MEMO_FINDINGS) {
+      MEMO.put(documentSha256, validation);
+    }
+  }
+
   /** Reused immutable schema definitions (built once, not per Validator.run). */
   private static final Map<String, Object> DEFS = JstgSchema.definitions();
 
@@ -82,6 +119,12 @@ public final class Validator {
       throw new NullPointerException("validate reads bytes");
     }
     byte[] data = document.clone();
+    // See Note [Validator content memo]: identical bytes validate once.
+    String key = sha256Hex(data);
+    Validation memo = memoGet(key);
+    if (memo != null) {
+      return memo;
+    }
     Validation[] box = new Validation[1];
     Throwable[] failure = new Throwable[1];
     Thread worker =
@@ -125,6 +168,9 @@ public final class Validator {
     if (failure[0] != null) {
       throw new IllegalStateException("validation failed", failure[0]);
     }
+    // See Note [Validator content memo]: only the deterministic run outcome
+    // is retained; resource-exhaustion refusals above stay uncached.
+    memoPut(key, box[0]);
     return box[0];
   }
 
