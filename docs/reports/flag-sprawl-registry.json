@@ -2232,7 +2232,7 @@
         },
         {
           "file": "scripts/ghc_testsuite_compiler_adapter.py",
-          "line": 723,
+          "line": 826,
           "role": "mention",
           "detail": "mention"
         },
@@ -2888,7 +2888,7 @@
       "defining": [
         {
           "file": "scripts/ghc_testsuite_compiler_adapter.py",
-          "line": 547,
+          "line": 650,
           "role": "mention",
           "detail": "mention"
         },
@@ -11486,7 +11486,7 @@
         },
         {
           "file": "scripts/ghc_testsuite_compiler_adapter.py",
-          "line": 540,
+          "line": 643,
           "role": "mention",
           "detail": "mention"
         },
@@ -11620,13 +11620,13 @@
         },
         {
           "file": "scripts/ghc_jvm.py",
-          "line": 2131,
+          "line": 2355,
           "role": "mention",
           "detail": "mention"
         },
         {
           "file": "scripts/ghc_jvm.py",
-          "line": 2640,
+          "line": 2864,
           "role": "mention",
           "detail": "mention"
         },
@@ -15390,7 +15390,7 @@
         },
         {
           "file": "scripts/ghc_testsuite_compiler_adapter.py",
-          "line": 539,
+          "line": 642,
           "role": "mention",
           "detail": "mention"
         }
@@ -15480,7 +15480,7 @@
       "default": "unset",
       "production_reads": 2,
       "production_mentions": 2,
-      "test_refs": 48,
+      "test_refs": 51,
       "override_refs": 1,
       "hot_reads": 0,
       "first_hot_read": "",
