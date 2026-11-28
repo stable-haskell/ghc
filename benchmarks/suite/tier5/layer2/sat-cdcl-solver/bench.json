@@ -1,0 +1,34 @@
+{
+  "id": "sat-cdcl-solver",
+  "tier": 5,
+  "module": "Main",
+  "source": "Main.hs",
+  "variants": [
+    "default"
+  ],
+  "parameters": {
+    "vars": 150,
+    "clauses": 400
+  },
+  "smoke_parameters": {
+    "vars": 24,
+    "clauses": 64
+  },
+  "parameter_bounds": {
+    "vars": [
+      4,
+      400
+    ],
+    "clauses": [
+      8,
+      2000
+    ]
+  },
+  "dependencies": [
+    "base",
+    "containers"
+  ],
+  "immutable_setup": "variable and clause counts fixed in prepare; per-iteration CNF generation allocates fresh clauses, watch lists, and assignment maps",
+  "oracle": "two-watched-literal unit propagation reaches the same fixpoint as naive scan on every decision, every learnt clause is entailed, SAT/UNSAT verdict plus model hash plus conflict count form a deterministic checksum across runs",
+  "notes": "DPLL/CDCL-style SAT solver over a deterministic seeded 3-CNF corpus: each clause carries two watched literals, propagation moves watches instead of rescanning satisfied clauses, conflicts record a decision-negation learnt clause, branching tries the smallest unassigned variable. Clause-to-variable ratio stays under the hard-phase-transition band so verdicts are reached quickly at every scale."
+}

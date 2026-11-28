@@ -618,7 +618,7 @@ class ExtendedCorpusPositiveTests(unittest.TestCase):
         manifest = R.load_tier5_manifest()
         self.assertEqual(R.validate_tier5_manifest(manifest), [])
         runnable = [(f, b) for f, b in R.runnable_families(manifest) if b is not None]
-        self.assertEqual(len(runnable), 14)
+        self.assertEqual(len(runnable), 16)
         by_id = {f["id"]: f for f, _ in runnable}
         for fid in ENVELOPE_PROBE_FAMILIES:
             self.assertEqual(by_id[fid]["layer"], 1)

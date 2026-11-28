@@ -1,0 +1,35 @@
+{
+  "id": "mini-sql-planner",
+  "tier": 5,
+  "module": "Main",
+  "source": "Main.hs",
+  "variants": [
+    "nested-loop",
+    "hash-join"
+  ],
+  "parameters": {
+    "tables": 3,
+    "rows": 1500
+  },
+  "smoke_parameters": {
+    "tables": 2,
+    "rows": 150
+  },
+  "parameter_bounds": {
+    "tables": [
+      2,
+      6
+    ],
+    "rows": [
+      8,
+      4000
+    ]
+  },
+  "dependencies": [
+    "base",
+    "containers"
+  ],
+  "immutable_setup": "table and row counts fixed in prepare; per-iteration fact/dimension generation allocates fresh rows and fresh hash buckets",
+  "oracle": "nested-loop and hash-join executors agree exactly on every iteration over the same optimized plan (pushed-down filter, cardinality-ordered star joins), deterministic checksum across runs",
+  "notes": "Star-schema relational query over deterministic seeded tables: a generated SELECT SUM/COUNT query string is tokenized, parsed to a relational AST, optimized by predicate pushdown plus ascending-cardinality join ordering, and executed by a nested-loop scanner or an IntMap hash-join prober. Full scale joins a 1500-row fact table against two dimension tables."
+}

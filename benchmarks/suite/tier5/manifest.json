@@ -329,6 +329,49 @@
       ]
     },
     {
+      "id": "sat-cdcl-solver",
+      "tier": 5,
+      "layer": 2,
+      "path": "layer2/sat-cdcl-solver",
+      "variants": [
+        "default"
+      ],
+      "parameters": {
+        "vars": 150,
+        "clauses": 400
+      },
+      "smoke_parameters": {
+        "vars": 24,
+        "clauses": 64
+      },
+      "dependencies": [
+        "base",
+        "containers"
+      ]
+    },
+    {
+      "id": "mini-sql-planner",
+      "tier": 5,
+      "layer": 2,
+      "path": "layer2/mini-sql-planner",
+      "variants": [
+        "nested-loop",
+        "hash-join"
+      ],
+      "parameters": {
+        "tables": 3,
+        "rows": 1500
+      },
+      "smoke_parameters": {
+        "tables": 2,
+        "rows": 150
+      },
+      "dependencies": [
+        "base",
+        "containers"
+      ]
+    },
+    {
       "id": "aeson-megaparsec",
       "tier": 5,
       "layer": 2,
