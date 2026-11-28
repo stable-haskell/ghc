@@ -202,6 +202,9 @@ encodeTypeSig resolve ty = case ty of
     coded <- resolve ref >>= encodeTypeDefOrRef
     Right (0x11 : encodeCompressedUInt coded)
   TSzArray elemTy -> (0x1D :) <$> encodeTypeSig resolve elemTy
+  -- ECMA-335 II.23.2.12 @ELEMENT_TYPE_BYREF@ is 0x10, followed by
+  -- the pointed-to @Type@.
+  TByRef pointeeTy -> (0x10 :) <$> encodeTypeSig resolve pointeeTy
   TGenericInst headTy args -> case headTy of
     TClass _ -> genericInst 0x12
     TValueType _ -> genericInst 0x11
@@ -249,6 +252,9 @@ decodeTypeSig unresolve bytes = case bytes of
     0x1D -> do
       (elemTy, rest1) <- decodeTypeSig unresolve rest
       Right (TSzArray elemTy, rest1)
+    0x10 -> do
+      (pointeeTy, rest1) <- decodeTypeSig unresolve rest
+      Right (TByRef pointeeTy, rest1)
     0x15 -> case rest of
       (code2 : rest2) | code2 == 0x11 || code2 == 0x12 -> do
         (coded, rest3) <- decodeCompressedUInt rest2

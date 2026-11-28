@@ -246,22 +246,35 @@ thunkUneval :: FieldRefSite
 thunkUneval = FieldRefSite thunkRef "UNEVAL" TObject
 
 -- | @Interlocked.CompareExchange<object>@ claiming site: the winner
--- installs its fiber as the entry owner, losers spin or block.
+-- installs its fiber as the entry owner, losers spin or block. The
+-- location is a managed pointer (@ref@); a by-value first parameter
+-- would die at runtime with @MissingMethodException@ like the
+-- @Volatile@ sites below.
 thunkCasSite :: CallSite
 thunkCasSite = CallSite sysInterlocked "CompareExchange" False
-  [TObject] TObject [TObject, TObject, TObject]
+  [TObject] (TMVar 0) [TByRef (TMVar 0), TMVar 0, TMVar 0]
 
 -- | @Volatile.Read<object>@ snapshot site: acquire-load of the
--- single-word state machine (ARM64 @ldar@ under the hood).
+-- single-word state machine (ARM64 @ldar@ under the hood). The
+-- location is a managed pointer (@ref@); a by-value @(object)@
+-- declaration would die at runtime with @MissingMethodException@
+-- like the @Write@ site below.
 thunkReadSite :: CallSite
-thunkReadSite = CallSite sysVolatile "Read" False [TObject] TObject [TObject]
+thunkReadSite = CallSite sysVolatile "Read" False [TObject] (TMVar 0) [TByRef (TMVar 0)]
 
 -- | @Volatile.Write<object>@ publish site: release-store of the
 -- settled WHNF value (ARM64 @stlr@), so no capability ever observes
--- a half-initialized payload.
+-- a half-initialized payload. The location parameter is a managed
+-- pointer (@ref@): CoreCLR resolves the MemberRef by exact
+-- signature, and a by-value @(object, object)@ declaration dies at
+-- runtime with @MissingMethodException@ (observed live on
+-- tier1/fib under .NET 10 once images passed verification). The
+-- declaration is the open generic definition over 'TMVar 0' (like
+-- 'fromResult'); the writer instantiates it at @T = object@ via
+-- 'MethodSpec'.
 thunkWriteSite :: CallSite
 thunkWriteSite = CallSite sysVolatile "Write" False
-  [TObject] TVoid [TObject, TObject]
+  [TObject] TVoid [TByRef (TMVar 0), TMVar 0]
 
 -- | Single-word thunk state machine. @_stateOrPayload@ starts as the
 -- @UNEVAL@ sentinel, transitions to the claiming fiber via
@@ -1360,13 +1373,27 @@ hsExnDef = mkClass "HsExn" True False
   -- token in its carrier set ('CilSimOracle.nativeRtsCall'), so
   -- @HsExnIsExn@ stays exact (the oracle's @isinst@ is identity and
   -- cannot test family membership, and @brfalse@ cannot branch on a
-  -- reference).
+  -- reference). Under direct execution every 'HsExn' instance is
+  -- minted here (no emitted code news 'HsExn' directly), so the
+  -- 'isinst' family test below agrees exactly with the oracle set.
   , mkMethod "HsExnNew" (TClass hsExnRef) [("payload", TObject)]
-      True nativeThrow
+      True
+      [ ILdcI4 0, ILdArg 0
+      , INewObj (CallSite hsExnRef ".ctor" True [] TVoid [TInt32, TObject])
+      , IRet
+      ]
   -- | @1@ for minted carriers, @0@ otherwise (null included).
-  , mkMethod "HsExnIsExn" TInt32 [("val", TObject)] True nativeThrow
-  , mkMethod "HsExnTagOf" TInt32 [("val", TObject)] True nativeThrow
-  , mkMethod "HsExnPayloadOf" TObject [("val", TObject)] True nativeThrow
+  , mkMethod "HsExnIsExn" TInt32 [("val", TObject)] True
+      [ ILdArg 0, IIsInst (TClass hsExnRef), ILdNull, ICgtUn, IRet ]
+  -- | The carrier tag; a non-carrier fails closed ('castclass'
+  -- throws) instead of returning a bogus tag.
+  , mkMethod "HsExnTagOf" TInt32 [("val", TObject)] True
+      [ ILdArg 0, ICastClass (TClass hsExnRef), ILdFld hsExnTag, IRet ]
+  -- | The carrier payload; a non-carrier fails closed as above.
+  , mkMethod "HsExnPayloadOf" TObject [("val", TObject)] True
+      [ ILdArg 0, ICastClass (TClass hsExnRef), ILdFld hsExnPayload
+      , IRet
+      ]
   ]
 
 -- -------------------------------------------------------------- HsWeak

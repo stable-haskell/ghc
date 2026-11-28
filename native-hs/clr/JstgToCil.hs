@@ -472,6 +472,13 @@ extendLocal topName lf@(LocalFun bind frees method key _) = do
   -- Every other capture rides a leading object parameter as before.
   let captures = [f | f <- frees, f /= key]
       freeParams = [(f, TObject) | f <- captures]
+      -- A zero-argument join point ('jumped-to') is still a callable
+      -- control-flow target, never an inline value: record it so call
+      -- sites direct-call the lifted method instead of building a Pap.
+      isJoin = case bind of
+        Ast.AstBind _ (Ast.AstClosure update _ _ args _ _ _) ->
+          null args && update == "jumped-to"
+        _ -> False
       plan = base { bpName = method
                  , bpParams = freeParams ++ bpParams base
                  , bpEmit = sanitizeName method
@@ -482,6 +489,7 @@ extendLocal topName lf@(LocalFun bind frees method key _) = do
         (map snd (bpParams plan)) (bpRet plan) (bpDepth plan)
         (Just ("local:" ++ topName ++ "$" ++ key))
         captures
+        isJoin
   return (lf, sig, plan)
 
 -- | The method-name supply for lifted locals never collides with
@@ -491,7 +499,11 @@ extendLocal topName lf@(LocalFun bind frees method key _) = do
 
 -- | Collect every closure-with-arguments in a binding body (including
 -- nested lets and rec groups) with deterministic
--- @<top>$l<k>@ method names. Free variables come from the producer's
+-- @<top>$l<k>@ method names, plus zero-argument join points
+-- (@jumped-to@): a join is a callable control-flow target even when
+-- it takes no arguments, so it lifts to a method exactly like a
+-- function. Every other argument-free closure stays a thunk. Free
+-- variables come from the producer's
 -- @free@ list filtered to lexically in-scope locals (parameters and
 -- enclosing let binders); globals resolve directly and need no
 -- capture.
@@ -553,8 +565,8 @@ collectLocalFuns top (Ast.AstBind binder rhs) =
       -> Ast.AstBind -> (Set.Set String, Int, [LocalFun])
     goLocal topName scope (sc, n, funs) b@(Ast.AstBind lbinder lrhs) =
       case lrhs of
-        Ast.AstClosure _ _ free args cbody _ _
-          | not (null args) ->
+        Ast.AstClosure update _ free args cbody _ _
+          | not (null args) || update == "jumped-to" ->
               let key = identKey (Ast.binderIdent lbinder)
                   frees = [identKey v | v <- free
                                        , identKey v `Set.member` scope]
@@ -570,10 +582,12 @@ collectLocalFuns top (Ast.AstBind binder rhs) =
               -- NOTE: the closure body is scanned for NESTED locals
               -- with the extended counter, then this local is appended;
               -- both orders are deterministic.
-              -- A thunk (no arguments) is never lifted itself, but its
-              -- body may still bind local functions (join points under
-              -- a shared thunk): scan it so the let itself does not
-              -- die later as 'unsupported local function'.
+              -- A thunk (no arguments, not a join point) is never
+              -- lifted itself, but its body may still bind local
+              -- functions (join points under a shared thunk): scan it
+              -- so the let itself does not die later as 'unsupported
+              -- local function'. Zero-argument join points take the
+              -- lifting arm above instead.
         Ast.AstClosure _ _ _ _ cbody _ _ ->
           let (_, n1, funs1) = goExpr topName cbody (scope, n, funs)
           in (sc, n1, funs1)
@@ -1936,7 +1950,10 @@ lowerClockMonotonic = do
   tSlot <- freshSlot TInt64
   fSlot <- freshSlot TInt64
   let getTicks = ICall (CallSite rtStopwatch "GetTimestamp" False [] TInt64 [])
-      getFreq = ICall (CallSite rtStopwatch "get_Frequency" False [] TInt64 [])
+      -- @Stopwatch.Frequency@ is a static readonly field, not a
+      -- property: a @get_Frequency@ method MemberRef never resolves
+      -- (observed live as MissingMethodException in the timed loop).
+      getFreq = ILdSFld (FieldRefSite rtStopwatch "Frequency" TInt64)
       billion = ILdcI8 1000000000
   return
     ( TInt64
@@ -2065,6 +2082,10 @@ coerceTo want (have, code)
       (TInt32, TFloat64) -> Right (code ++ [IConv ConvR8])
       (TInt64, TFloat64) -> Right (code ++ [IConv ConvR8])
       (TClass _, TObject) -> Right code
+      -- 'StreamWriter' derives 'TextWriter' (framework hierarchy), so
+      -- a file handle upcasts to the console-handle lane with no code.
+      (TClass from, TClass to)
+        | from == rtStreamWriter && to == rtTextWriter -> Right code
       (TString, TObject) -> Right code
       (haveTy, TObject) | isValueType haveTy -> Right (code ++ [IBox haveTy])
       (TObject, TClass _) -> Right (code ++ [ICastClass want])
@@ -2383,6 +2404,7 @@ data LocalCallee = LocalCallee
   , lcDepth :: Bool
   , lcPapKey :: Maybe String
   , lcFreeVars :: [String]
+  , lcJoin :: Bool
   } deriving (Eq, Show)
 
 -- | A defunctionalized Pap target: the per-assembly integer code plus
@@ -2612,9 +2634,9 @@ varRef ident = do
             -- See Note [Canonical Handles and Text IO]: the standard
             -- handles lower to framework 'TextWriter' objects.
             | isStdoutIdent ident ->
-                return (TObject, [ICall consoleOutSite])
+                return (TClass rtTextWriter, [ICall consoleOutSite])
             | isStderrIdent ident ->
-                return (TObject, [ICall consoleErrSite])
+                return (TClass rtTextWriter, [ICall consoleErrSite])
             | otherwise -> case Map.lookup key (leCallees env) of
             Just cal
               | null (calParams cal) ->
@@ -2720,9 +2742,12 @@ lowerExpr expr = case expr of
           _ -> throwL "console output needs exactly one argument"
       _ -> case Map.lookup key (leLocals env) of
         -- Lambda-lifted local: value position builds the Pap, call
-        -- position calls the lifted method directly.
+        -- position calls the lifted method directly. A nullary join
+        -- point is always a saturated call (joins never form values),
+        -- so it direct-calls the lifted method instead of building a
+        -- Pap; every other nullary use keeps Pap semantics.
         Just local
-          | null args -> do
+          | null args, not (lcJoin local) -> do
               frees <- mapM loadFreeVar (lcFreeVars local)
               papForLocal key local frees
           | otherwise -> lowerDirectLocal env fun args local
@@ -4719,11 +4744,18 @@ lowerPapApplyMethods targets =
     targetArm :: Int -> (Int, PapTarget) -> Either String [CilInstr]
     targetArm k (i, tgt) = do
       body <- branch k tgt i
+      -- A non-matching code skips this arm's body and tries the next
+      -- arm: without the skip the beq targets the very next
+      -- instruction (a no-op) and every application runs arm 0's
+      -- body. Every body path ends in ret, so control never falls
+      -- off the end into the next arm.
       return ([ILdLoc 1, ILdcI4 (fromIntegral (papTargetCode tgt) :: Int32)
-        , IBeq lbl]
-        ++ [ILabel lbl] ++ body)
+        , IBeq lbl, IBr next]
+        ++ [ILabel lbl] ++ body
+        ++ [ILabel next])
       where
         lbl = Label ("apply" ++ show k ++ "$t" ++ show i)
+        next = Label ("apply" ++ show k ++ "$t" ++ show i ++ "$next")
     branch :: Int -> PapTarget -> Int -> Either String [CilInstr]
     branch k tgt i = do
       done <- complete k tgt
@@ -4857,11 +4889,14 @@ lowerHigherOrder _ fun args = do
 -- using those functions. Representation conventions follow the
 -- backend's own object model, so builtins interoperate with home
 -- code: 'lifted' binders ride 'TObject'; '(:)' cells are
--- 'ConData' tag 2 with 'Int64'-boxed heads (see Note [Canonical
--- Object-Lane Boxing]); tuples are 'ConData' tag 1 with object
+-- 'ConData' tag 2 whose head lane carries a 'C#' character cell
+-- (tag from the table, ordinal in 'x0'), matching generic 'C#'
+-- construction and case projection exactly (a boxed-'Int64' head
+-- dies in generic readers); tuples are 'ConData' tag 1 with object
 -- lanes; multi-case IO results ride the two-object
--- 'ValueTuple2' carrier (state first, payload second), and every
--- multi-case projection in this file already expects exactly that.
+-- 'ValueTuple2' carrier (state first, payload second), 'Solo#'
+-- results ride the value in 'item1', and every multi-case
+-- projection in this file already expects exactly that.
 --
 -- Handles are uniform 'TextWriter' objects: 'stdout'/'stderr' lower
 -- to 'Console.Out'/'Console.Error', file handles to 'StreamWriter'.
@@ -4908,13 +4943,18 @@ isSndIdent = isGhcIdent "GHC.Internal.Data.Tuple" "snd"
 isGetArgsIdent :: Ast.AstIdent -> Bool
 isGetArgsIdent = isGhcIdent "GHC.Internal.System.Environment" "getArgs2"
 
--- | 'Console.Out' as a handle object.
+-- | 'Console.Out' as a handle object. The declared return is the
+-- true framework signature ('TextWriter', not 'object'): CoreCLR
+-- resolves the MemberRef by exact signature, and an 'object' return
+-- dies at runtime with 'MissingMethodException' (observed live on
+-- tier1/fib under .NET 10).
 consoleOutSite :: CallSite
-consoleOutSite = CallSite rtConsole "get_Out" False [] TObject []
+consoleOutSite = CallSite rtConsole "get_Out" False [] (TClass rtTextWriter) []
 
--- | 'Console.Error' as a handle object.
+-- | 'Console.Error' as a handle object (see 'consoleOutSite': the
+-- 'TextWriter' return is load-bearing for MemberRef resolution).
 consoleErrSite :: CallSite
-consoleErrSite = CallSite rtConsole "get_Error" False [] TObject []
+consoleErrSite = CallSite rtConsole "get_Error" False [] (TClass rtTextWriter) []
 
 -- | 'TextWriter.Write(string)'.
 textWriterWriteSite :: CallSite
@@ -4944,10 +4984,15 @@ stringToCharArraySite =
 stringBuilderNewSite :: CallSite
 stringBuilderNewSite = CallSite rtStringBuilder ".ctor" True [] TVoid []
 
--- | 'StringBuilder.Append(char)'.
+-- | 'StringBuilder.Append(char)'. The declared return is the
+-- true framework signature ('StringBuilder', not 'object'):
+-- CoreCLR resolves the MemberRef by exact signature, and an
+-- 'object' return dies at runtime with 'MissingMethodException'
+-- (observed live on tier1/fib under .NET 10). The result is
+-- immediately popped; no consumer coerces it.
 stringBuilderAppendSite :: CallSite
 stringBuilderAppendSite =
-  CallSite rtStringBuilder "Append" True [] TObject [TChar]
+  CallSite rtStringBuilder "Append" True [] (TClass rtStringBuilder) [TChar]
 
 -- | 'StringBuilder.ToString()'.
 stringBuilderToStringSite :: CallSite
@@ -4984,6 +5029,12 @@ boolTrueKey = "ghc-internal.GHC.Internal.Types.True"
 -- | Qualified constructor keys for the spine and boolean carriers.
 boolFalseKey :: String
 boolFalseKey = "ghc-internal.GHC.Internal.Types.False"
+
+-- | Qualified constructor key for 'C#' character cells. Tags always
+-- come from the linked constructor table ('conTagOf'), never from
+-- hardcoded integers.
+charConKey :: String
+charConKey = "ghc-internal.GHC.Internal.Types.C#"
 
 -- | Qualified 'IOMode' keys for the 'withFile1' open discipline.
 iomodeWriteKey :: String
@@ -5524,6 +5575,24 @@ consCell tag headCode tailCode =
     ++ [ILdcI4 0, INewArr TObject]
     ++ [INewObj conDataCtor]
 
+-- | A 'Char' ('C#') cell: tag, the ordinal in 'x0', zero lanes,
+-- null pads, and the empty spill array, matching 'assignConLanes'
+-- for the 'Char#' 'int' rep and generic 'C#' construction exactly.
+-- Generic '[Char]' producers (user '(:)' applications) and
+-- consumers (case projection reads 'x0') agree on this shape, so
+-- the framework-string unpacker must plant it in the 'r0' head
+-- lane: a boxed-'Int64' head dies in generic readers (tag read off
+-- the box faults, observed as 'NullReferenceException' on
+-- tier1/fib argv in 'splitEqArg').
+charCell :: Integer -> [CilInstr] -> [CilInstr]
+charCell tag ordCode =
+  [ILdcI4 (fromInteger tag :: Int32)]
+    ++ ordCode
+    ++ [ILdcI8 0, ILdcI8 0, ILdcR8 0]
+    ++ replicate 8 ILdNull
+    ++ [ILdcI4 0, INewArr TObject]
+    ++ [INewObj conDataCtor]
+
 -- | The two-object unboxed-pair carrier for IO results (state first,
 -- payload second): 'ValueTuple2(null, payload)'.
 wrapUnit2 :: [CilInstr] -> [CilInstr]
@@ -5551,9 +5620,14 @@ spineToString :: [CilInstr] -> Lower (CilType, [CilInstr])
 spineToString pushSpine = do
   nilTag <- conTagOf listNilKey
   consTag <- conTagOf listConsKey
+  charTag <- conTagOf charConKey
   let nil32 = fromInteger nilTag :: Int32
       cons32 = fromInteger consTag :: Int32
-  sbSlot <- freshSlot TObject
+      char32 = fromInteger charTag :: Int32
+  -- The builder is statically a 'StringBuilder' (the 'newObj'
+  -- result), so both 'callvirt' receivers ('Append', 'ToString')
+  -- below verify; the slot never crosses a boxing lane.
+  sbSlot <- freshSlot (TClass rtStringBuilder)
   nodeSlot <- freshSlot TObject
   loopL <- freshLabel "canon$str"
   doneL <- freshLabel "canon$strDone"
@@ -5566,9 +5640,16 @@ spineToString pushSpine = do
          , ILdcI4 nil32, IBeq doneL
          , ILdLoc nodeSlot, ILdFld conDataTagSite
          , ILdcI4 cons32, IBneUn badL
+         -- The head lane carries a 'C#' cell (see 'charCell'):
+         -- check the tag, then read the ordinal from 'x0',
+         -- matching generic case projection exactly. The check
+         -- runs on an empty stack so every 'badL' entry merges
+         -- at depth 0 ('sbSlot' is loaded only after the check).
+         , ILdLoc nodeSlot, ILdFld (conDataRLanes !! 0)
+         , ILdFld conDataTagSite, ILdcI4 char32, IBneUn badL
          , ILdLoc sbSlot
          , ILdLoc nodeSlot, ILdFld (conDataRLanes !! 0)
-         , IUnboxAny TInt64, IConv ConvU2
+         , ILdFld (conDataXLanes !! 0), IConv ConvU2
          , ICallVirt stringBuilderAppendSite, IPop
          , ILdLoc nodeSlot, ILdFld (conDataRLanes !! 1), IStLoc nodeSlot
          , IBr loopL
@@ -5584,6 +5665,7 @@ dotnetStringToSpine :: [CilInstr] -> [CilInstr]
   -> Lower (CilType, [CilInstr])
 dotnetStringToSpine pushStr pushTail = do
   consTag <- conTagOf listConsKey
+  charTag <- conTagOf charConKey
   let cons32 = fromInteger consTag :: Int32
   arrSlot <- freshSlot (TSzArray TChar)
   lenSlot <- freshSlot TInt32
@@ -5602,17 +5684,16 @@ dotnetStringToSpine pushStr pushTail = do
          -- See Note [Canonical Object-Lane Boxing]: a @ConData@ cell
          -- lays out @(tag, x0, x1, x2, d0, r0..r7, rest)@ (see
          -- 'lowerConShape' and 'consCell'), so the integer\/double
-         -- lanes precede the head\/tail object lanes. The previous
-         -- revision pushed the head\/tail objects first, planting
-         -- them in the @x0@\/@x1@ lanes and shifting every later
-         -- lane: readers ('spineToString', 'lowerEqString',
-         -- 'reverseSpine') load the character from @r0@ and the tail
-         -- from @r1@, so unpacked spines carried mistyped lanes and
-         -- were unusable at runtime.
-         , ILdcI8 0, ILdcI8 0, ILdcI8 0, ILdcR8 0
-         , ILdLoc arrSlot, ILdLoc idxSlot, ILdElem ElemU2
-         , IConv ConvI8, IBox TInt64
-         , ILdLoc accSlot
+         -- lanes precede the head\/tail object lanes. The head lane
+         -- itself carries a 'C#' character cell (see 'charCell',
+         -- matching generic 'C#' construction): a boxed-'Int64'
+         -- head dies in generic readers, which case the head as
+         -- 'C#' and read the ordinal from 'x0' (observed as
+         -- 'NullReferenceException' on tier1/fib argv).
+         , ILdcI8 0, ILdcI8 0, ILdcI8 0, ILdcR8 0]
+      ++ charCell charTag
+           [ILdLoc arrSlot, ILdLoc idxSlot, ILdElem ElemU2, IConv ConvI8]
+      ++ [ILdLoc accSlot
          , ILdNull, ILdNull, ILdNull, ILdNull, ILdNull, ILdNull
          , ILdcI4 0, INewArr TObject, INewObj conDataCtor
          , IStLoc accSlot
@@ -5627,7 +5708,13 @@ dotnetStringToSpine pushStr pushTail = do
 lowerPutStr :: [Ast.AstArg] -> Lower (CilType, [CilInstr])
 lowerPutStr [hdlA, strA, nlA, _] = do
   (hdlTy, hdlCode) <- lowerArg hdlA
-  hdlObj <- case coerceTo TObject (hdlTy, hdlCode) of
+  -- The receiver of 'TextWriter.Write' is statically a 'TextWriter':
+  -- 'Console.Out'/'Console.Error' produce it directly, and file
+  -- handles arrive boxed as 'object' and pass through an explicit
+  -- 'castclass' (the producer guarantees the runtime type, so the
+  -- check always succeeds). An 'object'-typed receiver would resolve
+  -- at runtime but fail 'callvirt' verification.
+  hdlObj <- case coerceTo (TClass rtTextWriter) (hdlTy, hdlCode) of
     Left err -> throwL err
     Right code -> return code
   (strTy, strCode) <- lowerArg strA
@@ -5640,7 +5727,10 @@ lowerPutStr [hdlA, strA, nlA, _] = do
     Right code -> return code
   trueTag <- conTagOf boolTrueKey
   let true32 = fromInteger trueTag :: Int32
-  hSlot <- freshSlot TObject
+  -- The handle is statically a 'TextWriter' ('hdlObj' above coerced
+  -- it into the lane), so the 'Write'/'WriteLine' 'callvirt'
+  -- receivers below verify.
+  hSlot <- freshSlot (TClass rtTextWriter)
   sSlot <- freshSlot TString
   nlL <- freshLabel "canon$nl"
   doneL <- freshLabel "canon$nlDone"
@@ -5813,12 +5903,15 @@ lowerEqString [xsA, ysA] = do
     Right code -> return code
   nilTag <- conTagOf listNilKey
   consTag <- conTagOf listConsKey
+  charTag <- conTagOf charConKey
   trueTag <- conTagOf boolTrueKey
   falseTag <- conTagOf boolFalseKey
   let nil32 = fromInteger nilTag :: Int32
       cons32 = fromInteger consTag :: Int32
+      char32 = fromInteger charTag :: Int32
   xSlot <- freshSlot TObject
   ySlot <- freshSlot TObject
+  xOrdSlot <- freshSlot TInt64
   loopL <- freshLabel "canon$eq"
   xNilL <- freshLabel "canon$eqXNil"
   falseL <- freshLabel "canon$eqFalse"
@@ -5834,10 +5927,19 @@ lowerEqString [xsA, ysA] = do
          , ILdcI4 cons32, IBneUn badL
          , ILdLoc ySlot, ILdFld conDataTagSite
          , ILdcI4 cons32, IBneUn falseL
+         -- Both head lanes carry 'C#' cells (see 'charCell'):
+         -- check each tag, then compare the 'x0' ordinals,
+         -- matching generic case projection exactly. The 'x'
+         -- ordinal is stashed so every branch merges at depth 0.
          , ILdLoc xSlot, ILdFld (conDataRLanes !! 0)
-         , IUnboxAny TInt64
+         , ILdFld conDataTagSite, ILdcI4 char32, IBneUn badL
+         , ILdLoc xSlot, ILdFld (conDataRLanes !! 0)
+         , ILdFld (conDataXLanes !! 0), IStLoc xOrdSlot
          , ILdLoc ySlot, ILdFld (conDataRLanes !! 0)
-         , IUnboxAny TInt64
+         , ILdFld conDataTagSite, ILdcI4 char32, IBneUn badL
+         , ILdLoc ySlot, ILdFld (conDataRLanes !! 0)
+         , ILdFld (conDataXLanes !! 0)
+         , ILdLoc xOrdSlot
          , ICeq, IBrFalse falseL
          , ILdLoc xSlot, ILdFld (conDataRLanes !! 1), IStLoc xSlot
          , ILdLoc ySlot, ILdFld (conDataRLanes !! 1), IStLoc ySlot
@@ -6011,14 +6113,17 @@ lowerWithFile [pathA, modeA, actA, _] = do
     Left err -> throwL err
     Right code -> return (TObject, code)
   pSlot <- freshSlot TString
-  hSlot <- freshSlot TObject
+  -- The open writer is statically a 'StreamWriter' (the 'newObj'
+  -- result), so the 'Close' 'callvirt' receiver below verifies; the
+  -- handle crosses into the action Pap through the boxing lane.
+  hSlot <- freshSlot (TClass rtStreamWriter)
   resSlot <- freshSlot TObject
   mSlot <- freshSlot TObject
   writeL <- freshLabel "canon$wfWrite"
   appendL <- freshLabel "canon$wfAppend"
   openL <- freshLabel "canon$wfOpen"
   (_, applyCode) <- emitApply 2 actPap
-    [(TObject, [ILdLoc hSlot]), (TObject, [ILdNull])]
+    [(TClass rtStreamWriter, [ILdLoc hSlot]), (TObject, [ILdNull])]
   -- Both mode comparisons reload the tag from the spilled mode
   -- object, so every arm joins at the entry depth.
   return (TObject,
@@ -6051,7 +6156,6 @@ lowerGetArgs :: [Ast.AstArg] -> Lower (CilType, [CilInstr])
 lowerGetArgs [_, _, _, _] = do
   consTag <- conTagOf listConsKey
   nilTag <- conTagOf listNilKey
-  let cons32 = fromInteger consTag :: Int32
   arrSlot <- freshSlot (TSzArray TString)
   lenSlot <- freshSlot TInt32
   idxSlot <- freshSlot TInt32
@@ -6074,20 +6178,31 @@ lowerGetArgs [_, _, _, _] = do
           ++ nullaryCon nilTag ++ [IStLoc accSlot]
           ++ [ILdcI4 1, IStLoc idxSlot
              , ILabel loopL
-             , ILdLoc idxSlot, ILdLoc lenSlot, IBge doneL
-             , ILdcI4 cons32]
-          ++ elemSpine
-          ++ [ILdLoc accSlot]
-          ++ [ILdcI8 0, ILdcI8 0, ILdcI8 0, ILdcR8 0
-             , ILdNull, ILdNull, ILdNull, ILdNull, ILdNull, ILdNull
-             , ILdcI4 0, INewArr TObject, INewObj conDataCtor
-             , IStLoc accSlot
+             , ILdLoc idxSlot, ILdLoc lenSlot, IBge doneL]
+          -- The entry cell conses the argument spine onto the outer
+          -- spine in canonical lane order (tag, zero lanes, head,
+          -- tail, pads); see 'consCell' and 'lowerConShape'. Emitting
+          -- head\/tail before the lanes mis-lanes every argument cell
+          -- (object payload in the 'x0' lane), which the host verifier
+          -- rejects with 'InvalidProgramException' at JIT time.
+          ++ consCell consTag elemSpine [ILdLoc accSlot]
+          ++ [IStLoc accSlot
              , ILdLoc idxSlot, ILdcI4 1, IAdd, IStLoc idxSlot
              , IBr loopL
              , ILabel doneL]
   -- The loop leaves the accumulator in its slot (net zero); the
-  -- carrier load below is the single spine push (see 'wrapUnit2').
-  return (TObject, loopCode ++ wrapUnit2 [ILdLoc accSlot])
+  -- carrier load below is the single spine push in 'Solo#' lane
+  -- order (value in 'item1', null state token in 'item2'), matching
+  -- 'ConTuple 1' construction ('nested') and the single-binder
+  -- projection ('tupleProj', 'multiProjectNested'). The '$walloca'
+  -- composition returns 'Solo#', not a two-field state pair, so the
+  -- 'wrapUnit2' order ('V2(null, acc)') planted the list in the
+  -- state lane: every consumer read null and died live with
+  -- 'NullReferenceException' (observed on tier1/fib, even with no
+  -- arguments). 'withFile1' keeps 'wrapUnit2': its result is a
+  -- genuine two-binder state pair whose state rides 'item1'.
+  return (TObject,
+    loopCode ++ [ILdLoc accSlot, ILdNull, INewObj valueTuple2Ctor])
 lowerGetArgs _ =
   throwL "getArgs composition needs (size, align, getArgs, state)"
 
@@ -6265,11 +6380,13 @@ lowerLookupAssoc [_dictA, keyA, listA] = do
     Right code -> return code
   nilTag <- conTagOf listNilKey
   consTag <- conTagOf listConsKey
+  charTag <- conTagOf charConKey
   pairTag <- conTagOf pairConsKey
   justTag <- conTagOf justConKey
   nothingTag <- conTagOf nothingConKey
   let nil32 = fromInteger nilTag :: Int32
       cons32 = fromInteger consTag :: Int32
+      char32 = fromInteger charTag :: Int32
       pair32 = fromInteger pairTag :: Int32
   keySlot <- freshSlot TObject
   nodeSlot <- freshSlot TObject
@@ -6277,6 +6394,7 @@ lowerLookupAssoc [_dictA, keyA, listA] = do
   xSlot <- freshSlot TObject
   ySlot <- freshSlot TObject
   vSlot <- freshSlot TObject
+  kOrdSlot <- freshSlot TInt64
   loopL <- freshLabel "canon$lookup"
   eqLoopL <- freshLabel "canon$lookupEq"
   xNilL <- freshLabel "canon$lookupXNil"
@@ -6287,8 +6405,16 @@ lowerLookupAssoc [_dictA, keyA, listA] = do
   badL <- freshLabel "canon$lookupBad"
   badPairL <- freshLabel "canon$lookupBadPair"
   badKeyL <- freshLabel "canon$lookupBadKey"
+  -- Key characters ride 'C#' cells (see 'charCell'): check the
+  -- tag, then read the ordinal from 'x0', matching generic case
+  -- projection exactly. Each check runs on an empty stack so every
+  -- 'badKeyL' entry merges at depth 0 (the 'x' ordinal is stashed
+  -- before the 'y' check). A malformed key cell fails closed.
   let headCode slot =
-        [ILdLoc slot, ILdFld (conDataRLanes !! 0), IUnboxAny TInt64]
+        [ ILdLoc slot, ILdFld (conDataRLanes !! 0)
+        , ILdFld conDataTagSite, ILdcI4 char32, IBneUn badKeyL
+        , ILdLoc slot, ILdFld (conDataRLanes !! 0)
+        , ILdFld (conDataXLanes !! 0)]
   return (TObject,
     keyObj ++ [IStLoc keySlot]
       ++ listObj ++ [IStLoc nodeSlot]
@@ -6312,7 +6438,8 @@ lowerLookupAssoc [_dictA, keyA, listA] = do
          , ILdcI4 nil32, IBeq assocNextL
          , ILdLoc ySlot, ILdFld conDataTagSite
          , ILdcI4 cons32, IBneUn badKeyL]
-      ++ headCode xSlot ++ headCode ySlot ++ [ICeq, IBrFalse assocNextL]
+      ++ headCode xSlot ++ [IStLoc kOrdSlot]
+      ++ headCode ySlot ++ [ILdLoc kOrdSlot, ICeq, IBrFalse assocNextL]
       ++ [ILdLoc xSlot, ILdFld (conDataRLanes !! 1), IStLoc xSlot
          , ILdLoc ySlot, ILdFld (conDataRLanes !! 1), IStLoc ySlot
          , IBr eqLoopL
@@ -6369,11 +6496,13 @@ lowerReadRun [parserA, strA] = do
   lookTag <- conTagOf readLookKey
   nilTag <- conTagOf listNilKey
   consTag <- conTagOf listConsKey
+  charTag <- conTagOf charConKey
   pairTag <- conTagOf pairConsKey
   intTag <- conTagOf intBoxKey
   let look32 = fromInteger lookTag :: Int32
       nil32 = fromInteger nilTag :: Int32
       cons32 = fromInteger consTag :: Int32
+      char32 = fromInteger charTag :: Int32
       tok32 = fromInteger readTokTag :: Int32
   pSlot <- freshSlot TObject
   nodeSlot <- freshSlot TObject
@@ -6423,8 +6552,16 @@ lowerReadRun [parserA, strA] = do
   badTokL <- freshLabel "canon$readBadTok"
   badStrL <- freshLabel "canon$readBadStr"
   let tagOf slot = [ILdLoc slot, ILdFld conDataTagSite]
+      -- Parsed characters ride 'C#' cells (see 'charCell'): check
+      -- the tag, then read the ordinal from 'x0', matching generic
+      -- case projection exactly. Each check leaves a clean stack
+      -- so every 'badStrL' entry merges. A malformed digit cell
+      -- fails closed.
       headCode slot =
-        [ILdLoc slot, ILdFld (conDataRLanes !! 0), IUnboxAny TInt64]
+        [ ILdLoc slot, ILdFld (conDataRLanes !! 0)
+        , ILdFld conDataTagSite, ILdcI4 char32, IBneUn badStrL
+        , ILdLoc slot, ILdFld (conDataRLanes !! 0)
+        , ILdFld (conDataXLanes !! 0)]
       tailTo dst src =
         [ILdLoc src, ILdFld (conDataRLanes !! 1), IStLoc dst]
       -- Drop leading whitespace off the node slot (see Note
@@ -7278,9 +7415,17 @@ lowerLets isRec binds body = do
               bindVar key (slot, TObject)
               return (Just (key, (slot, TObject)), [INewObj thunkCtor, IStLoc slot])
           | otherwise -> do
-              slot <- freshSlot TObject
-              bindVar key (slot, TObject)
-              return (Just (key, (slot, TObject)), [ILdNull, IStLoc slot])
+              -- A lifted zero-argument join point is a top-level
+              -- method, not a slot value: pre-allocating a null slot
+              -- here would shadow the method, so uses would load null
+              -- instead of calling it. Non-lifted zero-argument
+              -- closures still pre-allocate as before.
+              case Map.lookup key (leLocals env) of
+                Just _ -> return (Nothing, [])
+                Nothing -> do
+                  slot <- freshSlot TObject
+                  bindVar key (slot, TObject)
+                  return (Just (key, (slot, TObject)), [ILdNull, IStLoc slot])
         _ -> return (Nothing, [])
     preConType env con cargs =
       case Map.lookup (conKey con) (leCons env) of
@@ -7305,11 +7450,16 @@ lowerLetRhs preMap binder rhs = do
   let key = identKey (Ast.binderIdent binder)
   case rhs of
     Ast.AstClosure update _ _ args cbody _ _
-      | not (null args) -> do
+      | not (null args) || update == "jumped-to" -> do
           -- Lambda-lifted local: the method is emitted at top level by
           -- the per-binding local context, so the let itself binds no
           -- value. Direct calls bypass the slot; value uses build the
-          -- Pap inline through 'varRef'.
+          -- Pap inline through 'varRef'. This covers zero-argument
+          -- join points as well as functions: a join must be callable
+          -- at its use sites, so it is lifted to a method instead of
+          -- falling through to the strict inline-value arms below
+          -- (which would execute an effectful or diverging join body
+          -- unconditionally at the let site).
           env <- askEnv
           case Map.lookup key (leLocals env) of
             Just _ -> return []
@@ -7488,15 +7638,35 @@ lowerWorker codeRef papHost table conMap tyconMap lenient ctx paps exts extVals
         True [] Nothing (wrapCode ++ [IRet]) Nothing False
   Right ((worker : wrapper : map stubMethodFor (Map.toList stubs)), used)
 
+-- Note [Tail call verification]
+-- A @tail.@-prefixed call verifies only when @ret@ is the very next
+-- instruction (ECMA-335 I.12.4.2.8.2.3): any intervening branch,
+-- label, or nop fails host verification with
+-- @InvalidProgramException@ at JIT time. Lowering marks scalar
+-- self-calls in tail position with 'ITail', but case-alt and join
+-- continuations may still append forwarding sleds after the call
+-- (observed live in the tak\/collatz workers). 'fixTailCalls'
+-- strips the prefix from every @tail.@ call the method epilogue
+-- does not immediately return from; a plain call with the same
+-- continuation is semantically identical, only the unverifiable
+-- prefix is gone.
+fixTailCalls :: [CilInstr] -> [CilInstr]
+fixTailCalls [] = []
+fixTailCalls [ITail c] = [ITail c]
+fixTailCalls (ITail c : IRet : rest) = ITail c : IRet : fixTailCalls rest
+fixTailCalls (ITail c : rest) = c : fixTailCalls rest
+fixTailCalls (i : rest) = i : fixTailCalls rest
+
 -- | Coerce a lowered body to the declared method return: identity,
 -- 'IBox'\/widening, @void@-to-@object@ via 'ILdNull' (unit), and a
 -- balancing 'IPop' when a @void@ method leaves a stray value.
+-- See Note [Tail call verification].
 finishBody :: CilType -> (CilType, [CilInstr]) -> Either String [CilInstr]
 finishBody ret (have, code)
-  | have == ret = Right code
-  | ret == TVoid = Right (code ++ [IPop])
-  | have == TVoid = Right (code ++ defaultFor ret)
+  | have == ret = Right (fixTailCalls code)
+  | ret == TVoid = Right (fixTailCalls (code ++ [IPop]))
+  | have == TVoid = Right (fixTailCalls (code ++ defaultFor ret))
   | otherwise = case coerceTo ret (have, code) of
       Left _ -> Left "representation mismatch in method result"
-      Right coerced -> Right coerced
+      Right coerced -> Right (fixTailCalls coerced)
 

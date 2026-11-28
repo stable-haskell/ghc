@@ -407,6 +407,9 @@ walkType ty = case ty of
   TClass r -> [r]
   TValueType r -> [r]
   TSzArray e -> walkType e
+  -- A managed pointer names no extra row itself, but its pointee
+  -- may (e.g. @TByRef (TClass r)@ in a call signature).
+  TByRef e -> walkType e
   TGenericInst h args -> walkType h ++ concatMap walkType args
   _ -> []
 
@@ -431,6 +434,9 @@ tokenRefsOf ty = case ty of
   TClass r -> [r]
   TValueType r -> [r]
   TSzArray e -> tokenRefsOf e
+  -- A managed pointer never appears in an instruction type-token
+  -- position; recurse so a class pointee still names its row.
+  TByRef e -> tokenRefsOf e
   TGenericInst h args -> walkType h ++ concatMap walkType args
   TMVar _ -> []
 
@@ -1035,6 +1041,9 @@ typeToken lk ty = case ty of
   TString -> refToken lk sysString
   TObject -> refToken lk (CilTypeRef (Just mscorlibName) "System" "Object")
   TVoid -> Left "CilDllWriter: void has no type token"
+  -- A managed pointer is a call-signature annotation only; it can
+  -- never name a type token (no @box@/@castclass@/@newarr@ over @&@).
+  TByRef _ -> Left "CilDllWriter: byref has no type token"
   TMVar _ -> Left "CilDllWriter: mvar has no type token"
   TNativeInt -> Left "CilDllWriter: native int has no type token"
   TSzArray _ -> specToken lk ty
@@ -1867,6 +1876,10 @@ needsSuppressGcTransition m = case metPInvoke m of
       TClass _ -> False
       TValueType _ -> False
       TSzArray _ -> False
+      -- A managed pointer is not blittable: a @ref@ P/Invoke
+      -- parameter keeps the GC transition (fail safe, never
+      -- suppress).
+      TByRef _ -> False
       TGenericInst _ _ -> False
       TMVar _ -> False
 

@@ -273,6 +273,12 @@ data CilType
   | TClass CilTypeRef
   | TValueType CilTypeRef
   | TSzArray CilType
+  -- | Managed pointer (@ELEMENT_TYPE_BYREF@ 0x10): the callee
+  -- signature for @ref@/@out@ parameters such as
+  -- @Volatile.Write(ref object, object)@. Never a local, field,
+  -- or stack-carried value in emitted code; only a call-site
+  -- parameter so the MemberRef resolves by exact signature.
+  | TByRef CilType
   | TGenericInst CilType [CilType]
   | TMVar Word32
   deriving (Eq, Ord, Show)
