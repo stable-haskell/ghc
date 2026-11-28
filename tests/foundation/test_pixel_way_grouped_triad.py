@@ -1,16 +1,21 @@
 # SPDX-License-Identifier: Apache-2.0
 # Copyright (c) 2026 Moritz Angermann, zw3rk pte. ltd.
-"""Lane 51 INV-QUAL-007 triad: clean structural redesign of the way matrix.
+"""Lane 52 INV-QUAL-007 triad: single synchronized sticky-column table.
 
 Positive (+): synthetic multi-way runs (stock/temurin/graal across
 normal/optasm/O2, including two stock rows in normal) render in exact
-way-group order with semantic way cards (no literal ``===``/``---``),
-every run as its own self-contained CSS Grid row with a dedicated
-``height="1"`` canvas, the shared directory-band ruler, the Fit/2x/4x
-zoom, and the Diff-vs-Stock toggle.
+way-group order inside ONE ``<div class="umatrix-scroll">`` wrapping
+ONE ``<table class="umatrix-tbl">``: sticky left labels, a shared
+directory-band ruler in ``<thead>``, one way ``<tbody>`` per group
+with a clean ``<tr class="uway-row">`` header (no literal
+``===``/``---``), one ``<tr class="urow">`` per run with its own
+``height="1"`` canvas, the Fit/2x/4x zoom, the Diff-vs-Stock toggle,
+and a uniform structured SUMMARY hover block on every stock, temurin,
+and graal row (verbatim when from ``runtests.py``, identically
+formatted from exact counts otherwise).
 
 Negative (-): a way with no ingested stock baseline renders a clean
-self-contained placeholder row above the dashed divider without
+muted placeholder row above the row-border dashed divider without
 shifting the JVM rows; corrupt or empty runs fail closed.
 
 Regression: the real ``docs/reports/testsuite-pixel-normal.html``
@@ -143,26 +148,66 @@ class UnifiedPositiveTest(unittest.TestCase):
                       "=== opt / optasm (-O1) ===",
                       "=== O2 (-O2) ==="):
             self.assertNotIn(token, doc)
-        for band in re.findall(r'<div class="wayband">.*?</div>',
+        for head in re.findall(r'<tr class="uway-row".*?</tr>',
                                section, re.S):
-            self.assertNotIn("===", band)
+            self.assertNotIn("===", head)
         self.assertNotIn("---", section)
         self.assertIn("Normal \u00b7 -O0", doc)
         self.assertIn("Opt / Optasm \u00b7 -O1", doc)
         self.assertIn("O2 \u00b7 -O2", doc)
 
+    def test_single_synchronized_table_scrolls_together(self):
+        catalog, runs_data = _multiway()
+        doc = tpm.render_html(catalog, runs_data)
+        section = _unified_section(doc)
+        # Exactly ONE outer scroll container wrapping ONE table: every
+        # bar and the ruler share the strip column, so zooming scrolls
+        # all of them together while the labels stay pinned.
+        self.assertEqual(section.count('<div class="umatrix-scroll">'), 1)
+        self.assertEqual(section.count('<table class="umatrix-tbl"'), 1)
+        scroll_open = section.index('<div class="umatrix-scroll">')
+        table_open = section.index('<table class="umatrix-tbl"')
+        table_close = section.index("</table>")
+        for body in ("normal", "opt", "O2"):
+            idx = section.index('data-waygroup="%s"' % body)
+            self.assertLess(table_open, idx)
+            self.assertLess(idx, table_close)
+        # The shared ruler lives in the table head, not in a per-way
+        # card, and every run canvas sits in the same table.
+        head_open = section.index("<thead>")
+        head_close = section.index("</thead>")
+        self.assertLess(table_open, head_open)
+        self.assertLess(head_close, table_close)
+        self.assertIn("u-corner", section[head_open:head_close])
+        self.assertIn("uruler-bands", section[head_open:head_close])
+        self.assertEqual(
+            section.count('<canvas class="ucanvas ucanvas1" height="1"'),
+            len(runs_data["runs"]))
+        # Sticky left column + single zoom var on the table; no
+        # leftover per-way scroll containers from the old layout.
+        self.assertIn("position:sticky;left:0", doc)
+        self.assertIn("width:320px;min-width:320px", doc)
+        self.assertIn("--u-zoom", tpm.VIEWER_JS)
+        self.assertIn("setProperty('--u-zoom'", tpm.VIEWER_JS)
+        for stale in ('class="waygroup"', 'class="wayband"',
+                      'class="wayrows"', 'ubasedivider', 'class="uright"',
+                      'class="urow uruler"'):
+            self.assertNotIn(stale, doc)
+
     def test_stock_rows_above_dashed_divider(self):
         catalog, runs_data = _multiway()
         doc = tpm.render_html(catalog, runs_data)
-        normal_band = doc.index("Normal \u00b7 -O0")
-        opt_band = doc.index("Opt / Optasm \u00b7 -O1")
-        o2_band = doc.index("O2 \u00b7 -O2")
-        self.assertLess(normal_band, opt_band)
-        self.assertLess(opt_band, o2_band)
-        normal_block = doc[normal_band:opt_band]
-        self.assertIn("ubasedivider", normal_block)
-        self.assertIn("udash", normal_block)
-        divider = normal_block.index("ubasedivider")
+        normal_way = doc.index("Normal \u00b7 -O0")
+        opt_way = doc.index("Opt / Optasm \u00b7 -O1")
+        o2_way = doc.index("O2 \u00b7 -O2")
+        self.assertLess(normal_way, opt_way)
+        self.assertLess(opt_way, o2_way)
+        normal_block = doc[normal_way:opt_way]
+        # The stock/JVM separator is a dashed border ON the first JVM
+        # row, not a spacer row: stock rows above, JVM rows below.
+        self.assertIn("u-stock-divide", normal_block)
+        self.assertIn("border-top:1px dashed var(--border-strong)", doc)
+        divider = normal_block.index("u-stock-divide")
         self.assertLess(normal_block.index("data-commit=\"aaaaaaaaaaaaaaaa\""),
                         divider)
         self.assertLess(normal_block.index("data-commit=\"bbbbbbbbbbbbbbbb\""),
@@ -177,6 +222,8 @@ class UnifiedPositiveTest(unittest.TestCase):
         self.assertLess(
             normal_block.index("data-commit=\"2222222222222222\""),
             normal_block.index("data-commit=\"3333333333333333\""))
+        self.assertIn('class="urow is-stock"', normal_block)
+        self.assertIn("upill", normal_block)
 
     def test_every_run_has_own_single_row_canvas(self):
         catalog, runs_data = _multiway()
@@ -189,23 +236,100 @@ class UnifiedPositiveTest(unittest.TestCase):
         for run in runs_data["runs"]:
             rid = run["run_id"]
             row_open = re.search(
-                r'<div class="urow[^>]*data-run="%s"' % re.escape(rid),
+                r'<tr class="urow[^"]*" data-run="%s"' % re.escape(rid),
                 section).start()
-            nxt = section.find('<div class="urow', row_open + 1)
-            following = nxt if nxt != -1 else len(section)
+            row_close = section.index("</tr>", row_open)
             canvas = section.index(
                 '<canvas class="ucanvas ucanvas1" height="1" '
                 'width="%d" data-run="%s"' % (width, rid))
             label = section.index("urowlabel", row_open)
+            strip = section.index("u-strip", row_open)
+            # Sticky label cell, strip cell, and 1px canvas all live in
+            # the same table row: zero vertical blending, zero
+            # off-by-one misalignment.
             self.assertLess(row_open, label)
-            self.assertLess(label, canvas)
-            self.assertLess(canvas, following)
-        self.assertIn(
-            ".urow{display:grid;grid-template-columns:320px "
-            "minmax(0,1fr)", doc)
+            self.assertLess(label, strip)
+            self.assertLess(strip, canvas)
+            self.assertLess(canvas, row_close)
+        self.assertIn("position:sticky;left:0", doc)
+        self.assertIn("width:320px;min-width:320px", doc)
+        self.assertIn("display:block;height:16px;width:100%", doc)
         self.assertIn("image-rendering:pixelated", doc)
         self.assertIn("image-rendering:crisp-edges", doc)
         self.assertIn("ctx.imageSmoothingEnabled = false", tpm.VIEWER_JS)
+
+    def test_uniform_summary_hover_all_targets(self):
+        catalog, runs_data = _multiway()
+        # Verbatim upstream text is preserved exactly.
+        verbatim = runs_data["runs"][0]
+        self.assertEqual(
+            tpm.format_uniform_summary_text(verbatim),
+            verbatim["summary_text"])
+        # Temurin/graal rows without a stored block get the identical
+        # structured format synthesized from their exact counts.
+        bare = runs_data["runs"][2]
+        self.assertNotIn("summary_text", bare)
+        text = tpm.format_uniform_summary_text(bare)
+        self.assertIn("OVERALL SUMMARY for test run", text)
+        self.assertIn("target: jvm-temurin  way: normal", text)
+        self.assertIn("commit: 1111111111111111", text)
+        self.assertIn("4 total tests", text)
+        self.assertIn("3 passed", text)
+        self.assertIn(
+            "0 unexpected failures (0 runtime, 0 compile failures, "
+            "0 timeouts)", text)
+        self.assertIn("1 not run", text)
+        # Precomputed raw-status counts render the same block shape,
+        # with FAIL:COMPILE / FAIL:COMPILE_TIMEOUT split out.
+        counted = tpm.format_uniform_summary_text(
+            {"timestamp": "2026-01-08T00:00:00+00:00",
+             "target": "jvm-graal", "way": "O2", "commit": "cccc"},
+            {"PASS": 3, "FAIL:COMPILE": 1, "FAIL:COMPILE_TIMEOUT": 1,
+             "FAIL:RUNTIME": 2, "EXPECTED_BROKEN": 1,
+             "UNEXPECTED_PASS": 1, "BLOCKED:SPAWN_FAILED": 1,
+             "SKIPPED:WAY_NA": 1})
+        self.assertIn("OVERALL SUMMARY for test run", counted)
+        self.assertIn("11 total tests", counted)
+        self.assertIn("4 unexpected failures", counted)
+        self.assertIn("(2 runtime, 1 compile failures, 1 timeouts)",
+                      counted)
+        self.assertIn("1 blocked, 1 skipped", counted)
+        # Every rendered run row (stock, temurin, graal) carries a
+        # non-empty structured SUMMARY hover payload.
+        doc = tpm.render_html(catalog, runs_data)
+        payloads = re.findall(
+            r'<span class="usummary" hidden>(.*?)</span>', doc, re.S)
+        self.assertEqual(len(payloads), len(runs_data["runs"]))
+        for payload in payloads:
+            self.assertTrue(payload.strip())
+            self.assertIn("OVERALL SUMMARY", payload)
+        # The viewer payload synthesizes the same uniform block for
+        # runs the store left bare.
+        payload = tpm.viewer_payload(catalog, runs_data)
+        by_id = {r["run_id"]: r for r in payload["runs"]}
+        self.assertEqual(by_id["n1"]["summary_source"], "synthesized")
+        self.assertIn("OVERALL SUMMARY for test run",
+                      by_id["n1"]["summary_text"])
+        self.assertEqual(by_id["s0"]["summary_source"], "runtests")
+
+    def test_ingest_matrix_run_emits_uniform_summary(self):
+        import tempfile
+        catalog = _mini_catalog()
+        by_id = {t["id"]: t for t in catalog["tests"]}
+        shard = {"commit": "aaaaaaaaaaaaaaaa", "target": "jvm-temurin",
+                 "way": "normal", "timestamp": "2026-01-09T00:00:00+00:00",
+                 "ghc_rev": "", "shard": "shard-00",
+                 "outcomes": {"s:a": "PASS", "s:b": "FAIL:RUNTIME",
+                              "s:c": "FAIL:COMPILE", "s:d": "SKIPPED"}}
+        with tempfile.TemporaryDirectory() as tmp:
+            p = Path(tmp) / "matrix-run.json"
+            p.write_text(json.dumps(shard), encoding="utf-8")
+            runs = tpm.ingest_matrix_runs([str(p)], by_id)
+        self.assertEqual(runs[0]["summary_source"], "synthesized")
+        self.assertIn("OVERALL SUMMARY for test run",
+                      runs[0]["summary_text"])
+        self.assertIn("target: jvm-temurin  way: normal",
+                      runs[0]["summary_text"])
 
     def test_ruler_zoom_and_toggle_present(self):
         catalog, runs_data = _multiway()
@@ -281,8 +405,8 @@ class UnifiedNegativeTest(unittest.TestCase):
         self.assertIn("awaiting stock baseline", doc)
         self.assertIn("uawait", doc)
         self.assertLess(section.index("ustock-missing"),
-                        section.index("ubasedivider"))
-        self.assertLess(section.index("ubasedivider"),
+                        section.index("u-stock-divide"))
+        self.assertLess(section.index("u-stock-divide"),
                         section.index("data-commit=\"4444444444444444\""))
         passed, _delta, parity, denom = tpm.unified_row_stat(
             catalog, runs_data["runs"][0], None, None)
@@ -298,8 +422,8 @@ class UnifiedNegativeTest(unittest.TestCase):
         self.assertIn("ustock-missing", o2)
         self.assertIn("uawait", o2)
         self.assertLess(o2.index('class="urow ustock-missing"'),
-                        o2.index("ubasedivider"))
-        self.assertLess(o2.index("ubasedivider"),
+                        o2.index("u-stock-divide"))
+        self.assertLess(o2.index("u-stock-divide"),
                         o2.index("data-commit=\"5555555555555555\""))
         self.assertIn("stock-ghc-oracle / O2", o2)
 
@@ -318,8 +442,13 @@ class UnifiedNegativeTest(unittest.TestCase):
         self.assertEqual(tpm.unified_way_groups({"runs": []}), [])
         doc = tpm.render_html(catalog, {"runs": []})
         self.assertIn('id="unifiedMatrix"', doc)
-        self.assertNotIn('<div class="wayband">', doc)
-        self.assertNotIn('<div class="waygroup"', doc)
+        section = _unified_section(doc)
+        self.assertNotIn("<tbody", section)
+        self.assertNotIn("uway-row", section)
+        self.assertNotIn('<tr class="urow"', section)
+        self.assertNotIn("<tbody", section)
+        self.assertNotIn("wayband", section)
+        self.assertIn('<table class="umatrix-tbl"', section)
 
     def test_cluster_panel_renders_table(self):
         report = {
@@ -390,7 +519,8 @@ class UnifiedRegressionTest(unittest.TestCase):
         for token in ("Normal \u00b7 -O0",
                       "Opt / Optasm \u00b7 -O1",
                       "O2 \u00b7 -O2",
-                      "ubasedivider", "udash", "urowlabel",
+                      "umatrix-scroll", "umatrix-tbl", "u-corner",
+                      "uway-row", "u-stock-divide", "urowlabel",
                       "All Outcomes", "Diff vs Stock Oracle",
                       "unifiedMatrix", "ucanvas", "10796",
                       "uruler-bands", "legacyFacet"):
@@ -403,6 +533,15 @@ class UnifiedRegressionTest(unittest.TestCase):
         self.assertEqual(
             section.count('<canvas class="ucanvas ucanvas1" height="1"'),
             len(runs_data["runs"]))
+        # Real store, real gap: the two temurin rows without a stored
+        # block hover the identical-format synthesized SUMMARY while
+        # the stock rows keep their verbatim runtests.py text.
+        payloads = re.findall(
+            r'<span class="usummary" hidden>(.*?)</span>', doc, re.S)
+        self.assertEqual(len(payloads), len(runs_data["runs"]))
+        for payload in payloads:
+            self.assertTrue(payload.strip())
+            self.assertIn("SUMMARY", payload)
         self.assertIn('<table class="ctable"', doc)
         self.assertIn('<table class="xtable"', doc)
 

@@ -1544,7 +1544,7 @@ class UnifiedWayGroupedMatrixTest(unittest.TestCase):
         self.assertEqual([k for k, _ in groups], ["normal", "opt"])
         doc = tpm.render_html(catalog, runs_data)
         for token in ("unifiedMatrix", "Normal \u00b7 -O0",
-                      "Opt / Optasm \u00b7 -O1", "ubasedivider",
+                      "Opt / Optasm \u00b7 -O1", "u-stock-divide",
                       "urowlabel", "All Outcomes", "Diff vs Stock Oracle",
                       "modeAll", "modeDiff", "ucanvas"):
             with self.subTest(token=token):

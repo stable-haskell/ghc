@@ -806,42 +806,58 @@ def extract_overall_summary_block(summary_path_or_text):
     return block
 
 
-def format_synthesized_summary(run):
-    """Format a GHC-style ``OVERALL SUMMARY`` block for a run record.
+def _tally_summary_counts(outcome_values):
+    """Tally raw outcome values into named summary buckets.
 
-    Used for standalone ``run_full_testsuite_matrix.py`` runs and legacy
-    runs without a stored ``summary_text``.  Counts derive from the run's
-    ``outcomes`` dict (``FAIL:COMPILE`` and ``FAIL:*TIMEOUT*`` split out
-    exactly as :func:`fine_bucket` does); elapsed/jobs metadata is
-    appended when the run record carries it.  Genuinely unknown statuses
-    raise ``ValueError`` via :func:`canonical_status` instead of silently
-    misreporting.
+    *outcome_values* is an iterable of ``(status, weight)`` pairs, so
+    both a run ``outcomes`` dict (weight 1 per test) and a precomputed
+    raw-status ``->`` count mapping feed the same buckets.
+    ``FAIL:COMPILE`` and ``FAIL:*TIMEOUT*`` split out exactly as
+    :func:`fine_bucket` does; the residual is runtime FAIL.
+    Genuinely unknown statuses raise ``ValueError`` via
+    :func:`canonical_status` instead of silently misreporting.
     """
-    outcomes = run.get("outcomes") or {}
-    passed = xpass = xfail = fail = compile_fail = timeouts = 0
-    blocked = skipped = notrun = 0
-    for status in outcomes.values():
+    tally = {"passed": 0, "xpass": 0, "xfail": 0, "fail": 0,
+             "compile_fail": 0, "timeouts": 0, "blocked": 0,
+             "skipped": 0, "notrun": 0}
+    for status, weight in outcome_values:
         coarse = canonical_status(status)
         if coarse == "PASS":
-            passed += 1
+            tally["passed"] += weight
         elif coarse == "UNEXPECTED_PASS":
-            xpass += 1
+            tally["xpass"] += weight
         elif coarse == "EXPECTED_BROKEN":
-            xfail += 1
+            tally["xfail"] += weight
         elif coarse == "BLOCKED":
-            blocked += 1
+            tally["blocked"] += weight
         elif coarse == "SKIPPED":
-            skipped += 1
+            tally["skipped"] += weight
         elif coarse == "NOT_RUN":
-            notrun += 1
+            tally["notrun"] += weight
         else:
-            fail += 1
+            tally["fail"] += weight
             if status == "FAIL:COMPILE":
-                compile_fail += 1
+                tally["compile_fail"] += weight
             elif (isinstance(status, str) and "TIMEOUT" in status
                     and ":" in status):
-                timeouts += 1
-    total = len(outcomes)
+                tally["timeouts"] += weight
+    tally["runtime_fail"] = (tally["fail"] - tally["compile_fail"]
+                             - tally["timeouts"])
+    return tally
+
+
+def _render_uniform_summary_block(run, tally, total):
+    """Render the uniform ``OVERALL SUMMARY`` hover block.
+
+    Shared by :func:`format_synthesized_summary` (per-test outcomes)
+    and :func:`format_uniform_summary_text` (precomputed counts) so
+    every target hovers the identical apples-to-apples format:
+    header (timestamp, target/way/commit harness line), totals
+    (total tests, expected passes, expected failures, unexpected
+    passes, unexpected failures broken into runtime FAIL /
+    FAIL:COMPILE / FAIL:COMPILE_TIMEOUT), blocked, skipped, and
+    elapsed/jobs when the run record carries them.
+    """
     lines = [
         "OVERALL SUMMARY for test run started at %s"
         % (run.get("timestamp") or "unknown"),
@@ -850,12 +866,14 @@ def format_synthesized_summary(run):
            run.get("commit") or "?"),
         "  %d total tests: %d passed, %d unexpected passes, "
         "%d expected failures, %d unexpected failures "
-        "(%d compile failures, %d timeouts), %d blocked, %d skipped"
-        % (total, passed, xpass, xfail, fail, compile_fail, timeouts,
-           blocked, skipped),
+        "(%d runtime, %d compile failures, %d timeouts), %d blocked, "
+        "%d skipped"
+        % (total, tally["passed"], tally["xpass"], tally["xfail"],
+           tally["fail"], tally["runtime_fail"], tally["compile_fail"],
+           tally["timeouts"], tally["blocked"], tally["skipped"]),
     ]
-    if notrun:
-        lines.append("  %d not run" % notrun)
+    if tally["notrun"]:
+        lines.append("  %d not run" % tally["notrun"])
     elapsed = run.get("elapsed_s", run.get("elapsed_seconds",
                                            run.get("elapsed")))
     jobs = run.get("jobs", run.get("workers"))
@@ -864,6 +882,58 @@ def format_synthesized_summary(run):
                      % (elapsed if elapsed is not None else "?",
                         jobs if jobs is not None else "?"))
     return "\n".join(lines)
+
+
+def format_synthesized_summary(run):
+    """Format a GHC-style ``OVERALL SUMMARY`` block for a run record.
+
+    Used for standalone ``run_full_testsuite_matrix.py`` runs and legacy
+    runs without a stored ``summary_text``.  Counts derive from the run's
+    ``outcomes`` dict (``FAIL:COMPILE`` and ``FAIL:*TIMEOUT*`` split out
+    exactly as :func:`fine_bucket` does, residual reported as runtime
+    FAIL); elapsed/jobs metadata is appended when the run record
+    carries it.  Genuinely unknown statuses raise ``ValueError`` via
+    :func:`canonical_status` instead of silently misreporting.
+    """
+    run = run if isinstance(run, dict) else {}
+    outcomes = run.get("outcomes") or {}
+    tally = _tally_summary_counts((status, 1)
+                                  for status in outcomes.values())
+    return _render_uniform_summary_block(run, tally, len(outcomes))
+
+
+def format_uniform_summary_text(run, counts=None):
+    """Uniform hover ``SUMMARY`` block for every run row.
+
+    ``stock-ghc-oracle`` runs ingested from upstream ``runtests.py``
+    already carry a verbatim ``summary_text`` block: it is preserved
+    verbatim so the oracle's own words are never paraphrased.
+    ``jvm-temurin`` / ``jvm-graal`` runs without one (older
+    warm-worker shards, legacy stores) get an identical-format
+    structured block synthesized from exact recorded counts:
+    *counts*, when given, is a raw-status ``->`` count mapping (as
+    written by the matrix runner's ``summary.json``); otherwise the
+    run's own ``outcomes`` dict is tallied.  Either way the text
+    matches :func:`format_synthesized_summary` exactly (total tests,
+    expected passes, expected failures, unexpected passes,
+    unexpected failures split into runtime FAIL / FAIL:COMPILE /
+    FAIL:COMPILE_TIMEOUT, blocked, skipped, plus the
+    target/way/commit harness header), so hovering any row shows the
+    same apples-to-apples summary format.
+    """
+    run = run if isinstance(run, dict) else {}
+    stored = run.get("summary_text") or ""
+    if stored:
+        return stored
+    if counts is None:
+        return format_synthesized_summary(run)
+    tally = _tally_summary_counts((status, n)
+                                  for status, n in
+                                  (counts or {}).items())
+    return _render_uniform_summary_block(
+        run, tally, sum(tally[k] for k in (
+            "passed", "xpass", "xfail", "fail", "blocked",
+            "skipped", "notrun")))
 
 
 def _runtests_resolve(directory, testname, by_id, by_name):
@@ -1202,6 +1272,13 @@ def ingest_matrix_runs(shard_paths, by_id):
             _label, _text, _source = sorted(group["summaries"])[0]
             merged["summary_text"] = _text
             merged["summary_source"] = _source or "matrix_runner"
+        else:
+            # New runs going forward always carry a uniform hover
+            # block even when no shard wrote one: synthesize the
+            # identical-format SUMMARY from the merged outcome
+            # counts so temurin/graal rows hover like stock rows.
+            merged["summary_text"] = format_uniform_summary_text(merged)
+            merged["summary_source"] = "synthesized"
         runs.append(merged)
     return runs
 
@@ -2560,14 +2637,16 @@ function paintURow(cv, stockOut) {
     img.data[x * 4 + 2] = rgb[2]; img.data[x * 4 + 3] = 255;
   }
   ctx.putImageData(img, 0, 0);
-  if (uhoverX >= 0 && uhoverX < W &&
-      uhoverKey === cv.getAttribute('data-waygroup')) {
+  // One synchronized table: the crosshair paints on EVERY row of
+  // EVERY way section in lockstep (uhoverKey still records which
+  // way group the pointer is over for the tooltip title).
+  if (uhoverX >= 0 && uhoverX < W) {
     ctx.fillStyle = 'rgba(226,232,240,0.85)';
     ctx.fillRect(uhoverX, 0, 1, 1);
   }
 }
 function drawUnified(g) {
-  const wrap = document.querySelector('.waygroup[data-waygroup="' + g.key + '"]');
+  const wrap = document.querySelector('tbody[data-waygroup="' + g.key + '"]');
   if (!wrap) return;
   const stockOut = uRunStockOutcomes(g);
   wrap.querySelectorAll('.ucanvas1').forEach(cv => paintURow(cv, stockOut));
@@ -2593,11 +2672,13 @@ function uStatusLine(g, x) {
 let uhoverKey = null;
 let uZoom = 1;
 function applyUZoom() {
-  document.querySelectorAll('.ucanvas1').forEach(cv => {
-    cv.style.width = (uZoom === 1) ? '100%' : (uZoom * 100) + '%';
+  // One synchronized table: zoom sets the strip column width once
+  // via --u-zoom on .umatrix-tbl, so the shared ruler and every bar
+  // scroll together inside .umatrix-scroll while labels stay pinned.
+  document.querySelectorAll('.umatrix-tbl').forEach(tbl => {
+    tbl.style.setProperty('--u-zoom', String(uZoom));
+    tbl.setAttribute('data-zoom', String(uZoom));
   });
-  document.querySelectorAll('.wayrows').forEach(w =>
-    w.setAttribute('data-zoom', String(uZoom)));
   document.querySelectorAll('[data-uzoom]').forEach(b => {
     const on = String(uZoom) === b.getAttribute('data-uzoom');
     b.classList.toggle('on', on);
@@ -2622,7 +2703,7 @@ function wireUnified() {
   });
   applyUZoom();
   unifiedGroups().forEach(g => {
-    const wrap = document.querySelector('.waygroup[data-waygroup="' + g.key + '"]');
+    const wrap = document.querySelector('tbody[data-waygroup="' + g.key + '"]');
     if (!wrap) return;
     wrap.querySelectorAll('.ucanvas1').forEach(cv => {
       cv.addEventListener('mousemove', (ev) => {
@@ -2686,11 +2767,10 @@ def viewer_payload(catalog, runs_data):
                     canonical_status(status)]
                 fine[str(index[tid])] = _FINE_CHAR[fine_bucket(status)]
         stored = run.get("summary_text") or ""
+        summary_text = format_uniform_summary_text(run)
         if stored:
-            summary_text = stored
             summary_source = run.get("summary_source") or "runtests"
         else:
-            summary_text = format_synthesized_summary(run)
             summary_source = "synthesized"
         runs.append({"run_id": run.get("run_id"), "commit": run.get("commit"),
                      "commit_subject": run.get(
@@ -3133,8 +3213,8 @@ def way_group_key(way) -> str:
 def way_group_title(key) -> str:
     """Clean way-card header text (semantic HTML + CSS carries the band).
 
-    Lane 51 forbids literal ``===``/``---`` runs in headings and
-    dividers; the card chrome (``.wayband``) renders the emphasis, so
+    Headings and dividers never use literal ``===``/``---`` runs;
+    the way header row chrome (``.uway-row``) renders the emphasis, so
     the title is plain text such as ``Normal · -O0``.
     """
     if key == "normal":
@@ -3261,11 +3341,14 @@ def _target_pill_class(target):
 
 
 def _unified_row_label_html(catalog, run, prev_run, stock_row):
-    """Left label cell of one self-contained unified-matrix grid row.
+    """Sticky left label cell (``<th>``) of one unified-matrix table row.
 
     Keeps the ``urowlabel`` hook plus target/way, short SHA, PASS count,
-    longitudinal delta and stock parity, and the verbatim
-    ``summary_text`` hover payload (``title`` + hidden ``.usummary``).
+    longitudinal delta and stock parity, and the uniform hover payload
+    (``title`` + hidden ``.usummary`` holding
+    :func:`format_uniform_summary_text`: verbatim upstream text when
+    the run carries it, otherwise the identical-format synthesized
+    block).  The cell pins via ``.u-sticky`` while the strip scrolls.
     """
     passed, delta, parity_pct, parity_denom = unified_row_stat(
         catalog, run, prev_run, stock_row)
@@ -3278,7 +3361,11 @@ def _unified_row_label_html(catalog, run, prev_run, stock_row):
         bits.append("%s%d vs prior" % ("+" if delta >= 0 else "", delta))
     else:
         bits.append("first row")
-    summary = run.get("summary_text") or ""
+    # Uniform hover summary: verbatim upstream ``runtests.py`` text
+    # when the run carries it, otherwise the identical-format block
+    # synthesized from this run's exact outcome counts, so every
+    # target (stock / temurin / graal) hovers the same SUMMARY shape.
+    summary = format_uniform_summary_text(run)
     pill_cls, pill_text = _target_pill_class(run.get("target", ""))
     delta_cls = ""
     if delta is not None:
@@ -3286,7 +3373,8 @@ def _unified_row_label_html(catalog, run, prev_run, stock_row):
     parity_txt = ("%.1f%% of stock" % parity_pct
                   if parity_pct is not None else "no stock baseline")
     return (
-        "<div class=\"uleft urowlabel\" data-commit=\"%s\" data-target=\"%s\" "
+        "<th class=\"u-sticky urowlabel\" scope=\"row\" "
+        "data-commit=\"%s\" data-target=\"%s\" "
         "data-way=\"%s\" data-run=\"%s\" title=\"%s\">"
         "<span class=\"utarget ut-%s\">%s</span> "
         "<span class=\"uhash\">%s</span> "
@@ -3294,7 +3382,7 @@ def _unified_row_label_html(catalog, run, prev_run, stock_row):
         "<span class=\"udelta%s\">%s</span> "
         "<span class=\"uparity\">%s</span>"
         "<span class=\"usummary\" hidden>%s</span>"
-        "</div>"
+        "</th>"
         % (html.escape(run.get("commit", ""), quote=True),
            html.escape(run.get("target", ""), quote=True),
            html.escape(run.get("way", ""), quote=True),
@@ -3313,8 +3401,8 @@ def _unified_row_label_html(catalog, run, prev_run, stock_row):
            html.escape(summary)))
 
 
-def _unified_ruler_html(catalog):
-    """Shared directory-band ruler: spacer + proportional band labels."""
+def _unified_ruler_bands_html(catalog):
+    """Proportional directory-band spans for the shared table-head ruler."""
     sizes = band_sizes(catalog)
     spans = []
     for order, bid, count in sizes:
@@ -3323,23 +3411,65 @@ def _unified_ruler_html(catalog):
             "<span class=\"useg\" style=\"flex:%d 1 0\" title=\"%s: %d tests\">"
             "%s</span>" % (max(1, count), html.escape("%s" % bid),
                             count, html.escape(label)))
+    return "".join(spans)
+
+
+def _unified_way_head_html(key, pill_text):
+    """Clean way header row: sticky left way title + parity pill.
+
+    Semantic ``<tr class="uway-row">`` whose emphasis comes from CSS,
+    never from literal ``===``/``---`` runs.  The right strip cell is
+    an empty filler so the header spans the same two columns as every
+    run row and scrolls with them.
+    """
+    flag = WAY_GROUP_FLAGS.get(key, "")
     return (
-        "<div class=\"urow uruler\" aria-hidden=\"true\">"
-        "<div class=\"uleft uruler-spacer\">test \u2192</div>"
-        "<div class=\"uright uruler-bands\">%s</div>"
-        "</div>" % "".join(spans))
+        "<tr class=\"uway-row\" data-waygroup=\"%s\">"
+        "<th class=\"u-sticky uway-head\" scope=\"row\">"
+        "<span class=\"wayname\">%s</span>"
+        "<span class=\"wayflag\">%s</span>"
+        "<span class=\"upill\">%s</span></th>"
+        "<td class=\"u-strip uway-fill\" aria-hidden=\"true\"></td></tr>"
+        % (html.escape(key, quote=True),
+           html.escape(way_group_title(key)),
+           html.escape(flag),
+           html.escape(pill_text)))
 
 
-def _unified_row_html(catalog, run, prev_run, stock_row, key, ncols):
-    """One self-contained grid row: label cell + its own 1px canvas."""
+def _unified_stock_missing_html(sample_way):
+    """Clean muted placeholder row when a way has no stock baseline yet."""
+    return (
+        "<tr class=\"urow ustock-missing\" data-stock=\"missing\">"
+        "<th class=\"u-sticky urowlabel\">"
+        "<span class=\"utarget ut-none\">stock-ghc-oracle / %s</span> "
+        "<span class=\"umuted\">not yet ingested \u2014 "
+        "awaiting stock baseline</span></th>"
+        "<td class=\"u-strip\"><div class=\"uawait\" "
+        "title=\"No stock-ghc-oracle run ingested for this way yet\">"
+        "awaiting stock baseline</div></td></tr>"
+        % html.escape(str(sample_way)))
+
+
+def _unified_row_html(catalog, run, prev_run, stock_row, key, ncols,
+                      extra_cls=""):
+    """One table row: sticky label cell + its own 1px-tall canvas.
+
+    *extra_cls* tints the stock reference rows (``is-stock``) and marks
+    the first JVM row below the stock block (``u-stock-divide``), whose
+    ``1px dashed var(--border-strong)`` top border is the stock/JVM
+    separator.  The canvas paints exactly one pixel per test with
+    smoothing disabled (``height="1"`` + pixelated rendering + zero
+    vertical blending), so bars can never misalign by one row.
+    """
     width = max(1, ncols)
     return (
-        "<div class=\"urow\" data-run=\"%s\">%s"
-        "<div class=\"uright\">"
+        "<tr class=\"urow%s\" data-run=\"%s\">%s"
+        "<td class=\"u-strip\">"
         "<canvas class=\"ucanvas ucanvas1\" height=\"1\" width=\"%d\" "
         "data-run=\"%s\" data-waygroup=\"%s\"></canvas>"
-        "</div></div>"
-        % (html.escape(run.get("run_id", ""), quote=True),
+        "</td></tr>"
+        % (extra_cls,
+           html.escape(run.get("run_id", ""), quote=True),
            _unified_row_label_html(catalog, run, prev_run, stock_row),
            width,
            html.escape(run.get("run_id", ""), quote=True),
@@ -3349,27 +3479,37 @@ def _unified_row_html(catalog, run, prev_run, stock_row, key, ncols):
 def unified_section_html(catalog, runs_data):
     """Server-rendered unified all-ways matrix section (static first paint).
 
-    Lane 51 layout: every run is its own self-contained CSS Grid row
-    (``.urow``: 320px label cell + fluid canvas cell) carrying exactly
-    one ``<canvas height="1">``.  Rows can never drift out of vertical
-    alignment because there is no shared side-by-side gutter and no
-    multi-row canvas.  Stock rows render above a crisp 1px dashed
-    ``.ubasedivider``; groups without an ingested stock baseline render
-    an honest ``.ustock-missing`` placeholder row above that divider.
-    Every row label carries target pill, short SHA, PASS count,
-    longitudinal delta and stock parity plus the verbatim
-    ``summary_text`` hover payload; the per-row canvases are painted by
+    Single synchronized layout: ONE ``<div class="umatrix-scroll">``
+    outer horizontal scroll container wraps ONE ``<table
+    class="umatrix-tbl">`` holding every way section.  The ``<thead>``
+    carries the sticky corner cell plus the shared directory-band
+    ruler; each way gets a ``<tbody>`` with a clean ``<tr
+    class="uway-row">`` header (sticky way title + parity pill, never
+    literal ``===``/``---``) followed by one ``<tr class="urow">`` per
+    run (sticky ``<th class="u-sticky">`` label + ``<td
+    class="u-strip">`` with that run's own ``<canvas height="1">``).
+    Because ruler and bars share the strip column, zooming sets the
+    column width once and everything scrolls horizontally in lockstep
+    while labels stay pinned.  Stock rows sit atop each way; ways
+    without an ingested stock baseline render an honest
+    ``.ustock-missing`` placeholder row; the first JVM row below the
+    stock block carries ``.u-stock-divide`` (crisp ``1px dashed
+    var(--border-strong)`` top border).  Every label carries target
+    pill, short SHA, PASS count, longitudinal delta and stock parity
+    plus the uniform hover payload; per-row canvases are painted by
     the viewer script over the shared column order with smoothing off.
     """
     ncols = len(catalog.get("tests", []))
     parts = [
         "<section id=\"unifiedMatrix\" class=\"card\">\n"
         "<h2>All Ways, All Targets — Unified Longitudinal Matrix</h2>\n"
-        "<p class=\"hint\">Every row shares the same horizontal test "
-        "column: hovering a column draws a hairline across all rows of "
-        "that way card and reports Stock vs Temurin vs Graal for that "
-        "way. Within each way the stock-ghc-oracle baseline rows pin "
-        "above the dashed divider; JVM rows follow chronologically.</p>\n"
+        "<p class=\"hint\">One table, one horizontal scroll: the shared "
+        "directory-band ruler and every bar across all ways scroll "
+        "together while the left labels stay pinned. Hovering a column "
+        "draws a hairline across all rows and reports Stock vs Temurin "
+        "vs Graal for that way. Within each way the stock-ghc-oracle "
+        "baseline rows pin above the dashed divider; JVM rows follow "
+        "chronologically.</p>\n"
         "<div class=\"uzoom\" role=\"group\" aria-label=\"Unified matrix "
         "horizontal zoom\">"
         "<button class=\"segbtn on\" data-uzoom=\"1\" aria-pressed=\"true\" "
@@ -3377,59 +3517,62 @@ def unified_section_html(catalog, runs_data):
         "<button class=\"segbtn\" data-uzoom=\"2\" aria-pressed=\"false\" "
         "title=\"Double horizontal width (scroll)\">2x</button> "
         "<button class=\"segbtn\" data-uzoom=\"4\" aria-pressed=\"false\" "
-        "title=\"Quadruple horizontal width (scroll)\">4x</button></div>\n"]
+        "title=\"Quadruple horizontal width (scroll)\">4x</button></div>\n"
+        "<div class=\"umatrix-scroll\">\n"
+        "<table class=\"umatrix-tbl\" data-zoom=\"1\">\n"
+        "<colgroup><col class=\"u-col-label\">"
+        "<col class=\"u-col-strip\"></colgroup>\n"
+        "<thead><tr class=\"uhead-row\">"
+        "<th class=\"u-corner u-sticky\" scope=\"col\">test \u2192</th>"
+        "<td class=\"u-ruler-cell\">"
+        "<div class=\"uruler-bands\" role=\"presentation\">%s</div>"
+        "</td></tr></thead>\n" % _unified_ruler_bands_html(catalog)]
     for key, rows in unified_way_groups(runs_data):
-        flag = WAY_GROUP_FLAGS.get(key, "")
-        parts.append(
-            "<div class=\"waygroup\" data-waygroup=\"%s\">\n"
-            "<div class=\"wayband\"><span class=\"wayname\">%s</span>"
-            "<span class=\"wayflag\">%s</span></div>\n"
-            % (html.escape(key, quote=True),
-               html.escape(way_group_title(key)),
-               html.escape(flag)))
         stock = [r for r in rows if r.get("target") == "stock-ghc-oracle"]
         rest = [r for r in rows if r.get("target") != "stock-ghc-oracle"]
         latest_stock = unified_group_stock(rows)
+        # Way header parity pill: latest JVM row vs the way stock
+        # baseline (or an honest no-baseline note).
+        if latest_stock is not None and rest:
+            newest = max(rest, key=lambda r: (
+                r.get("timestamp", ""), r.get("commit", ""),
+                r.get("run_id", "")))
+            _p, _d, _par, _den = unified_row_stat(
+                catalog, newest, None, latest_stock)
+            pill = ("%.1f%% of stock" % _par) if _par is not None else \
+                "no stock baseline"
+        else:
+            pill = "no stock baseline"
+        parts.append("<tbody data-waygroup=\"%s\">\n"
+                     % html.escape(key, quote=True))
+        parts.append(_unified_way_head_html(key, pill))
         prev_by_facet = {}
-        parts.append("<div class=\"wayrows\" data-waygroup=\"%s\" "
-                     "data-zoom=\"1\">\n" % html.escape(key, quote=True))
-        parts.append(_unified_ruler_html(catalog))
         if stock:
             # Stock reference rows share the per-row renderer so label
-            # and canvas cells always stay in the same grid row; the
+            # and canvas cells always stay in the same table row; the
             # ``is-stock`` tint marks the reference block.
             for run in stock:
                 facet = (run.get("target"), run.get("way"))
-                row = _unified_row_html(
+                parts.append(_unified_row_html(
                     catalog, run, prev_by_facet.get(facet), None, key,
-                    ncols)
-                parts.append(row.replace('class="urow"',
-                                         'class="urow is-stock"', 1))
+                    ncols, extra_cls=" is-stock"))
                 prev_by_facet[facet] = run
         else:
-            sample_way = rows[0].get("way", key)
             parts.append(
-                "<div class=\"urow ustock-missing\" data-stock=\"missing\">"
-                "<div class=\"uleft urowlabel\">"
-                "<span class=\"utarget ut-none\">stock-ghc-oracle / %s</span> "
-                "<span class=\"umuted\">not yet ingested \u2014 "
-                "awaiting stock baseline</span></div>"
-                "<div class=\"uright\"><div class=\"uawait\" "
-                "title=\"No stock-ghc-oracle run ingested for this way yet\">"
-                "awaiting stock baseline</div></div></div>"
-                % html.escape(str(sample_way)))
-        parts.append(
-            "<div class=\"urow ubasedivider\" aria-hidden=\"true\">"
-            "<div class=\"uleft\"></div>"
-            "<div class=\"uright\"><div class=\"udash\"></div></div></div>")
+                _unified_stock_missing_html(rows[0].get("way", key)))
+        first_jvm = True
         for run in rest:
             facet = (run.get("target"), run.get("way"))
+            # The crisp dashed stock/JVM separator lives on the first
+            # JVM row itself (border on the row, not a spacer row).
+            extra = " u-stock-divide" if first_jvm else ""
+            first_jvm = False
             parts.append(_unified_row_html(
                 catalog, run, prev_by_facet.get(facet), latest_stock,
-                key, ncols))
+                key, ncols, extra_cls=extra))
             prev_by_facet[facet] = run
-        parts.append("</div>\n</div>\n")
-    parts.append("</section>\n")
+        parts.append("</tbody>\n")
+    parts.append("</table>\n</div>\n</section>\n")
     return "".join(parts)
 
 
@@ -3871,20 +4014,30 @@ def render_html(catalog, runs_data, title="Testsuite pixel matrix",
            ".segbtn.on{background:#14532d;color:#dcfce7;border-color:#22c55e}\n"
            "#unifiedMatrix{margin:0 0 12px}\n"
            "#unifiedMatrix h2{font-size:15px;margin:0 0 4px}\n"
-           ".waygroup{margin:14px 0 6px}\n"
-           ".wayband{font-weight:700;font-size:13px;color:var(--text-primary);"
-           "background:var(--border-hairline);border:1px solid var(--border-strong);"
-           "border-radius:8px;padding:6px 10px;margin:0 0 6px}\n"
-           ".wayband .wayflag{font-weight:400;font-size:11px;color:var(--text-secondary);margin-left:8px}\n"
-           ".wayrows{display:flex;flex-direction:column;gap:0}\n"
-           ".urow{display:grid;grid-template-columns:320px minmax(0,1fr);align-items:center;gap:10px;min-height:22px}\n"
-           ".urow .uleft{min-width:0;overflow:hidden}\n"
-           ".urow .uright{min-width:0;overflow-x:auto;overflow-y:hidden}\n"
-           ".uruler{min-height:18px;color:var(--text-muted)}\n"
-           ".uruler-spacer{font-size:10px;text-align:right;padding-right:10px}\n"
+           ".umatrix-scroll{overflow-x:auto;max-width:100%;border:1px solid var(--border-hairline);border-radius:8px}\n"
+           ".umatrix-tbl{--u-zoom:1;width:calc(var(--u-zoom, 1) * 100%);min-width:100%;"
+           "border-collapse:separate;border-spacing:0;table-layout:fixed}\n"
+           ".umatrix-tbl .u-col-label{width:320px}\n"
+           ".umatrix-tbl .u-sticky{position:sticky;left:0;width:320px;min-width:320px;"
+           "background:var(--bg-surface);z-index:2;border-right:1px solid var(--border-hairline)}\n"
+           ".u-corner.u-sticky{z-index:4;font-size:10px;color:var(--text-muted);font-weight:400;"
+           "text-align:right;padding:4px 10px 4px 4px}\n"
+           ".uhead-row .u-ruler-cell{padding:2px 0;vertical-align:middle}\n"
+           ".uhead-row .u-sticky{background:var(--bg-surface)}\n"
+           ".uway-row .uway-head{font-weight:700;font-size:13px;color:var(--text-primary);"
+           "text-align:left;padding:8px 10px}\n"
+           ".uway-row .uway-fill{background:var(--border-hairline)}\n"
+           ".uway-row .wayflag{font-weight:400;font-size:11px;color:var(--text-secondary);margin-left:8px}\n"
+           ".uway-row .upill{display:inline-block;font-size:10px;font-weight:700;border-radius:999px;"
+           "padding:0 8px;margin-left:8px;background:var(--border-hairline);color:var(--text-primary)}\n"
+           ".umatrix-tbl tbody{margin:0}\n"
+           "tr.urow > th, tr.urow > td{padding:1px 0;vertical-align:middle}\n"
+           "tr.uway-row > th, tr.uway-row > td{padding:0}\n"
+           "tr.u-stock-divide > th, tr.u-stock-divide > td{border-top:1px dashed var(--border-strong)}\n"
            ".uruler-bands{display:flex;width:100%;font-size:10px;white-space:nowrap;overflow:hidden}\n"
            ".uruler-bands .useg{overflow:hidden;text-overflow:ellipsis;border-left:1px solid var(--border-hairline);padding:0 4px}\n"
            ".urowlabel{font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:10px;"
+           "font-weight:400;text-align:left;"
            "font-variant-numeric:tabular-nums;white-space:nowrap;overflow:hidden;"
            "text-overflow:ellipsis;color:var(--text-primary)}\n"
            ".urowlabel .ulabel{color:var(--text-secondary)}\n"
@@ -3892,7 +4045,7 @@ def render_html(catalog, runs_data, title="Testsuite pixel matrix",
            ".urowlabel .uparity{color:var(--text-muted)}\n"
            ".urowlabel .udelta.up{color:#4ade80}\n"
            ".urowlabel .udelta.down{color:#f87171}\n"
-           ".urow.is-stock .uleft{background:rgba(163,230,53,0.08);border-radius:6px}\n"
+           ".urow.is-stock > th{background:rgba(163,230,53,0.08)}\n"
            ".utarget{display:inline-block;font-size:9px;font-weight:700;border-radius:999px;padding:0 7px;margin-right:4px;vertical-align:1px}\n"
            ".ut-stock{background:#a3e635;color:#0b1120}\n"
            ".ut-temurin{background:#38bdf8;color:#0b1120}\n"
@@ -3903,8 +4056,6 @@ def render_html(catalog, runs_data, title="Testsuite pixel matrix",
            ".ucanvas1{display:block;height:16px;width:100%;image-rendering:pixelated;image-rendering:crisp-edges;"
            "border:1px solid var(--border-hairline);border-radius:4px;cursor:crosshair}\n"
            ".ucanvas{image-rendering:pixelated}\n"
-           ".ubasedivider{min-height:7px}\n"
-           ".ubasedivider .udash{border-top:1px dashed var(--border-strong);height:0;margin:3px 0}\n"
            ".ustock-missing .uawait{height:16px;line-height:16px;font-size:10px;color:var(--text-muted);"
            "border:1px solid var(--border-hairline);border-radius:4px;padding:0 8px;white-space:nowrap;overflow:hidden;"
            "background:repeating-linear-gradient(45deg,transparent,transparent 6px,rgba(148,163,184,0.12) 6px,rgba(148,163,184,0.12) 8px)}\n"
