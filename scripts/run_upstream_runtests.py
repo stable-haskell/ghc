@@ -47,6 +47,7 @@ import hashlib
 import json
 import os
 import re
+import shlex
 import shutil
 import subprocess
 import sys
@@ -56,6 +57,25 @@ from pathlib import Path
 HERE = Path(__file__).resolve().parent
 REPO = HERE.parent
 DEFAULT_CATALOG = REPO / "docs" / "testing" / "testsuite-catalog.json"
+
+# Canonical 8-variant keys (single source: scripts/compiler_variants.py).
+# The guarded import keeps this standalone runner working when executed
+# from any cwd (script dir is sys.path[0]) or exec_module'd by tests after
+# testsuite_pixel_matrix (which puts scripts/ on sys.path); the literal
+# fallback is byte-identical to the registry and pinned by the variants
+# triad (runner keys == pixel-matrix keys == registry keys).
+try:
+    from compiler_variants import VARIANT_BY_KEY as _VARIANT_BY_KEY
+except ImportError:  # pragma: no cover - registry always ships beside us
+    try:
+        from scripts.compiler_variants import (  # type: ignore[no-redef]
+            VARIANT_BY_KEY as _VARIANT_BY_KEY)
+    except ImportError:
+        _VARIANT_BY_KEY = {}
+CANONICAL_VARIANT_KEYS = (
+    frozenset(_VARIANT_BY_KEY)
+    or frozenset({"stock", "stock-stable-ghc", "ghc-ng-ncg", "ghc-ng-llvm",
+                  "temurin-jar", "temurin-ncg", "temurin-llvm", "graal-jar"}))
 
 # Profiling ways (CCS Slice 7+1): accepted by ``--way`` and passed
 # straight through to the upstream driver, which owns their
@@ -83,10 +103,27 @@ WAY_ALIASES = {
 # ``testsuite_pixel_matrix.py``).
 MANAGED_TARGET_PREFIXES = ("jvm", "clr", "wasm", "llvm")
 
+# Canonical jar-backend variant keys: the ``temurin-jar``/``graal-jar``
+# test executables are JVM bytecode and cannot run directly, so they are
+# managed even though no ``MANAGED_TARGET_PREFIXES`` prefix matches them
+# (native ``temurin-ncg``/``temurin-llvm`` stay unmanaged: their test
+# executables run directly on the host).
+JAR_BACKEND_VARIANT_KEYS = frozenset({"temurin-jar", "graal-jar"})
+
+# Matrix target labels with committed test/viewer coverage that predate
+# the canonical 8-variant scheme (kept accepted so stock-oracle and
+# earlier JVM-lane runs keep ingesting verbatim; new runs should use a
+# canonical variant key).  Mirrored by ``FROM_RUNTTESTS_ACTIVE_TARGETS``
+# in ``testsuite_pixel_matrix.py``; the variants triad pins both sets.
+FROM_RUNTTESTS_ACTIVE_TARGETS = frozenset(
+    {"stock-ghc-oracle", "jvm", "jvm-temurin", "jvm-graal"})
+
 
 def is_managed_target(target) -> bool:
     """True for non-NCG targets where ``optasm`` must not imply asm."""
-    return str(target or "").startswith(MANAGED_TARGET_PREFIXES)
+    text = str(target or "")
+    return (text.startswith(MANAGED_TARGET_PREFIXES)
+            or text in JAR_BACKEND_VARIANT_KEYS)
 
 
 def normalize_way(way):
@@ -145,6 +182,76 @@ def check_way_for_target(way, target):
             "(-O1) instead (optasm implies emitted native assembly)"
             % (target,))
     return way
+
+
+def validate_variant_target(target):
+    """Fail closed on legacy/unknown ``--target`` keys.
+
+    Accepted: the 8 canonical compiler-variant keys
+    (``scripts/compiler_variants.py``) plus the active pre-canonical
+    matrix labels in :data:`FROM_RUNTTESTS_ACTIVE_TARGETS` (stock-oracle
+    and earlier JVM-lane runs keep ingesting verbatim).  Anything else
+    -- stale matrix labels (``jvm-temurin25``), bare host/backend words
+    (``temurin``), or typos -- raises ``SystemExit`` naming the accepted
+    vocabulary, so a variant run can never ingest under a
+    non-comparable label.  Returns the target unchanged.
+    """
+    if target in CANONICAL_VARIANT_KEYS or target in FROM_RUNTTESTS_ACTIVE_TARGETS:
+        return target
+    raise SystemExit(
+        "unknown --target %r: want a canonical variant key (%s) or an "
+        "active matrix label (%s); see scripts/compiler_variants.py"
+        % (target, ", ".join(sorted(CANONICAL_VARIANT_KEYS)),
+           ", ".join(sorted(FROM_RUNTTESTS_ACTIVE_TARGETS))))
+
+
+def needs_target_wrapper(target) -> bool:
+    """True when test executables need the JVM launcher wrapper.
+
+    Managed/cross targets (canonical jar backends ``temurin-jar`` /
+    ``graal-jar`` plus legacy ``jvm*``/``clr*``/``wasm*``/``llvm*``
+    labels) cannot execute test binaries directly; native targets run
+    them unmodified (no ``-o <exe>`` launcher hacks on any target).
+    """
+    return is_managed_target(target)
+
+
+# Driver-side launcher for managed/cross targets (owned by Slot 9; this
+# runner only references its path, never modifies it).
+TARGET_WRAPPER_FILENAME = "ghc_testsuite_target_wrapper.py"
+
+
+def resolve_target_wrapper(target, explicit, python):
+    """Shell command launching managed-target test executables (or ``""``).
+
+    Returns ``shlex.join([python, "-B", wrapper])`` for targets needing
+    the wrapper (:func:`needs_target_wrapper`), ``""`` for native
+    targets (clean direct execution).  ``explicit`` (``--target-wrapper``)
+    overrides the repo-sibling default; a needed-but-missing wrapper
+    file raises ``SystemExit`` (fail closed: executing JVM bytecode
+    directly would fail every test opaquely).
+
+    Note [Why both wrapper channels]
+    ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+    Upstream ``testsuite/driver/runtests.py`` applies ``--config`` via
+    ``setattr`` but then unconditionally assigns
+    ``config.target_wrapper = args.target_wrapper`` (the flag defaults
+    to ``None``), so a bare ``--config target_wrapper=...`` is wiped
+    before any test runs.  The runner therefore forwards the identical
+    command through BOTH the ``--target-wrapper`` flag (the effective
+    channel, same as ``scripts/ghc_testsuite_run.py``) and the
+    ``--config target_wrapper=`` declaration (the config-channel record):
+    ``--dry-run`` shows both, and the executed driver honors the flag.
+    """
+    if not needs_target_wrapper(target):
+        return ""
+    wrapper = Path(explicit) if explicit else HERE / TARGET_WRAPPER_FILENAME
+    if not wrapper.is_file():
+        raise SystemExit(
+            "managed target %r needs the target wrapper at %s "
+            "(pass --target-wrapper or restore %s)"
+            % (target, wrapper, TARGET_WRAPPER_FILENAME))
+    return shlex.join([python, "-B", str(wrapper)])
 
 
 def validate_only_names(names):
@@ -535,6 +642,12 @@ def build_argv(args, facts, tools):
              "--threads", str(args.threads),
              "--junit", args.junit,
              "--summary-file", args.summary_file]
+    wrapper_cmd = (tools or {}).get("target_wrapper") or ""
+    if wrapper_cmd:
+        # See Note [Why both wrapper channels]: the flag is the
+        # effective channel, the --config the config-channel record.
+        argv += ["--target-wrapper", wrapper_cmd,
+                 "--config", "target_wrapper=%s" % wrapper_cmd]
     for name in args.only or []:
         argv += ["--only", name]
     # Paths travel via --config (setattr); -e is exec'd Python where a
@@ -684,7 +797,19 @@ def parse_args(argv=None):
                         help="testsuite catalog for --ingest-into")
     parser.add_argument("--target", default="stock-ghc-oracle",
                         help="matrix target label for --ingest-into "
-                             "(default: stock-ghc-oracle)")
+                             "(default: stock-ghc-oracle; accepts the 8 "
+                             "canonical variant keys stock, "
+                             "stock-stable-ghc, ghc-ng-ncg, ghc-ng-llvm, "
+                             "temurin-jar, temurin-ncg, temurin-llvm, "
+                             "graal-jar plus stock-ghc-oracle/jvm/"
+                             "jvm-temurin/jvm-graal; managed/cross "
+                             "targets forward --config target_wrapper=)")
+    parser.add_argument("--target-wrapper", default=None,
+                        help="target wrapper script for managed/cross "
+                             "targets (default: the repo-sibling "
+                             "ghc_testsuite_target_wrapper.py run under "
+                             "the driver python; must exist when "
+                             "--target needs it)")
     parser.add_argument("--commit", default="UNKNOWN",
                         help="implementation commit for --ingest-into")
     return parser.parse_args(argv)
@@ -856,6 +981,7 @@ def main(argv=None) -> int:
         args.way = args.only_way
     args.way = normalize_way(args.way)
     validate_way(args.way)
+    args.target = validate_variant_target(args.target)
     check_way_for_target(args.way, args.target)
     args.only = validate_only_names(args.only)
     if args.shard is not None:
@@ -903,6 +1029,8 @@ def main(argv=None) -> int:
     tools = {
         "ghc_pkg": ghc_pkg,
         "timeout_prog": timeout_prog,
+        "target_wrapper": resolve_target_wrapper(
+            args.target, args.target_wrapper, python),
         "haddock": resolve_tool("haddock", args.hc, ghc_pkg, args.haddock),
         "hp2ps": resolve_tool("hp2ps", args.hc, ghc_pkg, args.hp2ps),
         "hpc": resolve_tool("hpc", args.hc, ghc_pkg, args.hpc),

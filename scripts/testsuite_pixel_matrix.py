@@ -30,6 +30,55 @@ from pathlib import Path
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 from testsuite_t_parser import parse_t_file  # noqa: E402
+
+# Canonical 8-variant keys (single source: scripts/compiler_variants.py,
+# same guarded pattern as scripts/run_upstream_runtests.py).  The literal
+# fallback is byte-identical to the registry and pinned by the variants
+# triad (runner keys == pixel-matrix keys == registry keys).
+try:
+    from compiler_variants import VARIANT_BY_KEY as _VARIANT_BY_KEY
+except ImportError:  # pragma: no cover - registry always ships beside us
+    _VARIANT_BY_KEY = {}
+CANONICAL_VARIANT_KEYS = (
+    frozenset(_VARIANT_BY_KEY)
+    or frozenset({"stock", "stock-stable-ghc", "ghc-ng-ncg", "ghc-ng-llvm",
+                  "temurin-jar", "temurin-ncg", "temurin-llvm", "graal-jar"}))
+
+# Matrix target labels with committed test/viewer coverage that predate
+# the canonical 8-variant scheme (stock-oracle and earlier JVM-lane runs
+# keep ingesting verbatim; new runs should use a canonical variant key).
+# Mirrored by ``FROM_RUNTTESTS_ACTIVE_TARGETS`` in
+# ``scripts/run_upstream_runtests.py``; the variants triad pins both sets.
+FROM_RUNTTESTS_ACTIVE_TARGETS = frozenset(
+    {"stock-ghc-oracle", "jvm", "jvm-temurin", "jvm-graal"})
+
+
+def resolve_runtests_target(target):
+    """Validate a ``--from-runtests --target`` to its stored matrix label.
+
+    Accepted keys ingest verbatim (canonical variant keys keep their
+    exact variant identity; active pre-canonical labels stay comparable
+    for the stock-oracle and earlier JVM-lane baselines), so the JUnit +
+    summary evidence flows through the identical classification and
+    ``SUMMARY`` rendering path on all 8 variants.  Stale matrix labels
+    (remaining :data:`TARGETS` members such as ``jvm-temurin25``) and
+    unknown keys raise ``ValueError`` instead of landing on a
+    non-comparable facet.
+    """
+    if (target in CANONICAL_VARIANT_KEYS
+            or target in FROM_RUNTTESTS_ACTIVE_TARGETS):
+        return target
+    if target in TARGETS:
+        raise ValueError(
+            "legacy matrix target %r: re-run ingestion with its canonical "
+            "compiler variant key (one of: %s); see "
+            "scripts/compiler_variants.py"
+            % (target, ", ".join(sorted(CANONICAL_VARIANT_KEYS))))
+    raise ValueError(
+        "unknown --from-runtests target %r: want a canonical variant key "
+        "(%s) or an active matrix label (%s)"
+        % (target, ", ".join(sorted(CANONICAL_VARIANT_KEYS)),
+           ", ".join(sorted(FROM_RUNTTESTS_ACTIVE_TARGETS))))
 try:
     from scripts.dashboard_chrome import (
         chrome_css as _chrome_css,
@@ -1109,6 +1158,7 @@ def ingest_runtests(junit_path, by_id, summary_path=None, target="jvm",
     """
     if not target or not way:
         raise ValueError("--from-runtests requires --target and --way")
+    target = resolve_runtests_target(target)
     by_name = {}
     for tid, test in by_id.items():
         by_name.setdefault(test.get("n", ""), []).append(tid)
