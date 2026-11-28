@@ -37,6 +37,9 @@ SHA_P_BCPROV = "1" * 64
 SHA_P_COMPILER = "2" * 64
 SHA_P_RTS = "3" * 64
 
+#: Canonical key order: every object level sorts keys by code point, so
+#: the top level is fully alphabetical (the Java discovery reader parses
+#: canonical JSON only and refuses unsorted keys or any whitespace).
 EXPECTED_KEY_ORDER = [
     "archive",
     "classes",
@@ -45,9 +48,9 @@ EXPECTED_KEY_ORDER = [
     "frontend_sha256",
     "index",
     "licenses",
+    "link_metadata",
     "manifest",
     "producer",
-    "link_metadata",
     "producer_inputs",
     "producer_receipt_sha256",
     "profile",
@@ -152,8 +155,12 @@ class EmitBootArchiveManifestTests(unittest.TestCase):
             out_path = os.path.join(tmp, "boot-archive-manifest.json")
             with open(out_path, "rb") as handle:
                 raw = handle.read()
-            self.assertTrue(raw.endswith(b"\n"))
+            # Canonical JSON: no whitespace outside strings and no
+            # trailing newline, exactly what the Java discovery reader
+            # (ghcjvm.rts.Json) parses.
+            self.assertNotIn(b"\n", raw)
             self.assertNotIn(b"\r", raw)
+            self.assertNotIn(b" ", raw)
             manifest = json.loads(raw.decode("utf-8"))
             self.assertEqual(list(manifest.keys()), EXPECTED_KEY_ORDER)
             self.assertEqual(manifest["manifest"], "boot-archive-manifest/2")

@@ -38,8 +38,11 @@ refuses; licenses are sorted by name with unique names; producer inputs must be
 exactly ``{compiler.jar, rts.jar, bcprov.jar}`` (sorted by name, unique);
 profile is a string-pair object; toolchain is ``{ghc_version, jdk_profile}``.
 Any malformed input, empty docs, or inventory violation refuses loudly
-(exit 2, stderr) and writes nothing. Output is deterministic (fixed key order,
-LF endings, atomic write).
+(exit 2, stderr) and writes nothing. Output is deterministic canonical JSON
+(sorted keys at every level, no whitespace, no trailing newline, atomic
+write): exactly the contract the Java discovery reader
+(``ghcjvm.rts.Json``) parses, which refuses whitespace, unsorted keys,
+and non-canonical escapes.
 """
 
 from __future__ import annotations
@@ -64,15 +67,60 @@ MANIFEST_KEYS = [
     "frontend_sha256",
     "index",
     "licenses",
+    "link_metadata",
     "manifest",
     "producer",
-    "link_metadata",
     "producer_inputs",
     "producer_receipt_sha256",
     "profile",
     "toolchain",
     "writer_version",
 ]
+
+
+def canonical_dumps(value: object) -> str:
+    """Render canonical JSON: sorted keys, no whitespace, canonical escapes.
+
+    The Java discovery reader (``ghcjvm.rts.Json``) parses manifests as
+    canonical JSON only: ASCII whitespace outside strings, unsorted or
+    duplicate keys, and non-canonical escapes all refuse. ``json.dumps``
+    cannot spell this contract (indented output, ``\\n``/``\\t``
+    shorthand escapes), so the emitter renders manifests with this
+    exact encoder instead: objects sort keys by code point, strings
+    escape only ``\\"``, ``\\\\``, and ``\\u00xx`` (lowercase, control
+    characters only), and the only values are strings, booleans,
+    lists, and objects. Anything else refuses rather than guessing.
+    """
+    if isinstance(value, str):
+        out = ['"']
+        for ch in value:
+            code = ord(ch)
+            if ch == '"':
+                out.append('\\"')
+            elif ch == '\\':
+                out.append('\\\\')
+            elif code < 0x20:
+                out.append('\\u%02x%02x' % (0, code))
+            else:
+                out.append(ch)
+        out.append('"')
+        return ''.join(out)
+    if value is True:
+        return 'true'
+    if value is False:
+        return 'false'
+    if isinstance(value, dict):
+        items = sorted(value.items(), key=lambda item: item[0])
+        return '{' + ','.join(
+            canonical_dumps(key) + ':' + canonical_dumps(item_value)
+            for key, item_value in items
+        ) + '}'
+    if isinstance(value, (list, tuple)):
+        return '[' + ','.join(canonical_dumps(item) for item in value) + ']'
+    raise SystemExit(
+        "emit_boot_archive_manifest: refusing: manifest holds a "
+        f"non-JSON-scalar value of type {type(value).__name__}"
+    )
 
 MANIFEST_ENTRY = "META-INF/MANIFEST.MF"
 LINK_SUFFIX = ".link.json"
@@ -343,10 +391,13 @@ def main(argv: list[str] | None = None) -> int:
         refuse("profile tuple holds duplicate keys")
     profile.sort(key=lambda row: row[0])
 
-    # Fixed key order (MANIFEST_KEYS); nested orders mirror renderFixture:
-    # docs rows as {"path","sha256"}, licenses and producer_inputs rows as
-    # {"name","sha256"}, classes and link_metadata as plain name strings,
-    # producer as {"kind","bootstrap_only"}, toolchain as
+    # Canonical rendering (see canonical_dumps): every object sorts
+    # keys by code point and no whitespace is emitted, exactly the
+    # contract the Java discovery reader parses. Fixed key order
+    # (MANIFEST_KEYS, already sorted); nested orders: docs rows as
+    # {"path","sha256"}, licenses and producer_inputs rows as
+    # {"name","sha256"}, classes and link_metadata as plain name
+    # strings, producer as {"bootstrap_only","kind"}, toolchain as
     # {"ghc_version","jdk_profile"}.
     manifest = {
         "archive": {"path": archive, "sha256": archive_sha},
@@ -356,9 +407,9 @@ def main(argv: list[str] | None = None) -> int:
         "frontend_sha256": frontend_sha,
         "index": {"path": index_json, "sha256": index_sha},
         "licenses": [{"name": name, "sha256": sha} for name, sha in licenses],
+        "link_metadata": links,
         "manifest": SCHEMA_TAG,
         "producer": {"kind": args.producer, "bootstrap_only": True},
-        "link_metadata": links,
         "producer_inputs": [{"name": name, "sha256": sha} for name, sha in producer_inputs],
         "producer_receipt_sha256": receipt_sha,
         "profile": {key: value for key, value in profile},
@@ -368,7 +419,7 @@ def main(argv: list[str] | None = None) -> int:
     assert list(manifest.keys()) == MANIFEST_KEYS, "manifest key order drift"
     assert "executable_entry" not in manifest and "main_class" not in manifest
 
-    text = json.dumps(manifest, indent=2, ensure_ascii=False) + "\n"
+    text = canonical_dumps(manifest)
     parent = os.path.dirname(os.path.abspath(args.out))
     fd, tmp_name = tempfile.mkstemp(dir=parent, prefix=".boot-archive-manifest-", suffix=".tmp")
     try:

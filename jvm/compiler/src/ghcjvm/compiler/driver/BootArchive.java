@@ -26,14 +26,20 @@ import java.util.Optional;
  * to the producing toolchain ({@code producer_inputs} for
  * {@code compiler.jar}, {@code rts.jar}, {@code bcprov.jar}). The
  * archive carries only {@code hs/**} classes plus their {@code
- * .link.json} records (no entry record, no manifest), so merging it
- * with a thin user-only program jar reproduces the full-compile
- * fat jar byte for byte at the default JSTG spec (same inputs,
- * same deterministic writer, sorted entries, pinned times); at
- * {@code -O0} the merged artifact pairs optimized boot classes
- * with unoptimized user classes, exactly GHC's own model of
- * linking {@code -O0} code against the prebuilt optimized
- * libraries. Reuse is never assumed: any missing, unreadable,
+ * .link.json} records (no entry record, no manifest), all in
+ * full emission (no per-program pruning: the snapshot is shared
+ * across entries, so entry-rooted reachable pruning cannot
+ * apply). Merging it with a thin user-only program jar therefore
+ * yields the same entry behavior as the ordinary full compile,
+ * but not byte-identical bytes wherever the legacy lane's
+ * reachable emission drops unreachable modules or binders (see
+ * Note [Link-lane reachable emission] in {@code Main}): the
+ * merged artifact is the semantic equivalent (a superset where
+ * pruning would drop dead code), with the same entry record,
+ * sorted entries, and pinned times, and at {@code -O0} it pairs
+ * optimized boot classes with unoptimized user classes, exactly
+ * GHC's own model of linking {@code -O0} code against the
+ * prebuilt optimized libraries. Reuse is never assumed: any missing, unreadable,
  * or mismatching artifact (hash, manifest version, snapshot
  * index, or toolchain binding) resolves to absent and the link
  * lane falls back to the ordinary full compile that owns the
@@ -42,6 +48,31 @@ import java.util.Optional;
  * fail-open to compiling from source. See Note [Bound boot
  * archive reuse] in {@code DriverPipeline}, {@code
  * AssembleExecutable}, and {@code scripts/ghc_jvm.py}.
+ *
+ * <p>Validation alignment: a bound archive also attests the exact
+ * snapshot bytes its classes were built from (the manifest binds
+ * the snapshot index sha and the producing toolchain), so the
+ * link lane on a bound install validates the fresh user
+ * documents only ({@code Validation.validateFresh}, which keeps
+ * the before/after snapshot fingerprint drift gate) instead of
+ * re-running the schema pass over the 207 immutable boot
+ * documents on every executable build. An unbound install keeps
+ * the legacy full validation ({@code Validation.validateAll}).
+ * Fresh documents take the identical validation path on both
+ * lanes, so verdicts agree; only the redundant boot
+ * re-validation is skipped, never a check that could change a
+ * verdict on new bytes (drift still fails closed through the
+ * fingerprint).
+ *
+ * <p>Cache interaction: the link-lane program cache is bypassed
+ * on the bound lane. The cached program jar shape differs by
+ * lane (thin user-only jars here versus full snapshot jars on
+ * the legacy lane) while the cache key binds fresh bytes plus
+ * the snapshot only, so sharing entries across lanes would
+ * restore the wrong shape. The bypass keeps both lanes
+ * fail-closed at the cost of recompiling the thin user program
+ * (under a second); a lane-aware cache key is future work, not
+ * a silent downgrade.
  */
 public final class BootArchive {
   private BootArchive() {}

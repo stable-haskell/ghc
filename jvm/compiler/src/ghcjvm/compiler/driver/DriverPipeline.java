@@ -383,34 +383,44 @@ public final class DriverPipeline {
         return ok(request, diagnostics, onlySha);
       }
 
-      List<Path> allDocs;
-      try {
-        allDocs = Validation.validateAll(resources, bootDocs, freshDocs, diagnostics, request.timeout());
-      } catch (Validation.RefusedException e) {
-        diagnostics.note("refused", e.getMessage());
-        return refused(request, diagnostics, e.getMessage());
-      }
-
       Path programJar = workStage.resolve("program.jar");
       // See Note [Bound boot archive reuse] in {@code BootArchive}:
       // when the install tree ships a bound prebuilt boot archive,
       // the link lane compiles only the fresh user documents (the
       // boot snapshot travels as reference-only documents, exactly
       // like the compile-only lane) and the assembly merges the
-      // prebuilt boot classes. Otherwise the ordinary compile owns
-      // the boot documents itself (all positional), preserving the
-      // exact legacy behavior and artifact.
+      // prebuilt boot classes. Discovery runs before validation so
+      // the bound lane can skip re-validating the immutable
+      // snapshot (fresh documents only, drift gate kept) instead of
+      // paying the full snapshot schema pass on every executable
+      // build; the unbound lane keeps the legacy full validation.
+      // Otherwise the ordinary compile owns the boot documents
+      // itself (all positional), preserving the exact legacy
+      // behavior and artifact.
       Optional<Path> bootArchive = BootArchive.discover(resources);
       List<Path> userDocs;
       List<Path> linkRefDocs;
       List<Path> bootPrograms;
       if (bootArchive.isPresent()) {
-        userDocs = freshDocs;
+        try {
+          userDocs =
+              Validation.validateFresh(resources, bootDocs, freshDocs, diagnostics, request.timeout());
+        } catch (Validation.RefusedException e) {
+          diagnostics.note("refused", e.getMessage());
+          return refused(request, diagnostics, e.getMessage());
+        }
         linkRefDocs = bootDocs;
         bootPrograms = List.of(bootArchive.get());
         diagnostics.note("boot-archive",
             "reusing bound boot archive " + bootArchive.get());
       } else {
+        List<Path> allDocs;
+        try {
+          allDocs = Validation.validateAll(resources, bootDocs, freshDocs, diagnostics, request.timeout());
+        } catch (Validation.RefusedException e) {
+          diagnostics.note("refused", e.getMessage());
+          return refused(request, diagnostics, e.getMessage());
+        }
         userDocs = allDocs;
         linkRefDocs = List.of();
         bootPrograms = List.of();
@@ -420,12 +430,28 @@ public final class DriverPipeline {
       // WO-P1 default-on program cache on the link lane too: a
       // verified hit restores the exact compiler output; assembly
       // still runs over the restored bytes, so the final artifact is
-      // unchanged.
-      PkgCasReady linkPkgCas = pkgCasBefore(request, resources, freshDocs, diagnostics);
-      if (linkPkgCas.failure() != null) {
-        return failed(request, diagnostics, linkPkgCas.failure());
+      // unchanged. The cache is bypassed on the bound archive lane:
+      // the cached program jar shape differs by lane (thin
+      // user-only jars on the archive lane versus full snapshot
+      // jars on the legacy lane) while the cache key binds fresh
+      // bytes plus the snapshot only, so a shared entry would
+      // restore the wrong shape (duplicate boot classes merged with
+      // the archive, or missing boot classes without it). Compiling
+      // the thin user program costs under a second; correctness
+      // first. See Note [Bound boot archive reuse] in {@code
+      // BootArchive}.
+      PkgCasAttempt linkCache;
+      if (bootArchive.isPresent()) {
+        diagnostics.note("pkg-cas",
+            "bypassed on bound archive lane (thin program jar)");
+        linkCache = null;
+      } else {
+        PkgCasReady linkPkgCas = pkgCasBefore(request, resources, freshDocs, diagnostics);
+        if (linkPkgCas.failure() != null) {
+          return failed(request, diagnostics, linkPkgCas.failure());
+        }
+        linkCache = linkPkgCas.attempt();
       }
-      PkgCasAttempt linkCache = linkPkgCas.attempt();
       if (linkCache != null && linkCache.hit().isPresent()) {
         pkgCasRestore(linkCache, programJar, request, diagnostics);
       } else {
