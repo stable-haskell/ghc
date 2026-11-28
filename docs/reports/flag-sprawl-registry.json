@@ -12622,13 +12622,13 @@
         },
         {
           "file": "tests/foundation/test_stock_ghc_testsuite.py",
-          "line": 441,
+          "line": 447,
           "role": "mention",
           "detail": "mention"
         },
         {
           "file": "tests/foundation/test_stock_ghc_testsuite.py",
-          "line": 589,
+          "line": 595,
           "role": "mention",
           "detail": "mention"
         },
@@ -18352,7 +18352,7 @@
         },
         {
           "file": "scripts/ghc_testsuite_hc_wrapper.py",
-          "line": 516,
+          "line": 521,
           "role": "override",
           "detail": "-D=true"
         },
@@ -23386,7 +23386,7 @@
         },
         {
           "file": "scripts/ghc_testsuite_hc_wrapper.py",
-          "line": 632,
+          "line": 636,
           "role": "override",
           "detail": "-Dflag"
         },
@@ -25752,7 +25752,7 @@
         },
         {
           "file": "tests/foundation/test_pixel_runtime_cluster_triad.py",
-          "line": 335,
+          "line": 365,
           "role": "override",
           "detail": "-D=true"
         }
@@ -26198,7 +26198,7 @@
         },
         {
           "file": "scripts/ghc_testsuite_hc_wrapper.py",
-          "line": 514,
+          "line": 519,
           "role": "override",
           "detail": "-D={user_lib}"
         },

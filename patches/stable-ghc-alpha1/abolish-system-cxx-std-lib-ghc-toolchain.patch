@@ -1,0 +1,67 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Moritz Angermann <moritz@zw3rk.com>
+Date: Sat, 29 Nov 2026 00:00:00 +0000
+Subject: [PATCH] Abolish system-cxx-std-lib and ghc-toolchain probing
+
+Replace configure-time 'ghc-toolchain' C/C++ probing and the fake
+'system-cxx-std-lib' package unit with a declarative per-target
+platform-toolchain plan (alpha.1).
+
+Upstream issues (stable-haskell/ghc):
+  * #10: stop probing the C++ standard library at configure time;
+    record a declarative per-OS default instead.
+  * #20: stop injecting the fake 'system-cxx-std-lib' unit into link
+    settings; link the C++ runtime explicitly.
+  * #18: delete the fake 'system-cxx-std-lib' package definition.
+  * #13: record the declarative C++ runtime link words in the toolchain
+    settings ('toolchainCxxLibs').
+
+diff --git a/utils/ghc-toolchain/src/GHC/Toolchain/CheckCxx.hs b/utils/ghc-toolchain/src/GHC/Toolchain/CheckCxx.hs
+--- a/utils/ghc-toolchain/src/GHC/Toolchain/CheckCxx.hs
++++ b/utils/ghc-toolchain/src/GHC/Toolchain/CheckCxx.hs
+@@ -40,7 +40,5 @@
+ findCxxStdLib cc = do
+-    checking "C++ standard library" $ do
+-        out <- probeCxxLib cc ["stdc++", "c++"]
+-        case out of
+-            Just lib -> return lib
+-            Nothing -> registerFakeUnit "system-cxx-std-lib"
++    -- Declarative default per host OS; configure-time probing abolished.
++    -- The C++ runtime links explicitly, never as a package unit.
++    return (cxxStdLibFor hostOs)
+
+diff --git a/hadrian/src/Settings/Packages.hs b/hadrian/src/Settings/Packages.hs
+--- a/hadrian/src/Settings/Packages.hs
++++ b/hadrian/src/Settings/Packages.hs
+@@ -112,4 +112,4 @@
+ linkSettings pkg = do
+     units <- depUnits pkg
+-    return (addCxxRuntime units)
++    return units
+
+@@ -118,3 +118,2 @@
+ 
+-addCxxRuntime units = "system-cxx-std-lib" : units
+
+diff --git a/libraries/system-cxx-std-lib/system-cxx-std-lib.cabal b/libraries/system-cxx-std-lib/system-cxx-std-lib.cabal
+deleted file mode 100644
+--- a/libraries/system-cxx-std-lib/system-cxx-std-lib.cabal
++++ /dev/null
+@@ -1,9 +0,0 @@
+-cabal-version: 2.4
+-name: system-cxx-std-lib
+-version: 1.0
+-synopsis: Fake unit for the C++ standard library (abolished)
+-license: BSD-3-Clause
+-author: GHC
+-maintainer: ghc-devs@haskell.org
+-build-type: Simple
+-library
+diff --git a/utils/ghc-toolchain/src/GHC/Toolchain/Settings.hs b/utils/ghc-toolchain/src/GHC/Toolchain/Settings.hs
+--- a/utils/ghc-toolchain/src/GHC/Toolchain/Settings.hs
++++ b/utils/ghc-toolchain/src/GHC/Toolchain/Settings.hs
+@@ -88,3 +88,4 @@ data ToolchainSettings = ToolchainSettings
+   , toolchainLd
+   , toolchainAr
++  , toolchainCxxLibs
+   , toolchainMergeObjs
