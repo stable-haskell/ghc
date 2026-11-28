@@ -366,6 +366,53 @@ def _expect_broken(test, way):
     return "expect_broken" in gates
 
 
+#: Runners whose action executes the linked program. Mirrors
+#: ``run_full_testsuite_matrix.RUNNERS_RUN`` (kept local: this module
+#: must stay importable without the runner).
+_RUN_LANE_RUNNERS = frozenset({
+    "compile_and_run", "multimod_compile_and_run",
+    "multi_compile_and_run", "warn_and_run", "run", "compile_run",
+    "backpack_run",
+})
+
+
+def _expect_fail_gated(test):
+    """Upstream ``expect_fail`` honored exactly where it transfers.
+
+    Pinned upstream ``testlib`` gives ``expect_fail`` the same
+    expectation semantics as ``expect_broken`` (``opts.expect =
+    'fail'`` either way): a failure is expected, so the matrix must
+    not report it as an unexpected regression. Two fail-closed
+    guards keep this from hiding genuine signals the flat catalog
+    gate cannot resolve:
+
+    * platform-conditional markers stay loud: a co-present
+      ``arch_specific``/``os_specific`` gate means the ``.T`` wraps
+      the marker in ``when``/``unless`` over arch/OS the catalog
+      does not record (e.g. ``when(arch('wasm32'),
+      expect_fail)``), so honoring it flat would bury failures on
+      platforms the marker never covered;
+    * run lanes stay loud: run-lane ``expect_fail`` markers usually
+      guard OS/process behaviour (Windows handles, signals, ``req_process``)
+      that does not transfer to the JVM lane, whose link/run
+      environment differs systematically from upstream.
+
+    Passes never consult this predicate (a passing ``expect_fail``
+    test stays ``PASS``, mirroring the stock oracle ingestion),
+    and ``_fail``-lane unexpected compile success never maps here
+    (callers downgrade that path back to ``FAIL``).
+    """
+    gates = test.get("g") or []
+    if "expect_fail" not in gates:
+        return False
+    if "arch_specific" in gates or "os_specific" in gates:
+        return False
+    runner = str(test.get("r") or "")
+    if runner in _RUN_LANE_RUNNERS:
+        return False
+    return True
+
+
 def classify_ingested(raw_status, test, way, apply_gates=True):
     """Map a raw source verdict to a matrix status for *test*.
 
@@ -382,7 +429,8 @@ def classify_ingested(raw_status, test, way, apply_gates=True):
         return "PASS"
     if raw_status in ("FAIL", "fail", "unexpected_failure") or (
             isinstance(raw_status, str) and raw_status.startswith("FAIL:")):
-        if apply_gates and _expect_broken(test, way):
+        if apply_gates and (_expect_broken(test, way)
+                             or _expect_fail_gated(test)):
             return "EXPECTED_BROKEN"
         return "FAIL"
     if raw_status in ("fail_expected", "expected_fail", "EXPECTED_BROKEN"):

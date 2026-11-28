@@ -783,6 +783,24 @@ def _expect_broken(test: dict, way: str) -> bool:
     return "expect_broken" in gates
 
 
+def _expect_fail_gated(test: dict) -> bool:
+    """Standalone fallback mirroring
+    ``testsuite_pixel_matrix._expect_fail_gated`` (used when that
+    module is not importable): upstream ``expect_fail`` honored only
+    for compile-lane tests with no platform-conditional co-gate.
+    Passes and timeouts never consult this predicate.
+    """
+    gates = test.get("g") or []
+    if "expect_fail" not in gates:
+        return False
+    if "arch_specific" in gates or "os_specific" in gates:
+        return False
+    runner = str(test.get("r") or "")
+    if runner in RUNNERS_RUN:
+        return False
+    return True
+
+
 def classify_result(raw: str, test: dict, way: str) -> str:
     """Map a raw PASS/FAIL/BLOCKED/SKIPPED verdict to a matrix status."""
     if _classify_ingested is not None:
@@ -793,7 +811,9 @@ def classify_result(raw: str, test: dict, way: str) -> str:
     if raw in ("PASS", "pass", "expected_pass"):
         return "UNEXPECTED_PASS" if _expect_broken(test, way) else "PASS"
     if raw in ("FAIL", "fail", "unexpected_failure"):
-        return "EXPECTED_BROKEN" if _expect_broken(test, way) else "FAIL"
+        if _expect_broken(test, way) or _expect_fail_gated(test):
+            return "EXPECTED_BROKEN"
+        return "FAIL"
     if raw in ("fail_expected", "expected_fail", "EXPECTED_BROKEN"):
         return "EXPECTED_BROKEN"
     if raw in ("pass_unexpected", "unexpected_pass", "XPASS"):
@@ -1847,7 +1867,15 @@ def run_one(test: dict, args, out_dir: Path) -> dict:
             # Failure to compile is the expected outcome; an unexpected
             # successful compile is the failure mode.
             if rc == 0:
-                return done(classify_result("FAIL", test, way),
+                verdict = classify_result("FAIL", test, way)
+                if verdict == "EXPECTED_BROKEN" and not _expect_broken(test, way):
+                    # The EXPECTED_BROKEN came only from the
+                    # ``expect_fail`` gate: an unexpected compile
+                    # success on a ``_fail`` lane stays loud (never
+                    # downgrade _fail-lane unexpected success to
+                    # expected-broken).
+                    verdict = "FAIL"
+                return done(verdict,
                             "FAIL:UNEXPECTED_COMPILE_SUCCESS compiled cleanly",
                             actual_exit=rc)
             if is_backpack and backpack_lane_refused(rc, out, err):
