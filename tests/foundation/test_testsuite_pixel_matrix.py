@@ -1562,8 +1562,9 @@ class UnifiedWayGroupedMatrixTest(unittest.TestCase):
             (REPO / "docs" / "reports" / "testsuite-pixel-normal.json")
             .read_text(encoding="utf-8"))
         groups = tpm.unified_way_groups(runs_data)
-        self.assertEqual([k for k, _ in groups],
-                         ["normal", "opt", "O2"])
+        keys = [k for k, _ in groups]
+        self.assertEqual(keys[:3], ["normal", "opt", "O2"])
+        self.assertEqual(keys[3:], sorted(keys[3:]))
         doc = tpm.render_html(catalog, runs_data)
         for token in ("Normal",
                       "Opt / Optasm",

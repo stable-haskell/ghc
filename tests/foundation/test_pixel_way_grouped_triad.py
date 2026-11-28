@@ -206,9 +206,11 @@ class UnifiedPositiveTest(unittest.TestCase):
     def test_stock_rows_above_dashed_divider(self):
         catalog, runs_data = _multiway()
         doc = tpm.render_html(catalog, runs_data)
-        normal_way = doc.index('<span class="wayname">Normal</span>')
-        opt_way = doc.index('<span class="wayname">Opt / Optasm</span>')
-        o2_way = doc.index('<span class="wayname">O2</span>')
+        # Anchor on the stable way-group key: the visible way title
+        # carries a short flag chip (e.g. "Normal · -O0").
+        normal_way = doc.index('data-waygroup="normal"')
+        opt_way = doc.index('data-waygroup="opt"')
+        o2_way = doc.index('data-waygroup="O2"')
         self.assertLess(normal_way, opt_way)
         self.assertLess(opt_way, o2_way)
         normal_block = doc[normal_way:opt_way]
@@ -452,7 +454,7 @@ class UnifiedNegativeTest(unittest.TestCase):
     def test_o2_placeholder_sits_above_divider_without_shift(self):
         catalog, runs_data = _multiway()
         doc = tpm.render_html(catalog, runs_data)
-        o2 = doc[doc.index('<span class="wayname">O2</span>'):]
+        o2 = doc[doc.index('data-waygroup="O2"'):]
         o2 = o2[:o2.index("</section>")]
         self.assertIn("ustock-missing", o2)
         self.assertIn("uawait", o2)
@@ -740,8 +742,11 @@ class UnifiedRegressionTest(unittest.TestCase):
         catalog = json.loads(CATALOG.read_text(encoding="utf-8"))
         runs_data = json.loads(RUNS_JSON.read_text(encoding="utf-8"))
         groups = tpm.unified_way_groups(runs_data)
-        self.assertEqual([k for k, _ in groups],
-                         ["normal", "opt", "O2"])
+        # Canonical groups lead; extra ingested ways (ghci, threaded,
+        # ...) follow sorted per the unified_way_groups contract.
+        keys = [k for k, _ in groups]
+        self.assertEqual(keys[:3], ["normal", "opt", "O2"])
+        self.assertEqual(keys[3:], sorted(keys[3:]))
         ana = _load("analyze_pixel_clusters")
         specs, skipped = tpm.auto_cross_specs(runs_data)
         report = ana.analyze(str(RUNS_JSON), str(CATALOG),
@@ -1069,6 +1074,280 @@ class TestLane55BackendStatusDotsTriad(unittest.TestCase):
                                      list(tpm.BACKEND_DOT_TARGETS))
         checker = _load("check_dashboard_js")
         self.assertEqual(checker.lint_html_js(doc, label="lane55"), [])
+
+
+def _lane60():
+    """Synthetic 3-target store: multi-run series plus singletons."""
+    catalog = _mini_catalog()
+    runs_data = {"runs": [
+        _run("s0", "aaaaaaaaaaaaaaaa", "2026-01-01T00:00:00+00:00",
+             "stock-ghc-oracle", "normal",
+             {"s:a": "PASS", "s:b": "PASS",
+              "s:c": "PASS", "s:d": "FAIL"}),
+        _run("s1", "bbbbbbbbbbbbbbbb", "2026-01-02T00:00:00+00:00",
+             "stock-ghc-oracle", "normal",
+             {"s:a": "PASS", "s:b": "PASS",
+              "s:c": "FAIL", "s:d": "FAIL"}),
+        _run("t1", "cccccccccccccccc", "2026-01-03T00:00:00+00:00",
+             "jvm-temurin", "normal",
+             {"s:a": "PASS", "s:b": "PASS",
+              "s:c": "FAIL", "s:d": "FAIL"}),
+        _run("t2", "dddddddddddddddd", "2026-01-04T00:00:00+00:00",
+             "jvm-temurin", "normal",
+             {"s:a": "PASS", "s:b": "PASS",
+              "s:c": "PASS", "s:d": "FAIL"}),
+        _run("o1", "eeeeeeeeeeeeeeee", "2026-01-05T00:00:00+00:00",
+             "jvm-temurin", "optasm",
+             {"s:a": "PASS", "s:b": "PASS",
+              "s:c": "PASS", "s:d": "PASS"}),
+        _run("o2", "1111111111111111", "2026-01-06T00:00:00+00:00",
+             "jvm-temurin", "optasm",
+             {"s:a": "PASS", "s:b": "PASS",
+              "s:c": "PASS", "s:d": "FAIL"}),
+        _run("g1", "ffffffffffffffff", "2026-01-07T00:00:00+00:00",
+             "jvm-graal", "O2",
+             {"s:a": "PASS", "s:b": "FAIL",
+              "s:c": "FAIL", "s:d": "FAIL"}),
+    ]}
+    return catalog, runs_data
+
+
+def _progress_section(doc):
+    start = doc.index('id="conformanceProgressCard"')
+    return doc[start:doc.index("</section>", start)]
+
+
+# Word-boundary NaN probe: the SVG legitimately carries
+# ``dominant-baseline`` attributes, so a bare substring search for
+# "nan" would false-positive on "domi[nan]t".
+_NAN_WORD_RE = re.compile(r"(?<![A-Za-z])nan(?![A-Za-z])")
+
+
+class TestLane60ConformanceProgressChartTriad(unittest.TestCase):
+    """Lane 60 INV-QUAL-007 triad: progress-over-time dot-line chart.
+
+    Positive (+): the top row is a two-column ``.conformance-split``
+    grid holding the matrix card and the new progress card above the
+    unified matrix; the SVG draws connected paths for multi-run series
+    and a titled dot per run with exact target x way stratification
+    and 0-100% bounds.
+
+    Negative (-): empty runs, single-point series, degenerate
+    zero-executed runs, and missing/tied timestamps render cleanly
+    without NaN, ZeroDivisionError, or uninterpolated tokens.
+
+    Regression: the real rendered page passes ``check_dashboard_js``
+    and ``check_all_dashboards``, carries zero ``{_esc(`` tokens, and
+    every series dot percentage matches ``conformance_cell_stat``.
+    """
+
+    def test_positive_split_wrapper_holds_both_cards_above_matrix(self):
+        catalog, runs_data = _lane60()
+        doc = tpm.render_html(catalog, runs_data)
+        self.assertIn('class="conformance-split"', doc)
+        split_open = doc.index('class="conformance-split"')
+        split_close = doc.index("</div>", doc.index(
+            'id="conformanceProgressCard"', split_open))
+        split = doc[split_open:split_close]
+        self.assertIn('id="conformanceSummaryCard"', split)
+        self.assertIn('id="conformanceProgressCard"', split)
+        self.assertLess(doc.index('id="conformanceSummaryCard"'),
+                        doc.index('id="conformanceProgressCard"'))
+        self.assertLess(doc.index('id="conformanceProgressCard"'),
+                        doc.index('id="unifiedMatrix"'))
+        # Responsive two-column grid collapsing below 960px.
+        self.assertIn(".conformance-split{display:grid", doc)
+        self.assertIn("grid-template-columns:minmax(0,1fr) "
+                      "minmax(0,1.15fr)", doc)
+        self.assertIn("@media (max-width:960px)", doc)
+        self.assertIn("conformanceSummaryCard", doc)
+        # The left card keeps its fixed-denominator table intact.
+        card = _card_section(doc)
+        self.assertIn("<table", card)
+        self.assertIn("4 tests", card)
+
+    def test_positive_series_stratified_by_target_and_way(self):
+        catalog, runs_data = _lane60()
+        payload = tpm.conformance_progress_series(catalog, runs_data)
+        self.assertEqual(payload["mode"], "time")
+        self.assertEqual(payload["catalog_total"], 4)
+        keys = [(s["target"], s["group"]) for s in payload["series"]]
+        self.assertEqual(keys, [("stock-ghc-oracle", "normal"),
+                                ("jvm-temurin", "normal"),
+                                ("jvm-temurin", "opt"),
+                                ("jvm-graal", "O2")])
+        by_key = {(s["target"], s["group"]): s
+                  for s in payload["series"]}
+        # Color by target, line style by way.
+        self.assertEqual(by_key["stock-ghc-oracle", "normal"]["color"],
+                         "#16a34a")
+        self.assertEqual(by_key["jvm-temurin", "normal"]["color"],
+                         "#0d9488")
+        self.assertEqual(by_key["jvm-graal", "O2"]["color"], "#d97706")
+        self.assertEqual(by_key["stock-ghc-oracle", "normal"]["dash"], "")
+        self.assertEqual(by_key["jvm-temurin", "opt"]["dash"], "6,3")
+        self.assertEqual(by_key["jvm-graal", "O2"]["dash"], "2,3")
+        # Multi-run series keep every point; singletons keep one.
+        self.assertEqual(
+            [len(s["points"]) for s in payload["series"]], [2, 2, 2, 1])
+        for series in payload["series"]:
+            for point in series["points"]:
+                self.assertGreaterEqual(point["pct"], 0.0)
+                self.assertLessEqual(point["pct"], 100.0)
+        # Temurin normal climbs 50% -> 75%; latest matches the matrix.
+        temurin = by_key["jvm-temurin", "normal"]
+        self.assertEqual([p["pct"] for p in temurin["points"]],
+                         [50.0, 75.0])
+        stat = tpm.conformance_cell_stat(catalog, runs_data,
+                                         "jvm-temurin", "normal")
+        self.assertEqual(stat["denom"], 4)
+        self.assertAlmostEqual(temurin["latest_pct"], stat["pct"])
+
+    def test_positive_svg_paths_dots_titles_and_legend(self):
+        catalog, runs_data = _lane60()
+        doc = tpm.render_html(catalog, runs_data)
+        section = _progress_section(doc)
+        self.assertIn('id="progressChart"', section)
+        self.assertIn('role="img"', section)
+        # Connected paths only for the three multi-run series
+        # (including the dashed opt line); every run gets a prominent
+        # dot (r=4) with a tooltip title.
+        self.assertEqual(section.count("<polyline"), 3)
+        self.assertIn('stroke-dasharray="6,3"', section)
+        circles = re.findall(r"<circle .*?</circle>", section, re.S)
+        self.assertEqual(len(circles), len(runs_data["runs"]))
+        for circle in circles:
+            self.assertIn('r="4"', circle)
+            self.assertIn("<title>", circle)
+            title = circle[circle.index("<title>")
+                           + 7:circle.index("</title>")]
+            # <target> x <way> x <commit> x <timestamp> x
+            # <passed> / <catalog_total> (<pct>%).
+            self.assertIn(" \u00b7 ", title)
+            self.assertIn(" / 4 (", title)
+            self.assertTrue(title.rstrip().endswith("%)"))
+            pct = float(title[title.rindex("(") + 1:title.rindex("%")])
+            self.assertGreaterEqual(pct, 0.0)
+            self.assertLessEqual(pct, 100.0)
+        # Interactive legend: one toggle per series with swatch, line
+        # style and latest percentage, wired by lightweight JS.
+        legs = re.findall(r'<button type="button" class="prog-leg" '
+                          r'data-series="(\d+)"', section)
+        self.assertEqual(legs, ["0", "1", "2", "3"])
+        self.assertEqual(section.count("toggle series"), 4)
+        self.assertIn("75.0%", section)
+        self.assertIn("25.0%", section)
+        self.assertIn("prog-leg", tpm._PROGRESS_JS)
+        self.assertIn("querySelector", tpm._PROGRESS_JS)
+
+    def test_negative_empty_store_renders_honest_empty_state(self):
+        catalog = _mini_catalog()
+        payload = tpm.conformance_progress_series(catalog, {"runs": []})
+        self.assertEqual(payload["series"], [])
+        self.assertEqual(payload["catalog_total"], 4)
+        card = tpm.conformance_progress_card_html(catalog, {"runs": []})
+        self.assertIn("No conformance runs recorded yet", card)
+        self.assertIn("prog-empty", card)
+        self.assertNotIn("<circle", card)
+        self.assertNotIn("<polyline", card)
+        doc = tpm.render_html(catalog, {"runs": []})
+        self.assertIn('class="conformance-split"', doc)
+        self.assertIn('id="conformanceSummaryCard"', doc)
+        self.assertIn('id="conformanceProgressCard"', doc)
+        self.assertLess(doc.index('id="conformanceProgressCard"'),
+                        doc.index('id="unifiedMatrix"'))
+        for token in ("nan", "NaN", "ZeroDivision", "{_esc(", "None"):
+            if token in ("nan", "None"):
+                self.assertNotIn(token, _progress_section(doc))
+            else:
+                self.assertNotIn(token, doc)
+
+    def test_negative_single_point_dot_without_broken_path(self):
+        catalog = _mini_catalog()
+        single = {"runs": [dict(_lane60()[1]["runs"][0])]}
+        payload = tpm.conformance_progress_series(catalog, single)
+        self.assertEqual(len(payload["series"]), 1)
+        self.assertEqual(len(payload["series"][0]["points"]), 1)
+        card = tpm.conformance_progress_card_html(catalog, single)
+        self.assertEqual(card.count("<circle"), 1)
+        self.assertNotIn("<polyline", card)
+        self.assertIn("<title>", card)
+
+    def test_negative_zero_executed_and_bad_timestamps_stay_clean(self):
+        catalog = _mini_catalog()
+        skipped = {"runs": [
+            _run("z", "zzzzzzzzzzzzzzzz", "2026-01-01T00:00:00+00:00",
+                 "stock-ghc-oracle", "normal",
+                 {"s:a": "SKIPPED", "s:b": "SKIPPED",
+                  "s:c": "SKIPPED", "s:d": "SKIPPED"}),
+        ]}
+        payload = tpm.conformance_progress_series(catalog, skipped)
+        self.assertEqual(payload["series"], [])
+        card = tpm.conformance_progress_card_html(catalog, skipped)
+        self.assertIn("No conformance runs recorded yet", card)
+        self.assertEqual(_NAN_WORD_RE.findall(card.lower()), [])
+        # Missing timestamps fall back to ingestion order; tied
+        # timestamps spread evenly: "Run 1..N" labels, never NaN.
+        catalog2, runs_data = _lane60()
+        nosync = {"runs": [dict(r) for r in runs_data["runs"]]}
+        for run in nosync["runs"]:
+            run.pop("timestamp", None)
+        payload = tpm.conformance_progress_series(catalog2, nosync)
+        self.assertEqual(payload["mode"], "runs")
+        self.assertTrue(all(label.startswith("Run ")
+                            for _, label in payload["ticks"]))
+        doc = tpm.render_html(catalog2, nosync)
+        self.assertIn("untimestamped", _progress_section(doc))
+        tied = {"runs": [dict(r, timestamp="2026-01-01T00:00:00+00:00")
+                         for r in runs_data["runs"]]}
+        payload = tpm.conformance_progress_series(catalog2, tied)
+        self.assertEqual(payload["mode"], "runs")
+        card = tpm.conformance_progress_card_html(catalog2, tied)
+        self.assertEqual(_NAN_WORD_RE.findall(card.lower()), [])
+        self.assertNotIn("{_esc(", card)
+        for token in ("{_esc(", "{_esc", "{progress", "{series", "{color"):
+            self.assertNotIn(token, card)
+
+    def test_regression_real_page_dots_match_matrix_cells(self):
+        catalog = json.loads(CATALOG.read_text(encoding="utf-8"))
+        runs_data = json.loads(RUNS_JSON.read_text(encoding="utf-8"))
+        payload = tpm.conformance_progress_series(catalog, runs_data)
+        catalog_total = len(catalog["tests"])
+        self.assertEqual(payload["catalog_total"], catalog_total)
+        self.assertGreater(len(payload["series"]), 0)
+        for series in payload["series"]:
+            with self.subTest(series=(series["target"],
+                                      series["group"])):
+                stat = tpm.conformance_cell_stat(
+                    catalog, runs_data, series["target"], series["group"])
+                self.assertEqual(stat["kind"], "catalog")
+                self.assertEqual(stat["denom"], catalog_total)
+                self.assertAlmostEqual(series["latest_pct"], stat["pct"])
+                for point in series["points"]:
+                    self.assertGreaterEqual(point["pct"], 0.0)
+                    self.assertLessEqual(point["pct"], 100.0)
+        self.assertTrue(RENDERED_HTML.is_file())
+        html_text = RENDERED_HTML.read_text(encoding="utf-8")
+        self.assertIn('class="conformance-split"', html_text)
+        self.assertLess(html_text.index('id="conformanceSummaryCard"'),
+                        html_text.index('id="conformanceProgressCard"'))
+        self.assertLess(html_text.index('id="conformanceProgressCard"'),
+                        html_text.index('id="unifiedMatrix"'))
+        self.assertEqual(html_text.count("{_esc("), 0)
+        section = _progress_section(html_text)
+        circles = re.findall(r"<circle .*?</circle>", section, re.S)
+        plotted = sum(len(s["points"]) for s in payload["series"])
+        self.assertEqual(len(circles), plotted)
+        checker = _load("check_dashboard_js")
+        self.assertEqual(
+            checker.lint_html_js(html_text, label="lane60"), [])
+        proc = subprocess.run(
+            [sys.executable, "scripts/check_all_dashboards.py"],
+            cwd=str(REPO), capture_output=True, text=True, timeout=300)
+        self.assertEqual(
+            proc.returncode, 0,
+            msg="check_all_dashboards failed:\n%s\n%s"
+            % (proc.stdout[-2000:], proc.stderr[-2000:]))
 
 
 if __name__ == "__main__":

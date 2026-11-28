@@ -4098,6 +4098,344 @@ def conformance_summary_card_html(catalog, runs_data):
         % ("{:,}".format(catalog_total), head_cells, body))
 
 
+# --------------------------------------------------------------------------
+# Progress-over-time dot-line chart (Lane 60, right of the conformance card)
+# --------------------------------------------------------------------------
+
+_PROGRESS_VB_W, _PROGRESS_VB_H = 640, 260
+_PROGRESS_ML, _PROGRESS_MR, _PROGRESS_MT, _PROGRESS_MB = 46, 10, 12, 32
+
+# Deterministic fallback palette for targets outside the four named
+# buckets below (stable index by md5 so new targets never shift colors).
+_PROGRESS_FALLBACK = ("#38bdf8", "#f472b6", "#a3e635", "#facc15",
+                      "#c084fc", "#fb7185", "#2dd4bf", "#93c5fd")
+
+
+def _progress_target_color(target):
+    """Accessible theme-aware series color, stratified by *target*.
+
+    Stock is emerald, stock-stable slate-blue, temurin teal and graal
+    amber; any other target takes a deterministic md5-indexed fallback
+    so colors never depend on ingestion order.
+    """
+    text = str(target or "")
+    lowered = text.lower()
+    if "stable" in lowered:
+        return "#6366f1"
+    if "stock" in lowered:
+        return "#16a34a"
+    if "temurin" in lowered:
+        return "#0d9488"
+    if "graal" in lowered:
+        return "#d97706"
+    idx = int(hashlib.md5(text.encode("utf-8")).hexdigest(), 16)
+    return _PROGRESS_FALLBACK[idx % len(_PROGRESS_FALLBACK)]
+
+
+def _progress_way_dash(group_key):
+    """Line style for a way group: solid / dashed / dotted.
+
+    Returns the SVG ``stroke-dasharray`` value (``""`` means solid).
+    """
+    if group_key == "opt":
+        return "6,3"
+    if group_key == "O2":
+        return "2,3"
+    return ""
+
+
+def _progress_parse_ts(value):
+    """Epoch seconds for a run timestamp, or ``None`` when missing."""
+    text = str(value or "").strip()
+    if not text:
+        return None
+    try:
+        iso = text[:-1] + "+00:00" if text.endswith(("Z", "z")) else text
+        parsed = datetime.fromisoformat(iso)
+    except (ValueError, TypeError):
+        return None
+    if parsed.tzinfo is None:
+        parsed = parsed.replace(tzinfo=timezone.utc)
+    try:
+        return float(parsed.timestamp())
+    except (ValueError, OverflowError, OSError):
+        return None
+
+
+def _progress_tick_label(epoch):
+    """Short ``MM-DD HH:MM`` UTC tick label for an epoch."""
+    moment = datetime.fromtimestamp(epoch, tz=timezone.utc)
+    return "%02d-%02d %02d:%02d" % (moment.month, moment.day,
+                                   moment.hour, moment.minute)
+
+
+def conformance_progress_series(catalog, runs_data):
+    """Per-``(target, way-group)`` chronological conformance series.
+
+    Every plotted point uses the exact same fixed catalog denominator
+    (``len(catalog["tests"])``) as :func:`conformance_cell_stat`, so
+    ``0.0 <= pct <= 100.0`` is clamped by construction and chart dots
+    can never disagree with the left-hand matrix.  Runs are ordered
+    chronologically by ``timestamp_utc`` (``timestamp`` accepted too);
+    runs without a parseable timestamp keep ingestion order after the
+    timestamped ones.  Zero-executed runs (no PASS/FAIL/UNEXPECTED_PASS
+    /BLOCKED outcomes, or an empty catalog) contribute no point, so
+    degenerate stores yield an empty payload instead of ``NaN``.
+
+    Returns a dict with ``series`` (ordered ``(target, group)`` entries
+    carrying ``color``, ``dash``, ``points`` and the latest pct),
+    ``ticks`` (``(x, label)`` axis ticks), ``mode`` (``"time"`` or
+    ``"runs"``), ``catalog_total`` and ``span_s``.
+    """
+    catalog_total = len(catalog.get("tests", []))
+    indexed = list(enumerate(runs_data.get("runs", [])))
+
+    def _order(pair):
+        idx, run = pair
+        epoch = _progress_parse_ts(
+            run.get("timestamp_utc", run.get("timestamp", "")))
+        if epoch is None:
+            return (1, 0.0, idx)
+        return (0, epoch, idx)
+
+    ordered = [run for _idx, run in sorted(indexed, key=_order)]
+    raw = []
+    for rank, run in enumerate(ordered):
+        target = run.get("target", "")
+        group = way_group_key(run.get("way"))
+        counts = _coarse_counts(catalog, run)
+        passed = counts["PASS"]
+        executed = (counts["PASS"] + counts["UNEXPECTED_PASS"]
+                    + counts["FAIL"] + counts["BLOCKED"])
+        if not executed or not catalog_total:
+            continue
+        pct = 100.0 * passed / catalog_total
+        if pct < 0.0:
+            pct = 0.0
+        if pct > 100.0:
+            pct = 100.0
+        ts_text = str(
+            run.get("timestamp_utc", run.get("timestamp", "")) or "")
+        raw.append({
+            "target": target, "group": group, "rank": rank,
+            "way": str(run.get("way", "") or ""),
+            "commit": str(run.get("commit", "") or ""),
+            "timestamp": ts_text,
+            "epoch": _progress_parse_ts(ts_text),
+            "passed": passed, "pct": pct,
+        })
+    epochs = [p["epoch"] for p in raw if p["epoch"] is not None]
+    if len(set(epochs)) >= 2 and (max(epochs) - min(epochs)) > 0:
+        mode, emin, emax = "time", min(epochs), max(epochs)
+        span = emax - emin
+    else:
+        mode, emin, emax, span = "runs", 0.0, 0.0, 0.0
+    n = len(raw)
+    for pos, point in enumerate(raw):
+        if mode == "time":
+            frac = ((point["epoch"] - emin) / span
+                    if point["epoch"] is not None else pos / max(1, n - 1)
+                    if n > 1 else 0.5)
+        else:
+            frac = pos / (n - 1) if n > 1 else 0.5
+        if frac < 0.0:
+            frac = 0.0
+        if frac > 1.0:
+            frac = 1.0
+        point["frac"] = frac
+    if mode == "time":
+        ticks = []
+        for i in range(min(5, n) if n else 0):
+            frac = i / 4 if n > 4 else (i / (n - 1) if n > 1 else 0.5)
+            ticks.append((frac, _progress_tick_label(
+                emin + frac * span)))
+    else:
+        ticks = []
+        count = min(5, n) if n else 0
+        for i in range(count):
+            pos = round(i * (n - 1) / (count - 1)) if count > 1 else 0
+            ticks.append((pos / (n - 1) if n > 1 else 0.5,
+                          "Run %d" % (pos + 1)))
+    buckets = {}
+    for point in raw:
+        buckets.setdefault(
+            (point["target"], point["group"]), []).append(point)
+    target_order = conformance_targets(runs_data)
+    rank_of = {t: i for i, t in enumerate(target_order)}
+    group_rank = {k: i for i, k in enumerate(WAY_GROUP_ORDER)}
+
+    def _series_key(item):
+        (target, group), _pts = item
+        return (rank_of.get(target, len(rank_of)),
+                str(target),
+                group_rank.get(group, len(group_rank)),
+                str(group))
+
+    series = []
+    for (target, group), pts in sorted(buckets.items(), key=_series_key):
+        pts = sorted(pts, key=lambda p: (p["rank"], p["commit"]))
+        latest = pts[-1]
+        series.append({
+            "target": target, "group": group,
+            "color": _progress_target_color(target),
+            "dash": _progress_way_dash(group),
+            "points": pts, "latest_pct": latest["pct"],
+            "latest_passed": latest["passed"],
+        })
+    return {"series": series, "ticks": ticks, "mode": mode,
+            "catalog_total": catalog_total, "span_s": span}
+
+
+def _progress_svg(payload):
+    """Render the progress payload as an inline SVG dot-line chart."""
+    w, hgt = _PROGRESS_VB_W, _PROGRESS_VB_H
+    ml, mr, mt, mb = (_PROGRESS_ML, _PROGRESS_MR,
+                      _PROGRESS_MT, _PROGRESS_MB)
+    plot_w = w - ml - mr
+    plot_h = hgt - mt - mb
+    head = ("<svg id=\"progressChart\" class=\"chart\" width=\"100%%\" "
+            "height=\"%d\" viewBox=\"0 0 %d %d\" role=\"img\" "
+            "aria-label=\"Conformance percentage over time by target and "
+            "way\">" % (hgt, w, hgt))
+    grid = ""
+    for frac, lab in ((1.0, "100%"), (0.75, "75%"), (0.5, "50%"),
+                      (0.25, "25%"), (0.0, "0%")):
+        y = mt + plot_h * (1.0 - frac)
+        grid += ("<line x1=\"%d\" y1=\"%.1f\" x2=\"%d\" y2=\"%.1f\" "
+                 "style=\"stroke:var(--border-hairline)\" "
+                 "stroke-width=\"1\"/>"
+                 % (ml, y, ml + plot_w, y))
+        grid += ("<text x=\"%d\" y=\"%.1f\" font-size=\"9\" "
+                 "style=\"fill:var(--text-muted)\" text-anchor=\"end\" "
+                 "dominant-baseline=\"middle\">%s</text>"
+                 % (ml - 4, y, lab))
+    ticks = ""
+    for frac, label in payload["ticks"]:
+        x = ml + plot_w * frac
+        ticks += ("<line x1=\"%.1f\" y1=\"%d\" x2=\"%.1f\" y2=\"%d\" "
+                  "style=\"stroke:var(--border-strong)\" "
+                  "stroke-width=\"1\"/>"
+                  % (x, mt + plot_h, x, mt + plot_h + 4))
+        ticks += ("<text x=\"%.1f\" y=\"%d\" font-size=\"9\" "
+                  "style=\"fill:var(--text-muted)\" text-anchor=\"middle\">"
+                  "%s</text>"
+                  % (x, mt + plot_h + 16, html.escape(label)))
+    if not payload["series"]:
+        body = ("<text x=\"%d\" y=\"%d\" font-size=\"11\" "
+                "style=\"fill:var(--text-muted)\" text-anchor=\"middle\">"
+                "No conformance runs recorded yet</text>"
+                % (ml + plot_w // 2, mt + plot_h // 2))
+        return head + grid + ticks + body + "</svg>"
+    body = ""
+    for si, entry in enumerate(payload["series"]):
+        pts = entry["points"]
+        color = entry["color"]
+        body += "<g data-series=\"%d\">" % si
+        if len(pts) >= 2:
+            coords = " ".join(
+                "%.1f,%.1f" % (ml + plot_w * p["frac"],
+                               mt + plot_h * (1.0 - p["pct"] / 100.0))
+                for p in pts)
+            dash = (" stroke-dasharray=\"%s\"" % entry["dash"]
+                    if entry["dash"] else "")
+            body += ("<polyline points=\"%s\" fill=\"none\" "
+                     "stroke=\"%s\" stroke-width=\"2\"%s "
+                     "stroke-linecap=\"round\" stroke-linejoin=\"round\"/>"
+                     % (coords, color, dash))
+        for p in pts:
+            cx = ml + plot_w * p["frac"]
+            cy = mt + plot_h * (1.0 - p["pct"] / 100.0)
+            commit = p["commit"][:12] if p["commit"] else "?"
+            stamp = p["timestamp"] or "untimestamped"
+            tip = ("%s \u00b7 %s \u00b7 %s \u00b7 %s \u00b7 %s / %s "
+                   "(%.1f%%)"
+                   % (p["target"], way_group_title(p["group"]),
+                      commit, stamp,
+                      "{:,}".format(p["passed"]),
+                      "{:,}".format(payload["catalog_total"]), p["pct"]))
+            body += ("<circle cx=\"%.1f\" cy=\"%.1f\" r=\"4\" "
+                     "fill=\"%s\" stroke=\"#0f172a\" stroke-width=\"1\">"
+                     "<title>%s</title></circle>"
+                     % (cx, cy, color, html.escape(tip)))
+        body += "</g>"
+    return head + grid + ticks + body + "</svg>"
+
+
+_PROGRESS_JS = (
+    "(function(){\n"
+    "var card=document.getElementById(\"conformanceProgressCard\");\n"
+    "if(!card){return;}\n"
+    "var buttons=card.querySelectorAll(\".prog-leg\");\n"
+    "buttons.forEach(function(btn){\n"
+    "btn.addEventListener(\"click\",function(){\n"
+    "var idx=btn.getAttribute(\"data-series\");\n"
+    "var group=card.querySelector('g[data-series=\"'+idx+'\"]');\n"
+    "if(!group){return;}\n"
+    "var hidden=group.getAttribute(\"data-hidden\")===\"1\";\n"
+    "if(hidden){group.setAttribute(\"data-hidden\",\"0\");"
+    "group.style.opacity=\"1\";"
+    "btn.style.opacity=\"1\";btn.setAttribute(\"aria-pressed\",\"true\");}\n"
+    "else{group.setAttribute(\"data-hidden\",\"1\");"
+    "group.style.opacity=\"0.15\";"
+    "btn.style.opacity=\"0.45\";"
+    "btn.setAttribute(\"aria-pressed\",\"false\");}\n"
+    "});\n"
+    "});\n"
+    "})();\n"
+)
+
+
+def conformance_progress_card_html(catalog, runs_data):
+    """Right-hand progress-over-time card mirroring the matrix card.
+
+    Stratifies every run by ``(target, way_group_key(way))`` with color
+    by target and line style by way; dots use the identical fixed
+    catalog denominator as the matrix cells.  Empty or fully
+    zero-executed stores render an honest muted empty state.
+    """
+    payload = conformance_progress_series(catalog, runs_data)
+    catalog_total = payload["catalog_total"]
+    head = (
+        "<section id=\"conformanceProgressCard\" class=\"card\">\n"
+        "<h2>Progress Over Time \u2014 Target \u00d7 Way</h2>\n"
+        "<p class=\"hint\">Each dot is one run's catalog-denominator pass "
+        "rate (%s tests); lines connect runs of the same Target \u00d7 "
+        "Way. Click a legend entry to toggle its series.</p>\n"
+        % "{:,}".format(catalog_total))
+    if not payload["series"]:
+        return (head + "<div class=\"prog-empty\">"
+                "No conformance runs recorded yet</div>\n</section>\n")
+    legend = ""
+    for si, entry in enumerate(payload["series"]):
+        if entry["dash"] == "6,3":
+            style = "dashed"
+        elif entry["dash"] == "2,3":
+            style = "dotted"
+        else:
+            style = "solid"
+        legend += ("<button type=\"button\" class=\"prog-leg\" "
+                   "data-series=\"%d\" aria-pressed=\"true\" "
+                   "title=\"%s \u00b7 %s: toggle series\">"
+                   "<span class=\"psw\" style=\"background:%s\"></span>"
+                   "<span class=\"pstyle\" style=\"border-top:2px %s %s\">"
+                   "</span>%s \u00b7 %s <b>%.1f%%</b></button>"
+                   % (si,
+                      html.escape(str(entry["target"])),
+                      html.escape(way_group_title(entry["group"])),
+                      entry["color"], style, entry["color"],
+                      html.escape(str(entry["target"])),
+                      html.escape(way_group_title(entry["group"])),
+                      entry["latest_pct"]))
+    # Note: the legend toggle lives in ``_PROGRESS_JS``, which the page
+    # appends to the single viewer ``<script>`` bundle (the hover-escape
+    # triad pins exactly four ``</script>`` closers per page).
+    return (
+        head + _progress_svg(payload)
+        + "\n<div class=\"prog-legend\" role=\"group\" "
+        "aria-label=\"Progress series legend\">" + legend + "</div>\n"
+        "</section>\n")
+
+
 def unified_section_html(catalog, runs_data):
     """Server-rendered unified all-ways matrix section (static first paint).
 
@@ -4640,6 +4978,28 @@ def render_html(catalog, runs_data, title="Testsuite pixel matrix",
            "#unifiedMatrix h2{font-size:15px;margin:0 0 4px}\n"
            "#conformanceSummaryCard{margin:0 0 12px}\n"
            "#conformanceSummaryCard h2{font-size:15px;margin:0 0 4px}\n"
+           ".conformance-split{display:grid;"
+           "grid-template-columns:minmax(0,1fr) minmax(0,1.15fr);"
+           "gap:14px;align-items:stretch;margin:0 0 12px}\n"
+           ".conformance-split #conformanceSummaryCard,"
+           ".conformance-split #conformanceProgressCard{margin:0}\n"
+           "#conformanceProgressCard h2{font-size:15px;margin:0 0 4px}\n"
+           "#conformanceProgressCard svg.chart{display:block;width:100%;"
+           "height:auto;margin-top:8px}\n"
+           ".prog-legend{display:flex;flex-wrap:wrap;gap:6px;margin-top:8px}\n"
+           ".prog-leg{display:inline-flex;align-items:center;gap:6px;"
+           "background:var(--bg-page);color:var(--text-primary);"
+           "border:1px solid var(--border-hairline);border-radius:999px;"
+           "padding:2px 10px;font-size:11px;cursor:pointer}\n"
+           ".prog-leg .psw{display:inline-block;width:10px;height:10px;"
+           "border-radius:2px}\n"
+           ".prog-leg .pstyle{display:inline-block;width:18px}\n"
+           ".prog-leg b{font-variant-numeric:tabular-nums}\n"
+           ".prog-empty{color:var(--text-muted);font-size:12px;"
+           "border:1px dashed var(--border-strong);border-radius:8px;"
+           "padding:18px;text-align:center;margin-top:8px}\n"
+           "@media (max-width:960px){.conformance-split{"
+           "grid-template-columns:minmax(0,1fr)}}\n"
            ".conformance-tbl{width:100%;border-collapse:collapse;"
            "font-size:12px;margin-top:8px}\n"
            ".conformance-tbl th,.conformance-tbl td{"
@@ -4869,7 +5229,10 @@ def render_html(catalog, runs_data, title="Testsuite pixel matrix",
            "fragile " + str(badges["fragile"]) + "</span>"
            "<span class=\"badge extra\" title=\"tests with extra_ways markers\">"
            "extra-opts " + str(badges["extra_opts"]) + "</span></div>\n"
+           + "<div class=\"conformance-split\">\n"
            + conformance_summary_card_html(catalog, runs_data)
+           + conformance_progress_card_html(catalog, runs_data)
+           + "</div>\n"
            + cluster_html
            + cross_html
            + "<nav id=\"bands\" aria-label=\"Band filter\">" + chips + "</nav>\n"
@@ -4907,7 +5270,7 @@ def render_html(catalog, runs_data, title="Testsuite pixel matrix",
            + "<div id=\"tip\" role=\"tooltip\"></div>\n"
            "</div>\n"
            "<script>\nwindow.PIXEL_MATRIX = " + data + ";\n</script>\n"
-           "<script>\n" + VIEWER_JS + "\n</script>\n"
+           "<script>\n" + VIEWER_JS + _PROGRESS_JS + "</script>\n"
            "<script>\n" + _theme_toggle_js() + "\n</script>\n</body>\n</html>\n")
     return doc
 
