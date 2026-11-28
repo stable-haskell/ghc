@@ -1,6 +1,6 @@
 # GHC-JVM Project Dashboard
 
-HEAD `c31086938` - master - Generated 2026-11-28 15:12 UTC.
+HEAD `da688904e` - master - Generated 2026-11-28 15:14 UTC.
 
 Sibling views: `perf-dashboard.html`, `estimation-dashboard.html`, `testsuite-pixel-normal.html`, `PERF-DASHBOARD.md`, `FLAG-SPRAWL-AUDIT.md`.
 
@@ -10,11 +10,11 @@ Sibling views: `perf-dashboard.html`, `estimation-dashboard.html`, `testsuite-pi
 - Upstream testsuite: 5,729/7,776 stock-passing (73.7%) on normal (-O0)
 - Island consolidation: 228 -> 12 dirs (100.0% retired)
 - TODO: 148 / 180 (82.2% [x]); flags: 125 permanent, 257 slated for retirement
-- Fleet: 301 commits / 24h; 25 worktrees tracked
+- Fleet: 303 commits / 24h; 25 worktrees tracked
 
 ## Commit Velocity (Hourly)
 
-Last 24h: 301 commits; 7d: 975; 14d: 1231; 28d: 1818; 56d: 5317; Since 2026-08-20: 7,850 commits; peak 203/hr at 2026-09-21T20.
+Last 24h: 303 commits; 7d: 977; 14d: 1233; 28d: 1820; 56d: 5319; Since 2026-08-20: 7,852 commits; peak 203/hr at 2026-09-21T20.
 
 
 ## Tracks (Engine % | Prod ghc and Corpus %)
@@ -106,6 +106,8 @@ Capacity and priority: P0 unblockers: 0 slices (0 IN_FLIGHT, 0 READY_PARALLEL); 
 
 ## Recent master Landings
 
+- `da688904e` 2026-11-29 00:11 [PERF] Slot 6 (stackage-conformance, P1/Wave-1): run Configure scripts before compiling + triad
+- `1523f309f` 2026-11-29 00:12 [GEN] dashboard: calibrate Batch 64 (6 verified slices incl ncg-armv6-32bit + retire custom runner)
 - `c31086938` 2026-11-28 23:59 [PIXEL] testsuite-pixel: retire legacy custom run_full_testsuite_matrix CLI runner
 - `02ac1bce3` 2026-11-28 23:59 [GEN] Slot 7 (ncg-armv6-32bit): ARMv6 legality guard, VFPv2 lowering, ELF32, triad
 - `2c2c03c24` 2026-11-28 23:52 [PIXEL] Slot 3 (testsuite-pixel, P3): hoist StreamFoldFusionPass setup + deSugar/codeGen -O2 triad
@@ -140,8 +142,6 @@ Capacity and priority: P0 unblockers: 0 slices (0 IN_FLIGHT, 0 READY_PARALLEL); 
 - `cab8fbef1` 2026-11-28 22:15 [PIXEL] Lane 56: flagship 8-variant target matrix with build telemetry and memory/CPU-over-time charts
 - `66f4936ee` 2026-11-28 22:17 [GEN] dashboard: calibrate Batch 61 slots 1 and 3
 - `2c339ef29` 2026-11-28 22:01 [PIXEL] Slot 3 (testsuite-pixel, P3): finish numeric/should_run triad with true archive-closure contract
-- `047694358` 2026-11-28 22:13 [PERF] Slot 1 (stackage-conformance, P1/Wave-1): fix tasty failure-line counts + Wave-3 corpus + triad
-- `9d10ad8d1` 2026-11-28 22:02 [PIXEL] dashboards: wire Flagship Apps as 5th pixel-locked cockpit tab across all 5 dashboards
 
 ## Dependency Graph
 
@@ -207,15 +207,15 @@ flowchart LR
     classDef doneC fill:#dcfce7,stroke:#16a34a,color:#166534
     classDef workC fill:#fef3c7,stroke:#d97706,color:#92400e
     class cas-declscc ccs-profiling pure-th zero-io-pkg-cas ghcd-daemon qual-consolidation jvm-performance flagship-apps done-core-jvm-rts done-resumable-irs done-llvm-bitcode-got done-direct-native-images done-artifact-abi done-host-vm-ffi done-perf-provenance-auditor done-transcript-archiver doneC
-    class closed-loop-remediation jvm-performance mstg-multibackend ncg-image-writer-depth stackage-conformance testsuite-pixel workC
+    class ccs-profiling closed-loop-remediation jvm-performance mstg-multibackend ncg-image-writer-depth stackage-conformance testsuite-pixel workC
 ```
 
 
 ## Estimated Timeline (Gantt)
 
-Est. makespan: 2.5h (done ~2026-11-28 17:44 UTC); total work: 8.7h; effective parallelism: 3.4x; model: 6 Local L/M, 1 Build Lock, 2 Remote -j8.
+Est. makespan: 2.5h (done ~2026-11-28 17:46 UTC); total work: 8.7h; effective parallelism: 3.4x; model: 6 Local L/M, 1 Build Lock, 2 Remote -j8.
 
-Estimate calibration: 0.73x median actual/est over 147 samples (MAE 20.3m); calibrated ETA ~1.9h.
+Estimate calibration: 0.73x median actual/est over 148 samples (MAE 20.2m); calibrated ETA ~1.9h.
 
 - mstg-multibackend/mb-canon-nofib114: +0h00m -> +1h35m on BuildLock-1 [P1 H 95m (raw 90m · H 1.06x)]
 - testsuite-pixel/pixel-triage: +0h00m -> +0h20m on Local-1 [P1 M 20m (raw 30m · M 0.67x)]
@@ -233,6 +233,8 @@ Estimate calibration: 0.73x median actual/est over 147 samples (MAE 20.3m); cali
 
 ## Recent master Landings
 
+- `da688904e` 2026-11-29 00:11 [PERF] Slot 6 (stackage-conformance, P1/Wave-1): run Configure scripts before compiling + triad
+- `1523f309f` 2026-11-29 00:12 [GEN] dashboard: calibrate Batch 64 (6 verified slices incl ncg-armv6-32bit + retire custom runner)
 - `c31086938` 2026-11-28 23:59 [PIXEL] testsuite-pixel: retire legacy custom run_full_testsuite_matrix CLI runner
 - `02ac1bce3` 2026-11-28 23:59 [GEN] Slot 7 (ncg-armv6-32bit): ARMv6 legality guard, VFPv2 lowering, ELF32, triad
 - `2c2c03c24` 2026-11-28 23:52 [PIXEL] Slot 3 (testsuite-pixel, P3): hoist StreamFoldFusionPass setup + deSugar/codeGen -O2 triad
@@ -267,8 +269,6 @@ Estimate calibration: 0.73x median actual/est over 147 samples (MAE 20.3m); cali
 - `cab8fbef1` 2026-11-28 22:15 [PIXEL] Lane 56: flagship 8-variant target matrix with build telemetry and memory/CPU-over-time charts
 - `66f4936ee` 2026-11-28 22:17 [GEN] dashboard: calibrate Batch 61 slots 1 and 3
 - `2c339ef29` 2026-11-28 22:01 [PIXEL] Slot 3 (testsuite-pixel, P3): finish numeric/should_run triad with true archive-closure contract
-- `047694358` 2026-11-28 22:13 [PERF] Slot 1 (stackage-conformance, P1/Wave-1): fix tasty failure-line counts + Wave-3 corpus + triad
-- `9d10ad8d1` 2026-11-28 22:02 [PIXEL] dashboards: wire Flagship Apps as 5th pixel-locked cockpit tab across all 5 dashboards
 
 ## Remote Hosts
 

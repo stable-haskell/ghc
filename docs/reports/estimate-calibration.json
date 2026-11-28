@@ -1911,6 +1911,19 @@
       "started_at": "2026-11-28T23:34:18+09:00",
       "status": "completed",
       "track_id": "testsuite-pixel"
+    },
+    {
+      "actual_min": 39,
+      "completed_at": "2026-11-29T00:13:00+09:00",
+      "delta_min": -6,
+      "est_min": 45,
+      "notes": "Run Configure scripts before compiling Stackage units in StackageBuilder + triad (20ec2d6ce)",
+      "ratio": 0.87,
+      "resource_class": "M",
+      "slice_id": "stackage-w5b-configure-scripts",
+      "started_at": "2026-11-28T23:34:17+09:00",
+      "status": "completed",
+      "track_id": "stackage-conformance"
     }
   ],
   "schema": "estimate-calibration.v1"

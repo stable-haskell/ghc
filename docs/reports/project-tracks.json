@@ -485,7 +485,8 @@
         "stackage-w5a-ghc-paths-defines: StackageBuilder ghc-paths -DGHC_PATHS_* configure defines + 51/51 W5A tests (307d7da39, est 45m / actual 39m, 2026-11-28)",
         "stackage-w6-tasty-counts: fix parse_framework_summary tasty failure-line counts + Wave-3 corpus + triad (047694358, est 45m / actual 30m, 2026-11-28)",
         "stackage-w5b-internal-sublib: fold internal sublibraries into one build unit (attoparsec unblocked) + 5/5 triad (fabe7d2b2, est 45m / actual 38m, 2026-11-28)",
-        "stackage-w6-wave4-norm: Wave-4 normalization + 26-test triad (b0b6e498c, est 45m / actual 25m, 2026-11-28)"
+        "stackage-w6-wave4-norm: Wave-4 normalization + 26-test triad (b0b6e498c, est 45m / actual 25m, 2026-11-28)",
+        "stackage-w5b-configure-scripts: run Configure scripts before compiling Stackage units + triad (20ec2d6ce, est 45m / actual 39m, 2026-11-29)"
       ],
       "engine_pct": 99,
       "evidence": "Wave 4 exitcode-stdio-1.0 differential runner landed + stackage-ffi shims",
