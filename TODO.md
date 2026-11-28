@@ -701,6 +701,8 @@ Keep dynamic/modular runtime linking intact (build-time pre-linking is intention
 
 - [ ] **Linear Haskell, Linear RTS & Linear `base` (Full Linearity-Aware Compiler, Runtime & Standard Library):**
   - Extend `stable-ghc-ng-9.14` with end-to-end **Linear Haskell** support across Core/STG/MSTG, a **linear-aware RTS** (deterministic linear-resource ownership, in-place reuse / non-GC linear arenas & safe zero-copy buffer handoff across native/JVM/LLVM/WasmGC/CLR backends without compromising `INV-HEAP-001..005`), and a **linear `base`** (`linear-base`-grade linear arrays, mutable buffers, handles, concurrency primitives, and FFI regions).
+- [ ] **Cosmopolitan Libc / Actually Portable Executable (APE) Target (`cosmocc` / Fat `x86_64`+`aarch64` Single-Binary Haskell):**
+  - Add a **Cosmopolitan Libc** target profile to `stable-ghc-ng-9.14` emitting build-once, run-anywhere **APE** single-file executables (`x86_64` + `aarch64` fat binaries) runnable natively across Linux, macOS, Windows, FreeBSD, OpenBSD, and NetBSD with zero external runtime/libc dependencies.
 
 
 
