@@ -1495,6 +1495,32 @@
       "started_at": "2026-11-28T18:51:24+09:00",
       "status": "completed",
       "track_id": "testsuite-pixel"
+    },
+    {
+      "actual_min": 58,
+      "completed_at": "2026-11-28T19:49:10+09:00",
+      "delta_min": 13,
+      "est_min": 45,
+      "notes": "Expose direct boot deps (-package), implicit top-level library stanza, total collectObjects -> 76/108 built (1302894bd)",
+      "ratio": 1.29,
+      "resource_class": "M",
+      "slice_id": "stackage-w5a-wave4",
+      "started_at": "2026-11-28T18:51:24+09:00",
+      "status": "completed",
+      "track_id": "stackage-conformance"
+    },
+    {
+      "actual_min": 116,
+      "completed_at": "2026-11-28T19:55:32+09:00",
+      "delta_min": 56,
+      "est_min": 60,
+      "notes": "BootArchive/DriverPipeline validateFresh bound-install link speedup + canonical manifest JSON + triad (319e396c0)",
+      "ratio": 1.93,
+      "resource_class": "M",
+      "slice_id": "pixel-boot-validate-fresh",
+      "started_at": "2026-11-28T17:59:08+09:00",
+      "status": "completed",
+      "track_id": "testsuite-pixel"
     }
   ],
   "schema": "estimate-calibration.v1"

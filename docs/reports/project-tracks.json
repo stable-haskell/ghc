@@ -332,7 +332,8 @@
         "pixel-validator-perf: Validator SHA-256 content memo (10s->73ms) + Structure fast path (b0dc217e2, est 60m / actual 10m, 2026-11-28)",
         "pixel-compiler-cold-latency: parallel module pipeline in Compiler Main.java ~16s->~10s (02fb6c195, est 60m / actual 28m, 2026-11-28)",
         "pixel-o2-rename-shlex: shell-aware shlex.split hc tokenization in matrix runner (34fd95615, est 45m / actual 23m, 2026-11-28)",
-        "pixel-th-pruning-collapse: Admission refusal body-ref union + :Main.main entry root seeding across th/ link-lane (9bad2af8e, est 45m / actual 53m, 2026-11-28)"
+        "pixel-th-pruning-collapse: Admission refusal body-ref union + :Main.main entry root seeding across th/ link-lane (9bad2af8e, est 45m / actual 53m, 2026-11-28)",
+        "pixel-boot-validate-fresh: BootArchive/DriverPipeline validateFresh bound link speedup + canonical manifest JSON (319e396c0, est 60m / actual 116m, 2026-11-28)"
       ],
       "engine_pct": 99,
       "evidence": "dynamic: enriched live from docs/reports/testsuite-pixel-normal.json",
@@ -457,7 +458,8 @@
         "stackage-w5a-other-extensions: stop enabling other-extensions as global -X flags in StackageBuilder/CabalParser + triad (82bd19d0e, est 45m / actual 25m, 2026-11-28)",
         "stackage-w6-live-corpus: run_stackage_w6_diff HUnit Failures + suite -i dir + CBOR high-bit goldens (6beccb9eb, est 45m / actual 14m, 2026-11-28)",
         "stackage-w5a-th-unlit: StackageBuilder ghciLoadOpts TH frameworks + -pgmL unlit pin (393466e8e, est 45m / actual 35m, 2026-11-28)",
-        "stackage-w6-cbor-uint64: StackageFfiShims CBOR 8-byte high-bit uint64 + Wave-6 diff corpus (42520b872, est 45m / actual 11m, 2026-11-28)"
+        "stackage-w6-cbor-uint64: StackageFfiShims CBOR 8-byte high-bit uint64 + Wave-6 diff corpus (42520b872, est 45m / actual 11m, 2026-11-28)",
+        "stackage-w5a-wave4: expose direct boot deps (-package) + implicit top-level library + total collectObjects (76/108 built) (1302894bd, est 45m / actual 58m, 2026-11-28)"
       ],
       "engine_pct": 99,
       "evidence": "Wave 4 exitcode-stdio-1.0 differential runner landed + stackage-ffi shims",
