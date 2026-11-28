@@ -16004,7 +16004,7 @@
       "default": "unset",
       "production_reads": 0,
       "production_mentions": 3,
-      "test_refs": 0,
+      "test_refs": 1,
       "override_refs": 0,
       "hot_reads": 0,
       "first_hot_read": "",
@@ -16024,7 +16024,13 @@
         },
         {
           "file": "scripts/run_stackage_w6_diff.py",
-          "line": 150,
+          "line": 155,
+          "role": "mention",
+          "detail": "mention"
+        },
+        {
+          "file": "tests/foundation/test_stackage_w6_posix_parity_triad.py",
+          "line": 317,
           "role": "mention",
           "detail": "mention"
         }

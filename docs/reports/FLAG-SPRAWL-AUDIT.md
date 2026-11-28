@@ -320,7 +320,7 @@ Top `retire-commit-default` flags by hot-path bytecode/branch impact. `First hot
 | `GHC_REVISION` | env | retire-dead | `unset` | 0 | 15 | 4 | 0 |
 | `GHC_REV_DEFAULT` | env | keep-diagnostic | `unset` | 2 | 0 | 1 | 0 |
 | `GHC_ROOT_ENV` | env | keep-diagnostic | `unset` | 3 | 0 | 1 | 0 |
-| `GHC_RTS_SEED` | env | keep-diagnostic | `unset` | 3 | 0 | 0 | 0 |
+| `GHC_RTS_SEED` | env | keep-diagnostic | `unset` | 3 | 1 | 0 | 0 |
 | `GHC_SHA` | env | retire-dead | `unset` | 0 | 7 | 2 | 0 |
 | `GHC_SHA256` | env | retire-dead | `unset` | 0 | 4 | 1 | 0 |
 | `GHC_SOURCE` | env | keep-diagnostic | `unset` | 6 | 2 | 1 | 0 |

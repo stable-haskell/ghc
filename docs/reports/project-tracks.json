@@ -453,9 +453,10 @@
         "stackage-wave5-rebase-pin: upstream-rebase-surface regression triad pinned (122cb7c16, est 20m / actual 22m, 2026-11-28)",
         "stackage-w5a-hsc-macros: glued-guard Cabal parser + hsc2hs cabal_macros.h include + 11/11 triad (2db9c44f5, est 90m / actual 78m, 2026-11-28)",
         "stackage-w5b-aeson-net: Wave-5B probe + pixel triad (d222bc57a, est 90m / actual 82m, 2026-11-28)",
-        "stackage-w6-diff-driver: Wave-6 differential package test-suite runner + POSIX getenv FFI shim + 33/33 triad (a6550c539, est 90m / actual 34m, 2026-11-28)"
+        "stackage-w6-diff-driver: Wave-6 differential package test-suite runner + POSIX getenv FFI shim + 33/33 triad (a6550c539, est 90m / actual 34m, 2026-11-28)",
+        "stackage-w6-posix-parity: POSIX clock/stat/readdir/pid shims + 11/11 real oracle wave + 22/22 triad (cf0522903, est 60m / actual 62m, 2026-11-28)"
       ],
-      "engine_pct": 88,
+      "engine_pct": 92,
       "evidence": "Wave 4 exitcode-stdio-1.0 differential runner landed + stackage-ffi shims",
       "id": "stackage-conformance",
       "invariants": [
@@ -489,7 +490,7 @@
           "dep": "stackage-w6-full-diff"
         }
       ],
-      "prod_pct": 75,
+      "prod_pct": 82,
       "sources": [
         "native-hs/stackage-conformance",
         "docs/reports/stackage-914-conformance.json"

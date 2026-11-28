@@ -1105,6 +1105,19 @@
       "started_at": "2026-11-28T12:03:42+09:00",
       "status": "completed",
       "track_id": "mstg-multibackend"
+    },
+    {
+      "actual_min": 62,
+      "completed_at": "2026-11-28T14:54:00+09:00",
+      "delta_min": 2,
+      "est_min": 60,
+      "notes": "POSIX clock/stat/readdir/pid shims + 11/11 oracle parity + 22/22 triad (cf0522903)",
+      "ratio": 1.03,
+      "resource_class": "X",
+      "slice_id": "stackage-w6-posix-parity",
+      "started_at": "2026-11-28T13:52:02+09:00",
+      "status": "completed",
+      "track_id": "stackage-conformance"
     }
   ],
   "schema": "estimate-calibration.v1"
