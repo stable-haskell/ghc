@@ -935,7 +935,7 @@ def main(argv: list[str] | None = None) -> int:
         return 1
     (repo / args.out_html).write_text(html_text, encoding="utf-8")
     (repo / args.out_json).write_text(
-        json.dumps(snapshot, indent=2, sort_keys=True) + "\\n",
+        json.dumps(snapshot, indent=2, sort_keys=True) + "\n",
         encoding="utf-8")
     print(f"wrote {args.out_html}, {args.out_json}")
     return 0

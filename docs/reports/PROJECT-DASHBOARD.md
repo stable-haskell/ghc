@@ -1,6 +1,6 @@
 # GHC-JVM Project Dashboard
 
-HEAD `646f821ff` - master - Generated 2026-11-28 13:56 UTC.
+HEAD `260181df0` - master - Generated 2026-11-28 14:13 UTC.
 
 Sibling views: `perf-dashboard.html`, `estimation-dashboard.html`, `testsuite-pixel-normal.html`, `PERF-DASHBOARD.md`, `FLAG-SPRAWL-AUDIT.md`.
 
@@ -10,11 +10,11 @@ Sibling views: `perf-dashboard.html`, `estimation-dashboard.html`, `testsuite-pi
 - Upstream testsuite: 5,729/7,776 stock-passing (73.7%) on normal (-O0)
 - Island consolidation: 228 -> 12 dirs (100.0% retired)
 - TODO: 144 / 180 (80.0% [x]); flags: 124 permanent, 257 slated for retirement
-- Fleet: 316 commits / 24h; 25 worktrees tracked
+- Fleet: 313 commits / 24h; 25 worktrees tracked
 
 ## Commit Velocity (Hourly)
 
-Last 24h: 316 commits; 7d: 1044; 14d: 1251; 28d: 1925; 56d: 5323; Since 2026-08-20: 7,834 commits; peak 203/hr at 2026-09-21T20.
+Last 24h: 313 commits; 7d: 1045; 14d: 1252; 28d: 1926; 56d: 5324; Since 2026-08-20: 7,835 commits; peak 203/hr at 2026-09-21T20.
 
 
 ## Tracks (Engine % | Prod ghc and Corpus %)
@@ -111,6 +111,7 @@ Capacity and priority: P0 unblockers: 0 slices (0 IN_FLIGHT, 0 READY_PARALLEL); 
 
 ## Recent master Landings
 
+- `260181df0` 2026-11-28 22:56 [GEN] dashboard: refresh sprawl audit + calibrate Batch 62 slot 2
 - `646f821ff` 2026-11-28 22:53 [PERF] Slot 2 (testsuite-pixel, P1/Wave-1): Remediate rename FAIL:COMPILE multi-root cluster + triad
 - `a7cebe8fb` 2026-11-28 22:50 [GEN] dashboard: calibrate Batch 62 slots 5 and 9 (3 slices)
 - `9eaa4b32d` 2026-11-28 22:34 [GEN] Admission: share one cached defined-key universe across refused verdicts
@@ -146,7 +147,6 @@ Capacity and priority: P0 unblockers: 0 slices (0 IN_FLIGHT, 0 READY_PARALLEL); 
 - `307d7da39` 2026-11-28 20:43 [PERF] Slot 6 (stackage-conformance, P1/Wave-1): synthesize ghc-paths configure -D defines + triad
 - `b3f38fcea` 2026-11-28 20:54 [PIXEL] Slot 5 (testsuite-pixel, P1): ingest darwin-4 jvm-temurin/normal b56 + backlog + triad
 - `f27064f9f` 2026-11-28 21:25 [PIXEL] Slot 2 (testsuite-pixel, P1/P3): remediate memcmp/memchr lowering-chain gap + triad
-- `67c26c4c0` 2026-11-28 20:31 [PERF] Slot 1 (stackage-conformance, P1/Wave-1): fix code-point readdir order + Wave-2 corpus + triad
 
 ## Dependency Graph
 
@@ -212,25 +212,25 @@ flowchart LR
     classDef doneC fill:#dcfce7,stroke:#16a34a,color:#166534
     classDef workC fill:#fef3c7,stroke:#d97706,color:#92400e
     class cas-declscc ccs-profiling pure-th zero-io-pkg-cas ghcd-daemon qual-consolidation jvm-performance flagship-apps done-core-jvm-rts done-resumable-irs done-llvm-bitcode-got done-direct-native-images done-artifact-abi done-host-vm-ffi done-perf-provenance-auditor done-transcript-archiver doneC
-    class ccs-profiling closed-loop-remediation jvm-performance mstg-multibackend ncg-image-writer-depth stackage-conformance testsuite-pixel workC
+    class closed-loop-remediation jvm-performance mstg-multibackend ncg-image-writer-depth stackage-conformance testsuite-pixel workC
 ```
 
 
 ## Estimated Timeline (Gantt)
 
-Est. makespan: 2.6h (done ~2026-11-28 16:35 UTC); total work: 9.6h; effective parallelism: 3.6x; model: 6 Local L/M, 1 Build Lock, 2 Remote -j8.
+Est. makespan: 2.6h (done ~2026-11-28 16:52 UTC); total work: 9.6h; effective parallelism: 3.6x; model: 6 Local L/M, 1 Build Lock, 2 Remote -j8.
 
 Estimate calibration: 0.73x median actual/est over 136 samples (MAE 19.9m); calibrated ETA ~1.9h.
 
 - mstg-multibackend/mb-canon-nofib114: +0h00m -> +1h30m on BuildLock-1 [P1 H 90m]
-- testsuite-pixel/pixel-triage: -0h38m -> +0h05m on Local-1 [P1 M 22m (raw 30m · M 0.73x)]
+- testsuite-pixel/pixel-triage: +0h00m -> +0h22m on Local-1 [P1 M 22m (raw 30m · M 0.73x)]
 - closed-loop-remediation/rem-p2-perf-sub2x: +0h00m -> +0h29m on Local-2 [P2 M 29m (raw 40m · M 0.73x)]
 - ncg-image-writer-depth/ncg-cross-e2e-link: +0h00m -> +0h26m on Local-3 [P2 M 26m (raw 35m · M 0.73x)]
 - closed-loop-remediation/rem-p3-pixel-clusters: +0h00m -> +0h26m on Local-4 [P2 M 26m (raw 35m · M 0.73x)]
 - ncg-image-writer-depth/ncg-armv6-32bit: +0h00m -> +0h33m on Local-5 [P2 M 33m (raw 45m · M 0.73x)]
 - pkgcas-v2-distributed/pkgcas-v2-remote-e2e: +0h00m -> +0h22m on Local-6 [P2 M 22m (raw 30m · M 0.73x)]
-- stackage-conformance/stackage-w5a-core-text: -0h38m -> +0h44m on Remote-1 [P2 X 82m (raw 90m · X 0.91x)] [critical]
-- stackage-conformance/stackage-w6-full-diff: -0h38m -> +0h44m on Remote-2 [P2 X 82m (raw 90m · X 0.91x)] [critical]
+- stackage-conformance/stackage-w5a-core-text: +0h00m -> +1h22m on Remote-1 [P2 X 82m (raw 90m · X 0.91x)] [critical]
+- stackage-conformance/stackage-w6-full-diff: +0h00m -> +1h22m on Remote-2 [P2 X 82m (raw 90m · X 0.91x)] [critical]
 - release-distribution/dist-relocatable-archives: +1h22m -> +1h55m on Local-1 [P2 M 33m (raw 45m · M 0.73x)] [critical]
 - mstg-multibackend/mb-dotnet: +1h30m -> +1h52m on Local-2 [P1 M 22m (raw 30m · M 0.73x)]
 - release-distribution/dist-deb-rpm-repos: +1h55m -> +2h39m on Local-1 [P2 M 44m (raw 60m · M 0.73x)] [critical]
@@ -239,6 +239,7 @@ Estimate calibration: 0.73x median actual/est over 136 samples (MAE 19.9m); cali
 
 ## Recent master Landings
 
+- `260181df0` 2026-11-28 22:56 [GEN] dashboard: refresh sprawl audit + calibrate Batch 62 slot 2
 - `646f821ff` 2026-11-28 22:53 [PERF] Slot 2 (testsuite-pixel, P1/Wave-1): Remediate rename FAIL:COMPILE multi-root cluster + triad
 - `a7cebe8fb` 2026-11-28 22:50 [GEN] dashboard: calibrate Batch 62 slots 5 and 9 (3 slices)
 - `9eaa4b32d` 2026-11-28 22:34 [GEN] Admission: share one cached defined-key universe across refused verdicts
@@ -274,11 +275,10 @@ Estimate calibration: 0.73x median actual/est over 136 samples (MAE 19.9m); cali
 - `307d7da39` 2026-11-28 20:43 [PERF] Slot 6 (stackage-conformance, P1/Wave-1): synthesize ghc-paths configure -D defines + triad
 - `b3f38fcea` 2026-11-28 20:54 [PIXEL] Slot 5 (testsuite-pixel, P1): ingest darwin-4 jvm-temurin/normal b56 + backlog + triad
 - `f27064f9f` 2026-11-28 21:25 [PIXEL] Slot 2 (testsuite-pixel, P1/P3): remediate memcmp/memchr lowering-chain gap + triad
-- `67c26c4c0` 2026-11-28 20:31 [PERF] Slot 1 (stackage-conformance, P1/Wave-1): fix code-point readdir order + Wave-2 corpus + triad
 
 ## Remote Hosts
 
 - aarch64-darwin-1.lan: idle - reachable, queue idle
-- aarch64-darwin-3.lan: active - jvm-temurin-normal-b60-j8: 5,371/10,796 (49.7%)
-- aarch64-darwin-4.lan: active - jvm-temurin-O2-b62-j8: 1,852/10,796 (17.2%)
+- aarch64-darwin-3.lan: active - -B scripts/run_native_vs_jvm_bench.py --tier 1,2,3 --mode warm --jvm both --out /private/tmp/perf-w43/warm-work --json /
+- aarch64-darwin-4.lan: idle - reachable, queue idle
 - aarch64-darwin-5.lan: idle - reachable, queue idle

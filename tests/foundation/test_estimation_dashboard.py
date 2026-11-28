@@ -316,6 +316,14 @@ class RealDataRegressionTest(unittest.TestCase):
             est.main(["--repo-root", str(REPO), "--check",
                       "--audit-breakdown"]), 0)
 
+    def test_written_json_is_valid_json_without_literal_backslash_n(self):
+        raw = (REPO / "docs/reports/estimation-dashboard.json").read_text(
+            encoding="utf-8")
+        self.assertFalse(raw.endswith("\\n"), "literal \\n corrupts JSON")
+        parsed = json.loads(raw)
+        self.assertEqual(parsed["summary"]["samples"],
+                         self.summary["samples"])
+
 
 if __name__ == "__main__":
     unittest.main()
