@@ -1,6 +1,6 @@
 # GHC-JVM Project Dashboard
 
-HEAD `dce45f8c0` - master - Generated 2026-11-28 19:15 UTC.
+HEAD `a7b5750af` - master - Generated 2026-11-28 19:36 UTC.
 
 Sibling views: `perf-dashboard.html`, `estimation-dashboard.html`, `testsuite-pixel-normal.html`, `PERF-DASHBOARD.md`, `FLAG-SPRAWL-AUDIT.md`.
 
@@ -10,11 +10,11 @@ Sibling views: `perf-dashboard.html`, `estimation-dashboard.html`, `testsuite-pi
 - Upstream testsuite: 5,729/7,776 stock-passing (73.7%) on normal (-O0)
 - Island consolidation: 228 -> 12 dirs (100.0% retired)
 - TODO: 148 / 180 (82.2% [x]); flags: 126 permanent, 257 slated for retirement
-- Fleet: 274 commits / 24h; 26 worktrees tracked
+- Fleet: 265 commits / 24h; 26 worktrees tracked
 
 ## Commit Velocity (Hourly)
 
-Last 24h: 274 commits; 7d: 1013; 14d: 1269; 28d: 1856; 56d: 5355; Since 2026-08-20: 7,888 commits; peak 203/hr at 2026-09-21T20.
+Last 24h: 265 commits; 7d: 1014; 14d: 1270; 28d: 1857; 56d: 5356; Since 2026-08-20: 7,889 commits; peak 203/hr at 2026-09-21T20.
 
 
 ## Tracks (Engine % | Prod ghc and Corpus %)
@@ -104,6 +104,7 @@ Capacity and priority: P0 unblockers: 0 slices (0 IN_FLIGHT, 0 READY_PARALLEL); 
 
 ## Recent master Landings
 
+- `a7b5750af` 2026-11-29 04:15 [PERF] dashboard: ingest Post-Wave-43 perf + Batch 70 calibrations (release-distribution 75%)
 - `dce45f8c0` 2026-11-29 03:47 [PIXEL] Batch 70 Slot 3 (testsuite-pixel, P3): general -O2 codeGen COMPILE_TIMEOUT speedup via union freshness scope
 - `ffa13b698` 2026-11-29 03:42 [GEN] Batch 70 Slot 10 (Retained Author Fix: boot-archive receipt contract + LC_LOAD_DYLINKER 8-byte alignment)
 - `fa7a3a8e8` 2026-11-29 02:49 [GEN] Batch 69 Slot 10 (User-Promoted #1: Bit-for-Bit Reproducible -jN Boot Archive & UniqSupply Determinization)
@@ -139,7 +140,6 @@ Capacity and priority: P0 unblockers: 0 slices (0 IN_FLIGHT, 0 READY_PARALLEL); 
 - `26bcf99d0` 2026-11-29 00:24 [PIXEL] Slot 5 (testsuite-pixel): delegate jar-prefix runtests probing and TEST_HC through the compiler adapter
 - `835be0a3a` 2026-11-29 00:27 [GEN] tier5: flavor-aware JVM argv fixes native-cli unknown-flag failure + triad
 - `6785ebb01` 2026-11-28 23:58 [STACKAGE] Lane 59: unified cross-dashboard gate, single refresh driver & ground-truth reconciliation
-- `3bf020f61` 2026-11-29 00:14 [STACKAGE] dashboard: calibrate Batch 64 slot 6 (stackage-w5b-configure-scripts)
 
 ## Dependency Graph
 
@@ -205,18 +205,18 @@ flowchart LR
     classDef doneC fill:#dcfce7,stroke:#16a34a,color:#166534
     classDef workC fill:#fef3c7,stroke:#d97706,color:#92400e
     class cas-declscc ccs-profiling pure-th zero-io-pkg-cas ghcd-daemon qual-consolidation jvm-performance flagship-apps done-core-jvm-rts done-resumable-irs done-llvm-bitcode-got done-direct-native-images done-artifact-abi done-host-vm-ffi done-perf-provenance-auditor done-transcript-archiver ncg-image-writer-depth pkgcas-v2-distributed doneC
-    class closed-loop-remediation mstg-multibackend stackage-conformance testsuite-pixel workC
+    class ccs-profiling closed-loop-remediation ghcd-daemon mstg-multibackend stackage-conformance testsuite-pixel workC
 ```
 
 
 ## Estimated Timeline (Gantt)
 
-Est. makespan: 1.4h (done ~2026-11-28 20:37 UTC); total work: 4.8h; effective parallelism: 3.5x; model: 6 Local L/M, 1 Build Lock, 2 Remote -j8.
+Est. makespan: 1.4h (done ~2026-11-28 20:58 UTC); total work: 4.8h; effective parallelism: 3.5x; model: 6 Local L/M, 1 Build Lock, 2 Remote -j8.
 
 Estimate calibration: 0.70x median actual/est over 171 samples (MAE 20.4m); calibrated ETA ~1.0h.
 
-- mstg-multibackend/mb-dotnet: +0h00m -> +0h19m on Local-1 [P1 M 19m (raw 30m · M 0.64x)]
-- testsuite-pixel/pixel-triage: +0h00m -> +0h19m on Local-2 [P1 M 19m (raw 30m · M 0.64x)]
+- mstg-multibackend/mb-dotnet: -0h20m -> +0h05m on Local-1 [P1 M 19m (raw 30m · M 0.64x)]
+- testsuite-pixel/pixel-triage: -0h20m -> +0h05m on Local-2 [P1 M 19m (raw 30m · M 0.64x)]
 - closed-loop-remediation/rem-p2-perf-sub2x: +0h00m -> +0h26m on Local-3 [P2 M 26m (raw 40m · M 0.64x)]
 - closed-loop-remediation/rem-p3-pixel-clusters: +0h00m -> +0h23m on Local-4 [P2 M 23m (raw 35m · M 0.64x)]
 - release-distribution/dist-windows-macos-installers: +0h00m -> +0h39m on Local-5 [P2 M 39m (raw 60m · M 0.64x)]
@@ -225,6 +225,7 @@ Estimate calibration: 0.70x median actual/est over 171 samples (MAE 20.4m); cali
 
 ## Recent master Landings
 
+- `a7b5750af` 2026-11-29 04:15 [PERF] dashboard: ingest Post-Wave-43 perf + Batch 70 calibrations (release-distribution 75%)
 - `dce45f8c0` 2026-11-29 03:47 [PIXEL] Batch 70 Slot 3 (testsuite-pixel, P3): general -O2 codeGen COMPILE_TIMEOUT speedup via union freshness scope
 - `ffa13b698` 2026-11-29 03:42 [GEN] Batch 70 Slot 10 (Retained Author Fix: boot-archive receipt contract + LC_LOAD_DYLINKER 8-byte alignment)
 - `fa7a3a8e8` 2026-11-29 02:49 [GEN] Batch 69 Slot 10 (User-Promoted #1: Bit-for-Bit Reproducible -jN Boot Archive & UniqSupply Determinization)
@@ -260,11 +261,10 @@ Estimate calibration: 0.70x median actual/est over 171 samples (MAE 20.4m); cali
 - `26bcf99d0` 2026-11-29 00:24 [PIXEL] Slot 5 (testsuite-pixel): delegate jar-prefix runtests probing and TEST_HC through the compiler adapter
 - `835be0a3a` 2026-11-29 00:27 [GEN] tier5: flavor-aware JVM argv fixes native-cli unknown-flag failure + triad
 - `6785ebb01` 2026-11-28 23:58 [STACKAGE] Lane 59: unified cross-dashboard gate, single refresh driver & ground-truth reconciliation
-- `3bf020f61` 2026-11-29 00:14 [STACKAGE] dashboard: calibrate Batch 64 slot 6 (stackage-w5b-configure-scripts)
 
 ## Remote Hosts
 
 - aarch64-darwin-1.lan: idle - reachable, queue idle
-- aarch64-darwin-3.lan: active - -B scripts/run_nofib.py --speed norm --jvm graal --out /private/tmp/perf-w43/nofib-graal-norm.json --report /private/tmp
+- aarch64-darwin-3.lan: idle - reachable, queue idle
 - aarch64-darwin-4.lan: idle - reachable, queue idle
 - aarch64-darwin-5.lan: idle - reachable, queue idle

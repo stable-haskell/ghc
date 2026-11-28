@@ -1,6 +1,6 @@
 # FLAGSHIP-DASHBOARD — nine-app, eight-variant build & telemetry status
 
-Generated 2026-11-28 19:15 UTC; source `docs/reports/flagship-apps-status.json`.
+Generated 2026-11-28 19:36 UTC; source `docs/reports/flagship-apps-status.json`.
 
 Canonical variants (from `scripts/compiler_variants.py`, `VARIANT_ORDER`; all in principle cross-compilers): stock (Stock); stock-stable-ghc (Stable GHC); ghc-ng-ncg (ghc-ng NCG); ghc-ng-llvm (ghc-ng LLVM); temurin-jar (Temurin .jar); temurin-ncg (Temurin NCG); temurin-llvm (Temurin LLVM); graal-jar (Graal .jar).
 
