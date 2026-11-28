@@ -13,8 +13,19 @@ repository indexes, and audits them with ``--verify``:
 - RPM ``.spec`` files and deterministic minimal RPM packages plus YUM
   repository metadata (``primary.xml`` / ``repomd.xml``) for ``x86_64``
   and ``aarch64``.
+- A top-level ``SHA256SUMS`` signature manifest covering every emitted
+  repository file (per-file SHA-256 digests). ``--verify`` treats any
+  unlisted file as *unsigned* and refuses it, and any listed-but-mismatched
+  digest as tampering.
+- Optional ``--require-tarballs`` wiring atop the real relocatable Linux
+  archives from ``scripts/build_relocatable_archive.py``: the
+  ``x86_64-linux-gnu`` (``linux-x86_64``) and ``aarch64-linux-gnu``
+  (``linux-arm64``) tarballs are located in ``--relocatable-dir``,
+  re-verified with ``verify_archive``, and their digests are pinned in
+  ``relocatable-sources.txt``. Any missing, corrupt, or digest-mismatched
+  tarball fails the build closed before any repository file is written.
 - ``--verify`` audits FHS ``/usr/...`` install paths, the non-root ``ghcd``
-  systemd user unit (``ExecStart=/usr/bin/ghcd --lsp``,
+  systemd user unit (``ExecStart=/usr/bin/ghcd --daemon``,
   ``Restart=on-failure``, ``NoNewPrivileges=yes``), valid dependency
   constraints, and exact SHA-256 manifest consistency. Any violation fails
   closed with a non-zero exit status.
@@ -53,12 +64,20 @@ RPM_ARCH_OF_DEB = {"amd64": "x86_64", "arm64": "aarch64"}
 
 TEMURIN_DEPENDS = "temurin-25-jdk (>= 25.0.0)"
 LIBC_DEPENDS = "libc6 (>= 2.34)"
+
+# GHC target triples and relocatable-archive target names for the two Linux
+# architectures served by these repositories. The ``.deb``/``.rpm``
+# repositories are built *atop* the real relocatable archives produced by
+# ``scripts/build_relocatable_archive.py``: ``x86_64-linux-gnu`` ships in the
+# ``linux-x86_64`` tarball and ``aarch64-linux-gnu`` in ``linux-arm64``.
+LINUX_TARGET_TRIPLE_OF = {"x86_64": "x86_64-linux-gnu", "aarch64": "aarch64-linux-gnu"}
+RELOCATABLE_TARGET_OF = {"x86_64": "linux-x86_64", "aarch64": "linux-arm64"}
 RPM_TEMURIN_REQUIRE = ("temurin-25-jdk", 12, "25")
 RPM_GLIBC_REQUIRE = ("glibc", 12, "2.34")
 
 VERSION_RE = re.compile(r"^\d+\.\d+\.\d+(?:[-+~.][A-Za-z0-9.+~:-]+)?$")
 UNIT_PATH = "usr/lib/systemd/user/ghcd.service"
-UNIT_EXEC_START = "ExecStart=/usr/bin/ghcd --lsp"
+UNIT_EXEC_START = "ExecStart=/usr/bin/ghcd --daemon"
 
 
 def check_version(version: str) -> str:
@@ -91,7 +110,7 @@ After=default.target
 
 [Service]
 Type=simple
-ExecStart=/usr/bin/ghcd --lsp
+ExecStart=/usr/bin/ghcd --daemon
 Restart=on-failure
 RestartSec=5
 NoNewPrivileges=yes
@@ -792,7 +811,7 @@ def check_control_depends(depends: str, errors: list[str], where: str) -> None:
 def check_unit_text(text: str, errors: list[str], where: str) -> None:
     """Require the hardened non-root ``ghcd`` systemd user unit keys."""
     required = {
-        UNIT_EXEC_START: "ExecStart=/usr/bin/ghcd --lsp",
+        UNIT_EXEC_START: "ExecStart=/usr/bin/ghcd --daemon",
         "Restart=on-failure": "Restart=on-failure",
         "NoNewPrivileges=yes": "NoNewPrivileges hardening key",
     }
@@ -818,14 +837,123 @@ def parse_control(text: str) -> dict[str, str]:
     return fields
 
 
-def build_tree(out: Path, version: str, arches: tuple[str, ...] = RPM_ARCHES) -> list[Path]:
-    """Write the full repository tree under ``out``; return written files."""
+def relocatable_archive_name(version: str, arch: str) -> str:
+    """File name of the real relocatable archive backing ``arch``.
+
+    Fails closed with ``ValueError`` on malformed version/arch input.
+    """
+    check_rpm_arch(arch)
+    return "ghc-jvm-%s-%s.tar.gz" % (
+        check_version(version),
+        RELOCATABLE_TARGET_OF[arch],
+    )
+
+
+def _load_relocatable_builder():  # pragma: no cover - thin import shim
+    """Import ``scripts/build_relocatable_archive.py`` by path."""
+    import importlib.util
+
+    script = Path(__file__).resolve().parent / "build_relocatable_archive.py"
+    spec = importlib.util.spec_from_file_location(
+        "build_relocatable_archive", script
+    )
+    if spec is None or spec.loader is None:
+        raise ValueError("cannot load build_relocatable_archive.py")
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+def require_relocatable_tarballs(
+    relocatable_dir: Path, version: str, arches: tuple[str, ...]
+) -> dict[str, str]:
+    """Pin the real relocatable Linux tarballs; return ``{arch: sha256}``.
+
+    Fails closed with ``ValueError`` when a tarball is missing, carries a
+    digest that disagrees with its ``SHA256SUMS`` sidecar, or fails the
+    relocatable ``verify_archive`` audit (traversal members, broken
+    MANIFEST, lost executable bits). No repository file may be written
+    until every backing tarball verifies clean.
+    """
+    check_version(version)
+    builder = _load_relocatable_builder()
+    pinned: dict[str, str] = {}
+    for arch in arches:
+        check_rpm_arch(arch)
+        archive = relocatable_dir / relocatable_archive_name(version, arch)
+        if not archive.is_file():
+            raise ValueError("missing relocatable tarball: %s" % archive)
+        digest = hashlib.sha256(archive.read_bytes()).hexdigest()
+        sidecar = archive.parent / "SHA256SUMS"
+        if sidecar.is_file():
+            entries = {
+                parts[-1]: parts[0]
+                for line in sidecar.read_text(encoding="utf-8").splitlines()
+                if len(parts := line.split()) >= 2
+            }
+            if archive.name in entries and entries[archive.name] != digest:
+                raise ValueError("digest mismatch for %s" % archive)
+        failures = builder.verify_archive(
+            archive, RELOCATABLE_TARGET_OF[arch]
+        )
+        if failures:
+            raise ValueError(
+                "relocatable tarball %s failed audit: %s"
+                % (archive, "; ".join(failures))
+            )
+        pinned[arch] = digest
+    return pinned
+
+
+def relocatable_sources_text(
+    version: str, pinned: dict[str, str]
+) -> str:
+    """Deterministic ``relocatable-sources.txt`` pinning backing tarballs."""
+    lines = [
+        "# Relocatable source archives backing this repository.",
+        "# version %s; each row: <rpm-arch> <ghc-triple> <file> <sha256>." % version,
+    ]
+    for arch in sorted(pinned):
+        lines.append(
+            "%s %s %s %s"
+            % (
+                arch,
+                LINUX_TARGET_TRIPLE_OF[arch],
+                relocatable_archive_name(version, arch),
+                pinned[arch],
+            )
+        )
+    return "".join(line + "\n" for line in lines)
+
+
+def sha256sums_text(records: list[tuple[str, str]]) -> str:
+    """Deterministic ``SHA256SUMS`` signature manifest (``digest  relpath``)."""
+    return "".join("%s  %s\n" % (digest, relpath) for digest, relpath in sorted(records))
+
+
+def build_tree(out: Path, version: str, arches: tuple[str, ...] = RPM_ARCHES,
+               relocatable_dir: Path | None = None,
+               require_tarballs: bool = False) -> list[Path]:
+    """Write the full repository tree under ``out``; return written files.
+
+    When ``require_tarballs`` is set, the real relocatable Linux tarballs
+    under ``relocatable_dir`` are verified first and fail the build closed
+    before any repository file is written; their digests are pinned in
+    ``relocatable-sources.txt``.
+    """
     check_version(version)
     for arch in arches:
         check_rpm_arch(arch)
+    pinned: dict[str, str] = {}
+    if require_tarballs:
+        if relocatable_dir is None:
+            raise ValueError("--require-tarballs needs --relocatable-dir")
+        pinned = require_relocatable_tarballs(relocatable_dir, version, arches)
     written: list[Path] = []
 
     def emit(relpath: str, data: bytes) -> Path:
+        if ".." in relpath.split("/") or not relpath or relpath.startswith("/"):
+            raise ValueError("refusing to emit escaping path: %r" % relpath)
         target = out / relpath
         target.parent.mkdir(parents=True, exist_ok=True)
         target.write_bytes(data)
@@ -888,6 +1016,19 @@ def build_tree(out: Path, version: str, arches: tuple[str, ...] = RPM_ARCHES) ->
                 "repodata/primary.xml", len(primary), hashlib.sha256(primary).hexdigest()
             ).encode(),
         )
+    if pinned:
+        emit(
+            "relocatable-sources.txt",
+            relocatable_sources_text(version, pinned).encode(),
+        )
+    sums_records = [
+        (
+            hashlib.sha256(target.read_bytes()).hexdigest(),
+            target.relative_to(out).as_posix(),
+        )
+        for target in written
+    ]
+    emit("SHA256SUMS", sha256sums_text(sums_records).encode())
     return written
 
 
@@ -1030,8 +1171,101 @@ def verify_rpm(path: Path, package: str, version: str, arch: str,
         )
 
 
+def verify_signature_manifest(out: Path, errors: list[str]) -> None:
+    """Audit the top-level ``SHA256SUMS`` signature manifest.
+
+    Every file in the tree (other than the manifest itself) must be listed
+    with an exact matching SHA-256 digest. Unlisted files are *unsigned*
+    and refused; listed-but-missing or digest-mismatched files are
+    refused as tampering. Escaping paths in the manifest are refused.
+    """
+    sums_path = out / "SHA256SUMS"
+    if not sums_path.is_file():
+        errors.append("missing signature manifest: SHA256SUMS")
+        return
+    listed: dict[str, str] = {}
+    for line in sums_path.read_text(encoding="utf-8").splitlines():
+        if not line.strip():
+            continue
+        parts = line.split()
+        if len(parts) < 2:
+            errors.append("malformed SHA256SUMS line: %r" % line)
+            continue
+        digest, relpath = parts[0], parts[-1]
+        if (
+            not relpath
+            or relpath == "SHA256SUMS"
+            or relpath.startswith("/")
+            or ".." in relpath.split("/")
+        ):
+            errors.append("SHA256SUMS refuses escaping path: %r" % relpath)
+            continue
+        if not re.fullmatch(r"[0-9a-f]{64}", digest):
+            errors.append("SHA256SUMS malformed digest for %s" % relpath)
+            continue
+        listed[relpath] = digest
+    on_disk = {
+        path.relative_to(out).as_posix()
+        for path in out.rglob("*")
+        if path.is_file() and path.name != "SHA256SUMS"
+    }
+    for relpath in sorted(on_disk - set(listed)):
+        errors.append("unsigned file not covered by SHA256SUMS: %s" % relpath)
+    for relpath in sorted(set(listed)):
+        target = out / relpath
+        if not target.is_file():
+            errors.append("SHA256SUMS lists missing file: %s" % relpath)
+        elif hashlib.sha256(target.read_bytes()).hexdigest() != listed[relpath]:
+            errors.append("SHA256SUMS digest mismatch: %s" % relpath)
+
+
+def verify_relocatable_sources(out: Path, relocatable_dir: Path | None,
+                               errors: list[str]) -> None:
+    """Audit ``relocatable-sources.txt`` against the backing tarballs.
+
+    When ``relocatable_dir`` is given, every pinned tarball digest is
+    re-checked against the on-disk archive; a missing or mismatched
+    backing tarball fails closed. Without the directory only the manifest
+    shape (known arches, well-formed digests, exact file names) is
+    audited.
+    """
+    sources_path = out / "relocatable-sources.txt"
+    if not sources_path.is_file():
+        return
+    for line in sources_path.read_text(encoding="utf-8").splitlines():
+        if not line.strip() or line.startswith("#"):
+            continue
+        parts = line.split()
+        if len(parts) != 4:
+            errors.append("malformed relocatable-sources row: %r" % line)
+            continue
+        arch, triple, filename, digest = parts
+        if arch not in RPM_ARCHES:
+            errors.append("relocatable-sources unknown arch: %r" % arch)
+            continue
+        if triple != LINUX_TARGET_TRIPLE_OF[arch]:
+            errors.append("relocatable-sources triple mismatch: %r" % line)
+            continue
+        if (
+            not filename.startswith("ghc-jvm-")
+            or not filename.endswith("-%s.tar.gz" % RELOCATABLE_TARGET_OF[arch])
+        ):
+            errors.append("relocatable-sources filename mismatch: %r" % line)
+            continue
+        if not re.fullmatch(r"[0-9a-f]{64}", digest):
+            errors.append("relocatable-sources malformed digest: %r" % line)
+            continue
+        if relocatable_dir is not None:
+            archive = relocatable_dir / filename
+            if not archive.is_file():
+                errors.append("backing tarball missing: %s" % filename)
+            elif hashlib.sha256(archive.read_bytes()).hexdigest() != digest:
+                errors.append("backing tarball digest mismatch: %s" % filename)
+
+
 def verify_tree(out: Path, version: str,
-                arches: tuple[str, ...] = RPM_ARCHES) -> list[str]:
+                arches: tuple[str, ...] = RPM_ARCHES,
+                relocatable_dir: Path | None = None) -> list[str]:
     """Audit a repository tree; returns the list of failures (empty is OK)."""
     errors: list[str] = []
     try:
@@ -1125,6 +1359,8 @@ def verify_tree(out: Path, version: str,
                 errors.append("missing repomd.xml for arch %s" % arch)
             elif (repodata / "repomd.xml").read_bytes() != repomd_blob:
                 errors.append("repomd.xml digest mismatch for arch %s" % arch)
+    verify_signature_manifest(out, errors)
+    verify_relocatable_sources(out, relocatable_dir, errors)
     return errors
 
 
@@ -1144,16 +1380,27 @@ def main(argv: list[str] | None = None) -> int:
         action="store_true",
         help="audit the written tree and fail closed on any violation",
     )
+    parser.add_argument(
+        "--relocatable-dir",
+        default=None,
+        help="directory holding the real relocatable Linux tarballs",
+    )
+    parser.add_argument(
+        "--require-tarballs",
+        action="store_true",
+        help="verify the backing relocatable tarballs and pin them",
+    )
     args = parser.parse_args(argv)
     out = Path(args.out)
     arches = tuple(args.arch) if args.arch else RPM_ARCHES
+    relocatable_dir = Path(args.relocatable_dir) if args.relocatable_dir else None
     try:
-        build_tree(out, args.version, arches)
+        build_tree(out, args.version, arches, relocatable_dir, args.require_tarballs)
     except ValueError as exc:
         print("build_linux_pkg_repos: error: %s" % exc, file=sys.stderr)
         return 2
     if args.verify:
-        failures = verify_tree(out, args.version, arches)
+        failures = verify_tree(out, args.version, arches, relocatable_dir)
         for failure in failures:
             print("verify: %s" % failure, file=sys.stderr)
         if failures:

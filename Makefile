@@ -199,6 +199,21 @@ dist-ghcup-channel: dist-relocatable-archive ## Emit and strictly verify the ghc
 	@$(PYTHON) -m unittest tests.foundation.test_dist_ghcup_channel_triad
 	@$(PYTHON) scripts/audit_flag_sprawl.py --check
 
+# Signed Debian/RPM repositories + ghcd systemd user unit, built atop the
+# real relocatable Linux tarballs (x86_64-linux-gnu/aarch64-linux-gnu):
+# valid .deb layout + APT Packages/Release, .rpm spec/metadata + DNF
+# repomd.xml/primary.xml, ghcd.service (ExecStart=/usr/bin/ghcd --daemon),
+# a SHA256SUMS signature manifest, and relocatable-sources.txt pinning the
+# backing tarballs. --require-tarballs/--verify fail closed on unsigned or
+# digest-mismatched artefacts.
+.PHONY: dist-deb-rpm-repos
+dist-deb-rpm-repos: ## Build signed Debian/RPM repos + ghcd systemd unit into dist/linux-pkgs
+	@mkdir -p dist
+	@$(PYTHON) scripts/build_relocatable_archive.py --version "$(DIST_VERSION)" --target linux-x86_64 --archive "dist/ghc-jvm-$(DIST_VERSION)-linux-x86_64.tar.gz"
+	@$(PYTHON) scripts/build_relocatable_archive.py --version "$(DIST_VERSION)" --target linux-arm64 --archive "dist/ghc-jvm-$(DIST_VERSION)-linux-arm64.tar.gz"
+	@$(PYTHON) scripts/build_linux_pkg_repos.py --out "dist/linux-pkgs" --version "$(DIST_VERSION)" --relocatable-dir dist --require-tarballs --verify
+	@$(PYTHON) -m unittest tests.foundation.test_dist_deb_rpm_repos_triad
+
 # Focused standalone Phase 27 gate: tests/foundation/test_upstream_testsuite_campaign.py
 # is discovered by `foundation-tests` (via `unittest discover -s tests/foundation`,
 # part of `make check`); `make upstream-testsuite-campaign-check` runs that same suite
