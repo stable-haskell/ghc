@@ -8,9 +8,9 @@
 -- @PT_LOAD@ range disjointness, validates @.rela.dyn@ coverage (every
 -- entry targets a mapped @PT_LOAD@, @RELATIVE@ entries carry a zero
 -- symbol), requires @DT_NULL@ termination when @.dynamic@ is present,
--- and checks @.eh_frame@ CIE shape when the section is present (absence
--- is reported as 'Nothing' and allowed: plain executables legitimately
--- omit unwind tables).
+-- and checks the full @.eh_frame@ CIE/FDE record chain when the
+-- section is present (absence is reported as 'Nothing' and allowed:
+-- plain executables legitimately omit unwind tables).
 --
 -- The positive leg pins exact @W^X@ loads on real emitter output; the
 -- negative leg rejects corrupt headers, writable-executable mappings,
@@ -28,9 +28,12 @@ import Data.Bits ((.&.), (.|.), shiftL, shiftR)
 import Data.List (sortOn)
 import Data.Word (Word32, Word64)
 
--- | Minimal CIE facts for a well-formed @.eh_frame@ section.
+-- | Facts for a well-formed @.eh_frame@ section: the opening CIE length
+-- plus the full record-chain census (see Note [Full .eh_frame chain audit]).
 data EhFrameInfo = EhFrameInfo
   { ehLength :: Int
+  , ehCieCount :: Int
+  , ehFdeCount :: Int
   }
   deriving (Eq, Show)
 
@@ -98,28 +101,78 @@ expectEq what want got
 
 -- ------------------------------------------------------------ .eh_frame
 
+-- Note [Full .eh_frame chain audit]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- The first version of this auditor validated only the opening CIE and
+-- ignored every byte after it, so a truncated FDE, a dangling
+-- CIE-pointer, or trailing garbage all passed silently. The auditor now
+-- walks the full record chain: every record carries a 32-bit length
+-- (extended 64-bit lengths are outside the lane profile and refused),
+-- CIE records (id 0) must carry version 1, FDE records (id nonzero)
+-- must point back at a previously seen CIE start via the standard
+-- @cieStart = fieldOff - ciePointer@ arithmetic, the first record must
+-- be a CIE, and the chain must consume the section exactly (no trailing
+-- bytes, no zero-length terminators). The opening CIE length is still
+-- reported for the historical 'ehLength' readers.
+-- See Note [Full .eh_frame chain audit].
+
 -- | Validate a raw @.eh_frame@ section body: the first record must be a
--- CIE (id 0, version 1) whose declared length stays inside the section.
+-- CIE (id 0, version 1) whose declared length stays inside the section,
+-- and every following record must be a well-formed CIE or FDE that
+-- consumes the section exactly (see Note [Full .eh_frame chain audit]).
 -- An absent section is not an error here; callers map absence to
--- 'Nothing'. Empty or truncated bodies fail closed.
+-- 'Nothing'. Empty, truncated, or trailing-garbage bodies fail closed.
 checkEhFrameBytes :: B.ByteString -> Either String EhFrameInfo
 checkEhFrameBytes bs = do
   if B.length bs < 12
     then Left "elfaudit: .eh_frame too short for a CIE"
     else Right ()
-  len32 <- getU32 bs 0
-  let len = fromIntegral len32 :: Int
-  if len32 == 0 || len32 == 0xFFFFFFFF
-    then Left "elfaudit: .eh_frame first record is not a CIE length"
-    else Right ()
-  if len < 8 || 4 + len > B.length bs
-    then Left "elfaudit: .eh_frame CIE length out of bounds"
-    else Right ()
-  cieId <- getU32 bs 4
-  expectEq ".eh_frame CIE id" 0 cieId
-  let version = B.index bs 8
-  expectEq ".eh_frame CIE version" 1 version
-  Right (EhFrameInfo len)
+  (ncies, nfdes, firstLen) <- walkRecords 0 [] 0 0 Nothing
+  case firstLen of
+    Nothing -> Left "elfaudit: .eh_frame has no CIE"
+    Just len -> Right (EhFrameInfo len ncies nfdes)
+  where
+    total :: Int
+    total = B.length bs
+    -- | Walk records at @off@: seen CIE starts, CIE count, FDE count, and
+    -- the opening CIE length. FDEs may only reference CIEs seen earlier.
+    walkRecords
+      :: Int -> [Int] -> Int -> Int -> Maybe Int -> Either String (Int, Int, Maybe Int)
+    walkRecords off cies ncies nfdes firstLen = do
+      if off + 4 > total
+        then Left "elfaudit: .eh_frame trailing bytes"
+        else Right ()
+      len32 <- getU32 bs off
+      if len32 == 0 || len32 == 0xFFFFFFFF
+        then Left "elfaudit: .eh_frame bad record length (zero or extended)"
+        else Right ()
+      let len = fromIntegral len32 :: Int
+      if len < 8 || off + 4 + len > total
+        then Left "elfaudit: .eh_frame record length out of bounds"
+        else Right ()
+      cieId <- getU32 bs (off + 4)
+      let next = off + 4 + len
+      if cieId == 0
+        then do
+          let version = B.index bs (off + 8)
+          expectEq ".eh_frame CIE version" 1 version
+          let firstLen' = case firstLen of
+                Just keep -> Just keep
+                Nothing -> Just len
+          if next == total
+            then Right (ncies + 1, nfdes, firstLen')
+            else walkRecords next (off : cies) (ncies + 1) nfdes firstLen'
+        else do
+          if null cies
+            then Left "elfaudit: .eh_frame FDE before any CIE"
+            else Right ()
+          let cieStart = off + 4 - fromIntegral cieId :: Int
+          if cieStart `elem` cies
+            then Right ()
+            else Left "elfaudit: .eh_frame FDE with dangling CIE pointer"
+          if next == total
+            then Right (ncies, nfdes + 1, firstLen)
+            else walkRecords next cies ncies (nfdes + 1) firstLen
 
 -- ------------------------------------------------------------ program headers
 

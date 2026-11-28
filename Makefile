@@ -7048,8 +7048,8 @@ check-artifact-abi: ## Build and run the layered ArtifactABI stamp & cross-compi
 	  -o "$(BUILD_ROOT)/native-cli/bin/artifact-abi-check"; \
 	timeout -k 5 90 "$(BUILD_ROOT)/native-cli/bin/artifact-abi-check" +RTS -M512m -RTS
 
-.PHONY: check-direct-image-writer check-clr-driver check-mstg-ir check-resumable-irs check-llvm-proto check-decl-scc-frontend check-clr-aot check-flag-sprawl check-arm32-ncg check-armv6-ncg check-ppc64-ncg check-got-info-table check-llvm-phase-b-build check-mstg-backend-bridge check-mstg-phase0-cutover check-mstg-canonical-rts
-.NOTPARALLEL: check-direct-image-writer check-clr-driver check-mstg-ir check-resumable-irs check-llvm-proto check-decl-scc-frontend check-clr-aot check-flag-sprawl check-arm32-ncg check-armv6-ncg check-ppc64-ncg check-got-info-table check-llvm-phase-b-build check-mstg-backend-bridge check-mstg-phase0-cutover check-mstg-canonical-rts
+.PHONY: check-direct-image-writer check-clr-driver check-mstg-ir check-resumable-irs check-llvm-proto check-decl-scc-frontend check-clr-aot check-flag-sprawl check-arm32-ncg check-armv6-ncg check-ncg-cross-e2e-link check-ppc64-ncg check-got-info-table check-llvm-phase-b-build check-mstg-backend-bridge check-mstg-phase0-cutover check-mstg-canonical-rts
+.NOTPARALLEL: check-direct-image-writer check-clr-driver check-mstg-ir check-resumable-irs check-llvm-proto check-decl-scc-frontend check-clr-aot check-flag-sprawl check-arm32-ncg check-armv6-ncg check-ncg-cross-e2e-link check-ppc64-ncg check-got-info-table check-llvm-phase-b-build check-mstg-backend-bridge check-mstg-phase0-cutover check-mstg-canonical-rts
 check-direct-image-writer: ## Build and run the pure-Haskell Direct Native Mach-O/ELF/PE-COFF Image Writer + Post-TNTC GOT check suite (569 checks + 9 live empty-env Mach-O/dlopen programs)
 	@mkdir -p "$(BUILD_ROOT)/native-cli/direct-image-writer-obj" "$(BUILD_ROOT)/native-cli/bin"
 	@set -eu; \
@@ -7263,6 +7263,20 @@ check-armv6-ncg: ## Build and run the ARMv6 (armv6l-linux-gnueabihf) 32-bit NCG 
 	  -outputdir "$(BUILD_ROOT)/native-cli/armv6-ncg-obj" \
 	  -o "$(BUILD_ROOT)/native-cli/bin/armv6-ncg-check"; \
 	timeout -k 5 60 "$(BUILD_ROOT)/native-cli/bin/armv6-ncg-check" +RTS -M384m -RTS
+
+.PHONY: check-ncg-cross-e2e-link
+check-ncg-cross-e2e-link: ## Build and run the cross-arch DWARFv5/ELF/Mach-O/PE live link and unwind verification suite: relocatable objects, two-object links, full .eh_frame chains, linked images, external llvm oracles
+	@mkdir -p "$(BUILD_ROOT)/native-cli/ncg-cross-e2e-link-obj" "$(BUILD_ROOT)/native-cli/bin"
+	@set -eu; \
+	timeout -k 10 180 "$(PINNED_GHC)" --make -O1 -Wall -Werror -Wcompat -Wincomplete-uni-patterns -Wincomplete-record-updates -Widentities -Wredundant-constraints -Wmissing-export-lists -threaded -rtsopts -hide-all-packages \
+	  -package base -package bytestring -package containers -package directory -package process \
+	 -inative-hs/codegen -inative-hs/jstg \
+	  -main-is Main native-hs/codegen/NcgCrossE2ELinkCheck.hs \
+	  -outputdir "$(BUILD_ROOT)/native-cli/ncg-cross-e2e-link-obj" \
+	  -o "$(BUILD_ROOT)/native-cli/bin/ncg-cross-e2e-link-check"; \
+	timeout -k 5 90 "$(BUILD_ROOT)/native-cli/bin/ncg-cross-e2e-link-check" +RTS -M384m -RTS; \
+	EMITDIR="$(BUILD_ROOT)/native-cli/ncg-cross-e2e-link-emit"; mkdir -p "$$EMITDIR"; \
+	timeout -k 5 90 "$(BUILD_ROOT)/native-cli/bin/ncg-cross-e2e-link-check" --dump-good "$$EMITDIR" +RTS -M384m -RTS
 
 check-ppc64-ncg: ## Build and run the PowerPC64le (ELFv2) Native Code Generator suite: binary encoding, TOC/PLT relocations, ELF64+.eh_frame writer, differential simulator, POWER10 PC-relative prefixed pairs, atomics/barriers, VSX conversions, PIC GOT calls, TLS, local entries, CFI programs, VSX quadword SIMD, TOC-to-PCREL relaxation, multi-object linking, VSX permute/compare/FMA, word splat, ET_DYN shared objects with JMP_SLOT/RELATIVE relocations, PLT execution, POWER10 128-bit quadword atomics, isync/nop barriers, bit-count/permute, cross-DSO TOC save/restore, JMM release-acquire litmus, ELFv2 large-model GOT_PCREL34 pairs, VSX byte permute, STDU variadic save area, three-DSO GOT-indirect linking, ELFv2 tail-call sibcalls with TOC-domain consistency, stack-limit checks and guard-page probes, GHC STG pinned multi-register convention with 15000-step self-sibcall and 10000-edge mutual-sibcall span proofs, ELFv2 dynamic PLT calls with caller-side TOC save/restore and REL24 versus REL24_NOTOC variants, General-Dynamic and Initial-Exec GOT TLS sequences, GNU IFUNC resolvers with R_PPC64_IRELATIVE .rela.plt entries, nine-section ET_DYN images and ET_EXEC images with PT_TLS program headers, POWER10 VSX BF16 SIMD, prefixed quadword/word pairs and split-CIE unwinding (1091 assertions)
 	@mkdir -p "$(BUILD_ROOT)/native-cli/ppc64-ncg-obj" "$(BUILD_ROOT)/native-cli/bin"
