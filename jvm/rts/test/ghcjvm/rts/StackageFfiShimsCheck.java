@@ -3,6 +3,7 @@ package ghcjvm.rts;
 
 import java.nio.charset.StandardCharsets;
 import java.util.Arrays;
+import java.util.Objects;
 
 /**
  * Lane 26 gate: {@code +} / {@code -} / regression triad for {@link
@@ -15,15 +16,17 @@ import java.util.Arrays;
  *       fixed vector, and RFC 8949 Appendix A CBOR goldens.</li>
  *   <li>Positive ({@code +}): zlib roundtrips (levels 1/6/9, empty and
  *       1 MiB inputs, chunked streams), CBOR encode/decode roundtrips
- *       (integer edges, nested array/map/tag, empty payloads), and the
+ *       (integer edges, nested array/map/tag, empty payloads), the
  *       SQLite bridge script (insert/select with every binding type,
- *       WHERE filtering, reset/reuse, {@code SELECT *}).</li>
+ *       WHERE filtering, reset/reuse, {@code SELECT *}), and POSIX
+ *       {@code getenv} parity against the host lookup.</li>
  *   <li>Negative ({@code -}): corrupt/truncated zlib streams, tiny
  *       decompression caps, truncated CBOR, invalid UTF-8, oversized
  *       and non-shortest-form length prefixes, wrong major types,
- *       trailing bytes, and SQLite misuse (bad SQL, unbound/step-past/
- *       closed-statement, arity mismatch) all refused fail-closed
- *       with {@link StackageFfiShims.ShimException}.</li>
+ *       trailing bytes, SQLite misuse (bad SQL, unbound/step-past/
+ *       closed-statement, arity mismatch), and malformed {@code getenv}
+ *       names (null, empty, NUL, {@code '='}, over-cap) all refused
+ *       fail-closed with {@link StackageFfiShims.ShimException}.</li>
  * </ul>
  *
  * <p>Differential CLI for {@code
@@ -512,14 +515,43 @@ public final class StackageFfiShimsCheck {
     });
   }
 
+  private static void positivePosixEnv() {
+    // Parity oracle is the host lookup itself: whatever the host
+    // reports for PATH, the bridge must report byte-identically.
+    String path = System.getenv("PATH");
+    check("posix:getenv:parity-path",
+        Objects.equals(StackageFfiShims.getenv("PATH"), path), "PATH");
+    check("posix:getenv:unset-null",
+        StackageFfiShims.getenv(
+            "GHC_JVM_W6_DEFINITELY_UNSET_VAR_XYZ") == null, "unset");
+  }
+
+  private static void negativePosixEnv() {
+    expectRefused("posix:getenv:null",
+        () -> StackageFfiShims.getenv(null));
+    expectRefused("posix:getenv:empty",
+        () -> StackageFfiShims.getenv(""));
+    expectRefused("posix:getenv:nul",
+        () -> StackageFfiShims.getenv("A\0B"));
+    expectRefused("posix:getenv:equals",
+        () -> StackageFfiShims.getenv("A=B"));
+    char[] big = new char[StackageFfiShims.MAX_ENV_NAME_BYTES + 1];
+    Arrays.fill(big, 'Q');
+    final String overlong = new String(big);
+    expectRefused("posix:getenv:overlong",
+        () -> StackageFfiShims.getenv(overlong));
+  }
+
   private static void runAll() {
     regression();
     positiveZlib();
     positiveCbor();
     positiveSqlite();
+    positivePosixEnv();
     negativeZlib();
     negativeCbor();
     negativeSqlite();
+    negativePosixEnv();
   }
 
   /** Emits stable goldens consumed by the Python differential triad. */
@@ -573,8 +605,16 @@ public final class StackageFfiShimsCheck {
             .decode(parseHex(args[1])).describe());
         return;
       }
+      if (args[0].equals("--getenv-hex") && args.length == 2) {
+        String value = StackageFfiShims.getenv(
+            new String(parseHex(args[1]), StandardCharsets.UTF_8));
+        System.out.println(value == null ? "UNSET"
+            : hexOf(value.getBytes(StandardCharsets.UTF_8)));
+        return;
+      }
       System.err.println("usage: StackageFfiShimsCheck [--compress-hex HEX LEVEL"
-          + " | --decompress-hex HEX | --cbor-decode-hex HEX]");
+          + " | --decompress-hex HEX | --cbor-decode-hex HEX"
+          + " | --getenv-hex HEX]");
       System.exit(2);
     } catch (StackageFfiShims.ShimException e) {
       System.out.println("REFUSED " + e.getMessage());

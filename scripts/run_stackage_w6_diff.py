@@ -1,0 +1,822 @@
+#!/usr/bin/env python3
+# SPDX-License-Identifier: Apache-2.0
+"""Wave-6 differential package test-suite runner (Stackage 9.14).
+
+Compiles and executes representative Stackage 9.14 ``test-suite``
+stanzas on BOTH the native GHC oracle and ``jvm-unknown-java25-ghc``,
+then compares the seeded legs for byte-identical stdout parity.
+
+Coverage: ``exitcode-stdio-1.0`` suites across the ``pure`` profile,
+the C-FFI surface (``foreign import ccall`` downcalls into libc, plus
+the ``zlib``/``cborg``/``sqlite-simple`` legs bridged by
+``StackageFfiShims``), and POSIX environment parity (``System.Posix.Env``
+/ ``System.Environment`` against the new ``getenv`` shim bridge).
+
+Same-source enforcement: every suite compiles ONE ``--source`` file
+with both compilers (no per-leg copies); the file's SHA-256 is recorded
+as ``source_sha256`` in the report. Any source mismatch is a harness
+error (fail closed, exit 2, no pass emitted).
+
+Fail-closed rules (never silent, never a faked pass):
+
+- a leg that does not compile (missing module, missing C symbol,
+  missing ``-l`` library, TH rejection) records ``native_rc``/``target_rc``
+  ``null`` for the unbuilt leg and buckets ``compile-frontend``,
+  ``c-ffi-symbol``, or ``th-impurity`` by marker scan -- never ``pass``;
+- diverged legs always capture a non-empty ``reproducer`` line;
+- timeouts record ``timed_out: true`` and bucket ``async-rts``;
+- ``check`` recomputes every aggregate from the suite records and
+  refuses corrupt reports deterministically.
+
+Report schema: each suite JSON carries the exact Wave-4
+``diff-triage.json`` keys (``package``, ``suite``, ``native_rc``,
+``target_rc``, ``pass_count``, ``fail_count``, ``stdout_hash``,
+``classification``, ``timed_out``, ``reproducer``) so existing
+dashboards keep parsing, plus ``source_sha256``, ``origin``
+(``upstream`` for real ``--source`` suites, ``probe`` for the built-in
+corpus), ``profile``, and ``suite_type``.
+
+Only ``exitcode-stdio-1.0`` suites run differentially (mirroring
+``StackageDiffTriage.pruneUnsupported``); anything else is refused by
+``run-suite`` with exit 2.
+
+Subcommands: ``emit-probes`` (write the built-in corpus + manifest),
+``run-suite`` (one suite, both legs), ``run-wave`` (whole corpus with
+optional real upstream ``--extra-source`` suites), ``check`` (validate
+a report dir). All fixtures are local; heavy builds and JVM legs run
+wherever the two compilers exist.
+"""
+
+from __future__ import annotations
+
+import argparse
+import hashlib
+import json
+import os
+import re
+import shutil
+import subprocess
+import sys
+import tempfile
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[1]
+
+# Wave 4 differential test-suite taxonomy. The Haskell runner
+# (``StackageDiffTriage``) and every dashboard match on these exact
+# labels; adding or renaming a bucket requires a coordinated change.
+TRIAGE_CLASSES = frozenset({
+    "pass",
+    "compile-frontend",
+    "th-impurity",
+    "c-ffi-symbol",
+    "primop-semantics",
+    "async-rts",
+    "output-diff",
+})
+
+# Canonical per-suite keys (Wave-4 compatible).
+REQUIRED_SUITE_KEYS = frozenset({
+    "package",
+    "suite",
+    "native_rc",
+    "target_rc",
+    "pass_count",
+    "fail_count",
+    "stdout_hash",
+    "classification",
+    "timed_out",
+    "reproducer",
+    "source_sha256",
+})
+
+# Marker scans, ported in order from
+# ``StackageDiffTriage.{th,ffi,primop,async}Markers``. The target leg's
+# combined output is scanned before the native leg's so target-specific
+# failures (undefined symbols, splice rejections) bucket against the
+# leg that produced them.
+TH_MARKERS = (
+    "template haskell",
+    "templatehaskell",
+    "splice",
+    "reify",
+    "quasiquot",
+    "runio",
+    "qadddependentfile",
+    "qaddforeignfilepath",
+)
+
+FFI_MARKERS = (
+    "undefined symbol",
+    "undefined reference",
+    "dlopen",
+    "dlsym",
+    "hsc2hs",
+    "c-sources",
+    "extra-libraries",
+    "pkgconfig-depends",
+    "foreign import",
+    "capi-ffi",
+    "cannot find -l",
+)
+
+PRIMOP_MARKERS = (
+    "primop",
+    "unlifted",
+    "bytearray",
+    "addr#",
+    "primitive operation",
+    "alignment",
+    "endianness",
+)
+
+ASYNC_MARKERS = (
+    "blocked indefinitely",
+    "deadlock",
+    "async exception",
+    "throwto",
+    "mvar",
+    "tvar",
+    "thread killed",
+    "timeout",
+    "timed out",
+)
+
+SEED_ENV_NAMES = (
+    "QUICKCHECK_SEED",
+    "TASTY_QUICKCHECK_SEED",
+    "HSPEC_SEED",
+    "HUNIT_SEED",
+    "GHC_RTS_SEED",
+)
+
+# ``runLeg`` appends these argv flags to every suite binary (mirrors
+# ``StackageTestRunner.runLeg``); the seeded probe var pins the
+# C-FFI/POSIX legs to one deterministic value on both legs.
+W6_SEED_VAR = "W6_SEED_VALUE"
+
+
+def sha256_file(path: Path) -> str:
+    """SHA-256 hex digest of a file, streamed."""
+    h = hashlib.sha256()
+    with open(path, "rb") as fh:
+        for chunk in iter(lambda: fh.read(1 << 20), b""):
+            h.update(chunk)
+    return h.hexdigest()
+
+
+def sha256_text(text: str) -> str:
+    """SHA-256 hex digest of a Unicode string (UTF-8)."""
+    return hashlib.sha256(text.encode("utf-8")).hexdigest()
+
+
+def normalize_output(text: str) -> str:
+    """Normalize volatile tokens (timings, paths, seeds).
+
+    Port of ``StackageTestRunner.normalizeOutput``: equivalent runs
+    compare equal after normalization; stable outputs compare equal to
+    themselves. Single-line inputs stay single-line.
+    """
+    out: list[str] = []
+    for line in text.split("\n"):
+        toks: list[str] = []
+        for word in line.split():
+            lowered = word.lower()
+            if any(ch.isdigit() for ch in word) and any(
+                    tag in lowered for tag in ("ms", "sec", "s)", "ms,", "s,")):
+                toks.append("<time>")
+            elif word.startswith("/") or word.startswith("./"):
+                toks.append("<path>")
+            elif "seed" in lowered and any(ch.isdigit() for ch in word):
+                toks.append("<seed>")
+            else:
+                toks.append(word)
+        out.append(" ".join(toks))
+    return "\n".join(out)
+
+
+def _first_int(text: str) -> int:
+    nums = _all_ints(text)
+    return nums[0] if nums else 0
+
+
+def _all_ints(text: str) -> list[int]:
+    """Integers as standalone tokens (surrounding punctuation stripped).
+
+    Digit runs inside words are never counts (mirrors the ``allInts``
+    Note in ``StackageTestRunner``).
+    """
+    nums: list[int] = []
+    for word in text.split():
+        core = word.strip("().,;:")
+        if core.startswith("-"):
+            core = core[1:]
+        if core and all(ch.isdigit() for ch in core):
+            nums.append(int(core))
+    return nums
+
+
+def parse_framework_summary(exit_code: int, output: str) -> tuple[int, int]:
+    """Parse (passed, failed) from framework output, else exit-only.
+
+    Port of ``StackageTestRunner.parseFrameworkSummary``: QuickCheck
+    ``+++ OK``, tasty ``All N tests passed``, hspec ``examples,
+    failures``, HUnit ``Cases:``; bare ``exitcode-stdio-1.0`` binaries
+    count one pseudo-test so a passing leg reports ``(1, 0)``.
+    """
+    for line in output.splitlines():
+        if "+++ OK, passed" in line:
+            return (max(_first_int(line), 0), 0)
+    for line in output.splitlines():
+        if line.startswith("All ") and "tests passed" in line:
+            return (max(_first_int(line), 0), 0)
+    for line in output.splitlines():
+        if "examples," in line and "failure" in line:
+            nums = _all_ints(line)
+            if len(nums) >= 2:
+                total, fails = nums[0], nums[1]
+                return (max(total - fails, 0), max(fails, 0))
+    for line in output.splitlines():
+        if "Cases:" in line:
+            nums = _all_ints(line)
+            if len(nums) >= 3:
+                _cases, tried, errs = nums[0], nums[1], nums[2]
+                return (max(tried - errs, 0), max(errs, 0))
+    if exit_code == 0:
+        return (1, 0)
+    return (0, 1)
+
+
+def _has_any(markers: tuple[str, ...], text: str) -> bool:
+    lowered = text.lower()
+    return any(marker in lowered for marker in markers)
+
+
+def classify_legs(native: dict | None, target: dict | None) -> str:
+    """Bucket a leg pair into the Wave-4 triage taxonomy.
+
+    A leg counts as built only when it carries an ``rc`` key (executed
+    legs always do; unbuilt compile legs carry ``compile_stdout`` /
+    ``compile_stderr`` instead). Mirrors
+    ``StackageDiffTriage.classifyLegs`` with one deliberate,
+    fail-closed difference: a timed-out leg is ``async-rts`` even when
+    the other leg agrees byte-for-byte, so a timeout can never report
+    agreement. Missing (unbuilt) legs scan the compiler output for TH /
+    C-FFI markers first -- a missing C symbol must bucket
+    ``c-ffi-symbol``, never ``pass`` -- and fall back to
+    ``compile-frontend``.
+    """
+    native_built = native is not None and "rc" in native
+    target_built = target is not None and "rc" in target
+    if native_built and target_built:
+        assert native is not None and target is not None
+        if native["timed_out"] or target["timed_out"]:
+            return "async-rts"
+        if (native["rc"] == 0 and target["rc"] == 0
+                and native["stdout"] == target["stdout"]):
+            return "pass"
+        if (native["rc"] != 0 and native["rc"] == target["rc"]
+                and normalize_output(native["stdout"])
+                == normalize_output(target["stdout"])):
+            return "pass"
+        if (native["rc"] == 0 and target["rc"] == 0
+                and normalize_output(native["stdout"])
+                == normalize_output(target["stdout"])):
+            return "pass"
+        target_text = target["stdout"] + "\n" + target["stderr"]
+        native_text = native["stdout"] + "\n" + native["stderr"]
+        if _has_any(TH_MARKERS, target_text) or _has_any(
+                TH_MARKERS, native_text):
+            return "th-impurity"
+        if _has_any(FFI_MARKERS, target_text) or _has_any(
+                FFI_MARKERS, native_text):
+            return "c-ffi-symbol"
+        if _has_any(PRIMOP_MARKERS, target_text) or _has_any(
+                PRIMOP_MARKERS, native_text):
+            return "primop-semantics"
+        if _has_any(ASYNC_MARKERS, target_text) or _has_any(
+                ASYNC_MARKERS, native_text):
+            return "async-rts"
+        return "output-diff"
+    failed = native if not native_built else target
+    text = ""
+    if isinstance(failed, dict):
+        text = failed.get("compile_stdout", "") + "\n" + failed.get(
+            "compile_stderr", "")
+    if _has_any(TH_MARKERS, text):
+        return "th-impurity"
+    if _has_any(FFI_MARKERS, text):
+        return "c-ffi-symbol"
+    return "compile-frontend"
+
+
+# -- Built-in Wave-6 representative corpus ---------------------------------
+#
+# Hermetic ``exitcode-stdio-1.0`` probes (``base`` + libc FFI only, so
+# they compile with a plain ``ghc`` and with ``jvm-unknown-java25-ghc``)
+# modelling the four Wave-6 legs: pure suites, the C-FFI downcall
+# surface (the ``zlib``/``cborg``/``sqlite-simple`` legs themselves run
+# through the ``StackageFfiShims`` differential gate), and POSIX
+# environment parity (``System.Posix.Env`` / ``System.Environment``
+# against the new ``getenv`` shim bridge). Pinned content: ``emit-probes``
+# writes these bytes verbatim and records their SHA-256 in the manifest.
+
+PROBE_PURE_HELLO = """\
+module Main (main) where
+
+main :: IO ()
+main = do
+  putStrLn "w6-pure-hello: 6 * 7 = 42"
+  putStrLn "w6-pure-hello: exitcode-stdio-1.0"
+"""
+
+PROBE_FFI_GETENV = """\
+{-# LANGUAGE ForeignFunctionInterface #-}
+module Main (main) where
+
+import Foreign.C.String (CString, peekCString, withCString)
+import Foreign.Ptr (nullPtr)
+import System.Exit (ExitCode (..), exitWith)
+
+foreign import ccall unsafe "getenv" c_getenv :: CString -> IO CString
+
+main :: IO ()
+main = withCString "W6_SEED_VALUE" $ \\name -> do
+  val <- c_getenv name
+  if val == nullPtr
+    then do
+      putStrLn "w6-ffi-getenv: REFUSED unset W6_SEED_VALUE"
+      exitWith (ExitFailure 3)
+    else do
+      str <- peekCString val
+      putStrLn ("w6-ffi-getenv: " ++ str)
+"""
+
+PROBE_FFI_STRLEN = """\
+{-# LANGUAGE ForeignFunctionInterface #-}
+module Main (main) where
+
+import Foreign.C.String (CString, withCString)
+import Foreign.C.Types (CSize (..))
+
+foreign import ccall unsafe "strlen" c_strlen :: CString -> IO CSize
+
+main :: IO ()
+main = withCString "ghc-jvm-wave6" $ \\s -> do
+  n <- c_strlen s
+  putStrLn ("w6-ffi-strlen: " ++ show (fromIntegral n :: Int))
+"""
+
+PROBE_POSIX_ENV = """\
+module Main (main) where
+
+import Data.List (lookup)
+import System.Environment (getEnvironment, lookupEnv)
+
+main :: IO ()
+main = do
+  val <- lookupEnv "W6_SEED_VALUE"
+  env <- getEnvironment
+  putStrLn ("w6-posix-env: " ++ show val)
+  putStrLn ("w6-posix-env: consistent=" ++ show (lookup "W6_SEED_VALUE" env == val))
+"""
+
+# (probe file, package, suite, profile, description)
+W6_CORPUS: tuple[tuple[str, str, str, str, str], ...] = (
+    ("W6Pure.hs", "w6-pure", "hello", "pure",
+     "pure exitcode-stdio-1.0 suite: exit code + stdout parity"),
+    ("W6FfiGetenv.hs", "w6-ffi", "getenv", "c-ffi",
+     "C-FFI getenv downcall against the seeded probe var"),
+    ("W6FfiStrlen.hs", "w6-ffi", "strlen", "c-ffi",
+     "C-FFI strlen marshalling over a pinned CString"),
+    ("W6PosixEnv.hs", "w6-posix", "env", "posix-unix",
+     "POSIX environment parity: lookupEnv vs getEnvironment"),
+)
+
+SUITE_TYPE = "exitcode-stdio-1.0"
+
+
+def probe_sources() -> dict[str, str]:
+    """Map probe file name to its pinned ``.hs`` bytes."""
+    return {
+        "W6Pure.hs": PROBE_PURE_HELLO,
+        "W6FfiGetenv.hs": PROBE_FFI_GETENV,
+        "W6FfiStrlen.hs": PROBE_FFI_STRLEN,
+        "W6PosixEnv.hs": PROBE_POSIX_ENV,
+    }
+
+
+def emit_probes(out_dir: Path) -> dict:
+    """Write the pinned corpus plus a SHA-256 manifest; return it."""
+    sources = probe_sources()
+    out_dir.mkdir(parents=True, exist_ok=True)
+    manifest_suites: list[dict] = []
+    for filename, package, suite, profile, _desc in W6_CORPUS:
+        text = sources[filename]
+        (out_dir / filename).write_text(text, encoding="utf-8")
+        manifest_suites.append({
+            "file": filename,
+            "package": package,
+            "suite": suite,
+            "profile": profile,
+            "suite_type": SUITE_TYPE,
+            "origin": "probe",
+            "sha256": sha256_text(text),
+        })
+    manifest = {"version": 1, "suites": manifest_suites}
+    (out_dir / "probes.json").write_text(
+        json.dumps(manifest, indent=2, sort_keys=True) + "\n",
+        encoding="utf-8")
+    return manifest
+
+
+def suite_report_path(report_dir: Path, package: str, suite: str) -> Path:
+    """Per-suite JSON path inside a report dir."""
+    safe = re.sub(r"[^A-Za-z0-9_.-]", "_", "%s-%s" % (package, suite))
+    return report_dir / ("%s.suite.json" % safe)
+
+
+def compile_leg(compiler: str, source: Path, out_bin: Path,
+                timeout_secs: int) -> dict:
+    """Compile one leg; never raises on compiler failure (fail closed)."""
+    cmd = [compiler, "-o", str(out_bin), str(source)]
+    try:
+        proc = subprocess.run(cmd, capture_output=True, text=True,
+                              timeout=timeout_secs)
+        return {"ok": proc.returncode == 0, "rc": proc.returncode,
+                "stdout": proc.stdout, "stderr": proc.stderr,
+                "timed_out": False}
+    except FileNotFoundError as exc:
+        return {"ok": False, "rc": None, "stdout": "",
+                "stderr": "harness: compiler not found: %s" % exc,
+                "timed_out": False}
+    except subprocess.TimeoutExpired as exc:
+        partial = exc.stdout or ""
+        if isinstance(partial, bytes):
+            partial = partial.decode("utf-8", "replace")
+        partial_err = exc.stderr or ""
+        if isinstance(partial_err, bytes):
+            partial_err = partial_err.decode("utf-8", "replace")
+        return {"ok": False, "rc": None, "stdout": partial,
+                "stderr": partial_err, "timed_out": True}
+
+
+def run_leg(exe: Path, seed: str, workdir: Path, timeout_secs: int,
+            extra_env: dict[str, str] | None = None) -> dict:
+    """Run one suite binary hermetically (owned cwd/TMPDIR, fixed seeds)."""
+    tmpd = workdir / "tmp"
+    tmpd.mkdir(parents=True, exist_ok=True)
+    env = dict(os.environ)
+    for name in SEED_ENV_NAMES:
+        env[name] = seed
+    env[W6_SEED_VAR] = seed
+    env["TMPDIR"] = str(tmpd)
+    if extra_env:
+        env.update(extra_env)
+    cmd = [str(exe), "--quickcheck-seed=" + seed, "--seed=" + seed]
+    try:
+        proc = subprocess.run(cmd, capture_output=True, text=True,
+                              timeout=timeout_secs, cwd=str(workdir), env=env)
+        return {"rc": proc.returncode, "timed_out": False,
+                "stdout": proc.stdout, "stderr": proc.stderr}
+    except FileNotFoundError as exc:
+        return {"rc": 127, "timed_out": False, "stdout": "",
+                "stderr": "harness: binary not found: %s" % exc}
+    except subprocess.TimeoutExpired as exc:
+        partial = exc.stdout or ""
+        if isinstance(partial, bytes):
+            partial = partial.decode("utf-8", "replace")
+        partial_err = exc.stderr or ""
+        if isinstance(partial_err, bytes):
+            partial_err = partial_err.decode("utf-8", "replace")
+        return {"rc": 124, "timed_out": True, "stdout": partial,
+                "stderr": partial_err}
+
+
+def reproducer_for(native_bin: Path | None, target_bin: Path | None,
+                   seed: str) -> str:
+    """Minimal re-run line for a diverged comparison (empty on pass)."""
+    parts: list[str] = []
+    if native_bin is not None:
+        parts.append("native %s --quickcheck-seed=%s --seed=%s"
+                     % (native_bin, seed, seed))
+    if target_bin is not None:
+        parts.append("target %s --quickcheck-seed=%s --seed=%s"
+                     % (target_bin, seed, seed))
+    return "; ".join(parts)
+
+
+def run_suite(package: str, suite: str, source: Path, native_ghc: str,
+              target_ghc: str, work: Path, report_dir: Path, seed: str,
+              timeout_secs: int, compile_timeout_secs: int,
+              profile: str = "pure", origin: str = "upstream") -> tuple[dict, int]:
+    """Compile + execute one suite on both legs; write its JSON report.
+
+    Returns ``(doc, exit_code)``: 0 when the legs agree byte-identically
+    (``pass``), 1 when they diverge or a leg fails to build (report
+    still written, fail closed). Raises ``FileNotFoundError`` when the
+    source is missing -- a harness error with no report and no pass.
+    """
+    if not source.is_file():
+        raise FileNotFoundError("suite source missing: %s" % source)
+    digest = sha256_file(source)
+    work.mkdir(parents=True, exist_ok=True)
+    report_dir.mkdir(parents=True, exist_ok=True)
+    native_bin = work / "native" / suite
+    target_bin = work / "target" / suite
+    native_bin.parent.mkdir(parents=True, exist_ok=True)
+    target_bin.parent.mkdir(parents=True, exist_ok=True)
+
+    native_cc = compile_leg(native_ghc, source, native_bin,
+                            compile_timeout_secs)
+    target_cc = compile_leg(target_ghc, source, target_bin,
+                            compile_timeout_secs)
+
+    native_leg: dict | None = None
+    target_leg: dict | None = None
+    native_summary: tuple[int, int] = (0, 0)
+    target_summary: tuple[int, int] = (0, 0)
+    if native_cc["ok"]:
+        native_leg = run_leg(native_bin, seed, work / "run-native",
+                             timeout_secs)
+        native_summary = parse_framework_summary(
+            native_leg["rc"] if native_leg["rc"] is not None else 1,
+            native_leg["stdout"] + "\n" + native_leg["stderr"])
+    else:
+        native_leg = {"compile_stdout": native_cc["stdout"],
+                      "compile_stderr": native_cc["stderr"],
+                      "timed_out": native_cc["timed_out"]}
+    if target_cc["ok"]:
+        target_leg = run_leg(target_bin, seed, work / "run-target",
+                             timeout_secs)
+        target_summary = parse_framework_summary(
+            target_leg["rc"] if target_leg["rc"] is not None else 1,
+            target_leg["stdout"] + "\n" + target_leg["stderr"])
+    else:
+        target_leg = {"compile_stdout": target_cc["stdout"],
+                      "compile_stderr": target_cc["stderr"],
+                      "timed_out": target_cc["timed_out"]}
+
+    native_rc = native_leg.get("rc")
+    target_rc = target_leg.get("rc")
+    classification = classify_legs(native_leg, target_leg)
+    timed_out = bool(native_leg.get("timed_out")
+                     or target_leg.get("timed_out"))
+    if native_cc["ok"] and not target_cc["ok"]:
+        counts = native_summary
+        hash_input = native_leg["stdout"]
+    elif target_cc["ok"]:
+        counts = target_summary
+        hash_input = target_leg["stdout"]
+    else:
+        counts = (0, 0)
+        hash_input = ""
+    doc = {
+        "package": package,
+        "suite": suite,
+        "native_rc": native_rc,
+        "target_rc": target_rc,
+        "pass_count": counts[0],
+        "fail_count": counts[1],
+        "stdout_hash": sha256_text(normalize_output(hash_input)),
+        "classification": classification,
+        "timed_out": timed_out,
+        "reproducer": "",
+        "source_sha256": digest,
+        "origin": origin,
+        "profile": profile,
+        "suite_type": SUITE_TYPE,
+    }
+    # The seeded re-run line is always recorded (auditability); the
+    # gate demands a non-empty one on every divergence.
+    doc["reproducer"] = reproducer_for(
+        native_bin if native_cc["ok"] else None,
+        target_bin if target_cc["ok"] else None, seed)
+    suite_report_path(report_dir, package, suite).write_text(
+        json.dumps(doc, indent=2, sort_keys=True) + "\n", encoding="utf-8")
+    if classification != "pass":
+        (report_dir / "reproducer.sh").write_text(
+            "#!/bin/sh\n# Wave-6 reproducer for %s:%s (%s)\n%s\n"
+            % (package, suite, classification, doc["reproducer"]),
+            encoding="utf-8")
+    return doc, 0 if classification == "pass" else 1
+
+
+def parse_suite_report(path: Path) -> dict:
+    """Load and validate one suite JSON; raise ``ValueError`` if invalid."""
+    doc = json.loads(path.read_text(encoding="utf-8"))
+    if not isinstance(doc, dict):
+        raise ValueError("suite report must be a JSON object")
+    missing = sorted(REQUIRED_SUITE_KEYS - set(doc))
+    if missing:
+        raise ValueError("suite report missing keys: " + ",".join(missing))
+    if doc["classification"] not in TRIAGE_CLASSES:
+        raise ValueError("unknown classification: "
+                         + repr(doc["classification"]))
+    return doc
+
+
+def check_report_dir(report_dir: Path) -> list[str]:
+    """Validate a Wave-6 report dir (empty means the gate passes).
+
+    Every ``*.suite.json`` must be schema-valid with taxonomy-clean
+    labels; a diverged (non-``pass``) suite must capture a non-empty
+    reproducer line; ``w6-wave.json``, when present, must name exactly
+    the suites on disk with matching counts.
+    """
+    problems: list[str] = []
+    suites: dict[str, dict] = {}
+    found = sorted(report_dir.glob("*.suite.json"))
+    for path in found:
+        try:
+            doc = parse_suite_report(path)
+        except (ValueError, OSError, json.JSONDecodeError) as exc:
+            problems.append("bad-suite:%s:%s" % (path.name, exc))
+            continue
+        key = "%s:%s" % (doc["package"], doc["suite"])
+        suites[key] = doc
+        if doc["classification"] != "pass" and not doc["reproducer"]:
+            problems.append("missing:reproducer:%s" % key)
+    if not found:
+        return problems + ["missing:suites"]
+    wave_path = report_dir / "w6-wave.json"
+    if wave_path.is_file():
+        try:
+            wave = json.loads(wave_path.read_text(encoding="utf-8"))
+        except (OSError, json.JSONDecodeError) as exc:
+            return problems + ["bad-json:w6-wave.json:%s" % exc]
+        if not isinstance(wave, dict):
+            return problems + ["bad-json:w6-wave.json:not-object"]
+        wave_suites = wave.get("suites")
+        if not isinstance(wave_suites, list):
+            problems.append("missing:w6-wave.json:suites")
+        elif sorted(wave_suites) != sorted(suites):
+            problems.append("count:wave-suites-mismatch")
+        counts: dict[str, int] = {}
+        for doc in suites.values():
+            bucket = doc["classification"]
+            counts[bucket] = counts.get(bucket, 0) + 1
+        if not isinstance(wave.get("counts"), dict) or dict(
+                wave["counts"]) != counts:
+            problems.append("count:wave-counts-mismatch")
+    return problems
+
+
+def run_wave(probe_dir: Path, work: Path, report_dir: Path, native_ghc: str,
+             target_ghc: str, seed: str, timeout_secs: int,
+             compile_timeout_secs: int,
+             extra_sources: list[tuple[str, str, str, str]] | None = None
+             ) -> tuple[dict, int]:
+    """Run the full Wave-6 corpus; write per-suite JSON + ``w6-wave.json``.
+
+    ``extra_sources`` carries real upstream suites as
+    ``(package, suite, source_path, profile)`` tuples; they run through
+    the identical ``run_suite`` path with ``origin=upstream``.
+    Returns ``(wave_doc, exit_code)``: 0 when every suite passes.
+    """
+    sources = probe_sources()
+    entries: list[tuple[str, str, Path, str, str]] = []
+    for filename, package, suite, profile, _desc in W6_CORPUS:
+        path = probe_dir / filename
+        if not path.is_file():
+            path.write_text(sources[filename], encoding="utf-8")
+        entries.append((package, suite, path, profile, "probe"))
+    for package, suite, src, profile in extra_sources or []:
+        entries.append((package, suite, Path(src), profile, "upstream"))
+    report_dir.mkdir(parents=True, exist_ok=True)
+    worst = 0
+    for package, suite, src, profile, origin in entries:
+        try:
+            _doc, code = run_suite(
+                package, suite, src, native_ghc, target_ghc,
+                work / ("%s-%s" % (package, suite)), report_dir, seed,
+                timeout_secs, compile_timeout_secs, profile=profile,
+                origin=origin)
+        except FileNotFoundError as exc:
+            return ({"error": str(exc)}, 2)
+        worst = max(worst, code)
+    docs: dict[str, dict] = {}
+    for path in sorted(report_dir.glob("*.suite.json")):
+        docs["%s:%s" % (parse_suite_report(path)["package"],
+                        parse_suite_report(path)["suite"])] = \
+            parse_suite_report(path)
+    counts: dict[str, int] = {}
+    for doc in docs.values():
+        counts[doc["classification"]] = counts.get(
+            doc["classification"], 0) + 1
+    wave = {
+        "snapshot": "stackage-914",
+        "wave": 6,
+        "seed": seed,
+        "suites": sorted(docs),
+        "counts": counts,
+        "problems": check_report_dir(report_dir),
+    }
+    (report_dir / "w6-wave.json").write_text(
+        json.dumps(wave, indent=2, sort_keys=True) + "\n", encoding="utf-8")
+    wave["problems"] = check_report_dir(report_dir)
+    (report_dir / "w6-wave.json").write_text(
+        json.dumps(wave, indent=2, sort_keys=True) + "\n", encoding="utf-8")
+    if wave["problems"]:
+        return wave, 1
+    return wave, worst
+
+
+def build_parser() -> argparse.ArgumentParser:
+    """CLI parser for the Wave-6 differential driver."""
+    ap = argparse.ArgumentParser(description=__doc__)
+    ap.add_argument("--native-ghc", default="ghc")
+    ap.add_argument("--target-ghc", default="jvm-unknown-java25-ghc")
+    ap.add_argument("--seed", default="42")
+    ap.add_argument("--timeout", type=int, default=60)
+    ap.add_argument("--compile-timeout", type=int, default=300)
+    sub = ap.add_subparsers(dest="command", required=True)
+
+    e = sub.add_parser("emit-probes", help="write the pinned corpus")
+    e.add_argument("--out", type=Path, required=True)
+
+    r = sub.add_parser("run-suite", help="run one suite on both legs")
+    r.add_argument("--package", required=True)
+    r.add_argument("--suite", required=True)
+    r.add_argument("--source", type=Path, required=True)
+    r.add_argument("--profile", default="pure")
+    r.add_argument("--origin", default="upstream")
+    r.add_argument("--work", type=Path, required=True)
+    r.add_argument("--report-dir", type=Path, required=True)
+
+    w = sub.add_parser("run-wave", help="run the Wave-6 corpus")
+    w.add_argument("--probe-dir", type=Path, required=True)
+    w.add_argument("--work", type=Path, required=True)
+    w.add_argument("--report-dir", type=Path, required=True)
+    w.add_argument("--extra-source", action="append", default=[],
+                   help="real upstream suite as "
+                   "package:suite:/path/to/Main.hs[:profile]")
+
+    c = sub.add_parser("check", help="validate a report dir")
+    c.add_argument("--report-dir", type=Path, required=True)
+    return ap
+
+
+def parse_extra_source(spec: str) -> tuple[str, str, str, str]:
+    """Parse an ``--extra-source`` spec (fail closed on malformed input)."""
+    parts = spec.split(":")
+    if len(parts) < 3:
+        raise ValueError("bad --extra-source (want "
+                         "package:suite:/path/to/Main.hs[:profile]): %s" % spec)
+    package, suite = parts[0], parts[1]
+    profile = parts[-1] if len(parts) > 3 else "pure"
+    src = ":".join(parts[2:] if len(parts) == 3 else parts[2:-1])
+    if not package or not suite or not src:
+        raise ValueError("bad --extra-source (empty field): %s" % spec)
+    return package, suite, src, profile
+
+
+def main(argv: list[str] | None = None) -> int:
+    """Entry point: dispatch emit-probes / run-suite / run-wave / check."""
+    args = build_parser().parse_args(argv)
+    if args.command == "emit-probes":
+        manifest = emit_probes(args.out)
+        print("emit-probes: wrote %d suites to %s"
+              % (len(manifest["suites"]), args.out))
+        return 0
+    if args.command == "run-suite":
+        try:
+            _doc, code = run_suite(
+                args.package, args.suite, args.source, args.native_ghc,
+                args.target_ghc, args.work, args.report_dir, args.seed,
+                args.timeout, args.compile_timeout,
+                profile=args.profile, origin=args.origin)
+        except FileNotFoundError as exc:
+            print("harness-error: %s" % exc)
+            return 2
+        for problem in check_report_dir(args.report_dir):
+            print(problem)
+        return code
+    if args.command == "run-wave":
+        try:
+            extras = [parse_extra_source(spec)
+                      for spec in args.extra_source]
+        except ValueError as exc:
+            print("harness-error: %s" % exc)
+            return 2
+        wave, code = run_wave(
+            args.probe_dir, args.work, args.report_dir, args.native_ghc,
+            args.target_ghc, args.seed, args.timeout, args.compile_timeout,
+            extra_sources=extras)
+        if "error" in wave:
+            print("harness-error: %s" % wave["error"])
+            return 2
+        print("run-wave: suites=%d counts=%s problems=%s"
+              % (len(wave["suites"]), json.dumps(wave["counts"], sort_keys=True),
+                 wave["problems"]))
+        return code
+    if args.command == "check":
+        problems = check_report_dir(args.report_dir)
+        for problem in problems:
+            print(problem)
+        return 1 if problems else 0
+    return 2
+
+
+if __name__ == "__main__":
+    sys.exit(main())

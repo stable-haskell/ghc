@@ -44,6 +44,13 @@ import java.util.zip.Inflater;
  * FFM for diagnostics, and the managed bridge is the fail-closed
  * fallback used when the native library is absent.
  *
+ * <p>POSIX environment access ({@code getenv}) is a bounded bridge over
+ * {@link System#getenv(String)} for the {@code unix}-profile Wave-6
+ * differential legs ({@code System.Posix.Env} / {@code
+ * System.Environment}): names are validated fail-closed (null, empty,
+ * embedded NUL or {@code '='}, over-cap) and an unset variable reads
+ * back as {@code null}, mirroring C {@code getenv}.
+ *
  * <p>Every entry point fails closed with {@link ShimException} (an
  * unchecked exception) on corrupt, truncated, oversized, or misused
  * input; no path throws raw JNI errors, crashes, or allocates
@@ -1336,5 +1343,38 @@ public final class StackageFfiShims {
     public void close() {
       closed = true;
     }
+  }
+
+  // ------------------------------------------------------------------
+  // POSIX environment (Wave-6 unix-profile legs) via System.getenv.
+  // ------------------------------------------------------------------
+
+  /** Hard cap on an environment variable name (fail closed above it). */
+  public static final int MAX_ENV_NAME_BYTES = 1024;
+
+  /**
+   * Reads an environment variable, mirroring C {@code getenv}: returns
+   * the value, or {@code null} when the variable is unset. Names are
+   * validated fail-closed ({@link ShimException} on null, empty,
+   * embedded NUL, embedded {@code '='}, or over-cap names) so a
+   * malformed guest query can never reach the host lookup.
+   *
+   * @param name variable name (UTF-8, at most {@link #MAX_ENV_NAME_BYTES} bytes)
+   * @return the variable value, or {@code null} when unset
+   */
+  public static String getenv(String name) {
+    if (name == null) {
+      throw new ShimException("getenv: null name");
+    }
+    if (name.isEmpty()) {
+      throw new ShimException("getenv: empty name");
+    }
+    if (name.indexOf('\0') >= 0 || name.indexOf('=') >= 0) {
+      throw new ShimException("getenv: bad name");
+    }
+    if (name.getBytes(StandardCharsets.UTF_8).length > MAX_ENV_NAME_BYTES) {
+      throw new ShimException("getenv: name exceeds cap");
+    }
+    return System.getenv(name);
   }
 }
