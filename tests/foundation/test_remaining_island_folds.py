@@ -44,6 +44,20 @@ importer) into `mstg/` (the MSTG home alongside `MstgAst`,
 test lanes keep working from the unified home with the retired
 `-inative-hs/pure-th` closure dropped.
 
+Wave-1 `qual-folds` Slice 6 folds the live `ghc-jvm-umbrella/` island
+(the cohesive `GhcJvmUmbrella` re-export surface over the unified
+hierarchy: `GhcJvmUmbrella.hs`, `GhcJvmUmbrellaCheck.hs`, plus
+`ghc-jvm-umbrella.cabal`, with zero external importers, zero Makefile
+targets, and zero flag-sprawl registry rows) into `native-hs/mstg/`
+(the MSTG home alongside `PureThAst`, `PkgCasFormat`,
+`GHC.Core.Cas.SemHash`, and `GHC.Driver.DeclScc`, which the umbrella
+already re-exports; its only out-of-home link is `GreenCst` in `ghcd/`,
+already carried as a cabal `hs-source-dir`). The island had zero
+filename collisions with `mstg/` and zero module renames, so the move
+is a pure directory consolidation: the unified-GHC triad gate keeps
+working from the unified home with the retired island directory
+dropped, taking `native-hs/` from 14 down to 13 directories.
+
 Regression guard for INV-QUAL-001 island folding: the retired island
 directories must stay gone, every folded file must exist under its
 unified directory, the Makefile must carry the unified `-i` closures
@@ -104,6 +118,7 @@ RETIRED = (
     "native-hs/ppc64-ncg",
     "native-hs/s390x-ncg",
     "native-hs/pure-th",
+    "native-hs/ghc-jvm-umbrella",
 )
 
 # Every file moved by the fold, grouped by unified directory.
@@ -193,6 +208,9 @@ REQUIRED_MEMBERS: dict[str, tuple[str, ...]] = {
         "pure-th.cabal",
         "check-pure-th.sh",
         "pure-th-live.sh",
+        "GhcJvmUmbrella.hs",
+        "GhcJvmUmbrellaCheck.hs",
+        "ghc-jvm-umbrella.cabal",
     ),
     "native-hs/codegen": (
         "Arm64MstgCodegen.hs",
@@ -456,7 +474,7 @@ OLD_ALTERNATION = (
     "probes|self-hosted|"
     "boot|core-sem-cas|metadata|"
     "pkg-cas|ppc64-ncg|s390x-ncg|"
-    "pure-th"
+    "pure-th|ghc-jvm-umbrella"
 )
 
 STALE_RES = (
@@ -484,6 +502,8 @@ GUARD_FILES = frozenset(
         "tests/foundation/test_lane07_qual_folds_flags_triad.py",
         "tests/foundation/test_qual_folds_slice4_triad.py",
         "tests/foundation/test_qual_folds_slice5_triad.py",
+        "tests/foundation/test_qual_folds_slice6_triad.py",
+        "tests/foundation/test_qual_unified_ghc_triad.py",
         "tests/foundation/test_qual_flags_retirement_s4_triad.py",
     }
 )
@@ -560,6 +580,8 @@ class RemainingIslandFoldTests(unittest.TestCase):
             "pkg-cas",
             "ppc64-ncg",
             "s390x-ncg",
+            "pure-th",
+            "ghc-jvm-umbrella",
         ):
             self.assertNotRegex(text, r"-inative-hs/" + old + r"(?![A-Za-z0-9_-])")
 

@@ -210,7 +210,8 @@ class Lane07FoldPositiveTests(unittest.TestCase):
             self.assertIn("import " + mod, daemon)
 
     def test_umbrella_and_pkg_cas_cabal_wiring(self) -> None:
-        umbrella = (ROOT / "native-hs/ghc-jvm-umbrella/ghc-jvm-umbrella.cabal").read_text(
+        # Slice 6 home: the umbrella island folded into native-hs/mstg/.
+        umbrella = (ROOT / "native-hs/mstg/ghc-jvm-umbrella.cabal").read_text(
             encoding="utf-8"
         )
         self.assertNotIn("pkg-cas", umbrella)

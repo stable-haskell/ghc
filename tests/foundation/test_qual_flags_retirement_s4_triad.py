@@ -111,12 +111,12 @@ ALIAS_PROBE_FILES = (
 # The S3-retired island directory (plain path: no audit pattern matches).
 S3_RETIRED_ISLAND = "native-hs/got-info-table"
 
-# Islands that must not move (Slot 3 boundary).
+# Islands that must not move (Slot 3 boundary; the umbrella left this
+# set when Wave-1 qual-folds Slice 6 folded it into native-hs/mstg/).
 ISLAND_DIRS = (
     "native-hs/plan",
     "native-hs/frontend-tools",
     "native-hs/native-cli",
-    "native-hs/ghc-jvm-umbrella",
 )
 
 RTS_CLASSES = ROOT / ".build/jvm/rts"
@@ -279,9 +279,14 @@ class S4RegressionTests(unittest.TestCase):
     def test_native_hs_islands_unmoved(self) -> None:
         for island in ISLAND_DIRS:
             self.assertTrue((ROOT / island).is_dir(), "island moved: " + island)
+        # Slice 6: the umbrella manifest folded into native-hs/mstg/.
+        self.assertFalse(
+            (ROOT / "native-hs/ghc-jvm-umbrella").exists(),
+            "retired umbrella island still present",
+        )
         self.assertTrue(
-            (ROOT / "native-hs/ghc-jvm-umbrella/ghc-jvm-umbrella.cabal").is_file(),
-            "umbrella manifest moved",
+            (ROOT / "native-hs/mstg/ghc-jvm-umbrella.cabal").is_file(),
+            "umbrella manifest missing from mstg home",
         )
 
 

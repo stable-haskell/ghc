@@ -8,10 +8,13 @@ one cohesive umbrella library ``GhcJvmUmbrella`` re-exports the unified
 partitioning surface side by side, and links the ``PureTH``
 (``PureThAst``), ``PkgCas`` (``PkgCasFormat``), and ``Ghcd``
 (``GreenCst``) hierarchy members through total probes, all recorded in
-the ``ghc-jvm-umbrella`` Cabal manifest inside
-``native-hs/ghc-jvm-umbrella/`` with the default-on
-``GhcJvmUmbrellaCheck`` gate. No ``native-hs/`` directory moves:
-the islands folded by Lane 37 stay untouched.
+the ``ghc-jvm-umbrella`` Cabal manifest inside ``native-hs/mstg/``
+(folded there from ``native-hs/ghc-jvm-umbrella/`` by Wave-1
+``qual-folds`` Slice 6, the MSTG home alongside ``PureThAst``,
+``PkgCasFormat``, ``SemHash``, and ``DeclScc``) with the default-on
+``GhcJvmUmbrellaCheck`` gate. No ``native-hs/`` directory moves
+besides the recorded Slice 6 fold: the islands folded by Lane 37
+and the ``pure-th`` fold of Slice 5 stay otherwise untouched.
 
 Regression: the golden ``H_sem`` fixture pins its exact hash
 (``b8c381ba0bcf345e``) in both the gate and this test, the 2-cycle
@@ -52,7 +55,8 @@ import unittest
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
-UMBRELLA = ROOT / "native-hs" / "ghc-jvm-umbrella"
+# Wave-1 qual-folds Slice 6 home: the umbrella island folded into mstg/.
+UMBRELLA = ROOT / "native-hs" / "mstg"
 LIB = UMBRELLA / "GhcJvmUmbrella.hs"
 CHECK = UMBRELLA / "GhcJvmUmbrellaCheck.hs"
 CABAL = UMBRELLA / "ghc-jvm-umbrella.cabal"
@@ -95,7 +99,6 @@ REQUIRED_GHC_FLAGS = (
 )
 
 INCLUDE_DIRS = (
-    "native-hs/ghc-jvm-umbrella",
     "native-hs/mstg",
     "native-hs/ghcd",
 )
@@ -130,7 +133,14 @@ class QualUnifiedGhcFilesPresent(unittest.TestCase):
         # ``pure-th`` folded into ``mstg`` by qual-folds Slice 5
         # (``PureTh*`` members, ``pure-th.cabal``, and the two
         # ``check``/``live`` scripts now live under
+        # ``native-hs/mstg/``); ``ghc-jvm-umbrella`` folded into
+        # ``mstg`` by qual-folds Slice 6 (``GhcJvmUmbrella*`` members
+        # and ``ghc-jvm-umbrella.cabal`` now live under
         # ``native-hs/mstg/``).
+        self.assertFalse(
+            (ROOT / "native-hs" / "ghc-jvm-umbrella").exists(),
+            "retired umbrella island still present",
+        )
         for sibling in ("mstg", "ghcd", "declscc"):
             self.assertTrue((ROOT / "native-hs" / sibling).is_dir(),
                             "lane must not move islands: " + sibling)

@@ -17,6 +17,13 @@ umbrella with its own green triad. Removing any of them breaks live
 targets or the audit itself. The Slice 3 cleanup is therefore the
 fail-closed guards below plus stale-artifact retirement.
 
+Wave-1 ``qual-folds`` Slice 6 addendum: the ``ghc-jvm-umbrella``
+candidate is now folded into ``native-hs/mstg/`` (the MSTG home
+alongside the hierarchy members the umbrella re-exports). The S3
+``ISLAND_MEMBERS`` pin below tracks the fold: the umbrella members
+moved flat into ``mstg/`` with stable module names, and the umbrella
+Cabal/triad assertions below read from the unified home.
+
 regression leg: the flag-sprawl audit stays in sync (``--check`` green),
 the ``retire-dead`` count and kind split pin at 215 = 181 + 34 with zero
 production reads on every row, the engine-ID phantom row stays
@@ -108,7 +115,7 @@ ISLAND_MEMBERS: dict[str, tuple[str, ...]] = {
         "Pipeline.hs",
         "SourceToJarLiveCheck.hs",
     ),
-    "native-hs/ghc-jvm-umbrella": (
+    "native-hs/mstg": (
         "ghc-jvm-umbrella.cabal",
         "GhcJvmUmbrella.hs",
         "GhcJvmUmbrellaCheck.hs",
@@ -218,7 +225,8 @@ class S3PositiveTests(unittest.TestCase):
         self.assertIn("native-hs/frontend-tools/FrontendProducerCheck.hs", text)
 
     def test_umbrella_keeps_cabal_wiring_and_triad(self) -> None:
-        cabal = (ROOT / "native-hs/ghc-jvm-umbrella/ghc-jvm-umbrella.cabal").read_text(
+        # Slice 6 home: the umbrella island folded into native-hs/mstg/.
+        cabal = (ROOT / "native-hs/mstg/ghc-jvm-umbrella.cabal").read_text(
             encoding="utf-8"
         )
         for mod in ("GhcJvmUmbrella", "PkgCasFormat", "GreenCst"):

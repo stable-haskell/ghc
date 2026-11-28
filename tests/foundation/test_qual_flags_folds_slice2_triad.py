@@ -22,8 +22,10 @@ with harnesses pinning both modes, and the Wave-41 A/B gate
 registry work for this lane is therefore ground-truth regeneration
 (count drift from concurrent landings, no bucket changes) with
 ``--check`` kept green, plus the fail-closed guards below. No
-``native-hs`` island moves: the umbrella is pinned by the unified-GHC
-triad, and ``arm32``/``frontend-tools`` keep live Makefile targets.
+``native-hs`` island moves in this lane: the umbrella is pinned by the
+unified-GHC triad (later folded into ``native-hs/mstg/`` by Wave-1
+``qual-folds`` Slice 6; the live-island list below tracks the unified
+home), and ``arm32``/``frontend-tools`` keep live Makefile targets.
 
 Fragment-built vocabulary: no single source line forms an exact leaf
 literal, so this module contributes zero live-registry rows itself.
@@ -32,9 +34,10 @@ Regression: the audit stays in sync, every A/B-gate experiment token
 stays live in production, every genuine knob stays operable, and the
 registry summary stays internally consistent.
 
-Positive (+): the live islands (umbrella, arm32, frontend-tools) stay
-present with their Makefile entry points wired, and the umbrella Cabal
-surface keeps re-exporting the unified hierarchy.
+Positive (+): the live islands (umbrella in its Slice 6 ``mstg/``
+home, arm32, frontend-tools) stay present with their Makefile entry
+points wired, and the umbrella Cabal surface keeps re-exporting the
+unified hierarchy.
 
 Negative (-): every ``retire-dead`` row keeps zero production reads with
 no dangling defining file; the documented never-read gate token stays
@@ -77,11 +80,12 @@ GENUINE_KNOBS = (
 )
 
 # Live islands this lane reviewed and left in place (umbrella pinned by
-# the unified-GHC triad; the others keep live Makefile entry points).
+# the unified-GHC triad, later folded into native-hs/mstg/ by Wave-1
+# qual-folds Slice 6; the others keep live Makefile entry points).
 LIVE_ISLAND_FILES = (
-    "native-hs/ghc-jvm-umbrella/GhcJvmUmbrella.hs",
-    "native-hs/ghc-jvm-umbrella/GhcJvmUmbrellaCheck.hs",
-    "native-hs/ghc-jvm-umbrella/ghc-jvm-umbrella.cabal",
+    "native-hs/mstg/GhcJvmUmbrella.hs",
+    "native-hs/mstg/GhcJvmUmbrellaCheck.hs",
+    "native-hs/mstg/ghc-jvm-umbrella.cabal",
     "native-hs/arm32/Arm32NcgCheck.hs",
     "native-hs/arm32/Arm32DirectCompilerMain.hs",
     "native-hs/arm32/Arm32DirectCodegenCheck.hs",
@@ -179,11 +183,12 @@ class Slice2PositiveTests(unittest.TestCase):
             self.assertIn(entry, text, "Makefile entry point missing: %s" % entry)
 
     def test_umbrella_cabal_wiring_valid(self) -> None:
-        cabal = (ROOT / "native-hs/ghc-jvm-umbrella/ghc-jvm-umbrella.cabal").read_text(
+        # Slice 6 home: the umbrella island folded into native-hs/mstg/.
+        cabal = (ROOT / "native-hs/mstg/ghc-jvm-umbrella.cabal").read_text(
             encoding="utf-8"
         )
         self.assertIn("GhcJvmUmbrella", cabal)
-        check = (ROOT / "native-hs/ghc-jvm-umbrella/GhcJvmUmbrellaCheck.hs").read_text(
+        check = (ROOT / "native-hs/mstg/GhcJvmUmbrellaCheck.hs").read_text(
             encoding="utf-8"
         )
         # The check gate exercises the umbrella surface side by side with

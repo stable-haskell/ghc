@@ -225,7 +225,8 @@ class Slice5FoldPositiveTests(unittest.TestCase):
         # The single cross-directory importer resolves through the
         # unified home it already carries: the umbrella gate keeps
         # probing PureThAst from mstg.
-        umbrella = (ROOT / "native-hs/ghc-jvm-umbrella/GhcJvmUmbrella.hs").read_text(
+        # Slice 6 home: the umbrella island folded into native-hs/mstg/.
+        umbrella = (ROOT / "native-hs/mstg/GhcJvmUmbrella.hs").read_text(
             encoding="utf-8"
         )
         self.assertIn("import PureThAst", umbrella)

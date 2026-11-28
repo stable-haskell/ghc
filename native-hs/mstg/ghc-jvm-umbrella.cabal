@@ -33,7 +33,6 @@ common warnings
 library
   import:           warnings
   hs-source-dirs:   .
-                    ../mstg
                     ../ghcd
   exposed-modules:
       GhcJvmUmbrella
@@ -53,7 +52,6 @@ executable ghc-jvm-umbrella-check
   import:           warnings
   main-is:          GhcJvmUmbrellaCheck.hs
   hs-source-dirs:   .
-                    ../mstg
                     ../ghcd
   build-depends:
       base >= 4.18 && < 5
