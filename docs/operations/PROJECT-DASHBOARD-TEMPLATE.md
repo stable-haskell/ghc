@@ -222,3 +222,20 @@ that upserts by `slice_id` and recomputes `delta_min` and `ratio`.
 | Unreadable shrunk Gantt | `viewBox` scaled down to fit container width | Render SVG at explicit `width="{svg_w}" height="{svg_h}"` inside `overflow-x: auto` and auto-scroll to Now |
 | Commit feed expanding card width | CSS Grid tracks defaulting to `minmax(auto, ...)` | Use `minmax(0, ...)` and `.split > .card { min-width: 0; overflow: hidden; }` |
 | Overlapping final date ticks | Rendering both last regular tick and final day tick when `< 6` columns apart | Skip penultimate tick whenever `idx > ncols - 6` |
+
+---
+
+## 5. Single Refresh Driver & Cross-Dashboard Gate (Lane 59)
+
+Derivative architecture: the 6 cockpit pages are never edited by hand. One
+driver, `python3 scripts/refresh_all_dashboards.py` (`--probe-remotes`,
+`--check-only`, `--strict-freshness`), renders in dependency order
+(`estimation` → `flagship` → `stackage` → `perf` → `testsuite-pixel` →
+`remediation-backlog` → `project`), then runs the fail-closed
+`scripts/check_all_dashboards.py` gate (valid JSON, zero render bugs, `node
+--check` JS, pixel-locked 6-tab nav, 100/100⇔DONE math, one catalog
+denominator, canonical variant order with empty PENDING samples) and prints a
+6-line summary table. The project renderer auto-promotes `UNSTARTED` TODO
+items with live commit/worktree/`IN_FLIGHT` evidence
+(`reproducible -jN` → `03d0eb5ec`) and records SHA-256 ground-truth
+fingerprints in `project-dashboard.json` (`ground_truth_audit`).

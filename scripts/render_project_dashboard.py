@@ -29,6 +29,7 @@ from __future__ import annotations
 
 import argparse
 import datetime
+import hashlib
 import html
 import json
 import math
@@ -379,6 +380,225 @@ def collect_todo(repo: Path) -> dict:
     return {"done": done, "total": todo,
             "pct": (100.0 * done / todo) if todo else None,
             "open_items": open_items}
+
+
+# ---------------------------------------------------------------------------
+# Ground-truth reconciliation (Lane 59)
+# ---------------------------------------------------------------------------
+#
+# Note [Ground-truth reconciliation]: a ``TODO.md`` top-level checkbox can sit
+# at ``UNSTARTED`` long after real work has landed on ``master`` (a commit) or
+# is live in a worktree / an ``IN_FLIGHT`` Gantt slice. The dashboard must
+# never silently drift out of sync with that evidence, so every ``UNSTARTED``
+# open item is matched against three ground-truth sources — recent ``master``
+# commits, active worktree branches, and ``IN_FLIGHT`` Gantt slices — through
+# the explicit alias groups below (e.g. ``reproducible -jN`` / ``UniqSupply``,
+# ``relocatable ${dbroot}`` / ``dbroot``, ``ncg-armv6`` / ``ARMv6``,
+# ``tier5`` / ``Extended Real-World``). A match promotes the *rendered* status
+# to ``IN PROGRESS`` and attaches the evidence commit/branch; ``TODO.md``
+# itself is never rewritten here (the item stays unchecked in prose, which the
+# ``ground_truth_audit`` snapshot section flags as stale prose).
+
+# Canonical ground-truth inputs every derivative dashboard is generated from.
+# ``ground_truth_audit["inputs"]`` records the SHA-256 of each file present.
+GROUND_TRUTH_INPUTS: tuple[tuple[str, str], ...] = (
+    ("perf-history", "docs/reports/perf-history.json"),
+    ("testsuite-pixel-normal", "docs/reports/testsuite-pixel-normal.json"),
+    ("flagship-apps-status", "docs/reports/flagship-apps-status.json"),
+    ("stackage-matrix-runs", "docs/reports/stackage-matrix-runs.json"),
+    ("estimate-calibration", "docs/reports/estimate-calibration.json"),
+    ("compiler_variants", "scripts/compiler_variants.py"),
+    ("todo", "TODO.md"),
+)
+
+# Alias groups: (canonical key, distinctive case-insensitive substrings).
+# Matching requires a *shared group*: at least one alias of the group in the
+# TODO item text (title + section) AND at least one alias of the same group
+# in the evidence text (commit subject, worktree branch/task, IN_FLIGHT
+# track id/title). Distinctive multi-word keys keep unrelated commits
+# (e.g. generic "NoFib 114/118" perf notes) from promoting unrelated items.
+GROUND_TRUTH_ALIAS_GROUPS: tuple[tuple[str, tuple[str, ...]], ...] = (
+    ("reproducible-jn",
+     ("reproducible", "uniqsupply", "bit-for-bit", "-jn", "parallel wave")),
+    ("dbroot-relocatable",
+     ("dbroot", "relocatable", "unit store", "unit-store",
+      "reinstallable boot")),
+    ("armv6", ("armv6", "ncg-armv6", "32-bit arm", "arm32")),
+    ("tier5", ("tier5", "tier-5", "extended real-world",
+               "flagship real-application")),
+    ("wave33-graal", ("wave 33", "wave33", "valhalla", "partial escape",
+                      "graal")),
+    ("packaging", ("multi-platform distribution", "package repositor",
+                   "production-grade packaging")),
+    ("upstream-nofib-issue", ("upstream/issues", "fannkuch")),
+    ("microhs", ("microhs", "slim stage", "boot_ghc", "boot-ghc")),
+    ("toolchain-probe", ("system-cxx-std-lib", "ghc-toolchain",
+                         "platform-toolchain")),
+    ("liblink", ("liblink", "timermanager", "timer manager")),
+    ("diagnostics-ux", ("compiler ux", "diagnostics audit")),
+    ("platform-abi", ("platform abstraction", "end-user os matrix",
+                      "inverse-fragile")),
+)
+
+
+def _group_hits(text: str) -> set[str]:
+    """Alias-group keys with at least one alias present in ``text``."""
+    low = text.lower()
+    return {key for key, aliases in GROUND_TRUTH_ALIAS_GROUPS
+            if any(a in low for a in aliases)}
+
+
+def collect_ground_truth_evidence(
+        repo: Path,
+        tracks: list[dict] | None = None) -> dict:
+    """Gather (commit, worktree, IN_FLIGHT) evidence for reconciliation."""
+    commits: list[dict] = []
+    raw = _run(["git", "log", "-n", "200", "--format=%h%x1f%s"],
+               cwd=repo, timeout=20)
+    if raw:
+        for line in raw.splitlines():
+            if "\x1f" not in line:
+                continue
+            sha, subject = line.split("\x1f", 1)
+            sha, subject = sha.strip(), subject.strip()
+            if sha:
+                commits.append({"sha": sha, "subject": subject})
+    branches: list[str] = []
+    praw = _run(["git", "worktree", "list", "--porcelain"],
+                cwd=repo, timeout=20)
+    if praw:
+        for line in praw.splitlines():
+            if line.startswith("branch "):
+                branches.append(line[len("branch "):].strip().replace(
+                    "refs/heads/", ""))
+    in_flight: list[dict] = []
+    for t in tracks or []:
+        if not isinstance(t, dict):
+            continue
+        states = [m.get("state") for m in t.get("missing_to_100", []) or []
+                  if isinstance(m, dict)]
+        if "IN_FLIGHT" in states:
+            in_flight.append({"id": str(t.get("id", "")),
+                              "title": str(t.get("title", ""))})
+    return {"commits": commits, "worktree_branches": sorted(set(branches)),
+            "in_flight_tracks": in_flight}
+
+
+def _match_evidence(item_blob: str, evidence: dict) -> list[str]:
+    """Human-readable evidence strings sharing an alias group with the item."""
+    want = _group_hits(item_blob)
+    if not want:
+        return []
+    found: list[str] = []
+    for c in evidence.get("commits", []) or []:
+        subj = str(c.get("subject", ""))
+        if want & _group_hits(subj):
+            found.append(f"commit {c.get('sha', '')} {subj}".strip())
+    for b in evidence.get("worktree_branches", []) or []:
+        if want & _group_hits(str(b)):
+            found.append(f"worktree {b}")
+    for t in evidence.get("in_flight_tracks", []) or []:
+        blob = f"{t.get('id', '')} {t.get('title', '')}"
+        if want & _group_hits(blob):
+            found.append(f"IN_FLIGHT {t.get('id', '')}")
+    return sorted(set(found))
+
+
+def reconcile_todo_with_ground_truth(
+        open_items: list[dict],
+        evidence: dict) -> tuple[list[dict], list[dict]]:
+    """Promote evidenced UNSTARTED items; return (items, promoted).
+
+    ``promoted`` lists ``{"title", "section", "evidence"}`` for every item
+    whose rendered status moved ``UNSTARTED -> IN PROGRESS``. The input
+    ``TODO.md`` prose is untouched: promoted items keep their unchecked box,
+    so downstream audits can flag the stale prose.
+    """
+    promoted: list[dict] = []
+    out: list[dict] = []
+    for item in open_items:
+        item = dict(item)
+        if str(item.get("status", "")) == "UNSTARTED":
+            blob = (str(item.get("title", "")) + " "
+                    + str(item.get("section", "")))
+            hits = _match_evidence(blob, evidence)
+            if hits:
+                item["status"] = "IN PROGRESS"
+                item["ground_truth_evidence"] = hits
+                promoted.append({"title": item.get("title", ""),
+                                 "section": item.get("section", ""),
+                                 "evidence": hits})
+        out.append(item)
+    return out, promoted
+
+
+def _sha256_file(path: Path) -> dict:
+    try:
+        data = path.read_bytes()
+    except OSError:
+        return {"present": False, "sha256": None, "bytes": 0}
+    return {"present": True,
+            "sha256": hashlib.sha256(data).hexdigest(),
+            "bytes": len(data)}
+
+
+def track_todo_contradictions(tracks: list[dict],
+                              open_items: list[dict]) -> list[dict]:
+    """DONE tracks whose linked TODO.md item is still unchecked.
+
+    Linked = the track id or its short title appears (case-insensitive)
+    in an unchecked item's title + section text.
+    """
+    out: list[dict] = []
+    for t in tracks:
+        if not isinstance(t, dict) or t.get("status") != "DONE":
+            continue
+        keys = [str(t.get("id", "")).lower()]
+        short = str(t.get("short_title") or "").lower()
+        if len(short) >= 6:
+            keys.append(short)
+        keys = [k for k in keys if k]
+        for item in open_items:
+            blob = (str(item.get("title", "")) + " "
+                    + str(item.get("section", ""))).lower()
+            if any(k in blob for k in keys):
+                out.append({"track": t.get("id"),
+                            "todo_item": str(item.get("title", ""))[:160]})
+                break
+    return out
+
+
+def build_ground_truth_audit(repo: Path, tracks: list[dict],
+                             open_items: list[dict],
+                             promoted: list[dict]) -> dict:
+    """Machine-readable ground-truth consistency audit for the snapshot."""
+    full_100_non_done = sorted(
+        str(t.get("id", "")) for t in tracks
+        if isinstance(t, dict)
+        and min(float(t.get("engine_pct", 0)),
+                float(t.get("prod_pct", 0))) >= 100
+        and str(t.get("priority", "")) != "DONE")
+    done_below_100 = sorted(
+        str(t.get("id", "")) for t in tracks
+        if isinstance(t, dict) and str(t.get("priority", "")) == "DONE"
+        and (float(t.get("engine_pct", 0)) < 100
+             or float(t.get("prod_pct", 0)) < 100))
+    unstarted_evidence = [
+        {"title": p.get("title", ""), "section": p.get("section", ""),
+         "evidence": p.get("evidence", []),
+         "todo_still_unchecked": True}
+        for p in promoted
+    ]
+    inputs = {name: _sha256_file(repo / rel)
+              for name, rel in GROUND_TRUTH_INPUTS}
+    return {
+        "full_100_non_done": full_100_non_done,
+        "done_below_100": done_below_100,
+        "done_todo_contradictions":
+            track_todo_contradictions(tracks, open_items),
+        "unstarted_with_live_evidence": unstarted_evidence,
+        "inputs": inputs,
+    }
 
 
 def collect_flags(repo: Path) -> dict:
@@ -3351,6 +3571,15 @@ def build_context(repo: Path, probe: bool,
         "commits": commits, "worktrees": worktrees, "remotes": remotes,
     }
     ctx["tracks"] = enrich_tracks(tracks, ctx)
+    # Lane 59: promote UNSTARTED TODO items with live ground-truth evidence
+    # (See Note [Ground-truth reconciliation]); TODO.md prose is untouched.
+    _evidence = collect_ground_truth_evidence(repo, ctx["tracks"])
+    _reconciled, _promoted = reconcile_todo_with_ground_truth(
+        ctx["todo"]["open_items"], _evidence)
+    ctx["todo"]["open_items"] = _reconciled
+    ctx["ground_truth_promoted"] = _promoted
+    ctx["ground_truth_audit"] = build_ground_truth_audit(
+        repo, ctx["tracks"], ctx["todo"]["open_items"], _promoted)
     ctx["capacity"] = capacity_summary(ctx["tracks"])
     ctx["calibration"] = collect_estimate_calibration(repo)
     try:
@@ -4240,10 +4469,17 @@ def render_open_todos(ctx: dict) -> str:
         for item in grouped[sec]:
             st = str(item.get("status") or "UNSTARTED")
             pcls = pill_map.get(st, "slate")
+            cell = _md_inline_html(str(item.get("title", "")))
+            ev = item.get("ground_truth_evidence") or []
+            if ev:
+                shown = "<br>".join(
+                    _esc(str(e)[:160]) for e in ev[:4])
+                cell += (f'<br><span class="k-sub mono">ground truth: '
+                         f"{shown}</span>")
             rows.append(
                 f'<tr><td><span class="pill {pcls}">{_esc(st)}</span></td>'
                 f'<td class="t-tags">{_md_inline_html(sec)}</td>'
-                f"<td>{_md_inline_html(str(item.get('title', '')))}</td></tr>")
+                f"<td>{cell}</td></tr>")
     body = ("".join(rows) if rows else
             '<tr><td colspan="3" class="k-sub">No open items.</td></tr>')
     return (
@@ -4493,6 +4729,7 @@ def render_snapshot(ctx: dict) -> dict:
         "remotes": ctx["remotes"],
         "breakdown": ctx["breakdown"],
         "tracks": ctx["tracks"],
+        "ground_truth_audit": ctx.get("ground_truth_audit") or {},
     }
 
 

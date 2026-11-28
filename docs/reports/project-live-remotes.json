@@ -8,11 +8,11 @@
       "state": "idle"
     },
     {
-      "detail": "reachable, queue idle",
+      "detail": "-B scripts/run_nofib.py --speed fast --jvm graal --out /private/tmp/perf-w43/nofib-graal-fast.json --report /private/tmp",
       "eta": "",
       "host": "aarch64-darwin-3.lan",
       "progress_pct": null,
-      "state": "idle"
+      "state": "active"
     },
     {
       "detail": "reachable, queue idle",
