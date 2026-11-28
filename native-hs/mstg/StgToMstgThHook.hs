@@ -3,7 +3,7 @@
 -- | @StgToMstg@ Template Haskell splice-expansion hook.
 --
 -- This module is the single integration point between @PureTH@ (the
--- hermetic, @IO@-free Template Haskell subset in @native-hs\/pure-th@)
+-- hermetic, @IO@-free Template Haskell subset in @native-hs\/mstg@)
 -- and the @.hs -> StgToMstg@ compilation pipeline (this directory).
 --
 -- For one Haskell source text the hook:

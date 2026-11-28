@@ -10,7 +10,7 @@
 # the executed integer to equal the BCOv2 splice value. Exit 0 iff all
 # eight live executions observe the expected value.
 #
-# Usage: native-hs/pure-th/pure-th-live.sh [--splice EXPR] [--expect N]
+# Usage: native-hs/mstg/pure-th-live.sh [--splice EXPR] [--expect N]
 # Environment: PINNED_GHC, BUILD_ROOT, JAVA, JAVA2, DOTNET, WASMTIME.
 set -euo pipefail
 
@@ -72,11 +72,8 @@ PROBE="${BINDIR}/pure-th-live-probe"
 mkdir -p "${OUTDIR}" "${BINDIR}" "${ARTDIR}"
 
 INCLUDES="\
-  -inative-hs/pure-th \
+  -inative-hs/mstg \
   -inative-hs/codegen \
-  -inative-hs/mstg \
-  -inative-hs/mstg \
-  -inative-hs/mstg \
   -inative-hs/codegen \
   -inative-hs/clr \
   -inative-hs/codegen \
@@ -115,7 +112,7 @@ echo "pure-th-live: building pure-th-live-probe with ${PINNED_GHC}"
 if ! bounded "${PINNED_GHC}" --make -O1 -Wall -Werror -threaded -rtsopts -hide-all-packages \
   ${PACKAGES} \
   ${INCLUDES} \
-  native-hs/pure-th/PureThLiveProbe.hs \
+  native-hs/mstg/PureThLiveProbe.hs \
   ${CRYPTO} \
   -outputdir "${OUTDIR}" -o "${PROBE}"; then
   echo "pure-th-live: -Werror build failed on read-only backend modules; retrying with -Wall" >&2
@@ -123,7 +120,7 @@ if ! bounded "${PINNED_GHC}" --make -O1 -Wall -Werror -threaded -rtsopts -hide-a
   bounded "${PINNED_GHC}" --make -O1 -Wall -threaded -rtsopts -hide-all-packages \
     ${PACKAGES} \
     ${INCLUDES} \
-    native-hs/pure-th/PureThLiveProbe.hs \
+    native-hs/mstg/PureThLiveProbe.hs \
     ${CRYPTO} \
     -outputdir "${OUTDIR}" -o "${PROBE}"
 fi

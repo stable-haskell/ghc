@@ -17,7 +17,7 @@
   - [`MstgSccHasher.java`](../../jvm/compiler/src/ghcjvm/compiler/cas/MstgSccHasher.java), [`SymbolSidecar.java`](../../jvm/compiler/src/ghcjvm/compiler/cas/SymbolSidecar.java), [`CasHotEvalWorker.java`](../../jvm/compiler/src/ghcjvm/compiler/cas/CasHotEvalWorker.java)
   - [`CoreSemHasher.hs`](../../native-hs/core-sem-cas/CoreSemHasher.hs), [`CoreSemCache.hs`](../../native-hs/core-sem-cas/CoreSemCache.hs)
   - [`DeclSccGraph.hs`](../../native-hs/decl-scc-frontend/DeclSccGraph.hs), [`WorkStealingDriver.hs`](../../native-hs/decl-scc-frontend/WorkStealingDriver.hs)
-  - [`PureThCrossTarget.hs`](../../native-hs/pure-th/PureThCrossTarget.hs), [`PureThImpurityGate.hs`](../../native-hs/pure-th/PureThImpurityGate.hs)
+  - [`PureThCrossTarget.hs`](../../native-hs/mstg/PureThCrossTarget.hs), [`PureThImpurityGate.hs`](../../native-hs/mstg/PureThImpurityGate.hs)
   - [`Fiber.java`](../../jvm/rts/src/ghcjvm/rts/Fiber.java), [`Info.java`](../../jvm/rts/src/ghcjvm/rts/Info.java), [`Thunk.java`](../../jvm/rts/src/ghcjvm/rts/Thunk.java), [`ThunkUpdate.java`](../../jvm/rts/src/ghcjvm/rts/ThunkUpdate.java), [`Capability.java`](../../jvm/rts/src/ghcjvm/rts/Capability.java), [`Dispatcher.java`](../../jvm/rts/src/ghcjvm/rts/Dispatcher.java), [`CasAnchor.java`](../../jvm/rts/src/ghcjvm/rts/CasAnchor.java), [`CasLinkBootstrap.java`](../../jvm/rts/src/ghcjvm/rts/CasLinkBootstrap.java), [`CausalJfrTelemetry.java`](../../jvm/rts/src/ghcjvm/rts/CausalJfrTelemetry.java)
 
 ---

@@ -9,7 +9,7 @@
 # ghc-iserv, python, java, dotnet, wasmtime, qemu-*) proves zero-iserv
 # hermeticity: evaluation stays inside the in-process BCOv2 interpreter.
 #
-# Usage: native-hs/pure-th/check-pure-th.sh [--keep-going]
+# Usage: native-hs/mstg/check-pure-th.sh [--keep-going]
 # Environment: PINNED_GHC (default: nix oracle ghc-9.14),
 #   BUILD_ROOT (default: <repo>/.build).
 set -euo pipefail
@@ -60,22 +60,22 @@ echo "check-pure-th: building ghc-pure-th + pure-th-check with ${PINNED_GHC}"
 # shellcheck disable=SC2086
 bounded "${PINNED_GHC}" --make -O1 -Wall -Werror -threaded -rtsopts -hide-all-packages \
   -package base -package bytestring -package containers -package directory -package filepath -package process \
-  -inative-hs/pure-th -inative-hs/codegen -inative-hs/mstg -inative-hs/jstg \
-  native-hs/pure-th/PureThMain.hs \
+  -inative-hs/mstg -inative-hs/codegen -inative-hs/jstg \
+  native-hs/mstg/PureThMain.hs \
   ${CRYPTO} \
   -outputdir "${OUTDIR}" -o "${DRIVER}"
 # shellcheck disable=SC2086
 bounded "${PINNED_GHC}" --make -O1 -Wall -Werror -threaded -rtsopts -hide-all-packages \
   -package base -package bytestring -package containers -package directory -package filepath -package process \
-  -inative-hs/pure-th -inative-hs/codegen -inative-hs/mstg -inative-hs/jstg \
-  native-hs/pure-th/PureThCheck.hs \
+  -inative-hs/mstg -inative-hs/codegen -inative-hs/jstg \
+  native-hs/mstg/PureThCheck.hs \
   ${CRYPTO} \
   -outputdir "${OUTDIR}" -o "${CHECK}"
 # shellcheck disable=SC2086
 bounded "${PINNED_GHC}" --make -O1 -Wall -Werror -threaded -rtsopts -hide-all-packages \
   -package base -package bytestring -package containers -package directory -package filepath \
-  -inative-hs/pure-th -inative-hs/codegen -inative-hs/mstg -inative-hs/jstg \
-  native-hs/pure-th/PureThPipelineCheck.hs \
+  -inative-hs/mstg -inative-hs/codegen -inative-hs/jstg \
+  native-hs/mstg/PureThPipelineCheck.hs \
   ${CRYPTO} \
   -outputdir "${OUTDIR}" -o "${PIPELINE_CHECK}"
 

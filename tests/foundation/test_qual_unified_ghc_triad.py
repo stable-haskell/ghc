@@ -97,7 +97,6 @@ REQUIRED_GHC_FLAGS = (
 INCLUDE_DIRS = (
     "native-hs/ghc-jvm-umbrella",
     "native-hs/mstg",
-    "native-hs/pure-th",
     "native-hs/ghcd",
 )
 
@@ -127,8 +126,12 @@ class QualUnifiedGhcFilesPresent(unittest.TestCase):
 
     def test_no_existing_island_moves(self) -> None:
         # ``pkg-cas`` folded into ``mstg`` by the qual-folds lane
-        # (``PkgCas*`` members now live under ``native-hs/mstg/``).
-        for sibling in ("mstg", "pure-th", "ghcd", "declscc"):
+        # (``PkgCas*`` members now live under ``native-hs/mstg/``);
+        # ``pure-th`` folded into ``mstg`` by qual-folds Slice 5
+        # (``PureTh*`` members, ``pure-th.cabal``, and the two
+        # ``check``/``live`` scripts now live under
+        # ``native-hs/mstg/``).
+        for sibling in ("mstg", "ghcd", "declscc"):
             self.assertTrue((ROOT / "native-hs" / sibling).is_dir(),
                             "lane must not move islands: " + sibling)
 

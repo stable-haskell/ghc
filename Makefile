@@ -7311,13 +7311,13 @@ check-mstg-canonical-rts: ## Build and run the MSTG 3.0 canonical ghcjvm.rts.* i
 	@set -eu; \
 	timeout -k 10 600 "$(PINNED_GHC)" --make -O1 -Wall -Werror -threaded -rtsopts -hide-all-packages \
 	  -package base -package bytestring -package containers -package directory -package filepath -package process -package unix -package ghc -package ghc-boot -package time \
-	 -inative-hs/mstg -inative-hs/codegen -inative-hs/clr -inative-hs/jstg -inative-hs/declscc -inative-hs/driver -inative-hs/wasmgc -inative-hs/pure-th -inative-hs/ghcd -inative-hs/frontend-tools \
+	 -inative-hs/mstg -inative-hs/codegen -inative-hs/clr -inative-hs/jstg -inative-hs/declscc -inative-hs/driver -inative-hs/wasmgc -inative-hs/ghcd -inative-hs/frontend-tools \
 	  -main-is Main native-hs/mstg/UnifiedMstgDriverMain.hs \
 	  -outputdir "$(BUILD_ROOT)/native-cli/canonical-drv-obj" \
 	  -o "$(BUILD_ROOT)/native-cli/bin/jvm-unknown-java25-ghc-canonical"; \
 	timeout -k 10 600 "$(PINNED_GHC)" --make -O1 -Wall -Werror -threaded -rtsopts -hide-all-packages \
 	  -package base -package bytestring -package containers -package directory -package filepath -package process -package unix -package ghc -package ghc-boot -package time \
-	 -inative-hs/mstg -inative-hs/codegen -inative-hs/clr -inative-hs/jstg -inative-hs/declscc -inative-hs/driver -inative-hs/wasmgc -inative-hs/pure-th -inative-hs/ghcd -inative-hs/frontend-tools \
+	 -inative-hs/mstg -inative-hs/codegen -inative-hs/clr -inative-hs/jstg -inative-hs/declscc -inative-hs/driver -inative-hs/wasmgc -inative-hs/ghcd -inative-hs/frontend-tools \
 	  -main-is Main native-hs/mstg/MstgCanonicalRtsCheck.hs \
 	  -outputdir "$(BUILD_ROOT)/native-cli/canonical-rts-obj" \
 	  -o "$(BUILD_ROOT)/native-cli/bin/mstg-canonical-rts-check"; \

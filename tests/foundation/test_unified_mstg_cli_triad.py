@@ -192,7 +192,6 @@ class _BinaryCache:
                  "-i" + str(ROOT / "native-hs" / "declscc"),
                  "-i" + str(DRIVER),
                  "-i" + str(ROOT / "native-hs" / "wasmgc"),
-                 "-i" + str(ROOT / "native-hs" / "pure-th"),
                  "-i" + str(ROOT / "native-hs" / "ghcd"),
                  "-i" + str(ROOT / "native-hs" / "frontend-tools"),
                  "-main-is", "Main",

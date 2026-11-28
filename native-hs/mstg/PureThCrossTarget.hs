@@ -3,7 +3,7 @@
 -- | Zero-@iserv@ cross-target 'PureTH' pipeline.
 --
 -- This module wires the end-to-end cross-compilation path at the level
--- owned by @native-hs\/pure-th@:
+-- owned by @native-hs\/mstg@:
 --
 -- @
 -- Source (.hs with TH\/QuasiQuotes)

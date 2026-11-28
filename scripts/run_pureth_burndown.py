@@ -347,9 +347,8 @@ def _ensure_binaries(build_root: Path, ghc_bin: str | None, rebuild: bool) -> di
     bindir.mkdir(parents=True, exist_ok=True)
     objdir.mkdir(parents=True, exist_ok=True)
     includes = [
-        "-inative-hs/pure-th",
-        "-inative-hs/codegen",
         "-inative-hs/mstg",
+        "-inative-hs/codegen",
         "-inative-hs/jstg",
     ]
     packages = [
@@ -378,8 +377,8 @@ def _ensure_binaries(build_root: Path, ghc_bin: str | None, rebuild: bool) -> di
     ]
     crypto: list = [] if sys.platform == "darwin" else ["-optl-lcrypto"]
     for main, out in (
-        ("native-hs/pure-th/PureThMain.hs", driver),
-        ("native-hs/pure-th/PureThCheck.hs", check),
+        ("native-hs/mstg/PureThMain.hs", driver),
+        ("native-hs/mstg/PureThCheck.hs", check),
     ):
         cmd = (
             base + packages + includes + [main] + crypto

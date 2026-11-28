@@ -51,7 +51,7 @@ from pathlib import Path
 
 ROOT = ROOT_DIR = Path(__file__).resolve().parents[2]
 REPORT = ROOT / "docs/reports" / "pureth-corpus-qualification.json"
-DERIVE_SOURCE = ROOT / "native-hs" / "pure-th" / "PureThDerive.hs"
+DERIVE_SOURCE = ROOT / "native-hs" / "mstg" / "PureThDerive.hs"
 DRIVER = ROOT / ".build" / "native-cli" / "bin" / "ghc-pure-th"
 CHECK_BIN = ROOT / ".build" / "native-cli" / "bin" / "pure-th-check"
 
@@ -398,7 +398,7 @@ def _run_probe() -> dict:
         build = subprocess.run(
             [ghc, "--make", "-O1", "-Wall", "-Werror",
              "-hide-all-packages", "-package", "base",
-             "-inative-hs/pure-th",
+             "-inative-hs/mstg",
              "-inative-hs/mstg", "-inative-hs/jstg",
              str(src), "-outputdir", str(objdir), "-o", str(out)],
             capture_output=True, text=True, timeout=600, cwd=ROOT,

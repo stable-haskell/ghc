@@ -2,7 +2,7 @@
 -- Build description for the @ghcd --mcp@ agent-native synthesis surface.
 -- Compiled with the pinned GHC 9.14 oracle:
 --   ghc -O1 -Wall -Werror --make
--- (see sibling pure-th build notes for the package set).
+-- (see sibling mstg pure-th build notes for the package set).
 cabal-version:      2.4
 name:               ghcd-mcp
 version:            0.1.0.0

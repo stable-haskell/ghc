@@ -58,8 +58,8 @@ ROOT = Path(__file__).resolve().parents[2]
 SCRIPT = ROOT / "scripts" / "run_pureth_burndown.py"
 CATALOG = ROOT / "docs/testing/testsuite-catalog.json"
 REPORT = ROOT / "docs/reports" / "pureth-burndown.json"
-GATE_SOURCE = ROOT / "native-hs" / "pure-th" / "PureThImpurityGate.hs"
-DERIVE_SOURCE = ROOT / "native-hs" / "pure-th" / "PureThDerive.hs"
+GATE_SOURCE = ROOT / "native-hs" / "mstg" / "PureThImpurityGate.hs"
+DERIVE_SOURCE = ROOT / "native-hs" / "mstg" / "PureThDerive.hs"
 DRIVER = ROOT / ".build" / "native-cli" / "bin" / "ghc-pure-th"
 CHECK_BIN = ROOT / ".build" / "native-cli" / "bin" / "pure-th-check"
 
@@ -313,7 +313,7 @@ class RegressionTest(unittest.TestCase):
     def test_hygiene_witness_in_source(self):
         """The hygiene witness must exist in the shipped library."""
         derive = DERIVE_SOURCE.read_text(encoding="utf-8")
-        eval_source = (ROOT / "native-hs" / "pure-th" / "PureThBcoV2Eval.hs").read_text(
+        eval_source = (ROOT / "native-hs" / "mstg" / "PureThBcoV2Eval.hs").read_text(
             encoding="utf-8"
         )
         for symbol in ("bindersDisjoint", "nestedSeed", "lensTripleFor",
@@ -369,7 +369,7 @@ class PositiveTest(unittest.TestCase):
             build = subprocess.run(
                 [ghc, "--make", "-O1", "-Wall", "-Werror",
                  "-hide-all-packages", "-package", "base",
-                 "-inative-hs/pure-th", "-inative-hs/codegen",
+                 "-inative-hs/mstg", "-inative-hs/codegen",
                  "-inative-hs/mstg", "-inative-hs/jstg",
                  str(src), "-outputdir", str(objdir), "-o", str(out)],
                 capture_output=True, text=True, timeout=600, cwd=ROOT,

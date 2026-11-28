@@ -34,6 +34,16 @@ into `codegen/` (the image-emission home alongside `ElfWriter`,
 from the unified home with the retired `-inative-hs/image-writer`
 closure dropped.
 
+Wave-1 `qual-folds` Slice 5 folds the live `pure-th/` island (the
+hermetic PureTH metaprogramming engine: 12 `PureTh*` modules plus
+`pure-th.cabal` and the `check`/`live` scripts, with one external
+importer) into `mstg/` (the MSTG home alongside `MstgAst`,
+`StgToMstgThHook`, and the earlier `pkg-cas` fold), taking
+`native-hs/` from 15 down to 14 directories. The `ghc-pure-th` /
+`pure-th-check` gates, the `ghc-jvm-umbrella` manifest, and the pureth
+test lanes keep working from the unified home with the retired
+`-inative-hs/pure-th` closure dropped.
+
 Regression guard for INV-QUAL-001 island folding: the retired island
 directories must stay gone, every folded file must exist under its
 unified directory, the Makefile must carry the unified `-i` closures
@@ -93,6 +103,7 @@ RETIRED = (
     "native-hs/pkg-cas",
     "native-hs/ppc64-ncg",
     "native-hs/s390x-ncg",
+    "native-hs/pure-th",
 )
 
 # Every file moved by the fold, grouped by unified directory.
@@ -167,6 +178,21 @@ REQUIRED_MEMBERS: dict[str, tuple[str, ...]] = {
         "ArtifactAbiDriver.hs",
         "RepoAbiExtractor.hs",
         "WayErasure.hs",
+        "PureThAst.hs",
+        "PureThBcoV2Eval.hs",
+        "PureThCasCache.hs",
+        "PureThCheck.hs",
+        "PureThCrossTarget.hs",
+        "PureThDerive.hs",
+        "PureThImpurityGate.hs",
+        "PureThLiveProbe.hs",
+        "PureThMain.hs",
+        "PureThParser.hs",
+        "PureThPipelineCheck.hs",
+        "PureThReify.hs",
+        "pure-th.cabal",
+        "check-pure-th.sh",
+        "pure-th-live.sh",
     ),
     "native-hs/codegen": (
         "Arm64MstgCodegen.hs",
@@ -429,7 +455,8 @@ OLD_ALTERNATION = (
     "multiarch-native|nofib-scaling|pure-jvm-suite|stackage-conformance|"
     "probes|self-hosted|"
     "boot|core-sem-cas|metadata|"
-    "pkg-cas|ppc64-ncg|s390x-ncg"
+    "pkg-cas|ppc64-ncg|s390x-ncg|"
+    "pure-th"
 )
 
 STALE_RES = (
@@ -456,6 +483,8 @@ GUARD_FILES = frozenset(
         "tests/foundation/test_batch22_slot1b_folds_triad.py",
         "tests/foundation/test_lane07_qual_folds_flags_triad.py",
         "tests/foundation/test_qual_folds_slice4_triad.py",
+        "tests/foundation/test_qual_folds_slice5_triad.py",
+        "tests/foundation/test_qual_flags_retirement_s4_triad.py",
     }
 )
 

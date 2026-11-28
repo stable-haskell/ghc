@@ -120,7 +120,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[2]
 HS_HOOK = ROOT / "frontend/src/GhcJvm/Frontend/PureThSplice.hs"
 JAVA_HOOK = ROOT / "jvm/compiler/src/ghcjvm/compiler/driver/PureThPhaseHook.java"
-AST_GATE = ROOT / "native-hs/pure-th/PureThImpurityGate.hs"
+AST_GATE = ROOT / "native-hs/mstg/PureThImpurityGate.hs"
 
 STRICT_HS_FLAGS = [
     "-Wall",
@@ -1561,7 +1561,7 @@ class HookLint13(unittest.TestCase):
                     "-fno-code", "--make",
                     "PureThImpurityGate.hs", "-outputdir", tmp,
                 ],
-                cwd=str(ROOT / "native-hs/pure-th"),
+                cwd=str(ROOT / "native-hs/mstg"),
                 capture_output=True, text=True, timeout=300)
         self.assertEqual(proc.returncode, 0,
                          "strict AST gate typecheck failed:\n" + proc.stderr[-4000:])

@@ -28,7 +28,6 @@ library
   hs-source-dirs:
       .
       ../codegen
-      ../mstg
       ../jstg
       ../jstg
       ../jstg
@@ -52,7 +51,6 @@ executable ghc-pure-th
   hs-source-dirs:
       .
       ../codegen
-      ../mstg
       ../jstg
       ../jstg
       ../jstg
@@ -85,7 +83,6 @@ executable pure-th-check
   hs-source-dirs:
       .
       ../codegen
-      ../mstg
       ../jstg
       ../jstg
       ../jstg
@@ -119,7 +116,6 @@ executable pure-th-pipeline-check
   hs-source-dirs:
       .
       ../codegen
-      ../mstg
       ../jstg
       ../jstg
       ../jstg
@@ -154,9 +150,6 @@ executable pure-th-live-probe
   hs-source-dirs:
       .
       ../codegen
-      ../mstg
-      ../mstg
-      ../mstg
       ../codegen
       ../clr
       ../codegen
