@@ -15,7 +15,7 @@ Scanned roots: `jvm/`, `native-hs/`, `scripts/`, `tests/`, `Makefile` (excluding
 | keep-diagnostic | 80 | Load-bearing diagnostic/verification/profiling or harness switch. |
 | retire-commit-default | 42 | Experimental wave/ISO switch; commit to one default, delete the branch. |
 | retire-dead | 215 | Unread/orphaned; delete lookup and plumbing. |
-| **total** | **383** | across 1061 production references |
+| **total** | **383** | across 1063 production references |
 
 | Kind | Count |
 | --- | --- |
@@ -316,7 +316,7 @@ Top `retire-commit-default` flags by hot-path bytecode/branch impact. `First hot
 | `GHC_PACKAGE_PATH` | env | keep-diagnostic | `unset` | 8 | 0 | 0 | 0 |
 | `GHC_PIN` | env | keep-diagnostic | `unset` | 9 | 0 | 1 | 0 |
 | `GHC_PINNED_SRC` | env | keep-diagnostic | `unset` | 4 | 51 | 1 | 0 |
-| `GHC_PKG` | env | keep-diagnostic | `unset` | 14 | 16 | 3 | 0 |
+| `GHC_PKG` | env | keep-diagnostic | `unset` | 16 | 20 | 4 | 0 |
 | `GHC_REV` | env | keep-diagnostic | `unset` | 4 | 15 | 3 | 0 |
 | `GHC_REVISION` | env | retire-dead | `unset` | 0 | 15 | 4 | 0 |
 | `GHC_REV_DEFAULT` | env | keep-diagnostic | `unset` | 2 | 0 | 1 | 0 |

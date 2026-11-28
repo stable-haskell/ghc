@@ -93,6 +93,8 @@ def _dry_run(extra):
                 "--only", "T1789_2", *extra, "--dry-run"]
         with mock.patch.object(runner, "probe_compiler",
                                return_value=dict(FACTS)), \
+            mock.patch.object(runner, "resolve_ghc_pkg",
+                              return_value="/tmp/fake-ghc-pkg"), \
             mock.patch.object(runner, "resolve_timeout_prog",
                               return_value="/tmp/fake-timeout"), \
             mock.patch.object(runner, "have_fast_bignum",

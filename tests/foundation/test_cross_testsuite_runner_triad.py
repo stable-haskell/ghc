@@ -152,6 +152,8 @@ def _dry_run(extra, facts, host=("darwin", "aarch64")):
                 "--only", "T10582", *extra, "--dry-run"]
         with mock.patch.object(runner, "probe_compiler",
                                return_value=dict(facts)), \
+            mock.patch.object(runner, "resolve_ghc_pkg",
+                              return_value="/tmp/fake-ghc-pkg"), \
             mock.patch.object(runner, "_host_os_arch",
                               return_value=host), \
             mock.patch.object(runner, "resolve_timeout_prog",

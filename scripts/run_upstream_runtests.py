@@ -763,6 +763,14 @@ def _executable(path):
 def resolve_ghc_pkg(hc, explicit, target=None, libdir=""):
     """Resolve ghc-pkg for the compiler under test (fail closed).
 
+    An explicitly selected tool (``--ghc-pkg`` or ``$GHC_PKG``) that
+    names a missing or non-executable file fails closed here with the
+    offending path: trusting it through would only surface later as
+    an opaque per-test driver failure (e.g. T7037/T7040_ghci), never
+    as the misconfigured tool selection it is.  Omitting both keeps
+    the auto-resolution chain (compiler sibling, then the oracle
+    host bindir from :func:`_oracle_host_bindir`).
+
     Jar-backend adapter runs (``libdir == ""`` from
     :func:`probe_adapter_info`) carry no GHC package database at all
     (the Slot-9 adapter refuses ``--print-libdir``/package queries
@@ -772,9 +780,18 @@ def resolve_ghc_pkg(hc, explicit, target=None, libdir=""):
     jar runs with a real ``libdir`` keep the exact historical
     fail-closed error.
     """
-    for cand in (explicit, os.environ.get("GHC_PKG"), _sibling(hc, "ghc-pkg")):
+    for cand in (explicit, os.environ.get("GHC_PKG")):
         if cand:
+            if not _executable(cand):
+                raise SystemExit(
+                    "no ghc-pkg: explicit selection %r is missing or not "
+                    "executable (pass an installed ghc-pkg, or omit "
+                    "--ghc-pkg/$GHC_PKG for sibling/oracle auto-resolution)"
+                    % (cand,))
             return cand
+    sibling = _sibling(hc, "ghc-pkg")
+    if sibling:
+        return sibling
     host = _oracle_host_bindir(hc)
     if host and _executable(str(Path(host) / "ghc-pkg")):
         return str(Path(host) / "ghc-pkg")
@@ -1040,8 +1057,20 @@ def build_argv(args, facts, tools):
              % facts["tables_next_to_code"],
              "-e", "ghc_compiler_always_flags=%s" % repr(args.always_flags),
              "-e", "ghc_with_dynamic_rts=%s" % facts["dynamic_rts"],
+             # Note [Dual-style SMP/threaded facts]
+             # ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+             # Older ``testsuite/config/ghc`` revisions gate threaded ways
+             # on the bare top-level names (``ghc_with_threaded_rts``,
+             # ``ghc_with_smp``; a missing name is a driver-startup
+             # ``NameError``), while newer ones read the ``config.``-qualified
+             # spellings (``config.ghc_with_threaded_rts``,
+             # ``config.target_has_smp``; a missing ``-e`` silently disables
+             # threaded2).  Emit both spellings from the same probed facts
+             # so every tree style enables exactly the ways its RTS supports.
+             "-e", "ghc_with_threaded_rts=%s" % facts["threaded_rts"],
              "-e", "config.ghc_with_threaded_rts=%s" % facts["threaded_rts"],
              "-e", "config.have_fast_bignum=%s" % tools["have_fast_bignum"],
+             "-e", "ghc_with_smp=%s" % facts["target_has_smp"],
              "-e", "config.target_has_smp=%s" % facts["target_has_smp"],
              "-e", "config.ghc_dynamic=%s" % facts["ghc_dynamic"],
              "-e", "config.leading_underscore=%s"

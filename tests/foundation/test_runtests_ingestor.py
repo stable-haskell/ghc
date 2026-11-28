@@ -412,10 +412,14 @@ class RunUpstreamRuntestsRegressionTest(unittest.TestCase):
 
     def _patched_main(self, argv):
         old_probe = runner.probe_compiler
+        old_pkg = runner.resolve_ghc_pkg
         old_timeout = runner.resolve_timeout_prog
         old_bignum = runner.have_fast_bignum
         old_tools = runner.have_gdb_readelf
         runner.probe_compiler = lambda hc: dict(self._FACTS)
+        runner.resolve_ghc_pkg = (
+            lambda hc, explicit, target=None,
+            libdir="": "/tmp/fake-ghc-pkg")
         runner.resolve_timeout_prog = (
             lambda explicit, ghc_src, top, python: "/tmp/fake-timeout")
         runner.have_fast_bignum = lambda ghc_pkg, libdir: False
@@ -426,6 +430,7 @@ class RunUpstreamRuntestsRegressionTest(unittest.TestCase):
                 rc = runner.main(argv)
         finally:
             runner.probe_compiler = old_probe
+            runner.resolve_ghc_pkg = old_pkg
             runner.resolve_timeout_prog = old_timeout
             runner.have_fast_bignum = old_bignum
             runner.have_gdb_readelf = old_tools

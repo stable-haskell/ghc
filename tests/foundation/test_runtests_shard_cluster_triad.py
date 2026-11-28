@@ -174,6 +174,8 @@ def _dry_run(argv):
     """Run the zero-Hadrian runner with probed plumbing stubbed."""
     with mock.patch.object(runner, "probe_compiler",
                            return_value=dict(_FACTS)), \
+        mock.patch.object(runner, "resolve_ghc_pkg",
+                          return_value="/tmp/fake-ghc-pkg"), \
         mock.patch.object(runner, "resolve_timeout_prog",
                           return_value="/tmp/fake-timeout"), \
         mock.patch.object(runner, "have_fast_bignum",

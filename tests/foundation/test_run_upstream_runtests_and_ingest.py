@@ -137,8 +137,12 @@ class RuntestsDryRunRegressionTest(unittest.TestCase):
             "libdir": "/tmp/fake-lib", "stage": "2",
         }
         old = (runner.probe_compiler, runner.resolve_timeout_prog,
-               runner.have_fast_bignum, runner.have_gdb_readelf)
+               runner.resolve_ghc_pkg, runner.have_fast_bignum,
+               runner.have_gdb_readelf)
         runner.probe_compiler = lambda hc: dict(facts)
+        runner.resolve_ghc_pkg = (
+            lambda hc, explicit, target=None,
+            libdir="": "/tmp/fake-ghc-pkg")
         runner.resolve_timeout_prog = (
             lambda explicit, ghc_src, top, python: "/tmp/fake-timeout")
         runner.have_fast_bignum = lambda ghc_pkg, libdir: False
@@ -168,7 +172,7 @@ class RuntestsDryRunRegressionTest(unittest.TestCase):
                 printed = buf.getvalue().strip().split()
         finally:
             (runner.probe_compiler, runner.resolve_timeout_prog,
-             runner.have_fast_bignum,
+             runner.resolve_ghc_pkg, runner.have_fast_bignum,
              runner.have_gdb_readelf) = old
         # Paths travel via --config (setattr), never bare -e exec strings.
         for token in ("--config-file", "--config", "compiler=/tmp/fake-hc",
@@ -446,8 +450,12 @@ class RuntestsO2WayRegressionTest(unittest.TestCase):
         import io
         from contextlib import redirect_stdout
         old = (runner.probe_compiler, runner.resolve_timeout_prog,
-               runner.have_fast_bignum, runner.have_gdb_readelf)
+               runner.resolve_ghc_pkg, runner.have_fast_bignum,
+               runner.have_gdb_readelf)
         runner.probe_compiler = lambda hc: dict(self._FACTS)
+        runner.resolve_ghc_pkg = (
+            lambda hc, explicit, target=None,
+            libdir="": "/tmp/fake-ghc-pkg")
         runner.resolve_timeout_prog = (
             lambda explicit, ghc_src, top, python: "/tmp/fake-timeout")
         runner.have_fast_bignum = lambda ghc_pkg, libdir: False
@@ -474,7 +482,7 @@ class RuntestsO2WayRegressionTest(unittest.TestCase):
                 return buf.getvalue().strip().split()
         finally:
             (runner.probe_compiler, runner.resolve_timeout_prog,
-             runner.have_fast_bignum,
+             runner.resolve_ghc_pkg, runner.have_fast_bignum,
              runner.have_gdb_readelf) = old
 
     def test_o2_dry_run_emits_way_o2_zero_hadrian(self):
@@ -1278,6 +1286,7 @@ class RuntestsMakefileEnvRegressionTest(unittest.TestCase):
             pkg = root / "pkgbin" / "ghc-pkg"
             pkg.parent.mkdir(parents=True, exist_ok=True)
             pkg.write_text("#!/bin/sh\nexit 0\n", encoding="utf-8")
+            pkg.chmod(0o755)
             src = root / "ghc-src"
             (src / "testsuite" / "driver").mkdir(parents=True)
             (src / "testsuite" / "driver" / "runtests.py").write_text(
