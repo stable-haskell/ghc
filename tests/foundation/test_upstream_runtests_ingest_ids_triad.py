@@ -439,5 +439,241 @@ class UnknownIdNegativeTest(unittest.TestCase):
             self.assertIn("--speed 2", str(ctx.exception))
 
 
+def _nested_extra():
+    """Ambiguous-name rows exercising the general nested-ID mapping."""
+    return [
+        {"id": "driver/boot-target:deep", "b": 16,
+         "s": "driver/boot-target",
+         "f": "testsuite/tests/driver/boot-target/all.T", "l": 3,
+         "n": "deep", "r": "makefile_test", "col": 8},
+        {"id": "rename/should_compile:deep", "b": 1,
+         "s": "rename/should_compile",
+         "f": "testsuite/tests/rename/should_compile/all.T", "l": 8,
+         "n": "deep", "r": "compile", "col": 9},
+        {"id": "suiteA/nest:wob", "b": 1, "s": "suiteA/nest",
+         "f": "testsuite/tests/suiteA/nest/all.T", "l": 1,
+         "n": "wob", "r": "compile", "col": 10},
+        {"id": "suiteB/nest:wob", "b": 1, "s": "suiteB/nest",
+         "f": "testsuite/tests/suiteB/nest/all.T", "l": 1,
+         "n": "wob", "r": "compile", "col": 11},
+    ]
+
+
+class NestedBasenameLiveRegressionTest(unittest.TestCase):
+    """Regression: the live ``darwin-4`` ghci-way bare-basename shape.
+
+    Upstream JUnit carries only ``name=testname(way)`` with no suite
+    directory, and passing verdicts never reach ``summary.txt`` at
+    all, so nested tests such as ``boot1``/``boot2``/``boot3``
+    (``driver/boot-target``) arrive as bare basenames with no
+    directory evidence anywhere.  They must still land on their
+    canonical nested IDs; a summary failure for the same test keeps
+    overriding the JUnit pass.
+    """
+
+    def test_ghci_bare_basenames_without_summary_ingest(self):
+        # Exact live shape: ghci JUnit, no summary entries (all passed).
+        with tempfile.TemporaryDirectory() as tmp:
+            run = _ingest(
+                Path(tmp),
+                junit_names=("boot1", "boot2", "boot3"),
+                summary_entries=[],
+                target="stock", commit="abc123def456")
+            self.assertEqual(
+                run["outcomes"]["driver/boot-target:boot1"], "PASS")
+            # ``_ingest`` only writes a summary when entries exist;
+            # rewrite the JUnit ways to ghci to match the live XML.
+            junit = Path(tmp) / "junit.xml"
+            junit.write_text(
+                junit.read_text(encoding="utf-8").replace(
+                    "(normal)", "(ghci)").replace(
+                    'classname="normal"', 'classname="ghci"'),
+                encoding="utf-8")
+            catalog = Path(tmp) / "catalog.json"
+            _, by_id = tpm.load_catalog(str(catalog))
+            (rerun,) = tpm.ingest_runtests(
+                str(junit), by_id, target="stock", way="ghci",
+                commit="abc123def456")
+            self.assertEqual(
+                rerun["outcomes"]["driver/boot-target:boot1"], "PASS")
+            self.assertEqual(
+                rerun["outcomes"]["driver/boot-target:boot2"], "PASS")
+            self.assertEqual(
+                rerun["outcomes"]["driver/boot-target:boot3"], "PASS")
+            self.assertEqual(rerun["way"], "ghci")
+
+    def test_summary_failure_overrides_junit_pass_for_nested(self):
+        # Same bare JUnit passes, but the summary records unexpected
+        # failures under full ``<test>.run`` directories: the summary
+        # stays the final word for the same tests.
+        with tempfile.TemporaryDirectory() as tmp:
+            run = _ingest(
+                Path(tmp),
+                junit_names=("boot1", "boot2"),
+                junit_failures=(),
+                summary_entries=[
+                    ("unexpected failures", BOOT_SUMMARY_DIRS["boot1"],
+                     "boot1", "bad exit code"),
+                ])
+            self.assertEqual(
+                run["outcomes"]["driver/boot-target:boot1"], "FAIL")
+            self.assertEqual(
+                run["outcomes"]["driver/boot-target:boot2"], "PASS")
+
+
+class NestedSuffixPositiveTest(unittest.TestCase):
+    """Positive (+): omitted/extra directory prefixes resolve generally."""
+
+    def test_omitted_prefix_resolves_unique_suffix(self):
+        # The record omits the ``driver/`` prefix; exactly one
+        # same-name candidate lives under that trailing directory.
+        with tempfile.TemporaryDirectory() as tmp:
+            run = _ingest(
+                Path(tmp),
+                catalog_tests_extra=_nested_extra(),
+                junit_names=("deep",),
+                summary_entries=[
+                    ("unexpected failures", "boot-target",
+                     "deep", "bad exit code"),
+                ])
+            self.assertEqual(
+                run["outcomes"]["driver/boot-target:deep"], "FAIL")
+            self.assertNotIn("rename/should_compile:deep",
+                             run["outcomes"])
+
+    def test_extra_prefix_without_marker_resolves(self):
+        # An unrooted absolute path without the ``testsuite/tests/``
+        # marker still carries the catalog suite as a trailing path.
+        with tempfile.TemporaryDirectory() as tmp:
+            run = _ingest(
+                Path(tmp),
+                catalog_tests_extra=_nested_extra(),
+                junit_names=("deep",),
+                summary_entries=[
+                    ("unexpected failures",
+                     "/Treeroot/driver/boot-target",
+                     "deep", "bad exit code"),
+                ])
+            self.assertEqual(
+                run["outcomes"]["driver/boot-target:deep"], "FAIL")
+
+    def test_summary_hint_pins_junit_bare_ambiguous_name(self):
+        # ``dup`` exists in two suites; the summary's full directory
+        # pins suiteA for this run, so the directory-less JUnit entry
+        # (another way) follows the same-run attribution.
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            catalog = root / "catalog.json"
+            catalog.write_text(json.dumps(_catalog_doc()), encoding="utf-8")
+            junit = root / "junit.xml"
+            junit.write_text(
+                _junit(("dup",)).replace("(normal)", "(ghci)").replace(
+                    'classname="normal"', 'classname="ghci"'),
+                encoding="utf-8")
+            summary = root / "summary.txt"
+            summary.write_text(_summary([
+                ("unexpected failures", "suiteA", "dup", "boom"),
+            ]), encoding="utf-8")
+            _, by_id = tpm.load_catalog(str(catalog))
+            (run,) = tpm.ingest_runtests(
+                str(junit), by_id, summary_path=str(summary),
+                target="stock", way="ghci", commit="abc123def456")
+            self.assertEqual(run["outcomes"]["suiteA:dup"], "PASS")
+            self.assertNotIn("suiteB:dup", run["outcomes"])
+
+    def test_normalize_runtests_test_id_direct(self):
+        # The shared mapping entry point: exact, unique by-name,
+        # unique suffix, hint, and fail-closed paths.
+        catalog = _catalog_doc(_nested_extra())
+        by_id = {t["id"]: t for t in catalog["tests"]}
+        self.assertEqual(
+            tpm.normalize_runtests_test_id(
+                "driver/boot-target", "boot1", by_id),
+            "driver/boot-target:boot1")
+        self.assertEqual(
+            tpm.normalize_runtests_test_id(None, "boot1", by_id),
+            "driver/boot-target:boot1")
+        self.assertEqual(
+            tpm.normalize_runtests_test_id("boot-target", "deep", by_id),
+            "driver/boot-target:deep")
+        self.assertEqual(
+            tpm.normalize_runtests_test_id(
+                None, "dup", by_id, hint_by_test={"dup": "suiteB:dup"}),
+            "suiteB:dup")
+        self.assertIsNone(
+            tpm.normalize_runtests_test_id(None, "dup", by_id))
+        self.assertIsNone(
+            tpm.normalize_runtests_test_id(
+                None, "dup", by_id,
+                hint_by_test={"dup": "suiteC:nope"}))
+
+
+class NestedSuffixNegativeTest(unittest.TestCase):
+    """Negative (-): shared trailing dirs and conflicts still fail closed."""
+
+    def test_shared_trailing_dir_refused(self):
+        # ``nest`` trails both ``suiteA/nest`` and ``suiteB/nest``:
+        # an omitted-prefix record cannot pick one.
+        with tempfile.TemporaryDirectory() as tmp:
+            with self.assertRaises(ValueError) as ctx:
+                _ingest(
+                    Path(tmp),
+                    catalog_tests_extra=_nested_extra(),
+                    junit_names=("wob",),
+                    summary_entries=[
+                        ("unexpected failures", "nest",
+                         "wob", "bad exit code"),
+                    ])
+            self.assertIn("nest:wob", str(ctx.exception))
+            self.assertIn("unknown runtests test IDs", str(ctx.exception))
+
+    def test_bare_ambiguous_without_hint_refused(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            with self.assertRaises(ValueError) as ctx:
+                _ingest(
+                    Path(tmp),
+                    catalog_tests_extra=_nested_extra(),
+                    junit_names=("deep",))
+            self.assertIn("deep", str(ctx.exception))
+
+    def test_conflicting_summary_hints_refused(self):
+        # The summary pins ``dup`` in both suites: no unanimous
+        # attribution, so the bare JUnit entry fails closed.
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            catalog = root / "catalog.json"
+            catalog.write_text(json.dumps(_catalog_doc()), encoding="utf-8")
+            junit = root / "junit.xml"
+            junit.write_text(
+                _junit(("dup",)).replace("(normal)", "(ghci)").replace(
+                    'classname="normal"', 'classname="ghci"'),
+                encoding="utf-8")
+            summary = root / "summary.txt"
+            summary.write_text(_summary([
+                ("unexpected failures", "suiteA", "dup", "boom"),
+                ("unexpected failures", "suiteB", "dup", "boom"),
+            ]), encoding="utf-8")
+            _, by_id = tpm.load_catalog(str(catalog))
+            with self.assertRaises(ValueError) as ctx:
+                tpm.ingest_runtests(
+                    str(junit), by_id, summary_path=str(summary),
+                    target="stock", way="ghci", commit="abc123def456")
+            self.assertIn("dup", str(ctx.exception))
+
+    def test_fabricated_nested_id_refused_with_dir(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            with self.assertRaises(ValueError) as ctx:
+                _ingest(
+                    Path(tmp),
+                    catalog_tests_extra=_nested_extra(),
+                    junit_names=("bogus999",),
+                    summary_entries=[
+                        ("unexpected failures", "driver/boot-target",
+                         "bogus999", "bad exit"),
+                    ])
+            self.assertIn("driver/boot-target:bogus999",
+                          str(ctx.exception))
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -1114,17 +1114,51 @@ def _normalize_runtests_dir(directory, testname):
     return suite or directory
 
 
-def _runtests_resolve(directory, testname, by_id, by_name):
+def _runtests_suffix_match(directory, testname, cands):
+    """Unique directory-suffix match among same-name catalog candidates.
+
+    *cands* are the ``by_name[testname]`` catalog ids.  The recorded
+    directory is normalized to suite form (see
+    :func:`_normalize_runtests_dir`), then candidates whose suite is
+    that directory modulo an omitted or extra prefix win: the catalog
+    suite equals it, ends with ``"/" + directory`` (the record omits
+    a leading prefix such as ``driver/``), or the record ends with
+    ``"/" + suite`` (an unrooted absolute path without the
+    ``testsuite/tests/`` marker).  Returns the id when exactly one
+    candidate matches, else ``None`` (fail closed on ambiguity).
+    """
+    if not directory or len(cands) < 2:
+        return None
+    norm = _normalize_runtests_dir(directory, testname)
+    hits = []
+    for tid in cands:
+        suite, sep, name = tid.partition(":")
+        if not sep or name != testname:
+            continue
+        if (suite == norm or suite.endswith("/" + norm)
+                or norm.endswith("/" + suite)):
+            hits.append(tid)
+    if len(hits) == 1:
+        return hits[0]
+    return None
+
+
+def _runtests_resolve(directory, testname, by_id, by_name,
+                      hint_by_test=None):
     """Resolve ``(directory, testname)`` to a catalog id or ``None``.
 
     An exact ``suite:name`` hit wins; otherwise a nested/absolute
     ``<test>.run`` directory is relativized to suite form (see
-    :func:`_normalize_runtests_dir`) and retried.  Failing that, a
-    test name unique across the catalog resolves by name, then the
-    pinned default-speed disambiguation in
-    :data:`_RUNTTESTS_KNOWN_AMBIGUOUS` (validated against the live
-    catalog).  Anything else returns ``None`` so the caller can fail
-    closed with the full list.
+    :func:`_normalize_runtests_dir`) and retried.  Failing that, the
+    same-run summary hint (a unanimous ``testname -> catalog id``
+    attribution from resolved ``summary.txt`` entries, which carry
+    full ``<test>.run`` directories while JUnit carries bare
+    basenames) wins, then a test name unique across the catalog
+    resolves by name, then a unique directory-suffix match (see
+    :func:`_runtests_suffix_match`), then the pinned default-speed
+    disambiguation in :data:`_RUNTTESTS_KNOWN_AMBIGUOUS` (validated
+    against the live catalog).  Anything else returns ``None`` so
+    the caller can fail closed with the full list.
     """
     if directory:
         cid = "%s:%s" % (directory, testname)
@@ -1135,10 +1169,17 @@ def _runtests_resolve(directory, testname, by_id, by_name):
             cid = "%s:%s" % (norm, testname)
             if cid in by_id:
                 return cid
+    if hint_by_test:
+        hinted = hint_by_test.get(testname)
+        if hinted is not None and hinted in by_id:
+            return hinted
     cands = by_name.get(testname, [])
     if len(cands) == 1:
         return cands[0]
     if len(cands) > 1:
+        suffix = _runtests_suffix_match(directory, testname, cands)
+        if suffix is not None:
+            return suffix
         # Note [Default-speed disambiguation of conditional duplicates]
         # ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
         # Fact: ``gadt/all.T`` registers ``records`` twice under
@@ -1157,6 +1198,28 @@ def _runtests_resolve(directory, testname, by_id, by_name):
         if mapped is not None and mapped in by_id and mapped in cands:
             return mapped
     return None
+
+
+def normalize_runtests_test_id(directory, testname, by_id, by_name=None,
+                               hint_by_test=None):
+    """Resolve one ``runtests.py`` ``(directory, testname)`` pair.
+
+    ``directory`` is the recorded suite directory (``None`` for bare
+    JUnit basenames, which carry no directory) and ``testname`` the
+    bare test name.  Returns the canonical catalog id, or ``None``
+    when the pair is genuinely ambiguous or unknown (fail closed).
+    ``by_name`` defaults to the ``test.get("n")`` index over
+    *by_id*; *hint_by_test* is the unanimous same-run summary
+    attribution (see :func:`ingest_runtests`).  Thin wrapper over
+    :func:`_runtests_resolve` so triad suites and the ingestor share
+    the one mapping.
+    """
+    if by_name is None:
+        by_name = {}
+        for tid, test in by_id.items():
+            by_name.setdefault(test.get("n", ""), []).append(tid)
+    return _runtests_resolve(directory, testname, by_id, by_name,
+                             hint_by_test)
 
 
 def _apply_em_filters(text, test):
@@ -1231,9 +1294,16 @@ def ingest_runtests(junit_path, by_id, summary_path=None, target="jvm",
     Entries whose way differs from *way* belong to other facets and are
     ignored.  Summary verdicts override JUnit verdicts for the same test:
     the summary is the driver's final word (and the only source carrying
-    suite directories and EXPECTED_BROKEN evidence).  Unknown or
-    directory-ambiguous test IDs raise ``ValueError`` instead of silently
-    dropping tests; tests with no evidence at all stay ``NOT_RUN`` via
+    suite directories and EXPECTED_BROKEN evidence).  Bare JUnit
+    basenames from nested suites (e.g. ``boot1`` for
+    ``driver/boot-target:boot1``, whose passing verdicts never reach
+    the summary) resolve through the same-run summary hint (a
+    unanimous ``testname -> catalog id`` attribution from resolved
+    summary entries, which carry full ``<test>.run`` directories),
+    then unique name and unique directory-suffix matches (see
+    :func:`_runtests_resolve`).  Unknown or directory-ambiguous test
+    IDs raise ``ValueError`` instead of silently dropping tests;
+    tests with no evidence at all stay ``NOT_RUN`` via
     :func:`facet_matrix` (they are simply absent from ``outcomes``).
     Raw verdicts flow through :func:`classify_ingested`, so a JUnit ``PASS``
     on an ``expect_broken``-gated test still lands ``UNEXPECTED_PASS``.
@@ -1249,6 +1319,25 @@ def ingest_runtests(junit_path, by_id, summary_path=None, target="jvm",
     by_name = {}
     for tid, test in by_id.items():
         by_name.setdefault(test.get("n", ""), []).append(tid)
+    summary_entries = []
+    if summary_path:
+        summary_entries = parse_runtests_summary(summary_path)
+    # Same-run suite hints: summary entries carry full ``<test>.run``
+    # directories while JUnit carries bare basenames.  A unanimous
+    # resolved attribution pins the suite for directory-less JUnit
+    # entries of the same run.  Directory attribution is
+    # way-independent, hence drawn from all ways; conflicting
+    # attributions stay hintless and fail closed downstream.
+    hint_by_test = {}
+    if summary_entries:
+        votes = {}
+        for directory, test, _w, _r in summary_entries:
+            tid = _runtests_resolve(directory, test, by_id, by_name)
+            if tid is not None:
+                votes.setdefault(test, set()).add(tid)
+        for test, tids in votes.items():
+            if len(tids) == 1:
+                hint_by_test[test] = next(iter(tids))
     raws, unknown = {}, []
     raw_details = {}
     pending = []
@@ -1259,7 +1348,8 @@ def ingest_runtests(junit_path, by_id, summary_path=None, target="jvm",
         seen_ways.add(entry_way)
         if entry_way != way:
             continue
-        tid = _runtests_resolve(directory, test, by_id, by_name)
+        tid = _runtests_resolve(directory, test, by_id, by_name,
+                                hint_by_test)
         if tid is None:
             pending.append((test, raw))
             if detail:
@@ -1270,8 +1360,7 @@ def ingest_runtests(junit_path, by_id, summary_path=None, target="jvm",
                 raw_details[tid] = detail
     seen = set()
     if summary_path:
-        for directory, test, entry_way, raw in parse_runtests_summary(
-                summary_path):
+        for directory, test, entry_way, raw in summary_entries:
             seen_ways.add(entry_way)
             if entry_way != way:
                 continue
@@ -1284,7 +1373,8 @@ def ingest_runtests(junit_path, by_id, summary_path=None, target="jvm",
     for test, raw in pending:
         if test in seen:
             continue
-        tid = _runtests_resolve(None, test, by_id, by_name)
+        tid = _runtests_resolve(None, test, by_id, by_name,
+                                hint_by_test)
         if tid is None:
             unknown.append(test)
         else:

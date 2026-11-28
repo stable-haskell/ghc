@@ -490,5 +490,172 @@ class RunUpstreamRuntestsRegressionTest(unittest.TestCase):
             self.assertIn("runtests.py", str(ctx.exception))
 
 
+def _nested_catalog():
+    """Two nested suites plus a shared-name pair (no hardcoded verdicts)."""
+    return {
+        "schema": 1,
+        "bands": [{"order": 1, "id": "nested"}],
+        "tests": [
+            {"id": "driver/boot-target:boot1", "b": 16,
+             "s": "driver/boot-target",
+             "f": "testsuite/tests/driver/boot-target/all.T", "l": 2,
+             "n": "boot1", "r": "makefile_test", "col": 0},
+            {"id": "driver/boot-target:boot2", "b": 16,
+             "s": "driver/boot-target",
+             "f": "testsuite/tests/driver/boot-target/all.T", "l": 2,
+             "n": "boot2", "r": "makefile_test", "col": 1},
+            {"id": "driver/nested-a:shared", "b": 1,
+             "s": "driver/nested-a",
+             "f": "testsuite/tests/driver/nested-a/all.T", "l": 1,
+             "n": "shared", "r": "compile", "col": 2},
+            {"id": "driver/nested-b:shared", "b": 1,
+             "s": "driver/nested-b",
+             "f": "testsuite/tests/driver/nested-b/all.T", "l": 1,
+             "n": "shared", "r": "compile", "col": 3},
+        ],
+    }
+
+
+def _nested_junit(names, way="normal"):
+    cases = "\n".join(
+        '    <testcase classname="%s" name="%s(%s)"/>' % (way, n, way)
+        for n in names)
+    return ("<testsuites>\n"
+            '  <testsuite id="0" package="ghc" tests="%d">\n%s\n'
+            "  </testsuite>\n</testsuites>\n" % (len(names), cases))
+
+
+class NestedIngestLiveRegressionTest(unittest.TestCase):
+    """Regression: bare JUnit basenames for nested suites ingest.
+
+    The live ``darwin-4`` ghci sweep failed ingest on
+    ``boot1``/``boot2``/``boot3`` because JUnit drops the suite
+    directory while passing verdicts never reach ``summary.txt``.
+    """
+
+    def test_bare_ghci_basenames_ingest_without_summary(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            catalog_path = root / "catalog.json"
+            catalog_path.write_text(json.dumps(_nested_catalog()),
+                                    encoding="utf-8")
+            junit = root / "junit.xml"
+            junit.write_text(_nested_junit(("boot1", "boot2"), "ghci"),
+                             encoding="utf-8")
+            _, by_id = tpm.load_catalog(str(catalog_path))
+            (run,) = tpm.ingest_runtests(str(junit), by_id,
+                                         target="stock-ghc-oracle",
+                                         way="ghci")
+            self.assertEqual(
+                run["outcomes"]["driver/boot-target:boot1"], "PASS")
+            self.assertEqual(
+                run["outcomes"]["driver/boot-target:boot2"], "PASS")
+
+    def test_summary_failures_override_bare_junit_passes(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            catalog_path = root / "catalog.json"
+            catalog_path.write_text(json.dumps(_nested_catalog()),
+                                    encoding="utf-8")
+            junit = root / "junit.xml"
+            junit.write_text(_nested_junit(("boot1", "boot2")),
+                             encoding="utf-8")
+            summary = root / "summary.txt"
+            summary.write_text(
+                "Unexpected failures:\n"
+                "   /tmp/ghc-src-914/testsuite/tests/driver/boot-target/"
+                "boot1.run  boot1 [bad exit code] (normal)\n",
+                encoding="utf-8")
+            _, by_id = tpm.load_catalog(str(catalog_path))
+            (run,) = tpm.ingest_runtests(str(junit), by_id,
+                                         summary_path=str(summary),
+                                         target="stock-ghc-oracle",
+                                         way="normal")
+            self.assertEqual(
+                run["outcomes"]["driver/boot-target:boot1"], "FAIL")
+            self.assertEqual(
+                run["outcomes"]["driver/boot-target:boot2"], "PASS")
+
+
+class NestedIngestPositiveTest(unittest.TestCase):
+    """``+``: omitted prefixes and same-run hints resolve generally."""
+
+    def test_omitted_prefix_summary_dir_resolves(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            catalog_path = root / "catalog.json"
+            catalog_path.write_text(json.dumps(_nested_catalog()),
+                                    encoding="utf-8")
+            junit = root / "junit.xml"
+            junit.write_text(_nested_junit(("shared",)), encoding="utf-8")
+            summary = root / "summary.txt"
+            summary.write_text(
+                "Unexpected failures:\n"
+                "   nested-a  shared [boom] (normal)\n",
+                encoding="utf-8")
+            _, by_id = tpm.load_catalog(str(catalog_path))
+            (run,) = tpm.ingest_runtests(str(junit), by_id,
+                                         summary_path=str(summary),
+                                         target="stock", way="normal")
+            self.assertEqual(
+                run["outcomes"]["driver/nested-a:shared"], "FAIL")
+            self.assertNotIn("driver/nested-b:shared", run["outcomes"])
+
+    def test_summary_hint_pins_bare_junit_of_other_way(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            catalog_path = root / "catalog.json"
+            catalog_path.write_text(json.dumps(_nested_catalog()),
+                                    encoding="utf-8")
+            junit = root / "junit.xml"
+            junit.write_text(_nested_junit(("shared",), "ghci"),
+                             encoding="utf-8")
+            summary = root / "summary.txt"
+            summary.write_text(
+                "Unexpected failures:\n"
+                "   driver/nested-b  shared [boom] (normal)\n",
+                encoding="utf-8")
+            _, by_id = tpm.load_catalog(str(catalog_path))
+            (run,) = tpm.ingest_runtests(str(junit), by_id,
+                                         summary_path=str(summary),
+                                         target="stock", way="ghci")
+            self.assertEqual(
+                run["outcomes"]["driver/nested-b:shared"], "PASS")
+
+
+class NestedIngestNegativeTest(unittest.TestCase):
+    """``-``: ambiguous or fabricated nested IDs still fail closed."""
+
+    def test_bare_ambiguous_name_fails_closed(self):
+        by_id = {t["id"]: t for t in _nested_catalog()["tests"]}
+        with tempfile.TemporaryDirectory() as tmp:
+            junit = Path(tmp) / "junit.xml"
+            junit.write_text(_nested_junit(("shared",)), encoding="utf-8")
+            with self.assertRaises(ValueError) as ctx:
+                tpm.ingest_runtests(str(junit), by_id, target="stock",
+                                    way="normal")
+            self.assertIn("unknown runtests test IDs", str(ctx.exception))
+            self.assertIn("shared", str(ctx.exception))
+
+    def test_fabricated_nested_id_fails_closed_with_dir(self):
+        by_id = {t["id"]: t for t in _nested_catalog()["tests"]}
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            junit = root / "junit.xml"
+            junit.write_text(_nested_junit(("NoSuchNested",)),
+                             encoding="utf-8")
+            summary = root / "summary.txt"
+            summary.write_text(
+                "Unexpected failures:\n"
+                "   driver/boot-target  NoSuchNested [boom] (normal)\n",
+                encoding="utf-8")
+            with self.assertRaises(ValueError) as ctx:
+                tpm.ingest_runtests(str(junit), by_id,
+                                    summary_path=str(summary),
+                                    target="stock", way="normal")
+            self.assertIn("driver/boot-target:NoSuchNested",
+                          str(ctx.exception))
+
+
 if __name__ == "__main__":
     unittest.main()
