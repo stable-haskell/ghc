@@ -1664,6 +1664,32 @@
       "started_at": "2026-11-28T20:41:28+09:00",
       "status": "completed",
       "track_id": "testsuite-pixel"
+    },
+    {
+      "actual_min": 18,
+      "completed_at": "2026-11-28T22:02:34+09:00",
+      "delta_min": -27,
+      "est_min": 45,
+      "notes": "Pin numeric/should_run O0/O2 verbatim archive-closure contract + CarryOverflow residuals (2c339ef29)",
+      "ratio": 0.4,
+      "resource_class": "M",
+      "slice_id": "pixel-numeric-o2-archive-contract",
+      "started_at": "2026-11-28T21:44:36+09:00",
+      "status": "completed",
+      "track_id": "testsuite-pixel"
+    },
+    {
+      "actual_min": 30,
+      "completed_at": "2026-11-28T22:14:06+09:00",
+      "delta_min": -15,
+      "est_min": 45,
+      "notes": "Fix parse_framework_summary tasty failure-line counts + Wave-3 corpus + triad (047694358)",
+      "ratio": 0.67,
+      "resource_class": "M",
+      "slice_id": "stackage-w6-tasty-counts",
+      "started_at": "2026-11-28T21:44:36+09:00",
+      "status": "completed",
+      "track_id": "stackage-conformance"
     }
   ],
   "schema": "estimate-calibration.v1"

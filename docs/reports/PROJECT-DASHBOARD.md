@@ -1,6 +1,6 @@
 # GHC-JVM Project Dashboard
 
-HEAD `9e4cca6ff` - master - Generated 2026-11-28 12:43 UTC.
+HEAD `2c339ef29` - master - Generated 2026-11-28 13:17 UTC.
 
 Sibling views: `perf-dashboard.html`, `estimation-dashboard.html`, `testsuite-pixel-normal.html`, `PERF-DASHBOARD.md`, `FLAG-SPRAWL-AUDIT.md`.
 
@@ -10,11 +10,11 @@ Sibling views: `perf-dashboard.html`, `estimation-dashboard.html`, `testsuite-pi
 - Upstream testsuite: 5,729/7,776 stock-passing (73.7%) on normal (-O0)
 - Island consolidation: 228 -> 12 dirs (100.0% retired)
 - TODO: 144 / 178 (80.9% [x]); flags: 124 permanent, 257 slated for retirement
-- Fleet: 306 commits / 24h; 25 worktrees tracked
+- Fleet: 316 commits / 24h; 25 worktrees tracked
 
 ## Commit Velocity (Hourly)
 
-Last 24h: 306 commits; 7d: 1017; 14d: 1224; 28d: 1898; 56d: 5296; Since 2026-08-20: 7,807 commits; peak 203/hr at 2026-09-21T20.
+Last 24h: 316 commits; 7d: 1027; 14d: 1234; 28d: 1908; 56d: 5306; Since 2026-08-20: 7,817 commits; peak 203/hr at 2026-09-21T20.
 
 
 ## Tracks (Engine % | Prod ghc and Corpus %)
@@ -108,6 +108,16 @@ Capacity and priority: P0 unblockers: 0 slices (0 IN_FLIGHT, 0 READY_PARALLEL); 
 
 ## Recent master Landings
 
+- `2c339ef29` 2026-11-28 22:01 [PIXEL] Slot 3 (testsuite-pixel, P3): finish numeric/should_run triad with true archive-closure contract
+- `047694358` 2026-11-28 22:13 [PERF] Slot 1 (stackage-conformance, P1/Wave-1): fix tasty failure-line counts + Wave-3 corpus + triad
+- `9d10ad8d1` 2026-11-28 22:02 [PIXEL] dashboards: wire Flagship Apps as 5th pixel-locked cockpit tab across all 5 dashboards
+- `eecf39cb1` 2026-11-28 21:42 [GEN] Lane 54: flagship applications dashboard with build logs, products, test suites
+- `ab1750dfd` 2026-11-28 21:49 [GEN] Lane 55: per-backend status dots on failing test chips in cluster/cross panels
+- `c8bc5cd5c` 2026-11-28 21:50 [GEN] docs/scripts: refine source tree name to stable-ghc-ng-9.14
+- `eec71f4c4` 2026-11-28 21:48 [GEN] docs/scripts: pin ghc-ng source tree name to ghc-ng-9.14
+- `1f5549a74` 2026-11-28 21:47 [GEN] docs/scripts: refine compiler variants with ghc-ng and explicit backends
+- `51a5a301e` 2026-11-28 21:43 [GEN] docs/scripts: encode canonical compiler & target variant taxonomy
+- `7f3661bbc` 2026-11-28 21:43 [CONSOLIDATION] dashboard: fix GHC_PATHS flag-sprawl drift + calibrate Batch 60 (7 slices)
 - `9e4cca6ff` 2026-11-28 21:27 [PIXEL] testsuite-pixel: Lane 53 conformance card + uniform summaries
 - `110ae697d` 2026-11-28 21:36 [PERF] ops: add 24h perf-snapshot freshness watchdog to audit_token_burn.py
 - `96fc9659b` 2026-11-28 21:04 [PERF] Slot 10 (testsuite-pixel, P1/Wave-1): stage snapshot-absent TH boot inventory + triad
@@ -134,16 +144,6 @@ Capacity and priority: P0 unblockers: 0 slices (0 IN_FLIGHT, 0 READY_PARALLEL); 
 - `02fb6c195` 2026-11-28 19:19 [PIXEL] Slot 5 (testsuite-pixel, P1/P3): cut cold compiler latency via parallel module pipeline + triad
 - `b0dc217e2` 2026-11-28 19:01 [PIXEL] Slot 3 (testsuite-pixel, P1/P3): eliminate validator[full] 122s structural cold-link bottleneck
 - `42520b872` 2026-11-28 19:02 [PERF] Slot 1 (stackage-conformance, P1/Wave-1): fix CBOR 8-byte high-bit-set uint64 + triad
-- `264cd5889` 2026-11-28 18:56 [GEN] dashboard: harvest slot7 Direct Native Word/Int64 parity (6f9f3cb48)
-- `78f473602` 2026-11-28 18:47 [PERF] Slot 7 (mstg-multibackend, P1/Wave-1): Direct Native Word-lane arithmetic + conversions parity + triad
-- `d05a06d3d` 2026-11-28 18:51 [PIXEL] dashboard: harvest Batch 57 (qual-consolidation 100/100 DONE + Stackage W5A/W6 + 3 pixel clusters)
-- `1e8089928` 2026-11-28 18:44 [PERF] Slot 10 (testsuite-pixel, P3/Wave-1): keep frontend rebuild on the -rtsopts linkage + triad
-- `393466e8e` 2026-11-28 18:34 [PERF] Slot 6 (stackage-conformance, P1/Wave-1): fix suite TH link flags + literate unlit pin + triad
-- `9a7cf5723` 2026-11-28 18:29 [PIXEL] Slot 5 (testsuite-pixel, P1): remediate driver/ & module/ -O2 failures in wrapper/exec route + triad
-- `f55777f83` 2026-11-28 18:07 [PERF] Slot 3 (qual-consolidation, P2/Wave-1): close qual-consolidation (qual-folds + qual-flags sign-off)
-- `9952e2cc0` 2026-11-28 18:31 [PIXEL] Slot 2 (testsuite-pixel, P3): finish codeGen/should_run -O2 Devirt/Specialize remediation + triad
-- `6beccb9eb` 2026-11-28 18:13 [PERF] Slot 1 (stackage-conformance, P1/Wave-1): live Wave-6 differential fixes + triad
-- `4ba301a86` 2026-11-28 18:36 [GEN] chore(dashboard): set flagship-apps priority=DONE and refresh dashboards (102 samples)
 
 ## Dependency Graph
 
@@ -215,27 +215,37 @@ flowchart LR
 
 ## Estimated Timeline (Gantt)
 
-Est. makespan: 2.6h (done ~2026-11-28 15:22 UTC); total work: 9.6h; effective parallelism: 3.6x; model: 6 Local L/M, 1 Build Lock, 2 Remote -j8.
+Est. makespan: 2.6h (done ~2026-11-28 15:54 UTC); total work: 9.4h; effective parallelism: 3.6x; model: 6 Local L/M, 1 Build Lock, 2 Remote -j8.
 
-Estimate calibration: 0.74x median actual/est over 128 samples (MAE 20.3m); calibrated ETA ~2.0h.
+Estimate calibration: 0.73x median actual/est over 130 samples (MAE 20.3m); calibrated ETA ~1.9h.
 
-- mstg-multibackend/mb-canon-nofib114: +0h00m -> +1h30m on BuildLock-1 [P1 H 90m]
-- testsuite-pixel/pixel-triage: -0h03m -> +0h19m on Local-1 [P1 M 22m (raw 30m · M 0.72x)]
-- closed-loop-remediation/rem-p2-perf-sub2x: +0h00m -> +0h29m on Local-2 [P2 M 29m (raw 40m · M 0.72x)]
-- ncg-image-writer-depth/ncg-cross-e2e-link: +0h00m -> +0h25m on Local-3 [P2 M 25m (raw 35m · M 0.72x)]
-- closed-loop-remediation/rem-p3-pixel-clusters: +0h00m -> +0h25m on Local-4 [P2 M 25m (raw 35m · M 0.72x)]
-- ncg-image-writer-depth/ncg-armv6-32bit: +0h00m -> +0h33m on Local-5 [P2 M 33m (raw 45m · M 0.72x)]
-- pkgcas-v2-distributed/pkgcas-v2-remote-e2e: +0h00m -> +0h22m on Local-6 [P2 M 22m (raw 30m · M 0.72x)]
-- stackage-conformance/stackage-w5a-core-text: +0h00m -> +1h22m on Remote-1 [P2 X 82m (raw 90m · X 0.91x)] [critical]
-- stackage-conformance/stackage-w6-full-diff: +0h00m -> +1h22m on Remote-2 [P2 X 82m (raw 90m · X 0.91x)] [critical]
-- release-distribution/dist-relocatable-archives: +1h22m -> +1h55m on Local-1 [P2 M 33m (raw 45m · M 0.72x)] [critical]
-- mstg-multibackend/mb-dotnet: +1h30m -> +1h52m on Local-2 [P1 M 22m (raw 30m · M 0.72x)]
-- release-distribution/dist-deb-rpm-repos: +1h55m -> +2h39m on Local-1 [P2 M 44m (raw 60m · M 0.72x)] [critical]
-- release-distribution/dist-windows-macos-installers: +1h55m -> +2h39m on Local-2 [P2 M 44m (raw 60m · M 0.72x)] [critical]
-- release-distribution/dist-ghcup-channel: +1h55m -> +2h16m on Local-3 [P2 L 21m (raw 25m · L 0.84x)]
+- mstg-multibackend/mb-canon-nofib114: -0h34m -> +0h56m on BuildLock-1 [P1 H 90m]
+- testsuite-pixel/pixel-triage: -0h34m -> +0h05m on Local-1 [P1 M 21m (raw 30m · M 0.71x)]
+- closed-loop-remediation/rem-p2-perf-sub2x: +0h00m -> +0h28m on Local-2 [P2 M 28m (raw 40m · M 0.71x)]
+- ncg-image-writer-depth/ncg-cross-e2e-link: +0h00m -> +0h25m on Local-3 [P2 M 25m (raw 35m · M 0.71x)]
+- closed-loop-remediation/rem-p3-pixel-clusters: +0h00m -> +0h25m on Local-4 [P2 M 25m (raw 35m · M 0.71x)]
+- ncg-image-writer-depth/ncg-armv6-32bit: +0h00m -> +0h32m on Local-5 [P2 M 32m (raw 45m · M 0.71x)]
+- pkgcas-v2-distributed/pkgcas-v2-remote-e2e: +0h00m -> +0h21m on Local-6 [P2 M 21m (raw 30m · M 0.71x)]
+- stackage-conformance/stackage-w5a-core-text: -0h34m -> +0h48m on Remote-1 [P2 X 82m (raw 90m · X 0.91x)] [critical]
+- stackage-conformance/stackage-w6-full-diff: -0h34m -> +0h48m on Remote-2 [P2 X 82m (raw 90m · X 0.91x)] [critical]
+- release-distribution/dist-relocatable-archives: +1h22m -> +1h54m on Local-1 [P2 M 32m (raw 45m · M 0.71x)] [critical]
+- mstg-multibackend/mb-dotnet: -0h34m -> +0h05m on Local-2 [P1 M 21m (raw 30m · M 0.71x)]
+- release-distribution/dist-deb-rpm-repos: +1h54m -> +2h37m on Local-1 [P2 M 43m (raw 60m · M 0.71x)] [critical]
+- release-distribution/dist-windows-macos-installers: +1h54m -> +2h37m on Local-2 [P2 M 43m (raw 60m · M 0.71x)] [critical]
+- release-distribution/dist-ghcup-channel: +1h54m -> +2h15m on Local-3 [P2 L 21m (raw 25m · L 0.84x)]
 
 ## Recent master Landings
 
+- `2c339ef29` 2026-11-28 22:01 [PIXEL] Slot 3 (testsuite-pixel, P3): finish numeric/should_run triad with true archive-closure contract
+- `047694358` 2026-11-28 22:13 [PERF] Slot 1 (stackage-conformance, P1/Wave-1): fix tasty failure-line counts + Wave-3 corpus + triad
+- `9d10ad8d1` 2026-11-28 22:02 [PIXEL] dashboards: wire Flagship Apps as 5th pixel-locked cockpit tab across all 5 dashboards
+- `eecf39cb1` 2026-11-28 21:42 [GEN] Lane 54: flagship applications dashboard with build logs, products, test suites
+- `ab1750dfd` 2026-11-28 21:49 [GEN] Lane 55: per-backend status dots on failing test chips in cluster/cross panels
+- `c8bc5cd5c` 2026-11-28 21:50 [GEN] docs/scripts: refine source tree name to stable-ghc-ng-9.14
+- `eec71f4c4` 2026-11-28 21:48 [GEN] docs/scripts: pin ghc-ng source tree name to ghc-ng-9.14
+- `1f5549a74` 2026-11-28 21:47 [GEN] docs/scripts: refine compiler variants with ghc-ng and explicit backends
+- `51a5a301e` 2026-11-28 21:43 [GEN] docs/scripts: encode canonical compiler & target variant taxonomy
+- `7f3661bbc` 2026-11-28 21:43 [CONSOLIDATION] dashboard: fix GHC_PATHS flag-sprawl drift + calibrate Batch 60 (7 slices)
 - `9e4cca6ff` 2026-11-28 21:27 [PIXEL] testsuite-pixel: Lane 53 conformance card + uniform summaries
 - `110ae697d` 2026-11-28 21:36 [PERF] ops: add 24h perf-snapshot freshness watchdog to audit_token_burn.py
 - `96fc9659b` 2026-11-28 21:04 [PERF] Slot 10 (testsuite-pixel, P1/Wave-1): stage snapshot-absent TH boot inventory + triad
@@ -262,16 +272,6 @@ Estimate calibration: 0.74x median actual/est over 128 samples (MAE 20.3m); cali
 - `02fb6c195` 2026-11-28 19:19 [PIXEL] Slot 5 (testsuite-pixel, P1/P3): cut cold compiler latency via parallel module pipeline + triad
 - `b0dc217e2` 2026-11-28 19:01 [PIXEL] Slot 3 (testsuite-pixel, P1/P3): eliminate validator[full] 122s structural cold-link bottleneck
 - `42520b872` 2026-11-28 19:02 [PERF] Slot 1 (stackage-conformance, P1/Wave-1): fix CBOR 8-byte high-bit-set uint64 + triad
-- `264cd5889` 2026-11-28 18:56 [GEN] dashboard: harvest slot7 Direct Native Word/Int64 parity (6f9f3cb48)
-- `78f473602` 2026-11-28 18:47 [PERF] Slot 7 (mstg-multibackend, P1/Wave-1): Direct Native Word-lane arithmetic + conversions parity + triad
-- `d05a06d3d` 2026-11-28 18:51 [PIXEL] dashboard: harvest Batch 57 (qual-consolidation 100/100 DONE + Stackage W5A/W6 + 3 pixel clusters)
-- `1e8089928` 2026-11-28 18:44 [PERF] Slot 10 (testsuite-pixel, P3/Wave-1): keep frontend rebuild on the -rtsopts linkage + triad
-- `393466e8e` 2026-11-28 18:34 [PERF] Slot 6 (stackage-conformance, P1/Wave-1): fix suite TH link flags + literate unlit pin + triad
-- `9a7cf5723` 2026-11-28 18:29 [PIXEL] Slot 5 (testsuite-pixel, P1): remediate driver/ & module/ -O2 failures in wrapper/exec route + triad
-- `f55777f83` 2026-11-28 18:07 [PERF] Slot 3 (qual-consolidation, P2/Wave-1): close qual-consolidation (qual-folds + qual-flags sign-off)
-- `9952e2cc0` 2026-11-28 18:31 [PIXEL] Slot 2 (testsuite-pixel, P3): finish codeGen/should_run -O2 Devirt/Specialize remediation + triad
-- `6beccb9eb` 2026-11-28 18:13 [PERF] Slot 1 (stackage-conformance, P1/Wave-1): live Wave-6 differential fixes + triad
-- `4ba301a86` 2026-11-28 18:36 [GEN] chore(dashboard): set flagship-apps priority=DONE and refresh dashboards (102 samples)
 
 ## Remote Hosts
 
