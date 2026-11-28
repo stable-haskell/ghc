@@ -453,19 +453,31 @@ public final class CharBuilderSinkPass implements JstgPass {
         }
       }
     }
+    // See Note [Identity-stable no-op passes] in JstgOpt: keep the input
+    // group (and the document) identically when nothing fired, so the
+    // pipeline skips the carry/verify bookkeeping walks. rewriteTopBind
+    // returns the input bind identically on a no-fire bind, and every
+    // structural site below (sink merge, worker append, char prepend)
+    // only triggers on a real rewrite, so reference comparison is exact.
     List<Item> items = new ArrayList<>();
+    boolean changed = false;
     for (Item item : doc.bindings()) {
       if (item instanceof BindGroup g) {
         List<Bind> binds = new ArrayList<>();
+        boolean groupChanged = false;
         for (Bind b : g.binds()) {
-          binds.add(rewriteTopBind(ctx, b, nilVars));
+          Bind nb = rewriteTopBind(ctx, b, nilVars);
+          binds.add(nb);
+          groupChanged |= nb != b;
         }
-        items.add(new BindGroup(g.rec(), List.copyOf(binds)));
+        items.add(groupChanged ? new BindGroup(g.rec(), List.copyOf(binds)) : item);
+        changed |= groupChanged;
       } else {
         items.add(item);
       }
     }
     if (!pendingSinks.isEmpty()) {
+      changed = true;
       List<Item> grown = new ArrayList<>();
       for (int itemIdx = 0; itemIdx < items.size(); itemIdx++) {
         Item item = items.get(itemIdx);
@@ -532,6 +544,9 @@ public final class CharBuilderSinkPass implements JstgPass {
     for (Bind w : pendingTopWorkers) {
       items.add(new BindGroup(true, List.of(w)));
     }
+    if (!pendingTopWorkers.isEmpty()) {
+      changed = true;
+    }
     // Wave 34N: prepend newly interned C# binds as non-recursive groups so
     // every module-wide reference is in scope before all user BindGroups.
     if (!internedCharBinds.isEmpty()) {
@@ -541,8 +556,13 @@ public final class CharBuilderSinkPass implements JstgPass {
       }
       withChars.addAll(items);
       items = withChars;
+      changed = true;
     }
     persistentSinks.addAll(sinkKeys);
+    // See Note [Identity-stable no-op passes] in JstgOpt.
+    if (!changed) {
+      return doc;
+    }
     return new Doc(doc.unit(), doc.module(), doc.requires(), List.copyOf(items),
         doc.constructors(), doc.tycons(), doc.externals(), doc.iface());
   }

@@ -283,16 +283,22 @@ class HookStripTest(unittest.TestCase):
 
 
 class ProgArgsTest(unittest.TestCase):
+    # Pinned ``rts/RtsFlags.c``: '--' is passed through to the program
+    # (disabling further +RTS processing), so it stays visible to
+    # ``getArgs`` exactly like the oracle (T13287 observes
+    # ``["a1","--","a2","+RTS","-RTS","a3"]``).
     CASES = [
         (["+RTS", "-K32m", "-RTS", "arg1"], ["arg1"]),
         (["0"], ["0"]),
-        (["--", "a", "b"], ["a", "b"]),
-        (["--"], []),
+        (["--", "a", "b"], ["--", "a", "b"]),
+        (["--"], ["--"]),
         ([], []),
         (["+RTS", "-V0"], []),
-        (["a", "+RTS", "-x", "--", "b"], ["a", "b"]),
+        (["a", "+RTS", "-x", "--", "b"], ["a", "--", "b"]),
+        (["a1", "+RTS", "-RTS", "--", "a2", "+RTS", "-RTS", "a3"],
+         ["a1", "--", "a2", "+RTS", "-RTS", "a3"]),
         (["+RTS", "-x", "--RTS", "y"], ["y"]),
-        (["--", "--"], []),
+        (["--", "--"], ["--", "--"]),
     ]
 
     def test_split_prog_args(self) -> None:

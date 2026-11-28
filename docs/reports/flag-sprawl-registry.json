@@ -15492,7 +15492,7 @@
       "default": "unset",
       "production_reads": 2,
       "production_mentions": 2,
-      "test_refs": 53,
+      "test_refs": 54,
       "override_refs": 1,
       "hot_reads": 0,
       "first_hot_read": "",
@@ -24768,8 +24768,8 @@
       "default": "false",
       "production_reads": 1,
       "production_mentions": 1,
-      "test_refs": 22,
-      "override_refs": 33,
+      "test_refs": 23,
+      "override_refs": 34,
       "hot_reads": 2,
       "first_hot_read": "jvm/rts/src/ghcjvm/rts/Reexec.java:342",
       "values_seen": [],
@@ -24878,7 +24878,7 @@
         },
         {
           "file": "scripts/run_full_testsuite_matrix.py",
-          "line": 631,
+          "line": 649,
           "role": "override",
           "detail": "-D=true"
         },
@@ -25134,13 +25134,13 @@
         },
         {
           "file": "scripts/run_full_testsuite_matrix.py",
-          "line": 641,
+          "line": 659,
           "role": "override",
           "detail": "-Dflag"
         },
         {
           "file": "scripts/run_full_testsuite_matrix.py",
-          "line": 644,
+          "line": 662,
           "role": "override",
           "detail": "-Dflag"
         },
@@ -25522,8 +25522,8 @@
       "default": "false",
       "production_reads": 1,
       "production_mentions": 1,
-      "test_refs": 16,
-      "override_refs": 31,
+      "test_refs": 17,
+      "override_refs": 32,
       "hot_reads": 2,
       "first_hot_read": "jvm/rts/src/ghcjvm/rts/Reexec.java:346",
       "values_seen": [],
@@ -25644,7 +25644,7 @@
         },
         {
           "file": "scripts/run_full_testsuite_matrix.py",
-          "line": 633,
+          "line": 651,
           "role": "override",
           "detail": "-D=true"
         },
@@ -25741,6 +25741,12 @@
         {
           "file": "tests/foundation/test_ccs_prof_ways_triad.py",
           "line": 609,
+          "role": "override",
+          "detail": "-D=true"
+        },
+        {
+          "file": "tests/foundation/test_pixel_runtime_cluster_triad.py",
+          "line": 335,
           "role": "override",
           "detail": "-D=true"
         }

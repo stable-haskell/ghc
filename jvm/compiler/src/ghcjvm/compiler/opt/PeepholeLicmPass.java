@@ -193,14 +193,25 @@ public final class PeepholeLicmPass implements JstgPass {
     curIntegerIS = findIntegerConstructor(doc, "IS");
     computeTotalTopBindings(doc, top.keySet());
     pendingPow2Top.clear();
+    // See Note [Identity-stable no-op passes] in JstgOpt: keep the input
+    // group (and the document) identically when nothing fired, so the
+    // pipeline skips the carry/verify bookkeeping walks. Both rewrite
+    // helpers return the input bind identically on a no-fire bind, and
+    // inlineLoopWorkers returns the input list identically when it
+    // changes nothing, so reference comparison is exact here.
     List<Item> items = new ArrayList<>();
+    boolean changed = false;
     for (Item item : doc.bindings()) {
       if (item instanceof BindGroup g) {
         List<Bind> binds = new ArrayList<>();
+        boolean groupChanged = false;
         for (Bind b : g.binds()) {
-          binds.add(outlineNestedPow2(ctx, rewriteTopBind(ctx, b)));
+          Bind nb = outlineNestedPow2(ctx, rewriteTopBind(ctx, b));
+          binds.add(nb);
+          groupChanged |= nb != b;
         }
-        items.add(new BindGroup(g.rec(), List.copyOf(binds)));
+        items.add(groupChanged ? new BindGroup(g.rec(), List.copyOf(binds)) : item);
+        changed |= groupChanged;
       } else {
         items.add(item);
       }
@@ -208,11 +219,13 @@ public final class PeepholeLicmPass implements JstgPass {
     if (!pendingPow2Top.isEmpty()) {
       items.add(new BindGroup(false, List.copyOf(pendingPow2Top)));
       pendingPow2Top.clear();
+      changed = true;
     }
     // W28F-3E phase 2: inline small non-recursive workers into recursive
     // loop bodies (top-level Rec groups and nested rec lets) over the
     // rewritten bindings, then redrive the simplifier on each result.
     List<Item> inlined = inlineLoopWorkers(ctx, items);
+    changed |= inlined != items;
     takenKeys = null;
     topEnv = null;
     curIntegerToInt = null;
@@ -220,6 +233,10 @@ public final class PeepholeLicmPass implements JstgPass {
     totalTopKeys = null;
     totalTopArities = null;
     loopWorkers = null;
+    // See Note [Identity-stable no-op passes] in JstgOpt.
+    if (!changed) {
+      return doc;
+    }
     return new Doc(doc.unit(), doc.module(), doc.requires(), List.copyOf(inlined),
         doc.constructors(), doc.tycons(), doc.externals(), doc.iface());
   }

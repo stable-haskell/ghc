@@ -443,16 +443,23 @@ def daemon_request(port: int, payload: dict) -> dict:
 
 
 def split_prog_args(raw: list[str]) -> list[str]:
-    """Strip ``+RTS ... -RTS`` / ``--RTS`` groups before ``--`` (RtsFlags.c).
+    """Split raw run args into program args (RtsFlags.c).
 
-    A leading ``--`` is stripped as well, so ``extra_run_opts`` like
-    ``+RTS -K32m -RTS arg1`` yields ``["arg1"]`` as program args.
+    ``+RTS ... -RTS`` / ``--RTS`` groups are consumed, and ``--`` is
+    passed through to the program along with everything after it,
+    disabling all further ``+RTS`` / ``-RTS`` processing (pinned
+    ``rts/RtsFlags.c``: "The '--' argument is passed through to the
+    program, but disables all further +RTS ... -RTS processing"), so
+    ``extra_run_opts`` like ``+RTS -K32m -RTS arg1`` yields ``["arg1"]``
+    while ``--`` itself stays visible to ``getArgs`` exactly like the
+    oracle.
     """
     prog: list[str] = []
     i, n = 0, len(raw)
     while i < n:
         tok = raw[i]
         if tok == "--":
+            prog.append(tok)
             prog.extend(raw[i + 1:])
             break
         if tok == "+RTS":
@@ -464,8 +471,6 @@ def split_prog_args(raw: list[str]) -> list[str]:
         else:
             prog.append(tok)
             i += 1
-    if prog and prog[0] == "--":
-        prog = prog[1:]
     return prog
 
 
@@ -529,6 +534,7 @@ def write_link_outputs(cfg: dict, cwd: Path, output: str,
         "    while i < n:",
         "        tok = raw[i]",
         "        if tok == '--':",
+        "            prog.append(tok)",
         "            prog.extend(raw[i + 1:])",
         "            break",
         "        if tok == '+RTS':",
@@ -540,8 +546,6 @@ def write_link_outputs(cfg: dict, cwd: Path, output: str,
         "        else:",
         "            prog.append(tok)",
         "            i += 1",
-        "    if prog and prog[0] == '--':",
-        "        prog = prog[1:]",
         "    return prog",
         "",
         "",

@@ -108,17 +108,29 @@ public final class LambdaLiftPass implements JstgPass {
     takenTop = new HashSet<>(scope.keySet());
     unit = doc.unit();
     module = doc.module();
+    // See Note [Identity-stable no-op passes] in JstgOpt: keep the input
+    // group (and the document) identically when nothing fired, so the
+    // pipeline skips the carry/verify bookkeeping walks. liftBind returns
+    // the input bind identically unless a nested closure really lifted
+    // (floated is appended only by a successful tryLift), so reference
+    // comparison is exact here.
     List<Item> items = new ArrayList<>();
+    boolean changed = false;
     for (Item item : doc.bindings()) {
       if (item instanceof BindGroup g) {
         floated = new ArrayList<>();
         List<Bind> binds = new ArrayList<>();
+        boolean groupChanged = false;
         for (Bind b : g.binds()) {
-          binds.add(liftBind(ctx, b));
+          Bind nb = liftBind(ctx, b);
+          binds.add(nb);
+          groupChanged |= nb != b;
         }
         items.addAll(floated);
+        groupChanged |= !floated.isEmpty();
         floated = null;
-        items.add(new BindGroup(g.rec(), List.copyOf(binds)));
+        items.add(groupChanged ? new BindGroup(g.rec(), List.copyOf(binds)) : item);
+        changed |= groupChanged;
       } else {
         items.add(item);
       }
@@ -127,6 +139,10 @@ public final class LambdaLiftPass implements JstgPass {
     takenTop = null;
     unit = null;
     module = null;
+    // See Note [Identity-stable no-op passes] in JstgOpt.
+    if (!changed) {
+      return doc;
+    }
     return new Doc(doc.unit(), doc.module(), doc.requires(), List.copyOf(items),
         doc.constructors(), doc.tycons(), doc.externals(), doc.iface());
   }
@@ -197,13 +213,20 @@ public final class LambdaLiftPass implements JstgPass {
         rhsScope.putAll(bodyScope);
       }
       List<Bind> binds = new ArrayList<>();
+      // See Note [Identity-stable no-op passes] in JstgOpt: return the
+      // input node identically when no nested closure lifted, so
+      // enclosing binds (and the document) keep their fast path.
+      boolean bindsChanged = false;
       for (Bind b : l.binds()) {
-        binds.add(liftRhs(ctx, b, rhsScope, rhsFns));
+        Bind nb = liftRhs(ctx, b, rhsScope, rhsFns);
+        binds.add(nb);
+        bindsChanged |= nb != b;
       }
       Expr body = liftExpr(ctx, l.body(), bodyScope, bodyFns);
-      LetE rebuilt = new LetE(l.noEscape(), l.rec(), List.copyOf(binds), body);
+      boolean changed = bindsChanged || body != l.body();
+      LetE cur = changed ? new LetE(l.noEscape(), l.rec(), List.copyOf(binds), body) : l;
       if (l.binds().size() == 1 && !l.noEscape()) {
-        Expr entry = tryLift(ctx, rebuilt, bodyScope, localFns);
+        Expr entry = tryLift(ctx, cur, bodyScope, localFns);
         if (entry != null) {
           return entry;
         }
@@ -211,7 +234,7 @@ public final class LambdaLiftPass implements JstgPass {
         // Join points lower to direct frame transfers; they already
         // access the enclosing frame, so lifting is unnecessary.
       }
-      return rebuilt;
+      return cur;
     }
     if (e instanceof TickE t) {
       Expr body = liftExpr(ctx, t.body(), scope, localFns);

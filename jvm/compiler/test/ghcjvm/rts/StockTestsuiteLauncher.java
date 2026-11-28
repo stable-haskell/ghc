@@ -177,8 +177,12 @@ public final class StockTestsuiteLauncher {
   }
 
   /**
-   * Strip {@code +RTS ... -RTS} / {@code --RTS} groups before {@code --} (RtsFlags.c),
-   * and strip a leading {@code --} from the remaining program args.
+   * Split raw launcher args into program args (RtsFlags.c): {@code +RTS ...
+   * -RTS} / {@code --RTS} groups are consumed, and {@code --} is passed
+   * through to the program along with everything after it, disabling all
+   * further {@code +RTS} / {@code -RTS} processing (pinned
+   * {@code rts/RtsFlags.c}: "The '--' argument is passed through to the
+   * program, but disables all further +RTS ... -RTS processing").
    */
   public static List<String> splitProgArgs(List<String> raw) {
     List<String> prog = new ArrayList<>();
@@ -187,6 +191,7 @@ public final class StockTestsuiteLauncher {
     while (i < n) {
       String tok = raw.get(i);
       if ("--".equals(tok)) {
+        prog.add(tok);
         prog.addAll(raw.subList(i + 1, n));
         break;
       }
@@ -206,9 +211,6 @@ public final class StockTestsuiteLauncher {
         prog.add(tok);
         i++;
       }
-    }
-    if (!prog.isEmpty() && "--".equals(prog.get(0))) {
-      prog.remove(0);
     }
     return prog;
   }

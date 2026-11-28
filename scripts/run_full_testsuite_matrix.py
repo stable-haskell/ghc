@@ -599,7 +599,11 @@ def jvm_run_rts_translation(run_opts: list[str]) -> tuple[list[str], list[str], 
     bracket -- returns a ``BLOCKED:UNSUPPORTED_RTS ...`` refusal
     (never silent, never a crash). Non-bracket tokens (program
     arguments, including bare dash-led ones) ride through verbatim.
-    Pure and unit-testable.
+    ``--`` is passed through and disables all further ``+RTS`` /
+    ``-RTS`` processing (pinned ``rts/RtsFlags.c``: "The '--' argument
+    is passed through to the program, but disables all further +RTS ...
+    -RTS processing"), so markers after ``--`` ride through verbatim
+    exactly like the oracle. Pure and unit-testable.
     """
     jvm_opts: list[str] = []
     prog_args: list[str] = []
@@ -609,6 +613,12 @@ def jvm_run_rts_translation(run_opts: list[str]) -> tuple[list[str], list[str], 
         i += 1
         if tok is None:
             continue
+        if tok == "--":
+            # Pinned RtsFlags.c rule: '--' passes through and ends RTS
+            # processing, so it and everything after it are program args.
+            prog_args.append(tok)
+            prog_args.extend(a for a in run_opts[i:] if a is not None)
+            break
         if tok != "+RTS":
             if tok == "-RTS":
                 return [], [], ("BLOCKED:UNSUPPORTED_RTS lone -RTS "
@@ -616,11 +626,19 @@ def jvm_run_rts_translation(run_opts: list[str]) -> tuple[list[str], list[str], 
             prog_args.append(tok)
             continue
         end = i
-        while end < n and run_opts[end] != "-RTS":
+        while end < n and run_opts[end] != "-RTS" and run_opts[end] != "--":
             end += 1
         if end >= n:
             return [], [], ("BLOCKED:UNSUPPORTED_RTS unterminated +RTS "
                             "bracket; refusing")
+        if run_opts[end] == "--":
+            # Pinned RtsFlags.c rule: '--' ends RTS processing in any
+            # mode. The '+RTS' opener is swallowed as the mode switch
+            # (it never reaches the program natively either) while
+            # '--' and everything after it ride through verbatim.
+            prog_args.append("--")
+            prog_args.extend(a for a in run_opts[end + 1:] if a is not None)
+            break
         j = i
         while j < end:
             r = run_opts[j]
