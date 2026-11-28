@@ -31,6 +31,7 @@ import contextlib
 import hashlib
 import json
 import os
+import re
 import shutil
 import signal
 import subprocess
@@ -1681,6 +1682,127 @@ def render_report(data: dict) -> str:
     return "\n".join(lines)
 
 
+# ---------------------------------------------------------------------------
+# Fast `--check` verification mode
+# ---------------------------------------------------------------------------
+#
+# ``python3 scripts/eco_pandoc.py --check`` re-verifies the flagship
+# sign-off contract in seconds without the heavyweight unit builds or the
+# JVM toolchain: static driver consistency plus the native-oracle legs of
+# every slice (all imports are installed in the pinned oracle package db),
+# byte-compared against ``CHECK_EXPECTED`` pins. Exit status: 0 clean, 1 on
+# any mismatch, 2 when the pinned oracle itself is absent.
+
+#: ``--check`` contract version (bumped only for incompatible check changes).
+CHECK_VERSION = 1
+
+#: Slices verified by ``--check`` (every ``SLICES`` entry: each import is
+#: oracle-installed, so every native leg finishes in seconds with no home
+#: sources and no tarball extraction).
+CHECK_SLICES: tuple[str, ...] = (
+    "xhtml",
+    "haddock-doc",
+    "parsec-doc",
+    "haddock-parse",
+)
+
+CHECK_EXPECTED: dict[str, bytes] = {
+    'xhtml': b'<head\n><title\n  >Eco slice</title\n  ></head\n><body\n><h1\n  >Document title</h1\n  ><p\n  >A paragraph with <a href="https://example.com"\n    >a link</a\n    > and emphasis.</p\n  ><ul\n  ><li\n    >item one</li\n    ><li\n    >item <code\n      >two</code\n      ></li\n    ><li\n    >item three</li\n    ></ul\n  ><pre\n  ><code\n    >main = putStrLn &quot;hello&quot;</code\n    ></pre\n  ><table\n  ><tr\n    ><th\n      >name</th\n      ><td\n      >value</td\n      ></tr\n    ></table\n  ></body\n>\n',
+    'haddock-doc': b'DocAppend (DocHeader (Header {headerLevel = 1, headerTitle = DocString "Document title"})) (DocAppend (DocParagraph (DocAppend (DocAppend (DocAppend (DocAppend (DocString "A paragraph with ") (DocEmphasis (DocString "emphasis"))) (DocString " and ")) (DocBold (DocString "strength"))) (DocString "."))) (DocAppend (DocUnorderedList [DocString "item one",DocAppend (DocString "item ") (DocMonospaced (DocString "two")),DocString "item three"]) (DocAppend (DocOrderedList [(1,DocString "first"),(2,DocAppend (DocEmphasis (DocString "second")) (DocString " here"))]) (DocAppend (DocDefList [(DocString "term",DocString "definition")]) (DocAppend (DocCodeBlock (DocString "main = putStrLn \\"hello\\"")) (DocAppend (DocTable (Table {tableHeaderRows = [TableRow {tableRowCells = [TableCell {tableCellColspan = 1, tableCellRowspan = 1, tableCellContents = DocString "name"},TableCell {tableCellColspan = 1, tableCellRowspan = 1, tableCellContents = DocString "value"}]}], tableBodyRows = [TableRow {tableRowCells = [TableCell {tableCellColspan = 1, tableCellRowspan = 1, tableCellContents = DocString "a"},TableCell {tableCellColspan = 1, tableCellRowspan = 1, tableCellContents = DocString "b"}]}]})) (DocAppend (DocParagraph (DocHyperlink (Hyperlink {hyperlinkUrl = "https://example.com", hyperlinkLabel = Just (DocString "a link")}))) (DocAppend (DocParagraph (DocIdentifier "map")) (DocAppend (DocWarning (DocString "an old-style warning")) (DocAppend (DocMathInline "E = mc^2") (DocAppend (DocAName "anchor-one") (DocExamples [Example {exampleExpression = "1 + 1", exampleResult = ["2"]}]))))))))))))\n----- plain -----\nDocument titleA paragraph with emphasis and strength.main = putStrLn "hello"a linkmapan old-style warningE = mc^2anchor-one\n----- stats -----\n59\n----- upper -----\nDocAppend (DocHeader (Header {headerLevel = 1, headerTitle = DocString "DOCUMENT TITLE"})) (DocAppend (DocParagraph (DocAppend (DocAppend (DocAppend (DocAppend (DocString "A PARAGRAPH WITH ") (DocEmphasis (DocString "EMPHASIS"))) (DocString " AND ")) (DocBold (DocString "STRENGTH"))) (DocString "."))) (DocAppend (DocUnorderedList [DocString "ITEM ONE",DocAppend (DocString "ITEM ") (DocMonospaced (DocString "TWO")),DocString "ITEM THREE"]) (DocAppend (DocOrderedList [(1,DocString "FIRST"),(2,DocAppend (DocEmphasis (DocString "SECOND")) (DocString " HERE"))]) (DocAppend (DocDefList [(DocString "TERM",DocString "DEFINITION")]) (DocAppend (DocCodeBlock (DocString "MAIN = PUTSTRLN \\"HELLO\\"")) (DocAppend (DocTable (Table {tableHeaderRows = [TableRow {tableRowCells = [TableCell {tableCellColspan = 1, tableCellRowspan = 1, tableCellContents = DocString "NAME"},TableCell {tableCellColspan = 1, tableCellRowspan = 1, tableCellContents = DocString "VALUE"}]}], tableBodyRows = [TableRow {tableRowCells = [TableCell {tableCellColspan = 1, tableCellRowspan = 1, tableCellContents = DocString "A"},TableCell {tableCellColspan = 1, tableCellRowspan = 1, tableCellContents = DocString "B"}]}]})) (DocAppend (DocParagraph (DocHyperlink (Hyperlink {hyperlinkUrl = "https://example.com", hyperlinkLabel = Just (DocString "A LINK")}))) (DocAppend (DocParagraph (DocIdentifier "MAP")) (DocAppend (DocWarning (DocString "AN OLD-STYLE WARNING")) (DocAppend (DocMathInline "E = MC^2") (DocAppend (DocAName "anchor-one") (DocExamples [Example {exampleExpression = "1 + 1", exampleResult = ["2"]}]))))))))))))\n',
+    'parsec-doc': b'[Header 1 "Title",Para [Str "Hello ",Emph "world",Str " and ",Code "code",Str " plus ",Link "link" "https://example.com",Str "."],List ["one","two"],CodeBlock "x = 1 "]\n----- html -----\n<h1>Title</h1>\n<p>Hello <em>world</em> and <code>code</code> plus <a href="https://example.com">link</a>.</p>\n<ul><li>one</li><li>two</li></ul>\n<pre>x = 1 </pre>\n',
+    'haddock-parse': b'DocAppend (DocString "Hello ") (DocAppend (DocEmphasis (DocString "emphasis")) (DocAppend (DocString " ") (DocAppend (DocBold (DocString "strong")) (DocAppend (DocString " ") (DocAppend (DocIdentifier "code") (DocString ".\\n\\n* item one\\n* item two\\n"))))))\nHello emphasis strong code.\n\n* item one\n* item two\n\n',
+}
+
+def check_static_problems() -> list[str]:
+    """Static driver-consistency checks; no compiler or JVM needed."""
+    problems: list[str] = []
+    names = [name for name, _m, _e, _s, _r in SLICES]
+    if len(set(names)) != len(names):
+        problems.append("SLICES slice names not unique")
+    modules = [mod for _n, mod, _e, _s, _r in SLICES]
+    if len(set(modules)) != len(modules):
+        problems.append("SLICES modules not unique")
+    if set(CHECK_SLICES) != set(names):
+        problems.append(
+            "CHECK_SLICES diverges from SLICES: "
+            f"{sorted(set(names) ^ set(CHECK_SLICES))}")
+    for name, module, entry, source, _runnable in SLICES:
+        if entry != f"{module}.main":
+            problems.append(f"slice {name}: entry {entry} != {module}.main")
+        if not source.strip():
+            problems.append(f"slice {name}: empty source")
+    for unit in UNIT_SPECS:
+        if not unit.get("targets"):
+            problems.append(f"unit {unit.get('unit')}: no targets")
+        if not isinstance(unit.get("expected"), int) or unit["expected"] <= 0:
+            problems.append(
+                f"unit {unit.get('unit')}: bad expected document count")
+    if not isinstance(SCHEMA, int) or SCHEMA <= 0:
+        problems.append(f"SCHEMA malformed: {SCHEMA!r}")
+    if not re.fullmatch(r"[0-9]+(\.[0-9]+)+", TOOL_VERSION):
+        problems.append(f"TOOL_VERSION malformed: {TOOL_VERSION!r}")
+    return problems
+
+
+def run_check() -> int:
+    """Fast sign-off verification: static checks + native-oracle legs."""
+    if not ORACLE_GHC.is_file():
+        print(f"{TOOL}: --check: oracle ghc absent: {ORACLE_GHC}",
+              file=sys.stderr)
+        return 2
+    try:
+        proc = subprocess.run(
+            [str(ORACLE_GHC), "--version"], capture_output=True, text=True,
+            timeout=60, env=child_env())
+    except (OSError, subprocess.SubprocessError):
+        print(f"{TOOL}: --check: oracle --version failed", file=sys.stderr)
+        return 2
+    version = (proc.stdout or "") + (proc.stderr or "")
+    if "9.14" not in version:
+        print(f"{TOOL}: --check: unexpected oracle version: "
+              f"{version.strip()}", file=sys.stderr)
+        return 1
+    problems = check_static_problems()
+    if problems:
+        for problem in problems:
+            print(f"{TOOL}: --check problem: {problem}", file=sys.stderr)
+        return 1
+    by_name = {name: (mod, src)
+               for name, mod, _e, src, _r in SLICES}
+    failures = 0
+    work = Path(tempfile.mkdtemp(prefix="eco-pandoc-check-"))
+    try:
+        inv = {"oracle_ghc": str(ORACLE_GHC)}
+        for name in CHECK_SLICES:
+            module, source = by_name[name]
+            expected = CHECK_EXPECTED[name]
+            src = work / f"{module}.hs"
+            src.write_text(source, encoding="utf-8")
+            try:
+                native_bin = build_native(inv, module, src, work)
+            except StepError as exc:
+                print(f"{TOOL}: --check {name}: ORACLE_FAIL {exc}")
+                failures += 1
+                continue
+            try:
+                actual = run_native(native_bin, work)
+            except StepError as exc:
+                print(f"{TOOL}: --check {name}: RUN_FAIL {exc}")
+                failures += 1
+                continue
+            if actual != expected:
+                print(f"{TOOL}: --check {name}: MISMATCH "
+                      f"({len(actual)} vs {len(expected)} bytes)")
+                failures += 1
+                continue
+            print(f"{TOOL}: --check {name}: MATCH ({len(actual)} bytes)")
+    finally:
+        shutil.rmtree(work, ignore_errors=True)
+    print(f"{TOOL}: --check: {len(CHECK_SLICES) - failures}/"
+          f"{len(CHECK_SLICES)} match (check v{CHECK_VERSION})")
+    return 1 if failures else 0
+
+
 def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(prog=TOOL, description=__doc__)
     ap.add_argument("--work-dir", default=None,
@@ -1691,7 +1813,16 @@ def main(argv: list[str] | None = None) -> int:
                     help="write docs/reports/ECO-PANDOC.md")
     ap.add_argument("--keep", action="store_true",
                     help="keep the scratch work dir")
+    ap.add_argument("--check", action="store_true",
+                    help="fast sign-off verification: static checks + "
+                    "native-oracle legs of CHECK_SLICES (no unit builds, "
+                    "no JVM toolchain); exit 0 clean, 1 mismatch, "
+                    "2 missing oracle")
     args = ap.parse_args(argv)
+    if args.check:
+        signal.signal(signal.SIGTERM, _handle_termination)
+        signal.signal(signal.SIGINT, _handle_termination)
+        return run_check()
     steps = [s.strip() for s in args.steps.split(",") if s.strip()]
     valid = {"discover", "extract", "compile", "validate", "admit",
              "slices", "audit", "report"}

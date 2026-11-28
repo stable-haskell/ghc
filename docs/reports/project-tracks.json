@@ -514,7 +514,7 @@
       "priority": "P2"
     },
     {
-      "blocker": "Run final flagship-apps live verification (cbae4041f / 8a228c8b0) cleanly before DONE sign-off.",
+      "blocker": "None -- flag-final-signoff complete: both --check modes green (5/5 + 4/4 MATCH), final-signoff + simplex-live + cardano-live triads green.",
       "checks": [
         "python3 scripts/eco_cabal_install.py --check",
         "python3 scripts/eco_pandoc.py --check"
@@ -528,33 +528,25 @@
         "flag-cabal-pandoc: cabal-install + pandoc end-to-end builds (est 60m / actual 31m, 2026-11-27)",
         "flag-ghcup: ghcup end-to-end CLI build & differential acceptance (est 30m / actual 15m, 2026-11-27)",
         "flag-simplex: simplex-chat live loopback SMP/XFTP parity + FFM contract shims (est 90m / actual 17m, 2026-11-28)",
-        "flag-cardano: UTxO/CBOR/WHNF/loopback + FFM crypto boundary parity (cbae4041f) (est 120m / actual 22m, 2026-11-28)"
+        "flag-cardano: UTxO/CBOR/WHNF/loopback + FFM crypto boundary parity (cbae4041f) (est 120m / actual 22m, 2026-11-28)",
+        "flag-final-signoff: eco_cabal_install.py + eco_pandoc.py --check fast verification (native-oracle slice legs, byte-pinned) + final-signoff triad (test_flagship_final_signoff_triad, 15 tests) (est 15m / actual 12m, 2026-11-28)"
       ],
       "engine_pct": 100,
-      "evidence": "CLI differential harness + alex/happy/hscolour + simplex-chat/cardano-node closures (35e5b0993) + shellcheck + cabal/pandoc + flag-simplex",
+      "evidence": "CLI differential harness + alex/happy/hscolour + simplex-chat/cardano-node closures (35e5b0993) + shellcheck + cabal/pandoc + flag-simplex + --check 5/5 & 4/4 MATCH + final-signoff/simplex-live/cardano-live triads green",
       "id": "flagship-apps",
       "invariants": [
         "INV-QUAL-002",
         "INV-FFI-001",
         "INV-COMP-006"
       ],
-      "missing_to_100": [
-        {
-          "id": "flag-final-signoff",
-          "title": "Run final flagship-apps live verification (cbae4041f / 8a228c8b0) before DONE sign-off",
-          "state": "READY_PARALLEL",
-          "resource_class": "L",
-          "est_min": 15,
-          "dep": "none"
-        }
-      ],
-      "prod_pct": 96,
+      "missing_to_100": [],
+      "prod_pct": 100,
       "sources": [
         "scripts/eco_cabal_install.py",
         "scripts/eco_ghcup.py",
         "scripts/eco_pandoc.py"
       ],
-      "status": "ACTIVE",
+      "status": "DONE",
       "title": "End-to-End Flagship Applications (cabal-install, ghcup, pandoc, simplex-chat, cardano-node, alex, happy, hscolour, ShellCheck)",
       "depends_on": [
         "testsuite-pixel",

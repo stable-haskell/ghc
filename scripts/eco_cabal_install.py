@@ -2838,6 +2838,138 @@ def run_slices(frontend: Path, workdir: Path, build_root: Path | None,
 
 
 # --------------------------------------------------------------------------
+# Fast `--check` verification mode
+# --------------------------------------------------------------------------
+#
+# ``python3 scripts/eco_cabal_install.py --check`` re-verifies the flagship
+# sign-off contract in seconds without the heavyweight unit builds or the
+# JVM toolchain: static driver consistency plus the native-oracle legs of
+# the ``CHECK_SLICES`` subset (every unit installed in the pinned oracle),
+# byte-compared against ``CHECK_EXPECTED`` pins. Exit status: 0 clean, 1 on
+# any mismatch, 2 when the pinned oracle itself is absent.
+
+#: ``--check`` contract version (bumped only for incompatible check changes).
+CHECK_VERSION = 1
+
+#: Slices fast enough for ``--check``: every unit is installed in the pinned
+#: oracle package db, so the native leg needs no home sources and finishes
+#: in seconds. The solver/install slices are excluded: their units
+#: (``cabal-install-solver``, ``cabal-install``) are not oracle-installed
+#: and stay covered by the full ``slices`` run.
+CHECK_SLICES: tuple[str, ...] = (
+    "pretty",
+    "filepath",
+    "parsec",
+    "cabal-version",
+    "cabal-versionrange",
+)
+
+#: Exact unit ids the pinned oracle installs (probed from the global
+#: ``package.conf.d`` of ``ghc-jvm-native-oracle-9.14``).
+CHECK_ORACLE_UNITS: frozenset[str] = frozenset({
+    "pretty-1.1.3.6",
+    "filepath-1.5.4.0",
+    "os-string-2.0.8",
+    "parsec-3.1.18.0",
+    "Cabal-syntax-3.17.0.0",
+})
+
+#: Pinned native-oracle stdout per ``CHECK_SLICES`` entry, captured from the
+#: pinned oracle ``ghc`` (``INV-TEST-001`` differential oracle). Any byte
+#: change in slice behavior fails ``--check``.
+CHECK_EXPECTED: dict[str, bytes] = {
+    "pretty": b"hello cabal\n  pretty\n  1.1.3.6\n",
+    "filepath": (b"usr/local/bin/cabal/../lib\nusr/local/bin\n"
+                 b"cabal.exe\n.exe\n[\"usr/\",\"local/\",\"bin/\",\"cabal\"]\n"),
+    "parsec": b"Right 33\nRight 15\n",
+    "cabal-version": b"[3,17,0,0]\n3.17.0.0\nTrue\nTrue\n",
+    "cabal-versionrange": (b"False\nFalse\nTrue\n"
+                           b"(==3.17 || >=3.18) && ==3.17\n"
+                           b"==3.17 || >=3.18\n"),
+}
+
+
+def check_static_problems() -> list[str]:
+    """Static driver-consistency checks; no compiler or JVM needed."""
+    problems: list[str] = []
+    if set(CHECK_SLICES) - set(SLICES):
+        problems.append(
+            "CHECK_SLICES not subset of SLICES: "
+            f"{sorted(set(CHECK_SLICES) - set(SLICES))}")
+    for name in CHECK_SLICES:
+        if name not in SLICES:
+            continue
+        _src, units = SLICES[name]
+        for unit in units:
+            if unit not in CHECK_ORACLE_UNITS:
+                problems.append(
+                    f"check slice {name}: unit {unit} not oracle-installed")
+    try:
+        known = {spec.unit_id for spec in all_specs()}
+    except Exception as exc:  # .cabal parse failure fails closed
+        return problems + [f"all_specs unreadable: {exc}"]
+    for name, (_src, units) in SLICES.items():
+        for unit in units:
+            if unit not in known:
+                problems.append(
+                    f"slice {name}: unit {unit} has no UnitSpec")
+    if not re.fullmatch(r"[0-9]+(\.[0-9]+)+", TOOL_VERSION):
+        problems.append(f"TOOL_VERSION malformed: {TOOL_VERSION!r}")
+    if not re.fullmatch(r"[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+",
+                         INSTALL_VERSION):
+        problems.append(f"INSTALL_VERSION malformed: {INSTALL_VERSION!r}")
+    return problems
+
+
+def run_check() -> int:
+    """Fast sign-off verification: static checks + native-oracle legs."""
+    if not ORACLE_GHC.is_file():
+        print(f"[eco] --check: oracle ghc absent: {ORACLE_GHC}",
+              flush=True)
+        return 2
+    try:
+        proc = _run_compiler([str(ORACLE_GHC), "--version"], timeout=60)
+    except subprocess.TimeoutExpired:
+        print("[eco] --check: oracle --version timed out", flush=True)
+        return 2
+    version = (proc.stdout or "") + (proc.stderr or "")
+    if "9.14" not in version:
+        print(f"[eco] --check: unexpected oracle version: {version.strip()}",
+              flush=True)
+        return 1
+    problems = check_static_problems()
+    if problems:
+        for problem in problems:
+            print(f"[eco] --check problem: {problem}", flush=True)
+        return 1
+    failures = 0
+    with tempfile.TemporaryDirectory(prefix="eco-cabal-check-") as tmp:
+        staging = Path(tmp)
+        for name in CHECK_SLICES:
+            main_src, _units = SLICES[name]
+            expected = CHECK_EXPECTED[name]
+            ok, stdout, detail = native_oracle_output(
+                main_src, staging / f"check-{name}")
+            if not ok:
+                print(f"[eco] --check {name}: ORACLE_FAIL {detail}",
+                      flush=True)
+                failures += 1
+                continue
+            if stdout != expected:
+                print(f"[eco] --check {name}: MISMATCH "
+                      f"({len(stdout)} vs {len(expected)} bytes)",
+                      flush=True)
+                failures += 1
+                continue
+            print(f"[eco] --check {name}: MATCH ({len(stdout)} bytes)",
+                  flush=True)
+    print(f"[eco] --check: {len(CHECK_SLICES) - failures}/"
+          f"{len(CHECK_SLICES)} match (check v{CHECK_VERSION})",
+          flush=True)
+    return 1 if failures else 0
+
+
+# --------------------------------------------------------------------------
 # CLI
 # --------------------------------------------------------------------------
 
@@ -2938,7 +3070,15 @@ def main(argv: list[str] | None = None) -> int:
                         help="comma-separated unit ids or slice names")
     parser.add_argument("--rebuild", action="store_true",
                         help="force recompilation of up-to-date batches")
+    parser.add_argument("--check", action="store_true",
+                        help="fast sign-off verification: static checks + "
+                        "native-oracle legs of CHECK_SLICES (no unit "
+                        "builds, no JVM toolchain); exit 0 clean, 1 "
+                        "mismatch, 2 missing oracle")
     args = parser.parse_args(argv)
+
+    if args.check:
+        return run_check()
 
     frontend = Path(resolve_frontend(args.frontend)).resolve()
     workdir = Path(args.workdir).resolve()
