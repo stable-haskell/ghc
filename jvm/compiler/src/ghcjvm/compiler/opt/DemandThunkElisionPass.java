@@ -459,7 +459,7 @@ public final class DemandThunkElisionPass implements JstgPass {
         return hit;
       }
       List<Occ> occs = new ArrayList<>();
-      collectOccs(let.body(), key, new HashSet<>(), true, 0, false, Parent.OTHER, occs);
+      collectOccs(let.body(), key, new Scope(), true, 0, false, Parent.OTHER, occs);
       for (Bind sib : let.binds()) {
         if (sib != b) {
           collectRhsOccs(sib.rhs(), key, occs);
@@ -498,6 +498,69 @@ public final class DemandThunkElisionPass implements JstgPass {
     return true;
   }
 
+  /*
+   * Note [Scoped occurrence shadow]
+   * ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+   * Occurrence collection used to copy the whole in-scope shadow set at
+   * every case/let boundary (`new HashSet<>(shadow)` per alternative,
+   * per closure, per right-hand side, plus `Set.copyOf` per recorded
+   * hit). One analyzer sweep over a depth-d nest therefore paid O(d) set
+   * copies per visited node, and `tryRules` re-sweeps every `let` body
+   * once per bind, so deeply nested documents (for example the codeGen
+   * `T23002` blowfish module, ~3.4k single-bind lets) spent the bulk of
+   * the pass in set copies and re-copies. The sweep now threads one
+   * mutable `Scope`: binders push on entry and pop on exit, and only true
+   * occurrence hits snapshot the set. Every `contains` answer matches the
+   * copied set exactly, and snapshots carry the same members in the same
+   * traversal order, so the collected occurrences -- and hence every
+   * rewrite decision -- are unchanged while per-node analyzer work is
+   * O(1) amortized. The `freeVarsInto` helper shared the same per-boundary
+   * copy pattern and now threads the same scope.
+   */
+  /**
+   * One mutable shadowing scope threaded through a single occurrence sweep.
+   * See Note [Scoped occurrence shadow].
+   */
+  private static final class Scope {
+    private final ArrayList<String> stack = new ArrayList<>();
+    private final HashMap<String, Integer> depth = new HashMap<>();
+
+    int mark() {
+      return stack.size();
+    }
+
+    void push(String key) {
+      stack.add(key);
+      depth.merge(key, 1, Integer::sum);
+    }
+
+    void pushAll(Iterable<String> keys) {
+      for (String key : keys) {
+        push(key);
+      }
+    }
+
+    void popTo(int mark) {
+      while (stack.size() > mark) {
+        String key = stack.remove(stack.size() - 1);
+        int left = depth.get(key) - 1;
+        if (left <= 0) {
+          depth.remove(key);
+        } else {
+          depth.put(key, left);
+        }
+      }
+    }
+
+    boolean contains(String key) {
+      return depth.containsKey(key);
+    }
+
+    Set<String> snapshot() {
+      return depth.isEmpty() ? Set.of() : Set.copyOf(depth.keySet());
+    }
+  }
+
   /** Parent context of one variable occurrence. */
   private enum Parent {
     /** The occurrence is the whole expression in a body-like position. */
@@ -530,10 +593,10 @@ public final class DemandThunkElisionPass implements JstgPass {
           occs.add(new Occ(false, Parent.CAPTURED, null, -1, false, 0, true, Set.of()));
         }
       }
-      Set<String> shadow = new HashSet<>();
+      Scope shadow = new Scope();
       for (Binder a : c.args()) {
         if (a != null && a.id() != null) {
-          shadow.add(a.id().key());
+          shadow.push(a.id().key());
         }
       }
       collectOccs(c.body(), key, shadow, false, 0, true, Parent.OTHER, occs);
@@ -546,7 +609,13 @@ public final class DemandThunkElisionPass implements JstgPass {
     }
   }
 
-  private static void collectOccs(Expr e, String key, Set<String> shadow, boolean spine,
+  /**
+   * Collect occurrences of {@code key} in {@code e}. See Note [Scoped
+   * occurrence shadow]: {@code shadow} is caller-owned mutable scope state
+   * (push on entry, pop on exit); snapshots at hit sites carry exactly the
+   * members the old per-boundary copies did.
+   */
+  private static void collectOccs(Expr e, String key, Scope shadow, boolean spine,
       int ticks, boolean captured, Parent parent, List<Occ> occs) {
     if (e == null) {
       return;
@@ -554,14 +623,14 @@ public final class DemandThunkElisionPass implements JstgPass {
     if (e instanceof App a) {
       if (a.fun() != null && key.equals(a.fun().key()) && !shadow.contains(key)) {
         occs.add(new Occ(a.args().isEmpty(), captured ? Parent.CAPTURED : parent, a, -1,
-            spine && !captured, ticks, captured, Set.copyOf(shadow)));
+            spine && !captured, ticks, captured, shadow.snapshot()));
       }
       for (int i = 0; i < a.args().size(); i++) {
         Arg arg = a.args().get(i);
         if (arg instanceof VarArg v && v.id() != null
             && key.equals(v.id().key()) && !shadow.contains(key)) {
           occs.add(new Occ(false, Parent.CALL_ARG, a, i, spine && !captured, ticks,
-              captured, Set.copyOf(shadow)));
+              captured, shadow.snapshot()));
         }
       }
       return;
@@ -574,7 +643,7 @@ public final class DemandThunkElisionPass implements JstgPass {
         if (arg instanceof VarArg v && v.id() != null
             && key.equals(v.id().key()) && !shadow.contains(key)) {
           occs.add(new Occ(false, Parent.CAPTURED, null, -1, false, ticks, true,
-              Set.copyOf(shadow)));
+              shadow.snapshot()));
         }
       }
       return;
@@ -584,7 +653,7 @@ public final class DemandThunkElisionPass implements JstgPass {
         if (arg instanceof VarArg v && v.id() != null
             && key.equals(v.id().key()) && !shadow.contains(key)) {
           occs.add(new Occ(false, Parent.CAPTURED, null, -1, false, ticks, true,
-              Set.copyOf(shadow)));
+              shadow.snapshot()));
         }
       }
       return;
@@ -592,19 +661,21 @@ public final class DemandThunkElisionPass implements JstgPass {
     if (e instanceof CaseE c) {
       collectOccs(c.scrut(), key, shadow, spine, ticks, captured,
           captured ? Parent.CAPTURED : Parent.SCRUT, occs);
-      Set<String> inner = new HashSet<>(shadow);
+      int mark = shadow.mark();
       if (c.binder() != null && c.binder().id() != null) {
-        inner.add(c.binder().id().key());
+        shadow.push(c.binder().id().key());
       }
       for (Alt a : c.alts()) {
-        Set<String> alt = new HashSet<>(inner);
+        int alt = shadow.mark();
         for (Binder bd : a.binders()) {
           if (bd != null && bd.id() != null) {
-            alt.add(bd.id().key());
+            shadow.push(bd.id().key());
           }
         }
-        collectOccs(a.rhs(), key, alt, false, ticks, captured, Parent.OTHER, occs);
+        collectOccs(a.rhs(), key, shadow, false, ticks, captured, Parent.OTHER, occs);
+        shadow.popTo(alt);
       }
+      shadow.popTo(mark);
       return;
     }
     if (e instanceof LetE l) {
@@ -614,38 +685,41 @@ public final class DemandThunkElisionPass implements JstgPass {
           group.add(b.binder().id().key());
         }
       }
-      Set<String> rhsShadow = new HashSet<>(shadow);
+      int mark = shadow.mark();
       if (l.rec()) {
-        rhsShadow.addAll(group);
+        shadow.pushAll(group);
       }
       for (Bind b : l.binds()) {
         if (b.rhs() instanceof Closure cl) {
           for (Ident f : cl.free()) {
-            if (f != null && key.equals(f.key()) && !rhsShadow.contains(key)) {
+            if (f != null && key.equals(f.key()) && !shadow.contains(key)) {
               occs.add(new Occ(false, Parent.CAPTURED, null, -1, false, ticks, true,
-                  Set.copyOf(rhsShadow)));
+                  shadow.snapshot()));
             }
           }
-          Set<String> clShadow = new HashSet<>(rhsShadow);
+          int body = shadow.mark();
           for (Binder a : cl.args()) {
             if (a != null && a.id() != null) {
-              clShadow.add(a.id().key());
+              shadow.push(a.id().key());
             }
           }
-          collectOccs(cl.body(), key, clShadow, false, ticks, true, Parent.OTHER, occs);
+          collectOccs(cl.body(), key, shadow, false, ticks, true, Parent.OTHER, occs);
+          shadow.popTo(body);
         } else if (b.rhs() instanceof ConRhs cr) {
           for (Arg a : cr.args()) {
             if (a instanceof VarArg v && v.id() != null
-                && key.equals(v.id().key()) && !rhsShadow.contains(key)) {
+                && key.equals(v.id().key()) && !shadow.contains(key)) {
               occs.add(new Occ(false, Parent.CAPTURED, null, -1, false, ticks, true,
-                  Set.copyOf(rhsShadow)));
+                  shadow.snapshot()));
             }
           }
         }
       }
-      Set<String> bodyShadow = new HashSet<>(shadow);
-      bodyShadow.addAll(group);
-      collectOccs(l.body(), key, bodyShadow, spine, ticks, captured, Parent.OTHER, occs);
+      if (!l.rec()) {
+        shadow.pushAll(group);
+      }
+      collectOccs(l.body(), key, shadow, spine, ticks, captured, Parent.OTHER, occs);
+      shadow.popTo(mark);
       return;
     }
     if (e instanceof TickE t) {
@@ -656,7 +730,9 @@ public final class DemandThunkElisionPass implements JstgPass {
   /** True when {@code key} occurs free in {@code e} (shadow-aware). */
   private static boolean mentions(Expr e, String key, Set<String> shadow) {
     List<Occ> occs = new ArrayList<>();
-    collectOccs(e, key, shadow, false, 0, false, Parent.OTHER, occs);
+    Scope scope = new Scope();
+    scope.pushAll(shadow);
+    collectOccs(e, key, scope, false, 0, false, Parent.OTHER, occs);
     return !occs.isEmpty();
   }
 
@@ -838,24 +914,28 @@ public final class DemandThunkElisionPass implements JstgPass {
 
   // ------------------------------------------------------------- helpers
 
-  /** Local binder keys referenced free in {@code e}. */
+  /**
+   * Local binder keys referenced free in {@code e}. See Note [Scoped
+   * occurrence shadow]: the bound set threads the same scope discipline
+   * as the occurrence sweep.
+   */
   private static Set<String> freeVars(Expr e) {
     Set<String> out = new HashSet<>();
-    freeVarsInto(e, new HashSet<>(), out);
+    freeVarsInto(e, new Scope(), out);
     return out;
   }
 
-  private static void freeVarsInto(Expr e, Set<String> bound, Set<String> out) {
+  private static void freeVarsInto(Expr e, Scope scope, Set<String> out) {
     if (e == null) {
       return;
     }
     if (e instanceof App a) {
-      if (a.fun() != null && a.fun().isLocal() && !bound.contains(a.fun().key())) {
+      if (a.fun() != null && a.fun().isLocal() && !scope.contains(a.fun().key())) {
         out.add(a.fun().key());
       }
       for (Arg arg : a.args()) {
         if (arg instanceof VarArg v && v.id() != null && v.id().isLocal()
-            && !bound.contains(v.id().key())) {
+            && !scope.contains(v.id().key())) {
           out.add(v.id().key());
         }
       }
@@ -864,7 +944,7 @@ public final class DemandThunkElisionPass implements JstgPass {
     if (e instanceof ConE c) {
       for (Arg arg : c.args()) {
         if (arg instanceof VarArg v && v.id() != null && v.id().isLocal()
-            && !bound.contains(v.id().key())) {
+            && !scope.contains(v.id().key())) {
           out.add(v.id().key());
         }
       }
@@ -873,7 +953,7 @@ public final class DemandThunkElisionPass implements JstgPass {
     if (e instanceof OpE o) {
       for (Arg arg : o.args()) {
         if (arg instanceof VarArg v && v.id() != null && v.id().isLocal()
-            && !bound.contains(v.id().key())) {
+            && !scope.contains(v.id().key())) {
           out.add(v.id().key());
         }
       }
@@ -883,60 +963,65 @@ public final class DemandThunkElisionPass implements JstgPass {
       return;
     }
     if (e instanceof CaseE c) {
-      freeVarsInto(c.scrut(), bound, out);
-      Set<String> inner = new HashSet<>(bound);
+      freeVarsInto(c.scrut(), scope, out);
+      int mark = scope.mark();
       if (c.binder() != null && c.binder().id() != null) {
-        inner.add(c.binder().id().key());
+        scope.push(c.binder().id().key());
       }
       for (Alt a : c.alts()) {
-        Set<String> alt = new HashSet<>(inner);
+        int alt = scope.mark();
         for (Binder bd : a.binders()) {
           if (bd != null && bd.id() != null) {
-            alt.add(bd.id().key());
+            scope.push(bd.id().key());
           }
         }
-        freeVarsInto(a.rhs(), alt, out);
+        freeVarsInto(a.rhs(), scope, out);
+        scope.popTo(alt);
       }
+      scope.popTo(mark);
       return;
     }
     if (e instanceof LetE l) {
-      Set<String> rhsBound = new HashSet<>(bound);
+      int mark = scope.mark();
       if (l.rec()) {
         for (Bind b : l.binds()) {
           if (b.binder() != null && b.binder().id() != null) {
-            rhsBound.add(b.binder().id().key());
+            scope.push(b.binder().id().key());
           }
         }
       }
       for (Bind b : l.binds()) {
         if (b.rhs() instanceof Closure cl) {
-          Set<String> clBound = new HashSet<>(rhsBound);
+          int body = scope.mark();
           for (Binder a : cl.args()) {
             if (a != null && a.id() != null) {
-              clBound.add(a.id().key());
+              scope.push(a.id().key());
             }
           }
-          freeVarsInto(cl.body(), clBound, out);
+          freeVarsInto(cl.body(), scope, out);
+          scope.popTo(body);
         } else if (b.rhs() instanceof ConRhs cr) {
           for (Arg arg : cr.args()) {
             if (arg instanceof VarArg v && v.id() != null && v.id().isLocal()
-                && !rhsBound.contains(v.id().key())) {
+                && !scope.contains(v.id().key())) {
               out.add(v.id().key());
             }
           }
         }
       }
-      Set<String> bodyBound = new HashSet<>(bound);
-      for (Bind b : l.binds()) {
-        if (b.binder() != null && b.binder().id() != null) {
-          bodyBound.add(b.binder().id().key());
+      if (!l.rec()) {
+        for (Bind b : l.binds()) {
+          if (b.binder() != null && b.binder().id() != null) {
+            scope.push(b.binder().id().key());
+          }
         }
       }
-      freeVarsInto(l.body(), bodyBound, out);
+      freeVarsInto(l.body(), scope, out);
+      scope.popTo(mark);
       return;
     }
     if (e instanceof TickE t) {
-      freeVarsInto(t.body(), bound, out);
+      freeVarsInto(t.body(), scope, out);
     }
   }
 
