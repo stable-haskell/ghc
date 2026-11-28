@@ -195,22 +195,89 @@ public final class RegionEscapeLowering {
   }
 
   /**
+   * Note [Union freshness scope]
+   * ~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+   * Fresh names minted while rewriting one {@code let} group must avoid the
+   * document-level taken set plus the group's own keys plus names minted
+   * earlier in the same stage. The old code copied the document-level set
+   * (tens of thousands of keys on real modules) once per group in
+   * {@code rewriteLet}, {@code inlineLocalClosures}, and
+   * {@code scalarizeJoins}: O(groups x docKeys) total, which dominates
+   * {@code Codegen} wall time on binder-heavy modules. {@link FreshScope}
+   * answers the same union membership over the shared read-only sets plus a
+   * small per-stage minted set, so one group costs O(its own keys). Each
+   * stage still mints into its own set (as the old per-stage copies did),
+   * and mint order is unchanged (first fit over {@code name},
+   * {@code name$v0}, ...), so minted names -- and hence every rewritten
+   * document -- are identical. The document-level taken set only ever
+   * gains freshly minted keys: every other key of a rewritten group was
+   * already taken (it came from the input document, whose keys were all
+   * collected up front, or was minted by an earlier group and propagated
+   * then), so the post-rewrite re-walk plus re-add of the whole group is
+   * replaced by draining just the minted keys. The same holds for
+   * {@code rewriteDoc}'s top-level loop: {@code rewriteClosureBody} drains
+   * every minted key into {@code taken} as it goes, so re-adding the whole
+   * rewritten closure afterwards is a set-wise no-op and is skipped.
+   */
+  private static final class FreshScope {
+    private final Set<String> outer;
+    private final Set<String> local;
+    private final Set<String> minted = new LinkedHashSet<>();
+
+    FreshScope(Set<String> outer, Set<String> local) {
+      this.outer = outer;
+      this.local = local;
+    }
+
+    boolean contains(String key) {
+      return minted.contains(key) || local.contains(key) || outer.contains(key);
+    }
+
+    void add(String key) {
+      minted.add(key);
+    }
+
+    void drainMintedInto(Set<String> out) {
+      out.addAll(minted);
+    }
+  }
+
+  /**
    * The single {@code Codegen} hook: total JSTG-to-JSTG rewrite of one
    * {@code let} group. Returns the input unchanged when disabled, on any
    * refusal, or on any internal inconsistency (never throws).
+   *
+   * <p>See Note [Union freshness scope].
    */
   public static LetE rewriteLet(
       LetE let, Map<String, Constructor> ctors, Set<String> avoid) {
+    return rewriteLet(let, ctors, avoid, null);
+  }
+
+  private static LetE rewriteLet(
+      LetE let, Map<String, Constructor> ctors, Set<String> avoid, Set<String> mintedOut) {
     if (!isEnabled()) {
       return let;
     }
     try {
-      Set<String> base = new LinkedHashSet<>(avoid);
-      base.addAll(keysOfLet(let));
-      LetE out = inlineLocalClosures(let, base);
-      out = scalarizeJoins(out, ctors, base);
+      // One scope per stage: each stage mints into its own set (as the old
+      // per-stage set copies did), so mint sequences -- and hence output
+      // bytes -- are unchanged. See Note [Union freshness scope].
+      Set<String> letKeys = keysOfLet(let);
+      FreshScope inlineScope = new FreshScope(avoid, letKeys);
+      LetE out = inlineLocalClosures(let, inlineScope);
+      FreshScope scalarScope = new FreshScope(avoid, letKeys);
+      out = scalarizeJoins(out, ctors, scalarScope);
       out = foldLetCons(out, ctors);
       out = foldConCases(out, ctors);
+      if (mintedOut != null) {
+        // Propagate only freshly minted keys to the document-level taken
+        // set: every other key of the rewritten group was already taken
+        // (see Note [Union freshness scope]), so the old full-group
+        // re-walk plus re-add is pure overhead.
+        inlineScope.drainMintedInto(mintedOut);
+        scalarScope.drainMintedInto(mintedOut);
+      }
       return out;
     } catch (Bail b) {
       return let;
@@ -259,7 +326,11 @@ public final class RegionEscapeLowering {
               Closure nc = rewriteClosureBody(cl, ctors, taken);
               gchanged |= nc != cl;
               binds.add(nc == cl ? b : new Bind(b.binder(), nc));
-              taken.addAll(keysOfClosure(nc));
+              // No full re-walk here: every key of the rewritten closure is
+              // already taken (input keys via collectDocKeys above, minted
+              // keys drained per let group inside rewriteClosureBody), so
+              // re-adding the whole closure is pure overhead. See Note
+              // [Union freshness scope].
             } else {
               binds.add(b);
             }
@@ -304,19 +375,6 @@ public final class RegionEscapeLowering {
         }
       }
     }
-    return out;
-  }
-
-  /** Every binder, free-variable, and constructor key in one closure. */
-  private static Set<String> keysOfClosure(Closure cl) {
-    Set<String> out = new LinkedHashSet<>();
-    for (Ident v : cl.free()) {
-      out.add(v.key());
-    }
-    for (Binder a : cl.args()) {
-      out.add(a.id().key());
-    }
-    collectKeys(cl.body(), out);
     return out;
   }
 
@@ -368,8 +426,9 @@ public final class RegionEscapeLowering {
         return ch ? new CaseE(s, c.binder(), c.altType(), List.copyOf(alts)) : e;
       }
       case LetE l -> {
-        LetE rw = rewriteLet(l, ctors, taken);
-        taken.addAll(keysOfLet(rw));
+        Set<String> minted = new LinkedHashSet<>();
+        LetE rw = rewriteLet(l, ctors, taken, minted);
+        taken.addAll(minted);
         List<Bind> binds = new ArrayList<>(rw.binds().size());
         boolean ch = rw != l;
         for (Bind b : rw.binds()) {
@@ -401,20 +460,6 @@ public final class RegionEscapeLowering {
     m.put("ns", "v");
     m.put("unit", "u");
     return new Ident(ghcjvm.rts.Json.render(m), "binding", "u", null, "v", name, null, 0);
-  }
-
-  /** Fresh name absent from {@code taken}, derived deterministically. */
-  private static String freshName(String base, Set<String> taken) {
-    if (!taken.contains(base)) {
-      return base;
-    }
-    for (int i = 0; i < 1000; i++) {
-      String cand = base + "$v" + i;
-      if (!taken.contains(cand)) {
-        return cand;
-      }
-    }
-    throw new Bail("fresh-name exhaustion for " + base);
   }
 
   /** Every binder and identifier key in a {@code let} subtree. */
@@ -1777,16 +1822,16 @@ public final class RegionEscapeLowering {
     return true;
   }
 
-  private static Ident takeFresh(String name, Set<String> taken) {
+  private static Ident takeFresh(String name, FreshScope scope) {
     Ident id = freshIdent(name);
-    if (!taken.contains(id.key())) {
-      taken.add(id.key());
+    if (!scope.contains(id.key())) {
+      scope.add(id.key());
       return id;
     }
     for (int i = 0; i < 1000; i++) {
       Ident alt = freshIdent(name + "$v" + i);
-      if (!taken.contains(alt.key())) {
-        taken.add(alt.key());
+      if (!scope.contains(alt.key())) {
+        scope.add(alt.key());
         return alt;
       }
     }
@@ -1850,6 +1895,11 @@ public final class RegionEscapeLowering {
    * formals into tag+field formals across all same-group jumps.
    */
   static LetE scalarizeJoins(LetE let, Map<String, Constructor> ctors, Set<String> avoid) {
+    return scalarizeJoins(let, ctors, new FreshScope(avoid, Set.of()));
+  }
+
+  // See Note [Union freshness scope].
+  private static LetE scalarizeJoins(LetE let, Map<String, Constructor> ctors, FreshScope scope) {
     if (!let.noEscape() || let.binds().isEmpty()) {
       return let;
     }
@@ -1881,7 +1931,6 @@ public final class RegionEscapeLowering {
       roots.add(cl.body());
     }
     roots.add(let.body());
-    Set<String> taken = new LinkedHashSet<>(avoid);
     Map<String, JoinRewrite> rewrites = new LinkedHashMap<>();
     for (int ji = 0; ji < binds.size(); ji++) {
       Bind b = binds.get(ji);
@@ -1974,7 +2023,7 @@ public final class RegionEscapeLowering {
       if (kept.isEmpty()) {
         continue;
       }
-      JoinRewrite rw = buildJoinRewrite(cl, joinIdxOf(binds, joinKey), kept, taken);
+      JoinRewrite rw = buildJoinRewrite(cl, joinIdxOf(binds, joinKey), kept, scope);
       if (!rw.params().isEmpty()) {
         rewrites.put(joinKey, rw);
       }
@@ -2126,7 +2175,7 @@ public final class RegionEscapeLowering {
   private record GroupRewrite(Map<String, JoinRewrite> joins) {}
 
   private static JoinRewrite buildJoinRewrite(Closure cl, int joinIdx,
-      Map<Integer, CandParam> kept, Set<String> taken) {
+      Map<Integer, CandParam> kept, FreshScope taken) {
     List<Binder> newFormals = new ArrayList<>();
     Map<CandParam, List<Ident>> fieldIdents = new IdentityHashMap<>();
     Map<CandParam, Ident> tagIdents = new IdentityHashMap<>();
@@ -2602,6 +2651,11 @@ public final class RegionEscapeLowering {
    * sites) and drop the bind. Dead (never-called) closures drop outright.
    */
   static LetE inlineLocalClosures(LetE let, Set<String> avoid) {
+    return inlineLocalClosures(let, new FreshScope(avoid, keysOfLet(let)));
+  }
+
+  // See Note [Union freshness scope].
+  private static LetE inlineLocalClosures(LetE let, FreshScope scope) {
     if (let.noEscape() || let.rec()) {
       return let;
     }
@@ -2611,8 +2665,6 @@ public final class RegionEscapeLowering {
     List<Bind> binds = let.binds();
     List<Bind> laterFinal = new ArrayList<>();
     Expr bodyFinal = let.body();
-    Set<String> scopeTaken = new LinkedHashSet<>(avoid);
-    scopeTaken.addAll(keysOfLet(let));
     long inlined = 0;
     for (int i = binds.size() - 1; i >= 0; i--) {
       Bind b = binds.get(i);
@@ -2695,7 +2747,7 @@ public final class RegionEscapeLowering {
           if (callArgs.contains(en.getKey())) {
             throw new Bail("call argument captures closure binder");
           }
-          Ident fresh = takeFresh(en.getValue().name() + "$inl" + siteIdx, scopeTaken);
+          Ident fresh = takeFresh(en.getValue().name() + "$inl" + siteIdx, scope);
           renames.put(en.getKey(), fresh);
         }
         Expr inlinedBody = renameKeys(cl.body(), renames);
