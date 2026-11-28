@@ -193,6 +193,7 @@ module GhcJvm.Frontend.PureThSplice
   , hasDanglingPaste
   , applyTokenPaste
   , maskHaskellLexemes
+  , maskInertQuoteRegions
   , maxCppExpandDepth
   , maxCppExpandBytes
   , isVariadicParams
@@ -567,6 +568,197 @@ stripSandboxedDeps = go Nothing
       ('"' : ds) -> Just (reverse acc, ds)
       (d : ds) -> lexDepLit (d : acc) ds
 
+-- | Blank inert quotation bodies and declaration binders: quotation
+-- payloads (@[| |]@, @[e| |]@, @[d| |]@, @[t| |]@, @[p| |]@,
+-- @[|| ||]@) and binding occurrences can never execute at compile
+-- time, so the banned-table scan only sees regions the oracle
+-- actually evaluates while expanding splices (mirrors
+-- @PureThQuoteMask#maskInertQuoteRegions@).
+-- See Note [PureTH Slice 3 splice shapes].
+maskInertQuoteRegions :: String -> String
+maskInertQuoteRegions = maskDeclarationBinders . maskQuoteBodies
+
+-- | Copy the source with bracket-kind quotation bodies blanked
+-- (mirrors @maskQuoteBodies@). Nested executable splices stay
+-- verbatim; an unclosed quotation stays visible (fail closed).
+maskQuoteBodies :: String -> String
+maskQuoteBodies [] = []
+maskQuoteBodies s@('[' : after) =
+  case quoteKindOpen s of
+    Just (open, inner) ->
+      case blankQuoteBody inner (closerFor open) of
+        Just (body, rest) -> open ++ body ++ maskQuoteBodies rest
+        Nothing -> s
+    Nothing -> '[' : maskQuoteBodies after
+maskQuoteBodies (c : rest) = c : maskQuoteBodies rest
+
+-- | The bracket-kind quotation opener at the head (@[|@, @[e|@,
+-- @[d|@, @[t|@, @[p|@, @[||@), with the remaining input (mirrors
+-- @quoteKindOpenAt@). Named quasi-quoters are not bracket kinds.
+quoteKindOpen :: String -> Maybe (String, String)
+quoteKindOpen ('[' : '|' : '|' : after) = Just ("[||", after)
+quoteKindOpen ('[' : '|' : after) = Just ("[|", after)
+quoteKindOpen ('[' : k : '|' : after)
+  | k == 'e' || k == 'd' || k == 't' || k == 'p' =
+      Just (['[', k, '|'], after)
+quoteKindOpen _other = Nothing
+
+-- | The closer for a bracket-kind opener (mirrors the Java closer
+-- selection).
+closerFor :: String -> String
+closerFor "[||" = "||]"
+closerFor _other = "|]"
+
+-- | Blank one quotation body up to (and past) the closer (mirrors
+-- @blankQuoteBodyInto@): nested executable positions stay verbatim,
+-- everything else blanks with newlines preserved. 'Nothing' when no
+-- closer follows.
+blankQuoteBody :: String -> String -> Maybe (String, String)
+blankQuoteBody [] _closer = Nothing
+blankQuoteBody s closer
+  | closer `isPrefixOf` s = Just (closer, drop (length closer) s)
+blankQuoteBody s@('$' : '(' : _) closer =
+  spliceRest (copyBalancedSplice s) closer
+blankQuoteBody s@('$' : '$' : '(' : _) closer =
+  spliceRest (copyBalancedSplice s) closer
+blankQuoteBody ('$' : c : rest) closer
+  | isSpliceNameStart c =
+      let (name, after) = span isSpliceNameChar (c : rest)
+      in case blankQuoteBody after closer of
+           Nothing -> Nothing
+           Just (body, tailAfter) ->
+             Just (('$' : name) ++ body, tailAfter)
+blankQuoteBody s@('[' : _) closer =
+  case quoteKindOpen s of
+    Just (open, inner) ->
+      case blankQuoteBody inner (closerFor open) of
+        Nothing -> Nothing
+        Just (body, rest) ->
+          case blankQuoteBody rest closer of
+            Nothing -> Nothing
+            Just (outer, tailAfter) ->
+              Just (open ++ body ++ outer, tailAfter)
+    Nothing ->
+      case namedQuoterOpen s of
+        Just (open, after) ->
+          case blankQuoteBody after closer of
+            Nothing -> Nothing
+            Just (body, tailAfter) ->
+              Just (open ++ body, tailAfter)
+        Nothing -> blankRest s closer
+blankQuoteBody s closer = blankRest s closer
+
+-- | Blank one body character (newline-preserving) and continue
+-- (mirrors the character fallback in @blankQuoteBodyInto@).
+blankRest :: String -> String -> Maybe (String, String)
+blankRest [] _closer = Nothing
+blankRest (c : rest) closer =
+  case blankQuoteBody rest closer of
+    Nothing -> Nothing
+    Just (body, tailAfter) ->
+      Just ((if c == '\n' then '\n' else ' ') : body, tailAfter)
+
+-- | Continue a quotation body past a verbatim nested splice
+-- (mirrors the balanced-splice branches).
+spliceRest :: Maybe (String, String) -> String -> Maybe (String, String)
+spliceRest Nothing _closer = Nothing
+spliceRest (Just (copied, rest)) closer =
+  case blankQuoteBody rest closer of
+    Nothing -> Nothing
+    Just (body, tailAfter) -> Just (copied ++ body, tailAfter)
+
+-- | Copy a balanced @$(...)@ / @$$(...)@ splice at the head verbatim
+-- (mirrors @copyBalancedSplice@). 'Nothing' when unbalanced.
+copyBalancedSplice :: String -> Maybe (String, String)
+copyBalancedSplice = go (0 :: Int) []
+  where
+    go _ _ [] = Nothing
+    go depth acc (c : rest)
+      | c == '(' = go (depth + 1) (c : acc) rest
+      | c == ')' =
+          if depth == 1
+            then Just (reverse (c : acc), rest)
+            else go (depth - 1) (c : acc) rest
+      | otherwise = go depth (c : acc) rest
+
+-- | The named quasi-quote opener at the head (@[name|@, quote kinds
+-- excluded), with the remaining input (mirrors @namedQuoterOpenAt@).
+namedQuoterOpen :: String -> Maybe (String, String)
+namedQuoterOpen ('[' : rest) = case spanQuoter rest of
+  Just (name, after)
+    | name `elem` quoteKinds -> Nothing
+    | otherwise -> Just ("[" ++ name ++ "|", after)
+  Nothing -> Nothing
+namedQuoterOpen _other = Nothing
+
+-- | Continuation character of a single-dollar splice name: a name
+-- start, a digit, or a prime (mirrors @isSpliceNameChar@ in
+-- @PureThQuoteMask@).
+isSpliceNameChar :: Char -> Bool
+isSpliceNameChar c =
+  isSpliceNameStart c || (c >= '0' && c <= '9') || c == '\''
+
+-- | Horizontal blank characters (mirrors @isGateBlank@: newlines
+-- delimit binder lines).
+isGateBlank :: Char -> Bool
+isGateBlank c = c == ' ' || c == '\t' || c == '\r'
+
+-- | Blank type/class declaration binders line by line (mirrors
+-- @maskDeclarationBinders@). Newlines are preserved, so inputs
+-- without binders pass through byte-identical.
+maskDeclarationBinders :: String -> String
+maskDeclarationBinders [] = []
+maskDeclarationBinders s = case break (== '\n') s of
+  (line, []) -> maskBinderOnLine line
+  (line, _nl : rest) ->
+    maskBinderOnLine line ++ "\n" ++ maskDeclarationBinders rest
+
+-- | Blank the declaration binder on one line, if any (mirrors
+-- @maskBinderOnLine@). Only the binder on a leading @class@ /
+-- @data@ / @newtype@ / @type@ (or @data family@ / @type family@)
+-- declaration line blanks; @data instance@ / @type instance@ bind
+-- nothing. Every use stays visible.
+maskBinderOnLine :: String -> String
+maskBinderOnLine line =
+  let (blanks, rest) = span isGateBlank line
+  in case binderKeyword rest of
+       Nothing -> line
+       Just (kw, afterKw) ->
+         let (gap, afterGap) = span isGateBlank afterKw
+             prefix = blanks ++ kw ++ gap
+         in if kw == "data" || kw == "type"
+              then case span isSpliceNameChar afterGap of
+                     ("instance", _) -> line
+                     ("family", afterFam) ->
+                       let (gap2, afterGap2) = span isGateBlank afterFam
+                       in blankBinder line (prefix ++ "family" ++ gap2) afterGap2
+                     _other -> blankBinder line prefix afterGap
+              else blankBinder line prefix afterGap
+
+-- | Blank the binder name at the head of the remainder, preserving
+-- the line prefix and suffix (mirrors the binder blanking tail).
+blankBinder :: String -> String -> String -> String
+blankBinder full prefix rest =
+  let (name, suffix) = span isSpliceNameChar rest
+  in case name of
+       (c : _)
+         | isSpliceNameStart c ->
+             prefix ++ replicate (length name) ' ' ++ suffix
+       _other -> full
+
+-- | A declaration-binder keyword at the head, with the remaining
+-- input (mirrors @binderKeywordAt@).
+binderKeyword :: String -> Maybe (String, String)
+binderKeyword s =
+  case [kw | kw <- ["class", "data", "newtype", "type"],
+             kw `isPrefixOf` s,
+             binderBoundary (drop (length kw) s)] of
+    (kw : _) -> Just (kw, drop (length kw) s)
+    [] -> Nothing
+  where
+    binderBoundary [] = True
+    binderBoundary (c : _) = not (isSpliceNameChar c)
+
 -- Note [PureTH splice-scoped admission]
 -- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 -- The impurity scan used to fire on banned tokens anywhere in the
@@ -647,10 +839,14 @@ findImpurityWithEnvDefines predefined source = case cppErrorOf predefined [] sou
     -- verdict-for-verdict. Sandboxed dependency registrations blank
     -- on the unmasked source first: the Slice 11 mask blanks string
     -- quotes, so stripping after expansion could never match (the
-    -- Slice 6 regression Slice 13 repairs).
+    -- Slice 6 regression Slice 13 repairs). Quotation bodies and
+    -- declaration binders blank last: they can never execute at
+    -- compile time, so the banned table only sees regions the oracle
+    -- actually evaluates (mirrors @PureThQuoteMask#maskInertQuoteRegions@).
     -- See Note [PureTH Slice 6 quasiquote directions and header defines].
     -- See Note [PureTH Slice 13 radix literals, short-circuit, and decl splices].
-    gate = expandCppForGateEnv predefined (stripSandboxedDeps source)
+    gate = maskInertQuoteRegions
+      (expandCppForGateEnv predefined (stripSandboxedDeps source))
 
 -- | Ill-scoped splice shapes (See Note [PureTH Slice 3 splice shapes]):
 -- the empty splice and the unclosed quasi-quote. Neither occurs in a

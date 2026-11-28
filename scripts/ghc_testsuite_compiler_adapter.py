@@ -477,6 +477,40 @@ def _query_native(option: str, target: NativeTarget) -> str:
     raise AdapterError(f'unsupported target query {option!r}; no host package/libdir fallback')
 
 
+def _is_language_toggle(arg: str) -> bool:
+    """Whether ``arg`` is a GHC ``-X`` language toggle the pinned frontend validates.
+
+    Exactly ``-X<Name>`` / ``-XNo<Name>`` with a leading uppercase
+    letter (character-class scan, so no trailing-newline smuggling): every
+    upstream ``th/`` / ``quotes/`` / ``quasiquotation/`` member carries
+    one via ``extra_hc_opts``. The uppercase gate keeps JVM-style
+    ``-Xss`` / ``-Xmx`` shapes (and bare ``-X``) on the refusal path.
+    The degenerate ``-XNo`` (disabling prefix with no remainder)
+    refuses too. Anything else toggle-shaped rides: the pinned
+    real-GHC frontend validates the named extension loudly (an unknown
+    name is a deterministic frontend error, never a silent default).
+    """
+    if len(arg) < 3 or not arg.startswith("-X"):
+        return False
+    if not ("A" <= arg[2] <= "Z"):
+        return False
+    for ch in arg[3:]:
+        if not ("a" <= ch <= "z" or "A" <= ch <= "Z" or "0" <= ch <= "9"
+                or ch in "_'"):
+            return False
+    if arg[2:] == "No":
+        return False
+    return True
+
+
+# The one boot support library the pinned frontend already resolves:
+# every upstream ``th/`` / ``quotes/`` member carries ``-package
+# template-haskell`` via ``extra_hc_opts``. Any other ``-package``
+# value (or a missing value) still refuses, exactly like the
+# pre-existing bare-``-package`` pin.
+_BLESSED_PACKAGE = "template-haskell"
+
+
 def compile_arguments(argv: list[str]) -> list[str]:
     """Translate structural link mode only; never drop an explicit GHC flag.
 
@@ -485,8 +519,14 @@ def compile_arguments(argv: list[str]) -> list[str]:
     HIE-dump spelling) ride verbatim to the installed native CLI --
     the pinned real-GHC frontend validates them loudly (typecheck-only
     success with no documents, ``.hie`` files written and validated).
-    Deliberately no generic namespace escape: spelling variants such
-    as ``-dcore-lint=yes`` or ``-ddump-simpl`` still refuse here (see
+    GHC ``-X`` language toggles (``-X<Name>`` / ``-XNo<Name>``, leading
+    uppercase) and exactly ``-package template-haskell`` ride verbatim
+    too: every upstream ``th/`` / ``quotes/`` / ``quasiquotation/``
+    member carries them via ``extra_hc_opts``, and the pinned frontend
+    validates both loudly. Deliberately no generic namespace escape:
+    spelling variants such as ``-dcore-lint=yes`` or ``-ddump-simpl``,
+    JVM-style ``-Xss`` / ``-Xmx``, and any other ``-package`` value
+    still refuse here (see
     ``test_lint_spelling_variants_are_not_a_generic_ghc_argument_escape``),
     exactly like the pre-existing ``-dcore-lint``/``-v0`` exact entries.
     """
@@ -514,6 +554,16 @@ def compile_arguments(argv: list[str]) -> list[str]:
         elif arg in ('-fno-code', '-fwrite-ide-info',
                      '-fvalidate-ide-info', '-ddump-hie'):
             forwarded.append(arg)  # exact hiefile spellings; real GHC validates
+        elif _is_language_toggle(arg):
+            forwarded.append(arg)  # GHC language toggle; pinned frontend validates
+        elif arg == '-package':
+            index += 1
+            if index >= len(argv) or argv[index] != _BLESSED_PACKAGE:
+                raise AdapterError(
+                    'unsupported -package value %r; only -package %s rides'
+                    % (argv[index] if index < len(argv) else None,
+                       _BLESSED_PACKAGE))
+            forwarded.extend([arg, argv[index]])
         elif arg.startswith('-'):
             raise AdapterError(f'unsupported compiler flag {arg!r}; not dropped or translated')
         elif arg.endswith('.hs') and not any(c in arg for c in '\0\r\n'):

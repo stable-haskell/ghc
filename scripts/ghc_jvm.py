@@ -1922,11 +1922,235 @@ def _pureth_strip_sandboxed_deps(source: str) -> str:
     return "".join(out)
 
 
+# Note [PureTH quote-mask parity]
+# ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+# Quotation payloads (``[| |]``, ``[e| |]``, ``[d| |]``, ``[t| |]``,
+# ``[p| |]``, ``[|| ||]``) and type/class declaration binders can never
+# execute at compile time, so the banned-table scan only sees regions
+# the oracle actually evaluates while expanding splices -- exactly the
+# ``PureThQuoteMask`` masking the in-JVM lane applies.
+# See Note [PureTH Slice 3 splice shapes] in the frontend hook.
+# This cold lane
+# documents the raw-text boundary (no CPP expansion, unlike the Java
+# and Haskell lanes), so the mask runs on the dependency-stripped raw
+# source: a ``[d|`` opener inside a string literal would over-blank,
+# exactly as scanning the raw source can already over-trigger toward a
+# scan -- both stay on the refusal side, never toward a wrong
+# admission, and the parity sweep in
+# ``tests/foundation/test_pixel_th_next_cluster_triad.py`` pins
+# file-by-file agreement with the Java lane over the real corpus.
+def _pureth_is_splice_name_start(ch: str) -> bool:
+    """First character of a single-dollar splice name (mirrors
+    ``isSpliceNameStart`` in ``PureThQuoteMask``)."""
+    return ("a" <= ch <= "z" or "A" <= ch <= "Z" or ch == "_")
+
+
+def _pureth_is_splice_name_char(ch: str) -> bool:
+    """Continuation character of a single-dollar splice name (mirrors
+    ``isSpliceNameChar`` in ``PureThQuoteMask``)."""
+    return _pureth_is_splice_name_start(ch) or "0" <= ch <= "9" or ch == "'"
+
+
+def _pureth_is_gate_blank(ch: str) -> bool:
+    """Horizontal blank characters (mirrors ``isGateBlank``: newlines
+    delimit binder lines)."""
+    return ch in " \t\r"
+
+
+def _pureth_quote_kind_open_at(gate: str, at: int, end: int) -> str | None:
+    """Bracket-kind quotation opener at ``at`` (``[|``, ``[e|``,
+    ``[d|``, ``[t|``, ``[p|``, ``[||``), or ``None`` (mirrors
+    ``quoteKindOpenAt``)."""
+    if at + 1 >= end or gate[at] != "[":
+        return None
+    if gate[at + 1] == "|":
+        if at + 2 < end and gate[at + 2] == "|":
+            return "[||"
+        return "[|"
+    if at + 2 < end and gate[at + 2] == "|" and gate[at + 1] in "edtp":
+        return gate[at:at + 3]
+    return None
+
+
+def _pureth_named_quoter_open_at(gate: str, at: int, end: int) -> str | None:
+    """Named quasi-quote opener at ``at`` (``[name|``, quote kinds
+    excluded), or ``None`` (mirrors ``namedQuoterOpenAt``)."""
+    if at >= end or gate[at] != "[" or at + 1 >= end:
+        return None
+    nxt = gate[at + 1]
+    if not ("a" <= nxt <= "z" or "A" <= nxt <= "Z"):
+        return None
+    k = at + 2
+    while k < end and (("a" <= gate[k] <= "z" or "A" <= gate[k] <= "Z")
+                       or "0" <= gate[k] <= "9" or gate[k] in "_'"):
+        k += 1
+    if k >= end or gate[k] != "|":
+        return None
+    if gate[at + 1:k] in ("e", "d", "t", "p"):
+        return None
+    return gate[at:k + 1]
+
+
+def _pureth_copy_balanced_splice(gate: str, at: int, end: int,
+                                 out: list[str]) -> int:
+    """Copy a balanced ``$(...)`` / ``$$(...)`` splice opening at
+    ``at`` verbatim; return the index just past the balancing paren,
+    or ``-1`` when unbalanced (mirrors ``copyBalancedSplice``)."""
+    depth = 0
+    i = at
+    while i < end:
+        c = gate[i]
+        out.append(c)
+        i += 1
+        if c == "(":
+            depth += 1
+        elif c == ")":
+            depth -= 1
+            if depth == 0:
+                return i
+    return -1
+
+
+def _pureth_blank_quote_body_into(gate: str, at: int, end: int, closer: str,
+                                  body: list[str]) -> int:
+    """Blank one quotation body up to (and past) ``closer`` into
+    ``body``; nested executable positions stay verbatim, everything
+    else blanks with newlines preserved. Return the index just past
+    ``closer``, or ``-1`` when no closer follows (mirrors
+    ``blankQuoteBodyInto``)."""
+    i = at
+    while i < end:
+        if gate.startswith(closer, i):
+            body.append(closer)
+            return i + len(closer)
+        c = gate[i]
+        if c == "$" and i + 1 < end and gate[i + 1] == "(":
+            after = _pureth_copy_balanced_splice(gate, i, end, body)
+            if after < 0:
+                return -1
+            i = after
+            continue
+        if c == "$" and gate.startswith("$(", i + 1):
+            after = _pureth_copy_balanced_splice(gate, i, end, body)
+            if after < 0:
+                return -1
+            i = after
+            continue
+        if c == "$" and i + 1 < end and _pureth_is_splice_name_start(gate[i + 1]):
+            j = i + 1
+            body.append("$")
+            while j < end and _pureth_is_splice_name_char(gate[j]):
+                body.append(gate[j])
+                j += 1
+            i = j
+            continue
+        opener = _pureth_quote_kind_open_at(gate, i, end)
+        if opener is not None:
+            nested_closer = "||]" if opener == "[||" else "|]"
+            nested: list[str] = []
+            after = _pureth_blank_quote_body_into(gate, i + len(opener), end,
+                                                  nested_closer, nested)
+            if after < 0:
+                return -1
+            body.append(opener)
+            body.extend(nested)
+            i = after
+            continue
+        named = _pureth_named_quoter_open_at(gate, i, end)
+        if named is not None:
+            body.append(named)
+            i += len(named)
+            continue
+        body.append("\n" if c == "\n" else " ")
+        i += 1
+    return -1
+
+
+def _pureth_mask_quote_bodies(gate: str) -> str:
+    """Copy ``gate`` with bracket-kind quotation bodies blanked
+    (mirrors ``maskQuoteBodies``)."""
+    out: list[str] = []
+    i, end = 0, len(gate)
+    while i < end:
+        opener = _pureth_quote_kind_open_at(gate, i, end)
+        if opener is None:
+            out.append(gate[i])
+            i += 1
+            continue
+        closer = "||]" if opener == "[||" else "|]"
+        body: list[str] = []
+        after = _pureth_blank_quote_body_into(gate, i + len(opener), end,
+                                              closer, body)
+        if after < 0:
+            out.append(gate[i:end])
+            return "".join(out)
+        out.append(opener)
+        out.extend(body)
+        i = after
+    return "".join(out)
+
+
+def _pureth_mask_declaration_binders(gate: str) -> str:
+    """Blank type/class declaration binders line by line (mirrors
+    ``maskDeclarationBinders``)."""
+    out: list[str] = []
+    for line in gate.split("\n"):
+        out.append(_pureth_mask_binder_on_line(line))
+    return "\n".join(out)
+
+
+def _pureth_mask_binder_on_line(line: str) -> str:
+    """Blank the declaration binder on one line, if any (mirrors
+    ``maskBinderOnLine``)."""
+    stop = len(line)
+    i = 0
+    while i < stop and _pureth_is_gate_blank(line[i]):
+        i += 1
+    keyword = None
+    for cand in ("class", "data", "newtype", "type"):
+        if line.startswith(cand, i) and (i + len(cand) == stop
+                                         or not _pureth_is_splice_name_char(
+                                             line[i + len(cand)])):
+            keyword = cand
+            break
+    if keyword is None:
+        return line
+    j = i + len(keyword)
+    while j < stop and _pureth_is_gate_blank(line[j]):
+        j += 1
+    if keyword in ("data", "type"):
+        k = j
+        while k < stop and _pureth_is_splice_name_char(line[k]):
+            k += 1
+        word = line[j:k]
+        if word == "instance":
+            return line
+        if word == "family":
+            j = k
+            while j < stop and _pureth_is_gate_blank(line[j]):
+                j += 1
+    name_at = j
+    if name_at >= stop or not _pureth_is_splice_name_start(line[name_at]):
+        return line
+    name_end = name_at
+    while name_end < stop and _pureth_is_splice_name_char(line[name_end]):
+        name_end += 1
+    return line[:name_at] + " " * (name_end - name_at) + line[name_end:]
+
+
+def _pureth_mask_inert_quote_regions(gate: str) -> str:
+    """Blank inert quotation bodies and declaration binders (mirrors
+    ``maskInertQuoteRegions``). Inputs without quotations or binders
+    pass through byte-identical."""
+    return _pureth_mask_declaration_binders(_pureth_mask_quote_bodies(gate))
+
+
 def pureth_find_impurity(source: str) -> tuple[str, str] | None:
     """First impurity finding in deterministic table order, if any:
     ``(category, symbol)`` (mirrors ``findImpurity`` over raw source).
     ``None`` means the source is clean for hermetic splice expansion."""
-    gate = _pureth_strip_sandboxed_deps(source)
+    gate = _pureth_mask_inert_quote_regions(
+        _pureth_strip_sandboxed_deps(source))
     # See Note [PureTH splice-scoped admission] in
     # ``frontend/src/GhcJvm/Frontend/PureThSplice.hs``: units with no
     # executable splice position skip the banned table; ill-scoped
