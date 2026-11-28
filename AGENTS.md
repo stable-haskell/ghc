@@ -144,6 +144,13 @@ create a new goal, approval packet or orchestration layer for a routine slice.
 - **INV-COMP-004:** While actual GHC is the frontend, source/typechecker/Core plugins execute there. An independent frontend is not on the critical path.
 - **INV-COMP-005:** Java interop is out of scope until a later explicit goal. Internal `Closure` objects are runtime-private.
 - **INV-COMP-006:** Zero Python in the final product. Python is acceptable only for temporary proof-of-concept staging, repository CI/validation scripts, or driving upstream's Python test harness (`runtests.py`). The final shipped toolchain — including `jvm-unknown-java25-ghc`, `ghc-on-jvm.jar`, the persistent compiler daemon (`ghcd`), the thin `ghc` client wrapper, the linker, packager, and runtime tools — must be implemented in Haskell / JVM / C without any runtime dependency on a Python interpreter.
+- **Canonical compiler & target variant naming (`docs/architecture/COMPILER-VARIANTS.md`, `scripts/compiler_variants.py`):** All dashboards, testsuite matrices, flagship builds, and benchmark runners must use these exact variant keys (all variants are in principle cross-compilers):
+  - `stock`: unmodified upstream `ghc-9.14`.
+  - `stock-stable-ghc`: `stable-haskell/ghc` `stable-ghc-9.14` branch.
+  - `native`: our current latest source built as a native (`aarch64-darwin [-> aarch64-darwin]`) compiler.
+  - `temurin-jar`: GHC-JVM running on Eclipse Temurin 25 producing `.jar` bytecode.
+  - `temurin-native`: GHC-JVM running on Eclipse Temurin 25 producing native code.
+  - `graal`: GHC-JVM running on GraalVM 25.
 
 ### Control flow and stack
 
