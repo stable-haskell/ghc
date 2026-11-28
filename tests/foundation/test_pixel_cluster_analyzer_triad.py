@@ -66,6 +66,7 @@ class RealStoreRegressionTest(unittest.TestCase):
     def test_facets_and_stock_baseline_pinned(self):
         self.assertEqual(self.report["meta"]["facets"],
                          ["jvm-graal:O2", "jvm-graal:normal",
+                          "jvm-graal:optasm",
                           "jvm-temurin:O2", "jvm-temurin:normal",
                           "jvm-temurin:optasm"])
         self.assertEqual(self.report["meta"]["stock_run_id"],

@@ -3,6 +3,7 @@
     "facets": [
       "jvm-graal/O2",
       "jvm-graal/normal",
+      "jvm-graal/optasm",
       "jvm-temurin/O2",
       "jvm-temurin/normal",
       "jvm-temurin/optasm"

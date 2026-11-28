@@ -18,7 +18,8 @@ negative (-) leg pins fail-closed refusal on verdict-oracle tampering,
 deleted referenced IDs, cross-revision merges, and corrupt statuses.
 The regression leg pins the exact ``jvm-graal:O2`` signature: run ID,
 target/way/commit, outcome size, full distribution, runner summary
-cross-check, and chronological merge position.
+cross-check, and chronological merge position (second-to-last since
+the darwin-4 ``jvm-graal:optasm`` ingest superseded it as newest).
 """
 
 import hashlib
@@ -258,10 +259,13 @@ class GraalO2IngestRegressionTest(unittest.TestCase):
         self.assertIn("2008 blocked, 881 skipped", summary)
         self.assertGreater(run.get("elapsed_s", 0), 0)
 
-    def test_graal_o2_run_sorts_last_chronologically(self):
+    def test_graal_o2_run_sorts_before_optasm_chronologically(self):
         # The ingest merge sorts by (timestamp, commit, run_id); the
-        # darwin-3 graal O2 matrix is the newest evidence in the store.
-        self.assertEqual(self.store["runs"][-1]["run_id"], GRAAL_O2_RUN_ID)
+        # darwin-3 graal O2 matrix was the newest evidence until the
+        # darwin-4 graal optasm matrix superseded it.
+        self.assertEqual(self.store["runs"][-2]["run_id"], GRAAL_O2_RUN_ID)
+        self.assertEqual(self.store["runs"][-1]["run_id"],
+                         "matrix:e0c621aac:jvm-graal:optasm")
 
 
 if __name__ == "__main__":

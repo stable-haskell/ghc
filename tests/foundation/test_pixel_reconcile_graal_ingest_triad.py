@@ -22,7 +22,8 @@ preservation across reconciliation, and ingest idempotency.  The
 negative (-) leg pins fail-closed refusal on verdict-tampering
 oracle changes, deleted referenced test IDs, unproven baselines, and
 cross-revision merges.  The regression leg pins the exact reported
-``fe702fc5 -> ff4afa5b`` + 8-run graal-baseline signature.
+``fe702fc5 -> ff4afa5b`` baseline plus every ingested run verbatim
+(13-run signature including the darwin-4 ``jvm-graal`` ``optasm`` row).
 """
 
 import hashlib
@@ -45,6 +46,7 @@ LIVE_SHA = "79bf0d49ad826aa7ab5c7e93f922be2de7767c4078342f0501914d94531c9fc2"
 GRAAL_RUN_ID = "matrix:2ce50adda4:jvm-graal:normal"
 TEMURIN_O2_D3_RUN_ID = "matrix:7b48a7069a:jvm-temurin:O2"
 GRAAL_O2_RUN_ID = "matrix:7b48a7069a:jvm-graal:O2"
+GRAAL_OPTASM_RUN_ID = "matrix:e0c621aac:jvm-graal:optasm"
 
 # Exact per-run outcome totals of the reconciled + ingested store: any
 # verdict tampering changes these counts and fails the suite.
@@ -61,6 +63,7 @@ EXPECTED_RUN_IDS = [
     GRAAL_RUN_ID,
     TEMURIN_O2_D3_RUN_ID,
     GRAAL_O2_RUN_ID,
+    GRAAL_OPTASM_RUN_ID,
     STOCK_FULL_RUN_ID,
     STOCK_OPTASM_RUN_ID,
 ]
@@ -77,6 +80,7 @@ EXPECTED_SIZES = {
     GRAAL_RUN_ID: 10796,
     TEMURIN_O2_D3_RUN_ID: 10796,
     GRAAL_O2_RUN_ID: 10796,
+    GRAAL_OPTASM_RUN_ID: 10796,
 }
 EXPECTED_GRAAL_DIST = {
     "FAIL": 2783,
@@ -105,6 +109,16 @@ EXPECTED_GRAAL_O2_DIST = {
     "PASS": 5536,
     "SKIPPED": 881,
     "UNEXPECTED_PASS": 11,
+}
+EXPECTED_GRAAL_OPTASM_DIST = {
+    "BLOCKED": 1869,
+    "EXPECTED_BROKEN": 54,
+    "FAIL": 270,
+    "FAIL:COMPILE": 736,
+    "FAIL:COMPILE_TIMEOUT": 1221,
+    "PASS": 5626,
+    "SKIPPED": 1008,
+    "UNEXPECTED_PASS": 12,
 }
 
 
@@ -282,7 +296,7 @@ class ReconcileGraalRegressionTest(unittest.TestCase):
         live_sha = _sha_bytes(CATALOG.read_bytes())
         self.assertEqual(live_sha, LIVE_SHA)
 
-    def test_eight_runs_with_prior_verdict_counts_preserved(self):
+    def test_thirteen_runs_with_prior_verdict_counts_preserved(self):
         by_id = {r["run_id"]: r for r in self.store["runs"]}
         self.assertEqual(sorted(by_id), sorted(EXPECTED_RUN_IDS))
         for run_id, size in EXPECTED_SIZES.items():
@@ -315,9 +329,24 @@ class ReconcileGraalRegressionTest(unittest.TestCase):
         self.assertEqual(dict(Counter(o2["outcomes"].values())),
                          EXPECTED_GRAAL_O2_DIST)
 
+    def test_graal_optasm_distribution_exact(self):
+        by_id = {r["run_id"]: r for r in self.store["runs"]}
+        optasm = by_id[GRAAL_OPTASM_RUN_ID]
+        self.assertEqual(optasm["target"], "jvm-graal")
+        self.assertEqual(optasm["way"], "optasm")
+        self.assertEqual(optasm["commit"], "e0c621aac")
+        self.assertEqual(dict(Counter(optasm["outcomes"].values())),
+                         EXPECTED_GRAAL_OPTASM_DIST)
+
     def test_graal_run_is_newest_matrix_commit(self):
         commits = [(r.get("commit", ""), r["run_id"]) for r in self.store["runs"]]
         self.assertIn(("2ce50adda4", GRAAL_RUN_ID), commits)
+
+    def test_graal_optasm_run_sorts_last_chronologically(self):
+        # The merge sorts by (timestamp, commit, run_id); the darwin-4
+        # graal optasm matrix is the newest evidence in the store.
+        self.assertEqual(self.store["runs"][-1]["run_id"],
+                         GRAAL_OPTASM_RUN_ID)
 
 
 if __name__ == "__main__":
