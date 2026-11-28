@@ -13,6 +13,13 @@ markup passed through helper-controlled paths renders as inert text.
 
 Regression: existing dashboard suites (relevant focused classes) stay green,
 and preserved page-specific IDs/sections survive the chrome wiring.
+
+Lane 49 (pixel-locked identical top header & nav bar): ``PixelLockedChromeTest``
+below pins the INV-QUAL-007 triad for the locked geometry — ``scrollbar-gutter``,
+full-bleed ``.cockpit-nav-wrap`` as the first visible element, one canonical
+``.cockpit-nav`` geometry, identical pill order, pinned ``#themeBtn``, shared
+``.cockpit-page`` / ``.cockpit-header`` style, and zero conflicting non-zero
+``body { padding: ... }`` overrides across all 4 rendered dashboards.
 """
 
 from __future__ import annotations
@@ -232,6 +239,105 @@ class CockpitChromeRegressionTest(unittest.TestCase):
 
     def test_existing_perf_dashboard_render_tests_green(self):
         self._run_suite("tests.bench.test_perf_dashboard", "RenderTests")
+
+
+class PixelLockedChromeTest(unittest.TestCase):
+    """Lane 49 INV-QUAL-007 triad: pixel-locked identical top bar + headers."""
+
+    _NAV_HREF_RE = re.compile(r'href="([^"]+)"')
+    _NAV_WRAP_RE = re.compile(
+        r'<div class="cockpit-nav-wrap">(.*?)</nav></div>', re.DOTALL)
+    _BODY_BLOCK_RE = re.compile(r'body\s*\{([^}]*)\}', re.IGNORECASE)
+    _PADDING_RE = re.compile(r'padding\s*:\s*([^;}]+)', re.IGNORECASE)
+
+    def test_chrome_css_carries_pixel_lock_contract(self):
+        css = chrome.chrome_css()
+        for token in (
+                "scrollbar-gutter: stable",
+                "body { margin: 0; padding: 0; }",
+                ".cockpit-nav-wrap",
+                "width: 100%",
+                "max-width: 1440px",
+                "min-height: 48px",
+                "padding: 10px 24px",
+                "font-size: 13px",
+                "font-weight: 600",
+                "padding: 6px 12px",
+                "margin-left: auto",
+                "width: 34px; height: 34px;",
+                ".cockpit-page",
+                ".cockpit-header",
+                "font-size: 22px",
+                "font-weight: 700",
+                "var(--text-muted)"):
+            self.assertIn(token, css)
+
+    def test_rendered_nav_is_wrapped_and_button_pinned_last(self):
+        nav = chrome.render_cockpit_nav("project")
+        self.assertTrue(
+            nav.startswith('<div class="cockpit-nav-wrap">'), nav[:80])
+        self.assertTrue(nav.endswith("</nav></div>"), nav[-40:])
+        self.assertIn("</button></nav></div>", nav)
+        self.assertLess(nav.index('class="nav-pill'),
+                        nav.index('id="themeBtn"'))
+
+    def test_all_rendered_pages_share_pixel_locked_chrome(self):
+        for _, page_file in PAGES:
+            with self.subTest(page=page_file):
+                html = _read(page_file)
+                self.assertIn("scrollbar-gutter: stable", html)
+                self.assertIn("cockpit-nav-wrap", html)
+                self.assertIn("max-width: 1440px", html)
+                self.assertIn("cockpit-header", html)
+
+    def test_all_rendered_pages_share_identical_nav_order(self):
+        orders = []
+        for _, page_file in PAGES:
+            with self.subTest(page=page_file):
+                html = _read(page_file)
+                match = self._NAV_WRAP_RE.search(html)
+                self.assertIsNotNone(
+                    match, "%s has no .cockpit-nav-wrap" % page_file)
+                orders.append(self._NAV_HREF_RE.findall(match.group(1)))
+        self.assertEqual(orders[0], list(SIBLING_HREFS))
+        for order in orders[1:]:
+            self.assertEqual(order, orders[0])
+
+    def test_nav_wrap_is_first_visible_element_in_body(self):
+        script_re = re.compile(
+            r"\A\s*(<script\b.*?</script>\s*)?"
+            r'<div class="cockpit-nav-wrap">', re.DOTALL | re.IGNORECASE)
+        for _, page_file in PAGES:
+            with self.subTest(page=page_file):
+                html = _read(page_file)
+                after_body = html.split("<body>", 1)[1]
+                self.assertRegex(after_body, script_re)
+
+    def test_zero_conflicting_nonzero_body_padding(self):
+        for _, page_file in PAGES:
+            with self.subTest(page=page_file):
+                html = _read(page_file)
+                for block in self._BODY_BLOCK_RE.findall(html):
+                    for value in self._PADDING_RE.findall(block):
+                        parts = value.strip().split()
+                        self.assertTrue(
+                            parts and all(
+                                p in ("0", "0px") for p in parts),
+                            "%s has conflicting body padding: %r"
+                            % (page_file, value))
+
+    def test_right_extra_keeps_theme_button_pinned(self):
+        nav = chrome.render_cockpit_nav("project", "v1.2-badge")
+        self.assertIn("v1.2-badge", nav)
+        self.assertTrue(nav.endswith("</button></nav></div>"), nav[-40:])
+        self.assertLess(nav.index("v1.2-badge"), nav.index('id="themeBtn"'))
+        hostile = chrome.render_cockpit_nav(
+            "perf", '<script>alert(1)</script><span class="x">y</span>')
+        self.assertNotIn("<script>", hostile)
+        self.assertNotIn('<span class="x">', hostile)
+        self.assertIn("&lt;script&gt;", hostile)
+        self.assertTrue(hostile.startswith('<div class="cockpit-nav-wrap">'))
+        self.assertTrue(hostile.endswith("</button></nav></div>"))
 
 
 if __name__ == "__main__":

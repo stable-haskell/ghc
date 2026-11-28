@@ -3442,12 +3442,12 @@ body { margin: 0; background: var(--bg-page); color: var(--text-primary);
   font-size: 14px; line-height: 1.45; }
 .mono, .k-val, td.num, .sha, .pct, .ratio { font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
   font-variant-numeric: tabular-nums; }
-.shell { max-width: 1380px; margin: 0 auto; padding: 20px 24px 56px; }
+.shell { max-width: 1440px; margin: 0 auto; padding: 20px 24px 36px; box-sizing: border-box; }
 header.topbar { display: flex; justify-content: space-between; align-items: flex-end; gap: 16px;
   border-bottom: 1px solid var(--border-hairline); padding-bottom: 14px; margin-bottom: 18px; flex-wrap: wrap; }
-header.topbar h1 { font-size: 20px; font-weight: 650; letter-spacing: -0.015em; margin: 0; }
-header.topbar .sub { color: var(--text-secondary); font-size: 13px; margin: 2px 0 0; }
-header.topbar .meta { color: var(--text-muted); font-size: 12px; margin: 4px 0 0;
+header.topbar h1 { font-size: 22px; font-weight: 700; letter-spacing: -0.015em; margin: 0 0 4px; }
+header.topbar .sub { color: var(--text-muted); font-size: 13px; margin: 2px 0 0; }
+header.topbar .meta { color: var(--text-muted); font-size: 13px; margin: 4px 0 0;
   font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
   font-variant-numeric: tabular-nums; }
 .nav { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; flex: 1 1 auto; }
@@ -4258,12 +4258,11 @@ def render_open_todos(ctx: dict) -> str:
 def render_html(ctx: dict) -> str:
     c = ctx["commits"]
     topbar = (
-        "<header class=\"topbar\"><div>"
+        "<header class=\"topbar cockpit-header\"><div>"
         "<h1>GHC-JVM and Multi-Target Compiler</h1>"
         "<p class=\"sub\">Architecture Progress and Live Operations Cockpit</p>"
         f"<p class=\"meta\">HEAD {_esc(c['head'])} &middot; {_esc(c['branch'])} "
-        f"&middot; Generated {_esc(ctx['generated_utc'])}</p></div>"
-        + _render_cockpit_nav("project") + "</header>")
+        f"&middot; Generated {_esc(ctx['generated_utc'])}</p></div></header>")
     kpi = render_kpi_strip(ctx)
     live = (
         '<section><h2>Currently In Progress <span class="side">live worktrees, '
@@ -4293,7 +4292,8 @@ def render_html(ctx: dict) -> str:
         "</head>\n<body>\n<script>try{var s=null;try{s=localStorage.getItem("
         "'ghc_jvm_theme')}catch(e){}if(s){document.documentElement.setAttribute("
         "'data-theme',s)}}catch(e){}</script>\n"
-        f'<div class="shell">{topbar}'
+        + _render_cockpit_nav("project") + "\n"
+        f'<div class="shell cockpit-page">{topbar}'
         f'<section><h2>Executive KPI Strip <span class="side">computed live from '
         f"repo state</span></h2>{kpi}</section>{live}{dep}{gantt}{tracks}{open_todos}{foot}</div>\n"
         "<script>\n" + JS + "\n</script>\n"

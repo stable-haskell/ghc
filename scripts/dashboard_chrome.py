@@ -55,6 +55,15 @@ def chrome_css() -> str:
     bar, ``.nav-pill`` / ``.nav-pill.active`` links, and the right-aligned
     ``.theme-btn`` SVG Moon/Sun button reuse the same surface, border, and
     text tokens in both modes.
+
+    Pixel-lock contract (Lane 49): ``html`` carries
+    ``scrollbar-gutter: stable`` and ``body`` carries zero margin/padding so
+    scrollbar presence can never shift the top strip. ``.cockpit-nav-wrap``
+    is a full-bleed top strip rendered as the first visible element inside
+    ``<body>``; ``.cockpit-nav`` inside it has one fixed canonical geometry
+    (``max-width: 1440px``, centered, ``min-height: 48px``) shared by all 4
+    dashboards. ``.cockpit-page`` / ``.cockpit-header`` give every page below
+    the strip the same container width and title typography.
     """
     return """:root {
   --bg-page: #f8fafc;
@@ -102,18 +111,34 @@ def chrome_css() -> str:
   --pill-violet-bg: rgba(167,139,250,0.14);--pill-violet-fg:#ddd6fe; --pill-violet-bd: rgba(167,139,250,0.32);
   --shadow-card: none;
 }
-.cockpit-nav { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; flex: 1 1 auto; }
+html { scrollbar-gutter: stable; }
+body { margin: 0; padding: 0; }
+.cockpit-nav-wrap { width: 100%; background: var(--bg-surface);
+  border-bottom: 1px solid var(--border-hairline); box-sizing: border-box; }
+.cockpit-nav { max-width: 1440px; margin: 0 auto; padding: 10px 24px;
+  min-height: 48px; display: flex; align-items: center; gap: 8px;
+  box-sizing: border-box; }
 .nav-pill { border: 1px solid var(--border-strong); background: var(--bg-surface);
-  color: var(--text-secondary); border-radius: 999px; padding: 5px 12px; font-size: 12px;
-  text-decoration: none; cursor: pointer; font-family: inherit; white-space: nowrap; }
+  color: var(--text-secondary); border-radius: 999px; padding: 6px 12px; font-size: 13px;
+  font-weight: 600; text-decoration: none; cursor: pointer; font-family: inherit;
+  white-space: nowrap; box-sizing: border-box; }
 .nav-pill:hover { background: var(--bg-hover); color: var(--text-primary); }
 .nav-pill.active { background: var(--text-primary); color: var(--bg-page);
   border-color: var(--text-primary); font-weight: 600; }
 .theme-btn { margin-left: auto; display: inline-flex; align-items: center;
-  justify-content: center; width: 30px; height: 28px; padding: 0;
+  justify-content: center; width: 34px; height: 34px; padding: 0; flex: 0 0 auto;
   border: 1px solid var(--border-strong); background: var(--bg-surface);
-  color: var(--text-secondary); border-radius: 999px; cursor: pointer; font-family: inherit; }
+  color: var(--text-secondary); border-radius: 999px; cursor: pointer; font-family: inherit;
+  box-sizing: border-box; }
 .theme-btn:hover { background: var(--bg-hover); color: var(--text-primary); }
+.cockpit-page { max-width: 1440px; margin: 0 auto; padding: 20px 24px 36px;
+  box-sizing: border-box; }
+.cockpit-header { max-width: 1440px; margin: 0 auto; box-sizing: border-box; }
+.cockpit-header h1 { font-size: 22px; font-weight: 700; letter-spacing: -0.015em;
+  margin: 0 0 4px; }
+.cockpit-header .subtitle, .cockpit-header .sub { font-size: 13px;
+  color: var(--text-muted); margin: 2px 0 0; }
+.cockpit-header .meta { font-size: 13px; color: var(--text-muted); margin: 4px 0 0; }
 .cockpit-nav .ico-sun { display: none; }
 .cockpit-nav [data-theme="dark"] .ico-sun, [data-theme="dark"] .cockpit-nav .ico-sun { display: block; }
 .cockpit-nav [data-theme="dark"] .ico-moon, [data-theme="dark"] .cockpit-nav .ico-moon { display: none; }"""
@@ -124,6 +149,14 @@ def render_cockpit_nav(active_id: str, right_extra_html: str = "") -> str:
 
     The link matching *active_id* carries ``aria-current="page"`` and the
     ``.active`` class. Raises :exc:`ValueError` on an unknown *active_id*.
+
+    The bar renders as ``<div class="cockpit-nav-wrap"><nav
+    class="cockpit-nav">`` so every dashboard places an identical full-bleed
+    strip as the first visible element inside ``<body>``. ``#themeBtn``
+    keeps ``margin-left: auto`` and a fixed ``34x34`` size, so it stays
+    pinned at the far right and *right_extra_html* (page-specific badges,
+    kept out of the tab row by callers) can never shift the 4 nav pills or
+    the toggle.
 
     Every helper-controlled string (page titles, hrefs, *right_extra_html*)
     is HTML-escaped, so hostile markup passed through these paths renders as
@@ -154,8 +187,9 @@ def render_cockpit_nav(active_id: str, right_extra_html: str = "") -> str:
         + _SUN_SVG + _MOON_SVG + "</button>"
     )
     return (
+        '<div class="cockpit-nav-wrap">'
         '<nav class="cockpit-nav" aria-label="Dashboards">'
-        + "".join(pills) + extra + button + "</nav>"
+        + "".join(pills) + extra + button + "</nav></div>"
     )
 
 

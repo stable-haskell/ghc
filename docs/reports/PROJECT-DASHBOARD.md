@@ -1,6 +1,6 @@
 # GHC-JVM Project Dashboard
 
-HEAD `b29164cc7` - master - Generated 2026-11-28 00:12 UTC.
+HEAD `e0c621aac` - master - Generated 2026-11-28 00:15 UTC.
 
 Sibling views: `perf-dashboard.html`, `estimation-dashboard.html`, `testsuite-pixel-normal.html`, `PERF-DASHBOARD.md`, `FLAG-SPRAWL-AUDIT.md`.
 
@@ -10,11 +10,11 @@ Sibling views: `perf-dashboard.html`, `estimation-dashboard.html`, `testsuite-pi
 - Upstream testsuite: 5,729/7,776 stock-passing (73.7%) on normal (-O0)
 - Island consolidation: 228 -> 16 dirs (98.1% retired)
 - TODO: 144 / 178 (80.9% [x]); flags: 124 permanent, 257 slated for retirement
-- Fleet: 386 commits / 24h; 25 worktrees tracked
+- Fleet: 387 commits / 24h; 25 worktrees tracked
 
 ## Commit Velocity (Hourly)
 
-Last 24h: 386 commits; 7d: 917; 14d: 1124; 28d: 1798; 56d: 5196; Since 2026-08-20: 7,707 commits; peak 203/hr at 2026-09-21T20.
+Last 24h: 387 commits; 7d: 918; 14d: 1125; 28d: 1799; 56d: 5197; Since 2026-08-20: 7,708 commits; peak 203/hr at 2026-09-21T20.
 
 
 ## Tracks (Engine % | Prod ghc and Corpus %)
@@ -46,16 +46,16 @@ Last 24h: 386 commits; 7d: 917; 14d: 1124; 28d: 1798; 56d: 5196; Since 2026-08-2
 | Perf Dashboard Anomaly Auditor (A1-A7), CompilerEpoch Re-Eval, and INV-TEST-004 Provenance Gate | DONE | 100% | 100% | Cryptographic .hs SHA-256 + 2-seed execution canary + 0 stale CompilerEpoch entries | Complete. |
 | Sanitized Multi-Agent Transcript Archiver (Google Drive My Drive/jvm-ghc-agent-logs/, Zero Git Blobs) | DONE | 100% | 100% | 6,217+ jvm-ghc sessions (15.5 GB -> 2.4 GB .zst), secret-scrubbed, automated 2h sync | Complete. |
 
-Work-breakdown audit: 10 IN_FLIGHT, 2 READY_PARALLEL, 10 DEP_GATED across 10 incomplete tracks.
+Work-breakdown audit: 10 IN_FLIGHT, 3 READY_PARALLEL, 10 DEP_GATED across 10 incomplete tracks.
 
-Capacity and priority: P0 unblockers: 0 slices (0 IN_FLIGHT, 0 READY_PARALLEL); class L 3, M 11, H 4, X 4; ~1265 min total (H/X serialized on build lock).
+Capacity and priority: P0 unblockers: 0 slices (0 IN_FLIGHT, 0 READY_PARALLEL); class L 4, M 11, H 4, X 4; ~1280 min total (H/X serialized on build lock).
 
 - qual-consolidation: P2 - 2 slices [L 20m, L 15m]
 - jvm-performance: P2 - 2 slices [H 90m, H 120m]
 - testsuite-pixel: P1 - 2 slices [X 120m, M 30m]
 - mstg-multibackend: P1 - 3 slices [H 60m, H 90m, M 30m]
 - stackage-conformance: P2 - 4 slices [X 90m, X 90m, X 90m, M 45m]
-- flagship-apps: P2 - 0 slices [complete]
+- flagship-apps: P2 - 1 slices [L 15m]
 - release-distribution: P2 - 4 slices [M 45m, L 25m, M 60m, M 60m]
 - dependent-haskell: P2 - 0 slices [complete]
 - ncg-image-writer-depth: P2 - 2 slices [M 35m, M 45m]
@@ -111,6 +111,7 @@ Capacity and priority: P0 unblockers: 0 slices (0 IN_FLIGHT, 0 READY_PARALLEL); 
 
 ## Recent master Landings
 
+- `e0c621aac` 2026-11-28 09:12 [PIXEL] dashboard: record pixel-typecheck-reachable calibration and delivery
 - `b29164cc7` 2026-11-28 09:08 [PIXEL] Batch 46 (testsuite-pixel, P3 typecheck remediation): finish link-lane reachable-emission WIP with entry-refusal fail-safe
 - `04482ddf4` 2026-11-28 09:08 [CAS/IR] dashboard: close P0 zero-io-pkg-cas & ccs-profiling (100/100), advance flagship-apps & stackage-conformance
 - `222c25065` 2026-11-28 08:37 [RTS] Finish ccs-prof-ways WIP: prof/profasm/profthreaded end-to-end plus triad
@@ -146,7 +147,6 @@ Capacity and priority: P0 unblockers: 0 slices (0 IN_FLIGHT, 0 READY_PARALLEL); 
 - `2e2709d3a` 2026-11-28 07:30 [PIXEL] chore(testsuite): reconcile 79bf0d49 catalog and ingest darwin-3 jvm-temurin O2 run (7b48a7069a)
 - `93f1bfed0` 2026-11-28 07:16 [GEN] Fix BootArchive Note resolution in PureTH Slice 14 HookLint14 triad
 - `be688495e` 2026-11-28 07:09 [PERF] dashboard: split 3+h Gantt slices, sort tracks 99%->0% with DONE at bottom, and codify Wave-1-first policy
-- `761aff7ed` 2026-11-28 07:03 [CAS/IR] dashboard: add 3 new track cards (NCG/ImageWriter Depth, Closed-Loop Remediations, .pkg-cas v2)
 
 ## Dependency Graph
 
@@ -218,22 +218,23 @@ flowchart LR
 
 ## Estimated Timeline (Gantt)
 
-Est. makespan: 11.0h (done ~2026-11-28 11:11 UTC); total work: 25.4h; effective parallelism: 2.3x; model: 6 Local L/M, 1 Build Lock, 2 Remote -j8.
+Est. makespan: 11.0h (done ~2026-11-28 11:14 UTC); total work: 25.6h; effective parallelism: 2.3x; model: 6 Local L/M, 1 Build Lock, 2 Remote -j8.
 
 Estimate calibration: 0.73x median actual/est over 67 samples (MAE 21.5m); calibrated ETA ~8.1h.
 
 - mstg-multibackend/mb-canon-suite35: +0h00m -> +1h00m on BuildLock-1 [P1 H 60m]
-- testsuite-pixel/pixel-triage: -0h21m -> +0h05m on Local-1 [P1 M 21m (raw 30m · M 0.70x)]
+- testsuite-pixel/pixel-triage: +0h00m -> +0h21m on Local-1 [P1 M 21m (raw 30m · M 0.70x)]
 - qual-consolidation/qual-folds: +0h00m -> +0h15m on Local-2 [P2 L 15m (raw 20m · L 0.75x)]
 - qual-consolidation/qual-flags: +0h00m -> +0h11m on Local-3 [P2 L 11m (raw 15m · L 0.75x)]
 - closed-loop-remediation/rem-p2-perf-sub2x: +0h00m -> +0h28m on Local-4 [P2 M 28m (raw 40m · M 0.70x)]
 - ncg-image-writer-depth/ncg-cross-e2e-link: +0h00m -> +0h24m on Local-5 [P2 M 24m (raw 35m · M 0.70x)]
 - closed-loop-remediation/rem-p3-pixel-clusters: +0h00m -> +0h24m on Local-6 [P2 M 24m (raw 35m · M 0.70x)]
-- testsuite-pixel/pixel-graal-opt-o2: -0h21m -> +3h46m on Remote-1 [P1 X 247m (raw 120m · X 2.06x)]
-- stackage-conformance/stackage-w5a-core-text: -0h32m -> +2h33m on Remote-2 [P2 X 185m (raw 90m · X 2.06x)] [critical]
-- ncg-image-writer-depth/ncg-armv6-32bit: +0h11m -> +0h42m on Local-3 [P2 M 31m (raw 45m · M 0.70x)]
-- pkgcas-v2-distributed/pkgcas-v2-remote-e2e: +0h15m -> +0h36m on Local-2 [P2 M 21m (raw 30m · M 0.70x)]
-- jvm-performance/perf-w41-promo: -3h29m -> +0h05m on BuildLock-1 [P2 H 90m]
+- testsuite-pixel/pixel-graal-opt-o2: +0h00m -> +4h07m on Remote-1 [P1 X 247m (raw 120m · X 2.06x)]
+- stackage-conformance/stackage-w5a-core-text: -0h34m -> +2h31m on Remote-2 [P2 X 185m (raw 90m · X 2.06x)] [critical]
+- flagship-apps/flag-final-signoff: +0h11m -> +0h22m on Local-3 [P2 L 11m (raw 15m · L 0.75x)]
+- ncg-image-writer-depth/ncg-armv6-32bit: +0h15m -> +0h46m on Local-2 [P2 M 31m (raw 45m · M 0.70x)]
+- pkgcas-v2-distributed/pkgcas-v2-remote-e2e: +0h21m -> +0h42m on Local-1 [P2 M 21m (raw 30m · M 0.70x)]
+- jvm-performance/perf-w41-promo: -3h32m -> +0h05m on BuildLock-1 [P2 H 90m]
 - mstg-multibackend/mb-canon-nofib114: +2h30m -> +4h00m on BuildLock-1 [P1 H 90m]
 - stackage-conformance/stackage-w5b-aeson-net: +3h05m -> +6h10m on Remote-2 [P2 X 185m (raw 90m · X 2.06x)] [critical]
 - jvm-performance/perf-tier5: +4h00m -> +6h00m on BuildLock-1 [P2 H 120m]
@@ -247,6 +248,7 @@ Estimate calibration: 0.73x median actual/est over 67 samples (MAE 21.5m); calib
 
 ## Recent master Landings
 
+- `e0c621aac` 2026-11-28 09:12 [PIXEL] dashboard: record pixel-typecheck-reachable calibration and delivery
 - `b29164cc7` 2026-11-28 09:08 [PIXEL] Batch 46 (testsuite-pixel, P3 typecheck remediation): finish link-lane reachable-emission WIP with entry-refusal fail-safe
 - `04482ddf4` 2026-11-28 09:08 [CAS/IR] dashboard: close P0 zero-io-pkg-cas & ccs-profiling (100/100), advance flagship-apps & stackage-conformance
 - `222c25065` 2026-11-28 08:37 [RTS] Finish ccs-prof-ways WIP: prof/profasm/profthreaded end-to-end plus triad
@@ -282,7 +284,6 @@ Estimate calibration: 0.73x median actual/est over 67 samples (MAE 21.5m); calib
 - `2e2709d3a` 2026-11-28 07:30 [PIXEL] chore(testsuite): reconcile 79bf0d49 catalog and ingest darwin-3 jvm-temurin O2 run (7b48a7069a)
 - `93f1bfed0` 2026-11-28 07:16 [GEN] Fix BootArchive Note resolution in PureTH Slice 14 HookLint14 triad
 - `be688495e` 2026-11-28 07:09 [PERF] dashboard: split 3+h Gantt slices, sort tracks 99%->0% with DONE at bottom, and codify Wave-1-first policy
-- `761aff7ed` 2026-11-28 07:03 [CAS/IR] dashboard: add 3 new track cards (NCG/ImageWriter Depth, Closed-Loop Remediations, .pkg-cas v2)
 
 ## Remote Hosts
 

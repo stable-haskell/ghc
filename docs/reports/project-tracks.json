@@ -543,7 +543,16 @@
         "INV-FFI-001",
         "INV-COMP-006"
       ],
-      "missing_to_100": [],
+      "missing_to_100": [
+        {
+          "id": "flag-final-signoff",
+          "title": "Run final flagship-apps live verification (cbae4041f / 8a228c8b0) before DONE sign-off",
+          "state": "READY_PARALLEL",
+          "resource_class": "L",
+          "est_min": 15,
+          "dep": "none"
+        }
+      ],
       "prod_pct": 96,
       "sources": [
         "scripts/eco_cabal_install.py",

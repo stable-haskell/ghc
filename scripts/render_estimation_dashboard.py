@@ -490,12 +490,12 @@ body { margin: 0; background: var(--bg-page); color: var(--text-primary);
   font-size: 14px; line-height: 1.45; }
 .mono, .k-val, td.num { font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
   font-variant-numeric: tabular-nums; }
-.shell { max-width: 1380px; margin: 0 auto; padding: 20px 24px 56px; }
+.shell { max-width: 1440px; margin: 0 auto; padding: 20px 24px 36px; box-sizing: border-box; }
 header.topbar { display: flex; justify-content: space-between; align-items: flex-end; gap: 16px;
   border-bottom: 1px solid var(--border-hairline); padding-bottom: 14px; margin-bottom: 18px; flex-wrap: wrap; }
-header.topbar h1 { font-size: 20px; font-weight: 650; letter-spacing: -0.015em; margin: 0; }
-header.topbar .sub { color: var(--text-secondary); font-size: 13px; margin: 2px 0 0; }
-header.topbar .meta { color: var(--text-muted); font-size: 12px; margin: 4px 0 0;
+header.topbar h1 { font-size: 22px; font-weight: 700; letter-spacing: -0.015em; margin: 0 0 4px; }
+header.topbar .sub { color: var(--text-muted); font-size: 13px; margin: 2px 0 0; }
+header.topbar .meta { color: var(--text-muted); font-size: 13px; margin: 4px 0 0;
   font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
   font-variant-numeric: tabular-nums; }
 .nav { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; flex: 1 1 auto; }
@@ -686,13 +686,12 @@ def render_html(generated: str, rows: list[dict], summary: dict,
         f'<span><span class="sw" style="background:{_CLASS_COLORS[c]}">'
         f"</span>{c}</span>" for c in RESOURCE_CLASSES)
     topbar = (
-        "<header class=\"topbar\"><div>"
+        "<header class=\"topbar cockpit-header\"><div>"
         "<h1>Estimation Model and Loss Over Time</h1>"
         "<p class=\"sub\">Walk-forward calibration of planning estimates "
         "against completed work</p>"
         f"<p class=\"meta\">Generated {_esc(generated)} &middot; "
-        f"{summary['samples']} samples</p></div>"
-        + _render_cockpit_nav("estimation") + "</header>")
+        f"{summary['samples']} samples</p></div></header>")
     return (
         "<!DOCTYPE html>\n<html lang=\"en\">\n<head>\n<meta charset=\"utf-8\">\n"
         "<meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">\n"
@@ -701,7 +700,8 @@ def render_html(generated: str, rows: list[dict], summary: dict,
         + "\n</style>\n</head>\n<body>\n<script>try{var s=null;try{s=localStorage.getItem("
         "'ghc_jvm_theme')}catch(e){}if(s){document.documentElement.setAttribute("
         "'data-theme',s)}}catch(e){}</script>\n"
-        f'<div class="shell">{topbar}'
+        + _render_cockpit_nav("estimation") + "\n"
+        f'<div class="shell cockpit-page">{topbar}'
         '<section><h2>Key Metrics <span class="side">walk-forward, zero '
         "lookahead; multipliers need 3+ same-class priors</span></h2>"
         f"{render_kpi_strip(summary)}</section>"

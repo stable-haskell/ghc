@@ -50,24 +50,40 @@
   --pill-violet-bg: rgba(167,139,250,0.14);--pill-violet-fg:#ddd6fe; --pill-violet-bd: rgba(167,139,250,0.32);
   --shadow-card: none;
 }
-.cockpit-nav { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; flex: 1 1 auto; }
+html { scrollbar-gutter: stable; }
+body { margin: 0; padding: 0; }
+.cockpit-nav-wrap { width: 100%; background: var(--bg-surface);
+  border-bottom: 1px solid var(--border-hairline); box-sizing: border-box; }
+.cockpit-nav { max-width: 1440px; margin: 0 auto; padding: 10px 24px;
+  min-height: 48px; display: flex; align-items: center; gap: 8px;
+  box-sizing: border-box; }
 .nav-pill { border: 1px solid var(--border-strong); background: var(--bg-surface);
-  color: var(--text-secondary); border-radius: 999px; padding: 5px 12px; font-size: 12px;
-  text-decoration: none; cursor: pointer; font-family: inherit; white-space: nowrap; }
+  color: var(--text-secondary); border-radius: 999px; padding: 6px 12px; font-size: 13px;
+  font-weight: 600; text-decoration: none; cursor: pointer; font-family: inherit;
+  white-space: nowrap; box-sizing: border-box; }
 .nav-pill:hover { background: var(--bg-hover); color: var(--text-primary); }
 .nav-pill.active { background: var(--text-primary); color: var(--bg-page);
   border-color: var(--text-primary); font-weight: 600; }
 .theme-btn { margin-left: auto; display: inline-flex; align-items: center;
-  justify-content: center; width: 30px; height: 28px; padding: 0;
+  justify-content: center; width: 34px; height: 34px; padding: 0; flex: 0 0 auto;
   border: 1px solid var(--border-strong); background: var(--bg-surface);
-  color: var(--text-secondary); border-radius: 999px; cursor: pointer; font-family: inherit; }
+  color: var(--text-secondary); border-radius: 999px; cursor: pointer; font-family: inherit;
+  box-sizing: border-box; }
 .theme-btn:hover { background: var(--bg-hover); color: var(--text-primary); }
+.cockpit-page { max-width: 1440px; margin: 0 auto; padding: 20px 24px 36px;
+  box-sizing: border-box; }
+.cockpit-header { max-width: 1440px; margin: 0 auto; box-sizing: border-box; }
+.cockpit-header h1 { font-size: 22px; font-weight: 700; letter-spacing: -0.015em;
+  margin: 0 0 4px; }
+.cockpit-header .subtitle, .cockpit-header .sub { font-size: 13px;
+  color: var(--text-muted); margin: 2px 0 0; }
+.cockpit-header .meta { font-size: 13px; color: var(--text-muted); margin: 4px 0 0; }
 .cockpit-nav .ico-sun { display: none; }
 .cockpit-nav [data-theme="dark"] .ico-sun, [data-theme="dark"] .cockpit-nav .ico-sun { display: block; }
 .cockpit-nav [data-theme="dark"] .ico-moon, [data-theme="dark"] .cockpit-nav .ico-moon { display: none; }
 body{background:var(--bg-page);color:var(--text-primary);font-family:system-ui,-apple-system,'Segoe UI',Roboto,sans-serif;margin:0}
-.page{max-width:1480px;margin:0 auto;padding:24px}
-header h1{font-size:22px;margin:0 0 4px}
+.page{max-width:1480px;margin:0 auto;padding:20px 24px 36px;box-sizing:border-box}
+header h1{font-size:22px;font-weight:700;margin:0 0 4px}
 .explainer{color:var(--text-muted);font-size:13px;margin:0 0 16px}
 .card{background:var(--bg-surface);border:1px solid var(--border-hairline);border-radius:10px;padding:12px 14px}
 .kpis{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:12px;margin-bottom:12px}
@@ -158,15 +174,16 @@ select,input{background:var(--bg-page);color:var(--text-primary);border:1px soli
 <body>
 <script>try{var s=null;try{s=localStorage.getItem('ghc_jvm_theme')}catch(e){}
 if(s){document.documentElement.setAttribute('data-theme',s)}}catch(e){}</script>
-<div class="page">
-<header><h1>Testsuite pixel matrix</h1>
-<p class="explainer">Each pixel column is one upstream GHC 9.14 test (10796 total); each row is one commit from oldest to newest, oldest at the top. The top pinned <b>stock</b> row is the stock-GHC baseline: greener rows mean closer to stock parity. Hover any pixel or commit hash for details.</p></header>
-<nav class="cockpit-nav" aria-label="Dashboards"><a class="nav-pill" href="project-dashboard.html">Project Cockpit</a><a class="nav-pill" href="perf-dashboard.html">Performance</a><a class="nav-pill active" href="testsuite-pixel-normal.html" aria-current="page">Testsuite Matrix</a><a class="nav-pill" href="estimation-dashboard.html">Estimation Model</a><button type="button" class="theme-btn" id="themeBtn" aria-label="Toggle theme" title="Toggle theme"><svg class="ico-sun" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41 1.41"/></svg><svg class="ico-moon" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"/></svg></button></nav><details id="howto" class="card">
+<div class="cockpit-nav-wrap"><nav class="cockpit-nav" aria-label="Dashboards"><a class="nav-pill" href="project-dashboard.html">Project Cockpit</a><a class="nav-pill" href="perf-dashboard.html">Performance</a><a class="nav-pill active" href="testsuite-pixel-normal.html" aria-current="page">Testsuite Matrix</a><a class="nav-pill" href="estimation-dashboard.html">Estimation Model</a><button type="button" class="theme-btn" id="themeBtn" aria-label="Toggle theme" title="Toggle theme"><svg class="ico-sun" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41 1.41"/></svg><svg class="ico-moon" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"/></svg></button></nav></div>
+<div class="page cockpit-page">
+<header class="cockpit-header"><h1>Testsuite pixel matrix</h1>
+<p class="explainer sub">Each pixel column is one upstream GHC 9.14 test (10796 total); each row is one commit from oldest to newest, oldest at the top. The top pinned <b>stock</b> row is the stock-GHC baseline: greener rows mean closer to stock parity. Hover any pixel or commit hash for details.</p></header>
+<details id="howto" class="card">
 <summary><b>How to read this page</b> <span>statuses, ways, and numbers in plain English</span></summary>
 <div class="howto-cols">
 <div><b>Pixels and rows.</b> Each column is one upstream GHC test; each row is one commit, oldest at the top. The top pinned row labelled <b>stock</b> is the stock-GHC baseline for the selected way: compare every row against it, not against zero. Greener means closer to stock parity. Hover any pixel or commit hash for that test's verdict trail and the run's OVERALL SUMMARY.</div>
 <div><b>What the colors mean.</b><ul><li><b>PASS</b> — test built and its output matched what upstream GHC expects</li><li><b>FAIL</b> — test failed: would not compile (FAIL:COMPILE), timed out (FAIL:COMPILE_TIMEOUT), crashed when run, or printed wrong output / wrong exit code</li><li><b>EXPECTED_BROKEN</b> — upstream already logged this as an expected fail (expect_broken in its .T file), and it failed as expected</li><li><b>UNEXPECTED_PASS</b> — upstream marked this test broken, but it passed -- usually good news worth upstreaming</li><li><b>BLOCKED</b> — could not even try: needs Makefile, GHCi, or multi-stage harness features the standalone runner does not have</li><li><b>SKIPPED</b> — does not apply to this platform or build way, so not tried</li><li><b>NOT_RUN</b> — no result recorded for this test in this run</li></ul><b>Composition-chart-only splits</b> (still red in the raster):<ul><li><b>FAIL:COMPILE</b> — chart-only split of FAIL: the test source would not compile (compile error, shown red in the raster)</li><li><b>TIMEOUT</b> — chart-only split of FAIL: the test timed out (FAIL:COMPILE_TIMEOUT, FAIL:RUN_TIMEOUT, or FAIL:TIMEOUT; shown red in the raster)</li></ul><b>FAIL bucket codes</b> (every red pixel is one of these):<ul><li><b>FAIL:COMPILE</b> — the test source would not compile</li><li><b>FAIL:COMPILE_TIMEOUT</b> — the compile step timed out</li><li><b>FAIL:RUNTIME</b> — the test binary crashed when run</li><li><b>FAIL:OUTPUT_MISMATCH</b> — it printed the wrong output</li><li><b>FAIL:STDERR_MISMATCH</b> — it printed the wrong error output</li><li><b>FAIL:EXIT_CODE_MISMATCH</b> — it exited with the wrong code</li></ul></div>
-<div><b>Ways (Target × Way).</b> The gate key never changes; only the label is honest:<ul><li><b>normal (-O0)</b> — unoptimized build, the default developer way</li><li><b>opt (-O1)</b> — optimized build (-O1); called &#x27;opt&#x27; (not &#x27;optasm&#x27;) on managed targets such as jvm/clr/llvm so nobody mistakes it for emitted native assembly</li><li><b>optasm (-O1)</b> — optimized build (-O1) on native NCG/stock targets, where the way really is the upstream &#x27;optasm&#x27; way</li><li><b>O2 (-O2)</b> — heavily optimized build (-O2)</li><li><b>threaded1 (-threaded -O0, -N2)</b> — unoptimized build on the threaded runtime (-N2)</li><li><b>threaded2 (-threaded -O1, -N2)</b> — optimized build on the threaded runtime (-N2)</li><li><b>threaded2_O2 (-threaded -O2, -N2)</b> — heavily optimized build on the threaded runtime (-N2)</li></ul></div>
+<div><b>Ways (Target × Way).</b> The gate key never changes; only the label is honest:<ul><li><b>normal (-O0)</b> — unoptimized build, the default developer way</li><li><b>opt (-O1)</b> — optimized build (-O1); called &#x27;opt&#x27; (not &#x27;optasm&#x27;) on managed targets such as jvm/clr/llvm so nobody mistakes it for emitted native assembly</li><li><b>optasm (-O1)</b> — optimized build (-O1) on native NCG/stock targets, where the way really is the upstream &#x27;optasm&#x27; way</li><li><b>O2 (-O2)</b> — heavily optimized build (-O2)</li><li><b>threaded1 (-threaded -O0, -N2)</b> — unoptimized build on the threaded runtime (-N2)</li><li><b>threaded2 (-threaded -O1, -N2)</b> — optimized build on the threaded runtime (-N2)</li><li><b>threaded2_O2 (-threaded -O2, -N2)</b> — heavily optimized build on the threaded runtime (-N2)</li><li><b>prof (-prof -fprof-auto, +RTS -p)</b> — profiled build with cost-centre attribution (.prof via +RTS -p)</li><li><b>profasm (-prof -fprof-auto, +RTS -p)</b> — profiled native-codegen build with cost-centre attribution (.prof via +RTS -p)</li><li><b>profthreaded (-prof -fprof-auto -threaded, +RTS -p -N2)</b> — profiled threaded build with cost-centre attribution (.prof via +RTS -p -N2)</li></ul></div>
 <div><b>The numbers.</b><ul><li><b>PASS 6,042 / 10,796 (56.0%)</b> — green pixels in the newest commit row of the current view (live: filtering or switching facet updates it).</li><li><b>Stock parity 76.0% of 7,776</b> — newest-row green pixels as a share of the tests stock GHC itself passes. 100% means no stock-passing test regressed.</li><li><b>+N / −N greening vs prior</b> — tests that turned green minus tests that stopped being green since the previous commit row. + means net progress.</li><li><b>Open clusters</b> below group every non-green stock-passing test by directory, runner, and failure kind, so the causes are visible without opening JSON.</li></ul></div>
 </div>
 </details>

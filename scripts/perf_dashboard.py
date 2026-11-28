@@ -4965,14 +4965,14 @@ body { font-family: system-ui, -apple-system, "Segoe UI", sans-serif;
 [data-theme="dark"] details.fold-section > summary { color: var(--text-primary); }
 [data-theme="dark"] details.fold-section[open] > summary { border-bottom-color: var(--border-hairline); }
 [data-theme="dark"] code { background: var(--bg-subtle); color: var(--text-primary); }
-main { padding: 24px 20px 64px; box-sizing: border-box; }
-main > :not(.ab-table-wrap) { max-width: 1120px; margin-left: auto;
+main { padding: 20px 24px 36px; box-sizing: border-box; }
+main > :not(.ab-table-wrap) { max-width: 1440px; margin-left: auto;
   margin-right: auto; box-sizing: border-box; }
 main > svg { display: block; width: 100%; height: auto; }
-h1 { font-size: 1.6rem; margin-top: 0; margin-bottom: 4px; }
+h1 { font-size: 22px; font-weight: 700; letter-spacing: -0.015em; margin-top: 0; margin-bottom: 4px; }
 h2 { font-size: 1.2rem; margin-top: 36px; border-bottom: 1px solid #e5e7eb;
   padding-bottom: 6px; }
-p.sub { color: #4b5563; margin-top: 0; }
+p.sub { color: var(--text-muted); font-size: 13px; margin-top: 0; }
 table { border-collapse: collapse; width: 100%; font-size: 0.85rem; }
 th, td { border: 1px solid #e5e7eb; padding: 4px 8px; text-align: right; }
 th:first-child, td:first-child { text-align: left; }
@@ -8912,12 +8912,15 @@ def render_html(history: dict) -> str:
         f"<style>{_chrome_css()}\n{_HTML_CSS}</style></head><body>"
         "<script>try{var s=null;try{s=localStorage.getItem("
         "'ghc_jvm_theme')}catch(e){}if(s){document.documentElement.setAttribute("
-        "'data-theme',s)}}catch(e){}</script><main>",
+        "'data-theme',s)}}catch(e){}</script>",
         _render_cockpit_nav("perf"),
+        '<main class="cockpit-page">',
+        '<header class="cockpit-header">',
         "<h1>Managed/Native Performance Dashboard</h1>",
         '<p class="sub">All ratio axes are log10(Target/Native): '
         "parity 1x is 0.0, 10x is 1.0, 100x is 2.0. "
         "Hover any mark for exact values.</p>",
+        "</header>",
         "<h2>1 · Longitudinal geomean trend (log10 y-axis)</h2>",
         *([pills_html] if pills_html else []),
         svg_trend(snapshots),
