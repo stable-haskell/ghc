@@ -12077,8 +12077,8 @@
       "rationale": "Supported user-facing runtime/driver contract.",
       "default": "unset",
       "production_reads": 1,
-      "production_mentions": 10,
-      "test_refs": 9,
+      "production_mentions": 12,
+      "test_refs": 12,
       "override_refs": 0,
       "hot_reads": 1,
       "first_hot_read": "jvm/compiler/src/ghcjvm/compiler/driver/Subprocess.java:116",
@@ -12089,6 +12089,18 @@
           "line": 116,
           "role": "mention",
           "detail": "mention"
+        },
+        {
+          "file": "native-hs/liblink/LibLink.h",
+          "line": 5,
+          "role": "mention",
+          "detail": "shell-ref"
+        },
+        {
+          "file": "native-hs/timermanager/StrictTimeoutQueue.hs",
+          "line": 7,
+          "role": "mention",
+          "detail": "shell-ref"
         },
         {
           "file": "scripts/agent_env.py",
@@ -12195,6 +12207,24 @@
         {
           "file": "tests/e2e/test_source_to_jar_demo.py",
           "line": 1462,
+          "role": "mention",
+          "detail": "mention"
+        },
+        {
+          "file": "tests/foundation/test_alpha1_liblink_timermanager_triad.py",
+          "line": 6,
+          "role": "mention",
+          "detail": "shell-ref"
+        },
+        {
+          "file": "tests/foundation/test_alpha1_liblink_timermanager_triad.py",
+          "line": 135,
+          "role": "read",
+          "detail": "get="
+        },
+        {
+          "file": "tests/foundation/test_alpha1_liblink_timermanager_triad.py",
+          "line": 140,
           "role": "mention",
           "detail": "mention"
         },

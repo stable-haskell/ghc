@@ -1,0 +1,149 @@
+From 0a9ee0c1fb10be29670259ed80d442e33d5e3fe5 Mon Sep 17 00:00:00 2001
+From: Moritz Angermann <moritz@zw3rk.com>
+Date: Sun, 29 Nov 2026 08:08:59 +0900
+Subject: [PATCH] rts/linker: standalone liblink extraction shim (alpha1 PR
+ #202)
+
+---
+ rts/linker/standalone/LibLinkStandalone.c | 66 +++++++++++++++++++++++
+ rts/linker/standalone/LibLinkStandalone.h | 37 +++++++++++++
+ rts/linker/standalone/README              | 10 ++++
+ 3 files changed, 113 insertions(+)
+ create mode 100644 rts/linker/standalone/LibLinkStandalone.c
+ create mode 100644 rts/linker/standalone/LibLinkStandalone.h
+ create mode 100644 rts/linker/standalone/README
+
+diff --git a/rts/linker/standalone/LibLinkStandalone.c b/rts/linker/standalone/LibLinkStandalone.c
+new file mode 100644
+index 0000000..b57944a
+--- /dev/null
++++ b/rts/linker/standalone/LibLinkStandalone.c
+@@ -0,0 +1,66 @@
++/* Standalone implementation.  Mirrors the dlopen/dlsym/dlclose flow of
++ * rts/linker/LoadNativeObjPosix.c without Rts.h or stgMallocBytes. */
++#include "LibLinkStandalone.h"
++
++#include <dlfcn.h>
++#include <stdlib.h>
++#include <string.h>
++
++struct LibLinkStandaloneHandle {
++    void *dl_handle;
++};
++
++static void store_err(char *errbuf, size_t errlen, const char *msg) {
++    if (errbuf == NULL || errlen == 0) {
++        return;
++    }
++    size_t n = strlen(msg);
++    if (n >= errlen) {
++        n = errlen - 1;
++    }
++    memcpy(errbuf, msg, n);
++    errbuf[n] = '\0';
++}
++
++LibLinkStandaloneHandle *liblink_standalone_load(const char *path,
++                                                 char *errbuf,
++                                                 size_t errlen) {
++    if (path == NULL || path[0] == '\0') {
++        store_err(errbuf, errlen, "liblink: empty object path");
++        return NULL;
++    }
++    void *hdl = dlopen(path, RTLD_NOW | RTLD_LOCAL);
++    if (hdl == NULL) {
++        const char *dl_err = dlerror();
++        store_err(errbuf, errlen,
++                  dl_err != NULL ? dl_err : "liblink: dlopen failed");
++        return NULL;
++    }
++    LibLinkStandaloneHandle *handle =
++        (LibLinkStandaloneHandle *)malloc(sizeof(LibLinkStandaloneHandle));
++    if (handle == NULL) {
++        dlclose(hdl);
++        store_err(errbuf, errlen, "liblink: out of memory");
++        return NULL;
++    }
++    handle->dl_handle = hdl;
++    return handle;
++}
++
++void *liblink_standalone_resolve(LibLinkStandaloneHandle *handle,
++                                 const char *symbol) {
++    if (handle == NULL || symbol == NULL || symbol[0] == '\0') {
++        return NULL;
++    }
++    dlerror();
++    return dlsym(handle->dl_handle, symbol);
++}
++
++int liblink_standalone_unload(LibLinkStandaloneHandle *handle) {
++    if (handle == NULL) {
++        return -1;
++    }
++    dlclose(handle->dl_handle);
++    free(handle);
++    return 0;
++}
+diff --git a/rts/linker/standalone/LibLinkStandalone.h b/rts/linker/standalone/LibLinkStandalone.h
+new file mode 100644
+index 0000000..be398e8
+--- /dev/null
++++ b/rts/linker/standalone/LibLinkStandalone.h
+@@ -0,0 +1,37 @@
++/* Standalone liblink API: RTS-free extraction of the host dynamic-object
++ * loading path in rts/linker/LoadNativeObjPosix.c (loadObj/loadNativeObj)
++ * and rts/linker/SymbolExtras.c.
++ *
++ * Contract mirrors loadNativeObj: dlopen(path, RTLD_NOW | RTLD_LOCAL)
++ * (see Note [RTLD_LOCAL] in LoadNativeObjPosix.c), per-handle symbol
++ * lookup, dlclose unload.  All RTS coupling (Rts.h, stgMallocBytes,
++ * capability/scheduler/GC roots) is removed; allocation is plain
++ * malloc/free.  Reference implementation: native-hs/liblink/.
++ */
++#pragma once
++
++#include <stddef.h>
++
++#ifdef __cplusplus
++extern "C" {
++#endif
++
++typedef struct LibLinkStandaloneHandle LibLinkStandaloneHandle;
++
++/* Load a shared object.  Returns NULL on failure and stores a
++ * NUL-terminated diagnostic in errbuf when errbuf != NULL. */
++LibLinkStandaloneHandle *liblink_standalone_load(const char *path,
++                                                 char *errbuf,
++                                                 size_t errlen);
++
++/* Resolve a symbol from one handle.  Returns NULL for NULL/unknown input. */
++void *liblink_standalone_resolve(LibLinkStandaloneHandle *handle,
++                                 const char *symbol);
++
++/* Unload a handle.  Returns 0 on success, -1 for a NULL handle.  A handle
++ * must not be used after unload (as with free). */
++int liblink_standalone_unload(LibLinkStandaloneHandle *handle);
++
++#ifdef __cplusplus
++}
++#endif
+diff --git a/rts/linker/standalone/README b/rts/linker/standalone/README
+new file mode 100644
+index 0000000..39c6de9
+--- /dev/null
++++ b/rts/linker/standalone/README
+@@ -0,0 +1,10 @@
++Standalone liblink extraction shim (alpha1, stable-haskell/ghc PR #202
++equivalent).  Extracted from rts/linker/LoadNativeObjPosix.c and
++rts/linker/SymbolExtras.c @ 2c2ebfa8a18a017f023d3681efc98e6731281abd
++with RTS coupling removed.  Static .o loading (Elf.c/MachO.c),
++LoadArchive.c, and section alignment stay in-tree: they need RTS
++code-range/GC machinery.  Runnable implementation, harness, fixtures,
++design note, and + / - / regression triad:
++  native-hs/liblink/
++  docs/architecture/ALPHA1-LIBLINK-TIMERMANAGER.md
++  tests/foundation/test_alpha1_liblink_timermanager_triad.py
+-- 
+2.54.0
+
