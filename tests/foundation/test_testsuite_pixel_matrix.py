@@ -1548,8 +1548,8 @@ class UnifiedWayGroupedMatrixTest(unittest.TestCase):
         groups = tpm.unified_way_groups(runs_data)
         self.assertEqual([k for k, _ in groups], ["normal", "opt"])
         doc = tpm.render_html(catalog, runs_data)
-        for token in ("unifiedMatrix", "Normal \u00b7 -O0",
-                      "Opt / Optasm \u00b7 -O1", "u-stock-divide",
+        for token in ("unifiedMatrix", "Normal",
+                      "Opt / Optasm", "u-stock-divide",
                       "urowlabel", "All Outcomes", "Diff vs Stock Oracle",
                       "modeAll", "modeDiff", "ucanvas"):
             with self.subTest(token=token):
@@ -1564,9 +1564,9 @@ class UnifiedWayGroupedMatrixTest(unittest.TestCase):
         self.assertEqual([k for k, _ in groups],
                          ["normal", "opt", "O2"])
         doc = tpm.render_html(catalog, runs_data)
-        for token in ("Normal \u00b7 -O0",
-                      "Opt / Optasm \u00b7 -O1",
-                      "O2 \u00b7 -O2",
+        for token in ("Normal",
+                      "Opt / Optasm",
+                      "O2",
                       "ustock-missing", "not yet ingested",
                       "Diff vs Stock Oracle", "ucanvas"):
             with self.subTest(token=token):

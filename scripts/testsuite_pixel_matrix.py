@@ -3029,7 +3029,122 @@ def _cluster_badges_html(facets):
             if badges else "")
 
 
-def cluster_panel_html(report, max_clusters=12, max_members=12):
+# Canonical per-backend status-dot targets (Lane 55): every failing
+# sample test chip in ``#clusterPanel`` and ``#crossFacetPanel`` carries
+# one 7px dot per backend in this fixed order.
+BACKEND_DOT_TARGETS = ("stock-ghc-oracle", "jvm-temurin", "jvm-graal")
+
+
+def _backend_dot_class(status):
+    """CSS suffix for one backend status dot (Lane 55 color key).
+
+    ``PASS`` is crisp green, ``UNEXPECTED_PASS`` turquoise/cyan,
+    ``EXPECTED_BROKEN`` muted slate, ``FAIL:COMPILE`` /
+    ``FAIL:COMPILE_TIMEOUT`` amber, any other ``FAIL`` reddish,
+    ``BLOCKED`` violet; ``SKIPPED`` / ``NOT_RUN`` / absent / unknown
+    render the subtle hollow ring so corrupt inputs fail closed
+    without crashing the page.
+    """
+    if status == "PASS":
+        return "pass"
+    if status == "UNEXPECTED_PASS":
+        return "upass"
+    if status == "EXPECTED_BROKEN":
+        return "xbrok"
+    if status in ("FAIL:COMPILE", "FAIL:COMPILE_TIMEOUT"):
+        return "compile"
+    if isinstance(status, str):
+        head = status.partition(":")[0]
+        if head == "FAIL" or status == "FAIL":
+            return "fail"
+        if head == "BLOCKED" or status == "BLOCKED":
+            return "blocked"
+    return "na"
+
+
+def _latest_runs_by_target(runs_data, way_group):
+    """Latest chronological run per canonical backend in one way group.
+
+    Returns ``{target: run}`` for the :data:`BACKEND_DOT_TARGETS`
+    present in *way_group* (compared by :func:`way_group_key`);
+    backends with no run there are simply absent so their dots render
+    the hollow ring.
+    """
+    latest = {}
+    for run in (runs_data or {}).get("runs", []):
+        if way_group_key(run.get("way")) != way_group:
+            continue
+        target = run.get("target")
+        if target not in BACKEND_DOT_TARGETS:
+            continue
+        key = (run.get("timestamp", ""), run.get("commit", ""),
+               run.get("run_id", ""))
+        prev = latest.get(target)
+        if prev is None or key > (
+                prev.get("timestamp", ""), prev.get("commit", ""),
+                prev.get("run_id", "")):
+            latest[target] = run
+    return latest
+
+
+def _test_backend_dots_html(test_id, way_group, latest_by_target):
+    """Three ordered backend status dots for one sample test chip.
+
+    Looks up *test_id*'s latest outcome in *way_group* across the
+    canonical backends in fixed order (stock, temurin, graal) from
+    *latest_by_target* (as built by :func:`_latest_runs_by_target`:
+    ``{target: run}``).  Renders ``<span class="bdots">`` holding one
+    7px ``<span class="bdot bdot-<status>" title="<target>:
+    <STATUS>">`` per backend; missing backends or missing outcomes
+    render the hollow ring (``bdot-na``, ``N/A``) without crashing.
+    """
+    dots = []
+    for target in BACKEND_DOT_TARGETS:
+        run = (latest_by_target or {}).get(target)
+        status = None
+        if run is not None:
+            status = (run.get("outcomes") or {}).get(test_id)
+        label = status if status is not None else "N/A"
+        dots.append(
+            '<span class="bdot bdot-%s" title="%s: %s"></span>'
+            % (_backend_dot_class(status),
+               html.escape(str(target), quote=True),
+               html.escape(str(label), quote=True)))
+    return '<span class="bdots">%s</span>' % "".join(dots)
+
+
+def _test_chip_html(test_id, way_group=None, latest_by_target=None):
+    """Monospace sample-test chip, with backend dots when data is given.
+
+    With *way_group* / *latest_by_target* (from
+    :func:`_latest_runs_by_target`) the chip is ``<span
+    class="tchip"><code>...</code><span class="bdots">...</span></span>``;
+    without run data it stays the plain ``<code class="tchip">``
+    so older callers keep rendering.
+    """
+    if way_group is None or latest_by_target is None:
+        return '<code class="tchip">%s</code>' % html.escape(test_id)
+    return ('<span class="tchip"><code>%s</code>%s</span>'
+            % (html.escape(test_id),
+               _test_backend_dots_html(test_id, way_group,
+                                       latest_by_target)))
+
+
+def _backend_dots_legend_html():
+    """Compact color-key line shared by both differential panels."""
+    return (
+        "<p class=\"hint bdot-legend\">Dots per test "
+        "(left \u2192 right): Stock \u00b7 Temurin \u00b7 Graal \u2014 "
+        "<span class=\"bdot bdot-pass\"></span> green PASS \u00b7 "
+        "<span class=\"bdot bdot-upass\"></span> cyan UNEXP_PASS \u00b7 "
+        "<span class=\"bdot bdot-compile\"></span> amber COMPILE/TIMEOUT "
+        "\u00b7 <span class=\"bdot bdot-fail\"></span> red FAIL \u00b7 "
+        "<span class=\"bdot bdot-blocked\"></span> purple BLOCKED \u00b7 "
+        "<span class=\"bdot bdot-na\"></span> ring SKIP/N/A</p>\n")
+
+
+def cluster_panel_html(report, max_clusters=12, max_members=12,
+                       runs_data=None):
     """Static collapsible open-cluster root-cause summary.
 
     Powered by :func:`analyze_pixel_clusters.analyze` (passed in as
@@ -3040,6 +3155,11 @@ def cluster_panel_html(report, max_clusters=12, max_members=12):
     Rendered open (``<details open>``) so the causes are scannable
     without a click, collapsible for a compact page.  Exactly one
     ``<details id="clusterPanel">`` per page.
+
+    When *runs_data* is given, every sample test chip carries three
+    ordered per-backend status dots (stock, temurin, graal) looked up
+    in the cluster's own way group, with the color key legend at the
+    top of the panel.
     """
     facets = report.get("parity", [])
     clusters = [c for c in report.get("clusters", [])
@@ -3056,6 +3176,9 @@ def cluster_panel_html(report, max_clusters=12, max_members=12):
                (" (%d closed)" % closed_n) if closed_n else "",
                html.escape(str(stock_run))))
     body = _cluster_badges_html(facets)
+    by_group = {}
+    if runs_data is not None:
+        body += _backend_dots_legend_html()
     if not clusters:
         body += ("<p class=\"cluster-empty\">No open stock-PASS "
                  "regressions: every test stock GHC passes also passes "
@@ -3069,8 +3192,15 @@ def cluster_panel_html(report, max_clusters=12, max_members=12):
         for cl in shown:
             members = cl.get("open_members", [])[:max_members]
             more = cl["open_count"] - len(members)
+            group = way_group_key(cl.get("way", "normal"))
+            if runs_data is not None and group not in by_group:
+                by_group[group] = _latest_runs_by_target(runs_data,
+                                                         group)
+            latest = by_group.get(group) if runs_data is not None else None
             chips = " ".join(
-                "<code class=\"tchip\">%s</code>" % html.escape(m)
+                _test_chip_html(m, group, latest)
+                if runs_data is not None
+                else _test_chip_html(m)
                 for m in members)
             if more > 0:
                 chips += " <span class=\"tmore\">+%d more</span>" % more
@@ -3157,7 +3287,8 @@ def auto_cross_specs(runs_data, candidates=CANONICAL_CROSS_SPECS):
 
 
 def cross_facet_panel_html(cross_facets, unavailable_reason=None,
-                           skipped=(), max_members=8, max_transitions=6):
+                           skipped=(), max_members=8, max_transitions=6,
+                           runs_data=None):
     """Static cross-facet differential-matrix drilldown panel.
 
     *cross_facets* is the ``cross_facets`` list of an
@@ -3168,6 +3299,11 @@ def cross_facet_panel_html(cross_facets, unavailable_reason=None,
     lowering signal), the reverse fixes, the top status transitions, and
     up to *max_members* example test IDs per direction.  Exactly one
     ``<details id="crossFacetPanel">`` per page.
+
+    When *runs_data* is given, every divergence sample chip carries
+    three ordered per-backend status dots (stock, temurin, graal)
+    looked up in the comparison base facet's way group, with the
+    color key legend at the top of the panel.
     """
     if cross_facets is None:
         return (
@@ -3187,6 +3323,9 @@ def cross_facet_panel_html(cross_facets, unavailable_reason=None,
             % (len(cross_facets),
                "" if len(cross_facets) == 1 else "s"))
     body = ""
+    by_group = {}
+    if runs_data is not None:
+        body += _backend_dots_legend_html()
     if skipped:
         body += ("<p class=\"hint\">Not in this store, skipped: %s.</p>\n"
                  % html.escape(", ".join(skipped)))
@@ -3224,6 +3363,12 @@ def cross_facet_panel_html(cross_facets, unavailable_reason=None,
                      "between the facets\">%s</div>\n" % trans)
         diverged = sorted(comp.get("diverged", []))
         if diverged:
+            group = way_group_key((comp.get("base") or {}).get("way",
+                                                               "normal"))
+            if runs_data is not None and group not in by_group:
+                by_group[group] = _latest_runs_by_target(runs_data,
+                                                         group)
+            latest = by_group.get(group) if runs_data is not None else None
             by_dir = {}
             for tid in diverged:
                 by_dir.setdefault(_dir_top(tid), []).append(tid)
@@ -3236,7 +3381,9 @@ def cross_facet_panel_html(cross_facets, unavailable_reason=None,
             for dname, tids in top_dirs:
                 shown = sorted(tids)[:max_members]
                 chips = " ".join(
-                    "<code class=\"tchip\">%s</code>" % html.escape(t)
+                    _test_chip_html(t, group, latest)
+                    if runs_data is not None
+                    else _test_chip_html(t)
                     for t in shown)
                 if len(tids) > len(shown):
                     chips += (" <span class=\"tmore\">+%d more</span>"
@@ -4221,12 +4368,14 @@ def render_html(catalog, runs_data, title="Testsuite pixel matrix",
     if cluster_report is None:
         cluster_html = cluster_unavailable_html(cluster_unavailable_reason)
     else:
-        cluster_html = cluster_panel_html(cluster_report)
+        cluster_html = cluster_panel_html(cluster_report,
+                                          runs_data=runs_data)
     if cross_facets is None and cluster_report is not None:
         # Reports pre-dating the cross-facet matrix carry no key.
         cross_facets = cluster_report.get("cross_facets", [])
     cross_html = cross_facet_panel_html(
-        cross_facets, cross_unavailable_reason, skipped=cross_skipped)
+        cross_facets, cross_unavailable_reason, skipped=cross_skipped,
+        runs_data=runs_data)
     doc = ("<!DOCTYPE html>\n<html lang=\"en\">\n<head>\n<meta charset=\"utf-8\">\n"
            "<title>" + html.escape(title) + "</title>\n<style>\n"
            + _chrome_css() + "\n"
@@ -4352,6 +4501,16 @@ def render_html(catalog, runs_data, title="Testsuite pixel matrix",
            ".cbar i{display:block;height:100%;background:#f59e0b}\n"
            ".tchip{display:inline-block;font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:10px;"
            "background:var(--bg-page);border:1px solid var(--border-hairline);border-radius:4px;padding:0 5px;margin:1px 2px 1px 0}\n"
+           ".tchip code{font:inherit}\n"
+           ".bdots{display:inline-flex;gap:2px;margin-left:5px;vertical-align:1px}\n"
+           ".bdot{display:inline-block;width:7px;height:7px;border-radius:50%;border:1px solid transparent;vertical-align:middle}\n"
+           ".bdot-pass{background:#22c55e;border-color:#22c55e}\n"
+           ".bdot-upass{background:#06b6d4;border-color:#06b6d4}\n"
+           ".bdot-xbrok{background:#64748b;border-color:#64748b}\n"
+           ".bdot-compile{background:#f59e0b;border-color:#f59e0b}\n"
+           ".bdot-fail{background:#ef4444;border-color:#ef4444}\n"
+           ".bdot-blocked{background:#a855f7;border-color:#a855f7}\n"
+           ".bdot-na{background:transparent;border-color:var(--border-strong)}\n"
            ".tmore{font-size:10px;color:var(--text-muted)}\n"
            ".xcard{background:var(--bg-page);border:1px solid var(--border-hairline);border-radius:8px;padding:8px 10px;margin:8px 0}\n"
            ".xhead{font-size:12px;margin-bottom:4px}\n"

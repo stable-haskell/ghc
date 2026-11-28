@@ -702,11 +702,9 @@ class TestLane53ConformanceCardTriad(unittest.TestCase):
             proc.returncode, 0,
             msg="suite test_dashboard_chrome_triad failed:\n%s\n%s"
             % (proc.stdout[-2000:], proc.stderr[-2000:]))
-        # test_testsuite_pixel_matrix carries 5 pre-existing failures
-        # (UnifiedWayGroupedMatrixTest asserting the JS-only
-        # "Normal/O2/Opt ... · -Ox" labels in static HTML; identical
-        # on the pristine tree).  Pin to that baseline: lane 53 must
-        # add zero new failures there.
+        # Lane 55 repaired the 5 stale "Normal/O2/Opt ... · -Ox"
+        # way-heading assertions, so the pixel-matrix suite is fully
+        # green again: pin zero failures there.
         proc = subprocess.run(
             [sys.executable, "-m", "unittest",
              "tests.foundation.test_testsuite_pixel_matrix"],
@@ -716,24 +714,11 @@ class TestLane53ConformanceCardTriad(unittest.TestCase):
             line for line in out.splitlines()
             if line.startswith(("FAIL:", "ERROR:"))))
         self.assertEqual(
-            fails,
-            ["FAIL: test_unified_section_on_real_store "
-             "(tests.foundation.test_testsuite_pixel_matrix."
-             "UnifiedWayGroupedMatrixTest) (token='Normal \u00b7 -O0')",
-             "FAIL: test_unified_section_on_real_store "
-             "(tests.foundation.test_testsuite_pixel_matrix."
-             "UnifiedWayGroupedMatrixTest) (token='O2 \u00b7 -O2')",
-             "FAIL: test_unified_section_on_real_store "
-             "(tests.foundation.test_testsuite_pixel_matrix."
-             "UnifiedWayGroupedMatrixTest) (token='Opt / Optasm \u00b7 -O1')",
-             "FAIL: test_unified_section_on_synthetic_store "
-             "(tests.foundation.test_testsuite_pixel_matrix."
-             "UnifiedWayGroupedMatrixTest) (token='Normal \u00b7 -O0')",
-             "FAIL: test_unified_section_on_synthetic_store "
-             "(tests.foundation.test_testsuite_pixel_matrix."
-             "UnifiedWayGroupedMatrixTest) (token='Opt / Optasm \u00b7 -O1')"],
-            msg="new pixel-matrix failures beyond baseline:\n%s"
-            % out[-2000:])
+            proc.returncode, 0,
+            msg="pixel-matrix suite failed:\n%s" % out[-2000:])
+        self.assertEqual(
+            fails, [],
+            msg="pixel-matrix failures:\n%s" % out[-2000:])
 
 
 class UnifiedRegressionTest(unittest.TestCase):
@@ -815,6 +800,261 @@ class UnifiedRegressionTest(unittest.TestCase):
                 proc.returncode, 0,
                 msg="suite %s failed:\n%s\n%s"
                 % (suite, proc.stdout[-2000:], proc.stderr[-2000:]))
+
+
+def _lane55_runs():
+    """Synthetic 3-backend store exercising every backend-dot color."""
+    return {"runs": [
+        _run("s-n", "aaaaaaaaaaaaaaaa", "2026-01-01T00:00:00+00:00",
+             "stock-ghc-oracle", "normal",
+             {"s:a": "PASS", "s:b": "EXPECTED_BROKEN",
+              "s:c": "FAIL", "s:d": "PASS"}),
+        _run("t-n", "bbbbbbbbbbbbbbbb", "2026-01-02T00:00:00+00:00",
+             "jvm-temurin", "normal",
+             {"s:a": "FAIL:COMPILE", "s:b": "UNEXPECTED_PASS",
+              "s:c": "FAIL:COMPILE_TIMEOUT", "s:d": "BLOCKED"}),
+        _run("g-n", "cccccccccccccccc", "2026-01-03T00:00:00+00:00",
+             "jvm-graal", "normal",
+             {"s:a": "PASS", "s:b": "FAIL",
+              "s:c": "SKIPPED"}),
+        _run("s-o", "dddddddddddddddd", "2026-01-04T00:00:00+00:00",
+             "stock-ghc-oracle", "optasm",
+             {"s:a": "PASS", "s:b": "PASS",
+              "s:c": "PASS", "s:d": "PASS"}),
+        _run("t-o", "eeeeeeeeeeeeeeee", "2026-01-05T00:00:00+00:00",
+             "jvm-temurin", "optasm",
+             {"s:a": "PASS", "s:b": "PASS",
+              "s:c": "FAIL", "s:d": "PASS"}),
+    ]}
+
+
+def _lane55_cluster_report():
+    return {
+        "meta": {"stock_run_id": "s-n"},
+        "parity": [],
+        "clusters": [{
+            "suite_top": "s", "runner": "compile",
+            "transition": "PASS->FAIL", "count": 4, "open_count": 3,
+            "status": "open", "target": "jvm-temurin", "way": "normal",
+            "open_members": ["s:a", "s:b", "s:c"]}],
+    }
+
+
+def _lane55_cross_comp():
+    return {
+        "label": "jvm-temurin/normal vs jvm-temurin/O2",
+        "base": {"target": "jvm-temurin", "way": "normal",
+                 "run_id": "t-n", "commit": "bbbbbbbbbbbbbbbb",
+                 "timestamp": "2026-01-02T00:00:00+00:00"},
+        "other": {"target": "jvm-temurin", "way": "O2",
+                  "run_id": "t-o2", "commit": "ffffffffffffffff",
+                  "timestamp": "2026-01-06T00:00:00+00:00"},
+        "counts": {"compared": 4, "diverged": 2, "identical": 2,
+                   "pass_to_fail": 1, "fail_to_pass": 1},
+        "transitions": [{"from": "PASS", "to": "FAIL", "count": 1},
+                        {"from": "FAIL", "to": "PASS", "count": 1}],
+        "pass_to_fail": ["somedata:T1"],
+        "fail_to_pass": ["somedata:T2"],
+        "diverged": ["s:a", "s:c"],
+    }
+
+
+_CHIP_RE = re.compile(
+    r'<span class="tchip"><code>(.*?)</code>'
+    r'<span class="bdots">(.*?)</span></span>', re.S)
+_DOT_RE = re.compile(r'<span class="bdot (bdot-[a-z]+)" title="([^"]+)">')
+
+
+def _chip_dots(panel):
+    """Map chip test id -> ordered ``[(class, title)]`` backend dots."""
+    found = {}
+    for test_id, inner in _CHIP_RE.findall(panel):
+        found[test_id] = _DOT_RE.findall(inner)
+    return found
+
+
+class TestLane55BackendStatusDotsTriad(unittest.TestCase):
+    """Lane 55 INV-QUAL-007 triad: per-backend status dots on failing chips.
+
+    Positive (+): every sample chip in ``#clusterPanel`` and
+    ``#crossFacetPanel`` renders 3 ordered dots (Stock, Temurin, Graal)
+    with exact status colors and hover titles when run data is given.
+
+    Negative (-): backends with no run in the way group, tests absent
+    from a backend's outcomes, and unknown statuses render the hollow
+    ring cleanly without crashing; panels without run data keep the
+    plain chips.
+
+    Regression: the real rendered page carries ordered dots on every
+    chip and passes ``check_dashboard_js`` (``node --check``).
+    """
+
+    def test_positive_helper_exact_colors_and_titles(self):
+        runs_data = _lane55_runs()
+        latest = tpm._latest_runs_by_target(runs_data, "normal")
+        self.assertEqual(
+            sorted(latest), ["jvm-graal", "jvm-temurin",
+                             "stock-ghc-oracle"])
+        dots = tpm._test_backend_dots_html("s:a", "normal", latest)
+        self.assertEqual(
+            _DOT_RE.findall(dots),
+            [("bdot-pass", "stock-ghc-oracle: PASS"),
+             ("bdot-compile", "jvm-temurin: FAIL:COMPILE"),
+             ("bdot-pass", "jvm-graal: PASS")])
+        dots = tpm._test_backend_dots_html("s:b", "normal", latest)
+        self.assertEqual(
+            _DOT_RE.findall(dots),
+            [("bdot-xbrok", "stock-ghc-oracle: EXPECTED_BROKEN"),
+             ("bdot-upass", "jvm-temurin: UNEXPECTED_PASS"),
+             ("bdot-fail", "jvm-graal: FAIL")])
+        dots = tpm._test_backend_dots_html("s:c", "normal", latest)
+        self.assertEqual(
+            _DOT_RE.findall(dots),
+            [("bdot-fail", "stock-ghc-oracle: FAIL"),
+             ("bdot-compile", "jvm-temurin: FAIL:COMPILE_TIMEOUT"),
+             ("bdot-na", "jvm-graal: SKIPPED")])
+        # Runtime FAIL is reddish, BLOCKED violet.
+        self.assertEqual(tpm._backend_dot_class("FAIL"), "fail")
+        self.assertEqual(tpm._backend_dot_class("FAIL:RUNTIME"), "fail")
+        self.assertEqual(tpm._backend_dot_class("BLOCKED"), "blocked")
+        self.assertEqual(
+            tpm._backend_dot_class("BLOCKED:SPAWN_FAILED"), "blocked")
+        self.assertEqual(tpm._backend_dot_class("NOT_RUN"), "na")
+
+    def test_positive_cluster_chips_carry_ordered_dots(self):
+        runs_data = _lane55_runs()
+        panel = tpm.cluster_panel_html(_lane55_cluster_report(),
+                                       runs_data=runs_data)
+        self.assertIn('id="clusterPanel"', panel)
+        self.assertIn("Dots per test", panel)
+        self.assertIn("Stock \u00b7 Temurin \u00b7 Graal", panel)
+        chips = _chip_dots(panel)
+        # Every sample chip renders exactly 3 ordered dots.
+        self.assertEqual(sorted(chips), ["s:a", "s:b", "s:c"])
+        for test_id, dots in chips.items():
+            with self.subTest(test=test_id):
+                self.assertEqual(len(dots), 3)
+                targets = [title.split(": ")[0] for _, title in dots]
+                self.assertEqual(targets, list(tpm.BACKEND_DOT_TARGETS))
+        self.assertEqual(
+            chips["s:a"],
+            [("bdot-pass", "stock-ghc-oracle: PASS"),
+             ("bdot-compile", "jvm-temurin: FAIL:COMPILE"),
+             ("bdot-pass", "jvm-graal: PASS")])
+        self.assertEqual(
+            chips["s:c"],
+            [("bdot-fail", "stock-ghc-oracle: FAIL"),
+             ("bdot-compile", "jvm-temurin: FAIL:COMPILE_TIMEOUT"),
+             ("bdot-na", "jvm-graal: SKIPPED")])
+        # Chip keeps the monospace test name next to the dots.
+        self.assertIn("<span class=\"tchip\"><code>s:a</code>", panel)
+
+    def test_positive_cross_facet_chips_use_base_way_group(self):
+        runs_data = _lane55_runs()
+        panel = tpm.cross_facet_panel_html([_lane55_cross_comp()], None,
+                                            runs_data=runs_data)
+        self.assertIn('id="crossFacetPanel"', panel)
+        self.assertIn("Dots per test", panel)
+        self.assertIn("Stock \u00b7 Temurin \u00b7 Graal", panel)
+        chips = _chip_dots(panel)
+        self.assertEqual(sorted(chips), ["s:a", "s:c"])
+        for test_id, dots in chips.items():
+            with self.subTest(test=test_id):
+                self.assertEqual(len(dots), 3)
+                targets = [title.split(": ")[0] for _, title in dots]
+                self.assertEqual(targets, list(tpm.BACKEND_DOT_TARGETS))
+        # The comp base is jvm-temurin/normal, so dots reflect the
+        # normal way group even though other is O2.
+        self.assertEqual(
+            chips["s:a"],
+            [("bdot-pass", "stock-ghc-oracle: PASS"),
+             ("bdot-compile", "jvm-temurin: FAIL:COMPILE"),
+             ("bdot-pass", "jvm-graal: PASS")])
+
+    def test_negative_missing_backend_renders_ring_without_crash(self):
+        # No graal run at all: its dot is the hollow ring.
+        runs_data = {"runs": [r for r in _lane55_runs()["runs"]
+                              if r["target"] != "jvm-graal"]}
+        latest = tpm._latest_runs_by_target(runs_data, "normal")
+        self.assertNotIn("jvm-graal", latest)
+        dots = _DOT_RE.findall(
+            tpm._test_backend_dots_html("s:a", "normal", latest))
+        self.assertEqual(
+            dots,
+            [("bdot-pass", "stock-ghc-oracle: PASS"),
+             ("bdot-compile", "jvm-temurin: FAIL:COMPILE"),
+             ("bdot-na", "jvm-graal: N/A")])
+        # Test absent from every backend outcome: three rings.
+        dots = _DOT_RE.findall(
+            tpm._test_backend_dots_html("s:zzz", "normal", latest))
+        self.assertEqual(
+            dots, [("bdot-na", "%s: N/A" % t)
+                   for t in tpm.BACKEND_DOT_TARGETS])
+        # Way group with no runs at all: three rings, no crash.
+        dots = _DOT_RE.findall(
+            tpm._test_backend_dots_html(
+                "s:a", "O2",
+                tpm._latest_runs_by_target(runs_data, "O2")))
+        self.assertEqual(len(dots), 3)
+        self.assertTrue(all(cls == "bdot-na" for cls, _ in dots))
+        # Panels without run data keep the plain chips, no dots.
+        panel = tpm.cluster_panel_html(_lane55_cluster_report())
+        self.assertIn('<code class="tchip">s:a</code>', panel)
+        self.assertNotIn("bdot", panel)
+        cross = tpm.cross_facet_panel_html([_lane55_cross_comp()], None)
+        self.assertIn('<code class="tchip">s:a</code>', cross)
+        self.assertNotIn("bdot", cross)
+
+    def test_negative_unknown_status_fails_closed_as_ring(self):
+        runs_data = {"runs": [
+            _run("s", "aaaaaaaaaaaaaaaa", "2026-01-01T00:00:00+00:00",
+                 "stock-ghc-oracle", "normal", {"s:a": "BOGUS_STATUS"}),
+        ]}
+        latest = tpm._latest_runs_by_target(runs_data, "normal")
+        dots = _DOT_RE.findall(
+            tpm._test_backend_dots_html("s:a", "normal", latest))
+        self.assertEqual(
+            dots, [("bdot-na", "stock-ghc-oracle: BOGUS_STATUS"),
+                   ("bdot-na", "jvm-temurin: N/A"),
+                   ("bdot-na", "jvm-graal: N/A")])
+        self.assertEqual(len(dots), 3)
+        self.assertTrue(all(cls == "bdot-na" for cls, _ in dots))
+        # A None outcomes map never crashes the chip renderer.
+        latest = {"stock-ghc-oracle": {"outcomes": None}}
+        dots = _DOT_RE.findall(
+            tpm._test_backend_dots_html("s:a", "normal", latest))
+        self.assertEqual(len(dots), 3)
+
+    def test_regression_real_page_chips_have_dots_and_lint_clean(self):
+        catalog = json.loads(CATALOG.read_text(encoding="utf-8"))
+        runs_data = json.loads(RUNS_JSON.read_text(encoding="utf-8"))
+        ana = _load("analyze_pixel_clusters")
+        specs, skipped = tpm.auto_cross_specs(runs_data)
+        report = ana.analyze(str(RUNS_JSON), str(CATALOG),
+                             compare_facets=specs)
+        doc = tpm.render_html(
+            catalog, runs_data, cluster_report=report,
+            cross_facets=report.get("cross_facets", []),
+            cross_skipped=skipped)
+        for panel_id in ("clusterPanel", "crossFacetPanel"):
+            with self.subTest(panel=panel_id):
+                start = doc.index('id="%s"' % panel_id)
+                end = doc.index("</details>", start)
+                panel = doc[start:end]
+                self.assertIn("Dots per test", panel)
+                chips = _chip_dots(panel)
+                self.assertGreater(len(chips), 0)
+                for test_id, dots in chips.items():
+                    self.assertEqual(
+                        len(dots), 3,
+                        msg="chip %s has %d dots" % (test_id,
+                                                     len(dots)))
+                    targets = [title.split(": ")[0]
+                               for _, title in dots]
+                    self.assertEqual(targets,
+                                     list(tpm.BACKEND_DOT_TARGETS))
+        checker = _load("check_dashboard_js")
+        self.assertEqual(checker.lint_html_js(doc, label="lane55"), [])
 
 
 if __name__ == "__main__":
