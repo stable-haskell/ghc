@@ -2158,6 +2158,71 @@
       "started_at": "2026-11-29T02:58:45.416281+09:00",
       "status": "completed",
       "track_id": "testsuite-pixel"
+    },
+    {
+      "actual_min": 8,
+      "completed_at": "2026-11-29T04:15:54.047147+09:00",
+      "delta_min": -52,
+      "est_min": 60,
+      "notes": "691391f40: signed APT/DNF repos + ghcd.service atop relocatable tarballs",
+      "ratio": 0.13,
+      "resource_class": "M",
+      "slice_id": "dist-deb-rpm-repos",
+      "started_at": "2026-11-29T04:07:54.047147+09:00",
+      "status": "completed",
+      "track_id": "release-distribution"
+    },
+    {
+      "actual_min": 12,
+      "completed_at": "2026-11-29T04:15:54.086607+09:00",
+      "delta_min": -33,
+      "est_min": 45,
+      "notes": "fa7a3a8e8+ffa13b698: deterministic sorted bootlib.index.json across -j1/-j8 + triad (18/18 OK)",
+      "ratio": 0.27,
+      "resource_class": "M",
+      "slice_id": "reproducible-boot-archive-jn",
+      "started_at": "2026-11-29T04:03:54.086607+09:00",
+      "status": "completed",
+      "track_id": "pkgcas-v2-distributed"
+    },
+    {
+      "actual_min": 39,
+      "completed_at": "2026-11-29T04:15:54.128786+09:00",
+      "delta_min": -6,
+      "est_min": 45,
+      "notes": "b27c71f06+ffa13b698: LC_LOAD_DYLINKER 8-byte alignment fix -> otool + llvm-bcanalyzer 25/25 OK",
+      "ratio": 0.87,
+      "resource_class": "M",
+      "slice_id": "reproducible-jn-native-llvm",
+      "started_at": "2026-11-29T03:36:54.128786+09:00",
+      "status": "completed",
+      "track_id": "pkgcas-v2-distributed"
+    },
+    {
+      "actual_min": 39,
+      "completed_at": "2026-11-29T04:15:54.174364+09:00",
+      "delta_min": -6,
+      "est_min": 45,
+      "notes": "dce45f8c0: general -O2 codeGen COMPILE_TIMEOUT speedup via FreshScope union",
+      "ratio": 0.87,
+      "resource_class": "M",
+      "slice_id": "pixel-o2-codegen-timeout",
+      "started_at": "2026-11-29T03:36:54.174364+09:00",
+      "status": "completed",
+      "track_id": "testsuite-pixel"
+    },
+    {
+      "actual_min": 51,
+      "completed_at": "2026-11-29T04:15:54.217969+09:00",
+      "delta_min": 6,
+      "est_min": 45,
+      "notes": "1d0eed44a: snapshot charge speculation per fiber + bignum/divmod triad",
+      "ratio": 1.13,
+      "resource_class": "M",
+      "slice_id": "bignum-divmod-speculation",
+      "started_at": "2026-11-29T03:24:54.217969+09:00",
+      "status": "completed",
+      "track_id": "closed-loop-remediation"
     }
   ],
   "schema": "estimate-calibration.v1"

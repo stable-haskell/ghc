@@ -315,7 +315,7 @@ Top `retire-commit-default` flags by hot-path bytecode/branch impact. `First hot
 | `GHC_ORACLE_OUT` | env | retire-dead | `unset` | 0 | 3 | 0 | 0 |
 | `GHC_PACKAGE_PATH` | env | keep-diagnostic | `unset` | 8 | 0 | 0 | 0 |
 | `GHC_PIN` | env | keep-diagnostic | `unset` | 8 | 0 | 1 | 0 |
-| `GHC_PINNED_SRC` | env | keep-diagnostic | `unset` | 4 | 47 | 1 | 0 |
+| `GHC_PINNED_SRC` | env | keep-diagnostic | `unset` | 4 | 48 | 1 | 0 |
 | `GHC_PKG` | env | keep-diagnostic | `unset` | 14 | 16 | 3 | 0 |
 | `GHC_REV` | env | keep-diagnostic | `unset` | 4 | 15 | 3 | 0 |
 | `GHC_REVISION` | env | retire-dead | `unset` | 0 | 15 | 4 | 0 |
@@ -409,7 +409,7 @@ Top `retire-commit-default` flags by hot-path bytecode/branch impact. `First hot
 | `ghcjvm.program.jar` | sysprop | retire-dead | `unset` | 0 | 4 | 3 | 0 |
 | `ghcjvm.reexec.granted` | sysprop | retire-dead | `unset` | 0 | 5 | 5 | 0 |
 | `ghcjvm.reexec.xrs` | sysprop | keep-user | `unset` | 5 | 32 | 47 | 3 |
-| `ghcjvm.regionEscape` | sysprop | retire-commit-default | `true` | 1 | 27 | 25 | 1 |
+| `ghcjvm.regionEscape` | sysprop | retire-commit-default | `true` | 1 | 28 | 26 | 1 |
 | `ghcjvm.rts.directThunkForce` | sysprop | retire-commit-default | `true` | 4 | 14 | 13 | 4 |
 | `ghcjvm.rts.fastRuntime` | sysprop | retire-commit-default | `false` | 0 | 64 | 63 | 0 |
 | `ghcjvm.rts.flatExactPic` | sysprop | retire-commit-default | `false` | 1 | 2 | 1 | 1 |

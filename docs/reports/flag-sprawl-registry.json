@@ -15474,7 +15474,7 @@
       "default": "unset",
       "production_reads": 2,
       "production_mentions": 2,
-      "test_refs": 47,
+      "test_refs": 48,
       "override_refs": 1,
       "hot_reads": 0,
       "first_hot_read": "",
@@ -17300,19 +17300,19 @@
         },
         {
           "file": "tests/foundation/test_reproducible_boot_archive_jn_triad.py",
-          "line": 225,
+          "line": 229,
           "role": "mention",
           "detail": "mention"
         },
         {
           "file": "tests/foundation/test_reproducible_boot_archive_jn_triad.py",
-          "line": 257,
+          "line": 261,
           "role": "mention",
           "detail": "mention"
         },
         {
           "file": "tests/foundation/test_reproducible_boot_archive_jn_triad.py",
-          "line": 401,
+          "line": 405,
           "role": "mention",
           "detail": "mention"
         },
@@ -21368,19 +21368,19 @@
         },
         {
           "file": "jvm/rts/src/ghcjvm/rts/Fiber.java",
-          "line": 4384,
+          "line": 4409,
           "role": "read",
           "detail": "Boolean.getBoolean=false"
         },
         {
           "file": "jvm/rts/src/ghcjvm/rts/Fiber.java",
-          "line": 4525,
+          "line": 4550,
           "role": "override",
           "detail": "-D=true}"
         },
         {
           "file": "jvm/rts/src/ghcjvm/rts/Fiber.java",
-          "line": 4532,
+          "line": 4557,
           "role": "read",
           "detail": "Boolean.getBoolean=false"
         },
@@ -23938,8 +23938,8 @@
       "default": "true",
       "production_reads": 1,
       "production_mentions": 0,
-      "test_refs": 27,
-      "override_refs": 25,
+      "test_refs": 28,
+      "override_refs": 26,
       "hot_reads": 1,
       "first_hot_read": "jvm/compiler/src/ghcjvm/compiler/RegionEscapeLowering.java:111",
       "values_seen": [],
@@ -24129,6 +24129,12 @@
           "line": 1017,
           "role": "override",
           "detail": "setProperty"
+        },
+        {
+          "file": "tests/foundation/test_pixel_o2_codegen_timeout_triad.py",
+          "line": 312,
+          "role": "override",
+          "detail": "-D=false"
         }
       ]
     },
@@ -25163,30 +25169,30 @@
       "test_refs": 3,
       "override_refs": 2,
       "hot_reads": 3,
-      "first_hot_read": "jvm/rts/src/ghcjvm/rts/Fiber.java:4533",
+      "first_hot_read": "jvm/rts/src/ghcjvm/rts/Fiber.java:4558",
       "values_seen": [],
       "defining": [
         {
           "file": "jvm/rts/src/ghcjvm/rts/Fiber.java",
-          "line": 4526,
+          "line": 4551,
           "role": "override",
           "detail": "-D=false}"
         },
         {
           "file": "jvm/rts/src/ghcjvm/rts/Fiber.java",
-          "line": 4533,
+          "line": 4558,
           "role": "read",
           "detail": "System.getProperty=unset"
         },
         {
           "file": "jvm/rts/src/ghcjvm/rts/Fiber.java",
-          "line": 4536,
+          "line": 4561,
           "role": "read",
           "detail": "parseBoolean(getProperty)=true"
         },
         {
           "file": "jvm/rts/src/ghcjvm/rts/Fiber.java",
-          "line": 4541,
+          "line": 4566,
           "role": "read",
           "detail": "parseBoolean(getProperty)=true"
         },

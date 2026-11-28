@@ -9,16 +9,16 @@ idle-slot fillers for Tier 2 dispatcher consumption via
 
 - testsuite store: `/Users/angerman/Projects/zw3rk/jvm-ghc/docs/reports/testsuite-pixel-normal.json`
 - stock baseline: `runtests:stock-ghc-9.14.1:normal`
-- facets: jvm-graal/O2, jvm-graal/normal, jvm-graal/optasm, jvm-temurin/O2, jvm-temurin/normal, jvm-temurin/optasm, stock-stable-ghc/normal
+- facets: jvm-graal/O2, jvm-graal/normal, jvm-graal/optasm, jvm-temurin/O2, jvm-temurin/normal, jvm-temurin/optasm, stock-stable-ghc/normal, stock-stable-ghc/optasm
 - perf history: `/Users/angerman/Projects/zw3rk/jvm-ghc/docs/reports/perf-history.json`
-- prev wave: `2026-11-24-post-wave39-darwin4`
-- latest wave: `2026-11-25-post-wave40-darwin4`
+- prev wave: `2026-11-25-post-wave40-darwin4`
+- latest wave: `2026-11-29-post-wave43-darwin3`
 
 ## Summary
 
-- total items: 454
-- P2 regression alerts: 402
-- P3 idle-slot fillers: 52
+- total items: 433
+- P2 regression alerts: 386
+- P3 idle-slot fillers: 47
 
 ## Remediation delta (commit-over-commit)
 
@@ -45,482 +45,443 @@ SKIPPED/BLOCKED counts as neither fixed nor eliminated.
 
 | rank | id | priority | source | kind | impact | est_min | title |
 | --- | --- | --- | --- | --- | --- | --- | --- |
-| 1 | `perf-suite-regression-addr-scan-copy-default` | P2 | perf_suite | regression | 95.0 | 35 | Perf wave regression: addr-scan-copy:default (+17.8% vs prev wave) |
-| 2 | `perf-suite-regression-atomic-primops-cas-default` | P2 | perf_suite | regression | 95.0 | 35 | Perf wave regression: atomic-primops-cas:default (+38.9% vs prev wave) |
-| 3 | `perf-suite-regression-bignum-arith-show-arith` | P2 | perf_suite | regression | 95.0 | 35 | Perf wave regression: bignum-arith-show:arith (+49.8% vs prev wave) |
-| 4 | `perf-suite-regression-bignum-arith-show-show` | P2 | perf_suite | regression | 95.0 | 35 | Perf wave regression: bignum-arith-show:show (+69.9% vs prev wave) |
-| 5 | `perf-suite-regression-exception-catch-unwind-async` | P2 | perf_suite | regression | 95.0 | 35 | Perf wave regression: exception-catch-unwind:async (+25.4% vs prev wave) |
-| 6 | `perf-suite-regression-exception-catch-unwind-cancel-o0` | P2 | perf_suite | regression | 95.0 | 35 | Perf wave regression: exception-catch-unwind:cancel-O0 (+25.4% vs prev wave) |
-| 7 | `perf-suite-regression-ffi-downcall-upcall-foreignptr-finalize` | P2 | perf_suite | regression | 95.0 | 35 | Perf wave regression: ffi-downcall-upcall:foreignptr-finalize (+42.3% vs prev wave) |
-| 8 | `perf-suite-regression-ffi-downcall-upcall-safe-downcall` | P2 | perf_suite | regression | 95.0 | 35 | Perf wave regression: ffi-downcall-upcall:safe-downcall (+33.1% vs prev wave) |
-| 9 | `perf-suite-regression-ffi-downcall-upcall-unsafe-downcall` | P2 | perf_suite | regression | 95.0 | 35 | Perf wave regression: ffi-downcall-upcall:unsafe-downcall (+34.7% vs prev wave) |
-| 10 | `perf-suite-regression-fib-default` | P2 | perf_suite | regression | 95.0 | 35 | Perf wave regression: fib:default (+38.4% vs prev wave) |
-| 11 | `perf-suite-regression-higher-order-pap-fusion` | P2 | perf_suite | regression | 95.0 | 35 | Perf wave regression: higher-order-pap:fusion (+82.1% vs prev wave) |
-| 12 | `perf-suite-regression-higher-order-pap-opaque-pap` | P2 | perf_suite | regression | 95.0 | 35 | Perf wave regression: higher-order-pap:opaque-pap (+75.4% vs prev wave) |
-| 13 | `perf-suite-regression-integer-divmod-default` | P2 | perf_suite | regression | 95.0 | 35 | Perf wave regression: integer-divmod:default (+554.0% vs prev wave) |
-| 14 | `perf-suite-regression-mvar-pingpong-default` | P2 | perf_suite | regression | 95.0 | 35 | Perf wave regression: mvar-pingpong:default (+55.0% vs prev wave) |
-| 15 | `perf-suite-regression-nqueens-default` | P2 | perf_suite | regression | 95.0 | 35 | Perf wave regression: nqueens:default (+18.0% vs prev wave) |
-| 16 | `perf-suite-regression-rb-tree-map-default` | P2 | perf_suite | regression | 95.0 | 35 | Perf wave regression: rb-tree-map:default (+286.6% vs prev wave) |
-| 17 | `perf-suite-regression-stm-contended-bank-default` | P2 | perf_suite | regression | 95.0 | 35 | Perf wave regression: stm-contended-bank:default (+85.4% vs prev wave) |
-| 18 | `perf-suite-regression-tak-default` | P2 | perf_suite | regression | 95.0 | 35 | Perf wave regression: tak:default (+31.9% vs prev wave) |
-| 19 | `perf-suite-regression-thread-ring-default` | P2 | perf_suite | regression | 95.0 | 35 | Perf wave regression: thread-ring:default (+22.1% vs prev wave) |
-| 20 | `ts-regression-jvm-temurin-normal-ffi-should-compile-cc001` | P2 | testsuite | regression | 95.0 | 30 | Testsuite regression: ffi/should_compile:cc001 [jvm-temurin/normal] |
-| 21 | `ts-regression-jvm-temurin-normal-ffi-should-compile-cc004` | P2 | testsuite | regression | 95.0 | 30 | Testsuite regression: ffi/should_compile:cc004 [jvm-temurin/normal] |
-| 22 | `ts-regression-jvm-temurin-normal-ffi-should-compile-cc005` | P2 | testsuite | regression | 95.0 | 30 | Testsuite regression: ffi/should_compile:cc005 [jvm-temurin/normal] |
-| 23 | `ts-regression-jvm-temurin-normal-ffi-should-compile-cc007` | P2 | testsuite | regression | 95.0 | 30 | Testsuite regression: ffi/should_compile:cc007 [jvm-temurin/normal] |
-| 24 | `ts-regression-jvm-temurin-normal-ffi-should-compile-cc008` | P2 | testsuite | regression | 95.0 | 30 | Testsuite regression: ffi/should_compile:cc008 [jvm-temurin/normal] |
-| 25 | `ts-regression-jvm-temurin-normal-ffi-should-compile-cc009` | P2 | testsuite | regression | 95.0 | 30 | Testsuite regression: ffi/should_compile:cc009 [jvm-temurin/normal] |
-| 26 | `ts-regression-jvm-temurin-normal-ffi-should-compile-cc010` | P2 | testsuite | regression | 95.0 | 30 | Testsuite regression: ffi/should_compile:cc010 [jvm-temurin/normal] |
-| 27 | `ts-regression-jvm-temurin-normal-ffi-should-compile-cc011` | P2 | testsuite | regression | 95.0 | 30 | Testsuite regression: ffi/should_compile:cc011 [jvm-temurin/normal] |
-| 28 | `ts-regression-jvm-temurin-normal-ffi-should-compile-cc012` | P2 | testsuite | regression | 95.0 | 30 | Testsuite regression: ffi/should_compile:cc012 [jvm-temurin/normal] |
-| 29 | `ts-regression-jvm-temurin-normal-ffi-should-compile-cc013` | P2 | testsuite | regression | 95.0 | 30 | Testsuite regression: ffi/should_compile:cc013 [jvm-temurin/normal] |
-| 30 | `ts-regression-jvm-temurin-normal-ffi-should-compile-cc014` | P2 | testsuite | regression | 95.0 | 30 | Testsuite regression: ffi/should_compile:cc014 [jvm-temurin/normal] |
-| 31 | `ts-regression-jvm-temurin-normal-ffi-should-compile-cc015` | P2 | testsuite | regression | 95.0 | 30 | Testsuite regression: ffi/should_compile:cc015 [jvm-temurin/normal] |
-| 32 | `ts-regression-jvm-temurin-normal-ffi-should-compile-cc016` | P2 | testsuite | regression | 95.0 | 30 | Testsuite regression: ffi/should_compile:cc016 [jvm-temurin/normal] |
-| 33 | `ts-regression-jvm-temurin-normal-ffi-should-compile-ffi-deriv1` | P2 | testsuite | regression | 95.0 | 30 | Testsuite regression: ffi/should_compile:ffi-deriv1 [jvm-temurin/normal] |
-| 34 | `ts-regression-jvm-temurin-normal-ffi-should-compile-reducingffisignature` | P2 | testsuite | regression | 95.0 | 30 | Testsuite regression: ffi/should_compile:ReducingFfiSignature [jvm-temurin/normal] |
-| 35 | `ts-regression-jvm-temurin-normal-ffi-should-compile-t10460` | P2 | testsuite | regression | 95.0 | 30 | Testsuite regression: ffi/should_compile:T10460 [jvm-temurin/normal] |
-| 36 | `ts-regression-jvm-temurin-normal-ffi-should-compile-t11983` | P2 | testsuite | regression | 95.0 | 30 | Testsuite regression: ffi/should_compile:T11983 [jvm-temurin/normal] |
-| 37 | `ts-regression-jvm-temurin-normal-ffi-should-compile-t1357` | P2 | testsuite | regression | 95.0 | 30 | Testsuite regression: ffi/should_compile:T1357 [jvm-temurin/normal] |
-| 38 | `ts-regression-jvm-temurin-normal-ffi-should-compile-t14125` | P2 | testsuite | regression | 95.0 | 30 | Testsuite regression: ffi/should_compile:T14125 [jvm-temurin/normal] |
-| 39 | `ts-regression-jvm-temurin-normal-ffi-should-compile-t22043` | P2 | testsuite | regression | 95.0 | 30 | Testsuite regression: ffi/should_compile:T22043 [jvm-temurin/normal] |
-| 40 | `ts-regression-jvm-temurin-normal-ffi-should-compile-t24034` | P2 | testsuite | regression | 95.0 | 30 | Testsuite regression: ffi/should_compile:T24034 [jvm-temurin/normal] |
-| 41 | `ts-regression-jvm-temurin-normal-ffi-should-compile-t3624` | P2 | testsuite | regression | 95.0 | 30 | Testsuite regression: ffi/should_compile:T3624 [jvm-temurin/normal] |
-| 42 | `ts-regression-jvm-temurin-normal-ffi-should-compile-t3742` | P2 | testsuite | regression | 95.0 | 30 | Testsuite regression: ffi/should_compile:T3742 [jvm-temurin/normal] |
-| 43 | `ts-regression-jvm-temurin-normal-overloadedrecflds-should-compile-t13352-hard` | P2 | testsuite | regression | 95.0 | 30 | Testsuite regression: overloadedrecflds/should_compile:T13352_hard [jvm-temurin/normal] |
-| 44 | `ts-regression-jvm-temurin-normal-package-package06e` | P2 | testsuite | regression | 95.0 | 30 | Testsuite regression: package:package06e [jvm-temurin/normal] |
-| 45 | `ts-regression-jvm-temurin-normal-package-package07e` | P2 | testsuite | regression | 95.0 | 30 | Testsuite regression: package:package07e [jvm-temurin/normal] |
-| 46 | `ts-regression-jvm-temurin-normal-package-package08e` | P2 | testsuite | regression | 95.0 | 30 | Testsuite regression: package:package08e [jvm-temurin/normal] |
-| 47 | `ts-regression-jvm-temurin-normal-perf-compiler-t16190` | P2 | testsuite | regression | 95.0 | 30 | Testsuite regression: perf/compiler:T16190 [jvm-temurin/normal] |
-| 48 | `ts-regression-jvm-temurin-normal-perf-compiler-t3294` | P2 | testsuite | regression | 95.0 | 30 | Testsuite regression: perf/compiler:T3294 [jvm-temurin/normal] |
-| 49 | `ts-regression-jvm-temurin-normal-perf-compiler-t783` | P2 | testsuite | regression | 95.0 | 30 | Testsuite regression: perf/compiler:T783 [jvm-temurin/normal] |
-| 50 | `ts-regression-jvm-temurin-normal-quasiquotation-qq001-qq001` | P2 | testsuite | regression | 95.0 | 30 | Testsuite regression: quasiquotation/qq001:qq001 [jvm-temurin/normal] |
-| 51 | `ts-regression-jvm-temurin-normal-quasiquotation-qq002-qq002` | P2 | testsuite | regression | 95.0 | 30 | Testsuite regression: quasiquotation/qq002:qq002 [jvm-temurin/normal] |
-| 52 | `ts-regression-jvm-temurin-normal-quasiquotation-qq003-qq003` | P2 | testsuite | regression | 95.0 | 30 | Testsuite regression: quasiquotation/qq003:qq003 [jvm-temurin/normal] |
-| 53 | `ts-regression-jvm-temurin-normal-quasiquotation-qq004-qq004` | P2 | testsuite | regression | 95.0 | 30 | Testsuite regression: quasiquotation/qq004:qq004 [jvm-temurin/normal] |
-| 54 | `ts-regression-jvm-temurin-normal-quasiquotation-qq007-qq007` | P2 | testsuite | regression | 95.0 | 30 | Testsuite regression: quasiquotation/qq007:qq007 [jvm-temurin/normal] |
-| 55 | `ts-regression-jvm-temurin-normal-quasiquotation-qq008-qq008` | P2 | testsuite | regression | 95.0 | 30 | Testsuite regression: quasiquotation/qq008:qq008 [jvm-temurin/normal] |
-| 56 | `ts-regression-jvm-temurin-normal-quasiquotation-qq009-qq009` | P2 | testsuite | regression | 95.0 | 30 | Testsuite regression: quasiquotation/qq009:qq009 [jvm-temurin/normal] |
-| 57 | `ts-regression-jvm-temurin-normal-quasiquotation-t13863-t13863` | P2 | testsuite | regression | 95.0 | 30 | Testsuite regression: quasiquotation/T13863:T13863 [jvm-temurin/normal] |
-| 58 | `ts-regression-jvm-temurin-normal-quasiquotation-t3953` | P2 | testsuite | regression | 95.0 | 30 | Testsuite regression: quasiquotation:T3953 [jvm-temurin/normal] |
-| 59 | `ts-regression-jvm-temurin-normal-quasiquotation-t5204` | P2 | testsuite | regression | 95.0 | 30 | Testsuite regression: quasiquotation:T5204 [jvm-temurin/normal] |
-| 60 | `ts-regression-jvm-temurin-normal-quotes-qqerror` | P2 | testsuite | regression | 95.0 | 30 | Testsuite regression: quotes:QQError [jvm-temurin/normal] |
-| 61 | `ts-regression-jvm-temurin-normal-quotes-t18263` | P2 | testsuite | regression | 95.0 | 30 | Testsuite regression: quotes:T18263 [jvm-temurin/normal] |
-| 62 | `ts-regression-jvm-temurin-normal-th-gadtconsigs-th-pprint1` | P2 | testsuite | regression | 95.0 | 30 | Testsuite regression: th:GadtConSigs_th_pprint1 [jvm-temurin/normal] |
-| 63 | `ts-regression-jvm-temurin-normal-th-qqinquote` | P2 | testsuite | regression | 95.0 | 30 | Testsuite regression: th:QQInQuote [jvm-temurin/normal] |
-| 64 | `ts-regression-jvm-temurin-normal-th-qqtoperror` | P2 | testsuite | regression | 95.0 | 30 | Testsuite regression: th:QQTopError [jvm-temurin/normal] |
-| 65 | `ts-regression-jvm-temurin-normal-th-t10828` | P2 | testsuite | regression | 95.0 | 30 | Testsuite regression: th:T10828 [jvm-temurin/normal] |
-| 66 | `ts-regression-jvm-temurin-normal-th-t11341` | P2 | testsuite | regression | 95.0 | 30 | Testsuite regression: th:T11341 [jvm-temurin/normal] |
-| 67 | `ts-regression-jvm-temurin-normal-th-t11797` | P2 | testsuite | regression | 95.0 | 30 | Testsuite regression: th:T11797 [jvm-temurin/normal] |
-| 68 | `ts-regression-jvm-temurin-normal-th-t12045th2` | P2 | testsuite | regression | 95.0 | 30 | Testsuite regression: th:T12045TH2 [jvm-temurin/normal] |
-| 69 | `ts-regression-jvm-temurin-normal-th-t12646` | P2 | testsuite | regression | 95.0 | 30 | Testsuite regression: th:T12646 [jvm-temurin/normal] |
-| 70 | `ts-regression-jvm-temurin-normal-th-t15792` | P2 | testsuite | regression | 95.0 | 30 | Testsuite regression: th:T15792 [jvm-temurin/normal] |
-| 71 | `ts-regression-jvm-temurin-normal-th-t15845` | P2 | testsuite | regression | 95.0 | 30 | Testsuite regression: th:T15845 [jvm-temurin/normal] |
-| 72 | `ts-regression-jvm-temurin-normal-th-t17296` | P2 | testsuite | regression | 95.0 | 30 | Testsuite regression: th:T17296 [jvm-temurin/normal] |
-| 73 | `ts-regression-jvm-temurin-normal-th-t17305` | P2 | testsuite | regression | 95.0 | 30 | Testsuite regression: th:T17305 [jvm-temurin/normal] |
-| 74 | `ts-regression-jvm-temurin-normal-th-t17688a` | P2 | testsuite | regression | 95.0 | 30 | Testsuite regression: th:T17688a [jvm-temurin/normal] |
-| 75 | `ts-regression-jvm-temurin-normal-th-t17688b` | P2 | testsuite | regression | 95.0 | 30 | Testsuite regression: th:T17688b [jvm-temurin/normal] |
-| 76 | `ts-regression-jvm-temurin-normal-th-t19709c` | P2 | testsuite | regression | 95.0 | 30 | Testsuite regression: th:T19709c [jvm-temurin/normal] |
-| 77 | `ts-regression-jvm-temurin-normal-th-t21077` | P2 | testsuite | regression | 95.0 | 30 | Testsuite regression: th:T21077 [jvm-temurin/normal] |
-| 78 | `ts-regression-jvm-temurin-normal-th-t2222` | P2 | testsuite | regression | 95.0 | 30 | Testsuite regression: th:T2222 [jvm-temurin/normal] |
-| 79 | `ts-regression-jvm-temurin-normal-th-t24299` | P2 | testsuite | regression | 95.0 | 30 | Testsuite regression: th:T24299 [jvm-temurin/normal] |
-| 80 | `ts-regression-jvm-temurin-normal-th-t2700` | P2 | testsuite | regression | 95.0 | 30 | Testsuite regression: th:T2700 [jvm-temurin/normal] |
-| 81 | `ts-regression-jvm-temurin-normal-th-t3319` | P2 | testsuite | regression | 95.0 | 30 | Testsuite regression: th:T3319 [jvm-temurin/normal] |
-| 82 | `ts-regression-jvm-temurin-normal-th-t3467` | P2 | testsuite | regression | 95.0 | 30 | Testsuite regression: th:T3467 [jvm-temurin/normal] |
-| 83 | `ts-regression-jvm-temurin-normal-th-t4124` | P2 | testsuite | regression | 95.0 | 30 | Testsuite regression: th:T4124 [jvm-temurin/normal] |
-| 84 | `ts-regression-jvm-temurin-normal-th-t4135` | P2 | testsuite | regression | 95.0 | 30 | Testsuite regression: th:T4135 [jvm-temurin/normal] |
-| 85 | `ts-regression-jvm-temurin-normal-th-t4188` | P2 | testsuite | regression | 95.0 | 30 | Testsuite regression: th:T4188 [jvm-temurin/normal] |
-| 86 | `ts-regression-jvm-temurin-normal-th-t5037` | P2 | testsuite | regression | 95.0 | 30 | Testsuite regression: th:T5037 [jvm-temurin/normal] |
-| 87 | `ts-regression-jvm-temurin-normal-th-t5362` | P2 | testsuite | regression | 95.0 | 30 | Testsuite regression: th:T5362 [jvm-temurin/normal] |
-| 88 | `ts-regression-jvm-temurin-normal-th-t8884` | P2 | testsuite | regression | 95.0 | 30 | Testsuite regression: th:T8884 [jvm-temurin/normal] |
-| 89 | `ts-regression-jvm-temurin-normal-th-t8953` | P2 | testsuite | regression | 95.0 | 30 | Testsuite regression: th:T8953 [jvm-temurin/normal] |
-| 90 | `ts-regression-jvm-temurin-normal-th-t9064` | P2 | testsuite | regression | 95.0 | 30 | Testsuite regression: th:T9064 [jvm-temurin/normal] |
-| 91 | `ts-regression-jvm-temurin-normal-th-t9262` | P2 | testsuite | regression | 95.0 | 30 | Testsuite regression: th:T9262 [jvm-temurin/normal] |
-| 92 | `ts-regression-jvm-temurin-normal-th-t9692` | P2 | testsuite | regression | 95.0 | 30 | Testsuite regression: th:T9692 [jvm-temurin/normal] |
-| 93 | `ts-regression-jvm-temurin-normal-th-t9738` | P2 | testsuite | regression | 95.0 | 30 | Testsuite regression: th:T9738 [jvm-temurin/normal] |
-| 94 | `ts-regression-jvm-temurin-normal-th-th-foreigncallingconventions` | P2 | testsuite | regression | 95.0 | 30 | Testsuite regression: th:TH_foreignCallingConventions [jvm-temurin/normal] |
-| 95 | `ts-regression-jvm-temurin-normal-th-th-foreigninterruptible` | P2 | testsuite | regression | 95.0 | 30 | Testsuite regression: th:TH_foreignInterruptible [jvm-temurin/normal] |
-| 96 | `ts-regression-jvm-temurin-normal-th-th-fun-par` | P2 | testsuite | regression | 95.0 | 30 | Testsuite regression: th:TH_fun_par [jvm-temurin/normal] |
-| 97 | `ts-regression-jvm-temurin-normal-th-th-pprstar` | P2 | testsuite | regression | 95.0 | 30 | Testsuite regression: th:TH_PprStar [jvm-temurin/normal] |
-| 98 | `ts-regression-jvm-temurin-normal-th-th-reifylocaldefs` | P2 | testsuite | regression | 95.0 | 30 | Testsuite regression: th:TH_reifyLocalDefs [jvm-temurin/normal] |
-| 99 | `ts-regression-jvm-temurin-normal-th-th-reifylocaldefs2` | P2 | testsuite | regression | 95.0 | 30 | Testsuite regression: th:TH_reifyLocalDefs2 [jvm-temurin/normal] |
-| 100 | `ts-regression-jvm-temurin-normal-th-th-repunboxedtuples` | P2 | testsuite | regression | 95.0 | 30 | Testsuite regression: th:TH_repUnboxedTuples [jvm-temurin/normal] |
-| 101 | `ts-regression-jvm-temurin-normal-th-th-roles3` | P2 | testsuite | regression | 95.0 | 30 | Testsuite regression: th:TH_Roles3 [jvm-temurin/normal] |
-| 102 | `ts-regression-jvm-temurin-normal-th-th-roles4` | P2 | testsuite | regression | 95.0 | 30 | Testsuite regression: th:TH_Roles4 [jvm-temurin/normal] |
-| 103 | `ts-regression-jvm-temurin-normal-th-th-runio` | P2 | testsuite | regression | 95.0 | 30 | Testsuite regression: th:TH_runIO [jvm-temurin/normal] |
-| 104 | `ts-regression-jvm-temurin-normal-typecheck-should-compile-t13984` | P2 | testsuite | regression | 95.0 | 30 | Testsuite regression: typecheck/should_compile:T13984 [jvm-temurin/normal] |
-| 105 | `ts-regression-jvm-temurin-o2-annotations-should-fail-annfail04` | P2 | testsuite | regression | 95.0 | 30 | Testsuite regression: annotations/should_fail:annfail04 [jvm-temurin/O2] |
-| 106 | `ts-regression-jvm-temurin-o2-annotations-should-fail-annfail05` | P2 | testsuite | regression | 95.0 | 30 | Testsuite regression: annotations/should_fail:annfail05 [jvm-temurin/O2] |
-| 107 | `ts-regression-jvm-temurin-o2-annotations-should-fail-annfail06` | P2 | testsuite | regression | 95.0 | 30 | Testsuite regression: annotations/should_fail:annfail06 [jvm-temurin/O2] |
-| 108 | `ts-regression-jvm-temurin-o2-cabal-pkg02-pkg02` | P2 | testsuite | regression | 95.0 | 30 | Testsuite regression: cabal/pkg02:pkg02 [jvm-temurin/O2] |
-| 109 | `ts-regression-jvm-temurin-o2-codegen-should-compile-t3286` | P2 | testsuite | regression | 95.0 | 30 | Testsuite regression: codeGen/should_compile:T3286 [jvm-temurin/O2] |
-| 110 | `ts-regression-jvm-temurin-o2-cpranal-should-compile-cpr001` | P2 | testsuite | regression | 95.0 | 30 | Testsuite regression: cpranal/should_compile:Cpr001 [jvm-temurin/O2] |
-| 111 | `ts-regression-jvm-temurin-o2-dependent-should-compile-t12088mm1` | P2 | testsuite | regression | 95.0 | 30 | Testsuite regression: dependent/should_compile:T12088mm1 [jvm-temurin/O2] |
-| 112 | `ts-regression-jvm-temurin-o2-dependent-should-compile-t12088mm2` | P2 | testsuite | regression | 95.0 | 30 | Testsuite regression: dependent/should_compile:T12088mm2 [jvm-temurin/O2] |
-| 113 | `ts-regression-jvm-temurin-o2-dependent-should-compile-t12088mm3` | P2 | testsuite | regression | 95.0 | 30 | Testsuite regression: dependent/should_compile:T12088mm3 [jvm-temurin/O2] |
-| 114 | `ts-regression-jvm-temurin-o2-dependent-should-run-t11964` | P2 | testsuite | regression | 95.0 | 30 | Testsuite regression: dependent/should_run:T11964 [jvm-temurin/O2] |
-| 115 | `ts-regression-jvm-temurin-o2-deriving-should-compile-t10487` | P2 | testsuite | regression | 95.0 | 30 | Testsuite regression: deriving/should_compile:T10487 [jvm-temurin/O2] |
-| 116 | `ts-regression-jvm-temurin-o2-deriving-should-compile-t15073` | P2 | testsuite | regression | 95.0 | 30 | Testsuite regression: deriving/should_compile:T15073 [jvm-temurin/O2] |
-| 117 | `ts-regression-jvm-temurin-o2-deriving-should-compile-t17328` | P2 | testsuite | regression | 95.0 | 30 | Testsuite regression: deriving/should_compile:T17328 [jvm-temurin/O2] |
-| 118 | `ts-regression-jvm-temurin-o2-deriving-should-compile-t23329` | P2 | testsuite | regression | 95.0 | 30 | Testsuite regression: deriving/should_compile:T23329 [jvm-temurin/O2] |
-| 119 | `ts-regression-jvm-temurin-o2-deriving-should-compile-t3057` | P2 | testsuite | regression | 95.0 | 30 | Testsuite regression: deriving/should_compile:T3057 [jvm-temurin/O2] |
-| 120 | `ts-regression-jvm-temurin-o2-deriving-should-compile-t6031` | P2 | testsuite | regression | 95.0 | 30 | Testsuite regression: deriving/should_compile:T6031 [jvm-temurin/O2] |
-| 121 | `ts-regression-jvm-temurin-o2-deriving-should-compile-t7947` | P2 | testsuite | regression | 95.0 | 30 | Testsuite regression: deriving/should_compile:T7947 [jvm-temurin/O2] |
-| 122 | `ts-regression-jvm-temurin-o2-deriving-should-compile-t8758` | P2 | testsuite | regression | 95.0 | 30 | Testsuite regression: deriving/should_compile:T8758 [jvm-temurin/O2] |
-| 123 | `ts-regression-jvm-temurin-o2-dmdanal-should-compile-t8743` | P2 | testsuite | regression | 95.0 | 30 | Testsuite regression: dmdanal/should_compile:T8743 [jvm-temurin/O2] |
-| 124 | `ts-regression-jvm-temurin-o2-driver-dynamic-flags-002-dynamic-flags-002a` | P2 | testsuite | regression | 95.0 | 30 | Testsuite regression: driver/dynamic_flags_002:dynamic_flags_002A [jvm-temurin/O2] |
-| 125 | `ts-regression-jvm-temurin-o2-driver-dynamic-flags-002-dynamic-flags-002b` | P2 | testsuite | regression | 95.0 | 30 | Testsuite regression: driver/dynamic_flags_002:dynamic_flags_002B [jvm-temurin/O2] |
-| 126 | `ts-regression-jvm-temurin-o2-driver-dynamic-flags-002-dynamic-flags-002c` | P2 | testsuite | regression | 95.0 | 30 | Testsuite regression: driver/dynamic_flags_002:dynamic_flags_002C [jvm-temurin/O2] |
-| 127 | `ts-regression-jvm-temurin-o2-driver-dynamic-flags-002-dynamic-flags-002d` | P2 | testsuite | regression | 95.0 | 30 | Testsuite regression: driver/dynamic_flags_002:dynamic_flags_002D [jvm-temurin/O2] |
-| 128 | `ts-regression-jvm-temurin-o2-driver-t12062-t12062` | P2 | testsuite | regression | 95.0 | 30 | Testsuite regression: driver/T12062:T12062 [jvm-temurin/O2] |
-| 129 | `ts-regression-jvm-temurin-o2-driver-t20459` | P2 | testsuite | regression | 95.0 | 30 | Testsuite regression: driver:T20459 [jvm-temurin/O2] |
-| 130 | `ts-regression-jvm-temurin-o2-driver-t24196-t24196` | P2 | testsuite | regression | 95.0 | 30 | Testsuite regression: driver/T24196:T24196 [jvm-temurin/O2] |
-| 131 | `ts-regression-jvm-temurin-o2-driver-t24275-t24275` | P2 | testsuite | regression | 95.0 | 30 | Testsuite regression: driver/T24275:T24275 [jvm-temurin/O2] |
-| 132 | `ts-regression-jvm-temurin-o2-ffi-should-fail-ccfail004` | P2 | testsuite | regression | 95.0 | 30 | Testsuite regression: ffi/should_fail:ccfail004 [jvm-temurin/O2] |
-| 133 | `ts-regression-jvm-temurin-o2-gadt-t5424` | P2 | testsuite | regression | 95.0 | 30 | Testsuite regression: gadt:T5424 [jvm-temurin/O2] |
-| 134 | `ts-regression-jvm-temurin-o2-generics-t5884` | P2 | testsuite | regression | 95.0 | 30 | Testsuite regression: generics:T5884 [jvm-temurin/O2] |
-| 135 | `ts-regression-jvm-temurin-o2-generics-t7878` | P2 | testsuite | regression | 95.0 | 30 | Testsuite regression: generics:T7878 [jvm-temurin/O2] |
-| 136 | `ts-regression-jvm-temurin-o2-hiefile-should-compile-hie002` | P2 | testsuite | regression | 95.0 | 30 | Testsuite regression: hiefile/should_compile:hie002 [jvm-temurin/O2] |
-| 137 | `ts-regression-jvm-temurin-o2-indexed-types-should-compile-closedfam1` | P2 | testsuite | regression | 95.0 | 30 | Testsuite regression: indexed-types/should_compile:ClosedFam1 [jvm-temurin/O2] |
-| 138 | `ts-regression-jvm-temurin-o2-indexed-types-should-compile-closedfam2` | P2 | testsuite | regression | 95.0 | 30 | Testsuite regression: indexed-types/should_compile:ClosedFam2 [jvm-temurin/O2] |
-| 139 | `ts-regression-jvm-temurin-o2-indexed-types-should-compile-ind2` | P2 | testsuite | regression | 95.0 | 30 | Testsuite regression: indexed-types/should_compile:ind2 [jvm-temurin/O2] |
-| 140 | `ts-regression-jvm-temurin-o2-indexed-types-should-compile-t17405` | P2 | testsuite | regression | 95.0 | 30 | Testsuite regression: indexed-types/should_compile:T17405 [jvm-temurin/O2] |
-| 141 | `ts-regression-jvm-temurin-o2-indexed-types-should-compile-t22717-fam-orph` | P2 | testsuite | regression | 95.0 | 30 | Testsuite regression: indexed-types/should_compile:T22717_fam_orph [jvm-temurin/O2] |
-| 142 | `ts-regression-jvm-temurin-o2-indexed-types-should-compile-t9840` | P2 | testsuite | regression | 95.0 | 30 | Testsuite regression: indexed-types/should_compile:T9840 [jvm-temurin/O2] |
-| 143 | `ts-regression-jvm-temurin-o2-indexed-types-should-fail-closedfam3` | P2 | testsuite | regression | 95.0 | 30 | Testsuite regression: indexed-types/should_fail:ClosedFam3 [jvm-temurin/O2] |
-| 144 | `ts-regression-jvm-temurin-o2-indexed-types-should-fail-over` | P2 | testsuite | regression | 95.0 | 30 | Testsuite regression: indexed-types/should_fail:Over [jvm-temurin/O2] |
-| 145 | `ts-regression-jvm-temurin-o2-indexed-types-should-fail-overdirectthismod` | P2 | testsuite | regression | 95.0 | 30 | Testsuite regression: indexed-types/should_fail:OverDirectThisMod [jvm-temurin/O2] |
-| 146 | `ts-regression-jvm-temurin-o2-indexed-types-should-fail-overindirectthismod` | P2 | testsuite | regression | 95.0 | 30 | Testsuite regression: indexed-types/should_fail:OverIndirectThisMod [jvm-temurin/O2] |
-| 147 | `ts-regression-jvm-temurin-o2-overloadedrecflds-should-compile-bootfldreexport` | P2 | testsuite | regression | 95.0 | 30 | Testsuite regression: overloadedrecflds/should_compile:BootFldReexport [jvm-temurin/O2] |
-| 148 | `ts-regression-jvm-temurin-o2-overloadedrecflds-should-compile-nodrfmoduleexport` | P2 | testsuite | regression | 95.0 | 30 | Testsuite regression: overloadedrecflds/should_compile:NoDRFModuleExport [jvm-temurin/O2] |
-| 149 | `ts-regression-jvm-temurin-o2-overloadedrecflds-should-compile-overloadedrecflds10` | P2 | testsuite | regression | 95.0 | 30 | Testsuite regression: overloadedrecflds/should_compile:overloadedrecflds10 [jvm-temurin/O2] |
-| 150 | `ts-regression-jvm-temurin-o2-overloadedrecflds-should-compile-t11173` | P2 | testsuite | regression | 95.0 | 30 | Testsuite regression: overloadedrecflds/should_compile:T11173 [jvm-temurin/O2] |
-| 151 | `ts-regression-jvm-temurin-o2-overloadedrecflds-should-compile-t16597` | P2 | testsuite | regression | 95.0 | 30 | Testsuite regression: overloadedrecflds/should_compile:T16597 [jvm-temurin/O2] |
-| 152 | `ts-regression-jvm-temurin-o2-overloadedrecflds-should-compile-t21625` | P2 | testsuite | regression | 95.0 | 30 | Testsuite regression: overloadedrecflds/should_compile:T21625 [jvm-temurin/O2] |
-| 153 | `ts-regression-jvm-temurin-o2-overloadedrecflds-should-compile-t22106-a` | P2 | testsuite | regression | 95.0 | 30 | Testsuite regression: overloadedrecflds/should_compile:T22106_A [jvm-temurin/O2] |
-| 154 | `ts-regression-jvm-temurin-o2-overloadedrecflds-should-compile-t22106-b` | P2 | testsuite | regression | 95.0 | 30 | Testsuite regression: overloadedrecflds/should_compile:T22106_B [jvm-temurin/O2] |
-| 155 | `ts-regression-jvm-temurin-o2-overloadedrecflds-should-compile-t22106-c` | P2 | testsuite | regression | 95.0 | 30 | Testsuite regression: overloadedrecflds/should_compile:T22106_C [jvm-temurin/O2] |
-| 156 | `ts-regression-jvm-temurin-o2-overloadedrecflds-should-compile-t22106-d` | P2 | testsuite | regression | 95.0 | 30 | Testsuite regression: overloadedrecflds/should_compile:T22106_D [jvm-temurin/O2] |
-| 157 | `ts-regression-jvm-temurin-o2-overloadedrecflds-should-compile-t23010` | P2 | testsuite | regression | 95.0 | 30 | Testsuite regression: overloadedrecflds/should_compile:T23010 [jvm-temurin/O2] |
-| 158 | `ts-regression-jvm-temurin-o2-overloadedrecflds-should-compile-t23279` | P2 | testsuite | regression | 95.0 | 30 | Testsuite regression: overloadedrecflds/should_compile:T23279 [jvm-temurin/O2] |
-| 159 | `ts-regression-jvm-temurin-o2-overloadedrecflds-should-compile-t23557` | P2 | testsuite | regression | 95.0 | 30 | Testsuite regression: overloadedrecflds/should_compile:T23557 [jvm-temurin/O2] |
-| 160 | `ts-regression-jvm-temurin-o2-overloadedrecflds-should-fail-drfholefits` | P2 | testsuite | regression | 95.0 | 30 | Testsuite regression: overloadedrecflds/should_fail:DRFHoleFits [jvm-temurin/O2] |
-| 161 | `ts-regression-jvm-temurin-o2-overloadedrecflds-should-fail-nfsmixed` | P2 | testsuite | regression | 95.0 | 30 | Testsuite regression: overloadedrecflds/should_fail:NFSMixed [jvm-temurin/O2] |
-| 162 | `ts-regression-jvm-temurin-o2-overloadedrecflds-should-fail-nofieldselectorsfail` | P2 | testsuite | regression | 95.0 | 30 | Testsuite regression: overloadedrecflds/should_fail:NoFieldSelectorsFail [jvm-temurin/O2] |
-| 163 | `ts-regression-jvm-temurin-o2-overloadedrecflds-should-fail-t23063` | P2 | testsuite | regression | 95.0 | 30 | Testsuite regression: overloadedrecflds/should_fail:T23063 [jvm-temurin/O2] |
-| 164 | `ts-regression-jvm-temurin-o2-parser-should-compile-t16619` | P2 | testsuite | regression | 95.0 | 30 | Testsuite regression: parser/should_compile:T16619 [jvm-temurin/O2] |
-| 165 | `ts-regression-jvm-temurin-o2-parser-should-compile-t3303` | P2 | testsuite | regression | 95.0 | 30 | Testsuite regression: parser/should_compile:T3303 [jvm-temurin/O2] |
-| 166 | `ts-regression-jvm-temurin-o2-patsyn-should-compile-exportsyntaximport` | P2 | testsuite | regression | 95.0 | 30 | Testsuite regression: patsyn/should_compile:ExportSyntaxImport [jvm-temurin/O2] |
-| 167 | `ts-regression-jvm-temurin-o2-patsyn-should-compile-impexp-imp` | P2 | testsuite | regression | 95.0 | 30 | Testsuite regression: patsyn/should_compile:ImpExp_Imp [jvm-temurin/O2] |
-| 168 | `ts-regression-jvm-temurin-o2-patsyn-should-compile-pat-syn-bundle` | P2 | testsuite | regression | 95.0 | 30 | Testsuite regression: patsyn/should_compile:pat-syn-bundle [jvm-temurin/O2] |
-| 169 | `ts-regression-jvm-temurin-o2-patsyn-should-compile-pat-syn-trans-bundle` | P2 | testsuite | regression | 95.0 | 30 | Testsuite regression: patsyn/should_compile:pat-syn-trans-bundle [jvm-temurin/O2] |
-| 170 | `ts-regression-jvm-temurin-o2-patsyn-should-compile-t10997` | P2 | testsuite | regression | 95.0 | 30 | Testsuite regression: patsyn/should_compile:T10997 [jvm-temurin/O2] |
-| 171 | `ts-regression-jvm-temurin-o2-patsyn-should-compile-t10997-1` | P2 | testsuite | regression | 95.0 | 30 | Testsuite regression: patsyn/should_compile:T10997_1 [jvm-temurin/O2] |
-| 172 | `ts-regression-jvm-temurin-o2-patsyn-should-compile-t11959` | P2 | testsuite | regression | 95.0 | 30 | Testsuite regression: patsyn/should_compile:T11959 [jvm-temurin/O2] |
-| 173 | `ts-regression-jvm-temurin-o2-patsyn-should-compile-t11987` | P2 | testsuite | regression | 95.0 | 30 | Testsuite regression: patsyn/should_compile:T11987 [jvm-temurin/O2] |
-| 174 | `ts-regression-jvm-temurin-o2-patsyn-should-compile-t14058` | P2 | testsuite | regression | 95.0 | 30 | Testsuite regression: patsyn/should_compile:T14058 [jvm-temurin/O2] |
-| 175 | `ts-regression-jvm-temurin-o2-patsyn-should-compile-t16682` | P2 | testsuite | regression | 95.0 | 30 | Testsuite regression: patsyn/should_compile:T16682 [jvm-temurin/O2] |
-| 176 | `ts-regression-jvm-temurin-o2-perf-compiler-t17516` | P2 | testsuite | regression | 95.0 | 30 | Testsuite regression: perf/compiler:T17516 [jvm-temurin/O2] |
-| 177 | `ts-regression-jvm-temurin-o2-perf-compiler-t18698-t18698a` | P2 | testsuite | regression | 95.0 | 30 | Testsuite regression: perf/compiler/T18698:T18698a [jvm-temurin/O2] |
-| 178 | `ts-regression-jvm-temurin-o2-perf-compiler-t18698-t18698b` | P2 | testsuite | regression | 95.0 | 30 | Testsuite regression: perf/compiler/T18698:T18698b [jvm-temurin/O2] |
-| 179 | `ts-regression-jvm-temurin-o2-perf-compiler-t9630` | P2 | testsuite | regression | 95.0 | 30 | Testsuite regression: perf/compiler:T9630 [jvm-temurin/O2] |
-| 180 | `ts-regression-jvm-temurin-o2-perf-size-size-hello-artifact-gzip` | P2 | testsuite | regression | 95.0 | 30 | Testsuite regression: perf/size:size_hello_artifact_gzip [jvm-temurin/O2] |
-| 181 | `ts-regression-jvm-temurin-o2-perf-size-size-hello-unicode-gzip` | P2 | testsuite | regression | 95.0 | 30 | Testsuite regression: perf/size:size_hello_unicode_gzip [jvm-temurin/O2] |
-| 182 | `ts-regression-jvm-temurin-o2-plugins-plugins04` | P2 | testsuite | regression | 95.0 | 30 | Testsuite regression: plugins:plugins04 [jvm-temurin/O2] |
-| 183 | `ts-regression-jvm-temurin-o2-quasiquotation-qq007-qq007` | P2 | testsuite | regression | 95.0 | 30 | Testsuite regression: quasiquotation/qq007:qq007 [jvm-temurin/O2] |
-| 184 | `ts-regression-jvm-temurin-o2-quasiquotation-qq008-qq008` | P2 | testsuite | regression | 95.0 | 30 | Testsuite regression: quasiquotation/qq008:qq008 [jvm-temurin/O2] |
-| 185 | `ts-regression-jvm-temurin-o2-quasiquotation-qq009-qq009` | P2 | testsuite | regression | 95.0 | 30 | Testsuite regression: quasiquotation/qq009:qq009 [jvm-temurin/O2] |
-| 186 | `ts-regression-jvm-temurin-o2-quasiquotation-t13863-t13863` | P2 | testsuite | regression | 95.0 | 30 | Testsuite regression: quasiquotation/T13863:T13863 [jvm-temurin/O2] |
-| 187 | `ts-regression-jvm-temurin-o2-rename-prog001-rename-prog001` | P2 | testsuite | regression | 95.0 | 30 | Testsuite regression: rename/prog001:rename.prog001 [jvm-temurin/O2] |
-| 188 | `ts-regression-jvm-temurin-o2-rename-prog002-rename-prog002` | P2 | testsuite | regression | 95.0 | 30 | Testsuite regression: rename/prog002:rename.prog002 [jvm-temurin/O2] |
-| 189 | `ts-regression-jvm-temurin-o2-rename-prog003-rename-prog003` | P2 | testsuite | regression | 95.0 | 30 | Testsuite regression: rename/prog003:rename.prog003 [jvm-temurin/O2] |
-| 190 | `ts-regression-jvm-temurin-o2-rename-prog004-rename-prog004` | P2 | testsuite | regression | 95.0 | 30 | Testsuite regression: rename/prog004:rename.prog004 [jvm-temurin/O2] |
-| 191 | `ts-regression-jvm-temurin-o2-rename-prog005-rename-prog005` | P2 | testsuite | regression | 95.0 | 30 | Testsuite regression: rename/prog005:rename.prog005 [jvm-temurin/O2] |
-| 192 | `ts-regression-jvm-temurin-o2-rename-should-compile-dodgy` | P2 | testsuite | regression | 95.0 | 30 | Testsuite regression: rename/should_compile:dodgy [jvm-temurin/O2] |
-| 193 | `ts-regression-jvm-temurin-o2-rename-should-compile-exportwarnings1` | P2 | testsuite | regression | 95.0 | 30 | Testsuite regression: rename/should_compile:ExportWarnings1 [jvm-temurin/O2] |
-| 194 | `ts-regression-jvm-temurin-o2-rename-should-compile-exportwarnings2` | P2 | testsuite | regression | 95.0 | 30 | Testsuite regression: rename/should_compile:ExportWarnings2 [jvm-temurin/O2] |
-| 195 | `ts-regression-jvm-temurin-o2-rename-should-compile-exportwarnings3` | P2 | testsuite | regression | 95.0 | 30 | Testsuite regression: rename/should_compile:ExportWarnings3 [jvm-temurin/O2] |
-| 196 | `ts-regression-jvm-temurin-o2-rename-should-compile-exportwarnings4` | P2 | testsuite | regression | 95.0 | 30 | Testsuite regression: rename/should_compile:ExportWarnings4 [jvm-temurin/O2] |
-| 197 | `ts-regression-jvm-temurin-o2-rename-should-compile-exportwarnings5` | P2 | testsuite | regression | 95.0 | 30 | Testsuite regression: rename/should_compile:ExportWarnings5 [jvm-temurin/O2] |
-| 198 | `ts-regression-jvm-temurin-o2-rename-should-compile-importnullaryrecordwildcard` | P2 | testsuite | regression | 95.0 | 30 | Testsuite regression: rename/should_compile:ImportNullaryRecordWildcard [jvm-temurin/O2] |
-| 199 | `ts-regression-jvm-temurin-o2-rename-should-compile-lookupsub` | P2 | testsuite | regression | 95.0 | 30 | Testsuite regression: rename/should_compile:LookupSub [jvm-temurin/O2] |
-| 200 | `ts-regression-jvm-temurin-o2-rename-should-compile-rn009` | P2 | testsuite | regression | 95.0 | 30 | Testsuite regression: rename/should_compile:rn009 [jvm-temurin/O2] |
-| 201 | `ts-regression-jvm-temurin-o2-rename-should-compile-rn011` | P2 | testsuite | regression | 95.0 | 30 | Testsuite regression: rename/should_compile:rn011 [jvm-temurin/O2] |
-| 202 | `ts-regression-jvm-temurin-o2-rename-should-compile-rn012` | P2 | testsuite | regression | 95.0 | 30 | Testsuite regression: rename/should_compile:rn012 [jvm-temurin/O2] |
-| 203 | `ts-regression-jvm-temurin-o2-rename-should-compile-rn017` | P2 | testsuite | regression | 95.0 | 30 | Testsuite regression: rename/should_compile:rn017 [jvm-temurin/O2] |
-| 204 | `ts-regression-jvm-temurin-o2-rename-should-compile-rn042` | P2 | testsuite | regression | 95.0 | 30 | Testsuite regression: rename/should_compile:rn042 [jvm-temurin/O2] |
-| 205 | `ts-regression-jvm-temurin-o2-rename-should-compile-rn043` | P2 | testsuite | regression | 95.0 | 30 | Testsuite regression: rename/should_compile:rn043 [jvm-temurin/O2] |
-| 206 | `ts-regression-jvm-temurin-o2-rename-should-compile-rn044` | P2 | testsuite | regression | 95.0 | 30 | Testsuite regression: rename/should_compile:rn044 [jvm-temurin/O2] |
-| 207 | `ts-regression-jvm-temurin-o2-rename-should-compile-rn050` | P2 | testsuite | regression | 95.0 | 30 | Testsuite regression: rename/should_compile:rn050 [jvm-temurin/O2] |
-| 208 | `ts-regression-jvm-temurin-o2-rename-should-compile-rn052` | P2 | testsuite | regression | 95.0 | 30 | Testsuite regression: rename/should_compile:rn052 [jvm-temurin/O2] |
-| 209 | `ts-regression-jvm-temurin-o2-rename-should-compile-rn053` | P2 | testsuite | regression | 95.0 | 30 | Testsuite regression: rename/should_compile:rn053 [jvm-temurin/O2] |
-| 210 | `ts-regression-jvm-temurin-o2-rename-should-compile-rn059` | P2 | testsuite | regression | 95.0 | 30 | Testsuite regression: rename/should_compile:rn059 [jvm-temurin/O2] |
-| 211 | `ts-regression-jvm-temurin-o2-rename-should-compile-rn065` | P2 | testsuite | regression | 95.0 | 30 | Testsuite regression: rename/should_compile:rn065 [jvm-temurin/O2] |
-| 212 | `ts-regression-jvm-temurin-o2-rename-should-compile-rn066` | P2 | testsuite | regression | 95.0 | 30 | Testsuite regression: rename/should_compile:rn066 [jvm-temurin/O2] |
-| 213 | `ts-regression-jvm-temurin-o2-rename-should-compile-rn067` | P2 | testsuite | regression | 95.0 | 30 | Testsuite regression: rename/should_compile:rn067 [jvm-temurin/O2] |
-| 214 | `ts-regression-jvm-temurin-o2-rename-should-compile-t11164` | P2 | testsuite | regression | 95.0 | 30 | Testsuite regression: rename/should_compile:T11164 [jvm-temurin/O2] |
-| 215 | `ts-regression-jvm-temurin-o2-rename-should-compile-t11662` | P2 | testsuite | regression | 95.0 | 30 | Testsuite regression: rename/should_compile:T11662 [jvm-temurin/O2] |
-| 216 | `ts-regression-jvm-temurin-o2-rename-should-compile-t12127` | P2 | testsuite | regression | 95.0 | 30 | Testsuite regression: rename/should_compile:T12127 [jvm-temurin/O2] |
-| 217 | `ts-regression-jvm-temurin-o2-rename-should-compile-t14487` | P2 | testsuite | regression | 95.0 | 30 | Testsuite regression: rename/should_compile:T14487 [jvm-temurin/O2] |
-| 218 | `ts-regression-jvm-temurin-o2-rename-should-compile-t14747` | P2 | testsuite | regression | 95.0 | 30 | Testsuite regression: rename/should_compile:T14747 [jvm-temurin/O2] |
-| 219 | `ts-regression-jvm-temurin-o2-rename-should-compile-t15149` | P2 | testsuite | regression | 95.0 | 30 | Testsuite regression: rename/should_compile:T15149 [jvm-temurin/O2] |
-| 220 | `ts-regression-jvm-temurin-o2-rename-should-compile-t17853` | P2 | testsuite | regression | 95.0 | 30 | Testsuite regression: rename/should_compile:T17853 [jvm-temurin/O2] |
-| 221 | `ts-regression-jvm-temurin-o2-rename-should-compile-t23240` | P2 | testsuite | regression | 95.0 | 30 | Testsuite regression: rename/should_compile:T23240 [jvm-temurin/O2] |
-| 222 | `ts-regression-jvm-temurin-o2-rename-should-compile-t24035` | P2 | testsuite | regression | 95.0 | 30 | Testsuite regression: rename/should_compile:T24035 [jvm-temurin/O2] |
-| 223 | `ts-regression-jvm-temurin-o2-rename-should-compile-t24035b` | P2 | testsuite | regression | 95.0 | 30 | Testsuite regression: rename/should_compile:T24035b [jvm-temurin/O2] |
-| 224 | `ts-regression-jvm-temurin-o2-rename-should-compile-t24084` | P2 | testsuite | regression | 95.0 | 30 | Testsuite regression: rename/should_compile:T24084 [jvm-temurin/O2] |
-| 225 | `ts-regression-jvm-temurin-o2-rename-should-compile-t2435` | P2 | testsuite | regression | 95.0 | 30 | Testsuite regression: rename/should_compile:T2435 [jvm-temurin/O2] |
-| 226 | `ts-regression-jvm-temurin-o2-rename-should-compile-t2436` | P2 | testsuite | regression | 95.0 | 30 | Testsuite regression: rename/should_compile:T2436 [jvm-temurin/O2] |
-| 227 | `ts-regression-jvm-temurin-o2-rename-should-compile-t25182` | P2 | testsuite | regression | 95.0 | 30 | Testsuite regression: rename/should_compile:T25182 [jvm-temurin/O2] |
-| 228 | `ts-regression-jvm-temurin-o2-rename-should-compile-t25892` | P2 | testsuite | regression | 95.0 | 30 | Testsuite regression: rename/should_compile:T25892 [jvm-temurin/O2] |
-| 229 | `ts-regression-jvm-temurin-o2-rename-should-compile-t25899c` | P2 | testsuite | regression | 95.0 | 30 | Testsuite regression: rename/should_compile:T25899c [jvm-temurin/O2] |
-| 230 | `ts-regression-jvm-temurin-o2-rename-should-compile-t25984a` | P2 | testsuite | regression | 95.0 | 30 | Testsuite regression: rename/should_compile:T25984a [jvm-temurin/O2] |
-| 231 | `ts-regression-jvm-temurin-o2-rename-should-compile-t25991a` | P2 | testsuite | regression | 95.0 | 30 | Testsuite regression: rename/should_compile:T25991a [jvm-temurin/O2] |
-| 232 | `ts-regression-jvm-temurin-o2-rename-should-compile-t5306` | P2 | testsuite | regression | 95.0 | 30 | Testsuite regression: rename/should_compile:T5306 [jvm-temurin/O2] |
-| 233 | `ts-regression-jvm-temurin-o2-rename-should-compile-t5867` | P2 | testsuite | regression | 95.0 | 30 | Testsuite regression: rename/should_compile:T5867 [jvm-temurin/O2] |
-| 234 | `ts-regression-jvm-temurin-o2-rename-should-compile-t7672` | P2 | testsuite | regression | 95.0 | 30 | Testsuite regression: rename/should_compile:T7672 [jvm-temurin/O2] |
-| 235 | `ts-regression-jvm-temurin-o2-rename-should-fail-differentexportwarnings` | P2 | testsuite | regression | 95.0 | 30 | Testsuite regression: rename/should_fail:DifferentExportWarnings [jvm-temurin/O2] |
-| 236 | `ts-regression-jvm-temurin-o2-rename-should-fail-rnfail040` | P2 | testsuite | regression | 95.0 | 30 | Testsuite regression: rename/should_fail:rnfail040 [jvm-temurin/O2] |
-| 237 | `ts-regression-jvm-temurin-o2-rename-should-fail-rnfail047` | P2 | testsuite | regression | 95.0 | 30 | Testsuite regression: rename/should_fail:rnfail047 [jvm-temurin/O2] |
-| 238 | `ts-regression-jvm-temurin-o2-rename-should-fail-rnfail059` | P2 | testsuite | regression | 95.0 | 30 | Testsuite regression: rename/should_fail:rnfail059 [jvm-temurin/O2] |
-| 239 | `ts-regression-jvm-temurin-o2-rename-should-fail-similarnamesimport` | P2 | testsuite | regression | 95.0 | 30 | Testsuite regression: rename/should_fail:SimilarNamesImport [jvm-temurin/O2] |
-| 240 | `ts-regression-jvm-temurin-o2-rename-should-fail-t12681` | P2 | testsuite | regression | 95.0 | 30 | Testsuite regression: rename/should_fail:T12681 [jvm-temurin/O2] |
-| 241 | `ts-regression-jvm-temurin-o2-rename-should-fail-t13568` | P2 | testsuite | regression | 95.0 | 30 | Testsuite regression: rename/should_fail:T13568 [jvm-temurin/O2] |
-| 242 | `ts-regression-jvm-temurin-o2-rename-should-fail-t13644` | P2 | testsuite | regression | 95.0 | 30 | Testsuite regression: rename/should_fail:T13644 [jvm-temurin/O2] |
-| 243 | `ts-regression-jvm-temurin-o2-rename-should-fail-t13847` | P2 | testsuite | regression | 95.0 | 30 | Testsuite regression: rename/should_fail:T13847 [jvm-temurin/O2] |
-| 244 | `ts-regression-jvm-temurin-o2-rename-should-fail-t15487` | P2 | testsuite | regression | 95.0 | 30 | Testsuite regression: rename/should_fail:T15487 [jvm-temurin/O2] |
-| 245 | `ts-regression-jvm-temurin-o2-rename-should-fail-t19781` | P2 | testsuite | regression | 95.0 | 30 | Testsuite regression: rename/should_fail:T19781 [jvm-temurin/O2] |
-| 246 | `ts-regression-jvm-temurin-o2-rename-should-fail-t22581a` | P2 | testsuite | regression | 95.0 | 30 | Testsuite regression: rename/should_fail:T22581a [jvm-temurin/O2] |
-| 247 | `ts-regression-jvm-temurin-o2-rename-should-fail-t22581b` | P2 | testsuite | regression | 95.0 | 30 | Testsuite regression: rename/should_fail:T22581b [jvm-temurin/O2] |
-| 248 | `ts-regression-jvm-temurin-o2-rename-should-fail-t23570` | P2 | testsuite | regression | 95.0 | 30 | Testsuite regression: rename/should_fail:T23570 [jvm-temurin/O2] |
-| 249 | `ts-regression-jvm-temurin-o2-rename-should-fail-t23570b` | P2 | testsuite | regression | 95.0 | 30 | Testsuite regression: rename/should_fail:T23570b [jvm-temurin/O2] |
-| 250 | `ts-regression-jvm-temurin-o2-rename-should-fail-t23982` | P2 | testsuite | regression | 95.0 | 30 | Testsuite regression: rename/should_fail:T23982 [jvm-temurin/O2] |
-| 251 | `ts-regression-jvm-temurin-o2-rename-should-fail-t23982b` | P2 | testsuite | regression | 95.0 | 30 | Testsuite regression: rename/should_fail:T23982b [jvm-temurin/O2] |
-| 252 | `ts-regression-jvm-temurin-o2-rename-should-fail-t25056` | P2 | testsuite | regression | 95.0 | 30 | Testsuite regression: rename/should_fail:T25056 [jvm-temurin/O2] |
-| 253 | `ts-regression-jvm-temurin-o2-rename-should-fail-t25877` | P2 | testsuite | regression | 95.0 | 30 | Testsuite regression: rename/should_fail:T25877 [jvm-temurin/O2] |
-| 254 | `ts-regression-jvm-temurin-o2-rename-should-fail-t25899e3` | P2 | testsuite | regression | 95.0 | 30 | Testsuite regression: rename/should_fail:T25899e3 [jvm-temurin/O2] |
-| 255 | `ts-regression-jvm-temurin-o2-rename-should-fail-t25899f` | P2 | testsuite | regression | 95.0 | 30 | Testsuite regression: rename/should_fail:T25899f [jvm-temurin/O2] |
-| 256 | `ts-regression-jvm-temurin-o2-rename-should-fail-t25991b1` | P2 | testsuite | regression | 95.0 | 30 | Testsuite regression: rename/should_fail:T25991b1 [jvm-temurin/O2] |
-| 257 | `ts-regression-jvm-temurin-o2-rename-should-fail-t25991b2` | P2 | testsuite | regression | 95.0 | 30 | Testsuite regression: rename/should_fail:T25991b2 [jvm-temurin/O2] |
-| 258 | `ts-regression-jvm-temurin-o2-rename-should-fail-t5281` | P2 | testsuite | regression | 95.0 | 30 | Testsuite regression: rename/should_fail:T5281 [jvm-temurin/O2] |
-| 259 | `ts-regression-jvm-temurin-o2-rename-should-fail-t5372` | P2 | testsuite | regression | 95.0 | 30 | Testsuite regression: rename/should_fail:T5372 [jvm-temurin/O2] |
-| 260 | `ts-regression-jvm-temurin-o2-rename-should-fail-t5385` | P2 | testsuite | regression | 95.0 | 30 | Testsuite regression: rename/should_fail:T5385 [jvm-temurin/O2] |
-| 261 | `ts-regression-jvm-temurin-o2-rename-should-fail-t5745` | P2 | testsuite | regression | 95.0 | 30 | Testsuite regression: rename/should_fail:T5745 [jvm-temurin/O2] |
-| 262 | `ts-regression-jvm-temurin-o2-rename-should-fail-t9006` | P2 | testsuite | regression | 95.0 | 30 | Testsuite regression: rename/should_fail:T9006 [jvm-temurin/O2] |
-| 263 | `ts-regression-jvm-temurin-o2-rename-should-fail-t9815b` | P2 | testsuite | regression | 95.0 | 30 | Testsuite regression: rename/should_fail:T9815b [jvm-temurin/O2] |
-| 264 | `ts-regression-jvm-temurin-o2-roles-should-compile-t9204b` | P2 | testsuite | regression | 95.0 | 30 | Testsuite regression: roles/should_compile:T9204b [jvm-temurin/O2] |
-| 265 | `ts-regression-jvm-temurin-o2-safehaskell-flags-safeignore` | P2 | testsuite | regression | 95.0 | 30 | Testsuite regression: safeHaskell/flags:SafeIgnore [jvm-temurin/O2] |
-| 266 | `ts-regression-jvm-temurin-o2-safehaskell-safeinfered-safeinfered01` | P2 | testsuite | regression | 95.0 | 30 | Testsuite regression: safeHaskell/safeInfered:SafeInfered01 [jvm-temurin/O2] |
-| 267 | `ts-regression-jvm-temurin-o2-safehaskell-safeinfered-safeinfered02` | P2 | testsuite | regression | 95.0 | 30 | Testsuite regression: safeHaskell/safeInfered:SafeInfered02 [jvm-temurin/O2] |
-| 268 | `ts-regression-jvm-temurin-o2-safehaskell-safeinfered-safeinfered03` | P2 | testsuite | regression | 95.0 | 30 | Testsuite regression: safeHaskell/safeInfered:SafeInfered03 [jvm-temurin/O2] |
-| 269 | `ts-regression-jvm-temurin-o2-safehaskell-safeinfered-safeinfered04` | P2 | testsuite | regression | 95.0 | 30 | Testsuite regression: safeHaskell/safeInfered:SafeInfered04 [jvm-temurin/O2] |
-| 270 | `ts-regression-jvm-temurin-o2-safehaskell-safeinfered-safeinfered05` | P2 | testsuite | regression | 95.0 | 30 | Testsuite regression: safeHaskell/safeInfered:SafeInfered05 [jvm-temurin/O2] |
-| 271 | `ts-regression-jvm-temurin-o2-safehaskell-safeinfered-unsafeinfered01` | P2 | testsuite | regression | 95.0 | 30 | Testsuite regression: safeHaskell/safeInfered:UnsafeInfered01 [jvm-temurin/O2] |
-| 272 | `ts-regression-jvm-temurin-o2-safehaskell-safeinfered-unsafeinfered02` | P2 | testsuite | regression | 95.0 | 30 | Testsuite regression: safeHaskell/safeInfered:UnsafeInfered02 [jvm-temurin/O2] |
-| 273 | `ts-regression-jvm-temurin-o2-safehaskell-safeinfered-unsafeinfered03` | P2 | testsuite | regression | 95.0 | 30 | Testsuite regression: safeHaskell/safeInfered:UnsafeInfered03 [jvm-temurin/O2] |
-| 274 | `ts-regression-jvm-temurin-o2-safehaskell-safeinfered-unsafeinfered05` | P2 | testsuite | regression | 95.0 | 30 | Testsuite regression: safeHaskell/safeInfered:UnsafeInfered05 [jvm-temurin/O2] |
-| 275 | `ts-regression-jvm-temurin-o2-safehaskell-safeinfered-unsafeinfered06` | P2 | testsuite | regression | 95.0 | 30 | Testsuite regression: safeHaskell/safeInfered:UnsafeInfered06 [jvm-temurin/O2] |
-| 276 | `ts-regression-jvm-temurin-o2-safehaskell-safeinfered-unsafeinfered08` | P2 | testsuite | regression | 95.0 | 30 | Testsuite regression: safeHaskell/safeInfered:UnsafeInfered08 [jvm-temurin/O2] |
-| 277 | `ts-regression-jvm-temurin-o2-safehaskell-safeinfered-unsafeinfered09` | P2 | testsuite | regression | 95.0 | 30 | Testsuite regression: safeHaskell/safeInfered:UnsafeInfered09 [jvm-temurin/O2] |
-| 278 | `ts-regression-jvm-temurin-o2-safehaskell-safeinfered-unsafeinfered10` | P2 | testsuite | regression | 95.0 | 30 | Testsuite regression: safeHaskell/safeInfered:UnsafeInfered10 [jvm-temurin/O2] |
-| 279 | `ts-regression-jvm-temurin-o2-safehaskell-safeinfered-unsafeinfered11` | P2 | testsuite | regression | 95.0 | 30 | Testsuite regression: safeHaskell/safeInfered:UnsafeInfered11 [jvm-temurin/O2] |
-| 280 | `ts-regression-jvm-temurin-o2-showiface-should-fail-thputdocexternal` | P2 | testsuite | regression | 95.0 | 30 | Testsuite regression: showIface/should_fail:THPutDocExternal [jvm-temurin/O2] |
-| 281 | `ts-regression-jvm-temurin-o2-showiface-should-fail-thputdocnonexistent` | P2 | testsuite | regression | 95.0 | 30 | Testsuite regression: showIface/should_fail:THPutDocNonExistent [jvm-temurin/O2] |
-| 282 | `ts-regression-jvm-temurin-o2-showiface-t17871` | P2 | testsuite | regression | 95.0 | 30 | Testsuite regression: showIface:T17871 [jvm-temurin/O2] |
-| 283 | `ts-regression-jvm-temurin-o2-simplcore-prog001-simplcore-prog001` | P2 | testsuite | regression | 95.0 | 30 | Testsuite regression: simplCore/prog001:simplCore.prog001 [jvm-temurin/O2] |
-| 284 | `ts-regression-jvm-temurin-o2-simplcore-prog002-simplcore-prog002` | P2 | testsuite | regression | 95.0 | 30 | Testsuite regression: simplCore/prog002:simplCore.prog002 [jvm-temurin/O2] |
-| 285 | `ts-regression-jvm-temurin-o2-simplcore-should-compile-simpl020` | P2 | testsuite | regression | 95.0 | 30 | Testsuite regression: simplCore/should_compile:simpl020 [jvm-temurin/O2] |
-| 286 | `ts-regression-jvm-temurin-o2-simplcore-should-compile-t12076` | P2 | testsuite | regression | 95.0 | 30 | Testsuite regression: simplCore/should_compile:T12076 [jvm-temurin/O2] |
-| 287 | `ts-regression-jvm-temurin-o2-simplcore-should-compile-t15186` | P2 | testsuite | regression | 95.0 | 30 | Testsuite regression: simplCore/should_compile:T15186 [jvm-temurin/O2] |
-| 288 | `ts-regression-jvm-temurin-o2-simplcore-should-compile-t16288` | P2 | testsuite | regression | 95.0 | 30 | Testsuite regression: simplCore/should_compile:T16288 [jvm-temurin/O2] |
-| 289 | `ts-regression-jvm-temurin-o2-simplcore-should-compile-t17366` | P2 | testsuite | regression | 95.0 | 30 | Testsuite regression: simplCore/should_compile:T17366 [jvm-temurin/O2] |
-| 290 | `ts-regression-jvm-temurin-o2-simplcore-should-compile-t17722` | P2 | testsuite | regression | 95.0 | 30 | Testsuite regression: simplCore/should_compile:T17722 [jvm-temurin/O2] |
-| 291 | `ts-regression-jvm-temurin-o2-simplcore-should-compile-t17810` | P2 | testsuite | regression | 95.0 | 30 | Testsuite regression: simplCore/should_compile:T17810 [jvm-temurin/O2] |
-| 292 | `ts-regression-jvm-temurin-o2-simplcore-should-compile-t18013` | P2 | testsuite | regression | 95.0 | 30 | Testsuite regression: simplCore/should_compile:T18013 [jvm-temurin/O2] |
-| 293 | `ts-regression-jvm-temurin-o2-simplcore-should-compile-t20200kg` | P2 | testsuite | regression | 95.0 | 30 | Testsuite regression: simplCore/should_compile:T20200KG [jvm-temurin/O2] |
-| 294 | `ts-regression-jvm-temurin-o2-simplcore-should-compile-t21689` | P2 | testsuite | regression | 95.0 | 30 | Testsuite regression: simplCore/should_compile:T21689 [jvm-temurin/O2] |
-| 295 | `ts-regression-jvm-temurin-o2-simplcore-should-compile-t22623` | P2 | testsuite | regression | 95.0 | 30 | Testsuite regression: simplCore/should_compile:T22623 [jvm-temurin/O2] |
-| 296 | `ts-regression-jvm-temurin-o2-simplcore-should-compile-t22715-2` | P2 | testsuite | regression | 95.0 | 30 | Testsuite regression: simplCore/should_compile:T22715_2 [jvm-temurin/O2] |
-| 297 | `ts-regression-jvm-temurin-o2-simplcore-should-compile-t22761` | P2 | testsuite | regression | 95.0 | 30 | Testsuite regression: simplCore/should_compile:T22761 [jvm-temurin/O2] |
-| 298 | `ts-regression-jvm-temurin-o2-simplcore-should-compile-t23024` | P2 | testsuite | regression | 95.0 | 30 | Testsuite regression: simplCore/should_compile:T23024 [jvm-temurin/O2] |
-| 299 | `ts-regression-jvm-temurin-o2-simplcore-should-compile-t23209` | P2 | testsuite | regression | 95.0 | 30 | Testsuite regression: simplCore/should_compile:T23209 [jvm-temurin/O2] |
-| 300 | `ts-regression-jvm-temurin-o2-simplcore-should-compile-t23567` | P2 | testsuite | regression | 95.0 | 30 | Testsuite regression: simplCore/should_compile:T23567 [jvm-temurin/O2] |
-| 301 | `ts-regression-jvm-temurin-o2-simplcore-should-compile-t23938` | P2 | testsuite | regression | 95.0 | 30 | Testsuite regression: simplCore/should_compile:T23938 [jvm-temurin/O2] |
-| 302 | `ts-regression-jvm-temurin-o2-simplcore-should-compile-t23952` | P2 | testsuite | regression | 95.0 | 30 | Testsuite regression: simplCore/should_compile:T23952 [jvm-temurin/O2] |
-| 303 | `ts-regression-jvm-temurin-o2-simplcore-should-compile-t24944` | P2 | testsuite | regression | 95.0 | 30 | Testsuite regression: simplCore/should_compile:T24944 [jvm-temurin/O2] |
-| 304 | `ts-regression-jvm-temurin-o2-splice-imports-si01` | P2 | testsuite | regression | 95.0 | 30 | Testsuite regression: splice-imports:SI01 [jvm-temurin/O2] |
-| 305 | `ts-regression-jvm-temurin-o2-splice-imports-si02` | P2 | testsuite | regression | 95.0 | 30 | Testsuite regression: splice-imports:SI02 [jvm-temurin/O2] |
-| 306 | `ts-regression-jvm-temurin-o2-splice-imports-si03` | P2 | testsuite | regression | 95.0 | 30 | Testsuite regression: splice-imports:SI03 [jvm-temurin/O2] |
-| 307 | `ts-regression-jvm-temurin-o2-splice-imports-si04` | P2 | testsuite | regression | 95.0 | 30 | Testsuite regression: splice-imports:SI04 [jvm-temurin/O2] |
-| 308 | `ts-regression-jvm-temurin-o2-splice-imports-si05` | P2 | testsuite | regression | 95.0 | 30 | Testsuite regression: splice-imports:SI05 [jvm-temurin/O2] |
-| 309 | `ts-regression-jvm-temurin-o2-splice-imports-si06` | P2 | testsuite | regression | 95.0 | 30 | Testsuite regression: splice-imports:SI06 [jvm-temurin/O2] |
-| 310 | `ts-regression-jvm-temurin-o2-splice-imports-si08` | P2 | testsuite | regression | 95.0 | 30 | Testsuite regression: splice-imports:SI08 [jvm-temurin/O2] |
-| 311 | `ts-regression-jvm-temurin-o2-splice-imports-si09` | P2 | testsuite | regression | 95.0 | 30 | Testsuite regression: splice-imports:SI09 [jvm-temurin/O2] |
-| 312 | `ts-regression-jvm-temurin-o2-splice-imports-si10` | P2 | testsuite | regression | 95.0 | 30 | Testsuite regression: splice-imports:SI10 [jvm-temurin/O2] |
-| 313 | `ts-regression-jvm-temurin-o2-splice-imports-si13` | P2 | testsuite | regression | 95.0 | 30 | Testsuite regression: splice-imports:SI13 [jvm-temurin/O2] |
-| 314 | `ts-regression-jvm-temurin-o2-splice-imports-si19` | P2 | testsuite | regression | 95.0 | 30 | Testsuite regression: splice-imports:SI19 [jvm-temurin/O2] |
-| 315 | `ts-regression-jvm-temurin-o2-splice-imports-si20` | P2 | testsuite | regression | 95.0 | 30 | Testsuite regression: splice-imports:SI20 [jvm-temurin/O2] |
-| 316 | `ts-regression-jvm-temurin-o2-splice-imports-si21` | P2 | testsuite | regression | 95.0 | 30 | Testsuite regression: splice-imports:SI21 [jvm-temurin/O2] |
-| 317 | `ts-regression-jvm-temurin-o2-splice-imports-si22` | P2 | testsuite | regression | 95.0 | 30 | Testsuite regression: splice-imports:SI22 [jvm-temurin/O2] |
-| 318 | `ts-regression-jvm-temurin-o2-splice-imports-si23` | P2 | testsuite | regression | 95.0 | 30 | Testsuite regression: splice-imports:SI23 [jvm-temurin/O2] |
-| 319 | `ts-regression-jvm-temurin-o2-splice-imports-si25` | P2 | testsuite | regression | 95.0 | 30 | Testsuite regression: splice-imports:SI25 [jvm-temurin/O2] |
-| 320 | `ts-regression-jvm-temurin-o2-splice-imports-si36` | P2 | testsuite | regression | 95.0 | 30 | Testsuite regression: splice-imports:SI36 [jvm-temurin/O2] |
-| 321 | `ts-regression-jvm-temurin-o2-splice-imports-t26087` | P2 | testsuite | regression | 95.0 | 30 | Testsuite regression: splice-imports:T26087 [jvm-temurin/O2] |
-| 322 | `ts-regression-jvm-temurin-o2-th-t11046` | P2 | testsuite | regression | 95.0 | 30 | Testsuite regression: th:T11046 [jvm-temurin/O2] |
-| 323 | `ts-regression-jvm-temurin-o2-th-t12130` | P2 | testsuite | regression | 95.0 | 30 | Testsuite regression: th:T12130 [jvm-temurin/O2] |
-| 324 | `ts-regression-jvm-temurin-o2-th-t15433a` | P2 | testsuite | regression | 95.0 | 30 | Testsuite regression: th:T15433a [jvm-temurin/O2] |
-| 325 | `ts-regression-jvm-temurin-o2-th-t15433b` | P2 | testsuite | regression | 95.0 | 30 | Testsuite regression: th:T15433b [jvm-temurin/O2] |
-| 326 | `ts-regression-jvm-temurin-o2-th-t15783` | P2 | testsuite | regression | 95.0 | 30 | Testsuite regression: th:T15783 [jvm-temurin/O2] |
-| 327 | `ts-regression-jvm-temurin-o2-th-t15815` | P2 | testsuite | regression | 95.0 | 30 | Testsuite regression: th:T15815 [jvm-temurin/O2] |
-| 328 | `ts-regression-jvm-temurin-o2-th-t17270a` | P2 | testsuite | regression | 95.0 | 30 | Testsuite regression: th:T17270a [jvm-temurin/O2] |
-| 329 | `ts-regression-jvm-temurin-o2-th-t17270b` | P2 | testsuite | regression | 95.0 | 30 | Testsuite regression: th:T17270b [jvm-temurin/O2] |
-| 330 | `ts-regression-jvm-temurin-o2-th-t21077` | P2 | testsuite | regression | 95.0 | 30 | Testsuite regression: th:T21077 [jvm-temurin/O2] |
-| 331 | `ts-regression-jvm-temurin-o2-th-t2597a` | P2 | testsuite | regression | 95.0 | 30 | Testsuite regression: th:T2597a [jvm-temurin/O2] |
-| 332 | `ts-regression-jvm-temurin-o2-th-t2597b` | P2 | testsuite | regression | 95.0 | 30 | Testsuite regression: th:T2597b [jvm-temurin/O2] |
-| 333 | `ts-regression-jvm-temurin-o2-th-t2685` | P2 | testsuite | regression | 95.0 | 30 | Testsuite regression: th:T2685 [jvm-temurin/O2] |
-| 334 | `ts-regression-jvm-temurin-o2-th-t5434` | P2 | testsuite | regression | 95.0 | 30 | Testsuite regression: th:T5434 [jvm-temurin/O2] |
-| 335 | `ts-regression-jvm-temurin-o2-th-t5555` | P2 | testsuite | regression | 95.0 | 30 | Testsuite regression: th:T5555 [jvm-temurin/O2] |
-| 336 | `ts-regression-jvm-temurin-o2-th-t5597` | P2 | testsuite | regression | 95.0 | 30 | Testsuite regression: th:T5597 [jvm-temurin/O2] |
-| 337 | `ts-regression-jvm-temurin-o2-th-t5665` | P2 | testsuite | regression | 95.0 | 30 | Testsuite regression: th:T5665 [jvm-temurin/O2] |
-| 338 | `ts-regression-jvm-temurin-o2-th-t5886` | P2 | testsuite | regression | 95.0 | 30 | Testsuite regression: th:T5886 [jvm-temurin/O2] |
-| 339 | `ts-regression-jvm-temurin-o2-th-t7021` | P2 | testsuite | regression | 95.0 | 30 | Testsuite regression: th:T7021 [jvm-temurin/O2] |
-| 340 | `ts-regression-jvm-temurin-o2-th-t7092` | P2 | testsuite | regression | 95.0 | 30 | Testsuite regression: th:T7092 [jvm-temurin/O2] |
-| 341 | `ts-regression-jvm-temurin-o2-th-t7532` | P2 | testsuite | regression | 95.0 | 30 | Testsuite regression: th:T7532 [jvm-temurin/O2] |
-| 342 | `ts-regression-jvm-temurin-o2-th-t8028` | P2 | testsuite | regression | 95.0 | 30 | Testsuite regression: th:T8028 [jvm-temurin/O2] |
-| 343 | `ts-regression-jvm-temurin-o2-th-t8540` | P2 | testsuite | regression | 95.0 | 30 | Testsuite regression: th:T8540 [jvm-temurin/O2] |
-| 344 | `ts-regression-jvm-temurin-o2-th-t8577` | P2 | testsuite | regression | 95.0 | 30 | Testsuite regression: th:T8577 [jvm-temurin/O2] |
-| 345 | `ts-regression-jvm-temurin-o2-th-th-genex` | P2 | testsuite | regression | 95.0 | 30 | Testsuite regression: th:TH_genEx [jvm-temurin/O2] |
-| 346 | `ts-regression-jvm-temurin-o2-th-th-spliced1` | P2 | testsuite | regression | 95.0 | 30 | Testsuite regression: th:TH_spliceD1 [jvm-temurin/O2] |
-| 347 | `ts-regression-jvm-temurin-o2-th-th-splicedecl4` | P2 | testsuite | regression | 95.0 | 30 | Testsuite regression: th:TH_spliceDecl4 [jvm-temurin/O2] |
-| 348 | `ts-regression-jvm-temurin-o2-typecheck-no-skolem-info-t20969` | P2 | testsuite | regression | 95.0 | 30 | Testsuite regression: typecheck/no_skolem_info:T20969 [jvm-temurin/O2] |
-| 349 | `ts-regression-jvm-temurin-o2-typecheck-prog001-typecheck-prog001` | P2 | testsuite | regression | 95.0 | 30 | Testsuite regression: typecheck/prog001:typecheck.prog001 [jvm-temurin/O2] |
-| 350 | `ts-regression-jvm-temurin-o2-typecheck-prog002-typecheck-prog002` | P2 | testsuite | regression | 95.0 | 30 | Testsuite regression: typecheck/prog002:typecheck.prog002 [jvm-temurin/O2] |
-| 351 | `ts-regression-jvm-temurin-o2-typecheck-should-compile-classdefaultinhsboot` | P2 | testsuite | regression | 95.0 | 30 | Testsuite regression: typecheck/should_compile:ClassDefaultInHsBoot [jvm-temurin/O2] |
-| 352 | `ts-regression-jvm-temurin-o2-typecheck-should-compile-qualifiedrecordupdate` | P2 | testsuite | regression | 95.0 | 30 | Testsuite regression: typecheck/should_compile:QualifiedRecordUpdate [jvm-temurin/O2] |
-| 353 | `ts-regression-jvm-temurin-o2-typecheck-should-compile-t10504` | P2 | testsuite | regression | 95.0 | 30 | Testsuite regression: typecheck/should_compile:T10504 [jvm-temurin/O2] |
-| 354 | `ts-regression-jvm-temurin-o2-typecheck-should-compile-t11062` | P2 | testsuite | regression | 95.0 | 30 | Testsuite regression: typecheck/should_compile:T11062 [jvm-temurin/O2] |
-| 355 | `ts-regression-jvm-temurin-o2-typecheck-should-compile-t12064` | P2 | testsuite | regression | 95.0 | 30 | Testsuite regression: typecheck/should_compile:T12064 [jvm-temurin/O2] |
-| 356 | `ts-regression-jvm-temurin-o2-typecheck-should-compile-t12067` | P2 | testsuite | regression | 95.0 | 30 | Testsuite regression: typecheck/should_compile:T12067 [jvm-temurin/O2] |
-| 357 | `ts-regression-jvm-temurin-o2-typecheck-should-compile-t14128` | P2 | testsuite | regression | 95.0 | 30 | Testsuite regression: typecheck/should_compile:T14128 [jvm-temurin/O2] |
-| 358 | `ts-regression-jvm-temurin-o2-typecheck-should-compile-t14396` | P2 | testsuite | regression | 95.0 | 30 | Testsuite regression: typecheck/should_compile:T14396 [jvm-temurin/O2] |
-| 359 | `ts-regression-jvm-temurin-o2-typecheck-should-compile-t18118` | P2 | testsuite | regression | 95.0 | 30 | Testsuite regression: typecheck/should_compile:T18118 [jvm-temurin/O2] |
-| 360 | `ts-regression-jvm-temurin-o2-typecheck-should-compile-t20873b` | P2 | testsuite | regression | 95.0 | 30 | Testsuite regression: typecheck/should_compile:T20873b [jvm-temurin/O2] |
-| 361 | `ts-regression-jvm-temurin-o2-typecheck-should-compile-t2433` | P2 | testsuite | regression | 95.0 | 30 | Testsuite regression: typecheck/should_compile:T2433 [jvm-temurin/O2] |
-| 362 | `ts-regression-jvm-temurin-o2-typecheck-should-compile-t26020a` | P2 | testsuite | regression | 95.0 | 30 | Testsuite regression: typecheck/should_compile:T26020a [jvm-temurin/O2] |
-| 363 | `ts-regression-jvm-temurin-o2-typecheck-should-compile-t26154` | P2 | testsuite | regression | 95.0 | 30 | Testsuite regression: typecheck/should_compile:T26154 [jvm-temurin/O2] |
-| 364 | `ts-regression-jvm-temurin-o2-typecheck-should-compile-t4912` | P2 | testsuite | regression | 95.0 | 30 | Testsuite regression: typecheck/should_compile:T4912 [jvm-temurin/O2] |
-| 365 | `ts-regression-jvm-temurin-o2-typecheck-should-compile-tc239` | P2 | testsuite | regression | 95.0 | 30 | Testsuite regression: typecheck/should_compile:tc239 [jvm-temurin/O2] |
-| 366 | `ts-regression-jvm-temurin-o2-typecheck-should-compile-tc263` | P2 | testsuite | regression | 95.0 | 30 | Testsuite regression: typecheck/should_compile:tc263 [jvm-temurin/O2] |
-| 367 | `ts-regression-jvm-temurin-o2-typecheck-should-fail-t10285` | P2 | testsuite | regression | 95.0 | 30 | Testsuite regression: typecheck/should_fail:T10285 [jvm-temurin/O2] |
-| 368 | `ts-regression-jvm-temurin-o2-typecheck-should-fail-t10534` | P2 | testsuite | regression | 95.0 | 30 | Testsuite regression: typecheck/should_fail:T10534 [jvm-temurin/O2] |
-| 369 | `ts-regression-jvm-temurin-o2-typecheck-should-fail-t10971d` | P2 | testsuite | regression | 95.0 | 30 | Testsuite regression: typecheck/should_fail:T10971d [jvm-temurin/O2] |
-| 370 | `ts-regression-jvm-temurin-o2-typecheck-should-fail-t12035` | P2 | testsuite | regression | 95.0 | 30 | Testsuite regression: typecheck/should_fail:T12035 [jvm-temurin/O2] |
-| 371 | `ts-regression-jvm-temurin-o2-typecheck-should-fail-t12035j` | P2 | testsuite | regression | 95.0 | 30 | Testsuite regression: typecheck/should_fail:T12035j [jvm-temurin/O2] |
-| 372 | `ts-regression-jvm-temurin-o2-typecheck-should-fail-t13292` | P2 | testsuite | regression | 95.0 | 30 | Testsuite regression: typecheck/should_fail:T13292 [jvm-temurin/O2] |
-| 373 | `ts-regression-jvm-temurin-o2-typecheck-should-fail-t13981a` | P2 | testsuite | regression | 95.0 | 30 | Testsuite regression: typecheck/should_fail:T13981A [jvm-temurin/O2] |
-| 374 | `ts-regression-jvm-temurin-o2-typecheck-should-fail-t15648` | P2 | testsuite | regression | 95.0 | 30 | Testsuite regression: typecheck/should_fail:T15648 [jvm-temurin/O2] |
-| 375 | `ts-regression-jvm-temurin-o2-typecheck-should-fail-t16059c` | P2 | testsuite | regression | 95.0 | 30 | Testsuite regression: typecheck/should_fail:T16059c [jvm-temurin/O2] |
-| 376 | `ts-regression-jvm-temurin-o2-typecheck-should-fail-t16059d` | P2 | testsuite | regression | 95.0 | 30 | Testsuite regression: typecheck/should_fail:T16059d [jvm-temurin/O2] |
-| 377 | `ts-regression-jvm-temurin-o2-typecheck-should-fail-t16059e` | P2 | testsuite | regression | 95.0 | 30 | Testsuite regression: typecheck/should_fail:T16059e [jvm-temurin/O2] |
-| 378 | `ts-regression-jvm-temurin-o2-typecheck-should-fail-t17139` | P2 | testsuite | regression | 95.0 | 30 | Testsuite regression: typecheck/should_fail:T17139 [jvm-temurin/O2] |
-| 379 | `ts-regression-jvm-temurin-o2-typecheck-should-fail-t17213` | P2 | testsuite | regression | 95.0 | 30 | Testsuite regression: typecheck/should_fail:T17213 [jvm-temurin/O2] |
-| 380 | `ts-regression-jvm-temurin-o2-typecheck-should-fail-t3468` | P2 | testsuite | regression | 95.0 | 30 | Testsuite regression: typecheck/should_fail:T3468 [jvm-temurin/O2] |
-| 381 | `ts-regression-jvm-temurin-o2-typecheck-should-fail-t8570` | P2 | testsuite | regression | 95.0 | 30 | Testsuite regression: typecheck/should_fail:T8570 [jvm-temurin/O2] |
-| 382 | `ts-regression-jvm-temurin-o2-typecheck-should-fail-tcfail186` | P2 | testsuite | regression | 95.0 | 30 | Testsuite regression: typecheck/should_fail:tcfail186 [jvm-temurin/O2] |
-| 383 | `ts-regression-jvm-temurin-o2-vdq-rta-should-compile-t22326-noext` | P2 | testsuite | regression | 95.0 | 30 | Testsuite regression: vdq-rta/should_compile:T22326_noext [jvm-temurin/O2] |
-| 384 | `ts-regression-jvm-temurin-o2-warnings-should-compile-t10637-t10637` | P2 | testsuite | regression | 95.0 | 30 | Testsuite regression: warnings/should_compile/T10637:T10637 [jvm-temurin/O2] |
-| 385 | `ts-regression-jvm-temurin-o2-warnings-should-compile-t10890-t10890` | P2 | testsuite | regression | 95.0 | 30 | Testsuite regression: warnings/should_compile/T10890:T10890 [jvm-temurin/O2] |
-| 386 | `ts-regression-jvm-temurin-o2-warnings-should-compile-t10890-t10890-1` | P2 | testsuite | regression | 95.0 | 30 | Testsuite regression: warnings/should_compile/T10890:T10890_1 [jvm-temurin/O2] |
-| 387 | `ts-regression-jvm-temurin-o2-warnings-should-compile-t10890-t10890-2` | P2 | testsuite | regression | 95.0 | 30 | Testsuite regression: warnings/should_compile/T10890:T10890_2 [jvm-temurin/O2] |
-| 388 | `ts-regression-jvm-temurin-o2-warnings-should-compile-t23212` | P2 | testsuite | regression | 95.0 | 30 | Testsuite regression: warnings/should_compile:T23212 [jvm-temurin/O2] |
-| 389 | `ts-regression-jvm-temurin-o2-warnings-should-compile-t23573` | P2 | testsuite | regression | 95.0 | 30 | Testsuite regression: warnings/should_compile:T23573 [jvm-temurin/O2] |
-| 390 | `ts-regression-jvm-temurin-o2-warnings-should-fail-warningcategory1` | P2 | testsuite | regression | 95.0 | 30 | Testsuite regression: warnings/should_fail:WarningCategory1 [jvm-temurin/O2] |
-| 391 | `ts-regression-jvm-temurin-o2-warnings-should-fail-warningcategory2` | P2 | testsuite | regression | 95.0 | 30 | Testsuite regression: warnings/should_fail:WarningCategory2 [jvm-temurin/O2] |
-| 392 | `ts-regression-jvm-temurin-o2-warnings-should-fail-warningcategory3` | P2 | testsuite | regression | 95.0 | 30 | Testsuite regression: warnings/should_fail:WarningCategory3 [jvm-temurin/O2] |
-| 393 | `ts-regression-jvm-temurin-o2-warnings-should-fail-warningcategory4` | P2 | testsuite | regression | 95.0 | 30 | Testsuite regression: warnings/should_fail:WarningCategory4 [jvm-temurin/O2] |
-| 394 | `ts-regression-jvm-temurin-o2-warnings-should-fail-warningcategory5` | P2 | testsuite | regression | 95.0 | 30 | Testsuite regression: warnings/should_fail:WarningCategory5 [jvm-temurin/O2] |
-| 395 | `ts-regression-jvm-temurin-o2-warnings-should-fail-warningcategory6` | P2 | testsuite | regression | 95.0 | 30 | Testsuite regression: warnings/should_fail:WarningCategory6 [jvm-temurin/O2] |
-| 396 | `ts-regression-jvm-temurin-o2-warnings-should-fail-warningcategory7` | P2 | testsuite | regression | 95.0 | 30 | Testsuite regression: warnings/should_fail:WarningCategory7 [jvm-temurin/O2] |
-| 397 | `ts-regression-jvm-temurin-optasm-dmdanal-should-compile-t25196` | P2 | testsuite | regression | 95.0 | 30 | Testsuite regression: dmdanal/should_compile:T25196 [jvm-temurin/optasm] |
-| 398 | `ts-regression-jvm-temurin-optasm-dmdanal-should-compile-t9208` | P2 | testsuite | regression | 95.0 | 30 | Testsuite regression: dmdanal/should_compile:T9208 [jvm-temurin/optasm] |
-| 399 | `perf-suite-regression-bytestring-builder-binary-default` | P2 | perf_suite | regression | 92.99 | 35 | Perf wave regression: bytestring-builder-binary:default (+13.0% vs prev wave) |
-| 400 | `perf-suite-regression-tail-sum-int64` | P2 | perf_suite | regression | 85.93 | 35 | Perf wave regression: tail-sum:int64 (+5.9% vs prev wave) |
-| 401 | `perf-suite-regression-carry-overflow-default` | P2 | perf_suite | regression | 85.54 | 35 | Perf wave regression: carry-overflow:default (+5.5% vs prev wave) |
-| 402 | `perf-suite-regression-bytearray-compare-copy-copy` | P2 | perf_suite | regression | 85.51 | 35 | Perf wave regression: bytearray-compare-copy:copy (+5.5% vs prev wave) |
-| 403 | `ts-cluster-normal-backpack-blocked` | P3 | testsuite | cluster | 79.99 | 30 | Gap cluster: backpack BLOCKED (79 tests, jvm-temurin/normal) |
-| 404 | `ts-cluster-normal-backpack-fail-compile` | P3 | testsuite | cluster | 79.99 | 30 | Gap cluster: backpack FAIL:COMPILE (56 tests, jvm-temurin/normal) |
-| 405 | `ts-cluster-normal-th-fail-compile` | P3 | testsuite | cluster | 79.99 | 30 | Gap cluster: th FAIL:COMPILE (79 tests, jvm-temurin/normal) |
-| 406 | `ts-cluster-o2-backpack-blocked` | P3 | testsuite | cluster | 79.99 | 30 | Gap cluster: backpack BLOCKED (135 tests, jvm-temurin/O2) |
-| 407 | `ts-cluster-o2-codegen-fail-compile-timeout` | P3 | testsuite | cluster | 79.99 | 30 | Gap cluster: codeGen FAIL:COMPILE_TIMEOUT (160 tests, jvm-temurin/O2) |
-| 408 | `ts-cluster-o2-concurrent-fail-compile-timeout` | P3 | testsuite | cluster | 79.99 | 30 | Gap cluster: concurrent FAIL:COMPILE_TIMEOUT (55 tests, jvm-temurin/O2) |
-| 409 | `ts-cluster-o2-desugar-fail-compile-timeout` | P3 | testsuite | cluster | 79.99 | 30 | Gap cluster: deSugar FAIL:COMPILE_TIMEOUT (55 tests, jvm-temurin/O2) |
-| 410 | `ts-cluster-o2-module-skipped` | P3 | testsuite | cluster | 79.99 | 30 | Gap cluster: module SKIPPED (200 tests, jvm-temurin/O2) |
-| 411 | `ts-cluster-o2-numeric-fail-compile-timeout` | P3 | testsuite | cluster | 79.99 | 30 | Gap cluster: numeric FAIL:COMPILE_TIMEOUT (66 tests, jvm-temurin/O2) |
-| 412 | `ts-cluster-o2-rename-fail-compile` | P3 | testsuite | cluster | 79.99 | 30 | Gap cluster: rename FAIL:COMPILE (56 tests, jvm-temurin/O2) |
-| 413 | `ts-cluster-o2-th-fail-compile` | P3 | testsuite | cluster | 79.99 | 30 | Gap cluster: th FAIL:COMPILE (80 tests, jvm-temurin/O2) |
-| 414 | `ts-cluster-o2-th-fail-compile-timeout` | P3 | testsuite | cluster | 79.99 | 30 | Gap cluster: th FAIL:COMPILE_TIMEOUT (63 tests, jvm-temurin/O2) |
-| 415 | `ts-cluster-o2-typecheck-fail-compile-timeout` | P3 | testsuite | cluster | 79.99 | 30 | Gap cluster: typecheck FAIL:COMPILE_TIMEOUT (133 tests, jvm-temurin/O2) |
-| 416 | `ts-cluster-optasm-backpack-blocked` | P3 | testsuite | cluster | 79.99 | 30 | Gap cluster: backpack BLOCKED (135 tests, jvm-temurin/optasm) |
-| 417 | `ts-cluster-optasm-codegen-fail-compile-timeout` | P3 | testsuite | cluster | 79.99 | 30 | Gap cluster: codeGen FAIL:COMPILE_TIMEOUT (161 tests, jvm-temurin/optasm) |
-| 418 | `ts-cluster-optasm-concurrent-fail-compile-timeout` | P3 | testsuite | cluster | 79.99 | 30 | Gap cluster: concurrent FAIL:COMPILE_TIMEOUT (55 tests, jvm-temurin/optasm) |
-| 419 | `ts-cluster-optasm-module-skipped` | P3 | testsuite | cluster | 79.99 | 30 | Gap cluster: module SKIPPED (200 tests, jvm-temurin/optasm) |
-| 420 | `ts-cluster-optasm-numeric-fail-compile-timeout` | P3 | testsuite | cluster | 79.99 | 30 | Gap cluster: numeric FAIL:COMPILE_TIMEOUT (66 tests, jvm-temurin/optasm) |
-| 421 | `ts-cluster-optasm-th-fail-compile-timeout` | P3 | testsuite | cluster | 79.99 | 30 | Gap cluster: th FAIL:COMPILE_TIMEOUT (70 tests, jvm-temurin/optasm) |
-| 422 | `ts-cluster-optasm-typecheck-fail-compile-timeout` | P3 | testsuite | cluster | 79.99 | 30 | Gap cluster: typecheck FAIL:COMPILE_TIMEOUT (136 tests, jvm-temurin/optasm) |
-| 423 | `perf-nofib-outlier-simple` | P3 | perf_nofib | outlier | 78.49 | 35 | NoFib outlier: simple (56.97x) |
-| 424 | `perf-nofib-outlier-fluid` | P3 | perf_nofib | outlier | 77.56 | 35 | NoFib outlier: fluid (55.11x) |
-| 425 | `perf-nofib-outlier-anna` | P3 | perf_nofib | outlier | 75.46 | 35 | NoFib outlier: anna (50.92x) |
-| 426 | `perf-nofib-outlier-puzzle` | P3 | perf_nofib | outlier | 69.61 | 35 | NoFib outlier: puzzle (39.23x) |
-| 427 | `perf-nofib-outlier-hidden` | P3 | perf_nofib | outlier | 69.48 | 35 | NoFib outlier: hidden (38.96x) |
-| 428 | `perf-nofib-outlier-paraffins` | P3 | perf_nofib | outlier | 68.4 | 35 | NoFib outlier: paraffins (36.80x) |
-| 429 | `perf-nofib-outlier-hartel-nucleic2` | P3 | perf_nofib | outlier | 68.26 | 35 | NoFib outlier: hartel/nucleic2 (36.52x) |
-| 430 | `perf-nofib-outlier-gg` | P3 | perf_nofib | outlier | 66.94 | 35 | NoFib outlier: gg (33.89x) |
-| 431 | `perf-nofib-outlier-rewrite` | P3 | perf_nofib | outlier | 66.94 | 35 | NoFib outlier: rewrite (33.88x) |
-| 432 | `perf-nofib-outlier-mandel2` | P3 | perf_nofib | outlier | 66.39 | 35 | NoFib outlier: mandel2 (32.78x) |
-| 433 | `perf-nofib-outlier-pic` | P3 | perf_nofib | outlier | 66.1 | 35 | NoFib outlier: pic (32.21x) |
-| 434 | `perf-nofib-outlier-life` | P3 | perf_nofib | outlier | 65.55 | 35 | NoFib outlier: life (31.09x) |
-| 435 | `perf-nofib-outlier-hartel-sched` | P3 | perf_nofib | outlier | 65.46 | 35 | NoFib outlier: hartel/sched (30.91x) |
-| 436 | `perf-nofib-outlier-dom-lt` | P3 | perf_nofib | outlier | 65.42 | 35 | NoFib outlier: dom-lt (30.84x) |
-| 437 | `perf-nofib-outlier-infer` | P3 | perf_nofib | outlier | 65.35 | 35 | NoFib outlier: infer (30.70x) |
-| 438 | `perf-suite-outlier-exception-catch-unwind-sync` | P3 | perf_suite | outlier | 63.59 | 35 | Slow warm cell: exception-catch-unwind:sync (13.59x) |
-| 439 | `perf-suite-outlier-integer-divmod-default` | P3 | perf_suite | outlier | 62.38 | 35 | Slow warm cell: integer-divmod:default (12.38x) |
-| 440 | `perf-suite-outlier-exception-catch-unwind-async` | P3 | perf_suite | outlier | 61.57 | 35 | Slow warm cell: exception-catch-unwind:async (11.57x) |
-| 441 | `perf-suite-outlier-bignum-arith-show-arith` | P3 | perf_suite | outlier | 60.45 | 35 | Slow warm cell: bignum-arith-show:arith (10.45x) |
-| 442 | `perf-suite-outlier-stm-contended-bank-default` | P3 | perf_suite | outlier | 57.57 | 35 | Slow warm cell: stm-contended-bank:default (7.57x) |
-| 443 | `perf-suite-outlier-bignum-arith-show-show` | P3 | perf_suite | outlier | 56.99 | 35 | Slow warm cell: bignum-arith-show:show (6.99x) |
-| 444 | `perf-suite-outlier-rb-tree-map-default` | P3 | perf_suite | outlier | 56.53 | 35 | Slow warm cell: rb-tree-map:default (6.53x) |
-| 445 | `perf-suite-outlier-mvar-pingpong-default` | P3 | perf_suite | outlier | 56.09 | 35 | Slow warm cell: mvar-pingpong:default (6.09x) |
-| 446 | `perf-suite-outlier-atomic-primops-cas-default` | P3 | perf_suite | outlier | 54.45 | 35 | Slow warm cell: atomic-primops-cas:default (4.45x) |
-| 447 | `perf-suite-outlier-exception-catch-unwind-cancel-o0` | P3 | perf_suite | outlier | 54.07 | 35 | Slow warm cell: exception-catch-unwind:cancel-O0 (4.07x) |
-| 448 | `perf-suite-outlier-thread-ring-default` | P3 | perf_suite | outlier | 53.39 | 35 | Slow warm cell: thread-ring:default (3.39x) |
-| 449 | `perf-suite-outlier-ffi-downcall-upcall-foreignptr-finalize` | P3 | perf_suite | outlier | 53.29 | 35 | Slow warm cell: ffi-downcall-upcall:foreignptr-finalize (3.29x) |
-| 450 | `perf-suite-outlier-higher-order-pap-opaque-pap` | P3 | perf_suite | outlier | 52.58 | 35 | Slow warm cell: higher-order-pap:opaque-pap (2.58x) |
-| 451 | `perf-suite-outlier-ffi-downcall-upcall-unsafe-downcall` | P3 | perf_suite | outlier | 52.49 | 35 | Slow warm cell: ffi-downcall-upcall:unsafe-downcall (2.49x) |
-| 452 | `perf-suite-outlier-tak-default` | P3 | perf_suite | outlier | 52.42 | 35 | Slow warm cell: tak:default (2.42x) |
-| 453 | `perf-suite-outlier-bytestring-builder-binary-default` | P3 | perf_suite | outlier | 52.23 | 35 | Slow warm cell: bytestring-builder-binary:default (2.23x) |
-| 454 | `perf-suite-outlier-higher-order-pap-fusion` | P3 | perf_suite | outlier | 52.13 | 35 | Slow warm cell: higher-order-pap:fusion (2.13x) |
+| 1 | `perf-suite-regression-word-bitops-wrapper` | P2 | perf_suite | regression | 95.0 | 35 | Perf wave regression: word-bitops:wrapper (+31.5% vs prev wave) |
+| 2 | `ts-regression-jvm-temurin-normal-ffi-should-compile-cc001` | P2 | testsuite | regression | 95.0 | 30 | Testsuite regression: ffi/should_compile:cc001 [jvm-temurin/normal] |
+| 3 | `ts-regression-jvm-temurin-normal-ffi-should-compile-cc004` | P2 | testsuite | regression | 95.0 | 30 | Testsuite regression: ffi/should_compile:cc004 [jvm-temurin/normal] |
+| 4 | `ts-regression-jvm-temurin-normal-ffi-should-compile-cc005` | P2 | testsuite | regression | 95.0 | 30 | Testsuite regression: ffi/should_compile:cc005 [jvm-temurin/normal] |
+| 5 | `ts-regression-jvm-temurin-normal-ffi-should-compile-cc007` | P2 | testsuite | regression | 95.0 | 30 | Testsuite regression: ffi/should_compile:cc007 [jvm-temurin/normal] |
+| 6 | `ts-regression-jvm-temurin-normal-ffi-should-compile-cc008` | P2 | testsuite | regression | 95.0 | 30 | Testsuite regression: ffi/should_compile:cc008 [jvm-temurin/normal] |
+| 7 | `ts-regression-jvm-temurin-normal-ffi-should-compile-cc009` | P2 | testsuite | regression | 95.0 | 30 | Testsuite regression: ffi/should_compile:cc009 [jvm-temurin/normal] |
+| 8 | `ts-regression-jvm-temurin-normal-ffi-should-compile-cc010` | P2 | testsuite | regression | 95.0 | 30 | Testsuite regression: ffi/should_compile:cc010 [jvm-temurin/normal] |
+| 9 | `ts-regression-jvm-temurin-normal-ffi-should-compile-cc011` | P2 | testsuite | regression | 95.0 | 30 | Testsuite regression: ffi/should_compile:cc011 [jvm-temurin/normal] |
+| 10 | `ts-regression-jvm-temurin-normal-ffi-should-compile-cc012` | P2 | testsuite | regression | 95.0 | 30 | Testsuite regression: ffi/should_compile:cc012 [jvm-temurin/normal] |
+| 11 | `ts-regression-jvm-temurin-normal-ffi-should-compile-cc013` | P2 | testsuite | regression | 95.0 | 30 | Testsuite regression: ffi/should_compile:cc013 [jvm-temurin/normal] |
+| 12 | `ts-regression-jvm-temurin-normal-ffi-should-compile-cc014` | P2 | testsuite | regression | 95.0 | 30 | Testsuite regression: ffi/should_compile:cc014 [jvm-temurin/normal] |
+| 13 | `ts-regression-jvm-temurin-normal-ffi-should-compile-cc015` | P2 | testsuite | regression | 95.0 | 30 | Testsuite regression: ffi/should_compile:cc015 [jvm-temurin/normal] |
+| 14 | `ts-regression-jvm-temurin-normal-ffi-should-compile-cc016` | P2 | testsuite | regression | 95.0 | 30 | Testsuite regression: ffi/should_compile:cc016 [jvm-temurin/normal] |
+| 15 | `ts-regression-jvm-temurin-normal-ffi-should-compile-ffi-deriv1` | P2 | testsuite | regression | 95.0 | 30 | Testsuite regression: ffi/should_compile:ffi-deriv1 [jvm-temurin/normal] |
+| 16 | `ts-regression-jvm-temurin-normal-ffi-should-compile-reducingffisignature` | P2 | testsuite | regression | 95.0 | 30 | Testsuite regression: ffi/should_compile:ReducingFfiSignature [jvm-temurin/normal] |
+| 17 | `ts-regression-jvm-temurin-normal-ffi-should-compile-t10460` | P2 | testsuite | regression | 95.0 | 30 | Testsuite regression: ffi/should_compile:T10460 [jvm-temurin/normal] |
+| 18 | `ts-regression-jvm-temurin-normal-ffi-should-compile-t11983` | P2 | testsuite | regression | 95.0 | 30 | Testsuite regression: ffi/should_compile:T11983 [jvm-temurin/normal] |
+| 19 | `ts-regression-jvm-temurin-normal-ffi-should-compile-t1357` | P2 | testsuite | regression | 95.0 | 30 | Testsuite regression: ffi/should_compile:T1357 [jvm-temurin/normal] |
+| 20 | `ts-regression-jvm-temurin-normal-ffi-should-compile-t14125` | P2 | testsuite | regression | 95.0 | 30 | Testsuite regression: ffi/should_compile:T14125 [jvm-temurin/normal] |
+| 21 | `ts-regression-jvm-temurin-normal-ffi-should-compile-t22043` | P2 | testsuite | regression | 95.0 | 30 | Testsuite regression: ffi/should_compile:T22043 [jvm-temurin/normal] |
+| 22 | `ts-regression-jvm-temurin-normal-ffi-should-compile-t24034` | P2 | testsuite | regression | 95.0 | 30 | Testsuite regression: ffi/should_compile:T24034 [jvm-temurin/normal] |
+| 23 | `ts-regression-jvm-temurin-normal-ffi-should-compile-t3624` | P2 | testsuite | regression | 95.0 | 30 | Testsuite regression: ffi/should_compile:T3624 [jvm-temurin/normal] |
+| 24 | `ts-regression-jvm-temurin-normal-ffi-should-compile-t3742` | P2 | testsuite | regression | 95.0 | 30 | Testsuite regression: ffi/should_compile:T3742 [jvm-temurin/normal] |
+| 25 | `ts-regression-jvm-temurin-normal-overloadedrecflds-should-compile-t13352-hard` | P2 | testsuite | regression | 95.0 | 30 | Testsuite regression: overloadedrecflds/should_compile:T13352_hard [jvm-temurin/normal] |
+| 26 | `ts-regression-jvm-temurin-normal-package-package06e` | P2 | testsuite | regression | 95.0 | 30 | Testsuite regression: package:package06e [jvm-temurin/normal] |
+| 27 | `ts-regression-jvm-temurin-normal-package-package07e` | P2 | testsuite | regression | 95.0 | 30 | Testsuite regression: package:package07e [jvm-temurin/normal] |
+| 28 | `ts-regression-jvm-temurin-normal-package-package08e` | P2 | testsuite | regression | 95.0 | 30 | Testsuite regression: package:package08e [jvm-temurin/normal] |
+| 29 | `ts-regression-jvm-temurin-normal-perf-compiler-t16190` | P2 | testsuite | regression | 95.0 | 30 | Testsuite regression: perf/compiler:T16190 [jvm-temurin/normal] |
+| 30 | `ts-regression-jvm-temurin-normal-perf-compiler-t3294` | P2 | testsuite | regression | 95.0 | 30 | Testsuite regression: perf/compiler:T3294 [jvm-temurin/normal] |
+| 31 | `ts-regression-jvm-temurin-normal-perf-compiler-t783` | P2 | testsuite | regression | 95.0 | 30 | Testsuite regression: perf/compiler:T783 [jvm-temurin/normal] |
+| 32 | `ts-regression-jvm-temurin-normal-quasiquotation-qq001-qq001` | P2 | testsuite | regression | 95.0 | 30 | Testsuite regression: quasiquotation/qq001:qq001 [jvm-temurin/normal] |
+| 33 | `ts-regression-jvm-temurin-normal-quasiquotation-qq002-qq002` | P2 | testsuite | regression | 95.0 | 30 | Testsuite regression: quasiquotation/qq002:qq002 [jvm-temurin/normal] |
+| 34 | `ts-regression-jvm-temurin-normal-quasiquotation-qq003-qq003` | P2 | testsuite | regression | 95.0 | 30 | Testsuite regression: quasiquotation/qq003:qq003 [jvm-temurin/normal] |
+| 35 | `ts-regression-jvm-temurin-normal-quasiquotation-qq004-qq004` | P2 | testsuite | regression | 95.0 | 30 | Testsuite regression: quasiquotation/qq004:qq004 [jvm-temurin/normal] |
+| 36 | `ts-regression-jvm-temurin-normal-quasiquotation-qq007-qq007` | P2 | testsuite | regression | 95.0 | 30 | Testsuite regression: quasiquotation/qq007:qq007 [jvm-temurin/normal] |
+| 37 | `ts-regression-jvm-temurin-normal-quasiquotation-qq008-qq008` | P2 | testsuite | regression | 95.0 | 30 | Testsuite regression: quasiquotation/qq008:qq008 [jvm-temurin/normal] |
+| 38 | `ts-regression-jvm-temurin-normal-quasiquotation-qq009-qq009` | P2 | testsuite | regression | 95.0 | 30 | Testsuite regression: quasiquotation/qq009:qq009 [jvm-temurin/normal] |
+| 39 | `ts-regression-jvm-temurin-normal-quasiquotation-t13863-t13863` | P2 | testsuite | regression | 95.0 | 30 | Testsuite regression: quasiquotation/T13863:T13863 [jvm-temurin/normal] |
+| 40 | `ts-regression-jvm-temurin-normal-quasiquotation-t3953` | P2 | testsuite | regression | 95.0 | 30 | Testsuite regression: quasiquotation:T3953 [jvm-temurin/normal] |
+| 41 | `ts-regression-jvm-temurin-normal-quasiquotation-t5204` | P2 | testsuite | regression | 95.0 | 30 | Testsuite regression: quasiquotation:T5204 [jvm-temurin/normal] |
+| 42 | `ts-regression-jvm-temurin-normal-quotes-qqerror` | P2 | testsuite | regression | 95.0 | 30 | Testsuite regression: quotes:QQError [jvm-temurin/normal] |
+| 43 | `ts-regression-jvm-temurin-normal-quotes-t18263` | P2 | testsuite | regression | 95.0 | 30 | Testsuite regression: quotes:T18263 [jvm-temurin/normal] |
+| 44 | `ts-regression-jvm-temurin-normal-th-gadtconsigs-th-pprint1` | P2 | testsuite | regression | 95.0 | 30 | Testsuite regression: th:GadtConSigs_th_pprint1 [jvm-temurin/normal] |
+| 45 | `ts-regression-jvm-temurin-normal-th-qqinquote` | P2 | testsuite | regression | 95.0 | 30 | Testsuite regression: th:QQInQuote [jvm-temurin/normal] |
+| 46 | `ts-regression-jvm-temurin-normal-th-qqtoperror` | P2 | testsuite | regression | 95.0 | 30 | Testsuite regression: th:QQTopError [jvm-temurin/normal] |
+| 47 | `ts-regression-jvm-temurin-normal-th-t10828` | P2 | testsuite | regression | 95.0 | 30 | Testsuite regression: th:T10828 [jvm-temurin/normal] |
+| 48 | `ts-regression-jvm-temurin-normal-th-t11341` | P2 | testsuite | regression | 95.0 | 30 | Testsuite regression: th:T11341 [jvm-temurin/normal] |
+| 49 | `ts-regression-jvm-temurin-normal-th-t11797` | P2 | testsuite | regression | 95.0 | 30 | Testsuite regression: th:T11797 [jvm-temurin/normal] |
+| 50 | `ts-regression-jvm-temurin-normal-th-t12045th2` | P2 | testsuite | regression | 95.0 | 30 | Testsuite regression: th:T12045TH2 [jvm-temurin/normal] |
+| 51 | `ts-regression-jvm-temurin-normal-th-t12646` | P2 | testsuite | regression | 95.0 | 30 | Testsuite regression: th:T12646 [jvm-temurin/normal] |
+| 52 | `ts-regression-jvm-temurin-normal-th-t15792` | P2 | testsuite | regression | 95.0 | 30 | Testsuite regression: th:T15792 [jvm-temurin/normal] |
+| 53 | `ts-regression-jvm-temurin-normal-th-t15845` | P2 | testsuite | regression | 95.0 | 30 | Testsuite regression: th:T15845 [jvm-temurin/normal] |
+| 54 | `ts-regression-jvm-temurin-normal-th-t17296` | P2 | testsuite | regression | 95.0 | 30 | Testsuite regression: th:T17296 [jvm-temurin/normal] |
+| 55 | `ts-regression-jvm-temurin-normal-th-t17305` | P2 | testsuite | regression | 95.0 | 30 | Testsuite regression: th:T17305 [jvm-temurin/normal] |
+| 56 | `ts-regression-jvm-temurin-normal-th-t17688a` | P2 | testsuite | regression | 95.0 | 30 | Testsuite regression: th:T17688a [jvm-temurin/normal] |
+| 57 | `ts-regression-jvm-temurin-normal-th-t17688b` | P2 | testsuite | regression | 95.0 | 30 | Testsuite regression: th:T17688b [jvm-temurin/normal] |
+| 58 | `ts-regression-jvm-temurin-normal-th-t19709c` | P2 | testsuite | regression | 95.0 | 30 | Testsuite regression: th:T19709c [jvm-temurin/normal] |
+| 59 | `ts-regression-jvm-temurin-normal-th-t21077` | P2 | testsuite | regression | 95.0 | 30 | Testsuite regression: th:T21077 [jvm-temurin/normal] |
+| 60 | `ts-regression-jvm-temurin-normal-th-t2222` | P2 | testsuite | regression | 95.0 | 30 | Testsuite regression: th:T2222 [jvm-temurin/normal] |
+| 61 | `ts-regression-jvm-temurin-normal-th-t24299` | P2 | testsuite | regression | 95.0 | 30 | Testsuite regression: th:T24299 [jvm-temurin/normal] |
+| 62 | `ts-regression-jvm-temurin-normal-th-t2700` | P2 | testsuite | regression | 95.0 | 30 | Testsuite regression: th:T2700 [jvm-temurin/normal] |
+| 63 | `ts-regression-jvm-temurin-normal-th-t3319` | P2 | testsuite | regression | 95.0 | 30 | Testsuite regression: th:T3319 [jvm-temurin/normal] |
+| 64 | `ts-regression-jvm-temurin-normal-th-t3467` | P2 | testsuite | regression | 95.0 | 30 | Testsuite regression: th:T3467 [jvm-temurin/normal] |
+| 65 | `ts-regression-jvm-temurin-normal-th-t4124` | P2 | testsuite | regression | 95.0 | 30 | Testsuite regression: th:T4124 [jvm-temurin/normal] |
+| 66 | `ts-regression-jvm-temurin-normal-th-t4135` | P2 | testsuite | regression | 95.0 | 30 | Testsuite regression: th:T4135 [jvm-temurin/normal] |
+| 67 | `ts-regression-jvm-temurin-normal-th-t4188` | P2 | testsuite | regression | 95.0 | 30 | Testsuite regression: th:T4188 [jvm-temurin/normal] |
+| 68 | `ts-regression-jvm-temurin-normal-th-t5037` | P2 | testsuite | regression | 95.0 | 30 | Testsuite regression: th:T5037 [jvm-temurin/normal] |
+| 69 | `ts-regression-jvm-temurin-normal-th-t5362` | P2 | testsuite | regression | 95.0 | 30 | Testsuite regression: th:T5362 [jvm-temurin/normal] |
+| 70 | `ts-regression-jvm-temurin-normal-th-t8884` | P2 | testsuite | regression | 95.0 | 30 | Testsuite regression: th:T8884 [jvm-temurin/normal] |
+| 71 | `ts-regression-jvm-temurin-normal-th-t8953` | P2 | testsuite | regression | 95.0 | 30 | Testsuite regression: th:T8953 [jvm-temurin/normal] |
+| 72 | `ts-regression-jvm-temurin-normal-th-t9064` | P2 | testsuite | regression | 95.0 | 30 | Testsuite regression: th:T9064 [jvm-temurin/normal] |
+| 73 | `ts-regression-jvm-temurin-normal-th-t9262` | P2 | testsuite | regression | 95.0 | 30 | Testsuite regression: th:T9262 [jvm-temurin/normal] |
+| 74 | `ts-regression-jvm-temurin-normal-th-t9692` | P2 | testsuite | regression | 95.0 | 30 | Testsuite regression: th:T9692 [jvm-temurin/normal] |
+| 75 | `ts-regression-jvm-temurin-normal-th-t9738` | P2 | testsuite | regression | 95.0 | 30 | Testsuite regression: th:T9738 [jvm-temurin/normal] |
+| 76 | `ts-regression-jvm-temurin-normal-th-th-foreigncallingconventions` | P2 | testsuite | regression | 95.0 | 30 | Testsuite regression: th:TH_foreignCallingConventions [jvm-temurin/normal] |
+| 77 | `ts-regression-jvm-temurin-normal-th-th-foreigninterruptible` | P2 | testsuite | regression | 95.0 | 30 | Testsuite regression: th:TH_foreignInterruptible [jvm-temurin/normal] |
+| 78 | `ts-regression-jvm-temurin-normal-th-th-fun-par` | P2 | testsuite | regression | 95.0 | 30 | Testsuite regression: th:TH_fun_par [jvm-temurin/normal] |
+| 79 | `ts-regression-jvm-temurin-normal-th-th-pprstar` | P2 | testsuite | regression | 95.0 | 30 | Testsuite regression: th:TH_PprStar [jvm-temurin/normal] |
+| 80 | `ts-regression-jvm-temurin-normal-th-th-reifylocaldefs` | P2 | testsuite | regression | 95.0 | 30 | Testsuite regression: th:TH_reifyLocalDefs [jvm-temurin/normal] |
+| 81 | `ts-regression-jvm-temurin-normal-th-th-reifylocaldefs2` | P2 | testsuite | regression | 95.0 | 30 | Testsuite regression: th:TH_reifyLocalDefs2 [jvm-temurin/normal] |
+| 82 | `ts-regression-jvm-temurin-normal-th-th-repunboxedtuples` | P2 | testsuite | regression | 95.0 | 30 | Testsuite regression: th:TH_repUnboxedTuples [jvm-temurin/normal] |
+| 83 | `ts-regression-jvm-temurin-normal-th-th-roles3` | P2 | testsuite | regression | 95.0 | 30 | Testsuite regression: th:TH_Roles3 [jvm-temurin/normal] |
+| 84 | `ts-regression-jvm-temurin-normal-th-th-roles4` | P2 | testsuite | regression | 95.0 | 30 | Testsuite regression: th:TH_Roles4 [jvm-temurin/normal] |
+| 85 | `ts-regression-jvm-temurin-normal-th-th-runio` | P2 | testsuite | regression | 95.0 | 30 | Testsuite regression: th:TH_runIO [jvm-temurin/normal] |
+| 86 | `ts-regression-jvm-temurin-normal-typecheck-should-compile-t13984` | P2 | testsuite | regression | 95.0 | 30 | Testsuite regression: typecheck/should_compile:T13984 [jvm-temurin/normal] |
+| 87 | `ts-regression-jvm-temurin-o2-annotations-should-fail-annfail04` | P2 | testsuite | regression | 95.0 | 30 | Testsuite regression: annotations/should_fail:annfail04 [jvm-temurin/O2] |
+| 88 | `ts-regression-jvm-temurin-o2-annotations-should-fail-annfail05` | P2 | testsuite | regression | 95.0 | 30 | Testsuite regression: annotations/should_fail:annfail05 [jvm-temurin/O2] |
+| 89 | `ts-regression-jvm-temurin-o2-annotations-should-fail-annfail06` | P2 | testsuite | regression | 95.0 | 30 | Testsuite regression: annotations/should_fail:annfail06 [jvm-temurin/O2] |
+| 90 | `ts-regression-jvm-temurin-o2-cabal-pkg02-pkg02` | P2 | testsuite | regression | 95.0 | 30 | Testsuite regression: cabal/pkg02:pkg02 [jvm-temurin/O2] |
+| 91 | `ts-regression-jvm-temurin-o2-codegen-should-compile-t3286` | P2 | testsuite | regression | 95.0 | 30 | Testsuite regression: codeGen/should_compile:T3286 [jvm-temurin/O2] |
+| 92 | `ts-regression-jvm-temurin-o2-cpranal-should-compile-cpr001` | P2 | testsuite | regression | 95.0 | 30 | Testsuite regression: cpranal/should_compile:Cpr001 [jvm-temurin/O2] |
+| 93 | `ts-regression-jvm-temurin-o2-dependent-should-compile-t12088mm1` | P2 | testsuite | regression | 95.0 | 30 | Testsuite regression: dependent/should_compile:T12088mm1 [jvm-temurin/O2] |
+| 94 | `ts-regression-jvm-temurin-o2-dependent-should-compile-t12088mm2` | P2 | testsuite | regression | 95.0 | 30 | Testsuite regression: dependent/should_compile:T12088mm2 [jvm-temurin/O2] |
+| 95 | `ts-regression-jvm-temurin-o2-dependent-should-compile-t12088mm3` | P2 | testsuite | regression | 95.0 | 30 | Testsuite regression: dependent/should_compile:T12088mm3 [jvm-temurin/O2] |
+| 96 | `ts-regression-jvm-temurin-o2-dependent-should-run-t11964` | P2 | testsuite | regression | 95.0 | 30 | Testsuite regression: dependent/should_run:T11964 [jvm-temurin/O2] |
+| 97 | `ts-regression-jvm-temurin-o2-deriving-should-compile-t10487` | P2 | testsuite | regression | 95.0 | 30 | Testsuite regression: deriving/should_compile:T10487 [jvm-temurin/O2] |
+| 98 | `ts-regression-jvm-temurin-o2-deriving-should-compile-t15073` | P2 | testsuite | regression | 95.0 | 30 | Testsuite regression: deriving/should_compile:T15073 [jvm-temurin/O2] |
+| 99 | `ts-regression-jvm-temurin-o2-deriving-should-compile-t17328` | P2 | testsuite | regression | 95.0 | 30 | Testsuite regression: deriving/should_compile:T17328 [jvm-temurin/O2] |
+| 100 | `ts-regression-jvm-temurin-o2-deriving-should-compile-t23329` | P2 | testsuite | regression | 95.0 | 30 | Testsuite regression: deriving/should_compile:T23329 [jvm-temurin/O2] |
+| 101 | `ts-regression-jvm-temurin-o2-deriving-should-compile-t3057` | P2 | testsuite | regression | 95.0 | 30 | Testsuite regression: deriving/should_compile:T3057 [jvm-temurin/O2] |
+| 102 | `ts-regression-jvm-temurin-o2-deriving-should-compile-t6031` | P2 | testsuite | regression | 95.0 | 30 | Testsuite regression: deriving/should_compile:T6031 [jvm-temurin/O2] |
+| 103 | `ts-regression-jvm-temurin-o2-deriving-should-compile-t7947` | P2 | testsuite | regression | 95.0 | 30 | Testsuite regression: deriving/should_compile:T7947 [jvm-temurin/O2] |
+| 104 | `ts-regression-jvm-temurin-o2-deriving-should-compile-t8758` | P2 | testsuite | regression | 95.0 | 30 | Testsuite regression: deriving/should_compile:T8758 [jvm-temurin/O2] |
+| 105 | `ts-regression-jvm-temurin-o2-dmdanal-should-compile-t8743` | P2 | testsuite | regression | 95.0 | 30 | Testsuite regression: dmdanal/should_compile:T8743 [jvm-temurin/O2] |
+| 106 | `ts-regression-jvm-temurin-o2-driver-dynamic-flags-002-dynamic-flags-002a` | P2 | testsuite | regression | 95.0 | 30 | Testsuite regression: driver/dynamic_flags_002:dynamic_flags_002A [jvm-temurin/O2] |
+| 107 | `ts-regression-jvm-temurin-o2-driver-dynamic-flags-002-dynamic-flags-002b` | P2 | testsuite | regression | 95.0 | 30 | Testsuite regression: driver/dynamic_flags_002:dynamic_flags_002B [jvm-temurin/O2] |
+| 108 | `ts-regression-jvm-temurin-o2-driver-dynamic-flags-002-dynamic-flags-002c` | P2 | testsuite | regression | 95.0 | 30 | Testsuite regression: driver/dynamic_flags_002:dynamic_flags_002C [jvm-temurin/O2] |
+| 109 | `ts-regression-jvm-temurin-o2-driver-dynamic-flags-002-dynamic-flags-002d` | P2 | testsuite | regression | 95.0 | 30 | Testsuite regression: driver/dynamic_flags_002:dynamic_flags_002D [jvm-temurin/O2] |
+| 110 | `ts-regression-jvm-temurin-o2-driver-t12062-t12062` | P2 | testsuite | regression | 95.0 | 30 | Testsuite regression: driver/T12062:T12062 [jvm-temurin/O2] |
+| 111 | `ts-regression-jvm-temurin-o2-driver-t20459` | P2 | testsuite | regression | 95.0 | 30 | Testsuite regression: driver:T20459 [jvm-temurin/O2] |
+| 112 | `ts-regression-jvm-temurin-o2-driver-t24196-t24196` | P2 | testsuite | regression | 95.0 | 30 | Testsuite regression: driver/T24196:T24196 [jvm-temurin/O2] |
+| 113 | `ts-regression-jvm-temurin-o2-driver-t24275-t24275` | P2 | testsuite | regression | 95.0 | 30 | Testsuite regression: driver/T24275:T24275 [jvm-temurin/O2] |
+| 114 | `ts-regression-jvm-temurin-o2-ffi-should-fail-ccfail004` | P2 | testsuite | regression | 95.0 | 30 | Testsuite regression: ffi/should_fail:ccfail004 [jvm-temurin/O2] |
+| 115 | `ts-regression-jvm-temurin-o2-gadt-t5424` | P2 | testsuite | regression | 95.0 | 30 | Testsuite regression: gadt:T5424 [jvm-temurin/O2] |
+| 116 | `ts-regression-jvm-temurin-o2-generics-t5884` | P2 | testsuite | regression | 95.0 | 30 | Testsuite regression: generics:T5884 [jvm-temurin/O2] |
+| 117 | `ts-regression-jvm-temurin-o2-generics-t7878` | P2 | testsuite | regression | 95.0 | 30 | Testsuite regression: generics:T7878 [jvm-temurin/O2] |
+| 118 | `ts-regression-jvm-temurin-o2-hiefile-should-compile-hie002` | P2 | testsuite | regression | 95.0 | 30 | Testsuite regression: hiefile/should_compile:hie002 [jvm-temurin/O2] |
+| 119 | `ts-regression-jvm-temurin-o2-indexed-types-should-compile-closedfam1` | P2 | testsuite | regression | 95.0 | 30 | Testsuite regression: indexed-types/should_compile:ClosedFam1 [jvm-temurin/O2] |
+| 120 | `ts-regression-jvm-temurin-o2-indexed-types-should-compile-closedfam2` | P2 | testsuite | regression | 95.0 | 30 | Testsuite regression: indexed-types/should_compile:ClosedFam2 [jvm-temurin/O2] |
+| 121 | `ts-regression-jvm-temurin-o2-indexed-types-should-compile-ind2` | P2 | testsuite | regression | 95.0 | 30 | Testsuite regression: indexed-types/should_compile:ind2 [jvm-temurin/O2] |
+| 122 | `ts-regression-jvm-temurin-o2-indexed-types-should-compile-t17405` | P2 | testsuite | regression | 95.0 | 30 | Testsuite regression: indexed-types/should_compile:T17405 [jvm-temurin/O2] |
+| 123 | `ts-regression-jvm-temurin-o2-indexed-types-should-compile-t22717-fam-orph` | P2 | testsuite | regression | 95.0 | 30 | Testsuite regression: indexed-types/should_compile:T22717_fam_orph [jvm-temurin/O2] |
+| 124 | `ts-regression-jvm-temurin-o2-indexed-types-should-compile-t9840` | P2 | testsuite | regression | 95.0 | 30 | Testsuite regression: indexed-types/should_compile:T9840 [jvm-temurin/O2] |
+| 125 | `ts-regression-jvm-temurin-o2-indexed-types-should-fail-closedfam3` | P2 | testsuite | regression | 95.0 | 30 | Testsuite regression: indexed-types/should_fail:ClosedFam3 [jvm-temurin/O2] |
+| 126 | `ts-regression-jvm-temurin-o2-indexed-types-should-fail-over` | P2 | testsuite | regression | 95.0 | 30 | Testsuite regression: indexed-types/should_fail:Over [jvm-temurin/O2] |
+| 127 | `ts-regression-jvm-temurin-o2-indexed-types-should-fail-overdirectthismod` | P2 | testsuite | regression | 95.0 | 30 | Testsuite regression: indexed-types/should_fail:OverDirectThisMod [jvm-temurin/O2] |
+| 128 | `ts-regression-jvm-temurin-o2-indexed-types-should-fail-overindirectthismod` | P2 | testsuite | regression | 95.0 | 30 | Testsuite regression: indexed-types/should_fail:OverIndirectThisMod [jvm-temurin/O2] |
+| 129 | `ts-regression-jvm-temurin-o2-overloadedrecflds-should-compile-bootfldreexport` | P2 | testsuite | regression | 95.0 | 30 | Testsuite regression: overloadedrecflds/should_compile:BootFldReexport [jvm-temurin/O2] |
+| 130 | `ts-regression-jvm-temurin-o2-overloadedrecflds-should-compile-nodrfmoduleexport` | P2 | testsuite | regression | 95.0 | 30 | Testsuite regression: overloadedrecflds/should_compile:NoDRFModuleExport [jvm-temurin/O2] |
+| 131 | `ts-regression-jvm-temurin-o2-overloadedrecflds-should-compile-overloadedrecflds10` | P2 | testsuite | regression | 95.0 | 30 | Testsuite regression: overloadedrecflds/should_compile:overloadedrecflds10 [jvm-temurin/O2] |
+| 132 | `ts-regression-jvm-temurin-o2-overloadedrecflds-should-compile-t11173` | P2 | testsuite | regression | 95.0 | 30 | Testsuite regression: overloadedrecflds/should_compile:T11173 [jvm-temurin/O2] |
+| 133 | `ts-regression-jvm-temurin-o2-overloadedrecflds-should-compile-t16597` | P2 | testsuite | regression | 95.0 | 30 | Testsuite regression: overloadedrecflds/should_compile:T16597 [jvm-temurin/O2] |
+| 134 | `ts-regression-jvm-temurin-o2-overloadedrecflds-should-compile-t21625` | P2 | testsuite | regression | 95.0 | 30 | Testsuite regression: overloadedrecflds/should_compile:T21625 [jvm-temurin/O2] |
+| 135 | `ts-regression-jvm-temurin-o2-overloadedrecflds-should-compile-t22106-a` | P2 | testsuite | regression | 95.0 | 30 | Testsuite regression: overloadedrecflds/should_compile:T22106_A [jvm-temurin/O2] |
+| 136 | `ts-regression-jvm-temurin-o2-overloadedrecflds-should-compile-t22106-b` | P2 | testsuite | regression | 95.0 | 30 | Testsuite regression: overloadedrecflds/should_compile:T22106_B [jvm-temurin/O2] |
+| 137 | `ts-regression-jvm-temurin-o2-overloadedrecflds-should-compile-t22106-c` | P2 | testsuite | regression | 95.0 | 30 | Testsuite regression: overloadedrecflds/should_compile:T22106_C [jvm-temurin/O2] |
+| 138 | `ts-regression-jvm-temurin-o2-overloadedrecflds-should-compile-t22106-d` | P2 | testsuite | regression | 95.0 | 30 | Testsuite regression: overloadedrecflds/should_compile:T22106_D [jvm-temurin/O2] |
+| 139 | `ts-regression-jvm-temurin-o2-overloadedrecflds-should-compile-t23010` | P2 | testsuite | regression | 95.0 | 30 | Testsuite regression: overloadedrecflds/should_compile:T23010 [jvm-temurin/O2] |
+| 140 | `ts-regression-jvm-temurin-o2-overloadedrecflds-should-compile-t23279` | P2 | testsuite | regression | 95.0 | 30 | Testsuite regression: overloadedrecflds/should_compile:T23279 [jvm-temurin/O2] |
+| 141 | `ts-regression-jvm-temurin-o2-overloadedrecflds-should-compile-t23557` | P2 | testsuite | regression | 95.0 | 30 | Testsuite regression: overloadedrecflds/should_compile:T23557 [jvm-temurin/O2] |
+| 142 | `ts-regression-jvm-temurin-o2-overloadedrecflds-should-fail-drfholefits` | P2 | testsuite | regression | 95.0 | 30 | Testsuite regression: overloadedrecflds/should_fail:DRFHoleFits [jvm-temurin/O2] |
+| 143 | `ts-regression-jvm-temurin-o2-overloadedrecflds-should-fail-nfsmixed` | P2 | testsuite | regression | 95.0 | 30 | Testsuite regression: overloadedrecflds/should_fail:NFSMixed [jvm-temurin/O2] |
+| 144 | `ts-regression-jvm-temurin-o2-overloadedrecflds-should-fail-nofieldselectorsfail` | P2 | testsuite | regression | 95.0 | 30 | Testsuite regression: overloadedrecflds/should_fail:NoFieldSelectorsFail [jvm-temurin/O2] |
+| 145 | `ts-regression-jvm-temurin-o2-overloadedrecflds-should-fail-t23063` | P2 | testsuite | regression | 95.0 | 30 | Testsuite regression: overloadedrecflds/should_fail:T23063 [jvm-temurin/O2] |
+| 146 | `ts-regression-jvm-temurin-o2-parser-should-compile-t16619` | P2 | testsuite | regression | 95.0 | 30 | Testsuite regression: parser/should_compile:T16619 [jvm-temurin/O2] |
+| 147 | `ts-regression-jvm-temurin-o2-parser-should-compile-t3303` | P2 | testsuite | regression | 95.0 | 30 | Testsuite regression: parser/should_compile:T3303 [jvm-temurin/O2] |
+| 148 | `ts-regression-jvm-temurin-o2-patsyn-should-compile-exportsyntaximport` | P2 | testsuite | regression | 95.0 | 30 | Testsuite regression: patsyn/should_compile:ExportSyntaxImport [jvm-temurin/O2] |
+| 149 | `ts-regression-jvm-temurin-o2-patsyn-should-compile-impexp-imp` | P2 | testsuite | regression | 95.0 | 30 | Testsuite regression: patsyn/should_compile:ImpExp_Imp [jvm-temurin/O2] |
+| 150 | `ts-regression-jvm-temurin-o2-patsyn-should-compile-pat-syn-bundle` | P2 | testsuite | regression | 95.0 | 30 | Testsuite regression: patsyn/should_compile:pat-syn-bundle [jvm-temurin/O2] |
+| 151 | `ts-regression-jvm-temurin-o2-patsyn-should-compile-pat-syn-trans-bundle` | P2 | testsuite | regression | 95.0 | 30 | Testsuite regression: patsyn/should_compile:pat-syn-trans-bundle [jvm-temurin/O2] |
+| 152 | `ts-regression-jvm-temurin-o2-patsyn-should-compile-t10997` | P2 | testsuite | regression | 95.0 | 30 | Testsuite regression: patsyn/should_compile:T10997 [jvm-temurin/O2] |
+| 153 | `ts-regression-jvm-temurin-o2-patsyn-should-compile-t10997-1` | P2 | testsuite | regression | 95.0 | 30 | Testsuite regression: patsyn/should_compile:T10997_1 [jvm-temurin/O2] |
+| 154 | `ts-regression-jvm-temurin-o2-patsyn-should-compile-t11959` | P2 | testsuite | regression | 95.0 | 30 | Testsuite regression: patsyn/should_compile:T11959 [jvm-temurin/O2] |
+| 155 | `ts-regression-jvm-temurin-o2-patsyn-should-compile-t11987` | P2 | testsuite | regression | 95.0 | 30 | Testsuite regression: patsyn/should_compile:T11987 [jvm-temurin/O2] |
+| 156 | `ts-regression-jvm-temurin-o2-patsyn-should-compile-t14058` | P2 | testsuite | regression | 95.0 | 30 | Testsuite regression: patsyn/should_compile:T14058 [jvm-temurin/O2] |
+| 157 | `ts-regression-jvm-temurin-o2-patsyn-should-compile-t16682` | P2 | testsuite | regression | 95.0 | 30 | Testsuite regression: patsyn/should_compile:T16682 [jvm-temurin/O2] |
+| 158 | `ts-regression-jvm-temurin-o2-perf-compiler-t17516` | P2 | testsuite | regression | 95.0 | 30 | Testsuite regression: perf/compiler:T17516 [jvm-temurin/O2] |
+| 159 | `ts-regression-jvm-temurin-o2-perf-compiler-t18698-t18698a` | P2 | testsuite | regression | 95.0 | 30 | Testsuite regression: perf/compiler/T18698:T18698a [jvm-temurin/O2] |
+| 160 | `ts-regression-jvm-temurin-o2-perf-compiler-t18698-t18698b` | P2 | testsuite | regression | 95.0 | 30 | Testsuite regression: perf/compiler/T18698:T18698b [jvm-temurin/O2] |
+| 161 | `ts-regression-jvm-temurin-o2-perf-compiler-t9630` | P2 | testsuite | regression | 95.0 | 30 | Testsuite regression: perf/compiler:T9630 [jvm-temurin/O2] |
+| 162 | `ts-regression-jvm-temurin-o2-perf-size-size-hello-artifact-gzip` | P2 | testsuite | regression | 95.0 | 30 | Testsuite regression: perf/size:size_hello_artifact_gzip [jvm-temurin/O2] |
+| 163 | `ts-regression-jvm-temurin-o2-perf-size-size-hello-unicode-gzip` | P2 | testsuite | regression | 95.0 | 30 | Testsuite regression: perf/size:size_hello_unicode_gzip [jvm-temurin/O2] |
+| 164 | `ts-regression-jvm-temurin-o2-plugins-plugins04` | P2 | testsuite | regression | 95.0 | 30 | Testsuite regression: plugins:plugins04 [jvm-temurin/O2] |
+| 165 | `ts-regression-jvm-temurin-o2-quasiquotation-qq007-qq007` | P2 | testsuite | regression | 95.0 | 30 | Testsuite regression: quasiquotation/qq007:qq007 [jvm-temurin/O2] |
+| 166 | `ts-regression-jvm-temurin-o2-quasiquotation-qq008-qq008` | P2 | testsuite | regression | 95.0 | 30 | Testsuite regression: quasiquotation/qq008:qq008 [jvm-temurin/O2] |
+| 167 | `ts-regression-jvm-temurin-o2-quasiquotation-qq009-qq009` | P2 | testsuite | regression | 95.0 | 30 | Testsuite regression: quasiquotation/qq009:qq009 [jvm-temurin/O2] |
+| 168 | `ts-regression-jvm-temurin-o2-quasiquotation-t13863-t13863` | P2 | testsuite | regression | 95.0 | 30 | Testsuite regression: quasiquotation/T13863:T13863 [jvm-temurin/O2] |
+| 169 | `ts-regression-jvm-temurin-o2-rename-prog001-rename-prog001` | P2 | testsuite | regression | 95.0 | 30 | Testsuite regression: rename/prog001:rename.prog001 [jvm-temurin/O2] |
+| 170 | `ts-regression-jvm-temurin-o2-rename-prog002-rename-prog002` | P2 | testsuite | regression | 95.0 | 30 | Testsuite regression: rename/prog002:rename.prog002 [jvm-temurin/O2] |
+| 171 | `ts-regression-jvm-temurin-o2-rename-prog003-rename-prog003` | P2 | testsuite | regression | 95.0 | 30 | Testsuite regression: rename/prog003:rename.prog003 [jvm-temurin/O2] |
+| 172 | `ts-regression-jvm-temurin-o2-rename-prog004-rename-prog004` | P2 | testsuite | regression | 95.0 | 30 | Testsuite regression: rename/prog004:rename.prog004 [jvm-temurin/O2] |
+| 173 | `ts-regression-jvm-temurin-o2-rename-prog005-rename-prog005` | P2 | testsuite | regression | 95.0 | 30 | Testsuite regression: rename/prog005:rename.prog005 [jvm-temurin/O2] |
+| 174 | `ts-regression-jvm-temurin-o2-rename-should-compile-dodgy` | P2 | testsuite | regression | 95.0 | 30 | Testsuite regression: rename/should_compile:dodgy [jvm-temurin/O2] |
+| 175 | `ts-regression-jvm-temurin-o2-rename-should-compile-exportwarnings1` | P2 | testsuite | regression | 95.0 | 30 | Testsuite regression: rename/should_compile:ExportWarnings1 [jvm-temurin/O2] |
+| 176 | `ts-regression-jvm-temurin-o2-rename-should-compile-exportwarnings2` | P2 | testsuite | regression | 95.0 | 30 | Testsuite regression: rename/should_compile:ExportWarnings2 [jvm-temurin/O2] |
+| 177 | `ts-regression-jvm-temurin-o2-rename-should-compile-exportwarnings3` | P2 | testsuite | regression | 95.0 | 30 | Testsuite regression: rename/should_compile:ExportWarnings3 [jvm-temurin/O2] |
+| 178 | `ts-regression-jvm-temurin-o2-rename-should-compile-exportwarnings4` | P2 | testsuite | regression | 95.0 | 30 | Testsuite regression: rename/should_compile:ExportWarnings4 [jvm-temurin/O2] |
+| 179 | `ts-regression-jvm-temurin-o2-rename-should-compile-exportwarnings5` | P2 | testsuite | regression | 95.0 | 30 | Testsuite regression: rename/should_compile:ExportWarnings5 [jvm-temurin/O2] |
+| 180 | `ts-regression-jvm-temurin-o2-rename-should-compile-importnullaryrecordwildcard` | P2 | testsuite | regression | 95.0 | 30 | Testsuite regression: rename/should_compile:ImportNullaryRecordWildcard [jvm-temurin/O2] |
+| 181 | `ts-regression-jvm-temurin-o2-rename-should-compile-lookupsub` | P2 | testsuite | regression | 95.0 | 30 | Testsuite regression: rename/should_compile:LookupSub [jvm-temurin/O2] |
+| 182 | `ts-regression-jvm-temurin-o2-rename-should-compile-rn009` | P2 | testsuite | regression | 95.0 | 30 | Testsuite regression: rename/should_compile:rn009 [jvm-temurin/O2] |
+| 183 | `ts-regression-jvm-temurin-o2-rename-should-compile-rn011` | P2 | testsuite | regression | 95.0 | 30 | Testsuite regression: rename/should_compile:rn011 [jvm-temurin/O2] |
+| 184 | `ts-regression-jvm-temurin-o2-rename-should-compile-rn012` | P2 | testsuite | regression | 95.0 | 30 | Testsuite regression: rename/should_compile:rn012 [jvm-temurin/O2] |
+| 185 | `ts-regression-jvm-temurin-o2-rename-should-compile-rn017` | P2 | testsuite | regression | 95.0 | 30 | Testsuite regression: rename/should_compile:rn017 [jvm-temurin/O2] |
+| 186 | `ts-regression-jvm-temurin-o2-rename-should-compile-rn042` | P2 | testsuite | regression | 95.0 | 30 | Testsuite regression: rename/should_compile:rn042 [jvm-temurin/O2] |
+| 187 | `ts-regression-jvm-temurin-o2-rename-should-compile-rn043` | P2 | testsuite | regression | 95.0 | 30 | Testsuite regression: rename/should_compile:rn043 [jvm-temurin/O2] |
+| 188 | `ts-regression-jvm-temurin-o2-rename-should-compile-rn044` | P2 | testsuite | regression | 95.0 | 30 | Testsuite regression: rename/should_compile:rn044 [jvm-temurin/O2] |
+| 189 | `ts-regression-jvm-temurin-o2-rename-should-compile-rn050` | P2 | testsuite | regression | 95.0 | 30 | Testsuite regression: rename/should_compile:rn050 [jvm-temurin/O2] |
+| 190 | `ts-regression-jvm-temurin-o2-rename-should-compile-rn052` | P2 | testsuite | regression | 95.0 | 30 | Testsuite regression: rename/should_compile:rn052 [jvm-temurin/O2] |
+| 191 | `ts-regression-jvm-temurin-o2-rename-should-compile-rn053` | P2 | testsuite | regression | 95.0 | 30 | Testsuite regression: rename/should_compile:rn053 [jvm-temurin/O2] |
+| 192 | `ts-regression-jvm-temurin-o2-rename-should-compile-rn059` | P2 | testsuite | regression | 95.0 | 30 | Testsuite regression: rename/should_compile:rn059 [jvm-temurin/O2] |
+| 193 | `ts-regression-jvm-temurin-o2-rename-should-compile-rn065` | P2 | testsuite | regression | 95.0 | 30 | Testsuite regression: rename/should_compile:rn065 [jvm-temurin/O2] |
+| 194 | `ts-regression-jvm-temurin-o2-rename-should-compile-rn066` | P2 | testsuite | regression | 95.0 | 30 | Testsuite regression: rename/should_compile:rn066 [jvm-temurin/O2] |
+| 195 | `ts-regression-jvm-temurin-o2-rename-should-compile-rn067` | P2 | testsuite | regression | 95.0 | 30 | Testsuite regression: rename/should_compile:rn067 [jvm-temurin/O2] |
+| 196 | `ts-regression-jvm-temurin-o2-rename-should-compile-t11164` | P2 | testsuite | regression | 95.0 | 30 | Testsuite regression: rename/should_compile:T11164 [jvm-temurin/O2] |
+| 197 | `ts-regression-jvm-temurin-o2-rename-should-compile-t11662` | P2 | testsuite | regression | 95.0 | 30 | Testsuite regression: rename/should_compile:T11662 [jvm-temurin/O2] |
+| 198 | `ts-regression-jvm-temurin-o2-rename-should-compile-t12127` | P2 | testsuite | regression | 95.0 | 30 | Testsuite regression: rename/should_compile:T12127 [jvm-temurin/O2] |
+| 199 | `ts-regression-jvm-temurin-o2-rename-should-compile-t14487` | P2 | testsuite | regression | 95.0 | 30 | Testsuite regression: rename/should_compile:T14487 [jvm-temurin/O2] |
+| 200 | `ts-regression-jvm-temurin-o2-rename-should-compile-t14747` | P2 | testsuite | regression | 95.0 | 30 | Testsuite regression: rename/should_compile:T14747 [jvm-temurin/O2] |
+| 201 | `ts-regression-jvm-temurin-o2-rename-should-compile-t15149` | P2 | testsuite | regression | 95.0 | 30 | Testsuite regression: rename/should_compile:T15149 [jvm-temurin/O2] |
+| 202 | `ts-regression-jvm-temurin-o2-rename-should-compile-t17853` | P2 | testsuite | regression | 95.0 | 30 | Testsuite regression: rename/should_compile:T17853 [jvm-temurin/O2] |
+| 203 | `ts-regression-jvm-temurin-o2-rename-should-compile-t23240` | P2 | testsuite | regression | 95.0 | 30 | Testsuite regression: rename/should_compile:T23240 [jvm-temurin/O2] |
+| 204 | `ts-regression-jvm-temurin-o2-rename-should-compile-t24035` | P2 | testsuite | regression | 95.0 | 30 | Testsuite regression: rename/should_compile:T24035 [jvm-temurin/O2] |
+| 205 | `ts-regression-jvm-temurin-o2-rename-should-compile-t24035b` | P2 | testsuite | regression | 95.0 | 30 | Testsuite regression: rename/should_compile:T24035b [jvm-temurin/O2] |
+| 206 | `ts-regression-jvm-temurin-o2-rename-should-compile-t24084` | P2 | testsuite | regression | 95.0 | 30 | Testsuite regression: rename/should_compile:T24084 [jvm-temurin/O2] |
+| 207 | `ts-regression-jvm-temurin-o2-rename-should-compile-t2435` | P2 | testsuite | regression | 95.0 | 30 | Testsuite regression: rename/should_compile:T2435 [jvm-temurin/O2] |
+| 208 | `ts-regression-jvm-temurin-o2-rename-should-compile-t2436` | P2 | testsuite | regression | 95.0 | 30 | Testsuite regression: rename/should_compile:T2436 [jvm-temurin/O2] |
+| 209 | `ts-regression-jvm-temurin-o2-rename-should-compile-t25182` | P2 | testsuite | regression | 95.0 | 30 | Testsuite regression: rename/should_compile:T25182 [jvm-temurin/O2] |
+| 210 | `ts-regression-jvm-temurin-o2-rename-should-compile-t25892` | P2 | testsuite | regression | 95.0 | 30 | Testsuite regression: rename/should_compile:T25892 [jvm-temurin/O2] |
+| 211 | `ts-regression-jvm-temurin-o2-rename-should-compile-t25899c` | P2 | testsuite | regression | 95.0 | 30 | Testsuite regression: rename/should_compile:T25899c [jvm-temurin/O2] |
+| 212 | `ts-regression-jvm-temurin-o2-rename-should-compile-t25984a` | P2 | testsuite | regression | 95.0 | 30 | Testsuite regression: rename/should_compile:T25984a [jvm-temurin/O2] |
+| 213 | `ts-regression-jvm-temurin-o2-rename-should-compile-t25991a` | P2 | testsuite | regression | 95.0 | 30 | Testsuite regression: rename/should_compile:T25991a [jvm-temurin/O2] |
+| 214 | `ts-regression-jvm-temurin-o2-rename-should-compile-t5306` | P2 | testsuite | regression | 95.0 | 30 | Testsuite regression: rename/should_compile:T5306 [jvm-temurin/O2] |
+| 215 | `ts-regression-jvm-temurin-o2-rename-should-compile-t5867` | P2 | testsuite | regression | 95.0 | 30 | Testsuite regression: rename/should_compile:T5867 [jvm-temurin/O2] |
+| 216 | `ts-regression-jvm-temurin-o2-rename-should-compile-t7672` | P2 | testsuite | regression | 95.0 | 30 | Testsuite regression: rename/should_compile:T7672 [jvm-temurin/O2] |
+| 217 | `ts-regression-jvm-temurin-o2-rename-should-fail-differentexportwarnings` | P2 | testsuite | regression | 95.0 | 30 | Testsuite regression: rename/should_fail:DifferentExportWarnings [jvm-temurin/O2] |
+| 218 | `ts-regression-jvm-temurin-o2-rename-should-fail-rnfail040` | P2 | testsuite | regression | 95.0 | 30 | Testsuite regression: rename/should_fail:rnfail040 [jvm-temurin/O2] |
+| 219 | `ts-regression-jvm-temurin-o2-rename-should-fail-rnfail047` | P2 | testsuite | regression | 95.0 | 30 | Testsuite regression: rename/should_fail:rnfail047 [jvm-temurin/O2] |
+| 220 | `ts-regression-jvm-temurin-o2-rename-should-fail-rnfail059` | P2 | testsuite | regression | 95.0 | 30 | Testsuite regression: rename/should_fail:rnfail059 [jvm-temurin/O2] |
+| 221 | `ts-regression-jvm-temurin-o2-rename-should-fail-similarnamesimport` | P2 | testsuite | regression | 95.0 | 30 | Testsuite regression: rename/should_fail:SimilarNamesImport [jvm-temurin/O2] |
+| 222 | `ts-regression-jvm-temurin-o2-rename-should-fail-t12681` | P2 | testsuite | regression | 95.0 | 30 | Testsuite regression: rename/should_fail:T12681 [jvm-temurin/O2] |
+| 223 | `ts-regression-jvm-temurin-o2-rename-should-fail-t13568` | P2 | testsuite | regression | 95.0 | 30 | Testsuite regression: rename/should_fail:T13568 [jvm-temurin/O2] |
+| 224 | `ts-regression-jvm-temurin-o2-rename-should-fail-t13644` | P2 | testsuite | regression | 95.0 | 30 | Testsuite regression: rename/should_fail:T13644 [jvm-temurin/O2] |
+| 225 | `ts-regression-jvm-temurin-o2-rename-should-fail-t13847` | P2 | testsuite | regression | 95.0 | 30 | Testsuite regression: rename/should_fail:T13847 [jvm-temurin/O2] |
+| 226 | `ts-regression-jvm-temurin-o2-rename-should-fail-t15487` | P2 | testsuite | regression | 95.0 | 30 | Testsuite regression: rename/should_fail:T15487 [jvm-temurin/O2] |
+| 227 | `ts-regression-jvm-temurin-o2-rename-should-fail-t19781` | P2 | testsuite | regression | 95.0 | 30 | Testsuite regression: rename/should_fail:T19781 [jvm-temurin/O2] |
+| 228 | `ts-regression-jvm-temurin-o2-rename-should-fail-t22581a` | P2 | testsuite | regression | 95.0 | 30 | Testsuite regression: rename/should_fail:T22581a [jvm-temurin/O2] |
+| 229 | `ts-regression-jvm-temurin-o2-rename-should-fail-t22581b` | P2 | testsuite | regression | 95.0 | 30 | Testsuite regression: rename/should_fail:T22581b [jvm-temurin/O2] |
+| 230 | `ts-regression-jvm-temurin-o2-rename-should-fail-t23570` | P2 | testsuite | regression | 95.0 | 30 | Testsuite regression: rename/should_fail:T23570 [jvm-temurin/O2] |
+| 231 | `ts-regression-jvm-temurin-o2-rename-should-fail-t23570b` | P2 | testsuite | regression | 95.0 | 30 | Testsuite regression: rename/should_fail:T23570b [jvm-temurin/O2] |
+| 232 | `ts-regression-jvm-temurin-o2-rename-should-fail-t23982` | P2 | testsuite | regression | 95.0 | 30 | Testsuite regression: rename/should_fail:T23982 [jvm-temurin/O2] |
+| 233 | `ts-regression-jvm-temurin-o2-rename-should-fail-t23982b` | P2 | testsuite | regression | 95.0 | 30 | Testsuite regression: rename/should_fail:T23982b [jvm-temurin/O2] |
+| 234 | `ts-regression-jvm-temurin-o2-rename-should-fail-t25056` | P2 | testsuite | regression | 95.0 | 30 | Testsuite regression: rename/should_fail:T25056 [jvm-temurin/O2] |
+| 235 | `ts-regression-jvm-temurin-o2-rename-should-fail-t25877` | P2 | testsuite | regression | 95.0 | 30 | Testsuite regression: rename/should_fail:T25877 [jvm-temurin/O2] |
+| 236 | `ts-regression-jvm-temurin-o2-rename-should-fail-t25899e3` | P2 | testsuite | regression | 95.0 | 30 | Testsuite regression: rename/should_fail:T25899e3 [jvm-temurin/O2] |
+| 237 | `ts-regression-jvm-temurin-o2-rename-should-fail-t25899f` | P2 | testsuite | regression | 95.0 | 30 | Testsuite regression: rename/should_fail:T25899f [jvm-temurin/O2] |
+| 238 | `ts-regression-jvm-temurin-o2-rename-should-fail-t25991b1` | P2 | testsuite | regression | 95.0 | 30 | Testsuite regression: rename/should_fail:T25991b1 [jvm-temurin/O2] |
+| 239 | `ts-regression-jvm-temurin-o2-rename-should-fail-t25991b2` | P2 | testsuite | regression | 95.0 | 30 | Testsuite regression: rename/should_fail:T25991b2 [jvm-temurin/O2] |
+| 240 | `ts-regression-jvm-temurin-o2-rename-should-fail-t5281` | P2 | testsuite | regression | 95.0 | 30 | Testsuite regression: rename/should_fail:T5281 [jvm-temurin/O2] |
+| 241 | `ts-regression-jvm-temurin-o2-rename-should-fail-t5372` | P2 | testsuite | regression | 95.0 | 30 | Testsuite regression: rename/should_fail:T5372 [jvm-temurin/O2] |
+| 242 | `ts-regression-jvm-temurin-o2-rename-should-fail-t5385` | P2 | testsuite | regression | 95.0 | 30 | Testsuite regression: rename/should_fail:T5385 [jvm-temurin/O2] |
+| 243 | `ts-regression-jvm-temurin-o2-rename-should-fail-t5745` | P2 | testsuite | regression | 95.0 | 30 | Testsuite regression: rename/should_fail:T5745 [jvm-temurin/O2] |
+| 244 | `ts-regression-jvm-temurin-o2-rename-should-fail-t9006` | P2 | testsuite | regression | 95.0 | 30 | Testsuite regression: rename/should_fail:T9006 [jvm-temurin/O2] |
+| 245 | `ts-regression-jvm-temurin-o2-rename-should-fail-t9815b` | P2 | testsuite | regression | 95.0 | 30 | Testsuite regression: rename/should_fail:T9815b [jvm-temurin/O2] |
+| 246 | `ts-regression-jvm-temurin-o2-roles-should-compile-t9204b` | P2 | testsuite | regression | 95.0 | 30 | Testsuite regression: roles/should_compile:T9204b [jvm-temurin/O2] |
+| 247 | `ts-regression-jvm-temurin-o2-safehaskell-flags-safeignore` | P2 | testsuite | regression | 95.0 | 30 | Testsuite regression: safeHaskell/flags:SafeIgnore [jvm-temurin/O2] |
+| 248 | `ts-regression-jvm-temurin-o2-safehaskell-safeinfered-safeinfered01` | P2 | testsuite | regression | 95.0 | 30 | Testsuite regression: safeHaskell/safeInfered:SafeInfered01 [jvm-temurin/O2] |
+| 249 | `ts-regression-jvm-temurin-o2-safehaskell-safeinfered-safeinfered02` | P2 | testsuite | regression | 95.0 | 30 | Testsuite regression: safeHaskell/safeInfered:SafeInfered02 [jvm-temurin/O2] |
+| 250 | `ts-regression-jvm-temurin-o2-safehaskell-safeinfered-safeinfered03` | P2 | testsuite | regression | 95.0 | 30 | Testsuite regression: safeHaskell/safeInfered:SafeInfered03 [jvm-temurin/O2] |
+| 251 | `ts-regression-jvm-temurin-o2-safehaskell-safeinfered-safeinfered04` | P2 | testsuite | regression | 95.0 | 30 | Testsuite regression: safeHaskell/safeInfered:SafeInfered04 [jvm-temurin/O2] |
+| 252 | `ts-regression-jvm-temurin-o2-safehaskell-safeinfered-safeinfered05` | P2 | testsuite | regression | 95.0 | 30 | Testsuite regression: safeHaskell/safeInfered:SafeInfered05 [jvm-temurin/O2] |
+| 253 | `ts-regression-jvm-temurin-o2-safehaskell-safeinfered-unsafeinfered01` | P2 | testsuite | regression | 95.0 | 30 | Testsuite regression: safeHaskell/safeInfered:UnsafeInfered01 [jvm-temurin/O2] |
+| 254 | `ts-regression-jvm-temurin-o2-safehaskell-safeinfered-unsafeinfered02` | P2 | testsuite | regression | 95.0 | 30 | Testsuite regression: safeHaskell/safeInfered:UnsafeInfered02 [jvm-temurin/O2] |
+| 255 | `ts-regression-jvm-temurin-o2-safehaskell-safeinfered-unsafeinfered03` | P2 | testsuite | regression | 95.0 | 30 | Testsuite regression: safeHaskell/safeInfered:UnsafeInfered03 [jvm-temurin/O2] |
+| 256 | `ts-regression-jvm-temurin-o2-safehaskell-safeinfered-unsafeinfered05` | P2 | testsuite | regression | 95.0 | 30 | Testsuite regression: safeHaskell/safeInfered:UnsafeInfered05 [jvm-temurin/O2] |
+| 257 | `ts-regression-jvm-temurin-o2-safehaskell-safeinfered-unsafeinfered06` | P2 | testsuite | regression | 95.0 | 30 | Testsuite regression: safeHaskell/safeInfered:UnsafeInfered06 [jvm-temurin/O2] |
+| 258 | `ts-regression-jvm-temurin-o2-safehaskell-safeinfered-unsafeinfered08` | P2 | testsuite | regression | 95.0 | 30 | Testsuite regression: safeHaskell/safeInfered:UnsafeInfered08 [jvm-temurin/O2] |
+| 259 | `ts-regression-jvm-temurin-o2-safehaskell-safeinfered-unsafeinfered09` | P2 | testsuite | regression | 95.0 | 30 | Testsuite regression: safeHaskell/safeInfered:UnsafeInfered09 [jvm-temurin/O2] |
+| 260 | `ts-regression-jvm-temurin-o2-safehaskell-safeinfered-unsafeinfered10` | P2 | testsuite | regression | 95.0 | 30 | Testsuite regression: safeHaskell/safeInfered:UnsafeInfered10 [jvm-temurin/O2] |
+| 261 | `ts-regression-jvm-temurin-o2-safehaskell-safeinfered-unsafeinfered11` | P2 | testsuite | regression | 95.0 | 30 | Testsuite regression: safeHaskell/safeInfered:UnsafeInfered11 [jvm-temurin/O2] |
+| 262 | `ts-regression-jvm-temurin-o2-showiface-should-fail-thputdocexternal` | P2 | testsuite | regression | 95.0 | 30 | Testsuite regression: showIface/should_fail:THPutDocExternal [jvm-temurin/O2] |
+| 263 | `ts-regression-jvm-temurin-o2-showiface-should-fail-thputdocnonexistent` | P2 | testsuite | regression | 95.0 | 30 | Testsuite regression: showIface/should_fail:THPutDocNonExistent [jvm-temurin/O2] |
+| 264 | `ts-regression-jvm-temurin-o2-showiface-t17871` | P2 | testsuite | regression | 95.0 | 30 | Testsuite regression: showIface:T17871 [jvm-temurin/O2] |
+| 265 | `ts-regression-jvm-temurin-o2-simplcore-prog001-simplcore-prog001` | P2 | testsuite | regression | 95.0 | 30 | Testsuite regression: simplCore/prog001:simplCore.prog001 [jvm-temurin/O2] |
+| 266 | `ts-regression-jvm-temurin-o2-simplcore-prog002-simplcore-prog002` | P2 | testsuite | regression | 95.0 | 30 | Testsuite regression: simplCore/prog002:simplCore.prog002 [jvm-temurin/O2] |
+| 267 | `ts-regression-jvm-temurin-o2-simplcore-should-compile-simpl020` | P2 | testsuite | regression | 95.0 | 30 | Testsuite regression: simplCore/should_compile:simpl020 [jvm-temurin/O2] |
+| 268 | `ts-regression-jvm-temurin-o2-simplcore-should-compile-t12076` | P2 | testsuite | regression | 95.0 | 30 | Testsuite regression: simplCore/should_compile:T12076 [jvm-temurin/O2] |
+| 269 | `ts-regression-jvm-temurin-o2-simplcore-should-compile-t15186` | P2 | testsuite | regression | 95.0 | 30 | Testsuite regression: simplCore/should_compile:T15186 [jvm-temurin/O2] |
+| 270 | `ts-regression-jvm-temurin-o2-simplcore-should-compile-t16288` | P2 | testsuite | regression | 95.0 | 30 | Testsuite regression: simplCore/should_compile:T16288 [jvm-temurin/O2] |
+| 271 | `ts-regression-jvm-temurin-o2-simplcore-should-compile-t17366` | P2 | testsuite | regression | 95.0 | 30 | Testsuite regression: simplCore/should_compile:T17366 [jvm-temurin/O2] |
+| 272 | `ts-regression-jvm-temurin-o2-simplcore-should-compile-t17722` | P2 | testsuite | regression | 95.0 | 30 | Testsuite regression: simplCore/should_compile:T17722 [jvm-temurin/O2] |
+| 273 | `ts-regression-jvm-temurin-o2-simplcore-should-compile-t17810` | P2 | testsuite | regression | 95.0 | 30 | Testsuite regression: simplCore/should_compile:T17810 [jvm-temurin/O2] |
+| 274 | `ts-regression-jvm-temurin-o2-simplcore-should-compile-t18013` | P2 | testsuite | regression | 95.0 | 30 | Testsuite regression: simplCore/should_compile:T18013 [jvm-temurin/O2] |
+| 275 | `ts-regression-jvm-temurin-o2-simplcore-should-compile-t20200kg` | P2 | testsuite | regression | 95.0 | 30 | Testsuite regression: simplCore/should_compile:T20200KG [jvm-temurin/O2] |
+| 276 | `ts-regression-jvm-temurin-o2-simplcore-should-compile-t21689` | P2 | testsuite | regression | 95.0 | 30 | Testsuite regression: simplCore/should_compile:T21689 [jvm-temurin/O2] |
+| 277 | `ts-regression-jvm-temurin-o2-simplcore-should-compile-t22623` | P2 | testsuite | regression | 95.0 | 30 | Testsuite regression: simplCore/should_compile:T22623 [jvm-temurin/O2] |
+| 278 | `ts-regression-jvm-temurin-o2-simplcore-should-compile-t22715-2` | P2 | testsuite | regression | 95.0 | 30 | Testsuite regression: simplCore/should_compile:T22715_2 [jvm-temurin/O2] |
+| 279 | `ts-regression-jvm-temurin-o2-simplcore-should-compile-t22761` | P2 | testsuite | regression | 95.0 | 30 | Testsuite regression: simplCore/should_compile:T22761 [jvm-temurin/O2] |
+| 280 | `ts-regression-jvm-temurin-o2-simplcore-should-compile-t23024` | P2 | testsuite | regression | 95.0 | 30 | Testsuite regression: simplCore/should_compile:T23024 [jvm-temurin/O2] |
+| 281 | `ts-regression-jvm-temurin-o2-simplcore-should-compile-t23209` | P2 | testsuite | regression | 95.0 | 30 | Testsuite regression: simplCore/should_compile:T23209 [jvm-temurin/O2] |
+| 282 | `ts-regression-jvm-temurin-o2-simplcore-should-compile-t23567` | P2 | testsuite | regression | 95.0 | 30 | Testsuite regression: simplCore/should_compile:T23567 [jvm-temurin/O2] |
+| 283 | `ts-regression-jvm-temurin-o2-simplcore-should-compile-t23938` | P2 | testsuite | regression | 95.0 | 30 | Testsuite regression: simplCore/should_compile:T23938 [jvm-temurin/O2] |
+| 284 | `ts-regression-jvm-temurin-o2-simplcore-should-compile-t23952` | P2 | testsuite | regression | 95.0 | 30 | Testsuite regression: simplCore/should_compile:T23952 [jvm-temurin/O2] |
+| 285 | `ts-regression-jvm-temurin-o2-simplcore-should-compile-t24944` | P2 | testsuite | regression | 95.0 | 30 | Testsuite regression: simplCore/should_compile:T24944 [jvm-temurin/O2] |
+| 286 | `ts-regression-jvm-temurin-o2-splice-imports-si01` | P2 | testsuite | regression | 95.0 | 30 | Testsuite regression: splice-imports:SI01 [jvm-temurin/O2] |
+| 287 | `ts-regression-jvm-temurin-o2-splice-imports-si02` | P2 | testsuite | regression | 95.0 | 30 | Testsuite regression: splice-imports:SI02 [jvm-temurin/O2] |
+| 288 | `ts-regression-jvm-temurin-o2-splice-imports-si03` | P2 | testsuite | regression | 95.0 | 30 | Testsuite regression: splice-imports:SI03 [jvm-temurin/O2] |
+| 289 | `ts-regression-jvm-temurin-o2-splice-imports-si04` | P2 | testsuite | regression | 95.0 | 30 | Testsuite regression: splice-imports:SI04 [jvm-temurin/O2] |
+| 290 | `ts-regression-jvm-temurin-o2-splice-imports-si05` | P2 | testsuite | regression | 95.0 | 30 | Testsuite regression: splice-imports:SI05 [jvm-temurin/O2] |
+| 291 | `ts-regression-jvm-temurin-o2-splice-imports-si06` | P2 | testsuite | regression | 95.0 | 30 | Testsuite regression: splice-imports:SI06 [jvm-temurin/O2] |
+| 292 | `ts-regression-jvm-temurin-o2-splice-imports-si08` | P2 | testsuite | regression | 95.0 | 30 | Testsuite regression: splice-imports:SI08 [jvm-temurin/O2] |
+| 293 | `ts-regression-jvm-temurin-o2-splice-imports-si09` | P2 | testsuite | regression | 95.0 | 30 | Testsuite regression: splice-imports:SI09 [jvm-temurin/O2] |
+| 294 | `ts-regression-jvm-temurin-o2-splice-imports-si10` | P2 | testsuite | regression | 95.0 | 30 | Testsuite regression: splice-imports:SI10 [jvm-temurin/O2] |
+| 295 | `ts-regression-jvm-temurin-o2-splice-imports-si13` | P2 | testsuite | regression | 95.0 | 30 | Testsuite regression: splice-imports:SI13 [jvm-temurin/O2] |
+| 296 | `ts-regression-jvm-temurin-o2-splice-imports-si19` | P2 | testsuite | regression | 95.0 | 30 | Testsuite regression: splice-imports:SI19 [jvm-temurin/O2] |
+| 297 | `ts-regression-jvm-temurin-o2-splice-imports-si20` | P2 | testsuite | regression | 95.0 | 30 | Testsuite regression: splice-imports:SI20 [jvm-temurin/O2] |
+| 298 | `ts-regression-jvm-temurin-o2-splice-imports-si21` | P2 | testsuite | regression | 95.0 | 30 | Testsuite regression: splice-imports:SI21 [jvm-temurin/O2] |
+| 299 | `ts-regression-jvm-temurin-o2-splice-imports-si22` | P2 | testsuite | regression | 95.0 | 30 | Testsuite regression: splice-imports:SI22 [jvm-temurin/O2] |
+| 300 | `ts-regression-jvm-temurin-o2-splice-imports-si23` | P2 | testsuite | regression | 95.0 | 30 | Testsuite regression: splice-imports:SI23 [jvm-temurin/O2] |
+| 301 | `ts-regression-jvm-temurin-o2-splice-imports-si25` | P2 | testsuite | regression | 95.0 | 30 | Testsuite regression: splice-imports:SI25 [jvm-temurin/O2] |
+| 302 | `ts-regression-jvm-temurin-o2-splice-imports-si36` | P2 | testsuite | regression | 95.0 | 30 | Testsuite regression: splice-imports:SI36 [jvm-temurin/O2] |
+| 303 | `ts-regression-jvm-temurin-o2-splice-imports-t26087` | P2 | testsuite | regression | 95.0 | 30 | Testsuite regression: splice-imports:T26087 [jvm-temurin/O2] |
+| 304 | `ts-regression-jvm-temurin-o2-th-t11046` | P2 | testsuite | regression | 95.0 | 30 | Testsuite regression: th:T11046 [jvm-temurin/O2] |
+| 305 | `ts-regression-jvm-temurin-o2-th-t12130` | P2 | testsuite | regression | 95.0 | 30 | Testsuite regression: th:T12130 [jvm-temurin/O2] |
+| 306 | `ts-regression-jvm-temurin-o2-th-t15433a` | P2 | testsuite | regression | 95.0 | 30 | Testsuite regression: th:T15433a [jvm-temurin/O2] |
+| 307 | `ts-regression-jvm-temurin-o2-th-t15433b` | P2 | testsuite | regression | 95.0 | 30 | Testsuite regression: th:T15433b [jvm-temurin/O2] |
+| 308 | `ts-regression-jvm-temurin-o2-th-t15783` | P2 | testsuite | regression | 95.0 | 30 | Testsuite regression: th:T15783 [jvm-temurin/O2] |
+| 309 | `ts-regression-jvm-temurin-o2-th-t15815` | P2 | testsuite | regression | 95.0 | 30 | Testsuite regression: th:T15815 [jvm-temurin/O2] |
+| 310 | `ts-regression-jvm-temurin-o2-th-t17270a` | P2 | testsuite | regression | 95.0 | 30 | Testsuite regression: th:T17270a [jvm-temurin/O2] |
+| 311 | `ts-regression-jvm-temurin-o2-th-t17270b` | P2 | testsuite | regression | 95.0 | 30 | Testsuite regression: th:T17270b [jvm-temurin/O2] |
+| 312 | `ts-regression-jvm-temurin-o2-th-t21077` | P2 | testsuite | regression | 95.0 | 30 | Testsuite regression: th:T21077 [jvm-temurin/O2] |
+| 313 | `ts-regression-jvm-temurin-o2-th-t2597a` | P2 | testsuite | regression | 95.0 | 30 | Testsuite regression: th:T2597a [jvm-temurin/O2] |
+| 314 | `ts-regression-jvm-temurin-o2-th-t2597b` | P2 | testsuite | regression | 95.0 | 30 | Testsuite regression: th:T2597b [jvm-temurin/O2] |
+| 315 | `ts-regression-jvm-temurin-o2-th-t2685` | P2 | testsuite | regression | 95.0 | 30 | Testsuite regression: th:T2685 [jvm-temurin/O2] |
+| 316 | `ts-regression-jvm-temurin-o2-th-t5434` | P2 | testsuite | regression | 95.0 | 30 | Testsuite regression: th:T5434 [jvm-temurin/O2] |
+| 317 | `ts-regression-jvm-temurin-o2-th-t5555` | P2 | testsuite | regression | 95.0 | 30 | Testsuite regression: th:T5555 [jvm-temurin/O2] |
+| 318 | `ts-regression-jvm-temurin-o2-th-t5597` | P2 | testsuite | regression | 95.0 | 30 | Testsuite regression: th:T5597 [jvm-temurin/O2] |
+| 319 | `ts-regression-jvm-temurin-o2-th-t5665` | P2 | testsuite | regression | 95.0 | 30 | Testsuite regression: th:T5665 [jvm-temurin/O2] |
+| 320 | `ts-regression-jvm-temurin-o2-th-t5886` | P2 | testsuite | regression | 95.0 | 30 | Testsuite regression: th:T5886 [jvm-temurin/O2] |
+| 321 | `ts-regression-jvm-temurin-o2-th-t7021` | P2 | testsuite | regression | 95.0 | 30 | Testsuite regression: th:T7021 [jvm-temurin/O2] |
+| 322 | `ts-regression-jvm-temurin-o2-th-t7092` | P2 | testsuite | regression | 95.0 | 30 | Testsuite regression: th:T7092 [jvm-temurin/O2] |
+| 323 | `ts-regression-jvm-temurin-o2-th-t7532` | P2 | testsuite | regression | 95.0 | 30 | Testsuite regression: th:T7532 [jvm-temurin/O2] |
+| 324 | `ts-regression-jvm-temurin-o2-th-t8028` | P2 | testsuite | regression | 95.0 | 30 | Testsuite regression: th:T8028 [jvm-temurin/O2] |
+| 325 | `ts-regression-jvm-temurin-o2-th-t8540` | P2 | testsuite | regression | 95.0 | 30 | Testsuite regression: th:T8540 [jvm-temurin/O2] |
+| 326 | `ts-regression-jvm-temurin-o2-th-t8577` | P2 | testsuite | regression | 95.0 | 30 | Testsuite regression: th:T8577 [jvm-temurin/O2] |
+| 327 | `ts-regression-jvm-temurin-o2-th-th-genex` | P2 | testsuite | regression | 95.0 | 30 | Testsuite regression: th:TH_genEx [jvm-temurin/O2] |
+| 328 | `ts-regression-jvm-temurin-o2-th-th-spliced1` | P2 | testsuite | regression | 95.0 | 30 | Testsuite regression: th:TH_spliceD1 [jvm-temurin/O2] |
+| 329 | `ts-regression-jvm-temurin-o2-th-th-splicedecl4` | P2 | testsuite | regression | 95.0 | 30 | Testsuite regression: th:TH_spliceDecl4 [jvm-temurin/O2] |
+| 330 | `ts-regression-jvm-temurin-o2-typecheck-no-skolem-info-t20969` | P2 | testsuite | regression | 95.0 | 30 | Testsuite regression: typecheck/no_skolem_info:T20969 [jvm-temurin/O2] |
+| 331 | `ts-regression-jvm-temurin-o2-typecheck-prog001-typecheck-prog001` | P2 | testsuite | regression | 95.0 | 30 | Testsuite regression: typecheck/prog001:typecheck.prog001 [jvm-temurin/O2] |
+| 332 | `ts-regression-jvm-temurin-o2-typecheck-prog002-typecheck-prog002` | P2 | testsuite | regression | 95.0 | 30 | Testsuite regression: typecheck/prog002:typecheck.prog002 [jvm-temurin/O2] |
+| 333 | `ts-regression-jvm-temurin-o2-typecheck-should-compile-classdefaultinhsboot` | P2 | testsuite | regression | 95.0 | 30 | Testsuite regression: typecheck/should_compile:ClassDefaultInHsBoot [jvm-temurin/O2] |
+| 334 | `ts-regression-jvm-temurin-o2-typecheck-should-compile-qualifiedrecordupdate` | P2 | testsuite | regression | 95.0 | 30 | Testsuite regression: typecheck/should_compile:QualifiedRecordUpdate [jvm-temurin/O2] |
+| 335 | `ts-regression-jvm-temurin-o2-typecheck-should-compile-t10504` | P2 | testsuite | regression | 95.0 | 30 | Testsuite regression: typecheck/should_compile:T10504 [jvm-temurin/O2] |
+| 336 | `ts-regression-jvm-temurin-o2-typecheck-should-compile-t11062` | P2 | testsuite | regression | 95.0 | 30 | Testsuite regression: typecheck/should_compile:T11062 [jvm-temurin/O2] |
+| 337 | `ts-regression-jvm-temurin-o2-typecheck-should-compile-t12064` | P2 | testsuite | regression | 95.0 | 30 | Testsuite regression: typecheck/should_compile:T12064 [jvm-temurin/O2] |
+| 338 | `ts-regression-jvm-temurin-o2-typecheck-should-compile-t12067` | P2 | testsuite | regression | 95.0 | 30 | Testsuite regression: typecheck/should_compile:T12067 [jvm-temurin/O2] |
+| 339 | `ts-regression-jvm-temurin-o2-typecheck-should-compile-t14128` | P2 | testsuite | regression | 95.0 | 30 | Testsuite regression: typecheck/should_compile:T14128 [jvm-temurin/O2] |
+| 340 | `ts-regression-jvm-temurin-o2-typecheck-should-compile-t14396` | P2 | testsuite | regression | 95.0 | 30 | Testsuite regression: typecheck/should_compile:T14396 [jvm-temurin/O2] |
+| 341 | `ts-regression-jvm-temurin-o2-typecheck-should-compile-t18118` | P2 | testsuite | regression | 95.0 | 30 | Testsuite regression: typecheck/should_compile:T18118 [jvm-temurin/O2] |
+| 342 | `ts-regression-jvm-temurin-o2-typecheck-should-compile-t20873b` | P2 | testsuite | regression | 95.0 | 30 | Testsuite regression: typecheck/should_compile:T20873b [jvm-temurin/O2] |
+| 343 | `ts-regression-jvm-temurin-o2-typecheck-should-compile-t2433` | P2 | testsuite | regression | 95.0 | 30 | Testsuite regression: typecheck/should_compile:T2433 [jvm-temurin/O2] |
+| 344 | `ts-regression-jvm-temurin-o2-typecheck-should-compile-t26020a` | P2 | testsuite | regression | 95.0 | 30 | Testsuite regression: typecheck/should_compile:T26020a [jvm-temurin/O2] |
+| 345 | `ts-regression-jvm-temurin-o2-typecheck-should-compile-t26154` | P2 | testsuite | regression | 95.0 | 30 | Testsuite regression: typecheck/should_compile:T26154 [jvm-temurin/O2] |
+| 346 | `ts-regression-jvm-temurin-o2-typecheck-should-compile-t4912` | P2 | testsuite | regression | 95.0 | 30 | Testsuite regression: typecheck/should_compile:T4912 [jvm-temurin/O2] |
+| 347 | `ts-regression-jvm-temurin-o2-typecheck-should-compile-tc239` | P2 | testsuite | regression | 95.0 | 30 | Testsuite regression: typecheck/should_compile:tc239 [jvm-temurin/O2] |
+| 348 | `ts-regression-jvm-temurin-o2-typecheck-should-compile-tc263` | P2 | testsuite | regression | 95.0 | 30 | Testsuite regression: typecheck/should_compile:tc263 [jvm-temurin/O2] |
+| 349 | `ts-regression-jvm-temurin-o2-typecheck-should-fail-t10285` | P2 | testsuite | regression | 95.0 | 30 | Testsuite regression: typecheck/should_fail:T10285 [jvm-temurin/O2] |
+| 350 | `ts-regression-jvm-temurin-o2-typecheck-should-fail-t10534` | P2 | testsuite | regression | 95.0 | 30 | Testsuite regression: typecheck/should_fail:T10534 [jvm-temurin/O2] |
+| 351 | `ts-regression-jvm-temurin-o2-typecheck-should-fail-t10971d` | P2 | testsuite | regression | 95.0 | 30 | Testsuite regression: typecheck/should_fail:T10971d [jvm-temurin/O2] |
+| 352 | `ts-regression-jvm-temurin-o2-typecheck-should-fail-t12035` | P2 | testsuite | regression | 95.0 | 30 | Testsuite regression: typecheck/should_fail:T12035 [jvm-temurin/O2] |
+| 353 | `ts-regression-jvm-temurin-o2-typecheck-should-fail-t12035j` | P2 | testsuite | regression | 95.0 | 30 | Testsuite regression: typecheck/should_fail:T12035j [jvm-temurin/O2] |
+| 354 | `ts-regression-jvm-temurin-o2-typecheck-should-fail-t13292` | P2 | testsuite | regression | 95.0 | 30 | Testsuite regression: typecheck/should_fail:T13292 [jvm-temurin/O2] |
+| 355 | `ts-regression-jvm-temurin-o2-typecheck-should-fail-t13981a` | P2 | testsuite | regression | 95.0 | 30 | Testsuite regression: typecheck/should_fail:T13981A [jvm-temurin/O2] |
+| 356 | `ts-regression-jvm-temurin-o2-typecheck-should-fail-t15648` | P2 | testsuite | regression | 95.0 | 30 | Testsuite regression: typecheck/should_fail:T15648 [jvm-temurin/O2] |
+| 357 | `ts-regression-jvm-temurin-o2-typecheck-should-fail-t16059c` | P2 | testsuite | regression | 95.0 | 30 | Testsuite regression: typecheck/should_fail:T16059c [jvm-temurin/O2] |
+| 358 | `ts-regression-jvm-temurin-o2-typecheck-should-fail-t16059d` | P2 | testsuite | regression | 95.0 | 30 | Testsuite regression: typecheck/should_fail:T16059d [jvm-temurin/O2] |
+| 359 | `ts-regression-jvm-temurin-o2-typecheck-should-fail-t16059e` | P2 | testsuite | regression | 95.0 | 30 | Testsuite regression: typecheck/should_fail:T16059e [jvm-temurin/O2] |
+| 360 | `ts-regression-jvm-temurin-o2-typecheck-should-fail-t17139` | P2 | testsuite | regression | 95.0 | 30 | Testsuite regression: typecheck/should_fail:T17139 [jvm-temurin/O2] |
+| 361 | `ts-regression-jvm-temurin-o2-typecheck-should-fail-t17213` | P2 | testsuite | regression | 95.0 | 30 | Testsuite regression: typecheck/should_fail:T17213 [jvm-temurin/O2] |
+| 362 | `ts-regression-jvm-temurin-o2-typecheck-should-fail-t3468` | P2 | testsuite | regression | 95.0 | 30 | Testsuite regression: typecheck/should_fail:T3468 [jvm-temurin/O2] |
+| 363 | `ts-regression-jvm-temurin-o2-typecheck-should-fail-t8570` | P2 | testsuite | regression | 95.0 | 30 | Testsuite regression: typecheck/should_fail:T8570 [jvm-temurin/O2] |
+| 364 | `ts-regression-jvm-temurin-o2-typecheck-should-fail-tcfail186` | P2 | testsuite | regression | 95.0 | 30 | Testsuite regression: typecheck/should_fail:tcfail186 [jvm-temurin/O2] |
+| 365 | `ts-regression-jvm-temurin-o2-vdq-rta-should-compile-t22326-noext` | P2 | testsuite | regression | 95.0 | 30 | Testsuite regression: vdq-rta/should_compile:T22326_noext [jvm-temurin/O2] |
+| 366 | `ts-regression-jvm-temurin-o2-warnings-should-compile-t10637-t10637` | P2 | testsuite | regression | 95.0 | 30 | Testsuite regression: warnings/should_compile/T10637:T10637 [jvm-temurin/O2] |
+| 367 | `ts-regression-jvm-temurin-o2-warnings-should-compile-t10890-t10890` | P2 | testsuite | regression | 95.0 | 30 | Testsuite regression: warnings/should_compile/T10890:T10890 [jvm-temurin/O2] |
+| 368 | `ts-regression-jvm-temurin-o2-warnings-should-compile-t10890-t10890-1` | P2 | testsuite | regression | 95.0 | 30 | Testsuite regression: warnings/should_compile/T10890:T10890_1 [jvm-temurin/O2] |
+| 369 | `ts-regression-jvm-temurin-o2-warnings-should-compile-t10890-t10890-2` | P2 | testsuite | regression | 95.0 | 30 | Testsuite regression: warnings/should_compile/T10890:T10890_2 [jvm-temurin/O2] |
+| 370 | `ts-regression-jvm-temurin-o2-warnings-should-compile-t23212` | P2 | testsuite | regression | 95.0 | 30 | Testsuite regression: warnings/should_compile:T23212 [jvm-temurin/O2] |
+| 371 | `ts-regression-jvm-temurin-o2-warnings-should-compile-t23573` | P2 | testsuite | regression | 95.0 | 30 | Testsuite regression: warnings/should_compile:T23573 [jvm-temurin/O2] |
+| 372 | `ts-regression-jvm-temurin-o2-warnings-should-fail-warningcategory1` | P2 | testsuite | regression | 95.0 | 30 | Testsuite regression: warnings/should_fail:WarningCategory1 [jvm-temurin/O2] |
+| 373 | `ts-regression-jvm-temurin-o2-warnings-should-fail-warningcategory2` | P2 | testsuite | regression | 95.0 | 30 | Testsuite regression: warnings/should_fail:WarningCategory2 [jvm-temurin/O2] |
+| 374 | `ts-regression-jvm-temurin-o2-warnings-should-fail-warningcategory3` | P2 | testsuite | regression | 95.0 | 30 | Testsuite regression: warnings/should_fail:WarningCategory3 [jvm-temurin/O2] |
+| 375 | `ts-regression-jvm-temurin-o2-warnings-should-fail-warningcategory4` | P2 | testsuite | regression | 95.0 | 30 | Testsuite regression: warnings/should_fail:WarningCategory4 [jvm-temurin/O2] |
+| 376 | `ts-regression-jvm-temurin-o2-warnings-should-fail-warningcategory5` | P2 | testsuite | regression | 95.0 | 30 | Testsuite regression: warnings/should_fail:WarningCategory5 [jvm-temurin/O2] |
+| 377 | `ts-regression-jvm-temurin-o2-warnings-should-fail-warningcategory6` | P2 | testsuite | regression | 95.0 | 30 | Testsuite regression: warnings/should_fail:WarningCategory6 [jvm-temurin/O2] |
+| 378 | `ts-regression-jvm-temurin-o2-warnings-should-fail-warningcategory7` | P2 | testsuite | regression | 95.0 | 30 | Testsuite regression: warnings/should_fail:WarningCategory7 [jvm-temurin/O2] |
+| 379 | `ts-regression-jvm-temurin-optasm-dmdanal-should-compile-t25196` | P2 | testsuite | regression | 95.0 | 30 | Testsuite regression: dmdanal/should_compile:T25196 [jvm-temurin/optasm] |
+| 380 | `ts-regression-jvm-temurin-optasm-dmdanal-should-compile-t9208` | P2 | testsuite | regression | 95.0 | 30 | Testsuite regression: dmdanal/should_compile:T9208 [jvm-temurin/optasm] |
+| 381 | `perf-suite-regression-tail-sum-integer-tail` | P2 | perf_suite | regression | 92.39 | 35 | Perf wave regression: tail-sum:integer-tail (+12.4% vs prev wave) |
+| 382 | `perf-suite-regression-ffi-downcall-upcall-unsafe-downcall` | P2 | perf_suite | regression | 90.17 | 35 | Perf wave regression: ffi-downcall-upcall:unsafe-downcall (+10.2% vs prev wave) |
+| 383 | `perf-suite-regression-collatz-default` | P2 | perf_suite | regression | 88.89 | 35 | Perf wave regression: collatz:default (+8.9% vs prev wave) |
+| 384 | `perf-suite-regression-thread-enumerate-default` | P2 | perf_suite | regression | 87.53 | 35 | Perf wave regression: thread-enumerate:default (+7.5% vs prev wave) |
+| 385 | `perf-suite-regression-integer-divmod-default` | P2 | perf_suite | regression | 87.12 | 35 | Perf wave regression: integer-divmod:default (+7.1% vs prev wave) |
+| 386 | `perf-suite-regression-carry-overflow-default` | P2 | perf_suite | regression | 85.33 | 35 | Perf wave regression: carry-overflow:default (+5.3% vs prev wave) |
+| 387 | `perf-suite-outlier-bernoulli-default` | P3 | perf_suite | outlier | 79.99 | 35 | Slow warm cell: bernoulli:default (39.33x) |
+| 388 | `perf-suite-outlier-wheel-sieve1-default` | P3 | perf_suite | outlier | 79.99 | 35 | Slow warm cell: wheel-sieve1:default (78.51x) |
+| 389 | `ts-cluster-normal-backpack-blocked` | P3 | testsuite | cluster | 79.99 | 30 | Gap cluster: backpack BLOCKED (79 tests, jvm-temurin/normal) |
+| 390 | `ts-cluster-normal-backpack-fail-compile` | P3 | testsuite | cluster | 79.99 | 30 | Gap cluster: backpack FAIL:COMPILE (56 tests, jvm-temurin/normal) |
+| 391 | `ts-cluster-normal-th-fail-compile` | P3 | testsuite | cluster | 79.99 | 30 | Gap cluster: th FAIL:COMPILE (79 tests, jvm-temurin/normal) |
+| 392 | `ts-cluster-o2-backpack-blocked` | P3 | testsuite | cluster | 79.99 | 30 | Gap cluster: backpack BLOCKED (135 tests, jvm-temurin/O2) |
+| 393 | `ts-cluster-o2-codegen-fail-compile-timeout` | P3 | testsuite | cluster | 79.99 | 30 | Gap cluster: codeGen FAIL:COMPILE_TIMEOUT (160 tests, jvm-temurin/O2) |
+| 394 | `ts-cluster-o2-concurrent-fail-compile-timeout` | P3 | testsuite | cluster | 79.99 | 30 | Gap cluster: concurrent FAIL:COMPILE_TIMEOUT (55 tests, jvm-temurin/O2) |
+| 395 | `ts-cluster-o2-desugar-fail-compile-timeout` | P3 | testsuite | cluster | 79.99 | 30 | Gap cluster: deSugar FAIL:COMPILE_TIMEOUT (55 tests, jvm-temurin/O2) |
+| 396 | `ts-cluster-o2-module-skipped` | P3 | testsuite | cluster | 79.99 | 30 | Gap cluster: module SKIPPED (200 tests, jvm-temurin/O2) |
+| 397 | `ts-cluster-o2-numeric-fail-compile-timeout` | P3 | testsuite | cluster | 79.99 | 30 | Gap cluster: numeric FAIL:COMPILE_TIMEOUT (66 tests, jvm-temurin/O2) |
+| 398 | `ts-cluster-o2-rename-fail-compile` | P3 | testsuite | cluster | 79.99 | 30 | Gap cluster: rename FAIL:COMPILE (56 tests, jvm-temurin/O2) |
+| 399 | `ts-cluster-o2-th-fail-compile` | P3 | testsuite | cluster | 79.99 | 30 | Gap cluster: th FAIL:COMPILE (80 tests, jvm-temurin/O2) |
+| 400 | `ts-cluster-o2-th-fail-compile-timeout` | P3 | testsuite | cluster | 79.99 | 30 | Gap cluster: th FAIL:COMPILE_TIMEOUT (63 tests, jvm-temurin/O2) |
+| 401 | `ts-cluster-o2-typecheck-fail-compile-timeout` | P3 | testsuite | cluster | 79.99 | 30 | Gap cluster: typecheck FAIL:COMPILE_TIMEOUT (133 tests, jvm-temurin/O2) |
+| 402 | `ts-cluster-optasm-backpack-blocked` | P3 | testsuite | cluster | 79.99 | 30 | Gap cluster: backpack BLOCKED (135 tests, jvm-temurin/optasm) |
+| 403 | `ts-cluster-optasm-codegen-fail-compile-timeout` | P3 | testsuite | cluster | 79.99 | 30 | Gap cluster: codeGen FAIL:COMPILE_TIMEOUT (161 tests, jvm-temurin/optasm) |
+| 404 | `ts-cluster-optasm-concurrent-fail-compile-timeout` | P3 | testsuite | cluster | 79.99 | 30 | Gap cluster: concurrent FAIL:COMPILE_TIMEOUT (55 tests, jvm-temurin/optasm) |
+| 405 | `ts-cluster-optasm-module-skipped` | P3 | testsuite | cluster | 79.99 | 30 | Gap cluster: module SKIPPED (200 tests, jvm-temurin/optasm) |
+| 406 | `ts-cluster-optasm-numeric-fail-compile-timeout` | P3 | testsuite | cluster | 79.99 | 30 | Gap cluster: numeric FAIL:COMPILE_TIMEOUT (66 tests, jvm-temurin/optasm) |
+| 407 | `ts-cluster-optasm-th-fail-compile-timeout` | P3 | testsuite | cluster | 79.99 | 30 | Gap cluster: th FAIL:COMPILE_TIMEOUT (70 tests, jvm-temurin/optasm) |
+| 408 | `ts-cluster-optasm-typecheck-fail-compile-timeout` | P3 | testsuite | cluster | 79.99 | 30 | Gap cluster: typecheck FAIL:COMPILE_TIMEOUT (136 tests, jvm-temurin/optasm) |
+| 409 | `perf-nofib-outlier-sphere` | P3 | perf_nofib | outlier | 73.76 | 35 | NoFib outlier: sphere (47.53x) |
+| 410 | `perf-nofib-outlier-anna` | P3 | perf_nofib | outlier | 73.14 | 35 | NoFib outlier: anna (46.28x) |
+| 411 | `perf-nofib-outlier-simple` | P3 | perf_nofib | outlier | 73.14 | 35 | NoFib outlier: simple (46.27x) |
+| 412 | `perf-nofib-outlier-fluid` | P3 | perf_nofib | outlier | 72.36 | 35 | NoFib outlier: fluid (44.72x) |
+| 413 | `perf-nofib-outlier-cacheprof` | P3 | perf_nofib | outlier | 70.21 | 35 | NoFib outlier: cacheprof (40.42x) |
+| 414 | `perf-nofib-outlier-hartel-event` | P3 | perf_nofib | outlier | 68.91 | 35 | NoFib outlier: hartel/event (37.82x) |
+| 415 | `perf-nofib-outlier-prolog` | P3 | perf_nofib | outlier | 68.66 | 35 | NoFib outlier: prolog (37.33x) |
+| 416 | `perf-nofib-outlier-paraffins` | P3 | perf_nofib | outlier | 68.36 | 35 | NoFib outlier: paraffins (36.72x) |
+| 417 | `perf-nofib-outlier-mate` | P3 | perf_nofib | outlier | 68.34 | 35 | NoFib outlier: mate (36.68x) |
+| 418 | `perf-nofib-outlier-hidden` | P3 | perf_nofib | outlier | 68.3 | 35 | NoFib outlier: hidden (36.59x) |
+| 419 | `perf-nofib-outlier-parser` | P3 | perf_nofib | outlier | 68.19 | 35 | NoFib outlier: parser (36.38x) |
+| 420 | `perf-nofib-outlier-life` | P3 | perf_nofib | outlier | 68.11 | 35 | NoFib outlier: life (36.21x) |
+| 421 | `perf-nofib-outlier-hpg` | P3 | perf_nofib | outlier | 67.81 | 35 | NoFib outlier: hpg (35.63x) |
+| 422 | `perf-nofib-outlier-lift` | P3 | perf_nofib | outlier | 67.68 | 35 | NoFib outlier: lift (35.35x) |
+| 423 | `perf-nofib-outlier-scs` | P3 | perf_nofib | outlier | 67.34 | 35 | NoFib outlier: scs (34.67x) |
+| 424 | `perf-suite-outlier-integer-divmod-default` | P3 | perf_suite | outlier | 63.26 | 35 | Slow warm cell: integer-divmod:default (13.26x) |
+| 425 | `perf-suite-outlier-bignum-arith-show-arith` | P3 | perf_suite | outlier | 58.98 | 35 | Slow warm cell: bignum-arith-show:arith (8.98x) |
+| 426 | `perf-suite-outlier-stm-contended-bank-default` | P3 | perf_suite | outlier | 56.43 | 35 | Slow warm cell: stm-contended-bank:default (6.43x) |
+| 427 | `perf-suite-outlier-mvar-pingpong-default` | P3 | perf_suite | outlier | 56.3 | 35 | Slow warm cell: mvar-pingpong:default (6.30x) |
+| 428 | `perf-suite-outlier-bignum-arith-show-show` | P3 | perf_suite | outlier | 55.92 | 35 | Slow warm cell: bignum-arith-show:show (5.92x) |
+| 429 | `perf-suite-outlier-atomic-primops-cas-default` | P3 | perf_suite | outlier | 54.45 | 35 | Slow warm cell: atomic-primops-cas:default (4.45x) |
+| 430 | `perf-suite-outlier-thread-ring-default` | P3 | perf_suite | outlier | 53.37 | 35 | Slow warm cell: thread-ring:default (3.37x) |
+| 431 | `perf-suite-outlier-ffi-downcall-upcall-foreignptr-finalize` | P3 | perf_suite | outlier | 53.18 | 35 | Slow warm cell: ffi-downcall-upcall:foreignptr-finalize (3.18x) |
+| 432 | `perf-suite-outlier-ffi-downcall-upcall-unsafe-downcall` | P3 | perf_suite | outlier | 52.74 | 35 | Slow warm cell: ffi-downcall-upcall:unsafe-downcall (2.74x) |
+| 433 | `perf-suite-outlier-primes-default` | P3 | perf_suite | outlier | 52.33 | 35 | Slow warm cell: primes:default (2.33x) |
 
 ## Evidence notes
 
-- `perf-suite-regression-addr-scan-copy-default`: {"cell": "addr-scan-copy:default", "latest_snapshot": "2026-11-25-post-wave40-darwin4", "latest_warm_ratio": 0.32533572401612815, "prev_snapshot": "2026-11-24-post-wave39-darwin4", "prev_warm_ratio": 0.27606437672444484, "regression_pct": 17.85}
-- `perf-suite-regression-atomic-primops-cas-default`: {"cell": "atomic-primops-cas:default", "latest_snapshot": "2026-11-25-post-wave40-darwin4", "latest_warm_ratio": 4.4473056342814274, "prev_snapshot": "2026-11-24-post-wave39-darwin4", "prev_warm_ratio": 3.2010667031443156, "regression_pct": 38.93}
-- `perf-suite-regression-bignum-arith-show-arith`: {"cell": "bignum-arith-show:arith", "latest_snapshot": "2026-11-25-post-wave40-darwin4", "latest_warm_ratio": 10.447711357215843, "prev_snapshot": "2026-11-24-post-wave39-darwin4", "prev_warm_ratio": 6.974479553364999, "regression_pct": 49.8}
-- `perf-suite-regression-bignum-arith-show-show`: {"cell": "bignum-arith-show:show", "latest_snapshot": "2026-11-25-post-wave40-darwin4", "latest_warm_ratio": 6.994777501337341, "prev_snapshot": "2026-11-24-post-wave39-darwin4", "prev_warm_ratio": 4.116176429414446, "regression_pct": 69.93}
-- `perf-suite-regression-exception-catch-unwind-async`: {"cell": "exception-catch-unwind:async", "latest_snapshot": "2026-11-25-post-wave40-darwin4", "latest_warm_ratio": 11.56986886451751, "prev_snapshot": "2026-11-24-post-wave39-darwin4", "prev_warm_ratio": 9.229611831685785, "regression_pct": 25.36}
-- `perf-suite-regression-exception-catch-unwind-cancel-o0`: {"cell": "exception-catch-unwind:cancel-O0", "latest_snapshot": "2026-11-25-post-wave40-darwin4", "latest_warm_ratio": 4.065530255548704, "prev_snapshot": "2026-11-24-post-wave39-darwin4", "prev_warm_ratio": 3.242013518769374, "regression_pct": 25.4}
-- `perf-suite-regression-ffi-downcall-upcall-foreignptr-finalize`: {"cell": "ffi-downcall-upcall:foreignptr-finalize", "latest_snapshot": "2026-11-25-post-wave40-darwin4", "latest_warm_ratio": 3.2857424793201986, "prev_snapshot": "2026-11-24-post-wave39-darwin4", "prev_warm_ratio": 2.3086751014020854, "regression_pct": 42.32}
-- `perf-suite-regression-ffi-downcall-upcall-safe-downcall`: {"cell": "ffi-downcall-upcall:safe-downcall", "latest_snapshot": "2026-11-25-post-wave40-darwin4", "latest_warm_ratio": 0.3032165606282539, "prev_snapshot": "2026-11-24-post-wave39-darwin4", "prev_warm_ratio": 0.22778281320714563, "regression_pct": 33.12}
-- `perf-suite-regression-ffi-downcall-upcall-unsafe-downcall`: {"cell": "ffi-downcall-upcall:unsafe-downcall", "latest_snapshot": "2026-11-25-post-wave40-darwin4", "latest_warm_ratio": 2.488402676453753, "prev_snapshot": "2026-11-24-post-wave39-darwin4", "prev_warm_ratio": 1.846934275284251, "regression_pct": 34.73}
-- `perf-suite-regression-fib-default`: {"cell": "fib:default", "latest_snapshot": "2026-11-25-post-wave40-darwin4", "latest_warm_ratio": 0.6695035876672883, "prev_snapshot": "2026-11-24-post-wave39-darwin4", "prev_warm_ratio": 0.4836413024456094, "regression_pct": 38.43}
-- `perf-suite-regression-higher-order-pap-fusion`: {"cell": "higher-order-pap:fusion", "latest_snapshot": "2026-11-25-post-wave40-darwin4", "latest_warm_ratio": 2.127522201661987, "prev_snapshot": "2026-11-24-post-wave39-darwin4", "prev_warm_ratio": 1.1683170433909955, "regression_pct": 82.1}
-- `perf-suite-regression-higher-order-pap-opaque-pap`: {"cell": "higher-order-pap:opaque-pap", "latest_snapshot": "2026-11-25-post-wave40-darwin4", "latest_warm_ratio": 2.5776548371503174, "prev_snapshot": "2026-11-24-post-wave39-darwin4", "prev_warm_ratio": 1.4692269151718762, "regression_pct": 75.44}
-- `perf-suite-regression-integer-divmod-default`: {"cell": "integer-divmod:default", "latest_snapshot": "2026-11-25-post-wave40-darwin4", "latest_warm_ratio": 12.3766715907417, "prev_snapshot": "2026-11-24-post-wave39-darwin4", "prev_warm_ratio": 1.8925898709483497, "regression_pct": 553.95}
-- `perf-suite-regression-mvar-pingpong-default`: {"cell": "mvar-pingpong:default", "latest_snapshot": "2026-11-25-post-wave40-darwin4", "latest_warm_ratio": 6.088049994712798, "prev_snapshot": "2026-11-24-post-wave39-darwin4", "prev_warm_ratio": 3.926767975599291, "regression_pct": 55.04}
-- `perf-suite-regression-nqueens-default`: {"cell": "nqueens:default", "latest_snapshot": "2026-11-25-post-wave40-darwin4", "latest_warm_ratio": 1.60945722524087, "prev_snapshot": "2026-11-24-post-wave39-darwin4", "prev_warm_ratio": 1.3642412278275984, "regression_pct": 17.97}
-- `perf-suite-regression-rb-tree-map-default`: {"cell": "rb-tree-map:default", "latest_snapshot": "2026-11-25-post-wave40-darwin4", "latest_warm_ratio": 6.533068257902829, "prev_snapshot": "2026-11-24-post-wave39-darwin4", "prev_warm_ratio": 1.6898482381916033, "regression_pct": 286.61}
-- `perf-suite-regression-stm-contended-bank-default`: {"cell": "stm-contended-bank:default", "latest_snapshot": "2026-11-25-post-wave40-darwin4", "latest_warm_ratio": 7.5720449471964875, "prev_snapshot": "2026-11-24-post-wave39-darwin4", "prev_warm_ratio": 4.085109315694171, "regression_pct": 85.36}
-- `perf-suite-regression-tak-default`: {"cell": "tak:default", "latest_snapshot": "2026-11-25-post-wave40-darwin4", "latest_warm_ratio": 2.42081749443394, "prev_snapshot": "2026-11-24-post-wave39-darwin4", "prev_warm_ratio": 1.8351093989033502, "regression_pct": 31.92}
-- `perf-suite-regression-thread-ring-default`: {"cell": "thread-ring:default", "latest_snapshot": "2026-11-25-post-wave40-darwin4", "latest_warm_ratio": 3.3934099078105424, "prev_snapshot": "2026-11-24-post-wave39-darwin4", "prev_warm_ratio": 2.7792645314241673, "regression_pct": 22.1}
+- `perf-suite-regression-word-bitops-wrapper`: {"cell": "word-bitops:wrapper", "latest_snapshot": "2026-11-29-post-wave43-darwin3", "latest_warm_ratio": 0.5523210046788678, "prev_snapshot": "2026-11-25-post-wave40-darwin4", "prev_warm_ratio": 0.41987661106815877, "regression_pct": 31.54}
 - `ts-regression-jvm-temurin-normal-ffi-should-compile-cc001`: {"detail_note": "exit code when the frontend failed.", "facet": "jvm-temurin/normal", "latest_commit": "a285ee726", "latest_run_id": "matrix:a285ee726:jvm-temurin:normal", "latest_status": "FAIL:COMPILE", "prev_commit": "18550f0b55", "prev_run_id": "matrix:18550f0b55:jvm-temurin:normal", "prev_status": "PASS", "test": "ffi/should_compile:cc001"}
 - `ts-regression-jvm-temurin-normal-ffi-should-compile-cc004`: {"detail_note": "exit code when the frontend failed.", "facet": "jvm-temurin/normal", "latest_commit": "a285ee726", "latest_run_id": "matrix:a285ee726:jvm-temurin:normal", "latest_status": "EXPECTED_BROKEN", "prev_commit": "18550f0b55", "prev_run_id": "matrix:18550f0b55:jvm-temurin:normal", "prev_status": "PASS", "test": "ffi/should_compile:cc004"}
 - `ts-regression-jvm-temurin-normal-ffi-should-compile-cc005`: {"detail_note": "exit code when the frontend failed.", "facet": "jvm-temurin/normal", "latest_commit": "a285ee726", "latest_run_id": "matrix:a285ee726:jvm-temurin:normal", "latest_status": "FAIL:COMPILE", "prev_commit": "18550f0b55", "prev_run_id": "matrix:18550f0b55:jvm-temurin:normal", "prev_status": "PASS", "test": "ffi/should_compile:cc005"}
@@ -900,10 +861,14 @@ SKIPPED/BLOCKED counts as neither fixed nor eliminated.
 - `ts-regression-jvm-temurin-o2-warnings-should-fail-warningcategory7`: {"facet": "jvm-temurin/O2", "latest_commit": "7b48a7069a", "latest_run_id": "matrix:7b48a7069a:jvm-temurin:O2", "latest_status": "FAIL", "prev_commit": "f57e700085", "prev_run_id": "matrix:f57e700085:jvm-temurin:O2", "prev_status": "PASS", "test": "warnings/should_fail:WarningCategory7"}
 - `ts-regression-jvm-temurin-optasm-dmdanal-should-compile-t25196`: {"facet": "jvm-temurin/optasm", "latest_commit": "5bcaed6c36", "latest_run_id": "matrix:5bcaed6c36:jvm-temurin:optasm", "latest_status": "FAIL:COMPILE_TIMEOUT", "prev_commit": "64e2d170f", "prev_run_id": "matrix:64e2d170f:jvm-temurin:optasm", "prev_status": "PASS", "test": "dmdanal/should_compile:T25196"}
 - `ts-regression-jvm-temurin-optasm-dmdanal-should-compile-t9208`: {"facet": "jvm-temurin/optasm", "latest_commit": "5bcaed6c36", "latest_run_id": "matrix:5bcaed6c36:jvm-temurin:optasm", "latest_status": "FAIL", "prev_commit": "64e2d170f", "prev_run_id": "matrix:64e2d170f:jvm-temurin:optasm", "prev_status": "PASS", "test": "dmdanal/should_compile:T9208"}
-- `perf-suite-regression-bytestring-builder-binary-default`: {"cell": "bytestring-builder-binary:default", "latest_snapshot": "2026-11-25-post-wave40-darwin4", "latest_warm_ratio": 2.2346081745344044, "prev_snapshot": "2026-11-24-post-wave39-darwin4", "prev_warm_ratio": 1.9776871472916369, "regression_pct": 12.99}
-- `perf-suite-regression-tail-sum-int64`: {"cell": "tail-sum:int64", "latest_snapshot": "2026-11-25-post-wave40-darwin4", "latest_warm_ratio": 0.1566570357453338, "prev_snapshot": "2026-11-24-post-wave39-darwin4", "prev_warm_ratio": 0.14788305632392523, "regression_pct": 5.93}
-- `perf-suite-regression-carry-overflow-default`: {"cell": "carry-overflow:default", "latest_snapshot": "2026-11-25-post-wave40-darwin4", "latest_warm_ratio": 1.8754136149637255, "prev_snapshot": "2026-11-24-post-wave39-darwin4", "prev_warm_ratio": 1.7770146477644018, "regression_pct": 5.54}
-- `perf-suite-regression-bytearray-compare-copy-copy`: {"cell": "bytearray-compare-copy:copy", "latest_snapshot": "2026-11-25-post-wave40-darwin4", "latest_warm_ratio": 0.449495155799302, "prev_snapshot": "2026-11-24-post-wave39-darwin4", "prev_warm_ratio": 0.4260154190326521, "regression_pct": 5.51}
+- `perf-suite-regression-tail-sum-integer-tail`: {"cell": "tail-sum:integer-tail", "latest_snapshot": "2026-11-29-post-wave43-darwin3", "latest_warm_ratio": 0.10030818287624335, "prev_snapshot": "2026-11-25-post-wave40-darwin4", "prev_warm_ratio": 0.0892470956697383, "regression_pct": 12.39}
+- `perf-suite-regression-ffi-downcall-upcall-unsafe-downcall`: {"cell": "ffi-downcall-upcall:unsafe-downcall", "latest_snapshot": "2026-11-29-post-wave43-darwin3", "latest_warm_ratio": 2.741507252142412, "prev_snapshot": "2026-11-25-post-wave40-darwin4", "prev_warm_ratio": 2.488402676453753, "regression_pct": 10.17}
+- `perf-suite-regression-collatz-default`: {"cell": "collatz:default", "latest_snapshot": "2026-11-29-post-wave43-darwin3", "latest_warm_ratio": 0.5605316513927526, "prev_snapshot": "2026-11-25-post-wave40-darwin4", "prev_warm_ratio": 0.5147879093704227, "regression_pct": 8.89}
+- `perf-suite-regression-thread-enumerate-default`: {"cell": "thread-enumerate:default", "latest_snapshot": "2026-11-29-post-wave43-darwin3", "latest_warm_ratio": 0.6576389620285749, "prev_snapshot": "2026-11-25-post-wave40-darwin4", "prev_warm_ratio": 0.6115591590112675, "regression_pct": 7.53}
+- `perf-suite-regression-integer-divmod-default`: {"cell": "integer-divmod:default", "latest_snapshot": "2026-11-29-post-wave43-darwin3", "latest_warm_ratio": 13.258221489038629, "prev_snapshot": "2026-11-25-post-wave40-darwin4", "prev_warm_ratio": 12.3766715907417, "regression_pct": 7.12}
+- `perf-suite-regression-carry-overflow-default`: {"cell": "carry-overflow:default", "latest_snapshot": "2026-11-29-post-wave43-darwin3", "latest_warm_ratio": 1.9753368986179038, "prev_snapshot": "2026-11-25-post-wave40-darwin4", "prev_warm_ratio": 1.8754136149637255, "regression_pct": 5.33}
+- `perf-suite-outlier-bernoulli-default`: {"cell": "bernoulli:default", "jvm_warm_ms": 2.5537196555555557, "latest_snapshot": "2026-11-29-post-wave43-darwin3", "native_warm_ms": 0.06916666666666667, "warm_ratio": 39.32754893818911}
+- `perf-suite-outlier-wheel-sieve1-default`: {"cell": "wheel-sieve1:default", "jvm_warm_ms": 0.19168493333333336, "latest_snapshot": "2026-11-29-post-wave43-darwin3", "native_warm_ms": 0.002472222222222222, "warm_ratio": 78.50968593578614}
 - `ts-cluster-normal-backpack-blocked`: {"affected_count": 79, "facet": "jvm-temurin/normal", "failure_status": "BLOCKED", "latest_run_id": "matrix:a285ee726:jvm-temurin:normal", "sample_tests": ["backpack/reexport:bkpreex01", "backpack/reexport:bkpreex02", "backpack/reexport:bkpreex06", "backpack/reexport:bkpreex07", "backpack/reexport:bkpreex08"], "suggested_slice_id": "rem-ts-backpack-blocked-normal", "testsuite_subdir": "backpack"}
 - `ts-cluster-normal-backpack-fail-compile`: {"affected_count": 56, "facet": "jvm-temurin/normal", "failure_status": "FAIL:COMPILE", "latest_run_id": "matrix:a285ee726:jvm-temurin:normal", "sample_tests": ["backpack/should_fail:T19244a", "backpack/should_fail:T19244b", "backpack/should_fail:T23342", "backpack/should_fail:T23344", "backpack/should_fail:bkpfail01"], "suggested_slice_id": "rem-ts-backpack-fail-compile", "testsuite_subdir": "backpack"}
 - `ts-cluster-normal-th-fail-compile`: {"affected_count": 79, "facet": "jvm-temurin/normal", "failure_status": "FAIL:COMPILE", "latest_run_id": "matrix:a285ee726:jvm-temurin:normal", "sample_tests": ["th:GadtConSigs_th_pprint1", "th:QQInQuote", "th:T10734", "th:T10828", "th:T10891"], "suggested_slice_id": "rem-ts-th-fail-compile-normal", "testsuite_subdir": "th"}
@@ -924,35 +889,28 @@ SKIPPED/BLOCKED counts as neither fixed nor eliminated.
 - `ts-cluster-optasm-numeric-fail-compile-timeout`: {"affected_count": 66, "facet": "jvm-temurin/optasm", "failure_status": "FAIL:COMPILE_TIMEOUT", "latest_run_id": "matrix:5bcaed6c36:jvm-temurin:optasm", "sample_tests": ["numeric/should_run:CarryOverflow", "numeric/should_run:FloatFnInverses", "numeric/should_run:IntegerToFloat", "numeric/should_run:NumDecimals", "numeric/should_run:T10011"], "suggested_slice_id": "rem-ts-numeric-fail-compile-timeout-optasm", "testsuite_subdir": "numeric"}
 - `ts-cluster-optasm-th-fail-compile-timeout`: {"affected_count": 70, "facet": "jvm-temurin/optasm", "failure_status": "FAIL:COMPILE_TIMEOUT", "latest_run_id": "matrix:5bcaed6c36:jvm-temurin:optasm", "sample_tests": ["th/overloaded:TH_overloaded_csp", "th/overloaded:TH_overloaded_extract", "th:Lift_ByteArray", "th:T10620", "th:T10697_decided_1"], "suggested_slice_id": "rem-ts-th-fail-compile-timeout", "testsuite_subdir": "th"}
 - `ts-cluster-optasm-typecheck-fail-compile-timeout`: {"affected_count": 136, "facet": "jvm-temurin/optasm", "failure_status": "FAIL:COMPILE_TIMEOUT", "latest_run_id": "matrix:5bcaed6c36:jvm-temurin:optasm", "sample_tests": ["typecheck/should_compile:T17343", "typecheck/should_compile:tc159", "typecheck/should_fail:tcfail149", "typecheck/should_run:DefaultExceptionContext", "typecheck/should_run:Defer01"], "suggested_slice_id": "rem-ts-typecheck-fail-compile-timeout", "testsuite_subdir": "typecheck"}
-- `perf-nofib-outlier-simple`: {"benchmark": "simple", "category": "spectral", "jvm_ms": 5026.421, "latest_snapshot": "2026-11-25-post-wave40-darwin4", "native_ms": 88.223, "ratio": 56.9740430499983}
-- `perf-nofib-outlier-fluid`: {"benchmark": "fluid", "category": "real", "jvm_ms": 3976.177, "latest_snapshot": "2026-11-25-post-wave40-darwin4", "native_ms": 72.148, "ratio": 55.11139601929368}
-- `perf-nofib-outlier-anna`: {"benchmark": "anna", "category": "real", "jvm_ms": 4961.507, "latest_snapshot": "2026-11-25-post-wave40-darwin4", "native_ms": 97.439, "ratio": 50.91910836523363}
-- `perf-nofib-outlier-puzzle`: {"benchmark": "puzzle", "category": "spectral", "jvm_ms": 4664.678, "latest_snapshot": "2026-11-25-post-wave40-darwin4", "native_ms": 118.912, "ratio": 39.227983719052745}
-- `perf-nofib-outlier-hidden`: {"benchmark": "hidden", "category": "real", "jvm_ms": 3550.319, "latest_snapshot": "2026-11-25-post-wave40-darwin4", "native_ms": 91.127, "ratio": 38.96012158855224}
-- `perf-nofib-outlier-paraffins`: {"benchmark": "paraffins", "category": "imaginary", "jvm_ms": 2565.139, "latest_snapshot": "2026-11-25-post-wave40-darwin4", "native_ms": 69.707, "ratio": 36.79887242314259}
-- `perf-nofib-outlier-hartel-nucleic2`: {"benchmark": "hartel/nucleic2", "category": "spectral", "jvm_ms": 3458.16, "latest_snapshot": "2026-11-25-post-wave40-darwin4", "native_ms": 94.687, "ratio": 36.522014637701055}
-- `perf-nofib-outlier-gg`: {"benchmark": "gg", "category": "real", "jvm_ms": 2403.258, "latest_snapshot": "2026-11-25-post-wave40-darwin4", "native_ms": 70.918, "ratio": 33.88784229673707}
-- `perf-nofib-outlier-rewrite`: {"benchmark": "rewrite", "category": "spectral", "jvm_ms": 2549.454, "latest_snapshot": "2026-11-25-post-wave40-darwin4", "native_ms": 75.243, "ratio": 33.88293927674336}
-- `perf-nofib-outlier-mandel2`: {"benchmark": "mandel2", "category": "spectral", "jvm_ms": 983.463, "latest_snapshot": "2026-11-25-post-wave40-darwin4", "native_ms": 30.001, "ratio": 32.78100729975667}
-- `perf-nofib-outlier-pic`: {"benchmark": "pic", "category": "real", "jvm_ms": 3070.1, "latest_snapshot": "2026-11-25-post-wave40-darwin4", "native_ms": 95.317, "ratio": 32.209364541477385}
-- `perf-nofib-outlier-life`: {"benchmark": "life", "category": "spectral", "jvm_ms": 2011.052, "latest_snapshot": "2026-11-25-post-wave40-darwin4", "native_ms": 64.676, "ratio": 31.094254437503864}
-- `perf-nofib-outlier-hartel-sched`: {"benchmark": "hartel/sched", "category": "spectral", "jvm_ms": 2456.712, "latest_snapshot": "2026-11-25-post-wave40-darwin4", "native_ms": 79.479, "ratio": 30.910202695051524}
-- `perf-nofib-outlier-dom-lt`: {"benchmark": "dom-lt", "category": "spectral", "jvm_ms": 4525.225, "latest_snapshot": "2026-11-25-post-wave40-darwin4", "native_ms": 146.737, "ratio": 30.839018107225858}
-- `perf-nofib-outlier-infer`: {"benchmark": "infer", "category": "real", "jvm_ms": 2440.914, "latest_snapshot": "2026-11-25-post-wave40-darwin4", "native_ms": 79.498, "ratio": 30.70409318473421}
-- `perf-suite-outlier-exception-catch-unwind-sync`: {"cell": "exception-catch-unwind:sync", "jvm_warm_ms": 82.41605388333333, "latest_snapshot": "2026-11-25-post-wave40-darwin4", "native_warm_ms": 6.089533333333333, "warm_ratio": 13.593479512639686}
-- `perf-suite-outlier-integer-divmod-default`: {"cell": "integer-divmod:default", "jvm_warm_ms": 16.956122900000004, "latest_snapshot": "2026-11-25-post-wave40-darwin4", "native_warm_ms": 1.3617111111111113, "warm_ratio": 12.3766715907417}
-- `perf-suite-outlier-exception-catch-unwind-async`: {"cell": "exception-catch-unwind:async", "jvm_warm_ms": 7.288937505555555, "latest_snapshot": "2026-11-25-post-wave40-darwin4", "native_warm_ms": 0.6366333333333334, "warm_ratio": 11.56986886451751}
-- `perf-suite-outlier-bignum-arith-show-arith`: {"cell": "bignum-arith-show:arith", "jvm_warm_ms": 0.07678912222222223, "latest_snapshot": "2026-11-25-post-wave40-darwin4", "native_warm_ms": 0.007727777777777778, "warm_ratio": 10.447711357215843}
-- `perf-suite-outlier-stm-contended-bank-default`: {"cell": "stm-contended-bank:default", "jvm_warm_ms": 3.120451822222222, "latest_snapshot": "2026-11-25-post-wave40-darwin4", "native_warm_ms": 0.4108888888888889, "warm_ratio": 7.5720449471964875}
-- `perf-suite-outlier-bignum-arith-show-show`: {"cell": "bignum-arith-show:show", "jvm_warm_ms": 0.10681409444444445, "latest_snapshot": "2026-11-25-post-wave40-darwin4", "native_warm_ms": 0.015233333333333333, "warm_ratio": 6.994777501337341}
-- `perf-suite-outlier-rb-tree-map-default`: {"cell": "rb-tree-map:default", "jvm_warm_ms": 23.456721605555554, "latest_snapshot": "2026-11-25-post-wave40-darwin4", "native_warm_ms": 3.6103833333333335, "warm_ratio": 6.533068257902829}
-- `perf-suite-outlier-mvar-pingpong-default`: {"cell": "mvar-pingpong:default", "jvm_warm_ms": 4.405348355555556, "latest_snapshot": "2026-11-25-post-wave40-darwin4", "native_warm_ms": 0.7187055555555555, "warm_ratio": 6.088049994712798}
-- `perf-suite-outlier-atomic-primops-cas-default`: {"cell": "atomic-primops-cas:default", "jvm_warm_ms": 2.9109819055555555, "latest_snapshot": "2026-11-25-post-wave40-darwin4", "native_warm_ms": 0.6630777777777778, "warm_ratio": 4.4473056342814274}
-- `perf-suite-outlier-exception-catch-unwind-cancel-o0`: {"cell": "exception-catch-unwind:cancel-O0", "jvm_warm_ms": 4.6900513777777775, "latest_snapshot": "2026-11-25-post-wave40-darwin4", "native_warm_ms": 1.1477166666666667, "warm_ratio": 4.065530255548704}
-- `perf-suite-outlier-thread-ring-default`: {"cell": "thread-ring:default", "jvm_warm_ms": 9.701981705555557, "latest_snapshot": "2026-11-25-post-wave40-darwin4", "native_warm_ms": 2.8432666666666666, "warm_ratio": 3.3934099078105424}
-- `perf-suite-outlier-ffi-downcall-upcall-foreignptr-finalize`: {"cell": "ffi-downcall-upcall:foreignptr-finalize", "jvm_warm_ms": 0.15860813888888892, "latest_snapshot": "2026-11-25-post-wave40-darwin4", "native_warm_ms": 0.051666666666666666, "warm_ratio": 3.2857424793201986}
-- `perf-suite-outlier-higher-order-pap-opaque-pap`: {"cell": "higher-order-pap:opaque-pap", "jvm_warm_ms": 0.8280937888888888, "latest_snapshot": "2026-11-25-post-wave40-darwin4", "native_warm_ms": 0.32095555555555555, "warm_ratio": 2.5776548371503174}
-- `perf-suite-outlier-ffi-downcall-upcall-unsafe-downcall`: {"cell": "ffi-downcall-upcall:unsafe-downcall", "jvm_warm_ms": 0.11784093888888889, "latest_snapshot": "2026-11-25-post-wave40-darwin4", "native_warm_ms": 0.0507, "warm_ratio": 2.488402676453753}
-- `perf-suite-outlier-tak-default`: {"cell": "tak:default", "jvm_warm_ms": 0.26244881666666664, "latest_snapshot": "2026-11-25-post-wave40-darwin4", "native_warm_ms": 0.11495, "warm_ratio": 2.42081749443394}
-- `perf-suite-outlier-bytestring-builder-binary-default`: {"cell": "bytestring-builder-binary:default", "jvm_warm_ms": 18.746355372222222, "latest_snapshot": "2026-11-25-post-wave40-darwin4", "native_warm_ms": 8.318772222222224, "warm_ratio": 2.2346081745344044}
-- `perf-suite-outlier-higher-order-pap-fusion`: {"cell": "higher-order-pap:fusion", "jvm_warm_ms": 0.7654211, "latest_snapshot": "2026-11-25-post-wave40-darwin4", "native_warm_ms": 0.3485611111111111, "warm_ratio": 2.127522201661987}
+- `perf-nofib-outlier-sphere`: {"benchmark": "sphere", "category": "spectral", "jvm_ms": 4306.492, "latest_snapshot": "2026-11-29-post-wave43-darwin3", "native_ms": 90.61, "ratio": 47.527778390906086}
+- `perf-nofib-outlier-anna`: {"benchmark": "anna", "category": "real", "jvm_ms": 8741.586, "latest_snapshot": "2026-11-29-post-wave43-darwin3", "native_ms": 188.892, "ratio": 46.27822247633568}
+- `perf-nofib-outlier-simple`: {"benchmark": "simple", "category": "spectral", "jvm_ms": 5219.218, "latest_snapshot": "2026-11-29-post-wave43-darwin3", "native_ms": 112.791, "ratio": 46.27335514358415}
+- `perf-nofib-outlier-fluid`: {"benchmark": "fluid", "category": "real", "jvm_ms": 4230.127, "latest_snapshot": "2026-11-29-post-wave43-darwin3", "native_ms": 94.595, "ratio": 44.71829377874095}
+- `perf-nofib-outlier-cacheprof`: {"benchmark": "cacheprof", "category": "real", "jvm_ms": 3335.447, "latest_snapshot": "2026-11-29-post-wave43-darwin3", "native_ms": 82.525, "ratio": 40.41741290518025}
+- `perf-nofib-outlier-hartel-event`: {"benchmark": "hartel/event", "category": "spectral", "jvm_ms": 3663.473, "latest_snapshot": "2026-11-29-post-wave43-darwin3", "native_ms": 96.874, "ratio": 37.81688585172492}
+- `perf-nofib-outlier-prolog`: {"benchmark": "prolog", "category": "real", "jvm_ms": 3100.686, "latest_snapshot": "2026-11-29-post-wave43-darwin3", "native_ms": 83.066, "ratio": 37.327980160354414}
+- `perf-nofib-outlier-paraffins`: {"benchmark": "paraffins", "category": "imaginary", "jvm_ms": 2849.845, "latest_snapshot": "2026-11-29-post-wave43-darwin3", "native_ms": 77.604, "ratio": 36.722913767331576}
+- `perf-nofib-outlier-mate`: {"benchmark": "mate", "category": "spectral", "jvm_ms": 2296.518, "latest_snapshot": "2026-11-29-post-wave43-darwin3", "native_ms": 62.61, "ratio": 36.67973167225683}
+- `perf-nofib-outlier-hidden`: {"benchmark": "hidden", "category": "real", "jvm_ms": 3719.153, "latest_snapshot": "2026-11-29-post-wave43-darwin3", "native_ms": 101.632, "ratio": 36.59431084697733}
+- `perf-nofib-outlier-parser`: {"benchmark": "parser", "category": "real", "jvm_ms": 2812.826, "latest_snapshot": "2026-11-29-post-wave43-darwin3", "native_ms": 77.32, "ratio": 36.3790222452147}
+- `perf-nofib-outlier-life`: {"benchmark": "life", "category": "spectral", "jvm_ms": 2352.207, "latest_snapshot": "2026-11-29-post-wave43-darwin3", "native_ms": 64.957, "ratio": 36.211755469002576}
+- `perf-nofib-outlier-hpg`: {"benchmark": "hpg", "category": "real", "jvm_ms": 3346.14, "latest_snapshot": "2026-11-29-post-wave43-darwin3", "native_ms": 93.924, "ratio": 35.626038073335884}
+- `perf-nofib-outlier-lift`: {"benchmark": "lift", "category": "real", "jvm_ms": 2750.475, "latest_snapshot": "2026-11-29-post-wave43-darwin3", "native_ms": 77.802, "ratio": 35.35224030230585}
+- `perf-nofib-outlier-scs`: {"benchmark": "scs", "category": "real", "jvm_ms": 3427.868, "latest_snapshot": "2026-11-29-post-wave43-darwin3", "native_ms": 98.858, "ratio": 34.67466467053754}
+- `perf-suite-outlier-integer-divmod-default`: {"cell": "integer-divmod:default", "jvm_warm_ms": 18.346964594444444, "latest_snapshot": "2026-11-29-post-wave43-darwin3", "native_warm_ms": 1.3716444444444444, "warm_ratio": 13.258221489038629}
+- `perf-suite-outlier-bignum-arith-show-arith`: {"cell": "bignum-arith-show:arith", "jvm_warm_ms": 0.06276683888888888, "latest_snapshot": "2026-11-29-post-wave43-darwin3", "native_warm_ms": 0.007416666666666667, "warm_ratio": 8.98497269110292}
+- `perf-suite-outlier-stm-contended-bank-default`: {"cell": "stm-contended-bank:default", "jvm_warm_ms": 2.8423749444444444, "latest_snapshot": "2026-11-29-post-wave43-darwin3", "native_warm_ms": 0.46321666666666667, "warm_ratio": 6.427153087320804}
+- `perf-suite-outlier-mvar-pingpong-default`: {"cell": "mvar-pingpong:default", "jvm_warm_ms": 4.5645009611111105, "latest_snapshot": "2026-11-29-post-wave43-darwin3", "native_warm_ms": 0.7548722222222222, "warm_ratio": 6.2986839174998295}
+- `perf-suite-outlier-bignum-arith-show-show`: {"cell": "bignum-arith-show:show", "jvm_warm_ms": 0.096616, "latest_snapshot": "2026-11-29-post-wave43-darwin3", "native_warm_ms": 0.018283333333333332, "warm_ratio": 5.920132604760444}
+- `perf-suite-outlier-atomic-primops-cas-default`: {"cell": "atomic-primops-cas:default", "jvm_warm_ms": 3.244270877777778, "latest_snapshot": "2026-11-29-post-wave43-darwin3", "native_warm_ms": 0.7440166666666667, "warm_ratio": 4.453481678931444}
+- `perf-suite-outlier-thread-ring-default`: {"cell": "thread-ring:default", "jvm_warm_ms": 10.10285301111111, "latest_snapshot": "2026-11-29-post-wave43-darwin3", "native_warm_ms": 2.9840055555555556, "warm_ratio": 3.368937033118568}
+- `perf-suite-outlier-ffi-downcall-upcall-foreignptr-finalize`: {"cell": "ffi-downcall-upcall:foreignptr-finalize", "jvm_warm_ms": 0.1451845111111111, "latest_snapshot": "2026-11-29-post-wave43-darwin3", "native_warm_ms": 0.04881111111111112, "warm_ratio": 3.182487963216809}
+- `perf-suite-outlier-ffi-downcall-upcall-unsafe-downcall`: {"cell": "ffi-downcall-upcall:unsafe-downcall", "jvm_warm_ms": 0.11839145, "latest_snapshot": "2026-11-29-post-wave43-darwin3", "native_warm_ms": 0.04356111111111111, "warm_ratio": 2.741507252142412}
+- `perf-suite-outlier-primes-default`: {"cell": "primes:default", "jvm_warm_ms": 1.163023627777778, "latest_snapshot": "2026-11-29-post-wave43-darwin3", "native_warm_ms": 0.5223444444444444, "warm_ratio": 2.3340752265362985}
