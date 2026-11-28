@@ -331,7 +331,8 @@
         "pixel-rts-rtsopts-link: demo-highlights-build -rtsopts linkage + rts/T25198 heap-cap triad (1e8089928, est 45m / actual 45m, 2026-11-28)",
         "pixel-validator-perf: Validator SHA-256 content memo (10s->73ms) + Structure fast path (b0dc217e2, est 60m / actual 10m, 2026-11-28)",
         "pixel-compiler-cold-latency: parallel module pipeline in Compiler Main.java ~16s->~10s (02fb6c195, est 60m / actual 28m, 2026-11-28)",
-        "pixel-o2-rename-shlex: shell-aware shlex.split hc tokenization in matrix runner (34fd95615, est 45m / actual 23m, 2026-11-28)"
+        "pixel-o2-rename-shlex: shell-aware shlex.split hc tokenization in matrix runner (34fd95615, est 45m / actual 23m, 2026-11-28)",
+        "pixel-th-pruning-collapse: Admission refusal body-ref union + :Main.main entry root seeding across th/ link-lane (9bad2af8e, est 45m / actual 53m, 2026-11-28)"
       ],
       "engine_pct": 99,
       "evidence": "dynamic: enriched live from docs/reports/testsuite-pixel-normal.json",

@@ -35,13 +35,13 @@
     ]
   },
   "summary": {
-    "total": 382,
+    "total": 381,
     "keep-user": 46,
     "keep-diagnostic": 78,
     "retire-commit-default": 42,
-    "retire-dead": 216,
+    "retire-dead": 215,
     "sysprop": 95,
-    "env": 273,
+    "env": 272,
     "compiler-flag": 14
   },
   "flags": [
@@ -8453,34 +8453,6 @@
       ]
     },
     {
-      "name": "GHC_JVM_LIBDIR",
-      "kind": "env",
-      "bucket": "retire-dead",
-      "rationale": "Unread in production: referenced only in tests/Makefile or via bare mentions with no production reader. Delete the lookup/plumbing.",
-      "default": "unset",
-      "production_reads": 0,
-      "production_mentions": 0,
-      "test_refs": 2,
-      "override_refs": 0,
-      "hot_reads": 0,
-      "first_hot_read": "",
-      "values_seen": [],
-      "defining": [
-        {
-          "file": "tests/foundation/test_p3_o2_rename_cluster_triad.py",
-          "line": 90,
-          "role": "mention",
-          "detail": "mention"
-        },
-        {
-          "file": "tests/foundation/test_p3_o2_rename_cluster_triad.py",
-          "line": 148,
-          "role": "mention",
-          "detail": "mention"
-        }
-      ]
-    },
-    {
       "name": "GHC_JVM_LIST_THREADS_INSTALL_HOME",
       "kind": "env",
       "bucket": "retire-dead",
@@ -15378,7 +15350,7 @@
       "default": "unset",
       "production_reads": 2,
       "production_mentions": 2,
-      "test_refs": 35,
+      "test_refs": 36,
       "override_refs": 1,
       "hot_reads": 0,
       "first_hot_read": "",
@@ -15549,6 +15521,12 @@
         {
           "file": "tests/foundation/test_p3_o2_simplcore_triad.py",
           "line": 86,
+          "role": "mention",
+          "detail": "mention"
+        },
+        {
+          "file": "tests/foundation/test_p3_th_cluster_triad.py",
+          "line": 108,
           "role": "mention",
           "detail": "mention"
         },
@@ -17287,30 +17265,30 @@
       "test_refs": 477,
       "override_refs": 297,
       "hot_reads": 66,
-      "first_hot_read": "jvm/compiler/src/ghcjvm/compiler/Admission.java:1630",
+      "first_hot_read": "jvm/compiler/src/ghcjvm/compiler/Admission.java:1756",
       "values_seen": [],
       "defining": [
         {
           "file": "jvm/compiler/src/ghcjvm/compiler/Admission.java",
-          "line": 1630,
+          "line": 1756,
           "role": "read",
           "detail": "Boolean.getBoolean=false"
         },
         {
           "file": "jvm/compiler/src/ghcjvm/compiler/Admission.java",
-          "line": 1706,
+          "line": 1832,
           "role": "read",
           "detail": "Boolean.getBoolean=false"
         },
         {
           "file": "jvm/compiler/src/ghcjvm/compiler/Admission.java",
-          "line": 2081,
+          "line": 2207,
           "role": "read",
           "detail": "Boolean.getBoolean=false"
         },
         {
           "file": "jvm/compiler/src/ghcjvm/compiler/Admission.java",
-          "line": 3977,
+          "line": 4103,
           "role": "read",
           "detail": "Boolean.getBoolean=false"
         },

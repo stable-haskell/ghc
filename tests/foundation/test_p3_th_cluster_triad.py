@@ -358,7 +358,7 @@ def _assembly_lane(work, prog, out_name="final.jar", timeout_s=300):
          "--program", str(prog), "--program", str(BOOT_ARCHIVE),
          "--rts", str(REPO / ".build/jvm/rts"),
          "--dep", str(BCPROV),
-         "--native", str(REPO / ".build/native-cli"),
+         "--native", str(BOOT / "native"),
          "--licenses", str(BOOT / "licenses"), "--out", str(out)],
         str(REPO), timeout_s)
     return rc, stdout, stderr, out

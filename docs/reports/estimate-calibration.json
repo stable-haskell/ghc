@@ -1482,6 +1482,19 @@
       "started_at": "2026-11-28T18:56:32+09:00",
       "status": "completed",
       "track_id": "mstg-multibackend"
+    },
+    {
+      "actual_min": 53,
+      "completed_at": "2026-11-28T19:44:44+09:00",
+      "delta_min": 8,
+      "est_min": 45,
+      "notes": "Fix admitBind refusal pruning & :Main.main entry roots in Admission+Main + 12/12 triad (9bad2af8e)",
+      "ratio": 1.18,
+      "resource_class": "M",
+      "slice_id": "pixel-th-pruning-collapse",
+      "started_at": "2026-11-28T18:51:24+09:00",
+      "status": "completed",
+      "track_id": "testsuite-pixel"
     }
   ],
   "schema": "estimate-calibration.v1"
