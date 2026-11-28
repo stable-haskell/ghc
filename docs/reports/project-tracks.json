@@ -349,7 +349,10 @@
         "pixel-concurrent-o2-admission-cache: cache defined-key universe across Admission refused verdicts + concurrent O2 triad (9eaa4b32d, est 45m / actual 50m, 2026-11-28)",
         "pixel-rename-compile-multiroot: remediate rename FAIL:COMPILE multi-root cluster + triad (646f821ff, est 45m / actual 30m, 2026-11-28)",
         "upstream-runtests-8variants: wire upstream runtests.py + ingest --from-runtests across 8 variants + triad (e47527cba, est 45m / actual 13m, 2026-11-28)",
-        "target-wrapper-temurin-graal: ghc_testsuite_target_wrapper Temurin/Graal extensionless JAR support + triad (6c3dc6c08, est 45m / actual 17m, 2026-11-28)"
+        "target-wrapper-temurin-graal: ghc_testsuite_target_wrapper Temurin/Graal extensionless JAR support + triad (6c3dc6c08, est 45m / actual 17m, 2026-11-28)",
+        "pixel-desugar-streamfold-o2: hoist StreamFoldFusionPass setup + deSugar/codeGen -O2 triad (2c2c03c24, est 45m / actual 19m, 2026-11-28)",
+        "retire-legacy-custom-runner: retire custom run_full_testsuite_matrix CLI runner (INV-QUAL-006) + triad (c31086938, est 45m / actual 26m, 2026-11-29)",
+        "upstream-runtests-ways-e2e: ghc_testsuite_run ways (normal/opt/O2) + target_wrapper + triad (c6d2ea162, est 45m / actual 27m, 2026-11-29)"
       ],
       "engine_pct": 99,
       "evidence": "dynamic: enriched live from docs/reports/testsuite-pixel-normal.json",
@@ -481,7 +484,8 @@
         "stackage-w6-readdir-codepoint: StackageFfiShims code-point readdir order + Wave-2 corpus + triad (67c26c4c0, est 45m / actual 42m, 2026-11-28)",
         "stackage-w5a-ghc-paths-defines: StackageBuilder ghc-paths -DGHC_PATHS_* configure defines + 51/51 W5A tests (307d7da39, est 45m / actual 39m, 2026-11-28)",
         "stackage-w6-tasty-counts: fix parse_framework_summary tasty failure-line counts + Wave-3 corpus + triad (047694358, est 45m / actual 30m, 2026-11-28)",
-        "stackage-w5b-internal-sublib: fold internal sublibraries into one build unit (attoparsec unblocked) + 5/5 triad (fabe7d2b2, est 45m / actual 38m, 2026-11-28)"
+        "stackage-w5b-internal-sublib: fold internal sublibraries into one build unit (attoparsec unblocked) + 5/5 triad (fabe7d2b2, est 45m / actual 38m, 2026-11-28)",
+        "stackage-w6-wave4-norm: Wave-4 normalization + 26-test triad (b0b6e498c, est 45m / actual 25m, 2026-11-28)"
       ],
       "engine_pct": 99,
       "evidence": "Wave 4 exitcode-stdio-1.0 differential runner landed + stackage-ffi shims",
@@ -902,8 +906,8 @@
       "short_title": "NCG & Image Writer Depth",
       "status": "ACTIVE",
       "priority": "P2",
-      "engine_pct": 85,
-      "prod_pct": 75,
+      "engine_pct": 94,
+      "prod_pct": 88,
       "depends_on": [
         "done-direct-native-images",
         "cas-declscc"
@@ -919,7 +923,8 @@
         "AArch64 NCG S6-8: eh_frame CFA, crypto/SVE, Darwin/ELF TLS, PAC/BTI signing, chained-fixup GOT stubs (d01cf3ee7)",
         "s390x NCG S8-10: variadic prologue, packed SIMD/FMA, stack-clash probes, dynamic CFA, TLS GD/LD relaxation (dfdb1c324)",
         "PowerPC64 NCG S11: ELFv2 dynamic PLT calls, GD/IE TLS, GNU IFUNC resolvers (bb8a87647)",
-        "image-writer: Universal/Fat Mach-O + DWARFv5 .debug_line/.debug_aranges, LC_SYMTAB, ELF .gnu.hash, PE CODEVIEW (aa03e8ad4)"
+        "image-writer: Universal/Fat Mach-O + DWARFv5 .debug_line/.debug_aranges, LC_SYMTAB, ELF .gnu.hash, PE CODEVIEW (aa03e8ad4)",
+        "ncg-armv6-32bit: ARMv6 32-bit NCG legality guard, VFPv2 lowering, ELF32 + check-armv6-ncg triad (02ac1bce3, est 45m / actual 26m, 2026-11-28)"
       ],
       "missing_to_100": [
         {
@@ -928,14 +933,6 @@
           "state": "IN_FLIGHT",
           "resource_class": "M",
           "est_min": 35,
-          "dep": "none"
-        },
-        {
-          "id": "ncg-armv6-32bit",
-          "title": "ARMv6 (32-bit ARM) Native Code Generator (stable-haskell/ghc#198)",
-          "state": "READY_PARALLEL",
-          "resource_class": "M",
-          "est_min": 45,
           "dep": "none"
         }
       ],
@@ -1024,7 +1021,8 @@
         "Slice 17: Canonical trained-dictionary compression, bomb ceiling & corrupt-stream fuzz (93fa7be10)",
         "DeclSCC Slice 13: 1,000-module Stackage-scale SCC/backpack replay + .hie symbol cache (51384b393)",
         "relocatable-dbroot-unit-stores: ${dbroot}-relocatable unit stores & bootlib metadata + triad (4058aef69, est 45m / actual 10m, 2026-11-28)",
-        "reproducible-jn-determinism: honor --jobs canonical parallel wave checker (-N8 == -N1 digests) + triad (03d0eb5ec, est 60m / actual 37m, 2026-11-28)"
+        "reproducible-jn-determinism: honor --jobs canonical parallel wave checker (-N8 == -N1 digests) + triad (03d0eb5ec, est 60m / actual 37m, 2026-11-28)",
+        "reproducible-pkgcas-jn: wire -jN deterministic emission into PkgCasBundle & DeclSccCachePar + triad (71c251705, est 45m / actual 22m, 2026-11-28)"
       ],
       "missing_to_100": [
         {
