@@ -14541,6 +14541,12 @@ final class Codegen {
     if (!own && emitIntegerCallSite(f, top, callee, vals, k, m)) {
       return;
     }
+    // Exact-arithmetic Ratio worker call sites
+    // (ghc-internal:GHC.Internal.Real $w$sreduce/$w$s%/$w$s$c+) with a
+    // RealFastOps medium path (pure-limb GCD/division, no inline loop).
+    if (!own && emitRealCallSite(f, top, callee, vals, k, m)) {
+      return;
+    }
     // Wave 32D Pillar 2: saturated known-external Word bit-manipulation
     // call sites (ghc-internal:GHC.Internal.Word) with an inline Con.W1
     // fast path (evaluated thunks unwrap, miss falls back to the import).
@@ -16580,6 +16586,8 @@ final class Codegen {
       CD_Object, CD_INFO, CD_INFO, CD_INFO);
   static final MethodTypeDesc MT_IFAST_UNARY = MethodTypeDesc.of(CD_CON, CD_FIBER, CD_int,
       CD_Object, CD_INFO, CD_INFO, CD_INFO);
+  static final MethodTypeDesc MT_IFAST_GCD = MethodTypeDesc.of(CD_CON, CD_FIBER,
+      CD_Object, CD_Object, CD_INFO, CD_INFO, CD_INFO);
   static final MethodTypeDesc MT_IFAST_FROMWORD =
       MethodTypeDesc.of(CD_CON, CD_FIBER, CD_long, CD_INFO, CD_INFO);
 
@@ -16810,6 +16818,18 @@ final class Codegen {
           cb.labelBinding(doneBC);
         }
         deliver(List.of(new Val(outWord, null)), k, m);
+      } else if (bin == IntegerCallSiteIntrinsic.GCD) {
+        // Total operator with no inline loop: both the IS×IS shape (pure
+        // 64-bit binary GCD) and the wide shape (pure-limb delegation)
+        // run the IntegerFastOps medium path. The IS guards above already
+        // validated the fast shape; a guard miss jumps straight to the
+        // same medium path. Without IP/IN descriptors the medium path
+        // cannot pack wide results, so fail closed to the normal call.
+        if (hasIPIN) {
+          cb.goto_(mediumBC);
+        } else {
+          cb.goto_(slow);
+        }
       } else {
         Local r = m.alloc(false);
         cb.lload(ta.slot());
@@ -17488,8 +17508,160 @@ final class Codegen {
    * done}, a helper miss (unevaluated argument, zero divisor, foreign box)
    * jumps to {@code slow}. Every path leaves an empty stack at its jump.
    */
+  static final ClassDesc CD_REALFASTOPS = ClassDesc.of("ghcjvm.rts.RealFastOps");
+  static final MethodTypeDesc MT_REAL_PAIR2 = MethodTypeDesc.of(CD_boolean, CD_FIBER,
+      CD_Object, CD_Object, CD_INFO, CD_INFO, CD_INFO);
+  static final MethodTypeDesc MT_REAL_PAIR4 = MethodTypeDesc.of(CD_boolean, CD_FIBER,
+      CD_Object, CD_Object, CD_Object, CD_Object, CD_INFO, CD_INFO, CD_INFO);
+
+  /**
+   * Saturated known-external {@code Ratio} worker call sites ({@code
+   * ghc-internal:GHC.Internal.Real} {@code $w$sreduce} / {@code $w$s%} at 2
+   * lifted args, {@code $w$s$c+} at 4). The worker bodies run in {@link
+   * ghcjvm.rts.RealFastOps} (pure-limb GCD/division, zero {@code
+   * BigInteger} on small shapes); any decline (unevaluated argument,
+   * invalid shape, {@code d == 0} normalization failure) falls back to the
+   * normal imported call, so forcing order, {@code divZeroError}, and
+   * canonical packing stay bit-identical. The pair joins {@code knownWhnf}
+   * and is delivered inline. Fail-closed: any shape surprise returns false
+   * and the normal path runs unchanged.
+   */
+  private boolean emitRealCallSite(Ident f, Admission.Top top, Closure callee, List<Val> vals,
+      Cont k, Method m) throws Failure {
+    if (callSiteForkDeclined(k, m)) {
+      return false;
+    }
+    int rop = IntegerCallSiteIntrinsic.realOp(f);
+    if (rop < 0) {
+      return false;
+    }
+    if (vals.size() != IntegerCallSiteIntrinsic.realArity(rop)) {
+      return false;
+    }
+    if (k instanceof Tail) {
+      return false;
+    }
+    List<Rep> pairResults;
+    try {
+      pairResults = valueReps(k);
+    } catch (Failure e) {
+      return false;
+    }
+    if (pairResults.size() != 2 || pairResults.get(0).kind() != Rep.Kind.LIFTED
+        || pairResults.get(1).kind() != Rep.Kind.LIFTED) {
+      return false;
+    }
+    if (!ghcjvm.rts.Info.isNoPrompts()) {
+      return false;
+    }
+    if (!ImportDirectLowering.isImportBootstrapDoc(doc)) {
+      return false;
+    }
+    if (m.next > 256) {
+      return false;
+    }
+    Constructor isCon = null;
+    Constructor ipCon = null;
+    Constructor inCon = null;
+    for (Constructor c : doc.constructors().values()) {
+      if ("ghc-internal".equals(c.id().unit())
+          && "GHC.Internal.Bignum.Integer".equals(c.id().module())
+          && "d".equals(c.id().ns())) {
+        if ("IS".equals(c.id().name())) {
+          isCon = c;
+        } else if ("IP".equals(c.id().name())) {
+          ipCon = c;
+        } else if ("IN".equals(c.id().name())) {
+          inCon = c;
+        }
+      }
+    }
+    if (isCon == null || ipCon == null || inCon == null) {
+      return false;
+    }
+    CodeBuilder cb = m.cb;
+    int ci = cons.computeIfAbsent(isCon.id().key(), x -> cons.size());
+    int cip = cons.computeIfAbsent(ipCon.id().key(), x -> cons.size());
+    int cin = cons.computeIfAbsent(inCon.id().key(), x -> cons.size());
+    Label slow = cb.newLabel();
+    Label done = cb.newLabel();
+    Local infoIS = m.alloc(true);
+    loadConsInfo(isCon.id().unit(), isCon.id().module(), isCon.id().key(), ci, cb);
+    cb.astore(infoIS.slot());
+    Local infoIP = m.alloc(true);
+    loadConsInfo(ipCon.id().unit(), ipCon.id().module(), ipCon.id().key(), cip, cb);
+    cb.astore(infoIP.slot());
+    Local infoIN = m.alloc(true);
+    loadConsInfo(inCon.id().unit(), inCon.id().module(), inCon.id().key(), cin, cb);
+    cb.astore(infoIN.slot());
+    Local outQ = m.alloc(true);
+    Local outR = m.alloc(true);
+    cb.aload(1);
+    for (Val v : vals) {
+      cb.aload(v.local().slot());
+    }
+    cb.aload(infoIS.slot());
+    cb.aload(infoIP.slot());
+    cb.aload(infoIN.slot());
+    String method = switch (rop) {
+      case 0 -> "reducePairToScratch";
+      case 1 -> "percentPairToScratch";
+      case 2 -> "plusPairToScratch";
+      default -> null;
+    };
+    if (method == null) {
+      return false;
+    }
+    cb.invokestatic(CD_REALFASTOPS, method,
+        rop == IntegerCallSiteIntrinsic.REAL_PLUS ? MT_REAL_PAIR4 : MT_REAL_PAIR2);
+    cb.ifeq(slow);
+    cb.aload(1);
+    cb.ldc(0);
+    cb.invokevirtual(CD_FIBER, "takeR", MethodTypeDesc.of(CD_Object, CD_int));
+    cb.astore(outQ.slot());
+    cb.aload(1);
+    cb.ldc(1);
+    cb.invokevirtual(CD_FIBER, "takeR", MethodTypeDesc.of(CD_Object, CD_int));
+    cb.astore(outR.slot());
+    cb.goto_(done);
+    cb.labelBinding(done);
+    m.knownWhnf.add(outQ);
+    m.knownWhnf.add(outR);
+    deliver(List.of(new Val(outQ, null), new Val(outR, null)), k, m);
+    cb.labelBinding(slow);
+    if (k instanceof Tail) {
+      writeArgs(vals, m);
+      setNext(importLoad(f, callee), m);
+      cb.ldc(Abi.CONTINUE);
+      cb.ireturn();
+    } else {
+      if (directCallBudgetOk(callee, vals, k, m) && importDirectShapeOk(vals)) {
+        directImportCallCold(f, callee, vals, k, m);
+      } else {
+        callCold(vals, importLoad(f, callee), k, m);
+      }
+    }
+    return true;
+  }
+
   private void emitIntegerFastBinary(CodeBuilder cb, int bin, Local xa, Local xb, Local out,
       Local infoIS, Local infoIP, Local infoIN, Label slow, Label done, Method m) {
+    if (bin == IntegerCallSiteIntrinsic.GCD) {
+      // Total operator: no inline loop exists, so the medium path IS the
+      // fast path (pure-long GCD on IS×IS, pure-limb delegation wide).
+      cb.aload(1);
+      cb.aload(xa.slot());
+      cb.aload(xb.slot());
+      cb.aload(infoIS.slot());
+      cb.aload(infoIP.slot());
+      cb.aload(infoIN.slot());
+      cb.invokestatic(CD_INTEGERFASTOPS, "evalGcdOrNull", MT_IFAST_GCD);
+      cb.astore(out.slot());
+      cb.aload(out.slot());
+      cb.ifnull(slow);
+      cb.goto_(done);
+      return;
+    }
     cb.aload(1);
     cb.ldc(bin);
     cb.aload(xa.slot());

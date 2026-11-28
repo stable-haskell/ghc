@@ -294,6 +294,10 @@ public final class Loader extends ClassLoader {
       // Wave 33F: synchronous evaluated-IS/IP/IN helpers called by the
       // emitIntegerCallSite medium path (pure Java, no new capabilities).
       "ghcjvm/rts/IntegerFastOps",
+      // Batch 73 Slot 2: synchronous Ratio worker cores called by the
+      // emitRealCallSite medium path (pure-limb GCD/division over BigNatOps
+      // medium legs, BigInteger fallback; pure Java, no new capabilities).
+      "ghcjvm/rts/RealFastOps",
       "ghcjvm/rts/ByteStringPackOps",
       // Wave 23: pure-<init> multi-result return carriers. The outer
       // entry covers exact references; the explicit startsWith rule in

@@ -31,10 +31,10 @@ import java.math.BigInteger;
  * <p>Opcode numbering mirrors {@code ghcjvm.compiler.IntegerCallSiteIntrinsic}
  * (the RTS cannot depend on the compiler): binary {@code ADD=0}, {@code
  * SUB=1}, {@code MUL=2}, {@code XOR=3}, {@code AND=4}, {@code OR=5}, {@code
- * QUOT=6}, {@code REM=7}, {@code DIV=8}, {@code MOD=9}; conversion {@code
- * TO_INT=30}, {@code TO_WORD=31}; unary (compiler-local) {@code negate=0},
- * {@code abs=1}, {@code signum=2}; pair {@code integerQuotRem#=0},
- * {@code integerDivMod#=1}.
+ * QUOT=6}, {@code REM=7}, {@code DIV=8}, {@code MOD=9}, {@code GCD=13};
+ * conversion {@code TO_INT=30}, {@code TO_WORD=31}; unary (compiler-local)
+ * {@code negate=0}, {@code abs=1}, {@code signum=2}; pair {@code
+ * integerQuotRem#=0}, {@code integerDivMod#=1}.
  */
 public final class IntegerFastOps {
   private IntegerFastOps() {}
@@ -50,6 +50,14 @@ public final class IntegerFastOps {
   public static final int REM = 7;
   public static final int DIV = 8;
   public static final int MOD = 9;
+  /**
+   * Evaluated {@code integerGcd} (total: {@code gcd(x, 0) == abs(x)},
+   * {@code gcd(0, 0) == 0}, always non-negative). The result needs no
+   * divisor or overflow guard: the only unrepresentable small result is
+   * {@code 2^63} ({@code gcd(MIN_VALUE, 0)} and {@code gcd(MIN_VALUE,
+   * MIN_VALUE)}), which the wide leg packs as {@code IP}.
+   */
+  public static final int GCD = 13;
 
   /** Conversion opcodes (mirror {@code IntegerCallSiteIntrinsic}). */
   public static final int TO_INT = 30;
@@ -502,6 +510,40 @@ public final class IntegerFastOps {
   private static boolean isExactlyTwoPow63(ByteArray limbs) {
     return effLimbs(limbs, limbs.length() >>> 3) == 1
         && BigNatOps.limbsDirect(limbs)[0] == Long.MIN_VALUE;
+  }
+
+  /**
+   * Evaluated {@code integerGcd}, or {@code null} to run the normal
+   * imported call. Total (never raises, never diverges): {@code gcd(x, 0)
+   * == abs(x)}, {@code gcd(0, 0) == 0}, always non-negative. The small
+   * leg runs a pure 64-bit binary GCD with zero {@link BigInteger}
+   * allocation; either side being {@link Long#MIN_VALUE} (whose magnitude
+   * needs the {@code 2^63} {@code IP} packing) takes the wide leg, which
+   * delegates to {@link BigNatOps#integerGcd} with exact {@code f.r[0]}
+   * restoration (INV-HEAP-002). A decline ({@code null}) on any
+   * unevaluated argument preserves exact lazy forcing order.
+   */
+  public static Con evalGcdOrNull(
+      Fiber f, Object a, Object b, Info isInfo, Info ipInfo, Info inInfo) {
+    Con ca = unwrapValid(a, isInfo, ipInfo, inInfo);
+    Con cb = unwrapValid(b, isInfo, ipInfo, inInfo);
+    if (ca == null || cb == null) {
+      return null;
+    }
+    if (ca.info == isInfo && cb.info == isInfo) {
+      long x = ((Con.W1) ca).w0;
+      long y = ((Con.W1) cb).w0;
+      if (x != Long.MIN_VALUE && y != Long.MIN_VALUE) {
+        long ax = x < 0L ? -x : x;
+        long ay = y < 0L ? -y : y;
+        return BigNatOps.boxIS(f, BigNatOps.gcdWordUnsigned(ax, ay), isInfo);
+      }
+    }
+    Object savedR0 = f.r[0];
+    boolean ok = BigNatOps.integerGcd(f, a, b, isInfo, ipInfo, inInfo);
+    Object res = ok ? f.r[0] : null;
+    f.r[0] = savedR0;
+    return res instanceof Con con ? con : null;
   }
 
   /**

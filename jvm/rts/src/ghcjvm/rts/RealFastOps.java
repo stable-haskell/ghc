@@ -1,0 +1,121 @@
+// SPDX-License-Identifier: Apache-2.0
+package ghcjvm.rts;
+
+/**
+ * Exact-arithmetic {@code Ratio} worker fast paths: the {@code
+ * $w$sreduce} / {@code $w$s%} / {@code $w$s$c+} cores shared by every
+ * {@code Ratio} normalization (and every direct {@code integerGcd} /
+ * {@code %} / {@code +} call) on machine-sized operands.
+ *
+ * <p>Each entry takes evaluated-or-not {@code Integer} operands plus the
+ * {@code IS}/{@code IP}/{@code IN} constructor infos, runs the worker body
+ * with the existing {@link BigNatOps} medium legs (pure-limb Stein GCD,
+ * zero-box short/long Knuth division, {@link BigInteger} fallback), and
+ * reports the unboxed pair through the fiber scratch registers {@code
+ * f.r[0]}, {@code f.r[1]} (the {@code evalPairToScratch} discipline).
+ * {@code false} declines to the normal imported call, which preserves
+ * exact lazy forcing order, {@code divZeroError}, and canonical packing:
+ * any unevaluated argument, any invalid shape, or the {@code d == 0}
+ * normalization failure declines, so the fast path never raises and never
+ * diverges. Forcing order matches each worker unfolding exactly ({@code
+ * reduce}: {@code x} then {@code y}; {@code %}: {@code y} then {@code x};
+ * {@code +}: {@code ww1}, {@code ww}, {@code ww3}, {@code ww2}).
+ */
+public final class RealFastOps {
+  private RealFastOps() {}
+
+  /**
+   * {@code $w$sreduce x y}: {@code d = gcd(x, y)}; declines on {@code d ==
+   * 0} (the slow path raises {@code divZeroError}); otherwise {@code (x
+   * `quot` d, y `quot` d)}.
+   */
+  public static boolean reducePairToScratch(
+      Fiber f, Object x, Object y, Info isInfo, Info ipInfo, Info inInfo) {
+    if (!BigNatOps.integerGcd(f, x, y, isInfo, ipInfo, inInfo)) {
+      return false;
+    }
+    Object d = f.r[0];
+    if (d instanceof Con.W1 w && w.w0 == 0L) {
+      return false;
+    }
+    if (!BigNatOps.integerQuot(f, x, d, isInfo, ipInfo, inInfo)) {
+      return false;
+    }
+    Object qx = f.r[0];
+    if (!BigNatOps.integerQuot(f, y, d, isInfo, ipInfo, inInfo)) {
+      return false;
+    }
+    Object qy = f.r[0];
+    f.r[0] = qx;
+    f.r[1] = qy;
+    return true;
+  }
+
+  /**
+   * {@code $w$s% x y}: {@code reduce (x * signum y) (abs y)} (the sign
+   * product and absolute value use the same medium legs; {@code y == 0}
+   * flows into {@code reduce(0, 0)}, which declines).
+   */
+  public static boolean percentPairToScratch(
+      Fiber f, Object x, Object y, Info isInfo, Info ipInfo, Info inInfo) {
+    if (!BigNatOps.integerAbs(f, y, isInfo, ipInfo, inInfo)) {
+      return false;
+    }
+    Object ay = f.r[0];
+    Con cy = BigNatOps.unwrapEvaluatedCon(y);
+    if (cy == null) {
+      return false;
+    }
+    long s;
+    if (cy instanceof Con.W1 w) {
+      if (w.w0 == 0L) {
+        s = 0L;
+      } else {
+        s = w.w0 > 0L ? 1L : -1L;
+      }
+    } else if (cy.info == ipInfo) {
+      s = 1L;
+    } else if (cy.info == inInfo) {
+      s = -1L;
+    } else {
+      return false;
+    }
+    if (!BigNatOps.integerMul(f, x, BigNatOps.boxIS(f, s, isInfo),
+        isInfo, ipInfo, inInfo)) {
+      return false;
+    }
+    Object sx = f.r[0];
+    return reducePairToScratch(f, sx, ay, isInfo, ipInfo, inInfo);
+  }
+
+  /**
+   * {@code $w$s$c+ ww ww1 ww2 ww3}: {@code reduce (ww1*ww2 + ww3*ww)
+   * (ww*ww2)} with the unfolding's forcing order.
+   */
+  public static boolean plusPairToScratch(Fiber f, Object ww, Object ww1,
+      Object ww2, Object ww3, Info isInfo, Info ipInfo, Info inInfo) {
+    if (BigNatOps.unwrapEvaluatedCon(ww1) == null
+        || BigNatOps.unwrapEvaluatedCon(ww) == null
+        || BigNatOps.unwrapEvaluatedCon(ww3) == null
+        || BigNatOps.unwrapEvaluatedCon(ww2) == null) {
+      return false;
+    }
+    if (!BigNatOps.integerMul(f, ww1, ww2, isInfo, ipInfo, inInfo)) {
+      return false;
+    }
+    Object t1 = f.r[0];
+    if (!BigNatOps.integerMul(f, ww3, ww, isInfo, ipInfo, inInfo)) {
+      return false;
+    }
+    Object t2 = f.r[0];
+    if (!BigNatOps.integerAdd(f, t1, t2, isInfo, ipInfo, inInfo)) {
+      return false;
+    }
+    Object n = f.r[0];
+    if (!BigNatOps.integerMul(f, ww, ww2, isInfo, ipInfo, inInfo)) {
+      return false;
+    }
+    Object d = f.r[0];
+    return reducePairToScratch(f, n, d, isInfo, ipInfo, inInfo);
+  }
+}

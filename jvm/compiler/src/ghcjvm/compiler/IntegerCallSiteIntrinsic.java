@@ -16,6 +16,35 @@ final class IntegerCallSiteIntrinsic {
 
   static final String UNIT = "ghc-internal";
   static final String MODULE = "GHC.Internal.Bignum.Integer";
+  static final String REAL_MODULE = "GHC.Internal.Real";
+
+  /** Exact-arithmetic {@code Ratio} worker operators (pair result). */
+  static final int REAL_REDUCE = 0;
+  static final int REAL_PERCENT = 1;
+  static final int REAL_PLUS = 2;
+
+  /**
+   * Ratio worker opcode for a known-external call, or -1. Matches {@code
+   * $w$sreduce} / {@code $w$s%} (2 lifted {@code Integer} args) and {@code
+   * $w$s$c+} (4 lifted args), all returning {@code (# Integer, Integer #)}.
+   * The unit/module gate keeps user-land same-named functions out.
+   */
+  static int realOp(Jstg.Ident f) {
+    if (f == null || !UNIT.equals(f.unit()) || !REAL_MODULE.equals(f.module())) {
+      return -1;
+    }
+    return switch (f.name()) {
+      case "$w$sreduce" -> REAL_REDUCE;
+      case "$w$s%" -> REAL_PERCENT;
+      case "$w$s$c+" -> REAL_PLUS;
+      default -> -1;
+    };
+  }
+
+  /** Arity of a {@code realOp} opcode (2 for reduce/percent, 4 for plus). */
+  static int realArity(int op) {
+    return op == REAL_PLUS ? 4 : 2;
+  }
 
   /** Binary {@code IS -> IS -> IS} total operators. */
   static final int ADD = 0;
@@ -29,6 +58,13 @@ final class IntegerCallSiteIntrinsic {
   static final int REM = 7;
   static final int DIV = 8;
   static final int MOD = 9;
+  /**
+   * Total {@code Integer -> Integer -> Integer} operator: {@code
+   * integerGcd} is always non-negative, needs no divisor or overflow
+   * guard, and declines (normal imported call) on any unevaluated
+   * argument so lazy forcing order is preserved exactly.
+   */
+  static final int GCD = 13;
   /** Unary construction from an unboxed or boxed value. */
   static final int FROM_INT_SHARP = 10;
   static final int FROM_INT = 11;
@@ -65,6 +101,7 @@ final class IntegerCallSiteIntrinsic {
       case "integerRem" -> REM;
       case "integerDiv" -> DIV;
       case "integerMod" -> MOD;
+      case "integerGcd" -> GCD;
       default -> -1;
     };
   }

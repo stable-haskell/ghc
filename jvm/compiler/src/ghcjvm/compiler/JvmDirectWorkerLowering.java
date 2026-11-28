@@ -349,7 +349,7 @@ final class JvmDirectWorkerLowering {
     }
     return switch (fun.name()) {
       case "integerAdd", "integerSub", "integerMul", "integerMod", "integerQuot", "integerRem",
-          "integerDiv" ->
+          "integerDiv", "integerGcd" ->
         true;
       default -> false;
     };
@@ -8949,6 +8949,7 @@ final class JvmDirectWorkerLowering {
         case "integerQuot" -> "integerQuotDirect";
         case "integerRem" -> "integerRemDirect";
         case "integerDiv" -> "integerDivDirect";
+        case "integerGcd" -> "integerGcdDirect";
         default -> throw new Codegen.Failure("jvmDirect: bad bignum call " + app.fun());
       };
       if (app.args() == null || app.args().size() != 2) {

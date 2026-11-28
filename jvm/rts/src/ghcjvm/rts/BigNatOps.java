@@ -10820,6 +10820,15 @@ public final class BigNatOps {
    * {@code integerGcd}: always non-negative. W11-2 zero-box pure-limb Stein
    * GCD (single-limb word finish); wider shapes keep the BigInteger leg.
    * Refusal (invalid shape) leaves registers and the counter untouched.
+   *
+   * <p>Zero-allocation small leg: two evaluated {@code IS} constructors
+   * (other than {@code Long.MIN_VALUE}, whose magnitude needs the {@code
+   * IP} packing) answer a pure 64-bit binary GCD straight into the
+   * {@code -128..255} box cache. Every exact-arithmetic {@code Ratio}
+   * normalization (and every direct {@code integerGcd} call) on
+   * machine-sized operands takes this leg, including the prebuilt
+   * boot-archive {@code Real} workers, with no call-site or codegen
+   * cooperation required.
    */
   public static boolean integerGcd(
       Fiber f, Object a, Object b, Info infoIS, Info infoIP, Info infoIN) {
@@ -10827,6 +10836,13 @@ public final class BigNatOps {
     Con cb = unwrapEvaluatedCon(b);
     if (!isValidIntCon(ca) || !isValidIntCon(cb)) {
       return false;
+    }
+    if (ca instanceof Con.W1 wa && cb instanceof Con.W1 wb
+        && wa.w0 != Long.MIN_VALUE && wb.w0 != Long.MIN_VALUE) {
+      long x = wa.w0 < 0L ? -wa.w0 : wa.w0;
+      long y = wb.w0 < 0L ? -wb.w0 : wb.w0;
+      f.r[0] = boxIS(f, gcdWordUnsigned(x, y), infoIS);
+      return true;
     }
     int aSign = intSignOfValid(ca);
     int bSign = intSignOfValid(cb);
@@ -10858,6 +10874,80 @@ public final class BigNatOps {
     }
     f.r[0] = packInteger(f, av.gcd(bv), infoIS, infoIP, infoIN);
     return true;
+  }
+
+  /**
+   * {@code integerGcd} register helper for {@code $jvmDirect} speculation;
+   * {@code null} on any decline (unevaluated argument, invalid shape, or an
+   * oversized limb array the pure-limb leg refuses). Bit-for-bit {@link
+   * #integerGcd}: always non-negative, {@code gcd(0, 0) == IS(0)}, {@code
+   * gcd(x, 0) == abs(x)} (the {@code 2^63} magnitude packs as {@code IP}).
+   * The small leg runs the pure 64-bit binary GCD with zero {@link
+   * BigInteger} allocation; the wide leg mirrors {@link #integerGcd}
+   * exactly (zero fast finish, single-limb finish, pure-limb Stein GCD,
+   * {@link BigInteger} fallback) with {@link #chargeDirect} accounting so
+   * allocation-limit semantics match the eager path.
+   */
+  public static Con integerGcdDirect(Fiber f, Object a, Object b) {
+    Con ca = unwrapEvaluatedCon(a);
+    Con cb = unwrapEvaluatedCon(b);
+    if (ca == null || cb == null || !isValidIntCon(ca) || !isValidIntCon(cb)) {
+      return null;
+    }
+    // Small leg needs only IS, so it runs above the three-Info gate.
+    if (isSmallWord(ca) && isSmallWord(cb)) {
+      Info is0 = directInfo(ca, cb, 1);
+      if (is0 == null) {
+        return null;
+      }
+      long x = smallWord(ca);
+      long y = smallWord(cb);
+      if (x != Long.MIN_VALUE && y != Long.MIN_VALUE) {
+        long ax = x < 0L ? -x : x;
+        long ay = y < 0L ? -y : y;
+        return boxISDirect(f, gcdWordUnsigned(ax, ay), is0);
+      }
+      // MIN_VALUE magnitude needs the IP packing: fall through to the limb leg.
+    }
+    Info is = directInfo(ca, cb, 1);
+    Info ip = directInfo(ca, cb, 2);
+    Info in = directInfo(ca, cb, 3);
+    if (is == null || ip == null || in == null) {
+      return null;
+    }
+    int aSign = intSignOfValid(ca);
+    int bSign = intSignOfValid(cb);
+    if (aSign == 0 && bSign == 0) {
+      return boxISDirect(f, 0L, is);
+    }
+    if (aSign == 0) {
+      Con r = packSignedLimbs(null, 1, magLimbsCons(cb), is, ip, in);
+      chargeDirect(f, r, ca, cb);
+      return r;
+    }
+    if (bSign == 0) {
+      Con r = packSignedLimbs(null, 1, magLimbsCons(ca), is, ip, in);
+      chargeDirect(f, r, ca, cb);
+      return r;
+    }
+    long[] ma = magLimbsCons(ca);
+    long[] mb = magLimbsCons(cb);
+    if (ma.length <= GCD_LIMB_CAP && mb.length <= GCD_LIMB_CAP) {
+      long[] g = gcdLimbsPure(ma, ma.length, mb, mb.length);
+      if (g != null) {
+        Con r = packSignedLimbs(null, g.length == 0 ? 0 : 1, g, is, ip, in);
+        chargeDirect(f, r, ca, cb);
+        return r;
+      }
+    }
+    BigInteger av = integerValue(a);
+    BigInteger bv = integerValue(b);
+    if (av == null || bv == null) {
+      return null;
+    }
+    Con r = packIntegerDirect(av.gcd(bv), is, ip, in);
+    chargeDirect(f, r, ca, cb);
+    return r;
   }
 
   /**
