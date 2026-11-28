@@ -1,0 +1,29 @@
+{
+  "id": "lz77-sliding-codec",
+  "tier": 5,
+  "module": "Main",
+  "source": "Main.hs",
+  "variants": [
+    "default"
+  ],
+  "parameters": {
+    "kilobytes": 512
+  },
+  "smoke_parameters": {
+    "kilobytes": 32
+  },
+  "parameter_bounds": {
+    "kilobytes": [
+      1,
+      4096
+    ]
+  },
+  "dependencies": [
+    "base",
+    "bytestring",
+    "containers"
+  ],
+  "immutable_setup": "kilobyte count fixed in prepare; per-iteration stream generation allocates fresh bytes, hash chains, and token lists",
+  "oracle": "hash-chained longest-match compression roundtrips byte-for-byte on every run with matching bitwise CRC-32 over original versus decoded bytes; CRC plus token census form a deterministic checksum across runs",
+  "notes": "LZ77 sliding-window compressor over deterministic seeded structured pseudo-text (64-word dictionary, heavy repetition): greedy longest-match search over a 4096-byte window with 16-deep hash chains, strict back-reference expansion, byte-for-byte roundtrip check plus bitwise CRC-32 verification. Seed 11 smoke run compresses 32 KiB."
+}

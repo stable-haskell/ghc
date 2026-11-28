@@ -167,9 +167,9 @@ class SmokeArgvTests(unittest.TestCase):
 
 
 class ManifestTests(unittest.TestCase):
-    def test_tier5_manifest_loads_with_seventeen_families(self) -> None:
+    def test_tier5_manifest_loads_with_nineteen_families(self) -> None:
         manifest = R.load_tier5_manifest()
-        self.assertEqual(len(manifest.get("families", [])), 17)
+        self.assertEqual(len(manifest.get("families", [])), 19)
 
     def test_blocked_family_maps_to_skip(self) -> None:
         manifest = R.load_tier5_manifest()
@@ -179,7 +179,7 @@ class ManifestTests(unittest.TestCase):
     def test_runnable_families_have_schema_and_small_smoke(self) -> None:
         manifest = R.load_tier5_manifest()
         runnable = [(f, b) for f, b in R.runnable_families(manifest) if b is not None]
-        self.assertEqual(len(runnable), 16)
+        self.assertEqual(len(runnable), 18)
         for family, bench in runnable:
             for key in ("id", "tier", "variants", "parameters", "smoke_parameters", "dependencies"):
                 self.assertIn(key, bench, f"{family['id']} missing {key}")
@@ -237,19 +237,19 @@ class LayerSelectionTests(unittest.TestCase):
         for family, _ in fams:
             self.assertEqual(family["layer"], 1)
 
-    def test_layer_2_selects_six_runnable_families(self) -> None:
+    def test_layer_2_selects_eight_runnable_families(self) -> None:
         manifest = R.load_tier5_manifest()
         fams = R.select_families(manifest, "2")
         self.assertEqual(
             sorted(f["id"] for f, _ in fams),
-            ["bytestring-json-parsec", "cabal-solver-dryrun", "ghc-api-core-lint", "mini-sql-planner", "pandoc-doc-convert", "sat-cdcl-solver"],
+            ["bytestring-json-parsec", "cabal-solver-dryrun", "ghc-api-core-lint", "hindley-milner-typeinfer", "lz77-sliding-codec", "mini-sql-planner", "pandoc-doc-convert", "sat-cdcl-solver"],
         )
 
     def test_layer_all_hides_blocked_by_default(self) -> None:
         manifest = R.load_tier5_manifest()
         fams = R.select_families(manifest, "all")
         ids = [f["id"] for f, _ in fams]
-        self.assertEqual(len(fams), 16)
+        self.assertEqual(len(fams), 18)
         self.assertNotIn("aeson-megaparsec", ids)
 
     def test_include_blocked_reports_skip_never_build(self) -> None:
@@ -257,7 +257,7 @@ class LayerSelectionTests(unittest.TestCase):
         fams = R.select_families(manifest, "all", include_blocked=True)
         blocked = {f["id"]: b for f, b in fams if b is None}
         self.assertEqual(set(blocked), {"aeson-megaparsec"})
-        self.assertEqual(len(fams), 17)
+        self.assertEqual(len(fams), 19)
 
     def test_single_family_selection(self) -> None:
         manifest = R.load_tier5_manifest()
@@ -283,11 +283,11 @@ class ListModeTests(unittest.TestCase):
             code = R.main(argv)
         return code, buf.getvalue()
 
-    def test_list_all_reports_sixteen_runnable(self) -> None:
+    def test_list_all_reports_eighteen_runnable(self) -> None:
         code, out = self.run_main_capturing(["--mode", "list"])
         self.assertEqual(code, 0)
         lines = [line for line in out.splitlines() if line.startswith("FAMILY ")]
-        self.assertEqual(len(lines), 16)
+        self.assertEqual(len(lines), 18)
         self.assertNotIn("aeson-megaparsec", out)
 
     def test_list_layer_1_reports_ten(self) -> None:
@@ -297,11 +297,11 @@ class ListModeTests(unittest.TestCase):
         self.assertEqual(len(lines), 10)
         self.assertTrue(all("layer=1" in line for line in lines))
 
-    def test_list_layer_2_reports_six(self) -> None:
+    def test_list_layer_2_reports_eight(self) -> None:
         code, out = self.run_main_capturing(["--mode", "list", "--layer", "2"])
         self.assertEqual(code, 0)
         lines = [line for line in out.splitlines() if line.startswith("FAMILY ")]
-        self.assertEqual(len(lines), 6)
+        self.assertEqual(len(lines), 8)
         self.assertIn("bytestring-json-parsec", out)
         self.assertIn("ghc-api-core-lint", out)
 
@@ -476,7 +476,7 @@ class NewFamiliesTests(unittest.TestCase):
         layer2 = sorted(f["id"] for f in manifest["families"] if f.get("layer") == 2)
         self.assertEqual(
             layer2,
-            ["aeson-megaparsec", "bytestring-json-parsec", "cabal-solver-dryrun", "ghc-api-core-lint", "mini-sql-planner", "pandoc-doc-convert", "sat-cdcl-solver"],
+            ["aeson-megaparsec", "bytestring-json-parsec", "cabal-solver-dryrun", "ghc-api-core-lint", "hindley-milner-typeinfer", "lz77-sliding-codec", "mini-sql-planner", "pandoc-doc-convert", "sat-cdcl-solver"],
         )
 
     def test_sat_cdcl_solver_scale_and_deps(self) -> None:
@@ -496,6 +496,24 @@ class NewFamiliesTests(unittest.TestCase):
         self.assertEqual(bench["parameters"], {"tables": 3, "rows": 1500})
         self.assertEqual(bench["smoke_parameters"], {"tables": 2, "rows": 150})
         self.assertEqual(sorted(bench["dependencies"]), ["base", "containers"])
+
+    def test_hindley_milner_typeinfer_scale_and_deps(self) -> None:
+        manifest = R.load_tier5_manifest()
+        fams = {f["id"]: b for f, b in R.runnable_families(manifest) if b is not None}
+        bench = fams["hindley-milner-typeinfer"]
+        self.assertEqual(bench["variants"], ["default"])
+        self.assertEqual(bench["parameters"], {"exprs": 400, "depth": 8})
+        self.assertEqual(bench["smoke_parameters"], {"exprs": 40, "depth": 5})
+        self.assertEqual(sorted(bench["dependencies"]), ["base", "containers"])
+
+    def test_lz77_sliding_codec_scale_and_deps(self) -> None:
+        manifest = R.load_tier5_manifest()
+        fams = {f["id"]: b for f, b in R.runnable_families(manifest) if b is not None}
+        bench = fams["lz77-sliding-codec"]
+        self.assertEqual(bench["variants"], ["default"])
+        self.assertEqual(bench["parameters"], {"kilobytes": 512})
+        self.assertEqual(bench["smoke_parameters"], {"kilobytes": 32})
+        self.assertEqual(sorted(bench["dependencies"]), ["base", "bytestring", "containers"])
 
     def test_cabal_solver_lists_five_modules(self) -> None:
         manifest = R.load_tier5_manifest()

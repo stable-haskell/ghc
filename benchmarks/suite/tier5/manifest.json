@@ -372,6 +372,47 @@
       ]
     },
     {
+      "id": "hindley-milner-typeinfer",
+      "tier": 5,
+      "layer": 2,
+      "path": "layer2/hindley-milner-typeinfer",
+      "variants": [
+        "default"
+      ],
+      "parameters": {
+        "exprs": 400,
+        "depth": 8
+      },
+      "smoke_parameters": {
+        "exprs": 40,
+        "depth": 5
+      },
+      "dependencies": [
+        "base",
+        "containers"
+      ]
+    },
+    {
+      "id": "lz77-sliding-codec",
+      "tier": 5,
+      "layer": 2,
+      "path": "layer2/lz77-sliding-codec",
+      "variants": [
+        "default"
+      ],
+      "parameters": {
+        "kilobytes": 512
+      },
+      "smoke_parameters": {
+        "kilobytes": 32
+      },
+      "dependencies": [
+        "base",
+        "bytestring",
+        "containers"
+      ]
+    },
+    {
       "id": "aeson-megaparsec",
       "tier": 5,
       "layer": 2,

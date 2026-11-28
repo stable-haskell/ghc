@@ -1,0 +1,34 @@
+{
+  "id": "hindley-milner-typeinfer",
+  "tier": 5,
+  "module": "Main",
+  "source": "Main.hs",
+  "variants": [
+    "default"
+  ],
+  "parameters": {
+    "exprs": 400,
+    "depth": 8
+  },
+  "smoke_parameters": {
+    "exprs": 40,
+    "depth": 5
+  },
+  "parameter_bounds": {
+    "exprs": [
+      4,
+      2000
+    ],
+    "depth": [
+      2,
+      12
+    ]
+  },
+  "dependencies": [
+    "base",
+    "containers"
+  ],
+  "immutable_setup": "expression and depth counts fixed in prepare; per-iteration corpus generation allocates fresh ASTs, substitutions, and environments",
+  "oracle": "Algorithm W with occurs check and substitution composition infers the same principal type on every run; canonical variable-normalised rendering plus success and refusal counts form a deterministic checksum across runs",
+  "notes": "Let-polymorphic Hindley-Milner type inference over a deterministic seeded lambda-calculus/let/pair corpus: closed expressions (variables, lambdas, applications, let bindings, pairs, projections, integer/boolean operators, conditionals) are generated from a SplitMix64 stream, inferred with occurs-checked unification and explicit substitution composition, let-generalised to principal schemes, and folded through a canonical rendering. Seed 11 smoke run infers 40 expressions at depth 5."
+}
