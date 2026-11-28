@@ -394,6 +394,7 @@ public final class CasPhaseHookAdapterCheck {
           false,
           false,
           false,
+          true,
           List.of(), List.of());
     }
   }

@@ -388,6 +388,7 @@ public final class DriverPhaseHooksCheck {
         false,
         false,
         false,
+        true,
         List.of(), List.of());
   }
 

@@ -214,25 +214,29 @@ public final class DriverPipeline {
 
       Path jstgDir = workStage.resolve("jstg");
       // GHC renders -outputdir verbatim in its [i of n] Compiling
-      // progress lines, so the spelling is verbosity-dependent: quiet
-      // builds keep the owned scratch (rendering is invisible), while
+      // progress lines, so the spelling follows the frontend verbosity
+      // (see Note [Frontend verbosity defaults to the ghc binary] in
+      // SourceDriver.Request): explicitly silenced builds keep the
+      // owned scratch (rendering is invisible), while default and
       // verbose builds use the invocation directory itself (".",
       // exactly like `ghc --make`), rendering stock-identical relative
       // object paths (testsuite driver:T20030/test2). Scripts parity:
       // scripts/ghc_jvm.py executable_frontend_argv keeps the same rule.
-      Path ghcDir = request.verbose() ? Path.of(".") : workStage.resolve("ghc");
+      boolean frontendVerbose = request.frontendVerbose();
+      Path ghcDir = frontendVerbose ? Path.of(".") : workStage.resolve("ghc");
       Files.createDirectories(jstgDir);
       Files.createDirectories(ghcDir);
       // No driver progress chatter in any mode: GHC's own [i of n]
-      // Compiling lines (printed by the frontend itself when verbose)
-      // are the only progress output, so verbose builds stay
-      // byte-identical to `ghc --make`. Quiet builds stay silent like
-      // `ghc -c`.
+      // Compiling lines (printed by the frontend itself at its ghc
+      // default, silenced only by an explicit -v0) are the only
+      // progress output, so default and verbose builds stay
+      // byte-identical to `ghc --make`. Explicitly silenced builds
+      // stay silent like `ghc -c -v0`.
       diagnostics.mark("frontend");
       Subprocess.Outcome frontend = Subprocess.run(
           SourceCompile.frontendArgv(
               resources, identity, request.opt(), request.frontendCotune(),
-              request.verbose(), combinedExtraFrontendArgs(request, active),
+              frontendVerbose, combinedExtraFrontendArgs(request, active),
               request.extraSourceSpellings(), jstgDir, ghcDir),
           request.invocationCwd(),
           request.timeout(),

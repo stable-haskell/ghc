@@ -64,7 +64,8 @@ public final class SourceDriver {
    *     requirement, no Main-pruning, and no fat-JAR packaging. The thin
    *     compiler jar publishes directly as the output.
    * @param verbose when true ({@code -v}), GHC's own progress and
-   *     stage output print; the default is quiet like {@code ghc}
+   *     stage output print; the default leaves the frontend at its
+   *     {@code ghc}-binary default (see the {@code Request} note)
    * @param extraFrontendArgs caller-supplied GHC flags forwarded
    *     verbatim to the frontend after {@code opt}: {@code -d},
    *     {@code -f}, {@code -W}, {@code -X} single tokens, the boolean
@@ -100,9 +101,32 @@ public final class SourceDriver {
       boolean frontendCotune,
       boolean compileOnly,
       boolean verbose,
+      boolean verbosityExplicit,
       java.util.List<String> extraFrontendArgs,
       java.util.List<String> extraSourceSpellings) {
-    /** Compatibility 11-argument overload with empty {@code extraSourceSpellings}. */
+    /**
+     * Note [Frontend verbosity defaults to the {@code ghc} binary].
+     *
+     * <p>The frontend runs the pinned GHC, whose own default is verbosity
+     * 1 with per-mode progress ({@code [i of n] Compiling} for
+     * multi-module {@code --make}-style builds, silence for single-module
+     * {@code -c}-style compiles; the frontend's quiet-unless-multi
+     * messager keeps that contract). The driver therefore injects {@code
+     * -v0} only when the caller explicitly silenced verbosity ({@code
+     * -v0} last-wins); an unset verbosity flag leaves the frontend at
+     * its {@code ghc}-binary default so testsuite goldens carrying
+     * upstream {@code --make} progress keep matching. {@code verbose}
+     * stays the driver-chatter flag (explicit {@code -v} only).
+     */
+    public boolean frontendVerbose() {
+      return verbose || !verbosityExplicit;
+    }
+    /**
+     * Compatibility 11-argument overload with empty {@code
+     * extraSourceSpellings} and an explicitly-settled verbosity (direct
+     * programmatic construction keeps the historical quiet default;
+     * only the CLI default path leaves verbosity unset).
+     */
     public Request(
         String sourceSpelling,
         Path invocationCwd,
@@ -116,7 +140,7 @@ public final class SourceDriver {
         boolean verbose,
         java.util.List<String> extraFrontendArgs) {
       this(sourceSpelling, invocationCwd, output, opt, timeout, timings, prune,
-          frontendCotune, compileOnly, verbose, extraFrontendArgs,
+          frontendCotune, compileOnly, verbose, true, extraFrontendArgs,
           java.util.List.of());
     }
     public Request {
@@ -447,6 +471,7 @@ public final class SourceDriver {
     boolean prune = false;
     boolean compileOnly = false;
     boolean verbose = false;
+    boolean verbosityExplicit = false;
     Boolean frontendCotuneOpt = null;
     java.util.List<String> sourceArgs = new java.util.ArrayList<>();
     java.util.List<String> extraFrontendArgs = new java.util.ArrayList<>();
@@ -454,9 +479,12 @@ public final class SourceDriver {
       String arg = argv[i];
       // Verbosity is last-wins: -v / -v1+ select chatter, an explicit
       // -v0 stays quiet. Unknown -v spellings fall through to the
-      // usage error below.
+      // usage error below. See Note [Frontend verbosity defaults to
+      // the ghc binary]: only an explicitly-settled flag shapes the
+      // frontend argv; unset leaves the ghc default in place.
       if (arg.equals("-v") || arg.matches("-v[0-9]+")) {
         verbose = !arg.equals("-v0");
+        verbosityExplicit = true;
         continue;
       }
       switch (arg) {
@@ -818,7 +846,7 @@ public final class SourceDriver {
     try {
       request = new Request(source, cwd, out, opt,
           Duration.ofMillis((long) (timeoutS * 1000)), timings, prune, frontendCotune,
-          compileOnly, verbose, extraFrontendArgs, extraSourceSpellings);
+          compileOnly, verbose, verbosityExplicit, extraFrontendArgs, extraSourceSpellings);
     } catch (IllegalArgumentException e) {
       return usageError(e.getMessage());
     }
@@ -860,8 +888,10 @@ public final class SourceDriver {
           + "  -c (or -fno-link) compiles only: .hs -> .jstg -> .class plus\n"
           + "  Loader.check, with no :Main.main entry, no Main-pruning, and no\n"
           + "  fat-JAR packaging; the thin compiler jar is the output.\n"
-          + "  -v (or -v1+) prints GHC's own progress; the default is quiet\n"
-          + "  like ghc, and a frontend failure forwards the frontend's exact\n"
+          + "  -v (or -v1+) prints driver chatter plus GHC's own progress;\n"
+          + "  the default is quiet like ghc (single-module silent,\n"
+          + "  multi-module [i of n] progress), and a frontend failure\n"
+          + "  forwards the frontend's exact\n"
           + "  stdout/stderr verbatim. A second positional spelling resolving\n"
           + "  to the same file rides along so GHC reports the duplicate;\n"
           + "  distinct files stay a usage error.\n"

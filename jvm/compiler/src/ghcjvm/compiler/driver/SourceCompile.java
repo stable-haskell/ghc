@@ -140,10 +140,15 @@ public final class SourceCompile {
   /**
    * Verbosity overload: when {@code verbose} is false, {@code -v0} is
    * appended so the frontend's {@code [i of n] Compiling} progress stays
-   * silent (quiet by default like {@code ghc -c}); warnings and errors
-   * still print, since they are diagnostics rather than progress. With
-   * {@code verbose} true the argv is byte-identical to the plain form
-   * above.
+   * silent. Callers pass false only for explicitly silenced builds (see
+   * Note [Frontend verbosity defaults to the {@code ghc} binary] in
+   * {@code SourceDriver.Request}): an unset verbosity flag arrives here
+   * as true, leaving the frontend at its {@code ghc}-binary default
+   * (progress for multi-module builds, silence for single-module ones),
+   * so testsuite goldens carrying upstream {@code --make} progress keep
+   * matching. Warnings and errors print in every mode, since they are
+   * diagnostics rather than progress. With {@code verbose} true the argv
+   * is byte-identical to the plain form above.
    */
   public static List<String> frontendArgv(
       Resources resources,

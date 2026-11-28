@@ -185,6 +185,7 @@ public final class PureThPhaseHookCheck {
         false,
         false,
         false,
+        true,
         List.of(), List.of());
     SourceDriver.Result refused =
         DriverPipeline.run(request, PureThPhaseHook.hooks());
@@ -215,6 +216,7 @@ public final class PureThPhaseHookCheck {
         false,
         false,
         false,
+        true,
         List.of(), List.of());
     assertTrue(
         DriverPipeline.checkHook("beforeFrontend",
@@ -233,6 +235,7 @@ public final class PureThPhaseHookCheck {
         false,
         false,
         false,
+        true,
         List.of(), List.of());
     assertTrue(
         DriverPipeline.checkHook("beforeFrontend",
@@ -428,6 +431,7 @@ public final class PureThPhaseHookCheck {
         false,
         false,
         false,
+        true,
         List.of(), List.of());
   }
 
