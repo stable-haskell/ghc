@@ -1,0 +1,201 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Flagship Applications Dashboard</title>
+<style>
+
+body { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto,
+  Helvetica, Arial, sans-serif; background: var(--bg-page);
+  color: var(--text-primary); margin: 0; padding: 0; font-size: 14px;
+  line-height: 1.45; }
+.shell a { color: var(--accent-prod); }
+.kpis { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr));
+  gap: 12px; margin: 16px 0; }
+.kpi { background: var(--bg-surface); border: 1px solid var(--border-hairline);
+  border-radius: 10px; padding: 12px 14px; box-shadow: var(--shadow-card); }
+.kpi .v { font-size: 24px; font-weight: 700; letter-spacing: -0.01em; }
+.kpi .l { font-size: 12px; color: var(--text-muted); margin-top: 2px; }
+.card { background: var(--bg-surface); border: 1px solid var(--border-hairline);
+  border-radius: 10px; box-shadow: var(--shadow-card); overflow: hidden; }
+section { margin: 22px 0; }
+section h2 { font-size: 16px; font-weight: 700; margin: 0 0 10px; }
+section h2 .side { font-size: 12px; font-weight: 400;
+  color: var(--text-muted); }
+table.grid { width: 100%; border-collapse: collapse; font-size: 13px; }
+table.grid th, table.grid td { text-align: left; padding: 8px 10px;
+  border-bottom: 1px solid var(--border-hairline); vertical-align: top; }
+table.grid th { font-size: 12px; color: var(--text-muted); font-weight: 600;
+  background: var(--bg-subtle); }
+table.grid tr:last-child td { border-bottom: none; }
+.pill { display: inline-block; border: 1px solid; border-radius: 999px;
+  padding: 2px 9px; font-size: 12px; font-weight: 600; white-space: nowrap; }
+.pill.green { background: var(--pill-green-bg); color: var(--pill-green-fg);
+  border-color: var(--pill-green-bd); }
+.pill.blue { background: var(--pill-blue-bg); color: var(--pill-blue-fg);
+  border-color: var(--pill-blue-bd); }
+.pill.amber { background: var(--pill-amber-bg); color: var(--pill-amber-fg);
+  border-color: var(--pill-amber-bd); }
+.pill.slate { background: var(--pill-slate-bg); color: var(--pill-slate-fg);
+  border-color: var(--pill-slate-bd); }
+.pill.red { background: #fee2e2; color: #991b1b; border-color: #fecaca; }
+[data-theme="dark"] .pill.red { background: rgba(239,68,68,0.14);
+  color: #fca5a5; border-color: rgba(239,68,68,0.32); }
+.bar { position: relative; height: 8px; min-width: 90px;
+  background: var(--bg-subtle); border: 1px solid var(--border-hairline);
+  border-radius: 999px; overflow: hidden; }
+.bar i { display: block; height: 100%; background: var(--accent-complete); }
+details.dossier { background: var(--bg-surface);
+  border: 1px solid var(--border-hairline); border-radius: 10px;
+  box-shadow: var(--shadow-card); margin: 10px 0; }
+details.dossier > summary { cursor: pointer; padding: 12px 14px;
+  font-weight: 700; font-size: 14px; list-style: none; }
+details.dossier > summary::-webkit-details-marker { display: none; }
+details.dossier > summary .meta { font-weight: 400; font-size: 12px;
+  color: var(--text-muted); }
+details.dossier .body { padding: 0 14px 14px; }
+details.dossier h3 { font-size: 13px; margin: 14px 0 6px; }
+pre.log { background: var(--bg-subtle); border: 1px solid var(--border-hairline);
+  border-radius: 8px; padding: 10px 12px; font-size: 12px; line-height: 1.5;
+  max-height: 320px; overflow: auto; white-space: pre-wrap;
+  word-break: break-word; margin: 6px 0 0; }
+code.cmd { font-size: 12px; background: var(--bg-subtle);
+  border: 1px solid var(--border-hairline); border-radius: 6px;
+  padding: 1px 6px; }
+.notice { font-size: 12px; color: var(--text-muted); margin: 6px 0; }
+.sha { font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 12px; }
+footer { font-size: 12px; color: var(--text-muted); margin-top: 18px; }
+@media (max-width: 900px) { .kpis { grid-template-columns: 1fr 1fr; } }
+
+:root {
+  --bg-page: #f8fafc;
+  --bg-surface: #ffffff;
+  --bg-subtle: #f1f5f9;
+  --bg-hover: #f8fafc;
+  --border-hairline: #e2e8f0;
+  --border-strong: #cbd5e1;
+  --text-primary: #0f172a;
+  --text-secondary: #475569;
+  --text-muted: #64748b;
+  --accent-engine: #0d9488;
+  --accent-prod: #2563eb;
+  --accent-complete: #16a34a;
+  --accent-active: #d97706;
+  --accent-blocked: #dc2626;
+  --accent-isolated: #7c3aed;
+  --pill-green-bg: #dcfce7; --pill-green-fg: #166534; --pill-green-bd: #bbf7d0;
+  --pill-blue-bg: #dbeafe;  --pill-blue-fg: #1e40af;  --pill-blue-bd: #bfdbfe;
+  --pill-amber-bg: #fef3c7; --pill-amber-fg: #92400e; --pill-amber-bd: #fde68a;
+  --pill-slate-bg: #f1f5f9; --pill-slate-fg: #334155; --pill-slate-bd: #cbd5e1;
+  --pill-violet-bg: #ede9fe;--pill-violet-fg: #5b21b6;--pill-violet-bd: #ddd6fe;
+  --shadow-card: 0 1px 2px rgba(15, 23, 42, 0.04);
+}
+[data-theme="dark"] {
+  --bg-page: #0b1120;
+  --bg-surface: #111827;
+  --bg-subtle: #0f172a;
+  --bg-hover: #1e293b;
+  --border-hairline: #1f2937;
+  --border-strong: #334155;
+  --text-primary: #f1f5f9;
+  --text-secondary: #cbd5e1;
+  --text-muted: #94a3b8;
+  --accent-engine: #14b8a6;
+  --accent-prod: #3b82f6;
+  --accent-complete: #22c55e;
+  --accent-active: #f59e0b;
+  --accent-blocked: #ef4444;
+  --accent-isolated: #a78bfa;
+  --pill-green-bg: rgba(34,197,94,0.14);  --pill-green-fg: #86efac;  --pill-green-bd: rgba(34,197,94,0.32);
+  --pill-blue-bg: rgba(59,130,246,0.14);  --pill-blue-fg: #93c5fd;   --pill-blue-bd: rgba(59,130,246,0.32);
+  --pill-amber-bg: rgba(245,158,11,0.14); --pill-amber-fg: #fcd34d;  --pill-amber-bd: rgba(245,158,11,0.32);
+  --pill-slate-bg: rgba(148,163,184,0.12);--pill-slate-fg: #cbd5e1;  --pill-slate-bd: rgba(148,163,184,0.26);
+  --pill-violet-bg: rgba(167,139,250,0.14);--pill-violet-fg:#ddd6fe; --pill-violet-bd: rgba(167,139,250,0.32);
+  --shadow-card: none;
+}
+html { scrollbar-gutter: stable; }
+body { margin: 0; padding: 0; }
+.cockpit-nav-wrap { width: 100%; background: var(--bg-surface);
+  border-bottom: 1px solid var(--border-hairline); box-sizing: border-box; }
+.cockpit-nav { max-width: 1440px; margin: 0 auto; padding: 10px 24px;
+  min-height: 48px; display: flex; align-items: center; gap: 8px;
+  box-sizing: border-box; }
+.nav-pill { border: 1px solid var(--border-strong); background: var(--bg-surface);
+  color: var(--text-secondary); border-radius: 999px; padding: 6px 12px; font-size: 13px;
+  font-weight: 600; text-decoration: none; cursor: pointer; font-family: inherit;
+  white-space: nowrap; box-sizing: border-box; }
+.nav-pill:hover { background: var(--bg-hover); color: var(--text-primary); }
+.nav-pill.active { background: var(--text-primary); color: var(--bg-page);
+  border-color: var(--text-primary); font-weight: 600; }
+.theme-btn { margin-left: auto; display: inline-flex; align-items: center;
+  justify-content: center; width: 34px; height: 34px; padding: 0; flex: 0 0 auto;
+  border: 1px solid var(--border-strong); background: var(--bg-surface);
+  color: var(--text-secondary); border-radius: 999px; cursor: pointer; font-family: inherit;
+  box-sizing: border-box; }
+.theme-btn:hover { background: var(--bg-hover); color: var(--text-primary); }
+.cockpit-page { max-width: 1440px; margin: 0 auto; padding: 20px 24px 36px;
+  box-sizing: border-box; }
+.cockpit-header { max-width: 1440px; margin: 0 auto; box-sizing: border-box; }
+.cockpit-header h1 { font-size: 22px; font-weight: 700; letter-spacing: -0.015em;
+  margin: 0 0 4px; }
+.cockpit-header .subtitle, .cockpit-header .sub { font-size: 13px;
+  color: var(--text-muted); margin: 2px 0 0; }
+.cockpit-header .meta { font-size: 13px; color: var(--text-muted); margin: 4px 0 0; }
+.cockpit-nav .ico-sun { display: none; }
+.cockpit-nav [data-theme="dark"] .ico-sun, [data-theme="dark"] .cockpit-nav .ico-sun { display: block; }
+.cockpit-nav [data-theme="dark"] .ico-moon, [data-theme="dark"] .cockpit-nav .ico-moon { display: none; }
+</style>
+</head>
+<body>
+<script>try{var s=null;try{s=localStorage.getItem('ghc_jvm_theme')}catch(e){}if(s){document.documentElement.setAttribute('data-theme',s)}}catch(e){}</script>
+<div class="cockpit-nav-wrap"><nav class="cockpit-nav" aria-label="Dashboards"><a class="nav-pill" href="project-dashboard.html">Project Cockpit</a><a class="nav-pill" href="perf-dashboard.html">Performance</a><a class="nav-pill" href="testsuite-pixel-normal.html">Testsuite Matrix</a><a class="nav-pill" href="estimation-dashboard.html">Estimation Model</a><a class="nav-pill active" href="flagship-dashboard.html" aria-current="page">Flagship</a><button type="button" class="theme-btn" id="themeBtn" aria-label="Toggle theme" title="Toggle theme"><svg class="ico-sun" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41 1.41"/></svg><svg class="ico-moon" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"/></svg></button></nav></div>
+<div class="shell cockpit-page"><header class="topbar cockpit-header"><div><h1>Flagship Applications</h1><p class="sub">Build logs, build products, and test-suite results for all nine flagship applications</p><p class="meta">Generated 2026-11-28 12:41 UTC &middot; source: docs/reports/flagship-apps-status.json</p></div></header><section><h2>Executive KPIs <span class="side">recomputed from recorded probe verdicts and on-disk evidence</span></h2><div class="kpis"><div class="kpi"><div class="v">9</div><div class="l">Flagship apps</div></div><div class="kpi"><div class="v">9</div><div class="l">Builds passing (PROBE_PASS)</div></div><div class="kpi"><div class="v">12</div><div class="l">Build products verified</div></div><div class="kpi"><div class="v">10/10 (100.0%)</div><div class="l">Test-suite pass rate</div></div><div class="kpi"><div class="v">6/6</div><div class="l">CLI differential parity (byte-identical)</div></div></div></section><section><h2>Per-App Summary Matrix <span class="side">one row per flagship application</span></h2><div class="card"><table class="grid"><thead><tr><th>App</th><th>Scope</th><th>Build</th><th>Build products</th><th>Test suite</th><th>CLI diff</th><th></th></tr></thead><tbody><tr><td><strong>cabal-install</strong><br><span class="notice">cabal-install 3.17.0.0</span></td><td><span class="pill blue">Probe Closure</span></td><td><span class="pill green">PROBE_PASS</span><br><span class="notice">n/a (matrix records no wall clock)</span></td><td>2/2 (147.4 KiB)</td><td>1/1 <span class="bar" role="img" aria-label="1/1"><i style="width:100.0%"></i></span><br><span class="notice">100.0%</span></td><td><span class="pill green">byte-identical</span></td><td><a href="#app-cabal-install">details</a></td></tr><tr><td><strong>ghcup</strong><br><span class="notice">ghcup 0.2.6.2</span></td><td><span class="pill blue">Probe Closure</span></td><td><span class="pill green">PROBE_PASS</span><br><span class="notice">n/a (matrix records no wall clock)</span></td><td>2/2 (134.3 KiB)</td><td>1/1 <span class="bar" role="img" aria-label="1/1"><i style="width:100.0%"></i></span><br><span class="notice">100.0%</span></td><td><span class="pill green">byte-identical</span></td><td><a href="#app-ghcup">details</a></td></tr><tr><td><strong>pandoc</strong><br><span class="notice">pandoc 3.7.0.2</span></td><td><span class="pill blue">Probe Closure</span></td><td><span class="pill green">PROBE_PASS</span><br><span class="notice">n/a (matrix records no wall clock)</span></td><td>2/2 (106.3 KiB)</td><td>1/1 <span class="bar" role="img" aria-label="1/1"><i style="width:100.0%"></i></span><br><span class="notice">100.0%</span></td><td><span class="pill green">byte-identical</span></td><td><a href="#app-pandoc">details</a></td></tr><tr><td><strong>simplex-chat</strong><br><span class="notice">simplex-chat 6.2.0</span></td><td><span class="pill blue">Probe Closure</span></td><td><span class="pill green">PROBE_PASS</span><br><span class="notice">n/a (matrix records no wall clock)</span></td><td>1/1 (18.0 KiB)</td><td>3/3 <span class="bar" role="img" aria-label="3/3"><i style="width:100.0%"></i></span><br><span class="notice">100.0%</span></td><td><span class="pill green">byte-identical</span></td><td><a href="#app-simplex-chat">details</a></td></tr><tr><td><strong>cardano-node</strong><br><span class="notice">cardano-node 10.5.2</span></td><td><span class="pill blue">Probe Closure</span></td><td><span class="pill green">PROBE_PASS</span><br><span class="notice">n/a (matrix records no wall clock)</span></td><td>1/1 (20.4 KiB)</td><td>3/3 <span class="bar" role="img" aria-label="3/3"><i style="width:100.0%"></i></span><br><span class="notice">100.0%</span></td><td><span class="pill green">byte-identical</span></td><td><a href="#app-cardano-node">details</a></td></tr><tr><td><strong>alex</strong><br><span class="notice">alex 3.5.4.0</span></td><td><span class="pill amber">Admission Evidence</span></td><td><span class="pill amber">PROBE_PASS (driver)</span><br><span class="notice">n/a (matrix records no wall clock)</span></td><td>1/1 (5.8 KiB)</td><td>0/0 <span class="bar" role="img" aria-label="0/0"><i style="width:0.0%"></i></span><br><span class="notice">n/a</span></td><td><span class="pill slate">n/a (driver evidence, no CLI probe)</span></td><td><a href="#app-alex">details</a></td></tr><tr><td><strong>happy</strong><br><span class="notice">happy 2.1.7</span></td><td><span class="pill amber">Admission Evidence</span></td><td><span class="pill amber">PROBE_PASS (driver)</span><br><span class="notice">n/a (matrix records no wall clock)</span></td><td>1/1 (5.8 KiB)</td><td>0/0 <span class="bar" role="img" aria-label="0/0"><i style="width:0.0%"></i></span><br><span class="notice">n/a</span></td><td><span class="pill slate">n/a (driver evidence, no CLI probe)</span></td><td><a href="#app-happy">details</a></td></tr><tr><td><strong>hscolour</strong><br><span class="notice">hscolour 1.25</span></td><td><span class="pill amber">Admission Evidence</span></td><td><span class="pill amber">PROBE_PASS (driver)</span><br><span class="notice">n/a (matrix records no wall clock)</span></td><td>1/1 (5.8 KiB)</td><td>0/0 <span class="bar" role="img" aria-label="0/0"><i style="width:0.0%"></i></span><br><span class="notice">n/a</span></td><td><span class="pill slate">n/a (driver evidence, no CLI probe)</span></td><td><a href="#app-hscolour">details</a></td></tr><tr><td><strong>ShellCheck</strong><br><span class="notice">ShellCheck 0.11.0</span></td><td><span class="pill blue">Probe Closure</span></td><td><span class="pill green">PROBE_PASS</span><br><span class="notice">n/a (matrix records no wall clock)</span></td><td>1/1 (5.8 KiB)</td><td>1/1 <span class="bar" role="img" aria-label="1/1"><i style="width:100.0%"></i></span><br><span class="notice">100.0%</span></td><td><span class="pill green">byte-identical</span></td><td><a href="#app-ShellCheck">details</a></td></tr></tbody></table></div></section><section><h2>Per-App Dossiers <span class="side">expandable build products, build logs, and test-suite run logs</span></h2><details class="dossier" id="app-cabal-install"><summary>cabal-install cabal-install 3.17.0.0 PROBE_PASS 1/1<br><span class="meta">Probe Closure &middot; byte-identical &middot; blocker: kernel solver probe passes; zlib/ed25519 companion libs still need allowlisted native handles before the full executable links</span></summary><div class="body"><p class="notice">Build wall time: n/a (matrix records no wall clock); commit SHA: not recorded by matrix.</p><h3>Build products</h3><table class="grid"><thead><tr><th>Artifact</th><th>Kind</th><th>Size</th><th>SHA-256</th><th>Verifier</th></tr></thead><tbody><tr><td><span class="sha">docs/reports/ECO-CABAL-INSTALL.md</span></td><td>report</td><td>15.3 KiB (15635 B)</td><td><span class="sha" title="be903e02664ccbb96b023b8c3f24ca04b842110c86ba95a6d5ed7a850c6b14d3">be903e02664c</span></td><td>present on disk, SHA-256 pinned</td></tr><tr><td><span class="sha">scripts/eco_cabal_install.py</span></td><td>driver script</td><td>132.1 KiB (135258 B)</td><td><span class="sha" title="8217fd55329a6886016263501a2dcdb0465c03d3b0b68e95fbcfe9ed53128e31">8217fd55329a</span></td><td>present on disk, SHA-256 pinned</td></tr></tbody></table><p class="notice">No .jar or native binary is produced by the probe matrix; probe kernels compile and execute in-process. Full-executable linkage stays pending per each blocker below.</p><h3>Build log</h3><p class="notice">Recorded probe stdout from flagship-apps-status.json (no separate captured build log file exists beyond these blocks).</p><details><summary>Build log</summary><pre class="log">$ probe cabal-solver: compile_rc=0 run_rc=0 verdict=pass detail=byte-identical stdout
+cabal-solver ok units=3 plan=base-4.19.1.0,containers-0.6.5.1,text-2.0.2
+</pre></details><h3>Test-suite run log</h3><details><summary>Test-suite run log</summary><pre class="log">$ testsuite cabal-solver: verdict=pass detail=byte-identical stdout source_sha256=d4f67d08472af5cd3a52c6bef6c6b688ff35cc7f17c21222d6b44b79fcb11a29
+cabal-solver ok units=3 plan=base-4.19.1.0,containers-0.6.5.1,text-2.0.2
+</pre></details><h3>Check commands</h3><p><code class="cmd">python3 scripts/eco_cabal_install.py --check</code><br><code class="cmd">python3 scripts/run_flagship_apps_matrix.py --check</code></p></div></details><details class="dossier" id="app-ghcup"><summary>ghcup ghcup 0.2.6.2 PROBE_PASS 1/1<br><span class="meta">Probe Closure &middot; byte-identical &middot; blocker: download-plan kernel probe passes; cbits/dirutils.c companion still needs allowlisted native handles before the full executable links</span></summary><div class="body"><p class="notice">Build wall time: n/a (matrix records no wall clock); commit SHA: not recorded by matrix.</p><h3>Build products</h3><table class="grid"><thead><tr><th>Artifact</th><th>Kind</th><th>Size</th><th>SHA-256</th><th>Verifier</th></tr></thead><tbody><tr><td><span class="sha">docs/reports/ECO-GHCUP.md</span></td><td>report</td><td>21.0 KiB (21486 B)</td><td><span class="sha" title="98d886f86500539873201bca0cabce50ba8984c15adbd2a62063e86377fcc2da">98d886f86500</span></td><td>present on disk, SHA-256 pinned</td></tr><tr><td><span class="sha">scripts/eco_ghcup.py</span></td><td>driver script</td><td>113.3 KiB (116003 B)</td><td><span class="sha" title="80e95c2d68cd09511742a8c3d976f88f847f9f7472548fdea7e8dd5de7c39d20">80e95c2d68cd</span></td><td>present on disk, SHA-256 pinned</td></tr></tbody></table><p class="notice">No .jar or native binary is produced by the probe matrix; probe kernels compile and execute in-process. Full-executable linkage stays pending per each blocker below.</p><h3>Build log</h3><p class="notice">Recorded probe stdout from flagship-apps-status.json (no separate captured build log file exists beyond these blocks).</p><details><summary>Build log</summary><pre class="log">$ probe ghcup-plan: compile_rc=0 run_rc=0 verdict=pass detail=byte-identical stdout
+ghcup-plan ok tools=3 selected=ghc-9.14.1,cabal-install-3.17.0.0,hls-2.9.0.1 shavectors=2 semver=5 yaml=4 refused=2
+</pre></details><h3>Test-suite run log</h3><details><summary>Test-suite run log</summary><pre class="log">$ testsuite ghcup-plan: verdict=pass detail=byte-identical stdout source_sha256=19bb4f7584f9a05976d3bf39d25c78499906e4b51f7b5abdacdb724988d27514
+ghcup-plan ok tools=3 selected=ghc-9.14.1,cabal-install-3.17.0.0,hls-2.9.0.1 shavectors=2 semver=5 yaml=4 refused=2
+</pre></details><h3>Check commands</h3><p><code class="cmd">python3 scripts/eco_ghcup.py --check</code><br><code class="cmd">python3 scripts/run_flagship_apps_matrix.py --check</code></p></div></details><details class="dossier" id="app-pandoc"><summary>pandoc pandoc 3.7.0.2 PROBE_PASS 1/1<br><span class="meta">Probe Closure &middot; byte-identical &middot; blocker: renderer kernel probe passes; citeproc/skylighting fringe stays a static audit until linked</span></summary><div class="body"><p class="notice">Build wall time: n/a (matrix records no wall clock); commit SHA: not recorded by matrix.</p><h3>Build products</h3><table class="grid"><thead><tr><th>Artifact</th><th>Kind</th><th>Size</th><th>SHA-256</th><th>Verifier</th></tr></thead><tbody><tr><td><span class="sha">docs/reports/ECO-PANDOC.md</span></td><td>report</td><td>16.4 KiB (16772 B)</td><td><span class="sha" title="fdfd80f00a9b04bae74e8ce6b38e020706ade7209d9607e44303f32370da7f86">fdfd80f00a9b</span></td><td>present on disk, SHA-256 pinned</td></tr><tr><td><span class="sha">scripts/eco_pandoc.py</span></td><td>driver script</td><td>89.9 KiB (92101 B)</td><td><span class="sha" title="d39a2eb41a72165d3ff36f9bf182f1b1a35d286233c0d8e525032ced73654746">d39a2eb41a72</span></td><td>present on disk, SHA-256 pinned</td></tr></tbody></table><p class="notice">No .jar or native binary is produced by the probe matrix; probe kernels compile and execute in-process. Full-executable linkage stays pending per each blocker below.</p><h3>Build log</h3><p class="notice">Recorded probe stdout from flagship-apps-status.json (no separate captured build log file exists beyond these blocks).</p><details><summary>Build log</summary><pre class="log">$ probe pandoc-render: compile_rc=0 run_rc=0 verdict=pass detail=byte-identical stdout
+pandoc-render ok blocks=4 htmlbytes=204
+</pre></details><h3>Test-suite run log</h3><details><summary>Test-suite run log</summary><pre class="log">$ testsuite pandoc-render: verdict=pass detail=byte-identical stdout source_sha256=867f0cda65697c0d2297646da6d4d1d93c43e9a55ec1090e3ec5fadbc4c5ad13
+pandoc-render ok blocks=4 htmlbytes=204
+</pre></details><h3>Check commands</h3><p><code class="cmd">python3 scripts/eco_pandoc.py --check</code><br><code class="cmd">python3 scripts/run_flagship_apps_matrix.py --check</code></p></div></details><details class="dossier" id="app-simplex-chat"><summary>simplex-chat simplex-chat 6.2.0 PROBE_PASS 3/3<br><span class="meta">Probe Closure &middot; byte-identical &middot; blocker: full SMP agent links only under the native profile; pure profile runs the STM/frame probes above</span></summary><div class="body"><p class="notice">Build wall time: n/a (matrix records no wall clock); commit SHA: not recorded by matrix.</p><h3>Build products</h3><table class="grid"><thead><tr><th>Artifact</th><th>Kind</th><th>Size</th><th>SHA-256</th><th>Verifier</th></tr></thead><tbody><tr><td><span class="sha">scripts/eco_simplex_chat.py</span></td><td>driver script</td><td>18.0 KiB (18395 B)</td><td><span class="sha" title="f4764c2a059d972c47e4d805e756ef46ec475e97b51bde9683ffcc16e62634e0">f4764c2a059d</span></td><td>present on disk, SHA-256 pinned</td></tr></tbody></table><p class="notice">No .jar or native binary is produced by the probe matrix; probe kernels compile and execute in-process. Full-executable linkage stays pending per each blocker below.</p><h3>Build log</h3><p class="notice">Recorded probe stdout from flagship-apps-status.json (no separate captured build log file exists beyond these blocks).</p><details><summary>Build log</summary><pre class="log">$ probe simplex-stm-queue: compile_rc=0 run_rc=0 verdict=pass detail=byte-identical stdout
+stm-queue ok count=200 sum=20100
+$ probe simplex-smp-frame: compile_rc=0 run_rc=0 verdict=pass detail=byte-identical stdout
+smp-frame ok vectors=4 payload=287
+$ probe simplex-ratchet: compile_rc=0 run_rc=0 verdict=pass detail=byte-identical stdout
+simplex-ratchet ok msgs=8 tag0=c86dffa87ffe40bb tamper-refused=1 replay-refused=1
+</pre></details><h3>Test-suite run log</h3><details><summary>Test-suite run log</summary><pre class="log">$ testsuite simplex-stm-queue: verdict=pass detail=byte-identical stdout source_sha256=7be266c790898bb8b4d7ff51fe221f2c97d10bbc2298c751637a2524664338ff
+stm-queue ok count=200 sum=20100
+$ testsuite simplex-smp-frame: verdict=pass detail=byte-identical stdout source_sha256=8e85b733c6f1b1e90080051b8ccb178e8d8658b183595d13d051a57ef9b994e4
+smp-frame ok vectors=4 payload=287
+$ testsuite simplex-ratchet: verdict=pass detail=byte-identical stdout source_sha256=2c914983b8268acc1b5ec3d6c651e978423261b089f2aafaf4f8503130851275
+simplex-ratchet ok msgs=8 tag0=c86dffa87ffe40bb tamper-refused=1 replay-refused=1
+</pre></details><h3>Check commands</h3><p><code class="cmd">python3 scripts/eco_simplex_chat.py --check</code><br><code class="cmd">python3 scripts/run_flagship_apps_matrix.py --check</code></p></div></details><details class="dossier" id="app-cardano-node"><summary>cardano-node cardano-node 10.5.2 PROBE_PASS 3/3<br><span class="meta">Probe Closure &middot; byte-identical &middot; blocker: CEK machine, weak references, and compact regions stay blocked; pure profile runs the frame/WHNF probes</span></summary><div class="body"><p class="notice">Build wall time: n/a (matrix records no wall clock); commit SHA: not recorded by matrix.</p><h3>Build products</h3><table class="grid"><thead><tr><th>Artifact</th><th>Kind</th><th>Size</th><th>SHA-256</th><th>Verifier</th></tr></thead><tbody><tr><td><span class="sha">scripts/eco_cardano_node.py</span></td><td>driver script</td><td>20.4 KiB (20912 B)</td><td><span class="sha" title="9bf34eab408b1d3095cd548274cb63a7a1b8badcdd06284b54641baa5b9bc3fa">9bf34eab408b</span></td><td>present on disk, SHA-256 pinned</td></tr></tbody></table><p class="notice">No .jar or native binary is produced by the probe matrix; probe kernels compile and execute in-process. Full-executable linkage stays pending per each blocker below.</p><h3>Build log</h3><p class="notice">Recorded probe stdout from flagship-apps-status.json (no separate captured build log file exists beyond these blocks).</p><details><summary>Build log</summary><pre class="log">$ probe cardano-cbor-frame: compile_rc=0 run_rc=0 verdict=pass detail=byte-identical stdout
+cbor-frame ok vectors=5 payload=286
+$ probe cardano-whnf: compile_rc=0 run_rc=0 verdict=pass detail=byte-identical stdout
+whnf ok spine=50005000 caught=1
+$ probe cardano-ledger: compile_rc=0 run_rc=0 verdict=pass detail=byte-identical stdout
+cardano-ledger ok applied=1 utxos=1 lovelace=140 cbor=9 refused=3
+</pre></details><h3>Test-suite run log</h3><details><summary>Test-suite run log</summary><pre class="log">$ testsuite cardano-cbor-frame: verdict=pass detail=byte-identical stdout source_sha256=df350d93a563a6681a7bb2d12e92874b80467eb950010401dd9942814710e547
+cbor-frame ok vectors=5 payload=286
+$ testsuite cardano-whnf: verdict=pass detail=byte-identical stdout source_sha256=e4af3ec69dc3149be7a2f438455c3d1aa8bcfc5b3abe115237266ba3b2969620
+whnf ok spine=50005000 caught=1
+$ testsuite cardano-ledger: verdict=pass detail=byte-identical stdout source_sha256=b005665b05a38aadab201003627494076d09b7c89e7887627a7ae7fdf59327e3
+cardano-ledger ok applied=1 utxos=1 lovelace=140 cbor=9 refused=3
+</pre></details><h3>Check commands</h3><p><code class="cmd">python3 scripts/eco_cardano_node.py --check</code><br><code class="cmd">python3 scripts/run_flagship_apps_matrix.py --check</code></p></div></details><details class="dossier" id="app-alex"><summary>alex alex 3.5.4.0 PROBE_PASS (driver) 0/0<br><span class="meta">Admission Evidence &middot; n/a (driver evidence, no CLI probe) &middot; blocker: codegen still needs a staged binary for its own test suite before the full executable is claimed</span></summary><div class="body"><p class="notice">Build wall time: n/a (matrix records no wall clock); commit SHA: not recorded by matrix.</p><h3>Build products</h3><table class="grid"><thead><tr><th>Artifact</th><th>Kind</th><th>Size</th><th>SHA-256</th><th>Verifier</th></tr></thead><tbody><tr><td><span class="sha">native-hs/driver/DemoHighlightsPins.hs</span></td><td>driver script</td><td>5.8 KiB (5958 B)</td><td><span class="sha" title="9958146794e5c2c2eb4085a03983851f384ebd2399376d9e23e27fe7e86f3ba5">9958146794e5</span></td><td>present on disk, SHA-256 pinned</td></tr></tbody></table><p class="notice">No .jar or native binary is produced by the probe matrix; probe kernels compile and execute in-process. Full-executable linkage stays pending per each blocker below.</p><h3>Build log</h3><p class="notice">No captured build stdout/stderr log file exists for this app (library-driver admission: no probe kernel ran). Reproduce with <code class="cmd">python3 scripts/run_flagship_apps_matrix.py --check</code>.</p><h3>Test-suite run log</h3><p class="notice">No test-suite run log recorded for this app (library-driver admission: no probe kernel ran).</p><h3>Check commands</h3><p><code class="cmd">python3 scripts/run_flagship_apps_matrix.py --check</code><br><code class="cmd">python3 scripts/run_flagship_apps_matrix.py --check</code></p></div></details><details class="dossier" id="app-happy"><summary>happy happy 2.1.7 PROBE_PASS (driver) 0/0<br><span class="meta">Admission Evidence &middot; n/a (driver evidence, no CLI probe) &middot; blocker: grammar staging needs CPP plus MagicHash handling before the full executable links</span></summary><div class="body"><p class="notice">Build wall time: n/a (matrix records no wall clock); commit SHA: not recorded by matrix.</p><h3>Build products</h3><table class="grid"><thead><tr><th>Artifact</th><th>Kind</th><th>Size</th><th>SHA-256</th><th>Verifier</th></tr></thead><tbody><tr><td><span class="sha">native-hs/driver/DemoHighlightsPins.hs</span></td><td>driver script</td><td>5.8 KiB (5958 B)</td><td><span class="sha" title="9958146794e5c2c2eb4085a03983851f384ebd2399376d9e23e27fe7e86f3ba5">9958146794e5</span></td><td>present on disk, SHA-256 pinned</td></tr></tbody></table><p class="notice">No .jar or native binary is produced by the probe matrix; probe kernels compile and execute in-process. Full-executable linkage stays pending per each blocker below.</p><h3>Build log</h3><p class="notice">No captured build stdout/stderr log file exists for this app (library-driver admission: no probe kernel ran). Reproduce with <code class="cmd">python3 scripts/run_flagship_apps_matrix.py --check</code>.</p><h3>Test-suite run log</h3><p class="notice">No test-suite run log recorded for this app (library-driver admission: no probe kernel ran).</p><h3>Check commands</h3><p><code class="cmd">python3 scripts/run_flagship_apps_matrix.py --check</code><br><code class="cmd">python3 scripts/run_flagship_apps_matrix.py --check</code></p></div></details><details class="dossier" id="app-hscolour"><summary>hscolour hscolour 1.25 PROBE_PASS (driver) 0/0<br><span class="meta">Admission Evidence &middot; n/a (driver evidence, no CLI probe) &middot; blocker: top-level dispatcher pulls backends the loader refuses; library driver only</span></summary><div class="body"><p class="notice">Build wall time: n/a (matrix records no wall clock); commit SHA: not recorded by matrix.</p><h3>Build products</h3><table class="grid"><thead><tr><th>Artifact</th><th>Kind</th><th>Size</th><th>SHA-256</th><th>Verifier</th></tr></thead><tbody><tr><td><span class="sha">native-hs/driver/DemoHighlightsPins.hs</span></td><td>driver script</td><td>5.8 KiB (5958 B)</td><td><span class="sha" title="9958146794e5c2c2eb4085a03983851f384ebd2399376d9e23e27fe7e86f3ba5">9958146794e5</span></td><td>present on disk, SHA-256 pinned</td></tr></tbody></table><p class="notice">No .jar or native binary is produced by the probe matrix; probe kernels compile and execute in-process. Full-executable linkage stays pending per each blocker below.</p><h3>Build log</h3><p class="notice">No captured build stdout/stderr log file exists for this app (library-driver admission: no probe kernel ran). Reproduce with <code class="cmd">python3 scripts/run_flagship_apps_matrix.py --check</code>.</p><h3>Test-suite run log</h3><p class="notice">No test-suite run log recorded for this app (library-driver admission: no probe kernel ran).</p><h3>Check commands</h3><p><code class="cmd">python3 scripts/run_flagship_apps_matrix.py --check</code><br><code class="cmd">python3 scripts/run_flagship_apps_matrix.py --check</code></p></div></details><details class="dossier" id="app-ShellCheck"><summary>ShellCheck ShellCheck 0.11.0 PROBE_PASS 1/1<br><span class="meta">Probe Closure &middot; byte-identical &middot; blocker: shellcheck-lint kernel probe passes; full ShellCheck executable link stays pending</span></summary><div class="body"><p class="notice">Build wall time: n/a (matrix records no wall clock); commit SHA: not recorded by matrix.</p><h3>Build products</h3><table class="grid"><thead><tr><th>Artifact</th><th>Kind</th><th>Size</th><th>SHA-256</th><th>Verifier</th></tr></thead><tbody><tr><td><span class="sha">native-hs/driver/DemoHighlightsPins.hs</span></td><td>driver script</td><td>5.8 KiB (5958 B)</td><td><span class="sha" title="9958146794e5c2c2eb4085a03983851f384ebd2399376d9e23e27fe7e86f3ba5">9958146794e5</span></td><td>present on disk, SHA-256 pinned</td></tr></tbody></table><p class="notice">No .jar or native binary is produced by the probe matrix; probe kernels compile and execute in-process. Full-executable linkage stays pending per each blocker below.</p><h3>Build log</h3><p class="notice">Recorded probe stdout from flagship-apps-status.json (no separate captured build log file exists beyond these blocks).</p><details><summary>Build log</summary><pre class="log">$ probe shellcheck-lint: compile_rc=0 run_rc=0 verdict=pass detail=byte-identical stdout
+shellcheck-lint ok scripts=6 diagnostics=10 sc2086=2 sc2006=1 sc2034=2 sc2164=1 syntax=4
+[{&quot;code&quot;:&quot;SC2086&quot;,&quot;file&quot;:&quot;args.sh&quot;,&quot;line&quot;:3,&quot;col&quot;:6,&quot;level&quot;:&quot;warning&quot;,&quot;message&quot;:&quot;Double quote to prevent globbing and word splitting.&quot;},{&quot;code&quot;:&quot;SC2164&quot;,&quot;file&quot;:&quot;cd.sh&quot;,&quot;line&quot;:4,&quot;col&quot;:1,&quot;level&quot;:&quot;warning&quot;,&quot;message&quot;:&quot;Use &#x27;cd ... || exit&#x27; or &#x27;cd ... || return&#x27; in case cd fails.&quot;},{&quot;code&quot;:&quot;SC2006&quot;,&quot;file&quot;:&quot;legacy.sh&quot;,&quot;line&quot;:3,&quot;col&quot;:5,&quot;level&quot;:&quot;style&quot;,&quot;message&quot;:&quot;Use $(...) notation instead of legacy backticks.&quot;},{&quot;code&quot;:&quot;SC2086&quot;,&quot;file&quot;:&quot;legacy.sh&quot;,&quot;line&quot;:3,&quot;col&quot;:11,&quot;level&quot;:&quot;warning&quot;,&quot;message&quot;:&quot;Double quote to prevent globbing and word splitting.&quot;},{&quot;code&quot;:&quot;SC1073&quot;,&quot;file&quot;:&quot;syntax.sh&quot;,&quot;line&quot;:2,&quot;col&quot;:6,&quot;level&quot;:&quot;error&quot;,&quot;message&quot;:&quot;Couldn&#x27;t parse this script (unterminated quote or substitution).&quot;},{&quot;code&quot;:&quot;SC1073&quot;,&quot;file&quot;:&quot;syntax.sh&quot;,&quot;line&quot;:3,&quot;col&quot;:6,&quot;level&quot;:&quot;error&quot;,&quot;message&quot;:&quot;Couldn&#x27;t parse this script (unterminated quote or substitution).&quot;},{&quot;code&quot;:&quot;SC1073&quot;,&quot;file&quot;:&quot;syntax.sh&quot;,&quot;line&quot;:4,&quot;col&quot;:6,&quot;level&quot;:&quot;error&quot;,&quot;message&quot;:&quot;Couldn&#x27;t parse this script (unterminated quote or substitution).&quot;},{&quot;code&quot;:&quot;SC1073&quot;,&quot;file&quot;:&quot;syntax.sh&quot;,&quot;line&quot;:5,&quot;col&quot;:6,&quot;level&quot;:&quot;error&quot;,&quot;message&quot;:&quot;Couldn&#x27;t parse this script (unterminated quote or substitution).&quot;},{&quot;code&quot;:&quot;SC2034&quot;,&quot;file&quot;:&quot;unused.sh&quot;,&quot;line&quot;:3,&quot;col&quot;:1,&quot;level&quot;:&quot;warning&quot;,&quot;message&quot;:&quot;unused appears unused. Verify use (or export if used externally).&quot;},{&quot;code&quot;:&quot;SC2034&quot;,&quot;file&quot;:&quot;unused.sh&quot;,&quot;line&quot;:4,&quot;col&quot;:1,&quot;level&quot;:&quot;warning&quot;,&quot;message&quot;:&quot;exported appears unused. Verify use (or export if used externally).&quot;}]
+</pre></details><h3>Test-suite run log</h3><details><summary>Test-suite run log</summary><pre class="log">$ testsuite shellcheck-lint: verdict=pass detail=byte-identical stdout source_sha256=bd5bef131327c07a841d532567986e04a9a8df9502a14026f791fdd787140301
+shellcheck-lint ok scripts=6 diagnostics=10 sc2086=2 sc2006=1 sc2034=2 sc2164=1 syntax=4
+[{&quot;code&quot;:&quot;SC2086&quot;,&quot;file&quot;:&quot;args.sh&quot;,&quot;line&quot;:3,&quot;col&quot;:6,&quot;level&quot;:&quot;warning&quot;,&quot;message&quot;:&quot;Double quote to prevent globbing and word splitting.&quot;},{&quot;code&quot;:&quot;SC2164&quot;,&quot;file&quot;:&quot;cd.sh&quot;,&quot;line&quot;:4,&quot;col&quot;:1,&quot;level&quot;:&quot;warning&quot;,&quot;message&quot;:&quot;Use &#x27;cd ... || exit&#x27; or &#x27;cd ... || return&#x27; in case cd fails.&quot;},{&quot;code&quot;:&quot;SC2006&quot;,&quot;file&quot;:&quot;legacy.sh&quot;,&quot;line&quot;:3,&quot;col&quot;:5,&quot;level&quot;:&quot;style&quot;,&quot;message&quot;:&quot;Use $(...) notation instead of legacy backticks.&quot;},{&quot;code&quot;:&quot;SC2086&quot;,&quot;file&quot;:&quot;legacy.sh&quot;,&quot;line&quot;:3,&quot;col&quot;:11,&quot;level&quot;:&quot;warning&quot;,&quot;message&quot;:&quot;Double quote to prevent globbing and word splitting.&quot;},{&quot;code&quot;:&quot;SC1073&quot;,&quot;file&quot;:&quot;syntax.sh&quot;,&quot;line&quot;:2,&quot;col&quot;:6,&quot;level&quot;:&quot;error&quot;,&quot;message&quot;:&quot;Couldn&#x27;t parse this script (unterminated quote or substitution).&quot;},{&quot;code&quot;:&quot;SC1073&quot;,&quot;file&quot;:&quot;syntax.sh&quot;,&quot;line&quot;:3,&quot;col&quot;:6,&quot;level&quot;:&quot;error&quot;,&quot;message&quot;:&quot;Couldn&#x27;t parse this script (unterminated quote or substitution).&quot;},{&quot;code&quot;:&quot;SC1073&quot;,&quot;file&quot;:&quot;syntax.sh&quot;,&quot;line&quot;:4,&quot;col&quot;:6,&quot;level&quot;:&quot;error&quot;,&quot;message&quot;:&quot;Couldn&#x27;t parse this script (unterminated quote or substitution).&quot;},{&quot;code&quot;:&quot;SC1073&quot;,&quot;file&quot;:&quot;syntax.sh&quot;,&quot;line&quot;:5,&quot;col&quot;:6,&quot;level&quot;:&quot;error&quot;,&quot;message&quot;:&quot;Couldn&#x27;t parse this script (unterminated quote or substitution).&quot;},{&quot;code&quot;:&quot;SC2034&quot;,&quot;file&quot;:&quot;unused.sh&quot;,&quot;line&quot;:3,&quot;col&quot;:1,&quot;level&quot;:&quot;warning&quot;,&quot;message&quot;:&quot;unused appears unused. Verify use (or export if used externally).&quot;},{&quot;code&quot;:&quot;SC2034&quot;,&quot;file&quot;:&quot;unused.sh&quot;,&quot;line&quot;:4,&quot;col&quot;:1,&quot;level&quot;:&quot;warning&quot;,&quot;message&quot;:&quot;exported appears unused. Verify use (or export if used externally).&quot;}]
+</pre></details><h3>Check commands</h3><p><code class="cmd">python3 scripts/run_flagship_apps_matrix.py --check</code><br><code class="cmd">python3 scripts/run_flagship_apps_matrix.py --check</code></p></div></details></section><footer>Deterministic zero-LLM render of flagship-apps-status.json. No full-executable upstream build is claimed: every app is a probe closure or admission-evidence slice until its blocker is linked. Sibling view: <a href="project-dashboard.html">project-dashboard.html</a>.</footer></div>
+<script>
+(function(){var b=document.getElementById("themeBtn");function get(){try{return localStorage.getItem("ghc_jvm_theme")}catch(e){return null}}function set(t){document.documentElement.dataset.theme=t;try{document.documentElement.setAttribute("data-theme",t)}catch(e){}}var s=get();if(s){set(s)}if(b){b.addEventListener("click",function(){var c=document.documentElement.dataset.theme||document.documentElement.getAttribute("data-theme");var n=c==="dark"?"light":"dark";set(n);try{localStorage.setItem("ghc_jvm_theme",n)}catch(e){}})}})();
+</script>
+</body>
+</html>

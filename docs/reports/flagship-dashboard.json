@@ -1,0 +1,310 @@
+{
+  "apps": [
+    {
+      "blocker": "kernel solver probe passes; zlib/ed25519 companion libs still need allowlisted native handles before the full executable links",
+      "check_cmd": "python3 scripts/eco_cabal_install.py --check",
+      "cli_parity": "byte-identical",
+      "kind": "live-probe",
+      "name": "cabal-install",
+      "package": "cabal-install",
+      "pass_pct": 100.0,
+      "probes_pass": 1,
+      "probes_total": 1,
+      "products": [
+        {
+          "kind": "report",
+          "path": "docs/reports/ECO-CABAL-INSTALL.md",
+          "present": true,
+          "sha_full": "be903e02664ccbb96b023b8c3f24ca04b842110c86ba95a6d5ed7a850c6b14d3",
+          "sha_prefix": "be903e02664c",
+          "size_bytes": 15635,
+          "size_human": "15.3 KiB",
+          "verifier": "present on disk, SHA-256 pinned"
+        },
+        {
+          "kind": "driver script",
+          "path": "scripts/eco_cabal_install.py",
+          "present": true,
+          "sha_full": "8217fd55329a6886016263501a2dcdb0465c03d3b0b68e95fbcfe9ed53128e31",
+          "sha_prefix": "8217fd55329a",
+          "size_bytes": 135258,
+          "size_human": "132.1 KiB",
+          "verifier": "present on disk, SHA-256 pinned"
+        }
+      ],
+      "products_bytes": 150893,
+      "products_total": 2,
+      "products_verified": 2,
+      "scope": "Probe Closure",
+      "verdict": "PROBE_PASS",
+      "version": "3.17.0.0"
+    },
+    {
+      "blocker": "download-plan kernel probe passes; cbits/dirutils.c companion still needs allowlisted native handles before the full executable links",
+      "check_cmd": "python3 scripts/eco_ghcup.py --check",
+      "cli_parity": "byte-identical",
+      "kind": "live-probe",
+      "name": "ghcup",
+      "package": "ghcup",
+      "pass_pct": 100.0,
+      "probes_pass": 1,
+      "probes_total": 1,
+      "products": [
+        {
+          "kind": "report",
+          "path": "docs/reports/ECO-GHCUP.md",
+          "present": true,
+          "sha_full": "98d886f86500539873201bca0cabce50ba8984c15adbd2a62063e86377fcc2da",
+          "sha_prefix": "98d886f86500",
+          "size_bytes": 21486,
+          "size_human": "21.0 KiB",
+          "verifier": "present on disk, SHA-256 pinned"
+        },
+        {
+          "kind": "driver script",
+          "path": "scripts/eco_ghcup.py",
+          "present": true,
+          "sha_full": "80e95c2d68cd09511742a8c3d976f88f847f9f7472548fdea7e8dd5de7c39d20",
+          "sha_prefix": "80e95c2d68cd",
+          "size_bytes": 116003,
+          "size_human": "113.3 KiB",
+          "verifier": "present on disk, SHA-256 pinned"
+        }
+      ],
+      "products_bytes": 137489,
+      "products_total": 2,
+      "products_verified": 2,
+      "scope": "Probe Closure",
+      "verdict": "PROBE_PASS",
+      "version": "0.2.6.2"
+    },
+    {
+      "blocker": "renderer kernel probe passes; citeproc/skylighting fringe stays a static audit until linked",
+      "check_cmd": "python3 scripts/eco_pandoc.py --check",
+      "cli_parity": "byte-identical",
+      "kind": "live-probe",
+      "name": "pandoc",
+      "package": "pandoc",
+      "pass_pct": 100.0,
+      "probes_pass": 1,
+      "probes_total": 1,
+      "products": [
+        {
+          "kind": "report",
+          "path": "docs/reports/ECO-PANDOC.md",
+          "present": true,
+          "sha_full": "fdfd80f00a9b04bae74e8ce6b38e020706ade7209d9607e44303f32370da7f86",
+          "sha_prefix": "fdfd80f00a9b",
+          "size_bytes": 16772,
+          "size_human": "16.4 KiB",
+          "verifier": "present on disk, SHA-256 pinned"
+        },
+        {
+          "kind": "driver script",
+          "path": "scripts/eco_pandoc.py",
+          "present": true,
+          "sha_full": "d39a2eb41a72165d3ff36f9bf182f1b1a35d286233c0d8e525032ced73654746",
+          "sha_prefix": "d39a2eb41a72",
+          "size_bytes": 92101,
+          "size_human": "89.9 KiB",
+          "verifier": "present on disk, SHA-256 pinned"
+        }
+      ],
+      "products_bytes": 108873,
+      "products_total": 2,
+      "products_verified": 2,
+      "scope": "Probe Closure",
+      "verdict": "PROBE_PASS",
+      "version": "3.7.0.2"
+    },
+    {
+      "blocker": "full SMP agent links only under the native profile; pure profile runs the STM/frame probes above",
+      "check_cmd": "python3 scripts/eco_simplex_chat.py --check",
+      "cli_parity": "byte-identical",
+      "kind": "live-probe",
+      "name": "simplex-chat",
+      "package": "simplex-chat",
+      "pass_pct": 100.0,
+      "probes_pass": 3,
+      "probes_total": 3,
+      "products": [
+        {
+          "kind": "driver script",
+          "path": "scripts/eco_simplex_chat.py",
+          "present": true,
+          "sha_full": "f4764c2a059d972c47e4d805e756ef46ec475e97b51bde9683ffcc16e62634e0",
+          "sha_prefix": "f4764c2a059d",
+          "size_bytes": 18395,
+          "size_human": "18.0 KiB",
+          "verifier": "present on disk, SHA-256 pinned"
+        }
+      ],
+      "products_bytes": 18395,
+      "products_total": 1,
+      "products_verified": 1,
+      "scope": "Probe Closure",
+      "verdict": "PROBE_PASS",
+      "version": "6.2.0"
+    },
+    {
+      "blocker": "CEK machine, weak references, and compact regions stay blocked; pure profile runs the frame/WHNF probes",
+      "check_cmd": "python3 scripts/eco_cardano_node.py --check",
+      "cli_parity": "byte-identical",
+      "kind": "live-probe",
+      "name": "cardano-node",
+      "package": "cardano-node",
+      "pass_pct": 100.0,
+      "probes_pass": 3,
+      "probes_total": 3,
+      "products": [
+        {
+          "kind": "driver script",
+          "path": "scripts/eco_cardano_node.py",
+          "present": true,
+          "sha_full": "9bf34eab408b1d3095cd548274cb63a7a1b8badcdd06284b54641baa5b9bc3fa",
+          "sha_prefix": "9bf34eab408b",
+          "size_bytes": 20912,
+          "size_human": "20.4 KiB",
+          "verifier": "present on disk, SHA-256 pinned"
+        }
+      ],
+      "products_bytes": 20912,
+      "products_total": 1,
+      "products_verified": 1,
+      "scope": "Probe Closure",
+      "verdict": "PROBE_PASS",
+      "version": "10.5.2"
+    },
+    {
+      "blocker": "codegen still needs a staged binary for its own test suite before the full executable is claimed",
+      "check_cmd": "python3 scripts/run_flagship_apps_matrix.py --check",
+      "cli_parity": "n/a (driver evidence, no CLI probe)",
+      "kind": "library-driver",
+      "name": "alex",
+      "package": "alex",
+      "pass_pct": null,
+      "probes_pass": 0,
+      "probes_total": 0,
+      "products": [
+        {
+          "kind": "driver script",
+          "path": "native-hs/driver/DemoHighlightsPins.hs",
+          "present": true,
+          "sha_full": "9958146794e5c2c2eb4085a03983851f384ebd2399376d9e23e27fe7e86f3ba5",
+          "sha_prefix": "9958146794e5",
+          "size_bytes": 5958,
+          "size_human": "5.8 KiB",
+          "verifier": "present on disk, SHA-256 pinned"
+        }
+      ],
+      "products_bytes": 5958,
+      "products_total": 1,
+      "products_verified": 1,
+      "scope": "Admission Evidence",
+      "verdict": "PROBE_PASS (driver)",
+      "version": "3.5.4.0"
+    },
+    {
+      "blocker": "grammar staging needs CPP plus MagicHash handling before the full executable links",
+      "check_cmd": "python3 scripts/run_flagship_apps_matrix.py --check",
+      "cli_parity": "n/a (driver evidence, no CLI probe)",
+      "kind": "library-driver",
+      "name": "happy",
+      "package": "happy",
+      "pass_pct": null,
+      "probes_pass": 0,
+      "probes_total": 0,
+      "products": [
+        {
+          "kind": "driver script",
+          "path": "native-hs/driver/DemoHighlightsPins.hs",
+          "present": true,
+          "sha_full": "9958146794e5c2c2eb4085a03983851f384ebd2399376d9e23e27fe7e86f3ba5",
+          "sha_prefix": "9958146794e5",
+          "size_bytes": 5958,
+          "size_human": "5.8 KiB",
+          "verifier": "present on disk, SHA-256 pinned"
+        }
+      ],
+      "products_bytes": 5958,
+      "products_total": 1,
+      "products_verified": 1,
+      "scope": "Admission Evidence",
+      "verdict": "PROBE_PASS (driver)",
+      "version": "2.1.7"
+    },
+    {
+      "blocker": "top-level dispatcher pulls backends the loader refuses; library driver only",
+      "check_cmd": "python3 scripts/run_flagship_apps_matrix.py --check",
+      "cli_parity": "n/a (driver evidence, no CLI probe)",
+      "kind": "library-driver",
+      "name": "hscolour",
+      "package": "hscolour",
+      "pass_pct": null,
+      "probes_pass": 0,
+      "probes_total": 0,
+      "products": [
+        {
+          "kind": "driver script",
+          "path": "native-hs/driver/DemoHighlightsPins.hs",
+          "present": true,
+          "sha_full": "9958146794e5c2c2eb4085a03983851f384ebd2399376d9e23e27fe7e86f3ba5",
+          "sha_prefix": "9958146794e5",
+          "size_bytes": 5958,
+          "size_human": "5.8 KiB",
+          "verifier": "present on disk, SHA-256 pinned"
+        }
+      ],
+      "products_bytes": 5958,
+      "products_total": 1,
+      "products_verified": 1,
+      "scope": "Admission Evidence",
+      "verdict": "PROBE_PASS (driver)",
+      "version": "1.25"
+    },
+    {
+      "blocker": "shellcheck-lint kernel probe passes; full ShellCheck executable link stays pending",
+      "check_cmd": "python3 scripts/run_flagship_apps_matrix.py --check",
+      "cli_parity": "byte-identical",
+      "kind": "live-probe",
+      "name": "ShellCheck",
+      "package": "ShellCheck",
+      "pass_pct": 100.0,
+      "probes_pass": 1,
+      "probes_total": 1,
+      "products": [
+        {
+          "kind": "driver script",
+          "path": "native-hs/driver/DemoHighlightsPins.hs",
+          "present": true,
+          "sha_full": "9958146794e5c2c2eb4085a03983851f384ebd2399376d9e23e27fe7e86f3ba5",
+          "sha_prefix": "9958146794e5",
+          "size_bytes": 5958,
+          "size_human": "5.8 KiB",
+          "verifier": "present on disk, SHA-256 pinned"
+        }
+      ],
+      "products_bytes": 5958,
+      "products_total": 1,
+      "products_verified": 1,
+      "scope": "Probe Closure",
+      "verdict": "PROBE_PASS",
+      "version": "0.11.0"
+    }
+  ],
+  "generated_utc": "2026-11-28 12:41 UTC",
+  "schema_version": 1,
+  "source": {
+    "file": "docs/reports/flagship-apps-status.json"
+  },
+  "summary": {
+    "apps_passing": 9,
+    "apps_total": 9,
+    "cli_byte_identical_apps": 6,
+    "cli_probed_apps": 6,
+    "probe_pass": 10,
+    "probe_pass_pct": 100.0,
+    "probe_total": 10,
+    "products_verified": 12
+  }
+}
