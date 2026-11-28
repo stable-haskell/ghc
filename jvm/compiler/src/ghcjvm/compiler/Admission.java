@@ -1281,6 +1281,99 @@ public final class Admission {
   }
 
   /**
+   * Note [Refused verdicts share one defined-key universe]
+   * ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+   * A refused verdict keeps the binding's observable body references
+   * that resolve to a program binder (see Note [Refused bindings keep
+   * observable body references] below). The defined-key universe never
+   * changes under a frozen Admission: the top indexes built by the
+   * frozen constructor and {@link #withOverlay} already carry exactly
+   * the binder keys the legacy whole-program scan collected (group
+   * binds plus string items, deduplicated), so every verdict shares
+   * one cached snapshot instead of rescanning all ~207 boot-closure
+   * documents per refusal. The mutable-list API ({@code topIndex}
+   * null) keeps the legacy scan verbatim. The snapshot is immutable
+   * ({@code Set.copyOf}) and published once under a volatile read
+   * with a synchronized fill, so verdicts computed on the parallel
+   * module-emission pool observe one identical universe and verdicts
+   * stay byte-identical to the rescan.
+   */
+  private volatile Set<String> definedKeysCache;
+
+  /**
+   * Every binder key the program defines. See Note [Refused verdicts
+   * share one defined-key universe].
+   */
+  private Set<String> definedKeys() {
+    Set<String> hit = definedKeysCache;
+    if (hit != null) {
+      return hit;
+    }
+    synchronized (this) {
+      hit = definedKeysCache;
+      if (hit == null) {
+        hit = computeDefinedKeys();
+        definedKeysCache = hit;
+      }
+      return hit;
+    }
+  }
+
+  /**
+   * The cached defined-key universe for frozen and overlay views.
+   * Only consulted when {@code topIndex} is non-null; the
+   * mutable-list API ({@code topIndex} null) rescans every verdict
+   * exactly like the legacy code. See Note [Refused verdicts share
+   * one defined-key universe].
+   */
+  private Set<String> computeDefinedKeys() {
+    // Frozen and overlay paths: mirror the top-index universe, group
+    // binds plus string items, exactly like the legacy scan below.
+    Set<String> out = new LinkedHashSet<>();
+    for (Map<String, Object> bindings : topIndex.values()) {
+      out.addAll(bindings.keySet());
+    }
+    if (overlayTopIndex != null) {
+      for (Map<String, Object> bindings : overlayTopIndex.values()) {
+        out.addAll(bindings.keySet());
+      }
+    }
+    return Set.copyOf(out);
+  }
+
+  /**
+   * The legacy whole-program scan for the mutable-list API, unchanged:
+   * every verdict rescans, never cached. See Note [Refused verdicts
+   * share one defined-key universe].
+   */
+  private Set<String> legacyDefinedKeys() {
+    Set<String> defined = new LinkedHashSet<>();
+    for (Map<String, Doc> docs : List.of(program, overlayProgram)) {
+      for (Doc d : docs.values()) {
+        if (d == null || d.bindings() == null) {
+          continue;
+        }
+        for (Item item : d.bindings()) {
+          // Mirror the top-index universe: group binds plus string
+          // items both name program binders the walk can retain.
+          if (item instanceof BindGroup g) {
+            for (Bind b : g.binds()) {
+              if (b.binder() != null && b.binder().id() != null) {
+                defined.add(b.binder().id().key());
+              }
+            }
+          } else if (item instanceof StringItem s) {
+            if (s.binder() != null && s.binder().id() != null) {
+              defined.add(s.binder().id().key());
+            }
+          }
+        }
+      }
+    }
+    return Set.copyOf(defined);
+  }
+
+  /**
    * Note [Refused bindings keep observable body references]
    * ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
    * A refused binding is still emitted (as a manifest-recorded stub the
@@ -1310,29 +1403,8 @@ public final class Admission {
    */
   private Set<String> refusedRefs(Bind bind, Set<String> checked) {
     Set<String> out = new LinkedHashSet<>(checked);
-    Set<String> defined = new LinkedHashSet<>();
-    for (Map<String, Doc> docs : List.of(program, overlayProgram)) {
-      for (Doc d : docs.values()) {
-        if (d == null || d.bindings() == null) {
-          continue;
-        }
-        for (Item item : d.bindings()) {
-          // Mirror the top-index universe: group binds plus string
-          // items both name program binders the walk can retain.
-          if (item instanceof BindGroup g) {
-            for (Bind b : g.binds()) {
-              if (b.binder() != null && b.binder().id() != null) {
-                defined.add(b.binder().id().key());
-              }
-            }
-          } else if (item instanceof StringItem s) {
-            if (s.binder() != null && s.binder().id() != null) {
-              defined.add(s.binder().id().key());
-            }
-          }
-        }
-      }
-    }
+    // See Note [Refused verdicts share one defined-key universe].
+    Set<String> defined = topIndex != null ? definedKeys() : legacyDefinedKeys();
     for (String key : bodyKeys(bind.rhs())) {
       if (defined.contains(key)) {
         out.add(key);
