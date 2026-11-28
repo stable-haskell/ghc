@@ -962,6 +962,19 @@
       "started_at": "2026-11-28T10:10:31+09:00",
       "status": "completed",
       "track_id": "testsuite-pixel"
+    },
+    {
+      "actual_min": 22,
+      "completed_at": "2026-11-28T11:41:30+09:00",
+      "delta_min": 7,
+      "est_min": 15,
+      "notes": "Safe dead-flag retirement resync + S4 triad 14/14 (b763a3ac6)",
+      "ratio": 1.47,
+      "resource_class": "L",
+      "slice_id": "qual-flags-s4",
+      "started_at": "2026-11-28T11:19:24+09:00",
+      "status": "completed",
+      "track_id": "qual-consolidation"
     }
   ],
   "schema": "estimate-calibration.v1"

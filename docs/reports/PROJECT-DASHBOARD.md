@@ -1,6 +1,6 @@
 # GHC-JVM Project Dashboard
 
-HEAD `70115f37d` - master - Generated 2026-11-28 02:16 UTC.
+HEAD `4bfcab618` - master - Generated 2026-11-28 02:58 UTC.
 
 Sibling views: `perf-dashboard.html`, `estimation-dashboard.html`, `testsuite-pixel-normal.html`, `PERF-DASHBOARD.md`, `FLAG-SPRAWL-AUDIT.md`.
 
@@ -10,11 +10,11 @@ Sibling views: `perf-dashboard.html`, `estimation-dashboard.html`, `testsuite-pi
 - Upstream testsuite: 5,729/7,776 stock-passing (73.7%) on normal (-O0)
 - Island consolidation: 228 -> 16 dirs (98.1% retired)
 - TODO: 144 / 178 (80.9% [x]); flags: 124 permanent, 257 slated for retirement
-- Fleet: 358 commits / 24h; 25 worktrees tracked
+- Fleet: 353 commits / 24h; 25 worktrees tracked
 
 ## Commit Velocity (Hourly)
 
-Last 24h: 358 commits; 7d: 929; 14d: 1136; 28d: 1810; 56d: 5208; Since 2026-08-20: 7,719 commits; peak 203/hr at 2026-09-21T20.
+Last 24h: 353 commits; 7d: 934; 14d: 1141; 28d: 1815; 56d: 5213; Since 2026-08-20: 7,724 commits; peak 203/hr at 2026-09-21T20.
 
 
 ## Tracks (Engine % | Prod ghc and Corpus %)
@@ -111,6 +111,11 @@ Capacity and priority: P0 unblockers: 0 slices (0 IN_FLIGHT, 0 READY_PARALLEL); 
 
 ## Recent master Landings
 
+- `4bfcab618` 2026-11-28 11:39 [GEN] qual-consolidation S4 (P2 qual-flags): safe dead-flag retirement resync + S4 triad
+- `0b9730db7` 2026-11-28 11:45 [PIXEL] chore(testsuite): ingest stock-ghc-oracle optasm (-O1) -j8 baseline (5,147 PASS, 98.4%)
+- `5d21ce36b` 2026-11-28 11:30 [PIXEL] chore(testsuite): render unified all-ways pixel matrix HTML on HEAD
+- `caf82fc5c` 2026-11-28 11:30 [PIXEL] testsuite: unified all-ways longitudinal pixel matrix (normal/opt/O2 with stock baselines + Diff vs Stock)
+- `21e038e3a` 2026-11-28 11:16 [STACKAGE] dashboard: record p3-o2-dependent-ann-cpr (0f3c1803f)
 - `70115f37d` 2026-11-28 11:06 [GEN] 48-3: accept bare multimod tops in Java driver entry selection (true-O2 dependent/ann/cpr remediation)
 - `c0fc6a16f` 2026-11-28 11:11 [PERF] dashboard: record perf-tier5, p2-conc-unwind-perf, and p3-o2-codegen-c-inputs
 - `a9302e642` 2026-11-28 11:08 [PIXEL] Batch 48-5 (testsuite-pixel): O2 codeGen C-inputs refusal + triad
@@ -142,11 +147,6 @@ Capacity and priority: P0 unblockers: 0 slices (0 IN_FLIGHT, 0 READY_PARALLEL); 
 - `90a83952c` 2026-11-28 07:48 [STACKAGE] dashboard: record flag-cardano calibration and refresh dashboards
 - `cbae4041f` 2026-11-28 07:37 [GEN] Flag-cardano live parity slice: multi-seed JVM, WHNF, loopback, FFM boundary
 - `4baa6ef7f` 2026-11-28 07:43 [STACKAGE] dashboard: mark flag-simplex delivered (flagship-apps 88/78) & record Batch 45 calibration
-- `212e6037d` 2026-11-28 07:30 [CAS/IR] Batch 44 Slot 10B (Class M): .pkg-cas Slice 18 - multi-sig quorum trust chains, epoch rotation, CRL propagation, zero-downgrade gate
-- `8a228c8b0` 2026-11-28 07:27 [GEN] Flagship simplex loopback chat parity + FFM contract shims (flagship-apps)
-- `208a8b7df` 2026-11-28 07:37 [PIXEL] dashboard: update tracks & estimate calibration for O2 pixel ingest and Batch 43-45 harvests
-- `2ab078b6b` 2026-11-28 07:29 [RTS] Implement Batch 45 Slot 6B (Class M): RtsClassLoaderCafRetentionCheck
-- `534262d34` 2026-11-28 07:21 [GEN] Fix Slice 11 Note cross-reference lint (Batch 44 Slot 9A follow-up)
 
 ## Dependency Graph
 
@@ -212,29 +212,29 @@ flowchart LR
     classDef doneC fill:#dcfce7,stroke:#16a34a,color:#166534
     classDef workC fill:#fef3c7,stroke:#d97706,color:#92400e
     class cas-declscc ccs-profiling pure-th zero-io-pkg-cas ghcd-daemon done-core-jvm-rts done-resumable-irs done-llvm-bitcode-got done-direct-native-images done-artifact-abi done-host-vm-ffi done-perf-provenance-auditor done-transcript-archiver doneC
-    class closed-loop-remediation jvm-performance mstg-multibackend ncg-image-writer-depth qual-consolidation stackage-conformance testsuite-pixel workC
+    class ccs-profiling closed-loop-remediation jvm-performance mstg-multibackend ncg-image-writer-depth qual-consolidation stackage-conformance testsuite-pixel workC
 ```
 
 
 ## Estimated Timeline (Gantt)
 
-Est. makespan: 11.1h (done ~2026-11-28 13:21 UTC); total work: 24.0h; effective parallelism: 2.2x; model: 6 Local L/M, 1 Build Lock, 2 Remote -j8.
+Est. makespan: 11.1h (done ~2026-11-28 14:03 UTC); total work: 24.0h; effective parallelism: 2.2x; model: 6 Local L/M, 1 Build Lock, 2 Remote -j8.
 
-Estimate calibration: 0.73x median actual/est over 74 samples (MAE 20.2m); calibrated ETA ~8.1h.
+Estimate calibration: 0.73x median actual/est over 75 samples (MAE 20.1m); calibrated ETA ~8.1h.
 
 - mstg-multibackend/mb-canon-suite35: +0h00m -> +1h00m on BuildLock-1 [P1 H 60m]
-- testsuite-pixel/pixel-triage: -0h33m -> +0h05m on Local-1 [P1 M 22m (raw 30m · M 0.72x)]
-- qual-consolidation/qual-folds: +0h00m -> +0h17m on Local-2 [P2 L 17m (raw 20m · L 0.84x)]
-- qual-consolidation/qual-flags: +0h00m -> +0h13m on Local-3 [P2 L 13m (raw 15m · L 0.84x)]
+- testsuite-pixel/pixel-triage: -0h40m -> +0h05m on Local-1 [P1 M 22m (raw 30m · M 0.72x)]
+- qual-consolidation/qual-folds: +0h00m -> +0h17m on Local-2 [P2 L 17m (raw 20m · L 0.85x)]
+- qual-consolidation/qual-flags: +0h00m -> +0h13m on Local-3 [P2 L 13m (raw 15m · L 0.85x)]
 - closed-loop-remediation/rem-p2-perf-sub2x: +0h00m -> +0h29m on Local-4 [P2 M 29m (raw 40m · M 0.72x)]
 - ncg-image-writer-depth/ncg-cross-e2e-link: +0h00m -> +0h25m on Local-5 [P2 M 25m (raw 35m · M 0.72x)]
 - closed-loop-remediation/rem-p3-pixel-clusters: +0h00m -> +0h25m on Local-6 [P2 M 25m (raw 35m · M 0.72x)]
-- testsuite-pixel/pixel-graal-opt-o2: -0h33m -> +3h34m on Remote-1 [P1 X 247m (raw 120m · X 2.06x)]
-- stackage-conformance/stackage-w5a-core-text: +0h00m -> +3h05m on Remote-2 [P2 X 185m (raw 90m · X 2.06x)] [critical]
-- flagship-apps/flag-final-signoff: +0h13m -> +0h26m on Local-3 [P2 L 13m (raw 15m · L 0.84x)]
+- testsuite-pixel/pixel-graal-opt-o2: -0h40m -> +3h27m on Remote-1 [P1 X 247m (raw 120m · X 2.06x)]
+- stackage-conformance/stackage-w5a-core-text: -0h40m -> +2h25m on Remote-2 [P2 X 185m (raw 90m · X 2.06x)] [critical]
+- flagship-apps/flag-final-signoff: +0h13m -> +0h26m on Local-3 [P2 L 13m (raw 15m · L 0.85x)]
 - ncg-image-writer-depth/ncg-armv6-32bit: +0h17m -> +0h50m on Local-2 [P2 M 33m (raw 45m · M 0.72x)]
 - pkgcas-v2-distributed/pkgcas-v2-remote-e2e: +0h22m -> +0h44m on Local-1 [P2 M 22m (raw 30m · M 0.72x)]
-- jvm-performance/perf-w41-promo: -5h33m -> +0h05m on BuildLock-1 [P2 H 90m]
+- jvm-performance/perf-w41-promo: -6h15m -> +0h05m on BuildLock-1 [P2 H 90m]
 - mstg-multibackend/mb-canon-nofib114: +2h30m -> +4h00m on BuildLock-1 [P1 H 90m]
 - stackage-conformance/stackage-w5b-aeson-net: +3h05m -> +6h10m on Remote-2 [P2 X 185m (raw 90m · X 2.06x)] [critical]
 - mstg-multibackend/mb-dotnet: +4h00m -> +4h22m on Local-1 [P1 M 22m (raw 30m · M 0.72x)]
@@ -243,10 +243,15 @@ Estimate calibration: 0.73x median actual/est over 74 samples (MAE 20.2m); calib
 - release-distribution/dist-relocatable-archives: +9h48m -> +10h21m on Local-1 [P2 M 33m (raw 45m · M 0.72x)] [critical]
 - release-distribution/dist-deb-rpm-repos: +10h21m -> +11h05m on Local-1 [P2 M 44m (raw 60m · M 0.72x)] [critical]
 - release-distribution/dist-windows-macos-installers: +10h21m -> +11h05m on Local-2 [P2 M 44m (raw 60m · M 0.72x)] [critical]
-- release-distribution/dist-ghcup-channel: +10h21m -> +10h42m on Local-3 [P2 L 21m (raw 25m · L 0.84x)]
+- release-distribution/dist-ghcup-channel: +10h21m -> +10h42m on Local-3 [P2 L 21m (raw 25m · L 0.85x)]
 
 ## Recent master Landings
 
+- `4bfcab618` 2026-11-28 11:39 [GEN] qual-consolidation S4 (P2 qual-flags): safe dead-flag retirement resync + S4 triad
+- `0b9730db7` 2026-11-28 11:45 [PIXEL] chore(testsuite): ingest stock-ghc-oracle optasm (-O1) -j8 baseline (5,147 PASS, 98.4%)
+- `5d21ce36b` 2026-11-28 11:30 [PIXEL] chore(testsuite): render unified all-ways pixel matrix HTML on HEAD
+- `caf82fc5c` 2026-11-28 11:30 [PIXEL] testsuite: unified all-ways longitudinal pixel matrix (normal/opt/O2 with stock baselines + Diff vs Stock)
+- `21e038e3a` 2026-11-28 11:16 [STACKAGE] dashboard: record p3-o2-dependent-ann-cpr (0f3c1803f)
 - `70115f37d` 2026-11-28 11:06 [GEN] 48-3: accept bare multimod tops in Java driver entry selection (true-O2 dependent/ann/cpr remediation)
 - `c0fc6a16f` 2026-11-28 11:11 [PERF] dashboard: record perf-tier5, p2-conc-unwind-perf, and p3-o2-codegen-c-inputs
 - `a9302e642` 2026-11-28 11:08 [PIXEL] Batch 48-5 (testsuite-pixel): O2 codeGen C-inputs refusal + triad
@@ -278,11 +283,6 @@ Estimate calibration: 0.73x median actual/est over 74 samples (MAE 20.2m); calib
 - `90a83952c` 2026-11-28 07:48 [STACKAGE] dashboard: record flag-cardano calibration and refresh dashboards
 - `cbae4041f` 2026-11-28 07:37 [GEN] Flag-cardano live parity slice: multi-seed JVM, WHNF, loopback, FFM boundary
 - `4baa6ef7f` 2026-11-28 07:43 [STACKAGE] dashboard: mark flag-simplex delivered (flagship-apps 88/78) & record Batch 45 calibration
-- `212e6037d` 2026-11-28 07:30 [CAS/IR] Batch 44 Slot 10B (Class M): .pkg-cas Slice 18 - multi-sig quorum trust chains, epoch rotation, CRL propagation, zero-downgrade gate
-- `8a228c8b0` 2026-11-28 07:27 [GEN] Flagship simplex loopback chat parity + FFM contract shims (flagship-apps)
-- `208a8b7df` 2026-11-28 07:37 [PIXEL] dashboard: update tracks & estimate calibration for O2 pixel ingest and Batch 43-45 harvests
-- `2ab078b6b` 2026-11-28 07:29 [RTS] Implement Batch 45 Slot 6B (Class M): RtsClassLoaderCafRetentionCheck
-- `534262d34` 2026-11-28 07:21 [GEN] Fix Slice 11 Note cross-reference lint (Batch 44 Slot 9A follow-up)
 
 ## Remote Hosts
 

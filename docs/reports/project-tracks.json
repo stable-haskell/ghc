@@ -216,7 +216,8 @@
         "qual-unified: unified single GHC.* cabal hierarchy (est 45m / actual 24m, 2026-11-27)",
         "qual-folds-batch2: folded pkg-cas->mstg and ppc64-ncg/s390x-ncg->codegen (18 pure renames, 66/66 triad tests OK, 2026-11-27)",
         "qual-consolidation-s2: flag-sprawl ground-truth regen + Slice-2 fold/flag guardrails 10/10 (est 30m / actual 22m, 2026-11-28)",
-        "qual-consolidation-s3: dead-flag audit + safe island retirement triad (04bcee27e, est 30m / actual 25m, 2026-11-28)"
+        "qual-consolidation-s3: dead-flag audit + safe island retirement triad (04bcee27e, est 30m / actual 25m, 2026-11-28)",
+        "qual-flags-s4: dead-flag retirement registry resync (381 flags in sync) + 14/14 triad (b763a3ac6, est 15m / actual 22m, 2026-11-28)"
       ],
       "engine_pct": 88,
       "evidence": "dynamic: computed live from native-hs/* count and flag-sprawl registry",
@@ -246,7 +247,7 @@
           "est_min": 15
         }
       ],
-      "prod_pct": 88,
+      "prod_pct": 90,
       "sources": [
         "native-hs",
         "docs/reports/flag-sprawl-registry.json",
