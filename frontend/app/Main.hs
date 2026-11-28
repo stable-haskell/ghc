@@ -67,7 +67,7 @@ import Data.IORef
 import Data.List (group, intercalate, sort, sortOn)
 import qualified Data.Map.Strict as Map
 import qualified Data.Set as Set
-import System.Directory (canonicalizePath, createDirectoryIfMissing, doesFileExist, getPermissions, readable, renameFile)
+import System.Directory (canonicalizePath, createDirectoryIfMissing, doesFileExist, findExecutable, getPermissions, listDirectory, readable, renameFile)
 import System.Environment (getArgs)
 import System.Exit (ExitCode (..), exitWith)
 import System.FilePath ((</>), takeDirectory)
@@ -96,10 +96,12 @@ import GHC.Driver.Session
   , gopt
   , gopt_set
   , isNoLink
+  , pgm_L
   , xopt
   )
 import qualified GHC.LanguageExtensions.Type as LangExt
 import GHC.Platform (Platform)
+import GHC.Settings (ToolSettings (..))
 import GHC.Types.SourceFile (HscSource (..))
 import GHC.StgToCmm (codeGen)
 import GHC.StgToCmm.Config (stgToCmmOmitIfPragmas, stgToCmmPlatform, stgToCmmThisModule)
@@ -397,6 +399,53 @@ quietUnlessMulti inner hsc_env ix@(_, total) recomp node
   | total <= 1 = pure ()
   | otherwise = inner hsc_env ix recomp node
 
+-- Note [Literate preprocessing finds unlit]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- The oracle's @lib/settings@ names the literate preprocessor
+-- @$topdir/../bin/unlit@, but the Goal 0020 oracle derivation splits
+-- its outputs: @bin/@ carries only @ghc@ while the real @unlit@
+-- ships beside the host GHC (currently @<oracle>/e4-host-ghc/bin/@).
+-- Every @.lhs@ input then died in dependency analysis with
+-- @Literate pre-processor: could not execute ...@ (testsuite
+-- @parser/should_compile:T515@, @parser/should_compile:read041@;
+-- @parser/should_fail:T13414@/@T8430@ failed for the wrong reason).
+-- The session therefore repoints @pgm_L@ past the missing default to
+-- the oracle's own @unlit@ -- one level under the library root, so
+-- the lookup tracks the oracle layout without naming its build
+-- internals -- falling back to @unlit@ on @PATH@. An explicit @-pgmL@
+-- always wins, and when nothing resolves the settings default is
+-- kept, so GHC fails with its standard diagnostic (fail closed,
+-- never silent).
+resolveUnlit :: FilePath -> String -> DynFlags -> IO DynFlags
+resolveUnlit libdir settingsUnlit df
+  | pgm_L df /= settingsUnlit = pure df
+  | otherwise = do
+      keep <- doesFileExist (pgm_L df)
+      if keep
+        then pure df
+        else do
+          packaged <- firstExisting =<< unlitCandidates libdir
+          found <- case packaged of
+            Just path -> pure (Just path)
+            Nothing -> findExecutable "unlit"
+          pure $ case found of
+            Just path -> df {toolSettings = (toolSettings df) {toolSettings_pgm_L = path}}
+            Nothing -> df
+
+-- See Note [Literate preprocessing finds unlit].
+unlitCandidates :: FilePath -> IO [FilePath]
+unlitCandidates libdir = do
+  let root = takeDirectory libdir
+  subs <- try (listDirectory root) :: IO (Either IOException [FilePath])
+  pure [root </> sub </> "bin" </> "unlit" | sub <- sort (either (const []) id subs)]
+
+-- See Note [Literate preprocessing finds unlit].
+firstExisting :: [FilePath] -> IO (Maybe FilePath)
+firstExisting [] = pure Nothing
+firstExisting (path : rest) = do
+  ok <- doesFileExist path
+  if ok then pure (Just path) else firstExisting rest
+
 -- Note [No-code backend is typecheck-only success]
 -- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 -- Effective @NoBackend@ (spelled @-fno-code@ on the command line or via
@@ -489,7 +538,9 @@ main = do
     dfIsolated <- case (optJstgOnly opts, isoDir) of
       (True, Just dir) -> liftIO (isolateJstgOnlyArtifacts dir df1)
       _ -> pure df1
-    _ <- G.setSessionDynFlags (gopt_set dfIsolated Opt_ForceRecomp)
+    -- See Note [Literate preprocessing finds unlit].
+    dfLiterate <- liftIO (resolveUnlit libdir (pgm_L df0) dfIsolated)
+    _ <- G.setSessionDynFlags (gopt_set dfLiterate Opt_ForceRecomp)
     let optArg = last ("-O0" : filter isOptArg (optRest opts))
     forM_ outDir $ \dir ->
       liftIO (createDirectoryIfMissing True dir)
