@@ -352,7 +352,8 @@
         "target-wrapper-temurin-graal: ghc_testsuite_target_wrapper Temurin/Graal extensionless JAR support + triad (6c3dc6c08, est 45m / actual 17m, 2026-11-28)",
         "pixel-desugar-streamfold-o2: hoist StreamFoldFusionPass setup + deSugar/codeGen -O2 triad (2c2c03c24, est 45m / actual 19m, 2026-11-28)",
         "retire-legacy-custom-runner: retire custom run_full_testsuite_matrix CLI runner (INV-QUAL-006) + triad (c31086938, est 45m / actual 26m, 2026-11-29)",
-        "upstream-runtests-ways-e2e: ghc_testsuite_run ways (normal/opt/O2) + target_wrapper + triad (c6d2ea162, est 45m / actual 27m, 2026-11-29)"
+        "upstream-runtests-ways-e2e: ghc_testsuite_run ways (normal/opt/O2) + target_wrapper + triad (c6d2ea162, est 45m / actual 27m, 2026-11-29)",
+        "upstream-runtests-adapter-probe: delegate jar-prefix runtests probing & TEST_HC through adapter + triad (26bcf99d0, est 30m / actual 16m, 2026-11-29)"
       ],
       "engine_pct": 99,
       "evidence": "dynamic: enriched live from docs/reports/testsuite-pixel-normal.json",
@@ -968,7 +969,8 @@
         "Closed-loop feeder scripts/generate_remediation_backlog.py (89 ranked P2/P3 items, bb2ac2d4d)",
         "Testsuite cluster drainers: backpack 135 cells unblocked (21b953edf), numeric/concurrent/th COMPILE_TIMEOUT drainers",
         "P2 perf remediations: MVar/Fiber handoff (e52b89272), STM cold-arm outlining (be547b38f), bignum FreqInlineSize splits (8d533302d), staged-PAP HOF spec (9b7f5dce6), ForeignPtr zero-alloc (b8ae06ca5)",
-        "Deep RTS stress litmus: PinnedCaf, SparkParGC, StableNameWeakChain, FfiFunPtrCallback, ConcTimerFairness (e57503079)"
+        "Deep RTS stress litmus: PinnedCaf, SparkParGC, StableNameWeakChain, FfiFunPtrCallback, ConcTimerFairness (e57503079)",
+        "tier5-realworld-ext-argv: flavor-aware JVM argv fixes Tier-5 -Wall failure (835be0a3a, est 30m / actual 14m, 2026-11-29)"
       ],
       "missing_to_100": [
         {
@@ -1000,10 +1002,10 @@
       "id": "pkgcas-v2-distributed",
       "title": ".pkg-cas v2 \u2014 Distributed CAS, Merkle Sync, SLSA Provenance & Trained Compression",
       "short_title": ".pkg-cas v2 (SLSA/Merkle)",
-      "status": "ACTIVE",
-      "priority": "P2",
-      "engine_pct": 90,
-      "prod_pct": 80,
+      "status": "DONE",
+      "priority": "DONE",
+      "engine_pct": 100,
+      "prod_pct": 100,
       "depends_on": [
         "zero-io-pkg-cas",
         "cas-declscc"
@@ -1014,7 +1016,7 @@
         "INV-COMP-006"
       ],
       "evidence": ".pkg-cas Slices 14-17 (Merkle proofs, signed tombstone GC, self-healing mirror, SLSA/in-toto provenance, trained-dict compression) + DeclSCC 1,000-module .hie cache",
-      "blocker": "Wire end-to-end signed replica pull + SLSA attestation verification in default driver/ghcd path.",
+      "blocker": "",
       "delivered": [
         "Slice 14: Merkle closure proofs & offline replica sync (445054a82)",
         "Slice 15: Remote batch index, signed tombstone GC & invariant audit (926d2d595)",
@@ -1023,18 +1025,10 @@
         "DeclSCC Slice 13: 1,000-module Stackage-scale SCC/backpack replay + .hie symbol cache (51384b393)",
         "relocatable-dbroot-unit-stores: ${dbroot}-relocatable unit stores & bootlib metadata + triad (4058aef69, est 45m / actual 10m, 2026-11-28)",
         "reproducible-jn-determinism: honor --jobs canonical parallel wave checker (-N8 == -N1 digests) + triad (03d0eb5ec, est 60m / actual 37m, 2026-11-28)",
-        "reproducible-pkgcas-jn: wire -jN deterministic emission into PkgCasBundle & DeclSccCachePar + triad (71c251705, est 45m / actual 22m, 2026-11-28)"
+        "reproducible-pkgcas-jn: wire -jN deterministic emission into PkgCasBundle & DeclSccCachePar + triad (71c251705, est 45m / actual 22m, 2026-11-28)",
+        "pkgcas-v2-remote-e2e: end-to-end signed replica pull & SLSA attestation check + triad (13beb3eec, est 30m / actual 12m, 2026-11-29)"
       ],
-      "missing_to_100": [
-        {
-          "id": "pkgcas-v2-remote-e2e",
-          "title": "End-to-end signed replica pull & SLSA attestation check in driver/ghcd",
-          "state": "READY_PARALLEL",
-          "resource_class": "M",
-          "est_min": 30,
-          "dep": "none"
-        }
-      ],
+      "missing_to_100": [],
       "sources": [
         "native-hs/mstg/",
         "native-hs/declscc/"

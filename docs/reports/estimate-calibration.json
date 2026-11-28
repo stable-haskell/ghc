@@ -1924,6 +1924,45 @@
       "started_at": "2026-11-28T23:34:17+09:00",
       "status": "completed",
       "track_id": "stackage-conformance"
+    },
+    {
+      "actual_min": 14,
+      "completed_at": "2026-11-29T00:46:59.151949+09:00",
+      "delta_min": -16,
+      "est_min": 30,
+      "notes": "835be0a3a: flavor-aware JVM argv fixes Tier-5 -Wall native-cli failure; 11/13 pass, 2 hit module-envelope gaps",
+      "ratio": 0.47,
+      "resource_class": "M",
+      "slice_id": "tier5-realworld-ext-argv",
+      "started_at": "2026-11-29T00:32:59.151949+09:00",
+      "status": "completed",
+      "track_id": "closed-loop-remediation"
+    },
+    {
+      "actual_min": 16,
+      "completed_at": "2026-11-29T00:46:59.191039+09:00",
+      "delta_min": -14,
+      "est_min": 30,
+      "notes": "26bcf99d0: delegate jar-prefix runtests probing and TEST_HC through compiler adapter + triad (20 tests OK)",
+      "ratio": 0.53,
+      "resource_class": "M",
+      "slice_id": "upstream-runtests-adapter-probe",
+      "started_at": "2026-11-29T00:30:59.191039+09:00",
+      "status": "completed",
+      "track_id": "testsuite-pixel"
+    },
+    {
+      "actual_min": 12,
+      "completed_at": "2026-11-29T00:46:59.232439+09:00",
+      "delta_min": -18,
+      "est_min": 30,
+      "notes": "13beb3eec: end-to-end signed replica pull & SLSA attestation check + triad (13 tests OK)",
+      "ratio": 0.4,
+      "resource_class": "M",
+      "slice_id": "pkgcas-v2-remote-e2e",
+      "started_at": "2026-11-29T00:34:59.232439+09:00",
+      "status": "completed",
+      "track_id": "pkgcas-v2-distributed"
     }
   ],
   "schema": "estimate-calibration.v1"

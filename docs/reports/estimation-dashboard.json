@@ -1,5 +1,5 @@
 {
-  "generated_utc": "2026-11-28 15:36 UTC",
+  "generated_utc": "2026-11-28 15:46 UTC",
   "rows": [
     {
       "actual_min": 24.0,
@@ -4144,22 +4144,106 @@
       "roll_raw_mae": 19.875,
       "slice_id": "stackage-w5b-configure-scripts",
       "track_id": "stackage-conformance"
+    },
+    {
+      "actual_min": 14.0,
+      "cal_abs": 6.0,
+      "cal_hit": 0,
+      "cal_ll": 0.35667494393873245,
+      "cal_pred": 20.0,
+      "cum_cal_hit": 0.38926174496644295,
+      "cum_cal_ll": 0.4466834837112975,
+      "cum_cal_mae": 18.176519388516027,
+      "cum_cal_rmse": 43.1808935563921,
+      "cum_raw_hit": 0.3221476510067114,
+      "cum_raw_ll": 0.5180441589749344,
+      "cum_raw_mae": 20.187919463087248,
+      "cum_raw_rmse": 33.5439209227616,
+      "date": "2026-11-29",
+      "est_min": 30.0,
+      "idx": 149,
+      "mult": 0.6666666666666666,
+      "ratio": 0.4666666666666667,
+      "raw_abs": 16.0,
+      "raw_hit": 0,
+      "raw_ll": 0.7621400520468967,
+      "resource_class": "M",
+      "roll_cal_mae": 7.249999999999999,
+      "roll_raw_mae": 18.375,
+      "slice_id": "tier5-realworld-ext-argv",
+      "track_id": "closed-loop-remediation"
+    },
+    {
+      "actual_min": 16.0,
+      "cal_abs": 4.0,
+      "cal_hit": 1,
+      "cal_ll": 0.2231435513142097,
+      "cal_pred": 20.0,
+      "cum_cal_hit": 0.3933333333333333,
+      "cum_cal_ll": 0.44519321749531693,
+      "cum_cal_mae": 18.082009259259255,
+      "cum_cal_rmse": 43.03795578176247,
+      "cum_raw_hit": 0.32,
+      "cum_raw_ll": 0.5187812556445839,
+      "cum_raw_mae": 20.14666666666667,
+      "cum_raw_rmse": 33.45145736735546,
+      "date": "2026-11-29",
+      "est_min": 30.0,
+      "idx": 150,
+      "mult": 0.6666666666666666,
+      "ratio": 0.5333333333333333,
+      "raw_abs": 14.0,
+      "raw_hit": 0,
+      "raw_ll": 0.6286086594223742,
+      "resource_class": "M",
+      "roll_cal_mae": 6.124999999999999,
+      "roll_raw_mae": 16.875,
+      "slice_id": "upstream-runtests-adapter-probe",
+      "track_id": "testsuite-pixel"
+    },
+    {
+      "actual_min": 12.0,
+      "cal_abs": 8.0,
+      "cal_hit": 0,
+      "cal_ll": 0.5108256237659907,
+      "cal_pred": 20.0,
+      "cum_cal_hit": 0.39072847682119205,
+      "cum_cal_ll": 0.44562786919247377,
+      "cum_cal_mae": 18.015240986019126,
+      "cum_cal_rmse": 42.900149406255935,
+      "cum_raw_hit": 0.31788079470198677,
+      "cum_raw_ll": 0.521413768732197,
+      "cum_raw_mae": 20.132450331125828,
+      "cum_raw_rmse": 33.37266994619622,
+      "date": "2026-11-29",
+      "est_min": 30.0,
+      "idx": 151,
+      "mult": 0.6666666666666666,
+      "ratio": 0.4,
+      "raw_abs": 18.0,
+      "raw_hit": 0,
+      "raw_ll": 0.916290731874155,
+      "resource_class": "M",
+      "roll_cal_mae": 5.874999999999999,
+      "roll_raw_mae": 16.25,
+      "slice_id": "pkgcas-v2-remote-e2e",
+      "track_id": "pkgcas-v2-distributed"
     }
   ],
   "schema_version": 1,
   "source": {
     "file": "docs/reports/estimate-calibration.json",
-    "total_records": 148,
-    "valid_samples": 148
+    "total_records": 151,
+    "valid_samples": 151
   },
   "summary": {
-    "cal_hit": 0.3918918918918919,
-    "cal_ll": 0.44729164952057165,
-    "cal_mae": 18.258793168168165,
-    "cal_rmse": 43.32372217676596,
+    "cal_hit": 0.39072847682119205,
+    "cal_ll": 0.44562786919247377,
+    "cal_mae": 18.015240986019126,
+    "cal_rmse": 42.900149406255935,
     "date_from": "2026-11-27",
     "date_to": "2026-11-29",
-    "mae_improve_pct": 9.682440210932883,
+    "mae_improve_pct": 10.516401681286576,
     "per_class": {
       "H": {
         "cal_mae": 24.333333333333332,
@@ -4180,13 +4264,13 @@
         "samples": 31
       },
       "M": {
-        "cal_mae": 12.34771164021164,
+        "cal_mae": 12.171386316872429,
         "max_ratio": 2.0444444444444443,
-        "mean_bias": 2.777473544973545,
+        "mean_bias": 2.533654835390947,
         "min_ratio": 0.18333333333333332,
         "mult": 0.6666666666666666,
-        "raw_mae": 16.923809523809524,
-        "samples": 105
+        "raw_mae": 16.89814814814815,
+        "samples": 108
       },
       "X": {
         "cal_mae": 109.4074074074074,
@@ -4198,10 +4282,10 @@
         "samples": 9
       }
     },
-    "raw_hit": 0.32432432432432434,
-    "raw_ll": 0.5163948624001238,
-    "raw_mae": 20.216216216216218,
-    "raw_rmse": 33.63134798915392,
-    "samples": 148
+    "raw_hit": 0.31788079470198677,
+    "raw_ll": 0.521413768732197,
+    "raw_mae": 20.132450331125828,
+    "raw_rmse": 33.37266994619622,
+    "samples": 151
   }
 }
