@@ -135,10 +135,10 @@ class UnifiedPositiveTest(unittest.TestCase):
         self.assertEqual(tpm.way_group_key("O2"), "O2")
         self.assertEqual(tpm.way_group_key("threaded1"), "threaded1")
         self.assertEqual(tpm.way_group_title("normal"),
-                         "Normal \u00b7 -O0")
+                         "Normal")
         self.assertEqual(tpm.way_group_title("opt"),
-                         "Opt / Optasm \u00b7 -O1")
-        self.assertEqual(tpm.way_group_title("O2"), "O2 \u00b7 -O2")
+                         "Opt / Optasm")
+        self.assertEqual(tpm.way_group_title("O2"), "O2")
 
     def test_no_literal_heading_or_divider_runs(self):
         catalog, runs_data = _multiway()
@@ -152,9 +152,9 @@ class UnifiedPositiveTest(unittest.TestCase):
                                section, re.S):
             self.assertNotIn("===", head)
         self.assertNotIn("---", section)
-        self.assertIn("Normal \u00b7 -O0", doc)
-        self.assertIn("Opt / Optasm \u00b7 -O1", doc)
-        self.assertIn("O2 \u00b7 -O2", doc)
+        self.assertIn("Normal", doc)
+        self.assertIn("Opt / Optasm", doc)
+        self.assertIn("O2", doc)
 
     def test_single_synchronized_table_scrolls_together(self):
         catalog, runs_data = _multiway()
@@ -197,9 +197,9 @@ class UnifiedPositiveTest(unittest.TestCase):
     def test_stock_rows_above_dashed_divider(self):
         catalog, runs_data = _multiway()
         doc = tpm.render_html(catalog, runs_data)
-        normal_way = doc.index("Normal \u00b7 -O0")
-        opt_way = doc.index("Opt / Optasm \u00b7 -O1")
-        o2_way = doc.index("O2 \u00b7 -O2")
+        normal_way = doc.index('<span class="wayname">Normal</span>')
+        opt_way = doc.index('<span class="wayname">Opt / Optasm</span>')
+        o2_way = doc.index('<span class="wayname">O2</span>')
         self.assertLess(normal_way, opt_way)
         self.assertLess(opt_way, o2_way)
         normal_block = doc[normal_way:opt_way]
@@ -397,7 +397,7 @@ class UnifiedNegativeTest(unittest.TestCase):
         self.assertIsNone(tpm.unified_group_stock(groups[0][1]))
         doc = tpm.render_html(catalog, runs_data)
         section = _unified_section(doc)
-        self.assertIn("Opt / Optasm \u00b7 -O1", doc)
+        self.assertIn("Opt / Optasm", doc)
         self.assertNotIn("===", section)
         self.assertIn("ustock-missing", doc)
         self.assertIn("stock-ghc-oracle / optasm", doc)
@@ -417,7 +417,7 @@ class UnifiedNegativeTest(unittest.TestCase):
     def test_o2_placeholder_sits_above_divider_without_shift(self):
         catalog, runs_data = _multiway()
         doc = tpm.render_html(catalog, runs_data)
-        o2 = doc[doc.index("O2 \u00b7 -O2"):]
+        o2 = doc[doc.index('<span class="wayname">O2</span>'):]
         o2 = o2[:o2.index("</section>")]
         self.assertIn("ustock-missing", o2)
         self.assertIn("uawait", o2)
@@ -516,9 +516,9 @@ class UnifiedRegressionTest(unittest.TestCase):
             cross_facets=report.get("cross_facets", []),
             cross_skipped=skipped)
         section = _unified_section(doc)
-        for token in ("Normal \u00b7 -O0",
-                      "Opt / Optasm \u00b7 -O1",
-                      "O2 \u00b7 -O2",
+        for token in ("Normal",
+                      "Opt / Optasm",
+                      "O2",
                       "umatrix-scroll", "umatrix-tbl", "u-corner",
                       "uway-row", "u-stock-divide", "urowlabel",
                       "All Outcomes", "Diff vs Stock Oracle",

@@ -3196,7 +3196,11 @@ def cross_facet_panel_html(cross_facets, unavailable_reason=None,
 # sorted order so no run is ever dropped from the page.
 WAY_GROUP_ORDER = ("normal", "opt", "O2")
 
-WAY_GROUP_FLAGS = {"normal": "-O0", "opt": "-O1", "O2": "-O2"}
+WAY_GROUP_FLAGS = {
+    "normal": "Default flags (no -O; optLevel = 0 unless overridden by .T extra_hc_opts)",
+    "opt": "stock: -O -fasm (NCG; vs optllvm: -O -fllvm) | jvm: -O1",
+    "O2": "-O2",
+}
 
 
 def way_group_key(way) -> str:
@@ -3211,18 +3215,13 @@ def way_group_key(way) -> str:
 
 
 def way_group_title(key) -> str:
-    """Clean way-card header text (semantic HTML + CSS carries the band).
-
-    Headings and dividers never use literal ``===``/``---`` runs;
-    the way header row chrome (``.uway-row``) renders the emphasis, so
-    the title is plain text such as ``Normal · -O0``.
-    """
+    """Clean way-card header text (exact compiler flags live on hover)."""
     if key == "normal":
-        return "Normal \u00b7 -O0"
+        return "Normal"
     if key == "opt":
-        return "Opt / Optasm \u00b7 -O1"
+        return "Opt / Optasm"
     if key == "O2":
-        return "O2 \u00b7 -O2"
+        return "O2"
     return str(key)
 
 
@@ -3422,17 +3421,16 @@ def _unified_way_head_html(key, pill_text):
     an empty filler so the header spans the same two columns as every
     run row and scrolls with them.
     """
-    flag = WAY_GROUP_FLAGS.get(key, "")
+    flag_tip = WAY_GROUP_FLAGS.get(key, "")
     return (
         "<tr class=\"uway-row\" data-waygroup=\"%s\">"
-        "<th class=\"u-sticky uway-head\" scope=\"row\">"
+        "<th class=\"u-sticky uway-head\" scope=\"row\" title=\"%s\">"
         "<span class=\"wayname\">%s</span>"
-        "<span class=\"wayflag\">%s</span>"
         "<span class=\"upill\">%s</span></th>"
         "<td class=\"u-strip uway-fill\" aria-hidden=\"true\"></td></tr>"
         % (html.escape(key, quote=True),
+           html.escape(flag_tip, quote=True),
            html.escape(way_group_title(key)),
-           html.escape(flag),
            html.escape(pill_text)))
 
 
