@@ -374,14 +374,58 @@ class NegativeTest(unittest.TestCase):
                             capture_output=True, text=True, timeout=15)
         self.assertNotIn(marker, ps.stdout)
 
-    def test_blocked_cell_without_toolchain_has_no_telemetry(self):
+    def test_missing_toolchain_cell_without_toolchain_has_no_telemetry(self):
         pkg = _pkg("Diff")
         cell = matrix.run_cell(pkg, "temurin-jar", timeout=30.0)
-        # No ghc-* toolchain exists on this host: BLOCKED, not fabricated.
-        self.assertEqual(cell["status"], "BLOCKED")
+        # Lane 58: no ghc-* toolchain exists on this host, so the cell
+        # was never executed: PENDING (never BLOCKED), not fabricated.
+        self.assertEqual(cell["status"], "PENDING")
+        self.assertNotEqual(cell["status"], "BLOCKED")
         self.assertEqual(cell["telemetry"]["samples"], [])
         self.assertIsNone(cell["telemetry"]["wall_seconds"])
         self.assertEqual(cell["artifact_bytes"], 0)
+        self.assertIn("unavailable on this host", cell["note"])
+        norm = render._normalize_cell(pkg, "temurin-jar", cell)
+        self.assertEqual(norm["status"], "PENDING")
+        self.assertEqual(norm["samples"], [])
+
+    def test_genuine_missing_sdist_stays_missing_sdist(self):
+        for name in ("Glob", "ansi-terminal-types", "code-page"):
+            try:
+                pkg = _pkg(name)
+            except AssertionError:
+                continue
+            cell = matrix.run_cell(pkg, "stock", timeout=30.0)
+            self.assertEqual(cell["status"], "MISSING_SDIST")
+            norm = render._normalize_cell(pkg, "stock", cell)
+            self.assertEqual(norm["status"], "MISSING_SDIST")
+            break
+        else:
+            self.fail("smoke set has no missing-sdist package")
+
+    def test_genuine_nonzero_build_still_fails(self):
+        pkg = _pkg("Diff")
+        cell = matrix.run_cell(
+            pkg, "stock", timeout=30.0,
+            build_argv=["sh", "-c", "exit 3"], test_argv=[])
+        self.assertEqual(cell["status"], "FAIL")
+        norm = render._normalize_cell(pkg, "stock", cell)
+        # A genuinely executed non-zero build stays FAIL end-to-end
+        # (never degraded to PENDING or BLOCKED).
+        self.assertEqual(norm["status"], "FAIL")
+
+    def test_package_blocker_status_preserved_by_renderer(self):
+        # Lane 58 reserves BLOCKED for actual package-level blockers
+        # encountered during execution; the renderer must preserve it.
+        pkg = _pkg("Diff")
+        norm = render._normalize_cell(
+            pkg, "temurin-jar",
+            {"status": "BLOCKED",
+             "note": "package-level blocker: libfoo needs network",
+             "build": {"command": [], "exit_code": None,
+                       "timed_out": False, "stdout": "", "stderr": ""},
+             "suites": []})
+        self.assertEqual(norm["status"], "BLOCKED")
 
 
 class RegressionTest(unittest.TestCase):

@@ -2900,11 +2900,27 @@ def collect_target_telemetry(compiler: Path | None) -> dict:
                 "", key, f"Target probe failed to spawn: {exc}", argv)
             continue
         ok = tel["exit_code"] == 0 and not tel["timed_out"]
-        passed, failed, total = (1, 0, 1) if ok else (0, 1, 1)
+        if not ok:
+            # Note [Missing-JVM-toolchain PENDING]: a non-zero (or
+            # timed-out) availability probe means the variant's
+            # toolchain/launcher is not usable on this host (e.g. a
+            # stub ``java`` with no runtime installed).  That is not a
+            # build failure, so the cell stays honestly ``PENDING``
+            # with empty samples (never a ``FAIL``).  Genuine probe
+            # compilations that run and exit non-zero still fail via
+            # ``run_probe``/app verdicts, not here.
+            reason = (
+                f"toolchain unavailable on this host: "
+                f"{' '.join(tel['command'])} exited "
+                f"{tel['exit_code']}"
+                f"{' (timed out)' if tel['timed_out'] else ''}; "
+                f"no build telemetry recorded yet.")
+            per_variant[key] = _pending_target("", key, reason, argv)
+            continue
         per_variant[key] = {
             "app": "",
             "variant": key,
-            "status": "PROBED" if ok else "FAIL",
+            "status": "PROBED",
             "wall_seconds": tel["wall_seconds"],
             "peak_rss_mb": tel["peak_rss_mb"],
             "avg_cpu_pct": tel["avg_cpu_pct"],
@@ -2918,7 +2934,7 @@ def collect_target_telemetry(compiler: Path | None) -> dict:
             "products": [],
             "tests": {"command": tel["command"],
                       "exit_code": tel["exit_code"],
-                      "passed": passed, "failed": failed, "total": total,
+                      "passed": 1, "failed": 0, "total": 1,
                       "stdout": tel["stdout"], "stderr": tel["stderr"]},
             "note": ("Toolchain availability probe "
                      f"({' '.join(tel['command'])}); a full upstream "

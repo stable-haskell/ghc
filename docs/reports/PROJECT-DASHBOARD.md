@@ -1,6 +1,6 @@
 # GHC-JVM Project Dashboard
 
-HEAD `03d0eb5ec` - master - Generated 2026-11-28 14:33 UTC.
+HEAD `be6c8c760` - master - Generated 2026-11-28 14:37 UTC.
 
 Sibling views: `perf-dashboard.html`, `estimation-dashboard.html`, `testsuite-pixel-normal.html`, `PERF-DASHBOARD.md`, `FLAG-SPRAWL-AUDIT.md`.
 
@@ -9,12 +9,12 @@ Sibling views: `perf-dashboard.html`, `estimation-dashboard.html`, `testsuite-pi
 - JVM warm geomean (Temurin 25): 1.18x vs ghc -O2 (14/35 < 1.0x, 25/35 < 2.0x)
 - Upstream testsuite: 5,729/7,776 stock-passing (73.7%) on normal (-O0)
 - Island consolidation: 228 -> 12 dirs (100.0% retired)
-- TODO: 144 / 180 (80.0% [x]); flags: 124 permanent, 257 slated for retirement
+- TODO: 148 / 180 (82.2% [x]); flags: 124 permanent, 257 slated for retirement
 - Fleet: 303 commits / 24h; 25 worktrees tracked
 
 ## Commit Velocity (Hourly)
 
-Last 24h: 303 commits; 7d: 1051; 14d: 1258; 28d: 1932; 56d: 5330; Since 2026-08-20: 7,841 commits; peak 203/hr at 2026-09-21T20.
+Last 24h: 303 commits; 7d: 1052; 14d: 1259; 28d: 1933; 56d: 5331; Since 2026-08-20: 7,842 commits; peak 203/hr at 2026-09-21T20.
 
 
 ## Tracks (Engine % | Prod ghc and Corpus %)
@@ -61,7 +61,7 @@ Capacity and priority: P0 unblockers: 0 slices (0 IN_FLIGHT, 0 READY_PARALLEL); 
 
 ## Open & Distant TODOs (UNSTARTED)
 
-31 unchecked items in TODO.md, tracked as UNSTARTED.
+27 unchecked items in TODO.md, tracked as UNSTARTED.
 
 - JVM backend performance experiments & ADR amendments:
   - [UNSTARTED] Wave 32 (Fault-Reverting `OptimisticEval` — Runtime Force-Rate Speculative Thunk Elision) (`OptimisticEval.java`, `Thunk.java`...
@@ -71,15 +71,10 @@ Capacity and priority: P0 unblockers: 0 slices (0 IN_FLIGHT, 0 READY_PARALLEL); 
 - Multi-Target Managed Backend Track: `MSTG 3.0` (*Managed STG*) & CLR Target (`clr-unknown-net10-ghc`):
   - [UNSTARTED] Phase 3 (`[SuppressGCTransition]` Native C FFI, `clr-unknown-net10-ghc` Driver, Cabal `clr-sources`, Warm Daemon, & Perf Dashboard...
   - [UNSTARTED] Phase 4 (NoFib-114, Upstream GHC Testsuite, Self-Hosted `ghc.dll`, & `.NET NativeAOT` `clr-unknown-net10-aot-ghc`)
-- Lofty Compiler Architecture Goals:
-  - [UNSTARTED] Zero-Temp-File In-Memory Compiler Pipeline, `-dynamic-too` Abolition, & Zero-Copy `mmap` Package Interface/Atom Packs (`.pkg-cas` —...
 - Upstream / Stable-GHC Native Backend Track: ARMv7-A & z/Linux `s390x` Native Code Generators (`-fasm`):
   - [UNSTARTED] z/Linux `s390x` Native Code Generator (`-fasm` `GHC.CmmToAsm.S390X.` & `MSTG 3.0 -> s390x` Direct Big-Endian `ELF64` `EM_S390`) (low...
 - Pre-Release Cleanup & Hardening:
-  - [UNSTARTED] Industrial-Grade Upstream-GHC Consolidation, `native-hs/` Island Retirement, Totality/`Note [...]` Gate, & Adversarial Qualification...
-  - [UNSTARTED] Flag Sprawl Audit & Branch Simplification (`-Dghcjvm.`, compiler `-f` toggles, & experimental ISO/wave switches)
   - [UNSTARTED] Massive Stackage 9.14 Snapshot Build & Differential Package Test-Suite Conformance Campaign (`native-hs/stackage-conformance/`...
-  - [UNSTARTED] End-to-End Demo Highlights & Flagship Application Suite (`ghcup`, `cabal-install`, `pandoc`, `simplex-chat`, `cardano-node`, `alex`...
 - Ambitious Goals:
   - [UNSTARTED] Dependent Haskell (` (strictly isolated add-on branch `feat/dependent-haskell-slice1` — NEVER merge into `master`)
 - Upstream Rebase & Low-Friction Maintainability:
@@ -111,6 +106,7 @@ Capacity and priority: P0 unblockers: 0 slices (0 IN_FLIGHT, 0 READY_PARALLEL); 
 
 ## Recent master Landings
 
+- `be6c8c760` 2026-11-28 23:34 [PIXEL] dashboard: calibrate Batch 62/63 (5 slices across pixel, multibackend, dbroot, -jN)
 - `03d0eb5ec` 2026-11-28 23:05 [PERF] Slot 10 (reproducible -jN): honor --jobs with a canonical parallel wave checker + triad
 - `6c3dc6c08` 2026-11-28 23:06 [PIXEL] testsuite-pixel: report Temurin/Graal JVM variant across target wrapper
 - `86fd4cdcf` 2026-11-28 22:54 [MULTIBACKEND] Slot 7: direct native + WasmGC heap byte-array parity with arrays triad
@@ -146,7 +142,6 @@ Capacity and priority: P0 unblockers: 0 slices (0 IN_FLIGHT, 0 READY_PARALLEL); 
 - `51a5a301e` 2026-11-28 21:43 [GEN] docs/scripts: encode canonical compiler & target variant taxonomy
 - `7f3661bbc` 2026-11-28 21:43 [CONSOLIDATION] dashboard: fix GHC_PATHS flag-sprawl drift + calibrate Batch 60 (7 slices)
 - `9e4cca6ff` 2026-11-28 21:27 [PIXEL] testsuite-pixel: Lane 53 conformance card + uniform summaries
-- `110ae697d` 2026-11-28 21:36 [PERF] ops: add 24h perf-snapshot freshness watchdog to audit_token_burn.py
 
 ## Dependency Graph
 
@@ -212,25 +207,25 @@ flowchart LR
     classDef doneC fill:#dcfce7,stroke:#16a34a,color:#166534
     classDef workC fill:#fef3c7,stroke:#d97706,color:#92400e
     class cas-declscc ccs-profiling pure-th zero-io-pkg-cas ghcd-daemon qual-consolidation jvm-performance flagship-apps done-core-jvm-rts done-resumable-irs done-llvm-bitcode-got done-direct-native-images done-artifact-abi done-host-vm-ffi done-perf-provenance-auditor done-transcript-archiver doneC
-    class ccs-profiling closed-loop-remediation jvm-performance mstg-multibackend ncg-image-writer-depth stackage-conformance testsuite-pixel workC
+    class ccs-profiling closed-loop-remediation jvm-performance mstg-multibackend ncg-image-writer-depth stackage-conformance testsuite-pixel zero-io-pkg-cas workC
 ```
 
 
 ## Estimated Timeline (Gantt)
 
-Est. makespan: 2.6h (done ~2026-11-28 17:10 UTC); total work: 9.5h; effective parallelism: 3.6x; model: 6 Local L/M, 1 Build Lock, 2 Remote -j8.
+Est. makespan: 2.6h (done ~2026-11-28 17:14 UTC); total work: 9.5h; effective parallelism: 3.6x; model: 6 Local L/M, 1 Build Lock, 2 Remote -j8.
 
 Estimate calibration: 0.73x median actual/est over 141 samples (MAE 20.3m); calibrated ETA ~1.9h.
 
 - mstg-multibackend/mb-canon-nofib114: +0h00m -> +1h35m on BuildLock-1 [P1 H 95m (raw 90m · H 1.06x)]
-- testsuite-pixel/pixel-triage: +0h00m -> +0h21m on Local-1 [P1 M 21m (raw 30m · M 0.71x)]
+- testsuite-pixel/pixel-triage: -0h04m -> +0h17m on Local-1 [P1 M 21m (raw 30m · M 0.71x)]
 - closed-loop-remediation/rem-p2-perf-sub2x: +0h00m -> +0h28m on Local-2 [P2 M 28m (raw 40m · M 0.71x)]
 - ncg-image-writer-depth/ncg-cross-e2e-link: +0h00m -> +0h25m on Local-3 [P2 M 25m (raw 35m · M 0.71x)]
 - closed-loop-remediation/rem-p3-pixel-clusters: +0h00m -> +0h25m on Local-4 [P2 M 25m (raw 35m · M 0.71x)]
 - ncg-image-writer-depth/ncg-armv6-32bit: +0h00m -> +0h32m on Local-5 [P2 M 32m (raw 45m · M 0.71x)]
 - pkgcas-v2-distributed/pkgcas-v2-remote-e2e: +0h00m -> +0h21m on Local-6 [P2 M 21m (raw 30m · M 0.71x)]
-- stackage-conformance/stackage-w5a-core-text: +0h00m -> +1h22m on Remote-1 [P2 X 82m (raw 90m · X 0.91x)] [critical]
-- stackage-conformance/stackage-w6-full-diff: +0h00m -> +1h22m on Remote-2 [P2 X 82m (raw 90m · X 0.91x)] [critical]
+- stackage-conformance/stackage-w5a-core-text: -0h04m -> +1h18m on Remote-1 [P2 X 82m (raw 90m · X 0.91x)] [critical]
+- stackage-conformance/stackage-w6-full-diff: -0h04m -> +1h18m on Remote-2 [P2 X 82m (raw 90m · X 0.91x)] [critical]
 - release-distribution/dist-relocatable-archives: +1h22m -> +1h54m on Local-1 [P2 M 32m (raw 45m · M 0.71x)] [critical]
 - mstg-multibackend/mb-dotnet: +1h35m -> +1h56m on Local-2 [P1 M 21m (raw 30m · M 0.71x)]
 - release-distribution/dist-deb-rpm-repos: +1h54m -> +2h37m on Local-1 [P2 M 43m (raw 60m · M 0.71x)] [critical]
@@ -239,6 +234,7 @@ Estimate calibration: 0.73x median actual/est over 141 samples (MAE 20.3m); cali
 
 ## Recent master Landings
 
+- `be6c8c760` 2026-11-28 23:34 [PIXEL] dashboard: calibrate Batch 62/63 (5 slices across pixel, multibackend, dbroot, -jN)
 - `03d0eb5ec` 2026-11-28 23:05 [PERF] Slot 10 (reproducible -jN): honor --jobs with a canonical parallel wave checker + triad
 - `6c3dc6c08` 2026-11-28 23:06 [PIXEL] testsuite-pixel: report Temurin/Graal JVM variant across target wrapper
 - `86fd4cdcf` 2026-11-28 22:54 [MULTIBACKEND] Slot 7: direct native + WasmGC heap byte-array parity with arrays triad
@@ -274,7 +270,6 @@ Estimate calibration: 0.73x median actual/est over 141 samples (MAE 20.3m); cali
 - `51a5a301e` 2026-11-28 21:43 [GEN] docs/scripts: encode canonical compiler & target variant taxonomy
 - `7f3661bbc` 2026-11-28 21:43 [CONSOLIDATION] dashboard: fix GHC_PATHS flag-sprawl drift + calibrate Batch 60 (7 slices)
 - `9e4cca6ff` 2026-11-28 21:27 [PIXEL] testsuite-pixel: Lane 53 conformance card + uniform summaries
-- `110ae697d` 2026-11-28 21:36 [PERF] ops: add 24h perf-snapshot freshness watchdog to audit_token_burn.py
 
 ## Remote Hosts
 

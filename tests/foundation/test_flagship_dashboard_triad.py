@@ -381,6 +381,82 @@ class NegativeTest(unittest.TestCase):
         self.assertNotIn("sleep 47", ps.stdout)
 
 
+class MissingToolchainHygieneTest(unittest.TestCase):
+    """Lane 58: missing local toolchains are PENDING, never FAIL.
+
+    Regression: a non-zero (or timed-out) toolchain availability probe
+    means the launcher is unusable on this host (e.g. a stub ``java``
+    with no runtime), so ``collect_target_telemetry`` must record
+    ``PENDING`` with empty ``samples`` — never a ``FAIL``.
+    Positive (+): a genuinely executed failing build still classifies
+    as ``FAIL`` end-to-end. Negative (-): the honest PENDING record
+    validates cleanly while a fabricated one still fails closed.
+    """
+
+    def test_probe_failure_classifies_pending_not_fail(self):
+        failing_probe = {
+            "command": ["/usr/bin/java", "-version"],
+            "exit_code": 1, "timed_out": False,
+            "wall_seconds": 0.05, "peak_rss_mb": 3.0,
+            "avg_cpu_pct": 0.0, "peak_cpu_pct": 0.0,
+            "samples": [{"t": 0.0, "rss_mb": 3.0, "cpu_pct": 0.0}],
+            "truncated": False,
+            "stdout": "",
+            "stderr": "Unable to locate a Java Runtime.\n",
+        }
+        real_sample = matrix._telemetry.sample_build
+        matrix._telemetry.sample_build = (
+            lambda *a, **k: dict(failing_probe))
+        try:
+            targets = matrix.collect_target_telemetry("/fake/ghc")
+        finally:
+            matrix._telemetry.sample_build = real_sample
+        self.assertEqual(set(targets), set(matrix.EXPECTED_APP_NAMES))
+        for app_name, per_app in targets.items():
+            self.assertEqual(set(per_app), set(VARIANT_KEYS))
+            for key, rec in per_app.items():
+                with self.subTest(app=app_name, variant=key):
+                    self.assertEqual(rec["status"], "PENDING")
+                    self.assertEqual(rec["samples"], [])
+                    self.assertIsNone(rec["wall_seconds"])
+                    self.assertIsNone(rec["peak_rss_mb"])
+                    self.assertIn("toolchain unavailable on this host",
+                                  rec["note"])
+        self.assertEqual(matrix.validate_targets(targets), [])
+
+    def test_absent_launcher_classifies_pending(self):
+        self.assertIsNone(matrix.variant_probe_command(
+            "temurin-jar", ghc="/fake/ghc", java=None))
+        rec = matrix._pending_target("pandoc", "temurin-jar",
+                                     "toolchain unavailable on this host",
+                                     None)
+        self.assertEqual(rec["status"], "PENDING")
+        self.assertEqual(rec["samples"], [])
+
+    def test_genuine_nonzero_build_still_fails(self):
+        tel = telemetry.sample_build(["sh", "-c", "exit 3"],
+                                     cwd=str(REPO), timeout=60.0)
+        self.assertNotEqual(tel["exit_code"], 0)
+        raw = _executed_raw_target("pandoc", "stock", tel)
+        self.assertEqual(raw["status"], "FAIL")
+        norm = render._normalize_target("pandoc", "stock", raw)
+        self.assertEqual(norm["status"], "FAIL")
+        self.assertTrue(norm["samples"])
+
+    def test_fabricated_pending_still_fails_closed(self):
+        bad_matrix = {
+            name: {key: dict(matrix._pending_target(
+                name, key, "toolchain unavailable on this host", None),
+                samples=[{"t": 0.0, "rss_mb": 1.0, "cpu_pct": 1.0}])
+                if key == "stock" else matrix._pending_target(
+                    name, key, "toolchain unavailable on this host", None)
+                for key in EXPECTED_VARIANTS}
+            for name in matrix.EXPECTED_APP_NAMES}
+        problems = matrix.validate_targets(bad_matrix)
+        self.assertTrue(any("never fabricated" in p for p in problems),
+                        problems)
+
+
 class RegressionTest(unittest.TestCase):
     """No-run targets stay PENDING; the 8x9 matrix is total."""
 

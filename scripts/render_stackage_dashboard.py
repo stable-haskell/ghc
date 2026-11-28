@@ -670,7 +670,7 @@ def render_kpi_strip(summary: dict) -> str:
         (f"{s['cells_executed']}/{s['cells_total']}",
          "Variant cells with sampled runs"),
         (str(s["cells_pending"]), "Cells honestly PENDING"),
-        (str(s["cells_blocked"]), "Cells BLOCKED (no toolchain)"),
+        (str(s["cells_blocked"]), "Cells BLOCKED (package blocker)"),
         (str(s["cells_missing_sdist"]), "Cells MISSING_SDIST"),
         (f"{s['by_variant'][ORACLE_KEY]['built']}/{s['packages_total']}",
          "Stock oracle packages built (PASS)"),

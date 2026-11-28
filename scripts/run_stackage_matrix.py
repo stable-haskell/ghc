@@ -384,10 +384,18 @@ def run_cell(
             )
             return cell
         if shutil.which(prog) is None:
-            cell["status"] = "BLOCKED"
+            # Note [Missing-toolchain PENDING]: a variant whose
+            # Haskell toolchain is absent on this host was never
+            # executed here, so the cell stays honestly ``PENDING``
+            # (never ``BLOCKED``).  ``BLOCKED`` is reserved for
+            # actual package-level blockers encountered during
+            # execution; ``MISSING_SDIST`` stays for genuinely
+            # missing sdists above.  Genuine build/test failures
+            # still classify as ``FAIL`` below.
+            cell["status"] = "PENDING"
             cell["note"] = (
-                f"toolchain {prog!r} not found on PATH; package not "
-                "attempted on this host."
+                f"toolchain {prog!r} unavailable on this host "
+                "(not found on PATH); package not attempted here yet."
             )
             cell["build"] = {
                 "command": [prog, "--version"],
