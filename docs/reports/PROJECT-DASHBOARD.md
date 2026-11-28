@@ -1,6 +1,6 @@
 # GHC-JVM Project Dashboard
 
-HEAD `3c62da1cf` - master - Generated 2026-11-28 04:28 UTC.
+HEAD `a6550c539` - master - Generated 2026-11-28 04:51 UTC.
 
 Sibling views: `perf-dashboard.html`, `estimation-dashboard.html`, `testsuite-pixel-normal.html`, `PERF-DASHBOARD.md`, `FLAG-SPRAWL-AUDIT.md`.
 
@@ -14,7 +14,7 @@ Sibling views: `perf-dashboard.html`, `estimation-dashboard.html`, `testsuite-pi
 
 ## Commit Velocity (Hourly)
 
-Last 24h: 349 commits; 7d: 943; 14d: 1150; 28d: 1824; 56d: 5222; Since 2026-08-20: 7,733 commits; peak 203/hr at 2026-09-21T20.
+Last 24h: 349 commits; 7d: 945; 14d: 1152; 28d: 1826; 56d: 5224; Since 2026-08-20: 7,735 commits; peak 203/hr at 2026-09-21T20.
 
 
 ## Tracks (Engine % | Prod ghc and Corpus %)
@@ -25,9 +25,9 @@ Last 24h: 349 commits; 7d: 943; 14d: 1150; 28d: 1824; 56d: 5222; Since 2026-08-2
 | End-to-End Flagship Applications (cabal-install, ghcup, pandoc, simplex-chat, cardano-node, alex, happy, hscolour, ShellCheck) | ACTIVE | 100% | 96% | CLI differential harness + alex/happy/hscolour + simplex-chat/cardano-node closures (35e5b0993) + shellcheck + cabal/pandoc + flag-simplex | Run final flagship-apps live verification (cbae4041f / 8a228c8b0) cleanly before DONE sign-off. |
 | Upstream GHC 9.14 10,796-Test Longitudinal Pixel Matrix | QUALIFYING | 99% | 96% | 5,729/7,776 stock (73.7%) | Finish jvm-temurin opt (-O1) facet, then triage 902 FAIL:COMPILE + 1371 timeout cells and open the graal + O2 facets. |
 | .pkg-cas v2 — Distributed CAS, Merkle Sync, SLSA Provenance & Trained Compression | ACTIVE | 90% | 80% | .pkg-cas Slices 14-17 (Merkle proofs, signed tombstone GC, self-healing mirror, SLSA/in-toto provenance, trained-dict compression) + DeclSCC 1,000-module .hie cache | Wire end-to-end signed replica pull + SLSA attestation verification in default driver/ghcd path. |
+| Stackage 9.14 Snapshot Build and Differential test-suite Campaign | ACTIVE | 88% | 75% | Wave 4 exitcode-stdio-1.0 differential runner landed + stackage-ffi shims | Climb the Wave 5+ topological package build order and shim the C-FFI surface (zlib/cborg/sqlite). |
 | Native Codegen & Image Writer Hardening (AArch64 PAC/BTI, s390x VX/TLS, PowerPC64 ELFv2, DWARFv5) | ACTIVE | 85% | 75% | AArch64 S6-8 (PAC/BTI, SVE, chained-fixup GOT) + s390x S8-10 (VX SIMD, FMA, stack-clash, dynamic CFA) + PowerPC64 S11 (ELFv2 PLT/IFUNC/TLS) + image-writer DWARFv5/Universal Mach-O | Complete cross-arch DWARFv5 live-link qualification and add 32-bit ARMv6 NCG (stable-haskell/ghc#198). |
 | MSTG 3.0 Multi-Target Backends (CoreCLR 10 / WasmGC / LLVM / Direct Native / ARMv7-A / s390x) | PROD CUTOVER | 97% | 70% | 207/207 Boot.dll/jar + JSFFI 623/623 + HostVmFfi 518/518 + 6-ISA images + s390x S1 (2e34afc9f) + s390x S2 + ppc64 S2 | Execute the exact same canonical .hs sources across all 35 suite + NoFib cells per INV-TEST-004 to un-quarantine PERF-DASHBOARD columns. |
-| Stackage 9.14 Snapshot Build and Differential test-suite Campaign | ACTIVE | 84% | 68% | Wave 4 exitcode-stdio-1.0 differential runner landed + stackage-ffi shims | Climb the Wave 5+ topological package build order and shim the C-FFI surface (zlib/cborg/sqlite). |
 | Closed-Loop P2/P3 Perf & Testsuite Remediation + Deep RTS Stress Suite | ACTIVE | 70% | 60% | generate_remediation_backlog.py (89 P2/P3 items) + backpack 135 unblocked + MVar/STM/bignum/PAP/ForeignPtr perf fixes + 5 RTS concurrency/FFI stress suites | Drain remaining P2/P3 clusters from docs/reports/remediation-backlog.json whenever spare local slots open. |
 | Release & High-Fidelity Multi-Platform Distribution (.deb/APT, .rpm/DNF, ghcup, Prebuilts, Windows/macOS, Nix/OCI) | UNSTARTED | 0% | 0% | TODO.md High-Fidelity Packaging & Multi-Platform Distribution + Goal 0036 drop-in prefix installer | Unstarted: gated on Stackage 9.14, Flagship Apps, and Consolidation stabilization before cutting public distribution channels. |
 | Dependent Haskell (Isolated Add-On Branch) | ISOLATED | 90% | 90% | 3650/3650 checks green (Java 25, CoreCLR 10, WasmGC, ARM64 Mach-O) | Kept strictly off master per repo policy; no cutover work scheduled. |
@@ -110,6 +110,8 @@ Capacity and priority: P0 unblockers: 0 slices (0 IN_FLIGHT, 0 READY_PARALLEL); 
 
 ## Recent master Landings
 
+- `a6550c539` 2026-11-28 13:12 [PERF] Slot 5 (stackage-conformance, P1/Wave-1): Wave-6 differential package test-suite driver + POSIX env shim triad
+- `a5190921b` 2026-11-28 13:28 [PERF] dashboard: record Batch 50/51 pixel, stackage-w5b, promote jvm-performance DONE, and resync flag-sprawl
 - `3c62da1cf` 2026-11-28 13:04 [PERF] Slot 10 (perf-w41-promo): promote iso-w41-01/05 to default-on with guard + triad
 - `d222bc57a` 2026-11-28 13:04 [PERF] Slot 7 (P1): Finish Stackage Wave-5B probe + pixel triad (stackage-conformance)
 - `a446da5eb` 2026-11-28 13:05 [GEN] Finish bare multimod-top entry support at -O2 (deriving/indexed-types remediation)
@@ -144,8 +146,6 @@ Capacity and priority: P0 unblockers: 0 slices (0 IN_FLIGHT, 0 READY_PARALLEL); 
 - `16f0697ee` 2026-11-28 09:01 [CAS/IR] 46-3 (P0 pkgcas-p1-default): WO-P1 zero-/tmp default-on cutover
 - `59d36fca0` 2026-11-28 08:56 [GEN] docs(todo): track 100% bit-for-bit reproducible builds across -jN (zero UniqSupply non-determinism)
 - `74b1b33d4` 2026-11-28 08:54 [PIXEL] chore(testsuite): ingest full stock-ghc-oracle -j8 run with unlit+cabal (8,539 PASS, 99.1%)
-- `d2e743855` 2026-11-28 08:49 [GEN] ops: add scripts/audit_token_burn.py watchdog + INV-QUAL-007 triad
-- `4c2e10d59` 2026-11-28 08:41 [PIXEL] dashboard: record pixel-backpack-fail-lane delivery and calibration
 
 ## Dependency Graph
 
@@ -162,7 +162,7 @@ flowchart LR
     jvm-performance["JVM Perf (Waves <2x/<1x) (100/100)"]
     testsuite-pixel["Pixel Matrix (10,796) (99/96 · P1)"]
     mstg-multibackend["Multibackend (CLR/Wasm/LLVM) (97/70 · P1)"]
-    stackage-conformance["Stackage 9.14 Campaign (84/68 · P2)"]
+    stackage-conformance["Stackage 9.14 Campaign (88/75 · P2)"]
     flagship-apps["Flagship Apps (Cabal/Pandoc) (100/96 · P2)"]
     release-distribution["Release & Distribution (0/0 · P2)"]
     dependent-haskell["Dependent Haskell (Iso) (90/90 · P2)"]
@@ -211,39 +211,41 @@ flowchart LR
     classDef doneC fill:#dcfce7,stroke:#16a34a,color:#166534
     classDef workC fill:#fef3c7,stroke:#d97706,color:#92400e
     class cas-declscc ccs-profiling pure-th zero-io-pkg-cas ghcd-daemon jvm-performance done-core-jvm-rts done-resumable-irs done-llvm-bitcode-got done-direct-native-images done-artifact-abi done-host-vm-ffi done-perf-provenance-auditor done-transcript-archiver doneC
-    class ccs-profiling closed-loop-remediation jvm-performance mstg-multibackend ncg-image-writer-depth qual-consolidation stackage-conformance testsuite-pixel workC
+    class closed-loop-remediation jvm-performance mstg-multibackend ncg-image-writer-depth qual-consolidation stackage-conformance testsuite-pixel workC
 ```
 
 
 ## Estimated Timeline (Gantt)
 
-Est. makespan: 5.7h (done ~2026-11-28 10:11 UTC); total work: 16.6h; effective parallelism: 2.9x; model: 6 Local L/M, 1 Build Lock, 2 Remote -j8.
+Est. makespan: 4.0h (done ~2026-11-28 08:52 UTC); total work: 13.7h; effective parallelism: 3.4x; model: 6 Local L/M, 1 Build Lock, 2 Remote -j8.
 
-Estimate calibration: 0.80x median actual/est over 82 samples (MAE 19.9m); calibrated ETA ~4.6h.
+Estimate calibration: 0.80x median actual/est over 83 samples (MAE 20.3m); calibrated ETA ~3.2h.
 
-- mstg-multibackend/mb-canon-suite35: +0h00m -> +1h00m on BuildLock-1 [P1 H 60m]
-- testsuite-pixel/pixel-triage: -0h33m -> +0h05m on Local-1 [P1 M 22m (raw 30m · M 0.73x)]
-- qual-consolidation/qual-folds: -0h38m -> +0h05m on Local-2 [P2 L 17m (raw 20m · L 0.87x)]
-- qual-consolidation/qual-flags: -0h38m -> +0h05m on Local-3 [P2 L 13m (raw 15m · L 0.87x)]
+- mstg-multibackend/mb-canon-suite35: -0h23m -> +0h37m on BuildLock-1 [P1 H 60m]
+- testsuite-pixel/pixel-triage: -0h57m -> +0h05m on Local-1 [P1 M 22m (raw 30m · M 0.73x)]
+- qual-consolidation/qual-folds: +0h00m -> +0h17m on Local-2 [P2 L 17m (raw 20m · L 0.87x)]
+- qual-consolidation/qual-flags: +0h00m -> +0h13m on Local-3 [P2 L 13m (raw 15m · L 0.87x)]
 - closed-loop-remediation/rem-p2-perf-sub2x: +0h00m -> +0h29m on Local-4 [P2 M 29m (raw 40m · M 0.73x)]
 - ncg-image-writer-depth/ncg-cross-e2e-link: +0h00m -> +0h26m on Local-5 [P2 M 26m (raw 35m · M 0.73x)]
 - closed-loop-remediation/rem-p3-pixel-clusters: +0h00m -> +0h26m on Local-6 [P2 M 26m (raw 35m · M 0.73x)]
-- testsuite-pixel/pixel-graal-opt-o2: -0h33m -> +2h25m on Remote-1 [P1 X 178m (raw 120m · X 1.48x)]
-- stackage-conformance/stackage-w6-full-diff: -0h38m -> +1h35m on Remote-2 [P2 X 133m (raw 90m · X 1.48x)] [critical]
+- testsuite-pixel/pixel-graal-opt-o2: -0h57m -> +0h52m on Remote-1 [P1 X 109m (raw 120m · X 0.91x)]
+- stackage-conformance/stackage-w6-full-diff: -1h02m -> +0h20m on Remote-2 [P2 X 82m (raw 90m · X 0.91x)] [critical]
 - flagship-apps/flag-final-signoff: +0h13m -> +0h26m on Local-3 [P2 L 13m (raw 15m · L 0.87x)]
 - ncg-image-writer-depth/ncg-armv6-32bit: +0h17m -> +0h50m on Local-2 [P2 M 33m (raw 45m · M 0.73x)]
 - pkgcas-v2-distributed/pkgcas-v2-remote-e2e: +0h22m -> +0h44m on Local-1 [P2 M 22m (raw 30m · M 0.73x)]
 - mstg-multibackend/mb-canon-nofib114: +1h00m -> +2h30m on BuildLock-1 [P1 H 90m]
-- stackage-conformance/stackage-pixel-report: +2h13m -> +2h46m on Local-1 [P2 M 33m (raw 45m · M 0.73x)] [critical]
-- stackage-conformance/stackage-w5a-core-text: -0h38m -> +1h35m on Remote-2 [P2 X 133m (raw 90m · X 1.48x)]
-- mstg-multibackend/mb-dotnet: +2h30m -> +2h52m on Local-2 [P1 M 22m (raw 30m · M 0.73x)]
-- release-distribution/dist-relocatable-archives: +4h26m -> +4h59m on Local-1 [P2 M 33m (raw 45m · M 0.73x)] [critical]
-- release-distribution/dist-deb-rpm-repos: +4h59m -> +5h43m on Local-1 [P2 M 44m (raw 60m · M 0.73x)] [critical]
-- release-distribution/dist-windows-macos-installers: +4h59m -> +5h43m on Local-2 [P2 M 44m (raw 60m · M 0.73x)] [critical]
-- release-distribution/dist-ghcup-channel: +4h59m -> +5h21m on Local-3 [P2 L 22m (raw 25m · L 0.87x)]
+- stackage-conformance/stackage-pixel-report: +1h22m -> +1h55m on Local-1 [P2 M 33m (raw 45m · M 0.73x)] [critical]
+- stackage-conformance/stackage-w5a-core-text: -1h02m -> +0h20m on Remote-2 [P2 X 82m (raw 90m · X 0.91x)]
+- mstg-multibackend/mb-dotnet: +2h30m -> +2h52m on Local-1 [P1 M 22m (raw 30m · M 0.73x)]
+- release-distribution/dist-relocatable-archives: +2h44m -> +3h17m on Local-2 [P2 M 33m (raw 45m · M 0.73x)] [critical]
+- release-distribution/dist-deb-rpm-repos: +3h17m -> +4h01m on Local-1 [P2 M 44m (raw 60m · M 0.73x)] [critical]
+- release-distribution/dist-windows-macos-installers: +3h17m -> +4h01m on Local-2 [P2 M 44m (raw 60m · M 0.73x)] [critical]
+- release-distribution/dist-ghcup-channel: +3h17m -> +3h39m on Local-3 [P2 L 22m (raw 25m · L 0.87x)]
 
 ## Recent master Landings
 
+- `a6550c539` 2026-11-28 13:12 [PERF] Slot 5 (stackage-conformance, P1/Wave-1): Wave-6 differential package test-suite driver + POSIX env shim triad
+- `a5190921b` 2026-11-28 13:28 [PERF] dashboard: record Batch 50/51 pixel, stackage-w5b, promote jvm-performance DONE, and resync flag-sprawl
 - `3c62da1cf` 2026-11-28 13:04 [PERF] Slot 10 (perf-w41-promo): promote iso-w41-01/05 to default-on with guard + triad
 - `d222bc57a` 2026-11-28 13:04 [PERF] Slot 7 (P1): Finish Stackage Wave-5B probe + pixel triad (stackage-conformance)
 - `a446da5eb` 2026-11-28 13:05 [GEN] Finish bare multimod-top entry support at -O2 (deriving/indexed-types remediation)
@@ -278,8 +280,6 @@ Estimate calibration: 0.80x median actual/est over 82 samples (MAE 19.9m); calib
 - `16f0697ee` 2026-11-28 09:01 [CAS/IR] 46-3 (P0 pkgcas-p1-default): WO-P1 zero-/tmp default-on cutover
 - `59d36fca0` 2026-11-28 08:56 [GEN] docs(todo): track 100% bit-for-bit reproducible builds across -jN (zero UniqSupply non-determinism)
 - `74b1b33d4` 2026-11-28 08:54 [PIXEL] chore(testsuite): ingest full stock-ghc-oracle -j8 run with unlit+cabal (8,539 PASS, 99.1%)
-- `d2e743855` 2026-11-28 08:49 [GEN] ops: add scripts/audit_token_burn.py watchdog + INV-QUAL-007 triad
-- `4c2e10d59` 2026-11-28 08:41 [PIXEL] dashboard: record pixel-backpack-fail-lane delivery and calibration
 
 ## Remote Hosts
 

@@ -1066,6 +1066,19 @@
       "started_at": "2026-11-28T11:19:10+09:00",
       "status": "completed",
       "track_id": "testsuite-pixel"
+    },
+    {
+      "actual_min": 34,
+      "completed_at": "2026-11-28T13:29:12+09:00",
+      "delta_min": -56,
+      "est_min": 90,
+      "notes": "Wave-6 differential package test-suite driver + POSIX getenv FFI shim + 33/33 triad (a6550c539)",
+      "ratio": 0.38,
+      "resource_class": "X",
+      "slice_id": "stackage-w6-diff-driver",
+      "started_at": "2026-11-28T12:55:41+09:00",
+      "status": "completed",
+      "track_id": "stackage-conformance"
     }
   ],
   "schema": "estimate-calibration.v1"

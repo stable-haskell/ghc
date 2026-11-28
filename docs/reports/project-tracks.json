@@ -458,9 +458,10 @@
         "stackage-wave5-driver: Wave unit exposure, -pgml TH pin, pixel facet & Diff-1.0.2 fix (ef6e73b9c) (est 90m / actual 84m, 2026-11-28)",
         "stackage-wave5-rebase-pin: upstream-rebase-surface regression triad pinned (122cb7c16, est 20m / actual 22m, 2026-11-28)",
         "stackage-w5a-hsc-macros: glued-guard Cabal parser + hsc2hs cabal_macros.h include + 11/11 triad (2db9c44f5, est 90m / actual 78m, 2026-11-28)",
-        "stackage-w5b-aeson-net: Wave-5B probe + pixel triad (d222bc57a, est 90m / actual 82m, 2026-11-28)"
+        "stackage-w5b-aeson-net: Wave-5B probe + pixel triad (d222bc57a, est 90m / actual 82m, 2026-11-28)",
+        "stackage-w6-diff-driver: Wave-6 differential package test-suite runner + POSIX getenv FFI shim + 33/33 triad (a6550c539, est 90m / actual 34m, 2026-11-28)"
       ],
-      "engine_pct": 84,
+      "engine_pct": 88,
       "evidence": "Wave 4 exitcode-stdio-1.0 differential runner landed + stackage-ffi shims",
       "id": "stackage-conformance",
       "invariants": [
@@ -494,7 +495,7 @@
           "dep": "stackage-w6-full-diff"
         }
       ],
-      "prod_pct": 68,
+      "prod_pct": 75,
       "sources": [
         "native-hs/stackage-conformance",
         "docs/reports/stackage-914-conformance.json"
