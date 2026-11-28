@@ -1170,7 +1170,13 @@ public final class Admission {
     // binding instead of compiling it.
     String optRefusal = ImportDirectLowering.checkOptFacts(doc, bind);
     if (optRefusal != null) {
-      return new Verdict(bind.binder().id(), optRefusal, Set.of());
+      // Same contract as check-time refusals (see Note [Refused bindings
+      // keep observable body references] below): the binding is still
+      // emitted as a stub the reachability walk traverses, so the verdict
+      // keeps every observable body reference instead of pruning live
+      // dependencies. This fires before checking collects anything, so
+      // without the union its verdict would always be empty.
+      return new Verdict(bind.binder().id(), optRefusal, refusedRefs(bind, Set.of()));
     }
     // FE-3: unsupportedDeclared drives per-binding decisions via needFeature.
     List<String> unsupported = Features.unsupportedDeclared(doc.requires());
@@ -1259,8 +1265,10 @@ public final class Admission {
    * checking through the tick body so a nested refusal refines the
    * message; that behavior is unchanged): on every check-time refusal
    * the verdict unions the checked references with the binding's
-   * syntactic body references that resolve to a program binder. Keys
-   * with no binder anywhere in the program stay out, so "program
+   * syntactic body references that resolve to a program binder. The
+   * pre-check facts refusal above joins the same union (it fires before
+   * checking collects anything, so its checked set is always empty).
+   * Keys with no binder anywhere in the program stay out, so "program
    * binding X not found" still carries no refs and dangling input
    * never resolves to a silent edge. Admitted verdicts are untouched.
    */
