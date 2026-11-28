@@ -79,8 +79,42 @@ def _build_root() -> Path:
     return build_root_guard.resolve_build_root(ROOT)
 
 
+def _inside_git_checkout() -> bool:
+    """True when this copy lives inside a git checkout.
+
+    A normal clone carries ``ROOT/.git`` as a directory; a linked worktree
+    carries it as a file. Either shape (or any other existing ``.git``
+    entry, including a dangling symlink) marks a checkout whose BUILD_ROOT
+    isolation the guard below must still enforce. An installed copy has no
+    ``.git`` entry at all, so the guard -- which refuses whenever git
+    cannot answer -- must never run there.
+    """
+    marker = ROOT / ".git"
+    return marker.exists() or marker.is_symlink()
+
+
+def _checkout_build_root_or_none() -> Path | None:
+    """The checkout BUILD_ROOT, or None for an installed (non-git) copy.
+
+    The guard runs only inside an actual git checkout, where its refusal
+    still fails closed. Outside a checkout there is no build root; the
+    checkout ops fail closed per-tool below, and the executable op uses
+    its own install-tree discovery instead.
+    """
+    if not _inside_git_checkout():
+        return None
+    return _build_root()
+
+
 try:
-    _CHECKOUT_BUILD_ROOT: Path | None = _build_root()
+    _CHECKOUT_BUILD_ROOT: Path | None = _checkout_build_root_or_none()
+except SystemExit:
+    # Inside a real checkout the guard refuses loudly (a foreign-worktree
+    # BUILD_ROOT, or git unable to answer isolation): propagate, never
+    # weaken checkout worktree isolation. Importing the installed copy
+    # never reaches here -- it returns None above without invoking the
+    # guard -- so importing must never fail there.
+    raise
 except Exception:
     # Outside a checkout (an installed copy) there is no build root; the
     # checkout ops fail closed per-tool below, and the executable op uses
