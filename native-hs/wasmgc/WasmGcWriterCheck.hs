@@ -300,7 +300,7 @@ evalInt mm entry args = case evalModule mm entry (map VInt args) of
   Left err -> Left (show err)
 
 parityExempt :: String -> Bool
-parityExempt name = name `elem` ["listMapFold", "byteArraySieve", "mutVarAccum"]
+parityExempt name = name `elem` ["listMapFold", "byteArraySieve", "mutVarAccum", "byteArrayCopyReal", "byteArrayCompareReal"]
 
 mainSig :: WasmModuleSummary -> Maybe ([ValType], [ValType])
 mainSig summ = lookup "main" (sumExports summ)

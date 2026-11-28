@@ -86,6 +86,7 @@ module X86_64BinaryEncode
   , encCvttsd2siR64
   , encSetCC
   , encMovzx8
+  , encMovzx8Mem
   , encJmpRel32
   , encJccRel32
   , encJmpRel8
@@ -662,6 +663,20 @@ encMovzx8 :: Reg -> Reg -> B.ByteString
 encMovzx8 dst src =
   rex True (extBit dst) 0 (extBit src)
     <> B.pack [0x0F, 0xB6, modRM 3 (low3 dst) (low3 src)]
+
+-- | @movzx dst64,BYTE [base+disp]@ (zero-extending byte load from
+-- memory; the @memEnc@ form covers @[base]@, @[base+disp8]@ and
+-- @[base+disp32]@ including the @RSP@\/@RBP@\/@R12@\/@R13@ SIB rows).
+-- Verified against @clang -target x86_64-unknown-linux-gnu@:
+-- @movzbq (%rsi), %rax@ is @48 0f b6 06@ and
+-- @movzbq (%r9), %r10@ is @4d 0f b6 11@ (@objdump -d@).
+encMovzx8Mem :: Reg -> Reg -> Int -> B.ByteString
+encMovzx8Mem dst base disp =
+  rex True (extBit dst) 0 (extBit base)
+    <> B.pack [0x0F, 0xB6, mrm]
+    <> suffix
+  where
+    (mrm, suffix) = memEnc (low3 dst) base disp
 
 -- ------------------------------------------------------------ branches
 

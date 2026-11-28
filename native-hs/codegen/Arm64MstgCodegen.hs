@@ -37,6 +37,7 @@ module Arm64MstgCodegen
   , encStr64
   , encLdr64
   , encStrb
+  , encLdrb
   , encLsr64
   , encLsl64
   , encUbfx64
@@ -190,6 +191,13 @@ encLdr64 rt rn off = 0xF9400000 .|. (((off `div` 8) .&. 0xFFF) `shiftL` 10) .|. 
 -- | @STRB Wt, [Xn]@ (store one byte).
 encStrb :: Word8 -> Word8 -> Word32
 encStrb rt rn = 0x39000000 .|. ((fromIntegral rn .&. 0x1F) `shiftL` 5) .|. (fromIntegral rt .&. 0x1F)
+
+-- | @LDRB Wt, [Xn]@ (load one byte, zero-extended into @Xt@).
+-- Base @0x39400000@ verified against @clang -target
+-- arm64-apple-macos@: @ldrb w0, [x1]@ assembles to @39400020@ and
+-- @ldrb w9, [x12]@ to @39400189@ (@otool -t@).
+encLdrb :: Word8 -> Word8 -> Word32
+encLdrb rt rn = 0x39400000 .|. ((fromIntegral rn .&. 0x1F) `shiftL` 5) .|. (fromIntegral rt .&. 0x1F)
 
 -- | @LSR Xd, Xn, #sh@ (unsigned divide by @2^sh@).
 encLsr64 :: Word8 -> Word8 -> Word32 -> Word32

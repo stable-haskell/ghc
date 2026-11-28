@@ -10,7 +10,9 @@
 -- 'compileX86AstDoc' lifts a @JSTG@ 'AstDoc' through 'MstgBridge' first.
 --
 -- Supported surface (fail-closed with @refuse-x86_64:@ reasons outside
--- it): unboxed @Int#@\/@Word#@ literals and primops, top-level and
+-- it): unboxed @Int#@\/@Word#@ literals and primops, heap byte arrays
+-- (@ByteArray#@\/@MutableByteArray#@ per Note [Heap byte arrays]),
+-- top-level and
 -- @let@-bound functions with direct GOT-indirect calls (tail
 -- self-recursion becomes a loop), heap data constructors with
 -- 'packClosureHeader' headers and shift\/mask tag dispatch, memoized
@@ -162,6 +164,7 @@ import X86_64BinaryEncode
   , encMovSIBLoad
   , encMovStore
   , encMovzx8
+  , encMovzx8Mem
   , encNegR
   , encOrRR
   , encPop
@@ -485,6 +488,37 @@ emitArgInto env ctx dst (MVarArg ident) b = emitVarInto env ctx dst ident b
 
 -- ------------------------------------------------------------ primops
 
+-- Note [Heap byte arrays]
+-- GHC 9.14 lowers the @ByteArray#@\/@MutableByteArray#@ kernel used by
+-- the Tier-2 @bytearray-compare-copy@ canonical cell to six single-value
+-- spellings (its STG kernel needs @newByteArray#@, @writeWord8Array#@,
+-- @unsafeFreezeByteArray#@, @indexWord8Array#@, @copyByteArray#@ and
+-- @compareByteArrays#@ alongside the already-supported @Word64#@
+-- arithmetic). MSTG carries these state-erased: the @State#@ token is
+-- threaded above MSTG by the real pipeline, so @newByteArray#@ takes the
+-- size and yields the array pointer, @writeWord8Array#@\/@copyByteArray#@
+-- yield @0@, and @unsafeFreezeByteArray#@ is the identity (mirroring the
+-- @wasmByteArray*#@ intrinsics in 'MstgToWasmGc', which already erase
+-- state the same way).
+--
+-- Layout on the @R15@ bump arena: one 8-byte length header word followed
+-- by the payload rounded up to 8 bytes (@ADD 7@ then @AND -8@, i.e.
+-- @0xFFFFFFF8@, which is exact under @AND r64, imm32@ sign extension;
+-- the arena stays 8-aligned exactly like constructor cells). The header
+-- is descriptive only; element access adds the 8-byte header bias after
+-- the index. @newByteArray#@ leaves the payload uninitialized like GHC
+-- (the WasmGC lane zero-fills via @array.new_default@: uninitialized
+-- reads are out of contract on every lane). @compareByteArrays#@ returns
+-- the first differing byte difference (@a - b@, @memcmp@ order) or @0@.
+-- Boxed @Array#@\/@SmallArray#@ and multi-result carry primops
+-- (@plusWord2#@, @addIntC#@, @subIntC#@) stay refused (documented next
+-- gaps). Only @MOVZX r64, BYTE [base]@ is a new encoder
+-- ('encMovzx8Mem', @48 0f b6 06@ per @clang -target
+-- x86_64-unknown-linux-gnu@, with the memory form executed by
+-- 'X86_64SimOracle'); every other byte is a proven @MOV@\/@ADD@\/@SUB@\/
+-- @AND@\/@CMP@\/@TEST@\/@Jcc@ base, and the copy\/compare loops simulate
+-- on both slides in 'X86_64CodegenCheck'.
+--
 -- Note [Word-lane arithmetic and conversions]
 -- GHC 9.14 lowers @Word#@\/@Word64#@\/@Int64#@ arithmetic to the
 -- @*Word#@\/@*Word64#@\/@*Int64#@ primop spellings (real tier1\/tier2
@@ -724,6 +758,19 @@ emitPrimOp env ctx op args b = case (op, args) of
     b1 <- emitArgInto env ctx RAX a b
     Right b1
   ("dataToTagSmall#", _) -> refuse "arity: dataToTagSmall# wants 1 arg"
+  -- See Note [Heap byte arrays].
+  ("newByteArray#", [a]) -> byteNew a b
+  ("newByteArray#", _) -> refuse "arity: newByteArray# wants 1 arg"
+  ("writeWord8Array#", [a, c, d]) -> byteWrite a c d b
+  ("writeWord8Array#", _) -> refuse "arity: writeWord8Array# wants 3 args"
+  ("indexWord8Array#", [a, c]) -> byteIndex a c b
+  ("indexWord8Array#", _) -> refuse "arity: indexWord8Array# wants 2 args"
+  ("copyByteArray#", [a, c, d, e, f]) -> byteCopy a c d e f b
+  ("copyByteArray#", _) -> refuse "arity: copyByteArray# wants 5 args"
+  ("compareByteArrays#", [a, c, d, e, f]) -> byteCompare a c d e f b
+  ("compareByteArrays#", _) -> refuse "arity: compareByteArrays# wants 5 args"
+  ("unsafeFreezeByteArray#", [a]) -> identMove a b
+  ("unsafeFreezeByteArray#", _) -> refuse "arity: unsafeFreezeByteArray# wants 1 arg"
   (name, _) -> refuse ("unsupported primop: " ++ name)
   where
     evalBinOperands a c b0 = do
@@ -837,6 +884,91 @@ emitPrimOp env ctx op args b = case (op, args) of
         b3 <- emitArgInto env ctx RCX c b2
         let b4 = emitB (encMovLoad RAX RBP primScratchSlot) b3
         Right (emitB (encR RAX) b4)
+    -- See Note [Heap byte arrays]: header cell on the @R15@ bump arena.
+    byteNew a b0 = do
+      b1 <- emitArgInto env ctx R10 a b0
+      let b2 = emitB (encMovRR R11 R15) b1
+          b3 = emitB (encMovStore R10 R15 0) b2
+          b4 = emitB (encAddRI32 R10 7) b3
+          b5 = emitB (encAndRI32 R10 (-8)) b4
+          b6 = emitB (encAddRI32 R10 8) b5
+          b7 = emitB (encMovRR RAX R11) b6
+      Right (emitB (encAddRR R15 R10) b7)
+    -- See Note [Heap byte arrays]: store one byte past the header.
+    byteWrite a c d b0 = do
+      b1 <- emitArgInto env ctx R8 a b0
+      let b2 = emitB (encMovStore R8 RBP primScratchSlot) b1
+      b3 <- emitArgInto env ctx R9 c b2
+      let b4 = emitB (encMovLoad R8 RBP primScratchSlot) b3
+      b5 <- emitArgInto env ctx R10 d b4
+      let b6 = emitB (encAddRR R8 R9) b5
+          b7 = emitB (encAddRI32 R8 8) b6
+          b8 = emitB (encStoreM8 R10 R8 0) b7
+      Right (emitB (encXorRR RAX RAX) b8)
+    -- See Note [Heap byte arrays]: zero-extended byte load.
+    byteIndex a c b0 = do
+      b1 <- evalBinOperands a c b0
+      let b2 = emitB (encAddRR R10 R11) b1
+          b3 = emitB (encAddRI32 R10 8) b2
+      Right (emitB (encMovzx8Mem RAX R10 0) b3)
+    -- See Note [Heap byte arrays]: byte copy loop, result @0@.
+    byteCopy a c d e f b0 = do
+      (b1, lDone, lLoop) <- bytePtrPair a c d e f b0
+      let b2 = emitB (encMovzx8Mem R11 R8 0) b1
+          b3 = emitB (encStoreM8 R11 R9 0) b2
+          b4 = emitB (encAddRI32 R8 1) b3
+          b5 = emitB (encAddRI32 R9 1) b4
+          b6 = emitB (encSubRI32 R10 1) b5
+          b7 = branchLocalX (encJccRel32 CNE 0) lLoop b6
+          b8 = defLabelX lDone b7
+      Right (emitB (encXorRR RAX RAX) b8)
+    -- See Note [Heap byte arrays]: first-difference compare, @memcmp@ order.
+    byteCompare a c d e f b0 = do
+      (b1, lDone, lLoop) <- bytePtrPair a c d e f b0
+      let (lDiff, b2) = newLabelX b1
+          (lEnd, b3) = newLabelX b2
+          b4 = emitB (encMovzx8Mem R11 R8 0) b3
+          b5 = emitB (encMovzx8Mem RCX R9 0) b4
+          b6 = emitB (encCmpRR R11 RCX) b5
+          b7 = branchLocalX (encJccRel32 CNE 0) lDiff b6
+          b8 = emitB (encAddRI32 R8 1) b7
+          b9 = emitB (encAddRI32 R9 1) b8
+          b10 = emitB (encSubRI32 R10 1) b9
+          b11 = branchLocalX (encJccRel32 CNE 0) lLoop b10
+          b12 = defLabelX lDone b11
+          b13 = emitB (encXorRR RAX RAX) b12
+          b14 = branchLocalX (encJmpRel32 0) lEnd b13
+          b15 = defLabelX lDiff b14
+          b16 = emitB (encMovRR RAX R11) b15
+          b17 = emitB (encSubRR RAX RCX) b16
+          b18 = defLabelX lEnd b17
+      Right b18
+    -- | Stage two @(array, index)@ pairs into pointer registers and emit
+    -- the counted-loop head: returns the body with @R8@\/@R9@ pointing
+    -- at the first bytes, @R10@ holding the count, and the @(done, loop)@
+    -- labels with the empty-count exit plus the loop label defined.
+    bytePtrPair a c d e f b0 = do
+      b1 <- emitArgInto env ctx R8 a b0
+      let b2 = emitB (encMovStore R8 RBP primScratchSlot) b1
+      b3 <- emitArgInto env ctx R9 c b2
+      let b4 = emitB (encMovLoad R8 RBP primScratchSlot) b3
+          b5 = emitB (encAddRR R8 R9) b4
+          b6 = emitB (encAddRI32 R8 8) b5
+          b7 = emitB (encMovStore R8 RBP primScratchSlot) b6
+      b8 <- emitArgInto env ctx R9 d b7
+      let b9 = emitB (encMovStore R9 RBP tmpSlot) b8
+      b10 <- emitArgInto env ctx R10 e b9
+      let b11 = emitB (encMovLoad R9 RBP tmpSlot) b10
+          b12 = emitB (encAddRR R9 R10) b11
+          b13 = emitB (encAddRI32 R9 8) b12
+          b14 = emitB (encMovLoad R8 RBP primScratchSlot) b13
+      b15 <- emitArgInto env ctx R10 f b14
+      let (lDone, b16) = newLabelX b15
+          (lLoop, b17) = newLabelX b16
+          b18 = emitB (encTestRR R10 R10) b17
+          b19 = branchLocalX (encJccRel32 CE 0) lDone b18
+          b20 = defLabelX lLoop b19
+      Right (b20, lDone, lLoop)
 
 -- ------------------------------------------------------------ expressions
 

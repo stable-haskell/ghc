@@ -66,7 +66,12 @@
 -- * Intrinsics ('MPrimOp' spellings outside the evaluator's vocabulary,
 --   parity-exempt by design): @wasmByteArrayNew#@, @wasmByteArraySet#@
 --   (leaves @i64@ 0), @wasmByteArrayGet#@, @wasmByteArrayLen#@,
---   @mutVarNew#@, @mutVarRead#@, @mutVarWrite#@ (leaves @i64@ 0).
+--   @mutVarNew#@, @mutVarRead#@, @mutVarWrite#@ (leaves @i64@ 0), and
+--   the real GHC 9.14 @ByteArray#@\/@MutableByteArray#@ spellings
+--   (@newByteArray#@, @writeWord8Array#@, @indexWord8Array#@,
+--   @copyByteArray#@, @compareByteArrays#@, @unsafeFreezeByteArray#@;
+--   see Note [Heap byte arrays in WasmGC]), which erase @State#@ the
+--   same way.
 -- * Thunks: a let-bound thunk whose body is closed, @i64@-sorted and
 --   not an intrinsic becomes a @thunk$\<ord\> () -> (i64)@ function with
 --   caller-side memoization through two module globals
@@ -185,6 +190,31 @@ import WasmGcAst
 -- Re-emitted divisor fragments stay pure: int-lane argument code is
 -- @const@, @local.get@ or an idempotent memo force, so evaluating the
 -- divisor twice cannot change the value.
+--
+-- Note [Heap byte arrays in WasmGC]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- The real GHC 9.14 @ByteArray#@\/@MutableByteArray#@ spellings needed
+-- by the Tier-2 @bytearray-compare-copy@ canonical cell lower onto the
+-- existing @$ByteArr@ type (@array (mut i8)@, see the type-environment
+-- builder): @newByteArray#@ is @array.new_default@ (zero-filled, unlike
+-- GHC's uninitialized allocation: uninitialized reads are out of
+-- contract on every lane), @writeWord8Array#@ is @array.set@
+-- (yielding @i64@ 0 like @wasmByteArraySet#@), @indexWord8Array#@ is
+-- @array.get_u@ plus @i64.extend_i32_u@, @unsafeFreezeByteArray#@ is the
+-- identity, and @copyByteArray#@\/@compareByteArrays#@ are counted
+-- @block@\/@loop@\/@br_if@ loops over one layout-allocated @i64@
+-- scratch local ('layLoopTmp', holding the loop index; every other
+-- operand fragment is re-emitted per iteration, which is sound because
+-- 'cmpIntArg'\/'cmpRefArg' fragments are effect-free per
+-- Note [Quotient guards]). @br_if@ takes an @i32@ condition, so the
+-- @i64.ge_u@ tests are wrapped with @i32.wrap_i64@; the compare loop
+-- exits through the result-typed @block@ with @0@ (equal) or the first
+-- differing @a - b@ (@memcmp@ order, sign-consumed in tests). MSTG
+-- carries these state-erased exactly like the direct-native lanes (see
+-- Note [Heap byte arrays] in 'MstgToArm64Atoms'): @State#@ is threaded
+-- above MSTG. Boxed @Array#@\/@SmallArray#@ and multi-result carry
+-- primops stay refused (documented next gaps). 'WasmGcSimOracle'
+-- executes the loops ('progByteArrayCopyReal' in 'WasmGcPrograms').
 --
 -- Note [Quotient guards]
 -- ~~~~~~~~~~~~~~~~~~~~~~
@@ -506,6 +536,11 @@ intrinsicArgCounts =
   [("wasmByteArrayNew#", 1), ("wasmByteArraySet#", 3)
   , ("wasmByteArrayGet#", 2), ("wasmByteArrayLen#", 1)
   , ("mutVarNew#", 1), ("mutVarRead#", 1), ("mutVarWrite#", 2)
+  -- See Note [Heap byte arrays in WasmGC]: real GHC 9.14 spellings,
+  -- state-erased exactly like the @wasmByteArray*#@ row above.
+  , ("newByteArray#", 1), ("writeWord8Array#", 3)
+  , ("indexWord8Array#", 2), ("copyByteArray#", 5)
+  , ("compareByteArrays#", 5), ("unsafeFreezeByteArray#", 1)
   ]
 
 -- ------------------------------------------------------------ raw sorts
@@ -1042,6 +1077,13 @@ rawValueSorts te callee env expr = case expr of
           | name == "mutVarNew#" -> Right [RMutVar]
           | name == "mutVarRead#" -> Right [RInt]
           | name == "mutVarWrite#" -> Right [RInt]
+          -- See Note [Heap byte arrays in WasmGC].
+          | name == "newByteArray#" -> Right [RByteArr]
+          | name == "writeWord8Array#" -> Right [RInt]
+          | name == "indexWord8Array#" -> Right [RInt]
+          | name == "copyByteArray#" -> Right [RInt]
+          | name == "compareByteArrays#" -> Right [RInt]
+          | name == "unsafeFreezeByteArray#" -> Right [RByteArr]
           | otherwise -> refuse ("unsupported primop: " ++ name)
       MPrimCall _ _ -> refuse "foreign calls and primcalls are unsupported"
       MForeignDynamic _ _
@@ -1792,6 +1834,7 @@ data LaySt = LaySt
   , lsMemos :: [MstgIdent]
   , lsLets :: Map.Map MstgIdent LetClass
   , lsScratchUsed :: Bool
+  , lsLoopTmpUsed :: Bool
   , lsGlob :: Word32
   }
 
@@ -1825,6 +1868,7 @@ buildLayout ctx classMap thunkNames cyclic key globBase = do
       , lsMemos = []
       , lsLets = Map.empty
       , lsScratchUsed = False
+      , lsLoopTmpUsed = False
       , lsGlob = globBase
       }
     foldParams st [] = Right st
@@ -1872,7 +1916,7 @@ buildLayout ctx classMap thunkNames cyclic key globBase = do
         )
     finish st = do
       let paramCount = fromIntegral (lsNext st) - length (lsLocals st)
-          (locals, vars, _scratch) = case lsScratchUsed st of
+          (locals0, vars, _scratch) = case lsScratchUsed st of
             False -> (lsLocals st, lsVars st, Nothing)
             True ->
               let idx = lsNext st
@@ -1880,6 +1924,10 @@ buildLayout ctx classMap thunkNames cyclic key globBase = do
                   , Map.map (fixScratch idx) (lsVars st)
                   , Just idx
                   )
+          nextIdx = fromIntegral paramCount + fromIntegral (length locals0)
+          (locals, loopTmp) = case lsLoopTmpUsed st of
+            False -> (locals0, Nothing)
+            True -> (locals0 ++ [VT_I64], Just nextIdx)
       return
         ( Layout
             { layParamCount = paramCount
@@ -1887,6 +1935,7 @@ buildLayout ctx classMap thunkNames cyclic key globBase = do
             , layVars = vars
             , layMemos = lsMemos st
             , layNeedsScratch = lsScratchUsed st
+            , layLoopTmp = loopTmp
             , layLets = lsLets st
             }
         , lsGlob st
@@ -1917,7 +1966,7 @@ buildLayout ctx classMap thunkNames cyclic key globBase = do
       MApp fun args -> Right (walkCall st fun args)
       MDirectCall fun args _ -> Right (walkCall st fun args)
       MPureRecCall fun args _ _ -> Right (walkCall st fun args)
-      MOp _ args _ _ -> Right (foldArgs st args)
+      MOp op args _ _ -> Right (foldArgs (markLoop st op) args)
       MCon _ args -> Right (foldArgs st args)
       MAllocCon _ _ args -> Right (foldArgs st args)
       MRegionVirtualCon _ args -> Right (foldArgs st args)
@@ -1935,6 +1984,10 @@ buildLayout ctx classMap thunkNames cyclic key globBase = do
       MSimdCountedLoop _ _ _ _ -> refuse "MSimdCountedLoop is unsupported"
       MMakeHaskellWeak _ _ _ -> refuse "MMakeHaskellWeak is unsupported"
     walkCall st _ args = foldArgs st args
+    markLoop st (MPrimOp name)
+      | name == "copyByteArray#" || name == "compareByteArrays#" =
+          st {lsLoopTmpUsed = True}
+    markLoop st _ = st
     walkLet st binder rhs body = do
       cls <- orRefuse (Map.lookup (key, binderIdent binder) classMap) "unclassified let binding"
       st0 <- recordLet st binder cls
@@ -2088,13 +2141,14 @@ data VarInfo
 
 -- | Per-function layout: parameter count, non-parameter local sorts
 -- in order, variable info, memoized sites in encounter order,
--- scratch need, and let classifications.
+-- scratch need, byte-loop scratch local, and let classifications.
 data Layout = Layout
   { layParamCount :: Int
   , layLocals :: [ValType]
   , layVars :: Map.Map MstgIdent VarInfo
   , layMemos :: [MstgIdent]
   , layNeedsScratch :: Bool
+  , layLoopTmp :: Maybe Word32
   , layLets :: Map.Map MstgIdent LetClass
   } deriving (Show)
 
@@ -2430,7 +2484,75 @@ laneOfArg ctx env arg = case arg of
   MLitArg NullAddrLit -> Right (VT_Ref (RefType True HT_Extern))
   MLitArg lit -> litSort lit
 
--- | Compile one of the seven effect intrinsics.
+-- | Scratch loop-index local for the byte-copy\/compare loops (see
+-- Note [Heap byte arrays in WasmGC]): allocated by the layout builder
+-- exactly when the function uses @copyByteArray#@ or
+-- @compareByteArrays#@.
+loopTmpOf :: Ctx -> Env -> Either String Word32
+loopTmpOf ctx env = do
+  layout <- orRefuse (Map.lookup (envKey env) (cxLayouts ctx)) "unknown function layout"
+  orRefuse (layLoopTmp layout) "internal: byte loop without a scratch local"
+
+-- | See Note [Heap byte arrays in WasmGC]: counted copy loop yielding
+-- @i64@ 0. Every operand fragment is re-emitted per iteration, which is
+-- sound because 'cmpIntArg'\/'cmpRefArg' fragments are effect-free.
+byteCopyLoop :: Ctx -> Env -> Word32 -> Word32 -> MstgArg -> MstgArg -> MstgArg -> MstgArg -> MstgArg -> Either String [Instr]
+byteCopyLoop ctx env ti tmp src soff dst doff n = do
+  let byteRef = VT_Ref (RefType True (HT_Var ti))
+  nCode <- cmpIntArg ctx env n
+  srcCode <- cmpRefArg ctx env byteRef src
+  soffCode <- cmpIntArg ctx env soff
+  dstCode <- cmpRefArg ctx env byteRef dst
+  doffCode <- cmpIntArg ctx env doff
+  let idx off = off ++ [I_LocalGet tmp, I_I64Add, I_I32WrapI64]
+  return
+    ( [I_I64Const 0, I_LocalSet tmp]
+      ++ [ I_Block BT_Empty
+             [ I_Loop BT_Empty
+               ( [I_LocalGet tmp] ++ nCode ++ [I_I64GeU, I_BrIf 1]
+                 ++ dstCode ++ idx doffCode
+                 ++ srcCode ++ idx soffCode
+                 ++ [I_ArrayGetU ti, I_ArraySet ti]
+                 ++ [I_LocalGet tmp, I_I64Const 1, I_I64Add, I_LocalSet tmp, I_Br 0]
+               )
+             ]
+         , I_I64Const 0
+         ]
+    )
+
+-- | See Note [Heap byte arrays in WasmGC]: first-difference compare
+-- loop exiting through the result-typed block with @0@ (equal) or the
+-- first differing @a - b@.
+byteCompareLoop :: Ctx -> Env -> Word32 -> Word32 -> MstgArg -> MstgArg -> MstgArg -> MstgArg -> MstgArg -> Either String [Instr]
+byteCompareLoop ctx env ti tmp src soff dst doff n = do
+  let byteRef = VT_Ref (RefType True (HT_Var ti))
+  nCode <- cmpIntArg ctx env n
+  srcCode <- cmpRefArg ctx env byteRef src
+  soffCode <- cmpIntArg ctx env soff
+  dstCode <- cmpRefArg ctx env byteRef dst
+  doffCode <- cmpIntArg ctx env doff
+  let get arr off = arr ++ off ++ [I_LocalGet tmp, I_I64Add, I_I32WrapI64, I_ArrayGetU ti, I_I64ExtendI32U]
+      aCode = get srcCode soffCode
+      bCode = get dstCode doffCode
+  return
+    ( [I_I64Const 0, I_LocalSet tmp]
+      ++ [ I_Block (BT_Val VT_I64)
+             [ I_Loop BT_Empty
+               ( [I_LocalGet tmp] ++ nCode ++ [I_I64GeU]
+                 ++ [I_If BT_Empty [I_I64Const 0, I_Br 2] []]
+                 ++ aCode ++ bCode ++ [I_I64Ne]
+                 ++ [I_If BT_Empty (aCode ++ bCode ++ [I_I64Sub, I_Br 2]) []]
+                 ++ [I_LocalGet tmp, I_I64Const 1, I_I64Add, I_LocalSet tmp, I_Br 0]
+               )
+             , I_Unreachable
+             ]
+         ]
+    )
+
+-- | Compile one of the effect intrinsics (the seven
+-- @wasmByteArray*#@\/@mutVar*#@ spellings plus the six real GHC 9.14
+-- @ByteArray#@\/@MutableByteArray#@ spellings; see
+-- Note [Heap byte arrays in WasmGC]).
 cmpIntrinsic :: Ctx -> Env -> String -> [MstgArg] -> Bool -> Either String ([Instr], [ValType])
 cmpIntrinsic ctx env name args tail = do
   let te = cxTe ctx
@@ -2460,6 +2582,43 @@ cmpIntrinsic ctx env name args tail = do
       [arr] -> do
         arrCode <- cmpRefArg ctx env byteRef arr
         return (arrCode ++ [I_ArrayLen, I_I64ExtendI32U], [VT_I64])
+      _ -> refuse "intrinsic arity disagrees"
+    -- See Note [Heap byte arrays in WasmGC]: real GHC 9.14 spellings,
+    -- state-erased exactly like the @wasmByteArray*#@ rows above.
+    "newByteArray#" -> case args of
+      [size] -> do
+        sizeCode <- cmpIntArg ctx env size
+        return (wrap sizeCode ++ [I_ArrayNewDefault (teByteArrIdx te)], [byteRef])
+      _ -> refuse "intrinsic arity disagrees"
+    "writeWord8Array#" -> case args of
+      [arr, idx, val] -> do
+        arrCode <- cmpRefArg ctx env byteRef arr
+        idxCode <- wrap <$> cmpIntArg ctx env idx
+        valCode <- wrap <$> cmpIntArg ctx env val
+        return (arrCode ++ idxCode ++ valCode ++ [I_ArraySet (teByteArrIdx te), I_I64Const 0], [VT_I64])
+      _ -> refuse "intrinsic arity disagrees"
+    "indexWord8Array#" -> case args of
+      [arr, idx] -> do
+        arrCode <- cmpRefArg ctx env byteRef arr
+        idxCode <- wrap <$> cmpIntArg ctx env idx
+        return (arrCode ++ idxCode ++ [I_ArrayGetU (teByteArrIdx te), I_I64ExtendI32U], [VT_I64])
+      _ -> refuse "intrinsic arity disagrees"
+    "unsafeFreezeByteArray#" -> case args of
+      [arr] -> do
+        arrCode <- cmpRefArg ctx env byteRef arr
+        return (arrCode, [byteRef])
+      _ -> refuse "intrinsic arity disagrees"
+    "copyByteArray#" -> case args of
+      [src, soff, dst, doff, n] -> do
+        tmp <- loopTmpOf ctx env
+        code <- byteCopyLoop ctx env (teByteArrIdx te) tmp src soff dst doff n
+        return (code, [VT_I64])
+      _ -> refuse "intrinsic arity disagrees"
+    "compareByteArrays#" -> case args of
+      [src, soff, dst, doff, n] -> do
+        tmp <- loopTmpOf ctx env
+        code <- byteCompareLoop ctx env (teByteArrIdx te) tmp src soff dst doff n
+        return (code, [VT_I64])
       _ -> refuse "intrinsic arity disagrees"
     "mutVarNew#" -> case args of
       [val] -> do
@@ -3229,6 +3388,13 @@ valSortsResolved te idxToRaw callee env expr = case expr of
         | name == "mutVarNew#" -> Right [mutVarSort]
         | name == "mutVarRead#" -> Right [VT_I64]
         | name == "mutVarWrite#" -> Right [VT_I64]
+        -- See Note [Heap byte arrays in WasmGC].
+        | name == "newByteArray#" -> Right [byteArrSort]
+        | name == "writeWord8Array#" -> Right [VT_I64]
+        | name == "indexWord8Array#" -> Right [VT_I64]
+        | name == "copyByteArray#" -> Right [VT_I64]
+        | name == "compareByteArrays#" -> Right [VT_I64]
+        | name == "unsafeFreezeByteArray#" -> Right [byteArrSort]
         | otherwise -> refuse ("unsupported primop: " ++ name)
     MPrimCall _ _ -> refuse "foreign calls and primcalls are unsupported"
     MForeignDynamic _ _

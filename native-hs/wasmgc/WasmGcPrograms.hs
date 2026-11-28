@@ -161,7 +161,7 @@ fnItem bind = MBindGroup False [bind]
 
 -- ------------------------------------------------------------ programs
 
--- | All twelve canonical programs, in task order.
+-- | All fourteen canonical programs, in task order.
 canonicalPrograms :: [WasmProgram]
 canonicalPrograms =
   [ progFib20
@@ -176,6 +176,8 @@ canonicalPrograms =
   , progUnboxedQuotRem
   , progByteArraySieve
   , progMutVarAccum
+  , progByteArrayCopyReal
+  , progByteArrayCompareReal
   ]
 
 -- 1. Fibonacci: fib(n) = n<2 ? n : fib(n-1)+fib(n-2); fib(20)=6765.
@@ -680,3 +682,95 @@ progMutVarAccum = WasmProgram "mutVarAccum" modul (gV modName "main") [] [55] Fa
         mlet (lM "r" 8) (thunkOf (xop "mutVarNew#" [num 0] [mutVarR])) $
           MApp go [var (localIdent "r" 8), num 1]
     modul = mkModule modName [] [] [fnItem goBind, fnItem mainBind]
+
+-- 13. Byte copy through the real GHC 9.14 spellings: @10@, @20@, @30@,
+-- @200@ land in the frozen destination and sum to @260@. Uses the
+-- state-erased real names (see Note [Heap byte arrays in WasmGC] in
+-- 'MstgToWasmGc'), so the stock evaluator refuses it (parity-exempt by
+-- design, like @byteArraySieve@).
+progByteArrayCopyReal :: WasmProgram
+progByteArrayCopyReal = WasmProgram "byteArrayCopyReal" modul (gV modName "main") [] [260] False
+  where
+    modName = "ByteCopy"
+    s = localIdent "s" 1
+    d = localIdent "d" 6
+    f = localIdent "f" 8
+    mainBind =
+      gFn modName "main" [] $
+        mlet (lB "s" 1) (thunkOf (xop "newByteArray#" [num 8] [byteArrR])) $
+          caseInt (xop "writeWord8Array#" [var s, num 0, num 10] [intR]) (lI "w0" 2) $
+            [ defAlt [] $
+                caseInt (xop "writeWord8Array#" [var s, num 1, num 20] [intR]) (lI "w1" 3) $
+                  [ defAlt [] $
+                      caseInt (xop "writeWord8Array#" [var s, num 2, num 30] [intR]) (lI "w2" 4) $
+                        [ defAlt [] $
+                            caseInt (xop "writeWord8Array#" [var s, num 3, num 200] [intR]) (lI "w3" 5) $
+                              [ defAlt [] $
+                                  mlet (lB "d" 6) (thunkOf (xop "newByteArray#" [num 8] [byteArrR])) $
+                                    caseInt (xop "copyByteArray#" [var s, num 0, var d, num 0, num 4] [intR]) (lI "c" 7) $
+                                      [ defAlt [] $
+                                          mlet (lB "f" 8) (thunkOf (xop "unsafeFreezeByteArray#" [var d] [byteArrR])) $
+                                            mlet (lI "r0" 9) (thunkOf (xop "indexWord8Array#" [var f, num 0] [intR])) $
+                                              mlet (lI "r1" 10) (thunkOf (xop "indexWord8Array#" [var f, num 1] [intR])) $
+                                                mlet (lI "r2" 11) (thunkOf (xop "indexWord8Array#" [var f, num 2] [intR])) $
+                                                  mlet (lI "r3" 12) (thunkOf (xop "indexWord8Array#" [var f, num 3] [intR])) $
+                                                    mlet (lI "t0" 13) (thunkOf (iop "+#" [var (localIdent "w0" 2), var (localIdent "w1" 3)])) $
+                                                      mlet (lI "t1" 14) (thunkOf (iop "+#" [var (localIdent "t0" 13), var (localIdent "w2" 4)])) $
+                                                        mlet (lI "t2" 15) (thunkOf (iop "+#" [var (localIdent "t1" 14), var (localIdent "w3" 5)])) $
+                                                          mlet (lI "t3" 16) (thunkOf (iop "+#" [var (localIdent "t2" 15), var (localIdent "c" 7)])) $
+                                                            mlet (lI "t4" 17) (thunkOf (iop "+#" [var (localIdent "t3" 16), var (localIdent "r0" 9)])) $
+                                                              mlet (lI "t5" 18) (thunkOf (iop "+#" [var (localIdent "t4" 17), var (localIdent "r1" 10)])) $
+                                                                mlet (lI "t6" 19) (thunkOf (iop "+#" [var (localIdent "t5" 18), var (localIdent "r2" 11)])) $
+                                                                  iop "+#" [var (localIdent "t6" 19), var (localIdent "r3" 12)]
+                                      ]
+                              ]
+                        ]
+                  ]
+            ]
+    modul = mkModule modName [] [] [fnItem mainBind]
+
+-- 14. Byte compare through the real GHC 9.14 spellings (@65,66,67@ vs
+-- @65,66,68@): the 2-byte equal prefix reads @0@, the 3-byte spans
+-- read @-1@ and @+1@, and the empty span reads @0@. The weighted
+-- checksum @e0 + 7*e1 + 13*e2 + 101*e3 + 1111 = 1117@ pins every row
+-- (a stuck-at-zero compare reads @1111@).
+progByteArrayCompareReal :: WasmProgram
+progByteArrayCompareReal = WasmProgram "byteArrayCompareReal" modul (gV modName "main") [] [1117] False
+  where
+    modName = "ByteCompare"
+    a = localIdent "a" 1
+    b = localIdent "b" 5
+    mainBind =
+      gFn modName "main" [] $
+        mlet (lB "a" 1) (thunkOf (xop "newByteArray#" [num 8] [byteArrR])) $
+          caseInt (xop "writeWord8Array#" [var a, num 0, num 65] [intR]) (lI "w0" 2) $
+            [ defAlt [] $
+                caseInt (xop "writeWord8Array#" [var a, num 1, num 66] [intR]) (lI "w1" 3) $
+                  [ defAlt [] $
+                      caseInt (xop "writeWord8Array#" [var a, num 2, num 67] [intR]) (lI "w2" 4) $
+                        [ defAlt [] $
+                            mlet (lB "b" 5) (thunkOf (xop "newByteArray#" [num 8] [byteArrR])) $
+                              caseInt (xop "writeWord8Array#" [var b, num 0, num 65] [intR]) (lI "v0" 6) $
+                                [ defAlt [] $
+                                    caseInt (xop "writeWord8Array#" [var b, num 1, num 66] [intR]) (lI "v1" 7) $
+                                      [ defAlt [] $
+                                          caseInt (xop "writeWord8Array#" [var b, num 2, num 68] [intR]) (lI "v2" 8) $
+                                            [ defAlt [] $
+                                                mlet (lI "e0" 9) (thunkOf (xop "compareByteArrays#" [var a, num 0, var b, num 0, num 2] [intR])) $
+                                                  mlet (lI "e1" 10) (thunkOf (xop "compareByteArrays#" [var a, num 0, var b, num 0, num 3] [intR])) $
+                                                    mlet (lI "e2" 11) (thunkOf (xop "compareByteArrays#" [var b, num 0, var a, num 0, num 3] [intR])) $
+                                                      mlet (lI "e3" 12) (thunkOf (xop "compareByteArrays#" [var a, num 0, var a, num 0, num 0] [intR])) $
+                                                        mlet (lI "m1" 13) (thunkOf (iop "*#" [num 7, var (localIdent "e1" 10)])) $
+                                                          mlet (lI "m2" 14) (thunkOf (iop "*#" [num 13, var (localIdent "e2" 11)])) $
+                                                            mlet (lI "m3" 15) (thunkOf (iop "*#" [num 101, var (localIdent "e3" 12)])) $
+                                                              mlet (lI "s1" 16) (thunkOf (iop "+#" [var (localIdent "e0" 9), var (localIdent "m1" 13)])) $
+                                                                mlet (lI "s2" 17) (thunkOf (iop "+#" [var (localIdent "s1" 16), var (localIdent "m2" 14)])) $
+                                                                  mlet (lI "s3" 18) (thunkOf (iop "+#" [var (localIdent "s2" 17), var (localIdent "m3" 15)])) $
+                                                                    iop "+#" [var (localIdent "s3" 18), num 1111]
+                                            ]
+                                      ]
+                                ]
+                        ]
+                  ]
+            ]
+    modul = mkModule modName [] [] [fnItem mainBind]

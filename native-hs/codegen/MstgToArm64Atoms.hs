@@ -8,7 +8,9 @@
 -- lifts a @JSTG@ 'AstDoc' through 'MstgBridge' first.
 --
 -- Supported surface (fail-closed with @refuse-@ reasons outside it):
--- unboxed @Int#@\/@Word#@ literals and primops, top-level and @let@-bound
+-- unboxed @Int#@\/@Word#@ literals and primops, heap byte arrays
+-- (@ByteArray#@\/@MutableByteArray#@ per Note [Heap byte arrays]),
+-- top-level and @let@-bound
 -- functions with direct @BL@ calls (tail self-recursion becomes a loop),
 -- heap data constructors with 'packClosureHeader' headers and 'UBFX' tag
 -- dispatch, memoized zero-argument thunks, higher-order @KindFun@ closures
@@ -41,6 +43,7 @@ import Arm64MstgCodegen
   , encLdpPost64
   , encLdr64
   , encLdrReg64
+  , encLdrb
   , encLsl64
   , encLsr64
   , encMovk
@@ -592,6 +595,38 @@ emitArgInto env ctx dst (MVarArg ident) b = emitVarInto env ctx dst ident b
 
 -- ------------------------------------------------------------ primops
 
+-- Note [Heap byte arrays]
+-- GHC 9.14 lowers the @ByteArray#@\/@MutableByteArray#@ kernel used by
+-- the Tier-2 @bytearray-compare-copy@ canonical cell to six single-value
+-- spellings (its STG kernel needs @newByteArray#@, @writeWord8Array#@,
+-- @unsafeFreezeByteArray#@, @indexWord8Array#@, @copyByteArray#@ and
+-- @compareByteArrays#@ alongside the already-supported @Word64#@
+-- arithmetic). MSTG carries these state-erased: the @State#@ token is
+-- threaded above MSTG by the real pipeline, so @newByteArray#@ takes the
+-- size and yields the array pointer, @writeWord8Array#@\/@copyByteArray#@
+-- yield @0@, and @unsafeFreezeByteArray#@ is the identity (mirroring the
+-- @wasmByteArray*#@ intrinsics in 'MstgToWasmGc', which already erase
+-- state the same way).
+--
+-- Layout on the @X28@ bump arena: one 8-byte length header word followed
+-- by the payload rounded up to 8 bytes (@ADD #7@\/@LSR #3@\/@LSL #3@;
+-- the arena stays 8-aligned exactly like 'emitAllocCon' cells). The
+-- header is descriptive only (no collector scans it); element access
+-- adds the 8-byte header bias after the index. @newByteArray#@ leaves the
+-- payload uninitialized like GHC (the WasmGC lane zero-fills via
+-- @array.new_default@: uninitialized reads are out of contract on every
+-- lane, and every image below writes before reading). @compareByteArrays#@
+-- returns the first differing byte difference (@a - b@, @memcmp@ order)
+-- or @0@, consuming only its sign in tests. Boxed @Array#@\/@SmallArray#@
+-- (pointer payloads, card marking) and multi-result carry primops
+-- (@plusWord2#@, @addIntC#@, @subIntC#@) stay refused (documented next
+-- gaps). Only @LDRB@ is a new encoder (@0x39400000@, verified against
+-- @clang -target arm64-apple-macos@: @ldrb w0, [x1]@ is @39400020@);
+-- every other word reuses the proven @ADD@\/@SUB@\/@CMP@\/@CBZ@\/@CBNZ@\/
+-- @B@\/@B.cond@\/@MOVZ@\/@LDR@\/@STR@ bases, and the copy\/compare loops
+-- are live-executed on @aarch64-darwin@ by @progByteArrayCopy@ and
+-- @progByteArrayCompare@ in 'MstgDirectNativeCheck'.
+--
 -- Note [Word-lane arithmetic and conversions]
 -- GHC 9.14 lowers @Word#@\/@Word64#@\/@Int64#@ arithmetic to the
 -- @*Word#@\/@*Word64#@\/@*Int64#@ primop spellings (real tier1\/tier2
@@ -608,7 +643,11 @@ emitArgInto env ctx dst (MVarArg ident) b = emitVarInto env ctx dst ident b
 -- Note [Word bit-count and byteswap]. See also the general
 -- variable-shifts note.
 --
--- | Lower one @MPrimOp@ into @X0@. Scratch: @X9@, @X10@. Result in @X0@.
+-- | Lower one @MPrimOp@ into @X0@. Scratch: @X9@-@X13@ within a single
+-- primop expansion (no live Haskell state lives in GPRs across the
+-- expansion: 'emitArgInto' stages every operand from frame slots first,
+-- and no call happens between staging and the result write; @X12@ is
+-- already used transiently by 'emitApply'). Result in @X0@.
 emitPrimOp :: Env -> Ctx -> String -> [MstgArg] -> Asm -> Either String Asm
 emitPrimOp env ctx op args b = case (op, args) of
   ("+#", [a, c]) -> arith encAddReg64 a c b
@@ -801,6 +840,19 @@ emitPrimOp env ctx op args b = case (op, args) of
     b1 <- emitArgInto env ctx 0 a b
     Right b1
   ("dataToTagSmall#", _) -> refuse "arity: dataToTagSmall# wants 1 arg"
+  -- See Note [Heap byte arrays].
+  ("newByteArray#", [a]) -> byteNew a b
+  ("newByteArray#", _) -> refuse "arity: newByteArray# wants 1 arg"
+  ("writeWord8Array#", [a, c, d]) -> byteWrite a c d b
+  ("writeWord8Array#", _) -> refuse "arity: writeWord8Array# wants 3 args"
+  ("indexWord8Array#", [a, c]) -> byteIndex a c b
+  ("indexWord8Array#", _) -> refuse "arity: indexWord8Array# wants 2 args"
+  ("copyByteArray#", [a, c, d, e, f]) -> byteCopy a c d e f b
+  ("copyByteArray#", _) -> refuse "arity: copyByteArray# wants 5 args"
+  ("compareByteArrays#", [a, c, d, e, f]) -> byteCompare a c d e f b
+  ("compareByteArrays#", _) -> refuse "arity: compareByteArrays# wants 5 args"
+  ("unsafeFreezeByteArray#", [a]) -> identMove a b
+  ("unsafeFreezeByteArray#", _) -> refuse "arity: unsafeFreezeByteArray# wants 1 arg"
   (name, _) -> refuse ("unsupported primop: " ++ name)
   where
     evalBinOperands a c b0 = do
@@ -877,6 +929,97 @@ emitPrimOp env ctx op args b = case (op, args) of
       MVarArg _ -> do
         b1 <- evalBinOperands a c b0
         Right (emitW (encR 0 9 10) b1)
+    -- See Note [Heap byte arrays]: header cell on the @X28@ bump arena.
+    byteNew a b0 = do
+      b1 <- emitArgInto env ctx 9 a b0
+      let b2 = emitW (encStr64 9 28 0) b1
+          b3 = emitW (encAddImm64 9 9 7) b2
+          b4 = emitW (encLsr64 9 9 3) b3
+          b5 = emitW (encLsl64 9 9 3) b4
+          b6 = emitW (encAddImm64 9 9 8) b5
+          b7 = emitW (encOrr64 0 31 28) b6
+      Right (emitW (encAddReg64 28 28 9) b7)
+    -- See Note [Heap byte arrays]: store one byte past the header.
+    byteWrite a c d b0 = do
+      b1 <- emitArgInto env ctx 9 a b0
+      let b2 = emitW (encStr64 9 31 (fromIntegral primScratchSlot)) b1
+      b3 <- emitArgInto env ctx 10 c b2
+      let b4 = emitW (encStr64 10 31 (fromIntegral (primScratchSlot + 8))) b3
+      b5 <- emitArgInto env ctx 11 d b4
+      let b6 = emitW (encLdr64 9 31 (fromIntegral primScratchSlot)) b5
+          b7 = emitW (encLdr64 10 31 (fromIntegral (primScratchSlot + 8))) b6
+          b8 = emitW (encAddReg64 9 9 10) b7
+          b9 = emitW (encAddImm64 9 9 8) b8
+          b10 = emitW (encStrb 11 9) b9
+      Right (emitW (encMovz 0 0 0) b10)
+    -- See Note [Heap byte arrays]: zero-extended byte load.
+    byteIndex a c b0 = do
+      b1 <- evalBinOperands a c b0
+      let b2 = emitW (encAddReg64 9 9 10) b1
+          b3 = emitW (encAddImm64 9 9 8) b2
+      Right (emitW (encLdrb 0 9) b3)
+    -- See Note [Heap byte arrays]: byte copy loop, result @0@.
+    byteCopy a c d e f b0 = do
+      (pSrc, pDst, b1) <- bytePtrPair a c d e b0
+      b2 <- emitArgInto env ctx 11 f b1
+      let (lDone, b3) = newLabel b2
+          (lLoop, b4) = newLabel b3
+          b5 = branchLocal (encCbz64 11) Arm64CondBranch19 lDone b4
+          b6 = defLabel lLoop b5
+          b7 = emitW (encLdrb 12 pSrc) b6
+          b8 = emitW (encStrb 12 pDst) b7
+          b9 = emitW (encAddImm64 pSrc pSrc 1) b8
+          b10 = emitW (encAddImm64 pDst pDst 1) b9
+          b11 = emitW (encSubImm64 11 11 1) b10
+          b12 = branchLocal (encCbnz64 11) Arm64CondBranch19 lLoop b11
+          b13 = defLabel lDone b12
+      Right (emitW (encMovz 0 0 0) b13)
+    -- See Note [Heap byte arrays]: first-difference compare, @memcmp@ order.
+    byteCompare a c d e f b0 = do
+      (pA, pB, b1) <- bytePtrPair a c d e b0
+      b2 <- emitArgInto env ctx 11 f b1
+      let (lZero, b3) = newLabel b2
+          (lLoop, b4) = newLabel b3
+          (lDiff, b5) = newLabel b4
+          (lEnd, b6) = newLabel b5
+          b7 = branchLocal (encCbz64 11) Arm64CondBranch19 lZero b6
+          b8 = defLabel lLoop b7
+          b9 = emitW (encLdrb 12 pA) b8
+          b10 = emitW (encLdrb 13 pB) b9
+          b11 = emitW (encCmpReg64 12 13) b10
+          b12 = branchLocal (encBCond CondNE) Arm64CondBranch19 lDiff b11
+          b13 = emitW (encAddImm64 pA pA 1) b12
+          b14 = emitW (encAddImm64 pB pB 1) b13
+          b15 = emitW (encSubImm64 11 11 1) b14
+          b16 = branchLocal (encCbnz64 11) Arm64CondBranch19 lLoop b15
+          b17 = emitW (encMovz 0 0 0) b16
+          b18 = branchLocal encB Arm64Branch26 lEnd b17
+          b19 = defLabel lZero b18
+          b20 = emitW (encMovz 0 0 0) b19
+          b21 = branchLocal encB Arm64Branch26 lEnd b20
+          b22 = defLabel lDiff b21
+          b23 = emitW (encSubReg64 0 12 13) b22
+          b24 = defLabel lEnd b23
+      Right b24
+    -- | Stage two @(array, index)@ pairs into pointer registers: returns
+    -- the two pointer registers (always @X9@ and @X10@) and the 'Asm'
+    -- with @X9 = arrA + idxA + 8@ and @X10 = arrB + idxB + 8@.
+    bytePtrPair a c d e b0 = do
+      b1 <- emitArgInto env ctx 9 a b0
+      let b2 = emitW (encStr64 9 31 (fromIntegral primScratchSlot)) b1
+      b3 <- emitArgInto env ctx 10 c b2
+      let b4 = emitW (encLdr64 9 31 (fromIntegral primScratchSlot)) b3
+          b5 = emitW (encAddReg64 9 9 10) b4
+          b6 = emitW (encAddImm64 9 9 8) b5
+          b7 = emitW (encStr64 9 31 (fromIntegral primScratchSlot)) b6
+      b8 <- emitArgInto env ctx 10 d b7
+      let b9 = emitW (encStr64 10 31 (fromIntegral (primScratchSlot + 8))) b8
+      b10 <- emitArgInto env ctx 11 e b9
+      let b11 = emitW (encLdr64 10 31 (fromIntegral (primScratchSlot + 8))) b10
+          b12 = emitW (encAddReg64 10 10 11) b11
+          b13 = emitW (encAddImm64 10 10 8) b12
+          b14 = emitW (encLdr64 9 31 (fromIntegral primScratchSlot)) b13
+      Right (9, 10, b14)
 
 -- ------------------------------------------------------------ expressions
 

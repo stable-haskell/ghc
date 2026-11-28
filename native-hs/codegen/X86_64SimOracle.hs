@@ -907,14 +907,23 @@ execInsn mem cpu textOff textSize rip raw =
                     else do
                       mb <- atB xs 2
                       let (md, regF, rmF) = splitRm mb
-                      if md /= 3 then bad "movzx memory form"
-                      else do
-                        let dst = fromIntegral regF + (if r then 8 else 0)
-                            src = fromIntegral rmF + (if bb then 8 else 0)
-                        v <- getReg cpu src
-                        setReg cpu dst (v .&. 0xFF)
-                        setRip cpu (rip + fromIntegral rx + 3)
-                        return ExecNext
+                          dst = fromIntegral regF + (if r then 8 else 0)
+                      if md == 3
+                        then do
+                          let src = fromIntegral rmF + (if bb then 8 else 0)
+                          v <- getReg cpu src
+                          setReg cpu dst (v .&. 0xFF)
+                          setRip cpu (rip + fromIntegral rx + 3)
+                          return ExecNext
+                        else do
+                          eap <- eaOf (drop 2 xs) x bb md rmF
+                          case eap of
+                            (EARipRel _, _) -> bad "movzx RIP-relative"
+                            (EADirect a, pos) -> do
+                              v <- readU8m mem a
+                              setReg cpu dst (fromIntegral v)
+                              setRip cpu (rip + fromIntegral rx + 2 + fromIntegral pos)
+                              return ExecNext
                   0x05 -> doSyscall (rip + fromIntegral rx + 2)
                   _ | op2 >= 0xC8 && op2 <= 0xCF -> do
                         -- @BSWAP r64@: the register rides in the opcode

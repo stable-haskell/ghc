@@ -1050,18 +1050,252 @@ progDoubleStraight =
                 )
             )
         )
-    -- | Left-nested @+#@ sum of the bound terms (mod @2^64@), one let
-    -- per partial sum starting at the given ord.
-    sumLets :: [(String, Integer)] -> Integer -> MstgExpr
-    sumLets [] _ = MLit (NumberLit "int" "0")
-    sumLets (first : more) k = go first more k
-      where
-        go acc [] _ = MVar (lId (fst acc) (snd acc))
-        go acc ((nm2, od2) : rest) j =
-          mlet
-            (lInt ("t" ++ show j) j)
-            (thunkRhs (iop "+#" [varA (lId (fst acc) (snd acc)), varA (lId nm2 od2)]))
-            (go ("t" ++ show j, j) rest (j + 1))
+
+-- | Left-nested @+#@ sum of the bound terms (mod @2^64@), one let
+-- per partial sum starting at the given ord. Shared by the checksum
+-- images ('progDoubleStraight', 'progByteArrayWriteIndex',
+-- 'progByteArrayCopy', 'progByteArrayCompare').
+sumLets :: [(String, Integer)] -> Integer -> MstgExpr
+sumLets [] _ = MLit (NumberLit "int" "0")
+sumLets (first : more) k = go first more k
+  where
+    go acc [] _ = MVar (lId (fst acc) (snd acc))
+    go acc ((nm2, od2) : rest) j =
+      mlet
+        (lInt ("t" ++ show j) j)
+        (thunkRhs (iop "+#" [varA (lId (fst acc) (snd acc)), varA (lId nm2 od2)]))
+        (go ("t" ++ show j, j) rest (j + 1))
+
+-- | @newByteArray#@\/@writeWord8Array#@\/@indexWord8Array#@ over one
+-- 16-byte cell (see Note [Heap byte arrays] in 'MstgToArm64Atoms'):
+-- slots 0, 1, 2 and 15 hold @65@, @66@, @255@ and @7@, the four reads
+-- sum to @393@ (writes yield @0@). Every effect binding is used, so no
+-- write is dropped as a dead thunk.
+progByteArrayWriteIndex :: Prog
+progByteArrayWriteIndex =
+  ( "byteWriteIndex"
+  , mkModule [] [] [fnItem mainFn]
+  , "393\n"
+  )
+  where
+    mainFn =
+      gFn
+        "main"
+        []
+        ( mlet
+            (lPtr "a" 1)
+            (thunkRhs (iop "newByteArray#" [numA 16]))
+            ( mlet
+                (lInt "w0" 2)
+                (thunkRhs (iop "writeWord8Array#" [varA (lId "a" 1), numA 0, numA 65]))
+                ( mlet
+                    (lInt "w1" 3)
+                    (thunkRhs (iop "writeWord8Array#" [varA (lId "a" 1), numA 1, numA 66]))
+                    ( mlet
+                        (lInt "w2" 4)
+                        (thunkRhs (iop "writeWord8Array#" [varA (lId "a" 1), numA 2, numA 255]))
+                        ( mlet
+                            (lInt "w3" 5)
+                            (thunkRhs (iop "writeWord8Array#" [varA (lId "a" 1), numA 15, numA 7]))
+                            ( mlet
+                                (lInt "r0" 6)
+                                (thunkRhs (iop "indexWord8Array#" [varA (lId "a" 1), numA 0]))
+                                ( mlet
+                                    (lInt "r1" 7)
+                                    (thunkRhs (iop "indexWord8Array#" [varA (lId "a" 1), numA 1]))
+                                    ( mlet
+                                        (lInt "r2" 8)
+                                        (thunkRhs (iop "indexWord8Array#" [varA (lId "a" 1), numA 2]))
+                                        ( mlet
+                                            (lInt "r3" 9)
+                                            (thunkRhs (iop "indexWord8Array#" [varA (lId "a" 1), numA 15]))
+                                            (sumLets [("w0", 2), ("w1", 3), ("w2", 4), ("w3", 5), ("r0", 6), ("r1", 7), ("r2", 8), ("r3", 9)] 10)
+                                        )
+                                    )
+                                )
+                            )
+                        )
+                    )
+                )
+            )
+        )
+
+-- | @copyByteArray#@ across two 8-byte cells: @10@, @20@, @30@, @200@
+-- land in the destination and sum to @260@ (the copy itself yields
+-- @0@, like the writes).
+progByteArrayCopy :: Prog
+progByteArrayCopy =
+  ( "byteArrayCopy"
+  , mkModule [] [] [fnItem mainFn]
+  , "260\n"
+  )
+  where
+    mainFn =
+      gFn
+        "main"
+        []
+        ( mlet
+            (lPtr "s" 1)
+            (thunkRhs (iop "newByteArray#" [numA 8]))
+            ( mlet
+                (lInt "w0" 2)
+                (thunkRhs (iop "writeWord8Array#" [varA (lId "s" 1), numA 0, numA 10]))
+                ( mlet
+                    (lInt "w1" 3)
+                    (thunkRhs (iop "writeWord8Array#" [varA (lId "s" 1), numA 1, numA 20]))
+                    ( mlet
+                        (lInt "w2" 4)
+                        (thunkRhs (iop "writeWord8Array#" [varA (lId "s" 1), numA 2, numA 30]))
+                        ( mlet
+                            (lInt "w3" 5)
+                            (thunkRhs (iop "writeWord8Array#" [varA (lId "s" 1), numA 3, numA 200]))
+                            ( mlet
+                                (lPtr "d" 6)
+                                (thunkRhs (iop "newByteArray#" [numA 8]))
+                                ( mlet
+                                    (lInt "c" 7)
+                                    (thunkRhs (iop "copyByteArray#" [varA (lId "s" 1), numA 0, varA (lId "d" 6), numA 0, numA 4]))
+                                    ( mlet
+                                        (lInt "r0" 8)
+                                        (thunkRhs (iop "indexWord8Array#" [varA (lId "d" 6), numA 0]))
+                                        ( mlet
+                                            (lInt "r1" 9)
+                                            (thunkRhs (iop "indexWord8Array#" [varA (lId "d" 6), numA 1]))
+                                            ( mlet
+                                                (lInt "r2" 10)
+                                                (thunkRhs (iop "indexWord8Array#" [varA (lId "d" 6), numA 2]))
+                                                ( mlet
+                                                    (lInt "r3" 11)
+                                                    (thunkRhs (iop "indexWord8Array#" [varA (lId "d" 6), numA 3]))
+                                                    (sumLets [("w0", 2), ("w1", 3), ("w2", 4), ("w3", 5), ("c", 7), ("r0", 8), ("r1", 9), ("r2", 10), ("r3", 11)] 12)
+                                                )
+                                            )
+                                        )
+                                    )
+                                )
+                            )
+                        )
+                    )
+                )
+            )
+        )
+
+-- | @compareByteArrays#@ over two 8-byte cells (@65,66,67@ vs
+-- @65,66,68@): the 2-byte equal prefix reads @0@, the 3-byte spans
+-- read @-1@ and @+1@ (@memcmp@ order), and the empty span reads @0@.
+-- The weighted checksum @e0 + 7*e1 + 13*e2 + 101*e3 + 1111 = 1117@
+-- pins every row bit-for-bit (a stuck-at-zero compare reads @1111@).
+-- The six @writeWord8Array#@ bindings yield @0@ and are added into the
+-- tail sum below: every effect binding is used, so no write is dropped
+-- as a dead thunk by the 6-pass optimiser (which folds pure dead lets).
+progByteArrayCompare :: Prog
+progByteArrayCompare =
+  ( "byteArrayCompare"
+  , mkModule [] [] [fnItem mainFn]
+  , "1117\n"
+  )
+  where
+    mainFn =
+      gFn
+        "main"
+        []
+        ( mlet
+            (lPtr "a" 1)
+            (thunkRhs (iop "newByteArray#" [numA 8]))
+            ( mlet
+                (lInt "w0" 2)
+                (thunkRhs (iop "writeWord8Array#" [varA (lId "a" 1), numA 0, numA 65]))
+                ( mlet
+                    (lInt "w1" 3)
+                    (thunkRhs (iop "writeWord8Array#" [varA (lId "a" 1), numA 1, numA 66]))
+                    ( mlet
+                        (lInt "w2" 4)
+                        (thunkRhs (iop "writeWord8Array#" [varA (lId "a" 1), numA 2, numA 67]))
+                        ( mlet
+                            (lPtr "b" 5)
+                            (thunkRhs (iop "newByteArray#" [numA 8]))
+                            ( mlet
+                                (lInt "v0" 6)
+                                (thunkRhs (iop "writeWord8Array#" [varA (lId "b" 5), numA 0, numA 65]))
+                                ( mlet
+                                    (lInt "v1" 7)
+                                    (thunkRhs (iop "writeWord8Array#" [varA (lId "b" 5), numA 1, numA 66]))
+                                    ( mlet
+                                        (lInt "v2" 8)
+                                        (thunkRhs (iop "writeWord8Array#" [varA (lId "b" 5), numA 2, numA 68]))
+                                        ( mlet
+                                            (lInt "e0" 9)
+                                            (thunkRhs (iop "compareByteArrays#" [varA (lId "a" 1), numA 0, varA (lId "b" 5), numA 0, numA 2]))
+                                            ( mlet
+                                                (lInt "e1" 10)
+                                                (thunkRhs (iop "compareByteArrays#" [varA (lId "a" 1), numA 0, varA (lId "b" 5), numA 0, numA 3]))
+                                                ( mlet
+                                                    (lInt "e2" 11)
+                                                    (thunkRhs (iop "compareByteArrays#" [varA (lId "b" 5), numA 0, varA (lId "a" 1), numA 0, numA 3]))
+                                                    ( mlet
+                                                        (lInt "e3" 12)
+                                                        (thunkRhs (iop "compareByteArrays#" [varA (lId "a" 1), numA 0, varA (lId "a" 1), numA 0, numA 0]))
+                                                        ( mlet
+                                                            (lInt "m1" 13)
+                                                            (thunkRhs (iop "*#" [numA 7, varA (lId "e1" 10)]))
+                                                            ( mlet
+                                                                (lInt "m2" 14)
+                                                                (thunkRhs (iop "*#" [numA 13, varA (lId "e2" 11)]))
+                                                                ( mlet
+                                                                    (lInt "m3" 15)
+                                                                    (thunkRhs (iop "*#" [numA 101, varA (lId "e3" 12)]))
+                                                                    ( mlet
+                                                                        (lInt "s1" 16)
+                                                                        (thunkRhs (iop "+#" [varA (lId "e0" 9), varA (lId "m1" 13)]))
+                                                                        ( mlet
+                                                                            (lInt "s2" 17)
+                                                                            (thunkRhs (iop "+#" [varA (lId "s1" 16), varA (lId "m2" 14)]))
+                                                                            ( mlet
+                                                                                (lInt "s3" 18)
+                                                                                (thunkRhs (iop "+#" [varA (lId "s2" 17), varA (lId "m3" 15)]))
+                                                                                ( mlet
+                                                                                    (lInt "s4" 19)
+                                                                                    (thunkRhs (iop "+#" [varA (lId "s3" 18), varA (lId "w0" 2)]))
+                                                                                    ( mlet
+                                                                                        (lInt "s5" 20)
+                                                                                        (thunkRhs (iop "+#" [varA (lId "s4" 19), varA (lId "w1" 3)]))
+                                                                                        ( mlet
+                                                                                            (lInt "s6" 21)
+                                                                                            (thunkRhs (iop "+#" [varA (lId "s5" 20), varA (lId "w2" 4)]))
+                                                                                            ( mlet
+                                                                                                (lInt "s7" 22)
+                                                                                                (thunkRhs (iop "+#" [varA (lId "s6" 21), varA (lId "v0" 6)]))
+                                                                                                ( mlet
+                                                                                                    (lInt "s8" 23)
+                                                                                                    (thunkRhs (iop "+#" [varA (lId "s7" 22), varA (lId "v1" 7)]))
+                                                                                                    ( mlet
+                                                                                                        (lInt "s9" 24)
+                                                                                                        (thunkRhs (iop "+#" [varA (lId "s8" 23), varA (lId "v2" 8)]))
+                                                                                                        (iop "+#" [varA (lId "s9" 24), numA 1111])
+                                                                                                    )
+                                                                                                )
+                                                                                            )
+                                                                                        )
+                                                                                    )
+                                                                                )
+                                                                            )
+                                                                        )
+                                                                    )
+                                                                )
+                                                            )
+                                                        )
+                                                    )
+                                                )
+                                            )
+                                        )
+                                    )
+                                )
+                            )
+                        )
+                    )
+                )
+            )
+        )
 
 -- | Multi-module pair: @Lib.bmstg@ defines @libAdd7@, @Main.bmstg@ calls it.
 libModule :: MstgModule
@@ -1185,6 +1419,9 @@ allProgs =
   , progBitCount
   , progDoubleSpectral
   , progDoubleStraight
+  , progByteArrayWriteIndex
+  , progByteArrayCopy
+  , progByteArrayCompare
   ]
 
 -- | Compile one program (both opt levels, three targets), verify all
