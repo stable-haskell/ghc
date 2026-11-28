@@ -946,6 +946,98 @@ def way_ineligible(test: dict, way: str) -> tuple[bool, str]:
     return False, ""
 
 
+# Note [Matrix req_profiling gate]
+# ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+# Upstream ``req_profiling`` means "skip unless the compiler serves a
+# ``-prof`` compile" (``have_profiling = compiler_supports_way(['-prof'])``
+# in ``testsuite/config/ghc``: a real test compile, never a version
+# string). The matrix never implemented it, so every ``-prof``-carrying
+# test ran on lanes whose toolchain has no profiling libraries and
+# died with ``FAIL:COMPILE`` ("profiling libraries for package
+# 'base-...' not installed"), e.g. ``simplCore/should_compile:T15002``
+# and ``T21694`` on ``jvm-temurin/O2``. The stock oracle skips the
+# same tests (they are absent from its outcomes), so the JVM lane
+# disagreed with the oracle on unevaluatable rows.
+#
+# The gate fires only when ``-prof`` actually rides the effective
+# compile flags (way flags plus the test's file/test ``hc`` tokens,
+# exact token match): a ``req_profiling``-tagged test that compiles
+# without ``-prof`` on this lane (e.g. ``typecheck`` goldens that omit
+# the prof ways) still runs, so no passing row flips to SKIP.
+# Capability is a cached per-(target, compiler) live ``-prof`` probe
+# compile, mirroring upstream's operational definition; any probe
+# failure (including timeouts and spawn errors) fails closed to
+# "no profiling" and the test SKIPs honestly instead of burning its
+# budget on a predetermined ``FAIL:COMPILE``. A lane that later gains
+# profiling re-passes the probe and runs the tests again.
+def _effective_hc_extra(test: dict, ghcsource) -> list[str]:
+    """File flags first, then per-test flags, exactly as upstream orders them."""
+    file_flags, test_frags = _t_file_hc_opts(test, ghcsource)
+    out = [str(x) for frag in file_flags for x in frag.split()]
+    if test_frags is None:
+        hc = test.get("hc")
+        rest = (hc.split() if isinstance(hc, str) else [])
+        out += [str(x) for x in rest]
+    else:
+        out += [str(x) for frag in test_frags for x in frag.split()]
+    return out
+
+
+_profiling_probe_cache: dict[tuple[str, str], bool] = {}
+
+
+def lane_have_profiling(args, timeout_s: float = 120.0) -> bool:
+    """True when the lane compiler serves a ``-prof`` compile (cached)."""
+    key = (str(args.target), str(args.compiler))
+    if key not in _profiling_probe_cache:
+        _profiling_probe_cache[key] = _probe_profiling(args, timeout_s)
+    return _profiling_probe_cache[key]
+
+
+def _probe_profiling(args, timeout_s: float) -> bool:
+    """Compile one trivial module with ``-prof``; False on any failure."""
+    native = args.target in NATIVE_ORACLE_TARGETS
+    tmp = Path(tempfile.mkdtemp(prefix="prof-probe-"))
+    try:
+        if not shutil.which(str(args.compiler)) and not Path(args.compiler).is_file():
+            return False
+        src = tmp / "ProfProbe.hs"
+        src.write_text("module ProfProbe where\nprobe :: Int\nprobe = 1\n",
+                       encoding="utf-8")
+        if native:
+            argv = [str(args.compiler), "-prof", "-c", src.name]
+        else:
+            argv = [str(args.compiler), "-prof", src.name, "-c"]
+        try:
+            proc = subprocess.run(
+                argv, cwd=str(tmp), capture_output=True, text=True,
+                timeout=timeout_s,
+                env={"TMPDIR": str(tmp), "HOME": str(tmp),
+                     "PATH": os.environ.get("PATH", "")})
+        except Exception:  # noqa: BLE001 -- any probe failure means no profiling
+            return False
+        return proc.returncode == 0
+    finally:
+        shutil.rmtree(tmp, ignore_errors=True)
+
+
+def profiling_skip(test: dict, args, way: str) -> str | None:
+    """SKIP reason when the test needs ``-prof`` the lane cannot serve."""
+    gates = test.get("g") or []
+    if "req_profiling" not in gates:
+        return None
+    native = args.target in NATIVE_ORACLE_TARGETS
+    way_flags = (WAY_HC_FLAGS if native else JVM_WRAPPER_OPT_FLAGS).get(way, [])
+    hc_extra = _effective_hc_extra(test, Path(args.ghcsource))
+    if "-prof" not in [str(t) for t in way_flags] \
+            and "-prof" not in [str(t) for t in hc_extra]:
+        return None
+    if lane_have_profiling(args):
+        return None
+    return ("SKIPPED:NO_PROFILING req_profiling with -prof in flags but "
+            "lane compiler serves no -prof compile")
+
+
 def apply_shard(tests: list[dict], shard: str | None) -> list[dict]:
     if not shard:
         return tests
@@ -1421,6 +1513,16 @@ def run_one(test: dict, args, out_dir: Path) -> dict:
     if ineligible:
         return done("SKIPPED", f"SKIPPED:WAY_NA {why} way={way}")
 
+    # Upstream requirement gates that need no staging: a test that
+    # needs -prof on a lane whose compiler serves none skips honestly
+    # (see Note [Matrix req_profiling gate]) instead of burning its
+    # budget on a predetermined FAIL:COMPILE. Evaluated live on every
+    # run, before the reuse short-circuit, so a lane that gains
+    # profiling re-runs the tests instead of reusing a stale SKIP.
+    prof_skip = profiling_skip(test, args, way)
+    if prof_skip is not None:
+        return done("SKIPPED", prof_skip)
+
     # --reuse-compile-from short-circuit (INV-TEST-001..004): a stored
     # verdict for a compile-only runner is returned without compiling.
     # Run runners always execute live below and never consult the map,
@@ -1455,15 +1557,7 @@ def run_one(test: dict, args, out_dir: Path) -> dict:
         # non-compile runners (ghci_script, ...) "hc" may name a
         # script instead of flags, but those runners never reach argv
         # construction (BLOCKED above).
-        file_flags, test_frags = _t_file_hc_opts(test, ghcsource)
-        file_flags = [str(x) for frag in file_flags for x in frag.split()]
-        if test_frags is None:
-            test_frags = [str(x) for x in ((test.get("hc") or "").split()
-                                           if isinstance(test.get("hc"), str)
-                                           else [])]
-        else:
-            test_frags = [str(x) for frag in test_frags for x in frag.split()]
-        hc_extra = file_flags + test_frags
+        hc_extra = _effective_hc_extra(test, ghcsource)
         # Non-Haskell compiler inputs (testlib c_src: .c/.s/.cmm/.o) are
         # staged verbatim and passed to GHC, which drives gcc/as for them.
         # Files already named positionally in the resolved hc_extra are
