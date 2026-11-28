@@ -1350,5 +1350,249 @@ class TestLane60ConformanceProgressChartTriad(unittest.TestCase):
             % (proc.stdout[-2000:], proc.stderr[-2000:]))
 
 
+def _lane61_runs():
+    """Scrambled-ingestion store covering the four canonical targets.
+
+    Every way carries stock-ghc-oracle, stock-stable-ghc,
+    jvm-temurin and jvm-graal; normal doubles temurin to prove
+    same-target runs never divide.  Ingestion order is deliberately
+    scrambled so only the canonical rank can produce the order.
+    """
+    ok = {"s:a": "PASS", "s:b": "PASS", "s:c": "PASS", "s:d": "PASS"}
+    return {"runs": [
+        # O2 ingested first (reverse canonical), way order aside.
+        _run("o-g", "7777777777777777", "2026-03-05T00:00:00+00:00",
+             "jvm-graal", "O2", dict(ok)),
+        _run("o-t", "6666666666666666", "2026-03-04T00:00:00+00:00",
+             "jvm-temurin", "O2", dict(ok)),
+        _run("o-s", "5555555555555555", "2026-03-03T00:00:00+00:00",
+             "stock-stable-ghc", "O2", dict(ok)),
+        _run("o-k", "4444444444444444", "2026-03-02T00:00:00+00:00",
+             "stock-ghc-oracle", "O2", dict(ok)),
+        # Opt batch via the optasm gate key.
+        _run("p-g", "3333333333333333", "2026-02-04T00:00:00+00:00",
+             "jvm-graal", "optasm", dict(ok)),
+        _run("p-t", "2222222222222222", "2026-02-03T00:00:00+00:00",
+             "jvm-temurin", "optasm", dict(ok)),
+        _run("p-s", "1111111111111111", "2026-02-02T00:00:00+00:00",
+             "stock-stable-ghc", "optasm", dict(ok)),
+        _run("p-k", "0000000000000000", "2026-02-01T00:00:00+00:00",
+             "stock-ghc-oracle", "optasm", dict(ok)),
+        # Normal with two temurin runs.
+        _run("n-g", "ffffffffffffffff", "2026-01-05T00:00:00+00:00",
+             "jvm-graal", "normal", dict(ok)),
+        _run("n-t2", "eeeeeeeeeeeeeeee", "2026-01-04T00:00:00+00:00",
+             "jvm-temurin", "normal", dict(ok)),
+        _run("n-t1", "dddddddddddddddd", "2026-01-03T00:00:00+00:00",
+             "jvm-temurin", "normal", dict(ok)),
+        _run("n-s", "cccccccccccccccc", "2026-01-02T00:00:00+00:00",
+             "stock-stable-ghc", "normal", dict(ok)),
+        _run("n-k", "bbbbbbbbbbbbbbbb", "2026-01-01T00:00:00+00:00",
+             "stock-ghc-oracle", "normal", dict(ok)),
+    ]}
+
+
+_LANE61_WAY_RE = re.compile(
+    r'<tbody data-waygroup="([^"]+)">(.*?)</tbody>', re.S)
+_LANE61_ROW_RE = re.compile(r'<tr class="urow([^"]*)" data-run="([^"]+)"')
+_LANE61_TGT_RE = re.compile(
+    r'<th class="u-sticky urowlabel"[^>]*data-target="([^"]*)"')
+
+
+def _lane61_way_rows(section, waygroup):
+    """Ordered ``[(run_id, target, has_target_sep)]`` of one way body."""
+    bodies = dict(_LANE61_WAY_RE.findall(section))
+    self_body = bodies[waygroup]
+    classes = _LANE61_ROW_RE.findall(self_body)
+    targets = _LANE61_TGT_RE.findall(self_body)
+    assert len(classes) == len(targets), (
+        waygroup, len(classes), len(targets))
+    return [(rid, tgt, "target-sep" in cls)
+            for (cls, rid), tgt in zip(classes, targets)]
+
+
+class TestLane61UnifiedTargetOrderAndDividersTriad(unittest.TestCase):
+    """Lane 61 INV-QUAL-007 triad: canonical target order + dividers.
+
+    Positive (+): every way section orders rows exactly
+    stock-ghc-oracle -> stock-stable-ghc -> jvm-temurin -> jvm-graal
+    and the faint ``.target-sep`` dashed divider opens every later
+    target block (never above the first row, never inside one target).
+
+    Negative (-): a single-target way renders zero ``.target-sep``
+    dividers; empty/unknown targets sort deterministically after
+    graal without crashing.
+
+    Regression: the real ``docs/reports/testsuite-pixel-normal.html``
+    carries canonical order + dividers and passes
+    ``check_dashboard_js``, ``check_all_dashboards`` and the
+    maintained suites.
+    """
+
+    def test_positive_canonical_row_order_every_way(self):
+        catalog, runs_data = _mini_catalog(), _lane61_runs()
+        groups = dict(tpm.unified_way_groups(runs_data))
+        self.assertEqual(
+            [r["target"] for r in groups["normal"]],
+            ["stock-ghc-oracle", "stock-stable-ghc",
+             "jvm-temurin", "jvm-temurin", "jvm-graal"])
+        self.assertEqual(
+            [r["target"] for r in groups["opt"]],
+            ["stock-ghc-oracle", "stock-stable-ghc",
+             "jvm-temurin", "jvm-graal"])
+        self.assertEqual(
+            [r["target"] for r in groups["O2"]],
+            ["stock-ghc-oracle", "stock-stable-ghc",
+             "jvm-temurin", "jvm-graal"])
+        self.assertEqual(
+            tpm.conformance_targets(runs_data),
+            ["stock-ghc-oracle", "stock-stable-ghc",
+             "jvm-temurin", "jvm-graal"])
+        doc = tpm.render_html(catalog, runs_data)
+        section = _unified_section(doc)
+        for way, want in (
+                ("normal", ["stock-ghc-oracle", "stock-stable-ghc",
+                            "jvm-temurin", "jvm-temurin", "jvm-graal"]),
+                ("opt", ["stock-ghc-oracle", "stock-stable-ghc",
+                         "jvm-temurin", "jvm-graal"]),
+                ("O2", ["stock-ghc-oracle", "stock-stable-ghc",
+                        "jvm-temurin", "jvm-graal"])):
+            with self.subTest(way=way):
+                rows = _lane61_way_rows(section, way)
+                self.assertEqual([t for _, t, _ in rows], want)
+
+    def test_positive_dividers_between_groups_only(self):
+        catalog, runs_data = _mini_catalog(), _lane61_runs()
+        doc = tpm.render_html(catalog, runs_data)
+        section = _unified_section(doc)
+        # The faint divider rule spans both cells (sticky label + strip)
+        # and works in both themes via the hairline variable.
+        self.assertIn(
+            "tr.urow.target-sep > th, "
+            "tr.urow.target-sep > td{border-top:1px dashed "
+            "var(--border-hairline)}", doc)
+        for way in ("normal", "opt", "O2"):
+            with self.subTest(way=way):
+                rows = _lane61_way_rows(section, way)
+                # Never above the very first row of the way.
+                self.assertFalse(rows[0][2])
+                for i in range(1, len(rows)):
+                    prev_group = tpm.canonical_target_group(rows[i - 1][1])
+                    group = tpm.canonical_target_group(rows[i][1])
+                    if group != prev_group:
+                        self.assertTrue(
+                            rows[i][2],
+                            msg="missing divider at %r -> %r"
+                            % (rows[i - 1][1], rows[i][1]))
+                    else:
+                        self.assertFalse(
+                            rows[i][2],
+                            msg="spurious divider inside %r" % group)
+        # The doubled temurin block in normal proves same-target runs
+        # never divide: exactly one divider per group boundary.
+        normal = _lane61_way_rows(section, "normal")
+        self.assertEqual(
+            [sep for _, _, sep in normal],
+            [False, True, True, False, True])
+
+    def test_negative_single_target_way_has_no_dividers(self):
+        catalog = _mini_catalog()
+        ok = {"s:a": "PASS", "s:b": "PASS",
+              "s:c": "PASS", "s:d": "PASS"}
+        # Stock-only way and JVM-only way (with honest placeholder).
+        runs_data = {"runs": [
+            _run("k1", "aaaaaaaaaaaaaaaa", "2026-01-01T00:00:00+00:00",
+                 "stock-ghc-oracle", "normal", dict(ok)),
+            _run("k2", "bbbbbbbbbbbbbbbb", "2026-01-02T00:00:00+00:00",
+                 "stock-ghc-oracle", "normal", dict(ok)),
+            _run("t1", "cccccccccccccccc", "2026-01-03T00:00:00+00:00",
+                 "jvm-temurin", "optasm", dict(ok)),
+            _run("t2", "dddddddddddddddd", "2026-01-04T00:00:00+00:00",
+                 "jvm-temurin", "optasm", dict(ok)),
+        ]}
+        doc = tpm.render_html(catalog, runs_data)
+        section = _unified_section(doc)
+        for way in ("normal", "opt"):
+            with self.subTest(way=way):
+                rows = _lane61_way_rows(section, way)
+                self.assertEqual(len(rows), 2)
+                self.assertFalse(any(sep for _, _, sep in rows))
+        self.assertNotIn("target-sep", section)
+
+    def test_negative_unknown_targets_sort_after_graal(self):
+        catalog = _mini_catalog()
+        ok = {"s:a": "PASS", "s:b": "PASS",
+              "s:c": "PASS", "s:d": "PASS"}
+        runs_data = {"runs": [
+            _run("z", "aaaaaaaaaaaaaaaa", "2026-01-01T00:00:00+00:00",
+                 "zzz-custom", "normal", dict(ok)),
+            _run("e", "bbbbbbbbbbbbbbbb", "2026-01-02T00:00:00+00:00",
+                 "", "normal", dict(ok)),
+            _run("g", "cccccccccccccccc", "2026-01-03T00:00:00+00:00",
+                 "jvm-graal", "normal", dict(ok)),
+        ]}
+        self.assertEqual(
+            tpm.conformance_targets(runs_data),
+            ["jvm-graal", "", "zzz-custom"])
+        groups = dict(tpm.unified_way_groups(runs_data))
+        self.assertEqual(
+            [r["run_id"] for r in groups["normal"]], ["g", "e", "z"])
+        # Unknown labels render without crashing; the empty and custom
+        # blocks still divide as distinct groups after graal.
+        doc = tpm.render_html(catalog, runs_data)
+        section = _unified_section(doc)
+        rows = _lane61_way_rows(section, "normal")
+        self.assertEqual(
+            [(rid, sep) for rid, _, sep in rows],
+            [("g", False), ("e", True), ("z", True)])
+
+    def test_regression_real_page_order_dividers_and_suites(self):
+        catalog = json.loads(CATALOG.read_text(encoding="utf-8"))
+        runs_data = json.loads(RUNS_JSON.read_text(encoding="utf-8"))
+        # Real store carries all four canonical targets.
+        self.assertEqual(
+            tpm.conformance_targets(runs_data),
+            ["stock-ghc-oracle", "stock-stable-ghc",
+             "jvm-temurin", "jvm-graal"])
+        html_text = RENDERED_HTML.read_text(encoding="utf-8")
+        section = _unified_section(html_text)
+        for way in ("normal", "opt", "O2"):
+            with self.subTest(way=way):
+                bodies = dict(_LANE61_WAY_RE.findall(section))
+                if way not in bodies:
+                    continue
+                rows = _lane61_way_rows(section, way)
+                self.assertFalse(rows[0][2])
+                ranks = [tpm.canonical_target_rank(t)[0]
+                         for _, t, _ in rows]
+                self.assertEqual(ranks, sorted(ranks))
+                for i in range(1, len(rows)):
+                    prev = tpm.canonical_target_group(rows[i - 1][1])
+                    cur = tpm.canonical_target_group(rows[i][1])
+                    self.assertEqual(rows[i][2], cur != prev)
+        self.assertIn("target-sep", section)
+        checker = _load("check_dashboard_js")
+        self.assertEqual(
+            checker.lint_html_js(html_text, label="lane61"), [])
+        proc = subprocess.run(
+            [sys.executable, "scripts/check_all_dashboards.py"],
+            cwd=str(REPO), capture_output=True, text=True, timeout=300)
+        self.assertEqual(
+            proc.returncode, 0,
+            msg="check_all_dashboards failed:\n%s\n%s"
+            % (proc.stdout[-2000:], proc.stderr[-2000:]))
+        # NOTE: this triad file itself is excluded here (running it
+        # from inside itself would recurse); it is verified by the
+        # outer invocation.
+        proc = subprocess.run(
+            [sys.executable, "-m", "unittest",
+             "tests.foundation.test_testsuite_pixel_matrix"],
+            cwd=str(REPO), capture_output=True, text=True, timeout=900)
+        self.assertEqual(
+            proc.returncode, 0,
+            msg="pixel-matrix suite failed:\n%s\n%s"
+            % (proc.stdout[-2000:], proc.stderr[-2000:]))
+
+
 if __name__ == "__main__":
     unittest.main()

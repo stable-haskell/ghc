@@ -2845,8 +2845,9 @@ function renderComposition(fr, colIdx, base, showBase) {
 // ---- Unified all-ways matrix grouped by optimization way ----
 // Every row across all way groups shares the same column order
 // (PAY.columns), so column x is the same test in every group.
-// Stock-ghc-oracle rows pin above a dashed divider inside each
-// group; JVM rows follow chronologically (temurin, graal, others).
+// Rows inside each group follow the canonical target order
+// (stock, stock-stable, ghc-ng, temurin, graal, others); the server
+// renderer separates the blocks with dashed dividers.
 function wayGroupKey(w) {
   if (w === 'normal') return 'normal';
   if (w === 'opt' || w === 'optasm' || w === 'O1') return 'opt';
@@ -2864,10 +2865,16 @@ const U_GAP = 6;
 let umode = 'all';
 let uhoverX = -1;
 function uTargetRank(t) {
-  if (t === STOCK_TARGET) return 0;
-  if (t === 'jvm-temurin') return 1;
-  if (t === 'jvm-graal') return 2;
-  return 3;
+  // Mirrors canonical_target_rank (Lane 61): stock, stock-stable,
+  // ghc-ng, temurin, graal, then anything else alphabetically.
+  var s = String(t || ''), l = s.toLowerCase();
+  if (l === 'stock' || l === 'stock-ghc-oracle' ||
+      l.indexOf('stock-ghc-') === 0) return 0;
+  if (l === 'stock-stable-ghc' || l.indexOf('stock-stable') === 0) return 1;
+  if (l.indexOf('ghc-ng') === 0) return 2;
+  if (l.indexOf('temurin') >= 0) return 3;
+  if (l.indexOf('graal') >= 0) return 4;
+  return 5;
 }
 function unifiedGroups() {
   const buckets = {};
@@ -2881,6 +2888,8 @@ function unifiedGroups() {
     key: k,
     rows: buckets[k].slice().sort((a, b) =>
       (uTargetRank(a.target) - uTargetRank(b.target)) ||
+      (String(a.target) < String(b.target) ? -1 :
+        (String(a.target) > String(b.target) ? 1 : 0)) ||
       (a.timestamp < b.timestamp ? -1 : (a.timestamp > b.timestamp ? 1 : 0)))
   }));
 }
@@ -3703,29 +3712,68 @@ def _dir_top(tid):
     return suite.split("/")[0] if suite else "(unknown)"
 
 
+# Canonical target order (Lane 61): the Stock oracle first, then the
+# stock-stable baseline, any ``ghc-ng-*`` compiler, the temurin family,
+# the graal family, and finally any other target alphabetically.  Both
+# the server renderer (:func:`unified_way_groups`,
+# :func:`conformance_targets`) and the viewer (``uTargetRank``) share
+# this order so Stock, Stock-Stable, Temurin and Graal blocks always
+# read top to bottom.
+_TARGET_GROUP_RANK = {"stock": 0, "stock-stable": 1, "ghc-ng": 2,
+                      "temurin": 3, "graal": 4}
+
+
+def canonical_target_group(target) -> str:
+    """Canonical display group of a matrix target label.
+
+    ``stock``/``stock-ghc-oracle`` share the ``"stock"`` group;
+    ``stock-stable-ghc`` is ``"stock-stable"``; ``ghc-ng-*`` compilers
+    are ``"ghc-ng"``; anything mentioning ``temurin``/``graal`` falls
+    into that family group; every other label (including ``""``) is
+    its own ``"other:<label>"`` group so distinct unknown targets stay
+    visually separated and sort deterministically.
+    """
+    text = str(target or "")
+    low = text.lower()
+    if low in ("stock", "stock-ghc-oracle") or low.startswith("stock-ghc-"):
+        return "stock"
+    if low == "stock-stable-ghc" or low.startswith("stock-stable"):
+        return "stock-stable"
+    if low.startswith("ghc-ng"):
+        return "ghc-ng"
+    if "temurin" in low:
+        return "temurin"
+    if "graal" in low:
+        return "graal"
+    return "other:" + text
+
+
+def canonical_target_rank(target):
+    """``(group_rank, target)`` sort key for a matrix target label.
+
+    Canonical groups first (stock, stock-stable, ghc-ng, temurin,
+    graal), then any other label alphabetically; unknown labels
+    (including ``""``) sort deterministically after ``graal``.
+    """
+    group = canonical_target_group(target)
+    if group in _TARGET_GROUP_RANK:
+        return (_TARGET_GROUP_RANK[group], str(target or ""))
+    return (len(_TARGET_GROUP_RANK), str(target or ""))
+
+
 def unified_way_groups(runs_data):
     """Group run-store rows for the unified all-ways matrix.
 
     Returns a list of ``(group_key, rows)`` in canonical order
     (``normal``, ``opt``, ``O2``, then any other present way sorted).
-    Within each group, ``stock-ghc-oracle`` rows come first
-    (chronological), then ``jvm-temurin``, then ``jvm-graal``, then any
-    other target (sorted, chronological inside each target) so
+    Within each group, rows follow :func:`canonical_target_rank`
+    (stock oracle, stock-stable, ghc-ng, temurin, graal, then other
+    targets alphabetically; chronological inside each target) so
     progression reads top to bottom.
     """
     buckets = {}
     for run in runs_data.get("runs", []):
         buckets.setdefault(way_group_key(run.get("way")), []).append(run)
-
-    def target_rank(run):
-        target = run.get("target", "")
-        if target == "stock-ghc-oracle":
-            return (0, "")
-        if target == "jvm-temurin":
-            return (1, "")
-        if target == "jvm-graal":
-            return (2, "")
-        return (3, str(target))
 
     ordered = []
     for key in list(WAY_GROUP_ORDER) + sorted(
@@ -3734,15 +3782,17 @@ def unified_way_groups(runs_data):
         if not rows:
             continue
         rows = sorted(rows, key=lambda r: (
-            target_rank(r), r.get("timestamp", ""),
-            r.get("commit", ""), r.get("run_id", "")))
+            canonical_target_rank(r.get("target", "")),
+            r.get("timestamp", ""), r.get("commit", ""),
+            r.get("run_id", "")))
         ordered.append((key, rows))
     return ordered
 
 
 def unified_group_stock(rows):
-    """Latest ``stock-ghc-oracle`` row of a way group, or ``None``."""
-    stock = [r for r in rows if r.get("target") == "stock-ghc-oracle"]
+    """Latest canonical-stock row of a way group, or ``None``."""
+    stock = [r for r in rows
+             if canonical_target_group(r.get("target")) == "stock"]
     if not stock:
         return None
     return sorted(stock, key=lambda r: (
@@ -3783,13 +3833,17 @@ def unified_row_stat(catalog, run, prev_run=None, stock_row=None):
 
 def _target_pill_class(target):
     """Short pill class/text bucket for a run target."""
-    if target == "stock-ghc-oracle":
+    text = str(target or "")
+    low = text.lower()
+    if low in ("stock", "stock-ghc-oracle") or low.startswith("stock-ghc-"):
         return ("stock", "stock")
-    if target == "jvm-temurin":
+    if "stock" in low and "stable" in low:
+        return ("stock", "stock-stable")
+    if "temurin" in low:
         return ("temurin", "temurin")
-    if target == "jvm-graal":
+    if "graal" in low:
         return ("graal", "graal")
-    return ("other", str(target))
+    return ("other", text)
 
 
 def _unified_row_label_html(catalog, run, prev_run, stock_row):
@@ -3935,17 +3989,20 @@ def _unified_row_html(catalog, run, prev_run, stock_row, key, ncols,
            html.escape(key, quote=True)))
 
 
-# Canonical top-level conformance rows (Lane 53): stock first, then the
-# managed targets in viewer order; any other present target follows
-# sorted so no ingested run is ever dropped from the card.
-CONFORMANCE_TARGET_ORDER = ("stock-ghc-oracle", "jvm-temurin", "jvm-graal")
+# Canonical top-level conformance rows (Lanes 53/61): stock oracle,
+# stock-stable, ghc-ng, temurin, graal, then any other present target
+# alphabetically (see :func:`canonical_target_rank`) so no ingested
+# run is ever dropped from the card.
+CONFORMANCE_TARGET_ORDER = ("stock-ghc-oracle", "stock-stable-ghc",
+                            "jvm-temurin", "jvm-graal")
 
 
 def conformance_targets(runs_data):
-    """Canonical card row order: known targets first, extras sorted."""
-    present = sorted({r.get("target", "") for r in runs_data.get("runs", [])})
-    ordered = [t for t in CONFORMANCE_TARGET_ORDER if t in present]
-    return ordered + [t for t in present if t not in CONFORMANCE_TARGET_ORDER]
+    """Canonical card row order: stock, stock-stable, ghc-ng, temurin,
+    graal, then any other present target alphabetically (unknown
+    labels, including ``""``, sort deterministically after graal)."""
+    present = {r.get("target", "") for r in runs_data.get("runs", [])}
+    return sorted(present, key=canonical_target_rank)
 
 
 def _conformance_group_rows(runs_data, target, group_key):
@@ -4450,14 +4507,19 @@ def unified_section_html(catalog, runs_data):
     class="u-strip">`` with that run's own ``<canvas height="1">``).
     Because ruler and bars share the strip column, zooming sets the
     column width once and everything scrolls horizontally in lockstep
-    while labels stay pinned.  Stock rows sit atop each way; ways
-    without an ingested stock baseline render an honest
-    ``.ustock-missing`` placeholder row; the first JVM row below the
-    stock block carries ``.u-stock-divide`` (crisp ``1px dashed
-    var(--border-strong)`` top border).  Every label carries target
-    pill, short SHA, PASS count, longitudinal delta and stock parity
-    plus the uniform hover payload; per-row canvases are painted by
-    the viewer script over the shared column order with smoothing off.
+    while labels stay pinned.  Rows within each way follow the
+    canonical target order (stock oracle, stock-stable, ghc-ng,
+    temurin, graal, others alphabetically); ways without an ingested
+    stock baseline render an honest ``.ustock-missing`` placeholder
+    row; the first JVM row below the stock block carries
+    ``.u-stock-divide`` (crisp ``1px dashed var(--border-strong)``
+    top border), and every later canonical target block opens with
+    the faint ``.target-sep`` divider (``1px dashed
+    var(--border-hairline)`` on both cells, never above the way's
+    first data row).  Every label carries target pill, short SHA,
+    PASS count, longitudinal delta and stock parity plus the uniform
+    hover payload; per-row canvases are painted by the viewer script
+    over the shared column order with smoothing off.
     """
     ncols = len(catalog.get("tests", []))
     parts = [
@@ -4467,9 +4529,9 @@ def unified_section_html(catalog, runs_data):
         "directory-band ruler and every bar across all ways scroll "
         "together while the left labels stay pinned. Hovering a column "
         "draws a hairline across all rows and reports Stock vs Temurin "
-        "vs Graal for that way. Within each way the stock-ghc-oracle "
-        "baseline rows pin above the dashed divider; JVM rows follow "
-        "chronologically.</p>\n"
+        "vs Graal for that way. Within each way rows follow the canonical "
+        "target order (stock oracle, stock-stable, temurin, graal, "
+        "others); faint dashed dividers separate the target blocks.</p>\n"
         "<div class=\"uzoom\" role=\"group\" aria-label=\"Unified matrix "
         "horizontal zoom\">"
         "<button class=\"segbtn on\" data-uzoom=\"1\" aria-pressed=\"true\" "
@@ -4488,8 +4550,10 @@ def unified_section_html(catalog, runs_data):
         "<div class=\"uruler-bands\" role=\"presentation\">%s</div>"
         "</td></tr></thead>\n" % _unified_ruler_bands_html(catalog)]
     for key, rows in unified_way_groups(runs_data):
-        stock = [r for r in rows if r.get("target") == "stock-ghc-oracle"]
-        rest = [r for r in rows if r.get("target") != "stock-ghc-oracle"]
+        has_stock = any(canonical_target_group(r.get("target")) == "stock"
+                        for r in rows)
+        rest = [r for r in rows
+                if canonical_target_group(r.get("target")) != "stock"]
         latest_stock = unified_group_stock(rows)
         # Way header parity pill: latest JVM row vs the way stock
         # baseline (or an honest no-baseline note).
@@ -4507,30 +4571,37 @@ def unified_section_html(catalog, runs_data):
                      % html.escape(key, quote=True))
         parts.append(_unified_way_head_html(key, pill))
         prev_by_facet = {}
-        if stock:
-            # Stock reference rows share the per-row renderer so label
-            # and canvas cells always stay in the same table row; the
-            # ``is-stock`` tint marks the reference block.
-            for run in stock:
-                facet = (run.get("target"), run.get("way"))
-                parts.append(_unified_row_html(
-                    catalog, run, prev_by_facet.get(facet), None, key,
-                    ncols, extra_cls=" is-stock"))
-                prev_by_facet[facet] = run
-        else:
+        if not has_stock:
             parts.append(
                 _unified_stock_missing_html(rows[0].get("way", key)))
-        first_jvm = True
-        for run in rest:
+        # Single ordered pass over the canonically sorted rows: the
+        # crisp dashed stock/JVM separator lives on the first non-stock
+        # row itself, and every later canonical target block opens with
+        # the faint ``target-sep`` divider.  The first data row of a way
+        # never carries ``target-sep`` (single-target ways render zero
+        # dividers), and rows of the same target group never divide.
+        prev_group = None
+        first_data = True
+        for run in rows:
+            group = canonical_target_group(run.get("target"))
             facet = (run.get("target"), run.get("way"))
-            # The crisp dashed stock/JVM separator lives on the first
-            # JVM row itself (border on the row, not a spacer row).
-            extra = " u-stock-divide" if first_jvm else ""
-            first_jvm = False
+            extra = ""
+            if group == "stock":
+                # Stock reference rows share the per-row renderer so
+                # label and canvas cells always stay in the same table
+                # row; the ``is-stock`` tint marks the reference block.
+                extra += " is-stock"
+            elif first_data or prev_group == "stock":
+                extra += " u-stock-divide"
+            if not first_data and group != prev_group:
+                extra += " target-sep"
             parts.append(_unified_row_html(
-                catalog, run, prev_by_facet.get(facet), latest_stock,
+                catalog, run, prev_by_facet.get(facet),
+                None if group == "stock" else latest_stock,
                 key, ncols, extra_cls=extra))
             prev_by_facet[facet] = run
+            prev_group = group
+            first_data = False
         parts.append("</tbody>\n")
     parts.append("</table>\n</div>\n</section>\n")
     return "".join(parts)
@@ -5042,6 +5113,7 @@ def render_html(catalog, runs_data, title="Testsuite pixel matrix",
            "tr.urow > th, tr.urow > td{padding:1px 0;vertical-align:middle}\n"
            "tr.uway-row > th, tr.uway-row > td{padding:0}\n"
            "tr.u-stock-divide > th, tr.u-stock-divide > td{border-top:1px dashed var(--border-strong)}\n"
+           "tr.urow.target-sep > th, tr.urow.target-sep > td{border-top:1px dashed var(--border-hairline)}\n"
            ".uruler-bands{display:flex;width:100%;font-size:10px;white-space:nowrap;overflow:hidden}\n"
            ".uruler-bands .useg{overflow:hidden;text-overflow:ellipsis;border-left:1px solid var(--border-hairline);padding:0 4px}\n"
            ".urowlabel{font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:10px;"
