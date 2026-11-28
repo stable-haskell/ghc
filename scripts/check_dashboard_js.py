@@ -75,7 +75,7 @@ def lint_html_js(html: str, *, label: str = "<input>",
                 [node, "--check", tmp_path],
                 capture_output=True,
                 text=True,
-                timeout=15,
+                timeout=45,
             )
             if proc.returncode != 0:
                 detail = (proc.stderr or proc.stdout or "").strip()

@@ -113,14 +113,56 @@ header h1{font-size:22px;font-weight:700;margin:0 0 4px}
 #unifiedMatrix h2{font-size:15px;margin:0 0 4px}
 .waygroup{margin:14px 0 6px}
 .wayband{font-weight:700;font-size:13px;color:var(--text-primary);background:var(--border-hairline);border:1px solid var(--border-strong);border-radius:8px;padding:6px 10px;margin:0 0 6px}
-.uframe{display:flex;align-items:flex-start;gap:8px}
-.ugutter{display:flex;flex-direction:column;min-width:280px;max-width:420px;flex:0 1 420px;overflow:hidden}
+.wayband .wayflag{font-weight:400;font-size:11px;color:var(--text-secondary);margin-left:8px}
+.wayrows{display:flex;flex-direction:column;gap:0}
+.urow{display:grid;grid-template-columns:320px minmax(0,1fr);align-items:center;gap:10px;min-height:22px}
+.urow .uleft{min-width:0;overflow:hidden}
+.urow .uright{min-width:0;overflow-x:auto;overflow-y:hidden}
+.uruler{min-height:18px;color:var(--text-muted)}
+.uruler-spacer{font-size:10px;text-align:right;padding-right:10px}
+.uruler-bands{display:flex;width:100%;font-size:10px;white-space:nowrap;overflow:hidden}
+.uruler-bands .useg{overflow:hidden;text-overflow:ellipsis;border-left:1px solid var(--border-hairline);padding:0 4px}
 .urowlabel{font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:10px;font-variant-numeric:tabular-nums;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;color:var(--text-primary)}
 .urowlabel .ulabel{color:var(--text-secondary)}
 .urowlabel .umetrics{color:var(--text-muted)}
-.ubasedivider{color:#475569;font-size:10px;letter-spacing:2px;overflow:hidden}
-.ustock-missing{font-size:11px;color:var(--text-muted);font-style:italic;white-space:nowrap;overflow:hidden}
-.ucanvas{image-rendering:pixelated;border:1px solid var(--border-hairline);border-radius:6px;cursor:crosshair;max-width:100%}
+.urowlabel .uparity{color:var(--text-muted)}
+.urowlabel .udelta.up{color:#4ade80}
+.urowlabel .udelta.down{color:#f87171}
+.urow.is-stock .uleft{background:rgba(163,230,53,0.08);border-radius:6px}
+.utarget{display:inline-block;font-size:9px;font-weight:700;border-radius:999px;padding:0 7px;margin-right:4px;vertical-align:1px}
+.ut-stock{background:#a3e635;color:#0b1120}
+.ut-temurin{background:#38bdf8;color:#0b1120}
+.ut-graal{background:#f472b6;color:#0b1120}
+.ut-other{background:var(--border-hairline);color:var(--text-primary)}
+.ut-none{background:transparent;color:var(--text-muted);border:1px dashed var(--border-strong)}
+.umuted{color:var(--text-muted)}
+.ucanvas1{display:block;height:16px;width:100%;image-rendering:pixelated;image-rendering:crisp-edges;border:1px solid var(--border-hairline);border-radius:4px;cursor:crosshair}
+.ucanvas{image-rendering:pixelated}
+.ubasedivider{min-height:7px}
+.ubasedivider .udash{border-top:1px dashed var(--border-strong);height:0;margin:3px 0}
+.ustock-missing .uawait{height:16px;line-height:16px;font-size:10px;color:var(--text-muted);border:1px solid var(--border-hairline);border-radius:4px;padding:0 8px;white-space:nowrap;overflow:hidden;background:repeating-linear-gradient(45deg,transparent,transparent 6px,rgba(148,163,184,0.12) 6px,rgba(148,163,184,0.12) 8px)}
+#legacyFacet{margin:0 0 12px}
+#legacyFacet summary{cursor:pointer;font-size:13px}
+.cfacets{display:flex;flex-wrap:wrap;gap:6px;margin:8px 0}
+.cbadge{display:inline-block;font-size:11px;color:var(--text-secondary);background:var(--bg-page);border:1px solid var(--border-hairline);border-radius:999px;padding:2px 10px}
+.ctable,.xtable{width:100%;border-collapse:collapse;font-size:12px;margin:8px 0}
+.ctable th,.xtable th{text-align:left;font-size:11px;color:var(--text-muted);font-weight:600;border-bottom:1px solid var(--border-strong);padding:4px 8px}
+.ctable td,.xtable td{border-bottom:1px solid var(--border-hairline);padding:5px 8px;vertical-align:top}
+.csub{font-size:11px;color:var(--text-muted)}
+.cpill{display:inline-block;font-size:10px;font-weight:700;border-radius:999px;padding:0 8px}
+.cp-open{background:rgba(239,68,68,0.15);color:#f87171;border:1px solid rgba(239,68,68,0.4)}
+.cbar{display:block;height:4px;background:var(--border-hairline);border-radius:2px;overflow:hidden;margin-top:4px;min-width:80px}
+.cbar i{display:block;height:100%;background:#f59e0b}
+.tchip{display:inline-block;font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:10px;background:var(--bg-page);border:1px solid var(--border-hairline);border-radius:4px;padding:0 5px;margin:1px 2px 1px 0}
+.tmore{font-size:10px;color:var(--text-muted)}
+.xcard{background:var(--bg-page);border:1px solid var(--border-hairline);border-radius:8px;padding:8px 10px;margin:8px 0}
+.xhead{font-size:12px;margin-bottom:4px}
+.xsub{font-size:11px;color:var(--text-muted)}
+.xkis{display:flex;flex-wrap:wrap;gap:6px;margin:4px 0 6px}
+.xkpi{display:inline-block;font-size:11px;background:var(--bg-surface);border:1px solid var(--border-hairline);border-radius:999px;padding:2px 10px}
+.xk-reg{border-color:rgba(239,68,68,0.5);color:#f87171}
+.xk-fix{border-color:rgba(34,213,238,0.5);color:#22d3ee}
+.xtrans{font-size:11px;color:var(--text-muted);margin:2px 0 4px}
 #onlyStock{background:var(--border-hairline);color:var(--text-muted);border:1px solid var(--border-strong);border-radius:999px;font-size:12px;padding:5px 14px;cursor:pointer}
 #onlyStock.on{background:#14532d;color:#dcfce7;border-color:#22c55e}
 #raster{image-rendering:pixelated;border:1px solid var(--border-hairline);border-radius:6px;cursor:crosshair;max-width:100%}
@@ -211,51 +253,75 @@ if(s){document.documentElement.setAttribute('data-theme',s)}}catch(e){}</script>
 <div id="badges"><span class="badge broken" title="tests gated expect_broken/expect_broken_for">broken 217</span><span class="badge fragile" title="tests gated fragile">fragile 113</span><span class="badge extra" title="tests with extra_ways markers">extra-opts 273</span></div>
 <details id="clusterPanel" class="card" open>
 <summary><b>Open Cluster Root-Cause Summary</b> <span>725 open clusters vs stock `runtests:stock-ghc-9.14.1:normal` — why the non-green pixels exist</span></summary>
-<div class="cluster-facets"><b>Parity per facet (latest row vs stock):</b><ul><li>jvm-graal / normal: 1 commits, stock parity 5330/7776 (68.5% of stock-passing), 2032 regressed</li><li>jvm-temurin / O2: 3 commits, stock parity 5441/7776 (70.0% of stock-passing), 1640 regressed (-209 matched vs prior)</li><li>jvm-temurin / normal: 2 commits, stock parity 5910/7776 (76.0% of stock-passing), 1484 regressed (+284 matched vs prior)</li><li>jvm-temurin / optasm: 2 commits, stock parity 5679/7776 (73.0% of stock-passing), 1416 regressed (+306 matched vs prior)</li></ul></div>
-<div><b>Top open clusters</b> (grouped by directory, runner, failure kind):</div>
-<ul class="clusters">
-<li><b>codeGen</b> · compile_and_run · PASS-&gt;FAIL — <b>156 open / 156 total</b><span class="cluster-eg">e.g. codeGen/should_run:CCallConv, codeGen/should_run:CallConv, codeGen/should_run:CgStaticPointers, codeGen/should_run:CgStaticPointersNoFullLazyness, codeGen/should_run:CheckBoundsOK (+151 more)</span></li>
-<li><b>typecheck</b> · compile_and_run · PASS-&gt;FAIL — <b>133 open / 133 total</b><span class="cluster-eg">e.g. typecheck/should_compile:T17343, typecheck/should_compile:tc159, typecheck/should_fail:tcfail149, typecheck/should_run:DefaultExceptionContext, typecheck/should_run:Defer01 (+128 more)</span></li>
-<li><b>indexed-types</b> · compile · PASS-&gt;FAIL — <b>86 open / 86 total</b><span class="cluster-eg">e.g. indexed-types/should_compile:ClassEqContext3, indexed-types/should_compile:CoTest3, indexed-types/should_compile:Col, indexed-types/should_compile:Col2, indexed-types/should_compile:ColGivenCheck (+81 more)</span></li>
-<li><b>polykinds</b> · compile · PASS-&gt;FAIL — <b>80 open / 80 total</b><span class="cluster-eg">e.g. polykinds:CuskFam, polykinds:NestedProxies, polykinds:PolyInstances, polykinds:PolyKinds01, polykinds:PolyKinds03 (+75 more)</span></li>
-<li><b>th</b> · compile_and_run · PASS-&gt;FAIL — <b>69 open / 69 total</b><span class="cluster-eg">e.g. th/overloaded:TH_overloaded_csp, th/overloaded:TH_overloaded_extract, th:Lift_ByteArray, th:T10620, th:T10697_decided_1 (+64 more)</span></li>
-<li><b>numeric</b> · compile_and_run · PASS-&gt;FAIL — <b>66 open / 66 total</b><span class="cluster-eg">e.g. numeric/should_run:CarryOverflow, numeric/should_run:FloatFnInverses, numeric/should_run:IntegerToFloat, numeric/should_run:NumDecimals, numeric/should_run:T10011 (+61 more)</span></li>
-<li><b>concurrent</b> · compile_and_run · PASS-&gt;FAIL — <b>55 open / 55 total</b><span class="cluster-eg">e.g. concurrent/should_run:AtomicPrimops, concurrent/should_run:T13330, concurrent/should_run:T1980, concurrent/should_run:T2910, concurrent/should_run:T2910a (+50 more)</span></li>
-<li><b>deSugar</b> · compile_and_run · PASS-&gt;FAIL — <b>55 open / 55 total</b><span class="cluster-eg">e.g. deSugar/should_run:DsLambdaCase, deSugar/should_run:DsMultiWayIf, deSugar/should_run:DsPostfixOperators, deSugar/should_run:DsStaticPointers, deSugar/should_run:DsStrict (+50 more)</span></li>
-<li><b>rts</b> · compile_and_run · PASS-&gt;FAIL — <b>52 open / 52 total</b><span class="cluster-eg">e.g. rts/T13287:T13287, rts/flags:T20006, rts/ipe/T24005:t24005, rts:InitEventLogging, rts:ListStaticPointers (+47 more)</span></li>
-<li><b>primops</b> · compile_and_run · PASS-&gt;FAIL — <b>50 open / 50 total</b><span class="cluster-eg">e.g. primops/should_run:ArithInt16, primops/should_run:ArithInt32, primops/should_run:ArithInt8, primops/should_run:ArithWord16, primops/should_run:ArithWord32 (+45 more)</span></li>
-<li><b>indexed-types</b> · compile_fail · PASS-&gt;FAIL — <b>49 open / 49 total</b><span class="cluster-eg">e.g. indexed-types/should_compile:T11361a, indexed-types/should_fail:BadSock, indexed-types/should_fail:ClosedFam4, indexed-types/should_fail:DerivUnsatFam, indexed-types/should_fail:ExpandTFs (+44 more)</span></li>
-<li><b>typecheck</b> · compile_fail · PASS-&gt;FAIL — <b>47 open / 47 total</b><span class="cluster-eg">e.g. typecheck/no_skolem_info:T20232, typecheck/should_fail:T13909, typecheck/should_fail:T13983, typecheck/should_fail:T14000, typecheck/should_fail:T14048a (+42 more)</span></li>
-<li>(+713 further clusters in testsuite-pixel-normal.json)</li>
-</ul>
+<div class="cfacets"><span class="cbadge" title="jvm-graal / normal: 1 commits, stock parity 5330/7776 (68.5% of stock-passing), 2032 regressed"><b>jvm-graal / normal</b> 5330/7776 stock-passing (68.5%) · 2032 regressed</span> <span class="cbadge" title="jvm-temurin / O2: 3 commits, stock parity 5441/7776 (70.0% of stock-passing), 1640 regressed (-209 matched vs prior)"><b>jvm-temurin / O2</b> 5441/7776 stock-passing (70.0%) · 1640 regressed</span> <span class="cbadge" title="jvm-temurin / normal: 2 commits, stock parity 5910/7776 (76.0% of stock-passing), 1484 regressed (+284 matched vs prior)"><b>jvm-temurin / normal</b> 5910/7776 stock-passing (76.0%) · 1484 regressed</span> <span class="cbadge" title="jvm-temurin / optasm: 2 commits, stock parity 5679/7776 (73.0% of stock-passing), 1416 regressed (+306 matched vs prior)"><b>jvm-temurin / optasm</b> 5679/7776 stock-passing (73.0%) · 1416 regressed</span></div>
+<table class="ctable">
+<thead><tr><th>Directory</th><th>Status</th><th>Tests</th><th>Sample Tests</th></tr></thead>
+<tbody>
+<tr><td><b>codeGen</b><br><span class="csub">compile_and_run · PASS-&gt;FAIL</span></td><td><span class="cpill cp-open">open</span></td><td><b>156</b> open / 156 total<span class="cbar"><i style="width:100%"></i></span></td><td><code class="tchip">codeGen/should_run:CCallConv</code> <code class="tchip">codeGen/should_run:CallConv</code> <code class="tchip">codeGen/should_run:CgStaticPointers</code> <code class="tchip">codeGen/should_run:CgStaticPointersNoFullLazyness</code> <code class="tchip">codeGen/should_run:CheckBoundsOK</code> <code class="tchip">codeGen/should_run:CmmSwitchTest64</code> <code class="tchip">codeGen/should_run:CopySmallArray</code> <code class="tchip">codeGen/should_run:CtzClz0</code> <code class="tchip">codeGen/should_run:NewSmallArray</code> <code class="tchip">codeGen/should_run:OrigThunkInfo</code> <code class="tchip">codeGen/should_run:SizeOfSmallArray</code> <code class="tchip">codeGen/should_run:StaticArraySize</code> <span class="tmore">+144 more</span></td></tr>
+<tr><td><b>typecheck</b><br><span class="csub">compile_and_run · PASS-&gt;FAIL</span></td><td><span class="cpill cp-open">open</span></td><td><b>133</b> open / 133 total<span class="cbar"><i style="width:85%"></i></span></td><td><code class="tchip">typecheck/should_compile:T17343</code> <code class="tchip">typecheck/should_compile:tc159</code> <code class="tchip">typecheck/should_fail:tcfail149</code> <code class="tchip">typecheck/should_run:DefaultExceptionContext</code> <code class="tchip">typecheck/should_run:Defer01</code> <code class="tchip">typecheck/should_run:EtaExpandLevPoly</code> <code class="tchip">typecheck/should_run:IPLocation</code> <code class="tchip">typecheck/should_run:IPRun</code> <code class="tchip">typecheck/should_run:LevPolyResultInst</code> <code class="tchip">typecheck/should_run:StrictPats</code> <code class="tchip">typecheck/should_run:T10845</code> <code class="tchip">typecheck/should_run:T10846</code> <span class="tmore">+121 more</span></td></tr>
+<tr><td><b>indexed-types</b><br><span class="csub">compile · PASS-&gt;FAIL</span></td><td><span class="cpill cp-open">open</span></td><td><b>86</b> open / 86 total<span class="cbar"><i style="width:55%"></i></span></td><td><code class="tchip">indexed-types/should_compile:ClassEqContext3</code> <code class="tchip">indexed-types/should_compile:CoTest3</code> <code class="tchip">indexed-types/should_compile:Col</code> <code class="tchip">indexed-types/should_compile:Col2</code> <code class="tchip">indexed-types/should_compile:ColGivenCheck</code> <code class="tchip">indexed-types/should_compile:ColGivenCheck2</code> <code class="tchip">indexed-types/should_compile:ColInference</code> <code class="tchip">indexed-types/should_compile:ColInference2</code> <code class="tchip">indexed-types/should_compile:ColInference3</code> <code class="tchip">indexed-types/should_compile:ColInference4</code> <code class="tchip">indexed-types/should_compile:ColInference5</code> <code class="tchip">indexed-types/should_compile:ColInference6</code> <span class="tmore">+74 more</span></td></tr>
+<tr><td><b>polykinds</b><br><span class="csub">compile · PASS-&gt;FAIL</span></td><td><span class="cpill cp-open">open</span></td><td><b>80</b> open / 80 total<span class="cbar"><i style="width:51%"></i></span></td><td><code class="tchip">polykinds:CuskFam</code> <code class="tchip">polykinds:NestedProxies</code> <code class="tchip">polykinds:PolyInstances</code> <code class="tchip">polykinds:PolyKinds01</code> <code class="tchip">polykinds:PolyKinds03</code> <code class="tchip">polykinds:PolyKinds05</code> <code class="tchip">polykinds:PolyKinds11</code> <code class="tchip">polykinds:PolyKinds12</code> <code class="tchip">polykinds:PolyKinds13</code> <code class="tchip">polykinds:RedBlack</code> <code class="tchip">polykinds:T10041</code> <code class="tchip">polykinds:T10503</code> <span class="tmore">+68 more</span></td></tr>
+<tr><td><b>th</b><br><span class="csub">compile_and_run · PASS-&gt;FAIL</span></td><td><span class="cpill cp-open">open</span></td><td><b>69</b> open / 69 total<span class="cbar"><i style="width:44%"></i></span></td><td><code class="tchip">th/overloaded:TH_overloaded_csp</code> <code class="tchip">th/overloaded:TH_overloaded_extract</code> <code class="tchip">th:Lift_ByteArray</code> <code class="tchip">th:T10620</code> <code class="tchip">th:T10697_decided_1</code> <code class="tchip">th:T10697_decided_2</code> <code class="tchip">th:T10697_decided_3</code> <code class="tchip">th:T10734</code> <code class="tchip">th:T10820</code> <code class="tchip">th:T11345</code> <code class="tchip">th:T11463</code> <code class="tchip">th:T12073</code> <span class="tmore">+57 more</span></td></tr>
+<tr><td><b>numeric</b><br><span class="csub">compile_and_run · PASS-&gt;FAIL</span></td><td><span class="cpill cp-open">open</span></td><td><b>66</b> open / 66 total<span class="cbar"><i style="width:42%"></i></span></td><td><code class="tchip">numeric/should_run:CarryOverflow</code> <code class="tchip">numeric/should_run:FloatFnInverses</code> <code class="tchip">numeric/should_run:IntegerToFloat</code> <code class="tchip">numeric/should_run:NumDecimals</code> <code class="tchip">numeric/should_run:T10011</code> <code class="tchip">numeric/should_run:T10962</code> <code class="tchip">numeric/should_run:T11702</code> <code class="tchip">numeric/should_run:T12136</code> <code class="tchip">numeric/should_run:T15301</code> <code class="tchip">numeric/should_run:T17303</code> <code class="tchip">numeric/should_run:T18359</code> <code class="tchip">numeric/should_run:T18499</code> <span class="tmore">+54 more</span></td></tr>
+<tr><td><b>concurrent</b><br><span class="csub">compile_and_run · PASS-&gt;FAIL</span></td><td><span class="cpill cp-open">open</span></td><td><b>55</b> open / 55 total<span class="cbar"><i style="width:35%"></i></span></td><td><code class="tchip">concurrent/should_run:AtomicPrimops</code> <code class="tchip">concurrent/should_run:T13330</code> <code class="tchip">concurrent/should_run:T1980</code> <code class="tchip">concurrent/should_run:T2910</code> <code class="tchip">concurrent/should_run:T2910a</code> <code class="tchip">concurrent/should_run:T3279</code> <code class="tchip">concurrent/should_run:T3429</code> <code class="tchip">concurrent/should_run:T4030</code> <code class="tchip">concurrent/should_run:T5238</code> <code class="tchip">concurrent/should_run:T5421</code> <code class="tchip">concurrent/should_run:T5866</code> <code class="tchip">concurrent/should_run:T7970</code> <span class="tmore">+43 more</span></td></tr>
+<tr><td><b>deSugar</b><br><span class="csub">compile_and_run · PASS-&gt;FAIL</span></td><td><span class="cpill cp-open">open</span></td><td><b>55</b> open / 55 total<span class="cbar"><i style="width:35%"></i></span></td><td><code class="tchip">deSugar/should_run:DsLambdaCase</code> <code class="tchip">deSugar/should_run:DsMultiWayIf</code> <code class="tchip">deSugar/should_run:DsPostfixOperators</code> <code class="tchip">deSugar/should_run:DsStaticPointers</code> <code class="tchip">deSugar/should_run:DsStrict</code> <code class="tchip">deSugar/should_run:DsStrictData</code> <code class="tchip">deSugar/should_run:DsStrictLet</code> <code class="tchip">deSugar/should_run:Or5</code> <code class="tchip">deSugar/should_run:T10215</code> <code class="tchip">deSugar/should_run:T11193</code> <code class="tchip">deSugar/should_run:T11572</code> <code class="tchip">deSugar/should_run:T11601</code> <span class="tmore">+43 more</span></td></tr>
+<tr><td><b>rts</b><br><span class="csub">compile_and_run · PASS-&gt;FAIL</span></td><td><span class="cpill cp-open">open</span></td><td><b>52</b> open / 52 total<span class="cbar"><i style="width:33%"></i></span></td><td><code class="tchip">rts/T13287:T13287</code> <code class="tchip">rts/flags:T20006</code> <code class="tchip">rts/ipe/T24005:t24005</code> <code class="tchip">rts:InitEventLogging</code> <code class="tchip">rts:ListStaticPointers</code> <code class="tchip">rts:T11108</code> <code class="tchip">rts:T11829</code> <code class="tchip">rts:T13832</code> <code class="tchip">rts:T13894</code> <code class="tchip">rts:T14497</code> <code class="tchip">rts:T14497-compact</code> <code class="tchip">rts:T14900</code> <span class="tmore">+40 more</span></td></tr>
+<tr><td><b>primops</b><br><span class="csub">compile_and_run · PASS-&gt;FAIL</span></td><td><span class="cpill cp-open">open</span></td><td><b>50</b> open / 50 total<span class="cbar"><i style="width:32%"></i></span></td><td><code class="tchip">primops/should_run:ArithInt16</code> <code class="tchip">primops/should_run:ArithInt32</code> <code class="tchip">primops/should_run:ArithInt8</code> <code class="tchip">primops/should_run:ArithWord16</code> <code class="tchip">primops/should_run:ArithWord32</code> <code class="tchip">primops/should_run:ArithWord8</code> <code class="tchip">primops/should_run:CStringLength</code> <code class="tchip">primops/should_run:CmpInt16</code> <code class="tchip">primops/should_run:CmpInt32</code> <code class="tchip">primops/should_run:CmpInt8</code> <code class="tchip">primops/should_run:CmpWord16</code> <code class="tchip">primops/should_run:CmpWord32</code> <span class="tmore">+38 more</span></td></tr>
+<tr><td><b>indexed-types</b><br><span class="csub">compile_fail · PASS-&gt;FAIL</span></td><td><span class="cpill cp-open">open</span></td><td><b>49</b> open / 49 total<span class="cbar"><i style="width:31%"></i></span></td><td><code class="tchip">indexed-types/should_compile:T11361a</code> <code class="tchip">indexed-types/should_fail:BadSock</code> <code class="tchip">indexed-types/should_fail:ClosedFam4</code> <code class="tchip">indexed-types/should_fail:DerivUnsatFam</code> <code class="tchip">indexed-types/should_fail:ExpandTFs</code> <code class="tchip">indexed-types/should_fail:ExplicitForAllFams3</code> <code class="tchip">indexed-types/should_fail:ExplicitForAllFams4b</code> <code class="tchip">indexed-types/should_fail:GADTwrong1</code> <code class="tchip">indexed-types/should_fail:NoGood</code> <code class="tchip">indexed-types/should_fail:Overlap6</code> <code class="tchip">indexed-types/should_fail:Overlap7</code> <code class="tchip">indexed-types/should_fail:Overlap9</code> <span class="tmore">+37 more</span></td></tr>
+<tr><td><b>typecheck</b><br><span class="csub">compile_fail · PASS-&gt;FAIL</span></td><td><span class="cpill cp-open">open</span></td><td><b>47</b> open / 47 total<span class="cbar"><i style="width:30%"></i></span></td><td><code class="tchip">typecheck/no_skolem_info:T20232</code> <code class="tchip">typecheck/should_fail:T13909</code> <code class="tchip">typecheck/should_fail:T13983</code> <code class="tchip">typecheck/should_fail:T14000</code> <code class="tchip">typecheck/should_fail:T14048a</code> <code class="tchip">typecheck/should_fail:T14048b</code> <code class="tchip">typecheck/should_fail:T14048c</code> <code class="tchip">typecheck/should_fail:T14055</code> <code class="tchip">typecheck/should_fail:T14232</code> <code class="tchip">typecheck/should_fail:T14325</code> <code class="tchip">typecheck/should_fail:T14350</code> <code class="tchip">typecheck/should_fail:T14390</code> <span class="tmore">+35 more</span></td></tr>
+</tbody>
+</table>
+<p class="hint">+713 further clusters in testsuite-pixel-normal.json.</p>
 <p class="hint">Full machine-readable data: testsuite-pixel-normal.json · analyzer: scripts/analyze_pixel_clusters.py</p>
 </details>
 <details id="crossFacetPanel" class="card" open>
 <summary><b>Cross-Facet Differential Matrix</b> <span>2 comparisons — PASS(base) vs FAIL*(other) regressions and VM/JIT divergences</span></summary>
-<div class="cluster-facets"><b>jvm-temurin/normal vs jvm-temurin/O2</b> (base <code>matrix:18550f0b55:jvm-temurin:normal</code> vs other <code>matrix:7b48a7069a:jvm-temurin:O2</code>)<br>
-compared 10796 · diverged 1217 · identical 9579 · PASS-&gt;FAIL* <b>307</b> · FAIL*-&gt;PASS 77</div>
-<ul class="clusters">
-<li>PASS -&gt; SKIPPED — <b>286</b></li>
-<li>SKIPPED -&gt; FAIL:COMPILE_TIMEOUT — <b>238</b></li>
-<li>PASS -&gt; FAIL:COMPILE — <b>202</b></li>
-<li>FAIL:COMPILE_TIMEOUT -&gt; SKIPPED — <b>124</b></li>
-<li>PASS -&gt; FAIL — <b>104</b></li>
-<li>FAIL:COMPILE_TIMEOUT -&gt; FAIL:COMPILE — <b>74</b></li>
-</ul>
-<div><b>PASS(base)-&gt;FAIL*(other) regressions</b> (307):<span class="cluster-eg">annotations/should_fail:annfail04, annotations/should_fail:annfail05, annotations/should_fail:annfail06, cabal/pkg02:pkg02, codeGen/should_compile:T3286, cpranal/should_compile:Cpr001, deSugar/should_compile:T22719, deSugar/should_compile:T2431 (+299 more)</span></div>
-<div><b>FAIL*(base)-&gt;PASS(other) fixes</b> (77):<span class="cluster-eg">codeGen/should_compile:T10667, codeGen/should_compile:T23002, codeGen/should_compile:massive_array, corelint:T21152, dmdanal/should_compile:T20510, dmdanal/should_compile:T23398, driver/T20030/test2:T20030_test2, gadt:T23022 (+69 more)</span></div>
-<div class="cluster-facets"><b>jvm-temurin/normal vs jvm-graal/normal</b> (base <code>matrix:18550f0b55:jvm-temurin:normal</code> vs other <code>matrix:2ce50adda4:jvm-graal:normal</code>)<br>
-compared 10796 · diverged 2571 · identical 8225 · PASS-&gt;FAIL* <b>606</b> · FAIL*-&gt;PASS 26</div>
-<ul class="clusters">
-<li>FAIL:COMPILE_TIMEOUT -&gt; FAIL — <b>1341</b></li>
-<li>PASS -&gt; FAIL — <b>606</b></li>
-<li>FAIL:COMPILE -&gt; FAIL — <b>286</b></li>
-<li>SKIPPED -&gt; FAIL — <b>257</b></li>
-<li>FAIL:COMPILE_TIMEOUT -&gt; EXPECTED_BROKEN — <b>39</b></li>
-<li>FAIL:COMPILE -&gt; PASS — <b>21</b></li>
-</ul>
-<div><b>PASS(base)-&gt;FAIL*(other) regressions</b> (606):<span class="cluster-eg">default:T25775, default:T25857, default:T25914, default:T25934, default:default-fail01, default:default-fail04, default:default-fail06, dependent/should_compile:T12239 (+598 more)</span></div>
-<div><b>FAIL*(base)-&gt;PASS(other) fixes</b> (26):<span class="cluster-eg">bytecode/T25510:T25510, codeGen/should_compile:T10667, codeGen/should_compile:T23002, corelint:T21152, driver:MultiRootsErr, indexed-types/should_compile:T25657, perf/compiler:T13379, perf/compiler:T14683 (+18 more)</span></div>
+<div class="xcard">
+<div class="xhead"><b>jvm-temurin/normal vs jvm-temurin/O2</b><br><span class="xsub">base <code>matrix:18550f0b55:jvm-temurin:normal</code> vs other <code>matrix:7b48a7069a:jvm-temurin:O2</code></span></div>
+<div class="xkis"><span class="xkpi xk-reg" title="Tests passing on the base facet but failing on the other">PASS &#8594; FAIL <b>307</b></span> <span class="xkpi xk-fix" title="Tests failing on the base facet but passing on the other">FAIL &#8594; PASS <b>77</b></span> <span class="xkpi" title="Compared tests whose status differs between the facets">diverged <b>1217</b> / 10796</span></div>
+<div class="xtrans" title="Top status transitions between the facets">PASS&#8594;SKIPPED (286), SKIPPED&#8594;FAIL:COMPILE_TIMEOUT (238), PASS&#8594;FAIL:COMPILE (202), FAIL:COMPILE_TIMEOUT&#8594;SKIPPED (124), PASS&#8594;FAIL (104), FAIL:COMPILE_TIMEOUT&#8594;FAIL:COMPILE (74)</div>
+<table class="xtable">
+<thead><tr><th>Directory</th><th>Count</th><th>Sample Tests</th></tr></thead>
+<tbody>
+<tr><td><b>libraries</b></td><td><b>256</b></td><td><code class="tchip">libraries/base/tests/Concurrent:Chan002</code> <code class="tchip">libraries/base/tests/Concurrent:Chan003</code> <code class="tchip">libraries/base/tests/Concurrent:ThreadDelay001</code> <code class="tchip">libraries/base/tests/IO/T21336:T21336a</code> <code class="tchip">libraries/base/tests/IO:IOError001</code> <code class="tchip">libraries/base/tests/IO:IOError002</code> <code class="tchip">libraries/base/tests/IO:T17414</code> <code class="tchip">libraries/base/tests/IO:T2122</code> <span class="tmore">+248 more</span></td></tr>
+<tr><td><b>module</b></td><td><b>200</b></td><td><code class="tchip">module:MultiExport</code> <code class="tchip">module:T10233</code> <code class="tchip">module:T1074</code> <code class="tchip">module:T1074a</code> <code class="tchip">module:T11432</code> <code class="tchip">module:T11432a</code> <code class="tchip">module:T1148</code> <code class="tchip">module:T11970</code> <span class="tmore">+192 more</span></td></tr>
+<tr><td><b>perf</b></td><td><b>99</b></td><td><code class="tchip">perf/compiler/T18698:T18698a</code> <code class="tchip">perf/compiler/T18698:T18698b</code> <code class="tchip">perf/compiler:LargeRecord</code> <code class="tchip">perf/compiler:T10421</code> <code class="tchip">perf/compiler:T10421a</code> <code class="tchip">perf/compiler:T12227</code> <code class="tchip">perf/compiler:T12545</code> <code class="tchip">perf/compiler:T13035</code> <span class="tmore">+91 more</span></td></tr>
+<tr><td><b>simplCore</b></td><td><b>87</b></td><td><code class="tchip">simplCore/prog001:simplCore.prog001</code> <code class="tchip">simplCore/prog002:simplCore.prog002</code> <code class="tchip">simplCore/should_compile:ExposeOverloaded</code> <code class="tchip">simplCore/should_compile:OpaqueNoAbsentArgWW</code> <code class="tchip">simplCore/should_compile:OpaqueNoRebox</code> <code class="tchip">simplCore/should_compile:OpaqueNoRebox2</code> <code class="tchip">simplCore/should_compile:OpaqueNoRebox3</code> <code class="tchip">simplCore/should_compile:OpaqueNoSpecConstr</code> <span class="tmore">+79 more</span></td></tr>
+<tr><td><b>rename</b></td><td><b>82</b></td><td><code class="tchip">rename/prog001:rename.prog001</code> <code class="tchip">rename/prog002:rename.prog002</code> <code class="tchip">rename/prog003:rename.prog003</code> <code class="tchip">rename/prog004:rename.prog004</code> <code class="tchip">rename/prog005:rename.prog005</code> <code class="tchip">rename/should_compile:ExportWarnings1</code> <code class="tchip">rename/should_compile:ExportWarnings2</code> <code class="tchip">rename/should_compile:ExportWarnings3</code> <span class="tmore">+74 more</span></td></tr>
+<tr><td><b>typecheck</b></td><td><b>45</b></td><td><code class="tchip">typecheck/no_skolem_info:T20969</code> <code class="tchip">typecheck/prog001:typecheck.prog001</code> <code class="tchip">typecheck/prog002:typecheck.prog002</code> <code class="tchip">typecheck/should_compile:ClassDefaultInHsBoot</code> <code class="tchip">typecheck/should_compile:InstanceWarnings</code> <code class="tchip">typecheck/should_compile:QualifiedRecordUpdate</code> <code class="tchip">typecheck/should_compile:T10504</code> <code class="tchip">typecheck/should_compile:T11062</code> <span class="tmore">+37 more</span></td></tr>
+<tr><td><b>th</b></td><td><b>40</b></td><td><code class="tchip">th:T10697_source</code> <code class="tchip">th:T10704</code> <code class="tchip">th:T11046</code> <code class="tchip">th:T12130</code> <code class="tchip">th:T15433a</code> <code class="tchip">th:T15433b</code> <code class="tchip">th:T15783</code> <code class="tchip">th:T15815</code> <span class="tmore">+32 more</span></td></tr>
+<tr><td><b>pmcheck</b></td><td><b>37</b></td><td><code class="tchip">pmcheck/complete_sigs:Completesig03</code> <code class="tchip">pmcheck/complete_sigs:T25115</code> <code class="tchip">pmcheck/should_compile:DsIncompleteRecSel3</code> <code class="tchip">pmcheck/should_compile:T11195</code> <code class="tchip">pmcheck/should_compile:T11245</code> <code class="tchip">pmcheck/should_compile:T11276</code> <code class="tchip">pmcheck/should_compile:T11303b</code> <code class="tchip">pmcheck/should_compile:T11336b</code> <span class="tmore">+29 more</span></td></tr>
+<tr><td><b>rts</b></td><td><b>35</b></td><td><code class="tchip">rts/continuations:T23513</code> <code class="tchip">rts/continuations:cont_exn_masking</code> <code class="tchip">rts/continuations:cont_missing_prompt_err</code> <code class="tchip">rts/continuations:cont_nondet_handler</code> <code class="tchip">rts/continuations:cont_simple_shift</code> <code class="tchip">rts/flags/T17720:T17720a</code> <code class="tchip">rts/flags/T17720:T17720b</code> <code class="tchip">rts/flags/T17720:T17720c</code> <span class="tmore">+27 more</span></td></tr>
+<tr><td><b>rebindable</b></td><td><b>30</b></td><td><code class="tchip">rebindable:DoParamM</code> <code class="tchip">rebindable:DoRestrictedM</code> <code class="tchip">rebindable:RebindableFailB</code> <code class="tchip">rebindable:T10112</code> <code class="tchip">rebindable:T11216</code> <code class="tchip">rebindable:T11216A</code> <code class="tchip">rebindable:T12080</code> <code class="tchip">rebindable:T14670</code> <span class="tmore">+22 more</span></td></tr>
+<tr><td><b>safeHaskell</b></td><td><b>25</b></td><td><code class="tchip">safeHaskell/check:Check07</code> <code class="tchip">safeHaskell/check:CheckB</code> <code class="tchip">safeHaskell/flags:SafeIgnore</code> <code class="tchip">safeHaskell/overlapping:SH_Overlap10</code> <code class="tchip">safeHaskell/overlapping:SH_Overlap11</code> <code class="tchip">safeHaskell/overlapping:SH_Overlap3</code> <code class="tchip">safeHaskell/overlapping:SH_Overlap4</code> <code class="tchip">safeHaskell/overlapping:SH_Overlap8</code> <span class="tmore">+17 more</span></td></tr>
+<tr><td><b>programs</b></td><td><b>22</b></td><td><code class="tchip">programs/10queens:10queens</code> <code class="tchip">programs/andre_monad:andre_monad</code> <code class="tchip">programs/andy_cherry:andy_cherry</code> <code class="tchip">programs/fast2haskell:fast2haskell</code> <code class="tchip">programs/fun_insts:fun_insts</code> <code class="tchip">programs/galois_raytrace:galois_raytrace</code> <code class="tchip">programs/jl_defaults:jl_defaults</code> <code class="tchip">programs/joao-circular:joao-circular</code> <span class="tmore">+14 more</span></td></tr>
+</tbody>
+</table>
+<p class="hint">+45 further directories with divergences.</p>
+</div>
+<div class="xcard">
+<div class="xhead"><b>jvm-temurin/normal vs jvm-graal/normal</b><br><span class="xsub">base <code>matrix:18550f0b55:jvm-temurin:normal</code> vs other <code>matrix:2ce50adda4:jvm-graal:normal</code></span></div>
+<div class="xkis"><span class="xkpi xk-reg" title="Tests passing on the base facet but failing on the other">PASS &#8594; FAIL <b>606</b></span> <span class="xkpi xk-fix" title="Tests failing on the base facet but passing on the other">FAIL &#8594; PASS <b>26</b></span> <span class="xkpi" title="Compared tests whose status differs between the facets">diverged <b>2571</b> / 10796</span></div>
+<div class="xtrans" title="Top status transitions between the facets">FAIL:COMPILE_TIMEOUT&#8594;FAIL (1341), PASS&#8594;FAIL (606), FAIL:COMPILE&#8594;FAIL (286), SKIPPED&#8594;FAIL (257), FAIL:COMPILE_TIMEOUT&#8594;EXPECTED_BROKEN (39), FAIL:COMPILE&#8594;PASS (21)</div>
+<table class="xtable">
+<thead><tr><th>Directory</th><th>Count</th><th>Sample Tests</th></tr></thead>
+<tbody>
+<tr><td><b>libraries</b></td><td><b>270</b></td><td><code class="tchip">libraries/base/tests/Concurrent:Chan002</code> <code class="tchip">libraries/base/tests/Concurrent:Chan003</code> <code class="tchip">libraries/base/tests/Concurrent:ThreadDelay001</code> <code class="tchip">libraries/base/tests/IO/T21336:T21336a</code> <code class="tchip">libraries/base/tests/IO:IOError001</code> <code class="tchip">libraries/base/tests/IO:IOError002</code> <code class="tchip">libraries/base/tests/IO:T17414</code> <code class="tchip">libraries/base/tests/IO:T2122</code> <span class="tmore">+262 more</span></td></tr>
+<tr><td><b>typecheck</b></td><td><b>192</b></td><td><code class="tchip">typecheck/should_compile:T17343</code> <code class="tchip">typecheck/should_compile:T22141g</code> <code class="tchip">typecheck/should_compile:tc159</code> <code class="tchip">typecheck/should_fail:T13909</code> <code class="tchip">typecheck/should_fail:T13981A</code> <code class="tchip">typecheck/should_fail:T13983</code> <code class="tchip">typecheck/should_fail:T14000</code> <code class="tchip">typecheck/should_fail:T14048a</code> <span class="tmore">+184 more</span></td></tr>
+<tr><td><b>codeGen</b></td><td><b>170</b></td><td><code class="tchip">codeGen/should_compile:T10667</code> <code class="tchip">codeGen/should_compile:T23002</code> <code class="tchip">codeGen/should_compile:massive_array</code> <code class="tchip">codeGen/should_run:CCallConv</code> <code class="tchip">codeGen/should_run:CallConv</code> <code class="tchip">codeGen/should_run:CgStaticPointers</code> <code class="tchip">codeGen/should_run:CgStaticPointersNoFullLazyness</code> <code class="tchip">codeGen/should_run:CheckBoundsOK</code> <span class="tmore">+162 more</span></td></tr>
+<tr><td><b>indexed-types</b></td><td><b>146</b></td><td><code class="tchip">indexed-types/should_compile:ClassEqContext3</code> <code class="tchip">indexed-types/should_compile:ClosedFam1</code> <code class="tchip">indexed-types/should_compile:ClosedFam2</code> <code class="tchip">indexed-types/should_compile:CoTest3</code> <code class="tchip">indexed-types/should_compile:Col</code> <code class="tchip">indexed-types/should_compile:Col2</code> <code class="tchip">indexed-types/should_compile:ColGivenCheck</code> <code class="tchip">indexed-types/should_compile:ColGivenCheck2</code> <span class="tmore">+138 more</span></td></tr>
+<tr><td><b>polykinds</b></td><td><b>132</b></td><td><code class="tchip">polykinds:CuskFam</code> <code class="tchip">polykinds:Freeman</code> <code class="tchip">polykinds:KindVType</code> <code class="tchip">polykinds:MonoidsFD</code> <code class="tchip">polykinds:MonoidsTF</code> <code class="tchip">polykinds:NestedProxies</code> <code class="tchip">polykinds:PolyInstances</code> <code class="tchip">polykinds:PolyKinds01</code> <span class="tmore">+124 more</span></td></tr>
+<tr><td><b>th</b></td><td><b>120</b></td><td><code class="tchip">th/overloaded:TH_overloaded_csp</code> <code class="tchip">th/overloaded:TH_overloaded_extract</code> <code class="tchip">th/wasm:T25473</code> <code class="tchip">th:Lift_ByteArray</code> <code class="tchip">th:T10620</code> <code class="tchip">th:T10697_decided_1</code> <code class="tchip">th:T10697_decided_2</code> <code class="tchip">th:T10697_decided_3</code> <span class="tmore">+112 more</span></td></tr>
+<tr><td><b>rts</b></td><td><b>92</b></td><td><code class="tchip">rts/T13287:T13287</code> <code class="tchip">rts/T21465:T21465</code> <code class="tchip">rts/continuations:T23513</code> <code class="tchip">rts/continuations:cont_exn_masking</code> <code class="tchip">rts/continuations:cont_missing_prompt_err</code> <code class="tchip">rts/continuations:cont_nondet_handler</code> <code class="tchip">rts/continuations:cont_simple_shift</code> <code class="tchip">rts/continuations:cont_stack_overflow</code> <span class="tmore">+84 more</span></td></tr>
+<tr><td><b>simplCore</b></td><td><b>89</b></td><td><code class="tchip">simplCore/T9646:T9646</code> <code class="tchip">simplCore/should_compile:T13658</code> <code class="tchip">simplCore/should_compile:T14779a</code> <code class="tchip">simplCore/should_compile:T14779b</code> <code class="tchip">simplCore/should_compile:T15002</code> <code class="tchip">simplCore/should_compile:T20112</code> <code class="tchip">simplCore/should_compile:T21694</code> <code class="tchip">simplCore/should_fail:T7411</code> <span class="tmore">+81 more</span></td></tr>
+<tr><td><b>perf</b></td><td><b>82</b></td><td><code class="tchip">perf/compiler:InfiniteListFusion</code> <code class="tchip">perf/compiler:LookupFusion</code> <code class="tchip">perf/compiler:T12227</code> <code class="tchip">perf/compiler:T13379</code> <code class="tchip">perf/compiler:T14683</code> <code class="tchip">perf/compiler:T16473</code> <code class="tchip">perf/compiler:T16577</code> <code class="tchip">perf/compiler:T24471</code> <span class="tmore">+74 more</span></td></tr>
+<tr><td><b>simd</b></td><td><b>72</b></td><td><code class="tchip">simd/should_run:T22187</code> <code class="tchip">simd/should_run:T22187_run</code> <code class="tchip">simd/should_run:T25062_V16</code> <code class="tchip">simd/should_run:T25169</code> <code class="tchip">simd/should_run:T25455</code> <code class="tchip">simd/should_run:T25486</code> <code class="tchip">simd/should_run:T25561</code> <code class="tchip">simd/should_run:T25658</code> <span class="tmore">+64 more</span></td></tr>
+<tr><td><b>numeric</b></td><td><b>68</b></td><td><code class="tchip">numeric/should_run:CarryOverflow</code> <code class="tchip">numeric/should_run:FloatFnInverses</code> <code class="tchip">numeric/should_run:IntegerToFloat</code> <code class="tchip">numeric/should_run:NumDecimals</code> <code class="tchip">numeric/should_run:T10011</code> <code class="tchip">numeric/should_run:T10962</code> <code class="tchip">numeric/should_run:T11702</code> <code class="tchip">numeric/should_run:T12136</code> <span class="tmore">+60 more</span></td></tr>
+<tr><td><b>gadt</b></td><td><b>66</b></td><td><code class="tchip">gadt:CasePrune</code> <code class="tchip">gadt:FloatEq</code> <code class="tchip">gadt:Nilsson</code> <code class="tchip">gadt:Session</code> <code class="tchip">gadt:T1999</code> <code class="tchip">gadt:T1999a</code> <code class="tchip">gadt:T20278</code> <code class="tchip">gadt:T2040</code> <span class="tmore">+58 more</span></td></tr>
+</tbody>
+</table>
+<p class="hint">+71 further directories with divergences.</p>
+</div>
 <p class="hint">Full machine-readable data: analyzer <code>--json</code> report <code>cross_facets</code> · analyzer: scripts/analyze_pixel_clusters.py</p>
 </details>
 <nav id="bands" aria-label="Band filter"><button class="band allbands" data-band="_all_" title="Reset selection to _all_ (show all tests). Clicking the active band or pressing Escape does the same."><span class="bname">All bands</span><span class="bcount">10796</span><span class="bandbar"><i style="width:51%"></i></span></button><button class="band" data-band="1" title="01-parser-diagnostics | 730 tests | latest pass 60%"><span class="bname">01-parser-diagnostics</span><span class="bcount">730</span><span class="bandbar"><i style="width:60%"></i></span></button><button class="band" data-band="2" title="02-rename-iface | 726 tests | latest pass 50%"><span class="bname">02-rename-iface</span><span class="bcount">726</span><span class="bandbar"><i style="width:50%"></i></span></button><button class="band" data-band="3" title="03-typecheck-core | 1760 tests | latest pass 86%"><span class="bname">03-typecheck-core</span><span class="bcount">1760</span><span class="bandbar"><i style="width:86%"></i></span></button><button class="band" data-band="4" title="04-types-dependent-families | 1070 tests | latest pass 91%"><span class="bname">04-types-dependent-families</span><span class="bcount">1070</span><span class="bandbar"><i style="width:91%"></i></span></button><button class="band" data-band="5" title="05-types-data-unlifted | 630 tests | latest pass 77%"><span class="bname">05-types-data-unlifted</span><span class="bcount">630</span><span class="bandbar"><i style="width:77%"></i></span></button><button class="band" data-band="6" title="06-deriving-sugar-extensions | 747 tests | latest pass 69%"><span class="bname">06-deriving-sugar-extensions</span><span class="bcount">747</span><span class="bandbar"><i style="width:69%"></i></span></button><button class="band" data-band="7" title="07-desugar-pmcheck | 349 tests | latest pass 71%"><span class="bname">07-desugar-pmcheck</span><span class="bcount">349</span><span class="bandbar"><i style="width:71%"></i></span></button><button class="band" data-band="8" title="08-core-opt-demand | 628 tests | latest pass 40%"><span class="bname">08-core-opt-demand</span><span class="bcount">628</span><span class="bandbar"><i style="width:40%"></i></span></button><button class="band" data-band="9" title="09-stg-cmm-codegen-ir | 98 tests | latest pass 16%"><span class="bname">09-stg-cmm-codegen-ir</span><span class="bcount">98</span><span class="bandbar"><i style="width:16%"></i></span></button><button class="band" data-band="10" title="10-codegen | 295 tests | latest pass 11%"><span class="bname">10-codegen</span><span class="bcount">295</span><span class="bandbar"><i style="width:11%"></i></span></button><button class="band" data-band="11" title="11-primops-numeric-simd | 259 tests | latest pass 11%"><span class="bname">11-primops-numeric-simd</span><span class="bcount">259</span><span class="bandbar"><i style="width:11%"></i></span></button><button class="band" data-band="12" title="12-rts-exceptions-profiling | 341 tests | latest pass 1%"><span class="bname">12-rts-exceptions-profiling</span><span class="bcount">341</span><span class="bandbar"><i style="width:1%"></i></span></button><button class="band" data-band="13" title="13-concurrent-io-os | 131 tests | latest pass 0%"><span class="bname">13-concurrent-io-os</span><span class="bcount">131</span><span class="bandbar"><i style="width:0%"></i></span></button><button class="band" data-band="14" title="14-ffi-foreign-targets | 164 tests | latest pass 25%"><span class="bname">14-ffi-foreign-targets</span><span class="bcount">164</span><span class="bandbar"><i style="width:25%"></i></span></button><button class="band" data-band="15" title="15-th-ghci-plugins-interp | 1321 tests | latest pass 27%"><span class="bname">15-th-ghci-plugins-interp</span><span class="bcount">1321</span><span class="bandbar"><i style="width:27%"></i></span></button><button class="band" data-band="16" title="16-driver-packages-libraries-perf | 1547 tests | latest pass 18%"><span class="bname">16-driver-packages-libraries-perf</span><span class="bcount">1547</span><span class="bandbar"><i style="width:18%"></i></span></button></nav>
@@ -274,16 +340,14 @@ compared 10796 · diverged 2571 · identical 8225 · PASS-&gt;FAIL* <b>606</b> �
 </div>
 <div id="compWrap" style="position:relative"><svg id="compositionChart" width="100%" height="128" viewBox="0 0 960 128" role="img" aria-label="Stacked test composition over time"><line x1="36" y1="8.0" x2="952" y2="8.0" stroke="#1f2937" stroke-width="1"/><text x="2" y="8.0" font-size="9" fill="#64748b" text-anchor="start" dominant-baseline="middle">100%</text><line x1="36" y1="59.0" x2="952" y2="59.0" stroke="#1f2937" stroke-width="1"/><text x="2" y="59.0" font-size="9" fill="#64748b" text-anchor="start" dominant-baseline="middle">50%</text><line x1="36" y1="110.0" x2="952" y2="110.0" stroke="#1f2937" stroke-width="1"/><text x="2" y="110.0" font-size="9" fill="#64748b" text-anchor="start" dominant-baseline="middle">0%</text><g data-mode="bars"><line x1="265.0" y1="8" x2="265.0" y2="110" stroke="#475569" stroke-width="1" stroke-dasharray="3 3"/><clipPath id="compClip0"><rect x="126.5" y="8" width="48.0" height="102" rx="2"/></clipPath><g class="comp-bar" data-i="0" data-commit="stock-ghc-9.14.1"><title>stock-ghc-9. | Upstream GHC 9.14.1 stock runtests.py --way normal --threads 8 (darwin-3)</title><g clip-path="url(#compClip0)"><rect x="126.5" y="36.5" width="48.0" height="73.5" fill="#22c55e"/><rect x="126.5" y="29.6" width="48.0" height="6.9" fill="#ef4444"/><rect x="126.5" y="21.0" width="48.0" height="8.7" fill="#334155"/><rect x="126.5" y="8.0" width="48.0" height="13.0" fill="#0f172a"/></g><text x="150.5" y="123" font-size="9" fill="#94a3b8" text-anchor="middle">stock-ghc-9.</text></g><clipPath id="compClip1"><rect x="355.5" y="8" width="48.0" height="102" rx="2"/></clipPath><g class="comp-bar" data-i="1" data-commit="ca79117dd2"><title>ca79117dd2 | feat(rts,prof): Slice 3 multi-module CCS/-p/-xc attribution and reporting</title><g clip-path="url(#compClip1)"><rect x="355.5" y="57.2" width="48.0" height="52.8" fill="#22c55e"/><rect x="355.5" y="57.1" width="48.0" height="0.1" fill="#06b6d4"/><rect x="355.5" y="56.7" width="48.0" height="0.4" fill="#f59e0b"/><rect x="355.5" y="53.8" width="48.0" height="2.9" fill="#ef4444"/><rect x="355.5" y="46.5" width="48.0" height="7.3" fill="#f97316"/><rect x="355.5" y="35.2" width="48.0" height="11.2" fill="#ec4899"/><rect x="355.5" y="16.3" width="48.0" height="18.9" fill="#a855f7"/><rect x="355.5" y="8.0" width="48.0" height="8.3" fill="#334155"/></g><text x="379.5" y="123" font-size="9" fill="#94a3b8" text-anchor="middle">ca79117dd2</text></g><clipPath id="compClip2"><rect x="584.5" y="8" width="48.0" height="102" rx="2"/></clipPath><g class="comp-bar" data-i="2" data-commit="f57e700085"><title>f57e700085 | chore(testsuite): ingest darwin-4 jvm-temurin normal -j8 run (2nd longitudinal commit)</title><g clip-path="url(#compClip2)"><rect x="584.5" y="55.7" width="48.0" height="54.3" fill="#22c55e"/><rect x="584.5" y="55.6" width="48.0" height="0.1" fill="#06b6d4"/><rect x="584.5" y="55.2" width="48.0" height="0.4" fill="#f59e0b"/><rect x="584.5" y="52.4" width="48.0" height="2.8" fill="#ef4444"/><rect x="584.5" y="49.6" width="48.0" height="2.8" fill="#f97316"/><rect x="584.5" y="37.7" width="48.0" height="11.9" fill="#ec4899"/><rect x="584.5" y="18.7" width="48.0" height="18.9" fill="#a855f7"/><rect x="584.5" y="8.0" width="48.0" height="10.7" fill="#334155"/></g><text x="608.5" y="123" font-size="9" fill="#94a3b8" text-anchor="middle">f57e700085</text></g><clipPath id="compClip3"><rect x="813.5" y="8" width="48.0" height="102" rx="2"/></clipPath><g class="comp-bar" data-i="3" data-commit="7b48a7069a"><title>7b48a7069a | chore(audit): refresh flag-sprawl and upstream-rebase reports after Batch 31 harvest</title><g clip-path="url(#compClip3)"><rect x="813.5" y="57.7" width="48.0" height="52.3" fill="#22c55e"/><rect x="813.5" y="57.6" width="48.0" height="0.1" fill="#06b6d4"/><rect x="813.5" y="57.2" width="48.0" height="0.4" fill="#f59e0b"/><rect x="813.5" y="54.5" width="48.0" height="2.7" fill="#ef4444"/><rect x="813.5" y="48.8" width="48.0" height="5.7" fill="#f97316"/><rect x="813.5" y="35.3" width="48.0" height="13.5" fill="#ec4899"/><rect x="813.5" y="16.3" width="48.0" height="18.9" fill="#a855f7"/><rect x="813.5" y="8.0" width="48.0" height="8.3" fill="#334155"/></g><text x="837.5" y="123" font-size="9" fill="#94a3b8" text-anchor="middle">7b48a7069a</text></g></g></svg><div id="compTip" role="tooltip" style="position:fixed;display:none;z-index:40;max-width:460px;background:#0b1120;border:1px solid #475569;border-radius:8px;box-shadow:0 8px 24px rgba(0,0,0,.55);padding:10px 12px;font-size:12px;line-height:1.45;pointer-events:none;font-variant-numeric:tabular-nums"></div></div>
 </div>
-<div id="matrixWrap"><div id="rowlabels"></div><canvas id="raster"></canvas></div>
-<p class="hint">Hover any pixel or commit hash for details · Click a band to zoom · Esc to reset</p>
 <section id="unifiedMatrix" class="card">
 <h2>All Ways, All Targets — Unified Longitudinal Matrix</h2>
-<p class="hint">Every row shares the same horizontal test column: hovering a column highlights it across all way groups and reports Stock vs Temurin vs Graal for that way. Within each way the stock-ghc-oracle baseline rows pin above the dashed divider; JVM rows follow chronologically.</p>
+<p class="hint">Every row shares the same horizontal test column: hovering a column draws a hairline across all rows of that way card and reports Stock vs Temurin vs Graal for that way. Within each way the stock-ghc-oracle baseline rows pin above the dashed divider; JVM rows follow chronologically.</p>
+<div class="uzoom" role="group" aria-label="Unified matrix horizontal zoom"><button class="segbtn on" data-uzoom="1" aria-pressed="true" title="Fit every row to the card width">Fit</button> <button class="segbtn" data-uzoom="2" aria-pressed="false" title="Double horizontal width (scroll)">2x</button> <button class="segbtn" data-uzoom="4" aria-pressed="false" title="Quadruple horizontal width (scroll)">4x</button></div>
 <div class="waygroup" data-waygroup="normal">
-<div class="wayband">=== normal (-O0) ===</div>
-<div class="uframe">
-<div class="ugutter">
-<div class="urowlabel" data-commit="stock-ghc-9.14.1" data-target="stock-ghc-oracle" data-way="normal" title="stock-ghc-9. | PASS 7776 (72.0%) · first row"><span class="ulabel">stock-ghc-oracle / normal (-O0)</span> <span class="uhash">stock-ghc-9.</span> <span class="umetrics">PASS 7776 (72.0%) · first row</span><span class="usummary" hidden>SUMMARY for test run started at Thu Nov 26 16:26:03 2026 
+<div class="wayband"><span class="wayname">Normal · -O0</span><span class="wayflag">-O0</span></div>
+<div class="wayrows" data-waygroup="normal" data-zoom="1">
+<div class="urow uruler" aria-hidden="true"><div class="uleft uruler-spacer">test →</div><div class="uright uruler-bands"><span class="useg" style="flex:730 1 0" title="01-parser-diagnostics: 730 tests">parser</span><span class="useg" style="flex:726 1 0" title="02-rename-iface: 726 tests">rename</span><span class="useg" style="flex:1760 1 0" title="03-typecheck-core: 1760 tests">typecheck</span><span class="useg" style="flex:1070 1 0" title="04-types-dependent-families: 1070 tests">types</span><span class="useg" style="flex:630 1 0" title="05-types-data-unlifted: 630 tests">data</span><span class="useg" style="flex:747 1 0" title="06-deriving-sugar-extensions: 747 tests">deriving</span><span class="useg" style="flex:349 1 0" title="07-desugar-pmcheck: 349 tests">desugar</span><span class="useg" style="flex:628 1 0" title="08-core-opt-demand: 628 tests">simplCore</span><span class="useg" style="flex:98 1 0" title="09-stg-cmm-codegen-ir: 98 tests">codeGen</span><span class="useg" style="flex:295 1 0" title="10-codegen: 295 tests">codegen</span><span class="useg" style="flex:259 1 0" title="11-primops-numeric-simd: 259 tests">numeric</span><span class="useg" style="flex:341 1 0" title="12-rts-exceptions-profiling: 341 tests">rts</span><span class="useg" style="flex:131 1 0" title="13-concurrent-io-os: 131 tests">concurrent</span><span class="useg" style="flex:164 1 0" title="14-ffi-foreign-targets: 164 tests">ffi</span><span class="useg" style="flex:1321 1 0" title="15-th-ghci-plugins-interp: 1321 tests">th</span><span class="useg" style="flex:1547 1 0" title="16-driver-packages-libraries-perf: 1547 tests">driver</span></div></div><div class="urow is-stock" data-run="runtests:stock-ghc-9.14.1:normal"><div class="uleft urowlabel" data-commit="stock-ghc-9.14.1" data-target="stock-ghc-oracle" data-way="normal" data-run="runtests:stock-ghc-9.14.1:normal" title="stock-ghc-9. | PASS 7776 (72.0%) · first row"><span class="utarget ut-stock">stock</span> <span class="uhash">stock-ghc-9.</span> <span class="umetrics">PASS 7776 (72.0%)</span> <span class="udelta">first row</span> <span class="uparity">no stock baseline</span><span class="usummary" hidden>SUMMARY for test run started at Thu Nov 26 16:26:03 2026 
 0:21:59.619582 spent to go through
    10463 total tests, which gave rise to
    37327 test cases, of which
@@ -298,7 +362,7 @@ compared 10796 · diverged 2571 · identical 8225 · PASS-&gt;FAIL* <b>606</b> �
        0 unexpected passes
      647 unexpected failures
        0 unexpected stat failures
-      15 fragile tests</span></div><div class="urowlabel" data-commit="stock-ghc-9.14.1-full" data-target="stock-ghc-oracle" data-way="normal" title="stock-ghc-9. | PASS 8462 (78.4%) · +686 vs prior"><span class="ulabel">stock-ghc-oracle / normal (-O0)</span> <span class="uhash">stock-ghc-9.</span> <span class="umetrics">PASS 8462 (78.4%) · +686 vs prior</span><span class="usummary" hidden>SUMMARY for test run started at Fri Nov 27 15:11:46 2026 
+      15 fragile tests</span></div><div class="uright"><canvas class="ucanvas ucanvas1" height="1" width="10796" data-run="runtests:stock-ghc-9.14.1:normal" data-waygroup="normal"></canvas></div></div><div class="urow is-stock" data-run="runtests:stock-ghc-oracle:normal:stock-ghc-9."><div class="uleft urowlabel" data-commit="stock-ghc-9.14.1-full" data-target="stock-ghc-oracle" data-way="normal" data-run="runtests:stock-ghc-oracle:normal:stock-ghc-9." title="stock-ghc-9. | PASS 8462 (78.4%) · +686 vs prior"><span class="utarget ut-stock">stock</span> <span class="uhash">stock-ghc-9.</span> <span class="umetrics">PASS 8462 (78.4%)</span> <span class="udelta up">+686 vs prior</span> <span class="uparity">no stock baseline</span><span class="usummary" hidden>SUMMARY for test run started at Fri Nov 27 15:11:46 2026 
 0:37:14.841323 spent to go through
    10463 total tests, which gave rise to
    37327 test cases, of which
@@ -313,22 +377,18 @@ compared 10796 · diverged 2571 · identical 8225 · PASS-&gt;FAIL* <b>606</b> �
        0 unexpected passes
       74 unexpected failures
        0 unexpected stat failures
-      16 fragile tests</span></div><div class="ubasedivider uguttergap">---</div>
-<div class="urowlabel" data-commit="eb61c3980" data-target="jvm-temurin" data-way="normal" title="eb61c3980 | PASS 5729 (53.1%) · 67.0% of stock · first row"><span class="ulabel">jvm-temurin / normal (-O0)</span> <span class="uhash">eb61c3980</span> <span class="umetrics">PASS 5729 (53.1%) · 67.0% of stock · first row</span><span class="usummary" hidden></span></div><div class="urowlabel" data-commit="18550f0b55" data-target="jvm-temurin" data-way="normal" title="18550f0b55 | PASS 6042 (56.0%) · 70.7% of stock · +313 vs prior"><span class="ulabel">jvm-temurin / normal (-O0)</span> <span class="uhash">18550f0b55</span> <span class="umetrics">PASS 6042 (56.0%) · 70.7% of stock · +313 vs prior</span><span class="usummary" hidden>OVERALL SUMMARY for test run started at 2026-11-27T03:59:59Z
+      16 fragile tests</span></div><div class="uright"><canvas class="ucanvas ucanvas1" height="1" width="10796" data-run="runtests:stock-ghc-oracle:normal:stock-ghc-9." data-waygroup="normal"></canvas></div></div><div class="urow ubasedivider" aria-hidden="true"><div class="uleft"></div><div class="uright"><div class="udash"></div></div></div><div class="urow" data-run="matrix:eb61c3980:jvm-temurin:normal"><div class="uleft urowlabel" data-commit="eb61c3980" data-target="jvm-temurin" data-way="normal" data-run="matrix:eb61c3980:jvm-temurin:normal" title="eb61c3980 | PASS 5729 (53.1%) · 67.0% of stock · first row"><span class="utarget ut-temurin">temurin</span> <span class="uhash">eb61c3980</span> <span class="umetrics">PASS 5729 (53.1%)</span> <span class="udelta">first row</span> <span class="uparity">67.0% of stock</span><span class="usummary" hidden></span></div><div class="uright"><canvas class="ucanvas ucanvas1" height="1" width="10796" data-run="matrix:eb61c3980:jvm-temurin:normal" data-waygroup="normal"></canvas></div></div><div class="urow" data-run="matrix:18550f0b55:jvm-temurin:normal"><div class="uleft urowlabel" data-commit="18550f0b55" data-target="jvm-temurin" data-way="normal" data-run="matrix:18550f0b55:jvm-temurin:normal" title="18550f0b55 | PASS 6042 (56.0%) · 70.7% of stock · +313 vs prior"><span class="utarget ut-temurin">temurin</span> <span class="uhash">18550f0b55</span> <span class="umetrics">PASS 6042 (56.0%)</span> <span class="udelta up">+313 vs prior</span> <span class="uparity">70.7% of stock</span><span class="usummary" hidden>OVERALL SUMMARY for test run started at 2026-11-27T03:59:59Z
   target: jvm-temurin  way: normal  commit: 18550f0b55
   10796 total tests: 6042 passed, 15 unexpected passes, 48 expected failures, 1985 unexpected failures (307 compile failures, 1383 timeouts), 2004 blocked, 702 skipped
-  elapsed: 14965.5s  jobs: 8</span></div><div class="urowlabel" data-commit="2ce50adda4" data-target="jvm-graal" data-way="normal" title="2ce50adda4 | PASS 5471 (50.7%) · 63.9% of stock · first row"><span class="ulabel">jvm-graal / normal (-O0)</span> <span class="uhash">2ce50adda4</span> <span class="umetrics">PASS 5471 (50.7%) · 63.9% of stock · first row</span><span class="usummary" hidden>OVERALL SUMMARY for test run started at 2026-11-27T12:46:50Z
+  elapsed: 14965.5s  jobs: 8</span></div><div class="uright"><canvas class="ucanvas ucanvas1" height="1" width="10796" data-run="matrix:18550f0b55:jvm-temurin:normal" data-waygroup="normal"></canvas></div></div><div class="urow" data-run="matrix:2ce50adda4:jvm-graal:normal"><div class="uleft urowlabel" data-commit="2ce50adda4" data-target="jvm-graal" data-way="normal" data-run="matrix:2ce50adda4:jvm-graal:normal" title="2ce50adda4 | PASS 5471 (50.7%) · 63.9% of stock · first row"><span class="utarget ut-graal">graal</span> <span class="uhash">2ce50adda4</span> <span class="umetrics">PASS 5471 (50.7%)</span> <span class="udelta">first row</span> <span class="uparity">63.9% of stock</span><span class="usummary" hidden>OVERALL SUMMARY for test run started at 2026-11-27T12:46:50Z
   target: jvm-graal  way: normal  commit: 2ce50adda4
   10796 total tests: 5471 passed, 13 unexpected passes, 45 expected failures, 2832 unexpected failures (282 compile failures, 2264 timeouts), 2004 blocked, 431 skipped
-  elapsed: 42179.7s  jobs: 4</span></div></div>
-<canvas class="ucanvas" data-waygroup="normal"></canvas>
-</div>
+  elapsed: 42179.7s  jobs: 4</span></div><div class="uright"><canvas class="ucanvas ucanvas1" height="1" width="10796" data-run="matrix:2ce50adda4:jvm-graal:normal" data-waygroup="normal"></canvas></div></div></div>
 </div>
 <div class="waygroup" data-waygroup="opt">
-<div class="wayband">=== opt / optasm (-O1) ===</div>
-<div class="uframe">
-<div class="ugutter">
-<div class="urowlabel" data-commit="stock-ghc-9.14.1-optasm" data-target="stock-ghc-oracle" data-way="optasm" title="stock-ghc-9. | PASS 5085 (47.1%) · first row"><span class="ulabel">stock-ghc-oracle / optasm (-O1)</span> <span class="uhash">stock-ghc-9.</span> <span class="umetrics">PASS 5085 (47.1%) · first row</span><span class="usummary" hidden>SUMMARY for test run started at Fri Nov 27 17:43:22 2026 
+<div class="wayband"><span class="wayname">Opt / Optasm · -O1</span><span class="wayflag">-O1</span></div>
+<div class="wayrows" data-waygroup="opt" data-zoom="1">
+<div class="urow uruler" aria-hidden="true"><div class="uleft uruler-spacer">test →</div><div class="uright uruler-bands"><span class="useg" style="flex:730 1 0" title="01-parser-diagnostics: 730 tests">parser</span><span class="useg" style="flex:726 1 0" title="02-rename-iface: 726 tests">rename</span><span class="useg" style="flex:1760 1 0" title="03-typecheck-core: 1760 tests">typecheck</span><span class="useg" style="flex:1070 1 0" title="04-types-dependent-families: 1070 tests">types</span><span class="useg" style="flex:630 1 0" title="05-types-data-unlifted: 630 tests">data</span><span class="useg" style="flex:747 1 0" title="06-deriving-sugar-extensions: 747 tests">deriving</span><span class="useg" style="flex:349 1 0" title="07-desugar-pmcheck: 349 tests">desugar</span><span class="useg" style="flex:628 1 0" title="08-core-opt-demand: 628 tests">simplCore</span><span class="useg" style="flex:98 1 0" title="09-stg-cmm-codegen-ir: 98 tests">codeGen</span><span class="useg" style="flex:295 1 0" title="10-codegen: 295 tests">codegen</span><span class="useg" style="flex:259 1 0" title="11-primops-numeric-simd: 259 tests">numeric</span><span class="useg" style="flex:341 1 0" title="12-rts-exceptions-profiling: 341 tests">rts</span><span class="useg" style="flex:131 1 0" title="13-concurrent-io-os: 131 tests">concurrent</span><span class="useg" style="flex:164 1 0" title="14-ffi-foreign-targets: 164 tests">ffi</span><span class="useg" style="flex:1321 1 0" title="15-th-ghci-plugins-interp: 1321 tests">th</span><span class="useg" style="flex:1547 1 0" title="16-driver-packages-libraries-perf: 1547 tests">driver</span></div></div><div class="urow is-stock" data-run="runtests:stock-ghc-oracle:optasm:stock-ghc-9."><div class="uleft urowlabel" data-commit="stock-ghc-9.14.1-optasm" data-target="stock-ghc-oracle" data-way="optasm" data-run="runtests:stock-ghc-oracle:optasm:stock-ghc-9." title="stock-ghc-9. | PASS 5085 (47.1%) · first row"><span class="utarget ut-stock">stock</span> <span class="uhash">stock-ghc-9.</span> <span class="umetrics">PASS 5085 (47.1%)</span> <span class="udelta">first row</span> <span class="uparity">no stock baseline</span><span class="usummary" hidden>SUMMARY for test run started at Fri Nov 27 17:43:22 2026 
 0:51:57.337080 spent to go through
    10463 total tests, which gave rise to
    37327 test cases, of which
@@ -343,33 +403,30 @@ compared 10796 · diverged 2571 · identical 8225 · PASS-&gt;FAIL* <b>606</b> �
        2 unexpected passes
       86 unexpected failures
        0 unexpected stat failures
-      15 fragile tests</span></div><div class="ubasedivider uguttergap">---</div>
-<div class="urowlabel" data-commit="64e2d170f" data-target="jvm-temurin" data-way="optasm" title="64e2d170f | PASS 5488 (50.8%) · 53.5% of stock · first row"><span class="ulabel">jvm-temurin / opt (-O1)</span> <span class="uhash">64e2d170f</span> <span class="umetrics">PASS 5488 (50.8%) · 53.5% of stock · first row</span><span class="usummary" hidden></span></div><div class="urowlabel" data-commit="5bcaed6c36" data-target="jvm-temurin" data-way="optasm" title="5bcaed6c36 | PASS 5837 (54.1%) · 59.3% of stock · +349 vs prior"><span class="ulabel">jvm-temurin / opt (-O1)</span> <span class="uhash">5bcaed6c36</span> <span class="umetrics">PASS 5837 (54.1%) · 59.3% of stock · +349 vs prior</span><span class="usummary" hidden>OVERALL SUMMARY for test run started at 2026-11-27T06:17:08Z
+      15 fragile tests</span></div><div class="uright"><canvas class="ucanvas ucanvas1" height="1" width="10796" data-run="runtests:stock-ghc-oracle:optasm:stock-ghc-9." data-waygroup="opt"></canvas></div></div><div class="urow ubasedivider" aria-hidden="true"><div class="uleft"></div><div class="uright"><div class="udash"></div></div></div><div class="urow" data-run="matrix:64e2d170f:jvm-temurin:optasm"><div class="uleft urowlabel" data-commit="64e2d170f" data-target="jvm-temurin" data-way="optasm" data-run="matrix:64e2d170f:jvm-temurin:optasm" title="64e2d170f | PASS 5488 (50.8%) · 53.5% of stock · first row"><span class="utarget ut-temurin">temurin</span> <span class="uhash">64e2d170f</span> <span class="umetrics">PASS 5488 (50.8%)</span> <span class="udelta">first row</span> <span class="uparity">53.5% of stock</span><span class="usummary" hidden></span></div><div class="uright"><canvas class="ucanvas ucanvas1" height="1" width="10796" data-run="matrix:64e2d170f:jvm-temurin:optasm" data-waygroup="opt"></canvas></div></div><div class="urow" data-run="matrix:5bcaed6c36:jvm-temurin:optasm"><div class="uleft urowlabel" data-commit="5bcaed6c36" data-target="jvm-temurin" data-way="optasm" data-run="matrix:5bcaed6c36:jvm-temurin:optasm" title="5bcaed6c36 | PASS 5837 (54.1%) · 59.3% of stock · +349 vs prior"><span class="utarget ut-temurin">temurin</span> <span class="uhash">5bcaed6c36</span> <span class="umetrics">PASS 5837 (54.1%)</span> <span class="udelta up">+349 vs prior</span> <span class="uparity">59.3% of stock</span><span class="usummary" hidden>OVERALL SUMMARY for test run started at 2026-11-27T06:17:08Z
   target: jvm-temurin  way: optasm  commit: 5bcaed6c36
   10796 total tests: 5837 passed, 12 unexpected passes, 45 expected failures, 2146 unexpected failures (277 compile failures, 1537 timeouts), 2004 blocked, 752 skipped
-  elapsed: 16685.4s  jobs: 8</span></div></div>
-<canvas class="ucanvas" data-waygroup="opt"></canvas>
-</div>
+  elapsed: 16685.4s  jobs: 8</span></div><div class="uright"><canvas class="ucanvas ucanvas1" height="1" width="10796" data-run="matrix:5bcaed6c36:jvm-temurin:optasm" data-waygroup="opt"></canvas></div></div></div>
 </div>
 <div class="waygroup" data-waygroup="O2">
-<div class="wayband">=== O2 (-O2) ===</div>
-<div class="uframe">
-<div class="ugutter">
-<div class="ustock-missing">stock-ghc-oracle / O2 — not yet ingested</div>
-<div class="ubasedivider uguttergap">---</div>
-<div class="urowlabel" data-commit="ca79117dd2" data-target="jvm-temurin" data-way="O2" title="ca79117dd2 | PASS 5589 (51.8%) · first row"><span class="ulabel">jvm-temurin / O2 (-O2)</span> <span class="uhash">ca79117dd2</span> <span class="umetrics">PASS 5589 (51.8%) · first row</span><span class="usummary" hidden>OVERALL SUMMARY for test run started at 2026-11-26T23:32:40Z
+<div class="wayband"><span class="wayname">O2 · -O2</span><span class="wayflag">-O2</span></div>
+<div class="wayrows" data-waygroup="O2" data-zoom="1">
+<div class="urow uruler" aria-hidden="true"><div class="uleft uruler-spacer">test →</div><div class="uright uruler-bands"><span class="useg" style="flex:730 1 0" title="01-parser-diagnostics: 730 tests">parser</span><span class="useg" style="flex:726 1 0" title="02-rename-iface: 726 tests">rename</span><span class="useg" style="flex:1760 1 0" title="03-typecheck-core: 1760 tests">typecheck</span><span class="useg" style="flex:1070 1 0" title="04-types-dependent-families: 1070 tests">types</span><span class="useg" style="flex:630 1 0" title="05-types-data-unlifted: 630 tests">data</span><span class="useg" style="flex:747 1 0" title="06-deriving-sugar-extensions: 747 tests">deriving</span><span class="useg" style="flex:349 1 0" title="07-desugar-pmcheck: 349 tests">desugar</span><span class="useg" style="flex:628 1 0" title="08-core-opt-demand: 628 tests">simplCore</span><span class="useg" style="flex:98 1 0" title="09-stg-cmm-codegen-ir: 98 tests">codeGen</span><span class="useg" style="flex:295 1 0" title="10-codegen: 295 tests">codegen</span><span class="useg" style="flex:259 1 0" title="11-primops-numeric-simd: 259 tests">numeric</span><span class="useg" style="flex:341 1 0" title="12-rts-exceptions-profiling: 341 tests">rts</span><span class="useg" style="flex:131 1 0" title="13-concurrent-io-os: 131 tests">concurrent</span><span class="useg" style="flex:164 1 0" title="14-ffi-foreign-targets: 164 tests">ffi</span><span class="useg" style="flex:1321 1 0" title="15-th-ghci-plugins-interp: 1321 tests">th</span><span class="useg" style="flex:1547 1 0" title="16-driver-packages-libraries-perf: 1547 tests">driver</span></div></div><div class="urow ustock-missing" data-stock="missing"><div class="uleft urowlabel"><span class="utarget ut-none">stock-ghc-oracle / O2</span> <span class="umuted">not yet ingested — awaiting stock baseline</span></div><div class="uright"><div class="uawait" title="No stock-ghc-oracle run ingested for this way yet">awaiting stock baseline</div></div></div><div class="urow ubasedivider" aria-hidden="true"><div class="uleft"></div><div class="uright"><div class="udash"></div></div></div><div class="urow" data-run="matrix:ca79117dd2:jvm-temurin:O2"><div class="uleft urowlabel" data-commit="ca79117dd2" data-target="jvm-temurin" data-way="O2" data-run="matrix:ca79117dd2:jvm-temurin:O2" title="ca79117dd2 | PASS 5589 (51.8%) · first row"><span class="utarget ut-temurin">temurin</span> <span class="uhash">ca79117dd2</span> <span class="umetrics">PASS 5589 (51.8%)</span> <span class="udelta">first row</span> <span class="uparity">no stock baseline</span><span class="usummary" hidden>OVERALL SUMMARY for test run started at 2026-11-26T23:32:40Z
   target: jvm-temurin  way: O2  commit: ca79117dd2
-  10796 total tests: 5589 passed, 11 unexpected passes, 46 expected failures, 2266 unexpected failures (769 compile failures, 1190 timeouts), 2004 blocked, 880 skipped</span></div><div class="urowlabel" data-commit="f57e700085" data-target="jvm-temurin" data-way="O2" title="f57e700085 | PASS 5745 (53.2%) · +156 vs prior"><span class="ulabel">jvm-temurin / O2 (-O2)</span> <span class="uhash">f57e700085</span> <span class="umetrics">PASS 5745 (53.2%) · +156 vs prior</span><span class="usummary" hidden>OVERALL SUMMARY for test run started at 2026-11-27T07:45:31Z
+  10796 total tests: 5589 passed, 11 unexpected passes, 46 expected failures, 2266 unexpected failures (769 compile failures, 1190 timeouts), 2004 blocked, 880 skipped</span></div><div class="uright"><canvas class="ucanvas ucanvas1" height="1" width="10796" data-run="matrix:ca79117dd2:jvm-temurin:O2" data-waygroup="O2"></canvas></div></div><div class="urow" data-run="matrix:f57e700085:jvm-temurin:O2"><div class="uleft urowlabel" data-commit="f57e700085" data-target="jvm-temurin" data-way="O2" data-run="matrix:f57e700085:jvm-temurin:O2" title="f57e700085 | PASS 5745 (53.2%) · +156 vs prior"><span class="utarget ut-temurin">temurin</span> <span class="uhash">f57e700085</span> <span class="umetrics">PASS 5745 (53.2%)</span> <span class="udelta up">+156 vs prior</span> <span class="uparity">no stock baseline</span><span class="usummary" hidden>OVERALL SUMMARY for test run started at 2026-11-27T07:45:31Z
   target: jvm-temurin  way: O2  commit: f57e700085
   10796 total tests: 5745 passed, 11 unexpected passes, 43 expected failures, 1856 unexpected failures (298 compile failures, 1258 timeouts), 2004 blocked, 1137 skipped
-  elapsed: 13321.4s  jobs: 8</span></div><div class="urowlabel" data-commit="7b48a7069a" data-target="jvm-temurin" data-way="O2" title="7b48a7069a | PASS 5535 (51.3%) · -210 vs prior"><span class="ulabel">jvm-temurin / O2 (-O2)</span> <span class="uhash">7b48a7069a</span> <span class="umetrics">PASS 5535 (51.3%) · -210 vs prior</span><span class="usummary" hidden>OVERALL SUMMARY for test run started at 2026-11-27T21:46:02Z
+  elapsed: 13321.4s  jobs: 8</span></div><div class="uright"><canvas class="ucanvas ucanvas1" height="1" width="10796" data-run="matrix:f57e700085:jvm-temurin:O2" data-waygroup="O2"></canvas></div></div><div class="urow" data-run="matrix:7b48a7069a:jvm-temurin:O2"><div class="uleft urowlabel" data-commit="7b48a7069a" data-target="jvm-temurin" data-way="O2" data-run="matrix:7b48a7069a:jvm-temurin:O2" title="7b48a7069a | PASS 5535 (51.3%) · -210 vs prior"><span class="utarget ut-temurin">temurin</span> <span class="uhash">7b48a7069a</span> <span class="umetrics">PASS 5535 (51.3%)</span> <span class="udelta down">-210 vs prior</span> <span class="uparity">no stock baseline</span><span class="usummary" hidden>OVERALL SUMMARY for test run started at 2026-11-27T21:46:02Z
   target: jvm-temurin  way: O2  commit: 7b48a7069a
   10796 total tests: 5535 passed, 11 unexpected passes, 45 expected failures, 2320 unexpected failures (607 compile failures, 1429 timeouts), 2004 blocked, 881 skipped
-  elapsed: 25312.4s  jobs: 4</span></div></div>
-<canvas class="ucanvas" data-waygroup="O2"></canvas>
-</div>
+  elapsed: 25312.4s  jobs: 4</span></div><div class="uright"><canvas class="ucanvas ucanvas1" height="1" width="10796" data-run="matrix:7b48a7069a:jvm-temurin:O2" data-waygroup="O2"></canvas></div></div></div>
 </div>
 </section>
+<details id="legacyFacet" class="card">
+<summary><b>Single-Facet Matrix</b> <span>legacy per-facet view (kept for drilldown; the unified matrix above is the primary visual)</span></summary>
+<div id="matrixWrap"><div id="rowlabels"></div><canvas id="raster"></canvas></div>
+<p class="hint">Hover any pixel or commit hash for details · Click a band to zoom · Esc to reset</p>
+</details>
 <div id="tip" role="tooltip"></div>
 </div>
 <script>
@@ -1201,10 +1258,10 @@ function wayGroupKey(w) {
   return w;
 }
 function wayGroupTitle(k) {
-  if (k === 'normal') return '=== normal (-O0) ===';
-  if (k === 'opt') return '=== opt / optasm (-O1) ===';
-  if (k === 'O2') return '=== O2 (-O2) ===';
-  return '=== ' + k + ' ===';
+  if (k === 'normal') return 'Normal \u00b7 -O0';
+  if (k === 'opt') return 'Opt / Optasm \u00b7 -O1';
+  if (k === 'O2') return 'O2 \u00b7 -O2';
+  return k;
 }
 const U_WAY_ORDER = ['normal', 'opt', 'O2'];
 const U_GAP = 6;
@@ -1258,75 +1315,40 @@ function uFillToRgb(fill, ch) {
   return uParseHex(fill);
 }
 function uRowCount(g) { return g.rows.length; }
+function uRunStockOutcomes(g) {
+  const stock = uGroupStock(g.rows);
+  return stock ? stock.outcomes : null;
+}
+function paintURow(cv, stockOut) {
+  const W = cols.length;
+  if (!W) return;
+  const list = runs.filter(r => r.run_id === cv.getAttribute('data-run'));
+  if (!list.length) return;
+  const run = list[0];
+  if (cv.width !== W) cv.width = W;
+  const ctx = cv.getContext('2d');
+  ctx.imageSmoothingEnabled = false;
+  const isJvm = run.target !== STOCK_TARGET;
+  const img = ctx.createImageData(W, 1);
+  for (let x = 0; x < W; x++) {
+    const ch = run.outcomes[String(x)] || 'N';
+    const sch = stockOut ? (stockOut[String(x)] || 'N') : null;
+    const rgb = uFillToRgb(uCellFill(ch, sch, isJvm), ch);
+    img.data[x * 4] = rgb[0]; img.data[x * 4 + 1] = rgb[1];
+    img.data[x * 4 + 2] = rgb[2]; img.data[x * 4 + 3] = 255;
+  }
+  ctx.putImageData(img, 0, 0);
+  if (uhoverX >= 0 && uhoverX < W &&
+      uhoverKey === cv.getAttribute('data-waygroup')) {
+    ctx.fillStyle = 'rgba(226,232,240,0.85)';
+    ctx.fillRect(uhoverX, 0, 1, 1);
+  }
+}
 function drawUnified(g) {
   const wrap = document.querySelector('.waygroup[data-waygroup="' + g.key + '"]');
   if (!wrap) return;
-  const cv2 = wrap.querySelector('.ucanvas');
-  const gut = wrap.querySelector('.ugutter');
-  if (!cv2) return;
-  const W = cols.length, H = uRowCount(g);
-  if (!W || !H) return;
-  const rowH = rowHeightFor(H);
-  const nStock = g.rows.filter(r => r.target === STOCK_TARGET).length;
-  const off = document.createElement('canvas');
-  off.width = W; off.height = H;
-  const octx = off.getContext('2d');
-  const img = octx.createImageData(W, H);
-  const stock = uGroupStock(g.rows);
-  const stockOut = stock ? stock.outcomes : null;
-  for (let y = 0; y < H; y++) {
-    const row = g.rows[y];
-    const isJvm = row.target !== STOCK_TARGET;
-    for (let x = 0; x < W; x++) {
-      const ch = row.outcomes[String(x)] || 'N';
-      const sch = stockOut ? (stockOut[String(x)] || 'N') : null;
-      const rgb = uFillToRgb(uCellFill(ch, sch, isJvm), ch);
-      const o = (y * W + x) * 4;
-      img.data[o] = rgb[0]; img.data[o + 1] = rgb[1]; img.data[o + 2] = rgb[2];
-      img.data[o + 3] = 255;
-    }
-  }
-  octx.putImageData(img, 0, 0);
-  const ctx2 = cv2.getContext('2d');
-  ctx2.imageSmoothingEnabled = false;
-  const vw = W;
-  cv2.width = Math.min(vw, 1600);
-  cv2.height = rowH * H + (nStock > 0 && nStock < H ? U_GAP : 0);
-  ctx2.fillStyle = '#0b1120';
-  ctx2.fillRect(0, 0, cv2.width, cv2.height);
-  const topH = rowH * nStock;
-  if (nStock > 0) {
-    ctx2.drawImage(off, 0, 0, W, nStock, 0, 0, cv2.width, topH);
-    if (nStock < H) {
-      ctx2.fillStyle = '#1f2937';
-      ctx2.fillRect(0, topH, cv2.width, U_GAP);
-      ctx2.fillStyle = '#475569';
-      for (let dx = 0; dx < cv2.width; dx += 6) ctx2.fillRect(dx, topH + (U_GAP / 2 | 0), 3, 1);
-    }
-  }
-  const restY = topH + ((nStock > 0 && nStock < H) ? U_GAP : 0);
-  if (nStock < H) {
-    ctx2.drawImage(off, 0, nStock, W, H - nStock, 0, restY, cv2.width, rowH * (H - nStock));
-  }
-  ctx2.fillStyle = 'rgba(148,163,184,0.20)';
-  for (let k = 1; k < H; k++) {
-    const yy = (k <= nStock) ? k * rowH - 1 : restY + (k - nStock) * rowH - 1;
-    ctx2.fillRect(0, yy, cv2.width, 1);
-  }
-  if (uhoverX >= 0 && uhoverX < W) {
-    const cx = Math.floor(uhoverX / W * cv2.width);
-    const cw = Math.max(1, Math.floor(cv2.width / W));
-    ctx2.fillStyle = 'rgba(226,232,240,0.16)';
-    ctx2.fillRect(cx, 0, cw, cv2.height);
-  }
-  if (gut) {
-    const labels = gut.querySelectorAll('.urowlabel');
-    labels.forEach(el => { el.style.height = rowH + 'px'; el.style.lineHeight = rowH + 'px'; });
-    const miss = gut.querySelector('.ustock-missing');
-    if (miss) { miss.style.height = rowH + 'px'; miss.style.lineHeight = rowH + 'px'; }
-    const gap = gut.querySelector('.uguttergap');
-    if (gap) { gap.style.height = U_GAP + 'px'; gap.style.lineHeight = U_GAP + 'px'; }
-  }
+  const stockOut = uRunStockOutcomes(g);
+  wrap.querySelectorAll('.ucanvas1').forEach(cv => paintURow(cv, stockOut));
 }
 function redrawUnified() { unifiedGroups().forEach(drawUnified); }
 function uStatusLine(g, x) {
@@ -1346,6 +1368,20 @@ function uStatusLine(g, x) {
   return '<div class="tip-head"><span class="tip-test">' + esc(id) + '</span></div>' +
     '<div class="tip-row"><span>way</span><b>' + esc(wayGroupTitle(g.key)) + '</b></div>' + bits;
 }
+let uhoverKey = null;
+let uZoom = 1;
+function applyUZoom() {
+  document.querySelectorAll('.ucanvas1').forEach(cv => {
+    cv.style.width = (uZoom === 1) ? '100%' : (uZoom * 100) + '%';
+  });
+  document.querySelectorAll('.wayrows').forEach(w =>
+    w.setAttribute('data-zoom', String(uZoom)));
+  document.querySelectorAll('[data-uzoom]').forEach(b => {
+    const on = String(uZoom) === b.getAttribute('data-uzoom');
+    b.classList.toggle('on', on);
+    b.setAttribute('aria-pressed', String(on));
+  });
+}
 function wireUnified() {
   const all = document.getElementById('modeAll'), df = document.getElementById('modeDiff');
   function setMode(m) {
@@ -1356,27 +1392,34 @@ function wireUnified() {
   }
   if (all) all.onclick = () => setMode('all');
   if (df) df.onclick = () => setMode('diff');
+  document.querySelectorAll('[data-uzoom]').forEach(b => {
+    b.onclick = () => {
+      uZoom = parseInt(b.getAttribute('data-uzoom'), 10) || 1;
+      applyUZoom();
+    };
+  });
+  applyUZoom();
   unifiedGroups().forEach(g => {
     const wrap = document.querySelector('.waygroup[data-waygroup="' + g.key + '"]');
     if (!wrap) return;
-    const cv2 = wrap.querySelector('.ucanvas');
-    if (!cv2) return;
-    cv2.addEventListener('mousemove', (ev) => {
-      const r = cv2.getBoundingClientRect();
-      const px = (ev.clientX - r.left) * (cv2.width / Math.max(r.width, 1));
-      const x = Math.floor(px / Math.max(cv2.width, 1) * cols.length);
-      if (x < 0 || x >= cols.length) { hideTip(); return; }
-      uhoverX = x;
-      redrawUnified();
-      showTip(uStatusLine(g, x), ev.clientX, ev.clientY);
+    wrap.querySelectorAll('.ucanvas1').forEach(cv => {
+      cv.addEventListener('mousemove', (ev) => {
+        const r = cv.getBoundingClientRect();
+        const x = Math.floor((ev.clientX - r.left) / Math.max(r.width, 1) * cols.length);
+        if (x < 0 || x >= cols.length) { hideTip(); return; }
+        uhoverX = x;
+        uhoverKey = g.key;
+        redrawUnified();
+        showTip(uStatusLine(g, x), ev.clientX, ev.clientY);
+      });
+      cv.addEventListener('mouseleave', () => {
+        uhoverX = -1;
+        uhoverKey = null;
+        redrawUnified();
+        hideTip();
+      });
     });
-    cv2.addEventListener('mouseleave', () => {
-      uhoverX = -1;
-      redrawUnified();
-      hideTip();
-    });
-    const gut = wrap.querySelector('.ugutter');
-    if (gut) gut.querySelectorAll('.urowlabel').forEach(el => {
+    wrap.querySelectorAll('.urowlabel').forEach(el => {
       el.addEventListener('mousemove', (ev) => {
         const pre = el.querySelector('.usummary');
         showTip('<div class="tip-head"><span class="tip-test">' +
