@@ -9,6 +9,12 @@ make target names (``check-arm32-ncg``), build artifact names
 (``arm32-ncg-check``, ``declscc-multitarget-check``), runtime log prefixes,
 temp-dir names, and the out-of-scope ``patches/ghc-9.14-arm32-ncg/`` series
 are exempt -- only real path references are stale.
+
+Wave-1 ``qual-consolidation`` Slice 7 addendum: the unified ``arm32/``
+home itself is folded into ``native-hs/codegen/`` (the NCG home), so
+the ``ARM32_MEMBERS`` pin below tracks the unified ``codegen/`` home
+with stable module names, and the retired ``arm32/`` island directory
+is gone.
 """
 from __future__ import annotations
 
@@ -110,7 +116,7 @@ class Arm32DeclsccIslandFoldTests(unittest.TestCase):
 
     def test_unified_directories_present(self) -> None:
         expected = (
-            ("arm32", ARM32_MEMBERS, 32),
+            ("codegen", ARM32_MEMBERS, 32),
             ("declscc", DECLSCC_MEMBERS, 14),
         )
         for dirname, members, count in expected:

@@ -20,9 +20,9 @@
 -- scripts\/remote_ssh.sh aarch64-darwin-3.lan -- \\
 --   \/nix\/store\/yvg3dxx4hl7dn6r0m4vxzvgdw80zngyi-ghc-jvm-native-oracle-9.14\/bin\/ghc \\
 --   -O1 -Wall -Werror \\
---   -inative-hs\/arm32 \\
+--   -inative-hs\/codegen \\
 --   -inative-hs\/codegen -inative-hs\/mstg \\
---   --make native-hs\/arm32\/Arm32ElfSimRunner.hs \\
+--   --make native-hs\/codegen\/Arm32ElfSimRunner.hs \\
 --   -outputdir \/tmp\/arm32sim-obj -o \/tmp\/arm32sim.o -c
 -- @
 module Arm32ElfSimRunner

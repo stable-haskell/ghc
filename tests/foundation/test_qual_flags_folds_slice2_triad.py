@@ -25,7 +25,10 @@ registry work for this lane is therefore ground-truth regeneration
 ``native-hs`` island moves in this lane: the umbrella is pinned by the
 unified-GHC triad (later folded into ``native-hs/mstg/`` by Wave-1
 ``qual-folds`` Slice 6; the live-island list below tracks the unified
-home), and ``arm32``/``frontend-tools`` keep live Makefile targets.
+home), ``arm32`` keeps live Makefile targets (later folded into
+``native-hs/codegen/`` by Wave-1 ``qual-consolidation`` Slice 7; the
+live-island list below tracks the unified home), and
+``frontend-tools`` keeps live Makefile targets.
 
 Fragment-built vocabulary: no single source line forms an exact leaf
 literal, so this module contributes zero live-registry rows itself.
@@ -35,9 +38,9 @@ stays live in production, every genuine knob stays operable, and the
 registry summary stays internally consistent.
 
 Positive (+): the live islands (umbrella in its Slice 6 ``mstg/``
-home, arm32, frontend-tools) stay present with their Makefile entry
-points wired, and the umbrella Cabal surface keeps re-exporting the
-unified hierarchy.
+home, arm32 in its Slice 7 ``codegen/`` home, frontend-tools) stay
+present with their Makefile entry points wired, and the umbrella Cabal
+surface keeps re-exporting the unified hierarchy.
 
 Negative (-): every ``retire-dead`` row keeps zero production reads with
 no dangling defining file; the documented never-read gate token stays
@@ -86,9 +89,9 @@ LIVE_ISLAND_FILES = (
     "native-hs/mstg/GhcJvmUmbrella.hs",
     "native-hs/mstg/GhcJvmUmbrellaCheck.hs",
     "native-hs/mstg/ghc-jvm-umbrella.cabal",
-    "native-hs/arm32/Arm32NcgCheck.hs",
-    "native-hs/arm32/Arm32DirectCompilerMain.hs",
-    "native-hs/arm32/Arm32DirectCodegenCheck.hs",
+    "native-hs/codegen/Arm32NcgCheck.hs",
+    "native-hs/codegen/Arm32DirectCompilerMain.hs",
+    "native-hs/codegen/Arm32DirectCodegenCheck.hs",
     "native-hs/frontend-tools/FrontendProducerCheck.hs",
     "native-hs/frontend-tools/FrontendExecBindingCheck.hs",
 )

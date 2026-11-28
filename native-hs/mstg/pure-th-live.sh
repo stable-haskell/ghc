@@ -79,8 +79,7 @@ INCLUDES="\
   -inative-hs/codegen \
   -inative-hs/codegen \
   -inative-hs/codegen \
-  -inative-hs/arm32 \
-  -inative-hs/arm32 \
+  -inative-hs/codegen \
   -inative-hs/wasmgc \
   -inative-hs/llvm \
   -inative-hs/llvm \

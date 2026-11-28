@@ -7220,8 +7220,8 @@ check-arm32-ncg: ## Build and run the ARMv7-A (A32) Native Code Generator suite 
 	@set -eu; \
 	timeout -k 10 120 "$(PINNED_GHC)" --make -O1 -Wall -Werror -threaded -rtsopts -hide-all-packages \
 	  -package base -package bytestring -package containers \
-	 -inative-hs/arm32 \
-	  -main-is Main native-hs/arm32/Arm32NcgCheck.hs \
+	 -inative-hs/codegen \
+	  -main-is Main native-hs/codegen/Arm32NcgCheck.hs \
 	  -outputdir "$(BUILD_ROOT)/native-cli/arm32-ncg-obj" \
 	  -o "$(BUILD_ROOT)/native-cli/bin/arm32-ncg-check"; \
 	timeout -k 5 60 "$(BUILD_ROOT)/native-cli/bin/arm32-ncg-check" +RTS -M384m -RTS
@@ -7635,14 +7635,14 @@ check-arm32-mstg-direct: ## Build and run the pure-Haskell MSTG 3.0 -> ARMv7-A P
 	@set -eu; \
 	timeout -k 10 180 "$(PINNED_GHC)" --make -O1 -Wall -Werror -threaded -rtsopts -hide-all-packages \
 	  -package base -package bytestring -package containers -package directory -package filepath -package process -package unix \
-	 -inative-hs/arm32 -inative-hs/codegen -inative-hs/mstg -inative-hs/jstg \
-	  -main-is Main native-hs/arm32/Arm32DirectCompilerMain.hs \
+	 -inative-hs/codegen -inative-hs/mstg -inative-hs/jstg \
+	  -main-is Main native-hs/codegen/Arm32DirectCompilerMain.hs \
 	  -outputdir "$(BUILD_ROOT)/native-cli/arm32-direct-cli-obj" \
 	  -o "$(BUILD_ROOT)/native-cli/bin/mstg-arm32-direct"; \
 	timeout -k 10 180 "$(PINNED_GHC)" --make -O1 -Wall -Werror -threaded -rtsopts -hide-all-packages \
 	  -package base -package bytestring -package containers -package directory -package filepath -package process -package unix \
-	 -inative-hs/arm32 -inative-hs/codegen -inative-hs/mstg -inative-hs/jstg \
-	  -main-is Main native-hs/arm32/Arm32DirectCodegenCheck.hs \
+	 -inative-hs/codegen -inative-hs/mstg -inative-hs/jstg \
+	  -main-is Main native-hs/codegen/Arm32DirectCodegenCheck.hs \
 	  -outputdir "$(BUILD_ROOT)/native-cli/arm32-direct-chk-obj" \
 	  -o "$(BUILD_ROOT)/native-cli/bin/arm32-direct-codegen-check"; \
 	MSTG_ARM32_CLI="$(BUILD_ROOT)/native-cli/bin/mstg-arm32-direct" \

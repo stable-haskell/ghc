@@ -87,7 +87,8 @@ FOLDED_MEMBERS: dict[str, tuple[str, ...]] = {
 
 # Gates compiled -O1 -Wall -Werror from their new homes (include dirs,
 # extra packages, main). The live probe pulls the cross-target legs
-# (clr/arm32/wasmgc/llvm), exactly like pure-th-live.sh.
+# (clr/wasmgc/llvm plus the arm32 legs now folded into codegen),
+# exactly like pure-th-live.sh.
 WALL_WERROR_GATES = (
     ((("native-hs/mstg", "native-hs/codegen", "native-hs/jstg"),
       ("base", "bytestring", "containers", "directory", "filepath",
@@ -102,7 +103,7 @@ WALL_WERROR_GATES = (
        "process")),
      "native-hs/mstg/PureThPipelineCheck.hs"),
     ((("native-hs/mstg", "native-hs/codegen", "native-hs/clr",
-        "native-hs/arm32", "native-hs/wasmgc", "native-hs/llvm",
+        "native-hs/wasmgc", "native-hs/llvm",
         "native-hs/jstg"),
       ("base", "array", "bytestring", "containers", "directory",
        "filepath", "process")),

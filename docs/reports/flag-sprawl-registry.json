@@ -229,7 +229,7 @@
       "test_refs": 2,
       "override_refs": 0,
       "hot_reads": 12,
-      "first_hot_read": "native-hs/arm32/Arm32DirectCodegenCheck.hs:1237",
+      "first_hot_read": "native-hs/codegen/Arm32DirectCodegenCheck.hs:1237",
       "values_seen": [
         "0",
         "6",
@@ -243,37 +243,37 @@
       ],
       "defining": [
         {
-          "file": "native-hs/arm32/Arm32DirectCodegenCheck.hs",
+          "file": "native-hs/codegen/Arm32DirectCodegenCheck.hs",
           "line": 1237,
           "role": "read",
           "detail": "value=6"
         },
         {
-          "file": "native-hs/arm32/Arm32DirectCodegenCheck.hs",
+          "file": "native-hs/codegen/Arm32DirectCodegenCheck.hs",
           "line": 1245,
           "role": "read",
           "detail": "value=0"
         },
         {
-          "file": "native-hs/arm32/Arm32DirectCodegenCheck.hs",
+          "file": "native-hs/codegen/Arm32DirectCodegenCheck.hs",
           "line": 1248,
           "role": "read",
           "detail": "value=7"
         },
         {
-          "file": "native-hs/arm32/Arm32DirectCompilerMain.hs",
+          "file": "native-hs/codegen/Arm32DirectCompilerMain.hs",
           "line": 59,
           "role": "read",
           "detail": "flag"
         },
         {
-          "file": "native-hs/arm32/Arm32DirectCompilerMain.hs",
+          "file": "native-hs/codegen/Arm32DirectCompilerMain.hs",
           "line": 62,
           "role": "read",
           "detail": "flag"
         },
         {
-          "file": "native-hs/arm32/Arm32DirectCompilerMain.hs",
+          "file": "native-hs/codegen/Arm32DirectCompilerMain.hs",
           "line": 65,
           "role": "read",
           "detail": "flag"
@@ -15309,13 +15309,13 @@
       "values_seen": [],
       "defining": [
         {
-          "file": "native-hs/arm32/Arm32Phase0And5LiveCheck.hs",
+          "file": "native-hs/codegen/Arm32Phase0And5LiveCheck.hs",
           "line": 21,
           "role": "mention",
           "detail": "mention"
         },
         {
-          "file": "native-hs/arm32/Arm32Phase0And5LiveCheck.hs",
+          "file": "native-hs/codegen/Arm32Phase0And5LiveCheck.hs",
           "line": 475,
           "role": "mention",
           "detail": "mention"

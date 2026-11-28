@@ -7,7 +7,7 @@ relocation encoding (``R_ARM_CALL``, ``R_ARM_JUMP24``,
 ``R_ARM_MOVW_ABS_NC``, ``R_ARM_MOVT_ABS``), literal-pool PC-relative
 bounds checking, ``.ARM.exidx``/DWARF CFI unwind emission, and the
 standalone ELF32 section/relocation verifier plus instruction-encoding
-simulator (``native-hs/arm32/Arm32RelocUnwindCheck.hs``):
+simulator (``native-hs/codegen/Arm32RelocUnwindCheck.hs``):
 
 * regression: exact binary word encodings and relocation outcomes,
   including the Phase-0 signed-MOVW-addend bug repro (an unsigned decode
@@ -42,7 +42,7 @@ import unittest
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
-ARM32 = ROOT / "native-hs" / "arm32"
+ARM32 = ROOT / "native-hs" / "codegen"
 CHECK_MAIN = ARM32 / "Arm32RelocUnwindCheck.hs"
 BUILD_ROOT = ROOT / ".build" / "arm32-reloc-unwind-pytest"
 
@@ -86,7 +86,6 @@ def build_check(binary: Path) -> None:
         "bytestring",
         "-package",
         "containers",
-        "-inative-hs/arm32",
         "-inative-hs/codegen",
         "-main-is",
         "Main",

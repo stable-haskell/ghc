@@ -58,6 +58,17 @@ is a pure directory consolidation: the unified-GHC triad gate keeps
 working from the unified home with the retired island directory
 dropped, taking `native-hs/` from 14 down to 13 directories.
 
+Wave-1 `qual-consolidation` Slice 7 folds the live `arm32/` island
+(the ARMv7-A (A32) NCG backend: 35 `Arm32*`/`Elf32*`/`MstgToArm32Atoms`
+modules with zero filename collisions in `codegen/`, zero module
+renames, and one in-tree reader -- `PureThLiveProbe` in `mstg/`, whose
+`pure-th.cabal` already carries `../codegen` alongside the retired
+`../arm32` closure) into `native-hs/codegen/` (the NCG home alongside
+the `Arm64`/`Rv64`/`X86_64` atoms and the earlier `ppc64-ncg`/`s390x-ncg`
+folds). The three `check-arm32-*` Makefile targets keep working from
+the unified home with the retired `-inative-hs/arm32` closure dropped,
+taking `native-hs/` from 13 down to 12 directories.
+
 Regression guard for INV-QUAL-001 island folding: the retired island
 directories must stay gone, every folded file must exist under its
 unified directory, the Makefile must carry the unified `-i` closures
@@ -119,6 +130,7 @@ RETIRED = (
     "native-hs/s390x-ncg",
     "native-hs/pure-th",
     "native-hs/ghc-jvm-umbrella",
+    "native-hs/arm32",
 )
 
 # Every file moved by the fold, grouped by unified directory.
@@ -308,6 +320,41 @@ REQUIRED_MEMBERS: dict[str, tuple[str, ...]] = {
         "ImageWriterUniversalCheck.hs",
         "ImageWriterUnwindBuildId.hs",
         "ImageWriterUnwindBuildIdCheck.hs",
+        "Arm32BinaryEncode.hs",
+        "Arm32CmmAst.hs",
+        "Arm32CodeGen.hs",
+        "Arm32CodeGen64.hs",
+        "Arm32CodeGenAtomic.hs",
+        "Arm32CodeGenCall.hs",
+        "Arm32CodeGenFloat.hs",
+        "Arm32Cond.hs",
+        "Arm32Config.hs",
+        "Arm32DirectCodegenCheck.hs",
+        "Arm32DirectCompilerMain.hs",
+        "Arm32Dwarf.hs",
+        "Arm32ElfInterwork.hs",
+        "Arm32ElfRelocLoader.hs",
+        "Arm32ElfSimRunner.hs",
+        "Arm32FloatPack.hs",
+        "Arm32GraphColorRegAlloc.hs",
+        "Arm32Imm.hs",
+        "Arm32Instr.hs",
+        "Arm32LinearRegAlloc.hs",
+        "Arm32LrAudit.hs",
+        "Arm32NcgCheck.hs",
+        "Arm32Peephole.hs",
+        "Arm32Phase0And5LiveCheck.hs",
+        "Arm32Ppr.hs",
+        "Arm32Regs.hs",
+        "Arm32RelocEncode.hs",
+        "Arm32RelocUnwindCheck.hs",
+        "Arm32SimOracle.hs",
+        "Arm32Thumb2GotEval.hs",
+        "Arm32ToolchainDetect.hs",
+        "Arm32UnwindTables.hs",
+        "Elf32Verifier.hs",
+        "Elf32Writer.hs",
+        "MstgToArm32Atoms.hs",
     ),
     "native-hs/driver": (
         "CanonicalMultibackendCompile.hs",
@@ -474,7 +521,8 @@ OLD_ALTERNATION = (
     "probes|self-hosted|"
     "boot|core-sem-cas|metadata|"
     "pkg-cas|ppc64-ncg|s390x-ncg|"
-    "pure-th|ghc-jvm-umbrella"
+    "pure-th|ghc-jvm-umbrella|"
+    "arm32"
 )
 
 STALE_RES = (
@@ -505,6 +553,7 @@ GUARD_FILES = frozenset(
         "tests/foundation/test_qual_folds_slice6_triad.py",
         "tests/foundation/test_qual_unified_ghc_triad.py",
         "tests/foundation/test_qual_flags_retirement_s4_triad.py",
+        "tests/foundation/test_qual_consolidation_s7_triad.py",
     }
 )
 
@@ -582,6 +631,7 @@ class RemainingIslandFoldTests(unittest.TestCase):
             "s390x-ncg",
             "pure-th",
             "ghc-jvm-umbrella",
+            "arm32",
         ):
             self.assertNotRegex(text, r"-inative-hs/" + old + r"(?![A-Za-z0-9_-])")
 
@@ -606,6 +656,9 @@ class RemainingIslandFoldTests(unittest.TestCase):
             "native-hs/codegen/MultiArchNativeCheck.hs",
             "native-hs/codegen/ImageWriterCodesignCheck.hs",
             "native-hs/codegen/ImageWriterDwarfSectionsCheck.hs",
+            "native-hs/codegen/Arm32NcgCheck.hs",
+            "native-hs/codegen/Arm32DirectCompilerMain.hs",
+            "native-hs/codegen/Arm32DirectCodegenCheck.hs",
             "native-hs/driver/CanonicalMultibackendCompile.hs",
             "native-hs/driver/BootValidationCheck.hs",
             "native-hs/driver/BootNativeGateCheck.hs",

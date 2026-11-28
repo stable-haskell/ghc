@@ -155,7 +155,6 @@ executable pure-th-live-probe
       ../codegen
       ../codegen
       ../codegen
-      ../arm32
       ../codegen
       ../wasmgc
       ../llvm

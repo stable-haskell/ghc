@@ -11,8 +11,8 @@
 -- Remote build (pinned GHC; the worktree Makefile is never modified):
 --
 -- @
--- .\/scripts\/remote_ssh.sh --rsync -az native-hs\/arm32\/ native-hs\/codegen\/ native-hs\/mstg\/ native-hs\/jstg\/ native-hs\/jstg\/ aarch64-darwin-3.lan:\/tmp\/arm32x\/
--- .\/scripts\/remote_ssh.sh aarch64-darwin-3.lan -- \/nix\/store\/yvg3dxx4hl7dn6r0m4vxzvgdw80zngyi-ghc-jvm-native-oracle-9.14\/bin\/ghc -O1 -Wall -Werror -threaded -rtsopts -hide-all-packages -package base -package bytestring -package containers -package directory -package filepath -i\/tmp\/arm32x\/arm32 -i\/tmp\/arm32x\/codegen -i\/tmp\/arm32x\/mstg -i\/tmp\/arm32x\/jstg -i\/tmp\/arm32x\/jstg --make \/tmp\/arm32x\/arm32\/Arm32DirectCompilerMain.hs -outputdir \/tmp\/arm32x\/cli-obj -o \/tmp\/arm32x\/mstg-arm32-direct
+-- .\/scripts\/remote_ssh.sh --rsync -az native-hs\/codegen\/ native-hs\/mstg\/ native-hs\/jstg\/ aarch64-darwin-3.lan:\/tmp\/arm32x\/
+-- .\/scripts\/remote_ssh.sh aarch64-darwin-3.lan -- \/nix\/store\/yvg3dxx4hl7dn6r0m4vxzvgdw80zngyi-ghc-jvm-native-oracle-9.14\/bin\/ghc -O1 -Wall -Werror -threaded -rtsopts -hide-all-packages -package base -package bytestring -package containers -package directory -package filepath -i\/tmp\/arm32x\/codegen -i\/tmp\/arm32x\/mstg -i\/tmp\/arm32x\/jstg --make \/tmp\/arm32x\/codegen\/Arm32DirectCompilerMain.hs -outputdir \/tmp\/arm32x\/cli-obj -o \/tmp\/arm32x\/mstg-arm32-direct
 -- @
 --
 -- The same recipe works locally with the same pinned @ghc@ binary.
