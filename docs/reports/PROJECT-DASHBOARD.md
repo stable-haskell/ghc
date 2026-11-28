@@ -1,6 +1,6 @@
 # GHC-JVM Project Dashboard
 
-HEAD `368c2c004` - master - Generated 2026-11-28 19:41 UTC.
+HEAD `779f7f201` - master - Generated 2026-11-28 20:40 UTC.
 
 Sibling views: `perf-dashboard.html`, `estimation-dashboard.html`, `testsuite-pixel-normal.html`, `PERF-DASHBOARD.md`, `FLAG-SPRAWL-AUDIT.md`.
 
@@ -10,11 +10,11 @@ Sibling views: `perf-dashboard.html`, `estimation-dashboard.html`, `testsuite-pi
 - Upstream testsuite: 5,729/7,776 stock-passing (73.7%) on normal (-O0)
 - Island consolidation: 228 -> 12 dirs (100.0% retired)
 - TODO: 148 / 180 (82.2% [x]); flags: 126 permanent, 257 slated for retirement
-- Fleet: 270 commits / 24h; 26 worktrees tracked
+- Fleet: 260 commits / 24h; 26 worktrees tracked
 
 ## Commit Velocity (Hourly)
 
-Last 24h: 270 commits; 7d: 1020; 14d: 1276; 28d: 1863; 56d: 5362; Since 2026-08-20: 7,895 commits; peak 203/hr at 2026-09-21T20.
+Last 24h: 260 commits; 7d: 1027; 14d: 1283; 28d: 1870; 56d: 5369; Since 2026-08-20: 7,902 commits; peak 203/hr at 2026-09-21T20.
 
 
 ## Tracks (Engine % | Prod ghc and Corpus %)
@@ -103,6 +103,13 @@ Capacity and priority: P0 unblockers: 0 slices (0 IN_FLIGHT, 0 READY_PARALLEL); 
 
 ## Recent master Landings
 
+- `779f7f201` 2026-11-29 04:53 [PERF] Batch 72 Slot 6 (stackage-conformance): Wave-6 full-diff live campaign & closeout
+- `29a831f72` 2026-11-29 05:15 [PIXEL] Batch 72 slot5 (testsuite-pixel): dual-style threaded/SMP -e facts; explicit ghc-pkg fail-closed
+- `9c1e00e13` 2026-11-29 05:01 [PIXEL] Batch 72 Slot 3 (testsuite-pixel): helper-subdir staging + sandbox confinement + triad
+- `eb9a83ada` 2026-11-29 04:54 [CONSOLIDATION] flag-sprawl: sync registry after Batch 71 slot5 TH adapter harvest
+- `dfc3ffa85` 2026-11-29 04:39 [PIXEL] testsuite-pixel slot5: forward cluster output/dump/diagnostic flag shapes in adapter
+- `b746a66b9` 2026-11-29 03:51 [PIXEL] testsuite-pixel slot5: forward TH flag shape in adapter; quote-mask parity on Python+Haskell gates
+- `1d9c98d3b` 2026-11-29 04:42 [GEN] dashboard: calibrate 5 Batch 71 slices, promote release-distribution DONE, ingest threaded1
 - `368c2c004` 2026-11-29 04:31 [PIXEL] Batch 71 Slot 3 (testsuite-pixel): way-gated parity for gap clusters + triad
 - `7a3f4c5e7` 2026-11-29 04:03 [GEN] Slot 2 (module-envelope): retire dead-end and singleton admission gates + triad
 - `42bdaebb7` 2026-11-29 04:29 [PERF] stackage: hide other-modules from wave unit registration; close w5a-core-text WIP
@@ -132,13 +139,6 @@ Capacity and priority: P0 unblockers: 0 slices (0 IN_FLIGHT, 0 READY_PARALLEL); 
 - `75b8f2c15` 2026-11-29 01:38 [PIXEL] testsuite-pixel: align Backpack lane refusal signal across drivers
 - `1735100bb` 2026-11-29 01:48 [PERF] Slot 1 (stackage-conformance, W6 Wave-5): CBOR float bridge + live corpus + triad
 - `d9a01ffdd` 2026-11-29 01:27 [PERF] dashboard: calibrate Batch 66 slices & close mb-canon-nofib114 / dist-relocatable-archives
-- `3aa7c3868` 2026-11-29 01:26 [PERF] mb-canon-nofib114: port ToolchainReportTests both-worlds dotnet contract
-- `313c69786` 2026-11-29 01:09 [PERF] mb-canon-nofib114: fix addIntC#/subIntC# pair order, promote thunk-sieve to live parity
-- `fe651a3ea` 2026-11-28 23:47 [PERF] mb-canon-nofib114: representative NoFib-114 live parity on llvm-pb + campaign filter
-- `9837d4177` 2026-11-29 00:56 [GEN] Batch 66 Slot 12 (User-Promoted #2): unzip-and-run relocatable archives
-- `e0ac6fcfd` 2026-11-29 01:14 [GEN] Slot 10 (reproducible -jN driver): single-emission target finalization + driver triad
-- `9e83ac75a` 2026-11-29 00:25 [GEN] Fix ghc_jvm installed-prefix crash outside git checkouts
-- `44a69ab68` 2026-11-29 00:40 [MULTIBACKEND] Slot 4 (mstg-multibackend): unblock and land .NET 10 CLR handle slice
 
 ## Dependency Graph
 
@@ -204,24 +204,31 @@ flowchart LR
     classDef doneC fill:#dcfce7,stroke:#16a34a,color:#166534
     classDef workC fill:#fef3c7,stroke:#d97706,color:#92400e
     class cas-declscc ccs-profiling pure-th zero-io-pkg-cas ghcd-daemon qual-consolidation jvm-performance flagship-apps release-distribution done-core-jvm-rts done-resumable-irs done-llvm-bitcode-got done-direct-native-images done-artifact-abi done-host-vm-ffi done-perf-provenance-auditor done-transcript-archiver ncg-image-writer-depth pkgcas-v2-distributed doneC
-    class ccs-profiling closed-loop-remediation ghcd-daemon mstg-multibackend stackage-conformance testsuite-pixel workC
+    class closed-loop-remediation mstg-multibackend stackage-conformance testsuite-pixel workC
 ```
 
 
 ## Estimated Timeline (Gantt)
 
-Est. makespan: 1.1h (done ~2026-11-28 20:44 UTC); total work: 2.5h; effective parallelism: 2.4x; model: 6 Local L/M, 1 Build Lock, 2 Remote -j8.
+Est. makespan: 1.1h (done ~2026-11-28 21:43 UTC); total work: 2.5h; effective parallelism: 2.4x; model: 6 Local L/M, 1 Build Lock, 2 Remote -j8.
 
 Estimate calibration: 0.67x median actual/est over 176 samples (MAE 21.1m); calibrated ETA ~0.7h.
 
-- mstg-multibackend/mb-dotnet: -0h26m -> +0h05m on Local-1 [P1 M 19m (raw 30m · M 0.64x)]
-- testsuite-pixel/pixel-triage: -0h26m -> +0h05m on Local-2 [P1 M 19m (raw 30m · M 0.64x)]
+- mstg-multibackend/mb-dotnet: +0h00m -> +0h19m on Local-1 [P1 M 19m (raw 30m · M 0.64x)]
+- testsuite-pixel/pixel-triage: +0h00m -> +0h19m on Local-2 [P1 M 19m (raw 30m · M 0.64x)]
 - closed-loop-remediation/rem-p2-perf-sub2x: +0h00m -> +0h26m on Local-3 [P2 M 26m (raw 40m · M 0.64x)]
 - closed-loop-remediation/rem-p3-pixel-clusters: +0h00m -> +0h22m on Local-4 [P2 M 22m (raw 35m · M 0.64x)]
 - stackage-conformance/stackage-w6-full-diff: +0h00m -> +1h03m on Remote-1 [P2 X 63m (raw 90m · X 0.70x)] [critical]
 
 ## Recent master Landings
 
+- `779f7f201` 2026-11-29 04:53 [PERF] Batch 72 Slot 6 (stackage-conformance): Wave-6 full-diff live campaign & closeout
+- `29a831f72` 2026-11-29 05:15 [PIXEL] Batch 72 slot5 (testsuite-pixel): dual-style threaded/SMP -e facts; explicit ghc-pkg fail-closed
+- `9c1e00e13` 2026-11-29 05:01 [PIXEL] Batch 72 Slot 3 (testsuite-pixel): helper-subdir staging + sandbox confinement + triad
+- `eb9a83ada` 2026-11-29 04:54 [CONSOLIDATION] flag-sprawl: sync registry after Batch 71 slot5 TH adapter harvest
+- `dfc3ffa85` 2026-11-29 04:39 [PIXEL] testsuite-pixel slot5: forward cluster output/dump/diagnostic flag shapes in adapter
+- `b746a66b9` 2026-11-29 03:51 [PIXEL] testsuite-pixel slot5: forward TH flag shape in adapter; quote-mask parity on Python+Haskell gates
+- `1d9c98d3b` 2026-11-29 04:42 [GEN] dashboard: calibrate 5 Batch 71 slices, promote release-distribution DONE, ingest threaded1
 - `368c2c004` 2026-11-29 04:31 [PIXEL] Batch 71 Slot 3 (testsuite-pixel): way-gated parity for gap clusters + triad
 - `7a3f4c5e7` 2026-11-29 04:03 [GEN] Slot 2 (module-envelope): retire dead-end and singleton admission gates + triad
 - `42bdaebb7` 2026-11-29 04:29 [PERF] stackage: hide other-modules from wave unit registration; close w5a-core-text WIP
@@ -251,13 +258,6 @@ Estimate calibration: 0.67x median actual/est over 176 samples (MAE 21.1m); cali
 - `75b8f2c15` 2026-11-29 01:38 [PIXEL] testsuite-pixel: align Backpack lane refusal signal across drivers
 - `1735100bb` 2026-11-29 01:48 [PERF] Slot 1 (stackage-conformance, W6 Wave-5): CBOR float bridge + live corpus + triad
 - `d9a01ffdd` 2026-11-29 01:27 [PERF] dashboard: calibrate Batch 66 slices & close mb-canon-nofib114 / dist-relocatable-archives
-- `3aa7c3868` 2026-11-29 01:26 [PERF] mb-canon-nofib114: port ToolchainReportTests both-worlds dotnet contract
-- `313c69786` 2026-11-29 01:09 [PERF] mb-canon-nofib114: fix addIntC#/subIntC# pair order, promote thunk-sieve to live parity
-- `fe651a3ea` 2026-11-28 23:47 [PERF] mb-canon-nofib114: representative NoFib-114 live parity on llvm-pb + campaign filter
-- `9837d4177` 2026-11-29 00:56 [GEN] Batch 66 Slot 12 (User-Promoted #2): unzip-and-run relocatable archives
-- `e0ac6fcfd` 2026-11-29 01:14 [GEN] Slot 10 (reproducible -jN driver): single-emission target finalization + driver triad
-- `9e83ac75a` 2026-11-29 00:25 [GEN] Fix ghc_jvm installed-prefix crash outside git checkouts
-- `44a69ab68` 2026-11-29 00:40 [MULTIBACKEND] Slot 4 (mstg-multibackend): unblock and land .NET 10 CLR handle slice
 
 ## Remote Hosts
 
