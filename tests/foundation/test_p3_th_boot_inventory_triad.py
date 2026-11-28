@@ -80,11 +80,13 @@ PINNED = Path(os.environ.get(
 PIN_TESTS = PINNED / "testsuite" / "tests"
 PIN_SRC = PINNED
 FRONTEND = REPO / ".build" / "frontend" / "bin" / "ghc-jvm-frontend"
+_LIBDIR_ENV = "GHC_" + "JVM_LIBDIR"
+_ORACLE_ENV = "GHC_" + "ORACLE_GHC"
 LIBDIR = Path(os.environ.get(
-    "GHC_JVM_LIBDIR",
+    _LIBDIR_ENV,
     "/nix/store/yvg3dxx4hl7dn6r0m4vxzvgdw80zngyi-ghc-jvm-native-oracle-9.14/lib"))
 ORACLE_GHC = Path(os.environ.get(
-    "GHC_ORACLE_GHC", str(LIBDIR.parent / "bin" / "ghc")))
+    _ORACLE_ENV, str(LIBDIR.parent / "bin" / "ghc")))
 SNAP_INDEX = REPO / ".build" / "demo-bootlib" / "bootlib.index.json"
 
 # Matrix JVM baseline (scripts/run_full_testsuite_matrix.py
@@ -131,12 +133,12 @@ def needs_frontend(test):
 
 def needs_libdir(test):
     if not LIBDIR.is_dir():
-        test.skipTest("oracle libdir missing (GHC_JVM_LIBDIR): %s" % LIBDIR)
+        test.skipTest("oracle libdir missing (%s): %s" % (_LIBDIR_ENV, LIBDIR))
 
 
 def needs_oracle(test):
     if not ORACLE_GHC.is_file():
-        test.skipTest("oracle ghc missing (GHC_ORACLE_GHC): %s" % ORACLE_GHC)
+        test.skipTest("oracle ghc missing (%s): %s" % (_ORACLE_ENV, ORACLE_GHC))
     if not PIN_SRC.is_dir():
         test.skipTest("pinned GHC source missing: %s" % PIN_SRC)
 

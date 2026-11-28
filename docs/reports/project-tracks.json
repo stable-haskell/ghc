@@ -337,7 +337,11 @@
         "pixel-optfacts-refusal-prune: Admission opt-facts refusal pruning fix + triad (3cb1da60e, est 45m / actual 33m, 2026-11-28)",
         "pixel-demand-thunk-t23002: scope DemandThunkElisionPass occurrence sweep curing T23002 timeout + triad (512a2ca01, est 45m / actual 29m, 2026-11-28)",
         "pixel-o2-records-multitop: records multi-top -O2 entry selection in matrix runner + triad (8759c6556, est 45m / actual 29m, 2026-11-28)",
-        "pixel-desugar-polykinds-contract: deSugar/polykinds/deriving -O2 frontend contract + triad (19c1fde4e, est 45m / actual 27m, 2026-11-28)"
+        "pixel-desugar-polykinds-contract: deSugar/polykinds/deriving -O2 frontend contract + triad (19c1fde4e, est 45m / actual 27m, 2026-11-28)",
+        "pixel-temurin-normal-b56-ingest: ingested darwin-4 jvm-temurin/normal b56 (6843 PASS, +801 FIXED) + backlog (b3f38fcea, est 30m / actual 14m, 2026-11-28)",
+        "pixel-memcmp-memchr-admission: Admission + MemchrIntrinsic memcmp/memchr lowering-chain fix + 12/12 triad (f27064f9f, est 45m / actual 44m, 2026-11-28)",
+        "pixel-stderr-normalizer-testlib: align matrix stderr normalizer with upstream testlib + triad (c50b164ad, est 45m / actual 7m, 2026-11-28)",
+        "pixel-th-boot-inventory-stage: stage snapshot-absent TH boot inventory (5 modules) + 9/9 triad (96fc9659b, est 45m / actual 24m, 2026-11-28)"
       ],
       "engine_pct": 99,
       "evidence": "dynamic: enriched live from docs/reports/testsuite-pixel-normal.json",
@@ -393,7 +397,8 @@
         "wasmgc-writer-full-depth: check-wasmgc-writer 1024/0 + wasmtime 1038/0 + 27/27 triad (064505ed9, est 45m / actual 28m, 2026-11-28)",
         "mb-native-wasmgc-varshift: Direct Native ARM64/x86_64 + WasmGC variable-shift execution parity + triad (9ddbf0c20, est 60m / actual 33m, 2026-11-28)",
         "mb-native-wasmgc-wordarith: Direct Native ARM64/x86_64 28-primop Word/Word64/Int64 family + ARM64 remInt# MSUB fix + 23/23 tier2 triad (6f9f3cb48, est 60m / actual 48m, 2026-11-28)",
-        "mb-native-wasmgc-bitops: Direct Native ARM64+x86_64+WasmGC popCnt/clz/ctz/byteSwap + rt.print_u64 fix (80106a0da, est 60m / actual 32m, 2026-11-28)"
+        "mb-native-wasmgc-bitops: Direct Native ARM64+x86_64+WasmGC popCnt/clz/ctz/byteSwap + rt.print_u64 fix (80106a0da, est 60m / actual 32m, 2026-11-28)",
+        "mb-native-wasmgc-spectral-fp: Direct Native ARM64+x86_64 + WasmGC Double# spectral parity (61828216f, est 60m / actual 50m, 2026-11-28)"
       ],
       "engine_pct": 99,
       "evidence": "207/207 Boot.dll/jar + JSFFI 623/623 + HostVmFfi 518/518 + 6-ISA images + s390x S1 (2e34afc9f) + s390x S2 + ppc64 S2",
@@ -463,7 +468,9 @@
         "stackage-w6-live-corpus: run_stackage_w6_diff HUnit Failures + suite -i dir + CBOR high-bit goldens (6beccb9eb, est 45m / actual 14m, 2026-11-28)",
         "stackage-w5a-th-unlit: StackageBuilder ghciLoadOpts TH frameworks + -pgmL unlit pin (393466e8e, est 45m / actual 35m, 2026-11-28)",
         "stackage-w6-cbor-uint64: StackageFfiShims CBOR 8-byte high-bit uint64 + Wave-6 diff corpus (42520b872, est 45m / actual 11m, 2026-11-28)",
-        "stackage-w5a-wave4: expose direct boot deps (-package) + implicit top-level library + total collectObjects (76/108 built) (1302894bd, est 45m / actual 58m, 2026-11-28)"
+        "stackage-w5a-wave4: expose direct boot deps (-package) + implicit top-level library + total collectObjects (76/108 built) (1302894bd, est 45m / actual 58m, 2026-11-28)",
+        "stackage-w6-readdir-codepoint: StackageFfiShims code-point readdir order + Wave-2 corpus + triad (67c26c4c0, est 45m / actual 42m, 2026-11-28)",
+        "stackage-w5a-ghc-paths-defines: StackageBuilder ghc-paths -DGHC_PATHS_* configure defines + 51/51 W5A tests (307d7da39, est 45m / actual 39m, 2026-11-28)"
       ],
       "engine_pct": 99,
       "evidence": "Wave 4 exitcode-stdio-1.0 differential runner landed + stackage-ffi shims",

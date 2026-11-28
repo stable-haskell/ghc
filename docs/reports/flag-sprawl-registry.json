@@ -35,13 +35,13 @@
     ]
   },
   "summary": {
-    "total": 383,
+    "total": 381,
     "keep-user": 46,
     "keep-diagnostic": 78,
     "retire-commit-default": 42,
-    "retire-dead": 217,
+    "retire-dead": 215,
     "sysprop": 95,
-    "env": 274,
+    "env": 272,
     "compiler-flag": 14
   },
   "flags": [
@@ -226,7 +226,7 @@
       "default": "off unless passed (bare --opt-mstg runs default 6-pass pipeline; --opt-mstg=<passes> selects passes)",
       "production_reads": 126,
       "production_mentions": 0,
-      "test_refs": 4,
+      "test_refs": 5,
       "override_refs": 0,
       "hot_reads": 12,
       "first_hot_read": "native-hs/codegen/Arm32DirectCodegenCheck.hs:1237",
@@ -376,7 +376,7 @@
         },
         {
           "file": "native-hs/codegen/MstgToArm64Atoms.hs",
-          "line": 816,
+          "line": 987,
           "role": "read",
           "detail": "flag"
         },
@@ -388,7 +388,7 @@
         },
         {
           "file": "native-hs/codegen/MstgToX86_64Atoms.hs",
-          "line": 832,
+          "line": 966,
           "role": "read",
           "detail": "flag"
         },
@@ -4068,13 +4068,13 @@
       "defining": [
         {
           "file": "native-hs/driver/StackageBuilder.hs",
-          "line": 265,
+          "line": 266,
           "role": "mention",
           "detail": "mention"
         },
         {
           "file": "native-hs/driver/StackageBuilder.hs",
-          "line": 271,
+          "line": 272,
           "role": "mention",
           "detail": "mention"
         }
@@ -4846,7 +4846,7 @@
       "defining": [
         {
           "file": "scripts/refresh_boot_archive.py",
-          "line": 354,
+          "line": 831,
           "role": "read",
           "detail": "get="
         },
@@ -6368,13 +6368,13 @@
       "defining": [
         {
           "file": "native-hs/driver/StackageBuilder.hs",
-          "line": 264,
+          "line": 265,
           "role": "mention",
           "detail": "mention"
         },
         {
           "file": "native-hs/driver/StackageBuilder.hs",
-          "line": 274,
+          "line": 275,
           "role": "mention",
           "detail": "mention"
         },
@@ -7276,25 +7276,25 @@
       "defining": [
         {
           "file": "scripts/refresh_boot_archive.py",
-          "line": 79,
+          "line": 92,
           "role": "mention",
           "detail": "mention"
         },
         {
           "file": "scripts/refresh_boot_archive.py",
-          "line": 158,
+          "line": 264,
           "role": "mention",
           "detail": "shell-ref"
         },
         {
           "file": "scripts/refresh_boot_archive.py",
-          "line": 539,
+          "line": 1022,
           "role": "mention",
           "detail": "shell-ref"
         },
         {
           "file": "scripts/refresh_boot_archive.py",
-          "line": 571,
+          "line": 1054,
           "role": "mention",
           "detail": "shell-ref"
         }
@@ -7954,13 +7954,13 @@
       "defining": [
         {
           "file": "native-hs/driver/StackageBuilder.hs",
-          "line": 264,
+          "line": 265,
           "role": "mention",
           "detail": "mention"
         },
         {
           "file": "native-hs/driver/StackageBuilder.hs",
-          "line": 277,
+          "line": 278,
           "role": "mention",
           "detail": "mention"
         }
@@ -8467,34 +8467,6 @@
           "line": 155,
           "role": "read",
           "detail": "get"
-        }
-      ]
-    },
-    {
-      "name": "GHC_JVM_LIBDIR",
-      "kind": "env",
-      "bucket": "retire-dead",
-      "rationale": "Unread in production: referenced only in tests/Makefile or via bare mentions with no production reader. Delete the lookup/plumbing.",
-      "default": "unset",
-      "production_reads": 0,
-      "production_mentions": 0,
-      "test_refs": 2,
-      "override_refs": 0,
-      "hot_reads": 0,
-      "first_hot_read": "",
-      "values_seen": [],
-      "defining": [
-        {
-          "file": "tests/foundation/test_p3_desugar_polykinds_triad.py",
-          "line": 102,
-          "role": "mention",
-          "detail": "mention"
-        },
-        {
-          "file": "tests/foundation/test_p3_desugar_polykinds_triad.py",
-          "line": 151,
-          "role": "mention",
-          "detail": "mention"
         }
       ]
     },
@@ -14899,8 +14871,8 @@
       "rationale": "CI/harness orchestration plumbing that load-bearing workflows depend on (not a user contract; revisit if the workflow retires).",
       "default": "unset",
       "production_reads": 0,
-      "production_mentions": 5,
-      "test_refs": 0,
+      "production_mentions": 13,
+      "test_refs": 1,
       "override_refs": 1,
       "hot_reads": 0,
       "first_hot_read": "",
@@ -14908,37 +14880,91 @@
       "defining": [
         {
           "file": "scripts/refresh_boot_archive.py",
-          "line": 83,
+          "line": 96,
           "role": "mention",
           "detail": "mention"
         },
         {
           "file": "scripts/refresh_boot_archive.py",
-          "line": 83,
+          "line": 96,
           "role": "set",
           "detail": "set"
         },
         {
           "file": "scripts/refresh_boot_archive.py",
-          "line": 166,
+          "line": 272,
           "role": "mention",
           "detail": "mention"
         },
         {
           "file": "scripts/refresh_boot_archive.py",
-          "line": 170,
+          "line": 276,
           "role": "mention",
           "detail": "mention"
         },
         {
           "file": "scripts/refresh_boot_archive.py",
-          "line": 183,
+          "line": 297,
           "role": "mention",
           "detail": "mention"
         },
         {
           "file": "scripts/refresh_boot_archive.py",
-          "line": 189,
+          "line": 301,
+          "role": "mention",
+          "detail": "mention"
+        },
+        {
+          "file": "scripts/refresh_boot_archive.py",
+          "line": 307,
+          "role": "mention",
+          "detail": "mention"
+        },
+        {
+          "file": "scripts/refresh_boot_archive.py",
+          "line": 363,
+          "role": "mention",
+          "detail": "mention"
+        },
+        {
+          "file": "scripts/refresh_boot_archive.py",
+          "line": 369,
+          "role": "mention",
+          "detail": "mention"
+        },
+        {
+          "file": "scripts/refresh_boot_archive.py",
+          "line": 373,
+          "role": "mention",
+          "detail": "mention"
+        },
+        {
+          "file": "scripts/refresh_boot_archive.py",
+          "line": 377,
+          "role": "mention",
+          "detail": "mention"
+        },
+        {
+          "file": "scripts/refresh_boot_archive.py",
+          "line": 388,
+          "role": "mention",
+          "detail": "mention"
+        },
+        {
+          "file": "scripts/refresh_boot_archive.py",
+          "line": 494,
+          "role": "mention",
+          "detail": "mention"
+        },
+        {
+          "file": "scripts/refresh_boot_archive.py",
+          "line": 502,
+          "role": "mention",
+          "detail": "mention"
+        },
+        {
+          "file": "tests/foundation/test_p3_th_boot_inventory_triad.py",
+          "line": 280,
           "role": "mention",
           "detail": "mention"
         }
@@ -15221,28 +15247,6 @@
       ]
     },
     {
-      "name": "GHC_ORACLE_GHC",
-      "kind": "env",
-      "bucket": "retire-dead",
-      "rationale": "Unread in production: referenced only in tests/Makefile or via bare mentions with no production reader. Delete the lookup/plumbing.",
-      "default": "unset",
-      "production_reads": 0,
-      "production_mentions": 0,
-      "test_refs": 1,
-      "override_refs": 0,
-      "hot_reads": 0,
-      "first_hot_read": "",
-      "values_seen": [],
-      "defining": [
-        {
-          "file": "tests/foundation/test_p3_desugar_polykinds_triad.py",
-          "line": 105,
-          "role": "mention",
-          "detail": "mention"
-        }
-      ]
-    },
-    {
       "name": "GHC_ORACLE_OUT",
       "kind": "env",
       "bucket": "retire-dead",
@@ -15418,7 +15422,7 @@
       "default": "unset",
       "production_reads": 2,
       "production_mentions": 2,
-      "test_refs": 40,
+      "test_refs": 44,
       "override_refs": 1,
       "hot_reads": 0,
       "first_hot_read": "",
@@ -15611,8 +15615,32 @@
           "detail": "mention"
         },
         {
+          "file": "tests/foundation/test_p3_o2_simplcore_run_triad.py",
+          "line": 91,
+          "role": "mention",
+          "detail": "mention"
+        },
+        {
           "file": "tests/foundation/test_p3_o2_simplcore_triad.py",
           "line": 86,
+          "role": "mention",
+          "detail": "mention"
+        },
+        {
+          "file": "tests/foundation/test_p3_stderr_normalizer_triad.py",
+          "line": 50,
+          "role": "mention",
+          "detail": "mention"
+        },
+        {
+          "file": "tests/foundation/test_p3_stderr_normalizer_triad.py",
+          "line": 64,
+          "role": "mention",
+          "detail": "mention"
+        },
+        {
+          "file": "tests/foundation/test_p3_th_boot_inventory_triad.py",
+          "line": 78,
           "role": "mention",
           "detail": "mention"
         },
@@ -15637,30 +15665,6 @@
         {
           "file": "tests/foundation/test_testsuite_fail_bucket_19a_triad.py",
           "line": 93,
-          "role": "mention",
-          "detail": "mention"
-        },
-        {
-          "file": "tests/foundation/test_testsuite_fail_bucket_21a_triad.py",
-          "line": 80,
-          "role": "mention",
-          "detail": "mention"
-        },
-        {
-          "file": "tests/foundation/test_testsuite_fail_bucket_21b_triad.py",
-          "line": 87,
-          "role": "mention",
-          "detail": "mention"
-        },
-        {
-          "file": "tests/foundation/test_testsuite_fail_bucket_22b_triad.py",
-          "line": 87,
-          "role": "mention",
-          "detail": "mention"
-        },
-        {
-          "file": "tests/foundation/test_testsuite_fail_bucket_23b_triad.py",
-          "line": 92,
           "role": "mention",
           "detail": "mention"
         }
@@ -16154,25 +16158,25 @@
       "defining": [
         {
           "file": "scripts/refresh_boot_archive.py",
-          "line": 79,
+          "line": 92,
           "role": "mention",
           "detail": "mention"
         },
         {
           "file": "scripts/refresh_boot_archive.py",
-          "line": 79,
+          "line": 92,
           "role": "set",
           "detail": "set"
         },
         {
           "file": "scripts/refresh_boot_archive.py",
-          "line": 159,
+          "line": 265,
           "role": "mention",
           "detail": "mention"
         },
         {
           "file": "scripts/refresh_boot_archive.py",
-          "line": 163,
+          "line": 269,
           "role": "mention",
           "detail": "shell-ref"
         }
@@ -16194,7 +16198,7 @@
       "defining": [
         {
           "file": "native-hs/driver/StackageBuilder.hs",
-          "line": 1218,
+          "line": 1282,
           "role": "mention",
           "detail": "mention"
         },
@@ -17333,30 +17337,30 @@
       "test_refs": 477,
       "override_refs": 297,
       "hot_reads": 66,
-      "first_hot_read": "jvm/compiler/src/ghcjvm/compiler/Admission.java:1764",
+      "first_hot_read": "jvm/compiler/src/ghcjvm/compiler/Admission.java:1800",
       "values_seen": [],
       "defining": [
         {
           "file": "jvm/compiler/src/ghcjvm/compiler/Admission.java",
-          "line": 1764,
+          "line": 1800,
           "role": "read",
           "detail": "Boolean.getBoolean=false"
         },
         {
           "file": "jvm/compiler/src/ghcjvm/compiler/Admission.java",
-          "line": 1840,
+          "line": 1876,
           "role": "read",
           "detail": "Boolean.getBoolean=false"
         },
         {
           "file": "jvm/compiler/src/ghcjvm/compiler/Admission.java",
-          "line": 2215,
+          "line": 2251,
           "role": "read",
           "detail": "Boolean.getBoolean=false"
         },
         {
           "file": "jvm/compiler/src/ghcjvm/compiler/Admission.java",
-          "line": 4111,
+          "line": 4216,
           "role": "read",
           "detail": "Boolean.getBoolean=false"
         },
@@ -23176,7 +23180,7 @@
         },
         {
           "file": "native-hs/driver/StackageBuilder.hs",
-          "line": 1189,
+          "line": 1253,
           "role": "override",
           "detail": "-Dflag"
         },

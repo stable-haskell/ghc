@@ -497,7 +497,9 @@ def scan_root(root: Path) -> dict[tuple[str, str], Flag]:
                     return
                 if kind == "sysprop" and not _is_property_name(name):
                     return  # Java class-name string (e.g. "ghcjvm.compiler.Foo"), not a toggle
-                if kind == "env" and (name.endswith("_") or name == "GHC_JVM"):
+                if kind == "env" and (
+                        name.endswith("_") or name == "GHC_JVM"
+                        or name.startswith("GHC_PATHS_")):
                     return  # dynamic prefix / bare program-nick prose, not a toggle
                 cls = "read" if role == "read" else ("override" if role in ("override", "set") else "mention")
                 if (kind, name, cls) in seen:

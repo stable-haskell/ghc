@@ -1,6 +1,6 @@
 # GHC-JVM Project Dashboard
 
-HEAD `45c75842c` - master - Generated 2026-11-28 11:41 UTC.
+HEAD `9e4cca6ff` - master - Generated 2026-11-28 12:43 UTC.
 
 Sibling views: `perf-dashboard.html`, `estimation-dashboard.html`, `testsuite-pixel-normal.html`, `PERF-DASHBOARD.md`, `FLAG-SPRAWL-AUDIT.md`.
 
@@ -9,12 +9,12 @@ Sibling views: `perf-dashboard.html`, `estimation-dashboard.html`, `testsuite-pi
 - JVM warm geomean (Temurin 25): 1.18x vs ghc -O2 (14/35 < 1.0x, 25/35 < 2.0x)
 - Upstream testsuite: 5,729/7,776 stock-passing (73.7%) on normal (-O0)
 - Island consolidation: 228 -> 12 dirs (100.0% retired)
-- TODO: 144 / 178 (80.9% [x]); flags: 124 permanent, 259 slated for retirement
-- Fleet: 304 commits / 24h; 25 worktrees tracked
+- TODO: 144 / 178 (80.9% [x]); flags: 124 permanent, 257 slated for retirement
+- Fleet: 306 commits / 24h; 25 worktrees tracked
 
 ## Commit Velocity (Hourly)
 
-Last 24h: 304 commits; 7d: 1007; 14d: 1214; 28d: 1888; 56d: 5286; Since 2026-08-20: 7,797 commits; peak 203/hr at 2026-09-21T20.
+Last 24h: 306 commits; 7d: 1017; 14d: 1224; 28d: 1898; 56d: 5296; Since 2026-08-20: 7,807 commits; peak 203/hr at 2026-09-21T20.
 
 
 ## Tracks (Engine % | Prod ghc and Corpus %)
@@ -108,6 +108,16 @@ Capacity and priority: P0 unblockers: 0 slices (0 IN_FLIGHT, 0 READY_PARALLEL); 
 
 ## Recent master Landings
 
+- `9e4cca6ff` 2026-11-28 21:27 [PIXEL] testsuite-pixel: Lane 53 conformance card + uniform summaries
+- `110ae697d` 2026-11-28 21:36 [PERF] ops: add 24h perf-snapshot freshness watchdog to audit_token_burn.py
+- `96fc9659b` 2026-11-28 21:04 [PERF] Slot 10 (testsuite-pixel, P1/Wave-1): stage snapshot-absent TH boot inventory + triad
+- `c50b164ad` 2026-11-28 20:48 [PIXEL] Slot 9 (testsuite-pixel, P1/P3): align matrix stderr normalizer with upstream testlib + triad
+- `61828216f` 2026-11-28 20:39 [PERF] Slot 7 (mstg-multibackend, P1/Wave-1): Direct Native + WasmGC Floating-Point / Tier-2 spectral parity (INV-TEST-004)
+- `307d7da39` 2026-11-28 20:43 [PERF] Slot 6 (stackage-conformance, P1/Wave-1): synthesize ghc-paths configure -D defines + triad
+- `b3f38fcea` 2026-11-28 20:54 [PIXEL] Slot 5 (testsuite-pixel, P1): ingest darwin-4 jvm-temurin/normal b56 + backlog + triad
+- `f27064f9f` 2026-11-28 21:25 [PIXEL] Slot 2 (testsuite-pixel, P1/P3): remediate memcmp/memchr lowering-chain gap + triad
+- `67c26c4c0` 2026-11-28 20:31 [PERF] Slot 1 (stackage-conformance, P1/Wave-1): fix code-point readdir order + Wave-2 corpus + triad
+- `93e0edba6` 2026-11-28 20:41 [PIXEL] dashboard: harvest 4 Batch 59 pixel fixes (opt-facts, T23002, records, desugar)
 - `45c75842c` 2026-11-28 20:16 [PIXEL] Slot 10 (testsuite-pixel, P1/P3): pin deSugar/polykinds/deriving -O2 frontend contract + triad
 - `83c2f62fe` 2026-11-28 20:34 [PIXEL] Slot 9 (testsuite-pixel, P1/P3): remediate records multi-top -O2 entry selection + triad
 - `eaa58f8c8` 2026-11-28 20:18 [PIXEL] Slot 5 (testsuite-pixel, P1/P3): scope demand-thunk-elision occurrence sweep, cures T23002 COMPILE_TIMEOUT + triad
@@ -134,16 +144,6 @@ Capacity and priority: P0 unblockers: 0 slices (0 IN_FLIGHT, 0 READY_PARALLEL); 
 - `9952e2cc0` 2026-11-28 18:31 [PIXEL] Slot 2 (testsuite-pixel, P3): finish codeGen/should_run -O2 Devirt/Specialize remediation + triad
 - `6beccb9eb` 2026-11-28 18:13 [PERF] Slot 1 (stackage-conformance, P1/Wave-1): live Wave-6 differential fixes + triad
 - `4ba301a86` 2026-11-28 18:36 [GEN] chore(dashboard): set flagship-apps priority=DONE and refresh dashboards (102 samples)
-- `d285a55b5` 2026-11-28 17:59 [PERF] dashboard: harvest Batch 56 (flagship-apps 100/100 DONE + Graal optasm + 5 Wave-1 slices)
-- `bea4e04e1` 2026-11-28 17:14 [PIXEL] Slot 10 (testsuite-pixel, P1): remediate parser/rename -O2 literate failures + triad
-- `60b2201a6` 2026-11-28 17:24 [PIXEL] Slot 9 (testsuite-pixel, P1): honor upstream req_profiling in matrix + triad
-- `9ddbf0c20` 2026-11-28 17:22 [PERF] Slot 7 (mstg-multibackend, P1/Wave-1): Direct Native + WasmGC variable-shift parity + triad
-- `82bd19d0e` 2026-11-28 17:14 [STACKAGE] fix(stackage): stop enabling other-extensions as global -X flags
-- `6f4c553c7` 2026-11-28 17:05 [PIXEL] testsuite-pixel: ingest Graal optasm (-O1) run into normal matrix and remediation backlog
-- `771a89612` 2026-11-28 17:02 [PERF] Slot 3 (qual-consolidation, P2/Wave-1): final push — frontend-tools stays, zero safe retirements + triad
-- `a1403a53c` 2026-11-28 17:03 [STACKAGE] flag-final-signoff: --check verification for eco_cabal_install + eco_pandoc
-- `a285ee726` 2026-11-28 16:55 [PIXEL] dashboard: record slot9 pixel indexed-types -O2 remediation (379dd2972)
-- `379dd2972` 2026-11-28 16:46 [PIXEL] Finish indexed-types/typecheck -O2 verbosity-default remediation + triad (testsuite-pixel Slot 9)
 
 ## Dependency Graph
 
@@ -209,33 +209,43 @@ flowchart LR
     classDef doneC fill:#dcfce7,stroke:#16a34a,color:#166534
     classDef workC fill:#fef3c7,stroke:#d97706,color:#92400e
     class cas-declscc ccs-profiling pure-th zero-io-pkg-cas ghcd-daemon qual-consolidation jvm-performance flagship-apps done-core-jvm-rts done-resumable-irs done-llvm-bitcode-got done-direct-native-images done-artifact-abi done-host-vm-ffi done-perf-provenance-auditor done-transcript-archiver doneC
-    class ccs-profiling closed-loop-remediation mstg-multibackend ncg-image-writer-depth stackage-conformance testsuite-pixel workC
+    class closed-loop-remediation mstg-multibackend ncg-image-writer-depth stackage-conformance testsuite-pixel workC
 ```
 
 
 ## Estimated Timeline (Gantt)
 
-Est. makespan: 2.6h (done ~2026-11-28 14:18 UTC); total work: 9.4h; effective parallelism: 3.6x; model: 6 Local L/M, 1 Build Lock, 2 Remote -j8.
+Est. makespan: 2.6h (done ~2026-11-28 15:22 UTC); total work: 9.6h; effective parallelism: 3.6x; model: 6 Local L/M, 1 Build Lock, 2 Remote -j8.
 
-Estimate calibration: 0.73x median actual/est over 121 samples (MAE 20.7m); calibrated ETA ~1.9h.
+Estimate calibration: 0.74x median actual/est over 128 samples (MAE 20.3m); calibrated ETA ~2.0h.
 
-- mstg-multibackend/mb-canon-nofib114: -0h52m -> +0h38m on BuildLock-1 [P1 H 90m]
-- testsuite-pixel/pixel-triage: -0h52m -> +0h05m on Local-1 [P1 M 21m (raw 30m · M 0.71x)]
-- closed-loop-remediation/rem-p2-perf-sub2x: +0h00m -> +0h28m on Local-2 [P2 M 28m (raw 40m · M 0.71x)]
-- ncg-image-writer-depth/ncg-cross-e2e-link: +0h00m -> +0h25m on Local-3 [P2 M 25m (raw 35m · M 0.71x)]
-- closed-loop-remediation/rem-p3-pixel-clusters: +0h00m -> +0h25m on Local-4 [P2 M 25m (raw 35m · M 0.71x)]
-- ncg-image-writer-depth/ncg-armv6-32bit: +0h00m -> +0h32m on Local-5 [P2 M 32m (raw 45m · M 0.71x)]
-- pkgcas-v2-distributed/pkgcas-v2-remote-e2e: +0h00m -> +0h21m on Local-6 [P2 M 21m (raw 30m · M 0.71x)]
-- stackage-conformance/stackage-w5a-core-text: -0h52m -> +0h30m on Remote-1 [P2 X 82m (raw 90m · X 0.91x)] [critical]
-- stackage-conformance/stackage-w6-full-diff: -0h52m -> +0h30m on Remote-2 [P2 X 82m (raw 90m · X 0.91x)] [critical]
-- release-distribution/dist-relocatable-archives: +1h22m -> +1h54m on Local-1 [P2 M 32m (raw 45m · M 0.71x)] [critical]
-- mstg-multibackend/mb-dotnet: -0h52m -> +0h05m on Local-2 [P1 M 21m (raw 30m · M 0.71x)]
-- release-distribution/dist-deb-rpm-repos: +1h54m -> +2h37m on Local-1 [P2 M 43m (raw 60m · M 0.71x)] [critical]
-- release-distribution/dist-windows-macos-installers: +1h54m -> +2h37m on Local-2 [P2 M 43m (raw 60m · M 0.71x)] [critical]
-- release-distribution/dist-ghcup-channel: +1h54m -> +2h15m on Local-3 [P2 L 21m (raw 25m · L 0.85x)]
+- mstg-multibackend/mb-canon-nofib114: +0h00m -> +1h30m on BuildLock-1 [P1 H 90m]
+- testsuite-pixel/pixel-triage: -0h03m -> +0h19m on Local-1 [P1 M 22m (raw 30m · M 0.72x)]
+- closed-loop-remediation/rem-p2-perf-sub2x: +0h00m -> +0h29m on Local-2 [P2 M 29m (raw 40m · M 0.72x)]
+- ncg-image-writer-depth/ncg-cross-e2e-link: +0h00m -> +0h25m on Local-3 [P2 M 25m (raw 35m · M 0.72x)]
+- closed-loop-remediation/rem-p3-pixel-clusters: +0h00m -> +0h25m on Local-4 [P2 M 25m (raw 35m · M 0.72x)]
+- ncg-image-writer-depth/ncg-armv6-32bit: +0h00m -> +0h33m on Local-5 [P2 M 33m (raw 45m · M 0.72x)]
+- pkgcas-v2-distributed/pkgcas-v2-remote-e2e: +0h00m -> +0h22m on Local-6 [P2 M 22m (raw 30m · M 0.72x)]
+- stackage-conformance/stackage-w5a-core-text: +0h00m -> +1h22m on Remote-1 [P2 X 82m (raw 90m · X 0.91x)] [critical]
+- stackage-conformance/stackage-w6-full-diff: +0h00m -> +1h22m on Remote-2 [P2 X 82m (raw 90m · X 0.91x)] [critical]
+- release-distribution/dist-relocatable-archives: +1h22m -> +1h55m on Local-1 [P2 M 33m (raw 45m · M 0.72x)] [critical]
+- mstg-multibackend/mb-dotnet: +1h30m -> +1h52m on Local-2 [P1 M 22m (raw 30m · M 0.72x)]
+- release-distribution/dist-deb-rpm-repos: +1h55m -> +2h39m on Local-1 [P2 M 44m (raw 60m · M 0.72x)] [critical]
+- release-distribution/dist-windows-macos-installers: +1h55m -> +2h39m on Local-2 [P2 M 44m (raw 60m · M 0.72x)] [critical]
+- release-distribution/dist-ghcup-channel: +1h55m -> +2h16m on Local-3 [P2 L 21m (raw 25m · L 0.84x)]
 
 ## Recent master Landings
 
+- `9e4cca6ff` 2026-11-28 21:27 [PIXEL] testsuite-pixel: Lane 53 conformance card + uniform summaries
+- `110ae697d` 2026-11-28 21:36 [PERF] ops: add 24h perf-snapshot freshness watchdog to audit_token_burn.py
+- `96fc9659b` 2026-11-28 21:04 [PERF] Slot 10 (testsuite-pixel, P1/Wave-1): stage snapshot-absent TH boot inventory + triad
+- `c50b164ad` 2026-11-28 20:48 [PIXEL] Slot 9 (testsuite-pixel, P1/P3): align matrix stderr normalizer with upstream testlib + triad
+- `61828216f` 2026-11-28 20:39 [PERF] Slot 7 (mstg-multibackend, P1/Wave-1): Direct Native + WasmGC Floating-Point / Tier-2 spectral parity (INV-TEST-004)
+- `307d7da39` 2026-11-28 20:43 [PERF] Slot 6 (stackage-conformance, P1/Wave-1): synthesize ghc-paths configure -D defines + triad
+- `b3f38fcea` 2026-11-28 20:54 [PIXEL] Slot 5 (testsuite-pixel, P1): ingest darwin-4 jvm-temurin/normal b56 + backlog + triad
+- `f27064f9f` 2026-11-28 21:25 [PIXEL] Slot 2 (testsuite-pixel, P1/P3): remediate memcmp/memchr lowering-chain gap + triad
+- `67c26c4c0` 2026-11-28 20:31 [PERF] Slot 1 (stackage-conformance, P1/Wave-1): fix code-point readdir order + Wave-2 corpus + triad
+- `93e0edba6` 2026-11-28 20:41 [PIXEL] dashboard: harvest 4 Batch 59 pixel fixes (opt-facts, T23002, records, desugar)
 - `45c75842c` 2026-11-28 20:16 [PIXEL] Slot 10 (testsuite-pixel, P1/P3): pin deSugar/polykinds/deriving -O2 frontend contract + triad
 - `83c2f62fe` 2026-11-28 20:34 [PIXEL] Slot 9 (testsuite-pixel, P1/P3): remediate records multi-top -O2 entry selection + triad
 - `eaa58f8c8` 2026-11-28 20:18 [PIXEL] Slot 5 (testsuite-pixel, P1/P3): scope demand-thunk-elision occurrence sweep, cures T23002 COMPILE_TIMEOUT + triad
@@ -262,16 +272,6 @@ Estimate calibration: 0.73x median actual/est over 121 samples (MAE 20.7m); cali
 - `9952e2cc0` 2026-11-28 18:31 [PIXEL] Slot 2 (testsuite-pixel, P3): finish codeGen/should_run -O2 Devirt/Specialize remediation + triad
 - `6beccb9eb` 2026-11-28 18:13 [PERF] Slot 1 (stackage-conformance, P1/Wave-1): live Wave-6 differential fixes + triad
 - `4ba301a86` 2026-11-28 18:36 [GEN] chore(dashboard): set flagship-apps priority=DONE and refresh dashboards (102 samples)
-- `d285a55b5` 2026-11-28 17:59 [PERF] dashboard: harvest Batch 56 (flagship-apps 100/100 DONE + Graal optasm + 5 Wave-1 slices)
-- `bea4e04e1` 2026-11-28 17:14 [PIXEL] Slot 10 (testsuite-pixel, P1): remediate parser/rename -O2 literate failures + triad
-- `60b2201a6` 2026-11-28 17:24 [PIXEL] Slot 9 (testsuite-pixel, P1): honor upstream req_profiling in matrix + triad
-- `9ddbf0c20` 2026-11-28 17:22 [PERF] Slot 7 (mstg-multibackend, P1/Wave-1): Direct Native + WasmGC variable-shift parity + triad
-- `82bd19d0e` 2026-11-28 17:14 [STACKAGE] fix(stackage): stop enabling other-extensions as global -X flags
-- `6f4c553c7` 2026-11-28 17:05 [PIXEL] testsuite-pixel: ingest Graal optasm (-O1) run into normal matrix and remediation backlog
-- `771a89612` 2026-11-28 17:02 [PERF] Slot 3 (qual-consolidation, P2/Wave-1): final push — frontend-tools stays, zero safe retirements + triad
-- `a1403a53c` 2026-11-28 17:03 [STACKAGE] flag-final-signoff: --check verification for eco_cabal_install + eco_pandoc
-- `a285ee726` 2026-11-28 16:55 [PIXEL] dashboard: record slot9 pixel indexed-types -O2 remediation (379dd2972)
-- `379dd2972` 2026-11-28 16:46 [PIXEL] Finish indexed-types/typecheck -O2 verbosity-default remediation + triad (testsuite-pixel Slot 9)
 
 ## Remote Hosts
 

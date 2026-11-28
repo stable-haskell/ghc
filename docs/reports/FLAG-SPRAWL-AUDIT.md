@@ -14,13 +14,13 @@ Scanned roots: `jvm/`, `native-hs/`, `scripts/`, `tests/`, `Makefile` (excluding
 | keep-user | 46 | Supported user-facing runtime/driver contract. |
 | keep-diagnostic | 78 | Load-bearing diagnostic/verification/profiling or harness switch. |
 | retire-commit-default | 42 | Experimental wave/ISO switch; commit to one default, delete the branch. |
-| retire-dead | 217 | Unread/orphaned; delete lookup and plumbing. |
-| **total** | **383** | across 1041 production references |
+| retire-dead | 215 | Unread/orphaned; delete lookup and plumbing. |
+| **total** | **381** | across 1049 production references |
 
 | Kind | Count |
 | --- | --- |
 | sysprop | 95 |
-| env | 274 |
+| env | 272 |
 | compiler-flag | 14 |
 
 ## Priority Hot-Path Retirement Candidates
@@ -50,7 +50,7 @@ Top `retire-commit-default` flags by hot-path bytecode/branch impact. `First hot
 | Flag | Kind | Bucket | Default | Prod reads | Test refs | Overrides | Hot |
 | --- | --- | --- | --- | --- | --- | --- | --- |
 | `--link-mode` | compiler-flag | keep-user | `driver default linker (aot and cas-condy are the exercised modes)` | 13 | 12 | 0 | 13 |
-| `--opt-mstg` | compiler-flag | keep-user | `off unless passed (bare --opt-mstg runs default 6-pass pipeline; --opt-mstg=<passes> selects passes)` | 126 | 4 | 0 | 12 |
+| `--opt-mstg` | compiler-flag | keep-user | `off unless passed (bare --opt-mstg runs default 6-pass pipeline; --opt-mstg=<passes> selects passes)` | 126 | 5 | 0 | 12 |
 | `--pure-jvm-backend` | compiler-flag | keep-user | `false (opt-in pure-Haskell MSTG 3.0 -> ClassFile v69 standalone JAR backend with embedded bridge/rt/* RTS)` | 25 | 0 | 0 | 0 |
 | `-dmstg-lint` | compiler-flag | keep-diagnostic | `off (opt-in MSTG lint pass)` | 59 | 11 | 0 | 2 |
 | `-dmstg-lintx` | compiler-flag | keep-diagnostic | `driver default (see defining location)` | 1 | 0 | 0 | 0 |
@@ -189,7 +189,6 @@ Top `retire-commit-default` flags by hot-path bytecode/branch impact. `First hot
 | `GHC_JVM_JSTG_SCALAR_NATIVE_GHC` | env | retire-dead | `unset` | 0 | 3 | 1 | 0 |
 | `GHC_JVM_JSTG_SCALAR_O0` | env | retire-dead | `unset` | 0 | 3 | 0 | 0 |
 | `GHC_JVM_LEASES` | env | keep-diagnostic | `unset` | 1 | 3 | 0 | 0 |
-| `GHC_JVM_LIBDIR` | env | retire-dead | `unset` | 0 | 2 | 0 | 0 |
 | `GHC_JVM_LIST_THREADS_INSTALL_HOME` | env | retire-dead | `unset` | 0 | 2 | 0 | 0 |
 | `GHC_JVM_LIST_THREADS_NATIVE_GHC` | env | retire-dead | `unset` | 0 | 2 | 0 | 0 |
 | `GHC_JVM_LIST_THREADS_O0` | env | retire-dead | `unset` | 0 | 4 | 1 | 0 |
@@ -308,15 +307,14 @@ Top `retire-commit-default` flags by hot-path bytecode/branch impact. `First hot
 | `GHC_JVM_WHEREFROM_O0` | env | retire-dead | `unset` | 0 | 3 | 0 | 0 |
 | `GHC_JVM_WORKER_ENCODER_BIN` | env | retire-dead | `unset` | 0 | 2 | 0 | 0 |
 | `GHC_JVM_WRITEWIDECHAR_RUNTIME_COMMIT` | env | retire-dead | `unset` | 0 | 1 | 0 | 0 |
-| `GHC_LIB_DIRS` | env | keep-diagnostic | `unset` | 5 | 0 | 1 | 0 |
+| `GHC_LIB_DIRS` | env | keep-diagnostic | `unset` | 13 | 1 | 1 | 0 |
 | `GHC_NO_DAEMON` | env | keep-user | `unset` | 10 | 11 | 0 | 0 |
 | `GHC_NO_MMAP` | env | keep-diagnostic | `unset` | 10 | 0 | 2 | 0 |
 | `GHC_ORACLE` | env | keep-diagnostic | `unset` | 3 | 2 | 0 | 0 |
-| `GHC_ORACLE_GHC` | env | retire-dead | `unset` | 0 | 1 | 0 | 0 |
 | `GHC_ORACLE_OUT` | env | retire-dead | `unset` | 0 | 3 | 0 | 0 |
 | `GHC_PACKAGE_PATH` | env | keep-diagnostic | `unset` | 8 | 0 | 0 | 0 |
 | `GHC_PIN` | env | keep-diagnostic | `unset` | 8 | 0 | 1 | 0 |
-| `GHC_PINNED_SRC` | env | keep-diagnostic | `unset` | 4 | 40 | 1 | 0 |
+| `GHC_PINNED_SRC` | env | keep-diagnostic | `unset` | 4 | 44 | 1 | 0 |
 | `GHC_PKG` | env | keep-diagnostic | `unset` | 14 | 16 | 3 | 0 |
 | `GHC_REV` | env | keep-diagnostic | `unset` | 4 | 15 | 3 | 0 |
 | `GHC_REVISION` | env | retire-dead | `unset` | 0 | 15 | 4 | 0 |

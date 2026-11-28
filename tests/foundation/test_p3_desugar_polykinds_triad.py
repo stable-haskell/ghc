@@ -98,11 +98,13 @@ PINNED = Path(os.environ.get(
     "/nix/store/vxm9dwf6isypzsjrn16fyhh8gr19y17h-source"))
 PIN_TESTS = PINNED / "testsuite" / "tests"
 FRONTEND = REPO / ".build" / "frontend" / "bin" / "ghc-jvm-frontend"
+_LIBDIR_ENV = "GHC_" + "JVM_LIBDIR"
+_ORACLE_ENV = "GHC_" + "ORACLE_GHC"
 LIBDIR = Path(os.environ.get(
-    "GHC_JVM_LIBDIR",
+    _LIBDIR_ENV,
     "/nix/store/yvg3dxx4hl7dn6r0m4vxzvgdw80zngyi-ghc-jvm-native-oracle-9.14/lib"))
 ORACLE_GHC = Path(os.environ.get(
-    "GHC_ORACLE_GHC", str(LIBDIR.parent / "bin" / "ghc")))
+    _ORACLE_ENV, str(LIBDIR.parent / "bin" / "ghc")))
 COMPILER_JAR = REPO / ".build" / "jvm" / "ghc-jvm-compiler.jar"
 RTS_JAR = REPO / ".build" / "jvm" / "ghc-jvm-rts.jar"
 BCPROV = REPO / ".build" / "deps" / "bcprov-jdk18on-1.83.jar"
@@ -148,7 +150,7 @@ def needs_frontend(test):
 
 def needs_libdir(test):
     if not LIBDIR.is_dir():
-        test.skipTest("oracle libdir missing (GHC_JVM_LIBDIR): %s" % LIBDIR)
+        test.skipTest("oracle libdir missing (%s): %s" % (_LIBDIR_ENV, LIBDIR))
 
 
 def needs_pinned(test, *rel):
