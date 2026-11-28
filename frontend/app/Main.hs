@@ -236,6 +236,23 @@ refusedFlags jstgOnly df =
 -- them failed every tick-flag row (bucket-15b) where the oracle
 -- proceeds: the @compile_fail@ row expects GHC's own @GHC-76176@ SCC
 -- error, not a refusal, and the @multimod_compile@ row exits 0.
+
+-- Note [Optimized-way output is GHC's own]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- The export hook never perturbs GHC's own diagnostics or @-ddump-*@
+-- output at any opt level: co-tuned @-O2@ frontend runs (driver
+-- @FRONTEND_COTUNE_FLAGS@ plus @FRONTEND_O2_UNFOLDING_FLAGS@) print
+-- byte-identical dumps to the pinned oracle at the same flags
+-- (verified for the deSugar/polykinds/deriving O2 cluster:
+-- @T2431@/@T19969@ tidy-core, @drv-empty-data@ deriv dump,
+-- @T20496@ tc-trace, @T9071@/@T14365@ refusals). Optimized-way dump
+-- goldens that mismatch are therefore upstream-owned (stale or
+-- normal-only goldens, e.g. @drv-empty-data@ @INLINE@ lines the
+-- oracle also emits at @-O2@) and must never be "fixed" by shaping
+-- frontend output: shaping would break ADR 0010 §1 transparency and
+-- fork every golden. See Note [Desugar polykinds deriving O2 lane]
+-- in @tests/foundation/test_p3_desugar_polykinds_triad.py@ for the
+-- per-row evidence.
 --
 -- | Effective-backend boundary for @--jstg-only@.
 -- The literal @-fno-code@ argv guard misses pragma and effective settings
