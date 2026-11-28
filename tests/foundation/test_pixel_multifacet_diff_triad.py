@@ -100,15 +100,18 @@ class RealStoreRegressionTest(unittest.TestCase):
         self.assertEqual(cross["label"],
                          "jvm-temurin/normal vs jvm-temurin/O2")
         self.assertEqual(cross["counts"]["compared"], 10796)
-        self.assertEqual(cross["counts"]["diverged"], 458)
-        self.assertEqual(cross["counts"]["pass_to_fail"], 17)
-        self.assertEqual(cross["counts"]["fail_to_pass"], 6)
+        # darwin-3 true -O2 cutover (7b48a7069a) is the newest O2 row:
+        # 1,217 divergences (307 PASS->FAIL*, 77 FAIL*->PASS) vs the
+        # 458/17/6 of the f57e700085 row.
+        self.assertEqual(cross["counts"]["diverged"], 1217)
+        self.assertEqual(cross["counts"]["pass_to_fail"], 307)
+        self.assertEqual(cross["counts"]["fail_to_pass"], 77)
         self.assertEqual(cross["counts"]["identical"],
-                         10796 - 458)
+                         10796 - 1217)
         self.assertEqual(cross["base"]["run_id"],
                          "matrix:18550f0b55:jvm-temurin:normal")
         self.assertEqual(cross["other"]["run_id"],
-                         "matrix:f57e700085:jvm-temurin:O2")
+                         "matrix:7b48a7069a:jvm-temurin:O2")
 
     def test_known_o2_regressions_listed(self):
         (cross,) = self.report["cross_facets"]
@@ -127,13 +130,13 @@ class RealStoreRegressionTest(unittest.TestCase):
         text = apc.render_markdown(self.report)
         self.assertIn("## Cross-facet: jvm-temurin/normal vs jvm-temurin/O2",
                       text)
-        self.assertIn("printer:T18052a", text)
+        self.assertIn("annotations/should_fail:annfail04", text)
         summary = apc.summarize(self.report)
         (row,) = summary["cross_facets"]
         self.assertEqual(row["spec"], O2_SPEC)
-        self.assertEqual(row["diverged"], 458)
-        self.assertEqual(row["pass_to_fail"], 17)
-        self.assertEqual(row["fail_to_pass"], 6)
+        self.assertEqual(row["diverged"], 1217)
+        self.assertEqual(row["pass_to_fail"], 307)
+        self.assertEqual(row["fail_to_pass"], 77)
 
 
 class SyntheticPositiveTest(unittest.TestCase):

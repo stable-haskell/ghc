@@ -260,8 +260,12 @@ class ModuleSkippedRegressionTest(unittest.TestCase):
         cls.store = json.loads(STORE.read_text(encoding="utf-8"))
         cls.catalog = json.loads(CATALOG.read_text(encoding="utf-8"))
         cls.by_id = {t["id"]: t for t in cls.catalog["tests"]}
+        # Canonical stock baseline for skip triage: later slots added
+        # full (-j8 unlit+cabal) and optasm stock runs, so select the
+        # canonical normal oracle run explicitly instead of assuming it
+        # is the only stock run in the store.
         stock = [r for r in cls.store["runs"]
-                 if r["target"] == "stock-ghc-oracle"]
+                 if r["run_id"] == "runtests:stock-ghc-9.14.1:normal"]
         assert len(stock) == 1
         cls.stock_outcomes = stock[0]["outcomes"]
 
