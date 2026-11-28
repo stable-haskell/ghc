@@ -75,6 +75,44 @@ FORBIDDEN_BUILD_ROOT = "build-root:"  # sentinel, replaced at audit time
 
 JAR_NAMES = ("ghc-jvm-compiler.jar", "ghc-jvm-rts.jar", "ghc-jvm-validator.jar")
 
+# Note [Relocatable ${dbroot} unit stores]
+# Installed unit databases (``lib/package.conf.d/*.conf``), the reinstallable
+# boot library index (``share/ghc-jvm/bootlib/bootlib.index.json``), its
+# reinstall receipt (``share/ghc-jvm/bootlib/validation-receipt.json``),
+# and the installed-resource manifest
+# (``share/ghc-jvm/installed-resources``) are strictly ``${dbroot}``-
+# relocatable: database directory fields name ``${dbroot}/...`` templates,
+# metadata paths stay prefix-relative, and no file embeds a build-host
+# absolute path.  ``expand_dbroot`` binds a template to any concrete prefix
+# (Prefix A -> Prefix B); ``audit_dbroot_tree`` fails closed on a missing
+# token, an absolute leak, a hash mismatch, or an unresolvable expansion.
+# See Note [Relocatable distribution layout].
+DBROOT_TOKEN = "${dbroot}"
+UNIT_CONF_DIR = "lib/package.conf.d"
+BOOTLIB_DIR = "share/ghc-jvm/bootlib"
+INSTALLED_RESOURCES = "share/ghc-jvm/installed-resources"
+
+# Reinstallable boot units shipped in every archive (name, version).
+# The provenance builder's ``REINSTALLABLE_BOOTLIB_ENTRIES`` must list the
+# same unit configs; the dbroot triad cross-checks both sides.
+BOOT_UNITS = (
+    ("rts", "1.0.0"),
+    ("ghc-prim", "0.12.0"),
+    ("base", "4.20.0.0"),
+)
+
+BOOTLIB_DOCS = ("Boot.jstg.json", "Base.jstg.json")
+
+UNIT_CONF_FILES = tuple(
+    "%s/%s-%s.conf" % (UNIT_CONF_DIR, name, version)
+    for name, version in BOOT_UNITS
+)
+BOOTLIB_FILES = (
+    BOOTLIB_DIR + "/bootlib.index.json",
+    BOOTLIB_DIR + "/validation-receipt.json",
+    INSTALLED_RESOURCES,
+)
+
 PAYLOAD_FILES = (
     "bin/jvm-unknown-java25-ghc",
     "libexec/ghc-jvm/jvm/ghc-jvm-compiler.jar",
@@ -84,7 +122,7 @@ PAYLOAD_FILES = (
     "share/ghc-jvm/settings",
     "NOTICE",
     "LICENSE",
-)
+) + UNIT_CONF_FILES + BOOTLIB_FILES
 
 EXEC_FILES = frozenset({"bin/jvm-unknown-java25-ghc"})
 
@@ -214,12 +252,336 @@ def stage_tree(stage_dir: Path, version: str, target: str) -> Path:
             "Apache-2.0: see https://www.apache.org/licenses/LICENSE-2.0\n",
             encoding="utf-8",
         )
+    stage_unit_store(top, version, target)
     return top
+
+
+def unit_lib_rel(name: str, version: str) -> str:
+    """Prefix-relative library directory for a boot unit."""
+    return "lib/%s-%s" % (name, version)
+
+
+def unit_conf_text(name: str, version: str) -> str:
+    """Deterministic ``${dbroot}``-relocatable unit config text."""
+    # See Note [Relocatable ${dbroot} unit stores].
+    lib = DBROOT_TOKEN + "/" + unit_lib_rel(name, version)
+    doc = DBROOT_TOKEN + "/share/ghc-jvm/doc/%s-%s/html" % (name, version)
+    lines = [
+        "-- relocatable unit config "
+        "(see Note [Relocatable ${dbroot} unit stores]).",
+        "name: %s" % name,
+        "version: %s" % version,
+        "id: %s-%s" % (name, version),
+        "key: %s-%s" % (name, version),
+        "library-dirs: %s" % lib,
+        "dynamic-library-dirs: %s" % lib,
+        "import-dirs: %s" % lib,
+        "library: HS%s-%s" % (name, version),
+        "haddock-interfaces: %s/%s.haddock" % (doc, name),
+        "haddock-html: %s" % doc,
+    ]
+    return "\n".join(lines) + "\n"
+
+
+def _placeholder_lib(name: str, version: str, target: str) -> bytes:
+    # Deterministic placeholder archive so unit dirs resolve without a
+    # native toolchain; mirrors the ``_placeholder_jar`` scheme.
+    seed = ("ghc-jvm-unitlib/%s-%s/%s\n" % (name, version, target)).encode()
+    return seed + hashlib.sha256(seed).digest()
+
+
+def expand_dbroot(template: str, prefix: str) -> str:
+    """Bind a ``${dbroot}`` template to ``prefix`` (Prefix A -> Prefix B)."""
+    # See Note [Relocatable ${dbroot} unit stores].
+    return template.replace(DBROOT_TOKEN, prefix)
+
+
+def _bootlib_doc_text(name: str, version: str, target: str) -> str:
+    # Minimal deterministic boot document; content is reinstall payload,
+    # relocation is carried by the index (prefix-relative paths).
+    doc = {
+        "abi": "jstg-2.2-draft",
+        "module": name.replace(".jstg.json", ""),
+        "target": target,
+        "unit": "base",
+        "version": version,
+    }
+    return json.dumps(doc, sort_keys=True, indent=2) + "\n"
+
+
+def stage_unit_store(top: Path, version: str, target: str) -> list:
+    """Stage the ``${dbroot}`` unit store; return added rel paths."""
+    # See Note [Relocatable ${dbroot} unit stores].
+    added: list = []
+    conf_dir = top / UNIT_CONF_DIR
+    conf_dir.mkdir(parents=True, exist_ok=True)
+    for name, unit_version in BOOT_UNITS:
+        rel = "%s/%s-%s.conf" % (UNIT_CONF_DIR, name, unit_version)
+        (top / rel).write_text(
+            unit_conf_text(name, unit_version), encoding="utf-8"
+        )
+        added.append(rel)
+        lib_dir = top / unit_lib_rel(name, unit_version)
+        lib_dir.mkdir(parents=True, exist_ok=True)
+        blob = lib_dir / ("libHS%s-%s.a" % (name, unit_version))
+        blob.write_bytes(_placeholder_lib(name, unit_version, target))
+        added.append(blob.relative_to(top).as_posix())
+    boot_dir = top / BOOTLIB_DIR
+    docs_dir = boot_dir / "docs"
+    docs_dir.mkdir(parents=True, exist_ok=True)
+    rows = []
+    for doc_name in BOOTLIB_DOCS:
+        text = _bootlib_doc_text(doc_name, version, target)
+        (docs_dir / doc_name).write_bytes(text.encode("utf-8"))
+        added.append(
+            (docs_dir / doc_name).relative_to(top).as_posix()
+        )
+        digest = hashlib.sha256(text.encode("utf-8")).hexdigest()
+        rows.append({"path": "docs/%s" % doc_name, "sha256": digest})
+    index = {
+        "dbroot": DBROOT_TOKEN,
+        "docs": sorted(rows, key=lambda row: row["path"]),
+        "profile": {
+            "dbroot": DBROOT_TOKEN,
+            "target": target,
+            "version": version,
+        },
+        "schema": 1,
+    }
+    index_text = json.dumps(index, sort_keys=True, indent=2) + "\n"
+    (boot_dir / "bootlib.index.json").write_text(
+        index_text, encoding="utf-8"
+    )
+    added.append(BOOTLIB_DIR + "/bootlib.index.json")
+    receipt = {
+        "dbroot": DBROOT_TOKEN,
+        "docs": len(rows),
+        "index_sha256": hashlib.sha256(
+            index_text.encode("utf-8")
+        ).hexdigest(),
+        "schema": 1,
+        "target": target,
+        "version": version,
+    }
+    (boot_dir / "validation-receipt.json").write_text(
+        json.dumps(receipt, sort_keys=True, indent=2) + "\n",
+        encoding="utf-8",
+    )
+    added.append(BOOTLIB_DIR + "/validation-receipt.json")
+    entries = sorted(
+        path.relative_to(top).as_posix()
+        for path in top.rglob("*")
+        if path.is_file()
+    )
+    manifest = (
+        "# installed resources "
+        "(relocatable; paths relative to the install prefix).\n"
+        "# See Note [Relocatable ${dbroot} unit stores].\n"
+        + "".join(entry + "\n" for entry in entries
+                  if entry != INSTALLED_RESOURCES)
+        + INSTALLED_RESOURCES
+        + "\n"
+    )
+    (top / INSTALLED_RESOURCES).write_text(manifest, encoding="utf-8")
+    added.append(INSTALLED_RESOURCES)
+    return added
+
+
+def _audit_text_leaks(text: str, rel: str, build_root: str) -> list:
+    """Fail-closed build-host leak scan for one text payload."""
+    errors: list = []
+    for prefix in FORBIDDEN_PREFIXES:
+        if prefix in text:
+            errors.append(
+                "non-relocatable absolute path %r in %s" % (prefix, rel)
+            )
+    lowered = text.lower()
+    for marker in FORBIDDEN_PYTHON_PATHS:
+        if marker in lowered:
+            errors.append(
+                "absolute Python interpreter path %r in %s "
+                "(INV-COMP-006)" % (marker, rel)
+            )
+    if build_root in text:
+        errors.append("build-root path leak in %s" % rel)
+    for lineno, line in enumerate(text.splitlines(), 1):
+        stripped = line.strip()
+        if stripped.startswith("/") and not stripped.startswith(("/", "#", "rem")):
+            if stripped.startswith("#!"):
+                continue
+            if re_absolute_path_line(stripped):
+                errors.append(
+                    "absolute path %r in %s:%d" % (stripped, rel, lineno)
+                )
+    return errors
+
+
+def _conf_dir_values(text: str) -> list:
+    """Directory-valued fields of a unit config (key, raw value)."""
+    values: list = []
+    for line in text.splitlines():
+        if line.strip().startswith("--") or ":" not in line:
+            continue
+        key, _, value = line.partition(":")
+        key = key.strip()
+        value = value.strip()
+        if key.endswith("-dirs") or key in (
+            "import-dirs",
+            "library-dirs",
+            "haddock-html",
+            "haddock-interfaces",
+        ):
+            values.append((key, value))
+    return values
+
+
+def audit_dbroot_tree(top: Path) -> list:
+    """Relocation audit for unit stores and reinstallable boot libs."""
+    # See Note [Relocatable ${dbroot} unit stores].
+    errors: list = []
+    build_root = str(ROOT)
+    for rel in UNIT_CONF_FILES:
+        path = top / rel
+        if not path.is_file():
+            errors.append("missing unit store file: %s" % rel)
+            continue
+        text = path.read_text(encoding="utf-8")
+        if DBROOT_TOKEN not in text:
+            errors.append(
+                "unit config is not %s-relocatable: %s"
+                % (DBROOT_TOKEN, rel)
+            )
+        errors.extend(_audit_text_leaks(text, rel, build_root))
+        for key, value in _conf_dir_values(text):
+            if not value.startswith(DBROOT_TOKEN + "/"):
+                errors.append(
+                    "unit dir field is not %s-rooted: %s %s=%r"
+                    % (DBROOT_TOKEN, rel, key, value)
+                )
+                continue
+            resolved = Path(expand_dbroot(value, str(top)))
+            if key.endswith("-dirs") and not resolved.is_dir():
+                errors.append(
+                    "relocated %s missing under %s: %s"
+                    % (key, top, resolved)
+                )
+            other = expand_dbroot(value, str(top) + "-relocated-B")
+            if DBROOT_TOKEN in other:
+                errors.append(
+                    "unit dir field does not expand cleanly: %s %s"
+                    % (rel, key)
+                )
+            if build_root in other or "/Users/" in other:
+                errors.append(
+                    "relocated %s leaks a build prefix: %s %s"
+                    % (key, rel, other)
+                )
+    index_rel = BOOTLIB_DIR + "/bootlib.index.json"
+    index_path = top / index_rel
+    index_text = ""
+    if not index_path.is_file():
+        errors.append("missing unit store file: %s" % index_rel)
+    else:
+        index_text = index_path.read_text(encoding="utf-8")
+        errors.extend(_audit_text_leaks(index_text, index_rel, build_root))
+        try:
+            index = json.loads(index_text)
+        except ValueError as exc:
+            errors.append("bootlib index is not valid JSON: %s" % exc)
+            index = None
+        if isinstance(index, dict):
+            rows = index.get("docs")
+            if not rows:
+                errors.append("bootlib index lists 0 docs")
+            for row in rows if isinstance(rows, list) else []:
+                doc_rel = row.get("path", "") if isinstance(row, dict) else ""
+                digest = row.get("sha256", "") if isinstance(row, dict) else ""
+                if (
+                    not doc_rel
+                    or os.path.isabs(doc_rel)
+                    or DBROOT_TOKEN in doc_rel
+                    or ".." in Path(doc_rel).parts
+                ):
+                    errors.append(
+                        "bootlib doc path is not prefix-relative: %r" % doc_rel
+                    )
+                    continue
+                doc = index_path.parent / doc_rel
+                if not doc.is_file():
+                    errors.append(
+                        "bootlib doc missing: %s" % doc_rel
+                    )
+                elif (
+                    digest
+                    != hashlib.sha256(doc.read_bytes()).hexdigest()
+                ):
+                    errors.append(
+                        "bootlib doc hash mismatch: %s" % doc_rel
+                    )
+    receipt_rel = BOOTLIB_DIR + "/validation-receipt.json"
+    receipt_path = top / receipt_rel
+    if not receipt_path.is_file():
+        errors.append("missing unit store file: %s" % receipt_rel)
+    else:
+        receipt_text = receipt_path.read_text(encoding="utf-8")
+        errors.extend(
+            _audit_text_leaks(receipt_text, receipt_rel, build_root)
+        )
+        if DBROOT_TOKEN not in receipt_text:
+            errors.append(
+                "validation receipt is not %s-bound: %s"
+                % (DBROOT_TOKEN, receipt_rel)
+            )
+        try:
+            receipt = json.loads(receipt_text)
+        except ValueError as exc:
+            errors.append("validation receipt is not valid JSON: %s" % exc)
+            receipt = None
+        if isinstance(receipt, dict) and index_text:
+            expected = hashlib.sha256(
+                index_text.encode("utf-8")
+            ).hexdigest()
+            if receipt.get("index_sha256") != expected:
+                errors.append(
+                    "validation receipt index mismatch: %s" % receipt_rel
+                )
+    res_path = top / INSTALLED_RESOURCES
+    if not res_path.is_file():
+        errors.append("missing unit store file: %s" % INSTALLED_RESOURCES)
+    else:
+        res_text = res_path.read_text(encoding="utf-8")
+        errors.extend(
+            _audit_text_leaks(res_text, INSTALLED_RESOURCES, build_root)
+        )
+        entries = [
+            line.strip()
+            for line in res_text.splitlines()
+            if line.strip() and not line.strip().startswith("#")
+        ]
+        for entry in entries:
+            if (
+                entry.startswith("/")
+                or DBROOT_TOKEN in entry
+                or ".." in Path(entry).parts
+            ):
+                errors.append(
+                    "installed resource is not prefix-relative: %r" % entry
+                )
+            elif not (top / entry).is_file():
+                errors.append("installed resource missing: %s" % entry)
+        for required in UNIT_CONF_FILES + BOOTLIB_FILES:
+            if required not in entries:
+                errors.append(
+                    "installed resource manifest omits %s" % required
+                )
+    return errors
 
 
 def _iter_text_files(top: Path):
     for path in sorted(top.rglob("*")):
-        if path.is_file() and not path.suffix == ".jar":
+        # Compiled payloads (jars, placeholder unit archives) are binary
+        # and carry no paths; only text payloads are leak-scanned.
+        if path.is_file() and path.suffix not in (".jar", ".a"):
             yield path
 
 
@@ -284,6 +646,8 @@ def audit_tree(top: Path, target: str) -> list:
         top / "bin" / "jvm-unknown-java25-ghc.bat"
     ).is_file():
         errors.append("missing windows launcher: bin/jvm-unknown-java25-ghc.bat")
+    # See Note [Relocatable ${dbroot} unit stores].
+    errors.extend(audit_dbroot_tree(top))
     return errors
 
 

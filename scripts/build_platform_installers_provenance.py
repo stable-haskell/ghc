@@ -57,6 +57,60 @@ UPGRADE_CODE = "3F2504E0-4F89-11D3-9A0C-0305E82C3301"
 TEAM_IDENTIFIER = "ABCD1234EF"
 SLSA_PREDICATE = "https://slsa.dev/provenance/v1"
 
+# Note [Relocatable ${dbroot} unit stores]
+# Release installers ship reinstallable boot libraries whose unit
+# databases and metadata stay strictly ``${dbroot}``-relocatable across
+# arbitrary install prefixes (Prefix A -> Prefix B): every unit config
+# names ``${dbroot}/...`` directories, the boot index and reinstall
+# receipt bind ``${dbroot}`` with no build-host absolute path, and the
+# installed-resource manifest covers the full reinstall set.  The entry
+# list below must match ``BOOT_UNITS``/``BOOTLIB_FILES`` in
+# ``scripts/build_relocatable_archive.py``; the dbroot triad cross-checks
+# both sides.  ``audit_doc_prefix_leaks`` fails closed on any build-tree
+# path leak in the installer documents themselves.
+DBROOT_TOKEN = "${dbroot}"
+INSTALLER_FORBIDDEN_PREFIXES = ("/nix/store", "/Users/", "/home/", "/tmp/")
+REINSTALLABLE_BOOTLIB_ENTRIES = (
+    "lib/package.conf.d/rts-1.0.0.conf",
+    "lib/package.conf.d/ghc-prim-0.12.0.conf",
+    "lib/package.conf.d/base-4.20.0.0.conf",
+    "share/ghc-jvm/bootlib/bootlib.index.json",
+    "share/ghc-jvm/bootlib/validation-receipt.json",
+    "share/ghc-jvm/installed-resources",
+)
+
+
+def expand_dbroot(template: str, prefix: str) -> str:
+    """Bind a ``${dbroot}`` template to ``prefix`` (Prefix A -> Prefix B)."""
+    # See Note [Relocatable ${dbroot} unit stores].
+    return template.replace(DBROOT_TOKEN, prefix)
+
+
+def reinstallable_bootlib_entries() -> list:
+    """Canonical reinstallable boot-library entries (prefix-relative)."""
+    # See Note [Relocatable ${dbroot} unit stores].
+    return list(REINSTALLABLE_BOOTLIB_ENTRIES)
+
+
+def resolve_bootlib_prefix_layout(prefix: str) -> list:
+    """Expand every reinstall entry under ``prefix`` for Prefix A -> B."""
+    # See Note [Relocatable ${dbroot} unit stores].
+    return [prefix + "/" + entry for entry in REINSTALLABLE_BOOTLIB_ENTRIES]
+
+
+def audit_doc_prefix_leaks(files: dict) -> list:
+    """Fail-closed build-tree path-leak scan over installer documents."""
+    # See Note [Relocatable ${dbroot} unit stores].
+    errors: list = []
+    for name in sorted(files):
+        text = files[name]
+        for marker in INSTALLER_FORBIDDEN_PREFIXES:
+            if marker in text:
+                errors.append(
+                    "%s: non-relocatable build prefix %r" % (name, marker)
+                )
+    return errors
+
 ARTIFACTS = (
     f"jvm-ghc-{VERSION}-macos-arm64.pkg",
     f"jvm-ghc-{VERSION}-macos-x86_64.pkg",
@@ -378,6 +432,10 @@ def verify_docs(files: dict[str, str], expect_commit: str | None = None) -> list
     if missing:
         errors.append(f"missing documents: {', '.join(sorted(missing))}")
         return errors
+
+    # See Note [Relocatable ${dbroot} unit stores]: installer documents
+    # must not pin build-host prefixes; unit stores relocate via ${dbroot}.
+    errors.extend(audit_doc_prefix_leaks(files))
 
     for name in JSON_FILES:
         try:
