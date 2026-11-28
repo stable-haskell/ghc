@@ -47,7 +47,8 @@ import java.util.Objects;
  * tests/foundation/test_stackage_w6_posix_parity_triad.py} (POSIX
  * time/clock/stat/directory parity):
  * {@code --compress-hex <hex> <level>}, {@code --decompress-hex
- * <hex>}, {@code --cbor-decode-hex <hex>}, {@code --posix-stat-hex
+ * <hex>}, {@code --cbor-decode-hex <hex>}, {@code --cbor-encode-uint64
+ * <unsigned-decimal>}, {@code --posix-stat-hex
  * <hex>}, {@code --posix-size-hex <hex>}, {@code --posix-ls-hex
  * <hex>}, {@code --clock-res <id>}, {@code --pid}, {@code
  * --refuse-spawn [prog]}; each prints one result line or exits
@@ -158,18 +159,33 @@ public final class StackageFfiShimsCheck {
         StackageFfiShims.encodeInt(1000000), parseHex("1a000f4240"));
     checkBytes("cbor:max32",
         StackageFfiShims.encodeInt(4294967295L), parseHex("1affffffff"));
-    // Positive boundary regression pinning the highest high-bit-clear
-    // 8-byte encodings (first 8-byte width at 2^32, top of the positive
-    // signed-long range, bottom of the negative range). Shorter widths
-    // would be non-shortest form here, so these goldens guard the
-    // width-selection boundary next to the diagnosed high-bit-set
-    // refusal (uint 2^63..2^64-1, tracked for the owning lane).
+    // Positive boundary regression pinning the 8-byte width edges:
+    // first 8-byte width at 2^32, top of the positive signed-long
+    // range, bottom of the negative range, then the full unsigned
+    // high-bit-set range (uint 2^63..2^64-1) via encodeUint64 (see
+    // Note [Unsigned 64-bit CBOR integers] in StackageFfiShims).
+    // Shorter widths would be non-shortest form here, so these goldens
+    // guard the width-selection boundary on both sides of 2^63.
     checkBytes("cbor:first64",
         StackageFfiShims.encodeInt(4294967296L),
         parseHex("1b0000000100000000"));
     checkBytes("cbor:int63max",
         StackageFfiShims.encodeInt(9223372036854775807L),
         parseHex("1b7fffffffffffffff"));
+    checkBytes("cbor:uint63min",
+        StackageFfiShims.encodeUint64(Long.parseUnsignedLong("9223372036854775808")),
+        parseHex("1b8000000000000000"));
+    checkBytes("cbor:uint64max",
+        StackageFfiShims.encodeUint64(-1L),
+        parseHex("1bffffffffffffffff"));
+    check("cbor:uint64max:decode",
+        StackageFfiShims.CborValue.decode(parseHex("1bffffffffffffffff"))
+            .uintValue().toString().equals("18446744073709551615"),
+        "uint64max magnitude");
+    check("cbor:uint63min:decode",
+        StackageFfiShims.CborValue.decode(parseHex("1b8000000000000000"))
+            .describe().equals("int(9223372036854775808)"),
+        "uint63min describe");
     checkBytes("cbor:nint63min",
         StackageFfiShims.encodeInt(-9223372036854775808L),
         parseHex("3b7fffffffffffffff"));
@@ -260,6 +276,29 @@ public final class StackageFfiShimsCheck {
       check("cbor:rt:int:" + v,
           StackageFfiShims.CborValue.decode(enc).num == v, hexOf(enc));
     }
+    // Full unsigned 64-bit roundtrips, crossing the 2^63 bit-pattern
+    // boundary (see Note [Unsigned 64-bit CBOR integers]).
+    long[] upatterns = {0L, 24L, 256L, 65536L, 4294967295L, 4294967296L,
+        Long.MAX_VALUE, Long.MIN_VALUE, -2L, -1L};
+    for (long bits : upatterns) {
+      byte[] enc = StackageFfiShims.encodeUint64(bits);
+      StackageFfiShims.CborValue got =
+          StackageFfiShims.CborValue.decode(enc);
+      check("cbor:rt:uint:" + Long.toUnsignedString(bits),
+          got.kind == StackageFfiShims.CborValue.Kind.UINT
+              && got.num == bits
+              && got.uintValue().toString()
+                  .equals(Long.toUnsignedString(bits))
+              && got.describe().equals(
+                  "int(" + Long.toUnsignedString(bits) + ")"),
+          hexOf(enc));
+    }
+    check("cbor:rt:uint64max-hex",
+        hexOf(StackageFfiShims.encodeUint64(-1L))
+            .equals("1bffffffffffffffff"), "uint64max");
+    check("cbor:rt:uint63min-hex",
+        hexOf(StackageFfiShims.encodeUint64(Long.MIN_VALUE))
+            .equals("1b8000000000000000"), "uint63min");
     byte[] payload = new byte[256];
     for (int i = 0; i < payload.length; i++) {
       payload[i] = (byte) i;
@@ -457,6 +496,20 @@ public final class StackageFfiShimsCheck {
         .decode(new byte[] {(byte) 0xF9, (byte) 0x00, (byte) 0x00}));
     expectRefused("cbor:null-doc",
         () -> StackageFfiShims.CborValue.decode(null));
+    // Unsigned-64 fail-closed edges: a negative-integer argument >=
+    // 2^63 exceeds the signed-long range, a high-bit-set length
+    // exceeds every cap, and sub-2^32 magnitudes in an 8-byte head
+    // violate shortest form.
+    expectRefused("cbor:nint-out-of-range", () -> StackageFfiShims.CborValue
+        .decode(parseHex("3bffffffffffffffff")));
+    expectRefused("cbor:bytes-huge-length", () -> StackageFfiShims.CborValue
+        .decode(parseHex("5bffffffffffffffff")));
+    expectRefused("cbor:uint-non-shortest-8b", () -> StackageFfiShims.CborValue
+        .decode(parseHex("1b00000000ffffffff")));
+    expectRefused("cbor:uint-zero-wide", () -> StackageFfiShims.CborValue
+        .decode(parseHex("1b0000000000000000")));
+    expectRefused("cbor:uint-truncated-8b", () -> StackageFfiShims.CborValue
+        .decode(parseHex("1bffffffff")));
   }
 
   private static void negativeSqlite() {
@@ -689,6 +742,11 @@ public final class StackageFfiShimsCheck {
       System.out.println("CBOR_GOLDEN int(" + v + ")="
           + hexOf(StackageFfiShims.encodeInt(v)));
     }
+    System.out.println("CBOR_GOLDEN uint(9223372036854775808)="
+        + hexOf(StackageFfiShims.encodeUint64(
+            Long.parseUnsignedLong("9223372036854775808"))));
+    System.out.println("CBOR_GOLDEN uint(18446744073709551615)="
+        + hexOf(StackageFfiShims.encodeUint64(-1L)));
     System.out.println("CBOR_GOLDEN text(IETF)="
         + hexOf(StackageFfiShims.encodeText("IETF")));
     System.out.println("CBOR_GOLDEN array123="
@@ -725,6 +783,11 @@ public final class StackageFfiShimsCheck {
       if (args[0].equals("--cbor-decode-hex") && args.length == 2) {
         System.out.println(StackageFfiShims.CborValue
             .decode(parseHex(args[1])).describe());
+        return;
+      }
+      if (args[0].equals("--cbor-encode-uint64") && args.length == 2) {
+        System.out.println(hexOf(StackageFfiShims.encodeUint64(
+            Long.parseUnsignedLong(args[1]))));
         return;
       }
       if (args[0].equals("--getenv-hex") && args.length == 2) {
@@ -767,6 +830,7 @@ public final class StackageFfiShimsCheck {
       }
       System.err.println("usage: StackageFfiShimsCheck [--compress-hex HEX LEVEL"
           + " | --decompress-hex HEX | --cbor-decode-hex HEX"
+          + " | --cbor-encode-uint64 DEC"
           + " | --getenv-hex HEX | --posix-stat-hex HEX"
           + " | --posix-size-hex HEX | --posix-ls-hex HEX"
           + " | --clock-res ID | --pid | --refuse-spawn [PROG]]");

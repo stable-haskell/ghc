@@ -5,6 +5,7 @@ import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.lang.foreign.Arena;
 import java.lang.foreign.SymbolLookup;
+import java.math.BigInteger;
 import java.nio.ByteBuffer;
 import java.nio.charset.CharacterCodingException;
 import java.nio.charset.CharsetDecoder;
@@ -83,6 +84,9 @@ public final class StackageFfiShims {
   public static final int MAX_CBOR_ITEM_BYTES = 16 << 20;
   /** Hard cap on CBOR nesting depth when decoding a value tree. */
   public static final int MAX_CBOR_NESTING = 64;
+  /** Mask recovering the unsigned {@code 0..2^64-1} magnitude of a bit pattern. */
+  private static final BigInteger MASK_UINT64 =
+      BigInteger.ONE.shiftLeft(64).subtract(BigInteger.ONE);
 
   // ------------------------------------------------------------------
   // zlib (RFC 1950/1951) via java.util.zip (which is itself zlib).
@@ -347,6 +351,21 @@ public final class StackageFfiShims {
   // ------------------------------------------------------------------
   // CBOR (RFC 8949) deterministic primitives.
   // ------------------------------------------------------------------
+  //
+  // Note [Unsigned 64-bit CBOR integers]
+  // ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+  // CBOR major type 0 carries an unsigned 64-bit argument
+  // ({@code 0..2^64-1}), but Java {@code long} is signed, so values
+  // {@code 2^63..2^64-1} have no positive {@code long} literal. They
+  // travel through this API as raw 64-bit patterns (a negative {@code
+  // long} holding the two's-complement bits): {@link #encodeUint64}
+  // encodes any pattern with unsigned width selection, {@link
+  // #readArgument} validates shortest form with unsigned comparison,
+  // and {@link CborValue#uintValue} / {@link #toUnsignedBigInteger}
+  // recover the {@code 0..2^64-1} magnitude. High-bit-set length
+  // arguments exceed every cap ({@code requireLength}) and negative
+  // integers with arguments {@code >= 2^63} exceed the signed-long
+  // range; both fail closed rather than overflowing or truncating.
 
   private static final int MAJOR_UINT = 0;
   private static final int MAJOR_NINT = 1;
@@ -397,6 +416,52 @@ public final class StackageFfiShims {
     }
     // -1 - Long.MIN_VALUE == Long.MAX_VALUE: no overflow on this path.
     return encodeHead(MAJOR_NINT, -1 - v);
+  }
+
+  /**
+   * Encodes a full-range unsigned 64-bit integer (major type 0, {@code
+   * 0..2^64-1}; see Note [Unsigned 64-bit CBOR integers]) from its raw
+   * 64-bit pattern. Width selection uses unsigned comparison, so
+   * patterns {@code >= 2^63} (negative as a signed {@code long}, e.g.
+   * {@code -1L} for {@code 2^64-1}) encode to the canonical 8-byte
+   * head. The low half duplicates {@link #encodeInt}.
+   */
+  public static byte[] encodeUint64(long bits) {
+    int mt = MAJOR_UINT << 5;
+    if (Long.compareUnsigned(bits, 24) < 0) {
+      return new byte[] {(byte) (mt | (int) bits)};
+    }
+    if (Long.compareUnsigned(bits, 256) < 0) {
+      return new byte[] {(byte) (mt | 24), (byte) (int) bits};
+    }
+    if (Long.compareUnsigned(bits, 65536) < 0) {
+      return new byte[] {
+        (byte) (mt | 25), (byte) (int) (bits >>> 8), (byte) (int) bits
+      };
+    }
+    if (Long.compareUnsigned(bits, 4294967296L) < 0) {
+      return new byte[] {
+        (byte) (mt | 26),
+        (byte) (int) (bits >>> 24),
+        (byte) (int) (bits >>> 16),
+        (byte) (int) (bits >>> 8),
+        (byte) (int) bits
+      };
+    }
+    byte[] out = new byte[9];
+    out[0] = (byte) (mt | 27);
+    for (int i = 0; i < 8; i++) {
+      out[1 + i] = (byte) (int) (bits >>> (56 - 8 * i));
+    }
+    return out;
+  }
+
+  /**
+   * Recovers the unsigned {@code 0..2^64-1} magnitude of a raw 64-bit
+   * CBOR uint pattern (see Note [Unsigned 64-bit CBOR integers]).
+   */
+  public static BigInteger toUnsignedBigInteger(long bits) {
+    return BigInteger.valueOf(bits).and(MASK_UINT64);
   }
 
   /** Encodes a byte string (major type 2) with a definite length. */
@@ -542,6 +607,9 @@ public final class StackageFfiShims {
         v = (v << 8) | (buf[pos++] & 0xFF);
       }
       // Shortest-form enforcement (RFC 8949 §4.2.1 core determinism).
+      // Unsigned comparison: an 8-byte argument with the high bit set
+      // (uint 2^63..2^64-1) is a large magnitude, never a negative
+      // value (see Note [Unsigned 64-bit CBOR integers]).
       long min;
       if (width == 1) {
         min = 24;
@@ -552,19 +620,30 @@ public final class StackageFfiShims {
       } else {
         min = 4294967296L;
       }
-      if (v < 0 || v < min) {
+      if (Long.compareUnsigned(v, min) < 0) {
         throw new ShimException("cbor: non-shortest-form argument");
       }
       return v;
     }
 
     private void requireLength(long n, String what) {
-      if (n > MAX_CBOR_ITEM_BYTES) {
-        throw new ShimException("cbor: " + what + " length " + n + " exceeds cap");
+      // A signed-negative pattern is an unsigned magnitude >= 2^63,
+      // far above every cap: refuse fail-closed (see Note [Unsigned
+      // 64-bit CBOR integers]).
+      if (n < 0 || n > MAX_CBOR_ITEM_BYTES) {
+        throw new ShimException("cbor: " + what + " length "
+            + Long.toUnsignedString(n) + " exceeds cap");
       }
     }
 
-    /** Reads an unsigned or negative integer as a signed long. */
+    /**
+     * Reads an unsigned integer (major type 0) or a negative integer
+     * (major type 1) as a signed long. A major-type-0 value {@code >=
+     * 2^63} returns its raw 64-bit pattern (negative as a signed
+     * {@code long}; recover the magnitude with {@link
+     * StackageFfiShims#toUnsignedBigInteger}). A major-type-1 argument
+     * {@code >= 2^63} exceeds the signed-long range and is refused.
+     */
     public long readInt() {
       if (pos >= buf.length) {
         throw new ShimException("cbor: truncated head");
@@ -575,6 +654,9 @@ public final class StackageFfiShims {
       }
       if (major == MAJOR_NINT) {
         long n = readArgument(MAJOR_NINT);
+        if (n < 0) {
+          throw new ShimException("cbor: nint argument out of long range");
+        }
         if (n == Long.MAX_VALUE) {
           return Long.MIN_VALUE;
         }
@@ -767,13 +849,28 @@ public final class StackageFfiShims {
     }
 
     /**
+     * Unsigned {@code 0..2^64-1} magnitude of a {@link Kind#UINT}
+     * value (see Note [Unsigned 64-bit CBOR integers]); refused for
+     * every other kind.
+     */
+    public BigInteger uintValue() {
+      if (kind != Kind.UINT) {
+        throw new ShimException("cbor: not a uint");
+      }
+      return toUnsignedBigInteger(num);
+    }
+
+    /**
      * Canonical one-line description used by the differential CLI
-     * (for example {@code array[int(1), int(2)]}).
+     * (for example {@code array[int(1), int(2)]}). Unsigned integers
+     * print their {@code 0..2^64-1} magnitude, so {@code
+     * 0x1bffffffffffffffff} describes as {@code
+     * int(18446744073709551615)}.
      */
     public String describe() {
       switch (kind) {
         case UINT:
-          return "int(" + num + ")";
+          return "int(" + Long.toUnsignedString(num) + ")";
         case NINT:
           return "int(" + num + ")";
         case BYTES:

@@ -327,10 +327,12 @@ def classify_legs(native: dict | None, target: dict | None) -> str:
 # Hermetic ``exitcode-stdio-1.0`` probes (boot-library imports only, so
 # they compile with a plain ``ghc`` and with ``jvm-unknown-java25-ghc``)
 # modelling the Wave-6 legs: pure suites (including ``bytestring`` /
-# ``text``), the C-FFI downcall surface (libc downcalls plus
-# pure-Haskell CRC-32/Adler-32 and deterministic CBOR vectors covering
-# the ``zlib`` / ``cborg`` shim goldens; the ``sqlite-simple`` leg itself
-# runs through the ``StackageFfiShims`` differential gate), POSIX
+# ``text`` boundary shapes), the C-FFI downcall surface (libc downcalls
+# plus pure-Haskell CRC-32/Adler-32 and full-64-bit deterministic CBOR
+# vectors covering the ``zlib`` / ``cborg`` shim goldens, including the
+# high-bit-set 8-byte uint range and ``containers`` map/set shapes; the
+# ``sqlite-simple`` leg itself runs through the ``StackageFfiShims``
+# differential gate), POSIX
 # environment parity (``System.Posix.Env`` / ``System.Environment``
 # against the ``getenv`` shim bridge), POSIX time/clock/stat/directory
 # parity (``time`` / ``unix`` / ``directory`` / ``filepath`` against the
@@ -495,6 +497,14 @@ main = do
   putStrLn ("w6-bytes-text: text-len=" ++ show (T.length uni))
   putStrLn ("w6-bytes-text: text-rt=" ++ show rt)
   putStrLn ("w6-bytes-text: utf8-len=" ++ show (BS.length (TE.encodeUtf8 uni)))
+  let bound n = BSC.pack (replicate n 'x')
+  putStrLn ("w6-bytes-text: bounds=" ++ show (map (BS.length . bound) [0, 1, 255, 256, 1024]))
+  let (pre, post) = BS.splitAt 7 bytes
+  putStrLn ("w6-bytes-text: split-rt=" ++ show (BS.concat [pre, post] == bytes))
+  putStrLn ("w6-bytes-text: take-drop=" ++ show (BS.take 3 bytes `BS.append` BS.drop 3 bytes == bytes))
+  let astral = T.pack "h\\233llo w\\246rld \\10003 \\128512"
+  putStrLn ("w6-bytes-text: astral-rt=" ++ show (TE.decodeUtf8 (TE.encodeUtf8 astral) == astral))
+  putStrLn ("w6-bytes-text: text-words=" ++ show (T.words uni))
 """
 
 PROBE_CHECKSUM = """\
@@ -537,6 +547,8 @@ main = do
 PROBE_CBOR_MINI = """\
 module Main (main) where
 
+import qualified Data.Map.Strict as Map
+import qualified Data.Set as Set
 import Data.Char (ord)
 import Data.Word (Word8)
 import Numeric (showHex)
@@ -557,7 +569,12 @@ encHead major v
       , fromInteger ((v `div` 256) `mod` 256)
       , fromInteger (v `mod` 256)
       ]
+  | v < 18446744073709551616 =
+      fromIntegral (major * 32 + 27) : map fromInteger (be8 v)
   | otherwise = error "w6-cbor-mini: out of range"
+
+be8 :: Integer -> [Integer]
+be8 v = [(v `div` (256 ^ (7 - i))) `mod` 256 | i <- [0 .. 7]]
 
 encInt :: Integer -> [Word8]
 encInt v
@@ -568,6 +585,9 @@ encText :: String -> [Word8]
 encText s = encHead 3 (fromIntegral (length bytes)) ++ bytes
   where
     bytes = map (fromIntegral . ord) s
+
+decBE :: [Word8] -> Integer
+decBE = foldl (\\acc b -> acc * 256 + fromIntegral b) 0
 
 hexByte :: Word8 -> String
 hexByte b = padded
@@ -588,6 +608,27 @@ main = do
   putStrLn ("w6-cbor-mini: int-25=" ++ hex (encInt (-25)))
   putStrLn ("w6-cbor-mini: text-ietf=" ++ hex (encText "IETF"))
   putStrLn ("w6-cbor-mini: array123=" ++ hex (encHead 4 3 ++ encInt 1 ++ encInt 2 ++ encInt 3))
+  putStrLn ("w6-cbor-uint64: max32=" ++ hex (encInt 4294967295))
+  putStrLn ("w6-cbor-uint64: first64=" ++ hex (encInt 4294967296))
+  putStrLn ("w6-cbor-uint64: int63max=" ++ hex (encInt 9223372036854775807))
+  putStrLn ("w6-cbor-uint64: uint63min=" ++ hex (encInt 9223372036854775808))
+  putStrLn ("w6-cbor-uint64: uint64max=" ++ hex (encInt 18446744073709551615))
+  putStrLn ("w6-cbor-uint64: nint64min=" ++ hex (encInt (-9223372036854775808)))
+  putStrLn ("w6-cbor-uint64: roundtrip=" ++ show
+    ( decBE (drop 1 (encInt 18446744073709551615)) == 18446744073709551615
+    && decBE (drop 1 (encInt 9223372036854775808)) == 9223372036854775808
+    && decBE (drop 1 (encInt 4294967296)) == 4294967296
+    && (-1 - decBE (drop 1 (encInt (-9223372036854775808)))) == (-9223372036854775808)))
+  let cmap = Map.fromList
+        [(0, "zero"), (9223372036854775808, "hibit"), (18446744073709551615, "maxbound")]
+  putStrLn ("w6-containers: map-size=" ++ show (Map.size cmap))
+  putStrLn ("w6-containers: map-keys=" ++ show (Map.keys cmap))
+  putStrLn ("w6-containers: map-lookup-hibit=" ++ show (Map.lookup 9223372036854775808 cmap))
+  let cset = Set.fromList [1 :: Integer, 2, 2, 3, 3, 3]
+  putStrLn ("w6-containers: set-size=" ++ show (Set.size cset))
+  putStrLn ("w6-containers: set-elems=" ++ show (Set.toAscList cset))
+  putStrLn ("w6-containers: cbor-map=" ++ hex
+    (encHead 5 2 ++ encInt 9223372036854775808 ++ encText "hibit" ++ encInt 0 ++ encText "zero"))
 """
 
 # (probe file, package, suite, profile, description)
@@ -609,11 +650,11 @@ W6_CORPUS: tuple[tuple[str, str, str, str, str], ...] = (
     ("W6ProcessFree.hs", "w6-posix", "procid", "posix-unix",
      "process-free pid queries: positivity only, no spawn (unix)"),
     ("W6BytestringText.hs", "w6-bytes", "text", "pure",
-     "bytestring/text parity: lengths and UTF-8 roundtrip"),
+     "bytestring/text parity: boundary lengths, split/concat, astral UTF-8 roundtrip"),
     ("W6Checksum.hs", "w6-shim", "checksums", "c-ffi",
      "C-compression shim vectors: CRC-32/Adler-32 vs C zlib values"),
     ("W6CborMini.hs", "w6-shim", "cbor", "c-ffi",
-     "CBOR shim vectors: deterministic encoding vs RFC 8949 goldens"),
+     "CBOR shim vectors: full 64-bit deterministic encoding vs RFC 8949 goldens + containers shapes"),
 )
 
 SUITE_TYPE = "exitcode-stdio-1.0"
