@@ -44,6 +44,7 @@ class AuditTokenBurnTriadTest(unittest.TestCase):
                 "no_session_log": ["muse exec --no-session-log"],
             },
             "tier2_tmux": {"task_count": 6, "per_slot_scripts": 4},
+            "perf_freshness": {"latest_id": "2026-11-25-wave40", "age_hours": 72.0},
         }
         warns = atb.evaluate_findings(rep)
         joined = "\n".join(warns)
@@ -53,6 +54,7 @@ class AuditTokenBurnTriadTest(unittest.TestCase):
         self.assertIn("--no-session-log", joined)
         self.assertIn("LOW_CONCURRENCY", joined)
         self.assertIn("THRASH tier2_tmux", joined)
+        self.assertIn("STALE_PERF", joined)
 
     def test_regression_transcript_ps_and_tmux_parsers(self):
         now = 1_800_000_000.0

@@ -106,8 +106,42 @@ def audit_tmux_task_bar(pane_text: str) -> dict:
     return {"task_count": task_count, "per_slot_scripts": per_slot}
 
 
+def audit_perf_freshness(path: Path, *, now: float | None = None) -> dict:
+    """Return age (hours) and ID of latest canonical snapshot in perf-history.json."""
+    now_ts = time.time() if now is None else float(now)
+    if not path.is_file():
+        return {"present": False, "latest_id": None, "age_hours": None}
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+        snaps = data.get("snapshots") or []
+    except Exception:
+        return {"present": False, "latest_id": None, "age_hours": None}
+    best_ts = None
+    best_id = None
+    for s in snaps:
+        if not isinstance(s, dict):
+            continue
+        ts_s = s.get("timestamp") or ""
+        try:
+            ts = datetime.datetime.fromisoformat(
+                ts_s.replace("Z", "+00:00")).timestamp()
+        except ValueError:
+            continue
+        if best_ts is None or ts > best_ts:
+            best_ts = ts
+            best_id = s.get("id")
+    if best_ts is None:
+        return {"present": True, "latest_id": None, "age_hours": None}
+    return {
+        "present": True,
+        "latest_id": best_id,
+        "age_hours": round(max(0.0, (now_ts - best_ts) / 3600.0), 1),
+    }
+
+
 def evaluate_findings(report: dict, *, tier2_warn_rate: float = 35.0,
-                      min_muse_slots: int = 8) -> list[str]:
+                      min_muse_slots: int = 8,
+                      max_perf_age_hours: float = 24.0) -> list[str]:
     """Return list of human-readable warnings/drift items (empty == clean)."""
     warns: list[str] = []
     for name, stats in report.get("coordinators", {}).items():
@@ -133,6 +167,12 @@ def evaluate_findings(report: dict, *, tier2_warn_rate: float = 35.0,
         warns.append(
             f"THRASH tier2_tmux: task_count={tmux.get('task_count')} per_slot_scripts={tmux.get('per_slot_scripts')}"
         )
+    perf = report.get("perf_freshness", {})
+    age_h = perf.get("age_hours")
+    if isinstance(age_h, (int, float)) and age_h > max_perf_age_hours:
+        warns.append(
+            f"STALE_PERF: latest snapshot {perf.get('latest_id')} is {age_h:.1f}h old (> {max_perf_age_hours:.0f}h; schedule clean perf run)"
+        )
     return warns
 
 
@@ -157,7 +197,9 @@ def collect_live_report() -> dict:
     except Exception:
         pane_tail = ""
     tmux = audit_tmux_task_bar(pane_tail)
-    report = {"coordinators": coords, "muse": muse, "tier2_tmux": tmux}
+    perf_path = Path(__file__).resolve().parents[1] / "docs" / "reports" / "perf-history.json"
+    perf = audit_perf_freshness(perf_path)
+    report = {"coordinators": coords, "muse": muse, "tier2_tmux": tmux, "perf_freshness": perf}
     report["warnings"] = evaluate_findings(report)
     return report
 
@@ -178,6 +220,9 @@ def main(argv: list[str] | None = None) -> int:
     t = rep["tier2_tmux"]
     print(f"muse_fleet       | live={m['live_muse_count']} wrong_model={len(m['wrong_model'])} "
           f"no_session_log={len(m['no_session_log'])} | tier2_tasks={t['task_count']}")
+    pf = rep.get("perf_freshness", {})
+    if pf.get("latest_id"):
+        print(f"perf_freshness   | latest={pf['latest_id']} age={pf['age_hours']}h")
     if rep["warnings"]:
         for w in rep["warnings"]:
             print(f"WARN: {w}")
