@@ -1373,18 +1373,18 @@ testWave3UnitDb ctx = do
     (waveUnitFlags (LinkEnv [] [] [] [] [] ["base"] (Just "/db") [])
        == ["-package-db", "/db"])
     "wave flags db without units"
-  -- @-pgml@ is pinned only for literate sources: @.hs@-only compiles
+  -- @-pgmL@ is pinned only for literate sources: @.hs@-only compiles
   -- (including every Template-Haskell module) must not receive it, since
   -- the pinned program leaks into the post-bytecode-link C-compiler probe
   -- and fails @`unlit' failed in phase `gcc'@ on plain Haskell sources
   -- (Wave-5 QuickCheck/generic-random @w5th@ repair).
   let dummyTc = Toolchain "ghc" "hsc2hs" Nothing Nothing Nothing
   hsFlags <- unlitArgsFor dummyTc ["W5TH.hs", "W5Base.hs"]
-  check ctx (hsFlags == []) "unlitArgsFor hs-only omits pgml"
+  check ctx (hsFlags == []) "unlitArgsFor hs-only omits pgmL"
   lhsFlags <- unlitArgsFor dummyTc ["W5.lhs"]
   case lhsFlags of
     [] -> check ctx True "unlitArgsFor lhs empty when unlit missing"
-    ["-pgml", p] -> do
+    ["-pgmL", p] -> do
       e <- doesFileExist p
       check ctx e "unlitArgsFor lhs pins existing unlit"
     _ -> check ctx False "unlitArgsFor lhs shape"

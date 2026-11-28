@@ -36,7 +36,7 @@ import StackageBuilder
   , stanzaCppOptions, stanzaExtensions
   , stanzaIncludeDirs, stanzaLinkOpts, suiteMainEntry, targetProbeStatus
   , graalProbeStatus, unitConfText, waveUnitFlags
-  , unlitArgsFor, unpackSdist, wavePkgDb, writeCabalMacros, macrosIncludeArgs, generatePathsModule
+  , unlitArgsFor, unpackSdist, wavePkgDb, writeCabalMacros, macrosIncludeArgs, generatePathsModule, ghciLoadOpts
   )
 import StackageCabalParser
   ( CabalFile (..), RawStanza (..), parseCabalFile, stanzaDepNames
@@ -2028,7 +2028,10 @@ compileDriver tc cf srcDir buildDir lenv ownName ownVer libFiles drvMain drvExe 
           -- (including the package's own library) through installed
           -- units, fixing @driver-compile:missing-module-dep@ for Diff
           -- and siblings whose sources live under a stanza subdir.
+          -- Dependency link flags for the compile-time (GHCi\/TH)
+          -- loader, as in suite compiles (see 'ghciLoadOpts').
           ++ waveUnitFlags lenv
+          ++ ghciLoadOpts lenv
       libArgs =
         baseArgs
           ++ libIncFlags

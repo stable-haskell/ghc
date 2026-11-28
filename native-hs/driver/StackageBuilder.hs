@@ -44,6 +44,7 @@ module StackageBuilder
   , resolveUnlit
   , unlitArgs
   , unlitArgsFor
+  , ghciLoadOpts
   , waveUnitFlags
   , generatePathsModule
   , collectObjects
@@ -437,27 +438,60 @@ unlitCandidates =
   , "/nix/store/yvg3dxx4hl7dn6r0m4vxzvgdw80zngyi-ghc-jvm-native-oracle-9.14/cabal-store/stage2/host/aarch64-apple-darwin/bin/unlit"
   ]
 
--- | Resolve @unlit@ against the pinned candidates plus the toolchain's
--- own @bin@ dir (covers relocated or refreshed oracle layouts).
+-- | Resolve @unlit@ against the live toolchain first, then the pinned
+-- candidates plus the toolchain's own @bin@ dir. The oracle keeps @unlit@
+-- next to its host GHC (@\<store\>\/e4-host-ghc\/bin\/unlit@) while the
+-- wrapper @bin@ dir carries only @ghc@: a refreshed store hash (as seen on
+-- the Wave-5A campaign, where the detected toolchain no longer matches the
+-- pinned hash) resolves via the derived candidate, and the pins stay as
+-- fallback for older layouts. Without this, literate suites (HUnit's
+-- @HUnitTestBase.lhs@) fail with GHC's own derived lookup.
 resolveUnlit :: Toolchain -> IO (Maybe FilePath)
 resolveUnlit tc =
-  firstPresent (unlitCandidates ++ [takeDirectory (tcGhc tc) </> "unlit"])
+  firstPresent (derivedCandidates ++ unlitCandidates ++ [takeDirectory (tcGhc tc) </> "unlit"])
+  where
+    storeRoot = takeDirectory (takeDirectory (tcGhc tc))
+    derivedCandidates =
+      [storeRoot </> "e4-host-ghc" </> "bin" </> "unlit"]
 
--- | @-pgml@ args for one @ghc@ invocation (empty when @unlit@ resolves
--- nowhere, in which case GHC falls back to its own lookup).
+-- | Link flags the compile-time (GHCi\/TH) loader needs, drawn from the
+-- link environment: @-l@\/@-L@ entries and @-framework@ pairs. Suite and
+-- driver compiles run @--make -no-link@, but Template-Haskell splices still
+-- evaluate at compile time inside GHCi, which must resolve FFI symbols then
+-- (splitmix's @splitmix-th-test@ evaluates @newSMGen@, needing the
+-- dependency archive's C object plus @-framework Security@ for
+-- @SecRandomCopyBytes@). Only these loader flags are passed at compile
+-- time: raw @ld-options@ words ride the link line alone, where a stray
+-- linker-only word can never break compilation.
+ghciLoadOpts :: LinkEnv -> [String]
+ghciLoadOpts lenv = go (leLinkOpts lenv)
+  where
+    go [] = []
+    go ("-framework":f:rest) = "-framework" : f : go rest
+    go (f:rest)
+      | "-l" `isPrefixOf` f = f : go rest
+      | "-L" `isPrefixOf` f = f : go rest
+      | otherwise = go rest
+
+-- | @-pgmL@ args for one @ghc@ invocation (empty when @unlit@ resolves
+-- nowhere, in which case GHC falls back to its own lookup). The flag
+-- spelling is load-bearing: GHC accepts the lowercase @-pgml@ silently
+-- but ignores it for literate preprocessing (the live Wave-5A campaign
+-- toolchain failed every @.lhs@ suite with its own derived lookup while
+-- @-pgml@ was passed), while the capital-@L@ @-pgmL@ form drives @unlit@.
 unlitArgs :: Toolchain -> IO [String]
 unlitArgs tc = do
   m <- resolveUnlit tc
-  return (case m of Just p -> ["-pgml", p]; Nothing -> [])
+  return (case m of Just p -> ["-pgmL", p]; Nothing -> [])
 
--- | @-pgml@ args for one @ghc@ invocation over the given EXPLICIT source
+-- | @-pgmL@ args for one @ghc@ invocation over the given EXPLICIT source
 -- files, passed ONLY when a literate source (@.lhs@) is listed. An
--- explicitly pinned @-pgml@ program is observed to leak into the C
+-- explicitly pinned @-pgmL@ program is observed to leak into the C
 -- compiler probe that GHC runs after Template-Haskell bytecode linking
 -- (@phase `gcc`: @--print-file-name libiconv.dylib@ executed via
 -- @unlit@, which only accepts literate input): every TH-using library
 -- (QuickCheck's @Test.QuickCheck.All@, generic-random, ...) then fails
--- with @`unlit' failed in phase `gcc'@ even though @-pgml@ is meaningless
+-- with @`unlit' failed in phase `gcc'@ even though @-pgmL@ is meaningless
 -- for plain @.hs@ files. Omitting it for @.hs@-only compiles removes the
 -- hazard; @.lhs@ compiles keep the pin (a missing literate preprocessor
 -- is otherwise an environment-dependent failure).
@@ -1079,7 +1113,9 @@ runJvmLegOn fe cj rj bd mcd jv label seed work entry targets idirs boots feExtra
       createDirectoryIfMissing True objDir
       createDirectoryIfMissing True runDir
       unlit <- resolveUnlitPath
-      let unlitFlags = case unlit of Just p -> ["-pgml", p]; Nothing -> []
+      -- Capital-@L@ @-pgmL@: the lowercase @-pgml@ spelling is silently
+      -- ignored (same defect as the native-leg pin; see 'unlitArgs').
+      let unlitFlags = case unlit of Just p -> ["-pgmL", p]; Nothing -> []
       fr <-
         runBounded 300 fe
           (unlitFlags
@@ -1743,6 +1779,10 @@ compileTestMain tc cf suite srcDir buildDir lenv = do
                       -- when the module sources live under a stanza
                       -- @hs-source-dirs@ subdir invisible to @-i@.
                       ++ waveUnitFlags lenv
+                      -- Dependency link flags for the compile-time
+                      -- (GHCi\/TH) loader: archive C objects and
+                      -- frameworks must resolve while splices evaluate.
+                      ++ ghciLoadOpts lenv
                       ++ [mainAbs] ++ otherMods
                       ++ safeWarningFlags
                       ++ ["-main-is", entry, "-Wwarn"]
@@ -1781,8 +1821,8 @@ compileTestMain tc cf suite srcDir buildDir lenv = do
       rest <- filterM p xs
       return (if b then x : rest else rest)
 
--- | Link phase for suite\/driver executables, run WITHOUT @-pgml@: the
--- oracle @-pgml@ pin also redirects GHC's link phase through @unlit@
+-- | Link phase for suite\/driver executables, run WITHOUT @-pgmL@: the
+-- oracle @-pgmL@ pin also redirects GHC's link phase through @unlit@
 -- (which then fails), so linking reruns over the freshly built objdir
 -- objects plus upstream static archives, installed boot units and stanza
 -- link options. Archives (one @libpkg.a@ per built library) replace the
