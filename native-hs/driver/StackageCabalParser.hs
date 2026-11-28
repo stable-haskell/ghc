@@ -341,6 +341,17 @@ secondWord s = case words s of
   (_:n:_) -> n
   _ -> ""
 
+-- Note [Stanza extensions are not all active]
+-- Only @default-extensions@ (and the deprecated @extensions@ alias) enable
+-- language extensions for every module in a stanza. @other-extensions@ is
+-- informational only upstream: Hackage uses it for feature tracking, but
+-- Cabal never turns it into @-X@ flags (a module needing one must enable it
+-- by pragma). Enabling all three fields globally miscompiles stanzas that
+-- list several Safe-Haskell modes under @other-extensions@ (text-short
+-- lists both @Trustworthy@ and @Unsafe@) with @Incompatible Safe Haskell
+-- flags@. See 'StackageBuilder.stanzaExtensions', the sole consumer that
+-- turns stanza fields into @-X@ flags.
+--
 -- | Known @.cabal@ field names. Unknown indented @k:@ lines are treated as
 -- continuations of the current field (e.g. @description@ prose with colons),
 -- never as new fields.

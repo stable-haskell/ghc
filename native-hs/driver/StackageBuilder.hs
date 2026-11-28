@@ -485,18 +485,22 @@ sanitizedGhcOptions rs =
   , not ("-Werror=" `isPrefixOf` w)
   ]
 
--- | @-X@ extensions a stanza enables (@default-extensions@,
--- @other-extensions@ and the legacy @extensions@ field), passed through
--- so third-party sources see the same language the upstream build used.
--- Safe-Haskell modes (@Safe@, @Trustworthy@, @InferredSafe@) are dropped:
--- they are a compile-time restriction, never a language semantic, and a
--- global mode flag collides with per-module pragmas from other stanzas
--- (@Incompatible Safe Haskell flags@) or needlessly disables
--- generalizations the modules rely on. Per-file pragmas still apply.
+-- | @-X@ extensions a stanza enables (@default-extensions@ and the
+-- legacy @extensions@ field), passed through so third-party sources see
+-- the same language the upstream build used. @other-extensions@ is
+-- informational only upstream (Hackage tracking; GHC never enables it),
+-- so it is NOT passed: enabling it globally miscompiles stanzas that
+-- list several modes there (text-short-0.1.6.1 lists both @Trustworthy@
+-- and @Unsafe@) with @Incompatible Safe Haskell flags@ against the
+-- per-module pragmas. Safe-Haskell modes (@Safe@, @Trustworthy@,
+-- @InferredSafe@) from the active fields are dropped: they are a
+-- compile-time restriction, never a language semantic, and a global mode
+-- flag collides with per-module pragmas from other stanzas or needlessly
+-- disables generalizations the modules rely on. Per-file pragmas apply.
+-- See Note [Stanza extensions are not all active] in StackageCabalParser.
 stanzaExtensions :: RawStanza -> [String]
 stanzaExtensions rs =
   ["-X" ++ e | e <- stanzaFieldList rs "default-extensions"
-    ++ stanzaFieldList rs "other-extensions"
     ++ stanzaFieldList rs "extensions"
   , e `notElem` ["Safe", "Trustworthy", "InferredSafe"]]
 
