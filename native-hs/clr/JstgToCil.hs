@@ -5180,8 +5180,10 @@ lowerHigherOrder _ fun args = do
 -- constructor table; 'lowerWithFile' reads those tags with the
 -- uninhabited fallback (see 'conTagOr'), so their dispatch arms are
 -- dead without refusing the modes the program does open.
--- Anything the table cannot express -- 'bernoulli' bignum
--- 'integerMul', unlisted base functions -- refuses loudly as before.
+-- Anything the table cannot express -- 'bernoulli' 'Rational'
+-- layer helpers ('integerAbs', 'integerSignum', shifts,
+-- 'integerComplement'), unlisted base functions -- refuses loudly
+-- as before.
 --
 -- | The unit every canonical base-library identity carries.
 canonBaseUnit :: String
@@ -5369,6 +5371,8 @@ data CanonBuiltin
   | CanonIntegerAnd
   | CanonIntegerOr
   | CanonIntegerXor
+  | CanonIntegerMul
+  | CanonIntegerMod
   | CanonIntegerTruncate
   deriving (Eq, Show)
 
@@ -5457,6 +5461,17 @@ matchCanonBuiltin fun args =
     (Just "ghc-internal", Just "GHC.Internal.Bignum.Integer", "integerXor",
       [_, _]) -> Just CanonIntegerXor
     -- See Note [Canonical Integer Bitwise and Addition]: the boxed
+    -- 'Integer' multiply and floored-remainder entry points that
+    -- survive @-O2@ in 'Integer'-arithmetic canonical code
+    -- ('rb-tree-map' key mixing, 'integer-divmod' residue laws).
+    -- Matching is exact on identity and arity (two 'Integer'
+    -- arguments); anything else falls through to the honest
+    -- external-call refusal.
+    (Just "ghc-internal", Just "GHC.Internal.Bignum.Integer", "integerMul",
+      [_, _]) -> Just CanonIntegerMul
+    (Just "ghc-internal", Just "GHC.Internal.Bignum.Integer", "integerMod",
+      [_, _]) -> Just CanonIntegerMod
+    -- See Note [Canonical Integer Bitwise and Addition]: the boxed
     -- 'Integer' truncations that survive @-O2@. Each takes exactly
     -- one 'Integer' argument; anything else falls through to the
     -- honest external-call refusal.
@@ -5500,27 +5515,32 @@ lowerCanonBuiltin builtin args = case builtin of
   CanonIntegerAnd -> lowerIntegerBinOp "integerAnd" bigNatAnd args
   CanonIntegerOr -> lowerIntegerBinOp "integerOr" bigNatOr args
   CanonIntegerXor -> lowerIntegerBinOp "integerXor" bigNatXor args
+  CanonIntegerMul -> lowerIntegerBinOp "integerMul" bigNatMul args
+  CanonIntegerMod -> lowerIntegerMod args
   CanonIntegerTruncate -> lowerIntegerTruncate args
 
 -- Note [Canonical Integer Bitwise and Addition]
 -- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 -- Boxed 'Integer' arithmetic that survives @-O2@ in canonical code
 -- ('GHC.Internal.Bignum.Integer' 'integerAdd', 'integerAnd',
--- 'integerOr', 'integerXor', each applied to exactly two 'Integer'
--- arguments) lowers through the canonical 'Integer' lane: unbox
--- both 'IS'\/'IP'\/'IN' 'ConData' cells to signed 'GhcBigNat'
--- carriers ('unboxInteger'), apply the RTS method ('BigNatAdd',
--- 'BigNatAnd', 'BigNatOr', 'BigNatXor'), and rebox the carrier to a
--- normalized 'IS'\/'IP'\/'IN' cell ('reboxInteger'). The RTS carrier
--- is a signed bignum whose Haskell-'Integer' oracle semantics
--- ('CilSimOracle' applies '(+)', '(.&.)', '(.|.)', 'xor' on
--- 'Integer') match GHC's two's-complement bitwise specification
+-- 'integerOr', 'integerXor', 'integerMul', 'integerMod', each applied
+-- to exactly two 'Integer' arguments) lowers through the canonical
+-- 'Integer' lane: unbox both 'IS'\/'IP'\/'IN' 'ConData' cells to
+-- signed 'GhcBigNat' carriers ('unboxInteger'), apply the RTS method
+-- ('BigNatAdd', 'BigNatAnd', 'BigNatOr', 'BigNatXor', 'BigNatMul',
+-- 'BigNatDivMod' projected to the remainder), and rebox the carrier
+-- to a normalized 'IS'\/'IP'\/'IN' cell ('reboxInteger'). The RTS
+-- carrier is a signed bignum whose Haskell-'Integer' oracle
+-- semantics ('CilSimOracle' applies '(+)', '(.&.)', '(.|.)', 'xor',
+-- '(*)' on 'Integer') match GHC's two's-complement specification
 -- exactly, so the lane round-trip is semantics-preserving: small
 -- results rebox to 'IS' (zero is always 'IS' @0@), large results to
 -- 'IP'\/'IN' with a limb buffer built by the same 'GhcByteArray'
 -- machinery every 'ByteArray#' use goes through, and reboxed cells
 -- share their layout with generic constructor lowering by
--- construction (same field sites, same spill shape). Tags resolve
+-- construction (same field sites, same spill shape). Carriers
+-- execute natively on .NET 10 through 'System.Numerics.BigInteger'
+-- (see Note [Live BigNat carriers] in GhcClrRtsGen). Tags resolve
 -- from the linked table with canonical fallbacks (@IS 1@, @IP 2@,
 -- @IN 3@, mirroring the LLVM backend): a fallback tag is never
 -- observed by discrimination, since any alternative naming the
@@ -5529,10 +5549,10 @@ lowerCanonBuiltin builtin args = case builtin of
 -- unchanged; anything else (a non-cell, non-carrier lane, an
 -- unexpected constructor layout, or any other arity) fails closed
 -- instead of emitting a dangling external call. Any other
--- 'Bignum.Integer' entry point (shifts, 'integerComplement',
--- comparisons other than the primop lane, conversions outside the
--- truncation family, ...) still refuses loudly through the general
--- external-call path.
+-- 'Bignum.Integer' entry point ('integerAbs', 'integerSignum',
+-- shifts, 'integerComplement', comparisons other than the primop
+-- lane, conversions outside the truncation family, ...) still
+-- refuses loudly through the general external-call path.
 intISKey, intIPKey, intINKey :: String
 intISKey = "ghc-internal.GHC.Internal.Bignum.Integer.IS"
 intIPKey = "ghc-internal.GHC.Internal.Bignum.Integer.IP"
@@ -5817,6 +5837,35 @@ lowerIntegerBinOp _what site [aA, bA] = do
     )
 lowerIntegerBinOp what _ _ =
   throwL (what ++ " needs exactly two Integer arguments")
+
+-- | Lower the boxed 'Integer' floored remainder (see Note [Canonical
+-- Integer Bitwise and Addition] and Note [Live BigNat carriers] in
+-- GhcClrRtsGen): unbox both sides, take the floored 'DivMod' pair,
+-- project the remainder ('item2'), and rebox. Division by zero
+-- throws inside the RTS call (fail closed, matching the native
+-- raise); anything but exactly two 'Integer' arguments refuses.
+lowerIntegerMod :: [Ast.AstArg] -> Lower (CilType, [CilInstr])
+lowerIntegerMod [aA, bA] = do
+  (aTy, aCode) <- lowerArg aA
+  (bTy, bCode) <- lowerArg bA
+  aSlot <- freshSlot (TClass ghcBigNatRef)
+  bSlot <- freshSlot (TClass ghcBigNatRef)
+  cSlot <- freshSlot (TClass ghcBigNatRef)
+  ua <- unboxInteger (aTy, aCode)
+  ub <- unboxInteger (bTy, bCode)
+  cell <- reboxInteger [ILdLoc cSlot]
+  return
+    ( TObject
+    , ua ++ [IStLoc aSlot]
+      ++ ub ++ [IStLoc bSlot]
+      ++ [ ILdLoc aSlot, ILdLoc bSlot, ICall bigNatDivMod
+         , ILdFld valueTuple2Item2
+         , ICastClass (TClass ghcBigNatRef), IStLoc cSlot
+         ]
+      ++ cell
+    )
+lowerIntegerMod _ =
+  throwL "integerMod needs exactly two Integer arguments"
 
 -- | Lower a boxed 'Integer' truncation (see Note [Canonical Integer
 -- Bitwise and Addition]): unbox to the carrier lane and truncate

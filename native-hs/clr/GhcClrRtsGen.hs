@@ -31,6 +31,8 @@ module GhcClrRtsGen
   , rtsTypeDefs
   ) where
 
+import Data.Word (Word32)
+
 import CilAst
   ( CallSite (..)
   , CilField (..)
@@ -46,6 +48,7 @@ import CilAst
   , Label (..)
   , IndKind (..)
   , mscorlibRef
+  , net10Ref
   , sysInterlocked
   , sysObject
   , sysVolatile
@@ -1207,93 +1210,270 @@ stmTxnDef = mkClass "StmTxn" True False
 ghcBigNatRef :: CilTypeRef
 ghcBigNatRef = rtsRef "GhcBigNat"
 
--- | Arbitrary-precision @BigNat@\/@Integer@ carrier (Phase 2B). Values
--- are opaque identity objects; every arithmetic operation is a static
--- @BigNat*@ method the differential oracle implements natively with
--- Haskell @Integer@ semantics ('CilSimOracle.nativeRtsCall'), so
--- @2^100 + 2^200@, @fib 200@, 1024-bit @mul@\/@quotRem@\/@gcd@\/
--- @powMod@ and decimal @show@ are bit-exact. The verifiable bodies
--- below throw the native-stub sentinel (loud on accidental direct
--- execution). Method names start uppercase, which Haskell source
--- binders can never produce, so the oracle's by-name dispatch cannot
--- collide with guest code.
+-- | @[System.Runtime.Numerics]System.Numerics.BigInteger@: the
+-- framework arbitrary-precision value type backing live carriers
+-- (see Note [Live BigNat carriers]).
+bigIntegerRef :: CilTypeRef
+bigIntegerRef =
+  net10Ref "System.Runtime.Numerics" "System.Numerics" "BigInteger"
+
+-- | The carrier payload field (see Note [Live BigNat carriers]).
+-- Mutable (set once outside @.ctor@): the writer refuses duplicate
+-- method names, so no value-taking @.ctor@ overload may exist.
+bigIntegerVal :: FieldRefSite
+bigIntegerVal = FieldRefSite ghcBigNatRef "val" (TValueType bigIntegerRef)
+
+-- | Fresh-carrier construction site (see Note [Live BigNat carriers]).
+biCtorSite :: CallSite
+biCtorSite = CallSite ghcBigNatRef ".ctor" True [] TVoid []
+
+-- | @BigInteger.op_Implicit(int64) -> BigInteger@.
+biFromI8Site :: CallSite
+biFromI8Site = CallSite bigIntegerRef "op_Implicit" False []
+  (TValueType bigIntegerRef) [TInt64]
+
+-- | @BigInteger.op_Explicit(BigInteger) -> int64@.
+biToI8Site :: CallSite
+biToI8Site = CallSite bigIntegerRef "op_Explicit" False []
+  TInt64 [TValueType bigIntegerRef]
+
+-- | @BigInteger.op_Explicit(BigInteger) -> double@.
+biToF8Site :: CallSite
+biToF8Site = CallSite bigIntegerRef "op_Explicit" False []
+  TFloat64 [TValueType bigIntegerRef]
+
+-- | @BigInteger.Add\/Subtract\/Multiply\/Divide\/Remainder\/@
+-- @GreatestCommonDivisor\/ModPow\/Compare\/@
+-- @op_BitwiseAnd\/op_BitwiseOr\/op_BitwiseXor@
+-- @(BigInteger, BigInteger) -> BigInteger@ (``Compare`` returns
+-- @int32@; ``ModPow`` takes a third modulus carrier).
+biAddSite, biSubSite, biMulSite, biDivSite, biRemSite, biGcdSite,
+  biCmpSite, biAndSite, biOrSite, biXorSite :: CallSite
+biAddSite = biBinSite "Add"
+biSubSite = biBinSite "Subtract"
+biMulSite = biBinSite "Multiply"
+biDivSite = biBinSite "Divide"
+biRemSite = biBinSite "Remainder"
+biGcdSite = biBinSite "GreatestCommonDivisor"
+biCmpSite = CallSite bigIntegerRef "Compare" False [] TInt32
+  [TValueType bigIntegerRef, TValueType bigIntegerRef]
+biAndSite = biBinSite "op_BitwiseAnd"
+biOrSite = biBinSite "op_BitwiseOr"
+biXorSite = biBinSite "op_BitwiseXor"
+
+-- | One @(BigInteger, BigInteger) -> BigInteger@ framework site.
+biBinSite :: String -> CallSite
+biBinSite name = CallSite bigIntegerRef name False []
+  (TValueType bigIntegerRef) [TValueType bigIntegerRef, TValueType bigIntegerRef]
+
+-- | @BigInteger.ModPow(BigInteger, BigInteger, BigInteger)@.
+biPowModSite :: CallSite
+biPowModSite = CallSite bigIntegerRef "ModPow" False []
+  (TValueType bigIntegerRef)
+  [TValueType bigIntegerRef, TValueType bigIntegerRef, TValueType bigIntegerRef]
+
+-- | @BigInteger.op_LeftShift\/op_RightShift(BigInteger, int32)@.
+biShlSite, biShrSite :: CallSite
+biShlSite = biShiftSite "op_LeftShift"
+biShrSite = biShiftSite "op_RightShift"
+
+-- | One @(BigInteger, int32) -> BigInteger@ framework site.
+biShiftSite :: String -> CallSite
+biShiftSite name = CallSite bigIntegerRef name False []
+  (TValueType bigIntegerRef) [TValueType bigIntegerRef, TInt32]
+
+-- | Binary 'BigInteger' operation over the two carrier arguments,
+-- wrapped into a fresh carrier (see Note [Live BigNat carriers]).
+-- Local 0 is the value temp; local 1 the fresh carrier.
+biBinop :: String -> CallSite -> CilMethod
+biBinop name opSite =
+  (mkMethod name (TClass ghcBigNatRef)
+    [("a", TClass ghcBigNatRef), ("b", TClass ghcBigNatRef)] True
+    [ ILdArg 0, ILdFld bigIntegerVal
+    , ILdArg 1, ILdFld bigIntegerVal
+    , ICall opSite, IStLoc 0
+    , INewObj biCtorSite, IDup, IStLoc 1
+    , ILdLoc 0, IStFld bigIntegerVal, ILdLoc 1, IRet
+    ])
+  { metLocals =
+      [CilLocal (TValueType bigIntegerRef) False, CilLocal TObject False]
+  }
+
+-- Note [Live BigNat carriers]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- Arbitrary-precision @BigNat@\/@Integer@ carriers execute natively
+-- on .NET 10 (see 'lowerIntegerBinOp' and the boxed-'Integer'
+-- builtins): every carrier wraps a framework
+-- 'System.Numerics.BigInteger' value (the 'val' field), and every
+-- 'BigNat*' method the lowerer can emit is a verifiable static
+-- 'BigInteger' call. 'BigInteger' arithmetic is bit-exact with the
+-- oracle's Haskell-'Integer' model ('CilSimOracle.nativeRtsCall',
+-- which still intercepts these methods under interpretation), so
+-- direct execution and simulation agree on every input, and
+-- 'ilverify' accepts every body. Method names start uppercase,
+-- which Haskell source binders can never produce, so the oracle's
+-- by-name dispatch cannot collide with guest code.
+--
+-- The 'val' field is mutable (written once per fresh carrier,
+-- outside @.ctor@): the writer refuses duplicate method names, so
+-- no value-taking @.ctor@ overload may exist. Carriers are
+-- method-local temporaries consumed by the calling unbox\/rebox
+-- sequence on the same thread, so no cross-thread publication rule
+-- applies beyond the ordinary call chain.
+--
+-- 'BigNatDivMod' floors like Haskell 'divMod': the truncated
+-- 'Divide'\/'Remainder' pair is adjusted by one divisor step when
+-- the remainder is nonzero and its sign disagrees with the
+-- divisor's (compared through 'Compare' against a zero carrier, so
+-- no instance method or managed pointer ever appears). Division by
+-- zero throws the framework 'DivideByZeroException' (fail closed,
+-- matching the native raise). Shift counts narrow from @int64@ to
+-- @int32@: the lowerer only emits small non-negative counts, and a
+-- wild count dies loudly on both sides rather than computing.
+--
+-- 'BigNatParse' and 'BigNatShow' keep the native-stub sentinel: no
+-- lowered caller emits them (the parse callsite was removed; guest
+-- code renders through the decimal lanes that need no primop), so
+-- executing one is a loud internal error, never a silent wrong
+-- answer.
 ghcBigNatDef :: CilTypeDef
 ghcBigNatDef = mkClass "GhcBigNat" True False
-  [ CilField "tag" TInt32 False True True ]
+  [ CilField "tag" TInt32 False True True
+  , CilField "val" (TValueType bigIntegerRef) False True False
+  ]
   [ mkMethod ".ctor" TVoid [] False (baseCtorCall ++
       [ ILdArg 0, ILdcI4 0, IStFld (FieldRefSite ghcBigNatRef "tag" TInt32)
       , IRet
       ])
-  , mkMethod "BigNatFromInt64" (TClass ghcBigNatRef) [("x", TInt64)]
-      True nativeThrow
+  , (mkMethod "BigNatFromInt64" (TClass ghcBigNatRef) [("x", TInt64)]
+      True
+      [ ILdArg 0, ICall biFromI8Site, IStLoc 0
+      , INewObj biCtorSite, IDup, IStLoc 1
+      , ILdLoc 0, IStFld bigIntegerVal, ILdLoc 1, IRet
+      ])
+    { metLocals =
+        [CilLocal (TValueType bigIntegerRef) False, CilLocal TObject False]
+    }
   , mkMethod "BigNatParse" (TClass ghcBigNatRef) [("s", TString)]
       True nativeThrow
-  , mkMethod "BigNatAdd" (TClass ghcBigNatRef)
-      [("a", TClass ghcBigNatRef), ("b", TClass ghcBigNatRef)]
-      True nativeThrow
-  , mkMethod "BigNatSub" (TClass ghcBigNatRef)
-      [("a", TClass ghcBigNatRef), ("b", TClass ghcBigNatRef)]
-      True nativeThrow
-  , mkMethod "BigNatMul" (TClass ghcBigNatRef)
-      [("a", TClass ghcBigNatRef), ("b", TClass ghcBigNatRef)]
-      True nativeThrow
-  , mkMethod "BigNatQuot" (TClass ghcBigNatRef)
-      [("a", TClass ghcBigNatRef), ("b", TClass ghcBigNatRef)]
-      True nativeThrow
-  , mkMethod "BigNatRem" (TClass ghcBigNatRef)
-      [("a", TClass ghcBigNatRef), ("b", TClass ghcBigNatRef)]
-      True nativeThrow
-  , mkMethod "BigNatGcd" (TClass ghcBigNatRef)
-      [("a", TClass ghcBigNatRef), ("b", TClass ghcBigNatRef)]
-      True nativeThrow
-  , mkMethod "BigNatPowMod" (TClass ghcBigNatRef)
+  , biBinop "BigNatAdd" biAddSite
+  , biBinop "BigNatSub" biSubSite
+  , biBinop "BigNatMul" biMulSite
+  , biBinop "BigNatQuot" biDivSite
+  , biBinop "BigNatRem" biRemSite
+  , biBinop "BigNatGcd" biGcdSite
+  , (mkMethod "BigNatPowMod" (TClass ghcBigNatRef)
       [ ("a", TClass ghcBigNatRef), ("b", TClass ghcBigNatRef)
       , ("m", TClass ghcBigNatRef) ]
-      True nativeThrow
+      True
+      [ ILdArg 0, ILdFld bigIntegerVal
+      , ILdArg 1, ILdFld bigIntegerVal
+      , ILdArg 2, ILdFld bigIntegerVal
+      , ICall biPowModSite, IStLoc 0
+      , INewObj biCtorSite, IDup, IStLoc 1
+      , ILdLoc 0, IStFld bigIntegerVal, ILdLoc 1, IRet
+      ])
+    { metLocals =
+        [CilLocal (TValueType bigIntegerRef) False, CilLocal TObject False]
+    }
   , mkMethod "BigNatCmp" TInt32
       [("a", TClass ghcBigNatRef), ("b", TClass ghcBigNatRef)]
-      True nativeThrow
+      True
+      [ ILdArg 0, ILdFld bigIntegerVal
+      , ILdArg 1, ILdFld bigIntegerVal
+      , ICall biCmpSite, IRet
+      ]
   , mkMethod "BigNatShow" TString [("a", TClass ghcBigNatRef)]
       True nativeThrow
   , mkMethod "BigNatToInt64" TInt64 [("a", TClass ghcBigNatRef)]
-      True nativeThrow
-  -- | Carrier pair operations for @bigNatQuotRem#@\/@integerQuotRem#@\/
-  -- @naturalQuotRem#@ (truncating) and @integerDivMod#@ (flooring),
-  -- returning the shared two-object 'ValueTuple2' carrier the lowerer
-  -- projects with @$unboxed@-pair casing. Native in the oracle
-  -- (Haskell @Integer@ @quotRem@\/@divMod@); sentinel under direct
-  -- execution.
-  , mkMethod "BigNatQuotRem" (TClass valueTuple2Ref)
-      [("a", TClass ghcBigNatRef), ("b", TClass ghcBigNatRef)]
-      True nativeThrow
-  , mkMethod "BigNatDivMod" (TClass valueTuple2Ref)
-      [("a", TClass ghcBigNatRef), ("b", TClass ghcBigNatRef)]
-      True nativeThrow
-  -- | Shifts over the (non-negative) bit count lane. Native in the
-  -- oracle (@shiftL@\/@shiftR@ on @Integer@); sentinel under direct
-  -- execution.
-  , mkMethod "BigNatShiftL" (TClass ghcBigNatRef)
-      [("a", TClass ghcBigNatRef), ("n", TInt64)]
-      True nativeThrow
-  , mkMethod "BigNatShiftR" (TClass ghcBigNatRef)
-      [("a", TClass ghcBigNatRef), ("n", TInt64)]
-      True nativeThrow
-  -- | Bitwise operations over non-negative carriers. Native in the
-  -- oracle; sentinel under direct execution.
-  , mkMethod "BigNatAnd" (TClass ghcBigNatRef)
-      [("a", TClass ghcBigNatRef), ("b", TClass ghcBigNatRef)]
-      True nativeThrow
-  , mkMethod "BigNatOr" (TClass ghcBigNatRef)
-      [("a", TClass ghcBigNatRef), ("b", TClass ghcBigNatRef)]
-      True nativeThrow
-  , mkMethod "BigNatXor" (TClass ghcBigNatRef)
-      [("a", TClass ghcBigNatRef), ("b", TClass ghcBigNatRef)]
-      True nativeThrow
-  -- | Truncating conversion to the double lane. Native in the oracle
-  -- (@fromIntegral@ on @Integer@); sentinel under direct execution.
+      True
+      [ ILdArg 0, ILdFld bigIntegerVal, ICall biToI8Site, IRet ]
+  , biPairOp "BigNatQuotRem" False
+  , biPairOp "BigNatDivMod" True
+  , biShiftOp "BigNatShiftL" biShlSite
+  , biShiftOp "BigNatShiftR" biShrSite
+  , biBinop "BigNatAnd" biAndSite
+  , biBinop "BigNatOr" biOrSite
+  , biBinop "BigNatXor" biXorSite
   , mkMethod "BigNatToDouble" TFloat64 [("a", TClass ghcBigNatRef)]
-      True nativeThrow
+      True
+      [ ILdArg 0, ILdFld bigIntegerVal, ICall biToF8Site, IRet ]
   ]
+
+-- | Carrier shift over the @int64@ count lane (see Note [Live BigNat
+-- carriers]). Local 0 is the value temp; local 1 the fresh carrier.
+biShiftOp :: String -> CallSite -> CilMethod
+biShiftOp name opSite =
+  (mkMethod name (TClass ghcBigNatRef)
+    [("a", TClass ghcBigNatRef), ("n", TInt64)] True
+    [ ILdArg 0, ILdFld bigIntegerVal
+    , ILdArg 1, IConv ConvI4
+    , ICall opSite, IStLoc 0
+    , INewObj biCtorSite, IDup, IStLoc 1
+    , ILdLoc 0, IStFld bigIntegerVal, ILdLoc 1, IRet
+    ])
+  { metLocals =
+      [CilLocal (TValueType bigIntegerRef) False, CilLocal TObject False]
+  }
+
+-- | Wrap the 'BigInteger' in value-temp @t@ into a fresh carrier,
+-- leaving the carrier on the stack (see Note [Live BigNat
+-- carriers]). Local 0 is the fresh carrier.
+biWrapTemp :: Word32 -> [CilInstr]
+biWrapTemp t =
+  [ INewObj biCtorSite, IDup, IStLoc 0
+  , ILdLoc t, IStFld bigIntegerVal, ILdLoc 0
+  ]
+
+-- | Carrier pair operation returning the shared two-object
+-- 'ValueTuple2' carrier the lowerer projects with @$unboxed@-pair
+-- casing (see Note [Live BigNat carriers]). The flooring flag
+-- selects truncated 'QuotRem' versus floored 'DivMod' adjustment.
+-- Locals: 0 the fresh carrier, 1\/2 the unwrapped inputs, 3\/4 the
+-- raw pair, 5 the wrap temp.
+biPairOp :: String -> Bool -> CilMethod
+biPairOp name flooring =
+  (mkMethod name (TClass valueTuple2Ref)
+    [("a", TClass ghcBigNatRef), ("b", TClass ghcBigNatRef)] True
+    ( [ ILdArg 0, ILdFld bigIntegerVal, IStLoc 1
+      , ILdArg 1, ILdFld bigIntegerVal, IStLoc 2
+      , ILdLoc 1, ILdLoc 2, ICall biDivSite, IStLoc 3
+      , ILdLoc 1, ILdLoc 2, ICall biRemSite, IStLoc 4
+      ]
+      ++ (if flooring then floorAdjust else [])
+      ++ [ ILdLoc 3, IStLoc 5
+         ]
+      ++ biWrapTemp 5
+      ++ [ ILdLoc 4, IStLoc 5
+         ]
+      ++ biWrapTemp 5
+      ++ [ INewObj valueTuple2Ctor, IRet ]
+    ))
+  { metLocals =
+      [ CilLocal TObject False
+      , CilLocal (TValueType bigIntegerRef) False
+      , CilLocal (TValueType bigIntegerRef) False
+      , CilLocal (TValueType bigIntegerRef) False
+      , CilLocal (TValueType bigIntegerRef) False
+      , CilLocal (TValueType bigIntegerRef) False
+      ]
+  }
+  where
+    -- | Floor the truncated pair when the remainder is nonzero and
+    -- its sign disagrees with the divisor's (see Note [Live BigNat
+    -- carriers]).
+    floorAdjust :: [CilInstr]
+    floorAdjust =
+      [ ILdLoc 4, ILdcI8 0, ICall biFromI8Site, ICall biCmpSite
+      , ILdcI4 0, ICeq, IBrTrue (Label "divmod$done")
+      , ILdLoc 4, ILdcI8 0, ICall biFromI8Site, ICall biCmpSite
+      , ILdLoc 2, ILdcI8 0, ICall biFromI8Site, ICall biCmpSite
+      , ICeq, IBrTrue (Label "divmod$done")
+      , ILdLoc 3, ILdcI8 1, ICall biFromI8Site, ICall biSubSite
+      , IStLoc 3
+      , ILdLoc 4, ILdLoc 2, ICall biAddSite, IStLoc 4
+      , ILabel (Label "divmod$done")
+      ]
 
 -- ------------------------------------------------------------- GhcAddr
 
