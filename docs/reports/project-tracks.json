@@ -331,7 +331,8 @@
         "pixel-constructor-spec-scope: ConstructorSpecializePass refcounted analyzer Scope (codeGen massive_array 104s->0.6s) (est 25m / actual 10m, 2026-11-28)",
         "pixel-backpack-fail-lane: classify _fail-lane Backpack refusal as FAIL:COMPILE, 56 cells fixed (est 45m / actual 38m, 2026-11-28)",
         "pixel-typecheck-reachable: link-lane reachable-emission WIP + entry-refusal fail-safe (est 30m / actual 27m, 2026-11-28)",
-        "p3-o2-codegen-c-inputs: O2 codeGen C-inputs refusal across 12 C-companion rows + 15/15 triad (a9302e6, est 45m / actual 42m, 2026-11-28)"
+        "p3-o2-codegen-c-inputs: O2 codeGen C-inputs refusal across 12 C-companion rows + 15/15 triad (a9302e6, est 45m / actual 42m, 2026-11-28)",
+        "p3-o2-dependent-ann-cpr: accept bare multimod tops in Java driver entry selection + 14/14 triad (0f3c1803f, est 45m / actual 32m, 2026-11-28)"
       ],
       "engine_pct": 99,
       "evidence": "dynamic: enriched live from docs/reports/testsuite-pixel-normal.json",
@@ -360,7 +361,7 @@
           "dep": "none"
         }
       ],
-      "prod_pct": 93,
+      "prod_pct": 94,
       "sources": [
         "docs/reports/testsuite-pixel-normal.json",
         "docs/reports/testsuite-pixel-normal.html",

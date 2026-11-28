@@ -1,6 +1,6 @@
 # GHC-JVM Project Dashboard
 
-HEAD `a9302e642` - master - Generated 2026-11-28 02:11 UTC.
+HEAD `70115f37d` - master - Generated 2026-11-28 02:16 UTC.
 
 Sibling views: `perf-dashboard.html`, `estimation-dashboard.html`, `testsuite-pixel-normal.html`, `PERF-DASHBOARD.md`, `FLAG-SPRAWL-AUDIT.md`.
 
@@ -10,11 +10,11 @@ Sibling views: `perf-dashboard.html`, `estimation-dashboard.html`, `testsuite-pi
 - Upstream testsuite: 5,729/7,776 stock-passing (73.7%) on normal (-O0)
 - Island consolidation: 228 -> 16 dirs (98.1% retired)
 - TODO: 144 / 178 (80.9% [x]); flags: 124 permanent, 257 slated for retirement
-- Fleet: 359 commits / 24h; 25 worktrees tracked
+- Fleet: 358 commits / 24h; 25 worktrees tracked
 
 ## Commit Velocity (Hourly)
 
-Last 24h: 359 commits; 7d: 927; 14d: 1134; 28d: 1808; 56d: 5206; Since 2026-08-20: 7,717 commits; peak 203/hr at 2026-09-21T20.
+Last 24h: 358 commits; 7d: 929; 14d: 1136; 28d: 1810; 56d: 5208; Since 2026-08-20: 7,719 commits; peak 203/hr at 2026-09-21T20.
 
 
 ## Tracks (Engine % | Prod ghc and Corpus %)
@@ -23,7 +23,7 @@ Last 24h: 359 commits; 7d: 927; 14d: 1134; 28d: 1808; 56d: 5206; Since 2026-08-2
 | --- | --- | ---: | ---: | --- | --- |
 | INV-QUAL-001..007 native-hs/* Island Consolidation and Flag-Sprawl Retirement | QUALIFYING | 98% | 98% | 228 -> 16 dirs (98.1% retired toward GHC.* hierarchy) | Finish remaining native-hs/* folds and retire the 279 commit-default/dead flags without breaking the build. |
 | End-to-End Flagship Applications (cabal-install, ghcup, pandoc, simplex-chat, cardano-node, alex, happy, hscolour, ShellCheck) | ACTIVE | 100% | 96% | CLI differential harness + alex/happy/hscolour + simplex-chat/cardano-node closures (35e5b0993) + shellcheck + cabal/pandoc + flag-simplex | Run final flagship-apps live verification (cbae4041f / 8a228c8b0) cleanly before DONE sign-off. |
-| Upstream GHC 9.14 10,796-Test Longitudinal Pixel Matrix | QUALIFYING | 99% | 93% | 5,729/7,776 stock (73.7%) | Finish jvm-temurin opt (-O1) facet, then triage 902 FAIL:COMPILE + 1371 timeout cells and open the graal + O2 facets. |
+| Upstream GHC 9.14 10,796-Test Longitudinal Pixel Matrix | QUALIFYING | 99% | 94% | 5,729/7,776 stock (73.7%) | Finish jvm-temurin opt (-O1) facet, then triage 902 FAIL:COMPILE + 1371 timeout cells and open the graal + O2 facets. |
 | JVM Runtime and JstgOpt Performance (Waves 1-41 to <2.0x / <1.0x Native) | QUALIFYING | 96% | 86% | 1.18x warm 35/35 Temurin (14/35 <1.0x, 25/35 <2.0x) - NoFib 5.91x | Promote iso-w41-01/05 Round-2 winners, then drag exception-catch-unwind, bignum, mvar/stm and unsafe-downcall under 2.0x. |
 | .pkg-cas v2 — Distributed CAS, Merkle Sync, SLSA Provenance & Trained Compression | ACTIVE | 90% | 80% | .pkg-cas Slices 14-17 (Merkle proofs, signed tombstone GC, self-healing mirror, SLSA/in-toto provenance, trained-dict compression) + DeclSCC 1,000-module .hie cache | Wire end-to-end signed replica pull + SLSA attestation verification in default driver/ghcd path. |
 | Native Codegen & Image Writer Hardening (AArch64 PAC/BTI, s390x VX/TLS, PowerPC64 ELFv2, DWARFv5) | ACTIVE | 85% | 75% | AArch64 S6-8 (PAC/BTI, SVE, chained-fixup GOT) + s390x S8-10 (VX SIMD, FMA, stack-clash, dynamic CFA) + PowerPC64 S11 (ELFv2 PLT/IFUNC/TLS) + image-writer DWARFv5/Universal Mach-O | Complete cross-arch DWARFv5 live-link qualification and add 32-bit ARMv6 NCG (stable-haskell/ghc#198). |
@@ -111,6 +111,8 @@ Capacity and priority: P0 unblockers: 0 slices (0 IN_FLIGHT, 0 READY_PARALLEL); 
 
 ## Recent master Landings
 
+- `70115f37d` 2026-11-28 11:06 [GEN] 48-3: accept bare multimod tops in Java driver entry selection (true-O2 dependent/ann/cpr remediation)
+- `c0fc6a16f` 2026-11-28 11:11 [PERF] dashboard: record perf-tier5, p2-conc-unwind-perf, and p3-o2-codegen-c-inputs
 - `a9302e642` 2026-11-28 11:08 [PIXEL] Batch 48-5 (testsuite-pixel): O2 codeGen C-inputs refusal + triad
 - `39893e50a` 2026-11-28 10:20 [GEN] 47-9 (Class M, P2 Remediation): Fiber park/cancel cold-arm outlines for conc-unwind regressions
 - `18300eef6` 2026-11-28 09:52 [PERF] perf(tier5): Tier-5 macro unlock: differential smoke + -threaded passthrough + triad
@@ -145,8 +147,6 @@ Capacity and priority: P0 unblockers: 0 slices (0 IN_FLIGHT, 0 READY_PARALLEL); 
 - `208a8b7df` 2026-11-28 07:37 [PIXEL] dashboard: update tracks & estimate calibration for O2 pixel ingest and Batch 43-45 harvests
 - `2ab078b6b` 2026-11-28 07:29 [RTS] Implement Batch 45 Slot 6B (Class M): RtsClassLoaderCafRetentionCheck
 - `534262d34` 2026-11-28 07:21 [GEN] Fix Slice 11 Note cross-reference lint (Batch 44 Slot 9A follow-up)
-- `1be1b0466` 2026-11-28 07:13 [CONSOLIDATION] Implement Batch 44 Slot 9A (Class M): s390x NCG Slice 11 - >= 4GB long-branch islands, large-TOC GOT spills, init/fini_array constructors
-- `9a999151c` 2026-11-28 06:49 [GEN] Batch 44 Slot 8B (Class M): image-writer DWARFv5 CU/abbrev/str-offsets/rnglists + SRT DIE tree + dSYM verify
 
 ## Dependency Graph
 
@@ -161,7 +161,7 @@ flowchart LR
     ghcd-daemon["ghcd Daemon (LSP/DAP/MCP) (100/100)"]
     qual-consolidation["Island + Flag Consolidation (98/98 · P2)"]
     jvm-performance["JVM Perf (Waves <2x/<1x) (96/86 · P2)"]
-    testsuite-pixel["Pixel Matrix (10,796) (99/93 · P1)"]
+    testsuite-pixel["Pixel Matrix (10,796) (99/94 · P1)"]
     mstg-multibackend["Multibackend (CLR/Wasm/LLVM) (97/70 · P1)"]
     stackage-conformance["Stackage 9.14 Campaign (72/50 · P2)"]
     flagship-apps["Flagship Apps (Cabal/Pandoc) (100/96 · P2)"]
@@ -218,35 +218,37 @@ flowchart LR
 
 ## Estimated Timeline (Gantt)
 
-Est. makespan: 11.1h (done ~2026-11-28 13:16 UTC); total work: 24.0h; effective parallelism: 2.2x; model: 6 Local L/M, 1 Build Lock, 2 Remote -j8.
+Est. makespan: 11.1h (done ~2026-11-28 13:21 UTC); total work: 24.0h; effective parallelism: 2.2x; model: 6 Local L/M, 1 Build Lock, 2 Remote -j8.
 
-Estimate calibration: 0.73x median actual/est over 73 samples (MAE 20.3m); calibrated ETA ~8.1h.
+Estimate calibration: 0.73x median actual/est over 74 samples (MAE 20.2m); calibrated ETA ~8.1h.
 
 - mstg-multibackend/mb-canon-suite35: +0h00m -> +1h00m on BuildLock-1 [P1 H 60m]
-- testsuite-pixel/pixel-triage: -0h29m -> +0h05m on Local-1 [P1 M 22m (raw 30m · M 0.73x)]
+- testsuite-pixel/pixel-triage: -0h33m -> +0h05m on Local-1 [P1 M 22m (raw 30m · M 0.72x)]
 - qual-consolidation/qual-folds: +0h00m -> +0h17m on Local-2 [P2 L 17m (raw 20m · L 0.84x)]
 - qual-consolidation/qual-flags: +0h00m -> +0h13m on Local-3 [P2 L 13m (raw 15m · L 0.84x)]
-- closed-loop-remediation/rem-p2-perf-sub2x: +0h00m -> +0h29m on Local-4 [P2 M 29m (raw 40m · M 0.73x)]
-- ncg-image-writer-depth/ncg-cross-e2e-link: +0h00m -> +0h26m on Local-5 [P2 M 26m (raw 35m · M 0.73x)]
-- closed-loop-remediation/rem-p3-pixel-clusters: +0h00m -> +0h26m on Local-6 [P2 M 26m (raw 35m · M 0.73x)]
-- testsuite-pixel/pixel-graal-opt-o2: -0h29m -> +3h38m on Remote-1 [P1 X 247m (raw 120m · X 2.06x)]
+- closed-loop-remediation/rem-p2-perf-sub2x: +0h00m -> +0h29m on Local-4 [P2 M 29m (raw 40m · M 0.72x)]
+- ncg-image-writer-depth/ncg-cross-e2e-link: +0h00m -> +0h25m on Local-5 [P2 M 25m (raw 35m · M 0.72x)]
+- closed-loop-remediation/rem-p3-pixel-clusters: +0h00m -> +0h25m on Local-6 [P2 M 25m (raw 35m · M 0.72x)]
+- testsuite-pixel/pixel-graal-opt-o2: -0h33m -> +3h34m on Remote-1 [P1 X 247m (raw 120m · X 2.06x)]
 - stackage-conformance/stackage-w5a-core-text: +0h00m -> +3h05m on Remote-2 [P2 X 185m (raw 90m · X 2.06x)] [critical]
 - flagship-apps/flag-final-signoff: +0h13m -> +0h26m on Local-3 [P2 L 13m (raw 15m · L 0.84x)]
-- ncg-image-writer-depth/ncg-armv6-32bit: +0h17m -> +0h50m on Local-2 [P2 M 33m (raw 45m · M 0.73x)]
-- pkgcas-v2-distributed/pkgcas-v2-remote-e2e: +0h22m -> +0h44m on Local-1 [P2 M 22m (raw 30m · M 0.73x)]
-- jvm-performance/perf-w41-promo: -5h28m -> +0h05m on BuildLock-1 [P2 H 90m]
+- ncg-image-writer-depth/ncg-armv6-32bit: +0h17m -> +0h50m on Local-2 [P2 M 33m (raw 45m · M 0.72x)]
+- pkgcas-v2-distributed/pkgcas-v2-remote-e2e: +0h22m -> +0h44m on Local-1 [P2 M 22m (raw 30m · M 0.72x)]
+- jvm-performance/perf-w41-promo: -5h33m -> +0h05m on BuildLock-1 [P2 H 90m]
 - mstg-multibackend/mb-canon-nofib114: +2h30m -> +4h00m on BuildLock-1 [P1 H 90m]
 - stackage-conformance/stackage-w5b-aeson-net: +3h05m -> +6h10m on Remote-2 [P2 X 185m (raw 90m · X 2.06x)] [critical]
-- mstg-multibackend/mb-dotnet: +4h00m -> +4h22m on Local-1 [P1 M 22m (raw 30m · M 0.73x)]
+- mstg-multibackend/mb-dotnet: +4h00m -> +4h22m on Local-1 [P1 M 22m (raw 30m · M 0.72x)]
 - stackage-conformance/stackage-w6-full-diff: +6h10m -> +9h15m on Remote-1 [P2 X 185m (raw 90m · X 2.06x)] [critical]
-- stackage-conformance/stackage-pixel-report: +9h15m -> +9h48m on Local-1 [P2 M 33m (raw 45m · M 0.73x)] [critical]
-- release-distribution/dist-relocatable-archives: +9h48m -> +10h21m on Local-1 [P2 M 33m (raw 45m · M 0.73x)] [critical]
-- release-distribution/dist-deb-rpm-repos: +10h21m -> +11h05m on Local-1 [P2 M 44m (raw 60m · M 0.73x)] [critical]
-- release-distribution/dist-windows-macos-installers: +10h21m -> +11h05m on Local-2 [P2 M 44m (raw 60m · M 0.73x)] [critical]
+- stackage-conformance/stackage-pixel-report: +9h15m -> +9h48m on Local-1 [P2 M 33m (raw 45m · M 0.72x)] [critical]
+- release-distribution/dist-relocatable-archives: +9h48m -> +10h21m on Local-1 [P2 M 33m (raw 45m · M 0.72x)] [critical]
+- release-distribution/dist-deb-rpm-repos: +10h21m -> +11h05m on Local-1 [P2 M 44m (raw 60m · M 0.72x)] [critical]
+- release-distribution/dist-windows-macos-installers: +10h21m -> +11h05m on Local-2 [P2 M 44m (raw 60m · M 0.72x)] [critical]
 - release-distribution/dist-ghcup-channel: +10h21m -> +10h42m on Local-3 [P2 L 21m (raw 25m · L 0.84x)]
 
 ## Recent master Landings
 
+- `70115f37d` 2026-11-28 11:06 [GEN] 48-3: accept bare multimod tops in Java driver entry selection (true-O2 dependent/ann/cpr remediation)
+- `c0fc6a16f` 2026-11-28 11:11 [PERF] dashboard: record perf-tier5, p2-conc-unwind-perf, and p3-o2-codegen-c-inputs
 - `a9302e642` 2026-11-28 11:08 [PIXEL] Batch 48-5 (testsuite-pixel): O2 codeGen C-inputs refusal + triad
 - `39893e50a` 2026-11-28 10:20 [GEN] 47-9 (Class M, P2 Remediation): Fiber park/cancel cold-arm outlines for conc-unwind regressions
 - `18300eef6` 2026-11-28 09:52 [PERF] perf(tier5): Tier-5 macro unlock: differential smoke + -threaded passthrough + triad
@@ -281,8 +283,6 @@ Estimate calibration: 0.73x median actual/est over 73 samples (MAE 20.3m); calib
 - `208a8b7df` 2026-11-28 07:37 [PIXEL] dashboard: update tracks & estimate calibration for O2 pixel ingest and Batch 43-45 harvests
 - `2ab078b6b` 2026-11-28 07:29 [RTS] Implement Batch 45 Slot 6B (Class M): RtsClassLoaderCafRetentionCheck
 - `534262d34` 2026-11-28 07:21 [GEN] Fix Slice 11 Note cross-reference lint (Batch 44 Slot 9A follow-up)
-- `1be1b0466` 2026-11-28 07:13 [CONSOLIDATION] Implement Batch 44 Slot 9A (Class M): s390x NCG Slice 11 - >= 4GB long-branch islands, large-TOC GOT spills, init/fini_array constructors
-- `9a999151c` 2026-11-28 06:49 [GEN] Batch 44 Slot 8B (Class M): image-writer DWARFv5 CU/abbrev/str-offsets/rnglists + SRT DIE tree + dSYM verify
 
 ## Remote Hosts
 

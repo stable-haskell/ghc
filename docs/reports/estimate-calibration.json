@@ -938,6 +938,19 @@
       "track_id": "jvm-performance"
     },
     {
+      "actual_min": 32,
+      "completed_at": "2026-11-28T10:42:30+09:00",
+      "delta_min": -13,
+      "est_min": 45,
+      "notes": "Accept bare multimod tops in Java driver entry selection (0f3c1803f)",
+      "ratio": 0.71,
+      "resource_class": "M",
+      "slice_id": "p3-o2-dependent-ann-cpr",
+      "started_at": "2026-11-28T10:10:31+09:00",
+      "status": "completed",
+      "track_id": "testsuite-pixel"
+    },
+    {
       "actual_min": 42,
       "completed_at": "2026-11-28T11:08:51+09:00",
       "delta_min": -3,
