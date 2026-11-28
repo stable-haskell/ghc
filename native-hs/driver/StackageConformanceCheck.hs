@@ -21,6 +21,7 @@ import StackageBuilder
   ( LinkEnv (..), TargetProbe (..), Toolchain (..), archiveObjects
   , bootOracleLibs, classifyGhcError, dependsUnitIds
   , docModuleOf
+  , installedBootLibs
   , linkBootLibs, linkPackageFlags, macrosIncludeArgs, packageFlags
   , pkgArchivePath, pkgDbFlag
   , probeJvmTarget, safeWarningFlags, splitBucket, stanzaCmmSources
@@ -1325,10 +1326,15 @@ testWave3UnitDb ctx = do
   check ctx (wavePkgDb "/w/work" == "/w/work/pkgdb") "pkgdb path"
   check ctx (pkgDbFlag Nothing == []) "pkgdb flag absent"
   check ctx (pkgDbFlag (Just "/w/pkgdb") == ["-package-db", "/w/pkgdb"]) "pkgdb flag present"
-  check ctx (dependsUnitIds [("base", "4.22.0.0"), ("splitmix", "0.1.3.2")] ["base", "splitmix"] == ["base-4.22.0.0", "splitmix-0.1.3.2"]) "unit deps exact"
-  check ctx (dependsUnitIds [("base", "4.22.0.0")] ["base", "ghost"] == ["base-4.22.0.0"]) "unit deps unknown omitted"
+  -- Registration names EXACT installed unit ids (see Note [Wave
+  -- depends name exact installed unit ids] in StackageBuilder): hashed
+  -- nixpkgs toolchains install @base-4.19.2.0-89e1@, unhashed ones
+  -- @base-4.22.0.0@. The table carries full ids; lookup never appends.
+  check ctx (dependsUnitIds [("base", "base-4.22.0.0"), ("splitmix", "splitmix-0.1.3.2")] ["base", "splitmix"] == ["base-4.22.0.0", "splitmix-0.1.3.2"]) "unit deps exact"
+  check ctx (dependsUnitIds [("base", "base-4.19.2.0-89e1")] ["base"] == ["base-4.19.2.0-89e1"]) "unit deps hashed exact"
+  check ctx (dependsUnitIds [("base", "base-4.22.0.0")] ["base", "ghost"] == ["base-4.22.0.0"]) "unit deps unknown omitted"
   check ctx (dependsUnitIds [] ["base"] == []) "unit deps empty table"
-  check ctx (dependsUnitIds [("a", "1"), ("a", "1")] ["a", "a"] == ["a-1"]) "unit deps nubbed"
+  check ctx (dependsUnitIds [("a", "a-1"), ("a", "a-1")] ["a", "a"] == ["a-1"]) "unit deps nubbed"
   let conf = unitConfText "splitmix" "0.1.3.2"
                ["System.Random.SplitMix", "System.Random.SplitMix32"]
                ["base-4.22.0.0"] "/w/build" "abc123"
@@ -1355,22 +1361,28 @@ testWave3UnitDb ctx = do
   -- @-package@ per registered built library, so suite\/driver compiles
   -- resolve built wave imports through installed units (Wave-5 Diff
   -- @driver-compile:missing-module-dep@ repair).
+  -- Link-time boot exposure is the installed subset of the oracle
+  -- list: @file-io@ (9.14-only) drops out on older toolchains, while
+  -- installed units stay exposed.
+  check ctx (installedBootLibs [("base", "4.19.2.0"), ("file-io", "0.1.2")] == ["base", "file-io"]) "link boots partial installed"
+  check ctx (installedBootLibs [(b, "0") | b <- linkBootLibs] == linkBootLibs) "link boots all installed"
+  check ctx (installedBootLibs [("base", "4.19.2.0")] == ["base"]) "link boots missing dropped"
   let envFull =
-        LinkEnv ["/h"] [] [] [] [] ["base"] (Just "/db") ["w5mid-0.1", "w5top-0.1"]
+        LinkEnv ["/h"] [] [] [] [] ["base"] (Just "/db") ["w5mid-0.1", "w5top-0.1"] ["base"]
   check ctx
     (waveUnitFlags envFull
        == ["-package-db", "/db", "-package", "w5mid-0.1", "-package", "w5top-0.1"])
     "wave flags db plus units"
   check ctx
-    (waveUnitFlags (LinkEnv [] [] [] [] [] [] Nothing [])
+    (waveUnitFlags (LinkEnv [] [] [] [] [] [] Nothing [] [])
        == [])
     "wave flags empty"
   check ctx
-    (waveUnitFlags (LinkEnv [] [] [] [] [] [] Nothing ["a-1"])
+    (waveUnitFlags (LinkEnv [] [] [] [] [] [] Nothing ["a-1"] [])
        == ["-package", "a-1"])
     "wave flags units without db"
   check ctx
-    (waveUnitFlags (LinkEnv [] [] [] [] [] ["base"] (Just "/db") [])
+    (waveUnitFlags (LinkEnv [] [] [] [] [] ["base"] (Just "/db") [] [])
        == ["-package-db", "/db"])
     "wave flags db without units"
   -- @-pgmL@ is pinned only for literate sources: @.hs@-only compiles

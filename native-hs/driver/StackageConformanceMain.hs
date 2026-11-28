@@ -26,12 +26,13 @@ import MstgCasHasher (hashRaw, hashToHex)
 import StackageBuilder
   ( BuildArtifacts (..), BuildOutcome (..), LinkEnv (..), TargetProbe (..)
   , Toolchain (..), archiveObjects, bootOracleLibs, bootPackageVersions
+  , bootUnitIds
   , collectObjects, compileLibrary, compileTestMain, dependsUnitIds
   , detectToolchain
   , findCabalFile, firstExistingFile, ghcGlobalDb, initPkgDb
   , jvmFromSourceBootLibs
   , jvmPreemittedBootLibs, libModuleSources, libSrcDirsOf
-  , linkTestMain, nativeCodeSkip, packageFlags, pkgArchivePath
+  , linkTestMain, installedBootLibs, nativeCodeSkip, packageFlags, pkgArchivePath
   , probeJvmTarget, registerUnit, runJvmGraalLeg, runJvmLeg, safeWarningFlags, splitBucket
   , stanzaCppOptions, stanzaExtensions
   , stanzaIncludeDirs, stanzaLinkOpts, suiteMainEntry, targetProbeStatus
@@ -952,6 +953,7 @@ allBuiltLinkEnv bootVers bl cloVers boots mPkgDb =
     , lePackages = boots
     , lePkgDb = mPkgDb
     , leWaveUnits = waveUnitsOf bl
+    , leLinkBoots = installedBootLibs bootVers
     }
 
 -- | Registered wave unit ids (@name-ver@) for compile-time @-package@
@@ -984,6 +986,7 @@ driverLinkEnv bootVers bl cloVers fbMap cf mPkgDb =
     , lePackages = bootDepPkgs (cfName cf) libDeps
     , lePkgDb = mPkgDb
     , leWaveUnits = waveUnitsOf bl
+    , leLinkBoots = installedBootLibs bootVers
     }
   where
     libDeps =
@@ -1003,12 +1006,17 @@ driverLinkEnv bootVers bl cloVers fbMap cf mPkgDb =
 buildWaves jvmProbe tc snap entryMap cfMap plan work sdists _seeds seedCfg artifactAbi targetId resume verMap = do
   fallbackMap <- unpackedSrcMap cfMap work
   bootVers <- bootPackageVersions tc
+  -- Exact installed boot unit ids for wave @depends:@ fields (see Note
+  -- [Wave depends name exact installed unit ids] in StackageBuilder):
+  -- the macro version table above stays plain versions for
+  -- @cabal_macros.h@, while registration needs full unit ids.
+  bootUnits <- bootUnitIds tc
   -- Incremental CAS cache accounting: a receipt HIT means the stored
   -- receipt buildKey (an ArtifactABI+MstgCasHasher content key) matched
   -- the recomputed key, so the library was reused without rebuilding.
   hitsRef <- newIORef (0 :: Int)
   (builtLibs, libRecs, ctxs, allCtxs) <-
-    buildLibWaves hitsRef bootVers Map.empty Map.empty Map.empty Map.empty (zip [0 :: Int ..] (wpWaves plan))
+    buildLibWaves hitsRef bootVers bootUnits Map.empty Map.empty Map.empty Map.empty (zip [0 :: Int ..] (wpWaves plan))
   -- Phase B: run every built package's suites in test-ready order with
   -- the complete library map, so a suite always links already-built
   -- upstream libraries (test edges delay suites, never libraries).
@@ -1029,22 +1037,22 @@ buildWaves jvmProbe tc snap entryMap cfMap plan work sdists _seeds seedCfg artif
   let misses = Map.size finalRecs - hits
   return (finalRecs, (hits, misses))
   where
-    buildLibWaves _ _bv bl rec ctx actx [] = return (bl, rec, ctx, actx)
-    buildLibWaves hits bv bl rec ctx actx ((wi, wave):rest) = do
+    buildLibWaves _ _bv _bu bl rec ctx actx [] = return (bl, rec, ctx, actx)
+    buildLibWaves hits bv bu bl rec ctx actx ((wi, wave):rest) = do
       putStrLn ("Wave " ++ show wi ++ " (libs): " ++ intercalate ", " wave)
-      (bl2, rec2, ctx2, all2) <- foldLib hits bv bl rec ctx actx wave
-      buildLibWaves hits bv bl2 rec2 ctx2 all2 rest
-    foldLib _ _bv bl rec ctx actx [] = return (bl, rec, ctx, actx)
-    foldLib hits bv bl rec ctx actx (pkg:pkgs) = do
+      (bl2, rec2, ctx2, all2) <- foldLib hits bv bu bl rec ctx actx wave
+      buildLibWaves hits bv bu bl2 rec2 ctx2 all2 rest
+    foldLib _ _bv _bu bl rec ctx actx [] = return (bl, rec, ctx, actx)
+    foldLib hits bv bu bl rec ctx actx (pkg:pkgs) = do
       let ver = Map.findWithDefault "0" pkg verMap
-      (bl2, r, mc, mp) <- buildLibOne tc snap entryMap cfMap work sdists bl bv seedCfg artifactAbi targetId resume pkg ver (waveNum pkg) hits
+      (bl2, r, mc, mp) <- buildLibOne tc snap entryMap cfMap work sdists bl bv bu seedCfg artifactAbi targetId resume pkg ver (waveNum pkg) hits
       let ctx2 = case mc of
             Nothing -> ctx
             Just c -> Map.insert pkg c ctx
           all2 = case mp of
             Nothing -> actx
             Just c -> Map.insert pkg c actx
-      foldLib hits bv bl2 (Map.insert pkg r rec) ctx2 all2 pkgs
+      foldLib hits bv bu bl2 (Map.insert pkg r rec) ctx2 all2 pkgs
     runSuitePhase _bl recs _ctx _fb _bv _cv [] = return recs
     runSuitePhase bl recs ctx fb bv cv ((pkg, tw):rest) = do
       recs2 <- case (Map.lookup pkg recs, Map.lookup pkg ctx) of
@@ -1158,6 +1166,7 @@ buildLibOne
   -> FilePath
   -> Map.Map String BuiltLib
   -> [(String, String)]
+  -> [(String, String)]
   -> String
   -> String
   -> String
@@ -1167,7 +1176,7 @@ buildLibOne
   -> Int
   -> IORef Int
   -> IO (Map.Map String BuiltLib, PackageRecord, Maybe (CabalFile, FilePath, FilePath, String, String, String), Maybe (CabalFile, FilePath, FilePath, String, String, String))
-buildLibOne tc _snap entryMap cfMap work sdists builtLibs bootVers seedCfg artifactAbi targetId resume pkg verWant wave hitsRef = do
+buildLibOne tc _snap entryMap cfMap work sdists builtLibs bootVers bootUnits seedCfg artifactAbi targetId resume pkg verWant wave hitsRef = do
   -- Snapshot, cabal-file and receipt maps are keyed by @name-ver@ while
   -- waves carry bare package names; qualify here so every lookup hits.
   -- A closure package missing from the snapshot (never happens for
@@ -1295,10 +1304,15 @@ buildLibOne tc _snap entryMap cfMap work sdists builtLibs bootVers seedCfg artif
             ownObjs <- collectObjects buildDir
             arch <- ensurePkgArchive buildDir ownObjs
             return (mkBl ownSrcs ownObjs arch)
-          -- Unit versions for the wave package-DB registration: boot
-          -- packages, then built library deps (only units that exist as
-          -- installed @.hi@ files may appear in a unit @depends:@ field).
-          unitDepVers = bootVers ++ [(blName b, blVersion b) | b <- depLibs]
+          -- Unit ids for the wave package-DB registration: exact
+          -- installed boot unit ids, then built library deps as their
+          -- own @name-ver@ unit ids (only units that exist as
+          -- installed @.hi@ files may appear in a unit @depends:@
+          -- field; see Note [Wave depends name exact installed unit
+          -- ids] in StackageBuilder).
+          unitDepVers =
+            bootUnits
+              ++ [(blName b, blName b ++ "-" ++ blVersion b) | b <- depLibs]
           -- Macro versions for @cabal_macros.h@: boot packages, then the
           -- snapshot-selected version of EVERY library dependency, whether
           -- or not it built. An unbuilt dependency (e.g. a failed
@@ -2063,7 +2077,7 @@ compileDriver tc cf srcDir buildDir lenv ownName ownVer libFiles drvMain drvExe 
       case mainRes of
         Left err -> return (Left err)
         Right () ->
-          linkTestMain tc objDir drvExe entry (leArchives lenv) (leLinkOpts lenv) (lePkgDb lenv)
+          linkTestMain tc objDir drvExe entry (leArchives lenv) (leLinkOpts lenv) (leLinkBoots lenv) (lePkgDb lenv)
 
 classifyDriverError :: String -> String
 classifyDriverError msg

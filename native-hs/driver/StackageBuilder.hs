@@ -43,6 +43,7 @@ module StackageBuilder
   , ghcPathsCppOptions
   , ghcGlobalDb
   , bootPackageVersions
+  , bootUnitIds
   , ghcIncludeDir
   , nativeCodeSkip
   , resolveUnlit
@@ -70,6 +71,7 @@ module StackageBuilder
   , jvmFromSourceBootLibs
   , linkBootLibs
   , linkPackageFlags
+  , installedBootLibs
   , packageFlags
   , suiteMainEntry
   , runJvmLeg
@@ -152,6 +154,13 @@ data LinkEnv = LinkEnv
   , lePackages :: [String]
   , lePkgDb :: Maybe FilePath
   , leWaveUnits :: [String]
+  -- | Installed boot libraries exposed at LINK time. The link must see
+  -- the whole installed boot set (transitive boot references live in
+  -- linked objects), but only units the toolchain global DB actually
+  -- provides: @file-io@ exists on the 9.14 oracle, not on older GHCs,
+  -- and @-package@ of a missing unit fails the link. Filtered from
+  -- 'linkBootLibs' by 'installedBootLibs' at construction.
+  , leLinkBoots :: [String]
   } deriving (Eq, Show)
 
 -- | Boot libraries provided by the oracle global package DB (no build
@@ -224,6 +233,16 @@ linkBootLibs = filter (/= "terminfo") bootOracleLibs
 -- direct @-package@ flags the compile used.
 linkPackageFlags :: [String]
 linkPackageFlags = packageFlags linkBootLibs
+
+-- | Installed subset of 'linkBootLibs': the oracle boot list minus
+-- whatever the toolchain global DB does not provide. @file-io@ joined
+-- the boot set with GHC 9.14; passing @-package file-io@ to an older
+-- GHC fails the link with @cannot satisfy -package file-io@ even
+-- though nothing links against it. The table is the global package
+-- listing ('bootPackageVersions' keys); names outside it are dropped.
+installedBootLibs :: [(String, String)] -> [String]
+installedBootLibs globalVers =
+  [b | b <- linkBootLibs, b `elem` map fst globalVers]
 
 -- | Locate oracle GHC and preprocessing tools on PATH. Bare SSH
 -- environments often lack the oracle GHC on @PATH@, so a missing @ghc@
@@ -858,14 +877,31 @@ waveUnitFlags lenv =
   pkgDbFlag (lePkgDb lenv)
     ++ concatMap (\u -> ["-package", u]) (leWaveUnits lenv)
 
--- | Installed unit ids (@name-ver@) for a stanza's direct library
--- dependencies, drawn from the macro version table (boot packages first,
--- then built libraries). Unknown versions are omitted rather than
+-- | Exact installed unit ids for a stanza's direct library
+-- dependencies, drawn from the installed-ID table (boot packages first,
+-- then built libraries). The table maps a dependency NAME to the FULL
+-- installed unit id (see 'bootUnitIds'): GHC resolves @-package@ and
+-- @depends:@ by exact unit id, so @name-ver@ guessing is wrong on
+-- toolchains whose installed ids carry an ABI hash suffix (nixpkgs GHC
+-- installs @base-4.19.2.0-89e1@). Unknown names are omitted rather than
 -- guessed; @ghc-pkg register --force@ proceeds and GHC resolves the
 -- rest from the global DB at use time.
+-- See Note [Wave depends name exact installed unit ids].
 dependsUnitIds :: [(String, String)] -> [String] -> [String]
-dependsUnitIds depVers deps =
-  nub [d ++ "-" ++ v | d <- deps, Just v <- [lookup d depVers]]
+dependsUnitIds unitIds deps =
+  nub [u | d <- deps, Just u <- [lookup d unitIds]]
+
+-- Note [Wave depends name exact installed unit ids]
+-- A wave unit's @depends:@ field must name the EXACT installed unit
+-- ids visible to downstream compiles: GHC matches @depends:@ entries
+-- against installed unit ids, so @base-4.19.2.0@ never satisfies a
+-- toolchain whose installed id is @base-4.19.2.0-89e1@ (nixpkgs hashes
+-- every installed id; the oracle uses unhashed @name-ver@). The macro
+-- version table ('bootPackageVersions', plain versions for
+-- @MIN_VERSION_@) therefore can NOT feed @depends:@. Boot entries come
+-- from 'bootUnitIds' (exact ids from one @ghc-pkg dump@) and wave-built
+-- entries are the units' own @name-ver@ ids (minted by 'unitConfText',
+-- always unhashed). Both hashed and unhashed toolchains then resolve.
 
 -- | InstalledPackageInfo registration text for one built library unit.
 -- Exposed modules are the stanza's modules plus the generated
@@ -981,6 +1017,38 @@ resolveGhcPkg tc = do
           ++ [takeDirectory u </> "ghc-pkg" | u <- unlitCandidates]
   m <- firstPresent cands
   return (case m of Just p -> p; Nothing -> "ghc-pkg")
+
+-- | Exact installed unit ids (@base-4.19.2.0-89e1@ on nixpkgs GHC,
+-- @base-4.22.0.0@ on the unhashed oracle) via one @ghc-pkg dump@
+-- against the toolchain global package DB, for wave unit @depends:@
+-- fields. One call keeps campaign startup cheap; the first record wins
+-- per name (the global DB carries one unit per boot library).
+-- See Note [Wave depends name exact installed unit ids].
+bootUnitIds :: Toolchain -> IO [(String, String)]
+bootUnitIds tc = do
+  ghcPkg <- resolveGhcPkg tc
+  mDb <- ghcGlobalDb tc
+  let dbArgs = case mDb of Just d -> ["--global-package-db=" ++ d]; Nothing -> []
+  r <- runBounded 60 ghcPkg (dbArgs ++ ["dump"]) Nothing []
+  case prExit r of
+    ExitSuccess -> return (nub (parseDump (lines (prStdout r))))
+    _ -> return []
+  where
+    parseDump = go Nothing []
+    go _ acc [] = reverse acc
+    go cur acc (l:ls) =
+      case (stripField "name:" l, stripField "id:" l, cur) of
+        (Just n, _, _) -> go (Just (trim n)) acc ls
+        (_, Just i, Just n)
+          | n `notElem` map fst acc -> go Nothing ((n, trim i) : acc) ls
+        (_, Just _, _) -> go Nothing acc ls
+        _ -> go cur acc ls
+    stripField tag l =
+      let t = dropWhile isSpace l
+       in case stripPrefix tag t of
+            Just rest -> Just rest
+            Nothing -> Nothing
+    trim = reverse . dropWhile isSpace . reverse . dropWhile isSpace
 
 -- | Globally installed package versions (@base-4.22.0.0@, ...) via
 -- @ghc-pkg list@ against the oracle global package DB, for @MIN_VERSION_@
@@ -2043,7 +2111,7 @@ compileTestMain tc cf suite srcDir buildDir lenv = do
               res <- runBounded 600 (tcGhc tc) compileArgs (Just objDir) []
               case prExit res of
                 ExitSuccess ->
-                  linkTestMain tc objDir outExe entry (leArchives lenv) (leLinkOpts lenv) (lePkgDb lenv)
+                  linkTestMain tc objDir outExe entry (leArchives lenv) (leLinkOpts lenv) (leLinkBoots lenv) (lePkgDb lenv)
                 _ ->
                   return
                     (Left
@@ -2085,16 +2153,17 @@ compileTestMain tc cf suite srcDir buildDir lenv = do
 -- pulls in only referenced members (no unreferenced objects with unused
 -- FFI symbols). The objdir must have been wiped before compilation so
 -- the object glob below cannot pick up stale outputs. The link exposes
--- the whole installed boot set ('linkPackageFlags'), never just the
+-- the whole installed boot set ('leLinkBoots'), never just the
 -- direct compile-time @-package@ flags: linked upstream objects carry
 -- transitive boot references (@libHStext@, @libHSdirectory@, ...) that
 -- @ld@ must resolve. Failures are always @\"bucket: detail\"@ with a
 -- clean, space-free bucket slug.
 linkTestMain
   :: Toolchain -> FilePath -> FilePath -> String -> [FilePath] -> [String]
+  -> [String]
   -> Maybe FilePath
   -> IO (Either String FilePath)
-linkTestMain tc objDir outExe entry linkArchives linkOpts mPkgDb = do
+linkTestMain tc objDir outExe entry linkArchives linkOpts linkBoots mPkgDb = do
   r <- try (linkIt :: IO (Either String FilePath))
   case r of
     Right o -> return o
@@ -2103,7 +2172,7 @@ linkTestMain tc objDir outExe entry linkArchives linkOpts mPkgDb = do
     linkIt = do
       objs <- collectObjects objDir
       let args =
-            objs ++ linkArchives ++ linkPackageFlags ++ linkOpts
+            objs ++ linkArchives ++ packageFlags linkBoots ++ linkOpts
               ++ pkgDbFlag mPkgDb
               ++ ["-o", outExe, "-main-is", entry]
       res <- runBounded 300 (tcGhc tc) args (Just objDir) []
