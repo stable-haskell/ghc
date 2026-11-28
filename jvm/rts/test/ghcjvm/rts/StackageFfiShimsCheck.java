@@ -523,7 +523,7 @@ public final class StackageFfiShimsCheck {
         Objects.equals(StackageFfiShims.getenv("PATH"), path), "PATH");
     check("posix:getenv:unset-null",
         StackageFfiShims.getenv(
-            "GHC_JVM_W6_DEFINITELY_UNSET_VAR_XYZ") == null, "unset");
+            "STACKAGE_W6_DEFINITELY_UNSET_VAR_XYZ") == null, "unset");
   }
 
   private static void negativePosixEnv() {

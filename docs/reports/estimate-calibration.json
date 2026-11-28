@@ -1079,6 +1079,32 @@
       "started_at": "2026-11-28T12:55:41+09:00",
       "status": "completed",
       "track_id": "stackage-conformance"
+    },
+    {
+      "actual_min": 58,
+      "completed_at": "2026-11-28T13:48:00+09:00",
+      "delta_min": 38,
+      "est_min": 20,
+      "notes": "Fold pure-th into mstg (15->14 dirs) + upstream-rebase-surface resync (efc1983e2)",
+      "ratio": 2.9,
+      "resource_class": "L",
+      "slice_id": "qual-folds-s5",
+      "started_at": "2026-11-28T12:50:24+09:00",
+      "status": "completed",
+      "track_id": "qual-consolidation"
+    },
+    {
+      "actual_min": 105,
+      "completed_at": "2026-11-28T13:48:30+09:00",
+      "delta_min": 45,
+      "est_min": 60,
+      "notes": "Canonical suite35 campaign driver + LLVM bit-count/carry lowering + 10/10 triad (5a0aaf7d4)",
+      "ratio": 1.75,
+      "resource_class": "H",
+      "slice_id": "mb-canon-suite35",
+      "started_at": "2026-11-28T12:03:42+09:00",
+      "status": "completed",
+      "track_id": "mstg-multibackend"
     }
   ],
   "schema": "estimate-calibration.v1"

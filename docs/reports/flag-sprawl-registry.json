@@ -16003,7 +16003,7 @@
       "rationale": "CI/harness orchestration plumbing that load-bearing workflows depend on (not a user contract; revisit if the workflow retires).",
       "default": "unset",
       "production_reads": 0,
-      "production_mentions": 2,
+      "production_mentions": 3,
       "test_refs": 0,
       "override_refs": 0,
       "hot_reads": 0,
@@ -16019,6 +16019,12 @@
         {
           "file": "native-hs/driver/StackageTestRunner.hs",
           "line": 76,
+          "role": "mention",
+          "detail": "mention"
+        },
+        {
+          "file": "scripts/run_stackage_w6_diff.py",
+          "line": 150,
           "role": "mention",
           "detail": "mention"
         }

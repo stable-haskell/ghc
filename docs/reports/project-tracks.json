@@ -218,7 +218,8 @@
         "qual-consolidation-s2: flag-sprawl ground-truth regen + Slice-2 fold/flag guardrails 10/10 (est 30m / actual 22m, 2026-11-28)",
         "qual-consolidation-s3: dead-flag audit + safe island retirement triad (04bcee27e, est 30m / actual 25m, 2026-11-28)",
         "qual-flags-s4: dead-flag retirement registry resync (381 flags in sync) + 14/14 triad (b763a3ac6, est 15m / actual 22m, 2026-11-28)",
-        "qual-folds-s4: folded native-hs/image-writer into native-hs/codegen (16->15 dirs) + resolved test_remaining_island_folds drift (est 20m / actual 44m, 2026-11-28)"
+        "qual-folds-s4: folded native-hs/image-writer into native-hs/codegen (16->15 dirs) + resolved test_remaining_island_folds drift (est 20m / actual 44m, 2026-11-28)",
+        "qual-folds-s5: folded native-hs/pure-th into native-hs/mstg (15->14 dirs) + upstream-rebase-surface resync (efc1983e2, est 20m / actual 58m, 2026-11-28)"
       ],
       "engine_pct": 88,
       "evidence": "dynamic: computed live from native-hs/* count and flag-sprawl registry",
@@ -248,7 +249,7 @@
           "est_min": 15
         }
       ],
-      "prod_pct": 92,
+      "prod_pct": 95,
       "sources": [
         "native-hs",
         "docs/reports/flag-sprawl-registry.json",
@@ -388,7 +389,8 @@
         "ppc64-ncg-slice2: ppc64 NCG Slice 2 remaining relocation/ABI coverage (est 30m / actual 21m, 2026-11-27)",
         "wasmgc-s17-exn-table: WasmGC Slice 17 structured try_table unwinding + mask-restore (est 25m / actual 7m, 2026-11-28)",
         "multiarch-s12-s11-s9-dwarf2: AArch64 S9 W^X, PPC64 S12 VSX BF16, s390x S11 GOT/4GB, ImageWriter DWARFv5 S2 (2026-11-28)",
-        "mb-canon-s12-wasmgc: Canonical multibackend S12 wasmgc live execution + 7-bench LLVM/CLR matrix (est 60m / actual 72m, 2026-11-28)"
+        "mb-canon-s12-wasmgc: Canonical multibackend S12 wasmgc live execution + 7-bench LLVM/CLR matrix (est 60m / actual 72m, 2026-11-28)",
+        "mb-canon-suite35: canonical suite35 campaign driver + LLVM bit-count/carry lowering + 10/10 triad (5a0aaf7d4, est 60m / actual 105m, 2026-11-28)"
       ],
       "engine_pct": 97,
       "evidence": "207/207 Boot.dll/jar + JSFFI 623/623 + HostVmFfi 518/518 + 6-ISA images + s390x S1 (2e34afc9f) + s390x S2 + ppc64 S2",
@@ -401,17 +403,9 @@
       ],
       "missing_to_100": [
         {
-          "id": "mb-canon-suite35",
-          "title": "Canonical .hs live execution across all 35 suite cells (LLVM+CLR+WasmGC, INV-TEST-004)",
-          "state": "IN_FLIGHT",
-          "resource_class": "H",
-          "est_min": 60,
-          "dep": "perf harness"
-        },
-        {
           "id": "mb-canon-nofib114",
           "title": "Canonical .hs live execution across NoFib-114 (LLVM+CLR+WasmGC)",
-          "state": "DEP_GATED",
+          "state": "IN_FLIGHT",
           "resource_class": "H",
           "est_min": 90,
           "dep": "mb-canon-suite35"
@@ -419,13 +413,13 @@
         {
           "id": "mb-dotnet",
           "title": ".NET 10 full 35/35 + NoFib-114 qualification",
-          "state": "DEP_GATED",
+          "state": "IN_FLIGHT",
           "resource_class": "M",
           "est_min": 30,
           "dep": "mb-canon-nofib114"
         }
       ],
-      "prod_pct": 70,
+      "prod_pct": 82,
       "sources": [
         "native-hs/canonical-multibackend",
         "native-hs/cil-writer",
