@@ -1,6 +1,6 @@
 # GHC-JVM Project Dashboard
 
-HEAD `889cfd3b1` - master - Generated 2026-11-28 17:07 UTC.
+HEAD `fe56251eb` - master - Generated 2026-11-28 17:36 UTC.
 
 Sibling views: `perf-dashboard.html`, `estimation-dashboard.html`, `testsuite-pixel-normal.html`, `PERF-DASHBOARD.md`, `FLAG-SPRAWL-AUDIT.md`.
 
@@ -10,11 +10,11 @@ Sibling views: `perf-dashboard.html`, `estimation-dashboard.html`, `testsuite-pi
 - Upstream testsuite: 5,729/7,776 stock-passing (73.7%) on normal (-O0)
 - Island consolidation: 228 -> 12 dirs (100.0% retired)
 - TODO: 148 / 180 (82.2% [x]); flags: 126 permanent, 257 slated for retirement
-- Fleet: 289 commits / 24h; 26 worktrees tracked
+- Fleet: 287 commits / 24h; 26 worktrees tracked
 
 ## Commit Velocity (Hourly)
 
-Last 24h: 289 commits; 7d: 997; 14d: 1253; 28d: 1840; 56d: 5339; Since 2026-08-20: 7,872 commits; peak 203/hr at 2026-09-21T20.
+Last 24h: 287 commits; 7d: 1002; 14d: 1258; 28d: 1845; 56d: 5344; Since 2026-08-20: 7,877 commits; peak 203/hr at 2026-09-21T20.
 
 
 ## Tracks (Engine % | Prod ghc and Corpus %)
@@ -104,6 +104,11 @@ Capacity and priority: P0 unblockers: 0 slices (0 IN_FLIGHT, 0 READY_PARALLEL); 
 
 ## Recent master Landings
 
+- `fe56251eb` 2026-11-29 02:21 [PERF] Batch 68 Slot 12 (stackage-conformance): Wave-6 differential package test-suite execution
+- `b27c71f06` 2026-11-29 02:07 [MULTIBACKEND] Batch 67 Slot 10 (User-Promoted #1 + NCG/LLVM): bit-for-bit reproducible -jN objects, archives and native/LLVM links
+- `82c60ade3` 2026-11-29 02:14 [GEN] Batch 68 Slot 9: extend tier5 with lsm-sorted-run-merge + huffman-codec-roundtrip
+- `6d08558ea` 2026-11-29 02:16 [STACKAGE] dist(ghcup-channel): verified ghcup YAML metadata channel for relocatable archives
+- `3344562e1` 2026-11-29 02:07 [GEN] dashboard: calibrate 5 Batch 67 slices & promote ncg-image-writer-depth to DONE
 - `889cfd3b1` 2026-11-29 01:53 [GEN] Slot 7 (ncg-cross-e2e-link): cross-arch DWARFv5/ELF live link and unwind verification
 - `3dca184a2` 2026-11-29 01:38 [PIXEL] Batch 67 Slot 12 (User-Promoted #3): cross-compiler runtests.py target wrapper for QEMU/cross-arch and variant matrix
 - `7007ea076` 2026-11-29 01:45 [STACKAGE] Batch 67 Slot 9 (User-Promoted #1 + Stackage): deterministic -jN multi-module/boot/package builds
@@ -135,11 +140,6 @@ Capacity and priority: P0 unblockers: 0 slices (0 IN_FLIGHT, 0 READY_PARALLEL); 
 - `71c251705` 2026-11-28 23:55 [CAS/IR] Slot 10 (reproducible -jN): wire -jN deterministic emission into .pkg-cas & DeclSccCache
 - `c2980d6c3` 2026-11-28 23:28 [GEN] Lane 58: dashboard status hygiene (PENDING for missing toolchains, TODO sync)
 - `be6c8c760` 2026-11-28 23:34 [PIXEL] dashboard: calibrate Batch 62/63 (5 slices across pixel, multibackend, dbroot, -jN)
-- `03d0eb5ec` 2026-11-28 23:05 [PERF] Slot 10 (reproducible -jN): honor --jobs with a canonical parallel wave checker + triad
-- `6c3dc6c08` 2026-11-28 23:06 [PIXEL] testsuite-pixel: report Temurin/Graal JVM variant across target wrapper
-- `86fd4cdcf` 2026-11-28 22:54 [MULTIBACKEND] Slot 7: direct native + WasmGC heap byte-array parity with arrays triad
-- `e47527cba` 2026-11-28 23:03 [PIXEL] testsuite-pixel: wire upstream runtests + ingest across canonical 8 variants
-- `4058aef69` 2026-11-28 23:05 [GEN] Slot 2 (Spare Slot): relocatable ${dbroot} unit stores + reinstallable boot libs
 
 ## Dependency Graph
 
@@ -205,28 +205,33 @@ flowchart LR
     classDef doneC fill:#dcfce7,stroke:#16a34a,color:#166534
     classDef workC fill:#fef3c7,stroke:#d97706,color:#92400e
     class cas-declscc ccs-profiling pure-th zero-io-pkg-cas ghcd-daemon qual-consolidation jvm-performance flagship-apps done-core-jvm-rts done-resumable-irs done-llvm-bitcode-got done-direct-native-images done-artifact-abi done-host-vm-ffi done-perf-provenance-auditor done-transcript-archiver ncg-image-writer-depth pkgcas-v2-distributed doneC
-    class ccs-profiling closed-loop-remediation jvm-performance mstg-multibackend stackage-conformance testsuite-pixel workC
+    class closed-loop-remediation mstg-multibackend stackage-conformance testsuite-pixel workC
 ```
 
 
 ## Estimated Timeline (Gantt)
 
-Est. makespan: 0.7h (done ~2026-11-28 17:49 UTC); total work: 5.8h; effective parallelism: 8.3x; model: 6 Local L/M, 1 Build Lock, 2 Remote -j8.
+Est. makespan: 1.4h (done ~2026-11-28 18:58 UTC); total work: 5.8h; effective parallelism: 4.3x; model: 6 Local L/M, 1 Build Lock, 2 Remote -j8.
 
-Estimate calibration: 0.71x median actual/est over 161 samples (MAE 20.4m); calibrated ETA ~0.5h.
+Estimate calibration: 0.71x median actual/est over 161 samples (MAE 20.4m); calibrated ETA ~1.0h.
 
-- mstg-multibackend/mb-dotnet: -0h40m -> +0h05m on Local-1 [P1 M 19m (raw 30m · M 0.64x)]
-- testsuite-pixel/pixel-triage: -0h40m -> +0h05m on Local-2 [P1 M 19m (raw 30m · M 0.64x)]
+- mstg-multibackend/mb-dotnet: +0h00m -> +0h19m on Local-1 [P1 M 19m (raw 30m · M 0.64x)]
+- testsuite-pixel/pixel-triage: -0h29m -> +0h05m on Local-2 [P1 M 19m (raw 30m · M 0.64x)]
 - closed-loop-remediation/rem-p2-perf-sub2x: +0h00m -> +0h26m on Local-3 [P2 M 26m (raw 40m · M 0.64x)]
 - closed-loop-remediation/rem-p3-pixel-clusters: +0h00m -> +0h23m on Local-4 [P2 M 23m (raw 35m · M 0.64x)]
 - release-distribution/dist-deb-rpm-repos: +0h00m -> +0h39m on Local-5 [P2 M 39m (raw 60m · M 0.64x)]
 - release-distribution/dist-windows-macos-installers: +0h00m -> +0h39m on Local-6 [P2 M 39m (raw 60m · M 0.64x)]
-- stackage-conformance/stackage-w5a-core-text: -0h40m -> +0h42m on Remote-1 [P2 X 82m (raw 90m · X 0.91x)] [critical]
-- stackage-conformance/stackage-w6-full-diff: -0h40m -> +0h42m on Remote-2 [P2 X 82m (raw 90m · X 0.91x)] [critical]
+- stackage-conformance/stackage-w5a-core-text: +0h00m -> +1h22m on Remote-1 [P2 X 82m (raw 90m · X 0.91x)] [critical]
+- stackage-conformance/stackage-w6-full-diff: +0h00m -> +1h22m on Remote-2 [P2 X 82m (raw 90m · X 0.91x)] [critical]
 - release-distribution/dist-ghcup-channel: +0h19m -> +0h40m on Local-1 [P2 L 21m (raw 25m · L 0.83x)]
 
 ## Recent master Landings
 
+- `fe56251eb` 2026-11-29 02:21 [PERF] Batch 68 Slot 12 (stackage-conformance): Wave-6 differential package test-suite execution
+- `b27c71f06` 2026-11-29 02:07 [MULTIBACKEND] Batch 67 Slot 10 (User-Promoted #1 + NCG/LLVM): bit-for-bit reproducible -jN objects, archives and native/LLVM links
+- `82c60ade3` 2026-11-29 02:14 [GEN] Batch 68 Slot 9: extend tier5 with lsm-sorted-run-merge + huffman-codec-roundtrip
+- `6d08558ea` 2026-11-29 02:16 [STACKAGE] dist(ghcup-channel): verified ghcup YAML metadata channel for relocatable archives
+- `3344562e1` 2026-11-29 02:07 [GEN] dashboard: calibrate 5 Batch 67 slices & promote ncg-image-writer-depth to DONE
 - `889cfd3b1` 2026-11-29 01:53 [GEN] Slot 7 (ncg-cross-e2e-link): cross-arch DWARFv5/ELF live link and unwind verification
 - `3dca184a2` 2026-11-29 01:38 [PIXEL] Batch 67 Slot 12 (User-Promoted #3): cross-compiler runtests.py target wrapper for QEMU/cross-arch and variant matrix
 - `7007ea076` 2026-11-29 01:45 [STACKAGE] Batch 67 Slot 9 (User-Promoted #1 + Stackage): deterministic -jN multi-module/boot/package builds
@@ -258,15 +263,10 @@ Estimate calibration: 0.71x median actual/est over 161 samples (MAE 20.4m); cali
 - `71c251705` 2026-11-28 23:55 [CAS/IR] Slot 10 (reproducible -jN): wire -jN deterministic emission into .pkg-cas & DeclSccCache
 - `c2980d6c3` 2026-11-28 23:28 [GEN] Lane 58: dashboard status hygiene (PENDING for missing toolchains, TODO sync)
 - `be6c8c760` 2026-11-28 23:34 [PIXEL] dashboard: calibrate Batch 62/63 (5 slices across pixel, multibackend, dbroot, -jN)
-- `03d0eb5ec` 2026-11-28 23:05 [PERF] Slot 10 (reproducible -jN): honor --jobs with a canonical parallel wave checker + triad
-- `6c3dc6c08` 2026-11-28 23:06 [PIXEL] testsuite-pixel: report Temurin/Graal JVM variant across target wrapper
-- `86fd4cdcf` 2026-11-28 22:54 [MULTIBACKEND] Slot 7: direct native + WasmGC heap byte-array parity with arrays triad
-- `e47527cba` 2026-11-28 23:03 [PIXEL] testsuite-pixel: wire upstream runtests + ingest across canonical 8 variants
-- `4058aef69` 2026-11-28 23:05 [GEN] Slot 2 (Spare Slot): relocatable ${dbroot} unit stores + reinstallable boot libs
 
 ## Remote Hosts
 
 - aarch64-darwin-1.lan: idle - reachable, queue idle
-- aarch64-darwin-3.lan: active - -B scripts/run_nofib.py --speed fast --jvm graal --out /private/tmp/perf-w43/nofib-graal-fast.json --report /private/tmp
+- aarch64-darwin-3.lan: active - -B scripts/run_nofib.py --speed norm --jvm graal --out /private/tmp/perf-w43/nofib-graal-norm.json --report /private/tmp
 - aarch64-darwin-4.lan: idle - reachable, queue idle
 - aarch64-darwin-5.lan: idle - reachable, queue idle

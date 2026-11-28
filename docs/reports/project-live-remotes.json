@@ -8,7 +8,7 @@
       "state": "idle"
     },
     {
-      "detail": "-B scripts/run_nofib.py --speed fast --jvm graal --out /private/tmp/perf-w43/nofib-graal-fast.json --report /private/tmp",
+      "detail": "-B scripts/run_nofib.py --speed norm --jvm graal --out /private/tmp/perf-w43/nofib-graal-norm.json --report /private/tmp",
       "eta": "",
       "host": "aarch64-darwin-3.lan",
       "progress_pct": null,
