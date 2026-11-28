@@ -221,12 +221,20 @@ GHCI_WAYS = ("ghci", "ghci-opt")
 # upstream ``optasm`` way name would falsely imply emitted native
 # assembly there, so the viewer renders the honest ``opt (-O1)``
 # label instead (the underlying ``.T`` gate key stays ``optasm``).
+# Mirrored by ``MANAGED_TARGET_PREFIXES``/``JAR_BACKEND_VARIANT_KEYS``
+# in ``scripts/run_upstream_runtests.py``.
 MANAGED_TARGET_PREFIXES = ("jvm", "clr", "wasm", "llvm")
+
+# Canonical jar-backend variant keys: JVM bytecode that cannot run
+# directly (native temurin-ncg/temurin-llvm stay unmanaged).
+JAR_BACKEND_VARIANT_KEYS = frozenset({"temurin-jar", "graal-jar"})
 
 
 def is_managed_target(target) -> bool:
     """True for non-NCG targets where ``optasm`` must not imply asm."""
-    return str(target or "").startswith(MANAGED_TARGET_PREFIXES)
+    text = str(target or "")
+    return (text.startswith(MANAGED_TARGET_PREFIXES)
+            or text in JAR_BACKEND_VARIANT_KEYS)
 
 
 def way_display_label(way, target=None) -> str:

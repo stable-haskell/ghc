@@ -415,6 +415,57 @@ COMPILER_ADAPTER_FILENAME = "ghc_testsuite_compiler_adapter.py"
 COMPILER_ADAPTER_ENV = "GHC_JVM_TEST_COMPILER"
 
 
+def is_jar_target(target) -> bool:
+    """True for jar-backend runs needing the adapter/TEST_HC delegation.
+
+    Canonical jar backends (``temurin-jar``/``graal-jar``) plus legacy
+    ``jvm*`` matrix labels (``jvm``/``jvm-temurin``/``jvm-graal``):
+    their test executables are JVM bytecode and their prefix
+    ``jvm-unknown-java25-ghc`` binary carries no ``--info`` of its own.
+    """
+    text = str(target or "")
+    return text in JAR_BACKEND_VARIANT_KEYS or text.startswith("jvm")
+
+
+def is_jar_compiler(hc) -> bool:
+    """True when ``--hc`` names a jar-route compiler (prefix or adapter).
+
+    Either the installed prefix ``bin/jvm-unknown-java25-ghc`` binary
+    (no ``--info`` of its own) or the Slot-9-owned compiler adapter
+    script itself (which answers ``--info`` when its env key points at
+    an installed prefix compiler).
+    """
+    return Path(hc).name in (JVM_COMPILER_BASENAME,
+                             COMPILER_ADAPTER_FILENAME)
+
+
+def _resolve_adapter_script(hc):
+    """Filesystem path of the compiler adapter for ``hc``.
+
+    When ``--hc`` already names the adapter script itself, that path
+    wins (the caller-bound adapter); otherwise the repo-sibling
+    Slot-9-owned script.  Callers treat a missing sibling as fail-closed
+    in :func:`probe_adapter_info`.
+    """
+    if (Path(hc).name == COMPILER_ADAPTER_FILENAME
+            and Path(hc).is_file()):
+        return Path(hc)
+    return HERE / COMPILER_ADAPTER_FILENAME
+
+
+def resolve_test_hc(hc, target, python):
+    """Effective ``TEST_HC``/``--config compiler`` for the driver.
+
+    Jar-backend runs with a jar-route ``--hc`` (prefix binary or the
+    adapter itself) drive the harness through the compiler adapter
+    (``python -B <adapter>``); every other combination uses ``hc``
+    verbatim so native/unknown targets keep their exact compiler.
+    """
+    if is_jar_target(target) and is_jar_compiler(hc):
+        return shlex.join([python, "-B", str(_resolve_adapter_script(hc))])
+    return hc
+
+
 def _adapter_yes(info, key) -> bool:
     """True when an adapter ``--info`` field reads ``YES``."""
     return info.get(key, "NO").strip().upper() == "YES"
@@ -424,17 +475,21 @@ def probe_adapter_info(hc, python):
     """Derive driver facts from the compiler adapter's ``--info``.
 
     For a ``jvm-unknown-java25-ghc`` binary without its own
-    ``--info`` (the installed demo wrapper), run the Slot-9-owned
-    compiler adapter ``--info`` with ``GHC_JVM_TEST_COMPILER``
-    defaulting to *hc*.  Returns the same facts dict as
-    :func:`probe_compiler` (booleans read from the adapter fields;
-    ``libdir`` stays ``""`` and ``stage`` stays ``"0"``, matching
-    ``configure_harness`` there: no invented package db or build
-    stage).  Raises ``SystemExit`` with actionable guidance (adapter
-    path, env key, underlying failure) when the adapter cannot
-    answer either.
+    ``--info`` (the installed prefix wrapper, whose direct probe
+    fails with ``unrecognized arguments: --info``), run the
+    Slot-9-owned compiler adapter ``--info`` with
+    ``GHC_JVM_TEST_COMPILER`` defaulting to *hc*.  When ``--hc``
+    already names the adapter script itself, the caller-bound adapter
+    path answers and the env key must already point at the installed
+    prefix compiler (never defaulted to the adapter path).  Returns
+    the same facts dict as :func:`probe_compiler` (booleans read
+    from the adapter fields; ``libdir`` stays ``""`` and ``stage``
+    stays ``"0"``, matching ``configure_harness`` there: no invented
+    package db or build stage).  Raises ``SystemExit`` with
+    actionable guidance (adapter path, env key, underlying failure)
+    when the adapter cannot answer either.
     """
-    adapter = HERE / COMPILER_ADAPTER_FILENAME
+    adapter = _resolve_adapter_script(hc)
     if not adapter.is_file():
         raise SystemExit(
             "cannot probe compiler %s: `<hc> --info` failed and the "
@@ -442,7 +497,16 @@ def probe_adapter_info(hc, python):
             "compiler with working --info)"
             % (hc, adapter, COMPILER_ADAPTER_FILENAME))
     env = dict(os.environ)
-    env.setdefault(COMPILER_ADAPTER_ENV, hc)
+    if Path(hc).name == COMPILER_ADAPTER_FILENAME:
+        if not env.get(COMPILER_ADAPTER_ENV):
+            raise SystemExit(
+                "cannot probe compiler %s: --hc names the compiler "
+                "adapter itself but %s is unset (set %s to the installed "
+                "prefix bin/%s)"
+                % (hc, COMPILER_ADAPTER_ENV, COMPILER_ADAPTER_ENV,
+                   JVM_COMPILER_BASENAME))
+    else:
+        env.setdefault(COMPILER_ADAPTER_ENV, hc)
     try:
         proc = subprocess.run(
             [python, "-B", str(adapter), "--info"],
@@ -501,19 +565,21 @@ def probe_compiler_for_target(hc, target, python):
     """Probe ``<hc> --info``, with adapter fallback for jar targets.
 
     Direct ``<hc> --info`` wins whenever it answers.  When it fails
-    for a jar-backend ``--target`` (``temurin-jar``/``graal-jar``)
-    whose compiler basename is the JVM driver, fall back to
-    :func:`probe_adapter_info`; the combined failure names both the
-    direct probe error and the adapter guidance.  Every other target
-    (or any other compiler basename) re-raises the direct probe
-    error unchanged, so native/unknown targets keep their exact
-    ``--info`` failure.
+    for a jar-backend ``--target`` (``temurin-jar``/``graal-jar`` or
+    a legacy ``jvm*`` label) whose compiler is a jar-route ``--hc``
+    (installed prefix ``bin/jvm-unknown-java25-ghc`` or the compiler
+    adapter itself), fall back to :func:`probe_adapter_info`; the
+    combined failure names both the direct probe error (typically
+    ``unrecognized arguments: --info`` on the ``--info``-less prefix
+    wrapper) and the adapter guidance.  Every other target (or any
+    other compiler basename) re-raises the direct probe error
+    unchanged, so native/unknown targets keep their exact ``--info``
+    failure.
     """
     try:
         return probe_compiler(hc)
     except SystemExit as direct:
-        if (target not in JAR_BACKEND_VARIANT_KEYS
-                or Path(hc).name != JVM_COMPILER_BASENAME):
+        if not (is_jar_target(target) and is_jar_compiler(hc)):
             raise
         try:
             return probe_adapter_info(hc, python)
@@ -549,14 +615,26 @@ def _executable(path):
     return bool(path) and Path(path).is_file() and os.access(path, os.X_OK)
 
 
-def resolve_ghc_pkg(hc, explicit):
-    """Resolve ghc-pkg for the compiler under test (fail closed)."""
+def resolve_ghc_pkg(hc, explicit, target=None, libdir=""):
+    """Resolve ghc-pkg for the compiler under test (fail closed).
+
+    Jar-backend adapter runs (``libdir == ""`` from
+    :func:`probe_adapter_info`) carry no GHC package database at all
+    (the Slot-9 adapter refuses ``--print-libdir``/package queries
+    rather than inventing one), so a missing tool honestly resolves
+    to ``""`` instead of failing closed: ``--config ghc_pkg=`` stays
+    empty and ``have_fast_bignum`` stays ``False``.  Native runs and
+    jar runs with a real ``libdir`` keep the exact historical
+    fail-closed error.
+    """
     for cand in (explicit, os.environ.get("GHC_PKG"), _sibling(hc, "ghc-pkg")):
         if cand:
             return cand
     host = _oracle_host_bindir(hc)
     if host and _executable(str(Path(host) / "ghc-pkg")):
         return str(Path(host) / "ghc-pkg")
+    if libdir == "" and target is not None and is_jar_target(target):
+        return ""
     raise SystemExit("no ghc-pkg: pass --ghc-pkg or set $GHC_PKG")
 
 
@@ -723,7 +801,13 @@ def have_gdb_readelf():
 
 
 def have_fast_bignum(ghc_pkg, libdir):
-    """Mirror test.mk BIGNUM_GMP: True iff ghc-bignum exposes GMP modules."""
+    """Mirror test.mk BIGNUM_GMP: True iff ghc-bignum exposes GMP modules.
+
+    Adapter runs carry no package db (``ghc_pkg == ""``); honestly
+    ``False`` without spawning a probe.
+    """
+    if not ghc_pkg:
+        return False
     try:
         proc = subprocess.run(
             [ghc_pkg, "--global-package-db",
@@ -771,8 +855,12 @@ def build_argv(args, facts, tools):
     for name in args.only or []:
         argv += ["--only", name]
     # Paths travel via --config (setattr); -e is exec'd Python where a
-    # bare path is a SyntaxError (see module Note).
-    argv += ["--config", "compiler=%s" % args.hc,
+    # bare path is a SyntaxError (see module Note).  Jar-backend runs
+    # drive TEST_HC through the compiler adapter (see resolve_test_hc):
+    # the raw prefix wrapper carries no --info and cannot serve as the
+    # driver's compiler seam.
+    test_hc = (tools or {}).get("test_hc") or args.hc
+    argv += ["--config", "compiler=%s" % test_hc,
              "--config", "ghc_pkg=%s" % tools["ghc_pkg"],
              "--config", "haddock=%s" % tools["haddock"],
              "--config", "hp2ps=%s" % tools["hp2ps"],
@@ -1133,7 +1221,13 @@ def main(argv=None) -> int:
                              + (" " + extra if extra else ""))
     python = args.python or os.environ.get("PYTHON") or sys.executable
     facts = probe_compiler_for_target(args.hc, args.target, python)
-    ghc_pkg = resolve_ghc_pkg(args.hc, args.ghc_pkg)
+    # Jar-backend runs delegate TEST_HC through the compiler adapter:
+    # the raw prefix wrapper answers no --info and cannot serve as
+    # the driver's compiler seam (Slot-9-owned adapter; this runner
+    # only references its path).  Native runs keep --hc verbatim.
+    test_hc = resolve_test_hc(args.hc, args.target, python)
+    ghc_pkg = resolve_ghc_pkg(args.hc, args.ghc_pkg, args.target,
+                             facts["libdir"])
     if (args.ghc_pkg is None and not os.environ.get("GHC_PKG")
             and ghc_pkg != _sibling(args.hc, "ghc-pkg")
             and facts["libdir"]
@@ -1149,6 +1243,7 @@ def main(argv=None) -> int:
     have_gdb, have_readelf = have_gdb_readelf()
     tools = {
         "ghc_pkg": ghc_pkg,
+        "test_hc": test_hc,
         "timeout_prog": timeout_prog,
         "target_wrapper": resolve_target_wrapper(
             args.target, args.target_wrapper, python),
@@ -1165,7 +1260,12 @@ def main(argv=None) -> int:
         print(" ".join(argv))
         return 0
     env = dict(os.environ)
-    env["TEST_HC"] = args.hc
+    env["TEST_HC"] = test_hc
+    # The adapter resolves its installed prefix compiler from its env
+    # key: default it to --hc for prefix-binary runs, preserve the
+    # caller binding when --hc already names the adapter itself.
+    if test_hc != args.hc:
+        env.setdefault(COMPILER_ADAPTER_ENV, args.hc)
     env["GHC_PKG"] = ghc_pkg
     if args.timeout_prog or os.environ.get("TIMEOUT_PROG"):
         env["TIMEOUT_PROG"] = timeout_prog
