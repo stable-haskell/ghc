@@ -40,6 +40,7 @@ module DeclSccToMstg
   , LowerError (..)
   , compileDeclUnit
   , compileModules
+  , compileModulesIO
   , renderLowerError
   , sccHsem
   , sccHmstg
