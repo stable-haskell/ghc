@@ -35,13 +35,13 @@
     ]
   },
   "summary": {
-    "total": 381,
+    "total": 383,
     "keep-user": 46,
     "keep-diagnostic": 78,
     "retire-commit-default": 42,
-    "retire-dead": 215,
+    "retire-dead": 217,
     "sysprop": 95,
-    "env": 272,
+    "env": 274,
     "compiler-flag": 14
   },
   "flags": [
@@ -8122,7 +8122,7 @@
       "default": "unset",
       "production_reads": 0,
       "production_mentions": 0,
-      "test_refs": 29,
+      "test_refs": 32,
       "override_refs": 0,
       "hot_reads": 0,
       "first_hot_read": "",
@@ -8251,6 +8251,24 @@
         {
           "file": "tests/foundation/test_p3_o2_polykinds_simplcore_triad.py",
           "line": 359,
+          "role": "mention",
+          "detail": "mention"
+        },
+        {
+          "file": "tests/foundation/test_p3_o2_records_triad.py",
+          "line": 283,
+          "role": "mention",
+          "detail": "mention"
+        },
+        {
+          "file": "tests/foundation/test_p3_o2_records_triad.py",
+          "line": 286,
+          "role": "read",
+          "detail": "get="
+        },
+        {
+          "file": "tests/foundation/test_p3_o2_records_triad.py",
+          "line": 293,
           "role": "mention",
           "detail": "mention"
         },
@@ -8449,6 +8467,34 @@
           "line": 155,
           "role": "read",
           "detail": "get"
+        }
+      ]
+    },
+    {
+      "name": "GHC_JVM_LIBDIR",
+      "kind": "env",
+      "bucket": "retire-dead",
+      "rationale": "Unread in production: referenced only in tests/Makefile or via bare mentions with no production reader. Delete the lookup/plumbing.",
+      "default": "unset",
+      "production_reads": 0,
+      "production_mentions": 0,
+      "test_refs": 2,
+      "override_refs": 0,
+      "hot_reads": 0,
+      "first_hot_read": "",
+      "values_seen": [],
+      "defining": [
+        {
+          "file": "tests/foundation/test_p3_desugar_polykinds_triad.py",
+          "line": 102,
+          "role": "mention",
+          "detail": "mention"
+        },
+        {
+          "file": "tests/foundation/test_p3_desugar_polykinds_triad.py",
+          "line": 151,
+          "role": "mention",
+          "detail": "mention"
         }
       ]
     },
@@ -15175,6 +15221,28 @@
       ]
     },
     {
+      "name": "GHC_ORACLE_GHC",
+      "kind": "env",
+      "bucket": "retire-dead",
+      "rationale": "Unread in production: referenced only in tests/Makefile or via bare mentions with no production reader. Delete the lookup/plumbing.",
+      "default": "unset",
+      "production_reads": 0,
+      "production_mentions": 0,
+      "test_refs": 1,
+      "override_refs": 0,
+      "hot_reads": 0,
+      "first_hot_read": "",
+      "values_seen": [],
+      "defining": [
+        {
+          "file": "tests/foundation/test_p3_desugar_polykinds_triad.py",
+          "line": 105,
+          "role": "mention",
+          "detail": "mention"
+        }
+      ]
+    },
+    {
       "name": "GHC_ORACLE_OUT",
       "kind": "env",
       "bucket": "retire-dead",
@@ -15350,7 +15418,7 @@
       "default": "unset",
       "production_reads": 2,
       "production_mentions": 2,
-      "test_refs": 36,
+      "test_refs": 40,
       "override_refs": 1,
       "hot_reads": 0,
       "first_hot_read": "",
@@ -15459,8 +15527,26 @@
           "detail": "mention"
         },
         {
+          "file": "tests/foundation/test_p3_codegen_compile_triad.py",
+          "line": 87,
+          "role": "mention",
+          "detail": "mention"
+        },
+        {
           "file": "tests/foundation/test_p3_concurrent_rts_timeout_triad.py",
           "line": 80,
+          "role": "mention",
+          "detail": "mention"
+        },
+        {
+          "file": "tests/foundation/test_p3_desugar_polykinds_triad.py",
+          "line": 22,
+          "role": "mention",
+          "detail": "mention"
+        },
+        {
+          "file": "tests/foundation/test_p3_desugar_polykinds_triad.py",
+          "line": 97,
           "role": "mention",
           "detail": "mention"
         },
@@ -15519,6 +15605,12 @@
           "detail": "mention"
         },
         {
+          "file": "tests/foundation/test_p3_o2_residual_triad.py",
+          "line": 77,
+          "role": "mention",
+          "detail": "mention"
+        },
+        {
           "file": "tests/foundation/test_p3_o2_simplcore_triad.py",
           "line": 86,
           "role": "mention",
@@ -15571,30 +15663,6 @@
           "line": 92,
           "role": "mention",
           "detail": "mention"
-        },
-        {
-          "file": "tests/foundation/test_testsuite_fail_bucket_26b_triad.py",
-          "line": 111,
-          "role": "mention",
-          "detail": "mention"
-        },
-        {
-          "file": "tests/foundation/test_testsuite_fail_bucket_27b_triad.py",
-          "line": 87,
-          "role": "mention",
-          "detail": "mention"
-        },
-        {
-          "file": "tests/foundation/test_upstream_testsuite_campaign.py",
-          "line": 34,
-          "role": "read",
-          "detail": "get"
-        },
-        {
-          "file": "tests/foundation/test_upstream_testsuite_campaign.py",
-          "line": 35,
-          "role": "read",
-          "detail": "get"
         }
       ]
     },
@@ -17265,30 +17333,30 @@
       "test_refs": 477,
       "override_refs": 297,
       "hot_reads": 66,
-      "first_hot_read": "jvm/compiler/src/ghcjvm/compiler/Admission.java:1756",
+      "first_hot_read": "jvm/compiler/src/ghcjvm/compiler/Admission.java:1764",
       "values_seen": [],
       "defining": [
         {
           "file": "jvm/compiler/src/ghcjvm/compiler/Admission.java",
-          "line": 1756,
+          "line": 1764,
           "role": "read",
           "detail": "Boolean.getBoolean=false"
         },
         {
           "file": "jvm/compiler/src/ghcjvm/compiler/Admission.java",
-          "line": 1832,
+          "line": 1840,
           "role": "read",
           "detail": "Boolean.getBoolean=false"
         },
         {
           "file": "jvm/compiler/src/ghcjvm/compiler/Admission.java",
-          "line": 2207,
+          "line": 2215,
           "role": "read",
           "detail": "Boolean.getBoolean=false"
         },
         {
           "file": "jvm/compiler/src/ghcjvm/compiler/Admission.java",
-          "line": 4103,
+          "line": 4111,
           "role": "read",
           "detail": "Boolean.getBoolean=false"
         },

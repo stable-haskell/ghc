@@ -1521,6 +1521,58 @@
       "started_at": "2026-11-28T17:59:08+09:00",
       "status": "completed",
       "track_id": "testsuite-pixel"
+    },
+    {
+      "actual_min": 27,
+      "completed_at": "2026-11-28T20:16:14+09:00",
+      "delta_min": -18,
+      "est_min": 45,
+      "notes": "Pin deSugar/polykinds/deriving -O2 frontend contract in frontend/app/Main.hs + triad (19c1fde4e)",
+      "ratio": 0.6,
+      "resource_class": "M",
+      "slice_id": "pixel-desugar-polykinds-contract",
+      "started_at": "2026-11-28T19:49:31+09:00",
+      "status": "completed",
+      "track_id": "testsuite-pixel"
+    },
+    {
+      "actual_min": 29,
+      "completed_at": "2026-11-28T20:18:23+09:00",
+      "delta_min": -16,
+      "est_min": 45,
+      "notes": "Scope DemandThunkElisionPass occurrence sweep curing T23002 timeout + triad (512a2ca01)",
+      "ratio": 0.64,
+      "resource_class": "M",
+      "slice_id": "pixel-demand-thunk-t23002",
+      "started_at": "2026-11-28T19:49:31+09:00",
+      "status": "completed",
+      "track_id": "testsuite-pixel"
+    },
+    {
+      "actual_min": 29,
+      "completed_at": "2026-11-28T20:34:35+09:00",
+      "delta_min": -16,
+      "est_min": 45,
+      "notes": "Fix records multi-top -O2 entry selection in run_full_testsuite_matrix.py + triad (8759c6556)",
+      "ratio": 0.64,
+      "resource_class": "M",
+      "slice_id": "pixel-o2-records-multitop",
+      "started_at": "2026-11-28T20:05:21+09:00",
+      "status": "completed",
+      "track_id": "testsuite-pixel"
+    },
+    {
+      "actual_min": 33,
+      "completed_at": "2026-11-28T20:35:03+09:00",
+      "delta_min": -12,
+      "est_min": 45,
+      "notes": "Remediate opt-facts refusal pruning collapse in Admission.java + triad (3cb1da60e)",
+      "ratio": 0.73,
+      "resource_class": "M",
+      "slice_id": "pixel-optfacts-refusal-prune",
+      "started_at": "2026-11-28T20:01:41+09:00",
+      "status": "completed",
+      "track_id": "testsuite-pixel"
     }
   ],
   "schema": "estimate-calibration.v1"

@@ -1,6 +1,6 @@
 # GHC-JVM Project Dashboard
 
-HEAD `b3c6b5db2` - master - Generated 2026-11-28 11:36 UTC.
+HEAD `45c75842c` - master - Generated 2026-11-28 11:41 UTC.
 
 Sibling views: `perf-dashboard.html`, `estimation-dashboard.html`, `testsuite-pixel-normal.html`, `PERF-DASHBOARD.md`, `FLAG-SPRAWL-AUDIT.md`.
 
@@ -9,12 +9,12 @@ Sibling views: `perf-dashboard.html`, `estimation-dashboard.html`, `testsuite-pi
 - JVM warm geomean (Temurin 25): 1.18x vs ghc -O2 (14/35 < 1.0x, 25/35 < 2.0x)
 - Upstream testsuite: 5,729/7,776 stock-passing (73.7%) on normal (-O0)
 - Island consolidation: 228 -> 12 dirs (100.0% retired)
-- TODO: 144 / 178 (80.9% [x]); flags: 124 permanent, 257 slated for retirement
-- Fleet: 303 commits / 24h; 25 worktrees tracked
+- TODO: 144 / 178 (80.9% [x]); flags: 124 permanent, 259 slated for retirement
+- Fleet: 304 commits / 24h; 25 worktrees tracked
 
 ## Commit Velocity (Hourly)
 
-Last 24h: 303 commits; 7d: 1002; 14d: 1209; 28d: 1883; 56d: 5281; Since 2026-08-20: 7,792 commits; peak 203/hr at 2026-09-21T20.
+Last 24h: 304 commits; 7d: 1007; 14d: 1214; 28d: 1888; 56d: 5286; Since 2026-08-20: 7,797 commits; peak 203/hr at 2026-09-21T20.
 
 
 ## Tracks (Engine % | Prod ghc and Corpus %)
@@ -108,6 +108,11 @@ Capacity and priority: P0 unblockers: 0 slices (0 IN_FLIGHT, 0 READY_PARALLEL); 
 
 ## Recent master Landings
 
+- `45c75842c` 2026-11-28 20:16 [PIXEL] Slot 10 (testsuite-pixel, P1/P3): pin deSugar/polykinds/deriving -O2 frontend contract + triad
+- `83c2f62fe` 2026-11-28 20:34 [PIXEL] Slot 9 (testsuite-pixel, P1/P3): remediate records multi-top -O2 entry selection + triad
+- `eaa58f8c8` 2026-11-28 20:18 [PIXEL] Slot 5 (testsuite-pixel, P1/P3): scope demand-thunk-elision occurrence sweep, cures T23002 COMPILE_TIMEOUT + triad
+- `2a7c27e69` 2026-11-28 20:35 [PIXEL] Slot 2 (testsuite-pixel, P1/P3): remediate opt-facts refusal pruning collapse + triad
+- `d8330be23` 2026-11-28 20:36 [GEN] chore(dashboard): set qual-consolidation priority=DONE and refresh dashboards (117 samples)
 - `b3c6b5db2` 2026-11-28 20:05 [PERF] dashboard: harvest slot6 Stackage W5A wave4 (1302894bd) + slot9 validateFresh speedup (319e396c0)
 - `268114566` 2026-11-28 19:55 [PIXEL] Slot 9 (testsuite-pixel): finish BootArchive/DriverPipeline link-lane validation speedup + manifest canonicalization + typecheck timeout triad
 - `bca5e004b` 2026-11-28 19:49 [PERF] Slot 6 (stackage-conformance, P1/Wave-1): expose hidden boot deps, implicit libraries, total resume glob + triad
@@ -139,11 +144,6 @@ Capacity and priority: P0 unblockers: 0 slices (0 IN_FLIGHT, 0 READY_PARALLEL); 
 - `a1403a53c` 2026-11-28 17:03 [STACKAGE] flag-final-signoff: --check verification for eco_cabal_install + eco_pandoc
 - `a285ee726` 2026-11-28 16:55 [PIXEL] dashboard: record slot9 pixel indexed-types -O2 remediation (379dd2972)
 - `379dd2972` 2026-11-28 16:46 [PIXEL] Finish indexed-types/typecheck -O2 verbosity-default remediation + triad (testsuite-pixel Slot 9)
-- `ebfa7fbb6` 2026-11-28 16:49 [PIXEL] dashboard: record Batch 54/55 pixel, graal-o2, qual-folds-s7, stackage-w5a, wasmgc
-- `31c634463` 2026-11-28 16:25 [PIXEL] testsuite-pixel: ingest Graal -O2 run into normal matrix and remediation backlog
-- `4b86aaba1` 2026-11-28 16:48 [STACKAGE] fix(stackage): wire --target-ghc none TargetProbe into suite runners + triad
-- `6c03fd700` 2026-11-28 15:43 [PIXEL] Slot 10 (testsuite-pixel, P1): lift pkg-cas document JSON depth cap past real JSTG + triad
-- `71e572155` 2026-11-28 14:11 [PIXEL] Slot 10 (testsuite-pixel, P1): classify JVM-lane Backpack refusals as BLOCKED:UNSUPPORTED_BACKPACK + triad
 
 ## Dependency Graph
 
@@ -215,27 +215,32 @@ flowchart LR
 
 ## Estimated Timeline (Gantt)
 
-Est. makespan: 2.6h (done ~2026-11-28 14:15 UTC); total work: 9.6h; effective parallelism: 3.6x; model: 6 Local L/M, 1 Build Lock, 2 Remote -j8.
+Est. makespan: 2.6h (done ~2026-11-28 14:18 UTC); total work: 9.4h; effective parallelism: 3.6x; model: 6 Local L/M, 1 Build Lock, 2 Remote -j8.
 
-Estimate calibration: 0.75x median actual/est over 117 samples (MAE 20.8m); calibrated ETA ~2.0h.
+Estimate calibration: 0.73x median actual/est over 121 samples (MAE 20.7m); calibrated ETA ~1.9h.
 
-- mstg-multibackend/mb-canon-nofib114: -0h48m -> +0h42m on BuildLock-1 [P1 H 90m]
-- testsuite-pixel/pixel-triage: -0h48m -> +0h05m on Local-1 [P1 M 22m (raw 30m · M 0.72x)]
-- closed-loop-remediation/rem-p2-perf-sub2x: +0h00m -> +0h29m on Local-2 [P2 M 29m (raw 40m · M 0.72x)]
-- ncg-image-writer-depth/ncg-cross-e2e-link: +0h00m -> +0h25m on Local-3 [P2 M 25m (raw 35m · M 0.72x)]
-- closed-loop-remediation/rem-p3-pixel-clusters: +0h00m -> +0h25m on Local-4 [P2 M 25m (raw 35m · M 0.72x)]
-- ncg-image-writer-depth/ncg-armv6-32bit: +0h00m -> +0h33m on Local-5 [P2 M 33m (raw 45m · M 0.72x)]
-- pkgcas-v2-distributed/pkgcas-v2-remote-e2e: +0h00m -> +0h22m on Local-6 [P2 M 22m (raw 30m · M 0.72x)]
-- stackage-conformance/stackage-w5a-core-text: -0h48m -> +0h34m on Remote-1 [P2 X 82m (raw 90m · X 0.91x)] [critical]
-- stackage-conformance/stackage-w6-full-diff: -0h48m -> +0h34m on Remote-2 [P2 X 82m (raw 90m · X 0.91x)] [critical]
-- release-distribution/dist-relocatable-archives: +1h22m -> +1h55m on Local-1 [P2 M 33m (raw 45m · M 0.72x)] [critical]
-- mstg-multibackend/mb-dotnet: -0h48m -> +0h05m on Local-2 [P1 M 22m (raw 30m · M 0.72x)]
-- release-distribution/dist-deb-rpm-repos: +1h55m -> +2h39m on Local-1 [P2 M 44m (raw 60m · M 0.72x)] [critical]
-- release-distribution/dist-windows-macos-installers: +1h55m -> +2h39m on Local-2 [P2 M 44m (raw 60m · M 0.72x)] [critical]
-- release-distribution/dist-ghcup-channel: +1h55m -> +2h16m on Local-3 [P2 L 21m (raw 25m · L 0.85x)]
+- mstg-multibackend/mb-canon-nofib114: -0h52m -> +0h38m on BuildLock-1 [P1 H 90m]
+- testsuite-pixel/pixel-triage: -0h52m -> +0h05m on Local-1 [P1 M 21m (raw 30m · M 0.71x)]
+- closed-loop-remediation/rem-p2-perf-sub2x: +0h00m -> +0h28m on Local-2 [P2 M 28m (raw 40m · M 0.71x)]
+- ncg-image-writer-depth/ncg-cross-e2e-link: +0h00m -> +0h25m on Local-3 [P2 M 25m (raw 35m · M 0.71x)]
+- closed-loop-remediation/rem-p3-pixel-clusters: +0h00m -> +0h25m on Local-4 [P2 M 25m (raw 35m · M 0.71x)]
+- ncg-image-writer-depth/ncg-armv6-32bit: +0h00m -> +0h32m on Local-5 [P2 M 32m (raw 45m · M 0.71x)]
+- pkgcas-v2-distributed/pkgcas-v2-remote-e2e: +0h00m -> +0h21m on Local-6 [P2 M 21m (raw 30m · M 0.71x)]
+- stackage-conformance/stackage-w5a-core-text: -0h52m -> +0h30m on Remote-1 [P2 X 82m (raw 90m · X 0.91x)] [critical]
+- stackage-conformance/stackage-w6-full-diff: -0h52m -> +0h30m on Remote-2 [P2 X 82m (raw 90m · X 0.91x)] [critical]
+- release-distribution/dist-relocatable-archives: +1h22m -> +1h54m on Local-1 [P2 M 32m (raw 45m · M 0.71x)] [critical]
+- mstg-multibackend/mb-dotnet: -0h52m -> +0h05m on Local-2 [P1 M 21m (raw 30m · M 0.71x)]
+- release-distribution/dist-deb-rpm-repos: +1h54m -> +2h37m on Local-1 [P2 M 43m (raw 60m · M 0.71x)] [critical]
+- release-distribution/dist-windows-macos-installers: +1h54m -> +2h37m on Local-2 [P2 M 43m (raw 60m · M 0.71x)] [critical]
+- release-distribution/dist-ghcup-channel: +1h54m -> +2h15m on Local-3 [P2 L 21m (raw 25m · L 0.85x)]
 
 ## Recent master Landings
 
+- `45c75842c` 2026-11-28 20:16 [PIXEL] Slot 10 (testsuite-pixel, P1/P3): pin deSugar/polykinds/deriving -O2 frontend contract + triad
+- `83c2f62fe` 2026-11-28 20:34 [PIXEL] Slot 9 (testsuite-pixel, P1/P3): remediate records multi-top -O2 entry selection + triad
+- `eaa58f8c8` 2026-11-28 20:18 [PIXEL] Slot 5 (testsuite-pixel, P1/P3): scope demand-thunk-elision occurrence sweep, cures T23002 COMPILE_TIMEOUT + triad
+- `2a7c27e69` 2026-11-28 20:35 [PIXEL] Slot 2 (testsuite-pixel, P1/P3): remediate opt-facts refusal pruning collapse + triad
+- `d8330be23` 2026-11-28 20:36 [GEN] chore(dashboard): set qual-consolidation priority=DONE and refresh dashboards (117 samples)
 - `b3c6b5db2` 2026-11-28 20:05 [PERF] dashboard: harvest slot6 Stackage W5A wave4 (1302894bd) + slot9 validateFresh speedup (319e396c0)
 - `268114566` 2026-11-28 19:55 [PIXEL] Slot 9 (testsuite-pixel): finish BootArchive/DriverPipeline link-lane validation speedup + manifest canonicalization + typecheck timeout triad
 - `bca5e004b` 2026-11-28 19:49 [PERF] Slot 6 (stackage-conformance, P1/Wave-1): expose hidden boot deps, implicit libraries, total resume glob + triad
@@ -267,11 +272,6 @@ Estimate calibration: 0.75x median actual/est over 117 samples (MAE 20.8m); cali
 - `a1403a53c` 2026-11-28 17:03 [STACKAGE] flag-final-signoff: --check verification for eco_cabal_install + eco_pandoc
 - `a285ee726` 2026-11-28 16:55 [PIXEL] dashboard: record slot9 pixel indexed-types -O2 remediation (379dd2972)
 - `379dd2972` 2026-11-28 16:46 [PIXEL] Finish indexed-types/typecheck -O2 verbosity-default remediation + triad (testsuite-pixel Slot 9)
-- `ebfa7fbb6` 2026-11-28 16:49 [PIXEL] dashboard: record Batch 54/55 pixel, graal-o2, qual-folds-s7, stackage-w5a, wasmgc
-- `31c634463` 2026-11-28 16:25 [PIXEL] testsuite-pixel: ingest Graal -O2 run into normal matrix and remediation backlog
-- `4b86aaba1` 2026-11-28 16:48 [STACKAGE] fix(stackage): wire --target-ghc none TargetProbe into suite runners + triad
-- `6c03fd700` 2026-11-28 15:43 [PIXEL] Slot 10 (testsuite-pixel, P1): lift pkg-cas document JSON depth cap past real JSTG + triad
-- `71e572155` 2026-11-28 14:11 [PIXEL] Slot 10 (testsuite-pixel, P1): classify JVM-lane Backpack refusals as BLOCKED:UNSUPPORTED_BACKPACK + triad
 
 ## Remote Hosts
 

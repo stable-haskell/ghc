@@ -333,7 +333,11 @@
         "pixel-compiler-cold-latency: parallel module pipeline in Compiler Main.java ~16s->~10s (02fb6c195, est 60m / actual 28m, 2026-11-28)",
         "pixel-o2-rename-shlex: shell-aware shlex.split hc tokenization in matrix runner (34fd95615, est 45m / actual 23m, 2026-11-28)",
         "pixel-th-pruning-collapse: Admission refusal body-ref union + :Main.main entry root seeding across th/ link-lane (9bad2af8e, est 45m / actual 53m, 2026-11-28)",
-        "pixel-boot-validate-fresh: BootArchive/DriverPipeline validateFresh bound link speedup + canonical manifest JSON (319e396c0, est 60m / actual 116m, 2026-11-28)"
+        "pixel-boot-validate-fresh: BootArchive/DriverPipeline validateFresh bound link speedup + canonical manifest JSON (319e396c0, est 60m / actual 116m, 2026-11-28)",
+        "pixel-optfacts-refusal-prune: Admission opt-facts refusal pruning fix + triad (3cb1da60e, est 45m / actual 33m, 2026-11-28)",
+        "pixel-demand-thunk-t23002: scope DemandThunkElisionPass occurrence sweep curing T23002 timeout + triad (512a2ca01, est 45m / actual 29m, 2026-11-28)",
+        "pixel-o2-records-multitop: records multi-top -O2 entry selection in matrix runner + triad (8759c6556, est 45m / actual 29m, 2026-11-28)",
+        "pixel-desugar-polykinds-contract: deSugar/polykinds/deriving -O2 frontend contract + triad (19c1fde4e, est 45m / actual 27m, 2026-11-28)"
       ],
       "engine_pct": 99,
       "evidence": "dynamic: enriched live from docs/reports/testsuite-pixel-normal.json",
@@ -661,7 +665,8 @@
       "status": "DONE",
       "title": "Core JVM Compiler, RTS, Explicit Stack, STM/Async, Weak/Ephemerons, and FFM (Goals 0000-0035)",
       "depends_on": [],
-      "short_title": "Core JVM RTS (DONE)"
+      "short_title": "Core JVM RTS (DONE)",
+      "priority": "DONE"
     },
     {
       "blocker": "Complete.",
@@ -690,7 +695,8 @@
       "status": "DONE",
       "title": "Resumable, Losslessly Round-Trippable Compiler IRs (Core | STG | USTG | MSTG | Cmm | Bitcode)",
       "depends_on": [],
-      "short_title": "Resumable IRs (DONE)"
+      "short_title": "Resumable IRs (DONE)",
+      "priority": "DONE"
     },
     {
       "blocker": "Complete.",
@@ -721,7 +727,8 @@
       "status": "DONE",
       "title": "Pure-Haskell LLVM Binary Bitcode (.bc, Zero .ll) + Zero-Cast Prototypes and Post-TNTC GOT",
       "depends_on": [],
-      "short_title": "LLVM Bitcode + GOT (DONE)"
+      "short_title": "LLVM Bitcode + GOT (DONE)",
+      "priority": "DONE"
     },
     {
       "blocker": "Complete.",
@@ -751,7 +758,8 @@
       "status": "DONE",
       "title": "Direct Native Binary and Image Emission (Mach-O / ELF64 / PE32+ / ELF32 \u2014 Zero .S/.o/as/ld)",
       "depends_on": [],
-      "short_title": "Direct Native Images (DONE)"
+      "short_title": "Direct Native Images (DONE)",
+      "priority": "DONE"
     },
     {
       "blocker": "Complete.",
@@ -778,7 +786,8 @@
       "status": "DONE",
       "title": "Self-Describing ArtifactABI Stamps and Cross-Rebuild Product Reuse (--reuse-abi / --regen-codegen)",
       "depends_on": [],
-      "short_title": "ArtifactABI Reuse (DONE)"
+      "short_title": "ArtifactABI Reuse (DONE)",
+      "priority": "DONE"
     },
     {
       "blocker": "Complete.",
@@ -808,7 +817,8 @@
       "status": "DONE",
       "title": "Zero-Table WasmGC JavaScriptFFI (externref) and Unified Managed Host-VM FFI (ADR 0032)",
       "depends_on": [],
-      "short_title": "Host-VM FFI (DONE)"
+      "short_title": "Host-VM FFI (DONE)",
+      "priority": "DONE"
     },
     {
       "blocker": "Complete.",
@@ -838,7 +848,8 @@
       "status": "DONE",
       "title": "Perf Dashboard Anomaly Auditor (A1-A7), CompilerEpoch Re-Eval, and INV-TEST-004 Provenance Gate",
       "depends_on": [],
-      "short_title": "Perf Auditor (DONE)"
+      "short_title": "Perf Auditor (DONE)",
+      "priority": "DONE"
     },
     {
       "blocker": "Complete.",
@@ -864,7 +875,8 @@
       "status": "DONE",
       "title": "Sanitized Multi-Agent Transcript Archiver (Google Drive My Drive/jvm-ghc-agent-logs/, Zero Git Blobs)",
       "depends_on": [],
-      "short_title": "Transcript Archiver (DONE)"
+      "short_title": "Transcript Archiver (DONE)",
+      "priority": "DONE"
     },
     {
       "id": "ncg-image-writer-depth",
