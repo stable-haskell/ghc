@@ -85,8 +85,8 @@ import System.Exit (ExitCode (..))
 import System.FilePath ((</>), dropExtension, makeRelative, takeDirectory, takeFileName)
 import StackageTestRunner (LegResult (..), parseFrameworkSummary)
 import StackageCabalParser
-  ( CabalFile (..), RawStanza (..), stanzaField, stanzaFieldList
-  , stanzaModules
+  ( CabalFile (..), RawStanza (..), stanzaDepNames, stanzaField
+  , stanzaFieldList, stanzaModules
   )
 import StackageProcess (ProcResult (..), runBounded)
 import StackageSnapshotModel (TargetProfile (..))
@@ -1589,6 +1589,20 @@ compileLibrary tc _tp cf srcDir buildDir upstreamHiDirs upstreamIncDirs depVers 
                             Right _ -> do
                               unlit <- unlitArgsFor tc (hsFiles ++ genHs)
                               let srcDirs = map (srcDir </>) (libSrcDirsOf lib)
+                                  -- Installed boot units this library
+                                  -- stanza names directly, minus units
+                                  -- already shadowed by a from-source wave
+                                  -- build (exposed by unit id above).
+                                  bootExpose =
+                                    [ d
+                                    | d <- nub (stanzaDepNames lib)
+                                    , d `elem` bootOracleLibs
+                                    , not (isWaveShadow d)
+                                    ]
+                                  isWaveShadow d =
+                                    case lookup d depVers of
+                                      Just v -> (d ++ "-" ++ v) `elem` builtUnits
+                                      Nothing -> False
                                   -- Pack the collected objects into
                                   -- @libpkg.a@: suite\/driver links use
                                   -- the archive, never the raw @.o@
@@ -1657,6 +1671,21 @@ compileLibrary tc _tp cf srcDir buildDir upstreamHiDirs upstreamIncDirs depVers 
                                           ++ concatMap
                                                (\u -> ["-package", u])
                                                (nub builtUnits)
+                                          -- Expose installed boot libraries
+                                          -- this stanza directly depends on
+                                          -- (e.g. @ghc@ for
+                                          -- inspection-testing's GHC-API
+                                          -- imports): the oracle hides some
+                                          -- boot packages by default (the
+                                          -- @ghc@ unit is hidden), so
+                                          -- default exposure misses them
+                                          -- with @Could not load module ...
+                                          -- hidden package@. Units already
+                                          -- shadowed by a from-source wave
+                                          -- build stay unexposed by bare
+                                          -- name (their wave unit id above
+                                          -- is the single resolution).
+                                          ++ packageFlags bootExpose
                                           ++ incFlags ++ iFlags
                                           ++ stanzaExtensions lib
                                           ++ sanitizedGhcOptions lib
@@ -1680,18 +1709,29 @@ compileLibrary tc _tp cf srcDir buildDir upstreamHiDirs upstreamIncDirs depVers 
       | ".ly" `elem` needs && tcHappy tc == Nothing = Just "codegen-tool-missing:happy"
       | otherwise = Nothing
 
+-- | Glob produced @.o@ files under a build tree. Total: a missing
+-- tree (e.g. an early-failure receipt resumed with @--resume@: the
+-- codegen\/no-source refusal fires before the build dir is created)
+-- glob-matches nothing instead of throwing @openDirStream@ and aborting
+-- the whole campaign with an uncaught exception. Every existing caller
+-- either guarantees the dir or treats @[]@ as the honest empty set
+-- (resume rebuild, unit registration skip, empty archive).
 collectObjects :: FilePath -> IO [FilePath]
 collectObjects dir = do
-  entries <- getDirectoryContents dir
-  let proper = [dir </> e | e <- entries, e /= "." && e /= ".."]
-  fmap concat
-    (mapM
-       (\p -> do
-          isD <- doesDirectoryExist p
-          if isD
-            then collectObjects p
-            else return [p | ".o" `isSuffixOf` p])
-       proper)
+  haveDir <- doesDirectoryExist dir
+  if not haveDir
+    then return []
+    else do
+      entries <- getDirectoryContents dir
+      let proper = [dir </> e | e <- entries, e /= "." && e /= ".."]
+      fmap concat
+        (mapM
+           (\p -> do
+              isD <- doesDirectoryExist p
+              if isD
+                then collectObjects p
+                else return [p | ".o" `isSuffixOf` p])
+           proper)
 
 -- | Compile a test-suite main against built upstream artifacts: upstream
 -- @.hi@ dirs on @-i@ (no from-source recompilation, hence no duplicate

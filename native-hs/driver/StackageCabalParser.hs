@@ -378,6 +378,18 @@ isKnownField k =
            , "import"
            ]
 
+-- Note [Implicit top-level library]
+-- Small\/legacy @.cabal@ files (e.g. erf-2.0.0.0) omit the @library@
+-- stanza header entirely: library fields (@exposed-modules@,
+-- @build-depends@, @hs-source-dirs@, ...) sit at top level next to the
+-- package header. Cabal reads those as an implicit library, but without
+-- synthesis the file parses to zero stanzas and the closure drops the
+-- package (@no stanzas parsed@), poisoning every downstream edge
+-- (hedgehog's library needs erf). Synthesis moves the non-package
+-- top-level fields into a @library@ stanza; package header fields stay
+-- top so name\/version lookup is unchanged. Files that already name a
+-- library stanza are untouched.
+--
 -- | Parse a @.cabal@ file, evaluating conditionals for the target profile.
 -- Flag defaults come from @flag@ stanzas (@default:@), overridable.
 parseCabalFile
@@ -399,12 +411,54 @@ parseCabalFile tp flagOverrides raw name =
         [] -> ""
       pkgName = if null (getF "name") then name else getF "name"
       pkgVer = getF "version"
+      -- The top stanza never survives into 'cfStanzas' (only its
+      -- name\/version are read above); its library fields live on as the
+      -- synthesized stanza below.
+      (_, libFields) = splitImplicitLibrary topFields
+      expanded = expandCommon rest
+      finalStanzas
+        | any ((== "library") . rsKind) expanded = expanded
+        | null libFields = expanded
+        | otherwise = expanded ++ [RawStanza "library" "" libFields]
    in Right
         CabalFile
           { cfName = pkgName
           , cfVersion = pkgVer
-          , cfStanzas = expandCommon rest
+          , cfStanzas = finalStanzas
           }
+
+-- | Partition top-level fields into package-header fields (kept top) and
+-- library fields (synthesized into an implicit @library@ stanza when the
+-- file names none; see Note [Implicit top-level library]). A continuation
+-- line (empty key) follows its preceding field's classification.
+splitImplicitLibrary
+  :: [(String, [String])]
+  -> ([(String, [String])], [(String, [String])])
+splitImplicitLibrary = go True
+  where
+    go _ [] = ([], [])
+    go prevPkg ((k, vs) : fs)
+      | null k =
+          let (t, l) = go prevPkg fs
+           in if prevPkg then ((k, vs) : t, l) else (t, (k, vs) : l)
+      | k `elem` packageHeaderFields =
+          let (t, l) = go True fs in ((k, vs) : t, l)
+      | otherwise =
+          let (t, l) = go False fs in (t, (k, vs) : l)
+
+-- | Top-level @.cabal@ fields that describe the package itself rather than
+-- its implicit library (Cabal package-description fields). Everything else
+-- at top level (stanza fields such as @exposed-modules@,
+-- @build-depends@, @hs-source-dirs@, plus unknown @x-@ fields) belongs to
+-- the implicit library; see Note [Implicit top-level library].
+packageHeaderFields :: [String]
+packageHeaderFields =
+  [ "name", "version", "cabal-version", "synopsis", "description"
+  , "homepage", "bug-reports", "license", "license-file", "license-files"
+  , "author", "maintainer", "copyright", "category", "stability"
+  , "build-type", "tested-with", "data-files", "data-dir"
+  , "extra-source-files", "extra-doc-files", "extra-tmp-files"
+  ]
 
 collectFlagDefaults :: [String] -> Map.Map String Bool
 collectFlagDefaults = go Nothing Map.empty
