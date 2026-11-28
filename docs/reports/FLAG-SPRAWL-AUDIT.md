@@ -137,7 +137,7 @@ Top `retire-commit-default` flags by hot-path bytecode/branch impact. `First hot
 | `GHC_JVM_DAEMON_IDLE_MS` | env | keep-user | `unset` | 3 | 0 | 0 | 0 |
 | `GHC_JVM_DAEMON_IDLE_TIMEOUT` | env | keep-diagnostic | `900` | 1 | 2 | 0 | 0 |
 | `GHC_JVM_DAEMON_JOBS` | env | keep-diagnostic | `unset` | 2 | 1 | 0 | 0 |
-| `GHC_JVM_DAEMON_SOCKET` | env | keep-user | `unset` | 10 | 17 | 2 | 0 |
+| `GHC_JVM_DAEMON_SOCKET` | env | keep-user | `unset` | 10 | 18 | 2 | 0 |
 | `GHC_JVM_DEMO_CMD` | env | keep-diagnostic | `unset` | 1 | 141 | 5 | 0 |
 | `GHC_JVM_DONOR` | env | keep-diagnostic | `unset` | 3 | 2 | 0 | 0 |
 | `GHC_JVM_DOUBLECLASS_INSTALL_HOME` | env | retire-dead | `unset` | 0 | 2 | 0 | 0 |
@@ -247,7 +247,7 @@ Top `retire-commit-default` flags by hot-path bytecode/branch impact. `First hot
 | `GHC_JVM_PRUNE_INSTALL_HOME` | env | retire-dead | `unset` | 0 | 3 | 0 | 0 |
 | `GHC_JVM_PURETH` | env | keep-diagnostic | `unset` | 10 | 20 | 0 | 4 |
 | `GHC_JVM_PYTHON_ASSETS_FIXTURE` | env | retire-dead | `unset` | 0 | 7 | 0 | 0 |
-| `GHC_JVM_REAL_COMPILER` | env | keep-user | `DEFAULT_COMPILER` | 3 | 1 | 0 | 0 |
+| `GHC_JVM_REAL_COMPILER` | env | keep-user | `DEFAULT_COMPILER` | 3 | 2 | 0 | 0 |
 | `GHC_JVM_RTS_CLASSES_DIR` | env | keep-diagnostic | `unset` | 2 | 0 | 0 | 0 |
 | `GHC_JVM_SCHED_INSTALL_HOME` | env | retire-dead | `unset` | 0 | 4 | 0 | 0 |
 | `GHC_JVM_SCHED_NATIVE_GHC` | env | retire-dead | `unset` | 0 | 3 | 0 | 0 |

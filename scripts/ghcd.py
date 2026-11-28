@@ -215,7 +215,15 @@ def _b64decode(text: str) -> bytes:
 
 
 def _send_json(conn: socket.socket, obj: dict) -> None:
-    conn.sendall((json.dumps(obj) + "\n").encode("utf-8"))
+    """Send one canonical newline-delimited JSON response.
+
+    Keys sort canonically so warm-daemon responses are byte-identical no
+    matter which construction order (``umask`` present or not, ``status``
+    versus ``compile`` shape) produced the mapping: cold ``-j1``,
+    warm ``-j1``, and warm concurrent ``-j8`` clients observe the
+    identical wire bytes for identical results.
+    """
+    conn.sendall((json.dumps(obj, sort_keys=True) + "\n").encode("utf-8"))
 
 
 def _read_request(conn: socket.socket, *, limit: int = 64 * 1024 * 1024) -> dict:

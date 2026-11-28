@@ -31,11 +31,13 @@
 module Main (main) where
 
 import qualified Data.ByteString as BS
+import Control.Exception (onException)
 import Data.List (intercalate, nub)
-import System.Directory (createDirectoryIfMissing, doesFileExist)
+import System.Directory (createDirectoryIfMissing, doesFileExist, removeFile, renameFile)
+import System.FilePath ((</>), (<.>), takeDirectory)
+import System.IO (hClose, hPutStr, openTempFile)
 import System.Environment (getArgs)
 import System.Exit (die)
-import System.FilePath ((</>), (<.>))
 
 import DeclSccTargets
   ( Target (..)
@@ -169,6 +171,49 @@ casKeyPath dir target = dir </> targetName target <.> "key"
 casBinPath :: FilePath -> Target -> FilePath
 casBinPath dir target = dir </> targetName target <.> "bin"
 
+-- Note [Atomic warm CAS writes for concurrent ghcd -jN sharing]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- One warm @--cas-dir@ is shared by every concurrent @ghcd -j8@
+-- worker compiling the same project: plain @writeFile@ truncates the
+-- destination first, so a sibling reader can observe a torn prefix and
+-- seal artifact bytes that match neither the cold @-j1@ build nor any
+-- other schedule, while a fixed @.tmp@ name shared across processes
+-- lets one writer truncate (or consume via rename) a sibling's
+-- in-flight temporary and corrupt or crash the install. The atomic
+-- installers below therefore create an exclusively-held unique
+-- temporary ('openTempFile', same directory so the rename stays on
+-- one filesystem) and rename it over the destination instead, so
+-- readers only ever observe whole files and concurrent writers never
+-- share a temporary. Same-fingerprint concurrent writes
+-- carry byte-identical payloads (the fingerprint covers entry,
+-- target, and every per-SCC @H_sem@\/@H_mstg@, and emission is a pure
+-- function of those), so last-writer-wins is benign, and the binary
+-- lands before the key: a reader that observes the new key is then
+-- guaranteed the matching binary is already installed. A failed
+-- install removes its own unique temporary, leaving no litter behind.
+--
+-- Cross-project sharing of one @--cas-dir@ is out of scope: distinct
+-- fingerprints address the same per-target slot, and a reader that
+-- observes a foreign key fails the equality check and re-emits
+-- (fail-closed self-heal), never silently reusing foreign bytes for
+-- its own fingerprint.
+
+-- | Atomically install one text cache file. See Note [Atomic warm CAS
+-- writes for concurrent ghcd -jN sharing].
+atomicWriteFile :: FilePath -> String -> IO ()
+atomicWriteFile path content = do
+  (tmp, h) <- openTempFile (takeDirectory path) ".declscc-tmp"
+  (hPutStr h content >> hClose h >> renameFile tmp path)
+    `onException` removeFile tmp
+
+-- | Atomically install one binary cache file. See Note [Atomic warm
+-- CAS writes for concurrent ghcd -jN sharing].
+atomicWriteBytes :: FilePath -> BS.ByteString -> IO ()
+atomicWriteBytes path content = do
+  (tmp, h) <- openTempFile (takeDirectory path) ".declscc-tmp"
+  (BS.hPut h content >> hClose h >> renameFile tmp path)
+    `onException` removeFile tmp
+
 -- | Emit one target, reusing cached bytes when '--reuse-abi' holds and
 -- the fingerprint matches. Returns the bytes plus a cache-note.
 buildOne
@@ -194,8 +239,11 @@ buildOne opts unit mm target = do
     Nothing -> case emitTarget target (oEntry opts) mm of
       Left err -> return (Left err)
       Right bs -> do
-        writeFile kp key
-        BS.writeFile bp bs
+        -- Atomic installs, binary before key: concurrent sharers of
+        -- one warm --cas-dir never observe torn prefixes.
+        -- See Note [Atomic warm CAS writes for concurrent ghcd -jN sharing].
+        atomicWriteBytes bp bs
+        atomicWriteFile kp key
         return (Right (bs, "emitted"))
 
 -- ------------------------------------------------------------ main

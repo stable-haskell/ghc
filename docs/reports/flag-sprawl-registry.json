@@ -5162,7 +5162,7 @@
       "default": "unset",
       "production_reads": 5,
       "production_mentions": 5,
-      "test_refs": 17,
+      "test_refs": 18,
       "override_refs": 2,
       "hot_reads": 0,
       "first_hot_read": "",
@@ -5327,6 +5327,12 @@
         {
           "file": "tests/foundation/test_ghcd_daemon.py",
           "line": 175,
+          "role": "mention",
+          "detail": "mention"
+        },
+        {
+          "file": "tests/foundation/test_reproducible_ghcd_jn_triad.py",
+          "line": 537,
           "role": "mention",
           "detail": "mention"
         }
@@ -11824,7 +11830,7 @@
       "default": "DEFAULT_COMPILER",
       "production_reads": 2,
       "production_mentions": 1,
-      "test_refs": 1,
+      "test_refs": 2,
       "override_refs": 0,
       "hot_reads": 0,
       "first_hot_read": "",
@@ -11851,6 +11857,12 @@
         {
           "file": "tests/foundation/test_ghcd_daemon.py",
           "line": 176,
+          "role": "mention",
+          "detail": "mention"
+        },
+        {
+          "file": "tests/foundation/test_reproducible_ghcd_jn_triad.py",
+          "line": 538,
           "role": "mention",
           "detail": "mention"
         }
