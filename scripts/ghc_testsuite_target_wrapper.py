@@ -6,6 +6,12 @@ Interface: ghc_testsuite_target_wrapper.py TARGET [PROGRAM_ARG ...]
 GHC_JVM_TEST_COMPILER must name the selected installed native
 bin/jvm-unknown-java25-ghc. Its libexec/ghc-jvm/jdk-home.txt alone selects
 Java; neither PATH nor JAVA_HOME is a fallback. Extensionless -o targets work.
+The recorded JDK may be a Temurin 25 or a GraalVM 25 build: either
+satisfies the Java-major-25 binding below, and the install record alone
+selects which one backs a run. jdk_variant labels that choice for
+reporting ('temurin', 'graal', otherwise 'host-jdk') and never admits
+or refuses a JDK. Native cross targets need no JVM launch and stay
+outside this wrapper by design.
 GHC_JVM_TEST_RUNTIME_PROFILE must name an absolute caller-owned runtime.sb.
 The current supported host is Darwin: exec sandbox-exec -f PROFILE Java
 -Xmx1g -XX:ActiveProcessorCount=4 -jar TARGET once, with no unsandboxed
@@ -106,11 +112,31 @@ def resolve_java(env: Mapping[str, str]) -> Path:
     jdk = Path(home).resolve(strict=True)
     java = jdk / "bin/java"
     _executable(java)
-    versions = [match.group(1) for line in _text(jdk / "release", 65536).splitlines()
+    release = _text(jdk / "release", 65536)
+    versions = [match.group(1) for line in release.splitlines()
                 if (match := re.fullmatch(r'JAVA_VERSION="([^"\r\n]*)"', line))]
     if len(versions) != 1 or not re.fullmatch(r"25(?:\.[^\"\r\n]+)?", versions[0]):
         raise Refused("installed JDK release must name exactly Java major 25")
     return java
+
+
+def jdk_variant(release_text: str) -> str:
+    """Label the recorded JDK backing a jar run: 'temurin', 'graal', else 'host-jdk'.
+
+    Pure reporting over recorded release bytes. Temurin builds carry
+    Eclipse Adoptium/Temurin implementor marks; GraalVM builds carry a
+    GraalVM mark. Acceptance stays with resolve_java (recorded binding,
+    executable java, exactly Java major 25); this label never admits or
+    refuses a JDK.
+    """
+    implements = re.findall(r'^IMPLEMENTOR="([^"\r\n]*)"$', release_text, re.MULTILINE)
+    versions = re.findall(r'^IMPLEMENTOR_VERSION="([^"\r\n]*)"$', release_text, re.MULTILINE)
+    haystack = "\n".join(implements + versions)
+    if "GraalVM" in haystack:
+        return "graal"
+    if "Temurin" in haystack or "Eclipse Adoptium" in haystack:
+        return "temurin"
+    return "host-jdk"
 
 
 def runtime_profile(env: Mapping[str, str]) -> str:

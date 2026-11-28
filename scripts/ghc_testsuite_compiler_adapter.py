@@ -21,6 +21,9 @@ or alternate compiler pipeline; the default recipe remains normal/-O0.
 GHC_JVM_TEST_COMPILER selects one absolute installed bin/jvm-unknown-java25-ghc.
 Metadata checks bind that prefix's frontend/profile and recorded JDK, including
 the native boot-consumer bridge's exact producer/index/consumer/doc bindings.
+The recorded JDK may be a Temurin 25 or a GraalVM 25 build; load_target
+reports the vendor and jar-run variant while the exact Java-major-25,
+binding, and executable checks stay the single acceptance gate.
 They do not prove an installation qualified, nor interrogate the host GHC. Actual runs
 still require a caller-bound complete installation and the existing admitted
 whole-tree/resource controller. That controller keeps the harness outside SB.
@@ -72,6 +75,8 @@ class InstalledTarget:
     compiler_sha256: str
     index_sha256: str
     java_version: str
+    jdk_vendor: str = 'unknown'
+    jdk_variant: str = 'host-jdk'
 
 
 def _absolute(raw: str, label: str) -> Path:
@@ -218,8 +223,31 @@ def load_target(environ: Mapping[str, str]) -> InstalledTarget:
     java = java_home / 'bin/java'
     if not java.is_file() or not os.access(java, os.X_OK):
         raise AdapterError('recorded Java executable is unavailable')
+    vendor, variant = jdk_vendor_variant(release)
     return InstalledTarget(compiler, prefix, java_home, '9.14', _sha_file(compiler),
-                           hashlib.sha256(raw).hexdigest(), versions[0])
+                           hashlib.sha256(raw).hexdigest(), versions[0],
+                           vendor, variant)
+
+
+def jdk_vendor_variant(release_text: str) -> tuple[str, str]:
+    """Identify the recorded JDK vendor and its jar-run variant label.
+
+    Returns ``(vendor, variant)`` where vendor is the single recorded
+    IMPLEMENTOR value (``'unknown'`` when absent, empty, or ambiguous) and
+    variant is ``'temurin'`` for Eclipse Adoptium Temurin marks,
+    ``'graal'`` for GraalVM marks, else ``'host-jdk'``. Pure reporting:
+    acceptance stays with the recorded binding, the executable java,
+    and the exact Java-major-25 check in load_target.
+    """
+    implements = re.findall(r'^IMPLEMENTOR="([^"\r\n]*)"$', release_text, re.MULTILINE)
+    vendor = implements[0] if len(implements) == 1 and implements[0] else 'unknown'
+    versions = re.findall(r'^IMPLEMENTOR_VERSION="([^"\r\n]*)"$', release_text, re.MULTILINE)
+    haystack = '\n'.join(implements + versions)
+    if 'GraalVM' in haystack:
+        return vendor, 'graal'
+    if 'Temurin' in haystack or 'Eclipse Adoptium' in haystack:
+        return vendor, 'temurin'
+    return vendor, 'host-jdk'
 
 
 def query(option: str, target: InstalledTarget) -> str:
@@ -236,6 +264,8 @@ def query(option: str, target: InstalledTarget) -> str:
                   ('Have interpreter', 'NO'), ('target has RTS linker', 'NO'),
                   ('cross compiling', 'YES'), ('JSTG ABI', 'jstg-2.2-draft'),
                   ('JDK declared version', target.java_version),
+                ('JDK implementor', target.jdk_vendor),
+                ('JVM variant', target.jdk_variant),
                   ('Compiler SHA256', target.compiler_sha256),
                   ('Boot index SHA256', target.index_sha256),
                   ('Testsuite recipe', 'initial JVM normal -O0; not native lint recipe')]
@@ -427,6 +457,9 @@ def configure_harness(namespace: dict, adapter: Path, environ: Mapping[str, str]
     namespace.update(ghc_compiler_always_flags=shlex.join(flags),
                      ghc_with_native_codegen=False, ghc_with_dynamic_rts=False,
                      windows=False, darwin=False)
+    # Record the selected JVM vendor variant (temurin/graal/host-jdk) for
+    # matrix attribution. Provenance only; no harness behavior branches on it.
+    namespace['ghc_jvm_jdk_variant'] = target.jdk_variant
     upstream = PINNED_SOURCE / 'testsuite/config/ghc'
     raw = _read(upstream)
     if hashlib.sha256(raw).hexdigest() != GHC_CONFIG_SHA256:
