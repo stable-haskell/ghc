@@ -585,20 +585,20 @@ class TestLane53ConformanceCardTriad(unittest.TestCase):
         self.assertIn("O2", card)
         for key in ("normal", "opt", "O2"):
             self.assertIn(tpm.WAY_GROUP_FLAGS[key], card)
-        # Stock normal: 3/4 executed pass rate with exact counts.
+        # Every cell uses the same fixed catalog denominator (4 tests)
+        # so rows within each column are directly comparable and
+        # percentages are strictly bounded to [0%, 100%].
+        # Stock normal: 3 / 4 = 75.0%.
         self.assertIn("75.0%", card)
-        self.assertIn("3 / 4 executed", card)
-        # Temurin normal: 3/3 stock parity plus the longitudinal delta
-        # vs the previous run of the same (target, way).
-        self.assertIn("100.0%", card)
-        self.assertIn("3 / 3 of stock", card)
+        self.assertIn("3 / 4", card)
+        # Temurin normal: 3 / 4 = 75.0% plus longitudinal delta vs prior.
         self.assertIn("+1 vs prior", card)
-        # Graal normal: 1/3 stock parity.
-        self.assertIn("33.3%", card)
-        self.assertIn("1 / 3 of stock", card)
-        # Temurin optasm has no stock baseline: honest executed rate
-        # that never masquerades as parity.
-        self.assertIn("4 / 4 vs exec (no stock)", card)
+        # Graal normal: 1 / 4 = 25.0%.
+        self.assertIn("25.0%", card)
+        self.assertIn("1 / 4", card)
+        # Temurin optasm: 4 / 4 = 100.0%.
+        self.assertIn("100.0%", card)
+        self.assertIn("4 / 4", card)
         # Soft semantic tint classes on real cells, muted on unrun.
         self.assertIn("c-fair", card)
         self.assertIn("c-excellent", card)
@@ -689,6 +689,20 @@ class TestLane53ConformanceCardTriad(unittest.TestCase):
                       "Opt / Optasm", "O2", "conformance-tbl"):
             with self.subTest(token=token):
                 self.assertIn(token, section)
+        # Regression: every executed cell in the real Conformance Matrix
+        # MUST share the exact same catalog denominator per column and
+        # MUST be strictly bounded to [0.0%, 100.0%] (never > 100%).
+        catalog_total = len(catalog["tests"])
+        for wg in tpm.WAY_GROUP_ORDER:
+            denoms = set()
+            for target in tpm.conformance_targets(runs_data):
+                st = tpm.conformance_cell_stat(catalog, runs_data, target, wg)
+                if st["kind"] != "unrun":
+                    denoms.add(st["denom"])
+                    self.assertGreaterEqual(st["pct"], 0.0)
+                    self.assertLessEqual(st["pct"], 100.0)
+            if denoms:
+                self.assertEqual(denoms, {catalog_total})
         checker = _load("check_dashboard_js")
         self.assertEqual(checker.lint_html_js(doc, label="lane53"), [])
         # NOTE: the triad suite itself is excluded here (running it

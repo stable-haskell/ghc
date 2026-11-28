@@ -1,6 +1,6 @@
 # GHC-JVM Project Dashboard
 
-HEAD `fabe7d2b2` - master - Generated 2026-11-28 13:28 UTC.
+HEAD `a4b9d9686` - master - Generated 2026-11-28 13:41 UTC.
 
 Sibling views: `perf-dashboard.html`, `estimation-dashboard.html`, `testsuite-pixel-normal.html`, `PERF-DASHBOARD.md`, `FLAG-SPRAWL-AUDIT.md`.
 
@@ -10,11 +10,11 @@ Sibling views: `perf-dashboard.html`, `estimation-dashboard.html`, `testsuite-pi
 - Upstream testsuite: 5,729/7,776 stock-passing (73.7%) on normal (-O0)
 - Island consolidation: 228 -> 12 dirs (100.0% retired)
 - TODO: 144 / 180 (80.0% [x]); flags: 124 permanent, 257 slated for retirement
-- Fleet: 309 commits / 24h; 25 worktrees tracked
+- Fleet: 311 commits / 24h; 25 worktrees tracked
 
 ## Commit Velocity (Hourly)
 
-Last 24h: 309 commits; 7d: 1034; 14d: 1241; 28d: 1915; 56d: 5313; Since 2026-08-20: 7,824 commits; peak 203/hr at 2026-09-21T20.
+Last 24h: 311 commits; 7d: 1038; 14d: 1245; 28d: 1919; 56d: 5317; Since 2026-08-20: 7,828 commits; peak 203/hr at 2026-09-21T20.
 
 
 ## Tracks (Engine % | Prod ghc and Corpus %)
@@ -111,6 +111,10 @@ Capacity and priority: P0 unblockers: 0 slices (0 IN_FLIGHT, 0 READY_PARALLEL); 
 
 ## Recent master Landings
 
+- `a4b9d9686` 2026-11-28 22:37 [PIXEL] dashboards: wire Stackage Matrix as 6th pixel-locked cockpit tab across all 6 dashboards
+- `0eeebbdfe` 2026-11-28 22:28 [PIXEL] Lane 57: Stackage 9.14 8-variant matrix dashboard and oracle comparison runner
+- `c5b4af3f5` 2026-11-28 22:31 [GEN] flagship-dashboard: fix uninterpolated SVG Y-axis tick labels + regression test
+- `4810e9e74` 2026-11-28 22:28 [STACKAGE] dashboard: calibrate Batch 61 slot 6 (stackage-w5b-internal-sublib)
 - `fabe7d2b2` 2026-11-28 22:21 [PERF] Slot 6 (stackage-conformance, P1/Wave-1): internal sublibraries share one build unit + triad
 - `fac2d0548` 2026-11-28 22:24 [PIXEL] dashboard: calibrate Batch 61 slot 2 (pixel-th-quote-mask-compile)
 - `9a10c0839` 2026-11-28 22:16 [PERF] Slot 2 (testsuite-pixel, P1/Wave-1): Remediate th FAIL:COMPILE quotation-region cluster + triad
@@ -143,10 +147,6 @@ Capacity and priority: P0 unblockers: 0 slices (0 IN_FLIGHT, 0 READY_PARALLEL); 
 - `eaa58f8c8` 2026-11-28 20:18 [PIXEL] Slot 5 (testsuite-pixel, P1/P3): scope demand-thunk-elision occurrence sweep, cures T23002 COMPILE_TIMEOUT + triad
 - `2a7c27e69` 2026-11-28 20:35 [PIXEL] Slot 2 (testsuite-pixel, P1/P3): remediate opt-facts refusal pruning collapse + triad
 - `d8330be23` 2026-11-28 20:36 [GEN] chore(dashboard): set qual-consolidation priority=DONE and refresh dashboards (117 samples)
-- `b3c6b5db2` 2026-11-28 20:05 [PERF] dashboard: harvest slot6 Stackage W5A wave4 (1302894bd) + slot9 validateFresh speedup (319e396c0)
-- `268114566` 2026-11-28 19:55 [PIXEL] Slot 9 (testsuite-pixel): finish BootArchive/DriverPipeline link-lane validation speedup + manifest canonicalization + typecheck timeout triad
-- `bca5e004b` 2026-11-28 19:49 [PERF] Slot 6 (stackage-conformance, P1/Wave-1): expose hidden boot deps, implicit libraries, total resume glob + triad
-- `2c4c8df64` 2026-11-28 20:01 [GEN] dashboard: harvest slot2 th/ pruning-collapse fix (9bad2af8e) + fix native-dir/sprawl pins
 
 ## Dependency Graph
 
@@ -212,33 +212,37 @@ flowchart LR
     classDef doneC fill:#dcfce7,stroke:#16a34a,color:#166534
     classDef workC fill:#fef3c7,stroke:#d97706,color:#92400e
     class cas-declscc ccs-profiling pure-th zero-io-pkg-cas ghcd-daemon qual-consolidation jvm-performance flagship-apps done-core-jvm-rts done-resumable-irs done-llvm-bitcode-got done-direct-native-images done-artifact-abi done-host-vm-ffi done-perf-provenance-auditor done-transcript-archiver doneC
-    class ccs-profiling closed-loop-remediation mstg-multibackend ncg-image-writer-depth stackage-conformance testsuite-pixel workC
+    class ccs-profiling closed-loop-remediation jvm-performance mstg-multibackend ncg-image-writer-depth stackage-conformance testsuite-pixel workC
 ```
 
 
 ## Estimated Timeline (Gantt)
 
-Est. makespan: 2.6h (done ~2026-11-28 16:07 UTC); total work: 9.6h; effective parallelism: 3.6x; model: 6 Local L/M, 1 Build Lock, 2 Remote -j8.
+Est. makespan: 2.6h (done ~2026-11-28 16:20 UTC); total work: 9.6h; effective parallelism: 3.6x; model: 6 Local L/M, 1 Build Lock, 2 Remote -j8.
 
 Estimate calibration: 0.73x median actual/est over 132 samples (MAE 20.1m); calibrated ETA ~1.9h.
 
-- mstg-multibackend/mb-canon-nofib114: +0h00m -> +1h30m on BuildLock-1 [P1 H 90m]
-- testsuite-pixel/pixel-triage: -0h10m -> +0h12m on Local-1 [P1 M 22m (raw 30m · M 0.72x)]
+- mstg-multibackend/mb-canon-nofib114: -0h13m -> +1h17m on BuildLock-1 [P1 H 90m]
+- testsuite-pixel/pixel-triage: -0h23m -> +0h05m on Local-1 [P1 M 22m (raw 30m · M 0.72x)]
 - closed-loop-remediation/rem-p2-perf-sub2x: +0h00m -> +0h29m on Local-2 [P2 M 29m (raw 40m · M 0.72x)]
 - ncg-image-writer-depth/ncg-cross-e2e-link: +0h00m -> +0h25m on Local-3 [P2 M 25m (raw 35m · M 0.72x)]
 - closed-loop-remediation/rem-p3-pixel-clusters: +0h00m -> +0h25m on Local-4 [P2 M 25m (raw 35m · M 0.72x)]
 - ncg-image-writer-depth/ncg-armv6-32bit: +0h00m -> +0h33m on Local-5 [P2 M 33m (raw 45m · M 0.72x)]
 - pkgcas-v2-distributed/pkgcas-v2-remote-e2e: +0h00m -> +0h22m on Local-6 [P2 M 22m (raw 30m · M 0.72x)]
-- stackage-conformance/stackage-w5a-core-text: -0h10m -> +1h12m on Remote-1 [P2 X 82m (raw 90m · X 0.91x)] [critical]
-- stackage-conformance/stackage-w6-full-diff: -0h10m -> +1h12m on Remote-2 [P2 X 82m (raw 90m · X 0.91x)] [critical]
+- stackage-conformance/stackage-w5a-core-text: -0h23m -> +0h59m on Remote-1 [P2 X 82m (raw 90m · X 0.91x)] [critical]
+- stackage-conformance/stackage-w6-full-diff: -0h23m -> +0h59m on Remote-2 [P2 X 82m (raw 90m · X 0.91x)] [critical]
 - release-distribution/dist-relocatable-archives: +1h22m -> +1h55m on Local-1 [P2 M 33m (raw 45m · M 0.72x)] [critical]
-- mstg-multibackend/mb-dotnet: +1h30m -> +1h52m on Local-2 [P1 M 22m (raw 30m · M 0.72x)]
+- mstg-multibackend/mb-dotnet: -0h13m -> +0h09m on Local-2 [P1 M 22m (raw 30m · M 0.72x)]
 - release-distribution/dist-deb-rpm-repos: +1h55m -> +2h39m on Local-1 [P2 M 44m (raw 60m · M 0.72x)] [critical]
 - release-distribution/dist-windows-macos-installers: +1h55m -> +2h39m on Local-2 [P2 M 44m (raw 60m · M 0.72x)] [critical]
 - release-distribution/dist-ghcup-channel: +1h55m -> +2h16m on Local-3 [P2 L 21m (raw 25m · L 0.84x)]
 
 ## Recent master Landings
 
+- `a4b9d9686` 2026-11-28 22:37 [PIXEL] dashboards: wire Stackage Matrix as 6th pixel-locked cockpit tab across all 6 dashboards
+- `0eeebbdfe` 2026-11-28 22:28 [PIXEL] Lane 57: Stackage 9.14 8-variant matrix dashboard and oracle comparison runner
+- `c5b4af3f5` 2026-11-28 22:31 [GEN] flagship-dashboard: fix uninterpolated SVG Y-axis tick labels + regression test
+- `4810e9e74` 2026-11-28 22:28 [STACKAGE] dashboard: calibrate Batch 61 slot 6 (stackage-w5b-internal-sublib)
 - `fabe7d2b2` 2026-11-28 22:21 [PERF] Slot 6 (stackage-conformance, P1/Wave-1): internal sublibraries share one build unit + triad
 - `fac2d0548` 2026-11-28 22:24 [PIXEL] dashboard: calibrate Batch 61 slot 2 (pixel-th-quote-mask-compile)
 - `9a10c0839` 2026-11-28 22:16 [PERF] Slot 2 (testsuite-pixel, P1/Wave-1): Remediate th FAIL:COMPILE quotation-region cluster + triad
@@ -271,14 +275,10 @@ Estimate calibration: 0.73x median actual/est over 132 samples (MAE 20.1m); cali
 - `eaa58f8c8` 2026-11-28 20:18 [PIXEL] Slot 5 (testsuite-pixel, P1/P3): scope demand-thunk-elision occurrence sweep, cures T23002 COMPILE_TIMEOUT + triad
 - `2a7c27e69` 2026-11-28 20:35 [PIXEL] Slot 2 (testsuite-pixel, P1/P3): remediate opt-facts refusal pruning collapse + triad
 - `d8330be23` 2026-11-28 20:36 [GEN] chore(dashboard): set qual-consolidation priority=DONE and refresh dashboards (117 samples)
-- `b3c6b5db2` 2026-11-28 20:05 [PERF] dashboard: harvest slot6 Stackage W5A wave4 (1302894bd) + slot9 validateFresh speedup (319e396c0)
-- `268114566` 2026-11-28 19:55 [PIXEL] Slot 9 (testsuite-pixel): finish BootArchive/DriverPipeline link-lane validation speedup + manifest canonicalization + typecheck timeout triad
-- `bca5e004b` 2026-11-28 19:49 [PERF] Slot 6 (stackage-conformance, P1/Wave-1): expose hidden boot deps, implicit libraries, total resume glob + triad
-- `2c4c8df64` 2026-11-28 20:01 [GEN] dashboard: harvest slot2 th/ pruning-collapse fix (9bad2af8e) + fix native-dir/sprawl pins
 
 ## Remote Hosts
 
 - aarch64-darwin-1.lan: idle - reachable, queue idle
-- aarch64-darwin-3.lan: idle - reachable, queue idle
-- aarch64-darwin-4.lan: idle - reachable, queue idle
+- aarch64-darwin-3.lan: active - jvm-temurin-normal-b60-j8: 5,371/10,796 (49.7%)
+- aarch64-darwin-4.lan: active - jvm-temurin-O2-b62-j8: 1,852/10,796 (17.2%)
 - aarch64-darwin-5.lan: idle - reachable, queue idle

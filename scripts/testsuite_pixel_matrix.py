@@ -3745,58 +3745,44 @@ def _conformance_tint(pct):
 def conformance_cell_stat(catalog, runs_data, target, group_key):
     """Display stat for one ``(target, way-group)`` conformance cell.
 
-    Returns a dict with a ``kind`` of ``"unrun"`` (no run ingested
-    yet, or a degenerate zero-executed run -- both render the muted
-    ``--`` and never divide by zero), ``"stock"`` (executed pass
-    rate), ``"parity"`` (stock-parity vs the way-group baseline) or
-    ``"exec"`` (honest executed rate when no stock baseline exists
-    for the way group).  ``pct`` is the headline percentage,
-    ``passed`` / ``denom`` the exact counts underneath, ``delta``
-    the longitudinal PASS delta vs the previous run of the same
-    ``(target, way-group)`` (``None`` for the first run).
+    Every executed cell in the Conformance Matrix uses the **same fixed
+    catalog denominator** (``len(catalog["tests"])``) across all rows
+    and columns so every column is directly apples-to-apples and
+    ``0.0 <= pct <= 100.0`` is mathematically guaranteed (never > 100%).
+
+    Returns a dict with ``kind`` of ``"unrun"`` (no run ingested yet,
+    or a degenerate zero-executed run -- both render ``--``) or
+    ``"catalog"`` (``passed / catalog_total`` with ``executed`` kept
+    for hover detail), ``pct``, ``passed``, ``denom``, ``executed``,
+    and ``delta`` (longitudinal PASS delta vs the prior run of the
+    same ``(target, way-group)``).
     """
     rows = _conformance_group_rows(runs_data, target, group_key)
     if not rows:
         return {"kind": "unrun", "pct": None, "passed": 0, "denom": 0,
-                "delta": None}
+                "executed": 0, "delta": None}
     latest = rows[-1]
     counts = _coarse_counts(catalog, latest)
     passed = counts["PASS"]
     executed = (counts["PASS"] + counts["UNEXPECTED_PASS"]
                 + counts["FAIL"] + counts["BLOCKED"])
+    catalog_total = len(catalog.get("tests", []))
     prev = rows[-2] if len(rows) > 1 else None
     delta = None
     if prev is not None:
         delta = passed - _coarse_counts(catalog, prev)["PASS"]
-    if target == "stock-ghc-oracle":
-        if not executed:
-            return {"kind": "unrun", "pct": None, "passed": 0,
-                    "denom": 0, "delta": delta}
-        return {"kind": "stock", "pct": 100.0 * passed / executed,
-                "passed": passed, "denom": executed, "delta": delta}
-    group_rows = [r for r in runs_data.get("runs", [])
-                  if way_group_key(r.get("way")) == group_key]
-    stock_row = unified_group_stock(group_rows)
-    if stock_row is not None:
-        stock_pass = _coarse_counts(catalog, stock_row)["PASS"]
-        if stock_pass > 0:
-            return {"kind": "parity",
-                    "pct": 100.0 * passed / stock_pass,
-                    "passed": passed, "denom": stock_pass, "delta": delta}
-    if not executed:
+    if not executed or not catalog_total:
         return {"kind": "unrun", "pct": None, "passed": 0, "denom": 0,
-                "delta": delta}
-    return {"kind": "exec", "pct": 100.0 * passed / executed,
-            "passed": passed, "denom": executed, "delta": delta}
+                "executed": 0, "delta": delta}
+    pct = 100.0 * passed / catalog_total
+    return {"kind": "catalog", "pct": pct, "passed": passed,
+            "denom": catalog_total, "executed": executed, "delta": delta}
 
 
 def _conformance_cell_html(stat, target, group_key):
     """One card ``<td>``: headline pct, exact counts, delta or ``--``."""
     kind = stat["kind"]
-    if kind == "unrun":
-        return ("<td class=\"c-unrun\"><span class=\"cempty\" "
-                "title=\"not yet run\">\u2014</span></td>")
-    if stat["pct"] is None:  # fail-closed: never render a NaN cell
+    if kind == "unrun" or stat["pct"] is None:
         return ("<td class=\"c-unrun\"><span class=\"cempty\" "
                 "title=\"not yet run\">\u2014</span></td>")
     tint = _conformance_tint(stat["pct"])
@@ -3805,21 +3791,17 @@ def _conformance_cell_html(stat, target, group_key):
         delta_txt = ("<span class=\"cdelta\">%s%d vs prior</span>"
                      % ("+" if stat["delta"] >= 0 else "",
                         stat["delta"]))
-    if kind == "stock":
-        sub = "%s / %s executed" % ("{:,}".format(stat["passed"]),
-                                    "{:,}".format(stat["denom"]))
-        tip = ("%s / %s: executed pass rate "
-               "(PASS over PASS + FAIL + BLOCKED)" % (target, group_key))
-    elif kind == "parity":
-        sub = "%s / %s of stock" % ("{:,}".format(stat["passed"]),
-                                    "{:,}".format(stat["denom"]))
-        tip = ("%s / %s: stock parity "
-               "(PASS over stock-passing columns)" % (target, group_key))
-    else:
-        sub = "%s / %s vs exec (no stock)" % (
-            "{:,}".format(stat["passed"]), "{:,}".format(stat["denom"]))
-        tip = ("%s / %s: executed pass rate, no stock baseline yet"
-               % (target, group_key))
+    sub = "%s / %s" % ("{:,}".format(stat["passed"]),
+                       "{:,}".format(stat["denom"]))
+    executed = stat.get("executed", 0)
+    exec_pct = (100.0 * stat["passed"] / executed) if executed else 0.0
+    tip = ("%s / %s: %s / %s catalog tests (%.1f%%); "
+           "own executed: %s / %s (%.1f%%)"
+           % (target, group_key,
+              "{:,}".format(stat["passed"]), "{:,}".format(stat["denom"]),
+              stat["pct"],
+              "{:,}".format(stat["passed"]), "{:,}".format(executed),
+              exec_pct))
     return (
         "<td class=\"%s\" title=\"%s\"><b>%.1f%%</b>"
         "<span class=\"csub\">%s</span>%s</td>"
@@ -3828,21 +3810,17 @@ def _conformance_cell_html(stat, target, group_key):
 
 
 def conformance_summary_card_html(catalog, runs_data):
-    """Top-level Target x Way conformance matrix card (Lane 53).
+    """Top-level Target x Way conformance matrix card.
 
     Rows are targets in canonical order
     (``stock-ghc-oracle``, ``jvm-temurin``, ``jvm-graal``, then any
     other present target); columns are the canonical way groups
     (``Normal``, ``Opt / Optasm``, ``O2``) with the exact compiler
     flags on the column-header hover via ``WAY_GROUP_FLAGS``.
-    ``stock-ghc-oracle`` cells show the executed pass rate;
-    ``jvm-*`` cells show stock parity when a baseline exists for the
-    way group (plus the longitudinal delta when the cell holds more
-    than one run) and the honest executed rate with a ``no stock``
-    sublabel otherwise; cells with no run yet render the muted
-    ``--`` (``not yet run``).  Soft semantic tinting (``>= 95%``
-    green, ``>= 80%`` teal, ``>= 60%`` amber, ``< 60%`` soft red,
-    unrun muted) uses theme-aware CSS variables.
+    Every cell uses the **same fixed catalog denominator**
+    (``len(catalog["tests"])``) so every column is directly comparable
+    and percentages are strictly bounded to ``[0%, 100%]``.  Hover a
+    cell for its own executed pass rate.
     """
     head_cells = "".join(
         "<th scope=\"col\" title=\"%s\">%s</th>"
@@ -3863,17 +3841,18 @@ def conformance_summary_card_html(catalog, runs_data):
                 "<span class=\"cempty\" title=\"not yet run\">"
                 "no runs ingested yet \u2014</span></td></tr>\n"
                 % (len(WAY_GROUP_ORDER) + 1))
+    catalog_total = len(catalog.get("tests", []))
     return (
         "<section id=\"conformanceSummaryCard\" class=\"card\">\n"
         "<h2>Conformance Matrix \u2014 Target \u00d7 Way</h2>\n"
-        "<p class=\"hint\">Stock cells show the executed pass rate; "
-        "JVM cells show stock parity where a stock baseline exists "
-        "(with the longitudinal delta once a cell holds a second run) "
-        "and the honest executed rate marked no stock otherwise. "
-        "Hover a column header for the exact compiler flags.</p>\n"
+        "<p class=\"hint\">Every cell uses the same fixed catalog denominator "
+        "(%s tests) so rows within each column are directly comparable and "
+        "strictly bounded to 0\u2013100%%. Hover any cell for its own executed "
+        "pass rate, or a column header for the exact compiler flags.</p>\n"
         "<table class=\"conformance-tbl\">\n<thead><tr>"
         "<th scope=\"col\">Target</th>%s</tr></thead>\n<tbody>\n%s"
-        "</tbody>\n</table>\n</section>\n" % (head_cells, body))
+        "</tbody>\n</table>\n</section>\n"
+        % ("{:,}".format(catalog_total), head_cells, body))
 
 
 def unified_section_html(catalog, runs_data):

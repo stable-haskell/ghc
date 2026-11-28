@@ -50,6 +50,8 @@ PAGES = (
     ("estimation", "estimation-dashboard.html"),
     ("perf", "perf-dashboard.html"),
     ("testsuite", "testsuite-pixel-normal.html"),
+    ("flagship", "flagship-dashboard.html"),
+    ("stackage", "stackage-dashboard.html"),
 )
 
 SIBLING_HREFS = (
@@ -57,6 +59,8 @@ SIBLING_HREFS = (
     "perf-dashboard.html",
     "testsuite-pixel-normal.html",
     "estimation-dashboard.html",
+    "flagship-dashboard.html",
+    "stackage-dashboard.html",
 )
 
 _EMOJI_RE = re.compile(
@@ -247,7 +251,7 @@ class PixelLockedChromeTest(unittest.TestCase):
     _NAV_HREF_RE = re.compile(r'href="([^"]+)"')
     _NAV_WRAP_RE = re.compile(
         r'<div class="cockpit-nav-wrap">(.*?)</nav></div>', re.DOTALL)
-    _BODY_BLOCK_RE = re.compile(r'body\s*\{([^}]*)\}', re.IGNORECASE)
+    _BODY_BLOCK_RE = re.compile(r'(?<![.\w-])body\s*\{([^}]*)\}', re.IGNORECASE)
     _PADDING_RE = re.compile(r'padding\s*:\s*([^;}]+)', re.IGNORECASE)
 
     def test_chrome_css_carries_pixel_lock_contract(self):
