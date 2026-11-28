@@ -15,7 +15,10 @@ Testsuite feed:
 * **Gap clusters** (``P3``): tests where ``stock-ghc-oracle`` is ``PASS``
   and the latest ``jvm-temurin`` (``normal`` / ``optasm`` / ``O2``) run is
   non-``PASS``, grouped by ``(testsuite_subdir, failure_status)`` and
-  ranked by descending affected-test count (top 20).
+  ranked by descending affected-test count (top 20). Tests the upstream
+  suite gates off the facet way (catalog ``wl`` ``only_ways`` /
+  ``omit_ways``, see Note [Way-gated parity] below) are not gaps on
+  that facet: stock GHC itself cannot run them there.
 
 Performance feed (INV-TEST-004: only canonical same-source Temurin warm
 suite cells and fast NoFib ratios; the quarantined
@@ -43,6 +46,7 @@ HERE = Path(__file__).resolve().parent
 REPO = HERE.parent
 DEFAULT_TESTSUITE = REPO / "docs" / "reports" / "testsuite-pixel-normal.json"
 DEFAULT_PERF = REPO / "docs" / "reports" / "perf-history.json"
+DEFAULT_CATALOG = REPO / "docs" / "testing" / "testsuite-catalog.json"
 DEFAULT_JSON_OUT = REPO / "docs" / "reports" / "remediation-backlog.json"
 DEFAULT_MD_OUT = REPO / "docs" / "reports" / "REMEDIATION-BACKLOG.md"
 
@@ -145,6 +149,70 @@ def _validate_store(store: object) -> list[dict]:
     return runs
 
 
+# Note [Way-gated parity]
+# ~~~~~~~~~~~~~~~~~~~~~~~~
+# Upstream ``.T`` files gate tests to ways (``only_ways`` / ``omit_ways``,
+# recorded per test in the catalog ``wl`` entry, plus the runner-based
+# ghci-way confinement the upstream driver enforces). A gated test
+# ``SKIPPED`` on a facet whose way excludes it is not a product gap:
+# stock GHC run through the upstream driver skips it identically
+# (verified live: ``module/mod5`` at ``--way O2`` with stock GHC 9.14
+# reports the way as skipped). Without this rule every ``only_ways``
+# test the stock-normal baseline passes -- the whole 207-test ``module``
+# suite (``setTestOpts(only_ways(['normal']))`` in upstream
+# ``testsuite/tests/module/all.T``) -- renders as a ``SKIPPED`` gap
+# cluster on every other way, misdirecting idle slots at unevaluatable
+# rows. The rule mirrors ``testsuite_pixel_matrix.way_excluded``
+# exactly (same ``wl`` fields, same ghci default); the triad asserts
+# agreement over the whole committed catalog so the two cannot drift.
+# Exclusion needs positive ``wl``/gate evidence: test IDs absent from
+# the catalog stay counted (fail closed toward visibility, never away).
+_GHCI_WAYS = ("ghci", "ghci-opt")
+
+
+def _way_excluded_for_facet(test: dict, way: str) -> tuple[bool, str]:
+    """True when upstream gates *test* off *way* (never a gap there)."""
+    if not isinstance(test, dict):
+        return False, ""
+    wl = test.get("wl")
+    if not isinstance(wl, dict):
+        wl = {}
+    only, omit = wl.get("only"), wl.get("omit")
+    if isinstance(omit, (list, tuple, set, frozenset)) and way in omit:
+        return True, "omit_ways"
+    if isinstance(only, (list, tuple, set, frozenset)) and way not in only:
+        return True, "only_ways"
+    runner = test.get("r") or ""
+    gates = test.get("g")
+    if not isinstance(gates, list):
+        gates = []
+    if isinstance(runner, str) and (
+        runner.startswith("ghci") or "req_interp" in gates
+    ):
+        if way not in _GHCI_WAYS:
+            return True, "ghci-way-only"
+    return False, ""
+
+
+def _load_way_gates(catalog_path: Path) -> dict:
+    """Map catalog test id to its catalog record for way gating."""
+    try:
+        catalog = json.loads(Path(catalog_path).read_text(encoding="utf-8"))
+    except OSError as exc:
+        _fail(f"catalog unreadable: {catalog_path}: {exc}")
+    except ValueError as exc:
+        _fail(f"catalog corrupt: {catalog_path}: {exc}")
+    if not isinstance(catalog, dict) or not isinstance(
+        catalog.get("tests"), list
+    ):
+        _fail(f"catalog corrupt: {catalog_path}: want tests list")
+    gates = {}
+    for entry in catalog["tests"]:
+        if isinstance(entry, dict) and entry.get("id"):
+            gates[str(entry["id"])] = entry
+    return gates
+
+
 def _pick_stock_baseline(runs: list[dict]) -> dict:
     stock = [r for r in runs if r.get("target") == STOCK_TARGET]
     if not stock:
@@ -165,7 +233,9 @@ def _facet_series(runs: list[dict]) -> dict[tuple[str, str], list[dict]]:
     return dict(sorted(groups.items()))
 
 
-def _build_testsuite_items(store: object) -> tuple[list[dict], dict]:
+def _build_testsuite_items(
+    store: object, way_gates: dict | None = None
+) -> tuple[list[dict], dict]:
     runs = _validate_store(store)
     stock = _pick_stock_baseline(runs)
     stock_outcomes: dict = stock["outcomes"]
@@ -234,6 +304,7 @@ def _build_testsuite_items(store: object) -> tuple[list[dict], dict]:
             )
 
     gap_groups: dict[tuple[str, str, str], list[str]] = {}
+    gates = way_gates or {}
     for way in CLUSTER_WAYS:
         series = facets.get((JVM_TARGET, way))
         if not series:
@@ -245,6 +316,13 @@ def _build_testsuite_items(store: object) -> tuple[list[dict], dict]:
                 continue
             status = str(latest_outcomes.get(tid))
             if status == "PASS":
+                continue
+            # Note [Way-gated parity]: a test upstream gates off this
+            # facet's way is unevaluatable here (stock skips it too),
+            # so it is never a gap on this facet. Unknown test IDs
+            # stay counted (no positive gate evidence).
+            rec = gates.get(tid)
+            if rec is not None and _way_excluded_for_facet(rec, way)[0]:
                 continue
             key = (_subdir_of(tid), status, way)
             gap_groups.setdefault(key, []).append(tid)
@@ -583,10 +661,12 @@ def _sort_items(items: list[dict]) -> list[dict]:
 def build_backlog(
     testsuite_path: Path = DEFAULT_TESTSUITE,
     perf_path: Path = DEFAULT_PERF,
+    catalog_path: Path | None = None,
 ) -> dict:
     ts_store = load_json(Path(testsuite_path))
     perf = load_json(Path(perf_path))
-    ts_items, ts_meta = _build_testsuite_items(ts_store)
+    gates = _load_way_gates(Path(catalog_path or DEFAULT_CATALOG))
+    ts_items, ts_meta = _build_testsuite_items(ts_store, gates)
     perf_items, perf_meta = _build_perf_items(perf)
     items = _sort_items(ts_items + perf_items)
     deltas = build_remediation_deltas(_validate_store(ts_store))

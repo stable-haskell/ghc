@@ -11,10 +11,10 @@
       "stock-stable-ghc/optasm"
     ],
     "latest_snapshot": "2026-11-29-post-wave43-darwin3",
-    "perf_history": "/Users/angerman/Projects/zw3rk/jvm-ghc/docs/reports/perf-history.json",
+    "perf_history": "/Users/angerman/Projects/zw3rk/jvm-ghc/.worktrees/wt-w29c/docs/reports/perf-history.json",
     "prev_snapshot": "2026-11-25-post-wave40-darwin4",
     "stock_run_id": "runtests:stock-ghc-9.14.1:normal",
-    "testsuite_store": "/Users/angerman/Projects/zw3rk/jvm-ghc/docs/reports/testsuite-pixel-normal.json"
+    "testsuite_store": "/Users/angerman/Projects/zw3rk/jvm-ghc/.worktrees/wt-w29c/docs/reports/testsuite-pixel-normal.json"
   },
   "items": [
     {
@@ -8808,33 +8808,6 @@
       "title": "Gap cluster: deSugar FAIL:COMPILE_TIMEOUT (55 tests, jvm-temurin/O2)"
     },
     {
-      "detail": "200 stock-PASS tests in testsuite subdir module are SKIPPED on latest jvm-temurin/O2 (matrix:7b48a7069a:jvm-temurin:O2).",
-      "est_min": 30,
-      "evidence": {
-        "affected_count": 200,
-        "facet": "jvm-temurin/O2",
-        "failure_status": "SKIPPED",
-        "latest_run_id": "matrix:7b48a7069a:jvm-temurin:O2",
-        "sample_tests": [
-          "module:MultiExport",
-          "module:T10233",
-          "module:T1074",
-          "module:T1074a",
-          "module:T11432"
-        ],
-        "suggested_slice_id": "rem-ts-module-skipped",
-        "testsuite_subdir": "module"
-      },
-      "id": "ts-cluster-o2-module-skipped",
-      "impact_score": 79.99,
-      "kind": "cluster",
-      "priority": "P3",
-      "queue_role": "idle_slot_filler",
-      "resource_class": "M",
-      "source": "testsuite",
-      "title": "Gap cluster: module SKIPPED (200 tests, jvm-temurin/O2)"
-    },
-    {
       "detail": "66 stock-PASS tests in testsuite subdir numeric are FAIL:COMPILE_TIMEOUT on latest jvm-temurin/O2 (matrix:7b48a7069a:jvm-temurin:O2).",
       "est_min": 30,
       "evidence": {
@@ -9051,31 +9024,31 @@
       "title": "Gap cluster: concurrent FAIL:COMPILE_TIMEOUT (55 tests, jvm-temurin/optasm)"
     },
     {
-      "detail": "200 stock-PASS tests in testsuite subdir module are SKIPPED on latest jvm-temurin/optasm (matrix:5bcaed6c36:jvm-temurin:optasm).",
+      "detail": "55 stock-PASS tests in testsuite subdir deSugar are FAIL:COMPILE_TIMEOUT on latest jvm-temurin/optasm (matrix:5bcaed6c36:jvm-temurin:optasm).",
       "est_min": 30,
       "evidence": {
-        "affected_count": 200,
+        "affected_count": 55,
         "facet": "jvm-temurin/optasm",
-        "failure_status": "SKIPPED",
+        "failure_status": "FAIL:COMPILE_TIMEOUT",
         "latest_run_id": "matrix:5bcaed6c36:jvm-temurin:optasm",
         "sample_tests": [
-          "module:MultiExport",
-          "module:T10233",
-          "module:T1074",
-          "module:T1074a",
-          "module:T11432"
+          "deSugar/should_run:DsLambdaCase",
+          "deSugar/should_run:DsMultiWayIf",
+          "deSugar/should_run:DsPostfixOperators",
+          "deSugar/should_run:DsStaticPointers",
+          "deSugar/should_run:DsStrict"
         ],
-        "suggested_slice_id": "rem-ts-module-skipped-optasm",
-        "testsuite_subdir": "module"
+        "suggested_slice_id": "rem-ts-desugar-fail-compile-timeout-optasm",
+        "testsuite_subdir": "deSugar"
       },
-      "id": "ts-cluster-optasm-module-skipped",
+      "id": "ts-cluster-optasm-desugar-fail-compile-timeout",
       "impact_score": 79.99,
       "kind": "cluster",
       "priority": "P3",
       "queue_role": "idle_slot_filler",
       "resource_class": "M",
       "source": "testsuite",
-      "title": "Gap cluster: module SKIPPED (200 tests, jvm-temurin/optasm)"
+      "title": "Gap cluster: deSugar FAIL:COMPILE_TIMEOUT (55 tests, jvm-temurin/optasm)"
     },
     {
       "detail": "66 stock-PASS tests in testsuite subdir numeric are FAIL:COMPILE_TIMEOUT on latest jvm-temurin/optasm (matrix:5bcaed6c36:jvm-temurin:optasm).",
@@ -9103,6 +9076,33 @@
       "resource_class": "M",
       "source": "testsuite",
       "title": "Gap cluster: numeric FAIL:COMPILE_TIMEOUT (66 tests, jvm-temurin/optasm)"
+    },
+    {
+      "detail": "55 stock-PASS tests in testsuite subdir rts are FAIL:COMPILE_TIMEOUT on latest jvm-temurin/optasm (matrix:5bcaed6c36:jvm-temurin:optasm).",
+      "est_min": 30,
+      "evidence": {
+        "affected_count": 55,
+        "facet": "jvm-temurin/optasm",
+        "failure_status": "FAIL:COMPILE_TIMEOUT",
+        "latest_run_id": "matrix:5bcaed6c36:jvm-temurin:optasm",
+        "sample_tests": [
+          "rts/T13287:T13287",
+          "rts/continuations:T23513",
+          "rts/continuations:cont_exn_masking",
+          "rts/continuations:cont_missing_prompt_err",
+          "rts/continuations:cont_nondet_handler"
+        ],
+        "suggested_slice_id": "rem-ts-rts-fail-compile-timeout",
+        "testsuite_subdir": "rts"
+      },
+      "id": "ts-cluster-optasm-rts-fail-compile-timeout",
+      "impact_score": 79.99,
+      "kind": "cluster",
+      "priority": "P3",
+      "queue_role": "idle_slot_filler",
+      "resource_class": "M",
+      "source": "testsuite",
+      "title": "Gap cluster: rts FAIL:COMPILE_TIMEOUT (55 tests, jvm-temurin/optasm)"
     },
     {
       "detail": "70 stock-PASS tests in testsuite subdir th are FAIL:COMPILE_TIMEOUT on latest jvm-temurin/optasm (matrix:5bcaed6c36:jvm-temurin:optasm).",
