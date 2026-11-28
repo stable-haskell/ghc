@@ -5,9 +5,7 @@ import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
-import java.util.ArrayList;
 import java.util.Arrays;
-import java.util.Collections;
 import java.util.List;
 import java.util.Objects;
 
@@ -28,7 +26,8 @@ import java.util.Objects;
  *       {@code getenv} parity against the host lookup, and the Wave-6
  *       POSIX bridge (ordered monotonic samples, positive wall clock,
  *       known clock ids, positive pid, stat size over a pinned
- *       fixture, sorted directory listing).</li>
+ *       fixture, code-point-ordered directory listing pinned by an
+ *       astral-plane pair).</li>
  *   <li>Negative ({@code -}): corrupt/truncated zlib streams, tiny
  *       decompression caps, truncated CBOR, invalid UTF-8, oversized
  *       and non-shortest-form length prefixes, wrong major types,
@@ -653,6 +652,15 @@ public final class StackageFfiShimsCheck {
       Files.write(file, payload);
       Files.write(tmp.resolve("b.txt"), new byte[] {2});
       Files.write(tmp.resolve("a.txt"), new byte[] {1});
+      // Astral-plane regression pair (see Note [Code-point directory
+      // order] in StackageFfiShims): U+E000 (BMP, one UTF-16 unit)
+      // sorts before U+10000 (surrogate pair) by code point, but
+      // UTF-16 code-unit order puts the astral name first. ASCII
+      // escapes keep the fixture encoding-independent.
+      String bmpName = "n-\uE000.txt";
+      String astralName = "n-\uD800\uDC00.txt";
+      Files.write(tmp.resolve(bmpName), new byte[] {3});
+      Files.write(tmp.resolve(astralName), new byte[] {4});
       String fp = file.toString();
       String dp = tmp.toString();
       check("posix:stat:exists",
@@ -667,11 +675,13 @@ public final class StackageFfiShimsCheck {
       check("posix:stat:missing-false", !StackageFfiShims.pathExists(
           tmp.resolve("w6-no-such-file").toString()), "missing");
       List<String> names = StackageFfiShims.listDirectory(dp);
-      List<String> sorted = new ArrayList<>(names);
-      Collections.sort(sorted);
-      check("posix:ls:sorted-pinned",
-          names.equals(sorted) && names.equals(
-              List.of("a.txt", "b.txt", "w6stat.txt")),
+      // Exact code-point order (see Note [Code-point directory order]
+      // in StackageFfiShims): U+E000 before U+10000. Under the old
+      // UTF-16-unit sort the astral name came first and this failed.
+      List<String> want = List.of("a.txt", "b.txt",
+          "n-\uE000.txt", "n-\uD800\uDC00.txt",
+          "w6stat.txt");
+      check("posix:ls:sorted-pinned", names.equals(want),
           names.toString());
     } catch (IOException e) {
       throw new AssertionError("FAIL posix:fixture: " + e);

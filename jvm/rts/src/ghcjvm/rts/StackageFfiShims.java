@@ -1502,6 +1502,20 @@ public final class StackageFfiShims {
   // The differential probes print only orderings, booleans, and sizes
   // over pinned fixtures -- never raw timestamps, pids, or absolute
   // paths -- so the native and JVM legs agree byte-identically.
+  //
+  // Note [Code-point directory order]
+  // ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+  // {@link #listDirectory} returns names in Unicode code-point order
+  // (matching guest {@code Data.List.sort} and Python {@code sorted}),
+  // not UTF-16 code-unit order. Java {@code String.compareTo} compares
+  // UTF-16 units, so an astral-plane name (lead surrogate {@code
+  // 0xD800..0xDBFF} first) sorts before every BMP name at or above the
+  // surrogate range -- while the guest compares code points and sorts
+  // it after. Concretely, {@code "n-\uE000.txt"} (U+E000) sorts before
+  // {@code "n-\uD800\uDC00.txt"} (U+10000) for the guest but after it
+  // under {@code Collections.sort}. The bridge therefore sorts by
+  // code-point arrays (see {@code #listDirectory}); ASCII-only fixtures
+  // agree under either order, so the regression pins an astral pair.
 
   /** Hard cap on a filesystem path in bytes (fail closed above it). */
   public static final int MAX_PATH_BYTES = 4096;
@@ -1602,7 +1616,9 @@ public final class StackageFfiShims {
 
   /**
    * Sorted entry names of a directory (C {@code readdir} shape, without
-   * {@code .} and {@code ..}).
+   * {@code .} and {@code ..}), in Unicode code-point order to match
+   * guest {@code Data.List.sort} (see Note [Code-point directory
+   * order]).
    *
    * @param path directory path
    * @return sorted, unmodifiable entry names
@@ -1630,7 +1646,11 @@ public final class StackageFfiShims {
     } catch (IOException e) {
       throw new ShimException("readdir: unreadable (" + e.getMessage() + ")");
     }
-    Collections.sort(names);
+    // Code-point order (see Note [Code-point directory order]):
+    // UTF-16-unit order would mis-sort astral-plane names against BMP
+    // names at or above the surrogate range.
+    names.sort((a, b) -> Arrays.compare(
+        a.codePoints().toArray(), b.codePoints().toArray()));
     return Collections.unmodifiableList(names);
   }
 
