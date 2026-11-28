@@ -174,7 +174,9 @@ class Invocation:
 def parse_invocation(args: list[str]) -> Invocation:
     """Split wrapper args into mode flags, refused inputs, and frontend args.
 
-    Raises ``SystemExit(1)`` with a stderr diagnostic for unsupported inputs.
+    Raises ``SystemExit(1)`` with a stderr diagnostic for unsupported inputs;
+    subset-lane refusals (``--backpack``/``-unit*``) exit 2 naming the flag,
+    the product driver's own usage signal.
     ``.o`` (and ``.hi``) arguments from ``extras_build`` are omitted: their
     ``.hi`` and ``.jstg.json`` already live in ``cwd`` / ``cwd/.ghc-jvm-jstg``
     from the prior ``-c`` step.
@@ -225,9 +227,21 @@ def parse_invocation(args: list[str]) -> Invocation:
                 inv.c_flags.append(arg[5:])
         elif arg in ("-g", "-g0", "-g1", "-g2", "-g3"):
             pass
-        elif arg in ("--backpack", "-no-hs-main") or arg.startswith("-unit"):
-            print(f"ghc-jvm-hc: unsupported input {arg}", file=sys.stderr)
-            raise SystemExit(1)
+        elif arg == "--backpack" or arg.startswith("-unit"):
+            # Subset-lane refusal with the product driver's own usage
+            # signal (exit 2 naming the flag): the matrix
+            # ``backpack_lane_refused`` classifier keys on exactly
+            # this shape, so the stock-runtests path reports the same
+            # honest verdict as the product-driver path.
+            # ``-this-unit-id`` is consumed above (forwarded, like
+            # GHC); every other ``-unit*`` shape stays a usage error
+            # here, exactly as the product driver reports it.
+            # ``-no-hs-main`` is accepted (forwarded below like every
+            # other GHC flag): both GHC and the product driver define
+            # it, so refusing it here would never compile.
+            print(f"ghc-jvm-hc: unrecognized arguments: {arg}",
+                  file=sys.stderr)
+            raise SystemExit(2)
         elif arg.startswith("-"):
             inv.forward.append(arg)
             if arg.startswith("-I") and len(arg) > 2:

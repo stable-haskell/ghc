@@ -518,7 +518,7 @@ _FRONTEND_BOOL_FLAGS = frozenset({
 # include path while its package name leaks into the sources.
 _FRONTEND_VALUE_FLAGS = frozenset({
     "-package", "-package-id", "-package-db", "-package-env", "-hide-package", "-trust", "-distrust",
-    "-ignore-package", "-main-is", "-with-rtsopts",
+    "-ignore-package", "-main-is", "-this-unit-id", "-with-rtsopts",
     "-outputdir", "-odir", "-hidir", "-stubdir", "-dumpdir",
     "-hiedir", "-hpcdir", "-tmpdir",
     "-ohi", "-osuf", "-odsuf",
@@ -2117,7 +2117,8 @@ def executable_frontend_argv(args: argparse.Namespace, tools: dict[str, Path],
     ``-threaded``,
     joined ``-D``/``-U``/``-I``/``-i`` and lone ``-I``/``-i``/
     ``-D``/``-U``/``-RTS``, ``-v<n>``, value-taking ``-package``/
-    ``-package-db``/``-package-env``/``-main-is``/``-with-rtsopts``/
+    ``-package-db``/``-package-env``/``-main-is``/``-this-unit-id``/
+    ``-with-rtsopts``/
     ``-outputdir``/``-odir``/``-hidir``/``-stubdir``/``-dumpdir``/
     ``-fplugin``/``-dinline-check``/``-optc``/... pairs
     (plus their ``=``-joined spellings), ``+RTS ... -RTS`` brackets,
@@ -2502,7 +2503,7 @@ def executable_command(rest: list[str], prog: str = DEMO_PROG) -> int:
     # driver, alongside the WO-COMPILE-TRIAGE passthrough shapes
     # (extended by WO-STDERR-FRONTEND-GAP: boolean -w/-haddock/-cpp/
     # -no-hs-main/-static/-hide-all-packages/-prof/-threaded, -v<n> verbosity,
-    # value-taking -package/-package-db/-package-env/-main-is/
+    # value-taking -package/-package-db/-package-env/-main-is/-this-unit-id/
     # -with-rtsopts/-outputdir/-odir/-hidir/-stubdir/-dumpdir/
     # -fplugin/-dinline-check/-optc/... pairs plus
     # their =-joined spellings, joined -D/-U/-I/-i and lone -I/-i/

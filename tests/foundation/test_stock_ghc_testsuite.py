@@ -189,12 +189,17 @@ class ParseInvocationTest(unittest.TestCase):
         self.assertEqual(ctx.exception.code, 1)
 
     def test_backpack_refused(self) -> None:
-        with self.assertRaises(SystemExit):
+        # Subset-lane refusal uses the product driver's own usage
+        # signal (exit 2 naming the flag), which the matrix
+        # ``backpack_lane_refused`` classifier keys on.
+        with self.assertRaises(SystemExit) as ctx:
             self.parse(["--backpack", "x.bkp"])
+        self.assertEqual(ctx.exception.code, 2)
 
     def test_unit_refused(self) -> None:
-        with self.assertRaises(SystemExit):
+        with self.assertRaises(SystemExit) as ctx:
             self.parse(["-unit", "@u", "A.hs"])
+        self.assertEqual(ctx.exception.code, 2)
 
     def test_bare_dash_o_refused(self) -> None:
         with self.assertRaises(SystemExit):
