@@ -528,7 +528,48 @@
       "priority": "P2"
     },
     {
-      "blocker": "Only kernel probes (10/10 PROBED) have run so far; full upstream executables + upstream test-suites across stock/ghc-ng/temurin/graal (with Nix-flake + iohk-nix native libs per INV-FFI-004) are not yet built.",
+      "id": "flagship-probes",
+      "title": "Flagship Kernel Probes & FFM Boundary Admission Harness (10/10 Probes)",
+      "short_title": "Flagship Probes (10/10)",
+      "priority": "DONE",
+      "status": "DONE",
+      "prod_pct": 100,
+      "engine_pct": 100,
+      "depends_on": [
+        "testsuite-pixel",
+        "mstg-multibackend"
+      ],
+      "invariants": [
+        "INV-QUAL-002",
+        "INV-FFI-001",
+        "INV-COMP-006"
+      ],
+      "sources": [
+        "scripts/run_flagship_apps_matrix.py",
+        "scripts/render_flagship_dashboard.py"
+      ],
+      "checks": [
+        "python3 scripts/run_flagship_apps_matrix.py --check"
+      ],
+      "delivered": [
+        "CLI differential acceptance harness",
+        "alex/happy/hscolour slices landed",
+        "ShellCheck slice landed",
+        "simplex-chat and cardano-node admission closures landed (35e5b0993)",
+        "flag-shellcheck: ShellCheck full qualification (est 30m / actual 27m, 2026-11-27)",
+        "flag-cabal-pandoc: cabal-install + pandoc end-to-end builds (est 60m / actual 31m, 2026-11-27)",
+        "flag-ghcup: ghcup end-to-end CLI build & differential acceptance (est 30m / actual 15m, 2026-11-27)",
+        "flag-simplex: simplex-chat live loopback SMP/XFTP parity + FFM contract shims (est 90m / actual 17m, 2026-11-28)",
+        "flag-cardano: UTxO/CBOR/WHNF/loopback + FFM crypto boundary parity (cbae4041f) (est 120m / actual 22m, 2026-11-28)",
+        "flag-final-signoff: eco_cabal_install.py + eco_pandoc.py --check fast verification (native-oracle slice legs, byte-pinned) + final-signoff triad (test_flagship_final_signoff_triad, 15 tests) (est 15m / actual 12m, 2026-11-28)",
+        "flag-final-signoff: eco_cabal_install.py (5/5) + eco_pandoc.py (4/4) --check + final-signoff triad 15/15 (a1403a53c, est 15m / actual 14m, 2026-11-28)"
+      ],
+      "evidence": "10/10 kernel probes byte-identical + FFM boundary contract pins + flagship-dashboard telemetry matrix (54/72 probed, 18/18 triad green).",
+      "blocker": "Complete (kernel probes & harness done; full upstream app builds tracked individually under flagship-apps).",
+      "missing_to_100": []
+    },
+    {
+      "blocker": "Kernel probes are complete (flagship-probes); full upstream executable builds + upstream test-suites across canonical variants remain open per app.",
       "checks": [
         "python3 scripts/eco_cabal_install.py --check",
         "python3 scripts/eco_pandoc.py --check"
@@ -556,39 +597,94 @@
       ],
       "missing_to_100": [
         {
-          "id": "flag-full-upstream-pure",
-          "title": "Build & test full upstream alex, happy, hscolour, ShellCheck, cabal-install, pandoc, ghcup across canonical variants",
+          "id": "flagship:alex",
+          "title": "Full upstream alex build + test-suite across canonical variants",
+          "est_min": 45,
+          "resource_class": "M",
+          "state": "READY_PARALLEL",
+          "dep": "none"
+        },
+        {
+          "id": "flagship:happy",
+          "title": "Full upstream happy build + test-suite across canonical variants",
+          "est_min": 45,
+          "resource_class": "M",
+          "state": "READY_PARALLEL",
+          "dep": "none"
+        },
+        {
+          "id": "flagship:hscolour",
+          "title": "Full upstream hscolour build + test-suite across canonical variants",
+          "est_min": 35,
+          "resource_class": "M",
+          "state": "READY_PARALLEL",
+          "dep": "none"
+        },
+        {
+          "id": "flagship:ShellCheck",
+          "title": "Full upstream ShellCheck build + test-suite across canonical variants",
+          "est_min": 60,
+          "resource_class": "X",
+          "state": "READY_PARALLEL",
+          "dep": "none"
+        },
+        {
+          "id": "flagship:cabal-install",
+          "title": "Full upstream cabal-install build + test-suite (Nix-flake zlib)",
           "est_min": 90,
           "resource_class": "X",
           "state": "READY_PARALLEL",
           "dep": "none"
         },
         {
-          "id": "flag-full-upstream-native-ffi",
-          "title": "Provision zlib/sqlite + iohk-nix (blst, secp256k1, libsodium-vrf) via Nix flakes and build/test full simplex-chat & cardano-node",
+          "id": "flagship:pandoc",
+          "title": "Full upstream pandoc build + test-suite across canonical variants",
+          "est_min": 90,
+          "resource_class": "X",
+          "state": "READY_PARALLEL",
+          "dep": "none"
+        },
+        {
+          "id": "flagship:ghcup",
+          "title": "Full upstream ghcup build + test-suite across canonical variants",
+          "est_min": 60,
+          "resource_class": "X",
+          "state": "READY_PARALLEL",
+          "dep": "none"
+        },
+        {
+          "id": "flagship:simplex-chat",
+          "title": "Full upstream simplex-chat build + test-suite (Nix-flake sqlite/libsodium)",
+          "est_min": 120,
+          "resource_class": "X",
+          "state": "READY_PARALLEL",
+          "dep": "none"
+        },
+        {
+          "id": "flagship:cardano-node",
+          "title": "Full upstream cardano-node build + test-suite (iohk-nix blst/secp256k1/libsodium-vrf)",
           "est_min": 120,
           "resource_class": "X",
           "state": "READY_PARALLEL",
           "dep": "none"
         }
       ],
-      "prod_pct": 35,
+      "prod_pct": 10,
       "sources": [
         "scripts/eco_cabal_install.py",
         "scripts/eco_ghcup.py",
         "scripts/eco_pandoc.py"
       ],
       "status": "ACTIVE",
-      "title": "End-to-End Flagship Applications (cabal-install, ghcup, pandoc, simplex-chat, cardano-node, alex, happy, hscolour, ShellCheck)",
+      "title": "Full Upstream Flagship Applications (alex, happy, hscolour, ShellCheck, cabal-install, pandoc, ghcup, simplex-chat, cardano-node)",
       "depends_on": [
-        "testsuite-pixel",
-        "mstg-multibackend"
+        "flagship-probes"
       ],
-      "short_title": "Flagship Apps (Cabal/Pandoc)",
+      "short_title": "Flagship Apps (Upstream)",
       "priority": "P1"
     },
     {
-      "blocker": "",
+      "blocker": "Packaging generators & local tarballs/.deb/.rpm/ghcup YAML are built (95% engine); live signed/notarized multi-OS artifact publication (Apple notarization, live APT/DNF hosting, Windows .msi verification, live ghcup release cut) remains open for alpha.1.",
       "checks": [
         "python3 -m unittest tests/foundation/test_ghcd_install_cutover_triad.py"
       ],
@@ -599,20 +695,29 @@
         "dist-deb-rpm-repos: signed APT/DNF repos + ghcd.service (691391f40, est 60m / actual 8m, 2026-11-29)",
         "dist-windows-macos-installers: WiX/winget + Cask/PackageInfo + OCI/Nix + SLSA/SBOM (baa679444, 2026-11-29)"
       ],
-      "engine_pct": 100,
+      "engine_pct": 95,
       "evidence": "TODO.md High-Fidelity Packaging & Multi-Platform Distribution + Goal 0036 drop-in prefix installer",
       "id": "release-distribution",
       "invariants": [
         "INV-COMP-006",
         "INV-QUAL-002"
       ],
-      "missing_to_100": [],
-      "prod_pct": 100,
+      "missing_to_100": [
+        {
+          "id": "dist-live-signed-release-cut",
+          "title": "Live signed/notarized alpha.1 release cut (Apple .pkg notarization, live APT/DNF/ghcup hosting, Windows .msi test)",
+          "est_min": 60,
+          "resource_class": "M",
+          "state": "DEP_GATED",
+          "dep": "none"
+        }
+      ],
+      "prod_pct": 75,
       "sources": [
         "scripts/install_dropin_toolchain.sh",
         "goals/0036-drop-in-stock-toolchain-ghc-cabal-hls.md"
       ],
-      "status": "DONE",
+      "status": "ACTIVE",
       "title": "Release & High-Fidelity Multi-Platform Distribution (.deb/APT, .rpm/DNF, ghcup, Prebuilts, Windows/macOS, Nix/OCI)",
       "depends_on": [
         "stackage-conformance",
@@ -620,7 +725,7 @@
         "qual-consolidation"
       ],
       "short_title": "Release & Distribution",
-      "priority": "DONE"
+      "priority": "P2"
     },
     {
       "blocker": "Kept strictly off master per repo policy; no cutover work scheduled.",
