@@ -1,0 +1,473 @@
+{
+  "schema_version": 1,
+  "entries": [
+    {
+      "id": "MOD-001",
+      "subsystem": "Frontend & CPP",
+      "feature": "NativeHsCpp & NativeUnlit In-Memory Preprocessing",
+      "summary": "Pure-Haskell -traditional CPP preprocessor and literate Haskell unlitter eliminating external cc -E / clang -E subprocesses and /tmp/*.hscpp scratch files, with per-chunk macro dependency masks.",
+      "impact": "Zero external CPP process spawns and zero /tmp scratch files on default builds; deterministic HsCppCacheKey hashing.",
+      "paths": [
+        "native-hs/frontend-tools/NativeHsCpp.hs",
+        "native-hs/frontend-tools/NativeUnlit.hs",
+        "native-hs/frontend-tools/HsCppCacheKey.hs"
+      ],
+      "invariants": ["INV-COMP-006", "INV-QUAL-002"],
+      "status": "SHIPPED"
+    },
+    {
+      "id": "MOD-002",
+      "subsystem": "Frontend & CPP",
+      "feature": "Error-Tolerant Layout-Checkpointed Green CST",
+      "summary": "Immutable, structurally shared concrete syntax tree with module-root indentation chunking, lexer mode stack (pragmas, nested comments, QuasiQuotes, multiline strings), FlatInfixChain nodes, and typed recovery holes (ExprHole, TypeHole, PatHole, DeclErrorStub).",
+      "impact": "Bounded 1-3 chunk re-lexing per edit without file-wide parse failure; powers sub-millisecond LSP diagnostics.",
+      "paths": [
+        "native-hs/ghcd/GreenCst.hs",
+        "docs/architecture/PRD-HIGH-PERFORMANCE-LSP-AND-DAP.md"
+      ],
+      "invariants": ["INV-QUAL-003", "INV-QUAL-004"],
+      "status": "SHIPPED"
+    },
+    {
+      "id": "MOD-003",
+      "subsystem": "Frontend & CPP",
+      "feature": "Abolition of -dynamic-too Double Compilation",
+      "summary": "Accepts -dynamic-too as a zero-cost compatibility no-op: PureTH removes iserv dlopen dependence, CasHotEvalWorker uses weak hidden classes, and native CodeAtoms use position-independent __ghc_entry_got[infoId] dispatch.",
+      "impact": "Eliminates duplicate backend codegen and .dyn_hi / .dyn_o artifact sprawl on batch builds.",
+      "paths": [
+        "native-hs/mstg/PkgCasDynamicTooCheck.hs",
+        "docs/architecture/PRD-ZERO-IO-PIPELINE-AND-MMAP-IFACE-PACKS.md"
+      ],
+      "invariants": ["INV-COMP-001", "INV-COMP-006"],
+      "status": "SHIPPED"
+    },
+    {
+      "id": "MOD-004",
+      "subsystem": "PureTH",
+      "feature": "Hermetic IO-Free Template Haskell (PureTH) on BCOv2",
+      "summary": "Evaluates pure Template Haskell splices and deriving macros in-process on a deterministic BCOv2 bytecode interpreter without spawning iserv or loading host .so libraries.",
+      "impact": "Zero iserv subprocesses, deterministic cross-target splicing across JVM/CLR/WasmGC/Native, and CAS caching keyed by (spliceExpr_H_sem, reifiedEnv_H_sem).",
+      "paths": [
+        "native-hs/mstg/PureThAst.hs",
+        "native-hs/mstg/PureThBcoV2Eval.hs",
+        "native-hs/mstg/PureThImpurityGate.hs",
+        "native-hs/mstg/PureThCasCache.hs",
+        "native-hs/mstg/PureThCrossTarget.hs",
+        "native-hs/codegen/BcoV2Interp.hs"
+      ],
+      "invariants": ["INV-COMP-006", "INV-QUAL-003"],
+      "status": "SHIPPED"
+    },
+    {
+      "id": "MOD-005",
+      "subsystem": "DeclSCC & CAS",
+      "feature": ".hs-Boot-Free Declaration-Level SCC Frontend (DeclSCC)",
+      "summary": "Replaces file-granular ModGraph scheduling with unit-wide minimal Tarjan DeclSCC partitioning across files, separating Wave-1 sealed type/instance headers from Wave-2 signature-cut-point value typechecking.",
+      "impact": "Eliminates .hs-boot / {-# SOURCE #-} boilerplate for cross-file mutual recursion and unlocks multi-core work-stealing across top-level bindings.",
+      "paths": [
+        "native-hs/declscc/DeclSccGraph.hs",
+        "native-hs/declscc/WorkStealingDriver.hs",
+        "docs/reports/cas-boot207-qualification.json"
+      ],
+      "invariants": ["INV-COMP-001", "INV-QUAL-002"],
+      "status": "SHIPPED"
+    },
+    {
+      "id": "MOD-006",
+      "subsystem": "DeclSCC & CAS",
+      "feature": "Two-Tier Content-Addressed Hashing (H_sig, H_sem, H_mstg)",
+      "summary": "Separates stable SymId identity from H_sig (signature/fixity early-cutoff firewall), H_sem (alpha-normalized De Bruijn pre-inlining Core Merkle hash), and H_mstg (post-MstgOpt canonical SCC hash with 1D Weisfeiler-Lehman tie-breaking).",
+      "impact": "Zero downstream SCC recompilation on comment/whitespace/unreferenced-sibling edits; sub-millisecond alpha-equivalent cache hits.",
+      "paths": [
+        "native-hs/mstg/CoreSemHasher.hs",
+        "native-hs/mstg/CoreSemCache.hs",
+        "jvm/compiler/src/ghcjvm/compiler/cas/MstgSccHasher.java",
+        "jvm/compiler/src/ghcjvm/compiler/cas/SymbolSidecar.java"
+      ],
+      "invariants": ["INV-COMP-001", "INV-COMP-002"],
+      "status": "SHIPPED"
+    },
+    {
+      "id": "MOD-007",
+      "subsystem": "DeclSCC & CAS",
+      "feature": "Bit-for-Bit -j1 == -j8 Parallel Determinism",
+      "summary": "Eliminates UniqSupply scheduling non-determinism via scoped De Bruijn binder numbering and canonical SCC ordering across parallel work-stealing waves.",
+      "impact": "Identical H_sem, H_mstg, and emitted binary artifacts regardless of worker count (-j1 vs -j8).",
+      "paths": [
+        "native-hs/declscc/DeclSccReproWaves.hs",
+        "native-hs/declscc/DeclSccAbiCasStore.hs",
+        "native-hs/declscc/DeclSccTargets.hs"
+      ],
+      "invariants": ["INV-COMP-001", "I-063"],
+      "status": "SHIPPED"
+    },
+    {
+      "id": "MOD-008",
+      "subsystem": ".pkg-cas v1/v2",
+      "feature": "Zero-Copy mmap Package Interface & Atom Packs (.pkg-cas v1)",
+      "summary": "Replaces N x (.hi + .dyn_hi + .o + .dyn_o + .a + .so) with one mmap-able pack per unit: Header (128B) + AuthPrefix (64B) + TOC, SwissTable symbol index, coherence tables, lazy 64B per-DeclSCC interface records, and CodeAtom arena.",
+      "impact": "Eliminates Finder stat/open syscall storms and eager GHC.Iface.Binary heap inflation; O(1) lazy symbol faulting.",
+      "paths": [
+        "native-hs/mstg/PkgCasFormat.hs",
+        "native-hs/mstg/PkgCasReader.hs",
+        "native-hs/mstg/PkgCasWriter.hs",
+        "docs/architecture/PRD-ZERO-IO-PIPELINE-AND-MMAP-IFACE-PACKS.md"
+      ],
+      "invariants": ["INV-COMP-002", "INV-QUAL-003"],
+      "status": "SHIPPED"
+    },
+    {
+      "id": "MOD-009",
+      "subsystem": ".pkg-cas v1/v2",
+      "feature": "Distributed CAS, Merkle Sync, SLSA Provenance & Quorum Trust (.pkg-cas v2)",
+      "summary": "Extends .pkg-cas with Bloom-assisted remote batch delta negotiation (Slice 15), self-healing streaming mirror repair & SLSA/in-toto attestations (Slice 16), trained Boot-207 dictionary LZ77+Huffman compression (Slice 17), and K-of-N quorum trust with CRL & rollback protection (Slice 18).",
+      "impact": "Enables verified distributed artifact sharing and offline replica synchronization with fail-closed integrity.",
+      "paths": [
+        "native-hs/mstg/PkgCasSlice15.hs",
+        "native-hs/mstg/PkgCasSlice16.hs",
+        "native-hs/mstg/PkgCasSlice17.hs",
+        "native-hs/mstg/PkgCasSlice18.hs"
+      ],
+      "invariants": ["I-063", "INV-QUAL-003"],
+      "status": "SHIPPED"
+    },
+    {
+      "id": "MOD-010",
+      "subsystem": "MSTG 3.0 & Resumable IRs",
+      "feature": "Losslessly Round-Trippable Resumable IRs (Freeze/Thaw)",
+      "summary": "Dual compact binary (.bcore/.bstg/.bmstg) and deterministic textual projections with self-contained module envelopes, satisfying Law 1 (round-trip identity), Law 2 (monolithic == piped byte-identical commutation), and Law 3 (O(N) seam verification).",
+      "impact": "Enables sub-millisecond per-pass unit tests, Unix stdin|stdout pipeline composition, and instant miscompilation bisection.",
+      "paths": [
+        "native-hs/mstg/MstgCodec.hs",
+        "native-hs/mstg/MstgLint.hs",
+        "native-hs/mstg/ResumableIrPipeMain.hs",
+        "docs/architecture/RESUMABLE-ROUNDTRIPPABLE-IRS.md"
+      ],
+      "invariants": ["INV-COMP-001", "INV-COMP-002", "INV-QUAL-002"],
+      "status": "SHIPPED"
+    },
+    {
+      "id": "MOD-011",
+      "subsystem": "MSTG 3.0 & Resumable IRs",
+      "feature": "MSTG 3.0 Unified Managed-Runtime IR & General Optimizer",
+      "summary": "Post-unarise, pre-Cmm algebraic IR (MstgModule) admitting ManagedDirectCall, PureRecCall, UnboxedReturn ($unboxed), AllocSingleEntry, AllocSelector, RegionVirtualCon, TmcLoop, SimdCountedLoop, ChargeBytes, and explicit JMM/ECMA-335 publication tags.",
+      "impact": "Shared general-purpose optimization hub driving JVM warm geomean from 67.89x (pre-Wave 1) to 1.46x (post-Wave 43, Tier 1 at 0.72x native) and feeding CLR, WasmGC, and Phase-B LLVM.",
+      "paths": [
+        "native-hs/mstg/MstgAst.hs",
+        "native-hs/mstg/MstgOpt.hs",
+        "native-hs/mstg/MstgOptGeneral.hs",
+        "native-hs/mstg/InTreeMstgPipeline.hs",
+        "docs/architecture/MSTG-MANAGED-STG-RATIONALE.md"
+      ],
+      "invariants": ["INV-COMP-001", "INV-QUAL-006", "ADR-0001"],
+      "status": "SHIPPED"
+    },
+    {
+      "id": "MOD-012",
+      "subsystem": "JVM Codegen & RTS",
+      "feature": "Pure-Haskell & JDK 25 ClassFile Bytecode Emitter (.class / .jar)",
+      "summary": "Direct binary JVM classfile emission (ClassFileWriter.hs and Codegen.java) and deterministic JAR assembly without javac or external ASM toolchains, gated by HotSpot verifier and Loader.check allowlist.",
+      "impact": "Zero-Python, deterministic .class/.jar generation targeting Eclipse Temurin 25 and GraalVM 25.",
+      "paths": [
+        "native-hs/codegen/ClassFileWriter.hs",
+        "native-hs/codegen/ExecutableJarAssembler.hs",
+        "jvm/compiler/src/ghcjvm/compiler/Codegen.java",
+        "jvm/compiler/src/ghcjvm/compiler/opt/JstgOpt.java",
+        "jvm/rts/src/ghcjvm/rts/Loader.java"
+      ],
+      "invariants": ["INV-COMP-006", "INV-QUAL-002", "ADR-0012"],
+      "status": "SHIPPED"
+    },
+    {
+      "id": "MOD-013",
+      "subsystem": "JVM Codegen & RTS",
+      "feature": "Explicit Semantic Fiber Stack & Bounded Direct-Call Accelerators",
+      "summary": "Represents Update, Catch, Mask, Apply, Prompt/Capture, and Underflow frames on an explicit Haskell Fiber stack (INV-STACK-001..005), paired with bounded $direct/$sdirect/$jvmDirect (MAX_JVM_DIRECT_DEPTH=64, tailBudget) trampoline accelerators.",
+      "impact": "Eliminates host StackOverflowError as Haskell stack overflow, preserves cloneMyStack#/delimited continuations, and delivers near-native C2/Graal JIT throughput.",
+      "paths": [
+        "jvm/rts/src/ghcjvm/rts/Fiber.java",
+        "jvm/rts/src/ghcjvm/rts/Dispatcher.java",
+        "jvm/rts/src/ghcjvm/rts/Capability.java",
+        "jvm/rts/src/ghcjvm/rts/ContinuationCapture.java",
+        "docs/adr/0002-explicit-semantic-stack.md",
+        "docs/adr/0012-dispatcher-execution-abi.md"
+      ],
+      "invariants": ["INV-STACK-001", "INV-STACK-002", "INV-STACK-003", "INV-STACK-004", "INV-STACK-005", "ADR-0002", "ADR-0012"],
+      "status": "SHIPPED"
+    },
+    {
+      "id": "MOD-014",
+      "subsystem": "JVM Codegen & RTS",
+      "feature": "Lock-Free VarHandle Thunks, Blackholes, STM & throwTo Revert (ADR-0013)",
+      "summary": "Sealed 24-32B Thunk and generic Con.* carriers with Fiber-owned blackholing, deterministic <<loop>>, VarHandle acquire/release ordering (L1-L6), and safe-point-only asynchronous exception delivery with blackhole revert.",
+      "impact": "Full Haskell concurrency/laziness semantics without Java Thread.interrupt or <clinit> CAF failure stickiness.",
+      "paths": [
+        "jvm/rts/src/ghcjvm/rts/Thunk.java",
+        "jvm/rts/src/ghcjvm/rts/ThunkUpdate.java",
+        "jvm/rts/src/ghcjvm/rts/Con.java",
+        "jvm/rts/src/ghcjvm/rts/Info.java",
+        "jvm/rts/src/ghcjvm/rts/CafRegistry.java",
+        "docs/adr/0013-inv-rts-004-confinement-and-thunk-ordering.md"
+      ],
+      "invariants": ["INV-RTS-001", "INV-RTS-002", "INV-RTS-003", "INV-RTS-004", "ADR-0013"],
+      "status": "SHIPPED"
+    },
+    {
+      "id": "MOD-015",
+      "subsystem": "JVM Codegen & RTS",
+      "feature": "Weak Hidden-Class CAS Linking & Zero-Leak Hot Evaluation (ADR-0031)",
+      "summary": "Loads transient candidate SCCs via defineHiddenClassWithClassData (omitting ClassOption.STRONG) and sandboxed CasLinkBootstrap CONSTANT_Dynamic resolution after Loader.check verification.",
+      "impact": "C2/Graal constant-folds cross-SCC calls during hot evaluation while discarded candidates unload under GC with zero Metaspace growth.",
+      "paths": [
+        "jvm/rts/src/ghcjvm/rts/CasHiddenLoader.java",
+        "jvm/rts/src/ghcjvm/rts/CasLinkBootstrap.java",
+        "jvm/compiler/src/ghcjvm/compiler/cas/CasHotEvalWorker.java",
+        "docs/adr/0031-cas-condy-hidden-class-linking.md"
+      ],
+      "invariants": ["INV-COMP-005", "INV-HEAP-005", "ADR-0031"],
+      "status": "SHIPPED"
+    },
+    {
+      "id": "MOD-016",
+      "subsystem": "JVM Codegen & RTS",
+      "feature": "JDK 25 Foreign Function & Memory (FFM) Native Boundary & Nix-Only Provisioning",
+      "summary": "Standard JDK 25 FFM downcalls/upcalls with explicit NativeSegment ownership, root registration, and pinned Nix flake library provisioning (including iohk-nix crypto overlay for libsodium/secp256k1/blst).",
+      "impact": "Zero JNI/Unsafe requirement for ordinary C FFI; deterministic lifetime enforcement and reproducible native dependencies.",
+      "paths": [
+        "jvm/rts/src/ghcjvm/rts/NativeBootstrap.java",
+        "jvm/rts/src/ghcjvm/rts/NativeSegment.java",
+        "jvm/rts/native/ghcjvm_launcher.c",
+        "flake.nix",
+        "docs/adr/0005-native-ffi-profile-through-standard-ffm.md"
+      ],
+      "invariants": ["INV-FFI-001", "INV-FFI-002", "INV-FFI-003", "INV-FFI-004", "ADR-0005"],
+      "status": "SHIPPED"
+    },
+    {
+      "id": "MOD-017",
+      "subsystem": "LLVM Bitcode & GOT",
+      "feature": "Pure-Haskell Binary LLVM Bitcode Writer (.bc, Zero .ll Text)",
+      "summary": "Replaces GHC.CmmToLlvm ASCII .ll pretty-printing with direct binary LLVM bitstream emission, whole-module canonical prototype unification (LlvmProtoTable), cast elimination (zero spurious ptrtoint/inttoptr), and fastcc structured SSA lowering (ADR-0033).",
+      "impact": "Eliminates multi-MB .ll text I/O and LLVM textual-syntax churn; unlocks LLVM SCEV, LoopVectorize, Inliner, and ThinLTO.",
+      "paths": [
+        "native-hs/llvm/LlvmBitcodeWriter.hs",
+        "native-hs/llvm/LlvmProtoTable.hs",
+        "native-hs/llvm/LlvmCastEliminator.hs",
+        "native-hs/llvm/LlvmIrQualityAudit.hs",
+        "native-hs/llvm/CmmLlvmToBitcode.hs",
+        "native-hs/llvm/MstgLlvmDriver.hs",
+        "docs/adr/0033-llvm-fastcc-without-ghccc.md"
+      ],
+      "invariants": ["INV-QUAL-002", "ADR-0033"],
+      "status": "SHIPPED"
+    },
+    {
+      "id": "MOD-018",
+      "subsystem": "LLVM Bitcode & GOT",
+      "feature": "Post-TNTC Split Info Tables & GOT-Indexed InfoId Dispatch",
+      "summary": "Abolishes Tables-Next-To-Code (TNTC) in favor of packed 64-bit closure headers (infoId << 32 | conTag << 8 | kind), pure-instruction .text, __ghc_entry_got[infoId] indirect entry, and cold .rodata __ghc_info_table[infoId].",
+      "impact": "XOM, ARM64 PAC/BTI, Windows CFG, Thumb-2, and Mach-O -dead_strip clean; enables < 0.5 ms atomic 8-byte GOT hot-swap and DAP breakpoints.",
+      "paths": [
+        "native-hs/codegen/GotInfoLayout.hs",
+        "native-hs/codegen/GotInfoLlvmEmitter.hs",
+        "native-hs/codegen/GotInfoMachOPatcher.hs",
+        "docs/architecture/LLVM-BITCODE-AND-POST-STG-BACKEND-PLAN.md"
+      ],
+      "invariants": ["INV-QUAL-002"],
+      "status": "SHIPPED"
+    },
+    {
+      "id": "MOD-019",
+      "subsystem": "Direct Native NCG & Images",
+      "feature": "Direct Mach-O, ELF64, PE32+ & ELF32 Binary Image Writers (Zero as/ld)",
+      "summary": "Pure-Haskell CodeAtom.linkReachable linker and direct executable/object writers emitting Mach-O (with ad-hoc codesign), ELF64, PE32+, ELF32, and DWARFv5 debug/unwind sections without external as or ld subprocesses.",
+      "impact": "Zero temp .s/.o files, built-in reachable-DAG dead-code elimination, and cross-platform native binary emission from any host.",
+      "paths": [
+        "native-hs/codegen/CodeAtom.hs",
+        "native-hs/codegen/MachOWriter.hs",
+        "native-hs/codegen/ElfWriter.hs",
+        "native-hs/codegen/PeCoffWriter.hs",
+        "native-hs/codegen/Elf32Writer.hs",
+        "native-hs/codegen/DirectNativeCasStore.hs",
+        "native-hs/codegen/ImageWriterDwarfDebug.hs",
+        "native-hs/codegen/ImageWriterCodesign.hs"
+      ],
+      "invariants": ["INV-COMP-006", "INV-QUAL-002"],
+      "status": "SHIPPED"
+    },
+    {
+      "id": "MOD-020",
+      "subsystem": "Direct Native NCG & Images",
+      "feature": "Multi-ISA Native Codegen Hardening (AArch64, x86_64, RISC-V, ARM32, PPC64, s390x)",
+      "summary": "Direct binary instruction encoders and NCG lowering covering AArch64 (PAC/BTI, frame/unwind), x86_64, RISC-V 64, ARM32/Thumb-2, PowerPC64 ELFv2, and s390x with simulator oracles and external readobj/codesign verification.",
+      "impact": "Broad 64-bit and 32-bit ISA coverage under one pure-Haskell CodeAtom pipeline.",
+      "paths": [
+        "native-hs/codegen/AArch64NcgPacBti.hs",
+        "native-hs/codegen/AArch64NcgFrame.hs",
+        "native-hs/codegen/X86_64ImageEmit.hs",
+        "native-hs/codegen/Rv64ElfEmit.hs",
+        "native-hs/codegen/Arm32CodeGen.hs",
+        "native-hs/codegen/Ppc64Elf64Writer.hs",
+        "native-hs/codegen/S390xElf64Writer.hs"
+      ],
+      "invariants": ["INV-QUAL-002", "INV-QUAL-004"],
+      "status": "SHIPPED"
+    },
+    {
+      "id": "MOD-021",
+      "subsystem": "CoreCLR 10 & WasmGC",
+      "feature": "Pure-Haskell CoreCLR 10 ECMA-335 CIL Emitter & NativeAOT Pipeline",
+      "summary": "Lowers MSTG/JSTG directly to verified ECMA-335 .dll assemblies (CilDllWriter.hs, JstgToCil.hs, GhcClrRtsGen.hs) with ARM64 Volatile.Write publication barriers and NativeAOT ilc pipeline integration.",
+      "impact": "Runs Haskell natively on .NET 10 RyuJIT and NativeAOT without dotnet/csc compile-time dependencies.",
+      "paths": [
+        "native-hs/clr/CilDllWriter.hs",
+        "native-hs/clr/JstgToCil.hs",
+        "native-hs/clr/GhcClrRtsGen.hs",
+        "native-hs/clr/PeCliVerifier.hs",
+        "native-hs/clr/ClrIlcPipeline.hs"
+      ],
+      "invariants": ["INV-COMP-001", "INV-QUAL-002"],
+      "status": "QUALIFYING"
+    },
+    {
+      "id": "MOD-022",
+      "subsystem": "CoreCLR 10 & WasmGC",
+      "feature": "WasmGC Binary Emitter & Zero-Table externref Host-VM FFI (ADR-0032)",
+      "summary": "Emits WasmGC struct/array GC bytecode directly from MSTG with unified managed Host-VM FFI (HostVmFfiAst) and zero-table JavaScript externref interop verified by wasmtime compile.",
+      "impact": "Managed-GC WebAssembly compilation sharing the exact MSTG 3.0 middle-end with JVM and CLR.",
+      "paths": [
+        "native-hs/wasmgc/MstgToWasmGc.hs",
+        "native-hs/wasmgc/WasmGcBinaryWriter.hs",
+        "native-hs/wasmgc/WasmGcJsFfiLower.hs",
+        "native-hs/wasmgc/WasmGcExnDispatch.hs",
+        "native-hs/codegen/HostVmFfiAst.hs",
+        "docs/adr/0032-managed-host-vm-ffi.md"
+      ],
+      "invariants": ["INV-QUAL-002", "ADR-0032"],
+      "status": "QUALIFYING"
+    },
+    {
+      "id": "MOD-023",
+      "subsystem": "ghcd Daemon (LSP/DAP/MCP)",
+      "feature": "Resident Single-Engine Daemon (ghcd --lsp / --dap / --mcp)",
+      "summary": "One warm process owns the (H_sig, H_sem, H_mstg) store and .pkg-cas mmap, serving batch CLI (ghc --diagnostics=json), LSP 3.17 (zero .hie/hiedb), zero-deopt lazy/time-travel DAP (DapRuntimeGate), and agent-native MCP with speculative zero-disk WorkspaceEpoch overlays.",
+      "impact": "Eliminates multi-GB HLS state duplication, JDWP whole-JVM deoptimization, and stateless agent bash-fork churn.",
+      "paths": [
+        "native-hs/ghcd/GhcdMain.hs",
+        "native-hs/ghcd/LspServer.hs",
+        "native-hs/ghcd/GhcdDapEngine.hs",
+        "native-hs/ghcd/DapRuntimeGate.hs",
+        "native-hs/ghcd/GhcdMcpMain.hs",
+        "native-hs/ghcd/GhcdMcpEpoch.hs",
+        "native-hs/ghcd/GhcDiagnosticsJson.hs",
+        "jvm/rts/src/ghcjvm/rts/DapRuntimeGate.java"
+      ],
+      "invariants": ["INV-COMP-006", "INV-HEAP-002", "ADR-0019"],
+      "status": "SHIPPED"
+    },
+    {
+      "id": "MOD-024",
+      "subsystem": "CCS & JFR Profiling",
+      "feature": "Cost-Centre Stacks (CCS), -prof Ways & Causal Laziness JFR Telemetry",
+      "summary": "Stores lexicalCostCenterId on static Info descriptors (0 bytes per heap Thunk/Con), tracks Fiber.currentCostCenterId and activeThunkUpdateDepth across ThunkUpdate/Catch/Prompt frames, and emits C2-folded JFR ThunkForceEvent and SpaceLeakDetectedEvent diagnostics.",
+      "impact": "Attributes laziness leaks to both lexical producer and forcing consumer at < 1% off-path overhead.",
+      "paths": [
+        "jvm/rts/src/ghcjvm/rts/CostCentreStack.java",
+        "jvm/rts/src/ghcjvm/rts/CausalJfrTelemetry.java",
+        "jvm/compiler/src/ghcjvm/compiler/driver/CcsProfPhaseHook.java"
+      ],
+      "invariants": ["INV-STACK-002", "INV-HEAP-001"],
+      "status": "SHIPPED"
+    },
+    {
+      "id": "MOD-025",
+      "subsystem": "ArtifactABI & Reproducibility",
+      "feature": "Four-Layer Self-Describing ArtifactABI Stamps & Cross-Rebuild Reuse",
+      "summary": "Splits ABI identity into abiWireSchemaHash, abiCallingAndClosureHash, abiRtsAndPrimopHash, and abiExportedInterfaceHash plus TargetProfileId and non-invalidating BackendPassEpoch (--reuse-abi / --regen-codegen).",
+      "impact": "Eliminates whole-world rebuilds when compiler binaries change without ABI changes; regenerates only CodeAtoms on pass-epoch bumps.",
+      "paths": [
+        "native-hs/mstg/ArtifactAbi.hs",
+        "native-hs/mstg/AbiReusePlanner.hs"
+      ],
+      "invariants": ["INV-COMP-003", "I-063"],
+      "status": "SHIPPED"
+    },
+    {
+      "id": "MOD-026",
+      "subsystem": "Upstream Testsuite & Oracles",
+      "feature": "Identical Upstream runtests.py target_wrapper & 10,796-Test Pixel Matrix",
+      "summary": "Drives unmodified upstream GHC 9.14 testsuite/ through runtests.py --config target_wrapper across all canonical variants, recording per-test longitudinal pixel status with pinned catalog_sha256.",
+      "impact": "Direct apples-to-apples compatibility measurement against Stock GHC 9.14 across 10,796 tests.",
+      "paths": [
+        "scripts/run_upstream_runtests.py",
+        "scripts/testsuite_pixel_matrix.py",
+        "docs/reports/testsuite-pixel-normal.json"
+      ],
+      "invariants": ["INV-TEST-001", "INV-TEST-003"],
+      "status": "QUALIFYING"
+    },
+    {
+      "id": "MOD-027",
+      "subsystem": "Upstream Testsuite & Oracles",
+      "feature": "INV-TEST-004 Same-Source Benchmark Provenance & Anomaly Auditor (A1-A7)",
+      "summary": "Enforces SHA-256 identical .hs source provenance, byte-identical stdout, seeded-input canary checks, and automated anomaly auditing (A1-A7) rejecting hand-coded target benchmark kernels from dashboard ingestion.",
+      "impact": "Guarantees every head-to-head performance ratio compares genuine end-to-end compilation of the same Haskell source.",
+      "paths": [
+        "scripts/ingest_wave_results.py",
+        "scripts/audit_perf_dashboard.py",
+        "scripts/perf_dashboard.py",
+        "docs/reports/perf-history.json"
+      ],
+      "invariants": ["INV-TEST-001", "INV-TEST-002", "INV-TEST-004"],
+      "status": "SHIPPED"
+    },
+    {
+      "id": "MOD-028",
+      "subsystem": "Distribution & Tooling",
+      "feature": "Flag-Sprawl Governance & Standalone Toolchain Cleanup",
+      "summary": "Tracks all 383 flags/env/sysprops in flag-sprawl-registry.json (46 keep-user, 80 keep-diagnostic, 42 retire-commit-default, 215 retire-dead) and actively progresses multi-platform release packaging (.deb/APT, .rpm/DNF, ghcup, Nix/OCI) and Alpha.1 liblink cleanup.",
+      "impact": "Prevents experimental flag accretion while moving release-distribution (75% prod) and flagship-apps (10% full upstream across 9 apps; 10/10 probes done) toward production.",
+      "paths": [
+        "docs/reports/flag-sprawl-registry.json",
+        "docs/reports/flagship-apps-status.json",
+        "scripts/verify_release_pipeline.py",
+        "scripts/run_flagship_apps_matrix.py",
+        "scripts/run_stackage_matrix.py"
+      ],
+      "invariants": ["INV-QUAL-006", "INV-TEST-005"],
+      "status": "IN_PROGRESS"
+    },
+    {
+      "id": "MOD-029",
+      "subsystem": "Dashboard Cockpit",
+      "feature": "Unified 7-Page Self-Contained HTML Cockpit & Fail-Closed Consistency Gate",
+      "summary": "Standardized light/dark cockpit chrome (dashboard_chrome.py), canonical variant registry (compiler_variants.py), external node --check JS validation (check_dashboard_js.py), and cross-panel consistency auditing (check_all_dashboards.py).",
+      "impact": "Zero external CDN dependencies, mechanical prevention of template/JS/math regressions, and honest track reporting.",
+      "paths": [
+        "scripts/dashboard_chrome.py",
+        "scripts/compiler_variants.py",
+        "scripts/check_dashboard_js.py",
+        "scripts/check_all_dashboards.py",
+        "scripts/refresh_all_dashboards.py",
+        "scripts/render_project_dashboard.py",
+        "scripts/render_estimation_dashboard.py",
+        "scripts/render_flagship_dashboard.py",
+        "scripts/render_stackage_dashboard.py"
+      ],
+      "invariants": ["INV-TEST-005", "INV-QUAL-002"],
+      "status": "SHIPPED"
+    },
+    {
+      "id": "MOD-030",
+      "subsystem": "Frontend & CPP",
+      "feature": "Dependent Haskell Add-On Track (Isolated Off master)",
+      "summary": "Experimental Dependent Haskell branch developed strictly off master to keep core stable-ghc-ng-9.14 compatibility and upstream rebase surface clean.",
+      "impact": "Zero risk to stable-ghc-ng-9.14 release stability while preserving forward research velocity.",
+      "paths": [
+        "docs/reports/project-tracks.json"
+      ],
+      "invariants": ["INV-COMP-003", "INV-TEST-005"],
+      "status": "ISOLATED"
+    }
+  ]
+}

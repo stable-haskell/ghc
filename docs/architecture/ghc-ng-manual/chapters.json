@@ -1,0 +1,87 @@
+{
+  "schema_version": 1,
+  "title": "GHC-NG (stable-ghc-ng-9.14) Technical Manual",
+  "subtitle": "Source-grounded architecture, complete modifications registry, multi-target codegen, and verification reference",
+  "chapters": [
+    {
+      "id": "ch00",
+      "num": 0,
+      "short_title": "Overview & Variants",
+      "title": "Executive Overview & Canonical Variant Taxonomy",
+      "file": "ch00-overview.md",
+      "summary": "Lineage from upstream ghc-9.14 through stable-ghc-9.14 to stable-ghc-ng-9.14, the cross-compiler principle, the 8 canonical variants, and end-to-end pipeline comparison."
+    },
+    {
+      "id": "ch01",
+      "num": 1,
+      "short_title": "Modifications Registry",
+      "title": "Complete Registry of All Modifications & Added Features",
+      "file": "ch01-registry.md",
+      "summary": "Exhaustive, filterable inventory of every compiler, runtime, backend, daemon, verification, and tooling modification relative to stock GHC 9.14."
+    },
+    {
+      "id": "ch02",
+      "num": 2,
+      "short_title": "Warm Frontend & Zero-I/O",
+      "title": "Warm Frontend, Zero-Temp-File Pipeline, NativeHsCpp & mmap .pkg-cas",
+      "file": "ch02-frontend-zero-io.md",
+      "summary": "Eliminating Finder syscall storms, cc -E subprocesses, /tmp sprawl, -dynamic-too double compilation, and eager .hi deserialization."
+    },
+    {
+      "id": "ch03",
+      "num": 3,
+      "short_title": "DeclSCC & Two-Tier CAS",
+      "title": "Declaration-Level SCCs (DeclSCC) & Two-Tier Content-Addressed Compilation",
+      "file": "ch03-declscc-cas.md",
+      "summary": "Stable SymId vs H_sig vs H_sem vs H_mstg hashing, .hs-boot-free mutual recursion, -j1 == -j8 UniqSupply determinism, and .pkg-cas v1/v2 distributed CAS."
+    },
+    {
+      "id": "ch04",
+      "num": 4,
+      "short_title": "PureTH (Zero iserv)",
+      "title": "PureTH: Hermetic IO-Free Template Haskell (Zero iserv)",
+      "file": "ch04-pureth.md",
+      "summary": "In-process BCOv2 evaluation of pure Template Haskell splices, fail-closed impurity gating, CAS splice caching, and explicit IO-TH boundaries."
+    },
+    {
+      "id": "ch05",
+      "num": 5,
+      "short_title": "Resumable IRs & MSTG 3.0",
+      "title": "Resumable IRs (Freeze/Thaw) & MSTG 3.0 Optimization Pipeline",
+      "file": "ch05-resumable-mstg.md",
+      "summary": "Lossless dual binary/textual IR serialization, seam linters, why MSTG 3.0 replaces Cmm as the managed/multi-target hub, and general-purpose optimization waves."
+    },
+    {
+      "id": "ch06",
+      "num": 6,
+      "short_title": "JVM Codegen & RTS",
+      "title": "Codegen Deep Dive: JVM Bytecode & Explicit-Stack RTS (ghcjvm.rts.*)",
+      "file": "ch06-jvm-codegen-rts.md",
+      "summary": "Explicit Fiber stack, bounded direct-call accelerators, ADR-0013 lock-free VarHandle thunks & throwTo revert, weak hidden classes, JDK FFM, and Temurin vs GraalVM."
+    },
+    {
+      "id": "ch07",
+      "num": 7,
+      "short_title": "Multi-Target Codegen",
+      "title": "Multi-Target Codegen: LLVM .bc, Direct Native NCG/Images, CoreCLR 10 & WasmGC",
+      "file": "ch07-multitarget-codegen.md",
+      "summary": "Pure-Haskell binary LLVM bitcode, post-TNTC GOT info tables, direct Mach-O/ELF/PE writers across 6 ISAs, CoreCLR 10 CIL, and zero-table WasmGC externref FFI."
+    },
+    {
+      "id": "ch08",
+      "num": 8,
+      "short_title": "ghcd & Causal JFR",
+      "title": "Resident Single-Engine Daemon (ghcd --lsp / --dap / --mcp) & Causal Laziness Profiling",
+      "file": "ch08-ghcd-profiling.md",
+      "summary": "Single resident engine serving CLI, LSP 3.17, zero-deopt lazy DAP, and agent-native MCP, paired with zero-byte-per-thunk CCS + JFR producer/consumer attribution."
+    },
+    {
+      "id": "ch09",
+      "num": 9,
+      "short_title": "Verification & Impact",
+      "title": "Verification, Differential Oracles & Measured Impact",
+      "file": "ch09-verification.md",
+      "summary": "Upstream runtests.py target_wrapper, INV-TEST-004 same-source benchmarking, INV-QUAL-007 test triads, INV-TEST-005 skeptical audits, and live measured results."
+    }
+  ]
+}
