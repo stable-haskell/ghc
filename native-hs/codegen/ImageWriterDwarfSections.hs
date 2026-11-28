@@ -129,11 +129,13 @@ module ImageWriterDwarfSections
   , auditDebugInfo
   , emitDebugRnglists
   , auditDebugRnglists
+  , fixedCompDirToken
+  , canonicalCompDir
   ) where
 
 import qualified Data.ByteString as B
 import Data.Bits ((.&.), (.|.), shiftL, shiftR)
-import Data.List (sort)
+import Data.List (isPrefixOf, sort)
 import Data.Word (Word8, Word16, Word32, Word64)
 
 -- ------------------------------------------------------------ constants
@@ -177,6 +179,32 @@ dwRleOffsetPair = 0x04
 -- | @DW_RLE_base_address@; See Note [DWARF5 range lists].
 dwRleBaseAddress :: Word8
 dwRleBaseAddress = 0x05
+
+-- | The fixed @DW_AT_comp_dir@ token replacing every host temporary
+-- workdir prefix, so @/tmp/dir-A@ and @/tmp/dir-B@ stage identical
+-- @.debug_info@ bytes. The archive bundle contract
+-- (DeterministicArchive) pins the same token for every path recorded
+-- next to a reproducible bundle.
+fixedCompDirToken :: B.ByteString
+fixedCompDirToken = B.pack (map (fromIntegral . fromEnum) "/build/jvm-ghc")
+
+-- | Canonicalize a host work directory for @DW_AT_comp_dir@: when
+-- @path@ lies under the staging @root@, the root prefix is replaced
+-- with 'fixedCompDirToken'; any other path passes through unchanged.
+-- Total and deterministic; refuses empty or non-printable-ASCII
+-- results so a caller can never seal a host leak by accident.
+canonicalCompDir :: FilePath -> FilePath -> Either String B.ByteString
+canonicalCompDir root path = do
+  let scrubbed
+        | null root = path
+        | path == root = "/build/jvm-ghc"
+        | (root ++ "/") `isPrefixOf` path = "/build/jvm-ghc" ++ drop (length root) path
+        | otherwise = path
+  if null scrubbed
+    then Left "compdir: empty compilation directory"
+    else Right ()
+  mapM_ (\c -> if fromEnum c >= 0x20 && fromEnum c <= 0x7E then Right () else Left "compdir: directory outside printable ASCII") scrubbed
+  Right (B.pack (map (fromIntegral . fromEnum) scrubbed))
 
 -- ------------------------------------------------------------ reports
 
