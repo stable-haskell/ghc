@@ -342,6 +342,19 @@ public final class KnownHofSpecializePass implements JstgPass {
       appendedLastRound = true;
       changed = true;
     }
+    if (appendedLastRound && changed) {
+      // Clones appended by the final executed round land after that
+      // round's sweep, so without this the MAX_ROUNDS exit leaves them
+      // unswept: stale free entries survive into LambdaLift/Codegen,
+      // which then fail closed on the uncaptured function value (for
+      // example the Read.skip worker of codeGen/should_run T10245).
+      // The sweep is exact and identity-stable, so documents that need
+      // no repair stay byte-identical.
+      List<Item> recaptured = repairLocalCapture(ctx, items);
+      if (recaptured != items) {
+        items = recaptured;
+      }
+    }
     unit = null;
     module = null;
     taken = null;
