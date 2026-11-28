@@ -275,9 +275,11 @@
         "perf-unwind: exception-catch-unwind below 2.0x with O(1) unwind (est 30m / actual 22m, 2026-11-27)",
         "p2-case-var-alias-fold: PeepholeLicmPass case-var-alias-fold + P2 bytestring/carry/bytearray triad 13/13 (est 30m / actual 24m, 2026-11-28)",
         "p2-bignum-ffi-remediation: BigNatOps ShowScratch 72-limb rent + ForeignPtrOps/UnsafeFfiFastPath 45/45 + 13/13 (est 45m / actual 33m, 2026-11-28)",
-        "p2-hof-capture-repair: KnownHofSpecializePass capture-list repair sweep (e428739bf, est 40m / actual 40m, 2026-11-28)"
+        "p2-hof-capture-repair: KnownHofSpecializePass capture-list repair sweep (e428739bf, est 40m / actual 40m, 2026-11-28)",
+        "perf-tier5: Tier-5 macro unlock differential smoke + -threaded passthrough + triad (18300eef6, est 120m / actual 108m, 2026-11-28)",
+        "p2-conc-unwind-perf: Fiber park/cancel cold-arm outlines for conc-unwind regressions (39893e50a, est 35m / actual 58m, 2026-11-28)"
       ],
-      "engine_pct": 94,
+      "engine_pct": 96,
       "evidence": "dynamic: enriched live from docs/reports/perf-history.json",
       "id": "jvm-performance",
       "invariants": [
@@ -294,17 +296,9 @@
           "title": "Wave 41 Round-2 iso-w41-01/05 promotion",
           "resource_class": "H",
           "est_min": 90
-        },
-        {
-          "dep": "perf-w41-promo",
-          "id": "perf-tier5",
-          "state": "DEP_GATED",
-          "title": "Unlock Tier-5 macro-benchmarks",
-          "resource_class": "H",
-          "est_min": 120
         }
       ],
-      "prod_pct": 80,
+      "prod_pct": 86,
       "sources": [
         "benchmarks/suite",
         "docs/reports/perf-history.json",
@@ -336,7 +330,8 @@
         "pixel-o2-ingest: darwin-3 jvm-temurin --way O2 10,796-test run (7b48a7069a, 1,225 timeouts eliminated) reconciled onto 79bf0d49 catalog (est 30m / actual 22m, 2026-11-28)",
         "pixel-constructor-spec-scope: ConstructorSpecializePass refcounted analyzer Scope (codeGen massive_array 104s->0.6s) (est 25m / actual 10m, 2026-11-28)",
         "pixel-backpack-fail-lane: classify _fail-lane Backpack refusal as FAIL:COMPILE, 56 cells fixed (est 45m / actual 38m, 2026-11-28)",
-        "pixel-typecheck-reachable: link-lane reachable-emission WIP + entry-refusal fail-safe (est 30m / actual 27m, 2026-11-28)"
+        "pixel-typecheck-reachable: link-lane reachable-emission WIP + entry-refusal fail-safe (est 30m / actual 27m, 2026-11-28)",
+        "p3-o2-codegen-c-inputs: O2 codeGen C-inputs refusal across 12 C-companion rows + 15/15 triad (a9302e6, est 45m / actual 42m, 2026-11-28)"
       ],
       "engine_pct": 99,
       "evidence": "dynamic: enriched live from docs/reports/testsuite-pixel-normal.json",
@@ -365,7 +360,7 @@
           "dep": "none"
         }
       ],
-      "prod_pct": 92,
+      "prod_pct": 93,
       "sources": [
         "docs/reports/testsuite-pixel-normal.json",
         "docs/reports/testsuite-pixel-normal.html",

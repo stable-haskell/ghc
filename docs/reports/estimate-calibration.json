@@ -910,6 +910,45 @@
       "started_at": "2026-11-28T09:22:28+09:00",
       "status": "completed",
       "track_id": "qual-consolidation"
+    },
+    {
+      "actual_min": 108,
+      "completed_at": "2026-11-28T09:52:12+09:00",
+      "delta_min": -12,
+      "est_min": 120,
+      "notes": "Tier-5 macro unlock + -threaded passthrough (18300eef6)",
+      "ratio": 0.9,
+      "resource_class": "L",
+      "slice_id": "perf-tier5",
+      "started_at": "2026-11-28T07:50:00+09:00",
+      "status": "completed",
+      "track_id": "jvm-performance"
+    },
+    {
+      "actual_min": 58,
+      "completed_at": "2026-11-28T10:20:30+09:00",
+      "delta_min": 23,
+      "est_min": 35,
+      "notes": "Fiber park/cancel cold-arm outlines for conc-unwind (39893e50a)",
+      "ratio": 1.66,
+      "resource_class": "M",
+      "slice_id": "p2-conc-unwind-perf",
+      "started_at": "2026-11-28T09:22:28+09:00",
+      "status": "completed",
+      "track_id": "jvm-performance"
+    },
+    {
+      "actual_min": 42,
+      "completed_at": "2026-11-28T11:08:51+09:00",
+      "delta_min": -3,
+      "est_min": 45,
+      "notes": "O2 codeGen C-inputs refusal + triad 15/15 (a9302e6)",
+      "ratio": 0.93,
+      "resource_class": "M",
+      "slice_id": "p3-o2-codegen-c-inputs",
+      "started_at": "2026-11-28T10:10:31+09:00",
+      "status": "completed",
+      "track_id": "testsuite-pixel"
     }
   ],
   "schema": "estimate-calibration.v1"
