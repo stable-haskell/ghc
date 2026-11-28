@@ -569,11 +569,72 @@ class ToolchainReportTests(unittest.TestCase):
         for tool, state in sorted(versions.items()):
             with self.subTest(tool=tool):
                 self.assertTrue(state)
-        # dotnet absence is the honest reason CLR legs cannot execute
-        # here; it must be recorded, never silently ignored.
-        self.assertIsNone(which("dotnet"),
-                          msg="dotnet present: CLR execution legs would "
-                          "run live instead of closing as host gaps")
+        if which("dotnet") is None:
+            # No-dotnet host (the documented S10 assumption): dotnet
+            # absence is the honest reason CLR legs cannot execute
+            # here; it must be recorded, never silently ignored.
+            return
+        # dotnet present (e.g. the nix devshell): the suite must not
+        # pretend CLR legs are host gaps. Drive one real CLR cell
+        # through the runner's own run_cell path and assert the
+        # honest-close contract below.
+        self.live_clr_attempt("tier1", "collatz", {"starts": 10000})
+
+    def live_clr_attempt(self, tier: str, bench: str,
+                         params: dict[str, int]) -> None:
+        # Regression for the CLR member-signature repair: the
+        # 'Console.Out'/'Console.Error' and 'StringBuilder.Append'
+        # member references declared an 'Object' return type, so live
+        # execution died at member resolution
+        # ('MissingMethodException'). The references now carry the
+        # exact framework signatures; execution is genuinely
+        # attempted and the cell either pairs byte-identically (the
+        # emitter is fully repaired) or closes honestly with the
+        # runtime reason named. Either way nothing is fabricated.
+        ghc = which("ghc")
+        if ghc is None:
+            self.skipTest("CLR attempt needs ghc on PATH")
+        assert ghc is not None
+        libdir = ghc_libdir(ghc)
+        if libdir is None:
+            self.skipTest("cannot determine ghc libdir")
+        self.assertTrue(COMPILER.is_file(),
+                        msg=f"missing compiler binary: {COMPILER}")
+        source = SUITE_DIR / tier / bench / "Main.hs"
+        self.assertTrue(source.is_file(),
+                        msg=f"missing canonical source: {source}")
+        cell = {"benchmark": bench, "variant": "default", "tier": tier,
+                "source": str(source), "parameters": dict(params)}
+        args = make_args(ghc=ghc, libdir=libdir)
+        with tempfile.TemporaryDirectory(prefix=f"canon-s10-clr-{bench}-") as tmp:
+            record = cmb.run_cell(cell, "clr", args,  # type: ignore[arg-type]
+                                  HARNESS_DIR, SUITE_DIR, Path(tmp))
+        status = record.get("status")
+        if status == cmb.STATUS_PAIRED:
+            self.assertEqual(record.get("verdict"), cmb.VERDICT_OK)
+            self.assertTrue(record.get("same_argv"))
+            self.assertTrue(record.get("stdout_byte_identical"))
+            self.assertTrue(record.get("seeded_canary_passed"),
+                            msg="canary failed: "
+                            f"{record.get('seeded_canary_note')}")
+            self.assertGreater(record.get("native_ms", 0), 0)
+            self.assertGreater(record.get("target_ms", 0), 0)
+            return
+        # Fail-closed branch: execution was attempted live and the
+        # runtime refused. Only the executed-phase honest close is
+        # accepted -- never a compile refusal, a mismatch, or a
+        # paired verdict -- with the reason recorded and zero
+        # paired ratios or timings.
+        self.assertEqual(status, cmb.STATUS_TARGET_EXEC_FAILED,
+                         msg=f"{bench} closed unexpectedly: "
+                         f"{status}: {record.get('note')}")
+        self.assertEqual(record.get("verdict"), cmb.VERDICT_COMPILE_ERROR)
+        note = record.get("note", "")
+        self.assertTrue(note, msg="honest close must name its reason")
+        self.assertNotIn("MissingMethodException", note,
+                         msg="member-signature regression: " + note[:500])
+        self.assertNotIn("ratio_target_over_native", record)
+        self.assertNotIn("target_ms", record)
 
 
 if __name__ == "__main__":
