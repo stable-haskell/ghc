@@ -3,13 +3,14 @@
 # Copyright (c) 2026 Moritz Angermann, zw3rk pte. ltd.
 """Thin compiler/config seam for the exact pinned upstream GHC harness.
 
-Initial profile: JVM64/Java25, normal compile_and_run, compiler_always_flags
-['-O0']. This is a target-specific recipe, NOT the native mk/test.mk lint
-recipe. Supplied flags are never discarded: supported options are passed to
-the installed native CLI; all others refuse before exec. --make denotes that
-CLI's existing fresh whole-source/module load and link, not native object
+Initial profile: JVM64/Java25, normal/opt/O2 compile_and_run, per-way
+compiler_always_flags default (normal -O0, opt -O1, O2 -O2). This is a
+target-specific recipe, NOT the native mk/test.mk lint recipe. Supplied
+flags are never discarded: supported options are passed to the installed
+native CLI; all others refuse before exec. --make denotes that CLI's
+existing fresh whole-source/module load and link, not native object
 generation. Exact -O0/-O1/-O2 preserve their order and repeats, so original
-per-test options follow the explicit default -O0. O2 forwarding is source
+per-test options follow the explicit default flag. O2 forwarding is source
 support; activation requires the selected native cohort's original-source
 native/JAR qualification. No O2 compatibility result is implied here.
 Exact -v0 and -dcore-lint/-dstg-lint/-dcmm-lint reach the qualified native CLI
@@ -17,6 +18,15 @@ unchanged. The lint options check GHC's producer/oracle-native
 stages; Cmm lint does not validate JVM lowering. -c, package queries, other
 diagnostics and RTS flags remain unsupported. There is no quiet-output filter
 or alternate compiler pipeline; the default recipe remains normal/-O0.
+
+Harness variants: temurin-jar/graal-jar run JVM bytecode under the target
+wrapper; ghc-ng-ncg/ghc-ng-llvm/temurin-ncg/temurin-llvm are native-cross
+routes running test executables directly. GHC_JVM_TEST_VARIANT selects one;
+when unset the legacy JVM jar recipe applies unchanged. No executable is
+run by queries or JVM configuration; the native-cross route alone probes
+ONLY the caller-bound installed binary (--numeric-version/--info, bounded
+argv, no shell) and never checkout build guards (no inplace/hadrian/cabal
+paths are consulted anywhere).
 
 GHC_JVM_TEST_COMPILER selects one absolute installed bin/jvm-unknown-java25-ghc.
 Metadata checks bind that prefix's frontend/profile and recorded JDK, including
@@ -44,6 +54,7 @@ import os
 import re
 import shlex
 import signal
+import subprocess
 import sys
 from dataclasses import dataclass
 from pathlib import Path
@@ -54,12 +65,31 @@ PINNED_REV = '2c2ebfa8a18a017f023d3681efc98e6731281abd'
 GHC_CONFIG_SHA256 = 'ebcd7e709f6efe0cf149d7fd36fa8a99f4aa3763fd3b28a4015b391c6582ed08'
 COMPILER_ENV = 'GHC_JVM_TEST_COMPILER'
 PROFILE_ENV = 'GHC_JVM_TEST_COMPILER_PROFILE'
+VARIANT_ENV = 'GHC_JVM_TEST_VARIANT'
 LEASE_ENV = 'GHC_JVM_NATIVE_PLAN_LEASED'
 INSTALLED_COMMAND_ENV = 'GHC_JVM_DEMO_CMD'
 COMPILER_NAME = 'jvm-unknown-java25-ghc'
 SANDBOX = '/usr/bin/sandbox-exec'
 MAX_METADATA = 1048576
+MAX_PROBE_BYTES = 65536
+PROBE_TIMEOUT_SECONDS = 60
 TARGET = 'jvm-unknown-java25'
+
+# Upstream way vocabulary for this seam: normal (-O0), opt (-O1), O2 (-O2).
+# optasm names emitted native assembly and is refused on managed/JVM routes
+# with guidance to use opt (mirrors run_upstream_runtests.check_way_for_target).
+HARNESS_WAYS = {'normal': '-O0', 'opt': '-O1', 'O2': '-O2'}
+
+# Harness variant keys: jar backends run under the target wrapper, native
+# backends execute test binaries directly (mirrors the canonical 8-variant
+# registry in scripts/compiler_variants.py; only these six go through this
+# seam, stock/stock-stable-ghc stay on their own native drivers).
+JAR_BACKEND_VARIANTS = frozenset({'temurin-jar', 'graal-jar'})
+NATIVE_BACKEND_VARIANTS = frozenset({'ghc-ng-ncg', 'ghc-ng-llvm',
+                                      'temurin-ncg', 'temurin-llvm'})
+HARNESS_VARIANTS = JAR_BACKEND_VARIANTS | NATIVE_BACKEND_VARIANTS
+NATIVE_BACKENDS = {'ghc-ng-ncg': 'ncg', 'ghc-ng-llvm': 'llvm',
+                   'temurin-ncg': 'ncg', 'temurin-llvm': 'llvm'}
 
 
 class AdapterError(ValueError):
@@ -77,6 +107,69 @@ class InstalledTarget:
     java_version: str
     jdk_vendor: str = 'unknown'
     jdk_variant: str = 'host-jdk'
+    harness_variant: str = ''
+    backend: str = 'jar'
+
+
+@dataclass(frozen=True)
+class NativeTarget:
+    """Bound native-cross compiler for the ghc-ng-*/temurin-ncg/llvm routes.
+
+    No JVM/JDK binding: test executables run directly under outer admission
+    without the target wrapper. Facts below come ONLY from probing the
+    caller-bound installed binary; checkout build guards are never consulted.
+    """
+    compiler: Path
+    prefix: Path
+    ghc_version: str
+    compiler_sha256: str
+    harness_variant: str
+    backend: str
+    platform: str
+    os_name: str
+    arch: str
+    wordsize: str
+    libdir: str
+
+
+def parse_way(raw: object) -> str:
+    """Validate one harness way token (normal/opt/O2); refuse the rest.
+
+    optasm implies emitted native assembly and is refused on this seam with
+    guidance to use opt (-O1). Anything else fails closed with the accepted
+    vocabulary. Returns the way unchanged.
+    """
+    if raw == 'optasm':
+        raise AdapterError('stale --way optasm on this seam: use --way=opt '
+                           '(-O1) instead (optasm implies emitted native assembly)')
+    if not isinstance(raw, str) or raw not in HARNESS_WAYS:
+        raise AdapterError('unsupported --way %r: expected one of %s'
+                           % (raw, ', '.join(sorted(HARNESS_WAYS))))
+    return raw
+
+
+def select_variant(environ: Mapping[str, str]) -> str:
+    """Validate the harness variant selection; '' keeps the legacy recipe.
+
+    '' (unset) preserves the historical JVM jar behavior byte for byte.
+    Explicit keys must name one of HARNESS_VARIANTS. Returns the key or ''.
+    """
+    raw = environ.get(VARIANT_ENV, '')
+    if not raw:
+        return ''
+    if not isinstance(raw, str) or raw not in HARNESS_VARIANTS:
+        raise AdapterError('%s: unknown harness variant %r: expected one of %s'
+                           % (VARIANT_ENV, raw, ', '.join(sorted(HARNESS_VARIANTS))))
+    return raw
+
+
+def needs_target_wrapper_for_variant(variant: str) -> bool:
+    """True when the variant's test executables need the JVM launcher wrapper.
+
+    Legacy '' and jar backends run packaged JARs under the wrapper; native
+    backends execute test binaries directly with no wrapper indirection.
+    """
+    return variant not in NATIVE_BACKEND_VARIANTS
 
 
 def _absolute(raw: str, label: str) -> Path:
@@ -185,8 +278,11 @@ def _bind_boot_consumer(index: Path, raw: bytes, value: dict, frontend_sha: str)
         raise AdapterError('boot consumer producer/index/consumer/doc bindings do not match')
 
 
-def load_target(environ: Mapping[str, str]) -> InstalledTarget:
+def load_target(environ: Mapping[str, str]) -> InstalledTarget | NativeTarget:
     """Read-only structural/byte binding, not a runtime or install receipt."""
+    variant = select_variant(environ)
+    if variant in NATIVE_BACKEND_VARIANTS:
+        return load_native_target(environ, variant)
     compiler = _absolute(environ.get(COMPILER_ENV, ''), COMPILER_ENV)
     if compiler.name != COMPILER_NAME or compiler.parent.name != 'bin':
         raise AdapterError(f'{COMPILER_ENV}: need installed bin/{COMPILER_NAME}')
@@ -224,9 +320,75 @@ def load_target(environ: Mapping[str, str]) -> InstalledTarget:
     if not java.is_file() or not os.access(java, os.X_OK):
         raise AdapterError('recorded Java executable is unavailable')
     vendor, variant = jdk_vendor_variant(release)
+    selected = select_variant(environ)
+    if selected in JAR_BACKEND_VARIANTS and variant != {'temurin-jar': 'temurin',
+                                                        'graal-jar': 'graal'}[selected]:
+        raise AdapterError('harness variant %s needs a %s JDK install, not %s'
+                           % (selected, selected.split('-')[0], variant))
     return InstalledTarget(compiler, prefix, java_home, '9.14', _sha_file(compiler),
                            hashlib.sha256(raw).hexdigest(), versions[0],
-                           vendor, variant)
+                           vendor, variant, selected or '', 'jar')
+
+
+def _probe_native(compiler: Path) -> tuple[str, dict[str, str]]:
+    """Probe ONLY the caller-bound installed binary for version/facts.
+
+    Bounded argv, no shell, minimal environment, strict byte caps. Never
+    consults checkout paths (no inplace/hadrian/cabal); any failure,
+    ambiguity, or oversized output refuses. Returns (version, info pairs).
+    """
+    minimal = {'PATH': os.environ.get('PATH', '/usr/bin:/bin')}
+    try:
+        version = subprocess.run([str(compiler), '--numeric-version'],
+                                 capture_output=True, timeout=PROBE_TIMEOUT_SECONDS,
+                                 env=minimal, check=False)
+        info = subprocess.run([str(compiler), '--info'],
+                              capture_output=True, timeout=PROBE_TIMEOUT_SECONDS,
+                              env=minimal, check=False)
+    except (OSError, subprocess.SubprocessError) as error:
+        raise AdapterError('cannot probe native compiler %s: %s' % (compiler, error))
+    if version.returncode != 0 or info.returncode != 0:
+        raise AdapterError('native compiler probe refused by %s' % compiler)
+    if len(version.stdout) + len(info.stdout) > MAX_PROBE_BYTES:
+        raise AdapterError('native compiler probe output exceeds %d bytes' % MAX_PROBE_BYTES)
+    try:
+        text = version.stdout.decode('utf-8', errors='strict').strip()
+        pairs = dict(re.findall(r'\("([^"]+)"\s*,\s*"([^"]*)"\)', info.stdout.decode('utf-8', errors='strict')))
+    except UnicodeError as error:
+        raise AdapterError('native compiler probe is not strict UTF-8') from error
+    if re.fullmatch(r'9\.14(\.[0-9]+)?', text) is None:
+        raise AdapterError('native-cross route needs installed GHC 9.14, not %r' % text)
+    return text, pairs
+
+
+def load_native_target(environ: Mapping[str, str], variant: str) -> NativeTarget:
+    """Bind a native-cross install structurally, then probe the binary only."""
+    compiler = _absolute(environ.get(COMPILER_ENV, ''), COMPILER_ENV)
+    if compiler.parent.name != 'bin':
+        raise AdapterError(f'{COMPILER_ENV}: need an installed bin/<compiler> path')
+    prefix = compiler.parent.parent.resolve(strict=True)
+    compiler = prefix / 'bin' / compiler.name
+    if not compiler.is_file() or not os.access(compiler, os.X_OK):
+        raise AdapterError('installed native compiler is not executable')
+    with compiler.open('rb') as stream:
+        magic = stream.read(4)
+    if magic not in (b'\xcf\xfa\xed\xfe', b'\xfe\xed\xfa\xcf', b'\x7fELF'):
+        raise AdapterError('native-cross compiler must be a native executable, not a script')
+    version, pairs = _probe_native(compiler)
+    for key in ('Target platform', 'target os string', 'target arch string',
+                'target word size in bits', 'LibDir'):
+        if not pairs.get(key):
+            raise AdapterError('native compiler probe omits %r' % key)
+    wordsize = pairs['target word size in bits'].strip()
+    if wordsize not in ('32', '64'):
+        raise AdapterError('native compiler probe reports unsupported word size %r' % wordsize)
+    libdir = pairs['LibDir']
+    if not libdir or '\0' in libdir:
+        raise AdapterError('native compiler probe reports no LibDir')
+    return NativeTarget(compiler, prefix, version, _sha_file(compiler),
+                        variant, NATIVE_BACKENDS[variant], pairs['Target platform'],
+                        pairs['target os string'], pairs['target arch string'],
+                        wordsize, libdir)
 
 
 def jdk_vendor_variant(release_text: str) -> tuple[str, str]:
@@ -250,25 +412,66 @@ def jdk_vendor_variant(release_text: str) -> tuple[str, str]:
     return vendor, 'host-jdk'
 
 
-def query(option: str, target: InstalledTarget) -> str:
+def query(option: str, target: InstalledTarget | NativeTarget) -> str:
     if option == '--numeric-version':
         return target.ghc_version + '\n'
+    if isinstance(target, NativeTarget):
+        return _query_native(option, target)
     if option == '--version':
         return (f'GHC-JVM testsuite adapter, matching frontend GHC {target.ghc_version}; '
                 f'target {TARGET}; initial normal/O0 recipe\n')
     if option == '--info':
         # GHC-style string pairs, deliberately not host ghc-config.hs output.
+        # Capitalized facts mirror the keys run_upstream_runtests.probe_compiler
+        # reads, so --info stays parseable by that reader; LibDir and host
+        # package-db queries still refuse (no invented GHC package database).
         fields = [('Project version', target.ghc_version), ('target platform string', TARGET),
+                  ('Target platform', TARGET),
                   ('target os string', 'java'), ('target arch string', 'jvm'),
                   ('target word size in bits', '64'), ('Have native code generator', 'NO'),
                   ('Have interpreter', 'NO'), ('target has RTS linker', 'NO'),
+                  ('Unregisterised', 'NO'), ('GHC Dynamic', 'NO'), ('GHC Profiled', 'NO'),
+                  ('Debug on', 'NO'), ('RTS ways', ''), ('Support SMP', 'NO'),
+                  ('Tables next to code', 'NO'), ('Leading underscore', 'NO'),
+                  ('Stage', '0'),
                   ('cross compiling', 'YES'), ('JSTG ABI', 'jstg-2.2-draft'),
                   ('JDK declared version', target.java_version),
                 ('JDK implementor', target.jdk_vendor),
                 ('JVM variant', target.jdk_variant),
+                  ('Harness variant', target.harness_variant or 'jvm-legacy'),
+                  ('Backend', target.backend),
                   ('Compiler SHA256', target.compiler_sha256),
                   ('Boot index SHA256', target.index_sha256),
                   ('Testsuite recipe', 'initial JVM normal -O0; not native lint recipe')]
+        return '[' + ','.join('(' + json.dumps(k) + ',' + json.dumps(v) + ')'
+                              for k, v in fields) + ']\n'
+    raise AdapterError(f'unsupported target query {option!r}; no host package/libdir fallback')
+
+
+def _query_native(option: str, target: NativeTarget) -> str:
+    """Answer queries for a bound native-cross install from probed facts."""
+    if option == '--version':
+        return (f'GHC native-cross testsuite adapter, GHC {target.ghc_version}; '
+                f'variant {target.harness_variant} ({target.backend}); '
+                f'target {target.platform}\n')
+    if option == '--info':
+        fields = [('Project version', target.ghc_version),
+                  ('target platform string', target.platform),
+                  ('Target platform', target.platform),
+                  ('target os string', target.os_name),
+                  ('target arch string', target.arch),
+                  ('target word size in bits', target.wordsize),
+                  ('Have native code generator', 'YES' if target.backend == 'ncg' else 'NO'),
+                  ('Have interpreter', 'NO'), ('target has RTS linker', 'YES'),
+                  ('Unregisterised', 'NO'), ('GHC Dynamic', 'NO'), ('GHC Profiled', 'NO'),
+                  ('Debug on', 'NO'), ('RTS ways', 'thr'), ('Support SMP', 'YES'),
+                  ('Tables next to code', 'YES'), ('Leading underscore', 'YES'),
+                  ('Stage', '0'), ('LibDir', target.libdir),
+                  ('cross compiling', 'YES'),
+                  ('Harness variant', target.harness_variant),
+                  ('Backend', target.backend),
+                  ('Compiler SHA256', target.compiler_sha256),
+                  ('Testsuite recipe', f'native-cross {target.harness_variant}; not JVM recipe')]
         return '[' + ','.join('(' + json.dumps(k) + ',' + json.dumps(v) + ')'
                               for k, v in fields) + ']\n'
     raise AdapterError(f'unsupported target query {option!r}; no host package/libdir fallback')
@@ -326,7 +529,8 @@ def compile_arguments(argv: list[str]) -> list[str]:
     return forwarded if opt_seen else ['-O0', *forwarded]
 
 
-def compiler_environment(environ: Mapping[str, str], target: InstalledTarget) -> dict[str, str]:
+def compiler_environment(environ: Mapping[str, str],
+                         target: InstalledTarget | NativeTarget) -> dict[str, str]:
     # Keep benign per-test variables, while reusing the maintained credential
     # deny rules. Also close JVM/native-loader/RTS injection and resource overrides.
     from agent_env import DEFAULT_DENY_PATTERNS, deliberately_excluded, matches_deny
@@ -340,12 +544,14 @@ def compiler_environment(environ: Mapping[str, str], target: InstalledTarget) ->
               and k.upper() not in excluded and k.upper() not in credentials
               and not re.fullmatch(r'CARGO_REGISTRIES_.+_TOKEN', k.upper())
               and not k.upper().startswith(('DYLD_', 'LD_', 'GHC_JVM_TEST_'))}
-    result.update(GHC_JVM_HOME=str(target.prefix), JAVA_HOME=str(target.java_home),
-                  GHC_ENVIRONMENT='-')
+    extra = {'GHC_ENVIRONMENT': '-'}
+    if not isinstance(target, NativeTarget):
+        extra.update(GHC_JVM_HOME=str(target.prefix), JAVA_HOME=str(target.java_home))
+    result.update(extra)
     return result
 
 
-def compiler_exec(environ: Mapping[str, str], target: InstalledTarget,
+def compiler_exec(environ: Mapping[str, str], target: InstalledTarget | NativeTarget,
                   profile: Path) -> tuple[str, list[str]]:
     """Choose the existing sandbox route or exact leased native orchestration.
 
@@ -392,6 +598,15 @@ def main(argv: list[str] | None = None, environ: Mapping[str, str] | None = None
             raise AdapterError('need a target query or .hs link invocation')
         target = load_target(env)
         if len(args) == 1 and args[0].startswith('--') and args[0] != '--make':
+            if args[0] == '--print-libdir':
+                # The JVM route has no GHC package database: keep refusing
+                # rather than inventing one. The native-cross route answers
+                # from the probed installed binary only.
+                if isinstance(target, NativeTarget):
+                    sys.stdout.write(target.libdir + '\n')
+                    return 0
+                raise AdapterError('unsupported target query %r; no host package/libdir fallback'
+                                   % (args[0],))
             sys.stdout.write(query(args[0], target))
             return 0
         forwarded = compile_arguments(args)
@@ -411,13 +626,42 @@ def main(argv: list[str] | None = None, environ: Mapping[str, str] | None = None
         return 2
 
 
-def common_flags(namespace: dict, environ: Mapping[str, str]) -> list[str]:
+def selected_way(argv: list[str]) -> str:
+    """Read one --way token from driver argv (both spellings); default normal.
+
+    Repeated or conflicting --way selections refuse rather than silently
+    picking one; unknown tokens fail closed via parse_way.
+    """
+    seen: list[str] = []
+    index = 0
+    while index < len(argv):
+        arg = argv[index]
+        if arg == '--way':
+            if index + 1 == len(argv):
+                raise AdapterError('unsupported --way selection: missing way token')
+            seen.append(argv[index + 1])
+            index += 2
+        elif arg.startswith('--way='):
+            seen.append(arg[len('--way='):])
+            index += 1
+        else:
+            index += 1
+    if not seen:
+        return 'normal'
+    if any(way != seen[0] for way in seen[1:]):
+        raise AdapterError('conflicting --way selections %r; pass exactly one way' % (seen,))
+    return parse_way(seen[0])
+
+
+def common_flags(namespace: dict, environ: Mapping[str, str], way: str = 'normal') -> list[str]:
     """Preserve order/repeats in one supplied channel, never expand it twice.
 
     mk/test.mk's ghc_compiler_always_flags is already TEST_HC_OPTS with
     EXTRA_HC_OPTS expanded. There is no safe token-deduplication rule: repeated
     options may be intentional. Mixed nonempty channels therefore refuse as
     ambiguous instead of silently dropping or repeating supplied options.
+    The harness default flag follows the selected way (normal -O0, opt -O1,
+    O2 -O2); per-test options still follow it in order.
     """
     supplied = namespace.get('ghc_compiler_always_flags', '')
     if not isinstance(supplied, str):
@@ -427,7 +671,7 @@ def common_flags(namespace: dict, environ: Mapping[str, str]) -> list[str]:
     if len(channels) > 1:
         raise AdapterError('ambiguous expanded common flags; supply one of '
                            'ghc_compiler_always_flags, TEST_HC_OPTS or EXTRA_HC_OPTS exactly once')
-    return ['-O0', *(shlex.split(channels[0]) if channels else [])]
+    return [HARNESS_WAYS[parse_way(way)], *(shlex.split(channels[0]) if channels else [])]
 
 
 def configure_harness(namespace: dict, adapter: Path, environ: Mapping[str, str],
@@ -435,13 +679,15 @@ def configure_harness(namespace: dict, adapter: Path, environ: Mapping[str, str]
     """Configure official runtests.py; no compiler/SMP/way capability probes."""
     target = load_target(environ)
     config = namespace['config']
-    for index, arg in enumerate(argv):
-        if arg == '--way' and (index + 1 == len(argv) or argv[index + 1] != 'normal') \
-                or arg.startswith('--way=') and arg != '--way=normal':
-            raise AdapterError('initial JVM harness configuration supports only --way=normal')
-    flags = common_flags(namespace, environ)
-    config.platform, config.os, config.arch, config.wordsize = TARGET, 'java', 'jvm', '64'
-    config.cross, config.exeext = True, ''
+    way = selected_way(argv)
+    flags = common_flags(namespace, environ, way)
+    if isinstance(target, NativeTarget):
+        config.platform, config.os, config.arch, config.wordsize = (
+            target.platform, target.os_name, target.arch, target.wordsize)
+        config.cross, config.exeext = False, ''
+    else:
+        config.platform, config.os, config.arch, config.wordsize = TARGET, 'java', 'jvm', '64'
+        config.cross, config.exeext = True, ''
     config.local = False  # upstream tempfile uses caller-owned TMPDIR, not the source store
     config.stage = 0  # this adapter has no GHC build-stage classification
     for field in ('have_ncg', 'have_interp', 'have_llvm', 'ghc_with_threaded_rts',
@@ -452,26 +698,38 @@ def configure_harness(namespace: dict, adapter: Path, environ: Mapping[str, str]
                   'have_process', 'have_fast_bignum', 'in_tree_compiler',
                   'tables_next_to_code', 'leading_underscore'):
         setattr(config, field, False)
+    if isinstance(target, NativeTarget) and target.backend == 'ncg':
+        # The probed native compiler genuinely owns an NCG; the JVM route
+        # never does. have_llvm stays False (mirrors run_upstream_runtests).
+        config.have_ncg = True
     config.have_vanilla = True  # unprofiled JVM mode; not native vanilla .a libraries
     config.libdir = ''  # no invented GHC target package database/libdir
     namespace.update(ghc_compiler_always_flags=shlex.join(flags),
-                     ghc_with_native_codegen=False, ghc_with_dynamic_rts=False,
+                     ghc_with_native_codegen=config.have_ncg,
+                     ghc_with_dynamic_rts=False,
                      windows=False, darwin=False)
-    # Record the selected JVM vendor variant (temurin/graal/host-jdk) for
-    # matrix attribution. Provenance only; no harness behavior branches on it.
-    namespace['ghc_jvm_jdk_variant'] = target.jdk_variant
+    # Record the selected way, backend, and JDK vendor variant for matrix
+    # attribution. Provenance only; no harness behavior branches on it.
+    namespace['ghc_jvm_way'] = way
+    if isinstance(target, NativeTarget):
+        namespace['ghc_jvm_jdk_variant'] = ''
+        namespace['ghc_jvm_backend'] = target.backend
+    else:
+        namespace['ghc_jvm_jdk_variant'] = target.jdk_variant
+        namespace['ghc_jvm_backend'] = target.backend
+    namespace['ghc_jvm_harness_variant'] = target.harness_variant
     upstream = PINNED_SOURCE / 'testsuite/config/ghc'
     raw = _read(upstream)
     if hashlib.sha256(raw).hexdigest() != GHC_CONFIG_SHA256:
         raise AdapterError('pinned upstream config/ghc hash mismatch')
     # Keep its way definitions/classes for unchanged all.T evaluation. Only
-    # normal is selected; unsupported explicit --way requests refused above.
+    # the selected way runs; unsupported explicit --way requests refused above.
     exec(compile(raw, str(upstream), 'exec'), namespace)
     # testlib.simple_build joins this list into a shell command without
     # quoting. Keep each supplied token intact until the adapter can refuse
     # it; a single '-O1 -O0' must never turn into two accepted options.
     config.compiler_always_flags = [shlex.quote(token) for token in flags]
-    config.compile_ways, config.run_ways, config.cmdline_ways = ['normal'], ['normal'], ['normal']
+    config.compile_ways, config.run_ways, config.cmdline_ways = [way], [way], [way]
     config.compiler = shlex.join([sys.executable, '-B', str(adapter.resolve(strict=True))])
     namespace['get_compiler_info'] = lambda: config  # never call upstream host probes
     namespace['ghc_jvm_installed_target'] = target

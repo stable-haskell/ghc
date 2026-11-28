@@ -35,13 +35,13 @@
     ]
   },
   "summary": {
-    "total": 381,
+    "total": 382,
     "keep-user": 46,
-    "keep-diagnostic": 78,
+    "keep-diagnostic": 79,
     "retire-commit-default": 42,
     "retire-dead": 215,
     "sysprop": 95,
-    "env": 272,
+    "env": 273,
     "compiler-flag": 14
   },
   "flags": [
@@ -2220,19 +2220,19 @@
       "defining": [
         {
           "file": "scripts/ghc_testsuite_compiler_adapter.py",
-          "line": 54,
+          "line": 65,
           "role": "mention",
           "detail": "mention"
         },
         {
           "file": "scripts/ghc_testsuite_compiler_adapter.py",
-          "line": 54,
+          "line": 65,
           "role": "set",
           "detail": "set"
         },
         {
           "file": "scripts/ghc_testsuite_compiler_adapter.py",
-          "line": 465,
+          "line": 723,
           "role": "mention",
           "detail": "mention"
         },
@@ -2881,22 +2881,16 @@
       "production_reads": 0,
       "production_mentions": 1,
       "test_refs": 2,
-      "override_refs": 1,
+      "override_refs": 0,
       "hot_reads": 0,
       "first_hot_read": "",
       "values_seen": [],
       "defining": [
         {
           "file": "scripts/ghc_testsuite_compiler_adapter.py",
-          "line": 344,
+          "line": 547,
           "role": "mention",
           "detail": "mention"
-        },
-        {
-          "file": "scripts/ghc_testsuite_compiler_adapter.py",
-          "line": 344,
-          "role": "set",
-          "detail": "set"
         },
         {
           "file": "tests/e2e/test_ghc_testsuite_compiler_adapter.py",
@@ -5354,7 +5348,7 @@
       "defining": [
         {
           "file": "scripts/ghc_testsuite_compiler_adapter.py",
-          "line": 58,
+          "line": 70,
           "role": "mention",
           "detail": "mention"
         },
@@ -9368,19 +9362,19 @@
       "defining": [
         {
           "file": "scripts/ghc_testsuite_compiler_adapter.py",
-          "line": 57,
+          "line": 69,
           "role": "mention",
           "detail": "mention"
         },
         {
           "file": "scripts/ghc_testsuite_run.py",
-          "line": 12,
+          "line": 13,
           "role": "mention",
           "detail": "mention"
         },
         {
           "file": "scripts/ghc_testsuite_run.py",
-          "line": 64,
+          "line": 75,
           "role": "mention",
           "detail": "mention"
         },
@@ -11492,7 +11486,7 @@
         },
         {
           "file": "scripts/ghc_testsuite_compiler_adapter.py",
-          "line": 336,
+          "line": 540,
           "role": "mention",
           "detail": "mention"
         },
@@ -12910,7 +12904,7 @@
       "defining": [
         {
           "file": "scripts/ghc_testsuite_run.py",
-          "line": 137,
+          "line": 171,
           "role": "mention",
           "detail": "mention"
         },
@@ -12950,13 +12944,13 @@
       "defining": [
         {
           "file": "scripts/ghc_testsuite_compiler_adapter.py",
-          "line": 21,
+          "line": 31,
           "role": "mention",
           "detail": "mention"
         },
         {
           "file": "scripts/ghc_testsuite_compiler_adapter.py",
-          "line": 55,
+          "line": 66,
           "role": "mention",
           "detail": "mention"
         },
@@ -12974,13 +12968,13 @@
         },
         {
           "file": "scripts/ghc_testsuite_run.py",
-          "line": 11,
+          "line": 12,
           "role": "mention",
           "detail": "mention"
         },
         {
           "file": "scripts/ghc_testsuite_run.py",
-          "line": 342,
+          "line": 416,
           "role": "mention",
           "detail": "mention"
         },
@@ -12992,7 +12986,7 @@
         },
         {
           "file": "scripts/ghc_testsuite_target_wrapper.py",
-          "line": 59,
+          "line": 63,
           "role": "mention",
           "detail": "mention"
         },
@@ -13080,43 +13074,43 @@
       "defining": [
         {
           "file": "scripts/ghc_testsuite_compiler_adapter.py",
-          "line": 56,
+          "line": 67,
           "role": "mention",
           "detail": "mention"
         },
         {
           "file": "scripts/ghc_testsuite_run.py",
-          "line": 11,
+          "line": 12,
           "role": "mention",
           "detail": "mention"
         },
         {
           "file": "scripts/ghc_testsuite_run.py",
-          "line": 294,
+          "line": 350,
           "role": "mention",
           "detail": "mention"
         },
         {
           "file": "scripts/ghc_testsuite_run.py",
-          "line": 295,
+          "line": 351,
           "role": "mention",
           "detail": "mention"
         },
         {
           "file": "scripts/ghc_testsuite_run.py",
-          "line": 343,
+          "line": 417,
           "role": "mention",
           "detail": "mention"
         },
         {
           "file": "scripts/ghc_testsuite_run.py",
-          "line": 375,
+          "line": 457,
           "role": "mention",
           "detail": "mention"
         },
         {
           "file": "scripts/ghc_testsuite_run.py",
-          "line": 411,
+          "line": 499,
           "role": "mention",
           "detail": "mention"
         },
@@ -13488,49 +13482,49 @@
       "defining": [
         {
           "file": "scripts/ghc_testsuite_run.py",
-          "line": 12,
+          "line": 13,
           "role": "mention",
           "detail": "mention"
         },
         {
           "file": "scripts/ghc_testsuite_run.py",
-          "line": 296,
+          "line": 352,
           "role": "mention",
           "detail": "mention"
         },
         {
           "file": "scripts/ghc_testsuite_run.py",
-          "line": 297,
+          "line": 353,
           "role": "mention",
           "detail": "mention"
         },
         {
           "file": "scripts/ghc_testsuite_run.py",
-          "line": 344,
+          "line": 418,
           "role": "mention",
           "detail": "mention"
         },
         {
           "file": "scripts/ghc_testsuite_run.py",
-          "line": 376,
+          "line": 458,
           "role": "mention",
           "detail": "mention"
         },
         {
           "file": "scripts/ghc_testsuite_run.py",
-          "line": 412,
+          "line": 500,
           "role": "mention",
           "detail": "mention"
         },
         {
           "file": "scripts/ghc_testsuite_target_wrapper.py",
-          "line": 15,
+          "line": 19,
           "role": "mention",
           "detail": "mention"
         },
         {
           "file": "scripts/ghc_testsuite_target_wrapper.py",
-          "line": 61,
+          "line": 65,
           "role": "mention",
           "detail": "mention"
         },
@@ -13597,6 +13591,52 @@
         {
           "file": "tests/ghc-testsuite/fixtures/jvm-wrapper/negative.json",
           "line": 13,
+          "role": "mention",
+          "detail": "mention"
+        }
+      ]
+    },
+    {
+      "name": "GHC_JVM_TEST_VARIANT",
+      "kind": "env",
+      "bucket": "keep-diagnostic",
+      "rationale": "Load-bearing diagnostic/verification/profiling switch.",
+      "default": "unset",
+      "production_reads": 0,
+      "production_mentions": 5,
+      "test_refs": 0,
+      "override_refs": 0,
+      "hot_reads": 0,
+      "first_hot_read": "",
+      "values_seen": [],
+      "defining": [
+        {
+          "file": "scripts/ghc_testsuite_compiler_adapter.py",
+          "line": 24,
+          "role": "mention",
+          "detail": "mention"
+        },
+        {
+          "file": "scripts/ghc_testsuite_compiler_adapter.py",
+          "line": 68,
+          "role": "mention",
+          "detail": "mention"
+        },
+        {
+          "file": "scripts/ghc_testsuite_run.py",
+          "line": 27,
+          "role": "mention",
+          "detail": "mention"
+        },
+        {
+          "file": "scripts/ghc_testsuite_target_wrapper.py",
+          "line": 9,
+          "role": "mention",
+          "detail": "mention"
+        },
+        {
+          "file": "scripts/ghc_testsuite_target_wrapper.py",
+          "line": 66,
           "role": "mention",
           "detail": "mention"
         }
@@ -15338,7 +15378,7 @@
         },
         {
           "file": "scripts/ghc_testsuite_compiler_adapter.py",
-          "line": 335,
+          "line": 539,
           "role": "mention",
           "detail": "mention"
         }
@@ -24666,13 +24706,13 @@
         },
         {
           "file": "scripts/ghc_testsuite_target_wrapper.py",
-          "line": 215,
+          "line": 247,
           "role": "override",
           "detail": "-D=true"
         },
         {
           "file": "scripts/ghc_testsuite_target_wrapper.py",
-          "line": 254,
+          "line": 286,
           "role": "override",
           "detail": "-D=true"
         },
@@ -24916,19 +24956,19 @@
         },
         {
           "file": "scripts/ghc_testsuite_target_wrapper.py",
-          "line": 216,
+          "line": 248,
           "role": "override",
           "detail": "-D=PATH"
         },
         {
           "file": "scripts/ghc_testsuite_target_wrapper.py",
-          "line": 260,
+          "line": 292,
           "role": "override",
           "detail": "-Dflag"
         },
         {
           "file": "scripts/ghc_testsuite_target_wrapper.py",
-          "line": 263,
+          "line": 295,
           "role": "override",
           "detail": "-Dflag"
         },
@@ -25432,13 +25472,13 @@
         },
         {
           "file": "scripts/ghc_testsuite_target_wrapper.py",
-          "line": 215,
+          "line": 247,
           "role": "override",
           "detail": "-D=true"
         },
         {
           "file": "scripts/ghc_testsuite_target_wrapper.py",
-          "line": 256,
+          "line": 288,
           "role": "override",
           "detail": "-D=true"
         },

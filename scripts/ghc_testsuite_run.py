@@ -1,12 +1,13 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: Apache-2.0
 # Copyright (c) 2026 Moritz Angermann, zw3rk pte. ltd.
-"""Exec the pinned GHC harness in normal way with adapter default -O0.
+"""Exec the pinned GHC harness in normal/opt/O2 ways with per-way defaults.
 
 Run ONLY inside the existing admitted complete-tree resource controller:
   PINNED_PY -B scripts/ghc_testsuite_run.py --work-root ABS_EMPTY_OWNED_DIR
   PINNED_PY -B scripts/ghc_testsuite_run.py --work-root ABS_EMPTY_OWNED_DIR \
-      --directory primops/should_run --only CmpInt16 --only CmpWord16
+      --directory primops/should_run --only CmpInt16 --only CmpWord16 \
+      --way O2 --target temurin-jar --threads 4
 
 Required environment: GHC_JVM_TEST_COMPILER, GHC_JVM_TEST_COMPILER_PROFILE,
 GHC_JVM_TEST_RUNTIME_PROFILE and GHC_JVM_NATIVE_PLAN_LEASED=1. The marker and
@@ -16,6 +17,15 @@ paths, deny network, supervise the complete tree and enforce the existing
 CPU60/RSS4GiB/process24/log32MiB/no-output120/600total+90cleanup-inside caps.
 In particular compiler/native-oracle profiles need readable discovery cwd;
 the compiler and guest profiles must cover the owned tmp/home paths below.
+
+Ways: --way normal/opt/O2 selects the adapter default flag (-O0/-O1/-O2).
+Targets: --target temurin-jar/graal-jar runs packaged JARs under the target
+wrapper (both the --target-wrapper flag and the --config target_wrapper=
+declaration, since the upstream driver wipes a bare --config declaration),
+while ghc-ng-ncg/ghc-ng-llvm/temurin-ncg/temurin-llvm run native test
+executables directly with no wrapper. The selection travels to the adapter
+and wrapper via GHC_JVM_TEST_VARIANT. --threads (1..8, default 1) forwards
+verbatim to the upstream driver.
 
 This entry creates discovery/tmp/home, an unchanged upstream timeout copy
 with only its pinned-Python shebang replaced, and run-request.json. It then
@@ -27,17 +37,18 @@ product-owned policies. The target wrapper applies its guest sandbox once.
 No pipeline, supervisor, native oracle, result normalizer or outcome counter
 is implemented here. The harness exit/signal and raw streams pass through.
 
-Default: cgrun003, normal, -O0. Explicit names/order/repeats go to --only;
-TEST_HC_OPTS/EXTRA_HC_OPTS stay present for forwarding or explicit adapter
-refusal. No native common lint recipe, package-db or other way is claimed.
-Original all.T actions/options/goldens/normalizers remain upstream-owned.
+Default: cgrun003, normal, -O0, temurin-jar, 1 thread. Explicit
+names/order/repeats go to --only; TEST_HC_OPTS/EXTRA_HC_OPTS stay present
+for forwarding or explicit adapter refusal. No native common lint recipe or
+package-db is claimed. Original all.T actions/options/goldens/normalizers
+remain upstream-owned.
 config.cleanup=False retains summary/JUnit/compiler/runtime/JAR artifacts
 under work-root; the outer controller retains them before its own cleanup.
 Upstream skip/failure/auxiliary/performance counters remain authoritative:
 a requested name or setup skip is not an executed pass. In the first case,
-normal executes and the upstream g1 extra way is skipped. The separate
-227-entry planning inventory is neither discovered accounting nor a gate.
-Actual qualification of THIS maintained entry is UNRUN until leased.
+the selected way executes and the extra upstream ways are skipped. The
+separate 227-entry planning inventory is neither discovered accounting nor a
+gate. Actual qualification of THIS maintained entry is UNRUN until leased.
 """
 from __future__ import annotations
 
@@ -63,8 +74,8 @@ PINNED_PYTHON = Path('/nix/store/5pfmiyh5lgmrmpw97xvhkrayazl79l2z-python3-3.12.1
 PYTHON_SHA256 = 'd5f14903a8b6e91546cb6928a1b92845ba30369ad37f87a7fd2297eefb457c44'
 LEASE_SELECTOR = 'GHC_JVM_NATIVE_PLAN_LEASED'
 HELPERS = {
-    'scripts/ghc_testsuite_compiler_adapter.py': 'a00a37523901fbbb916ae56734ed3cf4d203a37a717520a6394c3f232b60b1c9',
-    'scripts/ghc_testsuite_target_wrapper.py': '0e1520a1ac71ed87e250f9d654b919ac8711b307ff1520579a0fcb6f041d828a',
+    'scripts/ghc_testsuite_compiler_adapter.py': '9edc4931483cd5eb57f5ee2976edcf38d96e1e6f07c3b7f01235fb9797ec999d',
+    'scripts/ghc_testsuite_target_wrapper.py': '14afcca0af5ce75f3807a6131d4f7569f2ffdef89408f49cd4ee09c10f6b8641',
     'scripts/agent_env.py': '9da5be44f89722592e82449b6f48022fb6ea2ea60a61d64ce0318c6248e0b97c',
     'tests/ghc-testsuite/jvm-normal-config.py': '501bc4b99ffc6ea60adbb26e1c6fc40afaf91289b1055b015b7d3bb1d7a0ce65',
 }
@@ -94,6 +105,11 @@ class RunPlan:
     selected: tuple[str, ...]
     implementation: dict[str, str]
     installation: dict[str, str]
+    way: str
+    target: str
+    threads: int
+    default_flag: str
+    wrapper_route: str
 
 
 def sha_file(path: Path) -> str:
@@ -132,6 +148,24 @@ def implementation_state(repo: Path) -> dict[str, str]:
 def installation_state(target, environ: Mapping[str, str], repo: Path,
                        bindings: Mapping[str, str]) -> dict[str, str]:
     """Bind installed compiler inputs separately from the harness checkout."""
+    if getattr(target, 'backend', 'jar') != 'jar':
+        # Native-cross provenance: no JVM accepted-bindings manifest or JAR
+        # components exist. Bind the probed compiler facts; every source
+        # identity stays an honest UNKNOWN, never a pass.
+        installed = {key: value for key, value in bindings.items()
+                     if Path(key).is_absolute() and Path(key).is_relative_to(target.prefix)}
+        return {'installed_implementation_commit': 'UNKNOWN: native-cross install carries no accepted source binding',
+                'installed_source_tip': 'UNKNOWN: native-cross install carries no source tip',
+                'accepted_bindings_path': '',
+                'accepted_bindings_sha256': 'UNKNOWN: no JVM accepted-bindings manifest for native-cross',
+                'dirty_state': 'UNKNOWN: install dirty state not retained',
+                'prefix': str(target.prefix),
+                'harness_variant': getattr(target, 'harness_variant', ''),
+                'backend': getattr(target, 'backend', ''),
+                'native_platform': getattr(target, 'platform', ''),
+                'native_libdir': getattr(target, 'libdir', ''),
+                'installed_component_bindings': {str(Path(key).relative_to(target.prefix)): value for key, value in installed.items()},
+                'installed_components_sha256': hashlib.sha256(json.dumps(installed, sort_keys=True).encode()).hexdigest()}
     commit = 'UNKNOWN: no accepted installed source binding supplied'
     tip = 'UNKNOWN: no accepted manifest source tip'
     manifest_path = environ.get('GHC_JVM_TEST_ACCEPTED_BINDINGS', '')
@@ -248,6 +282,28 @@ def canonical_path(raw: str, label: str) -> Path:
     return path
 
 
+def validate_threads(raw: object) -> int:
+    """Accept one upstream driver thread count (1..8); refuse the rest."""
+    if isinstance(raw, bool) or not isinstance(raw, int) or not 1 <= raw <= 8:
+        raise Refused('--threads needs one integer 1..8')
+    return raw
+
+
+def wrapper_channel_argv(use_wrapper: bool, python: Path, wrapper: Path) -> list[str]:
+    """Driver argv fragment carrying the managed-target launcher, or [].
+
+    Jar backends forward the identical wrapper command through BOTH the
+    --target-wrapper flag (the effective channel: the upstream driver wipes
+    a bare --config declaration) and the --config target_wrapper=
+    declaration (the config-channel record). Native-cross variants carry
+    neither: their test executables run directly.
+    """
+    if not use_wrapper:
+        return []
+    command = shlex.join([str(python), '-B', str(wrapper)])
+    return ['--target-wrapper', command, '--config', 'target_wrapper=' + command]
+
+
 def owned_empty_work(raw: str) -> Path:
     # Upstream embeds its derived testdir in double-quoted /bin/sh commands
     # and Python format strings. Canonical filesystem paths alone do not
@@ -309,7 +365,18 @@ def plan_run(args: argparse.Namespace, environ: Mapping[str, str],
     load_helper(root / 'scripts/agent_env.py', 'agent_env')
     adapter = load_helper(root / 'scripts/ghc_testsuite_compiler_adapter.py', 'ghc_jvm_run_adapter')
     wrapper = load_helper(root / 'scripts/ghc_testsuite_target_wrapper.py', 'ghc_jvm_run_wrapper')
-    target = adapter.load_target(environ)
+    if args.target not in adapter.HARNESS_VARIANTS:
+        raise Refused('--target needs one harness variant: %s'
+                      % ', '.join(sorted(adapter.HARNESS_VARIANTS)))
+    way = adapter.parse_way(args.way)
+    threads = validate_threads(args.threads)
+    variant = args.target
+    default_flag = adapter.HARNESS_WAYS[way]
+    use_wrapper = adapter.needs_target_wrapper_for_variant(variant)
+    wrapper_route = 'jar-wrapper' if use_wrapper else 'direct-native'
+    # Bind the requested variant exactly: a caller-supplied variant variable
+    # must never route the adapter at a different install than recorded.
+    target = adapter.load_target({**environ, adapter.VARIANT_ENV: variant})
     if target.compiler.is_relative_to(work):
         raise Refused('installed compiler/resources must be outside writable work-root')
     selected = tuple(args.only or ['cgrun003'])
@@ -324,12 +391,19 @@ def plan_run(args: argparse.Namespace, environ: Mapping[str, str],
     timeout = ('#!' + str(PINNED_PYTHON) + '\n').encode('ascii') + timeout.split(b'\n', 1)[1]
     argv = [str(PINNED_PYTHON), '-B', '-u', str(PINNED_SOURCE / 'testsuite/driver/runtests.py'),
             '--top', str(PINNED_SOURCE / 'testsuite'), '--config-file', str(config),
-            '--rootdir', 'cases', '--way', 'normal', '--threads', '1']
+            '--rootdir', 'cases', '--way', way, '--threads', str(threads)]
     for name in selected:
         argv += ['--only', name]
-    argv += ['--target-wrapper', shlex.join([str(PINNED_PYTHON), '-B',
-                str(root / 'scripts/ghc_testsuite_target_wrapper.py')]),
-             '--config', 'timeout_prog=' + str(work / 'timeout'),
+    # Note [Why both wrapper channels]: upstream testsuite/driver/runtests.py
+    # applies --config via setattr but then unconditionally assigns
+    # config.target_wrapper = args.target_wrapper (the flag defaults to
+    # None), so a bare --config target_wrapper=... declaration is wiped
+    # before any test runs. Jar backends therefore forward the identical
+    # command through BOTH channels (see wrapper_channel_argv), exactly like
+    # scripts/run_upstream_runtests.py. Native-cross variants carry neither.
+    argv += wrapper_channel_argv(use_wrapper, PINNED_PYTHON,
+                                 root / 'scripts/ghc_testsuite_target_wrapper.py')
+    argv += ['--config', 'timeout_prog=' + str(work / 'timeout'),
              '-e', 'config.timeout=120', '-e', 'config.cleanup=False',
              '--summary-file', str(work / 'summary.txt'), '--junit', str(work / 'junit.xml'),
              '--metrics-file', str(work / 'metrics.txt'), '--verbose', '3']
@@ -342,22 +416,30 @@ def plan_run(args: argparse.Namespace, environ: Mapping[str, str],
     clean['GHC_JVM_TEST_COMPILER'] = str(target.compiler)
     clean['GHC_JVM_TEST_COMPILER_PROFILE'] = str(compiler_profile)
     clean['GHC_JVM_TEST_RUNTIME_PROFILE'] = str(runtime_profile)
-    for path in [compiler_profile, runtime_profile, target.compiler,
-                 target.prefix / 'share/ghc-jvm/bootlib.index.json',
-                 target.prefix / 'libexec/ghc-jvm/jdk-home.txt', target.java_home / 'release']:
-        bindings[str(path)] = sha_file(path)
-    for relative in ('bin/jvm-unknown-java25-ghc-native',
-                     'libexec/ghc-jvm/jvm/ghc-jvm-compiler.jar',
-                     'libexec/ghc-jvm/jvm/ghc-jvm-rts.jar',
-                     'libexec/ghc-jvm/frontend/bin/ghc-jvm-frontend',
-                     'libexec/ghc-jvm/module-envelope', 'libexec/ghc-jvm/metadata-planner',
-                     'libexec/ghc-jvm/supervisor', 'share/ghc-jvm/boot-archive.jar'):
-        path = target.prefix / relative
-        bindings[str(path)] = sha_file(path) if path.is_file() else 'UNKNOWN: missing installed component ' + relative
+    clean[adapter.VARIANT_ENV] = variant
+    if getattr(target, 'backend', 'jar') != 'jar':
+        # Native-cross installs have no JVM boot index, JDK record, or JAR
+        # components: bind the compiler/profile bytes plus the probed facts.
+        for path in [compiler_profile, runtime_profile, target.compiler]:
+            bindings[str(path)] = sha_file(path)
+    else:
+        for path in [compiler_profile, runtime_profile, target.compiler,
+                     target.prefix / 'share/ghc-jvm/bootlib.index.json',
+                     target.prefix / 'libexec/ghc-jvm/jdk-home.txt', target.java_home / 'release']:
+            bindings[str(path)] = sha_file(path)
+        for relative in ('bin/jvm-unknown-java25-ghc-native',
+                         'libexec/ghc-jvm/jvm/ghc-jvm-compiler.jar',
+                         'libexec/ghc-jvm/jvm/ghc-jvm-rts.jar',
+                         'libexec/ghc-jvm/frontend/bin/ghc-jvm-frontend',
+                         'libexec/ghc-jvm/module-envelope', 'libexec/ghc-jvm/metadata-planner',
+                         'libexec/ghc-jvm/supervisor', 'share/ghc-jvm/boot-archive.jar'):
+            path = target.prefix / relative
+            bindings[str(path)] = sha_file(path) if path.is_file() else 'UNKNOWN: missing installed component ' + relative
     implementation = implementation_state(root)
     installation = installation_state(target, environ, root, bindings)
     return RunPlan(work, discovery, source, timeout, tuple(argv), clean, bindings, selected,
-                   implementation, installation)
+                   implementation, installation, way, variant, threads, default_flag,
+                   wrapper_route)
 
 
 def materialize(plan: RunPlan) -> None:
@@ -374,23 +456,25 @@ def materialize(plan: RunPlan) -> None:
     profile_bindings = {
         'compiler': plan.bindings.get(plan.env['GHC_JVM_TEST_COMPILER_PROFILE'], 'UNKNOWN: compiler profile hash missing'),
         'runtime': plan.bindings.get(plan.env['GHC_JVM_TEST_RUNTIME_PROFILE'], 'UNKNOWN: runtime profile hash missing')}
-    requested_flags = ['-O0']
+    requested_flags = [plan.default_flag]
     for key in ('TEST_HC_OPTS', 'EXTRA_HC_OPTS'):
         requested_flags.extend(shlex.split(plan.env.get(key, '')))
     suite_name = str(plan.source.relative_to(PINNED_SOURCE / 'testsuite/tests'))
     selection_material = {'upstream_revision': PINNED_REV, 'suite': suite_name,
-                          'tests': list(plan.selected), 'way': 'normal',
+                          'tests': list(plan.selected), 'way': plan.way,
+                          'target': plan.target, 'threads': plan.threads,
+                          'wrapper_route': plan.wrapper_route,
                           'all_t_sha256': plan.bindings[str(plan.source / 'all.T')],
                           'profile_bindings': profile_bindings, 'requested_flags': requested_flags}
     selection_id = hashlib.sha256(json.dumps(selection_material, sort_keys=True).encode()).hexdigest() if all(
         re.fullmatch(r'[0-9a-f]{64}', value) for value in profile_bindings.values()) else 'UNKNOWN: profile bytes not fully bound'
     profile_bundle_sha = hashlib.sha256(json.dumps(profile_bindings, sort_keys=True).encode()).hexdigest() if all(
         re.fullmatch(r'[0-9a-f]{64}', value) for value in profile_bindings.values()) else 'UNKNOWN: profile bytes not bound'
-    named_selection = {'name': 'ghc-testsuite:' + suite_name + ':' + ','.join(plan.selected) + ':normal',
+    named_selection = {'name': 'ghc-testsuite:' + suite_name + ':' + ','.join(plan.selected) + ':' + plan.way + ':' + plan.target,
                        'id': selection_id, **selection_material,
                        'members': []}
     for name in plan.selected:
-        member = {'test': name, 'way': 'normal', 'requested_flags': requested_flags,
+        member = {'test': name, 'way': plan.way, 'requested_flags': requested_flags,
                   'profile_content_sha256': profile_bundle_sha}
         member['id'] = hashlib.sha256(json.dumps({'selection_id': selection_id, **member}, sort_keys=True).encode()).hexdigest() if selection_id.startswith('UNKNOWN:') is False else selection_id
         named_selection['members'].append(member)
@@ -398,8 +482,12 @@ def materialize(plan: RunPlan) -> None:
                'attempt_started_at_utc': datetime.now(timezone.utc).isoformat(),
                'ghc_source': str(PINNED_SOURCE),
                'ghc_revision': PINNED_REV,
-               'recipe': 'JVM64/Java25 normal; supplied common/per-test options preserved; actual argv authoritative',
-               'adapter_default_optimization': '-O0',
+               'recipe': ('JVM64/Java25' if plan.wrapper_route == 'jar-wrapper' else 'native-cross')
+                         + ' ' + plan.target + ' ' + plan.way
+                         + '; supplied common/per-test options preserved; actual argv authoritative',
+               'adapter_default_optimization': plan.default_flag,
+               'way': plan.way, 'target': plan.target, 'threads': plan.threads,
+               'wrapper_route': plan.wrapper_route,
                'selected_requests': plan.selected, 'cwd': str(plan.discovery),
                'selected_directory': suite_name, 'upstream_all_t_sha256': plan.bindings[str(plan.source / 'all.T')],
                'implementation': plan.implementation,
@@ -422,11 +510,24 @@ def materialize(plan: RunPlan) -> None:
         stream.write('\n')
 
 
+WAY_CHOICES = ('normal', 'opt', 'O2')
+TARGET_CHOICES = ('temurin-jar', 'graal-jar', 'ghc-ng-ncg', 'ghc-ng-llvm',
+                  'temurin-ncg', 'temurin-llvm')
+
+
 def parser() -> argparse.ArgumentParser:
     result = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     result.add_argument('--work-root', required=True, help='existing empty canonical private owned output directory')
     result.add_argument('--directory', choices=DIRECTORIES, default=DIRECTORIES[0])
     result.add_argument('--only', action='append', help='exact upstream test name; repeated requests preserved')
+    result.add_argument('--way', choices=WAY_CHOICES, default='normal',
+                        help='upstream way to run (default: normal; opt is -O1, O2 is -O2)')
+    result.add_argument('--target', choices=TARGET_CHOICES, default='temurin-jar',
+                        help='harness variant (default: temurin-jar; jar backends run under '
+                             'the target wrapper, ghc-ng-*/temurin-ncg/temurin-llvm run native '
+                             'test executables directly)')
+    result.add_argument('--threads', type=int, default=1,
+                        help='upstream driver threads 1..8 (default: 1)')
     return result
 
 

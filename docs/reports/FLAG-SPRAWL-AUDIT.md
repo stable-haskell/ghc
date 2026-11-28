@@ -12,15 +12,15 @@ Scanned roots: `jvm/`, `native-hs/`, `scripts/`, `tests/`, `Makefile` (excluding
 | Bucket | Count | Meaning |
 | --- | --- | --- |
 | keep-user | 46 | Supported user-facing runtime/driver contract. |
-| keep-diagnostic | 78 | Load-bearing diagnostic/verification/profiling or harness switch. |
+| keep-diagnostic | 79 | Load-bearing diagnostic/verification/profiling or harness switch. |
 | retire-commit-default | 42 | Experimental wave/ISO switch; commit to one default, delete the branch. |
 | retire-dead | 215 | Unread/orphaned; delete lookup and plumbing. |
-| **total** | **381** | across 1049 production references |
+| **total** | **382** | across 1054 production references |
 
 | Kind | Count |
 | --- | --- |
 | sysprop | 95 |
-| env | 272 |
+| env | 273 |
 | compiler-flag | 14 |
 
 ## Priority Hot-Path Retirement Candidates
@@ -78,7 +78,7 @@ Top `retire-commit-default` flags by hot-path bytecode/branch impact. `First hot
 | `GHC_DAEMON_IDLE_SECS` | env | keep-diagnostic | `unset` | 2 | 0 | 0 | 0 |
 | `GHC_DAEMON_SOCKET` | env | keep-user | `unset` | 8 | 18 | 2 | 0 |
 | `GHC_DAEMON_TARGET` | env | keep-user | `unset` | 4 | 21 | 4 | 0 |
-| `GHC_ENVIRONMENT` | env | keep-diagnostic | `unset` | 1 | 2 | 1 | 0 |
+| `GHC_ENVIRONMENT` | env | keep-diagnostic | `unset` | 1 | 2 | 0 | 0 |
 | `GHC_HOST_VM_FFI` | env | keep-diagnostic | `unset` | 3 | 0 | 1 | 0 |
 | `GHC_JOBS` | env | keep-diagnostic | `unset` | 1 | 0 | 0 | 0 |
 | `GHC_JVM_AGENT_CLEANUP` | env | keep-diagnostic | `unset` | 1 | 3 | 0 | 0 |
@@ -278,6 +278,7 @@ Top `retire-commit-default` flags by hot-path bytecode/branch impact. `First hot
 | `GHC_JVM_TEST_INSTALL_SOURCE_COMMIT` | env | retire-dead | `unset` | 0 | 1 | 0 | 0 |
 | `GHC_JVM_TEST_ONLY` | env | retire-dead | `unset` | 0 | 1 | 0 | 0 |
 | `GHC_JVM_TEST_RUNTIME_PROFILE` | env | keep-diagnostic | `unset` | 8 | 11 | 1 | 0 |
+| `GHC_JVM_TEST_VARIANT` | env | keep-diagnostic | `unset` | 5 | 0 | 0 | 0 |
 | `GHC_JVM_TEST_WORK_ROOT` | env | retire-dead | `unset` | 0 | 1 | 0 | 0 |
 | `GHC_JVM_THUNKOBS_INSTALL_HOME` | env | retire-dead | `unset` | 0 | 6 | 2 | 0 |
 | `GHC_JVM_THUNKOBS_NATIVE_GHC` | env | retire-dead | `unset` | 0 | 4 | 1 | 0 |

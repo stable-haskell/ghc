@@ -6,6 +6,10 @@ Interface: ghc_testsuite_target_wrapper.py TARGET [PROGRAM_ARG ...]
 GHC_JVM_TEST_COMPILER must name the selected installed native
 bin/jvm-unknown-java25-ghc. Its libexec/ghc-jvm/jdk-home.txt alone selects
 Java; neither PATH nor JAVA_HOME is a fallback. Extensionless -o targets work.
+GHC_JVM_TEST_VARIANT, when set to a native-cross key (ghc-ng-*/temurin-ncg/
+temurin-llvm), refuses here: native test executables run directly, never as
+java -jar. ways (normal/opt/O2) need no run-time switch: the compile-time
+optimization level is already baked into the packaged JAR.
 The recorded JDK may be a Temurin 25 or a GraalVM 25 build: either
 satisfies the Java-major-25 binding below, and the install record alone
 selects which one backs a run. jdk_variant labels that choice for
@@ -59,7 +63,14 @@ from agent_env import DEFAULT_DENY_PATTERNS, matches_deny
 COMPILER_ENV = "GHC_JVM_TEST_COMPILER"
 COMPILER_NAME = "jvm-unknown-java25-ghc"
 PROFILE_ENV = "GHC_JVM_TEST_RUNTIME_PROFILE"
+VARIANT_ENV = "GHC_JVM_TEST_VARIANT"
 SANDBOX_EXEC = "/usr/bin/sandbox-exec"
+# Native-cross variants run test executables directly and must never be
+# routed through this JAR launcher (mirrors NATIVE_BACKEND_VARIANTS in
+# scripts/ghc_testsuite_compiler_adapter.py; equality is pinned by the
+# run-ways triad, not by import, to keep this launcher dependency-free).
+NATIVE_BACKEND_VARIANTS = frozenset({"ghc-ng-ncg", "ghc-ng-llvm",
+                                      "temurin-ncg", "temurin-llvm"})
 INJECTION_NAMES = frozenset({
     "JAVA_HOME", "JRE_HOME", "CLASSPATH", "JAVA_TOOL_OPTIONS",
     "JDK_JAVA_OPTIONS", "_JAVA_OPTIONS", "JAVA_OPTIONS", "LD_PRELOAD",
@@ -137,6 +148,27 @@ def jdk_variant(release_text: str) -> str:
     if "Temurin" in haystack or "Eclipse Adoptium" in haystack:
         return "temurin"
     return "host-jdk"
+
+
+def check_variant_route(env: Mapping[str, str]) -> None:
+    """Refuse native-cross variants: their binaries run directly, never here.
+
+    Jar backends (and the legacy unset selection) proceed to the sandbox-exec
+    java -jar route below. A native-cross selection reaching this launcher is
+    a wiring error: executing a native test binary as ``java -jar`` would fail
+    every test opaquely. Unknown non-empty selections refuse as well; only the
+    adapter owns the full variant vocabulary, so this check stays a narrow
+    never-wrap-native guard rather than a second registry.
+    """
+    variant = env.get(VARIANT_ENV, "")
+    if not variant:
+        return
+    if variant in NATIVE_BACKEND_VARIANTS:
+        raise Refused(
+            "native-cross variant %r runs test executables directly "
+            "without this JAR wrapper" % (variant,))
+    if "\0" in variant or variant.startswith("-") or "/" in variant:
+        raise Refused("unsupported harness variant %r" % (variant,))
 
 
 def runtime_profile(env: Mapping[str, str]) -> str:
@@ -304,6 +336,7 @@ def main(argv: Sequence[str] | None = None,
         if not args:
             raise Refused("usage: ghc_testsuite_target_wrapper.py TARGET [PROGRAM_ARG ...]")
         target, *program_args = args
+        check_variant_route(env)
         check_arguments(program_args, env)
         rts_opts, program_args = translate_rts_args(program_args)
         profile = runtime_profile(env)
