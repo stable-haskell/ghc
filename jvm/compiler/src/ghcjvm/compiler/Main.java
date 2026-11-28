@@ -860,38 +860,25 @@ public final class Main {
       // bindings before optimization. The optimizer only transforms
       // present bindings, so it cannot name an absent binder; the
       // pruned document optimizes exactly like the full one minus dead
-      // code.
+      // code. Documents outside the closure skip the optimizer cleanly.
+      d = parsed;
       if (reachableBinders != null) {
         d = retainReachableBinders(d, reachableBinders);
       }
       Phase optimizing = trace == null ? null : trace.begin("opt-jstg", input, 0);
       try {
-<<<<<<< HEAD
-        // Wave 28B: same Doc -> Doc seam as boot docs (see above). A
-        // lint or soundness refusal names the module and the offending
-        // pass; an unknown spec propagates for CLI usage (exit 2).
-        // The optimizer memo (see the Note above) serves repeated
-        // compiles of identical bytes; a live --stats-json collector
-        // bypasses it so its per-pass counters stay exact.
-        OptCtx ctx = opt.newCtx();
-        d = (stats != null)
-            ? JstgOpt.run(parsed, opt.spec, ctx)
-            : DocMemo.optimize(parsed, bytes, opt.spec, ctx);
-        optCtxByModule.put(d.module(), ctx);
-=======
-        // See Note [Link-lane reachable emission]: documents outside
-        // the closure skip the optimizer exactly like reference-only
-        // documents (their cross-module surface is already what
-        // Admission and agree read).
         OptCtx ctx = opt.newCtx();
         if (emitModules == null || emitModules.contains(d.module())) {
           // Wave 28B: same Doc -> Doc seam as boot docs (see above). A
           // lint or soundness refusal names the module and the offending
           // pass; an unknown spec propagates for CLI usage (exit 2).
-          d = JstgOpt.run(d, opt.spec, ctx);
+          // The optimizer memo serves unpruned repeated compiles; pruned
+          // link-lane documents and --stats-json runs invoke JstgOpt.run.
+          d = (stats == null && reachableBinders == null)
+              ? DocMemo.optimize(parsed, bytes, opt.spec, ctx)
+              : JstgOpt.run(d, opt.spec, ctx);
           optCtxByModule.put(d.module(), ctx);
         }
->>>>>>> 0067ff369 (Batch 46 (testsuite-pixel, P3 typecheck remediation): finish link-lane reachable-emission WIP with entry-refusal fail-safe)
       } catch (IllegalArgumentException e) {
         throw e;
       } catch (RuntimeException e) {
