@@ -1107,6 +1107,19 @@
       "track_id": "mstg-multibackend"
     },
     {
+      "actual_min": 42,
+      "completed_at": "2026-11-28T14:11:20+09:00",
+      "delta_min": -3,
+      "est_min": 45,
+      "notes": "Classify JVM-lane Backpack refusals as BLOCKED:UNSUPPORTED_BACKPACK + triad (71e572155)",
+      "ratio": 0.93,
+      "resource_class": "M",
+      "slice_id": "pixel-backpack-s2",
+      "started_at": "2026-11-28T13:28:56+09:00",
+      "status": "completed",
+      "track_id": "testsuite-pixel"
+    },
+    {
       "actual_min": 62,
       "completed_at": "2026-11-28T14:54:00+09:00",
       "delta_min": 2,
@@ -1131,6 +1144,84 @@
       "started_at": "2026-11-28T14:54:17+09:00",
       "status": "completed",
       "track_id": "qual-consolidation"
+    },
+    {
+      "actual_min": 92,
+      "completed_at": "2026-11-28T15:43:54+09:00",
+      "delta_min": 47,
+      "est_min": 45,
+      "notes": "Lift pkg-cas document JSON depth cap past real JSTG + triad (6c03fd700)",
+      "ratio": 2.04,
+      "resource_class": "M",
+      "slice_id": "pixel-pkgcas-json-depth",
+      "started_at": "2026-11-28T14:11:20+09:00",
+      "status": "completed",
+      "track_id": "testsuite-pixel"
+    },
+    {
+      "actual_min": 28,
+      "completed_at": "2026-11-28T15:59:04+09:00",
+      "delta_min": -17,
+      "est_min": 45,
+      "notes": "check-wasmgc-writer 1024/0 + wasmtime 14/14 + 27/27 triad (064505ed9)",
+      "ratio": 0.62,
+      "resource_class": "M",
+      "slice_id": "wasmgc-writer-full-depth",
+      "started_at": "2026-11-28T15:31:14+09:00",
+      "status": "completed",
+      "track_id": "mstg-multibackend"
+    },
+    {
+      "actual_min": 32,
+      "completed_at": "2026-11-28T16:03:31+09:00",
+      "delta_min": -58,
+      "est_min": 90,
+      "notes": "Common language import: + include-dirs -I + boot-lib skip + jvmProbe wiring (84e0368ab)",
+      "ratio": 0.36,
+      "resource_class": "X",
+      "slice_id": "stackage-w5a-live-run",
+      "started_at": "2026-11-28T15:31:14+09:00",
+      "status": "completed",
+      "track_id": "stackage-conformance"
+    },
+    {
+      "actual_min": 23,
+      "completed_at": "2026-11-28T16:04:43+09:00",
+      "delta_min": -7,
+      "est_min": 30,
+      "notes": "Fold native-hs/arm32 into native-hs/codegen (13->12 dirs) + 12/12 triad (92b6d3c29)",
+      "ratio": 0.77,
+      "resource_class": "L",
+      "slice_id": "qual-folds-s7-arm32",
+      "started_at": "2026-11-28T15:41:38+09:00",
+      "status": "completed",
+      "track_id": "qual-consolidation"
+    },
+    {
+      "actual_min": 37,
+      "completed_at": "2026-11-28T16:08:02+09:00",
+      "delta_min": -8,
+      "est_min": 45,
+      "notes": "Remediate gadt/patsyn/roles -O2 failures + 16/16 triad (63a76c01c)",
+      "ratio": 0.82,
+      "resource_class": "M",
+      "slice_id": "pixel-o2-gadt-patsyn",
+      "started_at": "2026-11-28T15:31:14+09:00",
+      "status": "completed",
+      "track_id": "testsuite-pixel"
+    },
+    {
+      "actual_min": 48,
+      "completed_at": "2026-11-28T16:35:00+09:00",
+      "delta_min": 18,
+      "est_min": 30,
+      "notes": "Ingest darwin-3 Graal -O2 10,796-test facet + backlog + 145/145 tests (ba9d3200c)",
+      "ratio": 1.6,
+      "resource_class": "M",
+      "slice_id": "pixel-graal-o2-ingest",
+      "started_at": "2026-11-28T15:07:11+09:00",
+      "status": "completed",
+      "track_id": "testsuite-pixel"
     }
   ],
   "schema": "estimate-calibration.v1"

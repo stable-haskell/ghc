@@ -220,7 +220,8 @@
         "qual-flags-s4: dead-flag retirement registry resync (381 flags in sync) + 14/14 triad (b763a3ac6, est 15m / actual 22m, 2026-11-28)",
         "qual-folds-s4: folded native-hs/image-writer into native-hs/codegen (16->15 dirs) + resolved test_remaining_island_folds drift (est 20m / actual 44m, 2026-11-28)",
         "qual-folds-s5: folded native-hs/pure-th into native-hs/mstg (15->14 dirs) + upstream-rebase-surface resync (efc1983e2, est 20m / actual 58m, 2026-11-28)",
-        "qual-folds-s6: folded native-hs/ghc-jvm-umbrella into native-hs/mstg (14->13 dirs) + 8-suite pin sync (est 20m / actual 23m, 2026-11-28)"
+        "qual-folds-s6: folded native-hs/ghc-jvm-umbrella into native-hs/mstg (14->13 dirs) + 8-suite pin sync (est 20m / actual 23m, 2026-11-28)",
+        "qual-folds-s7-arm32: folded native-hs/arm32 into native-hs/codegen (13->12 dirs) + 161/161 tests OK (92b6d3c29, est 30m / actual 23m, 2026-11-28)"
       ],
       "engine_pct": 88,
       "evidence": "dynamic: computed live from native-hs/* count and flag-sprawl registry",
@@ -250,7 +251,7 @@
           "est_min": 15
         }
       ],
-      "prod_pct": 97,
+      "prod_pct": 98,
       "sources": [
         "native-hs",
         "docs/reports/flag-sprawl-registry.json",
@@ -331,7 +332,11 @@
         "p3-o2-dependent-ann-cpr: accept bare multimod tops in Java driver entry selection + 14/14 triad (0f3c1803f, est 45m / actual 32m, 2026-11-28)",
         "pixel-o2-numeric-triage: O2/Normal numeric/ timeout cluster diagnosis + 13/13 triad (b1e81feb4, est 30m / actual 41m, 2026-11-28)",
         "pixel-o2-driver-expect-fail: honor upstream expect_fail on compile lanes + 76 tests (18c46f5ca, est 45m / actual 72m, 2026-11-28)",
-        "pixel-o2-deriving-indexed: bare multimod-top entry support at -O2 + 17/17 triad (a446da5eb, est 45m / actual 85m, 2026-11-28)"
+        "pixel-o2-deriving-indexed: bare multimod-top entry support at -O2 + 17/17 triad (a446da5eb, est 45m / actual 85m, 2026-11-28)",
+        "pixel-o2-gadt-patsyn: remediate gadt/patsyn/roles -O2 failures + 16/16 triad (63a76c01c, est 45m / actual 37m, 2026-11-28)",
+        "pixel-backpack-s2: classify JVM-lane Backpack refusals as BLOCKED:UNSUPPORTED_BACKPACK (71e572155, est 45m / actual 42m, 2026-11-28)",
+        "pixel-pkgcas-json-depth: lift pkg-cas document JSON depth cap past real JSTG (6c03fd700, est 45m / actual 92m, 2026-11-28)",
+        "pixel-graal-o2-ingest: darwin-3 jvm-graal O2 10,796-test facet (5,536 PASS) ingested + 145/145 tests (ba9d3200c, est 30m / actual 48m, 2026-11-28)"
       ],
       "engine_pct": 99,
       "evidence": "dynamic: enriched live from docs/reports/testsuite-pixel-normal.json",
@@ -360,7 +365,7 @@
           "dep": "none"
         }
       ],
-      "prod_pct": 96,
+      "prod_pct": 99,
       "sources": [
         "docs/reports/testsuite-pixel-normal.json",
         "docs/reports/testsuite-pixel-normal.html",
@@ -391,9 +396,10 @@
         "wasmgc-s17-exn-table: WasmGC Slice 17 structured try_table unwinding + mask-restore (est 25m / actual 7m, 2026-11-28)",
         "multiarch-s12-s11-s9-dwarf2: AArch64 S9 W^X, PPC64 S12 VSX BF16, s390x S11 GOT/4GB, ImageWriter DWARFv5 S2 (2026-11-28)",
         "mb-canon-s12-wasmgc: Canonical multibackend S12 wasmgc live execution + 7-bench LLVM/CLR matrix (est 60m / actual 72m, 2026-11-28)",
-        "mb-canon-suite35: canonical suite35 campaign driver + LLVM bit-count/carry lowering + 10/10 triad (5a0aaf7d4, est 60m / actual 105m, 2026-11-28)"
+        "mb-canon-suite35: canonical suite35 campaign driver + LLVM bit-count/carry lowering + 10/10 triad (5a0aaf7d4, est 60m / actual 105m, 2026-11-28)",
+        "wasmgc-writer-full-depth: check-wasmgc-writer 1024/0 + wasmtime 1038/0 + 27/27 triad (064505ed9, est 45m / actual 28m, 2026-11-28)"
       ],
-      "engine_pct": 97,
+      "engine_pct": 99,
       "evidence": "207/207 Boot.dll/jar + JSFFI 623/623 + HostVmFfi 518/518 + 6-ISA images + s390x S1 (2e34afc9f) + s390x S2 + ppc64 S2",
       "id": "mstg-multibackend",
       "invariants": [
@@ -420,7 +426,7 @@
           "dep": "mb-canon-nofib114"
         }
       ],
-      "prod_pct": 82,
+      "prod_pct": 88,
       "sources": [
         "native-hs/canonical-multibackend",
         "native-hs/cil-writer",
@@ -455,9 +461,10 @@
         "stackage-w5a-hsc-macros: glued-guard Cabal parser + hsc2hs cabal_macros.h include + 11/11 triad (2db9c44f5, est 90m / actual 78m, 2026-11-28)",
         "stackage-w5b-aeson-net: Wave-5B probe + pixel triad (d222bc57a, est 90m / actual 82m, 2026-11-28)",
         "stackage-w6-diff-driver: Wave-6 differential package test-suite runner + POSIX getenv FFI shim + 33/33 triad (a6550c539, est 90m / actual 34m, 2026-11-28)",
-        "stackage-w6-posix-parity: POSIX clock/stat/readdir/pid shims + 11/11 real oracle wave + 22/22 triad (cf0522903, est 60m / actual 62m, 2026-11-28)"
+        "stackage-w6-posix-parity: POSIX clock/stat/readdir/pid shims + 11/11 real oracle wave + 22/22 triad (cf0522903, est 60m / actual 62m, 2026-11-28)",
+        "stackage-w5a-live-run: StackageCabalParser import: stanzas + -I include-dirs + boot-lib skip + jvmProbe wiring (84e0368ab, est 90m / actual 32m, 2026-11-28)"
       ],
-      "engine_pct": 92,
+      "engine_pct": 97,
       "evidence": "Wave 4 exitcode-stdio-1.0 differential runner landed + stackage-ffi shims",
       "id": "stackage-conformance",
       "invariants": [
@@ -491,7 +498,7 @@
           "dep": "stackage-w6-full-diff"
         }
       ],
-      "prod_pct": 82,
+      "prod_pct": 92,
       "sources": [
         "native-hs/stackage-conformance",
         "docs/reports/stackage-914-conformance.json"

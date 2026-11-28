@@ -8122,7 +8122,7 @@
       "default": "unset",
       "production_reads": 0,
       "production_mentions": 0,
-      "test_refs": 21,
+      "test_refs": 23,
       "override_refs": 0,
       "hot_reads": 0,
       "first_hot_read": "",
@@ -8221,6 +8221,18 @@
         {
           "file": "tests/foundation/test_p3_o2_deriving_indexed_triad.py",
           "line": 512,
+          "role": "mention",
+          "detail": "mention"
+        },
+        {
+          "file": "tests/foundation/test_p3_o2_polykinds_simplcore_triad.py",
+          "line": 131,
+          "role": "read",
+          "detail": "get="
+        },
+        {
+          "file": "tests/foundation/test_p3_o2_polykinds_simplcore_triad.py",
+          "line": 359,
           "role": "mention",
           "detail": "mention"
         },
@@ -15302,7 +15314,7 @@
       "default": "unset",
       "production_reads": 2,
       "production_mentions": 2,
-      "test_refs": 26,
+      "test_refs": 29,
       "override_refs": 1,
       "hot_reads": 0,
       "first_hot_read": "",
@@ -15419,6 +15431,24 @@
         {
           "file": "tests/foundation/test_p3_o2_cluster_remediation_triad.py",
           "line": 68,
+          "role": "mention",
+          "detail": "mention"
+        },
+        {
+          "file": "tests/foundation/test_p3_o2_gadt_patsyn_triad.py",
+          "line": 57,
+          "role": "mention",
+          "detail": "mention"
+        },
+        {
+          "file": "tests/foundation/test_p3_o2_gadt_patsyn_triad.py",
+          "line": 82,
+          "role": "mention",
+          "detail": "mention"
+        },
+        {
+          "file": "tests/foundation/test_p3_o2_polykinds_simplcore_triad.py",
+          "line": 95,
           "role": "mention",
           "detail": "mention"
         },
@@ -19552,7 +19582,7 @@
         },
         {
           "file": "scripts/run_full_testsuite_matrix.py",
-          "line": 180,
+          "line": 187,
           "role": "override",
           "detail": "-Dflag"
         },
@@ -24498,13 +24528,13 @@
         },
         {
           "file": "scripts/run_full_testsuite_matrix.py",
-          "line": 534,
+          "line": 541,
           "role": "override",
           "detail": "-Dflag"
         },
         {
           "file": "scripts/run_full_testsuite_matrix.py",
-          "line": 574,
+          "line": 581,
           "role": "override",
           "detail": "-D=true"
         },
@@ -24754,19 +24784,19 @@
         },
         {
           "file": "scripts/run_full_testsuite_matrix.py",
-          "line": 536,
+          "line": 543,
           "role": "override",
           "detail": "-Dflag"
         },
         {
           "file": "scripts/run_full_testsuite_matrix.py",
-          "line": 584,
+          "line": 591,
           "role": "override",
           "detail": "-Dflag"
         },
         {
           "file": "scripts/run_full_testsuite_matrix.py",
-          "line": 587,
+          "line": 594,
           "role": "override",
           "detail": "-Dflag"
         },
@@ -25264,13 +25294,13 @@
         },
         {
           "file": "scripts/run_full_testsuite_matrix.py",
-          "line": 535,
+          "line": 542,
           "role": "override",
           "detail": "-Dflag"
         },
         {
           "file": "scripts/run_full_testsuite_matrix.py",
-          "line": 576,
+          "line": 583,
           "role": "override",
           "detail": "-D=true"
         },
