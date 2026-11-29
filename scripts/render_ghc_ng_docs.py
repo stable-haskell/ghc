@@ -702,6 +702,95 @@ def _svg_jvm_fiber_thunk() -> str:
 </figure>"""
 
 
+def _svg_rts_toolchain_decoupling() -> str:
+    """Contrast monolithic Stock GHC RTS/linker/toolchain coupling vs. decoupled .h contract + liblink + declarative toolchain."""
+    return """<figure class="diagram-card">
+  <figcaption class="diagram-caption">Figure 7.1 — Runtime, Linker &amp; Toolchain Decoupling: Monolithic Stock GHC Coupling vs. Minimal <code>.h</code> RTS Contract, Standalone <code>liblink</code> &amp; Declarative Platform Toolchain</figcaption>
+  <svg class="arch-svg" viewBox="0 0 960 356" role="img" aria-label="Comparison between monolithic Stock GHC RTS/linker/toolchain coupling and ghc-ng decoupled .h contract, standalone liblink, and declarative toolchain">
+    <defs>
+      <marker id="arr-decouple" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+        <path d="M 0 1 L 10 5 L 0 9 z" fill="var(--accent-engine)"/>
+      </marker>
+      <marker id="arr-bad" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+        <path d="M 0 1 L 10 5 L 0 9 z" fill="var(--accent-blocked)"/>
+      </marker>
+    </defs>
+
+    <!-- LEFT PANEL: Monolithic Stock GHC Coupling -->
+    <rect x="12" y="12" width="456" height="332" rx="8" fill="var(--bg-subtle)" stroke="var(--accent-blocked)" stroke-width="1.3"/>
+    <text x="28" y="36" font-size="11.5" font-weight="700" fill="var(--accent-blocked)">STOCK GHC 9.14 — MONOLITHIC COUPLING &amp; PROBING</text>
+
+    <rect x="28" y="52" width="424" height="104" rx="6" fill="var(--bg-surface)" stroke="var(--accent-blocked)" stroke-dasharray="4 3"/>
+    <text x="240" y="72" text-anchor="middle" font-size="11" font-weight="700" fill="var(--text-primary)">Entangled Compiler + RTS + rts/linker/</text>
+    <rect x="44" y="84" width="122" height="58" rx="5" fill="var(--bg-subtle)" stroke="var(--border-strong)"/>
+    <text x="105" y="106" text-anchor="middle" font-size="10" font-weight="600" fill="var(--text-primary)">ghc Compiler</text>
+    <text x="105" y="122" text-anchor="middle" font-size="9" fill="var(--text-muted)">Cmm / RTS macros</text>
+
+    <line x1="166" y1="113" x2="184" y2="113" stroke="var(--accent-blocked)" stroke-width="1.4" marker-end="url(#arr-bad)"/>
+
+    <rect x="186" y="84" width="124" height="58" rx="5" fill="var(--bg-subtle)" stroke="var(--border-strong)"/>
+    <text x="248" y="106" text-anchor="middle" font-size="10" font-weight="600" fill="var(--text-primary)">rts/linker/</text>
+    <text x="248" y="122" text-anchor="middle" font-size="9" fill="var(--text-muted)">stgMallocBytes, Rts.h</text>
+
+    <line x1="310" y1="113" x2="328" y2="113" stroke="var(--accent-blocked)" stroke-width="1.4" marker-end="url(#arr-bad)"/>
+
+    <rect x="330" y="84" width="106" height="58" rx="5" fill="var(--bg-subtle)" stroke="var(--border-strong)"/>
+    <text x="383" y="106" text-anchor="middle" font-size="10" font-weight="600" fill="var(--text-primary)">GC / Sched</text>
+    <text x="383" y="122" text-anchor="middle" font-size="9" fill="var(--text-muted)">Cannot link alone</text>
+
+    <rect x="28" y="172" width="424" height="72" rx="6" fill="var(--bg-surface)" stroke="var(--border-strong)"/>
+    <text x="42" y="194" font-size="10.8" font-weight="700" fill="var(--text-primary)">Fake Unit: system-cxx-std-lib in Package DB</text>
+    <text x="42" y="212" font-size="9.5" fill="var(--text-secondary)">Smuggles -lc++ / -lstdc++ as a virtual Haskell package dependency;</text>
+    <text x="42" y="228" font-size="9.5" fill="var(--text-muted)">breaks relocatable / cross-compilation package databases.</text>
+
+    <rect x="28" y="258" width="424" height="72" rx="6" fill="var(--bg-surface)" stroke="var(--border-strong)"/>
+    <text x="42" y="280" font-size="10.8" font-weight="700" fill="var(--text-primary)">Configure-Time Prober: ghc-toolchain</text>
+    <text x="42" y="298" font-size="9.5" fill="var(--text-secondary)">Spawns host CC/LD subprocesses to guess flags into opaque settings;</text>
+    <text x="42" y="314" font-size="9.5" fill="var(--text-muted)">host probe compiler disagrees with cross-target linker.</text>
+
+    <!-- RIGHT PANEL: GHC-NG Decoupled Architecture -->
+    <rect x="492" y="12" width="456" height="332" rx="8" fill="var(--bg-subtle)" stroke="var(--accent-engine)" stroke-width="1.5"/>
+    <text x="508" y="36" font-size="11.5" font-weight="700" fill="var(--accent-engine)">GHC-NG — MINIMAL .h CONTRACT &amp; DECLARATIVE TOOLCHAIN</text>
+
+    <rect x="508" y="52" width="424" height="40" rx="6" fill="var(--bg-surface)" stroke="var(--accent-prod)" stroke-width="1.3"/>
+    <text x="720" y="76" text-anchor="middle" font-size="11" font-weight="700" fill="var(--accent-prod)">Compiler (ghc-ng) — Zero Private RTS Coupling</text>
+
+    <line x1="720" y1="92" x2="720" y2="112" stroke="var(--accent-engine)" stroke-width="1.6" marker-end="url(#arr-decouple)"/>
+
+    <!-- Minimal .h Contract Bar -->
+    <rect x="508" y="114" width="424" height="32" rx="6" fill="var(--pill-green-bg)" stroke="var(--pill-green-bd)" stroke-width="1.3"/>
+    <text x="720" y="134" text-anchor="middle" font-size="10.5" font-weight="700" fill="var(--pill-green-fg)">Versioned Minimal .h RTS &amp; Linker Contract (LibLink.h / RTS ABI)</text>
+
+    <!-- Pluggable RTS + Standalone liblink -->
+    <line x1="578" y1="146" x2="578" y2="164" stroke="var(--accent-engine)" stroke-width="1.3" marker-end="url(#arr-decouple)"/>
+    <line x1="720" y1="146" x2="720" y2="164" stroke="var(--accent-engine)" stroke-width="1.3" marker-end="url(#arr-decouple)"/>
+    <line x1="862" y1="146" x2="862" y2="164" stroke="var(--accent-engine)" stroke-width="1.3" marker-end="url(#arr-decouple)"/>
+
+    <rect x="508" y="166" width="136" height="66" rx="6" fill="var(--bg-surface)" stroke="var(--accent-engine)"/>
+    <text x="576" y="186" text-anchor="middle" font-size="10.2" font-weight="700" fill="var(--text-primary)">Standalone liblink</text>
+    <text x="576" y="202" text-anchor="middle" font-size="9" fill="var(--text-secondary)">Plain ISO C + dlfcn.h</text>
+    <text x="576" y="216" text-anchor="middle" font-size="8.8" fill="var(--accent-complete)">Links vs libc only</text>
+
+    <rect x="654" y="166" width="132" height="66" rx="6" fill="var(--bg-surface)" stroke="var(--accent-engine)"/>
+    <text x="720" y="186" text-anchor="middle" font-size="10.2" font-weight="700" fill="var(--text-primary)">Pluggable RTSs</text>
+    <text x="720" y="202" text-anchor="middle" font-size="9" fill="var(--text-secondary)">Native C | JVM RTS</text>
+    <text x="720" y="216" text-anchor="middle" font-size="8.8" fill="var(--text-muted)">Linear / Custom RTS</text>
+
+    <rect x="796" y="166" width="136" height="66" rx="6" fill="var(--bg-surface)" stroke="var(--accent-engine)"/>
+    <text x="864" y="186" text-anchor="middle" font-size="10.2" font-weight="700" fill="var(--text-primary)">Isolated Testing</text>
+    <text x="864" y="202" text-anchor="middle" font-size="9" fill="var(--text-secondary)">Independent build</text>
+    <text x="864" y="216" text-anchor="middle" font-size="8.8" fill="var(--accent-complete)">Zero Rts.h / GC roots</text>
+
+    <!-- Declarative Platform Toolchain Plan -->
+    <rect x="508" y="248" width="424" height="82" rx="6" fill="var(--bg-surface)" stroke="var(--accent-complete)" stroke-width="1.3"/>
+    <text x="522" y="270" font-size="10.8" font-weight="700" fill="var(--accent-complete)">Declarative Platform Toolchain Plan (PlatformToolchain.hs)</text>
+    <text x="522" y="288" font-size="9.5" fill="var(--text-secondary)">Closed target-triple table: CC/CXX/LD/AR/NM/RANLIB, merge-objs, C++ words</text>
+    <text x="522" y="304" font-size="9.5" fill="var(--text-secondary)">Closed C++ vocab (-lc++, -lstdc++, -lm, -lc); zero system-cxx-std-lib unit</text>
+    <text x="522" y="320" font-size="9.3" font-weight="600" fill="var(--text-primary)">Zero configure-time subprocess probing; unknown triples fail closed</text>
+  </svg>
+</figure>"""
+
+
 SVG_DIAGRAMS: dict[str, tuple[str, str]] = {
     "lineage-concentric": (
         _svg_lineage_concentric(),
@@ -732,6 +821,10 @@ SVG_DIAGRAMS: dict[str, tuple[str, str]] = {
     "jvm-fiber-thunk": (
         _svg_jvm_fiber_thunk(),
         "> **Figure 6.1 (JVM RTS State Architecture):** Explicit `Fiber` Stack (`$jvmDirect` depth<=1024, per-kind `Fiber` bounds 24/256/640, `TAIL_BUDGET=24` -> `ThunkUpdate` / `Catch` / `Prompt` -> `Dispatcher.run()`) + `ADR-0013` (`L1–L5`, `L6` optional) Lock-Free Uncontended Claim + `RtsLock` Contended Thunk Lifecycle (`UNEVALUATED (0)` <-> `BLACKHOLE (1, Fiber)` with `L4` token-checked owner-death revert -> `INDIRECTION (2, WHNF)`) + `ADR-0031` weak hidden classes (`defineHiddenClassWithClassData(..., false)`) & `ADR-0005` JDK 25 FFM.",
+    ),
+    "rts-toolchain-decoupling": (
+        _svg_rts_toolchain_decoupling(),
+        "> **Figure 7.1 (Runtime, Linker & Toolchain Decoupling):** Stock GHC 9.14's monolithic compiler/`rts/linker/`/`Rts.h`/`stgMallocBytes` coupling, fake `system-cxx-std-lib` virtual package, and configure-time `ghc-toolchain` subprocess probing vs. `ghc-ng`'s minimal versioned `.h` RTS/linker contract (`LibLink.h`), pluggable RTS implementations, standalone ISO-C `liblink`, and fail-closed declarative target-triple toolchain plan (`PlatformToolchain.hs`).",
     ),
 }
 
@@ -2019,8 +2112,8 @@ def verify_manual(
     for diag_id in SVG_DIAGRAMS:
         if f"{{{{SVG:{diag_id}}}}}" in html_doc:
             errors.append(f"SVG directive not expanded: {diag_id}")
-    if html_doc.count("<svg class=\"arch-svg\"") < 5:
-        errors.append("expected at least 5 inline architecture SVG diagrams")
+    if html_doc.count("<svg class=\"arch-svg\"") < 6:
+        errors.append("expected at least 6 inline architecture SVG diagrams")
 
     # 5. External node --check JS validation
     js_errs = lint_html_js(html_doc, label="ghc-ng-architecture.html")

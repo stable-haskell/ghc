@@ -76,8 +76,8 @@ class TestGhcNgDocsTriad(unittest.TestCase):
                 self.assertIn(f'id="ch{i:02d}"', html_doc)
                 self.assertIn(f"## Chapter {i} ", md_doc)
 
-            # 5 inline SVG diagrams including concentric lineage, 7-Axis North Star radar, and stage-by-stage pipeline diff
-            self.assertGreaterEqual(html_doc.count('<svg class="arch-svg"'), 5)
+            # 6 inline SVG diagrams including concentric lineage, 7-Axis North Star radar, stage-by-stage pipeline diff, and RTS/toolchain decoupling
+            self.assertGreaterEqual(html_doc.count('<svg class="arch-svg"'), 6)
             self.assertIn("7-AXIS NORTH STAR PROFILE", html_doc)
             self.assertIn("INNERMOST CORE", html_doc)
             self.assertIn("MIDDLE LAYER", html_doc)
@@ -87,6 +87,11 @@ class TestGhcNgDocsTriad(unittest.TestCase):
             self.assertIn("ELIMINATED: .s/.ll/as/ld", html_doc)
             self.assertIn("H_sem CAS Hit", html_doc)
             self.assertIn("H_mstg CAS Hit", html_doc)
+            self.assertIn("Standalone liblink", html_doc)
+            self.assertIn("system-cxx-std-lib", html_doc)
+            self.assertIn("ghc-toolchain", html_doc)
+            self.assertIn("PlatformToolchain.hs", html_doc)
+            self.assertIn("LibLink.h", html_doc)
 
             # Chapter 1 interactive search/filter controls & registry rows
             for elem_id in ("regSearch", "regSubsystem", "regStatus", "regClear", "regCount", "regTable"):

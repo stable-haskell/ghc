@@ -14,7 +14,7 @@ _Source-grounded architecture, complete modifications registry, multi-target cod
 - [Chapter 4 — PureTH: Hermetic IO-Free Template Haskell (Zero iserv)](#chapter-4)
 - [Chapter 5 — Resumable IRs (Freeze/Thaw) & MSTG 3.0 Optimization Pipeline](#chapter-5)
 - [Chapter 6 — Codegen Deep Dive: JVM Bytecode & Explicit-Stack RTS (ghcjvm.rts.*)](#chapter-6)
-- [Chapter 7 — Multi-Target Codegen: LLVM .bc, Direct Native NCG/Images, CoreCLR 10 & WasmGC](#chapter-7)
+- [Chapter 7 — Multi-Target Codegen, Runtime Decoupling & Declarative Toolchains](#chapter-7)
 - [Chapter 8 — Resident Single-Engine Daemon (ghcd --lsp / --dap / --mcp) & Causal Laziness Profiling](#chapter-8)
 - [Chapter 9 — Verification, Differential Oracles & Measured Impact](#chapter-9)
 
@@ -130,6 +130,7 @@ Filter by keyword, subsystem, or status to inspect all 15 subsystems:
 | `MOD-028` | Distribution & Tooling | **Flag-Sprawl Governance & Standalone Toolchain Cleanup** | Tracks all 383 flags/env/sysprops in flag-sprawl-registry.json (46 keep-user, 80 keep-diagnostic, 42 retire-commit-default, 215 retire-dead) and actively progresses multi-platform release packaging (.deb/APT, .rpm/DNF, ghcup, Nix/OCI) and Alpha.1 liblink cleanup. **Impact:** Prevents experimental flag accretion while moving release-distribution (75% prod) and flagship-apps (10% full upstream across 9 apps; 10/10 probes done) toward production. | `docs/reports/flag-sprawl-registry.json`, `docs/reports/flagship-apps-status.json`, `scripts/verify_release_pipeline.py`, `scripts/run_flagship_apps_matrix.py`, `scripts/run_stackage_matrix.py` | `IN_PROGRESS` |
 | `MOD-029` | Dashboard Cockpit | **Unified 7-Page Self-Contained HTML Cockpit & Fail-Closed Consistency Gate** | Standardized light/dark cockpit chrome (dashboard_chrome.py), canonical variant registry (compiler_variants.py), external node --check JS validation (check_dashboard_js.py), and cross-panel consistency auditing (check_all_dashboards.py). **Impact:** Zero external CDN dependencies, mechanical prevention of template/JS/math regressions, and honest track reporting. | `scripts/dashboard_chrome.py`, `scripts/compiler_variants.py`, `scripts/check_dashboard_js.py`, `scripts/check_all_dashboards.py`, `scripts/refresh_all_dashboards.py`, `scripts/render_project_dashboard.py`, `scripts/render_estimation_dashboard.py`, `scripts/render_flagship_dashboard.py`, `scripts/render_stackage_dashboard.py` | `SHIPPED` |
 | `MOD-030` | Frontend & CPP | **Dependent Haskell Add-On Track (Isolated Off master)** | Experimental Dependent Haskell branch developed strictly off master to keep core stable-ghc-ng-9.14 compatibility and upstream rebase surface clean. **Impact:** Zero risk to stable-ghc-ng-9.14 release stability while preserving forward research velocity. | `docs/reports/project-tracks.json` | `ISOLATED` |
+| `MOD-031` | Distribution & Tooling | **Standalone liblink & Declarative Toolchain (Abolishing system-cxx-std-lib & ghc-toolchain)** | Extracts host dynamic-object loading into standalone ISO-C liblink (LibLink.h/LibLink.c, zero Rts.h or stgMallocBytes coupling) and replaces configure-time ghc-toolchain probing and the fake system-cxx-std-lib package unit with a fail-closed declarative target-triple plan (PlatformToolchain.hs). **Impact:** Decouples RTS/linker development from the compiler behind a minimal .h contract and eliminates host-probe cross-compilation breakage. | `docs/architecture/ALPHA1-LIBLINK-TIMERMANAGER.md`, `docs/architecture/ALPHA1-ABOLISH-GHC-TOOLCHAIN.md`, `native-hs/driver/liblink/LibLink.h`, `native-hs/driver/liblink/LibLink.c`, `native-hs/driver/toolchain/PlatformToolchain.hs`, `scripts/alpha1_toolchain_plan.py`, `patches/stable-ghc-alpha1/pr202-liblink-standalone.patch`, `patches/stable-ghc-alpha1/abolish-system-cxx-std-lib-ghc-toolchain.patch`, `tests/foundation/test_alpha1_liblink_timermanager_triad.py`, `tests/foundation/test_alpha1_abolish_ghc_toolchain_triad.py` | `IN_PROGRESS` |
 
 <a id="chapter-2"></a>
 ## Chapter 2 — Warm Frontend, Zero-Temp-File Pipeline, NativeHsCpp & mmap .pkg-cas
@@ -403,7 +404,7 @@ All native C/C++ libraries (`zlib`, `gmp`, `libffi`, `sqlite`, and `cardano-node
 [^ch06-5]: Standard JDK 25 FFM boundary & Nix flake provisioning (ADR-0005): `jvm/rts/src/ghcjvm/rts/NativeBootstrap.java`, `jvm/rts/src/ghcjvm/rts/NativeSegment.java`, `docs/adr/0005-native-ffi-profile-through-standard-ffm.md`, `flake.nix`.
 
 <a id="chapter-7"></a>
-## Chapter 7 — Multi-Target Codegen: LLVM .bc, Direct Native NCG/Images, CoreCLR 10 & WasmGC
+## Chapter 7 — Multi-Target Codegen, Runtime Decoupling & Declarative Toolchains
 
 Separating `MSTG 3.0` and pure-Haskell binary emitters from stock GHC's `Cmm`/subprocess pipeline lets **one compiler tree** target native LLVM bitcode, direct native machine code across six ISAs, CoreCLR 10 / NativeAOT, and WasmGC — with zero external `opt`/`llc` text-IR round-trips, zero `as`/`ld` subprocesses on the direct native path, and zero `dotnet`/`csc` compile-time dependencies.
 
@@ -451,12 +452,52 @@ Both additional managed backends consume the exact same `MSTG 3.0` middle-end:
 | **Native Object/Link** | Textual `.s` -> external `as` -> external `ld` | Direct `MachOWriter` / `ElfWriter` / `PeCoffWriter` / `Elf32Writer` |
 | **Managed Targets** | None upstream (JS/Wasm via Cmm/Stg) | JVM 25 (`.class`/`.jar`), CoreCLR 10 / NativeAOT (`.dll`), WasmGC (`.wasm`) |
 
+### 7.6 Decoupling the Runtime, Linker & Toolchain (`liblink`, Minimal `.h` Contract & Declarative Toolchains)
+
+Code generation is only half of a clean cross-compiler: the boundary between the compiler, its runtime system (RTS), its dynamic object linker, and the target platform's C/C++ toolchain must also be cleanly factored. Stock GHC entangles all four layers in ways that make independent testing, alternative runtimes, and reliable cross-compilation unnecessarily fragile.
+
+> **Figure 7.1 (Runtime, Linker & Toolchain Decoupling):** Stock GHC 9.14's monolithic compiler/`rts/linker/`/`Rts.h`/`stgMallocBytes` coupling, fake `system-cxx-std-lib` virtual package, and configure-time `ghc-toolchain` subprocess probing vs. `ghc-ng`'s minimal versioned `.h` RTS/linker contract (`LibLink.h`), pluggable RTS implementations, standalone ISO-C `liblink`, and fail-closed declarative target-triple toolchain plan (`PlatformToolchain.hs`).
+
+#### 7.6.1 Why the `liblink` Split Is the Right Approach to a Terrible Architecture — and the Clean RTS ↔ Compiler `.h` Contract
+
+In stock GHC, the runtime linker (`rts/linker/`) is wired directly into the monolithic RTS: it allocates via `stgMallocBytes`, includes `Rts.h`, and reaches into capability, scheduler, and GC internals. That monolithic coupling is a terrible architecture: you cannot compile, unit-test, swap, or reason about the dynamic linker — or the RTS itself — independently of the entire compiler and Haskell heap.
+
+The right target architecture is a **clean, versioned RTS ↔ compiler contract defined by a minimal `.h` header interface**, cleanly decoupling the two sides. Any RTS implementation — the native C RTS, the JVM RTS (`ghcjvm.rts.*`), or a future linear/custom RTS — can then be developed, tested, and evolved in complete isolation and simply **plugged into the compiler** so long as it satisfies the `.h` contract.
+
+Extracting standalone **`liblink`**[^ch07-7] is the first concrete step along this boundary:
+- **Minimal C header surface (`LibLink.h`):** Exposes three narrow, plain-ISO-C entry points over an opaque `LibLinkHandle`: `liblink_load(path, errbuf, errlen)` (preserving `dlopen(path, RTLD_NOW | RTLD_LOCAL)` eager relocation and handle-local symbol isolation), `liblink_resolve(handle, symbol)`, and `liblink_unload(handle)`.
+- **Zero RTS coupling:** Plain `malloc`/`free` and POSIX `dlfcn.h` only — zero `Rts.h`, zero `stgMallocBytes`, and zero Haskell GC root entanglement. `nm -u` on `LibLink.o` shows only libc/`libdyld` undefined symbols, whereas an RTS-coupled translation unit calling `stgMallocBytes` fails standalone linking immediately.
+- **Honest scope boundary:** Host dynamic shared-object loading (`dlopen`) is extracted cleanly, while static `.o` relocation (`Elf.c`/`MachO.c`) and archive loading (`LoadArchive.c`) that genuinely require RTS code-range/GC machinery stay in-tree until replaced by direct image writers and the full `.h` RTS ABI.
+
+#### 7.6.2 Why `system-cxx-std-lib` Is Terrible
+
+Stock GHC smuggles the target's C++ standard library (`-lc++` on Darwin, `-lstdc++` on GNU/Linux) through the Haskell package database as a fake virtual Haskell package called **`system-cxx-std-lib`**. That design is an architectural hack for three compounding reasons:
+
+1. **Wrong abstraction layer:** C++ runtime link flags are a target-platform ABI property, not a Haskell library with modules, interfaces, or package-version semantics.
+2. **Breaks relocatable and cross-compilation package databases:** Recording host-probed C++ link flags inside a package-db unit bakes build-machine assumptions into package metadata that must travel across targets and Nix stores.
+3. **Pollutes dependency resolution:** Every C++-backed Haskell package has to declare a spurious Cabal dependency on a non-existent Haskell package just to pass one linker flag.
+
+#### 7.6.3 Why `ghc-toolchain` Solves the Wrong Problem at the Wrong Layer
+
+Stock GHC's configure step invokes **`ghc-toolchain`**, a probing executable that spawns C/C++ compiler and linker subprocesses to guess tool paths, `merge-objs` behavior, and C++ standard-library flags, baking those opaque host-probed observations into `settings`. That solves the wrong problem at the wrong layer:
+
+- **Target toolchain capabilities are a declarative platform contract, not a heuristic runtime discovery problem.** Under cross-compilation, the build host's probe compiler and the cross-target linker routinely disagree, producing fragile configure-time failures and leaking host facts into cross-target `settings`.
+- **Declarative, fail-closed replacement:** `ghc-ng` replaces both `ghc-toolchain` probing and `system-cxx-std-lib` with a **declarative per-target platform-toolchain plan** (`PlatformToolchain.hs` and `alpha1_toolchain_plan.py`)[^ch07-8]. Every supported target triple (`aarch64-darwin`, `x86_64-darwin`, `aarch64-linux`, `x86_64-linux`, `armv6-linux-gnueabihf`, `s390x-linux-gnu`, `ppc64-linux-gnu`) resolves `CC`/`CXX`/`LD`/`AR`/`NM`/`RANLIB`/`readelf`, `merge-objs` (`YES`/`NO`), and C++ runtime link words from a closed vocabulary (`-lc++`, `-lstdc++`, `-lm`, `-lc`) with **zero subprocess probing**. Unknown triples, conflicting overrides, or abolished `system-cxx-std-lib` / `ghc-toolchain` markers fail closed deterministically.
+
+| Architectural Concern | Stock GHC 9.14 | `ghc-ng` Decoupled Target Design |
+|---|---|---|
+| **RTS ↔ Compiler Boundary** | Monolithic `Rts.h` + `stgMallocBytes` + `rts/linker/` coupling | Minimal versioned `.h` contract; pluggable RTSs + standalone ISO-C `liblink` |
+| **C++ Runtime Linking** | Fake virtual Haskell unit `system-cxx-std-lib` in package DB | Explicit target link words (`-lc++` / `-lstdc++ -lm`) in declarative `settings` |
+| **Toolchain Configuration** | Configure-time `ghc-toolchain` subprocess probing | Total, fail-closed target-triple table (`PlatformToolchain.hs`), zero probing |
+
 [^ch07-1]: Binary LLVM bitcode & post-STG lowering plan: `docs/architecture/LLVM-BITCODE-AND-POST-STG-BACKEND-PLAN.md` and `docs/adr/0033-llvm-fastcc-without-ghccc.md`.
 [^ch07-2]: Pure-Haskell LLVM bitcode emitter, prototype table, cast eliminator, and drivers: `native-hs/llvm/LlvmBitcodeWriter.hs`, `native-hs/llvm/LlvmProtoTable.hs`, `native-hs/llvm/LlvmCastEliminator.hs`, `native-hs/llvm/LlvmIrQualityAudit.hs`, `native-hs/llvm/CmmLlvmToBitcode.hs`, `native-hs/llvm/MstgLlvmDriver.hs`.
 [^ch07-3]: Post-`TNTC` GOT info tables & hot-swap patcher: `native-hs/codegen/GotInfoLayout.hs`, `native-hs/codegen/GotInfoLlvmEmitter.hs`, `native-hs/codegen/GotInfoMachOPatcher.hs`.
 [^ch07-4]: Direct native `CodeAtom` linker, image writers, and 6-ISA codegen: `native-hs/codegen/CodeAtom.hs`, `native-hs/codegen/DirectNativeCasStore.hs`, `native-hs/codegen/MachOWriter.hs`, `native-hs/codegen/ImageWriterCodesign.hs`, `native-hs/codegen/ElfWriter.hs`, `native-hs/codegen/PeCoffWriter.hs`, `native-hs/codegen/Elf32Writer.hs`, `native-hs/codegen/ImageWriterDwarfDebug.hs`, `native-hs/codegen/AArch64NcgPacBti.hs`, `native-hs/codegen/AArch64NcgFrame.hs`, `native-hs/codegen/X86_64ImageEmit.hs`, `native-hs/codegen/Rv64ElfEmit.hs`, `native-hs/codegen/Arm32CodeGen.hs`, `native-hs/codegen/Ppc64Elf64Writer.hs`, `native-hs/codegen/S390xElf64Writer.hs`.
 [^ch07-5]: CoreCLR 10 & NativeAOT pipeline: `native-hs/clr/JstgToCil.hs`, `native-hs/clr/CilDllWriter.hs`, `native-hs/clr/GhcClrRtsGen.hs`, `native-hs/clr/PeCliVerifier.hs`, `native-hs/clr/ClrIlcPipeline.hs`.
 [^ch07-6]: WasmGC & managed Host-VM FFI (ADR-0032): `native-hs/wasmgc/MstgToWasmGc.hs`, `native-hs/wasmgc/WasmGcBinaryWriter.hs`, `native-hs/wasmgc/WasmGcJsFfiLower.hs`, `native-hs/wasmgc/WasmGcExnDispatch.hs`, `native-hs/codegen/HostVmFfiAst.hs`, `docs/adr/0032-managed-host-vm-ffi.md`.
+[^ch07-7]: Standalone `liblink` extraction, C contract, upstream patch, and verification triad: `docs/architecture/ALPHA1-LIBLINK-TIMERMANAGER.md`, `native-hs/driver/liblink/LibLink.h`, `native-hs/driver/liblink/LibLink.c`, `patches/stable-ghc-alpha1/pr202-liblink-standalone.patch`, `tests/foundation/test_alpha1_liblink_timermanager_triad.py`.
+[^ch07-8]: Declarative platform-toolchain plan, Haskell mirror, upstream patch, and verification triad: `docs/architecture/ALPHA1-ABOLISH-GHC-TOOLCHAIN.md`, `scripts/alpha1_toolchain_plan.py`, `native-hs/driver/toolchain/PlatformToolchain.hs`, `patches/stable-ghc-alpha1/abolish-system-cxx-std-lib-ghc-toolchain.patch`, `tests/foundation/test_alpha1_abolish_ghc_toolchain_triad.py`.
 
 <a id="chapter-8"></a>
 ## Chapter 8 — Resident Single-Engine Daemon (ghcd --lsp / --dap / --mcp) & Causal Laziness Profiling

@@ -62,10 +62,10 @@
     {
       "id": "ch07",
       "num": 7,
-      "short_title": "Multi-Target Codegen",
-      "title": "Multi-Target Codegen: LLVM .bc, Direct Native NCG/Images, CoreCLR 10 & WasmGC",
+      "short_title": "Multi-Target & Toolchain",
+      "title": "Multi-Target Codegen, Runtime Decoupling & Declarative Toolchains",
       "file": "ch07-multitarget-codegen.md",
-      "summary": "Pure-Haskell binary LLVM bitcode, post-TNTC GOT info tables, direct Mach-O/ELF/PE writers across 6 ISAs, CoreCLR 10 CIL, and zero-table WasmGC externref FFI."
+      "summary": "Pure-Haskell binary LLVM bitcode, post-TNTC GOT info tables, direct Mach-O/ELF/PE writers across 6 ISAs, CoreCLR 10, WasmGC, standalone liblink & minimal .h RTS contract, and declarative toolchains."
     },
     {
       "id": "ch08",

@@ -469,6 +469,27 @@
       ],
       "invariants": ["INV-COMP-003", "INV-TEST-005"],
       "status": "ISOLATED"
+    },
+    {
+      "id": "MOD-031",
+      "subsystem": "Distribution & Tooling",
+      "feature": "Standalone liblink & Declarative Toolchain (Abolishing system-cxx-std-lib & ghc-toolchain)",
+      "summary": "Extracts host dynamic-object loading into standalone ISO-C liblink (LibLink.h/LibLink.c, zero Rts.h or stgMallocBytes coupling) and replaces configure-time ghc-toolchain probing and the fake system-cxx-std-lib package unit with a fail-closed declarative target-triple plan (PlatformToolchain.hs).",
+      "impact": "Decouples RTS/linker development from the compiler behind a minimal .h contract and eliminates host-probe cross-compilation breakage.",
+      "paths": [
+        "docs/architecture/ALPHA1-LIBLINK-TIMERMANAGER.md",
+        "docs/architecture/ALPHA1-ABOLISH-GHC-TOOLCHAIN.md",
+        "native-hs/driver/liblink/LibLink.h",
+        "native-hs/driver/liblink/LibLink.c",
+        "native-hs/driver/toolchain/PlatformToolchain.hs",
+        "scripts/alpha1_toolchain_plan.py",
+        "patches/stable-ghc-alpha1/pr202-liblink-standalone.patch",
+        "patches/stable-ghc-alpha1/abolish-system-cxx-std-lib-ghc-toolchain.patch",
+        "tests/foundation/test_alpha1_liblink_timermanager_triad.py",
+        "tests/foundation/test_alpha1_abolish_ghc_toolchain_triad.py"
+      ],
+      "invariants": ["INV-COMP-003", "INV-HEAP-002"],
+      "status": "IN_PROGRESS"
     }
   ]
 }
