@@ -3309,6 +3309,10 @@ compileWith profile mod_ entry exportSpecs = do
       , wmExports = [ExpFunc "main" entryIdx] ++ specExports
       , wmStart = Nothing
       , wmElems = elemSeg
+      -- See Note [WASI linear-memory operators] in 'WasmGcAst':
+      -- kernel emission stays GC-pure (no linear memory); the WASI
+      -- paired-CLI driver ('WasmGcWasiDriver') adds the memory.
+      , wmMems = []
       }
   where
     dedup = foldr (\x acc -> case x `elem` acc of True -> acc; False -> x : acc) []

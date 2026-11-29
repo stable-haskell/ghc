@@ -22,6 +22,7 @@ module WasmGcAst
   , WasmExport (..)
   , WasmImport (..)
   , WasmElem (..)
+  , WasmMem (..)
   , WasmModule (..)
   , WasmModuleSummary (..)
   , flattenTypes
@@ -30,7 +31,7 @@ module WasmGcAst
   , wasmMagic
   , wasmVersion
   , secType, secImport, secFunction, secGlobal, secExport
-  , secStart, secElem, secCode
+  , secStart, secElem, secCode, secMemory
   , gcStructNew, gcStructNewDefault, gcStructGet, gcStructGetS
   , gcStructGetU, gcStructSet, gcArrayNew, gcArrayNewDefault
   , gcArrayGet, gcArrayGetS, gcArrayGetU, gcArraySet, gcArrayLen
@@ -176,6 +177,17 @@ data Instr
   | I_BrOnCast Word32 RefType RefType
   | I_AnyConvertExtern
   | I_ExternConvertAny
+  -- Linear-memory operators (MVP single-memory encoding: each
+  -- load/store carries @align@ then @offset@ as u32 LEB immediates;
+  -- see Note [WASI linear-memory operators]).
+  | I_I32Load Word32 Word32
+  | I_I64Load Word32 Word32
+  | I_I32Load8U Word32 Word32
+  | I_I32Store Word32 Word32
+  | I_I64Store Word32 Word32
+  | I_I32Store8 Word32 Word32
+  | I_MemorySize
+  | I_MemoryGrow
   deriving (Eq, Show)
 
 -- | A defined function: signature index, extra locals, body, name.
@@ -193,10 +205,12 @@ data WasmGlobal = WasmGlobal
   , wgInit :: [Instr]
   } deriving (Eq, Show)
 
--- | Exports: functions and globals by name.
+-- | Exports: functions, globals, and linear memories by name (see
+-- Note [WASI linear-memory operators]).
 data WasmExport
   = ExpFunc String Word32
   | ExpGlobal String Word32
+  | ExpMem String Word32
   deriving (Eq, Show)
 
 -- | Imports: module name, field name, expected signature.
@@ -212,9 +226,27 @@ data WasmElem = WasmElem
   { weFuncIdxs :: [Word32]
   } deriving (Eq, Show)
 
+-- Note [WASI linear-memory operators]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- The WASI paired-CLI driver ('WasmGcWasiDriver') needs a small
+-- linear-memory surface on top of the GC heap: argument bytes,
+-- decimal render buffers and WASI iovs live in ordinary MVP linear
+-- memory while Haskell closures stay in GC objects. The AST models
+-- exactly one optional memory ('wmMems' holds at most one entry;
+-- the verifier enforces the bound): the eight operators above plus
+-- the section-5 encoding in 'WasmGcBinaryWriter'. 'MstgToWasmGc'
+-- never emits these operators (kernel code stays GC-pure); only the
+-- driver synthesis introduces them, and every other consumer treats
+-- them fail-closed ('WasmGcSimOracle' has no linear-memory model).
+data WasmMem = WasmMem
+  { memMinPages :: Word32
+  , memMaxPages :: Word32
+  } deriving (Eq, Show)
+
 -- | A module: recursive type groups, imports, functions (each naming
 -- a flattened type index), globals, exports, optional start, element
--- segments and function names for the name section.
+-- segments, an optional single linear memory (see Note [WASI
+-- linear-memory operators]) and function names for the name section.
 data WasmModule = WasmModule
   { wmTypes :: [RecGroup]
   , wmImports :: [WasmImport]
@@ -223,6 +255,7 @@ data WasmModule = WasmModule
   , wmExports :: [WasmExport]
   , wmStart :: Maybe Word32
   , wmElems :: [WasmElem]
+  , wmMems :: [WasmMem]
   } deriving (Eq, Show)
 
 -- | Structural summary produced by the verifier.
@@ -273,10 +306,11 @@ secFunction = 3
 secGlobal = 6
 secExport = 7
 
-secStart, secElem, secCode :: Word8
+secStart, secElem, secCode, secMemory :: Word8
 secStart = 8
 secElem = 9
 secCode = 10
+secMemory = 5
 
 -- GC (0xFB prefix) sub-opcodes.
 

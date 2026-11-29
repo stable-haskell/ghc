@@ -44,6 +44,8 @@ module InTreeMstgPipeline
   , emitDllBytes
   , emitDllEntry
   , emitWasmBytes
+  , emitWasmSmart
+  , emitWasmCliBytes
   , emitBcBytes
   , verifyCommuteModule
   , addIfaceHash
@@ -136,6 +138,11 @@ import MstgToCilDll (mstgToDll, mstgToDllEntry)
 import MstgToJvmClass (jvmAssembleJar, mstgToJvmProgram)
 import MstgToLlvmBitcode (lowerDocWith)
 import WasmGcClosureLayout (emitAndVerify, layoutClosureModule)
+import WasmGcWasiDriver
+  ( PairedSpec (..)
+  , analyzePairedDriver
+  , synthesizeWasiCli
+  )
 import StgMultiTargetPipeline
   ( checkUniqueTopNames
   , mergeMstgModules
@@ -852,6 +859,38 @@ emitWasmBytes mm want = do
   (wmod, _layout) <- layoutClosureModule wasmGcProfile linked entry
   (bytes, _summary) <- emitAndVerify wmod
   Right bytes
+
+-- | WASI paired-CLI emission for canonical harness drivers (see Note
+-- [WASI paired-CLI driver] in 'WasmGcWasiDriver'): resolve the entry,
+-- prove the linked module is a harness driver over a supported
+-- pure-integer kernel ('analyzePairedDriver'), compile the kernel
+-- through the genuine MSTG pipeline, and link the synthesized
+-- @_start@. Anything outside the supported driver shape refuses with
+-- @refuse-wasmgc:@ (the caller falls back to the worker entry or an
+-- honest gap).
+emitWasmCliBytes :: MstgModule -> String -> Either String BS.ByteString
+emitWasmCliBytes mm want = do
+  (linked, entryName) <- linkForEmit want mm
+  spec <- analyzePairedDriver linked entryName
+  emitWasmCliBytesWith linked spec
+
+-- | CLI emission from an already-analyzed driver spec.
+emitWasmCliBytesWith :: MstgModule -> PairedSpec -> Either String BS.ByteString
+emitWasmCliBytesWith linked spec = do
+  (kmod, _layout) <- layoutClosureModule wasmGcProfile linked (psKernel spec)
+  cli <- synthesizeWasiCli kmod spec
+  (bytes, _summary) <- emitAndVerify cli
+  Right bytes
+
+-- | Shape-dispatched WasmGC emission: a harness-driver entry links
+-- the WASI paired-CLI module; any other entry keeps the worker
+-- emission ('emitWasmBytes'). Used for @--target wasmgc@.
+emitWasmSmart :: MstgModule -> String -> Either String BS.ByteString
+emitWasmSmart mm want = do
+  (linked, entryName) <- linkForEmit want mm
+  case analyzePairedDriver linked entryName of
+    Right spec -> emitWasmCliBytesWith linked spec
+    Left _ -> emitWasmBytes mm want
 
 -- | LLVM @.bc@ bitcode bytes via the JSTG bridge ('toJstgDoc' lowers
 -- every managed node back to valid base-subset JSTG first).

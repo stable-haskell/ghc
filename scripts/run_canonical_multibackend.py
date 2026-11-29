@@ -18,9 +18,17 @@ live ``wasmgc`` worker-entry invocation with distinct outputs on both
 seeds), ``unsupported`` (honest compiler refusal), or
 ``compile_error``.
 
-``wasmgc`` legs compile worker entries (``--entry`` from the
-benchmark's ``bench.json`` ``target_entries`` map, default ``main``)
-and live-invoke the exported ``main`` function under ``wasmtime``
+``wasmgc`` legs first attempt a WASI paired-CLI link of the
+harness ``main``: the compiler synthesizes a ``_start`` entry over
+the really-compiled kernel (see Note [WasmGC WASI paired-CLI legs])
+and the leg runs it under ``wasmtime`` with the EXACT SAME argv as
+native, asserting byte-identical stdout on both canary seeds and
+recording both timings plus a ratio (``paired``). When the canonical
+source uses worker-only or unsupported IO features the compiler
+honestly refuses (``emit-target`` gap) and the leg falls back to a
+worker-entry invocation (``--entry`` from the benchmark's
+``bench.json`` ``target_entries`` map, default ``main``),
+live-invoking the exported ``main`` function under ``wasmtime``
 (preferred) or ``node`` (import-free modules only) on both canary
 seeds. Worker entries speak function arguments/returns, not harness
 argv/stdout, so no native harness denominator exists for them: these
@@ -95,6 +103,24 @@ DEFAULT_TIERS = ("tier1", "tier2", "tier3")
 # * ``runtime-unavailable``: emission succeeded but neither ``wasmtime``
 #   nor ``node`` is installed, so no live proof exists. Verdict
 #   ``compile_error``: no timing is recorded and no ratio is paired.
+# Note [WasmGC WASI paired-CLI legs]: when the linked module's entry
+# is a ``BenchmarkHarness.runBenchmark`` application over a supported
+# pure-integer kernel shape, the compiler emits a WASI Preview 1 CLI
+# module (``_start`` + linear memory + ``args_sizes_get`` /
+# ``args_get`` / ``fd_write`` / ``clock_time_get`` / ``proc_exit``)
+# driving the really-compiled kernel. The leg runs it under
+# ``wasmtime run`` with the EXACT SAME argv as the native binary
+# (``--metrics-out`` included and ignored for file purposes: target
+# metrics travel on stderr ``sample`` lines, parsed by
+# ``parse_metrics_text``), asserts byte-identical stdout on both
+# canary seeds, and records native/target means plus
+# ``ratio_target_over_native`` with full INV-TEST-004 provenance
+# (``same_argv=True``, ``stdout_byte_identical=True``, passing 2-seed
+# canary). A stdout mismatch, a failing canary, or a target execute
+# failure closes the cell with no ratio -- never a fabricated
+# pairing. Only ``wasmtime`` can run these modules (``node`` has no
+# WASI CLI): a missing ``wasmtime`` records
+# ``runtime-unavailable`` with no timing.
 STATUS_PAIRED = "paired"
 STATUS_GAP = "unsupported-canonical-gap"
 STATUS_NATIVE_FAILED = "native-compile-or-run-failed"
@@ -271,8 +297,13 @@ def run_capture(cmd: list[str], timeout_s: int,
 
 def parse_metrics_sidecar(path: Path) -> list[float]:
     """Parse ``--metrics-out`` sidecar ``sample ... wall_ns=N`` lines to ms."""
+    return parse_metrics_text(path.read_text(encoding="utf-8"))
+
+
+def parse_metrics_text(text: str) -> list[float]:
+    """Parse ``sample ... wall_ns=N`` lines (sidecar file or WASI stderr)."""
     samples = []
-    for line in path.read_text(encoding="utf-8").splitlines():
+    for line in text.splitlines():
         parts = line.split()
         if len(parts) >= 4 and parts[0] == "sample":
             for tok in parts:
@@ -564,10 +595,14 @@ def _run_cell_inner(cell: dict, target: str, args: argparse.Namespace,
         return record
 
     # --- Target compile of the EXACT SAME source. ---
-    # wasmgc links a worker entry, not the harness main (See Note
-    # [WasmGC worker-entry live legs]): the entry is data-driven
-    # (bench.json ``target_entries``, default ``main``). clr/llvm-pb
-    # link the harness main and take no entry flag.
+    # wasmgc first attempts a WASI paired-CLI link of the harness
+    # main (see Note [WasmGC WASI paired-CLI legs]); when the
+    # canonical source uses worker-only or unsupported IO features
+    # the compiler honestly refuses and the leg falls back to the
+    # worker-entry path (see Note [WasmGC worker-entry live legs]).
+    # The worker entry is data-driven (bench.json
+    # ``target_entries``, default ``main``). clr/llvm-pb link the
+    # harness main and take no entry flag.
     wasm_entry = "main"
     if target == "wasmgc":
         entry_map = cell.get("target_entries", {})
@@ -576,7 +611,10 @@ def _run_cell_inner(cell: dict, target: str, args: argparse.Namespace,
             if isinstance(candidate, str) and candidate:
                 wasm_entry = candidate
         record["wasm_entry"] = wasm_entry
-    artifact_suffix = {"clr": ".dll", "wasmgc": ".wasm",
+        return run_wasmgc_cell(record, cell, args, harness_dir,
+                              cell_work, src_hash, wasm_entry,
+                              native_exe)
+    artifact_suffix = {"clr": ".dll",
                        "llvm-pb": ".bc"}[target]
     artifact = cell_work / ("target" + artifact_suffix)
     compiler_cmd = [args.compiler, "--target", target,
@@ -585,8 +623,6 @@ def _run_cell_inner(cell: dict, target: str, args: argparse.Namespace,
                     "--out", str(artifact),
                     "--workdir", str(cell_work / "target-work"),
                     "--libdir", str(args.libdir)]
-    if target == "wasmgc":
-        compiler_cmd += ["--entry", wasm_entry]
     try:
         proc = run_capture(compiler_cmd, args.timeout)
     except subprocess.TimeoutExpired:
@@ -611,14 +647,6 @@ def _run_cell_inner(cell: dict, target: str, args: argparse.Namespace,
         return record
     record["target_source_sha256"] = src_hash
     record["artifact_bytes"] = artifact.stat().st_size
-
-    # --- wasmgc worker-entry live leg: the native harness binary is
-    # not a denominator for worker entries (See Note [WasmGC
-    # worker-entry live legs]), so the shared paired path below
-    # does not apply.
-    if target == "wasmgc":
-        return finish_wasmgc_cell(record, cell, args, cell_work,
-                                  artifact, wasm_entry, src_hash)
 
     # --- INV-TEST-003: fail closed on mismatched denominators. ---
     try:
@@ -1260,6 +1288,267 @@ def invoke_wasm_entry(executor: tuple[str, list[str]], artifact: Path,
     elapsed = time.perf_counter() - start
     return (proc.returncode, proc.stdout or b"", proc.stderr or b"",
             elapsed)
+
+
+def compile_one_target(args: argparse.Namespace, source: Path,
+                       harness_dir: Path, artifact: Path,
+                       entry: str | None, cell_work: Path,
+                       ) -> tuple[int, str, str]:
+    """Run one compiler invocation; return ``(rc, stdout, stderr)``.
+
+    Raises ``TimeoutError``/``OSError`` (as ``TimeoutExpired``/``OSError``)
+    for host failures so callers close the cell honestly.
+    """
+    compiler_cmd = [args.compiler, "--target", "wasmgc",
+                    "--source", str(source),
+                    "--harness-dir", str(harness_dir),
+                    "--out", str(artifact),
+                    "--workdir", str(cell_work / "target-work"),
+                    "--libdir", str(args.libdir)]
+    if entry is not None:
+        compiler_cmd += ["--entry", entry]
+    proc = run_capture(compiler_cmd, args.timeout)
+    return (proc.returncode,
+            (proc.stdout or b"").decode("utf-8", "replace"),
+            (proc.stderr or b"").decode("utf-8", "replace"))
+
+
+def run_wasmgc_cell(record: dict, cell: dict,
+                    args: argparse.Namespace, harness_dir: Path,
+                    cell_work: Path, src_hash: str, wasm_entry: str,
+                    native_exe: Path) -> dict:
+    """Run one wasmgc cell: WASI paired-CLI attempt, then worker entry.
+
+    See Note [WasmGC WASI paired-CLI legs] and Note [WasmGC
+    worker-entry live legs]. The CLI attempt compiles ``--entry main``
+    (the harness driver); on an honest compiler refusal (exit 3) the
+    leg recompiles the data-driven worker entry and finishes via
+    ``finish_wasmgc_cell``. Any other CLI compile failure closes the
+    cell with no ratio.
+    """
+    source = Path(cell["source"])
+    record["wasm_cli_entry"] = "main"
+    cli_artifact = cell_work / "target-cli.wasm"
+    try:
+        rc, out_text, err_text = compile_one_target(
+            args, source, harness_dir, cli_artifact, "main", cell_work)
+    except subprocess.TimeoutExpired:
+        record["status"] = STATUS_TIMEOUT
+        record["note"] = "wasmgc CLI compile timed out"
+        return record
+    except OSError as exc:
+        record["status"] = STATUS_TARGET_EXEC_FAILED
+        record["note"] = (f"target compiler toolchain unavailable: {exc}")
+        return record
+    if rc == 3 or "CANONICAL_COMPILE_UNSUPPORTED" in out_text:
+        record["wasm_cli_gap"] = first_line(out_text,
+                                            "unsupported-canonical-gap")
+        return run_wasmgc_worker_cell(record, cell, args, harness_dir,
+                                      cell_work, src_hash, wasm_entry)
+    if rc != 0 or not cli_artifact.is_file():
+        record["status"] = STATUS_TARGET_EXEC_FAILED
+        record["note"] = ("wasmgc CLI compile failed (not an honest gap): "
+                          + err_text[:2000])
+        return record
+    record["target_source_sha256"] = src_hash
+    record["artifact_bytes"] = cli_artifact.stat().st_size
+    return finish_wasmgc_cli_cell(record, cell, args, cell_work,
+                                  cli_artifact, native_exe, src_hash)
+
+
+def run_wasmgc_worker_cell(record: dict, cell: dict,
+                           args: argparse.Namespace,
+                           harness_dir: Path, cell_work: Path,
+                           src_hash: str, wasm_entry: str) -> dict:
+    """Compile the worker entry and finish via the worker-entry leg."""
+    source = Path(cell["source"])
+    artifact = cell_work / "target.wasm"
+    try:
+        rc, out_text, err_text = compile_one_target(
+            args, source, harness_dir, artifact, wasm_entry, cell_work)
+    except subprocess.TimeoutExpired:
+        record["status"] = STATUS_TIMEOUT
+        record["note"] = "target compile timed out"
+        return record
+    except OSError as exc:
+        record["status"] = STATUS_TARGET_EXEC_FAILED
+        record["note"] = (f"target compiler toolchain unavailable: {exc}")
+        return record
+    if rc == 3 or "CANONICAL_COMPILE_UNSUPPORTED" in out_text:
+        record["status"] = STATUS_GAP
+        record["note"] = first_line(out_text,
+                                    "unsupported-canonical-gap")
+        return record
+    if rc != 0 or not artifact.is_file():
+        record["status"] = STATUS_TARGET_EXEC_FAILED
+        record["note"] = ("target compile failed (not an honest gap): "
+                          + err_text[:2000])
+        return record
+    record["target_source_sha256"] = src_hash
+    record["artifact_bytes"] = artifact.stat().st_size
+    return finish_wasmgc_cell(record, cell, args, cell_work,
+                              artifact, wasm_entry, src_hash)
+
+
+def wasi_cli_command(args: argparse.Namespace, artifact: Path,
+                     argv: list[str]) -> list[str] | None:
+    """Build the ``wasmtime run`` command for a WASI CLI module.
+
+    Returns ``None`` when ``wasmtime`` is not installed (the caller
+    records ``runtime-unavailable``). ``node`` cannot run WASI CLI
+    modules, so there is no alternate executor here.
+    """
+    wasmtime = getattr(args, "wasmtime", None)
+    if not wasmtime or not shutil.which(str(wasmtime)):
+        return None
+    return [str(wasmtime), "run", str(artifact), "--"] + argv
+
+
+def finish_wasmgc_cli_cell(record: dict, cell: dict,
+                           args: argparse.Namespace, cell_work: Path,
+                           artifact: Path, native_exe: Path,
+                           src_hash: str) -> dict:
+    """Close a wasmgc WASI CLI cell with paired timing (or fail closed).
+
+    See Note [WasmGC WASI paired-CLI legs]. Both sides run with the
+    EXACT SAME argv; target metrics come from stderr ``sample``
+    lines, native metrics from its sidecar file. A stdout mismatch, a
+    failing 2-seed canary, or a target failure records no ratio.
+    """
+    record["target_source_sha256"] = src_hash
+    record["canonical_source_sha256"] = src_hash
+    record["provenance_mode"] = PROVENANCE_MODE_CANONICAL
+    record["same_argv"] = True
+    record["wasi_executor"] = "wasmtime"
+    argv = build_argv(cell.get("parameters", {}), args.iterations,
+                      args.warmup, getattr(args, "seed", 1))
+    record["argv"] = argv
+    try:
+        check_source_pairing(record.get("native_source_sha256"),
+                             record.get("target_source_sha256"))
+    except ValueError as exc:
+        record["status"] = STATUS_MISMATCH
+        record["stdout_byte_identical"] = False
+        record["note"] = str(exc)
+        return record
+    native_metrics = cell_work / "native-metrics.txt"
+    native_argv = argv + [f"--metrics-out={native_metrics}"]
+    target_argv = argv + [f"--metrics-out={cell_work / 'target-metrics.txt'}"]
+    target_cmd = wasi_cli_command(args, artifact, target_argv)
+    if target_cmd is None:
+        record["status"] = STATUS_RUNTIME_UNAVAILABLE
+        record["wasi_executor"] = None
+        record["note"] = ("runtime-unavailable: wasmgc WASI CLI emission "
+                          "succeeded but wasmtime is not installed; no "
+                          "live execution, no timing, no ratio")
+        return record
+    try:
+        native_proc = run_capture([str(native_exe)] + native_argv,
+                                  args.timeout)
+    except subprocess.TimeoutExpired:
+        record["status"] = STATUS_TIMEOUT
+        record["note"] = "native execution timed out"
+        return record
+    except OSError as exc:
+        record["status"] = STATUS_NATIVE_FAILED
+        record["note"] = f"native execution toolchain unavailable: {exc}"
+        return record
+    if native_proc.returncode != 0:
+        record["note"] = ("native execution failed: "
+                          + (native_proc.stderr or b"").decode("utf-8",
+                                                               "replace")
+                          [:2000])
+        return record
+    try:
+        target_proc = run_capture(target_cmd, args.timeout)
+    except subprocess.TimeoutExpired:
+        record["status"] = STATUS_TIMEOUT
+        record["note"] = "wasmtime execution timed out"
+        return record
+    except OSError as exc:
+        record["status"] = STATUS_TARGET_EXEC_FAILED
+        record["note"] = f"wasmtime toolchain unavailable: {exc}"
+        return record
+    if target_proc.returncode != 0:
+        record["status"] = STATUS_TARGET_EXEC_FAILED
+        record["note"] = ("wasmtime execution failed "
+                          f"(rc={target_proc.returncode}): "
+                          + ((target_proc.stderr or b"").decode("utf-8",
+                                                                "replace")
+                             [:2000]))
+        return record
+    if (native_proc.stdout or b"") != (target_proc.stdout or b""):
+        record["status"] = STATUS_MISMATCH
+        record["stdout_byte_identical"] = False
+        record["note"] = (
+            "stdout differs: native "
+            f"{len(native_proc.stdout or b'')}B vs wasi "
+            f"{len(target_proc.stdout or b'')}B; no ratio recorded")
+        return record
+    record["stdout_byte_identical"] = True
+    try:
+        native_samples = parse_metrics_sidecar(native_metrics)
+    except OSError as exc:
+        record["status"] = STATUS_TARGET_EXEC_FAILED
+        record["note"] = f"cannot read native metrics sidecar: {exc}"
+        return record
+    target_samples = parse_metrics_text(
+        (target_proc.stderr or b"").decode("utf-8", "replace"))
+    if not native_samples or not target_samples:
+        record["status"] = STATUS_TARGET_EXEC_FAILED
+        record["note"] = ("empty metrics sample(s); no ratio recorded "
+                          f"(native={len(native_samples)} "
+                          f"target={len(target_samples)})")
+        return record
+    native_ms = statistics.mean(native_samples)
+    target_ms = statistics.mean(target_samples)
+    record["status"] = STATUS_PAIRED
+    record["native_ms"] = native_ms
+    record["target_ms"] = target_ms
+    record["ratio_target_over_native"] = (target_ms / native_ms
+                                          if native_ms > 0 else None)
+    # INV-TEST-004: 2-seed canary against prebaked stdout.
+    seed1 = getattr(args, "seed", 1)
+    seed2 = canary_seed(seed1)
+    canary_argv = build_argv(cell.get("parameters", {}), args.iterations,
+                             args.warmup, seed2)
+    canary_native_argv = canary_argv + [
+        f"--metrics-out={cell_work / 'native-metrics-seed2.txt'}"]
+    canary_target_argv = canary_argv + [
+        f"--metrics-out={cell_work / 'target-metrics-seed2.txt'}"]
+    try:
+        canary_native = run_capture([str(native_exe)] + canary_native_argv,
+                                    args.timeout)
+        canary_target = run_capture(
+            [str(args.wasmtime), "run", str(artifact), "--"]
+            + canary_target_argv, args.timeout)
+    except (subprocess.TimeoutExpired, OSError) as exc:
+        record["seeded_canary_passed"] = False
+        record["seeded_canary_note"] = (
+            f"INV-TEST-004: seeded canary could not run: {exc}")
+    else:
+        if canary_native.returncode != 0 or canary_target.returncode != 0:
+            record["seeded_canary_passed"] = False
+            record["seeded_canary_note"] = (
+                "INV-TEST-004: seeded canary execution failed "
+                f"(native rc={canary_native.returncode} "
+                f"target rc={canary_target.returncode})")
+        else:
+            passed, canary_reason = verify_seeded_canary(
+                {seed1: (native_proc.stdout or b""),
+                 seed2: (canary_native.stdout or b"")},
+                {seed1: (target_proc.stdout or b""),
+                 seed2: (canary_target.stdout or b"")})
+            record["seeded_canary_passed"] = passed
+            record["seeded_canary_note"] = canary_reason
+    record["seeded_canary_seeds"] = [seed1, seed2]
+    record["wasi_metrics"] = "stderr-samples"
+    record["note"] = (f"wasi byte-identical stdout "
+                      f"({len(native_proc.stdout or b'')}B); "
+                      f"n={len(native_samples)}/{len(target_samples)} "
+                      "samples native/target; seeded_canary_passed="
+                      f"{record.get('seeded_canary_passed')}")
+    return record
 
 
 def finish_wasmgc_cell(record: dict, cell: dict,

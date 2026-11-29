@@ -37,8 +37,14 @@
 -- Notes on canonical choices made here:
 --
 -- * Sections are emitted in strictly ascending section-ID order
---   (1,2,3,6,7,8,9,10) followed by a single custom section (id 0);
---   empty sections are omitted.
+--   (1,2,3,5,6,7,8,9,10) followed by a single custom section (id 0);
+--   empty sections are omitted. The memory section (5) carries the
+--   single linear memory of Note [WASI linear-memory operators] in
+--   'WasmGcAst' (closed limits); at most one memory is modeled.
+-- * Linear memory: i32.load=0x28 i64.load=0x29 i32.load8_u=0x2D
+--   i32.store=0x36 i64.store=0x37 i32.store8=0x3A (each with an MVP
+--   @memarg@ of align+offset u32 LEB), memory.size=0x3F 0x00,
+--   memory.grow=0x40 0x00.
 -- * Each import names a full 'FuncType', but the binary format wants a
 --   type index, so import signatures that do not already occur in the
 --   flattened type list are appended as extra final function types at
@@ -50,7 +56,7 @@
 -- * 'I_I32Const'\/'I_I64Const' wrap modulo 2^32\/2^64 via 'fromInteger'.
 -- * This module assumes @encodeVec bs = u32 byte-length ++ bs@ and
 --   @encodeName s = vec (utf8 s)@ from 'WasmGcLeb128'.
-module WasmGcBinaryWriter (writeWasm) where
+module WasmGcBinaryWriter (writeWasm, assignImportTypes) where
 
 import Data.ByteString (ByteString)
 import qualified Data.ByteString as B
@@ -82,6 +88,11 @@ writeWasm mod_ = B.pack (wasmMagic ++ wasmVersion ++ concat secs)
       ++ [ encSection secFunction
              (encVecOf (wmFuncs mod_) (L.encodeU32 . wfTypeIdx))
          | not (null (wmFuncs mod_))
+         ]
+      -- See Note [WASI linear-memory operators] in 'WasmGcAst':
+      -- the single memory sorts between function (3) and global (6).
+      ++ [ encSection secMemory (encVecOf (wmMems mod_) encMem)
+         | not (null (wmMems mod_))
          ]
       ++ [ encSection secGlobal (encVecOf (wmGlobals mod_) encGlobal)
          | not (null (wmGlobals mod_))
@@ -243,11 +254,20 @@ encGlobal g =
 encExport :: WasmExport -> [Word8]
 encExport (ExpFunc n i) = L.encodeName n ++ [0x00] ++ L.encodeU32 i
 encExport (ExpGlobal n i) = L.encodeName n ++ [0x03] ++ L.encodeU32 i
+-- See Note [WASI linear-memory operators] in 'WasmGcAst': memory
+-- exports (kind @0x02@) carry a memory index. WASI Preview 1 hosts
+-- require the guest memory exported as @"memory"@.
+encExport (ExpMem n i) = L.encodeName n ++ [0x02] ++ L.encodeU32 i
 
 -- | One declarative segment per element: flags u32=3, elemkind 0x00,
 -- vec of function indices.
 encElem :: WasmElem -> [Word8]
 encElem e = L.encodeU32 3 ++ [0x00] ++ encVecOf (weFuncIdxs e) L.encodeU32
+
+-- | One memory definition: closed @0x01 initial maximum@ limits (see
+-- Note [WASI linear-memory operators] in 'WasmGcAst').
+encMem :: WasmMem -> [Word8]
+encMem m = [0x01] ++ L.encodeU32 (memMinPages m) ++ L.encodeU32 (memMaxPages m)
 
 -- | Code entry: @u32 size + locals vec(count, valtype) + body + 0x0B@.
 encCode :: WasmFunc -> [Word8]
@@ -451,3 +471,18 @@ encInstr (I_BrOnCast l rt1 rt2) =
     flags =
       (if rtNullable rt1 then 0x01 else 0x00)
         + (if rtNullable rt2 then 0x02 else 0x00)
+-- See Note [WASI linear-memory operators] in 'WasmGcAst': MVP
+-- single-memory load/store plus size/grow. Each memory access
+-- carries @align@ then @offset@ as u32 LEB immediates.
+encInstr (I_I32Load align off) = [0x28] ++ encMemArg align off
+encInstr (I_I64Load align off) = [0x29] ++ encMemArg align off
+encInstr (I_I32Load8U align off) = [0x2D] ++ encMemArg align off
+encInstr (I_I32Store align off) = [0x36] ++ encMemArg align off
+encInstr (I_I64Store align off) = [0x37] ++ encMemArg align off
+encInstr (I_I32Store8 align off) = [0x3A] ++ encMemArg align off
+encInstr I_MemorySize = [0x3F, 0x00]
+encInstr I_MemoryGrow = [0x40, 0x00]
+
+-- | One MVP @memarg@: @align@ then @offset@, both u32 LEB.
+encMemArg :: Word32 -> Word32 -> [Word8]
+encMemArg align off = L.encodeU32 align ++ L.encodeU32 off

@@ -382,6 +382,15 @@ pInstr bs o = do
     0x15 -> pU I_ReturnCallRef o1
     0x1A -> Right (I_Drop, o1)
     0x1B -> Right (I_Select, o1)
+    -- See Note [WASI linear-memory operators] in 'WasmGcAst'.
+    0x28 -> pMemArg I_I32Load o1
+    0x29 -> pMemArg I_I64Load o1
+    0x2D -> pMemArg I_I32Load8U o1
+    0x36 -> pMemArg I_I32Store o1
+    0x37 -> pMemArg I_I64Store o1
+    0x3A -> pMemArg I_I32Store8 o1
+    0x3F -> pReserved I_MemorySize o1
+    0x40 -> pReserved I_MemoryGrow o1
     0x20 -> pU I_LocalGet o1
     0x21 -> pU I_LocalSet o1
     0x22 -> pU I_LocalTee o1
@@ -481,6 +490,18 @@ pInstr bs o = do
     pU con o' = do
       (v, o'') <- L.decodeU32 bs o'
       Right (con (fromIntegral v), o'')
+    -- See Note [WASI linear-memory operators] in 'WasmGcAst': one
+    -- MVP @memarg@ (@align@ then @offset@, both u32 LEB).
+    pMemArg con o' = do
+      (align, o'') <- L.decodeU32 bs o'
+      (off, o''') <- L.decodeU32 bs o''
+      Right (con align off, o''')
+    -- @memory.size@\/@memory.grow@ carry a reserved @0x00@ byte.
+    pReserved con o' = do
+      (r, o'') <- getByte bs o'
+      if r /= 0x00
+        then Left "memory reserved byte must be 0x00"
+        else Right (con, o'')
 
 -- | Parse a 0xFB-prefixed GC instruction.
 pGc :: ByteString -> Off -> Either String (Instr, Off)
@@ -553,13 +574,14 @@ data Partial = Partial
     partStart :: Maybe Word32,
     partElems :: [WasmElem],
     partBodies :: Maybe [([ValType], [Instr])],
+    partMems :: [WasmMem],
     partNames :: [(Word32, String)]
   }
 
 -- | Empty parse accumulator (no section seen yet).
 emptyPartial :: Partial
 emptyPartial =
-  Partial [] [] Nothing [] [] Nothing [] Nothing []
+  Partial [] [] Nothing [] [] Nothing [] Nothing [] []
 
 -- | Parse all sections starting at the given offset.  The second
 -- argument tracks the last numeric section ID seen; custom sections
@@ -608,6 +630,10 @@ parseSection slice sid o end partial = dispatch sid
             Nothing ->
               Right partial {partFuncIdxs = Just ts}
             Just _ -> Left "duplicate function section"
+      | s == secMemory = do
+          (ms, o') <- pVec pMem slice o
+          exact o'
+          Right partial {partMems = partMems partial ++ ms}
       | s == secGlobal = do
           (gs, o') <- pVec pGlobal slice o
           exact o'
@@ -679,7 +705,21 @@ pGlobal bs o = do
     then Left "unterminated global init"
     else Right (WasmGlobal mut t body, o3)
 
--- | Parse an export: name, kind (func=0x00, global=0x03), index.
+-- | Parse one memory definition: closed @0x01 initial maximum@
+-- limits (see Note [WASI linear-memory operators] in 'WasmGcAst').
+pMem :: ByteString -> Off -> Either String (WasmMem, Off)
+pMem bs o = do
+  (flags, o1) <- getByte bs o
+  if flags /= 0x01
+    then Left "only closed memory limits are supported"
+    else do
+      (mn, o2) <- L.decodeU32 bs o1
+      (mx, o3) <- L.decodeU32 bs o2
+      Right (WasmMem mn mx, o3)
+
+-- | Parse an export: name, kind (func=@0x00@, memory=@0x02@,
+-- global=@0x03@), index. See Note [WASI linear-memory operators]
+-- in 'WasmGcAst'.
 pExport :: ByteString -> Off -> Either String (WasmExport, Off)
 pExport bs o = do
   (n, o1) <- pName bs o
@@ -687,6 +727,7 @@ pExport bs o = do
   (i, o3) <- L.decodeU32 bs o2
   case k of
     0x00 -> Right (ExpFunc n i, o3)
+    0x02 -> Right (ExpMem n i, o3)
     0x03 -> Right (ExpGlobal n i, o3)
     _ -> Left ("unsupported export kind: " ++ show k)
 
@@ -794,7 +835,8 @@ assemble partial = do
         wmGlobals = partGlobals partial,
         wmExports = partExports partial,
         wmStart = partStart partial,
-        wmElems = partElems partial
+        wmElems = partElems partial,
+        wmMems = partMems partial
       }
   where
     funcPairs = case (partFuncIdxs partial, partBodies partial) of
@@ -816,12 +858,15 @@ assemble partial = do
 data Kind = StructK | ArrayK | FuncK deriving (Eq)
 
 -- | Validation context: flattened types, one signature and one type
--- index per function index (imports first), and visible globals.
+-- index per function index (imports first), visible globals, and the
+-- declared linear-memory count (see Note [WASI linear-memory
+-- operators] in 'WasmGcAst').
 data Ctx = Ctx
   { cxTypes :: [SubType],
     cxSigs :: [FuncType],
     cxTypeIdx :: [Word32],
-    cxGlobals :: [(Bool, ValType)]
+    cxGlobals :: [(Bool, ValType)],
+    cxMems :: Int
   }
 
 -- | Per-expression configuration: locals (parameters first), the
@@ -957,6 +1002,13 @@ peekMatch cx es st
 -- | Push one value.
 sPush :: ValType -> St -> St
 sPush v st = st {stStack = Just v : stStack st}
+
+-- | Require a declared linear memory for a memory access (see Note
+-- [WASI linear-memory operators] in 'WasmGcAst').
+requireMem :: Ctx -> String -> Either String ()
+requireMem cx what
+  | cxMems cx >= 1 = Right ()
+  | otherwise = Left (what ++ " without a declared linear memory")
 
 -- | Push a result list (first result deepest).
 sPushVs :: [ValType] -> St -> St
@@ -1253,6 +1305,39 @@ checkInstr cx _ st I_ExternConvertAny = do
   case mr of
     Nothing -> Right (sPush (VT_Ref (RefType True HT_Extern)) st1)
     Just r -> Right (sPush (VT_Ref (RefType (rtNullable r) HT_Extern)) st1)
+-- See Note [WASI linear-memory operators] in 'WasmGcAst': every
+-- memory access requires a declared linear memory.
+checkInstr cx _ st (I_I32Load _ _) = do
+  requireMem cx "i32.load"
+  st1 <- sPopMatch cx VT_I32 st
+  Right (sPush VT_I32 st1)
+checkInstr cx _ st (I_I64Load _ _) = do
+  requireMem cx "i64.load"
+  st1 <- sPopMatch cx VT_I32 st
+  Right (sPush VT_I64 st1)
+checkInstr cx _ st (I_I32Load8U _ _) = do
+  requireMem cx "i32.load8_u"
+  st1 <- sPopMatch cx VT_I32 st
+  Right (sPush VT_I32 st1)
+checkInstr cx _ st (I_I32Store _ _) = do
+  requireMem cx "i32.store"
+  st1 <- sPopMatch cx VT_I32 st
+  sPopMatch cx VT_I32 st1
+checkInstr cx _ st (I_I64Store _ _) = do
+  requireMem cx "i64.store"
+  st1 <- sPopMatch cx VT_I64 st
+  sPopMatch cx VT_I32 st1
+checkInstr cx _ st (I_I32Store8 _ _) = do
+  requireMem cx "i32.store8"
+  st1 <- sPopMatch cx VT_I32 st
+  sPopMatch cx VT_I32 st1
+checkInstr cx _ st I_MemorySize = do
+  requireMem cx "memory.size"
+  Right (sPush VT_I32 st)
+checkInstr cx _ st I_MemoryGrow = do
+  requireMem cx "memory.grow"
+  st1 <- sPopMatch cx VT_I32 st
+  Right (sPush VT_I32 st1)
 checkInstr cx _ st (I_StructNew t) = do
   fs <- structFields cx "struct.new" t
   st1 <- popsMatch cx (map (unpackStorage . ftStorage) fs) st
@@ -1505,6 +1590,10 @@ checkModule :: WasmModule -> Either String WasmModuleSummary
 checkModule mod_ = do
   let flat = flattenTypes (wmTypes mod_)
   mapM_ (\i -> checkSub flat i (flat !! i)) [0 .. length flat - 1]
+  if length (wmMems mod_) > 1
+    then Left "at most one linear memory is modeled"
+    else Right ()
+  mapM_ checkMem (wmMems mod_)
   let nImp = length (wmImports mod_)
       nDef = length (wmFuncs mod_)
   defSigs <- mapM (definedSig flat) (wmFuncs mod_)
@@ -1514,8 +1603,9 @@ checkModule mod_ = do
           (map wiType (wmImports mod_) ++ defSigs)
           (importTypeIdxs flat (wmImports mod_) ++ map wfTypeIdx (wmFuncs mod_))
           (map (\g -> (wgMut g, wgType g)) (wmGlobals mod_))
-  mapM_ (checkExport nImp nDef (length (wmGlobals mod_))) (wmExports mod_)
-  let expNames = [n | ExpFunc n _ <- wmExports mod_] ++ [n | ExpGlobal n _ <- wmExports mod_]
+          (length (wmMems mod_))
+  mapM_ (checkExport nImp nDef (length (wmGlobals mod_)) (length (wmMems mod_))) (wmExports mod_)
+  let expNames = [n | ExpFunc n _ <- wmExports mod_] ++ [n | ExpGlobal n _ <- wmExports mod_] ++ [n | ExpMem n _ <- wmExports mod_]
   if length (nub expNames) == length expNames
     then Right ()
     else Left "duplicate export name"
@@ -1531,6 +1621,16 @@ checkModule mod_ = do
         sumExports = map (summaryExport cx0 (wmGlobals mod_)) (wmExports mod_),
         sumElemFuncs = sort (nub (concatMap weFuncIdxs (wmElems mod_)))
       }
+
+-- | Check one linear-memory definition: a single memory is
+-- modeled (see Note [WASI linear-memory operators] in 'WasmGcAst'),
+-- and its bounds must be well-formed 64 KiB pages.
+checkMem :: WasmMem -> Either String ()
+checkMem m
+  | memMinPages m < 1 = Left "memory must declare at least one page"
+  | memMaxPages m < memMinPages m = Left "memory max below min"
+  | memMaxPages m > 65536 = Left "memory exceeds 65536 pages"
+  | otherwise = Right ()
 
 -- | Check one subtype: supertypes precede it and kinds match.
 checkSub :: [SubType] -> Int -> SubType -> Either String ()
@@ -1558,14 +1658,18 @@ definedSig flat f
   | otherwise = Left "function type index out of range"
 
 -- | Check an export index is in range.
-checkExport :: Int -> Int -> Int -> WasmExport -> Either String ()
-checkExport nImp nDef nGlob e = case e of
+checkExport :: Int -> Int -> Int -> Int -> WasmExport -> Either String ()
+checkExport nImp nDef nGlob nMem e = case e of
   ExpFunc _ i
     | fromIntegral i < nImp + nDef -> Right ()
     | otherwise -> Left "export function index out of range"
   ExpGlobal _ i
     | fromIntegral i < nGlob -> Right ()
     | otherwise -> Left "export global index out of range"
+  -- See Note [WASI linear-memory operators] in 'WasmGcAst'.
+  ExpMem _ i
+    | fromIntegral i < nMem -> Right ()
+    | otherwise -> Left "export memory index out of range"
 
 -- | Check the start function: in range with type @[] -> []@.
 checkStart :: Ctx -> Int -> Int -> Maybe Word32 -> Either String ()
@@ -1638,14 +1742,17 @@ collectRefs = concatMap go
     go (I_If _ t e) = collectRefs t ++ collectRefs e
     go _ = []
 
--- | Export summary entry: function signatures, or @([], [type])@ for
--- globals.
+-- | Export summary entry: function signatures, @([], [type])@ for
+-- globals, or @([], [])@ for the single linear memory (see Note [WASI
+-- linear-memory operators] in 'WasmGcAst': memories carry no value
+-- type, so the neutral signature is exact).
 summaryExport :: Ctx -> [WasmGlobal] -> WasmExport -> (String, ([ValType], [ValType]))
 summaryExport cx gs e = case e of
   ExpFunc n i ->
     let FuncType ps rs = (cxSigs cx) !! fromIntegral i
      in (n, (ps, rs))
   ExpGlobal n i -> (n, ([], [wgType (gs !! fromIntegral i)]))
+  ExpMem n _ -> (n, ([], []))
 
 -- | Mirror of the writer's import-type assignment: resolve every
 -- import to the flattened type index it would be encoded with.

@@ -10,7 +10,7 @@
 -- per-module 'MstgLint', and the default 6-pass 'MstgOpt' pipeline) and
 -- then merges every home module into one closed link unit
 -- ('mergeForLink') and emits runnable @.dll@ \/ @.wasm@ \/ @.bc@ bytes
--- ('emitDllEntry' \/ 'emitWasmBytes' \/ 'emitBcBytes').
+-- ('emitDllEntry' \/ 'emitWasmSmart' \/ 'emitBcBytes').
 --
 -- This module owns no lowering: it only wires the shared pipeline. It
 -- stays disjoint from @native-hs\/mstg@ and
@@ -41,7 +41,7 @@ import InTreeMstgPipeline
   , defaultInTreeConfig
   , emitBcBytes
   , emitDllEntry
-  , emitWasmBytes
+  , emitWasmSmart
   , mergeForLink
   )
 import StgMultiTargetPipeline (countRenamed, disambiguateTopBinders)
@@ -169,7 +169,7 @@ runCompile opts = do
         Right linked -> do
           ebytes <- case coTarget opts of
             TargetClr10 -> pure (emitDllEntry linked (coEntry opts))
-            TargetWasmGc -> pure (emitWasmBytes linked (coEntry opts))
+            TargetWasmGc -> pure (emitWasmSmart linked (coEntry opts))
             TargetLlvmPhaseB -> pure (emitBcBytes linked (coEntry opts))
             TargetJvm25 -> pure (Left "canonical-multibackend-compile: jvm25 is not a Track F target (want clr|wasmgc|llvm-pb)")
           case ebytes of

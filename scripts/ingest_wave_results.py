@@ -57,6 +57,15 @@ KNOWN_STATUSES = frozenset({
     cmb.STATUS_MISMATCH,
     cmb.STATUS_TARGET_EXEC_FAILED,
     cmb.STATUS_TIMEOUT,
+    # WasmGC worker-entry legs (see Note [WasmGC worker-entry live
+    # legs] in ``run_canonical_multibackend.py``): ``wasm-invoke-ok``
+    # is live worker-entry execution proof (verdict ``ok`` without a
+    # pairing ratio); ``runtime-unavailable`` is the honest host gap
+    # (verdict ``compile_error``). Without these, any campaign
+    # receipt mixing WasmGC fallback cells with paired cells would be
+    # refused wholesale and no ratio could ingest.
+    cmb.STATUS_WASM_INVOKE_OK,
+    cmb.STATUS_RUNTIME_UNAVAILABLE,
 })
 
 _SHA256_HEX_RE = re.compile(r"\A[0-9a-f]{64}\Z")
@@ -164,14 +173,27 @@ def ingest_receipt(receipt: object, suite_root: Path,
             "canonical_source_sha256": observed,
         }
         if verdict == cmb.VERDICT_OK:
-            problem = _check_paired_cell(cell, observed)
-            if problem is not None:
-                return _refuse(f"{where} ({key}/{target}): {problem}")
-            entry["native_ms"] = cell["native_ms"]
-            entry["target_ms"] = cell["target_ms"]
-            entry["ratio_target_over_native"] = cell[
-                "ratio_target_over_native"]
-            ok_hashes[key] = observed
+            if status == cmb.STATUS_WASM_INVOKE_OK:
+                problem = _check_worker_cell(cell, observed)
+                if problem is not None:
+                    return _refuse(f"{where} ({key}/{target}): {problem}")
+                entry["target_ms"] = cell["target_ms"]
+                entry["wasm_executor"] = str(cell.get("wasm_executor",
+                                                     "unknown"))
+                entry["note"] = (
+                    "wasm-invoke-ok: live worker-entry execution proof "
+                    "(distinct outputs on two seeds); no argv/stdout "
+                    "denominator exists, so no ratio is paired.")
+                ok_hashes[key] = observed
+            else:
+                problem = _check_paired_cell(cell, observed)
+                if problem is not None:
+                    return _refuse(f"{where} ({key}/{target}): {problem}")
+                entry["native_ms"] = cell["native_ms"]
+                entry["target_ms"] = cell["target_ms"]
+                entry["ratio_target_over_native"] = cell[
+                    "ratio_target_over_native"]
+                ok_hashes[key] = observed
         elif verdict == cmb.VERDICT_UNSUPPORTED:
             problem = _check_gap_cell(cell, observed)
             if problem is not None:
@@ -214,12 +236,16 @@ def ingest_receipt(receipt: object, suite_root: Path,
             "cells": len(verdict_cells),
             "verdict_counts": verdict_counts,
         },
-        "note": ("Every ok cell compiled the EXACT SAME canonical .hs "
-                 "on both sides (SHA-256 verified against the committed "
-                 "suite), ran with identical argv, produced "
-                 "byte-identical stdout on two distinct seeds, and "
-                 "recorded both timings. Unsupported cells are honest "
-                 "compiler refusals; compile_error cells carry no ratio."),
+        "note": ("Every paired ok cell compiled the EXACT SAME "
+                 "canonical .hs on both sides (SHA-256 verified against "
+                 "the committed suite), ran with identical argv, "
+                 "produced byte-identical stdout on two distinct "
+                 "seeds, and recorded both timings. Worker-entry ok "
+                 "cells (wasm-invoke-ok) prove live worker-entry "
+                 "execution with distinct outputs on two seeds but "
+                 "carry no argv/stdout denominator and no ratio. "
+                 "Unsupported cells are honest compiler refusals; "
+                 "compile_error cells carry no ratio."),
         "cells": verdict_cells,
     }
     return doc, (f"ingested {len(verdict_cells)} verified cell(s): "
@@ -254,6 +280,27 @@ def _check_paired_cell(cell: dict, observed: str) -> str | None:
     ratio = cell.get("ratio_target_over_native")
     if not isinstance(ratio, (int, float)) or ratio < 0:
         return "ratio_target_over_native is not a valid ratio; refusing ingest"
+    return None
+
+
+def _check_worker_cell(cell: dict, observed: str) -> str | None:
+    """Return a refusal reason for an invalid ``wasm-invoke-ok`` cell."""
+    if cell.get("target_source_sha256") != observed:
+        return ("target_source_sha256 does not match the verified "
+                "canonical source; refusing ingest")
+    if cell.get("wasm_invoke_ok") is not True:
+        return ("wasm_invoke_ok is not True: only proven live "
+                "worker-entry invocations ingest; refusing ingest")
+    if not cell.get("same_source", False):
+        return ("same_source is not True: the worker entry must come "
+                "from the EXACT SAME canonical .hs; refusing ingest")
+    value = cell.get("target_ms")
+    if not isinstance(value, (int, float)) or value < 0:
+        return "target_ms is not a valid timing; refusing ingest"
+    if "ratio_target_over_native" in cell:
+        return ("worker-entry cell carries ratio_target_over_native: no "
+                "argv/stdout denominator exists for worker entries; "
+                "refusing ingest")
     return None
 
 

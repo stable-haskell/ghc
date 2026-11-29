@@ -485,6 +485,15 @@ tailSites instr =
     I_BrOnCast _ _ _ -> none
     I_AnyConvertExtern -> none
     I_ExternConvertAny -> none
+    -- See Note [WASI linear-memory operators] in 'WasmGcAst'.
+    I_I32Load _ _ -> none
+    I_I64Load _ _ -> none
+    I_I32Load8U _ _ -> none
+    I_I32Store _ _ -> none
+    I_I64Store _ _ -> none
+    I_I32Store8 _ _ -> none
+    I_MemorySize -> none
+    I_MemoryGrow -> none
   where
     none :: ([TailSite], [[Instr]])
     none = ([], [])
@@ -722,6 +731,15 @@ checkTailPositions mod_ =
     checkLast _ (I_BrOnCast _ _ _) = Right ()
     checkLast _ (I_AnyConvertExtern) = Right ()
     checkLast _ (I_ExternConvertAny) = Right ()
+    -- See Note [WASI linear-memory operators] in 'WasmGcAst'.
+    checkLast _ (I_I32Load _ _) = Right ()
+    checkLast _ (I_I64Load _ _) = Right ()
+    checkLast _ (I_I32Load8U _ _) = Right ()
+    checkLast _ (I_I32Store _ _) = Right ()
+    checkLast _ (I_I64Store _ _) = Right ()
+    checkLast _ (I_I32Store8 _ _) = Right ()
+    checkLast _ (I_MemorySize) = Right ()
+    checkLast _ (I_MemoryGrow) = Right ()
     refuseTailHere :: String -> Instr -> Either String ()
     refuseTailHere name instr =
       if hasNoTailSite [instr]

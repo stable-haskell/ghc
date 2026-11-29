@@ -1619,6 +1619,17 @@ execOne st ins = case ins of
       RNull -> Right (pushV (VRef RNull) st1, FNext)
       RExtern _ -> Left "extern.convert_any of extern"
       _ -> Right (pushV (VRef (RExtern r)) st1, FNext)
+  -- See Note [WASI linear-memory operators] in 'WasmGcAst': the
+  -- oracle models the GC heap only. Linear-memory operators fail
+  -- closed here; WASI CLI modules execute under wasmtime.
+  I_I32Load _ _ -> Left "oracle: linear memory not modelled"
+  I_I64Load _ _ -> Left "oracle: linear memory not modelled"
+  I_I32Load8U _ _ -> Left "oracle: linear memory not modelled"
+  I_I32Store _ _ -> Left "oracle: linear memory not modelled"
+  I_I64Store _ _ -> Left "oracle: linear memory not modelled"
+  I_I32Store8 _ _ -> Left "oracle: linear memory not modelled"
+  I_MemorySize -> Left "oracle: linear memory not modelled"
+  I_MemoryGrow -> Left "oracle: linear memory not modelled"
 
 -- ---------------------------------------------------------------------------
 -- Interpreter: integer and float ALU helpers
