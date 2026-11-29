@@ -1,0 +1,108 @@
+{
+  "compat_profile": {
+    "ghc_source": "GHC 9.14.1 (pinned oracle yvg3dxx4hl7dn6r0m4vxzvgdw80zngyi-ghc-jvm-native-oracle-9.14)",
+    "ghc_source_profile": "stable-ghc-9.14",
+    "jstg_abi": "native-only (no JSTG leg; JVM toolchain absent)",
+    "jvm_version": "unavailable (no JVM leg executed)",
+    "machine_model": "64-bit",
+    "profiles": "native",
+    "rts_abi": "ghc-native-rts-9.14"
+  },
+  "inputs": {
+    "cabal_bin": "/nix/store/psw1xriwr6fj4pf91wych1kizc75dcdj-cabal-install-3.17.0.1/bin/cabal",
+    "cabal_syntax_src": "/nix/store/2qs3fm6n3l4ja2v8qcrra0bnv0rpjfkv-source-Cabal-syntax-lib-Cabal-syntax-root/Cabal-syntax",
+    "ghcup_bin": "",
+    "hackage_security_src": "/nix/store/s8nmhqrwl4iry5122dvn3iwxrrjnklvd-source",
+    "hpc_bin_src": "/nix/store/an5jpyihbmgih4hyh0n0kjlvmfamvsmv-source",
+    "hsc2hs_src": "/nix/store/6qyyjmklz3yi5d4yga0p4a07mp2870i1-source",
+    "java": "/nix/store/jk6z18q3jmjwybr74w54wlavw2in3g5q-temurin-bin-25.0.3/bin/java",
+    "oracle_ghc": "/nix/store/yvg3dxx4hl7dn6r0m4vxzvgdw80zngyi-ghc-jvm-native-oracle-9.14/bin/ghc",
+    "pandoc_bin": "/nix/store/d4c0icb6xrwmwr2bp9r3m0hysqfiv97z-pandoc-cli-3.7.0.2/bin/pandoc"
+  },
+  "inv_ffi_004": {
+    "ok": true,
+    "roots": [
+      "/nix/store/2qs3fm6n3l4ja2v8qcrra0bnv0rpjfkv-source-Cabal-syntax-lib-Cabal-syntax-root/Cabal-syntax",
+      "/nix/store/6qyyjmklz3yi5d4yga0p4a07mp2870i1-source",
+      "/nix/store/an5jpyihbmgih4hyh0n0kjlvmfamvsmv-source",
+      "/nix/store/d4c0icb6xrwmwr2bp9r3m0hysqfiv97z-pandoc-cli-3.7.0.2/bin/pandoc",
+      "/nix/store/jk6z18q3jmjwybr74w54wlavw2in3g5q-temurin-bin-25.0.3/Library/Java/JavaVirtualMachines/temurin-25.jdk/Contents/Home/bin/java",
+      "/nix/store/psw1xriwr6fj4pf91wych1kizc75dcdj-cabal-install-3.17.0.1/bin/cabal",
+      "/nix/store/s8nmhqrwl4iry5122dvn3iwxrrjnklvd-source",
+      "/nix/store/yvg3dxx4hl7dn6r0m4vxzvgdw80zngyi-ghc-jvm-native-oracle-9.14/bin/ghc"
+    ],
+    "violations": []
+  },
+  "kernel_probe_substitution": false,
+  "packages": {
+    "cabal-install": {
+      "binary": "/nix/store/psw1xriwr6fj4pf91wych1kizc75dcdj-cabal-install-3.17.0.1/bin/cabal",
+      "binary_sha256": "874c094db690e4ffac8d70af992f9ede8fc07d0b4b2aa217a46065ddb641a28e",
+      "cli_numeric_stdout": "3.17.0.1\n",
+      "cli_version_stdout": "cabal-install version 3.17.0.1\ncompiled using version 3.17.0.1 of the Cabal library \n",
+      "cli_version_stdout_sha256": "83125abe76b7ec87d1a95993bc262dc88416b1e414c7c145f5ea7a7eb71437cc",
+      "core_binary_sha256": "30e6bd5682042181f0bf4f7518289066921a07350643112bd240c10c3345f60c",
+      "core_compile": "EXECUTED",
+      "core_stdout": "cabal-core ok version=3.17.0.1\nrange=>=3.0 && <4 within=True\n",
+      "core_stdout_sha256": "a090366ce4192fe5f2bf6ca6dbad0bd7108dd90ab37d0700849ce31b0eab052a",
+      "kernel_probe_substitution": false,
+      "source_provenance": {
+        "cabal_syntax_cabal": "1be9f6f76d062056d766b41ec0f3e2eaaf1d4c259b5bace75bf2488f0aaf45f3",
+        "cabal_syntax_version": "3618cfacfd4e7aa9eb9e2af398b01d42ab7ed90e9ced6dad7f7eb0fae8b6e4f6",
+        "hackage_security_readme": "5ec21586d956d33e1f9ed5265cf60b5bbc5862e1bb8b38de245e5ee6686bf47b",
+        "hpc_bin_cabal": "0b9a7a6b02f579e4844d1e940cde7f5cc9c06441765c71ae3db057b218606798",
+        "hsc2hs_cabal": "2c47dac0f5c179dd03947fa27724f682be0a422e25c79511d7a5b56ebe8324af"
+      },
+      "status": "EXECUTED",
+      "variant": "stock-stable-ghc"
+    },
+    "ghcup": {
+      "ghcup_binary": {
+        "kernel_probe_substitution": false,
+        "missing": [
+          "ghcup_bin: no ghcup binary in offline closure (flake has no ghcup input on this host)"
+        ],
+        "status": "MISSING_OFFLINE_TARBALL"
+      },
+      "hsc2hs_toolchain": {
+        "binary": "/Users/angerman/Projects/zw3rk/jvm-ghc/.worktrees/wt-cas-s3/.build/eco-flagship-ecosystem-real/ghcup/hsc2hs-real",
+        "binary_sha256": "0a2efa779cb11e165f1e69420286ea7750ca1855e047e1f23b42a9cbd21a9d65",
+        "cli_version_stdout": "hsc2hs version 0.68.10\n",
+        "kernel_probe_substitution": false,
+        "staged_file_sha256": "c8aa9e2e3f7c2319042dc24c4faa0ffca9d19af211d7c29e390c6680fe6c2777",
+        "staged_splice_line": "sizeOfInt = (4)",
+        "status": "EXECUTED",
+        "template": "/nix/store/6qyyjmklz3yi5d4yga0p4a07mp2870i1-source/data/template-hsc.h",
+        "template_sha256": "5e15f274e9e279d70b5d76266c01dcea9150f8bce0e1fe17f001863830acd0f3",
+        "variant": "stock-stable-ghc"
+      }
+    },
+    "pandoc": {
+      "binary": "/nix/store/d4c0icb6xrwmwr2bp9r3m0hysqfiv97z-pandoc-cli-3.7.0.2/bin/pandoc",
+      "binary_sha256": "253be9a4d62f31562a81944bb51b246ed6273d841384609d1d256420fce4c248",
+      "cli_version_first_line": "pandoc 3.7.0.2",
+      "conversion_stdout": "<h1 id=\"hello\">hello</h1>\n<p>A paragraph with <em>emphasis</em> and <code>code</code>.</p>\n",
+      "conversion_stdout_sha256": "d22893804ee2e4d36f99c7c5c2dd3eede0222958672783de36dcb5379b7d2410",
+      "kernel_probe_substitution": false,
+      "status": "EXECUTED",
+      "variant": "stock-stable-ghc"
+    }
+  },
+  "schema": 1,
+  "tool": "run_flagship_apps_ecosystem_real.py",
+  "tool_version": "1.0",
+  "variants": {
+    "ghc-ng-ncg": {
+      "available": false,
+      "reason": "no ghc-ng NCG toolchain pinned in flake inputs; native legs run under stock-stable-ghc"
+    },
+    "stock-stable-ghc": {
+      "available": true,
+      "reason": "pinned oracle ghc present"
+    },
+    "temurin-jar": {
+      "available": false,
+      "reason": "Temurin JVM present but no ghcjvm compiler jar in this worktree; no JVM leg executed"
+    }
+  }
+}
