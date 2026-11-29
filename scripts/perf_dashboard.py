@@ -1875,7 +1875,8 @@ _BACKEND_RUNTIME_ALIASES: dict[str, tuple[str, ...]] = {
     "clr_net10": ("clr_net10", "clr", "coreclr", "net10", "coreclr10"),
     "clr_r2r": ("clr_r2r", "r2r", "readytorun", "crossgen2"),
     "clr_nativeaot": ("clr_nativeaot", "nativeaot", "clr_aot", "aot"),
-    "llvm_phaseb": ("llvm_phaseb", "llvm", "phaseb", "phase-b"),
+    "llvm_phaseb": ("llvm_phaseb", "llvm", "llvm-pb", "llvm_pb",
+                    "phaseb", "phase-b"),
     "wasmgc_wasmtime47": (
         "wasmgc_wasmtime47", "wasmgc", "wasmtime", "wasmtime47",
         "wasm", "wasm-gc",
@@ -2360,6 +2361,76 @@ def normalize_backend_runtime(value: object) -> str | None:
     return None
 
 
+#: Canonical campaign receipts (``scripts/run_canonical_multibackend.py``,
+#: ``scripts/run_canonical_multibackend_suite35.py``) mark a fully paired
+#: warm cell with this status; only paired receipts carry a numeric
+#: ``ratio_target_over_native``.
+_CANONICAL_PAIRED_STATUS = "paired"
+
+#: Max reason length persisted under
+#: ``snapshot["cells"][cell_id]["backend_failures"][backend]["reason"]``.
+_BACKEND_FAILURE_REASON_MAX = 240
+
+
+def _canonical_cell_parts(entry: dict) -> tuple[str, str] | None:
+    """``(cell_id, "warm")`` for canonical multibackend receipts, else None.
+
+    Canonical campaign receipts carry ``benchmark`` / ``variant`` /
+    ``target`` / ``status`` instead of the bench-harness ``mode`` /
+    ``runtime`` / ``blocks`` triple; every receipt row is a single warm
+    execution, so the kind is always ``"warm"``. Bench-harness rows
+    (which always carry ``mode``) never match here.
+    """
+    if _bench_cell_parts(entry) is not None:
+        return None
+    benchmark = entry.get("benchmark")
+    variant = entry.get("variant")
+    if not benchmark or not variant:
+        return None
+    if not any(
+        key in entry
+        for key in ("target", "status", "ratio_target_over_native")
+    ):
+        return None
+    return (f"{benchmark}:{variant}", "warm")
+
+
+def _campaign_failure_info(entry: dict) -> dict[str, str]:
+    """``{"status", "reason"}`` why-not record for a non-passing cell.
+
+    Status prefers the runner ``status`` (canonical receipts), then the
+    bench ``classification``, then ``verdict``. The reason is the first
+    non-empty ``note`` / ``error`` / ``reason`` / ``blocker`` text with an
+    ``exit_code`` suffix when present, truncated to
+    ``_BACKEND_FAILURE_REASON_MAX`` chars. Non-string payloads are coerced
+    with ``str()`` (never ``None``); HTML escaping happens at render time.
+    """
+    status = ""
+    for key in ("status", "classification", "verdict"):
+        value = entry.get(key)
+        if isinstance(value, str) and value.strip():
+            status = value.strip()
+            break
+    if not status:
+        status = "failed"
+    reason = ""
+    for key in ("note", "error", "reason", "blocker"):
+        value = entry.get(key)
+        if value is None or isinstance(value, bool):
+            continue
+        text = value if isinstance(value, str) else str(value)
+        if text.strip():
+            reason = text.strip()
+            break
+    exit_code = entry.get("exit_code")
+    if exit_code is not None and not isinstance(exit_code, bool):
+        suffix = f"exit_code={exit_code}"
+        reason = f"{reason} ({suffix})" if reason else suffix
+    if len(reason) > _BACKEND_FAILURE_REASON_MAX:
+        reason = reason[:_BACKEND_FAILURE_REASON_MAX].rstrip()
+    return {"status": status, "reason": reason}
+
+
 def backend_cells_to_map(
     cells: list[dict], backend: str
 ) -> dict[str, dict[str, float]]:
@@ -2370,19 +2441,58 @@ def backend_cells_to_map(
     backend's canonical runtime aliases instead of ``"temurin"``. Output
     dicts carry generic ``native_ms`` / ``target_ms`` / ``ratio`` triples
     so callers can map them onto per-backend cell keys.
+
+    Canonical multibackend receipts (``target`` / ``status`` /
+    ``ratio_target_over_native`` instead of ``runtime`` / ``mode`` /
+    ``blocks``) are accepted on the same path: ``status == "paired"``
+    with finite positive means and ratio maps to a warm triple.
     """
-    aliases = set(_BACKEND_RUNTIME_ALIASES.get(backend, (backend,)))
     out: dict[str, dict[str, float]] = {}
     for entry in cells:
-        runtime = entry.get("runtime")
-        token = runtime.strip().lower() if isinstance(runtime, str) else ""
-        if token not in aliases:
+        if not isinstance(entry, dict):
+            continue
+        if (normalize_backend_runtime(
+                entry.get("runtime") or entry.get("target")) != backend):
             continue
         parts = _bench_cell_parts(entry)
+        canonical = False
         if parts is None:
-            continue
+            parts = _canonical_cell_parts(entry)
+            if parts is None:
+                continue
+            canonical = True
         cell_id, kind = parts
         if _is_bad_classification(entry.get("classification")):
+            continue
+        if canonical:
+            if entry.get("status") != _CANONICAL_PAIRED_STATUS:
+                continue
+            ratio = entry.get("ratio_target_over_native")
+            if (not isinstance(ratio, (int, float))
+                    or isinstance(ratio, bool)
+                    or not math.isfinite(ratio)
+                    or ratio <= 0):
+                continue
+            native_ms = entry.get("native_ms")
+            target_ms = entry.get("target_ms")
+            if (isinstance(native_ms, bool)
+                    or isinstance(target_ms, bool)):
+                continue
+            try:
+                native_ms = float(native_ms)  # type: ignore[arg-type]
+                target_ms = float(target_ms)  # type: ignore[arg-type]
+            except (TypeError, ValueError):
+                continue
+            if not (
+                math.isfinite(native_ms)
+                and math.isfinite(target_ms)
+                and native_ms > 0
+                and target_ms > 0
+            ):
+                continue
+            out.setdefault(cell_id, {})["native_ms"] = native_ms
+            out[cell_id]["target_ms"] = target_ms
+            out[cell_id]["ratio"] = float(ratio)
             continue
         try:
             blocks = int(entry.get("blocks", 0) or 0)
@@ -2437,16 +2547,24 @@ def backend_cells_to_map(
 def backend_failed_cell_ids(
     cells: list[dict], backend: str
 ) -> dict[str, set[str]]:
-    """Cell ids attempted for *backend* but carrying no usable measurement."""
-    aliases = set(_BACKEND_RUNTIME_ALIASES.get(backend, (backend,)))
+    """Cell ids attempted for *backend* but carrying no usable measurement.
+
+    Covers both bench-harness rows (``runtime`` / ``mode`` / ``blocks``)
+    and canonical multibackend receipts (``target`` / ``status``); any
+    attempted row that contributes no ratio to
+    :func:`backend_cells_to_map` lands in the matching kind bucket.
+    """
     failed: dict[str, set[str]] = {"warm": set(), "cold": set()}
     accepted = backend_cells_to_map(cells, backend=backend)
     for entry in cells:
-        runtime = entry.get("runtime")
-        token = runtime.strip().lower() if isinstance(runtime, str) else ""
-        if token not in aliases:
+        if not isinstance(entry, dict):
+            continue
+        if (normalize_backend_runtime(
+                entry.get("runtime") or entry.get("target")) != backend):
             continue
         parts = _bench_cell_parts(entry)
+        if parts is None:
+            parts = _canonical_cell_parts(entry)
         if parts is None:
             continue
         cell_id, kind = parts
@@ -2458,6 +2576,41 @@ def backend_failed_cell_ids(
         if not present:
             failed[kind].add(cell_id)
     return failed
+
+
+def backend_failure_records(
+    cells: list[dict], backend: str
+) -> dict[str, dict[str, dict[str, str]]]:
+    """Per-cell why-not records for *backend* failed/unresolved cells.
+
+    Mirrors :func:`backend_failed_cell_ids` (same backend matching and
+    accepted-set semantics across bench-harness and canonical receipt
+    shapes) but returns ``{"warm": {cell_id: {"status", "reason"}}, ...}``
+    so ingest can persist exact failure reasons under
+    ``snapshot["cells"][cell_id]["backend_failures"][backend]``.
+    """
+    accepted = backend_cells_to_map(cells, backend=backend)
+    records: dict[str, dict[str, dict[str, str]]] = {"warm": {}, "cold": {}}
+    for entry in cells:
+        if not isinstance(entry, dict):
+            continue
+        if (normalize_backend_runtime(
+                entry.get("runtime") or entry.get("target")) != backend):
+            continue
+        parts = _bench_cell_parts(entry)
+        if parts is None:
+            parts = _canonical_cell_parts(entry)
+        if parts is None:
+            continue
+        cell_id, kind = parts
+        present = (
+            ("ratio" in accepted.get(cell_id, {}))
+            if kind == "warm"
+            else ("cold_ratio" in accepted.get(cell_id, {}))
+        )
+        if not present and cell_id not in records[kind]:
+            records[kind][cell_id] = _campaign_failure_info(entry)
+    return records
 
 
 def _summarize_backend_ratios(
@@ -5053,6 +5206,68 @@ _DUMBBELL_COVERAGE_COLS: tuple[tuple[str, str, str], ...] = (
     ("llvm_phaseb", "L", "llvm_phaseb_warm_ratio"),
 )
 
+# Right-hand N/A / Fail rail on Chart 2: one hollow-dot slot per
+# non-Temurin backend, reusing the coverage-column short codes so the rail
+# reads uniformly with the Y-axis coverage columns.
+_FAIL_RAIL_BACKENDS: tuple[tuple[str, str], ...] = tuple(
+    (backend, code) for backend, code, _ in _DUMBBELL_COVERAGE_COLS
+    if backend != "temurin"
+)
+
+# Horizontal pitch (px) of one N/A / Fail rail slot.
+_FAIL_RAIL_SLOT_W = 20.0
+
+
+def _dumbbell_fail_rail(new: dict) -> list[tuple[str, str]]:
+    """Fail-rail backends to render for Chart 2, else ``[]``.
+
+    The rail renders when the post snapshot carries multibackend data or
+    any persisted ``backend_failures`` why-not record; JVM-only histories
+    without failures render byte-identically to before (no rail).
+    """
+    if not isinstance(new, dict):
+        return []
+    has_failures = any(
+        isinstance(entry, dict)
+        and isinstance(entry.get("backend_failures"), dict)
+        and bool(entry.get("backend_failures"))
+        for entry in new.values()
+    )
+    if has_failures:
+        return list(_FAIL_RAIL_BACKENDS)
+    has_mb = any(
+        isinstance(entry, dict)
+        and any(
+            isinstance(entry.get(f"{backend}_warm_ratio"), (int, float))
+            and not isinstance(entry.get(f"{backend}_warm_ratio"), bool)
+            and math.isfinite(entry.get(f"{backend}_warm_ratio"))
+            and entry.get(f"{backend}_warm_ratio") > 0
+            for backend, _ in _DUMBBELL_EXTRA_BACKENDS
+        )
+        for entry in new.values()
+    )
+    return list(_FAIL_RAIL_BACKENDS) if has_mb else []
+
+
+def _fail_rail_title(entry: dict, backend: str, cell_id: str) -> str:
+    """HTML-escaped hover title for one N/A / Fail hollow dot."""
+    info = BACKENDS[backend]
+    label = xml_escape(info["label"])
+    cell = xml_escape(str(cell_id))
+    failures = entry.get("backend_failures")
+    record = failures.get(backend) if isinstance(failures, dict) else None
+    if isinstance(record, dict):
+        status = str(record.get("status") or "failed").strip() or "failed"
+        reason = record.get("reason")
+        reason_text = str(reason).strip() if reason is not None else ""
+        if reason_text:
+            return (
+                f"{label} \u00b7 {cell}: "
+                f"{xml_escape(status)} \u2014 {xml_escape(reason_text)}"
+            )
+        return f"{label} \u00b7 {cell}: {xml_escape(status)}"
+    return f"{label} \u00b7 {cell}: not yet qualified on this snapshot"
+
 
 def _cell_warm_ratios(entry: object) -> list[float]:
     """Positive finite warm ratios on *entry* across Temurin + extra backends."""
@@ -5549,10 +5764,25 @@ def svg_dumbbell(old: dict, new: dict, old_label: str, new_label: str,
                 active_cov_cols.append((backend, short_code, rkey))
     cov_col_w = 18
     cov_extra_w = (len(active_cov_cols) * cov_col_w + 14) if active_cov_cols else 0
+    fail_rail = _dumbbell_fail_rail(new)
+    fail_rail_gap = 14.0
+    fail_rail_w = len(fail_rail) * _FAIL_RAIL_SLOT_W if fail_rail else 0.0
+    # The rail widens the SVG instead of shrinking the plot so numeric
+    # dot positions stay identical with and without failures. The
+    # rail-off branch stays ``int`` so JVM-only SVGs render
+    # byte-identically (``viewBox`` interpolates the raw value).
+    rail_extra = (fail_rail_gap + fail_rail_w + 8) if fail_rail else 0
     label_x = 242
-    margin = {"l": 250 + cov_extra_w, "r": 90, "t": 58, "b": 38}
-    eff_width = width + cov_extra_w
+    margin = {
+        "l": 250 + cov_extra_w,
+        "r": 90 + rail_extra,
+        "t": 58,
+        "b": 38,
+    }
+    eff_width = width + cov_extra_w + rail_extra
     plot_w = eff_width - margin["l"] - margin["r"]
+    plot_right = margin["l"] + plot_w
+    rail_x0 = plot_right + fail_rail_gap if fail_rail else 0.0
     height = margin["t"] + margin["b"] + row_h * len(cell_ids)
     parts = [
         f'<svg viewBox="0 0 {eff_width} {height}" role="img" '
@@ -5584,6 +5814,32 @@ def svg_dumbbell(old: dict, new: dict, old_label: str, new_label: str,
             f'<line x1="{sep_x:.1f}" y1="{margin["t"] - 20}" x2="{sep_x:.1f}" '
             f'y2="{height - margin["b"] + 10}" stroke="#d1d5db"/>'
         )
+    if fail_rail:
+        rail_sep_x = plot_right + fail_rail_gap / 2
+        parts.append(
+            f'<line x1="{rail_sep_x:.1f}" y1="{margin["t"] - 28}" '
+            f'x2="{rail_sep_x:.1f}" y2="{height - margin["b"] + 10}" '
+            f'stroke="#d1d5db" stroke-dasharray="4,3"/>'
+            f'<text x="{(rail_x0 + fail_rail_w / 2):.1f}" '
+            f'y="{margin["t"] - 28:.1f}" text-anchor="middle" '
+            f'font-size="10" font-weight="700" fill="#6b7280">'
+            f"N/A / Fail</text>"
+        )
+        for slot_idx, (fail_backend, fail_code) in enumerate(fail_rail):
+            fail_info = BACKENDS[fail_backend]
+            fail_cx = rail_x0 + slot_idx * _FAIL_RAIL_SLOT_W \
+                + _FAIL_RAIL_SLOT_W / 2
+            parts.append(
+                f'<g data-backend="{fail_backend}" '
+                f'data-family="{fail_info["family"]}">'
+                f'<text x="{fail_cx:.1f}" y="{margin["t"] - 10:.1f}" '
+                f'text-anchor="middle" font-size="10" font-weight="700" '
+                f'fill="{fail_info["color"]}">'
+                f"<title>{xml_escape(fail_info['label'])} warm status "
+                f"on this row: hollow means no valid ratio "
+                f"(hover the row dots for why-not)</title>"
+                f"{xml_escape(fail_code)}</text></g>"
+            )
     tick_label_y = margin["t"] - 10
     for tick in LOG_TICKS_DUMBELL:
         if not (10 ** lo - 1e-9 <= tick <= 10 ** hi + 1e-9):
@@ -5746,6 +6002,29 @@ def svg_dumbbell(old: dict, new: dict, old_label: str, new_label: str,
                     f"{xml_escape(new_short)} ({xml_escape(str(new_label))}) "
                     f"\u00b7 {xml_escape(cell_id)}: "
                     f"{fmt_ratio(float(b_ratio))}{xml_escape(ms_detail)}"
+                    f"</title></circle></g>"
+                )
+        if fail_rail:
+            for slot_idx, (fail_backend, _) in enumerate(fail_rail):
+                fail_ratio = new_entry.get(f"{fail_backend}_warm_ratio")
+                if (
+                    isinstance(fail_ratio, (int, float))
+                    and not isinstance(fail_ratio, bool)
+                    and math.isfinite(fail_ratio)
+                    and fail_ratio > 0
+                ):
+                    continue
+                fail_info = BACKENDS[fail_backend]
+                fail_cx = rail_x0 + slot_idx * _FAIL_RAIL_SLOT_W \
+                    + _FAIL_RAIL_SLOT_W / 2
+                parts.append(
+                    f'<g data-backend="{fail_backend}" '
+                    f'data-family="{fail_info["family"]}">'
+                    f'<circle class="dot-hollow" '
+                    f'cx="{fail_cx:.1f}" cy="{y:.1f}" r="4.2" '
+                    f'fill="var(--bg-surface)" '
+                    f'stroke="{fail_info["color"]}" stroke-width="1.8">'
+                    f"<title>{_fail_rail_title(new_entry, fail_backend, cell_id)}"
                     f"</title></circle></g>"
                 )
     parts.append("</svg>")
@@ -8971,6 +9250,12 @@ def render_html(history: dict) -> str:
         dumbbell_swatches = _dumbbell_multibackend_swatches_html(
             new_render_cells
         )
+        fail_rail_legend = (
+            ' <span class="swatch" style="border:1.8px solid #6b7280; '
+            'background:var(--bg-surface)"></span>'
+            "○ Failed / Unqualified (hover for why-not)"
+            if _dumbbell_fail_rail(new_render_cells) else ""
+        )
         parts += [
             "<h2>2 · Per-cell warm ratios: pre vs post (log x-axis)</h2>",
             svg_dumbbell(
@@ -8984,7 +9269,7 @@ def render_html(history: dict) -> str:
             "Temurin 25 post, improved &gt;5% ● "
             '<span class="swatch" style="background:#6b7280"></span>within ±5% ● '
             '<span class="swatch" style="background:#b91c1c"></span>'
-            f"regressed &gt;5% ●{dumbbell_swatches}</p>",
+            f"regressed &gt;5% ●{dumbbell_swatches}{fail_rail_legend}</p>",
             "<h2>3 · Per-cell comparison table</h2>",
             "<table><tr><th>Cell</th><th>Pre ratio</th><th>Post ratio</th>"
             "<th>Ratio gain (×)</th><th>JVM time speedup (×)</th>"
@@ -9211,6 +9496,7 @@ def _apply_backend_cells(
     warm: dict[str, dict[str, float]],
     cold: dict[str, dict[str, float]],
     failed: dict[str, set[str]],
+    failure_details: dict[str, dict[str, dict[str, str]]] | None = None,
 ) -> None:
     """Merge one backend's warm/cold maps into snapshot cell entries.
 
@@ -9218,25 +9504,55 @@ def _apply_backend_cells(
     re-ingest invalidation); accepted cells set ratio/target/native keys.
     ``log10`` parity math never sees ``None``: ratios stay ``None`` when
     unresolved so SVG polylines skip those points.
+
+    When *failure_details* (from :func:`backend_failure_records`) is
+    given, each still-failing cell also records
+    ``entry["backend_failures"][backend] = {"status", "reason"}``; a cell
+    repaired by a passing warm measurement drops its stale record so the
+    Section 2 why-not tooltip always matches the rendered dots.
     """
     keys = _backend_cell_keys(backend)
+    details = failure_details or {}
     for cell_id in failed.get("warm", set()):
-        entry = cells.get(cell_id)
-        if isinstance(entry, dict):
-            entry[keys["warm_ratio"]] = None
-            entry[keys["warm_ms"]] = None
-            entry[keys["warm_native_ms"]] = None
+        entry = _ensure_backend_cell_entry(cells, cell_id)
+        entry[keys["warm_ratio"]] = None
+        entry[keys["warm_ms"]] = None
+        entry[keys["warm_native_ms"]] = None
+        info = details.get("warm", {}).get(cell_id)
+        if info is not None:
+            slot = entry.get("backend_failures")
+            if not isinstance(slot, dict):
+                slot = {}
+                entry["backend_failures"] = slot
+            slot[backend] = {
+                "status": str(info.get("status", "failed")),
+                "reason": str(info.get("reason", "")),
+            }
     for cell_id in failed.get("cold", set()):
-        entry = cells.get(cell_id)
-        if isinstance(entry, dict):
-            entry[keys["cold_ratio"]] = None
-            entry[keys["cold_ms"]] = None
-            entry[keys["cold_native_ms"]] = None
+        entry = _ensure_backend_cell_entry(cells, cell_id)
+        entry[keys["cold_ratio"]] = None
+        entry[keys["cold_ms"]] = None
+        entry[keys["cold_native_ms"]] = None
+        info = details.get("cold", {}).get(cell_id)
+        if info is not None:
+            slot = entry.get("backend_failures")
+            if not isinstance(slot, dict):
+                slot = {}
+                entry["backend_failures"] = slot
+            slot[backend] = {
+                "status": str(info.get("status", "failed")),
+                "reason": str(info.get("reason", "")),
+            }
     for cell_id, mapped in warm.items():
         entry = _ensure_backend_cell_entry(cells, cell_id)
         entry[keys["warm_ratio"]] = float(mapped["ratio"])
         entry[keys["warm_ms"]] = float(mapped["target_ms"])
         entry[keys["warm_native_ms"]] = float(mapped["native_ms"])
+        slot = entry.get("backend_failures")
+        if isinstance(slot, dict) and backend in slot:
+            del slot[backend]
+            if not slot:
+                del entry["backend_failures"]
     for cell_id, mapped in cold.items():
         entry = _ensure_backend_cell_entry(cells, cell_id)
         entry[keys["cold_ratio"]] = float(mapped["ratio"])
@@ -9654,6 +9970,18 @@ def main(argv: list[str] | None = None) -> int:
                         if (_slot in _existing_entry
                                 and _entry.get(_slot) is None):
                             _entry[_slot] = _existing_entry[_slot]
+                # Why-not records survive the Temurin rebuild alongside the
+                # backend keys so Section 2 keeps explaining failed cells.
+                _existing_failures = _existing_entry.get("backend_failures")
+                if (isinstance(_existing_failures, dict)
+                        and _existing_failures
+                        and not isinstance(
+                            _entry.get("backend_failures"), dict)):
+                    _entry["backend_failures"] = {
+                        key: dict(value)
+                        for key, value in _existing_failures.items()
+                        if isinstance(value, dict)
+                    }
             # Failed GraalVM re-ingests clear stale per-cell keys that the
             # carry-over above just restored.
             _graal_keys = _backend_cell_keys("graalvm")
@@ -9865,6 +10193,8 @@ def main(argv: list[str] | None = None) -> int:
         quarantine_sources: dict[str, list[str]] = {}
         backend_provenance: dict[str, list[dict]] = {}
         backend_failed_all: dict[str, dict[str, set[str]]] = {}
+        backend_failure_details: dict[
+            str, dict[str, dict[str, dict[str, str]]]] = {}
         for flag_name, flag_paths, flag_backends in backend_ingest_plan:
             for bench_path in flag_paths:
                 bench_cells = load_bench_cells(bench_path)
@@ -9925,25 +10255,33 @@ def main(argv: list[str] | None = None) -> int:
                                 str(bench_path))
                         continue
                     _failed = backend_failed_cell_ids(bench_cells, _backend)
+                    _details = backend_failure_records(bench_cells, _backend)
                     _acc = backend_failed_all.setdefault(
                         _backend, {"warm": set(), "cold": set()})
+                    _det = backend_failure_details.setdefault(
+                        _backend, {"warm": {}, "cold": {}})
                     for _cell_id in _failed["warm"]:
                         backend_maps[_backend]["warm"].pop(_cell_id, None)
                         _acc["warm"].add(_cell_id)
                     for _cell_id in _failed["cold"]:
                         backend_maps[_backend]["cold"].pop(_cell_id, None)
                         _acc["cold"].add(_cell_id)
+                    _det["warm"].update(_details["warm"])
+                    _det["cold"].update(_details["cold"])
                     _mapped = backend_cells_to_map(bench_cells, _backend)
                     _w, _c = _split_backend_map(_mapped)
                     backend_maps[_backend]["warm"].update(_w)
                     backend_maps[_backend]["cold"].update(_c)
                     # A later file in the same batch can repair an earlier
                     # failure: successfully (re-)ingested cells leave the
-                    # failed set so sequential single-file runs match.
+                    # failed set (and drop their why-not record) so
+                    # sequential single-file runs match.
                     for _cell_id in _w:
                         _acc["warm"].discard(_cell_id)
+                        _det["warm"].pop(_cell_id, None)
                     for _cell_id in _c:
                         _acc["cold"].discard(_cell_id)
+                        _det["cold"].pop(_cell_id, None)
                 method = backend_snapshot.get("method")
                 if not isinstance(method, dict):
                     method = {}
@@ -9981,10 +10319,12 @@ def main(argv: list[str] | None = None) -> int:
                 _c = backend_maps[_backend]["cold"]
                 _failed = backend_failed_all.get(_backend, {"warm": set(),
                                                             "cold": set()})
+                _det = backend_failure_details.get(_backend, {"warm": {},
+                                                              "cold": {}})
                 if _w or _c or _failed["warm"] or _failed["cold"]:
                     _apply_backend_cells(
                         backend_snapshot["cells"], _backend, _w, _c,
-                        _failed,
+                        _failed, _det,
                     )
                     _store_backend_summaries(
                         backend_snapshot, _backend, _w, _c)

@@ -5388,5 +5388,281 @@ class NofibSpeedFallbackTests(unittest.TestCase):
         self.assertIn("R_fast", html)
 
 
+class PerfHollowDotsTriadTests(unittest.TestCase):
+    """Lane 65 triad: ``backend_failures`` ingest + Section 2 N/A / Fail rail.
+
+    Positive (+): ``--ingest-llvm/clr/wasm-bench-json`` record why-not
+    reasons for non-passing cells while preserving passing ratios, and
+    Section 2 renders hollow dots with exact why-not tooltips.
+    Negative (-): malformed/empty failure strings and HTML-special
+    characters never crash rendering, leak markup, or emit ``None``.
+    Regression: the real longitudinal history re-renders cleanly through
+    the dashboard hygiene and JS gates.
+    """
+
+    def _bench_passing(self, benchmark: str, runtime: str,
+                       ratio: float = 9.5) -> dict:
+        return {
+            "benchmark": benchmark, "variant": "default", "mode": "warm-jit",
+            "runtime": runtime, "blocks": 3, "native_blocks": 3,
+            "target_blocks": 3, "native_mean_ns": 1_000_000.0,
+            "target_mean_ns": 1_000_000.0 * ratio, "ratio": ratio,
+            "classification": "ok",
+        }
+
+    def _bench_failing(self, benchmark: str, runtime: str, note: object,
+                       classification: str = "target-execute-failed") -> dict:
+        return {
+            "benchmark": benchmark, "variant": "default", "mode": "warm-jit",
+            "runtime": runtime, "blocks": 3, "native_blocks": 3,
+            "target_blocks": 0, "native_mean_ns": 1_000_000.0,
+            "target_mean_ns": None, "ratio": None,
+            "classification": classification, "note": note,
+        }
+
+    def _canonical_receipt(self, benchmark: str, target: str,
+                           status: str, **extra: object) -> dict:
+        record: dict = {
+            "benchmark": benchmark, "variant": "default",
+            "tier": "t1", "target": target, "status": status,
+        }
+        record.update(extra)
+        return record
+
+    def _write_cells(self, tmp: Path, name: str, cells: list) -> Path:
+        target = tmp / name
+        target.write_text(json.dumps({"cells": cells}), encoding="utf-8")
+        return target
+
+    def _ingest(self, history_path: Path, args: list) -> dict:
+        rc = dash.main([
+            "--history", str(history_path),
+            "--id", "2026-11-10-post-wave99",
+            "--allow-partial-backend-cells",
+            *args,
+        ])
+        self.assertEqual(rc, 0)
+        history = dash.load_history(history_path)
+        return next(
+            s for s in history["snapshots"]
+            if s["id"] == "2026-11-10-post-wave99")
+
+    def test_bench_shape_failures_recorded_passing_preserved(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_path = Path(tmp)
+            history_path = tmp_path / "perf-history.json"
+            history_path.write_text(json.dumps(
+                {"schema_version": 1, "scale": "log10", "snapshots": []}),
+                encoding="utf-8")
+            bench = self._write_cells(tmp_path, "multi.json", [
+                self._bench_passing("fib", "llvm", ratio=9.5),
+                self._bench_failing(
+                    "collatz", "llvm",
+                    "target compile failed: clang exit 1 (boom)"),
+                self._bench_passing("fib", "clr", ratio=4.25),
+                self._bench_failing(
+                    "collatz", "clr", "blocked: runtime-unavailable",
+                    classification="blocked:runtime"),
+                self._bench_failing(
+                    "collatz", "wasmgc", "execute-timeout after 60s"),
+            ])
+            snap = self._ingest(history_path, [
+                "--ingest-llvm-bench-json", str(bench),
+                "--ingest-clr-bench-json", str(bench),
+                "--ingest-wasm-bench-json", str(bench),
+            ])
+            cells = snap["cells"]
+            # Passing ratios preserved exactly.
+            self.assertAlmostEqual(
+                cells["fib:default"]["llvm_phaseb_warm_ratio"], 9.5)
+            self.assertAlmostEqual(
+                cells["fib:default"]["clr_net10_warm_ratio"], 4.25)
+            # Non-passing cells carry exact why-not records.
+            llvm_fail = cells["collatz:default"]["backend_failures"][
+                "llvm_phaseb"]
+            self.assertEqual(
+                llvm_fail,
+                {"status": "target-execute-failed",
+                 "reason": "target compile failed: clang exit 1 (boom)"})
+            clr_fail = cells["collatz:default"]["backend_failures"][
+                "clr_net10"]
+            self.assertEqual(clr_fail["status"], "blocked:runtime")
+            self.assertIn("runtime-unavailable", clr_fail["reason"])
+            wasm_fail = cells["collatz:default"]["backend_failures"][
+                "wasmgc_wasmtime47"]
+            self.assertEqual(wasm_fail["status"], "target-execute-failed")
+            self.assertIn("execute-timeout", wasm_fail["reason"])
+            # Passing cells stay untouched: no failure slot.
+            self.assertNotIn("backend_failures", cells["fib:default"])
+            # Repair path: re-ingesting the fixed cell drops its record.
+            bench2 = self._write_cells(tmp_path, "multi2.json", [
+                self._bench_passing("fib", "llvm", ratio=9.5),
+                self._bench_passing("collatz", "llvm", ratio=5.0),
+            ])
+            snap2 = self._ingest(history_path, [
+                "--ingest-llvm-bench-json", str(bench2)])
+            repaired = snap2["cells"]["collatz:default"]
+            self.assertAlmostEqual(
+                repaired["llvm_phaseb_warm_ratio"], 5.0)
+            failures = repaired.get("backend_failures", {})
+            self.assertNotIn("llvm_phaseb", failures)
+            # Unrelated backend records survive the repair.
+            self.assertIn("clr_net10", failures)
+
+    def test_canonical_receipt_shape_ingest(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_path = Path(tmp)
+            history_path = tmp_path / "perf-history.json"
+            history_path.write_text(json.dumps(
+                {"schema_version": 1, "scale": "log10", "snapshots": []}),
+                encoding="utf-8")
+            bench = self._write_cells(tmp_path, "receipt.json", [
+                self._canonical_receipt(
+                    "fib", "llvm-pb", "paired",
+                    native_ms=1.0, target_ms=9.5,
+                    ratio_target_over_native=9.5),
+                self._canonical_receipt(
+                    "collatz", "llvm-pb", "target-execute-failed",
+                    note="target execution failed: signal 9", exit_code=137),
+                self._canonical_receipt(
+                    "mvar-pingpong", "llvm-pb",
+                    "unsupported-canonical-gap",
+                    note="honest compiler gap: missing primop"),
+            ])
+            snap = self._ingest(history_path, [
+                "--ingest-llvm-bench-json", str(bench)])
+            cells = snap["cells"]
+            self.assertAlmostEqual(
+                cells["fib:default"]["llvm_phaseb_warm_ratio"], 9.5)
+            exec_fail = cells["collatz:default"]["backend_failures"][
+                "llvm_phaseb"]
+            self.assertEqual(exec_fail["status"], "target-execute-failed")
+            self.assertEqual(
+                exec_fail["reason"],
+                "target execution failed: signal 9 (exit_code=137)")
+            gap_fail = cells["mvar-pingpong:default"]["backend_failures"][
+                "llvm_phaseb"]
+            self.assertEqual(gap_fail["status"], "unsupported-canonical-gap")
+            self.assertNotIn("backend_failures", cells["fib:default"])
+
+    def test_section2_hollow_dots_with_why_not(self) -> None:
+        old = {"fib:default": {"warm_ratio": 20.0},
+               "collatz:default": {"warm_ratio": 10.0}}
+        new = {
+            "fib:default": {
+                "warm_ratio": 9.5, "llvm_phaseb_warm_ratio": 9.5,
+                "llvm_phaseb_warm_ms": 9.5,
+                "llvm_phaseb_warm_native_ms": 1.0,
+            },
+            "collatz:default": {
+                "warm_ratio": 5.0,
+                "backend_failures": {
+                    "llvm_phaseb": {
+                        "status": "target-execute-failed",
+                        "reason": "target compile failed: clang exit 1",
+                    },
+                },
+            },
+        }
+        svg = dash.svg_dumbbell(old, new, "pre", "post")
+        # Clearly demarcated rail, never on the log axis.
+        self.assertIn("N/A / Fail", svg)
+        self.assertIn('stroke-dasharray="4,3"', svg)
+        # Hollow-dot styling contract.
+        self.assertIn('class="dot-hollow"', svg)
+        self.assertIn('fill="var(--bg-surface)"', svg)
+        self.assertIn('r="4.2"', svg)
+        self.assertIn('stroke-width="1.8"', svg)
+        # Backend-colored strokes: LLVM green present on a hollow dot.
+        self.assertIn('stroke="#009e73"', svg)
+        # Exact why-not tooltip for the recorded failure.
+        self.assertIn(
+            "<title>LLVM Phase B \u00b7 collatz:default: "
+            "target-execute-failed \u2014 "
+            "target compile failed: clang exit 1</title>",
+            svg,
+        )
+        # Unqualified fallback tooltip, no None/NaN leakage.
+        self.assertIn(
+            "GraalVM 25 \u00b7 fib:default: "
+            "not yet qualified on this snapshot",
+            svg,
+        )
+        self.assertNotIn(">None<", svg)
+        self.assertNotIn("NaN", svg)
+        # Passing backend keeps its solid axis dot: no hollow LLVM dot on
+        # the fib row.
+        hollow_cells = [
+            line for line in svg.split("<circle") if 'dot-hollow' in line]
+        self.assertTrue(hollow_cells)
+        # One hollow dot per missing backend per row, never overlapping:
+        # every (cy, cx) pair is unique.
+        seen: set[str] = set()
+        for chunk in svg.split("<circle"):
+            if "dot-hollow" not in chunk:
+                continue
+            cx = chunk.split('cx="', 1)[1].split('"', 1)[0]
+            cy = chunk.split('cy="', 1)[1].split('"', 1)[0]
+            self.assertNotIn((cy, cx), seen)
+            seen.add((cy, cx))
+        # Legend entry rides on the rendered page.
+        history = _two_snapshot_history()
+        history["snapshots"][-1]["cells"] = new
+        html = dash.render_html(history)
+        self.assertIn(
+            "\u25cb Failed / Unqualified (hover for why-not)", html)
+        self.assertIn("N/A / Fail", html)
+
+    def test_failure_strings_escaped_and_malformed_safe(self) -> None:
+        old = {"fib:default": {"warm_ratio": 20.0}}
+        evil = '<script>alert("x")</script> & "quotes"'
+        new = {
+            "fib:default": {
+                "warm_ratio": 10.0,
+                "backend_failures": {
+                    "llvm_phaseb": {"status": "failed", "reason": evil},
+                    "clr_net10": {"status": "", "reason": None},
+                    "wasmgc_wasmtime47": {"status": "failed", "reason": 12345},
+                },
+            },
+        }
+        svg = dash.svg_dumbbell(old, new, "pre", "post")
+        self.assertNotIn("<script>", svg)
+        self.assertIn("&lt;script&gt;", svg)
+        self.assertIn("&amp;", svg)
+        self.assertNotIn(">None<", svg)
+        self.assertIn(
+            "LLVM Phase B \u00b7 fib:default: failed \u2014 "
+            "&lt;script&gt;alert(\"x\")&lt;/script&gt; &amp; \"quotes\"",
+            svg,
+        )
+        # Empty status/reason degrade gracefully, never "None".
+        self.assertIn("CoreCLR 10 \u00b7 fib:default: failed", svg)
+        self.assertIn(
+            "Wasmtime 47 \u00b7 fib:default: failed \u2014 12345", svg)
+        record = dash.backend_failure_records(
+            [{"benchmark": "fib", "variant": "default", "target": "llvm-pb",
+              "status": "target-execute-failed",
+              "note": ["not", "a", "string"], "exit_code": None}],
+            "llvm_phaseb")
+        self.assertEqual(
+            record["warm"]["fib:default"]["reason"], "['not', 'a', 'string']")
+
+    def test_regression_real_history_renders_through_gates(self) -> None:
+        import check_all_dashboards
+        import check_dashboard_js
+
+        history = dash.load_history(dash.DEFAULT_HISTORY)
+        self.assertGreaterEqual(len(history.get("snapshots", [])), 2)
+        html = dash.render_html(history)
+        self.assertIn("<h2>2 \u00b7 Per-cell warm ratios", html)
+        problems = check_all_dashboards.check_html_hygiene(
+            "perf-dashboard.html", html)
+        self.assertEqual(problems, [])
+        js_problems = check_dashboard_js.lint_html_js(
+            html, label="perf-dashboard.html")
+        self.assertEqual(js_problems, [])
+
+
 if __name__ == "__main__":
     unittest.main()
