@@ -349,9 +349,20 @@ freeVarsRhs :: MstgRhs -> [MstgIdent]
 freeVarsRhs = Set.toList . freeVarsRhsSet
 
 -- | Set-valued worker behind 'freeVarsRhs'.
+--
+-- A closure's parameters bind its body: they are never free at the
+-- definition site, so both the declared capture list and the body
+-- frees are reported minus the parameter set. Forgetting the
+-- subtraction leaks a nested join's parameters into every enclosing
+-- scope (observed as @closure free variable out of scope@ once
+-- 'refreshFreesItem' recomputed declared lists bottom-up on
+-- @BenchmarkHarness@): a parameter is bound only inside its own
+-- closure and can never appear in an outer scope.
 freeVarsRhsSet :: MstgRhs -> Set.Set MstgIdent
 freeVarsRhsSet rhs = case rhs of
-  MClosure _ _ free _ body _ _ -> Set.fromList free `Set.union` freeVarsExprSet body
+  MClosure _ _ free args body _ _ ->
+    (Set.fromList free `Set.union` freeVarsExprSet body)
+      `Set.difference` Set.fromList (map binderIdent args)
   MConRhs _ con args _ -> Set.insert con (Set.unions (map freeVarsArgSet args))
   MThunk body -> freeVarsExprSet body
   MSingleEntry body -> freeVarsExprSet body

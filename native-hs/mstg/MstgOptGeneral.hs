@@ -79,6 +79,7 @@ module MstgOptGeneral
   , enclosingCaseCollapse
   , isEnclosingCaseSite
   , countEnclosingCaseSites
+  , refreshFrees
   , generalWorkerTier
   , moGrinEvalDevirt
   , moDemandProducerClone
@@ -814,11 +815,12 @@ strictFusion :: MstgModule -> MstgModule
 strictFusion mm = goFix (0 :: Int) mm
   where
     goFix k m
-      | k >= 25 = m
-      | m2 == m = m
+      | k >= 25 = m2
+      | m2 == m = m2
       | otherwise = goFix (k + 1) m2
       where
-        m2 = fuseOnce m
+        -- See Note [Capture-List Refresh After Fusion].
+        m2 = refreshFrees (fuseOnce m)
     fuseOnce m = m {mstgItems = map fuseItem (mstgItems m)}
     fuseItem item = case item of
       MBindGroup rec binds -> MBindGroup rec (map fuseBind binds)
@@ -1202,6 +1204,9 @@ countEnclosingCaseSites mm = sum (map countItem (mstgItems mm))
 -- disappears. The result is returned as is: every group is tried
 -- exactly once, so the pass terminates by construction; redexes that
 -- only form across the splice boundary simply wait for a later pass.
+-- Nested capture lists the splice strands are repaired by the
+-- end-of-iteration refresh (see Note [Capture-List Refresh After
+-- Fusion]).
 --
 -- Why this exists: GHC expresses loops with guards as a recursive
 -- join point applied through a chain of single-use non-recursive
@@ -1552,6 +1557,86 @@ hasClosureRhs expr = case expr of
       MThunk body -> hasClosureRhs body
       MSingleEntry body -> hasClosureRhs body
       MSelector _ _ _ -> False
+
+-- Note [Capture-List Refresh After Fusion]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- Every fusion substitution rewrites nested closure bodies while
+-- preserving their declared capture lists: R-join 'inlineJoinSite'
+-- splices site actuals for the inlined join point, R1 'substVarExpr'
+-- splices the producer, and the R2 sink, R5 projection, and case
+-- floaters move code across binders the same way. A binder the rewrite
+-- removes then strands in some nested list -- the closure no longer
+-- mentions it, but its binding is gone -- so 'MstgLint' fails the module
+-- closed with @closure free variable out of scope@ (observed on
+-- tier2/bytearray-compare-copy, whose single-use joins inline inside
+-- nested closures). The R-join soundness Note argues the SPLICED closure
+-- body binds no nested function closure ('hasClosureRhs'), but the
+-- CONTINUATION side is unconstrained: the single use site may sit inside
+-- an arbitrary nested closure, whose body the splice rewrites.
+--
+-- 'refreshFrees' recomputes every closure's LOCAL declared list bottom-up
+-- (inner closures first, from the refreshed body) as exactly the locals
+-- free in its refreshed body minus its parameters. Declared globals are
+-- preserved verbatim: they need no capture and stay lint-clean. The
+-- recompute runs at the end of every 'fuseOnce' iteration (and of every
+-- standalone projection sweep, whose projection rewrites the same way),
+-- covering every rule at once. In-pass guards only consult declared
+-- lists through 'freeVarsRhsSet' (a union with body frees), so a stale
+-- extra can only ever refuse an optimization, never license an unsound
+-- rewrite; the refresh then repairs the refused shape's lists for the
+-- next iteration.
+--
+-- See Note [Single-Use Join Inlining] for the R-join rule.
+refreshFrees :: MstgModule -> MstgModule
+refreshFrees mm = mm { mstgItems = map refreshItem (mstgItems mm) }
+  where
+    refreshItem (MBindGroup rec binds) =
+      MBindGroup rec (map refreshBind binds)
+    refreshItem other@(MStringItem _ _) = other
+    refreshBind (MstgBind binder rhs) = MstgBind binder (refreshRhs rhs)
+    refreshRhs rhs = case rhs of
+      MClosure u c free args body tr dd ->
+        let body' = refreshExpr body
+            params = Set.fromList (map binderIdent args)
+            locals =
+              Set.filter isLocalIdent (freeVarsExprSet body')
+                `Set.difference` params
+            globals = filter (not . isLocalIdent) free
+         in MClosure u c (Set.toAscList locals ++ globals) args body' tr dd
+      MConRhs c con args ticks -> MConRhs c con args ticks
+      MThunk body -> MThunk (refreshExpr body)
+      MSingleEntry body -> MSingleEntry (refreshExpr body)
+      MSelector field con scrut -> MSelector field con scrut
+    refreshAlt (MstgAlt con binders rhs) =
+      MstgAlt con binders (refreshExpr rhs)
+    refreshExpr e = case e of
+      MApp fun args -> MApp fun args
+      MVar _ -> e
+      MLit _ -> e
+      MCon con args -> MCon con args
+      MOp op args reps tycon -> MOp op args reps tycon
+      MCase scrut binder altTy alts ->
+        MCase (refreshExpr scrut) binder altTy (map refreshAlt alts)
+      MLet rec binds body ->
+        MLet rec (map refreshBind binds) (refreshExpr body)
+      MLetNoEscape rec binds body ->
+        MLetNoEscape rec (map refreshBind binds) (refreshExpr body)
+      MTick tick body -> MTick tick (refreshExpr body)
+      MDirectCall fun args reps -> MDirectCall fun args reps
+      MPureRecCall fun args depth reps -> MPureRecCall fun args depth reps
+      MUnboxedReturn con args -> MUnboxedReturn con args
+      MAllocCon mode con args -> MAllocCon mode con args
+      MAllocSelector field con scrut -> MAllocSelector field con scrut
+      MSpeculativeEval budget fast fallback ->
+        MSpeculativeEval budget (refreshExpr fast) (refreshExpr fallback)
+      MRegionVirtualCon con args -> MRegionVirtualCon con args
+      MTmcLoop hole input nil cons elemFn tailFn ->
+        MTmcLoop hole input (refreshExpr nil) cons elemFn tailFn
+      MManagedSlice owner off len -> MManagedSlice owner off len
+      MSimdCountedLoop width idx bound body ->
+        MSimdCountedLoop width idx bound (refreshExpr body)
+      MMakeHaskellWeak key val fin -> MMakeHaskellWeak key val fin
+      MChargeBytes nbytes body -> MChargeBytes nbytes (refreshExpr body)
 
 -- Note [Case-Known Constructor and Literal Elimination]
 -- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
@@ -2386,11 +2471,12 @@ strictConProjectionElim :: MstgModule -> MstgModule
 strictConProjectionElim mm = goFix (0 :: Int) mm
   where
     goFix k m
-      | k >= 25 = m
-      | m2 == m = m
+      | k >= 25 = m2
+      | m2 == m = m2
       | otherwise = goFix (k + 1) m2
       where
-        m2 = projOnce m
+        -- See Note [Capture-List Refresh After Fusion].
+        m2 = refreshFrees (projOnce m)
     projOnce m = m {mstgItems = map projItem (mstgItems m)}
     projItem item = case item of
       MBindGroup rec binds -> MBindGroup rec (map projBind binds)

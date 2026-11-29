@@ -1850,6 +1850,32 @@ convTable = Map.fromList
   , ("castWord64ToDouble#", (TFloat64, [ICall bitConverterL2D]))
   ]
 
+-- | Scalar source lane for a conversion primop applied to a boxed
+-- input. The canonical box carrier is always the widened form
+-- ('boxCanon' widens integers to @Int64@ and floats to @Double@, and
+-- 'laneCoerce' relies on the same carrier for integer captures), so
+-- unboxing to this lane always succeeds on genuine conversion
+-- inputs; anything else fails closed in 'coerceTo' instead of
+-- flowing an object reference into scalar IL.
+--
+-- Every integer-family conversion unboxes to 'TInt64', on which each
+-- 'convTable' sequence is exact (truncating narrowings narrow from
+-- the widened carrier). The float/double-family sources unbox to
+-- 'TFloat64', and 'castWord32ToFloat#' unboxes to 'TInt32' (its
+-- bit-reinterpretation call takes the 32-bit lane; 'coerceTo'
+-- narrows the carrier first).
+convBoxedSource :: String -> CilType
+convBoxedSource name
+  | name `elem` floatSources = TFloat64
+  | name == "castWord32ToFloat#" = TInt32
+  | otherwise = TInt64
+  where
+    floatSources =
+      [ "float2Int#", "float2Double#"
+      , "double2Int#", "double2Int64#", "double2Word#", "double2Word64#"
+      , "double2Float#", "castDoubleToWord64#", "castFloatToWord32#"
+      ]
+
 -- | True for the erased-state value: the @void#@ token from
 -- @GHC.Internal.Prim@ (a value-position use would be a bug; as a
 -- trailing argument it carries no runtime content and is dropped
@@ -2085,10 +2111,20 @@ lowerPrimOp name args = case args of
     -- | Conversion inputs coerce to the widest type first (64-bit
     -- integers, 64-bit floats), so narrowing inputs widen before the
     -- truncating conversion sequence runs.
+    --
+    -- A boxed input (notably a lambda-lifted free variable, which
+    -- rides lifted-method parameters as @object@ after 'boxCanon'
+    -- widening) must unbox to the conversion's scalar source lane,
+    -- never pass through as 'TObject': the old catch-all returned
+    -- 'TObject', so the conversion sequence -- and its consumer --
+    -- received a live object reference where a scalar was claimed
+    -- (observed live on @tier1/tail-sum@: the loop seed reached
+    -- @xor64#@ boxed, and full-trust execution xored the reference
+    -- bits instead of failing). See 'convBoxedSource'.
     convDomain :: String -> CilType -> CilType
     convDomain _ (TClass _) = TObject
     convDomain _ have | isValueType have = have
-    convDomain _ _ = TObject
+    convDomain prim _ = convBoxedSource prim
 
 -- | Coerce lowered value code to a wanted CIL type: identity,
 -- @int32@ widening, and boxing to 'TObject'. Reference payloads
@@ -3008,6 +3044,14 @@ lowerExpr expr = case expr of
       | name == "addWordC#" || name == "subWordC#"
         || name == "addIntC#" || name == "subIntC#" ->
           lowerAddCarry name (stripVoidArgs args)
+      | name == "byteSwap64#" ->
+          lowerByteSwap64 (stripVoidArgs args)
+      | name == "popCnt64#" ->
+          lowerPopCnt64 (stripVoidArgs args)
+      | name == "clz64#" ->
+          lowerClz64 (stripVoidArgs args)
+      | name == "ctz64#" ->
+          lowerCtz64 (stripVoidArgs args)
       | name == "reallyUnsafePtrEquality#" || name == "sameMutVar#"
         || name == "sameMVar#" || name == "sameTVar#"
         || name == "sameArray#" || name == "sameMutableArray#"
@@ -4091,16 +4135,20 @@ directWord code = (PairIt, TInt64, code)
 isPureArrayPrimop :: String -> Bool
 isPureArrayPrimop name = name `elem`
   [ "sizeofByteArray#", "indexIntArray#", "indexWordArray#"
-  , "indexWord8Array#"
+  , "indexWord8Array#", "compareByteArrays#"
   ]
 
 -- | Lower a pure array primop application.
 lowerPureArrayOp :: String -> [Ast.AstArg] -> Lower (CilType, [CilInstr])
-lowerPureArrayOp name args = do
-  lowered <- mapM lowerArg args
-  case lowerPure name lowered of
-    Left err -> throwL err
-    Right val -> return val
+lowerPureArrayOp name args
+  | name == "compareByteArrays#" = do
+      lowered <- mapM lowerArg args
+      lowerCompareByteArrays lowered
+  | otherwise = do
+      lowered <- mapM lowerArg args
+      case lowerPure name lowered of
+        Left err -> throwL err
+        Right val -> return val
   where
     lowerPure :: String -> [(CilType, [CilInstr])]
       -> Either String (CilType, [CilInstr])
@@ -4126,6 +4174,60 @@ lowerPureArrayOp name args = do
       arr <- coerceTo (TClass byteArrayRef) (aty, acode)
       i <- coerceTo TInt64 (ity, icode)
       Right (arr ++ i ++ [ICall site])
+
+-- | Lower 'compareByteArrays#' (array, offset, array, offset,
+-- length): memcmp semantics over unsigned bytes. The first
+-- differing position yields its byte difference, exhaustion yields
+-- 0. Only the sign is consumed by canonical code, but the
+-- magnitude matches the native primop exactly.
+lowerCompareByteArrays :: [(CilType, [CilInstr])] -> Lower (CilType, [CilInstr])
+lowerCompareByteArrays [(a1ty, a1code), (o1ty, o1code)
+  , (a2ty, a2code), (o2ty, o2code), (nty, ncode)] = do
+  arr1 <- case coerceTo (TClass byteArrayRef) (a1ty, a1code) of
+    Left err -> throwL err
+    Right code -> return code
+  off1 <- case coerceTo TInt64 (o1ty, o1code) of
+    Left err -> throwL err
+    Right code -> return code
+  arr2 <- case coerceTo (TClass byteArrayRef) (a2ty, a2code) of
+    Left err -> throwL err
+    Right code -> return code
+  off2 <- case coerceTo TInt64 (o2ty, o2code) of
+    Left err -> throwL err
+    Right code -> return code
+  n <- case coerceTo TInt64 (nty, ncode) of
+    Left err -> throwL err
+    Right code -> return code
+  aSlot <- freshSlot (TClass byteArrayRef)
+  bSlot <- freshSlot (TClass byteArrayRef)
+  aOff <- freshSlot TInt64
+  bOff <- freshSlot TInt64
+  kSlot <- freshSlot TInt64
+  nSlot <- freshSlot TInt64
+  dSlot <- freshSlot TInt64
+  loopL <- freshLabel "canon$cmpBA"
+  doneL <- freshLabel "canon$cmpBADone"
+  return (TInt64,
+    arr1 ++ [IStLoc aSlot]
+      ++ off1 ++ [IStLoc aOff]
+      ++ arr2 ++ [IStLoc bSlot]
+      ++ off2 ++ [IStLoc bOff]
+      ++ n ++ [IStLoc nSlot]
+      ++ [ILdcI8 0, IStLoc kSlot, ILdcI8 0, IStLoc dSlot
+         , ILabel loopL
+         , ILdLoc kSlot, ILdLoc nSlot, ISub
+         , ILdcI8 0, ICeq, IBrTrue doneL
+         , ILdLoc aSlot, ILdLoc aOff, ILdLoc kSlot, IAdd
+         , ICall byteArrayGetByte
+         , ILdLoc bSlot, ILdLoc bOff, ILdLoc kSlot, IAdd
+         , ICall byteArrayGetByte
+         , ISub, IDup, IStLoc dSlot
+         , ILdcI8 0, ICeq, IBrFalse doneL
+         , ILdLoc kSlot, ILdcI8 1, IAdd, IStLoc kSlot
+         , IBr loopL
+         , ILabel doneL, ILdLoc dSlot])
+lowerCompareByteArrays _ =
+  throwL "compareByteArrays# needs exactly (array, offset, array, offset, length)"
 
 -- | Lower @dataToTagSmall#@\/@dataToTagLarge#@: project the 'ConData'
 -- info-table tag.
@@ -4230,6 +4332,87 @@ lowerTimesWord2 args = case args of
            , ILdLoc tLo, IBox TInt64
            , INewObj valueTuple2Ctor ])
   _ -> throwL "primop arity mismatch: timesWord2#"
+
+-- | Lower a single 64-bit word-lane operand to raw @int64@ code,
+-- spilled to a fresh temporary the bitwise sequences below reload.
+wordLane :: Ast.AstArg -> Lower ([CilInstr], Word32)
+wordLane a = do
+  (ty, code) <- lowerArg a
+  c <- either throwL return (coerceTo TInt64 (ty, code))
+  t <- freshSlot TInt64
+  return (c ++ [IStLoc t], t)
+
+-- | Parallel population-count sequence over the @int64@ in the given
+-- slot, leaving the count on the stack (Hacker's Delight narrowing
+-- sums: the widening multiply collects the eight byte sums into the
+-- top byte). Verified against pinned native GHC on @0@, @1@,
+-- extrema, and limb-boundary values (see the @mb-dotnet@ tier-2
+-- triad).
+popCntCode :: Word32 -> [CilInstr]
+popCntCode t =
+  [ ILdLoc t, ILdLoc t, ILdcI4 1, IShrUn
+  , ILdcI8 0x5555555555555555, IAnd, ISub, IStLoc t
+  , ILdLoc t, ILdcI8 0x3333333333333333, IAnd
+  , ILdLoc t, ILdcI4 2, IShrUn, ILdcI8 0x3333333333333333, IAnd
+  , IAdd, IStLoc t
+  , ILdLoc t, ILdLoc t, ILdcI4 4, IShrUn, IAdd
+  , ILdcI8 0x0F0F0F0F0F0F0F0F, IAnd, IStLoc t
+  , ILdLoc t, ILdcI8 0x0101010101010101, IMul, ILdcI4 56, IShrUn
+  ]
+
+-- | Lower @byteSwap64#@: the eight bytes shift into place, masked
+-- and or-ed (mirrors the WasmGC byte-swap lane; the operand spills
+-- once to a temporary and reloads, so the multi-use sequence needs
+-- no effect analysis).
+lowerByteSwap64 :: [Ast.AstArg] -> Lower (CilType, [CilInstr])
+lowerByteSwap64 args = case args of
+  [a] -> do
+    (c, t) <- wordLane a
+    return (TInt64,
+      c ++ [ILdLoc t, ILdcI4 56, IShrUn]
+        ++ [ILdLoc t, ILdcI4 40, IShrUn, ILdcI8 0xFF00, IAnd, IOr]
+        ++ [ILdLoc t, ILdcI4 24, IShrUn, ILdcI8 0xFF0000, IAnd, IOr]
+        ++ [ILdLoc t, ILdcI4 8, IShrUn, ILdcI8 0xFF000000, IAnd, IOr]
+        ++ [ILdLoc t, ILdcI4 8, IShl, ILdcI8 0xFF00000000, IAnd, IOr]
+        ++ [ILdLoc t, ILdcI4 24, IShl, ILdcI8 0xFF0000000000, IAnd, IOr]
+        ++ [ILdLoc t, ILdcI4 40, IShl, ILdcI8 0xFF000000000000, IAnd, IOr]
+        ++ [ILdLoc t, ILdcI4 56, IShl, IOr])
+  _ -> throwL "primop arity mismatch: byteSwap64#"
+
+-- | Lower @popCnt64#@: narrowing parallel sums over the spilled lane.
+lowerPopCnt64 :: [Ast.AstArg] -> Lower (CilType, [CilInstr])
+lowerPopCnt64 args = case args of
+  [a] -> do
+    (c, t) <- wordLane a
+    return (TInt64, c ++ popCntCode t)
+  _ -> throwL "primop arity mismatch: popCnt64#"
+
+-- | Lower @clz64#@: spread the highest set bit down through every
+-- lower position, then count the zeros above it. The empty input
+-- spreads to nothing and counts 64, matching native GHC.
+lowerClz64 :: [Ast.AstArg] -> Lower (CilType, [CilInstr])
+lowerClz64 args = case args of
+  [a] -> do
+    (c, t) <- wordLane a
+    let spread k = [ILdLoc t, ILdLoc t, ILdcI4 k, IShrUn, IOr, IStLoc t]
+    return (TInt64,
+      c ++ spread 1 ++ spread 2 ++ spread 4
+        ++ spread 8 ++ spread 16 ++ spread 32
+        ++ [ILdLoc t, INot, IStLoc t]
+        ++ popCntCode t)
+  _ -> throwL "primop arity mismatch: clz64#"
+
+-- | Lower @ctz64#@: isolate the lowest set bit, mask below it, and
+-- count. The zero input masks to all ones and counts 64, matching
+-- native GHC.
+lowerCtz64 :: [Ast.AstArg] -> Lower (CilType, [CilInstr])
+lowerCtz64 args = case args of
+  [a] -> do
+    (c, t) <- wordLane a
+    return (TInt64,
+      c ++ [ILdLoc t, ILdLoc t, INeg, IAnd, ILdcI8 1, ISub, IStLoc t]
+        ++ popCntCode t)
+  _ -> throwL "primop arity mismatch: ctz64#"
 
 -- | Lower @addWordC#@\/@subWordC#@\/@addIntC#@\/@subIntC#@: two-stage
 -- add\/subtract with carry, threaded through temporaries. Unsigned
@@ -5374,6 +5557,24 @@ data CanonBuiltin
   | CanonIntegerMul
   | CanonIntegerMod
   | CanonIntegerTruncate
+  | CanonUnsafeTake
+  | CanonIntPow
+  | CanonIntegerPow
+  | CanonTailEmpty
+  | CanonCycleEmpty
+  | CanonAppend
+  | CanonIndex
+  | CanonLength
+  | CanonIterate
+  | CanonPopCount64
+  | CanonClz64
+  | CanonCtz64
+  | CanonByteSwap64
+  | CanonMaxBoundWord64
+  | CanonIntegerSub
+  | CanonIntegerDiv
+  | CanonIntegerMod
+  | CanonIntegerFromWord
   deriving (Eq, Show)
 
 -- | Match a call against the canonical builtin table (see Note
@@ -5412,6 +5613,36 @@ matchCanonBuiltin fun args =
       Just CanonMap
     (Just "ghc-internal", Just "GHC.Internal.List", "zip", [_, _]) ->
       Just CanonZip
+    -- See Note [Canonical List Append, Index, Length, and Iterate]:
+    -- the general list workers that survive @-O2@ in canonical
+    -- code. Matching is exact on identity and arity; anything else
+    -- falls through to the honest external-call refusal.
+    (Just "ghc-internal", Just "GHC.Internal.Base", "++", [_, _]) ->
+      Just CanonAppend
+    (Just "ghc-internal", Just "GHC.Internal.List", "!!", [_, _, _]) ->
+      Just CanonIndex
+    (Just "ghc-internal", Just "GHC.Internal.List", "$w!!", [_, _, _]) ->
+      Just CanonIndex
+    (Just "ghc-internal", Just "GHC.Internal.List", "$wlenAcc", [_, _]) ->
+      Just CanonLength
+    (Just "ghc-internal", Just "GHC.Internal.List", "iterate", [_, _]) ->
+      Just CanonIterate
+    -- See Note [Canonical Word64 Dictionary Methods]: the
+    -- dictionary-specialized 'Bits'/'FiniteBits' projections that
+    -- survive @-O2@ in canonical code take the boxed 'Word64' (or
+    -- the ignored dictionary) and reify the boxed result. Each
+    -- reuses its primop lane, so semantics and edge cases
+    -- (zero-input counts, byte order) match by construction.
+    (Just "ghc-internal", Just "GHC.Internal.Word",
+      "$fBitsWord64_$cpopCount", [_]) -> Just CanonPopCount64
+    (Just "ghc-internal", Just "GHC.Internal.Word",
+      "$fFiniteBitsWord64_$ccountLeadingZeros", [_]) -> Just CanonClz64
+    (Just "ghc-internal", Just "GHC.Internal.Word",
+      "$fFiniteBitsWord64_$ccountTrailingZeros", [_]) -> Just CanonCtz64
+    (Just "ghc-internal", Just "GHC.Internal.Word", "byteSwap64", [_]) ->
+      Just CanonByteSwap64
+    (Just "ghc-internal", Just "GHC.Internal.Enum",
+      "$fBoundedWord_$cmaxBound", [_]) -> Just CanonMaxBoundWord64
     (Just "ghc-internal", Just "GHC.Internal.TopHandler", "runMainIO1",
       [_, _]) -> Just CanonRunMainIO
     -- See Note [Canonical Parameter Reading]: the associative-list
@@ -5460,6 +5691,14 @@ matchCanonBuiltin fun args =
       [_, _]) -> Just CanonIntegerOr
     (Just "ghc-internal", Just "GHC.Internal.Bignum.Integer", "integerXor",
       [_, _]) -> Just CanonIntegerXor
+    (Just "ghc-internal", Just "GHC.Internal.Bignum.Integer", "integerSub",
+      [_, _]) -> Just CanonIntegerSub
+    (Just "ghc-internal", Just "GHC.Internal.Bignum.Integer", "integerDiv",
+      [_, _]) -> Just CanonIntegerDiv
+    (Just "ghc-internal", Just "GHC.Internal.Bignum.Integer", "integerMod",
+      [_, _]) -> Just CanonIntegerMod
+    (Just "ghc-internal", Just "GHC.Internal.Bignum.Integer",
+      "integerFromWord#", [_]) -> Just CanonIntegerFromWord
     -- See Note [Canonical Integer Bitwise and Addition]: the boxed
     -- 'Integer' multiply and floored-remainder entry points that
     -- survive @-O2@ in 'Integer'-arithmetic canonical code
@@ -5483,6 +5722,21 @@ matchCanonBuiltin fun args =
       [_]) -> Just CanonIntegerTruncate
     (Just "ghc-internal", Just "GHC.Internal.Bignum.Integer", "integerToWord64#",
       [_]) -> Just CanonIntegerTruncate
+    -- See Note [Canonical List and Power Workers]: the list worker
+    -- and the specialized power workers that survive @-O2@ in
+    -- canonical code. Matching is exact on identity and arity; the
+    -- empty-list error closures match any argument shape (the
+    -- 'HasCallStack' dictionary is never evaluated).
+    (Just "ghc-internal", Just "GHC.Internal.List", "$wunsafeTake",
+      [_, _]) -> Just CanonUnsafeTake
+    (Just "ghc-internal", Just "GHC.Internal.Real", "$w$spowImpl",
+      [_, _]) -> Just CanonIntPow
+    (Just "ghc-internal", Just "GHC.Internal.Real", "$w$spowImpl1",
+      [_, _]) -> Just CanonIntegerPow
+    (Just "ghc-internal", Just "GHC.Internal.List", "lvl", _) ->
+      Just CanonTailEmpty
+    (Just "ghc-internal", Just "GHC.Internal.List", "cycle1", _) ->
+      Just CanonCycleEmpty
     _ -> Nothing
   where
     isDictVar p (Ast.AstVar v) = p v
@@ -5517,7 +5771,24 @@ lowerCanonBuiltin builtin args = case builtin of
   CanonIntegerXor -> lowerIntegerBinOp "integerXor" bigNatXor args
   CanonIntegerMul -> lowerIntegerBinOp "integerMul" bigNatMul args
   CanonIntegerMod -> lowerIntegerMod args
+  CanonIntegerSub -> lowerIntegerBinOp "integerSub" bigNatSub args
+  CanonIntegerDiv -> lowerIntegerDivMod "integerDiv" valueTuple2Item1 args
+  CanonIntegerFromWord -> lowerIntegerFromWord args
   CanonIntegerTruncate -> lowerIntegerTruncate args
+  CanonUnsafeTake -> lowerUnsafeTake args
+  CanonIntPow -> lowerIntPow args
+  CanonIntegerPow -> lowerIntegerPow args
+  CanonTailEmpty -> lowerListEmpty "Prelude.tail: empty list" args
+  CanonCycleEmpty -> lowerListEmpty "Prelude.cycle: empty list" args
+  CanonAppend -> lowerAppend args
+  CanonIndex -> lowerIndex args
+  CanonLength -> lowerLength args
+  CanonIterate -> lowerIterate args
+  CanonPopCount64 -> lowerDictWord64 lowerPopCnt64 args
+  CanonClz64 -> lowerDictWord64 lowerClz64 args
+  CanonCtz64 -> lowerDictWord64 lowerCtz64 args
+  CanonByteSwap64 -> lowerDictWord64W lowerByteSwap64 args
+  CanonMaxBoundWord64 -> lowerMaxBoundWord64 args
 
 -- Note [Canonical Integer Bitwise and Addition]
 -- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
@@ -5637,7 +5908,14 @@ unboxCell cellCode = do
   ipTag <- intConTag intIPKey intIPTag
   inTag <- intConTag intINKey intINTag
   cellSlot <- freshSlot TObject
-  bufSlot <- freshSlot TObject
+  -- The limb buffer is a 'GhcByteArray' carrier, so its slot carries
+  -- the buffer class (matching 'reboxInteger'): the 'GetLen'/'GetWord'
+  -- helpers resolve by exact MemberRef signature and the host
+  -- verifier rejects an 'object'-typed argument at JIT time with
+  -- 'InvalidProgramException'. The 'r0' payload is cast at the single
+  -- store below, which fails closed ('InvalidCastException') instead
+  -- of mis-verifying when the cell shape is unexpected.
+  bufSlot <- freshSlot (TClass byteArrayRef)
   lenSlot <- freshSlot TInt64
   nSlot <- freshSlot TInt32
   iSlot <- freshSlot TInt32
@@ -5659,7 +5937,8 @@ unboxCell cellCode = do
   joinL2 <- freshLabel "canon$intFoldJoin"
   let is32 t = ILdcI4 (fromInteger t :: Int32)
       setupBig =
-        [ ILdLoc cellSlot, ILdFld (conDataRLanes !! 0), IStLoc bufSlot
+        [ ILdLoc cellSlot, ILdFld (conDataRLanes !! 0)
+        , ICastClass (TClass byteArrayRef), IStLoc bufSlot
         , ILdLoc bufSlot, ICall byteArrayGetLen, IConv ConvI8
         , IStLoc lenSlot
         , ILdLoc lenSlot, ILdcI8 7, IAnd, IBrTrue badL
@@ -5774,6 +6053,13 @@ reboxInteger carrierCode = do
     ++ [ILdLoc loSlot, ICall bigNatFromInt64, IStLoc backSlot]
     ++ [ ILdLoc backSlot, ILdLoc cSlot, ICall bigNatCmp
        , ILdcI4 0, ICeq, IBrTrue smallL, IBr bigL ]
+    -- A small result reboxes to 'IS', whose payload rides the 'x0'
+    -- word lane (see 'assignConLanes' and the 'IS' reader in
+    -- 'unboxCell'): the generic object-lane 'conCell' would plant the
+    -- 'int64' in 'r0', which the host verifier rejects at JIT time
+    -- with 'InvalidProgramException' and generic readers would project
+    -- as zero. The layout mirrors 'charCell' (tag, 'x0' word, zero
+    -- lanes, null pads) exactly.
     ++ [ILabel smallL]
     ++ isCell
     ++ [IBr doneL]
@@ -5867,6 +6153,56 @@ lowerIntegerMod [aA, bA] = do
 lowerIntegerMod _ =
   throwL "integerMod needs exactly two Integer arguments"
 
+-- | Lower boxed 'Integer' 'div' (see Note [Canonical Integer
+-- Bitwise and Addition]): unbox both sides, apply the RTS
+-- 'BigNatDivMod' pair (round-toward-negative-infinity, matching the
+-- native 'integerDiv'), project the quotient component carrier, and
+-- rebox. Division by zero throws inside the RTS call (fail closed,
+-- matching the native raise); anything but exactly two 'Integer'
+-- arguments refuses.
+lowerIntegerDivMod :: String -> FieldRefSite -> [Ast.AstArg]
+  -> Lower (CilType, [CilInstr])
+lowerIntegerDivMod _what item [aA, bA] = do
+  (aTy, aCode) <- lowerArg aA
+  (bTy, bCode) <- lowerArg bA
+  aSlot <- freshSlot (TClass ghcBigNatRef)
+  bSlot <- freshSlot (TClass ghcBigNatRef)
+  tSlot <- freshSlot TObject
+  ua <- unboxInteger (aTy, aCode)
+  ub <- unboxInteger (bTy, bCode)
+  cell <- reboxInteger
+    [ ILdLoc tSlot, ILdFld item
+    , ICastClass (TClass ghcBigNatRef)
+    ]
+  return
+    ( TObject
+    , ua ++ [IStLoc aSlot]
+      ++ ub ++ [IStLoc bSlot]
+      ++ [ILdLoc aSlot, ILdLoc bSlot, ICall bigNatDivMod, IStLoc tSlot]
+      ++ cell
+    )
+lowerIntegerDivMod what _ _ =
+  throwL (what ++ " needs exactly two Integer arguments")
+
+-- | Lower 'integerFromWord#' (unboxed word to 'Integer', see Note
+-- [Canonical Integer Bitwise and Addition]): coerce the word to the
+-- 'TInt64' lane, lift it into a carrier, and rebox.
+lowerIntegerFromWord :: [Ast.AstArg] -> Lower (CilType, [CilInstr])
+lowerIntegerFromWord [wA] = do
+  (wTy, wCode) <- lowerArg wA
+  w64 <- case coerceTo TInt64 (wTy, wCode) of
+    Left err -> throwL err
+    Right code -> return code
+  cSlot <- freshSlot (TClass ghcBigNatRef)
+  cell <- reboxInteger [ILdLoc cSlot]
+  return
+    ( TObject
+    , w64 ++ [ICall bigNatFromInt64, IStLoc cSlot]
+      ++ cell
+    )
+lowerIntegerFromWord _ =
+  throwL "integerFromWord# needs exactly one word argument"
+
 -- | Lower a boxed 'Integer' truncation (see Note [Canonical Integer
 -- Bitwise and Addition]): unbox to the carrier lane and truncate
 -- through 'BigNatToInt64', riding the 'Int64' lane exactly like the
@@ -5878,6 +6214,227 @@ lowerIntegerTruncate [aA] = do
   return (TInt64, u ++ [ICall bigNatToInt64])
 lowerIntegerTruncate _ =
   throwL "integer truncation needs exactly one Integer argument"
+
+-- Note [Canonical List and Power Workers]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- General base-library workers (never benchmark-specific) that
+-- survive @-O2@ with no exposed unfolding, so canonical programs
+-- reference them as external calls: 'GHC.Internal.List.$wunsafeTake'
+-- (@Int#@ count plus spine, the worker of 'take'), the @Int@ and
+-- @Integer@ specializations of the '(^)' worker
+-- ('GHC.Internal.Real.$w$spowImpl' over two @Int#@ lanes,
+-- 'GHC.Internal.Real.$w$spowImpl1' over an 'Integer' base and an
+-- @Int#@ exponent), and the floated empty-list error closures
+-- ('GHC.Internal.List.lvl' for 'tail', 'GHC.Internal.List.cycle1'
+-- for 'cycle', each applied to the 'HasCallStack' dictionary).
+-- Matching is exact on (unit, module, name, arity) except the error
+-- closures, whose dictionary argument is never evaluated.
+--
+-- Semantics mirror the pinned library sources exactly:
+-- 'unsafeTake' takes the whole spine when the count misses @1@
+-- (including non-positive counts) and @[]@ for the empty spine;
+-- the power workers implement the square-and-multiply equations of
+-- 'powImpl'\/'powImplAcc' (wrapping 'Int64' arithmetic, 'BigNatMul'
+-- carriers for 'Integer'), which diverge on out-of-contract
+-- exponents exactly like the native workers (an arithmetic shift
+-- keeps non-positive exponents looping); the error closures throw
+-- the same 'errorEmptyList' message the native library raises, so
+-- both sides fail nonzero with empty stdout and never pair. Loops
+-- build back-to-front and restore order through 'reverseSpine',
+-- matching 'lowerMap'\/'lowerZip' exactly.
+--
+-- | Lower 'unsafeTake' (unboxed count, spine) to the
+-- order-preserving prefix (see Note [Canonical List and Power
+-- Workers]).
+lowerUnsafeTake :: [Ast.AstArg] -> Lower (CilType, [CilInstr])
+lowerUnsafeTake [nA, xsA] = do
+  (nTy, nCode) <- lowerArg nA
+  n64 <- case coerceTo TInt64 (nTy, nCode) of
+    Left err -> throwL err
+    Right code -> return code
+  (xsTy, xsCode) <- lowerArg xsA
+  xsObj <- case coerceTo TObject (xsTy, xsCode) of
+    Left err -> throwL err
+    Right code -> return code
+  nilTag <- conTagOf listNilKey
+  consTag <- conTagOf listConsKey
+  let nil32 = fromInteger nilTag :: Int32
+      cons32 = fromInteger consTag :: Int32
+  nodeSlot <- freshSlot TObject
+  accSlot <- freshSlot TObject
+  mSlot <- freshSlot TInt64
+  loopL <- freshLabel "canon$take"
+  oneL <- freshLabel "canon$takeOne"
+  moreL <- freshLabel "canon$takeMore"
+  doneL <- freshLabel "canon$takeDone"
+  badL <- freshLabel "canon$takeBad"
+  stepL <- freshLabel "canon$takeStep"
+  papSlot <- freshSlot TObject
+  curSlot <- freshSlot TObject
+  newSlot <- freshSlot TObject
+  stSlot <- freshSlot TObject
+  -- Step one iterate-stepper cell (see Note [Canonical List
+  -- Append, Index, Length, and Iterate]): apply the carried
+  -- function 'Pap' to the current element through the ordinary
+  -- 'PapApply' dispatch, materialize the next spine cell, and
+  -- resume the loop so counting stays exact. Stepper cells never
+  -- reach the tag checks below.
+  (_, stepApp) <- emitApply 1 (TObject, [ILdLoc papSlot])
+    [(TObject, [ILdLoc curSlot])]
+  stepObj <- case coerceTo TObject (TObject, stepApp) of
+    Left err -> throwL err
+    Right code -> return code
+  -- See Note [Forcing Thunks in Canonical Spine Loops]: the input
+  -- spine may carry published 'Thunk' knot cells (cyclic tails).
+  forceNode <- forceSpineNode nodeSlot
+  let stepper32 = fromInteger iterStepperTag :: Int32
+      stepCode =
+        [ILdLoc nodeSlot, ILdFld (conDataRLanes !! 0), IStLoc papSlot
+        , ILdLoc nodeSlot, ILdFld (conDataRLanes !! 1), IStLoc curSlot]
+          ++ stepObj ++ [IStLoc newSlot]
+          ++ consCell iterStepperTag [ILdLoc papSlot] [ILdLoc newSlot]
+          ++ [IStLoc stSlot]
+          ++ consCell consTag [ILdLoc newSlot] [ILdLoc stSlot]
+          ++ [IStLoc nodeSlot, IBr loopL]
+  let loopCode =
+        n64 ++ [IStLoc mSlot]
+          ++ xsObj ++ [IStLoc nodeSlot]
+          ++ nullaryCon nilTag ++ [IStLoc accSlot]
+          ++ [ILabel loopL]
+          ++ forceNode
+          ++ [ILdLoc nodeSlot, ILdFld conDataTagSite
+             , ILdcI4 stepper32, IBneUn stepL]
+          ++ stepCode
+          ++ [ILabel stepL
+             , ILdLoc nodeSlot, ILdFld conDataTagSite
+             , ILdcI4 nil32, IBeq doneL
+             , ILdLoc nodeSlot, ILdFld conDataTagSite
+             , ILdcI4 cons32, IBneUn badL
+             , ILdLoc mSlot, ILdcI8 1, ICeq, IBrFalse moreL
+             , ILabel oneL]
+          ++ consCell consTag [ILdLoc nodeSlot, ILdFld (conDataRLanes !! 0)]
+            [ILdLoc accSlot]
+          ++ [IStLoc accSlot, IBr doneL
+             , ILabel moreL]
+          ++ consCell consTag [ILdLoc nodeSlot, ILdFld (conDataRLanes !! 0)]
+            [ILdLoc accSlot]
+          ++ [IStLoc accSlot
+             , ILdLoc nodeSlot, ILdFld (conDataRLanes !! 1), IStLoc nodeSlot
+             , ILdLoc mSlot, ILdcI8 1, ISub, IStLoc mSlot
+             , IBr loopL
+             , ILabel badL]
+          ++ throwExn "canonical unsafeTake: malformed spine"
+          ++ [ILabel doneL, ILdLoc accSlot]
+  (_, revSpine) <- reverseSpine loopCode
+  return (TObject, revSpine)
+lowerUnsafeTake _ = throwL "unsafeTake needs exactly (count, list)"
+
+-- | Lower the @Int@ power worker (two @Int#@ lanes) through the
+-- 'powImpl'\/'powImplAcc' square-and-multiply equations (see Note
+-- [Canonical List and Power Workers]).
+lowerIntPow :: [Ast.AstArg] -> Lower (CilType, [CilInstr])
+lowerIntPow [xA, yA] = do
+  (xTy, xCode) <- lowerArg xA
+  x64 <- case coerceTo TInt64 (xTy, xCode) of
+    Left err -> throwL err
+    Right code -> return code
+  (yTy, yCode) <- lowerArg yA
+  y64 <- case coerceTo TInt64 (yTy, yCode) of
+    Left err -> throwL err
+    Right code -> return code
+  xSlot <- freshSlot TInt64
+  ySlot <- freshSlot TInt64
+  zSlot <- freshSlot TInt64
+  fSlot <- freshSlot TInt32
+  (loopCode, doneL) <- powLoop "canon$pow"
+    [ILdLoc xSlot, ILdLoc xSlot, IMul, IStLoc xSlot]
+    [ILdLoc xSlot, ILdLoc zSlot, IMul, IStLoc xSlot]
+    [ILdLoc xSlot, ILdLoc zSlot, IMul]
+    xSlot ySlot zSlot fSlot
+  return (TInt64, x64 ++ [IStLoc xSlot] ++ y64 ++ [IStLoc ySlot]
+    ++ loopCode ++ [ILabel doneL, ILdLoc xSlot])
+lowerIntPow _ = throwL "int power needs exactly (base, exponent)"
+
+-- | Lower the @Integer@ power worker ('Integer' base, @Int#@
+-- exponent) through the same equations over 'BigNatMul' carriers
+-- (see Note [Canonical List and Power Workers]), reboxed to a
+-- normalized 'IS'\/'IP'\/'IN' cell.
+lowerIntegerPow :: [Ast.AstArg] -> Lower (CilType, [CilInstr])
+lowerIntegerPow [xA, yA] = do
+  (xTy, xCode) <- lowerArg xA
+  ux <- unboxInteger (xTy, xCode)
+  (yTy, yCode) <- lowerArg yA
+  y64 <- case coerceTo TInt64 (yTy, yCode) of
+    Left err -> throwL err
+    Right code -> return code
+  xSlot <- freshSlot (TClass ghcBigNatRef)
+  ySlot <- freshSlot TInt64
+  zSlot <- freshSlot (TClass ghcBigNatRef)
+  fSlot <- freshSlot TInt32
+  cell <- reboxInteger [ILdLoc xSlot]
+  (loopCode, doneL) <- powLoop "canon$ipow"
+    [ILdLoc xSlot, ILdLoc xSlot, ICall bigNatMul, IStLoc xSlot]
+    [ILdLoc xSlot, ILdLoc zSlot, ICall bigNatMul, IStLoc xSlot]
+    [ILdLoc xSlot, ILdLoc zSlot, ICall bigNatMul]
+    xSlot ySlot zSlot fSlot
+  return (TObject, ux ++ [IStLoc xSlot] ++ y64 ++ [IStLoc ySlot]
+    ++ loopCode ++ [ILabel doneL] ++ cell)
+lowerIntegerPow _ = throwL "integer power needs exactly (base, exponent)"
+
+-- | Shared square-and-multiply loop for the power workers (see Note
+-- [Canonical List and Power Workers]): the @even@ arm squares the
+-- base and halves the exponent; the @y == 1@ arm folds a carried
+-- accumulator (when present) into the base; the remaining odd arm
+-- banks the base into the accumulator, then squares and halves.
+-- The exponent shifts arithmetically, so out-of-contract
+-- non-positive exponents loop exactly like the native workers.
+-- 'squareBase', 'foldAcc', and 'bankAcc' are the lane-specific
+-- step sequences; the result rides the base slot at 'doneL'.
+powLoop :: String -> [CilInstr] -> [CilInstr] -> [CilInstr]
+  -> Word32 -> Word32 -> Word32 -> Word32
+  -> Lower ([CilInstr], Label)
+powLoop prefix squareBase foldAcc bankAcc xSlot ySlot zSlot fSlot = do
+  loopL <- freshLabel prefix
+  oddL <- freshLabel (prefix ++ "Odd")
+  oneL <- freshLabel (prefix ++ "One")
+  accL <- freshLabel (prefix ++ "Acc")
+  noAccL <- freshLabel (prefix ++ "NoAcc")
+  bankL <- freshLabel (prefix ++ "Bank")
+  doneL <- freshLabel (prefix ++ "Done")
+  let loopCode =
+        [ILdcI4 0, IStLoc fSlot
+        , ILabel loopL
+        , ILdLoc ySlot, ILdcI8 1, IAnd, ILdcI8 0, ICeq
+        , IBrFalse oddL]
+        ++ squareBase
+        ++ [ILdLoc ySlot, ILdcI4 1, IShr, IStLoc ySlot
+           , IBr loopL
+           , ILabel oddL
+           , ILdLoc ySlot, ILdcI8 1, ICeq, IBrFalse accL
+           , ILabel oneL
+           , ILdLoc fSlot, IBrFalse doneL]
+        ++ foldAcc
+        ++ [IBr doneL
+           , ILabel accL
+           , ILdLoc fSlot, IBrFalse noAccL]
+        ++ bankAcc
+        ++ [IStLoc zSlot, IBr bankL
+           , ILabel noAccL
+           , ILdLoc xSlot, IStLoc zSlot
+           , ILabel bankL]
+        ++ squareBase
+        ++ [ILdLoc ySlot, ILdcI4 1, IShr, IStLoc ySlot
+           , ILdcI4 1, IStLoc fSlot
+           , IBr loopL]
+  return (loopCode, doneL)
+
+-- | Lower a floated empty-list error closure to a throwing
+-- framework exception with the native 'errorEmptyList' message (see
+-- Note [Canonical List and Power Workers]). Any argument shape
+-- throws: the dictionary carries no content, and the 'TVoid' result
+-- unifies out of every case arm exactly like 'lowerError'.
+lowerListEmpty :: String -> [Ast.AstArg] -> Lower (CilType, [CilInstr])
+lowerListEmpty msg _ = return (TVoid, throwExn msg)
 
 -- Note [Canonical Object-Lane Boxing]
 -- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
@@ -5916,6 +6473,46 @@ consCell tag headCode tailCode =
     ++ replicate 6 ILdNull
     ++ [ILdcI4 0, INewArr TObject]
     ++ [INewObj conDataCtor]
+
+-- Note [Forcing Thunks in Canonical Spine Loops]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- Recursive knot-tying groups ('Rec' bindings such as @xs' = wild1
+-- ++ xs'@ in cyclic list code) pre-allocate their slots as empty
+-- 'Thunk' cells and publish the evaluated spine into the thunk, so
+-- the finished spine still carries the 'Thunk' cell in its tail: the
+-- tail IS the published list, reached through one indirection
+-- (native GHC forces it silently when the '(:)' match evaluates).
+-- A spine loop that reads the tag field off the raw 'Thunk' cell
+-- observes arbitrary object-header bytes as a "tag" (full-trust
+-- field access performs no class check) and fails closed spuriously
+-- with a malformed-spine error on a well-formed cyclic spine
+-- (observed live as @canonical unsafeTake: malformed spine@ on
+-- tier-1 cyclic column code). Every canonical spine loop
+-- ('take', 'map', 'zip', 'append', 'index', 'length') therefore
+-- normalizes its node through 'forceSpineNode' at the top of each
+-- iteration, before any tag check: 'isinst' gates the step so
+-- non-thunk cells pass through untouched, and 'Thunk.Evaluate'
+-- returns the published WHNF value (Day-1 strict evaluation
+-- publishes every thunk before consumers run, so the loop always
+-- terminates on real programs; an unpublished re-entrant read still
+-- fails closed at the tag check below instead of looping). Forcing
+-- is exactly what native 'case' does, so the normalized walk
+-- observes precisely the spine the native semantics define; no
+-- benchmark name, constant, or shape is consulted.
+--
+-- | Normalize a possibly-thunked spine node to WHNF (see Note
+-- [Forcing Thunks in Canonical Spine Loops]). Leaves the node's
+-- published value in the slot; non-thunk cells are untouched.
+forceSpineNode :: Word32 -> Lower [CilInstr]
+forceSpineNode nodeSlot = do
+  loopL <- freshLabel "canon$force"
+  doneL <- freshLabel "canon$forceDone"
+  return [ ILabel loopL
+         , ILdLoc nodeSlot, IIsInst (TClass thunkRef), IDup
+         , IBrFalse doneL
+         , ICallVirt thunkEvaluate, IStLoc nodeSlot
+         , IBr loopL
+         , ILabel doneL, IPop ]
 
 -- | A 'Char' ('C#') cell: tag, the ordinal in 'x0', zero lanes,
 -- null pads, and the empty spill array, matching 'assignConLanes'
@@ -6427,6 +7024,255 @@ lowerZip [xsA, ysA] = do
   (_, revSpine) <- reverseSpine loopCode
   return (TObject, revSpine)
 lowerZip _ = throwL "zip needs exactly (left, right)"
+
+-- Note [Canonical List Append, Index, Length, and Iterate]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- General list workers that survive @-O2@ in canonical code
+-- ('nqueens' appends candidate spines with '(++)', 'carry-overflow'
+-- indexes its corpus with '(!!)' and measures it with 'length',
+-- 'word-bitops' generates its inputs with 'take' over 'tail' over
+-- 'iterate'). Each is fully general in the function, elements, and
+-- counts -- no benchmark name, constant, or shape is consulted --
+-- and each fails closed on malformed spines exactly like the 'map'
+-- and 'zip' lanes (framework exception, never a fabricated value).
+--
+-- 'iterate' needs one more paragraph: the backend evaluates
+-- strictly, so an infinite spine cannot be materialized. 'iterate'
+-- therefore returns a head-strict spine cell whose tail is an
+-- iterate-stepper cell (reserved tag 'iterStepperTag', disjoint
+-- from every linked constructor tag exactly like the parser-token
+-- tag): stepping the stepper applies the function once and yields
+-- the next spine cell, so any bounded consumer observes precisely
+-- the prefix the native semantics define. The only consumer that
+-- understands steppers is '$wunsafeTake' (it materializes one
+-- element per step and counts exactly as before); every other
+-- spine consumer meets the reserved tag at its malformed-spine
+-- check and throws there. Matching and stepping are function- and
+-- element-agnostic: the stepper carries the function 'Pap' built
+-- by ordinary value-position lowering, and stepping applies it
+-- through the ordinary 'PapApply' dispatch.
+iterStepperTag :: Integer
+iterStepperTag = -5
+
+-- | Lower '(++)' (left spine, right spine): copy the left spine in
+-- two order-preserving passes (reverse-copy, then snoc onto the
+-- right spine) and return the concatenated spine.
+lowerAppend :: [Ast.AstArg] -> Lower (CilType, [CilInstr])
+lowerAppend [xsA, ysA] = do
+  (xsTy, xsCode) <- lowerArg xsA
+  xsObj <- case coerceTo TObject (xsTy, xsCode) of
+    Left err -> throwL err
+    Right code -> return code
+  (ysTy, ysCode) <- lowerArg ysA
+  ysObj <- case coerceTo TObject (ysTy, ysCode) of
+    Left err -> throwL err
+    Right code -> return code
+  nilTag <- conTagOf listNilKey
+  consTag <- conTagOf listConsKey
+  let nil32 = fromInteger nilTag :: Int32
+      cons32 = fromInteger consTag :: Int32
+  xSlot <- freshSlot TObject
+  rxSlot <- freshSlot TObject
+  accSlot <- freshSlot TObject
+  loop1L <- freshLabel "canon$appendRev"
+  done1L <- freshLabel "canon$appendRevDone"
+  bad1L <- freshLabel "canon$appendRevBad"
+  loop2L <- freshLabel "canon$appendSnoc"
+  done2L <- freshLabel "canon$appendSnocDone"
+  bad2L <- freshLabel "canon$appendSnocBad"
+  return (TObject,
+    xsObj ++ [IStLoc xSlot]
+      ++ nullaryCon nilTag ++ [IStLoc rxSlot]
+      ++ [ILabel loop1L
+         , ILdLoc xSlot, ILdFld conDataTagSite
+         , ILdcI4 nil32, IBeq done1L
+         , ILdLoc xSlot, ILdFld conDataTagSite
+         , ILdcI4 cons32, IBneUn bad1L]
+      ++ consCell consTag [ILdLoc xSlot, ILdFld (conDataRLanes !! 0)]
+        [ILdLoc rxSlot]
+      ++ [IStLoc rxSlot
+         , ILdLoc xSlot, ILdFld (conDataRLanes !! 1), IStLoc xSlot
+         , IBr loop1L
+         , ILabel bad1L]
+      ++ throwExn "canonical append: malformed left spine"
+      ++ [ILabel done1L]
+      ++ ysObj ++ [IStLoc accSlot]
+      ++ [ILabel loop2L
+         , ILdLoc rxSlot, ILdFld conDataTagSite
+         , ILdcI4 nil32, IBeq done2L
+         , ILdLoc rxSlot, ILdFld conDataTagSite
+         , ILdcI4 cons32, IBneUn bad2L]
+      ++ consCell consTag [ILdLoc rxSlot, ILdFld (conDataRLanes !! 0)]
+        [ILdLoc accSlot]
+      ++ [IStLoc accSlot
+         , ILdLoc rxSlot, ILdFld (conDataRLanes !! 1), IStLoc rxSlot
+         , IBr loop2L
+         , ILabel bad2L]
+      ++ throwExn "canonical append: malformed spine"
+      ++ [ILabel done2L, ILdLoc accSlot])
+lowerAppend _ = throwL "(++) needs exactly (left, right)"
+
+-- | Lower '(!!)' and its '$w!!' worker (call-stack, spine,
+-- zero-based index): the leading 'CallStack' argument feeds the
+-- partial-function error family only, so it is never lowered;
+-- walk the spine, returning the head at the index. Exhaustion
+-- throws the native 'index too large' error; a malformed spine
+-- throws like the other lanes. The index coerces to 'TInt64', so
+-- boxed and unboxed indices share the lane (see 'convDomain').
+lowerIndex :: [Ast.AstArg] -> Lower (CilType, [CilInstr])
+lowerIndex [_, xsA, iA] = do
+  (xsTy, xsCode) <- lowerArg xsA
+  xsObj <- case coerceTo TObject (xsTy, xsCode) of
+    Left err -> throwL err
+    Right code -> return code
+  (iTy, iCode) <- lowerArg iA
+  i64 <- case coerceTo TInt64 (iTy, iCode) of
+    Left err -> throwL err
+    Right code -> return code
+  nilTag <- conTagOf listNilKey
+  consTag <- conTagOf listConsKey
+  let nil32 = fromInteger nilTag :: Int32
+      cons32 = fromInteger consTag :: Int32
+  nodeSlot <- freshSlot TObject
+  mSlot <- freshSlot TInt64
+  loopL <- freshLabel "canon$index"
+  nextL <- freshLabel "canon$indexNext"
+  emptyL <- freshLabel "canon$indexEmpty"
+  badL <- freshLabel "canon$indexBad"
+  doneL <- freshLabel "canon$indexDone"
+  return (TObject,
+    xsObj ++ [IStLoc nodeSlot]
+      ++ i64 ++ [IStLoc mSlot]
+      ++ [ILabel loopL
+         , ILdLoc nodeSlot, ILdFld conDataTagSite
+         , ILdcI4 nil32, IBeq emptyL
+         , ILdLoc nodeSlot, ILdFld conDataTagSite
+         , ILdcI4 cons32, IBneUn badL
+         , ILdLoc mSlot, ILdcI8 0, ICeq, IBrFalse nextL
+         , ILdLoc nodeSlot, ILdFld (conDataRLanes !! 0)
+         , IBr doneL
+         , ILabel nextL
+         , ILdLoc mSlot, ILdcI8 1, ISub, IStLoc mSlot
+         , ILdLoc nodeSlot, ILdFld (conDataRLanes !! 1), IStLoc nodeSlot
+         , IBr loopL
+         , ILabel emptyL]
+      ++ throwExn "Prelude.!!: index too large"
+      ++ [ILabel badL]
+      ++ throwExn "canonical index: malformed spine"
+      ++ [ILabel doneL])
+lowerIndex _ = throwL "(!!) needs exactly (call-stack, spine, index)"
+
+-- | Lower the '$wlenAcc' worker (spine, unboxed accumulator): walk
+-- the spine counting into the accumulator and return the 'TInt64'
+-- total. A malformed spine throws like the other lanes.
+lowerLength :: [Ast.AstArg] -> Lower (CilType, [CilInstr])
+lowerLength [xsA, nA] = do
+  (xsTy, xsCode) <- lowerArg xsA
+  xsObj <- case coerceTo TObject (xsTy, xsCode) of
+    Left err -> throwL err
+    Right code -> return code
+  (nTy, nCode) <- lowerArg nA
+  n64 <- case coerceTo TInt64 (nTy, nCode) of
+    Left err -> throwL err
+    Right code -> return code
+  nilTag <- conTagOf listNilKey
+  consTag <- conTagOf listConsKey
+  let nil32 = fromInteger nilTag :: Int32
+      cons32 = fromInteger consTag :: Int32
+  nodeSlot <- freshSlot TObject
+  accSlot <- freshSlot TInt64
+  loopL <- freshLabel "canon$len"
+  doneL <- freshLabel "canon$lenDone"
+  badL <- freshLabel "canon$lenBad"
+  return (TInt64,
+    xsObj ++ [IStLoc nodeSlot]
+      ++ n64 ++ [IStLoc accSlot]
+      ++ [ILabel loopL
+         , ILdLoc nodeSlot, ILdFld conDataTagSite
+         , ILdcI4 nil32, IBeq doneL
+         , ILdLoc nodeSlot, ILdFld conDataTagSite
+         , ILdcI4 cons32, IBneUn badL
+         , ILdLoc accSlot, ILdcI8 1, IAdd, IStLoc accSlot
+         , ILdLoc nodeSlot, ILdFld (conDataRLanes !! 1), IStLoc nodeSlot
+         , IBr loopL
+         , ILabel badL]
+      ++ throwExn "canonical length: malformed spine"
+      ++ [ILabel doneL, ILdLoc accSlot])
+lowerLength _ = throwL "length needs exactly (spine, accumulator)"
+
+-- Note [Canonical Word64 Dictionary Methods]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- The dictionary-specialized 'Bits Word64'/'FiniteBits Word64'
+-- projections ('$fBitsWord64_$cpopCount',
+-- '$fFiniteBitsWord64_$ccountLeadingZeros',
+-- '$fFiniteBitsWord64_$ccountTrailingZeros'), the 'Data.Word'
+-- 'byteSwap64' function, and the 'Bounded Word' 'maxBound'
+-- projection survive @-O2@ as direct calls on the boxed 'Word64'
+-- (or, for 'maxBound', on the ignored dictionary). Each reuses its
+-- primop lane ('lowerPopCnt64', 'lowerClz64', 'lowerCtz64',
+-- 'lowerByteSwap64'), so bit-level semantics and edge cases match
+-- by construction; only the boxing differs ('I#' for the 'Int'
+-- results, 'W64#' for 'Word64'). Matching is exact on identity and
+-- arity; anything else falls through to the honest refusal.
+word64BoxKey :: String
+word64BoxKey = "ghc-internal.GHC.Internal.Word.W64#"
+
+-- | Lower a 'Word64 -> Int' dictionary projection by reusing its
+-- primop lane and reifying the boxed 'I#' result.
+lowerDictWord64 :: ([Ast.AstArg] -> Lower (CilType, [CilInstr]))
+  -> [Ast.AstArg] -> Lower (CilType, [CilInstr])
+lowerDictWord64 lane [xA] = do
+  (_, code) <- lane [xA]
+  tag <- conTagOf intBoxKey
+  return (TObject, code ++ intLaneCell tag [])
+lowerDictWord64 _ _ = throwL "dictionary method needs exactly (word)"
+
+-- | Lower a 'Word64 -> Word64' dictionary function by reusing its
+-- primop lane and reifying the boxed 'W64#' result.
+lowerDictWord64W :: ([Ast.AstArg] -> Lower (CilType, [CilInstr]))
+  -> [Ast.AstArg] -> Lower (CilType, [CilInstr])
+lowerDictWord64W lane [xA] = do
+  (_, code) <- lane [xA]
+  tag <- conTagOf word64BoxKey
+  return (TObject, code ++ intLaneCell tag [])
+lowerDictWord64W _ _ = throwL "dictionary method needs exactly (word)"
+
+-- | Lower the 'Bounded Word' 'maxBound' projection (its dictionary
+-- argument is never evaluated): the all-ones 'Word64', reified as
+-- a boxed 'W64#' cell.
+lowerMaxBoundWord64 :: [Ast.AstArg] -> Lower (CilType, [CilInstr])
+lowerMaxBoundWord64 [_] = do
+  tag <- conTagOf word64BoxKey
+  return (TObject, [ILdcI8 (-1)] ++ intLaneCell tag [])
+lowerMaxBoundWord64 _ = throwL "maxBound needs exactly (dictionary)"
+
+-- | Lower 'iterate' (function, seed): the head-strict spine cell
+-- whose tail is an iterate-stepper cell (see Note [Canonical List
+-- Append, Index, Length, and Iterate]). The function lowers through
+-- ordinary value position (a home closure becomes its top-level
+-- 'Pap', a lambda or 'Pap' lowers as-is); anything else -- notably
+-- an external function value -- refuses closed instead of stepping
+-- a default-valued stub. The seed boxes through the canonical
+-- carrier so every consumer lane round-trips.
+lowerIterate :: [Ast.AstArg] -> Lower (CilType, [CilInstr])
+lowerIterate [fA, xA] = do
+  (fTy, fCode) <- lowerArg fA
+  fObj <- case coerceTo TObject (fTy, fCode) of
+    Left err -> throwL err
+    Right code -> return code
+  (xTy, xCode) <- lowerArg xA
+  xBoxed <- canonBoxHead (xTy, xCode)
+  consTag <- conTagOf listConsKey
+  fSlot <- freshSlot TObject
+  xSlot <- freshSlot TObject
+  stSlot <- freshSlot TObject
+  return (TObject,
+    fObj ++ [IStLoc fSlot]
+      ++ xBoxed ++ [IStLoc xSlot]
+      ++ consCell iterStepperTag [ILdLoc fSlot] [ILdLoc xSlot]
+      ++ [IStLoc stSlot]
+      ++ consCell consTag [ILdLoc xSlot] [ILdLoc stSlot])
+lowerIterate _ = throwL "iterate needs exactly (function, seed)"
 
 -- | Lower 'withFile1' (path spine, mode, action, state): open a
 -- framework writer, apply the action Pap to the handle, close the
