@@ -532,11 +532,10 @@ Every head-to-head `(target / native)` ratio ingested into the [performance hist
 
 The live status summary below is generated directly from [project tracks](docs/reports/project-tracks.json)[^ch09-5]:
 
-**26 Total Tracks** (ACTIVE: 6, DONE: 17, ISOLATED: 1, PROD CUTOVER: 1, QUALIFYING: 1). Open / Non-`DONE` Tracks:
+**26 Total Tracks** (ACTIVE: 5, DONE: 18, ISOLATED: 1, PROD CUTOVER: 1, QUALIFYING: 1). Open / Non-`DONE` Tracks:
 
 | Track ID | Title | Status | Engine % | Prod % |
 |---|---|---|---|---|
-| `qual-consolidation` | native-hs/* Island Consolidation and Flag-Sprawl Retirement | `ACTIVE` | 100% | 100% |
 | `testsuite-pixel` | Upstream GHC 9.14 10,796-Test Longitudinal Pixel Matrix | `QUALIFYING` | 99% | 99% |
 | `mstg-multibackend` | MSTG 3.0 Multi-Target Backends (CoreCLR 10 / WasmGC / LLVM / Direct Native / ARMv7-A / s390x) | `PROD CUTOVER` | 99% | 96% |
 | `stackage-conformance` | Stackage 9.14 Snapshot Build and Differential test-suite Campaign | `ACTIVE` | 99% | 98% |
@@ -544,7 +543,7 @@ The live status summary below is generated directly from [project tracks](docs/r
 | `release-distribution` | Release & High-Fidelity Multi-Platform Distribution (.deb/APT, .rpm/DNF, ghcup, Prebuilts, Windows/macOS, Nix/OCI) | `ACTIVE` | 95% | 75% |
 | `dependent-haskell` | Dependent Haskell (Isolated Add-On Branch) | `ISOLATED` | 90% | 90% |
 | `closed-loop-remediation` | Closed-Loop P2/P3 Perf & Testsuite Remediation + Deep RTS Stress Suite | `ACTIVE` | 70% | 60% |
-| `toolchain-liblink-alpha1` | Alpha.1 Toolchain Cleanup: Standalone liblink + Abolish ghc-toolchain & system-cxx-std-lib | `ACTIVE` | 0% | 0% |
+| `toolchain-liblink-alpha1` | Alpha.1 Toolchain Cleanup: Standalone liblink + Abolish ghc-toolchain & system-cxx-std-lib | `ACTIVE` | 90% | 65% |
 
 [^ch09-1]: Upstream `runtests.py` driver & pixel matrix: `scripts/run_upstream_runtests.py`, `scripts/testsuite_pixel_matrix.py`, `docs/reports/testsuite-pixel-normal.json`.
 [^ch09-2]: Benchmark ingestion, anomaly auditor, and dashboard renderer: `scripts/ingest_wave_results.py`, `scripts/audit_perf_dashboard.py`, `scripts/perf_dashboard.py`, `docs/reports/perf-history.json`.

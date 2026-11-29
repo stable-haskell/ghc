@@ -1,6 +1,6 @@
 # GHC-JVM Project Dashboard
 
-HEAD `5ea997530` - master - Generated 2026-11-29 04:08 UTC.
+HEAD `78d0d9a7e` - master - Generated 2026-11-29 04:53 UTC.
 
 Sibling views: `perf-dashboard.html`, `estimation-dashboard.html`, `testsuite-pixel-normal.html`, `PERF-DASHBOARD.md`, `FLAG-SPRAWL-AUDIT.md`.
 
@@ -10,11 +10,11 @@ Sibling views: `perf-dashboard.html`, `estimation-dashboard.html`, `testsuite-pi
 - Upstream testsuite: 5,729/7,776 stock-passing (73.7%) on normal (-O0)
 - Island consolidation: 228 -> 12 dirs (100.0% retired)
 - TODO: 147 / 183 (80.3% [x]); flags: 126 permanent, 258 slated for retirement
-- Fleet: 229 commits / 24h; 26 worktrees tracked
+- Fleet: 226 commits / 24h; 26 worktrees tracked
 
 ## Commit Velocity (Hourly)
 
-Last 24h: 229 commits; 7d: 1082; 14d: 1338; 28d: 1925; 56d: 5424; Since 2026-08-20: 7,957 commits; peak 203/hr at 2026-09-21T20.
+Last 24h: 226 commits; 7d: 1087; 14d: 1343; 28d: 1930; 56d: 5429; Since 2026-08-20: 7,962 commits; peak 203/hr at 2026-09-21T20.
 
 
 ## Tracks (Engine % | Prod ghc and Corpus %)
@@ -112,6 +112,11 @@ Capacity and priority: P0 unblockers: 0 slices (0 IN_FLIGHT, 0 READY_PARALLEL); 
 
 ## Recent master Landings
 
+- `78d0d9a7e` 2026-11-29 13:52 [PIXEL] testsuite-pixel: Lane 67 archive legacy jvm-temurin/jvm-graal matrix runs off pixel page
+- `303898d0e` 2026-11-29 13:50 [GEN] dashboards: Lane 68 Screenshot Mode (Eye/Eye-Off CSS blur toggle across all 7 cockpit tabs)
+- `ac00d388a` 2026-11-29 13:31 [CONSOLIDATION] docs(reports): resync flag-sprawl registry after f0d68da03
+- `8336c5745` 2026-11-29 13:08 [PERF] rem-p2-perf-sub2x: general enclosing-case collapse (R6) in strictFusion + triad
+- `12154287f` 2026-11-29 13:09 [GEN] dashboard: restore qual-consolidation 100/100 DONE, calibrate alpha.1, refresh all 7 cockpit tabs
 - `5ea997530` 2026-11-29 12:57 [CAS/IR] docs(TODO): add Nix .pkg-cas early-cutoff & cost-aware remote CAS fetch-vs-recompile cache
 - `4598b8f37` 2026-11-29 12:26 [STACKAGE] Batch 76 Slot 6B: flagship cabal-install/pandoc/ghcup real upstream build harness
 - `d13b6a56c` 2026-11-29 11:45 [CONSOLIDATION] Batch 76 Slot 1B (qual-consolidation P1 INV-QUAL-001): fold liblink/toolchain/timermanager into native-hs/driver/
@@ -143,11 +148,6 @@ Capacity and priority: P0 unblockers: 0 slices (0 IN_FLIGHT, 0 READY_PARALLEL); 
 - `8dd086a52` 2026-11-29 08:07 [GEN] docs: add 10-chapter GHC-NG technical manual dashboard and verifier
 - `2352864db` 2026-11-29 07:54 [PIXEL] Batch 74 Slot 5 (testsuite-pixel): identity-stable no-op opt passes for rts timeouts + '--' argv parity
 - `54458dce7` 2026-11-29 07:58 [PERF] Batch 75 Slot 2 (rem-p2-perf-sub2x): general Ratio/integerGcd fast paths + Intrinsics
-- `7d09fba6d` 2026-11-29 08:00 [GEN] SourceToJar: grant symlinked entry source roots in stage sandboxes
-- `d79061644` 2026-11-29 08:05 [CAS/IR] docs(TODO): add 7-axis North Star Spider Scorecard (incl. Compile/Runtime, HLS latency vs upstream, DeclSCC DCE)
-- `81cc119c5` 2026-11-29 07:54 [PIXEL] Lane 61: canonical target order + faint dividers in unified matrix
-- `01dd661ef` 2026-11-29 07:53 [STACKAGE] docs(AGENTS): encode INV-TEST-005 — periodic skeptical DONE audit & sub-card decomposition
-- `0cc0d9004` 2026-11-29 07:51 [GEN] tracks/dashboards: split flagship-probes (DONE) vs 9 per-app flagship:* cards and demote release-distribution to honest 75%
 
 ## Dependency Graph
 
@@ -222,29 +222,34 @@ flowchart LR
 
 ## Estimated Timeline (Gantt)
 
-Est. makespan: 4.5h (done ~2026-11-29 08:37 UTC); total work: 11.6h; effective parallelism: 2.6x; model: 6 Local L/M, 1 Build Lock, 2 Remote -j8.
+Est. makespan: 3.3h (done ~2026-11-29 08:13 UTC); total work: 9.4h; effective parallelism: 2.8x; model: 6 Local L/M, 1 Build Lock, 2 Remote -j8.
 
-Estimate calibration: 0.67x median actual/est over 176 samples (MAE 21.1m); calibrated ETA ~3.0h.
+Estimate calibration: 0.67x median actual/est over 204 samples (MAE 21.7m); calibrated ETA ~2.2h.
 
-- toolchain-liblink-alpha1/alpha1-stable-ghc-ng-cutover: +0h00m -> +0h50m on BuildLock-1 [P1 H 50m (raw 60m · H 0.84x)]
-- mstg-multibackend/mb-dotnet: -1h22m -> +0h05m on Local-1 [P1 M 19m (raw 30m · M 0.64x)]
-- testsuite-pixel/pixel-triage: +0h00m -> +0h19m on Local-2 [P1 M 19m (raw 30m · M 0.64x)]
+- toolchain-liblink-alpha1/alpha1-stable-ghc-ng-cutover: +0h00m -> +0h48m on BuildLock-1 [P1 H 48m (raw 60m · H 0.81x)]
+- mstg-multibackend/mb-dotnet: -0h54m -> +0h05m on Local-1 [P1 M 19m (raw 30m · M 0.64x)]
+- testsuite-pixel/pixel-triage: -0h03m -> +0h16m on Local-2 [P1 M 19m (raw 30m · M 0.64x)]
 - closed-loop-remediation/rem-p2-perf-sub2x: +0h00m -> +0h26m on Local-3 [P2 M 26m (raw 40m · M 0.64x)]
-- closed-loop-remediation/rem-p3-pixel-clusters: +0h00m -> +0h22m on Local-4 [P2 M 22m (raw 35m · M 0.64x)]
+- closed-loop-remediation/rem-p3-pixel-clusters: +0h00m -> +0h23m on Local-4 [P2 M 23m (raw 35m · M 0.64x)]
 - flagship-apps/flagship:alex: +0h00m -> +0h29m on Local-5 [P1 M 29m (raw 45m · M 0.64x)]
 - flagship-apps/flagship:happy: +0h00m -> +0h29m on Local-6 [P1 M 29m (raw 45m · M 0.64x)]
-- stackage-conformance/stackage-w6-full-diff: +0h00m -> +1h03m on Remote-1 [P2 X 63m (raw 90m · X 0.70x)]
-- flagship-apps/flagship:cardano-node: +0h00m -> +1h24m on Remote-2 [P1 X 84m (raw 120m · X 0.70x)] [critical]
-- flagship-apps/flagship:hscolour: +0h19m -> +0h41m on Local-1 [P1 M 22m (raw 35m · M 0.64x)]
-- flagship-apps/flagship:simplex-chat: +1h03m -> +2h27m on Remote-1 [P1 X 84m (raw 120m · X 0.70x)] [critical]
-- flagship-apps/flagship:cabal-install: +1h24m -> +2h27m on Remote-2 [P1 X 63m (raw 90m · X 0.70x)]
-- flagship-apps/flagship:pandoc: +2h27m -> +3h30m on Remote-1 [P1 X 63m (raw 90m · X 0.70x)]
-- flagship-apps/flagship:ShellCheck: +2h27m -> +3h09m on Remote-2 [P1 X 42m (raw 60m · X 0.70x)]
-- flagship-apps/flagship:ghcup: +3h09m -> +3h51m on Remote-2 [P1 X 42m (raw 60m · X 0.70x)]
-- release-distribution/dist-live-signed-release-cut: +3h51m -> +4h29m on Local-1 [P2 M 38m (raw 60m · M 0.64x)] [critical]
+- stackage-conformance/stackage-w6-full-diff: +0h00m -> +0h44m on Remote-1 [P2 X 44m (raw 90m · X 0.49x)]
+- flagship-apps/flagship:cardano-node: +0h00m -> +0h59m on Remote-2 [P1 X 59m (raw 120m · X 0.49x)] [critical]
+- flagship-apps/flagship:hscolour: +0h19m -> +0h42m on Local-1 [P1 M 23m (raw 35m · M 0.64x)]
+- flagship-apps/flagship:simplex-chat: +0h44m -> +1h43m on Remote-1 [P1 X 59m (raw 120m · X 0.49x)] [critical]
+- flagship-apps/flagship:cabal-install: +0h59m -> +1h43m on Remote-2 [P1 X 44m (raw 90m · X 0.49x)]
+- flagship-apps/flagship:pandoc: +1h43m -> +2h27m on Remote-1 [P1 X 44m (raw 90m · X 0.49x)]
+- flagship-apps/flagship:ShellCheck: +1h43m -> +2h12m on Remote-2 [P1 X 29m (raw 60m · X 0.49x)]
+- flagship-apps/flagship:ghcup: +2h12m -> +2h41m on Remote-2 [P1 X 29m (raw 60m · X 0.49x)]
+- release-distribution/dist-live-signed-release-cut: +2h41m -> +3h20m on Local-1 [P2 M 39m (raw 60m · M 0.64x)] [critical]
 
 ## Recent master Landings
 
+- `78d0d9a7e` 2026-11-29 13:52 [PIXEL] testsuite-pixel: Lane 67 archive legacy jvm-temurin/jvm-graal matrix runs off pixel page
+- `303898d0e` 2026-11-29 13:50 [GEN] dashboards: Lane 68 Screenshot Mode (Eye/Eye-Off CSS blur toggle across all 7 cockpit tabs)
+- `ac00d388a` 2026-11-29 13:31 [CONSOLIDATION] docs(reports): resync flag-sprawl registry after f0d68da03
+- `8336c5745` 2026-11-29 13:08 [PERF] rem-p2-perf-sub2x: general enclosing-case collapse (R6) in strictFusion + triad
+- `12154287f` 2026-11-29 13:09 [GEN] dashboard: restore qual-consolidation 100/100 DONE, calibrate alpha.1, refresh all 7 cockpit tabs
 - `5ea997530` 2026-11-29 12:57 [CAS/IR] docs(TODO): add Nix .pkg-cas early-cutoff & cost-aware remote CAS fetch-vs-recompile cache
 - `4598b8f37` 2026-11-29 12:26 [STACKAGE] Batch 76 Slot 6B: flagship cabal-install/pandoc/ghcup real upstream build harness
 - `d13b6a56c` 2026-11-29 11:45 [CONSOLIDATION] Batch 76 Slot 1B (qual-consolidation P1 INV-QUAL-001): fold liblink/toolchain/timermanager into native-hs/driver/
@@ -276,15 +281,10 @@ Estimate calibration: 0.67x median actual/est over 176 samples (MAE 21.1m); cali
 - `8dd086a52` 2026-11-29 08:07 [GEN] docs: add 10-chapter GHC-NG technical manual dashboard and verifier
 - `2352864db` 2026-11-29 07:54 [PIXEL] Batch 74 Slot 5 (testsuite-pixel): identity-stable no-op opt passes for rts timeouts + '--' argv parity
 - `54458dce7` 2026-11-29 07:58 [PERF] Batch 75 Slot 2 (rem-p2-perf-sub2x): general Ratio/integerGcd fast paths + Intrinsics
-- `7d09fba6d` 2026-11-29 08:00 [GEN] SourceToJar: grant symlinked entry source roots in stage sandboxes
-- `d79061644` 2026-11-29 08:05 [CAS/IR] docs(TODO): add 7-axis North Star Spider Scorecard (incl. Compile/Runtime, HLS latency vs upstream, DeclSCC DCE)
-- `81cc119c5` 2026-11-29 07:54 [PIXEL] Lane 61: canonical target order + faint dividers in unified matrix
-- `01dd661ef` 2026-11-29 07:53 [STACKAGE] docs(AGENTS): encode INV-TEST-005 — periodic skeptical DONE audit & sub-card decomposition
-- `0cc0d9004` 2026-11-29 07:51 [GEN] tracks/dashboards: split flagship-probes (DONE) vs 9 per-app flagship:* cards and demote release-distribution to honest 75%
 
 ## Remote Hosts
 
-- aarch64-darwin-1.lan: idle - reachable, queue idle
-- aarch64-darwin-3.lan: idle - reachable, queue idle
-- aarch64-darwin-4.lan: idle - reachable, queue idle
+- aarch64-darwin-1.lan: offline
+- aarch64-darwin-3.lan: offline
+- aarch64-darwin-4.lan: offline
 - aarch64-darwin-5.lan: offline
