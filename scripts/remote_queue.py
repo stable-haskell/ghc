@@ -477,10 +477,11 @@ def _launch(state_file: str, job: dict, host: str, repo: Path = REPO) -> bool:
     try:
         subprocess.Popen(
             [sys.executable, str(repo / "scripts" / "remote_queue.py"),
+             "--state-file", state_file,
              "_supervise", "--id", str(job.get("id")),
              "--host", host, "--remote-log", remote_log,
              "--label", str(job.get("label", "")),
-             "--state-file", state_file],
+             "--timeout-s", str(int(job.get("timeout_s") or 3600))],
             cwd=str(repo), stdout=subprocess.DEVNULL,
             stderr=subprocess.DEVNULL, stdin=subprocess.DEVNULL,
             start_new_session=True)
@@ -665,8 +666,8 @@ def cmd_supervise(args: argparse.Namespace) -> int:
     try:
         subprocess.run(
             [sys.executable, str(REPO / "scripts" / "remote_queue.py"),
-             "complete", "--id", job_id, "--rc", str(rc),
-             "--state-file", str(state_file)],
+             "--state-file", str(state_file),
+             "complete", "--id", job_id, "--rc", str(rc)],
             cwd=str(REPO), capture_output=True, text=True, timeout=60)
     except (OSError, subprocess.TimeoutExpired):
         pass
@@ -730,6 +731,8 @@ def build_parser() -> argparse.ArgumentParser:
     sup.add_argument("--remote-log", required=True)
     sup.add_argument("--label", default="")
     sup.add_argument("--timeout-s", default=3600)
+    sup.add_argument("--state-file", default=argparse.SUPPRESS,
+                     help=argparse.SUPPRESS)
     sup.set_defaults(func=cmd_supervise)
     return p
 

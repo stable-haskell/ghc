@@ -165,6 +165,25 @@ class RemoteSshWrapperTests(unittest.TestCase):
             self.assertTrue(log.is_file())
             self.assertIn("ok-bg", log.read_text(encoding="utf-8"))
 
+    def test_remote_queue_supervise_and_timeout_wrapper(self) -> None:
+        import sys as _sys
+        _sys.path.insert(0, str(SCRIPTS_DIR))
+        import remote_queue  # noqa: E402
+
+        ns = remote_queue.build_parser().parse_args(
+            ["_supervise", "--id", "job-0001", "--host", "aarch64-darwin-3.lan",
+             "--remote-log", "/tmp/jvm-ghc-events/builders/job-0001.log",
+             "--state-file", "/tmp/test-state.json"]
+        )
+        self.assertEqual(ns.state_file, "/tmp/test-state.json")
+        wrapped = remote_queue._wrap_remote_cmd(
+            {"id": "job-0001", "cmd": "echo rq_ok",
+             "remote_log": "/tmp/nested/sub/rq.log", "timeout_s": 10},
+            "/tmp/test-state.json",
+        )
+        self.assertIn("mkdir -p /tmp/nested/sub", wrapped)
+        self.assertIn("REMOTE_QUEUE_DONE", wrapped)
+
 
 if __name__ == "__main__":
     unittest.main()

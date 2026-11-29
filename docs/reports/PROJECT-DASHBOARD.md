@@ -1,6 +1,6 @@
 # GHC-JVM Project Dashboard
 
-HEAD `f5fc3b5a5` - master - Generated 2026-11-29 13:38 UTC.
+HEAD `0102e7708` - master - Generated 2026-11-29 15:56 UTC.
 
 Sibling views: `perf-dashboard.html`, `estimation-dashboard.html`, `testsuite-pixel-normal.html`, `PERF-DASHBOARD.md`, `FLAG-SPRAWL-AUDIT.md`.
 
@@ -10,11 +10,11 @@ Sibling views: `perf-dashboard.html`, `estimation-dashboard.html`, `testsuite-pi
 - Upstream testsuite: 5,729/7,776 stock-passing (73.7%) on normal (-O0)
 - Ecosystem readiness: 0/71 pkgs PASS, 9/9 apps PASS (flagship 10/10 probes pass; stackage 408 cells PENDING)
 - TODO: 147 / 184 (79.9% [x]); flags: 126 permanent, 258 slated for retirement
-- Fleet: 183 commits / 24h; 26 worktrees tracked
+- Fleet: 160 commits / 24h; 26 worktrees tracked
 
 ## Commit Velocity (Hourly)
 
-Last 24h: 183 commits; 7d: 1136; 14d: 1392; 28d: 1979; 56d: 5478; Since 2026-08-20: 8,011 commits; peak 203/hr at 2026-09-21T20.
+Last 24h: 160 commits; 7d: 1033; 14d: 1389; 28d: 1963; 56d: 5483; Since 2026-08-20: 8,018 commits; peak 203/hr at 2026-09-21T20.
 
 
 ## Tracks (Engine % | Prod ghc and Corpus %)
@@ -113,7 +113,14 @@ Capacity and priority: P0 unblockers: 0 slices (0 IN_FLIGHT, 0 READY_PARALLEL); 
 
 ## Recent master Landings
 
-- `f5fc3b5a5` 2026-11-29 22:32 [GEN] cockpit-live: Lane 78B pure-TODO.md datalist Milestone combobox + mount POST /mcp & BUILDQUEUE.md auto-refill in cockpit_server.py
+- `0102e7708` 2026-11-30 00:04 [GEN] Batch 82 Slot 11 (toolchain-liblink-alpha1 P1 + release-distribution): retarget abolish patch to pinned tree + live bundle gate
+- `7e315f640` 2026-11-30 00:32 [GEN] Wire ClosureEnvSlimPass into default JSTG pipeline
+- `b794e54fa` 2026-11-29 23:44 [PIXEL] run_upstream_runtests: sibling-first GHC_PKG/tool resolution with pinned-Nix fallback
+- `a387e5474` 2026-11-29 23:41 [PIXEL] testsuite-pixel: catalog d3-stock-normal IDs, unify stale stock assertions
+- `bf76443b1` 2026-11-29 23:35 [PERF] fix(bench): refresh stale Tier-2 oracle pins after rescale 2a0cb01ee
+- `b25cfb038` 2026-11-29 23:50 [GEN] remote_queue+remote_ssh: mkdir log parent dir and resolve nix/python timeout in non-login SSH PATH
+- `24e14e4d0` 2026-11-29 22:39 [GEN] dashboards: refresh Project Cockpit with pure-TODO.md Milestone combobox + BUILDQUEUE.md MCP
+- `10f9b128f` 2026-11-29 22:32 [GEN] cockpit-live: Lane 78B pure-TODO.md datalist Milestone combobox + mount POST /mcp & BUILDQUEUE.md auto-refill in cockpit_server.py
 - `09b5975ac` 2026-11-29 22:14 [RTS] reports: align remediation backlog target lookup + ingest w81 suite35 & stock optasm
 - `b0e949e9a` 2026-11-29 21:08 [GEN] Batch 81 Slot 7: pinned-GHC oracle discovery wins over PATH, strictfusion build cache
 - `97b34689d` 2026-11-29 21:59 [GEN] Lane 79: BUILDQUEUE.md ground truth + standing auto-refill + controller MCP
@@ -142,13 +149,6 @@ Capacity and priority: P0 unblockers: 0 slices (0 IN_FLIGHT, 0 READY_PARALLEL); 
 - `a33c5443d` 2026-11-29 17:48 [PIXEL] testsuite-pixel: ingest stock --way O2 (15 runs) and calibrate Batch 79 slices
 - `26bb3a928` 2026-11-29 17:47 [PIXEL] docs(rca): forensic RCA of stock (134 FAIL) & stock-stable-ghc (723 FAIL) validation testsuite failures (zero Hadrian)
 - `ed7855449` 2026-11-29 17:43 [GEN] project-dashboard: give 1-3 bar crown stars 0/45/90deg air (r=13) and counter-scale rect rx on X-zoom so rounded corners stay circular
-- `b2c895799` 2026-11-29 17:25 [MULTIBACKEND] wasmgc: lifted-representation push (generic closure sort + constructor completion + void dummy word + 64-bit rows) + triad
-- `1c77133c3` 2026-11-29 17:13 [MULTIBACKEND] Batch 77 Slot 6 (mstg-multibackend P1 mb-llvm): LLVM Phase-B 35 push triad
-- `2a0cb01ee` 2026-11-29 17:09 [PERF] fix(bench): equalize cold page-cache priming, GM-consistent cold ms, rescale Tier 2
-- `8c0d8b721` 2026-11-29 16:56 [PIXEL] testsuite-pixel: ingest temurin-jar opt, graal-jar opt, and graal-jar O2 (14 runs)
-- `81fd75d79` 2026-11-29 16:51 [GEN] project-dashboard: move gantt-bar-crown CSS var() into inner style so 1-3 corner stars render + add Delete Hadrian to TODO.md
-- `f559fb605` 2026-11-29 16:28 [PIXEL] testsuite-pixel: clean opt/O2 upstream runtests ingestion via --source-way
-- `146ce4975` 2026-11-29 16:27 [GEN] project-dashboard: Lane 71 fix Gantt div balance, move x-axis back to top, add 00:00 midnight dashed markers, and move 1-3 golden sparkly star crowns onto completed bar corners
 
 ## Dependency Graph
 
@@ -217,18 +217,18 @@ flowchart LR
     classDef doneC fill:#dcfce7,stroke:#16a34a,color:#166534
     classDef workC fill:#fef3c7,stroke:#d97706,color:#92400e
     class cas-declscc ccs-profiling pure-th zero-io-pkg-cas ghcd-daemon qual-consolidation jvm-performance flagship-probes done-core-jvm-rts done-resumable-irs done-llvm-bitcode-got done-direct-native-images done-artifact-abi done-host-vm-ffi done-perf-provenance-auditor done-transcript-archiver ncg-image-writer-depth pkgcas-v2-distributed doneC
-    class closed-loop-remediation mstg-multibackend stackage-conformance testsuite-pixel workC
+    class ccs-profiling closed-loop-remediation flagship-apps jvm-performance mstg-multibackend stackage-conformance testsuite-pixel workC
 ```
 
 
 ## Estimated Timeline (Gantt)
 
-Est. makespan: 3.4h (done ~2026-11-29 16:59 UTC); total work: 9.3h; effective parallelism: 2.8x; model: 6 Local L/M, 1 Build Lock, 2 Remote -j8.
+Est. makespan: 3.4h (done ~2026-11-29 19:17 UTC); total work: 9.3h; effective parallelism: 2.8x; model: 6 Local L/M, 1 Build Lock, 2 Remote -j8.
 
 Estimate calibration: 0.70x median actual/est over 217 samples (MAE 21.2m); calibrated ETA ~2.3h.
 
 - toolchain-liblink-alpha1/alpha1-stable-ghc-ng-cutover: +0h00m -> +0h37m on BuildLock-1 [P1 H 37m (raw 60m · H 0.62x)]
-- mstg-multibackend/mb-dotnet: -2h29m -> +0h05m on Local-1 [P1 M 20m (raw 30m · M 0.67x)]
+- mstg-multibackend/mb-dotnet: -1h53m -> +0h05m on Local-1 [P1 M 20m (raw 30m · M 0.67x)]
 - testsuite-pixel/pixel-triage: +0h00m -> +0h20m on Local-2 [P1 M 20m (raw 30m · M 0.67x)]
 - closed-loop-remediation/rem-p2-perf-sub2x: +0h00m -> +0h27m on Local-3 [P2 M 27m (raw 40m · M 0.67x)]
 - closed-loop-remediation/rem-p3-pixel-clusters: +0h00m -> +0h23m on Local-4 [P2 M 23m (raw 35m · M 0.67x)]
@@ -246,7 +246,14 @@ Estimate calibration: 0.70x median actual/est over 217 samples (MAE 21.2m); cali
 
 ## Recent master Landings
 
-- `f5fc3b5a5` 2026-11-29 22:32 [GEN] cockpit-live: Lane 78B pure-TODO.md datalist Milestone combobox + mount POST /mcp & BUILDQUEUE.md auto-refill in cockpit_server.py
+- `0102e7708` 2026-11-30 00:04 [GEN] Batch 82 Slot 11 (toolchain-liblink-alpha1 P1 + release-distribution): retarget abolish patch to pinned tree + live bundle gate
+- `7e315f640` 2026-11-30 00:32 [GEN] Wire ClosureEnvSlimPass into default JSTG pipeline
+- `b794e54fa` 2026-11-29 23:44 [PIXEL] run_upstream_runtests: sibling-first GHC_PKG/tool resolution with pinned-Nix fallback
+- `a387e5474` 2026-11-29 23:41 [PIXEL] testsuite-pixel: catalog d3-stock-normal IDs, unify stale stock assertions
+- `bf76443b1` 2026-11-29 23:35 [PERF] fix(bench): refresh stale Tier-2 oracle pins after rescale 2a0cb01ee
+- `b25cfb038` 2026-11-29 23:50 [GEN] remote_queue+remote_ssh: mkdir log parent dir and resolve nix/python timeout in non-login SSH PATH
+- `24e14e4d0` 2026-11-29 22:39 [GEN] dashboards: refresh Project Cockpit with pure-TODO.md Milestone combobox + BUILDQUEUE.md MCP
+- `10f9b128f` 2026-11-29 22:32 [GEN] cockpit-live: Lane 78B pure-TODO.md datalist Milestone combobox + mount POST /mcp & BUILDQUEUE.md auto-refill in cockpit_server.py
 - `09b5975ac` 2026-11-29 22:14 [RTS] reports: align remediation backlog target lookup + ingest w81 suite35 & stock optasm
 - `b0e949e9a` 2026-11-29 21:08 [GEN] Batch 81 Slot 7: pinned-GHC oracle discovery wins over PATH, strictfusion build cache
 - `97b34689d` 2026-11-29 21:59 [GEN] Lane 79: BUILDQUEUE.md ground truth + standing auto-refill + controller MCP
@@ -275,13 +282,6 @@ Estimate calibration: 0.70x median actual/est over 217 samples (MAE 21.2m); cali
 - `a33c5443d` 2026-11-29 17:48 [PIXEL] testsuite-pixel: ingest stock --way O2 (15 runs) and calibrate Batch 79 slices
 - `26bb3a928` 2026-11-29 17:47 [PIXEL] docs(rca): forensic RCA of stock (134 FAIL) & stock-stable-ghc (723 FAIL) validation testsuite failures (zero Hadrian)
 - `ed7855449` 2026-11-29 17:43 [GEN] project-dashboard: give 1-3 bar crown stars 0/45/90deg air (r=13) and counter-scale rect rx on X-zoom so rounded corners stay circular
-- `b2c895799` 2026-11-29 17:25 [MULTIBACKEND] wasmgc: lifted-representation push (generic closure sort + constructor completion + void dummy word + 64-bit rows) + triad
-- `1c77133c3` 2026-11-29 17:13 [MULTIBACKEND] Batch 77 Slot 6 (mstg-multibackend P1 mb-llvm): LLVM Phase-B 35 push triad
-- `2a0cb01ee` 2026-11-29 17:09 [PERF] fix(bench): equalize cold page-cache priming, GM-consistent cold ms, rescale Tier 2
-- `8c0d8b721` 2026-11-29 16:56 [PIXEL] testsuite-pixel: ingest temurin-jar opt, graal-jar opt, and graal-jar O2 (14 runs)
-- `81fd75d79` 2026-11-29 16:51 [GEN] project-dashboard: move gantt-bar-crown CSS var() into inner style so 1-3 corner stars render + add Delete Hadrian to TODO.md
-- `f559fb605` 2026-11-29 16:28 [PIXEL] testsuite-pixel: clean opt/O2 upstream runtests ingestion via --source-way
-- `146ce4975` 2026-11-29 16:27 [GEN] project-dashboard: Lane 71 fix Gantt div balance, move x-axis back to top, add 00:00 midnight dashed markers, and move 1-3 golden sparkly star crowns onto completed bar corners
 
 ## Remote Hosts
 
@@ -292,5 +292,11 @@ Estimate calibration: 0.70x median actual/est over 217 samples (MAE 21.2m); cali
 
 ## Remote Build Queue
 
-Running 0, queued 0, done 0, failed 0, cancelled 0.
+Running 4, queued 2, done 0, failed 0, cancelled 0.
+- job-0001: [P0] d3-w83-nofib-postw44 on aarch64-darwin-3.lan: running
+- job-0002: [P0] d4-w83-stackage-s2-and-flagship on aarch64-darwin-4.lan: running
+- job-0003: [P0] d5-w83-stackage-s1 on aarch64-darwin-5.lan: running
+- job-0005: [P1] any-w83-stock-ghci-j8 on aarch64-darwin-1.lan: running
+- job-0004: [P0] d3-w83-suite35-warm-cold-cmb on aarch64-darwin-3.lan: queued
+- job-0006: [P1] d4-w83-graal-o2-warm on aarch64-darwin-4.lan: queued
 
