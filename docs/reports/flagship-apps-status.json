@@ -222,6 +222,9 @@
       }
     ]
   },
+  "full_builds": {},
+  "full_builds_phase": "full-upstream-build",
+  "full_builds_tool": "run_flagship_real_builds.py",
   "oracle": {
     "compiler": "/nix/store/yvg3dxx4hl7dn6r0m4vxzvgdw80zngyi-ghc-jvm-native-oracle-9.14/bin/ghc",
     "version": "The Glorious Glasgow Haskell Compilation System, version 9.14 (Stable Haskell Edition)"

@@ -26,6 +26,13 @@
     };
   };
 
+  # Optional iohk-nix flake input (INV-FFI-004 Addendum): wire
+  # ``iohk-nix = { url = "github:input-output-hk/iohk-nix"; flake = false; };``
+  # into ``inputs`` above and thread ``iohk-nix`` through here plus the
+  # ``flagshipNative`` call below when network allows a
+  # ``nix flake lock`` update.  Until then ``iohkNix = null`` keeps
+  # offline evaluation working; see
+  # ``nix/flagship-native-deps.nix`` (Note [INV-FFI-004 ...]).
   outputs = { self, nixpkgs, ghc-src, cabal-src, hsc2hs-src, hackage-security-src, hpc-bin-src }:
     let
       systems = [
@@ -81,6 +88,19 @@
           cabal-install-317 = cabalInstall317;
           cabal-317-bootstrap-sources = cabalInstall317.passthru.bootstrapSources;
           d9c-attribution-probe-stimulus = pkgs.callPackage ./nix/d9c-attribution-probe-stimulus.nix { };
+          # INV-FFI-004 flagship native-dep manifest (pure eval, no build).
+          # ``iohkNix = null`` keeps offline evaluation working; pass the
+          # pinned ``iohk-nix`` flake input once ``nix flake lock`` can
+          # reach the network (see module header).
+          flagship-native-deps-manifest = (pkgs.callPackage ./nix/flagship-native-deps.nix {
+            iohkNix = null;
+          }).manifestDrv;
+          # Pure-eval JSON string of the same manifest (``nix eval --raw``
+          # needs no build closure, so this is the offline verification
+          # path; materializing ``manifestDrv`` needs a stdenv closure).
+          flagship-native-deps-json = (pkgs.callPackage ./nix/flagship-native-deps.nix {
+            iohkNix = null;
+          }).manifestJson;
         } // pkgs.lib.optionalAttrs (system == "aarch64-darwin") {
           # Goal 0022 / ADR 0010. The oracle is the store path bound in
           # artifacts/native-ghc/manifest.json, NOT `native-ghc` above, which
@@ -95,8 +115,29 @@
       devShells = forAllSystems (system:
         let
           pkgs = import nixpkgs { inherit system; };
+          flagshipNative = pkgs.callPackage ./nix/flagship-native-deps.nix {
+            iohkNix = null;
+          };
         in
         {
+          # INV-FFI-004 flagship native-dep shell: every native C/C++
+          # library flagship apps may link, provisioned via pinned Nix
+          # only (cardano crypto per the iohk-nix crypto schema; see
+          # ``nix/flagship-native-deps.nix``).  Separate from ``default``
+          # so existing ``nix develop`` keeps working unchanged.
+          flagship-native = pkgs.mkShell {
+            name = "ghc-jvm-flagship-native";
+            packages = with pkgs; [
+              zlib
+              sqlite
+              ncurses
+              gmp
+              libffi
+              pkg-config
+            ];
+            GHC_JVM_FLAGSHIP_NATIVE_MANIFEST = "${flagshipNative.manifestDrv}";
+            GHC_JVM_FLAGSHIP_CRYPTO_PROVENANCE = flagshipNative.cryptoProvenance;
+          };
           default = pkgs.mkShell {
             name = "ghc-jvm";
             packages = with pkgs; [
