@@ -14,12 +14,12 @@ Scanned roots: `jvm/`, `native-hs/`, `scripts/`, `tests/`, `Makefile` (excluding
 | keep-user | 46 | Supported user-facing runtime/driver contract. |
 | keep-diagnostic | 80 | Load-bearing diagnostic/verification/profiling or harness switch. |
 | retire-commit-default | 42 | Experimental wave/ISO switch; commit to one default, delete the branch. |
-| retire-dead | 215 | Unread/orphaned; delete lookup and plumbing. |
-| **total** | **383** | across 1066 production references |
+| retire-dead | 216 | Unread/orphaned; delete lookup and plumbing. |
+| **total** | **384** | across 1065 production references |
 
 | Kind | Count |
 | --- | --- |
-| sysprop | 95 |
+| sysprop | 96 |
 | env | 274 |
 | compiler-flag | 14 |
 
@@ -52,7 +52,7 @@ Top `retire-commit-default` flags by hot-path bytecode/branch impact. `First hot
 | `--link-mode` | compiler-flag | keep-user | `driver default linker (aot and cas-condy are the exercised modes)` | 13 | 12 | 0 | 13 |
 | `--opt-mstg` | compiler-flag | keep-user | `off unless passed (bare --opt-mstg runs default 6-pass pipeline; --opt-mstg=<passes> selects passes)` | 126 | 5 | 0 | 12 |
 | `--pure-jvm-backend` | compiler-flag | keep-user | `false (opt-in pure-Haskell MSTG 3.0 -> ClassFile v69 standalone JAR backend with embedded bridge/rt/* RTS)` | 25 | 0 | 0 | 0 |
-| `-dmstg-lint` | compiler-flag | keep-diagnostic | `off (opt-in MSTG lint pass)` | 60 | 11 | 0 | 2 |
+| `-dmstg-lint` | compiler-flag | keep-diagnostic | `off (opt-in MSTG lint pass)` | 59 | 11 | 0 | 2 |
 | `-dmstg-lintx` | compiler-flag | keep-diagnostic | `driver default (see defining location)` | 1 | 0 | 0 | 0 |
 | `-fclr-main` | compiler-flag | keep-user | `unset (no explicit entry class)` | 4 | 2 | 0 | 0 |
 | `-fclr-ref` | compiler-flag | keep-user | `unset (no extra assembly references)` | 6 | 0 | 0 | 0 |
@@ -375,7 +375,7 @@ Top `retire-commit-default` flags by hot-path bytecode/branch impact. `First hot
 | `ghcjvm.codegen.wideFlatThunk` | sysprop | retire-commit-default | `unset` | 1 | 3 | 2 | 1 |
 | `ghcjvm.compiler` | sysprop | retire-dead | `unset` | 0 | 1 | 0 | 0 |
 | `ghcjvm.driver.inProcessBuildJvm` | sysprop | retire-commit-default | `false` | 3 | 7 | 4 | 3 |
-| `ghcjvm.fastRuntime` | sysprop | retire-commit-default | `false` | 28 | 422 | 326 | 28 |
+| `ghcjvm.fastRuntime` | sysprop | retire-commit-default | `false` | 28 | 424 | 328 | 28 |
 | `ghcjvm.ffi.allowJavaFfi` | sysprop | retire-commit-default | `false` | 1 | 6 | 7 | 1 |
 | `ghcjvm.ffi.javaAllowlist` | sysprop | retire-commit-default | `unset` | 1 | 6 | 7 | 1 |
 | `ghcjvm.fixture` | sysprop | retire-dead | `unset` | 0 | 1 | 0 | 0 |
@@ -405,6 +405,7 @@ Top `retire-commit-default` flags by hot-path bytecode/branch impact. `First hot
 | `ghcjvm.pinnedJstgDir` | sysprop | retire-dead | `unset` | 0 | 1 | 0 | 0 |
 | `ghcjvm.pkgCasDir` | sysprop | retire-commit-default | `unset` | 8 | 5 | 0 | 8 |
 | `ghcjvm.posi.lib` | sysprop | keep-user | `unset` | 5 | 91 | 65 | 5 |
+| `ghcjvm.probeFreshSpill` | sysprop | retire-dead | `unset` | 0 | 1 | 0 | 0 |
 | `ghcjvm.profile` | sysprop | retire-dead | `unset` | 0 | 16 | 16 | 0 |
 | `ghcjvm.program.jar` | sysprop | retire-dead | `unset` | 0 | 4 | 3 | 0 |
 | `ghcjvm.reexec.granted` | sysprop | retire-dead | `unset` | 0 | 5 | 5 | 0 |

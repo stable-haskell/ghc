@@ -1,6 +1,6 @@
 # GHC-JVM Project Dashboard
 
-HEAD `f9fc056ea` - master - Generated 2026-11-29 00:02 UTC.
+HEAD `bc0e2a0bc` - master - Generated 2026-11-29 01:40 UTC.
 
 Sibling views: `perf-dashboard.html`, `estimation-dashboard.html`, `testsuite-pixel-normal.html`, `PERF-DASHBOARD.md`, `FLAG-SPRAWL-AUDIT.md`.
 
@@ -8,13 +8,13 @@ Sibling views: `perf-dashboard.html`, `estimation-dashboard.html`, `testsuite-pi
 
 - JVM warm geomean (Temurin 25): 1.18x vs ghc -O2 (14/35 < 1.0x, 25/35 < 2.0x)
 - Upstream testsuite: 5,729/7,776 stock-passing (73.7%) on normal (-O0)
-- Island consolidation: 228 -> 12 dirs (100.0% retired)
-- TODO: 147 / 181 (81.2% [x]); flags: 126 permanent, 257 slated for retirement
-- Fleet: 229 commits / 24h; 26 worktrees tracked
+- Island consolidation: 228 -> 15 dirs (98.6% retired)
+- TODO: 147 / 182 (80.8% [x]); flags: 126 permanent, 258 slated for retirement
+- Fleet: 228 commits / 24h; 26 worktrees tracked
 
 ## Commit Velocity (Hourly)
 
-Last 24h: 229 commits; 7d: 1055; 14d: 1311; 28d: 1898; 56d: 5397; Since 2026-08-20: 7,930 commits; peak 203/hr at 2026-09-21T20.
+Last 24h: 228 commits; 7d: 1067; 14d: 1323; 28d: 1910; 56d: 5409; Since 2026-08-20: 7,942 commits; peak 203/hr at 2026-09-21T20.
 
 
 ## Tracks (Engine % | Prod ghc and Corpus %)
@@ -22,6 +22,7 @@ Last 24h: 229 commits; 7d: 1055; 14d: 1311; 28d: 1898; 56d: 5397; Since 2026-08-
 | Track | Status | Engine | Prod | Evidence | Blocker |
 | --- | --- | ---: | ---: | --- | --- |
 | Upstream GHC 9.14 10,796-Test Longitudinal Pixel Matrix | QUALIFYING | 99% | 99% | 5,729/7,776 stock (73.7%) | Finish jvm-temurin opt (-O1) facet, then triage 902 FAIL:COMPILE + 1371 timeout cells and open the graal + O2 facets. |
+| INV-QUAL-001..007 native-hs/* Island Consolidation and Flag-Sprawl Retirement | ACTIVE | 99% | 99% | 228 -> 15 dirs (98.6% retired toward GHC.* hierarchy) | 3 new native-hs/* dirs crept in (12 -> 15, 98.6% retired); fold back into unified GHC.* homes per INV-QUAL-001. |
 | Stackage 9.14 Snapshot Build and Differential test-suite Campaign | ACTIVE | 99% | 98% | Wave 4 exitcode-stdio-1.0 differential runner landed + stackage-ffi shims | Climb the Wave 5+ topological package build order and shim the C-FFI surface (zlib/cborg/sqlite). |
 | MSTG 3.0 Multi-Target Backends (CoreCLR 10 / WasmGC / LLVM / Direct Native / ARMv7-A / s390x) | PROD CUTOVER | 99% | 96% | 207/207 Boot.dll/jar + JSFFI 623/623 + HostVmFfi 518/518 + 6-ISA images + s390x S1 (2e34afc9f) + s390x S2 + ppc64 S2 | Close remaining mb-dotnet (.NET 10 full 35/35 + NoFib-114 live parity; collatz $wgo$fiber CLR StackOverflow next) |
 | Release & High-Fidelity Multi-Platform Distribution (.deb/APT, .rpm/DNF, ghcup, Prebuilts, Windows/macOS, Nix/OCI) | ACTIVE | 95% | 75% | TODO.md High-Fidelity Packaging & Multi-Platform Distribution + Goal 0036 drop-in prefix installer | Packaging generators & local tarballs/.deb/.rpm/ghcup YAML are built (95% engine); live signed/notarized multi-OS artifact publication (Apple notarization, live APT/DNF hosting, Windows .msi verification, live ghcup release cut) remains open for alpha.1. |
@@ -34,7 +35,6 @@ Last 24h: 229 commits; 7d: 1055; 14d: 1311; 28d: 1898; 56d: 5397; Since 2026-08-
 | PureTH Hermetic IO-Free Template Haskell (Zero iserv) | DONE | 100% | 100% | PureThBcoV2Eval 1047/1047 + DriverPhaseHooks/fphSplicePureTh wired + S6 burndown (5b1846c43) + S7 corpus (2270097e4) + pureth-pixel-unblock | None — PureTH 100/100 complete (default-on in driver with opt-out). |
 | Zero-Temp-File Pipeline, -dynamic-too Abolition, and Zero-Copy mmap .pkg-cas | DONE | 100% | 100% | 128B-stride .pkg-cas v1 + NativeHsCpp/NativeUnlit + legacy .hi projector + P1 S6 (ed890ea26) + cpp oracle (c3c94d951) + pkgcas-dynamic-too | Complete: WO-P1 zero-/tmp default-on cutover landed (16f0697ee). |
 | Resident Single-Engine Daemon (ghcd --lsp / --dap / --mcp) | DONE | 100% | 100% | GreenCst + SidecarShard + zero-deopt DapRuntimeGate/stepBack + single binary (0be295bd9) + jcstress (c73ae13) + hls wrapper (b4395f1f4) + fuzz207 + install cutover | Complete: GreenCst commutation proven over 207 boot modules; single ghcd binary is the default install. |
-| INV-QUAL-001..007 native-hs/* Island Consolidation and Flag-Sprawl Retirement | DONE | 100% | 100% | 228 -> 12 dirs (100.0% retired toward GHC.* hierarchy) | None -- qual-consolidation closed: 12 unified homes + 381 flag-sprawl registry verified across 51 tests + audit --check. |
 | JVM Runtime and JstgOpt Performance (Waves 1-41 to <2.0x / <1.0x Native) | DONE | 100% | 100% | 1.18x warm 35/35 Temurin (14/35 <1.0x, 25/35 <2.0x) - NoFib 5.91x | Complete: perf-tier5 and perf-w41-promo landed and verified (18300eef6, 3c62da1cf). |
 | Flagship Kernel Probes & FFM Boundary Admission Harness (10/10 Probes) | DONE | 100% | 100% | 10/10 kernel probes byte-identical + FFM boundary contract pins + flagship-dashboard telemetry matrix (54/72 probed, 18/18 triad green). | Complete (kernel probes & harness done; full upstream app builds tracked individually under flagship-apps). |
 | Core JVM Compiler, RTS, Explicit Stack, STM/Async, Weak/Ephemerons, and FFM (Goals 0000-0035) | DONE | 100% | 100% | Zero-Python jvm-unknown-java25-ghc + 207/207 boot-archive + full RTS/FFM stack | Complete. |
@@ -48,10 +48,11 @@ Last 24h: 229 commits; 7d: 1055; 14d: 1311; 28d: 1898; 56d: 5397; Since 2026-08-
 | Native Codegen & Image Writer Hardening (AArch64 PAC/BTI, s390x VX/TLS, PowerPC64 ELFv2, DWARFv5) | DONE | 100% | 100% | AArch64 S6-8 (PAC/BTI, SVE, chained-fixup GOT) + s390x S8-10 (VX SIMD, FMA, stack-clash, dynamic CFA) + PowerPC64 S11 (ELFv2 PLT/IFUNC/TLS) + image-writer DWARFv5/Universal Mach-O |  |
 | .pkg-cas v2 — Distributed CAS, Merkle Sync, SLSA Provenance & Trained Compression | DONE | 100% | 100% | .pkg-cas Slices 14-17 (Merkle proofs, signed tombstone GC, self-healing mirror, SLSA/in-toto provenance, trained-dict compression) + DeclSCC 1,000-module .hie cache |  |
 
-Work-breakdown audit: 5 IN_FLIGHT, 11 READY_PARALLEL, 1 DEP_GATED across 7 incomplete tracks.
+Work-breakdown audit: 5 IN_FLIGHT, 11 READY_PARALLEL, 1 DEP_GATED across 8 incomplete tracks.
 
 Capacity and priority: P0 unblockers: 0 slices (0 IN_FLIGHT, 0 READY_PARALLEL); class L 0, M 10, H 0, X 7; ~1070 min total (H/X serialized on build lock).
 
+- qual-consolidation: P2 - 0 slices [complete]
 - testsuite-pixel: P1 - 1 slices [M 30m]
 - mstg-multibackend: P1 - 1 slices [M 30m]
 - stackage-conformance: P2 - 1 slices [X 90m]
@@ -63,7 +64,7 @@ Capacity and priority: P0 unblockers: 0 slices (0 IN_FLIGHT, 0 READY_PARALLEL); 
 
 ## Open & Distant TODOs (UNSTARTED)
 
-29 unchecked items in TODO.md, tracked as UNSTARTED.
+30 unchecked items in TODO.md, tracked as UNSTARTED.
 
 - JVM backend performance experiments & ADR amendments:
   - [UNSTARTED] Wave 32 (Fault-Reverting `OptimisticEval` — Runtime Force-Rate Speculative Thunk Elision) (`OptimisticEval.java`, `Thunk.java`...
@@ -103,6 +104,7 @@ Capacity and priority: P0 unblockers: 0 slices (0 IN_FLIGHT, 0 READY_PARALLEL); 
   - [UNSTARTED] `ghcd` v2 IDE/Debugger & `PureTH + NativeHsCpp` v2 Follow-On Polish
   - [UNSTARTED] Closed-Loop `P2`/`P3` Perf & Testsuite Remediation Queue (`remediation-backlog.json`)
   - [UNSTARTED] North Star 7-Axis Spider / Radar Scorecard on `project-dashboard.html` (`stable-ghc-ng-9.14` vs `stock` + Upstream HLS)
+  - [UNSTARTED] Provable, Reproducible Evidence Pack for Every Claim in the GHC-NG Technical Manual (`docs/reports/ghc-ng-architecture.html`)
 - Distant Goals (Long-Horizon Research & Next-Gen Foundations):
   - [UNSTARTED] Linear Haskell, Linear RTS & Linear `base` (Full Linearity-Aware Compiler, Runtime & Standard Library)
   - [UNSTARTED] Cosmopolitan Libc / Actually Portable Executable (APE) Target (`cosmocc` / Fat `x86_64`+`aarch64` Single-Binary Haskell)
@@ -110,6 +112,18 @@ Capacity and priority: P0 unblockers: 0 slices (0 IN_FLIGHT, 0 READY_PARALLEL); 
 
 ## Recent master Landings
 
+- `bc0e2a0bc` 2026-11-29 10:30 [GEN] docs(TODO): require provable reproducible evidence (instructions/outputs/artifacts/Jupyter notebooks) for every GHC-NG manual claim
+- `8500f718e` 2026-11-29 10:17 [PERF] perf(dashboard): ingest real INV-TEST-004 darwin-3 LLVM Phase-B (14) and .NET 10 CLR (4) cells
+- `dac366ac5` 2026-11-29 09:50 [GEN] docs(ghc-ng): declutter Figure 0.1 title and make 7-axis radar outward=better direction explicit
+- `ed475349f` 2026-11-29 08:50 [PERF] rem-p2-perf-sub2x: general catch/unwind fast-path triad + harness
+- `19b6e10c9` 2026-11-29 09:33 [GEN] docs: add concentric lineage and stage-by-stage pipeline diff SVGs to Ch00
+- `15b3f0188` 2026-11-29 09:30 [CONSOLIDATION] docs(reports): resync flag-sprawl registry after Batch 75 harvests
+- `ed5a6f7e1` 2026-11-29 08:11 [PERF] Batch 74 Slot 7 (rem-p2-perf-sub2x): general zero-alloc pointer+scalar FFI downcall fast paths
+- `1e0c7d130` 2026-11-29 08:11 [GEN] Batch 75 Slot 6B (toolchain-liblink-alpha1 P1): standalone liblink + TimerManager strict queue
+- `1b2a3a179` 2026-11-29 08:06 [PIXEL] Batch 75 Slot 3A (testsuite-pixel): drain pinned-ness pixel cluster + triad
+- `ebb03ab58` 2026-11-29 08:24 [GEN] Batch 75 Slot 2 (toolchain-liblink-alpha1 P1): abolish system-cxx-std-lib and ghc-toolchain probing
+- `5b2cdd31c` 2026-11-29 08:19 [PERF] Batch 74 Slot 1 (rem-p2-perf-sub2x, P2): verified-window MVar miss entries
+- `b4e6ca7ae` 2026-11-29 09:13 [PIXEL] dashboards: wire GHC-NG Guide as 7th pixel-locked cockpit tab across all 7 dashboards
 - `f9fc056ea` 2026-11-29 08:27 [GEN] docs: apply Pass-3 source-truth audit revisions to GHC-NG manual
 - `8dd086a52` 2026-11-29 08:07 [GEN] docs: add 10-chapter GHC-NG technical manual dashboard and verifier
 - `2352864db` 2026-11-29 07:54 [PIXEL] Batch 74 Slot 5 (testsuite-pixel): identity-stable no-op opt passes for rts timeouts + '--' argv parity
@@ -134,18 +148,6 @@ Capacity and priority: P0 unblockers: 0 slices (0 IN_FLIGHT, 0 READY_PARALLEL); 
 - `c4bdd4f0e` 2026-11-29 06:59 [GEN] dashboard: calibrate Batch 73 slices & ingest darwin-3 threaded2/ghci-opt (19 runs)
 - `2b5549e5d` 2026-11-29 06:37 [GEN] dashboards: 06:35 JST unified 6-dashboard refresh (--probe-remotes)
 - `0857674f2` 2026-11-29 05:59 [GEN] Batch 73 Slot 11 (higher-order-pap, P2): box-actual HOF specialization
-- `51c503e85` 2026-11-29 06:02 [CAS/IR] Batch 73 Slot 10: ghcd daemon and shared CAS -j1 == -j8 determinism
-- `1e7edf5ef` 2026-11-29 05:47 [PIXEL] Batch 73 Slot 5 (testsuite-pixel): fix child-env haddock leak & upstream runtests variant parity
-- `496138137` 2026-11-29 05:59 [GEN] Batch 73 Slot 1: sync native CLI schema pin 28acda00 -> 840136148b
-- `6a3347df8` 2026-11-29 05:40 [GEN] dashboard: calibrate Batch 72 slices (slot3/slot5/slot6) & refresh all 6 dashboards
-- `779f7f201` 2026-11-29 04:53 [PERF] Batch 72 Slot 6 (stackage-conformance): Wave-6 full-diff live campaign & closeout
-- `29a831f72` 2026-11-29 05:15 [PIXEL] Batch 72 slot5 (testsuite-pixel): dual-style threaded/SMP -e facts; explicit ghc-pkg fail-closed
-- `9c1e00e13` 2026-11-29 05:01 [PIXEL] Batch 72 Slot 3 (testsuite-pixel): helper-subdir staging + sandbox confinement + triad
-- `eb9a83ada` 2026-11-29 04:54 [CONSOLIDATION] flag-sprawl: sync registry after Batch 71 slot5 TH adapter harvest
-- `dfc3ffa85` 2026-11-29 04:39 [PIXEL] testsuite-pixel slot5: forward cluster output/dump/diagnostic flag shapes in adapter
-- `b746a66b9` 2026-11-29 03:51 [PIXEL] testsuite-pixel slot5: forward TH flag shape in adapter; quote-mask parity on Python+Haskell gates
-- `1d9c98d3b` 2026-11-29 04:42 [GEN] dashboard: calibrate 5 Batch 71 slices, promote release-distribution DONE, ingest threaded1
-- `368c2c004` 2026-11-29 04:31 [PIXEL] Batch 71 Slot 3 (testsuite-pixel): way-gated parity for gap clusters + triad
 
 ## Dependency Graph
 
@@ -158,7 +160,7 @@ flowchart LR
     pure-th["PureTH (Zero iserv) (100/100)"]
     zero-io-pkg-cas["Zero-IO .pkg-cas Driver (100/100)"]
     ghcd-daemon["ghcd Daemon (LSP/DAP/MCP) (100/100)"]
-    qual-consolidation["Island + Flag Consolidation (100/100)"]
+    qual-consolidation["Island + Flag Consolidation (99/99 · P2)"]
     jvm-performance["JVM Perf (Waves <2x/<1x) (100/100)"]
     testsuite-pixel["Pixel Matrix (10,796) (99/99 · P1)"]
     mstg-multibackend["Multibackend (CLR/Wasm/LLVM) (99/96 · P1)"]
@@ -213,18 +215,18 @@ flowchart LR
     cas-declscc --> pkgcas-v2-distributed
     classDef doneC fill:#dcfce7,stroke:#16a34a,color:#166534
     classDef workC fill:#fef3c7,stroke:#d97706,color:#92400e
-    class cas-declscc ccs-profiling pure-th zero-io-pkg-cas ghcd-daemon qual-consolidation jvm-performance flagship-probes done-core-jvm-rts done-resumable-irs done-llvm-bitcode-got done-direct-native-images done-artifact-abi done-host-vm-ffi done-perf-provenance-auditor done-transcript-archiver ncg-image-writer-depth pkgcas-v2-distributed doneC
-    class ccs-profiling closed-loop-remediation flagship-apps mstg-multibackend stackage-conformance testsuite-pixel workC
+    class cas-declscc ccs-profiling pure-th zero-io-pkg-cas ghcd-daemon jvm-performance flagship-probes done-core-jvm-rts done-resumable-irs done-llvm-bitcode-got done-direct-native-images done-artifact-abi done-host-vm-ffi done-perf-provenance-auditor done-transcript-archiver ncg-image-writer-depth pkgcas-v2-distributed doneC
+    class ccs-profiling closed-loop-remediation flagship-apps jvm-performance mstg-multibackend stackage-conformance testsuite-pixel workC
 ```
 
 
 ## Estimated Timeline (Gantt)
 
-Est. makespan: 4.5h (done ~2026-11-29 04:31 UTC); total work: 12.0h; effective parallelism: 2.7x; model: 6 Local L/M, 1 Build Lock, 2 Remote -j8.
+Est. makespan: 4.5h (done ~2026-11-29 06:09 UTC); total work: 12.0h; effective parallelism: 2.7x; model: 6 Local L/M, 1 Build Lock, 2 Remote -j8.
 
 Estimate calibration: 0.67x median actual/est over 176 samples (MAE 21.1m); calibrated ETA ~3.0h.
 
-- mstg-multibackend/mb-dotnet: -1h19m -> +0h05m on Local-1 [P1 M 19m (raw 30m · M 0.64x)]
+- mstg-multibackend/mb-dotnet: -0h32m -> +0h05m on Local-1 [P1 M 19m (raw 30m · M 0.64x)]
 - testsuite-pixel/pixel-triage: +0h00m -> +0h19m on Local-2 [P1 M 19m (raw 30m · M 0.64x)]
 - closed-loop-remediation/rem-p2-perf-sub2x: +0h00m -> +0h26m on Local-3 [P2 M 26m (raw 40m · M 0.64x)]
 - closed-loop-remediation/rem-p3-pixel-clusters: +0h00m -> +0h22m on Local-4 [P2 M 22m (raw 35m · M 0.64x)]
@@ -244,6 +246,18 @@ Estimate calibration: 0.67x median actual/est over 176 samples (MAE 21.1m); cali
 
 ## Recent master Landings
 
+- `bc0e2a0bc` 2026-11-29 10:30 [GEN] docs(TODO): require provable reproducible evidence (instructions/outputs/artifacts/Jupyter notebooks) for every GHC-NG manual claim
+- `8500f718e` 2026-11-29 10:17 [PERF] perf(dashboard): ingest real INV-TEST-004 darwin-3 LLVM Phase-B (14) and .NET 10 CLR (4) cells
+- `dac366ac5` 2026-11-29 09:50 [GEN] docs(ghc-ng): declutter Figure 0.1 title and make 7-axis radar outward=better direction explicit
+- `ed475349f` 2026-11-29 08:50 [PERF] rem-p2-perf-sub2x: general catch/unwind fast-path triad + harness
+- `19b6e10c9` 2026-11-29 09:33 [GEN] docs: add concentric lineage and stage-by-stage pipeline diff SVGs to Ch00
+- `15b3f0188` 2026-11-29 09:30 [CONSOLIDATION] docs(reports): resync flag-sprawl registry after Batch 75 harvests
+- `ed5a6f7e1` 2026-11-29 08:11 [PERF] Batch 74 Slot 7 (rem-p2-perf-sub2x): general zero-alloc pointer+scalar FFI downcall fast paths
+- `1e0c7d130` 2026-11-29 08:11 [GEN] Batch 75 Slot 6B (toolchain-liblink-alpha1 P1): standalone liblink + TimerManager strict queue
+- `1b2a3a179` 2026-11-29 08:06 [PIXEL] Batch 75 Slot 3A (testsuite-pixel): drain pinned-ness pixel cluster + triad
+- `ebb03ab58` 2026-11-29 08:24 [GEN] Batch 75 Slot 2 (toolchain-liblink-alpha1 P1): abolish system-cxx-std-lib and ghc-toolchain probing
+- `5b2cdd31c` 2026-11-29 08:19 [PERF] Batch 74 Slot 1 (rem-p2-perf-sub2x, P2): verified-window MVar miss entries
+- `b4e6ca7ae` 2026-11-29 09:13 [PIXEL] dashboards: wire GHC-NG Guide as 7th pixel-locked cockpit tab across all 7 dashboards
 - `f9fc056ea` 2026-11-29 08:27 [GEN] docs: apply Pass-3 source-truth audit revisions to GHC-NG manual
 - `8dd086a52` 2026-11-29 08:07 [GEN] docs: add 10-chapter GHC-NG technical manual dashboard and verifier
 - `2352864db` 2026-11-29 07:54 [PIXEL] Batch 74 Slot 5 (testsuite-pixel): identity-stable no-op opt passes for rts timeouts + '--' argv parity
@@ -268,22 +282,10 @@ Estimate calibration: 0.67x median actual/est over 176 samples (MAE 21.1m); cali
 - `c4bdd4f0e` 2026-11-29 06:59 [GEN] dashboard: calibrate Batch 73 slices & ingest darwin-3 threaded2/ghci-opt (19 runs)
 - `2b5549e5d` 2026-11-29 06:37 [GEN] dashboards: 06:35 JST unified 6-dashboard refresh (--probe-remotes)
 - `0857674f2` 2026-11-29 05:59 [GEN] Batch 73 Slot 11 (higher-order-pap, P2): box-actual HOF specialization
-- `51c503e85` 2026-11-29 06:02 [CAS/IR] Batch 73 Slot 10: ghcd daemon and shared CAS -j1 == -j8 determinism
-- `1e7edf5ef` 2026-11-29 05:47 [PIXEL] Batch 73 Slot 5 (testsuite-pixel): fix child-env haddock leak & upstream runtests variant parity
-- `496138137` 2026-11-29 05:59 [GEN] Batch 73 Slot 1: sync native CLI schema pin 28acda00 -> 840136148b
-- `6a3347df8` 2026-11-29 05:40 [GEN] dashboard: calibrate Batch 72 slices (slot3/slot5/slot6) & refresh all 6 dashboards
-- `779f7f201` 2026-11-29 04:53 [PERF] Batch 72 Slot 6 (stackage-conformance): Wave-6 full-diff live campaign & closeout
-- `29a831f72` 2026-11-29 05:15 [PIXEL] Batch 72 slot5 (testsuite-pixel): dual-style threaded/SMP -e facts; explicit ghc-pkg fail-closed
-- `9c1e00e13` 2026-11-29 05:01 [PIXEL] Batch 72 Slot 3 (testsuite-pixel): helper-subdir staging + sandbox confinement + triad
-- `eb9a83ada` 2026-11-29 04:54 [CONSOLIDATION] flag-sprawl: sync registry after Batch 71 slot5 TH adapter harvest
-- `dfc3ffa85` 2026-11-29 04:39 [PIXEL] testsuite-pixel slot5: forward cluster output/dump/diagnostic flag shapes in adapter
-- `b746a66b9` 2026-11-29 03:51 [PIXEL] testsuite-pixel slot5: forward TH flag shape in adapter; quote-mask parity on Python+Haskell gates
-- `1d9c98d3b` 2026-11-29 04:42 [GEN] dashboard: calibrate 5 Batch 71 slices, promote release-distribution DONE, ingest threaded1
-- `368c2c004` 2026-11-29 04:31 [PIXEL] Batch 71 Slot 3 (testsuite-pixel): way-gated parity for gap clusters + triad
 
 ## Remote Hosts
 
-- aarch64-darwin-1.lan: offline
-- aarch64-darwin-3.lan: offline
-- aarch64-darwin-4.lan: offline
-- aarch64-darwin-5.lan: offline
+- aarch64-darwin-1.lan: idle - reachable, queue idle
+- aarch64-darwin-3.lan: idle - reachable, queue idle
+- aarch64-darwin-4.lan: idle - reachable, queue idle
+- aarch64-darwin-5.lan: idle - reachable, queue idle

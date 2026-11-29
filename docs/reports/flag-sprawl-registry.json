@@ -35,12 +35,12 @@
     ]
   },
   "summary": {
-    "total": 383,
+    "total": 384,
     "keep-user": 46,
     "keep-diagnostic": 80,
     "retire-commit-default": 42,
-    "retire-dead": 215,
-    "sysprop": 95,
+    "retire-dead": 216,
+    "sysprop": 96,
     "env": 274,
     "compiler-flag": 14
   },
@@ -656,7 +656,7 @@
       "bucket": "keep-diagnostic",
       "rationale": "Load-bearing diagnostic/verification/profiling switch.",
       "default": "off (opt-in MSTG lint pass)",
-      "production_reads": 60,
+      "production_reads": 59,
       "production_mentions": 0,
       "test_refs": 11,
       "override_refs": 0,
@@ -21354,8 +21354,8 @@
       "default": "false",
       "production_reads": 27,
       "production_mentions": 1,
-      "test_refs": 422,
-      "override_refs": 326,
+      "test_refs": 424,
+      "override_refs": 328,
       "hot_reads": 28,
       "first_hot_read": "jvm/rts/src/ghcjvm/rts/Apply.java:36",
       "values_seen": [],
@@ -23575,6 +23575,28 @@
           "line": 489,
           "role": "mention",
           "detail": "const-ref"
+        }
+      ]
+    },
+    {
+      "name": "ghcjvm.probeFreshSpill",
+      "kind": "sysprop",
+      "bucket": "retire-dead",
+      "rationale": "Unread in production: referenced only in tests/Makefile or via bare mentions with no production reader. Delete the lookup/plumbing.",
+      "default": "unset",
+      "production_reads": 0,
+      "production_mentions": 0,
+      "test_refs": 1,
+      "override_refs": 0,
+      "hot_reads": 0,
+      "first_hot_read": "",
+      "values_seen": [],
+      "defining": [
+        {
+          "file": "tests/bench/test_exception_catch_fastpath_triad.py",
+          "line": 185,
+          "role": "mention",
+          "detail": "literal"
         }
       ]
     },

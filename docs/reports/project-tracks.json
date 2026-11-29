@@ -200,7 +200,7 @@
       "priority": "DONE"
     },
     {
-      "blocker": "None -- qual-consolidation closed: 12 unified homes + 381 flag-sprawl registry verified across 51 tests + audit --check.",
+      "blocker": "3 new native-hs/* dirs crept in (12 -> 15, 98.6% retired); fold back into unified GHC.* homes per INV-QUAL-001.",
       "checks": [
         "python3 scripts/audit_flag_sprawl.py --check",
         "python3 -m unittest tests.foundation.test_flag_sprawl_audit"
@@ -242,14 +242,14 @@
         "docs/reports/flag-sprawl-registry.json",
         "scripts/audit_flag_sprawl.py"
       ],
-      "status": "DONE",
+      "status": "ACTIVE",
       "title": "INV-QUAL-001..007 native-hs/* Island Consolidation and Flag-Sprawl Retirement",
       "depends_on": [
         "done-artifact-abi",
         "ghcd-daemon"
       ],
       "short_title": "Island + Flag Consolidation",
-      "priority": "DONE"
+      "priority": "P2"
     },
     {
       "blocker": "Complete: perf-tier5 and perf-w41-promo landed and verified (18300eef6, 3c62da1cf).",
