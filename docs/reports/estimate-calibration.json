@@ -2652,6 +2652,45 @@
       "started_at": "2026-11-29T10:08:52+09:00",
       "status": "completed",
       "track_id": "closed-loop-remediation"
+    },
+    {
+      "actual_min": 22,
+      "completed_at": "2026-11-29T13:22:00+09:00",
+      "delta_min": -8,
+      "est_min": 30,
+      "notes": "Batch 76 Slot 1C hollow why-not accounting + suite39 clr leg",
+      "ratio": 0.73,
+      "resource_class": "L",
+      "slice_id": "perf-dashboard-hollow-whynot",
+      "started_at": "2026-11-29T13:00:00+09:00",
+      "status": "completed",
+      "track_id": "perf"
+    },
+    {
+      "actual_min": 60,
+      "completed_at": "2026-11-29T14:00:28+09:00",
+      "delta_min": 15,
+      "est_min": 45,
+      "notes": "Batch 76 Slot 7 addWordC#/subWordC#/timesWord2# unsigned LLVM lowering",
+      "ratio": 1.33,
+      "resource_class": "M",
+      "slice_id": "llvm-carry-overflow-unsigned",
+      "started_at": "2026-11-29T13:00:24+09:00",
+      "status": "completed",
+      "track_id": "mstg-multibackend"
+    },
+    {
+      "actual_min": 56,
+      "completed_at": "2026-11-29T14:36:33+09:00",
+      "delta_min": 11,
+      "est_min": 45,
+      "notes": "Batch 76 Slot 5 WasmGC WASI Preview 1 paired CLI legs",
+      "ratio": 1.24,
+      "resource_class": "M",
+      "slice_id": "wasmgc-wasi-paired-cli",
+      "started_at": "2026-11-29T13:40:50+09:00",
+      "status": "completed",
+      "track_id": "mstg-multibackend"
     }
   ],
   "schema": "estimate-calibration.v1"
