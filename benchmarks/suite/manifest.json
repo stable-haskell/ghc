@@ -251,7 +251,7 @@
         "default"
       ],
       "parameters": {
-        "m": 20
+        "m": 96
       },
       "dependencies": [
         "base"
@@ -293,7 +293,8 @@
         "default"
       ],
       "parameters": {
-        "limit": 5000
+        "limit": 50021,
+        "reps": 200
       },
       "dependencies": [
         "base"

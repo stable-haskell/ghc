@@ -1415,6 +1415,71 @@ def _cached_launch_tail(
     ]
 
 
+# Note [Cold-E2E Page-Cache & Geomean Consistency]
+# ------------------------------------------------
+# Cold-e2e forks are fresh processes, but the OS page cache is shared
+# state: the first timed fork after a build faults the native binary
+# (and the JVM JAR/classes) in from disk and measures an uncached
+# dyld/page-in spike (W43 ``fib:default`` fork #0: 578 ms vs ~37 ms
+# for forks 1..11), while every later fork hits warm page cache. The
+# single uncached fork drags the arithmetic mean far above the
+# geometric mean (W43 fib: 83.38 ms AM vs 48.09 ms GM), so the
+# geometric-mean paired ratio (12.51x) disagrees with the ratio of the
+# reported arithmetic means (7.22x) by ~1.7x (W40: ~1.75x). That gap
+# is a measurement artifact, not a performance change.
+#
+# The fix equalizes the starting state instead of editing the
+# estimator: one untimed priming run per binary/JAR faults pages into
+# the OS cache before the timed forks, so every timed fork measures
+# fresh-process/warm-page-cache cold-e2e on both runtimes
+# (INV-TEST-001/004: the oracle, the GM paired-ratio estimator, and
+# the raw JSONL evidence are unchanged; priming output is discarded,
+# never recorded, never oracle-gated). The per-cell ``ratio`` stays
+# the geometric mean of paired per-fork ratios (Section 7); dashboards
+# must therefore display geometric-mean milliseconds alongside it
+# (see Note [Cold-E2E Page-Cache & Geomean Consistency] in
+# ``scripts/perf_dashboard.py``), never AM millis beside a GM ratio.
+COLD_PRIME_FORK_OFFSET = 1000003
+
+
+def cold_prime_seed(seed_base: int) -> int:
+    """Reserved seed for the untimed page-cache priming run.
+
+    Offset ``COLD_PRIME_FORK_OFFSET`` past the timed fork schedule, so
+    the priming seed can never collide with a timed fork seed for any
+    realistic fork count; the priming output is discarded anyway, so
+    even a collision could not pollute the oracle reference.
+    """
+    return 1 + (
+        (seed_base + 104729 * COLD_PRIME_FORK_OFFSET) % 2147483646
+    )
+
+
+def prime_cold_page_cache(
+    cell: dict,
+    *,
+    base_argv: list[str],
+    seed_base: int,
+    extra_args: list[str],
+    timeout_s: float,
+) -> None:
+    """One untimed run faulting program pages into the OS page cache.
+
+    Best-effort by design: the result is discarded (never appended to
+    samples, raw JSONL, or oracle state). A priming failure falls
+    through silently so the timed forks still surface the real error
+    with byte-exact oracle evidence.
+    """
+    try:
+        run_cold_fork(
+            cell, runtime="prime", base_argv=base_argv,
+            fork=-1, seed=cold_prime_seed(seed_base),
+            extra_args=extra_args, timeout_s=timeout_s,
+        )
+    except Exception:  # noqa: BLE001 - priming must never fail the cell
+        pass
+
+
 def run_cold_cell(
     cell: dict,
     *,
@@ -1441,6 +1506,12 @@ def run_cold_cell(
             java, program, profile, tmpdir=jvm_tmp,
             jvm_extra_flags=jvm_extra_flags, aot=aot,
         )
+    # See Note [Cold-E2E Page-Cache & Geomean Consistency]: equalize the
+    # OS page cache before the timed forks (output discarded).
+    prime_cold_page_cache(
+        cell, base_argv=base_argv, seed_base=seed_base,
+        extra_args=extra_args, timeout_s=timeout_s,
+    )
     samples = []
     for fork in range(forks):
         seed = 1 + ((seed_base + 104729 * fork) % 2147483646)
@@ -3616,6 +3687,34 @@ def main(argv: list[str] | None = None) -> int:
                              "loadavg_1m": load}
                         )
             else:
+                # See Note [Cold-E2E Page-Cache & Geomean Consistency]:
+                # one untimed priming run per binary/JAR equalizes the
+                # OS page cache before the timed forks (output
+                # discarded, never recorded or oracle-gated). No
+                # sidecar path: priming must not pollute per-fork
+                # BenchLauncher telemetry.
+                for runtime in available_runtimes:
+                    prep = prepared[runtime]
+                    if runtime == "native":
+                        prime_argv = [str(prep["program"])]
+                    else:
+                        prime_tmp = ensure_private_jvm_tmpdir(
+                            out,
+                            f"jvm-tmp-{cell['id']}-{cell['variant']}-"
+                            "cold-prime",
+                        )
+                        prime_argv = jvm_runtime_argv(
+                            args.java, prep["program"], args.profile,
+                            tmpdir=prime_tmp,
+                            jvm_extra_flags=jvm_extra_flags,
+                            aot=suite_aot,
+                        )
+                    prime_cold_page_cache(
+                        cell, base_argv=prime_argv,
+                        seed_base=seed_base,
+                        extra_args=prep["extra"],
+                        timeout_s=DEFAULT_FORK_TIMEOUT_S,
+                    )
                 for fork in range(args.forks):
                     order = fork_runtime_order(available_runtimes, fork)
                     collected_cold: dict[str, tuple[dict, float | None]] = {}

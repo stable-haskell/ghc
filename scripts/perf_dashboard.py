@@ -934,6 +934,37 @@ def _finite_cell_number(value: object) -> float | None:
     return None
 
 
+# Note [Cold-E2E Page-Cache & Geomean Consistency]
+# ------------------------------------------------
+# Companion to the same-named Note in
+# ``scripts/run_native_vs_jvm_bench.py``. The per-cell ``ratio`` is the
+# geometric mean of paired per-fork ratios, so the milliseconds shown
+# beside it must be geometric means too: ``jvm_ms / native_ms`` must
+# reproduce ``cold_ratio`` (exactly when every fork pairs; within
+# pairing noise otherwise). Reporting arithmetic-mean millis beside
+# that ratio silently mixes AM with GM: the unprimed fork-0
+# page-cache spike (W43 ``fib:default`` fork #0: 578 ms vs ~37 ms
+# steady) inflates the AM (83.38 ms) far above the GM (48.09 ms), so a
+# displayed ``601.78 / 83.38 = 7.22x`` contradicts the recorded
+# ``12.51x`` by ~1.7x (W40: ~1.75x). Cold cells therefore read
+# ``native_geomean_ns`` / ``jvm_geomean_ns`` (falling back to the AM
+# means only for legacy payloads that predate per-fork recording).
+# Warm cells keep AM millis: warm forks are per-fork means of
+# in-process iterations with no fresh-process page spike, so AM ~= GM
+# there and longitudinal warm history is untouched.
+def _finite_pos_ns(value: object) -> float | None:
+    """Finite positive nanosecond gauge as float, else None."""
+    if isinstance(value, bool):
+        return None
+    if (
+        isinstance(value, (int, float))
+        and math.isfinite(value)
+        and value > 0
+    ):
+        return float(value)
+    return None
+
+
 def _merge_cell_noise(src: dict, dst: dict) -> None:
     """Aggregate host-noise telemetry across warm + cold entries.
 
@@ -1022,18 +1053,38 @@ def bench_cells_to_map(
             continue
         if ratio <= 0:
             continue
-        try:
-            native_ms = float(entry["native_mean_ns"]) / 1e6
-            jvm_ms = float(entry["jvm_mean_ns"]) / 1e6
-        except (KeyError, TypeError, ValueError):
-            continue
-        if not (
-            math.isfinite(native_ms)
-            and math.isfinite(jvm_ms)
-            and native_ms > 0
-            and jvm_ms > 0
-        ):
-            continue
+        if kind == "cold":
+            # See Note [Cold-E2E Page-Cache & Geomean Consistency]:
+            # cold_ratio is a GM of paired per-fork ratios, so cold
+            # millis must be geometric means (AM means would
+            # reintroduce the fork-0 page-cache spike the ratio
+            # excludes). Legacy payloads without geomean fields fall
+            # back to the AM means.
+            native_ns = _finite_pos_ns(
+                entry.get("native_geomean_ns"))
+            if native_ns is None:
+                native_ns = _finite_pos_ns(
+                    entry.get("native_mean_ns"))
+            jvm_ns = _finite_pos_ns(entry.get("jvm_geomean_ns"))
+            if jvm_ns is None:
+                jvm_ns = _finite_pos_ns(entry.get("jvm_mean_ns"))
+            if native_ns is None or jvm_ns is None:
+                continue
+            native_ms = native_ns / 1e6
+            jvm_ms = jvm_ns / 1e6
+        else:
+            try:
+                native_ms = float(entry["native_mean_ns"]) / 1e6
+                jvm_ms = float(entry["jvm_mean_ns"]) / 1e6
+            except (KeyError, TypeError, ValueError):
+                continue
+            if not (
+                math.isfinite(native_ms)
+                and math.isfinite(jvm_ms)
+                and native_ms > 0
+                and jvm_ms > 0
+            ):
+                continue
         if kind == "warm" and native_ms < 0.001 and (
             entry.get("native_reused_from")
             or cell_id == "bignum-arith-show:sentinel-t22671"
@@ -2565,19 +2616,44 @@ def backend_cells_to_map(
             continue
         # Native + target means: accept ``jvm_mean_ns`` (JVM/CLR harness
         # naming) with ``target_mean_ns`` / ``clr_mean_ns`` / ``llvm_mean_ns``
-        # fallbacks for future harnesses.
-        try:
-            native_ms = float(entry["native_mean_ns"]) / 1e6
-        except (KeyError, TypeError, ValueError):
-            continue
-        target_ns = entry.get("jvm_mean_ns")
-        for fallback_key in ("target_mean_ns", "clr_mean_ns", "llvm_mean_ns"):
-            if target_ns is None and fallback_key in entry:
-                target_ns = entry.get(fallback_key)
-        try:
-            target_ms = float(target_ns) / 1e6  # type: ignore[arg-type]
-        except (TypeError, ValueError):
-            continue
+        # fallbacks for future harnesses. Cold cells read geometric
+        # means (see Note [Cold-E2E Page-Cache & Geomean
+        # Consistency]); legacy payloads without geomean fields fall
+        # back to the AM means.
+        if kind == "cold":
+            native_ns = _finite_pos_ns(
+                entry.get("native_geomean_ns"))
+            if native_ns is None:
+                native_ns = _finite_pos_ns(
+                    entry.get("native_mean_ns"))
+            target_ns = _finite_pos_ns(entry.get("jvm_geomean_ns"))
+            if target_ns is None:
+                target_ns = entry.get("jvm_mean_ns")
+                for fallback_key in (
+                    "target_mean_ns", "clr_mean_ns", "llvm_mean_ns",
+                ):
+                    if target_ns is None and fallback_key in entry:
+                        target_ns = entry.get(fallback_key)
+                target_ns = _finite_pos_ns(target_ns)
+            if native_ns is None or target_ns is None:
+                continue
+            native_ms = native_ns / 1e6
+            target_ms = target_ns / 1e6
+        else:
+            try:
+                native_ms = float(entry["native_mean_ns"]) / 1e6
+            except (KeyError, TypeError, ValueError):
+                continue
+            target_ns = entry.get("jvm_mean_ns")
+            for fallback_key in (
+                "target_mean_ns", "clr_mean_ns", "llvm_mean_ns",
+            ):
+                if target_ns is None and fallback_key in entry:
+                    target_ns = entry.get(fallback_key)
+            try:
+                target_ms = float(target_ns) / 1e6  # type: ignore[arg-type]
+            except (TypeError, ValueError):
+                continue
         if not (
             math.isfinite(native_ms)
             and math.isfinite(target_ms)

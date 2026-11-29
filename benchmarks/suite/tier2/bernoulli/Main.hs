@@ -37,7 +37,7 @@ bernoulli m = go 0 [1]
     go _ [] = error "bernoulli: empty prefix (unreachable by construction)"
 
 paramM :: Params -> Int
-paramM p = parseParam p "m" 20
+paramM p = parseParam p "m" 96
 
 prepare :: Params -> IO (Int -> IO Int)
 prepare params = do

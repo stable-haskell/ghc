@@ -7,12 +7,12 @@
     "default"
   ],
   "parameters": {
-    "m": 20
+    "m": 96
   },
   "parameter_bounds": {
     "m": [
       10,
-      22
+      120
     ]
   },
   "dependencies": [
