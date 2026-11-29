@@ -1101,21 +1101,26 @@ def probe_remote(repo: Path, host: str) -> dict | None:
     cmd = (
         "/bin/sh -c '"
         "echo HOST_UP; "
-        "ps aux | grep -E \"[r]un_full_testsuite_matrix|[r]un_ab_reeval|[r]un_nofib|[r]un_native_vs_jvm\" | head -n 2; "
+        "uptime | sed \"s/.*load averages:/LOAD:/\"; "
+        "ps aux | grep -E \"[r]untests\\.py|[g]hc_testsuite_run|[r]un_canonical_multibackend|[r]un_stackage_matrix|[r]un_full_testsuite_matrix|[r]un_ab_reeval|[r]un_nofib|[r]un_native_vs_jvm\" | head -n 2; "
         "f=$(ls -t /private/tmp/pixel-runs/*/outcomes.jsonl 2>/dev/null | head -n 1); "
         "if [ -n \"$f\" ] && [ -f \"$f\" ]; then echo PIXEL_OUT:$f:$(wc -l < \"$f\"); fi; "
         "true'"
     )
-    out = _run(["timeout", "6", str(ssh_script), host, cmd], cwd=repo, timeout=9)
+    out = _run(["timeout", "15", str(ssh_script), host, cmd], cwd=repo, timeout=18)
     if out is None or "HOST_UP" not in out:
-        return {"host": host, "state": "offline", "detail": "",
+        return {"host": host, "state": "offline", "detail": "SSH unreachable (15s timeout)",
                 "progress_pct": None, "eta": ""}
     job_lines = []
     px_detail = ""
+    load_str = ""
     pct = None
     for raw_ln in out.splitlines():
         ln = raw_ln.strip()
         if not ln or ln == "HOST_UP":
+            continue
+        if ln.startswith("LOAD:"):
+            load_str = ln[5:].strip()
             continue
         if ln.startswith("PIXEL_OUT:"):
             parts = ln.split(":")

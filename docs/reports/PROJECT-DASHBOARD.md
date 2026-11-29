@@ -1,6 +1,6 @@
 # GHC-JVM Project Dashboard
 
-HEAD `fd923ad18` - master - Generated 2026-11-29 04:58 UTC.
+HEAD `7d5ecbcb4` - master - Generated 2026-11-29 05:01 UTC.
 
 Sibling views: `perf-dashboard.html`, `estimation-dashboard.html`, `testsuite-pixel-normal.html`, `PERF-DASHBOARD.md`, `FLAG-SPRAWL-AUDIT.md`.
 
@@ -10,11 +10,11 @@ Sibling views: `perf-dashboard.html`, `estimation-dashboard.html`, `testsuite-pi
 - Upstream testsuite: 5,729/7,776 stock-passing (73.7%) on normal (-O0)
 - Island consolidation: 228 -> 12 dirs (100.0% retired)
 - TODO: 147 / 183 (80.3% [x]); flags: 126 permanent, 258 slated for retirement
-- Fleet: 225 commits / 24h; 26 worktrees tracked
+- Fleet: 226 commits / 24h; 26 worktrees tracked
 
 ## Commit Velocity (Hourly)
 
-Last 24h: 225 commits; 7d: 1088; 14d: 1344; 28d: 1931; 56d: 5430; Since 2026-08-20: 7,963 commits; peak 203/hr at 2026-09-21T20.
+Last 24h: 226 commits; 7d: 1089; 14d: 1345; 28d: 1932; 56d: 5431; Since 2026-08-20: 7,964 commits; peak 203/hr at 2026-09-21T20.
 
 
 ## Tracks (Engine % | Prod ghc and Corpus %)
@@ -112,6 +112,7 @@ Capacity and priority: P0 unblockers: 0 slices (0 IN_FLIGHT, 0 READY_PARALLEL); 
 
 ## Recent master Landings
 
+- `7d5ecbcb4` 2026-11-29 13:59 [GEN] project-dashboard: make Gantt pinch/zoom scale X-axis only (fixed Y height + unstretched text/stars)
 - `fd923ad18` 2026-11-29 13:56 [PIXEL] dashboards: refresh all 7 cockpit tabs with Screenshot Mode blur toggle + clean upstream pixel matrix
 - `78d0d9a7e` 2026-11-29 13:52 [PIXEL] testsuite-pixel: Lane 67 archive legacy jvm-temurin/jvm-graal matrix runs off pixel page
 - `303898d0e` 2026-11-29 13:50 [GEN] dashboards: Lane 68 Screenshot Mode (Eye/Eye-Off CSS blur toggle across all 7 cockpit tabs)
@@ -147,7 +148,6 @@ Capacity and priority: P0 unblockers: 0 slices (0 IN_FLIGHT, 0 READY_PARALLEL); 
 - `b4e6ca7ae` 2026-11-29 09:13 [PIXEL] dashboards: wire GHC-NG Guide as 7th pixel-locked cockpit tab across all 7 dashboards
 - `f9fc056ea` 2026-11-29 08:27 [GEN] docs: apply Pass-3 source-truth audit revisions to GHC-NG manual
 - `8dd086a52` 2026-11-29 08:07 [GEN] docs: add 10-chapter GHC-NG technical manual dashboard and verifier
-- `2352864db` 2026-11-29 07:54 [PIXEL] Batch 74 Slot 5 (testsuite-pixel): identity-stable no-op opt passes for rts timeouts + '--' argv parity
 
 ## Dependency Graph
 
@@ -222,12 +222,12 @@ flowchart LR
 
 ## Estimated Timeline (Gantt)
 
-Est. makespan: 3.3h (done ~2026-11-29 08:18 UTC); total work: 9.4h; effective parallelism: 2.8x; model: 6 Local L/M, 1 Build Lock, 2 Remote -j8.
+Est. makespan: 3.3h (done ~2026-11-29 08:21 UTC); total work: 9.4h; effective parallelism: 2.8x; model: 6 Local L/M, 1 Build Lock, 2 Remote -j8.
 
 Estimate calibration: 0.67x median actual/est over 204 samples (MAE 21.7m); calibrated ETA ~2.2h.
 
 - toolchain-liblink-alpha1/alpha1-stable-ghc-ng-cutover: +0h00m -> +0h48m on BuildLock-1 [P1 H 48m (raw 60m · H 0.81x)]
-- mstg-multibackend/mb-dotnet: -0h59m -> +0h05m on Local-1 [P1 M 19m (raw 30m · M 0.64x)]
+- mstg-multibackend/mb-dotnet: -1h02m -> +0h05m on Local-1 [P1 M 19m (raw 30m · M 0.64x)]
 - testsuite-pixel/pixel-triage: +0h00m -> +0h19m on Local-2 [P1 M 19m (raw 30m · M 0.64x)]
 - closed-loop-remediation/rem-p2-perf-sub2x: +0h00m -> +0h26m on Local-3 [P2 M 26m (raw 40m · M 0.64x)]
 - closed-loop-remediation/rem-p3-pixel-clusters: +0h00m -> +0h23m on Local-4 [P2 M 23m (raw 35m · M 0.64x)]
@@ -245,6 +245,7 @@ Estimate calibration: 0.67x median actual/est over 204 samples (MAE 21.7m); cali
 
 ## Recent master Landings
 
+- `7d5ecbcb4` 2026-11-29 13:59 [GEN] project-dashboard: make Gantt pinch/zoom scale X-axis only (fixed Y height + unstretched text/stars)
 - `fd923ad18` 2026-11-29 13:56 [PIXEL] dashboards: refresh all 7 cockpit tabs with Screenshot Mode blur toggle + clean upstream pixel matrix
 - `78d0d9a7e` 2026-11-29 13:52 [PIXEL] testsuite-pixel: Lane 67 archive legacy jvm-temurin/jvm-graal matrix runs off pixel page
 - `303898d0e` 2026-11-29 13:50 [GEN] dashboards: Lane 68 Screenshot Mode (Eye/Eye-Off CSS blur toggle across all 7 cockpit tabs)
@@ -280,11 +281,10 @@ Estimate calibration: 0.67x median actual/est over 204 samples (MAE 21.7m); cali
 - `b4e6ca7ae` 2026-11-29 09:13 [PIXEL] dashboards: wire GHC-NG Guide as 7th pixel-locked cockpit tab across all 7 dashboards
 - `f9fc056ea` 2026-11-29 08:27 [GEN] docs: apply Pass-3 source-truth audit revisions to GHC-NG manual
 - `8dd086a52` 2026-11-29 08:07 [GEN] docs: add 10-chapter GHC-NG technical manual dashboard and verifier
-- `2352864db` 2026-11-29 07:54 [PIXEL] Batch 74 Slot 5 (testsuite-pixel): identity-stable no-op opt passes for rts timeouts + '--' argv parity
 
 ## Remote Hosts
 
-- aarch64-darwin-1.lan: offline
-- aarch64-darwin-3.lan: offline
-- aarch64-darwin-4.lan: offline
-- aarch64-darwin-5.lan: offline
+- aarch64-darwin-1.lan: idle - reachable, queue idle
+- aarch64-darwin-3.lan: idle - reachable, queue idle
+- aarch64-darwin-4.lan: idle - reachable, queue idle
+- aarch64-darwin-5.lan: idle - reachable, queue idle

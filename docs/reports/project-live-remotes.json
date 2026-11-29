@@ -1,32 +1,32 @@
 {
   "hosts": [
     {
-      "detail": "",
+      "detail": "reachable, queue idle",
       "eta": "",
       "host": "aarch64-darwin-1.lan",
       "progress_pct": null,
-      "state": "offline"
+      "state": "idle"
     },
     {
-      "detail": "",
+      "detail": "reachable, queue idle",
       "eta": "",
       "host": "aarch64-darwin-3.lan",
       "progress_pct": null,
-      "state": "offline"
+      "state": "idle"
     },
     {
-      "detail": "",
+      "detail": "reachable, queue idle",
       "eta": "",
       "host": "aarch64-darwin-4.lan",
       "progress_pct": null,
-      "state": "offline"
+      "state": "idle"
     },
     {
-      "detail": "",
+      "detail": "reachable, queue idle",
       "eta": "",
       "host": "aarch64-darwin-5.lan",
       "progress_pct": null,
-      "state": "offline"
+      "state": "idle"
     }
   ],
   "probed": true
