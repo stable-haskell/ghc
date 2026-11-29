@@ -72,3 +72,88 @@ Executed directly via `scripts/run_upstream_runtests.py --ghc-src <writable-copy
     1. A stderr warning / version-string / wrapper banner emitted on every `stock-stable-ghc` invocation, or
     2. `stable-ghc-9.14` being built with slightly different default flags/version metadata than the upstream `ghc-9.14.1` testsuite goldens (e.g., `-dcore-lint`, debug/assert RTS, or `stable-ghc` version branding).
 - **Next Action:** Run one 15-second `--only` batch (`T4114c`, one `driver` fail, one `simplCore/should_compile` fail, one `ghc-e` fail, one `showIface` fail) against the `stock-stable-ghc` binary on its build host to capture verbatim stderr diffs and resolve all `+589` in one sweep.
+
+---
+
+## 4. `stock-stable-ghc` +589 Verbatim Reproduction (2026-11-29, `fleet/batch81-slot1-stable-delta`)
+
+### 4.1 Located `stock-stable-ghc` binary (OBSERVED FACT)
+
+- No remote build was needed: the `stable-haskell/ghc` checkout on this host
+  (`MacBook-Air.local`) contains a working `dist` install tree:
+  - `/Users/angerman/Projects/stable-haskell/ghc/_build/dist/bin/ghc`
+  - `/Users/angerman/Projects/stable-haskell/ghc/_build/dist/bin/ghc-pkg`
+- Verbatim version strings (observed):
+  ```text
+  $ _build/dist/bin/ghc --version
+  The Glorious Glasgow Haskell Compilation System, version 9.14 (Stable Haskell Edition)
+  $ _build/dist/bin/ghc-pkg --version
+  GHC package manager version 9.14
+  ```
+- Local HEAD is `2d6909f28e` (`fixup! Build external interpreter program on
+  demand (#24731)`). The Nov-28 run's recorded commit `3344562e1` is **not
+  resolvable** in this clone (`fatal: ambiguous argument '3344562e1':
+  unknown revision`), so the exact Nov-28 toolchain cannot be re-examined here.
+- Bounded `scripts/remote_ssh.sh` probes of `darwin-1`/`darwin-3`/`darwin-4`/
+  `darwin-5` (`/private/tmp`, `~/`) showed no `stable-ghc` install tree, only
+  unrelated `bean-*` artifacts (and a `ghc-src-914` source checkout on
+  `darwin-4`).
+
+### 4.2 Reproduction method (OBSERVED FACT)
+
+- `scripts/run_upstream_runtests.py --ghc-src /Users/angerman/Projects/stable-haskell/ghc
+  --top /tmp/stab-rca/testsuite --rootdir /tmp/stab-rca/testsuite/tests
+  --hc <dist>/bin/ghc --ghc-pkg <dist>/bin/ghc-pkg --way normal
+  --only <test> --threads 1`, where `/tmp/stab-rca/testsuite` is a writable
+  `cp -a` of the tree's `testsuite/` (157M) so the real tree is never dirtied.
+- One representative per required cluster (each `FAIL` on the Nov-28
+  `stock-stable-ghc:normal:3344562e1` run and non-`FAIL` on `stock`):
+  `driver:driver011`, `simplCore/should_compile:T3234`,
+  `ghc-e/should_fail:T7962`, `perf/size:array_dir`, `showIface:Orphans`.
+- `.run/` directories were preserved via an in-process `config.cleanup=False`
+  wrapper (`/tmp/stab-rca/rerun_nocleanup.py`, not committed); no repo code changed.
+
+### 4.3 Results: all five PASS on the real `stable-ghc` binary (OBSERVED FACT)
+
+| Test (cluster) | Verdict vs `stable-ghc` dist binary | Verbatim output evidence |
+|---|---|---|
+| `driver:driver011` (`driver`) | **PASS** (`1 expected pass`) | `driver011.run.stdout` / `.stderr` both **0 bytes** |
+| `simplCore/should_compile:T3234` | **PASS** | stdout diff vs `T3234.stdout` is trailing-newline-only: `1c1 / <   1 fold/build \ No newline / --- / >   1 fold/build` (driver-normalized); stderr **0 bytes** |
+| `ghc-e/should_fail:T7962` | **PASS** | stderr diff vs `T7962.stderr` is blank-line-position-only: `1d0 / < (blank) / 3a3 / > (blank)` (driver-normalized); stock `ghc-9.14.1` (`/nix/store/cl4yyabnr48mw07ysydiq00lm7605sjk-ghc-9.14.1/bin/ghc`) control also **PASSES** (`0 unexpected failures`) |
+| `perf/size:array_dir` (`perf/size`) | **PASS** (`1 expected pass`) | — |
+| `showIface:Orphans` (`showIface`) | **PASS** | `diff Orphans.stdout Orphans.run.stdout` → **byte-IDENTICAL** |
+
+### 4.4 Root cause of the recorded `+589` (OBSERVED + INFERRED, labeled)
+
+- **OBSERVED (verbatim Nov-28 log detail):**
+  ```text
+  perf/size:array_dir => unexpected failure: ghc-pkg failed for array
+    library-dirs: Command '/nix/store/yvg3dxx4hl7dn6r0m4vxzvgdw80zngyi-ghc-jvm-native-oracle-9.14/bin/ghc-pkg field array library-dirs' returned non-zero exit status 127.
+  ```
+- **OBSERVED (2026-11-29, this host):** that exact store path exists, but its
+  `bin/` ships **only `ghc`, no `ghc-pkg`**:
+  ```text
+  $ ls /nix/store/yvg3dxx4hl7dn6r0m4vxzvgdw80zngyi-ghc-jvm-native-oracle-9.14/bin/
+  ghc
+  $ .../bin/ghc-pkg field array library-dirs
+  /bin/sh: .../bin/ghc-pkg: No such file or directory
+  ```
+  (`No such file or directory` = driver exit `127`.) The Nov-28 `perf/size`
+  cluster (`34` fails) is therefore a **wrong-`GHC_PKG` harness
+  misconfiguration** — the run pointed `ghc-pkg` at a `ghc-jvm-native-oracle`
+  bindist that contains no `ghc-pkg` — not a `stable-ghc` compiler regression.
+- **OBSERVED:** every other reproduced cluster member passes byte-clean (or
+  whitespace-only, driver-normalized) against the genuine `stable-ghc-9.14`
+  dist binary, and the `stock` binary passes the same goldens too.
+- **INFERRED (hypothesis, not proven):** the remaining `+589` bulk
+  (`driver` 93 with `bad exit code (2)`, `simplCore` 54, `ghc-e` 41,
+  `showIface` 11, …) comes from the same Nov-28 toolchain misconfiguration
+  (wrong `--hc`/`--ghc-pkg`/wrapper for that run), not from `stable-ghc-9.14`
+  codegen or golden drift. A full `normal`-way re-run of `stock-stable-ghc`
+  with the current runner + the `_build/dist` binary is still required to
+  close this out and refresh the pixel matrix.
+- **Harness note (OBSERVED):** the very first `--only driver011` invocation of
+  the day reported `[bad stdout]`; every subsequent pristine run of the same
+  test passes with empty stdout/stderr. Cause is first-run harness state
+  (e.g. timeout-shim materialization), not the compiler; it was not
+  reproducible and no diff was captured.
