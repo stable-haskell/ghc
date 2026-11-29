@@ -175,6 +175,21 @@ public final class Info {
    */
   volatile Pap cachedFunctionPap;
   /**
+   * rem-p2-perf-sub2x: cached derived flat-PAP descriptor for FUNCTION
+   * descriptors ({@code name + "/pap"}, the canonical instance {@link
+   * Pap#descriptor} interns for that name). {@link Pap#derivedInfo} reads it
+   * on every flat-PAP {@code info()} call (a plain hit read,
+   * acquire-or-stronger via volatility) and publishes the first-built
+   * descriptor with a volatile release, so concurrent racers either see null
+   * (then compute the equal canonical descriptor, last write wins) or a
+   * safely published immutable PAP-kind descriptor. Saves one string
+   * concatenation plus one descriptor-cache lookup per undersaturated apply
+   * across all workloads. Only FUNCTION entries ever derive one (PAP-kind
+   * descriptors never call {@code derivedInfo}), so the added conjunct in
+   * {@link #isCodeFreePapDescriptor} keeps that predicate exact.
+   */
+  volatile Info cachedPapDescriptor;
+  /**
    * Precomputed static-pointer identity: true when this descriptor names a
    * {@code GHC.Internal.StaticPtr.StaticPtr} constructor, either unqualified
    * or unit-qualified ({@code ghc-internal:...}). Computed once in the
@@ -983,6 +998,7 @@ public final class Info {
     copy.heapInfo = this.heapInfo;
     copy.heapInfoSupplier = this.heapInfoSupplier;
     copy.cachedFunctionPap = this.cachedFunctionPap;
+    copy.cachedPapDescriptor = this.cachedPapDescriptor;
     copy.boxedStaticCache = this.boxedStaticCache;
     copy.directEntry = this.directEntry;
     copy.directEntryResolved = this.directEntryResolved;
@@ -1054,6 +1070,7 @@ public final class Info {
     copy.heapInfo = this.heapInfo;
     copy.heapInfoSupplier = this.heapInfoSupplier;
     copy.cachedFunctionPap = this.cachedFunctionPap;
+    copy.cachedPapDescriptor = this.cachedPapDescriptor;
     copy.boxedStaticCache = this.boxedStaticCache;
     copy.directEntry = this.directEntry;
     copy.directEntryResolved = this.directEntryResolved;
@@ -1145,6 +1162,7 @@ public final class Info {
     return kind == Abi.PAP
         && code == null
         && cachedFunctionPap == null
+        && cachedPapDescriptor == null
         && heapInfo == null
         && heapInfoSupplier == null
         && directEntry == null

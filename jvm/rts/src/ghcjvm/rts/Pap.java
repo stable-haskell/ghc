@@ -275,9 +275,25 @@ public abstract sealed class Pap
    * descriptor table interns by name, so this returns the identical instance
    * the old stored field carried whenever construction used the matching name
    * (every in-repo construction site, and the only name Codegen emits).
+   *
+   * <p>rem-p2-perf-sub2x: the first call pins that canonical instance on
+   * {@code fun.cachedPapDescriptor} (volatile release; benign creation race,
+   * last write wins, every writer computes the same canonical instance), so
+   * every later flat-PAP {@code info()} call — and every undersaturated
+   * {@code Apply} step that re-derives it via {@code infoOf} — pays one
+   * volatile read instead of a string concatenation plus a descriptor-cache
+   * lookup. No behavior change: the cached value is exactly what the
+   * uncached path returns, and per-{@code Info} caching keeps distinct
+   * function names on distinct descriptors.
    */
   static Info derivedInfo(Info fun) {
-    return descriptor(fun.name + "/pap");
+    Info cached = fun.cachedPapDescriptor;
+    if (cached != null) {
+      return cached;
+    }
+    Info fresh = descriptor(fun.name + "/pap");
+    fun.cachedPapDescriptor = fresh;
+    return fresh;
   }
 
   /** No captured arguments. 16B under {@code -XX:+UseCompactObjectHeaders}. */
