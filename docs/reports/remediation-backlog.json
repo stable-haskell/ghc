@@ -1,6 +1,7 @@
 {
   "generated_from": {
     "facets": [
+      "graal-jar/normal",
       "jvm-graal/O2",
       "jvm-graal/normal",
       "jvm-graal/optasm",
@@ -12,7 +13,8 @@
       "stock-stable-ghc/normal",
       "stock-stable-ghc/optasm",
       "stock-stable-ghc/threaded1",
-      "stock-stable-ghc/threaded2"
+      "stock-stable-ghc/threaded2",
+      "temurin-jar/normal"
     ],
     "latest_snapshot": "2026-11-29-post-wave43-darwin3",
     "perf_history": "/Users/angerman/Projects/zw3rk/jvm-ghc/docs/reports/perf-history.json",
