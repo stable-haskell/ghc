@@ -83,9 +83,9 @@ BERN_HS = ROOT / "benchmarks/suite/tier2/bernoulli/Main.hs"
 # Same-source .hs inputs pinned by SHA-256 (INV-TEST-004; digests shared
 # with tests/foundation/test_p2_wheelsieve_bernoulli_triad.py).
 SOURCE_SHA256 = {
-    WS1_HS: "63e35fed9463907e7f91318a629af0712082b93a0e70f8a025ca4e26b526dc54",
+    WS1_HS: "a8e64d8eea16ec16189b0ad06ec9f360c84a38c65578324e9488379d826f4728",
     WS2_HS: "6e252cd9797ecbcafa3bcc1c8bc7db049dcd9e8744872f4eb927cd2bb330a238",
-    BERN_HS: "c4b3471f1e4431a224dc1fc75bac43e1a61d5d8fb13343ae4a40022efe6085d6",
+    BERN_HS: "b3a06f05eb292e228a317260f4eb165a22c7dd3c9a90a61611b4b020ff15afce",
 }
 
 # Regression pins: new shapes absent pre-fix (each fails on the old tree).
@@ -731,9 +731,11 @@ class NativeCanonicalOracle(unittest.TestCase):
 
     def test_wheelsieve_multiseed_parity(self) -> None:
         times = []
+        # Post-rescale default is reps=200 range-sum; oracles pin single-count.
         for seed in ("0", "1", "2"):
             args = ("--seed", seed, "--variant", "default",
-                    "--warmup", "0", "--iterations", "2", "--limit", "5000")
+                    "--warmup", "0", "--iterations", "2", "--limit", "5000",
+                    "--reps", "1")
             out, dt = self._run_timed(self._ws1, *args)
             counts = [line.split()[1] for line in out.splitlines()
                       if line and not line.startswith("checksum")]
@@ -751,8 +753,10 @@ class NativeCanonicalOracle(unittest.TestCase):
     def test_wheelsieve2_agrees_byte_identically(self) -> None:
         import json
 
+        # --reps selects ws1 single-count semantics (ws2 ignores the extra).
         args = ("--seed", "0", "--variant", "default",
-                "--warmup", "0", "--iterations", "2", "--limit", "5000")
+                "--warmup", "0", "--iterations", "2", "--limit", "5000",
+                "--reps", "1")
         out1, _ = self._run_timed(self._ws1, *args)
         out2, _ = self._run_timed(self._ws2, *args)
         self.assertEqual(out1, out2, "wheel-sieve1/2 stdout must be byte-identical")

@@ -69,9 +69,9 @@ HARNESS_DIR = ROOT / "benchmarks/harness"
 # Same-source .hs inputs pinned by SHA-256 (INV-TEST-004): every differential
 # below must compile exactly these bytes.
 SOURCE_SHA256 = {
-    WS1_HS: "63e35fed9463907e7f91318a629af0712082b93a0e70f8a025ca4e26b526dc54",
+    WS1_HS: "a8e64d8eea16ec16189b0ad06ec9f360c84a38c65578324e9488379d826f4728",
     WS2_HS: "6e252cd9797ecbcafa3bcc1c8bc7db049dcd9e8744872f4eb927cd2bb330a238",
-    BERN_HS: "c4b3471f1e4431a224dc1fc75bac43e1a61d5d8fb13343ae4a40022efe6085d6",
+    BERN_HS: "b3a06f05eb292e228a317260f4eb165a22c7dd3c9a90a61611b4b020ff15afce",
 }
 
 # Regression legs: the rule/telemetry vocabulary absent pre-fix.
@@ -375,8 +375,10 @@ class NativeNoFibOracle(unittest.TestCase):
                              "same-source input changed: " + str(hs))
 
     def test_wheelsieve1_counts_primes(self) -> None:
+        # Post-rescale default is reps=200 range-sum; oracles pin single-count.
         out = self._run(self._ws1, "--seed", "0", "--variant", "default",
-                        "--warmup", "0", "--iterations", "2", "--limit", "5000")
+                        "--warmup", "0", "--iterations", "2", "--limit", "5000",
+                        "--reps", "1")
         results = [line.split()[1] for line in out.splitlines()
                    if line and not line.startswith("checksum")]
         self.assertEqual(results, ["669", "669"])
@@ -384,8 +386,10 @@ class NativeNoFibOracle(unittest.TestCase):
         self.assertEqual(len(_primes_below(5001)), 669)
 
     def test_wheelsieve2_agrees_byte_identically(self) -> None:
+        # --reps selects ws1 single-count semantics (ws2 ignores the extra).
         args = ("--seed", "0", "--variant", "default",
-                "--warmup", "0", "--iterations", "2", "--limit", "5000")
+                "--warmup", "0", "--iterations", "2", "--limit", "5000",
+                "--reps", "1")
         out1 = self._run(self._ws1, *args)
         out2 = self._run(self._ws2, *args)
         self.assertEqual(out1, out2,
