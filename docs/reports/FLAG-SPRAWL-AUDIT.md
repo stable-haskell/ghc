@@ -329,7 +329,7 @@ Top `retire-commit-default` flags by hot-path bytecode/branch impact. `First hot
 | `GHC_SOURCE_REVISION` | env | retire-dead | `unset` | 0 | 4 | 1 | 0 |
 | `GHC_SRC` | env | keep-diagnostic | `unset` | 2 | 32 | 10 | 0 |
 | `GHC_SRC_REV` | env | keep-diagnostic | `GHC_REV_DEFAULT` | 1 | 0 | 0 | 0 |
-| `GHC_TARGET_EMULATOR` | env | keep-diagnostic | `unset` | 6 | 0 | 0 | 0 |
+| `GHC_TARGET_EMULATOR` | env | keep-diagnostic | `unset` | 6 | 4 | 0 | 0 |
 | `GHC_TESTSUITE_LEDGER` | env | retire-dead | `unset` | 0 | 3 | 1 | 0 |
 | `GHC_TESTSUITE_LEDGER_CURSOR` | env | retire-dead | `unset` | 0 | 4 | 1 | 0 |
 | `GHC_TESTSUITE_ROOT` | env | keep-diagnostic | `_PINNED_TESTSUITE_ROOT` | 1 | 1 | 0 | 0 |

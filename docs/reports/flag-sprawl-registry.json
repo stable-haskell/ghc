@@ -16862,7 +16862,7 @@
       "default": "unset",
       "production_reads": 0,
       "production_mentions": 6,
-      "test_refs": 0,
+      "test_refs": 4,
       "override_refs": 0,
       "hot_reads": 0,
       "first_hot_read": "",
@@ -16901,6 +16901,30 @@
         {
           "file": "scripts/run_upstream_runtests.py",
           "line": 369,
+          "role": "mention",
+          "detail": "mention"
+        },
+        {
+          "file": "tests/foundation/test_ncg_armv6_image_writer_triad.py",
+          "line": 249,
+          "role": "mention",
+          "detail": "mention"
+        },
+        {
+          "file": "tests/foundation/test_ncg_armv6_image_writer_triad.py",
+          "line": 258,
+          "role": "mention",
+          "detail": "mention"
+        },
+        {
+          "file": "tests/foundation/test_ncg_armv6_image_writer_triad.py",
+          "line": 314,
+          "role": "mention",
+          "detail": "mention"
+        },
+        {
+          "file": "tests/foundation/test_ncg_armv6_image_writer_triad.py",
+          "line": 382,
           "role": "mention",
           "detail": "mention"
         }
