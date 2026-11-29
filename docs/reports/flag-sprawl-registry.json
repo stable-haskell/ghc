@@ -658,7 +658,7 @@
       "default": "off (opt-in MSTG lint pass)",
       "production_reads": 59,
       "production_mentions": 0,
-      "test_refs": 11,
+      "test_refs": 12,
       "override_refs": 0,
       "hot_reads": 2,
       "first_hot_read": "native-hs/mstg/StgMultiTargetPipeline.hs:137",

@@ -27,7 +27,9 @@
 --   directly ('caseKnownValue'); a default-only @case@ over a
 --   single-branch @case@ scrutinee reassociates inward
 --   ('caseDefaultFloat'), exposing manifest scrutinees to
---   'caseKnownValue'. All five rules are keyed on occurrence
+--   'caseKnownValue'; and a single-use thunk-like binding scrutinized
+--   once by its own enclosing @case@ collapses into the scrutinee
+--   ('enclosingCaseCollapse'). All six rules are keyed on occurrence
 --   cardinality, arity agreement, and AST shape only.
 -- * 'passGeneralWorkerTier': totality\/lane-signature worker analysis.
 --   Eligible strict, total, scalar SCCs (size 1-8, all calls saturated)
@@ -49,10 +51,11 @@
 --
 -- All six pass bodies preserve 'MstgLint' cleanliness and 'MstgEval'
 -- observable values by construction; every refusal is fail-closed
--- (the input node is returned unchanged). 'strictFusion' carries five
+-- (the input node is returned unchanged). 'strictFusion' carries six
 -- rules (R1 producer inline, R2 accumulator sinking, R3
 -- case-of-known-value, R4 case-of-case default floating, R5 strict
--- constructor projection); 'strictConProjectionElim' re-applies the R5
+-- constructor projection, R6 enclosing-case collapse);
+-- 'strictConProjectionElim' re-applies the R5
 -- rule alone as a standalone converged sweep.
 -- The pass bodies are plain @MstgModule -> MstgModule@ (or
 -- @TargetProfile -> MstgModule -> MstgModule@, or @Bool ->
@@ -72,6 +75,9 @@ module MstgOptGeneral
   , contify
   , strictFusion
   , strictConProjectionElim
+  , enclosingCaseCollapse
+  , isEnclosingCaseSite
+  , countEnclosingCaseSites
   , generalWorkerTier
   , moGrinEvalDevirt
   , moDemandProducerClone
@@ -817,19 +823,24 @@ fuseExpr expr = case expr of
       MSingleEntry body -> MSingleEntry (fuseExpr body)
       MSelector _ _ _ -> rhs
 
--- | Attempt R5 then R1 then R2 on one single-binding non-recursive
--- group. R5 runs first so manifest constructor cells project their
--- surviving fields directly; shapes it refuses (multi-head scrutiny,
--- live case binders, function-position fields) still fall through to
--- the R1\/R2 cascades.
--- See Note [Strict Constructor Field Projection].
+-- | Attempt R5 then R1 then R6 then R2 on one single-binding
+-- non-recursive group. R5 runs first so manifest constructor cells
+-- project their surviving fields directly; R1 keeps the existing
+-- value-form substitution; R6 collapses thunk-like bindings
+-- scrutinized once by their enclosing case (arbitrary right-hand
+-- sides R1 refuses); R2 sinks whatever remains into its single
+-- consuming branch.
+-- See Note [Strict Constructor Field Projection] and
+-- See Note [Enclosing-Case Collapse].
 tryFuse :: [MstgBind] -> MstgExpr -> Bool -> Maybe MstgExpr
 tryFuse [MstgBind binder rhs] body False =
   case strictConProjBind binder rhs body of
     Just proj -> Just (fuseExpr proj)
     Nothing -> case fuseR1 binder rhs body of
       Just fused -> Just (fuseExpr fused)
-      Nothing -> fmap fuseExpr (fuseR2 binder rhs body)
+      Nothing -> case enclosingCaseCollapse binder rhs body of
+        Just collapsed -> Just (fuseExpr collapsed)
+        Nothing -> fmap fuseExpr (fuseR2 binder rhs body)
 tryFuse _ _ _ = Nothing
 
 -- | R1: substitute a finite producer at its unique strict scrutinee.
@@ -959,6 +970,161 @@ effectFreeAlloc rhs = case rhs of
   MSelector _ _ _ -> True
   MClosure _ _ _ [] _ _ _ -> True
   MClosure _ _ _ _ _ _ _ -> False
+
+-- Note [Enclosing-Case Collapse]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- A single non-recursive 'MLet' binding whose right-hand side is
+-- thunk-like, and whose bound variable occurs free exactly once -- as
+-- the bare scrutinee of a 'MCase' that is itself the whole 'MLet'
+-- body -- collapses: the right-hand side moves into the scrutinee
+-- position and the binding disappears:
+--
+-- @
+--   let t = RHS in case t of s { alts } ==> case RHS of s { alts }
+-- @
+--
+-- This generalizes R1 past finite values: STG mandates atomic case
+-- scrutinees, so GHC floats every scrutinized call (a loop-predicate
+-- step, a loop tail, a tree-descent result) into exactly this
+-- @let@-then-@case@ shape, and each such pair otherwise allocates a
+-- heap thunk plus an update frame per loop iteration on every backend.
+-- Collapsing removes both while exposing the call to further
+-- case-of-known-value folding when the callee is manifest.
+--
+-- Every gate is keyed on AST shape, occurrence cardinality, and arity
+-- only; no gate inspects binder, constructor, primop, or literal
+-- identities or spellings. The rule fires only when all of the
+-- following hold:
+--
+-- * The group is a single non-recursive 'MLet' binding. Join points
+--   bound by 'MLetNoEscape' never reach this rule (they route through
+--   'fuseJoinSingle'): their bodies may run many times, so hoisting
+--   work out of them would duplicate it.
+-- * The right-hand side is collapsible: a thunk or single-entry body
+--   of any shape, a nullary closure body, a tick-free manifest
+--   constructor cell, or a selector. Multi-argument closures refuse:
+--   entering them needs call arguments the scrutinee cannot supply.
+--   Tick-carrying cells refuse (mirroring 'strictConProjBind') so
+--   allocation profiling attribution cannot shift; ticks inside thunk
+--   bodies travel with the body and still count exactly once.
+-- * The 'MLet' body is exactly a 'MCase' scrutinizing the bound
+--   variable, with a non-empty alternative list. The continuation
+--   holds no lambda, no join body, and no alternative between the
+--   binding and the scrutiny: the right-hand side is evaluated at the
+--   same program point, exactly as often (once), as before.
+-- * The bound variable occurs free exactly once in the continuation
+--   (the scrutinee itself), mentions itself nowhere in its own cell,
+--   is rebound nowhere in the continuation, and no right-hand-side
+--   local is rebound anywhere in the continuation (the same capture
+--   gates as R1).
+--
+-- Soundness follows 'MstgEval' forcing semantics directly: the
+-- scrutinee is demanded in both programs, so a diverging right-hand
+-- side diverges identically; a single use means memoization is
+-- unobservable (the case binder holds the one computed value); no
+-- binder in scope at the moved expression changes resolution (the
+-- capture gates); and no alternative is added or removed, so
+-- imprecise-exception behavior is preserved. Laziness is preserved
+-- by construction: only the demanded scrutinee position collapses,
+-- never a lazy argument, field, or branch payload. The rewrite
+-- strictly removes one 'MLet' node while only relocating the
+-- right-hand side, so bottom-up application terminates; the
+-- surrounding fixpoint re-runs to expose follow-up R3\/R4 folds.
+-- 'MstgLint' cleanliness is preserved by construction: the relocated
+-- expression's free identifiers are unchanged as a set (the removed
+-- binder was bound, never free), constructor argument counts are
+-- untouched, and no occurrence changes resolution.
+--
+-- See Note [Enclosing-Case Collapse] at 'enclosingCaseCollapse' for
+-- the rule entry point.
+
+-- | R6 (enclosing-case collapse): float a single-use thunk-like
+-- right-hand side into its demanding scrutinee. Anything else
+-- (recursive or multi-binding groups, function closures,
+-- tick-carrying cells, self-mentions, multi-use or rebound binders,
+-- capture hazards, non-scrutinee bodies, empty alternatives) returns
+-- 'Nothing' and the binding stays (fail closed).
+-- See Note [Enclosing-Case Collapse].
+enclosingCaseCollapse :: MstgBinder -> MstgRhs -> MstgExpr -> Maybe MstgExpr
+enclosingCaseCollapse binder rhs body = case (collapseScrutinee rhs, body) of
+  (Just scrutinee, MCase (MVar v) caseBinder altType alts)
+    | v == target
+    , not (null alts)
+    , target `Set.notMember` freeVarsRhsSet rhs
+    , target `Set.notMember` boundIdentsExpr body
+    , Set.null (Set.filter isLocalIdent (freeVarsRhsSet rhs) `Set.intersection` boundIdentsExpr body)
+    , length (collectUses (Map.singleton target 0) False body) == 1 ->
+        Just (MCase scrutinee caseBinder altType alts)
+  _ -> Nothing
+  where
+    target = binderIdent binder
+    collapseScrutinee r = case r of
+      MThunk e -> Just e
+      MSingleEntry e -> Just e
+      MClosure _ _ _ [] e _ _ -> Just e
+      MConRhs _ con args Nothing -> Just (MCon con args)
+      MSelector field con scrut -> Just (MAllocSelector field con scrut)
+      MConRhs _ _ _ (Just _) -> Nothing
+      MClosure _ _ _ _ _ _ _ -> Nothing
+
+-- | Whether a binding is an 'enclosingCaseCollapse' collapse site. A
+-- thin wrapper over the rule itself, so the reported count always
+-- agrees with actual firing behavior.
+-- See Note [Enclosing-Case Collapse].
+isEnclosingCaseSite :: MstgBinder -> MstgRhs -> MstgExpr -> Bool
+isEnclosingCaseSite binder rhs body = case enclosingCaseCollapse binder rhs body of
+  Just _ -> True
+  Nothing -> False
+
+-- | Count of 'enclosingCaseCollapse' sites in a module: single-binding
+-- non-recursive 'MLet' groups binding a thunk-like right-hand side
+-- whose single free use is the enclosing case scrutinee. A
+-- structural testing query keyed on AST shape only; the metamorphic
+-- checker reports it to prove the R6 collapse is exercised across
+-- seeded programs.
+-- See Note [Enclosing-Case Collapse].
+countEnclosingCaseSites :: MstgModule -> Int
+countEnclosingCaseSites mm = sum (map countItem (mstgItems mm))
+  where
+    countItem (MBindGroup _ binds) = sum (map countBind binds)
+    countItem (MStringItem _ _) = 0
+    countBind (MstgBind _ rhs) = countRhs rhs
+    countRhs rhs = case rhs of
+      MClosure _ _ _ _ body _ _ -> countExpr body
+      MThunk body -> countExpr body
+      MSingleEntry body -> countExpr body
+      MSelector _ _ _ -> 0
+      MConRhs _ _ _ _ -> 0
+    countExpr e = here e + rest e
+      where
+        rest (MCase scrut _ _ alts) =
+          countExpr scrut + sum [countExpr rhs | MstgAlt _ _ rhs <- alts]
+        rest (MLet _ binds body) =
+          sum [countRhs rhs | MstgBind _ rhs <- binds] + countExpr body
+        rest (MLetNoEscape _ binds body) =
+          sum [countRhs rhs | MstgBind _ rhs <- binds] + countExpr body
+        rest (MTick _ body) = countExpr body
+        rest (MSpeculativeEval _ fast fallback) = countExpr fast + countExpr fallback
+        rest (MTmcLoop _ _ nil _ _ _) = countExpr nil
+        rest (MSimdCountedLoop _ _ _ body) = countExpr body
+        rest (MChargeBytes _ body) = countExpr body
+        rest (MApp _ _) = 0
+        rest (MVar _) = 0
+        rest (MLit _) = 0
+        rest (MCon _ _) = 0
+        rest (MOp _ _ _ _) = 0
+        rest (MDirectCall _ _ _) = 0
+        rest (MPureRecCall _ _ _ _) = 0
+        rest (MUnboxedReturn _ _) = 0
+        rest (MAllocCon _ _ _) = 0
+        rest (MAllocSelector _ _ _) = 0
+        rest (MRegionVirtualCon _ _) = 0
+        rest (MManagedSlice _ _ _) = 0
+        rest (MMakeHaskellWeak _ _ _) = 0
+    here e = case e of
+      MLet False [MstgBind binder rhs] body
+        | isEnclosingCaseSite binder rhs body -> 1
+      _ -> 0
 
 -- Note [Single-Use Join Inlining]
 -- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
