@@ -103,6 +103,7 @@ library
     -- Native image helpers: Arm64 encoder, CAS hashing, GOT layout,
     -- Mach-O/ELF/PE emitters and verifiers.
     , AArch64NcgMovOpt
+    , AArch64NcgPeephole
     , Arm64MstgCodegen
     , GotImageSection
     , GotInfoLayout

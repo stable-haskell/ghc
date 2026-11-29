@@ -71,6 +71,7 @@ import CodeAtom
   )
 import qualified Data.Map.Strict as Map
 import AArch64NcgMovOpt (movU64Words)
+import AArch64NcgPeephole (encLdpOff64, fuseCmpZeroBranch, isNopMove)
 import Data.Bits ((.&.), (.|.), shiftL, shiftR)
 import Data.Word (Word8, Word16, Word32, Word64)
 import GHC.Float (castDoubleToWord64, castWord32ToFloat)
@@ -150,8 +151,13 @@ data Asm = Asm
 emptyAsm :: Asm
 emptyAsm = Asm [] [] [] Map.empty 0
 
+-- See Note [AArch64 NCG general peephole selection] in
+-- 'AArch64NcgPeephole': redundant @ORR Xd, XZR, Xd@ self-moves never
+-- reach the atom (a semantic nop under every machine state).
 emitW :: Word32 -> Asm -> Asm
-emitW w b = b {aWords = aWords b ++ [w]}
+emitW w b
+  | isNopMove w = b
+  | otherwise = b {aWords = aWords b ++ [w]}
 
 emitRelocW :: Word32 -> RelocKind -> String -> Int -> Asm -> Asm
 emitRelocW w k tgt add b =
@@ -535,6 +541,37 @@ emitVarMove dst (Right off) = emitW (encLdr64 dst 31 (fromIntegral off))
 -- | Spill @X0@ into a frame slot.
 emitSpill :: Int -> Asm -> Asm
 emitSpill off = emitW (encStr64 0 31 (fromIntegral off))
+
+-- | Reload @n@ consecutive argument registers from @[SP, #0]@ upwards,
+-- fusing adjacent pairs into single @LDP@s. The offsets stay 8 apart
+-- ascending from the same base, so every pair meets the 'fuseLdpPair'
+-- contract (in range, distinct registers, @SP@ base untouched).
+-- See Note [AArch64 NCG general peephole selection] in
+-- 'AArch64NcgPeephole'.
+emitArgReloads :: Word8 -> Int -> Asm -> Asm
+emitArgReloads base n b0 = go 0 b0
+  where
+    go i b
+      | i + 1 < n =
+          go (i + 2) (emitW (encLdpOff64 (base + fromIntegral i) (base + fromIntegral (i + 1)) 31 (8 * i)) b)
+      | i < n = emitW (encLdr64 (base + fromIntegral i) 31 (fromIntegral (8 * i))) b
+      | otherwise = b
+
+-- | Compare @Rn@ against @v@ and branch to @lNext@ on not-equal: a @0@
+-- literal fuses to @CBNZ@, wider values keep @CMP@\/@B.NE@. The decision
+-- procedure is 'fuseCmpZeroBranch' (single source of truth); the fused
+-- placeholder is patched by the same linker fixup as the @B.NE@ it
+-- replaces. See Note [AArch64 NCG general peephole selection] in
+-- 'AArch64NcgPeephole'.
+emitCmpNeBranch :: Word8 -> Word64 -> Int -> Asm -> Asm
+emitCmpNeBranch r v lNext b
+  | v == 0 =
+      case fuseCmpZeroBranch (encCmpImm64 r 0) (encBCond CondNE) of
+        Right fused -> branchLocal fused Arm64CondBranch19 lNext b
+        Left _ -> legacy
+  | otherwise = legacy
+  where
+    legacy = branchLocal (encBCond CondNE) Arm64CondBranch19 lNext (emitW (encCmpImm64 r (fromIntegral v)) b)
 
 frameBytes :: Int
 frameBytes = 320
@@ -1048,7 +1085,7 @@ stageArgs label maxArity env ctx args b0
 emitCallArgs :: Env -> Ctx -> [MstgArg] -> Asm -> Either String Asm
 emitCallArgs env ctx args b0 = do
   b1 <- stageArgs "call arity exceeds 8 registers" 8 env ctx args b0
-  Right (foldl (\acc i -> emitW (encLdr64 (fromIntegral i) 31 (fromIntegral (argScratch i))) acc) b1 [0 .. length args - 1])
+  Right (emitArgReloads 0 (length args) b1)
 
 -- | Emit a call through @__ghc_entry_got@; tail self-calls become a loop.
 emitCall :: Env -> Ctx -> MstgIdent -> [MstgArg] -> Bool -> Int -> Asm -> Either String Asm
@@ -1078,7 +1115,7 @@ emitApply :: Env -> Ctx -> MstgIdent -> [MstgArg] -> Asm -> Either String Asm
 emitApply env ctx cloIdent args b = do
   loc <- lookupVar env cloIdent
   b1 <- stageArgs "closure application exceeds 7 arguments" 7 env ctx args b
-  let b1Loaded = foldl (\acc i -> emitW (encLdr64 (fromIntegral (i + 1)) 31 (fromIntegral (argScratch i))) acc) b1 [0 .. length args - 1]
+  let b1Loaded = emitArgReloads 1 (length args) b1
       b2 = emitW (encOrr64 0 31 12) (emitVarMove 12 loc b1Loaded)
       b3 = emitW (encLdr64 9 12 0) b2
       b4 = emitW (encLsr64 10 9 32) b3
@@ -1133,7 +1170,7 @@ emitExpr env expr isTail loopLabel ctx b = case expr of
 emitTupleArgs :: Env -> Ctx -> [MstgArg] -> Asm -> Either String Asm
 emitTupleArgs env ctx args b0 = do
   b1 <- stageArgs "unboxed tuple exceeds 4 lanes" 4 env ctx args b0
-  Right (foldl (\acc i -> emitW (encLdr64 (fromIntegral i) 31 (fromIntegral (argScratch i))) acc) b1 [0 .. length args - 1])
+  Right (emitArgReloads 0 (length args) b1)
 
 -- | Single-field selector: @x0 = payload[n]@ of the heap object. Applied
 -- to a thunk variable this projects the memo cell itself (never forcing),
@@ -1368,9 +1405,7 @@ emitPrimCase env scrut bndr alts isTail loopLabel ctx b = do
     emitAlts _ _ _ (MstgAlt (MDataAlt _) _ _ : _) _ =
       refuse "data alternative in an unboxed case (use MAlgAlt)"
     cmpLit slot v lNext acc
-      | v <= 0xFFF =
-          branchLocal (encBCond CondNE) Arm64CondBranch19 lNext
-            (emitW (encCmpImm64 9 (fromIntegral v)) (emitW (encLdr64 9 31 (fromIntegral slot)) acc))
+      | v <= 0xFFF = emitCmpNeBranch 9 v lNext (emitW (encLdr64 9 31 (fromIntegral slot)) acc)
       | otherwise =
           branchLocal (encBCond CondNE) Arm64CondBranch19 lNext
             ( emitW (encCmpReg64 9 10)
@@ -1408,7 +1443,7 @@ emitTagCase env scrut bndr alts isTail loopLabel ctx b = do
           accPtr = emitW (encLdr64 9 31 (fromIntegral ptrOff)) acc0
           accHdr = emitW (encLdr64 10 9 0) accPtr
           accTag = emitW (encUbfx64 10 10 8 16) accHdr
-          accCmp = branchLocal (encBCond CondNE) Arm64CondBranch19 lNext (emitW (encCmpImm64 10 (fromIntegral tag)) accTag)
+          accCmp = emitCmpNeBranch 10 (fromIntegral tag) lNext accTag
       (e2, acc1) <- bindPayload e binders accCmp
       acc2 <- emitExpr e2 rhs isTail loopLabel ctx acc1
       emitAlts e ptrOff lEnd rest (defLabel lNext (branchLocal encB Arm64Branch26 lEnd acc2))
