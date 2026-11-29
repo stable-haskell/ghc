@@ -1474,6 +1474,194 @@ def language_flags(plan: dict, make_text: str) -> tuple[list[str], bool, bool]:
     return flags, needs_nplusk, needs_xcpp
 
 
+#: ``ghc --print-libdir`` results per compiler path: one cheap probe per
+#: campaign, not one per benchmark.
+_LIBDIR_CACHE: dict[str, str] = {}
+
+#: Compiler paths already warned about for the settings-baked ``unlit``
+#: gap: the fail-open diagnostic fires once per ``ghc``, not once per
+#: benchmark.
+_WARNED_UNLIT_GAP: set[str] = set()
+
+
+def _nofib_executable(path: str | Path | None) -> bool:
+    """True when ``path`` names an existing executable file."""
+    return (
+        bool(path)
+        and Path(path).is_file()
+        and os.access(str(path), os.X_OK)
+    )
+
+
+def _nofib_sibling(ghc: str, name: str) -> str:
+    """Tool ``name`` sitting beside ``ghc`` (``""`` when absent).
+
+    A relocatable bindist ships its companion tools next to the compiler
+    driver, so the sibling is always the right same-toolchain ``unlit``
+    when present.
+    """
+    cand = Path(ghc).parent / name
+    if _nofib_executable(cand):
+        return str(cand)
+    return ""
+
+
+def _nofib_settings_unlit_path(libdir: str) -> str:
+    """Settings-baked ``unlit`` path GHC itself will exec (or ``""``).
+
+    Pinned GHC 9.14 reads ``("unlit command", "$topdir/../bin/unlit")``
+    from its installed ``settings`` file, expanded against the libdir.
+    """
+    if not libdir:
+        return ""
+    return os.path.normpath(os.path.join(libdir, "..", "bin", "unlit"))
+
+
+def native_libdir(ghc: str) -> str:
+    """``ghc --print-libdir`` output (``""`` when the probe fails).
+
+    Results are cached per compiler path: the campaign compiles dozens
+    of benchmarks with one compiler. A failed probe fails open (``""``
+    means no baked path, no gap, no flag).
+    """
+    if ghc in _LIBDIR_CACHE:
+        return _LIBDIR_CACHE[ghc]
+    try:
+        proc = subprocess.run(
+            [ghc, "--print-libdir"],
+            capture_output=True,
+            text=True,
+            timeout=120,
+            check=False,
+        )
+    except (OSError, subprocess.SubprocessError):
+        _LIBDIR_CACHE[ghc] = ""
+        return ""
+    libdir = (proc.stdout or "").strip() if proc.returncode == 0 else ""
+    _LIBDIR_CACHE[ghc] = libdir
+    return libdir
+
+
+def resolve_unlit_companion(ghc: str) -> str:
+    """Same-toolchain-or-PATH ``unlit`` for ``ghc`` (``""`` when absent).
+
+    Precedence mirrors ``run_upstream_runtests.resolve_tool`` (exact
+    ``339946b25`` ``-pgmL`` companion fix): the sibling beside ``ghc``
+    wins, then that module's own ``resolve_tool`` chain (oracle host
+    bindir, stage2, ``PATH``) when importable, else the sibling plus a
+    direct ``PATH`` probe here (which covers the companion Nix ``ghc``
+    ``unlit`` inside ``nix develop``). Never raises: ``""`` fails open
+    downstream with a loud warning.
+    """
+    sibling = _nofib_sibling(ghc, "unlit")
+    if sibling:
+        return sibling
+    try:
+        from run_upstream_runtests import (  # noqa: E402
+            resolve_tool as _resolve_tool,
+        )
+    except ImportError:
+        _resolve_tool = None  # type: ignore[assignment]
+    if _resolve_tool is not None:
+        try:
+            resolved = _resolve_tool("unlit", ghc, "", None) or ""
+        except Exception:  # noqa: BLE001
+            resolved = ""
+        if resolved:
+            return resolved
+    return shutil.which("unlit") or ""
+
+
+def unlit_pgm_flag_for_ghc(
+    ghc: str,
+    libdir: str | None = None,
+    resolved_unlit: str | None = None,
+) -> str:
+    """``-pgmL`` override closing the settings-baked ``unlit`` gap (or ``""``).
+
+    Returns the attached-form flag (``-pgmL<path>``) when GHC's
+    settings-baked ``../bin/unlit`` is missing AND a companion ``unlit``
+    was resolved (sibling, oracle host bindir, stage2, or ``PATH``) AND
+    the path carries no whitespace (it travels as one argv word, but a
+    spaced path still warns loudly rather than emitting a flag that
+    splits mid-path downstream). ``""`` otherwise: no gap (nothing to
+    do), no companion (fail open: :func:`native_unlit_flags` already
+    reports it), or an untransportable path. Mirrors
+    ``run_upstream_runtests.unlit_pgm_flag`` (``339946b25``); when that
+    module is importable its implementation is authoritative.
+    """
+    if libdir is None:
+        libdir = native_libdir(ghc)
+    if resolved_unlit is None:
+        resolved_unlit = resolve_unlit_companion(ghc)
+    try:
+        from run_upstream_runtests import (  # noqa: E402
+            unlit_pgm_flag as _rts_unlit_pgm_flag,
+        )
+    except ImportError:
+        _rts_unlit_pgm_flag = None  # type: ignore[assignment]
+    if _rts_unlit_pgm_flag is not None:
+        try:
+            return _rts_unlit_pgm_flag(libdir, resolved_unlit)
+        except Exception:  # noqa: BLE001
+            pass
+    if not libdir or not resolved_unlit:
+        return ""
+    if _nofib_executable(_nofib_settings_unlit_path(libdir)):
+        return ""
+    if any(ch.isspace() for ch in resolved_unlit):
+        print(
+            "run_nofib: warning: not overriding -pgmL with "
+            f"whitespace-carrying unlit path {resolved_unlit!r} "
+            f"(the baked {_nofib_settings_unlit_path(libdir)} stays "
+            "missing: .lhs benchmarks will fail)",
+            file=sys.stderr,
+        )
+        return ""
+    return "-pgmL" + resolved_unlit
+
+
+def native_unlit_flags(ghc: str, plan: dict) -> list[str]:
+    """``-pgmL`` override for native compiles staging ``.lhs`` sources.
+
+    Returns ``["-pgmL<unlit>"]`` when any staged source (``main`` or
+    ``hs_files``) is literate Haskell and the settings-baked ``unlit``
+    is missing but a companion resolved; ``[]`` otherwise (pure ``.hs``
+    benchmarks never gain a flag, and a missing companion fails open
+    with one loud ``stderr`` warning per compiler path -- the compile
+    still runs and fails loudly in the driver, never skipped, never
+    normalized away).
+    """
+    sources: list[Path] = []
+    if plan.get("main") is not None:
+        sources.append(plan["main"])
+    sources.extend(
+        path for path in plan.get("hs_files", []) if path != plan.get("main")
+    )
+    if not any(Path(path).suffix == ".lhs" for path in sources):
+        return []
+    libdir = native_libdir(ghc)
+    baked = _nofib_settings_unlit_path(libdir)
+    if not baked or _nofib_executable(baked):
+        return []
+    resolved = resolve_unlit_companion(ghc)
+    flag = unlit_pgm_flag_for_ghc(ghc, libdir=libdir, resolved_unlit=resolved)
+    if flag:
+        print(f"run_nofib: closing settings-baked unlit gap with {flag}")
+        return [flag]
+    if ghc not in _WARNED_UNLIT_GAP:
+        _WARNED_UNLIT_GAP.add(ghc)
+        print(
+            f"run_nofib: warning: compiler {ghc} has no settings-baked "
+            f"unlit at {baked} and no unlit was resolved beside it or "
+            "on PATH: .lhs benchmarks compiled by this compiler will "
+            "fail (ship ../bin/unlit with the compiler or provide a "
+            "companion unlit on PATH)",
+            file=sys.stderr,
+        )
+    return []
+
+
 def compile_native(
     ghc: str,
     plan: dict,
@@ -1497,6 +1685,7 @@ def compile_native(
         )
     except (CompileRefused, CompileFailed) as exc:
         return {"status": "missing-prerequisite", "note": str(exc)}
+    argv += native_unlit_flags(ghc, plan)
     module = main_module_of(plan["main"])
     argv += [f"-main-is", f"{module}.main", *extra_flags, *hc_opts]
     for c_src in plan["c_files"]:
