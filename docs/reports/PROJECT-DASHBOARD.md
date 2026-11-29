@@ -1,6 +1,6 @@
 # GHC-JVM Project Dashboard
 
-HEAD `7ab094dc8` - master - Generated 2026-11-29 10:41 UTC.
+HEAD `71c2e0a28` - master - Generated 2026-11-29 10:49 UTC.
 
 Sibling views: `perf-dashboard.html`, `estimation-dashboard.html`, `testsuite-pixel-normal.html`, `PERF-DASHBOARD.md`, `FLAG-SPRAWL-AUDIT.md`.
 
@@ -10,11 +10,11 @@ Sibling views: `perf-dashboard.html`, `estimation-dashboard.html`, `testsuite-pi
 - Upstream testsuite: 5,729/7,776 stock-passing (73.7%) on normal (-O0)
 - Island consolidation: 228 -> 12 dirs (100.0% retired)
 - TODO: 147 / 184 (79.9% [x]); flags: 126 permanent, 258 slated for retirement
-- Fleet: 210 commits / 24h; 26 worktrees tracked
+- Fleet: 205 commits / 24h; 26 worktrees tracked
 
 ## Commit Velocity (Hourly)
 
-Last 24h: 210 commits; 7d: 1116; 14d: 1372; 28d: 1959; 56d: 5458; Since 2026-08-20: 7,991 commits; peak 203/hr at 2026-09-21T20.
+Last 24h: 205 commits; 7d: 1117; 14d: 1373; 28d: 1960; 56d: 5459; Since 2026-08-20: 7,992 commits; peak 203/hr at 2026-09-21T20.
 
 
 ## Tracks (Engine % | Prod ghc and Corpus %)
@@ -113,6 +113,7 @@ Capacity and priority: P0 unblockers: 0 slices (0 IN_FLIGHT, 0 READY_PARALLEL); 
 
 ## Recent master Landings
 
+- `71c2e0a28` 2026-11-29 19:42 [GEN] project-dashboard: fix zoomed Gantt bar borders (vector-effect: non-scaling-stroke), move corner stars on hover expand, zoom-scale expand width & clipPath rx
 - `7ab094dc8` 2026-11-29 18:48 [MULTIBACKEND] Batch 80 Slot 6 (mstg-multibackend P1 mb-llvm): LLVM Phase-B 35 next-cluster triad
 - `ee0268c3e` 2026-11-29 19:02 [GEN] mstg: strict-fusion closure capture-list gates + in-tree libdir preflight
 - `4adb38ea5` 2026-11-29 18:56 [PERF] compiler/dispatch: restore RUN_SHARD_BLOCKS 250 to fix W39->W40 integer-divmod 7x + NoFib +55% regression
@@ -148,7 +149,6 @@ Capacity and priority: P0 unblockers: 0 slices (0 IN_FLIGHT, 0 READY_PARALLEL); 
 - `8336c5745` 2026-11-29 13:08 [PERF] rem-p2-perf-sub2x: general enclosing-case collapse (R6) in strictFusion + triad
 - `12154287f` 2026-11-29 13:09 [GEN] dashboard: restore qual-consolidation 100/100 DONE, calibrate alpha.1, refresh all 7 cockpit tabs
 - `5ea997530` 2026-11-29 12:57 [CAS/IR] docs(TODO): add Nix .pkg-cas early-cutoff & cost-aware remote CAS fetch-vs-recompile cache
-- `4598b8f37` 2026-11-29 12:26 [STACKAGE] Batch 76 Slot 6B: flagship cabal-install/pandoc/ghcup real upstream build harness
 
 ## Dependency Graph
 
@@ -223,12 +223,12 @@ flowchart LR
 
 ## Estimated Timeline (Gantt)
 
-Est. makespan: 3.4h (done ~2026-11-29 14:02 UTC); total work: 9.3h; effective parallelism: 2.8x; model: 6 Local L/M, 1 Build Lock, 2 Remote -j8.
+Est. makespan: 3.4h (done ~2026-11-29 14:10 UTC); total work: 9.3h; effective parallelism: 2.8x; model: 6 Local L/M, 1 Build Lock, 2 Remote -j8.
 
 Estimate calibration: 0.70x median actual/est over 214 samples (MAE 21.4m); calibrated ETA ~2.3h.
 
 - toolchain-liblink-alpha1/alpha1-stable-ghc-ng-cutover: +0h00m -> +0h37m on BuildLock-1 [P1 H 37m (raw 60m · H 0.62x)]
-- mstg-multibackend/mb-dotnet: -1h53m -> +0h05m on Local-1 [P1 M 20m (raw 30m · M 0.67x)]
+- mstg-multibackend/mb-dotnet: -2h01m -> +0h05m on Local-1 [P1 M 20m (raw 30m · M 0.67x)]
 - testsuite-pixel/pixel-triage: +0h00m -> +0h20m on Local-2 [P1 M 20m (raw 30m · M 0.67x)]
 - closed-loop-remediation/rem-p2-perf-sub2x: +0h00m -> +0h27m on Local-3 [P2 M 27m (raw 40m · M 0.67x)]
 - closed-loop-remediation/rem-p3-pixel-clusters: +0h00m -> +0h23m on Local-4 [P2 M 23m (raw 35m · M 0.67x)]
@@ -246,6 +246,7 @@ Estimate calibration: 0.70x median actual/est over 214 samples (MAE 21.4m); cali
 
 ## Recent master Landings
 
+- `71c2e0a28` 2026-11-29 19:42 [GEN] project-dashboard: fix zoomed Gantt bar borders (vector-effect: non-scaling-stroke), move corner stars on hover expand, zoom-scale expand width & clipPath rx
 - `7ab094dc8` 2026-11-29 18:48 [MULTIBACKEND] Batch 80 Slot 6 (mstg-multibackend P1 mb-llvm): LLVM Phase-B 35 next-cluster triad
 - `ee0268c3e` 2026-11-29 19:02 [GEN] mstg: strict-fusion closure capture-list gates + in-tree libdir preflight
 - `4adb38ea5` 2026-11-29 18:56 [PERF] compiler/dispatch: restore RUN_SHARD_BLOCKS 250 to fix W39->W40 integer-divmod 7x + NoFib +55% regression
@@ -281,7 +282,6 @@ Estimate calibration: 0.70x median actual/est over 214 samples (MAE 21.4m); cali
 - `8336c5745` 2026-11-29 13:08 [PERF] rem-p2-perf-sub2x: general enclosing-case collapse (R6) in strictFusion + triad
 - `12154287f` 2026-11-29 13:09 [GEN] dashboard: restore qual-consolidation 100/100 DONE, calibrate alpha.1, refresh all 7 cockpit tabs
 - `5ea997530` 2026-11-29 12:57 [CAS/IR] docs(TODO): add Nix .pkg-cas early-cutoff & cost-aware remote CAS fetch-vs-recompile cache
-- `4598b8f37` 2026-11-29 12:26 [STACKAGE] Batch 76 Slot 6B: flagship cabal-install/pandoc/ghcup real upstream build harness
 
 ## Remote Hosts
 

@@ -5338,32 +5338,38 @@ def _md_inline_html(text: str) -> str:
 
 def render_open_todos(ctx: dict) -> str:
     items = ctx.get("todo", {}).get("open_items", []) or []
-    order: list[str] = []
-    grouped: dict[str, list[dict]] = {}
-    for item in items:
-        sec = str(item.get("section", "General") or "General")
-        if sec not in grouped:
-            grouped[sec] = []
-            order.append(sec)
-        grouped[sec].append(item)
+    status_rank = {
+        "IN PROGRESS": 0,
+        "BLOCKED": 1,
+        "ISOLATED": 2,
+        "PARKED": 2,
+        "UNSTARTED": 3,
+    }
+    ordered = sorted(
+        enumerate(items),
+        key=lambda pair: (
+            status_rank.get(str(pair[1].get("status") or "UNSTARTED"), 3),
+            pair[0],
+        ),
+    )
     pill_map = {"IN PROGRESS": "blue", "ISOLATED": "violet",
-                "BLOCKED": "amber", "UNSTARTED": "slate"}
+                "PARKED": "violet", "BLOCKED": "amber", "UNSTARTED": "slate"}
     rows = []
-    for sec in order:
-        for item in grouped[sec]:
-            st = str(item.get("status") or "UNSTARTED")
-            pcls = pill_map.get(st, "slate")
-            cell = _md_inline_html(str(item.get("title", "")))
-            ev = item.get("ground_truth_evidence") or []
-            if ev:
-                shown = "<br>".join(
-                    _esc(str(e)[:160]) for e in ev[:4])
-                cell += (f'<br><span class="k-sub mono">ground truth: '
-                         f"{shown}</span>")
-            rows.append(
-                f'<tr><td><span class="pill {pcls}">{_esc(st)}</span></td>'
-                f'<td class="t-tags">{_md_inline_html(sec)}</td>'
-                f"<td>{cell}</td></tr>")
+    for _, item in ordered:
+        sec = str(item.get("section", "General") or "General")
+        st = str(item.get("status") or "UNSTARTED")
+        pcls = pill_map.get(st, "slate")
+        cell = _md_inline_html(str(item.get("title", "")))
+        ev = item.get("ground_truth_evidence") or []
+        if ev:
+            shown = "<br>".join(
+                _esc(str(e)[:160]) for e in ev[:4])
+            cell += (f'<br><span class="k-sub mono">ground truth: '
+                     f"{shown}</span>")
+        rows.append(
+            f'<tr><td><span class="pill {pcls}">{_esc(st)}</span></td>'
+            f'<td class="t-tags">{_md_inline_html(sec)}</td>'
+            f"<td>{cell}</td></tr>")
     body = ("".join(rows) if rows else
             '<tr><td colspan="3" class="k-sub">No open items.</td></tr>')
     return (
