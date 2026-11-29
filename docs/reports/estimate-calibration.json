@@ -2691,6 +2691,19 @@
       "started_at": "2026-11-29T13:40:50+09:00",
       "status": "completed",
       "track_id": "mstg-multibackend"
+    },
+    {
+      "actual_min": 19,
+      "completed_at": "2026-11-29T16:29:07+09:00",
+      "delta_min": -11,
+      "est_min": 30,
+      "notes": "Batch 79 Slot 4 --source-way opt/O2 JUnit ingest + triad",
+      "ratio": 0.63,
+      "resource_class": "L",
+      "slice_id": "pixel-opt-o2-ingest",
+      "started_at": "2026-11-29T16:10:00+09:00",
+      "status": "completed",
+      "track_id": "testsuite-pixel"
     }
   ],
   "schema": "estimate-calibration.v1"

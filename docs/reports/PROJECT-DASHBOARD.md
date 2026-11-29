@@ -1,6 +1,6 @@
 # GHC-JVM Project Dashboard
 
-HEAD `f559fb605` - master - Generated 2026-11-29 07:46 UTC.
+HEAD `81fd75d79` - master - Generated 2026-11-29 07:52 UTC.
 
 Sibling views: `perf-dashboard.html`, `estimation-dashboard.html`, `testsuite-pixel-normal.html`, `PERF-DASHBOARD.md`, `FLAG-SPRAWL-AUDIT.md`.
 
@@ -9,12 +9,12 @@ Sibling views: `perf-dashboard.html`, `estimation-dashboard.html`, `testsuite-pi
 - JVM warm geomean (Temurin 25): 1.18x vs ghc -O2 (14/35 < 1.0x, 25/35 < 2.0x)
 - Upstream testsuite: 5,729/7,776 stock-passing (73.7%) on normal (-O0)
 - Island consolidation: 228 -> 12 dirs (100.0% retired)
-- TODO: 147 / 183 (80.3% [x]); flags: 126 permanent, 258 slated for retirement
-- Fleet: 219 commits / 24h; 26 worktrees tracked
+- TODO: 147 / 184 (79.9% [x]); flags: 126 permanent, 258 slated for retirement
+- Fleet: 216 commits / 24h; 26 worktrees tracked
 
 ## Commit Velocity (Hourly)
 
-Last 24h: 219 commits; 7d: 1102; 14d: 1358; 28d: 1945; 56d: 5444; Since 2026-08-20: 7,977 commits; peak 203/hr at 2026-09-21T20.
+Last 24h: 216 commits; 7d: 1103; 14d: 1359; 28d: 1946; 56d: 5445; Since 2026-08-20: 7,978 commits; peak 203/hr at 2026-09-21T20.
 
 
 ## Tracks (Engine % | Prod ghc and Corpus %)
@@ -63,7 +63,7 @@ Capacity and priority: P0 unblockers: 0 slices (0 IN_FLIGHT, 0 READY_PARALLEL); 
 
 ## Open & Distant TODOs (UNSTARTED)
 
-31 unchecked items in TODO.md, tracked as UNSTARTED.
+32 unchecked items in TODO.md, tracked as UNSTARTED.
 
 - JVM backend performance experiments & ADR amendments:
   - [UNSTARTED] Wave 32 (Fault-Reverting `OptimisticEval` — Runtime Force-Rate Speculative Thunk Elision) (`OptimisticEval.java`, `Thunk.java`...
@@ -89,6 +89,7 @@ Capacity and priority: P0 unblockers: 0 slices (0 IN_FLIGHT, 0 READY_PARALLEL); 
 - Post-Alpha.1 Hardening & Redeye Codebase Audit:
   - [UNSTARTED] Port `~/Projects/input-output-hk/redeye` audit skills/logic/analysis after `alpha.1` release for stratified bug, defect & simplification...
 - Stable-Haskell & Toolchain Ergonomics (`stable-haskell/ghc`):
+  - [UNSTARTED] Delete Hadrian (`cabal-install`-Only Build & Zero-Hadrian Testsuite)
   - [UNSTARTED] MicroHs-Bootstrappable Stage 1 (Zero `BOOT_GHC`) & Slim Stage 1 (`stable-haskell/ghc#207`, `#205`, `#208`, `#59`)
   - [UNSTARTED] ARMv6 (32-bit ARM) NCG & Cross-Compiler Testsuite Runner (`stable-haskell/ghc#198`, `#53`, `#203`)
   - [UNSTARTED] Relocatable `${dbroot}`, Unit Stores, ABI-Qualified Profiling Target, Reinstallable Boot Libraries & Explicit `base`...
@@ -112,6 +113,7 @@ Capacity and priority: P0 unblockers: 0 slices (0 IN_FLIGHT, 0 READY_PARALLEL); 
 
 ## Recent master Landings
 
+- `81fd75d79` 2026-11-29 16:51 [GEN] project-dashboard: move gantt-bar-crown CSS var() into inner style so 1-3 corner stars render + add Delete Hadrian to TODO.md
 - `f559fb605` 2026-11-29 16:28 [PIXEL] testsuite-pixel: clean opt/O2 upstream runtests ingestion via --source-way
 - `146ce4975` 2026-11-29 16:27 [GEN] project-dashboard: Lane 71 fix Gantt div balance, move x-axis back to top, add 00:00 midnight dashed markers, and move 1-3 golden sparkly star crowns onto completed bar corners
 - `321cbd244` 2026-11-29 16:06 [STACKAGE] docs(calibration): record Batch 76/78 harvested slices (slot1C, slot5, slot7)
@@ -147,7 +149,6 @@ Capacity and priority: P0 unblockers: 0 slices (0 IN_FLIGHT, 0 READY_PARALLEL); 
 - `df3d3c563` 2026-11-29 10:16 [PIXEL] testsuite-pixel: JUnit ANSI control-byte sanitization for temurin-jar ingest
 - `90c1a0a2a` 2026-11-29 10:44 [GEN] docs: Pass-4 editorial polish with clickable footnotes and zero process jargon
 - `ba1312765` 2026-11-29 10:41 [CONSOLIDATION] dashboards: 10:35 JST refresh + demote qual-consolidation to ACTIVE (98.6%, 15 native-hs dirs)
-- `bc0e2a0bc` 2026-11-29 10:30 [GEN] docs(TODO): require provable reproducible evidence (instructions/outputs/artifacts/Jupyter notebooks) for every GHC-NG manual claim
 
 ## Dependency Graph
 
@@ -222,12 +223,12 @@ flowchart LR
 
 ## Estimated Timeline (Gantt)
 
-Est. makespan: 3.3h (done ~2026-11-29 11:06 UTC); total work: 9.4h; effective parallelism: 2.8x; model: 6 Local L/M, 1 Build Lock, 2 Remote -j8.
+Est. makespan: 3.3h (done ~2026-11-29 11:12 UTC); total work: 9.4h; effective parallelism: 2.8x; model: 6 Local L/M, 1 Build Lock, 2 Remote -j8.
 
-Estimate calibration: 0.70x median actual/est over 207 samples (MAE 21.5m); calibrated ETA ~2.3h.
+Estimate calibration: 0.68x median actual/est over 208 samples (MAE 21.5m); calibrated ETA ~2.3h.
 
 - toolchain-liblink-alpha1/alpha1-stable-ghc-ng-cutover: +0h00m -> +0h48m on BuildLock-1 [P1 H 48m (raw 60m · H 0.81x)]
-- mstg-multibackend/mb-dotnet: -0h38m -> +0h05m on Local-1 [P1 M 19m (raw 30m · M 0.64x)]
+- mstg-multibackend/mb-dotnet: -0h43m -> +0h05m on Local-1 [P1 M 19m (raw 30m · M 0.64x)]
 - testsuite-pixel/pixel-triage: +0h00m -> +0h19m on Local-2 [P1 M 19m (raw 30m · M 0.64x)]
 - closed-loop-remediation/rem-p2-perf-sub2x: +0h00m -> +0h26m on Local-3 [P2 M 26m (raw 40m · M 0.64x)]
 - closed-loop-remediation/rem-p3-pixel-clusters: +0h00m -> +0h23m on Local-4 [P2 M 23m (raw 35m · M 0.64x)]
@@ -245,6 +246,7 @@ Estimate calibration: 0.70x median actual/est over 207 samples (MAE 21.5m); cali
 
 ## Recent master Landings
 
+- `81fd75d79` 2026-11-29 16:51 [GEN] project-dashboard: move gantt-bar-crown CSS var() into inner style so 1-3 corner stars render + add Delete Hadrian to TODO.md
 - `f559fb605` 2026-11-29 16:28 [PIXEL] testsuite-pixel: clean opt/O2 upstream runtests ingestion via --source-way
 - `146ce4975` 2026-11-29 16:27 [GEN] project-dashboard: Lane 71 fix Gantt div balance, move x-axis back to top, add 00:00 midnight dashed markers, and move 1-3 golden sparkly star crowns onto completed bar corners
 - `321cbd244` 2026-11-29 16:06 [STACKAGE] docs(calibration): record Batch 76/78 harvested slices (slot1C, slot5, slot7)
@@ -280,7 +282,6 @@ Estimate calibration: 0.70x median actual/est over 207 samples (MAE 21.5m); cali
 - `df3d3c563` 2026-11-29 10:16 [PIXEL] testsuite-pixel: JUnit ANSI control-byte sanitization for temurin-jar ingest
 - `90c1a0a2a` 2026-11-29 10:44 [GEN] docs: Pass-4 editorial polish with clickable footnotes and zero process jargon
 - `ba1312765` 2026-11-29 10:41 [CONSOLIDATION] dashboards: 10:35 JST refresh + demote qual-consolidation to ACTIVE (98.6%, 15 native-hs dirs)
-- `bc0e2a0bc` 2026-11-29 10:30 [GEN] docs(TODO): require provable reproducible evidence (instructions/outputs/artifacts/Jupyter notebooks) for every GHC-NG manual claim
 
 ## Remote Hosts
 
