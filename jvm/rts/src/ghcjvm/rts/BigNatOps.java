@@ -9383,6 +9383,111 @@ public final class BigNatOps {
     return r;
   }
 
+  // ---------------- P2 sub2x Integer unit/zero identity legs ----------------
+  //
+  // General Integer arithmetic identities (zero benchmark-specific
+  // special-casing per INV-QUAL-006): x+0 = x, x-0 = x, 0-x = -x, x-x = 0,
+  // x*0 = 0, x*1 = x, x*(-1) = -x. Every leg answers in O(1) with zero limb
+  // work: pure-identity legs alias the live operand (the rem==a identity
+  // discipline pinned by Wave9BigNatCheck charge-short-rem-debit/reuse, and
+  // by chargeDirect's r==ca||r==cb skip), while negation legs share the
+  // canonical immutable backing in a fresh opposite-tag Con with exactly
+  // one constructor charge. Callers establish validity first
+  // (isValidIntCon), so aliases are canonical and refusal behavior
+  // (unevaluated/malformed inputs, zero divisors elsewhere) is untouched.
+
+  /**
+   * +1/-1 when a valid {@code Integer} Con has magnitude exactly one in any
+   * encoding ({@code IS(+-1)} or single-limb wide {@code 1}), else 0. Call
+   * only after {@link #isValidIntCon}. The wide case reads one limb; the
+   * caller passes its already-measured effective count, so a miss costs no
+   * extra walk.
+   */
+  private static int unitOfEff(Con c, int sign, int eff) {
+    if (c instanceof Con.W1 w) {
+      long x = w.w0;
+      return x == 1L ? 1 : x == -1L ? -1 : 0;
+    }
+    if (eff == 1 && magLimbOfValid(c, 0) == 1L) {
+      return sign;
+    }
+    return 0;
+  }
+
+  /**
+   * Whether a valid {@code Integer} Con is already in canonical form
+   * ({@code IS} exactly for magnitudes fitting signed 64 bits, wide
+   * otherwise). Call only after {@link #isValidIntCon}; {@code eff} is the
+   * caller's already-measured effective count, so the single-limb case
+   * costs one limb read and no extra walk. Non-canonical inputs (valid
+   * but over-wide encodings, as in the Wave9 carrier pins) answer false
+   * so the caller falls through to the canonicalizing pack legs.
+   */
+  private static boolean isCanonicalValid(Con c, int sign, int eff) {
+    if (c instanceof Con.W1) {
+      return true;
+    }
+    if (eff >= 2) {
+      return true;
+    }
+    // Single-limb wide: canonical exactly when the magnitude overflows
+    // signed 64 bits (positive: high bit set; negative: strictly above
+    // 2^63, since -2^63 itself is IS(Long.MIN_VALUE)).
+    long m = magLimbOfValid(c, 0);
+    return sign > 0 ? m < 0L : (m < 0L && m != Long.MIN_VALUE);
+  }
+
+  /**
+   * Canonical negation of a valid {@code Integer} Con. {@code IS} negates
+   * by word ({@code MIN_VALUE} packs as {@code IP(2^63)}); wide magnitudes
+   * share the immutable backing in a fresh opposite-tag Con (the
+   * IntegerFastOps ABS precedent), except single-limb magnitudes that fit
+   * signed 64 bits after the flip (e.g. {@code -(2^63)} is {@code
+   * IS(Long.MIN_VALUE)}), which pack through {@code boxIS} exactly like
+   * {@link #packSignedLimbs}. Exactly one constructor charge on every leg
+   * (none when {@code f == null}: the $jvmDirect caller charges once
+   * through {@link #chargeDirect}).
+   */
+  private static Con negateValid(Fiber f, Con c, Info infoIS, Info infoIP, Info infoIN) {
+    if (c instanceof Con.W1 w) {
+      long x = w.w0;
+      if (x == Long.MIN_VALUE) {
+        return packUnsignedWord(f, 1, Long.MIN_VALUE, infoIS, infoIP, infoIN);
+      }
+      return boxIS(f, -x, infoIS);
+    }
+    int eff = magEffOfValid(c);
+    if (eff == 1) {
+      // m is the raw limb; for canonical single-limb wides it is an
+      // UNSIGNED magnitude (high bit set), so only the sub-2^63
+      // (non-canonical-input) magnitudes negate by signed word.
+      long m = magLimbOfValid(c, 0);
+      if (c.info.tag == 2) {
+        // Result -M: -2^63 (M == 2^63, m == MIN_VALUE) is
+        // IS(MIN_VALUE); sub-2^63 magnitudes box directly; anything
+        // larger shares the IN backing below.
+        if (m == Long.MIN_VALUE) {
+          return newIS(f, Long.MIN_VALUE, infoIS);
+        }
+        if (m >= 0L) {
+          return boxIS(f, -m, infoIS);
+        }
+      }
+      // Negative input (tag 3): result +M (unsigned) fits IS unless
+      // the high bit is set. (Positive inputs with m < 0 reach here
+      // only to fall through to the shared IN backing below.)
+      if (m >= 0L) {
+        return boxIS(f, m, infoIS);
+      }
+      // Falls through to the shared-backing wide leg below.
+    }
+    ByteArray ba = (ByteArray) ((Con.R1) c).r0;
+    Info use = c.info.tag == 2 ? infoIN : infoIP;
+    Con out = new Con.R1(use, ba);
+    chargeCon(f, use);
+    return out;
+  }
+
   private static Con doAddLimbsCon(Fiber f, Con a, Con b,
       Info infoIS, Info infoIP, Info infoIN) {
     int aSign = intSignOfValid(a);
@@ -9392,6 +9497,16 @@ public final class BigNatOps {
     // with no per-shape special-casing (INV-QUAL-006).
     int an = magEffOfValid(a);
     int bn = magEffOfValid(b);
+    // P2 sub2x: x+0 = x and 0+x = x alias the live operand (no limb work,
+    // no charge, no fresh Con) when the surviving operand is already
+    // canonical; non-canonical survivors fall through to the
+    // canonicalizing pack legs below, exactly like the pre-fix tree.
+    if (aSign == 0 && isCanonicalValid(b, bSign, bn)) {
+      return b;
+    }
+    if (bSign == 0 && isCanonicalValid(a, aSign, an)) {
+      return a;
+    }
     if (an <= MEDIUM_LIMB_CAP && bn <= MEDIUM_LIMB_CAP) {
       return addMagFast(f, a, b, aSign, bSign, an, bn, infoIS, infoIP, infoIN);
     }
@@ -9426,14 +9541,33 @@ public final class BigNatOps {
 
   private static Con doSubLimbsCon(Fiber f, Con a, Con b,
       Info infoIS, Info infoIP, Info infoIN) {
+    // P2 sub2x: x-x = 0 answers canonical IS(0) with one charge (the
+    // subMagFast cmp==0 rule); same reference means same value on every
+    // caller (validity is established before the cores run).
+    if (a == b) {
+      return newIS(f, 0L, infoIS);
+    }
     int aSign = intSignOfValid(a);
     int bSign = intSignOfValid(b);
     int nbSign = -bSign;
+    // P2 sub2x: an/bn measured before the legs so the canonicity probe
+    // and the medium dispatch share one measurement.
+    int an = magEffOfValid(a);
+    int bn = magEffOfValid(b);
+    // P2 sub2x: x-0 = x aliases the live operand (no charge) when x is
+    // already canonical; 0-x = -x canonicalizes through negateValid (one
+    // charge). Non-canonical survivors fall through to the
+    // canonicalizing pack legs below, exactly like the pre-fix tree.
+    // (0-0 answers the alias above: IS(0) is canonical.)
+    if (bSign == 0 && isCanonicalValid(a, aSign, an)) {
+      return a;
+    }
+    if (aSign == 0 && isCanonicalValid(b, bSign, bn)) {
+      return negateValid(f, b, infoIS, infoIP, infoIN);
+    }
     // W28F: zero-input-copy fast path (subtraction is addition of -b).
     // Lane 5D: extended to the full 4..31-limb medium window, same
     // general legs, zero per-shape special-casing (INV-QUAL-006).
-    int an = magEffOfValid(a);
-    int bn = magEffOfValid(b);
     if (an <= MEDIUM_LIMB_CAP && bn <= MEDIUM_LIMB_CAP) {
       return addMagFast(f, a, b, aSign, nbSign, an, bn, infoIS, infoIP, infoIN);
     }
@@ -9531,6 +9665,27 @@ public final class BigNatOps {
     // special-casing (INV-QUAL-006).
     int an = magEffOfValid(a);
     int bn = magEffOfValid(b);
+    // P2 sub2x: x*1 = x aliases the live operand (no charge) when x is
+    // already canonical, and x*(-1) = -x canonicalizes through
+    // negateValid (one charge). Unit detection reuses the already-measured
+    // an/bn plus one limb read, so a miss costs no extra walk; the unit
+    // itself decides (+1 aliases, -1 negates), independent of the other
+    // operand's sign. Non-canonical +1 survivors fall through to the
+    // canonicalizing pack legs, exactly like the pre-fix tree.
+    int au = unitOfEff(a, aSign, an);
+    if (au == 1 && isCanonicalValid(b, bSign, bn)) {
+      return b;
+    }
+    if (au == -1) {
+      return negateValid(f, b, infoIS, infoIP, infoIN);
+    }
+    int bu = unitOfEff(b, bSign, bn);
+    if (bu == 1 && isCanonicalValid(a, aSign, an)) {
+      return a;
+    }
+    if (bu == -1) {
+      return negateValid(f, a, infoIS, infoIP, infoIN);
+    }
     if (an <= MEDIUM_LIMB_CAP && bn <= MEDIUM_LIMB_CAP) {
       return mulMagFast(f, a, b, aSign, bSign, an, bn, infoIS, infoIP, infoIN);
     }
