@@ -2704,6 +2704,45 @@
       "started_at": "2026-11-29T16:10:00+09:00",
       "status": "completed",
       "track_id": "testsuite-pixel"
+    },
+    {
+      "actual_min": 60,
+      "completed_at": "2026-11-29T17:09:56+09:00",
+      "delta_min": 0,
+      "est_min": 60,
+      "notes": "Batch 79 Slot 2 cold page-cache priming + GM cold ms + Tier-2 rescale",
+      "ratio": 1.0,
+      "resource_class": "M",
+      "slice_id": "p0-cold-ratio-tier2-rescale",
+      "started_at": "2026-11-29T16:10:00+09:00",
+      "status": "completed",
+      "track_id": "perf"
+    },
+    {
+      "actual_min": 64,
+      "completed_at": "2026-11-29T17:14:05+09:00",
+      "delta_min": 4,
+      "est_min": 60,
+      "notes": "Batch 77/79 Slot 6 LLVM Phase-B MVar# + StringLiteral + C companion link",
+      "ratio": 1.07,
+      "resource_class": "M",
+      "slice_id": "llvm-phaseb-35-push",
+      "started_at": "2026-11-29T16:10:00+09:00",
+      "status": "completed",
+      "track_id": "mstg-multibackend"
+    },
+    {
+      "actual_min": 76,
+      "completed_at": "2026-11-29T17:25:49+09:00",
+      "delta_min": 16,
+      "est_min": 60,
+      "notes": "Batch 78/79 Slot 10 WasmGC Closure sort + WasmGcRepNorm + 64-bit bitwise",
+      "ratio": 1.27,
+      "resource_class": "M",
+      "slice_id": "wasmgc-lifted-rep-push",
+      "started_at": "2026-11-29T16:10:00+09:00",
+      "status": "completed",
+      "track_id": "mstg-multibackend"
     }
   ],
   "schema": "estimate-calibration.v1"

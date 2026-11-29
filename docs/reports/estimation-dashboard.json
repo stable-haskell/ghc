@@ -1,5 +1,5 @@
 {
-  "generated_utc": "2026-11-29 07:51 UTC",
+  "generated_utc": "2026-11-29 08:48 UTC",
   "rows": [
     {
       "actual_min": 24.0,
@@ -5824,22 +5824,106 @@
       "roll_raw_mae": 17.375,
       "slice_id": "pixel-opt-o2-ingest",
       "track_id": "testsuite-pixel"
+    },
+    {
+      "actual_min": 60.0,
+      "cal_abs": 21.33333333333333,
+      "cal_hit": 0,
+      "cal_ll": 0.4393666597838456,
+      "cal_pred": 38.66666666666667,
+      "cum_cal_hit": 0.33014354066985646,
+      "cum_cal_ll": 0.5163168940460531,
+      "cum_cal_mae": 19.217962519936204,
+      "cum_cal_rmse": 39.48759216039721,
+      "cum_raw_hit": 0.2966507177033493,
+      "cum_raw_ll": 0.5938386741057556,
+      "cum_raw_mae": 21.36842105263158,
+      "cum_raw_rmse": 32.40828058872768,
+      "date": "2026-11-29",
+      "est_min": 60.0,
+      "idx": 209,
+      "mult": 0.6444444444444445,
+      "ratio": 1.0,
+      "raw_abs": 0.0,
+      "raw_hit": 1,
+      "raw_ll": 0.0,
+      "resource_class": "M",
+      "roll_cal_mae": 21.03125,
+      "roll_raw_mae": 12.0,
+      "slice_id": "p0-cold-ratio-tier2-rescale",
+      "track_id": "perf"
+    },
+    {
+      "actual_min": 64.0,
+      "cal_abs": 24.666666666666664,
+      "cal_hit": 0,
+      "cal_ll": 0.48681074756211673,
+      "cal_pred": 39.333333333333336,
+      "cum_cal_hit": 0.32857142857142857,
+      "cum_cal_ll": 0.5161763885866057,
+      "cum_cal_mae": 19.24390873015873,
+      "cum_cal_rmse": 39.43021930190635,
+      "cum_raw_hit": 0.3,
+      "cum_raw_ll": 0.5913181971868596,
+      "cum_raw_mae": 21.285714285714285,
+      "cum_raw_rmse": 32.33220420217942,
+      "date": "2026-11-29",
+      "est_min": 60.0,
+      "idx": 210,
+      "mult": 0.6555555555555556,
+      "ratio": 1.0666666666666667,
+      "raw_abs": 4.0,
+      "raw_hit": 1,
+      "raw_ll": 0.06453852113757116,
+      "resource_class": "M",
+      "roll_cal_mae": 24.07291666666666,
+      "roll_raw_mae": 11.125,
+      "slice_id": "llvm-phaseb-35-push",
+      "track_id": "mstg-multibackend"
+    },
+    {
+      "actual_min": 76.0,
+      "cal_abs": 36.0,
+      "cal_hit": 0,
+      "cal_ll": 0.6418538861723947,
+      "cal_pred": 40.0,
+      "cum_cal_hit": 0.32701421800947866,
+      "cum_cal_ll": 0.5167720165372494,
+      "cum_cal_mae": 19.3233214849921,
+      "cum_cal_rmse": 39.414666405707685,
+      "cum_raw_hit": 0.2985781990521327,
+      "cum_raw_ll": 0.5896360672384111,
+      "cum_raw_mae": 21.260663507109005,
+      "cum_raw_rmse": 32.274298315432894,
+      "date": "2026-11-29",
+      "est_min": 60.0,
+      "idx": 211,
+      "mult": 0.6666666666666666,
+      "ratio": 1.2666666666666666,
+      "raw_abs": 16.0,
+      "raw_hit": 0,
+      "raw_ll": 0.23638877806423034,
+      "resource_class": "M",
+      "roll_cal_mae": 25.697916666666664,
+      "roll_raw_mae": 13.125,
+      "slice_id": "wasmgc-lifted-rep-push",
+      "track_id": "mstg-multibackend"
     }
   ],
   "schema_version": 1,
   "source": {
     "file": "docs/reports/estimate-calibration.json",
-    "total_records": 208,
-    "valid_samples": 208
+    "total_records": 211,
+    "valid_samples": 211
   },
   "summary": {
-    "cal_hit": 0.3317307692307692,
-    "cal_ll": 0.5166868470953907,
-    "cal_mae": 19.207792467948718,
-    "cal_rmse": 39.554751806933965,
+    "cal_hit": 0.32701421800947866,
+    "cal_ll": 0.5167720165372494,
+    "cal_mae": 19.3233214849921,
+    "cal_rmse": 39.414666405707685,
     "date_from": "2026-11-27",
     "date_to": "2026-11-29",
-    "mae_improve_pct": 10.541405433646817,
+    "mae_improve_pct": 9.112330955565469,
     "per_class": {
       "H": {
         "cal_mae": 29.270833333333332,
@@ -5860,13 +5944,13 @@
         "samples": 38
       },
       "M": {
-        "cal_mae": 15.207325708061003,
+        "cal_mae": 15.440518162393163,
         "max_ratio": 2.0444444444444443,
-        "mean_bias": 3.6809095860566443,
+        "mean_bias": 4.135763888888889,
         "min_ratio": 0.08333333333333333,
-        "mult": 0.6444444444444445,
-        "raw_mae": 19.26797385620915,
-        "samples": 153
+        "mult": 0.6666666666666666,
+        "raw_mae": 19.025641025641026,
+        "samples": 156
       },
       "X": {
         "cal_mae": 98.69696969696969,
@@ -5878,10 +5962,10 @@
         "samples": 11
       }
     },
-    "raw_hit": 0.2932692307692308,
-    "raw_ll": 0.5966936677312641,
-    "raw_mae": 21.471153846153847,
-    "raw_rmse": 32.48609169854314,
-    "samples": 208
+    "raw_hit": 0.2985781990521327,
+    "raw_ll": 0.5896360672384111,
+    "raw_mae": 21.260663507109005,
+    "raw_rmse": 32.274298315432894,
+    "samples": 211
   }
 }

@@ -1,6 +1,6 @@
 # GHC-JVM Project Dashboard
 
-HEAD `8c0d8b721` - master - Generated 2026-11-29 08:42 UTC.
+HEAD `26bb3a928` - master - Generated 2026-11-29 08:48 UTC.
 
 Sibling views: `perf-dashboard.html`, `estimation-dashboard.html`, `testsuite-pixel-normal.html`, `PERF-DASHBOARD.md`, `FLAG-SPRAWL-AUDIT.md`.
 
@@ -10,11 +10,11 @@ Sibling views: `perf-dashboard.html`, `estimation-dashboard.html`, `testsuite-pi
 - Upstream testsuite: 5,729/7,776 stock-passing (73.7%) on normal (-O0)
 - Island consolidation: 228 -> 12 dirs (100.0% retired)
 - TODO: 147 / 184 (79.9% [x]); flags: 126 permanent, 258 slated for retirement
-- Fleet: 216 commits / 24h; 26 worktrees tracked
+- Fleet: 214 commits / 24h; 26 worktrees tracked
 
 ## Commit Velocity (Hourly)
 
-Last 24h: 216 commits; 7d: 1104; 14d: 1360; 28d: 1947; 56d: 5446; Since 2026-08-20: 7,979 commits; peak 203/hr at 2026-09-21T20.
+Last 24h: 214 commits; 7d: 1109; 14d: 1365; 28d: 1952; 56d: 5451; Since 2026-08-20: 7,984 commits; peak 203/hr at 2026-09-21T20.
 
 
 ## Tracks (Engine % | Prod ghc and Corpus %)
@@ -113,6 +113,11 @@ Capacity and priority: P0 unblockers: 0 slices (0 IN_FLIGHT, 0 READY_PARALLEL); 
 
 ## Recent master Landings
 
+- `26bb3a928` 2026-11-29 17:47 [PIXEL] docs(rca): forensic RCA of stock (134 FAIL) & stock-stable-ghc (723 FAIL) validation testsuite failures (zero Hadrian)
+- `ed7855449` 2026-11-29 17:43 [GEN] project-dashboard: give 1-3 bar crown stars 0/45/90deg air (r=13) and counter-scale rect rx on X-zoom so rounded corners stay circular
+- `b2c895799` 2026-11-29 17:25 [MULTIBACKEND] wasmgc: lifted-representation push (generic closure sort + constructor completion + void dummy word + 64-bit rows) + triad
+- `1c77133c3` 2026-11-29 17:13 [MULTIBACKEND] Batch 77 Slot 6 (mstg-multibackend P1 mb-llvm): LLVM Phase-B 35 push triad
+- `2a0cb01ee` 2026-11-29 17:09 [PERF] fix(bench): equalize cold page-cache priming, GM-consistent cold ms, rescale Tier 2
 - `8c0d8b721` 2026-11-29 16:56 [PIXEL] testsuite-pixel: ingest temurin-jar opt, graal-jar opt, and graal-jar O2 (14 runs)
 - `81fd75d79` 2026-11-29 16:51 [GEN] project-dashboard: move gantt-bar-crown CSS var() into inner style so 1-3 corner stars render + add Delete Hadrian to TODO.md
 - `f559fb605` 2026-11-29 16:28 [PIXEL] testsuite-pixel: clean opt/O2 upstream runtests ingestion via --source-way
@@ -144,11 +149,6 @@ Capacity and priority: P0 unblockers: 0 slices (0 IN_FLIGHT, 0 READY_PARALLEL); 
 - `bf7d771ed` 2026-11-29 11:23 [GEN] Lane 65: hollow dots + why-not hover tooltips for failed/unqualified backend cells
 - `6087d4789` 2026-11-29 11:42 [GEN] docs(ghc-ng): title Moritz's GHC-NG Technical Manual (MoGGT manual) + 2-row compact numbered registry
 - `f2e94ab5b` 2026-11-29 11:40 [PIXEL] testsuite-pixel: ingest darwin-4 temurin-jar and graal-jar normal (upstream runtests.py)
-- `18d7d0427` 2026-11-29 11:21 [GEN] project-dashboard: Lane 63 Gantt idle-gap compression, DEP_GATED connectors, and estimation-accuracy SVG stars
-- `ef395496f` 2026-11-29 10:22 [MULTIBACKEND] Batch 76 Slot 7A (aot-warmup-ffi): FFI downcall/upcall warmup training in AotWarmupMain
-- `380db5877` 2026-11-29 10:25 [PIXEL] Batch 76 Slot 6 (ncg-armv6-32bit): ARMv6 hard-float image-writer depth + cross testsuite execution
-- `df3d3c563` 2026-11-29 10:16 [PIXEL] testsuite-pixel: JUnit ANSI control-byte sanitization for temurin-jar ingest
-- `90c1a0a2a` 2026-11-29 10:44 [GEN] docs: Pass-4 editorial polish with clickable footnotes and zero process jargon
 
 ## Dependency Graph
 
@@ -223,29 +223,34 @@ flowchart LR
 
 ## Estimated Timeline (Gantt)
 
-Est. makespan: 3.3h (done ~2026-11-29 12:02 UTC); total work: 9.4h; effective parallelism: 2.8x; model: 6 Local L/M, 1 Build Lock, 2 Remote -j8.
+Est. makespan: 3.4h (done ~2026-11-29 12:09 UTC); total work: 9.5h; effective parallelism: 2.8x; model: 6 Local L/M, 1 Build Lock, 2 Remote -j8.
 
-Estimate calibration: 0.68x median actual/est over 208 samples (MAE 21.5m); calibrated ETA ~2.3h.
+Estimate calibration: 0.70x median actual/est over 211 samples (MAE 21.3m); calibrated ETA ~2.3h.
 
 - toolchain-liblink-alpha1/alpha1-stable-ghc-ng-cutover: +0h00m -> +0h48m on BuildLock-1 [P1 H 48m (raw 60m · H 0.81x)]
-- mstg-multibackend/mb-dotnet: +0h00m -> +0h19m on Local-1 [P1 M 19m (raw 30m · M 0.64x)]
-- testsuite-pixel/pixel-triage: -0h46m -> +0h05m on Local-2 [P1 M 19m (raw 30m · M 0.64x)]
-- closed-loop-remediation/rem-p2-perf-sub2x: +0h00m -> +0h26m on Local-3 [P2 M 26m (raw 40m · M 0.64x)]
-- closed-loop-remediation/rem-p3-pixel-clusters: +0h00m -> +0h23m on Local-4 [P2 M 23m (raw 35m · M 0.64x)]
-- flagship-apps/flagship:alex: +0h00m -> +0h29m on Local-5 [P1 M 29m (raw 45m · M 0.64x)]
-- flagship-apps/flagship:happy: +0h00m -> +0h29m on Local-6 [P1 M 29m (raw 45m · M 0.64x)]
+- mstg-multibackend/mb-dotnet: +0h00m -> +0h20m on Local-1 [P1 M 20m (raw 30m · M 0.67x)]
+- testsuite-pixel/pixel-triage: -0h51m -> +0h05m on Local-2 [P1 M 20m (raw 30m · M 0.67x)]
+- closed-loop-remediation/rem-p2-perf-sub2x: +0h00m -> +0h27m on Local-3 [P2 M 27m (raw 40m · M 0.67x)]
+- closed-loop-remediation/rem-p3-pixel-clusters: +0h00m -> +0h23m on Local-4 [P2 M 23m (raw 35m · M 0.67x)]
+- flagship-apps/flagship:alex: +0h00m -> +0h30m on Local-5 [P1 M 30m (raw 45m · M 0.67x)]
+- flagship-apps/flagship:happy: +0h00m -> +0h30m on Local-6 [P1 M 30m (raw 45m · M 0.67x)]
 - stackage-conformance/stackage-w6-full-diff: +0h00m -> +0h44m on Remote-1 [P2 X 44m (raw 90m · X 0.49x)]
 - flagship-apps/flagship:cardano-node: +0h00m -> +0h59m on Remote-2 [P1 X 59m (raw 120m · X 0.49x)] [critical]
-- flagship-apps/flagship:hscolour: +0h19m -> +0h42m on Local-1 [P1 M 23m (raw 35m · M 0.64x)]
+- flagship-apps/flagship:hscolour: +0h20m -> +0h43m on Local-1 [P1 M 23m (raw 35m · M 0.67x)]
 - flagship-apps/flagship:simplex-chat: +0h44m -> +1h43m on Remote-1 [P1 X 59m (raw 120m · X 0.49x)] [critical]
 - flagship-apps/flagship:cabal-install: +0h59m -> +1h43m on Remote-2 [P1 X 44m (raw 90m · X 0.49x)]
 - flagship-apps/flagship:pandoc: +1h43m -> +2h27m on Remote-1 [P1 X 44m (raw 90m · X 0.49x)]
 - flagship-apps/flagship:ShellCheck: +1h43m -> +2h12m on Remote-2 [P1 X 29m (raw 60m · X 0.49x)]
 - flagship-apps/flagship:ghcup: +2h12m -> +2h41m on Remote-2 [P1 X 29m (raw 60m · X 0.49x)]
-- release-distribution/dist-live-signed-release-cut: +2h41m -> +3h20m on Local-1 [P2 M 39m (raw 60m · M 0.64x)] [critical]
+- release-distribution/dist-live-signed-release-cut: +2h41m -> +3h21m on Local-1 [P2 M 40m (raw 60m · M 0.67x)] [critical]
 
 ## Recent master Landings
 
+- `26bb3a928` 2026-11-29 17:47 [PIXEL] docs(rca): forensic RCA of stock (134 FAIL) & stock-stable-ghc (723 FAIL) validation testsuite failures (zero Hadrian)
+- `ed7855449` 2026-11-29 17:43 [GEN] project-dashboard: give 1-3 bar crown stars 0/45/90deg air (r=13) and counter-scale rect rx on X-zoom so rounded corners stay circular
+- `b2c895799` 2026-11-29 17:25 [MULTIBACKEND] wasmgc: lifted-representation push (generic closure sort + constructor completion + void dummy word + 64-bit rows) + triad
+- `1c77133c3` 2026-11-29 17:13 [MULTIBACKEND] Batch 77 Slot 6 (mstg-multibackend P1 mb-llvm): LLVM Phase-B 35 push triad
+- `2a0cb01ee` 2026-11-29 17:09 [PERF] fix(bench): equalize cold page-cache priming, GM-consistent cold ms, rescale Tier 2
 - `8c0d8b721` 2026-11-29 16:56 [PIXEL] testsuite-pixel: ingest temurin-jar opt, graal-jar opt, and graal-jar O2 (14 runs)
 - `81fd75d79` 2026-11-29 16:51 [GEN] project-dashboard: move gantt-bar-crown CSS var() into inner style so 1-3 corner stars render + add Delete Hadrian to TODO.md
 - `f559fb605` 2026-11-29 16:28 [PIXEL] testsuite-pixel: clean opt/O2 upstream runtests ingestion via --source-way
@@ -277,11 +282,6 @@ Estimate calibration: 0.68x median actual/est over 208 samples (MAE 21.5m); cali
 - `bf7d771ed` 2026-11-29 11:23 [GEN] Lane 65: hollow dots + why-not hover tooltips for failed/unqualified backend cells
 - `6087d4789` 2026-11-29 11:42 [GEN] docs(ghc-ng): title Moritz's GHC-NG Technical Manual (MoGGT manual) + 2-row compact numbered registry
 - `f2e94ab5b` 2026-11-29 11:40 [PIXEL] testsuite-pixel: ingest darwin-4 temurin-jar and graal-jar normal (upstream runtests.py)
-- `18d7d0427` 2026-11-29 11:21 [GEN] project-dashboard: Lane 63 Gantt idle-gap compression, DEP_GATED connectors, and estimation-accuracy SVG stars
-- `ef395496f` 2026-11-29 10:22 [MULTIBACKEND] Batch 76 Slot 7A (aot-warmup-ffi): FFI downcall/upcall warmup training in AotWarmupMain
-- `380db5877` 2026-11-29 10:25 [PIXEL] Batch 76 Slot 6 (ncg-armv6-32bit): ARMv6 hard-float image-writer depth + cross testsuite execution
-- `df3d3c563` 2026-11-29 10:16 [PIXEL] testsuite-pixel: JUnit ANSI control-byte sanitization for temurin-jar ingest
-- `90c1a0a2a` 2026-11-29 10:44 [GEN] docs: Pass-4 editorial polish with clickable footnotes and zero process jargon
 
 ## Remote Hosts
 
