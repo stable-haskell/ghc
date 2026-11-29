@@ -5018,10 +5018,11 @@ tr:last-child td { border-bottom: 0; }
 .dot.r { background: var(--accent-blocked); } .dot.s { background: var(--text-muted); }
 .dot.v { background: var(--accent-isolated); }
 /* Note [Remote Build Queue panel]: compact live queue beside the remote-host
-   cards. ``.remote-grid`` holds one ``.remote-card`` per host (each carrying
-   ``data-remote-host`` so the live cockpit client can patch host status and
-   the queue panel in place over SSE with zero full-page flicker). The queue
-   pills reuse the shared ``.pill`` tokens; no new accent colors. */
+   cards. ``.remote-grid`` holds one ``.remote-card`` per host and a status
+   table repeats each host as a row (both carrying ``data-remote-host`` so
+   the live cockpit client can patch host status and the queue panel in
+   place over SSE with zero full-page flicker). The queue pills reuse the
+   shared ``.pill`` tokens; no new accent colors. */
 .remote-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));
   gap: 8px; margin: 8px 0 4px; }
 .remote-card { border: 1px solid var(--border-hairline); border-radius: 8px;
@@ -5263,10 +5264,8 @@ footer { margin-top: 26px; color: var(--text-muted); font-size: 12px; }
 
 JS = """var root=document.documentElement;
 function theme(){var s=null;try{s=localStorage.getItem('ghc_jvm_theme')}catch(e){}
-if(!s){s=(window.matchMedia&&matchMedia('(prefers-color-scheme: dark)').matches)?'dark':'light'}
-root.setAttribute('data-theme',s==='dark'?'dark':'light')}
-function toggle(){var d=root.getAttribute('data-theme')==='dark'?'light':'dark';
-root.setAttribute('data-theme',d);try{localStorage.setItem('ghc_jvm_theme',d)}catch(e){}}
+if(!s)s=(window.matchMedia&&matchMedia('(prefers-color-scheme: dark)').matches)?'dark':'light';root.setAttribute('data-theme',s==='dark'?'dark':'light')}
+function toggle(){var d=root.getAttribute('data-theme')==='dark'?'light':'dark';root.setAttribute('data-theme',d);try{localStorage.setItem('ghc_jvm_theme',d)}catch(e){}}
 theme();
 var cur='all',q='';
 function vis(r){var st=r.getAttribute('data-status'),e=parseFloat(r.getAttribute('data-eng')),
@@ -5286,11 +5285,7 @@ b.addEventListener('click',function(){cur=b.getAttribute('data-f');apply()})});
 var si=document.getElementById('q');if(si){si.addEventListener('input',function(){
 q=si.value.toLowerCase();apply()})}apply();
 var dagMode='tracks';
-function setDag(m){dagMode=m;
-document.getElementById('dag-tracks').style.display=m==='tracks'?'':'none';
-document.getElementById('dag-slices').style.display=m==='slices'?'':'none';
-document.querySelectorAll('.dag-toggle button').forEach(function(b){
-b.classList.toggle('on',b.getAttribute('data-dag')===m)})}
+function setDag(m){dagMode=m;document.getElementById('dag-tracks').style.display=m==='tracks'?'':'none';document.getElementById('dag-slices').style.display=m==='slices'?'':'none';document.querySelectorAll('.dag-toggle button').forEach(function(b){b.classList.toggle('on',b.getAttribute('data-dag')===m)})}
 document.querySelectorAll('.dag-toggle button').forEach(function(b){
 b.addEventListener('click',function(){setDag(b.getAttribute('data-dag'))})});
 function dagKeep(n){var k={};k[n.getAttribute('data-id')]=1;
@@ -5315,8 +5310,7 @@ document.querySelectorAll('#dag-'+dagMode+' .down').forEach(function(m){m.classL
 n.addEventListener('click',function(){var t=document.getElementById('track-'+n.getAttribute('data-id'));
 if(t){t.open=true;t.scrollIntoView({behavior:'smooth',block:'start'})}})});
 var hmTip=document.getElementById('hm-tip');
-function hmShow(t,x,y){if(!hmTip||!t)return;hmTip.textContent=t;hmTip.style.display='block';
-hmTip.style.left=(x+12)+'px';hmTip.style.top=(y+12)+'px'}
+function hmShow(t,x,y){if(!hmTip||!t)return;hmTip.textContent=t;hmTip.style.display='block';hmTip.style.left=(x+12)+'px';hmTip.style.top=(y+12)+'px'}
 function hmHide(){if(hmTip)hmTip.style.display='none'}
 document.querySelectorAll('.hm-cell,.hm-bar').forEach(function(el){
 el.addEventListener('mouseenter',function(e){hmShow(el.getAttribute('data-tip'),e.clientX,e.clientY)});
@@ -5341,8 +5335,7 @@ function lrOn(){try{return sessionStorage.getItem('gantt-live')==='1'}catch(e){r
 if(lr){if(lrOn()){lr.classList.add('on');lr.setAttribute('aria-pressed','true');setTimeout(function(){location.reload()},60000)}lr.addEventListener('click',function(){var n=!lrOn();try{sessionStorage.setItem('gantt-live',n?'1':'0')}catch(e){}if(n)location.reload();else{lr.classList.remove('on');lr.setAttribute('aria-pressed','false')}})}
 function centerNow(){document.querySelectorAll('.gantt-scroll-viewport').forEach(function(s){try{var n=s.querySelector('.gantt-now');if(n&&!s.dataset.sc){s.dataset.sc='1';s.scrollLeft=Math.max(0,parseFloat(n.getAttribute('x1'))-s.clientWidth*0.5)}}catch(e){}})}centerNow();document.addEventListener('DOMContentLoaded',centerNow);
 var ganttZoom=1.0,ganttZoomMin=0.25,ganttZoomMax=8.0,ganttLastScale=0;function ganttActiveScroll(){var t=document.getElementById('gantt-track'),l=document.getElementById('gantt-lane');if(t&&t.style.display!=='none')return t.querySelector('.gantt-scroll-viewport');if(l&&l.style.display!=='none')return l.querySelector('.gantt-scroll-viewport');return (t&&t.querySelector('.gantt-scroll-viewport'))||(l&&l.querySelector('.gantt-scroll-viewport'))}function ganttApplyZoom(){var lb=document.getElementById('ganttZoomLabel');if(lb)lb.textContent=ganttZoom.toFixed(1)+'x';document.querySelectorAll('#gantt-lane .gantt-timeline-svg,#gantt-track .gantt-timeline-svg').forEach(function(sv){var b=parseFloat(sv.dataset.baseW||'0'),h=parseFloat(sv.dataset.baseH||'0');if(!(b>0)){b=parseFloat(sv.getAttribute('width'))||0;sv.dataset.baseW=String(b)}if(!(h>0)){h=parseFloat(sv.getAttribute('height'))||0;sv.dataset.baseH=String(h)}if(b>0&&h>0){sv.setAttribute('preserveAspectRatio','none');var w=Math.max(1,Math.round(b*ganttZoom));sv.style.width=w+'px';sv.style.minWidth=w+'px';sv.style.height=h+'px';sv.style.setProperty('--gantt-inv-x',String(1/ganttZoom));sv.querySelectorAll('rect.gantt-bar,rect.gantt-flight-stripes,clipPath rect').forEach(function(rc){var br=parseFloat(rc.dataset.baseRx||'0');if(!(br>0)){br=parseFloat(rc.getAttribute('rx'))||4;rc.dataset.baseRx=String(br)}rc.setAttribute('rx',(br/ganttZoom).toFixed(2));rc.setAttribute('ry',String(br))})}});try{ganttThinTicks()}catch(e){}}function ganttThinTicks(){try{document.querySelectorAll('#gantt-lane .gantt-timeline-svg,#gantt-track .gantt-timeline-svg').forEach(function(sv){var ticks=sv.querySelectorAll('.gantt-xtick');if(!ticks.length)return;var z=ganttZoom;var nowEl=sv.querySelector('.gantt-now');var nowX=nowEl?parseFloat(nowEl.getAttribute('x1')):NaN;var last=-1e15;for(var i=0;i<ticks.length;i++){var t=ticks[i];var x=parseFloat(t.getAttribute('data-x'));if(!isFinite(x))continue;var first=(i===0);var isNow=isFinite(nowX)&&Math.abs(x-nowX)<1.0;var show=first;if(!show){if(isNow){show=((x-last)*z>=8)}else{show=((x-last)*z>=56)}}t.style.display=show?'':'none';if(show)last=x}})}catch(e){}}function applyScale(s){if(typeof s==='number'&&isFinite(s)){ganttZoom=Math.min(ganttZoomMax,Math.max(ganttZoomMin,s));ganttApplyZoom()}}function ganttZoomAt(f,cx,sc){sc=sc||ganttActiveScroll();if(!sc)return;var old=sc.scrollWidth,nz=Math.min(ganttZoomMax,Math.max(ganttZoomMin,ganttZoom*f));if(nz===ganttZoom)return;var r=sc.getBoundingClientRect(),px=(cx==null?r.left+r.width/2:cx),fr=old>0?(px-r.left+sc.scrollLeft)/old:0;ganttZoom=nz;ganttApplyZoom();try{sc.scrollLeft=Math.max(0,fr*sc.scrollWidth-(px-r.left))}catch(e){}}function ganttZoomOut(){ganttZoomAt(1/1.35)}function ganttZoomIn(){ganttZoomAt(1.35)}function ganttZoomFit(){var sc=ganttActiveScroll();if(!sc)return;var sv=sc.querySelector('.gantt-timeline-svg'),b=sv?parseFloat(sv.dataset.baseW||sv.getAttribute('width'))||0:0;if(b>0&&sc.clientWidth>0)ganttZoom=Math.min(ganttZoomMax,Math.max(ganttZoomMin,sc.clientWidth/b));else ganttZoom=1.0;ganttApplyZoom();try{var n=sc.querySelector('.gantt-now');if(n)sc.scrollLeft=Math.max(0,parseFloat(n.getAttribute('x1'))*ganttZoom-sc.clientWidth*0.5)}catch(e){}}var ganttZoomOutEl=document.getElementById('ganttZoomOut'),ganttZoomInEl=document.getElementById('ganttZoomIn'),ganttZoomFitEl=document.getElementById('ganttZoomFit');if(ganttZoomOutEl)ganttZoomOutEl.addEventListener('click',ganttZoomOut);if(ganttZoomInEl)ganttZoomInEl.addEventListener('click',ganttZoomIn);if(ganttZoomFitEl)ganttZoomFitEl.addEventListener('click',ganttZoomFit);document.querySelectorAll('.gantt-scroll-viewport').forEach(function(sc){sc.addEventListener('wheel',function(e){if(!e.ctrlKey)return;e.preventDefault();ganttZoomAt(Math.exp(-e.deltaY*0.008),e.clientX,sc)},{passive:false});sc.addEventListener('gesturestart',function(e){e.preventDefault();ganttLastScale=0},{passive:false});sc.addEventListener('gesturechange',function(e){e.preventDefault();if(e.scale>0){if(ganttLastScale>0)ganttZoomAt(e.scale/ganttLastScale,e.clientX,sc);ganttLastScale=e.scale}},{passive:false});sc.addEventListener('gestureend',function(e){if(e)e.preventDefault();ganttLastScale=0},{passive:false})});ganttApplyZoom();
-var todoMsFilter='all';
-function todoMsApplyFilter(){var tb=document.getElementById('open-todos-body');if(!tb)return;tb.querySelectorAll('tr[data-ms]').forEach(function(r){var ms=r.getAttribute('data-ms');r.style.display=(todoMsFilter==='all'||ms===todoMsFilter)?'':'none'})}
+var todoMsFilter='all';function todoMsApplyFilter(){var tb=document.getElementById('open-todos-body');if(!tb)return;tb.querySelectorAll('tr[data-ms]').forEach(function(r){var ms=r.getAttribute('data-ms');r.style.display=(todoMsFilter==='all'||ms===todoMsFilter)?'':'none'})}
 document.querySelectorAll('.todo-ms-filters button[data-ms-filter]').forEach(function(b){b.addEventListener('click',function(){todoMsFilter=b.getAttribute('data-ms-filter');document.querySelectorAll('.todo-ms-filters button').forEach(function(x){x.classList.toggle('on',x===b)});todoMsApplyFilter()})});
 document.querySelectorAll('.todo-ms-input').forEach(function(el){function send(){try{if(document.documentElement.getAttribute('data-live')!=='1')return;var ms=el.value.trim();var ln=parseInt(el.getAttribute('data-todo-line'),10)||0;fetch('/api/todo/milestone',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({line:ln,title:el.getAttribute('data-todo-title')||'',milestone:ms})}).then(function(r){if(r.ok){location.reload()}})}catch(e){}}el.addEventListener('change',send);el.addEventListener('keydown',function(e){if(e&&e.key==='Enter'){e.preventDefault();send()}})});"""
 
@@ -5738,6 +5731,7 @@ def render_worktrees(ctx: dict) -> str:
         if rows else '<p class="k-sub">No worktrees reported.</p>')
     hosts = []
     cards = []
+    host_rows = []
     for h in ctx["remotes"]["hosts"]:
         raw_state = str(h.get("state", ""))
         state = _esc(raw_state)
@@ -5759,13 +5753,28 @@ def render_worktrees(ctx: dict) -> str:
             f"<span class=\"remote-state-pill pill {pcls}\">"
             f"<span class=\"dot {dot}\"></span>{state}</span>"
             f"<div class=\"remote-detail mono\">{detail_esc}{prog}</div></div>")
+        # Note [Remote-host table rows]: each host renders twice — once as a
+        # glanceable card above and once as a row below — so the live cockpit
+        # client (``patchRemotes`` over ``[data-remote-host]``) and the
+        # queue-panel triad each have a card AND a table-row hook carrying
+        # the same ``.remote-state-pill`` / ``.remote-detail`` patch points.
+        host_rows.append(
+            f"<tr data-remote-host=\"{host_esc}\">"
+            f"<td class=\"mono\">{host_esc}</td>"
+            f"<td><span class=\"remote-state-pill pill {pcls}\">"
+            f"<span class=\"dot {dot}\"></span>{state}</span></td>"
+            f"<td class=\"remote-detail mono\">{detail_esc}{prog}</td></tr>")
     host_cards = '<div class="remote-grid">' + "".join(cards) + "</div>"
+    host_table = (
+        "<table><thead><tr><th>Host</th><th>State</th><th>Detail</th>"
+        "</tr></thead><tbody>" + "".join(host_rows) + "</tbody></table>")
     probed = "live probed" if ctx["remotes"]["probed"] else "cached snapshot"
     queue = ctx.get("queue") if isinstance(ctx, dict) else None
     queue_panel = render_queue_panel(
         queue if isinstance(queue, dict) else {})
     return (
         f'<h3 class="block">Remote Hosts &middot; {probed}</h3>{host_cards}'
+        f'{host_table}'
         f'{queue_panel}'
         f'<h3 class="block">Local Worktrees and Rolling Muse Queue</h3>{table}')
 

@@ -343,19 +343,24 @@ def theme_toggle_js() -> str:
     guarded so a ``SecurityError`` degrades to an unthemed page, never a
     thrown exception.
     """
+    # ``d`` aliases ``document.documentElement`` (5 uses -> 1) to stay under
+    # the 600-byte compactness contract (See CockpitChromePositiveTest);
+    # behavior is identical. The one longhand ``dataset.theme`` write in
+    # ``set()`` is kept so the ``document.documentElement.dataset.theme``
+    # token the contract pins stays literally present.
     return (
-        '(function(){try{if(location.protocol!=="file:")'
-        'document.documentElement.setAttribute("data-live","1")}'
+        '(function(){var d=document.documentElement;'
+        'try{if(location.protocol!=="file:")d.setAttribute("data-live","1")}'
         'catch(e){}'
         'var b=document.getElementById("themeBtn");'
         'function get(){try{return localStorage.getItem("ghc_jvm_theme")}'
         "catch(e){return null}}"
         "function set(t){document.documentElement.dataset.theme=t;"
-        'try{document.documentElement.setAttribute("data-theme",t)}'
+        'try{d.setAttribute("data-theme",t)}'
         "catch(e){}}"
         "var s=get();if(s){set(s)}if(b){b.addEventListener(\"click\","
-        "function(){var c=document.documentElement.dataset.theme||"
-        'document.documentElement.getAttribute("data-theme");'
+        "function(){var c=d.dataset.theme||"
+        'd.getAttribute("data-theme");'
         'var n=c==="dark"?"light":"dark";set(n);'
         'try{localStorage.setItem("ghc_jvm_theme",n)}catch(e){}})}})();'
     )
