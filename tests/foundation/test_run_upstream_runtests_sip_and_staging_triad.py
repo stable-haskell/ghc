@@ -32,8 +32,10 @@ redirect, and the settings-baked ``unlit`` gap (d3-stock-normal,
   default ``--rootdir`` under the staged top (every test had
   framework-failed with ``PermissionError`` on ``*.run``); a missing
   settings-baked ``../bin/unlit`` warns once up front naming both
-  paths (13 opaque ``.lhs`` failures: GHC 9.14 honors only its
-  settings file, no ``-pgm``/env/``PATH`` override exists);
+  paths and -- when a companion resolves -- is closed with ``-pgmL``
+  (13 opaque ``.lhs`` failures: GHC 9.14 defaults to its settings
+  file, whose ``-pgmL`` per-invocation override also drives
+  ``runUnlit``);
 * positive (``+``): explicit ``--runghc`` wins, the sibling beats a
   stale ``$RUNGHC`` (warns), a good ``$RUNGHC`` is honored, a present
   baked ``unlit`` stays quiet, out-of-tree ``--rootdir`` passes
@@ -810,12 +812,280 @@ class RunghcRootdirRegressionTest(unittest.TestCase):
       ``--top`` but left the default ``--rootdir`` in the store.  Now
       the default selection runs from the staged copy.
     * 13 opaque ``.lhs`` failures (``barton-mangler-bug``,
-      ``cabal01/03/04`` via ``Setup.lhs``, ...): GHC honors only its
-      settings-baked ``../bin/unlit`` (no ``-pgm``/env/``PATH``
-      override exists in pinned 9.14), so the runner now warns once up
-      front instead of leaving the gap silent -- fail-open, the tests
-      still run and fail loudly.
+      ``cabal01/03/04`` via ``Setup.lhs``, ...): GHC defaults to its
+      settings-baked ``../bin/unlit`` (no env/``PATH`` override
+      exists in pinned 9.14), but ``-pgmL`` overrides it per
+      invocation (``Session.hs`` ``pgmL`` flag -> ``toolSettings_pgm_L``,
+      ``SysTools/Tasks.runUnlit`` execs ``pgm_L``), so the runner now
+      warns once up front AND injects ``-pgmL`` when a companion
+      resolves -- fail-open, the tests still run and fail loudly when
+      none does.
     """
+
+class UnlitPgmLRegressionTest(unittest.TestCase):
+    """Regression: the oracle-shaped ``.lhs`` gap now closes via ``-pgmL``.
+
+    Before: an oracle-shaped ``bin/`` (only ``ghc``) left the
+    settings-baked ``../bin/unlit`` missing, and the runner only
+    warned -- every ``.lhs`` test (``cabal01/03/04`` via
+    ``Setup.lhs``, ``barton-mangler-bug``, ...) still died with
+    ``could not execute: .../bin/unlit`` even when a same-toolchain
+    companion sat in the oracle host bindir.  Now the resolved
+    companion reaches both the driver (``always_flags``) and make
+    recipes (``$EXTRA_HC_OPTS``).
+    """
+
+    def test_gap_with_host_companion_yields_attached_flag(self):
+        # The exact failing-first layout: ``bin/`` ships only
+        # ``ghc`` (baked ``../bin/unlit`` missing) while the oracle
+        # host bindir carries the same-toolchain companion.
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            hc, libdir = _mk_oracle_tree(root)
+            companion = str(root / "oracle" / "e4-host-ghc"
+                            / "bin" / "unlit")
+            with mock.patch.dict(os.environ, _clear_tool_env(), clear=True):
+                resolved = runner.resolve_tool(
+                    "unlit", hc,
+                    str(root / "oracle" / "e4-host-ghc" / "bin"
+                        / "ghc-pkg"), None)
+                self.assertEqual(resolved, companion)
+                self.assertEqual(runner.unlit_pgm_flag(libdir, resolved),
+                                 "-pgmL" + companion)
+
+    def test_dry_run_argv_carries_pgml_override(self):
+        # End to end through ``main --dry-run``: the driver ``-e``
+        # channel carries the override.
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            src = _fake_tree(root)
+            hc, libdir = _mk_oracle_tree(root)
+            companion = str(root / "oracle" / "e4-host-ghc"
+                            / "bin" / "unlit")
+            saved = _mock_probe_fns()
+            runner.probe_compiler = (
+                lambda h: dict(_FACTS, libdir=libdir))
+            runner.resolve_ghc_pkg = (
+                lambda h, explicit, target=None, libdir="": str(
+                    root / "oracle" / "e4-host-ghc" / "bin" / "ghc-pkg"))
+            runner.resolve_timeout_prog = (
+                lambda explicit, ghc_src, top, python: "/tmp/fake-timeout")
+            runner.have_fast_bignum = lambda ghc_pkg, libdir: False
+            runner.have_gdb_readelf = lambda: (False, False)
+            try:
+                with mock.patch.dict(os.environ, _clear_tool_env(),
+                                     clear=True):
+                    buf = io.StringIO()
+                    with redirect_stdout(buf):
+                        rc = runner.main([
+                            "--ghc-src", str(src), "--hc", hc,
+                            "--way", "normal", "--only", "cabal01",
+                            "--junit", str(root / "j.xml"),
+                            "--summary-file", str(root / "s.txt"),
+                            "--dry-run"])
+                    self.assertEqual(rc, 0)
+            finally:
+                _restore_mock_main(saved)
+            self.assertIn("-pgmL" + companion, buf.getvalue())
+
+    def test_main_child_env_pins_nonsip_make_shell_and_extra_opts(self):
+        # The stale ``stock normal`` run (pre-SIP-fix runner) drove
+        # every makefile test (``cabal01/03/04``,
+        # ``plugins-external``, ``test-late-plugin``, ``recompPkgLink``)
+        # under Apple ``/usr/bin/make`` + ``/bin/sh`` with no
+        # ``EXTRA_HC_OPTS``.  Now the driver child env carries the
+        # non-SIP tools and the ``-pgmL`` override together.
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            src = _fake_tree(root)
+            hc, libdir = _mk_oracle_tree(root)
+            companion = str(root / "oracle" / "e4-host-ghc"
+                            / "bin" / "unlit")
+            nixbin = root / "nixbin"
+            nixbin.mkdir()
+            _exe(nixbin / "gmake")
+            _exe(nixbin / "bash")
+            saved = _mock_probe_fns()
+            runner.probe_compiler = (
+                lambda h: dict(_FACTS, libdir=libdir))
+            runner.resolve_ghc_pkg = (
+                lambda h, explicit, target=None, libdir="": str(
+                    root / "oracle" / "e4-host-ghc" / "bin" / "ghc-pkg"))
+            runner.resolve_timeout_prog = (
+                lambda explicit, ghc_src, top, python: "/tmp/fake-timeout")
+            runner.have_fast_bignum = lambda ghc_pkg, libdir: False
+            runner.have_gdb_readelf = lambda: (False, False)
+            seen = {}
+
+            def _fake_run(argv, env=None, check=False):
+                seen["env"] = dict(env or {})
+                seen["argv"] = list(argv)
+
+                class _Proc:
+                    returncode = 0
+                return _Proc()
+
+            runner.subprocess.run = _fake_run
+            try:
+                env = _clear_tool_env()
+                env["PATH"] = "/usr/bin:/bin:%s" % nixbin
+                with mock.patch.object(sys, "platform", "darwin"):
+                    with mock.patch.dict(os.environ, env, clear=True):
+                        rc = runner.main([
+                            "--ghc-src", str(src), "--hc", hc,
+                            "--way", "normal", "--only", "cabal01",
+                            "--junit", str(root / "j.xml"),
+                            "--summary-file", str(root / "s.txt")])
+                self.assertEqual(rc, 0)
+            finally:
+                _restore_mock_main(saved)
+            self.assertEqual(seen["env"].get("MAKE"), str(nixbin / "gmake"))
+            self.assertEqual(seen["env"].get("SHELL"), str(nixbin / "bash"))
+            self.assertIn("-pgmL" + companion,
+                          seen["env"].get("EXTRA_HC_OPTS", ""))
+
+
+class UnlitPgmLPositiveTest(unittest.TestCase):
+    """Positive (``+``): valid boundary behavior keeps working."""
+
+    def test_baked_unlit_present_stays_quiet(self):
+        # No gap: a compiler shipping its own ``../bin/unlit``
+        # needs no override.
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            libdir = root / "lib"
+            libdir.mkdir(parents=True)
+            (root / "bin").mkdir(parents=True)
+            _exe(root / "bin" / "unlit")
+            companion = root / "other-unlit"
+            _exe(companion)
+            self.assertEqual(
+                runner.unlit_pgm_flag(str(libdir), str(companion)), "")
+
+    def test_no_libdir_stays_empty(self):
+        # Jar-backend adapter runs carry no libdir: no baked path,
+        # no gap, no flag.
+        self.assertEqual(runner.unlit_pgm_flag("", "/tmp/unlit"), "")
+
+    def test_launcher_extra_opts_preserved_and_extended(self):
+        # A launcher-provided ``$EXTRA_HC_OPTS`` survives and gains
+        # the override appended (driver ``always_flags`` and sub-make
+        # ``TEST_HC_OPTS`` stay consistent).
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            src = _fake_tree(root)
+            hc, libdir = _mk_oracle_tree(root)
+            companion = str(root / "oracle" / "e4-host-ghc"
+                            / "bin" / "unlit")
+            saved = _mock_probe_fns()
+            runner.probe_compiler = (
+                lambda h: dict(_FACTS, libdir=libdir))
+            runner.resolve_ghc_pkg = (
+                lambda h, explicit, target=None, libdir="": str(
+                    root / "oracle" / "e4-host-ghc" / "bin" / "ghc-pkg"))
+            runner.resolve_timeout_prog = (
+                lambda explicit, ghc_src, top, python: "/tmp/fake-timeout")
+            runner.have_fast_bignum = lambda ghc_pkg, libdir: False
+            runner.have_gdb_readelf = lambda: (False, False)
+            seen = {}
+
+            def _fake_run(argv, env=None, check=False):
+                seen["env"] = dict(env or {})
+
+                class _Proc:
+                    returncode = 0
+                return _Proc()
+
+            runner.subprocess.run = _fake_run
+            try:
+                env = _clear_tool_env()
+                env["EXTRA_HC_OPTS"] = "-foo"
+                with mock.patch.dict(os.environ, env, clear=True):
+                    rc = runner.main([
+                        "--ghc-src", str(src), "--hc", hc,
+                        "--way", "normal", "--only", "cabal01",
+                        "--junit", str(root / "j.xml"),
+                        "--summary-file", str(root / "s.txt")])
+                self.assertEqual(rc, 0)
+            finally:
+                _restore_mock_main(saved)
+            extra = seen["env"].get("EXTRA_HC_OPTS", "")
+            self.assertTrue(extra.startswith("-foo"), extra)
+            self.assertIn("-pgmL" + companion, extra)
+
+
+class UnlitPgmLNegativeTest(unittest.TestCase):
+    """Negative (``-``): open gaps fail open, never miscompiled."""
+
+    def test_gap_without_companion_stays_empty(self):
+        # Refusal by omission: gap open and nothing resolved -- the
+        # ``.lhs`` tests run and fail loudly, never under a
+        # substituted preprocessor.
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            _, libdir = _mk_oracle_tree(root)
+            with mock.patch.dict(os.environ, _clear_tool_env(), clear=True):
+                with mock.patch.object(runner, "_NIX_TOOL_DIRS", ()):
+                    self.assertEqual(runner.unlit_pgm_flag(libdir, ""), "")
+                    self.assertTrue(
+                        runner.maybe_warn_unlit_gap(
+                            "/tmp/fake-hc", libdir, ""))
+
+    def test_whitespace_path_refused_fail_open(self):
+        # A spaced companion path cannot survive the driver ``-e``
+        # split or make word-splitting: warn and emit nothing.
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            _, libdir = _mk_oracle_tree(root)
+            spaced = str(root / "has space" / "unlit")
+            err = io.StringIO()
+            with redirect_stderr(err):
+                got = runner.unlit_pgm_flag(libdir, spaced)
+            self.assertEqual(got, "")
+            self.assertIn("-pgmL", err.getvalue())
+
+    def test_main_without_companion_exports_no_extra_opts(self):
+        # End to end: no companion, no ``EXTRA_HC_OPTS`` override
+        # (and the gap warning still fires exactly once).
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            src = _fake_tree(root)
+            hc, _ = _mk_oracle_tree(root, with_stage2_runghc=False)
+            # No companion anywhere: drop the host-bindir unlit too.
+            (root / "oracle" / "e4-host-ghc" / "bin"
+             / "unlit").unlink()
+            saved = _mock_probe_fns()
+            _install_mock_main(ghc_pkg=str(
+                root / "oracle" / "e4-host-ghc" / "bin" / "ghc-pkg"))
+            seen = {}
+
+            def _fake_run(argv, env=None, check=False):
+                seen["env"] = dict(env or {})
+                seen["argv"] = list(argv)
+
+                class _Proc:
+                    returncode = 0
+                return _Proc()
+
+            runner.subprocess.run = _fake_run
+            try:
+                with mock.patch.dict(os.environ, _clear_tool_env(),
+                                     clear=True):
+                    with mock.patch.object(runner, "_NIX_TOOL_DIRS", ()):
+                        err = io.StringIO()
+                        with redirect_stderr(err):
+                            rc = runner.main([
+                                "--ghc-src", str(src), "--hc", hc,
+                                "--way", "normal", "--only", "cabal01",
+                                "--junit", str(root / "j.xml"),
+                                "--summary-file", str(root / "s.txt")])
+                        self.assertEqual(rc, 0)
+            finally:
+                _restore_mock_main(saved)
+            self.assertNotIn("-pgmL", " ".join(seen["argv"]))
+            self.assertNotIn("-pgmL",
+                             seen["env"].get("EXTRA_HC_OPTS", ""))
+            self.assertIn("unlit", err.getvalue())
 
     def test_runghc_resolves_from_oracle_stage2(self):
         # Before: no ``resolve_runghc`` existed and ``RUNGHC`` never

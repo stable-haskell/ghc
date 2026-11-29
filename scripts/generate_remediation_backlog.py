@@ -67,6 +67,45 @@ _EMOJI_RE = re.compile(
     "[\U0001F000-\U0001FAFF\u2600-\u27BF\u2B00-\u2BFF\uFE0F]"
 )
 
+# Note [Checkout-independent provenance]
+# ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+# ``generated_from`` used to record the absolute ``--testsuite``/``--perf``
+# paths verbatim, so every committed output baked in the generating
+# checkout's prefix (``/Users/angerman/...``) and ``--check`` (byte
+# comparison against a fresh build) failed on any other checkout
+# (observed on remote ``darwin-5``: ``/private/tmp/jvm-ghc-pixel/...``
+# vs ``/Users/angerman/...``). Provenance paths now render through
+# :func:`_repo_rel` (repo-relative inside this checkout, anchored
+# ``docs/reports/<file>`` for any other ``*/docs/reports/<file>``,
+# absolute otherwise), and :func:`run_check` normalizes both sides the
+# same way, so committed outputs verify anywhere. Never weaken this to
+# an exact-absolute comparison again.
+_DOCS_REPORTS_RE = re.compile(
+    r"[\w\-./+~]*?docs/reports/([\w\-.]+)"
+)
+
+
+def _repo_rel(path: object) -> str:
+    """Checkout-independent display form of a provenance path."""
+    text = str(path)
+    try:
+        return str(Path(text).resolve().relative_to(REPO))
+    except (OSError, ValueError):
+        pass
+    parts = Path(text).parts
+    if (
+        len(parts) >= 3
+        and parts[-3] == "docs"
+        and parts[-2] == "reports"
+    ):
+        return "docs/reports/" + parts[-1]
+    return text
+
+
+def _normalize_report_paths(text: str) -> str:
+    """Anchor every ``*/docs/reports/<file>`` token to repo-relative."""
+    return _DOCS_REPORTS_RE.sub(r"docs/reports/\1", text)
+
 
 class BacklogError(ValueError):
     """A corrupt input store or a failed gate (fails closed)."""
@@ -706,8 +745,10 @@ def build_backlog(
     return {
         "schema_version": SCHEMA_VERSION,
         "generated_from": {
-            "testsuite_store": str(testsuite_path),
-            "perf_history": str(perf_path),
+            # See Note [Checkout-independent provenance]: never record
+            # the raw checkout prefix again.
+            "testsuite_store": _repo_rel(testsuite_path),
+            "perf_history": _repo_rel(perf_path),
             "stock_run_id": ts_meta["stock_run_id"],
             "facets": ts_meta["facets"],
             "prev_snapshot": perf_meta["prev_snapshot"],
@@ -883,10 +924,20 @@ def run_check(
     except ValueError as exc:
         _fail(f"committed backlog JSON is corrupt: {exc}")
     validate_backlog(committed)
+    # See Note [Checkout-independent provenance]: committed outputs may
+    # carry a previous checkout's absolute provenance prefix; normalize
+    # both sides to the anchored form before comparing.
+    gen = committed.get("generated_from")
+    if isinstance(gen, dict):
+        for key in ("testsuite_store", "perf_history"):
+            if key in gen:
+                gen[key] = _normalize_report_paths(str(gen[key]))
+    committed_json = render_json(committed)
+    committed_md = _normalize_report_paths(committed_md)
     fresh = build_backlog(testsuite_path, perf_path)
     if render_json(fresh) != committed_json:
         _fail("committed remediation-backlog.json differs from fresh build")
-    if render_markdown(fresh) != committed_md:
+    if _normalize_report_paths(render_markdown(fresh)) != committed_md:
         _fail("committed REMEDIATION-BACKLOG.md differs from fresh build")
     for blob, name in ((committed_json, "json"), (committed_md, "md")):
         if _EMOJI_RE.search(blob):

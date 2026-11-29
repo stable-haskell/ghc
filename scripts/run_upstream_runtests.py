@@ -1200,11 +1200,15 @@ def settings_unlit_path(libdir):
     Pinned GHC 9.14 reads ``("unlit command", "$topdir/../bin/unlit")``
     from its installed ``settings`` file
     (``compiler/GHC/Settings/IO.hs`` ``getToolSetting "unlit command"``,
-    expanded against the libdir): there is no ``sPgm_unlit``
-    (``compiler/GHC/Settings.hs`` has no unlit program field, so no
-    ``-pgm`` flag exists), no env override, and no ``PATH`` fallback.
-    The compiler honors exactly this path, so a relocatable bindist
-    whose ``bin/`` ships no ``unlit`` fails every ``.lhs`` test with
+    expanded against the libdir).  That baked default is overridable
+    per invocation with ``-pgmL`` (verified: ``compiler/GHC/Driver/
+    Session.hs`` ``pgmL`` flag writes ``toolSettings_pgm_L``,
+    ``GHC.SysTools.Tasks.runUnlit`` execs ``pgm_L``,
+    ``docs/users_guide/phases.rst`` documents ``-pgmL`` as the
+    literate pre-processor switch): see :func:`unlit_pgm_flag`.
+    There is no env override and no ``PATH`` fallback for GHC's own
+    phase, so without ``-pgmL`` a relocatable bindist whose ``bin/``
+    ships no ``unlit`` fails every ``.lhs`` test with
     ``could not execute: .../bin/unlit`` no matter what the runner
     resolves for ``PATH``-based consumers.
     """
@@ -1213,26 +1217,55 @@ def settings_unlit_path(libdir):
     return os.path.normpath(os.path.join(libdir, "..", "bin", "unlit"))
 
 
+def unlit_pgm_flag(libdir, resolved_unlit):
+    """``-pgmL`` override closing the settings-baked ``unlit`` gap (or ``""``).
+
+    Returns the attached-form flag (``-pgmL<path>``) when GHC's
+    settings-baked ``../bin/unlit`` (see :func:`settings_unlit_path`)
+    is missing AND a companion ``unlit`` was resolved (sibling, oracle
+    host bindir, stage2, or ``PATH`` via :func:`resolve_tool`) AND the
+    path carries no whitespace (both the driver ``-e`` channel, split
+    by ``testsuite/config/ghc``, and make ``TEST_HC_OPTS`` words would
+    split a spaced path).  ``""`` otherwise: no gap (nothing to do),
+    no companion (fail open: :func:`maybe_warn_unlit_gap` already
+    reports it), or an untransportable path (fail open with a warning
+    rather than emitting a flag that splits mid-path).
+    """
+    if not libdir or not resolved_unlit:
+        return ""
+    if _executable(settings_unlit_path(libdir)):
+        return ""
+    if any(ch.isspace() for ch in resolved_unlit):
+        _warn("not overriding -pgmL with whitespace-carrying unlit path "
+              "%r (the baked %s stays missing: .lhs tests will fail)"
+              % (resolved_unlit, settings_unlit_path(libdir)))
+        return ""
+    return "-pgmL" + resolved_unlit
+
+
 def maybe_warn_unlit_gap(hc, libdir, resolved_unlit):
     """Warn (fail-open) when GHC's settings-baked ``unlit`` is missing.
 
     Returns ``True`` when the baked path is absent (the ``.lhs`` tests
-    will then fail loudly in the driver -- never skipped, never
-    normalized away); ``False`` when the compiler carries its own
-    ``unlit`` or carries no libdir at all (jar-backend adapter runs).
-    A resolved ``unlit`` elsewhere is still exported on ``PATH`` for
-    ``PATH``-based consumers, but it cannot satisfy GHC's own
-    literate pre-processor phase: only repairing the compiler bindist
-    (shipping ``../bin/unlit`` beside ``ghc``) closes this gap.
+    would then fail loudly in the driver -- never skipped, never
+    normalized away -- unless :func:`unlit_pgm_flag` closes the gap
+    with a ``-pgmL`` override in the same run); ``False`` when the
+    compiler carries its own ``unlit`` or carries no libdir at all
+    (jar-backend adapter runs).  A resolved ``unlit`` elsewhere is
+    still exported on ``PATH`` for ``PATH``-based consumers and, via
+    ``-pgmL``, now also satisfies GHC's own literate pre-processor
+    phase; only when no companion resolves does the gap stay open
+    (repair the compiler bindist by shipping ``../bin/unlit``
+    beside ``ghc``).
     """
     baked = settings_unlit_path(libdir)
     if not baked or _executable(baked):
         return False
     if resolved_unlit:
-        _warn("compiler %s has no settings-baked unlit at %s (GHC honors "
-              "only its settings file: no -pgm/env/PATH override exists); "
-              "resolved %s is on PATH for PATH-based consumers, but .lhs "
-              "tests compiled by <hc> itself will fail"
+        _warn("compiler %s has no settings-baked unlit at %s (GHC defaults "
+              "to its settings file); resolved %s is on PATH for "
+              "PATH-based consumers and closes GHC's own phase via "
+              "-pgmL (see unlit_pgm_flag)"
               % (hc, baked, resolved_unlit))
     else:
         _warn("compiler %s has no settings-baked unlit at %s and no "
@@ -1911,14 +1944,36 @@ def main(argv=None) -> int:
     # Fail-open oracle-gap diagnostic: a bindist without the
     # settings-baked ``../bin/unlit`` fails every ``.lhs`` test, so say
     # so once up front (in dry runs too) instead of leaving 13 opaque
-    # failures.  Never fail closed, never skip: the tests still run.
-    maybe_warn_unlit_gap(args.hc, facts["libdir"], tools["unlit"])
+    # failures.  When a companion ``unlit`` resolved, additionally
+    # close the gap with a ``-pgmL`` override (see
+    # :func:`unlit_pgm_flag`): it joins the driver ``-e`` channel via
+    # ``always_flags`` (``testsuite/config/ghc`` splits it into
+    # ``config.compiler_always_flags``) and the makefile-test channel
+    # via ``$EXTRA_HC_OPTS`` (``testsuite/mk/test.mk`` appends it to
+    # ``TEST_HC_OPTS``), so driver-driven ``compile`` tests and
+    # ``$MAKE`` recipes (``cabal01``/``Setup.lhs`` et al.) share the
+    # same override.  Never fail closed, never skip: without a
+    # companion the tests still run and fail loudly.
+    unlit_flag = unlit_pgm_flag(facts["libdir"], tools["unlit"])
+    if not unlit_flag:
+        maybe_warn_unlit_gap(args.hc, facts["libdir"], tools["unlit"])
+    else:
+        print("run_upstream_runtests: closing settings-baked unlit gap "
+              "with %s" % unlit_flag)
+        args.always_flags = (args.always_flags + " " + unlit_flag).strip()
     argv = build_argv(args, facts, tools)
     if args.dry_run:
         print(" ".join(argv))
         return 0
     env = dict(os.environ)
     env["TEST_HC"] = test_hc
+    if unlit_flag:
+        # Makefile-test channel for the -pgmL override above: the
+        # driver inherits this env, and test.mk appends it to every
+        # sub-make's TEST_HC_OPTS (driver compilations already carry
+        # the flag via always_flags).
+        prev_extra = env.get("EXTRA_HC_OPTS", "")
+        env["EXTRA_HC_OPTS"] = (prev_extra + " " + unlit_flag).strip()
     # The adapter resolves its installed prefix compiler from its env
     # key: default it to --hc for prefix-binary runs, preserve the
     # caller binding when --hc already names the adapter itself.

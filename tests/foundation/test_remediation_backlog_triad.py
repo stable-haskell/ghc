@@ -21,6 +21,12 @@ Regression: runs against the real repo
 deterministically (two fresh builds byte-identical), the committed
 outputs carry zero emojis, and the queue holds both P2 alerts and P3
 fillers with zero duplicate IDs.
+
+Checkout portability (``darwin-5``: ``/private/tmp/...`` vs
+``/Users/angerman/...``): ``generated_from`` derives repo-relative
+paths dynamically (see Note [Checkout-independent provenance] in the
+script), so ``--check`` and the committed-output comparisons verify
+on any checkout.
 """
 
 from __future__ import annotations
@@ -371,6 +377,69 @@ class NegativeTest(unittest.TestCase):
         )
 
 
+class RealRepoCheckoutPortabilityTest(unittest.TestCase):
+    """Regression: provenance never bakes in the checkout prefix.
+
+    Remote ``darwin-5`` failed ``--check`` with
+    ``/private/tmp/jvm-ghc-pixel/docs/reports/...`` vs the committed
+    ``/Users/angerman/...`` prefix. ``generated_from`` must derive
+    repo-relative paths dynamically (see Note [Checkout-independent
+    provenance] in ``generate_remediation_backlog.py``) so the same
+    inputs verify on any checkout.
+    """
+
+    def test_repo_rel_inside_checkout(self):
+        self.assertEqual(
+            REM._repo_rel(TS_STORE),
+            "docs/reports/testsuite-pixel-normal.json",
+        )
+        self.assertEqual(
+            REM._repo_rel(PERF_HISTORY),
+            "docs/reports/perf-history.json",
+        )
+
+    def test_repo_rel_anchors_foreign_checkout_prefix(self):
+        self.assertEqual(
+            REM._repo_rel(
+                "/private/tmp/jvm-ghc-pixel/docs/reports/"
+                "testsuite-pixel-normal.json"
+            ),
+            "docs/reports/testsuite-pixel-normal.json",
+        )
+        self.assertEqual(
+            REM._repo_rel(
+                "/Users/angerman/Projects/zw3rk/jvm-ghc/docs/reports/"
+                "perf-history.json"
+            ),
+            "docs/reports/perf-history.json",
+        )
+
+    def test_repo_rel_leaves_foreign_paths_absolute(self):
+        self.assertEqual(
+            REM._repo_rel("/tmp/elsewhere/custom.json"),
+            "/tmp/elsewhere/custom.json",
+        )
+
+    def test_synthetic_build_records_no_checkout_prefix(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            foreign = Path(tmp) / "foreign-checkout" / "docs" / "reports"
+            foreign.mkdir(parents=True)
+            ts_path = foreign / "ts.json"
+            perf_path = foreign / "perf.json"
+            ts_path.write_text(json.dumps(SYNTHETIC_TS), encoding="utf-8")
+            perf_path.write_text(
+                json.dumps(SYNTHETIC_PERF), encoding="utf-8"
+            )
+            backlog = REM.build_backlog(ts_path, perf_path)
+            gen = backlog["generated_from"]
+            self.assertEqual(gen["testsuite_store"], "docs/reports/ts.json")
+            self.assertEqual(gen["perf_history"], "docs/reports/perf.json")
+            self.assertNotIn(str(ROOT), REM.render_json(backlog))
+            self.assertNotIn(
+                str(ROOT), REM.render_markdown(backlog)
+            )
+
+
 class RealRepoRegressionTest(unittest.TestCase):
     def test_check_passes_deterministically(self):
         first = subprocess.run(
@@ -400,9 +469,20 @@ class RealRepoRegressionTest(unittest.TestCase):
         self.assertTrue(any(it["priority"] == "P2" for it in items))
         self.assertTrue(any(it["priority"] == "P3" for it in items))
         self.assertEqual(len({it["id"] for it in items}), len(items))
+        # See Note [Checkout-independent provenance]: committed outputs
+        # may carry a previous checkout's absolute provenance prefix;
+        # normalize both sides before the byte comparison.
+        gen = backlog.get("generated_from")
+        if isinstance(gen, dict):
+            for key in ("testsuite_store", "perf_history"):
+                if key in gen:
+                    gen[key] = REM._normalize_report_paths(str(gen[key]))
         fresh = REM.build_backlog(TS_STORE, PERF_HISTORY)
-        self.assertEqual(REM.render_json(fresh), blob)
-        self.assertEqual(REM.render_markdown(fresh), md)
+        self.assertEqual(REM.render_json(fresh), REM.render_json(backlog))
+        self.assertEqual(
+            REM._normalize_report_paths(REM.render_markdown(fresh)),
+            REM._normalize_report_paths(md),
+        )
 
 
 if __name__ == "__main__":
