@@ -1,26 +1,33 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: Apache-2.0
 # Copyright (c) 2026 Moritz Angermann, zw3rk pte. ltd.
-"""Lane 70 INV-QUAL-007 triad: Gantt visual polish (split panes, ticks, crown).
+"""Lane 71 INV-QUAL-007 triad: Gantt layout balance, top axis, midnight
+markers, and per-bar corner star crowns.
 
-Regression: the Gantt no longer embeds row titles inside the X-scaled
-timeline SVG (separate pinned ``.gantt-labels-svg`` vs zoomable
-``.gantt-timeline-svg``); no ``#F59E0B`` amber-orange stars anywhere in
-star markup; the accuracy stars crown the card corner in an inline
-``.gantt-star-crown`` SVG (``overflow: visible``), not flat in the body.
+Regression: the rendered ``docs/reports/project-dashboard.html`` has
+strictly balanced ``<div>`` tags (``<div`` count == ``</div>`` count outside
+``<script>`` blocks) with ``.shell.cockpit-page`` never closing before
+``</footer>``; no outer 5-star ``.gantt-star-crown`` exists anywhere; no
+amber-orange ``#F59E0B`` stars exist anywhere; row titles live in the pinned
+``.gantt-labels-svg``, never inside the X-scaled ``.gantt-timeline-svg``.
 
-Positive (+): the rendered ``docs/reports/project-dashboard.html`` carries
-both panes, tilted ``rotate(-30`` x-axis ticks with ``data-x`` thinning JS,
-golden-yellow ``#FACC15`` / ``#FDE047`` stars with 4-point sparkle glints
-along a quarter-circle arc, and zero emoji.
+Positive (+): every completed bar with an estimation-accuracy rating
+carries its own ``.gantt-bar-crown`` -- 1-3 golden-yellow ``#FACC15`` stars
+plus ``#FEF9C3``/``#FFFFFF`` sparkle glints on a quarter-circle arc hugging
+the bar's top-right corner with ``scale(var(--gantt-inv-x, 1), 1)``
+counter-scaling; x-axis ticks sit at the TOP (tilted ``rotate(-28``,
+``data-x`` thinning); local ``00:00`` day switchovers render as dashed
+``.gantt-midnight-line`` markers with header labels when the timeline spans
+midnight.
 
 Negative (-): the shipped x-tick thinning JS survives extreme zoom-out
-(``scale = 0.25``, NaN ``data-x``) without crashing; zero uninterpolated
+(``0.25x``..``8.0x``, junk input) without crashing; zero uninterpolated
 ``{name}`` placeholders appear in the rendered Gantt SVG.
 """
 
 from __future__ import annotations
 
+import datetime
 import importlib.util
 import math
 import re
@@ -57,33 +64,65 @@ _EMOJI_RE = re.compile(
 )
 _PLACEHOLDER_RE = re.compile(r"\{[A-Za-z_][A-Za-z0-9_]*\}")
 
+ANCHOR = datetime.datetime(2026, 11, 29, 10, 0,
+                           tzinfo=datetime.timezone.utc)
+ANCHOR_EPOCH = int(ANCHOR.timestamp())
 
-def _bars(suffix: str = ""):
-    import datetime
-    anchor = datetime.datetime(2026, 11, 29, 10, 0,
-                               tzinfo=datetime.timezone.utc)
-    epoch = int(anchor.timestamp())
-    recs = [
-        {"slice_id": f"wide{suffix}", "track_id": "t",
-         "resource_class": "M", "est_min": 20, "actual_min": 22,
-         "completed_at": (anchor - datetime.timedelta(minutes=300)
-                          ).isoformat()},
-        {"slice_id": f"late{suffix}", "track_id": "t",
-         "resource_class": "M", "est_min": 60, "actual_min": 60,
-         "completed_at": (anchor - datetime.timedelta(minutes=30)
-                          ).isoformat()},
-    ]
-    items = render.collect_past_work_items(recs, epoch)
-    assert items, "synthetic records must yield past bars"
-    for it in items:
+
+def _rec(sid: str, est: int, actual: int, end_offset_min: int) -> dict:
+    completed = ANCHOR_EPOCH + end_offset_min * 60
+    dt = datetime.datetime.fromtimestamp(
+        completed, tz=datetime.timezone.utc)
+    return {"slice_id": sid, "track_id": "t", "resource_class": "M",
+            "est_min": est, "actual_min": actual,
+            "completed_at": dt.isoformat()}
+
+
+def _past_bars(records: list[dict]) -> list[dict]:
+    bars = render.collect_past_work_items(records, ANCHOR_EPOCH)
+    assert bars, "synthetic records must yield past bars"
+    return bars
+
+
+def _svg_for(bars: list[dict], **kw) -> str:
+    for it in bars:
         it["_row"] = it["lane"]
-    return items, epoch
+    rows = [(lane, lane) for lane in sorted({b["lane"] for b in bars})]
+    return render._gantt_bars_svg(bars, rows, ANCHOR_EPOCH,
+                                  prefix=kw.get("prefix", "gt"),
+                                  lookback_min=None,
+                                  gaps=kw.get("gaps"))
 
 
-def _svg():
-    items, epoch = _bars()
-    return render._gantt_bars_svg(items, [("Local-1", "Local-1")], epoch,
-                                  prefix="gt", lookback_min=None)
+def _starred_svg() -> str:
+    """Three completed bars rated 3/2/1 stars, all wide enough to crown."""
+    bars = _past_bars([_rec("three", 60, 66, -460),
+                       _rec("two", 60, 84, -260),
+                       _rec("one", 60, 114, -60)])
+    by = {b["id"]: b for b in bars}
+    assert by["three"]["est_stars"] == 3, by["three"]
+    assert by["two"]["est_stars"] == 2, by["two"]
+    assert by["one"]["est_stars"] == 1, by["one"]
+    return _svg_for(bars)
+
+
+def _wide_span_svg() -> str:
+    """Timeline spanning +-50h, so a local midnight always falls inside."""
+    past = [{"id": "m1", "title": "Midnight past", "track_id": "t",
+             "priority": "DONE", "state": "DONE", "resource_class": "M",
+             "est_min": 60, "actual_min": 60, "is_past": True,
+             "start_min": -2900, "end_min": -2840,
+             "window": "-48h20m -> -47h20m", "lane": "Local-1",
+             "is_critical": False, "deps": [], "unblocks": [],
+             "source": "test"}]
+    future = [{"id": "f1", "title": "Midnight future", "track_id": "t",
+               "priority": "P1", "state": "READY_PARALLEL",
+               "resource_class": "M", "est_min": 60,
+               "start_min": 100, "end_min": 160, "is_past": False,
+               "window": "+1h40m -> +2h40m", "lane": "Local-1",
+               "is_critical": False, "deps": [], "unblocks": [],
+               "source": "test"}]
+    return _svg_for(past + future, prefix="mw")
 
 
 def _timeline_seg(svg: str) -> str:
@@ -101,135 +140,240 @@ def _read_dashboard() -> str:
     return (REPORTS / "project-dashboard.html").read_text(encoding="utf-8")
 
 
-class RegressionSplitPaneAndCrownTest(unittest.TestCase):
-    """Regression: titles leave the scaled SVG; golden crown, no amber."""
+def _strip_scripts(html: str) -> str:
+    return re.sub(r"<script.*?</script>", "", html, flags=re.DOTALL)
+
+
+class RegressionGanttLayoutAndCrownTest(unittest.TestCase):
+    """Regression: div balance, no outer crown, no amber stars, split panes."""
+
+    def test_html_div_tags_strictly_balanced(self):
+        no_script = _strip_scripts(_read_dashboard())
+        opens = len(re.findall(r"<div[\s>]", no_script))
+        closes = no_script.count("</div>")
+        self.assertEqual(opens, closes,
+                         f"<div {opens} != </div> {closes}")
+
+    def test_shell_never_closes_before_footer(self):
+        no_script = _strip_scripts(_read_dashboard())
+        seg = no_script[no_script.index('<div class="shell cockpit-page"'):
+                        no_script.index("<footer")]
+        depth = 0
+        for m in re.finditer(r"<div[\s>]|</div>", seg):
+            depth += -1 if m.group(0) == "</div>" else 1
+            self.assertGreater(depth, 0, "shell closed before <footer>")
+        self.assertEqual(depth, 1)
+
+    def test_no_outer_star_crown_anywhere(self):
+        html = _read_dashboard()
+        self.assertNotIn("gantt-star-crown", html)
+        self.assertNotIn("crown-star", html)
+        section = render.render_gantt_section(
+            {"tracks": [], "gantt": render.compute_gantt_schedule([]),
+             "calibration": {}})
+        self.assertNotIn("gantt-star-crown", section)
+
+    def test_no_amber_orange_stars_anywhere(self):
+        html = _read_dashboard()
+        for poly in re.findall(r'<polygon class="est-star"[^>]*>', html):
+            self.assertNotIn("f59e0b", poly.lower())
+        for group in re.findall(
+                r'<g class="gantt-bar-crown".*?</g>', html, re.DOTALL):
+            self.assertNotIn("f59e0b", group.lower())
+            self.assertNotIn("F59E0B", group)
+        flat = render.CSS.replace(" ", "")
+        for rule in re.findall(r"\.est-star[^{]*\{[^}]*\}", flat):
+            self.assertNotIn("f59e0b", rule.lower())
+        self.assertIn("#FACC15", render.CSS)
+        self.assertIn("#CA8A04", render.CSS)
 
     def test_row_titles_not_inside_scaled_timeline_svg(self):
-        svg = _svg()
+        svg = _starred_svg()
         labels = _labels_seg(svg)
         timeline = _timeline_seg(svg)
         self.assertIn('class="gantt-labels-svg"', svg)
         self.assertIn('class="gantt-timeline-svg"', svg)
         self.assertIn("gantt-lane-label", labels)
         self.assertNotIn("gantt-lane-label", timeline)
-        # Pinned pane: fixed width, never scaled.
         self.assertIn('width="176"', labels)
         self.assertIn("flex: 0 0 176px", labels)
-        # Timeline pane: X-only zoom contract.
         self.assertIn('preserveAspectRatio="none"', timeline)
         self.assertIn('class="gantt-scroll-viewport"', svg)
 
-    def test_no_amber_orange_stars(self):
-        flat = render.CSS.replace(" ", "")
-        est_rules = re.findall(r"\.est-star[^{]*\{[^}]*\}", flat)
-        self.assertTrue(est_rules)
-        for rule in est_rules:
-            self.assertNotIn("f59e0b", rule.lower())
-        self.assertIn("#FACC15", render.CSS)
-        self.assertIn("#CA8A04", render.CSS)
-        crown = render._gantt_star_crown(
-            {"calibration": {"samples": 12, "median_ratio": 0.73}}, [])
-        self.assertIn("#FACC15", crown)
-        self.assertIn("#FDE047", crown)
-        self.assertIn("#CA8A04", crown)
-        self.assertNotIn("f59e0b", crown.lower())
 
-    def test_crown_crowns_corner_not_flat_in_body(self):
-        svg = _svg()
+class PositiveGanttCrownsAxisMidnightTest(unittest.TestCase):
+    """Positive (+): per-bar crowns, top axis, midnight switchovers."""
+
+    def test_bar_crown_helper_covers_one_two_three_stars(self):
+        for count, degs in ((1, (30.0,)), (2, (-15.0, 75.0)),
+                            (3, (-15.0, 30.0, 75.0))):
+            crown = render._gantt_bar_crown_svg(200.0, 59.0, count, 1.1)
+            self.assertIn('class="gantt-bar-crown"', crown)
+            self.assertIn("translate(200.0 59.0)", crown)
+            self.assertIn("scale(var(--gantt-inv-x, 1), 1)", crown)
+            self.assertIn(f"{count}/3 stars", crown)
+            stars = re.findall(r'<polygon class="est-star"[^>]*>', crown)
+            self.assertEqual(len(stars), count)
+            for poly in stars:
+                self.assertIn("#FACC15", poly)
+                self.assertIn("#CA8A04", poly)
+                self.assertNotIn("f59e0b", poly.lower())
+            glints = re.findall(r'<polygon class="gantt-sparkle"[^>]*>',
+                                crown)
+            self.assertGreaterEqual(len(glints), 1)
+            self.assertLessEqual(len(glints), 2)
+            fills = "".join(glints)
+            self.assertIn("#FEF9C3", fills)
+            self.assertIn("#FFFFFF", fills)
+            offs = re.findall(r'translate\(([-\d.]+) ([-\d.]+)\)', crown)
+            # First offset is the group anchor; the rest are star offsets.
+            for x_raw, y_raw in offs[1:len(degs) + 1]:
+                r = math.hypot(float(x_raw), float(y_raw))
+                self.assertAlmostEqual(r, render._GANTT_BAR_CROWN_R,
+                                       delta=0.2)
+                deg = math.degrees(
+                    math.atan2(-float(y_raw), float(x_raw)))
+                self.assertGreaterEqual(deg, -20.0)
+                self.assertLessEqual(deg, 80.0)
+
+    def test_completed_bars_carry_corner_crowns(self):
+        svg = _starred_svg()
+        timeline = _timeline_seg(svg)
+        bars = re.findall(
+            r'<rect class="gantt-bar [^"]*" x="([\d.]+)" y="([\d.]+)" '
+            r'width="([\d.]+)"[^>]*data-stars="([0-3])"', timeline)
+        self.assertTrue(bars)
+        crowns = re.findall(
+            r'<g class="gantt-bar-crown" '
+            r'transform="translate\(([-\d.]+) ([-\d.]+)\) '
+            r'scale\(var\(--gantt-inv-x, 1\), 1\)">(.*?)</g>',
+            timeline, re.DOTALL)
+        self.assertTrue(crowns)
+        for x_raw, y_raw, w_raw, stars_raw in bars:
+            stars = int(stars_raw)
+            if stars < 1:
+                continue
+            x, y, w = float(x_raw), float(y_raw), float(w_raw)
+            match = [c for c in crowns
+                     if abs(float(c[0]) - (x + w)) < 0.2
+                     and abs(float(c[1]) - y) < 0.2]
+            self.assertEqual(len(match), 1,
+                             f"bar at {(x, y, w)} lacks its corner crown")
+            body = match[0][2]
+            self.assertEqual(body.count('class="est-star"'), stars)
+            self.assertIn("#FACC15", body)
+            self.assertIn("#CA8A04", body)
+            self.assertNotIn("f59e0b", body.lower())
+            glints = re.findall(r'class="gantt-sparkle"', body)
+            self.assertGreaterEqual(len(glints), 1)
+            self.assertLessEqual(len(glints), 2)
+            self.assertIn(f"{stars}/3 stars", body)
         self.assertNotIn("gantt-star-crown", svg)
-        ctx = {"tracks": [], "calibration": {"samples": 4,
-                                             "median_ratio": 1.1}}
-        section = render.render_gantt_section(
-            {"tracks": [], "gantt": render.compute_gantt_schedule([]),
-             "calibration": ctx["calibration"]})
-        card_i = section.index('class="card gantt-card"')
-        crown_i = section.index('class="gantt-star-crown"')
-        self.assertGreater(crown_i, card_i)
-        # Crown is the first element inside the card, ahead of the pills.
-        self.assertLess(crown_i, section.index("hm-pills", card_i))
-        flat = render.CSS.replace(" ", "")
-        self.assertIn(".gantt-star-crown{position:absolute;", flat)
-        self.assertIn("top:-22px", flat)
-        self.assertIn("right:-22px", flat)
-        self.assertIn("overflow:visible", flat)
-        self.assertIn(".gantt-card{margin-top:0;position:relative;"
-                      "overflow:visible;", flat)
+        self.assertIsNone(_EMOJI_RE.search(timeline))
 
-    def test_rendered_dashboard_uses_split_panes(self):
-        html = _read_dashboard()
-        self.assertIn('class="gantt-labels-svg"', html)
-        self.assertIn('class="gantt-timeline-svg"', html)
-        self.assertIn('class="gantt-scroll-viewport"', html)
-        self.assertIn('class="gantt-star-crown"', html)
-
-
-class PositiveGanttPolishTest(unittest.TestCase):
-    """Positive (+): tilted adaptive ticks, golden arc stars, zero emoji."""
-
-    def test_rendered_tilted_ticks_with_data_x(self):
-        html = _read_dashboard()
-        self.assertIn('class="gantt-xtick"', html)
-        self.assertIn('data-x="', html)
-        self.assertIn("rotate(-30", html)
-        self.assertIn('text-anchor="end"', html)
-        m = re.search(r"<style>(.*?)</style>", html, re.DOTALL)
-        self.assertIsNotNone(m)
-        # Counter-scale BEFORE rotation in the shipped tick style.
-        for tick in re.findall(r"<g class=\"gantt-xtick\".*?</g>", html,
-                               re.DOTALL)[:3]:
-            self.assertIn("scale(var(--gantt-inv-x, 1), 1)", tick)
-            self.assertLess(tick.index("scale(var(--gantt-inv-x, 1), 1)"),
-                            tick.index("rotate(-30"))
-
-    def test_thinning_js_contract(self):
+    def test_x_axis_ticks_at_top_with_tilt_and_data_x(self):
+        svg = _starred_svg()
+        timeline = _timeline_seg(svg)
+        pad_t = render._GANTT_PAD_T
+        self.assertGreaterEqual(pad_t, 44)
+        bar_ys = [float(v) for v in re.findall(
+            r'<rect class="gantt-bar [^"]*" x="[\d.]+" y="([\d.]+)"',
+            timeline)]
+        self.assertTrue(bar_ys)
+        ticks = re.findall(
+            r'<g class="gantt-xtick" data-x="([\d.]+)">'
+            r'<text class="gantt-axis" x="([\d.]+)" y="(\d+)" '
+            r'text-anchor="start" style="([^"]*)">([^<]+)</text></g>',
+            timeline)
+        self.assertTrue(ticks)
+        for _data_x, _tx, ty, style, label in ticks:
+            self.assertLess(int(ty), min(bar_ys))
+            self.assertEqual(int(ty), pad_t - 8)
+            self.assertIn("scale(var(--gantt-inv-x, 1), 1)", style)
+            self.assertIn("rotate(-28", style)
+            self.assertLess(style.index("scale(var(--gantt-inv-x, 1), 1)"),
+                            style.index("rotate(-28"))
+            self.assertRegex(label, r"^(\d{2}-\d{2} )?\d{2}:00$")
+        # Dynamic pixel-spacing thinning contract survives the move.
         js = render.JS
         self.assertIn("function ganttThinTicks()", js)
         self.assertIn("function applyScale(", js)
-        self.assertIn(">=56", js)
-        self.assertIn("gantt-xtick", js)
         self.assertIn("data-x", js)
-        self.assertIn("isFinite", js)
-        # First tick always kept; Now tick kept unless colliding; hide/show.
-        self.assertIn("i===0", js)
-        self.assertIn(".gantt-now", js)
-        self.assertIn("display", js)
 
-    def test_crown_quarter_circle_arc_with_sparkles(self):
-        html = _read_dashboard()
-        i = html.index('class="gantt-star-crown"')
-        crown = html[i:html.index("</svg>", i) + len("</svg>")]
-        stars = re.findall(
-            r'<g class="crown-star" transform="translate\(([\d.]+) ([\d.]+)\)"',
-            crown)
-        self.assertEqual(len(stars), 5)
-        cx, cy = render._GANTT_CROWN_CX, render._GANTT_CROWN_CY
-        radii, degs = [], []
-        for x_raw, y_raw in stars:
-            x, y = float(x_raw), float(y_raw)
-            radii.append(math.hypot(x - cx, y - cy))
-            degs.append(math.degrees(math.atan2(cy - y, x - cx)))
-        for r in radii:
-            self.assertAlmostEqual(r, render._GANTT_CROWN_R, delta=1.5)
-        self.assertAlmostEqual(degs[0], -10.0, delta=3.0)
-        self.assertAlmostEqual(degs[-1], 82.0, delta=3.0)
-        for earlier, later in zip(degs, degs[1:]):
-            self.assertGreater(later, earlier)
-        self.assertAlmostEqual(degs[-1] - degs[0], 92.0, delta=6.0)
-        # Sparkle glints: 4-point polygons in pale/white with twinkle.
-        glints = re.findall(r'<polygon class="gantt-sparkle"[^>]*>', crown)
-        self.assertGreaterEqual(len(glints), 4)
-        fills = "".join(glints)
-        self.assertIn("#FEF9C3", fills)
-        self.assertIn("#FFFFFF", fills)
-        self.assertIn("@keyframes gantt-sparkle", render.CSS)
-        self.assertIn("prefers-reduced-motion", render.CSS)
-        self.assertIn("<title>Estimation accuracy", crown)
+    def test_midnight_switchovers_render_when_spanning_midnight(self):
+        svg = _wide_span_svg()
+        timeline = _timeline_seg(svg)
+        marks = re.findall(
+            r'<line class="gantt-midnight-line" x1="([\d.]+)" y1="([\d.]+)" '
+            r'x2="([\d.]+)" y2="([\d.]+)"[^>]*stroke-dasharray="([^"]+)"',
+            timeline)
+        self.assertTrue(marks, "expected at least one midnight marker")
+        labels = re.findall(
+            r'<text class="gantt-midnight-label"[^>]*>([^<]+)</text>',
+            timeline)
+        self.assertEqual(len(labels), len(marks))
+        for label in labels:
+            self.assertIn("00:00", label)
+        for x1, y1, x2, y2, dash in marks:
+            self.assertEqual(x1, x2)
+            self.assertEqual(dash, "4 4")
+            self.assertLess(float(y1), float(y2))
+        # The rendered lines sit exactly where the helper maps them with
+        # the SVG's own compressed scale (read off the Now marker).
+        now = re.search(
+            r'class="gantt-now"[^>]*data-x0="([\d.]+)"[^>]*'
+            r'data-hpx="([\d.]+)"', timeline)
+        self.assertIsNotNone(now)
+        x0, hpx = float(now.group(1)), float(now.group(2))
+        c_min = -x0 * 60.0 / hpx
+        helper = render._gantt_midnight_marks(
+            ANCHOR_EPOCH, -2900, 160, None, render.IDLE_GAP_KEEP_MIN,
+            c_min, hpx)
+        self.assertTrue(helper)
+        helper_xs = sorted(round(x, 1) for x, _ in helper)
+        line_xs = sorted(round(float(x1), 1) for x1, *_ in marks)
+        self.assertEqual(helper_xs, line_xs)
+
+    def test_midnight_helper_keeps_strict_interior_and_skips_gaps(self):
+        wide = render._gantt_midnight_marks(
+            ANCHOR_EPOCH, -3000, 3000, None, render.IDLE_GAP_KEEP_MIN,
+            render._gantt_comp(-3000.0, None, render.IDLE_GAP_KEEP_MIN),
+            90.0)
+        self.assertTrue(wide)
+        m0 = (wide[0][0] / 90.0) * 60.0 - 3000.0
+        # A midnight just outside either window edge stays excluded
+        # (strict interior; +/-1min dwarfs the 0.1px x round-trip).
+        edge_lo = render._gantt_midnight_marks(
+            ANCHOR_EPOCH, m0 + 1.0, 3000, None, render.IDLE_GAP_KEEP_MIN,
+            render._gantt_comp(-3000.0, None, render.IDLE_GAP_KEEP_MIN),
+            90.0)
+        self.assertNotIn(round(wide[0][0], 1),
+                         [round(x, 1) for x, _ in edge_lo])
+        edge_hi = render._gantt_midnight_marks(
+            ANCHOR_EPOCH, -3000, m0 - 1.0, None, render.IDLE_GAP_KEEP_MIN,
+            render._gantt_comp(-3000.0, None, render.IDLE_GAP_KEEP_MIN),
+            90.0)
+        self.assertNotIn(round(wide[0][0], 1),
+                         [round(x, 1) for x, _ in edge_hi])
+        # A midnight swallowed by an idle gap is skipped.
+        swallowed = render._gantt_midnight_marks(
+            ANCHOR_EPOCH, -3000, 3000, [(m0 - 30.0, m0 + 30.0)],
+            render.IDLE_GAP_KEEP_MIN,
+            render._gantt_comp(-3000.0, [(m0 - 30.0, m0 + 30.0)],
+                               render.IDLE_GAP_KEEP_MIN),
+            90.0)
+        self.assertNotIn(round(wide[0][0], 1),
+                         [round(x, 1) for x, _ in swallowed])
+        self.assertEqual(render._gantt_midnight_marks(
+            ANCHOR_EPOCH, 100, 100, None, render.IDLE_GAP_KEEP_MIN,
+            0.0, 90.0), [])
 
     def test_zero_emoji_zero_external(self):
-        html = _read_dashboard()
-        for text in (html, render.CSS, render.JS,
-                     render._gantt_star_crown({"calibration": {}}, [])):
+        svg = _starred_svg()
+        for text in (svg, render.CSS, render.JS,
+                     render._gantt_bar_crown_svg(10.0, 10.0, 3, 1.1)):
             self.assertIsNone(_EMOJI_RE.search(text))
+        html = _read_dashboard()
         self.assertNotIn("http://", html)
         self.assertNotIn("https://", html.replace(
             "http://www.w3.org", "").replace("https://www.w3.org", ""))
@@ -301,10 +445,8 @@ class NegativeGanttPolishTest(unittest.TestCase):
         self.assertIn("thin-ok", proc.stdout)
 
     def test_no_uninterpolated_placeholders_in_gantt_svg(self):
-        svg = _svg()
-        crown = render._gantt_star_crown({"calibration": {"samples": 4,
-                                                         "median_ratio": 1.1}},
-                                         [])
+        svg = _starred_svg()
+        crown = render._gantt_bar_crown_svg(10.0, 20.0, 3, 1.1)
         for text in (svg, crown):
             self.assertIsNone(_PLACEHOLDER_RE.search(text),
                               _PLACEHOLDER_RE.search(text))
@@ -312,6 +454,7 @@ class NegativeGanttPolishTest(unittest.TestCase):
         gi = html.index("Estimated Completion Timeline (Gantt)")
         section = html[gi:html.index("</section>", gi)]
         self.assertIsNone(_PLACEHOLDER_RE.search(section))
+        self.assertNotIn("gantt-midnight-line\" x1=\"{", section)
 
     def test_regression_hover_contract_stays_green(self):
         suite = unittest.TestLoader().loadTestsFromName(

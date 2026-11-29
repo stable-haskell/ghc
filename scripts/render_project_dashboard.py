@@ -1976,7 +1976,8 @@ def _gantt_bar_fill(state: str, priority: object) -> str:
 # ``r = max(actual/est, est/actual)`` mapped to ``est_stars`` (3 within 20%,
 # 2 within 50%, 1 within 2x, else 0). Stars render as crisp inline SVG
 # ``<polygon>`` shapes (never the U+2605 character, which ``_EMOJI_RE``
-# forbids) tucked at the bar's top-right edge, and always in the tooltip.
+# forbids) crowning the bar's top-right corner (see Note [Gantt per-bar
+# corner crowns]), and always in the tooltip.
 def _est_stars(est_min: object, actual_min: object) -> tuple[int, float | None]:
     """Return ``(stars 0..3, symmetric ratio or None when unscorable)``."""
     try:
@@ -2013,41 +2014,28 @@ def _star_points(cx: float, cy: float, outer: float,
     return " ".join(pts)
 
 
-def _est_stars_svg(x_right: float, y_top: float, stars: int,
-                   size: float = 7.0) -> str:
-    """Inline SVG gold stars tucked against a bar's top-right edge."""
-    try:
-        count = max(0, min(3, int(stars)))
-    except (TypeError, ValueError):
-        return ""
-    parts = []
-    for i in range(count):
-        cx = x_right - (i + 0.5) * (size + 1.5)
-        pts = _star_points(cx, y_top + size / 2.0 + 1.0, size / 2.0)
-        parts.append(f'<polygon class="est-star" points="{pts}"'
-                     ' style="pointer-events:none"/>')
-    return "".join(parts)
+# (Lane 71: ``_est_stars_svg`` removed; completed bars now crown their
+# top-right corner via ``_gantt_bar_crown_svg``.)
 
 
-# Note [Gantt star crown]: the estimation-accuracy star cluster crowns the
-# top-right corner of the Estimated Completion Timeline card (an inline
-# ``<svg class="gantt-star-crown">`` absolutely positioned at
-# ``top: -22px; right: -22px`` over ``.gantt-card``) instead of sitting flat
-# inside the card body. Its 5 stars ride a smooth 90-degree quarter-circle
-# arc (theta spanning -10deg to 82deg around the card corner), each tilted
-# gently along the arc tangent; delicate 4-point sparkle glints
+# (Lane 71: the outer card-level star crown was removed; completed bars
+# carry their own corner crowns, see Note [Gantt per-bar corner crowns].)# Note [Gantt per-bar corner crowns]: every completed (``is_past``) bar
+# with an estimation-accuracy rating (``est_stars`` 1..3, see Note [Gantt
+# estimation-accuracy stars]) crowns its OWN top-right corner
+# ``(bx + bw, by)`` with a small 90-degree quarter-circle arc of 1-3
+# bright golden-yellow ``#FACC15`` stars (``#CA8A04`` stroke -- never
+# amber-orange ``#F59E0B``) plus 1-2 delicate 4-point sparkle glints
 # (``#FEF9C3`` / ``#FFFFFF`` with a ``gantt-sparkle`` twinkle that respects
-# ``prefers-reduced-motion``) sit between and around the stars. Filled stars
-# are bright golden-yellow ``#FACC15`` with a crisp warm-gold ``#CA8A04``
-# stroke; unfilled stars are pale gold ``#FDE047`` -- never amber-orange
-# ``#F59E0B``. A native ``<title>`` carries the exact accuracy score.
-_GANTT_CROWN_W = 132
-_GANTT_CROWN_H = 132
-_GANTT_CROWN_CX = 24.0
-_GANTT_CROWN_CY = 108.0
-_GANTT_CROWN_R = 50.0
-_GANTT_CROWN_DEG = (-10.0, 13.0, 36.0, 59.0, 82.0)
-_GANTT_CROWN_GLINT_DEG = (-21.0, 1.5, 24.5, 47.5, 70.5, 93.0)
+# ``prefers-reduced-motion``) hugging the *outside* of the corner (theta
+# spanning roughly -15deg to 75deg, radius ~9px). The crown group carries
+# ``transform="translate(bx+bw by) scale(var(--gantt-inv-x, 1), 1)"`` so
+# the mini stars stay perfectly circular at every X-zoom level, and a
+# native ``<title>`` carries the exact accuracy score. There is deliberately
+# NO outer card-level crown: ``gantt-star-crown`` must not appear anywhere.
+_GANTT_BAR_CROWN_R = 9.0
+_GANTT_BAR_CROWN_DEG = {1: (30.0,), 2: (-15.0, 75.0), 3: (-15.0, 30.0, 75.0)}
+_GANTT_BAR_CROWN_GLINTS = ((8.0, 13.5, 3.2, "#FEF9C3", 0.0),
+                           (54.0, 13.5, 2.6, "#FFFFFF", 1.1))
 
 
 def _crown_star_points(outer: float, tilt_deg: float = 0.0) -> str:
@@ -2069,103 +2057,58 @@ def _crown_glint_points(size: float) -> str:
             f"0.0,{s:.1f} {-r:.1f},{r:.1f} {-s:.1f},0.0 {-r:.1f},{-r:.1f}")
 
 
-def _gantt_crown_score(ctx: dict,
-                       past_items: list[dict] | None) -> tuple[int, str]:
-    """Quarter-arc crown rating: ``(filled stars 0..5, tooltip detail)``.
+def _gantt_bar_crown_svg(bx_right: float, by_top: float,
+                         stars: int,
+                         ratio: float | None) -> str:
+    """Per-bar corner crown: 1-3 gold stars on a quarter-circle arc.
 
-    Prefers the calibration median ratio when samples exist, else falls
-    back to the mean symmetric ratio of scored past bars; unscorable
-    input yields ``0`` with an honest empty detail.
+    Anchored at the bar's top-right corner ``(bx_right, by_top)``; star
+    centers ride ``_GANTT_BAR_CROWN_R`` at the rating's arc degrees (see
+    ``_GANTT_BAR_CROWN_DEG``) with 1-2 pale sparkle glints just outside.
+    The group counter-scales X (``--gantt-inv-x``) so the minis stay
+    circular at every zoom level (See Note [Gantt per-bar corner crowns]).
     """
-    ratio: float | None = None
-    detail = "no calibration samples yet"
     try:
-        calib = ctx.get("calibration") or {}
-        if int(calib.get("samples") or 0) > 0:
-            ratio = float(calib["median_ratio"])
-            detail = (f"median actual/est {ratio:.2f}x over "
-                      f"{int(calib['samples'])} samples")
+        count = max(1, min(3, int(stars)))
     except (TypeError, ValueError):
-        ratio = None
-    if ratio is None:
-        ratios = []
-        for p in past_items or []:
-            if not isinstance(p, dict):
-                continue
-            try:
-                r = p.get("est_ratio")
-                r = float(r) if r is not None else None
-            except (TypeError, ValueError):
-                r = None
-            if r is not None and math.isfinite(r) and r > 0.0:
-                ratios.append(max(r, 1.0 / r))
-        if ratios:
-            ratio = sum(ratios) / len(ratios)
-            detail = (f"mean actual/est {ratio:.2f}x over "
-                      f"{len(ratios)} completed bars")
-    if ratio is None or not math.isfinite(ratio) or ratio <= 0.0:
-        return (0, detail)
-    err = max(ratio, 1.0 / ratio)
-    if err <= 1.20:
-        filled = 5
-    elif err <= 1.35:
-        filled = 4
-    elif err <= 1.60:
-        filled = 3
-    elif err <= 2.00:
-        filled = 2
-    else:
-        filled = 1
-    return (filled, detail)
-
-
-def _gantt_star_crown(ctx: dict,
-                      past_items: list[dict] | None) -> str:
-    """Inline ``.gantt-star-crown`` SVG: 5 arc stars plus sparkle glints."""
-    filled, detail = _gantt_crown_score(ctx, past_items)
+        return ""
+    degs = _GANTT_BAR_CROWN_DEG.get(count, (30.0,))
     try:
-        count = max(0, min(5, int(filled)))
+        ratio_txt = (f" (ratio {float(ratio):.2f}x)"
+                     if ratio is not None and math.isfinite(float(ratio))
+                     else "")
     except (TypeError, ValueError):
-        count = 0
-        detail = "no calibration samples yet"
-    tip = f"Estimation accuracy {count}/5 stars ({detail})"
-    bits = [f'<svg class="gantt-star-crown" width="{_GANTT_CROWN_W}" '
-            f'height="{_GANTT_CROWN_H}" '
-            f'viewBox="0 0 {_GANTT_CROWN_W} {_GANTT_CROWN_H}" role="img" '
-            f'aria-label="{_esc(tip)}"><title>{_esc(tip)}</title>']
-    for i, deg in enumerate(_GANTT_CROWN_DEG):
+        ratio_txt = ""
+    bits = [
+        f'<g class="gantt-bar-crown" '
+        f'transform="translate({bx_right:.1f} {by_top:.1f}) '
+        f'scale(var(--gantt-inv-x, 1), 1)">'
+        f"<title>Estimation accuracy {count}/3 stars{ratio_txt}</title>"]
+    for deg in degs:
         rad = math.radians(deg)
-        x = _GANTT_CROWN_CX + _GANTT_CROWN_R * math.cos(rad)
-        y = _GANTT_CROWN_CY - _GANTT_CROWN_R * math.sin(rad)
-        tilt = (deg - 36.0) * 0.4
-        pts = _crown_star_points(10.0, tilt)
-        if i < count:
-            bits.append(
-                f'<g class="crown-star" transform="translate({x:.1f} {y:.1f})">'
-                f'<polygon class="crown-star-poly" points="{pts}" '
-                'fill="#FACC15" stroke="#CA8A04" '
-                'stroke-width="1"/></g>')
-        else:
-            bits.append(
-                f'<g class="crown-star" transform="translate({x:.1f} {y:.1f})">'
-                f'<polygon class="crown-star-poly" points="{pts}" '
-                'fill="#FDE047" fill-opacity="0.35" stroke="#CA8A04" '
-                'stroke-opacity="0.7" stroke-width="1"/></g>')
-    for j, deg in enumerate(_GANTT_CROWN_GLINT_DEG):
-        rad = math.radians(deg)
-        rr = _GANTT_CROWN_R + (4.0 if j % 2 else -4.0)
-        x = _GANTT_CROWN_CX + rr * math.cos(rad)
-        y = _GANTT_CROWN_CY - rr * math.sin(rad)
-        size = 5.5 if j % 2 == 0 else 4.0
-        fill = "#FEF9C3" if j % 2 == 0 else "#FFFFFF"
-        delay = (j * 0.35) % 2.6
+        sx = _GANTT_BAR_CROWN_R * math.cos(rad)
+        sy = -_GANTT_BAR_CROWN_R * math.sin(rad)
+        tilt = (deg - 30.0) * 0.4
+        pts = _crown_star_points(4.2, tilt)
         bits.append(
-            f'<polygon class="gantt-sparkle" points='
-            f'"{_crown_glint_points(size)}" '
-            f'transform="translate({x:.1f} {y:.1f})" fill="{fill}" '
-            f'style="animation-delay:{delay:.2f}s"/>')
-    bits.append("</svg>")
+            f'<polygon class="est-star" points="{pts}" '
+            f'transform="translate({sx:.1f} {sy:.1f})" '
+            'fill="#FACC15" stroke="#CA8A04" stroke-width="0.8" '
+            'style="pointer-events:none"/>')
+    for gdeg, rr, size, fill, delay in _GANTT_BAR_CROWN_GLINTS:
+        grad = math.radians(gdeg)
+        gx = rr * math.cos(grad)
+        gy = -rr * math.sin(grad)
+        bits.append(
+            f'<polygon class="gantt-sparkle" '
+            f'points="{_crown_glint_points(size)}" '
+            f'transform="translate({gx:.1f} {gy:.1f})" fill="{fill}" '
+            f'style="pointer-events:none;animation-delay:{delay:.2f}s"/>')
+    bits.append("</g>")
     return "".join(bits)
+
+
+# (Lane 71: ``_gantt_star_crown`` removed with the outer card crown.)
 
 
 def _est_stars_legend_svg() -> str:
@@ -2285,9 +2228,80 @@ def _fmt_idle_gap(mins: int) -> str:
     return f"{mins // 60}h{mins % 60:02d}m"
 
 
+def _gantt_midnight_marks(anchor_epoch: int, min_min: int,
+                          max_end_min: int,
+                          gaps: list[tuple[int, int]] | None,
+                          keep_min: int, c_min: float,
+                          hour_px: float) -> list[tuple[float, str]]:
+    """Local-midnight day switchovers strictly inside the timeline.
+
+    Returns ``[(x, label)]`` for every local ``00:00`` with
+    ``min_min < m < max_end_min`` (minutes after the anchor), mapped with
+    the exact idle-gap-compressed ``x`` mapper the bars and ticks use;
+    midnights swallowed by a compressed idle gap are skipped. Labels read
+    e.g. ``00:00 · Nov 29`` (middle dot, never emoji).
+    """
+    try:
+        anchor_ep = float(anchor_epoch)
+        lo_min = int(min_min)
+        hi_min = int(max_end_min)
+    except (TypeError, ValueError):
+        return []
+    if hi_min <= lo_min:
+        return []
+    try:
+        lo_dt = datetime.datetime.fromtimestamp(
+            anchor_ep + lo_min * 60.0).astimezone()
+        hi_dt = datetime.datetime.fromtimestamp(
+            anchor_ep + hi_min * 60.0).astimezone()
+    except (TypeError, ValueError, OverflowError, OSError):
+        return []
+    try:
+        keep = max(0.0, float(keep_min))
+    except (TypeError, ValueError):
+        keep = 0.0
+    marks: list[tuple[float, str]] = []
+    seen: set[float] = set()
+    day = lo_dt.date() + datetime.timedelta(days=1)
+    guard = 0
+    while day <= hi_dt.date() + datetime.timedelta(days=1) and guard < 10000:
+        guard += 1
+        try:
+            m_dt = datetime.datetime.combine(
+                day, datetime.time.min).astimezone()
+            m_ep = m_dt.timestamp()
+        except (TypeError, ValueError, OverflowError, OSError):
+            day += datetime.timedelta(days=1)
+            continue
+        m = (m_ep - anchor_ep) / 60.0
+        day += datetime.timedelta(days=1)
+        if not (lo_min < m < hi_min):
+            continue
+        if any(gs < m < ge for gs, ge in (gaps or [])):
+            continue
+        x = ((_gantt_comp(m, gaps, keep, ) - c_min)
+             / 60.0) * hour_px
+        xr = round(x, 1)
+        if xr in seen:
+            continue
+        seen.add(xr)
+        try:
+            label = m_dt.strftime("00:00 · %b %d")
+        except (TypeError, ValueError):
+            label = "00:00"
+        marks.append((x, label))
+    return marks
+
+
 _GANTT_SUB_H = 26
 _GANTT_GROUP_PAD = 8
 _GANTT_BAR_H = 20
+# Note [Gantt top axis]: the x-axis date/time ticks live at the TOP of the
+# timeline (above the first row) with ``_GANTT_PAD_T`` px of header headroom
+# shared by both panes, so tilted labels are never clipped. Midnight
+# day-switchover labels sit at the very top (``y ~= 14``) with tick labels
+# just below (``y = _GANTT_PAD_T - 8``).
+_GANTT_PAD_T = 56
 
 
 def _gantt_xw(start_min: int, end_min: int, label_w: int = 176,
@@ -2302,7 +2316,7 @@ def _gantt_xw(start_min: int, end_min: int, label_w: int = 176,
 
 def _gantt_pack_layout(items: list[dict], rows: list[tuple[str, str]],
                        label_w: int = 176, min_min: int = 0,
-                       hour_px: int = 90, top: int = 30,
+                       hour_px: int = 90, top: int = _GANTT_PAD_T,
                        sub_h: int = _GANTT_SUB_H,
                        group_pad: int = _GANTT_GROUP_PAD,
                        gaps: list[tuple[int, int]] | None = None,
@@ -2693,12 +2707,14 @@ def _gantt_bars_svg(items: list[dict], rows: list[tuple[str, str]],
     # ONLY row titles plus matching dividers/backgrounds (never X-scaled,
     # always visible while scrolling) and a scrollable X-zoomable right
     # ``.gantt-timeline-svg`` inside ``.gantt-scroll-viewport`` holding
-    # gridlines, bars, connectors, the Now marker, and x-axis ticks
-    # starting at x = 0. Both panes share the exact height and row ``y``
-    # geometry, plus ``pad_b`` px of bottom padding so tilted tick labels
-    # never clip. Timeline coordinates are label-free; a caller-supplied
-    # ``layout`` must already be timeline-local (built with ``label_w=0``).
-    top, hour_px = 30, 90.0
+    # gridlines, bars, connectors, the Now marker, midnight switchovers,
+    # and x-axis ticks starting at x = 0. Both panes share the exact height
+    # and row ``y`` geometry, plus ``_GANTT_PAD_T`` px of top header
+    # headroom (See Note [Gantt top axis]) so tilted tick labels and
+    # midnight markers are never clipped. Timeline coordinates are
+    # label-free; a caller-supplied ``layout`` must already be
+    # timeline-local (built with ``label_w=0``).
+    top, hour_px = _GANTT_PAD_T, 90.0
     gaps = [(int(gs), int(ge)) for gs, ge in (gaps or [])
             if isinstance(gs, int) and isinstance(ge, int) and ge > gs]
     if lookback_min is None:
@@ -2850,22 +2866,43 @@ def _gantt_bars_svg(items: list[dict], rows: list[tuple[str, str]],
         x = (((_gantt_comp(m, gaps, keep_min) - c_min)
               / 60.0) * hour_px)
         parts.append(
-            f'<line x1="{x:.1f}" y1="{top - 6}" x2="{x:.1f}" '
-            f'y2="{svg_h - pad_b - 4}"'
+            f'<line x1="{x:.1f}" y1="{top}" x2="{x:.1f}" '
+            f'y2="{svg_h - pad_b}"'
             ' stroke="var(--border-hairline)" stroke-width="1"/>')
         # Note [Gantt tilted adaptive ticks]: every x-axis tick carries its
-        # base coordinate in ``data-x`` and a -30deg tilted label
-        # (text-anchor end, bottom padding ``pad_b``). The zoom JS thins
-        # ticks by effective pixel gap (see ``ganttThinTicks``); the label
-        # is counter-scaled BEFORE the rotation so tilted dates stay crisp
-        # at every zoom level.
+        # base coordinate in ``data-x`` and a -28deg tilted label anchored
+        # at the TOP header (``text-anchor`` start at ``(tx, pad_t - 8)``,
+        # see Note [Gantt top axis]). The zoom JS thins ticks by effective
+        # pixel gap (see ``ganttThinTicks``); the label is counter-scaled
+        # BEFORE the rotation so tilted dates stay crisp at every zoom.
         parts.append(
             f'<g class="gantt-xtick" data-x="{x:.1f}">'
             f'<text class="gantt-axis" x="{x:.1f}" '
-            f'y="{svg_h - 8:.0f}" text-anchor="end" '
-            'style="transform-box: fill-box; transform-origin: right center; '
-            'transform: scale(var(--gantt-inv-x, 1), 1) rotate(-30deg)">'
+            f'y="{top - 8:.0f}" text-anchor="start" '
+            'style="transform-box: fill-box; transform-origin: left center; '
+            'transform: scale(var(--gantt-inv-x, 1), 1) rotate(-28deg)">'
             f'{_esc(clock)}</text></g>')
+    # Note [Gantt midnight switchovers]: every local ``00:00`` strictly
+    # inside the timeline gets a light dashed vertical marker plus a crisp
+    # day-change label in the top header, so day switchovers read at a
+    # glance. Geometry reuses the exact compressed ``x`` mapper, so the
+    # lines land on the same coordinates as bars and ticks.
+    try:
+        _max_end = max(int(i.get("end_min", 0)) for i in items)
+    except (TypeError, ValueError):
+        _max_end = min_min
+    for mx, mlabel in _gantt_midnight_marks(anchor_epoch, min_min,
+                                            _max_end, gaps, keep_min,
+                                            c_min, hour_px):
+        parts.append(
+            f'<line class="gantt-midnight-line" x1="{mx:.1f}" y1="{top}" '
+            f'x2="{mx:.1f}" y2="{svg_h - pad_b}" '
+            'stroke="var(--text-muted)" stroke-width="1" '
+            'stroke-dasharray="4 4" opacity="0.5" '
+            'style="pointer-events:none"/>')
+        parts.append(
+            f'<text class="gantt-midnight-label" x="{mx + 4:.1f}" y="14" '
+            f'text-anchor="start">{_esc(mlabel)}</text>')
     if has_past:
         parts.append(
             f'<rect x="0.0" y="{top - 8}" '
@@ -2999,12 +3036,7 @@ def _gantt_bars_svg(items: list[dict], rows: list[tuple[str, str]],
                 f' data-short-label="{_esc(short)}"'
                 f' data-full-title="{_esc(title)}">{_esc(short)}</text>')
         if is_past and stars >= 1 and w >= 34.0:
-            parts.append(
-                f'<g class="gantt-stars"><title>Estimation accuracy '
-                f'{stars}/3 stars'
-                f'{" (ratio %.2fx)" % ratio if ratio is not None else ""}'
-                f"</title>{_est_stars_svg(x + w - 2.0, y + 1.5, stars)}"
-                "</g>")
+            parts.append(_gantt_bar_crown_svg(x + w, y, stars, ratio))
     if extra_svg:
         parts.append(extra_svg)
     # Soft red current-time ("Now") marker at t=0 (slides live via JS as time passes).
@@ -3018,7 +3050,7 @@ def _gantt_bars_svg(items: list[dict], rows: list[tuple[str, str]],
     parts.append(
         f'<circle class="gantt-now-dot" cx="{now_x:.1f}" cy="{top - 8}" '
         'r="3" fill="#ef4444" fill-opacity="0.82" style="pointer-events:none"/>')
-    parts.append("</svg></div>")
+    parts.append("</svg>")
     label_parts.append("</svg>")
     return ('<div class="gantt-flex">' + "".join(label_parts)
             + '<div class="gantt-scroll-viewport">' + "".join(parts)
@@ -3239,11 +3271,10 @@ def render_gantt_section(ctx: dict) -> str:
         body = (f"{pills}<p class=\"k-sub\">No remaining slices - "
                 "all tracks DONE.</p>"
                 '<div id="gantt-tip" role="tooltip"></div>')
-    crown = _gantt_star_crown(ctx, past_items)
     return ('<section><h2>Estimated Completion Timeline (Gantt) '
             '<span class="side">critical-path list schedule - hover a bar, '
             "outline marks critical slices</span></h2>"
-            f'<div class="card gantt-card">{crown}{body}</div></section>')
+            f'<div class="card gantt-card">{body}</div></section>')
 
 
 def render_dep_mermaid(ctx: dict) -> str:
@@ -4559,16 +4590,17 @@ tr:last-child td { border-bottom: 0; }
 .gantt-flex { display: flex; align-items: stretch; }
 .gantt-labels-svg { flex: 0 0 auto; }
 .gantt-scroll-viewport { overflow-x: auto; overflow-y: hidden; flex: 1 1 auto; min-width: 0; }
-.gantt-timeline-svg { display: block; }
-.gantt-xtick text { text-anchor: end; font-size: 11px; fill: var(--text-muted);
+.gantt-timeline-svg { display: block; overflow: visible; }
+.gantt-xtick text { text-anchor: start; font-size: 11px; fill: var(--text-muted);
+  font-variant-numeric: tabular-nums; }
+.gantt-midnight-label { font-size: 10px; fill: var(--text-muted);
   font-variant-numeric: tabular-nums; }
 @keyframes gantt-sparkle { 0%, 100% { opacity: 0.35; transform: scale(0.7); }
   50% { opacity: 1; transform: scale(1.15); } }
 .gantt-sparkle { animation: gantt-sparkle 2.6s ease-in-out infinite;
   transform-box: fill-box; transform-origin: center; }
 @media (prefers-reduced-motion: reduce) { .gantt-sparkle { animation: none; } }
-.gantt-star-crown { position: absolute; top: -22px; right: -22px;
-  pointer-events: auto; overflow: visible; z-index: 4; }
+.gantt-bar-crown { overflow: visible; }
 .gantt-bar { cursor: pointer; }
 .gantt-dep { fill: none; stroke: var(--text-muted); stroke-width: 1; opacity: 0.35; }
 .gantt-dep:hover { opacity: 0.9; stroke: var(--text-primary); }

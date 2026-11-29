@@ -1,6 +1,6 @@
 # GHC-JVM Project Dashboard
 
-HEAD `cc385e87f` - master - Generated 2026-11-29 06:53 UTC.
+HEAD `c1e21ebe6` - master - Generated 2026-11-29 07:27 UTC.
 
 Sibling views: `perf-dashboard.html`, `estimation-dashboard.html`, `testsuite-pixel-normal.html`, `PERF-DASHBOARD.md`, `FLAG-SPRAWL-AUDIT.md`.
 
@@ -10,11 +10,11 @@ Sibling views: `perf-dashboard.html`, `estimation-dashboard.html`, `testsuite-pi
 - Upstream testsuite: 5,729/7,776 stock-passing (73.7%) on normal (-O0)
 - Island consolidation: 228 -> 12 dirs (100.0% retired)
 - TODO: 147 / 183 (80.3% [x]); flags: 126 permanent, 258 slated for retirement
-- Fleet: 219 commits / 24h; 26 worktrees tracked
+- Fleet: 218 commits / 24h; 26 worktrees tracked
 
 ## Commit Velocity (Hourly)
 
-Last 24h: 219 commits; 7d: 1096; 14d: 1352; 28d: 1939; 56d: 5438; Since 2026-08-20: 7,971 commits; peak 203/hr at 2026-09-21T20.
+Last 24h: 218 commits; 7d: 1101; 14d: 1357; 28d: 1944; 56d: 5443; Since 2026-08-20: 7,976 commits; peak 203/hr at 2026-09-21T20.
 
 
 ## Tracks (Engine % | Prod ghc and Corpus %)
@@ -112,6 +112,11 @@ Capacity and priority: P0 unblockers: 0 slices (0 IN_FLIGHT, 0 READY_PARALLEL); 
 
 ## Recent master Landings
 
+- `c1e21ebe6` 2026-11-29 16:27 [GEN] project-dashboard: Lane 71 fix Gantt div balance, move x-axis back to top, add 00:00 midnight dashed markers, and move 1-3 golden sparkly star crowns onto completed bar corners
+- `321cbd244` 2026-11-29 16:06 [STACKAGE] docs(calibration): record Batch 76/78 harvested slices (slot1C, slot5, slot7)
+- `9bb13052e` 2026-11-29 13:59 [MULTIBACKEND] llvm-phase-b: lower addWordC\#/subWordC\#/timesWord2\# with exact unsigned semantics
+- `2bec56369` 2026-11-29 14:35 [PIXEL] Batch 76 Slot 5 (testsuite-pixel): WasmGC WASI paired-CLI legs over really-compiled kernels
+- `42743578b` 2026-11-29 15:54 [CAS/IR] dashboard-chrome: show clean LIVE badge without inline commit hash (move HEAD hash to hover tooltip)
 - `cc385e87f` 2026-11-29 15:43 [GEN] project-dashboard: Lane 70 Gantt fixed-width labels, adaptive tilted x-ticks, sparkly quarter-circle corner stars + remove duplicate P<N> on DAG cards
 - `30e60e6e5` 2026-11-29 14:38 [GEN] cockpit-live: Lane 69 local SSE live cockpit server (make cockpit-live) + Gantt git-log trailing-gap auto-fill
 - `18f4a3524` 2026-11-29 14:23 [RTS] docs: add liblink, minimal .h RTS contract, and declarative toolchain section to Ch07
@@ -143,11 +148,6 @@ Capacity and priority: P0 unblockers: 0 slices (0 IN_FLIGHT, 0 READY_PARALLEL); 
 - `ba1312765` 2026-11-29 10:41 [CONSOLIDATION] dashboards: 10:35 JST refresh + demote qual-consolidation to ACTIVE (98.6%, 15 native-hs dirs)
 - `bc0e2a0bc` 2026-11-29 10:30 [GEN] docs(TODO): require provable reproducible evidence (instructions/outputs/artifacts/Jupyter notebooks) for every GHC-NG manual claim
 - `8500f718e` 2026-11-29 10:17 [PERF] perf(dashboard): ingest real INV-TEST-004 darwin-3 LLVM Phase-B (14) and .NET 10 CLR (4) cells
-- `dac366ac5` 2026-11-29 09:50 [GEN] docs(ghc-ng): declutter Figure 0.1 title and make 7-axis radar outward=better direction explicit
-- `ed475349f` 2026-11-29 08:50 [PERF] rem-p2-perf-sub2x: general catch/unwind fast-path triad + harness
-- `19b6e10c9` 2026-11-29 09:33 [GEN] docs: add concentric lineage and stage-by-stage pipeline diff SVGs to Ch00
-- `15b3f0188` 2026-11-29 09:30 [CONSOLIDATION] docs(reports): resync flag-sprawl registry after Batch 75 harvests
-- `ed5a6f7e1` 2026-11-29 08:11 [PERF] Batch 74 Slot 7 (rem-p2-perf-sub2x): general zero-alloc pointer+scalar FFI downcall fast paths
 
 ## Dependency Graph
 
@@ -216,19 +216,19 @@ flowchart LR
     classDef doneC fill:#dcfce7,stroke:#16a34a,color:#166534
     classDef workC fill:#fef3c7,stroke:#d97706,color:#92400e
     class cas-declscc ccs-profiling pure-th zero-io-pkg-cas ghcd-daemon qual-consolidation jvm-performance flagship-probes done-core-jvm-rts done-resumable-irs done-llvm-bitcode-got done-direct-native-images done-artifact-abi done-host-vm-ffi done-perf-provenance-auditor done-transcript-archiver ncg-image-writer-depth pkgcas-v2-distributed doneC
-    class closed-loop-remediation mstg-multibackend stackage-conformance testsuite-pixel workC
+    class ccs-profiling closed-loop-remediation flagship-apps jvm-performance mstg-multibackend stackage-conformance testsuite-pixel workC
 ```
 
 
 ## Estimated Timeline (Gantt)
 
-Est. makespan: 3.3h (done ~2026-11-29 10:13 UTC); total work: 9.4h; effective parallelism: 2.8x; model: 6 Local L/M, 1 Build Lock, 2 Remote -j8.
+Est. makespan: 3.3h (done ~2026-11-29 10:47 UTC); total work: 9.4h; effective parallelism: 2.8x; model: 6 Local L/M, 1 Build Lock, 2 Remote -j8.
 
-Estimate calibration: 0.67x median actual/est over 204 samples (MAE 21.7m); calibrated ETA ~2.2h.
+Estimate calibration: 0.70x median actual/est over 207 samples (MAE 21.5m); calibrated ETA ~2.3h.
 
 - toolchain-liblink-alpha1/alpha1-stable-ghc-ng-cutover: +0h00m -> +0h48m on BuildLock-1 [P1 H 48m (raw 60m · H 0.81x)]
-- mstg-multibackend/mb-dotnet: +0h00m -> +0h19m on Local-1 [P1 M 19m (raw 30m · M 0.64x)]
-- testsuite-pixel/pixel-triage: +0h00m -> +0h19m on Local-2 [P1 M 19m (raw 30m · M 0.64x)]
+- mstg-multibackend/mb-dotnet: -0h18m -> +0h05m on Local-1 [P1 M 19m (raw 30m · M 0.64x)]
+- testsuite-pixel/pixel-triage: -0h18m -> +0h05m on Local-2 [P1 M 19m (raw 30m · M 0.64x)]
 - closed-loop-remediation/rem-p2-perf-sub2x: +0h00m -> +0h26m on Local-3 [P2 M 26m (raw 40m · M 0.64x)]
 - closed-loop-remediation/rem-p3-pixel-clusters: +0h00m -> +0h23m on Local-4 [P2 M 23m (raw 35m · M 0.64x)]
 - flagship-apps/flagship:alex: +0h00m -> +0h29m on Local-5 [P1 M 29m (raw 45m · M 0.64x)]
@@ -245,6 +245,11 @@ Estimate calibration: 0.67x median actual/est over 204 samples (MAE 21.7m); cali
 
 ## Recent master Landings
 
+- `c1e21ebe6` 2026-11-29 16:27 [GEN] project-dashboard: Lane 71 fix Gantt div balance, move x-axis back to top, add 00:00 midnight dashed markers, and move 1-3 golden sparkly star crowns onto completed bar corners
+- `321cbd244` 2026-11-29 16:06 [STACKAGE] docs(calibration): record Batch 76/78 harvested slices (slot1C, slot5, slot7)
+- `9bb13052e` 2026-11-29 13:59 [MULTIBACKEND] llvm-phase-b: lower addWordC\#/subWordC\#/timesWord2\# with exact unsigned semantics
+- `2bec56369` 2026-11-29 14:35 [PIXEL] Batch 76 Slot 5 (testsuite-pixel): WasmGC WASI paired-CLI legs over really-compiled kernels
+- `42743578b` 2026-11-29 15:54 [CAS/IR] dashboard-chrome: show clean LIVE badge without inline commit hash (move HEAD hash to hover tooltip)
 - `cc385e87f` 2026-11-29 15:43 [GEN] project-dashboard: Lane 70 Gantt fixed-width labels, adaptive tilted x-ticks, sparkly quarter-circle corner stars + remove duplicate P<N> on DAG cards
 - `30e60e6e5` 2026-11-29 14:38 [GEN] cockpit-live: Lane 69 local SSE live cockpit server (make cockpit-live) + Gantt git-log trailing-gap auto-fill
 - `18f4a3524` 2026-11-29 14:23 [RTS] docs: add liblink, minimal .h RTS contract, and declarative toolchain section to Ch07
@@ -276,11 +281,6 @@ Estimate calibration: 0.67x median actual/est over 204 samples (MAE 21.7m); cali
 - `ba1312765` 2026-11-29 10:41 [CONSOLIDATION] dashboards: 10:35 JST refresh + demote qual-consolidation to ACTIVE (98.6%, 15 native-hs dirs)
 - `bc0e2a0bc` 2026-11-29 10:30 [GEN] docs(TODO): require provable reproducible evidence (instructions/outputs/artifacts/Jupyter notebooks) for every GHC-NG manual claim
 - `8500f718e` 2026-11-29 10:17 [PERF] perf(dashboard): ingest real INV-TEST-004 darwin-3 LLVM Phase-B (14) and .NET 10 CLR (4) cells
-- `dac366ac5` 2026-11-29 09:50 [GEN] docs(ghc-ng): declutter Figure 0.1 title and make 7-axis radar outward=better direction explicit
-- `ed475349f` 2026-11-29 08:50 [PERF] rem-p2-perf-sub2x: general catch/unwind fast-path triad + harness
-- `19b6e10c9` 2026-11-29 09:33 [GEN] docs: add concentric lineage and stage-by-stage pipeline diff SVGs to Ch00
-- `15b3f0188` 2026-11-29 09:30 [CONSOLIDATION] docs(reports): resync flag-sprawl registry after Batch 75 harvests
-- `ed5a6f7e1` 2026-11-29 08:11 [PERF] Batch 74 Slot 7 (rem-p2-perf-sub2x): general zero-alloc pointer+scalar FFI downcall fast paths
 
 ## Remote Hosts
 

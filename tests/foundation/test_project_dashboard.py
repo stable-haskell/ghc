@@ -37,12 +37,10 @@ def _load(name):
 render = _load("render_project_dashboard")
 
 
-# Lane 70: the estimation-accuracy star crown (See Note [Gantt star crown]
-# in render_project_dashboard.py) is the one deliberate absolutely-positioned
-# overlay on the dashboard; every tooltip stays ``position: fixed``.
-_CROWN_RULE = (".gantt-star-crown{position:absolute;top:-22px;"
-               "right:-22px;pointer-events:auto;overflow:visible;"
-               "z-index:4;}")
+# Lane 71: the outer card-level star crown is gone (per-bar corner crowns
+# instead, see Note [Gantt per-bar corner crowns]); no absolutely-positioned
+# overlay remains on the dashboard and every tooltip stays
+# ``position: fixed``.
 
 
 def _live_context():
@@ -1299,9 +1297,7 @@ class CompactHeatmapAndCalibrationTest(unittest.TestCase):
         for tip in ('id="hm-tip"', 'id="gantt-tip"', 'id="commit-tip"'):
             self.assertIn(tip, html_text)
         self.assertGreaterEqual(html_text.count("position: fixed"), 3)
-        self.assertIn(_CROWN_RULE, flat)
-        self.assertNotIn("position:absolute",
-                         flat.replace(_CROWN_RULE, ""))
+        self.assertNotIn("position:absolute", flat)
 
 
 class SelfCalibratingGanttTest(unittest.TestCase):
@@ -1592,9 +1588,7 @@ class WaterfallAndMicroHeatmapTest(unittest.TestCase):
         for tip in ('id="hm-tip"', 'id="gantt-tip"', 'id="commit-tip"'):
             self.assertIn(tip, html_text)
         self.assertGreaterEqual(html_text.count("position: fixed"), 3)
-        self.assertIn(_CROWN_RULE, flat)
-        self.assertNotIn("position:absolute",
-                         flat.replace(_CROWN_RULE, ""))
+        self.assertNotIn("position:absolute", flat)
         # By Lane remains exactly one click away from the default view.
         self.assertIn('data-g="lane"', html_text)
         # CSS Grid children of .split must allow shrinking so .feed .subj
@@ -2139,9 +2133,7 @@ class GanttZeroOverlapAndArrowsTest(unittest.TestCase):
         for tip in ('id="hm-tip"', 'id="gantt-tip"', 'id="commit-tip"'):
             self.assertIn(tip, html_text)
         self.assertGreaterEqual(html_text.count("position: fixed"), 3)
-        self.assertIn(_CROWN_RULE, flat)
-        self.assertNotIn("position:absolute",
-                         flat.replace(_CROWN_RULE, ""))
+        self.assertNotIn("position:absolute", flat)
 
 
 class GanttInteractiveUxV2Test(unittest.TestCase):
