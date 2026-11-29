@@ -98228,7 +98228,15 @@
           "/tmp/perf-w43/bench-warm.json",
           "/tmp/perf-w43/bench-cold.json"
         ],
-        "plumbing_stage": true
+        "plumbing_stage": true,
+        "backend_sources": {
+          "clr-bench": [
+            "/tmp/d3-cmb/clr-ingest.json"
+          ],
+          "llvm": [
+            "/tmp/d3-cmb/llvm-ingest.json"
+          ]
+        }
       },
       "host": "aarch64-darwin-3",
       "ncpu": 8,
@@ -98564,7 +98572,10 @@
           "graalvm_warm_native_ms": 14.405222222222221,
           "graalvm_cold_ratio": 7.005753439836004,
           "graalvm_cold_ms": 1986.344,
-          "graalvm_cold_native_ms": 299.3674166666667
+          "graalvm_cold_native_ms": 299.3674166666667,
+          "llvm_phaseb_warm_ratio": 9.428508604767071,
+          "llvm_phaseb_warm_ms": 128.6388,
+          "llvm_phaseb_warm_native_ms": 13.6436
         },
         "collatz:default": {
           "native_warm_ms": 5.133838888888889,
@@ -98592,7 +98603,13 @@
           "graalvm_warm_native_ms": 5.133838888888889,
           "graalvm_cold_ratio": 5.78868915581176,
           "graalvm_cold_ms": 855.68125,
-          "graalvm_cold_native_ms": 178.57
+          "graalvm_cold_native_ms": 178.57,
+          "clr_net10_warm_ratio": 0.5742043888599385,
+          "clr_net10_warm_ms": 3.9668335999999997,
+          "clr_net10_warm_native_ms": 6.9084,
+          "llvm_phaseb_warm_ratio": 0.6685416791335048,
+          "llvm_phaseb_warm_ms": 4.4688,
+          "llvm_phaseb_warm_native_ms": 6.6844
         },
         "ffi-downcall-upcall:callback": {
           "native_warm_ms": 1.77085,
@@ -98732,7 +98749,13 @@
           "graalvm_warm_native_ms": 0.9792722222222221,
           "graalvm_cold_ratio": 12.446064493254713,
           "graalvm_cold_ms": 598.7165833333333,
-          "graalvm_cold_native_ms": 83.38416666666667
+          "graalvm_cold_native_ms": 83.38416666666667,
+          "clr_net10_warm_ratio": 0.6118007469244288,
+          "clr_net10_warm_ms": 1.6709502,
+          "clr_net10_warm_native_ms": 2.7312000000000003,
+          "llvm_phaseb_warm_ratio": 0.7843677010343678,
+          "llvm_phaseb_warm_ms": 1.8806,
+          "llvm_phaseb_warm_native_ms": 2.3975999999999997
         },
         "higher-order-pap:fusion": {
           "native_warm_ms": 0.33610555555555555,
@@ -98760,7 +98783,10 @@
           "graalvm_warm_native_ms": 0.33610555555555555,
           "graalvm_cold_ratio": 28.88296238015142,
           "graalvm_cold_ms": 840.1880833333333,
-          "graalvm_cold_native_ms": 52.137
+          "graalvm_cold_native_ms": 52.137,
+          "llvm_phaseb_warm_ratio": 2.904120767033863,
+          "llvm_phaseb_warm_ms": 4.2707999999999995,
+          "llvm_phaseb_warm_native_ms": 1.4706000000000001
         },
         "higher-order-pap:opaque-pap": {
           "native_warm_ms": 0.34549444444444444,
@@ -98788,7 +98814,10 @@
           "graalvm_warm_native_ms": 0.34549444444444444,
           "graalvm_cold_ratio": 27.366230100392997,
           "graalvm_cold_ms": 894.0271666666666,
-          "graalvm_cold_native_ms": 69.38108333333332
+          "graalvm_cold_native_ms": 69.38108333333332,
+          "llvm_phaseb_warm_ratio": 2.3607905720599067,
+          "llvm_phaseb_warm_ms": 3.8462,
+          "llvm_phaseb_warm_native_ms": 1.6292
         },
         "integer-divmod:default": {
           "native_warm_ms": 1.3716444444444444,
@@ -98900,7 +98929,13 @@
           "graalvm_warm_native_ms": 0.5223444444444444,
           "graalvm_cold_ratio": 23.749164096084108,
           "graalvm_cold_ms": 916.40225,
-          "graalvm_cold_native_ms": 74.61666666666667
+          "graalvm_cold_native_ms": 74.61666666666667,
+          "clr_net10_warm_ratio": 1.2594767309875141,
+          "clr_net10_warm_ms": 1.7753584,
+          "clr_net10_warm_native_ms": 1.4096,
+          "llvm_phaseb_warm_ratio": 1.8261769984812921,
+          "llvm_phaseb_warm_ms": 2.6454,
+          "llvm_phaseb_warm_native_ms": 1.4486
         },
         "rb-tree-map:default": {
           "native_warm_ms": 3.2461111111111114,
@@ -98928,7 +98963,10 @@
           "graalvm_warm_native_ms": 3.2461111111111114,
           "graalvm_cold_ratio": 11.647345806969648,
           "graalvm_cold_ms": 1561.4971666666668,
-          "graalvm_cold_native_ms": 160.57791666666665
+          "graalvm_cold_native_ms": 160.57791666666665,
+          "llvm_phaseb_warm_ratio": 2.525641504500803,
+          "llvm_phaseb_warm_ms": 13.5238,
+          "llvm_phaseb_warm_native_ms": 5.3546
         },
         "rfib:default": {
           "native_warm_ms": 0.11597777777777776,
@@ -98956,7 +98994,10 @@
           "graalvm_warm_native_ms": 0.11597777777777776,
           "graalvm_cold_ratio": 21.3640509097303,
           "graalvm_cold_ms": 660.9655833333334,
-          "graalvm_cold_native_ms": 69.59075
+          "graalvm_cold_native_ms": 69.59075,
+          "llvm_phaseb_warm_ratio": 0.32548179871520344,
+          "llvm_phaseb_warm_ms": 0.0608,
+          "llvm_phaseb_warm_native_ms": 0.1868
         },
         "stm-contended-bank:default": {
           "native_warm_ms": 0.46321666666666667,
@@ -99012,7 +99053,10 @@
           "graalvm_warm_native_ms": 3.5537444444444444,
           "graalvm_cold_ratio": 7.556774381608723,
           "graalvm_cold_ms": 843.9989166666667,
-          "graalvm_cold_native_ms": 138.6975
+          "graalvm_cold_native_ms": 138.6975,
+          "llvm_phaseb_warm_ratio": 0.46004275679527645,
+          "llvm_phaseb_warm_ms": 0.9038,
+          "llvm_phaseb_warm_native_ms": 1.9646
         },
         "tail-sum:integer-tail": {
           "native_warm_ms": 12.3018,
@@ -99040,7 +99084,10 @@
           "graalvm_warm_native_ms": 12.3018,
           "graalvm_cold_ratio": 3.7744507551215447,
           "graalvm_cold_ms": 832.8721666666667,
-          "graalvm_cold_native_ms": 235.86258333333333
+          "graalvm_cold_native_ms": 235.86258333333333,
+          "llvm_phaseb_warm_ratio": 0.4670398009950249,
+          "llvm_phaseb_warm_ms": 0.9012,
+          "llvm_phaseb_warm_native_ms": 1.9296
         },
         "tak:default": {
           "native_warm_ms": 0.10775555555555556,
@@ -99068,7 +99115,13 @@
           "graalvm_warm_native_ms": 0.10775555555555556,
           "graalvm_cold_ratio": 20.93475379434976,
           "graalvm_cold_ms": 612.32075,
-          "graalvm_cold_native_ms": 64.67325
+          "graalvm_cold_native_ms": 64.67325,
+          "clr_net10_warm_ratio": 1.2588626220362622,
+          "clr_net10_warm_ms": 0.3610418,
+          "clr_net10_warm_native_ms": 0.2868,
+          "llvm_phaseb_warm_ratio": 0.917241379310345,
+          "llvm_phaseb_warm_ms": 0.266,
+          "llvm_phaseb_warm_native_ms": 0.29
         },
         "thread-enumerate:default": {
           "native_warm_ms": 23.97341666666667,
@@ -99152,7 +99205,10 @@
           "graalvm_warm_native_ms": 1.3365777777777776,
           "graalvm_cold_ratio": 14.334232463211285,
           "graalvm_cold_ms": 869.1969166666667,
-          "graalvm_cold_native_ms": 90.89375
+          "graalvm_cold_native_ms": 90.89375,
+          "llvm_phaseb_warm_ratio": 3.0774647887323945,
+          "llvm_phaseb_warm_ms": 9.3518,
+          "llvm_phaseb_warm_native_ms": 3.0388
         },
         "wheel-sieve1:default": {
           "native_warm_ms": 0.002472222222222222,
@@ -99208,7 +99264,10 @@
           "graalvm_warm_native_ms": 18.44491111111111,
           "graalvm_cold_ratio": 2.1426672798242627,
           "graalvm_cold_ms": 961.0695,
-          "graalvm_cold_native_ms": 462.34933333333333
+          "graalvm_cold_native_ms": 462.34933333333333,
+          "llvm_phaseb_warm_ratio": 2.486955039627948,
+          "llvm_phaseb_warm_ms": 40.8552,
+          "llvm_phaseb_warm_native_ms": 16.427799999999998
         },
         "word-bitops:wrapper": {
           "native_warm_ms": 30.344116666666668,
@@ -99236,7 +99295,10 @@
           "graalvm_warm_native_ms": 30.344116666666668,
           "graalvm_cold_ratio": 2.0485381883698244,
           "graalvm_cold_ms": 1478.4080833333333,
-          "graalvm_cold_native_ms": 725.6925
+          "graalvm_cold_native_ms": 725.6925,
+          "llvm_phaseb_warm_ratio": 1.9576730583326194,
+          "llvm_phaseb_warm_ms": 31.9966,
+          "llvm_phaseb_warm_native_ms": 16.3442
         }
       },
       "graalvm_warm": {
@@ -101830,6 +101892,69 @@
           "ratio": 1.5221015278621652
         },
         "host": "aarch64-darwin-3"
+      },
+      "clr_net10_warm": {
+        "paired_cells": 4,
+        "resolved_cells": 4,
+        "total_cells": 39,
+        "geomean_ratio": 0.8638955747684794,
+        "log10_geomean_ratio": -0.06353875062605854,
+        "median_ratio": 0.9353316844803454,
+        "min_ratio": 0.5742043888599385,
+        "max_ratio": 1.2594767309875141
+      },
+      "clr_net10_cold": {
+        "paired_cells": 0,
+        "resolved_cells": 0,
+        "total_cells": 39,
+        "geomean_ratio": null,
+        "log10_geomean_ratio": null,
+        "median_ratio": null,
+        "min_ratio": null,
+        "max_ratio": null
+      },
+      "llvm_phaseb_warm": {
+        "paired_cells": 14,
+        "resolved_cells": 14,
+        "total_cells": 39,
+        "geomean_ratio": 1.4305026954810058,
+        "log10_geomean_ratio": 0.15548868047852296,
+        "median_ratio": 1.8919250284069558,
+        "min_ratio": 0.32548179871520344,
+        "max_ratio": 9.428508604767071
+      },
+      "llvm_phaseb_cold": {
+        "paired_cells": 0,
+        "resolved_cells": 0,
+        "total_cells": 39,
+        "geomean_ratio": null,
+        "log10_geomean_ratio": null,
+        "median_ratio": null,
+        "min_ratio": null,
+        "max_ratio": null
+      },
+      "backend_provenance": {
+        "clr_net10": [
+          {
+            "source": "/tmp/d3-cmb/clr-ingest.json",
+            "verdict": "accept",
+            "reason": "INV-TEST-004: canonical-hs-pipeline provenance verified for 4 cell(s)"
+          }
+        ],
+        "clr_r2r": [
+          {
+            "source": "/tmp/d3-cmb/clr-ingest.json",
+            "verdict": "accept",
+            "reason": "INV-TEST-004: canonical-hs-pipeline provenance verified for 4 cell(s)"
+          }
+        ],
+        "llvm_phaseb": [
+          {
+            "source": "/tmp/d3-cmb/llvm-ingest.json",
+            "verdict": "accept",
+            "reason": "INV-TEST-004: canonical-hs-pipeline provenance verified for 14 cell(s)"
+          }
+        ]
       }
     }
   ],

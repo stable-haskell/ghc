@@ -127,7 +127,7 @@ xychart-beta
     line [1.603, 1.428, 1.572, 1.521, 1.548, 1.284, 1.302, 1.248, 1.255, 1.296, 1.165, 1.181, 1.077, 1.257, 1.259, 1.209, 1.202, 1.219, 1.207, 1.178, 1.195, 1.088, 1.088, 1.086, 1.088, 1.092, 1.089, 1.087, 1.091, 1.096, 1.061, 1.023, 0.921, 0.925, 0.931, 0.901, 0.935, 0.932, 0.927, 0.926, 0.918, 0.911, 0.902, 0.897, 0.871, 0.861, 0.847, 0.796, 0.787, 0.794, 0.776, 1.056, 1.045]
 ```
 _Lines in order: 1=Temurin 25 warm, 2=Temurin 25 cold._
-_Additional multi-backend longitudinal points (plotted on the interactive SVG trend chart): GraalVM 25 warm `1.47x` (`log10 +0.167`, 34/39 benchmarks @ `wave-43`); GraalVM 25 cold `11.1x` (`log10 +1.045`, 35/39 benchmarks @ `wave-43`)._
+_Additional multi-backend longitudinal points (plotted on the interactive SVG trend chart): GraalVM 25 warm `1.47x` (`log10 +0.167`, 34/39 benchmarks @ `wave-43`); GraalVM 25 cold `11.1x` (`log10 +1.045`, 35/39 benchmarks @ `wave-43`); CoreCLR 10 warm `0.86x` (`log10 -0.064`, 4/39 benchmarks @ `wave-43`); LLVM Phase B warm `1.43x` (`log10 +0.155`, 14/39 benchmarks @ `wave-43`)._
 
 ## 1b · NoFib speed geomeans (`fast` / `norm` / `slow`)
 
@@ -620,52 +620,52 @@ Throughput is `input_size / ms` (higher is better). Times are warm means; ratios
 
 | program | input_size | Native ms | JVM-T ms | JVM-G ms | CLR ms | WasmGC ms | LLVM ms | best input/ms |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| tak | 18 | 0.132 | 0.384 | 0.622 | n/a (pending canonical .hs compile — INV-TEST-004) | n/a (pending canonical .hs compile — INV-TEST-004) | n/a (pending canonical .hs compile — INV-TEST-004) | Native (ghc -O2) 136 |
-| fibheaps | 20 | 0.000601 | 0.00382 | 0.00283 | n/a (pending canonical .hs compile — INV-TEST-004) | n/a (pending canonical .hs compile — INV-TEST-004) | n/a (pending canonical .hs compile — INV-TEST-004) | Native (ghc -O2) 3.33e+04 |
-| queens | 10 | 9.61 | 39.1 | 45.2 | n/a (pending canonical .hs compile — INV-TEST-004) | n/a (pending canonical .hs compile — INV-TEST-004) | n/a (pending canonical .hs compile — INV-TEST-004) | Native (ghc -O2) 1.04 |
-| primes | 100 | 0.00972 | 0.0628 | 0.0457 | n/a (pending canonical .hs compile — INV-TEST-004) | n/a (pending canonical .hs compile — INV-TEST-004) | n/a (pending canonical .hs compile — INV-TEST-004) | Native (ghc -O2) 1.03e+04 |
-| wheel-sieve1 | 1000 | 0.0761 | 0.275 | 0.358 | n/a (pending canonical .hs compile — INV-TEST-004) | n/a (pending canonical .hs compile — INV-TEST-004) | n/a (pending canonical .hs compile — INV-TEST-004) | Native (ghc -O2) 1.31e+04 |
-| bernoulli | 10 | 0.000125 | 0.000767 | 0.000588 | n/a (pending canonical .hs compile — INV-TEST-004) | n/a (pending canonical .hs compile — INV-TEST-004) | n/a (pending canonical .hs compile — INV-TEST-004) | Native (ghc -O2) 8e+04 |
-| digits-of-e1 | 10 | 0.123 | 0.527 | 0.581 | n/a (pending canonical .hs compile — INV-TEST-004) | n/a (pending canonical .hs compile — INV-TEST-004) | n/a (pending canonical .hs compile — INV-TEST-004) | Native (ghc -O2) 81 |
-| integrate | 1000 | 0.013 | 0.0807 | 0.0612 | n/a (pending canonical .hs compile — INV-TEST-004) | n/a (pending canonical .hs compile — INV-TEST-004) | n/a (pending canonical .hs compile — INV-TEST-004) | Native (ghc -O2) 7.68e+04 |
-| exp3_8 | 8 | 0.000224 | 0.000878 | 0.00105 | n/a (pending canonical .hs compile — INV-TEST-004) | n/a (pending canonical .hs compile — INV-TEST-004) | n/a (pending canonical .hs compile — INV-TEST-004) | Native (ghc -O2) 3.57e+04 |
-| gen_regexps | 16 | 0.336 | 1.17 | 1.58 | n/a (pending canonical .hs compile — INV-TEST-004) | n/a (pending canonical .hs compile — INV-TEST-004) | n/a (pending canonical .hs compile — INV-TEST-004) | Native (ghc -O2) 47.6 |
-| paraffins | 10 | 0.000622 | 0.00431 | 0.00293 | n/a (pending canonical .hs compile — INV-TEST-004) | n/a (pending canonical .hs compile — INV-TEST-004) | n/a (pending canonical .hs compile — INV-TEST-004) | Native (ghc -O2) 1.61e+04 |
-| spectral-norm | 50 | 5.79 | 25.1 | 27.3 | n/a (pending canonical .hs compile — INV-TEST-004) | n/a (pending canonical .hs compile — INV-TEST-004) | n/a (pending canonical .hs compile — INV-TEST-004) | Native (ghc -O2) 8.63 |
+| tak | 18 | 0.132 | 0.384 | 0.622 | 0.195 | n/a (pending canonical .hs compile — INV-TEST-004) | 1.44e-06 | LLVM · Phase B 1.25e+07 |
+| fibheaps | 20 | 0.000601 | 0.00382 | 0.00283 | 0.000954 | n/a (pending canonical .hs compile — INV-TEST-004) | 0.0701 | Native (ghc -O2) 3.33e+04 |
+| queens | 10 | 9.61 | 39.1 | 45.2 | 24.6 | n/a (pending canonical .hs compile — INV-TEST-004) | 0.00104 | LLVM · Phase B 9.61e+03 |
+| primes | 100 | 0.00972 | 0.0628 | 0.0457 | 0.014 | n/a (pending canonical .hs compile — INV-TEST-004) | 0.00971 | LLVM · Phase B 1.03e+04 |
+| wheel-sieve1 | 1000 | 0.0761 | 0.275 | 0.358 | 0.114 | n/a (pending canonical .hs compile — INV-TEST-004) | 4.28e-05 | LLVM · Phase B 2.34e+07 |
+| bernoulli | 10 | 0.000125 | 0.000767 | 0.000588 | 0.00018 | n/a (pending canonical .hs compile — INV-TEST-004) | 6.19e-07 | LLVM · Phase B 1.62e+07 |
+| digits-of-e1 | 10 | 0.123 | 0.527 | 0.581 | 0.206 | n/a (pending canonical .hs compile — INV-TEST-004) | 0.165 | Native (ghc -O2) 81 |
+| integrate | 1000 | 0.013 | 0.0807 | 0.0612 | 0.0216 | n/a (pending canonical .hs compile — INV-TEST-004) | 0.0129 | LLVM · Phase B 7.75e+04 |
+| exp3_8 | 8 | 0.000224 | 0.000878 | 0.00105 | 0.000322 | n/a (pending canonical .hs compile — INV-TEST-004) | 2.24e-07 | LLVM · Phase B 3.58e+07 |
+| gen_regexps | 16 | 0.336 | 1.17 | 1.58 | 0.514 | n/a (pending canonical .hs compile — INV-TEST-004) | 0.00173 | LLVM · Phase B 9.25e+03 |
+| paraffins | 10 | 0.000622 | 0.00431 | 0.00293 | 0.00101 | n/a (pending canonical .hs compile — INV-TEST-004) | 3.2e-06 | LLVM · Phase B 3.12e+06 |
+| spectral-norm | 50 | 5.79 | 25.1 | 27.3 | 8.86 | n/a (pending canonical .hs compile — INV-TEST-004) | 0.0298 | LLVM · Phase B 1.68e+03 |
 
 ### NoFib · norm
 
 | program | input_size | Native ms | JVM-T ms | JVM-G ms | CLR ms | WasmGC ms | LLVM ms | best input/ms |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| tak | 24 | 5.23 | 15.2 | 24.6 | n/a (pending canonical .hs compile — INV-TEST-004) | n/a (pending canonical .hs compile — INV-TEST-004) | n/a (pending canonical .hs compile — INV-TEST-004) | Native (ghc -O2) 4.58 |
-| fibheaps | 10000 | 3.3 | 21 | 15.5 | n/a (pending canonical .hs compile — INV-TEST-004) | n/a (pending canonical .hs compile — INV-TEST-004) | n/a (pending canonical .hs compile — INV-TEST-004) | Native (ghc -O2) 3.03e+03 |
-| queens | 11 | 50.5 | 205 | 238 | n/a (pending canonical .hs compile — INV-TEST-004) | n/a (pending canonical .hs compile — INV-TEST-004) | n/a (pending canonical .hs compile — INV-TEST-004) | Native (ghc -O2) 0.218 |
-| primes | 1000 | 0.177 | 1.14 | 0.83 | n/a (pending canonical .hs compile — INV-TEST-004) | n/a (pending canonical .hs compile — INV-TEST-004) | n/a (pending canonical .hs compile — INV-TEST-004) | Native (ghc -O2) 5.66e+03 |
-| wheel-sieve1 | 10000 | 1.65 | 5.98 | 7.77 | n/a (pending canonical .hs compile — INV-TEST-004) | n/a (pending canonical .hs compile — INV-TEST-004) | n/a (pending canonical .hs compile — INV-TEST-004) | Native (ghc -O2) 6.05e+03 |
-| bernoulli | 20 | 0.00019 | 0.00117 | 0.000894 | n/a (pending canonical .hs compile — INV-TEST-004) | n/a (pending canonical .hs compile — INV-TEST-004) | n/a (pending canonical .hs compile — INV-TEST-004) | Native (ghc -O2) 1.05e+05 |
-| digits-of-e1 | 100 | 34 | 145 | 160 | n/a (pending canonical .hs compile — INV-TEST-004) | n/a (pending canonical .hs compile — INV-TEST-004) | n/a (pending canonical .hs compile — INV-TEST-004) | Native (ghc -O2) 2.94 |
-| integrate | 10000 | 0.129 | 0.803 | 0.609 | n/a (pending canonical .hs compile — INV-TEST-004) | n/a (pending canonical .hs compile — INV-TEST-004) | n/a (pending canonical .hs compile — INV-TEST-004) | Native (ghc -O2) 7.72e+04 |
-| exp3_8 | 800 | 0.0201 | 0.0787 | 0.0944 | n/a (pending canonical .hs compile — INV-TEST-004) | n/a (pending canonical .hs compile — INV-TEST-004) | n/a (pending canonical .hs compile — INV-TEST-004) | Native (ghc -O2) 3.98e+04 |
-| gen_regexps | 20 | 5.51 | 19.2 | 25.9 | n/a (pending canonical .hs compile — INV-TEST-004) | n/a (pending canonical .hs compile — INV-TEST-004) | n/a (pending canonical .hs compile — INV-TEST-004) | Native (ghc -O2) 3.63 |
-| paraffins | 100 | 0.0127 | 0.0881 | 0.0598 | n/a (pending canonical .hs compile — INV-TEST-004) | n/a (pending canonical .hs compile — INV-TEST-004) | n/a (pending canonical .hs compile — INV-TEST-004) | Native (ghc -O2) 7.86e+03 |
-| spectral-norm | 150 | 163 | 705 | 766 | n/a (pending canonical .hs compile — INV-TEST-004) | n/a (pending canonical .hs compile — INV-TEST-004) | n/a (pending canonical .hs compile — INV-TEST-004) | Native (ghc -O2) 0.921 |
+| tak | 24 | 5.23 | 15.2 | 24.6 | 7.73 | n/a (pending canonical .hs compile — INV-TEST-004) | 5.69e-05 | LLVM · Phase B 4.21e+05 |
+| fibheaps | 10000 | 3.3 | 21 | 15.5 | 5.24 | n/a (pending canonical .hs compile — INV-TEST-004) | 385 | Native (ghc -O2) 3.03e+03 |
+| queens | 11 | 50.5 | 205 | 238 | 129 | n/a (pending canonical .hs compile — INV-TEST-004) | 0.00547 | LLVM · Phase B 2.01e+03 |
+| primes | 1000 | 0.177 | 1.14 | 0.83 | 0.254 | n/a (pending canonical .hs compile — INV-TEST-004) | 0.176 | LLVM · Phase B 5.67e+03 |
+| wheel-sieve1 | 10000 | 1.65 | 5.98 | 7.77 | 2.47 | n/a (pending canonical .hs compile — INV-TEST-004) | 0.000929 | LLVM · Phase B 1.08e+07 |
+| bernoulli | 20 | 0.00019 | 0.00117 | 0.000894 | 0.000274 | n/a (pending canonical .hs compile — INV-TEST-004) | 9.41e-07 | LLVM · Phase B 2.13e+07 |
+| digits-of-e1 | 100 | 34 | 145 | 160 | 56.7 | n/a (pending canonical .hs compile — INV-TEST-004) | 45.4 | Native (ghc -O2) 2.94 |
+| integrate | 10000 | 0.129 | 0.803 | 0.609 | 0.215 | n/a (pending canonical .hs compile — INV-TEST-004) | 0.128 | LLVM · Phase B 7.79e+04 |
+| exp3_8 | 800 | 0.0201 | 0.0787 | 0.0944 | 0.0289 | n/a (pending canonical .hs compile — INV-TEST-004) | 2e-05 | LLVM · Phase B 3.99e+07 |
+| gen_regexps | 20 | 5.51 | 19.2 | 25.9 | 8.42 | n/a (pending canonical .hs compile — INV-TEST-004) | 0.0284 | LLVM · Phase B 705 |
+| paraffins | 100 | 0.0127 | 0.0881 | 0.0598 | 0.0206 | n/a (pending canonical .hs compile — INV-TEST-004) | 6.55e-05 | LLVM · Phase B 1.53e+06 |
+| spectral-norm | 150 | 163 | 705 | 766 | 249 | n/a (pending canonical .hs compile — INV-TEST-004) | 0.839 | LLVM · Phase B 179 |
 
 ### NoFib · slow
 
 | program | input_size | Native ms | JVM-T ms | JVM-G ms | CLR ms | WasmGC ms | LLVM ms | best input/ms |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| tak | 27 | 33.8 | 98.1 | 159 | n/a (pending canonical .hs compile — INV-TEST-004) | n/a (pending canonical .hs compile — INV-TEST-004) | n/a (pending canonical .hs compile — INV-TEST-004) | Native (ghc -O2) 0.8 |
-| fibheaps | 100000 | 306 | 1.94e+03 | 1.44e+03 | n/a (pending canonical .hs compile — INV-TEST-004) | n/a (pending canonical .hs compile — INV-TEST-004) | n/a (pending canonical .hs compile — INV-TEST-004) | Native (ghc -O2) 327 |
-| queens | 12 | 299 | 1.21e+03 | 1.41e+03 | n/a (pending canonical .hs compile — INV-TEST-004) | n/a (pending canonical .hs compile — INV-TEST-004) | n/a (pending canonical .hs compile — INV-TEST-004) | Native (ghc -O2) 0.0401 |
-| primes | 5000 | 1.48 | 9.55 | 6.95 | n/a (pending canonical .hs compile — INV-TEST-004) | n/a (pending canonical .hs compile — INV-TEST-004) | n/a (pending canonical .hs compile — INV-TEST-004) | Native (ghc -O2) 3.39e+03 |
-| wheel-sieve1 | 100000 | 33.7 | 122 | 159 | n/a (pending canonical .hs compile — INV-TEST-004) | n/a (pending canonical .hs compile — INV-TEST-004) | n/a (pending canonical .hs compile — INV-TEST-004) | Native (ghc -O2) 2.97e+03 |
-| bernoulli | 30 | 0.000304 | 0.00187 | 0.00143 | n/a (pending canonical .hs compile — INV-TEST-004) | n/a (pending canonical .hs compile — INV-TEST-004) | n/a (pending canonical .hs compile — INV-TEST-004) | Native (ghc -O2) 9.87e+04 |
-| digits-of-e1 | 300 | 968 | 4.13e+03 | 4.55e+03 | n/a (pending canonical .hs compile — INV-TEST-004) | n/a (pending canonical .hs compile — INV-TEST-004) | n/a (pending canonical .hs compile — INV-TEST-004) | Native (ghc -O2) 0.31 |
-| integrate | 100000 | 1.25 | 7.77 | 5.9 | n/a (pending canonical .hs compile — INV-TEST-004) | n/a (pending canonical .hs compile — INV-TEST-004) | n/a (pending canonical .hs compile — INV-TEST-004) | Native (ghc -O2) 7.98e+04 |
-| exp3_8 | 8000 | 0.899 | 3.52 | 4.23 | n/a (pending canonical .hs compile — INV-TEST-004) | n/a (pending canonical .hs compile — INV-TEST-004) | n/a (pending canonical .hs compile — INV-TEST-004) | Native (ghc -O2) 8.9e+03 |
-| gen_regexps | 24 | 88.5 | 309 | 416 | n/a (pending canonical .hs compile — INV-TEST-004) | n/a (pending canonical .hs compile — INV-TEST-004) | n/a (pending canonical .hs compile — INV-TEST-004) | Native (ghc -O2) 0.271 |
-| paraffins | 1000 | 0.732 | 5.07 | 3.44 | n/a (pending canonical .hs compile — INV-TEST-004) | n/a (pending canonical .hs compile — INV-TEST-004) | n/a (pending canonical .hs compile — INV-TEST-004) | Native (ghc -O2) 1.37e+03 |
-| spectral-norm | 300 | 1.24e+03 | 5.36e+03 | 5.83e+03 | n/a (pending canonical .hs compile — INV-TEST-004) | n/a (pending canonical .hs compile — INV-TEST-004) | n/a (pending canonical .hs compile — INV-TEST-004) | Native (ghc -O2) 0.242 |
+| tak | 27 | 33.8 | 98.1 | 159 | 49.9 | n/a (pending canonical .hs compile — INV-TEST-004) | 0.000367 | LLVM · Phase B 7.35e+04 |
+| fibheaps | 100000 | 306 | 1.94e+03 | 1.44e+03 | 485 | n/a (pending canonical .hs compile — INV-TEST-004) | 3.56e+04 | Native (ghc -O2) 327 |
+| queens | 12 | 299 | 1.21e+03 | 1.41e+03 | 764 | n/a (pending canonical .hs compile — INV-TEST-004) | 0.0324 | LLVM · Phase B 371 |
+| primes | 5000 | 1.48 | 9.55 | 6.95 | 2.12 | n/a (pending canonical .hs compile — INV-TEST-004) | 1.48 | LLVM · Phase B 3.39e+03 |
+| wheel-sieve1 | 100000 | 33.7 | 122 | 159 | 50.4 | n/a (pending canonical .hs compile — INV-TEST-004) | 0.019 | LLVM · Phase B 5.28e+06 |
+| bernoulli | 30 | 0.000304 | 0.00187 | 0.00143 | 0.000438 | n/a (pending canonical .hs compile — INV-TEST-004) | 1.5e-06 | LLVM · Phase B 1.99e+07 |
+| digits-of-e1 | 300 | 968 | 4.13e+03 | 4.55e+03 | 1.61e+03 | n/a (pending canonical .hs compile — INV-TEST-004) | 1.29e+03 | Native (ghc -O2) 0.31 |
+| integrate | 100000 | 1.25 | 7.77 | 5.9 | 2.08 | n/a (pending canonical .hs compile — INV-TEST-004) | 1.24 | LLVM · Phase B 8.05e+04 |
+| exp3_8 | 8000 | 0.899 | 3.52 | 4.23 | 1.29 | n/a (pending canonical .hs compile — INV-TEST-004) | 0.000897 | LLVM · Phase B 8.92e+06 |
+| gen_regexps | 24 | 88.5 | 309 | 416 | 135 | n/a (pending canonical .hs compile — INV-TEST-004) | 0.455 | LLVM · Phase B 52.7 |
+| paraffins | 1000 | 0.732 | 5.07 | 3.44 | 1.19 | n/a (pending canonical .hs compile — INV-TEST-004) | 0.00377 | LLVM · Phase B 2.65e+05 |
+| spectral-norm | 300 | 1.24e+03 | 5.36e+03 | 5.83e+03 | 1.89e+03 | n/a (pending canonical .hs compile — INV-TEST-004) | 6.38 | LLVM · Phase B 47 |
 
 
 
@@ -680,19 +680,19 @@ Throughput is `input_size / ms` (higher is better). Times are warm means; ratios
 | `2026-11-24-post-wave37-darwin4` | 1.28x (35/39) | 1.36x (35/39) | n/a (pending canonical .hs compile — INV-TEST-004) | n/a (pending canonical .hs compile — INV-TEST-004) | n/a (pending canonical .hs compile — INV-TEST-004) | n/a (pending canonical .hs compile — INV-TEST-004) | n/a (pending canonical .hs compile — INV-TEST-004) | n/a (pending canonical .hs compile — INV-TEST-004) |
 | `2026-11-24-post-wave38-darwin4` | 1.27x (35/39) | 1.34x (35/39) | n/a (pending canonical .hs compile — INV-TEST-004) | n/a (pending canonical .hs compile — INV-TEST-004) | n/a (pending canonical .hs compile — INV-TEST-004) | n/a (pending canonical .hs compile — INV-TEST-004) | n/a (pending canonical .hs compile — INV-TEST-004) | n/a (pending canonical .hs compile — INV-TEST-004) |
 | `2026-11-24-post-wave39-darwin4` | 1.18x (35/39) | 1.23x (35/39) | n/a (pending canonical .hs compile — INV-TEST-004) | n/a (pending canonical .hs compile — INV-TEST-004) | n/a (pending canonical .hs compile — INV-TEST-004) | n/a (pending canonical .hs compile — INV-TEST-004) | n/a (pending canonical .hs compile — INV-TEST-004) | n/a (pending canonical .hs compile — INV-TEST-004) |
+| `2026-11-29-post-wave43-darwin3` | 1.46x (34/39) | 1.47x (34/39) | 0.86x (4/39) | n/a | n/a | n/a (pending canonical .hs compile — INV-TEST-004) | 1.43x (14/39) | n/a (pending canonical .hs compile — INV-TEST-004) |
 
-## Matched-cells head-to-head (`2026-11-24-post-wave39-darwin4`)
+## Matched-cells head-to-head (`2026-11-29-post-wave43-darwin3`)
 
-Each backend's geomean over the exact intersection of 35 cells resolved on every backend below (`log10(Target/Native) == 0.0` is parity).
+Each backend's geomean over the exact intersection of 4 cells resolved on every backend below (`log10(Target/Native) == 0.0` is parity).
 
 | Backend | Overall geomean | Matched geomean | Matched cells | Resolved cells |
 | --- | --- | --- | --- | --- |
-| Temurin 25 | 1.18x | 1.18x | 35 | 35 |
-| GraalVM 25 | 1.23x | 1.23x | 35 | 35 |
-| CoreCLR 10 | n/a (pending canonical .hs compile — INV-TEST-004) | n/a (pending canonical .hs compile — INV-TEST-004) | 0 | 0 |
-| CoreCLR 10 R2R | n/a (pending canonical .hs compile — INV-TEST-004) | n/a (pending canonical .hs compile — INV-TEST-004) | 0 | 0 |
+| Temurin 25 | 1.46x | 1.13x | 4 | 34 |
+| GraalVM 25 | 1.47x | 1.13x | 4 | 34 |
+| CoreCLR 10 | 0.86x | 0.86x | 4 | 4 |
+| LLVM Phase B | 1.43x | 0.97x | 4 | 14 |
 | NativeAOT | n/a (pending canonical .hs compile — INV-TEST-004) | n/a (pending canonical .hs compile — INV-TEST-004) | 0 | 0 |
-| LLVM Phase B | n/a (pending canonical .hs compile — INV-TEST-004) | n/a (pending canonical .hs compile — INV-TEST-004) | 0 | 0 |
 | Wasmtime 47 | n/a (pending canonical .hs compile — INV-TEST-004) | n/a (pending canonical .hs compile — INV-TEST-004) | 0 | 0 |
 
 ## Quarantined Synthetic-Kernel Archive (Non-Head-to-Head — INV-TEST-004)
