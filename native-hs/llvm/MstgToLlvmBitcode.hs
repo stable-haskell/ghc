@@ -188,7 +188,7 @@ import LlvmProtoTable
 import qualified Data.ByteString as BS
 import Data.Char (isAlphaNum, isDigit, ord)
 import Debug.Trace (trace)
-import Data.List (find, isInfixOf, isPrefixOf, nub, sortBy)
+import Data.List (find, isInfixOf, isPrefixOf, isSuffixOf, nub, sortBy)
 import qualified Data.Map.Strict as Map
 import qualified Data.Set as Set
 import Data.Word (Word32, Word64)
@@ -7058,23 +7058,34 @@ clockMonotonicBuiltin retTys = do
 -- standing in for the unrepresentable parser function:
 --
 -- * '$w$sreadNumber<N>' matches the read-'Int' shape
---   @($fReadInt<N>, minPrec, readEither<N>)@ (any other instance or
---   continuation falls through to the honest refusal; the worker,
---   dictionary and continuation numbers vary per module with GHC's
---   specialization census, see 'isVersionedBaseFn') and returns a
---   fresh two-object token (both objects carry a tag, @-5@, disjoint
---   from every tag the backend produces -- notably the black-hole tag
---   @-4@, on which 'mstg.forceThunk' aborts; @-5@ falls through to
---   the pass-through arm. See 'readTokTag' and Note [Thunk
---   Blackholing and Update Frames]). The precision argument arrives
---   in either
---   pipeline-legitimate form: the foreign @ReadPrec.minPrec@
---   external, or its manifest-constant home-unit alias (@Prec 0@
---   re-homed under the linking module by StgToMstg, same occurrence
---   name; see 'isReadMinPrec'). The dictionary, precision and
---   continuation arguments are never evaluated: all three are pure
---   values, so skipping them is observationally silent. The token is
---   meaningless outside this chain by construction.
+--   @($fReadInt<N>, minPrec, cont)@ where @cont@ is either the
+--   @readEither<N>@ full-consumption filter (the @read :: String ->
+--   Int@ chain) or the 'ReadP' 'Applicative' @pure@ method
+--   @$fApplicativeP[_$cpure]@ (the @reads :: String -> [(Int,
+--   String)]@ chain GHC builds for @reads@-based integer parsers:
+--   @case $w$sreadNumber2 dict prec pure of { MkSolo# w -> Look [w]
+--   }@, then @ReadP.run@). Any other instance or continuation falls
+--   through to the honest refusal; the worker, dictionary and
+--   continuation numbers vary per module with GHC's specialization
+--   census, see 'isVersionedBaseFn' and 'isReadPureCont'. Either
+--   shape mints the same fresh two-object token (both objects carry
+--   a tag, @-5@, disjoint from every tag the backend produces --
+--   notably the black-hole tag @-4@, on which 'mstg.forceThunk'
+--   aborts; @-5@ falls through to the pass-through arm. See
+--   'readTokTag' and Note [Thunk Blackholing and Update Frames]):
+--   each continuation is a pure value the minting never evaluates,
+--   and 'ReadP.run' interprets the token with the same read-'Int'
+--   lexical rules either way (maximal munch yields exactly one pair
+--   or none, so the @pure@-built parse list and the
+--   @readEither@-filtered parse list coincide). The precision
+--   argument arrives in either pipeline-legitimate form: the foreign
+--   @ReadPrec.minPrec@ external, or its manifest-constant home-unit
+--   alias (@Prec 0@ re-homed under the linking module by StgToMstg,
+--   same occurrence name; see 'isReadMinPrec'). The dictionary,
+--   precision and continuation arguments are never evaluated: all
+--   three are pure values, so skipping them is observationally
+--   silent. The token is meaningless outside this chain by
+--   construction.
 -- * 'Look' is ordinary constructor lowering (generic machinery): the
 --   token rides its single field.
 -- * 'ReadP.run' forces the parser, checks the 'Look' tag (from the
@@ -7093,11 +7104,12 @@ clockMonotonicBuiltin retTys = do
 --   faithful to the base worker, with malformed spines or non-pair
 --   heads trapping loudly.
 --
--- The observable contract is @read s :: Int@ for the whole chain:
--- valid inputs parse byte-identically to native GHC (proven by the
--- differential param-spelling legs), invalid inputs fail on both
--- sides (native raises, the target aborts; both nonzero, never a
--- fabricated value). Error-message strings ('readEither2\/5' CAFs)
+-- The observable contract is @read s :: Int@ (and @reads s ::
+-- [(Int, String)]@ for the @pure@-continuation chain) for the whole
+-- chain: valid inputs parse byte-identically to native GHC (proven
+-- by the differential param-spelling legs), invalid inputs fail on
+-- both sides (native raises, the target aborts; both nonzero, never
+-- a fabricated value). Error-message strings ('readEither2\/5' CAFs)
 -- are never forced: 'errorWithoutStackTrace' ignores its message and
 -- aborts (see Note [Diagnostic Bottoms]), since the message may name
 -- an unmaterializable external CAF.
@@ -7531,22 +7543,56 @@ isReadMinPrec ident =
     && identUnit ident /= Nothing
     && identModule ident /= Nothing
 
+-- | 'ReadP' @pure@ continuation (see Note [Read-Int Token Lowering]):
+-- the @reads :: String -> [(Int, String)]@ chain passes the 'ReadP'
+-- 'Applicative' @pure@ method where the @read@ chain passes
+-- @readEither<N>@. The instance dictionary stem takes the same
+-- optional all-digit version suffix as 'isVersionedBaseFn' (GHC's
+-- specialization census renumbers @$fApplicativeP@ per module); the
+-- @_$cpure@ method suffix is fixed, and user code (unit @main@)
+-- never carries a @$f...@ dictionary name, so no user function can
+-- collide. Anything else from that module (notably 'ReadP' @fmap@-
+-- style combinators, which thread a different parser body) falls
+-- through to the honest refusal.
+isReadPureCont :: AstIdent -> Bool
+isReadPureCont ident =
+  identEntity ident == BindingEntity
+    && identUnit ident == Just "ghc-internal"
+    && identModule ident == Just "GHC.Internal.Text.ParserCombinators.ReadP"
+    && identNamespace ident == "v"
+    && identParent ident == Nothing
+    && identOrdinal ident == Nothing
+    && isPureMethod (identName ident)
+  where
+    stem = "$fApplicativeP"
+    suffix = "_$cpure"
+    isPureMethod name =
+      stem `isPrefixOf` name
+        && suffix `isSuffixOf` name
+        && all isDigit (take (length name - length stem - length suffix)
+                             (drop (length stem) name))
+
 -- | '$w$sreadNumber<N>' at the pinned read-'Int' shape (see Note
 -- [Read-Int Token Lowering]). The dictionary and continuation are
 -- matched by version-tolerant stems ('$fReadInt<N>' in
--- 'GHC.Internal.Read', 'readEither<N>' in 'GHC.Internal.Text.Read'):
--- GHC numbers these workers per module, so the pinned '@...2@'\/'@...7@'
--- spellings only match some modules; the precision accepts both
--- pipeline-legitimate forms ('isReadMinPrec': the foreign external
--- or its manifest home alias). All three are never evaluated;
--- anything else (notably an 'Integer'\/'Double' worker, which carries
--- a different dictionary stem) falls through to the honest refusal.
+-- 'GHC.Internal.Read'; 'readEither<N>' in 'GHC.Internal.Text.Read'
+-- for the @read@ chain, '$fApplicativeP[N]_$cpure' in
+-- 'GHC.Internal.Text.ParserCombinators.ReadP' for the @reads@ chain,
+-- see 'isReadPureCont'): GHC numbers these workers per module, so the
+-- pinned '@...2@'\/'@...7@' spellings only match some modules; the
+-- precision accepts both pipeline-legitimate forms ('isReadMinPrec':
+-- the foreign external or its manifest home alias). All three are
+-- never evaluated; anything else (notably an 'Integer'\/'Double'
+-- worker, which carries a different dictionary stem) falls through
+-- to the honest refusal.
 readNumberBuiltin :: Ctx -> [AstArg] -> M (LlvmValue, LlvmType)
 readNumberBuiltin ctx args = case args of
   [AstVar dict, AstVar prec, AstVar cont]
     | isVersionedBaseFn "GHC.Internal.Read" "$fReadInt" dict
     , isReadMinPrec prec
-    , isVersionedBaseFn "GHC.Internal.Text.Read" "readEither" cont -> do
+    , ( isVersionedBaseFn "GHC.Internal.Text.Read" "readEither" cont
+          || isReadPureCont cont
+        ) -> do
         tags <- resolveReadTags ctx
         ensureReadIntCore tags
         inner <- callocLimbs (intConst i64 1)
