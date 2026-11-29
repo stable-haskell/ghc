@@ -48,6 +48,12 @@ DEFAULT_GHC = (
 OPT_GENERAL_SRC = REPO / "native-hs" / "mstg" / "MstgOptGeneral.hs"
 CHECK_SRC = REPO / "native-hs" / "mstg" / "MstgStrictFusionFvCheck.hs"
 
+# Fixed probe build dir: ``ghc --make`` reuses ``obj/`` fingerprints
+# across runs, so only the first (cold) build pays full price. Kept
+# under ``.build`` (never committed) and disjoint from the shipped
+# ``native-cli/bin`` tree.
+PROBE_BUILD_DIR = REPO / ".build" / "strictfusion-fv-triad-probe"
+
 BUILD_PACKAGES = ["base", "containers"]
 BUILD_INCLUDES = ["native-hs/mstg", "native-hs/jstg"]
 
@@ -71,6 +77,9 @@ def find_checker():
     cand = Path(build_root) / "native-cli" / "bin" / "mstg-strictfusion-fv-check"
     if cand.is_file():
         return str(cand)
+    probe = PROBE_BUILD_DIR / "mstg-strictfusion-fv-check"
+    if probe.is_file():
+        return str(probe)
     return None
 
 
@@ -79,8 +88,11 @@ def build_checker(ghc, out_dir):
     obj_dir = out_dir / "obj"
     obj_dir.mkdir(exist_ok=True)
     binary = out_dir / "mstg-strictfusion-fv-check"
+    # ``-O0``: the checker binary needs no optimization; ``-O1``
+    # codegen on ``MstgOptGeneral`` (~4k lines + deps) is what pushed
+    # cold builds past 280s. ``-Wall -Werror`` still gates cleanliness.
     cmd = (
-        [ghc, "--make", "-O1", "-Wall", "-Werror", "-threaded",
+        [ghc, "--make", "-O0", "-Wall", "-Werror", "-threaded",
          "-rtsopts", "-hide-all-packages"]
         + ["-package", BUILD_PACKAGES[0], "-package", BUILD_PACKAGES[1]]
         + ["-i" + inc for inc in
@@ -146,8 +158,7 @@ class PositiveExerciseTest(unittest.TestCase):
         ghc = pinned_ghc()
         if ghc is None:
             self.skipTest("pinned GHC not found")
-        tmp = REPO / ".build" / "strictfusion-fv-triad-probe"
-        proc, _ = build_checker(ghc, tmp)
+        proc, _ = build_checker(ghc, PROBE_BUILD_DIR)
         self.assertEqual(
             proc.returncode, 0,
             "FV checker must build -Wall -Werror clean: "

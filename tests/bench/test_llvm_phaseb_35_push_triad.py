@@ -36,7 +36,9 @@ Triad mapping (INV-QUAL-007):
 
 from __future__ import annotations
 
+import glob
 import hashlib
+import os
 import re
 import shutil
 import subprocess
@@ -234,6 +236,23 @@ def which(tool: str) -> str | None:
     return shutil.which(tool)
 
 
+# Pinned-oracle discovery (INV-TEST-001): ``PINNED_GHC`` (explicit)
+# and the ``ghc-jvm-native-oracle-9.14`` store path win over bare
+# ``PATH`` so an outer ``ghc-9.8.4`` never becomes the oracle.
+PINNED_GHC_STORE_GLOB = "/nix/store/*-ghc-jvm-native-oracle-9.14/bin/ghc"
+
+
+def find_pinned_ghc() -> str | None:
+    """Pinned GHC 9.14 oracle: env, then store, then ``PATH``."""
+    env = os.environ.get("PINNED_GHC")
+    if env and Path(env).is_file() and os.access(env, os.X_OK):
+        return env
+    for cand in sorted(glob.glob(PINNED_GHC_STORE_GLOB)):
+        if os.access(cand, os.X_OK):
+            return cand
+    return shutil.which("ghc")
+
+
 def run_capture(cmd: list[str], timeout_s: int) -> subprocess.CompletedProcess:
     return subprocess.run(cmd, capture_output=True, timeout=timeout_s)
 
@@ -243,7 +262,7 @@ def require_live_toolchain(test: unittest.TestCase) -> tuple[str, str, str]:
     test.assertTrue(COMPILER.is_file(),
                     msg=f"missing compiler binary: {COMPILER} "
                     "(run `make canonical-multibackend-build` first)")
-    ghc, clang = which("ghc"), which("clang")
+    ghc, clang = find_pinned_ghc(), which("clang")
     if ghc is None or clang is None:
         test.skipTest("live llvm-pb leg needs ghc and clang on PATH")
     assert ghc is not None and clang is not None
@@ -292,6 +311,63 @@ def assert_pinned_ghc(test: unittest.TestCase, ghc: str) -> None:
     test.assertIn("9.14",
                   (proc.stdout or b"").decode("utf-8", "replace"),
                   msg="oracle is not the pinned GHC 9.14")
+
+
+class OraclePinTests(unittest.TestCase):
+    """INV-QUAL-007 triad for the oracle pin itself (INV-TEST-001).
+
+    Regression history: ``find_ghc`` used bare ``shutil.which`` so an
+    outer ``ghc-9.8.4`` first on ``PATH`` became the oracle even
+    inside ``nix develop`` (``assert_pinned_ghc: '9.14' not found in
+    ... 9.8.4``). ``PINNED_GHC`` / store discovery must win.
+    Hermetic: frozen ``--version`` shims, no real GHC needed.
+    """
+
+    @staticmethod
+    def _fake_ghc(work: Path, name: str, version: str) -> str:
+        script = work / name
+        script.write_text(
+            "#!/bin/sh\n"
+            'echo "The Glorious Glasgow Haskell Compilation System, '
+            f'version {version}"\n',
+            encoding="utf-8")
+        script.chmod(0o755)
+        return str(script)
+
+    def test_env_pinned_ghc_beats_path_ghc(self) -> None:
+        # Regression: ``PINNED_GHC`` wins even with a ``9.8.4`` first
+        # on ``PATH``.
+        with tempfile.TemporaryDirectory(prefix="canon-mb6-pin-") as tmp:
+            work = Path(tmp)
+            outer = work / "outer"
+            outer.mkdir()
+            self._fake_ghc(outer, "ghc", "9.8.4")
+            pinned = self._fake_ghc(work, "pinned-ghc", "9.14")
+            old_path = os.environ.get("PATH", "")
+            old_pinned = os.environ.get("PINNED_GHC")
+            try:
+                os.environ["PATH"] = (str(outer) + os.pathsep + old_path)
+                os.environ["PINNED_GHC"] = pinned
+                self.assertEqual(find_pinned_ghc(), pinned)
+            finally:
+                os.environ["PATH"] = old_path
+                if old_pinned is None:
+                    os.environ.pop("PINNED_GHC", None)
+                else:
+                    os.environ["PINNED_GHC"] = old_pinned
+
+    def test_pinned_ghc_version_accepted(self) -> None:
+        # Positive (+): a ``9.14`` oracle passes the pin gate.
+        with tempfile.TemporaryDirectory(prefix="canon-mb6-pinok-") as tmp:
+            fake = self._fake_ghc(Path(tmp), "ghc", "9.14")
+            assert_pinned_ghc(self, fake)
+
+    def test_unpinned_ghc_version_refused(self) -> None:
+        # Negative (-): a ``9.8.4`` oracle fails closed, never paired.
+        with tempfile.TemporaryDirectory(prefix="canon-mb6-pinneg-") as tmp:
+            fake = self._fake_ghc(Path(tmp), "ghc", "9.8.4")
+            with self.assertRaises(AssertionError):
+                assert_pinned_ghc(self, fake)
 
 
 class PhaseB35ContractTests(unittest.TestCase):
