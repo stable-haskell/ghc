@@ -380,15 +380,26 @@ class Lane68ScreenshotModeTest(unittest.TestCase):
         self.assertIn("ico-eye-off", nav)
         self.assertIn('aria-pressed="false"', nav)
         self.assertIn("Screenshot mode (blur identifying terms)", nav)
-        self.assertIn("Exit screenshot mode", nav)
         self.assertLess(nav.index('id="redactBtn"'),
                         nav.index('id="themeBtn"'))
         self.assertTrue(nav.endswith("</button></nav></div>"), nav[-40:])
+        # "Exit screenshot mode" is the toggled title swapped in by the
+        # redact JS (See dashboard_chrome.redact_toggle_js), not static
+        # nav markup: the nav carries the entry title, the JS owns the
+        # exit title.
+        self.assertIn("Exit screenshot mode", chrome.redact_toggle_js())
 
     def test_redact_js_blurs_with_css_never_star_replacement(self):
         js = chrome.redact_toggle_js()
-        self.assertIn('localStorage.getItem("ghc_jvm_redact")', js)
-        self.assertIn('localStorage.setItem("ghc_jvm_redact"', js)
+        # The key lives in ``var K='ghc_jvm_redact'`` and is dereferenced
+        # via ``localStorage.getItem(K)`` / ``localStorage.setItem(K, ..)``
+        # (See dashboard_chrome.redact_toggle_js), never inlined per call.
+        self.assertIn("var K='ghc_jvm_redact'", js)
+        self.assertIn("ghc_jvm_redact", js)
+        self.assertIn("localStorage.getItem(K)", js)
+        self.assertIn("localStorage.setItem(K,", js)
+        self.assertIn("localStorage.getItem", js)
+        self.assertIn("localStorage.setItem", js)
         self.assertIn('getElementById("redactBtn")', js)
         self.assertIn("redact-blur", js)
         self.assertIn("redact-svg-blur", js)

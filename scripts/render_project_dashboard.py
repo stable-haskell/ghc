@@ -1761,8 +1761,6 @@ def render_dep_tracks_svg(ctx: dict) -> str:
         else:
             meta = (f"Eng {float(t.get('engine_pct', 0)):.0f}% \u00b7 "
                     f"Prod {float(t.get('prod_pct', 0)):.0f}%")
-            if t.get("priority") in PRIORITIES:
-                meta += f" \u00b7 {t['priority']}"
             badge = (f"{n_in} IN_FLIGHT" if n_in else
                      (f"{n_ready} READY" if n_ready else "GATED"))
         labels = live.get(tid, [])
@@ -2029,6 +2027,145 @@ def _est_stars_svg(x_right: float, y_top: float, stars: int,
         parts.append(f'<polygon class="est-star" points="{pts}"'
                      ' style="pointer-events:none"/>')
     return "".join(parts)
+
+
+# Note [Gantt star crown]: the estimation-accuracy star cluster crowns the
+# top-right corner of the Estimated Completion Timeline card (an inline
+# ``<svg class="gantt-star-crown">`` absolutely positioned at
+# ``top: -22px; right: -22px`` over ``.gantt-card``) instead of sitting flat
+# inside the card body. Its 5 stars ride a smooth 90-degree quarter-circle
+# arc (theta spanning -10deg to 82deg around the card corner), each tilted
+# gently along the arc tangent; delicate 4-point sparkle glints
+# (``#FEF9C3`` / ``#FFFFFF`` with a ``gantt-sparkle`` twinkle that respects
+# ``prefers-reduced-motion``) sit between and around the stars. Filled stars
+# are bright golden-yellow ``#FACC15`` with a crisp warm-gold ``#CA8A04``
+# stroke; unfilled stars are pale gold ``#FDE047`` -- never amber-orange
+# ``#F59E0B``. A native ``<title>`` carries the exact accuracy score.
+_GANTT_CROWN_W = 132
+_GANTT_CROWN_H = 132
+_GANTT_CROWN_CX = 24.0
+_GANTT_CROWN_CY = 108.0
+_GANTT_CROWN_R = 50.0
+_GANTT_CROWN_DEG = (-10.0, 13.0, 36.0, 59.0, 82.0)
+_GANTT_CROWN_GLINT_DEG = (-21.0, 1.5, 24.5, 47.5, 70.5, 93.0)
+
+
+def _crown_star_points(outer: float, tilt_deg: float = 0.0) -> str:
+    """5-point star vertices around the origin, rotated by ``tilt_deg``."""
+    inner = outer * 0.42
+    pts = []
+    for k in range(10):
+        r = outer if k % 2 == 0 else inner
+        ang = math.radians(-90.0 + tilt_deg + k * 36.0)
+        pts.append(f"{r * math.cos(ang):.1f},{r * math.sin(ang):.1f}")
+    return " ".join(pts)
+
+
+def _crown_glint_points(size: float) -> str:
+    """Delicate 4-point sparkle glint around the origin (8 vertices)."""
+    r = size * 0.22
+    s = size
+    return (f"0.0,{-s:.1f} {r:.1f},{-r:.1f} {s:.1f},0.0 {r:.1f},{r:.1f} "
+            f"0.0,{s:.1f} {-r:.1f},{r:.1f} {-s:.1f},0.0 {-r:.1f},{-r:.1f}")
+
+
+def _gantt_crown_score(ctx: dict,
+                       past_items: list[dict] | None) -> tuple[int, str]:
+    """Quarter-arc crown rating: ``(filled stars 0..5, tooltip detail)``.
+
+    Prefers the calibration median ratio when samples exist, else falls
+    back to the mean symmetric ratio of scored past bars; unscorable
+    input yields ``0`` with an honest empty detail.
+    """
+    ratio: float | None = None
+    detail = "no calibration samples yet"
+    try:
+        calib = ctx.get("calibration") or {}
+        if int(calib.get("samples") or 0) > 0:
+            ratio = float(calib["median_ratio"])
+            detail = (f"median actual/est {ratio:.2f}x over "
+                      f"{int(calib['samples'])} samples")
+    except (TypeError, ValueError):
+        ratio = None
+    if ratio is None:
+        ratios = []
+        for p in past_items or []:
+            if not isinstance(p, dict):
+                continue
+            try:
+                r = p.get("est_ratio")
+                r = float(r) if r is not None else None
+            except (TypeError, ValueError):
+                r = None
+            if r is not None and math.isfinite(r) and r > 0.0:
+                ratios.append(max(r, 1.0 / r))
+        if ratios:
+            ratio = sum(ratios) / len(ratios)
+            detail = (f"mean actual/est {ratio:.2f}x over "
+                      f"{len(ratios)} completed bars")
+    if ratio is None or not math.isfinite(ratio) or ratio <= 0.0:
+        return (0, detail)
+    err = max(ratio, 1.0 / ratio)
+    if err <= 1.20:
+        filled = 5
+    elif err <= 1.35:
+        filled = 4
+    elif err <= 1.60:
+        filled = 3
+    elif err <= 2.00:
+        filled = 2
+    else:
+        filled = 1
+    return (filled, detail)
+
+
+def _gantt_star_crown(ctx: dict,
+                      past_items: list[dict] | None) -> str:
+    """Inline ``.gantt-star-crown`` SVG: 5 arc stars plus sparkle glints."""
+    filled, detail = _gantt_crown_score(ctx, past_items)
+    try:
+        count = max(0, min(5, int(filled)))
+    except (TypeError, ValueError):
+        count = 0
+        detail = "no calibration samples yet"
+    tip = f"Estimation accuracy {count}/5 stars ({detail})"
+    bits = [f'<svg class="gantt-star-crown" width="{_GANTT_CROWN_W}" '
+            f'height="{_GANTT_CROWN_H}" '
+            f'viewBox="0 0 {_GANTT_CROWN_W} {_GANTT_CROWN_H}" role="img" '
+            f'aria-label="{_esc(tip)}"><title>{_esc(tip)}</title>']
+    for i, deg in enumerate(_GANTT_CROWN_DEG):
+        rad = math.radians(deg)
+        x = _GANTT_CROWN_CX + _GANTT_CROWN_R * math.cos(rad)
+        y = _GANTT_CROWN_CY - _GANTT_CROWN_R * math.sin(rad)
+        tilt = (deg - 36.0) * 0.4
+        pts = _crown_star_points(10.0, tilt)
+        if i < count:
+            bits.append(
+                f'<g class="crown-star" transform="translate({x:.1f} {y:.1f})">'
+                f'<polygon class="crown-star-poly" points="{pts}" '
+                'fill="#FACC15" stroke="#CA8A04" '
+                'stroke-width="1"/></g>')
+        else:
+            bits.append(
+                f'<g class="crown-star" transform="translate({x:.1f} {y:.1f})">'
+                f'<polygon class="crown-star-poly" points="{pts}" '
+                'fill="#FDE047" fill-opacity="0.35" stroke="#CA8A04" '
+                'stroke-opacity="0.7" stroke-width="1"/></g>')
+    for j, deg in enumerate(_GANTT_CROWN_GLINT_DEG):
+        rad = math.radians(deg)
+        rr = _GANTT_CROWN_R + (4.0 if j % 2 else -4.0)
+        x = _GANTT_CROWN_CX + rr * math.cos(rad)
+        y = _GANTT_CROWN_CY - rr * math.sin(rad)
+        size = 5.5 if j % 2 == 0 else 4.0
+        fill = "#FEF9C3" if j % 2 == 0 else "#FFFFFF"
+        delay = (j * 0.35) % 2.6
+        bits.append(
+            f'<polygon class="gantt-sparkle" points='
+            f'"{_crown_glint_points(size)}" '
+            f'transform="translate({x:.1f} {y:.1f})" fill="{fill}" '
+            f'style="animation-delay:{delay:.2f}s"/>')
+    bits.append("</svg>")
+    return "".join(bits)
 
 
 def _est_stars_legend_svg() -> str:
@@ -2551,6 +2688,16 @@ def _gantt_bars_svg(items: list[dict], rows: list[tuple[str, str]],
     # compression]); completed bars carry data-stars/data-ratio plus
     # top-right SVG star polygons (Note [Gantt estimation-accuracy
     # stars]).
+    # Note [Gantt split panes]: the chart renders as two aligned panes in
+    # a flex row -- a pinned fixed-width left ``.gantt-labels-svg`` holding
+    # ONLY row titles plus matching dividers/backgrounds (never X-scaled,
+    # always visible while scrolling) and a scrollable X-zoomable right
+    # ``.gantt-timeline-svg`` inside ``.gantt-scroll-viewport`` holding
+    # gridlines, bars, connectors, the Now marker, and x-axis ticks
+    # starting at x = 0. Both panes share the exact height and row ``y``
+    # geometry, plus ``pad_b`` px of bottom padding so tilted tick labels
+    # never clip. Timeline coordinates are label-free; a caller-supplied
+    # ``layout`` must already be timeline-local (built with ``label_w=0``).
     top, hour_px = 30, 90.0
     gaps = [(int(gs), int(ge)) for gs, ge in (gaps or [])
             if isinstance(gs, int) and isinstance(ge, int) and ge > gs]
@@ -2595,22 +2742,38 @@ def _gantt_bars_svg(items: list[dict], rows: list[tuple[str, str]],
                 hour_px = max(8.0, cap_px)
         plot_w = max(180.0, disp_span / 60.0 * hour_px)
     svg_w = label_w + plot_w + 16
+    try:
+        pad_l = max(64, int(label_w))
+    except (TypeError, ValueError):
+        pad_l = 176
+    pad_b = 34
+    tl_w = max(180.0, svg_w - pad_l)
     # Note [Gantt sub-rows]: each row group (lane or track) owns a vertical
     # band sized by its greedy sub-row count (sub_h 22 per sub-row, 6px pad
     # between bands). Concurrent bars land on distinct sub-rows so no two
     # bars ever share a y with overlapping [x, x + w].
     if layout is None:
-        layout = _gantt_pack_layout(items, rows, label_w=label_w,
+        # Timeline-local geometry: bars start at x = 0 (row titles live
+        # in the pinned left pane, never in the X-scaled timeline).
+        layout = _gantt_pack_layout(items, rows, label_w=0,
                                     min_min=min_min, hour_px=hour_px, top=top,
                                     gaps=gaps, keep_min=keep_min)
     pos = layout["pos"]
     bands = layout["bands"]
     group_pad = layout["group_pad"]
-    svg_h = layout["svg_h"]
-    now_x = label_w + ((_gantt_comp(0.0, gaps, keep_min) - c_min)
-                       / 60.0) * hour_px
-    parts = [f'<svg viewBox="0 0 {svg_w:.0f} {svg_h}" width="{svg_w:.0f}" height="{svg_h}" '
-             f'style="display:block;min-width:{svg_w:.0f}px" role="img"'
+    svg_h = layout["svg_h"] + pad_b
+    now_x = (((_gantt_comp(0.0, gaps, keep_min) - c_min)
+              / 60.0) * hour_px)
+    label_parts = [
+        f'<svg class="gantt-labels-svg" viewBox="0 0 {pad_l} {svg_h}" '
+        f'width="{pad_l}" height="{svg_h}" '
+        f'style="flex: 0 0 {pad_l}px; width: {pad_l}px" role="img" '
+        'aria-label="timeline rows">']
+    parts = [f'<svg class="gantt-timeline-svg" viewBox="0 0 {tl_w:.0f} {svg_h}" '
+             f'width="{tl_w:.0f}" height="{svg_h}" '
+             f'data-baseW="{tl_w:.0f}" data-baseH="{svg_h}" '
+             'preserveAspectRatio="none" '
+             f'style="display:block;min-width:{tl_w:.0f}px" role="img"'
              ' aria-label="estimated completion timeline">',
              f'<defs><pattern id="{prefix}gflight-stripes" width="8" height="8" '
              'patternUnits="userSpaceOnUse" patternTransform="rotate(45)">'
@@ -2684,22 +2847,35 @@ def _gantt_bars_svg(items: list[dict], rows: list[tuple[str, str]],
         m = (tick_epoch - float(anchor_epoch)) / 60.0
         if any(gs < m < ge for gs, ge in gaps):
             continue
-        x = (label_w + ((_gantt_comp(m, gaps, keep_min) - c_min)
-                        / 60.0) * hour_px)
+        x = (((_gantt_comp(m, gaps, keep_min) - c_min)
+              / 60.0) * hour_px)
         parts.append(
-            f'<line x1="{x:.1f}" y1="{top - 6}" x2="{x:.1f}" y2="{svg_h - 4}"'
+            f'<line x1="{x:.1f}" y1="{top - 6}" x2="{x:.1f}" '
+            f'y2="{svg_h - pad_b - 4}"'
             ' stroke="var(--border-hairline)" stroke-width="1"/>')
+        # Note [Gantt tilted adaptive ticks]: every x-axis tick carries its
+        # base coordinate in ``data-x`` and a -30deg tilted label
+        # (text-anchor end, bottom padding ``pad_b``). The zoom JS thins
+        # ticks by effective pixel gap (see ``ganttThinTicks``); the label
+        # is counter-scaled BEFORE the rotation so tilted dates stay crisp
+        # at every zoom level.
         parts.append(
-            f'<text class="gantt-axis" x="{x + 3:.1f}" y="20">{_esc(clock)}</text>')
+            f'<g class="gantt-xtick" data-x="{x:.1f}">'
+            f'<text class="gantt-axis" x="{x:.1f}" '
+            f'y="{svg_h - 8:.0f}" text-anchor="end" '
+            'style="transform-box: fill-box; transform-origin: right center; '
+            'transform: scale(var(--gantt-inv-x, 1), 1) rotate(-30deg)">'
+            f'{_esc(clock)}</text></g>')
     if has_past:
         parts.append(
-            f'<rect x="{label_w:.1f}" y="{top - 8}" '
-            f'width="{max(now_x - label_w, 0):.1f}" '
-            f'height="{svg_h - (top - 8) - 4}" fill="var(--bg-subtle)" '
+            f'<rect x="0.0" y="{top - 8}" '
+            f'width="{max(now_x, 0):.1f}" '
+            f'height="{svg_h - pad_b - (top - 8) - 4}" '
+            'fill="var(--bg-subtle)" '
             'fill-opacity="0.45" style="pointer-events:none"/>')
     for gs, ge in gaps:
-        gx = (label_w + ((_gantt_comp(float(gs), gaps, keep_min) - c_min)
-                            / 60.0) * hour_px)
+        gx = (((_gantt_comp(float(gs), gaps, keep_min) - c_min)
+               / 60.0) * hour_px)
         gw = max(keep_min / 60.0 * hour_px, 4.0)
         gap_label = _fmt_idle_gap(ge - gs)
         gap_tip = (f"Idle gap {_fmt_past_offset(gs)} -> "
@@ -2708,24 +2884,35 @@ def _gantt_bars_svg(items: list[dict], rows: list[tuple[str, str]],
         parts.append(
             f'<g class="gantt-idle"><title>{_esc(gap_tip)}</title>'
             f'<rect x="{gx:.1f}" y="{top - 8}" width="{gw:.1f}" '
-            f'height="{svg_h - (top - 8) - 4}" '
+            f'height="{svg_h - pad_b - (top - 8) - 4}" '
             f'fill="url(#{prefix}gidle)" fill-opacity="0.35" '
             'stroke="var(--text-muted)" stroke-width="1" '
             'stroke-dasharray="5 3" style="pointer-events:none"/>'
             f'<text class="gantt-idle-label" x="{gx + gw / 2.0:.1f}" '
-            f'y="{(top + svg_h) / 2.0:.1f}" text-anchor="middle"'
+            f'y="{(top + svg_h - pad_b) / 2.0:.1f}" text-anchor="middle"'
             ' style="pointer-events:none">'
             f"// {_esc(gap_label)} idle //</text></g>")
     for r, (rid, label) in enumerate(rows):
         band_top, band_h, _n_sub = bands[rid]
-        parts.append(
-            f'<text class="gantt-lane-label" x="{label_w - 8:.0f}" '
+        # Pinned pane: alternating band background plus the row title and
+        # the divider at the exact row ``y`` of the timeline pane.
+        label_parts.append(
+            f'<rect x="0" y="{band_top:.1f}" width="{pad_l}" '
+            f'height="{band_h:.1f}" '
+            f'fill="{("var(--bg-subtle)" if r % 2 else "none")}" '
+            'fill-opacity="0.5" style="pointer-events:none"/>')
+        label_parts.append(
+            f'<text class="gantt-lane-label" x="{pad_l - 8:.0f}" '
             f'y="{band_top + band_h / 2.0 + 4:.1f}"'
             f' text-anchor="end">{_esc(label)}</text>')
         if r + 1 < len(rows):
             sep_y = band_top + band_h + group_pad / 2.0
+            label_parts.append(
+                f'<line x1="8" y1="{sep_y:.1f}" x2="{pad_l - 8:.0f}" '
+                f'y2="{sep_y:.1f}" stroke="var(--border-hairline)" '
+                'stroke-width="1" opacity="0.6" style="pointer-events:none"/>')
             parts.append(
-                f'<line x1="8" y1="{sep_y:.1f}" x2="{svg_w - 8:.0f}" '
+                f'<line x1="0" y1="{sep_y:.1f}" x2="{tl_w:.0f}" '
                 f'y2="{sep_y:.1f}" stroke="var(--border-hairline)" '
                 'stroke-width="1" opacity="0.6" style="pointer-events:none"/>')
     for b, it in enumerate(items):
@@ -2823,16 +3010,19 @@ def _gantt_bars_svg(items: list[dict], rows: list[tuple[str, str]],
     # Soft red current-time ("Now") marker at t=0 (slides live via JS as time passes).
     parts.append(
         f'<line class="gantt-now" x1="{now_x:.1f}" y1="{top - 8}" '
-        f'x2="{now_x:.1f}" y2="{svg_h - 4}" stroke="#ef4444" '
+        f'x2="{now_x:.1f}" y2="{svg_h - pad_b - 4}" stroke="#ef4444" '
         'stroke-opacity="0.72" stroke-width="1.5" '
         f'data-anchor="{int(anchor_epoch)}" data-x0="{now_x:.1f}" '
-        f'data-hpx="{hour_px}" data-xmax="{label_w + plot_w:.1f}" '
+        f'data-hpx="{hour_px}" data-xmax="{tl_w - 16:.1f}" '
         'style="pointer-events:none"/>')
     parts.append(
         f'<circle class="gantt-now-dot" cx="{now_x:.1f}" cy="{top - 8}" '
         'r="3" fill="#ef4444" fill-opacity="0.82" style="pointer-events:none"/>')
-    parts.append("</svg>")
-    return "".join(parts)
+    parts.append("</svg></div>")
+    label_parts.append("</svg>")
+    return ('<div class="gantt-flex">' + "".join(label_parts)
+            + '<div class="gantt-scroll-viewport">' + "".join(parts)
+            + "</div></div>")
 
 
 def render_gantt_section(ctx: dict) -> str:
@@ -2933,7 +3123,9 @@ def render_gantt_section(ctx: dict) -> str:
         key = f"{it.get('track_id')}/{it.get('id')}"
         it["deps"] = dep_map.get(key, [])
         it["unblocks"] = unblock_map.get(key, [])
-    track_layout = _gantt_pack_layout(all_items, track_rows, label_w=176,
+    # Timeline-local layout: connector coordinates start at x = 0, matching
+    # the label-free ``.gantt-timeline-svg`` (See Note [Gantt split panes]).
+    track_layout = _gantt_pack_layout(all_items, track_rows, label_w=0,
                                       min_min=min_min, gaps=gaps)
     track_extra = _gantt_track_edge_paths(items, dep_of_slice, depends_on,
                                           track_layout["by_obj"])
@@ -3047,10 +3239,11 @@ def render_gantt_section(ctx: dict) -> str:
         body = (f"{pills}<p class=\"k-sub\">No remaining slices - "
                 "all tracks DONE.</p>"
                 '<div id="gantt-tip" role="tooltip"></div>')
+    crown = _gantt_star_crown(ctx, past_items)
     return ('<section><h2>Estimated Completion Timeline (Gantt) '
             '<span class="side">critical-path list schedule - hover a bar, '
             "outline marks critical slices</span></h2>"
-            f'<div class="card gantt-card">{body}</div></section>')
+            f'<div class="card gantt-card">{crown}{body}</div></section>')
 
 
 def render_dep_mermaid(ctx: dict) -> str:
@@ -4362,14 +4555,32 @@ tr:last-child td { border-bottom: 0; }
 #commit-tip pre { white-space: pre-wrap; font-size: 11.5px; margin: 0; max-width: 520px;
   color: var(--text-secondary);
   font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace; }
-.gantt-card { margin-top: 0; }
+.gantt-card { margin-top: 0; position: relative; overflow: visible; }
+.gantt-flex { display: flex; align-items: stretch; }
+.gantt-labels-svg { flex: 0 0 auto; }
+.gantt-scroll-viewport { overflow-x: auto; overflow-y: hidden; flex: 1 1 auto; min-width: 0; }
+.gantt-timeline-svg { display: block; }
+.gantt-xtick text { text-anchor: end; font-size: 11px; fill: var(--text-muted);
+  font-variant-numeric: tabular-nums; }
+@keyframes gantt-sparkle { 0%, 100% { opacity: 0.35; transform: scale(0.7); }
+  50% { opacity: 1; transform: scale(1.15); } }
+.gantt-sparkle { animation: gantt-sparkle 2.6s ease-in-out infinite;
+  transform-box: fill-box; transform-origin: center; }
+@media (prefers-reduced-motion: reduce) { .gantt-sparkle { animation: none; } }
+.gantt-star-crown { position: absolute; top: -22px; right: -22px;
+  pointer-events: auto; overflow: visible; z-index: 4; }
 .gantt-bar { cursor: pointer; }
 .gantt-dep { fill: none; stroke: var(--text-muted); stroke-width: 1; opacity: 0.35; }
 .gantt-dep:hover { opacity: 0.9; stroke: var(--text-primary); }
 .gantt-wait { fill: none; stroke: var(--accent-active); stroke-width: 1.1; opacity: 0.45; }
 .gantt-wait:hover { opacity: 0.9; stroke: var(--accent-active); }
-.est-star { fill: #eab308; stroke: #92600e; stroke-width: 0.6; }
-[data-theme="dark"] .est-star { fill: #fbbf24; stroke: #f59e0b; }
+/* Note [Gantt golden estimation stars]: completed-bar accuracy stars are
+   bright golden-yellow (#FACC15 fill / #FDE047 pale-gold unfilled) with a
+   crisp warm-gold #CA8A04 stroke -- never amber-orange. */
+.est-star { fill: #FACC15; stroke: #CA8A04; stroke-width: 0.6; }
+[data-theme="dark"] .est-star { fill: #FACC15; stroke: #CA8A04; }
+.est-star-unfilled { fill: #FDE047; fill-opacity: 0.28; stroke: #CA8A04;
+  stroke-opacity: 0.65; stroke-width: 0.6; }
 .gantt-idle-label { font-size: 10.5px; fill: var(--text-muted); font-variant-numeric: tabular-nums; }
 .est-legend { display: inline-flex; align-items: center; }
 .gb-flight { fill: #10b981; } .gb-p0 { fill: #f59e0b; }
@@ -4410,8 +4621,12 @@ tr:last-child td { border-bottom: 0; }
 .gantt-zoom { gap: 6px; margin: -2px 0 10px; }
 .gantt-zoom button { min-width: 32px; padding: 4px 10px; }
 .gantt-zoom button.wide { min-width: 44px; }
-#gantt-lane svg text, #gantt-track svg text,
-#gantt-lane svg .est-stars, #gantt-track svg .est-stars {
+/* Note [Gantt split panes]: the pinned ``.gantt-labels-svg`` never scales
+   (no counter-scale rule touches it); only text/markers inside the X-zoomed
+   ``.gantt-timeline-svg`` are counter-scaled back to stay crisp. */
+#gantt-lane .gantt-timeline-svg text, #gantt-track .gantt-timeline-svg text,
+#gantt-lane .gantt-timeline-svg .est-stars,
+#gantt-track .gantt-timeline-svg .est-stars {
   transform-box: fill-box; transform-origin: left center;
   transform: scaleX(var(--gantt-inv-x, 1));
 }
@@ -4598,8 +4813,8 @@ function tickNow(){var now=Date.now()/1000;document.querySelectorAll('.gantt-now
 var lr=document.getElementById('live-refresh');
 function lrOn(){try{return sessionStorage.getItem('gantt-live')==='1'}catch(e){return false}}
 if(lr){if(lrOn()){lr.classList.add('on');lr.setAttribute('aria-pressed','true');setTimeout(function(){location.reload()},60000)}lr.addEventListener('click',function(){var n=!lrOn();try{sessionStorage.setItem('gantt-live',n?'1':'0')}catch(e){}if(n)location.reload();else{lr.classList.remove('on');lr.setAttribute('aria-pressed','false')}})}
-function centerNow(){document.querySelectorAll('.gantt-scroll').forEach(function(s){try{var n=s.querySelector('.gantt-now');if(n&&!s.dataset.sc){s.dataset.sc='1';s.scrollLeft=Math.max(0,parseFloat(n.getAttribute('x1'))-s.clientWidth*0.5)}}catch(e){}})}centerNow();document.addEventListener('DOMContentLoaded',centerNow);
-var ganttZoom=1.0,ganttZoomMin=0.25,ganttZoomMax=8.0,ganttLastScale=0;function ganttActiveScroll(){var t=document.getElementById('gantt-track'),l=document.getElementById('gantt-lane');if(t&&t.style.display!=='none')return t;if(l&&l.style.display!=='none')return l;return t||l}function ganttApplyZoom(){var lb=document.getElementById('ganttZoomLabel');if(lb)lb.textContent=ganttZoom.toFixed(1)+'x';document.querySelectorAll('#gantt-lane svg,#gantt-track svg').forEach(function(sv){var b=parseFloat(sv.dataset.baseW||'0'),h=parseFloat(sv.dataset.baseH||'0');if(!(b>0)){b=parseFloat(sv.getAttribute('width'))||0;sv.dataset.baseW=String(b)}if(!(h>0)){h=parseFloat(sv.getAttribute('height'))||0;sv.dataset.baseH=String(h)}if(b>0&&h>0){sv.setAttribute('preserveAspectRatio','none');var w=Math.max(1,Math.round(b*ganttZoom));sv.style.width=w+'px';sv.style.minWidth=w+'px';sv.style.height=h+'px';sv.style.setProperty('--gantt-inv-x',String(1/ganttZoom))}})}function ganttZoomAt(f,cx,sc){sc=sc||ganttActiveScroll();if(!sc)return;var old=sc.scrollWidth,nz=Math.min(ganttZoomMax,Math.max(ganttZoomMin,ganttZoom*f));if(nz===ganttZoom)return;var r=sc.getBoundingClientRect(),px=(cx==null?r.left+r.width/2:cx),fr=old>0?(px-r.left+sc.scrollLeft)/old:0;ganttZoom=nz;ganttApplyZoom();try{sc.scrollLeft=Math.max(0,fr*sc.scrollWidth-(px-r.left))}catch(e){}}function ganttZoomOut(){ganttZoomAt(1/1.35)}function ganttZoomIn(){ganttZoomAt(1.35)}function ganttZoomFit(){var sc=ganttActiveScroll();if(!sc)return;var sv=sc.querySelector('svg'),b=sv?parseFloat(sv.dataset.baseW||sv.getAttribute('width'))||0:0;if(b>0&&sc.clientWidth>0)ganttZoom=Math.min(ganttZoomMax,Math.max(ganttZoomMin,sc.clientWidth/b));else ganttZoom=1.0;ganttApplyZoom();try{var n=sc.querySelector('.gantt-now');if(n)sc.scrollLeft=Math.max(0,parseFloat(n.getAttribute('x1'))*ganttZoom-sc.clientWidth*0.5)}catch(e){}}var ganttZoomOutEl=document.getElementById('ganttZoomOut'),ganttZoomInEl=document.getElementById('ganttZoomIn'),ganttZoomFitEl=document.getElementById('ganttZoomFit');if(ganttZoomOutEl)ganttZoomOutEl.addEventListener('click',ganttZoomOut);if(ganttZoomInEl)ganttZoomInEl.addEventListener('click',ganttZoomIn);if(ganttZoomFitEl)ganttZoomFitEl.addEventListener('click',ganttZoomFit);document.querySelectorAll('.gantt-scroll').forEach(function(sc){sc.addEventListener('wheel',function(e){if(!e.ctrlKey)return;e.preventDefault();ganttZoomAt(Math.exp(-e.deltaY*0.008),e.clientX,sc)},{passive:false});sc.addEventListener('gesturestart',function(e){e.preventDefault();ganttLastScale=0},{passive:false});sc.addEventListener('gesturechange',function(e){e.preventDefault();if(e.scale>0){if(ganttLastScale>0)ganttZoomAt(e.scale/ganttLastScale,e.clientX,sc);ganttLastScale=e.scale}},{passive:false});sc.addEventListener('gestureend',function(e){if(e)e.preventDefault();ganttLastScale=0},{passive:false})});ganttApplyZoom();"""
+function centerNow(){document.querySelectorAll('.gantt-scroll-viewport').forEach(function(s){try{var n=s.querySelector('.gantt-now');if(n&&!s.dataset.sc){s.dataset.sc='1';s.scrollLeft=Math.max(0,parseFloat(n.getAttribute('x1'))-s.clientWidth*0.5)}}catch(e){}})}centerNow();document.addEventListener('DOMContentLoaded',centerNow);
+var ganttZoom=1.0,ganttZoomMin=0.25,ganttZoomMax=8.0,ganttLastScale=0;function ganttActiveScroll(){var t=document.getElementById('gantt-track'),l=document.getElementById('gantt-lane');if(t&&t.style.display!=='none')return t.querySelector('.gantt-scroll-viewport');if(l&&l.style.display!=='none')return l.querySelector('.gantt-scroll-viewport');return (t&&t.querySelector('.gantt-scroll-viewport'))||(l&&l.querySelector('.gantt-scroll-viewport'))}function ganttApplyZoom(){var lb=document.getElementById('ganttZoomLabel');if(lb)lb.textContent=ganttZoom.toFixed(1)+'x';document.querySelectorAll('#gantt-lane .gantt-timeline-svg,#gantt-track .gantt-timeline-svg').forEach(function(sv){var b=parseFloat(sv.dataset.baseW||'0'),h=parseFloat(sv.dataset.baseH||'0');if(!(b>0)){b=parseFloat(sv.getAttribute('width'))||0;sv.dataset.baseW=String(b)}if(!(h>0)){h=parseFloat(sv.getAttribute('height'))||0;sv.dataset.baseH=String(h)}if(b>0&&h>0){sv.setAttribute('preserveAspectRatio','none');var w=Math.max(1,Math.round(b*ganttZoom));sv.style.width=w+'px';sv.style.minWidth=w+'px';sv.style.height=h+'px';sv.style.setProperty('--gantt-inv-x',String(1/ganttZoom))}});try{ganttThinTicks()}catch(e){}}function ganttThinTicks(){try{document.querySelectorAll('#gantt-lane .gantt-timeline-svg,#gantt-track .gantt-timeline-svg').forEach(function(sv){var ticks=sv.querySelectorAll('.gantt-xtick');if(!ticks.length)return;var z=ganttZoom;var nowEl=sv.querySelector('.gantt-now');var nowX=nowEl?parseFloat(nowEl.getAttribute('x1')):NaN;var last=-1e15;for(var i=0;i<ticks.length;i++){var t=ticks[i];var x=parseFloat(t.getAttribute('data-x'));if(!isFinite(x))continue;var first=(i===0);var isNow=isFinite(nowX)&&Math.abs(x-nowX)<1.0;var show=first;if(!show){if(isNow){show=((x-last)*z>=8)}else{show=((x-last)*z>=56)}}t.style.display=show?'':'none';if(show)last=x}})}catch(e){}}function applyScale(s){if(typeof s==='number'&&isFinite(s)){ganttZoom=Math.min(ganttZoomMax,Math.max(ganttZoomMin,s));ganttApplyZoom()}}function ganttZoomAt(f,cx,sc){sc=sc||ganttActiveScroll();if(!sc)return;var old=sc.scrollWidth,nz=Math.min(ganttZoomMax,Math.max(ganttZoomMin,ganttZoom*f));if(nz===ganttZoom)return;var r=sc.getBoundingClientRect(),px=(cx==null?r.left+r.width/2:cx),fr=old>0?(px-r.left+sc.scrollLeft)/old:0;ganttZoom=nz;ganttApplyZoom();try{sc.scrollLeft=Math.max(0,fr*sc.scrollWidth-(px-r.left))}catch(e){}}function ganttZoomOut(){ganttZoomAt(1/1.35)}function ganttZoomIn(){ganttZoomAt(1.35)}function ganttZoomFit(){var sc=ganttActiveScroll();if(!sc)return;var sv=sc.querySelector('.gantt-timeline-svg'),b=sv?parseFloat(sv.dataset.baseW||sv.getAttribute('width'))||0:0;if(b>0&&sc.clientWidth>0)ganttZoom=Math.min(ganttZoomMax,Math.max(ganttZoomMin,sc.clientWidth/b));else ganttZoom=1.0;ganttApplyZoom();try{var n=sc.querySelector('.gantt-now');if(n)sc.scrollLeft=Math.max(0,parseFloat(n.getAttribute('x1'))*ganttZoom-sc.clientWidth*0.5)}catch(e){}}var ganttZoomOutEl=document.getElementById('ganttZoomOut'),ganttZoomInEl=document.getElementById('ganttZoomIn'),ganttZoomFitEl=document.getElementById('ganttZoomFit');if(ganttZoomOutEl)ganttZoomOutEl.addEventListener('click',ganttZoomOut);if(ganttZoomInEl)ganttZoomInEl.addEventListener('click',ganttZoomIn);if(ganttZoomFitEl)ganttZoomFitEl.addEventListener('click',ganttZoomFit);document.querySelectorAll('.gantt-scroll-viewport').forEach(function(sc){sc.addEventListener('wheel',function(e){if(!e.ctrlKey)return;e.preventDefault();ganttZoomAt(Math.exp(-e.deltaY*0.008),e.clientX,sc)},{passive:false});sc.addEventListener('gesturestart',function(e){e.preventDefault();ganttLastScale=0},{passive:false});sc.addEventListener('gesturechange',function(e){e.preventDefault();if(e.scale>0){if(ganttLastScale>0)ganttZoomAt(e.scale/ganttLastScale,e.clientX,sc);ganttLastScale=e.scale}},{passive:false});sc.addEventListener('gestureend',function(e){if(e)e.preventDefault();ganttLastScale=0},{passive:false})});ganttApplyZoom();"""
 
 
 def _fmt_float(value: object, digits: int = 2) -> str:

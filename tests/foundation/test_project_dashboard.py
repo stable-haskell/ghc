@@ -37,6 +37,14 @@ def _load(name):
 render = _load("render_project_dashboard")
 
 
+# Lane 70: the estimation-accuracy star crown (See Note [Gantt star crown]
+# in render_project_dashboard.py) is the one deliberate absolutely-positioned
+# overlay on the dashboard; every tooltip stays ``position: fixed``.
+_CROWN_RULE = (".gantt-star-crown{position:absolute;top:-22px;"
+               "right:-22px;pointer-events:auto;overflow:visible;"
+               "z-index:4;}")
+
+
 def _live_context():
     return render.build_context(REPO, probe=False)
 
@@ -1291,7 +1299,9 @@ class CompactHeatmapAndCalibrationTest(unittest.TestCase):
         for tip in ('id="hm-tip"', 'id="gantt-tip"', 'id="commit-tip"'):
             self.assertIn(tip, html_text)
         self.assertGreaterEqual(html_text.count("position: fixed"), 3)
-        self.assertNotIn("position:absolute", flat)
+        self.assertIn(_CROWN_RULE, flat)
+        self.assertNotIn("position:absolute",
+                         flat.replace(_CROWN_RULE, ""))
 
 
 class SelfCalibratingGanttTest(unittest.TestCase):
@@ -1582,7 +1592,9 @@ class WaterfallAndMicroHeatmapTest(unittest.TestCase):
         for tip in ('id="hm-tip"', 'id="gantt-tip"', 'id="commit-tip"'):
             self.assertIn(tip, html_text)
         self.assertGreaterEqual(html_text.count("position: fixed"), 3)
-        self.assertNotIn("position:absolute", flat)
+        self.assertIn(_CROWN_RULE, flat)
+        self.assertNotIn("position:absolute",
+                         flat.replace(_CROWN_RULE, ""))
         # By Lane remains exactly one click away from the default view.
         self.assertIn('data-g="lane"', html_text)
         # CSS Grid children of .split must allow shrinking so .feed .subj
@@ -1880,7 +1892,9 @@ class FullHistoryGanttLane45Test(unittest.TestCase):
         self.assertLessEqual(len(render.JS.splitlines()), 80)
         # Every SVG stays within ~8000px with collision-free ticks.
         for view in ("gantt-lane", "gantt-track"):
-            seg = html.split(f'id="{view}"')[1].split("</svg>")[0]
+            seg = html.split(f'id="{view}"')[1]
+            seg = seg.split('class="gantt-timeline-svg"')[1].split(
+                "</svg>")[0]
             width = int(re.search(r"min-width:(\d+)px", seg).group(1))
             self.assertLessEqual(width, 8000)
             xs = sorted(float(x) for x in re.findall(
@@ -1973,15 +1987,29 @@ class GanttZeroOverlapAndArrowsTest(unittest.TestCase):
                 "completed_at": done.isoformat()}
 
     @classmethod
+    def _view_seg(cls, html_text, view):
+        # Lane 70: each Gantt view holds two aligned SVGs (pinned
+        # ``.gantt-labels-svg`` + zoomable ``.gantt-timeline-svg``), so the
+        # segment must span both panes up to the next view boundary.
+        seg = html_text.split(f'id="{view}"')[1]
+        cut = len(seg)
+        for marker in ('id="gantt-lane"', 'id="gantt-track"',
+                       'id="gantt-tip"'):
+            i = seg.find(marker)
+            if 0 <= i < cut:
+                cut = i
+        return seg[:cut]
+
+    @classmethod
     def _view_bars(cls, html_text, view):
-        seg = html_text.split(f'id="{view}"')[1].split("</svg>")[0]
+        seg = cls._view_seg(html_text, view)
         return [(float(x), float(y), float(w)) for x, y, w in re.findall(
             r'<rect class="gantt-bar [^"]*" x="([\d.]+)" y="([\d.]+)" '
             r'width="([\d.]+)"', seg)]
 
     @classmethod
     def _view_deps(cls, html_text, view):
-        seg = html_text.split(f'id="{view}"')[1].split("</svg>")[0]
+        seg = cls._view_seg(html_text, view)
         return re.findall(r'<path class="gantt-dep" d="([^"]+)"', seg)
 
     @classmethod
@@ -2111,7 +2139,9 @@ class GanttZeroOverlapAndArrowsTest(unittest.TestCase):
         for tip in ('id="hm-tip"', 'id="gantt-tip"', 'id="commit-tip"'):
             self.assertIn(tip, html_text)
         self.assertGreaterEqual(html_text.count("position: fixed"), 3)
-        self.assertNotIn("position:absolute", flat)
+        self.assertIn(_CROWN_RULE, flat)
+        self.assertNotIn("position:absolute",
+                         flat.replace(_CROWN_RULE, ""))
 
 
 class GanttInteractiveUxV2Test(unittest.TestCase):

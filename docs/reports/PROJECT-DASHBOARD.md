@@ -1,6 +1,6 @@
 # GHC-JVM Project Dashboard
 
-HEAD `9efcd1ac9` - master - Generated 2026-11-29 05:51 UTC.
+HEAD `1937f5332` - master - Generated 2026-11-29 06:49 UTC.
 
 Sibling views: `perf-dashboard.html`, `estimation-dashboard.html`, `testsuite-pixel-normal.html`, `PERF-DASHBOARD.md`, `FLAG-SPRAWL-AUDIT.md`.
 
@@ -10,11 +10,11 @@ Sibling views: `perf-dashboard.html`, `estimation-dashboard.html`, `testsuite-pi
 - Upstream testsuite: 5,729/7,776 stock-passing (73.7%) on normal (-O0)
 - Island consolidation: 228 -> 12 dirs (100.0% retired)
 - TODO: 147 / 183 (80.3% [x]); flags: 126 permanent, 258 slated for retirement
-- Fleet: 229 commits / 24h; 26 worktrees tracked
+- Fleet: 219 commits / 24h; 26 worktrees tracked
 
 ## Commit Velocity (Hourly)
 
-Last 24h: 229 commits; 7d: 1092; 14d: 1348; 28d: 1935; 56d: 5434; Since 2026-08-20: 7,967 commits; peak 203/hr at 2026-09-21T20.
+Last 24h: 219 commits; 7d: 1096; 14d: 1352; 28d: 1939; 56d: 5438; Since 2026-08-20: 7,971 commits; peak 203/hr at 2026-09-21T20.
 
 
 ## Tracks (Engine % | Prod ghc and Corpus %)
@@ -112,6 +112,10 @@ Capacity and priority: P0 unblockers: 0 slices (0 IN_FLIGHT, 0 READY_PARALLEL); 
 
 ## Recent master Landings
 
+- `1937f5332` 2026-11-29 15:43 [GEN] project-dashboard: Lane 70 Gantt fixed-width labels, adaptive tilted x-ticks, sparkly quarter-circle corner stars + remove duplicate P<N> on DAG cards
+- `30e60e6e5` 2026-11-29 14:38 [GEN] cockpit-live: Lane 69 local SSE live cockpit server (make cockpit-live) + Gantt git-log trailing-gap auto-fill
+- `18f4a3524` 2026-11-29 14:23 [RTS] docs: add liblink, minimal .h RTS contract, and declarative toolchain section to Ch07
+- `54d0bbc0a` 2026-11-29 14:55 [GEN] dashboards: refresh all 7 cockpit tabs after suite35 hollow why-not ingest
 - `9efcd1ac9` 2026-11-29 14:48 [PERF] perf-dashboard: ingest suite35 LLVM Phase-B and WasmGC why-not gaps on darwin-3
 - `e796f6ebf` 2026-11-29 14:45 [PERF] perf-dashboard: unify Slot 1C suite39 hollow why-not accounting with Lane 66 dot-hollow SVG
 - `172ec458d` 2026-11-29 14:02 [PIXEL] project-dashboard: raise remote SSH probe timeout (6s -> 15s) and detect runtests.py/multibackend/stackage jobs
@@ -144,10 +148,6 @@ Capacity and priority: P0 unblockers: 0 slices (0 IN_FLIGHT, 0 READY_PARALLEL); 
 - `19b6e10c9` 2026-11-29 09:33 [GEN] docs: add concentric lineage and stage-by-stage pipeline diff SVGs to Ch00
 - `15b3f0188` 2026-11-29 09:30 [CONSOLIDATION] docs(reports): resync flag-sprawl registry after Batch 75 harvests
 - `ed5a6f7e1` 2026-11-29 08:11 [PERF] Batch 74 Slot 7 (rem-p2-perf-sub2x): general zero-alloc pointer+scalar FFI downcall fast paths
-- `1e0c7d130` 2026-11-29 08:11 [GEN] Batch 75 Slot 6B (toolchain-liblink-alpha1 P1): standalone liblink + TimerManager strict queue
-- `1b2a3a179` 2026-11-29 08:06 [PIXEL] Batch 75 Slot 3A (testsuite-pixel): drain pinned-ness pixel cluster + triad
-- `ebb03ab58` 2026-11-29 08:24 [GEN] Batch 75 Slot 2 (toolchain-liblink-alpha1 P1): abolish system-cxx-std-lib and ghc-toolchain probing
-- `5b2cdd31c` 2026-11-29 08:19 [PERF] Batch 74 Slot 1 (rem-p2-perf-sub2x, P2): verified-window MVar miss entries
 
 ## Dependency Graph
 
@@ -222,12 +222,12 @@ flowchart LR
 
 ## Estimated Timeline (Gantt)
 
-Est. makespan: 3.3h (done ~2026-11-29 09:11 UTC); total work: 9.4h; effective parallelism: 2.8x; model: 6 Local L/M, 1 Build Lock, 2 Remote -j8.
+Est. makespan: 3.3h (done ~2026-11-29 10:09 UTC); total work: 9.4h; effective parallelism: 2.8x; model: 6 Local L/M, 1 Build Lock, 2 Remote -j8.
 
 Estimate calibration: 0.67x median actual/est over 204 samples (MAE 21.7m); calibrated ETA ~2.2h.
 
 - toolchain-liblink-alpha1/alpha1-stable-ghc-ng-cutover: +0h00m -> +0h48m on BuildLock-1 [P1 H 48m (raw 60m · H 0.81x)]
-- mstg-multibackend/mb-dotnet: -1h11m -> +0h05m on Local-1 [P1 M 19m (raw 30m · M 0.64x)]
+- mstg-multibackend/mb-dotnet: +0h00m -> +0h19m on Local-1 [P1 M 19m (raw 30m · M 0.64x)]
 - testsuite-pixel/pixel-triage: +0h00m -> +0h19m on Local-2 [P1 M 19m (raw 30m · M 0.64x)]
 - closed-loop-remediation/rem-p2-perf-sub2x: +0h00m -> +0h26m on Local-3 [P2 M 26m (raw 40m · M 0.64x)]
 - closed-loop-remediation/rem-p3-pixel-clusters: +0h00m -> +0h23m on Local-4 [P2 M 23m (raw 35m · M 0.64x)]
@@ -245,6 +245,10 @@ Estimate calibration: 0.67x median actual/est over 204 samples (MAE 21.7m); cali
 
 ## Recent master Landings
 
+- `1937f5332` 2026-11-29 15:43 [GEN] project-dashboard: Lane 70 Gantt fixed-width labels, adaptive tilted x-ticks, sparkly quarter-circle corner stars + remove duplicate P<N> on DAG cards
+- `30e60e6e5` 2026-11-29 14:38 [GEN] cockpit-live: Lane 69 local SSE live cockpit server (make cockpit-live) + Gantt git-log trailing-gap auto-fill
+- `18f4a3524` 2026-11-29 14:23 [RTS] docs: add liblink, minimal .h RTS contract, and declarative toolchain section to Ch07
+- `54d0bbc0a` 2026-11-29 14:55 [GEN] dashboards: refresh all 7 cockpit tabs after suite35 hollow why-not ingest
 - `9efcd1ac9` 2026-11-29 14:48 [PERF] perf-dashboard: ingest suite35 LLVM Phase-B and WasmGC why-not gaps on darwin-3
 - `e796f6ebf` 2026-11-29 14:45 [PERF] perf-dashboard: unify Slot 1C suite39 hollow why-not accounting with Lane 66 dot-hollow SVG
 - `172ec458d` 2026-11-29 14:02 [PIXEL] project-dashboard: raise remote SSH probe timeout (6s -> 15s) and detect runtests.py/multibackend/stackage jobs
@@ -277,10 +281,6 @@ Estimate calibration: 0.67x median actual/est over 204 samples (MAE 21.7m); cali
 - `19b6e10c9` 2026-11-29 09:33 [GEN] docs: add concentric lineage and stage-by-stage pipeline diff SVGs to Ch00
 - `15b3f0188` 2026-11-29 09:30 [CONSOLIDATION] docs(reports): resync flag-sprawl registry after Batch 75 harvests
 - `ed5a6f7e1` 2026-11-29 08:11 [PERF] Batch 74 Slot 7 (rem-p2-perf-sub2x): general zero-alloc pointer+scalar FFI downcall fast paths
-- `1e0c7d130` 2026-11-29 08:11 [GEN] Batch 75 Slot 6B (toolchain-liblink-alpha1 P1): standalone liblink + TimerManager strict queue
-- `1b2a3a179` 2026-11-29 08:06 [PIXEL] Batch 75 Slot 3A (testsuite-pixel): drain pinned-ness pixel cluster + triad
-- `ebb03ab58` 2026-11-29 08:24 [GEN] Batch 75 Slot 2 (toolchain-liblink-alpha1 P1): abolish system-cxx-std-lib and ghc-toolchain probing
-- `5b2cdd31c` 2026-11-29 08:19 [PERF] Batch 74 Slot 1 (rem-p2-perf-sub2x, P2): verified-window MVar miss entries
 
 ## Remote Hosts
 
