@@ -31,7 +31,7 @@ As specified in `docs/architecture/COMPILER-VARIANTS.md` and `scripts/compiler_v
 2. **`stock-stable-ghc`** — the `stable-haskell/ghc` `stable-ghc-9.14` maintenance branch, tracking upstream stability fixes without `ghc-ng` architectural divergences.
 3. **`stable-ghc-ng-9.14` (`ghc-ng`)** — the next-generation compiler tree documented in this manual, adding `NativeHsCpp`, `PureTH`, `.hs-boot`-free `DeclSCC` parallelism, two-tier `(H_sig, H_sem, H_mstg)` CAS, `mmap` `.pkg-cas` v1/v2 packs, lossless resumable IRs, `MSTG 3.0`, multi-target pure-Haskell codegen, and the resident `ghcd` engine.
 
-> **Figure 0.1 (Nested Source-Tree Lineage — `[[[ghc-9.14] stable-ghc-9.14] stable-ghc-ng-9.14]`):**
+> **Figure 0.1 (Nested Source-Tree Lineage):**
 > - **Innermost (`stock` / `ghc-9.14`):** Unmodified upstream GHC 9.14 (Frontend, Core, STG, Cmm, NCG/LLVM, Native C RTS; normative differential oracle `INV-TEST-001`).
 > - **Middle (`stock-stable-ghc` / `stable-haskell/ghc` `stable-ghc-9.14`):** Curated stability backports, cross-compilation & toolchain hygiene, release reliability without `ghc-ng` architectural divergence.
 > - **Outer (`stable-ghc-ng-9.14` / `ghc-ng`):** Resident `ghcd` (`--lsp`/`--dap`/`--mcp`), `NativeHsCpp` + `GreenCst`, `PureTH` (zero `iserv`), `DeclSCC` + two-tier CAS (`H_sig`/`H_sem`/`H_mstg`, `.pkg-cas` v1/v2, `-j1 == -j8`), Resumable IRs + `MSTG 3.0`/`MstgOpt`, JVM `.jar`/Fiber RTS, binary LLVM `.bc`/GOT, Direct Native Mach-O/ELF/PE (6 ISAs), CoreCLR 10 & WasmGC, and CCS+JFR causal profiling.
@@ -469,7 +469,7 @@ Every head-to-head `(target / native)` ratio ingested by `scripts/ingest_wave_re
 - **Mandatory `+`/`-`/Regression test triad (`INV-QUAL-007`):** Every discovered defect ships in the same commit with (1) an exact failing-first regression reproducer, (2) positive (`+`) valid boundary/real-corpus cases, and (3) negative (`-`) malformed/adversarial refusal cases proving fail-closed behavior.
 - **Flag-sprawl governance (`INV-QUAL-006`):** Every compiler flag, environment variable, and JVM system property is audited in `docs/reports/flag-sprawl-registry.json` so superseded experimental switches are retired rather than left to rot:
 
-- **Flag-Sprawl Registry (`docs/reports/flag-sprawl-registry.json`):** `383` audited switches — `46` keep-user, `80` keep-diagnostic, `42` retire-commit-default, `215` retire-dead.
+- **Flag-Sprawl Registry (`docs/reports/flag-sprawl-registry.json`):** `384` audited switches — `46` keep-user, `80` keep-diagnostic, `42` retire-commit-default, `216` retire-dead.
 
 - **Cross-dashboard fail-closed consistency gate:** `scripts/check_all_dashboards.py` and `scripts/check_dashboard_js.py` (`node --check`) validate JSON receipts, zero template/render defects, canonical variant ordering, and cross-panel mathematical consistency across all cockpit dashboards.
 

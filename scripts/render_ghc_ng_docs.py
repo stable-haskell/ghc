@@ -258,16 +258,17 @@ def _svg_north_star_radar() -> str:
         y_cur += 52
 
     return f"""<figure class="diagram-card">
-  <figcaption class="diagram-caption">Figure 0.0 — Seven-Axis North Star Capability &amp; Measured-Evidence Profile: <code>stock</code> (<code>ghc-9.14</code> + HLS) vs. <code>stable-ghc-ng-9.14</code> (<code>ghc-ng</code>) (0–10 rubric per <code>INV-TEST-002</code>; hover vertices for ground-truth receipts &amp; caveats)</figcaption>
-  <svg class="arch-svg" viewBox="0 0 960 452" role="img" aria-label="Seven-axis North Star radar diagram comparing Stock GHC 9.14 plus HLS against ghc-ng">
+  <figcaption class="diagram-caption">Figure 0.0 — Seven-Axis North Star Capability &amp; Measured-Evidence Profile: <code>stock</code> (<code>ghc-9.14</code> + HLS) vs. <code>stable-ghc-ng-9.14</code> (<code>ghc-ng</code>) (0–10 rubric, <strong>outward = better</strong> per <code>INV-TEST-002</code>; hover vertices for ground-truth receipts &amp; caveats)</figcaption>
+  <svg class="arch-svg" viewBox="0 0 960 452" role="img" aria-label="Seven-axis North Star radar diagram comparing Stock GHC 9.14 plus HLS against ghc-ng (outward is better)">
     <rect x="12" y="12" width="936" height="428" rx="8" fill="var(--bg-subtle)" stroke="var(--border-hairline)"/>
 
     <!-- Legend header -->
-    <text x="28" y="36" font-size="12" font-weight="700" fill="var(--text-primary)">7-AXIS NORTH STAR PROFILE (RUBRIC 0-10)</text>
-    <rect x="28" y="46" width="12" height="12" rx="2" fill="var(--text-muted)" fill-opacity="0.28" stroke="var(--text-muted)" stroke-width="1.5"/>
-    <text x="46" y="56" font-size="10.5" font-weight="600" fill="var(--text-secondary)">stock (ghc-9.14) + HLS</text>
-    <rect x="206" y="46" width="12" height="12" rx="2" fill="var(--accent-engine)" fill-opacity="0.24" stroke="var(--accent-engine)" stroke-width="2"/>
-    <text x="224" y="56" font-size="10.5" font-weight="600" fill="var(--accent-engine)">ghc-ng (stable-ghc-ng-9.14)</text>
+    <text x="28" y="34" font-size="12" font-weight="700" fill="var(--text-primary)">7-AXIS NORTH STAR PROFILE (0–10 · OUTWARD = BETTER)</text>
+    <text x="28" y="48" font-size="9.5" fill="var(--text-muted)">Further from center = stronger (faster, lower latency, smaller artifacts, tighter security, better caching)</text>
+    <rect x="28" y="56" width="12" height="12" rx="2" fill="var(--text-muted)" fill-opacity="0.28" stroke="var(--text-muted)" stroke-width="1.5"/>
+    <text x="46" y="66" font-size="10.5" font-weight="600" fill="var(--text-secondary)">stock (ghc-9.14) + HLS</text>
+    <rect x="206" y="56" width="12" height="12" rx="2" fill="var(--accent-engine)" fill-opacity="0.24" stroke="var(--accent-engine)" stroke-width="2"/>
+    <text x="224" y="66" font-size="10.5" font-weight="600" fill="var(--accent-engine)">ghc-ng (stable-ghc-ng-9.14)</text>
 
     <!-- Radar web -->
     {"".join(rings_svg)}
@@ -291,9 +292,9 @@ def _svg_north_star_radar() -> str:
 
 
 def _svg_lineage_concentric() -> str:
-    """Nested concentric lineage diagram: [[[ghc-9.14] stable-ghc-9.14] stable-ghc-ng-9.14]."""
+    """Nested concentric source-tree lineage diagram."""
     return """<figure class="diagram-card">
-  <figcaption class="diagram-caption">Figure 0.1 — Nested Source-Tree Lineage: <code>[[[ghc-9.14] stable-ghc-9.14] stable-ghc-ng-9.14]</code> (each outer layer preserves full Haskell 9.14 compatibility while adding distinct capabilities)</figcaption>
+  <figcaption class="diagram-caption">Figure 0.1 — Nested Source-Tree Lineage (each outer layer preserves full Haskell 9.14 compatibility while adding distinct capabilities)</figcaption>
   <svg class="arch-svg" viewBox="0 0 960 400" role="img" aria-label="Nested concentric lineage diagram from stock ghc-9.14 through stable-ghc-9.14 to stable-ghc-ng-9.14">
     <!-- Outer Layer: stable-ghc-ng-9.14 (ghc-ng) -->
     <rect x="12" y="12" width="936" height="376" rx="12" fill="var(--bg-subtle)" stroke="var(--accent-engine)" stroke-width="2"/>
@@ -698,7 +699,7 @@ def _svg_jvm_fiber_thunk() -> str:
 SVG_DIAGRAMS: dict[str, tuple[str, str]] = {
     "lineage-concentric": (
         _svg_lineage_concentric(),
-        "> **Figure 0.1 (Nested Source-Tree Lineage — `[[[ghc-9.14] stable-ghc-9.14] stable-ghc-ng-9.14]`):**\n"
+        "> **Figure 0.1 (Nested Source-Tree Lineage):**\n"
         "> - **Innermost (`stock` / `ghc-9.14`):** Unmodified upstream GHC 9.14 (Frontend, Core, STG, Cmm, NCG/LLVM, Native C RTS; normative differential oracle `INV-TEST-001`).\n"
         "> - **Middle (`stock-stable-ghc` / `stable-haskell/ghc` `stable-ghc-9.14`):** Curated stability backports, cross-compilation & toolchain hygiene, release reliability without `ghc-ng` architectural divergence.\n"
         "> - **Outer (`stable-ghc-ng-9.14` / `ghc-ng`):** Resident `ghcd` (`--lsp`/`--dap`/`--mcp`), `NativeHsCpp` + `GreenCst`, `PureTH` (zero `iserv`), `DeclSCC` + two-tier CAS (`H_sig`/`H_sem`/`H_mstg`, `.pkg-cas` v1/v2, `-j1 == -j8`), Resumable IRs + `MSTG 3.0`/`MstgOpt`, JVM `.jar`/Fiber RTS, binary LLVM `.bc`/GOT, Direct Native Mach-O/ELF/PE (6 ISAs), CoreCLR 10 & WasmGC, and CCS+JFR causal profiling.",
