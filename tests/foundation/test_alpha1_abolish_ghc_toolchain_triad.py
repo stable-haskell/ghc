@@ -3,7 +3,7 @@
 """Alpha.1 abolish-ghc-toolchain triad: declarative platform-toolchain plan.
 
 Covers ``scripts/alpha1_toolchain_plan.py``,
-``native-hs/toolchain/PlatformToolchain.hs``,
+``native-hs/driver/toolchain/PlatformToolchain.hs``,
 ``patches/stable-ghc-alpha1/abolish-system-cxx-std-lib-ghc-toolchain.patch``
 and ``docs/architecture/ALPHA1-ABOLISH-GHC-TOOLCHAIN.md``.
 
@@ -263,7 +263,7 @@ class PositiveDeclarativeTargets(unittest.TestCase):
             )
 
     def test_haskell_mirror_covers_same_triples(self):
-        src = (ROOT / "native-hs" / "toolchain" / "PlatformToolchain.hs").read_text(
+        src = (ROOT / "native-hs" / "driver" / "toolchain" / "PlatformToolchain.hs").read_text(
             encoding="utf-8"
         )
         self.assertIn("resolvePlan", src)

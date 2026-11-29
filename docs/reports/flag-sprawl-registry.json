@@ -12091,13 +12091,13 @@
           "detail": "mention"
         },
         {
-          "file": "native-hs/liblink/LibLink.h",
+          "file": "native-hs/driver/liblink/LibLink.h",
           "line": 5,
           "role": "mention",
           "detail": "shell-ref"
         },
         {
-          "file": "native-hs/timermanager/StrictTimeoutQueue.hs",
+          "file": "native-hs/driver/timermanager/StrictTimeoutQueue.hs",
           "line": 7,
           "role": "mention",
           "detail": "shell-ref"

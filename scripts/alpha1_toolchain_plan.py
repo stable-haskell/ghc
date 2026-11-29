@@ -19,7 +19,7 @@ disagree), it bloats cross-toolchain settings with host observations, and
 the ``system-cxx-std-lib`` hack smuggles the C++ runtime through the
 package database as if it were a Haskell unit.  The declarative plan ends
 all three failure modes: each supported target triple maps to a fixed tool
-row maintained here and mirrored by ``native-hs/toolchain/PlatformToolchain.hs``.
+row maintained here and mirrored by ``native-hs/driver/toolchain/PlatformToolchain.hs``.
 Unknown triples fail closed; nothing is probed, guessed, or defaulted.
 
 Note [Settings schema invariants]
@@ -295,7 +295,7 @@ def check_repo(root: Path) -> list[str]:
             if marker in text:
                 findings.append(f"{triple}: emitted settings carry {marker!r}")
     candidates = [root / "scripts" / "alpha1_toolchain_plan.py"]
-    toolchain_dir = root / "native-hs" / "toolchain"
+    toolchain_dir = root / "native-hs" / "driver" / "toolchain"
     if toolchain_dir.is_dir():
         candidates.extend(sorted(toolchain_dir.glob("*.hs")))
     for path in candidates:

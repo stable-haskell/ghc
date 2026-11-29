@@ -22,7 +22,7 @@ A declarative per-target platform-toolchain plan replaces both mechanisms:
   every supported target triple resolves CC/LD/AR/NM/RANLIB, readelf,
   merge-objs behaviour, and C++ runtime link words from a fixed table.
   Nothing is probed; no subprocess is ever spawned.
-* `native-hs/toolchain/PlatformToolchain.hs` mirrors the table in Haskell
+* `native-hs/driver/toolchain/PlatformToolchain.hs` mirrors the table in Haskell
   for downstream consumers (`resolvePlan` / `validatePlan`, both total).
 * `patches/stable-ghc-alpha1/abolish-system-cxx-std-lib-ghc-toolchain.patch`
   carries the upstream change against the `stable-ghc-9.14` tree:

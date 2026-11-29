@@ -33,8 +33,8 @@ import unittest
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
-LIBLINK = ROOT / "native-hs" / "liblink"
-TM = ROOT / "native-hs" / "timermanager"
+LIBLINK = ROOT / "native-hs" / "driver" / "liblink"
+TM = ROOT / "native-hs" / "driver" / "timermanager"
 BUILD_ROOT = ROOT / ".build" / "alpha1-liblink-timermanager-pytest"
 
 PINNED_SRC_REV = "2c2ebfa8a18a017f023d3681efc98e6731281abd"

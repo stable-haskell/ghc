@@ -15,7 +15,7 @@ out-param), `$GHC_JVM_SRC/rts/linker/SymbolExtras.c` (per-object symbol
 lookup), `$GHC_JVM_SRC/rts/linker/Elf.c` / `MachO.c` (static object
 loading + relocation).
 
-What was extracted (`native-hs/liblink/`):
+What was extracted (`native-hs/driver/liblink/`):
 
 | Pinned behavior | Extraction |
 |---|---|
@@ -31,7 +31,7 @@ section alignment — those need the RTS code-range/GC machinery and stay
 in-tree. The host dynamic loader (`dlopen`) performs relocation for shared
 objects, which the harness verifies end to end.
 
-Verification (`make -C native-hs/liblink check`, also driven by the triad):
+Verification (`make -C native-hs/driver/liblink check`, also driven by the triad):
 
 * `liblink_probe_add(40, 2) == 1042` through a `dlopen` handle proves host
   relocation of the `liblink_probe_offset` global was applied.
@@ -68,7 +68,7 @@ editTimeouts mgr g = ... atomicModifyIORef' (emTimeouts mgr) f ...
 `q'` keeps every `Q.adjust` layer suspended; under rapid timeout churn
 residency grows with total updates instead of live timers.
 
-Fix (`native-hs/timermanager/StrictTimeoutQueue.hs`): strict spine
+Fix (`native-hs/driver/timermanager/StrictTimeoutQueue.hs`): strict spine
 (`Data.Map.Strict`) plus a strict priority field, so each update evaluates
 the old chain. `LQueue` keeps the exact pre-fix lazy shape
 (`Data.Map.Lazy`, bang-free fields) as the failing-first witness.
@@ -76,7 +76,7 @@ the old chain. `LQueue` keeps the exact pre-fix lazy shape
 immediate-fire rule; `adjust`/`delete` on absent keys are silent no-ops,
 matching PSQ semantics used by `updateTimeout`/`unregisterTimeout`.
 
-Verification (`native-hs/timermanager`, live compiled Haskell, `+RTS -s`
+Verification (`native-hs/driver/timermanager`, live compiled Haskell, `+RTS -s`
 as the independent oracle):
 
 * `churn lazy 2000 100` vs `churn strict 2000 100`: identical op scripts
