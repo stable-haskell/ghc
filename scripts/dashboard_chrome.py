@@ -31,6 +31,23 @@ DASHBOARD_PAGES = (
 # Shared localStorage key backing the theme toggle on all 7 dashboards.
 THEME_STORAGE_KEY = "ghc_jvm_theme"
 
+# Shared localStorage key backing the screenshot (privacy blur) toggle on all
+# 7 dashboards. ``"1"`` blurs identifying terms via ``data-redact="1"`` on
+# ``document.documentElement``; ``"0"`` (or missing) leaves pages unblurred.
+REDACT_STORAGE_KEY = "ghc_jvm_redact"
+
+# Case-insensitive identifying-term pattern blurred in screenshot mode. Longer
+# alternatives lead (``ghc-ng`` before ``GHC``, ``GraalVM`` before ``Graal``)
+# so one leftmost match wraps the whole term in a single ``.redact-blur``.
+_REDACT_TERMS = (
+    "ghc-ng|stable-ghc|GHC|Haskell|JVM|Java|Temurin|GraalVM|Graal|"
+    "MSTG|JSTG|STG|Cmm|CoreCLR|\\.NET|WasmGC|Wasm|LLVM|NCG|PureTH|"
+    "DeclSCC|ghcd|Cabal|Stackage|NoFib|Hackage|ghcup|Pandoc|Cardano|"
+    "Simplex|ShellCheck|alex|happy|hscolour|Moritz|MoGGT|zw3rk|angerman|"
+    "darwin-\\d+|\\.lan\\b|pkg-cas|HsSyn|HLS|iserv|liblink|iohk-nix|"
+    "blst|secp256k1|libsodium"
+)
+
 _VALID_IDS = frozenset(page_id for page_id, _, _ in DASHBOARD_PAGES)
 
 _SUN_SVG = (
@@ -47,6 +64,24 @@ _MOON_SVG = (
     'fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" '
     'stroke-linejoin="round" aria-hidden="true">'
     '<path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"/></svg>'
+)
+
+_EYE_SVG = (
+    '<svg class="ico-eye" width="15" height="15" viewBox="0 0 24 24" '
+    'fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" '
+    'stroke-linejoin="round" aria-hidden="true">'
+    '<path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7-10-7-10-7z"/>'
+    '<circle cx="12" cy="12" r="3"/></svg>'
+)
+
+_EYE_OFF_SVG = (
+    '<svg class="ico-eye-off" width="15" height="15" viewBox="0 0 24 24" '
+    'fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" '
+    'stroke-linejoin="round" aria-hidden="true">'
+    '<path d="M9.88 9.88a3 3 0 1 0 4.24 4.24"/>'
+    '<path d="M10.73 5.08A10.4 10.4 0 0 1 12 5c7 0 10 7 10 7a13.2 13.2 0 0 1-1.67 2.68"/>'
+    '<path d="M6.61 6.61A13.5 13.5 0 0 0 2 12s3 7 10 7a9.7 9.7 0 0 0 5.39-1.61"/>'
+    '<line x1="2" x2="22" y1="2" y2="22"/></svg>'
 )
 
 
@@ -128,12 +163,25 @@ body { margin: 0; padding: 0; }
 .nav-pill:hover { background: var(--bg-hover); color: var(--text-primary); }
 .nav-pill.active { background: var(--text-primary); color: var(--bg-page);
   border-color: var(--text-primary); font-weight: 600; }
-.theme-btn { margin-left: auto; display: inline-flex; align-items: center;
+.redact-btn { margin-left: auto; display: inline-flex; align-items: center;
+  justify-content: center; width: 34px; height: 34px; padding: 0; flex: 0 0 auto;
+  border: 1px solid var(--border-strong); background: var(--bg-surface);
+  color: var(--text-secondary); border-radius: 999px; cursor: pointer; font-family: inherit;
+  box-sizing: border-box; }
+.redact-btn:hover { background: var(--bg-hover); color: var(--text-primary); }
+.theme-btn { margin-left: 6px; display: inline-flex; align-items: center;
   justify-content: center; width: 34px; height: 34px; padding: 0; flex: 0 0 auto;
   border: 1px solid var(--border-strong); background: var(--bg-surface);
   color: var(--text-secondary); border-radius: 999px; cursor: pointer; font-family: inherit;
   box-sizing: border-box; }
 .theme-btn:hover { background: var(--bg-hover); color: var(--text-primary); }
+.redact-btn .ico-eye-off { display: none; }
+[data-redact="1"] .redact-btn .ico-eye { display: none; }
+[data-redact="1"] .redact-btn .ico-eye-off { display: block; }
+[data-redact="1"] .redact-btn { border-color: var(--accent-active);
+  color: var(--accent-active); background: var(--bg-subtle); }
+[data-redact="1"] .redact-blur { filter: blur(5.5px); user-select: none; display: inline-block; }
+[data-redact="1"] .redact-svg-blur { filter: blur(4.5px); }
 .cockpit-page { max-width: 1440px; margin: 0 auto; padding: 20px 24px 36px;
   box-sizing: border-box; }
 .cockpit-header { max-width: 1440px; margin: 0 auto; box-sizing: border-box; }
@@ -155,11 +203,11 @@ def render_cockpit_nav(active_id: str, right_extra_html: str = "") -> str:
 
     The bar renders as ``<div class="cockpit-nav-wrap"><nav
     class="cockpit-nav">`` so every dashboard places an identical full-bleed
-    strip as the first visible element inside ``<body>``. ``#themeBtn``
-    keeps ``margin-left: auto`` and a fixed ``34x34`` size, so it stays
-    pinned at the far right and *right_extra_html* (page-specific badges,
-    kept out of the tab row by callers) can never shift the 4 nav pills or
-    the toggle.
+    strip as the first visible element inside ``<body>``. ``#redactBtn``
+    keeps ``margin-left: auto`` and ``#themeBtn`` (still the last element)
+    keeps a fixed ``34x34`` size, so the pair stays pinned at the far right
+    and *right_extra_html* (page-specific badges, kept out of the tab row by
+    callers) can never shift the 4 nav pills or the toggles.
 
     Every helper-controlled string (page titles, hrefs, *right_extra_html*)
     is HTML-escaped, so hostile markup passed through these paths renders as
@@ -184,6 +232,12 @@ def render_cockpit_nav(active_id: str, right_extra_html: str = "") -> str:
                 '<a class="nav-pill" href="%s">%s</a>' % (safe_href, safe_title)
             )
     extra = html.escape(right_extra_html) if right_extra_html else ""
+    redact = (
+        '<button type="button" class="redact-btn" id="redactBtn" '
+        'aria-label="Screenshot mode (blur identifying terms)" '
+        'title="Screenshot mode (blur identifying terms)" aria-pressed="false">'
+        + _EYE_SVG + _EYE_OFF_SVG + "</button>"
+    )
     button = (
         '<button type="button" class="theme-btn" id="themeBtn" '
         'aria-label="Toggle theme" title="Toggle theme">'
@@ -192,7 +246,7 @@ def render_cockpit_nav(active_id: str, right_extra_html: str = "") -> str:
     return (
         '<div class="cockpit-nav-wrap">'
         '<nav class="cockpit-nav" aria-label="Dashboards">'
-        + "".join(pills) + extra + button + "</nav></div>"
+        + "".join(pills) + extra + redact + button + "</nav></div>"
     )
 
 
@@ -218,3 +272,67 @@ def theme_toggle_js() -> str:
         'var n=c==="dark"?"light":"dark";set(n);'
         'try{localStorage.setItem("ghc_jvm_theme",n)}catch(e){}})}})();'
     )
+
+
+def redact_toggle_js() -> str:
+    """Screenshot-mode toggle: real CSS blur, never ``****`` replacement.
+
+    Restores ``data-redact`` from ``localStorage.getItem("ghc_jvm_redact")``
+    and flips it on ``#redactBtn`` clicks so the choice persists across all
+    7 dashboards. When turning ON, visible HTML text nodes matching
+    :data:`_REDACT_TERMS` are wrapped once in ``<span class="redact-blur">``
+    (the exact underlying text is preserved; only CSS ``filter: blur()``
+    hides it) and matching SVG ``text``/``tspan`` elements gain
+    ``redact-svg-blur``. Toggling afterwards is instantaneous CSS
+    (``[data-redact="1"]``) with zero DOM churn, and a throttled
+    ``MutationObserver`` re-scans dynamically rendered DOM.
+    """
+    return (
+        "(function(){var K=%s;var g=/%s/gi;"
+        "var t=new RegExp(g.source,\"i\");"
+        "function get(){try{return localStorage.getItem(K)}catch(e){return null}}"
+        "function set(v){try{localStorage.setItem(K,v)}catch(e){}}"
+        "function on(){return document.documentElement.getAttribute"
+        "(\"data-redact\")===\"1\"}" +
+        "function paint(){var b=document.getElementById(\"redactBtn\");"
+        "if(!b)return;var o=on();b.setAttribute(\"aria-pressed\",o?\"true\":\"false\");"
+        "b.setAttribute(\"title\",o?\"Exit screenshot mode\":"
+        "\"Screenshot mode (blur identifying terms)\")}"
+        "function svg(root){var els=root.querySelectorAll?"
+        "root.querySelectorAll(\"text,tspan\"):[];"
+        "for(var i=0;i<els.length;i++){try{if(t.test(els[i].textContent||\"\"))"
+        "els[i].classList.add(\"redact-svg-blur\")}catch(e){}}}"
+        "function wrap(root){var w;try{w=document.createTreeWalker(root,"
+        "NodeFilter.SHOW_TEXT,{acceptNode:function(n){var p=n.parentElement;"
+        "if(!p)return NodeFilter.FILTER_REJECT;var tn=p.tagName;"
+        "if(tn===\"SCRIPT\"||tn===\"STYLE\"||tn===\"TEXTAREA\"||tn===\"INPUT\""
+        "||tn===\"SELECT\"||tn===\"OPTION\")return NodeFilter.FILTER_REJECT;"
+        "if(p.closest&&p.closest(\".redact-blur\"))return NodeFilter.FILTER_REJECT;"
+        "if(!t.test(n.nodeValue||\"\"))return NodeFilter.FILTER_REJECT;"
+        "return NodeFilter.FILTER_ACCEPT}})}catch(e){return}"
+        "var q=[];var n;while((n=w.nextNode()))q.push(n);"
+        "for(var i=0;i<q.length;i++){var nd=q[i];var tx=nd.nodeValue;"
+        "var f=document.createDocumentFragment();var last=0;var m;var hit=false;"
+        "g.lastIndex=0;while((m=g.exec(tx))){hit=true;"
+        "if(m.index>last)f.appendChild(document.createTextNode(tx.slice(last,m.index)));"
+        "var s=document.createElement(\"span\");s.className=\"redact-blur\";"
+        "s.textContent=m[0];f.appendChild(s);last=m.index+m[0].length;"
+        "if(!m[0].length)g.lastIndex++}"
+        "if(hit){if(last<tx.length)"
+        "f.appendChild(document.createTextNode(tx.slice(last)));"
+        "nd.parentNode.replaceChild(f,nd)}}}"
+        "function scan(){wrap(document.body||document.documentElement);svg(document)}"
+        "function apply(o){try{if(o)"
+        "document.documentElement.setAttribute(\"data-redact\",\"1\");"
+        "else document.documentElement.removeAttribute(\"data-redact\")}catch(e){}"
+        "if(o)scan();paint()}"
+        "var b=document.getElementById(\"redactBtn\");"
+        "if(b)b.addEventListener(\"click\","
+        "function(){var o=!on();set(o?\"1\":\"0\");apply(o)});"
+        "if(get()===\"1\")apply(true);else paint();"
+        "try{if(window.MutationObserver){var tm=null;"
+        "var mo=new MutationObserver(function(){if(on()){"
+        "if(tm)clearTimeout(tm);tm=setTimeout(scan,300)}});"
+        "mo.observe(document.documentElement,{childList:true,subtree:true})}}"
+        "catch(e){}})();"
+    ) % (repr(REDACT_STORAGE_KEY), _REDACT_TERMS)

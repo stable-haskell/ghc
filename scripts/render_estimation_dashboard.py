@@ -43,12 +43,14 @@ from pathlib import Path
 try:
     from scripts.dashboard_chrome import (
         chrome_css as _chrome_css,
+        redact_toggle_js as _redact_toggle_js,
         render_cockpit_nav as _render_cockpit_nav,
         theme_toggle_js as _theme_toggle_js,
     )
 except ImportError:  # direct ``scripts/`` execution puts helpers on sys.path
     from dashboard_chrome import (
         chrome_css as _chrome_css,
+        redact_toggle_js as _redact_toggle_js,
         render_cockpit_nav as _render_cockpit_nav,
         theme_toggle_js as _theme_toggle_js,
     )
@@ -731,6 +733,7 @@ def render_html(generated: str, rows: list[dict], summary: dict,
         "</a>.</footer></div>\n"
         f"<script>window.EST_DATA={data_json};\n" + JS + "\n</script>\n"
         "<script>\n" + _theme_toggle_js() + "\n</script>\n"
+        "<script>\n" + _redact_toggle_js() + "\n</script>\n"
         "</body>\n</html>\n")
 
 

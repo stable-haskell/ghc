@@ -346,5 +346,133 @@ class PixelLockedChromeTest(unittest.TestCase):
         self.assertTrue(hostile.endswith("</button></nav></div>"))
 
 
+class Lane68ScreenshotModeTest(unittest.TestCase):
+    """Lane 68 INV-QUAL-007 triad: unified screenshot (privacy blur) mode.
+
+    Positive (+): every dashboard carries ``#redactBtn`` (Eye ``ico-eye`` /
+    Eye-Off ``ico-eye-off``), the shared ``ghc_jvm_redact`` key, and a real
+    CSS ``filter: blur(`` engine -- never ``****`` text replacement.
+
+    Negative (-): zero ``backdrop-filter``, zero gradients, zero emoji, and
+    ``#themeBtn`` stays pinned last before ``</nav></div>``.
+
+    Regression: ``check_dashboard_js.py`` and ``check_all_dashboards.py``
+    pass across all 7 rendered dashboards.
+    """
+
+    _REDACT_TERMS = (
+        "GHC", "ghc-ng", "stable-ghc", "Haskell", "JVM", "Java", "Temurin",
+        "GraalVM", "Graal", "MSTG", "JSTG", "STG", "Cmm", "CoreCLR", ".NET",
+        "WasmGC", "Wasm", "LLVM", "NCG", "PureTH", "DeclSCC", "ghcd",
+        "Cabal", "Stackage", "NoFib", "Hackage", "ghcup", "Pandoc",
+        "Cardano", "Simplex", "ShellCheck", "alex", "happy", "hscolour",
+        "Moritz", "MoGGT", "zw3rk", "angerman", "pkg-cas", "HsSyn", "HLS",
+        "iserv", "liblink", "iohk-nix", "blst", "secp256k1", "libsodium",
+    )
+
+    def test_redact_storage_key_contract(self):
+        self.assertEqual(chrome.REDACT_STORAGE_KEY, "ghc_jvm_redact")
+
+    def test_nav_carries_eye_toggle_before_pinned_theme_button(self):
+        nav = chrome.render_cockpit_nav("project")
+        self.assertIn('id="redactBtn"', nav)
+        self.assertIn("ico-eye", nav)
+        self.assertIn("ico-eye-off", nav)
+        self.assertIn('aria-pressed="false"', nav)
+        self.assertIn("Screenshot mode (blur identifying terms)", nav)
+        self.assertIn("Exit screenshot mode", nav)
+        self.assertLess(nav.index('id="redactBtn"'),
+                        nav.index('id="themeBtn"'))
+        self.assertTrue(nav.endswith("</button></nav></div>"), nav[-40:])
+
+    def test_redact_js_blurs_with_css_never_star_replacement(self):
+        js = chrome.redact_toggle_js()
+        self.assertIn('localStorage.getItem("ghc_jvm_redact")', js)
+        self.assertIn('localStorage.setItem("ghc_jvm_redact"', js)
+        self.assertIn('getElementById("redactBtn")', js)
+        self.assertIn("redact-blur", js)
+        self.assertIn("redact-svg-blur", js)
+        self.assertIn("MutationObserver", js)
+        self.assertNotIn("****", js)
+        for term in self._REDACT_TERMS:
+            with self.subTest(term=term):
+                self.assertIn(term, js)
+
+    def test_chrome_css_blur_engine_without_backdrop_or_gradients(self):
+        css = chrome.chrome_css()
+        self.assertIn(
+            '[data-redact="1"] .redact-blur { '
+            "filter: blur(5.5px); user-select: none; "
+            "display: inline-block; }", css)
+        self.assertIn(
+            '[data-redact="1"] .redact-svg-blur { filter: blur(4.5px); }',
+            css)
+        self.assertIn(".redact-btn", css)
+        self.assertNotIn("backdrop-filter", css)
+        self.assertNotIn("linear-gradient", css)
+        self.assertNotIn("****", css)
+        self.assertNotRegex(css, _EMOJI_RE)
+
+    def test_all_rendered_dashboards_carry_screenshot_mode(self):
+        for _, page_file in PAGES:
+            with self.subTest(page=page_file):
+                html = _read(page_file)
+                self.assertIn('id="redactBtn"', html)
+                self.assertIn("ico-eye", html)
+                self.assertIn("ghc_jvm_redact", html)
+                self.assertIn("filter: blur(", html)
+                self.assertNotIn("****", html)
+                self.assertNotRegex(html, _EMOJI_RE)
+
+    def test_negative_no_backdrop_emoji_and_theme_pinned_last(self):
+        css = chrome.chrome_css()
+        self.assertNotIn("backdrop-filter", css)
+        js = chrome.redact_toggle_js()
+        self.assertNotIn("backdrop-filter", js)
+        nav = chrome.render_cockpit_nav("perf", "v9-badge")
+        self.assertNotIn("backdrop-filter", nav)
+        self.assertNotRegex(nav, _EMOJI_RE)
+        self.assertTrue(nav.endswith("</button></nav></div>"), nav[-40:])
+        self.assertLess(nav.index("v9-badge"), nav.index('id="redactBtn"'))
+        self.assertLess(nav.index('id="redactBtn"'),
+                        nav.index('id="themeBtn"'))
+        for _, page_file in PAGES:
+            with self.subTest(page=page_file):
+                html = _read(page_file)
+                match = re.search(
+                    r'<div class="cockpit-nav-wrap">(.*?)</nav></div>',
+                    html, re.DOTALL)
+                self.assertIsNotNone(match)
+                block = match.group(1)
+                self.assertIn('id="redactBtn"', block)
+                self.assertLess(block.index('id="redactBtn"'),
+                                block.index('id="themeBtn"'))
+                self.assertTrue(block.rstrip().endswith("</button>"))
+                self.assertNotIn("backdrop-filter", html)
+                self.assertIsNone(
+                    _EXTERNAL_TAG_RE.search(html))
+
+    def test_regression_dashboard_js_lint_passes(self):
+        import subprocess
+        import sys
+        proc = subprocess.run(
+            [sys.executable, str(SCRIPTS / "check_dashboard_js.py")],
+            capture_output=True, text=True, timeout=300, cwd=str(REPO))
+        self.assertEqual(proc.returncode, 0,
+                         "check_dashboard_js.py failed:\n%s%s"
+                         % (proc.stdout, proc.stderr))
+        self.assertIn("js-lint OK", proc.stdout)
+
+    def test_regression_all_dashboards_gate_passes(self):
+        import subprocess
+        import sys
+        proc = subprocess.run(
+            [sys.executable, str(SCRIPTS / "check_all_dashboards.py")],
+            capture_output=True, text=True, timeout=300, cwd=str(REPO))
+        self.assertEqual(proc.returncode, 0,
+                         "check_all_dashboards.py failed:\n%s%s"
+                         % (proc.stdout, proc.stderr))
+
+
 if __name__ == "__main__":
     unittest.main()

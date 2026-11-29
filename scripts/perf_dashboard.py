@@ -51,12 +51,14 @@ except ImportError:
 try:
     from scripts.dashboard_chrome import (
         chrome_css as _chrome_css,
+        redact_toggle_js as _redact_toggle_js,
         render_cockpit_nav as _render_cockpit_nav,
         theme_toggle_js as _theme_toggle_js,
     )
 except ImportError:  # direct ``scripts/`` execution puts helpers on sys.path
     from dashboard_chrome import (
         chrome_css as _chrome_css,
+        redact_toggle_js as _redact_toggle_js,
         render_cockpit_nav as _render_cockpit_nav,
         theme_toggle_js as _theme_toggle_js,
     )
@@ -9265,7 +9267,8 @@ def render_html(history: dict) -> str:
     ab_html = render_ab_html(history.get("ab_experiments") or [])
     if ab_html:
         parts.append(ab_html)
-    parts += ["</main><script>" + _theme_toggle_js() + "</script></body></html>"]
+    parts += ["</main><script>" + _theme_toggle_js() + "</script>"
+                "<script>" + _redact_toggle_js() + "</script></body></html>"]
     return "\n".join(parts)
 
 

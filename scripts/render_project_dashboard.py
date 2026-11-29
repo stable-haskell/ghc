@@ -41,12 +41,14 @@ from pathlib import Path
 try:
     from scripts.dashboard_chrome import (
         chrome_css as _chrome_css,
+        redact_toggle_js as _redact_toggle_js,
         render_cockpit_nav as _render_cockpit_nav,
         theme_toggle_js as _theme_toggle_js,
     )
 except ImportError:  # direct ``scripts/`` execution puts helpers on sys.path
     from dashboard_chrome import (
         chrome_css as _chrome_css,
+        redact_toggle_js as _redact_toggle_js,
         render_cockpit_nav as _render_cockpit_nav,
         theme_toggle_js as _theme_toggle_js,
     )
@@ -4969,7 +4971,8 @@ def render_html(ctx: dict) -> str:
         f'<section><h2>Executive KPI Strip <span class="side">computed live from '
         f"repo state</span></h2>{kpi}</section>{live}{dep}{gantt}{tracks}{open_todos}{foot}</div>\n"
         "<script>\n" + JS + "\n</script>\n"
-        "<script>\n" + _theme_toggle_js() + "\n</script>\n</body>\n</html>\n")
+        "<script>\n" + _theme_toggle_js() + "\n</script>\n"
+        "<script>\n" + _redact_toggle_js() + "\n</script>\n</body>\n</html>\n")
 
 
 def render_md(ctx: dict) -> str:
