@@ -8,18 +8,18 @@
       "state": "idle"
     },
     {
-      "detail": "reachable, queue idle",
+      "detail": "-B -u /private/tmp/ghc-src-914-rw/testsuite/driver/runtests.py --config-file /private/tmp/ghc-src-914-rw/testsuite/confi",
       "eta": "",
       "host": "aarch64-darwin-3.lan",
       "progress_pct": null,
-      "state": "idle"
+      "state": "active"
     },
     {
-      "detail": "reachable, queue idle",
+      "detail": "-B -u /private/tmp/ghc-src-914/testsuite/driver/runtests.py --config-file /private/tmp/ghc-src-914/testsuite/config/ghc ",
       "eta": "",
       "host": "aarch64-darwin-4.lan",
       "progress_pct": null,
-      "state": "idle"
+      "state": "active"
     },
     {
       "detail": "reachable, queue idle",

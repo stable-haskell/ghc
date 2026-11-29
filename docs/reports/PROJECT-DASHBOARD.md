@@ -1,6 +1,6 @@
 # GHC-JVM Project Dashboard
 
-HEAD `71c2e0a28` - master - Generated 2026-11-29 10:49 UTC.
+HEAD `5ad7e73a4` - master - Generated 2026-11-29 11:20 UTC.
 
 Sibling views: `perf-dashboard.html`, `estimation-dashboard.html`, `testsuite-pixel-normal.html`, `PERF-DASHBOARD.md`, `FLAG-SPRAWL-AUDIT.md`.
 
@@ -8,13 +8,13 @@ Sibling views: `perf-dashboard.html`, `estimation-dashboard.html`, `testsuite-pi
 
 - JVM warm geomean (Temurin 25): 1.18x vs ghc -O2 (14/35 < 1.0x, 25/35 < 2.0x)
 - Upstream testsuite: 5,729/7,776 stock-passing (73.7%) on normal (-O0)
-- Island consolidation: 228 -> 12 dirs (100.0% retired)
+- Ecosystem readiness: 0/71 pkgs PASS, 9/9 apps PASS (flagship 10/10 probes pass; stackage 408 cells PENDING)
 - TODO: 147 / 184 (79.9% [x]); flags: 126 permanent, 258 slated for retirement
-- Fleet: 205 commits / 24h; 26 worktrees tracked
+- Fleet: 206 commits / 24h; 26 worktrees tracked
 
 ## Commit Velocity (Hourly)
 
-Last 24h: 205 commits; 7d: 1117; 14d: 1373; 28d: 1960; 56d: 5459; Since 2026-08-20: 7,992 commits; peak 203/hr at 2026-09-21T20.
+Last 24h: 206 commits; 7d: 1123; 14d: 1379; 28d: 1966; 56d: 5465; Since 2026-08-20: 7,998 commits; peak 203/hr at 2026-09-21T20.
 
 
 ## Tracks (Engine % | Prod ghc and Corpus %)
@@ -113,6 +113,12 @@ Capacity and priority: P0 unblockers: 0 slices (0 IN_FLIGHT, 0 READY_PARALLEL); 
 
 ## Recent master Landings
 
+- `5ad7e73a4` 2026-11-29 20:20 [PIXEL] testsuite-pixel: Lane 75 unify legacy stock-ghc-oracle into canonical stock row in Conformance Matrix
+- `595ab1974` 2026-11-29 20:19 [PIXEL] project-dashboard: Lane 74 add KPI sparklines (Testsuite, Flag Sprawl, Roadmap Closure, Ecosystem Readiness) and replace Island Consolidation KPI with Ecosystem Readiness
+- `7dd736cff` 2026-11-29 20:20 [GEN] cockpit-live: wire probe_remotes() to render_project_dashboard.py --probe-remotes so live server auto-updates active/idle Mac status
+- `7a2d661e9` 2026-11-29 19:53 [GEN] Lane 73: coalesced event-driven coordinator wakeup (wake_coordinator.py) + dual-queue playbook update
+- `bdc15d28f` 2026-11-29 19:56 [STACKAGE] docs(calibration): record Batch 80 P0/P1 harvested slices (slot3, slot6, slot7)
+- `f7029cfde` 2026-11-29 19:52 [GEN] project-dashboard: sort Open & Distant TODOs by IN PROGRESS > BLOCKED > ISOLATED/PARKED > UNSTARTED
 - `71c2e0a28` 2026-11-29 19:42 [GEN] project-dashboard: fix zoomed Gantt bar borders (vector-effect: non-scaling-stroke), move corner stars on hover expand, zoom-scale expand width & clipPath rx
 - `7ab094dc8` 2026-11-29 18:48 [MULTIBACKEND] Batch 80 Slot 6 (mstg-multibackend P1 mb-llvm): LLVM Phase-B 35 next-cluster triad
 - `ee0268c3e` 2026-11-29 19:02 [GEN] mstg: strict-fusion closure capture-list gates + in-tree libdir preflight
@@ -143,12 +149,6 @@ Capacity and priority: P0 unblockers: 0 slices (0 IN_FLIGHT, 0 READY_PARALLEL); 
 - `172ec458d` 2026-11-29 14:02 [PIXEL] project-dashboard: raise remote SSH probe timeout (6s -> 15s) and detect runtests.py/multibackend/stackage jobs
 - `7d5ecbcb4` 2026-11-29 13:59 [GEN] project-dashboard: make Gantt pinch/zoom scale X-axis only (fixed Y height + unstretched text/stars)
 - `fd923ad18` 2026-11-29 13:56 [PIXEL] dashboards: refresh all 7 cockpit tabs with Screenshot Mode blur toggle + clean upstream pixel matrix
-- `78d0d9a7e` 2026-11-29 13:52 [PIXEL] testsuite-pixel: Lane 67 archive legacy jvm-temurin/jvm-graal matrix runs off pixel page
-- `303898d0e` 2026-11-29 13:50 [GEN] dashboards: Lane 68 Screenshot Mode (Eye/Eye-Off CSS blur toggle across all 7 cockpit tabs)
-- `ac00d388a` 2026-11-29 13:31 [CONSOLIDATION] docs(reports): resync flag-sprawl registry after f0d68da03
-- `8336c5745` 2026-11-29 13:08 [PERF] rem-p2-perf-sub2x: general enclosing-case collapse (R6) in strictFusion + triad
-- `12154287f` 2026-11-29 13:09 [GEN] dashboard: restore qual-consolidation 100/100 DONE, calibrate alpha.1, refresh all 7 cockpit tabs
-- `5ea997530` 2026-11-29 12:57 [CAS/IR] docs(TODO): add Nix .pkg-cas early-cutoff & cost-aware remote CAS fetch-vs-recompile cache
 
 ## Dependency Graph
 
@@ -223,12 +223,12 @@ flowchart LR
 
 ## Estimated Timeline (Gantt)
 
-Est. makespan: 3.4h (done ~2026-11-29 14:10 UTC); total work: 9.3h; effective parallelism: 2.8x; model: 6 Local L/M, 1 Build Lock, 2 Remote -j8.
+Est. makespan: 3.4h (done ~2026-11-29 14:41 UTC); total work: 9.3h; effective parallelism: 2.8x; model: 6 Local L/M, 1 Build Lock, 2 Remote -j8.
 
-Estimate calibration: 0.70x median actual/est over 214 samples (MAE 21.4m); calibrated ETA ~2.3h.
+Estimate calibration: 0.70x median actual/est over 217 samples (MAE 21.2m); calibrated ETA ~2.3h.
 
 - toolchain-liblink-alpha1/alpha1-stable-ghc-ng-cutover: +0h00m -> +0h37m on BuildLock-1 [P1 H 37m (raw 60m · H 0.62x)]
-- mstg-multibackend/mb-dotnet: -2h01m -> +0h05m on Local-1 [P1 M 20m (raw 30m · M 0.67x)]
+- mstg-multibackend/mb-dotnet: -2h33m -> +0h05m on Local-1 [P1 M 20m (raw 30m · M 0.67x)]
 - testsuite-pixel/pixel-triage: +0h00m -> +0h20m on Local-2 [P1 M 20m (raw 30m · M 0.67x)]
 - closed-loop-remediation/rem-p2-perf-sub2x: +0h00m -> +0h27m on Local-3 [P2 M 27m (raw 40m · M 0.67x)]
 - closed-loop-remediation/rem-p3-pixel-clusters: +0h00m -> +0h23m on Local-4 [P2 M 23m (raw 35m · M 0.67x)]
@@ -246,6 +246,12 @@ Estimate calibration: 0.70x median actual/est over 214 samples (MAE 21.4m); cali
 
 ## Recent master Landings
 
+- `5ad7e73a4` 2026-11-29 20:20 [PIXEL] testsuite-pixel: Lane 75 unify legacy stock-ghc-oracle into canonical stock row in Conformance Matrix
+- `595ab1974` 2026-11-29 20:19 [PIXEL] project-dashboard: Lane 74 add KPI sparklines (Testsuite, Flag Sprawl, Roadmap Closure, Ecosystem Readiness) and replace Island Consolidation KPI with Ecosystem Readiness
+- `7dd736cff` 2026-11-29 20:20 [GEN] cockpit-live: wire probe_remotes() to render_project_dashboard.py --probe-remotes so live server auto-updates active/idle Mac status
+- `7a2d661e9` 2026-11-29 19:53 [GEN] Lane 73: coalesced event-driven coordinator wakeup (wake_coordinator.py) + dual-queue playbook update
+- `bdc15d28f` 2026-11-29 19:56 [STACKAGE] docs(calibration): record Batch 80 P0/P1 harvested slices (slot3, slot6, slot7)
+- `f7029cfde` 2026-11-29 19:52 [GEN] project-dashboard: sort Open & Distant TODOs by IN PROGRESS > BLOCKED > ISOLATED/PARKED > UNSTARTED
 - `71c2e0a28` 2026-11-29 19:42 [GEN] project-dashboard: fix zoomed Gantt bar borders (vector-effect: non-scaling-stroke), move corner stars on hover expand, zoom-scale expand width & clipPath rx
 - `7ab094dc8` 2026-11-29 18:48 [MULTIBACKEND] Batch 80 Slot 6 (mstg-multibackend P1 mb-llvm): LLVM Phase-B 35 next-cluster triad
 - `ee0268c3e` 2026-11-29 19:02 [GEN] mstg: strict-fusion closure capture-list gates + in-tree libdir preflight
@@ -276,16 +282,10 @@ Estimate calibration: 0.70x median actual/est over 214 samples (MAE 21.4m); cali
 - `172ec458d` 2026-11-29 14:02 [PIXEL] project-dashboard: raise remote SSH probe timeout (6s -> 15s) and detect runtests.py/multibackend/stackage jobs
 - `7d5ecbcb4` 2026-11-29 13:59 [GEN] project-dashboard: make Gantt pinch/zoom scale X-axis only (fixed Y height + unstretched text/stars)
 - `fd923ad18` 2026-11-29 13:56 [PIXEL] dashboards: refresh all 7 cockpit tabs with Screenshot Mode blur toggle + clean upstream pixel matrix
-- `78d0d9a7e` 2026-11-29 13:52 [PIXEL] testsuite-pixel: Lane 67 archive legacy jvm-temurin/jvm-graal matrix runs off pixel page
-- `303898d0e` 2026-11-29 13:50 [GEN] dashboards: Lane 68 Screenshot Mode (Eye/Eye-Off CSS blur toggle across all 7 cockpit tabs)
-- `ac00d388a` 2026-11-29 13:31 [CONSOLIDATION] docs(reports): resync flag-sprawl registry after f0d68da03
-- `8336c5745` 2026-11-29 13:08 [PERF] rem-p2-perf-sub2x: general enclosing-case collapse (R6) in strictFusion + triad
-- `12154287f` 2026-11-29 13:09 [GEN] dashboard: restore qual-consolidation 100/100 DONE, calibrate alpha.1, refresh all 7 cockpit tabs
-- `5ea997530` 2026-11-29 12:57 [CAS/IR] docs(TODO): add Nix .pkg-cas early-cutoff & cost-aware remote CAS fetch-vs-recompile cache
 
 ## Remote Hosts
 
 - aarch64-darwin-1.lan: idle - reachable, queue idle
-- aarch64-darwin-3.lan: idle - reachable, queue idle
-- aarch64-darwin-4.lan: idle - reachable, queue idle
+- aarch64-darwin-3.lan: active - -B -u /private/tmp/ghc-src-914-rw/testsuite/driver/runtests.py --config-file /private/tmp/ghc-src-914-rw/testsuite/confi
+- aarch64-darwin-4.lan: active - -B -u /private/tmp/ghc-src-914/testsuite/driver/runtests.py --config-file /private/tmp/ghc-src-914/testsuite/config/ghc 
 - aarch64-darwin-5.lan: idle - reachable, queue idle
