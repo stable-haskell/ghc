@@ -42,7 +42,8 @@ import java.util.Set;
  * document identically; {@code "default"} runs
  * {@code [char-builder-sink, peephole-licm, counted-array-loop,
  * stream-fold, peephole-licm, result-wrapped-tmc, constructor-specialize,
- * known-hof-specialize, demand-thunk-elision, lambda-lift]} plus
+ * known-hof-specialize, demand-thunk-elision, closure-env-slim,
+ * lambda-lift]} plus
  * {@code grin-points-to-eval-devirt} (iso-w41-05, default-on since the
  * Round-2 promotion) and the Wave 41 opt-in gate below when its system
  * property is set; otherwise a comma-separated pass list.
@@ -54,7 +55,7 @@ import java.util.Set;
  * <ul>
  *   <li>{@code "grin-points-to-eval-devirt"} (iso-w41-05, default {@code
  *       true}; explicit {@code -Dghcjvm.codegen.grinPointsToEvalDevirt=false}
- *       restores the ten-pass legacy pipeline).</li>
+ *       restores the eleven-pass legacy pipeline).</li>
  *   <li>{@code "demand-producer-clone"} (iso-w41-06, default {@code false})
  *       behind {@code -Dghcjvm.codegen.demandProducerCloning=true}.</li>
  * </ul>
@@ -165,12 +166,20 @@ public final class JstgOpt {
       // Wave 41: the gates below run AFTER LambdaLiftPass so they see
       // flat top-level producers; each pass re-checks its own system
       // property and returns the input identically when off, so explicit
-      // =false restores the ten-pass legacy pipeline byte-identically.
+      // =false restores the eleven-pass legacy pipeline byte-identically.
+      // Batch 81 slot 2: ClosureEnvSlimPass ("closure-env-slim") runs in
+      // default AFTER DemandThunkElisionPass (elision leaves dead
+      // captures behind) and BEFORE LambdaLiftPass, so the lift budget
+      // (maxLambdaLiftFree) applies to live captures only and lift
+      // capture repair works on minimal environments. Default-on with no
+      // system-property gate (INV-QUAL-006: general-purpose, no
+      // benchmark/module/symbol recognition); -O0 ("none") still runs
+      // zero passes.
       List<JstgPass> passes = new ArrayList<>(List.of(new CharBuilderSinkPass(),
           new PeepholeLicmPass(), new CountedArrayLoopPass(), new StreamFoldFusionPass(),
           new PeepholeLicmPass(), new ResultWrappedTmcPass(),
           new ConstructorSpecializePass(), new KnownHofSpecializePass(),
-          new DemandThunkElisionPass(), new LambdaLiftPass()));
+          new DemandThunkElisionPass(), new ClosureEnvSlimPass(), new LambdaLiftPass()));
       if (GrinPointsToEvalDevirtPass.isEnabled()) {
         passes.add(new GrinPointsToEvalDevirtPass());
       }
@@ -201,6 +210,7 @@ public final class JstgOpt {
       case "constructor-specialize" -> new ConstructorSpecializePass();
       case "known-hof-specialize" -> new KnownHofSpecializePass();
       case "demand-thunk-elision" -> new DemandThunkElisionPass();
+      case "closure-env-slim" -> new ClosureEnvSlimPass();
       case "lambda-lift" -> new LambdaLiftPass();
       case "grin-points-to-eval-devirt" -> new GrinPointsToEvalDevirtPass();
       case "demand-producer-clone" -> new DemandProducerCloningPass();

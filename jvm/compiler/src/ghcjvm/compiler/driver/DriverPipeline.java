@@ -967,7 +967,7 @@ public final class DriverPipeline {
   /**
    * The {@code ghcjvm.compiler.Main} JSTG optimization spec property
    * (see {@code OptSettings.current}): {@code "default"} runs the full
-   * ten-pass pipeline, {@code "none"} returns every document
+   * eleven-pass pipeline, {@code "none"} returns every document
    * identically with zero passes and zero lint verifications.
    */
   static final String JSTG_OPT_JVM_PROPERTY = "ghcjvm.opt.jstg";
@@ -981,7 +981,7 @@ public final class DriverPipeline {
    * <p>This mirrors GHC itself ({@code -O0} runs no Core-to-Core
    * pipeline) and the existing frontend co-tuning gate ({@code
    * resolveFrontendCotune} is already off at {@code -O0}): the
-   * ten-pass JSTG pipeline plus its eleven per-document lint
+   * eleven-pass JSTG pipeline plus its twelve per-document lint
    * verifications are optimization work, so an unoptimized build must
    * not pay them on any of its ~207 immutable boot documents. The
    * passes are semantics-preserving by contract and {@code "none"}
