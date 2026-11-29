@@ -1,20 +1,20 @@
 # GHC-JVM Project Dashboard
 
-HEAD `0102e7708` - master - Generated 2026-11-29 15:56 UTC.
+HEAD `1c38aedc5` - master - Generated 2026-11-29 22:54 UTC.
 
 Sibling views: `perf-dashboard.html`, `estimation-dashboard.html`, `testsuite-pixel-normal.html`, `PERF-DASHBOARD.md`, `FLAG-SPRAWL-AUDIT.md`.
 
 ## Executive KPIs
 
-- JVM warm geomean (Temurin 25): 1.18x vs ghc -O2 (14/35 < 1.0x, 25/35 < 2.0x)
+- JVM warm geomean (Temurin 25): 1.32x vs ghc -O2 (14/37 < 1.0x, 25/37 < 2.0x)
 - Upstream testsuite: 5,729/7,776 stock-passing (73.7%) on normal (-O0)
 - Ecosystem readiness: 0/71 pkgs PASS, 9/9 apps PASS (flagship 10/10 probes pass; stackage 408 cells PENDING)
 - TODO: 147 / 184 (79.9% [x]); flags: 126 permanent, 258 slated for retirement
-- Fleet: 160 commits / 24h; 26 worktrees tracked
+- Fleet: 110 commits / 24h; 26 worktrees tracked
 
 ## Commit Velocity (Hourly)
 
-Last 24h: 160 commits; 7d: 1033; 14d: 1389; 28d: 1963; 56d: 5483; Since 2026-08-20: 8,018 commits; peak 203/hr at 2026-09-21T20.
+Last 24h: 110 commits; 7d: 1048; 14d: 1404; 28d: 1978; 56d: 5498; Since 2026-08-20: 8,033 commits; peak 203/hr at 2026-09-21T20.
 
 
 ## Tracks (Engine % | Prod ghc and Corpus %)
@@ -35,7 +35,7 @@ Last 24h: 160 commits; 7d: 1033; 14d: 1389; 28d: 1963; 56d: 5483; Since 2026-08-
 | Zero-Temp-File Pipeline, -dynamic-too Abolition, and Zero-Copy mmap .pkg-cas | DONE | 100% | 100% | 128B-stride .pkg-cas v1 + NativeHsCpp/NativeUnlit + legacy .hi projector + P1 S6 (ed890ea26) + cpp oracle (c3c94d951) + pkgcas-dynamic-too | Complete: WO-P1 zero-/tmp default-on cutover landed (16f0697ee). |
 | Resident Single-Engine Daemon (ghcd --lsp / --dap / --mcp) | DONE | 100% | 100% | GreenCst + SidecarShard + zero-deopt DapRuntimeGate/stepBack + single binary (0be295bd9) + jcstress (c73ae13) + hls wrapper (b4395f1f4) + fuzz207 + install cutover | Complete: GreenCst commutation proven over 207 boot modules; single ghcd binary is the default install. |
 | INV-QUAL-001..007 native-hs/* Island Consolidation and Flag-Sprawl Retirement | DONE | 100% | 100% | 228 -> 12 dirs (100.0% retired toward GHC.* hierarchy) | None -- qual-consolidation closed: 12 unified homes restored (d13b6a56c) + 384 flag-sprawl registry verified via audit --check. |
-| JVM Runtime and JstgOpt Performance (Waves 1-41 to <2.0x / <1.0x Native) | DONE | 100% | 100% | 1.18x warm 35/35 Temurin (14/35 <1.0x, 25/35 <2.0x) - NoFib 5.91x | Complete: perf-tier5 and perf-w41-promo landed and verified (18300eef6, 3c62da1cf). |
+| JVM Runtime and JstgOpt Performance (Waves 1-41 to <2.0x / <1.0x Native) | DONE | 100% | 100% | 1.32x warm 37/37 Temurin (14/37 <1.0x, 25/37 <2.0x) | Complete: perf-tier5 and perf-w41-promo landed and verified (18300eef6, 3c62da1cf). |
 | Flagship Kernel Probes & FFM Boundary Admission Harness (10/10 Probes) | DONE | 100% | 100% | 10/10 kernel probes byte-identical + FFM boundary contract pins + flagship-dashboard telemetry matrix (54/72 probed, 18/18 triad green). | Complete (kernel probes & harness done; full upstream app builds tracked individually under flagship-apps). |
 | Core JVM Compiler, RTS, Explicit Stack, STM/Async, Weak/Ephemerons, and FFM (Goals 0000-0035) | DONE | 100% | 100% | Zero-Python jvm-unknown-java25-ghc + 207/207 boot-archive + full RTS/FFM stack | Complete. |
 | Resumable, Losslessly Round-Trippable Compiler IRs (Core | STG | USTG | MSTG | Cmm | Bitcode) | DONE | 100% | 100% | 362/362 checks green (5089a57de), dual binary/S-expr codecs, <2ms pass bisector | Complete. |
@@ -113,6 +113,21 @@ Capacity and priority: P0 unblockers: 0 slices (0 IN_FLIGHT, 0 READY_PARALLEL); 
 
 ## Recent master Landings
 
+- `1c38aedc5` 2026-11-30 04:19 [GEN] mb-dotnet-tier12: .NET 10 primop/worker lowerings, closure capture fixes + triad
+- `beb278629` 2026-11-30 04:54 [GEN] flagship-real-builds: deterministic suite digests + built-bindir PATH
+- `15cb600ca` 2026-11-30 04:27 [GEN] qual-consolidation: keep dashboard chrome and JS under compactness budgets + triad
+- `6c98c2a92` 2026-11-30 04:20 [GEN] Batch 82 Slot 5D (ncg-aarch64): general peephole selection + Slice 11 triad
+- `7161bf38b` 2026-11-30 04:08 [PERF] nofib: close settings-baked unlit gap with -pgmL companion
+- `e109ee859` 2026-11-30 03:18 [PIXEL] testsuite runner: checkout-independent backlog provenance + -pgmL unlit companion
+- `6ae3eb029` 2026-11-30 03:18 [GEN] Batch 82 Slot 5C (ncg-aarch64): minimal MOVZ/MOVK immediate materialization + Slice 10 triad
+- `0fad19757` 2026-11-30 03:29 [PIXEL] build_testsuite_closure: unlink and skip docs already shipped in boot-archive/docs
+- `f144cce5e` 2026-11-30 02:42 [PERF] rem-p2-perf-sub2x: Integer unit/zero identity legs in BigNatOps cores
+- `b6f8c84c5` 2026-11-30 02:30 [MULTIBACKEND] wasmgc: pair dissolved-shape suite35 WASI drivers via outlined kernel + Int# bitwise rows
+- `ee1febedd` 2026-11-30 02:25 [GEN] stock runner + buildqueue presets: fix zero-Hadrian remote automation gaps
+- `cf549ab7c` 2026-11-30 01:38 [GEN] Fix test_note_crossref_hygiene failures: one Note def per file, wired See refs
+- `811b9aa16` 2026-11-30 01:24 [GEN] flagship-apps: close cardanoCryptoCheck fail-open with per-triple iohk-nix gate + triad
+- `39e0cbd43` 2026-11-30 00:57 [PERF] rem-p2-perf-sub2x: R3 folds manifest unboxed-tuple scrutinees + triad
+- `eacc0c936` 2026-11-30 00:59 [RTS] reports+queue: ingest d3-stock-normal (17 runs, 62 fail) + fix remote_queue _supervise --state-file
 - `0102e7708` 2026-11-30 00:04 [GEN] Batch 82 Slot 11 (toolchain-liblink-alpha1 P1 + release-distribution): retarget abolish patch to pinned tree + live bundle gate
 - `7e315f640` 2026-11-30 00:32 [GEN] Wire ClosureEnvSlimPass into default JSTG pipeline
 - `b794e54fa` 2026-11-29 23:44 [PIXEL] run_upstream_runtests: sibling-first GHC_PKG/tool resolution with pinned-Nix fallback
@@ -134,21 +149,6 @@ Capacity and priority: P0 unblockers: 0 slices (0 IN_FLIGHT, 0 READY_PARALLEL); 
 - `e4525e805` 2026-11-29 20:32 [GEN] Batch 81 Slot 11 (toolchain-liblink-alpha1 P1): unified check-alpha1-toolchain CI gate
 - `63f16f851` 2026-11-29 20:22 [STACKAGE] dashboards: refresh Project Cockpit with live remote status, KPI sparklines, and Ecosystem Readiness
 - `5ad7e73a4` 2026-11-29 20:20 [PIXEL] testsuite-pixel: Lane 75 unify legacy stock-ghc-oracle into canonical stock row in Conformance Matrix
-- `595ab1974` 2026-11-29 20:19 [PIXEL] project-dashboard: Lane 74 add KPI sparklines (Testsuite, Flag Sprawl, Roadmap Closure, Ecosystem Readiness) and replace Island Consolidation KPI with Ecosystem Readiness
-- `7dd736cff` 2026-11-29 20:20 [GEN] cockpit-live: wire probe_remotes() to render_project_dashboard.py --probe-remotes so live server auto-updates active/idle Mac status
-- `7a2d661e9` 2026-11-29 19:53 [GEN] Lane 73: coalesced event-driven coordinator wakeup (wake_coordinator.py) + dual-queue playbook update
-- `bdc15d28f` 2026-11-29 19:56 [STACKAGE] docs(calibration): record Batch 80 P0/P1 harvested slices (slot3, slot6, slot7)
-- `f7029cfde` 2026-11-29 19:52 [GEN] project-dashboard: sort Open & Distant TODOs by IN PROGRESS > BLOCKED > ISOLATED/PARKED > UNSTARTED
-- `71c2e0a28` 2026-11-29 19:42 [GEN] project-dashboard: fix zoomed Gantt bar borders (vector-effect: non-scaling-stroke), move corner stars on hover expand, zoom-scale expand width & clipPath rx
-- `7ab094dc8` 2026-11-29 18:48 [MULTIBACKEND] Batch 80 Slot 6 (mstg-multibackend P1 mb-llvm): LLVM Phase-B 35 next-cluster triad
-- `ee0268c3e` 2026-11-29 19:02 [GEN] mstg: strict-fusion closure capture-list gates + in-tree libdir preflight
-- `4adb38ea5` 2026-11-29 18:56 [PERF] compiler/dispatch: restore RUN_SHARD_BLOCKS 250 to fix W39->W40 integer-divmod 7x + NoFib +55% regression
-- `6c627252d` 2026-11-29 18:07 [GEN] flagship-real-builds: finish Nix/iohk-nix WIP + INV-FFI-004 triad
-- `795a35d1e` 2026-11-29 18:21 [GEN] opt: add closure-env-slim pass pruning dead Closure.free entries + triad
-- `10b437b56` 2026-11-29 17:56 [PERF] nofib-link: close reference docs transitively and ensure testsuite closure
-- `a33c5443d` 2026-11-29 17:48 [PIXEL] testsuite-pixel: ingest stock --way O2 (15 runs) and calibrate Batch 79 slices
-- `26bb3a928` 2026-11-29 17:47 [PIXEL] docs(rca): forensic RCA of stock (134 FAIL) & stock-stable-ghc (723 FAIL) validation testsuite failures (zero Hadrian)
-- `ed7855449` 2026-11-29 17:43 [GEN] project-dashboard: give 1-3 bar crown stars 0/45/90deg air (r=13) and counter-scale rect rx on X-zoom so rounded corners stay circular
 
 ## Dependency Graph
 
@@ -223,12 +223,12 @@ flowchart LR
 
 ## Estimated Timeline (Gantt)
 
-Est. makespan: 3.4h (done ~2026-11-29 19:17 UTC); total work: 9.3h; effective parallelism: 2.8x; model: 6 Local L/M, 1 Build Lock, 2 Remote -j8.
+Est. makespan: 3.4h (done ~2026-11-30 02:15 UTC); total work: 9.3h; effective parallelism: 2.8x; model: 6 Local L/M, 1 Build Lock, 2 Remote -j8.
 
 Estimate calibration: 0.70x median actual/est over 217 samples (MAE 21.2m); calibrated ETA ~2.3h.
 
 - toolchain-liblink-alpha1/alpha1-stable-ghc-ng-cutover: +0h00m -> +0h37m on BuildLock-1 [P1 H 37m (raw 60m · H 0.62x)]
-- mstg-multibackend/mb-dotnet: -1h53m -> +0h05m on Local-1 [P1 M 20m (raw 30m · M 0.67x)]
+- mstg-multibackend/mb-dotnet: -0h58m -> +0h05m on Local-1 [P1 M 20m (raw 30m · M 0.67x)]
 - testsuite-pixel/pixel-triage: +0h00m -> +0h20m on Local-2 [P1 M 20m (raw 30m · M 0.67x)]
 - closed-loop-remediation/rem-p2-perf-sub2x: +0h00m -> +0h27m on Local-3 [P2 M 27m (raw 40m · M 0.67x)]
 - closed-loop-remediation/rem-p3-pixel-clusters: +0h00m -> +0h23m on Local-4 [P2 M 23m (raw 35m · M 0.67x)]
@@ -246,6 +246,21 @@ Estimate calibration: 0.70x median actual/est over 217 samples (MAE 21.2m); cali
 
 ## Recent master Landings
 
+- `1c38aedc5` 2026-11-30 04:19 [GEN] mb-dotnet-tier12: .NET 10 primop/worker lowerings, closure capture fixes + triad
+- `beb278629` 2026-11-30 04:54 [GEN] flagship-real-builds: deterministic suite digests + built-bindir PATH
+- `15cb600ca` 2026-11-30 04:27 [GEN] qual-consolidation: keep dashboard chrome and JS under compactness budgets + triad
+- `6c98c2a92` 2026-11-30 04:20 [GEN] Batch 82 Slot 5D (ncg-aarch64): general peephole selection + Slice 11 triad
+- `7161bf38b` 2026-11-30 04:08 [PERF] nofib: close settings-baked unlit gap with -pgmL companion
+- `e109ee859` 2026-11-30 03:18 [PIXEL] testsuite runner: checkout-independent backlog provenance + -pgmL unlit companion
+- `6ae3eb029` 2026-11-30 03:18 [GEN] Batch 82 Slot 5C (ncg-aarch64): minimal MOVZ/MOVK immediate materialization + Slice 10 triad
+- `0fad19757` 2026-11-30 03:29 [PIXEL] build_testsuite_closure: unlink and skip docs already shipped in boot-archive/docs
+- `f144cce5e` 2026-11-30 02:42 [PERF] rem-p2-perf-sub2x: Integer unit/zero identity legs in BigNatOps cores
+- `b6f8c84c5` 2026-11-30 02:30 [MULTIBACKEND] wasmgc: pair dissolved-shape suite35 WASI drivers via outlined kernel + Int# bitwise rows
+- `ee1febedd` 2026-11-30 02:25 [GEN] stock runner + buildqueue presets: fix zero-Hadrian remote automation gaps
+- `cf549ab7c` 2026-11-30 01:38 [GEN] Fix test_note_crossref_hygiene failures: one Note def per file, wired See refs
+- `811b9aa16` 2026-11-30 01:24 [GEN] flagship-apps: close cardanoCryptoCheck fail-open with per-triple iohk-nix gate + triad
+- `39e0cbd43` 2026-11-30 00:57 [PERF] rem-p2-perf-sub2x: R3 folds manifest unboxed-tuple scrutinees + triad
+- `eacc0c936` 2026-11-30 00:59 [RTS] reports+queue: ingest d3-stock-normal (17 runs, 62 fail) + fix remote_queue _supervise --state-file
 - `0102e7708` 2026-11-30 00:04 [GEN] Batch 82 Slot 11 (toolchain-liblink-alpha1 P1 + release-distribution): retarget abolish patch to pinned tree + live bundle gate
 - `7e315f640` 2026-11-30 00:32 [GEN] Wire ClosureEnvSlimPass into default JSTG pipeline
 - `b794e54fa` 2026-11-29 23:44 [PIXEL] run_upstream_runtests: sibling-first GHC_PKG/tool resolution with pinned-Nix fallback
@@ -267,36 +282,21 @@ Estimate calibration: 0.70x median actual/est over 217 samples (MAE 21.2m); cali
 - `e4525e805` 2026-11-29 20:32 [GEN] Batch 81 Slot 11 (toolchain-liblink-alpha1 P1): unified check-alpha1-toolchain CI gate
 - `63f16f851` 2026-11-29 20:22 [STACKAGE] dashboards: refresh Project Cockpit with live remote status, KPI sparklines, and Ecosystem Readiness
 - `5ad7e73a4` 2026-11-29 20:20 [PIXEL] testsuite-pixel: Lane 75 unify legacy stock-ghc-oracle into canonical stock row in Conformance Matrix
-- `595ab1974` 2026-11-29 20:19 [PIXEL] project-dashboard: Lane 74 add KPI sparklines (Testsuite, Flag Sprawl, Roadmap Closure, Ecosystem Readiness) and replace Island Consolidation KPI with Ecosystem Readiness
-- `7dd736cff` 2026-11-29 20:20 [GEN] cockpit-live: wire probe_remotes() to render_project_dashboard.py --probe-remotes so live server auto-updates active/idle Mac status
-- `7a2d661e9` 2026-11-29 19:53 [GEN] Lane 73: coalesced event-driven coordinator wakeup (wake_coordinator.py) + dual-queue playbook update
-- `bdc15d28f` 2026-11-29 19:56 [STACKAGE] docs(calibration): record Batch 80 P0/P1 harvested slices (slot3, slot6, slot7)
-- `f7029cfde` 2026-11-29 19:52 [GEN] project-dashboard: sort Open & Distant TODOs by IN PROGRESS > BLOCKED > ISOLATED/PARKED > UNSTARTED
-- `71c2e0a28` 2026-11-29 19:42 [GEN] project-dashboard: fix zoomed Gantt bar borders (vector-effect: non-scaling-stroke), move corner stars on hover expand, zoom-scale expand width & clipPath rx
-- `7ab094dc8` 2026-11-29 18:48 [MULTIBACKEND] Batch 80 Slot 6 (mstg-multibackend P1 mb-llvm): LLVM Phase-B 35 next-cluster triad
-- `ee0268c3e` 2026-11-29 19:02 [GEN] mstg: strict-fusion closure capture-list gates + in-tree libdir preflight
-- `4adb38ea5` 2026-11-29 18:56 [PERF] compiler/dispatch: restore RUN_SHARD_BLOCKS 250 to fix W39->W40 integer-divmod 7x + NoFib +55% regression
-- `6c627252d` 2026-11-29 18:07 [GEN] flagship-real-builds: finish Nix/iohk-nix WIP + INV-FFI-004 triad
-- `795a35d1e` 2026-11-29 18:21 [GEN] opt: add closure-env-slim pass pruning dead Closure.free entries + triad
-- `10b437b56` 2026-11-29 17:56 [PERF] nofib-link: close reference docs transitively and ensure testsuite closure
-- `a33c5443d` 2026-11-29 17:48 [PIXEL] testsuite-pixel: ingest stock --way O2 (15 runs) and calibrate Batch 79 slices
-- `26bb3a928` 2026-11-29 17:47 [PIXEL] docs(rca): forensic RCA of stock (134 FAIL) & stock-stable-ghc (723 FAIL) validation testsuite failures (zero Hadrian)
-- `ed7855449` 2026-11-29 17:43 [GEN] project-dashboard: give 1-3 bar crown stars 0/45/90deg air (r=13) and counter-scale rect rx on X-zoom so rounded corners stay circular
 
 ## Remote Hosts
 
 - aarch64-darwin-1.lan: idle - reachable, queue idle
-- aarch64-darwin-3.lan: idle - reachable, queue idle
-- aarch64-darwin-4.lan: idle - reachable, queue idle
+- aarch64-darwin-3.lan: active - scripts/run_nofib.py --speed norm --jvm graal --ghc /nix/store/yvg3dxx4hl7dn6r0m4vxzvgdw80zngyi-ghc-jvm-native-oracle-9.
+- aarch64-darwin-4.lan: active - scripts/run_nofib.py --speed fast --ghc /nix/store/yvg3dxx4hl7dn6r0m4vxzvgdw80zngyi-ghc-jvm-native-oracle-9.14/bin/ghc -
 - aarch64-darwin-5.lan: idle - reachable, queue idle
 
 ## Remote Build Queue
 
-Running 4, queued 2, done 0, failed 0, cancelled 0.
-- job-0001: [P0] d3-w83-nofib-postw44 on aarch64-darwin-3.lan: running
-- job-0002: [P0] d4-w83-stackage-s2-and-flagship on aarch64-darwin-4.lan: running
-- job-0003: [P0] d5-w83-stackage-s1 on aarch64-darwin-5.lan: running
-- job-0005: [P1] any-w83-stock-ghci-j8 on aarch64-darwin-1.lan: running
-- job-0004: [P0] d3-w83-suite35-warm-cold-cmb on aarch64-darwin-3.lan: queued
-- job-0006: [P1] d4-w83-graal-o2-warm on aarch64-darwin-4.lan: queued
+Running 2, queued 4, done 5, failed 15, cancelled 0.
+- job-0042: [P0] d3-w90b-nofib-norm-graal on aarch64-darwin-3.lan: running
+- job-0045: [P0] d4-w90c-nofib-fast on aarch64-darwin-4.lan: running
+- job-0043: [P1] d3-w90c-stock-optasm-j8 on aarch64-darwin-3.lan: queued
+- job-0046: [P1] d4-w90d-flagship-real on aarch64-darwin-4.lan: queued
+- job-0048: [P0] d4-w90e-suite35-cold-tier3 on aarch64-darwin-4.lan: queued
+- job-0049: [P0] d4-w90f-suite-tier4-warm-cold on aarch64-darwin-4.lan: queued
 

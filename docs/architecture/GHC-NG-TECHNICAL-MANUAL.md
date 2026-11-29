@@ -328,12 +328,12 @@ All optimization passes are strictly general-purpose algebraic rewrites — zero
 
 | Metric (Same-Source `.hs` Benchmarks) | Pre-Wave-1 Baseline | Latest Measured Wave |
 |---|---|---|
-| Snapshot ID | `2026-11-09-pre-wave1` | `2026-11-29-post-wave43-darwin3` |
-| Paired Tier 1-3 Cells | 33 | 34 |
-| Temurin 25 Warm Geomean (vs Stock Native) | 67.89x | **1.46x** |
-| Temurin 25 Tier 1 / Tier 2 / Tier 3 Warm | 32.85x / 68.94x / 144.79x | **0.72x** / 1.80x / 2.25x |
-| GraalVM 25 Warm Geomean (Tier 1-3) | not measured | **1.47x** |
-| Upstream NoFib Norm Geomean (Temurin / GraalVM) | baseline fast only | 11.00x (101/118) / 13.62x (101/118) |
+| Snapshot ID | `2026-11-09-pre-wave1` | `2026-11-30-post-wave44-darwin4` |
+| Paired Tier 1-3 Cells | 33 | 37 |
+| Temurin 25 Warm Geomean (vs Stock Native) | 67.89x | **1.32x** |
+| Temurin 25 Tier 1 / Tier 2 / Tier 3 Warm | 32.85x / 68.94x / 144.79x | **0.72x** / 1.02x / 3.00x |
+| GraalVM 25 Warm Geomean (Tier 1-3) | not measured | **1.32x** |
+| Upstream NoFib Norm Geomean (Temurin / GraalVM) | baseline fast only | 9.85x (110/118) / n/a (0/0) |
 
 [^ch05-1]: Resumable IR architecture, codec, linter, and pipe driver: `docs/architecture/RESUMABLE-ROUNDTRIPPABLE-IRS.md`, `native-hs/mstg/MstgCodec.hs`, `native-hs/mstg/MstgLint.hs`, `native-hs/mstg/ResumableIrPipeMain.hs`.
 [^ch05-2]: Managed STG rationale & post-`unarise` seam (ADR-0001): `docs/architecture/MSTG-MANAGED-STG-RATIONALE.md` and `docs/adr/0001-post-unarise-jstg-seam.md`.
@@ -395,7 +395,7 @@ All native C/C++ libraries (`zlib`, `gmp`, `libffi`, `sqlite`, and `cardano-node
 | **Haskell Stack** | Heap-allocated `StgTSO` stack (`Sp`) | Explicit `Fiber` stack + bounded `$jvmDirect` (`1024`) & per-kind `Fiber` bounds (`24/256/640`) |
 | **Concurrency** | M:N green threads (`Capability` + `StgTSO`) | M:N RTS `Fiber`s on `Capability`s (zero `Thread.interrupt` semantics) |
 | **Native Interop** | Direct C ABI / `libffi` | Standard JDK 25 FFM (`Linker`/`MemorySegment`) + pinned Nix-flake libraries |
-| **JIT Tier Comparison** | Ahead-of-time NCG (`-fasm`) / LLVM | **Temurin 25 (HotSpot C2):** `1.46x` Tier 1–3 warm geomean (`0.72x` Tier 1), `11.00x` NoFib norm (101/118); **GraalVM 25:** `1.47x` Tier 1–3 warm geomean, `13.62x` NoFib norm (101/118) (snapshot `2026-11-29-post-wave43-darwin3`, host `aarch64-darwin-3`, `docs/reports/perf-history.json`) |
+| **JIT Tier Comparison** | Ahead-of-time NCG (`-fasm`) / LLVM | **Temurin 25 (HotSpot C2):** `1.32x` Tier 1–3 warm geomean (`0.72x` Tier 1), `9.85x` NoFib norm (110/118); **GraalVM 25:** `1.32x` Tier 1–3 warm geomean, `n/a` NoFib norm (0/0) (snapshot `2026-11-30-post-wave44-darwin4`, host `aarch64-darwin-4`, `docs/reports/perf-history.json`) |
 
 [^ch06-1]: Pure-Haskell & JDK 25 bytecode emitters: `native-hs/codegen/ClassFileWriter.hs`, `native-hs/codegen/ExecutableJarAssembler.hs`, `jvm/compiler/src/ghcjvm/compiler/Codegen.java`, `jvm/compiler/src/ghcjvm/compiler/opt/JstgOpt.java`.
 [^ch06-2]: Explicit `Fiber` stack, dispatcher ABI, and direct-call bounds (ADR-0002, ADR-0012): `jvm/rts/src/ghcjvm/rts/Fiber.java`, `jvm/rts/src/ghcjvm/rts/JvmDirectSupport.java`, `jvm/rts/src/ghcjvm/rts/Dispatcher.java`, `jvm/rts/src/ghcjvm/rts/Capability.java`, `jvm/rts/src/ghcjvm/rts/ContinuationCapture.java`, `docs/adr/0002-explicit-semantic-stack.md`, `docs/adr/0012-dispatcher-execution-abi.md`.

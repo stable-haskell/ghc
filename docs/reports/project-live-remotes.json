@@ -8,18 +8,18 @@
       "state": "idle"
     },
     {
-      "detail": "reachable, queue idle",
+      "detail": "scripts/run_nofib.py --speed norm --jvm graal --ghc /nix/store/yvg3dxx4hl7dn6r0m4vxzvgdw80zngyi-ghc-jvm-native-oracle-9.",
       "eta": "",
       "host": "aarch64-darwin-3.lan",
       "progress_pct": null,
-      "state": "idle"
+      "state": "active"
     },
     {
-      "detail": "reachable, queue idle",
+      "detail": "scripts/run_nofib.py --speed fast --ghc /nix/store/yvg3dxx4hl7dn6r0m4vxzvgdw80zngyi-ghc-jvm-native-oracle-9.14/bin/ghc -",
       "eta": "",
       "host": "aarch64-darwin-4.lan",
       "progress_pct": null,
-      "state": "idle"
+      "state": "active"
     },
     {
       "detail": "reachable, queue idle",
