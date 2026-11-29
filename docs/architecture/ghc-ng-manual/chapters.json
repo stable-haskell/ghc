@@ -1,6 +1,6 @@
 {
   "schema_version": 1,
-  "title": "GHC-NG (stable-ghc-ng-9.14) Technical Manual",
+  "title": "Moritz's GHC-NG Technical Manual (MoGGT manual)",
   "subtitle": "Source-grounded architecture, complete modifications registry, multi-target codegen, and verification reference",
   "chapters": [
     {

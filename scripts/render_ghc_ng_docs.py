@@ -797,16 +797,32 @@ def _render_registry_html(entries: list[dict[str, Any]]) -> str:
     ]
     rows = []
     for e in entries:
-        paths_html = " ".join(
-            f'<a class="src-link" href="../../{_esc(p)}" data-src-path="{_esc(p)}"><code>{_esc(p)}</code></a>'
-            for p in e["paths"]
-        )
+        spec_paths = [p for p in e["paths"] if str(p).startswith("docs/")]
+        src_paths = [p for p in e["paths"] if not str(p).startswith("docs/")]
         adr_tags = [
             tag for tag in e.get("invariants", []) if str(tag).startswith("ADR-")
         ]
-        adr_html = " ".join(
-            f'<span class="inv-tag">{_esc(tag)}</span>' for tag in adr_tags
-        )
+        spec_items = []
+        for idx, p in enumerate(spec_paths, start=1):
+            spec_items.append(
+                f'<a class="ref-num" href="../../{_esc(p)}" data-src-path="{_esc(p)}" '
+                f'title="{_esc(p)}">{idx}</a>'
+            )
+        for idx, tag in enumerate(adr_tags, start=len(spec_paths) + 1):
+            spec_items.append(
+                f'<span class="ref-num ref-tag" title="{_esc(tag)}">{_esc(tag)}</span>'
+            )
+        src_items = [
+            f'<a class="ref-num" href="../../{_esc(p)}" data-src-path="{_esc(p)}" '
+            f'title="{_esc(p)}">{idx}</a>'
+            for idx, p in enumerate(src_paths, start=1)
+        ]
+        ref_parts = []
+        if spec_items:
+            ref_parts.append(f'<strong>Spec:</strong> {", ".join(spec_items)}')
+        if src_items:
+            ref_parts.append(f'<strong>Source:</strong> {", ".join(src_items)}')
+        refs_line = "; ".join(ref_parts)
         search_blob = " ".join(
             [
                 e["id"],
@@ -823,14 +839,13 @@ def _render_registry_html(entries: list[dict[str, Any]]) -> str:
             f'<tr class="reg-row" data-subsystem="{_esc(e["subsystem"])}" '
             f'data-status="{_esc(e["status"])}" '
             f'data-search="{_esc(search_blob)}">'
-            f'<td class="col-id"><code>{_esc(e["id"])}</code><div class="sub-label">{_esc(e["subsystem"])}</div></td>'
-            f'<td><div class="feat-title">{_esc(e["feature"])}</div>'
+            f'<td class="col-id" rowspan="2"><code>{_esc(e["id"])}</code><div class="sub-label">{_esc(e["subsystem"])}</div></td>'
+            f'<td class="col-feat"><div class="feat-title">{_esc(e["feature"])}</div>'
             f'<div class="feat-desc">{_esc(e["summary"])}</div>'
             f'<div class="feat-impact"><strong>Impact:</strong> {_esc(e["impact"])}</div></td>'
-            f'<td class="col-paths"><div class="path-list">{paths_html}</div>'
-            f'{(f"<div class=inv-list>{adr_html}</div>" if adr_html else "")}</td>'
-            f'<td class="col-status">{_status_badge_html(e["status"])}</td>'
+            f'<td class="col-status" rowspan="2">{_status_badge_html(e["status"])}</td>'
             "</tr>"
+            f'<tr class="reg-row-meta"><td class="col-refs">{refs_line}</td></tr>'
         )
     return (
         '<div class="reg-controls" role="region" aria-label="Filter modifications registry">'
@@ -844,7 +859,7 @@ def _render_registry_html(entries: list[dict[str, Any]]) -> str:
         '<div class="table-wrap"><table class="doc-table reg-table" id="regTable">'
         "<thead><tr>"
         "<th>ID &amp; Subsystem</th><th>Modification / Feature &amp; Impact</th>"
-        "<th>Source Modules &amp; Specs</th><th>Status</th>"
+        "<th>Status</th>"
         "</tr></thead>"
         f"<tbody>{''.join(rows)}</tbody></table></div>"
     )
@@ -1706,6 +1721,10 @@ def _interactive_js() -> str:
       var okQ = !q || (r.getAttribute("data-search") || "").indexOf(q) !== -1;
       var vis = okSub && okSt && okQ;
       r.style.display = vis ? "" : "none";
+      var meta = r.nextElementSibling;
+      if (meta && meta.classList.contains("reg-row-meta")) {
+        meta.style.display = vis ? "" : "none";
+      }
       if (vis) shown++;
     }
     if (countEl) {
@@ -1899,7 +1918,7 @@ def build_manual(
         + _render_nav()
         + '\n<div class="cockpit-page">\n'
         '  <header class="cockpit-header manual-hero">\n'
-        f"    <h1>{_esc(html_title)}</h1>\n"
+        '    <h1><span title="stable-ghc-9.14" style="border-bottom:1px dotted var(--text-muted);cursor:help">Moritz&#x27;s GHC-NG</span> Technical Manual <span style="font-weight:400;font-size:0.72em;color:var(--text-muted)">(MoGGT manual)</span></h1>\n'
         f'    <p class="subtitle">{_esc(html_sub)}</p>\n'
         '    <div class="hero-badges">\n'
         f'      <span class="status-pill pill-blue">{len(chapters)} Chapters</span>\n'

@@ -1,5 +1,5 @@
 <!-- SPDX-License-Identifier: Apache-2.0 -->
-# GHC-NG (stable-ghc-ng-9.14) Technical Manual
+# Moritz's GHC-NG Technical Manual (MoGGT manual)
 
 _Source-grounded architecture, complete modifications registry, multi-target codegen, and verification reference_
 
