@@ -1003,8 +1003,8 @@ _FAKE_DRIVER = """\
 import json, os, sys
 argv = sys.argv[1:]
 out = argv[argv.index("--summary-file") + 1]
-keys = ("MAKE", "TEST_HC", "GHC_PKG", "HSC2HS", "HP2PS_ABS", "HPC",
-        "HADDOCK", "TIMEOUT_PROG", "PATH")
+keys = ("MAKE", "SHELL", "TEST_HC", "GHC_PKG", "HSC2HS", "HP2PS_ABS",
+        "HPC", "HADDOCK", "TIMEOUT_PROG", "PATH")
 json.dump({"argv": argv,
            "env": {k: os.environ.get(k, "") for k in keys}},
           open(out, "w", encoding="utf-8"))
@@ -1121,19 +1121,35 @@ class RuntestsMakefileEnvRegressionTest(unittest.TestCase):
                         "/nix/store/aaa-ghc-9.8.4/bin/haddock")
 
     def test_make_env_override_and_fallback(self):
-        # Positive (+) / negative (-): $MAKE wins; PATH fallback;
-        # nothing found leaves MAKE unset (loud 127 as before).
+        # Positive (+) / negative (-): $MAKE wins; PATH fallback skips
+        # SIP-gated Apple paths for the Nix gmake; nothing usable
+        # leaves MAKE unset (loud 127 as before).
+        import sys
         from unittest import mock
         with mock.patch.dict(os.environ, {"MAKE": "/custom/make"}):
             self.assertEqual(runner.resolve_make(), "/custom/make")
         old = os.environ.pop("MAKE", None)
         try:
-            with mock.patch("shutil.which",
-                            side_effect=lambda n: "/usr/bin/" + n
-                            if n == "make" else None):
-                self.assertEqual(runner.resolve_make(), "/usr/bin/make")
-            with mock.patch("shutil.which", return_value=None):
-                self.assertEqual(runner.resolve_make(), "")
+            with tempfile.TemporaryDirectory() as tmp:
+                nixbin = Path(tmp) / "bin"
+                nixbin.mkdir()
+                gmake = nixbin / "gmake"
+                gmake.write_text("#!/bin/sh\nexit 0\n", encoding="utf-8")
+                gmake.chmod(0o755)
+                # Forced darwin semantics: Apple /usr/bin/make is
+                # SIP-gated and skipped even though it precedes the
+                # Nix gmake on PATH.
+                with mock.patch.object(sys, "platform", "darwin"):
+                    with mock.patch.dict(
+                            os.environ,
+                            {"PATH": "/usr/bin:/bin:%s" % nixbin}):
+                        self.assertEqual(runner.resolve_make(),
+                                         str(gmake))
+                    with mock.patch.dict(
+                            os.environ, {"PATH": "/usr/bin:/bin"}):
+                        with mock.patch.object(
+                                runner, "_NIX_TOOL_DIRS", ()):
+                            self.assertEqual(runner.resolve_make(), "")
         finally:
             if old is not None:
                 os.environ["MAKE"] = old
@@ -1167,7 +1183,19 @@ class RuntestsMakefileEnvRegressionTest(unittest.TestCase):
             runner.have_fast_bignum = lambda ghc_pkg, libdir: False
             runner.have_gdb_readelf = lambda: (False, False)
             try:
-                with mock.patch.dict(os.environ, {"MAKE": "/usr/bin/make"},
+                # SIP-gated Apple paths must never reach the child env:
+                # non-SIP Nix-tool stand-ins propagate verbatim.
+                fake_make = root / "fakemake"
+                fake_make.write_text("#!/bin/sh\nexit 0\n",
+                                     encoding="utf-8")
+                fake_make.chmod(0o755)
+                fake_bash = root / "fakebash"
+                fake_bash.write_text("#!/bin/sh\nexit 0\n",
+                                     encoding="utf-8")
+                fake_bash.chmod(0o755)
+                with mock.patch.dict(os.environ,
+                                      {"MAKE": str(fake_make),
+                                       "SHELL": str(fake_bash)},
                                       clear=False):
                     for k in ("HP2PS_ABS", "HPC", "HADDOCK"):
                         os.environ.pop(k, None)
@@ -1190,7 +1218,8 @@ class RuntestsMakefileEnvRegressionTest(unittest.TestCase):
                  runner.have_gdb_readelf) = old
             dumped = json.loads(summary.read_text(encoding="utf-8"))
             child = dumped["env"]
-            self.assertEqual(child["MAKE"], "/usr/bin/make")
+            self.assertEqual(child["MAKE"], str(fake_make))
+            self.assertEqual(child["SHELL"], str(fake_bash))
             self.assertEqual(child["TEST_HC"], hc)
             self.assertEqual(child["GHC_PKG"], pkg)
             self.assertEqual(child["HSC2HS"], hsc2hs)

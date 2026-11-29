@@ -1467,9 +1467,10 @@ class RunSummaryHoverTest(unittest.TestCase):
         }]}
         doc = tpm.render_html(catalog, runs_data)
         # The payload JSON escapes </ so no hostile text closes the
-        # embedding <script> block (only the four genuine closers remain:
-        # payload, viewer, theme preload, and theme toggle).
-        self.assertEqual(doc.count("</script>"), 4)
+        # embedding <script> block (only the six genuine closers remain:
+        # payload, viewer, theme preload, theme toggle, the Lane 68
+        # screenshot-mode redact toggle, and the Lane 69 live client).
+        self.assertEqual(doc.count("</script>"), 6)
         self.assertIn("<\\/script>", doc)
         # Tooltip rendering escapes via esc(): the unescaped payload never
         # reaches innerHTML.
@@ -1563,11 +1564,11 @@ class UnifiedWayGroupedMatrixTest(unittest.TestCase):
             .read_text(encoding="utf-8"))
         groups = tpm.unified_way_groups(runs_data)
         keys = [k for k, _ in groups]
-        # Lane 67: the canonical-only store has no O2 way (the legacy
-        # O2 rows are archived); threaded/ghci ways follow, sorted.
-        self.assertEqual(keys[:2], ["normal", "opt"])
-        self.assertEqual(keys[2:], sorted(keys[2:]))
-        self.assertNotIn("O2", keys)
+        # Canonical order is normal, opt, O2, then any other present
+        # way sorted (WAY_GROUP_ORDER); the store carries graal-jar O2
+        # rows since the Lane 68 O2 ingest, so O2 is present again.
+        self.assertEqual(keys[:3], ["normal", "opt", "O2"])
+        self.assertEqual(keys[3:], sorted(keys[3:]))
         doc = tpm.render_html(catalog, runs_data)
         for token in ("Normal",
                       "Opt / Optasm",

@@ -224,6 +224,58 @@ class SourceWayPositiveTest(unittest.TestCase):
                              {"sw/compile:SW001": "PASS",
                               "sw/compile:SW002": "FAIL"})
 
+    def test_runner_infers_source_way_normal_for_opt_o2(self):
+        # --way opt/O2 with --ingest-into and no --source-way infers
+        # normal (single-way opt/O2 evidence is labeled normal); the
+        # -O1 spelling infers too, every other way stays strict, and a
+        # plain run without --ingest-into infers nothing.
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            base = ["--ghc-src", str(root),
+                    "--ingest-into", str(root / "runs.json")]
+            for way in ("opt", "O2"):
+                with self.subTest(way=way):
+                    self.assertEqual(
+                        runner.parse_args(base + ["--way", way]).source_way,
+                        "normal")
+            self.assertEqual(
+                runner.parse_args(base + ["--way=-O1"]).source_way,
+                "normal")
+            for way in ("normal", "prof", "profasm", "optasm",
+                        "threaded1", "ghci"):
+                with self.subTest(way=way):
+                    self.assertIsNone(
+                        runner.parse_args(base + ["--way", way]).source_way)
+            self.assertIsNone(
+                runner.parse_args(["--ghc-src", str(root),
+                                   "--way", "opt"]).source_way)
+
+    def test_runner_inferred_source_way_ingests_opt_facet(self):
+        # End to end through --ingest-into with no explicit
+        # --source-way: --way opt evidence labeled normal lands on the
+        # opt facet with source_way metadata, verdicts identical to
+        # the explicit --source-way ingest.
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            catalog_path, junit, summary = _synthetic_tree(root)
+            store = root / "runs.json"
+            args = runner.parse_args([
+                "--ghc-src", str(root),
+                "--target", "jvm", "--way", "opt",
+                "--catalog", str(catalog_path),
+                "--junit", str(junit), "--summary-file", str(summary),
+                "--ingest-into", str(store), "--commit", "f" * 40])
+            self.assertEqual(args.source_way, "normal")
+            self.assertEqual(runner.ingest_and_report(args), 0)
+            doc = json.loads(store.read_text(encoding="utf-8"))
+            self.assertEqual(len(doc["runs"]), 1)
+            run = doc["runs"][0]
+            self.assertEqual((run["target"], run["way"]), ("jvm", "opt"))
+            self.assertEqual(run.get("source_way"), "normal")
+            self.assertEqual(run["outcomes"],
+                             {"sw/compile:SW001": "PASS",
+                              "sw/compile:SW002": "FAIL"})
+
 
 class SourceWayNegativeTest(unittest.TestCase):
     """``-``: strict fail-closed ingest and runner validation."""
@@ -315,6 +367,21 @@ class SourceWayNegativeTest(unittest.TestCase):
                 runner.main(base + ["--source-way", "",
                                     "--ingest-into", str(store)])
             self.assertIn("bad --source-way", str(ctx.exception))
+
+    def test_runner_only_way_alias_keeps_strict_contract(self):
+        # The deprecated --only-way alias never infers: --only-way opt
+        # with --ingest-into leaves source_way unset so the ingest
+        # fails closed on normal-labeled evidence instead of silently
+        # landing on the opt facet.
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            args = runner.parse_args([
+                "--ghc-src", str(root),
+                "--target", "jvm", "--only-way", "opt",
+                "--catalog", str(root / "catalog.json"),
+                "--junit", str(root / "junit.xml"),
+                "--ingest-into", str(root / "runs.json")])
+            self.assertIsNone(args.source_way)
 
 
 if __name__ == "__main__":

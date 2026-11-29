@@ -2155,6 +2155,9 @@ function wayLabel(w, t) {
   if (w === 'threaded1') return 'threaded1 (-threaded -O0, -N2)';
   if (w === 'threaded2') return 'threaded2 (-threaded -O1, -N2)';
   if (w === 'threaded2_O2') return 'threaded2_O2 (-threaded -O2, -N2)';
+  if (w === 'prof') return 'prof (-prof -fprof-auto, +RTS -p)';
+  if (w === 'profasm') return 'profasm (-prof -fprof-auto, +RTS -p)';
+  if (w === 'profthreaded') return 'profthreaded (-prof -fprof-auto -threaded, +RTS -p -N2)';
   return w;
 }
 function facetLabel(f) { return f.t + ' / ' + wayLabel(f.w, f.t); }

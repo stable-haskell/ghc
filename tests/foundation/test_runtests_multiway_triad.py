@@ -405,8 +405,15 @@ class MultiwayRoundTripPositiveTest(unittest.TestCase):
         self.assertEqual(tpm.way_display_label("optasm", "jvm"),
                          "opt (-O1)")
         self.assertEqual(tpm.way_display_label("O2", "jvm"), "O2 (-O2)")
-        self.assertEqual(tpm.way_display_label("prof", "jvm"), "prof")
+        self.assertEqual(tpm.way_display_label("prof", "jvm"),
+                         "prof (-prof -fprof-auto, +RTS -p)")
         self.assertEqual(tpm.way_tooltip("prof"), "GHC way: prof")
+        # Python/JS label parity: every flagged Python label renders
+        # identically in the viewer (no bare-way drift).
+        for way in ("prof", "profasm", "profthreaded"):
+            with self.subTest(way=way):
+                self.assertIn(tpm.way_display_label(way, "jvm"),
+                              tpm.VIEWER_JS)
 
 
 class MultiwayRefusalNegativeTest(unittest.TestCase):

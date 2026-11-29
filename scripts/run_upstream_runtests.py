@@ -50,6 +50,7 @@ import platform
 import re
 import shlex
 import shutil
+import stat
 import subprocess
 import sys
 import tempfile
@@ -943,20 +944,99 @@ def resolve_tool(name, hc, ghc_pkg, explicit):
     return ""
 
 
+# Binaries under the macOS system directories run SIP-gated: the kernel
+# strips ``DYLD_LIBRARY_PATH`` (and friends) from every child they
+# spawn, so makefile tests driven by Apple ``/usr/bin/make`` (or any
+# recipe under ``/bin/sh``) silently lose the injected loader path and
+# fail ``plugins``/``ghcilink`` tests.  ``MAKE``/``SHELL`` therefore
+# resolve to non-SIP Nix binaries only.
+_SIP_SYSTEM_DIRS = ("/usr/bin/", "/bin/", "/sbin/", "/usr/sbin/")
+_SIP_GATED_PATHS = frozenset({"/usr/bin/make", "/bin/sh"})
+
+
+def _is_sip_gated(path):
+    """True when ``path`` is SIP-gated for ``DYLD_*`` propagation (macOS).
+
+    Only meaningful on ``darwin`` (elsewhere the system ``make``/``sh``
+    propagate the environment honestly); there, the two Apple paths —
+    and anything else under a system directory — are gated.
+    """
+    if sys.platform != "darwin" or not path:
+        return False
+    if str(path) in _SIP_GATED_PATHS:
+        return True
+    return str(path).startswith(_SIP_SYSTEM_DIRS)
+
+
+# Nix-managed tool locations consulted after ``PATH`` (direct probes —
+# never a store-wide scan).
+_NIX_TOOL_DIRS = (
+    str(Path.home() / ".nix-profile" / "bin"),
+    "/nix/var/nix/profiles/default/bin",
+    "/run/current-system/sw/bin",
+)
+
+
+def _which_non_sip(names):
+    """First non-SIP executable for ``names`` (in order), else ``""``.
+
+    Searches ``PATH`` in order, then the Nix profile/system dirs, so a
+    Nix ``gmake``/``bash`` wins over Apple ``/usr/bin/make``/``/bin/sh``
+    even when the system directories precede Nix on ``PATH``.
+    """
+    search = os.environ.get("PATH", "").split(os.pathsep)
+    for extra in _NIX_TOOL_DIRS:
+        if extra not in search:
+            search.append(extra)
+    for name in names:
+        for directory in search:
+            if not directory:
+                continue
+            cand = os.path.join(directory, name)
+            if _executable(cand) and not _is_sip_gated(cand):
+                return cand
+    return ""
+
+
 def resolve_make():
     """Resolve ``make`` for the driver's makefile/run_command tests.
 
     Upstream ``testsuite/mk/test.mk`` runs the driver with ``export MAKE``
     (``# export the value of $MAKE for invocation in tests/driver/``);
     without ``$MAKE`` in the child environment every ``$MAKE -s ...``
-    recipe fails with exit code 127.  ``$MAKE`` wins, else the first
-    ``make``/``gmake`` on ``PATH``; ``""`` when none exists (makefile
-    tests then fail exactly as before — loudly, never silently).
+    recipe fails with exit code 127.  Explicit ``$MAKE`` wins unless it
+    is SIP-gated (fail closed on macOS: it would strip
+    ``DYLD_LIBRARY_PATH`` and break ``plugins``/``ghcilink``); else the
+    first non-SIP ``gmake``/``make`` on ``PATH``/Nix dirs; ``""`` when
+    none exists (makefile tests then fail exactly as before — loudly,
+    never silently).
     """
     env_make = os.environ.get("MAKE", "")
     if env_make:
+        if _is_sip_gated(env_make):
+            raise SystemExit(
+                "refusing SIP-gated MAKE=%r: Apple /usr/bin/make strips "
+                "DYLD_LIBRARY_PATH on macOS and breaks plugins/ghcilink; "
+                "point MAKE at a Nix gmake or unset it for "
+                "auto-resolution" % (env_make,))
         return env_make
-    return shutil.which("make") or shutil.which("gmake") or ""
+    return _which_non_sip(("gmake", "make"))
+
+
+def resolve_shell():
+    """Resolve the recipe shell for the driver's makefile tests.
+
+    Mirrors :func:`resolve_make`: an explicit non-SIP ``$SHELL`` wins;
+    a SIP-gated ``$SHELL`` (the usual macOS login shell, ambient state
+    rather than a tool choice) falls through to the first non-SIP
+    ``bash`` (else ``sh``) on ``PATH``/Nix dirs.  ``""`` leaves
+    ``$SHELL`` unset for the child (the historical ``/bin/sh``
+    default, loudly unchanged when no Nix shell exists).
+    """
+    env_shell = os.environ.get("SHELL", "")
+    if env_shell and not _is_sip_gated(env_shell):
+        return env_shell
+    return _which_non_sip(("bash", "sh"))
 
 
 def resolve_hsc2hs(hc, ghc_pkg, explicit):
@@ -975,6 +1055,42 @@ def resolve_hsc2hs(hc, ghc_pkg, explicit):
         if cand:
             return cand
     return ""
+
+
+def stage_writable_top(ghc_src, top):
+    """Stage a writable temp copy of a read-only testsuite top (or None).
+
+    When the effective ``<ghc-src>/testsuite`` top is not writable
+    (e.g. ``--ghc-src`` points into a read-only ``/nix/store`` tree)
+    the upstream driver would crash creating its per-test ``*.run``
+    outputs under it.  Stage a writable ``copytree`` (symlinks
+    preserved; owner-write restored since store modes are ``0555``)
+    under a fresh ``mkdtemp`` dir and return its ``testsuite`` path;
+    the caller points ``--top`` at it (and redirects relative outputs
+    there when the cwd is read-only too).  Returns ``None`` when the
+    effective top is already writable or missing (a missing tree fails
+    closed in the driver itself).  The staged dir persists — it may
+    hold redirected outputs — and :func:`main` prints its path.
+    """
+    src = Path(top) if top else Path(ghc_src) / "testsuite"
+    if not src.is_dir() or os.access(str(src), os.W_OK):
+        return None
+    dest_root = Path(tempfile.mkdtemp(prefix="jvm-ghc-runtests-top-"))
+    dest = dest_root / "testsuite"
+    shutil.copytree(src, dest, symlinks=True)
+    for root, dirs, files in os.walk(dest):
+        for name in dirs:
+            p = os.path.join(root, name)
+            if not os.path.islink(p):
+                os.chmod(p, os.stat(p).st_mode | stat.S_IRWXU)
+        for name in files:
+            p = os.path.join(root, name)
+            if not os.path.islink(p):
+                mode = os.stat(p).st_mode
+                if mode & 0o111:
+                    mode |= 0o100
+                os.chmod(p, mode | 0o200)
+    return str(dest)
 
 
 def have_gdb_readelf():
@@ -1108,7 +1224,17 @@ def build_argv(args, facts, tools):
         argv += ["-e", "config.timeout=%d" % args.timeout]
     if args.speed is not None:
         argv += ["-e", "config.speed=%d" % args.speed]
-    joined = " ".join(argv).lower()
+    # ``--only`` values are test names/dirs (e.g. bkpcabal01), never
+    # tool selections: exclude them positionally so a test name
+    # containing "cabal" is never falsely rejected, while genuine
+    # Cabal/Hadrian tool flags and executables anywhere else in the
+    # argv stay fail-closed.
+    only_positions = set()
+    for i, tok in enumerate(argv):
+        if tok == "--only" and i + 1 < len(argv):
+            only_positions.add(i + 1)
+    joined = " ".join(tok for i, tok in enumerate(argv)
+                      if i not in only_positions).lower()
     if "hadrian" in joined or "cabal" in joined:
         raise ValueError("driver argv must stay zero-Hadrian/Cabal-free")
     return argv
@@ -1217,11 +1343,26 @@ def parse_args(argv=None):
     parser.add_argument("--source-way", default=None, metavar="WAY",
                         help="evidence way label inside the produced "
                              "JUnit/summary for --ingest-into (default: "
-                             "--way; pass --source-way normal with --way "
-                             "opt/O2 for single-way opt/O2 runs whose "
-                             "evidence is labeled normal while running "
-                             "with -O1/-O2 via ghc_compiler_always_flags)")
-    return parser.parse_args(argv)
+                             "--way, except --way opt/O2 with --ingest-into "
+                             "infers normal unless --only-way is given; "
+                             "pass --source-way normal explicitly with "
+                             "--way opt/O2 for single-way opt/O2 runs "
+                             "whose evidence is labeled normal while "
+                             "running with -O1/-O2 via "
+                             "ghc_compiler_always_flags)")
+    args = parser.parse_args(argv)
+    if (args.ingest_into is not None and args.source_way is None
+            and args.only_way is None
+            and normalize_way(args.way) in ("opt", "O2")):
+        # Single-way opt/O2 upstream runs label their JUnit/summary
+        # evidence with the primary way (normal) while the optimization
+        # level travels via ghc_compiler_always_flags (-O1/-O2): infer
+        # the evidence way so --ingest-into lands on the honest facet.
+        # An explicit --source-way wins, the deprecated --only-way
+        # alias keeps the strict contract, and the standalone
+        # pixel-matrix ingest stays strict (no inference there).
+        args.source_way = "normal"
+    return args
 
 
 def _fail_closed_merge(old_run, new_run):
@@ -1441,6 +1582,20 @@ def main(argv=None) -> int:
         extra = os.environ.get("EXTRA_HC_OPTS", "")
         args.always_flags = (DEFAULT_COMPILER_ALWAYS_FLAGS
                              + (" " + extra if extra else ""))
+    staged = stage_writable_top(args.ghc_src, args.top)
+    if staged is not None:
+        src_top = args.top or str(Path(args.ghc_src) / "testsuite")
+        args.top = staged
+        if not os.access(os.getcwd(), os.W_OK):
+            # Relative outputs would land in a read-only cwd: keep
+            # them beside the staged top instead of crashing.
+            staged_root = str(Path(staged).parent)
+            if args.junit and not os.path.isabs(args.junit):
+                args.junit = str(Path(staged_root) / Path(args.junit).name)
+            if args.summary_file and not os.path.isabs(args.summary_file):
+                args.summary_file = str(
+                    Path(staged_root) / Path(args.summary_file).name)
+        print("staged-top: %s -> %s" % (src_top, staged))
     python = args.python or os.environ.get("PYTHON") or sys.executable
     facts = probe_compiler_for_target(args.hc, args.target, python)
     # Jar-backend runs delegate TEST_HC through the compiler adapter:
@@ -1511,6 +1666,11 @@ def main(argv=None) -> int:
     make_prog = resolve_make()
     if make_prog:
         env["MAKE"] = make_prog
+    # Recipe shell: a Nix bash preserves DYLD_LIBRARY_PATH where
+    # Apple's /bin/sh would strip it (see resolve_shell).
+    shell_prog = resolve_shell()
+    if shell_prog:
+        env["SHELL"] = shell_prog
     if tools["hp2ps"]:
         env["HP2PS_ABS"] = tools["hp2ps"]
     if tools["hpc"]:
