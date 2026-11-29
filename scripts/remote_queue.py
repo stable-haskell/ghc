@@ -1,0 +1,733 @@
+#!/usr/bin/env python3
+# SPDX-License-Identifier: Apache-2.0
+# Copyright (c) 2026 Moritz Angermann, zw3rk pte. ltd.
+"""Persistent server-owned Remote Build & Test Queue (Lane 76).
+
+Stdlib-only, ``fcntl.flock``-atomic job queue that lets the live cockpit
+server (``scripts/cockpit_server.py``) feed idle ``aarch64-darwin-*.lan``
+build Macs without LLM polling. Default state file::
+
+    /tmp/jvm-ghc-events/remote-queue.json
+
+(override with ``--state-file`` or ``JVM_GHC_REMOTE_QUEUE_FILE``).
+
+Schema (``schema_version: 1``)::
+
+    {"schema_version": 1, "updated_at": ..., "jobs": [
+      {"id": "job-0001", "label": ..., "cmd": ...,
+       "host_affinity": "any|<host>", "priority": "P0|P1|P2",
+       "status": "queued|running|done|failed|cancelled",
+       "assigned_host": null, "remote_log": null,
+       "enqueued_at": ..., "started_at": null, "finished_at": null,
+       "rc": null, "timeout_s": 3600}]}
+
+Subcommands::
+
+    enqueue --label <name> --cmd <shell_cmd> [--host any|...]
+        [--priority P0|P1|P2] [--timeout-s 3600]
+    cancel --id <job_id>
+    list [--json]
+    status [--json]
+    dispatch-once --remotes-json <path> [--dry-run]
+    complete --id <job_id> --rc <int>
+
+Note [Dispatch launch]: ``dispatch-once`` marks the chosen job ``running``
+under the queue lock, then launches it detached via
+``scripts/remote_ssh.sh --bg <remote_log> <host> <wrapped_cmd>`` where the
+wrapped command applies ``timeout <timeout_s>`` and appends a
+``REMOTE_QUEUE_DONE rc=<rc>`` trailer to the remote log. A lightweight
+detached local supervisor (``remote_queue.py _supervise ...``, started with
+``setsid``/``nohup`` semantics via ``start_new_session=True``) polls the
+remote log tail, then records ``complete --id <id> --rc <rc>`` locally and
+emits ``scripts/wake_coordinator.py emit --queue builders --slot <host>
+--rc <rc> --job <label> --pane %37`` so the coordinator wakes exactly once
+per finished builder job.
+"""
+
+from __future__ import annotations
+
+import argparse
+import fcntl
+import json
+import os
+import shlex
+import subprocess
+import sys
+import time
+from pathlib import Path
+
+REPO = Path(__file__).resolve().parents[1]
+
+REMOTE_HOSTS = (
+    "aarch64-darwin-1.lan",
+    "aarch64-darwin-3.lan",
+    "aarch64-darwin-4.lan",
+    "aarch64-darwin-5.lan",
+)
+
+PRIORITIES = ("P0", "P1", "P2")
+PRIORITY_RANK = {"P0": 0, "P1": 1, "P2": 2}
+STATUSES = ("queued", "running", "done", "failed", "cancelled")
+TERMINAL = ("done", "failed", "cancelled")
+
+SCHEMA_VERSION = 1
+DEFAULT_STATE_FILE = "/tmp/jvm-ghc-events/remote-queue.json"
+STATE_ENV_VAR = "JVM_GHC_REMOTE_QUEUE_FILE"
+MAX_TIMEOUT_S = 14400
+# Completed (done/failed/cancelled) jobs retained for cockpit history.
+KEEP_COMPLETED = 20
+# Coordinator tmux pane woken when a builder job finishes.
+WAKE_PANE = "%37"
+
+
+def resolve_state_file(explicit: str | None = None) -> Path:
+    """Resolve the queue state file (explicit > env > default)."""
+    if explicit:
+        return Path(explicit)
+    env = os.environ.get(STATE_ENV_VAR)
+    if env:
+        return Path(env)
+    return Path(DEFAULT_STATE_FILE)
+
+
+def _empty_state() -> dict:
+    return {"schema_version": SCHEMA_VERSION, "updated_at": time.time(),
+            "jobs": []}
+
+
+def _read_state_locked(path: Path) -> dict:
+    """Read state under an exclusive lock; missing/corrupt -> empty queue.
+
+    Corrupt JSON fails closed to an empty queue in memory but is never
+    written back by a read-only caller (writers re-validate first).
+    """
+    path.parent.mkdir(parents=True, exist_ok=True)
+    if not path.exists():
+        return _empty_state()
+    try:
+        with open(path, "r", encoding="utf-8") as fh:
+            fcntl.flock(fh, fcntl.LOCK_SH)
+            try:
+                data = json.load(fh)
+            finally:
+                fcntl.flock(fh, fcntl.LOCK_UN)
+    except (OSError, ValueError):
+        return _empty_state()
+    if not isinstance(data, dict) or not isinstance(data.get("jobs"), list):
+        return _empty_state()
+    return data
+
+
+def _write_state_locked(path: Path, state: dict) -> None:
+    """Atomically rewrite state under an exclusive lock."""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    state["schema_version"] = SCHEMA_VERSION
+    state["updated_at"] = time.time()
+    blob = json.dumps(state, indent=2, sort_keys=True) + "\n"
+    with open(path, "a+", encoding="utf-8") as fh:
+        fcntl.flock(fh, fcntl.LOCK_EX)
+        try:
+            fh.seek(0)
+            fh.truncate(0)
+            fh.write(blob)
+            fh.flush()
+            os.fsync(fh.fileno())
+        finally:
+            fcntl.flock(fh, fcntl.LOCK_UN)
+
+
+def _fail(msg: str) -> int:
+    print(f"remote_queue: {msg}", file=sys.stderr)
+    return 2
+
+
+def _next_id(jobs: list[dict]) -> str:
+    best = 0
+    for job in jobs:
+        jid = str(job.get("id", ""))
+        if jid.startswith("job-"):
+            try:
+                best = max(best, int(jid[len("job-"):]))
+            except ValueError:
+                continue
+    return f"job-{best + 1:04d}"
+
+
+def _validate_enqueue(label: str, cmd: str, host: str, priority: str,
+                      timeout_s: float) -> str | None:
+    if not label or not label.strip():
+        return "refusing empty --label"
+    if not cmd or not cmd.strip():
+        return "refusing empty --cmd"
+    if priority not in PRIORITIES:
+        return (f"invalid --priority {priority!r}; "
+                f"want one of {list(PRIORITIES)}")
+    if host != "any" and host not in REMOTE_HOSTS:
+        return (f"invalid --host {host!r}; "
+                f"want 'any' or one of {list(REMOTE_HOSTS)}")
+    if not isinstance(timeout_s, (int, float)) or isinstance(timeout_s, bool) \
+            or not timeout_s > 0 or timeout_s > MAX_TIMEOUT_S:
+        return (f"invalid --timeout-s {timeout_s!r}; "
+                f"want a positive number <= {MAX_TIMEOUT_S}")
+    return None
+
+
+def cmd_enqueue(args: argparse.Namespace) -> int:
+    """Validate inputs fail-closed, then atomically append one queued job."""
+    try:
+        timeout_s: float = float(args.timeout_s)
+    except (TypeError, ValueError):
+        return _fail(f"invalid --timeout-s {args.timeout_s!r}")
+    problem = _validate_enqueue(args.label, args.cmd, args.host,
+                                args.priority, timeout_s)
+    if problem is not None:
+        return _fail(problem)
+    path = resolve_state_file(args.state_file)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with open(path, "a+", encoding="utf-8") as fh:
+        fcntl.flock(fh, fcntl.LOCK_EX)
+        try:
+            fh.seek(0)
+            raw = fh.read()
+            try:
+                state = json.loads(raw) if raw.strip() else _empty_state()
+            except ValueError:
+                return _fail(f"state file {path} holds corrupt JSON; "
+                             "refusing to append")
+            if not isinstance(state, dict) or \
+                    not isinstance(state.get("jobs"), list):
+                return _fail(f"state file {path} has an unknown schema; "
+                             "refusing to append")
+            job = {
+                "id": _next_id(state["jobs"]),
+                "label": args.label.strip(),
+                "cmd": args.cmd,
+                "host_affinity": args.host,
+                "priority": args.priority,
+                "status": "queued",
+                "assigned_host": None,
+                "remote_log": None,
+                "enqueued_at": time.time(),
+                "started_at": None,
+                "finished_at": None,
+                "rc": None,
+                "timeout_s": int(timeout_s),
+            }
+            state["jobs"].append(job)
+            state["schema_version"] = SCHEMA_VERSION
+            state["updated_at"] = time.time()
+            fh.seek(0)
+            fh.truncate(0)
+            fh.write(json.dumps(state, indent=2, sort_keys=True) + "\n")
+            fh.flush()
+            os.fsync(fh.fileno())
+        finally:
+            fcntl.flock(fh, fcntl.LOCK_UN)
+    print(json.dumps({"id": job["id"], "status": "queued",
+                      "label": job["label"],
+                      "host_affinity": job["host_affinity"],
+                      "priority": job["priority"]}, sort_keys=True))
+    return 0
+
+
+def _find(state: dict, job_id: str) -> dict | None:
+    for job in state["jobs"]:
+        if isinstance(job, dict) and job.get("id") == job_id:
+            return job
+    return None
+
+
+def _prune_completed(state: dict) -> None:
+    """Keep queued/running unbounded; retain the last 20 completed jobs."""
+    live = [j for j in state["jobs"]
+            if not isinstance(j, dict) or j.get("status") not in TERMINAL]
+    done = [j for j in state["jobs"]
+            if isinstance(j, dict) and j.get("status") in TERMINAL]
+    done.sort(key=lambda j: (float(j.get("finished_at") or 0), str(j.get("id"))))
+    state["jobs"] = live + done[-KEEP_COMPLETED:]
+
+
+def cmd_cancel(args: argparse.Namespace) -> int:
+    """Cancel a queued job; refuse unknown or non-queued jobs cleanly."""
+    path = resolve_state_file(args.state_file)
+    if not path.exists():
+        return _fail(f"unknown job id {args.id!r} (no queue state yet)")
+    with open(path, "r+", encoding="utf-8") as fh:
+        fcntl.flock(fh, fcntl.LOCK_EX)
+        try:
+            try:
+                state = json.load(fh)
+            except ValueError:
+                return _fail(f"state file {path} holds corrupt JSON")
+            if not isinstance(state, dict) or \
+                    not isinstance(state.get("jobs"), list):
+                return _fail(f"state file {path} has an unknown schema")
+            job = _find(state, args.id)
+            if job is None:
+                return _fail(f"unknown job id {args.id!r}")
+            if job.get("status") != "queued":
+                return _fail(f"job {args.id} is {job.get('status')!r}, "
+                             "not queued; refusing to cancel")
+            job["status"] = "cancelled"
+            job["finished_at"] = time.time()
+            _prune_completed(state)
+            state["updated_at"] = time.time()
+            fh.seek(0)
+            fh.truncate(0)
+            fh.write(json.dumps(state, indent=2, sort_keys=True) + "\n")
+            fh.flush()
+            os.fsync(fh.fileno())
+        finally:
+            fcntl.flock(fh, fcntl.LOCK_UN)
+    print(json.dumps({"id": args.id, "status": "cancelled"}, sort_keys=True))
+    return 0
+
+
+def cmd_complete(args: argparse.Namespace) -> int:
+    """Mark a running job done (rc 0) or failed (rc != 0)."""
+    try:
+        rc = int(args.rc)
+    except (TypeError, ValueError):
+        return _fail(f"invalid --rc {args.rc!r}; want an integer")
+    path = resolve_state_file(args.state_file)
+    if not path.exists():
+        return _fail(f"unknown job id {args.id!r} (no queue state yet)")
+    with open(path, "r+", encoding="utf-8") as fh:
+        fcntl.flock(fh, fcntl.LOCK_EX)
+        try:
+            try:
+                state = json.load(fh)
+            except ValueError:
+                return _fail(f"state file {path} holds corrupt JSON")
+            if not isinstance(state, dict) or \
+                    not isinstance(state.get("jobs"), list):
+                return _fail(f"state file {path} has an unknown schema")
+            job = _find(state, args.id)
+            if job is None:
+                return _fail(f"unknown job id {args.id!r}")
+            if job.get("status") != "running":
+                return _fail(f"job {args.id} is {job.get('status')!r}, "
+                             "not running; refusing to complete")
+            job["status"] = "done" if rc == 0 else "failed"
+            job["rc"] = rc
+            job["finished_at"] = time.time()
+            _prune_completed(state)
+            state["updated_at"] = time.time()
+            fh.seek(0)
+            fh.truncate(0)
+            fh.write(json.dumps(state, indent=2, sort_keys=True) + "\n")
+            fh.flush()
+            os.fsync(fh.fileno())
+            status = job["status"]
+        finally:
+            fcntl.flock(fh, fcntl.LOCK_UN)
+    print(json.dumps({"id": args.id, "status": status, "rc": rc},
+                     sort_keys=True))
+    return 0
+
+
+def _elapsed_s(job: dict, now: float) -> float | None:
+    try:
+        start = job.get("started_at")
+        if start is None:
+            return None
+        end = job.get("finished_at") or now
+        return max(0.0, float(end) - float(start))
+    except (TypeError, ValueError):
+        return None
+
+
+def snapshot(state_file: str | Path | None = None) -> dict:
+    """JSON-serializable queue view for the cockpit (never raises)."""
+    try:
+        path = resolve_state_file(
+            str(state_file) if state_file is not None else None)
+    except Exception:
+        path = Path(DEFAULT_STATE_FILE)
+    try:
+        state = _read_state_locked(path)
+    except Exception:
+        state = _empty_state()
+    now = time.time()
+    counts = {"queued": 0, "running": 0, "done": 0, "failed": 0,
+              "cancelled": 0}
+    queued: list[dict] = []
+    running: list[dict] = []
+    recent: list[dict] = []
+    for job in state.get("jobs", []):
+        if not isinstance(job, dict):
+            continue
+        status = job.get("status")
+        if status in counts:
+            counts[status] += 1
+        row = {
+            "id": job.get("id"), "label": job.get("label"),
+            "priority": job.get("priority"),
+            "host": job.get("assigned_host") or job.get("host_affinity"),
+            "status": status, "rc": job.get("rc"),
+            "elapsed_s": _elapsed_s(job, now),
+        }
+        if status == "queued":
+            queued.append(row)
+        elif status == "running":
+            running.append(row)
+        elif status in TERMINAL:
+            recent.append(row)
+    recent.sort(key=lambda r: str(r.get("id")), reverse=True)
+    return {"counts": counts, "running": running, "queued": queued,
+            "recent": recent[:KEEP_COMPLETED]}
+
+
+def _render_rows(jobs: list[dict]) -> list[str]:
+    lines = []
+    for job in jobs:
+        if not isinstance(job, dict):
+            continue
+        lines.append(
+            f"{job.get('id')} [{job.get('priority')}] "
+            f"{job.get('label')} host={job.get('host_affinity')} "
+            f"status={job.get('status')} "
+            f"assigned={job.get('assigned_host')} rc={job.get('rc')}")
+    return lines
+
+
+def cmd_list(args: argparse.Namespace) -> int:
+    path = resolve_state_file(args.state_file)
+    state = _read_state_locked(path)
+    if args.json:
+        print(json.dumps(snapshot(args.state_file), indent=2, sort_keys=True))
+        return 0
+    counts: dict[str, int] = {}
+    for job in state.get("jobs", []):
+        st = job.get("status") if isinstance(job, dict) else None
+        counts[str(st)] = counts.get(str(st), 0) + 1
+    print("counts: " + " ".join(f"{k}={v}" for k, v in sorted(counts.items()))
+          if counts else "counts: (empty queue)")
+    for line in _render_rows(state.get("jobs", [])):
+        print(line)
+    return 0
+
+
+def cmd_status(args: argparse.Namespace) -> int:
+    return cmd_list(args)
+
+
+def _load_hosts(remotes_json: str) -> list[dict] | None:
+    try:
+        data = json.loads(Path(remotes_json).read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
+    if isinstance(data, dict) and isinstance(data.get("hosts"), list):
+        return [h for h in data["hosts"] if isinstance(h, dict)]
+    if isinstance(data, list):
+        return [h for h in data if isinstance(h, dict)]
+    return None
+
+
+def _pick_job(queued: list[dict], host: str) -> dict | None:
+    """Highest-priority (P0 < P1 < P2, FIFO tie-break) queued job for host."""
+    cands = [j for j in queued
+             if j.get("host_affinity") in ("any", host)]
+    if not cands:
+        return None
+    cands.sort(key=lambda j: (PRIORITY_RANK.get(j.get("priority"), 99),
+                              float(j.get("enqueued_at") or 0),
+                              str(j.get("id"))))
+    return cands[0]
+
+
+def _wrap_remote_cmd(job: dict, state_file: str) -> str:
+    """Remote shell: timeout the payload, always append a DONE trailer."""
+    timeout_s = int(job.get("timeout_s") or 3600)
+    log = job.get("remote_log") or ""
+    inner = str(job.get("cmd") or "true")
+    # Single remote argv: run under timeout, trap the exit code into the log.
+    return (
+        f"timeout {timeout_s}s bash -lc {shlex.quote(inner)}; "
+        f"rc=$?; echo REMOTE_QUEUE_DONE id={shlex.quote(str(job.get('id')))} "
+        f"rc=$rc >>{shlex.quote(log)}; exit $rc"
+    )
+
+
+def _launch(state_file: str, job: dict, host: str, repo: Path = REPO) -> bool:
+    """Launch one job detached; spawn the local supervisor wait thread."""
+    script = repo / "scripts" / "remote_ssh.sh"
+    remote_log = str(job.get("remote_log") or "")
+    wrapped = _wrap_remote_cmd(job, state_file)
+    try:
+        proc = subprocess.run(
+            [str(script), "--bg", remote_log, host, wrapped],
+            cwd=str(repo), capture_output=True, text=True, timeout=120)
+    except (OSError, subprocess.TimeoutExpired):
+        return False
+    if proc.returncode != 0:
+        return False
+    # Lightweight detached local supervisor: polls the remote log for the
+    # DONE trailer, then records complete + wakes the coordinator once.
+    try:
+        subprocess.Popen(
+            [sys.executable, str(repo / "scripts" / "remote_queue.py"),
+             "_supervise", "--id", str(job.get("id")),
+             "--host", host, "--remote-log", remote_log,
+             "--label", str(job.get("label", "")),
+             "--state-file", state_file],
+            cwd=str(repo), stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL, stdin=subprocess.DEVNULL,
+            start_new_session=True)
+    except OSError:
+        pass
+    return True
+
+
+def dispatch_once(hosts: list[dict] | None = None,
+                  state_file: str | Path | None = None,
+                  dry_run: bool = False,
+                  launcher=None) -> list[dict]:
+    """Assign queued jobs to idle hosts (library entry point, never raises).
+
+    Returns the planned/final assignments
+    ``[{id, host, dry_run}]``. Under ``dry_run`` no state changes and no SSH
+    is attempted. Otherwise each assignment is first marked ``running``
+    under the queue lock, then launched detached.
+    """
+    try:
+        path = resolve_state_file(
+            str(state_file) if state_file is not None else None)
+    except Exception:
+        return []
+    try:
+        idle_hosts = [str(h.get("host")) for h in (hosts or [])
+                      if isinstance(h, dict) and h.get("state") == "idle"
+                      and str(h.get("host")) in REMOTE_HOSTS]
+    except Exception:
+        return []
+    if not idle_hosts:
+        return []
+    launch = launcher or (lambda sf, job, host: _launch(sf, job, host))
+    assignments: list[dict] = []
+    with open(path, "a+", encoding="utf-8") as fh:
+        try:
+            fcntl.flock(fh, fcntl.LOCK_EX)
+        except OSError:
+            return []
+        try:
+            fh.seek(0)
+            raw = fh.read()
+            try:
+                state = json.loads(raw) if raw.strip() else _empty_state()
+            except ValueError:
+                return []
+            if not isinstance(state, dict) or \
+                    not isinstance(state.get("jobs"), list):
+                return []
+            busy = {str(j.get("assigned_host")) for j in state["jobs"]
+                    if isinstance(j, dict) and j.get("status") == "running"
+                    and j.get("assigned_host")}
+            queued = [j for j in state["jobs"]
+                      if isinstance(j, dict) and j.get("status") == "queued"]
+            if not queued:
+                return []
+            to_launch: list[tuple[dict, str]] = []
+            for host in idle_hosts:
+                if host in busy:
+                    continue  # never double-book an already-assigned host
+                pick = _pick_job(queued, host)
+                if pick is None:
+                    continue
+                queued.remove(pick)
+                if dry_run:
+                    assignments.append({"id": pick.get("id"), "host": host,
+                                        "dry_run": True})
+                    continue
+                pick["status"] = "running"
+                pick["assigned_host"] = host
+                pick["started_at"] = time.time()
+                pick["remote_log"] = (
+                    f"/tmp/jvm-ghc-events/builders/{pick.get('id')}.log")
+                to_launch.append((dict(pick), host))
+                assignments.append({"id": pick.get("id"), "host": host,
+                                    "dry_run": False})
+                busy.add(host)
+            if not dry_run and to_launch:
+                state["updated_at"] = time.time()
+                fh.seek(0)
+                fh.truncate(0)
+                fh.write(json.dumps(state, indent=2, sort_keys=True) + "\n")
+                fh.flush()
+                try:
+                    os.fsync(fh.fileno())
+                except OSError:
+                    pass
+        finally:
+            try:
+                fcntl.flock(fh, fcntl.LOCK_UN)
+            except OSError:
+                pass
+    if not dry_run:
+        for job, host in to_launch:
+            try:
+                ok = bool(launch(str(path), job, host))
+            except Exception:
+                ok = False
+            if not ok:
+                # Launch failed: revert to queued so the job is not stuck.
+                try:
+                    with open(path, "r+", encoding="utf-8") as fh2:
+                        fcntl.flock(fh2, fcntl.LOCK_EX)
+                        try:
+                            st = json.load(fh2)
+                            hit = _find(st, str(job.get("id")))
+                            if hit is not None and \
+                                    hit.get("status") == "running":
+                                hit["status"] = "queued"
+                                hit["assigned_host"] = None
+                                hit["started_at"] = None
+                            st["updated_at"] = time.time()
+                            fh2.seek(0)
+                            fh2.truncate(0)
+                            fh2.write(json.dumps(st, indent=2,
+                                                 sort_keys=True) + "\n")
+                        finally:
+                            fcntl.flock(fh2, fcntl.LOCK_UN)
+                except (OSError, ValueError):
+                    pass
+                assignments = [a for a in assignments
+                               if a.get("id") != job.get("id")]
+    return assignments
+
+
+def cmd_dispatch_once(args: argparse.Namespace) -> int:
+    hosts = _load_hosts(args.remotes_json)
+    if hosts is None:
+        return _fail(f"cannot load host states from {args.remotes_json!r}")
+    path = resolve_state_file(args.state_file)
+    if not path.exists() and args.dry_run:
+        # Dry-run against an empty queue: still validate the remotes file.
+        print(json.dumps({"assignments": [], "dry_run": True},
+                         sort_keys=True))
+        return 0
+    assignments = dispatch_once(hosts, state_file=str(path),
+                                dry_run=args.dry_run)
+    print(json.dumps({"assignments": assignments,
+                      "dry_run": bool(args.dry_run)}, sort_keys=True))
+    return 0
+
+
+def cmd_supervise(args: argparse.Namespace) -> int:
+    """Detached wait: poll the remote log, then complete + wake coordinator."""
+    job_id = str(args.id)
+    host = str(args.host)
+    remote_log = str(args.remote_log)
+    label = str(args.label or job_id)
+    state_file = resolve_state_file(args.state_file)
+    try:
+        timeout_s = float(args.timeout_s)
+    except (TypeError, ValueError):
+        timeout_s = 3600.0
+    deadline = time.time() + max(60.0, timeout_s + 600.0)
+    rc: int | None = None
+    ssh_script = REPO / "scripts" / "remote_ssh.sh"
+    while time.time() < deadline:
+        try:
+            proc = subprocess.run(
+                [str(ssh_script), host,
+                 f"tail -c 2000 {shlex.quote(remote_log)} 2>/dev/null || true"],
+                cwd=str(REPO), capture_output=True, text=True, timeout=60)
+            tail = proc.stdout or ""
+        except (OSError, subprocess.TimeoutExpired):
+            tail = ""
+        for line in tail.splitlines():
+            if "REMOTE_QUEUE_DONE" in line and f"id={job_id}" in line:
+                m = line.split(f"id={job_id}", 1)[1]
+                for tok in m.replace("=", " ").split():
+                    if tok.lstrip("-").isdigit():
+                        try:
+                            rc = int(tok)
+                        except ValueError:
+                            continue
+                        break
+                break
+        if rc is not None:
+            break
+        time.sleep(60)
+    if rc is None:
+        rc = 124  # supervisor deadline exceeded: fail closed as timeout
+    try:
+        subprocess.run(
+            [sys.executable, str(REPO / "scripts" / "remote_queue.py"),
+             "complete", "--id", job_id, "--rc", str(rc),
+             "--state-file", str(state_file)],
+            cwd=str(REPO), capture_output=True, text=True, timeout=60)
+    except (OSError, subprocess.TimeoutExpired):
+        pass
+    try:
+        subprocess.run(
+            [sys.executable, str(REPO / "scripts" / "wake_coordinator.py"),
+             "emit", "--queue", "builders", "--slot", host,
+             "--rc", str(rc), "--job", label, "--pane", WAKE_PANE],
+            cwd=str(REPO), capture_output=True, text=True, timeout=60)
+    except (OSError, subprocess.TimeoutExpired):
+        pass
+    return 0
+
+
+def build_parser() -> argparse.ArgumentParser:
+    p = argparse.ArgumentParser(
+        description="Server-owned Remote Build & Test Queue (stdlib only).")
+    p.add_argument("--state-file", default=None,
+                   help="queue JSON path (default: $JVM_GHC_REMOTE_QUEUE_FILE "
+                        "or /tmp/jvm-ghc-events/remote-queue.json)")
+    sub = p.add_subparsers(dest="cmd", required=True)
+
+    e = sub.add_parser("enqueue", help="append one queued job")
+    e.add_argument("--label", required=True)
+    e.add_argument("--cmd", required=True)
+    e.add_argument("--host", default="any",
+                   help="'any' or one of aarch64-darwin-{1,3,4,5}.lan")
+    e.add_argument("--priority", default="P1", help="P0|P1|P2")
+    e.add_argument("--timeout-s", default=3600,
+                   help="positive seconds, <= 14400")
+    e.set_defaults(func=cmd_enqueue)
+
+    c = sub.add_parser("cancel", help="cancel a queued job")
+    c.add_argument("--id", required=True)
+    c.set_defaults(func=cmd_cancel)
+
+    l = sub.add_parser("list", help="print counts and job rows")
+    l.add_argument("--json", action="store_true")
+    l.set_defaults(func=cmd_list)
+
+    s = sub.add_parser("status", help="print counts and job rows")
+    s.add_argument("--json", action="store_true")
+    s.set_defaults(func=cmd_status)
+
+    d = sub.add_parser("dispatch-once",
+                       help="feed idle hosts once (or plan with --dry-run)")
+    d.add_argument("--remotes-json", required=True,
+                   help="project-live-remotes.json (or {hosts: [...]}) path")
+    d.add_argument("--dry-run", action="store_true")
+    d.set_defaults(func=cmd_dispatch_once)
+
+    f = sub.add_parser("complete", help="mark a running job done/failed")
+    f.add_argument("--id", required=True)
+    f.add_argument("--rc", required=True)
+    f.set_defaults(func=cmd_complete)
+
+    sup = sub.add_parser("_supervise",
+                         help="detached remote-log wait (internal)")
+    sup.add_argument("--id", required=True)
+    sup.add_argument("--host", required=True)
+    sup.add_argument("--remote-log", required=True)
+    sup.add_argument("--label", default="")
+    sup.add_argument("--timeout-s", default=3600)
+    sup.set_defaults(func=cmd_supervise)
+    return p
+
+
+def main(argv: list[str] | None = None) -> int:
+    args = build_parser().parse_args(argv)
+    return int(args.func(args))
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

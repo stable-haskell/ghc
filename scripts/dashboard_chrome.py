@@ -306,8 +306,12 @@ def live_client_js() -> str:
     ``EventSource``, zero console errors: fully static offline). When served
     over ``http:``/``https:`` by ``scripts/cockpit_server.py`` it reveals
     ``#liveBadge`` with the HEAD short-hash, wires ``#liveRefreshBtn`` to
-    ``POST /api/refresh``, and reloads (preserving scroll position via
-    ``sessionStorage``) whenever a ``reload`` SSE event arrives.
+    ``POST /api/refresh``, patches remote-host cards
+    (``[data-remote-host]``) and ``#remote-queue-panel`` in place whenever a
+    ``live`` SSE payload (or ``/api/live``) carries ``remotes``/``queue``
+    (zero full-page flicker on 45s remote probes), and reloads (preserving
+    scroll position via ``sessionStorage``) only when a ``reload`` SSE event
+    arrives (master HEAD or dashboard mtime change).
     """
     return (
         '(function(){if(location.protocol==="file:")return;'
@@ -316,6 +320,66 @@ def live_client_js() -> str:
         'function show(t){if(!b)return;'
         'b.style.display="inline-flex";'
         'if(t)b.title="Live cockpit server ("+String(t).slice(0,9)+")"}'
+        'function esc(s){return String(s==null?"":s).replace(/[&<>"]/g,'
+        'function(c){return c==="&"?"&amp;":c==="<"?"&lt;":'
+        'c===">"?"&gt;":"&quot;"})}'
+        'function statePill(st){var p="slate",d="s";'
+        'if(st==="active"){p="green";d="g"}'
+        'else if(st==="idle"){p="slate";d="s"}'
+        'else if(st==="offline"){p="amber";d="r"}'
+        'return{p:p,d:d}}'
+        'function patchRemotes(remotes){if(!remotes||!remotes.length)return;'
+        'try{var els=document.querySelectorAll("[data-remote-host]");'
+        'for(var i=0;i<els.length;i++){var el=els[i];'
+        'var host=el.getAttribute("data-remote-host");'
+        'for(var k=0;k<remotes.length;k++){var h=remotes[k];'
+        'if(!h||h.host!==host)continue;'
+        'var pill=el.querySelector?el.querySelector(".remote-state-pill"):null;'
+        'if(pill){var sp=statePill(String(h.state||""));'
+        'pill.className="remote-state-pill pill "+sp.p;'
+        'pill.innerHTML=\'<span class="dot \'+sp.d+\'"></span>\'+esc(h.state)}'
+        'var det=el.querySelector?el.querySelector(".remote-detail"):null;'
+        'if(det){det.textContent=String(h.detail||"")}}}}catch(e){}}'
+        'function fmtElapsed(s){s=Number(s);'
+        'if(!isFinite(s)||s<0)return "n/a";'
+        'if(s<60)return Math.floor(s)+"s";'
+        'if(s<3600)return Math.floor(s/60)+"m";'
+        'return Math.floor(s/3600)+"h "+Math.floor((s%3600)/60)+"m"}'
+        'function patchQueue(q){if(!q||!q.counts)return;'
+        'try{var panel=document.getElementById("remote-queue-panel");'
+        'if(!panel)return;var counts=q.counts;'
+        'var want={running:counts.running,queued:counts.queued,'
+        'done:counts.done};'
+        'for(var key in want){var nodes=panel.querySelectorAll('
+        '\'[data-qpill="\'+key+\'"]\');'
+        'var label=key==="running"?"Running":key==="queued"?"Queued":'
+        '"Recent Done";'
+        'for(var i=0;i<nodes.length;i++)'
+        '{nodes[i].textContent=label+" ("+(Number(want[key])||0)+")"}}'
+        'var rows=(q.running||[]).concat(q.queued||[])'
+        '.concat((q.recent||[]).slice(0,8));'
+        'var box=panel.querySelector("[data-qtable]");if(!box)return;'
+        'if(!rows.length){box.innerHTML=\'<p class="k-sub">Queue empty '
+        '\u2014 enqueue via scripts/remote_queue.py enqueue</p>\';return}'
+        'var pcls={P0:"amber",P1:"blue",P2:"slate"};'
+        'var scls={running:"green",queued:"blue",done:"slate",'
+        'failed:"amber",cancelled:"slate"};'
+        'var h=\'<table><thead><tr><th>Priority</th><th>Job</th><th>Host</th>'
+        '<th>Status</th><th>Elapsed / RC</th></tr></thead><tbody>\';'
+        'for(var n=0;n<rows.length;n++){var row=rows[n]||{};'
+        'var pri=String(row.priority||"P1");'
+        'var st=String(row.status||"queued");'
+        'var rc=(row.rc==null)?"n/a":String(row.rc);'
+        'h+="<tr><td><span class=\\"pill "+(pcls[pri]||"slate")+"\\">"+esc(pri)'
+        '+"</span></td><td class=\\"mono\\">"+esc(row.label)+"</td>'
+        '<td class=\\"mono\\">"+esc(row.host)+"</td>'
+        '<td><span class=\\"pill "+(scls[st]||"slate")+"\\">"+esc(st)'
+        '+"</span></td><td class=\\"mono\\">"+esc(fmtElapsed(row.elapsed_s))'
+        '+" / "+esc(rc)+"</td></tr>"}'
+        'h+="</tbody></table>";box.innerHTML=h}catch(e){}}'
+        'function patchLive(m){if(!m)return;'
+        'if(m.remotes)patchRemotes(m.remotes);'
+        'if(m.queue)patchQueue(m.queue)}'
         "try{var y=sessionStorage.getItem(\"cockpit-scroll\");"
         "if(y!==null){sessionStorage.removeItem(\"cockpit-scroll\");"
         "var yy=parseInt(y,10)||0;"
@@ -323,12 +387,13 @@ def live_client_js() -> str:
         'if(r)r.addEventListener("click",function(){'
         'try{fetch("/api/refresh",{method:"POST"})}catch(e){}});'
         'try{fetch("/api/live").then(function(x){return x.json()})'
-        ".then(function(j){if(j&&j.head)show(j.head)})"
+        '.then(function(j){if(j&&j.head)show(j.head);patchLive(j)})'
         '.catch(function(){})}catch(e){}'
         'try{var s=new EventSource("/events");'
         "s.onmessage=function(ev){var m=null;"
         "try{m=JSON.parse(ev.data||\"{}\")}catch(e2){return}"
         "if(m&&m.head)show(m.head);"
+        "patchLive(m);"
         "if(m&&m.reload){try{sessionStorage.setItem("
         '"cockpit-scroll",String(window.scrollY||0))}catch(e3){}'
         "location.reload()}};"

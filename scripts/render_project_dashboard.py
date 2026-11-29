@@ -4790,6 +4790,7 @@ def build_context(repo: Path, probe: bool,
         "islands": islands, "consolidation": collect_consolidation(repo),
         "todo": todo, "flags": flags,
         "commits": commits, "worktrees": worktrees, "remotes": remotes,
+        "queue": _queue_snapshot_for_render(repo),
         "pixel_series": collect_pixel_series(repo),
         "flag_series": collect_flag_series(repo),
         "todo_series": collect_todo_series(repo),
@@ -4991,6 +4992,29 @@ tr:last-child td { border-bottom: 0; }
 .dot.g { background: var(--accent-complete); } .dot.a { background: var(--accent-active); }
 .dot.r { background: var(--accent-blocked); } .dot.s { background: var(--text-muted); }
 .dot.v { background: var(--accent-isolated); }
+/* Note [Remote Build Queue panel]: compact live queue beside the remote-host
+   cards. ``.remote-grid`` holds one ``.remote-card`` per host (each carrying
+   ``data-remote-host`` so the live cockpit client can patch host status and
+   the queue panel in place over SSE with zero full-page flicker). The queue
+   pills reuse the shared ``.pill`` tokens; no new accent colors. */
+.remote-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));
+  gap: 8px; margin: 8px 0 4px; }
+.remote-card { border: 1px solid var(--border-hairline); border-radius: 8px;
+  padding: 8px 10px; background: var(--bg-subtle); }
+.remote-card .host { font-size: 12px; font-weight: 600; display: block; margin-bottom: 4px; }
+.remote-state-pill { display: inline-block; font-size: 11px; font-weight: 600;
+  border-radius: 999px; padding: 1px 9px; border: 1px solid; white-space: nowrap; }
+.remote-state-pill.green { background: var(--pill-green-bg); color: var(--pill-green-fg);
+  border-color: var(--pill-green-bd); }
+.remote-state-pill.blue { background: var(--pill-blue-bg); color: var(--pill-blue-fg);
+  border-color: var(--pill-blue-bd); }
+.remote-state-pill.amber { background: var(--pill-amber-bg); color: var(--pill-amber-fg);
+  border-color: var(--pill-amber-bd); }
+.remote-state-pill.slate { background: var(--pill-slate-bg); color: var(--pill-slate-fg);
+  border-color: var(--pill-slate-bd); }
+.remote-detail { font-size: 11.5px; color: var(--text-muted); margin-top: 4px;
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+#remote-queue-panel .queue-pills { display: flex; gap: 8px; flex-wrap: wrap; margin: 8px 0; }
 .feed { list-style: none; margin: 0; padding: 0; }
 .feed li { display: flex; gap: 8px; align-items: baseline; padding: 5px 0;
   border-bottom: 1px solid var(--border-hairline); font-size: 12.5px; }
@@ -5519,6 +5543,109 @@ def render_kpi_strip(ctx: dict) -> str:
     return f'<div class="kpi-grid">{card1}{card2}{card3}{card4}{card5}</div>'
 
 
+# Note [Remote Build Queue panel]: the server-owned queue
+# (``scripts/remote_queue.py``) is rendered statically into
+# ``#remote-queue-panel`` (pills + compact table) and patched in place by the
+# live cockpit client when ``/events`` ``live`` messages arrive. Under
+# ``file://`` the panel is pure static HTML with zero network calls.
+_QUEUE_STATUS_PILL = {
+    "running": "green", "queued": "blue", "done": "slate",
+    "failed": "amber", "cancelled": "slate",
+}
+_REMOTE_STATE_PILL = {
+    "active": ("green", "g"), "idle": ("slate", "s"),
+    "offline": ("amber", "r"),
+}
+
+
+def _queue_snapshot_for_render(repo: Path) -> dict:
+    """Best-effort queue snapshot for static rendering (never raises)."""
+    empty = {"counts": {"queued": 0, "running": 0, "done": 0,
+                        "failed": 0, "cancelled": 0},
+             "running": [], "queued": [], "recent": []}
+    try:
+        try:
+            from scripts.remote_queue import snapshot as _snap
+        except ImportError:
+            from remote_queue import snapshot as _snap  # type: ignore[no-redef]
+        snap = _snap()
+    except Exception:
+        return empty
+    if not isinstance(snap, dict):
+        return empty
+    return snap
+
+
+def _fmt_queue_elapsed(seconds: object) -> str:
+    try:
+        s = float(seconds)  # type: ignore[arg-type]
+    except (TypeError, ValueError):
+        return "n/a"
+    if s < 0:
+        return "n/a"
+    if s < 60:
+        return f"{int(s)}s"
+    if s < 3600:
+        return f"{int(s // 60)}m"
+    return f"{int(s // 3600)}h {int((s % 3600) // 60)}m"
+
+
+def render_queue_panel(queue: dict) -> str:
+    """Compact ``Remote Build Queue`` panel (static; patched live in place)."""
+    counts = queue.get("counts", {}) if isinstance(queue, dict) else {}
+    running = queue.get("running", []) if isinstance(queue, dict) else []
+    queued = queue.get("queued", []) if isinstance(queue, dict) else []
+    recent = queue.get("recent", []) if isinstance(queue, dict) else []
+    try:
+        n_run = int(counts.get("running", len(running) if isinstance(running, list) else 0))
+    except (TypeError, ValueError):
+        n_run = 0
+    try:
+        n_queued = int(counts.get("queued", len(queued) if isinstance(queued, list) else 0))
+    except (TypeError, ValueError):
+        n_queued = 0
+    try:
+        n_done = int(counts.get("done", 0))
+    except (TypeError, ValueError):
+        n_done = 0
+    pills = (
+        f'<span class="pill green" data-qpill="running">Running ({n_run})</span>'
+        f'<span class="pill blue" data-qpill="queued">Queued ({n_queued})</span>'
+        f'<span class="pill slate" data-qpill="done">Recent Done ({n_done})</span>')
+    rows: list[str] = []
+    for row in (list(running or []) + list(queued or [])
+                + list((recent or [])[:8])):
+        if not isinstance(row, dict):
+            continue
+        pri = str(row.get("priority", "P1"))
+        pcls = PRIORITY_PILL_CLS.get(pri, "slate")
+        st = str(row.get("status", "queued"))
+        scls = _QUEUE_STATUS_PILL.get(st, "slate")
+        rc = row.get("rc")
+        rc_s = "n/a" if rc is None else _esc(rc)
+        rows.append(
+            "<tr>"
+            f'<td><span class="pill {pcls}">{_esc(pri)}</span></td>'
+            f"<td class=\"mono\">{_esc(row.get('label', ''))}</td>"
+            f"<td class=\"mono\">{_esc(row.get('host', ''))}</td>"
+            f'<td><span class="pill {scls}">{_esc(st)}</span></td>'
+            f"<td class=\"mono\">{_esc(_fmt_queue_elapsed(row.get('elapsed_s')))}"
+            f" / {rc_s}</td></tr>")
+    if rows:
+        body = (
+            "<table><thead><tr><th>Priority</th><th>Job</th><th>Host</th>"
+            "<th>Status</th><th>Elapsed / RC</th></tr></thead><tbody>"
+            + "".join(rows) + "</tbody></table>")
+    else:
+        body = ("<p class=\"k-sub\">Queue empty \u2014 enqueue via "
+                "scripts/remote_queue.py enqueue</p>")
+    return (
+        '<div id="remote-queue-panel">'
+        '<h3 class="block">Remote Build Queue</h3>'
+        f'<div class="queue-pills" data-qpills="1">{pills}</div>'
+        f'<div data-qtable="1">{body}</div></div>')
+
+
 def render_worktrees(ctx: dict) -> str:
     all_wts = ctx["worktrees"]
     interesting = [
@@ -5563,23 +5690,45 @@ def render_worktrees(ctx: dict) -> str:
         + extra_note
         if rows else '<p class="k-sub">No worktrees reported.</p>')
     hosts = []
+    cards = []
     for h in ctx["remotes"]["hosts"]:
-        state = _esc(h["state"])
-        dot = {"active": "g", "idle": "s", "offline": "r"}.get(h["state"], "s")
+        raw_state = str(h.get("state", ""))
+        state = _esc(raw_state)
+        dot = {"active": "g", "idle": "s", "offline": "r"}.get(raw_state, "s")
+        pcls, _dot = _REMOTE_STATE_PILL.get(raw_state, ("slate", "s"))
         prog = ""
         if h.get("progress_pct") is not None:
-            prog = (f'<div class="bar prod"><i style="width:{h["progress_pct"]:.0f}%">'
-                    "</i></div>")
+            try:
+                pct = float(h["progress_pct"])
+                prog = (f'<div class="bar prod"><i style="width:{pct:.0f}%">'
+                        "</i></div>")
+            except (TypeError, ValueError):
+                prog = ""
+        host_esc = _esc(h["host"])
+        detail_esc = _esc(h.get("detail", ""))
         hosts.append(
-            f"<tr><td class=\"mono\">{_esc(h['host'])}</td>"
-            f"<td><span class=\"dot {dot}\"></span>{state}</td>"
-            f"<td class=\"mono\">{_esc(h.get('detail', ''))}{prog}</td></tr>")
+            f"<tr data-remote-host=\"{host_esc}\">"
+            f"<td class=\"mono\">{host_esc}</td>"
+            f"<td><span class=\"remote-state-pill pill {pcls}\">"
+            f"<span class=\"dot {dot}\"></span>{state}</span></td>"
+            f"<td class=\"mono remote-detail\">{detail_esc}{prog}</td></tr>")
+        cards.append(
+            f"<div class=\"remote-card\" data-remote-host=\"{host_esc}\">"
+            f"<span class=\"host mono\">{host_esc}</span>"
+            f"<span class=\"remote-state-pill pill {pcls}\">"
+            f"<span class=\"dot {dot}\"></span>{state}</span>"
+            f"<div class=\"remote-detail mono\">{detail_esc}</div></div>")
     host_table = (
         '<table><thead><tr><th>Remote Host</th><th>State</th><th>Detail</th></tr>'
         "</thead><tbody>" + "".join(hosts) + "</tbody></table>")
+    host_cards = '<div class="remote-grid">' + "".join(cards) + "</div>"
     probed = "live probed" if ctx["remotes"]["probed"] else "cached snapshot"
+    queue = ctx.get("queue") if isinstance(ctx, dict) else None
+    queue_panel = render_queue_panel(
+        queue if isinstance(queue, dict) else {})
     return (
-        f'<h3 class="block">Remote Hosts &middot; {probed}</h3>{host_table}'
+        f'<h3 class="block">Remote Hosts &middot; {probed}</h3>{host_cards}'
+        f'{host_table}{queue_panel}'
         f'<h3 class="block">Local Worktrees and Rolling Muse Queue</h3>{table}')
 
 
@@ -6127,6 +6276,24 @@ def render_md(ctx: dict) -> str:
     for hst in ctx["remotes"]["hosts"]:
         lines.append(f"- {hst['host']}: {hst['state']}"
                      + (f" - {hst['detail']}" if hst.get("detail") else ""))
+    queue = ctx.get("queue") if isinstance(ctx, dict) else None
+    if isinstance(queue, dict):
+        counts = queue.get("counts", {})
+        lines += ["", "## Remote Build Queue", ""]
+        lines.append(
+            f"Running {counts.get('running', 0)}, "
+            f"queued {counts.get('queued', 0)}, "
+            f"done {counts.get('done', 0)}, "
+            f"failed {counts.get('failed', 0)}, "
+            f"cancelled {counts.get('cancelled', 0)}.")
+        for row in (list(queue.get("running", []) or [])
+                    + list(queue.get("queued", []) or [])):
+            if isinstance(row, dict):
+                lines.append(
+                    f"- {row.get('id')}: [{row.get('priority')}] "
+                    f"{row.get('label')} on {row.get('host')}: "
+                    f"{row.get('status')}")
+        lines.append("")
     lines.append("")
     return "\n".join(lines)
 
@@ -6181,6 +6348,7 @@ def render_snapshot(ctx: dict) -> dict:
         "recent_commits": ctx["commits"]["recent"],
         "worktrees": ctx["worktrees"],
         "remotes": ctx["remotes"],
+        "queue": ctx.get("queue") or {},
         "breakdown": ctx["breakdown"],
         "tracks": ctx["tracks"],
         "ground_truth_audit": ctx.get("ground_truth_audit") or {},

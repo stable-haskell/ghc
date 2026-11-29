@@ -25,6 +25,7 @@ Background threads: a remote-status refresher (every 45s via
 Usage::
 
     python3 scripts/cockpit_server.py [--port 8787] [--watch/--no-watch]
+        [--dispatch-queue/--no-dispatch-queue]
     make cockpit-live
 """
 
@@ -81,7 +82,14 @@ MIME = {
 class CockpitState:
     """Mutable shared server state (guarded by ``lock``)."""
 
-    def __init__(self, repo: Path) -> None:
+    # Note [Flicker-free remote/queue updates]: ``probe_remotes`` refreshes
+    # ``remotes`` and ``queue`` WITHOUT bumping ``gen``: the 45s remote
+    # probes must never trigger a full-page ``reload``. Instead the 5s
+    # ``live`` SSE payload carries both snapshots and the live client JS
+    # patches them in place (See ``dashboard_chrome.live_client_js``).
+    # Only master HEAD / dashboard mtime changes (via ``watch_daemon``)
+    # bump ``gen`` into a ``reload`` event.
+    def __init__(self, repo: Path, dispatch_queue: bool = True) -> None:
         self.repo = repo
         self.lock = threading.Lock()
         self.gen = 0  # bumped on every reload-worthy change
@@ -92,6 +100,12 @@ class CockpitState:
              "progress_pct": None, "eta": ""} for h in REMOTE_HOSTS
         ]
         self.last_remote_probe = 0.0
+        self.dispatch_queue = dispatch_queue
+        self.queue: dict = {
+            "counts": {"queued": 0, "running": 0, "done": 0,
+                       "failed": 0, "cancelled": 0},
+            "running": [], "queued": [], "recent": [],
+        }
 
 
 def _run(cmd: list[str], timeout: int = 10) -> str | None:
@@ -165,15 +179,33 @@ def _dashboard_mtimes(repo: Path) -> dict[str, float | None]:
     return mtimes
 
 
+def _refresh_queue_snapshot(state: CockpitState) -> None:
+    """Best-effort queue snapshot refresh (never raises, never blocks)."""
+    try:
+        from scripts import remote_queue as _rq
+    except ImportError:
+        try:
+            import remote_queue as _rq  # type: ignore[no-redef]
+        except ImportError:
+            return
+    try:
+        snap = _rq.snapshot()
+    except Exception:
+        return
+    with state.lock:
+        state.queue = snap
+
+
 def probe_remotes(state: CockpitState) -> None:
     """Refresh cached remote status (background thread; never blocks HTTP).
 
     Delegates to ``render_project_dashboard.py --probe-remotes`` so the live
     Project Cockpit HTML/JSON and ``project-live-remotes.json`` always reflect
     real running jobs (``active`` / ``idle`` / ``offline``), not just SSH ping.
+    When ``state.dispatch_queue`` is on, idle hosts are then fed from the
+    server-owned ``remote_queue`` (See Note [Flicker-free remote/queue
+    updates]: no ``gen`` bump here, the live SSE payload patches in place).
     """
-    prev_sig = [(h.get("host"), h.get("state"), h.get("detail"))
-                for h in state.remotes]
     try:
         subprocess.run(
             ["timeout", "60", "python3",
@@ -191,16 +223,28 @@ def probe_remotes(state: CockpitState) -> None:
     except (OSError, ValueError):
         fresh = None
     if fresh is not None:
-        new_sig = [(h.get("host"), h.get("state"), h.get("detail"))
-                   for h in fresh]
         with state.lock:
             state.remotes = fresh
             state.last_remote_probe = time.time()
-            if new_sig != prev_sig:
-                state.gen += 1
-        return
-    with state.lock:
-        state.last_remote_probe = time.time()
+    else:
+        with state.lock:
+            state.last_remote_probe = time.time()
+    if getattr(state, "dispatch_queue", False):
+        try:
+            from scripts import remote_queue as _rq
+        except ImportError:
+            try:
+                import remote_queue as _rq  # type: ignore[no-redef]
+            except ImportError:
+                _rq = None  # type: ignore[assignment]
+        if _rq is not None:
+            try:
+                with state.lock:
+                    hosts_now = [dict(r) for r in state.remotes]
+                _rq.dispatch_once(hosts_now)
+            except Exception:
+                pass
+    _refresh_queue_snapshot(state)
 
 
 def remote_daemon(state: CockpitState,
@@ -245,6 +289,18 @@ def request_refresh(state: CockpitState) -> bool:
         return True
 
 
+def queue_snapshot(state: CockpitState) -> dict:
+    """Thread-safe copy of the cached queue snapshot (never raises)."""
+    try:
+        with state.lock:
+            queue = state.queue
+        return json.loads(json.dumps(queue))
+    except Exception:
+        return {"counts": {"queued": 0, "running": 0, "done": 0,
+                           "failed": 0, "cancelled": 0},
+                "running": [], "queued": [], "recent": []}
+
+
 def live_payload(state: CockpitState) -> dict:
     head = _git_head()
     with state.lock:
@@ -258,6 +314,7 @@ def live_payload(state: CockpitState) -> dict:
         "live_muse_count": _live_muse_count(),
         "worktree_count": _worktree_count(),
         "remotes": remotes,
+        "queue": queue_snapshot(state),
         "dashboard_mtimes": _dashboard_mtimes(state.repo),
         "refreshing": refreshing,
     }
@@ -361,6 +418,9 @@ class CockpitHandler(BaseHTTPRequestHandler):
         if path == "/api/live":
             self._send_json(live_payload(self.state))
             return
+        if path == "/api/queue":
+            self._send_json(queue_snapshot(self.state))
+            return
         if path == "/events":
             self._serve_events()
             return
@@ -421,8 +481,11 @@ class CockpitHandler(BaseHTTPRequestHandler):
                     next_heartbeat = now + 5.0
                 elif now >= next_heartbeat:
                     head = _git_head()
+                    with self.state.lock:
+                        remotes = [dict(r) for r in self.state.remotes]
                     self._sse({"type": "live", "head": head["sha"],
-                               "epoch": head["epoch"]})
+                               "epoch": head["epoch"], "remotes": remotes,
+                               "queue": queue_snapshot(self.state)})
                     next_heartbeat = now + 5.0
                 else:
                     time.sleep(min(1.0, next_heartbeat - now))
@@ -437,8 +500,11 @@ class CockpitHandler(BaseHTTPRequestHandler):
 
 
 def build_server(repo: Path, port: int,
-                 watch: bool) -> tuple[ThreadingHTTPServer, threading.Event]:
-    CockpitHandler.state = CockpitState(repo)
+                 watch: bool,
+                 dispatch_queue: bool = True
+                 ) -> tuple[ThreadingHTTPServer, threading.Event]:
+    CockpitHandler.state = CockpitState(repo, dispatch_queue=dispatch_queue)
+    _refresh_queue_snapshot(CockpitHandler.state)
     stop = threading.Event()
     remote_thread = threading.Thread(
         target=remote_daemon, args=(CockpitHandler.state, stop),
@@ -463,12 +529,20 @@ def main(argv: list[str] | None = None) -> int:
                              default=True)
     watch_group.add_argument("--no-watch", dest="watch",
                              action="store_false")
+    queue_group = parser.add_mutually_exclusive_group()
+    queue_group.add_argument("--dispatch-queue", dest="dispatch_queue",
+                             action="store_true", default=True)
+    queue_group.add_argument("--no-dispatch-queue", dest="dispatch_queue",
+                             action="store_false")
     args = parser.parse_args(argv)
     repo = Path(args.repo_root).resolve()
-    server, _stop = build_server(repo, args.port, args.watch)
+    server, _stop = build_server(repo, args.port, args.watch,
+                                 dispatch_queue=args.dispatch_queue)
     addr = server.server_address
     print(f"cockpit live at http://127.0.0.1:{addr[1]}/ "
-          f"(watch={'on' if args.watch else 'off'})", flush=True)
+          f"(watch={'on' if args.watch else 'off'}, "
+          f"dispatch-queue={'on' if args.dispatch_queue else 'off'})",
+          flush=True)
     try:
         server.serve_forever()
     except KeyboardInterrupt:
