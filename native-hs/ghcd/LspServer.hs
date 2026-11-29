@@ -2845,8 +2845,8 @@ hasSigLine ls n = any (isSig n) ls
 -- (the module importing itself) and modules imported more than once
 -- (every copy past the first). Both are dead under any resolution,
 -- so no cross-module evidence is needed; anything else stays with
--- the Slice 13 home-evidence actions. Sorted, duplicate-free. See
--- Note [Slice 14 inlay hints and signature code actions].
+-- the Slice 13 home-evidence actions. Sorted, duplicate-free.
+-- See Note [Slice 14 inlay hints and signature code actions].
 deadImports :: ServerState -> [String]
 deadImports srv =
   let ownMod = docName (srvDoc srv)
@@ -3217,8 +3217,8 @@ moduleHeadLine l = case words (dropWhile isSpace l) of
   _noHead -> False
 
 -- | Delete every @import M@ line for a provably unused home import.
--- Stale when the import is gone, no longer home, or used again. See
--- Note [Slice 13 quick-fix code actions and watched delta reload].
+-- Stale when the import is gone, no longer home, or used again.
+-- See Note [Slice 13 quick-fix code actions and watched delta reload].
 applyRemoveImport :: Workspace -> FileId -> ServerState -> String
                   -> Either String ([FileId], Workspace)
 applyRemoveImport ws f srv m =
@@ -3362,8 +3362,8 @@ workspacePlanWatchedDelta ws deltas = do
       in concat [watchedDirtyFiles pairs modDir m abiChanged
                 | m <- orderedNub [newM, oldM], not (null m)]
 
--- | Pre-delta module of one file ("" when the file is fresh). See
--- Note [Slice 13 quick-fix code actions and watched delta reload].
+-- | Pre-delta module of one file ("" when the file is fresh).
+-- See Note [Slice 13 quick-fix code actions and watched delta reload].
 oldModuleOf :: Workspace -> FileId -> String
 oldModuleOf ws f = case Map.lookup f (wsFiles ws) of
   Just srv -> docName (srvDoc srv)

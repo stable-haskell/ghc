@@ -1143,9 +1143,10 @@ def compiler_argv(exe: str, cp: str, jar: str, user_docs: list[str],
     return [*argv, "--jar", str(jar), *[str(d) for d in user_docs]]
 
 
-# See Note [Bound boot archive reuse] in
-# ``jvm/compiler/src/ghcjvm/compiler/driver/BootArchive.java``:
-# the install tree may ship a bound prebuilt boot archive
+# Note [Bound boot archive reuse]
+# ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+# (Java home: ``jvm/compiler/src/ghcjvm/compiler/driver/BootArchive.java``.)
+# The install tree may ship a bound prebuilt boot archive
 # (``share/ghc-jvm/boot-archive.jar`` plus ``.sha256`` and
 # ``-manifest.json``) carrying the exact classes a fresh full
 # compile of the snapshotted boot documents emits. Reuse is never

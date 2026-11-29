@@ -64,11 +64,15 @@ import GHC.Core.TyCon
   , tyConName
   )
 import GHC.Data.FastString (unpackFS)
--- See Note [GHC 9.14 Adapter Boundary] in GhcJvm.Frontend.GhcCompatAdapter:
--- codegen-input STG/LF surface arrives only through the compat adapter.
--- See Note [Stg Normalizer Compat Shim] in GhcJvm.Frontend.GhcCompatAdapter:
--- the import list is explicit: the serializer names no raw 'GHC.Stg.Syntax'
--- or 'GHC.Types.Literal' constructor, only the versioned 'Compat*' surface.
+-- Note [GHC 9.14 Adapter Boundary]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- Codegen-input STG/LF surface arrives only through the compat adapter
+-- (canonical home: 'GhcJvm.Frontend.GhcCompatAdapter').
+-- Note [Stg Normalizer Compat Shim]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- The import list is explicit: the serializer names no raw 'GHC.Stg.Syntax'
+-- or 'GHC.Types.Literal' constructor, only the versioned 'Compat*' surface
+-- (canonical home: 'GhcJvm.Frontend.GhcCompatAdapter').
 import GhcJvm.Frontend.GhcCompatAdapter
   ( BinderP
   , CompatAltType

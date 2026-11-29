@@ -1011,10 +1011,10 @@ badBpLine (l : rest)
 -- 'ReqPause' records a thread in the pause set (idempotent) and
 -- 'ReqContinue' clears it; the four stepping requests refuse a
 -- paused thread with a stable @"paused thread N"@ error and push no
--- journal entry, exactly the 'DapRuntimeGate' pause protocol (See
--- Note [Gate pause protocol] there): a step and a pause racing on
--- the same thread resolve to step-applied or clean refusal, never to
--- a torn state. 'ReqStepBack' stays available while paused (as in
+-- journal entry, exactly the 'DapRuntimeGate' pause protocol
+-- (See Note [Gate pause protocol] there): a step and a pause racing
+-- on the same thread resolve to step-applied or clean refusal, never
+-- to a torn state. 'ReqStepBack' stays available while paused (as in
 -- the gate, only the stepping constructors consult the pause set).
 -- 'ReqSetCondBp' records a validated @(condition, hitCount)@ gate
 -- per @(file, line)@: an empty source, a non-positive line, an
@@ -1282,8 +1282,8 @@ evalLogpointAt s tid lp = case validateLogpoint (lpMessage lp) (lpCondition lp) 
 -- generation 0). A @stepBack@ (or its @reverseContinue@ twin, which
 -- shares the request) at epoch 0 refuses fail-closed with the
 -- pinned @empty journal: nothing to step back to@ message through
--- 'DapRuntimeGate' ('GStepBack' delegates to this dispatch, see
--- Note [Gate pause protocol] there and the
+-- 'DapRuntimeGate' ('GStepBack' delegates to this dispatch.
+-- See Note [Gate pause protocol] there, and the
 -- @regression-stepback-empty-refuses@ pin in 'DapRuntimeGateCheck'):
 -- the refusal mutates nothing, so a later step still succeeds and
 -- repeated observers stay byte-identical. Stale hot-swap clients

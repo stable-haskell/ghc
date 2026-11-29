@@ -504,7 +504,7 @@ useId i = do
       | otherwise -> failWith ("unbound internal binder: " ++ occOf i) >> pure errorIdent
 
 -- | The home-unit alias identity for one external manifest constant
--- (see Note [External Manifest Constants]): the foreign occurrence
+-- (See Note [External Manifest Constants]): the foreign occurrence
 -- re-homed under this document's own unit and module, in
 -- global-binding shape (no ordinal, mirroring the JSON adapter's
 -- ord-less alias). Uses recorded before synthesis resolve to this
@@ -588,7 +588,7 @@ external i j = do
 -- holds.
 
 -- | One external manifest constant awaiting a synthesized home
--- binding (see Note [External Manifest Constants]).
+-- binding (See Note [External Manifest Constants]).
 data ManifestConst = ManifestConst
   { manifestKey :: !String
   , manifestId :: !Id
@@ -598,7 +598,7 @@ data ManifestConst = ManifestConst
   }
 
 -- | Record an external manifest constant for end-of-module synthesis
--- (see Note [External Manifest Constants]). Anything outside the
+-- (See Note [External Manifest Constants]). Anything outside the
 -- manifest subset keeps only its plain external entry.
 noteManifest :: Id -> MstgIdent -> Ex ()
 noteManifest i j = case manifestConst i of
@@ -610,8 +610,8 @@ noteManifest i j = case manifestConst i of
 
 -- | The manifest-constant subset of interface unfoldings: a lifted
 -- heap constant whose evaluated unfolding template is a
--- data-constructor worker applied to types and literals only (see
--- Note [External Manifest Constants]).
+-- data-constructor worker applied to types and literals only
+-- (See Note [External Manifest Constants]).
 manifestConst :: Id -> Maybe (DataCon, [Literal])
 manifestConst i = case typePrimRep_maybe (idType i) of
   -- Only lifted heap values materialize as home bindings: unlifted
@@ -637,7 +637,7 @@ manifestConst i = case typePrimRep_maybe (idType i) of
     argLit _ = Nothing
 
 -- | Emit the synthesized home binding for one external manifest
--- constant (see Note [External Manifest Constants]): a non-recursive
+-- constant (See Note [External Manifest Constants]): a non-recursive
 -- constructor binding over translated literal arguments. The binder
 -- defines the home alias from 'manifestAlias' (which 'useId' already
 -- handed to every recorded use), so the foreign unit never appears as
