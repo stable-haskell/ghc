@@ -2081,15 +2081,17 @@ def _gantt_bar_crown_svg(bx_right: float, by_top: float,
         ratio_txt = ""
     bits = [
         f'<g class="gantt-bar-crown" '
-        f'transform="translate({bx_right:.1f} {by_top:.1f}) '
-        f'scale(var(--gantt-inv-x, 1), 1)">'
-        f"<title>Estimation accuracy {count}/3 stars{ratio_txt}</title>"]
+        f'transform="translate({bx_right:.1f} {by_top:.1f})">'
+        f"<title>Estimation accuracy {count}/3 stars{ratio_txt}</title>"
+        '<g class="gantt-bar-crown-inner" '
+        'style="transform: scale(var(--gantt-inv-x, 1), 1); '
+        'transform-origin: 0 0">']
     for deg in degs:
         rad = math.radians(deg)
         sx = _GANTT_BAR_CROWN_R * math.cos(rad)
         sy = -_GANTT_BAR_CROWN_R * math.sin(rad)
         tilt = (deg - 30.0) * 0.4
-        pts = _crown_star_points(4.2, tilt)
+        pts = _crown_star_points(4.6, tilt)
         bits.append(
             f'<polygon class="est-star" points="{pts}" '
             f'transform="translate({sx:.1f} {sy:.1f})" '
@@ -2104,7 +2106,7 @@ def _gantt_bar_crown_svg(bx_right: float, by_top: float,
             f'points="{_crown_glint_points(size)}" '
             f'transform="translate({gx:.1f} {gy:.1f})" fill="{fill}" '
             f'style="pointer-events:none;animation-delay:{delay:.2f}s"/>')
-    bits.append("</g>")
+    bits.append("</g></g>")
     return "".join(bits)
 
 

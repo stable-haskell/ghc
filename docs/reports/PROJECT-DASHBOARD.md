@@ -1,6 +1,6 @@
 # GHC-JVM Project Dashboard
 
-HEAD `c1e21ebe6` - master - Generated 2026-11-29 07:27 UTC.
+HEAD `f559fb605` - master - Generated 2026-11-29 07:46 UTC.
 
 Sibling views: `perf-dashboard.html`, `estimation-dashboard.html`, `testsuite-pixel-normal.html`, `PERF-DASHBOARD.md`, `FLAG-SPRAWL-AUDIT.md`.
 
@@ -10,11 +10,11 @@ Sibling views: `perf-dashboard.html`, `estimation-dashboard.html`, `testsuite-pi
 - Upstream testsuite: 5,729/7,776 stock-passing (73.7%) on normal (-O0)
 - Island consolidation: 228 -> 12 dirs (100.0% retired)
 - TODO: 147 / 183 (80.3% [x]); flags: 126 permanent, 258 slated for retirement
-- Fleet: 218 commits / 24h; 26 worktrees tracked
+- Fleet: 219 commits / 24h; 26 worktrees tracked
 
 ## Commit Velocity (Hourly)
 
-Last 24h: 218 commits; 7d: 1101; 14d: 1357; 28d: 1944; 56d: 5443; Since 2026-08-20: 7,976 commits; peak 203/hr at 2026-09-21T20.
+Last 24h: 219 commits; 7d: 1102; 14d: 1358; 28d: 1945; 56d: 5444; Since 2026-08-20: 7,977 commits; peak 203/hr at 2026-09-21T20.
 
 
 ## Tracks (Engine % | Prod ghc and Corpus %)
@@ -112,7 +112,8 @@ Capacity and priority: P0 unblockers: 0 slices (0 IN_FLIGHT, 0 READY_PARALLEL); 
 
 ## Recent master Landings
 
-- `c1e21ebe6` 2026-11-29 16:27 [GEN] project-dashboard: Lane 71 fix Gantt div balance, move x-axis back to top, add 00:00 midnight dashed markers, and move 1-3 golden sparkly star crowns onto completed bar corners
+- `f559fb605` 2026-11-29 16:28 [PIXEL] testsuite-pixel: clean opt/O2 upstream runtests ingestion via --source-way
+- `146ce4975` 2026-11-29 16:27 [GEN] project-dashboard: Lane 71 fix Gantt div balance, move x-axis back to top, add 00:00 midnight dashed markers, and move 1-3 golden sparkly star crowns onto completed bar corners
 - `321cbd244` 2026-11-29 16:06 [STACKAGE] docs(calibration): record Batch 76/78 harvested slices (slot1C, slot5, slot7)
 - `9bb13052e` 2026-11-29 13:59 [MULTIBACKEND] llvm-phase-b: lower addWordC\#/subWordC\#/timesWord2\# with exact unsigned semantics
 - `2bec56369` 2026-11-29 14:35 [PIXEL] Batch 76 Slot 5 (testsuite-pixel): WasmGC WASI paired-CLI legs over really-compiled kernels
@@ -147,7 +148,6 @@ Capacity and priority: P0 unblockers: 0 slices (0 IN_FLIGHT, 0 READY_PARALLEL); 
 - `90c1a0a2a` 2026-11-29 10:44 [GEN] docs: Pass-4 editorial polish with clickable footnotes and zero process jargon
 - `ba1312765` 2026-11-29 10:41 [CONSOLIDATION] dashboards: 10:35 JST refresh + demote qual-consolidation to ACTIVE (98.6%, 15 native-hs dirs)
 - `bc0e2a0bc` 2026-11-29 10:30 [GEN] docs(TODO): require provable reproducible evidence (instructions/outputs/artifacts/Jupyter notebooks) for every GHC-NG manual claim
-- `8500f718e` 2026-11-29 10:17 [PERF] perf(dashboard): ingest real INV-TEST-004 darwin-3 LLVM Phase-B (14) and .NET 10 CLR (4) cells
 
 ## Dependency Graph
 
@@ -222,13 +222,13 @@ flowchart LR
 
 ## Estimated Timeline (Gantt)
 
-Est. makespan: 3.3h (done ~2026-11-29 10:47 UTC); total work: 9.4h; effective parallelism: 2.8x; model: 6 Local L/M, 1 Build Lock, 2 Remote -j8.
+Est. makespan: 3.3h (done ~2026-11-29 11:06 UTC); total work: 9.4h; effective parallelism: 2.8x; model: 6 Local L/M, 1 Build Lock, 2 Remote -j8.
 
 Estimate calibration: 0.70x median actual/est over 207 samples (MAE 21.5m); calibrated ETA ~2.3h.
 
 - toolchain-liblink-alpha1/alpha1-stable-ghc-ng-cutover: +0h00m -> +0h48m on BuildLock-1 [P1 H 48m (raw 60m · H 0.81x)]
-- mstg-multibackend/mb-dotnet: -0h18m -> +0h05m on Local-1 [P1 M 19m (raw 30m · M 0.64x)]
-- testsuite-pixel/pixel-triage: -0h18m -> +0h05m on Local-2 [P1 M 19m (raw 30m · M 0.64x)]
+- mstg-multibackend/mb-dotnet: -0h38m -> +0h05m on Local-1 [P1 M 19m (raw 30m · M 0.64x)]
+- testsuite-pixel/pixel-triage: +0h00m -> +0h19m on Local-2 [P1 M 19m (raw 30m · M 0.64x)]
 - closed-loop-remediation/rem-p2-perf-sub2x: +0h00m -> +0h26m on Local-3 [P2 M 26m (raw 40m · M 0.64x)]
 - closed-loop-remediation/rem-p3-pixel-clusters: +0h00m -> +0h23m on Local-4 [P2 M 23m (raw 35m · M 0.64x)]
 - flagship-apps/flagship:alex: +0h00m -> +0h29m on Local-5 [P1 M 29m (raw 45m · M 0.64x)]
@@ -245,7 +245,8 @@ Estimate calibration: 0.70x median actual/est over 207 samples (MAE 21.5m); cali
 
 ## Recent master Landings
 
-- `c1e21ebe6` 2026-11-29 16:27 [GEN] project-dashboard: Lane 71 fix Gantt div balance, move x-axis back to top, add 00:00 midnight dashed markers, and move 1-3 golden sparkly star crowns onto completed bar corners
+- `f559fb605` 2026-11-29 16:28 [PIXEL] testsuite-pixel: clean opt/O2 upstream runtests ingestion via --source-way
+- `146ce4975` 2026-11-29 16:27 [GEN] project-dashboard: Lane 71 fix Gantt div balance, move x-axis back to top, add 00:00 midnight dashed markers, and move 1-3 golden sparkly star crowns onto completed bar corners
 - `321cbd244` 2026-11-29 16:06 [STACKAGE] docs(calibration): record Batch 76/78 harvested slices (slot1C, slot5, slot7)
 - `9bb13052e` 2026-11-29 13:59 [MULTIBACKEND] llvm-phase-b: lower addWordC\#/subWordC\#/timesWord2\# with exact unsigned semantics
 - `2bec56369` 2026-11-29 14:35 [PIXEL] Batch 76 Slot 5 (testsuite-pixel): WasmGC WASI paired-CLI legs over really-compiled kernels
@@ -280,7 +281,6 @@ Estimate calibration: 0.70x median actual/est over 207 samples (MAE 21.5m); cali
 - `90c1a0a2a` 2026-11-29 10:44 [GEN] docs: Pass-4 editorial polish with clickable footnotes and zero process jargon
 - `ba1312765` 2026-11-29 10:41 [CONSOLIDATION] dashboards: 10:35 JST refresh + demote qual-consolidation to ACTIVE (98.6%, 15 native-hs dirs)
 - `bc0e2a0bc` 2026-11-29 10:30 [GEN] docs(TODO): require provable reproducible evidence (instructions/outputs/artifacts/Jupyter notebooks) for every GHC-NG manual claim
-- `8500f718e` 2026-11-29 10:17 [PERF] perf(dashboard): ingest real INV-TEST-004 darwin-3 LLVM Phase-B (14) and .NET 10 CLR (4) cells
 
 ## Remote Hosts
 

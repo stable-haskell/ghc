@@ -211,6 +211,11 @@ class PositiveGanttCrownsAxisMidnightTest(unittest.TestCase):
             self.assertIn('class="gantt-bar-crown"', crown)
             self.assertIn("translate(200.0 59.0)", crown)
             self.assertIn("scale(var(--gantt-inv-x, 1), 1)", crown)
+            # CSS var() is invalid inside an SVG XML transform="..." attribute
+            # (browsers drop the transform and stars vanish); it must live in
+            # CSS style="..." on the inner counter-scaled group.
+            self.assertNotRegex(crown, r'transform="[^"]*var\(')
+            self.assertIn('class="gantt-bar-crown-inner"', crown)
             self.assertIn(f"{count}/3 stars", crown)
             stars = re.findall(r'<polygon class="est-star"[^>]*>', crown)
             self.assertEqual(len(stars), count)
@@ -245,8 +250,7 @@ class PositiveGanttCrownsAxisMidnightTest(unittest.TestCase):
         self.assertTrue(bars)
         crowns = re.findall(
             r'<g class="gantt-bar-crown" '
-            r'transform="translate\(([-\d.]+) ([-\d.]+)\) '
-            r'scale\(var\(--gantt-inv-x, 1\), 1\)">(.*?)</g>',
+            r'transform="translate\(([-\d.]+) ([-\d.]+)\)">(.*?)</g></g>',
             timeline, re.DOTALL)
         self.assertTrue(crowns)
         for x_raw, y_raw, w_raw, stars_raw in bars:

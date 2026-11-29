@@ -670,6 +670,8 @@ Keep dynamic/modular runtime linking intact (build-time pre-linking is intention
 
 ## Stable-Haskell & Toolchain Ergonomics (`stable-haskell/ghc`)
 
+- [ ] **Delete Hadrian (`cabal-install`-Only Build & Zero-Hadrian Testsuite):**
+  - `stable-ghc` already builds cleanly with `cabal-install` only (see `stable-haskell/ghc` GitHub Actions workflows). Completely delete Hadrian (`hadrian/`, Hadrian CI hooks, and any Hadrian-coupled build/testsuite assumptions — including plugin test-package synthesis for `runtests.py`, which must work via `cabal-install` / `ghc-pkg` with zero Hadrian dependency).
 - [ ] **MicroHs-Bootstrappable Stage 1 (Zero `BOOT_GHC`) & Slim Stage 1 (`stable-haskell/ghc#207`, `#205`, `#208`, `#59`):**
   - Make GHC Stage 1 buildable / bootstrappable directly with **MicroHs (`mhs`)** with zero pre-existing `BOOT_GHC` binary ([`PR #207`](https://github.com/stable-haskell/ghc/pull/207)), slim Stage 1 by dropping `hpc`, non-Windows `time`, `ghci` dependency, and redundant Cabal rebuilds ([`PR #205`](https://github.com/stable-haskell/ghc/pull/205), [`#59`](https://github.com/stable-haskell/ghc/issues/59)), and pin single-pass cross-mode `hsc2hs` in Stage 1 ([`PR #208`](https://github.com/stable-haskell/ghc/pull/208)).
 - [ ] **ARMv6 (32-bit ARM) NCG & Cross-Compiler Testsuite Runner (`stable-haskell/ghc#198`, `#53`, `#203`):**
