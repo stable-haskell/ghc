@@ -156,7 +156,7 @@ class CheckClosureAgrees(unittest.TestCase):
             encoding="utf-8"
         )
         start = text.index("def _build_plain(")
-        argv = text[start : text.index("internal = [s for s in missing")]
+        argv = text[start : text.index("internal = [s for s in work")]
         self.assertIn('"-O1"', argv)
         self.assertNotIn('"-O0"', argv)
 
@@ -168,7 +168,7 @@ class CheckClosureAgrees(unittest.TestCase):
             encoding="utf-8"
         )
         start = text.index("def _build_oot_batch(")
-        argv = text[start : text.index("internal = [s for s in missing")]
+        argv = text[start : text.index("internal = [s for s in work")]
         self.assertIn('"-O1"', argv)
         self.assertNotIn('"-O0"', argv)
 
@@ -210,6 +210,23 @@ class CheckClosureAgrees(unittest.TestCase):
         self.assertNotIn("normalize_closure_import_hashes", text)
         self.assertNotIn('imp["hash"] =', text)
         self.assertNotIn("realigned", text)
+
+    def test_ensure_closure_unlinks_boot_archive_duplicates(self):
+        import tempfile
+        from build_testsuite_closure import CLOSURE_SPECS, ensure_testsuite_closure
+
+        with tempfile.TemporaryDirectory(prefix="closure-dedup-") as tmp:
+            b = Path(tmp)
+            boot_docs = b / "boot-archive" / "docs"
+            closure = b / "testsuite-closure"
+            boot_docs.mkdir(parents=True)
+            closure.mkdir(parents=True)
+            for name, *_ in CLOSURE_SPECS:
+                (closure / name).write_text("{}", encoding="utf-8")
+            dup = CLOSURE_SPECS[0][0]
+            (boot_docs / dup).write_text("{}", encoding="utf-8")
+            ensure_testsuite_closure(b)
+            self.assertFalse((closure / dup).exists())
 
 
 if __name__ == "__main__":

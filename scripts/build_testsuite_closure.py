@@ -647,9 +647,23 @@ def ensure_testsuite_closure(build: Path | None = None) -> Path:
     build_dir = (build if build is not None else (ROOT / ".build")).resolve()
     closure_dir = build_dir / "testsuite-closure"
     closure_dir.mkdir(parents=True, exist_ok=True)
+    boot_docs_dir = build_dir / "boot-archive" / "docs"
+    boot_doc_names = (
+        {p.name for p in boot_docs_dir.iterdir() if p.name.endswith(".jstg.json")}
+        if boot_docs_dir.is_dir()
+        else set()
+    )
+    for dup_name in boot_doc_names:
+        dup = closure_dir / dup_name
+        if dup.is_file():
+            try:
+                dup.unlink()
+            except OSError:
+                pass
     missing = [
         spec for spec in CLOSURE_SPECS
-        if not (closure_dir / spec[0]).is_file()
+        if spec[0] not in boot_doc_names
+        and not (closure_dir / spec[0]).is_file()
     ]
     # Batched units rebuild as a WHOLE unit when any spec is missing or
     # any required-content marker is absent: a partial batch would record
@@ -660,7 +674,10 @@ def ensure_testsuite_closure(build: Path | None = None) -> Path:
     rebuild_units = _stale_batch_units(closure_dir) | {
         spec[1] for spec in missing if _is_batch_unit(spec[1])
     }
-    rebuild_specs = [spec for spec in CLOSURE_SPECS if spec[1] in rebuild_units]
+    rebuild_specs = [
+        spec for spec in CLOSURE_SPECS
+        if spec[1] in rebuild_units and spec[0] not in boot_doc_names
+    ]
     work = [spec for spec in missing if spec not in rebuild_specs]
     if not work and not rebuild_specs:
         return closure_dir
