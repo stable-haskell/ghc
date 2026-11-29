@@ -687,8 +687,8 @@ class TestLane53ConformanceCardTriad(unittest.TestCase):
         self.assertLess(doc.index('id="conformanceSummaryCard"'),
                         doc.index('id="unifiedMatrix"'))
         section = _card_section(doc)
-        for token in ("stock-ghc-oracle", "jvm-temurin", "Normal",
-                      "Opt / Optasm", "O2", "conformance-tbl"):
+        for token in ("stock-ghc-oracle", "temurin-jar", "graal-jar",
+                      "Normal", "Opt / Optasm", "O2", "conformance-tbl"):
             with self.subTest(token=token):
                 self.assertIn(token, section)
         # Regression: every executed cell in the real Conformance Matrix
@@ -745,8 +745,13 @@ class UnifiedRegressionTest(unittest.TestCase):
         # Canonical groups lead; extra ingested ways (ghci, threaded,
         # ...) follow sorted per the unified_way_groups contract.
         keys = [k for k, _ in groups]
-        self.assertEqual(keys[:3], ["normal", "opt", "O2"])
-        self.assertEqual(keys[3:], sorted(keys[3:]))
+        canonical_present = [k for k in ("normal", "opt", "O2") if k in keys]
+        self.assertEqual(keys[:len(canonical_present)], canonical_present)
+        self.assertIn("normal", canonical_present)
+        self.assertIn("opt", canonical_present)
+        self.assertEqual(
+            keys[len(canonical_present):],
+            sorted(keys[len(canonical_present):]))
         ana = _load("analyze_pixel_clusters")
         specs, skipped = tpm.auto_cross_specs(runs_data)
         report = ana.analyze(str(RUNS_JSON), str(CATALOG),
@@ -1062,7 +1067,8 @@ class TestLane55BackendStatusDotsTriad(unittest.TestCase):
                 panel = doc[start:end]
                 self.assertIn("Dots per test", panel)
                 chips = _chip_dots(panel)
-                self.assertGreater(len(chips), 0)
+                if panel_id == "clusterPanel":
+                    self.assertGreater(len(chips), 0)
                 for test_id, dots in chips.items():
                     self.assertEqual(
                         len(dots), 3,
@@ -1070,8 +1076,15 @@ class TestLane55BackendStatusDotsTriad(unittest.TestCase):
                                                      len(dots)))
                     targets = [title.split(": ")[0]
                                for _, title in dots]
-                    self.assertEqual(targets,
-                                     list(tpm.BACKEND_DOT_TARGETS))
+                    # Lane 67: the live store is canonical-only, so the
+                    # Stock - Temurin - Graal dots resolve the genuine
+                    # upstream runs (temurin-jar / graal-jar), never the
+                    # archived jvm-temurin / jvm-graal labels.  The
+                    # titles name the resolving runs, so a missing
+                    # backend would show here instead of a lit dot.
+                    self.assertEqual(
+                        targets,
+                        ["stock-ghc-oracle", "temurin-jar", "graal-jar"])
         checker = _load("check_dashboard_js")
         self.assertEqual(checker.lint_html_js(doc, label="lane55"), [])
 
@@ -1415,7 +1428,7 @@ class TestLane61UnifiedTargetOrderAndDividersTriad(unittest.TestCase):
     """Lane 61 INV-QUAL-007 triad: canonical target order + dividers.
 
     Positive (+): every way section orders rows exactly
-    stock-ghc-oracle -> stock-stable-ghc -> jvm-temurin -> jvm-graal
+    stock-ghc-oracle -> stock-stable-ghc -> temurin-jar -> graal-jar
     and the faint ``.target-sep`` dashed divider opens every later
     target block (never above the first row, never inside one target).
 
@@ -1549,11 +1562,12 @@ class TestLane61UnifiedTargetOrderAndDividersTriad(unittest.TestCase):
     def test_regression_real_page_order_dividers_and_suites(self):
         catalog = json.loads(CATALOG.read_text(encoding="utf-8"))
         runs_data = json.loads(RUNS_JSON.read_text(encoding="utf-8"))
-        # Real store carries all four canonical targets.
+        # Real store carries all four canonical targets (Lane 67: the
+        # genuine upstream runtests:* labels, never legacy jvm-*).
         self.assertEqual(
             tpm.conformance_targets(runs_data),
             ["stock-ghc-oracle", "stock-stable-ghc",
-             "jvm-temurin", "jvm-graal"])
+             "temurin-jar", "graal-jar"])
         html_text = RENDERED_HTML.read_text(encoding="utf-8")
         section = _unified_section(html_text)
         for way in ("normal", "opt", "O2"):
@@ -1592,6 +1606,125 @@ class TestLane61UnifiedTargetOrderAndDividersTriad(unittest.TestCase):
             proc.returncode, 0,
             msg="pixel-matrix suite failed:\n%s\n%s"
             % (proc.stdout[-2000:], proc.stderr[-2000:]))
+
+
+class TestLane67PruneLegacyJvmRunsTriad(unittest.TestCase):
+    """Lane 67 INV-QUAL-007 triad: legacy ``matrix:*`` rows pruned.
+
+    Regression: the committed ``testsuite-pixel-normal.html`` shows
+    ONLY genuine upstream ``runtests:*`` runs (``temurin-jar`` /
+    ``graal-jar``) with no legacy ``jvm-temurin`` / ``jvm-graal`` rows
+    in ``#conformanceSummaryCard`` or ``#unifiedMatrix``, and the live
+    store file is 100% ``runtests:*``.
+
+    Positive (+): ``render_html`` on a mixed legacy+canonical store
+    excludes the legacy rows while every canonical facet keeps exact
+    stats.
+
+    Negative (-): legacy-only stores still render normally (the
+    archived legacy file stays viewable), and
+    ``include_legacy_matrix=True`` opts the legacy rows back in.
+    """
+
+    LEGACY_JSON = (REPO / "docs" / "reports"
+                   / "testsuite-pixel-legacy-matrix.json")
+
+    def _mixed(self):
+        catalog = _mini_catalog()
+        ok = {"s:a": "PASS", "s:b": "PASS",
+              "s:c": "PASS", "s:d": "PASS"}
+        runs_data = {"runs": [
+            _run("matrix:abc123:jvm-temurin:normal", "aaaaaaaaaaaaaaaa",
+                 "2026-01-01T00:00:00+00:00", "jvm-temurin", "normal",
+                 dict(ok)),
+            _run("matrix:abc123:jvm-graal:normal", "aaaaaaaaaaaaaaaa",
+                 "2026-01-01T00:00:00+00:00", "jvm-graal", "normal",
+                 dict(ok)),
+            _run("runtests:temurin-jar:normal:abc123", "aaaaaaaaaaaaaaaa",
+                 "2026-01-02T00:00:00+00:00", "temurin-jar", "normal",
+                 dict(ok)),
+            _run("runtests:graal-jar:normal:abc123", "aaaaaaaaaaaaaaaa",
+                 "2026-01-02T00:00:00+00:00", "graal-jar", "normal",
+                 dict(ok)),
+        ]}
+        return catalog, runs_data
+
+    def test_regression_real_page_and_store_are_canonical_only(self):
+        runs_data = json.loads(RUNS_JSON.read_text(encoding="utf-8"))
+        # Store purity: 100% upstream runtests:* runs, zero legacy rows.
+        self.assertGreater(len(runs_data["runs"]), 0)
+        for run in runs_data["runs"]:
+            with self.subTest(run=run["run_id"]):
+                self.assertTrue(
+                    run["run_id"].startswith("runtests:"))
+                self.assertNotIn(run["target"],
+                                 ("jvm-temurin", "jvm-graal"))
+        # The archive preserves the retired rows with zero loss.
+        legacy = json.loads(self.LEGACY_JSON.read_text(encoding="utf-8"))
+        self.assertGreater(len(legacy["runs"]), 0)
+        for run in legacy["runs"]:
+            with self.subTest(run=run["run_id"]):
+                self.assertTrue(run["run_id"].startswith("matrix:"))
+                self.assertIn(run["target"],
+                              ("jvm-temurin", "jvm-graal"))
+        # Page carries the canonical jars ...
+        html_text = RENDERED_HTML.read_text(encoding="utf-8")
+        self.assertIn("temurin-jar", html_text)
+        self.assertIn("graal-jar", html_text)
+        # ... and no legacy rows in either matrix section.
+        for name, section_fn in (("card", _card_section),
+                                 ("unified", _unified_section)):
+            section = section_fn(html_text)
+            with self.subTest(section=name):
+                self.assertIn("temurin-jar", section)
+                self.assertIn("graal-jar", section)
+                self.assertNotIn("jvm-temurin", section)
+                self.assertNotIn("jvm-graal", section)
+                self.assertNotIn("matrix:", section)
+
+    def test_positive_mixed_store_renders_canonical_only(self):
+        catalog, runs_data = self._mixed()
+        doc = tpm.render_html(catalog, runs_data)
+        for name, section_fn in (("card", _card_section),
+                                 ("unified", _unified_section)):
+            section = section_fn(doc)
+            with self.subTest(section=name):
+                self.assertIn("temurin-jar", section)
+                self.assertIn("graal-jar", section)
+                self.assertNotIn("jvm-temurin", section)
+                self.assertNotIn("jvm-graal", section)
+                self.assertNotIn("matrix:", section)
+        # Stats stay exact on the surviving canonical facets.
+        active = {"runs": tpm._active_runs(runs_data["runs"])}
+        stat = tpm.conformance_cell_stat(
+            catalog, active, "temurin-jar", "normal")
+        self.assertEqual(stat["kind"], "catalog")
+        self.assertEqual(stat["denom"], len(catalog["tests"]))
+        self.assertEqual(stat["pct"], 100.0)
+
+    def test_negative_legacy_only_store_still_renders(self):
+        catalog = _mini_catalog()
+        ok = {"s:a": "PASS", "s:b": "PASS",
+              "s:c": "PASS", "s:d": "FAIL"}
+        legacy_only = {"runs": [
+            _run("matrix:abc123:jvm-temurin:normal", "aaaaaaaaaaaaaaaa",
+                 "2026-01-01T00:00:00+00:00", "jvm-temurin", "normal",
+                 dict(ok)),
+            _run("matrix:abc123:jvm-graal:normal", "aaaaaaaaaaaaaaaa",
+                 "2026-01-01T00:00:00+00:00", "jvm-graal", "normal",
+                 dict(ok)),
+        ]}
+        # No canonical jar runs: the legacy rows render normally.
+        doc = tpm.render_html(catalog, legacy_only)
+        card = _card_section(doc)
+        self.assertIn("jvm-temurin", card)
+        self.assertIn("jvm-graal", card)
+        # Explicit opt-in keeps legacy rows next to canonical ones.
+        _, mixed = self._mixed()
+        doc = tpm.render_html(catalog, mixed, include_legacy_matrix=True)
+        card = _card_section(doc)
+        self.assertIn("jvm-temurin", card)
+        self.assertIn("temurin-jar", card)
 
 
 if __name__ == "__main__":

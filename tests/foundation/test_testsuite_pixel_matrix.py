@@ -1130,14 +1130,14 @@ class MultiwayUx4Test(unittest.TestCase):
     def test_live_pinned_html_renders_multiway_ux(self):
         # Live verification on the pinned 10,796-column store: the
         # re-rendered page carries every multi-way UX control.
-        # The b56 temurin normal ingest ties O2 at 3 rows; first-seen
-        # wins, so the default facet flips back to normal.
+        # Lane 67: the live store is canonical-only, so the default
+        # facet is the two-row stock-ghc-oracle/normal facet.
         catalog = json.loads(CATALOG.read_text(encoding="utf-8"))
         runs_data = json.loads(
             (REPO / "docs" / "reports" / "testsuite-pixel-normal.json")
             .read_text(encoding="utf-8"))
         self.assertEqual(tpm._default_facet_target_way(runs_data),
-                         ("jvm-temurin", "normal"))
+                         ("stock-ghc-oracle", "normal"))
         doc = tpm.render_html(catalog, runs_data)
         for token in ("_all_", "Reset", "Escape", "Color Legend",
                       "stockpill", "rowlabels", "trendHtml",
@@ -1269,7 +1269,7 @@ class CompositionChartTest(unittest.TestCase):
 
     def test_positive_live_rerender(self):
         # Positive (+): the pinned 10,796-column store re-renders with
-        # the chart (stock + 1 jvm-temurin row -> bars) and real C/T
+        # the chart (stock + canonical jar rows -> bars) and real C/T
         # swatches, with zero NaN coordinates.
         catalog = json.loads(CATALOG.read_text(encoding="utf-8"))
         runs_data = json.loads(
@@ -1563,12 +1563,14 @@ class UnifiedWayGroupedMatrixTest(unittest.TestCase):
             .read_text(encoding="utf-8"))
         groups = tpm.unified_way_groups(runs_data)
         keys = [k for k, _ in groups]
-        self.assertEqual(keys[:3], ["normal", "opt", "O2"])
-        self.assertEqual(keys[3:], sorted(keys[3:]))
+        # Lane 67: the canonical-only store has no O2 way (the legacy
+        # O2 rows are archived); threaded/ghci ways follow, sorted.
+        self.assertEqual(keys[:2], ["normal", "opt"])
+        self.assertEqual(keys[2:], sorted(keys[2:]))
+        self.assertNotIn("O2", keys)
         doc = tpm.render_html(catalog, runs_data)
         for token in ("Normal",
                       "Opt / Optasm",
-                      "O2",
                       "ustock-missing", "not yet ingested",
                       "Diff vs Stock Oracle", "ucanvas"):
             with self.subTest(token=token):

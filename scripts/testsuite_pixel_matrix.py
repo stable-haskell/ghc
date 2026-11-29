@@ -1078,8 +1078,8 @@ def _render_canonical_summary_block(run, tally, total):
 def format_uniform_summary_text(run, counts=None):
     """Uniform hover ``SUMMARY`` block for every run row.
 
-    Every target (``stock-ghc-oracle``, ``jvm-temurin``,
-    ``jvm-graal``) renders the ONE canonical structured summary from
+    Every target (``stock-ghc-oracle``, ``temurin-jar``,
+    ``graal-jar``, ...) renders the ONE canonical structured summary from
     :func:`_render_canonical_summary_block` built from the exact
     recorded outcomes (or from *counts*, a raw-status ``->`` count
     mapping as written by the matrix runner's ``summary.json``), so
@@ -3008,7 +3008,13 @@ function uStatusLine(g, x) {
     if (!rs.length) return null;
     return {t, ch: rs[rs.length - 1].outcomes[String(x)] || 'N'};
   };
-  const bits = [pick(STOCK_TARGET), pick('jvm-temurin'), pick('jvm-graal')]
+  const pickAny = (...ts) => {
+    for (const t of ts) { const o = pick(t); if (o) return o; }
+    return null;
+  };
+  const bits = [pick(STOCK_TARGET),
+    pickAny('temurin-jar', 'jvm-temurin'),
+    pickAny('graal-jar', 'jvm-graal')]
     .filter(Boolean)
     .map(o => '<div class="tip-row"><span>' + esc(o.t) + '</span><b>' +
       esc(CHAR_NAME[o.ch] || o.ch) + '</b></div>').join('');
@@ -3310,6 +3316,52 @@ def _cluster_badges_html(facets):
 # one 7px dot per backend in this fixed order.
 BACKEND_DOT_TARGETS = ("stock-ghc-oracle", "jvm-temurin", "jvm-graal")
 
+# Lane 67: legacy custom-runner matrix targets archived out of the live
+# page (``docs/reports/testsuite-pixel-legacy-matrix.json``) and their
+# canonical upstream ``runtests:*`` successors.  The live store carries
+# only the canonical labels; the legacy labels stay resolvable so
+# archived stores and synthetic fixtures keep rendering.
+LEGACY_MATRIX_TARGETS = frozenset({"jvm-temurin", "jvm-graal"})
+CANONICAL_JAR_TARGETS = frozenset({"temurin-jar", "graal-jar"})
+
+# Slot -> canonical-jar alias for the backend dots: the ``jvm-temurin``
+# slot is satisfied by ``temurin-jar`` runs (likewise graal) so the
+# Stock - Temurin - Graal dots stay lit on canonical-only stores.
+# The canonical alias wins when both exist, so legacy-only stores
+# render exactly as before.
+_BACKEND_DOT_ALIASES = {"jvm-temurin": "temurin-jar",
+                        "jvm-graal": "graal-jar"}
+
+
+def _is_legacy_matrix_run(run):
+    """True for archived custom-runner matrix rows (Lane 67).
+
+    A run is legacy when its ``run_id`` carries the ``matrix:`` prefix
+    or its target is a legacy ``jvm-temurin`` / ``jvm-graal`` label.
+    """
+    return (str((run or {}).get("run_id", "")).startswith("matrix:")
+            or (run or {}).get("target") in LEGACY_MATRIX_TARGETS)
+
+
+def _active_runs(runs, include_legacy_matrix=False):
+    """Runs visible on the page: legacy rows filtered next to canonical.
+
+    With the default ``include_legacy_matrix=False``, legacy
+    ``matrix:*`` / ``jvm-temurin`` / ``jvm-graal`` rows are excluded
+    whenever canonical ``temurin-jar`` / ``graal-jar`` runs exist, so a
+    stray legacy row can never shadow the genuine upstream
+    ``runtests:*`` facets.  Stores with no canonical jar runs (legacy
+    archives, synthetic fixtures) pass through untouched, and
+    ``include_legacy_matrix=True`` opts back into the full store.
+    """
+    runs = list(runs or [])
+    if include_legacy_matrix:
+        return runs
+    targets = {r.get("target") for r in runs if isinstance(r, dict)}
+    if targets & CANONICAL_JAR_TARGETS:
+        return [r for r in runs if not _is_legacy_matrix_run(r)]
+    return runs
+
 
 def _backend_dot_class(status):
     """CSS suffix for one backend status dot (Lane 55 color key).
@@ -3341,26 +3393,34 @@ def _backend_dot_class(status):
 def _latest_runs_by_target(runs_data, way_group):
     """Latest chronological run per canonical backend in one way group.
 
-    Returns ``{target: run}`` for the :data:`BACKEND_DOT_TARGETS`
-    present in *way_group* (compared by :func:`way_group_key`);
-    backends with no run there are simply absent so their dots render
-    the hollow ring.
+    Returns ``{slot: run}`` for the :data:`BACKEND_DOT_TARGETS` slots
+    present in *way_group* (compared by :func:`way_group_key`).
+    Lane 67: a ``jvm-temurin`` / ``jvm-graal`` slot is also satisfied
+    by its canonical ``temurin-jar`` / ``graal-jar`` alias
+    (:data:`_BACKEND_DOT_ALIASES`), so canonical-only stores keep lit
+    dots; the canonical alias wins when both exist, while legacy-only
+    stores render exactly as before.  Backends with no run there are
+    simply absent so their dots render the hollow ring.
     """
-    latest = {}
+    aliased = {}
     for run in (runs_data or {}).get("runs", []):
         if way_group_key(run.get("way")) != way_group:
             continue
         target = run.get("target")
-        if target not in BACKEND_DOT_TARGETS:
-            continue
+        if target in BACKEND_DOT_TARGETS:
+            slot, canon = target, False
+        else:
+            slot = next((s for s, a in _BACKEND_DOT_ALIASES.items()
+                         if a == target), None)
+            if slot is None:
+                continue
+            canon = True
         key = (run.get("timestamp", ""), run.get("commit", ""),
                run.get("run_id", ""))
-        prev = latest.get(target)
-        if prev is None or key > (
-                prev.get("timestamp", ""), prev.get("commit", ""),
-                prev.get("run_id", "")):
-            latest[target] = run
-    return latest
+        prev = aliased.get(slot)
+        if prev is None or (canon, key) > (prev[0], prev[1]):
+            aliased[slot] = (canon, key, run)
+    return {slot: entry[2] for slot, entry in aliased.items()}
 
 
 def _test_backend_dots_html(test_id, way_group, latest_by_target):
@@ -3369,22 +3429,26 @@ def _test_backend_dots_html(test_id, way_group, latest_by_target):
     Looks up *test_id*'s latest outcome in *way_group* across the
     canonical backends in fixed order (stock, temurin, graal) from
     *latest_by_target* (as built by :func:`_latest_runs_by_target`:
-    ``{target: run}``).  Renders ``<span class="bdots">`` holding one
-    7px ``<span class="bdot bdot-<status>" title="<target>:
-    <STATUS>">`` per backend; missing backends or missing outcomes
+    ``{slot: run}``).  Renders ``<span class="bdots">`` holding one
+    7px ``<span class="bdot bdot-<status>" title="<run target>:
+    <STATUS>">`` per backend; the title names the actual resolving
+    run's target (``temurin-jar`` on canonical stores,
+    ``jvm-temurin`` on legacy ones) and falls back to the slot label
+    only when no run resolves.  Missing backends or missing outcomes
     render the hollow ring (``bdot-na``, ``N/A``) without crashing.
     """
     dots = []
-    for target in BACKEND_DOT_TARGETS:
-        run = (latest_by_target or {}).get(target)
+    for slot in BACKEND_DOT_TARGETS:
+        run = (latest_by_target or {}).get(slot)
         status = None
         if run is not None:
             status = (run.get("outcomes") or {}).get(test_id)
         label = status if status is not None else "N/A"
+        title_target = (run.get("target") if run is not None else slot)
         dots.append(
             '<span class="bdot bdot-%s" title="%s: %s"></span>'
             % (_backend_dot_class(status),
-               html.escape(str(target), quote=True),
+               html.escape(str(title_target), quote=True),
                html.escape(str(label), quote=True)))
     return '<span class="bdots">%s</span>' % "".join(dots)
 
@@ -3526,9 +3590,13 @@ def cluster_unavailable_html(reason):
 # optimization/lowering regression pair plus the VM/JIT divergence pair.
 # ``render-html`` computes the subset whose facets both exist in the run
 # store; explicitly requested pairs that are missing fail closed instead.
+# Lane 67: the live page carries only genuine upstream ``runtests:*``
+# runs, so the canonical pair is the jar VM/JIT divergence
+# (``temurin-jar`` vs ``graal-jar``).  The retired custom-runner
+# ``jvm-temurin`` / ``jvm-graal`` pairs stay resolvable through
+# ``analyze_pixel_clusters`` defaults for archived legacy stores.
 CANONICAL_CROSS_SPECS = (
-    "jvm-temurin/normal=jvm-temurin/O2",
-    "jvm-temurin/normal=jvm-graal/normal",
+    "temurin-jar/normal=graal-jar/normal",
 )
 
 
@@ -4153,8 +4221,9 @@ def conformance_summary_card_html(catalog, runs_data):
     """Top-level Target x Way conformance matrix card.
 
     Rows are targets in canonical order
-    (``stock-ghc-oracle``, ``jvm-temurin``, ``jvm-graal``, then any
-    other present target); columns are the canonical way groups
+    (``stock-ghc-oracle``, ``stock-stable-ghc``, ``temurin-jar``,
+    ``graal-jar``, then any other present target); columns are the
+    canonical way groups
     (``Normal``, ``Opt / Optasm``, ``O2``) with the exact compiler
     flags on the column-header hover via ``WAY_GROUP_FLAGS``.
     Every cell uses the **same fixed catalog denominator**
@@ -4978,7 +5047,8 @@ def render_html(catalog, runs_data, title="Testsuite pixel matrix",
                 cross_facets=None,
                 cross_unavailable_reason=(
                     "no cross-facet comparison computed"),
-                cross_skipped=()):
+                cross_skipped=(),
+                include_legacy_matrix=False):
     """Render the standalone viewer HTML.
 
     *cluster_report* is the :func:`analyze_pixel_clusters.analyze` report
@@ -4987,7 +5057,15 @@ def render_html(catalog, runs_data, title="Testsuite pixel matrix",
     fabricating content.  *cross_facets* is that report's
     ``cross_facets`` list (or ``None`` when no comparison was computed);
     *cross_skipped* names canonical pairs absent from this store.
+    Lane 67: with the default ``include_legacy_matrix=False``, legacy
+    ``matrix:*`` / ``jvm-temurin`` / ``jvm-graal`` rows are filtered
+    through :func:`_active_runs` whenever canonical ``temurin-jar`` /
+    ``graal-jar`` runs exist, so the page shows only genuine upstream
+    ``runtests:*`` facets; legacy-only stores still render normally.
     """
+    runs_data = dict(runs_data or {})
+    runs_data["runs"] = _active_runs(runs_data.get("runs", []),
+                                     include_legacy_matrix)
     payload = viewer_payload(catalog, runs_data)
     # ``<\/`` parses to ``</`` in JS but never closes the embedding
     # <script> block: stored summaries are free-form upstream text and
