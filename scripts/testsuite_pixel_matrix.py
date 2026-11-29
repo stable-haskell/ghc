@@ -664,6 +664,44 @@ _RUNTESTS_ENTRY_RE = re.compile(
 # attribute repeats the way, never the suite directory.
 _TESTCASE_NAME_RE = re.compile(r"^(?P<test>.+)\((?P<way>[^()]+)\)\s*$")
 
+# Note [JUnit control-byte sanitization]
+# ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+# Upstream ``runtests.py`` embeds captured compiler output verbatim in
+# JUnit ``<failure>``/``<error>`` text.  The runner baseline carries
+# ``-fdiagnostics-color=never``, but a test's own ``extra_hc_opts``
+# legitimately overrides it (per-test options follow the baseline, so
+# e.g. a color-exercising test such as ``T24172`` re-enables color and
+# leaves raw ANSI CSI bytes -- ``ESC`` ``0x1b``, e.g. ``\x1b[;1m`` --
+# in ``junit.xml``).  Those bytes are illegal in XML 1.0 (below
+# ``0x20`` only ``0x09``/``0x0a``/``0x0d`` survive), so a strict parse
+# fails with ``not well-formed (invalid token)`` and the whole
+# ``temurin-jar`` ingest is lost for 5 dirty lines out of 65,698.
+#
+# :func:`_read_sanitized_junit_bytes` strips exactly the XML-1.0-illegal
+# ASCII control bytes (``0x00-0x08``, ``0x0b-0x0c``, ``0x0e-0x1f``,
+# including ANSI ``0x1b``) at the byte level before parsing.  Byte-level
+# stripping is encoding-agnostic for this set (these values never occur
+# in multi-byte UTF-8 sequences), and the bytes handed to ``ET``
+# keep the document's own encoding declaration, so genuinely malformed
+# inputs -- truncated XML, mismatched closing tags, a wrong root --
+# still fail closed below exactly as before.  Sanitization never
+# invents structure: it only deletes bytes no well-formed XML 1.0
+# document may contain.
+_JUNIT_ILLEGAL_BYTES_RE = re.compile(rb"[\x00-\x08\x0b\x0c\x0e-\x1f]")
+
+
+def _read_sanitized_junit_bytes(junit_path):
+    """Read JUnit XML bytes with XML-1.0-illegal control bytes removed.
+
+    Returns the sanitized bytes for ``ET.fromstring`` (the declaration
+    still governs decoding).  Unreadable files raise ``ValueError``.
+    """
+    try:
+        raw = Path(junit_path).read_bytes()
+    except OSError as exc:
+        raise ValueError("cannot read JUnit XML %s: %s" % (junit_path, exc))
+    return _JUNIT_ILLEGAL_BYTES_RE.sub(b"", raw)
+
 
 def _junit_detail_text(tc):
     """Compact diagnostic note for one JUnit ``<testcase>`` element.
@@ -699,14 +737,14 @@ def parse_runtests_junit_with_details(junit_path):
     ``detail`` is the compact ``<failure>``/``<error>``/``<skipped>``
     diagnostic note from :func:`_junit_detail_text` (``""`` for bare
     ``PASS``).  Malformed XML or a wrong root raises ``ValueError``.
+    Raw ANSI/control bytes (see Note [JUnit control-byte
+    sanitization]) are stripped before parsing; truncated tags,
+    mismatched tags, and wrong roots still raise ``ValueError``.
     """
     try:
-        tree = ET.parse(str(junit_path))
+        root = ET.fromstring(_read_sanitized_junit_bytes(junit_path))
     except ET.ParseError as exc:
         raise ValueError("malformed JUnit XML %s: %s" % (junit_path, exc))
-    except OSError as exc:
-        raise ValueError("cannot read JUnit XML %s: %s" % (junit_path, exc))
-    root = tree.getroot()
     if root.tag not in ("testsuites", "testsuite"):
         raise ValueError("malformed JUnit XML %s: root is <%s>, want "
                          "<testsuites>" % (junit_path, root.tag))
