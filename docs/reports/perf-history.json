@@ -98234,7 +98234,11 @@
             "/tmp/d3-cmb/clr-ingest.json"
           ],
           "llvm": [
-            "/tmp/d3-cmb/llvm-ingest.json"
+            "/tmp/d3-cmb/llvm-ingest.json",
+            "/tmp/d3-cmb/d3-cmb-suite35.json"
+          ],
+          "wasm": [
+            "/tmp/d3-cmb/d3-cmb-suite35.json"
           ]
         }
       },
@@ -98295,7 +98299,31 @@
           "graalvm_warm_native_ms": 14.905444444444447,
           "graalvm_cold_ratio": 3.0040128445585292,
           "graalvm_cold_ms": 1110.6495,
-          "graalvm_cold_native_ms": 381.31325
+          "graalvm_cold_native_ms": 381.31325,
+          "llvm_phaseb_warm_ratio": null,
+          "llvm_phaseb_warm_ms": null,
+          "llvm_phaseb_warm_native_ms": null,
+          "backend_failures": {
+            "llvm_phaseb": {
+              "status": "unsupported-canonical-gap",
+              "reason": "CANONICAL_COMPILE_UNSUPPORTED stage=pipeline reason=Main: opt: [strict-fusion:module.v:main2.body.let-body.let-body.let.v:main2_sat:0.body.alt0.alt0.alt0.alt0.alt0.alt0.alt0.alt0.alt0.alt0.lne.v:$w$j:0.body.lne.v:$j1:0.body.alt0.lne.v:$w$j1:0.body.alt0.alt0.alt0.lne.v:$wgo:0.body.alt0.alt0.alt0.alt0.alt0.alt0.alt0.alt0.lne.v:$w$j2:0.body.lne.v:$j2:0.body.alt0.lne.v:$wgo1:0] closure free variable out of scope: v:$w$j3:0; opt: [strict-fusion:module.v:main2.body.let-body.let-body.let.v:main2_sat:0.body.alt0.alt0.alt0.alt0.alt0.alt0.alt0.alt0.alt0.alt0.lne.v:$w$j:0.body.lne.v:$j1:0.body.alt0.lne.v:$w$j1:0.body.alt0.alt0.alt0.lne.v:$wgo:0.body.alt0.alt0.alt0.alt0.alt1.alt0.alt0.alt0.alt0.lne.v:$w$j2:1.body.lne.v:$j2:1.body.alt0.alt0.lne.v:$wgo1:2] closure free variable out of scope: v:$w$j3:1; opt: [strict-fusion:module.v:main2.body.let-body.let-body.let.v:main2_sat:0.body.alt0.alt0.alt0.alt0.alt0.alt0.alt1.alt0.alt0.alt0.alt0.lne.v:$w$j:1.body.lne.v:$j1:1.body.alt0.alt0.lne.v:$w$j1:1.body.alt0.alt0.alt0.lne.v:$wgo:3.body.alt0.alt0.alt0.alt0.alt0.alt0.alt0.alt0.lne.v:$w$j2:2.body.lne.v:$j2:3.body.alt0.lne.v:$wgo1:4] closure free variable out of scope: v:$w$j3:2; opt: [strict-fusion:module.v:main2.body.let-body.let-body.let.v:main2_sat:0.body.alt0.alt0.alt0.alt0.alt0.alt0.alt1.alt0.alt0.alt0.alt0.lne.v:$w$j:1.body.lne.v:$j1:1.body.alt0.alt0.lne.v:$w$j1:1.body.alt0.alt0.alt0.lne.v:$wgo:3.body.alt0.alt0.alt0.alt0.alt1.alt0.alt0.alt0.alt0.lne.v:$w$j2:3.body.lne.v:$j2:4.body.alt0.alt0.lne.v:$wgo1:6] closure free variable out of scope: v:$w$j3:3 "
+            },
+            "wasmgc_wasmtime47": {
+              "status": "unsupported-canonical-gap",
+              "reason": "CANONICAL_COMPILE_UNSUPPORTED stage=pipeline reason=Main: opt: [strict-fusion:module.v:main2.body.let-body.let-body.let.v:main2_sat:0.body.alt0.alt0.alt0.alt0.alt0.alt0.alt0.alt0.alt0.alt0.lne.v:$w$j:0.body.lne.v:$j1:0.body.alt0.lne.v:$w$j1:0.body.alt0.alt0.alt0.lne.v:$wgo:0.body.alt0.alt0.alt0.alt0.alt0.alt0.alt0.alt0.lne.v:$w$j2:0.body.lne.v:$j2:0.body.alt0.lne.v:$wgo1:0] closure free variable out of scope: v:$w$j3:0; opt: [strict-fusion:module.v:main2.body.let-body.let-body.let.v:main2_sat:0.body.alt0.alt0.alt0.alt0.alt0.alt0.alt0.alt0.alt0.alt0.lne.v:$w$j:0.body.lne.v:$j1:0.body.alt0.lne.v:$w$j1:0.body.alt0.alt0.alt0.lne.v:$wgo:0.body.alt0.alt0.alt0.alt0.alt1.alt0.alt0.alt0.alt0.lne.v:$w$j2:1.body.lne.v:$j2:1.body.alt0.alt0.lne.v:$wgo1:2] closure free variable out of scope: v:$w$j3:1; opt: [strict-fusion:module.v:main2.body.let-body.let-body.let.v:main2_sat:0.body.alt0.alt0.alt0.alt0.alt0.alt0.alt1.alt0.alt0.alt0.alt0.lne.v:$w$j:1.body.lne.v:$j1:1.body.alt0.alt0.lne.v:$w$j1:1.body.alt0.alt0.alt0.lne.v:$wgo:3.body.alt0.alt0.alt0.alt0.alt0.alt0.alt0.alt0.lne.v:$w$j2:2.body.lne.v:$j2:3.body.alt0.lne.v:$wgo1:4] closure free variable out of scope: v:$w$j3:2; opt: [strict-fusion:module.v:main2.body.let-body.let-body.let.v:main2_sat:0.body.alt0.alt0.alt0.alt0.alt0.alt0.alt1.alt0.alt0.alt0.alt0.lne.v:$w$j:1.body.lne.v:$j1:1.body.alt0.alt0.lne.v:$w$j1:1.body.alt0.alt0.alt0.lne.v:$wgo:3.body.alt0.alt0.alt0.alt0.alt1.alt0.alt0.alt0.alt0.lne.v:$w$j2:3.body.lne.v:$j2:4.body.alt0.alt0.lne.v:$wgo1:6] closure free variable out of scope: v:$w$j3:3 "
+            }
+          },
+          "llvm_phaseb_why_not": {
+            "status": "unsupported-canonical-gap",
+            "reason": "CANONICAL_COMPILE_UNSUPPORTED stage=pipeline reason=Main: opt: [strict-fusion:module.v:main2.body.let-body.let-body.let.v:main2_sat:0.body.alt0.alt0.alt0.alt0.alt0.alt0.alt0.alt0.alt0.alt0.lne.v:$w$j:0.body.lne.v:$j1:0.body.alt0.lne.v:$w$j1:0.body.alt0.alt0.alt0.lne.v:$wgo:0.body.alt0.alt0.alt0.alt0.alt0.alt0.alt0.alt0.lne.v:$w$j2:0.body.lne.v:$j2:0.body.alt0.lne.v:$wgo1:0] closure free variable out of scope: v:$w$j3:0; opt: [strict-fusion:module.v:main2.body.let-body.let-body.let.v:main2_sat:0.body.alt0.alt0.alt0.alt0.alt0.alt0.alt0.alt0.alt0.alt0.lne.v:$w$j:0.body.lne.v:$j1:0.body.alt0.lne.v:$w$j1:0.body.alt0.alt0.alt0.lne.v:$wgo:0.body.alt0.alt0.alt0.alt0.alt1.alt0.alt0.alt0.alt0.lne.v:$w$j2:1.body.lne.v:$j2:1.body.alt0.alt0.lne.v:$wgo1:2] closure free variable out of scope: v:$w$j3:1; opt: [strict-fusion:module.v:main2.body.let-body.let-body.let.v:main2_sat:0.body.alt0.alt0.alt0.alt0.alt0.alt0.alt1.alt0.alt0.alt0.alt0.lne.v:$w$j:1.body.lne.v:$j1:1.body.alt0.alt0.lne.v:$w$j1:1.body.alt0.alt0.alt0.lne.v:$wgo:3.body.alt0.alt0.alt0.alt0.alt0.alt0.alt0.alt0.lne.v:$w$j2:2.body.lne.v:$j2:3.body.alt0.lne.v:$wgo1:4] closure free variable out of scope: v:$w$j3:2; opt: [strict-fusion:module.v:main2.body.let-body.let-body.let.v:main2_sat:0.body.alt0.alt0.alt0.alt0.alt0.alt0.alt1.alt0.alt0.alt0.alt0.lne.v:$w$j:1.body.lne.v:$j1:1.body.alt0.alt0.lne.v:$w$j1:1.body.alt0.alt0.alt0.lne.v:$wgo:3.body.alt0.alt0.alt0.alt0.alt1.alt0.alt0.alt0.alt0.lne.v:$w$j2:3.body.lne.v:$j2:4.body.alt0.alt0.lne.v:$wgo1:6] closure free variable out of scope: v:$w$j3:3 "
+          },
+          "wasmgc_wasmtime47_warm_ratio": null,
+          "wasmgc_wasmtime47_warm_ms": null,
+          "wasmgc_wasmtime47_warm_native_ms": null,
+          "wasmgc_wasmtime47_why_not": {
+            "status": "unsupported-canonical-gap",
+            "reason": "CANONICAL_COMPILE_UNSUPPORTED stage=pipeline reason=Main: opt: [strict-fusion:module.v:main2.body.let-body.let-body.let.v:main2_sat:0.body.alt0.alt0.alt0.alt0.alt0.alt0.alt0.alt0.alt0.alt0.lne.v:$w$j:0.body.lne.v:$j1:0.body.alt0.lne.v:$w$j1:0.body.alt0.alt0.alt0.lne.v:$wgo:0.body.alt0.alt0.alt0.alt0.alt0.alt0.alt0.alt0.lne.v:$w$j2:0.body.lne.v:$j2:0.body.alt0.lne.v:$wgo1:0] closure free variable out of scope: v:$w$j3:0; opt: [strict-fusion:module.v:main2.body.let-body.let-body.let.v:main2_sat:0.body.alt0.alt0.alt0.alt0.alt0.alt0.alt0.alt0.alt0.alt0.lne.v:$w$j:0.body.lne.v:$j1:0.body.alt0.lne.v:$w$j1:0.body.alt0.alt0.alt0.lne.v:$wgo:0.body.alt0.alt0.alt0.alt0.alt1.alt0.alt0.alt0.alt0.lne.v:$w$j2:1.body.lne.v:$j2:1.body.alt0.alt0.lne.v:$wgo1:2] closure free variable out of scope: v:$w$j3:1; opt: [strict-fusion:module.v:main2.body.let-body.let-body.let.v:main2_sat:0.body.alt0.alt0.alt0.alt0.alt0.alt0.alt1.alt0.alt0.alt0.alt0.lne.v:$w$j:1.body.lne.v:$j1:1.body.alt0.alt0.lne.v:$w$j1:1.body.alt0.alt0.alt0.lne.v:$wgo:3.body.alt0.alt0.alt0.alt0.alt0.alt0.alt0.alt0.lne.v:$w$j2:2.body.lne.v:$j2:3.body.alt0.lne.v:$wgo1:4] closure free variable out of scope: v:$w$j3:2; opt: [strict-fusion:module.v:main2.body.let-body.let-body.let.v:main2_sat:0.body.alt0.alt0.alt0.alt0.alt0.alt0.alt1.alt0.alt0.alt0.alt0.lne.v:$w$j:1.body.lne.v:$j1:1.body.alt0.alt0.lne.v:$w$j1:1.body.alt0.alt0.alt0.lne.v:$wgo:3.body.alt0.alt0.alt0.alt0.alt1.alt0.alt0.alt0.alt0.lne.v:$w$j2:3.body.lne.v:$j2:4.body.alt0.alt0.lne.v:$wgo1:6] closure free variable out of scope: v:$w$j3:3 "
+          }
         },
         "atomic-primops-cas:default": {
           "native_warm_ms": 0.7440166666666667,
@@ -98323,7 +98351,31 @@
           "graalvm_warm_native_ms": 0.7440166666666667,
           "graalvm_cold_ratio": 27.274648292425653,
           "graalvm_cold_ms": 1032.0356666666667,
-          "graalvm_cold_native_ms": 73.1795
+          "graalvm_cold_native_ms": 73.1795,
+          "llvm_phaseb_warm_ratio": null,
+          "llvm_phaseb_warm_ms": null,
+          "llvm_phaseb_warm_native_ms": null,
+          "backend_failures": {
+            "llvm_phaseb": {
+              "status": "unsupported-canonical-gap",
+              "reason": "CANONICAL_COMPILE_UNSUPPORTED stage=emit-target reason=MstgToLlvmBitcode: unsupported primop: newMVar#"
+            },
+            "wasmgc_wasmtime47": {
+              "status": "unsupported-canonical-gap",
+              "reason": "CANONICAL_COMPILE_UNSUPPORTED stage=emit-target reason=refuse-wasmgc: unsupported representation spelling: lifted"
+            }
+          },
+          "llvm_phaseb_why_not": {
+            "status": "unsupported-canonical-gap",
+            "reason": "CANONICAL_COMPILE_UNSUPPORTED stage=emit-target reason=MstgToLlvmBitcode: unsupported primop: newMVar#"
+          },
+          "wasmgc_wasmtime47_warm_ratio": null,
+          "wasmgc_wasmtime47_warm_ms": null,
+          "wasmgc_wasmtime47_warm_native_ms": null,
+          "wasmgc_wasmtime47_why_not": {
+            "status": "unsupported-canonical-gap",
+            "reason": "CANONICAL_COMPILE_UNSUPPORTED stage=emit-target reason=refuse-wasmgc: unsupported representation spelling: lifted"
+          }
         },
         "bernoulli:default": {
           "native_warm_ms": 0.06916666666666667,
@@ -98351,7 +98403,31 @@
           "graalvm_warm_native_ms": 0.06916666666666667,
           "graalvm_cold_ratio": 26.946863515919194,
           "graalvm_cold_ms": 840.5219166666666,
-          "graalvm_cold_native_ms": 66.58841666666666
+          "graalvm_cold_native_ms": 66.58841666666666,
+          "llvm_phaseb_warm_ratio": null,
+          "llvm_phaseb_warm_ms": null,
+          "llvm_phaseb_warm_native_ms": null,
+          "backend_failures": {
+            "llvm_phaseb": {
+              "status": "unsupported-canonical-gap",
+              "reason": "CANONICAL_COMPILE_UNSUPPORTED stage=pipeline reason=Main: opt: [strict-fusion:module.v:main2.body.let-body.let.v:main2_sat:0.body.alt0.alt0.alt0.alt0.lne.v:$s$wgo:0.body.alt0.alt0.alt0.let-body.let-body.let.v:main2_sat:6.body.alt0.let.v:$wgo:0.body.alt0.alt0.alt1.lne-body.alt0.alt0.alt0.alt0.let-body.alt0.alt0.lne.v:$j1:0.body.alt0.lne-body.lne-body.lne-body.lne-body.lne.v:go:0] closure free variable out of scope: v:exit2:0; opt: [strict-fusion:module.v:main2.body.let-body.let.v:main2_sat:0.body.alt0.alt0.alt0.alt0.lne.v:$s$wgo:0.body.alt0.alt0.alt0.let-body.let-body.let.v:main2_sat:6.body.alt0.let.v:$wgo:0.body.alt0.alt0.alt1.lne-body.alt0.alt0.alt0.alt0.let-body.alt0.alt0.lne-body.lne.v:go:1] closure free variable out of scope: v:exit1:1; opt: [strict-fusion:module.v:main2.body.let-body.let.v:main2_sat:0.body.alt0.alt0.alt0.alt0.lne.v:$s$wgo:0.body.alt0.alt0.alt0.let-body.let-body.let.v:main2_sat:6.body.alt0.let.v:$wgo:0.body.alt0.alt0.alt1.lne-body.alt0.alt0.alt0.alt0.let-body.alt0.alt0.lne-body.lne.v:go:1] closure free variable out of scope: v:exit2:1 "
+            },
+            "wasmgc_wasmtime47": {
+              "status": "unsupported-canonical-gap",
+              "reason": "CANONICAL_COMPILE_UNSUPPORTED stage=pipeline reason=Main: opt: [strict-fusion:module.v:main2.body.let-body.let.v:main2_sat:0.body.alt0.alt0.alt0.alt0.lne.v:$s$wgo:0.body.alt0.alt0.alt0.let-body.let-body.let.v:main2_sat:6.body.alt0.let.v:$wgo:0.body.alt0.alt0.alt1.lne-body.alt0.alt0.alt0.alt0.let-body.alt0.alt0.lne.v:$j1:0.body.alt0.lne-body.lne-body.lne-body.lne-body.lne.v:go:0] closure free variable out of scope: v:exit2:0; opt: [strict-fusion:module.v:main2.body.let-body.let.v:main2_sat:0.body.alt0.alt0.alt0.alt0.lne.v:$s$wgo:0.body.alt0.alt0.alt0.let-body.let-body.let.v:main2_sat:6.body.alt0.let.v:$wgo:0.body.alt0.alt0.alt1.lne-body.alt0.alt0.alt0.alt0.let-body.alt0.alt0.lne-body.lne.v:go:1] closure free variable out of scope: v:exit1:1; opt: [strict-fusion:module.v:main2.body.let-body.let.v:main2_sat:0.body.alt0.alt0.alt0.alt0.lne.v:$s$wgo:0.body.alt0.alt0.alt0.let-body.let-body.let.v:main2_sat:6.body.alt0.let.v:$wgo:0.body.alt0.alt0.alt1.lne-body.alt0.alt0.alt0.alt0.let-body.alt0.alt0.lne-body.lne.v:go:1] closure free variable out of scope: v:exit2:1 "
+            }
+          },
+          "llvm_phaseb_why_not": {
+            "status": "unsupported-canonical-gap",
+            "reason": "CANONICAL_COMPILE_UNSUPPORTED stage=pipeline reason=Main: opt: [strict-fusion:module.v:main2.body.let-body.let.v:main2_sat:0.body.alt0.alt0.alt0.alt0.lne.v:$s$wgo:0.body.alt0.alt0.alt0.let-body.let-body.let.v:main2_sat:6.body.alt0.let.v:$wgo:0.body.alt0.alt0.alt1.lne-body.alt0.alt0.alt0.alt0.let-body.alt0.alt0.lne.v:$j1:0.body.alt0.lne-body.lne-body.lne-body.lne-body.lne.v:go:0] closure free variable out of scope: v:exit2:0; opt: [strict-fusion:module.v:main2.body.let-body.let.v:main2_sat:0.body.alt0.alt0.alt0.alt0.lne.v:$s$wgo:0.body.alt0.alt0.alt0.let-body.let-body.let.v:main2_sat:6.body.alt0.let.v:$wgo:0.body.alt0.alt0.alt1.lne-body.alt0.alt0.alt0.alt0.let-body.alt0.alt0.lne-body.lne.v:go:1] closure free variable out of scope: v:exit1:1; opt: [strict-fusion:module.v:main2.body.let-body.let.v:main2_sat:0.body.alt0.alt0.alt0.alt0.lne.v:$s$wgo:0.body.alt0.alt0.alt0.let-body.let-body.let.v:main2_sat:6.body.alt0.let.v:$wgo:0.body.alt0.alt0.alt1.lne-body.alt0.alt0.alt0.alt0.let-body.alt0.alt0.lne-body.lne.v:go:1] closure free variable out of scope: v:exit2:1 "
+          },
+          "wasmgc_wasmtime47_warm_ratio": null,
+          "wasmgc_wasmtime47_warm_ms": null,
+          "wasmgc_wasmtime47_warm_native_ms": null,
+          "wasmgc_wasmtime47_why_not": {
+            "status": "unsupported-canonical-gap",
+            "reason": "CANONICAL_COMPILE_UNSUPPORTED stage=pipeline reason=Main: opt: [strict-fusion:module.v:main2.body.let-body.let.v:main2_sat:0.body.alt0.alt0.alt0.alt0.lne.v:$s$wgo:0.body.alt0.alt0.alt0.let-body.let-body.let.v:main2_sat:6.body.alt0.let.v:$wgo:0.body.alt0.alt0.alt1.lne-body.alt0.alt0.alt0.alt0.let-body.alt0.alt0.lne.v:$j1:0.body.alt0.lne-body.lne-body.lne-body.lne-body.lne.v:go:0] closure free variable out of scope: v:exit2:0; opt: [strict-fusion:module.v:main2.body.let-body.let.v:main2_sat:0.body.alt0.alt0.alt0.alt0.lne.v:$s$wgo:0.body.alt0.alt0.alt0.let-body.let-body.let.v:main2_sat:6.body.alt0.let.v:$wgo:0.body.alt0.alt0.alt1.lne-body.alt0.alt0.alt0.alt0.let-body.alt0.alt0.lne-body.lne.v:go:1] closure free variable out of scope: v:exit1:1; opt: [strict-fusion:module.v:main2.body.let-body.let.v:main2_sat:0.body.alt0.alt0.alt0.alt0.lne.v:$s$wgo:0.body.alt0.alt0.alt0.let-body.let-body.let.v:main2_sat:6.body.alt0.let.v:$wgo:0.body.alt0.alt0.alt1.lne-body.alt0.alt0.alt0.alt0.let-body.alt0.alt0.lne-body.lne.v:go:1] closure free variable out of scope: v:exit2:1 "
+          }
         },
         "bignum-arith-show:arith": {
           "native_warm_ms": 0.007416666666666667,
@@ -98379,7 +98455,31 @@
           "graalvm_warm_native_ms": 0.007416666666666667,
           "graalvm_cold_ratio": 28.6614876870406,
           "graalvm_cold_ms": 898.82525,
-          "graalvm_cold_native_ms": 66.87341666666667
+          "graalvm_cold_native_ms": 66.87341666666667,
+          "llvm_phaseb_warm_ratio": null,
+          "llvm_phaseb_warm_ms": null,
+          "llvm_phaseb_warm_native_ms": null,
+          "backend_failures": {
+            "llvm_phaseb": {
+              "status": "unsupported-canonical-gap",
+              "reason": "CANONICAL_COMPILE_UNSUPPORTED stage=emit-target reason=MstgToLlvmBitcode: internal: string literal needs a global"
+            },
+            "wasmgc_wasmtime47": {
+              "status": "unsupported-canonical-gap",
+              "reason": "CANONICAL_COMPILE_UNSUPPORTED stage=emit-target reason=refuse-wasmgc: unsupported representation spelling: lifted"
+            }
+          },
+          "llvm_phaseb_why_not": {
+            "status": "unsupported-canonical-gap",
+            "reason": "CANONICAL_COMPILE_UNSUPPORTED stage=emit-target reason=MstgToLlvmBitcode: internal: string literal needs a global"
+          },
+          "wasmgc_wasmtime47_warm_ratio": null,
+          "wasmgc_wasmtime47_warm_ms": null,
+          "wasmgc_wasmtime47_warm_native_ms": null,
+          "wasmgc_wasmtime47_why_not": {
+            "status": "unsupported-canonical-gap",
+            "reason": "CANONICAL_COMPILE_UNSUPPORTED stage=emit-target reason=refuse-wasmgc: unsupported representation spelling: lifted"
+          }
         },
         "bignum-arith-show:sentinel-t22671": {
           "native_warm_ms": null,
@@ -98404,7 +98504,31 @@
           "sp_single_fiber_unbounded": null,
           "graalvm_cold_ratio": 21.336329036544967,
           "graalvm_cold_ms": 1155.3865833333332,
-          "graalvm_cold_native_ms": 74.41616666666667
+          "graalvm_cold_native_ms": 74.41616666666667,
+          "llvm_phaseb_warm_ratio": null,
+          "llvm_phaseb_warm_ms": null,
+          "llvm_phaseb_warm_native_ms": null,
+          "backend_failures": {
+            "llvm_phaseb": {
+              "status": "unsupported-canonical-gap",
+              "reason": "CANONICAL_COMPILE_UNSUPPORTED stage=emit-target reason=MstgToLlvmBitcode: internal: string literal needs a global"
+            },
+            "wasmgc_wasmtime47": {
+              "status": "unsupported-canonical-gap",
+              "reason": "CANONICAL_COMPILE_UNSUPPORTED stage=emit-target reason=refuse-wasmgc: unsupported representation spelling: lifted"
+            }
+          },
+          "llvm_phaseb_why_not": {
+            "status": "unsupported-canonical-gap",
+            "reason": "CANONICAL_COMPILE_UNSUPPORTED stage=emit-target reason=MstgToLlvmBitcode: internal: string literal needs a global"
+          },
+          "wasmgc_wasmtime47_warm_ratio": null,
+          "wasmgc_wasmtime47_warm_ms": null,
+          "wasmgc_wasmtime47_warm_native_ms": null,
+          "wasmgc_wasmtime47_why_not": {
+            "status": "unsupported-canonical-gap",
+            "reason": "CANONICAL_COMPILE_UNSUPPORTED stage=emit-target reason=refuse-wasmgc: unsupported representation spelling: lifted"
+          }
         },
         "bignum-arith-show:show": {
           "native_warm_ms": 0.018283333333333332,
@@ -98432,7 +98556,31 @@
           "graalvm_warm_native_ms": 0.018283333333333332,
           "graalvm_cold_ratio": 25.765340717309062,
           "graalvm_cold_ms": 906.752,
-          "graalvm_cold_native_ms": 60.652166666666666
+          "graalvm_cold_native_ms": 60.652166666666666,
+          "llvm_phaseb_warm_ratio": null,
+          "llvm_phaseb_warm_ms": null,
+          "llvm_phaseb_warm_native_ms": null,
+          "backend_failures": {
+            "llvm_phaseb": {
+              "status": "unsupported-canonical-gap",
+              "reason": "CANONICAL_COMPILE_UNSUPPORTED stage=emit-target reason=MstgToLlvmBitcode: internal: string literal needs a global"
+            },
+            "wasmgc_wasmtime47": {
+              "status": "unsupported-canonical-gap",
+              "reason": "CANONICAL_COMPILE_UNSUPPORTED stage=emit-target reason=refuse-wasmgc: unsupported representation spelling: lifted"
+            }
+          },
+          "llvm_phaseb_why_not": {
+            "status": "unsupported-canonical-gap",
+            "reason": "CANONICAL_COMPILE_UNSUPPORTED stage=emit-target reason=MstgToLlvmBitcode: internal: string literal needs a global"
+          },
+          "wasmgc_wasmtime47_warm_ratio": null,
+          "wasmgc_wasmtime47_warm_ms": null,
+          "wasmgc_wasmtime47_warm_native_ms": null,
+          "wasmgc_wasmtime47_why_not": {
+            "status": "unsupported-canonical-gap",
+            "reason": "CANONICAL_COMPILE_UNSUPPORTED stage=emit-target reason=refuse-wasmgc: unsupported representation spelling: lifted"
+          }
         },
         "bytearray-compare-copy:copy": {
           "native_warm_ms": 21.897194444444445,
@@ -98460,7 +98608,31 @@
           "graalvm_warm_native_ms": 21.897194444444445,
           "graalvm_cold_ratio": 2.24844780612315,
           "graalvm_cold_ms": 1139.9348333333332,
-          "graalvm_cold_native_ms": 513.3233333333333
+          "graalvm_cold_native_ms": 513.3233333333333,
+          "llvm_phaseb_warm_ratio": null,
+          "llvm_phaseb_warm_ms": null,
+          "llvm_phaseb_warm_native_ms": null,
+          "backend_failures": {
+            "llvm_phaseb": {
+              "status": "unsupported-canonical-gap",
+              "reason": "CANONICAL_COMPILE_UNSUPPORTED stage=pipeline reason=Main: opt: [strict-fusion:module.v:main2.body.let-body.let-body.let-body.let-body.let-body.let-body.let.v:main2_sat:0.body.alt0.alt0.alt0.alt0.alt0.lne.v:$j1:0.body.lne.v:$j2:0.body.alt0.alt0.alt0.alt0.alt0.alt0.lne.v:$j3:0.body.lne.v:$j4:0.body.alt0.lne.v:$wgo:0.body.alt0.alt0.alt0.let-body.lne.v:$j5:0.body.lne.v:$j6:0.body.alt0.alt0.alt0.lne.v:$j7:0.body.lne.v:$wgo1:0] closure free variable out of scope: v:$j8:0; opt: [strict-fusion:module.v:main2.body.let-body.let-body.let-body.let-body.let-body.let-body.let.v:main2_sat:0.body.alt0.alt0.alt0.alt0.alt0.lne.v:$j1:0.body.lne.v:$j2:0.body.alt0.alt0.alt1.alt0.alt0.lne.v:$j3:1.body.alt0.alt0.alt0.alt0.alt0.alt0.alt0.lne.v:$j4:1.body.lne.v:$j5:1.body.alt0.lne.v:$s$wgo:0.body.alt0.alt0.alt0.alt0.alt0.lne.v:$j6:2.body.lne.v:$j7:3.body.alt0.lne.v:$j8:2.body.alt0.alt0.alt0.alt0.alt0.alt0.alt0.lne.v:$j9:0.body.lne.v:$wgo:2] closure free variable out of scope: v:$j10:0; opt: [strict-fusion:module.v:main2.body.let-body.let-body.let-body.let-body.let-body.let-body.let.v:main2_sat:0.body.alt0.alt0.alt0.alt0.alt0.lne.v:$j1:0.body.lne.v:$j2:0.body.alt0.alt1.alt0.alt0.lne.v:$j3:2.body.alt0.alt0.alt0.alt0.alt0.alt0.lne.v:$j4:2.body.lne.v:$j5:2.body.alt0.lne.v:$s$wgo:1.body.alt0.alt0.alt0.alt0.alt0.lne.v:$j6:3.body.lne.v:$j7:5.body.alt0.lne.v:$j8:5.body.alt0.alt0.alt0.alt0.alt0.alt0.lne.v:$j9:2.body.lne.v:$wgo:6] closure free variable out of scope: v:$j10:1; opt: [strict-fusion:module.v:main2.body.let-body.let-body.let-body.let-body.let-body.let-body.let.v:main2_sat:0.body.alt0.alt0.alt0.alt0.alt0.lne.v:$j1:0.body.lne.v:$j2:0.body.alt1.alt0.alt0.alt0.alt0.lne.v:$j3:3.body.alt0.lne.v:$wgo:10.body.alt0.alt0.alt0.let-body.lne.v:$j4:3.body.lne.v:$j5:3.body.alt0.alt0.alt0.alt0.lne.v:$wgo1:3] closure free variable out of scope: v:$j6:4 "
+            },
+            "wasmgc_wasmtime47": {
+              "status": "unsupported-canonical-gap",
+              "reason": "CANONICAL_COMPILE_UNSUPPORTED stage=pipeline reason=Main: opt: [strict-fusion:module.v:main2.body.let-body.let-body.let-body.let-body.let-body.let-body.let.v:main2_sat:0.body.alt0.alt0.alt0.alt0.alt0.lne.v:$j1:0.body.lne.v:$j2:0.body.alt0.alt0.alt0.alt0.alt0.alt0.lne.v:$j3:0.body.lne.v:$j4:0.body.alt0.lne.v:$wgo:0.body.alt0.alt0.alt0.let-body.lne.v:$j5:0.body.lne.v:$j6:0.body.alt0.alt0.alt0.lne.v:$j7:0.body.lne.v:$wgo1:0] closure free variable out of scope: v:$j8:0; opt: [strict-fusion:module.v:main2.body.let-body.let-body.let-body.let-body.let-body.let-body.let.v:main2_sat:0.body.alt0.alt0.alt0.alt0.alt0.lne.v:$j1:0.body.lne.v:$j2:0.body.alt0.alt0.alt1.alt0.alt0.lne.v:$j3:1.body.alt0.alt0.alt0.alt0.alt0.alt0.alt0.lne.v:$j4:1.body.lne.v:$j5:1.body.alt0.lne.v:$s$wgo:0.body.alt0.alt0.alt0.alt0.alt0.lne.v:$j6:2.body.lne.v:$j7:3.body.alt0.lne.v:$j8:2.body.alt0.alt0.alt0.alt0.alt0.alt0.alt0.lne.v:$j9:0.body.lne.v:$wgo:2] closure free variable out of scope: v:$j10:0; opt: [strict-fusion:module.v:main2.body.let-body.let-body.let-body.let-body.let-body.let-body.let.v:main2_sat:0.body.alt0.alt0.alt0.alt0.alt0.lne.v:$j1:0.body.lne.v:$j2:0.body.alt0.alt1.alt0.alt0.lne.v:$j3:2.body.alt0.alt0.alt0.alt0.alt0.alt0.lne.v:$j4:2.body.lne.v:$j5:2.body.alt0.lne.v:$s$wgo:1.body.alt0.alt0.alt0.alt0.alt0.lne.v:$j6:3.body.lne.v:$j7:5.body.alt0.lne.v:$j8:5.body.alt0.alt0.alt0.alt0.alt0.alt0.lne.v:$j9:2.body.lne.v:$wgo:6] closure free variable out of scope: v:$j10:1; opt: [strict-fusion:module.v:main2.body.let-body.let-body.let-body.let-body.let-body.let-body.let.v:main2_sat:0.body.alt0.alt0.alt0.alt0.alt0.lne.v:$j1:0.body.lne.v:$j2:0.body.alt1.alt0.alt0.alt0.alt0.lne.v:$j3:3.body.alt0.lne.v:$wgo:10.body.alt0.alt0.alt0.let-body.lne.v:$j4:3.body.lne.v:$j5:3.body.alt0.alt0.alt0.alt0.lne.v:$wgo1:3] closure free variable out of scope: v:$j6:4 "
+            }
+          },
+          "llvm_phaseb_why_not": {
+            "status": "unsupported-canonical-gap",
+            "reason": "CANONICAL_COMPILE_UNSUPPORTED stage=pipeline reason=Main: opt: [strict-fusion:module.v:main2.body.let-body.let-body.let-body.let-body.let-body.let-body.let.v:main2_sat:0.body.alt0.alt0.alt0.alt0.alt0.lne.v:$j1:0.body.lne.v:$j2:0.body.alt0.alt0.alt0.alt0.alt0.alt0.lne.v:$j3:0.body.lne.v:$j4:0.body.alt0.lne.v:$wgo:0.body.alt0.alt0.alt0.let-body.lne.v:$j5:0.body.lne.v:$j6:0.body.alt0.alt0.alt0.lne.v:$j7:0.body.lne.v:$wgo1:0] closure free variable out of scope: v:$j8:0; opt: [strict-fusion:module.v:main2.body.let-body.let-body.let-body.let-body.let-body.let-body.let.v:main2_sat:0.body.alt0.alt0.alt0.alt0.alt0.lne.v:$j1:0.body.lne.v:$j2:0.body.alt0.alt0.alt1.alt0.alt0.lne.v:$j3:1.body.alt0.alt0.alt0.alt0.alt0.alt0.alt0.lne.v:$j4:1.body.lne.v:$j5:1.body.alt0.lne.v:$s$wgo:0.body.alt0.alt0.alt0.alt0.alt0.lne.v:$j6:2.body.lne.v:$j7:3.body.alt0.lne.v:$j8:2.body.alt0.alt0.alt0.alt0.alt0.alt0.alt0.lne.v:$j9:0.body.lne.v:$wgo:2] closure free variable out of scope: v:$j10:0; opt: [strict-fusion:module.v:main2.body.let-body.let-body.let-body.let-body.let-body.let-body.let.v:main2_sat:0.body.alt0.alt0.alt0.alt0.alt0.lne.v:$j1:0.body.lne.v:$j2:0.body.alt0.alt1.alt0.alt0.lne.v:$j3:2.body.alt0.alt0.alt0.alt0.alt0.alt0.lne.v:$j4:2.body.lne.v:$j5:2.body.alt0.lne.v:$s$wgo:1.body.alt0.alt0.alt0.alt0.alt0.lne.v:$j6:3.body.lne.v:$j7:5.body.alt0.lne.v:$j8:5.body.alt0.alt0.alt0.alt0.alt0.alt0.lne.v:$j9:2.body.lne.v:$wgo:6] closure free variable out of scope: v:$j10:1; opt: [strict-fusion:module.v:main2.body.let-body.let-body.let-body.let-body.let-body.let-body.let.v:main2_sat:0.body.alt0.alt0.alt0.alt0.alt0.lne.v:$j1:0.body.lne.v:$j2:0.body.alt1.alt0.alt0.alt0.alt0.lne.v:$j3:3.body.alt0.lne.v:$wgo:10.body.alt0.alt0.alt0.let-body.lne.v:$j4:3.body.lne.v:$j5:3.body.alt0.alt0.alt0.alt0.lne.v:$wgo1:3] closure free variable out of scope: v:$j6:4 "
+          },
+          "wasmgc_wasmtime47_warm_ratio": null,
+          "wasmgc_wasmtime47_warm_ms": null,
+          "wasmgc_wasmtime47_warm_native_ms": null,
+          "wasmgc_wasmtime47_why_not": {
+            "status": "unsupported-canonical-gap",
+            "reason": "CANONICAL_COMPILE_UNSUPPORTED stage=pipeline reason=Main: opt: [strict-fusion:module.v:main2.body.let-body.let-body.let-body.let-body.let-body.let-body.let.v:main2_sat:0.body.alt0.alt0.alt0.alt0.alt0.lne.v:$j1:0.body.lne.v:$j2:0.body.alt0.alt0.alt0.alt0.alt0.alt0.lne.v:$j3:0.body.lne.v:$j4:0.body.alt0.lne.v:$wgo:0.body.alt0.alt0.alt0.let-body.lne.v:$j5:0.body.lne.v:$j6:0.body.alt0.alt0.alt0.lne.v:$j7:0.body.lne.v:$wgo1:0] closure free variable out of scope: v:$j8:0; opt: [strict-fusion:module.v:main2.body.let-body.let-body.let-body.let-body.let-body.let-body.let.v:main2_sat:0.body.alt0.alt0.alt0.alt0.alt0.lne.v:$j1:0.body.lne.v:$j2:0.body.alt0.alt0.alt1.alt0.alt0.lne.v:$j3:1.body.alt0.alt0.alt0.alt0.alt0.alt0.alt0.lne.v:$j4:1.body.lne.v:$j5:1.body.alt0.lne.v:$s$wgo:0.body.alt0.alt0.alt0.alt0.alt0.lne.v:$j6:2.body.lne.v:$j7:3.body.alt0.lne.v:$j8:2.body.alt0.alt0.alt0.alt0.alt0.alt0.alt0.lne.v:$j9:0.body.lne.v:$wgo:2] closure free variable out of scope: v:$j10:0; opt: [strict-fusion:module.v:main2.body.let-body.let-body.let-body.let-body.let-body.let-body.let.v:main2_sat:0.body.alt0.alt0.alt0.alt0.alt0.lne.v:$j1:0.body.lne.v:$j2:0.body.alt0.alt1.alt0.alt0.lne.v:$j3:2.body.alt0.alt0.alt0.alt0.alt0.alt0.lne.v:$j4:2.body.lne.v:$j5:2.body.alt0.lne.v:$s$wgo:1.body.alt0.alt0.alt0.alt0.alt0.lne.v:$j6:3.body.lne.v:$j7:5.body.alt0.lne.v:$j8:5.body.alt0.alt0.alt0.alt0.alt0.alt0.lne.v:$j9:2.body.lne.v:$wgo:6] closure free variable out of scope: v:$j10:1; opt: [strict-fusion:module.v:main2.body.let-body.let-body.let-body.let-body.let-body.let-body.let.v:main2_sat:0.body.alt0.alt0.alt0.alt0.alt0.lne.v:$j1:0.body.lne.v:$j2:0.body.alt1.alt0.alt0.alt0.alt0.lne.v:$j3:3.body.alt0.lne.v:$wgo:10.body.alt0.alt0.alt0.let-body.lne.v:$j4:3.body.lne.v:$j5:3.body.alt0.alt0.alt0.alt0.lne.v:$wgo1:3] closure free variable out of scope: v:$j6:4 "
+          }
         },
         "bytearray-compare-copy:eq": {
           "native_warm_ms": 21.94828888888889,
@@ -98488,7 +98660,31 @@
           "graalvm_warm_native_ms": 21.94828888888889,
           "graalvm_cold_ratio": 2.5831653312812213,
           "graalvm_cold_ms": 1523.85425,
-          "graalvm_cold_native_ms": 579.5475
+          "graalvm_cold_native_ms": 579.5475,
+          "llvm_phaseb_warm_ratio": null,
+          "llvm_phaseb_warm_ms": null,
+          "llvm_phaseb_warm_native_ms": null,
+          "backend_failures": {
+            "llvm_phaseb": {
+              "status": "unsupported-canonical-gap",
+              "reason": "CANONICAL_COMPILE_UNSUPPORTED stage=pipeline reason=Main: opt: [strict-fusion:module.v:main2.body.let-body.let-body.let-body.let-body.let-body.let-body.let.v:main2_sat:0.body.alt0.alt0.alt0.alt0.alt0.lne.v:$j1:0.body.lne.v:$j2:0.body.alt0.alt0.alt0.alt0.alt0.alt0.lne.v:$j3:0.body.lne.v:$j4:0.body.alt0.lne.v:$wgo:0.body.alt0.alt0.alt0.let-body.lne.v:$j5:0.body.lne.v:$j6:0.body.alt0.alt0.alt0.lne.v:$j7:0.body.lne.v:$wgo1:0] closure free variable out of scope: v:$j8:0; opt: [strict-fusion:module.v:main2.body.let-body.let-body.let-body.let-body.let-body.let-body.let.v:main2_sat:0.body.alt0.alt0.alt0.alt0.alt0.lne.v:$j1:0.body.lne.v:$j2:0.body.alt0.alt0.alt1.alt0.alt0.lne.v:$j3:1.body.alt0.alt0.alt0.alt0.alt0.alt0.alt0.lne.v:$j4:1.body.lne.v:$j5:1.body.alt0.lne.v:$s$wgo:0.body.alt0.alt0.alt0.alt0.alt0.lne.v:$j6:2.body.lne.v:$j7:3.body.alt0.lne.v:$j8:2.body.alt0.alt0.alt0.alt0.alt0.alt0.alt0.lne.v:$j9:0.body.lne.v:$wgo:2] closure free variable out of scope: v:$j10:0; opt: [strict-fusion:module.v:main2.body.let-body.let-body.let-body.let-body.let-body.let-body.let.v:main2_sat:0.body.alt0.alt0.alt0.alt0.alt0.lne.v:$j1:0.body.lne.v:$j2:0.body.alt0.alt1.alt0.alt0.lne.v:$j3:2.body.alt0.alt0.alt0.alt0.alt0.alt0.lne.v:$j4:2.body.lne.v:$j5:2.body.alt0.lne.v:$s$wgo:1.body.alt0.alt0.alt0.alt0.alt0.lne.v:$j6:3.body.lne.v:$j7:5.body.alt0.lne.v:$j8:5.body.alt0.alt0.alt0.alt0.alt0.alt0.lne.v:$j9:2.body.lne.v:$wgo:6] closure free variable out of scope: v:$j10:1; opt: [strict-fusion:module.v:main2.body.let-body.let-body.let-body.let-body.let-body.let-body.let.v:main2_sat:0.body.alt0.alt0.alt0.alt0.alt0.lne.v:$j1:0.body.lne.v:$j2:0.body.alt1.alt0.alt0.alt0.alt0.lne.v:$j3:3.body.alt0.lne.v:$wgo:10.body.alt0.alt0.alt0.let-body.lne.v:$j4:3.body.lne.v:$j5:3.body.alt0.alt0.alt0.alt0.lne.v:$wgo1:3] closure free variable out of scope: v:$j6:4 "
+            },
+            "wasmgc_wasmtime47": {
+              "status": "unsupported-canonical-gap",
+              "reason": "CANONICAL_COMPILE_UNSUPPORTED stage=pipeline reason=Main: opt: [strict-fusion:module.v:main2.body.let-body.let-body.let-body.let-body.let-body.let-body.let.v:main2_sat:0.body.alt0.alt0.alt0.alt0.alt0.lne.v:$j1:0.body.lne.v:$j2:0.body.alt0.alt0.alt0.alt0.alt0.alt0.lne.v:$j3:0.body.lne.v:$j4:0.body.alt0.lne.v:$wgo:0.body.alt0.alt0.alt0.let-body.lne.v:$j5:0.body.lne.v:$j6:0.body.alt0.alt0.alt0.lne.v:$j7:0.body.lne.v:$wgo1:0] closure free variable out of scope: v:$j8:0; opt: [strict-fusion:module.v:main2.body.let-body.let-body.let-body.let-body.let-body.let-body.let.v:main2_sat:0.body.alt0.alt0.alt0.alt0.alt0.lne.v:$j1:0.body.lne.v:$j2:0.body.alt0.alt0.alt1.alt0.alt0.lne.v:$j3:1.body.alt0.alt0.alt0.alt0.alt0.alt0.alt0.lne.v:$j4:1.body.lne.v:$j5:1.body.alt0.lne.v:$s$wgo:0.body.alt0.alt0.alt0.alt0.alt0.lne.v:$j6:2.body.lne.v:$j7:3.body.alt0.lne.v:$j8:2.body.alt0.alt0.alt0.alt0.alt0.alt0.alt0.lne.v:$j9:0.body.lne.v:$wgo:2] closure free variable out of scope: v:$j10:0; opt: [strict-fusion:module.v:main2.body.let-body.let-body.let-body.let-body.let-body.let-body.let.v:main2_sat:0.body.alt0.alt0.alt0.alt0.alt0.lne.v:$j1:0.body.lne.v:$j2:0.body.alt0.alt1.alt0.alt0.lne.v:$j3:2.body.alt0.alt0.alt0.alt0.alt0.alt0.lne.v:$j4:2.body.lne.v:$j5:2.body.alt0.lne.v:$s$wgo:1.body.alt0.alt0.alt0.alt0.alt0.lne.v:$j6:3.body.lne.v:$j7:5.body.alt0.lne.v:$j8:5.body.alt0.alt0.alt0.alt0.alt0.alt0.lne.v:$j9:2.body.lne.v:$wgo:6] closure free variable out of scope: v:$j10:1; opt: [strict-fusion:module.v:main2.body.let-body.let-body.let-body.let-body.let-body.let-body.let.v:main2_sat:0.body.alt0.alt0.alt0.alt0.alt0.lne.v:$j1:0.body.lne.v:$j2:0.body.alt1.alt0.alt0.alt0.alt0.lne.v:$j3:3.body.alt0.lne.v:$wgo:10.body.alt0.alt0.alt0.let-body.lne.v:$j4:3.body.lne.v:$j5:3.body.alt0.alt0.alt0.alt0.lne.v:$wgo1:3] closure free variable out of scope: v:$j6:4 "
+            }
+          },
+          "llvm_phaseb_why_not": {
+            "status": "unsupported-canonical-gap",
+            "reason": "CANONICAL_COMPILE_UNSUPPORTED stage=pipeline reason=Main: opt: [strict-fusion:module.v:main2.body.let-body.let-body.let-body.let-body.let-body.let-body.let.v:main2_sat:0.body.alt0.alt0.alt0.alt0.alt0.lne.v:$j1:0.body.lne.v:$j2:0.body.alt0.alt0.alt0.alt0.alt0.alt0.lne.v:$j3:0.body.lne.v:$j4:0.body.alt0.lne.v:$wgo:0.body.alt0.alt0.alt0.let-body.lne.v:$j5:0.body.lne.v:$j6:0.body.alt0.alt0.alt0.lne.v:$j7:0.body.lne.v:$wgo1:0] closure free variable out of scope: v:$j8:0; opt: [strict-fusion:module.v:main2.body.let-body.let-body.let-body.let-body.let-body.let-body.let.v:main2_sat:0.body.alt0.alt0.alt0.alt0.alt0.lne.v:$j1:0.body.lne.v:$j2:0.body.alt0.alt0.alt1.alt0.alt0.lne.v:$j3:1.body.alt0.alt0.alt0.alt0.alt0.alt0.alt0.lne.v:$j4:1.body.lne.v:$j5:1.body.alt0.lne.v:$s$wgo:0.body.alt0.alt0.alt0.alt0.alt0.lne.v:$j6:2.body.lne.v:$j7:3.body.alt0.lne.v:$j8:2.body.alt0.alt0.alt0.alt0.alt0.alt0.alt0.lne.v:$j9:0.body.lne.v:$wgo:2] closure free variable out of scope: v:$j10:0; opt: [strict-fusion:module.v:main2.body.let-body.let-body.let-body.let-body.let-body.let-body.let.v:main2_sat:0.body.alt0.alt0.alt0.alt0.alt0.lne.v:$j1:0.body.lne.v:$j2:0.body.alt0.alt1.alt0.alt0.lne.v:$j3:2.body.alt0.alt0.alt0.alt0.alt0.alt0.lne.v:$j4:2.body.lne.v:$j5:2.body.alt0.lne.v:$s$wgo:1.body.alt0.alt0.alt0.alt0.alt0.lne.v:$j6:3.body.lne.v:$j7:5.body.alt0.lne.v:$j8:5.body.alt0.alt0.alt0.alt0.alt0.alt0.lne.v:$j9:2.body.lne.v:$wgo:6] closure free variable out of scope: v:$j10:1; opt: [strict-fusion:module.v:main2.body.let-body.let-body.let-body.let-body.let-body.let-body.let.v:main2_sat:0.body.alt0.alt0.alt0.alt0.alt0.lne.v:$j1:0.body.lne.v:$j2:0.body.alt1.alt0.alt0.alt0.alt0.lne.v:$j3:3.body.alt0.lne.v:$wgo:10.body.alt0.alt0.alt0.let-body.lne.v:$j4:3.body.lne.v:$j5:3.body.alt0.alt0.alt0.alt0.lne.v:$wgo1:3] closure free variable out of scope: v:$j6:4 "
+          },
+          "wasmgc_wasmtime47_warm_ratio": null,
+          "wasmgc_wasmtime47_warm_ms": null,
+          "wasmgc_wasmtime47_warm_native_ms": null,
+          "wasmgc_wasmtime47_why_not": {
+            "status": "unsupported-canonical-gap",
+            "reason": "CANONICAL_COMPILE_UNSUPPORTED stage=pipeline reason=Main: opt: [strict-fusion:module.v:main2.body.let-body.let-body.let-body.let-body.let-body.let-body.let.v:main2_sat:0.body.alt0.alt0.alt0.alt0.alt0.lne.v:$j1:0.body.lne.v:$j2:0.body.alt0.alt0.alt0.alt0.alt0.alt0.lne.v:$j3:0.body.lne.v:$j4:0.body.alt0.lne.v:$wgo:0.body.alt0.alt0.alt0.let-body.lne.v:$j5:0.body.lne.v:$j6:0.body.alt0.alt0.alt0.lne.v:$j7:0.body.lne.v:$wgo1:0] closure free variable out of scope: v:$j8:0; opt: [strict-fusion:module.v:main2.body.let-body.let-body.let-body.let-body.let-body.let-body.let.v:main2_sat:0.body.alt0.alt0.alt0.alt0.alt0.lne.v:$j1:0.body.lne.v:$j2:0.body.alt0.alt0.alt1.alt0.alt0.lne.v:$j3:1.body.alt0.alt0.alt0.alt0.alt0.alt0.alt0.lne.v:$j4:1.body.lne.v:$j5:1.body.alt0.lne.v:$s$wgo:0.body.alt0.alt0.alt0.alt0.alt0.lne.v:$j6:2.body.lne.v:$j7:3.body.alt0.lne.v:$j8:2.body.alt0.alt0.alt0.alt0.alt0.alt0.alt0.lne.v:$j9:0.body.lne.v:$wgo:2] closure free variable out of scope: v:$j10:0; opt: [strict-fusion:module.v:main2.body.let-body.let-body.let-body.let-body.let-body.let-body.let.v:main2_sat:0.body.alt0.alt0.alt0.alt0.alt0.lne.v:$j1:0.body.lne.v:$j2:0.body.alt0.alt1.alt0.alt0.lne.v:$j3:2.body.alt0.alt0.alt0.alt0.alt0.alt0.lne.v:$j4:2.body.lne.v:$j5:2.body.alt0.lne.v:$s$wgo:1.body.alt0.alt0.alt0.alt0.alt0.lne.v:$j6:3.body.lne.v:$j7:5.body.alt0.lne.v:$j8:5.body.alt0.alt0.alt0.alt0.alt0.alt0.lne.v:$j9:2.body.lne.v:$wgo:6] closure free variable out of scope: v:$j10:1; opt: [strict-fusion:module.v:main2.body.let-body.let-body.let-body.let-body.let-body.let-body.let.v:main2_sat:0.body.alt0.alt0.alt0.alt0.alt0.lne.v:$j1:0.body.lne.v:$j2:0.body.alt1.alt0.alt0.alt0.alt0.lne.v:$j3:3.body.alt0.lne.v:$wgo:10.body.alt0.alt0.alt0.let-body.lne.v:$j4:3.body.lne.v:$j5:3.body.alt0.alt0.alt0.alt0.lne.v:$wgo1:3] closure free variable out of scope: v:$j6:4 "
+          }
         },
         "bytearray-compare-copy:first-diff": {
           "native_warm_ms": 22.807422222222225,
@@ -98516,7 +98712,31 @@
           "graalvm_warm_native_ms": 22.807422222222225,
           "graalvm_cold_ratio": 2.6777442799660363,
           "graalvm_cold_ms": 1433.4998333333333,
-          "graalvm_cold_native_ms": 541.4915
+          "graalvm_cold_native_ms": 541.4915,
+          "llvm_phaseb_warm_ratio": null,
+          "llvm_phaseb_warm_ms": null,
+          "llvm_phaseb_warm_native_ms": null,
+          "backend_failures": {
+            "llvm_phaseb": {
+              "status": "unsupported-canonical-gap",
+              "reason": "CANONICAL_COMPILE_UNSUPPORTED stage=pipeline reason=Main: opt: [strict-fusion:module.v:main2.body.let-body.let-body.let-body.let-body.let-body.let-body.let.v:main2_sat:0.body.alt0.alt0.alt0.alt0.alt0.lne.v:$j1:0.body.lne.v:$j2:0.body.alt0.alt0.alt0.alt0.alt0.alt0.lne.v:$j3:0.body.lne.v:$j4:0.body.alt0.lne.v:$wgo:0.body.alt0.alt0.alt0.let-body.lne.v:$j5:0.body.lne.v:$j6:0.body.alt0.alt0.alt0.lne.v:$j7:0.body.lne.v:$wgo1:0] closure free variable out of scope: v:$j8:0; opt: [strict-fusion:module.v:main2.body.let-body.let-body.let-body.let-body.let-body.let-body.let.v:main2_sat:0.body.alt0.alt0.alt0.alt0.alt0.lne.v:$j1:0.body.lne.v:$j2:0.body.alt0.alt0.alt1.alt0.alt0.lne.v:$j3:1.body.alt0.alt0.alt0.alt0.alt0.alt0.alt0.lne.v:$j4:1.body.lne.v:$j5:1.body.alt0.lne.v:$s$wgo:0.body.alt0.alt0.alt0.alt0.alt0.lne.v:$j6:2.body.lne.v:$j7:3.body.alt0.lne.v:$j8:2.body.alt0.alt0.alt0.alt0.alt0.alt0.alt0.lne.v:$j9:0.body.lne.v:$wgo:2] closure free variable out of scope: v:$j10:0; opt: [strict-fusion:module.v:main2.body.let-body.let-body.let-body.let-body.let-body.let-body.let.v:main2_sat:0.body.alt0.alt0.alt0.alt0.alt0.lne.v:$j1:0.body.lne.v:$j2:0.body.alt0.alt1.alt0.alt0.lne.v:$j3:2.body.alt0.alt0.alt0.alt0.alt0.alt0.lne.v:$j4:2.body.lne.v:$j5:2.body.alt0.lne.v:$s$wgo:1.body.alt0.alt0.alt0.alt0.alt0.lne.v:$j6:3.body.lne.v:$j7:5.body.alt0.lne.v:$j8:5.body.alt0.alt0.alt0.alt0.alt0.alt0.lne.v:$j9:2.body.lne.v:$wgo:6] closure free variable out of scope: v:$j10:1; opt: [strict-fusion:module.v:main2.body.let-body.let-body.let-body.let-body.let-body.let-body.let.v:main2_sat:0.body.alt0.alt0.alt0.alt0.alt0.lne.v:$j1:0.body.lne.v:$j2:0.body.alt1.alt0.alt0.alt0.alt0.lne.v:$j3:3.body.alt0.lne.v:$wgo:10.body.alt0.alt0.alt0.let-body.lne.v:$j4:3.body.lne.v:$j5:3.body.alt0.alt0.alt0.alt0.lne.v:$wgo1:3] closure free variable out of scope: v:$j6:4 "
+            },
+            "wasmgc_wasmtime47": {
+              "status": "unsupported-canonical-gap",
+              "reason": "CANONICAL_COMPILE_UNSUPPORTED stage=pipeline reason=Main: opt: [strict-fusion:module.v:main2.body.let-body.let-body.let-body.let-body.let-body.let-body.let.v:main2_sat:0.body.alt0.alt0.alt0.alt0.alt0.lne.v:$j1:0.body.lne.v:$j2:0.body.alt0.alt0.alt0.alt0.alt0.alt0.lne.v:$j3:0.body.lne.v:$j4:0.body.alt0.lne.v:$wgo:0.body.alt0.alt0.alt0.let-body.lne.v:$j5:0.body.lne.v:$j6:0.body.alt0.alt0.alt0.lne.v:$j7:0.body.lne.v:$wgo1:0] closure free variable out of scope: v:$j8:0; opt: [strict-fusion:module.v:main2.body.let-body.let-body.let-body.let-body.let-body.let-body.let.v:main2_sat:0.body.alt0.alt0.alt0.alt0.alt0.lne.v:$j1:0.body.lne.v:$j2:0.body.alt0.alt0.alt1.alt0.alt0.lne.v:$j3:1.body.alt0.alt0.alt0.alt0.alt0.alt0.alt0.lne.v:$j4:1.body.lne.v:$j5:1.body.alt0.lne.v:$s$wgo:0.body.alt0.alt0.alt0.alt0.alt0.lne.v:$j6:2.body.lne.v:$j7:3.body.alt0.lne.v:$j8:2.body.alt0.alt0.alt0.alt0.alt0.alt0.alt0.lne.v:$j9:0.body.lne.v:$wgo:2] closure free variable out of scope: v:$j10:0; opt: [strict-fusion:module.v:main2.body.let-body.let-body.let-body.let-body.let-body.let-body.let.v:main2_sat:0.body.alt0.alt0.alt0.alt0.alt0.lne.v:$j1:0.body.lne.v:$j2:0.body.alt0.alt1.alt0.alt0.lne.v:$j3:2.body.alt0.alt0.alt0.alt0.alt0.alt0.lne.v:$j4:2.body.lne.v:$j5:2.body.alt0.lne.v:$s$wgo:1.body.alt0.alt0.alt0.alt0.alt0.lne.v:$j6:3.body.lne.v:$j7:5.body.alt0.lne.v:$j8:5.body.alt0.alt0.alt0.alt0.alt0.alt0.lne.v:$j9:2.body.lne.v:$wgo:6] closure free variable out of scope: v:$j10:1; opt: [strict-fusion:module.v:main2.body.let-body.let-body.let-body.let-body.let-body.let-body.let.v:main2_sat:0.body.alt0.alt0.alt0.alt0.alt0.lne.v:$j1:0.body.lne.v:$j2:0.body.alt1.alt0.alt0.alt0.alt0.lne.v:$j3:3.body.alt0.lne.v:$wgo:10.body.alt0.alt0.alt0.let-body.lne.v:$j4:3.body.lne.v:$j5:3.body.alt0.alt0.alt0.alt0.lne.v:$wgo1:3] closure free variable out of scope: v:$j6:4 "
+            }
+          },
+          "llvm_phaseb_why_not": {
+            "status": "unsupported-canonical-gap",
+            "reason": "CANONICAL_COMPILE_UNSUPPORTED stage=pipeline reason=Main: opt: [strict-fusion:module.v:main2.body.let-body.let-body.let-body.let-body.let-body.let-body.let.v:main2_sat:0.body.alt0.alt0.alt0.alt0.alt0.lne.v:$j1:0.body.lne.v:$j2:0.body.alt0.alt0.alt0.alt0.alt0.alt0.lne.v:$j3:0.body.lne.v:$j4:0.body.alt0.lne.v:$wgo:0.body.alt0.alt0.alt0.let-body.lne.v:$j5:0.body.lne.v:$j6:0.body.alt0.alt0.alt0.lne.v:$j7:0.body.lne.v:$wgo1:0] closure free variable out of scope: v:$j8:0; opt: [strict-fusion:module.v:main2.body.let-body.let-body.let-body.let-body.let-body.let-body.let.v:main2_sat:0.body.alt0.alt0.alt0.alt0.alt0.lne.v:$j1:0.body.lne.v:$j2:0.body.alt0.alt0.alt1.alt0.alt0.lne.v:$j3:1.body.alt0.alt0.alt0.alt0.alt0.alt0.alt0.lne.v:$j4:1.body.lne.v:$j5:1.body.alt0.lne.v:$s$wgo:0.body.alt0.alt0.alt0.alt0.alt0.lne.v:$j6:2.body.lne.v:$j7:3.body.alt0.lne.v:$j8:2.body.alt0.alt0.alt0.alt0.alt0.alt0.alt0.lne.v:$j9:0.body.lne.v:$wgo:2] closure free variable out of scope: v:$j10:0; opt: [strict-fusion:module.v:main2.body.let-body.let-body.let-body.let-body.let-body.let-body.let.v:main2_sat:0.body.alt0.alt0.alt0.alt0.alt0.lne.v:$j1:0.body.lne.v:$j2:0.body.alt0.alt1.alt0.alt0.lne.v:$j3:2.body.alt0.alt0.alt0.alt0.alt0.alt0.lne.v:$j4:2.body.lne.v:$j5:2.body.alt0.lne.v:$s$wgo:1.body.alt0.alt0.alt0.alt0.alt0.lne.v:$j6:3.body.lne.v:$j7:5.body.alt0.lne.v:$j8:5.body.alt0.alt0.alt0.alt0.alt0.alt0.lne.v:$j9:2.body.lne.v:$wgo:6] closure free variable out of scope: v:$j10:1; opt: [strict-fusion:module.v:main2.body.let-body.let-body.let-body.let-body.let-body.let-body.let.v:main2_sat:0.body.alt0.alt0.alt0.alt0.alt0.lne.v:$j1:0.body.lne.v:$j2:0.body.alt1.alt0.alt0.alt0.alt0.lne.v:$j3:3.body.alt0.lne.v:$wgo:10.body.alt0.alt0.alt0.let-body.lne.v:$j4:3.body.lne.v:$j5:3.body.alt0.alt0.alt0.alt0.lne.v:$wgo1:3] closure free variable out of scope: v:$j6:4 "
+          },
+          "wasmgc_wasmtime47_warm_ratio": null,
+          "wasmgc_wasmtime47_warm_ms": null,
+          "wasmgc_wasmtime47_warm_native_ms": null,
+          "wasmgc_wasmtime47_why_not": {
+            "status": "unsupported-canonical-gap",
+            "reason": "CANONICAL_COMPILE_UNSUPPORTED stage=pipeline reason=Main: opt: [strict-fusion:module.v:main2.body.let-body.let-body.let-body.let-body.let-body.let-body.let.v:main2_sat:0.body.alt0.alt0.alt0.alt0.alt0.lne.v:$j1:0.body.lne.v:$j2:0.body.alt0.alt0.alt0.alt0.alt0.alt0.lne.v:$j3:0.body.lne.v:$j4:0.body.alt0.lne.v:$wgo:0.body.alt0.alt0.alt0.let-body.lne.v:$j5:0.body.lne.v:$j6:0.body.alt0.alt0.alt0.lne.v:$j7:0.body.lne.v:$wgo1:0] closure free variable out of scope: v:$j8:0; opt: [strict-fusion:module.v:main2.body.let-body.let-body.let-body.let-body.let-body.let-body.let.v:main2_sat:0.body.alt0.alt0.alt0.alt0.alt0.lne.v:$j1:0.body.lne.v:$j2:0.body.alt0.alt0.alt1.alt0.alt0.lne.v:$j3:1.body.alt0.alt0.alt0.alt0.alt0.alt0.alt0.lne.v:$j4:1.body.lne.v:$j5:1.body.alt0.lne.v:$s$wgo:0.body.alt0.alt0.alt0.alt0.alt0.lne.v:$j6:2.body.lne.v:$j7:3.body.alt0.lne.v:$j8:2.body.alt0.alt0.alt0.alt0.alt0.alt0.alt0.lne.v:$j9:0.body.lne.v:$wgo:2] closure free variable out of scope: v:$j10:0; opt: [strict-fusion:module.v:main2.body.let-body.let-body.let-body.let-body.let-body.let-body.let.v:main2_sat:0.body.alt0.alt0.alt0.alt0.alt0.lne.v:$j1:0.body.lne.v:$j2:0.body.alt0.alt1.alt0.alt0.lne.v:$j3:2.body.alt0.alt0.alt0.alt0.alt0.alt0.lne.v:$j4:2.body.lne.v:$j5:2.body.alt0.lne.v:$s$wgo:1.body.alt0.alt0.alt0.alt0.alt0.lne.v:$j6:3.body.lne.v:$j7:5.body.alt0.lne.v:$j8:5.body.alt0.alt0.alt0.alt0.alt0.alt0.lne.v:$j9:2.body.lne.v:$wgo:6] closure free variable out of scope: v:$j10:1; opt: [strict-fusion:module.v:main2.body.let-body.let-body.let-body.let-body.let-body.let-body.let.v:main2_sat:0.body.alt0.alt0.alt0.alt0.alt0.lne.v:$j1:0.body.lne.v:$j2:0.body.alt1.alt0.alt0.alt0.alt0.lne.v:$j3:3.body.alt0.lne.v:$wgo:10.body.alt0.alt0.alt0.let-body.lne.v:$j4:3.body.lne.v:$j5:3.body.alt0.alt0.alt0.alt0.lne.v:$wgo1:3] closure free variable out of scope: v:$j6:4 "
+          }
         },
         "bytearray-compare-copy:last-diff": {
           "native_warm_ms": 24.183938888888893,
@@ -98544,7 +98764,31 @@
           "graalvm_warm_native_ms": 24.183938888888893,
           "graalvm_cold_ratio": 2.524226703975032,
           "graalvm_cold_ms": 1365.8140833333332,
-          "graalvm_cold_native_ms": 548.8445
+          "graalvm_cold_native_ms": 548.8445,
+          "llvm_phaseb_warm_ratio": null,
+          "llvm_phaseb_warm_ms": null,
+          "llvm_phaseb_warm_native_ms": null,
+          "backend_failures": {
+            "llvm_phaseb": {
+              "status": "unsupported-canonical-gap",
+              "reason": "CANONICAL_COMPILE_UNSUPPORTED stage=pipeline reason=Main: opt: [strict-fusion:module.v:main2.body.let-body.let-body.let-body.let-body.let-body.let-body.let.v:main2_sat:0.body.alt0.alt0.alt0.alt0.alt0.lne.v:$j1:0.body.lne.v:$j2:0.body.alt0.alt0.alt0.alt0.alt0.alt0.lne.v:$j3:0.body.lne.v:$j4:0.body.alt0.lne.v:$wgo:0.body.alt0.alt0.alt0.let-body.lne.v:$j5:0.body.lne.v:$j6:0.body.alt0.alt0.alt0.lne.v:$j7:0.body.lne.v:$wgo1:0] closure free variable out of scope: v:$j8:0; opt: [strict-fusion:module.v:main2.body.let-body.let-body.let-body.let-body.let-body.let-body.let.v:main2_sat:0.body.alt0.alt0.alt0.alt0.alt0.lne.v:$j1:0.body.lne.v:$j2:0.body.alt0.alt0.alt1.alt0.alt0.lne.v:$j3:1.body.alt0.alt0.alt0.alt0.alt0.alt0.alt0.lne.v:$j4:1.body.lne.v:$j5:1.body.alt0.lne.v:$s$wgo:0.body.alt0.alt0.alt0.alt0.alt0.lne.v:$j6:2.body.lne.v:$j7:3.body.alt0.lne.v:$j8:2.body.alt0.alt0.alt0.alt0.alt0.alt0.alt0.lne.v:$j9:0.body.lne.v:$wgo:2] closure free variable out of scope: v:$j10:0; opt: [strict-fusion:module.v:main2.body.let-body.let-body.let-body.let-body.let-body.let-body.let.v:main2_sat:0.body.alt0.alt0.alt0.alt0.alt0.lne.v:$j1:0.body.lne.v:$j2:0.body.alt0.alt1.alt0.alt0.lne.v:$j3:2.body.alt0.alt0.alt0.alt0.alt0.alt0.lne.v:$j4:2.body.lne.v:$j5:2.body.alt0.lne.v:$s$wgo:1.body.alt0.alt0.alt0.alt0.alt0.lne.v:$j6:3.body.lne.v:$j7:5.body.alt0.lne.v:$j8:5.body.alt0.alt0.alt0.alt0.alt0.alt0.lne.v:$j9:2.body.lne.v:$wgo:6] closure free variable out of scope: v:$j10:1; opt: [strict-fusion:module.v:main2.body.let-body.let-body.let-body.let-body.let-body.let-body.let.v:main2_sat:0.body.alt0.alt0.alt0.alt0.alt0.lne.v:$j1:0.body.lne.v:$j2:0.body.alt1.alt0.alt0.alt0.alt0.lne.v:$j3:3.body.alt0.lne.v:$wgo:10.body.alt0.alt0.alt0.let-body.lne.v:$j4:3.body.lne.v:$j5:3.body.alt0.alt0.alt0.alt0.lne.v:$wgo1:3] closure free variable out of scope: v:$j6:4 "
+            },
+            "wasmgc_wasmtime47": {
+              "status": "unsupported-canonical-gap",
+              "reason": "CANONICAL_COMPILE_UNSUPPORTED stage=pipeline reason=Main: opt: [strict-fusion:module.v:main2.body.let-body.let-body.let-body.let-body.let-body.let-body.let.v:main2_sat:0.body.alt0.alt0.alt0.alt0.alt0.lne.v:$j1:0.body.lne.v:$j2:0.body.alt0.alt0.alt0.alt0.alt0.alt0.lne.v:$j3:0.body.lne.v:$j4:0.body.alt0.lne.v:$wgo:0.body.alt0.alt0.alt0.let-body.lne.v:$j5:0.body.lne.v:$j6:0.body.alt0.alt0.alt0.lne.v:$j7:0.body.lne.v:$wgo1:0] closure free variable out of scope: v:$j8:0; opt: [strict-fusion:module.v:main2.body.let-body.let-body.let-body.let-body.let-body.let-body.let.v:main2_sat:0.body.alt0.alt0.alt0.alt0.alt0.lne.v:$j1:0.body.lne.v:$j2:0.body.alt0.alt0.alt1.alt0.alt0.lne.v:$j3:1.body.alt0.alt0.alt0.alt0.alt0.alt0.alt0.lne.v:$j4:1.body.lne.v:$j5:1.body.alt0.lne.v:$s$wgo:0.body.alt0.alt0.alt0.alt0.alt0.lne.v:$j6:2.body.lne.v:$j7:3.body.alt0.lne.v:$j8:2.body.alt0.alt0.alt0.alt0.alt0.alt0.alt0.lne.v:$j9:0.body.lne.v:$wgo:2] closure free variable out of scope: v:$j10:0; opt: [strict-fusion:module.v:main2.body.let-body.let-body.let-body.let-body.let-body.let-body.let.v:main2_sat:0.body.alt0.alt0.alt0.alt0.alt0.lne.v:$j1:0.body.lne.v:$j2:0.body.alt0.alt1.alt0.alt0.lne.v:$j3:2.body.alt0.alt0.alt0.alt0.alt0.alt0.lne.v:$j4:2.body.lne.v:$j5:2.body.alt0.lne.v:$s$wgo:1.body.alt0.alt0.alt0.alt0.alt0.lne.v:$j6:3.body.lne.v:$j7:5.body.alt0.lne.v:$j8:5.body.alt0.alt0.alt0.alt0.alt0.alt0.lne.v:$j9:2.body.lne.v:$wgo:6] closure free variable out of scope: v:$j10:1; opt: [strict-fusion:module.v:main2.body.let-body.let-body.let-body.let-body.let-body.let-body.let.v:main2_sat:0.body.alt0.alt0.alt0.alt0.alt0.lne.v:$j1:0.body.lne.v:$j2:0.body.alt1.alt0.alt0.alt0.alt0.lne.v:$j3:3.body.alt0.lne.v:$wgo:10.body.alt0.alt0.alt0.let-body.lne.v:$j4:3.body.lne.v:$j5:3.body.alt0.alt0.alt0.alt0.lne.v:$wgo1:3] closure free variable out of scope: v:$j6:4 "
+            }
+          },
+          "llvm_phaseb_why_not": {
+            "status": "unsupported-canonical-gap",
+            "reason": "CANONICAL_COMPILE_UNSUPPORTED stage=pipeline reason=Main: opt: [strict-fusion:module.v:main2.body.let-body.let-body.let-body.let-body.let-body.let-body.let.v:main2_sat:0.body.alt0.alt0.alt0.alt0.alt0.lne.v:$j1:0.body.lne.v:$j2:0.body.alt0.alt0.alt0.alt0.alt0.alt0.lne.v:$j3:0.body.lne.v:$j4:0.body.alt0.lne.v:$wgo:0.body.alt0.alt0.alt0.let-body.lne.v:$j5:0.body.lne.v:$j6:0.body.alt0.alt0.alt0.lne.v:$j7:0.body.lne.v:$wgo1:0] closure free variable out of scope: v:$j8:0; opt: [strict-fusion:module.v:main2.body.let-body.let-body.let-body.let-body.let-body.let-body.let.v:main2_sat:0.body.alt0.alt0.alt0.alt0.alt0.lne.v:$j1:0.body.lne.v:$j2:0.body.alt0.alt0.alt1.alt0.alt0.lne.v:$j3:1.body.alt0.alt0.alt0.alt0.alt0.alt0.alt0.lne.v:$j4:1.body.lne.v:$j5:1.body.alt0.lne.v:$s$wgo:0.body.alt0.alt0.alt0.alt0.alt0.lne.v:$j6:2.body.lne.v:$j7:3.body.alt0.lne.v:$j8:2.body.alt0.alt0.alt0.alt0.alt0.alt0.alt0.lne.v:$j9:0.body.lne.v:$wgo:2] closure free variable out of scope: v:$j10:0; opt: [strict-fusion:module.v:main2.body.let-body.let-body.let-body.let-body.let-body.let-body.let.v:main2_sat:0.body.alt0.alt0.alt0.alt0.alt0.lne.v:$j1:0.body.lne.v:$j2:0.body.alt0.alt1.alt0.alt0.lne.v:$j3:2.body.alt0.alt0.alt0.alt0.alt0.alt0.lne.v:$j4:2.body.lne.v:$j5:2.body.alt0.lne.v:$s$wgo:1.body.alt0.alt0.alt0.alt0.alt0.lne.v:$j6:3.body.lne.v:$j7:5.body.alt0.lne.v:$j8:5.body.alt0.alt0.alt0.alt0.alt0.alt0.lne.v:$j9:2.body.lne.v:$wgo:6] closure free variable out of scope: v:$j10:1; opt: [strict-fusion:module.v:main2.body.let-body.let-body.let-body.let-body.let-body.let-body.let.v:main2_sat:0.body.alt0.alt0.alt0.alt0.alt0.lne.v:$j1:0.body.lne.v:$j2:0.body.alt1.alt0.alt0.alt0.alt0.lne.v:$j3:3.body.alt0.lne.v:$wgo:10.body.alt0.alt0.alt0.let-body.lne.v:$j4:3.body.lne.v:$j5:3.body.alt0.alt0.alt0.alt0.lne.v:$wgo1:3] closure free variable out of scope: v:$j6:4 "
+          },
+          "wasmgc_wasmtime47_warm_ratio": null,
+          "wasmgc_wasmtime47_warm_ms": null,
+          "wasmgc_wasmtime47_warm_native_ms": null,
+          "wasmgc_wasmtime47_why_not": {
+            "status": "unsupported-canonical-gap",
+            "reason": "CANONICAL_COMPILE_UNSUPPORTED stage=pipeline reason=Main: opt: [strict-fusion:module.v:main2.body.let-body.let-body.let-body.let-body.let-body.let-body.let.v:main2_sat:0.body.alt0.alt0.alt0.alt0.alt0.lne.v:$j1:0.body.lne.v:$j2:0.body.alt0.alt0.alt0.alt0.alt0.alt0.lne.v:$j3:0.body.lne.v:$j4:0.body.alt0.lne.v:$wgo:0.body.alt0.alt0.alt0.let-body.lne.v:$j5:0.body.lne.v:$j6:0.body.alt0.alt0.alt0.lne.v:$j7:0.body.lne.v:$wgo1:0] closure free variable out of scope: v:$j8:0; opt: [strict-fusion:module.v:main2.body.let-body.let-body.let-body.let-body.let-body.let-body.let.v:main2_sat:0.body.alt0.alt0.alt0.alt0.alt0.lne.v:$j1:0.body.lne.v:$j2:0.body.alt0.alt0.alt1.alt0.alt0.lne.v:$j3:1.body.alt0.alt0.alt0.alt0.alt0.alt0.alt0.lne.v:$j4:1.body.lne.v:$j5:1.body.alt0.lne.v:$s$wgo:0.body.alt0.alt0.alt0.alt0.alt0.lne.v:$j6:2.body.lne.v:$j7:3.body.alt0.lne.v:$j8:2.body.alt0.alt0.alt0.alt0.alt0.alt0.alt0.lne.v:$j9:0.body.lne.v:$wgo:2] closure free variable out of scope: v:$j10:0; opt: [strict-fusion:module.v:main2.body.let-body.let-body.let-body.let-body.let-body.let-body.let.v:main2_sat:0.body.alt0.alt0.alt0.alt0.alt0.lne.v:$j1:0.body.lne.v:$j2:0.body.alt0.alt1.alt0.alt0.lne.v:$j3:2.body.alt0.alt0.alt0.alt0.alt0.alt0.lne.v:$j4:2.body.lne.v:$j5:2.body.alt0.lne.v:$s$wgo:1.body.alt0.alt0.alt0.alt0.alt0.lne.v:$j6:3.body.lne.v:$j7:5.body.alt0.lne.v:$j8:5.body.alt0.alt0.alt0.alt0.alt0.alt0.lne.v:$j9:2.body.lne.v:$wgo:6] closure free variable out of scope: v:$j10:1; opt: [strict-fusion:module.v:main2.body.let-body.let-body.let-body.let-body.let-body.let-body.let.v:main2_sat:0.body.alt0.alt0.alt0.alt0.alt0.lne.v:$j1:0.body.lne.v:$j2:0.body.alt1.alt0.alt0.alt0.alt0.lne.v:$j3:3.body.alt0.lne.v:$wgo:10.body.alt0.alt0.alt0.let-body.lne.v:$j4:3.body.lne.v:$j5:3.body.alt0.alt0.alt0.alt0.lne.v:$wgo1:3] closure free variable out of scope: v:$j6:4 "
+          }
         },
         "carry-overflow:default": {
           "native_warm_ms": 14.405222222222221,
@@ -98575,7 +98819,20 @@
           "graalvm_cold_native_ms": 299.3674166666667,
           "llvm_phaseb_warm_ratio": 9.428508604767071,
           "llvm_phaseb_warm_ms": 128.6388,
-          "llvm_phaseb_warm_native_ms": 13.6436
+          "llvm_phaseb_warm_native_ms": 13.6436,
+          "wasmgc_wasmtime47_warm_ratio": null,
+          "wasmgc_wasmtime47_warm_ms": null,
+          "wasmgc_wasmtime47_warm_native_ms": null,
+          "backend_failures": {
+            "wasmgc_wasmtime47": {
+              "status": "unsupported-canonical-gap",
+              "reason": "CANONICAL_COMPILE_UNSUPPORTED stage=emit-target reason=refuse-wasmgc: unsupported representation spelling: lifted"
+            }
+          },
+          "wasmgc_wasmtime47_why_not": {
+            "status": "unsupported-canonical-gap",
+            "reason": "CANONICAL_COMPILE_UNSUPPORTED stage=emit-target reason=refuse-wasmgc: unsupported representation spelling: lifted"
+          }
         },
         "collatz:default": {
           "native_warm_ms": 5.133838888888889,
@@ -98609,7 +98866,20 @@
           "clr_net10_warm_native_ms": 6.9084,
           "llvm_phaseb_warm_ratio": 0.6685416791335048,
           "llvm_phaseb_warm_ms": 4.4688,
-          "llvm_phaseb_warm_native_ms": 6.6844
+          "llvm_phaseb_warm_native_ms": 6.6844,
+          "wasmgc_wasmtime47_warm_ratio": null,
+          "wasmgc_wasmtime47_warm_ms": null,
+          "wasmgc_wasmtime47_warm_native_ms": null,
+          "backend_failures": {
+            "wasmgc_wasmtime47": {
+              "status": "unsupported-canonical-gap",
+              "reason": "CANONICAL_COMPILE_UNSUPPORTED stage=emit-target reason=refuse-wasmgc: unsupported representation spelling: lifted"
+            }
+          },
+          "wasmgc_wasmtime47_why_not": {
+            "status": "unsupported-canonical-gap",
+            "reason": "CANONICAL_COMPILE_UNSUPPORTED stage=emit-target reason=refuse-wasmgc: unsupported representation spelling: lifted"
+          }
         },
         "ffi-downcall-upcall:callback": {
           "native_warm_ms": 1.77085,
@@ -98637,7 +98907,31 @@
           "graalvm_warm_native_ms": 1.77085,
           "graalvm_cold_ratio": 15.277856711178565,
           "graalvm_cold_ms": 1207.0480833333334,
-          "graalvm_cold_native_ms": 103.79566666666668
+          "graalvm_cold_native_ms": 103.79566666666668,
+          "llvm_phaseb_warm_ratio": null,
+          "llvm_phaseb_warm_ms": null,
+          "llvm_phaseb_warm_native_ms": null,
+          "backend_failures": {
+            "llvm_phaseb": {
+              "status": "native-compile-or-run-failed",
+              "reason": "native ghc -O2 failed: Undefined symbols for architecture arm64:\n  \"_bench_call_cb\", referenced from:\n      _Lc6iV_info in Main.o\n      _Lc6jn_info in Main.o\n  \"_bench_transform\", referenced from:\n      _Lc6dj_info in Main.o\n      _Lc6ew_info in Main.o\n      _Lc6gs_info in Main.o\nld: symbol(s) not found for architecture arm64\nclang: error: linker command failed with exit code 1 (use -v to see invocation)\nghc: Uncaught exception ghc-9.14:GHC.Utils.Panic.GhcException:\n\n`clang' failed in phase `Linker'. (Exit code: 1)\n\nWhile handling `clang' failed in phase `Linker'. (Exit code: 1)\n\nHasCallStack backtrace:\n  throwIO, called at src/Control/Monad/Catch.hs:343:12 in exceptions-0.10.11:Control.Monad.Catch\n  throwM, called at src/Control/Monad/Catch.hs:855:84 in exceptions-0.10.11:Control.Monad.Catch\n  onException, called at ./GHC/Driver/MakeAction.hs:235:23 in ghc-9.14:GHC.Driver.MakeAction\n\n"
+            },
+            "wasmgc_wasmtime47": {
+              "status": "native-compile-or-run-failed",
+              "reason": "native ghc -O2 failed: Undefined symbols for architecture arm64:\n  \"_bench_call_cb\", referenced from:\n      _Lc6iV_info in Main.o\n      _Lc6jn_info in Main.o\n  \"_bench_transform\", referenced from:\n      _Lc6dj_info in Main.o\n      _Lc6ew_info in Main.o\n      _Lc6gs_info in Main.o\nld: symbol(s) not found for architecture arm64\nclang: error: linker command failed with exit code 1 (use -v to see invocation)\nghc: Uncaught exception ghc-9.14:GHC.Utils.Panic.GhcException:\n\n`clang' failed in phase `Linker'. (Exit code: 1)\n\nWhile handling `clang' failed in phase `Linker'. (Exit code: 1)\n\nHasCallStack backtrace:\n  throwIO, called at src/Control/Monad/Catch.hs:343:12 in exceptions-0.10.11:Control.Monad.Catch\n  throwM, called at src/Control/Monad/Catch.hs:855:84 in exceptions-0.10.11:Control.Monad.Catch\n  onException, called at ./GHC/Driver/MakeAction.hs:235:23 in ghc-9.14:GHC.Driver.MakeAction\n\n"
+            }
+          },
+          "llvm_phaseb_why_not": {
+            "status": "native-compile-or-run-failed",
+            "reason": "native ghc -O2 failed: Undefined symbols for architecture arm64:\n  \"_bench_call_cb\", referenced from:\n      _Lc6iV_info in Main.o\n      _Lc6jn_info in Main.o\n  \"_bench_transform\", referenced from:\n      _Lc6dj_info in Main.o\n      _Lc6ew_info in Main.o\n      _Lc6gs_info in Main.o\nld: symbol(s) not found for architecture arm64\nclang: error: linker command failed with exit code 1 (use -v to see invocation)\nghc: Uncaught exception ghc-9.14:GHC.Utils.Panic.GhcException:\n\n`clang' failed in phase `Linker'. (Exit code: 1)\n\nWhile handling `clang' failed in phase `Linker'. (Exit code: 1)\n\nHasCallStack backtrace:\n  throwIO, called at src/Control/Monad/Catch.hs:343:12 in exceptions-0.10.11:Control.Monad.Catch\n  throwM, called at src/Control/Monad/Catch.hs:855:84 in exceptions-0.10.11:Control.Monad.Catch\n  onException, called at ./GHC/Driver/MakeAction.hs:235:23 in ghc-9.14:GHC.Driver.MakeAction\n\n"
+          },
+          "wasmgc_wasmtime47_warm_ratio": null,
+          "wasmgc_wasmtime47_warm_ms": null,
+          "wasmgc_wasmtime47_warm_native_ms": null,
+          "wasmgc_wasmtime47_why_not": {
+            "status": "native-compile-or-run-failed",
+            "reason": "native ghc -O2 failed: Undefined symbols for architecture arm64:\n  \"_bench_call_cb\", referenced from:\n      _Lc6iV_info in Main.o\n      _Lc6jn_info in Main.o\n  \"_bench_transform\", referenced from:\n      _Lc6dj_info in Main.o\n      _Lc6ew_info in Main.o\n      _Lc6gs_info in Main.o\nld: symbol(s) not found for architecture arm64\nclang: error: linker command failed with exit code 1 (use -v to see invocation)\nghc: Uncaught exception ghc-9.14:GHC.Utils.Panic.GhcException:\n\n`clang' failed in phase `Linker'. (Exit code: 1)\n\nWhile handling `clang' failed in phase `Linker'. (Exit code: 1)\n\nHasCallStack backtrace:\n  throwIO, called at src/Control/Monad/Catch.hs:343:12 in exceptions-0.10.11:Control.Monad.Catch\n  throwM, called at src/Control/Monad/Catch.hs:855:84 in exceptions-0.10.11:Control.Monad.Catch\n  onException, called at ./GHC/Driver/MakeAction.hs:235:23 in ghc-9.14:GHC.Driver.MakeAction\n\n"
+          }
         },
         "ffi-downcall-upcall:foreignptr-finalize": {
           "native_warm_ms": 0.04881111111111112,
@@ -98665,7 +98959,31 @@
           "graalvm_warm_native_ms": 0.04881111111111112,
           "graalvm_cold_ratio": 34.617242417345004,
           "graalvm_cold_ms": 1113.2134166666667,
-          "graalvm_cold_native_ms": 55.108333333333334
+          "graalvm_cold_native_ms": 55.108333333333334,
+          "llvm_phaseb_warm_ratio": null,
+          "llvm_phaseb_warm_ms": null,
+          "llvm_phaseb_warm_native_ms": null,
+          "backend_failures": {
+            "llvm_phaseb": {
+              "status": "native-compile-or-run-failed",
+              "reason": "native ghc -O2 failed: Undefined symbols for architecture arm64:\n  \"_bench_call_cb\", referenced from:\n      _Lc6iV_info in Main.o\n      _Lc6jn_info in Main.o\n  \"_bench_transform\", referenced from:\n      _Lc6dj_info in Main.o\n      _Lc6ew_info in Main.o\n      _Lc6gs_info in Main.o\nld: symbol(s) not found for architecture arm64\nclang: error: linker command failed with exit code 1 (use -v to see invocation)\nghc: Uncaught exception ghc-9.14:GHC.Utils.Panic.GhcException:\n\n`clang' failed in phase `Linker'. (Exit code: 1)\n\nWhile handling `clang' failed in phase `Linker'. (Exit code: 1)\n\nHasCallStack backtrace:\n  throwIO, called at src/Control/Monad/Catch.hs:343:12 in exceptions-0.10.11:Control.Monad.Catch\n  throwM, called at src/Control/Monad/Catch.hs:855:84 in exceptions-0.10.11:Control.Monad.Catch\n  onException, called at ./GHC/Driver/MakeAction.hs:235:23 in ghc-9.14:GHC.Driver.MakeAction\n\n"
+            },
+            "wasmgc_wasmtime47": {
+              "status": "native-compile-or-run-failed",
+              "reason": "native ghc -O2 failed: Undefined symbols for architecture arm64:\n  \"_bench_call_cb\", referenced from:\n      _Lc6iV_info in Main.o\n      _Lc6jn_info in Main.o\n  \"_bench_transform\", referenced from:\n      _Lc6dj_info in Main.o\n      _Lc6ew_info in Main.o\n      _Lc6gs_info in Main.o\nld: symbol(s) not found for architecture arm64\nclang: error: linker command failed with exit code 1 (use -v to see invocation)\nghc: Uncaught exception ghc-9.14:GHC.Utils.Panic.GhcException:\n\n`clang' failed in phase `Linker'. (Exit code: 1)\n\nWhile handling `clang' failed in phase `Linker'. (Exit code: 1)\n\nHasCallStack backtrace:\n  throwIO, called at src/Control/Monad/Catch.hs:343:12 in exceptions-0.10.11:Control.Monad.Catch\n  throwM, called at src/Control/Monad/Catch.hs:855:84 in exceptions-0.10.11:Control.Monad.Catch\n  onException, called at ./GHC/Driver/MakeAction.hs:235:23 in ghc-9.14:GHC.Driver.MakeAction\n\n"
+            }
+          },
+          "llvm_phaseb_why_not": {
+            "status": "native-compile-or-run-failed",
+            "reason": "native ghc -O2 failed: Undefined symbols for architecture arm64:\n  \"_bench_call_cb\", referenced from:\n      _Lc6iV_info in Main.o\n      _Lc6jn_info in Main.o\n  \"_bench_transform\", referenced from:\n      _Lc6dj_info in Main.o\n      _Lc6ew_info in Main.o\n      _Lc6gs_info in Main.o\nld: symbol(s) not found for architecture arm64\nclang: error: linker command failed with exit code 1 (use -v to see invocation)\nghc: Uncaught exception ghc-9.14:GHC.Utils.Panic.GhcException:\n\n`clang' failed in phase `Linker'. (Exit code: 1)\n\nWhile handling `clang' failed in phase `Linker'. (Exit code: 1)\n\nHasCallStack backtrace:\n  throwIO, called at src/Control/Monad/Catch.hs:343:12 in exceptions-0.10.11:Control.Monad.Catch\n  throwM, called at src/Control/Monad/Catch.hs:855:84 in exceptions-0.10.11:Control.Monad.Catch\n  onException, called at ./GHC/Driver/MakeAction.hs:235:23 in ghc-9.14:GHC.Driver.MakeAction\n\n"
+          },
+          "wasmgc_wasmtime47_warm_ratio": null,
+          "wasmgc_wasmtime47_warm_ms": null,
+          "wasmgc_wasmtime47_warm_native_ms": null,
+          "wasmgc_wasmtime47_why_not": {
+            "status": "native-compile-or-run-failed",
+            "reason": "native ghc -O2 failed: Undefined symbols for architecture arm64:\n  \"_bench_call_cb\", referenced from:\n      _Lc6iV_info in Main.o\n      _Lc6jn_info in Main.o\n  \"_bench_transform\", referenced from:\n      _Lc6dj_info in Main.o\n      _Lc6ew_info in Main.o\n      _Lc6gs_info in Main.o\nld: symbol(s) not found for architecture arm64\nclang: error: linker command failed with exit code 1 (use -v to see invocation)\nghc: Uncaught exception ghc-9.14:GHC.Utils.Panic.GhcException:\n\n`clang' failed in phase `Linker'. (Exit code: 1)\n\nWhile handling `clang' failed in phase `Linker'. (Exit code: 1)\n\nHasCallStack backtrace:\n  throwIO, called at src/Control/Monad/Catch.hs:343:12 in exceptions-0.10.11:Control.Monad.Catch\n  throwM, called at src/Control/Monad/Catch.hs:855:84 in exceptions-0.10.11:Control.Monad.Catch\n  onException, called at ./GHC/Driver/MakeAction.hs:235:23 in ghc-9.14:GHC.Driver.MakeAction\n\n"
+          }
         },
         "ffi-downcall-upcall:safe-downcall": {
           "native_warm_ms": 0.6713166666666667,
@@ -98693,7 +99011,31 @@
           "graalvm_warm_native_ms": 0.6713166666666667,
           "graalvm_cold_ratio": 25.507652774561752,
           "graalvm_cold_ms": 1101.4781666666668,
-          "graalvm_cold_native_ms": 66.40266666666666
+          "graalvm_cold_native_ms": 66.40266666666666,
+          "llvm_phaseb_warm_ratio": null,
+          "llvm_phaseb_warm_ms": null,
+          "llvm_phaseb_warm_native_ms": null,
+          "backend_failures": {
+            "llvm_phaseb": {
+              "status": "native-compile-or-run-failed",
+              "reason": "native ghc -O2 failed: Undefined symbols for architecture arm64:\n  \"_bench_call_cb\", referenced from:\n      _Lc6iV_info in Main.o\n      _Lc6jn_info in Main.o\n  \"_bench_transform\", referenced from:\n      _Lc6dj_info in Main.o\n      _Lc6ew_info in Main.o\n      _Lc6gs_info in Main.o\nld: symbol(s) not found for architecture arm64\nclang: error: linker command failed with exit code 1 (use -v to see invocation)\nghc: Uncaught exception ghc-9.14:GHC.Utils.Panic.GhcException:\n\n`clang' failed in phase `Linker'. (Exit code: 1)\n\nWhile handling `clang' failed in phase `Linker'. (Exit code: 1)\n\nHasCallStack backtrace:\n  throwIO, called at src/Control/Monad/Catch.hs:343:12 in exceptions-0.10.11:Control.Monad.Catch\n  throwM, called at src/Control/Monad/Catch.hs:855:84 in exceptions-0.10.11:Control.Monad.Catch\n  onException, called at ./GHC/Driver/MakeAction.hs:235:23 in ghc-9.14:GHC.Driver.MakeAction\n\n"
+            },
+            "wasmgc_wasmtime47": {
+              "status": "native-compile-or-run-failed",
+              "reason": "native ghc -O2 failed: Undefined symbols for architecture arm64:\n  \"_bench_call_cb\", referenced from:\n      _Lc6iV_info in Main.o\n      _Lc6jn_info in Main.o\n  \"_bench_transform\", referenced from:\n      _Lc6dj_info in Main.o\n      _Lc6ew_info in Main.o\n      _Lc6gs_info in Main.o\nld: symbol(s) not found for architecture arm64\nclang: error: linker command failed with exit code 1 (use -v to see invocation)\nghc: Uncaught exception ghc-9.14:GHC.Utils.Panic.GhcException:\n\n`clang' failed in phase `Linker'. (Exit code: 1)\n\nWhile handling `clang' failed in phase `Linker'. (Exit code: 1)\n\nHasCallStack backtrace:\n  throwIO, called at src/Control/Monad/Catch.hs:343:12 in exceptions-0.10.11:Control.Monad.Catch\n  throwM, called at src/Control/Monad/Catch.hs:855:84 in exceptions-0.10.11:Control.Monad.Catch\n  onException, called at ./GHC/Driver/MakeAction.hs:235:23 in ghc-9.14:GHC.Driver.MakeAction\n\n"
+            }
+          },
+          "llvm_phaseb_why_not": {
+            "status": "native-compile-or-run-failed",
+            "reason": "native ghc -O2 failed: Undefined symbols for architecture arm64:\n  \"_bench_call_cb\", referenced from:\n      _Lc6iV_info in Main.o\n      _Lc6jn_info in Main.o\n  \"_bench_transform\", referenced from:\n      _Lc6dj_info in Main.o\n      _Lc6ew_info in Main.o\n      _Lc6gs_info in Main.o\nld: symbol(s) not found for architecture arm64\nclang: error: linker command failed with exit code 1 (use -v to see invocation)\nghc: Uncaught exception ghc-9.14:GHC.Utils.Panic.GhcException:\n\n`clang' failed in phase `Linker'. (Exit code: 1)\n\nWhile handling `clang' failed in phase `Linker'. (Exit code: 1)\n\nHasCallStack backtrace:\n  throwIO, called at src/Control/Monad/Catch.hs:343:12 in exceptions-0.10.11:Control.Monad.Catch\n  throwM, called at src/Control/Monad/Catch.hs:855:84 in exceptions-0.10.11:Control.Monad.Catch\n  onException, called at ./GHC/Driver/MakeAction.hs:235:23 in ghc-9.14:GHC.Driver.MakeAction\n\n"
+          },
+          "wasmgc_wasmtime47_warm_ratio": null,
+          "wasmgc_wasmtime47_warm_ms": null,
+          "wasmgc_wasmtime47_warm_native_ms": null,
+          "wasmgc_wasmtime47_why_not": {
+            "status": "native-compile-or-run-failed",
+            "reason": "native ghc -O2 failed: Undefined symbols for architecture arm64:\n  \"_bench_call_cb\", referenced from:\n      _Lc6iV_info in Main.o\n      _Lc6jn_info in Main.o\n  \"_bench_transform\", referenced from:\n      _Lc6dj_info in Main.o\n      _Lc6ew_info in Main.o\n      _Lc6gs_info in Main.o\nld: symbol(s) not found for architecture arm64\nclang: error: linker command failed with exit code 1 (use -v to see invocation)\nghc: Uncaught exception ghc-9.14:GHC.Utils.Panic.GhcException:\n\n`clang' failed in phase `Linker'. (Exit code: 1)\n\nWhile handling `clang' failed in phase `Linker'. (Exit code: 1)\n\nHasCallStack backtrace:\n  throwIO, called at src/Control/Monad/Catch.hs:343:12 in exceptions-0.10.11:Control.Monad.Catch\n  throwM, called at src/Control/Monad/Catch.hs:855:84 in exceptions-0.10.11:Control.Monad.Catch\n  onException, called at ./GHC/Driver/MakeAction.hs:235:23 in ghc-9.14:GHC.Driver.MakeAction\n\n"
+          }
         },
         "ffi-downcall-upcall:unsafe-downcall": {
           "native_warm_ms": 0.04356111111111111,
@@ -98721,7 +99063,31 @@
           "graalvm_warm_native_ms": 0.04356111111111111,
           "graalvm_cold_ratio": 27.223898255613683,
           "graalvm_cold_ms": 977.4050833333333,
-          "graalvm_cold_native_ms": 73.47791666666667
+          "graalvm_cold_native_ms": 73.47791666666667,
+          "llvm_phaseb_warm_ratio": null,
+          "llvm_phaseb_warm_ms": null,
+          "llvm_phaseb_warm_native_ms": null,
+          "backend_failures": {
+            "llvm_phaseb": {
+              "status": "native-compile-or-run-failed",
+              "reason": "native ghc -O2 failed: Undefined symbols for architecture arm64:\n  \"_bench_call_cb\", referenced from:\n      _Lc6iV_info in Main.o\n      _Lc6jn_info in Main.o\n  \"_bench_transform\", referenced from:\n      _Lc6dj_info in Main.o\n      _Lc6ew_info in Main.o\n      _Lc6gs_info in Main.o\nld: symbol(s) not found for architecture arm64\nclang: error: linker command failed with exit code 1 (use -v to see invocation)\nghc: Uncaught exception ghc-9.14:GHC.Utils.Panic.GhcException:\n\n`clang' failed in phase `Linker'. (Exit code: 1)\n\nWhile handling `clang' failed in phase `Linker'. (Exit code: 1)\n\nHasCallStack backtrace:\n  throwIO, called at src/Control/Monad/Catch.hs:343:12 in exceptions-0.10.11:Control.Monad.Catch\n  throwM, called at src/Control/Monad/Catch.hs:855:84 in exceptions-0.10.11:Control.Monad.Catch\n  onException, called at ./GHC/Driver/MakeAction.hs:235:23 in ghc-9.14:GHC.Driver.MakeAction\n\n"
+            },
+            "wasmgc_wasmtime47": {
+              "status": "native-compile-or-run-failed",
+              "reason": "native ghc -O2 failed: Undefined symbols for architecture arm64:\n  \"_bench_call_cb\", referenced from:\n      _Lc6iV_info in Main.o\n      _Lc6jn_info in Main.o\n  \"_bench_transform\", referenced from:\n      _Lc6dj_info in Main.o\n      _Lc6ew_info in Main.o\n      _Lc6gs_info in Main.o\nld: symbol(s) not found for architecture arm64\nclang: error: linker command failed with exit code 1 (use -v to see invocation)\nghc: Uncaught exception ghc-9.14:GHC.Utils.Panic.GhcException:\n\n`clang' failed in phase `Linker'. (Exit code: 1)\n\nWhile handling `clang' failed in phase `Linker'. (Exit code: 1)\n\nHasCallStack backtrace:\n  throwIO, called at src/Control/Monad/Catch.hs:343:12 in exceptions-0.10.11:Control.Monad.Catch\n  throwM, called at src/Control/Monad/Catch.hs:855:84 in exceptions-0.10.11:Control.Monad.Catch\n  onException, called at ./GHC/Driver/MakeAction.hs:235:23 in ghc-9.14:GHC.Driver.MakeAction\n\n"
+            }
+          },
+          "llvm_phaseb_why_not": {
+            "status": "native-compile-or-run-failed",
+            "reason": "native ghc -O2 failed: Undefined symbols for architecture arm64:\n  \"_bench_call_cb\", referenced from:\n      _Lc6iV_info in Main.o\n      _Lc6jn_info in Main.o\n  \"_bench_transform\", referenced from:\n      _Lc6dj_info in Main.o\n      _Lc6ew_info in Main.o\n      _Lc6gs_info in Main.o\nld: symbol(s) not found for architecture arm64\nclang: error: linker command failed with exit code 1 (use -v to see invocation)\nghc: Uncaught exception ghc-9.14:GHC.Utils.Panic.GhcException:\n\n`clang' failed in phase `Linker'. (Exit code: 1)\n\nWhile handling `clang' failed in phase `Linker'. (Exit code: 1)\n\nHasCallStack backtrace:\n  throwIO, called at src/Control/Monad/Catch.hs:343:12 in exceptions-0.10.11:Control.Monad.Catch\n  throwM, called at src/Control/Monad/Catch.hs:855:84 in exceptions-0.10.11:Control.Monad.Catch\n  onException, called at ./GHC/Driver/MakeAction.hs:235:23 in ghc-9.14:GHC.Driver.MakeAction\n\n"
+          },
+          "wasmgc_wasmtime47_warm_ratio": null,
+          "wasmgc_wasmtime47_warm_ms": null,
+          "wasmgc_wasmtime47_warm_native_ms": null,
+          "wasmgc_wasmtime47_why_not": {
+            "status": "native-compile-or-run-failed",
+            "reason": "native ghc -O2 failed: Undefined symbols for architecture arm64:\n  \"_bench_call_cb\", referenced from:\n      _Lc6iV_info in Main.o\n      _Lc6jn_info in Main.o\n  \"_bench_transform\", referenced from:\n      _Lc6dj_info in Main.o\n      _Lc6ew_info in Main.o\n      _Lc6gs_info in Main.o\nld: symbol(s) not found for architecture arm64\nclang: error: linker command failed with exit code 1 (use -v to see invocation)\nghc: Uncaught exception ghc-9.14:GHC.Utils.Panic.GhcException:\n\n`clang' failed in phase `Linker'. (Exit code: 1)\n\nWhile handling `clang' failed in phase `Linker'. (Exit code: 1)\n\nHasCallStack backtrace:\n  throwIO, called at src/Control/Monad/Catch.hs:343:12 in exceptions-0.10.11:Control.Monad.Catch\n  throwM, called at src/Control/Monad/Catch.hs:855:84 in exceptions-0.10.11:Control.Monad.Catch\n  onException, called at ./GHC/Driver/MakeAction.hs:235:23 in ghc-9.14:GHC.Driver.MakeAction\n\n"
+          }
         },
         "fib:default": {
           "native_warm_ms": 0.9792722222222221,
@@ -98755,7 +99121,20 @@
           "clr_net10_warm_native_ms": 2.7312000000000003,
           "llvm_phaseb_warm_ratio": 0.7843677010343678,
           "llvm_phaseb_warm_ms": 1.8806,
-          "llvm_phaseb_warm_native_ms": 2.3975999999999997
+          "llvm_phaseb_warm_native_ms": 2.3975999999999997,
+          "wasmgc_wasmtime47_warm_ratio": null,
+          "wasmgc_wasmtime47_warm_ms": null,
+          "wasmgc_wasmtime47_warm_native_ms": null,
+          "backend_failures": {
+            "wasmgc_wasmtime47": {
+              "status": "wasm-invoke-ok",
+              "reason": "worker-entry $wfib invoked live under wasmtime (arity 1); outputs distinct: True; target_ms=0.010; no native harness denominator, no ratio recorded"
+            }
+          },
+          "wasmgc_wasmtime47_why_not": {
+            "status": "wasm-invoke-ok",
+            "reason": "worker-entry $wfib invoked live under wasmtime (arity 1); outputs distinct: True; target_ms=0.010; no native harness denominator, no ratio recorded"
+          }
         },
         "higher-order-pap:fusion": {
           "native_warm_ms": 0.33610555555555555,
@@ -98786,7 +99165,20 @@
           "graalvm_cold_native_ms": 52.137,
           "llvm_phaseb_warm_ratio": 2.904120767033863,
           "llvm_phaseb_warm_ms": 4.2707999999999995,
-          "llvm_phaseb_warm_native_ms": 1.4706000000000001
+          "llvm_phaseb_warm_native_ms": 1.4706000000000001,
+          "wasmgc_wasmtime47_warm_ratio": null,
+          "wasmgc_wasmtime47_warm_ms": null,
+          "wasmgc_wasmtime47_warm_native_ms": null,
+          "backend_failures": {
+            "wasmgc_wasmtime47": {
+              "status": "unsupported-canonical-gap",
+              "reason": "CANONICAL_COMPILE_UNSUPPORTED stage=emit-target reason=refuse-wasmgc: unsupported representation spelling: lifted"
+            }
+          },
+          "wasmgc_wasmtime47_why_not": {
+            "status": "unsupported-canonical-gap",
+            "reason": "CANONICAL_COMPILE_UNSUPPORTED stage=emit-target reason=refuse-wasmgc: unsupported representation spelling: lifted"
+          }
         },
         "higher-order-pap:opaque-pap": {
           "native_warm_ms": 0.34549444444444444,
@@ -98817,7 +99209,20 @@
           "graalvm_cold_native_ms": 69.38108333333332,
           "llvm_phaseb_warm_ratio": 2.3607905720599067,
           "llvm_phaseb_warm_ms": 3.8462,
-          "llvm_phaseb_warm_native_ms": 1.6292
+          "llvm_phaseb_warm_native_ms": 1.6292,
+          "wasmgc_wasmtime47_warm_ratio": null,
+          "wasmgc_wasmtime47_warm_ms": null,
+          "wasmgc_wasmtime47_warm_native_ms": null,
+          "backend_failures": {
+            "wasmgc_wasmtime47": {
+              "status": "unsupported-canonical-gap",
+              "reason": "CANONICAL_COMPILE_UNSUPPORTED stage=emit-target reason=refuse-wasmgc: unsupported representation spelling: lifted"
+            }
+          },
+          "wasmgc_wasmtime47_why_not": {
+            "status": "unsupported-canonical-gap",
+            "reason": "CANONICAL_COMPILE_UNSUPPORTED stage=emit-target reason=refuse-wasmgc: unsupported representation spelling: lifted"
+          }
         },
         "integer-divmod:default": {
           "native_warm_ms": 1.3716444444444444,
@@ -98845,7 +99250,31 @@
           "graalvm_warm_native_ms": 1.3716444444444444,
           "graalvm_cold_ratio": 19.68400457772096,
           "graalvm_cold_ms": 1195.7286666666666,
-          "graalvm_cold_native_ms": 102.94775
+          "graalvm_cold_native_ms": 102.94775,
+          "llvm_phaseb_warm_ratio": null,
+          "llvm_phaseb_warm_ms": null,
+          "llvm_phaseb_warm_native_ms": null,
+          "backend_failures": {
+            "llvm_phaseb": {
+              "status": "unsupported-canonical-gap",
+              "reason": "CANONICAL_COMPILE_UNSUPPORTED stage=emit-target reason=MstgToLlvmBitcode: unknown callee (external calls unsupported): AstIdent {identEntity = BindingEntity, identUnit = Just \"ghc-internal\", identModule = Just \"GHC.Internal.Bignum.Integer\", identNamespace = \"v\", identName = \"integerNe#\", identParent = Nothing, identOrdinal = Nothing}"
+            },
+            "wasmgc_wasmtime47": {
+              "status": "unsupported-canonical-gap",
+              "reason": "CANONICAL_COMPILE_UNSUPPORTED stage=emit-target reason=refuse-wasmgc: unsupported representation spelling: lifted"
+            }
+          },
+          "llvm_phaseb_why_not": {
+            "status": "unsupported-canonical-gap",
+            "reason": "CANONICAL_COMPILE_UNSUPPORTED stage=emit-target reason=MstgToLlvmBitcode: unknown callee (external calls unsupported): AstIdent {identEntity = BindingEntity, identUnit = Just \"ghc-internal\", identModule = Just \"GHC.Internal.Bignum.Integer\", identNamespace = \"v\", identName = \"integerNe#\", identParent = Nothing, identOrdinal = Nothing}"
+          },
+          "wasmgc_wasmtime47_warm_ratio": null,
+          "wasmgc_wasmtime47_warm_ms": null,
+          "wasmgc_wasmtime47_warm_native_ms": null,
+          "wasmgc_wasmtime47_why_not": {
+            "status": "unsupported-canonical-gap",
+            "reason": "CANONICAL_COMPILE_UNSUPPORTED stage=emit-target reason=refuse-wasmgc: unsupported representation spelling: lifted"
+          }
         },
         "mvar-pingpong:default": {
           "native_warm_ms": 0.7548722222222222,
@@ -98873,7 +99302,31 @@
           "graalvm_warm_native_ms": 0.7548722222222222,
           "graalvm_cold_ratio": 23.603219209281487,
           "graalvm_cold_ms": 1188.257,
-          "graalvm_cold_native_ms": 85.68416666666667
+          "graalvm_cold_native_ms": 85.68416666666667,
+          "llvm_phaseb_warm_ratio": null,
+          "llvm_phaseb_warm_ms": null,
+          "llvm_phaseb_warm_native_ms": null,
+          "backend_failures": {
+            "llvm_phaseb": {
+              "status": "unsupported-canonical-gap",
+              "reason": "CANONICAL_COMPILE_UNSUPPORTED stage=emit-target reason=MstgToLlvmBitcode: unsupported primop: newMVar#"
+            },
+            "wasmgc_wasmtime47": {
+              "status": "unsupported-canonical-gap",
+              "reason": "CANONICAL_COMPILE_UNSUPPORTED stage=emit-target reason=refuse-wasmgc: unsupported representation spelling: lifted"
+            }
+          },
+          "llvm_phaseb_why_not": {
+            "status": "unsupported-canonical-gap",
+            "reason": "CANONICAL_COMPILE_UNSUPPORTED stage=emit-target reason=MstgToLlvmBitcode: unsupported primop: newMVar#"
+          },
+          "wasmgc_wasmtime47_warm_ratio": null,
+          "wasmgc_wasmtime47_warm_ms": null,
+          "wasmgc_wasmtime47_warm_native_ms": null,
+          "wasmgc_wasmtime47_why_not": {
+            "status": "unsupported-canonical-gap",
+            "reason": "CANONICAL_COMPILE_UNSUPPORTED stage=emit-target reason=refuse-wasmgc: unsupported representation spelling: lifted"
+          }
         },
         "nqueens:default": {
           "native_warm_ms": 7.798844444444444,
@@ -98901,7 +99354,31 @@
           "graalvm_warm_native_ms": 7.798844444444444,
           "graalvm_cold_ratio": 5.15157158645608,
           "graalvm_cold_ms": 1075.0091666666667,
-          "graalvm_cold_native_ms": 230.03866666666664
+          "graalvm_cold_native_ms": 230.03866666666664,
+          "llvm_phaseb_warm_ratio": null,
+          "llvm_phaseb_warm_ms": null,
+          "llvm_phaseb_warm_native_ms": null,
+          "backend_failures": {
+            "llvm_phaseb": {
+              "status": "unsupported-canonical-gap",
+              "reason": "CANONICAL_COMPILE_UNSUPPORTED stage=emit-target reason=MstgToLlvmBitcode: unknown callee (external calls unsupported): AstIdent {identEntity = BindingEntity, identUnit = Just \"ghc-internal\", identModule = Just \"GHC.Internal.List\", identNamespace = \"v\", identName = \"cycle1\", identParent = Nothing, identOrdinal = Nothing}"
+            },
+            "wasmgc_wasmtime47": {
+              "status": "unsupported-canonical-gap",
+              "reason": "CANONICAL_COMPILE_UNSUPPORTED stage=emit-target reason=refuse-wasmgc: unsupported representation spelling: lifted"
+            }
+          },
+          "llvm_phaseb_why_not": {
+            "status": "unsupported-canonical-gap",
+            "reason": "CANONICAL_COMPILE_UNSUPPORTED stage=emit-target reason=MstgToLlvmBitcode: unknown callee (external calls unsupported): AstIdent {identEntity = BindingEntity, identUnit = Just \"ghc-internal\", identModule = Just \"GHC.Internal.List\", identNamespace = \"v\", identName = \"cycle1\", identParent = Nothing, identOrdinal = Nothing}"
+          },
+          "wasmgc_wasmtime47_warm_ratio": null,
+          "wasmgc_wasmtime47_warm_ms": null,
+          "wasmgc_wasmtime47_warm_native_ms": null,
+          "wasmgc_wasmtime47_why_not": {
+            "status": "unsupported-canonical-gap",
+            "reason": "CANONICAL_COMPILE_UNSUPPORTED stage=emit-target reason=refuse-wasmgc: unsupported representation spelling: lifted"
+          }
         },
         "primes:default": {
           "native_warm_ms": 0.5223444444444444,
@@ -98935,7 +99412,20 @@
           "clr_net10_warm_native_ms": 1.4096,
           "llvm_phaseb_warm_ratio": 1.8261769984812921,
           "llvm_phaseb_warm_ms": 2.6454,
-          "llvm_phaseb_warm_native_ms": 1.4486
+          "llvm_phaseb_warm_native_ms": 1.4486,
+          "wasmgc_wasmtime47_warm_ratio": null,
+          "wasmgc_wasmtime47_warm_ms": null,
+          "wasmgc_wasmtime47_warm_native_ms": null,
+          "backend_failures": {
+            "wasmgc_wasmtime47": {
+              "status": "unsupported-canonical-gap",
+              "reason": "CANONICAL_COMPILE_UNSUPPORTED stage=emit-target reason=refuse-wasmgc: unsupported representation spelling: lifted"
+            }
+          },
+          "wasmgc_wasmtime47_why_not": {
+            "status": "unsupported-canonical-gap",
+            "reason": "CANONICAL_COMPILE_UNSUPPORTED stage=emit-target reason=refuse-wasmgc: unsupported representation spelling: lifted"
+          }
         },
         "rb-tree-map:default": {
           "native_warm_ms": 3.2461111111111114,
@@ -98966,7 +99456,20 @@
           "graalvm_cold_native_ms": 160.57791666666665,
           "llvm_phaseb_warm_ratio": 2.525641504500803,
           "llvm_phaseb_warm_ms": 13.5238,
-          "llvm_phaseb_warm_native_ms": 5.3546
+          "llvm_phaseb_warm_native_ms": 5.3546,
+          "wasmgc_wasmtime47_warm_ratio": null,
+          "wasmgc_wasmtime47_warm_ms": null,
+          "wasmgc_wasmtime47_warm_native_ms": null,
+          "backend_failures": {
+            "wasmgc_wasmtime47": {
+              "status": "unsupported-canonical-gap",
+              "reason": "CANONICAL_COMPILE_UNSUPPORTED stage=emit-target reason=refuse-wasmgc: unsupported representation spelling: lifted"
+            }
+          },
+          "wasmgc_wasmtime47_why_not": {
+            "status": "unsupported-canonical-gap",
+            "reason": "CANONICAL_COMPILE_UNSUPPORTED stage=emit-target reason=refuse-wasmgc: unsupported representation spelling: lifted"
+          }
         },
         "rfib:default": {
           "native_warm_ms": 0.11597777777777776,
@@ -98997,7 +99500,20 @@
           "graalvm_cold_native_ms": 69.59075,
           "llvm_phaseb_warm_ratio": 0.32548179871520344,
           "llvm_phaseb_warm_ms": 0.0608,
-          "llvm_phaseb_warm_native_ms": 0.1868
+          "llvm_phaseb_warm_native_ms": 0.1868,
+          "wasmgc_wasmtime47_warm_ratio": null,
+          "wasmgc_wasmtime47_warm_ms": null,
+          "wasmgc_wasmtime47_warm_native_ms": null,
+          "backend_failures": {
+            "wasmgc_wasmtime47": {
+              "status": "wasm-invoke-ok",
+              "reason": "worker-entry $wrfib invoked live under wasmtime (arity 3); outputs distinct: True; target_ms=0.011; no native harness denominator, no ratio recorded"
+            }
+          },
+          "wasmgc_wasmtime47_why_not": {
+            "status": "wasm-invoke-ok",
+            "reason": "worker-entry $wrfib invoked live under wasmtime (arity 3); outputs distinct: True; target_ms=0.011; no native harness denominator, no ratio recorded"
+          }
         },
         "stm-contended-bank:default": {
           "native_warm_ms": 0.46321666666666667,
@@ -99025,7 +99541,31 @@
           "graalvm_warm_native_ms": 0.46321666666666667,
           "graalvm_cold_ratio": 34.092353683424236,
           "graalvm_cold_ms": 1046.9205833333333,
-          "graalvm_cold_native_ms": 66.08691666666667
+          "graalvm_cold_native_ms": 66.08691666666667,
+          "llvm_phaseb_warm_ratio": null,
+          "llvm_phaseb_warm_ms": null,
+          "llvm_phaseb_warm_native_ms": null,
+          "backend_failures": {
+            "llvm_phaseb": {
+              "status": "unsupported-canonical-gap",
+              "reason": "CANONICAL_COMPILE_UNSUPPORTED stage=emit-target reason=MstgToLlvmBitcode: unsupported primop: newMVar#"
+            },
+            "wasmgc_wasmtime47": {
+              "status": "unsupported-canonical-gap",
+              "reason": "CANONICAL_COMPILE_UNSUPPORTED stage=emit-target reason=refuse-wasmgc: unsupported representation spelling: lifted"
+            }
+          },
+          "llvm_phaseb_why_not": {
+            "status": "unsupported-canonical-gap",
+            "reason": "CANONICAL_COMPILE_UNSUPPORTED stage=emit-target reason=MstgToLlvmBitcode: unsupported primop: newMVar#"
+          },
+          "wasmgc_wasmtime47_warm_ratio": null,
+          "wasmgc_wasmtime47_warm_ms": null,
+          "wasmgc_wasmtime47_warm_native_ms": null,
+          "wasmgc_wasmtime47_why_not": {
+            "status": "unsupported-canonical-gap",
+            "reason": "CANONICAL_COMPILE_UNSUPPORTED stage=emit-target reason=refuse-wasmgc: unsupported representation spelling: lifted"
+          }
         },
         "tail-sum:int64": {
           "native_warm_ms": 3.5537444444444444,
@@ -99056,7 +99596,20 @@
           "graalvm_cold_native_ms": 138.6975,
           "llvm_phaseb_warm_ratio": 0.46004275679527645,
           "llvm_phaseb_warm_ms": 0.9038,
-          "llvm_phaseb_warm_native_ms": 1.9646
+          "llvm_phaseb_warm_native_ms": 1.9646,
+          "wasmgc_wasmtime47_warm_ratio": null,
+          "wasmgc_wasmtime47_warm_ms": null,
+          "wasmgc_wasmtime47_warm_native_ms": null,
+          "backend_failures": {
+            "wasmgc_wasmtime47": {
+              "status": "unsupported-canonical-gap",
+              "reason": "CANONICAL_COMPILE_UNSUPPORTED stage=emit-target reason=refuse-wasmgc: unsupported representation spelling: lifted"
+            }
+          },
+          "wasmgc_wasmtime47_why_not": {
+            "status": "unsupported-canonical-gap",
+            "reason": "CANONICAL_COMPILE_UNSUPPORTED stage=emit-target reason=refuse-wasmgc: unsupported representation spelling: lifted"
+          }
         },
         "tail-sum:integer-tail": {
           "native_warm_ms": 12.3018,
@@ -99087,7 +99640,20 @@
           "graalvm_cold_native_ms": 235.86258333333333,
           "llvm_phaseb_warm_ratio": 0.4670398009950249,
           "llvm_phaseb_warm_ms": 0.9012,
-          "llvm_phaseb_warm_native_ms": 1.9296
+          "llvm_phaseb_warm_native_ms": 1.9296,
+          "wasmgc_wasmtime47_warm_ratio": null,
+          "wasmgc_wasmtime47_warm_ms": null,
+          "wasmgc_wasmtime47_warm_native_ms": null,
+          "backend_failures": {
+            "wasmgc_wasmtime47": {
+              "status": "unsupported-canonical-gap",
+              "reason": "CANONICAL_COMPILE_UNSUPPORTED stage=emit-target reason=refuse-wasmgc: unsupported representation spelling: lifted"
+            }
+          },
+          "wasmgc_wasmtime47_why_not": {
+            "status": "unsupported-canonical-gap",
+            "reason": "CANONICAL_COMPILE_UNSUPPORTED stage=emit-target reason=refuse-wasmgc: unsupported representation spelling: lifted"
+          }
         },
         "tak:default": {
           "native_warm_ms": 0.10775555555555556,
@@ -99121,7 +99687,20 @@
           "clr_net10_warm_native_ms": 0.2868,
           "llvm_phaseb_warm_ratio": 0.917241379310345,
           "llvm_phaseb_warm_ms": 0.266,
-          "llvm_phaseb_warm_native_ms": 0.29
+          "llvm_phaseb_warm_native_ms": 0.29,
+          "wasmgc_wasmtime47_warm_ratio": null,
+          "wasmgc_wasmtime47_warm_ms": null,
+          "wasmgc_wasmtime47_warm_native_ms": null,
+          "backend_failures": {
+            "wasmgc_wasmtime47": {
+              "status": "wasm-invoke-ok",
+              "reason": "worker-entry $wtak invoked live under wasmtime (arity 3); outputs distinct: True; target_ms=0.010; no native harness denominator, no ratio recorded"
+            }
+          },
+          "wasmgc_wasmtime47_why_not": {
+            "status": "wasm-invoke-ok",
+            "reason": "worker-entry $wtak invoked live under wasmtime (arity 3); outputs distinct: True; target_ms=0.010; no native harness denominator, no ratio recorded"
+          }
         },
         "thread-enumerate:default": {
           "native_warm_ms": 23.97341666666667,
@@ -99149,7 +99728,31 @@
           "graalvm_warm_native_ms": 23.97341666666667,
           "graalvm_cold_ratio": 2.945630136250468,
           "graalvm_cold_ms": 1197.715,
-          "graalvm_cold_native_ms": 422.656
+          "graalvm_cold_native_ms": 422.656,
+          "llvm_phaseb_warm_ratio": null,
+          "llvm_phaseb_warm_ms": null,
+          "llvm_phaseb_warm_native_ms": null,
+          "backend_failures": {
+            "llvm_phaseb": {
+              "status": "unsupported-canonical-gap",
+              "reason": "CANONICAL_COMPILE_UNSUPPORTED stage=pipeline reason=Main: opt: [strict-fusion:module.v:main2.body.let-body.let-body.let.v:main2_sat:0.body.alt0.alt0.alt0.alt0.alt0.alt0.alt0.alt0.lne.v:$j:0.body.alt0.alt0.lne.v:$j1:0.body.alt0.lne-body.alt0.alt0.let-body.alt0.alt0.lne.v:$j3:1.body.alt0.alt0.lne.v:$wenumerate:0.body.alt0.alt0.let-body.alt0.alt0.lne.v:$wgo1:0] closure free variable out of scope: v:$j4:1 "
+            },
+            "wasmgc_wasmtime47": {
+              "status": "unsupported-canonical-gap",
+              "reason": "CANONICAL_COMPILE_UNSUPPORTED stage=pipeline reason=Main: opt: [strict-fusion:module.v:main2.body.let-body.let-body.let.v:main2_sat:0.body.alt0.alt0.alt0.alt0.alt0.alt0.alt0.alt0.lne.v:$j:0.body.alt0.alt0.lne.v:$j1:0.body.alt0.lne-body.alt0.alt0.let-body.alt0.alt0.lne.v:$j3:1.body.alt0.alt0.lne.v:$wenumerate:0.body.alt0.alt0.let-body.alt0.alt0.lne.v:$wgo1:0] closure free variable out of scope: v:$j4:1 "
+            }
+          },
+          "llvm_phaseb_why_not": {
+            "status": "unsupported-canonical-gap",
+            "reason": "CANONICAL_COMPILE_UNSUPPORTED stage=pipeline reason=Main: opt: [strict-fusion:module.v:main2.body.let-body.let-body.let.v:main2_sat:0.body.alt0.alt0.alt0.alt0.alt0.alt0.alt0.alt0.lne.v:$j:0.body.alt0.alt0.lne.v:$j1:0.body.alt0.lne-body.alt0.alt0.let-body.alt0.alt0.lne.v:$j3:1.body.alt0.alt0.lne.v:$wenumerate:0.body.alt0.alt0.let-body.alt0.alt0.lne.v:$wgo1:0] closure free variable out of scope: v:$j4:1 "
+          },
+          "wasmgc_wasmtime47_warm_ratio": null,
+          "wasmgc_wasmtime47_warm_ms": null,
+          "wasmgc_wasmtime47_warm_native_ms": null,
+          "wasmgc_wasmtime47_why_not": {
+            "status": "unsupported-canonical-gap",
+            "reason": "CANONICAL_COMPILE_UNSUPPORTED stage=pipeline reason=Main: opt: [strict-fusion:module.v:main2.body.let-body.let-body.let.v:main2_sat:0.body.alt0.alt0.alt0.alt0.alt0.alt0.alt0.alt0.lne.v:$j:0.body.alt0.alt0.lne.v:$j1:0.body.alt0.lne-body.alt0.alt0.let-body.alt0.alt0.lne.v:$j3:1.body.alt0.alt0.lne.v:$wenumerate:0.body.alt0.alt0.let-body.alt0.alt0.lne.v:$wgo1:0] closure free variable out of scope: v:$j4:1 "
+          }
         },
         "thread-ring:default": {
           "native_warm_ms": 2.9840055555555556,
@@ -99177,7 +99780,31 @@
           "graalvm_warm_native_ms": 2.9840055555555556,
           "graalvm_cold_ratio": 12.119712327359982,
           "graalvm_cold_ms": 1096.9504166666668,
-          "graalvm_cold_native_ms": 119.10283333333332
+          "graalvm_cold_native_ms": 119.10283333333332,
+          "llvm_phaseb_warm_ratio": null,
+          "llvm_phaseb_warm_ms": null,
+          "llvm_phaseb_warm_native_ms": null,
+          "backend_failures": {
+            "llvm_phaseb": {
+              "status": "unsupported-canonical-gap",
+              "reason": "CANONICAL_COMPILE_UNSUPPORTED stage=emit-target reason=MstgToLlvmBitcode: unsupported primop: newMVar#"
+            },
+            "wasmgc_wasmtime47": {
+              "status": "unsupported-canonical-gap",
+              "reason": "CANONICAL_COMPILE_UNSUPPORTED stage=emit-target reason=refuse-wasmgc: unsupported representation spelling: lifted"
+            }
+          },
+          "llvm_phaseb_why_not": {
+            "status": "unsupported-canonical-gap",
+            "reason": "CANONICAL_COMPILE_UNSUPPORTED stage=emit-target reason=MstgToLlvmBitcode: unsupported primop: newMVar#"
+          },
+          "wasmgc_wasmtime47_warm_ratio": null,
+          "wasmgc_wasmtime47_warm_ms": null,
+          "wasmgc_wasmtime47_warm_native_ms": null,
+          "wasmgc_wasmtime47_why_not": {
+            "status": "unsupported-canonical-gap",
+            "reason": "CANONICAL_COMPILE_UNSUPPORTED stage=emit-target reason=refuse-wasmgc: unsupported representation spelling: lifted"
+          }
         },
         "thunk-sieve:default": {
           "native_warm_ms": 1.3365777777777776,
@@ -99208,7 +99835,20 @@
           "graalvm_cold_native_ms": 90.89375,
           "llvm_phaseb_warm_ratio": 3.0774647887323945,
           "llvm_phaseb_warm_ms": 9.3518,
-          "llvm_phaseb_warm_native_ms": 3.0388
+          "llvm_phaseb_warm_native_ms": 3.0388,
+          "wasmgc_wasmtime47_warm_ratio": null,
+          "wasmgc_wasmtime47_warm_ms": null,
+          "wasmgc_wasmtime47_warm_native_ms": null,
+          "backend_failures": {
+            "wasmgc_wasmtime47": {
+              "status": "unsupported-canonical-gap",
+              "reason": "CANONICAL_COMPILE_UNSUPPORTED stage=emit-target reason=refuse-wasmgc: unsupported representation spelling: lifted"
+            }
+          },
+          "wasmgc_wasmtime47_why_not": {
+            "status": "unsupported-canonical-gap",
+            "reason": "CANONICAL_COMPILE_UNSUPPORTED stage=emit-target reason=refuse-wasmgc: unsupported representation spelling: lifted"
+          }
         },
         "wheel-sieve1:default": {
           "native_warm_ms": 0.002472222222222222,
@@ -99236,7 +99876,31 @@
           "graalvm_warm_native_ms": 0.002472222222222222,
           "graalvm_cold_ratio": 28.76447125492952,
           "graalvm_cold_ms": 967.95175,
-          "graalvm_cold_native_ms": 69.41
+          "graalvm_cold_native_ms": 69.41,
+          "llvm_phaseb_warm_ratio": null,
+          "llvm_phaseb_warm_ms": null,
+          "llvm_phaseb_warm_native_ms": null,
+          "backend_failures": {
+            "llvm_phaseb": {
+              "status": "unsupported-canonical-gap",
+              "reason": "CANONICAL_COMPILE_UNSUPPORTED stage=emit-target reason=MstgToLlvmBitcode: unknown callee (external calls unsupported): AstIdent {identEntity = BindingEntity, identUnit = Just \"ghc-internal\", identModule = Just \"GHC.Internal.Num\", identNamespace = \"v\", identName = \"$fNumInt_$c+\", identParent = Nothing, identOrdinal = Nothing}"
+            },
+            "wasmgc_wasmtime47": {
+              "status": "unsupported-canonical-gap",
+              "reason": "CANONICAL_COMPILE_UNSUPPORTED stage=emit-target reason=refuse-wasmgc: unsupported representation spelling: lifted"
+            }
+          },
+          "llvm_phaseb_why_not": {
+            "status": "unsupported-canonical-gap",
+            "reason": "CANONICAL_COMPILE_UNSUPPORTED stage=emit-target reason=MstgToLlvmBitcode: unknown callee (external calls unsupported): AstIdent {identEntity = BindingEntity, identUnit = Just \"ghc-internal\", identModule = Just \"GHC.Internal.Num\", identNamespace = \"v\", identName = \"$fNumInt_$c+\", identParent = Nothing, identOrdinal = Nothing}"
+          },
+          "wasmgc_wasmtime47_warm_ratio": null,
+          "wasmgc_wasmtime47_warm_ms": null,
+          "wasmgc_wasmtime47_warm_native_ms": null,
+          "wasmgc_wasmtime47_why_not": {
+            "status": "unsupported-canonical-gap",
+            "reason": "CANONICAL_COMPILE_UNSUPPORTED stage=emit-target reason=refuse-wasmgc: unsupported representation spelling: lifted"
+          }
         },
         "word-bitops:direct": {
           "native_warm_ms": 18.44491111111111,
@@ -99266,8 +99930,21 @@
           "graalvm_cold_ms": 961.0695,
           "graalvm_cold_native_ms": 462.34933333333333,
           "llvm_phaseb_warm_ratio": 2.486955039627948,
-          "llvm_phaseb_warm_ms": 40.8552,
-          "llvm_phaseb_warm_native_ms": 16.427799999999998
+          "llvm_phaseb_warm_ms": 40.855199999999996,
+          "llvm_phaseb_warm_native_ms": 16.427799999999998,
+          "wasmgc_wasmtime47_warm_ratio": null,
+          "wasmgc_wasmtime47_warm_ms": null,
+          "wasmgc_wasmtime47_warm_native_ms": null,
+          "backend_failures": {
+            "wasmgc_wasmtime47": {
+              "status": "unsupported-canonical-gap",
+              "reason": "CANONICAL_COMPILE_UNSUPPORTED stage=emit-target reason=refuse-wasmgc: unsupported representation spelling: lifted"
+            }
+          },
+          "wasmgc_wasmtime47_why_not": {
+            "status": "unsupported-canonical-gap",
+            "reason": "CANONICAL_COMPILE_UNSUPPORTED stage=emit-target reason=refuse-wasmgc: unsupported representation spelling: lifted"
+          }
         },
         "word-bitops:wrapper": {
           "native_warm_ms": 30.344116666666668,
@@ -99298,7 +99975,1032 @@
           "graalvm_cold_native_ms": 725.6925,
           "llvm_phaseb_warm_ratio": 1.9576730583326194,
           "llvm_phaseb_warm_ms": 31.9966,
-          "llvm_phaseb_warm_native_ms": 16.3442
+          "llvm_phaseb_warm_native_ms": 16.3442,
+          "wasmgc_wasmtime47_warm_ratio": null,
+          "wasmgc_wasmtime47_warm_ms": null,
+          "wasmgc_wasmtime47_warm_native_ms": null,
+          "backend_failures": {
+            "wasmgc_wasmtime47": {
+              "status": "unsupported-canonical-gap",
+              "reason": "CANONICAL_COMPILE_UNSUPPORTED stage=emit-target reason=refuse-wasmgc: unsupported representation spelling: lifted"
+            }
+          },
+          "wasmgc_wasmtime47_why_not": {
+            "status": "unsupported-canonical-gap",
+            "reason": "CANONICAL_COMPILE_UNSUPPORTED stage=emit-target reason=refuse-wasmgc: unsupported representation spelling: lifted"
+          }
+        },
+        "exception-catch-unwind:cancel-O0": {
+          "native_warm_ms": null,
+          "jvm_warm_ms": null,
+          "warm_ratio": null,
+          "log10_warm_ratio": null,
+          "native_cold_ms": null,
+          "jvm_cold_ms": null,
+          "cold_ratio": null,
+          "ci_lo": null,
+          "ci_hi": null,
+          "warm_ci_lo": null,
+          "warm_ci_hi": null,
+          "cold_ci_lo": null,
+          "cold_ci_hi": null,
+          "max_loadavg_1m": null,
+          "noisy_host": false,
+          "alloc_bytes": null,
+          "spec_attempts": null,
+          "spec_successes": null,
+          "spec_aborts": null,
+          "sp_single_fiber_unbounded": null,
+          "llvm_phaseb_warm_ratio": null,
+          "llvm_phaseb_warm_ms": null,
+          "llvm_phaseb_warm_native_ms": null,
+          "backend_failures": {
+            "llvm_phaseb": {
+              "status": "unsupported-canonical-gap",
+              "reason": "CANONICAL_COMPILE_UNSUPPORTED stage=link reason=link lint failed: [module.v:$fExceptionBenchExc_$cfromException.body.charge.alt0] unknown tycon: t:Typeable [module.v:lvl30__v_main_Main_u0:0.body.charge.alt0] unknown tycon: t:Typeable "
+            },
+            "wasmgc_wasmtime47": {
+              "status": "unsupported-canonical-gap",
+              "reason": "CANONICAL_COMPILE_UNSUPPORTED stage=link reason=link lint failed: [module.v:$fExceptionBenchExc_$cfromException.body.charge.alt0] unknown tycon: t:Typeable [module.v:lvl30__v_main_Main_u0:0.body.charge.alt0] unknown tycon: t:Typeable "
+            }
+          },
+          "llvm_phaseb_why_not": {
+            "status": "unsupported-canonical-gap",
+            "reason": "CANONICAL_COMPILE_UNSUPPORTED stage=link reason=link lint failed: [module.v:$fExceptionBenchExc_$cfromException.body.charge.alt0] unknown tycon: t:Typeable [module.v:lvl30__v_main_Main_u0:0.body.charge.alt0] unknown tycon: t:Typeable "
+          },
+          "wasmgc_wasmtime47_warm_ratio": null,
+          "wasmgc_wasmtime47_warm_ms": null,
+          "wasmgc_wasmtime47_warm_native_ms": null,
+          "wasmgc_wasmtime47_why_not": {
+            "status": "unsupported-canonical-gap",
+            "reason": "CANONICAL_COMPILE_UNSUPPORTED stage=link reason=link lint failed: [module.v:$fExceptionBenchExc_$cfromException.body.charge.alt0] unknown tycon: t:Typeable [module.v:lvl30__v_main_Main_u0:0.body.charge.alt0] unknown tycon: t:Typeable "
+          }
+        },
+        "bytestring-builder-binary:default": {
+          "native_warm_ms": null,
+          "jvm_warm_ms": null,
+          "warm_ratio": null,
+          "log10_warm_ratio": null,
+          "native_cold_ms": null,
+          "jvm_cold_ms": null,
+          "cold_ratio": null,
+          "ci_lo": null,
+          "ci_hi": null,
+          "warm_ci_lo": null,
+          "warm_ci_hi": null,
+          "cold_ci_lo": null,
+          "cold_ci_hi": null,
+          "max_loadavg_1m": null,
+          "noisy_host": false,
+          "alloc_bytes": null,
+          "spec_attempts": null,
+          "spec_successes": null,
+          "spec_aborts": null,
+          "sp_single_fiber_unbounded": null,
+          "llvm_phaseb_warm_ratio": null,
+          "llvm_phaseb_warm_ms": null,
+          "llvm_phaseb_warm_native_ms": null,
+          "backend_failures": {
+            "llvm_phaseb": {
+              "status": "unsupported-canonical-gap",
+              "reason": "CANONICAL_COMPILE_UNSUPPORTED stage=emit-target reason=MstgToLlvmBitcode: cannot infer result type (type_reps missing) for: AstIdent {identEntity = BindingEntity, identUnit = Nothing, identModule = Nothing, identNamespace = \"v\", identName = \"$wlvl_sat\", identParent = Nothing, identOrdinal = Just 0}"
+            },
+            "wasmgc_wasmtime47": {
+              "status": "unsupported-canonical-gap",
+              "reason": "CANONICAL_COMPILE_UNSUPPORTED stage=emit-target reason=refuse-wasmgc: unsupported representation spelling: lifted"
+            }
+          },
+          "llvm_phaseb_why_not": {
+            "status": "unsupported-canonical-gap",
+            "reason": "CANONICAL_COMPILE_UNSUPPORTED stage=emit-target reason=MstgToLlvmBitcode: cannot infer result type (type_reps missing) for: AstIdent {identEntity = BindingEntity, identUnit = Nothing, identModule = Nothing, identNamespace = \"v\", identName = \"$wlvl_sat\", identParent = Nothing, identOrdinal = Just 0}"
+          },
+          "wasmgc_wasmtime47_warm_ratio": null,
+          "wasmgc_wasmtime47_warm_ms": null,
+          "wasmgc_wasmtime47_warm_native_ms": null,
+          "wasmgc_wasmtime47_why_not": {
+            "status": "unsupported-canonical-gap",
+            "reason": "CANONICAL_COMPILE_UNSUPPORTED stage=emit-target reason=refuse-wasmgc: unsupported representation spelling: lifted"
+          }
+        },
+        "self-compile-hello:source_composite": {
+          "native_warm_ms": null,
+          "jvm_warm_ms": null,
+          "warm_ratio": null,
+          "log10_warm_ratio": null,
+          "native_cold_ms": null,
+          "jvm_cold_ms": null,
+          "cold_ratio": null,
+          "ci_lo": null,
+          "ci_hi": null,
+          "warm_ci_lo": null,
+          "warm_ci_hi": null,
+          "cold_ci_lo": null,
+          "cold_ci_hi": null,
+          "max_loadavg_1m": null,
+          "noisy_host": false,
+          "alloc_bytes": null,
+          "spec_attempts": null,
+          "spec_successes": null,
+          "spec_aborts": null,
+          "sp_single_fiber_unbounded": null,
+          "llvm_phaseb_warm_ratio": null,
+          "llvm_phaseb_warm_ms": null,
+          "llvm_phaseb_warm_native_ms": null,
+          "backend_failures": {
+            "llvm_phaseb": {
+              "status": "target-execute-failed",
+              "reason": "cannot read metrics sidecars: [Errno 2] No such file or directory: '/tmp/nix-shell.C27VPB/canonical-multibackend-suite35-27yrnfbl/tier4/self-compile-hello/source_composite/llvm-pb/native-metrics.txt'"
+            },
+            "wasmgc_wasmtime47": {
+              "status": "unsupported-canonical-gap",
+              "reason": "CANONICAL_COMPILE_UNSUPPORTED stage=emit-target reason=refuse-wasmgc: tycon names undeclared constructor: MstgIdent {miUnit = Just \"ghc-internal\", miModule = Just \"GHC.Internal.Types\", miNamespace = \"d\", miName = \"False\", miParent = Nothing, miOrdinal = Nothing}"
+            }
+          },
+          "llvm_phaseb_why_not": {
+            "status": "target-execute-failed",
+            "reason": "cannot read metrics sidecars: [Errno 2] No such file or directory: '/tmp/nix-shell.C27VPB/canonical-multibackend-suite35-27yrnfbl/tier4/self-compile-hello/source_composite/llvm-pb/native-metrics.txt'"
+          },
+          "wasmgc_wasmtime47_warm_ratio": null,
+          "wasmgc_wasmtime47_warm_ms": null,
+          "wasmgc_wasmtime47_warm_native_ms": null,
+          "wasmgc_wasmtime47_why_not": {
+            "status": "unsupported-canonical-gap",
+            "reason": "CANONICAL_COMPILE_UNSUPPORTED stage=emit-target reason=refuse-wasmgc: tycon names undeclared constructor: MstgIdent {miUnit = Just \"ghc-internal\", miModule = Just \"GHC.Internal.Types\", miNamespace = \"d\", miName = \"False\", miParent = Nothing, miOrdinal = Nothing}"
+          }
+        },
+        "alex-happy-parsec-frontends:table-driven": {
+          "native_warm_ms": null,
+          "jvm_warm_ms": null,
+          "warm_ratio": null,
+          "log10_warm_ratio": null,
+          "native_cold_ms": null,
+          "jvm_cold_ms": null,
+          "cold_ratio": null,
+          "ci_lo": null,
+          "ci_hi": null,
+          "warm_ci_lo": null,
+          "warm_ci_hi": null,
+          "cold_ci_lo": null,
+          "cold_ci_hi": null,
+          "max_loadavg_1m": null,
+          "noisy_host": false,
+          "alloc_bytes": null,
+          "spec_attempts": null,
+          "spec_successes": null,
+          "spec_aborts": null,
+          "sp_single_fiber_unbounded": null,
+          "llvm_phaseb_warm_ratio": null,
+          "llvm_phaseb_warm_ms": null,
+          "llvm_phaseb_warm_native_ms": null,
+          "backend_failures": {
+            "llvm_phaseb": {
+              "status": "unsupported-canonical-gap",
+              "reason": "CANONICAL_COMPILE_UNSUPPORTED stage=pipeline reason=Main: opt: [strict-fusion:module.v:$wgo:0.body.alt0.alt0.alt0.alt0.alt0.alt1.alt0.alt0.alt0.alt0.alt0.alt1.alt1.alt0.alt0.alt0.lne-body.alt0.lne.v:$j1:0.body.lne.v:$j2:0.body.lne.v:$j3:0.body.lne-body.lne.v:go15:0] closure free variable out of scope: v:exit1:0 "
+            },
+            "wasmgc_wasmtime47": {
+              "status": "unsupported-canonical-gap",
+              "reason": "CANONICAL_COMPILE_UNSUPPORTED stage=pipeline reason=Main: opt: [strict-fusion:module.v:$wgo:0.body.alt0.alt0.alt0.alt0.alt0.alt1.alt0.alt0.alt0.alt0.alt0.alt1.alt1.alt0.alt0.alt0.lne-body.alt0.lne.v:$j1:0.body.lne.v:$j2:0.body.lne.v:$j3:0.body.lne-body.lne.v:go15:0] closure free variable out of scope: v:exit1:0 "
+            }
+          },
+          "llvm_phaseb_why_not": {
+            "status": "unsupported-canonical-gap",
+            "reason": "CANONICAL_COMPILE_UNSUPPORTED stage=pipeline reason=Main: opt: [strict-fusion:module.v:$wgo:0.body.alt0.alt0.alt0.alt0.alt0.alt1.alt0.alt0.alt0.alt0.alt0.alt1.alt1.alt0.alt0.alt0.lne-body.alt0.lne.v:$j1:0.body.lne.v:$j2:0.body.lne.v:$j3:0.body.lne-body.lne.v:go15:0] closure free variable out of scope: v:exit1:0 "
+          },
+          "wasmgc_wasmtime47_warm_ratio": null,
+          "wasmgc_wasmtime47_warm_ms": null,
+          "wasmgc_wasmtime47_warm_native_ms": null,
+          "wasmgc_wasmtime47_why_not": {
+            "status": "unsupported-canonical-gap",
+            "reason": "CANONICAL_COMPILE_UNSUPPORTED stage=pipeline reason=Main: opt: [strict-fusion:module.v:$wgo:0.body.alt0.alt0.alt0.alt0.alt0.alt1.alt0.alt0.alt0.alt0.alt0.alt1.alt1.alt0.alt0.alt0.lne-body.alt0.lne.v:$j1:0.body.lne.v:$j2:0.body.lne.v:$j3:0.body.lne-body.lne.v:go15:0] closure free variable out of scope: v:exit1:0 "
+          }
+        },
+        "json-parse-render:default": {
+          "native_warm_ms": null,
+          "jvm_warm_ms": null,
+          "warm_ratio": null,
+          "log10_warm_ratio": null,
+          "native_cold_ms": null,
+          "jvm_cold_ms": null,
+          "cold_ratio": null,
+          "ci_lo": null,
+          "ci_hi": null,
+          "warm_ci_lo": null,
+          "warm_ci_hi": null,
+          "cold_ci_lo": null,
+          "cold_ci_hi": null,
+          "max_loadavg_1m": null,
+          "noisy_host": false,
+          "alloc_bytes": null,
+          "spec_attempts": null,
+          "spec_successes": null,
+          "spec_aborts": null,
+          "sp_single_fiber_unbounded": null,
+          "llvm_phaseb_warm_ratio": null,
+          "llvm_phaseb_warm_ms": null,
+          "llvm_phaseb_warm_native_ms": null,
+          "backend_failures": {
+            "llvm_phaseb": {
+              "status": "unsupported-canonical-gap",
+              "reason": "CANONICAL_COMPILE_UNSUPPORTED stage=emit-target reason=MstgToLlvmBitcode: unknown callee (external calls unsupported): AstIdent {identEntity = BindingEntity, identUnit = Just \"ghc-internal\", identModule = Just \"GHC.Internal.Control.Exception.Base\", identNamespace = \"v\", identName = \"patError\", identParent = Nothing, identOrdinal = Nothing}"
+            },
+            "wasmgc_wasmtime47": {
+              "status": "unsupported-canonical-gap",
+              "reason": "CANONICAL_COMPILE_UNSUPPORTED stage=emit-target reason=refuse-wasmgc: unsupported representation spelling: lifted"
+            }
+          },
+          "llvm_phaseb_why_not": {
+            "status": "unsupported-canonical-gap",
+            "reason": "CANONICAL_COMPILE_UNSUPPORTED stage=emit-target reason=MstgToLlvmBitcode: unknown callee (external calls unsupported): AstIdent {identEntity = BindingEntity, identUnit = Just \"ghc-internal\", identModule = Just \"GHC.Internal.Control.Exception.Base\", identNamespace = \"v\", identName = \"patError\", identParent = Nothing, identOrdinal = Nothing}"
+          },
+          "wasmgc_wasmtime47_warm_ratio": null,
+          "wasmgc_wasmtime47_warm_ms": null,
+          "wasmgc_wasmtime47_warm_native_ms": null,
+          "wasmgc_wasmtime47_why_not": {
+            "status": "unsupported-canonical-gap",
+            "reason": "CANONICAL_COMPILE_UNSUPPORTED stage=emit-target reason=refuse-wasmgc: unsupported representation spelling: lifted"
+          }
+        },
+        "binary-protocol-codec:default": {
+          "native_warm_ms": null,
+          "jvm_warm_ms": null,
+          "warm_ratio": null,
+          "log10_warm_ratio": null,
+          "native_cold_ms": null,
+          "jvm_cold_ms": null,
+          "cold_ratio": null,
+          "ci_lo": null,
+          "ci_hi": null,
+          "warm_ci_lo": null,
+          "warm_ci_hi": null,
+          "cold_ci_lo": null,
+          "cold_ci_hi": null,
+          "max_loadavg_1m": null,
+          "noisy_host": false,
+          "alloc_bytes": null,
+          "spec_attempts": null,
+          "spec_successes": null,
+          "spec_aborts": null,
+          "sp_single_fiber_unbounded": null,
+          "llvm_phaseb_warm_ratio": null,
+          "llvm_phaseb_warm_ms": null,
+          "llvm_phaseb_warm_native_ms": null,
+          "backend_failures": {
+            "llvm_phaseb": {
+              "status": "unsupported-canonical-gap",
+              "reason": "CANONICAL_COMPILE_UNSUPPORTED stage=emit-target reason=MstgToLlvmBitcode: $w$sreadNumber2 needs the pinned read-Int shape; got args=[AstVar (AstIdent {identEntity = BindingEntity, identUnit = Just \"ghc-internal\", identModule = Just \"GHC.Internal.Read\", identNamespace = \"v\", identName = \"$fReadInt2\", identParent = Nothing, identOrdinal = Nothing}),AstVar (AstIdent {identEntity = BindingEntity, identUnit = Just \"main\", identModule = Just \"Tier5Util\", identNamespace = \"v\", identName = \"minPrec\", identParent = Nothing, identOrdinal = Nothing}),AstVar (AstIdent {identEntity = BindingEntity, identUnit = Just \"ghc-internal\", identModule = Just \"GHC.Internal.Text.ParserCombinators.ReadP\", identNamespace = \"v\", identName = \"$fApplicativeP_$cpure\", identParent = Nothing, identOrdinal = Nothing})]"
+            },
+            "wasmgc_wasmtime47": {
+              "status": "unsupported-canonical-gap",
+              "reason": "CANONICAL_COMPILE_UNSUPPORTED stage=emit-target reason=refuse-wasmgc: unsupported representation spelling: lifted"
+            }
+          },
+          "llvm_phaseb_why_not": {
+            "status": "unsupported-canonical-gap",
+            "reason": "CANONICAL_COMPILE_UNSUPPORTED stage=emit-target reason=MstgToLlvmBitcode: $w$sreadNumber2 needs the pinned read-Int shape; got args=[AstVar (AstIdent {identEntity = BindingEntity, identUnit = Just \"ghc-internal\", identModule = Just \"GHC.Internal.Read\", identNamespace = \"v\", identName = \"$fReadInt2\", identParent = Nothing, identOrdinal = Nothing}),AstVar (AstIdent {identEntity = BindingEntity, identUnit = Just \"main\", identModule = Just \"Tier5Util\", identNamespace = \"v\", identName = \"minPrec\", identParent = Nothing, identOrdinal = Nothing}),AstVar (AstIdent {identEntity = BindingEntity, identUnit = Just \"ghc-internal\", identModule = Just \"GHC.Internal.Text.ParserCombinators.ReadP\", identNamespace = \"v\", identName = \"$fApplicativeP_$cpure\", identParent = Nothing, identOrdinal = Nothing})]"
+          },
+          "wasmgc_wasmtime47_warm_ratio": null,
+          "wasmgc_wasmtime47_warm_ms": null,
+          "wasmgc_wasmtime47_warm_native_ms": null,
+          "wasmgc_wasmtime47_why_not": {
+            "status": "unsupported-canonical-gap",
+            "reason": "CANONICAL_COMPILE_UNSUPPORTED stage=emit-target reason=refuse-wasmgc: unsupported representation spelling: lifted"
+          }
+        },
+        "mtl-service-pipeline:default": {
+          "native_warm_ms": null,
+          "jvm_warm_ms": null,
+          "warm_ratio": null,
+          "log10_warm_ratio": null,
+          "native_cold_ms": null,
+          "jvm_cold_ms": null,
+          "cold_ratio": null,
+          "ci_lo": null,
+          "ci_hi": null,
+          "warm_ci_lo": null,
+          "warm_ci_hi": null,
+          "cold_ci_lo": null,
+          "cold_ci_hi": null,
+          "max_loadavg_1m": null,
+          "noisy_host": false,
+          "alloc_bytes": null,
+          "spec_attempts": null,
+          "spec_successes": null,
+          "spec_aborts": null,
+          "sp_single_fiber_unbounded": null,
+          "llvm_phaseb_warm_ratio": null,
+          "llvm_phaseb_warm_ms": null,
+          "llvm_phaseb_warm_native_ms": null,
+          "backend_failures": {
+            "llvm_phaseb": {
+              "status": "unsupported-canonical-gap",
+              "reason": "CANONICAL_COMPILE_UNSUPPORTED stage=emit-target reason=MstgToLlvmBitcode: unsupported primop: readTVar#"
+            },
+            "wasmgc_wasmtime47": {
+              "status": "unsupported-canonical-gap",
+              "reason": "CANONICAL_COMPILE_UNSUPPORTED stage=emit-target reason=refuse-wasmgc: unsupported representation spelling: lifted"
+            }
+          },
+          "llvm_phaseb_why_not": {
+            "status": "unsupported-canonical-gap",
+            "reason": "CANONICAL_COMPILE_UNSUPPORTED stage=emit-target reason=MstgToLlvmBitcode: unsupported primop: readTVar#"
+          },
+          "wasmgc_wasmtime47_warm_ratio": null,
+          "wasmgc_wasmtime47_warm_ms": null,
+          "wasmgc_wasmtime47_warm_native_ms": null,
+          "wasmgc_wasmtime47_why_not": {
+            "status": "unsupported-canonical-gap",
+            "reason": "CANONICAL_COMPILE_UNSUPPORTED stage=emit-target reason=refuse-wasmgc: unsupported representation spelling: lifted"
+          }
+        },
+        "exception-catch-unwind:async": {
+          "native_warm_ms": null,
+          "jvm_warm_ms": null,
+          "warm_ratio": null,
+          "log10_warm_ratio": null,
+          "native_cold_ms": null,
+          "jvm_cold_ms": null,
+          "cold_ratio": null,
+          "ci_lo": null,
+          "ci_hi": null,
+          "warm_ci_lo": null,
+          "warm_ci_hi": null,
+          "cold_ci_lo": null,
+          "cold_ci_hi": null,
+          "max_loadavg_1m": null,
+          "noisy_host": false,
+          "alloc_bytes": null,
+          "spec_attempts": null,
+          "spec_successes": null,
+          "spec_aborts": null,
+          "sp_single_fiber_unbounded": null,
+          "llvm_phaseb_warm_ratio": null,
+          "llvm_phaseb_warm_ms": null,
+          "llvm_phaseb_warm_native_ms": null,
+          "backend_failures": {
+            "llvm_phaseb": {
+              "status": "unsupported-canonical-gap",
+              "reason": "CANONICAL_COMPILE_UNSUPPORTED stage=link reason=link lint failed: [module.v:$fExceptionBenchExc_$cfromException.body.charge.alt0] unknown tycon: t:Typeable [module.v:lvl30__v_main_Main_u0:0.body.charge.alt0] unknown tycon: t:Typeable "
+            },
+            "wasmgc_wasmtime47": {
+              "status": "unsupported-canonical-gap",
+              "reason": "CANONICAL_COMPILE_UNSUPPORTED stage=link reason=link lint failed: [module.v:$fExceptionBenchExc_$cfromException.body.charge.alt0] unknown tycon: t:Typeable [module.v:lvl30__v_main_Main_u0:0.body.charge.alt0] unknown tycon: t:Typeable "
+            }
+          },
+          "llvm_phaseb_why_not": {
+            "status": "unsupported-canonical-gap",
+            "reason": "CANONICAL_COMPILE_UNSUPPORTED stage=link reason=link lint failed: [module.v:$fExceptionBenchExc_$cfromException.body.charge.alt0] unknown tycon: t:Typeable [module.v:lvl30__v_main_Main_u0:0.body.charge.alt0] unknown tycon: t:Typeable "
+          },
+          "wasmgc_wasmtime47_warm_ratio": null,
+          "wasmgc_wasmtime47_warm_ms": null,
+          "wasmgc_wasmtime47_warm_native_ms": null,
+          "wasmgc_wasmtime47_why_not": {
+            "status": "unsupported-canonical-gap",
+            "reason": "CANONICAL_COMPILE_UNSUPPORTED stage=link reason=link lint failed: [module.v:$fExceptionBenchExc_$cfromException.body.charge.alt0] unknown tycon: t:Typeable [module.v:lvl30__v_main_Main_u0:0.body.charge.alt0] unknown tycon: t:Typeable "
+          }
+        },
+        "exception-catch-unwind:sync": {
+          "native_warm_ms": null,
+          "jvm_warm_ms": null,
+          "warm_ratio": null,
+          "log10_warm_ratio": null,
+          "native_cold_ms": null,
+          "jvm_cold_ms": null,
+          "cold_ratio": null,
+          "ci_lo": null,
+          "ci_hi": null,
+          "warm_ci_lo": null,
+          "warm_ci_hi": null,
+          "cold_ci_lo": null,
+          "cold_ci_hi": null,
+          "max_loadavg_1m": null,
+          "noisy_host": false,
+          "alloc_bytes": null,
+          "spec_attempts": null,
+          "spec_successes": null,
+          "spec_aborts": null,
+          "sp_single_fiber_unbounded": null,
+          "llvm_phaseb_warm_ratio": null,
+          "llvm_phaseb_warm_ms": null,
+          "llvm_phaseb_warm_native_ms": null,
+          "backend_failures": {
+            "llvm_phaseb": {
+              "status": "unsupported-canonical-gap",
+              "reason": "CANONICAL_COMPILE_UNSUPPORTED stage=link reason=link lint failed: [module.v:$fExceptionBenchExc_$cfromException.body.charge.alt0] unknown tycon: t:Typeable [module.v:lvl30__v_main_Main_u0:0.body.charge.alt0] unknown tycon: t:Typeable "
+            },
+            "wasmgc_wasmtime47": {
+              "status": "unsupported-canonical-gap",
+              "reason": "CANONICAL_COMPILE_UNSUPPORTED stage=link reason=link lint failed: [module.v:$fExceptionBenchExc_$cfromException.body.charge.alt0] unknown tycon: t:Typeable [module.v:lvl30__v_main_Main_u0:0.body.charge.alt0] unknown tycon: t:Typeable "
+            }
+          },
+          "llvm_phaseb_why_not": {
+            "status": "unsupported-canonical-gap",
+            "reason": "CANONICAL_COMPILE_UNSUPPORTED stage=link reason=link lint failed: [module.v:$fExceptionBenchExc_$cfromException.body.charge.alt0] unknown tycon: t:Typeable [module.v:lvl30__v_main_Main_u0:0.body.charge.alt0] unknown tycon: t:Typeable "
+          },
+          "wasmgc_wasmtime47_warm_ratio": null,
+          "wasmgc_wasmtime47_warm_ms": null,
+          "wasmgc_wasmtime47_warm_native_ms": null,
+          "wasmgc_wasmtime47_why_not": {
+            "status": "unsupported-canonical-gap",
+            "reason": "CANONICAL_COMPILE_UNSUPPORTED stage=link reason=link lint failed: [module.v:$fExceptionBenchExc_$cfromException.body.charge.alt0] unknown tycon: t:Typeable [module.v:lvl30__v_main_Main_u0:0.body.charge.alt0] unknown tycon: t:Typeable "
+          }
+        },
+        "incremental-ast-transform:const-fold": {
+          "native_warm_ms": null,
+          "jvm_warm_ms": null,
+          "warm_ratio": null,
+          "log10_warm_ratio": null,
+          "native_cold_ms": null,
+          "jvm_cold_ms": null,
+          "cold_ratio": null,
+          "ci_lo": null,
+          "ci_hi": null,
+          "warm_ci_lo": null,
+          "warm_ci_hi": null,
+          "cold_ci_lo": null,
+          "cold_ci_hi": null,
+          "max_loadavg_1m": null,
+          "noisy_host": false,
+          "alloc_bytes": null,
+          "spec_attempts": null,
+          "spec_successes": null,
+          "spec_aborts": null,
+          "sp_single_fiber_unbounded": null,
+          "llvm_phaseb_warm_ratio": null,
+          "llvm_phaseb_warm_ms": null,
+          "llvm_phaseb_warm_native_ms": null,
+          "backend_failures": {
+            "llvm_phaseb": {
+              "status": "unsupported-canonical-gap",
+              "reason": "CANONICAL_COMPILE_UNSUPPORTED stage=emit-target reason=MstgToLlvmBitcode: $w$sreadNumber2 needs the pinned read-Int shape; got args=[AstVar (AstIdent {identEntity = BindingEntity, identUnit = Just \"ghc-internal\", identModule = Just \"GHC.Internal.Read\", identNamespace = \"v\", identName = \"$fReadInt2\", identParent = Nothing, identOrdinal = Nothing}),AstVar (AstIdent {identEntity = BindingEntity, identUnit = Just \"main\", identModule = Just \"Tier5Util\", identNamespace = \"v\", identName = \"minPrec\", identParent = Nothing, identOrdinal = Nothing}),AstVar (AstIdent {identEntity = BindingEntity, identUnit = Just \"ghc-internal\", identModule = Just \"GHC.Internal.Text.ParserCombinators.ReadP\", identNamespace = \"v\", identName = \"$fApplicativeP_$cpure\", identParent = Nothing, identOrdinal = Nothing})]"
+            },
+            "wasmgc_wasmtime47": {
+              "status": "unsupported-canonical-gap",
+              "reason": "CANONICAL_COMPILE_UNSUPPORTED stage=emit-target reason=refuse-wasmgc: unsupported representation spelling: lifted"
+            }
+          },
+          "llvm_phaseb_why_not": {
+            "status": "unsupported-canonical-gap",
+            "reason": "CANONICAL_COMPILE_UNSUPPORTED stage=emit-target reason=MstgToLlvmBitcode: $w$sreadNumber2 needs the pinned read-Int shape; got args=[AstVar (AstIdent {identEntity = BindingEntity, identUnit = Just \"ghc-internal\", identModule = Just \"GHC.Internal.Read\", identNamespace = \"v\", identName = \"$fReadInt2\", identParent = Nothing, identOrdinal = Nothing}),AstVar (AstIdent {identEntity = BindingEntity, identUnit = Just \"main\", identModule = Just \"Tier5Util\", identNamespace = \"v\", identName = \"minPrec\", identParent = Nothing, identOrdinal = Nothing}),AstVar (AstIdent {identEntity = BindingEntity, identUnit = Just \"ghc-internal\", identModule = Just \"GHC.Internal.Text.ParserCombinators.ReadP\", identNamespace = \"v\", identName = \"$fApplicativeP_$cpure\", identParent = Nothing, identOrdinal = Nothing})]"
+          },
+          "wasmgc_wasmtime47_warm_ratio": null,
+          "wasmgc_wasmtime47_warm_ms": null,
+          "wasmgc_wasmtime47_warm_native_ms": null,
+          "wasmgc_wasmtime47_why_not": {
+            "status": "unsupported-canonical-gap",
+            "reason": "CANONICAL_COMPILE_UNSUPPORTED stage=emit-target reason=refuse-wasmgc: unsupported representation spelling: lifted"
+          }
+        },
+        "alex-happy-parsec-frontends:parsec": {
+          "native_warm_ms": null,
+          "jvm_warm_ms": null,
+          "warm_ratio": null,
+          "log10_warm_ratio": null,
+          "native_cold_ms": null,
+          "jvm_cold_ms": null,
+          "cold_ratio": null,
+          "ci_lo": null,
+          "ci_hi": null,
+          "warm_ci_lo": null,
+          "warm_ci_hi": null,
+          "cold_ci_lo": null,
+          "cold_ci_hi": null,
+          "max_loadavg_1m": null,
+          "noisy_host": false,
+          "alloc_bytes": null,
+          "spec_attempts": null,
+          "spec_successes": null,
+          "spec_aborts": null,
+          "sp_single_fiber_unbounded": null,
+          "llvm_phaseb_warm_ratio": null,
+          "llvm_phaseb_warm_ms": null,
+          "llvm_phaseb_warm_native_ms": null,
+          "backend_failures": {
+            "llvm_phaseb": {
+              "status": "unsupported-canonical-gap",
+              "reason": "CANONICAL_COMPILE_UNSUPPORTED stage=pipeline reason=Main: opt: [strict-fusion:module.v:$wgo:0.body.alt0.alt0.alt0.alt0.alt0.alt1.alt0.alt0.alt0.alt0.alt0.alt1.alt1.alt0.alt0.alt0.lne-body.alt0.lne.v:$j1:0.body.lne.v:$j2:0.body.lne.v:$j3:0.body.lne-body.lne.v:go15:0] closure free variable out of scope: v:exit1:0 "
+            },
+            "wasmgc_wasmtime47": {
+              "status": "unsupported-canonical-gap",
+              "reason": "CANONICAL_COMPILE_UNSUPPORTED stage=pipeline reason=Main: opt: [strict-fusion:module.v:$wgo:0.body.alt0.alt0.alt0.alt0.alt0.alt1.alt0.alt0.alt0.alt0.alt0.alt1.alt1.alt0.alt0.alt0.lne-body.alt0.lne.v:$j1:0.body.lne.v:$j2:0.body.lne.v:$j3:0.body.lne-body.lne.v:go15:0] closure free variable out of scope: v:exit1:0 "
+            }
+          },
+          "llvm_phaseb_why_not": {
+            "status": "unsupported-canonical-gap",
+            "reason": "CANONICAL_COMPILE_UNSUPPORTED stage=pipeline reason=Main: opt: [strict-fusion:module.v:$wgo:0.body.alt0.alt0.alt0.alt0.alt0.alt1.alt0.alt0.alt0.alt0.alt0.alt1.alt1.alt0.alt0.alt0.lne-body.alt0.lne.v:$j1:0.body.lne.v:$j2:0.body.lne.v:$j3:0.body.lne-body.lne.v:go15:0] closure free variable out of scope: v:exit1:0 "
+          },
+          "wasmgc_wasmtime47_warm_ratio": null,
+          "wasmgc_wasmtime47_warm_ms": null,
+          "wasmgc_wasmtime47_warm_native_ms": null,
+          "wasmgc_wasmtime47_why_not": {
+            "status": "unsupported-canonical-gap",
+            "reason": "CANONICAL_COMPILE_UNSUPPORTED stage=pipeline reason=Main: opt: [strict-fusion:module.v:$wgo:0.body.alt0.alt0.alt0.alt0.alt0.alt1.alt0.alt0.alt0.alt0.alt0.alt1.alt1.alt0.alt0.alt0.lne-body.alt0.lne.v:$j1:0.body.lne.v:$j2:0.body.lne.v:$j3:0.body.lne-body.lne.v:go15:0] closure free variable out of scope: v:exit1:0 "
+          }
+        },
+        "graph-shortest-path:bellman-ford": {
+          "native_warm_ms": null,
+          "jvm_warm_ms": null,
+          "warm_ratio": null,
+          "log10_warm_ratio": null,
+          "native_cold_ms": null,
+          "jvm_cold_ms": null,
+          "cold_ratio": null,
+          "ci_lo": null,
+          "ci_hi": null,
+          "warm_ci_lo": null,
+          "warm_ci_hi": null,
+          "cold_ci_lo": null,
+          "cold_ci_hi": null,
+          "max_loadavg_1m": null,
+          "noisy_host": false,
+          "alloc_bytes": null,
+          "spec_attempts": null,
+          "spec_successes": null,
+          "spec_aborts": null,
+          "sp_single_fiber_unbounded": null,
+          "llvm_phaseb_warm_ratio": null,
+          "llvm_phaseb_warm_ms": null,
+          "llvm_phaseb_warm_native_ms": null,
+          "backend_failures": {
+            "llvm_phaseb": {
+              "status": "unsupported-canonical-gap",
+              "reason": "CANONICAL_COMPILE_UNSUPPORTED stage=pipeline reason=Main: opt: [strict-fusion:module.v:goEdges:0.body.alt1.alt0.alt0.alt0.lne.v:exit:0.body.alt1.alt0.alt0.lne-body.lne.v:go2:0] closure free variable out of scope: v:exit1:0; opt: [strict-fusion:module.v:$wrelaxAll:0.body.alt1.alt0.alt0.let-body.alt0.lne-body.lne-body.lne.v:go2:0] closure free variable out of scope: v:exit:0; opt: [strict-fusion:module.v:solve:0.body.alt1.alt0.let-body.let-body.lne.v:go1:0.body.alt0.alt0.alt0.alt0.alt0.lne.v:fail:0.body.lne-body.lne.v:go2:0] closure free variable out of scope: v:exit:0; opt: [strict-fusion:module.v:solve:0.body.alt1.alt0.let-body.let-body.lne.v:go1:0.body.alt0.alt0.alt0.alt0.alt0.lne-body.lne-body.lne.v:go2:1] closure free variable out of scope: v:exit:1; opt: [strict-fusion:module.v:solve:0.body.alt1.alt0.let-body.let-body.lne-body.lne.v:$sgo:0.body.alt0.alt0.alt0.alt0.alt0.alt0.alt0.lne.v:fail:1.body.lne-body.lne.v:go2:2] closure free variable out of scope: v:exit:2; opt: [strict-fusion:module.v:solve:0.body.alt1.alt0.let-body.let-body.lne-body.lne.v:$sgo:0.body.alt0.alt0.alt0.alt0.alt0.alt0.alt0.lne-body.lne-body.lne.v:go2:3] closure free variable out of scope: v:exit:3 "
+            },
+            "wasmgc_wasmtime47": {
+              "status": "unsupported-canonical-gap",
+              "reason": "CANONICAL_COMPILE_UNSUPPORTED stage=pipeline reason=Main: opt: [strict-fusion:module.v:goEdges:0.body.alt1.alt0.alt0.alt0.lne.v:exit:0.body.alt1.alt0.alt0.lne-body.lne.v:go2:0] closure free variable out of scope: v:exit1:0; opt: [strict-fusion:module.v:$wrelaxAll:0.body.alt1.alt0.alt0.let-body.alt0.lne-body.lne-body.lne.v:go2:0] closure free variable out of scope: v:exit:0; opt: [strict-fusion:module.v:solve:0.body.alt1.alt0.let-body.let-body.lne.v:go1:0.body.alt0.alt0.alt0.alt0.alt0.lne.v:fail:0.body.lne-body.lne.v:go2:0] closure free variable out of scope: v:exit:0; opt: [strict-fusion:module.v:solve:0.body.alt1.alt0.let-body.let-body.lne.v:go1:0.body.alt0.alt0.alt0.alt0.alt0.lne-body.lne-body.lne.v:go2:1] closure free variable out of scope: v:exit:1; opt: [strict-fusion:module.v:solve:0.body.alt1.alt0.let-body.let-body.lne-body.lne.v:$sgo:0.body.alt0.alt0.alt0.alt0.alt0.alt0.alt0.lne.v:fail:1.body.lne-body.lne.v:go2:2] closure free variable out of scope: v:exit:2; opt: [strict-fusion:module.v:solve:0.body.alt1.alt0.let-body.let-body.lne-body.lne.v:$sgo:0.body.alt0.alt0.alt0.alt0.alt0.alt0.alt0.lne-body.lne-body.lne.v:go2:3] closure free variable out of scope: v:exit:3 "
+            }
+          },
+          "llvm_phaseb_why_not": {
+            "status": "unsupported-canonical-gap",
+            "reason": "CANONICAL_COMPILE_UNSUPPORTED stage=pipeline reason=Main: opt: [strict-fusion:module.v:goEdges:0.body.alt1.alt0.alt0.alt0.lne.v:exit:0.body.alt1.alt0.alt0.lne-body.lne.v:go2:0] closure free variable out of scope: v:exit1:0; opt: [strict-fusion:module.v:$wrelaxAll:0.body.alt1.alt0.alt0.let-body.alt0.lne-body.lne-body.lne.v:go2:0] closure free variable out of scope: v:exit:0; opt: [strict-fusion:module.v:solve:0.body.alt1.alt0.let-body.let-body.lne.v:go1:0.body.alt0.alt0.alt0.alt0.alt0.lne.v:fail:0.body.lne-body.lne.v:go2:0] closure free variable out of scope: v:exit:0; opt: [strict-fusion:module.v:solve:0.body.alt1.alt0.let-body.let-body.lne.v:go1:0.body.alt0.alt0.alt0.alt0.alt0.lne-body.lne-body.lne.v:go2:1] closure free variable out of scope: v:exit:1; opt: [strict-fusion:module.v:solve:0.body.alt1.alt0.let-body.let-body.lne-body.lne.v:$sgo:0.body.alt0.alt0.alt0.alt0.alt0.alt0.alt0.lne.v:fail:1.body.lne-body.lne.v:go2:2] closure free variable out of scope: v:exit:2; opt: [strict-fusion:module.v:solve:0.body.alt1.alt0.let-body.let-body.lne-body.lne.v:$sgo:0.body.alt0.alt0.alt0.alt0.alt0.alt0.alt0.lne-body.lne-body.lne.v:go2:3] closure free variable out of scope: v:exit:3 "
+          },
+          "wasmgc_wasmtime47_warm_ratio": null,
+          "wasmgc_wasmtime47_warm_ms": null,
+          "wasmgc_wasmtime47_warm_native_ms": null,
+          "wasmgc_wasmtime47_why_not": {
+            "status": "unsupported-canonical-gap",
+            "reason": "CANONICAL_COMPILE_UNSUPPORTED stage=pipeline reason=Main: opt: [strict-fusion:module.v:goEdges:0.body.alt1.alt0.alt0.alt0.lne.v:exit:0.body.alt1.alt0.alt0.lne-body.lne.v:go2:0] closure free variable out of scope: v:exit1:0; opt: [strict-fusion:module.v:$wrelaxAll:0.body.alt1.alt0.alt0.let-body.alt0.lne-body.lne-body.lne.v:go2:0] closure free variable out of scope: v:exit:0; opt: [strict-fusion:module.v:solve:0.body.alt1.alt0.let-body.let-body.lne.v:go1:0.body.alt0.alt0.alt0.alt0.alt0.lne.v:fail:0.body.lne-body.lne.v:go2:0] closure free variable out of scope: v:exit:0; opt: [strict-fusion:module.v:solve:0.body.alt1.alt0.let-body.let-body.lne.v:go1:0.body.alt0.alt0.alt0.alt0.alt0.lne-body.lne-body.lne.v:go2:1] closure free variable out of scope: v:exit:1; opt: [strict-fusion:module.v:solve:0.body.alt1.alt0.let-body.let-body.lne-body.lne.v:$sgo:0.body.alt0.alt0.alt0.alt0.alt0.alt0.alt0.lne.v:fail:1.body.lne-body.lne.v:go2:2] closure free variable out of scope: v:exit:2; opt: [strict-fusion:module.v:solve:0.body.alt1.alt0.let-body.let-body.lne-body.lne.v:$sgo:0.body.alt0.alt0.alt0.alt0.alt0.alt0.alt0.lne-body.lne-body.lne.v:go2:3] closure free variable out of scope: v:exit:3 "
+          }
+        },
+        "lsm-sorted-run-merge:heap-merge": {
+          "native_warm_ms": null,
+          "jvm_warm_ms": null,
+          "warm_ratio": null,
+          "log10_warm_ratio": null,
+          "native_cold_ms": null,
+          "jvm_cold_ms": null,
+          "cold_ratio": null,
+          "ci_lo": null,
+          "ci_hi": null,
+          "warm_ci_lo": null,
+          "warm_ci_hi": null,
+          "cold_ci_lo": null,
+          "cold_ci_hi": null,
+          "max_loadavg_1m": null,
+          "noisy_host": false,
+          "alloc_bytes": null,
+          "spec_attempts": null,
+          "spec_successes": null,
+          "spec_aborts": null,
+          "sp_single_fiber_unbounded": null,
+          "llvm_phaseb_warm_ratio": null,
+          "llvm_phaseb_warm_ms": null,
+          "llvm_phaseb_warm_native_ms": null,
+          "backend_failures": {
+            "llvm_phaseb": {
+              "status": "unsupported-canonical-gap",
+              "reason": "CANONICAL_COMPILE_UNSUPPORTED stage=emit-target reason=MstgToLlvmBitcode: $w$sreadNumber2 needs the pinned read-Int shape; got args=[AstVar (AstIdent {identEntity = BindingEntity, identUnit = Just \"ghc-internal\", identModule = Just \"GHC.Internal.Read\", identNamespace = \"v\", identName = \"$fReadInt2\", identParent = Nothing, identOrdinal = Nothing}),AstVar (AstIdent {identEntity = BindingEntity, identUnit = Just \"main\", identModule = Just \"Tier5Util\", identNamespace = \"v\", identName = \"minPrec\", identParent = Nothing, identOrdinal = Nothing}),AstVar (AstIdent {identEntity = BindingEntity, identUnit = Just \"ghc-internal\", identModule = Just \"GHC.Internal.Text.ParserCombinators.ReadP\", identNamespace = \"v\", identName = \"$fApplicativeP_$cpure\", identParent = Nothing, identOrdinal = Nothing})]"
+            },
+            "wasmgc_wasmtime47": {
+              "status": "unsupported-canonical-gap",
+              "reason": "CANONICAL_COMPILE_UNSUPPORTED stage=emit-target reason=refuse-wasmgc: unsupported representation spelling: lifted"
+            }
+          },
+          "llvm_phaseb_why_not": {
+            "status": "unsupported-canonical-gap",
+            "reason": "CANONICAL_COMPILE_UNSUPPORTED stage=emit-target reason=MstgToLlvmBitcode: $w$sreadNumber2 needs the pinned read-Int shape; got args=[AstVar (AstIdent {identEntity = BindingEntity, identUnit = Just \"ghc-internal\", identModule = Just \"GHC.Internal.Read\", identNamespace = \"v\", identName = \"$fReadInt2\", identParent = Nothing, identOrdinal = Nothing}),AstVar (AstIdent {identEntity = BindingEntity, identUnit = Just \"main\", identModule = Just \"Tier5Util\", identNamespace = \"v\", identName = \"minPrec\", identParent = Nothing, identOrdinal = Nothing}),AstVar (AstIdent {identEntity = BindingEntity, identUnit = Just \"ghc-internal\", identModule = Just \"GHC.Internal.Text.ParserCombinators.ReadP\", identNamespace = \"v\", identName = \"$fApplicativeP_$cpure\", identParent = Nothing, identOrdinal = Nothing})]"
+          },
+          "wasmgc_wasmtime47_warm_ratio": null,
+          "wasmgc_wasmtime47_warm_ms": null,
+          "wasmgc_wasmtime47_warm_native_ms": null,
+          "wasmgc_wasmtime47_why_not": {
+            "status": "unsupported-canonical-gap",
+            "reason": "CANONICAL_COMPILE_UNSUPPORTED stage=emit-target reason=refuse-wasmgc: unsupported representation spelling: lifted"
+          }
+        },
+        "self-codegen-corpus:default": {
+          "native_warm_ms": null,
+          "jvm_warm_ms": null,
+          "warm_ratio": null,
+          "log10_warm_ratio": null,
+          "native_cold_ms": null,
+          "jvm_cold_ms": null,
+          "cold_ratio": null,
+          "ci_lo": null,
+          "ci_hi": null,
+          "warm_ci_lo": null,
+          "warm_ci_hi": null,
+          "cold_ci_lo": null,
+          "cold_ci_hi": null,
+          "max_loadavg_1m": null,
+          "noisy_host": false,
+          "alloc_bytes": null,
+          "spec_attempts": null,
+          "spec_successes": null,
+          "spec_aborts": null,
+          "sp_single_fiber_unbounded": null,
+          "llvm_phaseb_warm_ratio": null,
+          "llvm_phaseb_warm_ms": null,
+          "llvm_phaseb_warm_native_ms": null,
+          "backend_failures": {
+            "llvm_phaseb": {
+              "status": "unsupported-canonical-gap",
+              "reason": "CANONICAL_COMPILE_UNSUPPORTED stage=pipeline reason=Main: opt: [strict-fusion:module.v:main2.body.let-body.let-body.let-body.let.v:main2_sat:0.body.let-body.lne.v:exit:0.body.alt0.lne-body.lne.v:$wgo6:2.body.alt1.alt0.alt0.alt0.alt0.alt0.alt0.let-body.let-body.alt0.let-body.let-body.let-body.let-body.let-body.let-body.alt0.lne.v:$wgo7:0] closure free variable out of scope: v:$j:1 "
+            },
+            "wasmgc_wasmtime47": {
+              "status": "unsupported-canonical-gap",
+              "reason": "CANONICAL_COMPILE_UNSUPPORTED stage=pipeline reason=Main: opt: [strict-fusion:module.v:main2.body.let-body.let-body.let-body.let.v:main2_sat:0.body.let-body.lne.v:exit:0.body.alt0.lne-body.lne.v:$wgo6:2.body.alt1.alt0.alt0.alt0.alt0.alt0.alt0.let-body.let-body.alt0.let-body.let-body.let-body.let-body.let-body.let-body.alt0.lne.v:$wgo7:0] closure free variable out of scope: v:$j:1 "
+            }
+          },
+          "llvm_phaseb_why_not": {
+            "status": "unsupported-canonical-gap",
+            "reason": "CANONICAL_COMPILE_UNSUPPORTED stage=pipeline reason=Main: opt: [strict-fusion:module.v:main2.body.let-body.let-body.let-body.let.v:main2_sat:0.body.let-body.lne.v:exit:0.body.alt0.lne-body.lne.v:$wgo6:2.body.alt1.alt0.alt0.alt0.alt0.alt0.alt0.let-body.let-body.alt0.let-body.let-body.let-body.let-body.let-body.let-body.alt0.lne.v:$wgo7:0] closure free variable out of scope: v:$j:1 "
+          },
+          "wasmgc_wasmtime47_warm_ratio": null,
+          "wasmgc_wasmtime47_warm_ms": null,
+          "wasmgc_wasmtime47_warm_native_ms": null,
+          "wasmgc_wasmtime47_why_not": {
+            "status": "unsupported-canonical-gap",
+            "reason": "CANONICAL_COMPILE_UNSUPPORTED stage=pipeline reason=Main: opt: [strict-fusion:module.v:main2.body.let-body.let-body.let-body.let.v:main2_sat:0.body.let-body.lne.v:exit:0.body.alt0.lne-body.lne.v:$wgo6:2.body.alt1.alt0.alt0.alt0.alt0.alt0.alt0.let-body.let-body.alt0.let-body.let-body.let-body.let-body.let-body.let-body.alt0.lne.v:$wgo7:0] closure free variable out of scope: v:$j:1 "
+          }
+        },
+        "lsm-sorted-run-merge:two-way": {
+          "native_warm_ms": null,
+          "jvm_warm_ms": null,
+          "warm_ratio": null,
+          "log10_warm_ratio": null,
+          "native_cold_ms": null,
+          "jvm_cold_ms": null,
+          "cold_ratio": null,
+          "ci_lo": null,
+          "ci_hi": null,
+          "warm_ci_lo": null,
+          "warm_ci_hi": null,
+          "cold_ci_lo": null,
+          "cold_ci_hi": null,
+          "max_loadavg_1m": null,
+          "noisy_host": false,
+          "alloc_bytes": null,
+          "spec_attempts": null,
+          "spec_successes": null,
+          "spec_aborts": null,
+          "sp_single_fiber_unbounded": null,
+          "llvm_phaseb_warm_ratio": null,
+          "llvm_phaseb_warm_ms": null,
+          "llvm_phaseb_warm_native_ms": null,
+          "backend_failures": {
+            "llvm_phaseb": {
+              "status": "unsupported-canonical-gap",
+              "reason": "CANONICAL_COMPILE_UNSUPPORTED stage=emit-target reason=MstgToLlvmBitcode: $w$sreadNumber2 needs the pinned read-Int shape; got args=[AstVar (AstIdent {identEntity = BindingEntity, identUnit = Just \"ghc-internal\", identModule = Just \"GHC.Internal.Read\", identNamespace = \"v\", identName = \"$fReadInt2\", identParent = Nothing, identOrdinal = Nothing}),AstVar (AstIdent {identEntity = BindingEntity, identUnit = Just \"main\", identModule = Just \"Tier5Util\", identNamespace = \"v\", identName = \"minPrec\", identParent = Nothing, identOrdinal = Nothing}),AstVar (AstIdent {identEntity = BindingEntity, identUnit = Just \"ghc-internal\", identModule = Just \"GHC.Internal.Text.ParserCombinators.ReadP\", identNamespace = \"v\", identName = \"$fApplicativeP_$cpure\", identParent = Nothing, identOrdinal = Nothing})]"
+            },
+            "wasmgc_wasmtime47": {
+              "status": "unsupported-canonical-gap",
+              "reason": "CANONICAL_COMPILE_UNSUPPORTED stage=emit-target reason=refuse-wasmgc: unsupported representation spelling: lifted"
+            }
+          },
+          "llvm_phaseb_why_not": {
+            "status": "unsupported-canonical-gap",
+            "reason": "CANONICAL_COMPILE_UNSUPPORTED stage=emit-target reason=MstgToLlvmBitcode: $w$sreadNumber2 needs the pinned read-Int shape; got args=[AstVar (AstIdent {identEntity = BindingEntity, identUnit = Just \"ghc-internal\", identModule = Just \"GHC.Internal.Read\", identNamespace = \"v\", identName = \"$fReadInt2\", identParent = Nothing, identOrdinal = Nothing}),AstVar (AstIdent {identEntity = BindingEntity, identUnit = Just \"main\", identModule = Just \"Tier5Util\", identNamespace = \"v\", identName = \"minPrec\", identParent = Nothing, identOrdinal = Nothing}),AstVar (AstIdent {identEntity = BindingEntity, identUnit = Just \"ghc-internal\", identModule = Just \"GHC.Internal.Text.ParserCombinators.ReadP\", identNamespace = \"v\", identName = \"$fApplicativeP_$cpure\", identParent = Nothing, identOrdinal = Nothing})]"
+          },
+          "wasmgc_wasmtime47_warm_ratio": null,
+          "wasmgc_wasmtime47_warm_ms": null,
+          "wasmgc_wasmtime47_warm_native_ms": null,
+          "wasmgc_wasmtime47_why_not": {
+            "status": "unsupported-canonical-gap",
+            "reason": "CANONICAL_COMPILE_UNSUPPORTED stage=emit-target reason=refuse-wasmgc: unsupported representation spelling: lifted"
+          }
+        },
+        "huffman-codec-roundtrip:default": {
+          "native_warm_ms": null,
+          "jvm_warm_ms": null,
+          "warm_ratio": null,
+          "log10_warm_ratio": null,
+          "native_cold_ms": null,
+          "jvm_cold_ms": null,
+          "cold_ratio": null,
+          "ci_lo": null,
+          "ci_hi": null,
+          "warm_ci_lo": null,
+          "warm_ci_hi": null,
+          "cold_ci_lo": null,
+          "cold_ci_hi": null,
+          "max_loadavg_1m": null,
+          "noisy_host": false,
+          "alloc_bytes": null,
+          "spec_attempts": null,
+          "spec_successes": null,
+          "spec_aborts": null,
+          "sp_single_fiber_unbounded": null,
+          "llvm_phaseb_warm_ratio": null,
+          "llvm_phaseb_warm_ms": null,
+          "llvm_phaseb_warm_native_ms": null,
+          "backend_failures": {
+            "llvm_phaseb": {
+              "status": "unsupported-canonical-gap",
+              "reason": "CANONICAL_COMPILE_UNSUPPORTED stage=emit-target reason=MstgToLlvmBitcode: $w$sreadNumber2 needs the pinned read-Int shape; got args=[AstVar (AstIdent {identEntity = BindingEntity, identUnit = Just \"ghc-internal\", identModule = Just \"GHC.Internal.Read\", identNamespace = \"v\", identName = \"$fReadInt2\", identParent = Nothing, identOrdinal = Nothing}),AstVar (AstIdent {identEntity = BindingEntity, identUnit = Just \"main\", identModule = Just \"Tier5Util\", identNamespace = \"v\", identName = \"minPrec\", identParent = Nothing, identOrdinal = Nothing}),AstVar (AstIdent {identEntity = BindingEntity, identUnit = Just \"ghc-internal\", identModule = Just \"GHC.Internal.Text.ParserCombinators.ReadP\", identNamespace = \"v\", identName = \"$fApplicativeP_$cpure\", identParent = Nothing, identOrdinal = Nothing})]"
+            },
+            "wasmgc_wasmtime47": {
+              "status": "unsupported-canonical-gap",
+              "reason": "CANONICAL_COMPILE_UNSUPPORTED stage=emit-target reason=refuse-wasmgc: unsupported representation spelling: lifted"
+            }
+          },
+          "llvm_phaseb_why_not": {
+            "status": "unsupported-canonical-gap",
+            "reason": "CANONICAL_COMPILE_UNSUPPORTED stage=emit-target reason=MstgToLlvmBitcode: $w$sreadNumber2 needs the pinned read-Int shape; got args=[AstVar (AstIdent {identEntity = BindingEntity, identUnit = Just \"ghc-internal\", identModule = Just \"GHC.Internal.Read\", identNamespace = \"v\", identName = \"$fReadInt2\", identParent = Nothing, identOrdinal = Nothing}),AstVar (AstIdent {identEntity = BindingEntity, identUnit = Just \"main\", identModule = Just \"Tier5Util\", identNamespace = \"v\", identName = \"minPrec\", identParent = Nothing, identOrdinal = Nothing}),AstVar (AstIdent {identEntity = BindingEntity, identUnit = Just \"ghc-internal\", identModule = Just \"GHC.Internal.Text.ParserCombinators.ReadP\", identNamespace = \"v\", identName = \"$fApplicativeP_$cpure\", identParent = Nothing, identOrdinal = Nothing})]"
+          },
+          "wasmgc_wasmtime47_warm_ratio": null,
+          "wasmgc_wasmtime47_warm_ms": null,
+          "wasmgc_wasmtime47_warm_native_ms": null,
+          "wasmgc_wasmtime47_why_not": {
+            "status": "unsupported-canonical-gap",
+            "reason": "CANONICAL_COMPILE_UNSUPPORTED stage=emit-target reason=refuse-wasmgc: unsupported representation spelling: lifted"
+          }
+        },
+        "text-utf8-pipeline:default": {
+          "native_warm_ms": null,
+          "jvm_warm_ms": null,
+          "warm_ratio": null,
+          "log10_warm_ratio": null,
+          "native_cold_ms": null,
+          "jvm_cold_ms": null,
+          "cold_ratio": null,
+          "ci_lo": null,
+          "ci_hi": null,
+          "warm_ci_lo": null,
+          "warm_ci_hi": null,
+          "cold_ci_lo": null,
+          "cold_ci_hi": null,
+          "max_loadavg_1m": null,
+          "noisy_host": false,
+          "alloc_bytes": null,
+          "spec_attempts": null,
+          "spec_successes": null,
+          "spec_aborts": null,
+          "sp_single_fiber_unbounded": null,
+          "llvm_phaseb_warm_ratio": null,
+          "llvm_phaseb_warm_ms": null,
+          "llvm_phaseb_warm_native_ms": null,
+          "backend_failures": {
+            "llvm_phaseb": {
+              "status": "unsupported-canonical-gap",
+              "reason": "CANONICAL_COMPILE_UNSUPPORTED stage=link reason=link lint failed: [module.v:lvl130:0.body.charge.alt0] unknown tycon: t:Typeable "
+            },
+            "wasmgc_wasmtime47": {
+              "status": "unsupported-canonical-gap",
+              "reason": "CANONICAL_COMPILE_UNSUPPORTED stage=link reason=link lint failed: [module.v:lvl130:0.body.charge.alt0] unknown tycon: t:Typeable "
+            }
+          },
+          "llvm_phaseb_why_not": {
+            "status": "unsupported-canonical-gap",
+            "reason": "CANONICAL_COMPILE_UNSUPPORTED stage=link reason=link lint failed: [module.v:lvl130:0.body.charge.alt0] unknown tycon: t:Typeable "
+          },
+          "wasmgc_wasmtime47_warm_ratio": null,
+          "wasmgc_wasmtime47_warm_ms": null,
+          "wasmgc_wasmtime47_warm_native_ms": null,
+          "wasmgc_wasmtime47_why_not": {
+            "status": "unsupported-canonical-gap",
+            "reason": "CANONICAL_COMPILE_UNSUPPORTED stage=link reason=link lint failed: [module.v:lvl130:0.body.charge.alt0] unknown tycon: t:Typeable "
+          }
+        },
+        "graph-shortest-path:dijkstra": {
+          "native_warm_ms": null,
+          "jvm_warm_ms": null,
+          "warm_ratio": null,
+          "log10_warm_ratio": null,
+          "native_cold_ms": null,
+          "jvm_cold_ms": null,
+          "cold_ratio": null,
+          "ci_lo": null,
+          "ci_hi": null,
+          "warm_ci_lo": null,
+          "warm_ci_hi": null,
+          "cold_ci_lo": null,
+          "cold_ci_hi": null,
+          "max_loadavg_1m": null,
+          "noisy_host": false,
+          "alloc_bytes": null,
+          "spec_attempts": null,
+          "spec_successes": null,
+          "spec_aborts": null,
+          "sp_single_fiber_unbounded": null,
+          "llvm_phaseb_warm_ratio": null,
+          "llvm_phaseb_warm_ms": null,
+          "llvm_phaseb_warm_native_ms": null,
+          "backend_failures": {
+            "llvm_phaseb": {
+              "status": "unsupported-canonical-gap",
+              "reason": "CANONICAL_COMPILE_UNSUPPORTED stage=pipeline reason=Main: opt: [strict-fusion:module.v:goEdges:0.body.alt1.alt0.alt0.alt0.lne.v:exit:0.body.alt1.alt0.alt0.lne-body.lne.v:go2:0] closure free variable out of scope: v:exit1:0; opt: [strict-fusion:module.v:$wrelaxAll:0.body.alt1.alt0.alt0.let-body.alt0.lne-body.lne-body.lne.v:go2:0] closure free variable out of scope: v:exit:0; opt: [strict-fusion:module.v:solve:0.body.alt1.alt0.let-body.let-body.lne.v:go1:0.body.alt0.alt0.alt0.alt0.alt0.lne.v:fail:0.body.lne-body.lne.v:go2:0] closure free variable out of scope: v:exit:0; opt: [strict-fusion:module.v:solve:0.body.alt1.alt0.let-body.let-body.lne.v:go1:0.body.alt0.alt0.alt0.alt0.alt0.lne-body.lne-body.lne.v:go2:1] closure free variable out of scope: v:exit:1; opt: [strict-fusion:module.v:solve:0.body.alt1.alt0.let-body.let-body.lne-body.lne.v:$sgo:0.body.alt0.alt0.alt0.alt0.alt0.alt0.alt0.lne.v:fail:1.body.lne-body.lne.v:go2:2] closure free variable out of scope: v:exit:2; opt: [strict-fusion:module.v:solve:0.body.alt1.alt0.let-body.let-body.lne-body.lne.v:$sgo:0.body.alt0.alt0.alt0.alt0.alt0.alt0.alt0.lne-body.lne-body.lne.v:go2:3] closure free variable out of scope: v:exit:3 "
+            },
+            "wasmgc_wasmtime47": {
+              "status": "unsupported-canonical-gap",
+              "reason": "CANONICAL_COMPILE_UNSUPPORTED stage=pipeline reason=Main: opt: [strict-fusion:module.v:goEdges:0.body.alt1.alt0.alt0.alt0.lne.v:exit:0.body.alt1.alt0.alt0.lne-body.lne.v:go2:0] closure free variable out of scope: v:exit1:0; opt: [strict-fusion:module.v:$wrelaxAll:0.body.alt1.alt0.alt0.let-body.alt0.lne-body.lne-body.lne.v:go2:0] closure free variable out of scope: v:exit:0; opt: [strict-fusion:module.v:solve:0.body.alt1.alt0.let-body.let-body.lne.v:go1:0.body.alt0.alt0.alt0.alt0.alt0.lne.v:fail:0.body.lne-body.lne.v:go2:0] closure free variable out of scope: v:exit:0; opt: [strict-fusion:module.v:solve:0.body.alt1.alt0.let-body.let-body.lne.v:go1:0.body.alt0.alt0.alt0.alt0.alt0.lne-body.lne-body.lne.v:go2:1] closure free variable out of scope: v:exit:1; opt: [strict-fusion:module.v:solve:0.body.alt1.alt0.let-body.let-body.lne-body.lne.v:$sgo:0.body.alt0.alt0.alt0.alt0.alt0.alt0.alt0.lne.v:fail:1.body.lne-body.lne.v:go2:2] closure free variable out of scope: v:exit:2; opt: [strict-fusion:module.v:solve:0.body.alt1.alt0.let-body.let-body.lne-body.lne.v:$sgo:0.body.alt0.alt0.alt0.alt0.alt0.alt0.alt0.lne-body.lne-body.lne.v:go2:3] closure free variable out of scope: v:exit:3 "
+            }
+          },
+          "llvm_phaseb_why_not": {
+            "status": "unsupported-canonical-gap",
+            "reason": "CANONICAL_COMPILE_UNSUPPORTED stage=pipeline reason=Main: opt: [strict-fusion:module.v:goEdges:0.body.alt1.alt0.alt0.alt0.lne.v:exit:0.body.alt1.alt0.alt0.lne-body.lne.v:go2:0] closure free variable out of scope: v:exit1:0; opt: [strict-fusion:module.v:$wrelaxAll:0.body.alt1.alt0.alt0.let-body.alt0.lne-body.lne-body.lne.v:go2:0] closure free variable out of scope: v:exit:0; opt: [strict-fusion:module.v:solve:0.body.alt1.alt0.let-body.let-body.lne.v:go1:0.body.alt0.alt0.alt0.alt0.alt0.lne.v:fail:0.body.lne-body.lne.v:go2:0] closure free variable out of scope: v:exit:0; opt: [strict-fusion:module.v:solve:0.body.alt1.alt0.let-body.let-body.lne.v:go1:0.body.alt0.alt0.alt0.alt0.alt0.lne-body.lne-body.lne.v:go2:1] closure free variable out of scope: v:exit:1; opt: [strict-fusion:module.v:solve:0.body.alt1.alt0.let-body.let-body.lne-body.lne.v:$sgo:0.body.alt0.alt0.alt0.alt0.alt0.alt0.alt0.lne.v:fail:1.body.lne-body.lne.v:go2:2] closure free variable out of scope: v:exit:2; opt: [strict-fusion:module.v:solve:0.body.alt1.alt0.let-body.let-body.lne-body.lne.v:$sgo:0.body.alt0.alt0.alt0.alt0.alt0.alt0.alt0.lne-body.lne-body.lne.v:go2:3] closure free variable out of scope: v:exit:3 "
+          },
+          "wasmgc_wasmtime47_warm_ratio": null,
+          "wasmgc_wasmtime47_warm_ms": null,
+          "wasmgc_wasmtime47_warm_native_ms": null,
+          "wasmgc_wasmtime47_why_not": {
+            "status": "unsupported-canonical-gap",
+            "reason": "CANONICAL_COMPILE_UNSUPPORTED stage=pipeline reason=Main: opt: [strict-fusion:module.v:goEdges:0.body.alt1.alt0.alt0.alt0.lne.v:exit:0.body.alt1.alt0.alt0.lne-body.lne.v:go2:0] closure free variable out of scope: v:exit1:0; opt: [strict-fusion:module.v:$wrelaxAll:0.body.alt1.alt0.alt0.let-body.alt0.lne-body.lne-body.lne.v:go2:0] closure free variable out of scope: v:exit:0; opt: [strict-fusion:module.v:solve:0.body.alt1.alt0.let-body.let-body.lne.v:go1:0.body.alt0.alt0.alt0.alt0.alt0.lne.v:fail:0.body.lne-body.lne.v:go2:0] closure free variable out of scope: v:exit:0; opt: [strict-fusion:module.v:solve:0.body.alt1.alt0.let-body.let-body.lne.v:go1:0.body.alt0.alt0.alt0.alt0.alt0.lne-body.lne-body.lne.v:go2:1] closure free variable out of scope: v:exit:1; opt: [strict-fusion:module.v:solve:0.body.alt1.alt0.let-body.let-body.lne-body.lne.v:$sgo:0.body.alt0.alt0.alt0.alt0.alt0.alt0.alt0.lne.v:fail:1.body.lne-body.lne.v:go2:2] closure free variable out of scope: v:exit:2; opt: [strict-fusion:module.v:solve:0.body.alt1.alt0.let-body.let-body.lne-body.lne.v:$sgo:0.body.alt0.alt0.alt0.alt0.alt0.alt0.alt0.lne-body.lne-body.lne.v:go2:3] closure free variable out of scope: v:exit:3 "
+          }
+        },
+        "stm-orderbook-p99:default": {
+          "native_warm_ms": null,
+          "jvm_warm_ms": null,
+          "warm_ratio": null,
+          "log10_warm_ratio": null,
+          "native_cold_ms": null,
+          "jvm_cold_ms": null,
+          "cold_ratio": null,
+          "ci_lo": null,
+          "ci_hi": null,
+          "warm_ci_lo": null,
+          "warm_ci_hi": null,
+          "cold_ci_lo": null,
+          "cold_ci_hi": null,
+          "max_loadavg_1m": null,
+          "noisy_host": false,
+          "alloc_bytes": null,
+          "spec_attempts": null,
+          "spec_successes": null,
+          "spec_aborts": null,
+          "sp_single_fiber_unbounded": null,
+          "llvm_phaseb_warm_ratio": null,
+          "llvm_phaseb_warm_ms": null,
+          "llvm_phaseb_warm_native_ms": null,
+          "backend_failures": {
+            "llvm_phaseb": {
+              "status": "unsupported-canonical-gap",
+              "reason": "CANONICAL_COMPILE_UNSUPPORTED stage=link reason=link lint failed: [module.v:main1.body.charge.alt0.alt0.let-body.alt0.alt1.alt0.let.v:txt:0.body.charge.let-body.let-body.let.v:txt_main1_sat:3.body.charge.let.v:txt_main1_sat:4.single-entry.alt0] unknown tycon: t:Integer [module.v:main1.body.charge.alt0.alt0.let-body.alt0.alt1.alt0.let.v:txt:0.body.charge.let-body.let-body.let-body.let-body.let.v:txt_main1_sat:7.body.charge.let.v:txt_main1_sat:8.single-entry.alt0] unknown tycon: t:Integer [module.v:main1.body.charge.alt0.alt0.let-body.alt0.alt1.alt0.let.v:txt:0.body.charge.let-body.let-body.let-body.let-body.let-body.let-body.let.v:txt_main1_sat:11.body.charge.let.v:txt_main1_sat:12.single-entry.alt0] unknown tycon: t:Integer "
+            },
+            "wasmgc_wasmtime47": {
+              "status": "unsupported-canonical-gap",
+              "reason": "CANONICAL_COMPILE_UNSUPPORTED stage=link reason=link lint failed: [module.v:main1.body.charge.alt0.alt0.let-body.alt0.alt1.alt0.let.v:txt:0.body.charge.let-body.let-body.let.v:txt_main1_sat:3.body.charge.let.v:txt_main1_sat:4.single-entry.alt0] unknown tycon: t:Integer [module.v:main1.body.charge.alt0.alt0.let-body.alt0.alt1.alt0.let.v:txt:0.body.charge.let-body.let-body.let-body.let-body.let.v:txt_main1_sat:7.body.charge.let.v:txt_main1_sat:8.single-entry.alt0] unknown tycon: t:Integer [module.v:main1.body.charge.alt0.alt0.let-body.alt0.alt1.alt0.let.v:txt:0.body.charge.let-body.let-body.let-body.let-body.let-body.let-body.let.v:txt_main1_sat:11.body.charge.let.v:txt_main1_sat:12.single-entry.alt0] unknown tycon: t:Integer "
+            }
+          },
+          "llvm_phaseb_why_not": {
+            "status": "unsupported-canonical-gap",
+            "reason": "CANONICAL_COMPILE_UNSUPPORTED stage=link reason=link lint failed: [module.v:main1.body.charge.alt0.alt0.let-body.alt0.alt1.alt0.let.v:txt:0.body.charge.let-body.let-body.let.v:txt_main1_sat:3.body.charge.let.v:txt_main1_sat:4.single-entry.alt0] unknown tycon: t:Integer [module.v:main1.body.charge.alt0.alt0.let-body.alt0.alt1.alt0.let.v:txt:0.body.charge.let-body.let-body.let-body.let-body.let.v:txt_main1_sat:7.body.charge.let.v:txt_main1_sat:8.single-entry.alt0] unknown tycon: t:Integer [module.v:main1.body.charge.alt0.alt0.let-body.alt0.alt1.alt0.let.v:txt:0.body.charge.let-body.let-body.let-body.let-body.let-body.let-body.let.v:txt_main1_sat:11.body.charge.let.v:txt_main1_sat:12.single-entry.alt0] unknown tycon: t:Integer "
+          },
+          "wasmgc_wasmtime47_warm_ratio": null,
+          "wasmgc_wasmtime47_warm_ms": null,
+          "wasmgc_wasmtime47_warm_native_ms": null,
+          "wasmgc_wasmtime47_why_not": {
+            "status": "unsupported-canonical-gap",
+            "reason": "CANONICAL_COMPILE_UNSUPPORTED stage=link reason=link lint failed: [module.v:main1.body.charge.alt0.alt0.let-body.alt0.alt1.alt0.let.v:txt:0.body.charge.let-body.let-body.let.v:txt_main1_sat:3.body.charge.let.v:txt_main1_sat:4.single-entry.alt0] unknown tycon: t:Integer [module.v:main1.body.charge.alt0.alt0.let-body.alt0.alt1.alt0.let.v:txt:0.body.charge.let-body.let-body.let-body.let-body.let.v:txt_main1_sat:7.body.charge.let.v:txt_main1_sat:8.single-entry.alt0] unknown tycon: t:Integer [module.v:main1.body.charge.alt0.alt0.let-body.alt0.alt1.alt0.let.v:txt:0.body.charge.let-body.let-body.let-body.let-body.let-body.let-body.let.v:txt_main1_sat:11.body.charge.let.v:txt_main1_sat:12.single-entry.alt0] unknown tycon: t:Integer "
+          }
+        },
+        "incremental-ast-transform:inline-let": {
+          "native_warm_ms": null,
+          "jvm_warm_ms": null,
+          "warm_ratio": null,
+          "log10_warm_ratio": null,
+          "native_cold_ms": null,
+          "jvm_cold_ms": null,
+          "cold_ratio": null,
+          "ci_lo": null,
+          "ci_hi": null,
+          "warm_ci_lo": null,
+          "warm_ci_hi": null,
+          "cold_ci_lo": null,
+          "cold_ci_hi": null,
+          "max_loadavg_1m": null,
+          "noisy_host": false,
+          "alloc_bytes": null,
+          "spec_attempts": null,
+          "spec_successes": null,
+          "spec_aborts": null,
+          "sp_single_fiber_unbounded": null,
+          "llvm_phaseb_warm_ratio": null,
+          "llvm_phaseb_warm_ms": null,
+          "llvm_phaseb_warm_native_ms": null,
+          "backend_failures": {
+            "llvm_phaseb": {
+              "status": "unsupported-canonical-gap",
+              "reason": "CANONICAL_COMPILE_UNSUPPORTED stage=emit-target reason=MstgToLlvmBitcode: $w$sreadNumber2 needs the pinned read-Int shape; got args=[AstVar (AstIdent {identEntity = BindingEntity, identUnit = Just \"ghc-internal\", identModule = Just \"GHC.Internal.Read\", identNamespace = \"v\", identName = \"$fReadInt2\", identParent = Nothing, identOrdinal = Nothing}),AstVar (AstIdent {identEntity = BindingEntity, identUnit = Just \"main\", identModule = Just \"Tier5Util\", identNamespace = \"v\", identName = \"minPrec\", identParent = Nothing, identOrdinal = Nothing}),AstVar (AstIdent {identEntity = BindingEntity, identUnit = Just \"ghc-internal\", identModule = Just \"GHC.Internal.Text.ParserCombinators.ReadP\", identNamespace = \"v\", identName = \"$fApplicativeP_$cpure\", identParent = Nothing, identOrdinal = Nothing})]"
+            },
+            "wasmgc_wasmtime47": {
+              "status": "unsupported-canonical-gap",
+              "reason": "CANONICAL_COMPILE_UNSUPPORTED stage=emit-target reason=refuse-wasmgc: unsupported representation spelling: lifted"
+            }
+          },
+          "llvm_phaseb_why_not": {
+            "status": "unsupported-canonical-gap",
+            "reason": "CANONICAL_COMPILE_UNSUPPORTED stage=emit-target reason=MstgToLlvmBitcode: $w$sreadNumber2 needs the pinned read-Int shape; got args=[AstVar (AstIdent {identEntity = BindingEntity, identUnit = Just \"ghc-internal\", identModule = Just \"GHC.Internal.Read\", identNamespace = \"v\", identName = \"$fReadInt2\", identParent = Nothing, identOrdinal = Nothing}),AstVar (AstIdent {identEntity = BindingEntity, identUnit = Just \"main\", identModule = Just \"Tier5Util\", identNamespace = \"v\", identName = \"minPrec\", identParent = Nothing, identOrdinal = Nothing}),AstVar (AstIdent {identEntity = BindingEntity, identUnit = Just \"ghc-internal\", identModule = Just \"GHC.Internal.Text.ParserCombinators.ReadP\", identNamespace = \"v\", identName = \"$fApplicativeP_$cpure\", identParent = Nothing, identOrdinal = Nothing})]"
+          },
+          "wasmgc_wasmtime47_warm_ratio": null,
+          "wasmgc_wasmtime47_warm_ms": null,
+          "wasmgc_wasmtime47_warm_native_ms": null,
+          "wasmgc_wasmtime47_why_not": {
+            "status": "unsupported-canonical-gap",
+            "reason": "CANONICAL_COMPILE_UNSUPPORTED stage=emit-target reason=refuse-wasmgc: unsupported representation spelling: lifted"
+          }
+        },
+        "compile-module-graph:default": {
+          "native_warm_ms": null,
+          "jvm_warm_ms": null,
+          "warm_ratio": null,
+          "log10_warm_ratio": null,
+          "native_cold_ms": null,
+          "jvm_cold_ms": null,
+          "cold_ratio": null,
+          "ci_lo": null,
+          "ci_hi": null,
+          "warm_ci_lo": null,
+          "warm_ci_hi": null,
+          "cold_ci_lo": null,
+          "cold_ci_hi": null,
+          "max_loadavg_1m": null,
+          "noisy_host": false,
+          "alloc_bytes": null,
+          "spec_attempts": null,
+          "spec_successes": null,
+          "spec_aborts": null,
+          "sp_single_fiber_unbounded": null,
+          "llvm_phaseb_warm_ratio": null,
+          "llvm_phaseb_warm_ms": null,
+          "llvm_phaseb_warm_native_ms": null,
+          "backend_failures": {
+            "llvm_phaseb": {
+              "status": "unsupported-canonical-gap",
+              "reason": "CANONICAL_COMPILE_UNSUPPORTED stage=suite35: non-Haskell generator spec (generate_modules.py): no canonical .hs entry point for the .hs -> StgToMstg -> MstgOpt -> Target pipeline"
+            },
+            "wasmgc_wasmtime47": {
+              "status": "unsupported-canonical-gap",
+              "reason": "CANONICAL_COMPILE_UNSUPPORTED stage=suite35: non-Haskell generator spec (generate_modules.py): no canonical .hs entry point for the .hs -> StgToMstg -> MstgOpt -> Target pipeline"
+            }
+          },
+          "llvm_phaseb_why_not": {
+            "status": "unsupported-canonical-gap",
+            "reason": "CANONICAL_COMPILE_UNSUPPORTED stage=suite35: non-Haskell generator spec (generate_modules.py): no canonical .hs entry point for the .hs -> StgToMstg -> MstgOpt -> Target pipeline"
+          },
+          "wasmgc_wasmtime47_warm_ratio": null,
+          "wasmgc_wasmtime47_warm_ms": null,
+          "wasmgc_wasmtime47_warm_native_ms": null,
+          "wasmgc_wasmtime47_why_not": {
+            "status": "unsupported-canonical-gap",
+            "reason": "CANONICAL_COMPILE_UNSUPPORTED stage=suite35: non-Haskell generator spec (generate_modules.py): no canonical .hs entry point for the .hs -> StgToMstg -> MstgOpt -> Target pipeline"
+          }
+        },
+        "self-compile-hello:backend": {
+          "native_warm_ms": null,
+          "jvm_warm_ms": null,
+          "warm_ratio": null,
+          "log10_warm_ratio": null,
+          "native_cold_ms": null,
+          "jvm_cold_ms": null,
+          "cold_ratio": null,
+          "ci_lo": null,
+          "ci_hi": null,
+          "warm_ci_lo": null,
+          "warm_ci_hi": null,
+          "cold_ci_lo": null,
+          "cold_ci_hi": null,
+          "max_loadavg_1m": null,
+          "noisy_host": false,
+          "alloc_bytes": null,
+          "spec_attempts": null,
+          "spec_successes": null,
+          "spec_aborts": null,
+          "sp_single_fiber_unbounded": null,
+          "llvm_phaseb_warm_ratio": null,
+          "llvm_phaseb_warm_ms": null,
+          "llvm_phaseb_warm_native_ms": null,
+          "backend_failures": {
+            "llvm_phaseb": {
+              "status": "target-execute-failed",
+              "reason": "cannot read metrics sidecars: [Errno 2] No such file or directory: '/tmp/nix-shell.C27VPB/canonical-multibackend-suite35-27yrnfbl/tier4/self-compile-hello/backend/llvm-pb/native-metrics.txt'"
+            },
+            "wasmgc_wasmtime47": {
+              "status": "unsupported-canonical-gap",
+              "reason": "CANONICAL_COMPILE_UNSUPPORTED stage=emit-target reason=refuse-wasmgc: tycon names undeclared constructor: MstgIdent {miUnit = Just \"ghc-internal\", miModule = Just \"GHC.Internal.Types\", miNamespace = \"d\", miName = \"False\", miParent = Nothing, miOrdinal = Nothing}"
+            }
+          },
+          "llvm_phaseb_why_not": {
+            "status": "target-execute-failed",
+            "reason": "cannot read metrics sidecars: [Errno 2] No such file or directory: '/tmp/nix-shell.C27VPB/canonical-multibackend-suite35-27yrnfbl/tier4/self-compile-hello/backend/llvm-pb/native-metrics.txt'"
+          },
+          "wasmgc_wasmtime47_warm_ratio": null,
+          "wasmgc_wasmtime47_warm_ms": null,
+          "wasmgc_wasmtime47_warm_native_ms": null,
+          "wasmgc_wasmtime47_why_not": {
+            "status": "unsupported-canonical-gap",
+            "reason": "CANONICAL_COMPILE_UNSUPPORTED stage=emit-target reason=refuse-wasmgc: tycon names undeclared constructor: MstgIdent {miUnit = Just \"ghc-internal\", miModule = Just \"GHC.Internal.Types\", miNamespace = \"d\", miName = \"False\", miParent = Nothing, miOrdinal = Nothing}"
+          }
         }
       },
       "graalvm_warm": {
@@ -101917,8 +103619,8 @@
         "paired_cells": 14,
         "resolved_cells": 14,
         "total_cells": 39,
-        "geomean_ratio": 1.4305026954810058,
-        "log10_geomean_ratio": 0.15548868047852296,
+        "geomean_ratio": 1.4305026954810056,
+        "log10_geomean_ratio": 0.1554886804785229,
         "median_ratio": 1.8919250284069558,
         "min_ratio": 0.32548179871520344,
         "max_ratio": 9.428508604767071
@@ -101953,8 +103655,40 @@
             "source": "/tmp/d3-cmb/llvm-ingest.json",
             "verdict": "accept",
             "reason": "INV-TEST-004: canonical-hs-pipeline provenance verified for 14 cell(s)"
+          },
+          {
+            "source": "/tmp/d3-cmb/d3-cmb-suite35.json",
+            "verdict": "accept",
+            "reason": "INV-TEST-004: canonical-hs-pipeline provenance verified for 14 cell(s)"
+          }
+        ],
+        "wasmgc_wasmtime47": [
+          {
+            "source": "/tmp/d3-cmb/d3-cmb-suite35.json",
+            "verdict": "accept",
+            "reason": "INV-TEST-004: canonical-hs-pipeline provenance verified for 14 cell(s)"
           }
         ]
+      },
+      "wasmgc_wasmtime47_warm": {
+        "paired_cells": 0,
+        "resolved_cells": 0,
+        "total_cells": 39,
+        "geomean_ratio": null,
+        "log10_geomean_ratio": null,
+        "median_ratio": null,
+        "min_ratio": null,
+        "max_ratio": null
+      },
+      "wasmgc_wasmtime47_cold": {
+        "paired_cells": 0,
+        "resolved_cells": 0,
+        "total_cells": 39,
+        "geomean_ratio": null,
+        "log10_geomean_ratio": null,
+        "median_ratio": null,
+        "min_ratio": null,
+        "max_ratio": null
       }
     }
   ],
