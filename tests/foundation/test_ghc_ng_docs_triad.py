@@ -260,6 +260,17 @@ class TestGhcNgDocsTriad(unittest.TestCase):
             self.assertIn("2026-11-29-post-wave43-darwin3", html_1)
             self.assertIn("darwin-3", html_1)
 
+            # Pass-4 editorial polish regressions: clickable footnotes, natural links, zero process jargon
+            self.assertIn('class="footnotes-block"', html_1)
+            self.assertIn('class="fn-ref"', html_1)
+            self.assertIn('class="fn-back"', html_1)
+            self.assertIn('class="doc-link"', html_1)
+            jargon = re.findall(
+                r"(?:\bINV-[A-Z]+-\d+\b|\bWO-[A-Z0-9-]+\b|\bBatch\s+\d+\b|\bSlot\s+\d+\b|\bLane\s+\d+\b|\bGoal\s+\d{4}\b)",
+                visible,
+            )
+            self.assertEqual(jargon, [], f"process jargon leaked into reader-facing HTML: {jargon}")
+
 
 if __name__ == "__main__":
     unittest.main()

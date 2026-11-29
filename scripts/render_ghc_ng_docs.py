@@ -49,6 +49,9 @@ VALID_STATUSES: frozenset[str] = frozenset(
 )
 
 _SRC_TOKEN_RE = re.compile(r"`src:([^`\s]+)`")
+_MD_LINK_RE = re.compile(r"\[([^\]]+)\]\(([^)\s]+)\)")
+_FN_DEF_RE = re.compile(r"^\[\^([A-Za-z0-9_-]+)\]:\s*(.+)$")
+_FN_REF_RE = re.compile(r"\[\^([A-Za-z0-9_-]+)\]")
 _DATA_SRC_RE = re.compile(r'data-src-path="([^"]+)"')
 _BANNED_CSS_RE = re.compile(
     r"(?:linear-gradient|radial-gradient|backdrop-filter)", re.IGNORECASE
@@ -63,6 +66,9 @@ _EXT_LINK_RE = re.compile(
     re.IGNORECASE,
 )
 _BARE_BAD_CELL_RE = re.compile(r"<td\b[^>]*>\s*(?:NaN|undefined|None)\s*</td>")
+_PROCESS_JARGON_RE = re.compile(
+    r"(?:\bINV-[A-Z]+-\d+\b|\bWO-[A-Z0-9-]+\b|\bBatch\s+\d+\b|\bSlot\s+\d+\b|\bLane\s+\d+\b|\bGoal\s+\d{4}\b)"
+)
 
 
 def _esc(s: Any) -> str:
@@ -158,8 +164,8 @@ def _svg_north_star_radar() -> str:
             9.5,
             "[Verified Capability]",
             "Hermetic IO-free PureTH (zero iserv, PureThImpurityGate), Loader.check "
-            "sandbox (ADR-0012/0031), post-TNTC XOM/PAC/BTI, .pkg-cas v2 SLSA + K-of-N "
-            "quorum, Nix-flake & iohk-nix native libs (INV-FFI-004).",
+            "sandbox, post-TNTC XOM/PAC/BTI, .pkg-cas v2 SLSA + K-of-N "
+            "quorum, and pinned Nix-flake & iohk-nix native libraries.",
             -8.0,
             14.0,
             "end",
@@ -258,7 +264,7 @@ def _svg_north_star_radar() -> str:
         y_cur += 52
 
     return f"""<figure class="diagram-card">
-  <figcaption class="diagram-caption">Figure 0.0 — Seven-Axis North Star Capability &amp; Measured-Evidence Profile: <code>stock</code> (<code>ghc-9.14</code> + HLS) vs. <code>stable-ghc-ng-9.14</code> (<code>ghc-ng</code>) (0–10 rubric, <strong>outward = better</strong> per <code>INV-TEST-002</code>; hover vertices for ground-truth receipts &amp; caveats)</figcaption>
+  <figcaption class="diagram-caption">Figure 0.0 — Seven-Axis Capability &amp; Measured-Evidence Profile: <code>stock</code> (<code>ghc-9.14</code> + HLS) vs. <code>stable-ghc-ng-9.14</code> (<code>ghc-ng</code>) (0–10 rubric, <strong>outward = better</strong>; hover vertices for details)</figcaption>
   <svg class="arch-svg" viewBox="0 0 960 452" role="img" aria-label="Seven-axis North Star radar diagram comparing Stock GHC 9.14 plus HLS against ghc-ng (outward is better)">
     <rect x="12" y="12" width="936" height="428" rx="8" fill="var(--bg-subtle)" stroke="var(--border-hairline)"/>
 
@@ -284,8 +290,8 @@ def _svg_north_star_radar() -> str:
     {"".join(labels_svg)}
 
     <!-- Right-side evidence rubric -->
-    <text x="502" y="36" font-size="12" font-weight="700" fill="var(--text-primary)">GROUND-TRUTH EVIDENCE RUBRIC (INV-TEST-002)</text>
-    <text x="502" y="54" font-size="10" fill="var(--text-muted)">Separates measured receipts, verified capabilities, and queued benchmarks honestly.</text>
+    <text x="502" y="36" font-size="12" font-weight="700" fill="var(--text-primary)">EVIDENCE RUBRIC (MEASURED VS. ARCHITECTURAL)</text>
+    <text x="502" y="54" font-size="10" fill="var(--text-muted)">Separates measured receipts, verified capabilities, and queued benchmarks.</text>
     {"".join(panel_items)}
   </svg>
 </figure>"""
@@ -336,7 +342,7 @@ def _svg_lineage_concentric() -> str:
 
     <!-- Innermost Layer: stock (unmodified upstream ghc-9.14) -->
     <rect x="74" y="212" width="812" height="136" rx="8" fill="var(--bg-subtle)" stroke="var(--border-strong)" stroke-width="1.6"/>
-    <text x="90" y="236" font-size="11.5" font-weight="700" fill="var(--text-primary)">INNERMOST CORE — stock (unmodified upstream ghc-9.14): Normative Differential Oracle (INV-TEST-001)</text>
+    <text x="90" y="236" font-size="11.5" font-weight="700" fill="var(--text-primary)">INNERMOST CORE — stock (unmodified upstream ghc-9.14): Normative Differential Oracle</text>
     <text x="90" y="253" font-size="9.8" fill="var(--text-muted)">Baseline Haskell 9.14 semantics, upstream testsuite/ (10,796 tests), and native benchmark denominator</text>
 
     <rect x="90" y="268" width="122" height="62" rx="5" fill="var(--bg-surface)" stroke="var(--border-strong)"/>
@@ -632,7 +638,7 @@ def _svg_jvm_fiber_thunk() -> str:
 
     <!-- Left panel: Explicit Fiber Stack -->
     <rect x="12" y="12" width="300" height="272" rx="8" fill="var(--bg-subtle)" stroke="var(--accent-prod)" stroke-width="1.3"/>
-    <text x="162" y="34" text-anchor="middle" font-size="11.5" font-weight="700" fill="var(--accent-prod)">Explicit Fiber Stack (INV-STACK-001..005)</text>
+    <text x="162" y="34" text-anchor="middle" font-size="11.5" font-weight="700" fill="var(--accent-prod)">Explicit Fiber Stack (Non-Load-Bearing Java Stack)</text>
 
     <rect x="30" y="48" width="264" height="36" rx="5" fill="var(--bg-surface)" stroke="var(--border-strong)"/>
     <text x="162" y="64" text-anchor="middle" font-size="10.2" font-weight="600" fill="var(--text-primary)">$jvmDirect (&lt;=1024) / Fiber (24/256/640)</text>
@@ -691,7 +697,7 @@ def _svg_jvm_fiber_thunk() -> str:
     <rect x="646" y="210" width="284" height="60" rx="6" fill="var(--bg-surface)" stroke="var(--accent-engine)"/>
     <text x="788" y="230" text-anchor="middle" font-size="10.5" font-weight="700" fill="var(--text-primary)">JDK 25 FFM (NativeBootstrap / Segment)</text>
     <text x="788" y="246" text-anchor="middle" font-size="9.5" fill="var(--text-secondary)">Owner/lifetime checked, 0 JNI / 0 Unsafe</text>
-    <text x="788" y="260" text-anchor="middle" font-size="9.5" fill="var(--text-muted)">Nix-flake &amp; iohk-nix crypto only (INV-FFI-004)</text>
+    <text x="788" y="260" text-anchor="middle" font-size="9.5" fill="var(--text-muted)">Pinned Nix-flake &amp; iohk-nix crypto libraries only</text>
   </svg>
 </figure>"""
 
@@ -700,18 +706,18 @@ SVG_DIAGRAMS: dict[str, tuple[str, str]] = {
     "lineage-concentric": (
         _svg_lineage_concentric(),
         "> **Figure 0.1 (Nested Source-Tree Lineage):**\n"
-        "> - **Innermost (`stock` / `ghc-9.14`):** Unmodified upstream GHC 9.14 (Frontend, Core, STG, Cmm, NCG/LLVM, Native C RTS; normative differential oracle `INV-TEST-001`).\n"
+        "> - **Innermost (`stock` / `ghc-9.14`):** Unmodified upstream GHC 9.14 (Frontend, Core, STG, Cmm, NCG/LLVM, Native C RTS; differential oracle).\n"
         "> - **Middle (`stock-stable-ghc` / `stable-haskell/ghc` `stable-ghc-9.14`):** Curated stability backports, cross-compilation & toolchain hygiene, release reliability without `ghc-ng` architectural divergence.\n"
         "> - **Outer (`stable-ghc-ng-9.14` / `ghc-ng`):** Resident `ghcd` (`--lsp`/`--dap`/`--mcp`), `NativeHsCpp` + `GreenCst`, `PureTH` (zero `iserv`), `DeclSCC` + two-tier CAS (`H_sig`/`H_sem`/`H_mstg`, `.pkg-cas` v1/v2, `-j1 == -j8`), Resumable IRs + `MSTG 3.0`/`MstgOpt`, JVM `.jar`/Fiber RTS, binary LLVM `.bc`/GOT, Direct Native Mach-O/ELF/PE (6 ISAs), CoreCLR 10 & WasmGC, and CCS+JFR causal profiling.",
     ),
     "north-star-radar": (
         _svg_north_star_radar(),
-        "> **Figure 0.0 (Seven-Axis North Star Radar — `stock` + HLS vs `ghc-ng`, `INV-TEST-002` rubric):**\n"
+        "> **Figure 0.0 (Seven-Axis Capability & Measured-Evidence Profile — `stock` + HLS vs `ghc-ng`, outward = better):**\n"
         "> 1. **Compile Time** `[Verified Arch + Boot-207]`: Zero `/tmp`, in-memory `NativeHsCpp`, binary LLVM `.bc` (zero `.ll` text), lazy `mmap` `.pkg-cas`, `DeclSCC` wave parallelism.\n"
         "> 2. **Runtime Speed** `[Measured]`: JVM Tier 1–3 warm geomean `1.46×` vs stock native (`0.72×` Tier 1 faster than native; GraalVM `1.47×`); NoFib norm `11.00×` still qualifying (`docs/reports/perf-history.json`); Phase-B `fastcc` LLVM SSA unlocks vectorization.\n"
         "> 3. **IDE / HLS Latency** `[Arch SLO | Bench Queued]`: Resident `ghcd --lsp` with `GreenCst` incremental chunks, `0 B` `.hie`/`hiedb` disk churn, `H_sig` firewall (P50 `< 2 ms` target); head-to-head `ghcd --lsp` vs upstream HLS latency benchmark queued in `TODO.md`.\n"
         "> 4. **Versatility** `[Verified Capability]`: Multi-backend `MSTG 3.0` & `CodeAtom` (JVM 25 Temurin/Graal, binary LLVM `.bc`, Direct Native 6 ISAs, CoreCLR 10, WasmGC) + cross-compilation + unified `ghcd` (`--lsp`/`--dap`/`--mcp`).\n"
-        "> 5. **Security** `[Verified Capability]`: Hermetic IO-free `PureTH` (zero `iserv`, `PureThImpurityGate`), `Loader.check` sandbox (`ADR-0012`/`ADR-0031`), post-`TNTC` `XOM`/`PAC`/`BTI`, `.pkg-cas` v2 SLSA + `K`-of-`N` quorum, Nix-flake & `iohk-nix` native libs (`INV-FFI-004`).\n"
+        "> 5. **Security** `[Verified Capability]`: Hermetic IO-free `PureTH` (zero `iserv`, `PureThImpurityGate`), `Loader.check` sandbox, post-`TNTC` `XOM`/`PAC`/`BTI`, `.pkg-cas` v2 SLSA + `K`-of-`N` quorum, pinned Nix-flake & `iohk-nix` native libraries.\n"
         "> 6. **Build Product Size & DCE** `[Measured + Verified]`: Declaration-level `DeclSCC` / `H_mstg` reachability DCE (`CodeAtom.linkReachable`, linking only reachable SCCs instead of whole modules), `6.06×` smaller `.bc` vs `.ll`, zero `-dynamic-too` 2× bloat, `.pkg-cas` Slice-17 trained-dict LZ77+Huffman compression.\n"
         "> 7. **Caching & Reproducibility** `[Measured + Verified]`: `DeclSCC` (`H_sig`/`H_sem`/`H_mstg`) incremental reuse on Boot-207 (`207/207` invariance, `0` `.hs-boot`), zero-copy `mmap` `.pkg-cas`, `-j1 == -j8` determinism, 4-layer `ArtifactABI` reuse.",
     ),
@@ -792,12 +798,14 @@ def _render_registry_html(entries: list[dict[str, Any]]) -> str:
     rows = []
     for e in entries:
         paths_html = " ".join(
-            f'<code class="src-ref" data-src-path="{_esc(p)}">{_esc(p)}</code>'
+            f'<a class="src-link" href="../../{_esc(p)}" data-src-path="{_esc(p)}"><code>{_esc(p)}</code></a>'
             for p in e["paths"]
         )
-        inv_html = " ".join(
-            f'<span class="inv-tag">{_esc(inv)}</span>'
-            for inv in e.get("invariants", [])
+        adr_tags = [
+            tag for tag in e.get("invariants", []) if str(tag).startswith("ADR-")
+        ]
+        adr_html = " ".join(
+            f'<span class="inv-tag">{_esc(tag)}</span>' for tag in adr_tags
         )
         search_blob = " ".join(
             [
@@ -808,7 +816,7 @@ def _render_registry_html(entries: list[dict[str, Any]]) -> str:
                 e["impact"],
                 e["status"],
                 " ".join(e["paths"]),
-                " ".join(e.get("invariants", [])),
+                " ".join(adr_tags),
             ]
         ).lower()
         rows.append(
@@ -820,14 +828,14 @@ def _render_registry_html(entries: list[dict[str, Any]]) -> str:
             f'<div class="feat-desc">{_esc(e["summary"])}</div>'
             f'<div class="feat-impact"><strong>Impact:</strong> {_esc(e["impact"])}</div></td>'
             f'<td class="col-paths"><div class="path-list">{paths_html}</div>'
-            f'<div class="inv-list">{inv_html}</div></td>'
+            f'{(f"<div class=inv-list>{adr_html}</div>" if adr_html else "")}</td>'
             f'<td class="col-status">{_status_badge_html(e["status"])}</td>'
             "</tr>"
         )
     return (
         '<div class="reg-controls" role="region" aria-label="Filter modifications registry">'
         '<input type="search" id="regSearch" class="reg-input" '
-        'placeholder="Search feature, module, invariant, or path..." aria-label="Search modifications registry"/>'
+        'placeholder="Search feature, module, subsystem, or path..." aria-label="Search modifications registry"/>'
         f'<select id="regSubsystem" class="reg-select" aria-label="Filter by subsystem">{"".join(sub_opts)}</select>'
         f'<select id="regStatus" class="reg-select" aria-label="Filter by status">{"".join(st_opts)}</select>'
         '<button type="button" id="regClear" class="reg-btn">Clear</button>'
@@ -836,7 +844,7 @@ def _render_registry_html(entries: list[dict[str, Any]]) -> str:
         '<div class="table-wrap"><table class="doc-table reg-table" id="regTable">'
         "<thead><tr>"
         "<th>ID &amp; Subsystem</th><th>Modification / Feature &amp; Impact</th>"
-        "<th>Verified Source Paths &amp; Invariants</th><th>Status</th>"
+        "<th>Source Modules &amp; Specs</th><th>Status</th>"
         "</tr></thead>"
         f"<tbody>{''.join(rows)}</tbody></table></div>"
     )
@@ -844,15 +852,14 @@ def _render_registry_html(entries: list[dict[str, Any]]) -> str:
 
 def _render_registry_md(entries: list[dict[str, Any]]) -> str:
     lines = [
-        "| ID | Subsystem | Feature | Summary & Impact | Verified Source Paths | Invariants | Status |",
-        "|---|---|---|---|---|---|---|",
+        "| ID | Subsystem | Feature | Summary & Impact | Source Modules | Status |",
+        "|---|---|---|---|---|---|",
     ]
     for e in entries:
         paths = ", ".join(f"`{p}`" for p in e["paths"])
-        invs = ", ".join(f"`{i}`" for i in e.get("invariants", []))
         desc = f"{e['summary']} **Impact:** {e['impact']}"
         lines.append(
-            f"| `{e['id']}` | {e['subsystem']} | **{e['feature']}** | {desc} | {paths} | {invs} | `{e['status']}` |"
+            f"| `{e['id']}` | {e['subsystem']} | **{e['feature']}** | {desc} | {paths} | `{e['status']}` |"
         )
     return "\n".join(lines)
 
@@ -890,7 +897,7 @@ def _render_live_perf_html(perf_data: dict[str, Any]) -> str:
     )
     return (
         '<div class="table-wrap"><table class="doc-table">'
-        "<thead><tr><th>Metric (INV-TEST-004 Same-Source .hs)</th>"
+        "<thead><tr><th>Metric (Same-Source .hs Benchmarks)</th>"
         "<th>Pre-Wave-1 Baseline</th><th>Latest Measured Wave</th></tr></thead>"
         f"<tbody>{body}</tbody></table></div>"
     )
@@ -910,7 +917,7 @@ def _render_live_perf_md(perf_data: dict[str, Any]) -> str:
     nf_t = latest.get("nofib_norm_summary") or {}
     nf_g = latest.get("graal_nofib_norm_summary") or {}
     lines = [
-        "| Metric (`INV-TEST-004` Same-Source `.hs`) | Pre-Wave-1 Baseline | Latest Measured Wave |",
+        "| Metric (Same-Source `.hs` Benchmarks) | Pre-Wave-1 Baseline | Latest Measured Wave |",
         "|---|---|---|",
         f"| Snapshot ID | `{base.get('id')}` | `{latest.get('id')}` |",
         f"| Paired Tier 1-3 Cells | {bs.get('paired_cells', 0)} | {ls.get('paired_cells', 0)} |",
@@ -938,14 +945,14 @@ def _render_live_jvm_jit_html(perf_data: dict[str, Any]) -> str:
         f"({nf_t.get('passed', 0)}/{nf_t.get('total', 0)}); "
         f"<strong>GraalVM 25:</strong> {_fmt_ratio(gw.get('geomean_ratio'))} Tier 1–3 warm geomean, "
         f"{_fmt_ratio(nf_g.get('geomean_ratio'))} NoFib norm ({nf_g.get('passed', 0)}/{nf_g.get('total', 0)}) "
-        f"(live from <code class=\"src-ref\" data-src-path=\"docs/reports/perf-history.json\">docs/reports/perf-history.json</code>, "
-        f"snapshot <code>{_esc(snap_id)}</code>, host <code>{_esc(host)}</code>)"
+        f"(snapshot <code>{_esc(snap_id)}</code>, host <code>{_esc(host)}</code>, "
+        f"<a class=\"doc-link\" href=\"../../docs/reports/perf-history.json\" data-src-path=\"docs/reports/perf-history.json\">perf-history.json</a>)"
     )
     rows = [
-        ("Physical Heap &amp; GC", "Custom generational copying/non-moving C RTS GC (<code>Hp</code> bump nursery)", "Host JVM GC (G1/ZGC/Generational) + RTS semantic reachability (<code>ADR-0019</code>)"),
+        ("Physical Heap &amp; GC", "Custom generational copying/non-moving C RTS GC (<code>Hp</code> bump nursery)", "Host JVM GC (G1/ZGC/Generational) + RTS semantic reachability"),
         ("Haskell Stack", "Heap-allocated <code>StgTSO</code> stack (<code>Sp</code>)", "Explicit <code>Fiber</code> stack + bounded <code>$jvmDirect</code> (<code>1024</code>) &amp; per-kind <code>Fiber</code> bounds (<code>24/256/640</code>)"),
-        ("Concurrency", "M:N green threads (<code>Capability</code> + <code>StgTSO</code>)", "M:N RTS <code>Fiber</code>s on <code>Capability</code>s (<code>INV-RTS-001</code>, zero <code>Thread.interrupt</code> semantics)"),
-        ("Native Interop", "Direct C ABI / <code>libffi</code>", "Standard JDK 25 FFM (<code>Linker</code>/<code>MemorySegment</code>) + Nix-flake libraries (<code>INV-FFI-004</code>)"),
+        ("Concurrency", "M:N green threads (<code>Capability</code> + <code>StgTSO</code>)", "M:N RTS <code>Fiber</code>s on <code>Capability</code>s (zero <code>Thread.interrupt</code> semantics)"),
+        ("Native Interop", "Direct C ABI / <code>libffi</code>", "Standard JDK 25 FFM (<code>Linker</code>/<code>MemorySegment</code>) + pinned Nix-flake libraries"),
         ("JIT Tier Comparison", "Ahead-of-time NCG (<code>-fasm</code>) / LLVM", jit_cell),
     ]
     body = "".join(
@@ -976,15 +983,15 @@ def _render_live_jvm_jit_md(perf_data: dict[str, Any]) -> str:
         f"({nf_t.get('passed', 0)}/{nf_t.get('total', 0)}); "
         f"**GraalVM 25:** `{_fmt_ratio(gw.get('geomean_ratio'))}` Tier 1–3 warm geomean, "
         f"`{_fmt_ratio(nf_g.get('geomean_ratio'))}` NoFib norm ({nf_g.get('passed', 0)}/{nf_g.get('total', 0)}) "
-        f"(live from `docs/reports/perf-history.json`, snapshot `{snap_id}`, host `{host}`)"
+        f"(snapshot `{snap_id}`, host `{host}`, `docs/reports/perf-history.json`)"
     )
     lines = [
         "| Dimension | Stock GHC 9.14 (Native Cmm/RTS) | `ghc-ng` JVM (`temurin-jar` / `graal-jar`) |",
         "|---|---|---|",
-        "| **Physical Heap & GC** | Custom generational copying/non-moving C RTS GC (`Hp` bump nursery) | Host JVM GC (G1/ZGC/Generational) + RTS semantic reachability (`ADR-0019`) |",
+        "| **Physical Heap & GC** | Custom generational copying/non-moving C RTS GC (`Hp` bump nursery) | Host JVM GC (G1/ZGC/Generational) + RTS semantic reachability |",
         "| **Haskell Stack** | Heap-allocated `StgTSO` stack (`Sp`) | Explicit `Fiber` stack + bounded `$jvmDirect` (`1024`) & per-kind `Fiber` bounds (`24/256/640`) |",
-        "| **Concurrency** | M:N green threads (`Capability` + `StgTSO`) | M:N RTS `Fiber`s on `Capability`s (`INV-RTS-001`, zero `Thread.interrupt` semantics) |",
-        "| **Native Interop** | Direct C ABI / `libffi` | Standard JDK 25 FFM (`Linker`/`MemorySegment`) + Nix-flake libraries (`INV-FFI-004`) |",
+        "| **Concurrency** | M:N green threads (`Capability` + `StgTSO`) | M:N RTS `Fiber`s on `Capability`s (zero `Thread.interrupt` semantics) |",
+        "| **Native Interop** | Direct C ABI / `libffi` | Standard JDK 25 FFM (`Linker`/`MemorySegment`) + pinned Nix-flake libraries |",
         f"| **JIT Tier Comparison** | Ahead-of-time NCG (`-fasm`) / LLVM | {jit_cell} |",
     ]
     return "\n".join(lines)
@@ -1014,6 +1021,12 @@ def _render_live_flag_sprawl_md(flag_data: dict[str, Any]) -> str:
     )
 
 
+def _clean_track_title(title: Any) -> str:
+    """Strip internal governance codes (e.g. INV-QUAL-001..007) from live track titles."""
+    cleaned = re.sub(r"\bINV-[A-Z]+-\d+(?:\.\.\d+)?\s*", "", str(title or ""))
+    return re.sub(r"\s{2,}", " ", cleaned).strip()
+
+
 def _render_live_tracks_html(tracks_data: dict[str, Any]) -> str:
     tracks = tracks_data.get("tracks") or []
     counts: dict[str, int] = {}
@@ -1032,7 +1045,7 @@ def _render_live_tracks_html(tracks_data: dict[str, Any]) -> str:
         rows.append(
             "<tr>"
             f"<td><code>{_esc(t.get('id'))}</code></td>"
-            f"<td>{_esc(t.get('title'))}</td>"
+            f"<td>{_esc(_clean_track_title(t.get('title')))}</td>"
             f'<td><span class="status-pill {cls}">{_esc(st)}</span></td>'
             f"<td>{eng}%</td>"
             f"<td>{prod}%</td>"
@@ -1043,7 +1056,7 @@ def _render_live_tracks_html(tracks_data: dict[str, Any]) -> str:
         for k, v in sorted(counts.items())
     )
     return (
-        f'<p class="track-totals"><strong>26 Total Tracks:</strong> {summary_pills}</p>'
+        f'<p class="track-totals"><strong>{len(tracks)} Total Tracks:</strong> {summary_pills}</p>'
         '<div class="table-wrap"><table class="doc-table">'
         "<thead><tr><th>Track ID</th><th>Title</th><th>Status</th>"
         "<th>Engine %</th><th>Prod %</th></tr></thead>"
@@ -1067,7 +1080,7 @@ def _render_live_tracks_md(tracks_data: dict[str, Any]) -> str:
     ]
     for t in non_done:
         lines.append(
-            f"| `{t.get('id')}` | {t.get('title')} | `{t.get('status')}` | {t.get('engine_pct', 0)}% | {t.get('prod_pct', 0)}% |"
+            f"| `{t.get('id')}` | {_clean_track_title(t.get('title'))} | `{t.get('status')}` | {t.get('engine_pct', 0)}% | {t.get('prod_pct', 0)}% |"
         )
     return "\n".join(lines)
 
@@ -1077,37 +1090,72 @@ def _render_live_tracks_md(tracks_data: dict[str, Any]) -> str:
 # ---------------------------------------------------------------------------
 
 
-def _inline_md_to_html(text: str) -> str:
-    # Extract code spans first so inner chars aren't transformed.
+def _inline_md_to_html(text: str, *, chapter_id: str = "") -> str:
+    # Extract code spans, links, and footnote refs first so inner chars aren't mangled.
     placeholders: list[str] = []
+
+    def _stash(html_snippet: str) -> str:
+        idx = len(placeholders)
+        placeholders.append(html_snippet)
+        return f"\x00PH{idx}\x00"
 
     def _code_repl(m: re.Match[str]) -> str:
         raw = m.group(1)
-        idx = len(placeholders)
         if raw.startswith("src:") and " " not in raw:
             p = raw[4:]
-            placeholders.append(
-                f'<code class="src-ref" data-src-path="{_esc(p)}">{_esc(p)}</code>'
+            return _stash(
+                f'<a class="src-link" href="../../{_esc(p)}" data-src-path="{_esc(p)}">'
+                f'<code class="src-ref">{_esc(p)}</code></a>'
             )
-        else:
-            placeholders.append(f"<code>{_esc(raw)}</code>")
-        return f"\x00CODE{idx}\x00"
+        return _stash(f"<code>{_esc(raw)}</code>")
+
+    def _link_repl(m: re.Match[str]) -> str:
+        label = m.group(1)
+        target = m.group(2)
+        if target.startswith(("http://", "https://", "#")):
+            return _stash(f'<a class="doc-link" href="{_esc(target)}">{_esc(label)}</a>')
+        return _stash(
+            f'<a class="doc-link" href="../../{_esc(target)}" '
+            f'data-src-path="{_esc(target)}">{_esc(label)}</a>'
+        )
+
+    def _fn_repl(m: re.Match[str]) -> str:
+        fid = m.group(1)
+        if not chapter_id:
+            return _stash(f'<sup class="fn-sup">[{_esc(fid)}]</sup>')
+        return _stash(
+            f'<sup class="fn-sup" id="{_esc(chapter_id)}-ref-{_esc(fid)}">'
+            f'<a class="fn-ref" href="#{_esc(chapter_id)}-fn-{_esc(fid)}">[{_esc(fid)}]</a></sup>'
+        )
 
     work = re.sub(r"`([^`]+)`", _code_repl, text)
+    work = _MD_LINK_RE.sub(_link_repl, work)
+    work = _FN_REF_RE.sub(_fn_repl, work)
     work = _esc(work)
     # Bold **...** then italic *...*
     work = re.sub(r"\*\*([^*]+)\*\*", r"<strong>\1</strong>", work)
     work = re.sub(r"(?<!\*)\*([^*]+)\*(?!\*)", r"<em>\1</em>", work)
     for idx, snippet in enumerate(placeholders):
-        work = work.replace(f"\x00CODE{idx}\x00", snippet)
+        work = work.replace(f"\x00PH{idx}\x00", snippet)
     return work
 
 
 def _md_to_html(
     md_text: str,
     directives_html: dict[str, str],
+    *,
+    chapter_id: str = "",
 ) -> str:
-    lines = md_text.splitlines()
+    raw_lines = md_text.splitlines()
+    lines: list[str] = []
+    footnotes: list[tuple[str, str]] = []
+    for ln in raw_lines:
+        fm = _FN_DEF_RE.match(ln.strip())
+        if fm:
+            footnotes.append((fm.group(1), fm.group(2)))
+        else:
+            lines.append(ln)
+
     out: list[str] = []
     i = 0
     n = len(lines)
@@ -1138,11 +1186,11 @@ def _md_to_html(
             continue
         # Headings ### / ####
         if stripped.startswith("#### "):
-            out.append(f"<h4>{_inline_md_to_html(stripped[5:].strip())}</h4>")
+            out.append(f"<h4>{_inline_md_to_html(stripped[5:].strip(), chapter_id=chapter_id)}</h4>")
             i += 1
             continue
         if stripped.startswith("### "):
-            out.append(f"<h3>{_inline_md_to_html(stripped[4:].strip())}</h3>")
+            out.append(f"<h3>{_inline_md_to_html(stripped[4:].strip(), chapter_id=chapter_id)}</h3>")
             i += 1
             continue
         # GFM Table
@@ -1157,10 +1205,14 @@ def _md_to_html(
                     [c.strip() for c in lines[i].strip().strip("|").split("|")]
                 )
                 i += 1
-            th = "".join(f"<th>{_inline_md_to_html(h)}</th>" for h in headers)
+            th = "".join(
+                f"<th>{_inline_md_to_html(h, chapter_id=chapter_id)}</th>" for h in headers
+            )
             trs = []
             for r in body_rows:
-                tds = "".join(f"<td>{_inline_md_to_html(c)}</td>" for c in r)
+                tds = "".join(
+                    f"<td>{_inline_md_to_html(c, chapter_id=chapter_id)}</td>" for c in r
+                )
                 trs.append(f"<tr>{tds}</tr>")
             out.append(
                 '<div class="table-wrap"><table class="doc-table">'
@@ -1173,7 +1225,7 @@ def _md_to_html(
             items: list[str] = []
             while i < n and lines[i].strip().startswith("- "):
                 items.append(
-                    f"<li>{_inline_md_to_html(lines[i].strip()[2:].strip())}</li>"
+                    f"<li>{_inline_md_to_html(lines[i].strip()[2:].strip(), chapter_id=chapter_id)}</li>"
                 )
                 i += 1
             out.append(f"<ul>{''.join(items)}</ul>")
@@ -1183,7 +1235,7 @@ def _md_to_html(
             items = []
             while i < n and re.match(r"^\d+\.\s+", lines[i].strip()):
                 item_txt = re.sub(r"^\d+\.\s+", "", lines[i].strip())
-                items.append(f"<li>{_inline_md_to_html(item_txt)}</li>")
+                items.append(f"<li>{_inline_md_to_html(item_txt, chapter_id=chapter_id)}</li>")
                 i += 1
             out.append(f"<ol>{''.join(items)}</ol>")
             continue
@@ -1204,20 +1256,52 @@ def _md_to_html(
                 break
             para_lines.append(nxt)
             i += 1
-        out.append(f"<p>{_inline_md_to_html(' '.join(para_lines))}</p>")
+        out.append(
+            f"<p>{_inline_md_to_html(' '.join(para_lines), chapter_id=chapter_id)}</p>"
+        )
+
+    if footnotes:
+        fn_items = []
+        for fid, ftext in footnotes:
+            rendered = _inline_md_to_html(ftext, chapter_id="")
+            back = (
+                f' <a class="fn-back" href="#{_esc(chapter_id)}-ref-{_esc(fid)}" '
+                f'aria-label="Back to reference {fid}">&#8617;</a>'
+                if chapter_id
+                else ""
+            )
+            fn_items.append(
+                f'<li id="{_esc(chapter_id)}-fn-{_esc(fid)}">{rendered}{back}</li>'
+            )
+        out.append(
+            '<aside class="footnotes-block" aria-label="Sources and footnotes">'
+            '<div class="fn-heading">Sources &amp; Footnotes</div>'
+            f'<ol class="fn-list">{"".join(fn_items)}</ol></aside>'
+        )
+
     return "\n".join(out)
 
 
-def _md_to_clean_md(md_text: str, directives_md: dict[str, str]) -> str:
+def _md_to_clean_md(
+    md_text: str,
+    directives_md: dict[str, str],
+    *,
+    chapter_id: str = "",
+) -> str:
     out_lines: list[str] = []
     for line in md_text.splitlines():
         stripped = line.strip()
         if stripped in directives_md:
             out_lines.append(directives_md[stripped])
-        else:
-            # Strip `src:` prefix cleanly in companion Markdown
-            cleaned = _SRC_TOKEN_RE.sub(r"`\1`", line)
-            out_lines.append(cleaned)
+            continue
+        cleaned = _SRC_TOKEN_RE.sub(r"`\1`", line)
+        if chapter_id:
+            fm = _FN_DEF_RE.match(cleaned.strip())
+            if fm:
+                cleaned = f"[^{chapter_id}-{fm.group(1)}]: {fm.group(2)}"
+            else:
+                cleaned = _FN_REF_RE.sub(rf"[^{chapter_id}-\1]", cleaned)
+        out_lines.append(cleaned)
     return "\n".join(out_lines)
 
 
@@ -1538,6 +1622,50 @@ code.src-ref {
 .kpi-val { font-size: 20px; font-weight: 700; color: var(--text-primary); }
 .kpi-lbl { font-size: 11.5px; color: var(--text-muted); }
 .track-totals { margin: 10px 0; }
+.doc-link {
+  color: var(--accent-prod);
+  text-decoration: none;
+  border-bottom: 1px dotted var(--border-strong);
+}
+.doc-link:hover { text-decoration: underline; }
+.src-link { text-decoration: none; }
+.src-link:hover code { border-color: var(--accent-prod); }
+.fn-sup { font-size: 0.72em; line-height: 0; margin-left: 1px; }
+.fn-ref {
+  color: var(--accent-prod);
+  text-decoration: none;
+  font-weight: 600;
+}
+.fn-ref:hover { text-decoration: underline; }
+.footnotes-block {
+  margin-top: 22px;
+  padding-top: 12px;
+  border-top: 1px solid var(--border-hairline);
+  font-size: 12.5px;
+  color: var(--text-secondary);
+}
+.fn-heading {
+  font-size: 11px;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+  color: var(--text-muted);
+  margin-bottom: 8px;
+}
+.fn-list {
+  margin: 0;
+  padding-left: 20px;
+}
+.fn-list li {
+  margin-bottom: 5px;
+  scroll-margin-top: 24px;
+}
+.fn-back {
+  color: var(--text-muted);
+  text-decoration: none;
+  margin-left: 4px;
+}
+.fn-back:hover { color: var(--accent-prod); }
 .manual-footer {
   margin-top: 28px;
   padding-top: 14px;
@@ -1717,13 +1845,17 @@ def build_manual(
 
         for m in _SRC_TOKEN_RE.finditer(raw_md):
             cited_paths.add(m.group(1))
+        for m in _MD_LINK_RE.finditer(raw_md):
+            target = m.group(2)
+            if not target.startswith(("http://", "https://", "#")):
+                cited_paths.add(target)
 
         toc_items.append(
             f'<li><a class="toc-link" href="#{_esc(cid)}">'
             f'<span class="toc-num">{num:02d}</span>'
             f"<span>{_esc(short_title)}</span></a></li>"
         )
-        body_html = _md_to_html(raw_md, directives_html)
+        body_html = _md_to_html(raw_md, directives_html, chapter_id=cid)
         chapter_sections_html.append(
             f'<section class="chapter-card" id="{_esc(cid)}">'
             f'<div class="chapter-kicker">Chapter {num}</div>'
@@ -1736,10 +1868,11 @@ def build_manual(
 
     chapter_sections_md.append("")
     for ch in chapters:
+        cid = str(ch["id"])
         num = int(ch["num"])
         title = str(ch["title"])
         raw_md = (manual_dir / str(ch["file"])).read_text(encoding="utf-8")
-        body_md = _md_to_clean_md(raw_md, directives_md)
+        body_md = _md_to_clean_md(raw_md, directives_md, chapter_id=cid)
         chapter_sections_md.append(f'<a id="chapter-{num}"></a>')
         chapter_sections_md.append(f"## Chapter {num} — {title}")
         chapter_sections_md.append("")
@@ -1853,8 +1986,14 @@ def verify_manual(
         errors.append("banned CSS token (gradient / backdrop-filter) found in HTML")
     if _EXT_LINK_RE.search(html_doc):
         errors.append("external HTTP(S) script/stylesheet link found in HTML")
-    if _BARE_BAD_CELL_RE.search(html_doc):
+    if _BARE_BAD_CELL_RE.search(visible_html):
         errors.append("bare NaN/undefined/None table cell found in HTML")
+    # Reader-facing prose & SVG labels must stay free of internal process jargon
+    jargon_hits = sorted(set(_PROCESS_JARGON_RE.findall(visible_html)))
+    if jargon_hits:
+        errors.append(
+            f"internal process jargon leaked into reader-facing HTML: {jargon_hits[:10]}"
+        )
 
     # 4. Inline SVG diagrams present
     for diag_id in SVG_DIAGRAMS:

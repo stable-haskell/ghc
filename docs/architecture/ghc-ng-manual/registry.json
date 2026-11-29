@@ -182,7 +182,7 @@
       "id": "MOD-013",
       "subsystem": "JVM Codegen & RTS",
       "feature": "Explicit Semantic Fiber Stack & Bounded Direct-Call Accelerators",
-      "summary": "Represents Update, Catch, Mask, Apply, Prompt/Capture, and Underflow frames on an explicit Haskell Fiber stack (INV-STACK-001..005), paired with bounded $direct/$sdirect/$jvmDirect accelerators (MAX_JVM_DIRECT_DEPTH=1024 in JvmDirectSupport, per-kind Fiber bounds 24/256/640, TAIL_BUDGET=24 in Capability).",
+      "summary": "Represents Update, Catch, Mask, Apply, Prompt/Capture, and Underflow frames on an explicit Haskell Fiber stack, paired with bounded $direct/$sdirect/$jvmDirect accelerators (MAX_JVM_DIRECT_DEPTH=1024 in JvmDirectSupport, per-kind Fiber bounds 24/256/640, TAIL_BUDGET=24 in Capability).",
       "impact": "Eliminates host StackOverflowError as Haskell stack overflow, preserves cloneMyStack#/delimited continuations, and delivers near-native C2/Graal JIT throughput.",
       "paths": [
         "jvm/rts/src/ghcjvm/rts/Fiber.java",
@@ -410,7 +410,7 @@
     {
       "id": "MOD-027",
       "subsystem": "Upstream Testsuite & Oracles",
-      "feature": "INV-TEST-004 Same-Source Benchmark Provenance & Anomaly Auditor (A1-A7)",
+      "feature": "Same-Source Benchmark Provenance & Anomaly Auditor (A1-A7)",
       "summary": "Enforces SHA-256 identical .hs source provenance, byte-identical stdout, seeded-input canary checks, and automated anomaly auditing (A1-A7) rejecting hand-coded target benchmark kernels from dashboard ingestion.",
       "impact": "Guarantees every head-to-head performance ratio compares genuine end-to-end compilation of the same Haskell source.",
       "paths": [
