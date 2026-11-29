@@ -70,6 +70,7 @@ import CodeAtom
   , mkAtom
   )
 import qualified Data.Map.Strict as Map
+import AArch64NcgMovOpt (movU64Words)
 import Data.Bits ((.&.), (.|.), shiftL, shiftR)
 import Data.Word (Word8, Word16, Word32, Word64)
 import GHC.Float (castDoubleToWord64, castWord32ToFloat)
@@ -194,14 +195,11 @@ emitMovU32 r n b
   | otherwise =
       Right (emitW (encMovk r ((n `shiftR` 16) .&. 0xFFFF) 1) (emitW (encMovz r (n .&. 0xFFFF) 0) b))
 
--- | Materialize an unsigned 64-bit immediate with @MOVZ@ + up to 3 @MOVK@.
+-- See Note [AArch64 NCG minimal MOVZ/MOVK materialization] in
+-- 'AArch64NcgMovOpt': the word-minimal sequence (dead zero-half-word
+-- @MOVK@ writes elided), so small literals cost 1 word, not 4.
 emitMovU64 :: Word8 -> Word64 -> Asm -> Asm
-emitMovU64 r v b0 =
-  let b1 = emitW (encMovz r (fromIntegral (v .&. 0xFFFF)) 0) b0
-      b2 = emitW (encMovk r (fromIntegral ((v `shiftR` 16) .&. 0xFFFF)) 1) b1
-      b3 = emitW (encMovk r (fromIntegral ((v `shiftR` 32) .&. 0xFFFF)) 2) b2
-      b4 = emitW (encMovk r (fromIntegral ((v `shiftR` 48) .&. 0xFFFF)) 3) b3
-   in b4
+emitMovU64 r v b = foldl (flip emitW) b (movU64Words r v)
 
 -- ------------------------------------------------------------ extra encoders
 -- | @AND Xd, Xn, Xm@ (shifted register, no shift).

@@ -102,6 +102,7 @@ library
     , LlvmProtoTable
     -- Native image helpers: Arm64 encoder, CAS hashing, GOT layout,
     -- Mach-O/ELF/PE emitters and verifiers.
+    , AArch64NcgMovOpt
     , Arm64MstgCodegen
     , GotImageSection
     , GotInfoLayout
