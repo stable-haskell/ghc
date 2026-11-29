@@ -1,6 +1,6 @@
 # GHC-JVM Project Dashboard
 
-HEAD `44a039569` - master - Generated 2026-11-29 02:21 UTC.
+HEAD `18d7d0427` - feat/lane64-gantt-pinch-zoom - Generated 2026-11-29 02:30 UTC.
 
 Sibling views: `perf-dashboard.html`, `estimation-dashboard.html`, `testsuite-pixel-normal.html`, `PERF-DASHBOARD.md`, `FLAG-SPRAWL-AUDIT.md`.
 
@@ -10,11 +10,11 @@ Sibling views: `perf-dashboard.html`, `estimation-dashboard.html`, `testsuite-pi
 - Upstream testsuite: 5,729/7,776 stock-passing (73.7%) on normal (-O0)
 - Island consolidation: 228 -> 15 dirs (98.6% retired)
 - TODO: 147 / 182 (80.8% [x]); flags: 126 permanent, 258 slated for retirement
-- Fleet: 228 commits / 24h; 26 worktrees tracked
+- Fleet: 227 commits / 24h; 26 worktrees tracked
 
 ## Commit Velocity (Hourly)
 
-Last 24h: 228 commits; 7d: 1073; 14d: 1329; 28d: 1916; 56d: 5415; Since 2026-08-20: 7,948 commits; peak 203/hr at 2026-09-21T20.
+Last 24h: 227 commits; 7d: 1073; 14d: 1329; 28d: 1916; 56d: 5415; Since 2026-08-20: 7,948 commits; peak 203/hr at 2026-09-21T20.
 
 
 ## Tracks (Engine % | Prod ghc and Corpus %)
@@ -112,7 +112,7 @@ Capacity and priority: P0 unblockers: 0 slices (0 IN_FLIGHT, 0 READY_PARALLEL); 
 
 ## Recent master Landings
 
-- `44a039569` 2026-11-29 11:21 [GEN] project-dashboard: Lane 63 Gantt idle-gap compression, DEP_GATED connectors, and estimation-accuracy SVG stars
+- `18d7d0427` 2026-11-29 11:21 [GEN] project-dashboard: Lane 63 Gantt idle-gap compression, DEP_GATED connectors, and estimation-accuracy SVG stars
 - `ef395496f` 2026-11-29 10:22 [MULTIBACKEND] Batch 76 Slot 7A (aot-warmup-ffi): FFI downcall/upcall warmup training in AotWarmupMain
 - `380db5877` 2026-11-29 10:25 [PIXEL] Batch 76 Slot 6 (ncg-armv6-32bit): ARMv6 hard-float image-writer depth + cross testsuite execution
 - `df3d3c563` 2026-11-29 10:16 [PIXEL] testsuite-pixel: JUnit ANSI control-byte sanitization for temurin-jar ingest
@@ -216,17 +216,17 @@ flowchart LR
     classDef doneC fill:#dcfce7,stroke:#16a34a,color:#166534
     classDef workC fill:#fef3c7,stroke:#d97706,color:#92400e
     class cas-declscc ccs-profiling pure-th zero-io-pkg-cas ghcd-daemon jvm-performance flagship-probes done-core-jvm-rts done-resumable-irs done-llvm-bitcode-got done-direct-native-images done-artifact-abi done-host-vm-ffi done-perf-provenance-auditor done-transcript-archiver ncg-image-writer-depth pkgcas-v2-distributed doneC
-    class ccs-profiling closed-loop-remediation flagship-apps jvm-performance mstg-multibackend stackage-conformance testsuite-pixel workC
+    class closed-loop-remediation mstg-multibackend stackage-conformance testsuite-pixel workC
 ```
 
 
 ## Estimated Timeline (Gantt)
 
-Est. makespan: 4.5h (done ~2026-11-29 06:50 UTC); total work: 12.3h; effective parallelism: 2.8x; model: 6 Local L/M, 1 Build Lock, 2 Remote -j8.
+Est. makespan: 4.5h (done ~2026-11-29 06:59 UTC); total work: 12.3h; effective parallelism: 2.8x; model: 6 Local L/M, 1 Build Lock, 2 Remote -j8.
 
 Estimate calibration: 0.67x median actual/est over 176 samples (MAE 21.1m); calibrated ETA ~3.0h.
 
-- mstg-multibackend/mb-dotnet: -1h14m -> +0h05m on Local-1 [P1 M 19m (raw 30m · M 0.64x)]
+- mstg-multibackend/mb-dotnet: -1h24m -> +0h05m on Local-1 [P1 M 19m (raw 30m · M 0.64x)]
 - testsuite-pixel/pixel-triage: +0h00m -> +0h19m on Local-2 [P1 M 19m (raw 30m · M 0.64x)]
 - closed-loop-remediation/rem-p2-perf-sub2x: +0h00m -> +0h26m on Local-3 [P2 M 26m (raw 40m · M 0.64x)]
 - closed-loop-remediation/rem-p3-pixel-clusters: +0h00m -> +0h22m on Local-4 [P2 M 22m (raw 35m · M 0.64x)]
@@ -247,7 +247,7 @@ Estimate calibration: 0.67x median actual/est over 176 samples (MAE 21.1m); cali
 
 ## Recent master Landings
 
-- `44a039569` 2026-11-29 11:21 [GEN] project-dashboard: Lane 63 Gantt idle-gap compression, DEP_GATED connectors, and estimation-accuracy SVG stars
+- `18d7d0427` 2026-11-29 11:21 [GEN] project-dashboard: Lane 63 Gantt idle-gap compression, DEP_GATED connectors, and estimation-accuracy SVG stars
 - `ef395496f` 2026-11-29 10:22 [MULTIBACKEND] Batch 76 Slot 7A (aot-warmup-ffi): FFI downcall/upcall warmup training in AotWarmupMain
 - `380db5877` 2026-11-29 10:25 [PIXEL] Batch 76 Slot 6 (ncg-armv6-32bit): ARMv6 hard-float image-writer depth + cross testsuite execution
 - `df3d3c563` 2026-11-29 10:16 [PIXEL] testsuite-pixel: JUnit ANSI control-byte sanitization for temurin-jar ingest

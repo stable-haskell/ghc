@@ -3015,6 +3015,16 @@ def render_gantt_section(ctx: dict) -> str:
             'gold stars by symmetric actual/est ratio">'
             f'{_est_stars_legend_svg()}'
             "</span></span></div>"
+            '<div class="controls gantt-zoom" role="group" '
+            'aria-label="Gantt timeline zoom">'
+            '<button id="ganttZoomOut" title="Compress timeline (zoom out)">'
+            '\u2212</button>'
+            '<span id="ganttZoomLabel" title="Timeline zoom level">1.0x</span>'
+            '<button id="ganttZoomIn" title="Expand timeline (zoom in)">'
+            "+</button>"
+            '<button id="ganttZoomFit" class="wide" '
+            'title="Fit timeline to window, keeping Now visible">Fit</button>'
+            "</div>"
             f'<div id="gantt-lane" class="hm-grid-wrap gantt-scroll" style="display:none">'
             f"{lane_svg}</div>"
             f'<div id="gantt-track" class="hm-grid-wrap gantt-scroll">'
@@ -4208,6 +4218,12 @@ tr:last-child td { border-bottom: 0; }
 .controls input { border: 1px solid var(--border-strong); background: var(--bg-surface);
   color: var(--text-primary); border-radius: 6px; padding: 5px 10px; font-size: 12px;
   font-family: inherit; min-width: 280px; }
+.gantt-zoom { gap: 6px; margin: -2px 0 10px; }
+.gantt-zoom button { min-width: 32px; padding: 4px 10px; }
+.gantt-zoom button.wide { min-width: 44px; }
+#ganttZoomLabel { display: inline-block; min-width: 44px; text-align: center;
+  font-size: 12px; color: var(--text-secondary);
+  font-variant-numeric: tabular-nums; }
 .legend { margin-left: auto; font-size: 12px; color: var(--text-muted); display: flex; gap: 12px; }
 .sw { display: inline-block; width: 10px; height: 10px; border-radius: 2px; margin-right: 5px;
   vertical-align: baseline; }
@@ -4388,7 +4404,8 @@ function tickNow(){var now=Date.now()/1000;document.querySelectorAll('.gantt-now
 var lr=document.getElementById('live-refresh');
 function lrOn(){try{return sessionStorage.getItem('gantt-live')==='1'}catch(e){return false}}
 if(lr){if(lrOn()){lr.classList.add('on');lr.setAttribute('aria-pressed','true');setTimeout(function(){location.reload()},60000)}lr.addEventListener('click',function(){var n=!lrOn();try{sessionStorage.setItem('gantt-live',n?'1':'0')}catch(e){}if(n)location.reload();else{lr.classList.remove('on');lr.setAttribute('aria-pressed','false')}})}
-function centerNow(){document.querySelectorAll('.gantt-scroll').forEach(function(s){try{var n=s.querySelector('.gantt-now');if(n&&!s.dataset.sc){s.dataset.sc='1';s.scrollLeft=Math.max(0,parseFloat(n.getAttribute('x1'))-s.clientWidth*0.5)}}catch(e){}})}centerNow();document.addEventListener('DOMContentLoaded',centerNow);"""
+function centerNow(){document.querySelectorAll('.gantt-scroll').forEach(function(s){try{var n=s.querySelector('.gantt-now');if(n&&!s.dataset.sc){s.dataset.sc='1';s.scrollLeft=Math.max(0,parseFloat(n.getAttribute('x1'))-s.clientWidth*0.5)}}catch(e){}})}centerNow();document.addEventListener('DOMContentLoaded',centerNow);
+var ganttZoom=1.0,ganttZoomMin=0.25,ganttZoomMax=8.0,ganttLastScale=0;function ganttActiveScroll(){var t=document.getElementById('gantt-track'),l=document.getElementById('gantt-lane');if(t&&t.style.display!=='none')return t;if(l&&l.style.display!=='none')return l;return t||l}function ganttApplyZoom(){var lb=document.getElementById('ganttZoomLabel');if(lb)lb.textContent=ganttZoom.toFixed(1)+'x';document.querySelectorAll('#gantt-lane svg,#gantt-track svg').forEach(function(sv){var b=parseFloat(sv.dataset.baseW||'0');if(!(b>0)){b=parseFloat(sv.getAttribute('width'))||0;sv.dataset.baseW=String(b)}if(b>0){var w=Math.max(1,Math.round(b*ganttZoom));sv.style.width=w+'px';sv.style.minWidth=w+'px'}})}function ganttZoomAt(f,cx,sc){sc=sc||ganttActiveScroll();if(!sc)return;var old=sc.scrollWidth,nz=Math.min(ganttZoomMax,Math.max(ganttZoomMin,ganttZoom*f));if(nz===ganttZoom)return;var r=sc.getBoundingClientRect(),px=(cx==null?r.left+r.width/2:cx),fr=old>0?(px-r.left+sc.scrollLeft)/old:0;ganttZoom=nz;ganttApplyZoom();try{sc.scrollLeft=Math.max(0,fr*sc.scrollWidth-(px-r.left))}catch(e){}}function ganttZoomOut(){ganttZoomAt(1/1.35)}function ganttZoomIn(){ganttZoomAt(1.35)}function ganttZoomFit(){var sc=ganttActiveScroll();if(!sc)return;var sv=sc.querySelector('svg'),b=sv?parseFloat(sv.dataset.baseW||sv.getAttribute('width'))||0:0;if(b>0&&sc.clientWidth>0)ganttZoom=Math.min(ganttZoomMax,Math.max(ganttZoomMin,sc.clientWidth/b));else ganttZoom=1.0;ganttApplyZoom();try{var n=sc.querySelector('.gantt-now');if(n)sc.scrollLeft=Math.max(0,parseFloat(n.getAttribute('x1'))*ganttZoom-sc.clientWidth*0.5)}catch(e){}}var ganttZoomOutEl=document.getElementById('ganttZoomOut'),ganttZoomInEl=document.getElementById('ganttZoomIn'),ganttZoomFitEl=document.getElementById('ganttZoomFit');if(ganttZoomOutEl)ganttZoomOutEl.addEventListener('click',ganttZoomOut);if(ganttZoomInEl)ganttZoomInEl.addEventListener('click',ganttZoomIn);if(ganttZoomFitEl)ganttZoomFitEl.addEventListener('click',ganttZoomFit);document.querySelectorAll('.gantt-scroll').forEach(function(sc){sc.addEventListener('wheel',function(e){if(!e.ctrlKey)return;e.preventDefault();ganttZoomAt(Math.exp(-e.deltaY*0.008),e.clientX,sc)},{passive:false});sc.addEventListener('gesturestart',function(e){e.preventDefault();ganttLastScale=0},{passive:false});sc.addEventListener('gesturechange',function(e){e.preventDefault();if(e.scale>0){if(ganttLastScale>0)ganttZoomAt(e.scale/ganttLastScale,e.clientX,sc);ganttLastScale=e.scale}},{passive:false});sc.addEventListener('gestureend',function(e){if(e)e.preventDefault();ganttLastScale=0},{passive:false})});ganttApplyZoom();"""
 
 
 def _fmt_float(value: object, digits: int = 2) -> str:

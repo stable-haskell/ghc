@@ -2527,5 +2527,88 @@ class StartedAtGanttTriadTest(unittest.TestCase):
         self.assertEqual(len(once), 45)
 
 
+class GanttPinchZoomTriadTest(unittest.TestCase):
+    """+ / - / regression triad for LANE64-GANTT-PINCH-ZOOM (INV-QUAL-007).
+
+    Pinch-to-zoom (macOS trackpad pinch / Ctrl+wheel) plus compact
+    ``-`` / ``1.0x`` / ``+`` / ``Fit`` controls compress the Gantt
+    timeline around the cursor without touching normal scrolling.
+    """
+
+    def test_positive_zoom_controls_and_pinch_handlers_render(self):
+        html = render.render_html(_live_context())
+        for token in ('id="ganttZoomOut"', 'id="ganttZoomIn"',
+                      'id="ganttZoomFit"', 'id="ganttZoomLabel"',
+                      'class="controls gantt-zoom"'):
+            self.assertIn(token, html)
+        for token in ("ganttZoomOut", "ganttZoomIn", "ganttZoomFit",
+                      "ganttZoomLabel", "ganttZoom", "ctrlKey",
+                      "gesturechange", "gesturestart", "passive:false",
+                      "Math.exp(-e.deltaY*0.008)"):
+            self.assertIn(token, render.JS, token)
+        # Pinch path anchors around the pointer and leaves plain
+        # two-finger scrolling alone.
+        self.assertIn("if(!e.ctrlKey)return", render.JS)
+        # The full rendered page (zoom handlers included) passes the
+        # external node parser with zero syntax errors.
+        self.assertEqual(render.check_inline_js(html), [])
+        with tempfile.NamedTemporaryFile(
+                "w", suffix=".js", encoding="utf-8",
+                delete=False) as tf:
+            tf.write(render.JS)
+            tmp = tf.name
+        try:
+            proc = subprocess.run(
+                ["node", "--check", tmp], capture_output=True, text=True,
+                timeout=45)
+        finally:
+            try:
+                Path(tmp).unlink()
+            except OSError:
+                pass
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+
+    def test_negative_clamp_bounds_and_zero_banned_tokens(self):
+        # Clamp bounds are explicit literals: zoom can never collapse to
+        # zero/negative width or blow up toward infinity.
+        self.assertIn("0.25", render.JS)
+        self.assertIn("8.0", render.JS)
+        self.assertIn("Math.min", render.JS)
+        self.assertIn("Math.max", render.JS)
+        html = render.render_html(_live_context())
+        zoom_css = re.search(
+            r"\.gantt-zoom\s*\{[^}]*\}", html)
+        self.assertIsNotNone(zoom_css)
+        for token in ("linear-gradient", "radial-gradient",
+                      "conic-gradient", "backdrop-filter"):
+            self.assertNotIn(token, html)
+        self.assertIsNone(render._EMOJI_RE.search(html))
+        self.assertIsNone(render._EXTERNAL_TAG_RE.search(html))
+        ctx = _live_context()
+        self.assertEqual(
+            render.check_outputs(html, render.render_md(ctx),
+                                 render.render_snapshot(ctx)), [])
+
+    def test_regression_gates_and_chrome_stay_green(self):
+        self.assertEqual(
+            render.main(["--repo-root", str(REPO), "--check",
+                         "--audit-breakdown"]), 0)
+        self.assertLessEqual(len(render.JS.splitlines()), 80)
+        audit_spec = importlib.util.spec_from_file_location(
+            "check_all_dashboards",
+            SCRIPTS / "check_all_dashboards.py")
+        audit_mod = importlib.util.module_from_spec(audit_spec)
+        sys.modules["check_all_dashboards"] = audit_mod
+        audit_spec.loader.exec_module(audit_mod)
+        errors, _warnings = audit_mod.audit_repo(REPO)
+        self.assertEqual(errors, [])
+        suite = unittest.TestLoader().loadTestsFromName(
+            "tests.foundation.test_dashboard_chrome_triad."
+            "CockpitChromePositiveTest")
+        self.assertGreater(suite.countTestCases(), 0)
+        result = unittest.TextTestRunner(verbosity=0).run(suite)
+        self.assertTrue(result.wasSuccessful())
+
+
 if __name__ == "__main__":
     unittest.main()
