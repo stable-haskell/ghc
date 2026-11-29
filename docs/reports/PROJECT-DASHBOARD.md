@@ -1,6 +1,6 @@
 # GHC-JVM Project Dashboard
 
-HEAD `bc0e2a0bc` - master - Generated 2026-11-29 01:40 UTC.
+HEAD `44a039569` - master - Generated 2026-11-29 02:21 UTC.
 
 Sibling views: `perf-dashboard.html`, `estimation-dashboard.html`, `testsuite-pixel-normal.html`, `PERF-DASHBOARD.md`, `FLAG-SPRAWL-AUDIT.md`.
 
@@ -14,7 +14,7 @@ Sibling views: `perf-dashboard.html`, `estimation-dashboard.html`, `testsuite-pi
 
 ## Commit Velocity (Hourly)
 
-Last 24h: 228 commits; 7d: 1067; 14d: 1323; 28d: 1910; 56d: 5409; Since 2026-08-20: 7,942 commits; peak 203/hr at 2026-09-21T20.
+Last 24h: 228 commits; 7d: 1073; 14d: 1329; 28d: 1916; 56d: 5415; Since 2026-08-20: 7,948 commits; peak 203/hr at 2026-09-21T20.
 
 
 ## Tracks (Engine % | Prod ghc and Corpus %)
@@ -48,11 +48,11 @@ Last 24h: 228 commits; 7d: 1067; 14d: 1323; 28d: 1910; 56d: 5409; Since 2026-08-
 | Native Codegen & Image Writer Hardening (AArch64 PAC/BTI, s390x VX/TLS, PowerPC64 ELFv2, DWARFv5) | DONE | 100% | 100% | AArch64 S6-8 (PAC/BTI, SVE, chained-fixup GOT) + s390x S8-10 (VX SIMD, FMA, stack-clash, dynamic CFA) + PowerPC64 S11 (ELFv2 PLT/IFUNC/TLS) + image-writer DWARFv5/Universal Mach-O |  |
 | .pkg-cas v2 — Distributed CAS, Merkle Sync, SLSA Provenance & Trained Compression | DONE | 100% | 100% | .pkg-cas Slices 14-17 (Merkle proofs, signed tombstone GC, self-healing mirror, SLSA/in-toto provenance, trained-dict compression) + DeclSCC 1,000-module .hie cache |  |
 
-Work-breakdown audit: 5 IN_FLIGHT, 11 READY_PARALLEL, 1 DEP_GATED across 8 incomplete tracks.
+Work-breakdown audit: 5 IN_FLIGHT, 12 READY_PARALLEL, 1 DEP_GATED across 8 incomplete tracks.
 
-Capacity and priority: P0 unblockers: 0 slices (0 IN_FLIGHT, 0 READY_PARALLEL); class L 0, M 10, H 0, X 7; ~1070 min total (H/X serialized on build lock).
+Capacity and priority: P0 unblockers: 0 slices (0 IN_FLIGHT, 0 READY_PARALLEL); class L 0, M 11, H 0, X 7; ~1100 min total (H/X serialized on build lock).
 
-- qual-consolidation: P2 - 0 slices [complete]
+- qual-consolidation: P2 - 1 slices [M 30m]
 - testsuite-pixel: P1 - 1 slices [M 30m]
 - mstg-multibackend: P1 - 1 slices [M 30m]
 - stackage-conformance: P2 - 1 slices [X 90m]
@@ -112,6 +112,12 @@ Capacity and priority: P0 unblockers: 0 slices (0 IN_FLIGHT, 0 READY_PARALLEL); 
 
 ## Recent master Landings
 
+- `44a039569` 2026-11-29 11:21 [GEN] project-dashboard: Lane 63 Gantt idle-gap compression, DEP_GATED connectors, and estimation-accuracy SVG stars
+- `ef395496f` 2026-11-29 10:22 [MULTIBACKEND] Batch 76 Slot 7A (aot-warmup-ffi): FFI downcall/upcall warmup training in AotWarmupMain
+- `380db5877` 2026-11-29 10:25 [PIXEL] Batch 76 Slot 6 (ncg-armv6-32bit): ARMv6 hard-float image-writer depth + cross testsuite execution
+- `df3d3c563` 2026-11-29 10:16 [PIXEL] testsuite-pixel: JUnit ANSI control-byte sanitization for temurin-jar ingest
+- `90c1a0a2a` 2026-11-29 10:44 [GEN] docs: Pass-4 editorial polish with clickable footnotes and zero process jargon
+- `ba1312765` 2026-11-29 10:41 [CONSOLIDATION] dashboards: 10:35 JST refresh + demote qual-consolidation to ACTIVE (98.6%, 15 native-hs dirs)
 - `bc0e2a0bc` 2026-11-29 10:30 [GEN] docs(TODO): require provable reproducible evidence (instructions/outputs/artifacts/Jupyter notebooks) for every GHC-NG manual claim
 - `8500f718e` 2026-11-29 10:17 [PERF] perf(dashboard): ingest real INV-TEST-004 darwin-3 LLVM Phase-B (14) and .NET 10 CLR (4) cells
 - `dac366ac5` 2026-11-29 09:50 [GEN] docs(ghc-ng): declutter Figure 0.1 title and make 7-axis radar outward=better direction explicit
@@ -142,12 +148,6 @@ Capacity and priority: P0 unblockers: 0 slices (0 IN_FLIGHT, 0 READY_PARALLEL); 
 - `ed917dd6a` 2026-11-29 07:19 [GEN] docs(AGENTS): encode INV-FFI-004 — provision all native libraries exclusively via Nix flakes
 - `a51138de0` 2026-11-29 07:02 [PERF] Batch 73 Slot 6 (closed-loop-remediation P2 rem-p2-perf-sub2x): general divmod/show fast paths
 - `2e5835ac0` 2026-11-29 06:48 [GEN] Batch 74 Slot 10: tier5 layer2 sat-cdcl-solver + mini-sql-planner corpus
-- `8c28ce8c7` 2026-11-29 07:03 [GEN] dashboard: calibrate Batch 74 slot5/slot7 & ingest darwin-4 ghci (20 runs)
-- `aa28683f4` 2026-11-29 06:45 [PIXEL] Batch 73 Slot 7 (testsuite-pixel): identity-stable no-op opt passes for -O2 concurrent/deSugar timeouts
-- `edf3fd35c` 2026-11-29 06:41 [PIXEL] Batch 74 Slot 5 (testsuite-pixel): fix nested-basename JUnit boot1..3 ingest mapping
-- `c4bdd4f0e` 2026-11-29 06:59 [GEN] dashboard: calibrate Batch 73 slices & ingest darwin-3 threaded2/ghci-opt (19 runs)
-- `2b5549e5d` 2026-11-29 06:37 [GEN] dashboards: 06:35 JST unified 6-dashboard refresh (--probe-remotes)
-- `0857674f2` 2026-11-29 05:59 [GEN] Batch 73 Slot 11 (higher-order-pap, P2): box-actual HOF specialization
 
 ## Dependency Graph
 
@@ -222,11 +222,11 @@ flowchart LR
 
 ## Estimated Timeline (Gantt)
 
-Est. makespan: 4.5h (done ~2026-11-29 06:09 UTC); total work: 12.0h; effective parallelism: 2.7x; model: 6 Local L/M, 1 Build Lock, 2 Remote -j8.
+Est. makespan: 4.5h (done ~2026-11-29 06:50 UTC); total work: 12.3h; effective parallelism: 2.8x; model: 6 Local L/M, 1 Build Lock, 2 Remote -j8.
 
 Estimate calibration: 0.67x median actual/est over 176 samples (MAE 21.1m); calibrated ETA ~3.0h.
 
-- mstg-multibackend/mb-dotnet: -0h32m -> +0h05m on Local-1 [P1 M 19m (raw 30m · M 0.64x)]
+- mstg-multibackend/mb-dotnet: -1h14m -> +0h05m on Local-1 [P1 M 19m (raw 30m · M 0.64x)]
 - testsuite-pixel/pixel-triage: +0h00m -> +0h19m on Local-2 [P1 M 19m (raw 30m · M 0.64x)]
 - closed-loop-remediation/rem-p2-perf-sub2x: +0h00m -> +0h26m on Local-3 [P2 M 26m (raw 40m · M 0.64x)]
 - closed-loop-remediation/rem-p3-pixel-clusters: +0h00m -> +0h22m on Local-4 [P2 M 22m (raw 35m · M 0.64x)]
@@ -237,6 +237,7 @@ Estimate calibration: 0.67x median actual/est over 176 samples (MAE 21.1m); cali
 - flagship-apps/flagship:hscolour: +0h19m -> +0h41m on Local-1 [P1 M 22m (raw 35m · M 0.64x)]
 - toolchain-liblink-alpha1/alpha1-abolish-ghc-toolchain: +0h19m -> +0h57m on Local-2 [P1 M 38m (raw 60m · M 0.64x)]
 - toolchain-liblink-alpha1/alpha1-liblink-timermanager: +0h22m -> +1h00m on Local-4 [P1 M 38m (raw 60m · M 0.64x)]
+- qual-consolidation/qual-fold-3-stray-dirs: +0h26m -> +0h45m on Local-3 [P2 M 19m (raw 30m · M 0.64x)]
 - flagship-apps/flagship:simplex-chat: +1h03m -> +2h27m on Remote-1 [P1 X 84m (raw 120m · X 0.70x)] [critical]
 - flagship-apps/flagship:cabal-install: +1h24m -> +2h27m on Remote-2 [P1 X 63m (raw 90m · X 0.70x)]
 - flagship-apps/flagship:pandoc: +2h27m -> +3h30m on Remote-1 [P1 X 63m (raw 90m · X 0.70x)]
@@ -246,6 +247,12 @@ Estimate calibration: 0.67x median actual/est over 176 samples (MAE 21.1m); cali
 
 ## Recent master Landings
 
+- `44a039569` 2026-11-29 11:21 [GEN] project-dashboard: Lane 63 Gantt idle-gap compression, DEP_GATED connectors, and estimation-accuracy SVG stars
+- `ef395496f` 2026-11-29 10:22 [MULTIBACKEND] Batch 76 Slot 7A (aot-warmup-ffi): FFI downcall/upcall warmup training in AotWarmupMain
+- `380db5877` 2026-11-29 10:25 [PIXEL] Batch 76 Slot 6 (ncg-armv6-32bit): ARMv6 hard-float image-writer depth + cross testsuite execution
+- `df3d3c563` 2026-11-29 10:16 [PIXEL] testsuite-pixel: JUnit ANSI control-byte sanitization for temurin-jar ingest
+- `90c1a0a2a` 2026-11-29 10:44 [GEN] docs: Pass-4 editorial polish with clickable footnotes and zero process jargon
+- `ba1312765` 2026-11-29 10:41 [CONSOLIDATION] dashboards: 10:35 JST refresh + demote qual-consolidation to ACTIVE (98.6%, 15 native-hs dirs)
 - `bc0e2a0bc` 2026-11-29 10:30 [GEN] docs(TODO): require provable reproducible evidence (instructions/outputs/artifacts/Jupyter notebooks) for every GHC-NG manual claim
 - `8500f718e` 2026-11-29 10:17 [PERF] perf(dashboard): ingest real INV-TEST-004 darwin-3 LLVM Phase-B (14) and .NET 10 CLR (4) cells
 - `dac366ac5` 2026-11-29 09:50 [GEN] docs(ghc-ng): declutter Figure 0.1 title and make 7-axis radar outward=better direction explicit
@@ -276,16 +283,10 @@ Estimate calibration: 0.67x median actual/est over 176 samples (MAE 21.1m); cali
 - `ed917dd6a` 2026-11-29 07:19 [GEN] docs(AGENTS): encode INV-FFI-004 — provision all native libraries exclusively via Nix flakes
 - `a51138de0` 2026-11-29 07:02 [PERF] Batch 73 Slot 6 (closed-loop-remediation P2 rem-p2-perf-sub2x): general divmod/show fast paths
 - `2e5835ac0` 2026-11-29 06:48 [GEN] Batch 74 Slot 10: tier5 layer2 sat-cdcl-solver + mini-sql-planner corpus
-- `8c28ce8c7` 2026-11-29 07:03 [GEN] dashboard: calibrate Batch 74 slot5/slot7 & ingest darwin-4 ghci (20 runs)
-- `aa28683f4` 2026-11-29 06:45 [PIXEL] Batch 73 Slot 7 (testsuite-pixel): identity-stable no-op opt passes for -O2 concurrent/deSugar timeouts
-- `edf3fd35c` 2026-11-29 06:41 [PIXEL] Batch 74 Slot 5 (testsuite-pixel): fix nested-basename JUnit boot1..3 ingest mapping
-- `c4bdd4f0e` 2026-11-29 06:59 [GEN] dashboard: calibrate Batch 73 slices & ingest darwin-3 threaded2/ghci-opt (19 runs)
-- `2b5549e5d` 2026-11-29 06:37 [GEN] dashboards: 06:35 JST unified 6-dashboard refresh (--probe-remotes)
-- `0857674f2` 2026-11-29 05:59 [GEN] Batch 73 Slot 11 (higher-order-pap, P2): box-actual HOF specialization
 
 ## Remote Hosts
 
-- aarch64-darwin-1.lan: idle - reachable, queue idle
-- aarch64-darwin-3.lan: idle - reachable, queue idle
-- aarch64-darwin-4.lan: idle - reachable, queue idle
-- aarch64-darwin-5.lan: idle - reachable, queue idle
+- aarch64-darwin-1.lan: offline
+- aarch64-darwin-3.lan: offline
+- aarch64-darwin-4.lan: offline
+- aarch64-darwin-5.lan: offline

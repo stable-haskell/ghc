@@ -235,7 +235,16 @@
         "INV-QUAL-006",
         "INV-QUAL-007"
       ],
-      "missing_to_100": [],
+      "missing_to_100": [
+        {
+          "id": "qual-fold-3-stray-dirs",
+          "title": "Fold 3 newly introduced native-hs/* dirs (15 -> 12) back into unified GHC.* homes",
+          "est_min": 30,
+          "resource_class": "M",
+          "state": "READY_PARALLEL",
+          "dep": "none"
+        }
+      ],
       "prod_pct": 100,
       "sources": [
         "native-hs",

@@ -1964,6 +1964,181 @@ def _gantt_bar_fill(state: str, priority: object) -> str:
         priority if isinstance(priority, str) else "", "gb-p2")
 
 
+# Note [Gantt estimation-accuracy stars]: every completed bar with valid
+# ``est_min > 0`` and ``actual_min > 0`` carries a symmetric accuracy ratio
+# ``r = max(actual/est, est/actual)`` mapped to ``est_stars`` (3 within 20%,
+# 2 within 50%, 1 within 2x, else 0). Stars render as crisp inline SVG
+# ``<polygon>`` shapes (never the U+2605 character, which ``_EMOJI_RE``
+# forbids) tucked at the bar's top-right edge, and always in the tooltip.
+def _est_stars(est_min: object, actual_min: object) -> tuple[int, float | None]:
+    """Return ``(stars 0..3, symmetric ratio or None when unscorable)``."""
+    try:
+        est = float(est_min)  # type: ignore[arg-type]
+        actual = float(actual_min)  # type: ignore[arg-type]
+    except (TypeError, ValueError):
+        return (0, None)
+    if (isinstance(est_min, bool) or isinstance(actual_min, bool)
+            or not math.isfinite(est) or not math.isfinite(actual)
+            or est <= 0 or actual <= 0):
+        return (0, None)
+    ratio = max(actual / est, est / actual)
+    if ratio <= 1.20:
+        stars = 3
+    elif ratio <= 1.50:
+        stars = 2
+    elif ratio <= 2.00:
+        stars = 1
+    else:
+        stars = 0
+    return (stars, round(ratio, 3))
+
+
+def _star_points(cx: float, cy: float, outer: float,
+                 inner: float | None = None) -> str:
+    """Ten vertices of a 5-point star as an SVG ``points`` string."""
+    if inner is None:
+        inner = outer * 0.42
+    pts = []
+    for k in range(10):
+        r = outer if k % 2 == 0 else inner
+        ang = -math.pi / 2.0 + k * math.pi / 5.0
+        pts.append(f"{cx + r * math.cos(ang):.1f},{cy + r * math.sin(ang):.1f}")
+    return " ".join(pts)
+
+
+def _est_stars_svg(x_right: float, y_top: float, stars: int,
+                   size: float = 7.0) -> str:
+    """Inline SVG gold stars tucked against a bar's top-right edge."""
+    try:
+        count = max(0, min(3, int(stars)))
+    except (TypeError, ValueError):
+        return ""
+    parts = []
+    for i in range(count):
+        cx = x_right - (i + 0.5) * (size + 1.5)
+        pts = _star_points(cx, y_top + size / 2.0 + 1.0, size / 2.0)
+        parts.append(f'<polygon class="est-star" points="{pts}"'
+                     ' style="pointer-events:none"/>')
+    return "".join(parts)
+
+
+def _est_stars_legend_svg() -> str:
+    """Compact legend swatch: gold SVG stars plus error bands (no emoji)."""
+    bits: list[str] = []
+    x = 0.0
+    for stars, band in ((3, " \u226420% err"), (2, " \u226450%"),
+                        (1, " \u22642\u00d7")):
+        for i in range(stars):
+            bits.append(
+                f'<polygon class="est-star" points='
+                f'"{_star_points(x + 5.0, 6.0, 4.6)}"/>')
+            x += 10.0
+        bits.append(
+            f'<text x="{x + 2:.0f}" y="9.5" font-size="10"'
+            f' fill="var(--text-muted)">{_esc(band)}</text>')
+        x += 2 + len(band) * 5.4 + 9
+    return (
+        f'<svg width="{x:.0f}" height="12" style="vertical-align:-2px"'
+        ' role="img" aria-label="Estimation accuracy legend">'
+        f'{"".join(bits)}</svg>')
+
+
+# Note [Gantt idle-gap compression]: past history often holds all-lane dead
+# voids (overnight gaps, synthetic day-boundary gaps from date-only
+# calibration entries) where ZERO bars are active. Any void longer than
+# ``IDLE_GAP_THRESHOLD_MIN`` collapses on the timeline to a fixed
+# ``IDLE_GAP_KEEP_MIN`` display slice marked with a diagonal-hatch
+# broken-axis ``// Nh idle //`` marker, so active work fills the viewport
+# instead of squeezing into slivers. Compression is purely visual: every
+# bar keeps its exact ``start_min``/``end_min`` (tooltips and
+# ``project-dashboard.json`` are untouched).
+IDLE_GAP_THRESHOLD_MIN = 90
+IDLE_GAP_KEEP_MIN = 30
+
+
+def _gantt_idle_gaps(past_items: list[dict] | None,
+                     threshold_min: int = IDLE_GAP_THRESHOLD_MIN
+                     ) -> list[tuple[int, int]]:
+    """All-lane idle spans in ``past_items`` longer than ``threshold_min``.
+
+    Merges every past bar interval, then returns the complement gaps
+    ``(gap_start, gap_end)`` where zero bars are active on any lane.
+    """
+    try:
+        thresh = int(threshold_min)
+    except (TypeError, ValueError):
+        return []
+    if thresh < 0:
+        return []
+    spans: list[tuple[int, int]] = []
+    for it in past_items or []:
+        if not isinstance(it, dict):
+            continue
+        try:
+            s, e = int(it.get("start_min", 0)), int(it.get("end_min", 0))
+        except (TypeError, ValueError):
+            continue
+        if e > s:
+            spans.append((s, e))
+    if len(spans) < 2:
+        return []
+    spans.sort()
+    merged: list[list[int]] = [[spans[0][0], spans[0][1]]]
+    for s, e in spans[1:]:
+        if s <= merged[-1][1]:
+            merged[-1][1] = max(merged[-1][1], e)
+        else:
+            merged.append([s, e])
+    return [(merged[i][1], merged[i + 1][0])
+            for i in range(len(merged) - 1)
+            if merged[i + 1][0] - merged[i][1] > thresh]
+
+
+def _gantt_comp(t_min: float, gaps: list[tuple[int, int]] | None,
+                keep_min: int = IDLE_GAP_KEEP_MIN) -> float:
+    """Compressed timeline coordinate: each idle gap collapses to keep_min."""
+    t = float(t_min)
+    if not gaps:
+        return t
+    try:
+        keep = max(0.0, float(keep_min))
+    except (TypeError, ValueError):
+        keep = 0.0
+    out = t
+    for gs, ge in gaps:
+        glen = float(ge - gs)
+        if glen <= 0:
+            continue
+        if t >= ge:
+            out -= (glen - keep)
+        elif t > gs:
+            out -= (t - gs) * (1.0 - keep / glen)
+    return out
+
+
+def _gantt_cxw(start_min: int, end_min: int, label_w: int = 176,
+               min_min: int = 0, hour_px: float = 90.0,
+               gaps: list[tuple[int, int]] | None = None,
+               keep_min: int = IDLE_GAP_KEEP_MIN) -> tuple[float, float]:
+    """Gap-aware bar geometry: idle voids collapse, bars keep exact data."""
+    cs = _gantt_comp(float(start_min), gaps, keep_min)
+    ce = _gantt_comp(float(end_min), gaps, keep_min)
+    c0 = _gantt_comp(float(min_min), gaps, keep_min)
+    x = label_w + (cs - c0) / 60.0 * hour_px
+    w = max(max(ce - cs, 0.0) / 60.0 * hour_px, 4.0)
+    return x, w
+
+
+def _fmt_idle_gap(mins: int) -> str:
+    """Compact idle-gap label, e.g. ``19h``, ``1h05m``, ``95m``."""
+    mins = max(0, int(mins))
+    if mins < 120:
+        return f"{mins}m"
+    if mins % 60 == 0:
+        return f"{mins // 60}h"
+    return f"{mins // 60}h{mins % 60:02d}m"
+
+
 _GANTT_SUB_H = 26
 _GANTT_GROUP_PAD = 8
 _GANTT_BAR_H = 20
@@ -1983,7 +2158,9 @@ def _gantt_pack_layout(items: list[dict], rows: list[tuple[str, str]],
                        label_w: int = 176, min_min: int = 0,
                        hour_px: int = 90, top: int = 30,
                        sub_h: int = _GANTT_SUB_H,
-                       group_pad: int = _GANTT_GROUP_PAD) -> dict:
+                       group_pad: int = _GANTT_GROUP_PAD,
+                       gaps: list[tuple[int, int]] | None = None,
+                       keep_min: int = IDLE_GAP_KEEP_MIN) -> dict:
     """Greedy sub-row packing with zero bar overlap (Note [Gantt sub-rows]).
 
     Every row group (a lane in By Lane, a track in By Track -- past AND
@@ -1991,6 +2168,7 @@ def _gantt_pack_layout(items: list[dict], rows: list[tuple[str, str]],
     and places each bar on the first sub-row whose rendered right edge
     (plus a 1px visual breathing gap) sits left of the bar's left edge.
     Overlapping ``[x, x + w]`` intervals therefore never share a ``y``.
+    Geometry is gap-aware (See Note [Gantt idle-gap compression]).
     Returns ``pos`` (item index -> ``(x, w, y, cy)``), ``by_obj``
     (``id(item)`` -> same tuple for connector lookup), ``bands``
     (rid -> ``(band_top, band_h, n_sub)``) and ``svg_h``.
@@ -2014,8 +2192,8 @@ def _gantt_pack_layout(items: list[dict], rows: list[tuple[str, str]],
         ends: list[float] = []
         sub_of: dict[int, int] = {}
         for i in order:
-            x, w = _gantt_xw(items[i]["start_min"], items[i]["end_min"],
-                             label_w, min_min, hour_px)
+            x, w = _gantt_cxw(items[i]["start_min"], items[i]["end_min"],
+                              label_w, min_min, hour_px, gaps, keep_min)
             slot = next((s for s, e in enumerate(ends) if x >= e + 1.0),
                         len(ends))
             if slot == len(ends):
@@ -2028,8 +2206,8 @@ def _gantt_pack_layout(items: list[dict], rows: list[tuple[str, str]],
         bands[rid] = (band_top, band_h, n_sub)
         bar_pad = (sub_h - _GANTT_BAR_H) / 2.0
         for i in order:
-            x, w = _gantt_xw(items[i]["start_min"], items[i]["end_min"],
-                             label_w, min_min, hour_px)
+            x, w = _gantt_cxw(items[i]["start_min"], items[i]["end_min"],
+                              label_w, min_min, hour_px, gaps, keep_min)
             y = band_top + sub_of[i] * sub_h + bar_pad
             cell = (x, w, y, y + _GANTT_BAR_H / 2.0)
             pos[i] = cell
@@ -2191,10 +2369,155 @@ def _gantt_track_edge_paths(items: list[dict],
     return "".join(parts)
 
 
+# Note [Gantt DEP_GATED wait connectors]: a DEP_GATED future slice that
+# starts after a wait gap gets a subtle dashed connector from the end of
+# its gating predecessor to its own start edge, so an intentional
+# dependency wait reads as explained rather than accidental. The gate may
+# live entirely in the past (e.g. a slice gated on DONE parent tracks has
+# no future predecessor bar), so candidates span future AND past bars;
+# existing serial-dependency edges (Note [Gantt waterfall connectors]) are
+# never duplicated.
+def _gantt_wait_edges(items: list[dict], past_items: list[dict] | None,
+                      dep_of_slice: dict[str, str],
+                      depends_on: dict[str, list[str]],
+                      min_gap_min: int = 1) -> list[tuple[dict, dict]]:
+    """DEP_GATED wait edges: gating-predecessor end -> dependent start."""
+    future = [i for i in items or [] if isinstance(i, dict)]
+    past = [p for p in past_items or [] if isinstance(p, dict)]
+    combined = future + past
+    latest: dict[str, dict] = {}
+    for it in combined:
+        tid = it.get("track_id")
+        if not isinstance(tid, str):
+            continue
+        try:
+            end = int(it.get("end_min", 0))
+        except (TypeError, ValueError):
+            continue
+        cur = latest.get(tid)
+        try:
+            cur_end = int(cur.get("end_min", 0)) if cur is not None else None
+        except (TypeError, ValueError):
+            cur_end = None
+        if cur is None or cur_end is None or end > cur_end:
+            latest[tid] = it
+    by_key: dict[tuple[str, str], dict] = {}
+    for it in combined:
+        if (isinstance(it.get("track_id"), str)
+                and isinstance(it.get("id"), str)):
+            by_key.setdefault((it["track_id"], it["id"]), it)
+    covered: set[tuple[str, str, str, str]] = set()
+    for pred, dep_it in _gantt_dep_edges(future, dep_of_slice or {},
+                                         depends_on or {}):
+        try:
+            covered.add((pred["track_id"], pred["id"],
+                         dep_it["track_id"], dep_it["id"]))
+        except KeyError:
+            continue
+    try:
+        min_gap = max(0, int(min_gap_min))
+    except (TypeError, ValueError):
+        min_gap = 1
+    edges: list[tuple[dict, dict]] = []
+    seen: set[tuple[str, str, str, str]] = set()
+    for it in future:
+        if it.get("state") != "DEP_GATED":
+            continue
+        try:
+            tid, sid = it["track_id"], it["id"]
+            dstart = int(it.get("start_min", 0))
+        except (KeyError, TypeError, ValueError):
+            continue
+        if not isinstance(tid, str) or not isinstance(sid, str):
+            continue
+        cands: list[dict] = []
+        dep = (dep_of_slice or {}).get(f"{tid}\x00{sid}", "")
+        if isinstance(dep, str) and dep:
+            if (tid, dep) in by_key:
+                cands.append(by_key[(tid, dep)])
+            else:
+                for key in sorted(by_key):
+                    if key[1] == dep and key[0] != tid:
+                        cands.append(by_key[key])
+                        break
+        if not cands:
+            for parent in sorted(set((depends_on or {}).get(tid, []) or [])):
+                if parent == tid or parent not in latest:
+                    continue
+                if latest[parent] is it:
+                    continue
+                cands.append(latest[parent])
+        for pred in cands:
+            try:
+                pend = int(pred.get("end_min", 0))
+            except (TypeError, ValueError):
+                continue
+            if pend > dstart or dstart - pend < min_gap:
+                continue
+            key = (str(pred.get("track_id")), str(pred.get("id")),
+                   str(tid), str(sid))
+            if key in covered or key in seen:
+                continue
+            seen.add(key)
+            edges.append((pred, it))
+    edges.sort(key=lambda e: (int(e[0].get("end_min", 0)),
+                               int(e[1].get("start_min", 0))))
+    return edges
+
+
+def _gantt_wait_edge_paths(wait_edges: list[tuple[dict, dict]],
+                           pos: dict[int, tuple[float, float, float, float]],
+                           cap: int = 24) -> str:
+    """Render DEP_GATED wait connectors (dashed, subtle, forward-only)."""
+    parts: list[str] = []
+    for pred, dep_it in wait_edges[:max(0, cap)]:
+        pcell = pos.get(id(pred))
+        dcell = pos.get(id(dep_it))
+        if pcell is None or dcell is None:
+            continue
+        x_from, w_from, _, y_from = pcell
+        x_from += w_from
+        x_to, _, _, y_to = dcell
+        if x_to < x_from - 1.0:
+            continue
+        if abs(y_to - y_from) < 2.0:
+            d = f"M{x_from:.1f},{y_from:.1f} L{x_to:.1f},{y_to:.1f}"
+        elif x_to - x_from < 12.0:
+            rx = x_from + 8.0
+            lx = x_to - 8.0
+            mid_y = (y_from + y_to) / 2.0
+            d = (f"M{x_from:.1f},{y_from:.1f} L{rx:.1f},{y_from:.1f} "
+                 f"L{rx:.1f},{mid_y:.1f} L{lx:.1f},{mid_y:.1f} "
+                 f"L{lx:.1f},{y_to:.1f} L{x_to:.1f},{y_to:.1f}")
+        else:
+            mid_x = x_from + min(12.0, (x_to - x_from) / 2.0)
+            d = (f"M{x_from:.1f},{y_from:.1f} L{mid_x:.1f},{y_from:.1f} "
+                 f"L{mid_x:.1f},{y_to:.1f} L{x_to:.1f},{y_to:.1f}")
+        try:
+            gap_min = (int(dep_it.get("start_min", 0))
+                       - int(pred.get("end_min", 0)))
+        except (TypeError, ValueError):
+            gap_min = 0
+        try:
+            pred_key = f"{pred['track_id']}/{pred['id']}"
+            dep_key = f"{dep_it['track_id']}/{dep_it['id']}"
+        except KeyError:
+            continue
+        parts.append(
+            f'<path class="gantt-dep gantt-wait" d="{d}" '
+            f'stroke-dasharray="4 3" '
+            f'data-from="{_esc(pred_key)}" data-to="{_esc(dep_key)}">'
+            f"<title>{_esc(pred_key)} -&gt; {_esc(dep_key)} "
+            f"(dependency wait {gap_min}m)</title></path>")
+    return "".join(parts)
+
+
 def _gantt_bars_svg(items: list[dict], rows: list[tuple[str, str]],
                     anchor_epoch: int, label_w: int = 176,
                     prefix: str = "g", extra_svg: str = "",
-                    lookback_min: int = 0, layout: dict | None = None) -> str:
+                    lookback_min: int = 0, layout: dict | None = None,
+                    gaps: list[tuple[int, int]] | None = None,
+                    keep_min: int = IDLE_GAP_KEEP_MIN) -> str:
     # Note [Gantt SVG]: one shared packed layout serves the by-lane and
     # by-track views (see Note [Gantt sub-rows]). Bars carry schedule facts
     # in data-* attributes for the position:fixed #gantt-tip card; labels
@@ -2214,8 +2537,14 @@ def _gantt_bars_svg(items: list[dict], rows: list[tuple[str, str]],
     # completed record renders left of Now), so hour_px shrinks
     # dynamically to cap the SVG at ~8000px, and axis ticks switch to
     # day-qualified labels with an adaptive step past one day of span,
-    # keeping labels collision-free.
+    # keeping labels collision-free. Idle voids collapse to keep_min
+    # display slices with hatch markers (Note [Gantt idle-gap
+    # compression]); completed bars carry data-stars/data-ratio plus
+    # top-right SVG star polygons (Note [Gantt estimation-accuracy
+    # stars]).
     top, hour_px = 30, 90.0
+    gaps = [(int(gs), int(ge)) for gs, ge in (gaps or [])
+            if isinstance(gs, int) and isinstance(ge, int) and ge > gs]
     if lookback_min is None:
         try:
             need = max([-int(i.get("start_min", 0))
@@ -2241,6 +2570,7 @@ def _gantt_bars_svg(items: list[dict], rows: list[tuple[str, str]],
     except (TypeError, ValueError):
         neg_need = 0
     min_min = -max(lookback if has_past else 0, max(0, neg_need))
+    c_min = _gantt_comp(float(min_min), gaps, keep_min)
     plot_w = 180.0
     span_min = 0
     if items:
@@ -2248,11 +2578,13 @@ def _gantt_bars_svg(items: list[dict], rows: list[tuple[str, str]],
         min_start = min(int(i.get("start_min", 0)) for i in items)
         min_start = min(min_start, min_min)
         span_min = max(0, max_end - min_start)
-        if span_min > 0:
-            cap_px = (8000.0 - label_w - 16.0) / (span_min / 60.0)
+        disp_span = max(0.0, _gantt_comp(float(max_end), gaps, keep_min)
+                        - _gantt_comp(float(min_start), gaps, keep_min))
+        if disp_span > 0:
+            cap_px = (8000.0 - label_w - 16.0) / (disp_span / 60.0)
             if cap_px < hour_px:
                 hour_px = max(8.0, cap_px)
-        plot_w = max(180.0, span_min / 60.0 * hour_px)
+        plot_w = max(180.0, disp_span / 60.0 * hour_px)
     svg_w = label_w + plot_w + 16
     # Note [Gantt sub-rows]: each row group (lane or track) owns a vertical
     # band sized by its greedy sub-row count (sub_h 22 per sub-row, 6px pad
@@ -2260,12 +2592,14 @@ def _gantt_bars_svg(items: list[dict], rows: list[tuple[str, str]],
     # bars ever share a y with overlapping [x, x + w].
     if layout is None:
         layout = _gantt_pack_layout(items, rows, label_w=label_w,
-                                    min_min=min_min, hour_px=hour_px, top=top)
+                                    min_min=min_min, hour_px=hour_px, top=top,
+                                    gaps=gaps, keep_min=keep_min)
     pos = layout["pos"]
     bands = layout["bands"]
     group_pad = layout["group_pad"]
     svg_h = layout["svg_h"]
-    now_x = label_w + ((0 - min_min) / 60.0) * hour_px
+    now_x = label_w + ((_gantt_comp(0.0, gaps, keep_min) - c_min)
+                       / 60.0) * hour_px
     parts = [f'<svg viewBox="0 0 {svg_w:.0f} {svg_h}" width="{svg_w:.0f}" height="{svg_h}" '
              f'style="display:block;min-width:{svg_w:.0f}px" role="img"'
              ' aria-label="estimated completion timeline">',
@@ -2275,7 +2609,12 @@ def _gantt_bars_svg(items: list[dict], rows: list[tuple[str, str]],
              'fill-opacity="0.24"/>'
              '<animateTransform attributeName="patternTransform" type="translate" '
              'from="0 0" to="11.31 0" dur="1.1s" repeatCount="indefinite" '
-             'additive="sum"/></pattern></defs>']
+             'additive="sum"/></pattern>'
+             f'<pattern id="{prefix}gidle" width="7" height="7" '
+             'patternUnits="userSpaceOnUse" patternTransform="rotate(45)">'
+             '<rect x="0" y="0" width="2.4" height="7" '
+             'fill="var(--text-muted)" fill-opacity="0.55"/>'
+             "</pattern></defs>"]
     # Note [Gantt full-hour axis]: gridlines land on exact local
     # top-of-hour :00 marks covering [anchor - lookback, anchor + makespan].
     # The first tick is the first local :00 at/after the window start (or
@@ -2334,7 +2673,10 @@ def _gantt_bars_svg(items: list[dict], rows: list[tuple[str, str]],
                 guard += 1
     for tick_epoch, clock in hour_ticks:
         m = (tick_epoch - float(anchor_epoch)) / 60.0
-        x = label_w + ((m - min_min) / 60.0) * hour_px
+        if any(gs < m < ge for gs, ge in gaps):
+            continue
+        x = (label_w + ((_gantt_comp(m, gaps, keep_min) - c_min)
+                        / 60.0) * hour_px)
         parts.append(
             f'<line x1="{x:.1f}" y1="{top - 6}" x2="{x:.1f}" y2="{svg_h - 4}"'
             ' stroke="var(--border-hairline)" stroke-width="1"/>')
@@ -2346,6 +2688,25 @@ def _gantt_bars_svg(items: list[dict], rows: list[tuple[str, str]],
             f'width="{max(now_x - label_w, 0):.1f}" '
             f'height="{svg_h - (top - 8) - 4}" fill="var(--bg-subtle)" '
             'fill-opacity="0.45" style="pointer-events:none"/>')
+    for gs, ge in gaps:
+        gx = (label_w + ((_gantt_comp(float(gs), gaps, keep_min) - c_min)
+                            / 60.0) * hour_px)
+        gw = max(keep_min / 60.0 * hour_px, 4.0)
+        gap_label = _fmt_idle_gap(ge - gs)
+        gap_tip = (f"Idle gap {_fmt_past_offset(gs)} -> "
+                   f"{_fmt_past_offset(ge)} ({gap_label}); "
+                   "no bars active on any lane - timeline compressed")
+        parts.append(
+            f'<g class="gantt-idle"><title>{_esc(gap_tip)}</title>'
+            f'<rect x="{gx:.1f}" y="{top - 8}" width="{gw:.1f}" '
+            f'height="{svg_h - (top - 8) - 4}" '
+            f'fill="url(#{prefix}gidle)" fill-opacity="0.35" '
+            'stroke="var(--text-muted)" stroke-width="1" '
+            'stroke-dasharray="5 3" style="pointer-events:none"/>'
+            f'<text class="gantt-idle-label" x="{gx + gw / 2.0:.1f}" '
+            f'y="{(top + svg_h) / 2.0:.1f}" text-anchor="middle"'
+            ' style="pointer-events:none">'
+            f"// {_esc(gap_label)} idle //</text></g>")
     for r, (rid, label) in enumerate(rows):
         band_top, band_h, _n_sub = bands[rid]
         parts.append(
@@ -2371,10 +2732,15 @@ def _gantt_bars_svg(items: list[dict], rows: list[tuple[str, str]],
         else:
             stroke = ('stroke="var(--text-primary)" stroke-width="1.4"'
                       if it["is_critical"] else 'stroke="none"')
+        stars, ratio = _est_stars(it.get("est_min"),
+                                    it.get("actual_min")) if is_past else (0, None)
         if is_past:
             tip = (f'{it["id"]}: {it["title"]} [{it["track_id"]} '
                    f'DONE \u00b7 actual {int(it.get("actual_min", it["est_min"]))}m '
                    f'(est {int(it["est_min"])}m)] {it["window"]} on {it["lane"]}')
+            if ratio is not None:
+                tip += (f' [est accuracy {stars}/3 stars, '
+                        f'ratio {ratio:.2f}x]')
         else:
             tip = (f'{it["id"]}: {it["title"]} [{it["track_id"]} '
                    f'{it["priority"] or "n/a"} {it["resource_class"]} '
@@ -2398,6 +2764,8 @@ def _gantt_bars_svg(items: list[dict], rows: list[tuple[str, str]],
             f'data-est="{int(it["est_min"])}" '
             f'data-raw="{int(it.get("raw_est_min", it["est_min"]))}" '
             f'data-cf="{float(it.get("cal_factor", 1.0)):.2f}" '
+            f'data-stars="{stars}" '
+            f'data-ratio="{"" if ratio is None else f"{ratio:.3f}"}" '
             f'data-win="{_esc(it["window"])}" '
             f'data-lane="{_esc(it["lane"])}"><title>{_esc(tip)}</title></rect>')
         if fill == "gb-flight":
@@ -2430,6 +2798,13 @@ def _gantt_bars_svg(items: list[dict], rows: list[tuple[str, str]],
                 f' clip-path="url(#{prefix}gclip{b})"'
                 f' data-short-label="{_esc(short)}"'
                 f' data-full-title="{_esc(title)}">{_esc(short)}</text>')
+        if is_past and stars >= 1 and w >= 34.0:
+            parts.append(
+                f'<g class="gantt-stars"><title>Estimation accuracy '
+                f'{stars}/3 stars'
+                f'{" (ratio %.2fx)" % ratio if ratio is not None else ""}'
+                f"</title>{_est_stars_svg(x + w - 2.0, y + 1.5, stars)}"
+                "</g>")
     if extra_svg:
         parts.append(extra_svg)
     # Soft red current-time ("Now") marker at t=0 (slides live via JS as time passes).
@@ -2467,6 +2842,20 @@ def render_gantt_section(ctx: dict) -> str:
             need = 0
         lookback = max(0, need)
     all_items = items + past_items
+    # Note [Gantt idle-gap compression]: gaps derive from the stored
+    # snapshot when present, else recomputed deterministically from the
+    # past bars; both views share the same compressed timeline.
+    gaps: list[tuple[int, int]] = []
+    for ge_ in g.get("idle_gaps", []) or []:
+        if isinstance(ge_, dict):
+            try:
+                gs, gn = int(ge_["start_min"]), int(ge_["end_min"])
+            except (KeyError, TypeError, ValueError):
+                continue
+            if gn > gs:
+                gaps.append((gs, gn))
+    if not gaps:
+        gaps = _gantt_idle_gaps(past_items)
     slots = g.get("slots", {})
     lm_n = slots.get("local_lm", 6)
     h_n = slots.get("local_h", 1)
@@ -2476,7 +2865,8 @@ def render_gantt_section(ctx: dict) -> str:
     lane_rows = [(lane, lane) for lane in g.get("lanes", [])]
     lane_svg = _gantt_bars_svg(all_items, lane_rows,
                                int(g.get("anchor_epoch", 0)),
-                               prefix="gl", lookback_min=lookback)
+                               prefix="gl", lookback_min=lookback,
+                               gaps=gaps)
     # By-track view: rows sorted top-to-bottom by (earliest start,
     # earliest end, priority rank, track id) so the timeline reads as a
     # top-left -> bottom-right serial-dependency waterfall. Each track owns
@@ -2531,13 +2921,20 @@ def render_gantt_section(ctx: dict) -> str:
         it["deps"] = dep_map.get(key, [])
         it["unblocks"] = unblock_map.get(key, [])
     track_layout = _gantt_pack_layout(all_items, track_rows, label_w=176,
-                                      min_min=min_min)
+                                      min_min=min_min, gaps=gaps)
     track_extra = _gantt_track_edge_paths(items, dep_of_slice, depends_on,
                                           track_layout["by_obj"])
+    # Note [Gantt DEP_GATED wait connectors]: intentional dependency waits
+    # (DEP_GATED slices starting after their gate ends, including gates on
+    # DONE tracks with only past bars) render dashed in the By Track view.
+    track_extra += _gantt_wait_edge_paths(
+        _gantt_wait_edges(items, past_items, dep_of_slice, depends_on),
+        track_layout["by_obj"])
     track_svg = _gantt_bars_svg(all_items, track_rows,
                                 int(g.get("anchor_epoch", 0)), prefix="gt",
                                 extra_svg=track_extra,
-                                lookback_min=lookback, layout=track_layout)
+                                lookback_min=lookback, layout=track_layout,
+                                gaps=gaps)
     makespan_h = g["makespan_min"] / 60.0
     total_h = g["total_work_min"] / 60.0
     calib = ctx.get("calibration") or {}
@@ -2613,7 +3010,11 @@ def render_gantt_section(ctx: dict) -> str:
             '<span class="sw" style="background:#0ea5e9"></span>P1</span><span>'
             '<span class="sw" style="background:#64748b"></span>P2</span><span>'
             '<span class="sw" style="background:none;border:1px solid '
-            'var(--text-primary)"></span>critical</span></span></div>'
+            'var(--text-primary)"></span>critical</span>'
+            '<span class="est-legend" title="Completed-bar estimation accuracy: '
+            'gold stars by symmetric actual/est ratio">'
+            f'{_est_stars_legend_svg()}'
+            "</span></span></div>"
             f'<div id="gantt-lane" class="hm-grid-wrap gantt-scroll" style="display:none">'
             f"{lane_svg}</div>"
             f'<div id="gantt-track" class="hm-grid-wrap gantt-scroll">'
@@ -3206,6 +3607,10 @@ def compute_gantt_schedule(tracks: list[dict], local_lm_slots: int = 6,
             lookback = max(-int(p.get("start_min", 0)) for p in past_items)
         except (TypeError, ValueError):
             lookback = 0
+    idle_gaps = [{"start_min": gs, "end_min": ge,
+                  "duration_min": ge - gs,
+                  "label": _fmt_idle_gap(ge - gs)}
+                 for gs, ge in _gantt_idle_gaps(past_items)]
     return {
         "anchor_utc": anchor.strftime("%Y-%m-%d %H:%M UTC"),
         "anchor_epoch": anchor_epoch,
@@ -3217,6 +3622,7 @@ def compute_gantt_schedule(tracks: list[dict], local_lm_slots: int = 6,
         "lanes": lanes["lm"] + lanes["h"] + lanes["x"],
         "items": items,
         "past_items": past_items,
+        "idle_gaps": idle_gaps,
         "lookback_min": (lookback if lookback is not None else 0)
         if past_items else 0,
     }
@@ -3493,11 +3899,18 @@ def collect_past_work_items(records: list[dict] | None,
             x_free[idx] = p["end_min"]
         window = (f"{_fmt_past_offset(p['start_min'])} -> "
                   f"{_fmt_past_offset(p['end_min'])}")
+        # Note [Gantt first-fit past lanes]: records arrive sorted by
+        # (start_min, end_min, id) and each takes the lowest-index lane of
+        # its pool whose bar already ended (L/M share Local lanes, H pins
+        # BuildLock-1, X shares Remote lanes), so non-overlapping bars stay
+        # dense on lane 1 instead of leaving sparse trailing lanes.
+        past_stars, past_ratio = _est_stars(p["est_min"], p["actual_min"])
         out.append({
             "id": p["id"], "title": p["id"], "track_id": p["track_id"],
             "track_title": p["track_id"], "priority": "DONE",
             "state": "DONE", "resource_class": rc,
             "est_min": p["est_min"], "actual_min": p["actual_min"],
+            "est_stars": past_stars, "est_ratio": past_ratio,
             "start_min": p["start_min"], "end_min": p["end_min"],
             "ready_min": p["start_min"], "lane": lane,
             "is_critical": False, "is_past": True, "window": window,
@@ -3754,6 +4167,12 @@ tr:last-child td { border-bottom: 0; }
 .gantt-bar { cursor: pointer; }
 .gantt-dep { fill: none; stroke: var(--text-muted); stroke-width: 1; opacity: 0.35; }
 .gantt-dep:hover { opacity: 0.9; stroke: var(--text-primary); }
+.gantt-wait { fill: none; stroke: var(--accent-active); stroke-width: 1.1; opacity: 0.45; }
+.gantt-wait:hover { opacity: 0.9; stroke: var(--accent-active); }
+.est-star { fill: #eab308; stroke: #92600e; stroke-width: 0.6; }
+[data-theme="dark"] .est-star { fill: #fbbf24; stroke: #f59e0b; }
+.gantt-idle-label { font-size: 10.5px; fill: var(--text-muted); font-variant-numeric: tabular-nums; }
+.est-legend { display: inline-flex; align-items: center; }
 .gb-flight { fill: #10b981; } .gb-p0 { fill: #f59e0b; }
 .gb-p1 { fill: #0ea5e9; } .gb-p2 { fill: #64748b; }
 .gb-done { fill: var(--accent-complete); fill-opacity: 0.55;
@@ -3963,7 +4382,7 @@ var gAct=null;function gReset(){if(gAct){var a=gAct;gAct=null;[a.b,a.s.c].concat
 document.querySelectorAll('.gantt-bar').forEach(function(b){var d=b.dataset,s={c:null,o:[],l:null},n=b.previousElementSibling;if(n&&String(n.tagName).toLowerCase()==='clippath')s.c=n.firstChild;n=b.nextElementSibling;for(var i=0;n&&i<4;n=n.nextElementSibling,i++){if(n.classList.contains('gantt-flight-stripes')||n.classList.contains('gantt-progress'))s.o.push(n);else if(n.classList.contains('gantt-bar-label')){s.l=n;break}else if(n.classList.contains('gantt-bar'))break}
 function enter(e){if(gAct&&gAct.b===b){place(gTip,e.clientX,e.clientY);return}gReset();gAct={b:b,s:s};var svg=b.ownerSVGElement,vb=svg&&svg.viewBox?svg.viewBox.baseVal.width:0;if(b.dataset.ow===undefined){b.dataset.ow=b.getAttribute('width');if(s.c)s.c.dataset.ow=s.c.getAttribute('width');s.o.forEach(function(q){q.dataset.ow=q.getAttribute('width')})}var full=d.t||'',nw=Math.max(parseFloat(b.dataset.ow),full.length*6.0+16);if(vb)nw=Math.min(nw,vb-8-parseFloat(b.getAttribute('x')));[b,s.c].concat(s.o).forEach(function(q){if(q)q.setAttribute('width',nw.toFixed(1))});if(s.l)s.l.textContent=full;
 var dp=(d.deps||'').split(',').filter(Boolean),ub=(d.unblocks||'').split(',').filter(Boolean),k={};k[d.key]=1;dp.concat(ub).forEach(function(x){k[x]=1});svg.querySelectorAll('.gantt-bar').forEach(function(m){m.style.opacity=k[m.dataset.key]?'1':'0.25'});svg.querySelectorAll('.gantt-dep').forEach(function(p){var h=p.dataset.from===d.key||p.dataset.to===d.key;p.style.opacity=h?'1':'0.08';p.style.strokeWidth=h?'1.8':'';p.style.stroke=h?'var(--accent-active)':''});
-gTip.innerHTML='<div class="ct-subj">'+esc(d.id)+'</div><div>'+esc(full)+'</div><div class="ct-meta"><span>'+esc(d.tr)+'</span><span>'+esc(d.p)+'</span><span>'+esc(d.rc)+' - '+esc(d.est)+'m'+(((parseFloat(d.cf)||1)!==1)?' (raw '+esc(d.raw)+'m \u00b7 '+esc(d.rc)+' '+esc(d.cf)+'x)':'')+'</span></div><div class="mono">'+esc(d.win)+' on '+esc(d.lane)+'</div><div>Depends on: '+esc(dp.join(', ')||'none')+'</div><div>Unblocks: '+esc(ub.join(', ')||'none')+'</div>';place(gTip,e.clientX,e.clientY)}
+gTip.innerHTML='<div class="ct-subj">'+esc(d.id)+'</div><div>'+esc(full)+'</div><div class="ct-meta"><span>'+esc(d.tr)+'</span><span>'+esc(d.p)+'</span><span>'+esc(d.rc)+' - '+esc(d.est)+'m'+(((parseFloat(d.cf)||1)!==1)?' (raw '+esc(d.raw)+'m \u00b7 '+esc(d.rc)+' '+esc(d.cf)+'x)':'')+'</span>'+((+d.stars>0)?'<span>Est accuracy '+esc(d.stars)+'/3 stars ('+esc(d.ratio)+'x)</span>':'')+'</div><div class="mono">'+esc(d.win)+' on '+esc(d.lane)+'</div><div>Depends on: '+esc(dp.join(', ')||'none')+'</div><div>Unblocks: '+esc(ub.join(', ')||'none')+'</div>';place(gTip,e.clientX,e.clientY)}
 b.addEventListener('mouseenter',enter);b.addEventListener('mousemove',function(e){if(!gAct||gAct.b!==b)enter(e);else place(gTip,e.clientX,e.clientY)});b.addEventListener('mouseleave',gReset)});document.querySelectorAll('#gantt-lane svg,#gantt-track svg').forEach(function(sv){sv.addEventListener('mouseleave',gReset)});
 function tickNow(){var now=Date.now()/1000;document.querySelectorAll('.gantt-now').forEach(function(el){var a=+el.dataset.anchor,x0=+el.dataset.x0,hp=+el.dataset.hpx,xm=+el.dataset.xmax;if(!a||!hp)return;var x=Math.max(x0,Math.min(x0+(now-a)/3600*hp,xm));el.setAttribute('x1',x.toFixed(1));el.setAttribute('x2',x.toFixed(1));var dot=el.nextElementSibling;if(dot&&dot.classList.contains('gantt-now-dot'))dot.setAttribute('cx',x.toFixed(1))});document.querySelectorAll('.gantt-progress').forEach(function(r){var s=+r.dataset.startEpoch,e=+r.dataset.endEpoch,f=+r.dataset.fullW;if(!(e>s)||!f)return;var q=Math.min(1,Math.max(0.06,(now-s)/(e-s)));r.setAttribute('width',(f*q).toFixed(1))})}tickNow();setInterval(tickNow,15000);
 var lr=document.getElementById('live-refresh');
