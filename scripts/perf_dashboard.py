@@ -53,6 +53,7 @@ try:
         chrome_css as _chrome_css,
         redact_toggle_js as _redact_toggle_js,
         render_cockpit_nav as _render_cockpit_nav,
+        live_client_js as _live_client_js,
         theme_toggle_js as _theme_toggle_js,
     )
 except ImportError:  # direct ``scripts/`` execution puts helpers on sys.path
@@ -60,6 +61,7 @@ except ImportError:  # direct ``scripts/`` execution puts helpers on sys.path
         chrome_css as _chrome_css,
         redact_toggle_js as _redact_toggle_js,
         render_cockpit_nav as _render_cockpit_nav,
+        live_client_js as _live_client_js,
         theme_toggle_js as _theme_toggle_js,
     )
 
@@ -9545,7 +9547,8 @@ def render_html(history: dict) -> str:
     if ab_html:
         parts.append(ab_html)
     parts += ["</main><script>" + _theme_toggle_js() + "</script>"
-                "<script>" + _redact_toggle_js() + "</script></body></html>"]
+                "<script>" + _redact_toggle_js() + "</script>"
+                "<script>" + _live_client_js() + "</script></body></html>"]
     return "\n".join(parts)
 
 

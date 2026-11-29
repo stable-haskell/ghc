@@ -2036,6 +2036,7 @@ def build_manual(
         "</div>\n"
         f"<script>{chrome.theme_toggle_js()}</script>\n"
         f"<script>{chrome.redact_toggle_js()}</script>\n"
+        f"<script>{chrome.live_client_js()}</script>\n"
         f"<script>{_interactive_js()}</script>\n"
         "</body>\n"
         "</html>\n"

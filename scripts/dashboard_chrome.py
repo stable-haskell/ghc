@@ -192,7 +192,18 @@ body { margin: 0; padding: 0; }
 .cockpit-header .meta { font-size: 13px; color: var(--text-muted); margin: 4px 0 0; }
 .cockpit-nav .ico-sun { display: none; }
 .cockpit-nav [data-theme="dark"] .ico-sun, [data-theme="dark"] .cockpit-nav .ico-sun { display: block; }
-.cockpit-nav [data-theme="dark"] .ico-moon, [data-theme="dark"] .cockpit-nav .ico-moon { display: none; }"""
+.cockpit-nav [data-theme="dark"] .ico-moon, [data-theme="dark"] .cockpit-nav .ico-moon { display: none; }
+.live-badge { margin-left: 6px; display: none; align-items: center; gap: 6px;
+  border: 1px solid var(--pill-green-bd); background: var(--pill-green-bg);
+  color: var(--pill-green-fg); border-radius: 999px; padding: 4px 10px;
+  font-size: 12px; font-weight: 600; white-space: nowrap; box-sizing: border-box; }
+.live-dot { width: 7px; height: 7px; border-radius: 50%;
+  background: var(--accent-complete); flex: 0 0 auto; }
+.live-hash { font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-weight: 600; }
+.live-refresh { border: none; background: none; color: inherit; cursor: pointer;
+  font-size: 13px; line-height: 1; padding: 0 2px; font-family: inherit; }
+.live-refresh:hover { color: var(--text-primary); }"""
 
 
 def render_cockpit_nav(active_id: str, right_extra_html: str = "") -> str:
@@ -212,6 +223,11 @@ def render_cockpit_nav(active_id: str, right_extra_html: str = "") -> str:
     Every helper-controlled string (page titles, hrefs, *right_extra_html*)
     is HTML-escaped, so hostile markup passed through these paths renders as
     inert text and is never injected as live elements.
+
+    A ``#liveBadge`` pill (hidden by default via ``display: none``) sits
+    between the pills and ``#redactBtn``; ``live_client_js()`` reveals it
+    only when served over ``http:``/``https:`` by the local cockpit server.
+    ``#themeBtn`` remains the last element before ``</nav></div>``.
     """
     if active_id not in _VALID_IDS:
         raise ValueError(
@@ -232,6 +248,16 @@ def render_cockpit_nav(active_id: str, right_extra_html: str = "") -> str:
                 '<a class="nav-pill" href="%s">%s</a>' % (safe_href, safe_title)
             )
     extra = html.escape(right_extra_html) if right_extra_html else ""
+    live = (
+        '<span id="liveBadge" class="live-badge" style="display:none" '
+        'title="Live cockpit server">'
+        '<span class="live-dot" aria-hidden="true"></span>'
+        '<span class="live-label">LIVE</span> '
+        '<span id="liveHash" class="live-hash"></span>'
+        '<button type="button" class="live-refresh" id="liveRefreshBtn" '
+        'title="Refresh all dashboards" aria-label="Refresh all dashboards">'
+        "&#8635;</button></span>"
+    )
     redact = (
         '<button type="button" class="redact-btn" id="redactBtn" '
         'aria-label="Screenshot mode (blur identifying terms)" '
@@ -246,7 +272,7 @@ def render_cockpit_nav(active_id: str, right_extra_html: str = "") -> str:
     return (
         '<div class="cockpit-nav-wrap">'
         '<nav class="cockpit-nav" aria-label="Dashboards">'
-        + "".join(pills) + extra + redact + button + "</nav></div>"
+        + "".join(pills) + extra + live + redact + button + "</nav></div>"
     )
 
 
@@ -271,6 +297,44 @@ def theme_toggle_js() -> str:
         'document.documentElement.getAttribute("data-theme");'
         'var n=c==="dark"?"light":"dark";set(n);'
         'try{localStorage.setItem("ghc_jvm_theme",n)}catch(e){}})}})();'
+    )
+
+
+def live_client_js() -> str:
+    """Tiny live cockpit client: silent on ``file://``, live over HTTP(S).
+
+    Does NOTHING when ``location.protocol === "file:"`` (zero fetches, zero
+    ``EventSource``, zero console errors: fully static offline). When served
+    over ``http:``/``https:`` by ``scripts/cockpit_server.py`` it reveals
+    ``#liveBadge`` with the HEAD short-hash, wires ``#liveRefreshBtn`` to
+    ``POST /api/refresh``, and reloads (preserving scroll position via
+    ``sessionStorage``) whenever a ``reload`` SSE event arrives.
+    """
+    return (
+        '(function(){if(location.protocol==="file:")return;'
+        'var b=document.getElementById("liveBadge"),'
+        'h=document.getElementById("liveHash"),'
+        'r=document.getElementById("liveRefreshBtn");'
+        'function show(t){if(!b)return;'
+        'b.style.display="inline-flex";'
+        'if(h&&t)h.textContent=String(t).slice(0,9)}'
+        "try{var y=sessionStorage.getItem(\"cockpit-scroll\");"
+        "if(y!==null){sessionStorage.removeItem(\"cockpit-scroll\");"
+        "var yy=parseInt(y,10)||0;"
+        "setTimeout(function(){window.scrollTo(0,yy)},0)}}catch(e){}"
+        'if(r)r.addEventListener("click",function(){'
+        'try{fetch("/api/refresh",{method:"POST"})}catch(e){}});'
+        'try{fetch("/api/live").then(function(x){return x.json()})'
+        ".then(function(j){if(j&&j.head)show(j.head)})"
+        '.catch(function(){})}catch(e){}'
+        'try{var s=new EventSource("/events");'
+        "s.onmessage=function(ev){var m=null;"
+        "try{m=JSON.parse(ev.data||\"{}\")}catch(e2){return}"
+        "if(m&&m.head)show(m.head);"
+        "if(m&&m.reload){try{sessionStorage.setItem("
+        '"cockpit-scroll",String(window.scrollY||0))}catch(e3){}'
+        "location.reload()}};"
+        "s.onerror=function(){}}catch(e){}})();"
     )
 
 

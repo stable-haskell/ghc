@@ -51,6 +51,7 @@ try:
         chrome_css as _chrome_css,
         redact_toggle_js as _redact_toggle_js,
         render_cockpit_nav as _render_cockpit_nav,
+        live_client_js as _live_client_js,
         theme_toggle_js as _theme_toggle_js,
     )
 except ImportError:  # direct ``scripts/`` execution puts helpers on sys.path
@@ -58,6 +59,7 @@ except ImportError:  # direct ``scripts/`` execution puts helpers on sys.path
         chrome_css as _chrome_css,
         redact_toggle_js as _redact_toggle_js,
         render_cockpit_nav as _render_cockpit_nav,
+        live_client_js as _live_client_js,
         theme_toggle_js as _theme_toggle_js,
     )
 
@@ -1091,6 +1093,7 @@ def render_html(generated: str, records: list[dict], summary: dict) -> str:
         "project-dashboard.html</a>.</footer></div>\n"
         "<script>\n" + _theme_toggle_js() + "\n</script>\n"
         "<script>\n" + _redact_toggle_js() + "\n</script>\n"
+        "<script>\n" + _live_client_js() + "\n</script>\n"
         "<script>\n" + CHART_JS + "\n</script>\n"
         "</body>\n</html>\n")
 

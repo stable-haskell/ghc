@@ -43,6 +43,7 @@ try:
         chrome_css as _chrome_css,
         redact_toggle_js as _redact_toggle_js,
         render_cockpit_nav as _render_cockpit_nav,
+        live_client_js as _live_client_js,
         theme_toggle_js as _theme_toggle_js,
     )
 except ImportError:  # direct ``scripts/`` execution puts helpers on sys.path
@@ -50,6 +51,7 @@ except ImportError:  # direct ``scripts/`` execution puts helpers on sys.path
         chrome_css as _chrome_css,
         redact_toggle_js as _redact_toggle_js,
         render_cockpit_nav as _render_cockpit_nav,
+        live_client_js as _live_client_js,
         theme_toggle_js as _theme_toggle_js,
     )
 
@@ -2748,6 +2750,8 @@ def _gantt_bars_svg(items: list[dict], rows: list[tuple[str, str]],
             if ratio is not None:
                 tip += (f' [est accuracy {stars}/3 stars, '
                         f'ratio {ratio:.2f}x]')
+            if it.get("source") == "git-log-fallback":
+                tip += " (from git log; uncalibrated)"
         else:
             tip = (f'{it["id"]}: {it["title"]} [{it["track_id"]} '
                    f'{it["priority"] or "n/a"} {it["resource_class"]} '
@@ -2774,7 +2778,9 @@ def _gantt_bars_svg(items: list[dict], rows: list[tuple[str, str]],
             f'data-stars="{stars}" '
             f'data-ratio="{"" if ratio is None else f"{ratio:.3f}"}" '
             f'data-win="{_esc(it["window"])}" '
-            f'data-lane="{_esc(it["lane"])}"><title>{_esc(tip)}</title></rect>')
+            f'data-lane="{_esc(it["lane"])}" '
+            f'data-src="{_esc(it.get("source") or "")}">'
+            f'<title>{_esc(tip)}</title></rect>')
         if fill == "gb-flight":
             parts.append(
                 f'<rect class="gantt-flight-stripes" x="{x:.1f}" y="{y:.1f}" '
@@ -3935,6 +3941,160 @@ def collect_past_work_items(records: list[dict] | None,
     return out
 
 
+# Note [Gantt git-log fallback]: ``estimate-calibration.json`` lags behind
+# ``master`` whenever recent Batch/Slot/Lane slices land without a fresh
+# calibration row, leaving a blank trailing hole between the last
+# calibrated bar and Now. ``collect_git_log_fallback_items`` closes that
+# hole honestly: recent ``master`` commits after the latest calibrated
+# ``completed_at`` whose subject names real work (``Batch N Slot M`` /
+# ``Slot N`` / ``Lane N``) become 15-minute ``git-log-fallback`` past bars
+# (``actual_min`` 15, ``est_min`` 0, ``est_stars`` 0, first-fit packed onto
+# the Local lanes). Dashboard-only refresh commits are excluded, and every
+# fallback tooltip carries "(from git log; uncalibrated)".
+_GITLOG_FALLBACK_SUBJECT_RE = re.compile(
+    r"Batch \d+ Slot \w+|Slot \d+|Lane \d+")
+_GITLOG_FALLBACK_SKIP_RE = re.compile(r"refresh", re.IGNORECASE)
+_GITLOG_FALLBACK_WINDOW_MIN = 15
+_GITLOG_FALLBACK_MAX_BARS = 40
+
+
+def _git_log_fallback_cutoff(records: list[dict] | None,
+                             anchor_epoch: int) -> int | None:
+    """Latest calibrated ``completed_at`` epoch (None when unknown)."""
+    latest: int | None = None
+    for rec in records or []:
+        if not isinstance(rec, dict):
+            continue
+        done = _parse_completed_epoch(rec.get("completed_at"), anchor_epoch)
+        if done is None or done > anchor_epoch:
+            continue
+        if latest is None or done > latest:
+            latest = done
+    return latest
+
+
+def collect_git_log_fallback_items(
+        repo: Path,
+        anchor_epoch: int,
+        records: list[dict] | None,
+        existing_past: list[dict] | None,
+        lm_n: int = 6) -> list[dict]:
+    """Uncalibrated trailing-gap bars from recent ``master`` commits.
+
+    Returns ``[]`` (never raises) when calibration already covers HEAD, when
+    ``git log`` is unavailable, or when no recent commit names real
+    Batch/Slot/Lane work. Bars are first-fit packed onto the Local lanes
+    considering *existing_past* occupancy so nothing overlaps.
+    """
+    try:
+        anchor = int(anchor_epoch)
+    except (TypeError, ValueError):
+        return []
+    cutoff = _git_log_fallback_cutoff(records, anchor)
+    raw = _run(["git", "log", "-n", "80",
+                "--format=%H%x1f%ct%x1f%s", "master"],
+               cwd=repo, timeout=20)
+    if not raw:
+        return []
+    have_ids = set()
+    for it in existing_past or []:
+        if isinstance(it, dict) and it.get("id"):
+            have_ids.add(str(it["id"]))
+    try:
+        lm_total = max(1, int(lm_n))
+    except (TypeError, ValueError):
+        lm_total = 6
+    lm_lanes = [f"Local-{i + 1}" for i in range(lm_total)]
+    cands: list[dict] = []
+    seen_subjects: set[str] = set()
+    for line in raw.splitlines():
+        parts = line.split("\x1f")
+        if len(parts) != 3:
+            continue
+        full_sha, ct_raw = parts[0].strip(), parts[1].strip()
+        subject = parts[2].strip()
+        if not full_sha or not subject:
+            continue
+        try:
+            ctime = int(ct_raw)
+        except (TypeError, ValueError):
+            continue
+        if ctime > anchor:
+            continue
+        if cutoff is not None and ctime <= cutoff:
+            continue
+        if cutoff is None and ctime <= anchor - 8 * 3600:
+            continue
+        if not _GITLOG_FALLBACK_SUBJECT_RE.search(subject):
+            continue
+        low = subject.lower()
+        if (("dashboard" in low and "refresh" in low)
+                or low.startswith("dashboards: refresh")):
+            continue
+        if (_GITLOG_FALLBACK_SKIP_RE.search(subject)
+                and "batch" not in low
+                and "slot" not in low
+                and "lane" not in low):
+            continue
+        short = full_sha[:9]
+        key = f"gitlog-{short}"
+        if key in have_ids or subject in seen_subjects:
+            continue
+        seen_subjects.add(subject)
+        end_min = (ctime - anchor) // 60
+        if end_min > 0:
+            end_min = 0
+        start_min = end_min - _GITLOG_FALLBACK_WINDOW_MIN
+        if start_min >= end_min:
+            continue
+        cands.append({"id": key, "title": subject, "sha": short,
+                      "start_min": int(start_min), "end_min": int(end_min)})
+        if len(cands) >= _GITLOG_FALLBACK_MAX_BARS:
+            break
+    if not cands:
+        return []
+    cands.sort(key=lambda p: (p["start_min"], p["end_min"], p["id"]))
+    lane_free = [-(10 ** 12)] * len(lm_lanes)
+    for it in existing_past or []:
+        if not isinstance(it, dict):
+            continue
+        lane = it.get("lane")
+        if lane not in lm_lanes:
+            continue
+        try:
+            end = int(it.get("end_min", 0))
+        except (TypeError, ValueError):
+            continue
+        idx = lm_lanes.index(lane)
+        if end > lane_free[idx]:
+            lane_free[idx] = end
+    out: list[dict] = []
+    for p in cands:
+        idx = next((i for i, free in enumerate(lane_free)
+                    if free <= p["start_min"]),
+                   min(range(len(lane_free)),
+                       key=lambda i: lane_free[i]))
+        lane = lm_lanes[idx]
+        lane_free[idx] = p["end_min"]
+        window = (f"{_fmt_past_offset(p['start_min'])} -> "
+                  f"{_fmt_past_offset(p['end_min'])}")
+        out.append({
+            "id": p["id"], "title": p["title"],
+            "track_id": "git-log-fallback",
+            "track_title": "git-log-fallback", "priority": "DONE",
+            "state": "DONE", "resource_class": "L",
+            "est_min": 0, "raw_est_min": 0,
+            "actual_min": _GITLOG_FALLBACK_WINDOW_MIN,
+            "est_stars": 0, "est_ratio": None,
+            "cal_factor": 1.0,
+            "start_min": p["start_min"], "end_min": p["end_min"],
+            "ready_min": p["start_min"], "lane": lane,
+            "is_critical": False, "is_past": True, "window": window,
+            "source": "git-log-fallback", "sha": p["sha"],
+        })
+    return out
+
+
 def priority_pill(priority: object) -> str:
     cls = PRIORITY_PILL_CLS.get(priority) if isinstance(priority, str) else None
     if cls is None:
@@ -4027,6 +4187,28 @@ def build_context(repo: Path, probe: bool,
         ctx["tracks"], now=generated_dt, past_records=past_records,
         calibration=ctx["calibration"],
         live_started=live_in_flight_started(ctx["tracks"], anchor_epoch))
+    # Lane 69: auto-fill the trailing gap before Now with honest
+    # uncalibrated git-log-fallback bars (See Note [Gantt git-log
+    # fallback]) so calibration lag never leaves an 8-hour blank hole.
+    try:
+        _fallback = collect_git_log_fallback_items(
+            repo, anchor_epoch, past_records,
+            ctx["gantt"].get("past_items"))
+    except Exception:
+        _fallback = []
+    if _fallback:
+        ctx["gantt"]["past_items"].extend(_fallback)
+        try:
+            ctx["gantt"]["lookback_min"] = max(
+                -int(p.get("start_min", 0))
+                for p in ctx["gantt"]["past_items"])
+        except (TypeError, ValueError):
+            pass
+        ctx["gantt"]["idle_gaps"] = [
+            {"start_min": gs, "end_min": ge,
+             "duration_min": ge - gs,
+             "label": _fmt_idle_gap(ge - gs)}
+            for gs, ge in _gantt_idle_gaps(ctx["gantt"]["past_items"])]
     counts = Counter()
     for t in ctx["tracks"]:
         for m in t.get("missing_to_100", []):
@@ -4410,7 +4592,7 @@ var gAct=null;function gReset(){if(gAct){var a=gAct;gAct=null;[a.b,a.s.c].concat
 document.querySelectorAll('.gantt-bar').forEach(function(b){var d=b.dataset,s={c:null,o:[],l:null},n=b.previousElementSibling;if(n&&String(n.tagName).toLowerCase()==='clippath')s.c=n.firstChild;n=b.nextElementSibling;for(var i=0;n&&i<4;n=n.nextElementSibling,i++){if(n.classList.contains('gantt-flight-stripes')||n.classList.contains('gantt-progress'))s.o.push(n);else if(n.classList.contains('gantt-bar-label')){s.l=n;break}else if(n.classList.contains('gantt-bar'))break}
 function enter(e){if(gAct&&gAct.b===b){place(gTip,e.clientX,e.clientY);return}gReset();gAct={b:b,s:s};var svg=b.ownerSVGElement,vb=svg&&svg.viewBox?svg.viewBox.baseVal.width:0;if(b.dataset.ow===undefined){b.dataset.ow=b.getAttribute('width');if(s.c)s.c.dataset.ow=s.c.getAttribute('width');s.o.forEach(function(q){q.dataset.ow=q.getAttribute('width')})}var full=d.t||'',nw=Math.max(parseFloat(b.dataset.ow),full.length*6.0+16);if(vb)nw=Math.min(nw,vb-8-parseFloat(b.getAttribute('x')));[b,s.c].concat(s.o).forEach(function(q){if(q)q.setAttribute('width',nw.toFixed(1))});if(s.l)s.l.textContent=full;
 var dp=(d.deps||'').split(',').filter(Boolean),ub=(d.unblocks||'').split(',').filter(Boolean),k={};k[d.key]=1;dp.concat(ub).forEach(function(x){k[x]=1});svg.querySelectorAll('.gantt-bar').forEach(function(m){m.style.opacity=k[m.dataset.key]?'1':'0.25'});svg.querySelectorAll('.gantt-dep').forEach(function(p){var h=p.dataset.from===d.key||p.dataset.to===d.key;p.style.opacity=h?'1':'0.08';p.style.strokeWidth=h?'1.8':'';p.style.stroke=h?'var(--accent-active)':''});
-gTip.innerHTML='<div class="ct-subj">'+esc(d.id)+'</div><div>'+esc(full)+'</div><div class="ct-meta"><span>'+esc(d.tr)+'</span><span>'+esc(d.p)+'</span><span>'+esc(d.rc)+' - '+esc(d.est)+'m'+(((parseFloat(d.cf)||1)!==1)?' (raw '+esc(d.raw)+'m \u00b7 '+esc(d.rc)+' '+esc(d.cf)+'x)':'')+'</span>'+((+d.stars>0)?'<span>Est accuracy '+esc(d.stars)+'/3 stars ('+esc(d.ratio)+'x)</span>':'')+'</div><div class="mono">'+esc(d.win)+' on '+esc(d.lane)+'</div><div>Depends on: '+esc(dp.join(', ')||'none')+'</div><div>Unblocks: '+esc(ub.join(', ')||'none')+'</div>';place(gTip,e.clientX,e.clientY)}
+gTip.innerHTML='<div class="ct-subj">'+esc(d.id)+'</div><div>'+esc(full)+'</div><div class="ct-meta"><span>'+esc(d.tr)+'</span><span>'+esc(d.p)+'</span><span>'+esc(d.rc)+' - '+esc(d.est)+'m'+(((parseFloat(d.cf)||1)!==1)?' (raw '+esc(d.raw)+'m \u00b7 '+esc(d.rc)+' '+esc(d.cf)+'x)':'')+'</span>'+((+d.stars>0)?'<span>Est accuracy '+esc(d.stars)+'/3 stars ('+esc(d.ratio)+'x)</span>':'')+(d.src==='git-log-fallback'?'<span>(from git log; uncalibrated)</span>':'')+'</div><div class="mono">'+esc(d.win)+' on '+esc(d.lane)+'</div><div>Depends on: '+esc(dp.join(', ')||'none')+'</div><div>Unblocks: '+esc(ub.join(', ')||'none')+'</div>';place(gTip,e.clientX,e.clientY)}
 b.addEventListener('mouseenter',enter);b.addEventListener('mousemove',function(e){if(!gAct||gAct.b!==b)enter(e);else place(gTip,e.clientX,e.clientY)});b.addEventListener('mouseleave',gReset)});document.querySelectorAll('#gantt-lane svg,#gantt-track svg').forEach(function(sv){sv.addEventListener('mouseleave',gReset)});
 function tickNow(){var now=Date.now()/1000;document.querySelectorAll('.gantt-now').forEach(function(el){var a=+el.dataset.anchor,x0=+el.dataset.x0,hp=+el.dataset.hpx,xm=+el.dataset.xmax;if(!a||!hp)return;var x=Math.max(x0,Math.min(x0+(now-a)/3600*hp,xm));el.setAttribute('x1',x.toFixed(1));el.setAttribute('x2',x.toFixed(1));var dot=el.nextElementSibling;if(dot&&dot.classList.contains('gantt-now-dot'))dot.setAttribute('cx',x.toFixed(1))});document.querySelectorAll('.gantt-progress').forEach(function(r){var s=+r.dataset.startEpoch,e=+r.dataset.endEpoch,f=+r.dataset.fullW;if(!(e>s)||!f)return;var q=Math.min(1,Math.max(0.06,(now-s)/(e-s)));r.setAttribute('width',(f*q).toFixed(1))})}tickNow();setInterval(tickNow,15000);
 var lr=document.getElementById('live-refresh');
@@ -4982,7 +5164,8 @@ def render_html(ctx: dict) -> str:
         f"repo state</span></h2>{kpi}</section>{live}{dep}{gantt}{tracks}{open_todos}{foot}</div>\n"
         "<script>\n" + JS + "\n</script>\n"
         "<script>\n" + _theme_toggle_js() + "\n</script>\n"
-        "<script>\n" + _redact_toggle_js() + "\n</script>\n</body>\n</html>\n")
+        "<script>\n" + _redact_toggle_js() + "\n</script>\n"
+        "<script>\n" + _live_client_js() + "\n</script>\n</body>\n</html>\n")
 
 
 def render_md(ctx: dict) -> str:

@@ -271,6 +271,10 @@ check-perf-dashboard-audit: ## Verify periodic (100-commit) perf dashboard anoma
 project-dashboard: ## Render the project progress & live-operations dashboard (WO-PROJECT-PROGRESS-DASHBOARD)
 	@$(PYTHON) scripts/render_project_dashboard.py
 
+.PHONY: cockpit-live
+cockpit-live: ## Serve the 7 live cockpit dashboards at http://127.0.0.1:8787/ (stdlib-only, 127.0.0.1 only)
+	@$(PYTHON) scripts/cockpit_server.py --port 8787 --watch
+
 primops-check: ## Primop table regen/mapping gates (W0.5)
 	@$(PYTHON) -m unittest discover -s tests/primops -v && \
 	  $(PYTHON) scripts/check_primops.py
