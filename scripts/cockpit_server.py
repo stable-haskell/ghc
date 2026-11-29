@@ -37,6 +37,7 @@ import html
 import io
 import json
 import os
+import re
 import subprocess
 import threading
 import time
@@ -54,6 +55,33 @@ REPO = Path(__file__).resolve().parents[1]
 # pause. Missing tmux never fails the request: logged=true, delivered=false.
 FEEDBACK_JSONL = Path("/tmp/jvm-ghc-events/cockpit-feedback.jsonl")
 FEEDBACK_MAX_BYTES = 16 * 1024
+
+# Note [Lane 78B milestone combobox + MCP mount]: ``POST /api/todo/milestone``
+# assigns a freetext milestone (or clears it) on one ``TODO.md`` item via
+# ``controller_mcp.todo_set_milestone`` (atomic ``flock``); ``POST /mcp``
+# mounts ``controller_mcp.handle_jsonrpc`` directly over HTTP (bounded body
+# <= 64 KiB, ``204`` for notifications). Milestone slugs are fail-closed
+# ``400``-validated here (stricter 32-char cap than the controller's own).
+_MILESTONE_HTTP_RE = re.compile(r"^[a-zA-Z0-9][a-zA-Z0-9._-]{0,31}$")
+MCP_MAX_BYTES = 64 * 1024
+
+
+def _active_todo_milestones(repo: Path) -> list[str]:
+    """Distinct non-``undecided`` milestones live in ``TODO.md`` (never raises)."""
+    try:
+        from scripts import render_project_dashboard as _rpd
+    except ImportError:
+        try:
+            import render_project_dashboard as _rpd  # type: ignore[no-redef]
+        except ImportError:
+            return []
+    try:
+        items = _rpd.collect_todo(repo).get("open_items", []) or []
+    except Exception:
+        return []
+    return sorted({str(i.get("milestone") or "undecided") for i in items
+                   if isinstance(i, dict)
+                   and str(i.get("milestone") or "undecided") != "undecided"})
 
 HTMX_LOCAL_PATH = Path(__file__).resolve().parent / "static" / "htmx.min.js"
 
@@ -211,8 +239,91 @@ def _refresh_queue_snapshot(state: CockpitState) -> None:
         snap = _rq.snapshot()
     except Exception:
         return
+    try:
+        _merge_buildqueue_snapshot(snap, state.repo)
+    except Exception:
+        pass
     with state.lock:
         state.queue = snap
+
+
+def _merge_buildqueue_snapshot(snap: dict, repo: Path) -> None:
+    """Fold ``BUILDQUEUE.md`` queued/completed + runtime running rows in.
+
+    ``BUILDQUEUE.md`` is the live ground truth feeding idle Macs (See Lane
+    79/78B): its ``## Queued`` and ``## Completed (Recent)`` items plus the
+    ephemeral ``buildqueue-runtime.json`` running map are appended to the
+    server-owned ``remote_queue`` snapshot (deduplicated by job id) so
+    ``/api/queue`` and ``/partials/queue`` reflect both. Never raises.
+    """
+    try:
+        from scripts import buildqueue as _bq
+    except ImportError:
+        try:
+            import buildqueue as _bq  # type: ignore[no-redef]
+        except ImportError:
+            return
+    try:
+        runtime_path = os.environ.get("JVM_GHC_BUILDQUEUE_RUNTIME",
+                                      _bq.DEFAULT_RUNTIME)
+        st = _bq.list_state(str(repo / "BUILDQUEUE.md"), runtime_path)
+    except Exception:
+        return
+    if not isinstance(st, dict):
+        return
+    queued = snap.setdefault("queued", [])
+    recent = snap.setdefault("recent", [])
+    running = snap.setdefault("running", [])
+    counts = snap.setdefault("counts", {})
+    seen = {str(r.get("id")) for rows in (queued, recent, running)
+            for r in (rows if isinstance(rows, list) else [])
+            if isinstance(r, dict) and r.get("id")}
+
+    def _bump(key: str) -> None:
+        try:
+            counts[key] = int(counts.get(key, 0)) + 1
+        except (TypeError, ValueError):
+            counts[key] = 1
+
+    for job in st.get("queued", []) or []:
+        if not isinstance(job, dict):
+            continue
+        jid = str(job.get("id") or "")
+        if not jid or jid in seen:
+            continue
+        seen.add(jid)
+        queued.append({"id": jid, "label": job.get("title", jid),
+                       "priority": job.get("priority", "P1"),
+                       "host": job.get("host", "any"), "status": "queued",
+                       "rc": None, "elapsed_s": None})
+        _bump("queued")
+    running_map = st.get("running", {}) or {}
+    if isinstance(running_map, dict):
+        for jid, info in running_map.items():
+            jid = str(jid)
+            if jid in seen:
+                continue
+            seen.add(jid)
+            info = info if isinstance(info, dict) else {}
+            running.append({"id": jid,
+                            "label": info.get("label", jid),
+                            "priority": info.get("priority", "P1"),
+                            "host": info.get("host", "any"),
+                            "status": "running", "rc": None,
+                            "elapsed_s": None})
+            _bump("running")
+    for job in st.get("completed", []) or []:
+        if not isinstance(job, dict):
+            continue
+        jid = str(job.get("id") or "")
+        if not jid or jid in seen:
+            continue
+        seen.add(jid)
+        recent.append({"id": jid, "label": job.get("title", jid),
+                       "priority": job.get("priority", "P1"),
+                       "host": job.get("host", "any"), "status": "done",
+                       "rc": job.get("rc"), "elapsed_s": None})
+        _bump("done")
 
 
 def probe_remotes(state: CockpitState) -> None:
@@ -263,6 +374,21 @@ def probe_remotes(state: CockpitState) -> None:
                 _rq.dispatch_once(hosts_now)
             except Exception:
                 pass
+        # Lane 78B: BUILDQUEUE.md standing auto-refill against freshly
+        # probed idle Macs. ``pick_next_for_host`` (via ``auto_refill``)
+        # already refuses a hot darwin-1 (loadavg >= 6.0); never raises.
+        try:
+            try:
+                from scripts import buildqueue as _bq
+            except ImportError:
+                import buildqueue as _bq  # type: ignore[no-redef]
+            _runtime = os.environ.get("JVM_GHC_BUILDQUEUE_RUNTIME",
+                                      _bq.DEFAULT_RUNTIME)
+            _bq.auto_refill(str(live_path),
+                            str(state.repo / "BUILDQUEUE.md"),
+                            _runtime, str(state.repo), dry_run=False)
+        except Exception:
+            pass
     _refresh_queue_snapshot(state)
 
 
@@ -700,6 +826,12 @@ class CockpitHandler(BaseHTTPRequestHandler):
             request_refresh(self.state)
             self._send_json({"status": "accepted"}, status=202)
             return
+        if path == "/api/todo/milestone":
+            self._handle_todo_milestone()
+            return
+        if path == "/mcp":
+            self._handle_mcp()
+            return
         if path == "/api/queue/cancel":
             self._handle_queue_cancel()
             return
@@ -707,6 +839,164 @@ class CockpitHandler(BaseHTTPRequestHandler):
             self._handle_feedback()
             return
         self.send_error(404, "Not found")
+
+    def _read_body_capped(self, cap: int) -> bytes | None:
+        """Read the request body; None when it exceeds *cap* bytes."""
+        try:
+            length = int(self.headers.get("Content-Length") or 0)
+        except (TypeError, ValueError):
+            length = 0
+        if length <= 0:
+            return b""
+        if length > cap:
+            try:
+                self.rfile.read(length)
+            except Exception:
+                pass
+            return None
+        try:
+            return self.rfile.read(length)
+        except Exception:
+            return b""
+
+    def _handle_todo_milestone(self) -> None:
+        """Assign/clear one TODO milestone (Lane 78B combobox backend)."""
+        raw = self._read_body()
+        if raw is None:
+            self._send_json({"ok": False, "error": "payload too large"},
+                            status=413)
+            return
+        try:
+            payload = json.loads(raw.decode("utf-8") or "{}")
+        except (ValueError, UnicodeDecodeError):
+            self._send_json({"ok": False, "error": "invalid JSON"},
+                            status=400)
+            return
+        if not isinstance(payload, dict):
+            self._send_json({"ok": False, "error": "invalid JSON"},
+                            status=400)
+            return
+        if "milestone" not in payload:
+            self._send_json({"ok": False, "error": "missing milestone"},
+                            status=400)
+            return
+        ms_raw = payload.get("milestone")
+        ms = "" if ms_raw is None else str(ms_raw).strip()
+        if ms == "" or ms == "undecided":
+            new_ms: str | None = None
+        elif _MILESTONE_HTTP_RE.match(ms):
+            new_ms = ms
+        else:
+            self._send_json({"ok": False,
+                             "error": "invalid milestone slug"},
+                            status=400)
+            return
+        ref = str(payload.get("title") or "").strip()
+        if not ref:
+            line = payload.get("line")
+            if (isinstance(line, bool) or not isinstance(line, int)
+                    or line < 1):
+                self._send_json({"ok": False,
+                                 "error": "missing title or line"},
+                                status=400)
+                return
+            ref = self._todo_ref_for_line(line)
+            if not ref:
+                self._send_json({"ok": False,
+                                 "error": "no TODO item on that line"},
+                                status=400)
+                return
+        try:
+            from scripts import controller_mcp as _mcp
+        except ImportError:
+            try:
+                import controller_mcp as _mcp  # type: ignore[no-redef]
+            except ImportError:
+                self._send_json({"ok": False,
+                                 "error": "controller unavailable"},
+                                status=500)
+                return
+        try:
+            result = _mcp.todo_set_milestone(
+                str(self.state.repo / "TODO.md"), ref, new_ms)
+        except _mcp.TodoError as exc:
+            self._send_json({"ok": False, "error": str(exc)}, status=400)
+            return
+        except Exception:
+            self._send_json({"ok": False, "error": "internal error"},
+                            status=500)
+            return
+        milestones = _active_todo_milestones(self.state.repo)
+        request_refresh(self.state)
+        self._send_json({"ok": True,
+                         "milestone": result.get("milestone") or "undecided",
+                         "milestones": milestones})
+
+    def _todo_ref_for_line(self, line: int) -> str:
+        """Title-or-id of the TODO item on 1-based TODO.md *line* ("" if none)."""
+        try:
+            from scripts import controller_mcp as _mcp
+        except ImportError:
+            try:
+                import controller_mcp as _mcp  # type: ignore[no-redef]
+            except ImportError:
+                return ""
+        try:
+            parsed = _mcp.parse_todo_file(str(self.state.repo / "TODO.md"))
+        except Exception:
+            return ""
+        for item in parsed.get("items", []) or []:
+            if isinstance(item, dict) and item.get("lineno") == line:
+                return str(item.get("id") or item.get("title") or "")
+        return ""
+
+    def _handle_mcp(self) -> None:
+        """Mount ``controller_mcp.handle_jsonrpc`` at ``POST /mcp`` (Lane 78B)."""
+        raw = self._read_body_capped(MCP_MAX_BYTES)
+        if raw is None:
+            self._send_json({"ok": False, "error": "payload too large"},
+                            status=413)
+            return
+        try:
+            payload = json.loads(raw.decode("utf-8") or "null")
+        except (ValueError, UnicodeDecodeError):
+            self._send_json({"jsonrpc": "2.0", "id": None,
+                             "error": {"code": -32700,
+                                       "message": "parse error"}},
+                            status=400)
+            return
+        if not isinstance(payload, dict):
+            self._send_json({"jsonrpc": "2.0", "id": None,
+                             "error": {"code": -32600,
+                                       "message": "invalid request"}},
+                            status=400)
+            return
+        try:
+            from scripts import controller_mcp as _mcp
+        except ImportError:
+            try:
+                import controller_mcp as _mcp  # type: ignore[no-redef]
+            except ImportError:
+                self._send_json({"jsonrpc": "2.0", "id": payload.get("id"),
+                                 "error": {"code": -32603,
+                                           "message": "controller "
+                                                      "unavailable"}},
+                                status=500)
+                return
+        try:
+            resp = _mcp.handle_jsonrpc(payload,
+                                       repo_root=str(self.state.repo))
+        except Exception:
+            self._send_json({"jsonrpc": "2.0", "id": payload.get("id"),
+                             "error": {"code": -32603,
+                                       "message": "internal error"}},
+                            status=500)
+            return
+        if resp is None:
+            self.send_response(204)
+            self.end_headers()
+            return
+        self._send_json(resp)
 
     def _handle_queue_cancel(self) -> None:
         ctype = self.headers.get("Content-Type") or ""

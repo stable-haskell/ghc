@@ -359,16 +359,18 @@ _MILESTONE_RE = re.compile(r"\[milestone:([a-zA-Z0-9._-]+)\]")
 
 
 def _infer_open_todo_milestone(section: str, raw_line: str) -> str:
+    """Milestone for one open TODO line (pure TODO.md freetext).
+
+    Returns the explicit ``[milestone:...]`` tag when present, else
+    ``"undecided"``. No section-name guessing: when the last TODO leaves
+    a milestone, that milestone auto-deletes from the ``<datalist>`` and
+    the filter bar on the next render (See Lane 78B).
+    """
+    del section  # untagged items are always "undecided", never guessed
     m = _MILESTONE_RE.search(raw_line)
     if m:
         return m.group(1)
-    low_sec = section.lower()
-    if ("post-alpha.1" in low_sec or "wave 2" in low_sec
-            or "distant goals" in low_sec):
-        return "post-alpha.1"
-    if "upstream issues" in low_sec:
-        return "upstream"
-    return "alpha.1"
+    return "undecided"
 
 
 def _track_display_key(track: dict) -> tuple[int, float, float, int]:
@@ -394,7 +396,7 @@ def collect_todo(repo: Path) -> dict:
     except OSError:
         return {"done": 0, "total": 0, "pct": None, "open_items": []}
     section = "General"
-    for line in text.splitlines():
+    for lineno, line in enumerate(text.splitlines(), start=1):
         heading = re.match(r"\s*##\s+(.*)", line)
         if heading and not line.lstrip().startswith("###"):
             section = heading.group(1).strip() or "General"
@@ -411,7 +413,8 @@ def collect_todo(repo: Path) -> dict:
             title = _clean_open_title(cleaned_raw)
             status = _infer_open_todo_status(section, line)
             open_items.append({"section": section, "title": title,
-                               "status": status, "milestone": milestone})
+                               "status": status, "milestone": milestone,
+                               "line": lineno})
     return {"done": done, "total": todo,
             "pct": (100.0 * done / todo) if todo else None,
             "open_items": open_items}
@@ -5241,6 +5244,21 @@ details.calib ul { margin: 6px 0; padding-left: 18px;
   font-variant-numeric: tabular-nums; }
 details.calib p { margin: 4px 0 0; font-variant-numeric: tabular-nums; }
 footer { margin-top: 26px; color: var(--text-muted); font-size: 12px; }
+.todo-ms-filters { display: flex; align-items: center; gap: 6px;
+  flex-wrap: wrap; margin: 8px 0 0; }
+.todo-ms-filters button { border: 1px solid var(--border-strong);
+  background: var(--bg-surface); color: var(--text-secondary);
+  border-radius: 999px; padding: 2px 10px; font: inherit; font-size: 12px;
+  cursor: pointer; }
+.todo-ms-filters button.on { border-color: var(--accent-active);
+  color: var(--accent-active); background: var(--bg-subtle); }
+.todo-ms-input { display: none; width: 130px; max-width: 100%;
+  box-sizing: border-box; font: inherit; font-size: 12px;
+  color: var(--text-primary); background: var(--bg-page);
+  border: 1px solid var(--border-strong); border-radius: 6px;
+  padding: 2px 6px; margin-left: 6px; }
+[data-live="1"] .todo-ms-input { display: inline-block; }
+[data-live="1"] .todo-ms-static { display: none; }
 """
 
 JS = """var root=document.documentElement;
@@ -5322,7 +5340,11 @@ var lr=document.getElementById('live-refresh');
 function lrOn(){try{return sessionStorage.getItem('gantt-live')==='1'}catch(e){return false}}
 if(lr){if(lrOn()){lr.classList.add('on');lr.setAttribute('aria-pressed','true');setTimeout(function(){location.reload()},60000)}lr.addEventListener('click',function(){var n=!lrOn();try{sessionStorage.setItem('gantt-live',n?'1':'0')}catch(e){}if(n)location.reload();else{lr.classList.remove('on');lr.setAttribute('aria-pressed','false')}})}
 function centerNow(){document.querySelectorAll('.gantt-scroll-viewport').forEach(function(s){try{var n=s.querySelector('.gantt-now');if(n&&!s.dataset.sc){s.dataset.sc='1';s.scrollLeft=Math.max(0,parseFloat(n.getAttribute('x1'))-s.clientWidth*0.5)}}catch(e){}})}centerNow();document.addEventListener('DOMContentLoaded',centerNow);
-var ganttZoom=1.0,ganttZoomMin=0.25,ganttZoomMax=8.0,ganttLastScale=0;function ganttActiveScroll(){var t=document.getElementById('gantt-track'),l=document.getElementById('gantt-lane');if(t&&t.style.display!=='none')return t.querySelector('.gantt-scroll-viewport');if(l&&l.style.display!=='none')return l.querySelector('.gantt-scroll-viewport');return (t&&t.querySelector('.gantt-scroll-viewport'))||(l&&l.querySelector('.gantt-scroll-viewport'))}function ganttApplyZoom(){var lb=document.getElementById('ganttZoomLabel');if(lb)lb.textContent=ganttZoom.toFixed(1)+'x';document.querySelectorAll('#gantt-lane .gantt-timeline-svg,#gantt-track .gantt-timeline-svg').forEach(function(sv){var b=parseFloat(sv.dataset.baseW||'0'),h=parseFloat(sv.dataset.baseH||'0');if(!(b>0)){b=parseFloat(sv.getAttribute('width'))||0;sv.dataset.baseW=String(b)}if(!(h>0)){h=parseFloat(sv.getAttribute('height'))||0;sv.dataset.baseH=String(h)}if(b>0&&h>0){sv.setAttribute('preserveAspectRatio','none');var w=Math.max(1,Math.round(b*ganttZoom));sv.style.width=w+'px';sv.style.minWidth=w+'px';sv.style.height=h+'px';sv.style.setProperty('--gantt-inv-x',String(1/ganttZoom));sv.querySelectorAll('rect.gantt-bar,rect.gantt-flight-stripes,clipPath rect').forEach(function(rc){var br=parseFloat(rc.dataset.baseRx||'0');if(!(br>0)){br=parseFloat(rc.getAttribute('rx'))||4;rc.dataset.baseRx=String(br)}rc.setAttribute('rx',(br/ganttZoom).toFixed(2));rc.setAttribute('ry',String(br))})}});try{ganttThinTicks()}catch(e){}}function ganttThinTicks(){try{document.querySelectorAll('#gantt-lane .gantt-timeline-svg,#gantt-track .gantt-timeline-svg').forEach(function(sv){var ticks=sv.querySelectorAll('.gantt-xtick');if(!ticks.length)return;var z=ganttZoom;var nowEl=sv.querySelector('.gantt-now');var nowX=nowEl?parseFloat(nowEl.getAttribute('x1')):NaN;var last=-1e15;for(var i=0;i<ticks.length;i++){var t=ticks[i];var x=parseFloat(t.getAttribute('data-x'));if(!isFinite(x))continue;var first=(i===0);var isNow=isFinite(nowX)&&Math.abs(x-nowX)<1.0;var show=first;if(!show){if(isNow){show=((x-last)*z>=8)}else{show=((x-last)*z>=56)}}t.style.display=show?'':'none';if(show)last=x}})}catch(e){}}function applyScale(s){if(typeof s==='number'&&isFinite(s)){ganttZoom=Math.min(ganttZoomMax,Math.max(ganttZoomMin,s));ganttApplyZoom()}}function ganttZoomAt(f,cx,sc){sc=sc||ganttActiveScroll();if(!sc)return;var old=sc.scrollWidth,nz=Math.min(ganttZoomMax,Math.max(ganttZoomMin,ganttZoom*f));if(nz===ganttZoom)return;var r=sc.getBoundingClientRect(),px=(cx==null?r.left+r.width/2:cx),fr=old>0?(px-r.left+sc.scrollLeft)/old:0;ganttZoom=nz;ganttApplyZoom();try{sc.scrollLeft=Math.max(0,fr*sc.scrollWidth-(px-r.left))}catch(e){}}function ganttZoomOut(){ganttZoomAt(1/1.35)}function ganttZoomIn(){ganttZoomAt(1.35)}function ganttZoomFit(){var sc=ganttActiveScroll();if(!sc)return;var sv=sc.querySelector('.gantt-timeline-svg'),b=sv?parseFloat(sv.dataset.baseW||sv.getAttribute('width'))||0:0;if(b>0&&sc.clientWidth>0)ganttZoom=Math.min(ganttZoomMax,Math.max(ganttZoomMin,sc.clientWidth/b));else ganttZoom=1.0;ganttApplyZoom();try{var n=sc.querySelector('.gantt-now');if(n)sc.scrollLeft=Math.max(0,parseFloat(n.getAttribute('x1'))*ganttZoom-sc.clientWidth*0.5)}catch(e){}}var ganttZoomOutEl=document.getElementById('ganttZoomOut'),ganttZoomInEl=document.getElementById('ganttZoomIn'),ganttZoomFitEl=document.getElementById('ganttZoomFit');if(ganttZoomOutEl)ganttZoomOutEl.addEventListener('click',ganttZoomOut);if(ganttZoomInEl)ganttZoomInEl.addEventListener('click',ganttZoomIn);if(ganttZoomFitEl)ganttZoomFitEl.addEventListener('click',ganttZoomFit);document.querySelectorAll('.gantt-scroll-viewport').forEach(function(sc){sc.addEventListener('wheel',function(e){if(!e.ctrlKey)return;e.preventDefault();ganttZoomAt(Math.exp(-e.deltaY*0.008),e.clientX,sc)},{passive:false});sc.addEventListener('gesturestart',function(e){e.preventDefault();ganttLastScale=0},{passive:false});sc.addEventListener('gesturechange',function(e){e.preventDefault();if(e.scale>0){if(ganttLastScale>0)ganttZoomAt(e.scale/ganttLastScale,e.clientX,sc);ganttLastScale=e.scale}},{passive:false});sc.addEventListener('gestureend',function(e){if(e)e.preventDefault();ganttLastScale=0},{passive:false})});ganttApplyZoom();"""
+var ganttZoom=1.0,ganttZoomMin=0.25,ganttZoomMax=8.0,ganttLastScale=0;function ganttActiveScroll(){var t=document.getElementById('gantt-track'),l=document.getElementById('gantt-lane');if(t&&t.style.display!=='none')return t.querySelector('.gantt-scroll-viewport');if(l&&l.style.display!=='none')return l.querySelector('.gantt-scroll-viewport');return (t&&t.querySelector('.gantt-scroll-viewport'))||(l&&l.querySelector('.gantt-scroll-viewport'))}function ganttApplyZoom(){var lb=document.getElementById('ganttZoomLabel');if(lb)lb.textContent=ganttZoom.toFixed(1)+'x';document.querySelectorAll('#gantt-lane .gantt-timeline-svg,#gantt-track .gantt-timeline-svg').forEach(function(sv){var b=parseFloat(sv.dataset.baseW||'0'),h=parseFloat(sv.dataset.baseH||'0');if(!(b>0)){b=parseFloat(sv.getAttribute('width'))||0;sv.dataset.baseW=String(b)}if(!(h>0)){h=parseFloat(sv.getAttribute('height'))||0;sv.dataset.baseH=String(h)}if(b>0&&h>0){sv.setAttribute('preserveAspectRatio','none');var w=Math.max(1,Math.round(b*ganttZoom));sv.style.width=w+'px';sv.style.minWidth=w+'px';sv.style.height=h+'px';sv.style.setProperty('--gantt-inv-x',String(1/ganttZoom));sv.querySelectorAll('rect.gantt-bar,rect.gantt-flight-stripes,clipPath rect').forEach(function(rc){var br=parseFloat(rc.dataset.baseRx||'0');if(!(br>0)){br=parseFloat(rc.getAttribute('rx'))||4;rc.dataset.baseRx=String(br)}rc.setAttribute('rx',(br/ganttZoom).toFixed(2));rc.setAttribute('ry',String(br))})}});try{ganttThinTicks()}catch(e){}}function ganttThinTicks(){try{document.querySelectorAll('#gantt-lane .gantt-timeline-svg,#gantt-track .gantt-timeline-svg').forEach(function(sv){var ticks=sv.querySelectorAll('.gantt-xtick');if(!ticks.length)return;var z=ganttZoom;var nowEl=sv.querySelector('.gantt-now');var nowX=nowEl?parseFloat(nowEl.getAttribute('x1')):NaN;var last=-1e15;for(var i=0;i<ticks.length;i++){var t=ticks[i];var x=parseFloat(t.getAttribute('data-x'));if(!isFinite(x))continue;var first=(i===0);var isNow=isFinite(nowX)&&Math.abs(x-nowX)<1.0;var show=first;if(!show){if(isNow){show=((x-last)*z>=8)}else{show=((x-last)*z>=56)}}t.style.display=show?'':'none';if(show)last=x}})}catch(e){}}function applyScale(s){if(typeof s==='number'&&isFinite(s)){ganttZoom=Math.min(ganttZoomMax,Math.max(ganttZoomMin,s));ganttApplyZoom()}}function ganttZoomAt(f,cx,sc){sc=sc||ganttActiveScroll();if(!sc)return;var old=sc.scrollWidth,nz=Math.min(ganttZoomMax,Math.max(ganttZoomMin,ganttZoom*f));if(nz===ganttZoom)return;var r=sc.getBoundingClientRect(),px=(cx==null?r.left+r.width/2:cx),fr=old>0?(px-r.left+sc.scrollLeft)/old:0;ganttZoom=nz;ganttApplyZoom();try{sc.scrollLeft=Math.max(0,fr*sc.scrollWidth-(px-r.left))}catch(e){}}function ganttZoomOut(){ganttZoomAt(1/1.35)}function ganttZoomIn(){ganttZoomAt(1.35)}function ganttZoomFit(){var sc=ganttActiveScroll();if(!sc)return;var sv=sc.querySelector('.gantt-timeline-svg'),b=sv?parseFloat(sv.dataset.baseW||sv.getAttribute('width'))||0:0;if(b>0&&sc.clientWidth>0)ganttZoom=Math.min(ganttZoomMax,Math.max(ganttZoomMin,sc.clientWidth/b));else ganttZoom=1.0;ganttApplyZoom();try{var n=sc.querySelector('.gantt-now');if(n)sc.scrollLeft=Math.max(0,parseFloat(n.getAttribute('x1'))*ganttZoom-sc.clientWidth*0.5)}catch(e){}}var ganttZoomOutEl=document.getElementById('ganttZoomOut'),ganttZoomInEl=document.getElementById('ganttZoomIn'),ganttZoomFitEl=document.getElementById('ganttZoomFit');if(ganttZoomOutEl)ganttZoomOutEl.addEventListener('click',ganttZoomOut);if(ganttZoomInEl)ganttZoomInEl.addEventListener('click',ganttZoomIn);if(ganttZoomFitEl)ganttZoomFitEl.addEventListener('click',ganttZoomFit);document.querySelectorAll('.gantt-scroll-viewport').forEach(function(sc){sc.addEventListener('wheel',function(e){if(!e.ctrlKey)return;e.preventDefault();ganttZoomAt(Math.exp(-e.deltaY*0.008),e.clientX,sc)},{passive:false});sc.addEventListener('gesturestart',function(e){e.preventDefault();ganttLastScale=0},{passive:false});sc.addEventListener('gesturechange',function(e){e.preventDefault();if(e.scale>0){if(ganttLastScale>0)ganttZoomAt(e.scale/ganttLastScale,e.clientX,sc);ganttLastScale=e.scale}},{passive:false});sc.addEventListener('gestureend',function(e){if(e)e.preventDefault();ganttLastScale=0},{passive:false})});ganttApplyZoom();
+var todoMsFilter='all';
+function todoMsApplyFilter(){var tb=document.getElementById('open-todos-body');if(!tb)return;tb.querySelectorAll('tr[data-ms]').forEach(function(r){var ms=r.getAttribute('data-ms');r.style.display=(todoMsFilter==='all'||ms===todoMsFilter)?'':'none'})}
+document.querySelectorAll('.todo-ms-filters button[data-ms-filter]').forEach(function(b){b.addEventListener('click',function(){todoMsFilter=b.getAttribute('data-ms-filter');document.querySelectorAll('.todo-ms-filters button').forEach(function(x){x.classList.toggle('on',x===b)});todoMsApplyFilter()})});
+document.querySelectorAll('.todo-ms-input').forEach(function(el){function send(){try{if(document.documentElement.getAttribute('data-live')!=='1')return;var ms=el.value.trim();var ln=parseInt(el.getAttribute('data-todo-line'),10)||0;fetch('/api/todo/milestone',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({line:ln,title:el.getAttribute('data-todo-title')||'',milestone:ms})}).then(function(r){if(r.ok){location.reload()}})}catch(e){}}el.addEventListener('change',send);el.addEventListener('keydown',function(e){if(e&&e.key==='Enter'){e.preventDefault();send()}})});"""
 
 
 def _fmt_float(value: object, digits: int = 2) -> str:
@@ -6054,6 +6076,16 @@ def _md_inline_html(text: str) -> str:
 
 
 def render_open_todos(ctx: dict) -> str:
+    """Open TODO table with a pure-``TODO.md`` freetext milestone combobox.
+
+    The ``<datalist id="todo-milestones-list">`` carries ONLY the distinct
+    non-``"undecided"`` milestones present in ``open_items`` (zero hardcoded
+    built-ins), so a milestone auto-deletes from both the datalist and the
+    filter bar when its last TODO moves off it. Each row renders a static
+    ``.todo-ms-static`` pill (the ``file://`` view) plus a live
+    ``.todo-ms-input`` combobox shown only under ``[data-live="1"]``; the
+    combobox POSTs ``/api/todo/milestone`` on change/Enter (See Lane 78B).
+    """
     items = ctx.get("todo", {}).get("open_items", []) or []
     status_rank = {
         "IN PROGRESS": 0,
@@ -6071,7 +6103,8 @@ def render_open_todos(ctx: dict) -> str:
         enumerate(items),
         key=lambda pair: (
             status_rank.get(str(pair[1].get("status") or "UNSTARTED"), 3),
-            milestone_rank.get(str(pair[1].get("milestone") or "alpha.1"), 3),
+            milestone_rank.get(
+                str(pair[1].get("milestone") or "undecided"), 3),
             pair[0],
         ),
     )
@@ -6079,11 +6112,24 @@ def render_open_todos(ctx: dict) -> str:
                 "PARKED": "violet", "BLOCKED": "amber", "UNSTARTED": "slate"}
     ms_pill = {"alpha.1": "amber", "post-alpha.1": "slate",
                "upstream": "blue"}
+    active = sorted({str(i.get("milestone") or "undecided") for i in items
+                     if str(i.get("milestone") or "undecided") != "undecided"})
+    has_undecided = any(str(i.get("milestone") or "undecided") == "undecided"
+                        for i in items)
+    options = "".join(
+        f'<option value="{_esc(ms)}"></option>' for ms in active)
+    pills = ['<button type="button" data-ms-filter="all" '
+             'class="on">All</button>']
+    pills += [f'<button type="button" data-ms-filter="{_esc(ms)}">'
+              f"{_esc(ms)}</button>" for ms in active]
+    if has_undecided:
+        pills.append('<button type="button" data-ms-filter="undecided">'
+                     "undecided</button>")
     rows = []
     for _, item in ordered:
         sec = str(item.get("section", "General") or "General")
         st = str(item.get("status") or "UNSTARTED")
-        ms = str(item.get("milestone") or "alpha.1")
+        ms = str(item.get("milestone") or "undecided")
         pcls = pill_map.get(st, "slate")
         mcls = ms_pill.get(ms, "slate")
         cell = _md_inline_html(str(item.get("title", "")))
@@ -6093,9 +6139,20 @@ def render_open_todos(ctx: dict) -> str:
                 _esc(str(e)[:160]) for e in ev[:4])
             cell += (f'<br><span class="k-sub mono">ground truth: '
                      f"{shown}</span>")
+        try:
+            lineno = int(item.get("line") or 0)
+        except (TypeError, ValueError):
+            lineno = 0
+        title = str(item.get("title", ""))
+        ms_value = "" if ms == "undecided" else ms
         rows.append(
-            f'<tr><td><span class="pill {pcls}">{_esc(st)}</span></td>'
-            f'<td><span class="pill {mcls}">{_esc(ms)}</span></td>'
+            f'<tr data-ms="{_esc(ms)}">'
+            f'<td><span class="pill {pcls}">{_esc(st)}</span></td>'
+            f'<td><span class="pill {mcls} todo-ms-static">{_esc(ms)}</span>'
+            f'<input class="todo-ms-input" list="todo-milestones-list" '
+            f'value="{_esc(ms_value)}" placeholder="undecided" '
+            f'data-todo-line="{lineno}" '
+            f'data-todo-title="{_esc(title)}"></td>'
             f'<td class="t-tags">{_md_inline_html(sec)}</td>'
             f"<td>{cell}</td></tr>")
     body = ("".join(rows) if rows else
@@ -6104,9 +6161,14 @@ def render_open_todos(ctx: dict) -> str:
         "<section><h2>Open & Distant TODOs "
         f'<span class="side">{len(items)} unchecked items in TODO.md '
         "&middot; live status &amp; milestones from TODO.md</span></h2>"
+        f'<datalist id="todo-milestones-list">{options}</datalist>'
+        '<div class="todo-ms-filters" role="group" '
+        'aria-label="Filter by milestone"><span class="k-sub">Milestone:'
+        "</span>" + "".join(pills) + "</div>"
         '<div class="card"><table><thead><tr><th>Status</th>'
         "<th>Milestone</th><th>Section</th>"
-        "<th>Item</th></tr></thead><tbody>" + body + "</tbody></table></div>"
+        '<th>Item</th></tr></thead><tbody id="open-todos-body">'
+        + body + "</tbody></table></div>"
         "</section>")
 
 

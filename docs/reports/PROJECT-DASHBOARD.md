@@ -1,6 +1,6 @@
 # GHC-JVM Project Dashboard
 
-HEAD `97b34689d` - master - Generated 2026-11-29 13:08 UTC.
+HEAD `f5fc3b5a5` - master - Generated 2026-11-29 13:32 UTC.
 
 Sibling views: `perf-dashboard.html`, `estimation-dashboard.html`, `testsuite-pixel-normal.html`, `PERF-DASHBOARD.md`, `FLAG-SPRAWL-AUDIT.md`.
 
@@ -10,11 +10,11 @@ Sibling views: `perf-dashboard.html`, `estimation-dashboard.html`, `testsuite-pi
 - Upstream testsuite: 5,729/7,776 stock-passing (73.7%) on normal (-O0)
 - Ecosystem readiness: 0/71 pkgs PASS, 9/9 apps PASS (flagship 10/10 probes pass; stackage 408 cells PENDING)
 - TODO: 147 / 184 (79.9% [x]); flags: 126 permanent, 258 slated for retirement
-- Fleet: 193 commits / 24h; 26 worktrees tracked
+- Fleet: 185 commits / 24h; 26 worktrees tracked
 
 ## Commit Velocity (Hourly)
 
-Last 24h: 193 commits; 7d: 1133; 14d: 1389; 28d: 1976; 56d: 5475; Since 2026-08-20: 8,008 commits; peak 203/hr at 2026-09-21T20.
+Last 24h: 185 commits; 7d: 1136; 14d: 1392; 28d: 1979; 56d: 5478; Since 2026-08-20: 8,011 commits; peak 203/hr at 2026-09-21T20.
 
 
 ## Tracks (Engine % | Prod ghc and Corpus %)
@@ -113,6 +113,9 @@ Capacity and priority: P0 unblockers: 0 slices (0 IN_FLIGHT, 0 READY_PARALLEL); 
 
 ## Recent master Landings
 
+- `f5fc3b5a5` 2026-11-29 22:32 [GEN] cockpit-live: Lane 78B pure-TODO.md datalist Milestone combobox + mount POST /mcp & BUILDQUEUE.md auto-refill in cockpit_server.py
+- `09b5975ac` 2026-11-29 22:14 [RTS] reports: align remediation backlog target lookup + ingest w81 suite35 & stock optasm
+- `b0e949e9a` 2026-11-29 21:08 [GEN] Batch 81 Slot 7: pinned-GHC oracle discovery wins over PATH, strictfusion build cache
 - `97b34689d` 2026-11-29 21:59 [GEN] Lane 79: BUILDQUEUE.md ground truth + standing auto-refill + controller MCP
 - `b4fc7e007` 2026-11-29 21:37 [GEN] cockpit-live: Lane 77 zero-flicker data-live, @view-transition, local htmx queue partials, and click-to-annotate feedback -> %2
 - `04b3aa87b` 2026-11-29 21:13 [GEN] project-dashboard: remove redundant legacy Remote Hosts table below .remote-grid cards
@@ -146,9 +149,6 @@ Capacity and priority: P0 unblockers: 0 slices (0 IN_FLIGHT, 0 READY_PARALLEL); 
 - `81fd75d79` 2026-11-29 16:51 [GEN] project-dashboard: move gantt-bar-crown CSS var() into inner style so 1-3 corner stars render + add Delete Hadrian to TODO.md
 - `f559fb605` 2026-11-29 16:28 [PIXEL] testsuite-pixel: clean opt/O2 upstream runtests ingestion via --source-way
 - `146ce4975` 2026-11-29 16:27 [GEN] project-dashboard: Lane 71 fix Gantt div balance, move x-axis back to top, add 00:00 midnight dashed markers, and move 1-3 golden sparkly star crowns onto completed bar corners
-- `321cbd244` 2026-11-29 16:06 [STACKAGE] docs(calibration): record Batch 76/78 harvested slices (slot1C, slot5, slot7)
-- `9bb13052e` 2026-11-29 13:59 [MULTIBACKEND] llvm-phase-b: lower addWordC\#/subWordC\#/timesWord2\# with exact unsigned semantics
-- `2bec56369` 2026-11-29 14:35 [PIXEL] Batch 76 Slot 5 (testsuite-pixel): WasmGC WASI paired-CLI legs over really-compiled kernels
 
 ## Dependency Graph
 
@@ -223,12 +223,12 @@ flowchart LR
 
 ## Estimated Timeline (Gantt)
 
-Est. makespan: 3.4h (done ~2026-11-29 16:29 UTC); total work: 9.3h; effective parallelism: 2.8x; model: 6 Local L/M, 1 Build Lock, 2 Remote -j8.
+Est. makespan: 3.4h (done ~2026-11-29 16:53 UTC); total work: 9.3h; effective parallelism: 2.8x; model: 6 Local L/M, 1 Build Lock, 2 Remote -j8.
 
 Estimate calibration: 0.70x median actual/est over 217 samples (MAE 21.2m); calibrated ETA ~2.3h.
 
 - toolchain-liblink-alpha1/alpha1-stable-ghc-ng-cutover: +0h00m -> +0h37m on BuildLock-1 [P1 H 37m (raw 60m · H 0.62x)]
-- mstg-multibackend/mb-dotnet: -1h59m -> +0h05m on Local-1 [P1 M 20m (raw 30m · M 0.67x)]
+- mstg-multibackend/mb-dotnet: -2h23m -> +0h05m on Local-1 [P1 M 20m (raw 30m · M 0.67x)]
 - testsuite-pixel/pixel-triage: +0h00m -> +0h20m on Local-2 [P1 M 20m (raw 30m · M 0.67x)]
 - closed-loop-remediation/rem-p2-perf-sub2x: +0h00m -> +0h27m on Local-3 [P2 M 27m (raw 40m · M 0.67x)]
 - closed-loop-remediation/rem-p3-pixel-clusters: +0h00m -> +0h23m on Local-4 [P2 M 23m (raw 35m · M 0.67x)]
@@ -246,6 +246,9 @@ Estimate calibration: 0.70x median actual/est over 217 samples (MAE 21.2m); cali
 
 ## Recent master Landings
 
+- `f5fc3b5a5` 2026-11-29 22:32 [GEN] cockpit-live: Lane 78B pure-TODO.md datalist Milestone combobox + mount POST /mcp & BUILDQUEUE.md auto-refill in cockpit_server.py
+- `09b5975ac` 2026-11-29 22:14 [RTS] reports: align remediation backlog target lookup + ingest w81 suite35 & stock optasm
+- `b0e949e9a` 2026-11-29 21:08 [GEN] Batch 81 Slot 7: pinned-GHC oracle discovery wins over PATH, strictfusion build cache
 - `97b34689d` 2026-11-29 21:59 [GEN] Lane 79: BUILDQUEUE.md ground truth + standing auto-refill + controller MCP
 - `b4fc7e007` 2026-11-29 21:37 [GEN] cockpit-live: Lane 77 zero-flicker data-live, @view-transition, local htmx queue partials, and click-to-annotate feedback -> %2
 - `04b3aa87b` 2026-11-29 21:13 [GEN] project-dashboard: remove redundant legacy Remote Hosts table below .remote-grid cards
@@ -279,9 +282,6 @@ Estimate calibration: 0.70x median actual/est over 217 samples (MAE 21.2m); cali
 - `81fd75d79` 2026-11-29 16:51 [GEN] project-dashboard: move gantt-bar-crown CSS var() into inner style so 1-3 corner stars render + add Delete Hadrian to TODO.md
 - `f559fb605` 2026-11-29 16:28 [PIXEL] testsuite-pixel: clean opt/O2 upstream runtests ingestion via --source-way
 - `146ce4975` 2026-11-29 16:27 [GEN] project-dashboard: Lane 71 fix Gantt div balance, move x-axis back to top, add 00:00 midnight dashed markers, and move 1-3 golden sparkly star crowns onto completed bar corners
-- `321cbd244` 2026-11-29 16:06 [STACKAGE] docs(calibration): record Batch 76/78 harvested slices (slot1C, slot5, slot7)
-- `9bb13052e` 2026-11-29 13:59 [MULTIBACKEND] llvm-phase-b: lower addWordC\#/subWordC\#/timesWord2\# with exact unsigned semantics
-- `2bec56369` 2026-11-29 14:35 [PIXEL] Batch 76 Slot 5 (testsuite-pixel): WasmGC WASI paired-CLI legs over really-compiled kernels
 
 ## Remote Hosts
 
