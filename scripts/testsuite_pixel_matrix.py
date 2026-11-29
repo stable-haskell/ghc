@@ -52,6 +52,30 @@ CANONICAL_VARIANT_KEYS = (
 FROM_RUNTTESTS_ACTIVE_TARGETS = frozenset(
     {"stock-ghc-oracle", "jvm", "jvm-temurin", "jvm-graal"})
 
+# Canonical stock-oracle identity (Lane 75): unmodified upstream
+# ``ghc-9.14.1`` renders as the single canonical ``"stock"`` target.
+# ``"stock-ghc-oracle"`` is the legacy pre-taxonomy label: accepted on
+# ingest and in every baseline/render lookup for backwards compatibility
+# with archived stores and synthetic fixtures, always canonicalized to
+# ``"stock"`` for storage and display.
+STOCK_TARGETS = ("stock", "stock-ghc-oracle")
+
+
+def canonical_matrix_target(target):
+    """Canonical stored/display label for a matrix target.
+
+    The legacy ``"stock-ghc-oracle"`` label canonicalizes to ``"stock"``;
+    every other label passes through unchanged (including ``""``).
+    """
+    if target == "stock-ghc-oracle":
+        return "stock"
+    return target
+
+
+def is_stock_target(target) -> bool:
+    """True for either stock-oracle label (canonical or legacy)."""
+    return target in STOCK_TARGETS
+
 
 def resolve_runtests_target(target):
     """Validate a ``--from-runtests --target`` to its stored matrix label.
@@ -60,11 +84,14 @@ def resolve_runtests_target(target):
     exact variant identity; active pre-canonical labels stay comparable
     for the stock-oracle and earlier JVM-lane baselines), so the JUnit +
     summary evidence flows through the identical classification and
-    ``SUMMARY`` rendering path on all 8 variants.  Stale matrix labels
-    (remaining :data:`TARGETS` members such as ``jvm-temurin25``) and
-    unknown keys raise ``ValueError`` instead of landing on a
-    non-comparable facet.
+    ``SUMMARY`` rendering path on all 8 variants.  The legacy
+    ``"stock-ghc-oracle"`` label canonicalizes to ``"stock"`` on ingest.
+    Stale matrix labels (remaining :data:`TARGETS` members such as
+    ``jvm-temurin25``) and unknown keys raise ``ValueError`` instead of
+    landing on a non-comparable facet.
     """
+    if target == "stock-ghc-oracle":
+        return "stock"
     if (target in CANONICAL_VARIANT_KEYS
             or target in FROM_RUNTTESTS_ACTIVE_TARGETS):
         return target
@@ -621,7 +648,7 @@ def ingest_stock(stock_path, by_id):
         "source": "stock",
         "commit": "UNBOUND:stock-oracle",
         "timestamp": stock.get("generated_at_utc", ""),
-        "target": "stock-ghc-oracle",
+        "target": "stock",
         "way": "normal",
         "ghc_rev": "",
         "outcomes": outcomes,
@@ -1030,7 +1057,7 @@ def _canonical_summary_tally(run, counts=None):
 def _render_canonical_summary_block(run, tally, total):
     """Render the ONE canonical ``SUMMARY`` hover block (Lane 53).
 
-    Identical layout for every target (``stock-ghc-oracle``,
+    Identical layout for every target (``stock``,
     ``jvm-temurin``, ``jvm-graal``): the header names the target,
     the canonical way-group title (:func:`way_group_title`, exact
     compiler flags live on the matrix column header via
@@ -1080,7 +1107,7 @@ def _render_canonical_summary_block(run, tally, total):
 def format_uniform_summary_text(run, counts=None):
     """Uniform hover ``SUMMARY`` block for every run row.
 
-    Every target (``stock-ghc-oracle``, ``temurin-jar``,
+    Every target (``stock``, ``temurin-jar``,
     ``graal-jar``, ...) renders the ONE canonical structured summary from
     :func:`_render_canonical_summary_block` built from the exact
     recorded outcomes (or from *counts*, a raw-status ``->`` count
@@ -1548,7 +1575,7 @@ def ingest_matrix_runs(shard_paths, by_id):
     groups, order = {}, []
     for path, shard in shards:
         commit = shard.get("commit", "UNKNOWN")
-        target = shard.get("target", "jvm")
+        target = canonical_matrix_target(shard.get("target", "jvm"))
         way = shard.get("way", "normal")
         key = (commit, target, way)
         group = groups.get(key)
@@ -1901,8 +1928,18 @@ def diagnose_stock_skips(stock_outcomes, run_outcomes, by_id, way):
 # --------------------------------------------------------------------------
 
 def facet_runs(runs, target, way):
-    """Select runs for a ``(target, way)`` facet, oldest commit first."""
-    sel = [r for r in runs if r.get("target") == target and r.get("way") == way]
+    """Select runs for a ``(target, way)`` facet, oldest commit first.
+
+    Either stock-oracle label (canonical ``"stock"`` or legacy
+    ``"stock-ghc-oracle"``) matches both, so archived stores and
+    synthetic fixtures keep resolving.
+    """
+    if is_stock_target(target):
+        sel = [r for r in runs
+               if is_stock_target(r.get("target")) and r.get("way") == way]
+    else:
+        sel = [r for r in runs
+               if r.get("target") == target and r.get("way") == way]
     sel.sort(key=lambda r: (r.get("timestamp", ""), r.get("commit", ""),
                             r.get("run_id", "")))
     return sel
@@ -2102,7 +2139,9 @@ VIEWER_JS = r"""
 const PAY = window.PIXEL_MATRIX;
 const CHAR_RGB = {P:'#22c55e',F:'#ef4444',E:'#f59e0b',U:'#06b6d4',B:'#a855f7',S:'#334155',N:'#0f172a'};
 const CHAR_NAME = {P:'PASS',F:'FAIL',E:'EXPECTED_BROKEN',U:'UNEXPECTED_PASS',B:'BLOCKED',S:'SKIPPED',N:'NOT_RUN'};
-const STOCK_TARGET = 'stock-ghc-oracle';
+const STOCK_TARGET = 'stock';
+// Lane 75: the legacy pre-taxonomy label canonicalizes to STOCK_TARGET.
+function isStockTarget(t) { return t === STOCK_TARGET || t === 'stock-ghc-oracle'; }
 // Honest way labels: on managed/non-NCG targets (jvm*, clr*, wasm*,
 // llvm*) the upstream optasm way name would falsely imply emitted
 // native assembly, so render opt (-O1); on native NCG/stock targets
@@ -2165,10 +2204,10 @@ function shortHash(c) {
   return c.slice(0, 12);
 }
 function stockBaseline(way) {
-  const c = runs.filter(r => r.target === STOCK_TARGET && r.way === (way || 'normal'))
+  const c = runs.filter(r => isStockTarget(r.target) && r.way === (way || 'normal'))
     .sort((a, b) => (a.timestamp < b.timestamp ? -1 : 1));
   if (c.length) return {r: c[0], i: runs.indexOf(c[0])};
-  const any = runs.filter(r => r.target === STOCK_TARGET)
+  const any = runs.filter(r => isStockTarget(r.target))
     .sort((a, b) => (a.timestamp < b.timestamp ? -1 : 1));
   return any.length ? {r: any[0], i: runs.indexOf(any[0])} : null;
 }
@@ -2216,7 +2255,7 @@ function render() {
   const colIdx = visibleCols();
   const f = facets()[view.facet];
   const base = f ? stockBaseline(f.w) : null;
-  const showBase = !!(base && f && f.t !== STOCK_TARGET);
+  const showBase = !!(base && f && !isStockTarget(f.t));
   const H = Math.max(fr.length, 1), W = Math.max(colIdx.length, 1);
   view.y1 = H;
   const off = document.createElement('canvas');
@@ -2492,7 +2531,7 @@ function inspect(ev) {
   const fr = facetRuns(view.facet);
   const f = facets()[view.facet];
   const base = f ? stockBaseline(f.w) : null;
-  const showBase = !!(base && f && f.t !== STOCK_TARGET);
+  const showBase = !!(base && f && !isStockTarget(f.t));
   const n = fr.length + (showBase ? 1 : 0);
   const rowH = rowHeightFor(Math.max(n, 1));
   const px = (ev.clientX - r.left) * (cv.width / Math.max(r.width, 1));
@@ -2573,7 +2612,7 @@ function defaultFacet() {
   let best = 0, bestN = -1;
   fs.forEach((f, i) => {
     const n = runs.filter(r => r.target === f.t && r.way === f.w).length;
-    const score = n + (f.t === STOCK_TARGET ? 0 : 0.5);
+    const score = n + (isStockTarget(f.t) ? 0 : 0.5);
     if (score > bestN) { bestN = score; best = i; }
   });
   return best;
@@ -2962,7 +3001,7 @@ function unifiedGroups() {
   }));
 }
 function uGroupStock(grows) {
-  const s = grows.filter(r => r.target === STOCK_TARGET)
+  const s = grows.filter(r => isStockTarget(r.target))
     .sort((a, b) => (a.timestamp < b.timestamp ? -1 : 1));
   return s.length ? s[s.length - 1] : null;
 }
@@ -3001,7 +3040,7 @@ function paintURow(cv, stockOut) {
   if (cv.width !== W) cv.width = W;
   const ctx = cv.getContext('2d');
   ctx.imageSmoothingEnabled = false;
-  const isJvm = run.target !== STOCK_TARGET;
+  const isJvm = !isStockTarget(run.target);
   const img = ctx.createImageData(W, 1);
   for (let x = 0; x < W; x++) {
     const ch = run.outcomes[String(x)] || 'N';
@@ -3040,7 +3079,7 @@ function uStatusLine(g, x) {
     for (const t of ts) { const o = pick(t); if (o) return o; }
     return null;
   };
-  const bits = [pick(STOCK_TARGET),
+  const bits = [pickAny(STOCK_TARGET, 'stock-ghc-oracle'),
     pickAny('temurin-jar', 'jvm-temurin'),
     pickAny('graal-jar', 'jvm-graal')]
     .filter(Boolean)
@@ -3188,10 +3227,10 @@ def band_sizes(catalog):
 
 
 def _stock_baseline_pass(catalog, runs_data):
-    """Coarse PASS count of the earliest stock-ghc-oracle run (or None)."""
+    """Coarse PASS count of the earliest stock-oracle run (or None)."""
     stock = sorted(
         (r for r in runs_data.get("runs", [])
-         if r.get("target") == "stock-ghc-oracle"),
+         if is_stock_target(r.get("target"))),
         key=lambda r: (r.get("timestamp", ""), r.get("commit", ""),
                        r.get("run_id", "")))
     if not stock:
@@ -3228,12 +3267,13 @@ def legend_html(counts=None):
             COMP_COLORS[bucket], html.escape(bucket))
         for bucket in ("FAIL:COMPILE", "TIMEOUT"))
     return ("<div id=\"legend\" role=\"list\" aria-label=\"Color legend with live "
-            "latest-row score; the stock-ghc-oracle baseline row is pinned at "
+            "latest-row score; the stock baseline row is pinned at "
             "the top of the matrix\" title=\"Canvas color code: one pixel per "
             "test per commit; counts are the live latest-row score\">"
             "<b>Color Legend:</b> " + items
             + "<span class=\"legsplit\">Chart splits of red FAIL:</span> "
-            + fine + "</div>\n")
+            + fine + "</div>\n"
+)
 
 
 def howto_html():
@@ -3339,10 +3379,12 @@ def _cluster_badges_html(facets):
             if badges else "")
 
 
-# Canonical per-backend status-dot targets (Lane 55): every failing
-# sample test chip in ``#clusterPanel`` and ``#crossFacetPanel`` carries
-# one 7px dot per backend in this fixed order.
-BACKEND_DOT_TARGETS = ("stock-ghc-oracle", "jvm-temurin", "jvm-graal")
+# Canonical per-backend status-dot targets (Lane 55, Lane 75): every
+# failing sample test chip in ``#clusterPanel`` and ``#crossFacetPanel``
+# carries one 7px dot per backend in this fixed order.  The stock slot
+# is canonical ``"stock"``; legacy ``"stock-ghc-oracle"`` runs resolve
+# to it (see :data:`_BACKEND_DOT_ALIASES`).
+BACKEND_DOT_TARGETS = ("stock", "jvm-temurin", "jvm-graal")
 
 # Lane 67: legacy custom-runner matrix targets archived out of the live
 # page (``docs/reports/testsuite-pixel-legacy-matrix.json``) and their
@@ -3427,15 +3469,21 @@ def _latest_runs_by_target(runs_data, way_group):
     by its canonical ``temurin-jar`` / ``graal-jar`` alias
     (:data:`_BACKEND_DOT_ALIASES`), so canonical-only stores keep lit
     dots; the canonical alias wins when both exist, while legacy-only
-    stores render exactly as before.  Backends with no run there are
-    simply absent so their dots render the hollow ring.
+    stores render exactly as before.  Lane 75: the ``stock`` slot is
+    likewise satisfied by legacy ``"stock-ghc-oracle"`` runs, with the
+    canonical ``"stock"`` run winning when both exist.  Backends with
+    no run there are simply absent so their dots render the hollow ring.
     """
     aliased = {}
     for run in (runs_data or {}).get("runs", []):
         if way_group_key(run.get("way")) != way_group:
             continue
         target = run.get("target")
-        if target in BACKEND_DOT_TARGETS:
+        if target == "stock":
+            slot, canon = "stock", True
+        elif target == "stock-ghc-oracle":
+            slot, canon = "stock", False
+        elif target in BACKEND_DOT_TARGETS:
             slot, canon = target, False
         else:
             slot = next((s for s, a in _BACKEND_DOT_ALIASES.items()
@@ -4090,11 +4138,11 @@ def _unified_stock_missing_html(sample_way):
     return (
         "<tr class=\"urow ustock-missing\" data-stock=\"missing\">"
         "<th class=\"u-sticky urowlabel\">"
-        "<span class=\"utarget ut-none\">stock-ghc-oracle / %s</span> "
+        "<span class=\"utarget ut-none\">stock / %s</span> "
         "<span class=\"umuted\">not yet ingested \u2014 "
         "awaiting stock baseline</span></th>"
         "<td class=\"u-strip\"><div class=\"uawait\" "
-        "title=\"No stock-ghc-oracle run ingested for this way yet\">"
+        "title=\"No stock run ingested for this way yet\">"
         "awaiting stock baseline</div></td></tr>"
         % html.escape(str(sample_way)))
 
@@ -4125,26 +4173,37 @@ def _unified_row_html(catalog, run, prev_run, stock_row, key, ncols,
            html.escape(key, quote=True)))
 
 
-# Canonical top-level conformance rows (Lanes 53/61): stock oracle,
-# stock-stable, ghc-ng, temurin, graal, then any other present target
-# alphabetically (see :func:`canonical_target_rank`) so no ingested
-# run is ever dropped from the card.
-CONFORMANCE_TARGET_ORDER = ("stock-ghc-oracle", "stock-stable-ghc",
+# Canonical top-level conformance rows (Lanes 53/61/75): stock oracle
+# (canonical ``"stock"``), stock-stable, ghc-ng, temurin, graal, then any
+# other present target alphabetically (see :func:`canonical_target_rank`)
+# so no ingested run is ever dropped from the card.
+CONFORMANCE_TARGET_ORDER = ("stock", "stock-stable-ghc",
                             "jvm-temurin", "jvm-graal")
 
 
 def conformance_targets(runs_data):
     """Canonical card row order: stock, stock-stable, ghc-ng, temurin,
     graal, then any other present target alphabetically (unknown
-    labels, including ``""``, sort deterministically after graal)."""
-    present = {r.get("target", "") for r in runs_data.get("runs", [])}
+    labels, including ``""``, sort deterministically after graal).
+
+    Either stock-oracle label (canonical ``"stock"`` or legacy
+    ``"stock-ghc-oracle"``) collapses to the single canonical ``"stock"``
+    row so the card never shows a split stock row.
+    """
+    present = {canonical_matrix_target(r.get("target", ""))
+               for r in runs_data.get("runs", [])}
     return sorted(present, key=canonical_target_rank)
 
 
 def _conformance_group_rows(runs_data, target, group_key):
-    """Oldest-first runs of one ``(target, way-group)`` card cell."""
+    """Oldest-first runs of one ``(target, way-group)`` card cell.
+
+    The canonical ``"stock"`` cell also serves legacy
+    ``"stock-ghc-oracle"`` runs so synthetic fixtures and archived
+    stores keep resolving to the same cell.
+    """
     rows = [r for r in runs_data.get("runs", [])
-            if r.get("target") == target
+            if canonical_matrix_target(r.get("target", "")) == target
             and way_group_key(r.get("way")) == group_key]
     rows.sort(key=lambda r: (r.get("timestamp", ""), r.get("commit", ""),
                              r.get("run_id", "")))
@@ -4249,7 +4308,7 @@ def conformance_summary_card_html(catalog, runs_data):
     """Top-level Target x Way conformance matrix card.
 
     Rows are targets in canonical order
-    (``stock-ghc-oracle``, ``stock-stable-ghc``, ``temurin-jar``,
+    (``stock``, ``stock-stable-ghc``, ``temurin-jar``,
     ``graal-jar``, then any other present target); columns are the
     canonical way groups
     (``Normal``, ``Opt / Optasm``, ``O2``) with the exact compiler
@@ -4755,16 +4814,23 @@ def _default_facet_target_way(runs_data):
     for key in seen:
         n = sum(1 for r in runs_data.get("runs", [])
                 if (r.get("target"), r.get("way")) == key)
-        score = n + (0 if key[0] == "stock-ghc-oracle" else 0.5)
+        score = n + (0 if is_stock_target(key[0]) else 0.5)
         if score > best_n:
             best_n, best = score, key
     return best
 
 
 def _sorted_facet_runs(runs_data, target, way):
-    """Oldest-commit-first runs for one facet (mirrors ``facetRuns``)."""
-    sel = [r for r in runs_data.get("runs", [])
-           if r.get("target") == target and r.get("way") == way]
+    """Oldest-commit-first runs for one facet (mirrors ``facetRuns``).
+
+    Either stock-oracle label matches both (see :func:`facet_runs`).
+    """
+    if is_stock_target(target):
+        sel = [r for r in runs_data.get("runs", [])
+               if is_stock_target(r.get("target")) and r.get("way") == way]
+    else:
+        sel = [r for r in runs_data.get("runs", [])
+               if r.get("target") == target and r.get("way") == way]
     sel.sort(key=lambda r: (r.get("timestamp", ""), r.get("commit", ""),
                             r.get("run_id", "")))
     return sel
@@ -4781,7 +4847,7 @@ def _latest_scope_stats(catalog, runs_data):
     fruns = _sorted_facet_runs(runs_data, target, way)
     stock = sorted(
         (r for r in runs_data.get("runs", [])
-         if r.get("target") == "stock-ghc-oracle"),
+         if is_stock_target(r.get("target"))),
         key=lambda r: (r.get("timestamp", ""), r.get("commit", ""),
                        r.get("run_id", "")))
     base = None
@@ -4852,7 +4918,7 @@ def _composition_series(catalog, runs_data, target, way, band="_all_"):
     fruns = _sorted_facet_runs(runs_data, target, way)
     stock = sorted(
         (r for r in runs_data.get("runs", [])
-         if r.get("target") == "stock-ghc-oracle"),
+         if is_stock_target(r.get("target"))),
         key=lambda r: (r.get("timestamp", ""), r.get("commit", ""),
                        r.get("run_id", "")))
     base = None
@@ -4862,7 +4928,7 @@ def _composition_series(catalog, runs_data, target, way, band="_all_"):
             break
     if base is None and stock:
         base = stock[0]
-    show_base = bool(base) and target != "stock-ghc-oracle"
+    show_base = bool(base) and not is_stock_target(target)
 
     def row_counts(run):
         counts = {b: 0 for b in FINE_ORDER}
@@ -5417,7 +5483,7 @@ def render_html(catalog, runs_data, title="Testsuite pixel matrix",
            % ("%d" % passed, "%d" % total, pass_pct, pass_pct)
            + "<div class=\"card kpi\"><div class=\"k\">Stock GHC Parity"
            "<span class=\"q\" title=\"Standalone .T execution leaves Makefile/GHCi/stage2 "
-           "recipes BLOCKED, so stock-ghc-oracle is the apples-to-apples runnable ceiling, "
+           "recipes BLOCKED, so stock is the apples-to-apples runnable ceiling, "
            "not full make-validate parity.\">?</span></div>"
            "<div id=\"kpiParity\"><b>%.1f%%</b><span>of %d stock-passing</span></div></div>\n"
            % (parity_pct, parity_denom)
@@ -5636,7 +5702,7 @@ def cmd_render_html(args):
         # it directly; unknown explicitly-requested facets still fail
         # closed here.
         cluster_report, unavailable_reason = None, \
-            "missing stock-ghc-oracle baseline"
+            "missing stock baseline"
         try:
             from analyze_pixel_clusters import (load_store,
                                                 compute_cross_facets)
