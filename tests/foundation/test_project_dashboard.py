@@ -60,9 +60,11 @@ class PositiveRenderTest(unittest.TestCase):
         self.assertEqual(rc, 0)
 
     def test_all_five_kpi_cards_render(self):
+        # Lane 74: INV-QUAL-001 Island Consolidation left the top strip for
+        # Ecosystem Readiness (qual-consolidation stays a regular track).
         for label in ("JVM Warm Geomean (Temurin 25)",
                       "Upstream GHC 9.14 Testsuite",
-                      "INV-QUAL-001 Island Consolidation",
+                      "Ecosystem Readiness",
                       "Flag Sprawl and Roadmap Closure",
                       "Live Fleet and 24h Velocity"):
             self.assertIn(label, self.html)

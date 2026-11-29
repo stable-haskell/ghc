@@ -294,6 +294,15 @@ def collect_islands(repo: Path) -> dict:
     }
 
 
+def collect_consolidation(repo: Path) -> dict:
+    """Lane 74 alias: the consolidation signal is the island fold-down state.
+
+    Kept working for any JSON consumers reading ``ctx["consolidation"]``;
+    the top Executive KPI Strip no longer renders it as a card.
+    """
+    return collect_islands(repo)
+
+
 # Note [Open TODOs]: every unchecked top-level ``- [ ]`` / ``* [ ]`` line in
 # ``TODO.md`` is surfaced on the dashboard as UNSTARTED, grouped by its
 # enclosing ``##`` section. Only column-0 (top-level) checkboxes qualify;
@@ -615,6 +624,401 @@ def collect_flags(repo: Path) -> dict:
         out["keep"] = int(summary.get("keep-user", 0)) + int(summary.get("keep-diagnostic", 0))
         out["retire"] = int(summary.get("retire-commit-default", 0)) + int(summary.get("retire-dead", 0))
         out["total"] = int(summary.get("total", out["keep"] + out["retire"]))
+    return out
+
+
+PIXEL_NORMAL_REL = Path("docs/reports/testsuite-pixel-normal.json")
+FLAGSHIP_REL = Path("docs/reports/flagship-dashboard.json")
+STackage_REL = Path("docs/reports/stackage-dashboard.json")
+
+# Note [Lane 74 KPI history sampling]: the Testsuite/Flag/Roadmap/Ecosystem
+# sparklines need chronological series, but the renderer must stay fast and
+# 100% deterministic (``render_project_dashboard.py --check`` passes
+# byte-identically across consecutive runs). Strategy per series: prefer the
+# timestamped data already in the worktree file (zero git cost); only when
+# that yields too few points, sample git history with ONE
+# ``git log --raw`` (per-file commit lists incl. blob SHAs) followed by ONE
+# ``git cat-file --batch`` (all sampled blobs in one process, fixed order).
+# At most 12-20 evenly sampled oldest-first commits per file, so overhead
+# stays small; any git failure (unavailable binary, shallow history with
+# 0-1 commits, unparseable blob) fails soft to a flat/current-only series
+# instead of crashing the render.
+_HISTORY_MAX = 16
+_HISTORY_FLAG_CAP = 12
+_HISTORY_ECO_CAP = 12
+_PIXEL_HISTORY_MAX = 20
+
+
+def _history_commit_lists(repo: Path,
+                          rels: list[Path]) -> dict[str, list[tuple[str, int]]]:
+    """Map each tracked relpath to oldest-first ``(sha, commit_ts)`` touches.
+
+    Single ``git log --raw`` invocation; fail soft to empty lists when git
+    is unavailable or the paths have no history.
+    """
+    wanted = {str(r) for r in rels}
+    out: dict[str, list[tuple[str, int]]] = {w: [] for w in wanted}
+    raw = _run(["git", "log", "--raw", "--format=COMMIT %H %ct", "--",
+                *[str(r) for r in rels]], cwd=repo, timeout=30)
+    if not raw:
+        return out
+    cur_sha: str | None = None
+    cur_ts = 0
+    for line in raw.splitlines():
+        if line.startswith("COMMIT "):
+            parts = line.split()
+            cur_sha = parts[1] if len(parts) > 1 else None
+            try:
+                cur_ts = int(parts[2]) if len(parts) > 2 else 0
+            except ValueError:
+                cur_ts = 0
+        elif line.startswith(":") and cur_sha:
+            tail = line.split("\t", 1)[-1] if "\t" in line else ""
+            for cand in tail.split("\t"):
+                cand = cand.strip().strip('"')
+                if cand in wanted:
+                    out[cand].append((cur_sha, cur_ts))
+    for w in wanted:
+        out[w] = list(reversed(out[w]))
+    return out
+
+
+def _sample_evenly(items: list, cap: int) -> list:
+    """Oldest-first even subsample of at most ``cap`` items (endpoints kept)."""
+    if cap < 1:
+        return []
+    if len(items) <= cap:
+        return list(items)
+    idx = sorted({round(i * (len(items) - 1) / (cap - 1))
+                  for i in range(cap)})
+    return [items[i] for i in idx]
+
+
+def _batch_read(repo: Path, specs: list[str]) -> dict[str, str | None]:
+    """Read ``<sha>:<path>`` blobs via one ``git cat-file --batch``.
+
+    Returns ``{spec: text}`` with ``None`` for missing/unreadable blobs;
+    fail soft to all-``None`` when git is unavailable.
+    """
+    out: dict[str, str | None] = {s: None for s in specs}
+    if not specs:
+        return out
+    try:
+        proc = subprocess.run(
+            ["git", "cat-file", "--batch"],
+            input=("\n".join(specs) + "\n").encode("utf-8"),
+            capture_output=True, cwd=str(repo), timeout=60,
+        )
+    except (OSError, subprocess.TimeoutExpired):
+        return out
+    data = proc.stdout or b""
+    pos = 0
+    for spec in specs:
+        nl = data.find(b"\n", pos)
+        if nl < 0:
+            break
+        header = data[pos:nl].decode("utf-8", "replace")
+        pos = nl + 1
+        parts = header.split(" ")
+        if len(parts) != 3 or parts[1] == "missing":
+            continue
+        try:
+            size = int(parts[2])
+        except ValueError:
+            continue
+        out[spec] = data[pos:pos + size].decode("utf-8", "replace")
+        pos += size
+        if data[pos:pos + 1] == b"\n":
+            pos += 1
+    return out
+
+
+def _todo_counts(text: str) -> tuple[int, int]:
+    """Count ``(done, total)`` top-level TODO checkboxes in markdown text."""
+    done = todo = 0
+    for line in text.splitlines():
+        m = re.match(r"\s*[-*]\s+\[([ xX])\]", line)
+        if not m:
+            continue
+        todo += 1
+        if m.group(1).lower() == "x":
+            done += 1
+    return done, todo
+
+
+def _flag_total_from_text(text: str) -> float | None:
+    """Active flag-sprawl count from a registry blob (None when unparseable)."""
+    try:
+        data = json.loads(text)
+    except ValueError:
+        return None
+    if not isinstance(data, dict):
+        return None
+    summary = data.get("summary")
+    if isinstance(summary, dict):
+        total = summary.get("total")
+        try:
+            f = float(total)  # type: ignore[arg-type]
+        except (TypeError, ValueError):
+            f = float("nan")
+        if math.isfinite(f):
+            return f
+    return None
+
+
+def _run_pass_pct(run: dict) -> float | None:
+    """PASS fraction (percent) over a testsuite run's executed outcomes."""
+    outcomes = run.get("outcomes", {}) if isinstance(run, dict) else {}
+    if not isinstance(outcomes, dict) or not outcomes:
+        return None
+    total = len(outcomes)
+    passing = sum(1 for v in outcomes.values() if v == "PASS")
+    return 100.0 * passing / total
+
+
+def collect_pixel_series(repo: Path) -> dict:
+    """Chronological per-run pass rates (PASS / executed tests in run).
+
+    Prefers ``normal``-way runs from the worktree
+    ``testsuite-pixel-normal.json`` (zero git cost, capped at 20 evenly
+    sampled points); falls back to all timestamped runs, then to git history
+    (up to 20 sampled commits) only when fewer than 4 points exist.
+    """
+    out: dict = {"values": [], "points": 0, "denominator": "executed",
+                 "ways": "normal"}
+    data = _load_json(repo / PIXEL_NORMAL_REL)
+    runs = data.get("runs", []) if isinstance(data, dict) else []
+    if not isinstance(runs, list):
+        runs = []
+    stamped = [(str(r.get("timestamp", "")), r) for r in runs
+               if isinstance(r, dict) and r.get("timestamp")]
+    stamped.sort(key=lambda t: t[0])
+    for way_filter, ways_label in (("normal", "normal"), (None, "all ways")):
+        pts = [p for ts, r in stamped
+               if (way_filter is None or str(r.get("way", "")) == way_filter)
+               for p in [_run_pass_pct(r)] if p is not None]
+        if len(pts) >= 4:
+            out.update(values=_sample_evenly(pts, _PIXEL_HISTORY_MAX),
+                       points=len(pts), ways=ways_label)
+            return out
+    # Shallow worktree data: sample git history of the pixel file.
+    lists = _history_commit_lists(repo, [PIXEL_NORMAL_REL])
+    commits = lists.get(str(PIXEL_NORMAL_REL), [])
+    specs = [f"{sha}:{PIXEL_NORMAL_REL}" for sha, _ in
+             _sample_evenly(commits, _PIXEL_HISTORY_MAX)]
+    blobs = _batch_read(repo, specs)
+    hist: list[float] = []
+    for spec in specs:
+        text = blobs.get(spec)
+        if not text:
+            continue
+        try:
+            hdata = json.loads(text)
+        except ValueError:
+            continue
+        hruns = hdata.get("runs", []) if isinstance(hdata, dict) else []
+        if not isinstance(hruns, list) or not hruns:
+            continue
+        all_outcomes: dict = {}
+        for hr in hruns:
+            oc = hr.get("outcomes", {}) if isinstance(hr, dict) else {}
+            if isinstance(oc, dict):
+                all_outcomes.update(oc)
+        if all_outcomes:
+            hist.append(100.0 * sum(1 for v in all_outcomes.values()
+                                   if v == "PASS") / len(all_outcomes))
+    if hist:
+        out.update(values=hist, points=len(hist), ways="history-overall")
+    return out
+
+
+def collect_flag_series(repo: Path) -> dict:
+    """Chronological active flag-sprawl totals (downward = better).
+
+    Up to 12 evenly sampled commits from registry history plus the current
+    worktree total; falls back to a flat 2-point ``[current, current]``
+    series when history is shallow.
+    """
+    current = float(collect_flags(repo)["total"])
+    lists = _history_commit_lists(repo, [FLAG_REG_REL])
+    commits = lists.get(str(FLAG_REG_REL), [])
+    specs = [f"{sha}:{FLAG_REG_REL}" for sha, _ in
+             _sample_evenly(commits, _HISTORY_FLAG_CAP)]
+    blobs = _batch_read(repo, specs)
+    values: list[float] = []
+    for spec in specs:
+        text = blobs.get(spec)
+        if not text:
+            continue
+        v = _flag_total_from_text(text)
+        if v is not None:
+            values.append(v)
+    if not values or values[-1] != current:
+        values.append(current)
+    if len(values) < 2:
+        values = [current, current]
+    return {"values": values, "current": current,
+            "peak": max(values), "points": len(values)}
+
+
+def collect_todo_series(repo: Path) -> dict:
+    """Chronological ``TODO.md`` closure percentages (upward = better).
+
+    Up to 16 evenly sampled commits via one ``git log`` + one
+    ``git cat-file --batch``; falls back to the current worktree closure
+    (flat 2-point series) when git is unavailable or history is shallow.
+    """
+    try:
+        text = (repo / TODO_REL).read_text(encoding="utf-8")
+    except OSError:
+        text = ""
+    done, total = _todo_counts(text)
+    current = (100.0 * done / total) if total else None
+    lists = _history_commit_lists(repo, [TODO_REL])
+    commits = lists.get(str(TODO_REL), [])
+    specs = [f"{sha}:{TODO_REL}" for sha, _ in
+             _sample_evenly(commits, _HISTORY_MAX)]
+    blobs = _batch_read(repo, specs)
+    values: list[float] = []
+    for spec in specs:
+        htext = blobs.get(spec)
+        if not htext:
+            continue
+        hdone, htotal = _todo_counts(htext)
+        if htotal:
+            values.append(100.0 * hdone / htotal)
+    if current is not None and (not values or values[-1] != current):
+        values.append(current)
+    if len(values) < 2:
+        flat = current if current is not None else 0.0
+        values = [flat, flat]
+    return {"values": values, "current": current, "done": done,
+            "total": total, "points": len(values)}
+
+
+def _flagship_probe_pct_from_text(text: str) -> float | None:
+    """Flagship probe pass percent from a dashboard blob (None if unknown)."""
+    try:
+        data = json.loads(text)
+    except ValueError:
+        return None
+    if not isinstance(data, dict):
+        return None
+    summary = data.get("summary", {})
+    if isinstance(summary, dict):
+        for key in ("probe_pass_pct",):
+            try:
+                f = float(summary.get(key))  # type: ignore[arg-type]
+            except (TypeError, ValueError):
+                continue
+            if math.isfinite(f):
+                return f
+        try:
+            pp = float(summary.get("probe_pass"))  # type: ignore[arg-type]
+            pt = float(summary.get("probe_total"))  # type: ignore[arg-type]
+        except (TypeError, ValueError):
+            pp, pt = float("nan"), float("nan")
+        if math.isfinite(pp) and math.isfinite(pt) and pt > 0:
+            return 100.0 * pp / pt
+        try:
+            ap = float(summary.get("apps_passing"))  # type: ignore[arg-type]
+            at = float(summary.get("apps_total"))  # type: ignore[arg-type]
+        except (TypeError, ValueError):
+            return None
+        if math.isfinite(ap) and math.isfinite(at) and at > 0:
+            return 100.0 * ap / at
+    return None
+
+
+def collect_ecosystem(repo: Path) -> dict:
+    """Live Stackage + Flagship readiness (drives the Ecosystem KPI card).
+
+    Headline counts come from the worktree dashboards (Stackage 71-pkg
+    matrix, Flagship 9-app matrix, honest PASS vs PENDING split); the
+    sparkline samples flagship probe pass percent across up to 12 evenly
+    sampled commits touching either dashboard file, falling back to a flat
+    current-only series when history is shallow.
+    """
+    out: dict = {
+        "stackage_passing": 0, "stackage_total": 0,
+        "flagship_passing": 0, "flagship_total": 0,
+        "flagship_probe_pass": 0, "flagship_probe_total": 0,
+        "stackage_cells_pending": 0, "stackage_cells_total": 0,
+        "flagship_pending_apps": 0, "values": [], "points": 0,
+    }
+    st = _load_json(repo / STackage_REL)
+    if isinstance(st, dict):
+        pkgs = st.get("packages", [])
+        if not isinstance(pkgs, list):
+            pkgs = []
+        summary = st.get("summary", {}) if isinstance(
+            st.get("summary"), dict) else {}
+        out["stackage_total"] = int(summary.get("packages_total", 0)
+                                   or len(pkgs))
+        passing = 0
+        for p in pkgs:
+            if not isinstance(p, dict):
+                continue
+            cells = p.get("cells", [])
+            if not isinstance(cells, list) or not cells:
+                continue
+            if all(isinstance(c, dict) and c.get("status") == "PASS"
+                   for c in cells):
+                passing += 1
+        out["stackage_passing"] = passing
+        for key, field in (("cells_pending", "stackage_cells_pending"),
+                           ("cells_total", "stackage_cells_total")):
+            try:
+                out[field] = int(summary.get(key, 0))
+            except (TypeError, ValueError):
+                pass
+    fl = _load_json(repo / FLAGSHIP_REL)
+    if isinstance(fl, dict):
+        apps = fl.get("apps", [])
+        if not isinstance(apps, list):
+            apps = []
+        summary = fl.get("summary", {}) if isinstance(
+            fl.get("summary"), dict) else {}
+        try:
+            out["flagship_total"] = int(summary.get("apps_total", 0)
+                                       or len(apps))
+            out["flagship_passing"] = int(summary.get("apps_passing", 0))
+            out["flagship_probe_pass"] = int(summary.get("probe_pass", 0))
+            out["flagship_probe_total"] = int(summary.get("probe_total", 0))
+        except (TypeError, ValueError):
+            pass
+        pending = sum(1 for a in apps
+                      if isinstance(a, dict) and not (a.get("probes_total") or 0))
+        out["flagship_pending_apps"] = pending
+    current = _flagship_probe_pct_from_text(
+        json.dumps(fl) if isinstance(fl, dict) else "")
+    if current is None and out["flagship_total"]:
+        current = 100.0 * out["flagship_passing"] / out["flagship_total"]
+    lists = _history_commit_lists(repo, [FLAGSHIP_REL, STackage_REL])
+    union: dict[str, int] = {}
+    for rel in (str(FLAGSHIP_REL), str(STackage_REL)):
+        for sha, ts in lists.get(rel, []):
+            union.setdefault(sha, ts)
+    ordered = sorted(union.items(), key=lambda kv: kv[1])
+    specs = [f"{sha}:{FLAGSHIP_REL}" for sha in
+             _sample_evenly([s for s, _ in ordered], _HISTORY_ECO_CAP)]
+    blobs = _batch_read(repo, specs)
+    values: list[float] = []
+    for spec in specs:
+        text = blobs.get(spec)
+        if not text:
+            continue
+        v = _flagship_probe_pct_from_text(text)
+        if v is not None:
+            values.append(v)
+    if current is not None and (not values or values[-1] != current):
+        values.append(current)
+    if len(values) < 2:
+        flat = current if current is not None else 0.0
+        values = [flat, flat]
+    out["values"] = values
+    out["points"] = len(values)
+    out["current"] = current
     return out
 
 
@@ -4383,8 +4787,13 @@ def build_context(repo: Path, probe: bool,
         raise ValueError("track validation failed:\n- " + "\n- ".join(errors))
     ctx = {
         "generated_utc": generated, "perf": perf, "pixel": pixel,
-        "islands": islands, "todo": todo, "flags": flags,
+        "islands": islands, "consolidation": collect_consolidation(repo),
+        "todo": todo, "flags": flags,
         "commits": commits, "worktrees": worktrees, "remotes": remotes,
+        "pixel_series": collect_pixel_series(repo),
+        "flag_series": collect_flag_series(repo),
+        "todo_series": collect_todo_series(repo),
+        "ecosystem": collect_ecosystem(repo),
     }
     ctx["tracks"] = enrich_tracks(tracks, ctx)
     # Lane 59: promote UNSTARTED TODO items with live ground-truth evidence
@@ -4544,6 +4953,20 @@ section h2 .side { font-weight: 400; text-transform: none; letter-spacing: 0; fo
 .segbar { display: flex; height: 8px; border-radius: 4px; overflow: hidden; margin-top: 8px;
   border: 1px solid var(--border-hairline); }
 .segbar > i { display: block; height: 100%; }
+/* Note [Executive KPI sparklines]: every top-strip card carries one inline
+   ``<svg class="spark">`` (zero external assets, zero emoji). The stroke
+   follows ``currentColor`` so light/dark themes recolor it via CSS only;
+   ``.up`` (improving) vs ``.down`` (regressing) flips the color. A crisp
+   2px endpoint dot marks the latest value; ``<title>`` carries the hover
+   summary for accessibility. */
+.spark { display: block; margin-top: 8px; }
+.spark polyline { fill: none; stroke: currentColor; stroke-width: 1.5;
+  stroke-linejoin: round; stroke-linecap: round; }
+.spark circle { fill: currentColor; }
+.spark.up { color: #16a34a; }
+.spark.down { color: #d97706; }
+[data-theme="dark"] .spark.up { color: #22c55e; }
+[data-theme="dark"] .spark.down { color: #f59e0b; }
 .split { display: grid; grid-template-columns: minmax(0, 1.15fr) minmax(0, 0.85fr); gap: 16px; }
 .split > .card { min-width: 0; overflow: hidden; }
 @media (max-width: 960px) { .split { grid-template-columns: 1fr; } }
@@ -4863,29 +5286,90 @@ def _fmt_float(value: object, digits: int = 2) -> str:
         return "n/a"
 
 
-def sparkline(series: list[dict], width: int = 120, height: int = 26) -> str:
-    if not series:
-        return '<svg width="120" height="26" role="img" aria-label="no data"></svg>'
-    vals = [math.log10(max(s["warm"], 1e-9)) for s in series]
-    lo, hi = min(vals), max(vals)
-    span = (hi - lo) or 1.0
+def _sanitize_kpi_values(values: object) -> list[float]:
+    """Coerce an arbitrary sequence to finite floats; drop NaN/inf/garbage.
+
+    Never raises on empty, 1-point, constant, or hostile input; the result
+    is always safe to format into SVG ``points="..."`` (no NaN/inf text).
+    """
+    clean: list[float] = []
+    if not isinstance(values, (list, tuple)):
+        return clean
+    for v in values:
+        try:
+            f = float(v)  # type: ignore[arg-type]
+        except (TypeError, ValueError):
+            continue
+        if math.isfinite(f):
+            clean.append(f)
+    return clean
+
+
+def kpi_spark(values: object, title: str, direction: str = "up",
+              width: int = 120, height: int = 26,
+              label: str = "kpi trend") -> str:
+    """Inline ``<svg class="spark">`` trend line (See Note [Executive KPI sparklines]).
+
+    ``direction`` is ``"up"`` when higher is better, ``"down"`` when lower
+    is better; the ``up``/``down`` CSS class follows the first-to-last move.
+    Empty input renders a titled placeholder with no polyline; 1-point and
+    constant series render a centered dot / flat line (never NaN).
+    """
+    vals = _sanitize_kpi_values(values)
+    if not vals:
+        return (
+            f'<svg class="spark" width="{width}" height="{height}" '
+            f'viewBox="0 0 {width} {height}" role="img" '
+            f'aria-label="{_esc(label)}: no data">'
+            f'<title>{_esc(title)} (no data)</title></svg>'
+        )
     n = len(vals)
+    lo, hi = min(vals), max(vals)
+    span = hi - lo
     pts = []
     for i, v in enumerate(vals):
-        x = 2 + (i * (width - 4) / max(1, n - 1)) if n > 1 else width / 2
-        y = 2 + (1 - (v - lo) / span) * (height - 4)
+        x = (width / 2.0) if n < 2 else 2.0 + i * (width - 4.0) / (n - 1)
+        y = (height / 2.0) if span == 0 else (
+            2.0 + (1.0 - (v - lo) / span) * (height - 4.0))
         pts.append(f"{x:.1f},{y:.1f}")
-    first = vals[0]
-    last = vals[-1]
-    color = "#16a34a" if last <= first else "#d97706"
+    if direction == "down":
+        improving = vals[-1] <= vals[0]
+    else:
+        improving = vals[-1] >= vals[0]
+    cls = "up" if improving else "down"
+    lx, ly = pts[-1].split(",")
     return (
-        f'<svg width="{width}" height="{height}" viewBox="0 0 {width} {height}" '
-        'role="img" aria-label="warm geomean log10 trend">'
-        f'<polyline points="{" ".join(pts)}" fill="none" stroke="{color}" '
+        f'<svg class="spark {cls}" width="{width}" height="{height}" '
+        f'viewBox="0 0 {width} {height}" role="img" aria-label="{_esc(label)}">'
+        f'<title>{_esc(title)}</title>'
+        f'<polyline points="{" ".join(pts)}" fill="none" stroke="currentColor" '
         'stroke-width="1.5" stroke-linejoin="round" stroke-linecap="round"/>'
-        f'<circle cx="{pts[-1].split(",")[0]}" cy="{pts[-1].split(",")[1]}" '
-        f'r="2" fill="{color}"/></svg>'
+        f'<circle cx="{lx}" cy="{ly}" r="2" fill="currentColor"/></svg>'
     )
+
+
+def sparkline(series: list[dict], width: int = 120, height: int = 26) -> str:
+    """JVM warm-geomean log10 trend (lower is better; theme-aware spark style)."""
+    raws: list[float] = []
+    for s in series or []:
+        if not isinstance(s, dict):
+            continue
+        try:
+            f = float(s["warm"])
+        except (TypeError, ValueError, KeyError):
+            continue
+        if math.isfinite(f) and f > 0:
+            raws.append(f)
+    if not raws:
+        return kpi_spark([], "JVM warm geomean trend", direction="down",
+                         width=width, height=height,
+                         label="warm geomean log10 trend")
+    vals = [math.log10(max(r, 1e-9)) for r in raws]
+    title = (f"JVM warm geomean per snapshot, lower is better: "
+             f"{raws[0]:.2f}x to {raws[-1]:.2f}x "
+             f"across {len(raws)} snapshots (log10 scale)")
+    return kpi_spark(vals, title, direction="down", width=width,
+                     height=height, label="warm geomean log10 trend")
 
 
 def status_pill(status: str) -> str:
@@ -4907,6 +5391,50 @@ def _mini_bar(pct: float, kind: str) -> str:
         f'<div class="bar {eff_kind}" style="width:100%;margin-top:4px">'
         f'<i style="width:{pct:.1f}%"></i></div>'
     )
+
+
+def _px_spark(ctx: dict) -> str:
+    """Testsuite pass-rate sparkline (upward = better)."""
+    pxs = ctx.get("pixel_series") or {}
+    vals = pxs.get("values", [])
+    if not vals:
+        return kpi_spark([], "Upstream GHC 9.14 testsuite pass rate",
+                         direction="up",
+                         label="testsuite pass rate trend")
+    title = (f"Upstream GHC 9.14 testsuite PASS/executed-tests per run "
+             f"({pxs.get('ways', 'normal')} way): "
+             f"{vals[0]:.1f}% to {vals[-1]:.1f}% "
+             f"across {pxs.get('points', len(vals))} timestamped runs")
+    return kpi_spark(vals, title, direction="up",
+                     label="testsuite pass rate trend")
+
+
+def _flag_spark(ctx: dict) -> str:
+    """Flag-sprawl total sparkline (downward = better)."""
+    fls = ctx.get("flag_series") or {}
+    vals = fls.get("values", [])
+    if not vals:
+        return kpi_spark([], "Flag sprawl trend", direction="down",
+                         label="flag sprawl trend")
+    title = (f"Flag sprawl active total, lower is better: "
+             f"{vals[0]:.0f} to {vals[-1]:.0f} across "
+             f"{fls.get('points', len(vals))} sampled commits")
+    return kpi_spark(vals, title, direction="down",
+                     label="flag sprawl trend")
+
+
+def _todo_spark(ctx: dict) -> str:
+    """Roadmap-closure percentage sparkline (upward = better)."""
+    tds = ctx.get("todo_series") or {}
+    vals = tds.get("values", [])
+    if not vals:
+        return kpi_spark([], "Roadmap closure trend", direction="up",
+                         label="roadmap closure trend")
+    title = (f"Roadmap closure TODO done/total, higher is better: "
+             f"{vals[0]:.1f}% to {vals[-1]:.1f}% across "
+             f"{tds.get('points', len(vals))} sampled commits")
+    return kpi_spark(vals, title, direction="up",
+                     label="roadmap closure trend")
 
 
 def render_kpi_strip(ctx: dict) -> str:
@@ -4939,22 +5467,46 @@ def render_kpi_strip(ctx: dict) -> str:
         f'<div class="k-val">{head}</div>'
         f'<div class="k-sub">{px["jvm_pass"]:,}/{px["stock_pass"]:,} stock-passing '
         "on normal (-O0)</div>"
-        f'<div class="k-sub">{sub2}</div>{seg}</div>')
-    isl = ctx["islands"]
+        f'<div class="k-sub">{sub2}</div>{seg}{_px_spark(ctx)}</div>')
+    eco = ctx.get("ecosystem") or {}
+    st_p, st_t = int(eco.get("stackage_passing", 0) or 0), int(
+        eco.get("stackage_total", 0) or 0)
+    fl_p, fl_t = int(eco.get("flagship_passing", 0) or 0), int(
+        eco.get("flagship_total", 0) or 0)
+    eco_vals = eco.get("values", [])
+    if eco_vals:
+        eco_title = (f"Ecosystem readiness: flagship probe pass "
+                     f"{eco_vals[0]:.1f}% to {eco_vals[-1]:.1f}% across "
+                     f"{eco.get('points', len(eco_vals))} sampled commits; "
+                     f"Stackage {st_p}/{st_t} pkgs PASS "
+                     f"({eco.get('stackage_cells_pending', 0)} cells PENDING)")
+        eco_spark = kpi_spark(eco_vals, eco_title, direction="up",
+                              label="ecosystem readiness trend")
+    else:
+        eco_spark = kpi_spark([], "Ecosystem readiness trend",
+                              direction="up",
+                              label="ecosystem readiness trend")
+    pend_apps = int(eco.get("flagship_pending_apps", 0) or 0)
+    pend_note = (f" &middot; {pend_apps} apps probe-pending"
+                 if pend_apps else "")
     card3 = (
-        '<div class="card"><div class="k-label">INV-QUAL-001 Island Consolidation</div>'
-        f'<div class="k-val">{isl["peak"]} -&gt; {isl["current"]} dirs</div>'
-        f'<div class="k-sub">{isl["retired_pct"]:.1f}% retired toward unified GHC.* hierarchy</div>'
-        f'<div class="bar retire"><i style="width:{isl["retired_pct"]:.1f}%"></i></div>'
-        f'<div class="k-sub">{isl["current"]} active native-hs/* packages</div></div>')
+        '<div class="card"><div class="k-label">Ecosystem Readiness</div>'
+        f'<div class="k-val">{st_p}/{st_t} pkgs &middot; {fl_p}/{fl_t} apps</div>'
+        f'<div class="k-sub">Stackage {st_t}-pkg matrix &middot; Flagship '
+        f'{fl_t}-app matrix: {eco.get("flagship_probe_pass", 0)}/'
+        f'{eco.get("flagship_probe_total", 0)} probes pass{pend_note}</div>'
+        f'{eco_spark}'
+        '<div class="k-sub"><a href="stackage-dashboard.html">Stackage matrix</a> '
+        '&middot; <a href="flagship-dashboard.html">Flagship apps</a></div></div>')
     todo, flags = ctx["todo"], ctx["flags"]
     thead = _fmt_float(todo["pct"], 1) + "%" if todo["pct"] is not None else "n/a"
     card4 = (
         '<div class="card"><div class="k-label">Flag Sprawl and Roadmap Closure</div>'
         f'<div class="k-val">TODO {todo["done"]} / {todo["total"]}</div>'
         f'<div class="k-sub">{thead} [x]</div>'
-        f'<div class="k-sub">Flags: {flags["keep"]} permanent &middot; '
-        f'{flags["retire"]} slated for retirement</div></div>')
+        f'<div class="k-sub">Flag Sprawl: {flags["keep"]} permanent &middot; '
+        f'{flags["retire"]} slated for retirement</div>{_flag_spark(ctx)}'
+        f'<div class="k-sub">Roadmap Closure: {thead} done</div>{_todo_spark(ctx)}</div>')
     wt_paths = {w["path"] for w in ctx["worktrees"]}
     wt_active = sum(1 for w in ctx["worktrees"] if w.get("running"))
     remote_active = sum(1 for h in ctx["remotes"]["hosts"] if h["state"] == "active")
@@ -5447,9 +5999,14 @@ def render_md(ctx: dict) -> str:
                  f"{p['lt2']}/{p['paired_cells']} < 2.0x)")
     lines.append(f"- Upstream testsuite: {px['jvm_pass']:,}/{px['stock_pass']:,} "
                  f"stock-passing ({px['parity_pct']:.1f}%) on normal (-O0)")
-    lines.append(f"- Island consolidation: {ctx['islands']['peak']} -> "
-                 f"{ctx['islands']['current']} dirs "
-                 f"({ctx['islands']['retired_pct']:.1f}% retired)")
+    eco = ctx.get("ecosystem") or {}
+    lines.append(f"- Ecosystem readiness: {eco.get('stackage_passing', 0)}/"
+                 f"{eco.get('stackage_total', 0)} pkgs PASS, "
+                 f"{eco.get('flagship_passing', 0)}/"
+                 f"{eco.get('flagship_total', 0)} apps PASS "
+                 f"(flagship {eco.get('flagship_probe_pass', 0)}/"
+                 f"{eco.get('flagship_probe_total', 0)} probes pass; "
+                 f"stackage {eco.get('stackage_cells_pending', 0)} cells PENDING)")
     todo_pct = ctx["todo"]["pct"]
     todo_pct_s = f"{todo_pct:.1f}%" if todo_pct is not None else "n/a"
     lines.append(f"- TODO: {ctx['todo']['done']} / {ctx['todo']['total']} "
@@ -5594,6 +6151,11 @@ def render_snapshot(ctx: dict) -> dict:
         "perf": ctx["perf"],
         "pixel": {k: v for k, v in ctx["pixel"].items()},
         "islands": ctx["islands"],
+        "consolidation": ctx.get("consolidation", ctx["islands"]),
+        "pixel_series": ctx.get("pixel_series", {}),
+        "flag_series": ctx.get("flag_series", {}),
+        "todo_series": ctx.get("todo_series", {}),
+        "ecosystem": ctx.get("ecosystem", {}),
         "todo": ctx["todo"],
         "flags": ctx["flags"],
         "commits_24h": ctx["commits"]["commits_24h"],
