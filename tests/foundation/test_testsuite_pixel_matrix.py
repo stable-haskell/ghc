@@ -214,6 +214,40 @@ class CatalogSchemaTest(unittest.TestCase):
         self.assertLess(CATALOG.stat().st_size, 4 * 1024 * 1024)
 
 
+class RuntestsResolveTriadTest(unittest.TestCase):
+    """INV-QUAL-007 triad: directory-less d3-stock-normal IDs resolve.
+
+    Regression: bare ``T17516`` failed closed (ambiguous live perf
+    test vs commented-out cmm twin).  Positive: both large-project
+    makedepend names and directory-qualified T17516 resolve.
+    Negative: genuinely unknown names still return None.
+    """
+
+    @classmethod
+    def setUpClass(cls):
+        cls.by_id = {t["id"]: t
+                     for t in json.loads(CATALOG.read_text(encoding="utf-8"))["tests"]}
+
+    def test_regression_bare_t17516_resolves_to_live_perf(self):
+        self.assertEqual(
+            tpm.normalize_runtests_test_id(None, "T17516", self.by_id),
+            "perf/compiler:T17516")
+
+    def test_positive_makedepend_and_qualified_ids(self):
+        for name in ("large-project-makedepend-4000",
+                     "large-project-makedepend-10000"):
+            self.assertEqual(
+                tpm.normalize_runtests_test_id(None, name, self.by_id),
+                "perf/compiler/large-project:" + name)
+        self.assertEqual(
+            tpm.normalize_runtests_test_id("perf/compiler", "T17516", self.by_id),
+            "perf/compiler:T17516")
+
+    def test_negative_unknown_name_fails_closed(self):
+        self.assertIsNone(
+            tpm.normalize_runtests_test_id(None, "T99999_no_such_test", self.by_id))
+
+
 class GatePolicyTest(unittest.TestCase):
     def test_ledger_applies_gates_stock_keeps_source_verdict(self):
         gated = {"id": "s:t", "g": ["expect_broken"]}
@@ -498,8 +532,8 @@ class IngestionTest(unittest.TestCase):
                          tpm._file_sha256(str(CATALOG)))
         facets = {(r["target"], r["way"]) for r in runs["runs"]}
         self.assertIn(("jvm", "normal"), facets)
-        self.assertIn(("stock-ghc-oracle", "normal"), facets)
-        fruns = tpm.facet_runs(runs["runs"], "stock-ghc-oracle", "normal")
+        self.assertIn(("stock", "normal"), facets)
+        fruns = tpm.facet_runs(runs["runs"], "stock", "normal")
         blob = tpm.render_facet_png(self.catalog, fruns)
         w, h, rows = tpm.decode_png_rgb(blob)
         self.assertEqual(w, len(self.catalog["tests"]))
@@ -591,10 +625,14 @@ class HtmlViewerTest(unittest.TestCase):
         self.assertIn("window.PIXEL_MATRIX", doc)
         self.assertIn("difffacet", doc)
         self.assertIn("score", doc)
-        # no external references: standalone file
+        # no external references: standalone file (the cockpit live
+        # client keeps a same-origin htmx progressive-enhancement string
+        # that only fires over http(s), never on file://, so match real
+        # external tags rather than the JS string `h.src=`).
         self.assertNotIn("http://", doc)
         self.assertNotIn("https://", doc)
-        self.assertNotIn('src="', doc)
+        self.assertNotIn("<script src=", doc)
+        self.assertNotIn("<img src=", doc)
 
 
 class ViewerEncodingTest(unittest.TestCase):
@@ -1128,16 +1166,17 @@ class MultiwayUx4Test(unittest.TestCase):
             tpm.diff_matrices([["PASS", "FAIL"]], [["PASS"]])
 
     def test_live_pinned_html_renders_multiway_ux(self):
-        # Live verification on the pinned 10,796-column store: the
+        # Live verification on the pinned 10,801-column store: the
         # re-rendered page carries every multi-way UX control.
         # Lane 67: the live store is canonical-only, so the default
-        # facet is the two-row stock-ghc-oracle/normal facet.
+        # facet is the two-row stock/normal facet (Lane 75 unified the
+        # legacy stock-ghc-oracle label into canonical stock).
         catalog = json.loads(CATALOG.read_text(encoding="utf-8"))
         runs_data = json.loads(
             (REPO / "docs" / "reports" / "testsuite-pixel-normal.json")
             .read_text(encoding="utf-8"))
         self.assertEqual(tpm._default_facet_target_way(runs_data),
-                         ("stock-ghc-oracle", "normal"))
+                         ("stock", "normal"))
         doc = tpm.render_html(catalog, runs_data)
         for token in ("_all_", "Reset", "Escape", "Color Legend",
                       "stockpill", "rowlabels", "trendHtml",
@@ -1467,10 +1506,11 @@ class RunSummaryHoverTest(unittest.TestCase):
         }]}
         doc = tpm.render_html(catalog, runs_data)
         # The payload JSON escapes </ so no hostile text closes the
-        # embedding <script> block (only the six genuine closers remain:
+        # embedding <script> block (only the seven genuine closers remain:
         # payload, viewer, theme preload, theme toggle, the Lane 68
-        # screenshot-mode redact toggle, and the Lane 69 live client).
-        self.assertEqual(doc.count("</script>"), 6)
+        # screenshot-mode redact toggle, the Lane 69 live client, and the
+        # annotate client).
+        self.assertEqual(doc.count("</script>"), 7)
         self.assertIn("<\\/script>", doc)
         # Tooltip rendering escapes via esc(): the unescaped payload never
         # reaches innerHTML.

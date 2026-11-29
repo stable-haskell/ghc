@@ -1151,8 +1151,13 @@ _TESTSUITE_TESTS_MARKER = "testsuite/tests/"
 # can never silently misattribute a fast-mode run.  Entries are
 # validated against the live catalog (unknown/foreign targets fail
 # closed); genuinely unknown IDs are NOT added here.
+# A commented-out upstream twin can never emit evidence, so a bare
+# directory-less verdict for its name belongs on the live test (same
+# fail-closed validation as above: the pin is honored only when it
+# names a live same-name catalog candidate).
 _RUNTTESTS_KNOWN_AMBIGUOUS = {
     "records": "gadt:records#compile_and_run",
+    "T17516": "perf/compiler:T17516",
 }
 
 
