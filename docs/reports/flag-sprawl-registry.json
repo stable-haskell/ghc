@@ -18018,7 +18018,7 @@
         },
         {
           "file": "jvm/rts/src/ghcjvm/rts/AotWarmupMain.java",
-          "line": 21,
+          "line": 28,
           "role": "override",
           "detail": "-D=<program.jar>"
         },

@@ -3,6 +3,13 @@ package ghcjvm.rts;
 
 import java.io.IOException;
 import java.io.InputStream;
+import java.lang.foreign.Arena;
+import java.lang.foreign.FunctionDescriptor;
+import java.lang.foreign.MemorySegment;
+import java.lang.foreign.ValueLayout;
+import java.lang.invoke.MethodHandle;
+import java.lang.invoke.MethodHandles;
+import java.lang.invoke.MethodType;
 import java.math.BigInteger;
 import java.nio.charset.StandardCharsets;
 import java.util.HashMap;
@@ -42,6 +49,15 @@ import java.util.Map;
  *       {@link Loader} verify + define of core {@code boot-archive} classes
  *       ({@code GHC.Internal.Base}, {@code GHC.Internal.Arr}), which is the
  *       expensive class-verification/linking work cold programs pay.</li>
+ *   <li>FFI lanes ({@link #trainFfiDowncall}): generic libc downcall shapes
+ *       through the exact generated-code entries ({@code abs} via {@link
+ *       MallocOps#invokeForeignPlan1L}, {@code strnlen} via {@link
+ *       MallocOps#invokeForeignPlanP1L}, {@code strlen} via {@link
+ *       MallocOps#invokeForeignPlan}) plus one upcall-stub generation and
+ *       invocation round trip, past the C2 threshold so the {@code
+ *       -XX:AOTCache} keeps the FFI plan/link/downcall lanes hot. No
+ *       benchmark symbol is referenced; the plan cache is cleared
+ *       afterwards.</li>
  * </ol>
  *
  * <p>Exit 0 with {@code aot-warmup-ok ...} on stdout when every mandatory
@@ -83,6 +99,23 @@ public final class AotWarmupMain {
    * Public so qualification checks can execute the turn directly.
    */
   public static final int PACKED_INFO_WARMUP_ROUNDS = 12000;
+
+  /**
+   * FFI downcall/upcall training rounds. Every hot FFI entry below runs at
+   * least this many invocations, well past HotSpot C2's 10,000-invocation
+   * compile threshold, so the training run pre-compiles the FFI plan,
+   * link, and downcall/upcall lanes into the {@code -XX:AOTCache}.
+   * Public so qualification checks can execute the turn directly.
+   */
+  public static final int FFI_WARMUP_ROUNDS = 12000;
+
+  /**
+   * FFI training payload: fixed bytes with a known length and no interior
+   * NUL, so {@code strnlen} answers the bound and {@code strlen} answers
+   * the length deterministically.
+   */
+  private static final byte[] FFI_TRAINING_BYTES =
+      "ghc-jvm-ffi-training".getBytes(StandardCharsets.UTF_8);
 
   /**
    * Wave 22A: representative {@link BigNatOps} arithmetic/mod/show
@@ -1045,6 +1078,118 @@ public final class AotWarmupMain {
     }
   }
 
+  /**
+   * Plain-Java upcall target for the stub-generation training leg below: a
+   * tiny pure {@code int -> int} arithmetic function, so the archived stub
+   * profile matches the generic callback shape class.
+   */
+  private static int upcallEcho(int x) {
+    return x * 3 + 7;
+  }
+
+  /**
+   * FFI downcall/upcall training turn over generic libc shapes through the
+   * exact generated-code entries: a pure {@code int32->int32} downcall
+   * ({@code abs}) via {@link MallocOps#invokeForeignPlan1L}, a two-lane
+   * {@code (addr,word)->word} downcall ({@code strnlen}) via the zero-alloc
+   * {@link MallocOps#invokeForeignPlanP1L} entry, a boxed {@code
+   * addr->word} downcall ({@code strlen}) via {@link
+   * MallocOps#invokeForeignPlan}, and one upcall-stub generation plus
+   * invocation round trip. No benchmark symbol is referenced: only
+   * ubiquitous libc shapes train, so every FFI program maps the same
+   * archived profiles.
+   *
+   * <p>Side-effect free: read-only libc queries over a private segment and
+   * a pure stub target. The plan cache is cleared afterwards (like the
+   * import/bootstrap turn), so no training-time native address leaks into
+   * any later in-process use. Every answer is asserted, so training
+   * refuses loudly on any semantic drift. Returns 1.
+   */
+  @SuppressWarnings("restricted")
+  public static int trainFfiDowncall(int rounds) {
+    if (rounds <= 0) {
+      throw new IllegalArgumentException("FFI warmup needs positive rounds: " + rounds);
+    }
+    Object absPlan = MallocOps.resolveDowncallPlan("abs", "int32->int32");
+    if (absPlan == null) {
+      throw new IllegalStateException("FFI warmup: abs plan did not resolve");
+    }
+    Object strnlenPlan = MallocOps.resolveDowncallPlan("strnlen", "addr,word64->word64");
+    if (strnlenPlan == null) {
+      throw new IllegalStateException("FFI warmup: strnlen plan did not resolve");
+    }
+    Object strlenPlan = MallocOps.resolveDowncallPlan("strlen", "addr->word64");
+    if (strlenPlan == null) {
+      throw new IllegalStateException("FFI warmup: strlen plan did not resolve");
+    }
+    NativeSegment seg = new NativeSegment(FFI_TRAINING_BYTES.length + 1);
+    try {
+      for (int i = 0; i < FFI_TRAINING_BYTES.length; i++) {
+        seg.setByte(i, FFI_TRAINING_BYTES[i]);
+      }
+      seg.setByte(FFI_TRAINING_BYTES.length, (byte) 0);
+      Addr cstr = Addr.nativeAddr(seg, 0);
+      long checksum = 0;
+      for (int i = 0; i < rounds; i++) {
+        int v = (i % 1000) + 1;
+        long absGot =
+            MallocOps.invokeForeignPlan1L(absPlan, "abs", "int32->int32", -(long) v);
+        if (absGot != (long) v) {
+          throw new IllegalStateException("FFI warmup abs mismatch at round " + i + ": " + absGot);
+        }
+        checksum += absGot;
+        // Varying word lane so the bound profile is not a constant.
+        long bound = FFI_TRAINING_BYTES.length - (i & 3);
+        long strnlenGot = MallocOps.invokeForeignPlanP1L(
+            strnlenPlan, "strnlen", "addr,word64->word64", cstr, bound);
+        if (strnlenGot != bound) {
+          throw new IllegalStateException(
+              "FFI warmup strnlen mismatch at round " + i + ": " + strnlenGot);
+        }
+        checksum += strnlenGot;
+        // Boxed leg: the entry every miss/refusal observes.
+        if ((i & 7) == 0) {
+          Object boxed = MallocOps.invokeForeignPlan(
+              strlenPlan, "strlen", "addr->word64", new Object[] {cstr});
+          if (!(boxed instanceof Number n) || n.longValue() != FFI_TRAINING_BYTES.length) {
+            throw new IllegalStateException("FFI warmup strlen mismatch at round " + i + ": " + boxed);
+          }
+          checksum += n.longValue();
+        }
+      }
+      // Upcall leg: generate one stub for the pure target above and call
+      // through it past the C2 threshold. The fully qualified FFM linker
+      // is deliberate: the simple name belongs to ghcjvm.rts.Linker.
+      try (Arena arena = Arena.ofConfined()) {
+        MethodHandle echo = MethodHandles.lookup().findStatic(
+            AotWarmupMain.class, "upcallEcho", MethodType.methodType(int.class, int.class));
+        FunctionDescriptor desc =
+            FunctionDescriptor.of(ValueLayout.JAVA_INT, ValueLayout.JAVA_INT);
+        MemorySegment stub = java.lang.foreign.Linker.nativeLinker().upcallStub(echo, desc, arena);
+        MethodHandle call = java.lang.foreign.Linker.nativeLinker().downcallHandle(desc);
+        for (int i = 0; i < rounds; i++) {
+          int x = (i % 1000) + 1;
+          int upGot = (int) call.invokeExact(stub, x);
+          if (upGot != x * 3 + 7) {
+            throw new IllegalStateException("FFI warmup upcall mismatch at round " + i + ": " + upGot);
+          }
+          checksum += upGot;
+        }
+      }
+      if (checksum == 0) {
+        throw new IllegalStateException("FFI warmup checksum unexpectedly zero");
+      }
+      return 1;
+    } catch (IllegalStateException e) {
+      throw e;
+    } catch (Throwable t) {
+      throw new IllegalStateException("FFI warmup failed: " + t, t);
+    } finally {
+      seg.close();
+      MallocOps.clearForeignExports();
+    }
+  }
+
   public static void main(String[] argv) {
     StartupTimings.startImage();
     int status = run(argv);
@@ -1171,6 +1316,13 @@ public final class AotWarmupMain {
     Linker linker = new Linker(Map.of());
     if (linker == null) {
       throw new IllegalStateException("Linker construction produced null");
+    }
+    // FFI plan/link/downcall/upcall training (generic libc shapes through
+    // the exact generated-code entries; plan cache cleared afterwards).
+    // Runs before the dispatcher turn and spawns no fiber, so the
+    // single-fiber speculation checked below is unaffected.
+    if (trainFfiDowncall(FFI_WARMUP_ROUNDS) != 1) {
+      throw new IllegalStateException("FFI warmup turn mismatch");
     }
     boolean singleFiberBefore = RtsSwitchPoints.isSingleFiberUnbounded();
     // One block-recursive dispatcher turn (Dispatcher/Fiber/Stop/Abi/Code).
