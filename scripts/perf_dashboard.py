@@ -5206,51 +5206,47 @@ _DUMBBELL_COVERAGE_COLS: tuple[tuple[str, str, str], ...] = (
     ("llvm_phaseb", "L", "llvm_phaseb_warm_ratio"),
 )
 
-# Right-hand N/A / Fail rail on Chart 2: one hollow-dot slot per
-# non-Temurin backend, reusing the coverage-column short codes so the rail
-# reads uniformly with the Y-axis coverage columns.
-_FAIL_RAIL_BACKENDS: tuple[tuple[str, str], ...] = tuple(
-    (backend, code) for backend, code, _ in _DUMBBELL_COVERAGE_COLS
-    if backend != "temurin"
-)
+# Coverage-dot states on Chart 2's single left-hand ``T G C A W L``
+# column: every ``(cell, backend)`` renders exactly one of measured
+# (filled), failed/blocked (hollow, ``backend_failures`` record present),
+# or not yet run (faint). There is no right-hand rail.
+def _dumbbell_coverage_cols(new: dict) -> list[tuple[str, str, str]]:
+    """Coverage backends to render for Chart 2, else ``[]``.
 
-# Horizontal pitch (px) of one N/A / Fail rail slot.
-_FAIL_RAIL_SLOT_W = 20.0
-
-
-def _dumbbell_fail_rail(new: dict) -> list[tuple[str, str]]:
-    """Fail-rail backends to render for Chart 2, else ``[]``.
-
-    The rail renders when the post snapshot carries multibackend data or
-    any persisted ``backend_failures`` why-not record; JVM-only histories
-    without failures render byte-identically to before (no rail).
+    A backend column renders when the post snapshot carries a positive
+    finite warm ratio for it on any cell or any persisted
+    ``backend_failures`` why-not record; JVM-only histories without
+    failures render byte-identically to before (no columns beyond the
+    log axis itself — see :func:`svg_dumbbell`).
     """
     if not isinstance(new, dict):
         return []
-    has_failures = any(
-        isinstance(entry, dict)
-        and isinstance(entry.get("backend_failures"), dict)
-        and bool(entry.get("backend_failures"))
-        for entry in new.values()
-    )
-    if has_failures:
-        return list(_FAIL_RAIL_BACKENDS)
-    has_mb = any(
-        isinstance(entry, dict)
-        and any(
-            isinstance(entry.get(f"{backend}_warm_ratio"), (int, float))
-            and not isinstance(entry.get(f"{backend}_warm_ratio"), bool)
-            and math.isfinite(entry.get(f"{backend}_warm_ratio"))
-            and entry.get(f"{backend}_warm_ratio") > 0
-            for backend, _ in _DUMBBELL_EXTRA_BACKENDS
+    cols: list[tuple[str, str, str]] = []
+    for backend, short_code, rkey in _DUMBBELL_COVERAGE_COLS:
+        has_ratio = any(
+            isinstance(entry, dict)
+            and isinstance(entry.get(rkey), (int, float))
+            and not isinstance(entry.get(rkey), bool)
+            and math.isfinite(entry.get(rkey))
+            and entry.get(rkey) > 0
+            for entry in new.values()
         )
-        for entry in new.values()
-    )
-    return list(_FAIL_RAIL_BACKENDS) if has_mb else []
+        if has_ratio:
+            cols.append((backend, short_code, rkey))
+            continue
+        has_failure = any(
+            isinstance(entry, dict)
+            and isinstance(entry.get("backend_failures"), dict)
+            and backend in entry.get("backend_failures")
+            for entry in new.values()
+        )
+        if has_failure:
+            cols.append((backend, short_code, rkey))
+    return cols
 
 
-def _fail_rail_title(entry: dict, backend: str, cell_id: str) -> str:
-    """HTML-escaped hover title for one N/A / Fail hollow dot."""
+def _coverage_dot_title(entry: dict, backend: str, cell_id: str) -> str:
+    """HTML-escaped hover title for one coverage dot."""
     info = BACKENDS[backend]
     label = xml_escape(info["label"])
     cell = xml_escape(str(cell_id))
@@ -5266,7 +5262,12 @@ def _fail_rail_title(entry: dict, backend: str, cell_id: str) -> str:
                 f"{xml_escape(status)} \u2014 {xml_escape(reason_text)}"
             )
         return f"{label} \u00b7 {cell}: {xml_escape(status)}"
-    return f"{label} \u00b7 {cell}: not yet qualified on this snapshot"
+    return f"{label} \u00b7 {cell}: not yet run on this snapshot"
+
+
+def _fail_rail_title(entry: dict, backend: str, cell_id: str) -> str:
+    """Deprecated alias of :func:`_coverage_dot_title` (rail removed)."""
+    return _coverage_dot_title(entry, backend, cell_id)
 
 
 def _cell_warm_ratios(entry: object) -> list[float]:
@@ -5750,39 +5751,18 @@ def svg_dumbbell(old: dict, new: dict, old_label: str, new_label: str,
         )
         for entry in new.values()
     )
-    active_cov_cols: list[tuple[str, str, str]] = []
-    if has_mb:
-        for backend, short_code, rkey in _DUMBBELL_COVERAGE_COLS:
-            if any(
-                isinstance(e, dict)
-                and isinstance(e.get(rkey), (int, float))
-                and not isinstance(e.get(rkey), bool)
-                and math.isfinite(e.get(rkey))
-                and e.get(rkey) > 0
-                for e in new.values()
-            ):
-                active_cov_cols.append((backend, short_code, rkey))
+    active_cov_cols = _dumbbell_coverage_cols(new)
     cov_col_w = 18
     cov_extra_w = (len(active_cov_cols) * cov_col_w + 14) if active_cov_cols else 0
-    fail_rail = _dumbbell_fail_rail(new)
-    fail_rail_gap = 14.0
-    fail_rail_w = len(fail_rail) * _FAIL_RAIL_SLOT_W if fail_rail else 0.0
-    # The rail widens the SVG instead of shrinking the plot so numeric
-    # dot positions stay identical with and without failures. The
-    # rail-off branch stays ``int`` so JVM-only SVGs render
-    # byte-identically (``viewBox`` interpolates the raw value).
-    rail_extra = (fail_rail_gap + fail_rail_w + 8) if fail_rail else 0
     label_x = 242
     margin = {
         "l": 250 + cov_extra_w,
-        "r": 90 + rail_extra,
+        "r": 90,
         "t": 58,
         "b": 38,
     }
-    eff_width = width + cov_extra_w + rail_extra
+    eff_width = width + cov_extra_w
     plot_w = eff_width - margin["l"] - margin["r"]
-    plot_right = margin["l"] + plot_w
-    rail_x0 = plot_right + fail_rail_gap if fail_rail else 0.0
     height = margin["t"] + margin["b"] + row_h * len(cell_ids)
     parts = [
         f'<svg viewBox="0 0 {eff_width} {height}" role="img" '
@@ -5814,32 +5794,6 @@ def svg_dumbbell(old: dict, new: dict, old_label: str, new_label: str,
             f'<line x1="{sep_x:.1f}" y1="{margin["t"] - 20}" x2="{sep_x:.1f}" '
             f'y2="{height - margin["b"] + 10}" stroke="#d1d5db"/>'
         )
-    if fail_rail:
-        rail_sep_x = plot_right + fail_rail_gap / 2
-        parts.append(
-            f'<line x1="{rail_sep_x:.1f}" y1="{margin["t"] - 28}" '
-            f'x2="{rail_sep_x:.1f}" y2="{height - margin["b"] + 10}" '
-            f'stroke="#d1d5db" stroke-dasharray="4,3"/>'
-            f'<text x="{(rail_x0 + fail_rail_w / 2):.1f}" '
-            f'y="{margin["t"] - 28:.1f}" text-anchor="middle" '
-            f'font-size="10" font-weight="700" fill="#6b7280">'
-            f"N/A / Fail</text>"
-        )
-        for slot_idx, (fail_backend, fail_code) in enumerate(fail_rail):
-            fail_info = BACKENDS[fail_backend]
-            fail_cx = rail_x0 + slot_idx * _FAIL_RAIL_SLOT_W \
-                + _FAIL_RAIL_SLOT_W / 2
-            parts.append(
-                f'<g data-backend="{fail_backend}" '
-                f'data-family="{fail_info["family"]}">'
-                f'<text x="{fail_cx:.1f}" y="{margin["t"] - 10:.1f}" '
-                f'text-anchor="middle" font-size="10" font-weight="700" '
-                f'fill="{fail_info["color"]}">'
-                f"<title>{xml_escape(fail_info['label'])} warm status "
-                f"on this row: hollow means no valid ratio "
-                f"(hover the row dots for why-not)</title>"
-                f"{xml_escape(fail_code)}</text></g>"
-            )
     tick_label_y = margin["t"] - 10
     for tick in LOG_TICKS_DUMBELL:
         if not (10 ** lo - 1e-9 <= tick <= 10 ** hi + 1e-9):
@@ -5907,18 +5861,34 @@ def svg_dumbbell(old: dict, new: dict, old_label: str, new_label: str,
                         f'<text x="{col_cx:.1f}" y="{y + 4:.1f}" '
                         f'text-anchor="middle" font-size="11" '
                         f'font-weight="700" fill="{b_info["color"]}">'
-                        f"<title>{xml_escape(b_info['label'])}: "
-                        f"{fmt_ratio(float(rval))} on {xml_escape(cell_id)}"
-                        f"</title>\u25CF</text></g>"
+                        f"<title>{xml_escape(b_info['label'])} \u00b7 "
+                        f"{xml_escape(cell_id)}: "
+                        f"{fmt_ratio(float(rval))}</title>"
+                        f"\u25CF</text></g>"
+                    )
+                elif (
+                    isinstance(new_entry.get("backend_failures"), dict)
+                    and backend in new_entry.get("backend_failures")
+                ):
+                    parts.append(
+                        f'<g data-backend="{backend}" '
+                        f'data-family="{b_info["family"]}">'
+                        f'<circle class="dot-hollow" '
+                        f'cx="{col_cx:.1f}" cy="{y:.1f}" r="4.2" '
+                        f'fill="var(--bg-surface)" '
+                        f'stroke="{b_info["color"]}" stroke-width="1.8">'
+                        f"<title>{_coverage_dot_title(new_entry, backend, cell_id)}"
+                        f"</title></circle></g>"
                     )
                 else:
                     parts.append(
                         f'<g data-backend="{backend}" '
                         f'data-family="{b_info["family"]}">'
-                        f'<text x="{col_cx:.1f}" y="{y + 4:.1f}" '
+                        f'<text class="dot-unrun" x="{col_cx:.1f}" y="{y + 4:.1f}" '
                         f'text-anchor="middle" font-size="11" fill="#d1d5db">'
-                        f"<title>{xml_escape(b_info['label'])}: "
-                        f"not measured on {xml_escape(cell_id)}</title>"
+                        f"<title>{xml_escape(b_info['label'])} \u00b7 "
+                        f"{xml_escape(cell_id)}: "
+                        f"not yet run on this snapshot</title>"
                         f"\u00b7</text></g>"
                     )
         if has_mb:
@@ -6002,29 +5972,6 @@ def svg_dumbbell(old: dict, new: dict, old_label: str, new_label: str,
                     f"{xml_escape(new_short)} ({xml_escape(str(new_label))}) "
                     f"\u00b7 {xml_escape(cell_id)}: "
                     f"{fmt_ratio(float(b_ratio))}{xml_escape(ms_detail)}"
-                    f"</title></circle></g>"
-                )
-        if fail_rail:
-            for slot_idx, (fail_backend, _) in enumerate(fail_rail):
-                fail_ratio = new_entry.get(f"{fail_backend}_warm_ratio")
-                if (
-                    isinstance(fail_ratio, (int, float))
-                    and not isinstance(fail_ratio, bool)
-                    and math.isfinite(fail_ratio)
-                    and fail_ratio > 0
-                ):
-                    continue
-                fail_info = BACKENDS[fail_backend]
-                fail_cx = rail_x0 + slot_idx * _FAIL_RAIL_SLOT_W \
-                    + _FAIL_RAIL_SLOT_W / 2
-                parts.append(
-                    f'<g data-backend="{fail_backend}" '
-                    f'data-family="{fail_info["family"]}">'
-                    f'<circle class="dot-hollow" '
-                    f'cx="{fail_cx:.1f}" cy="{y:.1f}" r="4.2" '
-                    f'fill="var(--bg-surface)" '
-                    f'stroke="{fail_info["color"]}" stroke-width="1.8">'
-                    f"<title>{_fail_rail_title(new_entry, fail_backend, cell_id)}"
                     f"</title></circle></g>"
                 )
     parts.append("</svg>")
@@ -9250,11 +9197,15 @@ def render_html(history: dict) -> str:
         dumbbell_swatches = _dumbbell_multibackend_swatches_html(
             new_render_cells
         )
-        fail_rail_legend = (
+        coverage_legend = (
+            ' <span class="swatch" style="background:#0f766e"></span>'
+            "● measured"
             ' <span class="swatch" style="border:1.8px solid #6b7280; '
             'background:var(--bg-surface)"></span>'
-            "○ Failed / Unqualified (hover for why-not)"
-            if _dumbbell_fail_rail(new_render_cells) else ""
+            "○ failed/blocked (hover for why-not)"
+            ' <span class="swatch" style="background:#d1d5db"></span>'
+            "· not yet run"
+            if _dumbbell_coverage_cols(new_render_cells) else ""
         )
         parts += [
             "<h2>2 · Per-cell warm ratios: pre vs post (log x-axis)</h2>",
@@ -9269,7 +9220,7 @@ def render_html(history: dict) -> str:
             "Temurin 25 post, improved &gt;5% ● "
             '<span class="swatch" style="background:#6b7280"></span>within ±5% ● '
             '<span class="swatch" style="background:#b91c1c"></span>'
-            f"regressed &gt;5% ●{dumbbell_swatches}{fail_rail_legend}</p>",
+            f"regressed &gt;5% ●{dumbbell_swatches}{coverage_legend}</p>",
             "<h2>3 · Per-cell comparison table</h2>",
             "<table><tr><th>Cell</th><th>Pre ratio</th><th>Post ratio</th>"
             "<th>Ratio gain (×)</th><th>JVM time speedup (×)</th>"

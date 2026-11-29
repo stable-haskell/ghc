@@ -5389,13 +5389,15 @@ class NofibSpeedFallbackTests(unittest.TestCase):
 
 
 class PerfHollowDotsTriadTests(unittest.TestCase):
-    """Lane 65 triad: ``backend_failures`` ingest + Section 2 N/A / Fail rail.
+    """Lane 66 triad: ``backend_failures`` ingest + merged coverage dots.
 
     Positive (+): ``--ingest-llvm/clr/wasm-bench-json`` record why-not
     reasons for non-passing cells while preserving passing ratios, and
-    Section 2 renders hollow dots with exact why-not tooltips.
-    Negative (-): malformed/empty failure strings and HTML-special
-    characters never crash rendering, leak markup, or emit ``None``.
+    Section 2 renders every ``(cell, backend)`` in the single left-hand
+    ``T G C A W L`` dot grid: filled for measured, hollow backend-colored
+    for failed/blocked (exact why-not tooltip), faint for not yet run.
+    Negative (-): zero ``"not yet qualified"`` strings anywhere, malformed
+    / HTML-special failure strings escaped cleanly, zero ``None``/``NaN``.
     Regression: the real longitudinal history re-renders cleanly through
     the dashboard hygiene and JS gates.
     """
@@ -5545,17 +5547,23 @@ class PerfHollowDotsTriadTests(unittest.TestCase):
             self.assertEqual(gap_fail["status"], "unsupported-canonical-gap")
             self.assertNotIn("backend_failures", cells["fib:default"])
 
-    def test_section2_hollow_dots_with_why_not(self) -> None:
+    def test_section2_single_coverage_column_with_merged_dots(self) -> None:
         old = {"fib:default": {"warm_ratio": 20.0},
                "collatz:default": {"warm_ratio": 10.0}}
         new = {
             "fib:default": {
-                "warm_ratio": 9.5, "llvm_phaseb_warm_ratio": 9.5,
+                "warm_ratio": 9.5,
+                "graalvm_warm_ratio": 11.0,
+                "llvm_phaseb_warm_ratio": 9.5,
                 "llvm_phaseb_warm_ms": 9.5,
                 "llvm_phaseb_warm_native_ms": 1.0,
+                "clr_net10_warm_ratio": 4.25,
+                "clr_nativeaot_warm_ratio": 3.0,
+                "wasmgc_wasmtime47_warm_ratio": 2.0,
             },
             "collatz:default": {
                 "warm_ratio": 5.0,
+                "graalvm_warm_ratio": 6.0,
                 "backend_failures": {
                     "llvm_phaseb": {
                         "status": "target-execute-failed",
@@ -5565,9 +5573,15 @@ class PerfHollowDotsTriadTests(unittest.TestCase):
             },
         }
         svg = dash.svg_dumbbell(old, new, "pre", "post")
-        # Clearly demarcated rail, never on the log axis.
-        self.assertIn("N/A / Fail", svg)
-        self.assertIn('stroke-dasharray="4,3"', svg)
+        # No right-hand rail: the log axis keeps its full width.
+        self.assertNotIn("N/A / Fail", svg)
+        self.assertNotIn('stroke-dasharray="4,3"', svg)
+        # Single left-hand T G C A W L dot grid headers.
+        for code in (">T</text>", ">G</text>", ">C</text>", ">A</text>",
+                      ">W</text>", ">L</text>"):
+            self.assertIn(code, svg)
+        # Filled dot for a measured (cell, backend).
+        self.assertIn("fib:default: 9.50x</title>", svg)
         # Hollow-dot styling contract.
         self.assertIn('class="dot-hollow"', svg)
         self.assertIn('fill="var(--bg-surface)"', svg)
@@ -5582,21 +5596,23 @@ class PerfHollowDotsTriadTests(unittest.TestCase):
             "target compile failed: clang exit 1</title>",
             svg,
         )
-        # Unqualified fallback tooltip, no None/NaN leakage.
         self.assertIn(
-            "GraalVM 25 \u00b7 fib:default: "
-            "not yet qualified on this snapshot",
+            "<title>CoreCLR 10 \u00b7 collatz:default: "
+            "not yet run on this snapshot</title>",
             svg,
         )
+        # Faint dot for backends not yet run on this snapshot.
+        self.assertIn('class="dot-unrun"', svg)
+        self.assertIn("not yet run on this snapshot", svg)
+        self.assertNotIn("not yet qualified", svg)
         self.assertNotIn(">None<", svg)
         self.assertNotIn("NaN", svg)
-        # Passing backend keeps its solid axis dot: no hollow LLVM dot on
-        # the fib row.
+        # Passing backends keep their filled dots: exactly one hollow LLVM
+        # dot (the collatz row) across both rows.
         hollow_cells = [
             line for line in svg.split("<circle") if 'dot-hollow' in line]
         self.assertTrue(hollow_cells)
-        # One hollow dot per missing backend per row, never overlapping:
-        # every (cy, cx) pair is unique.
+        # Merged dots never overlap: every hollow (cy, cx) pair is unique.
         seen: set[str] = set()
         for chunk in svg.split("<circle"):
             if "dot-hollow" not in chunk:
@@ -5609,9 +5625,14 @@ class PerfHollowDotsTriadTests(unittest.TestCase):
         history = _two_snapshot_history()
         history["snapshots"][-1]["cells"] = new
         html = dash.render_html(history)
+        self.assertIn("\u25cf measured", html)
         self.assertIn(
-            "\u25cb Failed / Unqualified (hover for why-not)", html)
-        self.assertIn("N/A / Fail", html)
+            "\u25cb failed/blocked (hover for why-not)", html)
+        self.assertIn("\u00b7 not yet run", html)
+        self.assertNotIn("N/A / Fail", html)
+        self.assertNotIn("not yet qualified", html)
+        self.assertNotIn(">None<", html)
+        self.assertNotIn("NaN", html)
 
     def test_failure_strings_escaped_and_malformed_safe(self) -> None:
         old = {"fib:default": {"warm_ratio": 20.0}}
