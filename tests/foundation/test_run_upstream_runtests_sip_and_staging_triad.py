@@ -20,6 +20,25 @@ Covers Supervisor Directive Task (1) in
   macOS, genuine Cabal/Hadrian tool paths and traversal ``--only``
   names stay refused, and a missing top stages nothing (the driver
   fails closed on that itself).
+
+INV-QUAL-007 triad: GHC_PKG / tool sibling-first resolution
+(RCA ``docs/reports/STOCK-GHC-TESTSUITE-RCA.md`` section 4.4).
+
+* regression: a stale ``$GHC_PKG`` pointing at the oracle bindist
+  (``ghc-jvm-native-oracle-9.14/bin`` ships only ``ghc`` -- no
+  ``ghc-pkg``) no longer misroutes the run (driver exit 127) and no
+  longer overrides ``--hc``'s sibling ``ghc-pkg``; an invalid
+  ``$GHC_PKG`` with no sibling now falls back to a compatible pinned
+  Nix ``ghc-pkg`` instead of failing closed;
+* positive (``+``): an explicit valid ``--ghc-pkg`` still wins, the
+  sibling wins over a divergent ``$GHC_PKG`` (with a deterministic
+  warning), a valid ``$GHC_PKG`` is honored when no sibling exists,
+  the Nix fallback requires a ``9.14`` ``--version`` match, and
+  ``unlit``/``hp2ps``/``hsc2hs`` resolve sibling-first too;
+* negative (``-``): an explicit invalid ``--ghc-pkg`` is refused at
+  selection time (never passed to the driver to die as exit 127), a
+  version-skewed (non-``9.14``) Nix ``ghc-pkg`` is skipped, and a
+  barren environment fails closed deterministically.
 """
 
 import importlib.util
@@ -28,7 +47,7 @@ import os
 import sys
 import tempfile
 import unittest
-from contextlib import redirect_stdout
+from contextlib import redirect_stderr, redirect_stdout
 from pathlib import Path
 from unittest import mock
 
@@ -405,6 +424,293 @@ class SipStagingNegativeTest(unittest.TestCase):
             missing = Path(tmp) / "no-such-src"
             self.assertIsNone(
                 runner.stage_writable_top(str(missing), None))
+
+
+def _mk_bindist(root, name="dist", with_pkg=True, version="9.14.1"):
+    """Fake ``<root>/bin/{ghc,ghc-pkg,unlit,hp2ps,hsc2hs}`` install tree.
+
+    ``with_pkg=False`` mimics the oracle bindist (only ``ghc``).
+    The fake ``ghc-pkg`` answers ``--version`` so the pinned-Nix
+    compatibility gate can vet it.
+    """
+    bindir = root / name / "bin"
+    bindir.mkdir(parents=True)
+    _exe(bindir / "ghc")
+    for tool in ("unlit", "hp2ps", "hsc2hs"):
+        _exe(bindir / tool)
+    if with_pkg:
+        (bindir / "ghc-pkg").write_text(
+            "#!/bin/sh\necho 'GHC package manager version %s'\n"
+            % version, encoding="utf-8")
+        (bindir / "ghc-pkg").chmod(0o755)
+    return bindir
+
+
+def _clear_tool_env():
+    """Empty ``PATH``/tool env so resolution is fully test-controlled."""
+    return {"PATH": "", "GHC_PKG": "", "HSC2HS": "", "MAKE": "", "SHELL": "",
+            "TIMEOUT_PROG": ""}
+
+
+class GhcPkgSiblingRegressionTest(unittest.TestCase):
+    """Regression: the exact RCA 4.4 misroutings now resolve cleanly."""
+
+    def test_stale_env_oracle_path_no_longer_overrides_sibling(self):
+        # Before: ``$GHC_PKG=.../ghc-jvm-native-oracle-9.14/bin/ghc-pkg``
+        # (a path whose bindist ships no ``ghc-pkg``) was trusted
+        # verbatim and the driver died with exit 127.  Now the
+        # ``--hc`` sibling wins and the stale env is only warned about.
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            bindir = _mk_bindist(root)
+            oracle_pkg = ("/nix/store/deadbeef-ghc-jvm-native-oracle-9.14"
+                          "/bin/ghc-pkg")
+            env = _clear_tool_env()
+            env["GHC_PKG"] = oracle_pkg
+            with mock.patch.dict(os.environ, env, clear=True):
+                err = io.StringIO()
+                with redirect_stderr(err):
+                    got = runner.resolve_ghc_pkg(str(bindir / "ghc"), None)
+                self.assertEqual(got, str(bindir / "ghc-pkg"))
+                self.assertIn("GHC_PKG", err.getvalue())
+                self.assertIn(oracle_pkg, err.getvalue())
+
+    def test_missing_env_path_falls_back_to_sibling(self):
+        # Before: any set-but-missing ``$GHC_PKG`` failed closed even
+        # when a good sibling sat beside ``--hc``.  Now it warns and
+        # uses the sibling.
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            bindir = _mk_bindist(root)
+            env = _clear_tool_env()
+            env["GHC_PKG"] = str(root / "no-such-dir" / "ghc-pkg")
+            with mock.patch.dict(os.environ, env, clear=True):
+                err = io.StringIO()
+                with redirect_stderr(err):
+                    got = runner.resolve_ghc_pkg(str(bindir / "ghc"), None)
+                self.assertEqual(got, str(bindir / "ghc-pkg"))
+                self.assertIn("GHC_PKG", err.getvalue())
+
+    def test_invalid_env_falls_back_to_compatible_nix_ghc_pkg(self):
+        # Before: set-but-invalid ``$GHC_PKG`` with no sibling failed
+        # closed.  Now a version-compatible (``9.14``) Nix ``ghc-pkg``
+        # on ``PATH`` is used instead of dying.
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            nixbin = root / "nixbin"
+            nixbin.mkdir()
+            nixpkg = nixbin / "ghc-pkg"
+            nixpkg.write_text(
+                "#!/bin/sh\necho 'GHC package manager version 9.14.1'\n",
+                encoding="utf-8")
+            nixpkg.chmod(0o755)
+            hc = root / "hc"
+            _exe(hc)
+            env = _clear_tool_env()
+            env["PATH"] = str(nixbin)
+            env["GHC_PKG"] = "/nix/store/deadbeef-bad/bin/ghc-pkg"
+            with mock.patch.dict(os.environ, env, clear=True):
+                with mock.patch.object(runner, "_NIX_TOOL_DIRS", ()):
+                    err = io.StringIO()
+                    with redirect_stderr(err):
+                        got = runner.resolve_ghc_pkg(str(hc), None)
+                    self.assertEqual(got, str(nixpkg))
+                    self.assertIn("GHC_PKG", err.getvalue())
+
+
+class GhcPkgSiblingPositiveTest(unittest.TestCase):
+    """Positive (``+``): valid selections keep working, sibling-first."""
+
+    def test_explicit_flag_wins_over_sibling(self):
+        # Boundary: a deliberate ``--ghc-pkg`` still overrides the
+        # sibling (only stale *env* loses to it).
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            bindir = _mk_bindist(root)
+            other = root / "other"
+            other.mkdir()
+            otherpkg = other / "ghc-pkg"
+            otherpkg.write_text(
+                "#!/bin/sh\necho 'GHC package manager version 9.14.1'\n",
+                encoding="utf-8")
+            otherpkg.chmod(0o755)
+            with mock.patch.dict(os.environ, _clear_tool_env(), clear=True):
+                got = runner.resolve_ghc_pkg(str(bindir / "ghc"),
+                                             str(otherpkg))
+                self.assertEqual(got, str(otherpkg))
+
+    def test_sibling_returned_quietly_without_env(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            bindir = _mk_bindist(root)
+            with mock.patch.dict(os.environ, _clear_tool_env(), clear=True):
+                err = io.StringIO()
+                with redirect_stderr(err):
+                    got = runner.resolve_ghc_pkg(str(bindir / "ghc"), None)
+                self.assertEqual(got, str(bindir / "ghc-pkg"))
+                self.assertNotIn("GHC_PKG", err.getvalue())
+
+    def test_valid_env_honored_when_no_sibling(self):
+        # Real-corpus shape: ``--hc`` without a sibling (bare wrapper)
+        # plus a good ``$GHC_PKG`` keeps working.
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            bindir = _mk_bindist(root, name="elsewhere")
+            hc = root / "hc"
+            _exe(hc)
+            env = _clear_tool_env()
+            env["GHC_PKG"] = str(bindir / "ghc-pkg")
+            with mock.patch.dict(os.environ, env, clear=True):
+                got = runner.resolve_ghc_pkg(str(hc), None)
+                self.assertEqual(got, str(bindir / "ghc-pkg"))
+
+    def test_oracle_host_bindir_still_resolves(self):
+        # Boundary: the relocatable-oracle split layout
+        # (``<root>/bin/ghc`` + ``<root>/e4-host-ghc/bin/ghc-pkg``)
+        # keeps resolving with no env at all.
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            oroot = root / "oracle"
+            obin = oroot / "bin"
+            obin.mkdir(parents=True)
+            _exe(obin / "ghc")
+            hostbin = oroot / "e4-host-ghc" / "bin"
+            hostbin.mkdir(parents=True)
+            hostpkg = hostbin / "ghc-pkg"
+            hostpkg.write_text(
+                "#!/bin/sh\necho 'GHC package manager version 9.14.1'\n",
+                encoding="utf-8")
+            hostpkg.chmod(0o755)
+            with mock.patch.dict(os.environ, _clear_tool_env(), clear=True):
+                with mock.patch.object(runner, "_NIX_TOOL_DIRS", ()):
+                    got = runner.resolve_ghc_pkg(str(obin / "ghc"), None)
+                self.assertEqual(got, str(hostpkg))
+
+    def test_unlit_resolves_sibling_first(self):
+        # ``unlit`` (``$topdir/../bin/unlit`` per the install
+        # ``settings`` file) comes from beside ``--hc``, not a stale
+        # ``PATH`` entry.
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            bindir = _mk_bindist(root)
+            shadow = root / "shadow"
+            shadow.mkdir()
+            _exe(shadow / "unlit")
+            env = _clear_tool_env()
+            env["PATH"] = str(shadow)
+            with mock.patch.dict(os.environ, env, clear=True):
+                got = runner.resolve_tool("unlit", str(bindir / "ghc"),
+                                          str(bindir / "ghc-pkg"), None)
+                self.assertEqual(got, str(bindir / "unlit"))
+
+    def test_hsc2hs_sibling_beats_stale_env(self):
+        # ``resolve_hsc2hs`` used to trust ``$HSC2HS`` blindly ahead of
+        # the sibling; now the sibling wins and stale env warns.
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            bindir = _mk_bindist(root)
+            env = _clear_tool_env()
+            env["HSC2HS"] = "/nix/store/deadbeef-oracle/bin/hsc2hs"
+            with mock.patch.dict(os.environ, env, clear=True):
+                err = io.StringIO()
+                with redirect_stderr(err):
+                    got = runner.resolve_hsc2hs(str(bindir / "ghc"),
+                                                str(bindir / "ghc-pkg"),
+                                                None)
+                self.assertEqual(got, str(bindir / "hsc2hs"))
+                self.assertIn("HSC2HS", err.getvalue())
+
+
+class GhcPkgSiblingNegativeTest(unittest.TestCase):
+    """Negative (``-``): invalid selections fail closed deterministically."""
+
+    def test_explicit_invalid_flag_refused(self):
+        # Refusal: a missing explicit ``--ghc-pkg`` is refused at
+        # selection time -- never passed to the driver to die as the
+        # RCA exit-127 ``field array library-dirs`` failure.
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            bindir = _mk_bindist(root)
+            bad = str(root / "no-such" / "ghc-pkg")
+            with mock.patch.dict(os.environ, _clear_tool_env(), clear=True):
+                with self.assertRaises(SystemExit) as ctx:
+                    runner.resolve_ghc_pkg(str(bindir / "ghc"), bad)
+                self.assertIn(bad, str(ctx.exception))
+
+    def test_barren_environment_fails_closed(self):
+        # Refusal: no flag, no sibling, no env, no oracle, empty
+        # ``PATH``/Nix dirs, native target -- deterministic guidance,
+        # not a downstream 127.
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            hc = root / "hc"
+            _exe(hc)
+            with mock.patch.dict(os.environ, _clear_tool_env(), clear=True):
+                with mock.patch.object(runner, "_NIX_TOOL_DIRS", ()):
+                    with self.assertRaises(SystemExit) as ctx:
+                        runner.resolve_ghc_pkg(str(hc), None,
+                                               "stock-ghc-oracle",
+                                               str(root / "libdir"))
+                    self.assertIn("ghc-pkg", str(ctx.exception))
+
+    def test_skewed_nix_ghc_pkg_skipped(self):
+        # Refusal: a version-skewed (non-``9.14``) ``ghc-pkg`` on
+        # ``PATH`` is skipped, not trusted -- with nothing else
+        # available the resolution fails closed.
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            skewbin = root / "skewbin"
+            skewbin.mkdir()
+            skew = skewbin / "ghc-pkg"
+            skew.write_text(
+                "#!/bin/sh\necho 'GHC package manager version 9.8.4'\n",
+                encoding="utf-8")
+            skew.chmod(0o755)
+            hc = root / "hc"
+            _exe(hc)
+            env = _clear_tool_env()
+            env["PATH"] = str(skewbin)
+            with mock.patch.dict(os.environ, env, clear=True):
+                with mock.patch.object(runner, "_NIX_TOOL_DIRS", ()):
+                    err = io.StringIO()
+                    with redirect_stderr(err):
+                        with self.assertRaises(SystemExit) as ctx:
+                            runner.resolve_ghc_pkg(str(hc), None)
+                    self.assertIn("ghc-pkg", str(ctx.exception))
+                    self.assertIn("9.8.4", err.getvalue())
+
+    def test_stale_env_named_when_nothing_resolves(self):
+        # Boundary: a stale ``$GHC_PKG`` with zero fallbacks fails
+        # closed naming the stale value (actionable, not opaque).
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            hc = root / "hc"
+            _exe(hc)
+            stale = "/nix/store/deadbeef-ghc-jvm-native-oracle-9.14/bin/ghc-pkg"
+            env = _clear_tool_env()
+            env["GHC_PKG"] = stale
+            with mock.patch.dict(os.environ, env, clear=True):
+                with mock.patch.object(runner, "_NIX_TOOL_DIRS", ()):
+                    err = io.StringIO()
+                    with redirect_stderr(err):
+                        with self.assertRaises(SystemExit) as ctx:
+                            runner.resolve_ghc_pkg(str(hc), None,
+                                                   "stock-ghc-oracle",
+                                                   str(root / "libdir"))
+                    self.assertIn(stale, str(ctx.exception))
+
+    def test_jar_adapter_without_db_stays_empty(self):
+        # Boundary: jar-backend adapter runs (no package db) honestly
+        # resolve to ``""`` instead of failing closed.
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            hc = root / "hc"
+            _exe(hc)
+            with mock.patch.dict(os.environ, _clear_tool_env(), clear=True):
+                with mock.patch.object(runner, "_NIX_TOOL_DIRS", ()):
+                    self.assertEqual(
+                        runner.resolve_ghc_pkg(str(hc), None,
+                                               "temurin-jar", ""), "")
 
 
 if __name__ == "__main__":

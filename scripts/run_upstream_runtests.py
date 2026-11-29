@@ -774,16 +774,109 @@ def _executable(path):
     return bool(path) and Path(path).is_file() and os.access(path, os.X_OK)
 
 
+def _warn(message):
+    """Emit a deterministic ``stderr`` resolution warning (not a failure).
+
+    Used when a stale selection (e.g. a ``$GHC_PKG`` pointing at an
+    oracle bindist that ships no ``ghc-pkg``) is ignored in favor of a
+    good fallback: the run continues, but the warning names the exact
+    ignored value so the misconfiguration stays visible.
+    """
+    print("run_upstream_runtests: warning: %s" % message, file=sys.stderr)
+
+
+# Pinned GHC major for the Nix companion-tool fallback: the stock /
+# stable-ghc compilers under test are 9.14, so a Nix ``ghc-pkg`` from
+# another major (e.g. nix develop's GHC 9.8.4) would read the wrong
+# package database and must be skipped, never trusted.
+PINNED_GHC_PKG_MAJOR = "9.14"
+
+
+def _ghc_pkg_version(candidate):
+    """``--version`` output of a ``ghc-pkg`` candidate, or ``""``."""
+    try:
+        proc = subprocess.run(
+            [candidate, "--version"], capture_output=True, text=True,
+            timeout=120, check=False)
+    except (OSError, subprocess.SubprocessError):
+        return ""
+    if proc.returncode != 0:
+        return ""
+    return (proc.stdout or "").strip()
+
+
+def _pinned_nix_ghc_pkg():
+    """First version-compatible pinned-Nix ``ghc-pkg``, or ``""``.
+
+    Candidates are ``PATH``'s ``ghc-pkg`` plus each
+    :data:`_NIX_TOOL_DIRS` entry's ``ghc-pkg`` (direct probes, never a
+    store-wide scan).  A candidate must be executable *and* report a
+    ``9.14`` ``--version``; skewed majors are warned about and skipped
+    so a wrong-database tool can never leak into the driver config or
+    child ``PATH``.
+    """
+    candidates = []
+    which = shutil.which("ghc-pkg") or ""
+    if which:
+        candidates.append(which)
+    for directory in _NIX_TOOL_DIRS:
+        cand = os.path.join(directory, "ghc-pkg")
+        if cand not in candidates:
+            candidates.append(cand)
+    seen = set()
+    for cand in candidates:
+        if cand in seen or not _executable(cand):
+            continue
+        seen.add(cand)
+        version = _ghc_pkg_version(cand)
+        if PINNED_GHC_PKG_MAJOR in version:
+            return cand
+        _warn("skipping incompatible ghc-pkg %r (version %r): want a "
+              "GHC %s companion" % (cand, version or "unknown",
+                                    PINNED_GHC_PKG_MAJOR))
+    return ""
+
+
+def _oracle_host_tool(hc, name):
+    """Same-version tool from the oracle's own host bindir, or ``""``.
+
+    The relocatable oracle splits the test compiler
+    (``<root>/bin/ghc``) from its package-tool companion set
+    (``<root>/e4-host-ghc/bin/``); ``""`` for standard layouts where
+    the tool sits beside the compiler.  Derived from ``hc`` itself,
+    so it can never misroute to another toolchain's binaries.
+    """
+    host = _oracle_host_bindir(hc)
+    if host and _executable(str(Path(host) / name)):
+        return str(Path(host) / name)
+    return ""
+
+
 def resolve_ghc_pkg(hc, explicit, target=None, libdir=""):
     """Resolve ghc-pkg for the compiler under test (fail closed).
 
-    An explicitly selected tool (``--ghc-pkg`` or ``$GHC_PKG``) that
-    names a missing or non-executable file fails closed here with the
-    offending path: trusting it through would only surface later as
-    an opaque per-test driver failure (e.g. T7037/T7040_ghci), never
-    as the misconfigured tool selection it is.  Omitting both keeps
-    the auto-resolution chain (compiler sibling, then the oracle
-    host bindir from :func:`_oracle_host_bindir`).
+    Precedence is the explicit ``--ghc-pkg`` flag, then the sibling
+    beside ``--hc``, then ``$GHC_PKG``, then the oracle host bindir
+    from :func:`_oracle_host_bindir`, then a version-compatible
+    pinned-Nix ``ghc-pkg`` from :func:`_pinned_nix_ghc_pkg`.
+
+    The ``--ghc-pkg`` default is ``$GHC_PKG``, so the flag and the env
+    arrive merged in ``explicit``: a value differing from the live
+    ``$GHC_PKG`` came from the flag (a deliberate selection, trusted
+    verbatim and refused when invalid); a value equal to ``$GHC_PKG``
+    -- or no value at all -- takes the auto-resolution chain (the
+    flag merely repeating ``$GHC_PKG`` is moot, so it is treated as
+    env).
+
+    Rationale (RCA ``docs/reports/STOCK-GHC-TESTSUITE-RCA.md``
+    section 4.4): a stale ``$GHC_PKG`` pointing at the
+    ``ghc-jvm-native-oracle-9.14`` bindist (whose ``bin/`` ships only
+    ``ghc`` -- no ``ghc-pkg``) must neither be trusted verbatim
+    (driver exit 127 on ``ghc-pkg field ...``) nor override a good
+    ``--hc`` sibling.  So only the explicit flag is trusted
+    verbatim and refused when invalid; a set-but-missing ``$GHC_PKG``
+    warns and falls back instead of failing closed, and the sibling
+    wins over a divergent ``$GHC_PKG`` with a deterministic warning.
 
     Jar-backend adapter runs (``libdir == ""`` from
     :func:`probe_adapter_info`) carry no GHC package database at all
@@ -794,24 +887,46 @@ def resolve_ghc_pkg(hc, explicit, target=None, libdir=""):
     jar runs with a real ``libdir`` keep the exact historical
     fail-closed error.
     """
-    for cand in (explicit, os.environ.get("GHC_PKG")):
-        if cand:
-            if not _executable(cand):
-                raise SystemExit(
-                    "no ghc-pkg: explicit selection %r is missing or not "
-                    "executable (pass an installed ghc-pkg, or omit "
-                    "--ghc-pkg/$GHC_PKG for sibling/oracle auto-resolution)"
-                    % (cand,))
-            return cand
+    env = os.environ.get("GHC_PKG") or ""
+    if explicit and explicit != env:
+        if not _executable(explicit):
+            raise SystemExit(
+                "no ghc-pkg: explicit --ghc-pkg %r is missing or not "
+                "executable (pass an installed ghc-pkg, or omit "
+                "--ghc-pkg for sibling/Nix auto-resolution)"
+                % (explicit,))
+        return explicit
     sibling = _sibling(hc, "ghc-pkg")
     if sibling:
+        if env and env != sibling:
+            _warn("ignoring $GHC_PKG=%r: using the --hc sibling %r"
+                  % (env, sibling))
         return sibling
-    host = _oracle_host_bindir(hc)
-    if host and _executable(str(Path(host) / "ghc-pkg")):
-        return str(Path(host) / "ghc-pkg")
+    stale = ""
+    if env:
+        if _executable(env):
+            return env
+        stale = env
+        _warn("ignoring invalid $GHC_PKG=%r: missing or not executable"
+              % (env,))
+    host_tool = _oracle_host_tool(hc, "ghc-pkg")
+    if host_tool:
+        return host_tool
     if libdir == "" and target is not None and is_jar_target(target):
         return ""
-    raise SystemExit("no ghc-pkg: pass --ghc-pkg or set $GHC_PKG")
+    nix_tool = _pinned_nix_ghc_pkg()
+    if nix_tool:
+        return nix_tool
+    if stale:
+        raise SystemExit(
+            "no ghc-pkg: $GHC_PKG=%r is missing or not executable and "
+            "no sibling, oracle, or pinned-Nix (GHC %s) ghc-pkg was "
+            "found (pass --ghc-pkg or unset $GHC_PKG for "
+            "auto-resolution)" % (stale, PINNED_GHC_PKG_MAJOR))
+    raise SystemExit(
+        "no ghc-pkg: pass --ghc-pkg or set $GHC_PKG (wanted beside "
+        "%r, in the oracle host bindir, or as a pinned-Nix GHC %s "
+        "companion)" % (hc, PINNED_GHC_PKG_MAJOR))
 
 
 def ghc_pkg_wrapper(ghc_pkg, libdir):
@@ -929,19 +1044,28 @@ def resolve_tool(name, hc, ghc_pkg, explicit):
     """Resolve an optional driver tool; ``""`` when honestly absent.
 
     Precedence is explicit > compiler sibling > ghc-pkg sibling >
-    oracle stage2 > ``PATH``.  With ``JVM_GHC_ISOLATED_TOOLS=1`` the
-    ``PATH`` fallback is skipped, so a version-skewed host binary
-    (e.g. nix develop's GHC 9.8.4 ``haddock``) never leaks in when the
-    compiler under test carries no matching tool.
+    oracle host bindir > oracle stage2 > ``PATH`` (the sibling steps
+    cover ``unlit``/``hp2ps``/``hsc2hs`` beside ``--hc``: GHC's own
+    ``$topdir/../bin/unlit`` wiring means the sibling is always the
+    right one when present; the version-gated pinned-Nix fallback
+    lives in :func:`_pinned_nix_ghc_pkg` for ``ghc-pkg`` only, so an
+    unmockable direct probe can never smuggle a skewed ``PATH`` tool
+    past the ``which`` seam the refusal tests pin).  With
+    ``JVM_GHC_ISOLATED_TOOLS=1`` the ``PATH`` fallback is skipped, so
+    a version-skewed host binary (e.g. nix develop's GHC 9.8.4
+    ``haddock``) never leaks in when the compiler under test carries
+    no matching tool.
     """
     if explicit is not None:
         return explicit
-    path_cand = "" if _isolated_tools() else (shutil.which(name) or "")
     for cand in (_sibling(hc, name), _sibling(ghc_pkg, name),
-                 _oracle_stage2_tool(hc, name), path_cand):
+                 _oracle_host_tool(hc, name),
+                 _oracle_stage2_tool(hc, name)):
         if cand:
             return cand
-    return ""
+    if _isolated_tools():
+        return ""
+    return shutil.which(name) or ""
 
 
 # Binaries under the macOS system directories run SIP-gated: the kernel
@@ -1040,21 +1164,34 @@ def resolve_shell():
 
 
 def resolve_hsc2hs(hc, ghc_pkg, explicit):
-    """Best-effort hsc2hs for PATH (``""`` when absent; GHC may use its own)."""
+    """Best-effort hsc2hs for PATH (``""`` when absent; GHC may use its own).
+
+    Precedence is the explicit ``--hsc2hs`` flag, then the siblings
+    beside ``--hc``/``ghc-pkg``, then ``$HSC2HS``, then the shared
+    oracle/``PATH`` tail from :func:`resolve_tool`.  The sibling wins over a
+    divergent ``$HSC2HS`` with a deterministic warning (same stale-env
+    misrouting class as ``$GHC_PKG`` in :func:`resolve_ghc_pkg`); a
+    set-but-missing ``$HSC2HS`` warns and falls back instead of
+    shadowing the good sibling with a path the driver cannot exec.
+    """
     if explicit:
         return explicit
+    sib = _sibling(hc, "hsc2hs") or _sibling(ghc_pkg, "hsc2hs")
     env = os.environ.get("HSC2HS", "")
+    if sib:
+        if env and env != sib:
+            _warn("ignoring $HSC2HS=%r: using the sibling %r"
+                  % (env, sib))
+        return sib
     if env:
-        return env
-    host = _oracle_host_bindir(hc)
-    host_hsc2hs = str(Path(host) / "hsc2hs") if host else ""
-    if not _executable(host_hsc2hs):
-        host_hsc2hs = ""
-    for cand in (_sibling(hc, "hsc2hs"), _sibling(ghc_pkg, "hsc2hs"),
-                 host_hsc2hs, shutil.which("hsc2hs") or ""):
-        if cand:
-            return cand
-    return ""
+        if _executable(env):
+            return env
+        _warn("ignoring invalid $HSC2HS=%r: missing or not executable"
+              % (env,))
+    # Sibling/oracle/Nix/PATH tail shared with every other optional
+    # tool (sibling hits above already returned, so this only adds
+    # the oracle, stage2, and PATH/Nix fallbacks).
+    return resolve_tool("hsc2hs", hc, ghc_pkg, None)
 
 
 def stage_writable_top(ghc_src, top):
@@ -1249,10 +1386,15 @@ def parse_args(argv=None):
     parser.add_argument("--hc", default=os.environ.get("TEST_HC"),
                         help="compiler under test (default: $TEST_HC)")
     parser.add_argument("--ghc-pkg", default=os.environ.get("GHC_PKG"),
-                        help="ghc-pkg for the compiler (default: $GHC_PKG)")
+                        help="ghc-pkg for the compiler (default: $GHC_PKG; "
+                             "a stale $GHC_PKG never overrides a good --hc "
+                             "sibling, see resolve_ghc_pkg)")
     parser.add_argument("--hsc2hs", default=None,
                         help="hsc2hs for PATH (default: $HSC2HS or beside "
                              "--hc/--ghc-pkg)")
+    parser.add_argument("--unlit", default=None,
+                        help="unlit for PATH (default: beside --hc/--ghc-pkg; "
+                             "empty when absent)")
     parser.add_argument("--timeout-prog", default=None,
                         help="timeout wrapper (default: $TIMEOUT_PROG, the "
                              "inplace-built binary, or a cached "
@@ -1636,6 +1778,7 @@ def main(argv=None) -> int:
         "hp2ps": resolve_tool("hp2ps", args.hc, ghc_pkg, args.hp2ps),
         "hpc": resolve_tool("hpc", args.hc, ghc_pkg, args.hpc),
         "gs": resolve_tool("gs", args.hc, ghc_pkg, args.gs),
+        "unlit": resolve_tool("unlit", args.hc, ghc_pkg, args.unlit),
         "have_gdb": have_gdb,
         "have_readelf": have_readelf,
         "have_fast_bignum": have_fast_bignum(ghc_pkg, facts["libdir"]),
@@ -1657,6 +1800,7 @@ def main(argv=None) -> int:
     hsc2hs = resolve_hsc2hs(args.hc, ghc_pkg, args.hsc2hs)
     if hsc2hs:
         env["HSC2HS"] = hsc2hs
+    unlit = tools["unlit"]
     # Makefile-test plumbing: upstream boilerplate.mk hard-requires
     # GHC_PKG/HSC2HS/HP2PS_ABS/HPC to exist (only HADDOCK is optional)
     # and test.mk runs the driver with ``export MAKE`` for the same
@@ -1678,7 +1822,7 @@ def main(argv=None) -> int:
     if tools["haddock"]:
         env["HADDOCK"] = tools["haddock"]
     path_dirs = [str(Path(p).parent) for p in
-                 (args.hc, ghc_pkg, timeout_prog, hsc2hs) if p]
+                 (args.hc, ghc_pkg, timeout_prog, hsc2hs, unlit) if p]
     seen, prepend = set(), []
     for d in path_dirs + env.get("PATH", "").split(os.pathsep):
         if d and d not in seen:
