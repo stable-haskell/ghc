@@ -1194,6 +1194,123 @@ def resolve_hsc2hs(hc, ghc_pkg, explicit):
     return resolve_tool("hsc2hs", hc, ghc_pkg, None)
 
 
+def settings_unlit_path(libdir):
+    """Settings-baked ``unlit`` path GHC itself will exec (or ``""``).
+
+    Pinned GHC 9.14 reads ``("unlit command", "$topdir/../bin/unlit")``
+    from its installed ``settings`` file
+    (``compiler/GHC/Settings/IO.hs`` ``getToolSetting "unlit command"``,
+    expanded against the libdir): there is no ``sPgm_unlit``
+    (``compiler/GHC/Settings.hs`` has no unlit program field, so no
+    ``-pgm`` flag exists), no env override, and no ``PATH`` fallback.
+    The compiler honors exactly this path, so a relocatable bindist
+    whose ``bin/`` ships no ``unlit`` fails every ``.lhs`` test with
+    ``could not execute: .../bin/unlit`` no matter what the runner
+    resolves for ``PATH``-based consumers.
+    """
+    if not libdir:
+        return ""
+    return os.path.normpath(os.path.join(libdir, "..", "bin", "unlit"))
+
+
+def maybe_warn_unlit_gap(hc, libdir, resolved_unlit):
+    """Warn (fail-open) when GHC's settings-baked ``unlit`` is missing.
+
+    Returns ``True`` when the baked path is absent (the ``.lhs`` tests
+    will then fail loudly in the driver -- never skipped, never
+    normalized away); ``False`` when the compiler carries its own
+    ``unlit`` or carries no libdir at all (jar-backend adapter runs).
+    A resolved ``unlit`` elsewhere is still exported on ``PATH`` for
+    ``PATH``-based consumers, but it cannot satisfy GHC's own
+    literate pre-processor phase: only repairing the compiler bindist
+    (shipping ``../bin/unlit`` beside ``ghc``) closes this gap.
+    """
+    baked = settings_unlit_path(libdir)
+    if not baked or _executable(baked):
+        return False
+    if resolved_unlit:
+        _warn("compiler %s has no settings-baked unlit at %s (GHC honors "
+              "only its settings file: no -pgm/env/PATH override exists); "
+              "resolved %s is on PATH for PATH-based consumers, but .lhs "
+              "tests compiled by <hc> itself will fail"
+              % (hc, baked, resolved_unlit))
+    else:
+        _warn("compiler %s has no settings-baked unlit at %s and no "
+              "unlit was resolved beside --hc/--ghc-pkg or on PATH: "
+              ".lhs tests will fail (ship ../bin/unlit with the compiler)"
+              % (hc, baked))
+    return True
+
+
+def resolve_runghc(hc, ghc_pkg, explicit):
+    """Best-effort runghc for makefile recipes (``""`` when absent).
+
+    Precedence is the explicit ``--runghc`` flag, then the siblings
+    beside ``--hc``/``ghc-pkg``, then ``$RUNGHC``, then the shared
+    oracle/``PATH`` tail from :func:`resolve_tool`.  The sibling wins
+    over a divergent ``$RUNGHC`` with a deterministic warning (same
+    stale-env misrouting class as ``$HSC2HS`` in
+    :func:`resolve_hsc2hs`); a set-but-missing ``$RUNGHC`` warns and
+    falls back instead of shadowing the good sibling with a path the
+    recipes cannot exec.  Upstream ``testsuite/mk/boilerplate.mk``
+    derives ``RUNGHC`` from ``TEST_HC``'s bindir when the env is empty
+    (``RUNGHC := $(BIN_ROOT)/runghc``), so an honestly-absent tool
+    keeps the exact historical failure (``.../bin/runghc: No such
+    file``) instead of running scripts under a version-skewed
+    interpreter, and ``JVM_GHC_ISOLATED_TOOLS=1`` keeps a skewed
+    ``PATH`` interpreter out exactly like every other optional tool.
+    """
+    if explicit:
+        return explicit
+    sib = _sibling(hc, "runghc") or _sibling(ghc_pkg, "runghc")
+    env = os.environ.get("RUNGHC", "")
+    if sib:
+        if env and env != sib:
+            _warn("ignoring $RUNGHC=%r: using the sibling %r"
+                  % (env, sib))
+        return sib
+    if env:
+        if _executable(env):
+            return env
+        _warn("ignoring invalid $RUNGHC=%r: missing or not executable"
+              % (env,))
+    # Sibling/oracle/stage2/PATH tail shared with every other optional
+    # tool (sibling hits above already returned, so this only adds
+    # the oracle, stage2, and PATH/Nix fallbacks).
+    return resolve_tool("runghc", hc, ghc_pkg, None)
+
+
+def _redirect_rootdirs_into_staged(rootdir, ghc_src, src_top, staged):
+    """Point ``--rootdir`` selections inside a staged-away top at the copy.
+
+    :func:`stage_writable_top` redirects ``--top`` at a writable copy
+    when the source tree is read-only, but the upstream driver creates
+    each test's ``*.run`` directory under ``--rootdir`` (default
+    ``<ghc-src>/testsuite/tests``): leaving the default in the store
+    framework-fails EVERY test with ``PermissionError`` even though the
+    top staged cleanly.  Selections inside the original top (default or
+    explicit) are therefore rewritten to the same relative path under
+    the staged copy; selections outside the tree pass through
+    untouched (a missing tree still fails closed in the driver
+    itself).
+    """
+    wanted = (list(rootdir) if rootdir
+              else [str(Path(ghc_src) / "testsuite" / "tests")])
+    try:
+        src_real = Path(os.path.realpath(src_top))
+    except (OSError, ValueError):
+        return wanted
+    out = []
+    for entry in wanted:
+        try:
+            rel = Path(os.path.realpath(entry)).relative_to(src_real)
+        except (OSError, ValueError):
+            out.append(entry)
+        else:
+            out.append(os.path.normpath(os.path.join(staged, str(rel))))
+    return out
+
+
 def stage_writable_top(ghc_src, top):
     """Stage a writable temp copy of a read-only testsuite top (or None).
 
@@ -1381,8 +1498,9 @@ def parse_args(argv=None):
     parser = argparse.ArgumentParser(
         description="Run upstream testsuite/driver/runtests.py "
                     "with TEST_HC/GHC_PKG and no Hadrian.")
-    parser.add_argument("--ghc-src", required=True,
-                        help="GHC source tree (owns testsuite/driver/)")
+    parser.add_argument("--ghc-src", default=os.environ.get("GHC_SRC"),
+                        help="GHC source tree (owns testsuite/driver/; "
+                             "default: $GHC_SRC)")
     parser.add_argument("--hc", default=os.environ.get("TEST_HC"),
                         help="compiler under test (default: $TEST_HC)")
     parser.add_argument("--ghc-pkg", default=os.environ.get("GHC_PKG"),
@@ -1395,6 +1513,9 @@ def parse_args(argv=None):
     parser.add_argument("--unlit", default=None,
                         help="unlit for PATH (default: beside --hc/--ghc-pkg; "
                              "empty when absent)")
+    parser.add_argument("--runghc", default=None,
+                        help="runghc for make recipes (default: $RUNGHC or "
+                             "beside --hc/--ghc-pkg; empty when absent)")
     parser.add_argument("--timeout-prog", default=None,
                         help="timeout wrapper (default: $TIMEOUT_PROG, the "
                              "inplace-built binary, or a cached "
@@ -1709,6 +1830,8 @@ def main(argv=None) -> int:
                          "to the default-speed branch)")
     if not args.hc:
         raise SystemExit("no compiler: pass --hc or set $TEST_HC")
+    if not args.ghc_src:
+        raise SystemExit("no GHC source tree: pass --ghc-src or set $GHC_SRC")
     driver = Path(args.ghc_src) / "testsuite" / "driver" / "runtests.py"
     if not driver.is_file():
         raise SystemExit("no upstream driver at %s" % driver)
@@ -1728,6 +1851,8 @@ def main(argv=None) -> int:
     if staged is not None:
         src_top = args.top or str(Path(args.ghc_src) / "testsuite")
         args.top = staged
+        args.rootdir = _redirect_rootdirs_into_staged(
+            args.rootdir, args.ghc_src, src_top, staged)
         if not os.access(os.getcwd(), os.W_OK):
             # Relative outputs would land in a read-only cwd: keep
             # them beside the staged top instead of crashing.
@@ -1783,6 +1908,11 @@ def main(argv=None) -> int:
         "have_readelf": have_readelf,
         "have_fast_bignum": have_fast_bignum(ghc_pkg, facts["libdir"]),
     }
+    # Fail-open oracle-gap diagnostic: a bindist without the
+    # settings-baked ``../bin/unlit`` fails every ``.lhs`` test, so say
+    # so once up front (in dry runs too) instead of leaving 13 opaque
+    # failures.  Never fail closed, never skip: the tests still run.
+    maybe_warn_unlit_gap(args.hc, facts["libdir"], tools["unlit"])
     argv = build_argv(args, facts, tools)
     if args.dry_run:
         print(" ".join(argv))
@@ -1800,6 +1930,13 @@ def main(argv=None) -> int:
     hsc2hs = resolve_hsc2hs(args.hc, ghc_pkg, args.hsc2hs)
     if hsc2hs:
         env["HSC2HS"] = hsc2hs
+    # Upstream boilerplate.mk derives RUNGHC from TEST_HC's bindir when
+    # the env is empty; export the resolved companion so makefile
+    # recipes (runghc/, T17171a/b) find a same-toolchain interpreter
+    # instead of failing on the oracle's missing ``bin/runghc``.
+    runghc = resolve_runghc(args.hc, ghc_pkg, args.runghc)
+    if runghc:
+        env["RUNGHC"] = runghc
     unlit = tools["unlit"]
     # Makefile-test plumbing: upstream boilerplate.mk hard-requires
     # GHC_PKG/HSC2HS/HP2PS_ABS/HPC to exist (only HADDOCK is optional)
@@ -1822,7 +1959,8 @@ def main(argv=None) -> int:
     if tools["haddock"]:
         env["HADDOCK"] = tools["haddock"]
     path_dirs = [str(Path(p).parent) for p in
-                 (args.hc, ghc_pkg, timeout_prog, hsc2hs, unlit) if p]
+                 (args.hc, ghc_pkg, timeout_prog, hsc2hs, unlit, runghc)
+                 if p]
     seen, prepend = set(), []
     for d in path_dirs + env.get("PATH", "").split(os.pathsep):
         if d and d not in seen:

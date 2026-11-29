@@ -21,6 +21,37 @@ Covers Supervisor Directive Task (1) in
   names stay refused, and a missing top stages nothing (the driver
   fails closed on that itself).
 
+INV-QUAL-007 triad: RUNGHC companion resolution, staged ``--rootdir``
+redirect, and the settings-baked ``unlit`` gap (d3-stock-normal,
+62 remaining failures on macOS ``stock normal``).
+
+* regression: with an oracle-shaped ``bin/`` (only ``ghc``) the
+  stage2 same-version ``runghc`` resolves and reaches the driver env
+  (``T7859``/``T8601``/``T17171a/b`` failed on the missing
+  ``<hc-dir>/runghc``); a read-only ``--ghc-src`` now redirects the
+  default ``--rootdir`` under the staged top (every test had
+  framework-failed with ``PermissionError`` on ``*.run``); a missing
+  settings-baked ``../bin/unlit`` warns once up front naming both
+  paths (13 opaque ``.lhs`` failures: GHC 9.14 honors only its
+  settings file, no ``-pgm``/env/``PATH`` override exists);
+* positive (``+``): explicit ``--runghc`` wins, the sibling beats a
+  stale ``$RUNGHC`` (warns), a good ``$RUNGHC`` is honored, a present
+  baked ``unlit`` stays quiet, out-of-tree ``--rootdir`` passes
+  through, and ``$GHC_SRC`` defaults ``--ghc-src`` (explicit wins);
+* negative (``-``): an unresolvable ``runghc`` stays ``""`` (loud
+  downstream failure, never a silent substitute), the ``PATH``
+  fallback is skipped under isolation, no ``RUNGHC`` is exported
+  when nothing resolved, and a missing ``--ghc-src``/``$GHC_SRC``
+  fails closed.
+
+Genuine (non-runner) d3 failures are deliberately NOT papered over:
+backtrace/stderr goldens (``DsDoExprFailMsg`` et al., ``plugins02``
+module rename, ``T10529`` hpc build identity, ``T10279`` unit-id
+wording, ``T8761`` uniques, rule-firing diffs), macOS ``dlopen``
+bare-dylib plugin loading (compiler-side absolute-path fix per the
+RCA), and tests whose ``.run`` evidence is gone (``uniques``,
+``recompPkgLink``) keep failing loudly for separate RCA.
+
 INV-QUAL-007 triad: GHC_PKG / tool sibling-first resolution
 (RCA ``docs/reports/STOCK-GHC-TESTSUITE-RCA.md`` section 4.4).
 
@@ -448,8 +479,62 @@ def _mk_bindist(root, name="dist", with_pkg=True, version="9.14.1"):
 
 def _clear_tool_env():
     """Empty ``PATH``/tool env so resolution is fully test-controlled."""
-    return {"PATH": "", "GHC_PKG": "", "HSC2HS": "", "MAKE": "", "SHELL": "",
-            "TIMEOUT_PROG": ""}
+    return {"PATH": "", "GHC_PKG": "", "HSC2HS": "", "RUNGHC": "",
+            "MAKE": "", "SHELL": "", "TIMEOUT_PROG": ""}
+
+
+def _mk_oracle_tree(root, name="oracle", with_stage2_runghc=True):
+    """Fake relocatable oracle: ``bin/`` ships only ``ghc``.
+
+    Same-version ``ghc-pkg``/``hsc2hs``/``unlit`` live in
+    ``e4-host-ghc/bin/`` (never beside ``--hc``), there is no
+    ``bin/runghc`` (the d3-stock-normal ``.../bin/runghc: No such
+    file`` reproducer), and -- unless disabled -- an executable
+    stage2 ``runghc`` mimics the real oracle's
+    ``stage2/build/host/.../runghc-9.14-runghc/build/runghc/runghc``.
+    Returns ``(hc, libdir)`` with an oracle-shaped ``libdir`` whose
+    ``../bin/unlit`` is missing (the settings-baked unlit gap).
+    """
+    oroot = root / name
+    obin = oroot / "bin"
+    obin.mkdir(parents=True)
+    _exe(obin / "ghc")
+    hostbin = oroot / "e4-host-ghc" / "bin"
+    hostbin.mkdir(parents=True)
+    for tool in ("ghc-pkg", "hsc2hs", "unlit"):
+        _exe(hostbin / tool)
+    libdir = oroot / "lib"
+    libdir.mkdir(parents=True)
+    if with_stage2_runghc:
+        stage2 = (oroot / "stage2" / "build" / "host" / "fake-arch"
+                  / "runghc-9.14-runghc" / "build" / "runghc")
+        stage2.mkdir(parents=True)
+        _exe(stage2 / "runghc")
+    return str(obin / "ghc"), str(libdir)
+
+
+def _mock_probe_fns():
+    """Save runner probe/subprocess hooks replaced by main-level tests."""
+    return (runner.probe_compiler, runner.resolve_ghc_pkg,
+            runner.resolve_timeout_prog, runner.have_fast_bignum,
+            runner.have_gdb_readelf, runner.subprocess.run)
+
+
+def _install_mock_main(ghc_pkg="/tmp/fake-ghc-pkg"):
+    """Install deterministic probe/timeout/ghc-pkg answers for main()."""
+    runner.probe_compiler = lambda h: dict(_FACTS)
+    runner.resolve_ghc_pkg = (
+        lambda h, explicit, target=None, libdir="": ghc_pkg)
+    runner.resolve_timeout_prog = (
+        lambda explicit, ghc_src, top, python: "/tmp/fake-timeout")
+    runner.have_fast_bignum = lambda ghc_pkg, libdir: False
+    runner.have_gdb_readelf = lambda: (False, False)
+
+
+def _restore_mock_main(saved):
+    (runner.probe_compiler, runner.resolve_ghc_pkg,
+     runner.resolve_timeout_prog, runner.have_fast_bignum,
+     runner.have_gdb_readelf, runner.subprocess.run) = saved
 
 
 class GhcPkgSiblingRegressionTest(unittest.TestCase):
@@ -711,6 +796,307 @@ class GhcPkgSiblingNegativeTest(unittest.TestCase):
                     self.assertEqual(
                         runner.resolve_ghc_pkg(str(hc), None,
                                                "temurin-jar", ""), "")
+
+
+class RunghcRootdirRegressionTest(unittest.TestCase):
+    """Regression: the exact d3-stock-normal reproducers now resolve/run.
+
+    * ``.../bin/runghc: No such file`` (``T7859``/``T8601``/``T17171a/b``):
+      ``RUNGHC`` was never exported, so boilerplate.mk derived the
+      missing ``<hc-dir>/runghc``.  Now the oracle's same-version
+      stage2 ``runghc`` resolves and reaches the driver environment.
+    * every test framework-failing with ``PermissionError`` on
+      ``*.run`` under a read-only ``--ghc-src``: staging redirected
+      ``--top`` but left the default ``--rootdir`` in the store.  Now
+      the default selection runs from the staged copy.
+    * 13 opaque ``.lhs`` failures (``barton-mangler-bug``,
+      ``cabal01/03/04`` via ``Setup.lhs``, ...): GHC honors only its
+      settings-baked ``../bin/unlit`` (no ``-pgm``/env/``PATH``
+      override exists in pinned 9.14), so the runner now warns once up
+      front instead of leaving the gap silent -- fail-open, the tests
+      still run and fail loudly.
+    """
+
+    def test_runghc_resolves_from_oracle_stage2(self):
+        # Before: no ``resolve_runghc`` existed and ``RUNGHC`` never
+        # reached the driver env.  Now the stage2 same-version
+        # interpreter resolves quietly (no stale-env warning).
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            hc, _ = _mk_oracle_tree(root)
+            with mock.patch.dict(os.environ, _clear_tool_env(), clear=True):
+                err = io.StringIO()
+                with redirect_stderr(err):
+                    got = runner.resolve_runghc(
+                        hc, str(root / "oracle" / "e4-host-ghc"
+                                / "bin" / "ghc-pkg"), None)
+                self.assertEqual(
+                    got, str(root / "oracle" / "stage2" / "build" / "host"
+                             / "fake-arch" / "runghc-9.14-runghc" / "build"
+                             / "runghc" / "runghc"))
+                self.assertNotIn("RUNGHC", err.getvalue())
+
+    def test_main_exports_resolved_runghc(self):
+        # End to end: the resolved interpreter lands in the driver
+        # environment (what boilerplate.mk reads when its own
+        # ``RUNGHC`` is empty).
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            src = _fake_tree(root)
+            hc, _ = _mk_oracle_tree(root)
+            saved = _mock_probe_fns()
+            _install_mock_main(ghc_pkg=str(
+                root / "oracle" / "e4-host-ghc" / "bin" / "ghc-pkg"))
+            seen = {}
+
+            def _fake_run(argv, env=None, check=False):
+                seen["env"] = dict(env or {})
+                seen["argv"] = list(argv)
+
+                class _Proc:
+                    returncode = 0
+                return _Proc()
+
+            runner.subprocess.run = _fake_run
+            try:
+                with mock.patch.dict(os.environ, _clear_tool_env(),
+                                     clear=True):
+                    rc = runner.main(
+                        ["--ghc-src", str(src), "--hc", hc,
+                         "--junit", str(root / "j.xml"),
+                         "--summary-file", str(root / "s.txt"),
+                         "--only", "T7859"])
+                self.assertEqual(rc, 0)
+                self.assertEqual(
+                    seen["env"].get("RUNGHC"),
+                    str(root / "oracle" / "stage2" / "build" / "host"
+                         / "fake-arch" / "runghc-9.14-runghc" / "build"
+                         / "runghc" / "runghc"))
+            finally:
+                _restore_mock_main(saved)
+
+    def test_staged_rootdir_redirects_default_selection(self):
+        # Before: ``--top`` staged but ``--rootdir`` stayed in the
+        # read-only store, so the driver died creating ``*.run``.
+        # Now the default selection is rewritten under the staged top.
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            src = _fake_tree(root, name="store-ghc-src")
+            _read_only(src / "testsuite")
+            saved = _mock_probe_fns()
+            _install_mock_main()
+            try:
+                buf = io.StringIO()
+                with redirect_stdout(buf):
+                    rc = runner.main(
+                        ["--ghc-src", str(src), "--hc", "/tmp/fake-hc",
+                         "--ghc-pkg", "/tmp/fake-ghc-pkg",
+                         "--way", "normal", "--only", "T1789",
+                         "--junit", str(root / "j.xml"),
+                         "--summary-file", str(root / "s.txt"),
+                         "--dry-run"])
+                self.assertEqual(rc, 0)
+            finally:
+                _restore_mock_main(saved)
+                _writable(src / "testsuite")
+            printed = buf.getvalue().strip().split()
+            staged = None
+            for i, tok in enumerate(printed):
+                if tok == "--top" and i + 1 < len(printed):
+                    staged = printed[i + 1]
+            self.assertIsNotNone(staged)
+            self.assertIn("--rootdir", printed)
+            idx = printed.index("--rootdir")
+            self.assertTrue(printed[idx + 1].startswith(staged),
+                            printed[idx + 1])
+            self.assertNotIn(str(src / "testsuite" / "tests"),
+                             " ".join(printed))
+
+    def test_unlit_gap_warns_fail_open(self):
+        # The oracle layout carries no settings-baked ``../bin/unlit``:
+        # the helper reports the gap (``True``) naming both paths, and
+        # a dry run still exits 0 (fail-open, never skipped).
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            hc, libdir = _mk_oracle_tree(root, with_stage2_runghc=False)
+            resolved = str(root / "oracle" / "e4-host-ghc" / "bin"
+                           / "unlit")
+            with mock.patch.dict(os.environ, _clear_tool_env(), clear=True):
+                err = io.StringIO()
+                with redirect_stderr(err):
+                    warned = runner.maybe_warn_unlit_gap(
+                        hc, libdir, resolved)
+                self.assertTrue(warned)
+                self.assertIn(os.path.join("bin", "unlit"), err.getvalue())
+                self.assertIn(resolved, err.getvalue())
+
+
+class RunghcRootdirPositiveTest(unittest.TestCase):
+    """Positive (``+``): valid boundary and real-corpus behavior."""
+
+    def test_explicit_runghc_flag_wins(self):
+        # Boundary: a deliberate ``--runghc`` still overrides every
+        # fallback, trusted verbatim like ``--hsc2hs``.
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            hc, _ = _mk_oracle_tree(root)
+            other = root / "other"
+            other.mkdir()
+            _exe(other / "runghc")
+            with mock.patch.dict(os.environ, _clear_tool_env(), clear=True):
+                got = runner.resolve_runghc(hc, None, str(other / "runghc"))
+                self.assertEqual(got, str(other / "runghc"))
+
+    def test_runghc_sibling_beats_stale_env(self):
+        # Boundary: a sibling beside ``--hc`` wins over a divergent
+        # ``$RUNGHC`` with a deterministic warning.
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            bindir = _mk_bindist(root)
+            _exe(bindir / "runghc")
+            env = _clear_tool_env()
+            env["RUNGHC"] = "/nix/store/deadbeef-oracle/bin/runghc"
+            with mock.patch.dict(os.environ, env, clear=True):
+                err = io.StringIO()
+                with redirect_stderr(err):
+                    got = runner.resolve_runghc(str(bindir / "ghc"), None,
+                                                None)
+                self.assertEqual(got, str(bindir / "runghc"))
+                self.assertIn("RUNGHC", err.getvalue())
+
+    def test_valid_runghc_env_honored_without_sibling(self):
+        # A good ``$RUNGHC`` is honored when no sibling exists.
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            hc = root / "hc"
+            _exe(hc)
+            interp = root / "interp"
+            _exe(interp)
+            env = _clear_tool_env()
+            env["RUNGHC"] = str(interp)
+            with mock.patch.dict(os.environ, env, clear=True):
+                with mock.patch.object(runner, "_NIX_TOOL_DIRS", ()):
+                    got = runner.resolve_runghc(str(hc), "", None)
+                    self.assertEqual(got, str(interp))
+
+    def test_unlit_present_stays_quiet(self):
+        # Boundary: a compiler shipping its own ``../bin/unlit`` warns
+        # nothing and reports no gap.
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            libdir = root / "lib"
+            libdir.mkdir(parents=True)
+            (root / "bin").mkdir(parents=True)
+            _exe(root / "bin" / "unlit")
+            with mock.patch.dict(os.environ, _clear_tool_env(), clear=True):
+                err = io.StringIO()
+                with redirect_stderr(err):
+                    warned = runner.maybe_warn_unlit_gap(
+                        str(root / "ghc"), str(libdir), "")
+                self.assertFalse(warned)
+                self.assertEqual(err.getvalue(), "")
+
+    def test_explicit_rootdir_outside_tree_passes_through(self):
+        # Boundary: a ``--rootdir`` outside the staged tree is kept
+        # verbatim (only in-tree selections are rewritten).
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            outside = root / "elsewhere"
+            outside.mkdir()
+            got = runner._redirect_rootdirs_into_staged(
+                [str(outside)], str(root / "src"), str(root / "src"
+                                                        / "testsuite"),
+                str(root / "staged"))
+            self.assertEqual(got, [str(outside)])
+
+    def test_ghc_src_env_default_and_explicit_win(self):
+        # ``$GHC_SRC`` flows into ``--ghc-src`` like ``$TEST_HC`` flows
+        # into ``--hc``; an explicit flag still wins.
+        env = _clear_tool_env()
+        env["GHC_SRC"] = "/env/ghc-src"
+        with mock.patch.dict(os.environ, env, clear=True):
+            self.assertEqual(runner.parse_args([]).ghc_src, "/env/ghc-src")
+            self.assertEqual(
+                runner.parse_args(["--ghc-src", "/x"]).ghc_src, "/x")
+
+
+class RunghcRootdirNegativeTest(unittest.TestCase):
+    """Negative (``-``): refusal and fail-closed behavior."""
+
+    def test_runghc_missing_everywhere_stays_empty(self):
+        # Refusal by omission: with no flag, sibling, env, oracle, or
+        # ``PATH`` interpreter the resolution stays ``""`` -- the
+        # recipes then fail exactly as before (loudly), never under a
+        # silently substituted interpreter.
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            hc, _ = _mk_oracle_tree(root, with_stage2_runghc=False)
+            with mock.patch.dict(os.environ, _clear_tool_env(), clear=True):
+                with mock.patch.object(runner, "_NIX_TOOL_DIRS", ()):
+                    self.assertEqual(
+                        runner.resolve_runghc(hc, "", None), "")
+
+    def test_isolated_tools_skips_path_runghc(self):
+        # A ``PATH``-only interpreter never leaks in under
+        # ``JVM_GHC_ISOLATED_TOOLS=1`` (same seam as the other tools).
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            pathbin = root / "pathbin"
+            pathbin.mkdir()
+            _exe(pathbin / "runghc")
+            hc = root / "hc"
+            _exe(hc)
+            env = _clear_tool_env()
+            env["PATH"] = str(pathbin)
+            env["JVM_GHC_ISOLATED_TOOLS"] = "1"
+            with mock.patch.dict(os.environ, env, clear=True):
+                with mock.patch.object(runner, "_NIX_TOOL_DIRS", ()):
+                    self.assertEqual(
+                        runner.resolve_runghc(str(hc), "", None), "")
+
+    def test_main_without_runghc_exports_nothing(self):
+        # The driver env gains no ``RUNGHC`` when nothing resolved
+        # (boilerplate.mk then derives the historical missing bindir
+        # path instead of a skewed interpreter).
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            src = _fake_tree(root)
+            hc, _ = _mk_oracle_tree(root, with_stage2_runghc=False)
+            saved = _mock_probe_fns()
+            _install_mock_main(ghc_pkg=str(
+                root / "oracle" / "e4-host-ghc" / "bin" / "ghc-pkg"))
+            seen = {}
+
+            def _fake_run(argv, env=None, check=False):
+                seen["env"] = dict(env or {})
+
+                class _Proc:
+                    returncode = 0
+                return _Proc()
+
+            runner.subprocess.run = _fake_run
+            try:
+                with mock.patch.dict(os.environ, _clear_tool_env(),
+                                     clear=True):
+                    with mock.patch.object(runner, "_NIX_TOOL_DIRS", ()):
+                        rc = runner.main(
+                            ["--ghc-src", str(src), "--hc", hc,
+                             "--junit", str(root / "j.xml"),
+                             "--summary-file", str(root / "s.txt"),
+                             "--only", "T7859"])
+                self.assertEqual(rc, 0)
+                self.assertFalse(seen["env"].get("RUNGHC"))
+            finally:
+                _restore_mock_main(saved)
+
+    def test_missing_ghc_src_fails_closed(self):
+        # No flag and no ``$GHC_SRC`` fails closed naming the knob
+        # (mirrors the ``--hc``/``$TEST_HC`` check).
+        env = _clear_tool_env()
+        with mock.patch.dict(os.environ, env, clear=True):
+            with self.assertRaises(SystemExit) as ctx:
+                runner.main(["--hc", "/tmp/fake-hc"])
+            self.assertIn("GHC_SRC", str(ctx.exception))
 
 
 if __name__ == "__main__":

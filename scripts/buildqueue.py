@@ -48,31 +48,47 @@ BUILD_HOSTS = [h for h in HOSTS if h != "any"]
 MAX_TIMEOUT_S = 14400
 
 # Named safe presets usable via ``[preset:<name>]`` instead of ``[cmd:...]``.
+#
+# Every preset is a shell command a remote builder can execute verbatim
+# (exit 0 on success): script entry points are repo-relative, required
+# CLI flags are present (``run_flagship_real_builds.py`` refuses
+# without ``--check``; ``run_native_vs_jvm_bench.py`` refuses without
+# ``--out``; ``run_stackage_matrix.py`` refuses a bare ``--shard``
+# without ``--all``/``--packages``/``--wave``), ``make`` chains order
+# ``rts-build-fast`` before ``compiler-build-fast`` (enforced by
+# ``scripts/jvm_module_build_fast.py``), and ``stock`` jobs use the
+# zero-Hadrian stock runners (``run_upstream_runtests.py`` /
+# ``run_stock_ghc_testsuite.py``), never the JVM-harness admitted
+# controller (``ghc_testsuite_run.py`` only knows JVM/native-JVM
+# targets and requires a leased compiler environment).
 PRESETS = {
     "stock-stable-ghc-delta-rca": (
-        "python3 scripts/ghc_testsuite_run.py"
-        " --work-root /tmp/bq-stock-delta --target temurin-jar --threads 4"
+        "python3 scripts/run_upstream_runtests.py"
+        " --target stock-stable-ghc --way normal --threads 4"
     ),
     "stackage-matrix-shard-1-4": (
-        "python3 scripts/run_stackage_matrix.py --shard 1/4 --jobs 4"
+        "python3 scripts/run_stackage_matrix.py --shard 1/4 --all --jobs 4"
     ),
     "stackage-matrix-shard-2-4": (
-        "python3 scripts/run_stackage_matrix.py --shard 2/4 --jobs 4"
+        "python3 scripts/run_stackage_matrix.py --shard 2/4 --all --jobs 4"
     ),
     "post-wave44-clean-nofib-suite35": (
+        "make rts-build-fast compiler-build-fast && "
         "python3 scripts/run_nofib.py --speed fast --jvm temurin --forks 3"
     ),
     "perf-freshness-snapshot": (
+        "make rts-build-fast compiler-build-fast && "
         "python3 scripts/run_native_vs_jvm_bench.py --tier all"
-        " --mode warm --jvm both"
+        " --mode warm --jvm both --out /tmp/bq-perf-freshness"
     ),
     "stackage-next-shard": (
         "python3 scripts/run_stackage_matrix.py --all --jobs 4"
     ),
-    "flagship-next-app": "python3 scripts/run_flagship_real_builds.py",
+    "flagship-next-app":
+        "python3 scripts/run_flagship_real_builds.py --check",
     "stock-runtests-refresh": (
-        "python3 scripts/ghc_testsuite_run.py"
-        " --work-root /tmp/bq-stock-refresh --target temurin-jar --threads 4"
+        "make rts-build-fast compiler-build-fast && "
+        "python3 scripts/run_stock_ghc_testsuite.py --run --write"
     ),
 }
 

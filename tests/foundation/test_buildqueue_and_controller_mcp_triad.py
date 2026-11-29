@@ -459,5 +459,175 @@ class Lane79Triad(unittest.TestCase):
         self.assertIn("alpha.1", out["milestones"])
 
 
+def _preset_segments(cmd):
+    """Split a preset shell command on ``&&`` into segments.
+
+    Returns a list of ``(kind, argv)`` where ``kind`` is ``"make"``
+    (argv = target list) or ``"python"`` (argv after ``python3
+    scripts/<name>.py``).  Anything else is ``("other", raw)``.
+    """
+    import shlex as _shlex
+
+    segments = []
+    for raw in cmd.split("&&"):
+        argv = _shlex.split(raw.strip())
+        if not argv:
+            continue
+        if argv[0] == "make":
+            segments.append(("make", argv[1:]))
+        elif (len(argv) >= 3 and argv[0] == "python3"
+                and argv[1].startswith("scripts/")
+                and argv[1].endswith(".py")):
+            segments.append(("python", argv))
+        else:
+            segments.append(("other", argv))
+    return segments
+
+
+def _preset_python_argv(cmd):
+    """``(script, args)`` pairs for every python segment of a preset."""
+    out = []
+    for kind, argv in _preset_segments(cmd):
+        if kind == "python":
+            out.append((argv[1], argv[2:]))
+    return out
+
+
+class PresetCliValidityTest(unittest.TestCase):
+    """INV-QUAL-007 triad: every PRESETS command runs verbatim remotely.
+
+    Regression (was exit 2, now valid): ``flagship-next-app`` lacked
+    the required ``--check`` (the script prints help and exits 2
+    without it); ``perf-freshness-snapshot`` lacked the required
+    ``--out``; the stackage shard presets lacked a package selector
+    (``--shard`` alone exits 2 with ``need one of --all, --packages,
+    or --wave``); the ``stock`` presets drove the JVM-harness admitted
+    controller (which knows no ``stock`` target) instead of the
+    zero-Hadrian stock runners.
+
+    Positive (``+``): every python segment names an existing
+    ``scripts/*.py`` entry point and its flags parse with that
+    script's real parser; the shard presets additionally pass the
+    script's own ``--dry-run`` selection end to end.
+
+    Negative (``-``): ``make`` chains order ``rts-build-fast`` before
+    ``compiler-build-fast`` (enforced by
+    ``scripts/jvm_module_build_fast.py``); ``stock``-named presets
+    never route through ``ghc_testsuite_run.py``; the flagship script
+    still refuses to run without ``--check``.
+    """
+
+    # -- Positive --------------------------------------------------------
+
+    def test_every_python_segment_names_a_real_script(self):
+        for name, cmd in buildqueue.PRESETS.items():
+            for script, _args in _preset_python_argv(cmd):
+                path = os.path.join(REPO, script)
+                self.assertTrue(os.path.isfile(path),
+                                msg=(name, script))
+                self.assertTrue(script.startswith("scripts/"), msg=name)
+
+    def test_python_segments_parse_with_real_parsers(self):
+        import run_nofib as nofib_mod
+        import run_native_vs_jvm_bench as bench_mod
+        import run_stock_ghc_testsuite as stock_mod
+        import run_upstream_runtests as runtests_mod
+        import run_stackage_matrix as stackage_mod
+
+        for name, cmd in buildqueue.PRESETS.items():
+            for script, args in _preset_python_argv(cmd):
+                base = os.path.basename(script)
+                if base == "run_nofib.py":
+                    parsed = nofib_mod.build_parser().parse_args(args)
+                    self.assertIn(parsed.jvm, ("temurin", "graal"))
+                elif base == "run_native_vs_jvm_bench.py":
+                    parsed = bench_mod.build_parser().parse_args(args)
+                    out = str(parsed.out)
+                    self.assertTrue(os.path.isabs(out), msg=(name, out))
+                    self.assertNotIn(REPO, os.path.realpath(out),
+                                     msg=(name, out))
+                elif base == "run_stock_ghc_testsuite.py":
+                    parsed = stock_mod.parser().parse_args(args)
+                    self.assertTrue(parsed.run, msg=name)
+                elif base == "run_upstream_runtests.py":
+                    parsed = runtests_mod.parse_args(args)
+                    self.assertEqual(
+                        runtests_mod.validate_variant_target(parsed.target),
+                        parsed.target, msg=name)
+                    runtests_mod.validate_way(
+                        runtests_mod.normalize_way(parsed.way))
+                elif base == "run_stackage_matrix.py":
+                    # No parser builder: the parser lives in main(),
+                    # whose ``--dry-run`` exercises parse, the
+                    # ``--all``/``--shard`` validation, and selection
+                    # with no side effects beyond stdout.
+                    import io as _io2
+                    from contextlib import redirect_stdout as _redir2
+                    _buf = _io2.StringIO()
+                    with _redir2(_buf):
+                        self.assertEqual(
+                            stackage_mod.main(args + ["--dry-run"]), 0,
+                            msg=name)
+                elif base == "run_flagship_real_builds.py":
+                    self.assertIn("--check", args, msg=name)
+                else:  # pragma: no cover - new script, extend the cases
+                    self.fail("no parser pinned for preset script %r (%s)"
+                              % (script, name))
+
+    def test_stackage_shard_presets_select_end_to_end(self):
+        # The script's own ``--dry-run`` exercises parse, the
+        # ``--all``/``--shard`` validation, and package selection
+        # without executing any build.
+        for name in ("stackage-matrix-shard-1-4", "stackage-matrix-shard-2-4",
+                     "stackage-next-shard"):
+            cmd = buildqueue.PRESETS[name]
+            for _script, args in _preset_python_argv(cmd):
+                proc = subprocess.run(
+                    [sys.executable, os.path.join(
+                        REPO, "scripts", "run_stackage_matrix.py")]
+                    + args + ["--dry-run"],
+                    capture_output=True, text=True, cwd=REPO, timeout=300,
+                    check=False)
+                self.assertEqual(proc.returncode, 0, msg=(name, proc.stderr))
+                self.assertIn("dry-run:", proc.stdout, msg=name)
+
+    # -- Negative --------------------------------------------------------
+
+    def test_make_chains_order_rts_before_compiler(self):
+        for name, cmd in buildqueue.PRESETS.items():
+            for kind, argv in _preset_segments(cmd):
+                if kind != "make":
+                    continue
+                if ("rts-build-fast" in argv
+                        and "compiler-build-fast" in argv):
+                    self.assertLess(argv.index("rts-build-fast"),
+                                    argv.index("compiler-build-fast"),
+                                    msg=name)
+
+    def test_stock_presets_use_zero_hadrian_stock_runners(self):
+        for name, cmd in buildqueue.PRESETS.items():
+            if "stock" not in name:
+                continue
+            scripts = [s for s, _a in _preset_python_argv(cmd)]
+            self.assertTrue(scripts, msg=name)
+            for script in scripts:
+                self.assertNotIn("ghc_testsuite_run", script, msg=name)
+                self.assertIn(os.path.basename(script),
+                              ("run_upstream_runtests.py",
+                               "run_stock_ghc_testsuite.py"),
+                              msg=(name, script))
+
+    def test_flagship_script_still_requires_check(self):
+        # The preset carries ``--check`` because the script refuses to
+        # run without it (help + exit 2, no side effects).
+        import run_flagship_real_builds as flagship_mod
+        import io as _io
+        from contextlib import redirect_stdout as _redirect
+
+        buf = _io.StringIO()
+        with _redirect(buf):
+            self.assertEqual(flagship_mod.main([]), 2)
+
+
 if __name__ == "__main__":
     unittest.main()
