@@ -1333,7 +1333,7 @@ check-llvm-bitcode-build: ## Build-only: LLVM bitcode writer/driver/phase-A chec
 canonical-multibackend-build: ## Build the Track F canonical multibackend compiler (GHC -> StgToMstg -> MstgLint -> MstgOpt -> clr|wasmgc|llvm-pb)
 	@set -eu; \
 	OUTDIR="$(BUILD_ROOT)/canonical-multibackend-obj"; DUMPDIR="$(BUILD_ROOT)/canonical-multibackend-dumps"; mkdir -p "$$OUTDIR" "$$DUMPDIR" "$(BUILD_ROOT)/native-cli/bin"; \
-	timeout -k 60 1800 "$(PINNED_GHC)" --make -O1 -Wall -Werror \
+	timeout -k 60 1800 "$(PINNED_GHC)" --make -O1 -Wall -Werror -hide-all-packages \
 	  -package ghc -package ghc-boot -package ghc-boot-th \
 	  -package base -package bytestring -package containers -package directory -package filepath \
 	 -inative-hs/driver -inative-hs/mstg \

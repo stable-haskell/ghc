@@ -52,7 +52,6 @@ import datetime
 import json
 import os
 import shutil
-import subprocess
 import sys
 import tempfile
 from pathlib import Path
@@ -293,8 +292,9 @@ def build_parser() -> argparse.ArgumentParser:
                     help="per-command timeout seconds")
     ap.add_argument("--keep-work", action="store_true")
     ap.add_argument("--libdir", default=None,
-                    help="GHC libdir for the in-tree pipeline "
-                         "(default: `ghc --print-libdir`)")
+                    help="explicit GHC libdir for the in-tree pipeline "
+                         "(default: omit --libdir so the compiler binary "
+                         "uses its own pinned matching GHC libdir)")
     return ap
 
 
@@ -327,17 +327,11 @@ def main(argv: list[str] | None = None) -> int:
     print(f"suite35: {len(programs)} programs, {len(cells)} cells x "
           f"{targets}", file=sys.stderr)
 
-    if args.libdir is None:
-        try:
-            proc = cmb.run_capture([args.ghc, "--print-libdir"], args.timeout)
-            args.libdir = (proc.stdout or b"").decode(
-                "utf-8", "replace").strip().splitlines()[0]
-        except (subprocess.TimeoutExpired, IndexError) as exc:
-            print(f"cannot determine ghc libdir: {exc}", file=sys.stderr)
-            return 2
-        except OSError as exc:
-            print(f"ghc toolchain unavailable: {exc}", file=sys.stderr)
-            return 2
+    # NOTE: no libdir derivation here. Leaving args.libdir None omits
+    # --libdir so the compiler binary uses its own pinned matching GHC
+    # libdir (INV-COMP-001). Deriving one from PATH `ghc` risks a GHC
+    # library/settings skew ("No entry for ..." at session init) when
+    # that `ghc` is not the pinned compiler that built the binary.
 
     work = Path(tempfile.mkdtemp(prefix="canonical-multibackend-suite35-"))
     results: list[dict] = []

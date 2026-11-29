@@ -193,6 +193,12 @@ data InTreeConfig = InTreeConfig
   , itcLint :: Bool
   , itcVerifyCommute :: Bool
   , itcLibdir :: Maybe FilePath
+  -- ^ Explicit GHC libdir for 'G.runGhc'. 'Nothing' (the default) uses
+  -- the libdir baked into this binary, which matches the linked GHC
+  -- library by construction (INV-COMP-001: pinned matching GHC). Pass
+  -- 'Just' only to override with the libdir of the exact GHC that
+  -- built this binary; a foreign toolchain's libdir fails session
+  -- init (e.g. @No entry for ... in ...\/settings@) and is refused.
   , itcGhcArgs :: [String]
   -- ^ Extra GHC arguments (@-O1@, @-i@ dirs, defines). @-no-link@ is
   -- always added by the driver.
@@ -323,11 +329,15 @@ batchInTreeMessager = pure batchMsg
 compileHsToMstg :: InTreeConfig -> [FilePath] -> IO (Either String [CompiledModule])
 compileHsToMstg cfg files = do
   createDirectoryIfMissing True (itcWorkDir cfg)
-  result <-
-    (try (G.runGhc (itcLibdir cfg) compileBody) :: IO (Either SomeException ([Either [String] CompiledModule], [(String, [String])], [String])))
-  case result of
-    Left err -> pure (Left ("in-tree pipeline: " ++ show err))
-    Right (mods, fails, compiled) -> pure (collectOutputs mods fails compiled)
+  preflight <- checkLibdir (itcLibdir cfg)
+  case preflight of
+    Left err -> pure (Left err)
+    Right () -> do
+      result <-
+        (try (G.runGhc (itcLibdir cfg) compileBody) :: IO (Either SomeException ([Either [String] CompiledModule], [(String, [String])], [String])))
+      case result of
+        Left err -> pure (Left (libdirHint (itcLibdir cfg) ("in-tree pipeline: " ++ show err)))
+        Right (mods, fails, compiled) -> pure (collectOutputs mods fails compiled)
   where
    compileBody = do
     env0 <- getSession
@@ -400,6 +410,35 @@ collectOutputs mods fails compiled =
            else Left ("in-tree pipeline: no MSTG module captured for: " ++ unwords missing)
     (errs, more) ->
       Left (unlines (errs ++ [name ++ ": " ++ intercalate "; " msgs | (name, msgs) <- more]))
+
+-- | Pre-flight for an explicit libdir: the GHC session reads
+-- @\<libdir\>\/settings@ at init, so a path without that file can only
+-- fail inside 'G.runGhc' with a @No entry for ... in ...\/settings@
+-- message. Refuse early with the actionable remedy (omit the override;
+-- INV-COMP-001). 'Nothing' needs no check: the binary's own libdir
+-- always ships its settings file. Read-only probe; no sandbox impact.
+checkLibdir :: Maybe FilePath -> IO (Either String ())
+checkLibdir Nothing = pure (Right ())
+checkLibdir (Just dir) = do
+  let settings = dir </> "settings"
+  exists <- doesFileExist settings
+  if exists
+    then pure (Right ())
+    else pure (Left ("in-tree pipeline: no settings file at " ++ settings
+      ++ " (libdir " ++ dir ++ " does not match this binary;"
+      ++ " omit --libdir to use the binary's own pinned GHC libdir)"))
+
+-- | When session init fails on a settings lookup while an explicit
+-- libdir override is in force, name the skew and the remedy. Anything
+-- else passes through unchanged.
+libdirHint :: Maybe FilePath -> String -> String
+libdirHint (Just dir) msg
+  | "No entry for" `isInfixOf` msg =
+      msg ++ " (libdir " ++ dir ++ " does not match the GHC library"
+      ++ " linked into this binary; omit --libdir to use the binary's"
+      ++ " own pinned GHC libdir, or pass the libdir of the GHC that"
+      ++ " built this binary)"
+libdirHint _ msg = msg
 
 -- | Lower one captured STG module: direct MSTG, lint, optimization,
 -- interface summary, and optional commute verification.

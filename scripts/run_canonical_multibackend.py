@@ -357,8 +357,9 @@ def main() -> int:
                     help="per-command timeout seconds")
     ap.add_argument("--keep-work", action="store_true")
     ap.add_argument("--libdir", default=None,
-                    help="GHC libdir for the in-tree pipeline "
-                         "(default: `ghc --print-libdir`)")
+                    help="explicit GHC libdir for the in-tree pipeline "
+                         "(default: omit --libdir so the compiler binary "
+                         "uses its own pinned matching GHC libdir)")
     args = ap.parse_args()
 
     suite_root = Path(args.suite)
@@ -391,17 +392,11 @@ def main() -> int:
         print("no canonical cells found", file=sys.stderr)
         return 2
 
-    if args.libdir is None:
-        try:
-            proc = run_capture([args.ghc, "--print-libdir"], args.timeout)
-            args.libdir = (proc.stdout or b"").decode(
-                "utf-8", "replace").strip().splitlines()[0]
-        except (subprocess.TimeoutExpired, IndexError) as exc:
-            print(f"cannot determine ghc libdir: {exc}", file=sys.stderr)
-            return 2
-        except OSError as exc:
-            print(f"ghc toolchain unavailable: {exc}", file=sys.stderr)
-            return 2
+    # NOTE: no libdir derivation here. Leaving args.libdir None omits
+    # --libdir so the compiler binary uses its own pinned matching GHC
+    # libdir (INV-COMP-001). Deriving one from PATH `ghc` risks a GHC
+    # library/settings skew ("No entry for ..." at session init) when
+    # that `ghc` is not the pinned compiler that built the binary.
 
     work = Path(tempfile.mkdtemp(prefix="canonical-multibackend-"))
     results: list[dict] = []
@@ -659,8 +654,13 @@ def _run_cell_inner(cell: dict, target: str, args: argparse.Namespace,
                     "--source", str(source),
                     "--harness-dir", str(harness_dir),
                     "--out", str(artifact),
-                    "--workdir", str(cell_work / "target-work"),
-                    "--libdir", str(args.libdir)]
+                    "--workdir", str(cell_work / "target-work")]
+    if args.libdir is not None:
+        # Explicit override only. The default (None) omits --libdir so
+        # the compiler binary uses its own pinned matching GHC libdir
+        # (INV-COMP-001); deriving one from PATH `ghc` risks a
+        # library/settings skew ("No entry for ..." at session init).
+        compiler_cmd += ["--libdir", str(args.libdir)]
     try:
         proc = run_capture(compiler_cmd, args.timeout)
     except subprocess.TimeoutExpired:
@@ -1341,8 +1341,10 @@ def compile_one_target(args: argparse.Namespace, source: Path,
                     "--source", str(source),
                     "--harness-dir", str(harness_dir),
                     "--out", str(artifact),
-                    "--workdir", str(cell_work / "target-work"),
-                    "--libdir", str(args.libdir)]
+                    "--workdir", str(cell_work / "target-work")]
+    if args.libdir is not None:
+        # Explicit override only; see the clr/llvm-pb site above.
+        compiler_cmd += ["--libdir", str(args.libdir)]
     if entry is not None:
         compiler_cmd += ["--entry", entry]
     proc = run_capture(compiler_cmd, args.timeout)

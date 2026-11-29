@@ -208,6 +208,49 @@ appliedFunIdents expr = go expr
       MSingleEntry body -> go body
       MSelector _ _ _ -> Set.empty
 
+-- | Every identity a nested closure anywhere inside an expression
+-- declares in its capture list ('rhsFree'). GHC-built capture lists are
+-- exact, so a declaration implies a live occurrence somewhere under the
+-- closure; once a rewrite removes a binding, every remaining declaration
+-- of that binder fails '@-dmstg-lint@' scope checks. Binding-removing
+-- rules ('fuseJoinSingle', 'fuseR1', 'enclosingCaseCollapse',
+-- 'strictConProjBind', 'fuseR2') therefore refuse when the removed
+-- binder is captured anywhere their rewrite would strand.
+closureFreeIdentsExpr :: MstgExpr -> Set.Set MstgIdent
+closureFreeIdentsExpr expr = go expr
+  where
+    go e = case e of
+      MApp _ _ -> Set.empty
+      MVar _ -> Set.empty
+      MLit _ -> Set.empty
+      MCon _ _ -> Set.empty
+      MOp _ _ _ _ -> Set.empty
+      MCase scrut _ _ alts ->
+        Set.unions (go scrut : [go rhs | MstgAlt _ _ rhs <- alts])
+      MLet _ binds body ->
+        Set.unions (go body : [goRhs rhs | MstgBind _ rhs <- binds])
+      MLetNoEscape _ binds body ->
+        Set.unions (go body : [goRhs rhs | MstgBind _ rhs <- binds])
+      MTick _ body -> go body
+      MDirectCall _ _ _ -> Set.empty
+      MPureRecCall _ _ _ _ -> Set.empty
+      MUnboxedReturn _ _ -> Set.empty
+      MAllocCon _ _ _ -> Set.empty
+      MAllocSelector _ _ _ -> Set.empty
+      MSpeculativeEval _ fast fallback -> go fast `Set.union` go fallback
+      MRegionVirtualCon _ _ -> Set.empty
+      MTmcLoop _ _ nil _ _ _ -> go nil
+      MManagedSlice _ _ _ -> Set.empty
+      MSimdCountedLoop _ _ _ body -> go body
+      MMakeHaskellWeak _ _ _ -> Set.empty
+      MChargeBytes _ body -> go body
+    goRhs rhs = case rhs of
+      MClosure _ _ free _ body _ _ -> Set.fromList free `Set.union` go body
+      MConRhs _ _ _ _ -> Set.empty
+      MThunk body -> go body
+      MSingleEntry body -> go body
+      MSelector _ _ _ -> Set.empty
+
 -- | Every free occurrence of a watched variable as
 -- @(variable, tailPosition, saturatedCall)@. A saturated call is an
 -- 'MApp', 'MPureRecCall', or 'MDirectCall' in function position whose
@@ -723,11 +766,17 @@ tryContify rec binds body = case traverse closureBody binds of
 --   value is a constructor, literal, allocation, or variable alias
 --   (possibly under tick\/charge wrappers) and @x@ occurs free exactly
 --   once, as a strict @case@ scrutinee, is rewritten by substituting
---   the value at the use site and dropping the binding.
+--   the value at the use site and dropping the binding. No nested
+--   closure in the continuation may declare @x@ in its capture list
+--   ('closureFreeIdentsExpr'): the binding disappears, so any such
+--   declaration would fail '@-dmstg-lint@' scope checks.
 -- * R2 (accumulator sinking): @let x = <effect-free binding> in case
 --   s of ...@ where @x@ occurs free exactly once, inside exactly one
 --   alternative right-hand side (and never in the scrutinee), is
---   rewritten by pushing the binding into that branch.
+--   rewritten by pushing the binding into that branch. No nested
+--   closure in the scrutinee or any non-consuming branch may declare
+--   @x@ ('closureFreeIdentsExpr'): those positions keep pointing at the
+--   outer binding, which disappears.
 --
 -- Effect-free bindings (thunks, single-entry code, constructor
 -- cells, selectors, nullary closures) allocate without observable
@@ -855,6 +904,7 @@ fuseR1 binder rhs body = do
   if length uses /= 1
     || not (hasScrutineeUse target Set.empty body)
     || target `Set.member` boundIdentsExpr body
+    || target `Set.member` closureFreeIdentsExpr body
     || not (Set.null (Set.filter isLocalIdent (freeVarsExprSet producer) `Set.intersection` boundIdentsExpr body))
     then Nothing
     else Just (substVarExpr target producer body)
@@ -928,11 +978,20 @@ fuseR2 binder rhs body
       case core of
         MCase scrut caseBinder altType alts -> do
           let target = binderIdent binder
+              -- Capture lists outside the consuming branch keep pointing
+              -- at the outer binding, which disappears: the scrutinee and
+              -- every non-consuming branch must not capture the sunk
+              -- binder. The consuming branch is exempt: the pushed binding
+              -- still binds the same identity there.
+              outside before after =
+                closureFreeIdentsExpr scrut
+                  `Set.union` Set.unions [closureFreeIdentsExpr other | MstgAlt _ _ other <- before ++ after]
           if countFree target scrut /= 0
             then Nothing
             else case sinkAlts target alts of
               [(before, MstgAlt con binders altRhs, after)]
                 | target `Set.notMember` boundIdentsBranch binders altRhs
+                , target `Set.notMember` outside before after
                 , Set.null (freeVarsRhsSet rhs `Set.intersection` boundIdentsExpr altRhs) ->
                     let pushed = MLet False [MstgBind binder rhs] altRhs
                      in Just (retick ticks (MCase scrut caseBinder altType (before ++ [MstgAlt con binders pushed] ++ after)))
@@ -1007,6 +1066,10 @@ effectFreeAlloc rhs = case rhs of
 --   Tick-carrying cells refuse (mirroring 'strictConProjBind') so
 --   allocation profiling attribution cannot shift; ticks inside thunk
 --   bodies travel with the body and still count exactly once.
+-- * No nested closure anywhere in the continuation declares the bound
+--   variable in its capture list ('closureFreeIdentsExpr'): the binding
+--   disappears with the collapse, so any such declaration would fail
+--   '@-dmstg-lint@' scope checks.
 -- * The 'MLet' body is exactly a 'MCase' scrutinizing the bound
 --   variable, with a non-empty alternative list. The continuation
 --   holds no lambda, no join body, and no alternative between the
@@ -1052,6 +1115,7 @@ enclosingCaseCollapse binder rhs body = case (collapseScrutinee rhs, body) of
     , not (null alts)
     , target `Set.notMember` freeVarsRhsSet rhs
     , target `Set.notMember` boundIdentsExpr body
+    , target `Set.notMember` closureFreeIdentsExpr body
     , Set.null (Set.filter isLocalIdent (freeVarsRhsSet rhs) `Set.intersection` boundIdentsExpr body)
     , length (collectUses (Map.singleton target 0) False body) == 1 ->
         Just (MCase scrutinee caseBinder altType alts)
@@ -1169,6 +1233,11 @@ countEnclosingCaseSites mm = sum (map countItem (mstgItems mm))
 --   not be rebound anywhere in the continuation, parameters must not
 --   be rebound in the body or the continuation, and each site
 --   actual's free locals must not be rebound in the body.
+-- * No nested closure anywhere in the continuation declares the binder
+--   in its capture list ('closureFreeIdentsExpr'): the binding
+--   disappears, so any such declaration would fail '@-dmstg-lint@'
+--   scope checks. The unique call site therefore shares the enclosing
+--   scope with the binding instead of sitting under a closure.
 -- * Every parameter vanishes from the splice ('residual' check):
 --   a surviving occurrence fails the site closed instead of
 --   dangling once the binding is removed.
@@ -1200,6 +1269,7 @@ fuseJoinSingle binder rhs body = case rhs of
             | target `Set.notMember` freeVarsRhsSet rhs
             , not (hasClosureRhs closureBody)
             , target `Set.notMember` boundIdentsExpr body
+            , target `Set.notMember` closureFreeIdentsExpr body
             , Set.null (needed `Set.intersection` boundIdentsExpr body)
             , Set.null (paramSet `Set.intersection` boundIdentsExpr closureBody)
             , Set.null (paramSet `Set.intersection` boundIdentsExpr body) ->
@@ -2008,6 +2078,10 @@ countCaseDefaultFloatSites mm = sum (map countItem (mstgItems mm))
 --   lose its binding when the scrutiny disappears. Branch binders are
 --   pairwise distinct, since one direct binding is minted per live
 --   binder.
+-- * No nested closure anywhere in the continuation declares the bound
+--   variable in its capture list ('closureFreeIdentsExpr'): the cell
+--   binding disappears with the projection, so any such declaration
+--   would fail '@-dmstg-lint@' scope checks.
 -- * No branch binder occurs in function position in the taken branch
 --   ('MApp', 'MDirectCall', or 'MPureRecCall' callee, 'MTmcLoop'
 --   element\/tail function). The projection rebinds fields behind
@@ -2058,6 +2132,7 @@ strictConProjBind :: MstgBinder -> MstgRhs -> MstgExpr -> Maybe MstgExpr
 strictConProjBind binder rhs body = case rhs of
   MConRhs _ con args Nothing
     | target `Set.notMember` freeVarsRhsSet rhs
+    , target `Set.notMember` closureFreeIdentsExpr body
     , Set.null (Set.filter isLocalIdent (freeVarsRhsSet rhs) `Set.intersection` boundIdentsExpr body) ->
         rewriteSingleProjCase target con args body
   _ -> Nothing
