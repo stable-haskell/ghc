@@ -220,7 +220,40 @@ Do NOT touch <disjoint paths owned by sibling lanes>.
 
 ---
 
-## 6. Anti-Patterns to Avoid
+## 6. Two-Queue Event-Driven Wakeup + Dual Safety-Net Fallback Timers
+
+Pure polling is replaced by coalesced event-driven wakeups
+(`scripts/wake_coordinator.py`, zero-dependency Python 3 stdlib) with one
+fallback timer per queue as the safety net:
+
+| Queue | Event wake policy | Fallback timer |
+|---|---|---|
+| A: `builders` (remote Macs `darwin-1`/`3`/`4`/`5`) | Immediate (`min_batch = 1`), 60s cooldown coalesces simultaneous finishes into ONE wake | 30m |
+| B: `muse` (local 8–12 pool) | Batched: `pending >= 3` OR oldest pending age `>= 5m`, AND `>= 10m` since last wake | 25m |
+
+- Every detached wrapper calls `emit` on exit via `trap ... EXIT`; the
+  coordinator (`%37`) harvests with `drain` and inspects with `status`.
+- `tmux` delivery is two separate calls (`send-keys -t <pane> -l <msg>`,
+  pause `0.4s`, then `send-keys -t <pane> C-m`, each under `timeout 5`) so
+  bracketed paste can never swallow the message. A failed delivery keeps
+  the `.done.json` receipt pending for the fallback timer.
+- Copy-pasteable exit hook for `runner_slot*.sh` (Queue B):
+
+```bash
+trap 'python3 scripts/wake_coordinator.py emit --queue muse \
+  --slot "$SLOT" --rc "$?" --job "$JOB" --branch "$BRANCH" || true' EXIT
+```
+
+- Copy-pasteable exit hook for remote builder wrappers (Queue A):
+
+```bash
+trap 'python3 scripts/wake_coordinator.py emit --queue builders \
+  --slot "$HOST" --rc "$?" --job "$JOB" --elapsed-s "$SECONDS" || true' EXIT
+```
+
+---
+
+## 7. Anti-Patterns to Avoid
 
 | Anti-Pattern | Failure Mode | Fix |
 |---|---|---|
