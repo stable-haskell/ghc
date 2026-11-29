@@ -149,6 +149,22 @@ class RemoteSshWrapperTests(unittest.TestCase):
             self.assertIn("ServerAliveInterval=15", recorded[1])
             self.assertIn("ConnectTimeout=10", recorded[1])
 
+    def test_bg_mode_creates_nested_log_dir_and_executes_when_run(self) -> None:
+        script = remote_ssh.build_remote_bg_script(
+            ["echo", "hi"], "/tmp/nested/sub/nofib.log"
+        )
+        self.assertTrue(script.startswith("mkdir -p /tmp/nested/sub && "))
+        with tempfile.TemporaryDirectory() as tmp:
+            log = Path(tmp) / "a" / "b" / "out.log"
+            real = remote_ssh.build_remote_bg_script(["echo", "ok-bg"], str(log))
+            subprocess.run(["sh", "-c", real], check=True)
+            for _ in range(30):
+                if log.is_file() and "ok-bg" in log.read_text(encoding="utf-8"):
+                    break
+                time.sleep(0.1)
+            self.assertTrue(log.is_file())
+            self.assertIn("ok-bg", log.read_text(encoding="utf-8"))
+
 
 if __name__ == "__main__":
     unittest.main()

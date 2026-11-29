@@ -437,13 +437,23 @@ def _pick_job(queued: list[dict], host: str) -> dict | None:
 
 
 def _wrap_remote_cmd(job: dict, state_file: str) -> str:
-    """Remote shell: timeout the payload, always append a DONE trailer."""
+    """Remote shell: ensure log dir, resolve timeout, append DONE trailer."""
     timeout_s = int(job.get("timeout_s") or 3600)
-    log = job.get("remote_log") or ""
+    log = str(job.get("remote_log") or "")
     inner = str(job.get("cmd") or "true")
-    # Single remote argv: run under timeout, trap the exit code into the log.
+    log_dir = posixpath.dirname(log) if "posixpath" in globals() else os.path.dirname(log)
+    mkdir_stmt = f"mkdir -p {shlex.quote(log_dir)}; " if log_dir else ""
+    timeout_exec = (
+        "_TO=$(command -v timeout || ls /opt/homebrew/bin/timeout "
+        "/nix/store/*coreutils*/bin/timeout 2>/dev/null | head -n1); "
+        f'if [ -n "$_TO" ]; then "$_TO" {timeout_s}s bash -lc {shlex.quote(inner)}; '
+        "else python3 -c \"import subprocess,sys\\ntry:\\n "
+        "sys.exit(subprocess.call(['bash','-lc',sys.argv[1]],timeout=int(sys.argv[2])))\\n"
+        'except subprocess.TimeoutExpired:\\n sys.exit(124)" '
+        f"{shlex.quote(inner)} {timeout_s}; fi"
+    )
     return (
-        f"timeout {timeout_s}s bash -lc {shlex.quote(inner)}; "
+        f"{mkdir_stmt}{timeout_exec}; "
         f"rc=$?; echo REMOTE_QUEUE_DONE id={shlex.quote(str(job.get('id')))} "
         f"rc=$rc >>{shlex.quote(log)}; exit $rc"
     )

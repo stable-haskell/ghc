@@ -20,6 +20,7 @@ from __future__ import annotations
 
 import argparse
 import os
+import posixpath
 import re
 import shlex
 import signal
@@ -66,8 +67,10 @@ def build_remote_bg_script(remote_cmd: Sequence[str], remote_log: str) -> str:
     )
     quoted_cmd = shlex.quote(joined)
     quoted_log = shlex.quote(remote_log)
+    log_dir = posixpath.dirname(remote_log)
+    mkdir_prefix = f"mkdir -p {shlex.quote(log_dir)} && " if log_dir else ""
     return (
-        f"nohup bash -lc {quoted_cmd} >{quoted_log} 2>&1 </dev/null & "
+        f"{mkdir_prefix}nohup bash -lc {quoted_cmd} >{quoted_log} 2>&1 </dev/null & "
         "echo REMOTE_PID=$!"
     )
 
