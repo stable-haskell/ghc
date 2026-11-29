@@ -82,6 +82,62 @@ public final class HeapClosureOps {
     return java.util.Arrays.copyOf(source, count);
   }
 
+  /**
+   * Read one reference (lifted) constructor field by field position.
+   * The index counts reference fields only ({@code r0} is index 0), matching
+   * the source-declared field order of the constructor. Generated resume code
+   * uses this to unpack data constructors of any shape without naming a
+   * shape class: the call site proves the index from the constructor
+   * descriptor, so a mismatch faults here rather than misreading the heap.
+   *
+   * @param closure a boxed data constructor; non-{@link Con} values fault
+   * @param index reference-field position, source-proven
+   * @return the field value
+   * @throws NullPointerException if {@code closure} is null
+   * @throws IllegalStateException with a named diagnostic for a non-{@link
+   *     Con} value or an out-of-shape index
+   */
+  public static Object refField(Object closure, int index) {
+    if (!(closure instanceof Con con)) {
+      throw new IllegalStateException("REFUSED: refField on a non-constructor value"
+          + " (partial: ordinary boxed DataCons only)");
+    }
+    try {
+      return con.ref(index);
+    } catch (IndexOutOfBoundsException outOfShape) {
+      throw new IllegalStateException("REFUSED: refField index " + index
+          + " outside constructor shape " + con.getClass().getSimpleName(), outOfShape);
+    }
+  }
+
+  /**
+   * Read one word (unboxed) constructor field by field position.
+   * The index counts word fields only ({@code w0} is index 0), matching the
+   * source-declared field order of the constructor. Generated resume code
+   * uses this to unpack data constructors of any shape without naming a
+   * shape class: the call site proves the index from the constructor
+   * descriptor, so a mismatch faults here rather than misreading the heap.
+   *
+   * @param closure a boxed data constructor; non-{@link Con} values fault
+   * @param index word-field position, source-proven
+   * @return the field value
+   * @throws NullPointerException if {@code closure} is null
+   * @throws IllegalStateException with a named diagnostic for a non-{@link
+   *     Con} value or an out-of-shape index
+   */
+  public static long wordField(Object closure, int index) {
+    if (!(closure instanceof Con con)) {
+      throw new IllegalStateException("REFUSED: wordField on a non-constructor value"
+          + " (partial: ordinary boxed DataCons only)");
+    }
+    try {
+      return con.word(index);
+    } catch (IndexOutOfBoundsException outOfShape) {
+      throw new IllegalStateException("REFUSED: wordField index " + index
+          + " outside constructor shape " + con.getClass().getSimpleName(), outOfShape);
+    }
+  }
+
   private static void requireCapturePrefix(int length, int count, String bank) {
     if (length < 0) throw new NullPointerException("HeapClosureOps.capture " + bank + " bank");
     if (count < 0 || count > Abi.REGISTER_CAPACITY || count > length) {

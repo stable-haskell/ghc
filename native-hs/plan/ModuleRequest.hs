@@ -1509,8 +1509,13 @@ validateBodyAlt r providedIds importIds alt = do
       && nub (map piPath privateRows)==map piPath privateRows)))
     (Left (ctx ++ ": invalid private thunk entry placement"))
   let rs = bodyAltResumes alt
+  -- See Note [Nested data dispatch with multi-save resumes] in
+  -- ModuleRefCaseLower: unboxed pair multi-results deliver two
+  -- incoming references, so the ordinary resume lane admits up to 63
+  -- incoming refs (matching the saved-ref bound). The frozen
+  -- word-result rows keep their exact shapes.
   unless (all (\x -> crLabel x > rbaLabel alt && crLabel x <= word32Max
-      && crIncomingR x `elem` [0,1] && crSavedR x >= 0 && crSavedR x <= 63
+      && crIncomingR x >= 0 && crIncomingR x <= 63 && crSavedR x >= 0 && crSavedR x <= 63
       && (case x of CaseResume{} -> True; CaseWordResume{} -> crSavedW x == 1 && crIncomingR x == 1 && crSavedR x == 0; CaseWordResultResume{} -> crIncomingW x == 1 && crIncomingR x == 0 && crSavedR x == 0)) rs
       && nub (map crLabel rs) == map crLabel rs)
     (Left (ctx ++ ": invalid case resume placement"))

@@ -824,6 +824,20 @@ admittedStatics =
   , ("ghcjvm.rts.FdWaitOps", "waitRead", "(Lghcjvm/rts/Fiber;J)I")
   , ("ghcjvm.rts.FdWrite", "write", "(JLjava/lang/Object;J)J")
   , ("ghcjvm.rts.ErrorBelchOps", "errorBelch2", "(Lghcjvm/rts/Fiber;Ljava/lang/Object;Ljava/lang/Object;)V")
+  -- Additive nested-data-dispatch slice: the exact runtime triples the
+  -- general reentrant-worker case lane emits, verified against
+  -- @ghcjvm.rts.Con.make@ (real-Info constructor allocation for boxed
+  -- terminals), @ghcjvm.rts.HeapClosureOps.refField@\/@wordField@
+  -- (shape-agnostic field unpacking without naming shape classes),
+  -- @java.util.Objects.equals@ (reference-identity comparison for
+  -- @reallyUnsafePtrEquality#@) and @java.lang.Long.compareUnsigned@
+  -- (unsigned word comparisons). See Note [Nested data dispatch with
+  -- multi-save resumes] in ModuleRefCaseLower. No other entry admits.
+  , ("ghcjvm.rts.Con", "make", "(Lghcjvm/rts/Info;[J[Ljava/lang/Object;)Lghcjvm/rts/Con;")
+  , ("ghcjvm.rts.HeapClosureOps", "refField", "(Ljava/lang/Object;I)Ljava/lang/Object;")
+  , ("ghcjvm.rts.HeapClosureOps", "wordField", "(Ljava/lang/Object;I)J")
+  , ("java.util.Objects", "equals", "(Ljava/lang/Object;Ljava/lang/Object;)Z")
+  , ("java.lang.Long", "compareUnsigned", "(JJ)I")
   ]
 
 -- | Module-class tables the scaffold owns, read exactly as the
@@ -1784,13 +1798,20 @@ checkSavedRefPopWindows ctx owner maxLocals infos code =
       [one] -> Right one
       _ -> Left ("saved REF resume does not have exactly one info at " ++ ctx)
     let voidIncoming = miIncomingR info == 0 && miIncomingW info == 0
-    unless (miKind info == ReturnPoint && miSavedR info == 1
-        && miSavedW info == 0 && (miIncomingR info == 1 || voidIncoming))
+        -- See Note [Nested data dispatch with multi-save resumes] in
+        -- ModuleRefCaseLower: the general reentrant-worker case lane
+        -- saves any number of references across a suspension, so the
+        -- payload count agrees with the saved-ref claim instead of
+        -- being pinned to one. Words still refuse here: word saves
+        -- ride the separate word-save lane, never this one.
+        nSaved = length savedAt
+    unless (miKind info == ReturnPoint && miSavedW info == 0 && miSavedR info == nSaved
+        && (miIncomingR info == 1 || voidIncoming))
       (Left ("saved REF pop is not the exact one-REF resume info at " ++ ctx))
-    unless (length popAt == 2 && length savedAt == 1)
+    unless (length popAt == nSaved + 1)
       (Left ("saved REF resume does not have one Info pop and one payload pop at " ++ ctx))
-    (infoPop, payloadPop) <- case (popAt, savedAt) of
-      ([firstPop, payload], [stored]) | payload == stored -> Right (firstPop, payload)
+    (infoPop, payloadPops) <- case (popAt, savedAt) of
+      (firstPop : rest, stored) | rest == stored -> Right (firstPop, stored)
       _ -> Left ("saved REF resume pop order is invalid at " ++ ctx)
     unless (infoPop > 0 && infoPop + 1 < length code
         && code !! (infoPop - 1) == FLoadRef 1
@@ -1799,8 +1820,11 @@ checkSavedRefPopWindows ctx owner maxLocals infos code =
     -- A wait/yield can return VOID while preserving one saved REF.
     -- It has no incoming reference to observe or force: admit only
     -- the two immediate re-rooting windows, with the same receiver,
-    -- local bounds and reserve checks enforced below.
-    let simpleRoot = case drop payloadPop code of
+    -- local bounds and reserve checks enforced below. With multi-save
+    -- resumes every payload pop carries its own window; only the
+    -- first pop keeps the legacy immediate adjacency to the Info
+    -- discard, later pops just need the fiber receiver.
+    let simpleRootAt p = case drop p code of
           FInvokeVirtual "ghcjvm.rts.Fiber" "popR" "()Ljava/lang/Object;" : FStoreRef local
             : FLoadRef 1 : FGetField "ghcjvm.rts.Fiber" "r" "[Ljava/lang/Object;"
             : FLdcInt 0 : FLoadRef root : FArrayStore : _ -> local == root
@@ -1808,77 +1832,75 @@ checkSavedRefPopWindows ctx owner maxLocals infos code =
             : FLoadRef 1 : FLoadRef root
             : FInvokeVirtual "ghcjvm.rts.Fiber" "pushR" "(Ljava/lang/Object;)V" : _ -> local == root
           _ -> False
-    when (voidIncoming && not simpleRoot)
+    when (voidIncoming && not (all simpleRootAt payloadPops))
       (Left ("VOID saved REF payload lacks its immediate local-root window at " ++ ctx))
-    case drop payloadPop code of
-      FInvokeVirtual "ghcjvm.rts.Fiber" "popR" "()Ljava/lang/Object;" : FStoreRef local
-        : FLoadRef 1
-        : FGetField "ghcjvm.rts.Fiber" "r" "[Ljava/lang/Object;"
-        : FLdcInt 0 : FLoadRef root : FArrayStore : _ -> do
-          unless (payloadPop == infoPop + 3 && code !! (payloadPop - 1) == FLoadRef 1)
+    let checkPayload isFirst payloadPop = do
+          unless (not isFirst || payloadPop == infoPop + 3)
             (Left ("saved REF payload pop lacks the Fiber receiver at " ++ ctx))
-          unless (2 <= local && local < maxLocals && root == local)
-            (Left ("saved REF payload is not restored from its bounded local root at " ++ ctx))
-      -- Two-channel force resumes re-root the saved payload on the
-      -- fiber operand stack (for the paired resume to pop) instead of
-      -- restoring it to Fiber.r[0]: pop, store, and immediately push
-      -- back the same bounded local behind the fiber receiver, with no
-      -- intervening call. The payload never sits as the sole Java-local
-      -- root: the first call after the pop already sees it fiber-rooted.
-      FInvokeVirtual "ghcjvm.rts.Fiber" "popR" "()Ljava/lang/Object;" : FStoreRef local
-        : FLoadRef 1 : FLoadRef local'
-        : FInvokeVirtual "ghcjvm.rts.Fiber" "pushR" "(Ljava/lang/Object;)V" : _ -> do
-          unless (payloadPop == infoPop + 3 && code !! (payloadPop - 1) == FLoadRef 1)
+          unless (code !! (payloadPop - 1) == FLoadRef 1)
             (Left ("saved REF payload pop lacks the Fiber receiver at " ++ ctx))
-          unless (2 <= local && local < maxLocals && local' == local)
-            (Left ("saved REF payload is not pushed back from its bounded local root at " ++ ctx))
-      -- Force-read resumes observe the saved TVar through exactly one
-      -- pinned Stm.readTVarIO call: pop, store, the atom unbox to a
-      -- word local (no calls), then the stored TVar reloaded through
-      -- checkcast TVar as the call's sole argument with the result
-      -- stored. No other call may appear between the store and the
-      -- observe call, and the observed TVar must be the stored payload.
-      -- The cast keeps the JVM stream verifiable (Object to TVar); the
-      -- unguarded shape without it refuses. The lane pins this exact
-      -- shape in its own force-read checks.
-      FInvokeVirtual "ghcjvm.rts.Fiber" "popR" "()Ljava/lang/Object;" : FStoreRef local
-        : FLoadRef 1
-        : FGetField "ghcjvm.rts.Fiber" "r" "[Ljava/lang/Object;"
-        : FLdcInt 0 : FArrayLoad
-        : FCheckCast "ghcjvm.rts.Con$W1" : FGetField "ghcjvm.rts.Con$W1" "w0" "J"
-        : FStoreWord _ : FLoadRef local'
-        : FCheckCast "ghcjvm.rts.TVar"
-        : FInvokeStatic "ghcjvm.rts.Stm" "readTVarIO" "(Lghcjvm/rts/TVar;)Ljava/lang/Object;"
-        : FStoreRef _ : _ -> do
-          unless (payloadPop == infoPop + 3 && code !! (payloadPop - 1) == FLoadRef 1)
-            (Left ("saved REF payload pop lacks the Fiber receiver at " ++ ctx))
-          unless (2 <= local && local < maxLocals && local' == local)
-            (Left ("saved REF observe is not fed by its stored TVar payload at " ++ ctx))
-      -- Force resumes carry the saved TVar in its Java local across the
-      -- atom unbox and the empty-env worker capture into the guarded
-      -- ref+word Apply chain: pop, store, the exact W1 unbox to a word
-      -- local (no calls), the exact empty-env Pap capture in either
-      -- admitted form (empty word, ref and tag arrays, the Pap
-      -- descriptor static on the worker Info name, the Pap <init> with
-      -- arityLeft 3, stored to the action slot; or the worker Info
-      -- through the admitted Pap.ofFunction triple, stored to an
-      -- action slot holding no live tv), the result-resume pushInfo,
-      -- then Apply.applyRef fed by the fiber, the captured action slot
-      -- and the SAME tv local. The first call that can suspend is the
-      -- applyRef with the tv as an explicit operand, so the tv stays
-      -- host-GC-rooted in its local throughout. Every call between the
-      -- store and the reload is pinned by triple; anything else falls
-      -- through to the refusal below. The guarded ref+word chain past
-      -- the applyRef stays owned by the Apply status windows.
-      (FInvokeVirtual "ghcjvm.rts.Fiber" "popR" "()Ljava/lang/Object;" : FStoreRef local
-        : rest)
-        | isForceTvCarryTail owner maxLocals local rest -> do
-          unless (payloadPop == infoPop + 3 && code !! (payloadPop - 1) == FLoadRef 1)
-            (Left ("saved REF payload pop lacks the Fiber receiver at " ++ ctx))
-          unless (2 <= local && local < maxLocals)
-            (Left ("saved REF force carry is not fed by its bounded tv local at " ++ ctx))
-          checkForceTvCarryPins ctx local rest
-      _ -> Left ("saved REF payload pop is outside the immediate local-root window at " ++ ctx)
+          case drop payloadPop code of
+            FInvokeVirtual "ghcjvm.rts.Fiber" "popR" "()Ljava/lang/Object;" : FStoreRef local
+              : FLoadRef 1
+              : FGetField "ghcjvm.rts.Fiber" "r" "[Ljava/lang/Object;"
+              : FLdcInt 0 : FLoadRef root : FArrayStore : _ ->
+                unless (2 <= local && local < maxLocals && root == local)
+                  (Left ("saved REF payload is not restored from its bounded local root at " ++ ctx))
+            -- Two-channel force resumes re-root the saved payload on the
+            -- fiber operand stack (for the paired resume to pop) instead of
+            -- restoring it to Fiber.r[0]: pop, store, and immediately push
+            -- back the same bounded local behind the fiber receiver, with no
+            -- intervening call. The payload never sits as the sole Java-local
+            -- root: the first call after the pop already sees it fiber-rooted.
+            FInvokeVirtual "ghcjvm.rts.Fiber" "popR" "()Ljava/lang/Object;" : FStoreRef local
+              : FLoadRef 1 : FLoadRef local'
+              : FInvokeVirtual "ghcjvm.rts.Fiber" "pushR" "(Ljava/lang/Object;)V" : _ ->
+                unless (2 <= local && local < maxLocals && local' == local)
+                  (Left ("saved REF payload is not pushed back from its bounded local root at " ++ ctx))
+            -- Force-read resumes observe the saved TVar through exactly one
+            -- pinned Stm.readTVarIO call: pop, store, the atom unbox to a
+            -- word local (no calls), then the stored TVar reloaded through
+            -- checkcast TVar as the call's sole argument with the result
+            -- stored. No other call may appear between the store and the
+            -- observe call, and the observed TVar must be the stored payload.
+            -- The cast keeps the JVM stream verifiable (Object to TVar); the
+            -- unguarded shape without it refuses. The lane pins this exact
+            -- shape in its own force-read checks.
+            FInvokeVirtual "ghcjvm.rts.Fiber" "popR" "()Ljava/lang/Object;" : FStoreRef local
+              : FLoadRef 1
+              : FGetField "ghcjvm.rts.Fiber" "r" "[Ljava/lang/Object;"
+              : FLdcInt 0 : FArrayLoad
+              : FCheckCast "ghcjvm.rts.Con$W1" : FGetField "ghcjvm.rts.Con$W1" "w0" "J"
+              : FStoreWord _ : FLoadRef local'
+              : FCheckCast "ghcjvm.rts.TVar"
+              : FInvokeStatic "ghcjvm.rts.Stm" "readTVarIO" "(Lghcjvm/rts/TVar;)Ljava/lang/Object;"
+              : FStoreRef _ : _ ->
+                unless (2 <= local && local < maxLocals && local' == local)
+                  (Left ("saved REF observe is not fed by its stored TVar payload at " ++ ctx))
+            -- Force resumes carry the saved TVar in its Java local across the
+            -- atom unbox and the empty-env worker capture into the guarded
+            -- ref+word Apply chain: pop, store, the exact W1 unbox to a word
+            -- local (no calls), the exact empty-env Pap capture in either
+            -- admitted form (empty word, ref and tag arrays, the Pap
+            -- descriptor static on the worker Info name, the Pap <init> with
+            -- arityLeft 3, stored to the action slot; or the worker Info
+            -- through the admitted Pap.ofFunction triple, stored to an
+            -- action slot holding no live tv), the result-resume pushInfo,
+            -- then Apply.applyRef fed by the fiber, the captured action slot
+            -- and the SAME tv local. The first call that can suspend is the
+            -- applyRef with the tv as an explicit operand, so the tv stays
+            -- host-GC-rooted in its local throughout. Every call between the
+            -- store and the reload is pinned by triple; anything else falls
+            -- through to the refusal below. The guarded ref+word chain past
+            -- the applyRef stays owned by the Apply status windows.
+            (FInvokeVirtual "ghcjvm.rts.Fiber" "popR" "()Ljava/lang/Object;" : FStoreRef local
+              : rest)
+              | isForceTvCarryTail owner maxLocals local rest -> do
+                unless (2 <= local && local < maxLocals)
+                  (Left ("saved REF force carry is not fed by its bounded tv local at " ++ ctx))
+                checkForceTvCarryPins ctx local rest
+            _ -> Left ("saved REF payload pop is outside the immediate local-root window at " ++ ctx)
+    mapM_ (uncurry checkPayload) (zip (True : repeat False) payloadPops)
     when hasReserve $ case (ordinaryAt, stableAt) of
       ([], [reserveIndex]) -> do
         unless (reserveIndex < infoPop - 1)

@@ -1024,6 +1024,36 @@ checkControlFlow = do
     ["Object:hs/main/Probe", "Object:ghcjvm/rts/Fiber", "Object:java/lang/Object"]
     []
 
+-- | Long-shift opcode triad (INV-QUAL-007): the writer mapped
+-- @FLShl@/@FLShr@/@FLUShr@ to @0x71@/@0x73@/@0x75@
+-- (@lrem@/@drem@/@lneg@), silently miscompiling every long shift.
+-- Regression: the three shifts assemble to exactly @0x79@/@0x7B@/@0x7D
+-- (fails on the old mapping). Positive: a shift probe flows through
+-- emission end to end with each shift present exactly once. Negative:
+-- the three wrong bytes are absent from the probe and the neighboring
+-- long arithmetic (@ladd@/@lsub@/@lmul@) keeps its established encodings.
+checkLongShifts :: IO ()
+checkLongShifts = do
+  cls <- emitProbe
+    (probeMethod "b0" 4
+      [ FLdcLong 8, FLdcInt 2, FLShl, FStoreWord 2
+      , FLoadWord 2, FLdcInt 1, FLShr, FStoreWord 2
+      , FLoadWord 2, FLdcInt 1, FLUShr, FStoreWord 2
+      , FLoadWord 2, FLdcLong 1, FLAdd, FLdcLong 2, FLSub, FLdcLong 3, FLMul
+      , FStoreWord 2, FLdcInt 2, FIReturn ])
+  m <- findMethod cls "b0"
+  let bytes = codeBytes (methodCode m)
+      count b = length (filter (== b) bytes)
+  assert "lshl assembles to 0x79" (count 0x79 == 1)
+  assert "lshr assembles to 0x7b" (count 0x7b == 1)
+  assert "lushr assembles to 0x7d" (count 0x7d == 1)
+  assert "no lrem byte from shifts" (count 0x71 == 0)
+  assert "no drem byte from shifts" (count 0x73 == 0)
+  assert "no lneg byte from shifts" (count 0x75 == 0)
+  assert "neighbor ladd intact" (count 0x61 == 1)
+  assert "neighbor lsub intact" (count 0x65 == 1)
+  assert "neighbor lmul intact" (count 0x69 == 1)
+
 -- | Fallthrough-@goto@ elision: a @goto@ whose target is the
 -- immediately following label is exactly fallthrough, so the writer
 -- drops its 3 bytes. The probe below must emit the 4-byte
@@ -3304,6 +3334,7 @@ runChecks = do
   checkLocals
   checkNewArrays
   checkControlFlow
+  checkLongShifts
   checkGotoElision
   checkSameFrame
   checkSameFrameBoundary
@@ -4351,8 +4382,10 @@ checkPureJvmKernels = do
 -- and the emitter refuses with the arity reason. (@raise#@ itself
 -- is a supported primop since the general-STG backend: it takes
 -- exactly one reference argument, so this malformed use stays
--- fail-closed with @raise# arity mismatch@ rather than the old
--- @unknown primop raise#@.)
+-- fail-closed with @raise# needs an exception argument@ rather than
+-- the old @unknown primop raise#@. The @raise# arity mismatch@
+-- spelling pinned here before the WO-Q5 island fold no longer names
+-- the emitter diagnostic; the fail-closed refusal itself is unchanged.)
 pjRefusal :: IO ()
 pjRefusal = do
   decoded <- case decodeDriverInput jvm25Profile InMstg (freezeText pjRaise) of
@@ -4368,7 +4401,7 @@ pjRefusal = do
     Right got -> assert "raise entry" (got == "kRaise")
     Left why -> ioError (userError ("raise entry: " ++ why))
   case jvmLinkDrivenModules [(decoded, "kRaise", [])] of
-    Left why -> assert "raise refused by backend" ("raise# arity mismatch" `isInfixOf` why)
+    Left why -> assert "raise refused by backend" ("raise# needs an exception argument" `isInfixOf` why)
     Right _ -> ioError (userError "raise compiled unexpectedly")
 
 -- | Multi-module Lib+Main link: both entries link into one jar,

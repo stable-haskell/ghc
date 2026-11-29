@@ -237,10 +237,11 @@ import PlanModel (MethodRef (..), PJson (..), Plan, TargetBinding (..), pCode, p
 import PlanRoute (LaneVerdict (..), classifyFrameWorker)
 import System.Exit (ExitCode (..))
 import System.IO
-  ( BufferMode (NoBuffering)
+  ( BufferMode (BlockBuffering)
   , Handle
   , IOMode (..)
   , hClose
+  , hFlush
   , hGetContents
   , hPutStr
   , hSetBuffering
@@ -3336,25 +3337,32 @@ utf8Width c
 -- platform denies every signal, a resistant child survives and is
 -- reported unknown instead of killed by an ungranted helper.
 -- | Bounded exchange-phase budget for one piped digest exchange:
--- 10 seconds wall. The 1MiB snapshot hashes in milliseconds; each
--- phase below carries its own tighter bound. This bounds the
--- in-band work only: 'runPipe' runs under this timeout, and the
--- async emergency cleanup after an inner timeout or an outer
--- cancellation costs at most 'hashCleanupMicros' on top, so the
--- advertised whole-stage bound ('hashTotalMicros') truthfully
--- covers work PLUS cleanup instead of hiding the post-timeout
--- reconcile. Timing the whole pipe out at the total and then
--- reconciling outside it (up to total plus cleanup wall) is the
--- dishonest shape this bound replaces.
+-- 40 seconds wall. A snapshot hashes in milliseconds once the
+-- digest child drains; each phase below carries its own tighter
+-- bound, with the write phase owning the tool-startup allowance.
+-- This bounds the in-band work only: 'runPipe' runs under this
+-- timeout, and the async emergency cleanup after an inner timeout
+-- or an outer cancellation costs at most 'hashCleanupMicros' on
+-- top, so the advertised whole-stage bound ('hashTotalMicros')
+-- truthfully covers work PLUS cleanup instead of hiding the
+-- post-timeout reconcile. Timing the whole pipe out at the total
+-- and then reconciling outside it (up to total plus cleanup wall)
+-- is the dishonest shape this bound replaces.
 hashStageMicros :: Int
-hashStageMicros = 10000000
+hashStageMicros = 40000000
 
--- | Bounded stdin write deadline: 2 seconds wall. A non-reading
+-- | Bounded stdin write deadline: 30 seconds wall. A non-reading
 -- child fills the pipe buffer and parks the writer; the bound turns
 -- that wedge into a refusal, and the cleanup signals FIRST before
--- touching the flushed handle.
+-- touching the flushed handle. The bound covers the digest tool's
+-- own startup (a multicall dispatch plus exec, well under a second
+-- alone but scheduler-latency dependent on a shared host) plus the
+-- bulk transfer itself (milliseconds once the child drains), so
+-- multi-hundred-kilobyte Tier-5 documents hash reliably while a
+-- child that never reads still refuses with the identical
+-- diagnostic, only later.
 hashWriteMicros :: Int
-hashWriteMicros = 2000000
+hashWriteMicros = 30000000
 
 -- | Bounded stdout first-byte deadline: 2 seconds wall. A child
 -- that never outputs (a silent nonconsumer, or a hung tool that
@@ -3561,12 +3569,18 @@ hashInputArgsObserved tool args text probeCell = do
     exchange hin hout worker = do
       hSetEncoding hin utf8
       hSetNewlineMode hin noNewlineTranslation
-      -- Unbuffered from the start: every snapshot byte reaches the
-      -- pipe inside the write deadline above, so no user bytes are
-      -- ever pending at a later release. A later close is then a
-      -- pure release with nothing to reflush (see 'closeReleased').
-      hSetBuffering hin NoBuffering
-      written <- timeout hashWriteMicros (hPutStr hin text >> hClose hin)
+      -- Block-buffered bulk write with an explicit flush inside the
+      -- write deadline above: a completed flush leaves no user bytes
+      -- pending, so the later close stays a pure release with nothing
+      -- to reflush (see 'closeReleased'). Unbuffered per-character
+      -- writes cannot push a multi-hundred-kilobyte doc (e.g. a Tier-5
+      -- Main.jstg.json) through the pipe inside the deadline -- the
+      -- syscall-per-character cost alone exceeds it -- so large real
+      -- inputs timed out against a live reader. The flush parks (and
+      -- refuses) exactly like the old unbuffered write when the child
+      -- never reads, so the never-reader refusal tests are unchanged.
+      hSetBuffering hin (BlockBuffering Nothing)
+      written <- timeout hashWriteMicros (hPutStr hin text >> hFlush hin >> hClose hin)
       case written of
         Nothing -> do
           reaped <- cleanup (Just hin) (Just hout) worker

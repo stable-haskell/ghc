@@ -478,6 +478,36 @@ public final class Addr {
     return false;
   }
 
+  /**
+   * {@code memchr} over an {@code Addr#} carrier: the C {@code memchr(s, c, n)}
+   * contract (first occurrence of the byte {@code c} in the first {@code n}
+   * bytes at {@code s}, or null when absent). The needle converts to unsigned
+   * char exactly like C; a negative length refuses loudly (fail-closed; C
+   * would be undefined). Out-of-span reads refuse through the ordinary
+   * {@code readInt8Off} span checks. A non-{@code Addr} carrier refuses. The
+   * result is a borrowed {@code Addr} at the match offset or Java null when
+   * the byte is absent in scope, matching the libc null contract the
+   * {@code eqAddr#}-against-{@code null-addr} source pattern tests for.
+   */
+  public static Object memchrCarrier(Object addrObj, long c, long n) {
+    if (!(addrObj instanceof Addr base)) {
+      throw new IllegalStateException("REFUSED: memchr on a non-address carrier");
+    }
+    if (n < 0) {
+      throw new IndexOutOfBoundsException("memchr negative length: " + n);
+    }
+    if (n == 0) {
+      return null;
+    }
+    byte needle = (byte) (c & 0xFFL);
+    for (long i = 0; i < n; i++) {
+      if (base.readInt8Off(i) == needle) {
+        return base.plus(i);
+      }
+    }
+    return null;
+  }
+
   /** {@code ltAddr#} (unsigned). */
   public boolean lt(Addr other) {
     refuseIfStatic("ltAddr#");
