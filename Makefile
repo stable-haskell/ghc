@@ -58,7 +58,7 @@ check-alpha1-toolchain: ## Alpha.1 toolchain-liblink: LibLink cc/clang + -Wall -
 	(cd native-hs/driver/toolchain && "$$GHC" --make -O1 -Wall -Werror -Wcompat -Wincomplete-uni-patterns -Wincomplete-record-updates -Widentities -Wredundant-constraints -Wmissing-export-lists -outputdir "$$OBJ/pt" PlatformToolchain.hs)
 	@git apply --check -p1 patches/stable-ghc-alpha1/pr202-liblink-standalone.patch
 	@if [ -n "$${GHC_JVM_SRC:-}" ] && [ -f "$${GHC_JVM_SRC}/rts/linker/LoadNativeObjPosix.c" ]; then \
-	  for f in utils/ghc-toolchain/src/GHC/Toolchain/CheckCxx.hs hadrian/src/Settings/Packages.hs utils/ghc-toolchain/src/GHC/Toolchain/Settings.hs; do \
+	  for f in m4/fp_find_cxx_std_lib.m4 m4/ghc_toolchain.m4 hadrian/src/Rules/Generate.hs; do \
 	    [ -f "$${GHC_JVM_SRC}/$$f" ] || { echo "check-alpha1-toolchain: missing pinned abolish target: $$f" >&2; exit 1; }; \
 	  done; \
 	  echo "check-alpha1-toolchain: pinned-tree abolish targets present"; \

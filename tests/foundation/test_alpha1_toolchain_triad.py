@@ -26,7 +26,9 @@ INV-QUAL-007 triad mapping (all legs in this module):
   counts, paths, issue refs, hunk line counts) and apply cleanly
   (``pr202`` at the repo root; both against synthetic pre-images; plus
   read-only pinned-tree path probes when ``GHC_JVM_SRC`` names the pinned
-  tree); ``LibLink.c`` compiles warning-free under ``cc`` and ``clang``;
+  tree, with a clean skip-with-message otherwise, and a hermetic
+  repo-tree invariant pinning every abolish target outside this
+  repository); ``LibLink.c`` compiles warning-free under ``cc`` and ``clang``;
   ``PlatformToolchain.hs`` and ``StrictTimeoutQueue.hs`` typecheck under
   the pinned GHC with ``-Wall -Werror``; all seven declarative targets
   resolve, validate, and round-trip.
@@ -208,11 +210,24 @@ def apply_check_to_preimage(patch_text: str, segments) -> None:
 
 
 def pinned_tree() -> Path | None:
-    src = os.environ.get("GHC_JVM_SRC", "")
+    """Resolve the pinned stable-haskell/ghc source tree, or ``None``.
+
+    Discovery order: the dev-shell tree binding (exported by the
+    ``nix develop`` shell from the ``ghc-src`` flake input) validated as
+    a genuine GHC tree by its ``rts/linker`` directory, which every real
+    source checkout carries. Callers must ``skipTest`` with a message
+    when this returns ``None``; the hermetic legs (synthetic pre-image
+    apply, repo-tree invariant) still run everywhere.
+    """
+    src = os.environ.get("GHC_JVM_SRC", "").strip()
     if not src:
         return None
     root = Path(src)
+    if not root.is_dir():
+        return None
     if not (root / "rts" / "linker").is_dir():
+        return None
+    if not (root / "m4" / "fp_find_cxx_std_lib.m4").is_file():
         return None
     return root
 
@@ -301,14 +316,25 @@ class PositiveGateGreen(unittest.TestCase):
             f"pr202 patch does not apply cleanly at repo root: {at_root.stderr}",
         )
         tree = pinned_tree()
-        if tree is not None:
-            self.assertTrue(
-                (tree / "rts" / "linker" / "LoadNativeObjPosix.c").is_file(),
-                "pinned tree lacks the documented extraction source",
+        if tree is None:
+            self.skipTest(
+                "pinned GHC tree unavailable (dev-shell tree binding "
+                "unset): live-tree extraction-source probe skipped; "
+                "synthetic pre-image leg above still ran"
             )
+        self.assertTrue(
+            (tree / "rts" / "linker" / "LoadNativeObjPosix.c").is_file(),
+            "pinned tree lacks the documented extraction source",
+        )
 
     def test_abolish_patch_invariants(self) -> None:
-        """Abolish-toolchain patch: 4 segments, issue refs, pre-image OK."""
+        """Abolish-toolchain patch: 4 segments, issue refs, pre-image OK.
+
+        Hermetic legs (structural parse, synthetic pre-image apply, and
+        the repo-root absence invariant) always run; the live pinned-tree
+        existence probe runs under ``nix develop`` and skips with a message
+        when no validated tree is exported.
+        """
         if shutil.which("git") is None:
             self.skipTest("git not installed")
         text = (ROOT / ABOLISH_REL).read_text(encoding="utf-8")
@@ -333,15 +359,28 @@ class PositiveGateGreen(unittest.TestCase):
         self.assertFalse(any("system-cxx-std-lib" in line for line in added))
         self.assertFalse(any("ghc-toolchain" in line for line in added))
         apply_check_to_preimage(text, segments)
+        # Repo-tree invariant (hermetic, always runs): abolish targets name
+        # files of the pinned GHC tree, never of this repository. A patch
+        # path resolving under ROOT means the target was misattributed.
+        for path in paths:
+            self.assertFalse(
+                (ROOT / path).exists(),
+                f"abolish target must not live in the repo root: {path}",
+            )
         tree = pinned_tree()
-        if tree is not None:
-            for path in paths:
-                if path == "libraries/system-cxx-std-lib/system-cxx-std-lib.cabal":
-                    continue
-                self.assertTrue(
-                    (tree / path).is_file(),
-                    f"pinned tree lacks abolish target: {path}",
-                )
+        if tree is None:
+            self.skipTest(
+                "pinned GHC tree unavailable (dev-shell tree binding "
+                "unset): live-tree abolish-target probe skipped; "
+                "synthetic pre-image and repo-tree legs above still ran"
+            )
+        for path in paths:
+            if path == "libraries/system-cxx-std-lib/system-cxx-std-lib.cabal":
+                continue
+            self.assertTrue(
+                (tree / path).is_file(),
+                f"pinned tree lacks abolish target: {path}",
+            )
 
     def test_liblink_compiles_cc_and_clang(self) -> None:
         """LibLink.c compiles warning-free under cc and (when present) clang."""

@@ -3,65 +3,188 @@ From: Moritz Angermann <moritz@zw3rk.com>
 Date: Sat, 29 Nov 2026 00:00:00 +0000
 Subject: [PATCH] Abolish system-cxx-std-lib and ghc-toolchain probing
 
-Replace configure-time 'ghc-toolchain' C/C++ probing and the fake
-'system-cxx-std-lib' package unit with a declarative per-target
-platform-toolchain plan (alpha.1).
+Replace configure-time C++ standard-library probing
+(m4/fp_find_cxx_std_lib.m4) and the configure-time toolchain-prober
+invocation (m4/ghc_toolchain.m4: INVOKE_GHC_TOOLCHAIN) with declarative
+per-OS defaults, and drop the fake 'system-cxx-std-lib' package unit
+(hadrian install rule plus the libraries stub).
 
 Upstream issues (stable-haskell/ghc):
   * #10: stop probing the C++ standard library at configure time;
     record a declarative per-OS default instead.
-  * #20: stop injecting the fake 'system-cxx-std-lib' unit into link
-    settings; link the C++ runtime explicitly.
+  * #20: stop installing the fake 'system-cxx-std-lib' unit into the
+    package database; link the C++ runtime explicitly.
   * #18: delete the fake 'system-cxx-std-lib' package definition.
-  * #13: record the declarative C++ runtime link words in the toolchain
-    settings ('toolchainCxxLibs').
+  * #13: record the declarative C++ runtime link words (cxxStdLibFor
+    default, mirrored by the platform-toolchain plan).
 
-diff --git a/utils/ghc-toolchain/src/GHC/Toolchain/CheckCxx.hs b/utils/ghc-toolchain/src/GHC/Toolchain/CheckCxx.hs
---- a/utils/ghc-toolchain/src/GHC/Toolchain/CheckCxx.hs
-+++ b/utils/ghc-toolchain/src/GHC/Toolchain/CheckCxx.hs
-@@ -40,7 +40,5 @@
- findCxxStdLib cc = do
--    checking "C++ standard library" $ do
--        out <- probeCxxLib cc ["stdc++", "c++"]
--        case out of
--            Just lib -> return lib
--            Nothing -> registerFakeUnit "system-cxx-std-lib"
-+    -- Declarative default per host OS; configure-time probing abolished.
-+    -- The C++ runtime links explicitly, never as a package unit.
-+    return (cxxStdLibFor hostOs)
+Targets the pinned stable-haskell/ghc revision (flake.nix ghc-src input):
+m4/fp_find_cxx_std_lib.m4, m4/ghc_toolchain.m4,
+hadrian/src/Rules/Generate.hs and
+libraries/system-cxx-std-lib/system-cxx-std-lib.cabal all exist there;
+none of them lives in this repository.
 
-diff --git a/hadrian/src/Settings/Packages.hs b/hadrian/src/Settings/Packages.hs
---- a/hadrian/src/Settings/Packages.hs
-+++ b/hadrian/src/Settings/Packages.hs
-@@ -112,4 +112,4 @@
- linkSettings pkg = do
-     units <- depUnits pkg
--    return (addCxxRuntime units)
-+    return units
-
-@@ -118,3 +118,2 @@
+diff --git a/m4/fp_find_cxx_std_lib.m4 b/m4/fp_find_cxx_std_lib.m4
+--- a/m4/fp_find_cxx_std_lib.m4
++++ b/m4/fp_find_cxx_std_lib.m4
+@@ -15,86 +15,15 @@ AC_DEFUN([FP_FIND_CXX_STD_LIB],[
+     # If this is non-empty then assume that the user has specified these
+     # manually.
+     if test -z "$CXX_STD_LIB_LIBS"; then
+-        cat >actest.cpp <<-EOF
+-#include <iostream>
+-#if defined(_LIBCPP_VERSION)
+-libc++
+-#elif defined(__GLIBCXX__)
+-libstdc++
+-#else
+-unknown
+-#endif
+-EOF
+-        AC_MSG_CHECKING([C++ standard library flavour])
+-        if ! "$CXX" -E actest.cpp -o actest.out; then
+-            rm -f actest.cpp actest.out
+-            AC_MSG_ERROR([Failed to compile test program])
+-        fi
+-
+-        dnl Identify standard library type
+-        if grep "libc++" actest.out >/dev/null; then
+-            CXX_STD_LIB_FLAVOUR="c++"
+-            AC_MSG_RESULT([libc++])
+-        elif grep "libstdc++" actest.out >/dev/null; then
+-            CXX_STD_LIB_FLAVOUR="stdc++"
+-            AC_MSG_RESULT([libstdc++])
+-        else
+-            rm -f actest.cpp actest.out
+-            AC_MSG_ERROR([Unknown C++ standard library implementation.])
+-        fi
+-        rm -f actest.cpp actest.out
+-
+-        dnl -----------------------------------------
+-        dnl Figure out how to link...
+-        dnl -----------------------------------------
+-        cat >actest.cpp <<-EOF
+-#include <iostream>
+-int main(int argc, char** argv) {
+-    std::cout << "hello world\n";
+-    return 0;
+-}
+-EOF
+-        if ! "$CXX" -c actest.cpp; then
+-            AC_MSG_ERROR([Failed to compile test object])
+-        fi
+-
+-        try_libs() {
+-            dnl Try to link a plain object with CC manually
+-            AC_MSG_CHECKING([for linkage against '${3}'])
+-            dnl Ensures that CC uses same library path of CXX.
+-            p="`"$CXX" --print-file-name ${2}`"
+-            d="`dirname "$p"`"
+-            if "$CC" -o actest actest.o ${1} -L"$d" 2>/dev/null; then
+-                CXX_STD_LIB_LIBS="${3}"
+-                dnl On some platforms (e.g. Windows) the C++ standard library
+-                dnl can be found in the system search path. In this case $CXX
+-                dnl --print-file-name will simply print the filename without a
+-                dnl directory part. Consequently, dirname will return `.`. However,
+-                dnl we don't want to include such paths in the package database.
+-                if test "$d" = "."; then d=""; fi
+-                CXX_STD_LIB_LIB_DIRS="$d"
+-                CXX_STD_LIB_DYN_LIB_DIRS="$d"
+-                AC_MSG_RESULT([success])
+-                true
+-            else
+-                AC_MSG_RESULT([failed])
+-                false
+-            fi
+-        }
+-        case $CXX_STD_LIB_FLAVOUR in
+-        c++)
+-            try_libs "-lc++ -lc++abi" "libc++.so" "c++ c++abi" || \
+-            try_libs "-lc++ -lc++abi -lpthread" "libc++.so" "c++ c++abi pthread" || \
+-            try_libs "-lc++ -lcxxrt" "libc++.so" "c++ cxxrt" ||
+-            AC_MSG_ERROR([Failed to find C++ standard library]) ;;
+-        stdc++)
+-            try_libs "-lstdc++" "libstdc++.so" "stdc++" || \
+-            try_libs "-lstdc++ -lsupc++" "libstdc++.so" "stdc++ supc++" || \
+-            AC_MSG_ERROR([Failed to find C++ standard library]) ;;
++        # Declarative default per host OS; configure-time probing abolished.
++        # The C++ runtime links explicitly, never as a package unit.
++        # Mirrors cxxStdLibFor in the declarative platform-toolchain plan.
++        case $host_os in
++          darwin*) CXX_STD_LIB_LIBS="c++ c++abi" ;;
++          *) CXX_STD_LIB_LIBS="stdc++" ;;
+         esac
+-
+-        rm -f actest.cpp actest.o actest
+-    fi
++        CXX_STD_LIB_LIB_DIRS=""
++        CXX_STD_LIB_DYN_LIB_DIRS=""
  
--addCxxRuntime units = "system-cxx-std-lib" : units
-
+     cd ..
+     rm -R actest.tmp
+diff --git a/m4/ghc_toolchain.m4 b/m4/ghc_toolchain.m4
+--- a/m4/ghc_toolchain.m4
++++ b/m4/ghc_toolchain.m4
+@@ -48,15 +48,11 @@ AC_DEFUN([ENABLE_GHC_TOOLCHAIN_NOT_ARG],
+ 
+ AC_DEFUN([INVOKE_GHC_TOOLCHAIN],
+ [
+-    (
+-        set --
+-        while read -r arg; do
+-            set -- "[$]@" "$arg"
+-        done
+-        # For now, we don't 'exit' even if ghc-toolchain fails. We don't want to
+-        # fail configure due to it, since the target file is still being generated by configure.
+-        "$GHC_TOOLCHAIN_BIN" -v2 "[$]@"
+-    ) <acargs
++    # Alpha.1 declarative toolchain: the configure-time prober is not
++    # invoked. Target descriptions are recorded per triple by the
++    # platform-toolchain plan instead of probed from the host.
++    # (See cxxStdLibFor for the declarative C++ runtime default.)
++    :
+ ])
+ 
+ dnl $1 is the path to the directory where to put the configured default.host.target.ghc-toolchain and default.target.ghc-toolchain
 diff --git a/libraries/system-cxx-std-lib/system-cxx-std-lib.cabal b/libraries/system-cxx-std-lib/system-cxx-std-lib.cabal
 deleted file mode 100644
 --- a/libraries/system-cxx-std-lib/system-cxx-std-lib.cabal
 +++ /dev/null
-@@ -1,9 +0,0 @@
--cabal-version: 2.4
+@@ -1,21 +0,0 @@
+-cabal-version: 2.0
 -name: system-cxx-std-lib
 -version: 1.0
--synopsis: Fake unit for the C++ standard library (abolished)
 -license: BSD-3-Clause
--author: GHC
--maintainer: ghc-devs@haskell.org
+-synopsis:             A placeholder for the system's C++ standard library implementation.
+-description:          Building against C++ libraries requires that the C++ standard
+-                      library be included when linking. Typically when compiling a C++
+-                      project this is done automatically by the C++ compiler. However,
+-                      as GHC uses the C compiler for linking, users needing the C++
+-                      standard library must declare this dependency explicitly.
+-                      .
+-                      This "virtual" package can be used to depend upon the host system's
+-                      C++ standard library implementation in a platform agnostic manner.
+-category:             System
 -build-type: Simple
+-
 -library
-diff --git a/utils/ghc-toolchain/src/GHC/Toolchain/Settings.hs b/utils/ghc-toolchain/src/GHC/Toolchain/Settings.hs
---- a/utils/ghc-toolchain/src/GHC/Toolchain/Settings.hs
-+++ b/utils/ghc-toolchain/src/GHC/Toolchain/Settings.hs
-@@ -88,3 +88,4 @@ data ToolchainSettings = ToolchainSettings
-   , toolchainLd
-   , toolchainAr
-+  , toolchainCxxLibs
-   , toolchainMergeObjs
+-  -- empty library: this is just a placeholder for GHC to use to inject C++
+-  -- standard libraries when linking with the C toolchain, or to directly use
+-  -- the C++ toolchain to link.
+-  
+diff --git a/hadrian/src/Rules/Generate.hs b/hadrian/src/Rules/Generate.hs
+--- a/hadrian/src/Rules/Generate.hs
++++ b/hadrian/src/Rules/Generate.hs
+@@ -246,9 +246,9 @@ copyRules = do
+         prefix -/- "html/**"           <~ return "utils/haddock/haddock-api/resources"
+         prefix -/- "latex/**"          <~ return "utils/haddock/haddock-api/resources"
+ 
+-        forM_ [Inplace, Final] $ \iplace ->
+-          root -/- relativePackageDbPath (PackageDbLoc stage iplace) -/- systemCxxStdLibConf %> \file -> do
+-            copyFile ("mk" -/- "system-cxx-std-lib-1.0.conf") file
++        -- The fake C++ standard library unit is abolished: no package
++        -- database entry is installed here; C++ link words come from the
++        -- declarative platform-toolchain plan instead.
+ 
+ generateRules :: Rules ()
+ generateRules = do

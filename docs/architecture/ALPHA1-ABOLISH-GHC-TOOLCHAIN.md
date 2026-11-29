@@ -25,10 +25,12 @@ A declarative per-target platform-toolchain plan replaces both mechanisms:
 * `native-hs/driver/toolchain/PlatformToolchain.hs` mirrors the table in Haskell
   for downstream consumers (`resolvePlan` / `validatePlan`, both total).
 * `patches/stable-ghc-alpha1/abolish-system-cxx-std-lib-ghc-toolchain.patch`
-  carries the upstream change against the `stable-ghc-9.14` tree:
-  `#10` drops the C++ stdlib probe, `#20` stops injecting the fake unit into
-  link settings, `#18` deletes the fake package definition, `#13` records
-  the declarative C++ runtime link words (`toolchainCxxLibs`).
+  carries the upstream change against the pinned `stable-ghc-9.14` tree
+  (flake `ghc-src` revision): `#10` drops the C++ stdlib probe macro
+  (`m4/fp_find_cxx_std_lib.m4`), `#20` stops installing the fake unit into
+  the package database (`hadrian/src/Rules/Generate.hs`), `#18` deletes
+  the fake package definition, `#13` records the declarative C++ runtime
+  link words (`cxxStdLibFor` default, mirrored as `cxx-runtime-libs`).
 
 Note [Declarative platform toolchain plan]
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
