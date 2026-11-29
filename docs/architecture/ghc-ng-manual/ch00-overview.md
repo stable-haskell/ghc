@@ -8,7 +8,9 @@ As specified in `src:docs/architecture/COMPILER-VARIANTS.md` and `src:scripts/co
 2. **`stock-stable-ghc`** — the `stable-haskell/ghc` `stable-ghc-9.14` maintenance branch, tracking upstream stability fixes without `ghc-ng` architectural divergences.
 3. **`stable-ghc-ng-9.14` (`ghc-ng`)** — the next-generation compiler tree documented in this manual, adding `NativeHsCpp`, `PureTH`, `.hs-boot`-free `DeclSCC` parallelism, two-tier `(H_sig, H_sem, H_mstg)` CAS, `mmap` `.pkg-cas` v1/v2 packs, lossless resumable IRs, `MSTG 3.0`, multi-target pure-Haskell codegen, and the resident `ghcd` engine.
 
-Every compiler variant is treated as a **cross-compiler** (`host -> target`). Even when `host == target` (e.g., `aarch64-darwin -> aarch64-darwin`), the canonical `<host>-<backend>` key names the exact source tree, host runtime, and output backend (`-ncg`, `-llvm`, `-jar`). Every compatibility claim additionally binds a full `INV-COMP-003` tuple: GHC source profile, JSTG/MSTG ABI, RTS ABI, JVM/host version, 64-bit machine model, and pure/native FFI profile.
+{{SVG:lineage-concentric}}
+
+Every compiler variant is treated as a **cross-compiler** (`host -> target`). Even when `host == target` (for example `aarch64-darwin -> aarch64-darwin`), the canonical `<host>-<backend>` key names the exact source tree, host runtime, and output backend (`-ncg`, `-llvm`, `-jar`). Every compatibility claim additionally binds a full `INV-COMP-003` tuple: GHC source profile, JSTG/MSTG ABI, RTS ABI, JVM/host version, 64-bit machine model, and pure/native FFI profile.
 
 ### 0.2 Seven-Axis North Star: `stock` (`ghc-9.14` + HLS) vs `ghc-ng` (`stable-ghc-ng-9.14`)
 

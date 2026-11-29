@@ -290,10 +290,85 @@ def _svg_north_star_radar() -> str:
 </figure>"""
 
 
+def _svg_lineage_concentric() -> str:
+    """Nested concentric lineage diagram: [[[ghc-9.14] stable-ghc-9.14] stable-ghc-ng-9.14]."""
+    return """<figure class="diagram-card">
+  <figcaption class="diagram-caption">Figure 0.1 — Nested Source-Tree Lineage: <code>[[[ghc-9.14] stable-ghc-9.14] stable-ghc-ng-9.14]</code> (each outer layer preserves full Haskell 9.14 compatibility while adding distinct capabilities)</figcaption>
+  <svg class="arch-svg" viewBox="0 0 960 400" role="img" aria-label="Nested concentric lineage diagram from stock ghc-9.14 through stable-ghc-9.14 to stable-ghc-ng-9.14">
+    <!-- Outer Layer: stable-ghc-ng-9.14 (ghc-ng) -->
+    <rect x="12" y="12" width="936" height="376" rx="12" fill="var(--bg-subtle)" stroke="var(--accent-engine)" stroke-width="2"/>
+    <text x="28" y="36" font-size="12" font-weight="700" fill="var(--accent-engine)">OUTER LAYER — stable-ghc-ng-9.14 (ghc-ng): Next-Generation Architecture Added on Top of stable-ghc-9.14</text>
+
+    <!-- 4 capability cards inside outer ring -->
+    <rect x="28" y="48" width="218" height="62" rx="6" fill="var(--bg-surface)" stroke="var(--accent-engine)" stroke-width="1"/>
+    <text x="38" y="66" font-size="10.5" font-weight="700" fill="var(--text-primary)">Resident ghcd &amp; Zero-/tmp</text>
+    <text x="38" y="82" font-size="9.3" fill="var(--text-secondary)">--lsp / --dap / --mcp, NativeHsCpp</text>
+    <text x="38" y="96" font-size="9.3" fill="var(--text-muted)">GreenCst incremental CST, 0 -dynamic-too</text>
+
+    <rect x="256" y="48" width="218" height="62" rx="6" fill="var(--bg-surface)" stroke="var(--accent-engine)" stroke-width="1"/>
+    <text x="266" y="66" font-size="10.5" font-weight="700" fill="var(--text-primary)">DeclSCC &amp; Two-Tier CAS</text>
+    <text x="266" y="82" font-size="9.3" fill="var(--text-secondary)">0 .hs-boot, H_sig / H_sem / H_mstg</text>
+    <text x="266" y="96" font-size="9.3" fill="var(--text-muted)">mmap .pkg-cas v1/v2, -j1 == -j8 repro</text>
+
+    <rect x="484" y="48" width="218" height="62" rx="6" fill="var(--bg-surface)" stroke="var(--accent-engine)" stroke-width="1"/>
+    <text x="494" y="66" font-size="10.5" font-weight="700" fill="var(--text-primary)">PureTH &amp; MSTG 3.0 Hub</text>
+    <text x="494" y="82" font-size="9.3" fill="var(--text-secondary)">Hermetic IO-free TH (0 iserv, BCOv2)</text>
+    <text x="494" y="96" font-size="9.3" fill="var(--text-muted)">Resumable Freeze/Thaw IRs + MstgOpt</text>
+
+    <rect x="712" y="48" width="220" height="62" rx="6" fill="var(--bg-surface)" stroke="var(--accent-engine)" stroke-width="1"/>
+    <text x="722" y="66" font-size="10.5" font-weight="700" fill="var(--text-primary)">Multi-Target &amp; Causal JFR</text>
+    <text x="722" y="82" font-size="9.3" fill="var(--text-secondary)">JVM .jar/Fiber, LLVM .bc/GOT, 6 ISAs</text>
+    <text x="722" y="96" font-size="9.3" fill="var(--text-muted)">CoreCLR 10, WasmGC, CCS + JFR profiling</text>
+
+    <!-- Middle Layer: stock-stable-ghc (stable-haskell/ghc stable-ghc-9.14) -->
+    <rect x="42" y="126" width="876" height="242" rx="10" fill="var(--bg-surface)" stroke="var(--accent-prod)" stroke-width="1.8"/>
+    <text x="58" y="150" font-size="11.8" font-weight="700" fill="var(--accent-prod)">MIDDLE LAYER — stock-stable-ghc (stable-haskell/ghc stable-ghc-9.14): Curated Stability Wrapper</text>
+
+    <rect x="58" y="162" width="272" height="34" rx="5" fill="var(--bg-subtle)" stroke="var(--pill-blue-bd)"/>
+    <text x="194" y="183" text-anchor="middle" font-size="10" font-weight="600" fill="var(--text-primary)">Curated Stability Backports &amp; Fixes</text>
+
+    <rect x="344" y="162" width="272" height="34" rx="5" fill="var(--bg-subtle)" stroke="var(--pill-blue-bd)"/>
+    <text x="480" y="183" text-anchor="middle" font-size="10" font-weight="600" fill="var(--text-primary)">Cross-Compilation &amp; Toolchain Hygiene</text>
+
+    <rect x="630" y="162" width="272" height="34" rx="5" fill="var(--bg-subtle)" stroke="var(--pill-blue-bd)"/>
+    <text x="766" y="183" text-anchor="middle" font-size="10" font-weight="600" fill="var(--text-primary)">Release Reliability (No ghc-ng Divergence)</text>
+
+    <!-- Innermost Layer: stock (unmodified upstream ghc-9.14) -->
+    <rect x="74" y="212" width="812" height="136" rx="8" fill="var(--bg-subtle)" stroke="var(--border-strong)" stroke-width="1.6"/>
+    <text x="90" y="236" font-size="11.5" font-weight="700" fill="var(--text-primary)">INNERMOST CORE — stock (unmodified upstream ghc-9.14): Normative Differential Oracle (INV-TEST-001)</text>
+    <text x="90" y="253" font-size="9.8" fill="var(--text-muted)">Baseline Haskell 9.14 semantics, upstream testsuite/ (10,796 tests), and native benchmark denominator</text>
+
+    <rect x="90" y="268" width="122" height="62" rx="5" fill="var(--bg-surface)" stroke="var(--border-strong)"/>
+    <text x="151" y="294" text-anchor="middle" font-size="10.2" font-weight="700" fill="var(--text-primary)">Frontend</text>
+    <text x="151" y="311" text-anchor="middle" font-size="9.2" fill="var(--text-muted)">Parse / Rn / TC</text>
+
+    <rect x="222" y="268" width="122" height="62" rx="5" fill="var(--bg-surface)" stroke="var(--border-strong)"/>
+    <text x="283" y="294" text-anchor="middle" font-size="10.2" font-weight="700" fill="var(--text-primary)">Core</text>
+    <text x="283" y="311" text-anchor="middle" font-size="9.2" fill="var(--text-muted)">Simplifier &amp; Rules</text>
+
+    <rect x="354" y="268" width="122" height="62" rx="5" fill="var(--bg-surface)" stroke="var(--border-strong)"/>
+    <text x="415" y="294" text-anchor="middle" font-size="10.2" font-weight="700" fill="var(--text-primary)">STG</text>
+    <text x="415" y="311" text-anchor="middle" font-size="9.2" fill="var(--text-muted)">Unarise &amp; Tagging</text>
+
+    <rect x="486" y="268" width="122" height="62" rx="5" fill="var(--bg-surface)" stroke="var(--border-strong)"/>
+    <text x="547" y="294" text-anchor="middle" font-size="10.2" font-weight="700" fill="var(--text-primary)">Cmm</text>
+    <text x="547" y="311" text-anchor="middle" font-size="9.2" fill="var(--text-muted)">CPS &amp; TNTC IR</text>
+
+    <rect x="618" y="268" width="122" height="62" rx="5" fill="var(--bg-surface)" stroke="var(--border-strong)"/>
+    <text x="679" y="294" text-anchor="middle" font-size="10.2" font-weight="700" fill="var(--text-primary)">NCG / LLVM</text>
+    <text x="679" y="311" text-anchor="middle" font-size="9.2" fill="var(--text-muted)">-fasm / .ll text</text>
+
+    <rect x="750" y="268" width="120" height="62" rx="5" fill="var(--bg-surface)" stroke="var(--border-strong)"/>
+    <text x="810" y="294" text-anchor="middle" font-size="10.2" font-weight="700" fill="var(--text-primary)">Native C RTS</text>
+    <text x="810" y="311" text-anchor="middle" font-size="9.2" fill="var(--text-muted)">StgTSO &amp; C GC</text>
+  </svg>
+</figure>"""
+
+
 def _svg_pipeline_comparison() -> str:
     return """<figure class="diagram-card">
-  <figcaption class="diagram-caption">Figure 0.1 — End-to-End Compilation Pipeline: Stock GHC 9.14 vs. <code>stable-ghc-ng-9.14</code> (<code>ghc-ng</code>)</figcaption>
-  <svg class="arch-svg" viewBox="0 0 960 330" role="img" aria-label="Pipeline comparison between Stock GHC 9.14 and ghc-ng">
+  <figcaption class="diagram-caption">Figure 0.2 — Full Stage-by-Stage Architectural Diff: Stock GHC 9.14 Pipeline vs. <code>stable-ghc-ng-9.14</code> (<code>ghc-ng</code>) Rearchitected Pipeline (showing eliminated stages, replaced hubs, and CAS short-circuit bypasses)</figcaption>
+  <svg class="arch-svg" viewBox="0 0 960 472" role="img" aria-label="Stage-by-stage architectural diff between Stock GHC 9.14 and ghc-ng compilation pipelines">
     <defs>
       <marker id="arr-muted" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
         <path d="M 0 1 L 10 5 L 0 9 z" fill="var(--text-muted)"/>
@@ -301,95 +376,165 @@ def _svg_pipeline_comparison() -> str:
       <marker id="arr-engine" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
         <path d="M 0 1 L 10 5 L 0 9 z" fill="var(--accent-engine)"/>
       </marker>
-      <marker id="arr-prod" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
-        <path d="M 0 1 L 10 5 L 0 9 z" fill="var(--accent-prod)"/>
+      <marker id="arr-complete" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+        <path d="M 0 1 L 10 5 L 0 9 z" fill="var(--accent-complete)"/>
       </marker>
     </defs>
 
-    <!-- Row 1: Stock GHC 9.14 -->
-    <rect x="12" y="12" width="936" height="106" rx="8" fill="var(--bg-subtle)" stroke="var(--border-hairline)" stroke-width="1"/>
-    <text x="26" y="34" font-size="12" font-weight="700" fill="var(--text-secondary)">STOCK GHC 9.14 (Module-Granular, Subprocess &amp; /tmp Heavy)</text>
+    <!-- TOP BAND: Full Stock GHC 9.14 Pipeline -->
+    <rect x="12" y="12" width="936" height="122" rx="8" fill="var(--bg-subtle)" stroke="var(--border-hairline)"/>
+    <text x="24" y="33" font-size="11.5" font-weight="700" fill="var(--text-secondary)">STOCK GHC 9.14 — Module-Granular, Subprocess-Heavy, /tmp-Sprawl Pipeline</text>
 
-    <rect x="26" y="48" width="124" height="54" rx="6" fill="var(--bg-surface)" stroke="var(--border-strong)"/>
-    <text x="88" y="71" text-anchor="middle" font-size="11" font-weight="600" fill="var(--text-primary)">cc -E &amp; Finder</text>
-    <text x="88" y="88" text-anchor="middle" font-size="10" fill="var(--text-muted)">/tmp/*.hscpp + stat()</text>
+    <!-- 7 Stock stage boxes -->
+    <rect x="22" y="46" width="116" height="74" rx="6" fill="var(--bg-surface)" stroke="var(--border-strong)"/>
+    <text x="80" y="66" text-anchor="middle" font-size="10.2" font-weight="700" fill="var(--text-primary)">1. Foo.hs -&gt; cc -E</text>
+    <text x="80" y="82" text-anchor="middle" font-size="9.2" fill="var(--text-muted)">/tmp/*.hscpp</text>
+    <text x="80" y="96" text-anchor="middle" font-size="9.2" fill="var(--text-muted)">Finder stat() storm</text>
+    <text x="80" y="110" text-anchor="middle" font-size="8.8" fill="var(--accent-blocked)">External spawn</text>
 
-    <line x1="150" y1="75" x2="176" y2="75" stroke="var(--text-muted)" stroke-width="1.5" marker-end="url(#arr-muted)"/>
+    <line x1="138" y1="83" x2="148" y2="83" stroke="var(--text-muted)" stroke-width="1.3" marker-end="url(#arr-muted)"/>
 
-    <rect x="178" y="48" width="142" height="54" rx="6" fill="var(--bg-surface)" stroke="var(--border-strong)"/>
-    <text x="249" y="71" text-anchor="middle" font-size="11" font-weight="600" fill="var(--text-primary)">ModGraph + iserv</text>
-    <text x="249" y="88" text-anchor="middle" font-size="10" fill="var(--text-muted)">.hs-boot &amp; -dynamic-too</text>
+    <rect x="150" y="46" width="116" height="74" rx="6" fill="var(--bg-surface)" stroke="var(--border-strong)"/>
+    <text x="208" y="66" text-anchor="middle" font-size="10.2" font-weight="700" fill="var(--text-primary)">2. Parse/Rn/TC</text>
+    <text x="208" y="82" text-anchor="middle" font-size="9.2" fill="var(--text-muted)">Whole-file ModGraph</text>
+    <text x="208" y="96" text-anchor="middle" font-size="9.2" fill="var(--text-muted)">.hs-boot cycles</text>
+    <text x="208" y="110" text-anchor="middle" font-size="8.8" fill="var(--text-muted)">Serial god-modules</text>
 
-    <line x1="320" y1="75" x2="346" y2="75" stroke="var(--text-muted)" stroke-width="1.5" marker-end="url(#arr-muted)"/>
+    <line x1="266" y1="83" x2="276" y2="83" stroke="var(--text-muted)" stroke-width="1.3" marker-end="url(#arr-muted)"/>
 
-    <rect x="348" y="48" width="136" height="54" rx="6" fill="var(--bg-surface)" stroke="var(--border-strong)"/>
-    <text x="416" y="71" text-anchor="middle" font-size="11" font-weight="600" fill="var(--text-primary)">Core -&gt; STG</text>
-    <text x="416" y="88" text-anchor="middle" font-size="10" fill="var(--text-muted)">Eager .hi / .dyn_hi</text>
+    <rect x="278" y="46" width="116" height="74" rx="6" fill="var(--bg-surface)" stroke="var(--border-strong)"/>
+    <text x="336" y="66" text-anchor="middle" font-size="10.2" font-weight="700" fill="var(--text-primary)">3. iserv IPC (TH)</text>
+    <text x="336" y="82" text-anchor="middle" font-size="9.2" fill="var(--text-muted)">Host .so dlopen</text>
+    <text x="336" y="96" text-anchor="middle" font-size="9.2" fill="var(--text-muted)">-dynamic-too 2x</text>
+    <text x="336" y="110" text-anchor="middle" font-size="8.8" fill="var(--accent-blocked)">Cross-compile break</text>
 
-    <line x1="484" y1="75" x2="510" y2="75" stroke="var(--text-muted)" stroke-width="1.5" marker-end="url(#arr-muted)"/>
+    <line x1="394" y1="83" x2="404" y2="83" stroke="var(--text-muted)" stroke-width="1.3" marker-end="url(#arr-muted)"/>
 
-    <rect x="512" y="48" width="136" height="54" rx="6" fill="var(--bg-surface)" stroke="var(--border-strong)"/>
-    <text x="580" y="71" text-anchor="middle" font-size="11" font-weight="600" fill="var(--text-primary)">Cmm (CPS/TNTC)</text>
-    <text x="580" y="88" text-anchor="middle" font-size="10" fill="var(--text-muted)">Unmanaged Sp / Hp</text>
+    <rect x="406" y="46" width="118" height="74" rx="6" fill="var(--bg-surface)" stroke="var(--border-strong)"/>
+    <text x="465" y="66" text-anchor="middle" font-size="10.2" font-weight="700" fill="var(--text-primary)">4. Core &amp; .hi</text>
+    <text x="465" y="82" text-anchor="middle" font-size="9.2" fill="var(--text-muted)">Eager .hi / .dyn_hi</text>
+    <text x="465" y="96" text-anchor="middle" font-size="9.2" fill="var(--text-muted)">Module fingerprint</text>
+    <text x="465" y="110" text-anchor="middle" font-size="8.8" fill="var(--accent-blocked)">Cascade rebuilds</text>
 
-    <line x1="648" y1="75" x2="674" y2="75" stroke="var(--text-muted)" stroke-width="1.5" marker-end="url(#arr-muted)"/>
+    <line x1="524" y1="83" x2="534" y2="83" stroke="var(--text-muted)" stroke-width="1.3" marker-end="url(#arr-muted)"/>
 
-    <rect x="676" y="48" width="256" height="54" rx="6" fill="var(--bg-surface)" stroke="var(--border-strong)"/>
-    <text x="804" y="71" text-anchor="middle" font-size="11" font-weight="600" fill="var(--text-primary)">.ll -&gt; opt -&gt; llc / .s -&gt; as -&gt; ld</text>
-    <text x="804" y="88" text-anchor="middle" font-size="10" fill="var(--text-muted)">External toolchain spawns &amp; .o/.dyn_o</text>
+    <rect x="536" y="46" width="122" height="74" rx="6" fill="var(--bg-surface)" stroke="var(--border-strong)"/>
+    <text x="597" y="66" text-anchor="middle" font-size="10.2" font-weight="700" fill="var(--text-primary)">5. STG -&gt; Cmm</text>
+    <text x="597" y="82" text-anchor="middle" font-size="9.2" fill="var(--text-muted)">Unmanaged CPS</text>
+    <text x="597" y="96" text-anchor="middle" font-size="9.2" fill="var(--text-muted)">Mandatory TNTC</text>
+    <text x="597" y="110" text-anchor="middle" font-size="8.8" fill="var(--accent-blocked)">Write-only IR</text>
 
-    <!-- Row 2: GHC-NG -->
-    <rect x="12" y="132" width="936" height="186" rx="8" fill="var(--bg-subtle)" stroke="var(--accent-engine)" stroke-width="1.5"/>
-    <text x="26" y="154" font-size="12" font-weight="700" fill="var(--accent-engine)">GHC-NG (stable-ghc-ng-9.14 — Warm ghcd, Zero-/tmp, DeclSCC CAS &amp; Multi-Target MSTG 3.0)</text>
+    <line x1="658" y1="83" x2="668" y2="83" stroke="var(--text-muted)" stroke-width="1.3" marker-end="url(#arr-muted)"/>
 
-    <rect x="26" y="170" width="132" height="62" rx="6" fill="var(--bg-surface)" stroke="var(--accent-engine)" stroke-width="1.2"/>
-    <text x="92" y="193" text-anchor="middle" font-size="11" font-weight="700" fill="var(--text-primary)">NativeHsCpp</text>
-    <text x="92" y="209" text-anchor="middle" font-size="10" fill="var(--text-secondary)">+ GreenCst</text>
-    <text x="92" y="223" text-anchor="middle" font-size="9.5" fill="var(--text-muted)">0 /tmp, 0 cc -E</text>
+    <rect x="670" y="46" width="134" height="74" rx="6" fill="var(--bg-surface)" stroke="var(--border-strong)"/>
+    <text x="737" y="66" text-anchor="middle" font-size="10.2" font-weight="700" fill="var(--text-primary)">6. .s / .ll + 2x</text>
+    <text x="737" y="82" text-anchor="middle" font-size="9.2" fill="var(--text-muted)">NCG (.s) / LLVM (.ll)</text>
+    <text x="737" y="96" text-anchor="middle" font-size="9.2" fill="var(--text-muted)">opt -&gt; llc -&gt; as -&gt; ld</text>
+    <text x="737" y="110" text-anchor="middle" font-size="8.8" fill="var(--accent-blocked)">.o + .dyn_o sprawl</text>
 
-    <line x1="158" y1="201" x2="184" y2="201" stroke="var(--accent-engine)" stroke-width="1.5" marker-end="url(#arr-engine)"/>
+    <line x1="804" y1="83" x2="814" y2="83" stroke="var(--text-muted)" stroke-width="1.3" marker-end="url(#arr-muted)"/>
 
-    <rect x="186" y="170" width="148" height="62" rx="6" fill="var(--bg-surface)" stroke="var(--accent-engine)" stroke-width="1.2"/>
-    <text x="260" y="193" text-anchor="middle" font-size="11" font-weight="700" fill="var(--text-primary)">DeclSCC + PureTH</text>
-    <text x="260" y="209" text-anchor="middle" font-size="10" fill="var(--text-secondary)">Wave 1 / 1b / 2</text>
-    <text x="260" y="223" text-anchor="middle" font-size="9.5" fill="var(--text-muted)">0 .hs-boot, 0 iserv</text>
+    <rect x="816" y="46" width="122" height="74" rx="6" fill="var(--bg-surface)" stroke="var(--border-strong)"/>
+    <text x="877" y="66" text-anchor="middle" font-size="10.2" font-weight="700" fill="var(--text-primary)">7. Native Binary</text>
+    <text x="877" y="82" text-anchor="middle" font-size="9.2" fill="var(--text-muted)">Whole-module link</text>
+    <text x="877" y="96" text-anchor="middle" font-size="9.2" fill="var(--text-muted)">Separate HLS/GHCi</text>
+    <text x="877" y="110" text-anchor="middle" font-size="8.8" fill="var(--text-muted)">4-16 GB IDE RSS</text>
 
-    <line x1="334" y1="201" x2="360" y2="201" stroke="var(--accent-engine)" stroke-width="1.5" marker-end="url(#arr-engine)"/>
+    <!-- MIDDLE DIFF CALLOUT STRIP (aligned to all 7 columns) -->
+    <rect x="22" y="144" width="116" height="24" rx="12" fill="var(--pill-amber-bg)" stroke="var(--pill-amber-bd)"/>
+    <text x="80" y="160" text-anchor="middle" font-size="8.8" font-weight="700" fill="var(--pill-amber-fg)">ELIMINATED: cc -E</text>
 
-    <rect x="362" y="170" width="144" height="62" rx="6" fill="var(--bg-surface)" stroke="var(--accent-engine)" stroke-width="1.2"/>
-    <text x="434" y="193" text-anchor="middle" font-size="11" font-weight="700" fill="var(--text-primary)">Two-Tier CAS</text>
-    <text x="434" y="209" text-anchor="middle" font-size="10" fill="var(--text-secondary)">H_sig / H_sem / H_mstg</text>
-    <text x="434" y="223" text-anchor="middle" font-size="9.5" fill="var(--text-muted)">mmap .pkg-cas v1/v2</text>
+    <rect x="150" y="144" width="116" height="24" rx="12" fill="var(--pill-blue-bg)" stroke="var(--pill-blue-bd)"/>
+    <text x="208" y="160" text-anchor="middle" font-size="8.8" font-weight="700" fill="var(--pill-blue-fg)">REPLACED: .hs-boot</text>
 
-    <line x1="506" y1="201" x2="532" y2="201" stroke="var(--accent-engine)" stroke-width="1.5" marker-end="url(#arr-engine)"/>
+    <rect x="278" y="144" width="116" height="24" rx="12" fill="var(--pill-amber-bg)" stroke="var(--pill-amber-bd)"/>
+    <text x="336" y="160" text-anchor="middle" font-size="8.8" font-weight="700" fill="var(--pill-amber-fg)">ELIMINATED: iserv</text>
 
-    <rect x="534" y="170" width="144" height="62" rx="6" fill="var(--bg-surface)" stroke="var(--accent-prod)" stroke-width="1.5"/>
-    <text x="606" y="193" text-anchor="middle" font-size="11" font-weight="700" fill="var(--accent-prod)">MSTG 3.0 Hub</text>
-    <text x="606" y="209" text-anchor="middle" font-size="10" fill="var(--text-secondary)">Freeze/Thaw + Opt</text>
-    <text x="606" y="223" text-anchor="middle" font-size="9.5" fill="var(--text-muted)">-dmstg-lint verified</text>
+    <rect x="406" y="144" width="118" height="24" rx="12" fill="var(--pill-green-bg)" stroke="var(--pill-green-bd)"/>
+    <text x="465" y="160" text-anchor="middle" font-size="8.8" font-weight="700" fill="var(--pill-green-fg)">CAS CUT: H_sig/H_sem</text>
 
-    <!-- Fan-out to targets -->
-    <line x1="678" y1="184" x2="716" y2="174" stroke="var(--accent-prod)" stroke-width="1.4" marker-end="url(#arr-prod)"/>
-    <line x1="678" y1="196" x2="716" y2="210" stroke="var(--accent-prod)" stroke-width="1.4" marker-end="url(#arr-prod)"/>
-    <line x1="678" y1="208" x2="716" y2="246" stroke="var(--accent-prod)" stroke-width="1.4" marker-end="url(#arr-prod)"/>
-    <line x1="678" y1="220" x2="716" y2="282" stroke="var(--accent-prod)" stroke-width="1.4" marker-end="url(#arr-prod)"/>
+    <rect x="536" y="144" width="122" height="24" rx="12" fill="var(--pill-blue-bg)" stroke="var(--pill-blue-bd)"/>
+    <text x="597" y="160" text-anchor="middle" font-size="8.8" font-weight="700" fill="var(--pill-blue-fg)">REPLACED: Cmm Hub</text>
 
-    <rect x="718" y="158" width="214" height="28" rx="5" fill="var(--bg-surface)" stroke="var(--accent-complete)"/>
-    <text x="825" y="176" text-anchor="middle" font-size="10.5" font-weight="600" fill="var(--text-primary)">JVM 25 (.class/.jar: Temurin &amp; Graal)</text>
+    <rect x="670" y="144" width="134" height="24" rx="12" fill="var(--pill-amber-bg)" stroke="var(--pill-amber-bd)"/>
+    <text x="737" y="160" text-anchor="middle" font-size="8.8" font-weight="700" fill="var(--pill-amber-fg)">ELIMINATED: .s/.ll/as/ld</text>
 
-    <rect x="718" y="194" width="214" height="28" rx="5" fill="var(--bg-surface)" stroke="var(--accent-complete)"/>
-    <text x="825" y="212" text-anchor="middle" font-size="10.5" font-weight="600" fill="var(--text-primary)">LLVM Binary .bc + Post-TNTC GOT</text>
+    <rect x="816" y="144" width="122" height="24" rx="12" fill="var(--pill-green-bg)" stroke="var(--pill-green-bd)"/>
+    <text x="877" y="160" text-anchor="middle" font-size="8.8" font-weight="700" fill="var(--pill-green-fg)">SCC DCE + Hot-Load</text>
 
-    <rect x="718" y="230" width="214" height="28" rx="5" fill="var(--bg-surface)" stroke="var(--accent-complete)"/>
-    <text x="825" y="248" text-anchor="middle" font-size="10.5" font-weight="600" fill="var(--text-primary)">Direct Native (Mach-O/ELF/PE, 6 ISAs)</text>
+    <!-- BOTTOM BAND: GHC-NG Rearchitected Pipeline -->
+    <rect x="12" y="178" width="936" height="282" rx="8" fill="var(--bg-subtle)" stroke="var(--accent-engine)" stroke-width="1.6"/>
+    <text x="24" y="199" font-size="11.5" font-weight="700" fill="var(--accent-engine)">GHC-NG (stable-ghc-ng-9.14) — Warm Resident ghcd, Zero-/tmp, DeclSCC CAS &amp; Multi-Target Direct Emission</text>
 
-    <rect x="718" y="266" width="214" height="28" rx="5" fill="var(--bg-surface)" stroke="var(--accent-active)"/>
-    <text x="825" y="284" text-anchor="middle" font-size="10.5" font-weight="600" fill="var(--text-primary)">CoreCLR 10 (.dll) &amp; WasmGC (.wasm)</text>
+    <!-- 7 GHC-NG stage boxes -->
+    <rect x="22" y="212" width="116" height="84" rx="6" fill="var(--bg-surface)" stroke="var(--accent-engine)" stroke-width="1.2"/>
+    <text x="80" y="232" text-anchor="middle" font-size="10.2" font-weight="700" fill="var(--text-primary)">1. ghcd + NativeHsCpp</text>
+    <text x="80" y="248" text-anchor="middle" font-size="9.2" fill="var(--text-secondary)">GreenCst chunks</text>
+    <text x="80" y="262" text-anchor="middle" font-size="9.2" fill="var(--text-secondary)">In-memory CPP</text>
+    <text x="80" y="280" text-anchor="middle" font-size="8.8" font-weight="600" fill="var(--accent-complete)">0 /tmp, 0 cc -E</text>
 
-    <!-- Bottom bar: ghcd -->
-    <rect x="26" y="250" width="652" height="52" rx="6" fill="var(--bg-surface)" stroke="var(--border-strong)" stroke-dasharray="4 3"/>
-    <text x="352" y="272" text-anchor="middle" font-size="11" font-weight="700" fill="var(--text-primary)">Single Resident Engine: ghcd</text>
-    <text x="352" y="289" text-anchor="middle" font-size="10" fill="var(--text-secondary)">CLI (ghc --diagnostics=json)  |  LSP 3.17 (0 .hie)  |  Zero-Deopt Lazy DAP  |  MCP Speculative Overlays</text>
+    <line x1="138" y1="254" x2="148" y2="254" stroke="var(--accent-engine)" stroke-width="1.4" marker-end="url(#arr-engine)"/>
+
+    <rect x="150" y="212" width="116" height="84" rx="6" fill="var(--bg-surface)" stroke="var(--accent-engine)" stroke-width="1.2"/>
+    <text x="208" y="232" text-anchor="middle" font-size="10.2" font-weight="700" fill="var(--text-primary)">2. Parse/Rn/TC</text>
+    <text x="208" y="248" text-anchor="middle" font-size="9.2" fill="var(--text-secondary)">DeclSCC Tarjan</text>
+    <text x="208" y="262" text-anchor="middle" font-size="9.2" fill="var(--text-secondary)">Wave 1/2 cut-pts</text>
+    <text x="208" y="280" text-anchor="middle" font-size="8.8" font-weight="600" fill="var(--accent-complete)">0 .hs-boot, -jN</text>
+
+    <line x1="266" y1="254" x2="276" y2="254" stroke="var(--accent-engine)" stroke-width="1.4" marker-end="url(#arr-engine)"/>
+
+    <rect x="278" y="212" width="116" height="84" rx="6" fill="var(--bg-surface)" stroke="var(--accent-engine)" stroke-width="1.2"/>
+    <text x="336" y="232" text-anchor="middle" font-size="10.2" font-weight="700" fill="var(--text-primary)">3. PureTH (BCOv2)</text>
+    <text x="336" y="248" text-anchor="middle" font-size="9.2" fill="var(--text-secondary)">In-process eval</text>
+    <text x="336" y="262" text-anchor="middle" font-size="9.2" fill="var(--text-secondary)">ImpurityGate (15)</text>
+    <text x="336" y="280" text-anchor="middle" font-size="8.8" font-weight="600" fill="var(--accent-complete)">0 iserv, 0 2x</text>
+
+    <line x1="394" y1="254" x2="404" y2="254" stroke="var(--accent-engine)" stroke-width="1.4" marker-end="url(#arr-engine)"/>
+
+    <rect x="406" y="212" width="118" height="84" rx="6" fill="var(--bg-surface)" stroke="var(--accent-complete)" stroke-width="1.5"/>
+    <text x="465" y="232" text-anchor="middle" font-size="10.2" font-weight="700" fill="var(--text-primary)">4. Core + H_sem</text>
+    <text x="465" y="248" text-anchor="middle" font-size="9.2" fill="var(--text-secondary)">De Bruijn Merkle</text>
+    <text x="465" y="262" text-anchor="middle" font-size="9.2" fill="var(--text-secondary)">mmap .pkg-cas</text>
+    <text x="465" y="280" text-anchor="middle" font-size="8.8" font-weight="600" fill="var(--accent-complete)">H_sig / H_sem hit</text>
+
+    <line x1="524" y1="254" x2="534" y2="254" stroke="var(--accent-engine)" stroke-width="1.4" marker-end="url(#arr-engine)"/>
+
+    <rect x="536" y="212" width="122" height="84" rx="6" fill="var(--bg-surface)" stroke="var(--accent-prod)" stroke-width="1.5"/>
+    <text x="597" y="232" text-anchor="middle" font-size="10.2" font-weight="700" fill="var(--accent-prod)">5. STG -&gt; MSTG 3.0</text>
+    <text x="597" y="248" text-anchor="middle" font-size="9.2" fill="var(--text-secondary)">Freeze/Thaw + Lint</text>
+    <text x="597" y="262" text-anchor="middle" font-size="9.2" fill="var(--text-secondary)">MstgOpt + H_mstg</text>
+    <text x="597" y="280" text-anchor="middle" font-size="8.8" font-weight="600" fill="var(--accent-complete)">ArtifactABI reuse</text>
+
+    <line x1="658" y1="254" x2="668" y2="254" stroke="var(--accent-engine)" stroke-width="1.4" marker-end="url(#arr-engine)"/>
+
+    <rect x="670" y="212" width="134" height="84" rx="6" fill="var(--bg-surface)" stroke="var(--accent-prod)" stroke-width="1.4"/>
+    <text x="737" y="230" text-anchor="middle" font-size="10" font-weight="700" fill="var(--text-primary)">6. Direct Backends</text>
+    <text x="737" y="245" text-anchor="middle" font-size="8.9" fill="var(--text-secondary)">JVM .jar + Fiber RTS</text>
+    <text x="737" y="259" text-anchor="middle" font-size="8.9" fill="var(--text-secondary)">Binary LLVM .bc / GOT</text>
+    <text x="737" y="273" text-anchor="middle" font-size="8.9" fill="var(--text-secondary)">Mach-O/ELF/PE (6 ISAs)</text>
+    <text x="737" y="287" text-anchor="middle" font-size="8.9" fill="var(--text-muted)">CoreCLR 10 | WasmGC</text>
+
+    <line x1="804" y1="254" x2="814" y2="254" stroke="var(--accent-engine)" stroke-width="1.4" marker-end="url(#arr-engine)"/>
+
+    <rect x="816" y="212" width="122" height="84" rx="6" fill="var(--bg-surface)" stroke="var(--accent-complete)" stroke-width="1.4"/>
+    <text x="877" y="232" text-anchor="middle" font-size="10.2" font-weight="700" fill="var(--text-primary)">7. CAS Link / Run</text>
+    <text x="877" y="248" text-anchor="middle" font-size="9.2" fill="var(--text-secondary)">CodeAtom SCC DCE</text>
+    <text x="877" y="262" text-anchor="middle" font-size="9.2" fill="var(--text-secondary)">HiddenClass hot-eval</text>
+    <text x="877" y="280" text-anchor="middle" font-size="8.8" font-weight="600" fill="var(--accent-complete)">-j1 == -j8 identical</text>
+
+    <!-- CAS Short-Circuit Bypass Paths -->
+    <path d="M 597 296 L 597 334 L 856 334 L 856 298" fill="none" stroke="var(--accent-complete)" stroke-width="1.6" stroke-dasharray="5 3" marker-end="url(#arr-complete)"/>
+    <rect x="646" y="322" width="180" height="22" rx="11" fill="var(--pill-green-bg)" stroke="var(--pill-green-bd)"/>
+    <text x="736" y="337" text-anchor="middle" font-size="9.2" font-weight="700" fill="var(--pill-green-fg)">H_mstg CAS Hit: skip codegen</text>
+
+    <path d="M 465 296 L 465 370 L 896 370 L 896 298" fill="none" stroke="var(--accent-complete)" stroke-width="1.8" stroke-dasharray="5 3" marker-end="url(#arr-complete)"/>
+    <rect x="562" y="358" width="248" height="22" rx="11" fill="var(--pill-green-bg)" stroke="var(--pill-green-bd)"/>
+    <text x="686" y="373" text-anchor="middle" font-size="9.2" font-weight="700" fill="var(--pill-green-fg)">H_sem CAS Hit: skip STG + MSTG + codegen</text>
+
+    <!-- Bottom Unified Engine Strip -->
+    <rect x="22" y="396" width="916" height="50" rx="6" fill="var(--bg-surface)" stroke="var(--border-strong)" stroke-dasharray="4 3"/>
+    <text x="480" y="417" text-anchor="middle" font-size="11" font-weight="700" fill="var(--text-primary)">Single Resident Engine (ghcd) — One Warm (H_sig, H_sem, H_mstg) Store &amp; .pkg-cas mmap</text>
+    <text x="480" y="434" text-anchor="middle" font-size="9.8" fill="var(--text-secondary)">CLI (ghc --diagnostics=json)  |  LSP 3.17 (0 B .hie)  |  Zero-Deopt Lazy DAP (DapRuntimeGate)  |  MCP Speculative Overlays (0 B disk)</text>
   </svg>
 </figure>"""
 
@@ -551,6 +696,13 @@ def _svg_jvm_fiber_thunk() -> str:
 
 
 SVG_DIAGRAMS: dict[str, tuple[str, str]] = {
+    "lineage-concentric": (
+        _svg_lineage_concentric(),
+        "> **Figure 0.1 (Nested Source-Tree Lineage — `[[[ghc-9.14] stable-ghc-9.14] stable-ghc-ng-9.14]`):**\n"
+        "> - **Innermost (`stock` / `ghc-9.14`):** Unmodified upstream GHC 9.14 (Frontend, Core, STG, Cmm, NCG/LLVM, Native C RTS; normative differential oracle `INV-TEST-001`).\n"
+        "> - **Middle (`stock-stable-ghc` / `stable-haskell/ghc` `stable-ghc-9.14`):** Curated stability backports, cross-compilation & toolchain hygiene, release reliability without `ghc-ng` architectural divergence.\n"
+        "> - **Outer (`stable-ghc-ng-9.14` / `ghc-ng`):** Resident `ghcd` (`--lsp`/`--dap`/`--mcp`), `NativeHsCpp` + `GreenCst`, `PureTH` (zero `iserv`), `DeclSCC` + two-tier CAS (`H_sig`/`H_sem`/`H_mstg`, `.pkg-cas` v1/v2, `-j1 == -j8`), Resumable IRs + `MSTG 3.0`/`MstgOpt`, JVM `.jar`/Fiber RTS, binary LLVM `.bc`/GOT, Direct Native Mach-O/ELF/PE (6 ISAs), CoreCLR 10 & WasmGC, and CCS+JFR causal profiling.",
+    ),
     "north-star-radar": (
         _svg_north_star_radar(),
         "> **Figure 0.0 (Seven-Axis North Star Radar — `stock` + HLS vs `ghc-ng`, `INV-TEST-002` rubric):**\n"
@@ -1707,8 +1859,8 @@ def verify_manual(
     for diag_id in SVG_DIAGRAMS:
         if f"{{{{SVG:{diag_id}}}}}" in html_doc:
             errors.append(f"SVG directive not expanded: {diag_id}")
-    if html_doc.count("<svg class=\"arch-svg\"") < 4:
-        errors.append("expected at least 4 inline architecture SVG diagrams")
+    if html_doc.count("<svg class=\"arch-svg\"") < 5:
+        errors.append("expected at least 5 inline architecture SVG diagrams")
 
     # 5. External node --check JS validation
     js_errs = lint_html_js(html_doc, label="ghc-ng-architecture.html")
