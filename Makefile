@@ -45,6 +45,27 @@ foundation-tests: ## Run Goal 0000 unit tests for manifests, later leases/runner
 check-aarch64-ncg: ## AArch64 NCG Slices 1-9: strict Haskell checks + Python + / - / regression triads (PINNED_GHC -Wall -Werror)
 	@$(PYTHON) -m unittest tests.foundation.test_aarch64_ncg_abi_triad tests.foundation.test_aarch64_ncg_slice2_triad tests.foundation.test_aarch64_ncg_slice3_triad tests.foundation.test_aarch64_ncg_slice4_triad tests.foundation.test_aarch64_ncg_slice5_triad tests.foundation.test_aarch64_ncg_slice6_triad tests.foundation.test_aarch64_ncg_slice7_triad tests.foundation.test_aarch64_ncg_slice8_triad tests.foundation.test_aarch64_ncg_slice9_triad -v
 
+.PHONY: check-alpha1-toolchain
+check-alpha1-toolchain: ## Alpha.1 toolchain-liblink: LibLink cc/clang + -Wall -Werror Haskell + patch applicability + triads + flag-sprawl
+	@$(MAKE) -C native-hs/driver/liblink BUILD=$(BUILD_ROOT)/alpha1-liblink check
+	@mkdir -p "$(BUILD_ROOT)/alpha1-toolchain"
+	@if command -v clang >/dev/null 2>&1; then clang -O2 -Wall -Wextra -Werror -c native-hs/driver/liblink/LibLink.c -o "$(BUILD_ROOT)/alpha1-toolchain/LibLink.clang.o"; else echo "check-alpha1-toolchain: no clang on PATH (cc leg covers C compile)"; fi
+	@set -eu; \
+	GHC="$(PINNED_GHC)"; \
+	if [ ! -x "$$GHC" ]; then GHC="ghc"; fi; \
+	OBJ="$(BUILD_ROOT)/alpha1-toolchain/hsobj"; mkdir -p "$$OBJ"; \
+	(cd native-hs/driver/timermanager && "$$GHC" --make -O1 -Wall -Werror -Wcompat -Wincomplete-uni-patterns -Wincomplete-record-updates -Widentities -Wredundant-constraints -Wmissing-export-lists -rtsopts -outputdir "$$OBJ/tm" -o "$(BUILD_ROOT)/alpha1-toolchain/TimerChurn" StrictTimeoutQueue.hs TimerChurn.hs); \
+	(cd native-hs/driver/toolchain && "$$GHC" --make -O1 -Wall -Werror -Wcompat -Wincomplete-uni-patterns -Wincomplete-record-updates -Widentities -Wredundant-constraints -Wmissing-export-lists -outputdir "$$OBJ/pt" PlatformToolchain.hs)
+	@git apply --check -p1 patches/stable-ghc-alpha1/pr202-liblink-standalone.patch
+	@if [ -n "$${GHC_JVM_SRC:-}" ] && [ -f "$${GHC_JVM_SRC}/rts/linker/LoadNativeObjPosix.c" ]; then \
+	  for f in utils/ghc-toolchain/src/GHC/Toolchain/CheckCxx.hs hadrian/src/Settings/Packages.hs utils/ghc-toolchain/src/GHC/Toolchain/Settings.hs; do \
+	    [ -f "$${GHC_JVM_SRC}/$$f" ] || { echo "check-alpha1-toolchain: missing pinned abolish target: $$f" >&2; exit 1; }; \
+	  done; \
+	  echo "check-alpha1-toolchain: pinned-tree abolish targets present"; \
+	else echo "check-alpha1-toolchain: GHC_JVM_SRC unset (synthetic pre-image legs in triad cover applicability)"; fi
+	@PINNED_GHC="$(PINNED_GHC)" $(PYTHON) -m unittest tests.foundation.test_alpha1_toolchain_triad tests.foundation.test_alpha1_liblink_timermanager_triad tests.foundation.test_alpha1_abolish_ghc_toolchain_triad -v
+	@$(PYTHON) scripts/audit_flag_sprawl.py --check
+
 archive-agent-logs: ## Archive sanitized jvm-ghc agent transcripts to Google Drive My Drive/jvm-ghc-agent-logs/
 	@$(PYTHON) scripts/archive_agent_transcripts.py --jobs 4
 
