@@ -1,6 +1,6 @@
 # GHC-JVM Project Dashboard
 
-HEAD `1937f5332` - master - Generated 2026-11-29 06:49 UTC.
+HEAD `cc385e87f` - master - Generated 2026-11-29 06:53 UTC.
 
 Sibling views: `perf-dashboard.html`, `estimation-dashboard.html`, `testsuite-pixel-normal.html`, `PERF-DASHBOARD.md`, `FLAG-SPRAWL-AUDIT.md`.
 
@@ -112,7 +112,7 @@ Capacity and priority: P0 unblockers: 0 slices (0 IN_FLIGHT, 0 READY_PARALLEL); 
 
 ## Recent master Landings
 
-- `1937f5332` 2026-11-29 15:43 [GEN] project-dashboard: Lane 70 Gantt fixed-width labels, adaptive tilted x-ticks, sparkly quarter-circle corner stars + remove duplicate P<N> on DAG cards
+- `cc385e87f` 2026-11-29 15:43 [GEN] project-dashboard: Lane 70 Gantt fixed-width labels, adaptive tilted x-ticks, sparkly quarter-circle corner stars + remove duplicate P<N> on DAG cards
 - `30e60e6e5` 2026-11-29 14:38 [GEN] cockpit-live: Lane 69 local SSE live cockpit server (make cockpit-live) + Gantt git-log trailing-gap auto-fill
 - `18f4a3524` 2026-11-29 14:23 [RTS] docs: add liblink, minimal .h RTS contract, and declarative toolchain section to Ch07
 - `54d0bbc0a` 2026-11-29 14:55 [GEN] dashboards: refresh all 7 cockpit tabs after suite35 hollow why-not ingest
@@ -222,7 +222,7 @@ flowchart LR
 
 ## Estimated Timeline (Gantt)
 
-Est. makespan: 3.3h (done ~2026-11-29 10:09 UTC); total work: 9.4h; effective parallelism: 2.8x; model: 6 Local L/M, 1 Build Lock, 2 Remote -j8.
+Est. makespan: 3.3h (done ~2026-11-29 10:13 UTC); total work: 9.4h; effective parallelism: 2.8x; model: 6 Local L/M, 1 Build Lock, 2 Remote -j8.
 
 Estimate calibration: 0.67x median actual/est over 204 samples (MAE 21.7m); calibrated ETA ~2.2h.
 
@@ -245,7 +245,7 @@ Estimate calibration: 0.67x median actual/est over 204 samples (MAE 21.7m); cali
 
 ## Recent master Landings
 
-- `1937f5332` 2026-11-29 15:43 [GEN] project-dashboard: Lane 70 Gantt fixed-width labels, adaptive tilted x-ticks, sparkly quarter-circle corner stars + remove duplicate P<N> on DAG cards
+- `cc385e87f` 2026-11-29 15:43 [GEN] project-dashboard: Lane 70 Gantt fixed-width labels, adaptive tilted x-ticks, sparkly quarter-circle corner stars + remove duplicate P<N> on DAG cards
 - `30e60e6e5` 2026-11-29 14:38 [GEN] cockpit-live: Lane 69 local SSE live cockpit server (make cockpit-live) + Gantt git-log trailing-gap auto-fill
 - `18f4a3524` 2026-11-29 14:23 [RTS] docs: add liblink, minimal .h RTS contract, and declarative toolchain section to Ch07
 - `54d0bbc0a` 2026-11-29 14:55 [GEN] dashboards: refresh all 7 cockpit tabs after suite35 hollow why-not ingest

@@ -252,8 +252,7 @@ def render_cockpit_nav(active_id: str, right_extra_html: str = "") -> str:
         '<span id="liveBadge" class="live-badge" style="display:none" '
         'title="Live cockpit server">'
         '<span class="live-dot" aria-hidden="true"></span>'
-        '<span class="live-label">LIVE</span> '
-        '<span id="liveHash" class="live-hash"></span>'
+        '<span class="live-label">LIVE</span>'
         '<button type="button" class="live-refresh" id="liveRefreshBtn" '
         'title="Refresh all dashboards" aria-label="Refresh all dashboards">'
         "&#8635;</button></span>"
@@ -313,11 +312,10 @@ def live_client_js() -> str:
     return (
         '(function(){if(location.protocol==="file:")return;'
         'var b=document.getElementById("liveBadge"),'
-        'h=document.getElementById("liveHash"),'
         'r=document.getElementById("liveRefreshBtn");'
         'function show(t){if(!b)return;'
         'b.style.display="inline-flex";'
-        'if(h&&t)h.textContent=String(t).slice(0,9)}'
+        'if(t)b.title="Live cockpit server ("+String(t).slice(0,9)+")"}'
         "try{var y=sessionStorage.getItem(\"cockpit-scroll\");"
         "if(y!==null){sessionStorage.removeItem(\"cockpit-scroll\");"
         "var yy=parseInt(y,10)||0;"
