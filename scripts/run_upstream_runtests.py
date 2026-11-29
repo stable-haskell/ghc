@@ -1214,6 +1214,13 @@ def parse_args(argv=None):
                              "--target needs it)")
     parser.add_argument("--commit", default="UNKNOWN",
                         help="implementation commit for --ingest-into")
+    parser.add_argument("--source-way", default=None, metavar="WAY",
+                        help="evidence way label inside the produced "
+                             "JUnit/summary for --ingest-into (default: "
+                             "--way; pass --source-way normal with --way "
+                             "opt/O2 for single-way opt/O2 runs whose "
+                             "evidence is labeled normal while running "
+                             "with -O1/-O2 via ghc_compiler_always_flags)")
     return parser.parse_args(argv)
 
 
@@ -1362,6 +1369,8 @@ def ingest_and_report(args) -> int:
                   "--from-runtests", args.junit,
                   "--target", args.target, "--way", args.way,
                   "--commit", args.commit, "--out", shard_store]
+        if getattr(args, "source_way", None) is not None:
+            ingest += ["--source-way", args.source_way]
         if Path(args.summary_file).is_file():
             ingest[7:7] = ["--runtests-summary", args.summary_file]
         res = subprocess.run(ingest, check=False)
@@ -1396,6 +1405,14 @@ def main(argv=None) -> int:
             raise SystemExit(str(exc))
     if args.cluster_report and not args.ingest_into:
         raise SystemExit("--cluster-report requires --ingest-into")
+    if getattr(args, "source_way", None) is not None:
+        if not args.ingest_into:
+            raise SystemExit("--source-way requires --ingest-into")
+        if (not isinstance(args.source_way, str)
+                or not args.source_way.strip()
+                or "\0" in args.source_way):
+            raise SystemExit("bad --source-way %r: pass the evidence way "
+                             "label (e.g. normal)" % (args.source_way,))
     if args.ingest_into and args.speed == 2:
         # The pixel-matrix ingest maps phase-ambiguous conditional
         # duplicates (``gadt/records``: ``compile`` under ``fast()``

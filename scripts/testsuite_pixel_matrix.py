@@ -1330,11 +1330,13 @@ def _apply_em_filters(text, test):
 
 
 def ingest_runtests(junit_path, by_id, summary_path=None, target="jvm",
-                    way="normal", commit="UNKNOWN", timestamp=None):
+                    way="normal", commit="UNKNOWN", timestamp=None,
+                    source_way=None):
     """Ingest one upstream ``runtests.py`` run (JUnit XML + summary).
 
-    Entries whose way differs from *way* belong to other facets and are
-    ignored.  Summary verdicts override JUnit verdicts for the same test:
+    Entries whose way differs from the source way (``source_way`` when
+    given, else *way*) belong to other facets and are ignored.  Summary
+    verdicts override JUnit verdicts for the same test:
     the summary is the driver's final word (and the only source carrying
     suite directories and EXPECTED_BROKEN evidence).  Bare JUnit
     basenames from nested suites (e.g. ``boot1`` for
@@ -1354,9 +1356,27 @@ def ingest_runtests(junit_path, by_id, summary_path=None, target="jvm",
     normalisers applied per catalog test) so ``--by-error-sig``
     clustering and the remediation backlog see the same evidence as
     matrix-runner notes.  No matched verdict is dropped.
+
+    Single-way ``opt``/``O2`` upstream runs label their JUnit/summary
+    evidence with the primary way (``normal``) while the optimization
+    level travels via ``ghc_compiler_always_flags`` (``-O1``/``-O2``):
+    pass that evidence way as ``source_way`` alongside the ledger facet
+    *way* (``opt``/``O2``).  Entries filter on ``source_way`` while
+    gate classification (``expect_broken`` way precision) and the
+    recorded facet stay on *way*; the run entry carries
+    ``"source_way"`` metadata exactly when it differs from *way*.
+    ``source_way`` defaults to *way*; an omitted ``source_way`` keeps
+    the strict contract (wrong *way* fails closed), and a bogus or
+    empty ``source_way`` fails closed.
     """
     if not target or not way:
         raise ValueError("--from-runtests requires --target and --way")
+    if source_way is None:
+        source_way = way
+    if (not isinstance(source_way, str) or not source_way.strip()
+            or "\0" in source_way):
+        raise ValueError("bad --source-way %r: pass the evidence way "
+                         "label (e.g. normal)" % (source_way,))
     target = resolve_runtests_target(target)
     by_name = {}
     for tid, test in by_id.items():
@@ -1388,7 +1408,7 @@ def ingest_runtests(junit_path, by_id, summary_path=None, target="jvm",
     for directory, test, entry_way, raw, detail in \
             parse_runtests_junit_with_details(junit_path):
         seen_ways.add(entry_way)
-        if entry_way != way:
+        if entry_way != source_way:
             continue
         tid = _runtests_resolve(directory, test, by_id, by_name,
                                 hint_by_test)
@@ -1404,7 +1424,7 @@ def ingest_runtests(junit_path, by_id, summary_path=None, target="jvm",
     if summary_path:
         for directory, test, entry_way, raw in summary_entries:
             seen_ways.add(entry_way)
-            if entry_way != way:
+            if entry_way != source_way:
                 continue
             seen.add(test)
             tid = _runtests_resolve(directory, test, by_id, by_name)
@@ -1428,15 +1448,17 @@ def ingest_runtests(junit_path, by_id, summary_path=None, target="jvm",
                          % (len(unknown),
                             ", ".join(sorted(set(unknown))[:12])))
     if not raws:
-        # A way label matching nothing is a caller error (wrong --way for
-        # this evidence), not an empty facet: ingesting it would render an
-        # all-NOT_RUN row indistinguishable from a real all-missing run.
-        # Unknown test IDs already failed closed above, so reaching here
-        # means every entry belonged to another facet (or there were no
-        # entries at all).
+        # A way label matching nothing is a caller error (wrong --way /
+        # --source-way for this evidence), not an empty facet: ingesting
+        # it would render an all-NOT_RUN row indistinguishable from a
+        # real all-missing run.  Unknown test IDs already failed closed
+        # above, so reaching here means every entry belonged to another
+        # facet (or there were no entries at all).  The message names
+        # the evidence filter (``source_way``), which equals ``way``
+        # unless a distinct ``--source-way`` was passed.
         raise ValueError(
             "no runtests entries for way %r in %s (saw ways: %s)"
-            % (way, junit_path,
+            % (source_way, junit_path,
                ", ".join(sorted(seen_ways)) if seen_ways else "none"))
     if timestamp is None:
         mtimes = []
@@ -1477,6 +1499,8 @@ def ingest_runtests(junit_path, by_id, summary_path=None, target="jvm",
         "attempts": len(raws),
         "details": dict(sorted(details.items())),
     }
+    if source_way != way:
+        run["source_way"] = source_way
     if summary_path is not None:
         block = extract_overall_summary_block(summary_path)
         if block:
@@ -1624,7 +1648,8 @@ def ingest_matrix_runs(shard_paths, by_id):
 
 def build_runs(catalog_path, ledger_path=None, campaign_path=None,
                stock_path=None, matrix_run_paths=None, runtests_junit=None,
-               runtests_summary=None, target=None, way=None, commit=None):
+               runtests_summary=None, target=None, way=None, commit=None,
+               source_way=None):
     """Ingest all evidence sources into a run store (lossless, read-only)."""
     catalog, by_id = load_catalog(catalog_path)
     runs = []
@@ -1642,7 +1667,8 @@ def build_runs(catalog_path, ledger_path=None, campaign_path=None,
         runs.extend(ingest_runtests(runtests_junit, by_id,
                                     summary_path=runtests_summary,
                                     target=target, way=way,
-                                    commit=commit or "UNKNOWN"))
+                                    commit=commit or "UNKNOWN",
+                                    source_way=source_way))
     return {"schema": SCHEMA, "catalog_sha256": _file_sha256(catalog_path),
             "runs": runs}
 
@@ -5476,6 +5502,9 @@ def render_html(catalog, runs_data, title="Testsuite pixel matrix",
 def cmd_ingest(args):
     if args.from_runtests is not None and (not args.target or not args.way):
         raise SystemExit("ingest: --from-runtests requires --target and --way")
+    if (getattr(args, "source_way", None) is not None
+            and args.from_runtests is None):
+        raise SystemExit("ingest: --source-way requires --from-runtests")
     try:
         runs = build_runs(args.catalog, ledger_path=args.ledger,
                           campaign_path=args.campaign, stock_path=args.stock,
@@ -5483,7 +5512,8 @@ def cmd_ingest(args):
                           runtests_junit=args.from_runtests,
                           runtests_summary=args.runtests_summary,
                           target=args.target, way=args.way,
-                          commit=args.commit)
+                          commit=args.commit,
+                          source_way=getattr(args, "source_way", None))
     except ValueError as exc:
         raise SystemExit("ingest: %s" % exc)
     out = Path(args.out)
@@ -5715,6 +5745,11 @@ def main(argv=None):
                    help="matrix target label for --from-runtests")
     p.add_argument("--way", default=None,
                    help="matrix way label for --from-runtests")
+    p.add_argument("--source-way", default=None, metavar="WAY",
+                   help="evidence way label inside --from-runtests JUnit/"
+                        "summary (default: --way; pass --source-way normal "
+                        "with --way opt/O2 for single-way opt/O2 runs "
+                        "whose evidence is labeled normal)")
     p.add_argument("--commit", default="UNKNOWN",
                    help="implementation commit for --from-runtests")
     p.add_argument("--out", required=True,
