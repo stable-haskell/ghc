@@ -656,7 +656,7 @@
       "bucket": "keep-diagnostic",
       "rationale": "Load-bearing diagnostic/verification/profiling switch.",
       "default": "off (opt-in MSTG lint pass)",
-      "production_reads": 59,
+      "production_reads": 60,
       "production_mentions": 0,
       "test_refs": 12,
       "override_refs": 0,
