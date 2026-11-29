@@ -166,27 +166,40 @@ def _dashboard_mtimes(repo: Path) -> dict[str, float | None]:
 
 
 def probe_remotes(state: CockpitState) -> None:
-    """Refresh cached remote status (background thread; never blocks HTTP)."""
-    ssh_script = state.repo / "scripts" / "remote_ssh.sh"
-    fresh = []
-    for host in REMOTE_HOSTS:
-        entry: dict = {"host": host, "state": "offline", "detail": "",
-                       "progress_pct": None, "eta": ""}
-        if ssh_script.exists():
-            try:
-                proc = subprocess.run(
-                    ["timeout", "10", str(ssh_script), host,
-                     _REMOTE_PROBE_CMD],
-                    cwd=str(state.repo), capture_output=True, text=True,
-                    timeout=15)
-                out = proc.stdout or ""
-                if proc.returncode == 0 and "HOST_UP" in out:
-                    entry["state"] = "online"
-            except (OSError, subprocess.TimeoutExpired):
-                pass
-        fresh.append(entry)
+    """Refresh cached remote status (background thread; never blocks HTTP).
+
+    Delegates to ``render_project_dashboard.py --probe-remotes`` so the live
+    Project Cockpit HTML/JSON and ``project-live-remotes.json`` always reflect
+    real running jobs (``active`` / ``idle`` / ``offline``), not just SSH ping.
+    """
+    prev_sig = [(h.get("host"), h.get("state"), h.get("detail"))
+                for h in state.remotes]
+    try:
+        subprocess.run(
+            ["timeout", "60", "python3",
+             "scripts/render_project_dashboard.py", "--probe-remotes"],
+            cwd=str(state.repo), capture_output=True, text=True,
+            timeout=65)
+    except (OSError, subprocess.TimeoutExpired):
+        pass
+    live_path = state.repo / "docs" / "reports" / "project-live-remotes.json"
+    fresh = None
+    try:
+        data = json.loads(live_path.read_text(encoding="utf-8"))
+        if isinstance(data, dict) and isinstance(data.get("hosts"), list):
+            fresh = data["hosts"]
+    except (OSError, ValueError):
+        fresh = None
+    if fresh is not None:
+        new_sig = [(h.get("host"), h.get("state"), h.get("detail"))
+                   for h in fresh]
+        with state.lock:
+            state.remotes = fresh
+            state.last_remote_probe = time.time()
+            if new_sig != prev_sig:
+                state.gen += 1
+        return
     with state.lock:
-        state.remotes = fresh
         state.last_remote_probe = time.time()
 
 
