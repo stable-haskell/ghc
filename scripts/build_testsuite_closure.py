@@ -660,9 +660,36 @@ def ensure_testsuite_closure(build: Path | None = None) -> Path:
                 dup.unlink()
             except OSError:
                 pass
+    # Module-level duplicates: the closure carries some documents under
+    # versioned file names (e.g. base-4.22.0.0_Data.Char.jstg.json) whose
+    # module is also shipped in the boot docs (Data.Char.jstg.json). The
+    # batch driver keys the frozen boot program by module and fatals on
+    # duplicates, so these must be unlinked and never rebuilt, exactly
+    # like the same-filename duplicates above.
+    boot_modules: set[str] = set()
+    if boot_docs_dir.is_dir():
+        for p in boot_docs_dir.iterdir():
+            if not p.name.endswith(".jstg.json"):
+                continue
+            try:
+                mod = json.loads(p.read_text(encoding="utf-8")).get("module")
+            except (OSError, ValueError):
+                continue
+            name = mod.get("name") if isinstance(mod, dict) else mod
+            if isinstance(name, str) and name:
+                boot_modules.add(name)
+    for spec in CLOSURE_SPECS:
+        if spec[3] in boot_modules and spec[0] not in boot_doc_names:
+            dup = closure_dir / spec[0]
+            if dup.is_file():
+                try:
+                    dup.unlink()
+                except OSError:
+                    pass
     missing = [
         spec for spec in CLOSURE_SPECS
         if spec[0] not in boot_doc_names
+        and spec[3] not in boot_modules
         and not (closure_dir / spec[0]).is_file()
     ]
     # Batched units rebuild as a WHOLE unit when any spec is missing or
@@ -677,6 +704,7 @@ def ensure_testsuite_closure(build: Path | None = None) -> Path:
     rebuild_specs = [
         spec for spec in CLOSURE_SPECS
         if spec[1] in rebuild_units and spec[0] not in boot_doc_names
+        and spec[3] not in boot_modules
     ]
     work = [spec for spec in missing if spec not in rebuild_specs]
     if not work and not rebuild_specs:

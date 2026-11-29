@@ -228,6 +228,87 @@ class CheckClosureAgrees(unittest.TestCase):
             ensure_testsuite_closure(b)
             self.assertFalse((closure / dup).exists())
 
+    def test_ensure_closure_unlinks_versioned_module_duplicate(self):
+        # Regression: a closure document carried under a versioned file
+        # name (base-4.22.0.0_Data.Char.jstg.json) duplicates the boot
+        # document (Data.Char.jstg.json) by module. The batch driver keys
+        # the frozen boot program by module and fatals on duplicates, so
+        # the versioned copy must be unlinked and never rebuilt.
+        import tempfile
+        from build_testsuite_closure import ensure_testsuite_closure
+
+        with tempfile.TemporaryDirectory(prefix="closure-moddedup-") as tmp:
+            b = Path(tmp)
+            boot_docs = b / "boot-archive" / "docs"
+            closure = b / "testsuite-closure"
+            boot_docs.mkdir(parents=True)
+            closure.mkdir(parents=True)
+            (boot_docs / "Data.Char.jstg.json").write_text(
+                json.dumps(_doc("Data.Char", "base-4.22.0.0", "h", [])),
+                encoding="utf-8",
+            )
+            dup = closure / "base-4.22.0.0_Data.Char.jstg.json"
+            dup.write_text(
+                json.dumps(_doc("Data.Char", "base-4.22.0.0", "h", [])),
+                encoding="utf-8",
+            )
+            ensure_testsuite_closure(b)
+            self.assertFalse(dup.exists())
+
+    def test_ensure_closure_retains_distinct_modules(self):
+        # Positive: closure documents whose module is absent from the
+        # boot docs are retained, even while a neighboring module
+        # duplicates (Data.Char in boot, Data.List only in closure).
+        import tempfile
+        from build_testsuite_closure import ensure_testsuite_closure
+
+        with tempfile.TemporaryDirectory(prefix="closure-retain-") as tmp:
+            b = Path(tmp)
+            boot_docs = b / "boot-archive" / "docs"
+            closure = b / "testsuite-closure"
+            boot_docs.mkdir(parents=True)
+            closure.mkdir(parents=True)
+            (boot_docs / "Data.Char.jstg.json").write_text(
+                json.dumps(_doc("Data.Char", "base-4.22.0.0", "h", [])),
+                encoding="utf-8",
+            )
+            keep = closure / "base-4.22.0.0_Data.List.jstg.json"
+            keep.write_text(
+                json.dumps(_doc("Data.List", "base-4.22.0.0", "h", [])),
+                encoding="utf-8",
+            )
+            dropped = closure / "base-4.22.0.0_Data.Char.jstg.json"
+            dropped.write_text(
+                json.dumps(_doc("Data.Char", "base-4.22.0.0", "h", [])),
+                encoding="utf-8",
+            )
+            ensure_testsuite_closure(b)
+            self.assertTrue(keep.is_file())
+            self.assertFalse(dropped.exists())
+
+    def test_ensure_closure_malformed_boot_json_failsafe(self):
+        # Negative: malformed boot JSON is skipped, never fatal, and
+        # never unlinks an unrelated closure document.
+        import tempfile
+        from build_testsuite_closure import ensure_testsuite_closure
+
+        with tempfile.TemporaryDirectory(prefix="closure-badjson-") as tmp:
+            b = Path(tmp)
+            boot_docs = b / "boot-archive" / "docs"
+            closure = b / "testsuite-closure"
+            boot_docs.mkdir(parents=True)
+            closure.mkdir(parents=True)
+            (boot_docs / "Data.Char.jstg.json").write_text(
+                "{not valid json", encoding="utf-8"
+            )
+            keep = closure / "base-4.22.0.0_Data.Char.jstg.json"
+            keep.write_text(
+                json.dumps(_doc("Data.Char", "base-4.22.0.0", "h", [])),
+                encoding="utf-8",
+            )
+            ensure_testsuite_closure(b)
+            self.assertTrue(keep.is_file())
+
 
 if __name__ == "__main__":
     unittest.main()
