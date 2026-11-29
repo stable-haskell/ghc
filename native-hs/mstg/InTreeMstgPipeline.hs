@@ -913,10 +913,12 @@ emitWasmCliBytes mm want = do
   spec <- analyzePairedDriver linked entryName
   emitWasmCliBytesWith linked spec
 
--- | CLI emission from an already-analyzed driver spec.
+-- | CLI emission from an already-analyzed driver spec. The
+-- outlined kernel closure rides along as a fresh top-level bind.
 emitWasmCliBytesWith :: MstgModule -> PairedSpec -> Either String BS.ByteString
 emitWasmCliBytesWith linked spec = do
-  (kmod, _layout) <- layoutClosureModule wasmGcProfile linked (psKernel spec)
+  let outlined = linked { mstgItems = mstgItems linked ++ [MBindGroup False [psKernelBind spec]] }
+  (kmod, _layout) <- layoutClosureModule wasmGcProfile outlined (psKernel spec)
   cli <- synthesizeWasiCli kmod spec
   (bytes, _summary) <- emitAndVerify cli
   Right bytes

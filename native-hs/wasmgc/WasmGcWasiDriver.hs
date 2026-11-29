@@ -3,28 +3,32 @@
 --
 -- Canonical benchmark drivers (@main = runBenchmark name prepare@)
 -- reach this backend as ordinary linked MSTG: the pure kernel
--- closures (@fib@, @tak@, ...) lower through the genuine
--- 'MstgToWasmGc.compileModule' pipeline, while the 'BenchmarkHarness'
+-- closures lower through the genuine 'MstgToWasmGc.compileModule'
+-- pipeline, while the 'BenchmarkHarness'
 -- IO surface (@getArgs@, @hPutStr@, clocks, sidecar files) has no
 -- GC-pure lowering. This module closes that gap without hand-coded
 -- benchmark kernels (INV-TEST-004):
 --
 -- * 'analyzePairedDriver' reads the linked 'MstgModule' and proves it
---   is a harness driver: @main@ applies @BenchmarkHarness.runBenchmark@
---   to a benchmark name and a @prepare@ closure whose per-seed lambda
---   applies one module-local first-order @Int@ kernel to pure @Int@
---   argument expressions over harness integer parameters and the
---   seed. Parameter extraction matches the harness contract only
---   ('BenchmarkHarness.parseParam' with literal defaults, the
---   @maybe-read-lookup-pExtra@ shape with literal defaults); the
---   seed rule and every argument expression must be pure integer
---   arithmetic ('+,-,*,div,mod,quot,rem', literals, parameters,
---   seed). Anything else -- string parameters, real setup effects,
---   higher-order kernels, unlisted base calls -- refuses with
---   @refuse-wasmgc:@ and the caller falls back to the worker-entry
---   leg or an honest gap. No benchmark name, worker spelling, or
---   kernel constant is matched anywhere: the analysis is over MSTG
---   shapes, so any future program with the same shape pairs too.
+--   is a harness driver: @main@ reaches a
+--   @BenchmarkHarness.runBenchmark*@ application (through
+--   void-threading wrappers and @runMainIO1@, see Note [WASI
+--   paired-CLI entry shapes]) over a benchmark name and a @prepare@
+--   closure. @prepare@ takes the harness parameters and returns the
+--   per-seed region, which is outlined to a top-level kernel closure
+--   over unboxed integers (parameters plus seed). Parameter
+--   extraction matches the harness contract only
+--   ('BenchmarkHarness.parseParam' direct or worker, the
+--   @maybe-read-lookup-pExtra@ shape with literal defaults, and the
+--   fused boolean variant test); the region must be a pure integer
+--   computation ending in a @Solo#@ return, with variant selectors
+--   statically resolved to their defaults. Anything else -- real
+--   setup effects, dynamic selectors, harness @IO@ leaking into the
+--   region -- refuses with @refuse-wasmgc:@ and the caller falls
+--   back to the worker-entry leg or an honest gap. No benchmark
+--   name, worker spelling, or kernel constant is matched anywhere:
+--   the analysis is over MSTG shapes, so any future program with the
+--   same shape pairs too.
 -- * 'synthesizeWasiCli' links the really-compiled kernel 'WasmModule'
 --   with the five @wasi_snapshot_preview1@ imports it names
 --   (@args_sizes_get@, @args_get@, @fd_write@, @clock_time_get@,
@@ -33,7 +37,9 @@
 --   @_start@ that replicates the harness driver exactly: the same
 --   @--warmup@\/@--iterations@\/@--seed@\/@--key=value@ argv grammar
 --   (including pairwise @--flag value@ splitting and the same
---   defaults), the same @seedFor@ schedule, per-iteration
+--   defaults; a single leading @--@ separator passed through by
+--   @wasmtime run@ is dropped, since native @getArgs@ never
+--   contains it), the same @seedFor@ schedule, per-iteration
 --   @clock_time_get@ timing around the kernel call only, the same
 --   @mix@\/@maskResult@ checksum, byte-identical stdout
 --   (@s r@ lines plus @checksum c@), and the same sidecar @sample@
@@ -59,13 +65,64 @@ module WasmGcWasiDriver
   ) where
 
 import Data.Char (ord)
-import Data.List (findIndex)
+import Data.List (findIndex, isInfixOf)
 import Data.Word (Word32, Word8)
 
 import MstgAst
 import WasmGcAst
 import WasmGcBinaryWriter (assignImportTypes)
 import WasmGcTailAndWasiAst (shiftFuncIndices)
+
+-- ---------------------------------------------------------------------------
+-- Note [WASI paired-CLI entry shapes]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- Post-MstgOpt harness drivers reach this analysis in one dissolved
+-- shape, never the pre-opt source shape. The entry is a chain of
+-- zero-width void closures (@:Main.main@ through @runMainIO1@ to the
+-- @runBenchmark1@ worker application); @prepare@ takes @[params]@
+-- or @[params, void]@; parameters hide behind @Params@-record cases
+-- feeding @$wparseParam@ (unboxed worker), direct @parseParam@, or
+-- @maybe-lookup-pExtra@; the per-seed computation is an unboxed
+-- primop tree ending in a @Solo#@ return, with the worker call (if
+-- any) inlined or dissolved into local loops. The analysis follows
+-- exactly this shape:
+--
+-- * Entry: follow void-threading wrappers and @runMainIO1@ to the
+--   @runBenchmark*@ application (prefix match: MstgOpt specializes
+--   the entry). The name and @prepare@ arguments resolve as before.
+-- * Parameters: one thunk per parameter. @parseParam@ (direct or
+--   worker over the last @Params@ field, the @pExtra@ list) is the
+--   harness API itself, hence exact. @maybe def read (lookup key
+--   pExtra)@ is accepted as @parseParam@-equivalent: @lookup@ is the
+--   same linear search, the missing-key arm is the same literal
+--   default, and @read@ agrees with @parseDec@ on every decimal the
+--   runner emits (optional @-@, ASCII digits, wrapping arithmetic);
+--   only the @ReadP@ machinery modules may head the @Just@-arm.
+--   Non-decimal overrides fail closed at runtime: the synthesized
+--   parser exits 1 while native dies, so the pairing check (exact
+--   stdout equality on both sides) can never pair them. The same
+--   argument covers the identity (@id@) readback for string
+--   parameters and the fused @maybe-eqString@ boolean test, which is
+--   decided for the missing-key arm. A @Just@-arm mentioning a key
+--   that is also an integer parameter refuses: the static choice
+--   would be wrong even for default argv.
+-- * Region: the seed lambda body is outlined to a fresh top-level
+--   kernel (@wasiOutlinedKernel@) over the unboxed integers the
+--   unboxing cases bind (parameters, then seed). Unboxing cases
+--   over known values become binders; variant selectors over known
+--   strings\/booleans take their arm; every other case branches
+--   transparently with binders unioned. The terminal @Solo#@
+--   return unwraps to the unboxed core. Outlining is pure float-out
+--   of a closed region: evaluation count and strictness are
+--   unchanged (arguments are strict @i64@ values; thunks are
+--   replicated exactly by the harness-equivalent parser), and every
+--   free name must be an outlined binder, a top-level value, or
+--   pure metadata -- harness code and void tokens refuse. Any
+--   analysis imprecision can only miss a pair, never forge one:
+--   the runner pairs byte-identical stdout on both seeds, and the
+--   kernel still lowers through the genuine 'MstgToWasmGc' pipeline,
+--   which refuses what it cannot compile.
+-- ---------------------------------------------------------------------------
 
 -- ---------------------------------------------------------------------------
 -- Note [WASI paired-CLI driver]
@@ -169,14 +226,19 @@ data IntExpr
   deriving (Eq, Show)
 
 -- | One paired-CLI driver: the benchmark name (sidecar header only),
--- the module-local first-order @Int@ kernel to call per seed, the
--- harness integer parameters (name plus literal default), and one
--- argument expression per kernel parameter.
+-- the outlined per-seed kernel ('psKernelBind', appended to the
+-- linked module before lowering) to call per seed, the harness
+-- integer parameters (name plus literal default), and one argument
+-- expression per kernel parameter. 'psKernel' names the outlined
+-- closure; 'psKernelBind' carries it. See Note [WASI paired-CLI
+-- entry shapes] for why the kernel is outlined from the seed region
+-- instead of reusing a surviving top-level worker.
 data PairedSpec = PairedSpec
   { psBench :: String
   , psKernel :: MstgIdent
   , psParams :: [(String, Integer)]
   , psArgs :: [IntExpr]
+  , psKernelBind :: MstgBind
   } deriving (Eq, Show)
 
 -- | Fail closed with the mandated WasmGC refusal prefix.
@@ -188,24 +250,137 @@ refuseWasi reason = Left ("refuse-wasmgc: wasi-driver: " ++ reason)
 -- ---------------------------------------------------------------------------
 
 -- | Analysis values: harness integer parameters, the per-iteration
--- seed, integer literals, resolved integer expressions, and known
+-- seed, integer literals, resolved integer expressions, known
 -- string literals (for statically-known selectors such as a
--- defaulted variant).
+-- defaulted variant), statically-known booleans (for fused
+-- variant tests), and opaque region-local values (kept verbatim in
+-- the outlined kernel; never floated to an argument).
 data Aval
   = AParam String
+  | AParams
   | ASeed
   | ALit Integer
   | AExpr IntExpr
   | AStr String
+  | ABool Bool
+  | AOpaque
   deriving (Eq, Show)
 
--- | The @BenchmarkHarness@ entry identity: module @BenchmarkHarness@,
--- the driver entry name. The harness ships with the suite (home
--- code, see the runner @--harness-dir@ wiring), so the module half
--- is exact; the unit half varies with the build and is ignored.
-isHarnessIdent :: String -> MstgIdent -> Bool
-isHarnessIdent name ident =
-  miName ident == name && miModule ident == Just "BenchmarkHarness"
+-- | The outlined kernel identity: a driver-local ident that cannot
+-- collide with producer binds (the producer never emits this
+-- module\/name pair).
+outlinedKernelIdent :: MstgIdent
+outlinedKernelIdent =
+  MstgIdent (Just "wasi") (Just "WasiDriver") "v" "wasiOutlinedKernel" Nothing Nothing
+
+-- | Decode the producer's hex-encoded string bytes ('StgToMstg'
+-- stores @MStringItem@ and @StringLit@ payloads as lowercase hex,
+-- two characters per byte). Benchmark names, keys, and defaults
+-- are ASCII, so byte-wise decoding is exact.
+decodeHexBytes :: String -> Either String String
+decodeHexBytes [] = Right []
+decodeHexBytes (h1 : h2 : rest) = do
+  b <- hexPair h1 h2
+  (toEnum b :) <$> decodeHexBytes rest
+decodeHexBytes [_] = refuseWasi "odd-length hex string"
+
+-- | One hex byte (two characters) to its value.
+hexPair :: Char -> Char -> Either String Int
+hexPair a b = case (hexVal a, hexVal b) of
+  (Just hi, Just lo) -> Right (hi * 16 + lo)
+  _ -> refuseWasi "non-hex string payload"
+
+-- | One hex digit to its value.
+hexVal :: Char -> Maybe Int
+hexVal c
+  | c >= '0' && c <= '9' = Just (fromEnum c - fromEnum '0')
+  | c >= 'a' && c <= 'f' = Just (fromEnum c - fromEnum 'a' + 10)
+  | c >= 'A' && c <= 'F' = Just (fromEnum c - fromEnum 'A' + 10)
+  | otherwise = Nothing
+
+-- | Resolve a static string argument: a literal, a top-level
+-- string item, or an @unpackCString#@ constant closure (with fuel
+-- against alias cycles).
+resolveString :: MstgModule -> MstgArg -> Either String String
+resolveString _linked (MLitArg (StringLit s)) = decodeHexBytes s
+resolveString linked (MVarArg v) = staticStringVar linked 64 v
+resolveString _ arg = refuseWasi ("not a static string argument: " ++ show arg)
+
+-- | Resolve a static string variable through string items and
+-- constant closures.
+staticStringVar :: MstgModule -> Int -> MstgIdent -> Either String String
+staticStringVar _ 0 v = refuseWasi ("not a static string: " ++ miName v)
+staticStringVar linked fuel v =
+  case [ s | MStringItem b s <- mstgItems linked, binderIdent b == v ] of
+    [s] -> decodeHexBytes s
+    _ -> case findBind linked v of
+      Right (_, MClosure _ _ _ [] body _ _) ->
+        staticStringExpr linked (fuel - 1) (stripCharge body)
+      Right (_, MThunk body) ->
+        staticStringExpr linked (fuel - 1) (stripCharge body)
+      Right (_, MSingleEntry body) ->
+        staticStringExpr linked (fuel - 1) (stripCharge body)
+      _ -> refuseWasi ("not a static string: " ++ miName v)
+
+-- | Resolve a static string expression.
+staticStringExpr :: MstgModule -> Int -> MstgExpr -> Either String String
+staticStringExpr _ _ (MLit (StringLit s)) = decodeHexBytes s
+staticStringExpr linked fuel (MVar v) = staticStringVar linked fuel v
+staticStringExpr linked fuel (MApp unpack [arg])
+  | isUnpackCString unpack = case arg of
+      MVarArg v -> staticStringVar linked (fuel - 1) v
+      MLitArg (StringLit s) -> Right s
+      _ -> refuseWasi "not a static string constant"
+staticStringExpr _ _ _ = refuseWasi "not a static string expression"
+
+-- | Resolve a static string on expression position (parameter
+-- defaults).
+resolveStaticExpr :: MstgModule -> MstgExpr -> Either String String
+resolveStaticExpr linked e = case stripCharge e of
+  MLit (StringLit s) -> decodeHexBytes s
+  MVar v -> staticStringVar linked 64 v
+  _ -> refuseWasi "not a static string default"
+
+-- | Resolve a static integer argument: a literal or an @I#@
+-- constant (through constant closures and thunks, with fuel).
+resolveIntArg :: MstgModule -> MstgArg -> Either String Integer
+resolveIntArg _linked (MLitArg (NumberLit _ text)) = parseDriverInt text
+resolveIntArg linked (MVarArg v) = resolveBoxedVar linked 64 v
+resolveIntArg _ _ = refuseWasi "not a static integer argument"
+
+-- | Resolve a boxed integer variable to its literal value.
+resolveBoxedVar :: MstgModule -> Int -> MstgIdent -> Either String Integer
+resolveBoxedVar _ 0 v = refuseWasi ("not a static integer: " ++ miName v)
+resolveBoxedVar linked fuel v = case findBind linked v of
+  Right (_, MConRhs _ con [MLitArg (NumberLit _ text)] _)
+    | isIHashCon con -> parseDriverInt text
+  Right (_, MClosure _ _ _ [] body _ _) ->
+    resolveBoxedExprFuel linked (fuel - 1) (stripCharge body)
+  Right (_, MThunk body) ->
+    resolveBoxedExprFuel linked (fuel - 1) (stripCharge body)
+  Right (_, MSingleEntry body) ->
+    resolveBoxedExprFuel linked (fuel - 1) (stripCharge body)
+  _ -> refuseWasi ("not a static integer: " ++ miName v)
+
+-- | Resolve a boxed integer expression to its literal value.
+resolveBoxedExpr :: MstgModule -> MstgExpr -> Either String Integer
+resolveBoxedExpr linked e = resolveBoxedExprFuel linked 64 (stripCharge e)
+
+-- | Fuelled worker behind 'resolveBoxedExpr'.
+resolveBoxedExprFuel :: MstgModule -> Int -> MstgExpr -> Either String Integer
+resolveBoxedExprFuel _ 0 _ = refuseWasi "not a static integer expression"
+resolveBoxedExprFuel linked fuel e = case e of
+  MLit (NumberLit _ text) -> parseDriverInt text
+  MVar v -> resolveBoxedVar linked (fuel - 1) v
+  MCon con [MLitArg (NumberLit _ text)]
+    | isIHashCon con -> parseDriverInt text
+  MCon con [MVarArg w]
+    | isIHashCon con -> resolveBoxedVar linked (fuel - 1) w
+  MAllocCon _ con [MLitArg (NumberLit _ text)]
+    | isIHashCon con -> parseDriverInt text
+  MAllocCon _ con [MVarArg w]
+    | isIHashCon con -> resolveBoxedVar linked (fuel - 1) w
+  _ -> refuseWasi "not a static integer expression"
 
 -- | Pure base integer operation identity (module half exact, unit
 -- half build-dependent): the small closed family the driver
@@ -226,82 +401,170 @@ findBind linked want =
     [] -> refuseWasi ("no such bind: " ++ miName want)
     _ -> refuseWasi ("ambiguous bind: " ++ miName want)
 
--- | Look up the string literal behind an argument: either a literal
--- argument or a variable bound by a top-level string item.
-resolveString :: MstgModule -> MstgArg -> Either String String
-resolveString _ (MLitArg (StringLit s)) = Right s
-resolveString linked (MVarArg v) =
-  case [ s | MStringItem b s <- mstgItems linked, binderIdent b == v ] of
-    [s] -> Right s
-    _ -> refuseWasi ("not a static string: " ++ miName v)
-resolveString _ arg = refuseWasi ("not a static string argument: " ++ show arg)
+-- | The driver entry family: @runBenchmark@ and its worker and
+-- specialization derivatives (@runBenchmark1@, @$wrunBenchmark@,
+-- ...). The harness ships with the suite, so the module half is
+-- exact; the name is infix-matched because MstgOpt specializes
+-- the entry (the observed post-opt forms are @runBenchmark1@ and
+-- @$wparseParam@).
+isHarnessDriver :: MstgIdent -> Bool
+isHarnessDriver ident =
+  miModule ident == Just "BenchmarkHarness"
+    && "runBenchmark" `isInfixOf` miName ident
+
+-- | The harness parameter reader family: @parseParam@ and its
+-- worker (@$wparseParam@, unboxed over the @pExtra@ list).
+isHarnessParse :: MstgIdent -> Bool
+isHarnessParse ident =
+  miModule ident == Just "BenchmarkHarness"
+    && "parseParam" `isInfixOf` miName ident
+
+-- | The top-level @IO@ runner wrapping every harness driver
+-- (@GHC.Internal.TopHandler.runMainIO1@, legacy @GHC.TopHandler@).
+isRunMainIO :: MstgIdent -> Bool
+isRunMainIO ident =
+  miName ident == "runMainIO1"
+    && miModule ident `elem` map Just ["GHC.Internal.TopHandler", "GHC.TopHandler"]
+
+-- | A void-passing argument: the @void#@ token or a void binder.
+-- Void formals carry no live value (see Note [Zero-width void
+-- binders in WasmGC] in 'MstgToWasmGc'); the names are the
+-- producer's own void vocabulary, never benchmark content.
+isVoidArg :: MstgArg -> Bool
+isVoidArg (MVarArg v) = miName v == "void#" || miName v == "void"
+isVoidArg _ = False
+
+-- | Drop trailing zero-width void formals from an entry closure
+-- binder list. Void formals in any other position refuse.
+dropVoidFormals :: [MstgBinder] -> Either String [MstgBinder]
+dropVoidFormals binders =
+  case span (not . null . binderReps) binders of
+    (live, trail)
+      | null live -> refuseWasi "entry closure takes no live argument"
+      | all (null . binderReps) trail -> Right live
+      | otherwise -> refuseWasi "non-trailing void formal"
+
+-- | Follow void-threading entry wrappers to the driver
+-- application. Post-opt entries are void closures delegating
+-- through @runMainIO1@ to the @runBenchmark1@ application; each
+-- hop must pass only void, and the loop is fuel-bounded. See
+-- Note [WASI paired-CLI entry shapes].
+resolveDriverApp :: MstgModule -> MstgIdent -> Either String (MstgIdent, [MstgArg])
+resolveDriverApp linked entry = go [] entry
+  where
+    go seen ident
+      | ident `elem` seen = refuseWasi "cyclic entry wrapper"
+      | otherwise = do
+          (_, rhs) <- findBind linked ident
+          case rhs of
+            MClosure _ _ _ [] body _ _ -> appBody (ident : seen) body
+            MClosure _ _ _ binders body _ _
+              | all (null . binderReps) binders -> appBody (ident : seen) body
+              | otherwise -> refuseWasi "entry is not a void closure"
+            _ -> refuseWasi "entry is not a nullary closure"
+    appBody seen body = case body of
+      MApp f args
+        | isHarnessDriver f -> Right (f, args)
+        | isRunMainIO f -> case args of
+            [MVarArg inner, voidArg] | isVoidArg voidArg -> go seen inner
+            _ -> refuseWasi "runMainIO wrapper is not a void application"
+        | all isVoidArg args -> go seen f
+      _ -> refuseWasi "entry is not a runBenchmark application"
 
 -- | Analyze a linked module's entry closure into a driver spec. The
--- entry must apply @BenchmarkHarness.runBenchmark@ to a benchmark
--- name and a @prepare@ closure; @prepare@ must take the harness
--- parameters and return a per-seed lambda applying one module-local
--- first-order integer kernel to pure integer argument expressions.
--- Every other shape refuses with @refuse-wasmgc:@.
+-- entry must reach a @BenchmarkHarness.runBenchmark*@ application
+-- (through void-threading wrappers and @runMainIO1@) over a
+-- benchmark name and a @prepare@ closure; @prepare@ takes the
+-- harness parameters and returns the per-seed region, which is
+-- outlined to a top-level kernel (see Note [WASI paired-CLI entry
+-- shapes]). Every other shape refuses with @refuse-wasmgc:@.
 analyzePairedDriver :: MstgModule -> String -> Either String PairedSpec
 analyzePairedDriver linked entryName = do
-  mainBind <- case [ rhs | MBindGroup _ binds <- mstgItems linked
-                        , MstgBind b rhs <- binds
-                        , miName (binderIdent b) == entryName
-                   ] of
-    [rhs] -> Right rhs
+  entryIdent <- case [ binderIdent b
+                     | MBindGroup _ binds <- mstgItems linked
+                     , MstgBind b _ <- binds
+                     , miName (binderIdent b) == entryName
+                     ] of
+    [ident] -> Right ident
     [] -> refuseWasi ("no entry bind: " ++ entryName)
     _ -> refuseWasi ("ambiguous entry bind: " ++ entryName)
-  mainBody <- case mainBind of
-    MClosure _ _ _ [] body _ _ -> Right body
-    _ -> refuseWasi "entry is not a nullary closure"
-  (bench, prepIdent) <- case mainBody of
-    MApp f [nameArg, prepArg] | isHarnessIdent "runBenchmark" f -> do
-      s <- resolveString linked nameArg
-      p <- case prepArg of
-        MVarArg v -> Right v
-        _ -> refuseWasi "runBenchmark prepare is not a variable"
-      Right (s, p)
-    _ -> refuseWasi "entry is not a runBenchmark application"
+  (_, args) <- resolveDriverApp linked entryIdent
+  (bench, prepIdent) <- case args of
+    nameArg : prepArg : rest
+      | all isVoidArg rest -> do
+          s <- resolveString linked nameArg
+          p <- case prepArg of
+            MVarArg v -> Right v
+            _ -> refuseWasi "runBenchmark prepare is not a variable"
+          Right (s, p)
+    _ -> refuseWasi "runBenchmark application has an unsupported shape"
   (_, prepRhs) <- findBind linked prepIdent
-  (paramsBinder, prepBody) <- case prepRhs of
-    MClosure _ _ _ [p] body _ _ -> Right (p, body)
-    _ -> refuseWasi "prepare is not a single-argument closure"
-  (spec, _) <- analyzePrepare linked bench prepIdent [(binderIdent paramsBinder, aParams)] prepBody
+  prepBinders <- case prepRhs of
+    MClosure _ _ _ binders body _ _ -> do
+      live <- dropVoidFormals binders
+      case live of
+        [p] -> Right (p, body)
+        _ -> refuseWasi "prepare is not a single-argument closure"
+    _ -> refuseWasi "prepare is not a closure"
+  let (paramsBinder, prepBody) = prepBinders
+  (spec, _) <- analyzePrepare linked bench prepIdent [(binderIdent paramsBinder, AParams)] prepBody
   Right spec
-  where
-    -- Marker value for the parameters record itself (never an
-    -- integer; only its projections resolve).
-    aParams = AStr "\0params\0"
 
 -- | Analysis environment: identifier assignments.
 type AEnv = [(MstgIdent, Aval)]
 
--- | Prepare-body walk: collect harness integer parameters from
--- @let@ bindings, then find the per-seed lambda. Returns the spec
--- plus the collected parameters.
+-- | Skip cost-center accounting (and source ticks): 'MChargeBytes'
+-- nodes carry no value and never affect the driver semantics.
+stripCharge :: MstgExpr -> MstgExpr
+stripCharge (MChargeBytes _ body) = stripCharge body
+stripCharge (MTick _ body) = stripCharge body
+stripCharge e = e
+
+-- | The @Solo#@ return constructor wrapping one @IO@ result value.
+isSoloCon :: MstgIdent -> Bool
+isSoloCon ident =
+  miName ident == "MkSolo#"
+    && miModule ident `elem` map Just ["GHC.Internal.Types", "GHC.Types"]
+
+-- | Prepare-body walk: collect harness parameters from @let@
+-- bindings, then outline the per-seed region to a top-level
+-- kernel. Returns the spec plus the collected parameters.
 analyzePrepare :: MstgModule -> String -> MstgIdent -> AEnv -> MstgExpr -> Either String (PairedSpec, [(String, Integer)])
-analyzePrepare linked bench prepIdent env expr = walk env [] expr
+analyzePrepare linked bench _prepIdent env expr = do
+  (params, eSeed, lamBody) <- walk env [] expr
+  (binders, argExprs, core) <- analyzeSeedRegion linked eSeed lamBody
+  let freeTop =
+        [ ident
+        | ident <- freeVarsExpr core
+        , ident `notElem` map binderIdent binders
+        ]
+      kbind =
+        MstgBind
+          (MstgBinder outlinedKernelIdent (concatMap binderReps binders) Nothing)
+          (MClosure "reentrant" "dont-care" freeTop binders core Nothing Nothing)
+  Right (PairedSpec bench outlinedKernelIdent params argExprs kbind, params)
   where
     -- MSTG is A-normal: the seed lambda is let-bound (or floated to
     -- top level), so the terminal expression is a variable or a
-    -- @pure@\/@return@-wrapping of one. Resolve the variable to its
-    -- single-argument closure -- first in the accumulated @let@
-    -- binds, then at top level -- and analyze the closure body.
-    walk e0 seen e = case e of
-      MLet False binds body -> do
+    -- @pure@\/@return@\/@Solo#@-wrapping of one. Resolve the
+    -- variable to its single-live-argument closure -- first in the
+    -- accumulated @let@ binds, then at top level.
+    walk e0 seen e = case stripCharge e of
+      MLet _ binds body -> do
         (params, e1) <- processBinds e0 binds
-        (spec, params') <- walk e1 (binds ++ seen) body
-        Right (spec, params ++ params')
-      MLetNoEscape False binds body -> do
+        (params', e2, lam) <- walk e1 (binds ++ seen) body
+        Right (params ++ params', e2, lam)
+      MLetNoEscape _ binds body -> do
         (params, e1) <- processBinds e0 binds
-        (spec, params') <- walk e1 (binds ++ seen) body
-        Right (spec, params ++ params')
-      MTick _ ticked -> walk e0 seen ticked
+        (params', e2, lam) <- walk e1 (binds ++ seen) body
+        Right (params ++ params', e2, lam)
       MVar v -> finishSeed e0 seen v
       MApp f [MVarArg v]
         | miName f `elem` ["pure", "return", "returnIO"] ->
             finishSeed e0 seen v
       MCon _ [MVarArg v] -> finishSeed e0 seen v
+      MUnboxedReturn con [MVarArg v]
+        | isSoloCon con -> finishSeed e0 seen v
       _ -> refuseWasi "prepare body is not a supported driver shape"
     processBinds e0 [] = Right ([], e0)
     processBinds e0 (MstgBind b rhs : rest) = do
@@ -310,15 +573,22 @@ analyzePrepare linked bench prepIdent env expr = walk env [] expr
       Right (maybe params (: params) param, e1)
     finishSeed e0 seen v =
       case [ (s, lamBody)
-           | MstgBind b (MClosure _ _ _ [s] lamBody _ _) <- seen
+           | MstgBind b (MClosure _ _ _ binders lamBody _ _) <- seen
            , binderIdent b == v
+           , [s] <- [seedLive binders]
            ] of
-        [(s, lamBody)] ->
-          analyzeSeedLam linked bench prepIdent ((binderIdent s, ASeed) : e0) [] lamBody
+        [(s, lamBody)] -> Right ([], (binderIdent s, ASeed) : e0, lamBody)
         _ -> case findBind linked v of
-          Right (_, MClosure _ _ _ [s] lamBody _ _) ->
-            analyzeSeedLam linked bench prepIdent ((binderIdent s, ASeed) : e0) [] lamBody
+          Right (_, MClosure _ _ _ binders lamBody _ _) ->
+            case seedLive binders of
+              [s] -> Right ([], (binderIdent s, ASeed) : e0, lamBody)
+              _ -> refuseWasi ("seed lambda is not a single-live-argument closure: " ++ miName v)
           _ -> refuseWasi ("seed lambda is not a bound single-argument closure: " ++ miName v)
+    -- Exactly one live binder with void trailing it; anything else
+    -- is not the per-seed function.
+    seedLive binders = case span (not . null . binderReps) binders of
+      ([s], trail) | all (null . binderReps) trail -> [s]
+      _ -> []
 
 -- | One prepare-level @let@ binding: a harness integer parameter,
 -- a pure integer temporary, or a floated seed lambda (recorded for
@@ -329,94 +599,442 @@ analyzeBind linked env binder rhs = case rhs of
   -- @parseParam@ parameter shape lives under @MThunk@ (and, after
   -- MSTG optimization, under a nullary closure or single-entry
   -- RHS). Anything else pure falls through to 'analyzePure'.
-  MThunk body -> bindBody body
-  MClosure _ _ _ [] body _ _ -> bindBody body
-  MSingleEntry body -> bindBody body
-  MClosure _ _ _ [_] _ _ _ ->
+  MThunk body -> bindBody (stripCharge body)
+  MClosure _ _ _ [] body _ _ -> bindBody (stripCharge body)
+  MSingleEntry body -> bindBody (stripCharge body)
+  MClosure _ _ _ (_ : _) _ _ _ ->
     -- A floated function (such as the seed lambda itself): the
     -- terminal resolution looks it up by name.
     Right (Nothing, AStr "\0function\0")
   _ -> refuseWasi ("unsupported prepare binding: " ++ miName (binderIdent binder))
   where
     bindBody body = case body of
-      MApp f [keyArg, MLitArg (NumberLit defText _)]
-        | isHarnessIdent "parseParam" f -> do
+      -- Post-opt @Params@-record case holding every extraction.
+      MCase (MVar pv) _ (MAlgAlt _) [MstgAlt (MDataAlt con) fields inner]
+        | isParamsCon con
+        , lookup pv env == Just AParams ->
+            analyzeParamCase linked env binder fields inner
+      -- Pre-opt direct @parseParam@ application over the record.
+      MApp f [pArg, keyArg, defArg]
+        | isHarnessParse f
+        , isParamsVar pArg -> do
             key <- resolveString linked keyArg
-            def <- parseDriverInt defText
+            def <- resolveIntArg linked defArg
             Right (Just (key, def), AParam key)
       _ -> do
         aval <- analyzePure linked env body
         Right (Nothing, aval)
+    isParamsVar (MVarArg v) = lookup v env == Just AParams
+    isParamsVar _ = False
 
--- | Per-seed lambda analysis: @let@ temporaries, then one
--- application of a module-local first-order integer kernel. String
--- selectors over statically-known literals (a defaulted variant)
--- resolve to the matching arm; anything else refuses.
-analyzeSeedLam :: MstgModule -> String -> MstgIdent -> AEnv -> [(String, Integer)] -> MstgExpr -> Either String (PairedSpec, [(String, Integer)])
-analyzeSeedLam linked bench prepIdent env params expr = case expr of
-  MLet False binds body -> do
-    env' <- extendBinds env binds
-    analyzeSeedLam linked bench prepIdent env' params body
-  MLetNoEscape False binds body -> do
-    env' <- extendBinds env binds
-    analyzeSeedLam linked bench prepIdent env' params body
-  MTick _ e -> analyzeSeedLam linked bench prepIdent env params e
-  MApp kernel args -> finishKernel kernel args
-  MCase scrut caseBinder _ alts -> case staticString scrut of
-    Just choice -> case pickAlt choice alts of
-      Just (altBinders, altBody) -> do
-        scrutAval <- analyzePure linked env scrut
-        let env' = [(binderIdent b, scrutAval) | b <- altBinders]
-              ++ [(binderIdent caseBinder, scrutAval)] ++ env
-        analyzeSeedLam linked bench prepIdent env' params altBody
-      Nothing -> refuseWasi "no matching string arm in driver case"
-    Nothing -> refuseWasi "non-static case in driver lambda"
-  _ -> refuseWasi "seed lambda is not a kernel application"
+-- | The @BenchmarkHarness.Params@ record constructor.
+isParamsCon :: MstgIdent -> Bool
+isParamsCon con =
+  miName con == "Params" && miModule con == Just "BenchmarkHarness"
+
+-- | The unboxed @Int#@ constructor.
+isIHashCon :: MstgIdent -> Bool
+isIHashCon con =
+  miName con == "I#" && miModule con `elem` map Just ["GHC.Internal.Types", "GHC.Types"]
+
+-- | Boolean constructors.
+isTrueCon, isFalseCon :: MstgIdent -> Bool
+isTrueCon con =
+  miName con == "True" && miModule con `elem` map Just ["GHC.Internal.Types", "GHC.Types"]
+isFalseCon con =
+  miName con == "False" && miModule con `elem` map Just ["GHC.Internal.Types", "GHC.Types"]
+
+-- | The boolean type discriminant.
+isBoolTy :: MstgIdent -> Bool
+isBoolTy ty = miName ty == "Bool"
+
+-- | String equality used by fused variant tests.
+isEqString :: MstgIdent -> Bool
+isEqString ident =
+  miName ident == "eqString"
+    && miModule ident `elem` map Just ["GHC.Internal.Base", "GHC.Base", "Prelude"]
+
+-- | The list @lookup@ used by @maybe-lookup-pExtra@ parameters.
+isLookupFun :: MstgIdent -> Bool
+isLookupFun ident =
+  miName ident == "lookup"
+    && miModule ident `elem` map Just ["GHC.Internal.List", "GHC.List", "Data.List", "Prelude"]
+
+-- | The @unpackCString#@ string constant loader.
+isUnpackCString :: MstgIdent -> Bool
+isUnpackCString ident =
+  miName ident == "unpackCString#"
+    && miModule ident `elem` map Just ["GHC.Internal.CString", "GHC.CString"]
+
+-- | Modules implementing @read :: String -> Int@ (the @ReadP@
+-- pipeline @read@ specializes to). Only these modules may head a
+-- @Just@-arm for the @maybe-read-lookup-pExtra@ substitution (see
+-- Note [WASI paired-CLI entry shapes]).
+isReadMachinery :: MstgIdent -> Bool
+isReadMachinery ident =
+  miModule ident `elem` map Just
+    [ "GHC.Internal.Text.Read"
+    , "GHC.Internal.Text.ParserCombinators.ReadP"
+    , "GHC.Internal.Read"
+    , "GHC.Read"
+    , "Text.Read"
+    ]
+
+-- | Analyze one @Params@-record case: the last field is the
+-- @pExtra@ association list, and the body extracts one parameter
+-- from it. Integer parameters come from @parseParam@ (direct or
+-- worker) or @maybe-read-lookup-pExtra@; string parameters come
+-- from @maybe-lookup-pExtra@ with the identity readback; boolean
+-- parameters come from the fused @maybe-eqString@ test. See Note
+-- [WASI paired-CLI entry shapes].
+analyzeParamCase :: MstgModule -> AEnv -> MstgBinder -> [MstgBinder] -> MstgExpr -> Either String (Maybe (String, Integer), Aval)
+analyzeParamCase linked env _binder fields inner = case fields of
+  [] -> refuseWasi "parameter record case binds no fields"
+  _ -> do
+    let extra = binderIdent (last fields)
+    case stripCharge inner of
+      -- Unboxed worker result, reboxed: the transparent rebox of
+      -- the case binder is required, so the thunk's value is
+      -- exactly the extraction.
+      MCase ext caseBinder (MPrimAlt _) [MstgAlt MDefaultAlt [] (MAllocCon _ con [MVarArg w])]
+        | isIHashCon con
+        , binderIdent caseBinder == w -> do
+            (key, def) <- parseOverExtra extra ext
+            Right (Just (key, def), AParam key)
+      -- Boxed @Maybe@ case: @maybe-lookup-pExtra@.
+      MCase (MApp lk lkArgs) _ _ alts
+        | Just keyArg <- matchLookup extra lk lkArgs -> maybeParam keyArg alts
+      -- Boxed direct extraction through a transparent rebox.
+      MCase ext caseBinder _ [MstgAlt MDefaultAlt [] body]
+        | isTransparentRebox caseBinder body -> do
+            (key, def) <- parseOverExtra extra ext
+            Right (Just (key, def), AParam key)
+      _ -> refuseWasi "unsupported parameter extraction: params-case"
   where
-    extendBinds e0 [] = Right e0
-    extendBinds e0 (MstgBind b rhs : rest) = do
-      (_, aval) <- analyzeBind linked e0 b rhs
-      extendBinds ((binderIdent b, aval) : e0) rest
-    staticString (MVar v) = case lookup v env of
+    isTransparentRebox cb (MAllocCon _ con [MVarArg w]) =
+      isIHashCon con && w == binderIdent cb
+    isTransparentRebox cb (MCon con [MVarArg w]) =
+      isIHashCon con && w == binderIdent cb
+    isTransparentRebox cb (MVar w) = w == binderIdent cb
+    isTransparentRebox _ _ = False
+    -- @parseParam@ (direct or worker) over the @pExtra@ field.
+    parseOverExtra extra ext = case ext of
+      MApp f [MVarArg ev, keyArg, defArg]
+        | isHarnessParse f, ev == extra -> do
+            key <- resolveString linked keyArg
+            def <- resolveIntArg linked defArg
+            Right (key, def)
+      MApp f [MVarArg pv, keyArg, defArg]
+        | isHarnessParse f, lookup pv env == Just AParams -> do
+            key <- resolveString linked keyArg
+            def <- resolveIntArg linked defArg
+            Right (key, def)
+      _ -> refuseWasi "unsupported parameter extraction: parse-over-extra"
+    -- @maybe def read (lookup key pExtra)@ (integer) or
+    -- @maybe def id (lookup key pExtra)@ (string) or the fused
+    -- boolean form @maybe b (== lit) (lookup key pExtra)@.
+    maybeParam keyArg alts = do
+      key <- resolveString linked keyArg
+      (nothingBody, justBinder, justBody) <- case findArms alts of
+        Just arms -> Right arms
+        Nothing -> refuseWasi "maybe case is not Nothing/Just"
+      intDef <- resolveBoxedExpr linked nothingBody
+      case justBody of
+        -- Identity readback: a string parameter.
+        MVar s | s == justBinder -> do
+          defStr <- resolveStaticExpr linked nothingBody
+          Right (Nothing, AStr defStr)
+        -- @read@ readback: an integer parameter.
+        _ | mentions justBinder justBody && anyRead justBody ->
+          Right (Just (key, intDef), AParam key)
+        -- Fused boolean test: statically the missing-key arm. The
+        -- runtime argv guard (string extras exit 1, integer
+        -- parameters are never string-tested here) keeps this
+        -- sound; see Note [WASI paired-CLI entry shapes].
+        _ | key `notElem` intParamNames -> do
+          b <- maybeBool nothingBody
+          Right (Nothing, ABool b)
+        _ -> refuseWasi "unsupported maybe readback"
+    maybeBool body = case boolConstOf body of
+      Just b -> Right b
+      Nothing -> refuseWasi "maybe boolean arm is not a boolean constant"
+    intParamNames = [s | (_, AParam s) <- env]
+    findArms alts = do
+      (nBinders, nBody) <- findDataArm "Nothing" alts
+      (jBinders, jBody) <- findDataArm "Just" alts
+      case (nBinders, jBinders) of
+        ([], [sb]) -> Just (nBody, binderIdent sb, jBody)
+        _ -> Nothing
+    mentions s e = s `elem` freeVarsExpr e
+    anyRead e = any isReadMachinery (appsOf e)
+
+-- | Find a @MDataAlt@ arm by constructor name.
+findDataArm :: String -> [MstgAlt] -> Maybe ([MstgBinder], MstgExpr)
+findDataArm name alts =
+  case [ (bs, body) | MstgAlt (MDataAlt con) bs body <- alts, miName con == name ] of
+    [(bs, body)] -> Just (bs, body)
+    _ -> Nothing
+
+-- | Match @lookup eq key pExtra@ over the @pExtra@ field carrier.
+matchLookup :: MstgIdent -> MstgIdent -> [MstgArg] -> Maybe MstgArg
+matchLookup extra f args
+  | isLookupFun f
+  , [_, keyArg, MVarArg ev] <- args
+  , ev == extra = Just keyArg
+  | otherwise = Nothing
+
+-- | Every application head in an expression (for read-machinery
+-- recognition).
+appsOf :: MstgExpr -> [MstgIdent]
+appsOf e = case e of
+  MApp f _ -> [f]
+  MVar _ -> []
+  MLit _ -> []
+  MCon c _ -> [c]
+  MOp _ _ _ _ -> []
+  MCase s _ _ alts -> appsOf s ++ concatMap altApps alts
+  MLet _ bs b -> concatMap bindApps bs ++ appsOf b
+  MLetNoEscape _ bs b -> concatMap bindApps bs ++ appsOf b
+  MTick _ x -> appsOf x
+  MDirectCall f _ _ -> [f]
+  MPureRecCall f _ _ _ -> [f]
+  MUnboxedReturn c _ -> [c]
+  MAllocCon _ c _ -> [c]
+  MAllocSelector _ c _ -> [c]
+  MSpeculativeEval _ x y -> appsOf x ++ appsOf y
+  MRegionVirtualCon c _ -> [c]
+  MTmcLoop _ _ _ c _ _ -> [c]
+  MManagedSlice _ _ _ -> []
+  MSimdCountedLoop _ _ _ b -> appsOf b
+  MMakeHaskellWeak _ _ _ -> []
+  MChargeBytes _ x -> appsOf x
+  where
+    altApps (MstgAlt _ _ b) = appsOf b
+    bindApps (MstgBind _ r) = rhsAppsOf r
+    rhsAppsOf (MClosure _ _ _ _ b _ _) = appsOf b
+    rhsAppsOf (MConRhs _ c _ _) = [c]
+    rhsAppsOf (MThunk x) = appsOf x
+    rhsAppsOf (MSingleEntry x) = appsOf x
+    rhsAppsOf (MSelector _ f _) = [f]
+
+-- | Evaluate a boolean constant expression.
+boolConstOf :: MstgExpr -> Maybe Bool
+boolConstOf e = case stripCharge e of
+  MAllocCon _ con [] | isTrueCon con -> Just True
+  MAllocCon _ con [] | isFalseCon con -> Just False
+  MCon con [] | isTrueCon con -> Just True
+  MCon con [] | isFalseCon con -> Just False
+  _ -> Nothing
+
+-- | Outline the per-seed region to a kernel body. The descent
+-- strips unboxing cases over known integers (parameters and seed)
+-- into kernel binders, statically resolves variant selectors over
+-- known strings and booleans, and keeps every other computation
+-- verbatim in the region. Returns the kernel binders (with their
+-- argument expressions, outside-in) and the outlined body. String
+-- selectors over statically-known literals (a defaulted variant)
+-- and fused boolean tests resolve to the matching arm; anything
+-- else refuses. See Note [WASI paired-CLI entry shapes].
+analyzeSeedRegion :: MstgModule -> AEnv -> MstgExpr -> Either String ([MstgBinder], [IntExpr], MstgExpr)
+analyzeSeedRegion linked env regionBody = do
+  (pairs, core) <- go env [] regionBody
+  let (binders, argExprs) = unzip pairs
+      bound = map binderIdent binders
+  mapM_ (quarantine bound) (freeVarsExpr core)
+  Right (binders, argExprs, core)
+  where
+    topBound =
+      [ binderIdent b | MBindGroup _ bs <- mstgItems linked, MstgBind b _ <- bs ]
+    topStrings =
+      [ binderIdent b | MStringItem b _ <- mstgItems linked ]
+    -- Every free name in the outlined body must be an outlined
+    -- binder, a top-level value, or pure metadata. Harness glue
+    -- (@BenchmarkHarness@) and void tokens never leak into the
+    -- kernel: the former would smuggle @IO@ into the pure region,
+    -- the latter has no @i64@ value.
+    quarantine bound ident
+      | ident `elem` bound = Right ()
+      | miModule ident == Just "BenchmarkHarness" =
+          refuseWasi ("harness code leaks into outlined kernel: " ++ miName ident)
+      | miName ident == "void#" || miName ident == "void" =
+          refuseWasi "void value leaks into outlined kernel"
+      | ident `elem` topBound = Right ()
+      | ident `elem` topStrings = Right ()
+      | miNamespace ident /= "v" = Right ()
+      | otherwise = refuseWasi ("unresolved kernel reference: " ++ miName ident)
+    go :: AEnv -> [(MstgIdent, MstgRhs)] -> MstgExpr -> Either String ([(MstgBinder, IntExpr)], MstgExpr)
+    go e rhsMap expr = case stripCharge expr of
+      -- Strip unboxing cases over known integers into binders.
+      MCase (MVar v) cb (MAlgAlt _) [MstgAlt (MDataAlt con) [xb] armBody]
+        | isIHashCon con
+        , Just ix <- lookup v e >>= avalIntExpr -> do
+            (rest, core) <- go ((binderIdent xb, intExprAval ix) : (binderIdent cb, intExprAval ix) : e)
+                                rhsMap armBody
+            Right ((xb, ix) : rest, core)
+      -- Static string selector (an un-fused variant).
+      MCase scrut cb _ alts
+        | Just choice <- staticStringOf e scrut ->
+            case pickAlt choice alts of
+              Just (bs, armBody) -> do
+                let e' = [(binderIdent b, AStr choice) | b <- bs]
+                      ++ [(binderIdent cb, AStr choice)] ++ e
+                go e' rhsMap armBody
+              Nothing -> refuseWasi "no matching string arm in driver case"
+      -- Static boolean selector (a fused variant test).
+      MCase scrut cb (MAlgAlt bt) alts
+        | isBoolTy bt
+        , Just boolVal <- evalStaticBool e scrut ->
+            case pickBoolArm boolVal alts of
+              Just (bs, armBody) -> do
+                let e' = [(binderIdent ab, ABool boolVal) | ab <- bs]
+                      ++ [(binderIdent cb, ABool boolVal)] ++ e
+                go e' rhsMap armBody
+              Nothing -> refuseWasi "no matching boolean arm in driver case"
+      -- Transparent case: outline every arm, union the binders.
+      MCase scrut cb ty alts -> do
+        arms <- mapM (goArm e rhsMap cb) alts
+        let (bss, bodies) = unzip arms
+        out <- unionBinders (concat bss)
+        Right (out, MCase scrut cb ty (zipWith setArm alts bodies))
+      MLet f binds coreBody -> do
+        e' <- extendSeedBinds e binds
+        let rhsMap' = [(binderIdent b, rhs) | MstgBind b rhs <- binds] ++ rhsMap
+        (rest, core) <- go e' rhsMap' coreBody
+        Right (rest, MLet f binds core)
+      MLetNoEscape f binds coreBody -> do
+        e' <- extendSeedBinds e binds
+        let rhsMap' = [(binderIdent b, rhs) | MstgBind b rhs <- binds] ++ rhsMap
+        (rest, core) <- go e' rhsMap' coreBody
+        Right (rest, MLetNoEscape f binds core)
+      MUnboxedReturn con [MVarArg r]
+        | isSoloCon con -> do
+            core <- stripSolo rhsMap e r
+            Right ([], core)
+      MVar v -> Right ([], MVar v)
+      _ -> refuseWasi "seed region does not end in a supported terminal"
+    goArm e rhsMap cb (MstgAlt _con bs armBody) = do
+      let e' = [(binderIdent b, AOpaque) | b <- bs] ++ [(binderIdent cb, AOpaque)] ++ e
+      (bsOut, core) <- go e' rhsMap armBody
+      Right (bsOut, core)
+    setArm (MstgAlt con bs _) core = MstgAlt con bs core
+    -- Union binder sets across transparent arms. Duplicate binders
+    -- must agree; anything else is a divergent region.
+    unionBinders pairs = unionDedup [] pairs
+      where
+        unionDedup _ [] = Right []
+        unionDedup seen ((b, ix) : rest) = case lookup (binderIdent b) seen of
+          Just ix'
+            | ix' == ix -> unionDedup seen rest
+            | otherwise -> refuseWasi ("divergent region binder: " ++ miName (binderIdent b))
+          Nothing -> do
+            tailOut <- unionDedup ((binderIdent b, ix) : seen) rest
+            Right ((b, ix) : tailOut)
+    staticStringOf e (MVar v) = case lookup v e of
       Just (AStr s) -> Just s
       _ -> Nothing
-    staticString _ = Nothing
+    staticStringOf _ _ = Nothing
     pickAlt _ [] = Nothing
-    pickAlt choice (MstgAlt (MLitAlt (StringLit s)) binders body : _)
-      | s == choice = Just (binders, body)
-    pickAlt _ (MstgAlt MDefaultAlt binders body : _) = Just (binders, body)
+    pickAlt choice (MstgAlt (MLitAlt (StringLit s)) bs body : _)
+      | s == choice = Just (bs, body)
+    pickAlt _ (MstgAlt MDefaultAlt bs body : _) = Just (bs, body)
     pickAlt choice (_ : rest) = pickAlt choice rest
-    finishKernel kernel args = do
-      (_, kernelRhs) <- findBind linked kernel
-      kernelBinders <- case kernelRhs of
-        MClosure _ _ _ binders _ _ _ -> Right binders
-        _ -> refuseWasi ("kernel is not a closure: " ++ miName kernel)
-      if kernel == prepIdent
-        then refuseWasi "kernel is the prepare closure itself"
-        else Right ()
-      mapM_ requireIntRep kernelBinders
-      if length args /= length kernelBinders
-        then refuseWasi "kernel arity mismatch"
-        else Right ()
-      argExprs <- mapM (analyzeKernelArg env) args
-      Right (PairedSpec bench kernel params argExprs, params)
-    requireIntRep b = case binderReps b of
-      [MstgRep "int"] -> Right ()
-      reps -> refuseWasi ("kernel binder is not Int: " ++ show reps)
-    analyzeKernelArg e (MVarArg v) = case lookup v e of
-      Just (AParam name) -> Right (IEParam name)
-      Just ASeed -> Right IESeed
-      Just (ALit n) -> Right (IELit n)
-      Just (AExpr x) -> Right x
-      _ -> refuseWasi ("unresolved kernel argument: " ++ miName v)
-    analyzeKernelArg _ (MLitArg (NumberLit text _)) = IELit <$> parseDriverInt text
-    analyzeKernelArg _ _ = refuseWasi "non-integer kernel argument"
+    pickBoolArm True alts = pickBool True alts
+    pickBoolArm False alts = pickBool False alts
+    pickBool want alts =
+      case [ (bs, body) | MstgAlt (MDataAlt con) bs body <- alts, isWanted con ] of
+        [(bs, body)] -> Just (bs, body)
+        _ -> case [ (bs, body) | MstgAlt MDefaultAlt bs body <- alts ] of
+          [(bs, body)] -> Just (bs, body)
+          _ -> Nothing
+      where
+        isWanted con
+          | want = isTrueCon con
+          | otherwise = isFalseCon con
+    -- Statically evaluate a fused variant test: @eqString@ over
+    -- known strings, a known boolean, or a boolean constant.
+    evalStaticBool e scrut = case stripCharge scrut of
+      MVar v -> case lookup v e of
+        Just (ABool b) -> Just b
+        _ -> Nothing
+      MApp eq [a, b] | isEqString eq -> do
+        sa <- staticArgOf e a
+        sb <- staticArgOf e b
+        Just (sa == sb)
+      MAllocCon _ con [] | isTrueCon con -> Just True
+      MAllocCon _ con [] | isFalseCon con -> Just False
+      MCon con [] | isTrueCon con -> Just True
+      MCon con [] | isFalseCon con -> Just False
+      _ -> Nothing
+    staticArgOf e (MVarArg v) = case lookup v e of
+      Just (AStr s) -> Just s
+      _ -> Nothing
+    staticArgOf _ (MLitArg (StringLit s)) = Just s
+    staticArgOf _ _ = Nothing
+    -- Resolve the @Solo#@-wrapped result to the unboxed core:
+    -- through a transparent rebox let, a stripped variable, or a
+    -- top-level constant.
+    stripSolo rhsMap e r = case lookup r rhsMap of
+      Just (MConRhs _ con [arg] _) | isIHashCon con -> argCore arg
+      Just _ -> refuseWasi "seed region does not return an unboxed integer"
+      Nothing -> case lookup r e of
+        Just aval | Just _ <- avalIntExpr aval -> Right (MVar r)
+        _ -> case findBind linked r of
+          Right _ -> Right (MVar r)
+          _ -> refuseWasi ("seed region returns an unresolvable value: " ++ miName r)
+      where
+        argCore (MVarArg w) = Right (MVar w)
+        argCore (MLitArg lit) = Right (MLit lit)
+    -- Region lets: pass known values through, keep everything else
+    -- verbatim (the lowering pass, not the analysis, decides what
+    -- compiles).
+    extendSeedBinds e0 [] = Right e0
+    extendSeedBinds e0 (MstgBind b rhs : rest) = do
+      aval <- seedBindAval e0 b rhs
+      extendSeedBinds ((binderIdent b, aval) : e0) rest
+    seedBindAval e _b rhs = case rhs of
+      MThunk body -> exprAval (stripCharge body)
+      MClosure _ _ _ [] body _ _ -> exprAval (stripCharge body)
+      MSingleEntry body -> exprAval (stripCharge body)
+      MClosure _ _ _ (_ : _) _ _ _ -> Right AOpaque
+      MConRhs _ con [arg] _ | isIHashCon con -> argAval arg
+      MConRhs _ con [] _ | isTrueCon con -> Right (ABool True)
+      MConRhs _ con [] _ | isFalseCon con -> Right (ABool False)
+      MSelector _ _ _ -> Right AOpaque
+      _ -> Right AOpaque
+      where
+        argAval (MVarArg v) = Right (case lookup v e of
+          Just aval -> aval
+          Nothing -> AOpaque)
+        argAval (MLitArg (NumberLit _ text)) = Right (case parseDriverInt text of
+          Right n -> ALit n
+          Left _ -> AOpaque)
+        argAval _ = Right AOpaque
+        exprAval ex = case ex of
+          MVar v -> Right (case lookup v e of
+            Just aval -> aval
+            Nothing -> AOpaque)
+          MLit (NumberLit _ text) -> Right (case parseDriverInt text of
+            Right n -> ALit n
+            Left _ -> AOpaque)
+          MLit (StringLit s) -> Right (AStr s)
+          MCon con [arg] | isIHashCon con -> argAval arg
+          MAllocCon _ con [arg] | isIHashCon con -> argAval arg
+          _ -> Right AOpaque
+    avalIntExpr (AParam name) = Just (IEParam name)
+    avalIntExpr ASeed = Just IESeed
+    avalIntExpr (ALit n) = Just (IELit n)
+    avalIntExpr (AExpr x) = Just x
+    avalIntExpr _ = Nothing
+    intExprAval (IELit n) = ALit n
+    intExprAval (IEParam name) = AParam name
+    intExprAval IESeed = ASeed
+    intExprAval x = AExpr x
 
 -- | Pure integer expression analysis: literals, variables,
 -- machine primops, and the small closed family of base integer
 -- operations. Constructor wrapping (@I#@) is transparent.
 analyzePure :: MstgModule -> AEnv -> MstgExpr -> Either String Aval
-analyzePure linked env expr = case expr of
+analyzePure linked env expr = case stripCharge expr of
   MVar v -> case lookup v env of
     Just aval -> Right aval
     Nothing -> resolveTopConst linked v
@@ -432,6 +1050,8 @@ analyzePure linked env expr = case expr of
         Right (AExpr (IEDivMod kind ex ey))
   MCon con [x]
     | miName con == "I#" -> analyzePure linked env (argToExpr x)
+  MAllocCon _ con [x]
+    | isIHashCon con -> analyzePure linked env (argToExpr x)
   MCase scrut caseBinder _ [MstgAlt (MDataAlt con) [xb] body]
     | miName con == "I#" -> do
         scrutAval <- analyzePure linked env scrut
@@ -1022,7 +1642,9 @@ emitTokCode lk ptrCode lenCode =
 -- parameters, then unknown @--key value@ pairs (a decimal value is
 -- ignored, anything else exits 1: string extras can never silently
 -- diverge from native). Bare tokens are ignored like the harness
--- warning path.
+-- warning path. A single leading @--@ (the @wasmtime run@
+-- separator passthrough) is dropped without consuming a pair, so
+-- the walk parses the same logical argv the native side saw.
 mkWalk :: Link -> PairedSpec -> [Instr]
 mkWalk lk spec =
   [i32c 0, I_LocalSet lJ]
@@ -1048,14 +1670,36 @@ mkWalk lk spec =
        ]
   where
     dispatch s =
-      flagArm "--warmup" (withNext (storeParsed lk bW))
-      ( flagArm "--iterations" (withNext (storeParsed lk bN))
-        ( flagArm "--seed" (withNext (storeParsed lk bS))
-          ( flagArm "--metrics-out" (withNext [])
-            (paramsArm (psParams s) (unknownArm))
-          )
-        )
-      )
+      -- A lone @--@ in first-token position is the @wasmtime run@
+      -- separator passed through into guest argv: drop exactly that
+      -- token so the walk parses the same logical argv the native
+      -- side saw (whose @getArgs@ never contains it). Pair-consuming
+      -- it like a harness unknown flag would swallow the following
+      -- real flag (observed live: @--warmup@ lost, @W@ stuck at the
+      -- default 5, seed schedule shifted, stdout mismatch at equal
+      -- length). A lone @--@ anywhere else keeps the harness
+      -- unknown-flag pair discipline, exactly like
+      -- 'BenchmarkHarness.parseArgs'.
+      matchLit (ascii "--")
+      ++ [ I_If BT_Empty sepArm
+             ( flagArm "--warmup" (withNext (storeParsed lk bW))
+             ( flagArm "--iterations" (withNext (storeParsed lk bN))
+               ( flagArm "--seed" (withNext (storeParsed lk bS))
+                 ( flagArm "--metrics-out" (withNext [])
+                   (paramsArm (psParams s) (unknownArm))
+                 )
+               )
+             )
+           )
+           ]
+    -- Leading-separator drop: token index 0 alone is skipped; any
+    -- other lone @--@ consumes its pair into the void.
+    sepArm =
+      [ I_LocalGet lJ, I_I32Eqz
+      , I_If BT_Empty
+          [I_LocalGet lJ, i32c 1, I_I32Add, I_LocalSet lJ]
+          (withNext [])
+      ]
     flagArm name action next =
       matchLit (ascii name)
       ++ [I_If BT_Empty action next]

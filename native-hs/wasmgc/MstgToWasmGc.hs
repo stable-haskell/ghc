@@ -468,6 +468,14 @@ primSpec name = lookup name table
       , ("or#", i2 (binary (binI64 I_I64Or)))
       , ("xor#", i2 (binary (binI64 I_I64Xor)))
       , ("not#", i1 (unary notI64))
+      -- Pinned GHC 9.14 spells the @Int#@ bitwise operators with the
+      -- @I#@ infix (verified against @ghc-prim@: @andI# :: Int# ->
+      -- Int# -> Int#@, and likewise for @or@/@xor@/@not@). They share
+      -- the @Word#@ lane and instructions bit-for-bit.
+      , ("andI#", i2 (binary (binI64 I_I64And)))
+      , ("orI#", i2 (binary (binI64 I_I64Or)))
+      , ("xorI#", i2 (binary (binI64 I_I64Xor)))
+      , ("notI#", i1 (unary notI64))
       , ("uncheckedShiftL#", i2 (binary (binI64 I_I64Shl)))
       , ("uncheckedShiftRL#", i2 (binary (binI64 I_I64ShrU)))
       , ("eqWord#", i2 (binary (cmpI64 I_I64Eq)))
