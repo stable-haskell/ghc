@@ -5726,21 +5726,12 @@ def render_worktrees(ctx: dict) -> str:
                 prog = ""
         host_esc = _esc(h["host"])
         detail_esc = _esc(h.get("detail", ""))
-        hosts.append(
-            f"<tr data-remote-host=\"{host_esc}\">"
-            f"<td class=\"mono\">{host_esc}</td>"
-            f"<td><span class=\"remote-state-pill pill {pcls}\">"
-            f"<span class=\"dot {dot}\"></span>{state}</span></td>"
-            f"<td class=\"mono remote-detail\">{detail_esc}{prog}</td></tr>")
         cards.append(
             f"<div class=\"remote-card\" data-remote-host=\"{host_esc}\">"
             f"<span class=\"host mono\">{host_esc}</span>"
             f"<span class=\"remote-state-pill pill {pcls}\">"
             f"<span class=\"dot {dot}\"></span>{state}</span>"
-            f"<div class=\"remote-detail mono\">{detail_esc}</div></div>")
-    host_table = (
-        '<table><thead><tr><th>Remote Host</th><th>State</th><th>Detail</th></tr>'
-        "</thead><tbody>" + "".join(hosts) + "</tbody></table>")
+            f"<div class=\"remote-detail mono\">{detail_esc}{prog}</div></div>")
     host_cards = '<div class="remote-grid">' + "".join(cards) + "</div>"
     probed = "live probed" if ctx["remotes"]["probed"] else "cached snapshot"
     queue = ctx.get("queue") if isinstance(ctx, dict) else None
@@ -5748,7 +5739,7 @@ def render_worktrees(ctx: dict) -> str:
         queue if isinstance(queue, dict) else {})
     return (
         f'<h3 class="block">Remote Hosts &middot; {probed}</h3>{host_cards}'
-        f'{host_table}{queue_panel}'
+        f'{queue_panel}'
         f'<h3 class="block">Local Worktrees and Rolling Muse Queue</h3>{table}')
 
 
