@@ -1,6 +1,6 @@
 # GHC-JVM Project Dashboard
 
-HEAD `78d0d9a7e` - master - Generated 2026-11-29 04:53 UTC.
+HEAD `fd923ad18` - master - Generated 2026-11-29 04:58 UTC.
 
 Sibling views: `perf-dashboard.html`, `estimation-dashboard.html`, `testsuite-pixel-normal.html`, `PERF-DASHBOARD.md`, `FLAG-SPRAWL-AUDIT.md`.
 
@@ -10,11 +10,11 @@ Sibling views: `perf-dashboard.html`, `estimation-dashboard.html`, `testsuite-pi
 - Upstream testsuite: 5,729/7,776 stock-passing (73.7%) on normal (-O0)
 - Island consolidation: 228 -> 12 dirs (100.0% retired)
 - TODO: 147 / 183 (80.3% [x]); flags: 126 permanent, 258 slated for retirement
-- Fleet: 226 commits / 24h; 26 worktrees tracked
+- Fleet: 225 commits / 24h; 26 worktrees tracked
 
 ## Commit Velocity (Hourly)
 
-Last 24h: 226 commits; 7d: 1087; 14d: 1343; 28d: 1930; 56d: 5429; Since 2026-08-20: 7,962 commits; peak 203/hr at 2026-09-21T20.
+Last 24h: 225 commits; 7d: 1088; 14d: 1344; 28d: 1931; 56d: 5430; Since 2026-08-20: 7,963 commits; peak 203/hr at 2026-09-21T20.
 
 
 ## Tracks (Engine % | Prod ghc and Corpus %)
@@ -112,6 +112,7 @@ Capacity and priority: P0 unblockers: 0 slices (0 IN_FLIGHT, 0 READY_PARALLEL); 
 
 ## Recent master Landings
 
+- `fd923ad18` 2026-11-29 13:56 [PIXEL] dashboards: refresh all 7 cockpit tabs with Screenshot Mode blur toggle + clean upstream pixel matrix
 - `78d0d9a7e` 2026-11-29 13:52 [PIXEL] testsuite-pixel: Lane 67 archive legacy jvm-temurin/jvm-graal matrix runs off pixel page
 - `303898d0e` 2026-11-29 13:50 [GEN] dashboards: Lane 68 Screenshot Mode (Eye/Eye-Off CSS blur toggle across all 7 cockpit tabs)
 - `ac00d388a` 2026-11-29 13:31 [CONSOLIDATION] docs(reports): resync flag-sprawl registry after f0d68da03
@@ -147,7 +148,6 @@ Capacity and priority: P0 unblockers: 0 slices (0 IN_FLIGHT, 0 READY_PARALLEL); 
 - `f9fc056ea` 2026-11-29 08:27 [GEN] docs: apply Pass-3 source-truth audit revisions to GHC-NG manual
 - `8dd086a52` 2026-11-29 08:07 [GEN] docs: add 10-chapter GHC-NG technical manual dashboard and verifier
 - `2352864db` 2026-11-29 07:54 [PIXEL] Batch 74 Slot 5 (testsuite-pixel): identity-stable no-op opt passes for rts timeouts + '--' argv parity
-- `54458dce7` 2026-11-29 07:58 [PERF] Batch 75 Slot 2 (rem-p2-perf-sub2x): general Ratio/integerGcd fast paths + Intrinsics
 
 ## Dependency Graph
 
@@ -222,13 +222,13 @@ flowchart LR
 
 ## Estimated Timeline (Gantt)
 
-Est. makespan: 3.3h (done ~2026-11-29 08:13 UTC); total work: 9.4h; effective parallelism: 2.8x; model: 6 Local L/M, 1 Build Lock, 2 Remote -j8.
+Est. makespan: 3.3h (done ~2026-11-29 08:18 UTC); total work: 9.4h; effective parallelism: 2.8x; model: 6 Local L/M, 1 Build Lock, 2 Remote -j8.
 
 Estimate calibration: 0.67x median actual/est over 204 samples (MAE 21.7m); calibrated ETA ~2.2h.
 
 - toolchain-liblink-alpha1/alpha1-stable-ghc-ng-cutover: +0h00m -> +0h48m on BuildLock-1 [P1 H 48m (raw 60m · H 0.81x)]
-- mstg-multibackend/mb-dotnet: -0h54m -> +0h05m on Local-1 [P1 M 19m (raw 30m · M 0.64x)]
-- testsuite-pixel/pixel-triage: -0h03m -> +0h16m on Local-2 [P1 M 19m (raw 30m · M 0.64x)]
+- mstg-multibackend/mb-dotnet: -0h59m -> +0h05m on Local-1 [P1 M 19m (raw 30m · M 0.64x)]
+- testsuite-pixel/pixel-triage: +0h00m -> +0h19m on Local-2 [P1 M 19m (raw 30m · M 0.64x)]
 - closed-loop-remediation/rem-p2-perf-sub2x: +0h00m -> +0h26m on Local-3 [P2 M 26m (raw 40m · M 0.64x)]
 - closed-loop-remediation/rem-p3-pixel-clusters: +0h00m -> +0h23m on Local-4 [P2 M 23m (raw 35m · M 0.64x)]
 - flagship-apps/flagship:alex: +0h00m -> +0h29m on Local-5 [P1 M 29m (raw 45m · M 0.64x)]
@@ -245,6 +245,7 @@ Estimate calibration: 0.67x median actual/est over 204 samples (MAE 21.7m); cali
 
 ## Recent master Landings
 
+- `fd923ad18` 2026-11-29 13:56 [PIXEL] dashboards: refresh all 7 cockpit tabs with Screenshot Mode blur toggle + clean upstream pixel matrix
 - `78d0d9a7e` 2026-11-29 13:52 [PIXEL] testsuite-pixel: Lane 67 archive legacy jvm-temurin/jvm-graal matrix runs off pixel page
 - `303898d0e` 2026-11-29 13:50 [GEN] dashboards: Lane 68 Screenshot Mode (Eye/Eye-Off CSS blur toggle across all 7 cockpit tabs)
 - `ac00d388a` 2026-11-29 13:31 [CONSOLIDATION] docs(reports): resync flag-sprawl registry after f0d68da03
@@ -280,7 +281,6 @@ Estimate calibration: 0.67x median actual/est over 204 samples (MAE 21.7m); cali
 - `f9fc056ea` 2026-11-29 08:27 [GEN] docs: apply Pass-3 source-truth audit revisions to GHC-NG manual
 - `8dd086a52` 2026-11-29 08:07 [GEN] docs: add 10-chapter GHC-NG technical manual dashboard and verifier
 - `2352864db` 2026-11-29 07:54 [PIXEL] Batch 74 Slot 5 (testsuite-pixel): identity-stable no-op opt passes for rts timeouts + '--' argv parity
-- `54458dce7` 2026-11-29 07:58 [PERF] Batch 75 Slot 2 (rem-p2-perf-sub2x): general Ratio/integerGcd fast paths + Intrinsics
 
 ## Remote Hosts
 
