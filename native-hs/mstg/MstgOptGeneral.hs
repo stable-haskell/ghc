@@ -23,8 +23,9 @@
 --   sunk into that branch; a manifest constructor-cell binding
 --   scrutinized once at its known tag projects its surviving fields
 --   into direct bindings ('strictConProjBind'); a @case@ over a
---   manifest constructor or literal scrutinee selects its taken branch
---   directly ('caseKnownValue'); a default-only @case@ over a
+--   manifest constructor, unboxed-tuple-return, or literal scrutinee
+--   selects its taken branch directly ('caseKnownValue'); a
+--   default-only @case@ over a
 --   single-branch @case@ scrutinee reassociates inward
 --   ('caseDefaultFloat'), exposing manifest scrutinees to
 --   'caseKnownValue'; and a single-use thunk-like binding scrutinized
@@ -1561,6 +1562,8 @@ hasClosureRhs expr = case expr of
 -- @
 --   case (C v1 .. vn) of { C x1 .. xn -> rhs; _ -> ... }
 --     ==> rhs[x1 := v1, .., xn := vn]
+--   case (# v1 .. vn #) of { (# x1 .. xn #) -> rhs; _ -> ... }
+--     ==> rhs[x1 := v1, .., xn := vn]
 --   case L of { L -> rhs; _ -> ... } ==> rhs
 -- @
 --
@@ -1568,7 +1571,12 @@ hasClosureRhs expr = case expr of
 -- gate inspects binder, constructor, primop, or literal identities or
 -- spellings. The rule fires only when all of the following hold:
 --
--- * The scrutinee is a bare 'MCon' or 'MLit' node. Tick, charge, and
+-- * The scrutinee is a bare 'MCon', 'MUnboxedReturn', or 'MLit' node.
+--   A manifest unboxed-tuple return folds exactly like a manifest
+--   constructor application: 'MstgEval' evaluates both to the same
+--   'VCon' value, and the multi-value return performs no allocation
+--   and carries no effect, so dropping the scrutiny removes one case
+--   dispatch with no observable difference. Tick, charge, and
 --   allocation wrappers fail closed: they stay a runtime scrutiny.
 -- * The alternative list holds exactly one matching branch head (the
 --   scrutinee constructor with agreeing arity, or the equal literal
@@ -1607,24 +1615,34 @@ hasClosureRhs expr = case expr of
 -- 'caseKnownValue' for the rule entry point.
 
 -- | R3 (case of known value) entry point: eliminate a @case@ over a
--- manifest constructor or literal scrutinee. Anything else (including
--- a second or non-matching branch head, a live case binder, or a
--- capture, callee, or free-list hazard) returns 'Nothing' and the
--- scrutiny stays (fail closed).
+-- manifest constructor, manifest unboxed-tuple return, or literal
+-- scrutinee. Anything else (including a second or non-matching branch
+-- head, a live case binder, or a capture, callee, or free-list
+-- hazard) returns 'Nothing' and the scrutiny stays (fail closed).
 -- See Note [Case-Known Constructor and Literal Elimination].
 caseKnownValue :: MstgExpr -> MstgBinder -> [MstgAlt] -> Maybe MstgExpr
 caseKnownValue scrut binder alts = case scrut of
-  MCon con args -> case matchDataAlt con alts of
-    Just (binders, rhs)
-      | length binders == length args
-      , binderIdent binder `Set.notMember` freeVarsExprSet rhs ->
-          substFieldArgs (zip (map binderIdent binders) args) rhs
-    _ -> Nothing
+  MCon con args -> foldCon con args
+  -- Manifest unboxed-tuple returns scrutinized at their known tag
+  -- fold exactly like manifest constructor applications: 'MstgEval'
+  -- evaluates both to the same 'VCon' value, so the taken branch and
+  -- its field substitution agree, and the multi-value return carries
+  -- no allocation or effect to preserve. The shared 'foldCon' keeps
+  -- the dead-binder, single-head, arity, and capture gates identical.
+  -- See Note [Case-Known Constructor and Literal Elimination].
+  MUnboxedReturn con args -> foldCon con args
   MLit lit -> case matchLitAlt lit alts of
     Just rhs
       | binderIdent binder `Set.notMember` freeVarsExprSet rhs -> Just rhs
     _ -> Nothing
   _ -> Nothing
+  where
+    foldCon con args = case matchDataAlt con alts of
+      Just (binders, rhs)
+        | length binders == length args
+        , binderIdent binder `Set.notMember` freeVarsExprSet rhs ->
+            substFieldArgs (zip (map binderIdent binders) args) rhs
+      _ -> Nothing
 
 -- | Whether a @case@ is a 'caseKnownValue' elimination site. A thin
 -- wrapper over the rule itself, so the reported count always agrees
@@ -1636,10 +1654,11 @@ isCaseKnownSite scrut binder alts = case caseKnownValue scrut binder alts of
   Nothing -> False
 
 -- | Count of 'caseKnownValue' elimination sites in a module: 'MCase'
--- nodes over a bare 'MCon' or 'MLit' scrutinee whose alternative list
--- holds the unique matching head. A structural testing query keyed on
--- AST shape only; the metamorphic checker reports it to prove the R3
--- tightening is exercised across seeded programs.
+-- nodes over a bare 'MCon', 'MUnboxedReturn', or 'MLit' scrutinee
+-- whose alternative list holds the unique matching head. A structural
+-- testing query keyed on AST shape only; the metamorphic checker
+-- reports it to prove the R3 tightening is exercised across seeded
+-- programs.
 -- See Note [Case-Known Constructor and Literal Elimination].
 countCaseKnownSites :: MstgModule -> Int
 countCaseKnownSites mm = sum (map countItem (mstgItems mm))
