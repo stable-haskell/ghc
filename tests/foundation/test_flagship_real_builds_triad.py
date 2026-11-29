@@ -395,6 +395,71 @@ class TestNixCryptoGate(unittest.TestCase):
             self.assertEqual(self._eval_gate(mutated), "false")
 
 
+class TestSuiteEnvAndCanonicalization(unittest.TestCase):
+    """Pure regression legs for the two fixed defects (no toolchain).
+
+    ``test_happy_real_build_and_test_suite`` failed with
+    ``make: happy: No such file or directory`` because ``./Setup
+    test`` never placed the just-built binary on ``PATH``; and two
+    identical builds digested differently because raw suite stdout
+    embeds ephemeral paths, dates, durations, and ``-j``
+    interleaving. These legs pin the repair without running builds.
+    """
+
+    def test_suite_env_leads_with_built_bindir(self) -> None:
+        from pathlib import Path as _P
+        exe = _P("/tmp/w/install/happy")
+        env = R._suite_env_for_test(
+            "happy", exe, "/nix/store/x-ghc/bin/ghc",
+            _P("/nix/store/x-ghc/bin"), "/usr/bin:/bin")
+        parts = env["PATH"].split(":")
+        self.assertEqual(parts[0], "/tmp/w/install")
+        self.assertEqual(parts[1], "/nix/store/x-ghc/bin")
+        self.assertEqual(env["HAPPY"], str(exe))
+        self.assertEqual(env["HC"], "/nix/store/x-ghc/bin/ghc")
+
+    def test_suite_env_pins_alex_binary(self) -> None:
+        from pathlib import Path as _P
+        exe = _P("/tmp/w/install/alex")
+        env = R._suite_env_for_test(
+            "alex", exe, "/nix/store/x-ghc/bin/ghc",
+            _P("/nix/store/x-ghc/bin"), "/usr/bin:/bin")
+        self.assertTrue(env["PATH"].startswith("/tmp/w/install:"))
+        self.assertEqual(env["ALEX"], str(exe))
+        self.assertNotIn("HAPPY", env)
+
+    def test_suite_env_keeps_parallelism_without_ghc_rts(self) -> None:
+        from pathlib import Path as _P
+        env = R._suite_env_for_test(
+            "happy", None, "/nix/store/x-ghc/bin/ghc",
+            _P("/nix/store/x-ghc/bin"), "/usr/bin:/bin")
+        self.assertEqual(env["MAKEFLAGS"], "-j4")
+        self.assertNotIn("GHCRTS", env)
+
+    def test_canonicalization_erases_ephemeral_differences(self) -> None:
+        run_a = (b"Running 1 test suites in /tmp/triad-live-AAA/w\n"
+                 b"Test suite tests: PASS in 12.34s\n"
+                 b"built 2026-11-29 10:00:01Z done\n")
+        run_b = (b"Test suite tests: PASS in 87.65s\n"
+                 b"built 2026-11-29 11:22:33Z done\n"
+                 b"Running 1 test suites in /tmp/triad-live2-BBB/w\n")
+        from pathlib import Path as _P
+        canon_a = R._canonicalize_suite_output(
+            run_a, _P("/tmp/triad-live-AAA/w"))
+        canon_b = R._canonicalize_suite_output(
+            run_b, _P("/tmp/triad-live2-BBB/w"))
+        self.assertEqual(canon_a, canon_b)
+        self.assertNotIn(b"triad-live", canon_a)
+        self.assertNotIn(b"12.34s", canon_a)
+
+    def test_canonicalization_preserves_verdict_signal(self) -> None:
+        ok_log = b"Test suite tests: PASS\n"
+        fail_log = b"Test suite tests: FAIL\n"
+        self.assertNotEqual(
+            R._canonicalize_suite_output(ok_log),
+            R._canonicalize_suite_output(fail_log))
+
+
 class TestRealBuildsRegression(unittest.TestCase):
     def test_cli_contract(self) -> None:
         self.assertEqual(R.main([]), 2)

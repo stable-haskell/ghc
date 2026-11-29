@@ -144,6 +144,95 @@ TEST_TIMEOUTS = {
 TEST_MAKE_JOBS = 4
 TEST_SUITE_ENV = {"MAKEFLAGS": f"-j{TEST_MAKE_JOBS}"}
 
+#: Patterns scrubbed from suite logs before digesting (see
+#: ``_canonicalize_suite_output``): wall-clock dates and durations
+#: vary run to run and carry no build-identity signal.
+_DATE_RE = re.compile(
+    r"\d{4}-\d{2}-\d{2}[T ]\d{2}:\d{2}(?::\d{2})?(?:\.\d+)?"
+    r"(?:Z|[+-]\d{2}:?\d{2})?")
+_DURATION_RE = re.compile(r"\b\d+\.\d+\s?(?:s|sec|secs|seconds|ms)\b")
+
+
+def _canonicalize_suite_output(blob: bytes,
+                               *scrub_paths: Path | str) -> bytes:
+    """Map suite log bytes to a byte-reproducible canonical form.
+
+    Note [Reproducible suite digests]: upstream ``./Setup test``
+    output embeds ephemeral run state: absolute scratch/work paths
+    (``mkdtemp`` suffixes differ every run), wall-clock dates,
+    per-target durations, and ``make -j`` completion interleaving.
+    None of it identifies the built artifact, but all of it perturbs
+    a naive ``sha256(stdout)`` (observed ``daf4e248... !=
+    668d27ca...`` across two identical ``alex`` builds). The digest
+    input therefore replaces every known-ephemeral path with
+    ``<EPHEMERAL>``, dates/durations with fixed tokens, and sorts
+    lines so parallel-schedule interleaving cannot perturb it.
+    Verdict content (pass/fail lines, counts, errors) is preserved
+    verbatim, so a genuinely different suite outcome still digests
+    differently. Raw logs stay in blocker details for diagnosis.
+    """
+    text = blob.decode("utf-8", "replace")
+    for path in scrub_paths:
+        token = str(path)
+        if token:
+            text = text.replace(token, "<EPHEMERAL>")
+    text = _DATE_RE.sub("<DATE>", text)
+    text = _DURATION_RE.sub("<DUR>", text)
+    lines = text.splitlines()
+    lines.sort()
+    return ("\n".join(lines) + "\n").encode("utf-8")
+
+
+def _suite_env_for_test(app: str, exe: Path | None, compiler: str,
+                        comp_parent: Path, old_path: str) -> dict[str, str]:
+    """Compose the environment for the upstream ``./Setup test`` run.
+
+    Note [Suite tool PATH]: ``cabal test`` places the freshly built
+    executable on ``PATH`` (via ``build-tools``/``build-tool-depends``)
+    before invoking the suite driver, but the ``./Setup test``
+    (``Distribution.Simple``) path used here does not. The upstream
+    ``happy`` ``tests/Makefile`` has no fallback (``HAPPY ?= happy``),
+    so its suite fails with ``make: happy: No such file or
+    directory`` unless the just-built bindir is prepended (``alex``
+    only survives via its ``../dist/build/alex/alex`` fallback).
+    The composed ``PATH`` therefore leads with the newly built binary
+    directory, then the compiler bindir (``ghc``/``ghc-pkg``
+    discovery), then the inherited ``PATH`` (Nix ``make`` and system
+    tools). ``HAPPY``/``ALEX`` pin the exact binary the Makefiles
+    must invoke, and ``HC`` pins the suite's GHC to the build
+    compiler. ``TEST_SUITE_ENV`` (``MAKEFLAGS``, never ``GHCRTS``) is
+    preserved verbatim.
+    """
+    parts = []
+    if exe is not None:
+        parts.append(str(exe.parent))
+    parts.append(str(comp_parent))
+    parts.append(old_path)
+    env = dict(TEST_SUITE_ENV)
+    env["PATH"] = ":".join(parts)
+    env["HC"] = compiler
+    if exe is not None:
+        if app == "happy":
+            env["HAPPY"] = str(exe)
+        elif app == "alex":
+            env["ALEX"] = str(exe)
+    return env
+
+
+def _check_suite_tools(suite_path: str) -> list[str]:
+    """Verify the suite driver prerequisites resolve on ``suite_path``.
+
+    Returns a list of missing tool names (empty when clean). ``ghc``
+    compiles every per-test target (``HC ?= ghc``) and ``make``
+    (Nix-provided) drives the suite; either absent is a fail-closed
+    test-phase finding, never a silent PATH fallback.
+    """
+    missing = []
+    for tool in ("ghc", "make"):
+        if shutil.which(tool, path=suite_path) is None:
+            missing.append(tool)
+    return missing
+
 #: Canonical default ``Setup.hs`` body (what ``cabal`` itself
 #: generates for a missing setup script). Synthesized only when the
 #: pinned upstream tarball ships a ``.cabal`` file but no
@@ -642,13 +731,31 @@ def real_build_tier1(app: str, variant: str, ghc: Path,
         passed, failed = 0, 0
         out_digest = ""
         details = ""
+        # Upstream suite drivers resolve their tool, compiler, and
+        # ``make`` from the environment (see Note [Suite tool PATH]):
+        # lead PATH with the just-built bindir so ``HAPPY ?= happy``
+        # (no Makefile fallback) resolves, and fail closed when the
+        # suite prerequisites do not resolve cleanly.
+        suite_env = _suite_env_for_test(app, exe, compiler,
+                                        comp.parent, old_path)
+        missing_tools = _check_suite_tools(suite_env["PATH"])
+        if missing_tools:
+            return _blocker(
+                app, variant, BLOCKER_TESTSUITE,
+                "suite tool prerequisites missing from PATH: "
+                + ", ".join(missing_tools),
+                tarball=tarball.name, tarball_sha256=digest,
+                compiler=compiler,
+                compiler_version=compiler_version,
+                build_cmd=["./Setup", "build"], build_rc=0,
+                test_cmd=["./Setup", "test"], test_rc=None)
         try:
             # Suite-phase only: upstream-sanctioned make parallelism
             # (see TEST_MAKE_JOBS); identical tests and verdicts.
             tst = _run_child(["./Setup", "test"], cwd=src,
                              timeout=TEST_TIMEOUTS.get(app,
                                                        COMPILE_TIMEOUT),
-                             extra_env=dict(TEST_SUITE_ENV))
+                             extra_env=suite_env)
             test_cmd = ["./Setup", "test"]
             test_rc = tst.returncode
             combined = (tst.stdout + tst.stderr).decode("utf-8", "replace")
@@ -668,8 +775,13 @@ def real_build_tier1(app: str, variant: str, ghc: Path,
                     test_rc=tst.returncode)
             if "No test suites" not in combined:
                 passed, failed = 1, 0
+                # Digest the canonical form (see Note [Reproducible
+                # suite digests]), never raw stdout: scratch paths,
+                # dates, durations, and ``-j`` interleaving vary.
                 out_digest = hashlib.sha256(
-                    tst.stdout).hexdigest()
+                    _canonicalize_suite_output(
+                        tst.stdout, work, scratch,
+                        contained_home)).hexdigest()
                 details = combined[-500:]
             elif exe is not None and app in ("alex", "happy"):
                 sample = ALEX_SAMPLE if app == "alex" else HAPPY_SAMPLE
@@ -681,7 +793,10 @@ def real_build_tier1(app: str, variant: str, ghc: Path,
                     artifacts = sorted(work.glob("Main.hs"))
                     blob = b"".join(p.read_bytes() for p in artifacts)
                     blob += gen.stdout
-                    out_digest = hashlib.sha256(blob).hexdigest()
+                    out_digest = hashlib.sha256(
+                        _canonicalize_suite_output(
+                            blob, work, scratch,
+                            contained_home)).hexdigest()
                     passed, failed = 1, 0
                     test_cmd = [str(exe), f"sample{ext}"]
                     test_rc = gen.returncode
