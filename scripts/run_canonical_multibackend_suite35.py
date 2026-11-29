@@ -1,11 +1,11 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: Apache-2.0
-"""Canonical .hs multibackend parity campaign, full 35-program suite (Track F).
+"""Canonical .hs multibackend parity campaign, full 39-program suite (Track F).
 
 Slot 9 (``mb-canon-suite35``) driver: matrices the complete canonical
 suite -- the 29 ``benchmarks/suite/manifest.json`` families (tier1-4)
-plus the 6 ``benchmarks/suite/tier5/layer1`` programs -- over the two
-P1/Wave-1 targets ``llvm-pb`` and ``wasmgc``.
+plus the 10 ``benchmarks/suite/tier5/layer1`` programs -- over the three
+P1/Wave-1 targets ``clr``, ``llvm-pb`` and ``wasmgc``.
 
 This driver is ADDITIVE: it reuses ``run_canonical_multibackend``
 import-only (``run_cell``, ``cell_verdict``, ``receipt_provenance``,
@@ -64,12 +64,16 @@ if str(DRIVER_DIR) not in sys.path:
 import run_canonical_multibackend as cmb
 
 CAMPAIGN = "suite35"
-TARGETS = ("llvm-pb", "wasmgc")
+TARGETS = ("clr", "llvm-pb", "wasmgc")
 
-# The 6 tier5/layer1 programs completing the 35 (manifest 29 + 6).
+# The 10 tier5/layer1 programs completing the 39 (manifest 29 + 10).
 TIER5_LAYER1 = (
     "alex-happy-parsec-frontends",
     "binary-protocol-codec",
+    "graph-shortest-path",
+    "huffman-codec-roundtrip",
+    "incremental-ast-transform",
+    "lsm-sorted-run-merge",
     "mtl-service-pipeline",
     "self-codegen-corpus",
     "stm-orderbook-p99",
@@ -81,7 +85,7 @@ TIER5_UTIL = "Tier5Util.hs"
 
 
 def load_tier5_layer1_cells(suite_root: Path) -> list[dict]:
-    """Load the 6 tier5/layer1 canonical cells (source-driven)."""
+    """Load the tier5/layer1 canonical cells (source-driven)."""
     cells: list[dict] = []
     layer1 = suite_root / "tier5" / "layer1"
     if not layer1.is_dir():
@@ -119,7 +123,7 @@ def compile_module_graph_gap_cell(suite_root: Path) -> dict:
     point is ``generate_modules.py``: there is no canonical ``.hs``
     for the ``.hs -> StgToMstg -> MstgOpt -> Target`` pipeline to
     compile, so the driver records the refusal instead of attempting
-    a meaningless compile (or silently dropping 1 of the 35).
+    a meaningless compile (or silently dropping 1 of the 39).
     """
     return {
         "benchmark": "compile-module-graph",
@@ -137,12 +141,13 @@ def compile_module_graph_gap_cell(suite_root: Path) -> dict:
 
 
 def load_suite35_cells(suite_root: Path) -> list[dict]:
-    """All 35 canonical programs as driver cells (tiers 1-5)."""
+    """All 39 canonical programs as driver cells (tiers 1-5)."""
     cells = cmb.load_cells(suite_root, ["tier1", "tier2", "tier3", "tier4"])
     # ``load_cells`` keeps any existing entry-point file, including the
     # tier4 Python generator spec: only real Haskell sources ride the
     # compile pipeline here. The generator family is represented by
     # the explicit honest-gap cell below instead.
+
     cells = [c for c in cells if c["source"].endswith(".hs")]
     cells += load_tier5_layer1_cells(suite_root)
     cells.append(compile_module_graph_gap_cell(suite_root))
@@ -274,10 +279,12 @@ def build_parser() -> argparse.ArgumentParser:
                     help="node fallback executor for wasmgc worker-entry "
                          "invocation (import-free modules only)")
     ap.add_argument("--clang", default="clang")
+    ap.add_argument("--dotnet", default="dotnet",
+                    help="dotnet executor for clr target legs")
     ap.add_argument("--out", required=True, help="NEW receipt JSON path")
     ap.add_argument("--benchmarks", default="",
                     help="comma-separated benchmark id subset "
-                         "(default: all 35 programs)")
+                         "(default: all 39 programs)")
     ap.add_argument("--targets", default=",".join(TARGETS))
     ap.add_argument("--iterations", type=int, default=3)
     ap.add_argument("--warmup", type=int, default=1)
@@ -374,9 +381,11 @@ def main(argv: list[str] | None = None) -> int:
                                          args.timeout),
             "node": cmb.tool_version([args.node, "--version"], args.timeout),
             "clang": cmb.tool_version([args.clang, "--version"], args.timeout),
+            "dotnet": cmb.tool_version([args.dotnet, "--version"], args.timeout),
         },
         "invocation": {
-            "benchmarks": sorted(wanted) if wanted else "all-35",
+            "benchmarks": (sorted(wanted) if wanted
+                           else f"all-{len(programs)}"),
             "targets": targets,
             "iterations": args.iterations,
             "warmup": args.warmup,

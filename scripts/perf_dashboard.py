@@ -1885,6 +1885,28 @@ _BACKEND_RUNTIME_ALIASES: dict[str, tuple[str, ...]] = {
     ),
 }
 
+# Canonical 39-program suite cell accounting (Track F, Slot 9+).
+# ``scripts/run_canonical_multibackend_suite35.py`` receipts use the
+# ``ghcjvm-canonical-multibackend-receipt-v1`` schema with per-cell
+# ``benchmark``/``variant``/``target``/``status``/``note`` records.
+# Every genuinely failed or declined cell keeps its exact ``why-not``
+# status + note as ``{backend}_why_not`` on the snapshot cell and
+# renders as a hollow dot; paired cells keep their ratios. The full
+# suite target is all 39/39 programs genuinely accounted for (paired
+# or explicitly gapped), never fabricated.
+EXPECTED_CANONICAL_CELLS = 39
+
+CANONICAL_RECEIPT_SCHEMA = "ghcjvm-canonical-multibackend-receipt-v1"
+
+# Canonical receipt ``target`` -> dashboard backend. Suite35 ``clr``
+# legs run the ``.dll`` under ``dotnet`` (CoreCLR JIT), matching
+# ``clr_net10`` semantics.
+_CANONICAL_TARGET_BACKENDS: dict[str, str] = {
+    "clr": "clr_net10",
+    "llvm-pb": "llvm_phaseb",
+    "wasmgc": "wasmgc_wasmtime47",
+}
+
 # --------------------------------------------------------------------------
 # INV-TEST-004: Cryptographic same-source ``.hs`` provenance gate.
 #
@@ -1982,9 +2004,11 @@ def canonical_source_hashes(
     Keys are ``"<family>:<variant>"`` plus the bare ``"<family>"`` id for
     every family declared in the suite manifest whose source file exists
     on disk (resolved via the family's ``bench.json`` ``source`` entry,
-    defaulting to ``Main.hs``). Missing manifests, missing ``bench.json``
-    files, or missing sources yield no entry for that family (callers
-    fail closed on unresolvable cells).
+    defaulting to ``Main.hs``), plus the tier5/layer1 programs
+    completing the 39-program suite under the same contract. Missing
+    manifests, missing ``bench.json`` files, or missing sources yield
+    no entry for that family (callers fail closed on unresolvable
+    cells).
     """
     out: dict[str, str] = {}
     try:
@@ -2021,6 +2045,36 @@ def canonical_source_hashes(
             variants = ["default"]
         for variant in variants:
             out[f"{family_id}:{variant}"] = digest
+    # The tier5/layer1 programs completing the 39-program suite
+    # (Slot 9): same ``bench.json``/``source`` contract as manifest
+    # families, keyed identically so the provenance gate verifies
+    # tier5 paired cells against their committed ``.hs`` bytes.
+    try:
+        tier5_specs = sorted(
+            (root / "tier5" / "layer1").glob("*/bench.json"))
+    except OSError:
+        tier5_specs = []
+    for bench_json in tier5_specs:
+        try:
+            spec = json.loads(bench_json.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            continue
+        if not isinstance(spec, dict):
+            continue
+        program_id = spec.get("id", bench_json.parent.name)
+        if not program_id:
+            continue
+        source = bench_json.parent / str(spec.get("source", "Main.hs"))
+        try:
+            digest = _sha256_bytes(source.read_bytes())
+        except OSError:
+            continue
+        out[str(program_id)] = digest
+        variants = spec.get("variants", ["default"])
+        if not isinstance(variants, list) or not variants:
+            variants = ["default"]
+        for variant in variants:
+            out[f"{program_id}:{variant}"] = digest
     return out
 
 
@@ -2544,6 +2598,180 @@ def backend_cells_to_map(
         else:
             out[cell_id]["cold_ratio"] = float(ratio)
     return out
+
+
+def canonical_receipt_cells(payload: object) -> list[dict]:
+    """Cell records from a canonical multibackend receipt payload, else [].
+
+    Detects the ``ghcjvm-canonical-multibackend-receipt-v1`` schema
+    (``scripts/run_canonical_multibackend_suite35.py``); any other
+    payload shape (campaign ``summary.json``, NoFib JSON, bare cell
+    lists) yields no records so the legacy bench path is untouched.
+    """
+    if not isinstance(payload, dict):
+        return []
+    if payload.get("schema") != CANONICAL_RECEIPT_SCHEMA:
+        return []
+    cells = payload.get("cells")
+    if not isinstance(cells, list):
+        return []
+    return [cell for cell in cells if isinstance(cell, dict)]
+
+
+def _canonical_paired_proof_ok(
+    cell: dict, expected_hashes: dict[str, str]
+) -> tuple[bool, str]:
+    """INV-TEST-004 per-cell proof check for a paired receipt record.
+
+    Returns ``(True, reason)`` only when the record carries the exact
+    proof bits (identical argv, byte-identical stdout, passing seeded
+    canary) and its ``canonical_source_sha256`` cryptographically
+    matches the committed suite ``.hs`` bytes. Anything else is an
+    unverified pairing claim: the caller records a ``why-not`` gap
+    instead of a ratio, so unverified cells can never pollute paired
+    geomeans.
+    """
+    for flag in ("same_argv", "stdout_byte_identical",
+                 "seeded_canary_passed"):
+        if cell.get(flag) is not True:
+            return False, (
+                "INV-TEST-004: refusing unverified pairing claim: "
+                f"{flag} is not True (identical argv, byte-identical "
+                "stdout, and a passing seeded canary are required)"
+            )
+    digest = cell.get("canonical_source_sha256")
+    if not isinstance(digest, str) or not _SHA256_HEX_RE.match(digest):
+        return False, (
+            "INV-TEST-004: refusing unverified pairing claim: "
+            "canonical_source_sha256 is not SHA-256 hex"
+        )
+    cell_id = f"{cell.get('benchmark')}:{cell.get('variant')}"
+    expected = expected_hashes.get(
+        cell_id, expected_hashes.get(str(cell.get("benchmark"))))
+    if expected is None:
+        return False, (
+            "INV-TEST-004: cannot resolve canonical .hs for cell "
+            f"{cell_id!r}; refusing unverified pairing claim"
+        )
+    if digest != expected:
+        return False, (
+            "INV-TEST-004: canonical_source_sha256 mismatch for cell "
+            f"{cell_id!r}"
+        )
+    return True, "canonical-hs-pipeline per-cell proof verified"
+
+
+def canonical_backend_cell_maps(
+    cells: list[dict],
+    backend: str,
+    *,
+    provenance_accepted: bool = True,
+    expected_hashes: dict[str, str] | None = None,
+) -> tuple[dict, dict, dict[str, set[str]], dict[str, dict[str, str]]]:
+    """Split canonical receipt cells into warm/cold maps + failed + why-not.
+
+    Only records whose ``target`` maps to *backend* participate
+    (``clr`` -> ``clr_net10``, ``llvm-pb`` -> ``llvm_phaseb``,
+    ``wasmgc`` -> ``wasmgc_wasmtime47``). ``paired`` records with
+    complete per-cell INV-TEST-004 proof enter the warm map exactly
+    like bench-paired cells; every other record (genuine gaps,
+    timeouts, ``wasm-invoke-ok`` legs without a native denominator,
+    and proof-incomplete ``paired`` claims, plus everything when the
+    receipt-level provenance gate did not ``accept``) lands in
+    ``failed`` with a structured ``why-not`` record
+    (``{"status": ..., "reason": ...}``) carrying the exact receipt
+    ``status`` + ``note``. Returned ``cold`` is always empty:
+    canonical legs are single-mode means.
+    """
+    if expected_hashes is None:
+        expected_hashes = canonical_source_hashes()
+    warm: dict[str, dict[str, float]] = {}
+    cold: dict[str, dict[str, float]] = {}
+    failed: dict[str, set[str]] = {"warm": set(), "cold": set()}
+    whynot: dict[str, dict[str, str]] = {}
+    for cell in cells:
+        if _CANONICAL_TARGET_BACKENDS.get(cell.get("target")) != backend:
+            continue
+        benchmark = cell.get("benchmark")
+        variant = cell.get("variant")
+        if not benchmark or not variant:
+            continue
+        cell_id = f"{benchmark}:{variant}"
+        status = cell.get("status")
+        note = cell.get("note")
+        reason = (note if isinstance(note, str) and note.strip()
+                  else f"{status or 'unknown'} (no note recorded)")
+        status_text = (status if isinstance(status, str) and status
+                       else "unknown")
+        if status == "paired" and provenance_accepted:
+            ok, proof_reason = _canonical_paired_proof_ok(
+                cell, expected_hashes)
+            ratio = (_finite_cell_number(
+                cell.get("ratio_target_over_native")) if ok else None)
+            native_ms = (_finite_cell_number(cell.get("native_ms"))
+                         if ok else None)
+            target_ms = (_finite_cell_number(cell.get("target_ms"))
+                         if ok else None)
+            if (ok and (ratio is None or native_ms is None
+                        or target_ms is None or ratio <= 0
+                        or native_ms <= 0 or target_ms <= 0)):
+                ok = False
+                proof_reason = (
+                    "INV-TEST-004: refusing unverified pairing claim: "
+                    "missing or non-positive "
+                    "ratio_target_over_native/native_ms/target_ms; "
+                    "no ratio recorded")
+            if ok:
+                assert ratio is not None and native_ms is not None \
+                    and target_ms is not None
+                warm[cell_id] = {
+                    "native_ms": native_ms,
+                    "target_ms": target_ms,
+                    "ratio": ratio,
+                }
+                continue
+            failed["warm"].add(cell_id)
+            whynot[cell_id] = {
+                "status": "unverified-pairing-claim",
+                "reason": f"{proof_reason}; original note: {reason}",
+            }
+            continue
+        if status == "paired":
+            failed["warm"].add(cell_id)
+            whynot[cell_id] = {
+                "status": "unverified-pairing-claim",
+                "reason": (
+                    "INV-TEST-004: pairing claim without accepted "
+                    "receipt-level provenance; no ratio recorded. "
+                    f"original note: {reason}"),
+            }
+            continue
+        failed["warm"].add(cell_id)
+        whynot[cell_id] = {"status": status_text, "reason": reason}
+    return warm, cold, failed, whynot
+
+
+def backend_why_not(entry: object, backend: str) -> dict | None:
+    """Structured gap record for *backend* on a snapshot cell, else None."""
+    if not isinstance(entry, dict):
+        return None
+    why = entry.get(f"{backend}_why_not")
+    if isinstance(why, dict):
+        return why
+    failures = entry.get("backend_failures")
+    if isinstance(failures, dict):
+        rec = failures.get(backend)
+        if isinstance(rec, dict):
+            return rec
+    return None
+
+
+def why_not_tooltip(why: dict) -> str:
+    """Single-line ``why-not`` tooltip text for a gap record."""
+    status = why.get("status", "unknown")
+    reason = why.get("reason", "")
+    return " ".join(
+        f"why-not: {status}: {reason}".split())
 
 
 def backend_failed_cell_ids(
@@ -5237,9 +5465,7 @@ def _dumbbell_coverage_cols(new: dict) -> list[tuple[str, str, str]]:
             cols.append((backend, short_code, rkey))
             continue
         has_failure = any(
-            isinstance(entry, dict)
-            and isinstance(entry.get("backend_failures"), dict)
-            and backend in entry.get("backend_failures")
+            backend_why_not(entry, backend) is not None
             for entry in new.values()
         )
         if has_failure:
@@ -5252,8 +5478,7 @@ def _coverage_dot_title(entry: dict, backend: str, cell_id: str) -> str:
     info = BACKENDS[backend]
     label = xml_escape(info["label"])
     cell = xml_escape(str(cell_id))
-    failures = entry.get("backend_failures")
-    record = failures.get(backend) if isinstance(failures, dict) else None
+    record = backend_why_not(entry, backend)
     if isinstance(record, dict):
         status = str(record.get("status") or "failed").strip() or "failed"
         reason = record.get("reason")
@@ -5742,13 +5967,30 @@ def svg_dumbbell(old: dict, new: dict, old_label: str, new_label: str,
         return "<svg><text>No paired data</text></svg>"
     hi = _svg_log_hi(old, new)
     lo = _svg_log_lo(old, new)
+    def _extra_backend_visible(entry: object, backend: str,
+                               rkey: str) -> bool:
+        """True when a Section 2 cell shows *backend* paired or gapped."""
+        if not isinstance(entry, dict):
+            return False
+        ratio = entry.get(f"{backend}_warm_ratio")
+        if (isinstance(ratio, (int, float))
+                and not isinstance(ratio, bool)
+                and math.isfinite(ratio)
+                and ratio > 0):
+            return True
+        void = entry.get(rkey)
+        if (isinstance(void, (int, float))
+                and not isinstance(void, bool)
+                and math.isfinite(void)
+                and void > 0):
+            return True
+        return backend_why_not(entry, backend) is not None
+
     has_mb = any(
         isinstance(entry, dict)
         and any(
-            isinstance(entry.get(f"{backend}_warm_ratio"), (int, float))
-            and not isinstance(entry.get(f"{backend}_warm_ratio"), bool)
-            and math.isfinite(entry.get(f"{backend}_warm_ratio"))
-            and entry.get(f"{backend}_warm_ratio") > 0
+            _extra_backend_visible(
+                entry, backend, f"{backend}_warm_ratio")
             for backend, _ in _DUMBBELL_EXTRA_BACKENDS
         )
         for entry in new.values()
@@ -5774,21 +6016,31 @@ def svg_dumbbell(old: dict, new: dict, old_label: str, new_label: str,
         for col_idx, (backend, short_code, rkey) in enumerate(active_cov_cols):
             b_info = BACKENDS[backend]
             col_cx = label_x + 14 + col_idx * cov_col_w
-            resolved_n = sum(
-                1
+            resolved_ids = {
+                cid
                 for cid in cell_ids
                 if isinstance((new.get(cid) or {}).get(rkey), (int, float))
                 and not isinstance((new.get(cid) or {}).get(rkey), bool)
                 and math.isfinite((new.get(cid) or {}).get(rkey))
                 and (new.get(cid) or {}).get(rkey) > 0
+            }
+            resolved_n = len(resolved_ids)
+            gap_n = sum(
+                1
+                for cid in cell_ids
+                if cid not in resolved_ids
+                and backend_why_not(new.get(cid) or {}, backend)
+                is not None
             )
+            gap_suffix = (f", {gap_n} gap{'s' if gap_n != 1 else ''}"
+                          if gap_n else "")
             parts.append(
                 f'<g data-backend="{backend}" data-family="{b_info["family"]}">'
                 f'<text x="{col_cx:.1f}" y="{margin["t"] - 10:.1f}" '
                 f'text-anchor="middle" font-size="10" font-weight="700" '
                 f'fill="{b_info["color"]}">'
                 f"<title>{xml_escape(b_info['label'])} warm coverage "
-                f"({resolved_n}/{len(cell_ids)} cells)</title>"
+                f"({resolved_n}/{len(cell_ids)} cells{gap_suffix})</title>"
                 f"{xml_escape(short_code)}</text></g>"
             )
         sep_x = margin["l"] - 6
@@ -5868,10 +6120,7 @@ def svg_dumbbell(old: dict, new: dict, old_label: str, new_label: str,
                         f"{fmt_ratio(float(rval))}</title>"
                         f"\u25CF</text></g>"
                     )
-                elif (
-                    isinstance(new_entry.get("backend_failures"), dict)
-                    and backend in new_entry.get("backend_failures")
-                ):
+                elif backend_why_not(new_entry, backend) is not None:
                     parts.append(
                         f'<g data-backend="{backend}" '
                         f'data-family="{b_info["family"]}">'
@@ -8502,26 +8751,54 @@ def _multibackend_legend_swatches_html(history: dict) -> str:
 
 
 def _dumbbell_multibackend_swatches_html(cells: dict) -> str:
-    """Extra legend swatches for active non-Temurin warm markers on Chart 2."""
+    """Extra legend swatches for active non-Temurin warm markers on Chart 2.
+
+    Backends with paired cells keep the solid ``●`` swatch; backends
+    with only explicit gap records get a hollow ``○`` swatch. Both
+    annotate their gap counts (``N gap(s)``) so the 39/39 accounting is
+    visible in the Section 2 summary without opening every tooltip.
+    """
     if not isinstance(cells, dict):
         return ""
     items: list[str] = []
     for backend, _ in _DUMBBELL_EXTRA_BACKENDS:
         key = f"{backend}_warm_ratio"
-        if not any(
-            isinstance(e, dict)
+        paired = sum(
+            1
+            for e in cells.values()
+            if isinstance(e, dict)
             and isinstance(e.get(key), (int, float))
             and not isinstance(e.get(key), bool)
             and math.isfinite(e.get(key))
             and e.get(key) > 0
+        )
+        gaps = sum(
+            1
             for e in cells.values()
-        ):
+            if isinstance(e, dict)
+            and backend_why_not(e, backend) is not None
+        )
+        if not paired and not gaps:
             continue
         info = BACKENDS[backend]
+        if paired:
+            swatch = (
+                f'<span class="swatch" '
+                f'style="background:{info["color"]}"></span>'
+                f'{xml_escape(info["label"])} warm ●'
+            )
+        else:
+            swatch = (
+                f'<span class="swatch" '
+                f'style="border:2px solid {info["color"]}; '
+                f'background:#fff"></span>'
+                f'{xml_escape(info["label"])} warm ○'
+            )
+        if gaps:
+            swatch += f" ({gaps} gap{'s' if gaps != 1 else ''})"
         items.append(
             f'<span data-backend="{backend}" data-family="{info["family"]}">'
-            f'<span class="swatch" style="background:{info["color"]}"></span>'
-            f'{xml_escape(info["label"])} warm ●</span>'
+            f"{swatch}</span>"
         )
     return (" " + " ".join(items)) if items else ""
 
@@ -9451,6 +9728,7 @@ def _apply_backend_cells(
     cold: dict[str, dict[str, float]],
     failed: dict[str, set[str]],
     failure_details: dict[str, dict[str, dict[str, str]]] | None = None,
+    whynot: dict[str, dict[str, str]] | None = None,
 ) -> None:
     """Merge one backend's warm/cold maps into snapshot cell entries.
 
@@ -9459,13 +9737,14 @@ def _apply_backend_cells(
     ``log10`` parity math never sees ``None``: ratios stay ``None`` when
     unresolved so SVG polylines skip those points.
 
-    When *failure_details* (from :func:`backend_failure_records`) is
-    given, each still-failing cell also records
-    ``entry["backend_failures"][backend] = {"status", "reason"}``; a cell
-    repaired by a passing warm measurement drops its stale record so the
-    Section 2 why-not tooltip always matches the rendered dots.
+    When *failure_details* (from :func:`backend_failure_records`) or
+    *whynot* (from canonical receipt ingest) is given, each still-failing
+    cell records ``entry["backend_failures"][backend] = {"status", "reason"}``
+    and canonical receipts also mirror into ``entry[f"{backend}_why_not"]``.
+    A cell repaired by a passing warm measurement drops both stale records.
     """
     keys = _backend_cell_keys(backend)
+    why_key = f"{backend}_why_not"
     details = failure_details or {}
     for cell_id in failed.get("warm", set()):
         entry = _ensure_backend_cell_entry(cells, cell_id)
@@ -9473,30 +9752,40 @@ def _apply_backend_cells(
         entry[keys["warm_ms"]] = None
         entry[keys["warm_native_ms"]] = None
         info = details.get("warm", {}).get(cell_id)
+        if info is None and whynot is not None:
+            info = whynot.get(cell_id)
         if info is not None:
+            rec = {
+                "status": str(info.get("status", "failed")),
+                "reason": str(info.get("reason", "")),
+            }
             slot = entry.get("backend_failures")
             if not isinstance(slot, dict):
                 slot = {}
                 entry["backend_failures"] = slot
-            slot[backend] = {
-                "status": str(info.get("status", "failed")),
-                "reason": str(info.get("reason", "")),
-            }
+            slot[backend] = dict(rec)
+            if whynot is not None and cell_id in whynot:
+                entry[why_key] = dict(rec)
     for cell_id in failed.get("cold", set()):
         entry = _ensure_backend_cell_entry(cells, cell_id)
         entry[keys["cold_ratio"]] = None
         entry[keys["cold_ms"]] = None
         entry[keys["cold_native_ms"]] = None
         info = details.get("cold", {}).get(cell_id)
+        if info is None and whynot is not None:
+            info = whynot.get(cell_id)
         if info is not None:
+            rec = {
+                "status": str(info.get("status", "failed")),
+                "reason": str(info.get("reason", "")),
+            }
             slot = entry.get("backend_failures")
             if not isinstance(slot, dict):
                 slot = {}
                 entry["backend_failures"] = slot
-            slot[backend] = {
-                "status": str(info.get("status", "failed")),
-                "reason": str(info.get("reason", "")),
-            }
+            slot[backend] = dict(rec)
+            if whynot is not None and cell_id in whynot:
+                entry[why_key] = dict(rec)
     for cell_id, mapped in warm.items():
         entry = _ensure_backend_cell_entry(cells, cell_id)
         entry[keys["warm_ratio"]] = float(mapped["ratio"])
@@ -9507,11 +9796,13 @@ def _apply_backend_cells(
             del slot[backend]
             if not slot:
                 del entry["backend_failures"]
+        entry.pop(why_key, None)
     for cell_id, mapped in cold.items():
         entry = _ensure_backend_cell_entry(cells, cell_id)
         entry[keys["cold_ratio"]] = float(mapped["ratio"])
         entry[keys["cold_ms"]] = float(mapped["target_ms"])
         entry[keys["cold_native_ms"]] = float(mapped["native_ms"])
+        entry.pop(why_key, None)
 
 
 def _store_backend_summaries(
@@ -10148,7 +10439,8 @@ def main(argv: list[str] | None = None) -> int:
         backend_provenance: dict[str, list[dict]] = {}
         backend_failed_all: dict[str, dict[str, set[str]]] = {}
         backend_failure_details: dict[
-            str, dict[str, dict[str, dict[str, str]]]] = {}
+            str, dict[str, dict[str, str]]] = {}
+        backend_whynot: dict[str, dict[str, dict[str, str]]] = {}
         for flag_name, flag_paths, flag_backends in backend_ingest_plan:
             for bench_path in flag_paths:
                 bench_cells = load_bench_cells(bench_path)
@@ -10157,6 +10449,13 @@ def main(argv: list[str] | None = None) -> int:
                         Path(bench_path).read_text(encoding="utf-8"))
                 except (OSError, ValueError):
                     bench_raw = {"cells": bench_cells}
+                # Canonical suite35 receipts ride the same flags: pair
+                # proven cells into the maps, keep every other cell's
+                # exact why-not status + note (never into geomeans).
+                _receipt_cells = canonical_receipt_cells(bench_raw)
+                _canon_hashes: dict[str, str] | None = None
+                if _receipt_cells:
+                    _canon_hashes = canonical_source_hashes()
                 # INV-TEST-004 gate: quarantine synthetic corpora, refuse
                 # invalid provenance claims fail-closed, ingest verified
                 # canonical payloads and legacy (claim-free) payloads.
@@ -10236,6 +10535,33 @@ def main(argv: list[str] | None = None) -> int:
                     for _cell_id in _c:
                         _acc["cold"].discard(_cell_id)
                         _det["cold"].pop(_cell_id, None)
+                    if _receipt_cells:
+                        _cw, _cc, _cf, _cwhy = canonical_backend_cell_maps(
+                            _receipt_cells, _backend,
+                            provenance_accepted=(verdict == "accept"),
+                            expected_hashes=_canon_hashes or {},
+                        )
+                        backend_maps[_backend]["warm"].update(_cw)
+                        backend_maps[_backend]["cold"].update(_cc)
+                        for _cell_id in _cf["warm"]:
+                            backend_maps[_backend]["warm"].pop(
+                                _cell_id, None)
+                            _acc["warm"].add(_cell_id)
+                        for _cell_id in _cf["cold"]:
+                            backend_maps[_backend]["cold"].pop(
+                                _cell_id, None)
+                            _acc["cold"].add(_cell_id)
+                        _cwhynot = backend_whynot.setdefault(_backend, {})
+                        _cwhynot.update(_cwhy)
+                        _det["warm"].update(_cwhy)
+                        for _cell_id in _cw:
+                            _acc["warm"].discard(_cell_id)
+                            _cwhynot.pop(_cell_id, None)
+                            _det["warm"].pop(_cell_id, None)
+                        for _cell_id in _cc:
+                            _acc["cold"].discard(_cell_id)
+                            _cwhynot.pop(_cell_id, None)
+                            _det["cold"].pop(_cell_id, None)
                 method = backend_snapshot.get("method")
                 if not isinstance(method, dict):
                     method = {}
@@ -10278,7 +10604,7 @@ def main(argv: list[str] | None = None) -> int:
                 if _w or _c or _failed["warm"] or _failed["cold"]:
                     _apply_backend_cells(
                         backend_snapshot["cells"], _backend, _w, _c,
-                        _failed, _det,
+                        _failed, _det, backend_whynot.get(_backend),
                     )
                     _store_backend_summaries(
                         backend_snapshot, _backend, _w, _c)
