@@ -1,6 +1,6 @@
 # GHC-JVM Project Dashboard
 
-HEAD `7d5ecbcb4` - master - Generated 2026-11-29 05:01 UTC.
+HEAD `9efcd1ac9` - master - Generated 2026-11-29 05:51 UTC.
 
 Sibling views: `perf-dashboard.html`, `estimation-dashboard.html`, `testsuite-pixel-normal.html`, `PERF-DASHBOARD.md`, `FLAG-SPRAWL-AUDIT.md`.
 
@@ -10,11 +10,11 @@ Sibling views: `perf-dashboard.html`, `estimation-dashboard.html`, `testsuite-pi
 - Upstream testsuite: 5,729/7,776 stock-passing (73.7%) on normal (-O0)
 - Island consolidation: 228 -> 12 dirs (100.0% retired)
 - TODO: 147 / 183 (80.3% [x]); flags: 126 permanent, 258 slated for retirement
-- Fleet: 226 commits / 24h; 26 worktrees tracked
+- Fleet: 229 commits / 24h; 26 worktrees tracked
 
 ## Commit Velocity (Hourly)
 
-Last 24h: 226 commits; 7d: 1089; 14d: 1345; 28d: 1932; 56d: 5431; Since 2026-08-20: 7,964 commits; peak 203/hr at 2026-09-21T20.
+Last 24h: 229 commits; 7d: 1092; 14d: 1348; 28d: 1935; 56d: 5434; Since 2026-08-20: 7,967 commits; peak 203/hr at 2026-09-21T20.
 
 
 ## Tracks (Engine % | Prod ghc and Corpus %)
@@ -112,6 +112,9 @@ Capacity and priority: P0 unblockers: 0 slices (0 IN_FLIGHT, 0 READY_PARALLEL); 
 
 ## Recent master Landings
 
+- `9efcd1ac9` 2026-11-29 14:48 [PERF] perf-dashboard: ingest suite35 LLVM Phase-B and WasmGC why-not gaps on darwin-3
+- `e796f6ebf` 2026-11-29 14:45 [PERF] perf-dashboard: unify Slot 1C suite39 hollow why-not accounting with Lane 66 dot-hollow SVG
+- `172ec458d` 2026-11-29 14:02 [PIXEL] project-dashboard: raise remote SSH probe timeout (6s -> 15s) and detect runtests.py/multibackend/stackage jobs
 - `7d5ecbcb4` 2026-11-29 13:59 [GEN] project-dashboard: make Gantt pinch/zoom scale X-axis only (fixed Y height + unstretched text/stars)
 - `fd923ad18` 2026-11-29 13:56 [PIXEL] dashboards: refresh all 7 cockpit tabs with Screenshot Mode blur toggle + clean upstream pixel matrix
 - `78d0d9a7e` 2026-11-29 13:52 [PIXEL] testsuite-pixel: Lane 67 archive legacy jvm-temurin/jvm-graal matrix runs off pixel page
@@ -145,9 +148,6 @@ Capacity and priority: P0 unblockers: 0 slices (0 IN_FLIGHT, 0 READY_PARALLEL); 
 - `1b2a3a179` 2026-11-29 08:06 [PIXEL] Batch 75 Slot 3A (testsuite-pixel): drain pinned-ness pixel cluster + triad
 - `ebb03ab58` 2026-11-29 08:24 [GEN] Batch 75 Slot 2 (toolchain-liblink-alpha1 P1): abolish system-cxx-std-lib and ghc-toolchain probing
 - `5b2cdd31c` 2026-11-29 08:19 [PERF] Batch 74 Slot 1 (rem-p2-perf-sub2x, P2): verified-window MVar miss entries
-- `b4e6ca7ae` 2026-11-29 09:13 [PIXEL] dashboards: wire GHC-NG Guide as 7th pixel-locked cockpit tab across all 7 dashboards
-- `f9fc056ea` 2026-11-29 08:27 [GEN] docs: apply Pass-3 source-truth audit revisions to GHC-NG manual
-- `8dd086a52` 2026-11-29 08:07 [GEN] docs: add 10-chapter GHC-NG technical manual dashboard and verifier
 
 ## Dependency Graph
 
@@ -216,18 +216,18 @@ flowchart LR
     classDef doneC fill:#dcfce7,stroke:#16a34a,color:#166534
     classDef workC fill:#fef3c7,stroke:#d97706,color:#92400e
     class cas-declscc ccs-profiling pure-th zero-io-pkg-cas ghcd-daemon qual-consolidation jvm-performance flagship-probes done-core-jvm-rts done-resumable-irs done-llvm-bitcode-got done-direct-native-images done-artifact-abi done-host-vm-ffi done-perf-provenance-auditor done-transcript-archiver ncg-image-writer-depth pkgcas-v2-distributed doneC
-    class ccs-profiling closed-loop-remediation mstg-multibackend stackage-conformance testsuite-pixel workC
+    class closed-loop-remediation mstg-multibackend stackage-conformance testsuite-pixel workC
 ```
 
 
 ## Estimated Timeline (Gantt)
 
-Est. makespan: 3.3h (done ~2026-11-29 08:21 UTC); total work: 9.4h; effective parallelism: 2.8x; model: 6 Local L/M, 1 Build Lock, 2 Remote -j8.
+Est. makespan: 3.3h (done ~2026-11-29 09:11 UTC); total work: 9.4h; effective parallelism: 2.8x; model: 6 Local L/M, 1 Build Lock, 2 Remote -j8.
 
 Estimate calibration: 0.67x median actual/est over 204 samples (MAE 21.7m); calibrated ETA ~2.2h.
 
 - toolchain-liblink-alpha1/alpha1-stable-ghc-ng-cutover: +0h00m -> +0h48m on BuildLock-1 [P1 H 48m (raw 60m · H 0.81x)]
-- mstg-multibackend/mb-dotnet: -1h02m -> +0h05m on Local-1 [P1 M 19m (raw 30m · M 0.64x)]
+- mstg-multibackend/mb-dotnet: -1h11m -> +0h05m on Local-1 [P1 M 19m (raw 30m · M 0.64x)]
 - testsuite-pixel/pixel-triage: +0h00m -> +0h19m on Local-2 [P1 M 19m (raw 30m · M 0.64x)]
 - closed-loop-remediation/rem-p2-perf-sub2x: +0h00m -> +0h26m on Local-3 [P2 M 26m (raw 40m · M 0.64x)]
 - closed-loop-remediation/rem-p3-pixel-clusters: +0h00m -> +0h23m on Local-4 [P2 M 23m (raw 35m · M 0.64x)]
@@ -245,6 +245,9 @@ Estimate calibration: 0.67x median actual/est over 204 samples (MAE 21.7m); cali
 
 ## Recent master Landings
 
+- `9efcd1ac9` 2026-11-29 14:48 [PERF] perf-dashboard: ingest suite35 LLVM Phase-B and WasmGC why-not gaps on darwin-3
+- `e796f6ebf` 2026-11-29 14:45 [PERF] perf-dashboard: unify Slot 1C suite39 hollow why-not accounting with Lane 66 dot-hollow SVG
+- `172ec458d` 2026-11-29 14:02 [PIXEL] project-dashboard: raise remote SSH probe timeout (6s -> 15s) and detect runtests.py/multibackend/stackage jobs
 - `7d5ecbcb4` 2026-11-29 13:59 [GEN] project-dashboard: make Gantt pinch/zoom scale X-axis only (fixed Y height + unstretched text/stars)
 - `fd923ad18` 2026-11-29 13:56 [PIXEL] dashboards: refresh all 7 cockpit tabs with Screenshot Mode blur toggle + clean upstream pixel matrix
 - `78d0d9a7e` 2026-11-29 13:52 [PIXEL] testsuite-pixel: Lane 67 archive legacy jvm-temurin/jvm-graal matrix runs off pixel page
@@ -278,9 +281,6 @@ Estimate calibration: 0.67x median actual/est over 204 samples (MAE 21.7m); cali
 - `1b2a3a179` 2026-11-29 08:06 [PIXEL] Batch 75 Slot 3A (testsuite-pixel): drain pinned-ness pixel cluster + triad
 - `ebb03ab58` 2026-11-29 08:24 [GEN] Batch 75 Slot 2 (toolchain-liblink-alpha1 P1): abolish system-cxx-std-lib and ghc-toolchain probing
 - `5b2cdd31c` 2026-11-29 08:19 [PERF] Batch 74 Slot 1 (rem-p2-perf-sub2x, P2): verified-window MVar miss entries
-- `b4e6ca7ae` 2026-11-29 09:13 [PIXEL] dashboards: wire GHC-NG Guide as 7th pixel-locked cockpit tab across all 7 dashboards
-- `f9fc056ea` 2026-11-29 08:27 [GEN] docs: apply Pass-3 source-truth audit revisions to GHC-NG manual
-- `8dd086a52` 2026-11-29 08:07 [GEN] docs: add 10-chapter GHC-NG technical manual dashboard and verifier
 
 ## Remote Hosts
 

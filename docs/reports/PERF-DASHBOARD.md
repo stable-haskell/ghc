@@ -259,10 +259,24 @@ ffi-downcall-upcall:safe-downcall  |●-------------------------------○-------
 tail-sum:int64                     |●------------------------○------------------------------|    29.9x →    0.16x (ratio gain 190.29x, JVM time 224.36x)
 word-bitops:direct                 |●--------------------------○----------------------------|    39.3x →    0.13x (ratio gain 293.78x, JVM time 318.83x)
 tail-sum:integer-tail              |●------------------------○------------------------------|    33.4x →    0.10x (ratio gain 332.48x, JVM time 371.74x)
+alex-happy-parsec-frontends:parsec ||-------------------------------------------------------|      n/a →      n/a (ratio gain n/a, JVM time n/a)
+alex-happy-parsec-frontends:table-driven ||-------------------------------------------------------|      n/a →      n/a (ratio gain n/a, JVM time n/a)
 bignum-arith-show:sentinel-t22671  ||-------------------------------------------------------|      n/a →      n/a (ratio gain n/a, JVM time n/a)
+binary-protocol-codec:default      ||-------------------------------------------------------|      n/a →      n/a (ratio gain n/a, JVM time n/a)
 compile-module-graph:default       ||-------------------------------------------------------|      n/a →      n/a (ratio gain n/a, JVM time n/a)
+graph-shortest-path:bellman-ford   ||-------------------------------------------------------|      n/a →      n/a (ratio gain n/a, JVM time n/a)
+graph-shortest-path:dijkstra       ||-------------------------------------------------------|      n/a →      n/a (ratio gain n/a, JVM time n/a)
+huffman-codec-roundtrip:default    ||-------------------------------------------------------|      n/a →      n/a (ratio gain n/a, JVM time n/a)
+incremental-ast-transform:const-fold ||-------------------------------------------------------|      n/a →      n/a (ratio gain n/a, JVM time n/a)
+incremental-ast-transform:inline-let ||-------------------------------------------------------|      n/a →      n/a (ratio gain n/a, JVM time n/a)
+lsm-sorted-run-merge:heap-merge    ||-------------------------------------------------------|      n/a →      n/a (ratio gain n/a, JVM time n/a)
+lsm-sorted-run-merge:two-way       ||-------------------------------------------------------|      n/a →      n/a (ratio gain n/a, JVM time n/a)
+mtl-service-pipeline:default       ||-------------------------------------------------------|      n/a →      n/a (ratio gain n/a, JVM time n/a)
+self-codegen-corpus:default        ||-------------------------------------------------------|      n/a →      n/a (ratio gain n/a, JVM time n/a)
 self-compile-hello:backend         ||-------------------------------------------------------|      n/a →      n/a (ratio gain n/a, JVM time n/a)
 self-compile-hello:source_composite ||-------------------------------------------------------|      n/a →      n/a (ratio gain n/a, JVM time n/a)
+stm-orderbook-p99:default          ||-------------------------------------------------------|      n/a →      n/a (ratio gain n/a, JVM time n/a)
+text-utf8-pipeline:default         ||-------------------------------------------------------|      n/a →      n/a (ratio gain n/a, JVM time n/a)
 ```
 
 ## Per-cell log10 comparison (mermaid)
@@ -276,7 +290,7 @@ xychart-beta
     bar [-0.540, 0.649, 0.954, 0.772, -0.487, -0.395, -0.388, -0.381, 0.296, -0.251, 0.186, 0.503, -0.553, 0.438, -0.208, 0.187, 0.259, 1.122, 0.057, 0.248, 0.808, -0.804, -0.999, 0.297, -0.182, -0.191, -0.874, -0.258]
 ```
 
-_Unpaired/unresolved cells excluded from the chart (15): `bernoulli:default`, `bignum-arith-show:sentinel-t22671`, `bytestring-builder-binary:default`, `compile-module-graph:default`, `exception-catch-unwind:async`, `exception-catch-unwind:cancel-O0`, `exception-catch-unwind:sync`, `json-parse-render:default`, `mvar-pingpong:default`, `primes:default`, `rfib:default`, `self-compile-hello:backend`, `self-compile-hello:source_composite`, `thread-ring:default`, `wheel-sieve1:default`._
+_Unpaired/unresolved cells excluded from the chart (29): `alex-happy-parsec-frontends:parsec`, `alex-happy-parsec-frontends:table-driven`, `bernoulli:default`, `bignum-arith-show:sentinel-t22671`, `binary-protocol-codec:default`, `bytestring-builder-binary:default`, `compile-module-graph:default`, `exception-catch-unwind:async`, `exception-catch-unwind:cancel-O0`, `exception-catch-unwind:sync`, `graph-shortest-path:bellman-ford`, `graph-shortest-path:dijkstra`, `huffman-codec-roundtrip:default`, `incremental-ast-transform:const-fold`, `incremental-ast-transform:inline-let`, `json-parse-render:default`, `lsm-sorted-run-merge:heap-merge`, `lsm-sorted-run-merge:two-way`, `mtl-service-pipeline:default`, `mvar-pingpong:default`, `primes:default`, `rfib:default`, `self-codegen-corpus:default`, `self-compile-hello:backend`, `self-compile-hello:source_composite`, `stm-orderbook-p99:default`, `text-utf8-pipeline:default`, `thread-ring:default`, `wheel-sieve1:default`._
 
 ## Per-cell comparison (pre → post)
 
@@ -310,19 +324,33 @@ _Unpaired/unresolved cells excluded from the chart (15): `bernoulli:default`, `b
 | `ffi-downcall-upcall:callback` | 1.82 | 25.57 | 13.0x | 1.77 | 2.69 | 1.54x | 8.48x | 9.50x | -0.929 |
 | `atomic-primops-cas:default` | 0.985 | 26.75 | 29.4x | 0.744 | 3.24 | 4.45x | 6.60x | 8.25x | -0.820 |
 | `integer-divmod:default` | 1.73 | 135.8 | 79.9x | 1.37 | 18.35 | 13.3x | 6.03x | 7.40x | -0.780 |
+| `alex-happy-parsec-frontends:parsec` | n/a | n/a | n/a | n/a | n/a | n/a | n/a | n/a | n/a |
+| `alex-happy-parsec-frontends:table-driven` | n/a | n/a | n/a | n/a | n/a | n/a | n/a | n/a | n/a |
 | `bernoulli:default` | n/a | n/a | n/a | 0.069 | 2.55 | 39.3x | n/a | n/a | n/a |
 | `bignum-arith-show:sentinel-t22671` | n/a | n/a | n/a | n/a | n/a | n/a | n/a | n/a | n/a |
+| `binary-protocol-codec:default` | n/a | n/a | n/a | n/a | n/a | n/a | n/a | n/a | n/a |
 | `bytestring-builder-binary:default` | 9.59 | 570.6 | 61.4x | n/a | n/a | n/a | n/a | n/a | n/a |
 | `compile-module-graph:default` | n/a | n/a | n/a | n/a | n/a | n/a | n/a | n/a | n/a |
 | `exception-catch-unwind:async` | 0.805 | 273.1 | 399x | n/a | n/a | n/a | n/a | n/a | n/a |
 | `exception-catch-unwind:cancel-O0` | 1.34 | 886.3 | 604x | n/a | n/a | n/a | n/a | n/a | n/a |
 | `exception-catch-unwind:sync` | 10.27 | 630.1 | 60.9x | n/a | n/a | n/a | n/a | n/a | n/a |
+| `graph-shortest-path:bellman-ford` | n/a | n/a | n/a | n/a | n/a | n/a | n/a | n/a | n/a |
+| `graph-shortest-path:dijkstra` | n/a | n/a | n/a | n/a | n/a | n/a | n/a | n/a | n/a |
+| `huffman-codec-roundtrip:default` | n/a | n/a | n/a | n/a | n/a | n/a | n/a | n/a | n/a |
+| `incremental-ast-transform:const-fold` | n/a | n/a | n/a | n/a | n/a | n/a | n/a | n/a | n/a |
+| `incremental-ast-transform:inline-let` | n/a | n/a | n/a | n/a | n/a | n/a | n/a | n/a | n/a |
 | `json-parse-render:default` | 337.2 | 15,490.2 | 41.2x | n/a | n/a | n/a | n/a | n/a | n/a |
+| `lsm-sorted-run-merge:heap-merge` | n/a | n/a | n/a | n/a | n/a | n/a | n/a | n/a | n/a |
+| `lsm-sorted-run-merge:two-way` | n/a | n/a | n/a | n/a | n/a | n/a | n/a | n/a | n/a |
+| `mtl-service-pipeline:default` | n/a | n/a | n/a | n/a | n/a | n/a | n/a | n/a | n/a |
 | `mvar-pingpong:default` | n/a | n/a | n/a | 0.755 | 4.56 | 6.30x | n/a | n/a | n/a |
 | `primes:default` | n/a | n/a | n/a | 0.522 | 1.16 | 2.33x | n/a | n/a | n/a |
 | `rfib:default` | n/a | n/a | n/a | 0.116 | 0.162 | 1.41x | n/a | n/a | n/a |
+| `self-codegen-corpus:default` | n/a | n/a | n/a | n/a | n/a | n/a | n/a | n/a | n/a |
 | `self-compile-hello:backend` | n/a | n/a | n/a | n/a | n/a | n/a | n/a | n/a | n/a |
 | `self-compile-hello:source_composite` | n/a | n/a | n/a | n/a | n/a | n/a | n/a | n/a | n/a |
+| `stm-orderbook-p99:default` | n/a | n/a | n/a | n/a | n/a | n/a | n/a | n/a | n/a |
+| `text-utf8-pipeline:default` | n/a | n/a | n/a | n/a | n/a | n/a | n/a | n/a | n/a |
 | `thread-ring:default` | n/a | n/a | n/a | 2.98 | 10.10 | 3.37x | n/a | n/a | n/a |
 | `wheel-sieve1:default` | n/a | n/a | n/a | 0.002 | 0.192 | 78.5x | n/a | n/a | n/a |
 
@@ -620,52 +648,52 @@ Throughput is `input_size / ms` (higher is better). Times are warm means; ratios
 
 | program | input_size | Native ms | JVM-T ms | JVM-G ms | CLR ms | WasmGC ms | LLVM ms | best input/ms |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| tak | 18 | 0.132 | 0.384 | 0.622 | 0.195 | n/a (pending canonical .hs compile — INV-TEST-004) | 1.44e-06 | LLVM · Phase B 1.25e+07 |
-| fibheaps | 20 | 0.000601 | 0.00382 | 0.00283 | 0.000954 | n/a (pending canonical .hs compile — INV-TEST-004) | 0.0701 | Native (ghc -O2) 3.33e+04 |
-| queens | 10 | 9.61 | 39.1 | 45.2 | 24.6 | n/a (pending canonical .hs compile — INV-TEST-004) | 0.00104 | LLVM · Phase B 9.61e+03 |
-| primes | 100 | 0.00972 | 0.0628 | 0.0457 | 0.014 | n/a (pending canonical .hs compile — INV-TEST-004) | 0.00971 | LLVM · Phase B 1.03e+04 |
-| wheel-sieve1 | 1000 | 0.0761 | 0.275 | 0.358 | 0.114 | n/a (pending canonical .hs compile — INV-TEST-004) | 4.28e-05 | LLVM · Phase B 2.34e+07 |
-| bernoulli | 10 | 0.000125 | 0.000767 | 0.000588 | 0.00018 | n/a (pending canonical .hs compile — INV-TEST-004) | 6.19e-07 | LLVM · Phase B 1.62e+07 |
-| digits-of-e1 | 10 | 0.123 | 0.527 | 0.581 | 0.206 | n/a (pending canonical .hs compile — INV-TEST-004) | 0.165 | Native (ghc -O2) 81 |
-| integrate | 1000 | 0.013 | 0.0807 | 0.0612 | 0.0216 | n/a (pending canonical .hs compile — INV-TEST-004) | 0.0129 | LLVM · Phase B 7.75e+04 |
-| exp3_8 | 8 | 0.000224 | 0.000878 | 0.00105 | 0.000322 | n/a (pending canonical .hs compile — INV-TEST-004) | 2.24e-07 | LLVM · Phase B 3.58e+07 |
-| gen_regexps | 16 | 0.336 | 1.17 | 1.58 | 0.514 | n/a (pending canonical .hs compile — INV-TEST-004) | 0.00173 | LLVM · Phase B 9.25e+03 |
-| paraffins | 10 | 0.000622 | 0.00431 | 0.00293 | 0.00101 | n/a (pending canonical .hs compile — INV-TEST-004) | 3.2e-06 | LLVM · Phase B 3.12e+06 |
-| spectral-norm | 50 | 5.79 | 25.1 | 27.3 | 8.86 | n/a (pending canonical .hs compile — INV-TEST-004) | 0.0298 | LLVM · Phase B 1.68e+03 |
+| tak | 18 | 0.132 | 0.384 | 0.622 | 0.195 | 0.243 | 1.44e-06 | LLVM · Phase B 1.25e+07 |
+| fibheaps | 20 | 0.000601 | 0.00382 | 0.00283 | 0.000954 | 0.000414 | 0.0701 | WasmGC · Wasmtime 47 4.83e+04 |
+| queens | 10 | 9.61 | 39.1 | 45.2 | 24.6 | 6.4 | 0.00104 | LLVM · Phase B 9.61e+03 |
+| primes | 100 | 0.00972 | 0.0628 | 0.0457 | 0.014 | 0.000118 | 0.00971 | WasmGC · Wasmtime 47 8.46e+05 |
+| wheel-sieve1 | 1000 | 0.0761 | 0.275 | 0.358 | 0.114 | 4.38e-05 | 4.28e-05 | LLVM · Phase B 2.34e+07 |
+| bernoulli | 10 | 0.000125 | 0.000767 | 0.000588 | 0.00018 | 1.92e-06 | 6.19e-07 | LLVM · Phase B 1.62e+07 |
+| digits-of-e1 | 10 | 0.123 | 0.527 | 0.581 | 0.206 | 0.0278 | 0.165 | WasmGC · Wasmtime 47 360 |
+| integrate | 1000 | 0.013 | 0.0807 | 0.0612 | 0.0216 | 0.00778 | 0.0129 | WasmGC · Wasmtime 47 1.29e+05 |
+| exp3_8 | 8 | 0.000224 | 0.000878 | 0.00105 | 0.000322 | 0.000224 | 2.24e-07 | LLVM · Phase B 3.58e+07 |
+| gen_regexps | 16 | 0.336 | 1.17 | 1.58 | 0.514 | 0.0518 | 0.00173 | LLVM · Phase B 9.25e+03 |
+| paraffins | 10 | 0.000622 | 0.00431 | 0.00293 | 0.00101 | 9.59e-05 | 3.2e-06 | LLVM · Phase B 3.12e+06 |
+| spectral-norm | 50 | 5.79 | 25.1 | 27.3 | 8.86 | 0.894 | 0.0298 | LLVM · Phase B 1.68e+03 |
 
 ### NoFib · norm
 
 | program | input_size | Native ms | JVM-T ms | JVM-G ms | CLR ms | WasmGC ms | LLVM ms | best input/ms |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| tak | 24 | 5.23 | 15.2 | 24.6 | 7.73 | n/a (pending canonical .hs compile — INV-TEST-004) | 5.69e-05 | LLVM · Phase B 4.21e+05 |
-| fibheaps | 10000 | 3.3 | 21 | 15.5 | 5.24 | n/a (pending canonical .hs compile — INV-TEST-004) | 385 | Native (ghc -O2) 3.03e+03 |
-| queens | 11 | 50.5 | 205 | 238 | 129 | n/a (pending canonical .hs compile — INV-TEST-004) | 0.00547 | LLVM · Phase B 2.01e+03 |
-| primes | 1000 | 0.177 | 1.14 | 0.83 | 0.254 | n/a (pending canonical .hs compile — INV-TEST-004) | 0.176 | LLVM · Phase B 5.67e+03 |
-| wheel-sieve1 | 10000 | 1.65 | 5.98 | 7.77 | 2.47 | n/a (pending canonical .hs compile — INV-TEST-004) | 0.000929 | LLVM · Phase B 1.08e+07 |
-| bernoulli | 20 | 0.00019 | 0.00117 | 0.000894 | 0.000274 | n/a (pending canonical .hs compile — INV-TEST-004) | 9.41e-07 | LLVM · Phase B 2.13e+07 |
-| digits-of-e1 | 100 | 34 | 145 | 160 | 56.7 | n/a (pending canonical .hs compile — INV-TEST-004) | 45.4 | Native (ghc -O2) 2.94 |
-| integrate | 10000 | 0.129 | 0.803 | 0.609 | 0.215 | n/a (pending canonical .hs compile — INV-TEST-004) | 0.128 | LLVM · Phase B 7.79e+04 |
-| exp3_8 | 800 | 0.0201 | 0.0787 | 0.0944 | 0.0289 | n/a (pending canonical .hs compile — INV-TEST-004) | 2e-05 | LLVM · Phase B 3.99e+07 |
-| gen_regexps | 20 | 5.51 | 19.2 | 25.9 | 8.42 | n/a (pending canonical .hs compile — INV-TEST-004) | 0.0284 | LLVM · Phase B 705 |
-| paraffins | 100 | 0.0127 | 0.0881 | 0.0598 | 0.0206 | n/a (pending canonical .hs compile — INV-TEST-004) | 6.55e-05 | LLVM · Phase B 1.53e+06 |
-| spectral-norm | 150 | 163 | 705 | 766 | 249 | n/a (pending canonical .hs compile — INV-TEST-004) | 0.839 | LLVM · Phase B 179 |
+| tak | 24 | 5.23 | 15.2 | 24.6 | 7.73 | 9.63 | 5.69e-05 | LLVM · Phase B 4.21e+05 |
+| fibheaps | 10000 | 3.3 | 21 | 15.5 | 5.24 | 2.27 | 385 | WasmGC · Wasmtime 47 4.4e+03 |
+| queens | 11 | 50.5 | 205 | 238 | 129 | 33.6 | 0.00547 | LLVM · Phase B 2.01e+03 |
+| primes | 1000 | 0.177 | 1.14 | 0.83 | 0.254 | 0.00215 | 0.176 | WasmGC · Wasmtime 47 4.65e+05 |
+| wheel-sieve1 | 10000 | 1.65 | 5.98 | 7.77 | 2.47 | 0.000951 | 0.000929 | LLVM · Phase B 1.08e+07 |
+| bernoulli | 20 | 0.00019 | 0.00117 | 0.000894 | 0.000274 | 2.92e-06 | 9.41e-07 | LLVM · Phase B 2.13e+07 |
+| digits-of-e1 | 100 | 34 | 145 | 160 | 56.7 | 7.65 | 45.4 | WasmGC · Wasmtime 47 13.1 |
+| integrate | 10000 | 0.129 | 0.803 | 0.609 | 0.215 | 0.0774 | 0.128 | WasmGC · Wasmtime 47 1.29e+05 |
+| exp3_8 | 800 | 0.0201 | 0.0787 | 0.0944 | 0.0289 | 0.0201 | 2e-05 | LLVM · Phase B 3.99e+07 |
+| gen_regexps | 20 | 5.51 | 19.2 | 25.9 | 8.42 | 0.849 | 0.0284 | LLVM · Phase B 705 |
+| paraffins | 100 | 0.0127 | 0.0881 | 0.0598 | 0.0206 | 0.00196 | 6.55e-05 | LLVM · Phase B 1.53e+06 |
+| spectral-norm | 150 | 163 | 705 | 766 | 249 | 25.1 | 0.839 | LLVM · Phase B 179 |
 
 ### NoFib · slow
 
 | program | input_size | Native ms | JVM-T ms | JVM-G ms | CLR ms | WasmGC ms | LLVM ms | best input/ms |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| tak | 27 | 33.8 | 98.1 | 159 | 49.9 | n/a (pending canonical .hs compile — INV-TEST-004) | 0.000367 | LLVM · Phase B 7.35e+04 |
-| fibheaps | 100000 | 306 | 1.94e+03 | 1.44e+03 | 485 | n/a (pending canonical .hs compile — INV-TEST-004) | 3.56e+04 | Native (ghc -O2) 327 |
-| queens | 12 | 299 | 1.21e+03 | 1.41e+03 | 764 | n/a (pending canonical .hs compile — INV-TEST-004) | 0.0324 | LLVM · Phase B 371 |
-| primes | 5000 | 1.48 | 9.55 | 6.95 | 2.12 | n/a (pending canonical .hs compile — INV-TEST-004) | 1.48 | LLVM · Phase B 3.39e+03 |
-| wheel-sieve1 | 100000 | 33.7 | 122 | 159 | 50.4 | n/a (pending canonical .hs compile — INV-TEST-004) | 0.019 | LLVM · Phase B 5.28e+06 |
-| bernoulli | 30 | 0.000304 | 0.00187 | 0.00143 | 0.000438 | n/a (pending canonical .hs compile — INV-TEST-004) | 1.5e-06 | LLVM · Phase B 1.99e+07 |
-| digits-of-e1 | 300 | 968 | 4.13e+03 | 4.55e+03 | 1.61e+03 | n/a (pending canonical .hs compile — INV-TEST-004) | 1.29e+03 | Native (ghc -O2) 0.31 |
-| integrate | 100000 | 1.25 | 7.77 | 5.9 | 2.08 | n/a (pending canonical .hs compile — INV-TEST-004) | 1.24 | LLVM · Phase B 8.05e+04 |
-| exp3_8 | 8000 | 0.899 | 3.52 | 4.23 | 1.29 | n/a (pending canonical .hs compile — INV-TEST-004) | 0.000897 | LLVM · Phase B 8.92e+06 |
-| gen_regexps | 24 | 88.5 | 309 | 416 | 135 | n/a (pending canonical .hs compile — INV-TEST-004) | 0.455 | LLVM · Phase B 52.7 |
-| paraffins | 1000 | 0.732 | 5.07 | 3.44 | 1.19 | n/a (pending canonical .hs compile — INV-TEST-004) | 0.00377 | LLVM · Phase B 2.65e+05 |
-| spectral-norm | 300 | 1.24e+03 | 5.36e+03 | 5.83e+03 | 1.89e+03 | n/a (pending canonical .hs compile — INV-TEST-004) | 6.38 | LLVM · Phase B 47 |
+| tak | 27 | 33.8 | 98.1 | 159 | 49.9 | 62.1 | 0.000367 | LLVM · Phase B 7.35e+04 |
+| fibheaps | 100000 | 306 | 1.94e+03 | 1.44e+03 | 485 | 210 | 3.56e+04 | WasmGC · Wasmtime 47 475 |
+| queens | 12 | 299 | 1.21e+03 | 1.41e+03 | 764 | 199 | 0.0324 | LLVM · Phase B 371 |
+| primes | 5000 | 1.48 | 9.55 | 6.95 | 2.12 | 0.018 | 1.48 | WasmGC · Wasmtime 47 2.78e+05 |
+| wheel-sieve1 | 100000 | 33.7 | 122 | 159 | 50.4 | 0.0194 | 0.019 | LLVM · Phase B 5.28e+06 |
+| bernoulli | 30 | 0.000304 | 0.00187 | 0.00143 | 0.000438 | 4.67e-06 | 1.5e-06 | LLVM · Phase B 1.99e+07 |
+| digits-of-e1 | 300 | 968 | 4.13e+03 | 4.55e+03 | 1.61e+03 | 218 | 1.29e+03 | WasmGC · Wasmtime 47 1.38 |
+| integrate | 100000 | 1.25 | 7.77 | 5.9 | 2.08 | 0.749 | 1.24 | WasmGC · Wasmtime 47 1.33e+05 |
+| exp3_8 | 8000 | 0.899 | 3.52 | 4.23 | 1.29 | 0.898 | 0.000897 | LLVM · Phase B 8.92e+06 |
+| gen_regexps | 24 | 88.5 | 309 | 416 | 135 | 13.6 | 0.455 | LLVM · Phase B 52.7 |
+| paraffins | 1000 | 0.732 | 5.07 | 3.44 | 1.19 | 0.113 | 0.00377 | LLVM · Phase B 2.65e+05 |
+| spectral-norm | 300 | 1.24e+03 | 5.36e+03 | 5.83e+03 | 1.89e+03 | 191 | 6.38 | LLVM · Phase B 47 |
 
 
 
@@ -680,7 +708,7 @@ Throughput is `input_size / ms` (higher is better). Times are warm means; ratios
 | `2026-11-24-post-wave37-darwin4` | 1.28x (35/39) | 1.36x (35/39) | n/a (pending canonical .hs compile — INV-TEST-004) | n/a (pending canonical .hs compile — INV-TEST-004) | n/a (pending canonical .hs compile — INV-TEST-004) | n/a (pending canonical .hs compile — INV-TEST-004) | n/a (pending canonical .hs compile — INV-TEST-004) | n/a (pending canonical .hs compile — INV-TEST-004) |
 | `2026-11-24-post-wave38-darwin4` | 1.27x (35/39) | 1.34x (35/39) | n/a (pending canonical .hs compile — INV-TEST-004) | n/a (pending canonical .hs compile — INV-TEST-004) | n/a (pending canonical .hs compile — INV-TEST-004) | n/a (pending canonical .hs compile — INV-TEST-004) | n/a (pending canonical .hs compile — INV-TEST-004) | n/a (pending canonical .hs compile — INV-TEST-004) |
 | `2026-11-24-post-wave39-darwin4` | 1.18x (35/39) | 1.23x (35/39) | n/a (pending canonical .hs compile — INV-TEST-004) | n/a (pending canonical .hs compile — INV-TEST-004) | n/a (pending canonical .hs compile — INV-TEST-004) | n/a (pending canonical .hs compile — INV-TEST-004) | n/a (pending canonical .hs compile — INV-TEST-004) | n/a (pending canonical .hs compile — INV-TEST-004) |
-| `2026-11-29-post-wave43-darwin3` | 1.46x (34/39) | 1.47x (34/39) | 0.86x (4/39) | n/a | n/a | n/a (pending canonical .hs compile — INV-TEST-004) | 1.43x (14/39) | n/a (pending canonical .hs compile — INV-TEST-004) |
+| `2026-11-29-post-wave43-darwin3` | 1.46x (34/39) | 1.47x (34/39) | 0.86x (4/39) | n/a | n/a | n/a (pending canonical .hs compile — INV-TEST-004) | 1.43x (14/39) | n/a |
 
 ## Matched-cells head-to-head (`2026-11-29-post-wave43-darwin3`)
 
@@ -693,7 +721,6 @@ Each backend's geomean over the exact intersection of 4 cells resolved on every 
 | CoreCLR 10 | 0.86x | 0.86x | 4 | 4 |
 | LLVM Phase B | 1.43x | 0.97x | 4 | 14 |
 | NativeAOT | n/a (pending canonical .hs compile — INV-TEST-004) | n/a (pending canonical .hs compile — INV-TEST-004) | 0 | 0 |
-| Wasmtime 47 | n/a (pending canonical .hs compile — INV-TEST-004) | n/a (pending canonical .hs compile — INV-TEST-004) | 0 | 0 |
 
 ## Quarantined Synthetic-Kernel Archive (Non-Head-to-Head — INV-TEST-004)
 
