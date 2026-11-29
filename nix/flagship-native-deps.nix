@@ -146,9 +146,25 @@ let
 
   manifestJson = builtins.toJSON manifest;
 
+  # Per-triple provisioning check (closes the fail-open where one
+  # cardano crypto member could be repointed at stock nixpkgs while the
+  # whole-manifest declaration strings below still matched: each triple
+  # value itself must name the iohk-nix crypto overlay).  Uses only
+  # ``builtins`` + ``apps`` so the offline ``nix eval`` trick (stub
+  # ``lib``/``pkgs``) keeps working.  Note the quoted selectors:
+  # ``apps.cardano-node`` would parse as subtraction.
+  cardanoTripleOk =
+    (builtins.match ".*iohkNix\\.overlays\\.crypto.*"
+      apps."cardano-node".native.blst != null)
+    && (builtins.match ".*iohkNix\\.overlays\\.crypto.*"
+      apps."cardano-node".native.secp256k1 != null)
+    && (builtins.match ".*iohkNix\\.overlays\\.crypto.*"
+      apps."cardano-node".native."libsodium-vrf" != null);
+
 in
 {
-  inherit apps cryptoProvenance refusedPrefixes manifest manifestJson;
+  inherit apps cryptoProvenance refusedPrefixes manifest manifestJson
+    cardanoTripleOk;
 
   # Eval-safe JSON manifest derivation (``nix eval`` never builds it).
   manifestDrv = pkgs.writeText "flagship-native-deps.json" manifestJson;
@@ -164,7 +180,8 @@ in
   # whole-manifest text search would fail on its own refusal
   # declaration.  Provisioning is what is refused, never the mention.
   cardanoCryptoCheck =
-    (builtins.match ".*iohkNix\\.overlays\\.crypto.*" manifestJson != null)
+    cardanoTripleOk
+    && (builtins.match ".*iohkNix\\.overlays\\.crypto.*" manifestJson != null)
     && (builtins.match ".*stock nixpkgs libsodium.*" manifestJson != null)
     && (builtins.match ".*(/opt/homebrew|/usr/local|/usr/lib).*"
         (builtins.toJSON apps) == null);
