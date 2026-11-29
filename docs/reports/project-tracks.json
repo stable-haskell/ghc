@@ -200,7 +200,7 @@
       "priority": "DONE"
     },
     {
-      "blocker": "3 new native-hs/* dirs crept in (12 -> 15, 98.6% retired); fold back into unified GHC.* homes per INV-QUAL-001.",
+      "blocker": "None -- qual-consolidation closed: 12 unified homes restored (d13b6a56c) + 384 flag-sprawl registry verified via audit --check.",
       "checks": [
         "python3 scripts/audit_flag_sprawl.py --check",
         "python3 -m unittest tests.foundation.test_flag_sprawl_audit"
@@ -223,7 +223,8 @@
         "qual-folds-s6: folded native-hs/ghc-jvm-umbrella into native-hs/mstg (14->13 dirs) + 8-suite pin sync (est 20m / actual 23m, 2026-11-28)",
         "qual-folds-s7-arm32: folded native-hs/arm32 into native-hs/codegen (13->12 dirs) + 161/161 tests OK (92b6d3c29, est 30m / actual 23m, 2026-11-28)",
         "qual-consolidation-s8-final: 12-dir native-hs fold layout pinned + 215 retire-dead / 42 retire-commit-default flag audit + triad (771a89612, est 45m / actual 13m, 2026-11-28)",
-        "qual-consolidation-closeout: pinned 12 unified native-hs homes + 381 flag-sprawl registry + 51/51 closeout/fold/s7/s8 tests OK (f55777f83, est 30m / actual 8m, 2026-11-28)"
+        "qual-consolidation-closeout: pinned 12 unified native-hs homes + 381 flag-sprawl registry + 51/51 closeout/fold/s7/s8 tests OK (f55777f83, est 30m / actual 8m, 2026-11-28)",
+        "qual-fold-3-stray-dirs: folded liblink/toolchain/timermanager back into native-hs/driver/ restoring 12 unified homes (d13b6a56c, est 30m / actual 18m, 2026-11-29)"
       ],
       "engine_pct": 100,
       "evidence": "dynamic: computed live from native-hs/* count and flag-sprawl registry",
@@ -235,30 +236,21 @@
         "INV-QUAL-006",
         "INV-QUAL-007"
       ],
-      "missing_to_100": [
-        {
-          "id": "qual-fold-3-stray-dirs",
-          "title": "Fold 3 newly introduced native-hs/* dirs (15 -> 12) back into unified GHC.* homes",
-          "est_min": 30,
-          "resource_class": "M",
-          "state": "READY_PARALLEL",
-          "dep": "none"
-        }
-      ],
+      "missing_to_100": [],
       "prod_pct": 100,
       "sources": [
         "native-hs",
         "docs/reports/flag-sprawl-registry.json",
         "scripts/audit_flag_sprawl.py"
       ],
-      "status": "ACTIVE",
+      "status": "DONE",
       "title": "INV-QUAL-001..007 native-hs/* Island Consolidation and Flag-Sprawl Retirement",
       "depends_on": [
         "done-artifact-abi",
         "ghcd-daemon"
       ],
       "short_title": "Island + Flag Consolidation",
-      "priority": "P2"
+      "priority": "DONE"
     },
     {
       "blocker": "Complete: perf-tier5 and perf-w41-promo landed and verified (18300eef6, 3c62da1cf).",
@@ -1141,8 +1133,8 @@
       "short_title": "liblink & Toolchain Cleanup",
       "priority": "P1",
       "status": "ACTIVE",
-      "prod_pct": 0,
-      "engine_pct": 0,
+      "prod_pct": 65,
+      "engine_pct": 90,
       "depends_on": [],
       "invariants": [
         "INV-QUAL-001",
@@ -1150,28 +1142,27 @@
         "INV-FFI-004"
       ],
       "sources": [
-        "TODO.md"
+        "native-hs/driver/liblink/",
+        "native-hs/driver/timermanager/",
+        "native-hs/driver/toolchain/",
+        "patches/stable-ghc-alpha1/"
       ],
       "checks": [
+        "python3 -m unittest tests.foundation.test_alpha1_liblink_timermanager_triad tests.foundation.test_alpha1_abolish_ghc_toolchain_triad",
         "python3 scripts/check_all_dashboards.py"
       ],
-      "delivered": [],
-      "evidence": "Promoted into alpha.1 scope (2026-11-29): standalone liblink (stable-haskell/ghc PR #202, #201) + abolish system-cxx-std-lib & ghc-toolchain (#10, #20, #18, #13).",
-      "blocker": "Queued for alpha.1 implementation on spare local muse lanes.",
+      "delivered": [
+        "alpha1-abolish-ghc-toolchain: declarative 7-target platform toolchain plan + PlatformToolchain.hs + upstream patch dropping system-cxx-std-lib & ghc-toolchain probing (ebb03ab58 + d13b6a56c, est 60m / actual 14m, 2026-11-29)",
+        "alpha1-liblink-timermanager: standalone RTS-free liblink C/dlopen harness + StrictTimeoutQueue TimerManager fix + patches (1e0c7d130 + d13b6a56c, est 60m / actual 11m, 2026-11-29)"
+      ],
+      "evidence": "Initial standalone liblink + TimerManager + declarative toolchain plan + triads (34 tests OK) landed on master; remaining: wire directly into live stable-ghc-ng-9.14 hadrian/CI build.",
+      "blocker": "Upstreamable slices landed in repo + patches; awaiting live stable-ghc-ng-9.14 CI/hadrian cutover verification.",
       "missing_to_100": [
         {
-          "id": "alpha1-liblink-timermanager",
-          "title": "Standalone liblink RTS linker extraction + TimerManager strict queue fix (stable-haskell/ghc PR #202, #201)",
+          "id": "alpha1-stable-ghc-ng-cutover",
+          "title": "Verify standalone liblink + abolished system-cxx-std-lib/ghc-toolchain inside live stable-ghc-ng-9.14 build",
           "est_min": 60,
-          "resource_class": "M",
-          "state": "READY_PARALLEL",
-          "dep": "none"
-        },
-        {
-          "id": "alpha1-abolish-ghc-toolchain",
-          "title": "Abolish system-cxx-std-lib and replace ghc-toolchain / platform-toolchain probing (stable-haskell/ghc#10, #20, #18, #13)",
-          "est_min": 60,
-          "resource_class": "M",
+          "resource_class": "H",
           "state": "READY_PARALLEL",
           "dep": "none"
         }
