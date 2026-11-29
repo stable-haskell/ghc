@@ -634,7 +634,22 @@ public final class Main {
       return hsExit(Abi.EXIT_OK);
     }
     if (io) {
-      int status = runIo(jar, entryInfo, flushInfo, fuel, stackLimit, checking, stats, linker, null);
+      // The direct `--io` CLI is a real program boundary (same as the
+      // packaged JarMain/runPackaged path below): capture argv so
+      // getProgArgv/getArgs/getProgName observe the program instead of
+      // faulting on a null holder. The capture is process-lifetime, never
+      // closed mid-run, matching runPackaged; an invalid argv fails fast
+      // before driving, exactly like runPackaged.
+      final ProgramArgv programArgv;
+      try {
+        programArgv = ProgramArgv.capture(jar, List.of());
+      } catch (IllegalStateException e) {
+        MallocOps.flushCStdioIfNeeded();
+        System.err.println("ghc-jvm: " + e.getMessage());
+        return hsExit(Abi.EXIT_LOAD);
+      }
+      int status = runIo(jar, entryInfo, flushInfo, fuel, stackLimit, checking, stats, linker,
+          programArgv);
       // No delivery here: run() is embeddable (StartupCheck and
       // friends call it in-process) and must never reset/unblock/kill
       // its host. A SIGNAL outcome passes through as

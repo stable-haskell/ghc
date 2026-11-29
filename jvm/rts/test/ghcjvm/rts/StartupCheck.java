@@ -12,6 +12,7 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
@@ -71,6 +72,7 @@ public final class StartupCheck {
     guardBreach();
     legacyDecimal();
     cliBoundaries();
+    ioArgvCapture();
     linkOnlyIdles();
     atomicity();
     foreignStatus();
@@ -417,6 +419,105 @@ public final class StartupCheck {
       Files.deleteIfExists(jar);
       Files.deleteIfExists(dir);
     }
+  }
+
+  /**
+   * INV-QUAL-007 triad for the direct {@code --io} program boundary: it must
+   * capture argv exactly like the packaged path, so {@code getProgArgv} /
+   * {@code getArgs} / {@code getProgName} observe the program instead of
+   * faulting on a null holder. Five upstream should_run tests died on that
+   * fault (cgrun055, T1861, T7319, ffi022, T19569a); the pre-fix {@code --io}
+   * path passed {@code null} where {@link Main#runPackaged} captures.
+   * Regression: the published holder is non-null with argv exactly [jar].
+   * Positive: fill serves argc 1 and argv0 is the jar. Negative: a null
+   * holder refuses loudly, malformed captures throw REFUSED, and load
+   * failures exit EXIT_LOAD before driving anything.
+   */
+  private static void ioArgvCapture() throws Exception {
+    Path dir = Files.createTempDirectory("ghc-jvm-startupcheck-");
+    Path jar = dir.resolve("prog.jar");
+    IoRun r;
+    try {
+      writeJar(jar, ioJar("hs/main/Main", Scenario.CLEAN));
+      r = drive(new String[] {"--io", jar.toString(), "Main.main"});
+    } finally {
+      Files.deleteIfExists(jar);
+      Files.deleteIfExists(dir);
+    }
+    check("matrix: io argv run exits 0", r.exit == Abi.EXIT_OK, "exit " + r.exit);
+    ProgramArgv h =
+        r.f != null && r.f.scheduler != null ? r.f.scheduler.programArgv : null;
+    // Regression: the pre-fix --io path published null here.
+    check("matrix: io argv holder published", h != null, "programArgv was null");
+    if (h != null) {
+      // Positive: zero program args, so argv is exactly [jar].
+      check("matrix: io argv argc is 1", h.argc() == 1, "argc=" + h.argc());
+      Fiber f = new Fiber(Abi.DEFAULT_FUEL, 64, false);
+      try (NativeSegment argcSeg = new NativeSegment(4);
+          NativeSegment argvSeg = new NativeSegment(8)) {
+        Addr argcCell = argcSeg.addr(0);
+        Addr argvCell = argvSeg.addr(0);
+        int s = ProgramArgv.fillArgv(f, argcCell, argvCell, h);
+        check("matrix: io argv fill returns", s == Abi.RETURN,
+            "status=" + s + " fault=" + f.faultMessage());
+        check("matrix: io argv argc cell is 1", argcCell.readInt32OffAt(0) == 1,
+            "argc=" + argcCell.readInt32OffAt(0));
+        byte[] utf8 = jar.toString().getBytes(StandardCharsets.UTF_8);
+        byte[] want = new byte[utf8.length + 1];
+        System.arraycopy(utf8, 0, want, 0, utf8.length);
+        Addr table = argvCell.readAddrOff(0);
+        byte[] got = table.readAddrOff(0).readNativeBytes(0, want.length);
+        check("matrix: io argv argv0 is the jar", Arrays.equals(got, want), "argv0 mismatch");
+      }
+    }
+    // Negative: a null holder still fails LOUDLY and deterministically
+    // instead of silently observing an empty argv (the direct-runIo
+    // embedder contract the fix preserves).
+    Fiber f = new Fiber(Abi.DEFAULT_FUEL, 64, false);
+    try (NativeSegment argcSeg = new NativeSegment(4);
+        NativeSegment argvSeg = new NativeSegment(8)) {
+      int s = ProgramArgv.fillArgv(f, argcSeg.addr(0), argvSeg.addr(0), null);
+      boolean ok = s == Abi.FAULT && f.faultMessage() != null
+          && f.faultMessage().contains("null ProgramArgv holder");
+      check("matrix: io argv null holder refuses", ok,
+          "status=" + s + " fault=" + f.faultMessage());
+    }
+    // Malformed capture fails fast: every invalid capture input throws a
+    // named REFUSED diagnostic (never a silent holder), and the --io
+    // boundary maps that family to EXIT_LOAD before driving anything
+    // (no fiber published, same exit the capture catch returns).
+    check("matrix: io argv capture refuses null argv0",
+        refusedCapture(null, List.of(), "null argv0"), "no REFUSED throw");
+    check("matrix: io argv capture refuses embedded NUL",
+        refusedCapture("pr\0og", List.of(), "NUL"), "no REFUSED throw");
+    check("matrix: io argv capture refuses null programArgs",
+        refusedCapture("prog", null, "null programArgs"), "no REFUSED throw");
+    Path missingDir = Files.createTempDirectory("ghc-jvm-startupcheck-");
+    Path missing = missingDir.resolve("no-such-prog.jar");
+    IoRun bad;
+    try {
+      bad = drive(new String[] {"--io", missing.toString(), "Main.main"});
+    } finally {
+      Files.deleteIfExists(missing);
+      Files.deleteIfExists(missingDir);
+    }
+    check("matrix: io argv load failure exits EXIT_LOAD",
+        bad.exit == Abi.EXIT_LOAD, "exit " + bad.exit);
+    check("matrix: io argv load failure drives nothing", bad.f == null, "fiber published");
+    check("matrix: io argv load failure is loud",
+        bad.err.contains("ghc-jvm:"), "stderr=" + trunc(bad.err));
+  }
+
+  /** True when capture throws IllegalStateException naming REFUSED + want. */
+  private static boolean refusedCapture(String argv0, List<String> args, String want) {
+    try {
+      ProgramArgv.capture(argv0, args);
+    } catch (IllegalStateException e) {
+      return e.getMessage() != null
+          && e.getMessage().contains("REFUSED")
+          && e.getMessage().contains(want);
+    }
+    return false;
   }
 
   private static void linkOnlyIdles() throws Exception {
