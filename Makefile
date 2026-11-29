@@ -7507,7 +7507,7 @@ check-x86_64-codegen: ## Build and run the pure-Haskell MSTG 3.0 -> x86-64 CodeA
 	MSTG_X86_64_CLI="$(BUILD_ROOT)/native-cli/bin/mstg-x86_64-native" \
 	  timeout -k 5 180 "$(BUILD_ROOT)/native-cli/bin/x86_64-codegen-check" +RTS -N2 -M1024m -RTS
 
-.PHONY: check-riscv64-codegen check-wasmgc-writer check-wasmgc-closure-slice check-wasmgc-jsffi-abi check-wasmgc-exn-dispatch check-wasmgc-exn-table check-wasmgc-simd-tables check-wasmgc-link-section check-wasmgc-wasi-host check-wasmgc-gc-heap check-wasmgc-canonical-e2e check-wasmgc-wit-component check-wasmgc-safepoint check-wasmgc-callback-table check-wasmgc-array-simd check-wasmgc-phase2 check-multiarch-native check-stg-multitarget check-arm32-mstg-direct check-clr-bench check-mstg-omni check-bitcode-pipe check-pure-jvm-suite check-declscc-multitarget check-declscc-granular-cutoff check-declscc-wave-sched
+.PHONY: check-riscv64-codegen check-wasmgc-writer check-wasmgc-lifted-rep-push check-wasmgc-closure-slice check-wasmgc-jsffi-abi check-wasmgc-exn-dispatch check-wasmgc-exn-table check-wasmgc-simd-tables check-wasmgc-link-section check-wasmgc-wasi-host check-wasmgc-gc-heap check-wasmgc-canonical-e2e check-wasmgc-wit-component check-wasmgc-safepoint check-wasmgc-callback-table check-wasmgc-array-simd check-wasmgc-phase2 check-multiarch-native check-stg-multitarget check-arm32-mstg-direct check-clr-bench check-mstg-omni check-bitcode-pipe check-pure-jvm-suite check-declscc-multitarget check-declscc-granular-cutoff check-declscc-wave-sched
 check-riscv64-codegen: ## Build and run the pure-Haskell MSTG 3.0 -> RISC-V RV64IM CodeAtom -> direct ELF64 PIE compiler & Rv64SimOracle suite (778 assertions)
 	@mkdir -p "$(BUILD_ROOT)/native-cli/rv64-cli-obj" "$(BUILD_ROOT)/native-cli/rv64-chk-obj" "$(BUILD_ROOT)/native-cli/bin"
 	@set -eu; \
@@ -7543,6 +7543,17 @@ check-wasmgc-writer: ## Build and run the pure-Haskell MSTG 3.0 -> WebAssembly 3
 	  -o "$(BUILD_ROOT)/native-cli/bin/wasmgc-writer-check"; \
 	MSTG_WASMGC_BIN="$(BUILD_ROOT)/native-cli/bin/mstg-wasmgc" \
 	  timeout -k 5 180 "$(BUILD_ROOT)/native-cli/bin/wasmgc-writer-check" +RTS -N2 -M1024m -RTS
+
+check-wasmgc-lifted-rep-push: ## Build and run the WasmGC lifted-representation push triad (producer-shape fixture: generic closure sort, constructor completion, fail-closed negatives)
+	@mkdir -p "$(BUILD_ROOT)/native-cli/wasmgc-lifted-obj" "$(BUILD_ROOT)/native-cli/bin"
+	@set -eu; \
+	timeout -k 60 900 "$(PINNED_GHC)" --make -O0 -Wall -Werror -threaded -rtsopts -hide-all-packages \
+	  -package base -package bytestring -package containers \
+	 -inative-hs/wasmgc -inative-hs/mstg -inative-hs/jstg \
+	  -main-is Main native-hs/wasmgc/WasmGcLiftedRepPushCheck.hs \
+	  -outputdir "$(BUILD_ROOT)/native-cli/wasmgc-lifted-obj" \
+	  -o "$(BUILD_ROOT)/native-cli/bin/wasmgc-lifted-rep-push-check"; \
+	timeout -k 5 180 "$(BUILD_ROOT)/native-cli/bin/wasmgc-lifted-rep-push-check" +RTS -N2 -M1024m -RTS
 
 check-wasmgc-closure-slice: ## Build and run the WasmGC rec type-group closure layout slice check (FUN/CON/THUNK descriptors + tail-call census + structural verifier triad)
 	@mkdir -p "$(BUILD_ROOT)/native-cli/wasmgc-slice-obj" "$(BUILD_ROOT)/native-cli/bin"

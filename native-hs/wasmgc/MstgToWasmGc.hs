@@ -10,10 +10,12 @@
 --   of a resolved signature (the common one-argument shape is
 --   @$SigI64 = func(i64)->(i64)@); @ref:\<TyConName\>@ becomes
 --   @(ref null $Ty_\<name\>)@; @ref:ByteArr@ and @ref:MutVar@ denote
---   the array\/mutvar types below. Constructor field sorts come from
+--   the array\/mutvar types below; @lifted@ (and @boxed@, @unboxed@ —
+--   see Note [Lifted heap references in WasmGC]) becomes
+--   @(ref null $Closure)@. Constructor field sorts come from
 --   the constructor's @FieldReps@ layout with the same convention
---   (only self-recursive @ref@ fields are supported, plus @i64@ and
---   @f64@ scalar fields).
+--   (@ref@ fields must be self-recursive or generic heap references,
+--   plus @i64@ and @f64@ scalar fields).
 -- * Types: one leading recursive group holding @$Closure@ (index 0),
 --   @$Thunk@ (index 1), then per tycon @$Ty_\<name\>@ followed by its
 --   @$Con_\<name\>@ entries in declaration order, then @$ByteArr@
@@ -101,7 +103,7 @@
 module MstgToWasmGc (compileModule, compileModuleWithJsExports) where
 
 import Prelude hiding (tail)
-import Control.Monad ((<=<))
+import Control.Monad (foldM, (<=<))
 import qualified Data.Map.Strict as Map
 import qualified Data.Set as Set
 import Data.Char (isDigit)
@@ -160,6 +162,7 @@ import WasmGcAst
   , WasmImport (..)
   , WasmModule (..)
   )
+import WasmGcRepNorm (isHeapRep, normalizeModuleForWasmGc)
 
 -- ------------------------------------------------------------ utilities
 
@@ -247,6 +250,48 @@ import WasmGcAst
 -- unboxed value has no heap descriptor. 'conKindOf' is the single
 -- discriminator; 'heapFieldsOf' gates heap paths and 'conLaneArity'
 -- gates multi-value paths.
+--
+-- Note [Lifted heap references in WasmGC]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- Every boxed Haskell value carries a generic heap-pointer spelling
+-- (@StgToMstg.repJ@ renders @BoxedRep (Just Lifted)@ as @"lifted"@; the
+-- full vocabulary lives in 'WasmGcRepNorm.heapRepSpellings'). The
+-- spelling names no tycon, so it cannot resolve to a @(ref null $Ty)@:
+-- it resolves to the generic lifted sort 'RLifted', whose wasm type is
+-- @(ref null $Closure)@ -- the root of the leading recursive group,
+-- hence a supertype of every heap object the lowering allocates
+-- ($Thunk, every @$Ty_@ base, every @$Con_@ entry; see the
+-- type-environment builder). Constructor fields, parameters, locals
+-- and results of heap sort all share this one type, so polymorphic
+-- fields (a list cell holding any element, a @Just@ holding any
+-- payload) need no per-instantiation descriptors.
+--
+-- Precision is recovered where the module names it: a constructed
+-- value has its parent tycon's sort ('rawConSort'), an algebraic case
+-- binder has the scrutinized tycon's sort. Where a precise value meets
+-- a generic position the exact-equality gates admit the subtype
+-- explicitly: 'cmpRefArg' accepts any heap reference where the generic
+-- closure sort is expected, and 'cmpAlgCase' downcasts a generic
+-- scrutinee to the scrutinized tycon before binding it. The reverse
+-- direction -- a generic value where a precise sort is expected -- is
+-- refused by the same gates, since widening a reference without a
+-- runtime check would be unsound.
+--
+-- Note [Zero-width void binders in WasmGC]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- 'StgToMstg' emits binders with an empty representation list for
+-- STG's zero-width @void@ (zero-width unboxed units and erased tokens:
+-- GHC's @typePrimRep_maybe@ yields no lanes for them, so 'StgToMstg'
+-- records @[]@). Such a binder carries no information and is never
+-- inspected: it takes a dummy word slot ('concreteSort' maps 'RVoid'
+-- to @i64@, mirroring 'MstgToLlvmBitcode.argRepType' and its
+-- @voidDummy@), and callers pass the void local through uniform
+-- @i64@ lanes, so no call arity or erasure mask is needed. Void only
+-- flows to void positions: 'checkBinderRep' refuses a void binder
+-- where any other sort is expected (and vice versa), primitive cases
+-- refuse void scrutinees, and constructor fields can never be void
+-- (field layouts name one spelling per field, so 'RVoid' never arises
+-- there and is refused). Multi-lane binders stay refused.
 
 -- | Fail closed with the mandated refusal prefix.
 refuse :: String -> Either String a
@@ -456,6 +501,14 @@ primSpec name = lookup name table
       , ("leWord64#", i2 (binary (cmpI64 I_I64LeU)))
       , ("gtWord64#", i2 (binary (cmpI64 I_I64GtU)))
       , ("geWord64#", i2 (binary (cmpI64 I_I64GeU)))
+      -- Pinned GHC 9.14 spells the unified 64-bit-word bitwise
+      -- operators with the @64#@ suffix (verified against @ghc-prim@:
+      -- @and64# :: Word64# -> Word64# -> Word64#@, and likewise for
+      -- @or@/@xor@/@not@; @Int64#@ bitwise code coerces through them).
+      , ("and64#", i2 (binary (binI64 I_I64And)))
+      , ("or64#", i2 (binary (binI64 I_I64Or)))
+      , ("xor64#", i2 (binary (binI64 I_I64Xor)))
+      , ("not64#", i1 (unary notI64))
       , ("int64ToWord64#", i1 (unary id))
       , ("word64ToInt64#", i1 (unary id))
       , ("word64ToWord#", i1 (unary id))
@@ -546,10 +599,15 @@ intrinsicArgCounts =
 -- ------------------------------------------------------------ raw sorts
 
 -- | Sorts before higher-order resolution. 'RRawFun' marks a
--- higher-order position; every other case is concrete.
+-- higher-order position; 'RLifted' is a boxed heap value of
+-- statically-unknown tycon (see Note [Lifted heap references in
+-- WasmGC]); 'RVoid' is STG's zero-width @void@ (see Note [Zero-width
+-- void binders in WasmGC]); every other case is concrete.
 data RawSort
   = RInt
   | RDouble
+  | RLifted
+  | RVoid
   | RRefTy MstgIdent
   | RByteArr
   | RMutVar
@@ -564,6 +622,7 @@ parseRep rep@(MstgRep spelling)
   | spelling == "char" = Right RInt
   | spelling == "double" || spelling == "float" = Right RDouble
   | spelling == "fun" = Right RRawFun
+  | isHeapRep rep = Right RLifted
   | spelling == "ref:ByteArr" = Right RByteArr
   | spelling == "ref:MutVar" = Right RMutVar
   | spelling == "addr" || spelling == "unlifted" = Right RExtern
@@ -573,10 +632,13 @@ parseRep rep@(MstgRep spelling)
     tyIdent name = MstgIdent Nothing Nothing "t" name Nothing Nothing
 
 -- | Rep spellings of one binder; every compiled binder carries exactly
--- one lane (multi-lane binders are refused).
+-- one lane, except STG's zero-width @void@ which carries none (see
+-- Note [Zero-width void binders in WasmGC]). Multi-lane binders are
+-- refused.
 parseBinderRep :: MstgBinder -> Either String RawSort
 parseBinderRep binder = case binderReps binder of
   [rep] -> parseRep rep
+  [] -> Right RVoid
   _ -> refuse ("binder must carry exactly one rep lane: " ++ show binder)
 
 binderLabel :: MstgBinder -> String
@@ -586,7 +648,9 @@ binderLabel binder =
 -- ------------------------------------------------------------ type env
 
 -- | Indexed datatype layout: constructor and tycon indices into the
--- leading recursive group, plus field sorts.
+-- leading recursive group, plus field sorts. 'teClosureIdx' is the
+-- index of @$Closure@, the root every heap object subtypes (see
+-- Note [Lifted heap references in WasmGC]).
 data TypeEnv = TypeEnv
   { teConIdx :: Map.Map MstgIdent Word32
   , teConTycon :: Map.Map MstgIdent MstgIdent
@@ -596,6 +660,7 @@ data TypeEnv = TypeEnv
   , teTyIdx :: Map.Map MstgIdent Word32
   , teTyByName :: Map.Map String MstgIdent
   , teRecGroup :: RecGroup
+  , teClosureIdx :: Word32
   , teByteArrIdx :: Word32
   , teMutVarIdx :: Word32
   } deriving (Show)
@@ -701,10 +766,15 @@ buildTypeEnv mod_ = do
       , teTyIdx = tyIdx
       , teTyByName = tyByName
       , teRecGroup = RecGroup full
+      , teClosureIdx = closureIdx
       , teByteArrIdx = byteArrIdx
       , teMutVarIdx = mutVarIdx
       }
   where
+    -- Index of @$Closure@: the head of 'fullSubs', hence the root
+    -- every heap object subtypes (see
+    -- Note [Lifted heap references in WasmGC]).
+    closureIdx = 0
     tyMap = Map.fromList [(tyconIdent ty, ty) | ty@(MstgTyCon _ _) <- mstgTyCons mod_]
     tyByName = Map.fromList [(miName (tyconIdent ty), tyconIdent ty) | ty@(MstgTyCon _ _) <- mstgTyCons mod_]
     tyconIdent (MstgTyCon ident _) = ident
@@ -728,13 +798,17 @@ buildTypeEnv mod_ = do
     fieldType tyIdx field = case field of
       RInt -> Right i64Field
       RDouble -> Right f64Field
+      RLifted -> Right (FieldType False (ST_Val (VT_Ref (RefType True (HT_Var closureIdx)))))
       RRefTy other -> case Map.lookup other tyIdx of
         Just idx -> Right (FieldType False (ST_Val (VT_Ref (RefType True (HT_Var idx)))))
         Nothing -> refuse ("unknown tycon in field layout: " ++ show other)
-      RByteArr -> refuse "only int, double and self-recursive ref fields supported in layouts"
-      RMutVar -> refuse "only int, double and self-recursive ref fields supported in layouts"
-      RExtern -> refuse "only int, double and self-recursive ref fields supported in layouts"
-      RRawFun -> refuse "only int, double and self-recursive ref fields supported in layouts"
+      RByteArr -> refuse "only int, double, lifted and self-recursive ref fields supported in layouts"
+      RMutVar -> refuse "only int, double, lifted and self-recursive ref fields supported in layouts"
+      RExtern -> refuse "only int, double, lifted and self-recursive ref fields supported in layouts"
+      RRawFun -> refuse "only int, double, lifted and self-recursive ref fields supported in layouts"
+      -- Zero-width void never arises in field layouts (one spelling per
+      -- field; see Note [Zero-width void binders in WasmGC]).
+      RVoid -> refuse "only int, double, lifted and self-recursive ref fields supported in layouts"
     -- See Note [Unboxed layouts in WasmGC].
     conInfo tys (MstgDataCon con ty tag arity layout) = do
       _ <- orRefuse (Map.lookup ty tys) ("constructor parent tycon not declared: " ++ show con)
@@ -753,6 +827,10 @@ buildTypeEnv mod_ = do
     checkSelfField ty con field = case field of
       RInt -> Right ()
       RDouble -> Right ()
+      -- Generic heap fields (see Note [Lifted heap references in
+      -- WasmGC]): a polymorphic payload has no single home tycon, so
+      -- any constructor may hold it as @(ref null $Closure)@.
+      RLifted -> Right ()
       RRefTy other
         | other == ty -> Right ()
         | otherwise -> refuse ("only self-recursive ref fields supported: " ++ show con)
@@ -760,6 +838,9 @@ buildTypeEnv mod_ = do
       RMutVar -> refuse ("only self-recursive ref fields supported: " ++ show con)
       RExtern -> refuse ("externref fields unsupported in constructor layouts: " ++ show con)
       RRawFun -> refuse ("higher-order fields unsupported: " ++ show con)
+      -- Zero-width void never arises in field layouts (one spelling per
+      -- field; see Note [Zero-width void binders in WasmGC]).
+      RVoid -> refuse ("only self-recursive ref fields supported: " ++ show con)
 
 -- ------------------------------------------------------------ functions
 
@@ -1012,9 +1093,8 @@ rawValueSorts te callee env expr = case expr of
       armSorts <- mapM (armSortsOf binder altType scrutSorts) alts
       case armSorts of
         [] -> refuse "case needs at least one alternative"
-        first : rest
-          | all (== first) rest -> return first
-          | otherwise -> refuse "case alternatives disagree on value sorts"
+        first : rest ->
+          foldM (joinRawLists "case alternatives disagree on value sorts") first rest
   MLet _ binds body -> case binds of
     [MstgBind binder rhs] -> do
       sort <- rawRhsSort rhs
@@ -1120,11 +1200,15 @@ inferArmEnv te scrutSorts binder altType (MstgAlt altCon binders _) =
       case raw of
         RInt -> return [(binderIdent binder, RInt)]
         RDouble -> return [(binderIdent binder, RDouble)]
+        RLifted -> refuse "primitive case scrutinee must produce one int or double"
         RRefTy _ -> refuse "primitive case scrutinee must produce one int or double"
         RByteArr -> refuse "primitive case scrutinee must produce one int or double"
         RMutVar -> refuse "primitive case scrutinee must produce one int or double"
         RExtern -> refuse "primitive case scrutinee must produce one int or double"
         RRawFun -> refuse "primitive case scrutinee must produce one int or double"
+        -- Zero-width void carries no scrutinee value (see Note
+        -- [Zero-width void binders in WasmGC]).
+        RVoid -> refuse "primitive case scrutinee must produce one int or double"
     MPolyAlt -> refuse "MPolyAlt is unsupported"
     MAlgAlt tycon -> do
       _ <- orRefuse (Map.lookup tycon (teTyIdx te)) ("unknown tycon: " ++ show tycon)
@@ -1254,9 +1338,15 @@ tailLanes te callee env expr = case expr of
       laneSets <- mapM (laneOf binder altType scrutSorts) alts
       case laneSets of
         [] -> refuse "case needs at least one alternative"
-        first : rest
-          | all (== first) rest -> return first
-          | otherwise -> refuse "case alternatives disagree on unboxed lanes"
+        -- Arms without direct unboxed lanes contribute no lanes: all
+        -- arms must agree on absence, present lanes join with
+        -- 'joinRawLists', and anything else fails closed.
+        first : rest -> case sequence (first : rest) of
+          Just (jfirst : jrest) ->
+            Just <$> foldM (joinRawLists "case alternatives disagree on unboxed lanes") jfirst jrest
+          _ -> case all (== first) rest of
+            True -> return first
+            False -> refuse "case alternatives disagree on unboxed lanes"
   MTick _ sub -> tailLanes te callee env sub
   MChargeBytes _ sub -> tailLanes te callee env sub
   MSpeculativeEval _ fast _ -> tailLanes te callee env fast
@@ -1287,9 +1377,12 @@ tailLanes te callee env expr = case expr of
 -- ------------------------------------------------------------ inference
 
 -- | Results of every function: direct tail-unboxed lanes win,
--- otherwise single @i64@. Higher-order results are refused. Call
--- targets that are parameters or locals are assumed single-int here
--- and verified at compile time; unknown globals are refused.
+-- otherwise the tail value sorts decide (single @i64@ for scalar
+-- bodies, the generic closure or tycon sort for heap bodies -- see
+-- Note [Lifted heap references in WasmGC]). Higher-order results are
+-- refused. Call targets that are parameters or locals are assumed
+-- single-int here and verified at compile time; unknown globals are
+-- refused.
 computeResults
   :: TypeEnv
   -> Map.Map FunKey FunDef
@@ -1311,8 +1404,11 @@ computeResults te defs globOf = do
         True -> return [RInt]
         False -> do
           env <- rawParamEnv te def
-          lanes <- tailLanes te (callee (Set.insert key busy)) env (fdBody def)
-          return (maybe [RInt] id lanes)
+          let busyCallee = callee (Set.insert key busy)
+          lanes <- tailLanes te busyCallee env (fdBody def)
+          case lanes of
+            Just ls -> return ls
+            Nothing -> rawValueSorts te busyCallee env (fdBody def)
     callee busy ident
       | isLocalIdent ident = Right [RInt]
       | otherwise = case Map.lookup ident globOf of
@@ -1818,6 +1914,11 @@ checkBinderRep binder raw = do
     True -> Right ()
     False -> refuse "binder rep disagrees with expected sort"
   where
+    -- The generic heap spelling agrees with any named heap sort (see
+    -- Note [Lifted heap references in WasmGC]): a @"lifted"@ binder
+    -- holds whatever the use site resolves to.
+    sameRaw RLifted (RRefTy _) = True
+    sameRaw (RRefTy _) RLifted = True
     sameRaw (RRefTy a) (RRefTy b)
       | (miUnit a == Nothing && miModule a == Nothing) || (miUnit b == Nothing && miModule b == Nothing) =
           miName a == miName b
@@ -2007,10 +2108,15 @@ buildLayout ctx classMap thunkNames cyclic key globBase = do
               RRawFun -> refuse "higher-order fields unsupported"
               RInt -> Right ()
               RDouble -> Right ()
+              RLifted -> Right ()
               RRefTy _ -> Right ()
               RByteArr -> Right ()
               RMutVar -> Right ()
               RExtern -> Right ()
+              -- Zero-width void never arises in field layouts (one
+              -- spelling per field; see Note [Zero-width void binders
+              -- in WasmGC]).
+              RVoid -> refuse "void fields unsupported in layouts"
             (st1, _) <- allocStack st0 binder =<< concreteSort te (fields !! field)
             walkLay st1 body
           _ -> refuse "internal: plain let over unexpected right-hand side"
@@ -2113,6 +2219,10 @@ buildLayout ctx classMap thunkNames cyclic key globBase = do
         RRawFun -> refuse "higher-order binders only in parameter positions"
         RInt -> Right ()
         RDouble -> Right ()
+        RLifted -> Right ()
+        -- Zero-width void takes a dummy word slot like every other
+        -- value sort (see Note [Zero-width void binders in WasmGC]).
+        RVoid -> Right ()
         RRefTy _ -> Right ()
         RByteArr -> Right ()
         RMutVar -> Right ()
@@ -2162,11 +2272,13 @@ varSortOf info = case info of
   VIFun sort _ _ -> sort
 
 -- | Reverse index map: heap type index back to its raw sort (for
--- moving between resolved and raw environments).
+-- moving between resolved and raw environments). Index zero is the
+-- generic closure sort (see Note [Lifted heap references in WasmGC]).
 idxToRawMap :: TypeEnv -> Map.Map Word32 RawSort
 idxToRawMap te =
   Map.fromList ([(idx, RRefTy ty) | (ty, idx) <- Map.toList (teTyIdx te)])
-    `Map.union` Map.fromList [(teByteArrIdx te, RByteArr), (teMutVarIdx te, RMutVar)]
+    `Map.union` Map.fromList
+      [(teClosureIdx te, RLifted), (teByteArrIdx te, RByteArr), (teMutVarIdx te, RMutVar)]
 
 -- ------------------------------------------------------------ codegen context
 
@@ -2226,10 +2338,15 @@ data Env = Env
   }
 
 -- | Tail results must match the enclosing function results.
-checkTail :: Env -> [ValType] -> Bool -> Either String ()
-checkTail env sorts tail
+-- | Tail-position check: a non-tail position accepts anything; a
+-- tail position requires the produced sorts to satisfy the enclosing
+-- results up to heap subtyping (see Note [Lifted heap references in
+-- WasmGC]).
+checkTail :: TypeEnv -> Env -> [ValType] -> Bool -> Either String ()
+checkTail te env sorts tail
   | not tail = Right ()
-  | sorts == envResults env = Right ()
+  | length sorts == length (envResults env)
+  , and (zipWith (heapSubtypeOf te) sorts (envResults env)) = Right ()
   | otherwise = refuse "tail produces sorts different from function results"
 
 -- | Integer literal value.
@@ -2340,12 +2457,15 @@ cmpPrimLane ctx env lane = case lane of
   LaneF64 -> cmpDblArg ctx env
 
 -- | One argument expected to be exactly the given reference sort
--- (null literals are accepted for nullable sorts).
+-- (null literals are accepted for nullable sorts). A precise heap
+-- reference also satisfies a generic closure expectation: every heap
+-- object subtypes @$Closure@ (see Note [Lifted heap references in
+-- WasmGC]).
 cmpRefArg :: Ctx -> Env -> ValType -> MstgArg -> Either String [Instr]
 cmpRefArg ctx env expected arg = case arg of
   MVarArg ident -> do
     (code, sort) <- cmpVar ctx env ident
-    case sort == expected of
+    case heapSubtypeOf (cxTe ctx) sort expected of
       True -> Right code
       False -> refuse "argument sort disagrees"
   MLitArg NullAddrLit -> case expected of
@@ -2433,7 +2553,7 @@ cmpOp ctx env op args resReps tail = case op of
     Just spec -> do
       _ <- checkCount (psArity spec)
       frags <- mapM (uncurry (cmpPrimLane ctx env)) (zip (psLanes spec) args)
-      _ <- checkTail env [psResult spec] tail
+      _ <- checkTail (cxTe ctx) env [psResult spec] tail
       return (psEmit spec frags, [psResult spec])
     Nothing -> case lookup name intrinsicArgCounts of
       Just arity -> do
@@ -2470,7 +2590,7 @@ cmpJsCall ctx env op args resReps tail = do
     True -> Right ()
     False -> refuse "mstg-jsffi: internal: signature disagrees with call site"
   fidx <- lookupSiteIndex (cxJsPlan ctx) (snippet, safety, dyn, sig)
-  _ <- checkTail env resLanes tail
+  _ <- checkTail (cxTe ctx) env resLanes tail
   argCode <- concat <$> mapM (uncurry (cmpCallArg ctx env)) (zip argLanes args)
   return (argCode ++ [I_Call fidx], resLanes)
 
@@ -2637,7 +2757,7 @@ cmpIntrinsic ctx env name args tail = do
         return (refCode ++ wrap valCode ++ [I_RefI31, I_StructSet (teMutVarIdx te) 0, I_I64Const 0], [VT_I64])
       _ -> refuse "intrinsic arity disagrees"
     _ -> refuse ("unsupported primop: " ++ name)
-  _ <- checkTail env sorts tail
+  _ <- checkTail (cxTe ctx) env sorts tail
   return (code, sorts)
 
 -- | Compile constructor construction (@struct.new@ with tag first).
@@ -2655,7 +2775,7 @@ cmpCon ctx env con args tail = do
   parentIdx <- orRefuse (Map.lookup parent (teTyIdx te)) ("unknown tycon: " ++ show parent)
   let parentSort = VT_Ref (RefType True (HT_Var parentIdx))
   argCode <- concat <$> mapM (uncurry (cmpCallArg ctx env)) (zip fieldSorts args)
-  _ <- checkTail env [parentSort] tail
+  _ <- checkTail (cxTe ctx) env [parentSort] tail
   return ([I_I32Const tag] ++ argCode ++ [I_StructNew cidx], [parentSort])
 
 -- | Compile field projection through a checked downcast.
@@ -2681,7 +2801,7 @@ cmpSel ctx env field con scrut tail = do
       pidx <- orRefuse (Map.lookup parent (teTyIdx te)) ("unknown tycon: " ++ show parent)
       Right [I_RefNull (HT_Var pidx)]
     MLitArg _ -> refuse "selector scrutinee must be a reference"
-  _ <- checkTail env [fieldSort] tail
+  _ <- checkTail (cxTe ctx) env [fieldSort] tail
   let cast = I_RefCast (RefType False (HT_Var cidx))
   return (scrutCode ++ [cast, I_StructGet cidx (fromIntegral field + 1)], [fieldSort])
 
@@ -2749,9 +2869,9 @@ cmpPrimCase ctx env scrut binder alts tail = do
     wrapEq binderIdx resultT test rhs restM = do
       rest <- restM
       (rhsCode, rhsSorts) <- cmpExpr ctx env rhs tail
-      _ <- case rhsSorts == [resultT] of
-        True -> Right ()
-        False -> refuse "case alternatives disagree"
+      _ <- case rhsSorts of
+        [sort] | heapSubtypeOf (cxTe ctx) sort resultT -> Right ()
+        _ -> refuse "case alternatives disagree"
       return ([I_LocalGet binderIdx] ++ test ++ [I_If (BT_Val resultT) rhsCode rest])
 
 -- | Compile the default arm: optionally bind the scrutinee value,
@@ -2771,9 +2891,9 @@ cmpDefaultArmCode ctx env binders binderIdx scrutSort resultT (rhsCode, rhsSorts
       idx <- stackIdxOf ctx env single scrutSort
       return [I_LocalGet binderIdx, I_LocalSet idx]
     _ -> refuse "default alternative binds at most one variable"
-  _ <- case rhsSorts == [resultT] of
-    True -> Right ()
-    False -> refuse "case alternatives disagree"
+  _ <- case rhsSorts of
+    [sort] | heapSubtypeOf (cxTe ctx) sort resultT -> Right ()
+    _ -> refuse "case alternatives disagree"
   return (prefix ++ rhsCode)
 
 -- | Look up a plain local index, verifying its sort.
@@ -2804,13 +2924,18 @@ cmpAlgCase ctx env scrut tycon binder alts tail = do
   binderIdx <- stackIdxOf ctx env binder tySort
   (dataAlts, defAlt) <- splitAlts alts
   (scrutCode, scrutSorts) <- cmpExpr ctx env scrut False
-  _ <- case scrutSorts of
-    [sort] | sort == tySort -> Right ()
+  -- A generic closure scrutinee is downcast to the scrutinized tycon
+  -- (see Note [Lifted heap references in WasmGC]); anything else must
+  -- match the tycon sort exactly.
+  scrutCast <- case scrutSorts of
+    [sort] | sort == tySort -> Right []
+    [sort] | isClosureSort (cxTe ctx) sort ->
+      Right [I_RefCast (RefType False (HT_Var tyIdx))]
     _ -> refuse "algebraic case scrutinee sort disagrees"
   resultT <- singleResult env tail
   base <- cmpDefaultArm ctx env defAlt binderIdx tySort resultT tail
   chain <- foldr (wrapData binderIdx tyIdx resultT) (Right base) dataAlts
-  return (scrutCode ++ [I_LocalSet binderIdx] ++ chain, [resultT])
+  return (scrutCode ++ scrutCast ++ [I_LocalSet binderIdx] ++ chain, [resultT])
   where
     splitAlts [] = refuse "case needs at least one alternative"
     splitAlts xs = case last xs of
@@ -2838,9 +2963,9 @@ cmpAlgCase ctx env scrut tycon binder alts tail = do
         False -> refuse "alt binder count disagrees with constructor field count"
       fieldSets <- concat <$> mapM (fieldSet cidx binderIdx) (zip3 [1 ..] binders fields)
       (rhsCode, rhsSorts) <- cmpExpr ctx env rhs tail
-      _ <- case rhsSorts == [resultT] of
-        True -> Right ()
-        False -> refuse "case alternatives disagree"
+      _ <- case rhsSorts of
+        [sort] | heapSubtypeOf (cxTe ctx) sort resultT -> Right ()
+        _ -> refuse "case alternatives disagree"
       let getTag = [I_LocalGet binderIdx, I_StructGet tyIdx 0, I_I32Const tag, I_I32Eq]
       return (getTag ++ [I_If (BT_Val resultT) (fieldSets ++ rhsCode) rest])
     fieldSet cidx scrutIdx (fidx, fieldBinder, raw) = do
@@ -2889,7 +3014,7 @@ cmpMultiCase ctx env binder arity scrut alts tail = do
       return (map I_LocalSet (reverse idxs))
   (rhsCode, rhsSorts) <- cmpExpr ctx env rhs tail
   _ <- case tail of
-    True -> checkTail env rhsSorts True
+    True -> checkTail (cxTe ctx) env rhsSorts True
     False -> Right ()
   return (pushCode ++ popCode ++ rhsCode, rhsSorts)
   where
@@ -2950,7 +3075,10 @@ cmpLet ctx env binder rhs body tail = do
     bindingIdx cls produced = case Map.lookup (binderIdent binder) (envVars env) of
       Just (VIStack sort idx) -> case cls of
         LCLifted _ -> refuse "lifted binding is not a plain local"
-        _ -> case sort == produced of
+        -- The produced value may be a heap subtype of the declared
+        -- local sort (see Note [Lifted heap references in WasmGC]);
+        -- storing it validates by subsumption.
+        _ -> case heapSubtypeOf (cxTe ctx) produced sort of
           True -> Right idx
           False -> refuse "binding sort disagrees"
       Just (VIFun sort _ idx) -> case cls of
@@ -2977,7 +3105,7 @@ cmpExpr :: Ctx -> Env -> MstgExpr -> Bool -> Either String ([Instr], [ValType])
 cmpExpr ctx env expr tail = case expr of
   MLit lit -> do
     sort <- litSort lit
-    _ <- checkTail env [sort] tail
+    _ <- checkTail (cxTe ctx) env [sort] tail
     case sort of
       VT_I64 -> do
         n <- litInt lit
@@ -2989,7 +3117,7 @@ cmpExpr ctx env expr tail = case expr of
       VT_Ref _ -> refuse "literal sort is not a scalar lane"
   MVar ident -> do
     (code, sort) <- cmpVar ctx env ident
-    _ <- checkTail env [sort] tail
+    _ <- checkTail (cxTe ctx) env [sort] tail
     return (code, [sort])
   MApp fun args -> cmpCall ctx env fun args tail
   MDirectCall fun args _ -> cmpCall ctx env fun args tail
@@ -3015,7 +3143,7 @@ cmpExpr ctx env expr tail = case expr of
     cmpCon ctx env con args tail
   MAllocSelector field con scrut -> do
     (code, sorts) <- cmpSel ctx env field con scrut False
-    _ <- checkTail env sorts tail
+    _ <- checkTail (cxTe ctx) env sorts tail
     return (code, sorts)
   MUnboxedReturn con args
     | tail -> do
@@ -3029,7 +3157,7 @@ cmpExpr ctx env expr tail = case expr of
         _ <- case length laneSorts <= tpMaxUnboxedLanes (cxProfile ctx) of
           True -> Right ()
           False -> refuse "unboxed return lanes exceed target budget"
-        _ <- checkTail env laneSorts True
+        _ <- checkTail (cxTe ctx) env laneSorts True
         pushCode <- concat <$> mapM (uncurry (cmpCallArg ctx env)) (zip laneSorts args)
         return (pushCode, laneSorts)
     | otherwise -> refuse "non-tail MUnboxedReturn outside MMultiAlt"
@@ -3061,7 +3189,8 @@ cmpFunc ctx key = do
   let env = Env (layVars layout) results key
   resets <- concat <$> mapM (memoReset (layVars layout)) (layMemos layout)
   (bodyCode, bodySorts) <- cmpExpr ctx env (fdBody def) True
-  _ <- case bodySorts == results of
+  _ <- case length bodySorts == length results
+    && and (zipWith (heapSubtypeOf (cxTe ctx)) bodySorts results) of
     True -> Right ()
     False -> refuse "function body sorts disagree with signature"
   return
@@ -3216,8 +3345,12 @@ compileWith profile mod_ entry exportSpecs = do
   plan <- case planJsImports mod_ of
     Left err -> refuse err
     Right sites -> Right sites
-  te <- buildTypeEnv mod_
-  let tops = collectTops mod_
+  -- Complete tycon-listed constructor declarations before indexing
+  -- ('WasmGcRepNorm.normalizeModuleForWasmGc'); every downstream table
+  -- works on the normalized module.
+  let modN = normalizeModuleForWasmGc mod_
+  te <- buildTypeEnv modN
+  let tops = collectTops modN
   _ <- orRefuse (Map.lookup entry tops) "unknown entry closure"
   specIdents <- mapM (\(_, ident) -> case Map.member ident tops of
       True -> Right ident
@@ -3228,7 +3361,7 @@ compileWith profile mod_ entry exportSpecs = do
     False -> refuse "exported JavaScript names must be unique and differ from main"
   let reach = reachableTops tops entry
       reachSet = Set.fromList (reach ++ specIdents)
-      topOrderReach = [ident | ident <- topClosureOrder mod_, Set.member ident reachSet]
+      topOrderReach = [ident | ident <- topClosureOrder modN, Set.member ident reachSet]
       nImp = fromIntegral (length plan) :: Word32
   disc <- discover tops reach
   mapM_ (checkStraightLine . fdBody) (Map.elems (discLifted disc))
@@ -3281,7 +3414,7 @@ compileWith profile mod_ entry exportSpecs = do
           , cxFunParams = funParamsMap
           , cxSigTypes = sigTypes
           , cxGlobOf = globOf
-          , cxTopIdents = topIdentsOf mod_
+          , cxTopIdents = topIdentsOf modN
           , cxLiftBind = discLiftBind disc
           , cxJsPlan = plan
           , cxLiftKey = liftKey
@@ -3430,9 +3563,8 @@ valSortsResolved te idxToRaw callee env expr = case expr of
       armSorts <- mapM (armSortsOf binder altType rawScrut) alts
       case armSorts of
         [] -> refuse "case needs at least one alternative"
-        first : rest
-          | all (== first) rest -> return first
-          | otherwise -> refuse "case alternatives disagree on value sorts"
+        first : rest ->
+          foldM (joinValLists te "case alternatives disagree on value sorts") first rest
   MLet _ binds body -> case binds of
     [MstgBind binder rhs] -> case rhs of
       MClosure _ _ _ (_ : _) _ _ _ -> refuse "local function in sort inference"
@@ -3466,6 +3598,10 @@ valSortsResolved te idxToRaw callee env expr = case expr of
       RRawFun -> refuse "higher-order binders only in parameter positions"
       RInt -> fmap ((,) ident) (concreteSort te raw)
       RDouble -> fmap ((,) ident) (concreteSort te raw)
+      RLifted -> fmap ((,) ident) (concreteSort te raw)
+      -- Zero-width void takes a dummy word slot (see Note [Zero-width
+      -- void binders in WasmGC]).
+      RVoid -> fmap ((,) ident) (concreteSort te raw)
       RRefTy _ -> fmap ((,) ident) (concreteSort te raw)
       RByteArr -> fmap ((,) ident) (concreteSort te raw)
       RMutVar -> fmap ((,) ident) (concreteSort te raw)
@@ -3518,6 +3654,74 @@ litRaw lit = do
     VT_I32 -> refuse "literal sort is not a scalar lane"
     VT_Ref _ -> refuse "literal sort is not a scalar lane"
 
+-- | The generic lifted-heap value sort: @(ref null $Closure)@, the
+-- root every heap object subtypes (see Note [Lifted heap references
+-- in WasmGC]).
+closureSort :: TypeEnv -> ValType
+closureSort te = VT_Ref (RefType True (HT_Var (teClosureIdx te)))
+
+-- | Whether a value sort is the generic lifted-heap sort.
+isClosureSort :: TypeEnv -> ValType -> Bool
+isClosureSort te sort = sort == closureSort te
+
+-- | Heap indices subtyping the generic closure: the closure itself,
+-- every tycon base and every constructor entry. The byte-array and
+-- mutvar types do not extend @$Closure@ (see Note [Lifted heap
+-- references in WasmGC]).
+closureSubIdxs :: TypeEnv -> Set.Set Word32
+closureSubIdxs te =
+  Set.fromList (teClosureIdx te : Map.elems (teConIdx te) ++ Map.elems (teTyIdx te))
+
+-- | Value-subtype bound for tail and argument positions (see
+-- Note [Lifted heap references in WasmGC]): equal sorts admit each
+-- other; a heap reference whose type extends @$Closure@ satisfies a
+-- generic closure expectation. Funcref, externref, scalar and
+-- non-closure heap lanes never admit.
+heapSubtypeOf :: TypeEnv -> ValType -> ValType -> Bool
+heapSubtypeOf te actual want
+  | actual == want = True
+  | isClosureSort te want = case actual of
+      VT_Ref (RefType True (HT_Var idx)) -> idx `Set.member` closureSubIdxs te
+      _ -> False
+  | otherwise = False
+
+-- | Bound for raw sorts inferred across case arms (see Note [Lifted
+-- heap references in WasmGC]): identical sorts join to themselves; a
+-- named heap sort joins with the generic heap sort to the generic
+-- sort. Anything else disagrees ('Nothing').
+joinRaw :: RawSort -> RawSort -> Maybe RawSort
+joinRaw RLifted (RRefTy _) = Just RLifted
+joinRaw (RRefTy _) RLifted = Just RLifted
+joinRaw a b
+  | a == b = Just a
+  | otherwise = Nothing
+
+-- | Elementwise bound for raw sort lists across case arms. Lengths
+-- must agree; each lane joins with 'joinRaw'. Disagreement fails
+-- closed with the caller's message.
+joinRawLists :: String -> [RawSort] -> [RawSort] -> Either String [RawSort]
+joinRawLists msg a b
+  | length a == length b = mapM (uncurry (joinOne msg)) (zip a b)
+  | otherwise = refuse msg
+  where
+    joinOne msg_ x y = case joinRaw x y of
+      Just joined -> Right joined
+      Nothing -> refuse msg_
+
+-- | Elementwise bound for resolved value sorts across case arms: the
+-- 'joinRaw' bound at the 'ValType' level. Disagreement fails closed
+-- with the caller's message.
+joinValLists :: TypeEnv -> String -> [ValType] -> [ValType] -> Either String [ValType]
+joinValLists te msg a b
+  | length a == length b = mapM (uncurry (joinOne msg)) (zip a b)
+  | otherwise = refuse msg
+  where
+    joinOne msg_ x y
+      | x == y = Right x
+      | isClosureSort te x && heapSubtypeOf te y x = Right x
+      | isClosureSort te y && heapSubtypeOf te x y = Right y
+      | otherwise = refuse msg_
+
 -- | Resolve a concrete raw sort to a wasm value type (higher-order
 -- positions are resolved separately by class analysis). 'RDouble'
 -- covers @double@ and widened @float@ (see Note [Float widening]).
@@ -3525,6 +3729,11 @@ concreteSort :: TypeEnv -> RawSort -> Either String ValType
 concreteSort te raw = case raw of
   RInt -> Right VT_I64
   RDouble -> Right VT_F64
+  RLifted -> Right (closureSort te)
+  -- Zero-width void: dummy word slot, mirroring
+  -- 'MstgToLlvmBitcode.argRepType' (see Note [Zero-width void binders
+  -- in WasmGC]).
+  RVoid -> Right VT_I64
   RRefTy ty -> do
     idx <- orRefuse (Map.lookup ty (teTyIdx te)) ("unknown tycon: " ++ show ty)
     return (VT_Ref (RefType True (HT_Var idx)))
