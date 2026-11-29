@@ -215,6 +215,14 @@ def _load_way_gates(catalog_path: Path) -> dict:
     return gates
 
 
+def _resolve_jvm_target(runs: list[dict]) -> str:
+    present = {r.get("target") for r in runs}
+    for cand in JVM_TARGET_CANDIDATES:
+        if cand in present:
+            return cand
+    return JVM_TARGET
+
+
 def _pick_stock_baseline(runs: list[dict]) -> dict:
     stock = [r for r in runs if r.get("target") in STOCK_TARGET_CANDIDATES]
     if not stock:
@@ -240,6 +248,7 @@ def _build_testsuite_items(
 ) -> tuple[list[dict], dict]:
     runs = _validate_store(store)
     stock = _pick_stock_baseline(runs)
+    jvm_target = _resolve_jvm_target(runs)
     stock_outcomes: dict = stock["outcomes"]
     stock_pass = {
         tid for tid, status in stock_outcomes.items() if status == "PASS"

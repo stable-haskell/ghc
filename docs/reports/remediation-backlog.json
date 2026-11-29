@@ -199,6 +199,546 @@
       "title": "Slow warm cell: wheel-sieve1:default (78.51x)"
     },
     {
+      "detail": "135 stock-PASS tests in testsuite subdir backpack are FAIL on latest temurin-jar/normal (runtests:temurin-jar:normal:7d09fba6d).",
+      "est_min": 30,
+      "evidence": {
+        "affected_count": 135,
+        "facet": "temurin-jar/normal",
+        "failure_status": "FAIL",
+        "latest_run_id": "runtests:temurin-jar:normal:7d09fba6d",
+        "sample_tests": [
+          "backpack/reexport:bkpreex01",
+          "backpack/reexport:bkpreex02",
+          "backpack/reexport:bkpreex06",
+          "backpack/reexport:bkpreex07",
+          "backpack/reexport:bkpreex08"
+        ],
+        "suggested_slice_id": "rem-ts-backpack-fail",
+        "testsuite_subdir": "backpack"
+      },
+      "id": "ts-cluster-normal-backpack-fail",
+      "impact_score": 79.99,
+      "kind": "cluster",
+      "priority": "P3",
+      "queue_role": "idle_slot_filler",
+      "resource_class": "M",
+      "source": "testsuite",
+      "title": "Gap cluster: backpack FAIL (135 tests, temurin-jar/normal)"
+    },
+    {
+      "detail": "215 stock-PASS tests in testsuite subdir codeGen are FAIL on latest temurin-jar/normal (runtests:temurin-jar:normal:7d09fba6d).",
+      "est_min": 30,
+      "evidence": {
+        "affected_count": 215,
+        "facet": "temurin-jar/normal",
+        "failure_status": "FAIL",
+        "latest_run_id": "runtests:temurin-jar:normal:7d09fba6d",
+        "sample_tests": [
+          "codeGen/should_compile:T10518",
+          "codeGen/should_compile:T10667",
+          "codeGen/should_compile:T12115",
+          "codeGen/should_compile:T12355",
+          "codeGen/should_compile:T14373"
+        ],
+        "suggested_slice_id": "rem-ts-codegen-fail",
+        "testsuite_subdir": "codeGen"
+      },
+      "id": "ts-cluster-normal-codegen-fail",
+      "impact_score": 79.99,
+      "kind": "cluster",
+      "priority": "P3",
+      "queue_role": "idle_slot_filler",
+      "resource_class": "M",
+      "source": "testsuite",
+      "title": "Gap cluster: codeGen FAIL (215 tests, temurin-jar/normal)"
+    },
+    {
+      "detail": "147 stock-PASS tests in testsuite subdir dependent are FAIL on latest temurin-jar/normal (runtests:temurin-jar:normal:7d09fba6d).",
+      "est_min": 30,
+      "evidence": {
+        "affected_count": 147,
+        "facet": "temurin-jar/normal",
+        "failure_status": "FAIL",
+        "latest_run_id": "runtests:temurin-jar:normal:7d09fba6d",
+        "sample_tests": [
+          "dependent/should_compile:Dep1",
+          "dependent/should_compile:Dep2",
+          "dependent/should_compile:DkNameRes",
+          "dependent/should_compile:GADTSingletons",
+          "dependent/should_compile:InferDependency"
+        ],
+        "suggested_slice_id": "rem-ts-dependent-fail",
+        "testsuite_subdir": "dependent"
+      },
+      "id": "ts-cluster-normal-dependent-fail",
+      "impact_score": 79.99,
+      "kind": "cluster",
+      "priority": "P3",
+      "queue_role": "idle_slot_filler",
+      "resource_class": "M",
+      "source": "testsuite",
+      "title": "Gap cluster: dependent FAIL (147 tests, temurin-jar/normal)"
+    },
+    {
+      "detail": "260 stock-PASS tests in testsuite subdir deriving are FAIL on latest temurin-jar/normal (runtests:temurin-jar:normal:7d09fba6d).",
+      "est_min": 30,
+      "evidence": {
+        "affected_count": 260,
+        "facet": "temurin-jar/normal",
+        "failure_status": "FAIL",
+        "latest_run_id": "runtests:temurin-jar:normal:7d09fba6d",
+        "sample_tests": [
+          "deriving/should_compile:AutoDeriveTypeable",
+          "deriving/should_compile:T10487",
+          "deriving/should_compile:T10524",
+          "deriving/should_compile:T10561",
+          "deriving/should_compile:T11068_aggressive"
+        ],
+        "suggested_slice_id": "rem-ts-deriving-fail",
+        "testsuite_subdir": "deriving"
+      },
+      "id": "ts-cluster-normal-deriving-fail",
+      "impact_score": 79.99,
+      "kind": "cluster",
+      "priority": "P3",
+      "queue_role": "idle_slot_filler",
+      "resource_class": "M",
+      "source": "testsuite",
+      "title": "Gap cluster: deriving FAIL (260 tests, temurin-jar/normal)"
+    },
+    {
+      "detail": "157 stock-PASS tests in testsuite subdir deSugar are FAIL on latest temurin-jar/normal (runtests:temurin-jar:normal:7d09fba6d).",
+      "est_min": 30,
+      "evidence": {
+        "affected_count": 157,
+        "facet": "temurin-jar/normal",
+        "failure_status": "FAIL",
+        "latest_run_id": "runtests:temurin-jar:normal:7d09fba6d",
+        "sample_tests": [
+          "deSugar/should_compile:DsStrictWarn",
+          "deSugar/should_compile:GadtOverlap",
+          "deSugar/should_compile:T10251",
+          "deSugar/should_compile:T10662",
+          "deSugar/should_compile:T10767"
+        ],
+        "suggested_slice_id": "rem-ts-desugar-fail",
+        "testsuite_subdir": "deSugar"
+      },
+      "id": "ts-cluster-normal-desugar-fail",
+      "impact_score": 79.99,
+      "kind": "cluster",
+      "priority": "P3",
+      "queue_role": "idle_slot_filler",
+      "resource_class": "M",
+      "source": "testsuite",
+      "title": "Gap cluster: deSugar FAIL (157 tests, temurin-jar/normal)"
+    },
+    {
+      "detail": "101 stock-PASS tests in testsuite subdir haddock are FAIL on latest temurin-jar/normal (runtests:temurin-jar:normal:7d09fba6d).",
+      "est_min": 30,
+      "evidence": {
+        "affected_count": 101,
+        "facet": "temurin-jar/normal",
+        "failure_status": "FAIL",
+        "latest_run_id": "runtests:temurin-jar:normal:7d09fba6d",
+        "sample_tests": [
+          "haddock/haddock_examples:haddock.Test",
+          "haddock/should_compile_flag_haddock:T10398",
+          "haddock/should_compile_flag_haddock:T11768",
+          "haddock/should_compile_flag_haddock:T15206",
+          "haddock/should_compile_flag_haddock:T16585"
+        ],
+        "suggested_slice_id": "rem-ts-haddock-fail",
+        "testsuite_subdir": "haddock"
+      },
+      "id": "ts-cluster-normal-haddock-fail",
+      "impact_score": 79.99,
+      "kind": "cluster",
+      "priority": "P3",
+      "queue_role": "idle_slot_filler",
+      "resource_class": "M",
+      "source": "testsuite",
+      "title": "Gap cluster: haddock FAIL (101 tests, temurin-jar/normal)"
+    },
+    {
+      "detail": "413 stock-PASS tests in testsuite subdir indexed-types are FAIL on latest temurin-jar/normal (runtests:temurin-jar:normal:7d09fba6d).",
+      "est_min": 30,
+      "evidence": {
+        "affected_count": 413,
+        "facet": "temurin-jar/normal",
+        "failure_status": "FAIL",
+        "latest_run_id": "runtests:temurin-jar:normal:7d09fba6d",
+        "sample_tests": [
+          "indexed-types/should_compile:ATLoop",
+          "indexed-types/should_compile:CEqCanOccursCheck",
+          "indexed-types/should_compile:Class1",
+          "indexed-types/should_compile:Class2",
+          "indexed-types/should_compile:Class3"
+        ],
+        "suggested_slice_id": "rem-ts-indexed-types-fail",
+        "testsuite_subdir": "indexed-types"
+      },
+      "id": "ts-cluster-normal-indexed-types-fail",
+      "impact_score": 79.99,
+      "kind": "cluster",
+      "priority": "P3",
+      "queue_role": "idle_slot_filler",
+      "resource_class": "M",
+      "source": "testsuite",
+      "title": "Gap cluster: indexed-types FAIL (413 tests, temurin-jar/normal)"
+    },
+    {
+      "detail": "108 stock-PASS tests in testsuite subdir linear are FAIL on latest temurin-jar/normal (runtests:temurin-jar:normal:7d09fba6d).",
+      "est_min": 30,
+      "evidence": {
+        "affected_count": 108,
+        "facet": "temurin-jar/normal",
+        "failure_status": "FAIL",
+        "latest_run_id": "runtests:temurin-jar:normal:7d09fba6d",
+        "sample_tests": [
+          "linear/should_compile:Arity2",
+          "linear/should_compile:Branches",
+          "linear/should_compile:CSETest",
+          "linear/should_compile:Dollar2",
+          "linear/should_compile:DollarDefault"
+        ],
+        "suggested_slice_id": "rem-ts-linear-fail",
+        "testsuite_subdir": "linear"
+      },
+      "id": "ts-cluster-normal-linear-fail",
+      "impact_score": 79.99,
+      "kind": "cluster",
+      "priority": "P3",
+      "queue_role": "idle_slot_filler",
+      "resource_class": "M",
+      "source": "testsuite",
+      "title": "Gap cluster: linear FAIL (108 tests, temurin-jar/normal)"
+    },
+    {
+      "detail": "200 stock-PASS tests in testsuite subdir module are FAIL on latest temurin-jar/normal (runtests:temurin-jar:normal:7d09fba6d).",
+      "est_min": 30,
+      "evidence": {
+        "affected_count": 200,
+        "facet": "temurin-jar/normal",
+        "failure_status": "FAIL",
+        "latest_run_id": "runtests:temurin-jar:normal:7d09fba6d",
+        "sample_tests": [
+          "module:MultiExport",
+          "module:T10233",
+          "module:T1074",
+          "module:T1074a",
+          "module:T11432"
+        ],
+        "suggested_slice_id": "rem-ts-module-fail",
+        "testsuite_subdir": "module"
+      },
+      "id": "ts-cluster-normal-module-fail",
+      "impact_score": 79.99,
+      "kind": "cluster",
+      "priority": "P3",
+      "queue_role": "idle_slot_filler",
+      "resource_class": "M",
+      "source": "testsuite",
+      "title": "Gap cluster: module FAIL (200 tests, temurin-jar/normal)"
+    },
+    {
+      "detail": "96 stock-PASS tests in testsuite subdir overloadedrecflds are FAIL on latest temurin-jar/normal (runtests:temurin-jar:normal:7d09fba6d).",
+      "est_min": 30,
+      "evidence": {
+        "affected_count": 96,
+        "facet": "temurin-jar/normal",
+        "failure_status": "FAIL",
+        "latest_run_id": "runtests:temurin-jar:normal:7d09fba6d",
+        "sample_tests": [
+          "overloadedrecflds/should_compile:BootFldReexport",
+          "overloadedrecflds/should_compile:DupFldFixity1",
+          "overloadedrecflds/should_compile:DupFldFixity2",
+          "overloadedrecflds/should_compile:DupFldFixity3",
+          "overloadedrecflds/should_compile:NFSDRF"
+        ],
+        "suggested_slice_id": "rem-ts-overloadedrecflds-fail",
+        "testsuite_subdir": "overloadedrecflds"
+      },
+      "id": "ts-cluster-normal-overloadedrecflds-fail",
+      "impact_score": 79.99,
+      "kind": "cluster",
+      "priority": "P3",
+      "queue_role": "idle_slot_filler",
+      "resource_class": "M",
+      "source": "testsuite",
+      "title": "Gap cluster: overloadedrecflds FAIL (96 tests, temurin-jar/normal)"
+    },
+    {
+      "detail": "414 stock-PASS tests in testsuite subdir parser are FAIL on latest temurin-jar/normal (runtests:temurin-jar:normal:7d09fba6d).",
+      "est_min": 30,
+      "evidence": {
+        "affected_count": 414,
+        "facet": "temurin-jar/normal",
+        "failure_status": "FAIL",
+        "latest_run_id": "runtests:temurin-jar:normal:7d09fba6d",
+        "sample_tests": [
+          "parser/prog001:parser.prog001",
+          "parser/should_compile:BlockArguments",
+          "parser/should_compile:BlockArgumentsArrowCmds",
+          "parser/should_compile:BlockArgumentsLambdaCase",
+          "parser/should_compile:ColumnPragma"
+        ],
+        "suggested_slice_id": "rem-ts-parser-fail",
+        "testsuite_subdir": "parser"
+      },
+      "id": "ts-cluster-normal-parser-fail",
+      "impact_score": 79.99,
+      "kind": "cluster",
+      "priority": "P3",
+      "queue_role": "idle_slot_filler",
+      "resource_class": "M",
+      "source": "testsuite",
+      "title": "Gap cluster: parser FAIL (414 tests, temurin-jar/normal)"
+    },
+    {
+      "detail": "155 stock-PASS tests in testsuite subdir partial-sigs are FAIL on latest temurin-jar/normal (runtests:temurin-jar:normal:7d09fba6d).",
+      "est_min": 30,
+      "evidence": {
+        "affected_count": 155,
+        "facet": "temurin-jar/normal",
+        "failure_status": "FAIL",
+        "latest_run_id": "runtests:temurin-jar:normal:7d09fba6d",
+        "sample_tests": [
+          "partial-sigs/should_compile:ADT",
+          "partial-sigs/should_compile:AddAndOr1",
+          "partial-sigs/should_compile:AddAndOr2",
+          "partial-sigs/should_compile:AddAndOr3",
+          "partial-sigs/should_compile:AddAndOr4"
+        ],
+        "suggested_slice_id": "rem-ts-partial-sigs-fail",
+        "testsuite_subdir": "partial-sigs"
+      },
+      "id": "ts-cluster-normal-partial-sigs-fail",
+      "impact_score": 79.99,
+      "kind": "cluster",
+      "priority": "P3",
+      "queue_role": "idle_slot_filler",
+      "resource_class": "M",
+      "source": "testsuite",
+      "title": "Gap cluster: partial-sigs FAIL (155 tests, temurin-jar/normal)"
+    },
+    {
+      "detail": "146 stock-PASS tests in testsuite subdir patsyn are FAIL on latest temurin-jar/normal (runtests:temurin-jar:normal:7d09fba6d).",
+      "est_min": 30,
+      "evidence": {
+        "affected_count": 146,
+        "facet": "temurin-jar/normal",
+        "failure_status": "FAIL",
+        "latest_run_id": "runtests:temurin-jar:normal:7d09fba6d",
+        "sample_tests": [
+          "patsyn/should_compile:ExportSyntaxImport",
+          "patsyn/should_compile:ImpExp_Imp",
+          "patsyn/should_compile:MoreEx",
+          "patsyn/should_compile:T10747",
+          "patsyn/should_compile:T10897"
+        ],
+        "suggested_slice_id": "rem-ts-patsyn-fail",
+        "testsuite_subdir": "patsyn"
+      },
+      "id": "ts-cluster-normal-patsyn-fail",
+      "impact_score": 79.99,
+      "kind": "cluster",
+      "priority": "P3",
+      "queue_role": "idle_slot_filler",
+      "resource_class": "M",
+      "source": "testsuite",
+      "title": "Gap cluster: patsyn FAIL (146 tests, temurin-jar/normal)"
+    },
+    {
+      "detail": "149 stock-PASS tests in testsuite subdir pmcheck are FAIL on latest temurin-jar/normal (runtests:temurin-jar:normal:7d09fba6d).",
+      "est_min": 30,
+      "evidence": {
+        "affected_count": 149,
+        "facet": "temurin-jar/normal",
+        "failure_status": "FAIL",
+        "latest_run_id": "runtests:temurin-jar:normal:7d09fba6d",
+        "sample_tests": [
+          "pmcheck/complete_sigs:Completesig03",
+          "pmcheck/complete_sigs:T13021",
+          "pmcheck/complete_sigs:T13363a",
+          "pmcheck/complete_sigs:T13363b",
+          "pmcheck/complete_sigs:T13717"
+        ],
+        "suggested_slice_id": "rem-ts-pmcheck-fail",
+        "testsuite_subdir": "pmcheck"
+      },
+      "id": "ts-cluster-normal-pmcheck-fail",
+      "impact_score": 79.99,
+      "kind": "cluster",
+      "priority": "P3",
+      "queue_role": "idle_slot_filler",
+      "resource_class": "M",
+      "source": "testsuite",
+      "title": "Gap cluster: pmcheck FAIL (149 tests, temurin-jar/normal)"
+    },
+    {
+      "detail": "233 stock-PASS tests in testsuite subdir polykinds are FAIL on latest temurin-jar/normal (runtests:temurin-jar:normal:7d09fba6d).",
+      "est_min": 30,
+      "evidence": {
+        "affected_count": 233,
+        "facet": "temurin-jar/normal",
+        "failure_status": "FAIL",
+        "latest_run_id": "runtests:temurin-jar:normal:7d09fba6d",
+        "sample_tests": [
+          "polykinds:BadKindVar",
+          "polykinds:CuskFam",
+          "polykinds:Freeman",
+          "polykinds:KindVType",
+          "polykinds:MonoidsFD"
+        ],
+        "suggested_slice_id": "rem-ts-polykinds-fail",
+        "testsuite_subdir": "polykinds"
+      },
+      "id": "ts-cluster-normal-polykinds-fail",
+      "impact_score": 79.99,
+      "kind": "cluster",
+      "priority": "P3",
+      "queue_role": "idle_slot_filler",
+      "resource_class": "M",
+      "source": "testsuite",
+      "title": "Gap cluster: polykinds FAIL (233 tests, temurin-jar/normal)"
+    },
+    {
+      "detail": "427 stock-PASS tests in testsuite subdir rename are FAIL on latest temurin-jar/normal (runtests:temurin-jar:normal:7d09fba6d).",
+      "est_min": 30,
+      "evidence": {
+        "affected_count": 427,
+        "facet": "temurin-jar/normal",
+        "failure_status": "FAIL",
+        "latest_run_id": "runtests:temurin-jar:normal:7d09fba6d",
+        "sample_tests": [
+          "rename/prog001:rename.prog001",
+          "rename/prog002:rename.prog002",
+          "rename/prog003:rename.prog003",
+          "rename/prog004:rename.prog004",
+          "rename/prog005:rename.prog005"
+        ],
+        "suggested_slice_id": "rem-ts-rename-fail",
+        "testsuite_subdir": "rename"
+      },
+      "id": "ts-cluster-normal-rename-fail",
+      "impact_score": 79.99,
+      "kind": "cluster",
+      "priority": "P3",
+      "queue_role": "idle_slot_filler",
+      "resource_class": "M",
+      "source": "testsuite",
+      "title": "Gap cluster: rename FAIL (427 tests, temurin-jar/normal)"
+    },
+    {
+      "detail": "116 stock-PASS tests in testsuite subdir rep-poly are FAIL on latest temurin-jar/normal (runtests:temurin-jar:normal:7d09fba6d).",
+      "est_min": 30,
+      "evidence": {
+        "affected_count": 116,
+        "facet": "temurin-jar/normal",
+        "failure_status": "FAIL",
+        "latest_run_id": "runtests:temurin-jar:normal:7d09fba6d",
+        "sample_tests": [
+          "rep-poly:EtaExpandDataCon",
+          "rep-poly:EtaExpandStupid1",
+          "rep-poly:EtaExpandStupid2",
+          "rep-poly:LevPolyDataToTag1",
+          "rep-poly:LevPolyDataToTag2"
+        ],
+        "suggested_slice_id": "rem-ts-rep-poly-fail",
+        "testsuite_subdir": "rep-poly"
+      },
+      "id": "ts-cluster-normal-rep-poly-fail",
+      "impact_score": 79.99,
+      "kind": "cluster",
+      "priority": "P3",
+      "queue_role": "idle_slot_filler",
+      "resource_class": "M",
+      "source": "testsuite",
+      "title": "Gap cluster: rep-poly FAIL (116 tests, temurin-jar/normal)"
+    },
+    {
+      "detail": "129 stock-PASS tests in testsuite subdir safeHaskell are FAIL on latest temurin-jar/normal (runtests:temurin-jar:normal:7d09fba6d).",
+      "est_min": 30,
+      "evidence": {
+        "affected_count": 129,
+        "facet": "temurin-jar/normal",
+        "failure_status": "FAIL",
+        "latest_run_id": "runtests:temurin-jar:normal:7d09fba6d",
+        "sample_tests": [
+          "safeHaskell/check/pkg01:ImpSafe01",
+          "safeHaskell/check/pkg01:ImpSafe02",
+          "safeHaskell/check/pkg01:ImpSafe03",
+          "safeHaskell/check/pkg01:ImpSafe04",
+          "safeHaskell/check:Check01"
+        ],
+        "suggested_slice_id": "rem-ts-safehaskell-fail",
+        "testsuite_subdir": "safeHaskell"
+      },
+      "id": "ts-cluster-normal-safehaskell-fail",
+      "impact_score": 79.99,
+      "kind": "cluster",
+      "priority": "P3",
+      "queue_role": "idle_slot_filler",
+      "resource_class": "M",
+      "source": "testsuite",
+      "title": "Gap cluster: safeHaskell FAIL (129 tests, temurin-jar/normal)"
+    },
+    {
+      "detail": "257 stock-PASS tests in testsuite subdir simplCore are FAIL on latest temurin-jar/normal (runtests:temurin-jar:normal:7d09fba6d).",
+      "est_min": 30,
+      "evidence": {
+        "affected_count": 257,
+        "facet": "temurin-jar/normal",
+        "failure_status": "FAIL",
+        "latest_run_id": "runtests:temurin-jar:normal:7d09fba6d",
+        "sample_tests": [
+          "simplCore/T9646:T9646",
+          "simplCore/prog001:simplCore.prog001",
+          "simplCore/prog002:simplCore.prog002",
+          "simplCore/should_compile:DataToTagFamilyScrut",
+          "simplCore/should_compile:DsSpecPragmas"
+        ],
+        "suggested_slice_id": "rem-ts-simplcore-fail",
+        "testsuite_subdir": "simplCore"
+      },
+      "id": "ts-cluster-normal-simplcore-fail",
+      "impact_score": 79.99,
+      "kind": "cluster",
+      "priority": "P3",
+      "queue_role": "idle_slot_filler",
+      "resource_class": "M",
+      "source": "testsuite",
+      "title": "Gap cluster: simplCore FAIL (257 tests, temurin-jar/normal)"
+    },
+    {
+      "detail": "1692 stock-PASS tests in testsuite subdir typecheck are FAIL on latest temurin-jar/normal (runtests:temurin-jar:normal:7d09fba6d).",
+      "est_min": 30,
+      "evidence": {
+        "affected_count": 1692,
+        "facet": "temurin-jar/normal",
+        "failure_status": "FAIL",
+        "latest_run_id": "runtests:temurin-jar:normal:7d09fba6d",
+        "sample_tests": [
+          "typecheck/T11342:T11342a",
+          "typecheck/T11342:T11342c",
+          "typecheck/T11342:T11342d",
+          "typecheck/T11342:T11342e",
+          "typecheck/T11342:T11342f"
+        ],
+        "suggested_slice_id": "rem-ts-typecheck-fail",
+        "testsuite_subdir": "typecheck"
+      },
+      "id": "ts-cluster-normal-typecheck-fail",
+      "impact_score": 79.99,
+      "kind": "cluster",
+      "priority": "P3",
+      "queue_role": "idle_slot_filler",
+      "resource_class": "M",
+      "source": "testsuite",
+      "title": "Gap cluster: typecheck FAIL (1692 tests, temurin-jar/normal)"
+    },
+    {
       "detail": "Canonical fast NoFib benchmark sphere runs at 47.53x native in 2026-11-29-post-wave43-darwin3 (threshold 5.0x).",
       "est_min": 35,
       "evidence": {
@@ -693,17 +1233,17 @@
   "schema_version": 1,
   "summary": {
     "by_kind": {
-      "cluster": 0,
+      "cluster": 20,
       "outlier": 27,
       "regression": 7
     },
     "by_source": {
       "perf_nofib": 15,
       "perf_suite": 19,
-      "testsuite": 0
+      "testsuite": 20
     },
     "p2_regression_alerts": 7,
-    "p3_idle_slot_fillers": 27,
-    "total": 34
+    "p3_idle_slot_fillers": 47,
+    "total": 54
   }
 }
