@@ -70,7 +70,7 @@ OOT_SOURCES: dict[str, list[Path]] = {
 # refused as "not in the program" (pixel-matrix jvm-temurin FAIL where
 # stock-ghc-oracle passes). Tarballs are store bytes, never a download.
 HACKAGE_TARBALL_DIR = Path(
-    "/nix/store/bfdrsqv8hr1h8z4anjri58jsl0bmh1l6-ghc-hackage-offline-tarballs")
+    "/nix/store/0sbx2arx3zff7ji7lkg7b5zl56h2lfv3-ghc-hackage-offline-tarballs")
 OOT_TARBALLS: dict[str, str] = {
     "array-0.5.8.0": "array-0.5.8.0.tar.gz",
     "binary-0.8.9.3": "binary-0.8.9.3.tar.gz",

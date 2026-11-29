@@ -87,6 +87,16 @@
     url = "https://hackage.haskell.org/package/os-string-2.0.8/os-string-2.0.8.tar.gz";
     sha256 = "11i62ysdlqjzajj5s7s6n696mqhflpfn1a251mxjwa1hvmwl4y82";
   };
+  # NoFib SRC_DEPS staging (scripts/run_nofib.py `_NOFIB_SRC_DEPS`):
+  # vendored Hackage sources compiled with `-i` on both the native and
+  # JVM sides, so benchmarks importing non-boot units need no installed
+  # package DB. `random-1.1` preserves the pre-1.2 `StdGen` stream the
+  # `spectral/secretary` golden was recorded with; `random-1.2.1.3`
+  # provides `System.Random.Stateful` for `real/ben-raytrace`.
+  "parallel-3.2.2.0" = fetchurl {
+    url = "https://hackage.haskell.org/package/parallel-3.2.2.0/parallel-3.2.2.0.tar.gz";
+    sha256 = "1xkfi96w6yfpppd0nw1rnszdxmvifwzm699ilv6332ra3akm610p";
+  };
   "parsec-3.1.18.0" = fetchurl {
     url = "https://hackage.haskell.org/package/parsec-3.1.18.0/parsec-3.1.18.0.tar.gz";
     sha256 = "1byha0j1i0h5wwzafm0csx0y8maga17r6my2z5w2ciki789rybs0";
@@ -95,9 +105,21 @@
     url = "https://hackage.haskell.org/package/pretty-1.1.3.6/pretty-1.1.3.6.tar.gz";
     sha256 = "1s363nax6zxqs4bnciddsfc2sanv1lp4x02y58z3yzdgrciwq4pb";
   };
+  "primitive-0.9.1.0" = fetchurl {
+    url = "https://hackage.haskell.org/package/primitive-0.9.1.0/primitive-0.9.1.0.tar.gz";
+    sha256 = "0xixplp2b5sh2sx6hqllhr8bcsd028v7ry2pibdwayrwh50xxd24";
+  };
   "process-1.6.29.0" = fetchurl {
     url = "https://hackage.haskell.org/package/process-1.6.29.0/process-1.6.29.0.tar.gz";
     sha256 = "1d2cksvl49rjic0wm146f767kr512hhlbv0k9h8b7kkv1k7mg7ap";
+  };
+  "random-1.1" = fetchurl {
+    url = "https://hackage.haskell.org/package/random-1.1/random-1.1.tar.gz";
+    sha256 = "0nis3lbkp8vfx8pkr6v7b7kr5m334bzb0fk9vxqklnp2aw8a865p";
+  };
+  "random-1.2.1.3" = fetchurl {
+    url = "https://hackage.haskell.org/package/random-1.2.1.3/random-1.2.1.3.tar.gz";
+    sha256 = "1p2i636bk1q62dzrlrl92mirrz0ynf93bxs5yql07r6ilwk1kj79";
   };
   "semaphore-compat-1.0.0" = fetchurl {
     url = "https://hackage.haskell.org/package/semaphore-compat-1.0.0/semaphore-compat-1.0.0.tar.gz";
@@ -106,6 +128,10 @@
   "stm-2.5.3.1" = fetchurl {
     url = "https://hackage.haskell.org/package/stm-2.5.3.1/stm-2.5.3.1.tar.gz";
     sha256 = "1rrh4s07vav9mlhpqsq9r6r0gh3f4k8g1gjlx63ngkpdj59ldc7b";
+  };
+  "splitmix-0.1.3.2" = fetchurl {
+    url = "https://hackage.haskell.org/package/splitmix-0.1.3.2/splitmix-0.1.3.2.tar.gz";
+    sha256 = "136yjj3vsqrks5h80dvz43928ydffjv724fkswk6b8gm625lw7d6";
   };
   "template-haskell-lift-0.1.0.0" = fetchurl {
     url = "https://hackage.haskell.org/package/template-haskell-lift-0.1.0.0/template-haskell-lift-0.1.0.0.tar.gz";
@@ -130,6 +156,10 @@
   "transformers-0.6.1.2" = fetchurl {
     url = "https://hackage.haskell.org/package/transformers-0.6.1.2/transformers-0.6.1.2.tar.gz";
     sha256 = "1db1gr4dkz1gi5q3fvqlv83qg5r5x89cmk8y9affa3n433xmrn1z";
+  };
+  "unboxed-ref-0.4.0.0" = fetchurl {
+    url = "https://hackage.haskell.org/package/unboxed-ref-0.4.0.0/unboxed-ref-0.4.0.0.tar.gz";
+    sha256 = "0gvpp35mzx6ydwhwqdv319pl4yw7g4pyayciry83lnh3a3asisv4";
   };
   "unix-2.8.8.0" = fetchurl {
     url = "https://hackage.haskell.org/package/unix-2.8.8.0/unix-2.8.8.0.tar.gz";

@@ -33,6 +33,7 @@ import signal
 import stat
 import subprocess
 import sys
+import tarfile
 import tempfile
 import time
 from collections.abc import Callable, Sequence
@@ -689,15 +690,23 @@ def _ensure_fasta_generator(nofib_root: Path, ghc: str, work_root: Path,
     return binary
 
 
+#: Bytes of fasta-family output per requested size unit. ``fasta 5000000``
+#: emits ~51 MB (the ``2N+3N+5N`` expansions plus line breaks, ~10.2
+#: bytes/unit), so generator and run ceilings scale from the requested
+#: size instead of truncating genuine workloads at norm/slow speeds.
+FASTA_BYTES_PER_UNIT = 16
+
+
 def _run_fasta_generator_sandboxed(binary: Path, size: int,
-                                      *, timeout: float) -> bytes | None:
+                                    *, timeout: float,
+                                    cap: int | None = None) -> bytes | None:
     """Run the cached native ``fasta`` generator sandboxed; return stdout.
 
     Fail closed: the only execution path is :py:func:`jvm_sandbox.launch`
     with the :py:func:`native_readable` allowlist (the binary plus its
-    linked store directories), stdout captured under
-    :py:data:`NOFIB_OUTPUT_CAP`, and the child session tracked in
-    ``_ACTIVE_CHILD_PGIDS`` — generated Haskell code never runs
+    linked store directories), stdout captured under ``cap``
+    (:py:data:`NOFIB_OUTPUT_CAP` by default), and the child session
+    tracked in ``_ACTIVE_CHILD_PGIDS`` — generated code never runs
     unsandboxed. When the sandbox launcher is unavailable (``launch`` is
     None) or either :py:func:`native_readable` or ``launch`` raises
     (``FileNotFoundError``, ``UnsafePath``, ``OSError``, ...), return None
@@ -717,7 +726,8 @@ def _run_fasta_generator_sandboxed(binary: Path, size: int,
             record = launch(
                 argv, readable=readable, timeout=timeout,
                 cpu_seconds=max(1, int(timeout)), jdk=None,
-                cap=NOFIB_OUTPUT_CAP, started=started,
+                cap=NOFIB_OUTPUT_CAP if cap is None else cap,
+                started=started,
             )
     except Exception:  # noqa: BLE001
         return None
@@ -761,12 +771,116 @@ def _generate_fasta_stdin(bench: NofibBenchmark, required_name: str,
         binary = _ensure_fasta_generator(nofib_root, ghc, work_root, timeout)
     except (CompileFailed, CompileRefused, FileNotFoundError, OSError):
         return None
-    stdout = _run_fasta_generator_sandboxed(binary, size, timeout=timeout)
+    gen_cap = max(NOFIB_OUTPUT_CAP, FASTA_BYTES_PER_UNIT * size)
+    stdout = _run_fasta_generator_sandboxed(
+        binary, size, timeout=timeout, cap=gen_cap)
     if not stdout:
         return None
     staged = stage_base / required_name
     try:
         staged.write_bytes(stdout)
+    except OSError:
+        return None
+    if not staged.is_file() or staged.stat().st_size == 0:
+        return None
+    return staged, size
+
+
+def _find_fasta_c_source(bench: NofibBenchmark) -> Path | None:
+    """Locate the ``fasta-c.c`` generator next to the benchmark tree.
+
+    Upstream ``shootout`` Makefiles build the C generator from the
+    sibling ``fasta`` directory (``../fasta/fasta-c.c``); fall back to
+    ``<nofib>/shootout/fasta/fasta-c.c`` for any depth.
+    """
+    candidates = [
+        bench.directory.parent / "fasta" / "fasta-c.c",
+        *[
+            parent / "shootout" / "fasta" / "fasta-c.c"
+            for parent in [bench.directory, *bench.directory.parents]
+        ],
+    ]
+    for candidate in candidates:
+        try:
+            if candidate.is_file():
+                return candidate
+        except OSError:
+            continue
+    return None
+
+
+def _find_c_compiler() -> str | None:
+    """System C compiler for Makefile-recipe C generators (``cc`` first)."""
+    for candidate in ("/usr/bin/cc", shutil.which("cc"),
+                      shutil.which("clang"), shutil.which("gcc")):
+        if candidate:
+            return candidate
+    return None
+
+
+def _ensure_fasta_c_generator(source: Path, work_root: Path,
+                              timeout: float) -> Path | None:
+    """Compile ``fasta-c.c`` with the Makefile recipe (``-std=gnu99 -O3``).
+
+    Mirrors the ``reverse-complement``/``k-nucleotide`` Makefile rule
+    (``$(CC) -std=gnu99 -O3 -fomit-frame-pointer``) into the campaign
+    work root (never the read-only nofib tree). Returns the binary, or
+    None when no C compiler exists or compilation fails.
+    """
+    cc = _find_c_compiler()
+    if cc is None:
+        return None
+    gen_dir = work_root / "fasta-c-gen"
+    gen_dir.mkdir(parents=True, exist_ok=True)
+    binary = gen_dir / "fasta-c"
+    if binary.is_file():
+        return binary
+    argv = [cc, "-std=gnu99", "-O3", "-fomit-frame-pointer",
+            str(source), "-o", str(binary)]
+    try:
+        proc = run_tracked(
+            argv, cwd=source.parent, env=child_env(), timeout=timeout)
+    except (subprocess.TimeoutExpired, OSError):
+        return None
+    if proc.returncode != 0 or not binary.is_file():
+        return None
+    return binary
+
+
+def _generate_fasta_c_stdin(bench: NofibBenchmark, required_name: str,
+                            speed: str, stage_base: Path, work_root: Path,
+                            timeout: float) -> tuple[Path, int] | None:
+    """Generate stdin with the Makefile ``fasta-c`` C recipe at exact size.
+
+    Compiles ``../fasta/fasta-c.c`` per the benchmark Makefile's own
+    rule and runs it sandboxed with the mode's exact
+    ``FAST_OPTS``/``NORM_OPTS``/``SLOW_OPTS`` size; the ``tr -d '\\r'``
+    Makefile pipe is applied in Python (byte-identical: every carriage
+    return removed). Returns ``(staged path, units used)``, or None
+    when the recipe is unavailable (no ``fasta-c.c``, no C compiler,
+    generator failure) — the caller then reports missing-input.
+    """
+    _mode, args = resolve_speed_args(bench.make, speed)
+    if not args:
+        return None
+    try:
+        size = int(args[0])
+    except ValueError:
+        return None
+    source = _find_fasta_c_source(bench)
+    if source is None:
+        return None
+    binary = _ensure_fasta_c_generator(source, work_root, timeout)
+    if binary is None:
+        return None
+    gen_cap = max(NOFIB_OUTPUT_CAP, FASTA_BYTES_PER_UNIT * size)
+    stdout = _run_fasta_generator_sandboxed(
+        binary, size, timeout=timeout, cap=gen_cap)
+    if not stdout:
+        return None
+    staged = stage_base / required_name
+    try:
+        staged.write_bytes(stdout.replace(b"\r", b""))
     except OSError:
         return None
     if not staged.is_file() or staged.stat().st_size == 0:
@@ -825,16 +939,26 @@ def generate_required_stdin(bench: NofibBenchmark, required_name: str,
                             ) -> tuple[Path | None, bytes | None, int | None]:
     """Stage a Makefile-required stdin file.
 
-    Dispatches on the benchmark's own generation recipe: fasta-derived
-    inputs (``shootout`` Fibonacci-word programs whose ``boot.sh`` runs the
-    ``fasta`` generator) are produced with the cached native ``fasta``
-    binary at the exact Makefile mode size (sandboxed, never clamped);
+    Dispatches on the benchmark's own generation recipe: ``fasta-c``
+    Makefile inputs (``reverse-complement``/``k-nucleotide``, whose
+    Makefiles build the C generator from ``../fasta/fasta-c.c``) are
+    produced with the recipe-exact C binary at the mode size;
+    fasta-derived inputs (``shootout`` programs whose ``boot.sh`` runs
+    the ``fasta`` generator) use the cached native ``fasta`` binary;
     template inputs (``banner.stdin.template``) are replicated per
     ``boot.sh`` counts, which also yields the reference stdout. Returns
     ``(staged path, reference stdout, fasta units used or None)``;
     ``(None, None, None)`` means the input is required but cannot be
     generated in staging.
     """
+    make_text = bench.make.get("text", "") or ""
+    if "fasta-c" in make_text:
+        generated = _generate_fasta_c_stdin(
+            bench, required_name, speed, stage_base, work_root,
+            timeout)
+        if generated is not None:
+            staged, size = generated
+            return staged, None, size
     if (bench.directory / "boot.sh").is_file():
         try:
             boot_text = (bench.directory / "boot.sh").read_text(
@@ -1672,6 +1796,275 @@ def export_support_jstg(
     return docs, names, note
 
 
+#: Vendored Hackage sources for nofib ``SRC_DEPS`` (pinned, offline).
+#: Benchmarks importing units outside the boot set (``System.Random``,
+#: ``Data.STRef.Unboxed``, ``System.Random.Stateful``, ...) cannot use
+#: an installed package DB: the campaign never mutates the global GHC
+#: environment, and the tree-local ``mk/ghc-opts.mk`` ``-package`` flags
+#: name units the bare toolchain does not ship. Instead the exact same
+#: ``.hs`` sources are staged with ``-i`` on **both** sides (native
+#: ``--make`` chases imports through ``plan["roots"]``; the frontend
+#: takes the same ``-i`` roots), satisfying INV-TEST-004 (identical
+#: sources, identical CLI args, byte-identical stdout) with no stubs,
+#: no reimplementation, and no benchmark-specific codegen.
+#:
+#: ``random-1.1`` (not 1.2+) is staged for ``spectral/secretary`` because
+#: its golden (``secretary.stdout``) records the pre-1.2 ``StdGen``
+#: stream: the 1.2 rewrite prints a different stream, so only 1.1
+#: reproduces the golden on both sides. ``ben-raytrace`` needs the 1.2
+#: line (``System.Random.Stateful`` exists only there) plus ``splitmix``
+#: (its ``random`` dependency), ``parallel``, and ``primitive``;
+#: ``smallpt`` needs ``unboxed-ref`` (which itself needs ``primitive``).
+#: Each tarball is a pinned ``fetchurl`` entry in
+#: ``nix/hackage-tarballs.nix`` (same offline mechanism as the closure
+#: builder's boot tarballs), landed in ``_NOFIB_HACKAGE_TARBALLS``.
+_NOFIB_HACKAGE_TARBALLS = Path(
+    "/nix/store/0sbx2arx3zff7ji7lkg7b5zl56h2lfv3-ghc-hackage-offline-tarballs")
+
+#: Per vendored dependency: tarball name, Haskell source subdir inside
+#: the extracted tree (``""`` for the package root), companion C
+#: sources (precompiled to ``.o`` at staging with ``ghc -c``, which
+#: knows its own ``HsFFI.h`` include path), and the package units it
+#: provides (whose ``-package`` flags are stripped when staged, since
+#: source staging replaces package resolution).
+_NOFIB_DEP_SOURCES: dict[str, dict] = {
+    "random-1.1": {
+        "tarball": "random-1.1.tar.gz",
+        "hs_subdir": "",
+        "c_sources": [],
+        "units": ["random"],
+    },
+    "random-1.2.1.3": {
+        "tarball": "random-1.2.1.3.tar.gz",
+        "hs_subdir": "src",
+        "c_sources": [],
+        "units": ["random"],
+    },
+    "splitmix-0.1.3.2": {
+        "tarball": "splitmix-0.1.3.2.tar.gz",
+        "hs_subdir": "src",
+        "c_sources": [],
+        "units": ["splitmix"],
+    },
+    "parallel-3.2.2.0": {
+        "tarball": "parallel-3.2.2.0.tar.gz",
+        "hs_subdir": "",
+        "c_sources": [],
+        "units": ["parallel"],
+    },
+    "primitive-0.9.1.0": {
+        "tarball": "primitive-0.9.1.0.tar.gz",
+        "hs_subdir": "",
+        "c_sources": ["cbits/primitive-memops.c"],
+        "units": ["primitive"],
+    },
+    "unboxed-ref-0.4.0.0": {
+        "tarball": "unboxed-ref-0.4.0.0.tar.gz",
+        "hs_subdir": "",
+        "c_sources": [],
+        "units": ["unboxed-ref"],
+    },
+}
+
+#: Benchmarks needing vendored dependencies (``"<category>/<name>"``
+#: with a bare-name fallback, mirroring :py:data:`_SUPPORT_EXPORTS`).
+#: Only the listed benchmarks stage these sources; every other
+#: benchmark compiles exactly as before (no new ``-i`` roots, no flag
+#: changes), so the change is additive, never benchmark-recognizing
+#: in codegen or measurement.
+_NOFIB_SRC_DEPS: dict[str, list[str]] = {
+    "spectral/secretary": ["random-1.1"],
+    "real/smallpt": ["unboxed-ref-0.4.0.0", "primitive-0.9.1.0"],
+    "real/ben-raytrace": [
+        "random-1.2.1.3",
+        "splitmix-0.1.3.2",
+        "parallel-3.2.2.0",
+        "primitive-0.9.1.0",
+    ],
+}
+
+
+def nofib_deps_for(bench_id: str) -> list[str]:
+    """Vendored dependency names for ``bench_id`` (bare-name fallback)."""
+    if bench_id in _NOFIB_SRC_DEPS:
+        return list(_NOFIB_SRC_DEPS[bench_id])
+    return list(_NOFIB_SRC_DEPS.get(bench_id.split("/")[-1], []))
+
+
+def _extract_dep_tarball(dep: str, dest: Path) -> Path | None:
+    """Extract one vendored tarball under ``dest``; return the tree root.
+
+    Returns None when the pinned tarballs directory or the tarball is
+    absent (fail closed: the caller records the gap and compiles without
+    staging, preserving the original missing-module verdict).
+    """
+    meta = _NOFIB_DEP_SOURCES.get(dep)
+    if meta is None:
+        return None
+    archive = _NOFIB_HACKAGE_TARBALLS / meta["tarball"]
+    if not archive.is_file():
+        return None
+    dest.mkdir(parents=True, exist_ok=True)
+    try:
+        with tarfile.open(archive, "r:gz") as tar:
+            # Allowlist (no filter= so this also runs on Python < 3.12):
+            # regular files only, no absolute paths, no ``..`` component
+            # anywhere (``a/../../evil`` must not pass a prefix check).
+            # Directories are structural; anything else unsafe (symlink,
+            # hardlink, device, fifo, or an unsafe file name) refuses the
+            # whole archive — fail closed instead of partially extracting
+            # an untrusted tree.
+            def _safe(name: str) -> bool:
+                if name.startswith(("/", "\\")):
+                    return False
+                return all(part not in ("", ".", "..")
+                           for part in name.replace("\\", "/").split("/"))
+            all_members = tar.getmembers()
+            members = [m for m in all_members
+                       if m.isfile() and _safe(m.name)]
+            if any(not (m.isdir() or (m.isfile() and _safe(m.name)))
+                   for m in all_members):
+                return None
+            top = {m.name.split("/", 1)[0] for m in members if "/" in m.name}
+            if len(top) != 1:
+                return None
+            tar.extractall(dest, members=members)
+            return dest / next(iter(top))
+    except (OSError, tarfile.TarError):
+        return None
+
+
+def _compile_dep_c(ghc: str, c_file: Path, out_o: Path,
+                   timeout: float) -> bool:
+    """Precompile one vendored C source with GHC (knows its own includes).
+
+    Raw ``cc`` cannot find the toolchain's ``HsFFI.h`` (the oracle GHC
+    ships no top-level include dir), but ``ghc -c`` drives its own
+    include path, so dep C files are object-compiled here: the ``.o``
+    links everywhere it is needed (native GHC link, ``cc -dynamiclib``
+    user dylib) while the frontend (``-no-link``, ``.hs`` targets only)
+    never sees it.
+    """
+    try:
+        proc = run_tracked(
+            [ghc, "-c", "-O2", str(c_file), "-o", str(out_o)],
+            cwd=c_file.parent, env=child_env(), timeout=timeout)
+    except (subprocess.TimeoutExpired, OSError):
+        return False
+    return proc.returncode == 0 and out_o.is_file()
+
+
+def stage_nofib_deps(bench_id: str, plan: dict, ghc: str,
+                     timeout: float) -> dict:
+    """Stage vendored Hackage sources for ``bench_id`` into ``plan``.
+
+    Extracts :py:func:`nofib_deps_for` tarballs under
+    ``plan["base"] / "dep-src"``, appends each source root to
+    ``plan["roots"]`` (both compilers take ``-i`` roots, so the same
+    sources feed native ``--make`` chasing and the frontend
+    invocation), and precompiles companion C sources to ``.o`` (appended
+    to ``plan["c_files"]`` for the native link and the user dylib).
+    Returns ``{"roots", "objects", "units", "needs_xcpp", "note"}``;
+    empty (all fields falsy) when the benchmark needs no deps or the
+    tarballs are unavailable — the caller then compiles unchanged and
+    the original missing-module verdict stands.
+    """
+    deps = nofib_deps_for(bench_id)
+    staged: dict = {
+        "roots": [], "objects": [], "units": [],
+        "needs_xcpp": False, "note": None,
+    }
+    if not deps:
+        return staged
+    notes: list[str] = []
+    dep_base = plan["base"] / "dep-src"
+    for dep in deps:
+        meta = _NOFIB_DEP_SOURCES.get(dep)
+        if meta is None:
+            notes.append(f"unknown nofib dep: {dep}")
+            continue
+        root = _extract_dep_tarball(dep, dep_base / dep)
+        if root is None:
+            notes.append(f"nofib dep source missing: {dep}")
+            continue
+        hs_root = root / meta["hs_subdir"] if meta["hs_subdir"] else root
+        if not hs_root.is_dir():
+            notes.append(f"nofib dep source dir missing: {dep}")
+            continue
+        staged["roots"].append(hs_root)
+        staged["units"].extend(meta["units"])
+        for c_rel in meta["c_sources"]:
+            c_file = root / c_rel
+            if not c_file.is_file():
+                notes.append(f"nofib dep C source missing: {dep}:{c_rel}")
+                continue
+            out_o = dep_base / dep / (Path(c_rel).stem + ".o")
+            if not _compile_dep_c(ghc, c_file, out_o, timeout):
+                notes.append(f"nofib dep C compile failed: {dep}:{c_rel}")
+                continue
+            staged["objects"].append(out_o)
+    if not staged["roots"]:
+        if notes:
+            staged["note"] = "; ".join(notes)
+        return staged
+    plan["roots"].extend(str(root) for root in staged["roots"])
+    plan["c_files"].extend(staged["objects"])
+    try:
+        for root in staged["roots"]:
+            for hs_file in (*root.rglob("*.hs"), *root.rglob("*.lhs")):
+                try:
+                    text = hs_file.read_text(encoding="utf-8",
+                                             errors="replace")
+                except OSError:
+                    continue
+                # Per-line match like the benchmark-source scan above:
+                # ``^`` anchors a line, not the whole file.
+                if any(_CPP_DIRECTIVE_RE.match(line.lstrip())
+                       for line in text.splitlines()):
+                    staged["needs_xcpp"] = True
+                    break
+            if staged["needs_xcpp"]:
+                break
+    except OSError:
+        pass
+    if notes:
+        staged["note"] = "; ".join(notes)
+    return staged
+
+
+def strip_dep_packages(hc_opts: list[str], units: list[str]) -> list[str]:
+    """Drop ``-package <unit>`` pairs for source-staged ``units``.
+
+    The tree-local ``mk/ghc-opts.mk`` ``-package`` flags document the
+    upstream package dependency, but with the vendored sources on the
+    ``-i`` path there is no installed package to name: keeping the flag
+    fails compilation (``can't find package``) on both compilers.
+    Only the staged units are stripped; every other flag passes through
+    untouched.
+    """
+    if not units:
+        return list(hc_opts)
+    wanted = set(units)
+    kept: list[str] = []
+    idx = 0
+    while idx < len(hc_opts):
+        token = hc_opts[idx]
+        unit: str | None = None
+        if token == "-package" or token == "-package-id":
+            if idx + 1 < len(hc_opts):
+                unit = hc_opts[idx + 1]
+        elif token.startswith("-package="):
+            unit = token.split("=", 1)[1]
+        elif token.startswith("-package-id="):
+            unit = None  # package-ids are never staged; keep verbatim
+        if unit is not None and token.startswith("-package") and unit in wanted:
+            idx += 1 if "=" in token else 2
+            continue
+        kept.append(token)
+        idx += 1
+    return kept
+
+
 #: Per-benchmark frontend optimization-level overrides (default ``-O1``).
 #: The override touches just the JVM frontend invocation (the native side
 #: stays at ``-O1``; same program, same oracle):
@@ -2321,6 +2714,50 @@ def jvm_compact_headers_disabled() -> bool:
     )
 
 
+#: Configured JVM worker width (``-XX:ActiveProcessorCount=`` below).
+#: The sandbox ``RLIMIT_CPU`` budget counts *consumed* CPU seconds across
+#: all threads (GC, C2 compilers, application), so a JVM fork legitimately
+#: burns several CPU seconds per wall second. Native nofib binaries are
+#: single-capability (no ``-threaded``), but every JVM fork is explicitly
+#: multi-threaded; the JVM-side CPU budget must scale with this width or
+#: healthy parallel runs (IO-bound workloads such as ``real/maillist``
+#: at norm speed, whose native fork spends ~56 wall seconds almost
+#: entirely blocked) die with ``SIGXCPU`` long before the wall-clock
+#: timeout. The wall-clock ``timeout`` still bounds every launch, so a
+#: true hang still ends as ``timeout``, not ``SIGXCPU``.
+JVM_ACTIVE_PROCESSORS = 4
+
+
+def jvm_cpu_seconds(run_timeout: float) -> int:
+    """Sandbox CPU budget for one JVM fork (wall timeout scaled by width).
+
+    ``max(1, int(run_timeout)) * JVM_ACTIVE_PROCESSORS``: the wall-clock
+    ``run_timeout`` multiplied by the configured processor width. Native
+    launches keep the unscaled ``int(run_timeout)`` (single-threaded
+    binaries burn ~1 CPU second per wall second).
+    """
+    return max(1, int(run_timeout)) * JVM_ACTIVE_PROCESSORS
+
+
+def run_output_cap(staged_stdin: Path | None) -> int:
+    """Per-stream output ceiling for one benchmark run.
+
+    ``max(NOFIB_OUTPUT_CAP, 2 * staged_stdin_bytes)``: programs with
+    staged stdin echo (or expand) it, so a fixed 64 MB ceiling would
+    truncate genuine large workloads (norm ``reverse-complement``
+    echoes ~510 MB — the W43 ``output cap`` wall). The factor 2 covers
+    the 1:1 echo shape with headroom; ``max()`` leaves every benchmark
+    without staged stdin, and every fast workload at or under 32 MB of
+    stdin, on the exact previous ceiling.
+    """
+    if staged_stdin is None:
+        return NOFIB_OUTPUT_CAP
+    try:
+        return max(NOFIB_OUTPUT_CAP, 2 * staged_stdin.stat().st_size)
+    except OSError:
+        return NOFIB_OUTPUT_CAP
+
+
 def jvm_ergonomics_flags(
     extra_flags: list[str] | None = None,
 ) -> list[str]:
@@ -2343,7 +2780,7 @@ def jvm_ergonomics_flags(
     if not any(
         flag.startswith("-XX:ActiveProcessorCount=") for flag in extra
     ):
-        flags.append("-XX:ActiveProcessorCount=4")
+        flags.append(f"-XX:ActiveProcessorCount={JVM_ACTIVE_PROCESSORS}")
     return flags
 
 
@@ -2970,8 +3407,20 @@ def run_benchmark(
         path.mkdir(parents=True, exist_ok=True)
     is_group_child = bool(_read_subdirs(bench.directory.parent / "Makefile"))
     plan = stage_benchmark(bench, stage_dir, group=is_group_child)
+    bench_id = f"{bench.category}/{bench.name}"
+    # Vendored Hackage sources for SRC_DEPS benchmarks (secretary /
+    # smallpt / ben-raytrace): the same `-i` roots feed both compilers,
+    # so native `--make` chasing and the frontend invocation resolve the
+    # identical vendored modules. Benchmarks without deps stage nothing
+    # and compile exactly as before.
+    dep_staged = stage_nofib_deps(
+        bench_id, plan, ghc, compile_timeout)
     lang_flags, needs_nplusk, needs_xcpp = language_flags(plan, bench.make.get("text", ""))
-    hc_opts = list(bench.make.get("hc_opts", []))
+    needs_xcpp = needs_xcpp or dep_staged["needs_xcpp"]
+    if dep_staged["needs_xcpp"] and "-XCPP" not in lang_flags:
+        lang_flags = [*lang_flags, "-XCPP"]
+    hc_opts = strip_dep_packages(
+        list(bench.make.get("hc_opts", [])), dep_staged["units"])
     hc_compiler_opts, hc_rts_opts = split_hc_opts(hc_opts)
     staged_stdin = None
     if stdin_path is not None:
@@ -3000,7 +3449,6 @@ def run_benchmark(
                 f"(INPUT_FILE/boot/stdin) but absent and not generatable"
             )
 
-    bench_id = f"{bench.category}/{bench.name}"
     frontend_opt = frontend_opt_for(bench_id)
     jvm_heap = jvm_heap_for(bench_id)
     # Validated extras + heap slot shared by the plain -jar argv and the
@@ -3036,6 +3484,10 @@ def run_benchmark(
         "c_files": sorted(path.name for path in plan["c_files"]),
         "data_files": plan["data"],
         "lhs_unlit": sorted(path.name for path in plan["lhs_unlit"].values()),
+        "staged_dep_sources": sorted(
+            str(root) for root in dep_staged["roots"]),
+        "stripped_dep_packages": sorted(set(dep_staged["units"])),
+        "dep_staging_note": dep_staged["note"],
         "extra_ghc_flags": lang_flags + hc_opts,
         "native_ghc_flags": lang_flags + hc_opts,
         "jvm_frontend_flags": lang_flags + hc_compiler_opts,
@@ -3043,6 +3495,17 @@ def run_benchmark(
         "needs_nplusk": needs_nplusk,
         "needs_xcpp": needs_xcpp,
     }
+    record["output_cap_bytes"] = None
+
+    # Workload-proportional output ceiling: programs with staged stdin
+    # echo (or expand) it, so the per-stream run ceiling scales with the
+    # staged input instead of truncating genuine large workloads (norm
+    # ``reverse-complement`` echoes ~510 MB against a 64 MB default).
+    # ``max()`` keeps the default for tiny inputs, so every benchmark
+    # without staged stdin — and every fast workload under 32 MB —
+    # launches exactly as before.
+    output_cap = run_output_cap(staged_stdin)
+    record["output_cap_bytes"] = output_cap
 
     out_bin = build_dir / "program_native"
     native_compile = compile_native(
@@ -3154,6 +3617,7 @@ def run_benchmark(
                         stdin_path=staged_stdin,
                         run_cwd=warm_cwd, timeout=run_timeout,
                         cpu_seconds=int(run_timeout), jdk=None, home=home,
+                        cap=output_cap,
                         sandbox_extra=(
                             (f'(allow file-write* (subpath "{warm_cwd}"))',)
                             if warm_cwd is not None else ()),
@@ -3185,7 +3649,8 @@ def run_benchmark(
                         warm_argv, readable=jvm_readable_list,
                         stdin_path=staged_stdin,
                         run_cwd=warm_cwd, timeout=run_timeout,
-                        cpu_seconds=int(run_timeout), jdk=jdk, home=home,
+                        cpu_seconds=jvm_cpu_seconds(run_timeout),
+                        jdk=jdk, home=home, cap=output_cap,
                         sandbox_extra=(
                             (f'(allow file-write* (subpath "{warm_cwd}"))',)
                             if warm_cwd is not None else ()),
@@ -3211,6 +3676,7 @@ def run_benchmark(
                         stdin_path=staged_stdin,
                         run_cwd=fork_cwd, timeout=run_timeout,
                         cpu_seconds=int(run_timeout), jdk=None, home=home,
+                        cap=output_cap,
                         sandbox_extra=fork_extra,
                     )
                     native_runs.append({
@@ -3271,7 +3737,8 @@ def run_benchmark(
                         argv, readable=jvm_readable_list,
                         stdin_path=staged_stdin,
                         run_cwd=fork_cwd, timeout=run_timeout,
-                        cpu_seconds=int(run_timeout), jdk=jdk, home=home,
+                        cpu_seconds=jvm_cpu_seconds(run_timeout),
+                        jdk=jdk, home=home, cap=output_cap,
                         sandbox_extra=fork_extra,
                         extra_env={"GHC_JVM_INNER_TIMER_STDERR": "1"},
                     )
@@ -3341,6 +3808,7 @@ def run_benchmark(
                         launch_argv, readable=readable, stdin_path=None,
                         run_cwd=cwd, timeout=run_timeout,
                         cpu_seconds=int(run_timeout), jdk=None, home=home,
+                        cap=output_cap,
                         sandbox_extra=(
                             (f'(allow file-write* (subpath "{cwd}"))',)
                             if cwd is not None else ()),
@@ -3371,7 +3839,8 @@ def run_benchmark(
                     rec, _wall_ms = launch_program(
                         launch_argv, readable=readable, stdin_path=None,
                         run_cwd=cwd, timeout=run_timeout,
-                        cpu_seconds=int(run_timeout), jdk=jdk, home=home,
+                        cpu_seconds=jvm_cpu_seconds(run_timeout),
+                        jdk=jdk, home=home, cap=output_cap,
                         sandbox_extra=(
                             (f'(allow file-write* (subpath "{cwd}"))',)
                             if cwd is not None else ()),
