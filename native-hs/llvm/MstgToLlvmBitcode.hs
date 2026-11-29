@@ -2518,6 +2518,18 @@ oneRet ts name =
 -- * 'plusWord2#' -> @llvm.uadd.with.overflow.i64@: the pair carries
 --   @(sum, i1-flag)@; the sum is the low word and the zero-extended
 --   flag (0 or 1) is the exact high word;
+-- * 'addWordC#' -> @llvm.uadd.with.overflow.i64@ and 'subWordC#' ->
+--   @llvm.usub.with.overflow.i64@: UNSIGNED carry/borrow semantics --
+--   the carry is 1 if and only if the truncated sum wrapped below
+--   its addend, the borrow 1 if and only if the minuend is below the
+--   subtrahend (unsigned). A signed-overflow test gives different
+--   answers (e.g. @(maxBound, 1)@ carries without signed overflow;
+--   @(2^63 - 1, 1)@ overflows signed without carry) and must not be
+--   substituted;
+-- * 'timesWord2#': zero-extend both lanes to @i128@, one multiply,
+--   @(high, low)@ split by shift/truncate ('wideMul'). The extension
+--   is unsigned by construction: a sign-extending widen would
+--   corrupt the high word for high-bit lanes;
 -- * 'addIntC#' -> @llvm.sadd.with.overflow.i64@ and 'subIntC#' ->
 --   @llvm.ssub.with.overflow.i64@: SIGNED overflow semantics -- the
 --   carry is 1 if and only if the exact result does not fit in
@@ -2525,13 +2537,14 @@ oneRet ts name =
 --   e.g. @(-1) + 1@ carries 0 despite the unsigned carry-out being
 --   1, so 'uadd' would miscompile it).
 --
--- Result order is per-primop: 'plusWord2#' is @(high, low)@ (the
--- zero-extended flag first), while 'addIntC#'/'subIntC#' are
--- @(result, carry)@ (the sum/difference first, matching GHC's
--- @(# sum, carry #)@ order). Packing @(result, carry)@ high-first
--- would swap the pair and miscompile every carry chain (caught by
--- the carry-overflow live-parity leg). See Note [Canonical
--- Bit-Manipulation Lowering] for the sibling intrinsics.
+-- Result order is per-primop: 'plusWord2#'/'timesWord2#' are
+-- @(high, low)@ (the high word first), while
+-- 'addWordC#'/'subWordC#'/'addIntC#'/'subIntC#' are @(result, carry)@
+-- (the sum/difference first, matching GHC's @(# sum, carry #)@
+-- order). Packing @(result, carry)@ high-first would swap the pair
+-- and miscompile every carry chain (caught by the carry-overflow
+-- live-parity leg). See Note [Canonical Bit-Manipulation Lowering]
+-- for the sibling intrinsics.
 --
 -- | Lower a machine operation. Integer/word/address/float/double
 -- arithmetic, comparisons and conversions map to single LLVM
@@ -2813,6 +2826,9 @@ lowerPrimop ctx name args rets tycon = case name of
   -- Multi-word carry arithmetic (see Note [Canonical Carry
   -- Lowering]): exact high words and 0/1 carry flags.
   "plusWord2#" -> carryPrim "llvm.uadd.with.overflow.i64" True
+  "addWordC#" -> carryPrim "llvm.uadd.with.overflow.i64" False
+  "subWordC#" -> carryPrim "llvm.usub.with.overflow.i64" False
+  "timesWord2#" -> wideMul
   "addIntC#" -> carryPrim "llvm.sadd.with.overflow.i64" False
   "subIntC#" -> carryPrim "llvm.ssub.with.overflow.i64" False
   _ ->
@@ -2952,7 +2968,8 @@ lowerPrimop ctx name args rets tycon = case name of
     -- pair carries @(result, i1-flag)@; the flag zero-extends to the
     -- exact high word / 0-or-1 carry the primop specifies. The
     -- struct order is per-primop: 'plusWord2#' packs @(high, low)@,
-    -- while 'addIntC#'/'subIntC#' pack @(result, carry)@.
+    -- while 'addWordC#'/'subWordC#'/'addIntC#'/'subIntC#' pack
+    -- @(result, carry)@.
     carryPrim intrin highFirst = case args of
       [a, b] -> case rets of
         [tFirst, tSecond] -> do
@@ -2980,6 +2997,30 @@ lowerPrimop ctx name args rets tycon = case name of
           buildStruct rets ordered
         _ -> lowerFail ("MstgToLlvmBitcode: " ++ name ++ " needs 2 results")
       _ -> lowerFail ("MstgToLlvmBitcode: " ++ name ++ " needs 2 args")
+    -- See Note [Canonical Carry Lowering]: the unsigned 64x64->128
+    -- multiply zero-extends both lanes to @i128@ (unsigned widening:
+    -- 'coerceTo' would sign-extend a high-bit lane and corrupt the
+    -- high word), multiplies once, then splits @(low, high)@ by
+    -- truncation and a 64-bit logical shift. No heap allocation on
+    -- the wide-multiply path: five scalar instructions lowering
+    -- straight through the bitcode writer. Result order is
+    -- per-primop: 'timesWord2#' packs @(high, low)@.
+    wideMul = case args of
+      [a, b] -> case rets of
+        [tHigh, tLow] -> do
+          x <- coerceI64 a
+          y <- coerceI64 b
+          xw <- emitV (ICast CZExt x i128)
+          yw <- emitV (ICast CZExt y i128)
+          prod <- emitV (IBinop BMul [] i128 xw yw)
+          lo64 <- emitV (ICast CTrunc prod i64)
+          hiWide <- emitV (IBinop BLShr [] i128 prod (intConst i128 64))
+          hi64 <- emitV (ICast CTrunc hiWide i64)
+          lo' <- coerceTo (lo64, i64) tLow
+          hi' <- coerceTo (hi64, i64) tHigh
+          buildStruct rets [(hi', tHigh), (lo', tLow)]
+        _ -> lowerFail "MstgToLlvmBitcode: timesWord2# needs 2 results"
+      _ -> lowerFail "MstgToLlvmBitcode: timesWord2# needs 2 args"
     floatBinop op = case args of
       [a, b] -> do
         ret <- oneRet rets name
