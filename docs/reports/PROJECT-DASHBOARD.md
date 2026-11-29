@@ -1,6 +1,6 @@
 # GHC-JVM Project Dashboard
 
-HEAD `26bb3a928` - master - Generated 2026-11-29 08:48 UTC.
+HEAD `7ab094dc8` - master - Generated 2026-11-29 10:41 UTC.
 
 Sibling views: `perf-dashboard.html`, `estimation-dashboard.html`, `testsuite-pixel-normal.html`, `PERF-DASHBOARD.md`, `FLAG-SPRAWL-AUDIT.md`.
 
@@ -10,11 +10,11 @@ Sibling views: `perf-dashboard.html`, `estimation-dashboard.html`, `testsuite-pi
 - Upstream testsuite: 5,729/7,776 stock-passing (73.7%) on normal (-O0)
 - Island consolidation: 228 -> 12 dirs (100.0% retired)
 - TODO: 147 / 184 (79.9% [x]); flags: 126 permanent, 258 slated for retirement
-- Fleet: 214 commits / 24h; 26 worktrees tracked
+- Fleet: 210 commits / 24h; 26 worktrees tracked
 
 ## Commit Velocity (Hourly)
 
-Last 24h: 214 commits; 7d: 1109; 14d: 1365; 28d: 1952; 56d: 5451; Since 2026-08-20: 7,984 commits; peak 203/hr at 2026-09-21T20.
+Last 24h: 210 commits; 7d: 1116; 14d: 1372; 28d: 1959; 56d: 5458; Since 2026-08-20: 7,991 commits; peak 203/hr at 2026-09-21T20.
 
 
 ## Tracks (Engine % | Prod ghc and Corpus %)
@@ -113,6 +113,13 @@ Capacity and priority: P0 unblockers: 0 slices (0 IN_FLIGHT, 0 READY_PARALLEL); 
 
 ## Recent master Landings
 
+- `7ab094dc8` 2026-11-29 18:48 [MULTIBACKEND] Batch 80 Slot 6 (mstg-multibackend P1 mb-llvm): LLVM Phase-B 35 next-cluster triad
+- `ee0268c3e` 2026-11-29 19:02 [GEN] mstg: strict-fusion closure capture-list gates + in-tree libdir preflight
+- `4adb38ea5` 2026-11-29 18:56 [PERF] compiler/dispatch: restore RUN_SHARD_BLOCKS 250 to fix W39->W40 integer-divmod 7x + NoFib +55% regression
+- `6c627252d` 2026-11-29 18:07 [GEN] flagship-real-builds: finish Nix/iohk-nix WIP + INV-FFI-004 triad
+- `795a35d1e` 2026-11-29 18:21 [GEN] opt: add closure-env-slim pass pruning dead Closure.free entries + triad
+- `10b437b56` 2026-11-29 17:56 [PERF] nofib-link: close reference docs transitively and ensure testsuite closure
+- `a33c5443d` 2026-11-29 17:48 [PIXEL] testsuite-pixel: ingest stock --way O2 (15 runs) and calibrate Batch 79 slices
 - `26bb3a928` 2026-11-29 17:47 [PIXEL] docs(rca): forensic RCA of stock (134 FAIL) & stock-stable-ghc (723 FAIL) validation testsuite failures (zero Hadrian)
 - `ed7855449` 2026-11-29 17:43 [GEN] project-dashboard: give 1-3 bar crown stars 0/45/90deg air (r=13) and counter-scale rect rx on X-zoom so rounded corners stay circular
 - `b2c895799` 2026-11-29 17:25 [MULTIBACKEND] wasmgc: lifted-representation push (generic closure sort + constructor completion + void dummy word + 64-bit rows) + triad
@@ -142,13 +149,6 @@ Capacity and priority: P0 unblockers: 0 slices (0 IN_FLIGHT, 0 READY_PARALLEL); 
 - `12154287f` 2026-11-29 13:09 [GEN] dashboard: restore qual-consolidation 100/100 DONE, calibrate alpha.1, refresh all 7 cockpit tabs
 - `5ea997530` 2026-11-29 12:57 [CAS/IR] docs(TODO): add Nix .pkg-cas early-cutoff & cost-aware remote CAS fetch-vs-recompile cache
 - `4598b8f37` 2026-11-29 12:26 [STACKAGE] Batch 76 Slot 6B: flagship cabal-install/pandoc/ghcup real upstream build harness
-- `d13b6a56c` 2026-11-29 11:45 [CONSOLIDATION] Batch 76 Slot 1B (qual-consolidation P1 INV-QUAL-001): fold liblink/toolchain/timermanager into native-hs/driver/
-- `4fc76c4da` 2026-11-29 12:41 [GEN] dashboards: 12:35 JST unified 7-dashboard refresh (--probe-remotes)
-- `76508d713` 2026-11-29 12:22 [GEN] Lane 66: merge Chart 2 fail rail into left-hand T G C A W L coverage dots
-- `9647e6f53` 2026-11-29 11:46 [GEN] Lane 64: Gantt smooth pinch-to-zoom timeline compression
-- `bf7d771ed` 2026-11-29 11:23 [GEN] Lane 65: hollow dots + why-not hover tooltips for failed/unqualified backend cells
-- `6087d4789` 2026-11-29 11:42 [GEN] docs(ghc-ng): title Moritz's GHC-NG Technical Manual (MoGGT manual) + 2-row compact numbered registry
-- `f2e94ab5b` 2026-11-29 11:40 [PIXEL] testsuite-pixel: ingest darwin-4 temurin-jar and graal-jar normal (upstream runtests.py)
 
 ## Dependency Graph
 
@@ -217,19 +217,19 @@ flowchart LR
     classDef doneC fill:#dcfce7,stroke:#16a34a,color:#166534
     classDef workC fill:#fef3c7,stroke:#d97706,color:#92400e
     class cas-declscc ccs-profiling pure-th zero-io-pkg-cas ghcd-daemon qual-consolidation jvm-performance flagship-probes done-core-jvm-rts done-resumable-irs done-llvm-bitcode-got done-direct-native-images done-artifact-abi done-host-vm-ffi done-perf-provenance-auditor done-transcript-archiver ncg-image-writer-depth pkgcas-v2-distributed doneC
-    class closed-loop-remediation mstg-multibackend stackage-conformance testsuite-pixel workC
+    class ccs-profiling closed-loop-remediation flagship-apps jvm-performance mstg-multibackend stackage-conformance testsuite-pixel workC
 ```
 
 
 ## Estimated Timeline (Gantt)
 
-Est. makespan: 3.4h (done ~2026-11-29 12:09 UTC); total work: 9.5h; effective parallelism: 2.8x; model: 6 Local L/M, 1 Build Lock, 2 Remote -j8.
+Est. makespan: 3.4h (done ~2026-11-29 14:02 UTC); total work: 9.3h; effective parallelism: 2.8x; model: 6 Local L/M, 1 Build Lock, 2 Remote -j8.
 
-Estimate calibration: 0.70x median actual/est over 211 samples (MAE 21.3m); calibrated ETA ~2.3h.
+Estimate calibration: 0.70x median actual/est over 214 samples (MAE 21.4m); calibrated ETA ~2.3h.
 
-- toolchain-liblink-alpha1/alpha1-stable-ghc-ng-cutover: +0h00m -> +0h48m on BuildLock-1 [P1 H 48m (raw 60m · H 0.81x)]
-- mstg-multibackend/mb-dotnet: +0h00m -> +0h20m on Local-1 [P1 M 20m (raw 30m · M 0.67x)]
-- testsuite-pixel/pixel-triage: -0h51m -> +0h05m on Local-2 [P1 M 20m (raw 30m · M 0.67x)]
+- toolchain-liblink-alpha1/alpha1-stable-ghc-ng-cutover: +0h00m -> +0h37m on BuildLock-1 [P1 H 37m (raw 60m · H 0.62x)]
+- mstg-multibackend/mb-dotnet: -1h53m -> +0h05m on Local-1 [P1 M 20m (raw 30m · M 0.67x)]
+- testsuite-pixel/pixel-triage: +0h00m -> +0h20m on Local-2 [P1 M 20m (raw 30m · M 0.67x)]
 - closed-loop-remediation/rem-p2-perf-sub2x: +0h00m -> +0h27m on Local-3 [P2 M 27m (raw 40m · M 0.67x)]
 - closed-loop-remediation/rem-p3-pixel-clusters: +0h00m -> +0h23m on Local-4 [P2 M 23m (raw 35m · M 0.67x)]
 - flagship-apps/flagship:alex: +0h00m -> +0h30m on Local-5 [P1 M 30m (raw 45m · M 0.67x)]
@@ -246,6 +246,13 @@ Estimate calibration: 0.70x median actual/est over 211 samples (MAE 21.3m); cali
 
 ## Recent master Landings
 
+- `7ab094dc8` 2026-11-29 18:48 [MULTIBACKEND] Batch 80 Slot 6 (mstg-multibackend P1 mb-llvm): LLVM Phase-B 35 next-cluster triad
+- `ee0268c3e` 2026-11-29 19:02 [GEN] mstg: strict-fusion closure capture-list gates + in-tree libdir preflight
+- `4adb38ea5` 2026-11-29 18:56 [PERF] compiler/dispatch: restore RUN_SHARD_BLOCKS 250 to fix W39->W40 integer-divmod 7x + NoFib +55% regression
+- `6c627252d` 2026-11-29 18:07 [GEN] flagship-real-builds: finish Nix/iohk-nix WIP + INV-FFI-004 triad
+- `795a35d1e` 2026-11-29 18:21 [GEN] opt: add closure-env-slim pass pruning dead Closure.free entries + triad
+- `10b437b56` 2026-11-29 17:56 [PERF] nofib-link: close reference docs transitively and ensure testsuite closure
+- `a33c5443d` 2026-11-29 17:48 [PIXEL] testsuite-pixel: ingest stock --way O2 (15 runs) and calibrate Batch 79 slices
 - `26bb3a928` 2026-11-29 17:47 [PIXEL] docs(rca): forensic RCA of stock (134 FAIL) & stock-stable-ghc (723 FAIL) validation testsuite failures (zero Hadrian)
 - `ed7855449` 2026-11-29 17:43 [GEN] project-dashboard: give 1-3 bar crown stars 0/45/90deg air (r=13) and counter-scale rect rx on X-zoom so rounded corners stay circular
 - `b2c895799` 2026-11-29 17:25 [MULTIBACKEND] wasmgc: lifted-representation push (generic closure sort + constructor completion + void dummy word + 64-bit rows) + triad
@@ -275,13 +282,6 @@ Estimate calibration: 0.70x median actual/est over 211 samples (MAE 21.3m); cali
 - `12154287f` 2026-11-29 13:09 [GEN] dashboard: restore qual-consolidation 100/100 DONE, calibrate alpha.1, refresh all 7 cockpit tabs
 - `5ea997530` 2026-11-29 12:57 [CAS/IR] docs(TODO): add Nix .pkg-cas early-cutoff & cost-aware remote CAS fetch-vs-recompile cache
 - `4598b8f37` 2026-11-29 12:26 [STACKAGE] Batch 76 Slot 6B: flagship cabal-install/pandoc/ghcup real upstream build harness
-- `d13b6a56c` 2026-11-29 11:45 [CONSOLIDATION] Batch 76 Slot 1B (qual-consolidation P1 INV-QUAL-001): fold liblink/toolchain/timermanager into native-hs/driver/
-- `4fc76c4da` 2026-11-29 12:41 [GEN] dashboards: 12:35 JST unified 7-dashboard refresh (--probe-remotes)
-- `76508d713` 2026-11-29 12:22 [GEN] Lane 66: merge Chart 2 fail rail into left-hand T G C A W L coverage dots
-- `9647e6f53` 2026-11-29 11:46 [GEN] Lane 64: Gantt smooth pinch-to-zoom timeline compression
-- `bf7d771ed` 2026-11-29 11:23 [GEN] Lane 65: hollow dots + why-not hover tooltips for failed/unqualified backend cells
-- `6087d4789` 2026-11-29 11:42 [GEN] docs(ghc-ng): title Moritz's GHC-NG Technical Manual (MoGGT manual) + 2-row compact numbered registry
-- `f2e94ab5b` 2026-11-29 11:40 [PIXEL] testsuite-pixel: ingest darwin-4 temurin-jar and graal-jar normal (upstream runtests.py)
 
 ## Remote Hosts
 
