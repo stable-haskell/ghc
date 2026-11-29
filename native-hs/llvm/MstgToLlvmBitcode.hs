@@ -127,9 +127,10 @@
 -- operations ('copyByteArray#', 'copyMutableByteArray#',
 -- 'compareByteArrays#', 'setByteArray#' over the libc
 -- 'memmove'/'memcmp'/'memset' family, see Note [Byte-Array Bulk
--- Operations]); freezing is identity (same pointer, no copy) and
--- 'MutVar#' cells are single fresh words; 'noDuplicate#' on an erased
--- state token is identity.
+-- Operations]); freezing is identity (same pointer, no copy),
+-- 'MutVar#' cells are single fresh words, and 'MVar#' cells are a
+-- full\/empty flag plus one value slot (see Note [MVar Cells]);
+-- 'noDuplicate#' on an erased state token is identity.
 -- State tokens are operationally null: every effect is plain memory
 -- sequencing, which is exactly what the LLVM optimizer observes.
 --
@@ -185,7 +186,7 @@ import LlvmProtoTable
   )
 
 import qualified Data.ByteString as BS
-import Data.Char (isAlphaNum, ord)
+import Data.Char (isAlphaNum, isDigit, ord)
 import Debug.Trace (trace)
 import Data.List (find, isInfixOf, isPrefixOf, nub, sortBy)
 import qualified Data.Map.Strict as Map
@@ -952,6 +953,14 @@ effectfulPrimops =
   , "newMutVar#"
   , "readMutVar#"
   , "writeMutVar#"
+  , "newMVar#"
+  , "newEmptyMVar#"
+  , "takeMVar#"
+  , "putMVar#"
+  , "readMVar#"
+  , "tryTakeMVar#"
+  , "tryPutMVar#"
+  , "sameMVar#"
   , "tagToEnum#"
   , "raise#"
   , "raiseIO#"
@@ -1308,10 +1317,10 @@ builtinInferredType callee
       Just [TyStruct False [TyPtr, TyPtr]]
   | isBaseFn callee "GHC.Internal.Real" "$w$s$c+" =
       Just [TyStruct False [TyPtr, TyPtr]]
-  | isBaseFn callee "GHC.Internal.Read" "$w$sreadNumber2" = Just [TyPtr]
+  | isVersionedBaseFn "GHC.Internal.Read" "$w$sreadNumber" callee = Just [TyPtr]
   | isBaseFn callee "GHC.Internal.Text.ParserCombinators.ReadP" "run" =
       Just [TyPtr]
-  | isBaseFn callee "GHC.Internal.Text.Read" "readEither8" = Just [TyPtr]
+  | isSuffixedBaseFn "GHC.Internal.Text.Read" "readEither" callee = Just [TyPtr]
   | isBaseFn callee "GHC.Internal.Err" "errorWithoutStackTrace" =
       Just [TyPtr]
   | otherwise = Nothing
@@ -2434,6 +2443,23 @@ oneRet ts name =
        ++ show ts
     )
 
+-- | Allocate the 1-based 'tag'-th constructor of tycon 'tc' with
+-- zeroed payload slots (see Note [tagToEnum 1-based data tags]).
+allocTagCon :: Ctx -> AstIdent -> LlvmValue -> M (LlvmValue, LlvmType)
+allocTagCon ctx tc tag = do
+  let cons =
+        [ c
+        | c@(AstConstructor _ parent _ _ _) <- ctxCons ctx
+        , parent == tc
+        ]
+  if null cons
+    then lowerFail "MstgToLlvmBitcode: empty constructor table for enum tycon"
+    else do
+      let maxArity =
+            maximum (0 : [fromInteger n | AstConstructor _ _ _ n _ <- cons])
+          zeros = replicate (fromInteger maxArity) (intConst i64 0, i64)
+      allocObject tag zeros
+
 -- Note [Byte-Array Bulk Operations]
 -- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 -- Pinned buffers are 'calloc'-zeroed byte arrays shared by two lanes:
@@ -2790,6 +2816,17 @@ lowerPrimop ctx name args rets tycon = case name of
   "newMutVar#" -> newMutVar
   "readMutVar#" -> readMutVar
   "writeMutVar#" -> writeMutVar
+  -- 'MVar#' synchronization cells (see Note [MVar Cells]): a
+  -- full/empty flag plus one value slot, lowered inline with the
+  -- same single-threaded semantics the canonical benchmarks observe.
+  "newMVar#" -> newMVar
+  "newEmptyMVar#" -> newEmptyMVar
+  "takeMVar#" -> takeMVar
+  "putMVar#" -> putMVar
+  "readMVar#" -> readMVar
+  "tryTakeMVar#" -> tryTakeMVar
+  "tryPutMVar#" -> tryPutMVar
+  "sameMVar#" -> sameMVar
   -- 'noDuplicate#' on an erased state token is the identity sequencing.
   "noDuplicate#" -> noDuplicate
   -- Explicit-endian byte swaps (ADR 0033 big-endian audit): the
@@ -3088,21 +3125,10 @@ lowerPrimop ctx name args rets tycon = case name of
       ([a], Just tc) -> do
         ret <- oneRet rets name
         tag <- coerceI64 a
-        let cons =
-              [ c
-              | c@(AstConstructor _ parent _ _ _) <- ctxCons ctx
-              , parent == tc
-              ]
-        if null cons
-          then lowerFail "MstgToLlvmBitcode: tagToEnum# on empty tycon"
-          else do
-            let maxArity =
-                  maximum (0 : [fromInteger n | AstConstructor _ _ _ n _ <- cons])
-                zeros = replicate (fromInteger maxArity) (intConst i64 0, i64)
-            tag1 <- emitV (IBinop BAdd [] i64 tag (intConst i64 1))
-            (obj, _) <- allocObject tag1 zeros
-            out <- coerceTo (obj, TyPtr) ret
-            pure (out, ret)
+        tag1 <- emitV (IBinop BAdd [] i64 tag (intConst i64 1))
+        (obj, _) <- allocTagCon ctx tc tag1
+        out <- coerceTo (obj, TyPtr) ret
+        pure (out, ret)
       _ ->
         lowerFail
           "MstgToLlvmBitcode: tagToEnum# needs one arg and result_tycon"
@@ -3289,6 +3315,171 @@ lowerPrimop ctx name args rets tycon = case name of
         _ <- emit (IStore xVal cell Nothing False)
         buildStruct rets []
       _ -> lowerFail "MstgToLlvmBitcode: writeMutVar# needs 3 args"
+    -- Note [MVar Cells]
+    -- ~~~~~~~~~~~~~~~~~~
+    -- An 'MVar# s a' cell is 16 bytes from 'mstg.alloc': a 0/1
+    -- full flag at byte offset 0 and the value at its natural type
+    -- at byte offset 8 (8-byte aligned for every 'i64'\/'TyPtr' lane;
+    -- a wider unboxed payload refuses loudly). Both 'newMVar#' and
+    -- 'newEmptyMVar#' create empty cells: the primop takes only the
+    -- state token and the lifted 'newMVar' follows it with
+    -- 'putMVar#' (the slot is never loaded while the flag is clear,
+    -- so its bits are unobservable).
+    -- 'takeMVar#' and 'readMVar#' on an empty cell trap
+    -- ('mstg.abort'): native GHC would block the thread forever,
+    -- which never produces a value either, so the trap fails closed
+    -- deterministically; 'putMVar#' on a full cell traps for the same
+    -- reason. The non-blocking 'tryTakeMVar#'\/'tryPutMVar#' join
+    -- both outcomes with 'branchVal' ('Int#' 0\/1 plus the value,
+    -- 'undef' when no value is taken) and 'sameMVar#' builds a lifted
+    -- 'Bool' from pointer equality through the 1-based constructor
+    -- table. Single-threaded only: the canonical suite never races
+    -- one 'MVar#' from two Haskell threads, and racing cells refuse
+    -- elsewhere (no atomic instructions are emitted here).
+    mvarFlag cell =
+      emitV (IGetElementPtr True (TyInt 8) cell [intConst i64 0])
+    mvarSlot cell =
+      emitV (IGetElementPtr True (TyInt 8) cell [intConst i64 8])
+    mvarStore cell val = do
+      slot <- mvarSlot cell
+      _ <- emit (IStore val slot Nothing False)
+      pure ()
+    mvarSetFull cell full = do
+      flag <- mvarFlag cell
+      _ <- emit
+        (IStore (intConst i64 (if full then 1 else 0)) flag Nothing False)
+      pure ()
+    mvarIsFull cell = do
+      flag <- mvarFlag cell
+      loaded <- emitV (ILoad i64 flag Nothing False)
+      emitV (ICmp ICmpNe i64 loaded (intConst i64 0))
+    -- Guard the taken path on a full cell; the empty path traps
+    -- ('mstg.abort' is noreturn, so the trap arm needs no successor).
+    mvarRequireFull cell = do
+      full <- mvarIsFull cell
+      tOk <- fresh "mvar.full"
+      tBad <- fresh "mvar.empty.trap"
+      _ <- emit (ICondBr full tOk tBad)
+      beginBlock tBad
+      trapHere
+      beginBlock tOk
+    -- Guard the taken path on an empty cell; the full path traps.
+    mvarRequireEmpty cell = do
+      full <- mvarIsFull cell
+      tOk <- fresh "mvar.empty"
+      tBad <- fresh "mvar.full.trap"
+      _ <- emit (ICondBr full tBad tOk)
+      beginBlock tBad
+      trapHere
+      beginBlock tOk
+    -- The value slot carries at most 8 bytes; anything wider is a
+    -- genuinely unsupported shape, never silently truncated.
+    mvarCheckWidth ty =
+      if typeBytes ty > 8
+        then lowerFail
+          ("MstgToLlvmBitcode: MVar# of wide unboxed payload unsupported: "
+             ++ show ty)
+        else pure ()
+    mvarAlloc = emitV
+      (ICall TailNone CCFast (TyFun TyPtr [i64] False)
+        (ValGlobal "mstg.alloc")
+        [intConst i64 16] [ANoAlias])
+    -- Both allocation primops take only the state token and return
+    -- an empty cell (see Note [MVar Cells]).
+    newEmptyCell = do
+      cell <- mvarAlloc
+      mvarSetFull cell False
+      buildStruct rets [(cell, TyPtr)]
+    newMVar = case args of
+      [_s] -> newEmptyCell
+      _ -> lowerFail "MstgToLlvmBitcode: newMVar# needs 1 arg"
+    newEmptyMVar = case args of
+      [_s] -> newEmptyCell
+      _ -> lowerFail "MstgToLlvmBitcode: newEmptyMVar# needs 1 arg"
+    takeMVar = case args of
+      [c, _s] -> case rets of
+        [t] -> do
+          mvarCheckWidth t
+          cell <- coerceTo c TyPtr
+          mvarRequireFull cell
+          slot <- mvarSlot cell
+          v <- emitV (ILoad t slot Nothing False)
+          mvarSetFull cell False
+          buildStruct rets [(v, t)]
+        _ -> lowerFail "MstgToLlvmBitcode: takeMVar# needs one result rep"
+      _ -> lowerFail "MstgToLlvmBitcode: takeMVar# needs 2 args"
+    putMVar = case args of
+      [c, (xVal, xTy), _s] -> do
+        mvarCheckWidth xTy
+        cell <- coerceTo c TyPtr
+        mvarRequireEmpty cell
+        mvarStore cell xVal
+        mvarSetFull cell True
+        buildStruct rets []
+      _ -> lowerFail "MstgToLlvmBitcode: putMVar# needs 3 args"
+    readMVar = case args of
+      [c, _s] -> case rets of
+        [t] -> do
+          mvarCheckWidth t
+          cell <- coerceTo c TyPtr
+          mvarRequireFull cell
+          slot <- mvarSlot cell
+          v <- emitV (ILoad t slot Nothing False)
+          buildStruct rets [(v, t)]
+        _ -> lowerFail "MstgToLlvmBitcode: readMVar# needs one result rep"
+      _ -> lowerFail "MstgToLlvmBitcode: readMVar# needs 2 args"
+    tryTakeMVar = case args of
+      [c, _s] -> case rets of
+        [intT, t] -> do
+          mvarCheckWidth t
+          cell <- coerceTo c TyPtr
+          full <- mvarIsFull cell
+          (v, _) <- branchValP t full
+            (do slot <- mvarSlot cell
+                x <- emitV (ILoad t slot Nothing False)
+                mvarSetFull cell False
+                pure (x, t))
+            (pure (ValConstTy t ConstUndef, t))
+          flag <- branchVal intT full
+            (pure (intConst intT 1, intT))
+            (pure (intConst intT 0, intT))
+          buildStruct rets [(flag, intT), (v, t)]
+        _ ->
+          lowerFail "MstgToLlvmBitcode: tryTakeMVar# needs two result reps"
+      _ -> lowerFail "MstgToLlvmBitcode: tryTakeMVar# needs 2 args"
+    tryPutMVar = case args of
+      [c, (xVal, xTy), _s] -> case rets of
+        [intT] -> do
+          mvarCheckWidth xTy
+          cell <- coerceTo c TyPtr
+          full <- mvarIsFull cell
+          flag <- branchVal intT full
+            (pure (intConst intT 0, intT))
+            (do mvarStore cell xVal
+                mvarSetFull cell True
+                pure (intConst intT 1, intT))
+          buildStruct rets [(flag, intT)]
+        _ ->
+          lowerFail "MstgToLlvmBitcode: tryPutMVar# needs one result rep"
+      _ -> lowerFail "MstgToLlvmBitcode: tryPutMVar# needs 3 args"
+    -- 'sameMVar#' returns a lifted 'Bool' through the same
+    -- 1-based constructor table as 'tagToEnum#' (see Note [tagToEnum
+    -- 1-based data tags]): pointer equality selects 'True' (tag 2)
+    -- over 'False' (tag 1).
+    sameMVar = case (args, tycon) of
+      ([a, b], Just tc) -> do
+        ret <- oneRet rets name
+        x <- coerceTo a TyPtr
+        y <- coerceTo b TyPtr
+        eq <- emitV (ICmp ICmpEq TyPtr x y)
+        tag0 <- emitV (ICast CZExt eq i64)
+        tag1 <- emitV (IBinop BAdd [] i64 tag0 (intConst i64 1))
+        (obj, _) <- allocTagCon ctx tc tag1
+        out <- coerceTo (obj, TyPtr) ret
+        pure (out, ret)
+      _ ->
+        lowerFail
+          "MstgToLlvmBitcode: sameMVar# needs 2 args and result_tycon"
     noDuplicate = case args of
       [_x] -> buildStruct rets []
       _ -> lowerFail "MstgToLlvmBitcode: noDuplicate# needs 1 arg"
@@ -3802,6 +3993,11 @@ lowerVal ctx expr = case expr of
           Just lowered -> pure lowered
           Nothing -> lowerVar callee
   AstApp callee args -> lowerApp TailNone ctx callee args
+  -- A string literal in value position denotes the same interned
+  -- read-only global as in argument position ('internString'): GHC
+  -- floats 'Addr#'-typed string literals (notably 'unpackCString#'
+  -- call sites) into lets whose bound variable is used as a value.
+  AstLit (StringLiteral bytes) -> internString bytes
   AstLit lit -> eitherFail (litConst lit)
   AstCon con args _ -> lowerCon ctx con args
   AstOp op args reps tycon -> do
@@ -4195,6 +4391,51 @@ isBaseFn ident modName target =
     && identModule ident == Just modName
     && identNamespace ident == "v"
     && identName ident == target
+
+-- | Version-tolerant variant of 'isBaseFn' for GHC-generated
+-- specialization workers (see Note [Read-Int Token Lowering]): GHC
+-- numbers '$w$sreadNumber<N>', '$fReadInt<N>' and 'readEither<N>'
+-- per module, so the pinned '@...2@'\/'@...7@'\/'@...8@' spellings
+-- only match modules whose specialization census happens to agree.
+-- The stem (plus an all-digit version suffix, possibly empty) keeps
+-- user code -- which lives in unit @main@ -- from ever colliding,
+-- while the surrounding guards (dictionary instance, precision
+-- shape, continuation module) still select exactly the intended
+-- chain: an 'Integer'\/'Double' worker carries a different
+-- dictionary stem and falls through to the honest refusal.
+isVersionedBaseFn :: String -> String -> AstIdent -> Bool
+isVersionedBaseFn modName stem ident =
+  identEntity ident == BindingEntity
+    && identUnit ident == Just "ghc-internal"
+    && identModule ident == Just modName
+    && identNamespace ident == "v"
+    && identParent ident == Nothing
+    && identOrdinal ident == Nothing
+    && (identName ident == stem
+        || (stem `isPrefixOf` identName ident
+            && not (null rest) && all isDigit rest))
+  where
+    rest = drop (length stem) (identName ident)
+
+-- | Digit-suffixed-only variant of 'isVersionedBaseFn' for callee
+-- sites where the bare stem also names a real base function: the
+-- general full-consumption filter must only match 'readEither<N>'
+-- workers, never a partial application of 'readEither' itself (which
+-- takes a dictionary plus a string, so a one-argument pap would
+-- otherwise miscompile as a filter over a pair list).
+isSuffixedBaseFn :: String -> String -> AstIdent -> Bool
+isSuffixedBaseFn modName stem ident =
+  identEntity ident == BindingEntity
+    && identUnit ident == Just "ghc-internal"
+    && identModule ident == Just modName
+    && identNamespace ident == "v"
+    && identParent ident == Nothing
+    && identOrdinal ident == Nothing
+    && stem `isPrefixOf` identName ident
+    && not (null rest)
+    && all isDigit rest
+  where
+    rest = drop (length stem) (identName ident)
 
 -- | Bottom callees (see Note [Diagnostic Bottoms] and the
 -- division-error helpers): calls that trap and never produce a value.
@@ -6808,17 +7049,19 @@ clockMonotonicBuiltin retTys = do
 -- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 -- Canonical benchmarks parse @--key=value@ parameters with @read ::
 -- String -> Int@, which GHC lowers through the higher-order 'ReadP'
--- machine: '$w$sreadNumber2' (parameterized by the 'Int' dictionary,
--- precision and return continuation) scrutinized by 'MkSolo#',
--- wrapped in the 'Look' parser constructor, interpreted by 'ReadP.run'
--- and filtered by 'readEither8'. The parser continuations are genuine
--- higher-order values the backend cannot apply, so the chain is
--- lowered link by link with one private token standing in for the
--- unrepresentable parser function:
+-- machine: '$w$sreadNumber<N>' (parameterized by the 'Int'
+-- dictionary, precision and return continuation) scrutinized by
+-- 'MkSolo#', wrapped in the 'Look' parser constructor, interpreted by
+-- 'ReadP.run' and filtered by 'readEither<N>'. The parser
+-- continuations are genuine higher-order values the backend cannot
+-- apply, so the chain is lowered link by link with one private token
+-- standing in for the unrepresentable parser function:
 --
--- * '$w$sreadNumber2' matches the pinned read-'Int' shape
---   @($fReadInt2, minPrec, readEither7)@ (any other instance or
---   continuation falls through to the honest refusal) and returns a
+-- * '$w$sreadNumber<N>' matches the read-'Int' shape
+--   @($fReadInt<N>, minPrec, readEither<N>)@ (any other instance or
+--   continuation falls through to the honest refusal; the worker,
+--   dictionary and continuation numbers vary per module with GHC's
+--   specialization census, see 'isVersionedBaseFn') and returns a
 --   fresh two-object token (both objects carry a tag, @-5@, disjoint
 --   from every tag the backend produces -- notably the black-hole tag
 --   @-4@, on which 'mstg.forceThunk' aborts; @-5@ falls through to
@@ -6845,7 +7088,7 @@ clockMonotonicBuiltin retTys = do
 --   wrapping) and returns a genuine @[(Int, String)]@ list: one pair
 --   with a real 'I#' box and the real input suffix as remainder, or
 --   @[]@ when no digits parse.
--- * 'readEither8' is a general full-consumption filter over any
+-- * 'readEither<N>' is a general full-consumption filter over any
 --   @[(a, String)]@ list (keeps pairs with an empty remainder):
 --   faithful to the base worker, with malformed spines or non-pair
 --   heads trapping loudly.
@@ -7288,18 +7531,22 @@ isReadMinPrec ident =
     && identUnit ident /= Nothing
     && identModule ident /= Nothing
 
--- | '$w$sreadNumber2' at the pinned read-'Int' shape (see Note
+-- | '$w$sreadNumber<N>' at the pinned read-'Int' shape (see Note
 -- [Read-Int Token Lowering]). The dictionary and continuation are
--- matched by exact identity; the precision accepts both
+-- matched by version-tolerant stems ('$fReadInt<N>' in
+-- 'GHC.Internal.Read', 'readEither<N>' in 'GHC.Internal.Text.Read'):
+-- GHC numbers these workers per module, so the pinned '@...2@'\/'@...7@'
+-- spellings only match some modules; the precision accepts both
 -- pipeline-legitimate forms ('isReadMinPrec': the foreign external
 -- or its manifest home alias). All three are never evaluated;
--- anything else falls through to the honest refusal.
+-- anything else (notably an 'Integer'\/'Double' worker, which carries
+-- a different dictionary stem) falls through to the honest refusal.
 readNumberBuiltin :: Ctx -> [AstArg] -> M (LlvmValue, LlvmType)
 readNumberBuiltin ctx args = case args of
   [AstVar dict, AstVar prec, AstVar cont]
-    | dict == baseIdent "GHC.Internal.Read" "$fReadInt2"
+    | isVersionedBaseFn "GHC.Internal.Read" "$fReadInt" dict
     , isReadMinPrec prec
-    , cont == baseIdent "GHC.Internal.Text.Read" "readEither7" -> do
+    , isVersionedBaseFn "GHC.Internal.Text.Read" "readEither" cont -> do
         tags <- resolveReadTags ctx
         ensureReadIntCore tags
         inner <- callocLimbs (intConst i64 1)
@@ -7333,7 +7580,7 @@ readRunBuiltin ctx args = case args of
   _ -> lowerFail
     "MstgToLlvmBitcode: ReadP.run needs a parser and a String"
 
--- | 'readEither8': the general full-consumption filter (see Note
+-- | 'readEither<N>': the general full-consumption filter (see Note
 -- [Read-Int Token Lowering]).
 readEitherFullBuiltin :: Ctx -> [AstArg] -> M (LlvmValue, LlvmType)
 readEitherFullBuiltin ctx args = case args of
@@ -9067,13 +9314,16 @@ lowerBuiltinApp ctx callee args
       Just <$> ratioReduceBuiltin ctx args
   | isBaseFn callee "GHC.Internal.Real" "$w$s$c+" =
       Just <$> ratioPlusBuiltin ctx args
-  -- 'read @Int' chain (see Note [Read-Int Token Lowering]): the exact
-  -- pinned-GHC-9.14 worker shapes. Anything else falls through.
-  | isBaseFn callee "GHC.Internal.Read" "$w$sreadNumber2" =
+  -- 'read @Int' chain (see Note [Read-Int Token Lowering]): the
+  -- version-tolerant worker shapes ('$w$sreadNumber<N>',
+  -- 'readEither<N>'); anything else falls through. The filter keeps
+  -- the digit-suffixed-only match so a partial application of the
+  -- real 'readEither' function never miscompiles as a filter.
+  | isVersionedBaseFn "GHC.Internal.Read" "$w$sreadNumber" callee =
       Just <$> readNumberBuiltin ctx args
   | isBaseFn callee "GHC.Internal.Text.ParserCombinators.ReadP" "run" =
       Just <$> readRunBuiltin ctx args
-  | isBaseFn callee "GHC.Internal.Text.Read" "readEither8" =
+  | isSuffixedBaseFn "GHC.Internal.Text.Read" "readEither" callee =
       Just <$> readEitherFullBuiltin ctx args
   -- 'errorWithoutStackTrace' (see Note [Diagnostic Bottoms]): the
   -- message may name an unmaterializable external CAF, so unlike

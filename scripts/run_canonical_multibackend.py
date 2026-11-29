@@ -270,6 +270,9 @@ def load_cells(suite_root: Path, tiers: list[str]) -> list[dict]:
             source = bench_json.parent / spec.get("source", "Main.hs")
             if not source.is_file():
                 continue
+            raw_c = spec.get("c_sources", [])
+            c_sources = ([str(v) for v in raw_c]
+                         if isinstance(raw_c, list) else [])
             for variant in spec.get("variants", ["default"]):
                 entry_map = spec.get("target_entries", {})
                 if not isinstance(entry_map, dict):
@@ -279,6 +282,7 @@ def load_cells(suite_root: Path, tiers: list[str]) -> list[dict]:
                     "variant": variant,
                     "tier": tier,
                     "source": str(source),
+                    "c_sources": list(c_sources),
                     "parameters": spec.get("parameters", {}),
                     "target_entries": {
                         str(k): str(v)
@@ -528,6 +532,30 @@ def tool_version(cmd: list[str], timeout_s: int) -> str:
         return f"unavailable: {exc}"
 
 
+# Note [C companion sources]: canonical benchmarks may ship C11 helper
+# sources beside ``Main.hs`` (e.g. an allowlisted hashed FFI helper
+# library compiled once outside measured runtime intervals). The native
+# ``ghc -O2`` leg must compile and link those companions, or the native
+# denominator fails with ``undefined symbols`` while the source itself
+# is fine. Companions are data-driven, never benchmark-named: an
+# optional ``bench.json`` ``c_sources`` list (relative to the bench
+# dir) plus auto-discovery of every ``*.c`` sibling of the canonical
+# source. Both legs keep the INV-TEST-003 ``Main.hs`` hash pairing;
+# companion hashes ride the receipt as provenance.
+def c_companion_sources(cell: dict) -> list[Path]:
+    source = Path(cell["source"])
+    bench_dir = source.parent
+    found: list[Path] = []
+    for raw in cell.get("c_sources", []):
+        cand = (bench_dir / str(raw)).resolve()
+        if cand.is_file() and cand.suffix == ".c":
+            found.append(cand)
+    for cand in sorted(bench_dir.glob("*.c")):
+        if cand.resolve() not in [p.resolve() for p in found]:
+            found.append(cand)
+    return found
+
+
 def _run_cell_inner(cell: dict, target: str, args: argparse.Namespace,
                     harness_dir: Path, suite_root: Path,
                     work: Path) -> dict:
@@ -566,11 +594,21 @@ def _run_cell_inner(cell: dict, target: str, args: argparse.Namespace,
     native_metrics = cell_work / "native-metrics.txt"
 
     # --- Native ghc -O2 compile of the EXACT SAME source. ---
+    # See Note [C companion sources]: every ``*.c`` sibling (or
+    # ``bench.json`` ``c_sources`` entry) links into ``native-exe``.
     native_objdir = cell_work / "native-obj"
     native_objdir.mkdir(parents=True, exist_ok=True)
+    companions = c_companion_sources(cell)
+    record["c_companions"] = [str(p) for p in companions]
+    try:
+        record["c_companion_sha256"] = [sha256_file(p) for p in companions]
+    except OSError:
+        record["c_companion_sha256"] = []
     native_cmd = [args.ghc, "-O2", str(source),
+                  *[str(p) for p in companions],
                   "-i" + str(harness_dir),
                   "-i" + str(source.parent),
+                  "-I" + str(source.parent),
                   "-odir", str(native_objdir),
                   "-hidir", str(native_objdir),
                   "-o", str(native_exe)]
