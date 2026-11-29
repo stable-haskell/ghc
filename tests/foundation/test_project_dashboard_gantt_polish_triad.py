@@ -205,8 +205,8 @@ class PositiveGanttCrownsAxisMidnightTest(unittest.TestCase):
     """Positive (+): per-bar crowns, top axis, midnight switchovers."""
 
     def test_bar_crown_helper_covers_one_two_three_stars(self):
-        for count, degs in ((1, (30.0,)), (2, (-15.0, 75.0)),
-                            (3, (-15.0, 30.0, 75.0))):
+        for count, degs in ((1, (45.0,)), (2, (15.0, 75.0)),
+                            (3, (0.0, 45.0, 90.0))):
             crown = render._gantt_bar_crown_svg(200.0, 59.0, count, 1.1)
             self.assertIn('class="gantt-bar-crown"', crown)
             self.assertIn("translate(200.0 59.0)", crown)
@@ -238,8 +238,8 @@ class PositiveGanttCrownsAxisMidnightTest(unittest.TestCase):
                                        delta=0.2)
                 deg = math.degrees(
                     math.atan2(-float(y_raw), float(x_raw)))
-                self.assertGreaterEqual(deg, -20.0)
-                self.assertLessEqual(deg, 80.0)
+                self.assertGreaterEqual(deg, -5.0)
+                self.assertLessEqual(deg, 95.0)
 
     def test_completed_bars_carry_corner_crowns(self):
         svg = _starred_svg()
