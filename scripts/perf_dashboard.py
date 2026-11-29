@@ -50,6 +50,7 @@ except ImportError:
 
 try:
     from scripts.dashboard_chrome import (
+        annotate_client_js as _annotate_client_js,
         chrome_css as _chrome_css,
         redact_toggle_js as _redact_toggle_js,
         render_cockpit_nav as _render_cockpit_nav,
@@ -58,6 +59,7 @@ try:
     )
 except ImportError:  # direct ``scripts/`` execution puts helpers on sys.path
     from dashboard_chrome import (
+        annotate_client_js as _annotate_client_js,
         chrome_css as _chrome_css,
         redact_toggle_js as _redact_toggle_js,
         render_cockpit_nav as _render_cockpit_nav,
@@ -9495,7 +9497,7 @@ def render_html(history: dict) -> str:
         f"<style>{_chrome_css()}\n{_HTML_CSS}</style></head><body>"
         "<script>try{var s=null;try{s=localStorage.getItem("
         "'ghc_jvm_theme')}catch(e){}if(s){document.documentElement.setAttribute("
-        "'data-theme',s)}}catch(e){}</script>",
+        "'data-theme',s)}}catch(e){}try{if(location.protocol!=='file:')document.documentElement.setAttribute('data-live','1')}catch(e){}</script>",
         _render_cockpit_nav("perf"),
         '<main class="cockpit-page">',
         '<header class="cockpit-header">',
@@ -9624,7 +9626,8 @@ def render_html(history: dict) -> str:
         parts.append(ab_html)
     parts += ["</main><script>" + _theme_toggle_js() + "</script>"
                 "<script>" + _redact_toggle_js() + "</script>"
-                "<script>" + _live_client_js() + "</script></body></html>"]
+                "<script>" + _live_client_js() + "</script>"
+                "<script>" + _annotate_client_js() + "</script></body></html>"]
     return "\n".join(parts)
 
 

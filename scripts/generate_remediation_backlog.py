@@ -53,7 +53,9 @@ DEFAULT_MD_OUT = REPO / "docs" / "reports" / "REMEDIATION-BACKLOG.md"
 SCHEMA_VERSION = 1
 
 STOCK_TARGET = "stock-ghc-oracle"
+STOCK_TARGET_CANDIDATES = ("stock", "stock-ghc-oracle")
 JVM_TARGET = "jvm-temurin"
+JVM_TARGET_CANDIDATES = ("temurin-jar", "jvm-temurin")
 CLUSTER_WAYS = ("normal", "optasm", "O2")
 MAX_CLUSTERS = 20
 MAX_NOFIB_OUTLIERS = 15
@@ -214,7 +216,7 @@ def _load_way_gates(catalog_path: Path) -> dict:
 
 
 def _pick_stock_baseline(runs: list[dict]) -> dict:
-    stock = [r for r in runs if r.get("target") == STOCK_TARGET]
+    stock = [r for r in runs if r.get("target") in STOCK_TARGET_CANDIDATES]
     if not stock:
         _fail(f"missing {STOCK_TARGET} baseline run")
     stock.sort(key=_run_sort_key)
@@ -224,7 +226,7 @@ def _pick_stock_baseline(runs: list[dict]) -> dict:
 def _facet_series(runs: list[dict]) -> dict[tuple[str, str], list[dict]]:
     groups: dict[tuple[str, str], list[dict]] = {}
     for run in runs:
-        if run.get("target") == STOCK_TARGET:
+        if run.get("target") in STOCK_TARGET_CANDIDATES:
             continue
         key = (str(run.get("target")), str(run.get("way")))
         groups.setdefault(key, []).append(run)
@@ -306,7 +308,7 @@ def _build_testsuite_items(
     gap_groups: dict[tuple[str, str, str], list[str]] = {}
     gates = way_gates or {}
     for way in CLUSTER_WAYS:
-        series = facets.get((JVM_TARGET, way))
+        series = facets.get((jvm_target, way))
         if not series:
             continue
         latest = series[-1]
@@ -357,19 +359,19 @@ def _build_testsuite_items(
                 "impact_score": round(min(79.99, 50.0 + count), 2),
                 "title": (
                     f"Gap cluster: {subdir} {status} "
-                    f"({count} tests, {JVM_TARGET}/{way})"
+                    f"({count} tests, {jvm_target}/{way})"
                 ),
                 "detail": (
                     f"{count} stock-PASS tests in testsuite subdir "
                     f"{subdir} are {status} on latest "
-                    f"{JVM_TARGET}/{way} "
-                    f"({facets[(JVM_TARGET, way)][-1]['run_id']})."
+                    f"{jvm_target}/{way} "
+                    f"({facets[(jvm_target, way)][-1]['run_id']})."
                 ),
                 "evidence": {
                     "testsuite_subdir": subdir,
                     "failure_status": status,
-                    "facet": f"{JVM_TARGET}/{way}",
-                    "latest_run_id": facets[(JVM_TARGET, way)][-1][
+                    "facet": f"{jvm_target}/{way}",
+                    "latest_run_id": facets[(jvm_target, way)][-1][
                         "run_id"
                     ],
                     "affected_count": count,

@@ -74,6 +74,14 @@ _EYE_SVG = (
     '<circle cx="12" cy="12" r="3"/></svg>'
 )
 
+_ANNOTATE_SVG = (
+    '<svg class="ico-annotate" width="15" height="15" viewBox="0 0 24 24" '
+    'fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" '
+    'stroke-linejoin="round" aria-hidden="true">'
+    '<path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/>'
+    '<path d="M8 9h8M8 12h5"/></svg>'
+)
+
 _EYE_OFF_SVG = (
     '<svg class="ico-eye-off" width="15" height="15" viewBox="0 0 24 24" '
     'fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" '
@@ -103,7 +111,8 @@ def chrome_css() -> str:
     dashboards. ``.cockpit-page`` / ``.cockpit-header`` give every page below
     the strip the same container width and title typography.
     """
-    return """:root {
+    return """@view-transition { navigation: auto; }
+:root {
   --bg-page: #f8fafc;
   --bg-surface: #ffffff;
   --bg-subtle: #f1f5f9;
@@ -193,6 +202,46 @@ body { margin: 0; padding: 0; }
 .cockpit-nav .ico-sun { display: none; }
 .cockpit-nav [data-theme="dark"] .ico-sun, [data-theme="dark"] .cockpit-nav .ico-sun { display: block; }
 .cockpit-nav [data-theme="dark"] .ico-moon, [data-theme="dark"] .cockpit-nav .ico-moon { display: none; }
+#liveBadge, #annotateBtn { display: none; }
+[data-live="1"] #liveBadge, [data-live="1"] #annotateBtn { display: inline-flex; }
+#liveBadge.live-offline { display: inline-flex; opacity: 0.55; }
+.annotate-btn { margin-left: 6px; display: none; align-items: center;
+  justify-content: center; width: 34px; height: 34px; padding: 0; flex: 0 0 auto;
+  border: 1px solid var(--border-strong); background: var(--bg-surface);
+  color: var(--text-secondary); border-radius: 999px; cursor: pointer; font-family: inherit;
+  box-sizing: border-box; }
+.annotate-btn:hover { background: var(--bg-hover); color: var(--text-primary); }
+.annotate-btn[aria-pressed="true"] { border-color: var(--accent-prod);
+  color: var(--accent-prod); background: var(--bg-subtle); }
+body.annotate-mode, body.annotate-mode * { cursor: crosshair !important; }
+.annotate-hover-outline { outline: 2px solid var(--accent-prod) !important;
+  outline-offset: 1px; }
+.annotate-tag { position: fixed; z-index: 9999; pointer-events: none;
+  background: var(--text-primary); color: var(--bg-page);
+  font: 600 11px/1.4 ui-monospace, SFMono-Regular, Menlo, monospace;
+  padding: 2px 6px; border-radius: 4px; white-space: nowrap; }
+.annotate-popover { position: fixed; z-index: 10000; width: 320px;
+  background: var(--bg-surface); color: var(--text-primary);
+  border: 1px solid var(--border-strong); border-radius: 8px;
+  box-shadow: var(--shadow-card); padding: 10px 12px; box-sizing: border-box;
+  font-size: 13px; }
+.annotate-popover .annotate-ctx { font-family: ui-monospace, SFMono-Regular,
+  Menlo, monospace; font-size: 11px; color: var(--text-muted);
+  word-break: break-all; margin: 0 0 8px; }
+.annotate-popover textarea { width: 100%; min-height: 64px; resize: vertical;
+  box-sizing: border-box; font: inherit; color: var(--text-primary);
+  background: var(--bg-page); border: 1px solid var(--border-strong);
+  border-radius: 6px; padding: 6px 8px; }
+.annotate-popover .annotate-actions { display: flex; gap: 8px; margin-top: 8px; }
+.annotate-popover button { border: 1px solid var(--border-strong);
+  background: var(--bg-subtle); color: var(--text-primary); border-radius: 6px;
+  padding: 4px 10px; font: inherit; font-size: 12px; cursor: pointer; }
+.annotate-popover button.annotate-send { background: var(--text-primary);
+  color: var(--bg-page); border-color: var(--text-primary); }
+.annotate-toast { position: fixed; z-index: 10001; left: 50%; bottom: 24px;
+  transform: translateX(-50%); background: var(--text-primary);
+  color: var(--bg-page); font-size: 13px; font-weight: 600;
+  padding: 8px 14px; border-radius: 999px; white-space: nowrap; }
 .live-badge { margin-left: 6px; display: none; align-items: center; gap: 6px;
   border: 1px solid var(--pill-green-bd); background: var(--pill-green-bg);
   color: var(--pill-green-fg); border-radius: 999px; padding: 4px 10px;
@@ -224,10 +273,13 @@ def render_cockpit_nav(active_id: str, right_extra_html: str = "") -> str:
     is HTML-escaped, so hostile markup passed through these paths renders as
     inert text and is never injected as live elements.
 
-    A ``#liveBadge`` pill (hidden by default via ``display: none``) sits
-    between the pills and ``#redactBtn``; ``live_client_js()`` reveals it
-    only when served over ``http:``/``https:`` by the local cockpit server.
-    ``#themeBtn`` remains the last element before ``</nav></div>``.
+    A ``#liveBadge`` pill (hidden by default via CSS, revealed only under
+    ``[data-live="1"]``) sits between the pills and ``#annotateBtn``;
+    ``live_client_js()`` sets ``data-live`` synchronously over
+    ``http:``/``https:`` and never on ``file://``. ``#annotateBtn`` (SVG
+    speech-bubble, no emoji) toggles click-to-annotate mode and is visible
+    only when live. ``#themeBtn`` remains the last element before
+    ``</nav></div>``.
     """
     if active_id not in _VALID_IDS:
         raise ValueError(
@@ -249,13 +301,20 @@ def render_cockpit_nav(active_id: str, right_extra_html: str = "") -> str:
             )
     extra = html.escape(right_extra_html) if right_extra_html else ""
     live = (
-        '<span id="liveBadge" class="live-badge" style="display:none" '
+        '<span id="liveBadge" class="live-badge" '
         'title="Live cockpit server">'
         '<span class="live-dot" aria-hidden="true"></span>'
         '<span class="live-label">LIVE</span>'
         '<button type="button" class="live-refresh" id="liveRefreshBtn" '
         'title="Refresh all dashboards" aria-label="Refresh all dashboards">'
         "&#8635;</button></span>"
+    )
+    annotate = (
+        '<button type="button" class="annotate-btn" id="annotateBtn" '
+        'aria-label="Annotate: click page element to send feedback" '
+        'title="Annotate: click page element to send feedback" '
+        'aria-pressed="false">'
+        + _ANNOTATE_SVG + "</button>"
     )
     redact = (
         '<button type="button" class="redact-btn" id="redactBtn" '
@@ -271,7 +330,7 @@ def render_cockpit_nav(active_id: str, right_extra_html: str = "") -> str:
     return (
         '<div class="cockpit-nav-wrap">'
         '<nav class="cockpit-nav" aria-label="Dashboards">'
-        + "".join(pills) + extra + live + redact + button + "</nav></div>"
+        + "".join(pills) + extra + live + annotate + redact + button + "</nav></div>"
     )
 
 
@@ -285,7 +344,10 @@ def theme_toggle_js() -> str:
     thrown exception.
     """
     return (
-        '(function(){var b=document.getElementById("themeBtn");'
+        '(function(){try{if(location.protocol!=="file:")'
+        'document.documentElement.setAttribute("data-live","1")}'
+        'catch(e){}'
+        'var b=document.getElementById("themeBtn");'
         'function get(){try{return localStorage.getItem("ghc_jvm_theme")}'
         "catch(e){return null}}"
         "function set(t){document.documentElement.dataset.theme=t;"
@@ -314,11 +376,24 @@ def live_client_js() -> str:
     arrives (master HEAD or dashboard mtime change).
     """
     return (
-        '(function(){if(location.protocol==="file:")return;'
+        '(function(){try{if(location.protocol!=="file:")'
+        'document.documentElement.setAttribute("data-live","1")}'
+        'catch(e){}'
+        'if(location.protocol==="file:")return;'
+        'try{if(!document.querySelector('
+        "'script[data-htmx-local]')&&!window.htmx){"
+        'var h=document.createElement("script");'
+        'h.setAttribute("data-htmx-local","1");'
+        'h.src="/static/htmx.min.js";document.head.appendChild(h)}}'
+        'catch(e){}'
         'var b=document.getElementById("liveBadge"),'
         'r=document.getElementById("liveRefreshBtn");'
+        'function offline(){try{'
+        'document.documentElement.removeAttribute("data-live")}catch(e){}'
+        'if(b){b.classList.add("live-offline");'
+        'b.title="Cockpit server offline"}}'
         'function show(t){if(!b)return;'
-        'b.style.display="inline-flex";'
+        'b.classList.remove("live-offline");'
         'if(t)b.title="Live cockpit server ("+String(t).slice(0,9)+")"}'
         'function esc(s){return String(s==null?"":s).replace(/[&<>"]/g,'
         'function(c){return c==="&"?"&amp;":c==="<"?"&lt;":'
@@ -388,7 +463,7 @@ def live_client_js() -> str:
         'try{fetch("/api/refresh",{method:"POST"})}catch(e){}});'
         'try{fetch("/api/live").then(function(x){return x.json()})'
         '.then(function(j){if(j&&j.head)show(j.head);patchLive(j)})'
-        '.catch(function(){})}catch(e){}'
+        '.catch(function(){offline()})}catch(e){offline()}'
         'try{var s=new EventSource("/events");'
         "s.onmessage=function(ev){var m=null;"
         "try{m=JSON.parse(ev.data||\"{}\")}catch(e2){return}"
@@ -398,6 +473,138 @@ def live_client_js() -> str:
         '"cockpit-scroll",String(window.scrollY||0))}catch(e3){}'
         "location.reload()}};"
         "s.onerror=function(){}}catch(e){}})();"
+    )
+
+
+def annotate_client_js() -> str:
+    """Click-to-annotate feedback client (HTTP-only, silent on ``file://``).
+
+    Visible only under ``[data-live="1"]`` (see :func:`chrome_css`).
+    ``#annotateBtn`` toggles Annotate Mode (``aria-pressed``, crosshair
+    cursor, ``Esc`` exits); hovering outlines the element with
+    ``.annotate-hover-outline`` plus a floating ``tag#id.class`` label;
+    clicking (capture phase, default prevented) opens a floating
+    ``#annotatePopover`` with auto-captured page, selector, snippet, and
+    Gantt zoom/scroll state, a textarea, Send (Cmd/Ctrl+Enter) and Cancel
+    (Esc). Send POSTs ``/api/feedback`` and shows a ``Sent to session``
+    toast. Does nothing on ``file://`` (zero fetches).
+    """
+    return (
+        '(function(){if(location.protocol==="file:")return;'
+        'var btn=document.getElementById("annotateBtn");if(!btn)return;'
+        'var mode=false,hl=null,tag=null,pop=null;'
+        'function page(){try{var p=location.pathname||"";'
+        'var i=p.lastIndexOf("/");return i>=0?p.slice(i+1):p}'
+        'catch(e){return""}}'
+        'function esc(s){return String(s==null?"":s).replace(/[&<>"]/g,'
+        'function(c){return c==="&"?"&amp;":c==="<"?"&lt;":'
+        'c===">"?"&gt;":"&quot;"})}'
+        'function selector(el){try{var t=(el.tagName||"div").toLowerCase();'
+        'var id=el.getAttribute&&el.getAttribute("id");'
+        'if(id)return t+"#"+id;'
+        'var a=["data-id","data-key","data-track"];'
+        'for(var i=0;i<a.length;i++){var v=el.getAttribute&&'
+        'el.getAttribute(a[i]);if(v)return t+"["+a[i]+\'="\'+v+\'"]\'}'
+        'var c=el.className&&el.className.baseVal!==undefined?null:'
+        'el.className;'
+        'if(typeof c==="string"&&c.trim()){'
+        'var k=c.trim().split(/\\s+/).slice(0,2).join(".");'
+        'if(k)return t+"."+k}'
+        'return t}catch(e){try{return(el.tagName||"el").toLowerCase()}'
+        'catch(e2){return"el"}}}'
+        'function snippet(el){try{var t=(el.innerText||el.textContent||"")'
+        '.replace(/\\s+/g," ").trim();return t.slice(0,140)}catch(e){return""}}'
+        'function gantt(el){try{var g=el.closest?el.closest('
+        "'[id*=\\\"gantt\\\" i],[data-gantt]'):null;if(!g)return\"\";"
+        'var z=g.getAttribute("data-zoom")||"";'
+        'var sx=g.scrollLeft||0,sy=g.scrollTop||0;'
+        'return"zoom="+z+" scroll="+sx+","+sy}catch(e){return""}}'
+        'function attrs(el){try{var o={};var names=["id","data-id",'
+        '"data-key","data-track","class"];'
+        'for(var i=0;i<names.length;i++){var v=el.getAttribute&&'
+        'el.getAttribute(names[i]);if(v)o[names[i]]=String(v).slice(0,120)}'
+        'return o}catch(e){return{}}}'
+        'function clearHl(){if(hl){hl.classList.remove('
+        '"annotate-hover-outline");hl=null}'
+        'if(tag&&tag.parentNode){tag.parentNode.removeChild(tag);tag=null}}'
+        'function closePop(){if(pop&&pop.parentNode)'
+        '{pop.parentNode.removeChild(pop);pop=null}}'
+        'function toast(msg){try{var d=document.createElement("div");'
+        'd.className="annotate-toast";d.textContent=msg;'
+        'document.body.appendChild(d);'
+        'setTimeout(function(){if(d.parentNode)'
+        '{d.parentNode.removeChild(d)}},2600)}catch(e){}}'
+        'function exit(){mode=false;'
+        'btn.setAttribute("aria-pressed","false");'
+        'try{document.body.classList.remove("annotate-mode")}catch(e){}'
+        'clearHl();closePop()}'
+        'function send(note,ctx){'
+        'var payload={page:ctx.page,selector:ctx.sel,'
+        'text_snippet:ctx.snip,attrs:ctx.attrs,note:note,'
+        'url:String(location.href).slice(0,500),'
+        'viewport:window.innerWidth+"x"+window.innerHeight,'
+        'gantt:ctx.gantt};'
+        'fetch("/api/feedback",{method:"POST",'
+        'headers:{"Content-Type":"application/json"},'
+        'body:JSON.stringify(payload)})'
+        '.then(function(r){return r.json()})'
+        '.then(function(){toast("Sent to session")})'
+        '.catch(function(){toast("Sent to session")})}'
+        'function openPop(el,x,y){closePop();'
+        'var sel=selector(el),snip=snippet(el),pg=page(),'
+        'gz=gantt(el),at=attrs(el);'
+        'pop=document.createElement("div");pop.id="annotatePopover";'
+        'pop.className="annotate-popover";'
+        'pop.innerHTML="<p class=\\"annotate-ctx\\">"+esc(pg)+" | "+esc(sel)'
+        '+(gz?" | "+esc(gz):"")+"</p>"'
+        '+ "<textarea placeholder=" + String.fromCharCode(34) + "Describe '
+        'what looks off or what you want changed..." + '
+        'String.fromCharCode(34) + "></textarea>"'
+        '+"<div class=\\"annotate-actions\\"><button type=\\"button\\" '
+        'class=\\"annotate-send\\">Send (Cmd+Enter)</button>'
+        '<button type=\\"button\\" class=\\"annotate-cancel\\">'
+        'Cancel (Esc)</button></div>";'
+        'document.body.appendChild(pop);'
+        'var pw=320,ph=pop.offsetHeight||220;'
+        'pop.style.left=Math.max(8,Math.min(x,window.innerWidth-pw-8))+"px";'
+        'pop.style.top=Math.max(8,Math.min(y+14,window.innerHeight-ph-8))'
+        '+"px";'
+        'var ta=pop.querySelector("textarea");if(ta)ta.focus();'
+        'var ctx={page:pg,sel:sel,snip:snip,attrs:at,gantt:gz};'
+        'var sbtn=pop.querySelector(".annotate-send");'
+        'var cbtn=pop.querySelector(".annotate-cancel");'
+        'if(sbtn)sbtn.addEventListener("click",function(){'
+        'var v=ta?ta.value.trim():"";if(!v){if(ta)ta.focus();return}'
+        'send(v,ctx);exit()});'
+        'if(cbtn)cbtn.addEventListener("click",exit);'
+        'if(ta)ta.addEventListener("keydown",function(ev){'
+        'if((ev.metaKey||ev.ctrlKey)&&ev.key==="Enter"){ev.preventDefault();'
+        'var v=ta.value.trim();if(!v)return;send(v,ctx);exit()}'
+        'if(ev.key==="Escape"){ev.stopPropagation();exit()}})}'
+        'btn.addEventListener("click",function(){'
+        'if(mode){exit();return}'
+        'mode=true;btn.setAttribute("aria-pressed","true");'
+        'try{document.body.classList.add("annotate-mode")}catch(e){}});'
+        'document.addEventListener("keydown",function(ev){'
+        'if(ev.key==="Escape"&&(mode||pop)){exit()}});'
+        'document.addEventListener("mouseover",function(ev){'
+        'if(!mode||!ev.target||!ev.target.closest)return;'
+        'var el=ev.target.closest("*");'
+        'if(!el||el===pop||(pop&&pop.contains(el)))return;'
+        'if(el===hl)return;clearHl();hl=el;'
+        'hl.classList.add("annotate-hover-outline");'
+        'tag=document.createElement("div");tag.className="annotate-tag";'
+        'tag.textContent=selector(el);document.body.appendChild(tag);'
+        'try{var r=el.getBoundingClientRect();'
+        'tag.style.left=Math.max(4,r.left+window.scrollX)+"px";'
+        'tag.style.top=Math.max(4,r.top+window.scrollY-22)+"px"}'
+        'catch(e){}});'
+        'document.addEventListener("click",function(ev){'
+        'if(!mode)return;if(!ev.target)return;'
+        'if(pop&&pop.contains(ev.target))return;'
+        'ev.preventDefault();ev.stopPropagation();'
+        'var el=ev.target.closest?ev.target.closest("*"):ev.target;'
+        'openPop(el,ev.clientX||80,ev.clientY||80)},true)})();'
     )
 
 

@@ -1,6 +1,6 @@
 # GHC-JVM Project Dashboard
 
-HEAD `c0cfb0fee` - master - Generated 2026-11-29 12:09 UTC.
+HEAD `456c5599d` - master - Generated 2026-11-29 12:47 UTC.
 
 Sibling views: `perf-dashboard.html`, `estimation-dashboard.html`, `testsuite-pixel-normal.html`, `PERF-DASHBOARD.md`, `FLAG-SPRAWL-AUDIT.md`.
 
@@ -10,11 +10,11 @@ Sibling views: `perf-dashboard.html`, `estimation-dashboard.html`, `testsuite-pi
 - Upstream testsuite: 5,729/7,776 stock-passing (73.7%) on normal (-O0)
 - Ecosystem readiness: 0/71 pkgs PASS, 9/9 apps PASS (flagship 10/10 probes pass; stackage 408 cells PENDING)
 - TODO: 147 / 184 (79.9% [x]); flags: 126 permanent, 258 slated for retirement
-- Fleet: 207 commits / 24h; 26 worktrees tracked
+- Fleet: 197 commits / 24h; 26 worktrees tracked
 
 ## Commit Velocity (Hourly)
 
-Last 24h: 207 commits; 7d: 1130; 14d: 1386; 28d: 1973; 56d: 5472; Since 2026-08-20: 8,005 commits; peak 203/hr at 2026-09-21T20.
+Last 24h: 197 commits; 7d: 1132; 14d: 1388; 28d: 1975; 56d: 5474; Since 2026-08-20: 8,007 commits; peak 203/hr at 2026-09-21T20.
 
 
 ## Tracks (Engine % | Prod ghc and Corpus %)
@@ -113,6 +113,8 @@ Capacity and priority: P0 unblockers: 0 slices (0 IN_FLIGHT, 0 READY_PARALLEL); 
 
 ## Recent master Landings
 
+- `456c5599d` 2026-11-29 21:37 [GEN] cockpit-live: Lane 77 zero-flicker data-live, @view-transition, local htmx queue partials, and click-to-annotate feedback -> %2
+- `04b3aa87b` 2026-11-29 21:13 [GEN] project-dashboard: remove redundant legacy Remote Hosts table below .remote-grid cards
 - `c0cfb0fee` 2026-11-29 20:58 [PERF] project-dashboard: classify Distant Goals & Wave 2 as UNSTARTED, add Milestone column (alpha.1 / post-alpha.1 / upstream), tag Delete Hadrian as alpha.1
 - `1fd4991d5` 2026-11-29 20:52 [PIXEL] testsuite-pixel: SIP-safe MAKE/SHELL, scoped argv guard, read-only store staging
 - `89529d8ec` 2026-11-29 20:54 [GEN] cockpit-live: Lane 76 server-owned remote build queue (scripts/remote_queue.py) + live Remote Build Queue panel & flicker-free SSE DOM patching
@@ -147,8 +149,6 @@ Capacity and priority: P0 unblockers: 0 slices (0 IN_FLIGHT, 0 READY_PARALLEL); 
 - `9bb13052e` 2026-11-29 13:59 [MULTIBACKEND] llvm-phase-b: lower addWordC\#/subWordC\#/timesWord2\# with exact unsigned semantics
 - `2bec56369` 2026-11-29 14:35 [PIXEL] Batch 76 Slot 5 (testsuite-pixel): WasmGC WASI paired-CLI legs over really-compiled kernels
 - `42743578b` 2026-11-29 15:54 [CAS/IR] dashboard-chrome: show clean LIVE badge without inline commit hash (move HEAD hash to hover tooltip)
-- `cc385e87f` 2026-11-29 15:43 [GEN] project-dashboard: Lane 70 Gantt fixed-width labels, adaptive tilted x-ticks, sparkly quarter-circle corner stars + remove duplicate P<N> on DAG cards
-- `30e60e6e5` 2026-11-29 14:38 [GEN] cockpit-live: Lane 69 local SSE live cockpit server (make cockpit-live) + Gantt git-log trailing-gap auto-fill
 
 ## Dependency Graph
 
@@ -223,12 +223,12 @@ flowchart LR
 
 ## Estimated Timeline (Gantt)
 
-Est. makespan: 3.4h (done ~2026-11-29 15:30 UTC); total work: 9.3h; effective parallelism: 2.8x; model: 6 Local L/M, 1 Build Lock, 2 Remote -j8.
+Est. makespan: 3.4h (done ~2026-11-29 16:08 UTC); total work: 9.3h; effective parallelism: 2.8x; model: 6 Local L/M, 1 Build Lock, 2 Remote -j8.
 
 Estimate calibration: 0.70x median actual/est over 217 samples (MAE 21.2m); calibrated ETA ~2.3h.
 
 - toolchain-liblink-alpha1/alpha1-stable-ghc-ng-cutover: +0h00m -> +0h37m on BuildLock-1 [P1 H 37m (raw 60m · H 0.62x)]
-- mstg-multibackend/mb-dotnet: -1h00m -> +0h05m on Local-1 [P1 M 20m (raw 30m · M 0.67x)]
+- mstg-multibackend/mb-dotnet: -1h38m -> +0h05m on Local-1 [P1 M 20m (raw 30m · M 0.67x)]
 - testsuite-pixel/pixel-triage: +0h00m -> +0h20m on Local-2 [P1 M 20m (raw 30m · M 0.67x)]
 - closed-loop-remediation/rem-p2-perf-sub2x: +0h00m -> +0h27m on Local-3 [P2 M 27m (raw 40m · M 0.67x)]
 - closed-loop-remediation/rem-p3-pixel-clusters: +0h00m -> +0h23m on Local-4 [P2 M 23m (raw 35m · M 0.67x)]
@@ -246,6 +246,8 @@ Estimate calibration: 0.70x median actual/est over 217 samples (MAE 21.2m); cali
 
 ## Recent master Landings
 
+- `456c5599d` 2026-11-29 21:37 [GEN] cockpit-live: Lane 77 zero-flicker data-live, @view-transition, local htmx queue partials, and click-to-annotate feedback -> %2
+- `04b3aa87b` 2026-11-29 21:13 [GEN] project-dashboard: remove redundant legacy Remote Hosts table below .remote-grid cards
 - `c0cfb0fee` 2026-11-29 20:58 [PERF] project-dashboard: classify Distant Goals & Wave 2 as UNSTARTED, add Milestone column (alpha.1 / post-alpha.1 / upstream), tag Delete Hadrian as alpha.1
 - `1fd4991d5` 2026-11-29 20:52 [PIXEL] testsuite-pixel: SIP-safe MAKE/SHELL, scoped argv guard, read-only store staging
 - `89529d8ec` 2026-11-29 20:54 [GEN] cockpit-live: Lane 76 server-owned remote build queue (scripts/remote_queue.py) + live Remote Build Queue panel & flicker-free SSE DOM patching
@@ -280,14 +282,12 @@ Estimate calibration: 0.70x median actual/est over 217 samples (MAE 21.2m); cali
 - `9bb13052e` 2026-11-29 13:59 [MULTIBACKEND] llvm-phase-b: lower addWordC\#/subWordC\#/timesWord2\# with exact unsigned semantics
 - `2bec56369` 2026-11-29 14:35 [PIXEL] Batch 76 Slot 5 (testsuite-pixel): WasmGC WASI paired-CLI legs over really-compiled kernels
 - `42743578b` 2026-11-29 15:54 [CAS/IR] dashboard-chrome: show clean LIVE badge without inline commit hash (move HEAD hash to hover tooltip)
-- `cc385e87f` 2026-11-29 15:43 [GEN] project-dashboard: Lane 70 Gantt fixed-width labels, adaptive tilted x-ticks, sparkly quarter-circle corner stars + remove duplicate P<N> on DAG cards
-- `30e60e6e5` 2026-11-29 14:38 [GEN] cockpit-live: Lane 69 local SSE live cockpit server (make cockpit-live) + Gantt git-log trailing-gap auto-fill
 
 ## Remote Hosts
 
 - aarch64-darwin-1.lan: idle - reachable, queue idle
 - aarch64-darwin-3.lan: idle - reachable, queue idle
-- aarch64-darwin-4.lan: active - -B -u /private/tmp/ghc-src-914-rw/testsuite/driver/runtests.py --config-file /private/tmp/ghc-src-914-rw/testsuite/confi
+- aarch64-darwin-4.lan: idle - reachable, queue idle
 - aarch64-darwin-5.lan: idle - reachable, queue idle
 
 ## Remote Build Queue

@@ -42,6 +42,7 @@ from pathlib import Path
 
 try:
     from scripts.dashboard_chrome import (
+        annotate_client_js as _annotate_client_js,
         chrome_css as _chrome_css,
         redact_toggle_js as _redact_toggle_js,
         render_cockpit_nav as _render_cockpit_nav,
@@ -50,6 +51,7 @@ try:
     )
 except ImportError:  # direct ``scripts/`` execution puts helpers on sys.path
     from dashboard_chrome import (
+        annotate_client_js as _annotate_client_js,
         chrome_css as _chrome_css,
         redact_toggle_js as _redact_toggle_js,
         render_cockpit_nav as _render_cockpit_nav,
@@ -703,7 +705,7 @@ def render_html(generated: str, rows: list[dict], summary: dict,
         + "\n" + _chrome_css()
         + "\n</style>\n</head>\n<body>\n<script>try{var s=null;try{s=localStorage.getItem("
         "'ghc_jvm_theme')}catch(e){}if(s){document.documentElement.setAttribute("
-        "'data-theme',s)}}catch(e){}</script>\n"
+        "'data-theme',s)}}catch(e){}try{if(location.protocol!=='file:')document.documentElement.setAttribute('data-live','1')}catch(e){}</script>\n"
         + _render_cockpit_nav("estimation") + "\n"
         f'<div class="shell cockpit-page">{topbar}'
         '<section><h2>Key Metrics <span class="side">walk-forward, zero '
@@ -737,6 +739,7 @@ def render_html(generated: str, rows: list[dict], summary: dict,
         "<script>\n" + _theme_toggle_js() + "\n</script>\n"
         "<script>\n" + _redact_toggle_js() + "\n</script>\n"
         "<script>\n" + _live_client_js() + "\n</script>\n"
+        "<script>\n" + _annotate_client_js() + "\n</script>\n"
         "</body>\n</html>\n")
 
 

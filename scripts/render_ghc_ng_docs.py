@@ -2008,6 +2008,9 @@ def build_manual(
         + "\n</style>\n"
         "</head>\n"
         "<body>\n"
+        "<script>try{if(location.protocol!=='file:')"
+        "document.documentElement.setAttribute('data-live','1')"
+        "}catch(e){}</script>\n"
         + _render_nav()
         + '\n<div class="cockpit-page">\n'
         '  <header class="cockpit-header manual-hero">\n'
@@ -2037,6 +2040,7 @@ def build_manual(
         f"<script>{chrome.theme_toggle_js()}</script>\n"
         f"<script>{chrome.redact_toggle_js()}</script>\n"
         f"<script>{chrome.live_client_js()}</script>\n"
+        f"<script>{chrome.annotate_client_js()}</script>\n"
         f"<script>{_interactive_js()}</script>\n"
         "</body>\n"
         "</html>\n"

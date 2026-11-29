@@ -108,6 +108,7 @@ def resolve_runtests_target(target):
            ", ".join(sorted(FROM_RUNTTESTS_ACTIVE_TARGETS))))
 try:
     from scripts.dashboard_chrome import (
+        annotate_client_js as _annotate_client_js,
         chrome_css as _chrome_css,
         redact_toggle_js as _redact_toggle_js,
         render_cockpit_nav as _render_cockpit_nav,
@@ -116,6 +117,7 @@ try:
     )
 except ImportError:  # direct ``scripts/`` execution puts helpers on sys.path
     from dashboard_chrome import (
+        annotate_client_js as _annotate_client_js,
         chrome_css as _chrome_css,
         redact_toggle_js as _redact_toggle_js,
         render_cockpit_nav as _render_cockpit_nav,
@@ -5466,7 +5468,7 @@ def render_html(catalog, runs_data, title="Testsuite pixel matrix",
            "@media (max-width:900px){.kpis{grid-template-columns:repeat(2,minmax(0,1fr))}}\n"
            "</style>\n</head>\n<body>\n"
            "<script>try{var s=null;try{s=localStorage.getItem('ghc_jvm_theme')}catch(e){}\n"
-           "if(s){document.documentElement.setAttribute('data-theme',s)}}catch(e){}</script>\n"
+           "if(s){document.documentElement.setAttribute('data-theme',s)}}catch(e){}try{if(location.protocol!=='file:')document.documentElement.setAttribute('data-live','1')}catch(e){}</script>\n"
            + _render_cockpit_nav("testsuite") + "\n"
            "<div class=\"page cockpit-page\">\n"
            "<header class=\"cockpit-header\"><h1>" + html.escape(title) + "</h1>\n"
@@ -5560,7 +5562,8 @@ def render_html(catalog, runs_data, title="Testsuite pixel matrix",
            "<script>\n" + VIEWER_JS + _PROGRESS_JS + "</script>\n"
            "<script>\n" + _theme_toggle_js() + "\n</script>\n"
            "<script>\n" + _redact_toggle_js() + "\n</script>\n"
-           "<script>\n" + _live_client_js() + "\n</script>\n</body>\n</html>\n")
+           "<script>\n" + _live_client_js() + "\n</script>\n"
+           "<script>\n" + _annotate_client_js() + "\n</script>\n</body>\n</html>\n")
     return doc
 
 

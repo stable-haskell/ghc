@@ -15,11 +15,11 @@
       "state": "idle"
     },
     {
-      "detail": "-B -u /private/tmp/ghc-src-914-rw/testsuite/driver/runtests.py --config-file /private/tmp/ghc-src-914-rw/testsuite/confi",
+      "detail": "reachable, queue idle",
       "eta": "",
       "host": "aarch64-darwin-4.lan",
       "progress_pct": null,
-      "state": "active"
+      "state": "idle"
     },
     {
       "detail": "reachable, queue idle",

@@ -32,15 +32,30 @@ Usage::
 from __future__ import annotations
 
 import argparse
+import fcntl
+import html
+import io
 import json
+import os
 import subprocess
 import threading
 import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
-from urllib.parse import urlsplit
+from urllib.parse import parse_qsl, urlsplit
 
 REPO = Path(__file__).resolve().parents[1]
+
+# Note [Cockpit feedback delivery]: POST /api/feedback appends one JSON line
+# per annotation to FEEDBACK_JSONL (flock-guarded) and forwards a one-line
+# bracketed-paste-safe summary to the operator's tmux pane
+# (--feedback-pane, default "%2") via two bounded ``timeout 5`` send-keys
+# calls: ``-l <msg>`` (literal, no interpretation) then ``C-m`` after a 0.4s
+# pause. Missing tmux never fails the request: logged=true, delivered=false.
+FEEDBACK_JSONL = Path("/tmp/jvm-ghc-events/cockpit-feedback.jsonl")
+FEEDBACK_MAX_BYTES = 16 * 1024
+
+HTMX_LOCAL_PATH = Path(__file__).resolve().parent / "static" / "htmx.min.js"
 
 # Note [Live cockpit dashboard set]: the 7 shipped cockpit tabs whose mtimes
 # drive /api/live freshness and SSE reload events.
@@ -89,9 +104,13 @@ class CockpitState:
     # patches them in place (See ``dashboard_chrome.live_client_js``).
     # Only master HEAD / dashboard mtime changes (via ``watch_daemon``)
     # bump ``gen`` into a ``reload`` event.
-    def __init__(self, repo: Path, dispatch_queue: bool = True) -> None:
+    def __init__(self, repo: Path, dispatch_queue: bool = True,
+                 feedback_pane: str = "%2",
+                 no_tmux_feedback: bool = False) -> None:
         self.repo = repo
         self.lock = threading.Lock()
+        self.feedback_pane = feedback_pane
+        self.no_tmux_feedback = no_tmux_feedback
         self.gen = 0  # bumped on every reload-worthy change
         self.refreshing = False
         self.refresh_thread: threading.Thread | None = None
@@ -289,6 +308,180 @@ def request_refresh(state: CockpitState) -> bool:
         return True
 
 
+def feedback_jsonl_path() -> Path:
+    """JSONL sink for annotations (env-overridable for hermetic tests)."""
+    override = os.environ.get("JVM_GHC_FEEDBACK_JSONL")
+    if override:
+        return Path(override)
+    return FEEDBACK_JSONL
+
+
+def feedback_pane_default() -> str:
+    """Default tmux target pane (env-overridable, CLI wins)."""
+    return os.environ.get("JVM_GHC_FEEDBACK_PANE", "%2")
+
+
+def format_feedback_message(page: str, selector: str, note: str,
+                             text_snippet: str) -> str:
+    """One-line ``[COCKPIT FEEDBACK | page | selector] note`` summary."""
+    return ("[COCKPIT FEEDBACK | %s | %s] %s (context: %s)"
+            % (page or "?", selector or "?", note or "",
+               (text_snippet or "")[:140]))
+
+
+def log_feedback(record: dict,
+                 path: Path | None = None) -> Path:
+    """Append one JSON line to the feedback sink (flock-guarded)."""
+    dest = path if path is not None else feedback_jsonl_path()
+    dest.parent.mkdir(parents=True, exist_ok=True)
+    line = json.dumps(record, sort_keys=True) + "\n"
+    with open(dest, "a", encoding="utf-8") as fh:
+        try:
+            fcntl.flock(fh, fcntl.LOCK_EX)
+            fh.write(line)
+            fh.flush()
+        finally:
+            try:
+                fcntl.flock(fh, fcntl.LOCK_UN)
+            except OSError:
+                pass
+    return dest
+
+
+def send_feedback_to_tmux(message: str, pane: str = "%2") -> bool:
+    """Forward *message* to tmux *pane* via two bounded send-keys calls.
+
+    First ``send-keys -t <pane> -l <message>`` (literal, bracketed-paste
+    safe: no key interpretation), then after a 0.4s pause ``send-keys -t
+    <pane> C-m`` (Enter). Each call is bounded by ``timeout 5``. Returns
+    True only when both succeed; missing tmux (or any failure) returns
+    False instead of raising.
+    """
+    if not pane:
+        return False
+    try:
+        first = subprocess.run(
+            ["timeout", "5", "tmux", "send-keys", "-t", pane,
+             "-l", message],
+            capture_output=True, text=True, timeout=10)
+    except (OSError, subprocess.SubprocessError):
+        return False
+    if first.returncode != 0:
+        return False
+    try:
+        time.sleep(0.4)
+    except Exception:
+        pass
+    try:
+        second = subprocess.run(
+            ["timeout", "5", "tmux", "send-keys", "-t", pane, "C-m"],
+            capture_output=True, text=True, timeout=10)
+    except (OSError, subprocess.SubprocessError):
+        return False
+    return second.returncode == 0
+
+
+def cancel_queued_job(job_id: str) -> tuple[bool, str]:
+    """Cancel one queued job via ``remote_queue``; (ok, message)."""
+    job_id = (job_id or "").strip()
+    if not job_id:
+        return False, "missing job id"
+    try:
+        from scripts import remote_queue as _rq
+    except ImportError:
+        try:
+            import remote_queue as _rq  # type: ignore[no-redef]
+        except ImportError:
+            return False, "remote_queue unavailable"
+    import types
+    args = types.SimpleNamespace(id=job_id, state_file=None)
+    buf = io.StringIO()
+    try:
+        import contextlib
+        with contextlib.redirect_stdout(buf):
+            code = _rq.cmd_cancel(args)
+    except SystemExit as exc:
+        code = int(exc.code or 1)
+    except Exception as exc:
+        return False, "cancel failed: %s" % exc
+    if code != 0:
+        err = buf.getvalue().strip()
+        return False, err or ("unknown job id %r" % job_id)
+    return True, "cancelled"
+
+
+def _queue_pill(counts: dict, key: str, label: str, cls: str) -> str:
+    try:
+        n = int(counts.get(key, 0))
+    except (TypeError, ValueError):
+        n = 0
+    return ('<span class="pill %s" data-qpill="%s">%s (%d)</span>'
+            % (cls, html.escape(key, quote=True),
+               html.escape(label), n))
+
+
+def queue_partial_html(queue: dict) -> str:
+    """Inner HTML for ``#remote-queue-panel`` (HTMX partial + static)."""
+    queue = queue if isinstance(queue, dict) else {}
+    counts = queue.get("counts", {}) if isinstance(
+        queue.get("counts", {}), dict) else {}
+    running = queue.get("running", [])
+    queued = queue.get("queued", [])
+    recent = queue.get("recent", [])
+    if not isinstance(running, list):
+        running = []
+    if not isinstance(queued, list):
+        queued = []
+    if not isinstance(recent, list):
+        recent = []
+    pills = (
+        _queue_pill(counts, "running", "Running", "green")
+        + _queue_pill(counts, "queued", "Queued", "blue")
+        + _queue_pill(counts, "done", "Recent Done", "slate"))
+    rows: list[str] = []
+    status_cls = {"running": "green", "queued": "blue", "done": "slate",
+                  "failed": "amber", "cancelled": "slate"}
+    for row in list(running) + list(queued) + list(recent[:8]):
+        if not isinstance(row, dict):
+            continue
+        pri = str(row.get("priority", "P1"))
+        st = str(row.get("status", "queued"))
+        rc = row.get("rc")
+        rc_s = "n/a" if rc is None else html.escape(str(rc))
+        cancel = ""
+        if st == "queued" and row.get("id"):
+            job_id = html.escape(str(row.get("id")), quote=True)
+            cancel = (
+                ' <button type="button" class="queue-cancel" '
+                'hx-post="/api/queue/cancel" hx-target="#remote-queue-panel" '
+                'hx-swap="innerHTML" hx-vals="{&quot;id&quot;: &quot;%s&quot;}"'
+                '>Cancel</button>' % job_id)
+        rows.append(
+            "<tr>"
+            '<td><span class="pill slate">%s</span></td>'
+            '<td class="mono">%s</td>'
+            '<td class="mono">%s</td>'
+            '<td><span class="pill %s">%s</span>%s</td>'
+            '<td class="mono">%s / %s</td></tr>'
+            % (html.escape(pri), html.escape(str(row.get("label", ""))),
+               html.escape(str(row.get("host", ""))),
+               status_cls.get(st, "slate"), html.escape(st), cancel,
+               html.escape(str(row.get("elapsed_s", "n/a"))), rc_s))
+    if rows:
+        body = (
+            "<table><thead><tr><th>Priority</th><th>Job</th><th>Host</th>"
+            "<th>Status</th><th>Elapsed / RC</th></tr></thead><tbody>"
+            + "".join(rows) + "</tbody></table>")
+    else:
+        body = ('<p class="k-sub">Queue empty \u2014 enqueue via '
+                'scripts/remote_queue.py enqueue</p>')
+    return ('<h3 class="block">Remote Build Queue</h3>'
+            '<div class="queue-pills" data-qpills="1" '
+            'hx-get="/partials/queue" hx-trigger="every 45s" '
+            'hx-target="#remote-queue-panel" hx-swap="innerHTML">%s</div>'
+            '<div data-qtable="1">%s</div>' % (pills, body))
+
+
 def queue_snapshot(state: CockpitState) -> dict:
     """Thread-safe copy of the cached queue snapshot (never raises)."""
     try:
@@ -390,6 +583,37 @@ class CockpitHandler(BaseHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(body)
 
+    def _send_html(self, fragment: str, status: int = 200) -> None:
+        body = fragment.encode("utf-8")
+        self.send_response(status)
+        self.send_header("Content-Type", "text/html; charset=utf-8")
+        self.send_header("Content-Length", str(len(body)))
+        self.send_header("Cache-Control", "no-store")
+        self.end_headers()
+        self.wfile.write(body)
+
+    def _read_body(self) -> bytes | None:
+        """Read the request body; None when it exceeds the 16 KiB cap."""
+        try:
+            length = int(self.headers.get("Content-Length") or 0)
+        except (TypeError, ValueError):
+            length = 0
+        if length <= 0:
+            return b""
+        if length > FEEDBACK_MAX_BYTES + 4096:
+            try:
+                self.rfile.read(length)
+            except Exception:
+                pass
+            return None
+        try:
+            data = self.rfile.read(length)
+        except Exception:
+            return b""
+        if len(data) > FEEDBACK_MAX_BYTES:
+            return None
+        return data
+
     def _resolve_static(self, url_path: str) -> Path | None:
         """Map a URL path to a repo-root file; None means forbidden."""
         repo = self.state.repo.resolve()
@@ -420,6 +644,24 @@ class CockpitHandler(BaseHTTPRequestHandler):
             return
         if path == "/api/queue":
             self._send_json(queue_snapshot(self.state))
+            return
+        if path == "/static/htmx.min.js":
+            try:
+                data = HTMX_LOCAL_PATH.read_bytes()
+            except OSError:
+                self.send_error(404, "Not found")
+                return
+            self.send_response(200)
+            self.send_header(
+                "Content-Type", "text/javascript; charset=utf-8")
+            self.send_header("Content-Length", str(len(data)))
+            self.send_header("Cache-Control", "no-store")
+            self.end_headers()
+            self.wfile.write(data)
+            return
+        if path == "/partials/queue":
+            self._send_html(queue_partial_html(
+                queue_snapshot(self.state)))
             return
         if path == "/events":
             self._serve_events()
@@ -458,7 +700,115 @@ class CockpitHandler(BaseHTTPRequestHandler):
             request_refresh(self.state)
             self._send_json({"status": "accepted"}, status=202)
             return
+        if path == "/api/queue/cancel":
+            self._handle_queue_cancel()
+            return
+        if path == "/api/feedback":
+            self._handle_feedback()
+            return
         self.send_error(404, "Not found")
+
+    def _handle_queue_cancel(self) -> None:
+        ctype = self.headers.get("Content-Type") or ""
+        raw = self._read_body()
+        if raw is None:
+            self._send_json({"ok": False, "error": "payload too large"},
+                            status=413)
+            return
+        job_id = ""
+        try:
+            text = raw.decode("utf-8", errors="replace")
+        except Exception:
+            text = ""
+        if "application/json" in ctype:
+            try:
+                payload = json.loads(text or "{}")
+            except ValueError:
+                self._send_json({"ok": False,
+                                 "error": "invalid JSON"}, status=400)
+                return
+            if isinstance(payload, dict):
+                job_id = str(payload.get("id", ""))
+        else:
+            fields = dict(parse_qsl(text, keep_blank_values=True))
+            job_id = str(fields.get("id", ""))
+        ok, message = cancel_queued_job(job_id)
+        if ok:
+            _refresh_queue_snapshot(self.state)
+        wants_partial = (self.headers.get("HX-Request") == "true")
+        if wants_partial:
+            if not ok:
+                self._send_html(
+                    "<p class=\"k-sub\">Cancel refused: %s</p>"
+                    % html.escape(message), status=400)
+                return
+            self._send_html(queue_partial_html(
+                queue_snapshot(self.state)))
+            return
+        if not ok:
+            self._send_json({"ok": False, "error": message}, status=400)
+            return
+        self._send_json({"ok": True, "id": job_id.strip()})
+
+    def _handle_feedback(self) -> None:
+        raw = self._read_body()
+        if raw is None:
+            self._send_json({"ok": False, "error": "payload too large"},
+                            status=413)
+            return
+        try:
+            text = raw.decode("utf-8")
+        except UnicodeDecodeError:
+            self._send_json({"ok": False,
+                             "error": "invalid encoding"}, status=400)
+            return
+        try:
+            payload = json.loads(text or "{}")
+        except ValueError:
+            self._send_json({"ok": False,
+                             "error": "invalid JSON"}, status=400)
+            return
+        if not isinstance(payload, dict):
+            self._send_json({"ok": False,
+                             "error": "invalid JSON"}, status=400)
+            return
+        note = payload.get("note")
+        if not isinstance(note, str) or not note.strip():
+            self._send_json({"ok": False,
+                             "error": "empty note"}, status=400)
+            return
+        page = str(payload.get("page", ""))[:120]
+        selector = str(payload.get("selector", ""))[:300]
+        snippet = str(payload.get("text_snippet", ""))[:140]
+        attrs = payload.get("attrs", {})
+        if not isinstance(attrs, dict):
+            attrs = {}
+        record = {
+            "page": page,
+            "selector": selector,
+            "text_snippet": snippet,
+            "attrs": {str(k)[:64]: str(v)[:256]
+                      for k, v in list(attrs.items())[:16]},
+            "note": note.strip()[:4000],
+            "url": str(payload.get("url", ""))[:500],
+            "viewport": str(payload.get("viewport", ""))[:32],
+            "gantt": str(payload.get("gantt", ""))[:160],
+            "epoch": time.time(),
+        }
+        try:
+            log_feedback(record)
+            logged = True
+        except (OSError, ValueError):
+            logged = False
+        delivered = False
+        if logged and not getattr(self.state, "no_tmux_feedback", False):
+            message = format_feedback_message(
+                page, selector, note.strip(), snippet)
+            pane = getattr(self.state, "feedback_pane", None) \
+                or feedback_pane_default()
+            delivered = send_feedback_to_tmux(message, pane)
+        self._send_json({"ok": True, "delivered": delivered,
+                         "logged": logged})
 
     def _serve_events(self) -> None:
         self.send_response(200)
@@ -501,9 +851,16 @@ class CockpitHandler(BaseHTTPRequestHandler):
 
 def build_server(repo: Path, port: int,
                  watch: bool,
-                 dispatch_queue: bool = True
+                 dispatch_queue: bool = True,
+                 feedback_pane: str | None = None,
+                 no_tmux_feedback: bool = False,
                  ) -> tuple[ThreadingHTTPServer, threading.Event]:
-    CockpitHandler.state = CockpitState(repo, dispatch_queue=dispatch_queue)
+    if feedback_pane is None:
+        feedback_pane = feedback_pane_default()
+    CockpitHandler.state = CockpitState(
+        repo, dispatch_queue=dispatch_queue,
+        feedback_pane=feedback_pane,
+        no_tmux_feedback=no_tmux_feedback)
     _refresh_queue_snapshot(CockpitHandler.state)
     stop = threading.Event()
     remote_thread = threading.Thread(
@@ -534,14 +891,29 @@ def main(argv: list[str] | None = None) -> int:
                              action="store_true", default=True)
     queue_group.add_argument("--no-dispatch-queue", dest="dispatch_queue",
                              action="store_false")
+    parser.add_argument("--feedback-pane",
+                        default=feedback_pane_default(),
+                        help="tmux target pane for /api/feedback delivery "
+                             "(default %(default)s; "
+                             "env JVM_GHC_FEEDBACK_PANE)")
+    tmux_group = parser.add_mutually_exclusive_group()
+    tmux_group.add_argument("--tmux-feedback", dest="no_tmux_feedback",
+                            action="store_false", default=False,
+                            help="deliver /api/feedback notes to tmux")
+    tmux_group.add_argument("--no-tmux-feedback", dest="no_tmux_feedback",
+                            action="store_true",
+                            help="log /api/feedback notes without tmux")
     args = parser.parse_args(argv)
     repo = Path(args.repo_root).resolve()
     server, _stop = build_server(repo, args.port, args.watch,
-                                 dispatch_queue=args.dispatch_queue)
+                                 dispatch_queue=args.dispatch_queue,
+                                 feedback_pane=args.feedback_pane,
+                                 no_tmux_feedback=args.no_tmux_feedback)
     addr = server.server_address
     print(f"cockpit live at http://127.0.0.1:{addr[1]}/ "
           f"(watch={'on' if args.watch else 'off'}, "
-          f"dispatch-queue={'on' if args.dispatch_queue else 'off'})",
+          f"dispatch-queue={'on' if args.dispatch_queue else 'off'}, "
+          f"feedback-pane={args.feedback_pane})",
           flush=True)
     try:
         server.serve_forever()

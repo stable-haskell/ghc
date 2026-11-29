@@ -47,6 +47,7 @@ try:
     from scripts.dashboard_chrome import (
         DASHBOARD_PAGES as _CHROME_PAGES,
         THEME_STORAGE_KEY as _THEME_KEY,
+        annotate_client_js as _annotate_client_js,
         chrome_css as _chrome_css,
         redact_toggle_js as _redact_toggle_js,
         render_cockpit_nav as _render_cockpit_nav,
@@ -57,6 +58,7 @@ except ImportError:  # direct ``scripts/`` execution puts helpers on sys.path
     from dashboard_chrome import (  # type: ignore[no-redef]
         DASHBOARD_PAGES as _CHROME_PAGES,
         THEME_STORAGE_KEY as _THEME_KEY,
+        annotate_client_js as _annotate_client_js,
         chrome_css as _chrome_css,
         redact_toggle_js as _redact_toggle_js,
         render_cockpit_nav as _render_cockpit_nav,
@@ -1308,7 +1310,7 @@ def render_html(generated: str, records: list[dict], summary: dict) -> str:
         + "\n" + _chrome_css()
         + "\n</style>\n</head>\n<body>\n<script>try{var s=null;try{s=localStorage.getItem("
         "'ghc_jvm_theme')}catch(e){}if(s){document.documentElement.setAttribute("
-        "'data-theme',s)}}catch(e){}</script>\n"
+        "'data-theme',s)}}catch(e){}try{if(location.protocol!=='file:')document.documentElement.setAttribute('data-live','1')}catch(e){}</script>\n"
         + _render_nav() + "\n"
         f'<div class="shell cockpit-page">{topbar}'
         '<section><h2>Executive KPIs <span class="side">recomputed from '
@@ -1335,6 +1337,7 @@ def render_html(generated: str, records: list[dict], summary: dict) -> str:
         "<script>\n" + _theme_toggle_js() + "\n</script>\n"
         "<script>\n" + _redact_toggle_js() + "\n</script>\n"
         "<script>\n" + _live_client_js() + "\n</script>\n"
+        "<script>\n" + _annotate_client_js() + "\n</script>\n"
         "<script>\n" + FILTER_TABS_CHART_JS + "\n</script>\n"
         "</body>\n</html>\n")
 

@@ -40,6 +40,7 @@ from pathlib import Path
 
 try:
     from scripts.dashboard_chrome import (
+        annotate_client_js as _annotate_client_js,
         chrome_css as _chrome_css,
         redact_toggle_js as _redact_toggle_js,
         render_cockpit_nav as _render_cockpit_nav,
@@ -48,6 +49,7 @@ try:
     )
 except ImportError:  # direct ``scripts/`` execution puts helpers on sys.path
     from dashboard_chrome import (
+        annotate_client_js as _annotate_client_js,
         chrome_css as _chrome_css,
         redact_toggle_js as _redact_toggle_js,
         render_cockpit_nav as _render_cockpit_nav,
@@ -5662,7 +5664,10 @@ def render_queue_panel(queue: dict) -> str:
     return (
         '<div id="remote-queue-panel">'
         '<h3 class="block">Remote Build Queue</h3>'
-        f'<div class="queue-pills" data-qpills="1">{pills}</div>'
+        f'<div class="queue-pills" data-qpills="1" '
+        'hx-get="/partials/queue" hx-trigger="every 45s" '
+        'hx-target="#remote-queue-panel" hx-swap="innerHTML">'
+        f'{pills}</div>'
         f'<div data-qtable="1">{body}</div></div>')
 
 
@@ -6141,7 +6146,7 @@ def render_html(ctx: dict) -> str:
         + _chrome_css() + "\n</style>\n"
         "</head>\n<body>\n<script>try{var s=null;try{s=localStorage.getItem("
         "'ghc_jvm_theme')}catch(e){}if(s){document.documentElement.setAttribute("
-        "'data-theme',s)}}catch(e){}</script>\n"
+        "'data-theme',s)}}catch(e){}try{if(location.protocol!=='file:')document.documentElement.setAttribute('data-live','1')}catch(e){}</script>\n"
         + _render_cockpit_nav("project") + "\n"
         f'<div class="shell cockpit-page">{topbar}'
         f'<section><h2>Executive KPI Strip <span class="side">computed live from '
@@ -6149,7 +6154,8 @@ def render_html(ctx: dict) -> str:
         "<script>\n" + JS + "\n</script>\n"
         "<script>\n" + _theme_toggle_js() + "\n</script>\n"
         "<script>\n" + _redact_toggle_js() + "\n</script>\n"
-        "<script>\n" + _live_client_js() + "\n</script>\n</body>\n</html>\n")
+        "<script>\n" + _live_client_js() + "\n</script>\n"
+        "<script>\n" + _annotate_client_js() + "\n</script>\n</body>\n</html>\n")
 
 
 def render_md(ctx: dict) -> str:

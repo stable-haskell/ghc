@@ -127,7 +127,7 @@ xychart-beta
     line [1.603, 1.428, 1.572, 1.521, 1.548, 1.284, 1.302, 1.248, 1.255, 1.296, 1.165, 1.181, 1.077, 1.257, 1.259, 1.209, 1.202, 1.219, 1.207, 1.178, 1.195, 1.088, 1.088, 1.086, 1.088, 1.092, 1.089, 1.087, 1.091, 1.096, 1.061, 1.023, 0.921, 0.925, 0.931, 0.901, 0.935, 0.932, 0.927, 0.926, 0.918, 0.911, 0.902, 0.897, 0.871, 0.861, 0.847, 0.796, 0.787, 0.794, 0.776, 1.056, 1.045]
 ```
 _Lines in order: 1=Temurin 25 warm, 2=Temurin 25 cold._
-_Additional multi-backend longitudinal points (plotted on the interactive SVG trend chart): GraalVM 25 warm `1.47x` (`log10 +0.167`, 34/39 benchmarks @ `wave-43`); GraalVM 25 cold `11.1x` (`log10 +1.045`, 35/39 benchmarks @ `wave-43`); CoreCLR 10 warm `0.86x` (`log10 -0.064`, 4/39 benchmarks @ `wave-43`); LLVM Phase B warm `1.43x` (`log10 +0.155`, 14/39 benchmarks @ `wave-43`)._
+_Additional multi-backend longitudinal points (plotted on the interactive SVG trend chart): GraalVM 25 warm `1.47x` (`log10 +0.167`, 34/39 benchmarks @ `wave-43`); GraalVM 25 cold `11.1x` (`log10 +1.045`, 35/39 benchmarks @ `wave-43`); CoreCLR 10 warm `0.69x` (`log10 -0.160`, 4/39 benchmarks @ `wave-43`); LLVM Phase B warm `1.34x` (`log10 +0.126`, 14/39 benchmarks @ `wave-43`)._
 
 ## 1b · NoFib speed geomeans (`fast` / `norm` / `slow`)
 
@@ -708,7 +708,7 @@ Throughput is `input_size / ms` (higher is better). Times are warm means; ratios
 | `2026-11-24-post-wave37-darwin4` | 1.28x (35/39) | 1.36x (35/39) | n/a (pending canonical .hs compile — INV-TEST-004) | n/a (pending canonical .hs compile — INV-TEST-004) | n/a (pending canonical .hs compile — INV-TEST-004) | n/a (pending canonical .hs compile — INV-TEST-004) | n/a (pending canonical .hs compile — INV-TEST-004) | n/a (pending canonical .hs compile — INV-TEST-004) |
 | `2026-11-24-post-wave38-darwin4` | 1.27x (35/39) | 1.34x (35/39) | n/a (pending canonical .hs compile — INV-TEST-004) | n/a (pending canonical .hs compile — INV-TEST-004) | n/a (pending canonical .hs compile — INV-TEST-004) | n/a (pending canonical .hs compile — INV-TEST-004) | n/a (pending canonical .hs compile — INV-TEST-004) | n/a (pending canonical .hs compile — INV-TEST-004) |
 | `2026-11-24-post-wave39-darwin4` | 1.18x (35/39) | 1.23x (35/39) | n/a (pending canonical .hs compile — INV-TEST-004) | n/a (pending canonical .hs compile — INV-TEST-004) | n/a (pending canonical .hs compile — INV-TEST-004) | n/a (pending canonical .hs compile — INV-TEST-004) | n/a (pending canonical .hs compile — INV-TEST-004) | n/a (pending canonical .hs compile — INV-TEST-004) |
-| `2026-11-29-post-wave43-darwin3` | 1.46x (34/39) | 1.47x (34/39) | 0.86x (4/39) | n/a | n/a | n/a (pending canonical .hs compile — INV-TEST-004) | 1.43x (14/39) | n/a |
+| `2026-11-29-post-wave43-darwin3` | 1.46x (34/39) | 1.47x (34/39) | 0.69x (4/39) | n/a | n/a | n/a (pending canonical .hs compile — INV-TEST-004) | 1.34x (14/39) | n/a |
 
 ## Matched-cells head-to-head (`2026-11-29-post-wave43-darwin3`)
 
@@ -718,8 +718,8 @@ Each backend's geomean over the exact intersection of 4 cells resolved on every 
 | --- | --- | --- | --- | --- |
 | Temurin 25 | 1.46x | 1.13x | 4 | 34 |
 | GraalVM 25 | 1.47x | 1.13x | 4 | 34 |
-| CoreCLR 10 | 0.86x | 0.86x | 4 | 4 |
-| LLVM Phase B | 1.43x | 0.97x | 4 | 14 |
+| CoreCLR 10 | 0.69x | 0.69x | 4 | 4 |
+| LLVM Phase B | 1.34x | 0.73x | 4 | 14 |
 | NativeAOT | n/a (pending canonical .hs compile — INV-TEST-004) | n/a (pending canonical .hs compile — INV-TEST-004) | 0 | 0 |
 
 ## Quarantined Synthetic-Kernel Archive (Non-Head-to-Head — INV-TEST-004)

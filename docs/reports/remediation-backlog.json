@@ -10,7 +10,6 @@
       "stock-stable-ghc/optasm",
       "stock-stable-ghc/threaded1",
       "stock-stable-ghc/threaded2",
-      "stock/O2",
       "temurin-jar/normal",
       "temurin-jar/opt"
     ],
