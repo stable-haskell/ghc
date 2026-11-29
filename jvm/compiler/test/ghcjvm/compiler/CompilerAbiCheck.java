@@ -1330,7 +1330,7 @@ public final class CompilerAbiCheck {
   private static void classSizeSharding() {
     check("shard: SHARD_BLOCKS", ClassLimits.SHARD_BLOCKS == 1818,
         String.valueOf(ClassLimits.SHARD_BLOCKS));
-    check("shard: RUN_SHARD_BLOCKS", ClassLimits.RUN_SHARD_BLOCKS == 24,
+    check("shard: RUN_SHARD_BLOCKS", ClassLimits.RUN_SHARD_BLOCKS == 250,
         String.valueOf(ClassLimits.RUN_SHARD_BLOCKS));
     check("shard: INIT_BYTES_PER_BLOCK_MAX", ClassLimits.INIT_BYTES_PER_BLOCK_MAX == 33,
         String.valueOf(ClassLimits.INIT_BYTES_PER_BLOCK_MAX));
@@ -1364,7 +1364,7 @@ public final class CompilerAbiCheck {
           ClassLimits.shardCount(c[0], ClassLimits.SHARD_BLOCKS) == c[1],
           "got " + ClassLimits.shardCount(c[0], ClassLimits.SHARD_BLOCKS));
     }
-    int[][] runCounts = {{0, 1}, {1, 1}, {23, 1}, {24, 1}, {25, 2}, {48, 2}, {49, 3}};
+    int[][] runCounts = {{0, 1}, {1, 1}, {249, 1}, {250, 1}, {251, 2}, {500, 2}, {501, 3}};
     for (int[] c : runCounts) {
       check("shard: run count n=" + c[0],
           ClassLimits.shardCount(c[0], ClassLimits.RUN_SHARD_BLOCKS) == c[1],

@@ -82,7 +82,7 @@ public final class PerfCompilerTier1Check {
   }
 
   private static void shardConstants() {
-    check("tier1: RUN_SHARD_BLOCKS == 24", ClassLimits.RUN_SHARD_BLOCKS == 24,
+    check("tier1: RUN_SHARD_BLOCKS == 250", ClassLimits.RUN_SHARD_BLOCKS == 250,
         String.valueOf(ClassLimits.RUN_SHARD_BLOCKS));
     check("tier1: SHARD_BLOCKS == 1818 preserved", ClassLimits.SHARD_BLOCKS == 1818,
         String.valueOf(ClassLimits.SHARD_BLOCKS));
@@ -91,12 +91,10 @@ public final class PerfCompilerTier1Check {
     // exact again, not merely under the envelope.
     check("tier1: RUN_BYTES_PER_BLOCK_MAX == 10", ClassLimits.RUN_BYTES_PER_BLOCK_MAX == 10,
         String.valueOf(ClassLimits.RUN_BYTES_PER_BLOCK_MAX));
-    check("tier1: run shard ~304B under FreqInlineSize and HugeMethodLimit",
-        (long) ClassLimits.RUN_SHARD_BLOCKS * ClassLimits.RUN_BYTES_PER_BLOCK_MAX + 64
-            <= HotMethodOutliner.FREQ_INLINE_SIZE
-            && (long) ClassLimits.RUN_SHARD_BLOCKS * ClassLimits.RUN_BYTES_PER_BLOCK_MAX + 64 < 8000,
+    check("tier1: run shard ~2500B under HugeMethodLimit",
+        (long) ClassLimits.RUN_SHARD_BLOCKS * ClassLimits.RUN_BYTES_PER_BLOCK_MAX + 64 < 8000,
         "bytes=" + ((long) ClassLimits.RUN_SHARD_BLOCKS * ClassLimits.RUN_BYTES_PER_BLOCK_MAX + 64));
-    int[][] counts = {{0, 1}, {1, 1}, {23, 1}, {24, 1}, {25, 2}, {48, 2}, {49, 3}};
+    int[][] counts = {{0, 1}, {1, 1}, {249, 1}, {250, 1}, {251, 2}, {500, 2}, {501, 3}};
     for (int[] c : counts) {
       check("tier1: run count n=" + c[0],
           ClassLimits.shardCount(c[0], ClassLimits.RUN_SHARD_BLOCKS) == c[1],

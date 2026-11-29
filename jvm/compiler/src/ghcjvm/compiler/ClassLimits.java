@@ -17,16 +17,24 @@ public final class ClassLimits {
   public static final int SHARD_BLOCKS = 1818;
 
   /**
-   * Blocks per {@code run} shard ({@code runRange$k}); envelope: 24 (WO-NOFIB-O2-C2-BAILOUT:
-   * under HotSpot C2 {@code FreqInlineSize} 325 B so hot dispatch inlines and collapses).
-   * Worst case {@code 24 * RUN_BYTES_PER_BLOCK_MAX + 64 = 304 B} ({@code +64} covers the
-   * tableswitch header and fault epilogue, as in {@link #requireShardEstimate}), comfortably
-   * under {@link HotMethodOutliner#FREQ_INLINE_SIZE} and far under {@code HugeMethodLimit} 8000 B.
-   * GHC {@code -O2} (SpecConstr/LiberateCase) multiplies block counts; at 250 blocks per shard
-   * every {@code runRange$k} reached ~2524 B and C2 refused to inline the dispatch
-   * ({@code failed to inline: callee is too large / too big}), doubling block-transition cost.
+   * Blocks per {@code run} shard ({@code runRange$k}); envelope: 250 (OPT-01: under HotSpot
+   * 8K HugeMethodLimit).
+   *
+   * <p>History (P2 slot3 perf-regression remediation): WO-NOFIB-O2-C2-BAILOUT cut this to 24
+   * so every {@code runRange$k} worst case ({@code 24 * 10 + 64 = 304 B}) stayed under C2
+   * {@code FreqInlineSize} (325 B) and the dispatch would inline and collapse. Measured
+   * against the audit (Wave 39 {@code 1f13cecec} {@code ->} Wave 40 {@code 41f279802}:
+   * {@code integer-divmod} warm {@code 1.89x -> 12.38x}, NoFib geomean {@code 7.10x -> 10.96x},
+   * every tier-1 cell and every NoFib category regressed warm and cold) the collapse did not
+   * materialize: 10x more shard boundaries mean 10x more {@code run -> runRange$k -> bN}
+   * round-trips per block transition plus 10x more methods to load, verify, and JIT-compile,
+   * while hot loops that fit in one 250-block shard now span many 24-block shards. Restored to
+   * the last-known-good 250 (Wave 39: {@code integer-divmod} 1.89x, NoFib 7.10x); the two-level
+   * {@code runMid$g} valve ({@link #RUN_SINGLE_LEVEL_SHARDS_MAX}, {@link #RUN_MID_FANOUT})
+   * is retained for pathological modules past 6000 blocks, so no dispatch level can grow
+   * without bound.
    */
-  public static final int RUN_SHARD_BLOCKS = 24;
+  public static final int RUN_SHARD_BLOCKS = 250;
 
   /**
    * Worst-case {@code <init>} bytes per block: {@code dup}/{@code aload} (1) +

@@ -4930,17 +4930,15 @@ final class Codegen {
    * faults for every label outside its range, so negative, past-end, and
    * in-shard out-of-range labels all fault exactly like the single shape.
    *
-   * <p>WO-NOFIB-O2-C2-BAILOUT: past {@link ClassLimits#RUN_MID_FANOUT} shards
-   * per group the dispatcher goes two-level ({@code run} over
-   * {@code runMid$g} over {@code runRange$k}) so {@code run} itself stays a
-   * small dispatcher (the sharding checks cap it at 512 B) and every level
-   * stays under C2 {@code FreqInlineSize}. A single-level switch over 84
-   * shards reached 956 B. The P2 rb-tree-map remediation keeps the
-   * single-level quotient switch up to
+   * <p>WO-NOFIB-O2-C2-BAILOUT introduced the two-level shape; the P2
+   * rb-tree-map remediation keeps the single-level quotient switch up to
    * {@link ClassLimits#RUN_SINGLE_LEVEL_SHARDS_MAX} shards (that
-   * {@code run} still fits under {@code FreqInlineSize}) and reserves the
-   * two-level shape for larger modules, removing one dispatch hop per block
-   * transition in between. Group routing is exact: labels per group form a
+   * {@code run} still fits under {@code FreqInlineSize} and the 512 B
+   * dispatcher cap) and reserves the two-level shape ({@code run} over
+   * {@code runMid$g} over {@code runRange$k}) for larger modules, removing
+   * one dispatch hop per block transition in between. Past the single-level
+   * cap every dispatcher level stays small no matter how large the module
+   * gets. Group routing is exact: labels per group form a
    * multiple of {@code RUN_SHARD_BLOCKS}, so
    * {@code label / stride == (label / RUN_SHARD_BLOCKS) / RUN_MID_FANOUT}
    * and each mid owns a contiguous quotient slice; out-of-slice quotients

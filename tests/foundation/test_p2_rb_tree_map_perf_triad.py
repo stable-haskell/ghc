@@ -105,8 +105,15 @@ AB_FREQ_INLINE_SIZE = 325
 AB_RUN_CAP = 512
 
 # Positive legs asserted on the Java checks this triad drives.
+#
+# P2 slot3 perf-regression remediation: the restored dispatch contract keeps
+# 250 blocks per shard, so a shard measures ~2564 B (under HugeMethodLimit,
+# not FreqInlineSize). The per-shard FreqInlineSize leg this tuple used to
+# pin belongs to the reverted 24-block contract; the HugeMethodLimit leg and
+# the unchanged two-level valve legs below pin the restored one.
 WAVE40_POSITIVE_LEGS = (
-    "ok wave40: every runRange at/under FreqInlineSize",
+    "ok wave40: every runRange under HugeMethodLimit",
+    "ok wave40: single-level emits no mid helpers",
     "ok wave40: one mid helper per group",
     "ok wave40: every runMid at/under FreqInlineSize",
     "ok wave40: run stays a small dispatcher",
@@ -335,7 +342,7 @@ class FailClosed(unittest.TestCase):
         wave40 = (ROOT / "jvm/compiler/test/ghcjvm/compiler"
                   / "Wave40MethodSizeAndO2Check.java").read_text(
                       encoding="utf-8")
-        self.assertIn("runLen >= 0 && runLen <= 512", wave40,
+        self.assertIn("emission.runLen() >= 0 && emission.runLen() <= 512", wave40,
                       "the 512 B run-dispatcher cap check must stay")
 
     def test_no_mid_helpers_at_or_below_budget(self) -> None:
