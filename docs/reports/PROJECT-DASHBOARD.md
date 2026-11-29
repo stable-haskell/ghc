@@ -1,6 +1,6 @@
 # GHC-JVM Project Dashboard
 
-HEAD `cebe62395` - master - Generated 2026-11-29 11:54 UTC.
+HEAD `1fd4991d5` - master - Generated 2026-11-29 11:58 UTC.
 
 Sibling views: `perf-dashboard.html`, `estimation-dashboard.html`, `testsuite-pixel-normal.html`, `PERF-DASHBOARD.md`, `FLAG-SPRAWL-AUDIT.md`.
 
@@ -10,11 +10,11 @@ Sibling views: `perf-dashboard.html`, `estimation-dashboard.html`, `testsuite-pi
 - Upstream testsuite: 5,729/7,776 stock-passing (73.7%) on normal (-O0)
 - Ecosystem readiness: 0/71 pkgs PASS, 9/9 apps PASS (flagship 10/10 probes pass; stackage 408 cells PENDING)
 - TODO: 147 / 184 (79.9% [x]); flags: 126 permanent, 258 slated for retirement
-- Fleet: 205 commits / 24h; 26 worktrees tracked
+- Fleet: 206 commits / 24h; 26 worktrees tracked
 
 ## Commit Velocity (Hourly)
 
-Last 24h: 205 commits; 7d: 1128; 14d: 1384; 28d: 1971; 56d: 5470; Since 2026-08-20: 8,003 commits; peak 203/hr at 2026-09-21T20.
+Last 24h: 206 commits; 7d: 1129; 14d: 1385; 28d: 1972; 56d: 5471; Since 2026-08-20: 8,004 commits; peak 203/hr at 2026-09-21T20.
 
 
 ## Tracks (Engine % | Prod ghc and Corpus %)
@@ -113,7 +113,8 @@ Capacity and priority: P0 unblockers: 0 slices (0 IN_FLIGHT, 0 READY_PARALLEL); 
 
 ## Recent master Landings
 
-- `cebe62395` 2026-11-29 20:54 [GEN] cockpit-live: Lane 76 server-owned remote build queue (scripts/remote_queue.py) + live Remote Build Queue panel & flicker-free SSE DOM patching
+- `1fd4991d5` 2026-11-29 20:52 [PIXEL] testsuite-pixel: SIP-safe MAKE/SHELL, scoped argv guard, read-only store staging
+- `89529d8ec` 2026-11-29 20:54 [GEN] cockpit-live: Lane 76 server-owned remote build queue (scripts/remote_queue.py) + live Remote Build Queue panel & flicker-free SSE DOM patching
 - `6a3d5e466` 2026-11-29 20:30 [PERF] nofib: fix non-linker W43 failures toward 118/118 (revcomp stdin, maillist CPU, dep staging)
 - `2a65a9ee6` 2026-11-29 20:38 [GEN] docs(rca): stock-stable-ghc +589 verbatim RCA against real dist binary
 - `e4525e805` 2026-11-29 20:32 [GEN] Batch 81 Slot 11 (toolchain-liblink-alpha1 P1): unified check-alpha1-toolchain CI gate
@@ -148,7 +149,6 @@ Capacity and priority: P0 unblockers: 0 slices (0 IN_FLIGHT, 0 READY_PARALLEL); 
 - `cc385e87f` 2026-11-29 15:43 [GEN] project-dashboard: Lane 70 Gantt fixed-width labels, adaptive tilted x-ticks, sparkly quarter-circle corner stars + remove duplicate P<N> on DAG cards
 - `30e60e6e5` 2026-11-29 14:38 [GEN] cockpit-live: Lane 69 local SSE live cockpit server (make cockpit-live) + Gantt git-log trailing-gap auto-fill
 - `18f4a3524` 2026-11-29 14:23 [RTS] docs: add liblink, minimal .h RTS contract, and declarative toolchain section to Ch07
-- `54d0bbc0a` 2026-11-29 14:55 [GEN] dashboards: refresh all 7 cockpit tabs after suite35 hollow why-not ingest
 
 ## Dependency Graph
 
@@ -223,12 +223,12 @@ flowchart LR
 
 ## Estimated Timeline (Gantt)
 
-Est. makespan: 3.4h (done ~2026-11-29 15:15 UTC); total work: 9.3h; effective parallelism: 2.8x; model: 6 Local L/M, 1 Build Lock, 2 Remote -j8.
+Est. makespan: 3.4h (done ~2026-11-29 15:19 UTC); total work: 9.3h; effective parallelism: 2.8x; model: 6 Local L/M, 1 Build Lock, 2 Remote -j8.
 
 Estimate calibration: 0.70x median actual/est over 217 samples (MAE 21.2m); calibrated ETA ~2.3h.
 
 - toolchain-liblink-alpha1/alpha1-stable-ghc-ng-cutover: +0h00m -> +0h37m on BuildLock-1 [P1 H 37m (raw 60m · H 0.62x)]
-- mstg-multibackend/mb-dotnet: -0h45m -> +0h05m on Local-1 [P1 M 20m (raw 30m · M 0.67x)]
+- mstg-multibackend/mb-dotnet: -0h48m -> +0h05m on Local-1 [P1 M 20m (raw 30m · M 0.67x)]
 - testsuite-pixel/pixel-triage: +0h00m -> +0h20m on Local-2 [P1 M 20m (raw 30m · M 0.67x)]
 - closed-loop-remediation/rem-p2-perf-sub2x: +0h00m -> +0h27m on Local-3 [P2 M 27m (raw 40m · M 0.67x)]
 - closed-loop-remediation/rem-p3-pixel-clusters: +0h00m -> +0h23m on Local-4 [P2 M 23m (raw 35m · M 0.67x)]
@@ -246,7 +246,8 @@ Estimate calibration: 0.70x median actual/est over 217 samples (MAE 21.2m); cali
 
 ## Recent master Landings
 
-- `cebe62395` 2026-11-29 20:54 [GEN] cockpit-live: Lane 76 server-owned remote build queue (scripts/remote_queue.py) + live Remote Build Queue panel & flicker-free SSE DOM patching
+- `1fd4991d5` 2026-11-29 20:52 [PIXEL] testsuite-pixel: SIP-safe MAKE/SHELL, scoped argv guard, read-only store staging
+- `89529d8ec` 2026-11-29 20:54 [GEN] cockpit-live: Lane 76 server-owned remote build queue (scripts/remote_queue.py) + live Remote Build Queue panel & flicker-free SSE DOM patching
 - `6a3d5e466` 2026-11-29 20:30 [PERF] nofib: fix non-linker W43 failures toward 118/118 (revcomp stdin, maillist CPU, dep staging)
 - `2a65a9ee6` 2026-11-29 20:38 [GEN] docs(rca): stock-stable-ghc +589 verbatim RCA against real dist binary
 - `e4525e805` 2026-11-29 20:32 [GEN] Batch 81 Slot 11 (toolchain-liblink-alpha1 P1): unified check-alpha1-toolchain CI gate
@@ -281,7 +282,6 @@ Estimate calibration: 0.70x median actual/est over 217 samples (MAE 21.2m); cali
 - `cc385e87f` 2026-11-29 15:43 [GEN] project-dashboard: Lane 70 Gantt fixed-width labels, adaptive tilted x-ticks, sparkly quarter-circle corner stars + remove duplicate P<N> on DAG cards
 - `30e60e6e5` 2026-11-29 14:38 [GEN] cockpit-live: Lane 69 local SSE live cockpit server (make cockpit-live) + Gantt git-log trailing-gap auto-fill
 - `18f4a3524` 2026-11-29 14:23 [RTS] docs: add liblink, minimal .h RTS contract, and declarative toolchain section to Ch07
-- `54d0bbc0a` 2026-11-29 14:55 [GEN] dashboards: refresh all 7 cockpit tabs after suite35 hollow why-not ingest
 
 ## Remote Hosts
 

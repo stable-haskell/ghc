@@ -670,7 +670,7 @@ Keep dynamic/modular runtime linking intact (build-time pre-linking is intention
 
 ## Stable-Haskell & Toolchain Ergonomics (`stable-haskell/ghc`)
 
-- [ ] **Delete Hadrian (`cabal-install`-Only Build & Zero-Hadrian Testsuite):**
+- [ ] **[milestone:alpha.1] Delete Hadrian (`cabal-install`-Only Build & Zero-Hadrian Testsuite):**
   - `stable-ghc` already builds cleanly with `cabal-install` only (see `stable-haskell/ghc` GitHub Actions workflows). Completely delete Hadrian (`hadrian/`, Hadrian CI hooks, and any Hadrian-coupled build/testsuite assumptions — including plugin test-package synthesis for `runtests.py`, which must work via `cabal-install` / `ghc-pkg` with zero Hadrian dependency).
 - [ ] **MicroHs-Bootstrappable Stage 1 (Zero `BOOT_GHC`) & Slim Stage 1 (`stable-haskell/ghc#207`, `#205`, `#208`, `#59`):**
   - Make GHC Stage 1 buildable / bootstrappable directly with **MicroHs (`mhs`)** with zero pre-existing `BOOT_GHC` binary ([`PR #207`](https://github.com/stable-haskell/ghc/pull/207)), slim Stage 1 by dropping `hpc`, non-Windows `time`, `ghci` dependency, and redundant Cabal rebuilds ([`PR #205`](https://github.com/stable-haskell/ghc/pull/205), [`#59`](https://github.com/stable-haskell/ghc/issues/59)), and pin single-pass cross-mode `hsc2hs` in Stage 1 ([`PR #208`](https://github.com/stable-haskell/ghc/pull/208)).
@@ -704,9 +704,9 @@ Keep dynamic/modular runtime linking intact (build-time pre-linking is intention
 
 ## Distant Goals (Long-Horizon Research & Next-Gen Foundations)
 
-- [ ] **Linear Haskell, Linear RTS & Linear `base` (Full Linearity-Aware Compiler, Runtime & Standard Library):**
+- [ ] **[milestone:post-alpha.1] Linear Haskell, Linear RTS & Linear `base` (Full Linearity-Aware Compiler, Runtime & Standard Library):**
   - Extend `stable-ghc-ng-9.14` with end-to-end **Linear Haskell** support across Core/STG/MSTG, a **linear-aware RTS** (deterministic linear-resource ownership, in-place reuse / non-GC linear arenas & safe zero-copy buffer handoff across native/JVM/LLVM/WasmGC/CLR backends without compromising `INV-HEAP-001..005`), and a **linear `base`** (`linear-base`-grade linear arrays, mutable buffers, handles, concurrency primitives, and FFI regions).
-- [ ] **Cosmopolitan Libc / Actually Portable Executable (APE) Target (`cosmocc` / Fat `x86_64`+`aarch64` Single-Binary Haskell):**
+- [ ] **[milestone:post-alpha.1] Cosmopolitan Libc / Actually Portable Executable (APE) Target (`cosmocc` / Fat `x86_64`+`aarch64` Single-Binary Haskell):**
   - Add a **Cosmopolitan Libc** target profile to `stable-ghc-ng-9.14` emitting build-once, run-anywhere **APE** single-file executables (`x86_64` + `aarch64` fat binaries) runnable natively across Linux, macOS, Windows, FreeBSD, OpenBSD, and NetBSD with zero external runtime/libc dependencies.
 
 

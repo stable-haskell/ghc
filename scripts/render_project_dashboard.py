@@ -342,6 +342,8 @@ def _infer_open_todo_status(section: str, raw_line: str) -> str:
         "upstream issues to file",
         "post-alpha.1 hardening",
         "stable-haskell & toolchain ergonomics",
+        "wave 2 extensions",
+        "distant goals",
     )
     if (any(s in low_sec for s in unstarted_secs)
             or "unstarted" in low_line
@@ -349,6 +351,22 @@ def _infer_open_todo_status(section: str, raw_line: str) -> str:
             or "benchmarks/suite/tier5" in low_line):
         return "UNSTARTED"
     return "IN PROGRESS"
+
+
+_MILESTONE_RE = re.compile(r"\[milestone:([a-zA-Z0-9._-]+)\]")
+
+
+def _infer_open_todo_milestone(section: str, raw_line: str) -> str:
+    m = _MILESTONE_RE.search(raw_line)
+    if m:
+        return m.group(1)
+    low_sec = section.lower()
+    if ("post-alpha.1" in low_sec or "wave 2" in low_sec
+            or "distant goals" in low_sec):
+        return "post-alpha.1"
+    if "upstream issues" in low_sec:
+        return "upstream"
+    return "alpha.1"
 
 
 def _track_display_key(track: dict) -> tuple[int, float, float, int]:
@@ -386,10 +404,12 @@ def collect_todo(repo: Path) -> dict:
         if m.group(1).lower() == "x":
             done += 1
         elif re.match(r"[-*]\s+\[ \]", line):
-            title = _clean_open_title(line[m.end():])
+            milestone = _infer_open_todo_milestone(section, line)
+            cleaned_raw = _MILESTONE_RE.sub("", line[m.end():]).strip()
+            title = _clean_open_title(cleaned_raw)
             status = _infer_open_todo_status(section, line)
             open_items.append({"section": section, "title": title,
-                               "status": status})
+                               "status": status, "milestone": milestone})
     return {"done": done, "total": todo,
             "pct": (100.0 * done / todo) if todo else None,
             "open_items": open_items}
@@ -6046,20 +6066,30 @@ def render_open_todos(ctx: dict) -> str:
         "PARKED": 2,
         "UNSTARTED": 3,
     }
+    milestone_rank = {
+        "alpha.1": 0,
+        "upstream": 1,
+        "post-alpha.1": 2,
+    }
     ordered = sorted(
         enumerate(items),
         key=lambda pair: (
             status_rank.get(str(pair[1].get("status") or "UNSTARTED"), 3),
+            milestone_rank.get(str(pair[1].get("milestone") or "alpha.1"), 3),
             pair[0],
         ),
     )
     pill_map = {"IN PROGRESS": "blue", "ISOLATED": "violet",
                 "PARKED": "violet", "BLOCKED": "amber", "UNSTARTED": "slate"}
+    ms_pill = {"alpha.1": "amber", "post-alpha.1": "slate",
+               "upstream": "blue"}
     rows = []
     for _, item in ordered:
         sec = str(item.get("section", "General") or "General")
         st = str(item.get("status") or "UNSTARTED")
+        ms = str(item.get("milestone") or "alpha.1")
         pcls = pill_map.get(st, "slate")
+        mcls = ms_pill.get(ms, "slate")
         cell = _md_inline_html(str(item.get("title", "")))
         ev = item.get("ground_truth_evidence") or []
         if ev:
@@ -6069,15 +6099,17 @@ def render_open_todos(ctx: dict) -> str:
                      f"{shown}</span>")
         rows.append(
             f'<tr><td><span class="pill {pcls}">{_esc(st)}</span></td>'
+            f'<td><span class="pill {mcls}">{_esc(ms)}</span></td>'
             f'<td class="t-tags">{_md_inline_html(sec)}</td>'
             f"<td>{cell}</td></tr>")
     body = ("".join(rows) if rows else
-            '<tr><td colspan="3" class="k-sub">No open items.</td></tr>')
+            '<tr><td colspan="4" class="k-sub">No open items.</td></tr>')
     return (
         "<section><h2>Open & Distant TODOs "
         f'<span class="side">{len(items)} unchecked items in TODO.md '
-        "&middot; live status from TODO.md</span></h2>"
-        '<div class="card"><table><thead><tr><th>Status</th><th>Section</th>'
+        "&middot; live status &amp; milestones from TODO.md</span></h2>"
+        '<div class="card"><table><thead><tr><th>Status</th>'
+        "<th>Milestone</th><th>Section</th>"
         "<th>Item</th></tr></thead><tbody>" + body + "</tbody></table></div>"
         "</section>")
 
