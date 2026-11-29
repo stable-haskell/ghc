@@ -47,6 +47,7 @@ for _entry in (str(HARNESS_DIR), str(SCRIPTS_DIR)):
     if _entry not in sys.path:
         sys.path.insert(0, _entry)
 
+from build_testsuite_closure import ensure_testsuite_closure  # noqa: E402
 from compile_adapters import (  # noqa: E402
     BUILD_ROOT,
     SOURCE_REPO,
@@ -4322,6 +4323,20 @@ def run_campaign(args: argparse.Namespace) -> int:
                     "max_restarts": 3,
                     "compiler_java_opts": list(
                         effective_compiler_java_opts)}
+    # Pre-exported library closure (base/bytestring/containers/text/...):
+    # the warm batch driver links request documents against a frozen
+    # program of boot-archive docs plus this closure. A tree without it
+    # links nothing outside GHC.* + home modules: every request reference
+    # to a boot-library unit then refuses as "not in the program" at
+    # packaging ("link refused"). Build it once per tree (no-op when
+    # complete), mirroring run_stock_ghc_testsuite.py, so a fresh build
+    # tree can never silently run the degraded lane.
+    try:
+        ensure_testsuite_closure(BUILD_ROOT)
+    except Exception as exc:  # noqa: BLE001
+        print(f"run_nofib: testsuite-closure build failed: {exc}",
+              file=sys.stderr)
+        return 2
     driver_error: str | None = None
     try:
         candidate = FullBackendDriver(

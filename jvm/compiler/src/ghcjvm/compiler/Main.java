@@ -775,18 +775,18 @@ public final class Main {
     // Admission, and agree, but need neither JstgOpt (every pass
     // preserves the cross-module surface Admission and agree read)
     // nor Codegen (they are never emitted, and never join userProgram).
-    // Only the references the
-    // fresh user documents can observe are loaded: parsing the 207
-    // boot-snapshot documents is milliseconds, while optimizing all
-    // of them cost ~19s of the -c wall time for symbols the user
-    // module never references. The merge below is strictly sequential
-    // in argv order, so duplicate/refusal precedence among the loaded
-    // documents is identical to loading them one by one.
+    // Only the references the program can observe are loaded (see Note
+    // [Reference documents close transitively] in loadReferenceDocs):
+    // parsing the 207 boot-snapshot documents is milliseconds, while
+    // optimizing all of them cost ~19s of the -c wall time for symbols
+    // the user module never references. The merge below is strictly
+    // sequential in argv order, so duplicate/refusal precedence among
+    // the loaded documents is identical to loading them one by one.
     //
     // The raw user documents are read here (exactly the same bytes,
     // parser, and refusal attribution as the compile loop below, which
-    // re-reads them) purely to compute the referenced-module set; a
-    // reference that cannot be observed is exactly like an absent one,
+    // re-reads them) purely to seed the referenced-module set; a
+    // reference no loaded document names is exactly like an absent one,
     // and absent modules already fail closed downstream. Both reads share
     // the parse memo (See Note [In-process document memo] in DocMemo), so
     // the second sighting of identical bytes costs a hash lookup.
@@ -1163,14 +1163,32 @@ public final class Main {
   }
 
   /**
-   * Load reference-only documents with a bounded fork-join: each selected
-   * document is read independently (fresh {@link Doc} per task; the only
-   * shared state is the {@code ConcurrentHashMap}-backed intake registry
-   * keyed per document, plus thread-safe reference-queue drains). Only
-   * the references the fresh user documents can observe are loaded (see
-   * {@link #referencedModules}): a reference no fresh document names is
-   * exactly like an absent module, and absent modules already fail closed
-   * downstream. Documents whose filename is not shaped like
+   * Note [Reference documents close transitively]
+   * ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+   * A reference document's own bindings are admitted against the program,
+   * so every module a loaded reference document names must itself be in
+   * the program: the link-time references of intermediate boot documents
+   * live in linked objects exactly like the user documents' do. Loading
+   * only the modules the fresh documents name directly drops transitively
+   * needed boot documents, and the dropped modules' dependents then
+   * refuse with "not in the program" at admission (surfacing at packaging
+   * as "link refused: reachable binding ... is refused"), even though the
+   * defining documents were passed on the command line. The needed set
+   * therefore closes transitively: the fresh documents seed it (see
+   * {@link #referencedModules}), every newly loaded reference document
+   * extends it with its own references, and selection repeats until no
+   * unloaded reference document is named anymore. The closure only ever
+   * adds documents the program can observe through named references, so
+   * genuinely unreferenced documents still never load, genuinely missing
+   * modules still refuse downstream exactly as before, and the fixpoint
+   * terminates (the needed set grows monotonically over the finite
+   * reference list; every round loads at least one new document).
+   *
+   * <p>Load reference-only documents with a bounded fork-join: each
+   * selected document is read independently (fresh {@link Doc} per task;
+   * the only shared state is the {@code ConcurrentHashMap}-backed intake
+   * registry keyed per document, plus thread-safe reference-queue
+   * drains). Documents whose filename is not shaped like
    * {@code <Module>.jstg.json} always load (see {@link #refModuleName}),
    * so custom test filenames keep working. The returned map follows argv
    * order exactly, and the caller merges sequentially, so
@@ -1205,16 +1223,48 @@ public final class Main {
     needed.add("GHC.Internal.Prim");
     needed.add("GHC.Internal.Types");
     needed.add("GHC.Internal.Base");
-    List<Path> wanted = new ArrayList<>(refs.size());
+    // See Note [Reference documents close transitively]: one selection
+    // round per fixpoint step; every round loads at least one new
+    // document, so the loop terminates over the finite reference list.
+    Map<Path, Doc> parsed = new LinkedHashMap<>();
+    List<Path> pending = new ArrayList<>(refs);
+    while (true) {
+      List<Path> wanted = new ArrayList<>(pending.size());
+      for (Path rp : pending) {
+        String module = refModuleName(rp);
+        if (module == null || needed.contains(module)) {
+          wanted.add(rp);
+        }
+      }
+      if (wanted.isEmpty()) {
+        break;
+      }
+      Map<Path, Doc> round = loadReferencePaths(wanted);
+      for (Map.Entry<Path, Doc> entry : round.entrySet()) {
+        parsed.put(entry.getKey(), entry.getValue());
+        needed.addAll(referencedModules(entry.getValue()));
+      }
+      pending.removeAll(wanted);
+    }
+    // The caller merges sequentially in map order, so emit in argv order:
+    // duplicate/refusal precedence stays identical to sequential loading.
+    Map<Path, Doc> out = new LinkedHashMap<>();
     for (Path rp : refs) {
-      String module = refModuleName(rp);
-      if (module == null || needed.contains(module)) {
-        wanted.add(rp);
+      Doc d = parsed.get(rp);
+      if (d != null) {
+        out.put(rp, d);
       }
     }
-    if (wanted.isEmpty()) {
-      return Map.of();
-    }
+    return out;
+  }
+
+  /**
+   * Read one fixpoint round of reference documents in parallel, in argv
+   * order. The first failure in round argv order wins, carrying its
+   * filename, exactly like the former single-round loader.
+   */
+  private static Map<Path, Doc> loadReferencePaths(List<Path> wanted)
+      throws IOException, Json.Refused {
     int threads = Math.min(wanted.size(),
         Math.max(2, Runtime.getRuntime().availableProcessors()));
     ExecutorService pool = Executors.newFixedThreadPool(threads, task -> {
