@@ -31,6 +31,7 @@ DEFAULT_DASHBOARDS = (
     Path("docs/reports/testsuite-pixel-normal.html"),
     Path("docs/reports/flagship-dashboard.html"),
     Path("docs/reports/stackage-dashboard.html"),
+    Path("docs/reports/ghc-ng-architecture.html"),
 )
 
 _SCRIPT_OPEN_RE = re.compile(r"<script\b([^>]*)>", re.IGNORECASE)

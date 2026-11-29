@@ -63,6 +63,8 @@ STEPS: tuple[tuple[str, list[str]], ...] = (
       "--out", "docs/reports/testsuite-pixel-normal.html"]),
     ("remediation-backlog",
      ["scripts/generate_remediation_backlog.py"]),
+    ("ghc-ng-guide",
+     ["scripts/render_ghc_ng_docs.py"]),
     ("project",
      ["scripts/render_project_dashboard.py"]),
 )

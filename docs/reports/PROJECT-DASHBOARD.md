@@ -1,6 +1,6 @@
 # GHC-JVM Project Dashboard
 
-HEAD `68599395f` - master - Generated 2026-11-28 22:51 UTC.
+HEAD `f9fc056ea` - master - Generated 2026-11-29 00:02 UTC.
 
 Sibling views: `perf-dashboard.html`, `estimation-dashboard.html`, `testsuite-pixel-normal.html`, `PERF-DASHBOARD.md`, `FLAG-SPRAWL-AUDIT.md`.
 
@@ -9,12 +9,12 @@ Sibling views: `perf-dashboard.html`, `estimation-dashboard.html`, `testsuite-pi
 - JVM warm geomean (Temurin 25): 1.18x vs ghc -O2 (14/35 < 1.0x, 25/35 < 2.0x)
 - Upstream testsuite: 5,729/7,776 stock-passing (73.7%) on normal (-O0)
 - Island consolidation: 228 -> 12 dirs (100.0% retired)
-- TODO: 147 / 180 (81.7% [x]); flags: 126 permanent, 257 slated for retirement
-- Fleet: 230 commits / 24h; 26 worktrees tracked
+- TODO: 147 / 181 (81.2% [x]); flags: 126 permanent, 257 slated for retirement
+- Fleet: 229 commits / 24h; 26 worktrees tracked
 
 ## Commit Velocity (Hourly)
 
-Last 24h: 230 commits; 7d: 1046; 14d: 1302; 28d: 1889; 56d: 5388; Since 2026-08-20: 7,921 commits; peak 203/hr at 2026-09-21T20.
+Last 24h: 229 commits; 7d: 1055; 14d: 1311; 28d: 1898; 56d: 5397; Since 2026-08-20: 7,930 commits; peak 203/hr at 2026-09-21T20.
 
 
 ## Tracks (Engine % | Prod ghc and Corpus %)
@@ -63,7 +63,7 @@ Capacity and priority: P0 unblockers: 0 slices (0 IN_FLIGHT, 0 READY_PARALLEL); 
 
 ## Open & Distant TODOs (UNSTARTED)
 
-28 unchecked items in TODO.md, tracked as UNSTARTED.
+29 unchecked items in TODO.md, tracked as UNSTARTED.
 
 - JVM backend performance experiments & ADR amendments:
   - [UNSTARTED] Wave 32 (Fault-Reverting `OptimisticEval` — Runtime Force-Rate Speculative Thunk Elision) (`OptimisticEval.java`, `Thunk.java`...
@@ -102,6 +102,7 @@ Capacity and priority: P0 unblockers: 0 slices (0 IN_FLIGHT, 0 READY_PARALLEL); 
   - [UNSTARTED] Native Codegen & Binary Image Writer Hardening (`AArch64` PAC/BTI, `s390x` VX/TLS, `PowerPC64` ELFv2 IFUNC, `DWARFv5`)
   - [UNSTARTED] `ghcd` v2 IDE/Debugger & `PureTH + NativeHsCpp` v2 Follow-On Polish
   - [UNSTARTED] Closed-Loop `P2`/`P3` Perf & Testsuite Remediation Queue (`remediation-backlog.json`)
+  - [UNSTARTED] North Star 7-Axis Spider / Radar Scorecard on `project-dashboard.html` (`stable-ghc-ng-9.14` vs `stock` + Upstream HLS)
 - Distant Goals (Long-Horizon Research & Next-Gen Foundations):
   - [UNSTARTED] Linear Haskell, Linear RTS & Linear `base` (Full Linearity-Aware Compiler, Runtime & Standard Library)
   - [UNSTARTED] Cosmopolitan Libc / Actually Portable Executable (APE) Target (`cosmocc` / Fat `x86_64`+`aarch64` Single-Binary Haskell)
@@ -109,6 +110,15 @@ Capacity and priority: P0 unblockers: 0 slices (0 IN_FLIGHT, 0 READY_PARALLEL); 
 
 ## Recent master Landings
 
+- `f9fc056ea` 2026-11-29 08:27 [GEN] docs: apply Pass-3 source-truth audit revisions to GHC-NG manual
+- `8dd086a52` 2026-11-29 08:07 [GEN] docs: add 10-chapter GHC-NG technical manual dashboard and verifier
+- `2352864db` 2026-11-29 07:54 [PIXEL] Batch 74 Slot 5 (testsuite-pixel): identity-stable no-op opt passes for rts timeouts + '--' argv parity
+- `54458dce7` 2026-11-29 07:58 [PERF] Batch 75 Slot 2 (rem-p2-perf-sub2x): general Ratio/integerGcd fast paths + Intrinsics
+- `7d09fba6d` 2026-11-29 08:00 [GEN] SourceToJar: grant symlinked entry source roots in stage sandboxes
+- `d79061644` 2026-11-29 08:05 [CAS/IR] docs(TODO): add 7-axis North Star Spider Scorecard (incl. Compile/Runtime, HLS latency vs upstream, DeclSCC DCE)
+- `81cc119c5` 2026-11-29 07:54 [PIXEL] Lane 61: canonical target order + faint dividers in unified matrix
+- `01dd661ef` 2026-11-29 07:53 [STACKAGE] docs(AGENTS): encode INV-TEST-005 — periodic skeptical DONE audit & sub-card decomposition
+- `0cc0d9004` 2026-11-29 07:51 [GEN] tracks/dashboards: split flagship-probes (DONE) vs 9 per-app flagship:* cards and demote release-distribution to honest 75%
 - `68599395f` 2026-11-29 07:44 [GEN] fix(suite35,tier5): use os.path.lexists in suite35 stage_support_harness and track skipped layer2 families
 - `de7459d9e` 2026-11-29 07:33 [GEN] Lane 60: split conformance row into table + progress-over-time dot-line chart
 - `2a81113ad` 2026-11-29 05:57 [MULTIBACKEND] Batch 73 Slot 4 (mstg-multibackend mb-dotnet): live boxed-Integer carriers on .NET 10 + suite-ext triad
@@ -136,15 +146,6 @@ Capacity and priority: P0 unblockers: 0 slices (0 IN_FLIGHT, 0 READY_PARALLEL); 
 - `b746a66b9` 2026-11-29 03:51 [PIXEL] testsuite-pixel slot5: forward TH flag shape in adapter; quote-mask parity on Python+Haskell gates
 - `1d9c98d3b` 2026-11-29 04:42 [GEN] dashboard: calibrate 5 Batch 71 slices, promote release-distribution DONE, ingest threaded1
 - `368c2c004` 2026-11-29 04:31 [PIXEL] Batch 71 Slot 3 (testsuite-pixel): way-gated parity for gap clusters + triad
-- `7a3f4c5e7` 2026-11-29 04:03 [GEN] Slot 2 (module-envelope): retire dead-end and singleton admission gates + triad
-- `42bdaebb7` 2026-11-29 04:29 [PERF] stackage: hide other-modules from wave unit registration; close w5a-core-text WIP
-- `b9b5538af` 2026-11-29 04:23 [MULTIBACKEND] CLR: Pap-mediated tail-cycle trampoline fix (PapApply2 -> fiber -> main2)
-- `fed722c8c` 2026-11-29 02:49 [CAS/IR] dist(windows-macos-installers): WiX/winget + Cask/PackageInfo + OCI/Nix + SLSA/SBOM bound to real bundles
-- `86c8840f6` 2026-11-29 04:36 [GEN] dashboards: 04:35 JST unified 6-dashboard refresh (--probe-remotes)
-- `a7b5750af` 2026-11-29 04:15 [PERF] dashboard: ingest Post-Wave-43 perf + Batch 70 calibrations (release-distribution 75%)
-- `dce45f8c0` 2026-11-29 03:47 [PIXEL] Batch 70 Slot 3 (testsuite-pixel, P3): general -O2 codeGen COMPILE_TIMEOUT speedup via union freshness scope
-- `ffa13b698` 2026-11-29 03:42 [GEN] Batch 70 Slot 10 (Retained Author Fix: boot-archive receipt contract + LC_LOAD_DYLINKER 8-byte alignment)
-- `fa7a3a8e8` 2026-11-29 02:49 [GEN] Batch 69 Slot 10 (User-Promoted #1: Bit-for-Bit Reproducible -jN Boot Archive & UniqSupply Determinization)
 
 ## Dependency Graph
 
@@ -213,18 +214,18 @@ flowchart LR
     classDef doneC fill:#dcfce7,stroke:#16a34a,color:#166534
     classDef workC fill:#fef3c7,stroke:#d97706,color:#92400e
     class cas-declscc ccs-profiling pure-th zero-io-pkg-cas ghcd-daemon qual-consolidation jvm-performance flagship-probes done-core-jvm-rts done-resumable-irs done-llvm-bitcode-got done-direct-native-images done-artifact-abi done-host-vm-ffi done-perf-provenance-auditor done-transcript-archiver ncg-image-writer-depth pkgcas-v2-distributed doneC
-    class ccs-profiling closed-loop-remediation jvm-performance mstg-multibackend stackage-conformance testsuite-pixel workC
+    class ccs-profiling closed-loop-remediation flagship-apps mstg-multibackend stackage-conformance testsuite-pixel workC
 ```
 
 
 ## Estimated Timeline (Gantt)
 
-Est. makespan: 4.5h (done ~2026-11-29 03:20 UTC); total work: 12.0h; effective parallelism: 2.7x; model: 6 Local L/M, 1 Build Lock, 2 Remote -j8.
+Est. makespan: 4.5h (done ~2026-11-29 04:31 UTC); total work: 12.0h; effective parallelism: 2.7x; model: 6 Local L/M, 1 Build Lock, 2 Remote -j8.
 
 Estimate calibration: 0.67x median actual/est over 176 samples (MAE 21.1m); calibrated ETA ~3.0h.
 
-- mstg-multibackend/mb-dotnet: -0h08m -> +0h11m on Local-1 [P1 M 19m (raw 30m · M 0.64x)]
-- testsuite-pixel/pixel-triage: -0h49m -> +0h05m on Local-2 [P1 M 19m (raw 30m · M 0.64x)]
+- mstg-multibackend/mb-dotnet: -1h19m -> +0h05m on Local-1 [P1 M 19m (raw 30m · M 0.64x)]
+- testsuite-pixel/pixel-triage: +0h00m -> +0h19m on Local-2 [P1 M 19m (raw 30m · M 0.64x)]
 - closed-loop-remediation/rem-p2-perf-sub2x: +0h00m -> +0h26m on Local-3 [P2 M 26m (raw 40m · M 0.64x)]
 - closed-loop-remediation/rem-p3-pixel-clusters: +0h00m -> +0h22m on Local-4 [P2 M 22m (raw 35m · M 0.64x)]
 - flagship-apps/flagship:alex: +0h00m -> +0h29m on Local-5 [P1 M 29m (raw 45m · M 0.64x)]
@@ -243,6 +244,15 @@ Estimate calibration: 0.67x median actual/est over 176 samples (MAE 21.1m); cali
 
 ## Recent master Landings
 
+- `f9fc056ea` 2026-11-29 08:27 [GEN] docs: apply Pass-3 source-truth audit revisions to GHC-NG manual
+- `8dd086a52` 2026-11-29 08:07 [GEN] docs: add 10-chapter GHC-NG technical manual dashboard and verifier
+- `2352864db` 2026-11-29 07:54 [PIXEL] Batch 74 Slot 5 (testsuite-pixel): identity-stable no-op opt passes for rts timeouts + '--' argv parity
+- `54458dce7` 2026-11-29 07:58 [PERF] Batch 75 Slot 2 (rem-p2-perf-sub2x): general Ratio/integerGcd fast paths + Intrinsics
+- `7d09fba6d` 2026-11-29 08:00 [GEN] SourceToJar: grant symlinked entry source roots in stage sandboxes
+- `d79061644` 2026-11-29 08:05 [CAS/IR] docs(TODO): add 7-axis North Star Spider Scorecard (incl. Compile/Runtime, HLS latency vs upstream, DeclSCC DCE)
+- `81cc119c5` 2026-11-29 07:54 [PIXEL] Lane 61: canonical target order + faint dividers in unified matrix
+- `01dd661ef` 2026-11-29 07:53 [STACKAGE] docs(AGENTS): encode INV-TEST-005 — periodic skeptical DONE audit & sub-card decomposition
+- `0cc0d9004` 2026-11-29 07:51 [GEN] tracks/dashboards: split flagship-probes (DONE) vs 9 per-app flagship:* cards and demote release-distribution to honest 75%
 - `68599395f` 2026-11-29 07:44 [GEN] fix(suite35,tier5): use os.path.lexists in suite35 stage_support_harness and track skipped layer2 families
 - `de7459d9e` 2026-11-29 07:33 [GEN] Lane 60: split conformance row into table + progress-over-time dot-line chart
 - `2a81113ad` 2026-11-29 05:57 [MULTIBACKEND] Batch 73 Slot 4 (mstg-multibackend mb-dotnet): live boxed-Integer carriers on .NET 10 + suite-ext triad
@@ -270,19 +280,10 @@ Estimate calibration: 0.67x median actual/est over 176 samples (MAE 21.1m); cali
 - `b746a66b9` 2026-11-29 03:51 [PIXEL] testsuite-pixel slot5: forward TH flag shape in adapter; quote-mask parity on Python+Haskell gates
 - `1d9c98d3b` 2026-11-29 04:42 [GEN] dashboard: calibrate 5 Batch 71 slices, promote release-distribution DONE, ingest threaded1
 - `368c2c004` 2026-11-29 04:31 [PIXEL] Batch 71 Slot 3 (testsuite-pixel): way-gated parity for gap clusters + triad
-- `7a3f4c5e7` 2026-11-29 04:03 [GEN] Slot 2 (module-envelope): retire dead-end and singleton admission gates + triad
-- `42bdaebb7` 2026-11-29 04:29 [PERF] stackage: hide other-modules from wave unit registration; close w5a-core-text WIP
-- `b9b5538af` 2026-11-29 04:23 [MULTIBACKEND] CLR: Pap-mediated tail-cycle trampoline fix (PapApply2 -> fiber -> main2)
-- `fed722c8c` 2026-11-29 02:49 [CAS/IR] dist(windows-macos-installers): WiX/winget + Cask/PackageInfo + OCI/Nix + SLSA/SBOM bound to real bundles
-- `86c8840f6` 2026-11-29 04:36 [GEN] dashboards: 04:35 JST unified 6-dashboard refresh (--probe-remotes)
-- `a7b5750af` 2026-11-29 04:15 [PERF] dashboard: ingest Post-Wave-43 perf + Batch 70 calibrations (release-distribution 75%)
-- `dce45f8c0` 2026-11-29 03:47 [PIXEL] Batch 70 Slot 3 (testsuite-pixel, P3): general -O2 codeGen COMPILE_TIMEOUT speedup via union freshness scope
-- `ffa13b698` 2026-11-29 03:42 [GEN] Batch 70 Slot 10 (Retained Author Fix: boot-archive receipt contract + LC_LOAD_DYLINKER 8-byte alignment)
-- `fa7a3a8e8` 2026-11-29 02:49 [GEN] Batch 69 Slot 10 (User-Promoted #1: Bit-for-Bit Reproducible -jN Boot Archive & UniqSupply Determinization)
 
 ## Remote Hosts
 
-- aarch64-darwin-1.lan: idle - reachable, queue idle
-- aarch64-darwin-3.lan: idle - reachable, queue idle
-- aarch64-darwin-4.lan: idle - reachable, queue idle
-- aarch64-darwin-5.lan: idle - reachable, queue idle
+- aarch64-darwin-1.lan: offline
+- aarch64-darwin-3.lan: offline
+- aarch64-darwin-4.lan: offline
+- aarch64-darwin-5.lan: offline

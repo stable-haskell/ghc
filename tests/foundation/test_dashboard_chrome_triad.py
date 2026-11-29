@@ -52,6 +52,7 @@ PAGES = (
     ("testsuite", "testsuite-pixel-normal.html"),
     ("flagship", "flagship-dashboard.html"),
     ("stackage", "stackage-dashboard.html"),
+    ("guide", "ghc-ng-architecture.html"),
 )
 
 SIBLING_HREFS = (
@@ -61,6 +62,7 @@ SIBLING_HREFS = (
     "estimation-dashboard.html",
     "flagship-dashboard.html",
     "stackage-dashboard.html",
+    "ghc-ng-architecture.html",
 )
 
 _EMOJI_RE = re.compile(

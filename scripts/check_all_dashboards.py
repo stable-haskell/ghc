@@ -116,6 +116,7 @@ HTML_PAGES: tuple[str, ...] = (
     "estimation-dashboard.html",
     "flagship-dashboard.html",
     "stackage-dashboard.html",
+    "ghc-ng-architecture.html",
 )
 
 EXPECTED_NAV_HREFS: tuple[str, ...] = tuple(

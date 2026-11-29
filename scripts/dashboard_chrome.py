@@ -25,9 +25,10 @@ DASHBOARD_PAGES = (
     ("estimation", "Estimation Model", "estimation-dashboard.html"),
     ("flagship", "Flagship Apps", "flagship-dashboard.html"),
     ("stackage", "Stackage Matrix", "stackage-dashboard.html"),
+    ("guide", "GHC-NG Guide", "ghc-ng-architecture.html"),
 )
 
-# Shared localStorage key backing the theme toggle on all 6 dashboards.
+# Shared localStorage key backing the theme toggle on all 7 dashboards.
 THEME_STORAGE_KEY = "ghc_jvm_theme"
 
 _VALID_IDS = frozenset(page_id for page_id, _, _ in DASHBOARD_PAGES)
