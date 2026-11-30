@@ -62,13 +62,18 @@ public final class MaskFrame extends Code {
     return FRAME;
   }
 
-  /** Returns false when reserve fails (raised is set). */
+  /**
+   * Returns false when reserve fails (raised is set). The record uses the
+   * narrowed {@link Fiber#pushMaskInfo} (identical verdict to the generic
+   * {@code pushInfo} for a mask frame, minus the kind dispatch, so this
+   * per-{@code mask_} push stays under HotSpot C2's inline budget).
+   */
   public static boolean push(Fiber f, int previousMask) {
     if (!f.reserve(1, 1)) {
       return false;
     }
     f.pushW(previousMask);
-    f.pushInfo(FRAME);
+    f.pushMaskInfo();
     return true;
   }
 

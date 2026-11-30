@@ -1747,6 +1747,57 @@ public final class Fiber implements Stack {
   }
 
   /**
+   * Slot-12 narrowed record for a {@link MaskFrame} install (the caller's word
+   * slot is already pushed; this records the frame's {@link Info} exactly like
+   * {@link #pushInfo} would for a mask-kind frame, minus the kind dispatch).
+   *
+   * <p>General-purpose (no benchmark, symbol, or handler recognition): the
+   * contract is positional, not nominal — the caller installs the canonical
+   * {@link MaskFrame#frame()}. The record verdict is identical to the
+   * {@code pushInfo} path for a mask frame: the gate tops are untouched (a
+   * mask is never a catch and never an update), the Wave 29T empty-side-stack
+   * early-out returns before any store, the straight-line append runs the
+   * exact four {@link #noteSpecialPushSlow} stores, and every other shape
+   * (stale entries at/above the push depth, a push at/below the lowest catch,
+   * missing or full banks) funnels into the shared {@link #noteSpecialPushCold}
+   * with the identical arguments the generic path would compute. Splitting
+   * the mask shape out keeps this method (plus its mask-install callers)
+   * under HotSpot C2's inline budget on the
+   * {@code mask_}-per-level trajectory, where the generic
+   * {@code pushInfo}-then-dispatch chain otherwise survives as real calls
+   * (INV-QUAL-006: zero special-casing — the geometry, not the call site,
+   * selects this path).
+   */
+  void pushMaskInfo() {
+    Info i = MaskFrame.frame();
+    int p = rsp;
+    rs[p++] = i;
+    rsp = p;
+    if (p > rhw) {
+      rhw = p;
+    }
+    framesPushed++;
+    int low = lowestCatchRsp;
+    if (low == Integer.MAX_VALUE) {
+      return;
+    }
+    int top = specialTop;
+    int[] sw = specialWsp;
+    int[] sRsp = specialRsp;
+    if (sw == null
+        || top == sw.length
+        || p <= low
+        || (top > 0 && sRsp[top - 1] >= p)) {
+      noteSpecialPushCold(i, p, top, low);
+      return;
+    }
+    specialWsp[top] = wsp;
+    specialRsp[top] = p;
+    specialInfo[top] = i;
+    specialTop = top + 1;
+  }
+
+  /**
    * Push a compiler-generated {@link Abi#RETURN_POINT} continuation frame.
    *
    * <p>Wave 29H: identical to {@link #pushInfo} except it skips the
@@ -2244,35 +2295,66 @@ public final class Fiber implements Stack {
 
   /**
    * O(1) {@link #topCatchRsp} repair after a side-stack pop. Popping the
-   * tracked catch (normal return or raise commit) otherwise leaves the
-   * gate stale-high, so every later raise in a rethrow chain declines
-   * {@link #tryUnwindZeroUpdateFast} on the slot check and pays the
-   * scan + walk despite the next handler sitting directly below. When
-   * the new top entry is a slot-live catch it is provably the newest live
-   * one (entries above it were just dropped as stale or consumed as
-   * non-catches, and every catch push funnels through {@link #pushInfo}),
-   * so it becomes the gate; anything else (empty stack, stale entry,
-   * live mask or other special) parks the gate at empty and the exact
-   * scan + walk handle the next raise, exactly as before. A stale-low
-   * gate is impossible here (the gate only ever names the live top or
-   * empty), and a mask restore pushed after this repair nests above the
-   * gate, which the O(1) consume loop pops inline by design.
+   * tracked catch (normal return or raise commit) otherwise leaves the gate
+   * stale-high, so every later raise in a rethrow chain declines {@link
+   * #tryUnwindZeroUpdateFast} on the slot check and pays the scan + walk
+   * despite the next handler sitting directly below. When the new top entry
+   * is a slot-live catch it is provably the newest live one (entries above
+   * it were just dropped as stale or consumed as non-catches, and every
+   * catch push funnels through {@link #pushInfo}), so it becomes the gate.
+   *
+   * <p>Slot-12 one-deep adoption: when the new top is a slot-live {@link
+   * MaskFrame} and the entry directly below it is a slot-live catch (the
+   * {@code bracket_} rethrow shape — every catch in the tower has exactly
+   * its level mask directly above it after the inner commit), the repair
+   * adopts that catch, so the next rethrow still takes the O(1) consume
+   * loop (which pops the mask inline with the exact {@link MaskFrame#unwind}
+   * effect) instead of the scan + walk. The adoption preserves the {@link
+   * #tryUnwindZeroUpdateFast} exactness proof: both entries are slot-live,
+   * the adopted catch is the nearest live catch below the top (the only
+   * entry between them is the live mask the loop consumes inline), and
+   * {@code topUpdateRsp <= adopted} proves no live update sits above it (a
+   * stale-high update gate merely parks at empty — the safe decline
+   * direction). Anything else (empty stack, stale entry, a live non-mask
+   * special on top, or anything but a live catch directly below the mask)
+   * parks the gate at empty exactly as before. A mask pushed above the
+   * adopted gate nests above it (consumed inline by design); a catch pushed
+   * above it replaces the gate unconditionally at {@link #pushInfo} time;
+   * any pop re-runs this repair; any doubt in the consume loop itself (a
+   * non-adopted live catch, a stale slot, an armed delivery) declines to
+   * the exact scan + walk with the stack written back well-formed. The
+   * check stays branch-flat with zero new calls so this repair (like the
+   * pre-existing legs) keeps its HotSpot C2 inline budget on the pop path.
    */
   private void refreshTopCatchAfterPop() {
     int top = specialTop;
     if (top > 0) {
       int tr = specialRsp[top - 1];
       Info t = specialInfo[top - 1];
-      if (t != null
-          && tr > 0
-          && tr <= rsp
-          && (t == CatchFrame.frame()
-              || t == CatchFrame.compiledFrame()
-              || t == CatchFrame.compiledLazyFrame()
-              || t == CatchFrame.compiledLazyWideFrame())
-          && rs[tr - 1] == t) {
-        topCatchRsp = tr;
-        return;
+      if (t != null && tr > 0 && tr <= rsp && rs[tr - 1] == t) {
+        if (t == CatchFrame.frame()
+            || t == CatchFrame.compiledFrame()
+            || t == CatchFrame.compiledLazyFrame()
+            || t == CatchFrame.compiledLazyWideFrame()) {
+          topCatchRsp = tr;
+          return;
+        }
+        if (t == MaskFrame.frame() && top > 1) {
+          int dr = specialRsp[top - 2];
+          Info d = specialInfo[top - 2];
+          if (d != null
+              && dr > 0
+              && dr <= rsp
+              && rs[dr - 1] == d
+              && (d == CatchFrame.frame()
+                  || d == CatchFrame.compiledFrame()
+                  || d == CatchFrame.compiledLazyFrame()
+                  || d == CatchFrame.compiledLazyWideFrame())
+              && topUpdateRsp <= dr) {
+            topCatchRsp = dr;
+            return;
+          }
+        }
       }
     }
     topCatchRsp = Integer.MAX_VALUE;

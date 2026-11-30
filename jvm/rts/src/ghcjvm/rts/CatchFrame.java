@@ -749,9 +749,17 @@ public final class CatchFrame extends Code {
       return Integer.MIN_VALUE;
     }
     HsException raised = f.raised;
-    if (raised == null
-        || HsException.STM_RETRY.equals(raised.tag())
-        || HsException.STACK_OVERFLOW.equals(raised.tag())) {
+    if (raised == null) {
+      return Integer.MIN_VALUE;
+    }
+    // Slot-12: reference-first tag test (same verdict as the Wave 35A2 shape
+    // in Compiled.unwind): raises built by Fiber.raiseUser carry the interned
+    // USER constant, so the hot USER path skips both String.equals scans;
+    // foreign tags with an equal spelling still decline via equals.
+    String raisedTag = raised.tag();
+    if (raisedTag != HsException.USER
+        && (HsException.STM_RETRY.equals(raisedTag)
+            || HsException.STACK_OVERFLOW.equals(raisedTag))) {
       return Integer.MIN_VALUE;
     }
     // Wave 32D: direct package-private field reads (same package, same
@@ -1035,9 +1043,17 @@ public final class CatchFrame extends Code {
       return Integer.MIN_VALUE;
     }
     HsException raised = f.raised;
-    if (raised == null
-        || HsException.STM_RETRY.equals(raised.tag())
-        || HsException.STACK_OVERFLOW.equals(raised.tag())) {
+    if (raised == null) {
+      return Integer.MIN_VALUE;
+    }
+    // Slot-12: reference-first tag test (same verdict as the Wave 35A2 shape
+    // in Compiled.unwind): raises built by Fiber.raiseUser carry the interned
+    // USER constant, so the hot USER path skips both String.equals scans;
+    // foreign tags with an equal spelling still decline via equals.
+    String raisedTag = raised.tag();
+    if (raisedTag != HsException.USER
+        && (HsException.STM_RETRY.equals(raisedTag)
+            || HsException.STACK_OVERFLOW.equals(raisedTag))) {
       return Integer.MIN_VALUE;
     }
     int depth = f.committedR + f.rsp;
@@ -1315,9 +1331,17 @@ public final class CatchFrame extends Code {
       return Integer.MIN_VALUE;
     }
     HsException raised = f.raised;
-    if (raised == null
-        || HsException.STM_RETRY.equals(raised.tag())
-        || HsException.STACK_OVERFLOW.equals(raised.tag())) {
+    if (raised == null) {
+      return Integer.MIN_VALUE;
+    }
+    // Slot-12: reference-first tag test (same verdict as the Wave 35A2 shape
+    // in Compiled.unwind): raises built by Fiber.raiseUser carry the interned
+    // USER constant, so the hot USER path skips both String.equals scans;
+    // foreign tags with an equal spelling still decline via equals.
+    String raisedTag = raised.tag();
+    if (raisedTag != HsException.USER
+        && (HsException.STM_RETRY.equals(raisedTag)
+            || HsException.STACK_OVERFLOW.equals(raisedTag))) {
       return Integer.MIN_VALUE;
     }
     int depth = f.committedR + f.rsp;
@@ -1543,7 +1567,7 @@ public final class CatchFrame extends Code {
   private static boolean pushMaskRestoreIfUnmasked(Fiber f, int raiseMask) {
     if (raiseMask == Abi.UNMASKED && !f.topIsMaskFrame(raiseMask)) {
       f.pushW(raiseMask);
-      f.pushInfo(MaskFrame.frame());
+      f.pushMaskInfo();
       return true;
     }
     return false;
@@ -1747,7 +1771,7 @@ public final class CatchFrame extends Code {
       // entering the handler from UNMASKED (changing mask to MASKED_INTERRUPTIBLE).
     } else {
       f.pushW(raiseMask);
-      f.pushInfo(MaskFrame.frame());
+      f.pushMaskInfo();
     }
     f.mask = raiseMask == Abi.UNMASKED ? Abi.MASKED_INTERRUPTIBLE : raiseMask;
     f.r[0] = argument;
@@ -1805,7 +1829,7 @@ public final class CatchFrame extends Code {
       // entering the handler from UNMASKED (changing mask to MASKED_INTERRUPTIBLE).
     } else {
       f.pushW(raiseMask);
-      f.pushInfo(MaskFrame.frame());
+      f.pushMaskInfo();
     }
     f.mask = raiseMask == Abi.UNMASKED ? Abi.MASKED_INTERRUPTIBLE : raiseMask;
     // Exact enterWithRef image: captures in order, then the exception.
