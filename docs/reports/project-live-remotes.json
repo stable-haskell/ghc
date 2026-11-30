@@ -8,18 +8,18 @@
       "state": "idle"
     },
     {
-      "detail": "reachable, queue idle",
+      "detail": "angerman         56431   0.0  0.2 437033936  30352   ??  SN    8:41AM   0:04.38 /nix/store/p0fy6lv6h3f4sbax86n6mh08fpzw3",
       "eta": "",
       "host": "aarch64-darwin-3.lan",
       "progress_pct": null,
-      "state": "idle"
+      "state": "active"
     },
     {
-      "detail": "scripts/run_native_vs_jvm_bench.py --tier all --mode warm --opt O1 --jvm both --compiler all --native-ghc /nix/store/yvg",
+      "detail": "reachable, queue idle",
       "eta": "",
       "host": "aarch64-darwin-4.lan",
       "progress_pct": null,
-      "state": "active"
+      "state": "idle"
     },
     {
       "detail": "reachable, queue idle",
