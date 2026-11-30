@@ -593,6 +593,7 @@ def live_client_js() -> str:
         "if(m&&m.head)show(m.head);"
         "patchLive(m);"
         "if(m&&m.reload){"
+        "if(Date.now()<(window.__cockpitMuteReloadUntil||0)){return}"
         "if(isBusy()){window.__cockpitPendingReload=true;"
         'try{if(r){r.classList.add("has-update");'
         'r.title="Update ready \\u2014 click to reload"}}catch(e3){}}'
