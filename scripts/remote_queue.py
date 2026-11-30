@@ -483,10 +483,14 @@ def _wrap_remote_cmd(job: dict, state_file: str) -> str:
     """Remote shell: Nix-wrapped run, timeout, DONE trailer.
 
     The inner command runs inside ``nix develop --offline`` whenever the
-    checkout carries ``flake.nix`` and ``nix`` is on ``PATH`` — that shell
+    checkout carries ``flake.nix``, ``nix`` is on ``PATH``, and a bounded
+    ``nix develop --offline . -c true`` probe succeeds — that shell
     provides ``ghc``, ``javac``, ``java`` and ``python3`` from Nix so
     synced preset jobs never fail in seconds on a bare remote login
-    shell. Hosts without ``nix`` fall back to a bare ``bash -lc``.
+    shell. Hosts without a working offline devShell (e.g. no materialized
+    devShell / daemon write access, as on ``aarch64-darwin-5.lan`` where
+    ``nix develop`` fails with ``/nix/store/tmp-*: Permission denied``)
+    fall back to a bare ``bash -lc``.
     (See Note [Nix-wrapped remote execution (Lane 89)] in
     ``scripts/buildqueue.py``; the unified single queue in Lane 97
     funnels every remote job through this one wrapper.)
@@ -501,8 +505,18 @@ def _wrap_remote_cmd(job: dict, state_file: str) -> str:
         "/nix/store/*coreutils*/bin/timeout 2>/dev/null | head -n1); "
         f'if [ -n "$_TO" ]; then "$_TO" {timeout_s}s $_WRAP {shlex.quote(inner)}; '
         "else python3 -c \"import os,shutil,subprocess,sys\\n"
+        "def _nix_ok():\\n "
+        " try:\\n  "
+        "import shutil as _sh\\n  "
+        "if not (os.path.isfile('flake.nix') and _sh.which('nix')):\\n   "
+        "return False\\n  "
+        "r=subprocess.run(['nix','develop','--offline','.','-c','true'],"
+        "timeout=20,stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL)\\n  "
+        "return r.returncode==0\\n "
+        "except Exception:\\n  "
+        "return False\\n"
         "base=['bash','-lc',sys.argv[1]]\\n"
-        "if os.path.isfile('flake.nix') and shutil.which('nix'):\\n "
+        "if _nix_ok():\\n "
         "base=['nix','develop','--offline','.',"
         "'-c','bash','-lc',sys.argv[1]]\\ntry:\\n "
         "sys.exit(subprocess.call(base,timeout=int(sys.argv[2])))\\n"
@@ -517,6 +531,12 @@ def _wrap_remote_cmd(job: dict, state_file: str) -> str:
     # ``bash -lc``) while the inner command stays single-quoted, so preset
     # ``$(...)``/``${...}`` substitutions expand only in the inner Nix
     # shell, never in the outer login shell.
+    # Note [Non-Nix host fallback (darwin-5)]: ``_WRAP`` is chosen only
+    # after a bounded ``nix develop --offline . -c true`` probe (``timeout
+    # 15s`` when ``timeout`` exists, plain otherwise); a failing offline
+    # devShell entry falls back to ``bash -lc`` instead of failing every
+    # job with ``/nix/store/tmp-*: Permission denied``. The no-``timeout``
+    # python3 fallback mirrors the probe via ``_nix_ok()`` (20s).
     return (
         f"export PYTHONUNBUFFERED=1; "
         f'for _d in /private/tmp/jvm-ghc-pixel "$HOME/jvm-ghc-builder" '
@@ -526,7 +546,12 @@ def _wrap_remote_cmd(job: dict, state_file: str) -> str:
         f'/opt/homebrew/bin:/usr/local/bin:$PATH"; '
         f"{mkdir_stmt}"
         f'if [ -f flake.nix ] && command -v nix >/dev/null 2>&1; then '
+        f'if command -v timeout >/dev/null 2>&1; then '
+        f'timeout 15s nix develop --offline . -c true >/dev/null 2>&1 && '
+        f'_WRAP="nix develop --offline . -c bash -lc" || _WRAP="bash -lc"; '
+        f'elif nix develop --offline . -c true >/dev/null 2>&1; then '
         f'_WRAP="nix develop --offline . -c bash -lc"; '
+        f'else _WRAP="bash -lc"; fi; '
         f'else _WRAP="bash -lc"; fi; '
         f"{timeout_exec}; "
         f"rc=$?; echo REMOTE_QUEUE_DONE id={shlex.quote(str(job.get('id')))} "
