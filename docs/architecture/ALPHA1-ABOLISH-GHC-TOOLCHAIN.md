@@ -76,6 +76,19 @@ GNU targets use `YES`.
   `git apply --check` against a live checkout (the pinned GHC source tree)
   before upstream submission and rebase context as needed.
 
+## Native driver (zero-Python self-hosting)
+
+`native-hs/driver/toolchain/ToolchainDriver.hs` (`Main`, built as
+`alpha1-toolchain` by `check-alpha1-toolchain`) is the self-hosted
+counterpart of the oracle: `--list-targets` and `--emit-settings
+TRIPLE` resolve the same fixed rows from `PlatformToolchain` and render
+byte-identical settings text with no probing, no subprocess, and no
+Python at build or run time (`INV-COMP-006`). Downstream native
+consumers link the RTS-free `liblink.a` archive with the `ar`/`ranlib`
+words this driver reports for their triple. Triad:
+`tests/foundation/test_alpha1_toolchain_driver_triad.py`
+(`INV-QUAL-007`).
+
 ## Compatibility (`INV-COMP-003`)
 
 GHC source profile `stable-ghc-9.14`; settings schema 1 (`SCHEMA = 1` in the

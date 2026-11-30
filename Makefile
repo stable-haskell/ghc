@@ -46,7 +46,7 @@ check-aarch64-ncg: ## AArch64 NCG Slices 1-11: strict Haskell checks + Python + 
 	@$(PYTHON) -m unittest tests.foundation.test_aarch64_ncg_abi_triad tests.foundation.test_aarch64_ncg_slice2_triad tests.foundation.test_aarch64_ncg_slice3_triad tests.foundation.test_aarch64_ncg_slice4_triad tests.foundation.test_aarch64_ncg_slice5_triad tests.foundation.test_aarch64_ncg_slice6_triad tests.foundation.test_aarch64_ncg_slice7_triad tests.foundation.test_aarch64_ncg_slice8_triad tests.foundation.test_aarch64_ncg_slice9_triad tests.foundation.test_aarch64_ncg_slice10_triad tests.foundation.test_aarch64_ncg_slice11_triad -v
 
 .PHONY: check-alpha1-toolchain
-check-alpha1-toolchain: ## Alpha.1 toolchain-liblink: LibLink cc/clang + -Wall -Werror Haskell + patch applicability + triads + flag-sprawl
+check-alpha1-toolchain: ## Alpha.1 toolchain-liblink: LibLink cc/clang + -Wall -Werror Haskell + native toolchain driver + patch applicability + triads + flag-sprawl
 	@$(MAKE) -C native-hs/driver/liblink BUILD=$(BUILD_ROOT)/alpha1-liblink check
 	@mkdir -p "$(BUILD_ROOT)/alpha1-toolchain"
 	@if command -v clang >/dev/null 2>&1; then clang -O2 -Wall -Wextra -Werror -c native-hs/driver/liblink/LibLink.c -o "$(BUILD_ROOT)/alpha1-toolchain/LibLink.clang.o"; else echo "check-alpha1-toolchain: no clang on PATH (cc leg covers C compile)"; fi
@@ -55,7 +55,12 @@ check-alpha1-toolchain: ## Alpha.1 toolchain-liblink: LibLink cc/clang + -Wall -
 	if [ ! -x "$$GHC" ]; then GHC="ghc"; fi; \
 	OBJ="$(BUILD_ROOT)/alpha1-toolchain/hsobj"; mkdir -p "$$OBJ"; \
 	(cd native-hs/driver/timermanager && "$$GHC" --make -O1 -Wall -Werror -Wcompat -Wincomplete-uni-patterns -Wincomplete-record-updates -Widentities -Wredundant-constraints -Wmissing-export-lists -rtsopts -outputdir "$$OBJ/tm" -o "$(BUILD_ROOT)/alpha1-toolchain/TimerChurn" StrictTimeoutQueue.hs TimerChurn.hs); \
-	(cd native-hs/driver/toolchain && "$$GHC" --make -O1 -Wall -Werror -Wcompat -Wincomplete-uni-patterns -Wincomplete-record-updates -Widentities -Wredundant-constraints -Wmissing-export-lists -outputdir "$$OBJ/pt" PlatformToolchain.hs)
+	(cd native-hs/driver/toolchain && "$$GHC" --make -O1 -Wall -Werror -Wcompat -Wincomplete-uni-patterns -Wincomplete-record-updates -Widentities -Wredundant-constraints -Wmissing-export-lists -outputdir "$$OBJ/pt" PlatformToolchain.hs); \
+	(cd native-hs/driver/toolchain && "$$GHC" --make -O1 -Wall -Werror -Wcompat -Wincomplete-uni-patterns -Wincomplete-record-updates -Widentities -Wredundant-constraints -Wmissing-export-lists -outputdir "$$OBJ/td" -o "$(BUILD_ROOT)/alpha1-toolchain/alpha1-toolchain" ToolchainDriver.hs)
+	@set -eu; \
+	"$(BUILD_ROOT)/alpha1-toolchain/alpha1-toolchain" --list-targets > "$(BUILD_ROOT)/alpha1-toolchain/list-targets.native"; \
+	$(PYTHON) scripts/alpha1_toolchain_plan.py --list-targets > "$(BUILD_ROOT)/alpha1-toolchain/list-targets.python"; \
+	diff "$(BUILD_ROOT)/alpha1-toolchain/list-targets.python" "$(BUILD_ROOT)/alpha1-toolchain/list-targets.native"
 	@git apply --check -p1 patches/stable-ghc-alpha1/pr202-liblink-standalone.patch
 	@if [ -n "$${GHC_JVM_SRC:-}" ] && [ -f "$${GHC_JVM_SRC}/rts/linker/LoadNativeObjPosix.c" ]; then \
 	  for f in m4/fp_find_cxx_std_lib.m4 m4/ghc_toolchain.m4 hadrian/src/Rules/Generate.hs; do \
@@ -63,7 +68,7 @@ check-alpha1-toolchain: ## Alpha.1 toolchain-liblink: LibLink cc/clang + -Wall -
 	  done; \
 	  echo "check-alpha1-toolchain: pinned-tree abolish targets present"; \
 	else echo "check-alpha1-toolchain: GHC_JVM_SRC unset (synthetic pre-image legs in triad cover applicability)"; fi
-	@PINNED_GHC="$(PINNED_GHC)" $(PYTHON) -m unittest tests.foundation.test_alpha1_toolchain_triad tests.foundation.test_alpha1_liblink_timermanager_triad tests.foundation.test_alpha1_abolish_ghc_toolchain_triad -v
+	@PINNED_GHC="$(PINNED_GHC)" $(PYTHON) -m unittest tests.foundation.test_alpha1_toolchain_triad tests.foundation.test_alpha1_liblink_timermanager_triad tests.foundation.test_alpha1_liblink_archive_triad tests.foundation.test_alpha1_abolish_ghc_toolchain_triad tests.foundation.test_alpha1_toolchain_driver_triad -v
 	@$(PYTHON) scripts/audit_flag_sprawl.py --check
 
 archive-agent-logs: ## Archive sanitized jvm-ghc agent transcripts to Google Drive My Drive/jvm-ghc-agent-logs/
