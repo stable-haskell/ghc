@@ -464,6 +464,51 @@ final class ListOps {
   }
 
   /**
+   * TMC-tolerant cons read (Wave 34Q twin fix, slot5): true exactly for a
+   * canonical {@code (:)} cell whether the compiler emitted it as {@link
+   * Con.R2} or as a sealed {@link Con.TmcR2} twin (same constructor {@link
+   * Info}, same two-reference shape). Callers keep the {@code Con.R2} fast
+   * path via {@link #consHead}/{@link #consTail} (direct field reads) and
+   * fall back to {@code Con.ref(int)} for {@code TmcR2} twins. Anything
+   * else (including thunks, which must resolve through {@link
+   * #unwrapIndirection} first) answers {@code null} so the lane fails
+   * closed with {@link #NO_PROGRESS}.
+   */
+  static Con asConsAny(Object cell, Info infoCons) {
+    if (cell instanceof Con c
+        && c.info == infoCons
+        && (c instanceof Con.R2 || c instanceof Con.TmcR2)) {
+      return c;
+    }
+    return null;
+  }
+
+  /**
+   * Head of a cell proven by {@link #asConsAny}: direct {@code r0} read on
+   * the {@code Con.R2} fast path, {@code Con.ref(0)} for {@code TmcR2}
+   * twins.
+   */
+  static Object consHead(Con cons) {
+    if (cons instanceof Con.R2 r2) {
+      return r2.r0;
+    }
+    return cons.ref(0);
+  }
+
+  /**
+   * Tail of a cell proven by {@link #asConsAny}: direct {@code r1} read on
+   * the {@code Con.R2} fast path, {@code Con.ref(1)} for {@code TmcR2}
+   * twins (sealed spines only; the TMC link protocol publishes the whole
+   * spine before it escapes).
+   */
+  static Object consTail(Con cons) {
+    if (cons instanceof Con.R2 r2) {
+      return r2.r1;
+    }
+    return cons.ref(1);
+  }
+
+  /**
    * The {@code elem} dictionary proof: {@code dict} unwraps (indirections only) to a
    * constructor whose first field is exactly the canonical
    * {@code $fEqThreadId_$c==} method value — a bare, fully-unsaturated {@link Pap}
@@ -2476,11 +2521,11 @@ final class ListOps {
       if (cell == null) {
         return NO_PROGRESS;
       }
-      Con.R2 cons = asCons(cell, infoCons);
+      Con cons = asConsAny(cell, infoCons);
       if (cons == null) {
         return NO_PROGRESS;
       }
-      Object h = unwrapIndirection(cons.r0);
+      Object h = unwrapIndirection(consHead(cons));
       if (!(h instanceof Con.W1 w) || w.info != charInfo) {
         return NO_PROGRESS;
       }
@@ -2489,7 +2534,7 @@ final class ListOps {
         return NO_PROGRESS;
       }
       needleCps[i] = (int) cpL;
-      cur = cons.r1;
+      cur = consTail(cons);
     }
     Object needleEnd = unwrapIndirection(cur);
     if (needleEnd == null || !isNil(needleEnd, infoNil, nilCon)) {
@@ -2517,7 +2562,7 @@ final class ListOps {
       if (isNil(cell, infoNil, nilCon)) {
         break;
       }
-      Con.R2 cons = asCons(cell, infoCons);
+      Con cons = asConsAny(cell, infoCons);
       if (cons == null) {
         noteListOpsCooldownLong(f, scanned);
         return NO_PROGRESS;
@@ -2526,7 +2571,7 @@ final class ListOps {
         noteListOpsCooldownLong(f, scanned);
         return NO_PROGRESS;
       }
-      Object h = unwrapIndirection(cons.r0);
+      Object h = unwrapIndirection(consHead(cons));
       if (!(h instanceof Con.W1 w) || w.info != charInfo) {
         noteListOpsCooldownLong(f, scanned);
         return NO_PROGRESS;
@@ -2541,7 +2586,7 @@ final class ListOps {
       }
       if (scanned >= nextMatchAllowed && (int) cpL == needleCps[0]) {
         boolean matched = true;
-        Object afterMatch = cons.r1;
+        Object afterMatch = consTail(cons);
         for (int j = 1; j < needleLen; j++) {
           Object pCell = unwrapIndirection(afterMatch);
           if (pCell == null) {
@@ -2552,12 +2597,12 @@ final class ListOps {
             matched = false;
             break;
           }
-          Con.R2 pCons = asCons(pCell, infoCons);
+          Con pCons = asConsAny(pCell, infoCons);
           if (pCons == null) {
             noteListOpsCooldownLong(f, scanned + j);
             return NO_PROGRESS;
           }
-          Object ph = unwrapIndirection(pCons.r0);
+          Object ph = unwrapIndirection(consHead(pCons));
           if (!(ph instanceof Con.W1 pw) || pw.info != charInfo) {
             noteListOpsCooldownLong(f, scanned + j);
             return NO_PROGRESS;
@@ -2571,7 +2616,7 @@ final class ListOps {
             matched = false;
             break;
           }
-          afterMatch = pCons.r1;
+          afterMatch = consTail(pCons);
         }
         if (matched) {
           if (scanned + needleLen > MAX_REPLACE_SPINE) {
@@ -2591,12 +2636,12 @@ final class ListOps {
               if (isNil(rCell, infoNil, nilCon)) {
                 break;
               }
-              Con.R2 rCons = asCons(rCell, infoCons);
+              Con rCons = asConsAny(rCell, infoCons);
               if (rCons == null || rl == 4096) {
                 noteListOpsCooldownLong(f, scanned);
                 return NO_PROGRESS;
               }
-              Object rh = unwrapIndirection(rCons.r0);
+              Object rh = unwrapIndirection(consHead(rCons));
               if (!(rh instanceof Con.W1 rw) || rw.info != charInfo) {
                 noteListOpsCooldownLong(f, scanned);
                 return NO_PROGRESS;
@@ -2605,7 +2650,7 @@ final class ListOps {
                 rb = Arrays.copyOf(rb, rb.length * 2);
               }
               rb[rl++] = rw;
-              rCur = rCons.r1;
+              rCur = consTail(rCons);
             }
             replBoxes = rb;
             replLen = rl;
@@ -2617,7 +2662,7 @@ final class ListOps {
         }
       }
       scanned++;
-      cur = cons.r1;
+      cur = consTail(cons);
     }
     int n = scanned;
     if (matchCount == 0) {
@@ -2634,9 +2679,21 @@ final class ListOps {
     Con.W1[] prefixBoxes = new Con.W1[endLast];
     Object pCur = firstCons;
     for (int i = 0; i < endLast; i++) {
-      Con.R2 pCons = (Con.R2) unwrapIndirection(pCur);
-      prefixBoxes[i] = (Con.W1) unwrapIndirection(pCons.r0);
-      pCur = pCons.r1;
+      // Slot5 TMC fix: the R2 fast path reads direct fields; sealed TmcR2
+      // twins (same constructor Info) read through Con.ref(int). Any other
+      // shape fails closed exactly like the scan loop above.
+      Con pCons = asConsAny(unwrapIndirection(pCur), infoCons);
+      if (pCons == null) {
+        noteListOpsCooldownLong(f, scanned);
+        return NO_PROGRESS;
+      }
+      Object pHead = unwrapIndirection(consHead(pCons));
+      if (!(pHead instanceof Con.W1 pw) || pw.info != charInfo) {
+        noteListOpsCooldownLong(f, scanned);
+        return NO_PROGRESS;
+      }
+      prefixBoxes[i] = pw;
+      pCur = consTail(pCons);
     }
     int[] matchStarts = new int[matchCount];
     int mc = 0;
