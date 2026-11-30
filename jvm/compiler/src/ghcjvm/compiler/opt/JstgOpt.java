@@ -43,7 +43,7 @@ import java.util.Set;
  * {@code [char-builder-sink, peephole-licm, counted-array-loop,
  * stream-fold, peephole-licm, result-wrapped-tmc, constructor-specialize,
  * known-hof-specialize, demand-thunk-elision, staged-pap-complete,
- * closure-env-slim, lambda-lift]} plus
+ * enum-fold-fusion, closure-env-slim, lambda-lift]} plus
  * {@code grin-points-to-eval-devirt} (iso-w41-05, default-on since the
  * Round-2 promotion), the Wave 41 opt-in gate below when its system
  * property is set, and {@code forwarder-call-through} (always last, so
@@ -205,12 +205,19 @@ public final class JstgOpt {
       // (INV-QUAL-006: general-purpose, keyed only on binder keys, formal
       // counts, and expression shapes); -O0 ("none") still runs zero
       // passes.
+      // rem-p2-perf-sub2x: EnumFoldFusionPass ("enum-fold-fusion") runs in
+      // default AFTER StagedPapCompletePass and BEFORE ClosureEnvSlimPass,
+      // so fused counting loops land before capture slimming and lambda
+      // lifting. Default-on with no system-property gate (INV-QUAL-006:
+      // general-purpose, keyed only on binder keys, formal counts,
+      // representations, and expression shapes); -O0 ("none") still runs
+      // zero passes.
       List<JstgPass> passes = new ArrayList<>(List.of(new CharBuilderSinkPass(),
           new PeepholeLicmPass(), new CountedArrayLoopPass(), new StreamFoldFusionPass(),
           new PeepholeLicmPass(), new ResultWrappedTmcPass(),
           new ConstructorSpecializePass(), new KnownHofSpecializePass(),
           new DemandThunkElisionPass(), new StagedPapCompletePass(),
-          new ClosureEnvSlimPass(), new LambdaLiftPass()));
+          new EnumFoldFusionPass(), new ClosureEnvSlimPass(), new LambdaLiftPass()));
       if (GrinPointsToEvalDevirtPass.isEnabled()) {
         passes.add(new GrinPointsToEvalDevirtPass());
       }
@@ -243,6 +250,7 @@ public final class JstgOpt {
       case "known-hof-specialize" -> new KnownHofSpecializePass();
       case "demand-thunk-elision" -> new DemandThunkElisionPass();
       case "staged-pap-complete" -> new StagedPapCompletePass();
+      case "enum-fold-fusion" -> new EnumFoldFusionPass();
       case "closure-env-slim" -> new ClosureEnvSlimPass();
       case "lambda-lift" -> new LambdaLiftPass();
       case "grin-points-to-eval-devirt" -> new GrinPointsToEvalDevirtPass();
