@@ -1427,33 +1427,224 @@ public abstract sealed class Pap
     return out;
   }
 
+  /*
+   * Note [Slot-12 Flat Undersaturated Extension]
+   * ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+   * Slot-12 (multi-arg curried over/under-application): the undersaturated
+   * tails of {@link #applyWord}/{@link #applyRef}/{@link #applyVoid} used to
+   * materialize a grown lane array (plus a virtual lane copy, and for voids
+   * up to two arrays) only for {@link #adopt} to discard both when the
+   * result stays flat — every flat-to-flat curried step paid one or two
+   * stillborn allocations plus megamorphic copy dispatch. The three
+   * extend*Flat helpers below build those results field-to-field through
+   * the same {@code of*} factories (same validation, same canonical reps,
+   * same {@code info()}, same {@code arityLeft}, same flat-PAP kill-switch,
+   * same exotic/wide fallback to the general path), so the only observable
+   * difference is fewer nursery allocations. Shapes that would leave the
+   * flat envelope (third lane of a kind, exotic hand-built reps, {@link N},
+   * disabled flat PAPs) return null and ride the untouched general path.
+   * The helpers stay under C2 {@code FreqInlineSize} (325 B) so they inline
+   * into the single-argument tails.
+   */
+
+  /**
+   * Slot-12 flat word extension (see Note [Slot-12 Flat Undersaturated
+   * Extension]): {@code this} plus one word lane, field-to-field, or null
+   * when the result would leave the flat envelope. The caller passes the
+   * already-resolved entry and the outstanding arity; behavior (validation,
+   * reps, descriptor, kill-switch) matches the {@link #adopt} path exactly.
+   */
+  private Pap extendWordFlat(long w, int left, Info eff) {
+    if (!isFlatPapEnabled()) {
+      return null;
+    }
+    switch (shapeTag) {
+      case TAG_C0:
+        return ofW1(info(), eff, w, canonicalReps(0, 1), left);
+      case TAG_W1:
+        return ofW2(info(), eff, ((W1) this).w0, w, canonicalReps(0, 2), left);
+      case TAG_R1: {
+        Object r0 = ((R1) this).r0;
+        return ofW1R1(info(), eff, w, r0, canonicalReps(0b01, 2), left);
+      }
+      case TAG_R2: {
+        R2 p = (R2) this;
+        return ofW1R2(info(), eff, w, p.r0, p.r1, canonicalReps(0b011, 3), left);
+      }
+      case TAG_W1R1: {
+        W1R1 p = (W1R1) this;
+        int pm = repsMaskOrNegative(p.reps);
+        if (pm < 0) {
+          return null;
+        }
+        return ofW2R1(info(), eff, p.w0, w, p.r0, canonicalReps(pm, 3), left);
+      }
+      case TAG_W1R2: {
+        W1R2 p = (W1R2) this;
+        int pm = repsMaskOrNegative(p.reps);
+        if (pm < 0) {
+          return null;
+        }
+        return ofW2R2(info(), eff, p.w0, w, p.r0, p.r1, canonicalReps(pm, 4), left);
+      }
+      default:
+        return null;
+    }
+  }
+
+  /**
+   * Slot-12 flat reference extension (see Note [Slot-12 Flat Undersaturated
+   * Extension]): mirror of {@link #extendWordFlat} for one reference lane.
+   */
+  private Pap extendRefFlat(Object r, int left, Info eff) {
+    if (!isFlatPapEnabled()) {
+      return null;
+    }
+    switch (shapeTag) {
+      case TAG_C0:
+        return ofR1(info(), eff, r, canonicalReps(1, 1), left);
+      case TAG_R1: {
+        Object r0 = ((R1) this).r0;
+        return ofR2(info(), eff, r0, r, canonicalReps(0b11, 2), left);
+      }
+      case TAG_W1:
+        return ofW1R1(info(), eff, ((W1) this).w0, r, canonicalReps(0b10, 2), left);
+      case TAG_W2: {
+        W2 p = (W2) this;
+        return ofW2R1(info(), eff, p.w0, p.w1, r, canonicalReps(0b100, 3), left);
+      }
+      case TAG_W1R1: {
+        W1R1 p = (W1R1) this;
+        int pm = repsMaskOrNegative(p.reps);
+        if (pm < 0) {
+          return null;
+        }
+        return ofW1R2(info(), eff, p.w0, p.r0, r, canonicalReps(pm | (1 << 2), 3), left);
+      }
+      case TAG_W2R1: {
+        W2R1 p = (W2R1) this;
+        int pm = repsMaskOrNegative(p.reps);
+        if (pm < 0) {
+          return null;
+        }
+        return ofW2R2(info(), eff, p.w0, p.w1, p.r0, r, canonicalReps(pm | (1 << 3), 4), left);
+      }
+      default:
+        return null;
+    }
+  }
+
+  /**
+   * Slot-12 flat void extension (see Note [Slot-12 Flat Undersaturated
+   * Extension]): a void actual consumes no lane, so the result is the same
+   * flat shape with one less outstanding formal, rebuilt field-to-field
+   * with the shared reps instance. Hand-built shapes with a malformed reps
+   * vector return null so the general path reports exactly as before.
+   */
+  private Pap extendVoidFlat(int left, Info eff) {
+    if (!isFlatPapEnabled()) {
+      return null;
+    }
+    switch (shapeTag) {
+      case TAG_C0:
+        return of0(info(), eff, left);
+      case TAG_W1:
+        return ofW1(info(), eff, ((W1) this).w0, canonicalReps(0, 1), left);
+      case TAG_W2: {
+        W2 p = (W2) this;
+        return ofW2(info(), eff, p.w0, p.w1, canonicalReps(0, 2), left);
+      }
+      case TAG_R1:
+        return ofR1(info(), eff, ((R1) this).r0, canonicalReps(1, 1), left);
+      case TAG_R2: {
+        R2 p = (R2) this;
+        return ofR2(info(), eff, p.r0, p.r1, canonicalReps(0b11, 2), left);
+      }
+      default:
+        return extendVoidFlatMixed(left, eff);
+    }
+  }
+
+  /**
+   * Slot-12 cold mixed-lane arm of {@link #extendVoidFlat} (see Note [Slot-12
+   * Flat Undersaturated Extension]): the four mixed flat shapes ride out of
+   * line so the hot pure-shape table above stays under C2 {@code
+   * FreqInlineSize} and inlines into {@link #applyVoid}. Same field-to-field
+   * contract, same malformed-reps fallback to the general path.
+   */
+  private Pap extendVoidFlatMixed(int left, Info eff) {
+    switch (shapeTag) {
+      case TAG_W1R1: {
+        W1R1 p = (W1R1) this;
+        if (p.reps == null || p.reps.length != 2) {
+          return null;
+        }
+        return ofW1R1(info(), eff, p.w0, p.r0, p.reps, left);
+      }
+      case TAG_W1R2: {
+        W1R2 p = (W1R2) this;
+        if (p.reps == null || p.reps.length != 3) {
+          return null;
+        }
+        return ofW1R2(info(), eff, p.w0, p.r0, p.r1, p.reps, left);
+      }
+      case TAG_W2R1: {
+        W2R1 p = (W2R1) this;
+        if (p.reps == null || p.reps.length != 3) {
+          return null;
+        }
+        return ofW2R1(info(), eff, p.w0, p.w1, p.r0, p.reps, left);
+      }
+      case TAG_W2R2: {
+        W2R2 p = (W2R2) this;
+        if (p.reps == null || p.reps.length != 4) {
+          return null;
+        }
+        return ofW2R2(info(), eff, p.w0, p.w1, p.r0, p.r1, p.reps, left);
+      }
+      default:
+        return null;
+    }
+  }
+
   /**
    * Capture one more word argument. When {@link #arityLeft} becomes 0, returns
    * a {@link Saturated} package; otherwise returns a new PAP.
    *
-   * <p>Reads go through the subclass accessors so flat sources extend
-   * correctly. Undersaturated results go through {@link #adopt}: lane-only
-   * captures that fit a flat shape stay flat, wider or exotic captures land
-   * in array-backed ({@link N}).
+   * <p>Flat-to-flat undersaturated steps build field-to-field (see Note
+   * [Slot-12 Flat Undersaturated Extension]); wider or exotic captures ride
+   * the general {@link #adopt} path below: lane-only captures that fit a
+   * flat shape stay flat, wider or exotic captures land in array-backed
+   * ({@link N}).
    */
   public Object applyWord(long w) {
     if (arityLeft <= 0) {
       throw new IllegalStateException("PAP is already saturated");
     }
-    int nw = wordCount();
-    long[] grown = new long[nw + 1];
-    copyWordsInto(grown, 0);
-    grown[nw] = w;
     int left = arityLeft - 1;
-    // The reference lane is immutable and unchanged by a word apply: share
-    // it instead of cloning (post-seal PAP payloads are never mutated).
-    Object[] keepRefs = snapshotRefs();
     // Wave 34AJ: resolve once so the saturated package and the extended Pap
     // both carry the real entry after its wave materializes.
     Info eff = resolvedFun();
     if (left == 0) {
-      return new Saturated(eff, grown, keepRefs);
+      int nw = wordCount();
+      long[] grown = new long[nw + 1];
+      copyWordsInto(grown, 0);
+      grown[nw] = w;
+      // The reference lane is immutable and unchanged by a word apply: share
+      // it instead of cloning (post-seal PAP payloads are never mutated).
+      return new Saturated(eff, grown, snapshotRefs());
     }
+    Pap flat = extendWordFlat(w, left, eff);
+    if (flat != null) {
+      return flat;
+    }
+    int nw = wordCount();
+    long[] grown = new long[nw + 1];
+    copyWordsInto(grown, 0);
+    grown[nw] = w;
+    // The reference lane is immutable and unchanged by a word apply: share
+    // it instead of cloning (post-seal PAP payloads are never mutated).
+    Object[] keepRefs = snapshotRefs();
     // W10-2: lane-only prefixes reuse the canonical layout (zero byte[]
     // allocation for total <= 8); exotic external prefixes copy verbatim.
     byte[] nr = concatReps(argReps(), 0, 1);
@@ -1468,19 +1659,31 @@ public abstract sealed class Pap
     if (arityLeft <= 0) {
       throw new IllegalStateException("PAP is already saturated");
     }
+    int left = arityLeft - 1;
+    // The word lane is immutable and unchanged by a reference apply: share
+    // it instead of cloning (post-seal PAP payloads are never mutated).
+    // Wave 34AJ: resolve once (see applyWord).
+    Info eff = resolvedFun();
+    if (left == 0) {
+      long[] keepWords = snapshotWords();
+      int nr = refCount();
+      Object[] grown = new Object[nr + 1];
+      copyRefsInto(grown, 0);
+      grown[nr] = r;
+      return new Saturated(eff, keepWords, grown);
+    }
+    // Slot-12: flat-to-flat steps build field-to-field (see Note [Slot-12
+    // Flat Undersaturated Extension]); wider or exotic captures ride the
+    // general adopt path below.
+    Pap flat = extendRefFlat(r, left, eff);
+    if (flat != null) {
+      return flat;
+    }
+    long[] keepWords = snapshotWords();
     int nr = refCount();
     Object[] grown = new Object[nr + 1];
     copyRefsInto(grown, 0);
     grown[nr] = r;
-    int left = arityLeft - 1;
-    // The word lane is immutable and unchanged by a reference apply: share
-    // it instead of cloning (post-seal PAP payloads are never mutated).
-    long[] keepWords = snapshotWords();
-    // Wave 34AJ: resolve once (see applyWord).
-    Info eff = resolvedFun();
-    if (left == 0) {
-      return new Saturated(eff, keepWords, grown);
-    }
     // W10-2: see applyWord for the canonical-layout sharing.
     byte[] nreps = concatReps(argReps(), 1, 1);
     return adopt(info(), eff, keepWords, grown, nreps, left);
@@ -1496,16 +1699,26 @@ public abstract sealed class Pap
       throw new IllegalStateException("PAP is already saturated");
     }
     int left = arityLeft - 1;
+    // Wave 34AJ: resolve once (see applyWord).
+    Info eff = resolvedFun();
+    if (left == 0) {
+      // A void apply changes no payload lane: share every array instead of
+      // cloning (post-seal PAP payloads are never mutated). Flat sources
+      // materialize (no backing array exists); empty lanes share the singleton.
+      return new Saturated(eff, snapshotWords(), snapshotRefs());
+    }
+    // Slot-12: flat voids rebuild the same shape field-to-field (see Note
+    // [Slot-12 Flat Undersaturated Extension]) instead of materializing
+    // lane arrays the general path then discards.
+    Pap flat = extendVoidFlat(left, eff);
+    if (flat != null) {
+      return flat;
+    }
     // A void apply changes no payload lane: share every array instead of
     // cloning (post-seal PAP payloads are never mutated). Flat sources
     // materialize (no backing array exists); empty lanes share the singleton.
     long[] keepWords = snapshotWords();
     Object[] keepRefs = snapshotRefs();
-    // Wave 34AJ: resolve once (see applyWord).
-    Info eff = resolvedFun();
-    if (left == 0) {
-      return new Saturated(eff, keepWords, keepRefs);
-    }
     byte[] sharedReps = argReps().length == 0 ? EMPTY_REPS : argReps();
     return adopt(info(), eff, keepWords, keepRefs, sharedReps, left);
   }
