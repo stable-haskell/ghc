@@ -31,6 +31,7 @@ ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "scripts"))
 
 import run_flagship_real_builds as R  # noqa: E402
+import ghc_jvm as G  # noqa: E402
 
 
 def _has_toolchain() -> bool:
@@ -973,6 +974,303 @@ class TestRealBuildsReceiptRunTriad(unittest.TestCase):
             self.assertEqual(rec["kind"], "missing")
             self.assertIn(str(empty), rec["checked"])
             self.assertFalse(rec["nix_pin"])
+
+
+class TestCabalBuildInfoTriad(unittest.TestCase):
+    """``+`` / ``-`` / regression for general ``.cabal`` build-info.
+
+    ``+`` legs: real alex/happy-shaped stanza text parses to the
+    exact forwarded flags, units resolve under ``hs-source-dirs``,
+    ``ghc-pkg`` resolves beside a Setup-capable GHC, and the
+    ``ghc_jvm.py build`` parser forwards ``-X`` flags while refusing
+    unknown ones.
+
+    ``-`` legs: malformed extension names, unforwardable
+    ``ghc-options`` / ``cpp-options`` tokens, unresolvable units,
+    and component mismatches all fail closed
+    (``refused``/``missing``/``None``), never guessed.
+
+    Regression legs pin this slice's reported defects: the
+    ``alex``/``temurin-jar`` ``CharSet.hs`` ``pattern (:|)`` failure
+    (extensions never reached the JVM frontend), ``./Setup
+    configure`` without ``--with-ghc-pkg``, and the BSD-``sed``
+    suite ``PATH``.
+    """
+
+    ALEX_CABAL = """\
+cabal-version: 1.18
+name: alex
+version: 3.5.4.0
+build-type: Simple
+
+executable alex
+  hs-source-dirs: src
+  main-is: Main.hs
+  default-language: Haskell2010
+  default-extensions:
+    DeriveFunctor
+    PatternSynonyms
+    ScopedTypeVariables
+    TupleSections
+  other-extensions:
+    CPP
+    FlexibleContexts
+  ghc-options: -Wall -Wcompat -rtsopts
+  other-modules:
+    AbsSyn
+    CharSet
+    Paths_alex
+
+test-suite tests
+  type: exitcode-stdio-1.0
+  main-is: test.hs
+  ghc-options: -threaded
+  default-language: Haskell2010
+"""
+
+    def _alex_fields(self) -> dict[str, str]:
+        top, stanzas = R.parse_cabal_stanzas(self.ALEX_CABAL)
+        self.assertEqual(top.get("name"), "alex")
+        self.assertEqual(top.get("version"), "3.5.4.0")
+        selected = R.select_cabal_component(stanzas, "Main")
+        self.assertIsNotNone(selected)
+        assert selected is not None
+        header, fields = selected
+        self.assertEqual(header, "executable alex")
+        return fields
+
+    def test_component_flags_forward_alex_extensions(self) -> None:
+        """Positive: the exact alex flag set forwards, refused stays empty."""
+        flags, refused = R.cabal_component_flags(self._alex_fields())
+        self.assertEqual(refused, [])
+        for flag in ("-XHaskell2010", "-XDeriveFunctor", "-XPatternSynonyms",
+                     "-XScopedTypeVariables", "-XTupleSections",
+                     "-XCPP", "-XFlexibleContexts",
+                     "-Wall", "-Wcompat", "-rtsopts"):
+            self.assertIn(flag, flags)
+        # The test-suite's ``-threaded`` must not leak into the exe build.
+        self.assertNotIn("-threaded", flags)
+
+    def test_default_language_unknown_refused(self) -> None:
+        """Negative: an unknown language never reaches a compiler argv."""
+        flags, refused = R.cabal_component_flags(
+            {"default-language": "GHC2099"})
+        self.assertEqual(flags, [])
+        self.assertEqual(refused, ["GHC2099"])
+        flags, refused = R.cabal_component_flags(
+            {"default-language": "-XHaskell2010"})
+        self.assertEqual(flags, [])
+        self.assertEqual(refused, ["-XHaskell2010"])
+
+    def test_component_units_resolve_with_paths_autogen(self) -> None:
+        """Positive: unit closure resolves; ``Paths_alex`` is separable."""
+        with tempfile.TemporaryDirectory() as tmp:
+            src = Path(tmp) / "pkg-1.0" / "src"
+            src.mkdir(parents=True)
+            (src / "Main.hs").write_text(
+                "module Main where\nimport Paths_alex (version)\n"
+                "main :: IO ()\nmain = print version\n",
+                encoding="utf-8")
+            (src / "AbsSyn.hs").write_text(
+                "module AbsSyn where\n", encoding="utf-8")
+            (src / "CharSet.hs").write_text(
+                "module CharSet where\n"
+                "import Data.List.NonEmpty (pattern (:|))\n",
+                encoding="utf-8")
+            units, missing = R.cabal_component_units(
+                Path(tmp) / "pkg-1.0", self._alex_fields())
+            self.assertEqual(missing, ["Paths_alex"])
+            self.assertEqual(
+                sorted(u.name for u in units),
+                ["AbsSyn.hs", "CharSet.hs", "Main.hs"])
+            self.assertEqual(
+                [u.name for u in R.units_importing(
+                    units, "Paths_alex")],
+                ["Main.hs"])
+            stub = R.synthesize_paths_module("alex", "3.5.4.0")
+            self.assertIn("module Paths_alex", stub)
+            self.assertIn("versionBranch = [3, 5, 4, 0]", stub)
+            self.assertIn("getDataFileName", stub)
+
+    def test_ghc_pkg_resolution(self) -> None:
+        """Positive: ``ghc-pkg`` resolves beside its compiler only."""
+        with tempfile.TemporaryDirectory() as tmp:
+            bindir = Path(tmp) / "bin"
+            bindir.mkdir()
+            ghc = bindir / "ghc"
+            ghc.write_text("#!/bin/sh\n", encoding="utf-8")
+            self.assertIsNone(R.ghc_pkg_for_compiler(str(ghc)))
+            argv = R.setup_configure_argv(str(ghc), Path(tmp) / "prefix")
+            self.assertIn("--with-compiler=" + str(ghc), argv)
+            self.assertIn("--user", argv)
+            self.assertNotIn("--with-ghc-pkg", " ".join(argv))
+            pkg = bindir / "ghc-pkg"
+            pkg.write_text("#!/bin/sh\n", encoding="utf-8")
+            self.assertEqual(R.ghc_pkg_for_compiler(str(ghc)), pkg)
+            argv = R.setup_configure_argv(str(ghc), Path(tmp) / "prefix")
+            self.assertIn("--with-ghc-pkg=" + str(pkg), argv)
+
+    def test_ghc_pkg_versioned_fallback(self) -> None:
+        """Positive: a ``ghc-pkg-<ver>`` spelling is accepted generally."""
+        with tempfile.TemporaryDirectory() as tmp:
+            bindir = Path(tmp) / "bin"
+            bindir.mkdir()
+            ghc = bindir / "ghc"
+            ghc.write_text("#!/bin/sh\n", encoding="utf-8")
+            (bindir / "ghc-pkg-9.14.1").write_text("#!/bin/sh\n",
+                                                  encoding="utf-8")
+            found = R.ghc_pkg_for_compiler(str(ghc))
+            self.assertIsNotNone(found)
+            assert found is not None
+            self.assertTrue(found.name.startswith("ghc-pkg"))
+
+    def test_build_parser_forwards_X_flags(self) -> None:
+        """Positive: ``build`` forwards ``-X``/``-W``/``-rtsopts``."""
+        args = G.parse_build_argv(
+            ["build", "--io", "--out", "o", "--entry", "Main.main",
+             "-XPatternSynonyms", "-XExplicitNamespaces",
+             "-Wall", "-Wcompat", "-rtsopts", "A.hs", "B.hs"])
+        self.assertEqual(args.modules, ["A.hs", "B.hs"])
+        self.assertEqual(args.opt, "-O0")
+        for flag in ("-XPatternSynonyms", "-XExplicitNamespaces",
+                     "-Wall", "-Wcompat", "-rtsopts"):
+            self.assertIn(flag, args.extra_frontend_args)
+
+    def test_build_parser_refuses_unknown_flag(self) -> None:
+        """Negative: an unknown dash-led token fails closed with exit 2."""
+        with self.assertRaises(SystemExit) as ctx:
+            G.parse_build_argv(
+                ["build", "--out", "o", "--entry", "Main.main",
+                 "--frobnicate", "A.hs"])
+        self.assertEqual(ctx.exception.code, 2)
+
+    def test_malformed_extensions_refused(self) -> None:
+        """Negative: non-identifier extension names never reach an argv."""
+        flags, refused = R.cabal_component_flags(
+            {"default-extensions": "PatternSynonyms -XFoo Foo-Bar A;B"})
+        self.assertEqual(flags, ["-XPatternSynonyms"])
+        self.assertEqual(refused, ["-XFoo", "Foo-Bar", "A;B"])
+
+    def test_unforwardable_options_refused(self) -> None:
+        """Negative: value-taking/dash-led options fail closed, not dropped."""
+        flags, refused = R.cabal_component_flags(
+            {"ghc-options": "-Wall --make -package base -main-is Foo",
+             "cpp-options": "-DVERSION=1 -optP-foo"})
+        self.assertEqual(flags, ["-Wall", "-DVERSION=1"])
+        for tok in ("--make", "-package", "-main-is", "-optP-foo"):
+            self.assertIn(tok, refused)
+
+    def test_unresolvable_unit_fails_closed(self) -> None:
+        """Negative: a missing non-autogen module is reported, not guessed."""
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp) / "pkg-1.0"
+            src = root / "src"
+            src.mkdir(parents=True)
+            (src / "Main.hs").write_text("module Main where\n",
+                                        encoding="utf-8")
+            units, missing = R.cabal_component_units(
+                root, {"hs-source-dirs": "src", "main-is": "Main.hs",
+                       "other-modules": "Nope.Missing Paths_pkg"})
+            self.assertEqual(sorted(u.name for u in units), ["Main.hs"])
+            self.assertIn("Nope.Missing", missing)
+            # ``Paths_pkg`` stays separable so the caller can decide
+            # the autogen case; anything else is a hard missing.
+            self.assertIn("Paths_pkg", missing)
+
+    def test_component_mismatch_selects_none(self) -> None:
+        """Negative: no matching ``main-is`` means no component, no guess."""
+        _, stanzas = R.parse_cabal_stanzas(
+            "name: x\nversion: 1\n\nexecutable other\n  main-is: Other.hs\n")
+        self.assertIsNone(R.select_cabal_component(stanzas, "Main"))
+        _, stanzas = R.parse_cabal_stanzas("name: x\nversion: 1\n")
+        self.assertIsNone(R.select_cabal_component(stanzas, "Main"))
+
+    def test_paths_stub_names_dashed_packages(self) -> None:
+        """Positive: dashes in the package name become underscores."""
+        self.assertEqual(R.paths_module_name("my-pkg"), "Paths_my_pkg")
+        stub = R.synthesize_paths_module("my-pkg", "1.0")
+        self.assertIn("module Paths_my_pkg", stub)
+
+    def test_gnu_sed_discovery_honest(self) -> None:
+        """Positive-or-absent: GNU sed resolves to a real dir or ``None``."""
+        found = R.find_gnu_sed()
+        if found is not None:
+            self.assertTrue(found.is_dir(), msg=str(found))
+            proc = R._run_child([str(found / "sed"), "--version"],
+                                cwd=Path("."), timeout=60.0)
+            self.assertIn(b"GNU", proc.stdout)
+
+    def test_suite_env_keeps_ghc_order_with_gnu_sed(self) -> None:
+        """Regression: the GNU-sed repair never reorders the tool bindirs."""
+        from pathlib import Path as _P
+        env = R._suite_env_for_test(
+            "happy", _P("/tmp/w/install/happy"),
+            "/nix/store/x-ghc/bin/ghc",
+            _P("/nix/store/x-ghc/bin"), "/usr/bin:/bin")
+        parts = env["PATH"].split(":")
+        self.assertEqual(parts[0], "/tmp/w/install")
+        self.assertEqual(parts[1], "/nix/store/x-ghc/bin")
+        self.assertIn("/usr/bin:/bin", env["PATH"])
+        self.assertEqual(len(parts), len(set(parts)))
+
+    def test_alex_charsat_regression_flag_present(self) -> None:
+        """Regression: the exact ``temurin-jar`` failure is now forwarded.
+
+        ``CharSet.hs:45:48: parse error on input ':|'`` happened
+        because no ``-XPatternSynonyms`` ever reached the JVM
+        frontend. The cabal stanza that ships that import must yield
+        exactly that flag for the ``build`` driver.
+        """
+        flags, refused = R.cabal_component_flags(self._alex_fields())
+        self.assertEqual(refused, [])
+        self.assertIn("-XPatternSynonyms", flags)
+        args = G.parse_build_argv(
+            ["build", "--io", "--out", "o", "--entry", "Main.main"]
+            + flags + ["Main.hs"])
+        self.assertIn("-XPatternSynonyms", args.extra_frontend_args)
+
+    def test_alex_rangedset_regression_language_present(self) -> None:
+        """Regression: the second ``temurin-jar`` failure is now forwarded.
+
+        Past ``CharSet``, the JVM frontend stopped at
+        ``RangedSet.hs:44:9: [GHC-87429] Illegal datatype context``
+        because no ``default-language`` ever reached it: the frontend
+        defaulted to GHC2021 while the package declares Haskell2010
+        (which still permits datatype contexts). The cabal stanza
+        must yield ``-XHaskell2010`` and the ``build`` driver must
+        forward it to the frontend.
+        """
+        flags, refused = R.cabal_component_flags(self._alex_fields())
+        self.assertEqual(refused, [])
+        self.assertIn("-XHaskell2010", flags)
+        args = G.parse_build_argv(
+            ["build", "--io", "--out", "o", "--entry", "Main.main"]
+            + flags + ["Main.hs"])
+        self.assertIn("-XHaskell2010", args.extra_frontend_args)
+
+    def test_configure_argv_pins_ghc_pkg_for_setup_capable_ghc(self) -> None:
+        """Regression: ``./Setup configure`` pins ``--with-ghc-pkg``.
+
+        The oracle bindir ships ``ghc`` only (no ``ghc-pkg`` beside
+        it), so its argv must NOT name one; a Setup-capable GHC must
+        get the explicit pin instead of inheriting one from ``PATH``.
+        """
+        oracle = R.find_oracle()
+        if oracle is not None:
+            self.assertIsNone(R.ghc_pkg_for_compiler(str(oracle)))
+            argv = " ".join(R.setup_configure_argv(
+                str(oracle), Path("/tmp/prefix")))
+            self.assertNotIn("--with-ghc-pkg", argv)
+        full = R.find_full_ghc()
+        if full is None:
+            self.skipTest("no Setup-capable stock GHC on this host")
+        pkg = R.ghc_pkg_for_compiler(str(full))
+        self.assertIsNotNone(pkg)
+        self.assertTrue(
+            (full.parent / "ghc-pkg").exists() or
+            str(pkg).startswith(str(full.parent)))
+        argv = R.setup_configure_argv(str(full), Path("/tmp/prefix"))
+        self.assertIn("--with-ghc-pkg=" + str(pkg), argv)
 
 
 if __name__ == "__main__":

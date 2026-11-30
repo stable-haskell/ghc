@@ -248,16 +248,23 @@ def _suite_env_for_test(app: str, exe: Path | None, compiler: str,
     only survives via its ``../dist/build/alex/alex`` fallback).
     The composed ``PATH`` therefore leads with the newly built binary
     directory, then the compiler bindir (``ghc``/``ghc-pkg``
-    discovery), then the inherited ``PATH`` (Nix ``make`` and system
-    tools). ``HAPPY``/``ALEX`` pin the exact binary the Makefiles
-    must invoke, and ``HC`` pins the suite's GHC to the build
-    compiler. ``TEST_SUITE_ENV`` (``MAKEFLAGS``, never ``GHCRTS``) is
-    preserved verbatim.
+    discovery), then a GNU ``sed`` bindir when one is realized on the
+    host (upstream suites use GNU-``sed`` spellings that macOS
+    ``/usr/bin/sed`` refuses with ``invalid command code``; this is a
+    toolchain-environment repair, never an edit to upstream tests),
+    then the inherited ``PATH`` (Nix ``make`` and system tools).
+    ``HAPPY``/``ALEX`` pin the exact binary the Makefiles must
+    invoke, and ``HC`` pins the suite's GHC to the build compiler.
+    ``TEST_SUITE_ENV`` (``MAKEFLAGS``, never ``GHCRTS``) is preserved
+    verbatim.
     """
     parts = []
     if exe is not None:
         parts.append(str(exe.parent))
     parts.append(str(comp_parent))
+    gnu_sed = find_gnu_sed()
+    if gnu_sed is not None and str(gnu_sed) not in parts:
+        parts.append(str(gnu_sed))
     parts.append(old_path)
     env = dict(TEST_SUITE_ENV)
     env["PATH"] = ":".join(parts)
@@ -283,6 +290,359 @@ def _check_suite_tools(suite_path: str) -> list[str]:
         if shutil.which(tool, path=suite_path) is None:
             missing.append(tool)
     return missing
+
+
+def find_gnu_sed() -> Path | None:
+    """Locate a GNU ``sed`` bindir for upstream suite drivers.
+
+    Upstream suites (observed: ``happy`` ``tests/Makefile``
+    ``check.error001.y``) use GNU-``sed`` in-place/filter spellings
+    that BSD ``sed`` (macOS ``/usr/bin/sed``) refuses with
+    ``invalid command code``. ``gsed`` on ``PATH`` wins; otherwise the
+    first realized ``/nix/store/*gnused*/bin/sed`` whose
+    ``--version`` names GNU. ``None`` when no GNU sed exists (the
+    caller proceeds without it; a suite that needs GNU spellings
+    then fails closed with its real output, never a silent skip).
+    """
+    gsed = shutil.which("gsed")
+    if gsed:
+        return Path(gsed).parent
+    for cand in sorted(glob.glob("/nix/store/*gnused*/bin/sed")):
+        try:
+            proc = subprocess.run(
+                [cand, "--version"], capture_output=True, timeout=30)
+        except (OSError, subprocess.TimeoutExpired):
+            continue
+        if proc.returncode == 0 and b"GNU" in (proc.stdout or b""):
+            return Path(cand).parent
+    return None
+
+
+def ghc_pkg_for_compiler(compiler: str | Path) -> Path | None:
+    """Resolve ``ghc-pkg`` beside ``compiler`` (general, no app names).
+
+    ``./Setup configure`` (Cabal ``Distribution.Simple``) requires
+    ``ghc-pkg``; the pinned oracle bindirs ship ``ghc`` only, while
+    full GHC bindirs ship both. Returns ``<bindir>/ghc-pkg`` when it
+    exists, else the first ``<bindir>/ghc-pkg-*`` versioned spelling,
+    else ``None`` (the caller configures without ``--with-ghc-pkg``
+    and records the absence in the receipt instead of guessing).
+    """
+    bindir = Path(compiler).parent
+    plain = bindir / "ghc-pkg"
+    if plain.exists():
+        return plain
+    versioned = sorted(bindir.glob("ghc-pkg-*"))
+    return versioned[0] if versioned else None
+
+
+def setup_configure_argv(compiler: str, prefix: Path) -> list[str]:
+    """The general ``./Setup configure`` argv for one compiler.
+
+    Always ``--user`` (the global package db may live in a read-only
+    ``/nix/store``) with an explicit ``--with-compiler``; appends
+    ``--with-ghc-pkg=...`` exactly when ``ghc_pkg_for_compiler``
+    resolves one beside the compiler, so a Setup-capable toolchain
+    is pinned explicitly while a ``ghc``-only bindir (e.g. the probe
+    oracle) is reported by Cabal itself instead of inheriting a
+    ``ghc-pkg`` from an unrelated toolchain on ``PATH``.
+    """
+    argv = ["./Setup", "configure", "--user", f"--prefix={prefix}",
+            "--with-compiler=" + compiler, "--enable-tests"]
+    ghc_pkg = ghc_pkg_for_compiler(compiler)
+    if ghc_pkg is not None:
+        argv.append("--with-ghc-pkg=" + str(ghc_pkg))
+    return argv
+
+
+# ---------------------------------------------------------------------------
+# General `.cabal` build-info extraction (zero app-name special-casing)
+# ---------------------------------------------------------------------------
+#
+# Note [Cabal build-info, not guessed flags]: the JVM backend compiles a
+# package's own shipped units through the real ``ghc_jvm.py`` pipeline,
+# so it needs the same per-component flags a native ``./Setup build``
+# applies: ``default-language`` (as ``-X<Lang>``),
+# ``default-extensions`` / ``other-extensions`` (as ``-X...``),
+# forwardable ``ghc-options`` tokens, ``cpp-options`` ``-D``/``-U``
+# tokens, ``include-dirs`` (as ``-I...``), and the component unit
+# closure (``hs-source-dirs`` + ``main-is`` + ``other-modules`` +
+# ``exposed-modules``). Everything is parsed from the unpacked
+# package's own ``.cabal`` file with the small indent-aware reader
+# below; no package, module, or flag name is special-cased anywhere.
+# Anything the reader cannot represent (a malformed extension name, an
+# unresolvable unit, a non-``-D``/``-U`` cpp token) is reported in the
+# ``refused``/``missing`` channels and fails closed with a structured
+# blocker, never a guessed flag set. ``if``/``elif``/``else``
+# conditionals are transparent: fields nested inside them still belong
+# to their stanza (extension and option flags are additive, so the
+# over-approximation is safe; per-component selection below keeps a
+# test-suite's flags out of the executable build).
+
+#: Extension identifiers the tool forwards as ``-X...``: plain GHC
+#: extension names with an optional ``No`` prefix. Anything else
+#: (empty, ``-X``-prefixed, dashed, spaced, or shell-metachar text)
+#: is refused fail-closed and never reaches a compiler argv.
+_EXTENSION_RE = re.compile(r"^(No)?[A-Za-z][A-Za-z0-9_']*$")
+
+_FIELD_RE = re.compile(r"^([A-Za-z][A-Za-z0-9_-]*)\s*:(.*)$")
+_COND_RE = re.compile(r"^(if|elif|else)\b")
+
+#: ``ghc-options``/``cpp-options`` tokens forwarded verbatim (the
+#: ``ghc_jvm.py build`` driver validates them again; anything else is
+#: refused, never silently dropped). Single-token
+#: ``-X``/``-f``/``-W``/``-d`` shapes, ``-O*`` (normalized by the
+#: driver's opt extractor), ``-rtsopts``/``-rtsopts=`` (accepted by
+#: the frontend step), and the joined/lone ``-D``/``-U``/``-I``/``-i``
+#: shapes ride; value-taking flags (``-package``, ``-main-is``,
+#: ``-outputdir``, ...) are refused here because they would consume
+#: the following unit path as their value.
+_FORWARDABLE_OPT_RE = re.compile(
+    r"^(-X\S+|-f\S+|-W\S+|-d\S+|-O\S*|-rtsopts(=\S*)?|"
+    r"-D\S*|-U\S*|-I\S*|-i\S*)$")
+
+#: Base language names a ``default-language`` field may name (each
+#: verified against the pinned oracle GHC: every one is accepted as
+#: ``-X<Lang>`` there). The language selects the default flag set the
+#: whole component compiles under (Haskell2010 still permits datatype
+#: contexts that GHC2021 refuses as ``GHC-87429``), so omitting it
+#: silently changes program meaning: an unknown or ``-X``-prefixed
+#: spelling is refused fail-closed, never guessed.
+_LANGUAGE_RE = re.compile(r"^(Haskell98|Haskell2010|GHC2021|GHC2024)$")
+
+
+def _strip_cabal_comment(line: str) -> str:
+    """Cut a ``--`` comment starting at line start or after whitespace.
+
+    ``--`` elsewhere (URLs, ``-D`` values) survives, so only genuine
+    comment markers are stripped.
+    """
+    for i in range(len(line) - 1):
+        if line[i:i + 2] == "--" and (i == 0 or line[i - 1] in " \t"):
+            return line[:i]
+    return line
+
+
+def parse_cabal_stanzas(text: str) -> tuple[
+        dict[str, str], list[tuple[str, dict[str, str]]]]:
+    """Split ``.cabal`` text into top-level fields and stanzas.
+
+    Returns ``(top, [(header, fields)])`` with lower-cased field
+    names. Stanza headers are the non-indented non-field lines
+    (``executable alex``, ``library``, ...); indented ``field: value``
+    lines at the stanza's first-field indent start a field while
+    deeper/comma-first lines continue it. Comment-only lines are
+    dropped; a stray indented line with no open field is ignored,
+    never guessed into a field.
+    """
+    top: dict[str, str] = {}
+    stanzas: list[tuple[str, dict[str, str]]] = []
+    owner: dict[str, str] = top
+    cur_field: str | None = None
+    field_indent = 0
+    for raw in text.splitlines():
+        line = _strip_cabal_comment(raw).rstrip()
+        if not line.strip():
+            continue
+        indent = len(line) - len(line.lstrip(" \t"))
+        stripped = line.strip()
+        if indent == 0:
+            m = _FIELD_RE.match(stripped)
+            if m:
+                owner = top
+                top[m.group(1).lower()] = m.group(2).strip()
+                cur_field = None
+            else:
+                owner = {}
+                stanzas.append((stripped, owner))
+                cur_field = None
+                field_indent = 0
+            continue
+        if _COND_RE.match(stripped):
+            cur_field = None
+            continue
+        m = _FIELD_RE.match(stripped)
+        if m and (cur_field is None or indent <= field_indent):
+            owner[m.group(1).lower()] = m.group(2).strip()
+            cur_field = m.group(1).lower()
+            field_indent = indent
+        elif cur_field is not None:
+            owner[cur_field] += " " + stripped
+        # else: stray indented text with no open field: ignored.
+    return top, stanzas
+
+
+def split_cabal_list(value: str) -> list[str]:
+    """Split a comma/whitespace-separated ``.cabal`` field value."""
+    return [t for t in re.split(r"[,\s]+", value.strip()) if t]
+
+
+def select_cabal_component(
+        stanzas: list[tuple[str, dict[str, str]]],
+        entry_module: str) -> tuple[str, dict[str, str]] | None:
+    """The executable stanza whose ``main-is`` stem is ``entry_module``.
+
+    General over every stanza (no package or stanza-name matching):
+    the ``Main.main`` entry selects the stanza whose ``main-is`` file
+    stem is ``Main``. ``None`` when no executable stanza matches, so
+    the caller fails closed instead of compiling a random component.
+    """
+    for header, fields in stanzas:
+        if not header.lower().startswith("executable"):
+            continue
+        main_is = fields.get("main-is", "").strip().split()
+        if not main_is:
+            continue
+        if Path(main_is[0]).stem == entry_module:
+            return header, fields
+    return None
+
+
+def cabal_component_flags(
+        fields: dict[str, str]) -> tuple[list[str], list[str]]:
+    """Map one stanza's extension/option fields to GHC flags.
+
+    Returns ``(flags, refused)``: ``default-language`` becomes a
+    single ``-X<Lang>`` (unknown spellings land in ``refused``),
+    ``default-extensions`` / ``other-extensions`` / ``extensions``
+    become ``-X...`` (malformed names land in ``refused``), and
+    ``ghc-options`` tokens ride only when they match the forwardable
+    shapes (``-X``/``-f``/``-W``/``-d``/``-O``/``-rtsopts``/joined
+    ``-D``/``-U``/``-I``/``-i``); anything else is refused, never
+    silently dropped.
+    """
+    flags: list[str] = []
+    refused: list[str] = []
+    for lang in split_cabal_list(fields.get("default-language", "")):
+        if _LANGUAGE_RE.match(lang):
+            flags.append("-X" + lang)
+        else:
+            refused.append(lang)
+    for key in ("default-extensions", "other-extensions", "extensions"):
+        for ext in split_cabal_list(fields.get(key, "")):
+            if _EXTENSION_RE.match(ext):
+                flags.append("-X" + ext)
+            else:
+                refused.append(ext)
+    for tok in fields.get("ghc-options", "").strip().split():
+        if _FORWARDABLE_OPT_RE.match(tok):
+            flags.append(tok)
+        else:
+            refused.append(tok)
+    for tok in fields.get("cpp-options", "").strip().split():
+        if ((tok.startswith(("-D", "-U")) and len(tok) > 2)
+                or tok in ("-D", "-U")):
+            flags.append(tok)
+        else:
+            refused.append(tok)
+    return flags, refused
+
+
+def cabal_component_units(
+        package_root: Path,
+        fields: dict[str, str]) -> tuple[list[Path], list[str]]:
+    """Resolve one stanza's unit closure to source files.
+
+    ``main-is`` plus ``other-modules`` / ``exposed-modules`` resolve
+    under ``hs-source-dirs`` (default ``.``) with ``.hs`` / ``.lhs`` /
+    ``.hsig`` suffixes. Returns ``(units, missing)``: every
+    unresolvable module name lands in ``missing`` for a fail-closed
+    blocker, except an unresolvable ``Paths_<pkg>`` module, which the
+    caller may synthesize via ``synthesize_paths_module`` when a
+    compiled unit actually imports it.
+    """
+    dirs = [package_root / d
+            for d in split_cabal_list(
+                fields.get("hs-source-dirs", "") or ".")]
+    units: list[Path] = []
+    missing: list[str] = []
+    main_is = fields.get("main-is", "").strip().split()
+    if main_is:
+        hit: Path | None = None
+        for d in dirs:
+            cand = d / main_is[0]
+            if cand.is_file():
+                hit = cand
+                break
+        root_cand = package_root / main_is[0]
+        if hit is None and root_cand.is_file():
+            hit = root_cand
+        if hit is None:
+            missing.append(main_is[0])
+        else:
+            units.append(hit)
+    for key in ("other-modules", "exposed-modules"):
+        for mod in split_cabal_list(fields.get(key, "")):
+            rel = mod.replace(".", "/")
+            hit = None
+            for d in dirs:
+                for suffix in (".hs", ".lhs", ".hsig"):
+                    cand = d / (rel + suffix)
+                    if cand.is_file():
+                        hit = cand
+                        break
+                if hit is not None:
+                    break
+            if hit is None:
+                missing.append(mod)
+            else:
+                units.append(hit)
+    return units, missing
+
+
+def paths_module_name(package_name: str) -> str:
+    """The Cabal autogen module name (dashes become underscores)."""
+    return "Paths_" + package_name.replace("-", "_")
+
+
+def synthesize_paths_module(package_name: str, version: str) -> str:
+    """A minimal Cabal-compatible ``Paths_<pkg>`` stub source.
+
+    Cabal generates this module at configure time (``version``,
+    directory getters); a JVM-backend build compiles shipped sources
+    directly, so the stub stands in for it. Numeric version parts
+    become ``versionBranch``, the rest ``versionTags``. Only
+    synthesized when a compiled unit really imports the module (see
+    ``units_importing``), and the synthesis is recorded in the
+    receipt's build command detail, exactly like the default
+    ``Setup.hs`` synthesis for setup-less tarballs.
+    """
+    branch: list[str] = []
+    tags: list[str] = []
+    for part in version.split("."):
+        (branch if part.isdigit() else tags).append(part)
+    branch_lit = ", ".join(branch) if branch else "0"
+    tags_lit = ", ".join(f'"{t}"' for t in tags) if tags else ""
+    mod = paths_module_name(package_name)
+    getters = ("\n".join(
+        f"{name} :: IO FilePath\n{name} = return \".\""
+        for name in ("getBinDir", "getLibDir", "getDynLibDir",
+                     "getDataDir", "getLibexecDir", "getSysconfDir")))
+    return (f"module {mod} (version, getBinDir, getLibDir, "
+            "getDynLibDir, getDataDir, getLibexecDir, getSysconfDir, "
+            "getDataFileName) where\n"
+            "import Data.Version (Version(..))\n"
+            "version :: Version\n"
+            f"version = Version {{ versionBranch = [{branch_lit}], "
+            f"versionTags = [{tags_lit}] }}\n"
+            f"{getters}\n"
+            "getDataFileName :: FilePath -> IO FilePath\n"
+            "getDataFileName name = return name\n")
+
+
+def units_importing(units: list[Path], module: str) -> list[Path]:
+    """Units whose text has a real ``import <module>`` line."""
+    pat = re.compile(r"^\s*import\s+(?:qualified\s+)?"
+                     + re.escape(module) + r"\b", re.M)
+    found = []
+    for unit in units:
+        try:
+            text = unit.read_text(encoding="utf-8", errors="replace")
+        except OSError:
+            continue
+        if pat.search(text):
+            found.append(unit)
+    return found
 
 #: Canonical default ``Setup.hs`` body (what ``cabal`` itself
 #: generates for a missing setup script). Synthesized only when the
@@ -678,9 +1038,10 @@ def _install_dep(name: str, tarball_dir: Path, compiler: str,
                 # in the read-only ``/nix/store``. ``HOME`` is already
                 # contained by the caller, so the user db stays inside
                 # scratch and the host profile is never touched.
-                ("configure", ["./Setup", "configure", "--user",
-                               f"--prefix={prefix}",
-                               "--with-compiler=" + compiler]),
+                # ``--with-ghc-pkg`` is pinned explicitly by
+                # ``setup_configure_argv`` whenever one sits beside
+                # the compiler (general, never inherited from PATH).
+                ("configure", setup_configure_argv(compiler, prefix)),
                 ("build", ["./Setup", "build"]),
                 ("install", ["./Setup", "install"])):
             try:
@@ -828,15 +1189,17 @@ def real_build_tier1(app: str, variant: str, ghc: Path,
                 build_cmd=[compiler, "--make", "Setup.hs"],
                 build_rc=setup_bin.returncode)
         prefix = work / "install"
+        # ``--user`` is mandatory: the global package db lives in the
+        # read-only ``/nix/store`` and tier-1 deps are installed into
+        # the contained ``HOME`` user db by ``_install_dep`` above.
+        # ``setup_configure_argv`` pins ``--with-ghc-pkg`` explicitly
+        # whenever one sits beside the compiler (general: the probe
+        # oracle bindirs ship ``ghc`` only, full GHC bindirs ship
+        # both; a ``ghc``-only bindir is never silently paired with an
+        # unrelated ``ghc-pkg`` from ``PATH``).
+        conf_argv = setup_configure_argv(compiler, prefix)
         try:
-            conf = _run_child(
-                # ``--user`` is mandatory: the global package db lives
-                # in the read-only ``/nix/store`` and tier-1 deps
-                # (e.g. ``happy-lib``) are installed into the contained
-                # ``HOME`` user db by ``_install_dep`` above.
-                ["./Setup", "configure", "--user", f"--prefix={prefix}",
-                 "--with-compiler=" + compiler, "--enable-tests"],
-                cwd=src, timeout=RUN_TIMEOUT)
+            conf = _run_child(conf_argv, cwd=src, timeout=RUN_TIMEOUT)
         except subprocess.TimeoutExpired:
             return _blocker(app, variant, BLOCKER_DEPS,
                             "Setup configure timed out",
@@ -844,9 +1207,16 @@ def real_build_tier1(app: str, variant: str, ghc: Path,
                             compiler=compiler,
                             compiler_version=compiler_version)
         if conf.returncode != 0:
+            ghc_pkg = ghc_pkg_for_compiler(compiler)
+            pkg_note = (f" (--with-ghc-pkg={ghc_pkg} pinned)"
+                        if ghc_pkg is not None else
+                        " (no ghc-pkg beside this compiler, so no "
+                        "--with-ghc-pkg was passed; the compiler bindir "
+                        "was already first on PATH)")
             return _blocker(
                 app, variant, BLOCKER_DEPS,
-                "Setup configure refused offline (missing build-deps): "
+                "Setup configure refused offline (missing build-deps)"
+                f"{pkg_note}: "
                 + conf.stderr.decode("utf-8", "replace")[-2000:],
                 tarball=tarball.name, tarball_sha256=digest,
                 compiler=compiler,
@@ -1228,6 +1598,11 @@ def _jvm_program_sources(src: Path) -> list[Path]:
     ``Setup.hs`` scaffolding (which needs ``Distribution.Simple``,
     a native build-system library, not program code) and anything
     under a test/tests tree (upstream suites, not the program).
+
+    Legacy heuristic: the live ``temurin-jar`` path now resolves the
+    component unit closure from the package's own ``.cabal`` file
+    (``cabal_component_units``); this stays as the documented
+    fallback shape and for unit tests.
     """
     units = []
     for cand in sorted(src.rglob("*.hs")):
@@ -1246,14 +1621,17 @@ def real_build_tier1_jvm(app: str, version: str, variant: str,
                          jvm: dict) -> dict:
     """Genuinely build one tier-1 app with the JVM backend.
 
-    Unpacks the pinned upstream tarball and runs the real
-    ``ghc_jvm.py build --io`` pipeline over its shipped ``.hs``
-    units on Temurin ``java``, then ``ghc_jvm.py run --io`` on the
-    produced jar. Success (build rc 0 AND run rc 0) records
-    ``BUILT+TESTED`` with the tarball digest plus the jar/run-output
-    digest and the real ``ghc_jvm.py`` + ``java`` identity. Any
-    refusal, failure, or timeout records an honest ``BLOCKED`` whose
-    detail carries the real tool output tail — never a stub pass.
+    Unpacks the pinned upstream tarball, reads the component
+    build-info (extensions, options, unit closure) from its own
+    ``.cabal`` file (see Note [Cabal build-info, not guessed
+    flags]), and runs the real ``ghc_jvm.py build --io`` pipeline
+    over exactly that component's units with those flags on Temurin
+    ``java``, then ``ghc_jvm.py run --io`` on the produced jar.
+    Success (build rc 0 AND run rc 0) records ``BUILT+TESTED`` with
+    the tarball digest plus the jar/run-output digest and the real
+    ``ghc_jvm.py`` + ``java`` identity. Any refusal, failure, or
+    timeout records an honest ``BLOCKED`` whose detail carries the
+    real tool output tail — never a stub pass.
     """
     digest = _sha256_file(tarball)
     compiler = jvm["operation"] or "ghc_jvm.py (absent)"
@@ -1271,18 +1649,98 @@ def real_build_tier1_jvm(app: str, version: str, variant: str,
                             compiler=compiler,
                             compiler_version=compiler_version)
         src = top[0]
-        units = _jvm_program_sources(src)
+        entry = JVM_ENTRY.get(app, "Main.main")
+        entry_module = (entry.rsplit(".", 1)[0] if "." in entry
+                        else entry)
+        cabal_files = sorted(src.glob("*.cabal"))
+        if len(cabal_files) != 1:
+            return _blocker(
+                app, variant, BLOCKER_DEPS,
+                "JVM backend needs exactly one .cabal file for "
+                f"build-info (found {len(cabal_files)} in unpacked "
+                "source); refusing to guess extensions/flags",
+                tarball=tarball.name, tarball_sha256=digest,
+                compiler=compiler,
+                compiler_version=compiler_version)
+        try:
+            cabal_text = cabal_files[0].read_text(encoding="utf-8")
+        except OSError as exc:
+            return _blocker(
+                app, variant, BLOCKER_DEPS,
+                f".cabal file unreadable ({exc}); refusing to guess "
+                "extensions/flags",
+                tarball=tarball.name, tarball_sha256=digest,
+                compiler=compiler,
+                compiler_version=compiler_version)
+        cabal_top, stanzas = parse_cabal_stanzas(cabal_text)
+        package = cabal_top.get("name", "").strip()
+        if not package:
+            return _blocker(
+                app, variant, BLOCKER_DEPS,
+                ".cabal file has no top-level name field; refusing "
+                "to guess the package identity",
+                tarball=tarball.name, tarball_sha256=digest,
+                compiler=compiler,
+                compiler_version=compiler_version)
+        selected = select_cabal_component(stanzas, entry_module)
+        if selected is None:
+            return _blocker(
+                app, variant, BLOCKER_DEPS,
+                f"no executable stanza with main-is {entry_module} "
+                "in .cabal; refusing to compile a random component",
+                tarball=tarball.name, tarball_sha256=digest,
+                compiler=compiler,
+                compiler_version=compiler_version)
+        header, fields = selected
+        flags, refused = cabal_component_flags(fields)
+        if refused:
+            return _blocker(
+                app, variant, BLOCKER_DEPS,
+                f".cabal '{header}' has unforwardable options "
+                f"({', '.join(refused)}); refusing to silently drop "
+                "build flags",
+                tarball=tarball.name, tarball_sha256=digest,
+                compiler=compiler,
+                compiler_version=compiler_version)
+        for inc in split_cabal_list(fields.get("include-dirs", "")):
+            flags.append("-I" + str(src / inc))
+        units, missing = cabal_component_units(src, fields)
+        want_paths = paths_module_name(package)
+        autogen = [m for m in missing if m == want_paths]
+        missing = [m for m in missing if m != want_paths]
+        if missing:
+            return _blocker(
+                app, variant, BLOCKER_DEPS,
+                f".cabal '{header}' units unresolvable under "
+                f"hs-source-dirs ({', '.join(missing)}); refusing to "
+                "guess the unit closure",
+                tarball=tarball.name, tarball_sha256=digest,
+                compiler=compiler,
+                compiler_version=compiler_version)
+        if autogen:
+            if units_importing(units, want_paths):
+                stub = work / (want_paths + ".hs")
+                stub.write_text(
+                    synthesize_paths_module(
+                        package,
+                        cabal_top.get("version", "").strip() or version),
+                    encoding="utf-8")
+                units.append(stub)
+            # else: listed but imported by nothing: dropped, not built.
+            # Either way the stub path (or its absence) is visible in
+            # the recorded build command, like the default Setup.hs
+            # synthesis detail.
         if not units:
             return _blocker(app, variant, BLOCKER_DEPS,
-                            "no compilable .hs units in unpacked source",
+                            "no compilable units in the selected "
+                            ".cabal component",
                             tarball=tarball.name, tarball_sha256=digest,
                             compiler=compiler,
                             compiler_version=compiler_version)
-        entry = JVM_ENTRY.get(app, "Main.main")
         outdir = work / "jvm-out"
         build_cmd = ([sys.executable, compiler, "build", "--io",
                       "--out", str(outdir), "--entry", entry]
-                     + [str(u) for u in units])
+                     + flags + [str(u) for u in units])
         try:
             build = _run_child(build_cmd, cwd=work,
                                timeout=JVM_BUILD_TIMEOUT)

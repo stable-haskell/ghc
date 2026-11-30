@@ -224,7 +224,8 @@ def build_steps(args: argparse.Namespace, out: Path) -> int:
         names.append(p.name)
     uniques = [f"-dinitial-unique={args.initial_unique}"] if args.initial_unique is not None else []
     uniques += [f"-dunique-increment={args.unique_increment}"] if args.unique_increment is not None else []
-    fe = noted_step(args, "frontend", [str(FRONTEND), "--jstg-out", str(jstg), args.opt, *uniques, "-no-link",
+    extra = list(getattr(args, "extra_frontend_args", []) or [])
+    fe = noted_step(args, "frontend", [str(FRONTEND), "--jstg-out", str(jstg), args.opt, *uniques, *extra, "-no-link",
                                        "-outputdir", str(out / "ghc"), *names], src)
     if fe.returncode != 0:
         return 1
@@ -2917,15 +2918,18 @@ def executable_command(rest: list[str], prog: str = DEMO_PROG) -> int:
     return executable_build(a, tools, boot_docs, exe)
 
 
-def main() -> int:
-    if len(sys.argv) >= 2 and sys.argv[1] == "run":
-        return run(sys.argv[2:])
-    if len(sys.argv) >= 2 and sys.argv[1] == "bundle":
-        return bundle_command(sys.argv[2:])
-    if len(sys.argv) >= 2 and sys.argv[1] == "replay":
-        return replay_command(sys.argv[2:])
-    if len(sys.argv) >= 2 and sys.argv[1] == "executable":
-        return executable_command(sys.argv[2:])
+def parse_build_argv(argv: list[str]) -> argparse.Namespace:
+    """Parse one ``ghc_jvm.py build`` command line (test seam for main).
+
+    GHC-bound flags travel verbatim to the pinned frontend (which is
+    GHC and validates them loudly): the shared
+    ``extract_frontend_passthrough`` shapes (``-rtsopts``, ``-opt*``,
+    ``-j``, ...) plus single-token ``-X``/``-f``/``-W``/``-d`` flags
+    (e.g. ``-XPatternSynonyms`` from a package's ``default-extensions``)
+    land in ``extra_frontend_args`` in original order; the canonical
+    ``-O`` spelling lands in ``opt``. Anything else dash-led fails
+    closed with exit 2, exactly like the ``executable`` driver.
+    """
     parser = argparse.ArgumentParser(prog="ghc_jvm.py build")
     parser.add_argument("command", choices=["build"])
     parser.add_argument("--out", required=True)
@@ -2946,12 +2950,37 @@ def main() -> int:
     parser.add_argument("modules", nargs="+")
     # Canonical -O handling lives in extract_opt_level (last wins,
     # -O3+ clamps to -O2); the group above stays for --help display.
-    argv, pre_opt, opt_err = extract_opt_level(sys.argv[1:])
+    # Passthrough extraction runs first so value-taking shapes (e.g.
+    # ``-rtsopts``) and ``-o*`` clustering traps never misread an
+    # adjacent flag or module path.
+    rest, pass_extra, _, pass_err = extract_frontend_passthrough(argv)
+    if pass_err is not None:
+        parser.error(pass_err)
+    rest, pre_opt, opt_err = extract_opt_level(rest)
     if opt_err is not None:
         parser.error(opt_err)
-    args = parser.parse_args(argv)
+    args, unknown = parser.parse_known_args(rest)
+    extra_frontend: list[str] = list(pass_extra)
+    for tok in unknown:
+        if tok.startswith(("-X", "-f", "-W", "-d")):
+            extra_frontend.append(tok)
+        else:
+            parser.error(f"unrecognized arguments: {tok}")
+    args.extra_frontend_args = extra_frontend
     args.opt = pre_opt or args.opt or "-O0"
-    return build(args)
+    return args
+
+
+def main() -> int:
+    if len(sys.argv) >= 2 and sys.argv[1] == "run":
+        return run(sys.argv[2:])
+    if len(sys.argv) >= 2 and sys.argv[1] == "bundle":
+        return bundle_command(sys.argv[2:])
+    if len(sys.argv) >= 2 and sys.argv[1] == "replay":
+        return replay_command(sys.argv[2:])
+    if len(sys.argv) >= 2 and sys.argv[1] == "executable":
+        return executable_command(sys.argv[2:])
+    return build(parse_build_argv(sys.argv[1:]))
 
 
 if __name__ == "__main__":
