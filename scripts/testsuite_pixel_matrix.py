@@ -4145,6 +4145,7 @@ def _unified_way_head_html(key, pill_text):
         "<tr class=\"uway-row\" data-waygroup=\"%s\">"
         "<th class=\"u-sticky uway-head\" scope=\"row\" title=\"%s\">"
         "<span class=\"wayname\">%s</span>"
+        "<span class=\"uhost\" title=\"Current runs execute on aarch64-darwin; x86_64-linux matrix planned\">aarch64-darwin</span>"
         "<span class=\"upill\">%s</span></th>"
         "<td class=\"u-strip uway-fill\" aria-hidden=\"true\"></td></tr>"
         % (html.escape(key, quote=True),
@@ -5339,6 +5340,9 @@ def render_html(catalog, runs_data, title="Testsuite pixel matrix",
            "text-align:left;padding:8px 10px}\n"
            ".uway-row .uway-fill{background:var(--border-hairline)}\n"
            ".uway-row .wayflag{font-weight:400;font-size:11px;color:var(--text-secondary);margin-left:8px}\n"
+           ".uway-row .uhost{display:inline-block;font-size:10px;font-weight:600;border-radius:999px;"
+           "padding:1px 7px;margin-left:8px;color:var(--text-muted);background:var(--bg-subtle);"
+           "border:1px solid var(--border-strong);font-family:ui-monospace,SFMono-Regular,Menlo,monospace}\n"
            ".uway-row .upill{display:inline-block;font-size:10px;font-weight:700;border-radius:999px;"
            "padding:0 8px;margin-left:8px;background:var(--border-hairline);color:var(--text-primary)}\n"
            ".umatrix-tbl tbody{margin:0}\n"
@@ -5491,7 +5495,8 @@ def render_html(catalog, runs_data, title="Testsuite pixel matrix",
            "(%d total); each row is one commit from oldest to newest, oldest "
            "at the top. The top pinned <b>stock</b> row is the stock-GHC "
            "baseline: greener rows mean closer to stock parity. Hover any "
-           "pixel or commit hash for details.</p></header>\n" % ntests
+           "pixel or commit hash for details. Current runs execute on "
+           "<b>aarch64-darwin</b> (<b>x86_64-linux</b> matrix planned).</p></header>\n" % ntests
            + howto_html()
            + "<div class=\"kpis\">\n"
            "<div class=\"card kpi\"><div class=\"k\" title=\"Green pixels in "
