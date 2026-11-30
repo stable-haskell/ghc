@@ -83,9 +83,11 @@ PRESETS = {
         "python3 scripts/run_nofib.py --speed fast --jvm temurin --forks 3"
     ),
     "perf-freshness-snapshot": (
-        "make rts-build-fast compiler-build-fast && "
-        "python3 scripts/run_native_vs_jvm_bench.py --tier all"
-        " --mode warm --jvm both --out /tmp/bq-perf-freshness"
+        "make rts-build-fast validator-build-fast compiler-build-fast compiler-test-build-fast && "
+        "python3 scripts/refresh_boot_archive.py && "
+        "python3 scripts/run_native_vs_jvm_bench.py --tier 1,2,3"
+        " --mode warm --opt O1 --jvm temurin --budget-seconds 2400"
+        " --out /tmp/bq-perf-freshness"
     ),
     "stackage-next-shard": (
         "python3 scripts/run_stackage_matrix.py --all --jobs 4"
