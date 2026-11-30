@@ -39,7 +39,10 @@ work, not this slice. ``wheel-sieve1``'s ``(++)`` stays an honest gap
 the ``integer-divmod`` follow-up chain.
 """
 
+from __future__ import annotations
+
 import argparse
+import glob
 import re
 import shutil
 import subprocess
@@ -80,9 +83,36 @@ def _read(path: Path) -> str:
     return path.read_text(encoding="utf-8")
 
 
+def find_pinned_ghc() -> str | None:
+    """Resolve the pinned GHC 9.14 frontend (INV-COMP-001).
+
+    Prefer a ``9.14`` ``ghc`` on PATH, else fall back to the pinned Nix
+    store oracle; return None when neither answers. A non-pinned PATH
+    ``ghc`` (e.g. 9.8) must never drive the pipeline: its libdir fails
+    the binary's settings check (``No entry for ...``), so every live
+    leg would misreport ``unsupported-canonical-gap``.
+    """
+    candidates: list[str] = []
+    found = shutil.which("ghc")
+    if found:
+        candidates.append(found)
+    candidates.extend(
+        sorted(glob.glob("/nix/store/*ghc-jvm-native-oracle-9.14/bin/ghc")))
+    for candidate in candidates:
+        try:
+            proc = subprocess.run([candidate, "--version"],
+                                  capture_output=True, timeout=60)
+        except (OSError, subprocess.TimeoutExpired):
+            continue
+        if proc.returncode == 0 and "9.14" in (
+                (proc.stdout or b"").decode("utf-8", "replace")):
+            return candidate
+    return None
+
+
 def live_tools() -> tuple[str, str, str] | None:
     """Return ``(ghc, compiler, dotnet)`` or ``None`` (skip live legs)."""
-    ghc = shutil.which("ghc")
+    ghc = find_pinned_ghc()
     dotnet = shutil.which("dotnet")
     compiler = str(COMPILER) if COMPILER.is_file() else None
     if not ghc or not compiler or not dotnet:
@@ -103,8 +133,8 @@ def ghc_libdir(ghc: str) -> str | None:
     return lines[0] if lines else None
 
 
-def live_args(compiler: str, ghc: str, libdir: str, iterations: int = 1,
-              warmup: int = 0, seed: int = 1,
+def live_args(compiler: str, ghc: str, libdir: str | None,
+              iterations: int = 1, warmup: int = 0, seed: int = 1,
               timeout: int = 300) -> argparse.Namespace:
     return argparse.Namespace(
         compiler=compiler, ghc=ghc, dotnet=shutil.which("dotnet"),
@@ -116,11 +146,12 @@ def live_args(compiler: str, ghc: str, libdir: str, iterations: int = 1,
 
 def live_cell_args(testcase: unittest.TestCase, ghc: str,
                    compiler: str) -> argparse.Namespace:
-    """Probe the GHC libdir or skip (``--libdir`` needs a real path)."""
-    libdir = ghc_libdir(ghc)
-    testcase.assertIsNotNone(libdir, msg="cannot determine ghc libdir")
-    assert libdir is not None
-    return live_args(compiler, ghc, libdir)
+    """Resolve the target-compile libdir (``None`` omits ``--libdir`` so
+    the compiler binary uses its own pinned matching GHC libdir,
+    INV-COMP-001; deriving one from a non-pinned PATH ``ghc`` fails
+    the binary's settings check)."""
+    _ = testcase
+    return live_args(compiler, ghc, ghc_libdir(ghc))
 
 
 def find_cell(benchmark: str, tier: str, variant: str = "default") -> dict:

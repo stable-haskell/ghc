@@ -449,7 +449,7 @@ fiberDef = mkClass "Fiber" True False
 -- frames past 'JstgToCil.maxClrDirectDepth'.
 dispatcherDef :: CilTypeDef
 dispatcherDef = mkClass "Dispatcher" True True []
-  [ mkMethod "RunLoop" TVoid [("fiber", TClass fiberRef)] True
+  [ mkMethod "RunLoop" TVoid [("haskellFiber", TClass fiberRef)] True
       [ILabel (Label "run$poll"), IBr (Label "run$poll")]
   ]
 
@@ -1695,12 +1695,26 @@ hsThreadTid = FieldRefSite hsThreadRef "tid" TInt32
 hsThreadCounter :: FieldRefSite
 hsThreadCounter = FieldRefSite hsThreadRef "nextTid" TInt32
 
+hsExnNewSite :: CallSite
+hsExnNewSite = CallSite hsExnRef "HsExnNew" False [] (TClass hsExnRef)
+  [TObject]
+
 -- | @ThreadId#@ carrier. @Current@ hands out consecutive identifiers
 -- from a lazily installed static counter (single-capability exact;
 -- @INV-RTS-001@: RTS thread identity is never a CLR managed-thread
 -- or virtual-thread identity). @fork#@\/@forkOn#@ lower to @Spawn@
 -- plus an immediate unit value: the child action is verified, never
 -- scheduled (no scheduler on this tier).
+--
+-- 'ForkIO2' is the child-thread top handler every 'forkIO'\/'forkOn'
+-- threads through @catch#@ (See Note [Concurrency Core Lowering] in
+-- 'JstgToCil'): it re-raises the payload as a tag-@0@ 'HsExn' carrier
+-- paired with the null state lane, exactly like 'raiseIO#'. The
+-- action's update frame was already popped by the time any @catch#@
+-- handler runs, so no revert is needed. Single-capability exact: the
+-- handler never executes on this tier (children are verified, never
+-- scheduled), and a future scheduler replaces this body with the
+-- per-thread kill\/report path.
 hsThreadDef :: CilTypeDef
 hsThreadDef = mkClass "HsThread" True False
   [ CilField "tid" TInt32 False True True
@@ -1724,6 +1738,12 @@ hsThreadDef = mkClass "HsThread" True False
       ]
   , mkMethod "TidOf" TInt32 [("tid", TClass hsThreadRef)] True
       [ ILdArg 0, ILdFld hsThreadTid, IRet ]
+  , mkMethod "ForkIO2" (TClass valueTuple2Ref) [("exn", TObject)] True
+      [ ILdNull
+      , ILdArg 0, ICall hsExnNewSite
+      , INewObj valueTuple2Ctor
+      , IRet
+      ]
   ]
 
 -- ---------------------------------------------------------- CatchFrame

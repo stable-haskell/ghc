@@ -148,7 +148,7 @@ lowerDocWithNameEntry ment asmName doc = do
   binds <- collectBinds doc
   ordered <- planBindings binds
   let codeRef = codeTypeRef doc
-      conMap = buildConMap (Ast.astConstructors doc)
+      conMap = buildConMap (Ast.astTycons doc) (Ast.astConstructors doc)
       tyconMap = buildTyconMap (Ast.astTycons doc)
   table <- buildCallees (Map.fromList [(planKey p, codeRef) | p <- ordered])
     ordered
@@ -235,7 +235,7 @@ lowerDocLenient doc = do
   binds <- collectBinds doc
   ordered <- planBindings binds
   let codeRef = codeTypeRef doc
-      conMap = buildConMap (Ast.astConstructors doc)
+      conMap = buildConMap (Ast.astTycons doc) (Ast.astConstructors doc)
       tyconMap = buildTyconMap (Ast.astTycons doc)
   siblings <- buildCallees (Map.fromList [(planKey p, codeRef) | p <- ordered])
     ordered
@@ -314,7 +314,8 @@ lowerBootAssembly asmName docs = do
         [(bindKey b, home) | (home, _, binds) <- tagged, b <- binds]
   table <- buildCallees homeOf plans
   conMap <- mergeChecked "constructor conflict: "
-    [buildConMap (Ast.astConstructors d) | (_, d, _) <- tagged]
+    [ buildConMap (Ast.astTycons d) (Ast.astConstructors d)
+    | (_, d, _) <- tagged ]
   tyconMap <- mergeChecked "tycon conflict: "
     [buildTyconMap (Ast.astTycons d) | (_, d, _) <- tagged]
   planPairs <- mapM (tagPlan homeOf) plans
@@ -1175,6 +1176,14 @@ threadSpawn :: CallSite
 threadSpawn = CallSite hsThreadRef "Spawn" False []
   (TClass hsThreadRef) [TObject]
 
+-- | The child-thread top handler (see Note [Concurrency Core
+-- Lowering]): @HsThread.ForkIO2@ takes the exception payload and
+-- returns the @(null state, HsExn)@ pair the @catch#@ unwinder
+-- projects.
+forkIO2Site :: CallSite
+forkIO2Site = CallSite hsThreadRef "ForkIO2" False []
+  (TClass valueTuple2Ref) [TObject]
+
 catchFrameRef :: CilTypeRef
 catchFrameRef = rtsRef "CatchFrame"
 
@@ -1408,12 +1417,17 @@ data ConShape
 -- above 16 are dropped (their uses are refused with the constructor
 -- name at lowering time). The nullary unboxed tuple @(##)@ is a
 -- 'ConTuple' of arity 0: real GHC emits it, and the carrier holds two
--- null lanes for it.
-buildConMap :: [Ast.AstConstructor] -> Map.Map String ConShape
-buildConMap = foldr insert Map.empty
+-- null lanes for it. Wired runtime constructors the document omits
+-- gain synthesized rows (see Note [Runtime Constructor Fallbacks]).
+buildConMap :: [Ast.AstTycon] -> [Ast.AstConstructor]
+  -> Map.Map String ConShape
+buildConMap tycons cons =
+  foldr insertFallback base runtimeConSpecs
   where
-    insert :: Ast.AstConstructor -> Map.Map String ConShape -> Map.Map String ConShape
-    insert (Ast.AstConstructor con _ tag repArity layout) acc =
+    base = foldr insertCon Map.empty cons
+    insertCon :: Ast.AstConstructor -> Map.Map String ConShape
+      -> Map.Map String ConShape
+    insertCon (Ast.AstConstructor con _ tag repArity layout) acc =
       case layout of
         Ast.FieldReps reps
           | tag >= toInteger (minBound :: Int32)
@@ -1431,6 +1445,81 @@ buildConMap = foldr insert Map.empty
                 (ConSum tag (fromInteger repArity)) acc
           | otherwise -> acc
         _ -> acc
+    insertFallback :: RuntimeConSpec -> Map.Map String ConShape
+      -> Map.Map String ConShape
+    insertFallback spec acc =
+      let key = rcsUnit spec ++ "." ++ rcsModule spec ++ "."
+            ++ rcsName spec
+       in if Map.member key acc
+            then acc
+            else Map.insert key
+              (ConFields (resolveRuntimeTag spec)
+                (map Ast.AstRep (rcsReps spec))) acc
+    resolveRuntimeTag :: RuntimeConSpec -> Integer
+    resolveRuntimeTag spec =
+      case [ tag
+           | Ast.AstTycon tid entries <- tycons
+           , Ast.identModule tid == Just (rcsModule spec)
+           , Ast.identName tid == rcsTycon spec
+           , (c, tag) <- entries
+           , Ast.identModule c == Just (rcsModule spec)
+           , Ast.identName c == rcsName spec ] of
+        (tag : _) -> tag
+        [] -> rcsCanonTag spec
+
+-- | One wired runtime constructor: its fixed GHC definition plus the
+-- canonical tag, used only when the document's own tables omit it
+-- (see Note [Runtime Constructor Fallbacks]).
+data RuntimeConSpec = RuntimeConSpec
+  { rcsUnit :: String
+  , rcsModule :: String
+  , rcsTycon :: String
+  , rcsName :: String
+  , rcsReps :: [String]
+  , rcsCanonTag :: Integer
+  }
+
+-- Note [Runtime Constructor Fallbacks]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- The base-runtime helpers every document unconditionally emits (the
+-- @[Char]@-spine builders behind 'unpackCString#', the 'Show'
+-- helpers, the boolean verdict boxes) need @(:)@, @[]@, 'True',
+-- 'False', and the 'I#'\/'W#'\/'C#' boxes -- but the producer only
+-- records constructors the linked bindings name, so a module that
+-- never mentions them (a program that only unpacks a string literal)
+-- would die with @unknown constructor@ in an unconditional helper.
+-- Missing entries are synthesized here with the tag from the
+-- document's own tycon table when present, else the GHC-canonical
+-- tag (mirroring 'MstgToLlvmBitcode.runtimeConFallbacks' entry for
+-- entry: @[]@ 1, @:@ 2, 'False' 1, 'True' 2, 'I#'\/'W#'\/'C#' 1,
+-- 'IS' 1, 'IP' 2, 'IN' 3; field counts mirror the fixed GHC data
+-- definitions). A present row always wins, so linked programs keep
+-- their exact info-table tags and no previously compiling program
+-- changes meaning. Genuinely unknown constructors (no row, no
+-- fallback) keep refusing loudly through 'conTagOf'.
+runtimeConSpecs :: [RuntimeConSpec]
+runtimeConSpecs =
+  [ RuntimeConSpec "ghc-internal" "GHC.Internal.Types" "List" ":"
+      ["lifted", "lifted"] 2
+  , RuntimeConSpec "ghc-internal" "GHC.Internal.Types" "List" "[]"
+      [] 1
+  , RuntimeConSpec "ghc-internal" "GHC.Internal.Types" "Bool" "True"
+      [] 2
+  , RuntimeConSpec "ghc-internal" "GHC.Internal.Types" "Bool" "False"
+      [] 1
+  , RuntimeConSpec "ghc-internal" "GHC.Internal.Types" "Int" "I#"
+      ["int"] 1
+  , RuntimeConSpec "ghc-internal" "GHC.Internal.Types" "Word" "W#"
+      ["word"] 1
+  , RuntimeConSpec "ghc-internal" "GHC.Internal.Types" "Char" "C#"
+      ["word"] 1
+  , RuntimeConSpec "ghc-internal" "GHC.Internal.Bignum.Integer" "Integer"
+      "IS" ["int"] 1
+  , RuntimeConSpec "ghc-internal" "GHC.Internal.Bignum.Integer" "Integer"
+      "IP" ["unlifted"] 2
+  , RuntimeConSpec "ghc-internal" "GHC.Internal.Bignum.Integer" "Integer"
+      "IN" ["unlifted"] 3
+  ]
 
 -- | Build the tycon table: qualified key to constructor tags in
 -- declaration order (used by @tagToEnum#@).
@@ -1452,14 +1541,15 @@ buildTyconMap = foldr insert Map.empty
 -- the value namespace (see @Jstg.Ast.readIdent@: @App.fun@ and @Var@
 -- are always 'BindingEntity'), so they reach 'varRef' and the 'AstApp'
 -- branch of 'lowerExpr' rather than the 'AstCon' branch. The
--- constructor table itself is complete (the producer records @[]@,
--- @:@, @True@, @False@, @Nothing@ with their info-table tags), so no
--- table synthesis is needed here: 'lowerConValue' resolves a
--- value-position reference through the same table ('conKey', which
--- drops the binding ordinal exactly like constructor keys do) and
--- lowers saturated references through 'lowerConShape'. Partially
--- applied constructors stay a loud refusal (defunctionalized 'Pap'
--- values never materialize constructor workers), as do unknown names.
+-- constructor table itself is complete for every constructor the
+-- linked bindings name; wired runtime constructors the bindings omit
+-- gain synthesized rows (see Note [Runtime Constructor Fallbacks]),
+-- so 'lowerConValue' resolves a value-position reference through the
+-- same table ('conKey', which drops the binding ordinal exactly like
+-- constructor keys do) and lowers saturated references through
+-- 'lowerConShape'. Partially applied constructors stay a loud refusal
+-- (defunctionalized 'Pap' values never materialize constructor
+-- workers), as do unknown names.
 -- See Note [List ADT Value Constructors] at 'varRef' and the 'AstApp'
 -- branch of 'lowerExpr'.
 
@@ -3891,6 +3981,13 @@ statefulCode primop vals = case (primop, vals) of
     boxed <- boxToObject val
     swapped <- boxToObject (TObject, mv ++ boxed ++ [ICall mutVarSwap])
     Right (PairIt, TObject, swapped)
+  -- See Note [Concurrency Core Lowering]: after state-token erasure
+  -- only the initial value remains; no value means the pinned
+  -- @newEmptyMVar@ unfolding, so allocate the empty cell. Any other
+  -- arity falls through to the honest primop refusal below.
+  ("newMVar#", []) -> do
+    cell <- boxToObject (TClass mvarRef, [ICall mvarNewEmpty])
+    Right (PairIt, TObject, cell)
   ("newMVar#", [val]) -> do
     boxed <- boxToObject val
     cell <- boxToObject (TClass mvarRef, boxed ++ [ICall mvarNew])
@@ -5125,7 +5222,14 @@ lowerCatch args = case args of
       r <- freshSlot TObject
       e <- freshSlot TObject
       v <- freshSlot TObject
-      callH <- callStatefulFun "catch" handler [(TObject, [ILdLoc e])]
+      -- See Note [Concurrency Core Lowering]: the pinned @forkIO2@
+      -- child-thread handler resolves to @HsThread.ForkIO2@; any
+      -- other handler keeps the general stateful-function path (and
+      -- its honest refusals for arbitrary externals).
+      callH <- case handler of
+        Ast.AstVar h | isForkIO2Ident h ->
+          return ([ILdLoc e] ++ [ICall forkIO2Site])
+        _ -> callStatefulFun "catch" handler [(TObject, [ILdLoc e])]
       noExn <- freshLabel "catch$pure"
       done <- freshLabel "catch$done"
       return (TObject,
@@ -5797,6 +5901,11 @@ isSndIdent = isGhcIdent "GHC.Internal.Data.Tuple" "snd"
 isGetArgsIdent :: Ast.AstIdent -> Bool
 isGetArgsIdent = isGhcIdent "GHC.Internal.System.Environment" "getArgs2"
 
+-- | The child-thread top handler every @forkIO@\/@forkOn@ threads
+-- through @catch#@ (see Note [Concurrency Core Lowering]).
+isForkIO2Ident :: Ast.AstIdent -> Bool
+isForkIO2Ident = isGhcIdent "GHC.Internal.Conc.Sync" "forkIO2"
+
 -- | 'Console.Out' as a handle object. The declared return is the
 -- true framework signature ('TextWriter', not 'object'): CoreCLR
 -- resolves the MemberRef by exact signature, and an 'object' return
@@ -5867,8 +5976,9 @@ exceptionNewSite :: CallSite
 exceptionNewSite = CallSite rtException ".ctor" True [] TVoid [TString]
 
 -- | Qualified constructor keys for the spine and boolean carriers.
--- Tags always come from the linked constructor table ('conTagOf'),
--- never from hardcoded integers.
+-- Tags come from the linked constructor table ('conTagOf'), with
+-- synthesized fallback rows when the document omits them (see Note
+-- [Runtime Constructor Fallbacks]).
 listNilKey :: String
 listNilKey = "ghc-internal.GHC.Internal.Types.[]"
 
@@ -5884,9 +5994,10 @@ boolTrueKey = "ghc-internal.GHC.Internal.Types.True"
 boolFalseKey :: String
 boolFalseKey = "ghc-internal.GHC.Internal.Types.False"
 
--- | Qualified constructor key for 'C#' character cells. Tags always
--- come from the linked constructor table ('conTagOf'), never from
--- hardcoded integers.
+-- | Qualified constructor key for 'C#' character cells. Tags come
+-- from the linked constructor table ('conTagOf'), with a synthesized
+-- fallback row when the document omits it (see Note [Runtime
+-- Constructor Fallbacks]).
 charConKey :: String
 charConKey = "ghc-internal.GHC.Internal.Types.C#"
 
@@ -5936,6 +6047,8 @@ data CanonBuiltin
   | CanonGetArgs
   | CanonExitFailure
   | CanonError
+  | CanonThrowIO
+  | CanonForkIO2
   | CanonUnpack
   | CanonUnpackAppend
   | CanonEqString
@@ -5964,6 +6077,7 @@ data CanonBuiltin
   | CanonIndex
   | CanonLength
   | CanonIterate
+  | CanonHead
   | CanonPopCount64
   | CanonClz64
   | CanonCtz64
@@ -5996,6 +6110,17 @@ matchCanonBuiltin fun args =
       Just CanonError
     (Just "ghc-internal", Just "GHC.Internal.Err", "errorWithoutStackTrace",
       [_]) -> Just CanonError
+    -- See Note [Concurrency Core Lowering]: @throwIO@ carries the two
+    -- pinned dictionaries (@HasCallStack@, @Exception@), the payload,
+    -- and the erased state token. Anything else falls through to the
+    -- honest external-call refusal.
+    (Just "ghc-internal", Just "GHC.Internal.IO", "throwIO",
+      [_, _, _, _]) -> Just CanonThrowIO
+    -- See Note [Concurrency Core Lowering]: an applied @forkIO2@
+    -- takes the payload and the erased state token (the
+    -- value-position handler shape is resolved in 'lowerCatch').
+    (Just "ghc-internal", Just "GHC.Internal.Conc.Sync", "forkIO2",
+      [_, _]) -> Just CanonForkIO2
     (Just "ghc-internal", Just "GHC.Internal.CString", "unpackCString#",
       [_]) -> Just CanonUnpack
     (Just "ghc-internal", Just "GHC.Internal.CString", "unpackCStringUtf8#",
@@ -6024,6 +6149,13 @@ matchCanonBuiltin fun args =
       Just CanonLength
     (Just "ghc-internal", Just "GHC.Internal.List", "iterate", [_, _]) ->
       Just CanonIterate
+    (Just "ghc-internal", Just "GHC.Internal.List", "head", [_]) ->
+      Just CanonHead
+    -- The @-O2@ specializer variant that survives in 'thread-ring':
+    -- same single-spine worker, same lowering; any other arity falls
+    -- through to the honest external-call refusal.
+    (Just "ghc-internal", Just "GHC.Internal.List", "head1", [_]) ->
+      Just CanonHead
     -- See Note [Canonical Word64 Dictionary Methods]: the
     -- dictionary-specialized 'Bits'/'FiniteBits' projections that
     -- survive @-O2@ in canonical code take the boxed 'Word64' (or
@@ -6148,6 +6280,8 @@ lowerCanonBuiltin builtin args = case builtin of
   CanonGetArgs -> lowerGetArgs args
   CanonExitFailure -> lowerExitFailure args
   CanonError -> lowerError args
+  CanonThrowIO -> lowerThrowIO args
+  CanonForkIO2 -> lowerForkIO2Applied args
   CanonUnpack -> lowerUnpack args
   CanonUnpackAppend -> lowerUnpackAppend args
   CanonEqString -> lowerEqString args
@@ -6179,6 +6313,7 @@ lowerCanonBuiltin builtin args = case builtin of
   CanonIndex -> lowerIndex args
   CanonLength -> lowerLength args
   CanonIterate -> lowerIterate args
+  CanonHead -> lowerHead args
   CanonPopCount64 -> lowerDictWord64 lowerPopCnt64 args
   CanonClz64 -> lowerDictWord64 lowerClz64 args
   CanonCtz64 -> lowerDictWord64 lowerCtz64 args
@@ -7132,6 +7267,75 @@ lowerError args = case reverse args of
                 , INewObj exceptionNewSite, IThrow ])
         _ -> throwL why
 
+-- Note [Concurrency Core Lowering]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- The Tier-3 concurrency core that survives @-O2@ in canonical code:
+-- 'MVar#' cells, sequenced @throwIO@, and the @forkIO2@ child-thread
+-- top handler every @forkIO@\/@forkOn@ threads through @catch#@.
+-- Matching is exact on identity and arity (mirroring the 'isBaseFn'
+-- family of the LLVM backend); anything else falls through to the
+-- honest external-call refusal.
+--
+-- * Erased @newMVar#@: after state-token erasure only the initial
+--   value remains, so zero values is exactly the pinned
+--   @newEmptyMVar@ unfolding and allocates the empty cell via
+--   'GhcMVar.NewEmpty'. A saturated @newMVar# v@ keeps the 'New'
+--   path; any other arity refuses loudly.
+-- * 'throwIO' carries the two pinned dictionaries (@HasCallStack@,
+--   then @Exception@), the payload, and the erased state token. The
+--   dictionaries carry no runtime content for the 'HsExn' carrier
+--   (the same convention that drops 'HasCallStack' in 'lowerError'
+--   and 'Bits' dictionaries in 'lowerDictWord64'), so lowering
+--   mirrors 'raiseIO#' exactly: revert the current update frame,
+--   wrap the payload in the tag-@0@ carrier, and return it unpaired
+--   for the cooperative @catch#@ unwinder to test. Payload forcing
+--   follows the tier's 'raiseIO#' convention (no implicit forcing;
+--   the pinned library passes WHNF constructors at these sites).
+-- * 'forkIO2' (@GHC.Internal.Conc.Sync.forkIO2@,
+--   @SomeException -> State# RealWorld -> (# State#, () #)@) is the
+--   handler base threads through @catch# [action forkIO2 state]@. It
+--   resolves in both positions to @HsThread.ForkIO2@: the applied
+--   shape takes the payload plus the erased state token, while the
+--   value-position handler shape is intercepted in 'lowerCatch'
+--   (general value-position globals keep refusing, since no code
+--   exists for arbitrary externals). 'ForkIO2' re-raises the payload
+--   as the tag-@0@ carrier paired with the null state lane, exactly
+--   what the handler-result projection expects. The action's update
+--   frame was already popped before any handler runs, so no revert
+--   is needed. Single-capability exact: the handler never executes
+--   on this tier (@HsThread.Spawn@ verifies the child but never
+--   schedules it), and live programs whose children would run fail
+--   closed at the scheduler gate instead of pairing.
+--
+-- | Lower @throwIO dictIP dictEx payload s@ (see Note [Concurrency
+-- Core Lowering]): mirror 'raiseIO#' over the payload.
+lowerThrowIO :: [Ast.AstArg] -> Lower (CilType, [CilInstr])
+lowerThrowIO args = case stripVoidArgs args of
+  [_, _, exnA] -> do
+    (ty, code) <- lowerArg exnA
+    exn <- case boxToObject (ty, code) of
+      Left err -> throwL err
+      Right c -> return c
+    payload <- case boxToObject (TClass hsExnRef,
+      [ICall updateRevertCurrent] ++ exn ++ [ICall hsExnNew]) of
+      Left err -> throwL err
+      Right c -> return c
+    return (TObject, payload)
+  _ -> throwL "throwIO needs two dictionaries and an exception payload"
+
+-- | Lower an applied @forkIO2 payload s@ (see Note [Concurrency Core
+-- Lowering]): the state token is erased and the payload routes to
+-- @HsThread.ForkIO2@.
+lowerForkIO2Applied :: [Ast.AstArg] -> Lower (CilType, [CilInstr])
+lowerForkIO2Applied args = case stripVoidArgs args of
+  [exnA] -> do
+    (ty, code) <- lowerArg exnA
+    exn <- case coerceTo TObject (ty, code) of
+      Left err -> throwL err
+      Right c -> return c
+    return (TObject, exn ++ [ICall forkIO2Site])
+  _ -> throwL "forkIO2 needs an exception payload"
+
 -- Note [Canonical Division Errors]
 -- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 -- GHC inserts nullary 'GHC.Internal.Real.overflowError'/'divZeroError'
@@ -7426,10 +7630,15 @@ lowerZip _ = throwL "zip needs exactly (left, right)"
 -- ('nqueens' appends candidate spines with '(++)', 'carry-overflow'
 -- indexes its corpus with '(!!)' and measures it with 'length',
 -- 'word-bitops' generates its inputs with 'take' over 'tail' over
--- 'iterate'). Each is fully general in the function, elements, and
--- counts -- no benchmark name, constant, or shape is consulted --
--- and each fails closed on malformed spines exactly like the 'map'
--- and 'zip' lanes (framework exception, never a fabricated value).
+-- 'iterate', 'thread-ring' seeds its ring with 'head'). Each is fully
+-- general in the function, elements, and counts -- no benchmark
+-- name, constant, or shape is consulted -- and each fails closed on
+-- malformed spines exactly like the 'map' and 'zip' lanes (framework
+-- exception, never a fabricated value). 'head' projects the cons
+-- head lane and throws the pinned 'Prelude.head: empty list' on
+-- '[]', matching the native semantics exactly. The @-O2@
+-- specializer sibling 'head1' is the same single-spine worker and
+-- shares the lane exactly (any other arity refuses as usual).
 --
 -- 'iterate' needs one more paragraph: the backend evaluates
 -- strictly, so an infinite spine cannot be materialized. 'iterate'
@@ -7556,6 +7765,39 @@ lowerIndex [_, xsA, iA] = do
       ++ throwExn "canonical index: malformed spine"
       ++ [ILabel doneL])
 lowerIndex _ = throwL "(!!) needs exactly (call-stack, spine, index)"
+
+-- | Lower 'head' (spine): project the cons head lane, or throw the
+-- pinned 'Prelude.head: empty list' on '[]' (see Note [Canonical
+-- List Append, Index, Length, and Iterate]). A malformed spine throws
+-- like the other lanes.
+lowerHead :: [Ast.AstArg] -> Lower (CilType, [CilInstr])
+lowerHead [xsA] = do
+  (xsTy, xsCode) <- lowerArg xsA
+  xsObj <- case coerceTo TObject (xsTy, xsCode) of
+    Left err -> throwL err
+    Right code -> return code
+  nilTag <- conTagOf listNilKey
+  consTag <- conTagOf listConsKey
+  let nil32 = fromInteger nilTag :: Int32
+      cons32 = fromInteger consTag :: Int32
+  nodeSlot <- freshSlot TObject
+  emptyL <- freshLabel "canon$headEmpty"
+  badL <- freshLabel "canon$headBad"
+  doneL <- freshLabel "canon$headDone"
+  return (TObject,
+    xsObj ++ [IStLoc nodeSlot
+      , ILdLoc nodeSlot, ILdFld conDataTagSite
+      , ILdcI4 nil32, IBeq emptyL
+      , ILdLoc nodeSlot, ILdFld conDataTagSite
+      , ILdcI4 cons32, IBneUn badL
+      , ILdLoc nodeSlot, ILdFld (conDataRLanes !! 0)
+      , IBr doneL
+      , ILabel emptyL]
+      ++ throwExn "Prelude.head: empty list"
+      ++ [ILabel badL]
+      ++ throwExn "canonical head: malformed spine"
+      ++ [ILabel doneL])
+lowerHead _ = throwL "head needs exactly (spine)"
 
 -- | Lower the '$wlenAcc' worker (spine, unboxed accumulator): walk
 -- the spine counting into the accumulator and return the 'TInt64'
