@@ -359,7 +359,7 @@ Top `retire-commit-default` flags by hot-path bytecode/branch impact. `First hot
 | `ghcjvm.codegen.grinPointsToEvalDevirt` | sysprop | retire-commit-default | `true` | 2 | 18 | 20 | 2 |
 | `ghcjvm.codegen.hotCondyInfoCon0` | sysprop | retire-dead | `unset` | 0 | 3 | 2 | 0 |
 | `ghcjvm.codegen.importBootstrapForce` | sysprop | retire-commit-default | `false` | 1 | 9 | 7 | 1 |
-| `ghcjvm.codegen.jvmDirect` | sysprop | retire-commit-default | `unset` | 4 | 29 | 19 | 4 |
+| `ghcjvm.codegen.jvmDirect` | sysprop | retire-commit-default | `unset` | 4 | 34 | 22 | 4 |
 | `ghcjvm.codegen.jvmDirectMaxDepth` | sysprop | retire-commit-default | `unset` | 5 | 16 | 13 | 5 |
 | `ghcjvm.codegen.linkerCondy` | sysprop | retire-commit-default | `unset` | 1 | 7 | 6 | 1 |
 | `ghcjvm.codegen.optimisticEvalV2` | sysprop | retire-commit-default | `false` | 2 | 13 | 16 | 1 |
@@ -425,7 +425,7 @@ Top `retire-commit-default` flags by hot-path bytecode/branch impact. `First hot
 | `ghcjvm.rts.traceJit` | sysprop | retire-dead | `unset` | 0 | 3 | 3 | 0 |
 | `ghcjvm.rts.wideFlatThunk` | sysprop | retire-commit-default | `true` | 1 | 1 | 1 | 1 |
 | `ghcjvm.rts.xc` | sysprop | retire-commit-default | `false` | 2 | 17 | 32 | 2 |
-| `ghcjvm.sccSupermethod` | sysprop | retire-commit-default | `true` | 1 | 20 | 12 | 1 |
+| `ghcjvm.sccSupermethod` | sysprop | retire-commit-default | `true` | 1 | 24 | 15 | 1 |
 | `ghcjvm.secretNewFlag` | sysprop | retire-dead | `false` | 0 | 2 | 0 | 0 |
 | `ghcjvm.startup.noop.trace` | sysprop | retire-dead | `unset` | 0 | 1 | 0 | 0 |
 | `ghcjvm.startup.trace` | sysprop | keep-diagnostic | `unset` | 3 | 9 | 12 | 3 |

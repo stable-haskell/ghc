@@ -19592,8 +19592,8 @@
       "default": "unset",
       "production_reads": 2,
       "production_mentions": 2,
-      "test_refs": 29,
-      "override_refs": 19,
+      "test_refs": 34,
+      "override_refs": 22,
       "hot_reads": 4,
       "first_hot_read": "jvm/compiler/src/ghcjvm/compiler/JvmDirectWorkerLowering.java:127",
       "values_seen": [],
@@ -19639,6 +19639,36 @@
           "line": 937,
           "role": "mention",
           "detail": "literal"
+        },
+        {
+          "file": "jvm/compiler/test/ghcjvm/compiler/Wave17HotfixCompilerCheck.java",
+          "line": 708,
+          "role": "mention",
+          "detail": "literal"
+        },
+        {
+          "file": "jvm/compiler/test/ghcjvm/compiler/Wave17SccSupermethodCheck.java",
+          "line": 264,
+          "role": "read",
+          "detail": "System.getProperty=unset"
+        },
+        {
+          "file": "jvm/compiler/test/ghcjvm/compiler/Wave17SccSupermethodCheck.java",
+          "line": 266,
+          "role": "override",
+          "detail": "setProperty=false"
+        },
+        {
+          "file": "jvm/compiler/test/ghcjvm/compiler/Wave17SccSupermethodCheck.java",
+          "line": 276,
+          "role": "override",
+          "detail": "clearProperty"
+        },
+        {
+          "file": "jvm/compiler/test/ghcjvm/compiler/Wave17SccSupermethodCheck.java",
+          "line": 278,
+          "role": "override",
+          "detail": "setProperty"
         },
         {
           "file": "jvm/compiler/test/ghcjvm/compiler/Wave24JvmDirectAdtRecursionCheck.java",
@@ -21526,19 +21556,19 @@
         },
         {
           "file": "jvm/compiler/test/ghcjvm/compiler/Wave33CSlimThunkAndOversatVoidDirectCheck.java",
-          "line": 921,
+          "line": 927,
           "role": "mention",
           "detail": "literal"
         },
         {
           "file": "jvm/compiler/test/ghcjvm/compiler/Wave33CSlimThunkAndOversatVoidDirectCheck.java",
-          "line": 1013,
+          "line": 1019,
           "role": "mention",
           "detail": "literal"
         },
         {
           "file": "jvm/compiler/test/ghcjvm/compiler/Wave33CSlimThunkAndOversatVoidDirectCheck.java",
-          "line": 1166,
+          "line": 1172,
           "role": "mention",
           "detail": "literal"
         }
@@ -23408,19 +23438,19 @@
         },
         {
           "file": "jvm/compiler/test/ghcjvm/compiler/Wave33CSlimThunkAndOversatVoidDirectCheck.java",
-          "line": 922,
+          "line": 928,
           "role": "mention",
           "detail": "literal"
         },
         {
           "file": "jvm/compiler/test/ghcjvm/compiler/Wave33CSlimThunkAndOversatVoidDirectCheck.java",
-          "line": 1167,
+          "line": 1173,
           "role": "mention",
           "detail": "literal"
         },
         {
           "file": "jvm/compiler/test/ghcjvm/compiler/Wave33CSlimThunkAndOversatVoidDirectCheck.java",
-          "line": 1208,
+          "line": 1214,
           "role": "mention",
           "detail": "literal"
         },
@@ -24390,7 +24420,7 @@
         },
         {
           "file": "jvm/compiler/test/ghcjvm/compiler/Wave17HotfixCompilerCheck.java",
-          "line": 667,
+          "line": 729,
           "role": "mention",
           "detail": "literal"
         },
@@ -26132,8 +26162,8 @@
       "default": "true",
       "production_reads": 1,
       "production_mentions": 0,
-      "test_refs": 20,
-      "override_refs": 12,
+      "test_refs": 24,
+      "override_refs": 15,
       "hot_reads": 1,
       "first_hot_read": "jvm/compiler/src/ghcjvm/compiler/SccSupermethodLowering.java:96",
       "values_seen": [],
@@ -26152,7 +26182,7 @@
         },
         {
           "file": "jvm/compiler/test/ghcjvm/compiler/Wave17HotfixCompilerCheck.java",
-          "line": 652,
+          "line": 706,
           "role": "mention",
           "detail": "literal"
         },
@@ -26188,37 +26218,61 @@
         },
         {
           "file": "jvm/compiler/test/ghcjvm/compiler/Wave17SccSupermethodCheck.java",
-          "line": 424,
+          "line": 263,
           "role": "read",
           "detail": "System.getProperty=unset"
         },
         {
           "file": "jvm/compiler/test/ghcjvm/compiler/Wave17SccSupermethodCheck.java",
-          "line": 426,
+          "line": 265,
+          "role": "override",
+          "detail": "setProperty"
+        },
+        {
+          "file": "jvm/compiler/test/ghcjvm/compiler/Wave17SccSupermethodCheck.java",
+          "line": 271,
           "role": "override",
           "detail": "clearProperty"
         },
         {
           "file": "jvm/compiler/test/ghcjvm/compiler/Wave17SccSupermethodCheck.java",
-          "line": 429,
+          "line": 273,
+          "role": "override",
+          "detail": "setProperty"
+        },
+        {
+          "file": "jvm/compiler/test/ghcjvm/compiler/Wave17SccSupermethodCheck.java",
+          "line": 453,
+          "role": "read",
+          "detail": "System.getProperty=unset"
+        },
+        {
+          "file": "jvm/compiler/test/ghcjvm/compiler/Wave17SccSupermethodCheck.java",
+          "line": 455,
+          "role": "override",
+          "detail": "clearProperty"
+        },
+        {
+          "file": "jvm/compiler/test/ghcjvm/compiler/Wave17SccSupermethodCheck.java",
+          "line": 458,
           "role": "override",
           "detail": "setProperty=false"
         },
         {
           "file": "jvm/compiler/test/ghcjvm/compiler/Wave17SccSupermethodCheck.java",
-          "line": 432,
+          "line": 461,
           "role": "override",
           "detail": "setProperty=true"
         },
         {
           "file": "jvm/compiler/test/ghcjvm/compiler/Wave17SccSupermethodCheck.java",
-          "line": 437,
+          "line": 466,
           "role": "override",
           "detail": "clearProperty"
         },
         {
           "file": "jvm/compiler/test/ghcjvm/compiler/Wave17SccSupermethodCheck.java",
-          "line": 439,
+          "line": 468,
           "role": "override",
           "detail": "setProperty"
         },
