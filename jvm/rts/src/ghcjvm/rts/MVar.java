@@ -19,11 +19,13 @@ import java.util.concurrent.atomic.AtomicLong;
  * State and value transitions install atomically, so a losing
  * putter cannot clobber a winner (R3-1).
  *
- * <p>W4-6: waiter-free ops (empty/full cell with all queues empty) run under
- * the per-MVar monitor only, skipping the global lock; every slow-path
- * queue/state section nests that monitor inside {@link RtsLock#LOCK}
- * (global {@code ->} per-object, never reversed), so fast and slow paths stay
- * mutually excluded with identical trace lines and hand-off protocol.
+ * <p>Slot 1 single-lock (retires the W4-6 per-MVar monitor): waiter-free
+ * ops publish through lock-free CAS / release stores with no lock at all;
+ * every slow-path queue/state section holds only the global {@link
+ * RtsLock#LOCK}. Slow-vs-slow exclusion is unchanged (every slow path
+ * already held it), the lock-free fast paths never took either lock, and
+ * fast and slow paths stay mutually excluded with identical trace lines
+ * and hand-off protocol.
  *
  * <p>W17-4: the cell state is a single {@code volatile Object} word
  * packing value and waiter-presence. {@link #EMPTY} means empty with no
@@ -32,12 +34,12 @@ import java.util.concurrent.atomic.AtomicLong;
  * {@link #NULL_VALUE}); {@link Contended} means waiters are or were
  * queued and the slow path owns the cell. Uncontended {@code put} is one
  * {@code CAS(EMPTY -> value)} and uncontended {@code take} one {@code
- * CAS(value -> EMPTY)} — zero monitor locks, linearizable under any
+ * CAS(value -> EMPTY)} — zero locks, linearizable under any
  * capability count. Zero lost wakeups: a waiter is enqueued only after
- * the cell is CAS-installed to {@link Contended} under the monitor, and
- * every installer uses CAS (never a blind store), so a concurrent
+ * the cell is CAS-installed to {@link Contended} under {@link RtsLock#LOCK},
+ * and every installer uses CAS (never a blind store), so a concurrent
  * lock-free op either wins first (the enqueuer then observes the new
- * value inside the monitor and takes it without parking) or loses (its
+ * value inside the locked section and takes it without parking) or loses (its
  * CAS fails on {@link Contended} and it joins the slow path that wakes
  * the waiter). The converse queue invariant — a non-{@link Contended}
  * state implies every queue is empty — lets the fast path skip the queue
@@ -77,11 +79,12 @@ public final class MVar implements Blocker {
    */
 
   /**
-   * Slow-path cell: installed (by CAS under the monitor) before the first
-   * waiter of an episode is enqueued, and uninstalled back to the flat
-   * word once the queues stay drained past the hysteresis bound. Guarded by
-   * the per-MVar monitor, except that lock-free fast paths read it with
-   * acquire (any {@link Contended} observation forces the slow path).
+   * Slow-path cell: installed (by CAS under {@link RtsLock#LOCK}) before
+   * the first waiter of an episode is enqueued, and uninstalled back to
+   * the flat word once the queues stay drained past the hysteresis bound.
+   * Guarded by {@link RtsLock#LOCK} alone (Slot 1 single-lock), except
+   * that lock-free fast paths read it with acquire (any {@link Contended}
+   * observation forces the slow path).
    * {@code val} is the stored payload in encoded form ({@link #NULL_VALUE}
    * for null) when {@code full}, and null when empty.
    *
@@ -103,7 +106,7 @@ public final class MVar implements Blocker {
      * the installing CAS; a plain {@code full} bit would be a JMM data
      * race (JLS 17.4.5) with the in-episode {@code full} transitions,
      * letting C2 hoist a {@code while (mv.isEmpty())} spin or go stale on
-     * {@code aarch64}. Written under the per-MVar monitor exactly as
+     * {@code aarch64}. Written under {@link RtsLock#LOCK} exactly as
      * before; the volatile only adds visibility for racy observers.
      */
     volatile boolean full;
@@ -111,8 +114,8 @@ public final class MVar implements Blocker {
     /**
      * W21-3 fast single-waiter slots: when at most one taker (or putter) is
      * queued, the waiter lives here instead of an {@link ArrayDeque} node.
-     * Guarded by the per-MVar monitor (under {@link RtsLock#LOCK} on slow
-     * paths), exactly like the queues. A second waiter of the same kind
+     * Guarded by {@link RtsLock#LOCK} on slow paths, exactly like the
+     * queues. A second waiter of the same kind
      * spills to the deque while preserving FIFO (single slot is the head).
      * Both slots are null whenever the episode uninstalls (uninstall is
      * gated on {@link #queuesEmpty}, which observes them) and are scrubbed
@@ -148,8 +151,8 @@ public final class MVar implements Blocker {
   /** Queued waiter with the token observed at link time (Decision 5). */
   static final class Waiter {
     final Fiber fiber;
-    // W21-3: mutable for Fiber-embedded reuse (guarded by the MVar monitor
-    // under RtsLock.LOCK). Release clears this so no dead closure leaks.
+    // W21-3: mutable for Fiber-embedded reuse (guarded by RtsLock).
+    // Release clears this so no dead closure leaks.
     WaitEdge edge;
 
     Waiter(Fiber fiber, WaitEdge edge) {
@@ -175,7 +178,7 @@ public final class MVar implements Blocker {
    * W21-3: acquire a waiter node for {@code (fiber, edge)}. Reuses the
    * Fiber-embedded cached node when the fiber is not already parked on an
    * MVar wait; otherwise falls back to a fresh heap node. Caller holds
-   * {@link RtsLock#LOCK} and the per-MVar monitor.
+   * {@link RtsLock#LOCK} (Slot 1 single-lock: the only slow-path lock).
    */
   private static Waiter acquireWaiter(Fiber fiber, WaitEdge edge) {
     Waiter cached = fiber.mvarWaiterCache;
@@ -220,23 +223,23 @@ public final class MVar implements Blocker {
   /**
    * The cell word (W17-4): {@link #EMPTY}, an encoded FULL payload, or a
    * {@link Contended} episode. Volatile: lock-free fast paths use
-   * acquire/CAS; all slow-path transitions run under the monitor (with CAS
-   * where a concurrent fast path could interleave).
+   * acquire/CAS; all slow-path transitions run under {@link RtsLock#LOCK}
+   * (with CAS where a concurrent fast path could interleave).
    */
   private volatile Object state = EMPTY;
   /**
    * Sticky episode cell (W17-HF1): allocated at most once per {@link MVar},
-   * on first contention under the monitor, and reused across
+   * on first contention under {@link RtsLock#LOCK}, and reused across
    * uninstall/reinstall episodes. Reuse is ABA-safe: lock-free fast paths
    * only CAS against flat words ({@code EMPTY} or a non-{@link Contended}
    * payload, never a stale episode), and every slow path re-reads {@link
-   * #state} under the monitor before acting on the episode it observes.
+   * #state} under {@link RtsLock#LOCK} before acting on the episode it observes.
    */
   private Contended contended;
   // Wave 7: waiter queues are lazy — an uncontended MVar holds no queue
   // objects at all (each ArrayDeque would otherwise allocate an Object[16]
   // on construction). Queues are allocated on first enqueue via the
-  // takeQueue()/putQueue()/readQueue() helpers under synchronized (this);
+  // takeQueue()/putQueue()/readQueue() helpers under RtsLock (Slot 1);
   // every emptiness check is null-safe so the fast paths never allocate.
   private ArrayDeque<Waiter> takeQ;
   private ArrayDeque<Waiter> putQ;
@@ -247,7 +250,7 @@ public final class MVar implements Blocker {
    * allocated on every {@code new MVar()} (8,000 heap objects in {@code
    * exception-catch-unwind} alone); now a plain {@code long} incremented
    * only on the contended slow path in {@link #parkLocked}, which always
-   * runs under both {@link RtsLock#LOCK} and the per-{@code MVar} monitor,
+   * runs under {@link RtsLock#LOCK} (Slot 1 single-lock),
    * so the increment is mutually excluded exactly like the old
    * {@code getAndIncrement} with zero allocation on uncontended cells.
    */
@@ -279,13 +282,14 @@ public final class MVar implements Blocker {
 
   // ------------------------------------------------------- lazy waiter queues
   //
-  // Callers hold synchronized (this) (fast paths) or the RtsLock →
-  // per-MVar nesting (slow paths); the queues below are only touched under
-  // one of those, so lazy allocation needs no extra synchronization. Queue
+  // Callers hold RtsLock (Slot 1 single-lock: slow paths only; fast
+  // paths never touch the queues by the waiter-free invariant); the queues
+  // below are only touched under it, so lazy allocation needs no extra
+  // synchronization. Queue
   // entries are removed eagerly on cancel, so a non-empty queue holds only
   // live waiters and poll helpers need no validity filter.
 
-  /** Allocate-on-first-enqueue accessors (caller holds the monitor). */
+  /** Allocate-on-first-enqueue accessors (caller holds RtsLock). */
   private ArrayDeque<Waiter> takeQueue() {
     if (takeQ == null) {
       takeQ = new ArrayDeque<>();
@@ -339,10 +343,10 @@ public final class MVar implements Blocker {
 
   /**
    * W29F: episode-aware queue emptiness for callers already holding {@code c}
-   * under the monitor. Same predicate as {@link #queuesEmpty()} without the
+   * under RtsLock. Same predicate as {@link #queuesEmpty()} without the
    * redundant volatile {@code state} re-reads inside {@link #hasTakeWaiters()}
    * / {@link #hasPutWaiters()} (the single-waiter slots live on {@code c}
-   * itself). Precondition: caller holds the monitor and {@code state == c}.
+   * itself). Precondition: caller holds RtsLock and {@code state == c}.
    */
   private boolean queuesEmptyIn(Contended c) {
     return (takeQ == null || takeQ.isEmpty())
@@ -353,8 +357,8 @@ public final class MVar implements Blocker {
   }
 
   /**
-   * Wrap the current flat state for a waiter episode (caller holds the
-   * monitor). Installs by CAS — never a blind store — so a concurrent
+   * Wrap the current flat state for a waiter episode (caller holds
+   * RtsLock). Installs by CAS — never a blind store — so a concurrent
    * lock-free {@code put}/{@code take} that won the word first makes this
    * fail, and the caller re-reads the new flat value instead of
    * overwriting it (zero lost wakeups, zero lost updates). Retries until
@@ -395,17 +399,16 @@ public final class MVar implements Blocker {
 
   /**
    * Return to the flat word once the queues stay drained past {@link
-   * #UNINSTALL_HYSTERESIS} consecutive drained hand-offs (caller holds the
-   * monitor). A stale {@link Contended} observation by a lock-free path
-   * only costs a slow-path trip (correctness is re-checked under the
-   * monitor), so a release store suffices. On uninstall the episode is
-   * scrubbed ({@code val}/{@code full}/{@code emptyHandOffs} cleared under
-   * the monitor before publication) so no dead closure stays referenced
+   * #UNINSTALL_HYSTERESIS} consecutive drained hand-offs (caller holds
+   * RtsLock). A stale {@link Contended} observation by a lock-free path
+   * only costs a slow-path trip (correctness is re-checked under RtsLock),
+   * so a release store suffices. On uninstall the episode is scrubbed
+   * ({@code val}/{@code full}/{@code emptyHandOffs} cleared under RtsLock
+   * before publication) so no dead closure stays referenced
    * (INV-HEAP-002); no lock-free reader ever reads {@code c.val} outside
-   * the monitor, and {@code c.full} is volatile so the unmonitored
+   * RtsLock, and {@code c.full} is volatile so the lock-free
    * full/empty observers ({@link #isFull}, the park hints) are race-free
-   * (a stale read only costs a slow-path trip, re-verified under both
-   * locks).
+   * (a stale read only costs a slow-path trip, re-verified under RtsLock).
    */
   private void maybeUninstallLocked() {
     Object s = state;
@@ -416,10 +419,10 @@ public final class MVar implements Blocker {
 
   /**
    * W29F: episode-aware uninstall for callers already holding {@code c} under
-   * the per-MVar monitor. Skips the redundant volatile {@code state} re-read
-   * (callers observed this exact {@code Contended} under the same monitor
+   * RtsLock. Skips the redundant volatile {@code state} re-read
+   * (callers observed this exact {@code Contended} under the same RtsLock
    * acquisition, and lock-free fast paths never CAS a {@code Contended} word,
-   * so the word cannot have changed). Lock order, hysteresis, scrubbing, and
+   * so the word cannot have changed). Hysteresis, scrubbing, and
    * trace behavior are identical to {@link #maybeUninstallLocked()}.
    */
   private void maybeUninstallLocked(Contended c) {
@@ -442,9 +445,9 @@ public final class MVar implements Blocker {
 
   /**
    * W29F: episode-aware head poll of the taker queue for callers already
-   * holding {@code c} under the monitor. Identical order to the guarded poll
+   * holding {@code c} under RtsLock. Identical order to the guarded poll
    * (single slot is the head, deque is the tail) without the redundant
-   * volatile {@code state} re-read. Precondition: caller holds the monitor
+   * volatile {@code state} re-read. Precondition: caller holds RtsLock
    * and {@code state == c}.
    */
   private Waiter pollTakerIn(Contended c) {
@@ -458,7 +461,7 @@ public final class MVar implements Blocker {
 
   /**
    * W29F: episode-aware head poll of the putter queue for callers already
-   * holding {@code c} under the monitor. Same contract as {@link
+   * holding {@code c} under RtsLock. Same contract as {@link
    * #pollTakerIn}.
    */
   private Waiter pollPutterIn(Contended c) {
@@ -587,14 +590,13 @@ public final class MVar implements Blocker {
    * entry and needs no fiber; never parks. Safe at a GC safe point.
    */
   Object peekTrace() {
+    // Slot 1 single-lock: RtsLock alone guards the cell and episode.
     synchronized (RtsLock.LOCK) {
-      synchronized (this) {
-        Object s = state;
-        if (s instanceof Contended c) {
-          return c.full ? decode(c.val) : null;
-        }
-        return s == EMPTY ? null : decode(s);
+      Object s = state;
+      if (s instanceof Contended c) {
+        return c.full ? decode(c.val) : null;
       }
+      return s == EMPTY ? null : decode(s);
     }
   }
 
@@ -666,19 +668,18 @@ public final class MVar implements Blocker {
   public CancelResult cancel(Fiber fiber, Object token) {
     // Must hold RtsLock: async delivery (Fiber.clearBlockForAsync) unlinks
     // without the park/applyWake lock. Reentrant with callers that already hold it.
-    // W4-6: nest the per-MVar monitor (global -> per-object order) so waiter
-    // queues stay mutually excluded with the lock-free fast paths.
+    // Slot 1 single-lock: RtsLock alone serializes every slow-path section
+    // (the retired per-MVar monitor added no exclusion the global lock does
+    // not already provide; lock-free fast paths never took either lock).
     synchronized (RtsLock.LOCK) {
-      synchronized (this) {
-        if (!unlinkTaker(fiber, token)
-            && !unlinkPutter(fiber, token)
-            && !unlinkDeque(readQ, fiber, token)) {
-          return CancelResult.LOST;
-        }
-        note("mvar-cancel");
-        maybeUninstallLocked();
-        return CancelResult.REMOVED;
+      if (!unlinkTaker(fiber, token)
+          && !unlinkPutter(fiber, token)
+          && !unlinkDeque(readQ, fiber, token)) {
+        return CancelResult.LOST;
       }
+      note("mvar-cancel");
+      maybeUninstallLocked();
+      return CancelResult.REMOVED;
     }
   }
 
@@ -687,14 +688,14 @@ public final class MVar implements Blocker {
   /**
    * Put. Blocks the fiber when full. Value to put is {@code f.r[1]}.
    *
-   * <p>W4-6: the uncontended case (empty cell, no waiters) publishes under
-   * the per-MVar monitor only, without touching the global {@link RtsLock#LOCK}.
-   * Queue emptiness is checked and published under {@code synchronized (this)},
-   * and every slow-path queue/state section below nests the same monitor
-   * inside the global lock (global {@code ->} per-object order, never
-   * reversed), so a fast publish can neither miss a parked waiter nor race
-   * another publisher. Any waiter present falls through to the slow path,
-   * which preserves the exact GHC hand-off protocol and trace lines.
+   * <p>Slot 1 single-lock: the W4-6 per-MVar monitor nesting is retired.
+   * Queue emptiness is checked and published under the global lock alone,
+   * and every slow-path queue/state section below holds only that lock.
+   * Slow-vs-slow exclusion is unchanged (every slow path already held it),
+   * and the lock-free fast paths never took either lock, so a fast
+   * publish can neither miss a parked waiter nor race another publisher.
+   * Any waiter present falls through to the slow path, which preserves
+   * the exact GHC hand-off protocol and trace lines.
    */
   public int put(Fiber f) {
     Object v = encode(f.r[1]);
@@ -719,42 +720,31 @@ public final class MVar implements Blocker {
   }
 
   private int putSlow(Fiber f, Object v) {
-    // W35B v2 (Gate-2): lean production path — the monitor-only pre-claim
-    // added an extra synchronized(this) trip on contended -N4 hand-off
-    // (losers of the lock-free CAS contended on the monitor, failed, then
-    // contended on RtsLock + monitor again). Restored trace-gated shape:
-    // production goes straight to the RtsLock loop.
-    if (trace != StmTxn.NO_TRACE) {
-      synchronized (this) {
-        if (state == EMPTY && STATE.compareAndSet(this, EMPTY, v)) {
-          note("mvar-put");
-          consumePut(f);
-          return Abi.CONTINUE;
-        }
-      }
-    }
+    // Slot 1 single-lock: the traced monitor-only pre-claim is deleted —
+    // the RtsLock loop below claims flat words first with identical trace
+    // lines — and the loop holds only RtsLock (no per-MVar monitor
+    // nesting). Slow-vs-slow exclusion is unchanged (every slow path
+    // holds RtsLock); lock-free fast paths never took either lock.
     synchronized (RtsLock.LOCK) {
-      synchronized (this) {
-        for (;;) {
-          Object s = state;
-          if (s == EMPTY) {
-            // Flat empty: claim it, else a concurrent lock-free put won.
-            if (STATE.compareAndSet(this, EMPTY, v)) {
-              note("mvar-put");
-              consumePut(f);
-              return Abi.CONTINUE;
-            }
-            continue;
-          }
-          Contended c = ensureContendedLocked();
-          if (!c.full) {
-            putIntoEmptyLocked(v, c);
+      for (;;) {
+        Object s = state;
+        if (s == EMPTY) {
+          // Flat empty: claim it, else a concurrent lock-free put won.
+          if (STATE.compareAndSet(this, EMPTY, v)) {
+            note("mvar-put");
             consumePut(f);
-            maybeUninstallLocked(c);
             return Abi.CONTINUE;
           }
-          return parkLocked(f, KIND_PUT, false, "mvar-block-put");
+          continue;
         }
+        Contended c = ensureContendedLocked();
+        if (!c.full) {
+          putIntoEmptyLocked(v, c);
+          consumePut(f);
+          maybeUninstallLocked(c);
+          return Abi.CONTINUE;
+        }
+        return parkLocked(f, KIND_PUT, false, "mvar-block-put");
       }
     }
   }
@@ -797,82 +787,69 @@ public final class MVar implements Blocker {
   private int takeSlow(Fiber f) {
     // Wave 29AZ: monolithic cold slow path (deliberately larger than C2's
     // 325B FreqInlineSize so HotSpot never inlines it into the hot
-    // uncontended take() CAS caller: the two nested monitor blocks plus the
+    // uncontended take() CAS caller: the monitor block plus the
     // park arms would otherwise inflate register spill and exception tables
-    // on the uncontended fast path). W35B v2 (Gate-2): lean production path,
-    // mirroring putSlow — contended takes go straight to the RtsLock loop
-    // with no extra monitor trip.
-    if (trace != StmTxn.NO_TRACE) {
-      synchronized (this) {
-        Object pre = state;
-        if (pre != EMPTY && !(pre instanceof Contended)
-            && STATE.compareAndSet(this, pre, EMPTY)) {
-          f.r[0] = decode(pre);
-          f.r[1] = null;
-          note("mvar-take");
-          return Abi.CONTINUE;
-        }
-      }
-    }
+    // on the uncontended fast path). Slot 1 single-lock: the traced
+    // monitor-only pre-claim is deleted (the RtsLock loop below claims
+    // flat words first with identical trace lines) and the loop holds
+    // only RtsLock — no per-MVar monitor nesting.
     synchronized (RtsLock.LOCK) {
-      synchronized (this) {
-        for (;;) {
-          Object s = state;
-          if (s == EMPTY) {
-            for (;;) {
-              ensureContendedLocked();
-              Object cur = state;
-              if (cur instanceof Contended cc && cc.full) {
-                // A lock-free put won the race after our read: take it.
-                Object raw = decode(cc.val);
-                cc.val = null;
-                cc.full = false;
-                f.r[0] = raw;
-                f.r[1] = null;
-                note("mvar-take");
-                maybeUninstallLocked(cc);
-                return Abi.CONTINUE;
-              }
-              if (cur == EMPTY || cur instanceof Contended) {
-                if (f.next == ContinueResume.frame() && hasGeneratedReturnFrame(f)) {
-                  // O2R-1: parking stages only the pending operation (next +
-                  // r[1]); the result register r[0] is left untouched. A
-                  // hand-off delivery writes r[0] + clears r[1]; the retry in
-                  // MVarPutResume reads r[1] only. Clearing r[0] here would
-                  // clobber the caller's register on a pure BLOCK.
-                  f.next = MVarPutResume.takeFrame();
-                  f.r[1] = this;
-                }
-                return parkLocked(f, KIND_TAKE, false, "mvar-block-take");
-              }
+      for (;;) {
+        Object s = state;
+        if (s == EMPTY) {
+          for (;;) {
+            ensureContendedLocked();
+            Object cur = state;
+            if (cur instanceof Contended cc && cc.full) {
+              // A lock-free put won the race after our read: take it.
+              Object raw = decode(cc.val);
+              cc.val = null;
+              cc.full = false;
+              f.r[0] = raw;
+              f.r[1] = null;
+              note("mvar-take");
+              maybeUninstallLocked(cc);
+              return Abi.CONTINUE;
             }
-          }
-          if (s instanceof Contended c) {
-            if (!c.full) {
+            if (cur == EMPTY || cur instanceof Contended) {
               if (f.next == ContinueResume.frame() && hasGeneratedReturnFrame(f)) {
-                // O2R-1: park stages next + r[1] only; r[0] untouched (see above).
+                // O2R-1: parking stages only the pending operation (next +
+                // r[1]); the result register r[0] is left untouched. A
+                // hand-off delivery writes r[0] + clears r[1]; the retry in
+                // MVarPutResume reads r[1] only. Clearing r[0] here would
+                // clobber the caller's register on a pure BLOCK.
                 f.next = MVarPutResume.takeFrame();
                 f.r[1] = this;
               }
               return parkLocked(f, KIND_TAKE, false, "mvar-block-take");
             }
-            Object raw = decode(c.val);
-            c.val = null;
-            c.full = false;
-            f.r[0] = raw;
-            f.r[1] = null;
-            note("mvar-take");
-            wakePutterLocked(c);
-            maybeUninstallLocked(c);
-            return Abi.CONTINUE;
           }
-          // Flat FULL: claim it (a concurrent lock-free take may win first).
-          if (STATE.compareAndSet(this, s, EMPTY)) {
-            f.r[0] = decode(s);
-            f.r[1] = null;
-            note("mvar-take");
-            return Abi.CONTINUE;
+        }
+        if (s instanceof Contended c) {
+          if (!c.full) {
+            if (f.next == ContinueResume.frame() && hasGeneratedReturnFrame(f)) {
+              // O2R-1: park stages next + r[1] only; r[0] untouched (see above).
+              f.next = MVarPutResume.takeFrame();
+              f.r[1] = this;
+            }
+            return parkLocked(f, KIND_TAKE, false, "mvar-block-take");
           }
+          Object raw = decode(c.val);
+          c.val = null;
+          c.full = false;
+          f.r[0] = raw;
+          f.r[1] = null;
+          note("mvar-take");
+          wakePutterLocked(c);
+          maybeUninstallLocked(c);
+          return Abi.CONTINUE;
+        }
+        // Flat FULL: claim it (a concurrent lock-free take may win first).
+        if (STATE.compareAndSet(this, s, EMPTY)) {
+          f.r[0] = decode(s);
+          f.r[1] = null;
+          note("mvar-take");
+          return Abi.CONTINUE;
         }
       }
     }
@@ -995,11 +972,11 @@ public final class MVar implements Blocker {
   }
 
   /**
-   * Synchronous fast put: empty cell with no waiters publishes under the
-   * per-MVar monitor only (same shape as {@link #put}); an empty cell with
+   * Synchronous fast put: empty cell with no waiters publishes lock-free
+   * (same shape as {@link #put}); an empty cell with
    * queued readers/takers takes the same non-blocking waiter hand-off as
    * the slow path (wake readers, hand to at most one taker, else publish),
-   * under the same {@link RtsLock#LOCK} -&gt; monitor nesting. The caller
+   * under {@link RtsLock#LOCK} alone (Slot 1 single-lock). The caller
    * fiber's frame and result bank are left completely untouched (the value
    * arrives via {@code v}, read from the caller's local, never staged
    * through or cleared from the bank); only woken waiter fibers' registers
@@ -1017,7 +994,7 @@ public final class MVar implements Blocker {
     // W17-4 / W33J / W33M lock-free claim + fast-miss bailout; traced and
     // contended hand-off paths are outlined so the hot entry stays far below
     // C2 FreqInlineSize (325B). Returning false on flat FULL (or single-cap
-    // Contended.full) skips acquiring RtsLock+monitor twice before put() parks.
+    // Contended.full) skips acquiring RtsLock twice before put() parks.
     // Wave 43 (P2 mvar/thread-ring): the witnessed cell word is handed to the
     // slow path so the contended hand-off avoids a second volatile STATE
     // re-read per hop (a null witness means "probe fresh": traced cells).
@@ -1053,10 +1030,10 @@ public final class MVar implements Blocker {
    * word shows a FULL contended episode, a put will park (a concurrent take
    * that lands first is re-checked by the slow path, which then publishes
    * instead of parking — no lost wakeup). Returning false here skips one
-   * {@link RtsLock#LOCK} + monitor trip on the multi-cap park path. The hint
+   * {@link RtsLock#LOCK} trip on the multi-cap park path. The hint
    * reads only the volatile word and the episode {@code full} bit (same
    * racy-observer pattern as {@link #isFull}); a stale read merely sends the
-   * op down the exact slow path, which re-verifies under both locks, so
+   * op down the exact slow path, which re-verifies under RtsLock, so
    * fairness, waiter order, cancel, reachability, and trace lines are
    * unchanged. Fires only on untraced multi-cap probes: single-cap callers
    * decide FULL-vs-handoff before reaching the outline, and traced cells
@@ -1066,7 +1043,7 @@ public final class MVar implements Blocker {
    * same trajectory (non-null {@code hint}) instead of paying a second
    * volatile re-read per contended hand-off. The witness is advisory only —
    * a stale word merely routes to the exact locked section, which re-reads
-   * under both locks — and on the mounted single-carrier trajectory no
+   * under RtsLock — and on the mounted single-carrier trajectory no
    * concurrent Haskell mutator can interleave between the two reads, so the
    * witness is exact there.
    */
@@ -1097,39 +1074,32 @@ public final class MVar implements Blocker {
   }
 
   private boolean tryPutSyncSlow(Object ev, Object hint) {
-    if (trace != StmTxn.NO_TRACE) {
-      synchronized (this) {
-        if (state == EMPTY && STATE.compareAndSet(this, EMPTY, ev)) {
-          note("mvar-put");
-          return true;
-        }
-      }
-    }
+    // Slot 1 single-lock: the traced monitor-only pre-claim is deleted (the
+    // RtsLock loop below claims flat words first with identical trace
+    // lines); the loop holds only RtsLock.
     if (putParkHinted(hint)) {
-      // Slow put() re-checks under RtsLock + monitor: a take that emptied
+      // Slow put() re-checks under RtsLock: a take that emptied
       // the cell in between publishes instead of parking (zero lost wakeup,
       // identical trace lines — the probe emits none on this path).
       return false;
     }
     synchronized (RtsLock.LOCK) {
-      synchronized (this) {
-        for (;;) {
-          Object s = state;
-          if (s == EMPTY) {
-            if (STATE.compareAndSet(this, EMPTY, ev)) {
-              note("mvar-put");
-              return true;
-            }
-            continue;
-          }
-          Contended c = ensureContendedLocked();
-          if (!c.full) {
-            putIntoEmptyLocked(ev, c);
-            maybeUninstallLocked(c);
+      for (;;) {
+        Object s = state;
+        if (s == EMPTY) {
+          if (STATE.compareAndSet(this, EMPTY, ev)) {
+            note("mvar-put");
             return true;
           }
-          return false;
+          continue;
         }
+        Contended c = ensureContendedLocked();
+        if (!c.full) {
+          putIntoEmptyLocked(ev, c);
+          maybeUninstallLocked(c);
+          return true;
+        }
+        return false;
       }
     }
   }
@@ -1150,7 +1120,7 @@ public final class MVar implements Blocker {
     // W17-4 / W33J / W33M lock-free claim + fast-miss bailout; traced and
     // contended refill paths are outlined so the hot entry stays far below C2
     // FreqInlineSize (325B). Returning FAST_MISS on EMPTY (or single-cap
-    // !Contended.full) skips acquiring RtsLock+monitor twice before take() parks.
+    // !Contended.full) skips acquiring RtsLock twice before take() parks.
     // Wave 43 (P2 mvar/thread-ring): like the put path, the witnessed cell
     // word travels to the slow path so the contended refill avoids a second
     // volatile STATE re-read per hop (null witness: traced cells).
@@ -1185,61 +1155,39 @@ public final class MVar implements Blocker {
   }
 
   private Object tryTakeSyncSlow(Object hint) {
-    if (trace != StmTxn.NO_TRACE) {
-      Object claimed = tryTakeSyncSlowTraced();
-      if (claimed != FAST_MISS) {
-        return claimed;
-      }
-    }
+    // Slot 1 single-lock: the traced monitor-only pre-claim
+    // (tryTakeSyncSlowTraced) is deleted — the RtsLock loop below claims
+    // flat words first with identical trace lines; the loop holds only
+    // RtsLock.
     if (takeParkHinted(hint)) {
-      // Slow take() re-checks under RtsLock + monitor: a put that filled
+      // Slow take() re-checks under RtsLock: a put that filled
       // the cell in between is taken instead of parking (zero lost wakeup,
       // identical trace lines — the probe emits none on this path).
       return FAST_MISS;
     }
     synchronized (RtsLock.LOCK) {
-      synchronized (this) {
-        for (;;) {
-          Object s = state;
-          if (s instanceof Contended c) {
-            if (!c.full) {
-              return FAST_MISS;
-            }
-            Object raw = decode(c.val);
-            c.val = null;
-            c.full = false;
-            note("mvar-take");
-            wakePutterLocked(c);
-            maybeUninstallLocked(c);
-            return raw;
-          }
-          if (s == EMPTY) {
+      for (;;) {
+        Object s = state;
+        if (s instanceof Contended c) {
+          if (!c.full) {
             return FAST_MISS;
           }
-          if (STATE.compareAndSet(this, s, EMPTY)) {
-            note("mvar-take");
-            return decode(s);
-          }
+          Object raw = decode(c.val);
+          c.val = null;
+          c.full = false;
+          note("mvar-take");
+          wakePutterLocked(c);
+          maybeUninstallLocked(c);
+          return raw;
+        }
+        if (s == EMPTY) {
+          return FAST_MISS;
+        }
+        if (STATE.compareAndSet(this, s, EMPTY)) {
+          note("mvar-take");
+          return decode(s);
         }
       }
-    }
-  }
-
-  /**
-   * Wave 29AX outlined traced take pre-claim for {@link #tryTakeSyncSlow}
-   * (test/observed cells only). Same monitor-only claim as the pre-outline
-   * block; a completed take returns the payload, anything else returns
-   * {@link #FAST_MISS} so the caller falls through to the locked path. The
-   * sentinel is safe: it is never stored in the cell word.
-   */
-  private Object tryTakeSyncSlowTraced() {
-    synchronized (this) {
-      Object s = state;
-      if (s != EMPTY && !(s instanceof Contended) && STATE.compareAndSet(this, s, EMPTY)) {
-        note("mvar-take");
-        return decode(s);
-      }
-      return FAST_MISS;
     }
   }
 
@@ -1275,7 +1223,10 @@ public final class MVar implements Blocker {
   }
 
   private Object tryReadSyncSlow() {
-    synchronized (this) {
+    // Slot 1 single-lock: reads never consume, but the cell word and the
+    // episode fields are now guarded by RtsLock alone, so the whole read
+    // takes it (never the retired per-MVar monitor).
+    synchronized (RtsLock.LOCK) {
       Object s = state;
       if (s instanceof Contended c) {
         if (c.full) {
@@ -1310,55 +1261,40 @@ public final class MVar implements Blocker {
   }
 
   private int readSlow(Fiber f) {
-    // W35B: volatile-gated monitor-only pre-read for production as well as
-    // traced cells: a flat FULL word delivers with one monitor instead of
-    // RtsLock + monitor (reads never consume, so no CAS is needed). Same
-    // trace lines and bank writes.
-    Object pre = state;
-    if (pre != EMPTY && !(pre instanceof Contended)) {
-      synchronized (this) {
-        Object s2 = state;
-        if (s2 != EMPTY && !(s2 instanceof Contended)) {
-          f.r[0] = decode(s2);
-          f.r[1] = null;
-          note("mvar-read");
-          return Abi.CONTINUE;
-        }
-      }
-    }
+    // Slot 1 single-lock: the W35B monitor-only pre-read is deleted — the
+    // RtsLock section below delivers flat FULL words first with identical
+    // trace lines and bank writes — and the section holds only RtsLock.
     synchronized (RtsLock.LOCK) {
-      synchronized (this) {
-        Object s = state;
-        if (s instanceof Contended c) {
-          if (c.full) {
-            f.r[0] = decode(c.val);
-            f.r[1] = null;
-            note("mvar-read");
-            return Abi.CONTINUE;
-          }
-        } else if (s != EMPTY) {
-          f.r[0] = decode(s);
-          f.r[1] = null;
-          note("mvar-read");
-          return Abi.CONTINUE;
-        }
-        // A lock-free put may have won CAS(EMPTY -> v) after our read, so
-        // re-check the wrapped state (mirrors take()'s post-install
-        // re-check): a full cell delivers directly instead of parking.
-        Contended c = ensureContendedLocked();
+      Object s = state;
+      if (s instanceof Contended c) {
         if (c.full) {
           f.r[0] = decode(c.val);
           f.r[1] = null;
           note("mvar-read");
           return Abi.CONTINUE;
         }
-        if (f.next == ContinueResume.frame() && hasGeneratedReturnFrame(f)) {
-          // O2R-1: park stages next + r[1] only; r[0] untouched (see takeSlow).
-          f.next = MVarPutResume.readFrame();
-          f.r[1] = this;
-        }
-        return parkLocked(f, KIND_READ, true, "mvar-block-read");
+      } else if (s != EMPTY) {
+        f.r[0] = decode(s);
+        f.r[1] = null;
+        note("mvar-read");
+        return Abi.CONTINUE;
       }
+      // A lock-free put may have won CAS(EMPTY -> v) after our read, so
+      // re-check the wrapped state (mirrors take()'s post-install
+      // re-check): a full cell delivers directly instead of parking.
+      Contended c = ensureContendedLocked();
+      if (c.full) {
+        f.r[0] = decode(c.val);
+        f.r[1] = null;
+        note("mvar-read");
+        return Abi.CONTINUE;
+      }
+      if (f.next == ContinueResume.frame() && hasGeneratedReturnFrame(f)) {
+        // O2R-1: park stages next + r[1] only; r[0] untouched (see takeSlow).
+        f.next = MVarPutResume.readFrame();
+        f.r[1] = this;
+      }
+      return parkLocked(f, KIND_READ, true, "mvar-block-read");
     }
   }
 
@@ -1374,7 +1310,7 @@ public final class MVar implements Blocker {
   // single carrier no other Haskell thread can interleave, so the witness
   // is exact there). They skip the optimistic pre-lock claim the entry
   // would repeat and go straight to the slow path, which re-verifies every
-  // state transition under {@link RtsLock#LOCK} plus the per-MVar monitor
+  // state transition under {@link RtsLock#LOCK} alone (Slot 1 single-lock)
   // and therefore handles every cell state — including a word that changed
   // after a stale multi-capability witness — exactly like the full entry,
   // only without the redundant pre-lock probe. Total and safe to call for
@@ -1452,57 +1388,38 @@ public final class MVar implements Blocker {
   }
 
   private int tryPutSlow(Fiber f, Object v) {
-    // W35B: volatile-gated monitor-only pre-claim for production as well as
-    // traced cells. Flat FULL fails without installing a Contended episode
-    // (the RtsLock loop would install one just to report failure); flat EMPTY
-    // claims with one monitor instead of RtsLock + monitor. Same trace lines
-    // and result-bank writes as the loop on every path.
-    Object pre = state;
-    if (pre == EMPTY || !(pre instanceof Contended)) {
-      synchronized (this) {
-        Object s2 = state;
-        if (s2 == EMPTY) {
+    // Slot 1 single-lock: the W35B monitor-only pre-claim is deleted (the
+    // RtsLock loop below claims flat words first with identical trace
+    // lines and bank writes); the loop holds only RtsLock.
+    synchronized (RtsLock.LOCK) {
+      for (;;) {
+        Object s = state;
+        if (s == EMPTY) {
           if (STATE.compareAndSet(this, EMPTY, v)) {
             consumePut(f);
             f.w[0] = 1;
             note("mvar-try-put");
             return Abi.CONTINUE;
           }
-        } else if (!(s2 instanceof Contended)) {
+          continue;
+        }
+        // Flat FULL (or a Contended word that lost its shape race): wrap
+        // into the episode exactly like the pre-Slot-1 locked loop, so a
+        // concurrent lock-free take that lands first is observed on retry
+        // instead of failing spuriously over a value that is gone.
+        Contended c = ensureContendedLocked();
+        if (!c.full) {
+          putIntoEmptyLocked(v, c);
           consumePut(f);
-          f.w[0] = 0;
-          note("mvar-try-put-fail");
+          f.w[0] = 1;
+          note("mvar-try-put");
+          maybeUninstallLocked(c);
           return Abi.CONTINUE;
         }
-      }
-    }
-    synchronized (RtsLock.LOCK) {
-      synchronized (this) {
-        for (;;) {
-          Object s = state;
-          if (s == EMPTY) {
-            if (STATE.compareAndSet(this, EMPTY, v)) {
-              consumePut(f);
-              f.w[0] = 1;
-              note("mvar-try-put");
-              return Abi.CONTINUE;
-            }
-            continue;
-          }
-          Contended c = ensureContendedLocked();
-          if (!c.full) {
-            putIntoEmptyLocked(v, c);
-            consumePut(f);
-            f.w[0] = 1;
-            note("mvar-try-put");
-            maybeUninstallLocked(c);
-            return Abi.CONTINUE;
-          }
-          consumePut(f);
-          f.w[0] = 0;
-          note("mvar-try-put-fail");
-          return Abi.CONTINUE;
-        }
+        consumePut(f);
+        f.w[0] = 0;
+        note("mvar-try-put-fail");
+        return Abi.CONTINUE;
       }
     }
   }
@@ -1592,81 +1509,44 @@ public final class MVar implements Blocker {
    * under budget; the blackhole-claim/stack-push fast paths live in {@code
    * Thunk}/{@code Fiber}, untouched by this pass.
    *
-   * <p>The outlining keeps the flat-word fast prefix inline (volatile-gated
-   * monitor-only pre-claim, flat EMPTY/Contended fail arms) and moves the two
-   * cold arms out of line: the traced/production pre-claim block in {@code
-   * tryTakePreClaimSlow}, and the contended-FULL take with its putter-refill
-   * wake in {@code takeFullContendedLocked}. Both helpers run under the exact
-   * locks the inline code held (pre-claim: per-MVar monitor only; FULL take:
-   * {@link RtsLock#LOCK} then the monitor, never reversed), in the same
-   * order with identical trace lines and result-bank writes, so JMM VarHandle
-   * ordering (acquire/CAS/release), waiter FIFO, zero lost wakeups (O2T-4),
-   * and {@code INV-RTS-001..004} / {@code INV-STACK-001..005} are unchanged.
+   * <p>Slot 1 single-lock: the volatile-gated monitor-only pre-claim
+   * ({@code tryTakePreClaimSlow}) is deleted — the RtsLock loop below
+   * decides flat words first with identical trace lines and bank writes —
+   * and every remaining section holds only {@link RtsLock#LOCK}. The
+   * contended-FULL take with its putter-refill wake stays outlined in
+   * {@code takeFullContendedLocked} (caller holds RtsLock), so JMM
+   * VarHandle ordering (acquire/CAS/release), waiter FIFO, zero lost
+   * wakeups (O2T-4), and {@code INV-RTS-001..004} /
+   * {@code INV-STACK-001..005} are unchanged.
    */
   private int tryTakeSlow(Fiber f) {
-    // See Note [W42 Capability Inline Budget]: the monitor-only pre-claim
-    // and the contended-FULL wake arm are outlined so this method stays
-    // under C2 FreqInlineSize (325B).
-    if (tryTakePreClaimSlow(f)) {
-      return Abi.CONTINUE;
-    }
+    // See Note [W42 Capability Inline Budget]: the contended-FULL wake arm
+    // stays outlined so this method stays under C2 FreqInlineSize (325B).
     synchronized (RtsLock.LOCK) {
-      synchronized (this) {
-        for (;;) {
-          Object s = state;
-          if (s == EMPTY) {
+      for (;;) {
+        Object s = state;
+        if (s == EMPTY) {
+          f.w[0] = 0;
+          note("mvar-try-take-fail");
+          return Abi.CONTINUE;
+        }
+        if (s instanceof Contended c) {
+          if (!c.full) {
             f.w[0] = 0;
             note("mvar-try-take-fail");
             return Abi.CONTINUE;
           }
-          if (s instanceof Contended c) {
-            if (!c.full) {
-              f.w[0] = 0;
-              note("mvar-try-take-fail");
-              return Abi.CONTINUE;
-            }
-            takeFullContendedLocked(f, c);
-            return Abi.CONTINUE;
-          }
-          if (STATE.compareAndSet(this, s, EMPTY)) {
-            f.r[0] = decode(s);
-            f.w[0] = 1;
-            note("mvar-try-take");
-            return Abi.CONTINUE;
-          }
+          takeFullContendedLocked(f, c);
+          return Abi.CONTINUE;
         }
-      }
-    }
-  }
-
-  /**
-   * See Note [W42 Capability Inline Budget].
-   *
-   * <p>Cold pre-claim arm of {@link #tryTakeSlow}: volatile-gated
-   * monitor-only claim for flat cells (W35B shape, production and traced).
-   * Returns true when the op completed inline (same trace lines and bank
-   * writes as the pre-outline block); false falls through to the {@link
-   * RtsLock#LOCK} loop. Holds only the per-MVar monitor, exactly as before.
-   */
-  private boolean tryTakePreClaimSlow(Fiber f) {
-    Object pre = state;
-    if (pre == EMPTY || !(pre instanceof Contended)) {
-      synchronized (this) {
-        Object s2 = state;
-        if (s2 == EMPTY) {
-          f.w[0] = 0;
-          note("mvar-try-take-fail");
-          return true;
-        }
-        if (!(s2 instanceof Contended) && STATE.compareAndSet(this, s2, EMPTY)) {
-          f.r[0] = decode(s2);
+        if (STATE.compareAndSet(this, s, EMPTY)) {
+          f.r[0] = decode(s);
           f.w[0] = 1;
           note("mvar-try-take");
-          return true;
+          return Abi.CONTINUE;
         }
       }
     }
-    return false;
   }
 
   /**
@@ -1674,9 +1554,9 @@ public final class MVar implements Blocker {
    *
    * <p>Cold FULL-take arm of {@link #tryTakeSlow}: consume the episode value
    * and refill from the oldest queued putter (GHC PerformPut, cell stays
-   * FULL). Caller holds {@link RtsLock#LOCK} then the per-MVar monitor;
-   * order, trace lines, and bank writes are identical to the pre-outline
-   * block.
+   * FULL). Caller holds {@link RtsLock#LOCK} (Slot 1 single-lock: the
+   * retired per-MVar monitor is no longer taken); order, trace lines, and
+   * bank writes are identical to the pre-outline block.
    */
   private void takeFullContendedLocked(Fiber f, Contended c) {
     f.r[0] = decode(c.val);
@@ -1712,42 +1592,27 @@ public final class MVar implements Blocker {
   }
 
   private int tryReadSlow(Fiber f) {
-    if (trace != StmTxn.NO_TRACE) {
-      synchronized (this) {
-        Object s = state;
-        if (s == EMPTY) {
-          f.w[0] = 0;
-          note("mvar-try-read-fail");
-          return Abi.CONTINUE;
-        }
-        if (!(s instanceof Contended)) {
-          f.r[0] = decode(s);
-          f.w[0] = 1;
-          note("mvar-try-read");
-          return Abi.CONTINUE;
-        }
-      }
-    }
+    // Slot 1 single-lock: the traced monitor-only pre-read is deleted —
+    // the RtsLock section below decides flat words first with identical
+    // trace lines and bank writes — and the section holds only RtsLock.
     synchronized (RtsLock.LOCK) {
-      synchronized (this) {
-        Object s = state;
-        if (s instanceof Contended c) {
-          if (c.full) {
-            f.r[0] = decode(c.val);
-            f.w[0] = 1;
-            note("mvar-try-read");
-            return Abi.CONTINUE;
-          }
-        } else if (s != EMPTY) {
-          f.r[0] = decode(s);
+      Object s = state;
+      if (s instanceof Contended c) {
+        if (c.full) {
+          f.r[0] = decode(c.val);
           f.w[0] = 1;
           note("mvar-try-read");
           return Abi.CONTINUE;
         }
-        f.w[0] = 0;
-        note("mvar-try-read-fail");
+      } else if (s != EMPTY) {
+        f.r[0] = decode(s);
+        f.w[0] = 1;
+        note("mvar-try-read");
         return Abi.CONTINUE;
       }
+      f.w[0] = 0;
+      note("mvar-try-read-fail");
+      return Abi.CONTINUE;
     }
   }
 
@@ -1790,7 +1655,7 @@ public final class MVar implements Blocker {
     // W14-2: the putter is parked (possibly unmounted); read its staged
     // payload through the handoff lane, never capability scratch.
     Object pv = putter.fiber.readHandoffRef(1);
-    // The payload IS the word (encoded; the monitor excludes slow-path
+    // The payload IS the word (encoded; RtsLock excludes slow-path
     // takers, and lock-free takers fail on Contended until uninstall).
     c.val = encode(pv);
     c.full = true;
@@ -1814,25 +1679,23 @@ public final class MVar implements Blocker {
 
   /** Remove {@code f} from every waiter queue. Returns whether it was waiting. */
   public boolean cancel(Fiber f) {
-    // W4-6: nest the per-MVar monitor (global -> per-object order) so waiter
-    // queues stay mutually excluded with the lock-free fast paths.
+    // Slot 1 single-lock: RtsLock alone (the retired per-MVar monitor added
+    // no exclusion the global lock does not already provide).
     synchronized (RtsLock.LOCK) {
-      synchronized (this) {
-        boolean removed =
-            unlinkAnyTaker(f) || unlinkAnyPutter(f) || unlinkAnyDeque(readQ, f);
-        maybeUninstallLocked();
-        if (f.blockedOn == this) {
-          f.blockedOn = null;
-          f.waitToken = null;
-          if (f.state == FiberState.BLOCKED) {
-            f.state = FiberState.READY;
-          }
+      boolean removed =
+          unlinkAnyTaker(f) || unlinkAnyPutter(f) || unlinkAnyDeque(readQ, f);
+      maybeUninstallLocked();
+      if (f.blockedOn == this) {
+        f.blockedOn = null;
+        f.waitToken = null;
+        if (f.state == FiberState.BLOCKED) {
+          f.state = FiberState.READY;
         }
-        if (removed) {
-          note("mvar-cancel");
-        }
-        return removed;
       }
+      if (removed) {
+        note("mvar-cancel");
+      }
+      return removed;
     }
   }
 
@@ -1840,38 +1703,32 @@ public final class MVar implements Blocker {
 
   public int waiters() {
     synchronized (RtsLock.LOCK) {
-      synchronized (this) {
-        return takeQueueSize() + putQueueSize() + queueSize(readQ);
-      }
+      return takeQueueSize() + putQueueSize() + queueSize(readQ);
     }
   }
 
   /** W21-3 test seam: true when a take/put overflow deque exists (single slot bypassed it when false). */
   boolean hasOverflowDequeForTest() {
     synchronized (RtsLock.LOCK) {
-      synchronized (this) {
-        return takeQ != null || putQ != null;
-      }
+      return takeQ != null || putQ != null;
     }
   }
 
   /**
    * B1 regression support (test-only, no behavior change): true iff a reader
    * is parked while the cell is FULL. This is a lock-protected exact snapshot
-   * (global {@code ->} per-object nesting, like every slow path), so a hot
-   * sampler observes it without skew. Post-fix it is unreachable: every fill
-   * path either removes queued readers atomically ({@link #putIntoEmptyLocked})
-   * or cannot run while one is queued ({@link #wakePutterLocked}, lock-free
-   * CAS on flat words only). A {@code true} observation therefore proves a
-   * lost-wakeup park on a full cell (the pre-B1-fix {@code read()} gap).
+   * (RtsLock alone, like every slow path), so a hot sampler observes it
+   * without skew. Post-fix it is unreachable: every fill path either removes
+   * queued readers atomically ({@link #putIntoEmptyLocked}) or cannot run
+   * while one is queued ({@link #wakePutterLocked}, lock-free CAS on flat
+   * words only). A {@code true} observation therefore proves a lost-wakeup
+   * park on a full cell (the pre-B1-fix {@code read()} gap).
    */
   boolean readParkedWhileFullForTest() {
     synchronized (RtsLock.LOCK) {
-      synchronized (this) {
-        Object s = state;
-        boolean full = s instanceof Contended c ? c.full : s != EMPTY;
-        return full && hasReadWaiters();
-      }
+      Object s = state;
+      boolean full = s instanceof Contended c ? c.full : s != EMPTY;
+      return full && hasReadWaiters();
     }
   }
 
@@ -1883,8 +1740,8 @@ public final class MVar implements Blocker {
    */
   private int parkLocked(Fiber f, int kind, boolean reader, String traceLine) {
     // A queued waiter restarts the W17-HF1 uninstall hysteresis (caller
-    // holds the per-MVar monitor, so the episode counter cannot race a
-    // hand-off). Runs before the W21-3 kind link below.
+    // holds RtsLock, so the episode counter cannot race a hand-off).
+    // Runs before the W21-3 kind link below.
     Object s = state;
     if (s instanceof Contended c) {
       c.emptyHandOffs = 0;
@@ -1907,7 +1764,7 @@ public final class MVar implements Blocker {
     linkingInto = null;
     linkingReader = reader;
     try {
-      // Wave 29Z: this method runs under RtsLock.LOCK + the per-MVar monitor,
+      // Wave 29Z: this method runs under RtsLock.LOCK (Slot 1 single-lock),
       // so the lock-held park skips one reentrant monitor round-trip per hop.
       Fiber.parkResourceLocked(f, this, edge);
     } finally {

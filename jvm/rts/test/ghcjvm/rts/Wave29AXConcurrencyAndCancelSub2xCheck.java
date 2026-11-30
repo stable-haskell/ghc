@@ -720,18 +720,22 @@ public final class Wave29AXConcurrencyAndCancelSub2xCheck {
     checkBudget(mvar, "tryTakeSyncFast", 325);
     checkBudget(mvar, "tryReadSyncFast", 325);
     checkBudget(mvar, "putSlow", 512);
-    // WO-W29AZ: keep monitor-heavy takeSlow cold (> 325B FreqInlineSize) so C2
-    // never inlines nested RtsLock + monitor synchronization into MVar.take.
+    // WO-W29AZ: keep takeSlow cold (> 325B FreqInlineSize) so C2
+    // never inlines the RtsLock section into MVar.take.
     Integer takeSlowLen = mvar.get("takeSlow");
     check("bytecode takeSlow cold>=326", takeSlowLen != null && takeSlowLen >= 326 && takeSlowLen < 512,
         "takeSlow=" + takeSlowLen);
     checkBudget(mvar, "tryTakeSyncSlow", 325);
-    checkBudget(mvar, "tryTakeSyncSlowTraced", 325);
+    // Slot 1 single-lock: the traced monitor-only pre-claim is deleted —
+    // the RtsLock loop decides flat words first — so pin its absence.
+    check("bytecode tryTakeSyncSlowTraced deleted", mvar.get("tryTakeSyncSlowTraced") == null,
+        "retired pre-claim still present");
     checkBudget(mvar, "parkLocked", 325);
     checkBudget(mvar, "postWake", 325);
     Map<String, Integer> sched = codeLengths(Scheduler.class);
     checkBudget(sched, "postHandoffWake", 325);
     checkBudget(sched, "postHandoffWakeLocked", 325);
+    checkBudget(sched, "postToOwnerLocked", 325);
     checkBudget(sched, "tryBeginFastDispatch", 325);
     checkBudget(sched, "runFastDispatch", 325);
     checkBudget(sched, "runFastDispatchBatch", 325);

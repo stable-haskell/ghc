@@ -562,18 +562,31 @@ public final class TVar {
    */
   static void postRetryWakes(List<MessageWakeup> pending, List<String> trace) {
     boolean tracing = StmTxn.isTracing(trace);
+    // Slot 1 single-section batch post: the whole pending list publishes
+    // under ONE RtsLock acquisition instead of one per wake (plus one per
+    // traced wake). Order is unchanged (indexed loop, same append order),
+    // the D-028 post-commit-lock discipline is unchanged (callers still
+    // invoke this only after releasing the commit locks), and each wake
+    // still lands on its own target's scheduler inbox via
+    // postToOwnerLocked — the WE-3/D-015 per-message atomicity now spans
+    // the batch, which can only make concurrent-migrate interleavings
+    // rarer, never more surprising. Skips the lock entirely when there is
+    // nothing to post.
+    if (pending.isEmpty()) {
+      return;
+    }
     // Wave 29AS: indexed loop (zero Iterator allocation per woken commit);
     // wake order and the post-commit-lock posting discipline (D-028) are
     // unchanged, and the loop never mutates the pending list itself.
-    for (int i = 0, n = pending.size(); i < n; i++) {
-      MessageWakeup m = pending.get(i);
-      if (tracing) {
-        synchronized (RtsLock.LOCK) {
+    synchronized (RtsLock.LOCK) {
+      for (int i = 0, n = pending.size(); i < n; i++) {
+        MessageWakeup m = pending.get(i);
+        if (tracing) {
           trace.add("stm-wake");
         }
-      }
-      if (m.target().scheduler != null) {
-        m.target().scheduler.postToOwner(m.target(), m);
+        if (m.target().scheduler != null) {
+          m.target().scheduler.postToOwnerLocked(m.target(), m);
+        }
       }
     }
   }

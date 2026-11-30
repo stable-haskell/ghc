@@ -1786,15 +1786,31 @@ public final class Scheduler implements Waker {
       throw new IllegalArgumentException("postToOwner: message target mismatch");
     }
     synchronized (RtsLock.LOCK) {
-      int id = fiber.capId;
-      if (id < 0 || id >= caps.size()) {
-        throw new IllegalArgumentException("postToOwner: bad capId " + id);
-      }
-      Capability c = caps.get(id);
-      c.inbox.addLast(message);
-      if (recordTrace) {
-        trace.add("post " + message.getClass().getSimpleName() + " " + fiber.id);
-      }
+      postToOwnerLocked(fiber, message);
+    }
+  }
+
+  /**
+   * Slot 1 single-section inbox post. Identical to {@link #postToOwner} but
+   * the caller already holds {@link RtsLock#LOCK}, so a batch of wakes
+   * (STM retry-wake posting, throwTo fan-out) publishes under ONE lock
+   * acquisition instead of one per message. The capId read, cap
+   * validation, {@code caps} lookup, inbox append, and trace all stay in
+   * the caller's section, preserving the WE-3/D-015 atomicity (no migrate
+   * can interleave between the owner read and the publication) and the
+   * per-fiber FIFO append order of the caller's list. The null/target
+   * checks stay on the unlocked {@link #postToOwner} entry; batch callers
+   * pass claimed wakes whose target is the fiber by construction.
+   */
+  void postToOwnerLocked(Fiber fiber, Message message) {
+    int id = fiber.capId;
+    if (id < 0 || id >= caps.size()) {
+      throw new IllegalArgumentException("postToOwner: bad capId " + id);
+    }
+    Capability c = caps.get(id);
+    c.inbox.addLast(message);
+    if (recordTrace) {
+      trace.add("post " + message.getClass().getSimpleName() + " " + fiber.id);
     }
   }
 

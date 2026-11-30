@@ -199,7 +199,9 @@ class FusedPublishPositive(unittest.TestCase):
         proc = _java_run("ghcjvm.rts.Wave29AXConcurrencyAndCancelSub2xCheck")
         self.assertEqual(proc.returncode, 0,
                          f"stdout={proc.stdout[-2000:]}\nstderr={proc.stderr[-2000:]}")
-        self.assertIn("wave29ax-concurrency-and-cancel-sub2x-cases 188", proc.stdout)
+        # Slot 1 single-lock adds the postToOwnerLocked budget pin, moving
+        # the Wave29AX case count 188 -> 189 (all cases still green).
+        self.assertIn("wave29ax-concurrency-and-cancel-sub2x-cases 189", proc.stdout)
         self.assertNotIn("FAIL", proc.stdout)
 
     def test_no_benchmark_specific_prose_in_fusion(self):

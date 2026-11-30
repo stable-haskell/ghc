@@ -21,12 +21,14 @@ import java.util.concurrent.atomic.AtomicInteger;
  * every shape still takes/puts/retries with exact pre-pass semantics.
  *
  * <p>See Note [W42 Capability Inline Budget] in {@link MVar} for the
- * optimization contract: {@code tryTakeSlow} delegates its monitor-only
- * pre-claim to {@code tryTakePreClaimSlow} and its contended-FULL take with
- * putter refill to {@code takeFullContendedLocked}; {@code StmTxn.reset}
- * delegates slots {@code 2..7} to {@code resetUpperSlots} and the overflow
- * scratch clear to {@code clearFlatScratch}. {@code MVar.takeSlow} stays
- * deliberately above budget (cold, never inlined into {@code take});
+ * optimization contract: {@code tryTakeSlow} keeps its flat-word fast
+ * prefix inline and delegates its contended-FULL take with putter refill
+ * to {@code takeFullContendedLocked} (Slot 1 single-lock retired the
+ * monitor-only pre-claim {@code tryTakePreClaimSlow}: the RtsLock loop
+ * decides flat words first); {@code StmTxn.reset} delegates slots {@code
+ * 2..7} to {@code resetUpperSlots} and the overflow scratch clear to
+ * {@code clearFlatScratch}. {@code MVar.takeSlow} stays deliberately
+ * above budget (cold, never inlined into {@code take});
  * {@code Capability.drainInbox} and every {@code Stack} method were already
  * under budget; {@code Thunk}/{@code Fiber} are untouched by this pass.
  *
@@ -167,9 +169,12 @@ public final class Wave42CapabilityInlineBudgetCheck {
     budget(mvar, "tryPut(Lghcjvm/rts/Fiber;)I", "tryPut");
     budget(mvar, "read(Lghcjvm/rts/Fiber;)I", "read");
     budget(mvar, "tryRead(Lghcjvm/rts/Fiber;)I", "tryRead");
-    // Cold helpers exist and are out of line.
-    check("w42cap-helper-preclaim",
-        mvar.get("tryTakePreClaimSlow(Lghcjvm/rts/Fiber;)Z") != null, "no tryTakePreClaimSlow");
+    // Cold helpers exist and are out of line. Slot 1 single-lock retired
+    // the monitor-only pre-claim: pin its absence (the RtsLock loop below
+    // decides flat words first with identical results).
+    check("w42cap-helper-preclaim-retired",
+        mvar.get("tryTakePreClaimSlow(Lghcjvm/rts/Fiber;)Z") == null,
+        "tryTakePreClaimSlow still present");
     check("w42cap-helper-fulltake",
         mvar.get(
                 "takeFullContendedLocked(Lghcjvm/rts/Fiber;Lghcjvm/rts/MVar$Contended;)V")
@@ -190,18 +195,16 @@ public final class Wave42CapabilityInlineBudgetCheck {
   }
 
   private static void outliningPins() throws Exception {
-    // The hot slow entry delegates; it no longer runs the arms inline.
-    check("w42cap-slow-delegates-preclaim",
-        countInvokes(MVar.class, "tryTakeSlow", "ghcjvm/rts/MVar", "tryTakePreClaimSlow") > 0,
-        "tryTakeSlow does not delegate the pre-claim");
+    // The hot slow entry delegates the FULL arm; the flat-word claim stays
+    // inline in the RtsLock loop (Slot 1: no pre-claim outline to delegate).
+    check("w42cap-slow-inlines-flat-claim",
+        countInvokes(MVar.class, "tryTakeSlow", "java/lang/invoke/VarHandle",
+            "compareAndSet")
+            > 0,
+        "tryTakeSlow lost its inline flat-word CAS claim");
     check("w42cap-slow-delegates-fulltake",
         countInvokes(MVar.class, "tryTakeSlow", "ghcjvm/rts/MVar", "takeFullContendedLocked") > 0,
         "tryTakeSlow does not delegate the FULL take");
-    check("w42cap-preclaim-runs-claim",
-        countInvokes(MVar.class, "tryTakePreClaimSlow", "java/lang/invoke/VarHandle",
-            "compareAndSet")
-            > 0,
-        "pre-claim helper lost its CAS claim");
     check("w42cap-fulltake-wakes-putter",
         countInvokes(MVar.class, "takeFullContendedLocked", "ghcjvm/rts/MVar", "wakePutterLocked")
             > 0,
