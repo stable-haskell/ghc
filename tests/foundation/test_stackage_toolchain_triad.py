@@ -22,6 +22,7 @@ an injected failing command is honestly ``FAIL`` (never ``PENDING``).
 from __future__ import annotations
 
 import importlib.util
+import os
 import shutil
 import sys
 import unittest
@@ -128,6 +129,147 @@ class NegativeTest(unittest.TestCase):
         )
         self.assertEqual(cell["status"], "FAIL")
         self.assertEqual(cell["exit_code"], 3)
+
+
+def _mini_cell(package, variant, status):
+    return {
+        "package": package,
+        "variant": variant,
+        "status": status,
+        "suites": [],
+        "telemetry": matrix.empty_telemetry(),
+    }
+
+
+def _mini_doc(cells):
+    return {
+        "schema": 1,
+        "tool": "run_stackage_matrix.py",
+        "shard": "test",
+        "packages": sorted({c["package"] for c in cells}),
+        "variants": sorted({c["variant"] for c in cells}),
+        "cells": {f"{c['package']}\0{c['variant']}": dict(c)
+                  for c in cells},
+    }
+
+
+class VariantSliceRegressionTest(unittest.TestCase):
+    """``--variant`` slices must exist and never clobber executed cells.
+
+    Regression: ``main()`` used to run every ``VARIANT_ORDER`` variant
+    with no ``--variant`` filter, and a sliced run writing ``--out``
+    directly overwrote the whole matrix doc, destroying the pre-existing
+    stock oracle baseline. Slices now filter and merge additively.
+    """
+
+    def test_parse_variants_defaults_to_all_variants(self):
+        self.assertEqual(matrix.parse_variants(None),
+                         list(matrix.VARIANT_ORDER))
+        self.assertEqual(matrix.parse_variants([]),
+                         list(matrix.VARIANT_ORDER))
+
+    def test_slice_merge_preserves_executed_stock_cells(self):
+        existing = _mini_doc([
+            _mini_cell("Diff", "stock", "PASS"),
+            _mini_cell("Diff", "stock-stable-ghc", "PENDING"),
+        ])
+        # New slice executed only stock-stable-ghc; its stale stock
+        # PENDING must not clobber the executed stock PASS.
+        new_slice = _mini_doc([
+            _mini_cell("Diff", "stock", "PENDING"),
+            _mini_cell("Diff", "stock-stable-ghc", "PASS"),
+        ])
+        merged = matrix.merge_slice_into_existing(existing, new_slice, None)
+        cells = merged["cells"]
+        self.assertEqual(cells["Diff\0stock"]["status"], "PASS")
+        self.assertEqual(cells["Diff\0stock-stable-ghc"]["status"], "PASS")
+        self.assertIn("stock", merged["variants"])
+        self.assertIn("stock-stable-ghc", merged["variants"])
+
+    def test_reexecuted_cell_replaces_stale_pending(self):
+        existing = _mini_doc([_mini_cell("Diff", "temurin-jar", "PENDING")])
+        new_slice = _mini_doc([_mini_cell("Diff", "temurin-jar", "FAIL")])
+        merged = matrix.merge_slice_into_existing(existing, new_slice, None)
+        self.assertEqual(
+            merged["cells"]["Diff\0temurin-jar"]["status"], "FAIL")
+
+
+class VariantSlicePositiveTest(unittest.TestCase):
+    """Subset parsing, env discovery, and CLI wiring for slices."""
+
+    def test_parse_variants_subset_in_canonical_order_deduped(self):
+        got = matrix.parse_variants(
+            ["temurin-jar", "stock-stable-ghc,stock-stable-ghc"])
+        self.assertEqual(got, ["stock-stable-ghc", "temurin-jar"])
+
+    def test_toolchain_env_override_resolves_absolute_path(self):
+        env = "RUN_STAMAGE_MATRIX_TOOLCHAIN_GHC_STABLE"
+        old = os.environ.get(env)
+        os.environ[env] = "  /abs/path/to/ghc-stable  "
+        try:
+            self.assertEqual(
+                matrix.resolve_toolchain_prog(
+                    "stock-stable-ghc", "ghc-stable"),
+                "/abs/path/to/ghc-stable")
+        finally:
+            if old is None:
+                del os.environ[env]
+            else:
+                os.environ[env] = old
+
+    def test_toolchain_default_without_override(self):
+        env = "RUN_STAMAGE_MATRIX_TOOLCHAIN_GHC_STABLE"
+        old = os.environ.pop(env, None)
+        try:
+            self.assertEqual(
+                matrix.resolve_toolchain_prog(
+                    "stock-stable-ghc", "ghc-stable"),
+                "ghc-stable")
+        finally:
+            if old is not None:
+                os.environ[env] = old
+
+    def test_main_accepts_variant_slice_dry_run(self):
+        rc = matrix.main(["--all", "--dry-run", "--variant", "stock",
+                          "--out", "/tmp/stackage-slice-dryrun.json"])
+        self.assertEqual(rc, 0)
+
+
+class VariantSliceNegativeTest(unittest.TestCase):
+    """Bad slices and corrupt outputs fail closed, never clobber."""
+
+    def test_unknown_variant_fails_closed(self):
+        with self.assertRaises(SystemExit):
+            matrix.parse_variants(["no-such-variant"])
+        rc = matrix.main(["--all", "--dry-run", "--variant",
+                          "no-such-variant",
+                          "--out", "/tmp/stackage-slice-dryrun.json"])
+        self.assertEqual(rc, 2)
+
+    def test_blank_toolchain_override_is_ignored(self):
+        env = "RUN_STAMAGE_MATRIX_TOOLCHAIN_GHC_STABLE"
+        old = os.environ.get(env)
+        os.environ[env] = "   "
+        try:
+            self.assertEqual(
+                matrix.resolve_toolchain_prog(
+                    "stock-stable-ghc", "ghc-stable"),
+                "ghc-stable")
+        finally:
+            if old is None:
+                del os.environ[env]
+            else:
+                os.environ[env] = old
+
+    def test_corrupt_existing_doc_fails_closed(self):
+        with self.assertRaises(ValueError):
+            matrix.merge_slice_into_existing(
+                {"not": "a matrix doc"},
+                _mini_doc([_mini_cell("Diff", "stock", "PASS")]), None)
+        with self.assertRaises(ValueError):
+            matrix.merge_slice_into_existing(
+                _mini_doc([_mini_cell("Diff", "stock", "PASS")]),
+                {"cells": ["not", "a", "mapping"]}, None)
 
 
 if __name__ == "__main__":

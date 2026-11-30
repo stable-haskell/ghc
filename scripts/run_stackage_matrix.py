@@ -19,6 +19,9 @@ Usage::
 
     python3 scripts/run_stackage_matrix.py --all --jobs 8 \\
         --out docs/reports/stackage-matrix-runs.json
+    python3 scripts/run_stackage_matrix.py --all --jobs 8 \\
+        --variant stock-stable-ghc --variant temurin-jar \\
+        --out docs/reports/stackage-matrix-runs.json
     python3 scripts/run_stackage_matrix.py --wave 0..2 --shard 1/4 \\
         --out /tmp/shard1.json
     python3 scripts/run_stackage_matrix.py --merge-shards '/tmp/shard*.json' \\
@@ -77,9 +80,66 @@ CONFORMANCE_REL = Path("docs/reports/stackage-914-conformance.json")
 DEFAULT_OUT_REL = Path("docs/reports/stackage-matrix-runs.json")
 
 TOOL = "run_stackage_matrix.py"
-TOOL_VERSION = "1.1"
+TOOL_VERSION = "1.2"
 SCHEMA = 1
 ORACLE_KEY = "stock"
+
+#: Prefix for per-program toolchain overrides. A variant whose probe
+#: program is ``ghc-stable`` honours
+#: ``RUN_STAMAGE_MATRIX_TOOLCHAIN_GHC_STABLE=/abs/path/to/ghc`` when that
+#: variable names a non-blank value; otherwise the bare program name is
+#: resolved via ``PATH`` as before. This is the general discovery hook
+#: for site-local toolchains (ghcup layouts, Temurin JVM drivers) without
+#: hardcoding host paths into ``VARIANT_TOOLCHAIN``.
+TOOLCHAIN_ENV_PREFIX = "RUN_STAMAGE_MATRIX_TOOLCHAIN_"
+
+
+def _env_name_for_prog(prog: str) -> str:
+    return TOOLCHAIN_ENV_PREFIX + "".join(
+        c.upper() if (c.isalnum() or c == "_") else "_" for c in prog
+    )
+
+
+def resolve_toolchain_prog(variant_key: str, prog: str) -> str:
+    """Resolve one variant probe program to an executable path or name.
+
+    A non-blank ``RUN_STAMAGE_MATRIX_TOOLCHAIN_<PROG>`` override wins;
+    otherwise ``prog`` is returned unchanged for ``PATH`` lookup.
+    Pure function (no filesystem probes), so slices stay deterministic.
+    """
+    _ = variant_key
+    override = os.environ.get(_env_name_for_prog(prog), "")
+    if override.strip():
+        return override.strip()
+    return prog
+
+
+def parse_variants(values: list[str] | None) -> list[str]:
+    """Parse repeatable ``--variant`` filters; empty/None means all.
+
+    Values must be canonical ``VARIANT_ORDER`` keys; anything else fails
+    closed (``SystemExit``) so a typo never silently runs the full matrix.
+    The result follows canonical ``VARIANT_ORDER`` order (deduplicated).
+    """
+    if not values:
+        return list(VARIANT_ORDER)
+    picked: list[str] = []
+    for raw in values:
+        for chunk in str(raw).split(","):
+            chunk = chunk.strip()
+            if not chunk:
+                continue
+            if chunk not in VARIANT_ORDER:
+                raise SystemExit(
+                    f"error: bad --variant {chunk!r}, want one of "
+                    f"{', '.join(VARIANT_ORDER)}"
+                )
+            if chunk not in picked:
+                picked.append(chunk)
+    if not picked:
+        return list(VARIANT_ORDER)
+    order = {k: i for i, k in enumerate(VARIANT_ORDER)}
+    return sorted(picked, key=lambda k: order[k])
 
 #: Canonical 4-layer Stackage 9.14 differential smoke-test model
 #: (Lane 92, single source of truth; imported by the dashboard renderers).
@@ -634,6 +694,7 @@ def run_cell(
     prog = VARIANT_TOOLCHAIN[variant_key]
     if prog is None:
         prog = "ghc"
+    prog = resolve_toolchain_prog(variant_key, prog)
     if not injected:
         if str(pkg.get("buildStatus", "")).startswith("missing-sdist"):
             pv = f"{pkg.get('name', '')}-{pkg.get('version', '')}"
@@ -931,6 +992,42 @@ def merge_shards(docs: list[dict]) -> tuple[dict[str, dict], dict]:
     return ordered, summary
 
 
+def merge_slice_into_existing(
+    existing: dict, new_doc: dict, shard_label: str | None
+) -> dict:
+    """Merge one freshly executed slice doc into a prior matrix doc.
+
+    Additive and deterministic: pre-existing executed cells survive when
+    the new slice carries only ``PENDING`` for them (executed-rank wins
+    via :func:`merge_shards`); genuinely re-executed cells replace stale
+    ones. ``ValueError`` when ``existing`` is not a matrix doc (fail
+    closed: the caller must refuse to overwrite, never clobber).
+    """
+    if not isinstance(existing, dict) or not isinstance(
+            existing.get("cells"), dict):
+        raise ValueError("existing doc has no cells mapping")
+    if not isinstance(new_doc, dict) or not isinstance(
+            new_doc.get("cells"), dict):
+        raise ValueError("new slice doc has no cells mapping")
+    cells, summary = merge_shards([existing, new_doc])
+    order = {k: i for i, k in enumerate(VARIANT_ORDER)}
+    merged_variants = sorted(
+        {str(c.get("variant")) for c in cells.values()
+         if str(c.get("variant")) in order},
+        key=lambda k: order[k],
+    )
+    return {
+        "schema": SCHEMA,
+        "tool": TOOL,
+        "tool_version": TOOL_VERSION,
+        "shard": f"merged+{shard_label}" if shard_label else "merged",
+        "packages": sorted({k.split("\0")[0] for k in cells}),
+        "variants": merged_variants,
+        "cells": cells,
+        "summary": summary,
+    }
+
+
 def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(
         description="Stackage 9.14 matrix runner (variants from VARIANT_ORDER)"
@@ -953,10 +1050,19 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--list-packages", action="store_true")
     ap.add_argument("--layer", default="all",
                     help="layer filter: L0, L1, L2, L3, or all (default: all)")
+    ap.add_argument("--variant", action="append", default=[],
+                    help="variant slice, repeatable; one canonical "
+                    "VARIANT_ORDER key or a,b (default: all variants). "
+                    "Results merge additively into --out so existing "
+                    "executed cells are never overwritten.")
     args = ap.parse_args(argv)
 
     repo = REPO
-    variants = list(VARIANT_ORDER)
+    try:
+        variants = parse_variants(args.variant or None)
+    except SystemExit as exc:
+        print(str(exc), file=sys.stderr)
+        return 2
     layer = parse_layer(args.layer)
 
     if args.merge_shards:
@@ -1031,6 +1137,23 @@ def main(argv: list[str] | None = None) -> int:
                     shard_label=shard_label)
     out = Path(args.out)
     out.parent.mkdir(parents=True, exist_ok=True)
+    if out.is_file():
+        # Additive slice merge: a ``--variant`` slice must never clobber
+        # pre-existing executed cells (e.g. the stock oracle baseline).
+        # Executed records outrank PENDING via merge_shards; a corrupt
+        # existing file fails closed instead of being overwritten.
+        try:
+            existing = json.loads(out.read_text(encoding="utf-8"))
+        except (OSError, ValueError) as exc:
+            print(f"error: existing --out {out} is unreadable: {exc}; "
+                  "refusing to overwrite", file=sys.stderr)
+            return 2
+        try:
+            doc = merge_slice_into_existing(existing, doc, shard_label)
+        except ValueError as exc:
+            print(f"error: existing --out {out} is not a matrix doc "
+                  f"({exc}); refusing to overwrite", file=sys.stderr)
+            return 2
     out.write_text(json.dumps(doc, indent=2, sort_keys=True) + "\n",
                    encoding="utf-8")
     counts = doc["summary"]["status_counts"]
