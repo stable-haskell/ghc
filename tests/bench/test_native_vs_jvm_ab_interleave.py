@@ -407,6 +407,11 @@ class AbbaWarmOrderTests(unittest.TestCase):
 
 class AbbaColdOrderTests(unittest.TestCase):
     def test_cold_abba_order_with_shared_fork_seeds(self) -> None:
+        # Regression: one untimed page-cache priming run per binary/JAR
+        # (Note [Cold-E2E Page-Cache & Geomean Consistency]) flows
+        # through run_cold_fork as ("prime", fork=-1) before the timed
+        # forks. The campaign must keep priming out of the timed fork
+        # slots while timed forks keep ABBA order and shared seeds.
         calls: list[tuple[str, int, int]] = []
 
         def fake_cold(cell, **kwargs):
@@ -426,9 +431,32 @@ class AbbaColdOrderTests(unittest.TestCase):
             summary, samples = _run_campaign(
                 "cold", _program_for(tmp), cold=fake_cold
             )
+            # Priming: one untimed run per runtime, fork -1, reserved
+            # seed, strictly before every timed fork. The campaign
+            # seed_base comes from calibration (fib: 20264), so the
+            # expected prime seed is derived from the timed fork-0
+            # seed, never hardcoded.
+            prime_calls = [c for c in calls if c[1] == -1]
+            timed_calls = [c for c in calls if c[1] >= 0]
+            self.assertEqual(len(prime_calls), 2)
+            timed_fork0_seeds = {s for (_, f, s) in timed_calls if f == 0}
+            self.assertEqual(len(timed_fork0_seeds), 1)
+            (fork0_seed,) = timed_fork0_seeds
+            prime_seeds = {s for (_, _, s) in prime_calls}
+            self.assertEqual(len(prime_seeds), 1)
+            (prime_seed,) = prime_seeds
+            self.assertEqual(
+                prime_seed, runner.cold_prime_seed(fork0_seed - 1)
+            )
+            for runtime, fork, seed in prime_calls:
+                self.assertEqual(runtime, "prime")
+            first_timed = min(calls.index(c) for c in timed_calls)
+            last_prime = max(calls.index(c) for c in prime_calls)
+            self.assertLess(last_prime, first_timed)
+            # Timed forks: ABBA order, slots preserved, shared seeds.
             by_fork: dict[int, list[str]] = {}
             seeds: dict[int, set[int]] = {}
-            for runtime, fork, seed in calls:
+            for runtime, fork, seed in timed_calls:
                 by_fork.setdefault(fork, []).append(runtime)
                 seeds.setdefault(fork, set()).add(seed)
             self.assertEqual(
@@ -441,6 +469,8 @@ class AbbaColdOrderTests(unittest.TestCase):
             # Both runtimes in a fork share the oracle seed.
             for fork, fork_seeds in seeds.items():
                 self.assertEqual(len(fork_seeds), 1, f"fork {fork}")
+            # Priming output is discarded: never recorded, never
+            # oracle-gated — the timed cells still pair both blocks.
             temurin_cells = [
                 c for c in summary["cells"] if c["runtime"] == "temurin"
             ]
@@ -454,6 +484,57 @@ class AbbaColdOrderTests(unittest.TestCase):
             self.assertTrue(cold_samples)
             for sample in cold_samples:
                 self.assertIn("loadavg_1m", sample)
+                self.assertGreaterEqual(sample["fork"], 0)
+
+    def test_cold_prime_seed_never_collides_with_timed_seeds(self) -> None:
+        # Positive (+): the reserved priming seed is outside the timed
+        # fork schedule for realistic fork counts and seed bases, so
+        # priming output could never pollute the oracle reference even
+        # if it were compared.
+        for seed_base in (0, 1, 42, 1650119444, 2147483646):
+            timed = {
+                1 + ((seed_base + 104729 * fork) % 2147483646)
+                for fork in range(64)
+            }
+            self.assertNotIn(
+                runner.cold_prime_seed(seed_base), timed,
+                f"seed_base {seed_base}",
+            )
+
+    def test_cold_priming_failure_still_runs_timed_forks(self) -> None:
+        # Negative (-): a priming failure is swallowed and the timed
+        # forks still surface real results with ABBA order intact.
+        calls: list[tuple[str, int]] = []
+
+        def fake_cold(cell, **kwargs):
+            if kwargs["fork"] == -1:
+                raise RuntimeError("page cache prime refused")
+            calls.append((kwargs["runtime"], kwargs["fork"]))
+            return {
+                "wall_ns": 500, "user_cpu_ns": 1, "system_cpu_ns": 1,
+                "peak_rss_bytes": 64, "outcome": "exit", "exit_code": 0,
+                "censored": False,
+                "stdout": f"out-fork-{kwargs['fork']}\n".encode(),
+                "stderr": b"", "seed": kwargs["seed"],
+                "fork": kwargs["fork"],
+            }
+
+        with tempfile.TemporaryDirectory() as tmp:
+            summary, samples = _run_campaign(
+                "cold", _program_for(tmp), cold=fake_cold
+            )
+            by_fork: dict[int, list[str]] = {}
+            for runtime, fork in calls:
+                by_fork.setdefault(fork, []).append(runtime)
+            self.assertEqual(sorted(by_fork), [0, 1])
+            self.assertEqual(by_fork[0], ["native", "temurin"])
+            self.assertEqual(by_fork[1], ["temurin", "native"])
+            temurin_cells = [
+                c for c in summary["cells"] if c["runtime"] == "temurin"
+            ]
+            self.assertTrue(temurin_cells)
+            for cell in temurin_cells:
+                self.assertEqual(cell["blocks"], 2)
 
 
 if __name__ == "__main__":

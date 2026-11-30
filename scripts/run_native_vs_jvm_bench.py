@@ -498,11 +498,56 @@ def load_reuse_native(
     return native_by_key, {"seed": seed, "path": str(path)}
 
 
+def _module_graph_cache_key(
+    *, modules: int, functions: int, seed: str, generator: Path,
+) -> str:
+    """Content key for one materialized module graph.
+
+    The generator is deterministic in (modules, functions, seed), so
+    identical parameters yield byte-identical trees; hashing the
+    generator script itself invalidates the cache when the generator
+    changes. The exact argv values ride the key so a future seed/flag
+    parametrization can never alias an older tree.
+    """
+    digest = hashlib.sha256()
+    digest.update(f"{modules}\0{functions}\0{seed}\0".encode())
+    try:
+        digest.update(generator.read_bytes())
+    except OSError:
+        digest.update(str(generator).encode())
+    return digest.hexdigest()
+
+
+def _module_graph_cache_dir(build_dir: Path, key: str) -> Path | None:
+    """Campaign cache dir for one module-graph key, if resolvable.
+
+    ``build_dir`` is ``<out>/build/<cell>/<variant>/<compiler>/<opt>``,
+    so the cache lives at ``<out>/build/_module-graph-cache/<key>`` and
+    is shared by every Tier-4 compile cell with identical graph
+    parameters. Returns None when the layout is unexpected (callers
+    fall back to uncached generation).
+    """
+    try:
+        if build_dir.parents[3].name != "build":
+            return None
+        return build_dir.parents[3] / "_module-graph-cache" / key
+    except IndexError:
+        return None
+
+
 def materialize_module_graph(cell: dict, build_dir: Path) -> Path:
     """Freeze the 16-module Haskell graph into the staging directory.
 
     Runs generate_modules.py (never passed to GHC as a source) and returns
     the generated Main.hs that the compiler actually consumes.
+
+    Identical graphs are generated once per campaign and shared: the
+    --compile matrix fans one (modules, functions, seed) triple out over
+    compilers x scopes x prunes x opts, and every Tier-4 runtime build
+    re-derives the same tree. The cache is content-keyed (parameters +
+    generator bytes), so sharing is byte-identical by construction; a
+    partial cache (no Main.hs) or a generator failure regenerates (or
+    fails closed with CompileRefused) exactly as before.
     """
     params = cell.get("parameters", {})
     modules = int(params.get("modules", 16))
@@ -511,8 +556,23 @@ def materialize_module_graph(cell: dict, build_dir: Path) -> Path:
     main_hs = srcgen / "Main.hs"
     if main_hs.is_file():
         return main_hs
-    srcgen.mkdir(parents=True, exist_ok=True)
     generator = SUITE_DIR / "tier4" / "compile-module-graph" / "generate_modules.py"
+    key = _module_graph_cache_key(
+        modules=modules, functions=functions, seed="0",
+        generator=generator,
+    )
+    cache_srcgen: Path | None = None
+    cache_dir = _module_graph_cache_dir(build_dir, key)
+    if cache_dir is not None:
+        cache_srcgen = cache_dir / "srcgen"
+        if (cache_srcgen / "Main.hs").is_file():
+            try:
+                shutil.copytree(cache_srcgen, srcgen, dirs_exist_ok=True)
+            except OSError:
+                pass
+            if main_hs.is_file():
+                return main_hs
+    srcgen.mkdir(parents=True, exist_ok=True)
     try:
         proc = subprocess.run(
             [sys.executable, str(generator),
@@ -530,6 +590,12 @@ def materialize_module_graph(cell: dict, build_dir: Path) -> Path:
             "module-graph generation failed: "
             + proc.stderr.decode("utf-8", "replace")[-500:]
         )
+    if cache_srcgen is not None and not (cache_srcgen / "Main.hs").is_file():
+        try:
+            cache_srcgen.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copytree(srcgen, cache_srcgen, dirs_exist_ok=True)
+        except OSError:
+            pass
     return main_hs
 
 
