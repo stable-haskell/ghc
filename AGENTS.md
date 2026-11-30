@@ -48,6 +48,9 @@ contradictory older role prompts and workflow rules.
     `git worktree add --no-checkout` + `git sparse-checkout set <needed-dirs>` +
     `git checkout HEAD` (~3s vs. 120s for a full 20k-file checkout), and prune
     clean merged worktrees regularly (`git worktree prune`).
+  - **APFS copy-on-write (`cp -c` / `cp -Rc`):** On macOS APFS, prefer `cp -c` /
+    `cp -Rc` over plain `cp -R` or `tar` when cloning local `.build`,
+    `boot-archive`, or source directories to avoid disk I/O and space bloat.
   - **Incremental remote sync only (never full `tar -czf`):** Sync code to
     remote Macs (`darwin-3`/`4`/`5`) via bounded `scripts/remote_ssh.sh --rsync`
     (never re-tarring `/tmp/fast-sync.tar.gz`).
