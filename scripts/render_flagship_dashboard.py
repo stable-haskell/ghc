@@ -654,13 +654,13 @@ def render_kpi_strip(summary: dict) -> str:
     probed = summary["target_probed"] + summary["target_pass"]
     cards = (
         (str(summary["apps_total"]), "Flagship apps"),
-        (str(summary["apps_passing"]), "Builds passing (PROBE_PASS)"),
-        (str(summary["products_verified"]), "Build products verified"),
+        (f"{summary['target_pass']}/{cells}", "Full target builds passing (PASS)"),
+        (f"{summary['target_probed']}/{cells} ({summary['target_pending']} pending)",
+         "Variant target cells probed"),
         (f"{summary['probe_pass']}/{summary['probe_total']} ({rate_txt})",
-         "Test-suite pass rate"),
+         "Synthetic probes passing"),
         (cli_txt, "CLI differential parity (byte-identical)"),
-        (f"{probed}/{cells} ({summary['target_pending']} pending)",
-         "Variant target cells with telemetry"),
+        (str(summary["products_verified"]), "Probe artifacts verified"),
     )
     return '<div class="kpis">' + "".join(
         f'<div class="kpi"><div class="v">{_esc(v)}</div>'
