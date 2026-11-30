@@ -193,8 +193,9 @@ analyzeLocalFunctionGroups = analyzeLocalFunctionGroupsIn []
 -- outer thunk locals validate against the scope that allocates them.
 analyzeLocalFunctionGroupsIn :: [(AstIdent,[AstRep])] -> AstExpr -> Either String [LocalFunctionGroup]
 analyzeLocalFunctionGroupsIn initialVisible expression = do
- checkUses [] initialVisible expression
- (groups,_) <- walk [] [] initialVisible expression
+ let normalized=normalizeJoins expression
+ checkUses [] initialVisible normalized
+ (groups,_) <- walk [] [] initialVisible normalized
  unless (length groups<=256) (Left "local function group inventory exceeds bounds")
  pure groups
  where
@@ -255,8 +256,12 @@ analyzeLocalFunctionGroupsIn initialVisible expression = do
 
   localCandidate (AstBind binder closure@AstClosure{}) = do
    let ident=binderIdent binder
+   -- Join points satisfy the same saturated-entry discipline the group
+   -- protocol needs: a join is always entered directly, never shared
+   -- through Apply frames, so normalized join groups validate exactly
+   -- like recursive functions. See Note [General lexical function owners].
    unless (validLocal ident && binderReps binder==lifted && binderExported binder==Nothing
-     && closureUpdate closure=="reentrant" && not (null (closureArgs closure))
+     && closureUpdate closure `elem` ["reentrant","jumped-to"] && not (null (closureArgs closure))
      && length (closureArgs closure)<=64
      && closureDeadEnd closure/=Just True && closureTypeReps closure==Just lifted
      && all validFormal (closureArgs closure))
@@ -427,8 +432,9 @@ docLocalFunctionGroups doc owner=case
 deriveLocalClosureEnvironments
  :: AstExpr -> Either String ([LocalFunctionGroup],[LocalClosureEnvironment])
 deriveLocalClosureEnvironments expression=do
- groups<-analyzeLocalFunctionGroups expression
- closures<-walk groups [] [] [] expression
+ let normalized=normalizeJoins expression
+ groups<-analyzeLocalFunctionGroups normalized
+ closures<-walk groups [] [] [] normalized
  pure (groups,closures)
  where
   walk groups known visible path expr=case expr of
@@ -481,19 +487,40 @@ deriveLocalClosureEnvironments expression=do
    AstTick _ body->walk groups known visible (path++[LocalFunctionTickBody]) body
    _->pure []
 
+-- Note [General lexical function owners]
+--
+-- The closed-CAF owner gate below is the historical admission: a nullary
+-- updatable CAF whose body is walked with an empty scope. Commit 2 admits
+-- reentrant function owners generally (zero benchmark-name special-casing,
+-- INV-QUAL-006): a closed reentrant closure with lifted or word formals
+-- seeds the walk scope with its formals, and the declared result spell
+-- drives the tail expectation. Addresses, void, sub-word and multi-spell
+-- formals or results refuse loudly. Join points normalize to lets before
+-- analysis (see
+-- 'normalizeJoins'): a non-recursive join group is an ordinary
+-- non-recursive let, and a recursive join group is an ordinary recursive
+-- group, so the group discipline below covers both without a join
+-- special case. Recursive top-level owners stay excluded: recursion is
+-- a group property of the body, never of the module inventory.
+-- See Note [General lexical function owners] in ModuleLexicalThunkMethods,
+-- ModuleLexicalInfo, ModuleProduce and ModuleRequest.
 analyzeLexicalThunkPlan :: AstDoc -> LM.Identity -> Either String LexicalPlan
 analyzeLexicalThunkPlan doc owner=do
  unless (LM.identEntity owner=="binding" && LM.identNs owner=="v"
    && LM.identUnit owner==astUnit doc && LM.identModule owner==astModule doc)
    (Left "lexical thunk owner is outside the source module")
- rhs<-case [(recursive,length binds,b,r) | AstBindGroup recursive binds<-astItems doc
+ (binder,rhs)<-case [(length binds,b,r) | AstBindGroup False binds<-astItems doc
             ,AstBind b r<-binds,key (binderIdent b)==Just owner] of
-   [(False,1,b,r)] | binderReps b==lifted->Right r
+   [(1,b,r)]->Right (b,r)
    _->Left "lexical thunk owner is missing, ambiguous, recursive or not lifted"
- body<-case rhs of
-   AstClosure "updatable" "caf" [] [] e (Just reps) dead | reps==lifted && dead/=Just True->Right e
-   _->Left "lexical thunk owner is not a closed updatable lifted CAF"
- (thunks,cases,literals)<-walk Nothing [] [] [] lifted body
+ (formals,body,expected)<-case rhs of
+   AstClosure "updatable" "caf" [] [] e (Just reps) dead
+     | reps==lifted && binderReps binder==lifted && dead/=Just True->Right ([],e,lifted)
+   AstClosure "reentrant" _ [] args e (Just reps) dead
+     | binderReps binder==reps && dead/=Just True && reps `elem` [lifted,word,[AstRep "addr"]]
+     , all formalOk args, distinctFormals args->Right (map capture args,e,reps)
+   _->Left "lexical thunk owner is not a closed updatable lifted CAF or a closed reentrant function"
+ (thunks,cases,literals)<-walk Nothing [] formals [] expected (normalizeJoins body)
  unless (not (null thunks) && length thunks<=256 && length cases<=256
      && nub (map thunkLocal thunks)==map thunkLocal thunks
      && nub (map thunkPath thunks)==map thunkPath thunks)
@@ -506,8 +533,13 @@ analyzeLexicalThunkPlan doc owner=do
        && binderExported b==Nothing && binderIdent b `notElem` map captureIdentity scope)
        (Left "lexical let binder is not one fresh lifted local")
      nested<-case r of
-       AstClosure "updatable" "current" captures [] body (Just reps) dead
-         | reps==lifted && dead/=Just True->do
+       -- Updatable, single-entry and nullary join-point thunks share one
+       -- allocation model: a join entered at most once needs no update
+       -- frame, and treating it as updatable stays denotationally sound.
+       -- See Note [General lexical function owners].
+       AstClosure update "current" captures [] body (Just reps) dead
+         | update `elem` ["updatable","single-entry","jumped-to"]
+         , reps==lifted && dead/=Just True->do
            unless (nub captures==captures) (Left "local thunk repeats a capture")
            captured<-mapM (lookupLocal scope) captures
            unless (all ((`elem` [lifted,word]) . captureReps) captured
@@ -546,6 +578,32 @@ analyzeLexicalThunkPlan doc owner=do
                  ,fn<-localFunctionGroupMembers group]
          static'=static++[(localFunctionIdentity fn,length (localFunctionArgs fn)) | fn<-top]
      walk entry (path++[1]) scope static' expected rest
+   -- Multi-way data dispatch over a suspended application (two or more
+   -- data alternatives with an optional trailing DEFAULT): the entry
+   -- evaluates the call, pushes one resume row, and the resume method
+   -- dispatches on the delivered tag. Each alternative binds its own
+   -- fields; continuation liveness spans every branch. See Note
+   -- [General lexical function owners].
+   AstCase scrut b typ alts@(_:_:_) | AlgAlt _<-typ->do
+     unless (validLocal (binderIdent b) && binderIdent b `notElem` map captureIdentity scope
+       && binderReps b==lifted)
+       (Left "lexical multi-way case binder is not a fresh lifted local")
+     datas<-multiDataAlts alts
+     unless (case scrut of AstApp{}->True; _->False)
+       (Left "lexical multi-way case scrutinee is not a suspended application")
+     scrutFacts<-walk entry (path++[0]) scope static lifted scrut
+     branched<-mapM (\(n,AstAlt _ fields branch)->do
+       unless (all (validLocal . binderIdent) fields
+         && nub (map binderIdent fields)==map binderIdent fields
+         && all ((`notElem` map captureIdentity scope) . binderIdent) fields
+         && binderIdent b `notElem` map binderIdent fields)
+         (Left "lexical multi-way alternative binders are not fresh source locals")
+       walk entry (path++[1,n]) (scope++map capture (b:fields)) static expected branch) (zip [0..] datas)
+     let saved=[c | c<-scope,captureIdentity c `elem` nub (concatMap (free . altBranch) datas)]
+     unless (count word saved<=64 && count lifted saved<=64
+       && all ((`elem` [word,lifted]) . captureReps) saved)
+       (Left "lexical multi-way continuation needs unsupported saved representation")
+     pure (foldl append scrutFacts (([],[LexicalCase entry path lifted saved],[]):branched))
    AstCase scrut b typ [AstAlt con fields branch]->do
      unless (validLocal (binderIdent b) && binderIdent b `notElem` map captureIdentity scope
        && all (validLocal . binderIdent) fields
@@ -560,9 +618,22 @@ analyzeLexicalThunkPlan doc owner=do
              && [tags | AstTycon t tags<-astTycons doc,t==tc]==[[(dc,1)]])
              (Left "boxed Int case lacks its exact I#/Int field/tag proof")
            pure (lifted,True)
+       -- General single-constructor unpacking without a tag check: the
+       -- tycon proves a unique (constructor, tag), so dispatch is dead
+       -- code. This mirrors the case lane's single-data-alt precedent
+       -- (Commit 1) and covers pairs, lists and Maybe under one rule.
+       -- See Note [General lexical function owners].
+       (AlgAlt tc,DataAlt dc,_,AstApp{}) | singleCon (astTycons doc) tc dc->pure (lifted,True)
+       -- Unboxing through an unboxed primop scrutinee evaluates inline
+       -- with no suspension: the operation result is the dispatched
+       -- value, and the single-constructor proof rules out a tag check.
+       (AlgAlt tc,DataAlt dc,_,AstOp{}) | singleCon (astTycons doc) tc dc->pure (lifted,False)
+       -- A lone DEFAULT on a lifted application suspends for the effect
+       -- and resumes straight into the branch: no tag exists to dispatch.
+       (AlgAlt _,DefaultAlt,[],AstApp{})->pure (lifted,True)
        (PrimAlt rep,DefaultAlt,[],AstOp{}) | [rep]==word->pure (word,False)
        (PrimAlt (AstRep "addr"),DefaultAlt,[],AstLit StringLiteral{})->pure ([AstRep "addr"],False)
-       _->Left "lexical case is outside single Int/INT/ADDR alternatives"
+       _->Left "lexical case is outside N-way data, unboxing and single-way alternatives"
      unless (binderReps b==incoming) (Left "lexical case binder representation disagrees")
      scrutFacts<-walk entry (path++[0]) scope static incoming scrut
      let saved=[c | c<-scope,captureIdentity c `elem` free branch]
@@ -587,11 +658,16 @@ analyzeLexicalThunkPlan doc owner=do
          (Left "lexical call has an unsupported actual representation")
        pure empty
    AstOp (PrimOp op) args reps Nothing->do
-     let arity=if op=="notI#" then 1 else 2
-     unless (op `elem` ["andI#","orI#","xorI#","notI#"] && length args==arity
-       && reps==word && expected==word) (Left "lexical primitive is not an exact INT bit operation")
+     (arity,result)<-maybe (Left ("lexical primitive is outside the total machine-word family: "++op))
+       Right (lexicalPrimop op)
+     unless (length args==arity && reps==result && result==word && expected==word)
+       (Left "lexical primitive arity/result disagrees with source")
      actuals<-mapM (argReps scope) args
-     unless (all (==word) actuals) (Left "INT bit operation has a non-INT operand")
+     unless (all (==word) actuals) (Left "lexical primitive has a non-INT operand")
+     pure empty
+   AstCon con args _->do
+     constructor scope con args
+     unless (expected==lifted) (Left "lexical constructor tail must deliver a lifted value")
      pure empty
    AstLit (StringLiteral bytes) | expected==[AstRep "addr"]->
      pure ([],[],[LexicalLiteral entry path bytes])
@@ -632,12 +708,77 @@ analyzeLexicalThunkPlan doc owner=do
      (Left "lexical constructor has unsupported field representation")
    pure reps
 
+-- | A tycon with exactly one constructor admits tag-free unpacking:
+-- the single alternative cannot mismatch a well-formed scrutinee.
+-- See Note [General lexical function owners].
+singleCon :: [AstTycon] -> AstIdent -> AstIdent -> Bool
+singleCon tycons tc dc=case [tags | AstTycon t tags<-tycons,t==tc] of
+ [[(c,_)]]->c==dc
+ _->False
+-- | Validate a multi-way alternative list: one or more distinct data
+-- constructors with an optional trailing binder-free DEFAULT. The full
+-- list is returned unchanged; anything else refuses.
+multiDataAlts :: [AstAlt] -> Either String [AstAlt]
+multiDataAlts alts=case reverse alts of
+ (AstAlt DefaultAlt [] _:rest) | not (null rest)->check (reverse rest)
+ _->check alts
+ where
+ check datas
+  | not (null datas) && all isData datas && distinctCons datas=Right alts
+  | otherwise=Left "lexical multi-way alternatives are not distinct data constructors with an optional trailing DEFAULT"
+ isData (AstAlt (DataAlt _) _ _)=True
+ isData _=False
+ distinctCons xs=nub (map conOf xs)==map conOf xs
+ conOf (AstAlt (DataAlt c) _ _)=Just c
+ conOf _=Nothing
+altBranch :: AstAlt -> AstExpr
+altBranch (AstAlt _ _ branch)=branch
+-- | The total machine-word primop family: bitwise and/or/xor (binary) and
+-- complement (unary), each word in and word out. @wordOp@ in
+-- ModuleLexicalThunkMethods lowers exactly this family; the two tables must
+-- stay identical. See Note [General lexical function owners].
+lexicalPrimop :: String -> Maybe (Int, [AstRep])
+lexicalPrimop op=case op of
+ "andI#"->Just (2,word)
+ "orI#"->Just (2,word)
+ "xorI#"->Just (2,word)
+ "notI#"->Just (1,word)
+ _->Nothing
 empty :: Facts
 empty=([],[],[])
 append :: Facts -> Facts -> Facts
 append (a,b,c) (d,e,f)=(a++d,b++e,c++f)
 capture :: AstBinder -> LexicalCapture
 capture b=LexicalCapture (binderIdent b) (binderReps b)
+formalOk :: AstBinder -> Bool
+formalOk a=validLocal (binderIdent a) && binderReps a `elem` [lifted,word]
+distinctFormals :: [AstBinder] -> Bool
+distinctFormals args=nub (map binderIdent args)==map binderIdent args
+normalizeJoins :: AstExpr -> AstExpr
+normalizeJoins expression=case expression of
+ AstLetNoEscape rec binds rest->AstLet rec (map normalizeBind binds) (normalizeJoins rest)
+ -- A singleton non-recursive function binding joins the recursive group
+ -- discipline: the group analysis validates saturated uses and the
+ -- member machinery emits the entry, and well-formed non-recursive
+ -- input has no self reference for the rec scope to wrongly admit.
+ -- Multi-bind groups keep their shape and refuse downstream, so source
+ -- paths are identical with and without normalization.
+ AstLet False [single@(AstBind _ (AstClosure _ _ _ (_:_) _ _ _))] rest
+   | closedFunctionValue single==Nothing->
+   AstLet True [normalizeBind single] (normalizeJoins rest)
+ AstLet rec binds rest->AstLet rec (map normalizeBind binds) (normalizeJoins rest)
+ AstCase scrut b typ alts->AstCase (normalizeJoins scrut) b typ (map normalizeAlt alts)
+ AstApp fun args->AstApp fun args
+ AstCon con args reps->AstCon con args reps
+ AstOp op args reps ticks->AstOp op args reps ticks
+ AstLit lit->AstLit lit
+ AstTick tick body->AstTick tick (normalizeJoins body)
+ where
+ normalizeBind (AstBind b rhs)=AstBind b (normalizeRhs rhs)
+ normalizeRhs (AstClosure update ccs captures args body reps dead)=
+   AstClosure update ccs captures args (normalizeJoins body) reps dead
+ normalizeRhs (AstConRhs tag con args ticks)=AstConRhs tag con args ticks
+ normalizeAlt (AstAlt con fields branch)=AstAlt con fields (normalizeJoins branch)
 lookupLocal :: Scope -> AstIdent -> Either String LexicalCapture
 lookupLocal scope ident=case [c | c<-scope,captureIdentity c==ident] of
  [c]->Right c
