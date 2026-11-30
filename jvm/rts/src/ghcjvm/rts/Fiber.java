@@ -2217,7 +2217,44 @@ public final class Fiber implements Stack {
       if (top == 0 || lowestCatchRsp > rsp) {
         lowestCatchRsp = Integer.MAX_VALUE;
       }
+      refreshTopCatchAfterPop();
     }
+  }
+
+  /**
+   * O(1) {@link #topCatchRsp} repair after a side-stack pop. Popping the
+   * tracked catch (normal return or raise commit) otherwise leaves the
+   * gate stale-high, so every later raise in a rethrow chain declines
+   * {@link #tryUnwindZeroUpdateFast} on the slot check and pays the
+   * scan + walk despite the next handler sitting directly below. When
+   * the new top entry is a slot-live catch it is provably the newest live
+   * one (entries above it were just dropped as stale or consumed as
+   * non-catches, and every catch push funnels through {@link #pushInfo}),
+   * so it becomes the gate; anything else (empty stack, stale entry,
+   * live mask or other special) parks the gate at empty and the exact
+   * scan + walk handle the next raise, exactly as before. A stale-low
+   * gate is impossible here (the gate only ever names the live top or
+   * empty), and a mask restore pushed after this repair nests above the
+   * gate, which the O(1) consume loop pops inline by design.
+   */
+  private void refreshTopCatchAfterPop() {
+    int top = specialTop;
+    if (top > 0) {
+      int tr = specialRsp[top - 1];
+      Info t = specialInfo[top - 1];
+      if (t != null
+          && tr > 0
+          && tr <= rsp
+          && (t == CatchFrame.frame()
+              || t == CatchFrame.compiledFrame()
+              || t == CatchFrame.compiledLazyFrame()
+              || t == CatchFrame.compiledLazyWideFrame())
+          && rs[tr - 1] == t) {
+        topCatchRsp = tr;
+        return;
+      }
+    }
+    topCatchRsp = Integer.MAX_VALUE;
   }
 
   public long popW() {
@@ -3285,7 +3322,9 @@ public final class Fiber implements Stack {
     // re-validates the full geometry (including the word lane) on any
     // fall-through, and a word-skewed on-top catch returns here or bails
     // there with the stack equally untouched.
-    if ((topInfo == catchDirect || topInfo == catchCompiled)
+    if ((topInfo == catchDirect || topInfo == catchCompiled
+            || topInfo == CatchFrame.compiledLazyFrame()
+            || topInfo == CatchFrame.compiledLazyWideFrame())
         && sRsp[idx] == curRsp
         && refs[sRsp[idx] - 1] == topInfo) {
       // The handler is on top: stop and let the dispatcher loop install
@@ -3381,7 +3420,17 @@ public final class Fiber implements Stack {
     }
     Info catchDirect = CatchFrame.frame();
     Info catchCompiled = CatchFrame.compiledFrame();
-    if (handler != catchDirect && handler != catchCompiled) {
+    // The lazy geometries share COMPILED_CODE (hence UNWIND_CATCH) and stop
+    // the consume loop exactly like the legacy shapes: the loop never pops
+    // the catch itself, and the dispatcher loop installs every geometry
+    // through its own unwind leg. Excluding them here forced every lazy
+    // raise through the O(top) scan + walk.
+    Info catchLazy = CatchFrame.compiledLazyFrame();
+    Info catchWide = CatchFrame.compiledLazyWideFrame();
+    if (handler != catchDirect
+        && handler != catchCompiled
+        && handler != catchLazy
+        && handler != catchWide) {
       return Integer.MIN_VALUE;
     }
     int[] sRsp = specialRsp;
@@ -3413,7 +3462,10 @@ public final class Fiber implements Stack {
         top = idx;
         continue;
       }
-      if (target == catchDirect || target == catchCompiled) {
+      if (target == catchDirect
+          || target == catchCompiled
+          || target == catchLazy
+          || target == catchWide) {
         if (targetRsp != tc) {
           // A live catch that is not the tracked nearest: the funnel
           // invariant misfired. Fall back to the exact scan + walk, which
@@ -3490,15 +3542,23 @@ public final class Fiber implements Stack {
    */
   private boolean unwindRangeFastScanCatch(
       Info[] sInfo, int top, Info topInfo, int hint, Info direct, Info compiled) {
-    if (topInfo == direct || topInfo == compiled) {
+    // Lazy geometries live in this same side stack (UNWIND_CATCH funnel);
+    // without them the scan reports handler-less on every pure-lazy tower
+    // and the raise falls back to the AboveZero commit after an O(top) miss.
+    Info lazy = CatchFrame.compiledLazyFrame();
+    Info wide = CatchFrame.compiledLazyWideFrame();
+    if (topInfo == direct || topInfo == compiled || topInfo == lazy || topInfo == wide) {
       return true;
     }
     if (hint >= 0 && hint < top
-        && (sInfo[hint] == direct || sInfo[hint] == compiled)) {
+        && (sInfo[hint] == direct
+            || sInfo[hint] == compiled
+            || sInfo[hint] == lazy
+            || sInfo[hint] == wide)) {
       return true;
     }
     for (int i = top - 2; i >= 0; i--) {
-      if (sInfo[i] == direct || sInfo[i] == compiled) {
+      if (sInfo[i] == direct || sInfo[i] == compiled || sInfo[i] == lazy || sInfo[i] == wide) {
         return true;
       }
     }
@@ -3523,6 +3583,8 @@ public final class Fiber implements Stack {
     long[] wsl = ws;
     Info catchDirect = CatchFrame.frame();
     Info catchCompiled = CatchFrame.compiledFrame();
+    Info catchLazy = CatchFrame.compiledLazyFrame();
+    Info catchWide = CatchFrame.compiledLazyWideFrame();
     Info maskFrame = MaskFrame.frame();
     int curRsp = rsp;
     int curWsp = wsp;
@@ -3558,8 +3620,12 @@ public final class Fiber implements Stack {
       }
       // Wave 29AU: the lazy-handler catch stops the walk exactly like the
       // compiled catch (the dispatcher loop installs it via its unwind leg).
+      // The wide geometry stops identically (unwindLazyWide via the same
+      // dispatcher loop); without it a wide catch installs inside the
+      // pre-pass instead of stopping for the loop.
       if (target == catchDirect || target == catchCompiled
-          || target == CatchFrame.compiledLazyFrame()) {
+          || target == catchLazy
+          || target == catchWide) {
         if (targetRsp < curRsp) {
           // Default-unwind frames above the handler: bulk-skip them, then
           // stop with the handler on top for the dispatcher loop (the
@@ -3665,8 +3731,13 @@ public final class Fiber implements Stack {
     }
     Info direct = CatchFrame.frame();
     Info compiled = CatchFrame.compiledFrame();
+    Info lazy = CatchFrame.compiledLazyFrame();
+    Info wide = CatchFrame.compiledLazyWideFrame();
     for (int i = specialTop - 1; i >= 0; i--) {
-      if (specialInfo[i] == direct || specialInfo[i] == compiled) {
+      if (specialInfo[i] == direct
+          || specialInfo[i] == compiled
+          || specialInfo[i] == lazy
+          || specialInfo[i] == wide) {
         return true;
       }
     }

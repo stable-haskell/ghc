@@ -237,12 +237,41 @@ public final class Wave20PapCoalesceAndCombinatorWidenCheck {
 
   /**
    * Single-pass proof: the combined path allocates strictly less than the
-   * sequential path (one fewer Pap plus its lane array per step), measured
-   * with per-thread allocation accounting. ThreadMXBean counts exact object
-   * bytes (TLAB waste excluded), so the delta is deterministic; skips cleanly
-   * where accounting is unsupported.
+   * sequential path (one fewer intermediate Pap per step), measured with
+   * per-thread allocation accounting. ThreadMXBean counts exact object
+   * bytes (TLAB waste excluded); skips cleanly where accounting is
+   * unsupported.
+   *
+   * <p>Every Pap built in both loops — the bases and every extension —
+   * escapes into holder arrays published through {@code static} cells, so
+   * C2 escape analysis cannot scalar-replace the very allocation under
+   * test. Without the holders the intermediate flat Pap (exactly one 32 B
+   * object in either header mode) is the only materialized difference,
+   * and JIT state decides whether its neighbors vaporize too — the
+   * saving then prints 31 or 32 B/op and the exact-32 threshold fails by
+   * pure measurement truncation. Local (non-escaping) holders do NOT fix
+   * this: C2 sees through a method-local container and still vaporizes
+   * unobserved stores. The bases escape in both loops symmetrically, so
+   * base materialization cancels exactly instead of by JIT luck; the only
+   * remaining asymmetry is the sequential path's dead single-step temp,
+   * which can only ever add to the saving, never subtract.
+   *
+   * <p>One-time cold-state JIT droppings (order ~10^2 B total, e.g. a
+   * deopt reallocation landing inside one measured window) can still move
+   * a single round by ~0.002 B/op, which is enough to flip an exact-32
+   * bar. Three scored rounds are therefore measured and the verdict runs
+   * on the median saving: a systematic regression (saving collapse) moves
+   * every round and still fails, while one-time noise in a single round
+   * cannot move the median. The threshold itself is unchanged: at least
+   * 32 B/op saved (one flat Pap).
    */
   private static long sink;
+
+  /** Escape cells for the single-pass holders (see above); never read. */
+  private static Object[] lastSeqBaseHold;
+  private static Object[] lastSeqHold;
+  private static Object[] lastExtBaseHold;
+  private static Object[] lastExtHold;
 
   private static void papExtendSinglePass() {
     Object allocBean = threadAllocatedBeanOrNull();
@@ -257,35 +286,88 @@ public final class Wave20PapCoalesceAndCombinatorWidenCheck {
     Object c = new Object();
     int warm = 20_000;
     int n = 50_000;
+    int rounds = 3;
+    // Escape holders: force full materialization of every Pap in both loops
+    // (see the javadoc above); sized once, reused for warmup and measure.
+    Object[] holdSeqBase = new Object[n];
+    Object[] holdSeq = new Object[2 * n];
+    Object[] holdExtBase = new Object[n];
+    Object[] holdExt = new Object[n];
     for (int i = 0; i < warm; i++) {
       Pap base = Pap.ofR1(Pap.descriptor("w20-alloc-w"), fun, a, new byte[] {Abi.REP_REF}, 4);
       Pap p1 = (Pap) base.applyRef(b);
-      sink += p1.refCount() + ((Pap) p1.applyRef(c)).refCount();
-      Pap q = (Pap) Apply.papExtendRR(base, b, c);
-      sink += q.refCount();
-    }
-    long seqBefore = threadAllocatedBytes(allocBean);
-    for (int i = 0; i < n; i++) {
-      Pap base = Pap.ofR1(Pap.descriptor("w20-alloc-w"), fun, a, new byte[] {Abi.REP_REF}, 4);
-      Pap p1 = (Pap) base.applyRef(b);
       Pap p2 = (Pap) p1.applyRef(c);
-      sink += p1.refCount() + p2.refCount();
-    }
-    long seqAfter = threadAllocatedBytes(allocBean);
-    long extBefore = threadAllocatedBytes(allocBean);
-    for (int i = 0; i < n; i++) {
-      Pap base = Pap.ofR1(Pap.descriptor("w20-alloc-w"), fun, a, new byte[] {Abi.REP_REF}, 4);
+      holdSeqBase[i % n] = base;
+      holdSeq[(2 * i) % holdSeq.length] = p1;
+      holdSeq[(2 * i + 1) % holdSeq.length] = p2;
+      sink += p2.refCount();
       Pap q = (Pap) Apply.papExtendRR(base, b, c);
+      holdExtBase[i % n] = base;
+      holdExt[i % holdExt.length] = q;
       sink += q.refCount();
     }
-    long extAfter = threadAllocatedBytes(allocBean);
-    long seqBytes = seqAfter - seqBefore;
-    long extBytes = extAfter - extBefore;
-    // Sequential path creates one extra Pap plus its lane array per step;
-    // demand at least 32 bytes/op saved (a Pap alone exceeds that).
-    check("w20-alloc-less", extBytes < seqBytes);
-    check("w20-alloc-saving", seqBytes - extBytes >= (long) n * 32L);
-    System.out.println("w20-alloc seq/op=" + (seqBytes / n) + " ext/op=" + (extBytes / n));
+    long[] seqBytes = new long[rounds];
+    long[] extBytes = new long[rounds];
+    for (int r = 0; r < rounds; r++) {
+      long seqBefore = threadAllocatedBytes(allocBean);
+      for (int i = 0; i < n; i++) {
+        Pap base = Pap.ofR1(Pap.descriptor("w20-alloc-w"), fun, a, new byte[] {Abi.REP_REF}, 4);
+        Pap p1 = (Pap) base.applyRef(b);
+        Pap p2 = (Pap) p1.applyRef(c);
+        holdSeqBase[i] = base;
+        holdSeq[2 * i] = p1;
+        holdSeq[2 * i + 1] = p2;
+        sink += p2.refCount();
+      }
+      lastSeqBaseHold = holdSeqBase;
+      lastSeqHold = holdSeq;
+      seqBytes[r] = threadAllocatedBytes(allocBean) - seqBefore;
+      long extBefore = threadAllocatedBytes(allocBean);
+      for (int i = 0; i < n; i++) {
+        Pap base = Pap.ofR1(Pap.descriptor("w20-alloc-w"), fun, a, new byte[] {Abi.REP_REF}, 4);
+        Pap q = (Pap) Apply.papExtendRR(base, b, c);
+        holdExtBase[i] = base;
+        holdExt[i] = q;
+        sink += q.refCount();
+      }
+      lastExtBaseHold = holdExtBase;
+      lastExtHold = holdExt;
+      extBytes[r] = threadAllocatedBytes(allocBean) - extBefore;
+    }
+    long[] savingBytes = new long[rounds];
+    for (int r = 0; r < rounds; r++) {
+      savingBytes[r] = seqBytes[r] - extBytes[r];
+    }
+    // Per-round detail before the verdict: a future saving miss is
+    // diagnosable (single-round transient vs systematic collapse) from
+    // the printed rounds instead of a bare pass/fail.
+    for (int r = 0; r < rounds; r++) {
+      System.out.println(
+          "w20-alloc round"
+              + r
+              + " seq/op="
+              + (seqBytes[r] / n)
+              + " ext/op="
+              + (extBytes[r] / n)
+              + " saving/op="
+              + (savingBytes[r] / n));
+    }
+    java.util.Arrays.sort(seqBytes);
+    java.util.Arrays.sort(extBytes);
+    java.util.Arrays.sort(savingBytes);
+    long seqMed = seqBytes[rounds / 2];
+    long extMed = extBytes[rounds / 2];
+    long savingMed = savingBytes[rounds / 2];
+    // Sequential path creates one extra intermediate Pap per step; demand at
+    // least 32 bytes/op saved (one flat Pap in either header mode), judged
+    // on the median round (see the javadoc above).
+    boolean less = true;
+    for (int r = 0; r < rounds; r++) {
+      less = less && extBytes[r] < seqBytes[r];
+    }
+    check("w20-alloc-less", less);
+    check("w20-alloc-saving", savingMed >= (long) n * 32L);
+    System.out.println("w20-alloc seq/op=" + (seqMed / n) + " ext/op=" + (extMed / n));
   }
 
   private static Object threadAllocatedBeanOrNull() {
