@@ -181,12 +181,23 @@ def todo_list(
     }
 
 
+def _norm_title_for_match(s: str) -> str:
+    t = re.sub(r"\[([^\]]+)\]\([^)]+\)", r"\1", str(s or "")).strip()
+    if t.endswith("..."):
+        t = t[:-3].rstrip()
+    elif t.endswith("\u2026"):
+        t = t[:-1].rstrip()
+    return t.lower()
+
+
 def _find_item(items: list[dict], title_or_id: str) -> dict:
     for it in items:
         if it.get("id") == title_or_id or it["title"] == title_or_id:
             return it
-    lowered = title_or_id.lower()
-    partial = [it for it in items if lowered in it["title"].lower()]
+    lowered = _norm_title_for_match(title_or_id)
+    if not lowered:
+        raise TodoError(f"no TODO item matching [{title_or_id}]")
+    partial = [it for it in items if lowered in _norm_title_for_match(it["title"])]
     if len(partial) == 1:
         return partial[0]
     if not partial:
