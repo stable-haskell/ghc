@@ -864,6 +864,9 @@ def _rule_cooldown_blocked(
     rule: str, cooldown_s: int, parsed: dict, running: dict,
     now: datetime.datetime,
 ) -> tuple[bool, str]:
+    for cb in parsed.get("queued", []):
+        if cb["tags"].get("rule") == rule:
+            return True, f"rule {rule} already queued as {cb['tags'].get('id')}"
     for job_id, info in running.items():
         if isinstance(info, dict) and info.get("rule") == rule:
             return True, f"rule {rule} already running as {job_id}"

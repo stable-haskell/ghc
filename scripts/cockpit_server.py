@@ -422,6 +422,63 @@ def probe_remotes(state: CockpitState) -> None:
         except Exception:
             pass
     _refresh_queue_snapshot(state)
+    _watchdog_check_running_jobs(state)
+
+
+def _watchdog_check_running_jobs(state: CockpitState) -> None:
+    """Detect ghost/stalled running jobs on every remote probe tick.
+
+    - If a running job's host is probed ``idle`` for 2 consecutive ticks
+      (~90s), alert once so ghost entries never linger silently.
+    - If a running job exceeds 2h elapsed without finishing, emit a single
+      ``[STUCK JOB WATCHDOG]`` alert to ``feedback_pane`` (never repeats
+      for the same job id).
+    """
+    try:
+        with state.lock:
+            probed_by_host = {
+                str(r.get("host") or ""): str(r.get("state") or "")
+                for r in state.remotes if isinstance(r, dict)
+            }
+            running = list((state.queue or {}).get("running") or [])
+        active_ids: set[str] = set()
+        for job in running:
+            if not isinstance(job, dict):
+                continue
+            jid = str(job.get("id") or "")
+            host = str(job.get("host") or "")
+            elapsed = float(job.get("elapsed_s") or 0.0)
+            if not jid:
+                continue
+            active_ids.add(jid)
+            if probed_by_host.get(host) == "idle" and elapsed > 90.0:
+                ticks = state.watchdog_idle_ticks.get(jid, 0) + 1
+                state.watchdog_idle_ticks[jid] = ticks
+                if ticks >= 2 and jid not in state.watchdog_alerted:
+                    state.watchdog_alerted.add(jid)
+                    msg = (f"[STUCK JOB WATCHDOG | {jid} | {host}] "
+                           f"Marked running ({int(elapsed)}s) but host probed "
+                           f"idle for {ticks} consecutive ticks — inspect/reap.")
+                    if not getattr(state, "no_tmux_feedback", False):
+                        send_feedback_to_tmux(
+                            msg, getattr(state, "feedback_pane",
+                                         feedback_pane_default()))
+            else:
+                state.watchdog_idle_ticks.pop(jid, None)
+            if elapsed > 7200.0 and jid not in state.watchdog_alerted:
+                state.watchdog_alerted.add(jid)
+                msg = (f"[STUCK JOB WATCHDOG | {jid} | {host}] "
+                       f"Running for {int(elapsed // 60)}m (>120m) — "
+                       f"label={job.get('label', '')}. Check if stalled.")
+                if not getattr(state, "no_tmux_feedback", False):
+                    send_feedback_to_tmux(
+                        msg, getattr(state, "feedback_pane",
+                                     feedback_pane_default()))
+        for old_id in list(state.watchdog_idle_ticks.keys()):
+            if old_id not in active_ids:
+                state.watchdog_idle_ticks.pop(old_id, None)
+    except Exception:
+        pass
 
 
 def remote_daemon(state: CockpitState,
