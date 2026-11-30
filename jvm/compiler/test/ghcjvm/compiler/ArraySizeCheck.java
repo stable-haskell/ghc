@@ -113,7 +113,12 @@ public final class ArraySizeCheck {
   /** 0/1/n lengths: empty, singleton, small, and block sizes. */
   private static final int[] LENGTHS = {0, 1, 2, 3, 7, 100, 1024};
 
-  /** The 18 pre-existing rows; W2-R2 size adds 5, the copy continuation adds 2. */
+  /**
+   * The 24 pre-existing rows: the original 18 plus the 6 Luna arrayview
+   * rows (cloneArray#, cloneSmallArray#, thawArray#, thawSmallArray#,
+   * unsafeThawArray#, unsafeThawSmallArray#); W2-R2 size adds 5, the copy
+   * continuation adds 2, and the shrink slice adds 1.
+   */
   private static final List<String> PRE_EXISTING = List.of(
       "newArray#", "writeArray#", "readArray#",
       "newSmallArray#", "writeSmallArray#", "readSmallArray#",
@@ -121,6 +126,9 @@ public final class ArraySizeCheck {
       "freezeArray#", "freezeSmallArray#",
       "copyMutableArray#", "copySmallMutableArray#",
       "cloneMutableArray#", "cloneSmallMutableArray#",
+      "cloneArray#", "cloneSmallArray#",
+      "thawArray#", "thawSmallArray#",
+      "unsafeThawArray#", "unsafeThawSmallArray#",
       "casArray#", "casSmallArray#",
       "indexArray#", "indexSmallArray#");
 
@@ -681,7 +689,9 @@ public final class ArraySizeCheck {
       return;
     }
     // The size slice adds 5 rows, the copy continuation adds 2, and the
-    // shrink slice adds 1; no pre-existing row moves.
+    // shrink slice adds 1; no pre-existing row moves. The 6 Luna
+    // arrayview rows are pre-existing (ArrayViewCheck owns their
+    // emit/verify/run depth), so they join PRE_EXISTING, not OPS.
     for (String keep : PRE_EXISTING) {
       require(FAMILY.emitters().containsKey(keep), "clobbered family row: " + keep);
     }
@@ -700,7 +710,7 @@ public final class ArraySizeCheck {
       require(FAMILY.emitters().containsKey(op.name()),
           "missing family emitter: " + op.name());
     }
-    System.out.println("ok 5 size + 2 copy + 1 shrink emitters present, 18 pre-existing rows intact");
+    System.out.println("ok 5 size + 2 copy + 1 shrink emitters present, 24 pre-existing rows intact");
     if (integrated) {
       for (SizeOp op : OPS) {
         registered(op);
