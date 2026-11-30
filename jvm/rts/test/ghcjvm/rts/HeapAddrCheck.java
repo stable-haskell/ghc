@@ -150,8 +150,18 @@ public final class HeapAddrCheck {
     roundTrip("con-r1", box(box("payload")));
     Info quint = Info.constructor("HeapAddrCheck.Quint", 1,
         new byte[] {Abi.REP_REF, Abi.REP_REF, Abi.REP_REF, Abi.REP_REF, Abi.REP_REF});
-    Con conn = Con.make(quint, new long[0],
+    Con quintCon = Con.make(quint, new long[0],
         new Object[] {box("a"), box("b"), box("c"), box("d"), box("e")});
+    // W25 wide-flat evolution: five lifted refs now allocate flat R5, not ConN.
+    check("con-r5-shape", quintCon instanceof Con.R5);
+    roundTrip("con-r5", quintCon);
+    // Genuine beyond-flat ConN leg (nine refs: R5..R8 cover 5..8, so 9 stays ConN).
+    Info nona = Info.constructor("HeapAddrCheck.Nona", 1,
+        new byte[] {Abi.REP_REF, Abi.REP_REF, Abi.REP_REF, Abi.REP_REF, Abi.REP_REF,
+            Abi.REP_REF, Abi.REP_REF, Abi.REP_REF, Abi.REP_REF});
+    Con conn = Con.make(nona, new long[0],
+        new Object[] {box("a"), box("b"), box("c"), box("d"), box("e"),
+            box("f"), box("g"), box("h"), box("i")});
     check("con-conn-shape", conn instanceof Con.ConN);
     roundTrip("con-conn", conn);
     roundTrip("fun", Pap.ofFunction(FUN_INFO));
@@ -164,10 +174,13 @@ public final class HeapAddrCheck {
     roundTrip("thunk", t);
     check("thunk still-unevaluated", t.stateAcquire() == Thunk.UNEVALUATED);
     // Structurally equal originals are NOT equal: identity, not structure.
-    Con left = Con.make(quint, new long[0],
-        new Object[] {box("a"), box("b"), box("c"), box("d"), box("e")});
-    Con right = Con.make(quint, new long[0],
-        new Object[] {box("a"), box("b"), box("c"), box("d"), box("e")});
+    // Twins ride the genuine ConN leg so ConN identity semantics stay pinned.
+    Con left = Con.make(nona, new long[0],
+        new Object[] {box("a"), box("b"), box("c"), box("d"), box("e"),
+            box("f"), box("g"), box("h"), box("i")});
+    Con right = Con.make(nona, new long[0],
+        new Object[] {box("a"), box("b"), box("c"), box("d"), box("e"),
+            box("f"), box("g"), box("h"), box("i")});
     Addr ml = HeapAddrOps.fromValue(left);
     Addr mr = HeapAddrOps.fromValue(right);
     check("structural-twins-unequal", !ml.eq(mr) && !Addr.eqCarrier(ml, mr));
@@ -324,8 +337,10 @@ public final class HeapAddrCheck {
    * reads dead).
    */
   private static void hrpPaired() throws Exception {
+    // Genuine ConN carrier: nine refs stay beyond the W25 R5..R8 flat shapes.
     Info carrierInfo = Info.constructor("HeapAddrCheck.Carrier", 1,
-        new byte[] {Abi.REP_REF, Abi.REP_REF, Abi.REP_REF, Abi.REP_REF, Abi.REP_REF});
+        new byte[] {Abi.REP_REF, Abi.REP_REF, Abi.REP_REF, Abi.REP_REF, Abi.REP_REF,
+            Abi.REP_REF, Abi.REP_REF, Abi.REP_REF, Abi.REP_REF});
     Fiber mut = fresh();
     Fiber parked = parkOn(new MVar());
 
@@ -336,7 +351,8 @@ public final class HeapAddrCheck {
     check("hrp.mk-a", Weak.mkNoFinalizer(mut, originalA, box("v-a")) == Abi.RETURN);
     Addr addrA = HeapAddrOps.fromValue(originalA);
     Object carrierA = Con.make(carrierInfo, new long[0],
-        new Object[] {addrA, box("pad-a1"), box("pad-a2"), box("pad-a3"), box("pad-a4")});
+        new Object[] {addrA, box("pad-a1"), box("pad-a2"), box("pad-a3"), box("pad-a4"),
+            box("pad-a5"), box("pad-a6"), box("pad-a7"), box("pad-a8")});
     check("hrp.carrier-conn-a", carrierA instanceof Con.ConN);
     RootSnapshot snapA = new RootSnapshot.Builder()
         .addFiber(parked).rtsRoots(List.of(carrierA)).build();
@@ -352,7 +368,8 @@ public final class HeapAddrCheck {
     check("hrp.mk-b", Weak.mkNoFinalizer(mut, originalB, box("v-b")) == Abi.RETURN);
     Addr addrB = HeapAddrOps.fromValue(originalB);
     Object carrierB = Con.make(carrierInfo, new long[0],
-        new Object[] {addrB, box("pad-b1"), box("pad-b2"), box("pad-b3"), box("pad-b4")});
+        new Object[] {addrB, box("pad-b1"), box("pad-b2"), box("pad-b3"), box("pad-b4"),
+            box("pad-b5"), box("pad-b6"), box("pad-b7"), box("pad-b8")});
     RootSnapshot snapB = new RootSnapshot.Builder()
         .addFiber(parked).rtsRoots(List.of(carrierB, originalB)).build();
     WeakTrace.PassResult passB = WeakTrace.runPass(parked, snapB);
