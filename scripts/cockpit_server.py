@@ -798,14 +798,15 @@ def queue_snapshot(state: CockpitState) -> dict:
                 "running": [], "queued": [], "recent": []}
 
 
-# Note [Job log viewer] (Lane 81): ``GET /api/queue/log?id=<job_id>``
-# serves captured builder logs. ``job_id`` is strictly validated
-# (``^[A-Za-z0-9._-]{1,80}$``: invalid/missing/unknown ids fail closed
-# with 400/404 and zero file leakage). The job is looked up across both
-# backends (server-owned ``remote_queue`` + ``BUILDQUEUE.md``); a local
-# tail cache (``builders/logs/<id>.log``) is served instantly for
-# finished jobs, while running/uncached jobs fall back to a bounded
-# ``tail -n 250`` SSH fetch that never crashes the request.
+# Note [Full compressed log archival] (Lane 84): ``GET /api/queue/log``
+# serves full compressed local logs (``zstd``/``gzip``, 7-day TTL).
+# ``job_id`` is strictly validated (``^[A-Za-z0-9._-]{1,80}$``:
+# invalid/missing/unknown ids fail closed with 400/404 and zero file
+# leakage). The job is looked up across both backends (server-owned
+# ``remote_queue`` + ``BUILDQUEUE.md``); the default serves the last
+# 400 lines (``truncated``/``total_lines``/``compressed``/``size_bytes``),
+# ``?full=1`` serves the whole decompressed log, and completed jobs
+# fetched over SSH are archived on-the-fly via ``job_log_store``.
 _JOB_ID_RE = re.compile(r"^[A-Za-z0-9._-]{1,80}$")
 
 
@@ -928,11 +929,24 @@ def fetch_remote_log_tail(host: str, remote_log: str,
         return None
 
 
-def queue_log_response(job_id: str, repo: Path) -> tuple[int, dict]:
-    """Build the ``GET /api/queue/log`` status + payload (never raises)."""
+def queue_log_response(job_id: str, repo: Path,
+                       full: bool = False,
+                       tail_lines: int | None = 400,
+                       ) -> tuple[int, dict]:
+    """Build the ``GET /api/queue/log`` status + payload (never raises).
+
+    ``full=True`` (``?full=1``) returns the whole decompressed log;
+    otherwise the last ``tail_lines`` lines (default 400) are served.
+    """
     raw = str(job_id or "")
     if not raw or not _JOB_ID_RE.match(raw):
         return (400, {"ok": False, "error": "invalid or missing job id"})
+    try:
+        eff_tail: int | None = None if full else int(tail_lines or 400)
+        if eff_tail is not None and eff_tail < 0:
+            eff_tail = 400
+    except (TypeError, ValueError):
+        eff_tail = 400
     try:
         found = lookup_queue_job(raw, repo)
     except Exception:
@@ -942,50 +956,121 @@ def queue_log_response(job_id: str, repo: Path) -> tuple[int, dict]:
     host = found.get("host")
     remote_log = found.get("remote_log")
     status = str(found.get("status", "unknown"))
-    local_log = builder_local_log_path(raw)
     try:
-        cached = local_log.read_text(
-            encoding="utf-8", errors="replace") if local_log.is_file() \
-            else None
-    except OSError:
-        cached = None
-    if cached is not None and status != "running":
+        try:
+            from scripts import job_log_store as _jls
+        except ImportError:  # pragma: no cover - direct-script fallback
+            import job_log_store as _jls  # type: ignore[no-redef]
+        text, hit_path, total, truncated = _jls.read_cached_log(
+            raw, tail_lines=eff_tail)
+    except Exception:
+        text, hit_path, total, truncated = (None, None, 0, False)
+    if text is not None and (status != "running" or full):
+        try:
+            size_bytes = hit_path.stat().st_size if hit_path else 0
+        except OSError:
+            size_bytes = 0
+        try:
+            fmt = _jls.cache_format(hit_path)
+        except Exception:
+            fmt = "none"
         return (200, {"ok": True, "id": raw,
                       "label": found.get("label"),
                       "host": host, "status": status, "rc": found.get("rc"),
                       "cmd": found.get("cmd"),
                       "remote_log": remote_log,
-                      "local_log": str(local_log),
-                      "log": cached[-65536:],
-                      "source": "local"})
+                      "local_log": str(hit_path) if hit_path else None,
+                      "log": text[-65536:] if eff_tail is not None else text,
+                      "source": "local",
+                      "truncated": truncated if eff_tail is not None else False,
+                      "total_lines": total,
+                      "compressed": fmt,
+                      "size_bytes": size_bytes})
     if host and remote_log:
         fetched = fetch_remote_log_tail(str(host), str(remote_log))
         if fetched is not None:
+            # Archive completed-job fetches on-the-fly for instant reopens.
+            if status != "running":
+                try:
+                    _jls.archive_remote_log(
+                        raw, str(host), str(remote_log), repo)
+                except Exception:
+                    pass
+                try:
+                    text2, hit2, total2, trunc2 = _jls.read_cached_log(
+                        raw, tail_lines=eff_tail)
+                except Exception:
+                    text2, hit2, total2, trunc2 = (None, None, 0, False)
+                if text2 is not None:
+                    try:
+                        size2 = hit2.stat().st_size if hit2 else 0
+                    except OSError:
+                        size2 = 0
+                    try:
+                        fmt2 = _jls.cache_format(hit2)
+                    except Exception:
+                        fmt2 = "none"
+                    return (200, {"ok": True, "id": raw,
+                                  "label": found.get("label"),
+                                  "host": host, "status": status,
+                                  "rc": found.get("rc"),
+                                  "cmd": found.get("cmd"),
+                                  "remote_log": remote_log,
+                                  "local_log": str(hit2) if hit2 else None,
+                                  "log": text2[-65536:]
+                                  if eff_tail is not None else text2,
+                                  "source": "remote",
+                                  "truncated": trunc2
+                                  if eff_tail is not None else False,
+                                  "total_lines": total2,
+                                  "compressed": fmt2,
+                                  "size_bytes": size2})
+            lines = fetched.splitlines()
+            total_fetch = len(lines)
+            if eff_tail is None:
+                shown, trunc_fetch = fetched, False
+            elif total_fetch > eff_tail:
+                shown = "\n".join(lines[-eff_tail:]) + "\n"
+                trunc_fetch = True
+            else:
+                shown, trunc_fetch = fetched, False
             return (200, {"ok": True, "id": raw,
                           "label": found.get("label"),
                           "host": host, "status": status,
                           "rc": found.get("rc"),
                           "cmd": found.get("cmd"),
                           "remote_log": remote_log,
-                          "local_log": str(local_log),
-                          "log": fetched,
-                          "source": "remote"})
+                          "local_log": None,
+                          "log": shown,
+                          "source": "remote",
+                          "truncated": trunc_fetch,
+                          "total_lines": total_fetch,
+                          "compressed": "none",
+                          "size_bytes": len(fetched.encode("utf-8"))})
+        try:
+            local_hint = str(builder_local_log_path(raw))
+        except Exception:
+            local_hint = None
         return (200, {"ok": False, "id": raw,
                       "label": found.get("label"),
                       "host": host, "status": status, "rc": found.get("rc"),
                       "cmd": found.get("cmd"),
                       "remote_log": remote_log,
-                      "local_log": str(local_log),
+                      "local_log": local_hint,
                       "log": "", "available": False,
                       "error": f"log not available yet on {host}: "
                                f"{remote_log}",
                       "source": "none"})
+    try:
+        local_hint2 = str(builder_local_log_path(raw))
+    except Exception:
+        local_hint2 = None
     return (200, {"ok": False, "id": raw,
                   "label": found.get("label"),
                   "host": host, "status": status, "rc": found.get("rc"),
                   "cmd": found.get("cmd"),
                   "remote_log": remote_log,
-                  "local_log": str(local_log),
+                  "local_log": local_hint2,
                   "log": "", "available": False,
                   "error": "no log captured for this job yet",
                   "source": "none"})
@@ -1146,8 +1231,15 @@ class CockpitHandler(BaseHTTPRequestHandler):
         if path == "/api/queue/log":
             query = dict(parse_qsl(urlsplit(self.path).query,
                                    keep_blank_values=True))
+            _full = str(query.get("full", "")).strip().lower() in (
+                "1", "true", "yes")
+            try:
+                _tail: int | None = int(str(query.get("tail", "400")))
+            except (TypeError, ValueError):
+                _tail = 400
             code, payload = queue_log_response(
-                str(query.get("id", "")), self.state.repo)
+                str(query.get("id", "")), self.state.repo,
+                full=_full, tail_lines=_tail)
             self._send_json(payload, status=code)
             return
         if path == "/api/quotas":

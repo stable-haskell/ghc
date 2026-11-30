@@ -1367,7 +1367,16 @@ def supervise_job(job_id: str, host: str, remote_log: str,
         time.sleep(60)
     if rc is None:
         rc = 124  # supervisor deadline exceeded: fail closed as timeout
-    cache_remote_log_tail(host, remote_log, job_id, lines=400)
+    # Note [Full compressed log archival] (Lane 84): full zstd/gzip
+    # archive (7-day TTL), never a 400-line truncation.
+    try:
+        try:
+            from scripts import job_log_store as _jls
+        except ImportError:  # pragma: no cover - direct-script fallback
+            import job_log_store as _jls  # type: ignore[no-redef]
+        _jls.archive_remote_log(job_id, host, remote_log, repo_dir)
+    except Exception:
+        pass
     dur_s = max(0, int(time.time() - started_at)) if started_at else 0
     try:
         complete(job_id, host, rc, f"{dur_s}s", None,

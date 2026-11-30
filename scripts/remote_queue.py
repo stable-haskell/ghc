@@ -706,12 +706,17 @@ def cmd_supervise(args: argparse.Namespace) -> int:
         time.sleep(60)
     if rc is None:
         rc = 124  # supervisor deadline exceeded: fail closed as timeout
-    # Note [Local log caching on completion] (Lane 81): cache the last 400
-    # lines of the remote log locally BEFORE marking the job complete so
-    # the cockpit ``Log`` viewer serves history instantly with zero SSH.
-    # A failed fetch never blocks completion or the coordinator wake.
+    # Note [Full compressed log archival] (Lane 84): archive the FULL
+    # remote log locally (zstd/gzip, 7-day TTL) BEFORE marking the job
+    # complete so the cockpit ``Log`` viewer serves history instantly
+    # with zero SSH. A failed fetch never blocks completion or the
+    # coordinator wake.
     try:
-        cache_remote_log_tail(host, remote_log, job_id, lines=400)
+        try:
+            from scripts import job_log_store as _jls
+        except ImportError:  # pragma: no cover - direct-script fallback
+            import job_log_store as _jls  # type: ignore[no-redef]
+        _jls.archive_remote_log(job_id, host, remote_log, REPO)
     except Exception:
         pass
     try:
