@@ -49,7 +49,7 @@ import tempfile
 import time
 
 DEFAULT_STATE_DIR = "/tmp/jvm-ghc-events"
-DEFAULT_PANE = "%37"
+DEFAULT_PANE = "jvm-ghc-hydrogen-coordinator"
 
 QUEUES = ("builders", "muse")
 
@@ -190,9 +190,23 @@ def _deliver_tmux_wake(pane: str, msg: str) -> None:
     via the external ``timeout`` wrapper when available plus the
     ``subprocess`` timeout as a backstop.
     """
+    target = pane
+    if not str(pane).startswith("%"):
+        try:
+            from scripts import tmux_roles as _tr
+        except ImportError:
+            try:
+                import tmux_roles as _tr  # type: ignore[no-redef]
+            except ImportError:
+                _tr = None  # type: ignore[assignment]
+        if _tr is not None:
+            resolved = _tr.resolve_pane(str(pane))
+            if not resolved:
+                return
+            target = resolved
     for argv in (
-        ["tmux", "send-keys", "-t", pane, "-l", msg],
-        ["tmux", "send-keys", "-t", pane, "C-m"],
+        ["tmux", "send-keys", "-t", target, "-l", msg],
+        ["tmux", "send-keys", "-t", target, "C-m"],
     ):
         wrapped = ["timeout", str(DELIVERY_TIMEOUT_S)] + argv
         try:

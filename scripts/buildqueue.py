@@ -1025,7 +1025,7 @@ def auto_refill(
 BUILD_LOG_DIR_ENV = "JVM_GHC_BUILDER_LOGS"
 DEFAULT_BUILD_LOG_DIR = "/tmp/jvm-ghc-events/builders/logs"
 REMOTE_BUILDERS_DIR = "/tmp/jvm-ghc-events/builders"
-WAKE_PANE = "%37"
+WAKE_PANE = "jvm-ghc-hydrogen-coordinator"
 _DARWIN1_LOAD_GUARD = 6.0
 
 

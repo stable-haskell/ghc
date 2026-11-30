@@ -136,7 +136,7 @@ class CockpitState:
     # Only master HEAD / dashboard mtime changes (via ``watch_daemon``)
     # bump ``gen`` into a ``reload`` event.
     def __init__(self, repo: Path, dispatch_queue: bool = True,
-                 feedback_pane: str = "%2",
+                 feedback_pane: str = "jvm-ghc-neon-supervisor",
                  no_tmux_feedback: bool = False) -> None:
         self.repo = repo
         self.lock = threading.Lock()
@@ -525,7 +525,7 @@ def feedback_jsonl_path() -> Path:
 
 def feedback_pane_default() -> str:
     """Default tmux target pane (env-overridable, CLI wins)."""
-    return os.environ.get("JVM_GHC_FEEDBACK_PANE", "%2")
+    return os.environ.get("JVM_GHC_FEEDBACK_PANE", "jvm-ghc-neon-supervisor")
 
 
 def format_feedback_message(page: str, selector: str, note: str,
@@ -565,8 +565,9 @@ def log_feedback(record: dict,
     return dest
 
 
-def send_feedback_to_tmux(message: str, pane: str = "%2") -> bool:
-    """Forward *message* to tmux *pane* via two bounded send-keys calls.
+def send_feedback_to_tmux(message: str,
+                          pane: str = "jvm-ghc-neon-supervisor") -> bool:
+    """Forward *message* to tmux *pane* (or logical role) via bounded send-keys.
 
     First ``send-keys -t <pane> -l <message>`` (literal, bracketed-paste
     safe: no key interpretation), then after a 0.4s pause ``send-keys -t
@@ -576,9 +577,23 @@ def send_feedback_to_tmux(message: str, pane: str = "%2") -> bool:
     """
     if not pane:
         return False
+    target = pane
+    if not str(pane).startswith("%"):
+        try:
+            from scripts import tmux_roles as _tr
+        except ImportError:
+            try:
+                import tmux_roles as _tr  # type: ignore[no-redef]
+            except ImportError:
+                _tr = None  # type: ignore[assignment]
+        if _tr is not None:
+            resolved = _tr.resolve_pane(str(pane))
+            if not resolved:
+                return False
+            target = resolved
     try:
         first = subprocess.run(
-            ["timeout", "5", "tmux", "send-keys", "-t", pane,
+            ["timeout", "5", "tmux", "send-keys", "-t", target,
              "-l", message],
             capture_output=True, text=True, timeout=10)
     except (OSError, subprocess.SubprocessError):
@@ -591,7 +606,7 @@ def send_feedback_to_tmux(message: str, pane: str = "%2") -> bool:
         pass
     try:
         second = subprocess.run(
-            ["timeout", "5", "tmux", "send-keys", "-t", pane, "C-m"],
+            ["timeout", "5", "tmux", "send-keys", "-t", target, "C-m"],
             capture_output=True, text=True, timeout=10)
     except (OSError, subprocess.SubprocessError):
         return False

@@ -189,8 +189,15 @@ def collect_live_report() -> dict:
         ps_out = []
     muse = audit_muse_ps_lines(ps_out)
     try:
+        try:
+            from scripts import tmux_roles as _tr
+        except ImportError:
+            import tmux_roles as _tr  # type: ignore[no-redef]
+        coord_pane = _tr.resolve_pane(
+            _tr.ROLE_COORDINATOR, fallback="%37"
+        ) or "%37"
         tmux_out = subprocess.check_output(
-            ["tmux", "capture-pane", "-t", "%37", "-p"],
+            ["tmux", "capture-pane", "-t", coord_pane, "-p"],
             text=True, stderr=subprocess.DEVNULL, timeout=5,
         )
         pane_tail = "\n".join(tmux_out.splitlines()[-12:])

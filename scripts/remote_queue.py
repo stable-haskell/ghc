@@ -77,7 +77,7 @@ MAX_TIMEOUT_S = 14400
 # Completed (done/failed/cancelled) jobs retained for cockpit history.
 KEEP_COMPLETED = 20
 # Coordinator tmux pane woken when a builder job finishes.
-WAKE_PANE = "%37"
+WAKE_PANE = "jvm-ghc-hydrogen-coordinator"
 # Local dir caching finished-job log tails for instant cockpit viewing.
 BUILDER_LOGS_ENV = "JVM_GHC_BUILDER_LOGS"
 DEFAULT_BUILDER_LOGS_DIR = "/tmp/jvm-ghc-events/builders/logs"
