@@ -935,8 +935,8 @@ def live_client_js() -> str:
         'if(p.stale){var ago=quotaAgo(p.cached_at);'
         'stag=\' <span class="quota-stale\\">\\u00b7 \'+'
         'esc(ago||"stale")+"</span>"}'
-        'h+=\'<span class="quota-chip \'+cls+\'" data-quota-provider="\'+prov+\'"'
-        '+\' title="\'+esc(tip.join(" \\u00b7 "))+\'">\';'
+        'h+=\'<span class="quota-chip \'+cls+\'" data-quota-provider="\'+prov+\'" '
+        'title="\'+esc(tip.join(" \\u00b7 "))+\'">\';'
         'h+=\'<span class="quota-dot" aria-hidden="true"></span>\';'
         'h+=\'<span class="quota-name">\'+short+"</span>";'
         'h+=\'<span class="quota-minibar"><i style="width:\''
@@ -965,7 +965,8 @@ def live_client_js() -> str:
         'var myMtime=null;'
         'try{fetch("/api/live").then(function(x){return x.json()})'
         '.then(function(j){if(j&&j.head)show(j.head);'
-        'if(j&&j.mtimes&&j.mtimes[myPage]!=null)myMtime=j.mtimes[myPage];'
+        'var mt=(j&&(j.dashboard_mtimes||j.mtimes))||null;'
+        'if(mt&&mt[myPage]!=null)myMtime=mt[myPage];'
         'patchLive(j)})'
         '.catch(function(){offline()})}catch(e){offline()}'
         'try{var s=new EventSource("/events");'
@@ -974,7 +975,8 @@ def live_client_js() -> str:
         "if(m&&m.head)show(m.head);"
         "patchLive(m);"
         "if(m&&m.reload){"
-        "if(m.mtimes&&myMtime!==null&&m.mtimes[myPage]!=null&&m.mtimes[myPage]===myMtime){return}"
+        "var mm=(m.dashboard_mtimes||m.mtimes)||null;"
+        "if(mm&&myMtime!==null&&mm[myPage]!=null&&mm[myPage]===myMtime){return}"
         "if(Date.now()<(window.__cockpitMuteReloadUntil||0)){return}"
         "if(isBusy()){window.__cockpitPendingReload=true;"
         'try{if(r){r.classList.add("has-update");'

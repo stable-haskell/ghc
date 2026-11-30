@@ -1,6 +1,6 @@
 # GHC-JVM Project Dashboard
 
-HEAD `a1d4f86cd` - master - Generated 2026-11-30 02:46 UTC.
+HEAD `065085f0a` - master - Generated 2026-11-30 03:07 UTC.
 
 Sibling views: `perf-dashboard.html`, `estimation-dashboard.html`, `testsuite-pixel-normal.html`, `PERF-DASHBOARD.md`, `FLAG-SPRAWL-AUDIT.md`.
 
@@ -8,13 +8,13 @@ Sibling views: `perf-dashboard.html`, `estimation-dashboard.html`, `testsuite-pi
 
 - JVM warm geomean (Temurin 25): 1.33x vs ghc -O2 (14/38 < 1.0x, 26/38 < 2.0x)
 - Upstream testsuite: 5,729/7,776 stock-passing (73.7%) on normal (-O0)
-- Ecosystem readiness: 0/71 pkgs PASS, 9/9 apps PASS (flagship 10/10 probes pass; stackage 408 cells PENDING)
+- Ecosystem readiness: 0/71 pkgs PASS, 0/9 apps PASS (flagship 10/10 probes pass; stackage 408 cells PENDING)
 - TODO: 147 / 186 (79.0% [x]); flags: 126 permanent, 260 slated for retirement
-- Fleet: 127 commits / 24h; 26 worktrees tracked
+- Fleet: 133 commits / 24h; 26 worktrees tracked
 
 ## Commit Velocity (Hourly)
 
-Last 24h: 127 commits; 7d: 1093; 14d: 1449; 28d: 2023; 56d: 5543; Since 2026-08-20: 8,078 commits; peak 203/hr at 2026-09-21T20.
+Last 24h: 133 commits; 7d: 1100; 14d: 1456; 28d: 2030; 56d: 5550; Since 2026-08-20: 8,085 commits; peak 203/hr at 2026-09-21T20.
 
 
 ## Tracks (Engine % | Prod ghc and Corpus %)
@@ -115,6 +115,13 @@ Capacity and priority: P0 unblockers: 0 slices (0 IN_FLIGHT, 0 READY_PARALLEL); 
 
 ## Recent master Landings
 
+- `065085f0a` 2026-11-30 11:59 [GEN] forwarder-call-through: general saturated-forwarder collapse + triad
+- `b1677f0c3` 2026-11-30 12:00 [PERF] fix(rts,wave7): assert flat-PAP lanes through accessors, not backing arrays
+- `77234cdd7` 2026-11-30 11:24 [MULTIBACKEND] Batch 81 Slot 6 (mstg-multibackend P1 mb-llvm): LLVM Phase-B external/FFI/boxing triad
+- `31b2bdede` 2026-11-30 12:01 [GEN] cockpit-live: Lane 87 header-inline pace-colored Weekly Agent Quotas, LKG timeout cache, expanded GHC/TH redaction, and estimation R^2
+- `9435f7bdc` 2026-11-30 11:49 [PERF] reports: re-render perf-dashboard for Lane 86 unified NoFib scaling graph
+- `8bce6aedb` 2026-11-30 11:36 [PERF] Lane 86: unify NoFib input-size/time scaling into one clean graph
+- `2d0f054c1` 2026-11-30 11:47 [RTS] todo: add Safe C (Lean-proven memory-safety macros) evaluation for .c RTS and liblink
 - `a1d4f86cd` 2026-11-30 11:40 [GEN] dashboard: omit internal plan/loginMethod strings from Agent Quotas cards
 - `10745db28` 2026-11-30 11:37 [GEN] dashboard: style .q-inv-btn identically to .q-log-btn and keep status/action buttons on one line
 - `af811bc9b` 2026-11-30 11:34 [RTS] reports: re-render project-dashboard for Lane 85 job RCA, Investigate button, and top-of-page quotas
@@ -144,13 +151,6 @@ Capacity and priority: P0 unblockers: 0 slices (0 IN_FLIGHT, 0 READY_PARALLEL); 
 - `fe46f60ee` 2026-11-30 10:09 [GEN] dashboard: in-place milestone persistence with Saving/Saved indicator and zero page reload
 - `341d52c4d` 2026-11-30 10:07 [GEN] dashboard: rotate Gantt idle-gap labels 90deg vertically with zoom counter-scaling
 - `4c3841bd9` 2026-11-30 09:48 [PERF] Batch 82 Slot 11D: retire Wave 29AD MVar edge reuse (O2R-2 Decision 5) + stale-token triad
-- `0f7ac0a84` 2026-11-30 10:00 [PERF] Wave34Z: pristine exact-type binding for narrow int-carrier FFI sites + triad
-- `ee3d3fb78` 2026-11-30 10:01 [GEN] dashboard: deduplicate Remote Hosts table and abbreviate live commands with full hover tooltip
-- `e84fd6d62` 2026-11-30 09:45 [GEN] cockpit-live: Lane 80 defer SSE reload during annotate/selection/input, select-to-annotate floating pill, and 3-band Remote Build Queue with failed(rc=N)
-- `5c30428dc` 2026-11-30 09:22 [GEN] flagship-tools: real upstream alex/happy builds with live receipt + triad
-- `9242b0937` 2026-11-30 09:22 [PIXEL] testsuite-pixel slot4c: forward upstream -c compile-only shape in adapter
-- `c46c3d964` 2026-11-30 09:11 [CAS/IR] demand-thunk-elision: general multi-bind enclosing-case collapse + triad
-- `485a7c2cd` 2026-11-30 09:04 [PERF] nofib: stage vendored SRC_DEPS in-place via _NOFIB_SRC_DEPS
 
 ## Dependency Graph
 
@@ -225,12 +225,12 @@ flowchart LR
 
 ## Estimated Timeline (Gantt)
 
-Est. makespan: 3.4h (done ~2026-11-30 06:07 UTC); total work: 9.3h; effective parallelism: 2.8x; model: 6 Local L/M, 1 Build Lock, 2 Remote -j8.
+Est. makespan: 3.4h (done ~2026-11-30 06:28 UTC); total work: 9.3h; effective parallelism: 2.8x; model: 6 Local L/M, 1 Build Lock, 2 Remote -j8.
 
 Estimate calibration: 0.70x median actual/est over 217 samples (MAE 21.2m); calibrated ETA ~2.3h.
 
 - toolchain-liblink-alpha1/alpha1-stable-ghc-ng-cutover: +0h00m -> +0h37m on BuildLock-1 [P1 H 37m (raw 60m · H 0.62x)]
-- mstg-multibackend/mb-dotnet: -1h39m -> +0h05m on Local-1 [P1 M 20m (raw 30m · M 0.67x)]
+- mstg-multibackend/mb-dotnet: -0h24m -> +0h05m on Local-1 [P1 M 20m (raw 30m · M 0.67x)]
 - testsuite-pixel/pixel-triage: +0h00m -> +0h20m on Local-2 [P1 M 20m (raw 30m · M 0.67x)]
 - closed-loop-remediation/rem-p2-perf-sub2x: +0h00m -> +0h27m on Local-3 [P2 M 27m (raw 40m · M 0.67x)]
 - closed-loop-remediation/rem-p3-pixel-clusters: +0h00m -> +0h23m on Local-4 [P2 M 23m (raw 35m · M 0.67x)]
@@ -248,6 +248,13 @@ Estimate calibration: 0.70x median actual/est over 217 samples (MAE 21.2m); cali
 
 ## Recent master Landings
 
+- `065085f0a` 2026-11-30 11:59 [GEN] forwarder-call-through: general saturated-forwarder collapse + triad
+- `b1677f0c3` 2026-11-30 12:00 [PERF] fix(rts,wave7): assert flat-PAP lanes through accessors, not backing arrays
+- `77234cdd7` 2026-11-30 11:24 [MULTIBACKEND] Batch 81 Slot 6 (mstg-multibackend P1 mb-llvm): LLVM Phase-B external/FFI/boxing triad
+- `31b2bdede` 2026-11-30 12:01 [GEN] cockpit-live: Lane 87 header-inline pace-colored Weekly Agent Quotas, LKG timeout cache, expanded GHC/TH redaction, and estimation R^2
+- `9435f7bdc` 2026-11-30 11:49 [PERF] reports: re-render perf-dashboard for Lane 86 unified NoFib scaling graph
+- `8bce6aedb` 2026-11-30 11:36 [PERF] Lane 86: unify NoFib input-size/time scaling into one clean graph
+- `2d0f054c1` 2026-11-30 11:47 [RTS] todo: add Safe C (Lean-proven memory-safety macros) evaluation for .c RTS and liblink
 - `a1d4f86cd` 2026-11-30 11:40 [GEN] dashboard: omit internal plan/loginMethod strings from Agent Quotas cards
 - `10745db28` 2026-11-30 11:37 [GEN] dashboard: style .q-inv-btn identically to .q-log-btn and keep status/action buttons on one line
 - `af811bc9b` 2026-11-30 11:34 [RTS] reports: re-render project-dashboard for Lane 85 job RCA, Investigate button, and top-of-page quotas
@@ -277,13 +284,6 @@ Estimate calibration: 0.70x median actual/est over 217 samples (MAE 21.2m); cali
 - `fe46f60ee` 2026-11-30 10:09 [GEN] dashboard: in-place milestone persistence with Saving/Saved indicator and zero page reload
 - `341d52c4d` 2026-11-30 10:07 [GEN] dashboard: rotate Gantt idle-gap labels 90deg vertically with zoom counter-scaling
 - `4c3841bd9` 2026-11-30 09:48 [PERF] Batch 82 Slot 11D: retire Wave 29AD MVar edge reuse (O2R-2 Decision 5) + stale-token triad
-- `0f7ac0a84` 2026-11-30 10:00 [PERF] Wave34Z: pristine exact-type binding for narrow int-carrier FFI sites + triad
-- `ee3d3fb78` 2026-11-30 10:01 [GEN] dashboard: deduplicate Remote Hosts table and abbreviate live commands with full hover tooltip
-- `e84fd6d62` 2026-11-30 09:45 [GEN] cockpit-live: Lane 80 defer SSE reload during annotate/selection/input, select-to-annotate floating pill, and 3-band Remote Build Queue with failed(rc=N)
-- `5c30428dc` 2026-11-30 09:22 [GEN] flagship-tools: real upstream alex/happy builds with live receipt + triad
-- `9242b0937` 2026-11-30 09:22 [PIXEL] testsuite-pixel slot4c: forward upstream -c compile-only shape in adapter
-- `c46c3d964` 2026-11-30 09:11 [CAS/IR] demand-thunk-elision: general multi-bind enclosing-case collapse + triad
-- `485a7c2cd` 2026-11-30 09:04 [PERF] nofib: stage vendored SRC_DEPS in-place via _NOFIB_SRC_DEPS
 
 ## Remote Hosts
 

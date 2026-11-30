@@ -1193,6 +1193,19 @@ def live_payload(state: CockpitState) -> dict:
     with state.lock:
         remotes = [dict(r) for r in state.remotes]
         refreshing = state.refreshing
+    queue = queue_snapshot(state)
+    running_by_host = {
+        str(j.get("host") or ""): j
+        for j in (queue.get("running") or [])
+        if isinstance(j, dict) and j.get("host")
+    }
+    for r in remotes:
+        host = str(r.get("host") or "")
+        if host in running_by_host and r.get("state") == "idle":
+            job = running_by_host[host]
+            r["state"] = "active"
+            r["detail"] = str(job.get("label") or job.get("cmd")
+                              or r.get("detail") or "running")
     return {
         "head": head["sha"],
         "subject": head["subject"],
@@ -1201,7 +1214,7 @@ def live_payload(state: CockpitState) -> dict:
         "live_muse_count": _live_muse_count(),
         "worktree_count": _worktree_count(),
         "remotes": remotes,
-        "queue": queue_snapshot(state),
+        "queue": queue,
         "quotas": quota_snapshot(state),
         "dashboard_mtimes": _dashboard_mtimes(state.repo),
         "refreshing": refreshing,

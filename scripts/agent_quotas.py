@@ -396,7 +396,7 @@ def normalize_entry(entry: dict,
         if isinstance(entry, dict) else None
     labels = labels_raw if isinstance(labels_raw, dict) else {}
     windows = _windows_from_usage(usage, labels)
-    if prov == "antigravity":
+    if provider == "antigravity":
         windows = [
             w for w in windows
             if not any(tok in str(w.get("name", "")).lower()

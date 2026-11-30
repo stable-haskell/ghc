@@ -1007,7 +1007,25 @@ def collect_ecosystem(repo: Path) -> dict:
         try:
             out["flagship_total"] = int(summary.get("apps_total", 0)
                                        or len(apps))
-            out["flagship_passing"] = int(summary.get("apps_passing", 0))
+            # INV-TEST-005: only count apps with a real full target PASS
+            # (never count synthetic probes as built apps).
+            def _app_has_real_pass(app: object) -> bool:
+                if not isinstance(app, dict):
+                    return False
+                tgs = app.get("targets")
+                if isinstance(tgs, dict):
+                    vals = tgs.values()
+                elif isinstance(tgs, list):
+                    vals = (
+                        c.get("status") if isinstance(c, dict) else c
+                        for c in tgs
+                    )
+                else:
+                    return False
+                return any(str(v).upper() == "PASS" for v in vals)
+
+            out["flagship_passing"] = sum(1 for a in apps
+                                          if _app_has_real_pass(a))
             out["flagship_probe_pass"] = int(summary.get("probe_pass", 0))
             out["flagship_probe_total"] = int(summary.get("probe_total", 0))
         except (TypeError, ValueError):
@@ -5047,11 +5065,11 @@ tr:last-child td { border-bottom: 0; }
 #remote-queue-panel .queue-pills { display: flex; gap: 8px; flex-wrap: wrap; margin: 8px 0; }
 /* Note [Job log viewer] (Lane 81): compact Log buttons on Active and
    Last-5-Completed rows open the shared #jobLogModal viewer. */
-.q-log-btn, .q-inv-btn { border: 1px solid var(--border-strong); background: var(--bg-subtle);
+.q-log-btn, .q-inv-btn, .queue-cancel { border: 1px solid var(--border-strong); background: var(--bg-subtle);
   color: var(--text-secondary); border-radius: 6px; padding: 1px 8px;
   font-size: 11.5px; font-weight: 600; cursor: pointer; font-family: inherit;
   margin-left: 6px; white-space: nowrap; }
-.q-log-btn:hover, .q-inv-btn:hover { background: var(--bg-hover); color: var(--text-primary); }
+.q-log-btn:hover, .q-inv-btn:hover, .queue-cancel:hover { background: var(--bg-hover); color: var(--text-primary); }
 #remote-queue-panel td:last-child { white-space: nowrap; }
 .feed { list-style: none; margin: 0; padding: 0; }
 .feed li { display: flex; gap: 8px; align-items: baseline; padding: 5px 0;
@@ -5573,10 +5591,10 @@ def render_kpi_strip(ctx: dict) -> str:
                  if pend_apps else "")
     card3 = (
         '<div class="card"><div class="k-label">Ecosystem Readiness</div>'
-        f'<div class="k-val">{st_p}/{st_t} pkgs &middot; {fl_p}/{fl_t} apps</div>'
-        f'<div class="k-sub">Stackage {st_t}-pkg matrix &middot; Flagship '
-        f'{fl_t}-app matrix: {eco.get("flagship_probe_pass", 0)}/'
-        f'{eco.get("flagship_probe_total", 0)} probes pass{pend_note}</div>'
+        f'<div class="k-val">{st_p}/{st_t} curated pkgs &middot; {fl_p}/{fl_t} apps</div>'
+        f'<div class="k-sub">Stackage {st_t}-pkg subset (of 3.5k+ LTS) &middot; Flagship: '
+        f'{fl_p}/{fl_t} built ({eco.get("flagship_probe_pass", 0)}/'
+        f'{eco.get("flagship_probe_total", 0)} probes{pend_note})</div>'
         f'{eco_spark}'
         '<div class="k-sub"><a href="stackage-dashboard.html">Stackage matrix</a> '
         '&middot; <a href="flagship-dashboard.html">Flagship apps</a></div></div>')
