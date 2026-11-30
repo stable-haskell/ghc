@@ -20,6 +20,7 @@ import java.lang.classfile.ClassFile;
 import java.lang.classfile.Instruction;
 import java.lang.classfile.Opcode;
 import java.lang.classfile.instruction.FieldInstruction;
+import java.lang.classfile.instruction.InvokeDynamicInstruction;
 import java.lang.classfile.instruction.InvokeInstruction;
 import java.lang.classfile.instruction.LoadInstruction;
 import java.lang.constant.ClassDesc;
@@ -201,12 +202,25 @@ public final class CatchStmEmitCheck {
         .filter(LoadInstruction.class::isInstance).map(LoadInstruction.class::cast)
         .map(LoadInstruction::slot).toList();
     require(loaded.equals(List.of(1, 2, 3)), "push exact load order");
-    List<InvokeInstruction> enters = calls.stream()
-        .filter(call -> call.method().owner().asInternalName().equals("ghcjvm/rts/Apply")
-            && call.method().name().stringValue().equals("applyVoid"))
+    // ADR 0012 §1a: unknown generic application leaves Codegen as
+    // invokedynamic bootstrapped by ApplyBootstrap (same (Fiber, Object)->int
+    // shape as Apply.applyVoid); generated code no longer names Apply directly.
+    List<InvokeDynamicInstruction> enters = code.stream()
+        .filter(InvokeDynamicInstruction.class::isInstance)
+        .map(InvokeDynamicInstruction.class::cast)
+        .filter(indy -> indy.bootstrapMethod() != null
+            && indy.bootstrapMethod().owner().equals(ClassDesc.of("ghcjvm.rts.ApplyBootstrap"))
+            && indy.bootstrapMethod().methodName().equals("bootstrapVoid")
+            && indy.name().stringValue().equals("applyVoid")
+            && indy.type().stringValue().equals(
+                MethodTypeDesc.of(ConstantDescs.CD_int, ClassDesc.of("ghcjvm.rts.Fiber"),
+                    ConstantDescs.CD_Object).descriptorString()))
         .toList();
-    require(enters.size() == 1, "one Apply.applyVoid call");
+    require(enters.size() == 1, "one ApplyBootstrap.bootstrapVoid applyVoid indy call");
     require(code.indexOf(enters.get(0)) > pushIndex, "enter follows push");
+    require(calls.stream().noneMatch(call ->
+        call.method().owner().asInternalName().equals("ghcjvm/rts/Apply")),
+        "no legacy invokestatic Apply call");
     require(calls.stream().anyMatch(call -> call.method().name().stringValue()
         .equals("reserveFailed")), "reserve-failure branch");
     require(code.stream().filter(FieldInstruction.class::isInstance)

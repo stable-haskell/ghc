@@ -229,7 +229,10 @@ public final class CcsOfCheck {
     check("registered-shape", spec.arity() == 2 && spec.results() == 2
         && spec.argReps().equals(List.of(Rep.LIFTED, Rep.VOID))
         && spec.resultReps().equals(List.of(Rep.VOID, Rep.ADDR)));
-    check("registered-poly", Primops.argRepPoly("getCCSOf#", 0) && !Primops.argRepPoly("getCCSOf#", 1));
+    // Bare `a` is kind Type (lifted-only) per pinned primops.txt.pp, not
+    // `a_levpoly` (touch# is the levpoly mirror; CCS is not). The emitter
+    // never reads the object slot, but admission stays exact LIFTED.
+    check("registered-lifted-only", !Primops.argRepPoly("getCCSOf#", 0) && !Primops.argRepPoly("getCCSOf#", 1));
     check("registered-not-control", !Primops.isControlEffect("getCCSOf#"));
     Path work = Files.createTempDirectory("ccsof-check-");
     mirrorAdmits(work);
@@ -276,19 +279,22 @@ public final class CcsOfCheck {
     check("registered-local-stack", f.stackDepthRefs() == 0 && f.stackDepthWords() == 0);
   }
 
+  // Negative: an unlifted object is outside the pinned `a :: Type` shape,
+  // so admission refuses it (exact LIFTED, got UNLIFTED) and the link
+  // fails closed. Real sites pass lifted objects.
   private static void unliftedExec(Path work) throws Exception {
     Object body = multiCase(ccsOfOp(List.of(var("obj"), var("state")), List.of("addr")), "a", soloWrap("a"));
     Map<String, Object> doc = document("CcsOfUnlifted", List.of(binding("CcsOfUnlifted", "entry",
         List.of(binder("obj", List.of("unlifted")), binder("state", List.of())), body, List.of("addr"))), List.of());
-    Info entry = new Linker(compile(work, "CcsOfUnlifted", doc)).link("CcsOfUnlifted", "entry", 2,
-        List.of("unlifted"), List.of("addr"));
-    Fiber f = new Fiber(1000, 1 << 20, true);
-    f.pushInfo(Stop.frame(0, 1));
-    f.r[0] = Addr.nullAddr();
-    f.next = entry;
-    int status = Dispatcher.run(f);
-    check("registered-unlifted-status", status == Abi.DONE && f.faultMessage() == null);
-    check("registered-unlifted-null", isNull(f.r[0]));
+    Map<String, byte[]> files = compile(work, "CcsOfUnlifted", doc);
+    String manifest = new String(files.get("hs/main/CcsOfUnlifted.link.json"), StandardCharsets.UTF_8);
+    check("registered-unlifted-refused", manifest.contains("argument 0 expects LIFTED"));
+    try {
+      new Linker(files).link("CcsOfUnlifted", "entry", 2, List.of("unlifted"), List.of("addr"));
+      check("registered-unlifted-link", false);
+    } catch (Linker.Refused r) {
+      check("registered-unlifted-link", true);
+    }
   }
 
   private static void refusals(Path work) throws Exception {

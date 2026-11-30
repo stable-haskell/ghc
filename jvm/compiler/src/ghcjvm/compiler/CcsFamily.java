@@ -19,11 +19,11 @@ import java.util.Set;
  *
  * <p>{@code getCurrentCCS#} and {@code getCCSOf#} share the shape
  * ({@code a -> State# s -> (# State# s, Addr# #)}, saturated (2, 2)): the
- * dummy/object argument prevents floating and must not be forced. The
- * representative Spec argument is {@link Jstg.Rep#LIFTED} and the position
- * is rep-polymorphic ({@link Primops#argRepPoly}), so admission accepts any
- * non-void document lane; the emitter never reads the argument slot, so no
- * lane assumption and no ENTER can occur. The lowering materializes
+ * dummy/object argument prevents floating and must not be forced. The bare
+ * {@code a} is kind {@code Type} (exact {@link Jstg.Rep#LIFTED}, not
+ * {@code a_levpoly}: {@code touch#} is the levpoly mirror, CCS is not), so
+ * admission accepts the lifted lane only; the emitter never reads the
+ * argument slot, so no lane assumption and no ENTER can occur. The lowering materializes
  * {@link ghcjvm.rts.Addr#nullAddr()} (the pure zero token) without running
  * user code. No profiling stack is fabricated and none is claimed.
  *

@@ -1607,8 +1607,8 @@ public final class Primops {
    * PRIMOP-FAM-CCS: {@code getCurrentCCS#} ({@code a -> State# s -> (# State#
    * s, Addr# #)}, saturated shape (2, 2)) in the supported nonprofiling
    * profile: always NULL, dummy never forced. The object position carries
-   * representative {@link Rep#LIFTED} and is rep-polymorphic
-   * ({@link #argRepPoly}); the state positions are zero-width, so the
+   * exact {@link Rep#LIFTED} (bare {@code a :: Type}, not {@code a_levpoly});
+   * the state positions are zero-width, so the
    * emitter slot arrays carry the dummy reference (unread) and the Addr
    * result. Lowering is the ordinary emitter path ({@code CcsFamily}:
    * materialize {@code Addr.nullAddr()}), matching native nonprofiling

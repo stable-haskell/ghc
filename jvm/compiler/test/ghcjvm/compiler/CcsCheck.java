@@ -117,7 +117,10 @@ public final class CcsCheck {
     check("ccs spec shape", spec.arity() == 2 && spec.results() == 2
         && spec.argReps().equals(List.of(Rep.LIFTED, Rep.VOID))
         && spec.resultReps().equals(List.of(Rep.VOID, Rep.ADDR)));
-    check("ccs dummy is rep-poly", Primops.argRepPoly("getCurrentCCS#", 0) && !Primops.argRepPoly("getCurrentCCS#", 1));
+    // Bare `a` is kind Type (lifted-only) per pinned primops.txt.pp, not
+    // `a_levpoly` (touch# is the levpoly mirror; CCS is not). The emitter
+    // never reads the dummy slot, but admission stays exact LIFTED.
+    check("ccs dummy is lifted-only", !Primops.argRepPoly("getCurrentCCS#", 0) && !Primops.argRepPoly("getCurrentCCS#", 1));
   }
 
   /** Null-token by value semantics (Addr uses identity equals; eqAddr# is {@link Addr#eq}). */
@@ -176,20 +179,22 @@ public final class CcsCheck {
     check("ccs local empties explicit stack", f.stackDepthRefs() == 0 && f.stackDepthWords() == 0);
   }
 
+  // Negative: an unlifted dummy is outside the pinned `a :: Type` shape,
+  // so admission refuses it (exact LIFTED, got UNLIFTED) and the link
+  // fails closed. Real Backtrace sites use the lifted `()` dummy (ka9).
   private static void unliftedExec(Path work) throws Exception {
     Object body = multiCase(ccsOp(List.of(var("dummy"), var("state")), List.of("addr")), "a", soloWrap("a"));
     Map<String, Object> doc = document("CcsUnlifted", List.of(binding("CcsUnlifted", "entry",
         List.of(binder("dummy", List.of("unlifted")), binder("state", List.of())), body, List.of("addr"))), List.of());
-    Info entry = new Linker(compile(work, "CcsUnlifted", doc)).link("CcsUnlifted", "entry", 2,
-        List.of("unlifted"), List.of("addr"));
-    Fiber f = new Fiber(1000, 1 << 20, true);
-    f.pushInfo(Stop.frame(0, 1));
-    f.r[0] = Addr.nullAddr();
-    f.next = entry;
-    int status = Dispatcher.run(f);
-    check("ccs unlifted dummy runs status=" + status + " fault=" + f.faultMessage(),
-        status == Abi.DONE && f.faultMessage() == null);
-    check("ccs unlifted dummy returns null token", isNull(f.r[0]));
+    Map<String, byte[]> files = compile(work, "CcsUnlifted", doc);
+    String manifest = new String(files.get("hs/main/CcsUnlifted.link.json"), StandardCharsets.UTF_8);
+    check("ccs unlifted dummy refused", manifest.contains("argument 0 expects LIFTED"));
+    try {
+      new Linker(files).link("CcsUnlifted", "entry", 2, List.of("unlifted"), List.of("addr"));
+      check("ccs unlifted dummy refuses link", false);
+    } catch (Linker.Refused r) {
+      check("ccs unlifted dummy refuses link", true);
+    }
   }
 
   private static void refusals(Path work) throws Exception {
