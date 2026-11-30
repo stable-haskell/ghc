@@ -7,12 +7,16 @@ Reads ``docs/reports/nofib-scaling-multibackend.json`` (produced by the
 ``fast``/``norm``/``slow`` NoFib summaries from ``perf-history.json``)
 and renders:
 
-- three stratified per-tier SVG charts (``NoFib fast`` / ``norm`` /
-  ``slow``): per-program ``input_size / time`` throughput bars
-  (log scale, higher is better) with wall-time and native-ratio views,
-- a twelve-panel ``fast -> norm -> slow`` scaling small-multiples grid
-  (``log10(input_size)`` vs ``log10(time_ms)`` / throughput),
+- ONE unified ``fast -> norm -> slow`` geomean-ratio SVG (log10 ratio
+  vs Native, one color-coded polyline per runtime/backend with
+  continuous ``N/M`` opacity weighting), plus a single compact
+  per-program grouped-ratio view toggled inline in the same card,
 - GFM ``fast`` / ``norm`` / ``slow`` tables for ``PERF-DASHBOARD.md``.
+
+Legacy stratified per-tier SVGs (``render_tier_svg``) and the
+twelve-panel small-multiples grid (``render_scaling_grid_svg``) are
+kept as backward-compatible helpers but are no longer embedded in the
+dashboard section.
 
 Visual identity mirrors ``scripts/perf_dashboard.py`` (read-only
 dependency): the same Okabe-Ito-inspired backend colors, system-ui type,
@@ -350,40 +354,528 @@ def _metric_toggle_js(section_id: str) -> str:
     )
 
 
+# ---------------------------------------------------------------------------
+# Unified NoFib geomean scaling graph (Lane 86).
+#
+# ONE crisp SVG (``viewBox="0 0 980 340"``): X has three columns
+# (``fast`` / ``norm`` / ``slow``), Y is log10 ratio vs Native GHC.
+# Each runtime/backend is one color-coded polyline connecting its
+# ``fast -> norm -> slow`` geomeans with continuous ``N/M`` opacity
+# weighting (``0.15 + 0.85 * (N/M)``) and rich ``<title>`` tooltips.
+#
+# Data provenance: per-tier geomeans and ``(passed, total)`` coverage
+# come directly from ``perf-history.json`` snapshot slots (JVM fast /
+# norm / slow slots plus the canonical non-JVM NoFib summaries), with
+# ``scaling_data["summaries"]`` and ``docs/reports/nofib-scaling.json``
+# accepted as fallback carriers when present. Backends with no
+# plottable canonical tier point render a muted legend badge
+# (``<label> (no canonical NoFib yet)``) instead of a polyline, so they
+# light up automatically once canonical NoFib runs are ingested.
+#
+# Colors mirror ``BACKENDS`` in ``scripts/perf_dashboard.py`` so the
+# existing ``.backend-filters`` family pills keep working via the
+# ``data-backend`` / ``data-family`` / ``data-backend-family`` hooks.
+# No third-party or CDN dependencies: the view toggle is
+# self-contained vanilla JS.
+# ---------------------------------------------------------------------------
+
+#: Unified series: (key, label, color, family,
+#: fast slot keys, norm slot keys, slow slot keys).
+#: Non-JVM backends accept both the canonical slot name and the short
+#: alias (``llvm_nofib_summary`` / ``wasmgc_nofib_summary`` /
+#: ``clr_nofib_summary``).
+UNIFIED_SERIES = (
+    ("temurin", "Temurin 25", "#0f766e", "jvm",
+     ("nofib_summary",),
+     ("nofib_norm_summary",),
+     ("nofib_slow_summary",)),
+    ("graalvm", "GraalVM 25", "#7c3aed", "jvm",
+     ("graal_nofib_summary",),
+     ("graal_nofib_norm_summary",),
+     ("graal_nofib_slow_summary",)),
+    ("llvm", "LLVM BC", "#009e73", "llvm",
+     ("llvm_phaseb_nofib_summary", "llvm_nofib_summary"),
+     ("llvm_phaseb_nofib_summary", "llvm_nofib_summary"),
+     ("llvm_phaseb_nofib_summary", "llvm_nofib_summary")),
+    ("wasmgc", "WasmGC", "#cc79a7", "wasm",
+     ("wasmgc_nofib_summary",),
+     ("wasmgc_nofib_summary",),
+     ("wasmgc_nofib_summary",)),
+    ("clr", "CLR .NET 10", "#0072b2", "clr",
+     ("clr_nofib_summary",),
+     ("clr_nofib_summary",),
+     ("clr_nofib_summary",)),
+)
+UNIFIED_KEYS = tuple(key for key, _l, _c, _f, *_s in UNIFIED_SERIES)
+UNIFIED_INFO = {key: {"label": label, "color": color, "family": family}
+                for key, label, color, family, *_s in UNIFIED_SERIES}
+_UNIFIED_SLOTS = {key: {"fast": fast, "norm": norm, "slow": slow}
+                  for key, _l, _c, _f, fast, norm, slow in UNIFIED_SERIES}
+
+#: Y-axis tick candidates (ratio vs native). The rendered subset is
+#: auto-scaled to the data range; parity (1.00x) is always included.
+UNIFIED_TICKS = (0.10, 0.25, 0.50, 1.00, 2.00, 5.00, 10.00, 25.00,
+                 50.00, 100.00, 250.00, 500.00, 1000.00)
+
+#: Label for backends with no plottable canonical tier point.
+NO_CANONICAL_SUFFIX = " (no canonical NoFib yet)"
+
+#: Optional sibling file carrying per-tier geomeans when present.
+NOFIB_SCALING_JSON = ROOT / "docs" / "reports" / "nofib-scaling.json"
+
+
+def _coverage_opacity(passed: object, total: object) -> float:
+    """Continuous ``N/M`` opacity weight, guarded (never raises)."""
+    try:
+        frac = float(passed) / float(total)  # type: ignore[arg-type]
+    except (TypeError, ValueError, ZeroDivisionError, ArithmeticError):
+        return 0.15
+    if not math.isfinite(frac) or frac <= 0.0:
+        return 0.15
+    return 0.15 + 0.85 * min(frac, 1.0)
+
+
+def _flat_tier_point(summary: object) -> dict | None:
+    """Parse a flat NoFib summary into a tier point (or None).
+
+    Requires a finite positive ``geomean_ratio`` and at least 1/1
+    ``(passed, total)`` coverage; anything else degrades to None
+    (fail closed, zero division risk).
+    """
+    if not isinstance(summary, dict):
+        return None
+    geomean = summary.get("geomean_ratio")
+    if not _is_good(geomean):
+        return None
+    passed, total = summary.get("passed"), summary.get("total")
+    if (isinstance(passed, bool) or isinstance(total, bool)
+            or not isinstance(passed, int) or not isinstance(total, int)):
+        return None
+    if passed < 1 or total < 1:
+        return None
+    point: dict = {"geomean": float(geomean),
+                   "passed": passed, "total": total}
+    for key in ("p50_ratio", "median_ratio", "p90_ratio"):
+        value = summary.get(key)
+        if _is_good(value):
+            point[key if key != "median_ratio" else "p50_ratio"] = float(value)
+    return point
+
+
+def _summary_tier_point(summary: object, tier: str) -> dict | None:
+    """Resolve one tier point from a slot summary value.
+
+    Accepts a flat summary (used when its declared ``speed`` matches
+    *tier*, defaulting to ``fast``) or a per-tier nested map
+    (``{"fast": {...}, "norm": {...}, "slow": {...}}``) as produced for
+    first-class multi-tier canonical snapshots.
+    """
+    if not isinstance(summary, dict):
+        return None
+    nested = summary.get(tier)
+    if isinstance(nested, dict) and "geomean_ratio" in nested:
+        return _flat_tier_point(nested)
+    if any(isinstance(summary.get(t), dict)
+           and isinstance(summary.get(t, {}).get("geomean_ratio"),
+                          (int, float))
+           for t in SPEEDS):
+        return None  # tier map present but this tier missing: honest gap
+    speed = summary.get("speed", "fast")
+    if not isinstance(speed, str) or speed != tier:
+        return None
+    return _flat_tier_point(summary)
+
+
+def _load_nofib_scaling_json_summaries() -> dict:
+    """Best-effort per-slot summaries from ``nofib-scaling.json``.
+
+    Returns ``{}`` when the file is absent or unparsable. Accepted
+    shapes: ``{"summaries": {...}}``, ``{"tiers": {tier: {...}}}``,
+    or top-level slot/backend keys; values may be flat summaries or
+    per-tier nested maps.
+    """
+    try:
+        raw = json.loads(NOFIB_SCALING_JSON.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {}
+    if not isinstance(raw, dict):
+        return {}
+    merged: dict = {}
+    summaries = raw.get("summaries")
+    if isinstance(summaries, dict):
+        merged.update(summaries)
+    tiers = raw.get("tiers")
+    if isinstance(tiers, dict):
+        for tier, per_backend in tiers.items():
+            if tier in SPEEDS and isinstance(per_backend, dict):
+                for backend, summary in per_backend.items():
+                    if not isinstance(summary, dict):
+                        continue
+                    existing = merged.get(backend)
+                    if existing is None:
+                        merged[backend] = {tier: summary}
+                    elif isinstance(existing, dict):
+                        existing[tier] = summary
+                    # else: a flat summary is already present; keep it.
+    for key, value in raw.items():
+        if key not in ("summaries", "tiers", "meta") \
+                and isinstance(value, dict) and key not in merged:
+            merged[key] = value
+    return merged
+
+
+def _unified_tier_stats(snapshot: dict,
+                        scaling_data: dict) -> dict[str, dict[str, dict]]:
+    """Per-(backend, tier) geomean points for the unified graph.
+
+    Resolution order per slot: live ``snapshot`` slot, then
+    ``scaling_data["summaries"]``, then ``nofib-scaling.json`` when
+    present. Backends with no plottable tier point are absent, so the
+    caller renders the muted ``(no canonical NoFib yet)`` badge.
+    """
+    snapshot = snapshot if isinstance(snapshot, dict) else {}
+    scaling_data = scaling_data if isinstance(scaling_data, dict) else {}
+    carried = scaling_data.get("summaries")
+    carried = carried if isinstance(carried, dict) else {}
+    extra = _load_nofib_scaling_json_summaries()
+    stats: dict[str, dict[str, dict]] = {}
+    for backend in UNIFIED_KEYS:
+        slots = _UNIFIED_SLOTS[backend]
+        for tier in SPEEDS:
+            point = None
+            for key in slots[tier]:
+                for source in (snapshot, carried, extra):
+                    candidate = source.get(key)
+                    if isinstance(candidate, dict):
+                        point = _summary_tier_point(candidate, tier)
+                        if point is not None:
+                            break
+                if point is not None:
+                    break
+            if point is None:
+                for source in (carried, extra):
+                    candidate = source.get(backend)
+                    if isinstance(candidate, dict):
+                        point = _summary_tier_point(candidate, tier)
+                        if point is not None:
+                            break
+            if point is not None:
+                point = dict(point)
+                point["tier"] = tier
+                stats.setdefault(backend, {})[tier] = point
+    return stats
+
+
+def _unified_y_ticks(values: list[float]) -> list[float]:
+    """Tick subset spanning the data range (parity always included)."""
+    good = [v for v in values if _is_good(v)]
+    if not good:
+        return [1.0]
+    lo = min(min(good), 1.0)
+    hi = max(max(good), 1.0)
+    span = math.log10(hi) - math.log10(lo)
+    pad = max(0.10, span * 0.10)
+    log_lo, log_hi = math.log10(lo) - pad, math.log10(hi) + pad
+    shown = [c for c in UNIFIED_TICKS
+             if log_lo - 1e-9 <= math.log10(c) <= log_hi + 1e-9]
+    below = [c for c in UNIFIED_TICKS if math.log10(c) < log_lo]
+    above = [c for c in UNIFIED_TICKS if math.log10(c) > log_hi]
+    if below and (not shown or shown[0] > below[-1]):
+        shown = [below[-1]] + shown
+    if above and (not shown or shown[-1] < above[0]):
+        shown = shown + [above[0]]
+    return shown or [1.0]
+
+
+def _fmt_ratio_tick(value: float) -> str:
+    if value >= 100:
+        return f"{value:.0f}\u00d7"
+    if value >= 1:
+        return (f"{value:.2f}\u00d7" if value < 10 else f"{value:.1f}\u00d7")
+    return f"{value:.2g}\u00d7"
+
+
+def render_nofib_unified_svg(stats: dict[str, dict[str, dict]],
+                             width: float = 980.0,
+                             height: float = 340.0) -> str:
+    """ONE unified ``fast -> norm -> slow`` geomean-ratio SVG."""
+    margin = {"l": 64.0, "r": 16.0, "t": 16.0, "b": 40.0}
+    plot_w = width - margin["l"] - margin["r"]
+    plot_h = height - margin["t"] - margin["b"]
+    cx = {tier: margin["l"] + plot_w * (i + 0.5) / len(SPEEDS)
+          for i, tier in enumerate(SPEEDS)}
+    values = [point["geomean"] for per_backend in stats.values()
+              for point in per_backend.values()]
+    out = [f'<svg viewBox="0 0 {width:.0f} {height:.0f}" role="img" '
+           f'aria-label="NoFib geomean ratio vs Native, fast to slow">']
+    if not values:
+        out.append(_svg_text(width / 2, height / 2,
+                             "No canonical NoFib data yet",
+                             size=13.0, fill="#6b7280"))
+        out.append("</svg>")
+        return "\n".join(out)
+    ticks = _unified_y_ticks(values)
+    log_lo = math.log10(min(min(values), 1.0))
+    log_hi = math.log10(max(max(values), 1.0))
+    span_pad = max(0.10, (log_hi - log_lo) * 0.10)
+    log_lo, log_hi = log_lo - span_pad, log_hi + span_pad
+    if ticks:
+        log_lo = min(log_lo, math.log10(ticks[0]))
+        log_hi = max(log_hi, math.log10(ticks[-1]))
+
+    def y_of(value: float) -> float:
+        frac = (math.log10(value) - log_lo) / (log_hi - log_lo)
+        return margin["t"] + plot_h * (1 - frac)
+
+    for tier in SPEEDS:
+        out.append(f'<line x1="{cx[tier]:.1f}" y1="{margin["t"]:.1f}" '
+                   f'x2="{cx[tier]:.1f}" '
+                   f'y2="{(margin["t"] + plot_h):.1f}" '
+                   f'stroke="#e5e7eb" stroke-width="1" '
+                   f'stroke-dasharray="2,3"/>')
+    for tick in ticks:
+        y = y_of(tick)
+        parity = abs(math.log10(tick)) < 1e-9
+        grid_color = "#9ca3af" if parity else "#e5e7eb"
+        dash = ' stroke-dasharray="4,3"' if parity else ""
+        out.append(f'<line x1="{margin["l"]:.1f}" y1="{y:.1f}" '
+                   f'x2="{(width - margin["r"]):.1f}" y2="{y:.1f}" '
+                   f'stroke="{grid_color}" '
+                   f'stroke-width="1"{dash}/>')
+        out.append(_svg_text(margin["l"] - 6, y + 4,
+                             _fmt_ratio_tick(tick),
+                             anchor="end", size=10.0))
+    for tier in SPEEDS:
+        out.append(_svg_text(cx[tier], margin["t"] + plot_h + 20,
+                             tier, size=12.0, fill="#1f2937"))
+    out.append(_svg_text(margin["l"], margin["t"] - 4,
+                         "Geomean ratio vs Native GHC (log10; lower is better) \u00b7 "
+                         "opacity = N/M coverage",
+                         size=10.5, anchor="start", fill="#6b7280"))
+    for backend in UNIFIED_KEYS:
+        per_tier = stats.get(backend, {})
+        if not per_tier:
+            continue
+        info = UNIFIED_INFO[backend]
+        ordered = [(tier, per_tier[tier]) for tier in SPEEDS
+                   if tier in per_tier]
+        out.append(f'<g data-backend="{backend}" '
+                   f'data-family="{info["family"]}" '
+                   f'data-backend-family="{info["family"]}">')
+        for (t0, p0), (t1, p1) in zip(ordered, ordered[1:]):
+            op0 = _coverage_opacity(p0["passed"], p0["total"])
+            op1 = _coverage_opacity(p1["passed"], p1["total"])
+            seg_op = min(op0, op1)
+            out.append(f'<line x1="{cx[t0]:.1f}" y1="{y_of(p0["geomean"]):.1f}" '
+                       f'x2="{cx[t1]:.1f}" y2="{y_of(p1["geomean"]):.1f}" '
+                       f'stroke="{info["color"]}" '
+                       f'stroke-opacity="{seg_op:.2f}" stroke-width="2.5"/>')
+        for tier, point in ordered:
+            op = _coverage_opacity(point["passed"], point["total"])
+            median = point.get("p50_ratio")
+            p90 = point.get("p90_ratio")
+            tip = (f'{info["label"]} | {tier} | '
+                   f'geomean {point["geomean"]:.3g}\u00d7 vs native '
+                   f'({point["passed"]}/{point["total"]})')
+            if _is_good(median):
+                tip += f' | median {median:.3g}\u00d7'
+            if _is_good(p90):
+                tip += f' | p90 {p90:.3g}\u00d7'
+            out.append(f'<circle cx="{cx[tier]:.1f}" '
+                       f'cy="{y_of(point["geomean"]):.1f}" r="4.2" '
+                       f'fill="{info["color"]}" fill-opacity="{op:.2f}" '
+                       f'stroke="{info["color"]}" stroke-width="1.2" '
+                       f'data-coverage-alpha="{op:.2f}">'
+                       f'<title>{xml_escape(tip)}</title></circle>')
+            out.append(_svg_text(cx[tier] + 8,
+                                 y_of(point["geomean"]) - 8,
+                                 f'{point["geomean"]:.3g}\u00d7',
+                                 size=10.0, anchor="start",
+                                 fill=info["color"]))
+        out.append("</g>")
+    out.append("</svg>")
+    return "\n".join(out)
+
+
+#: Fixed bar order for the compact per-program view (native excluded:
+#: it is the 1.00x parity reference line).
+PERPROGRAM_BACKENDS = ("jvm_temurin", "jvm_graalvm", "clr", "wasmgc", "llvm")
+
+
+def render_nofib_perprogram_svg(cells: dict, programs: list[str],
+                                width: float = 980.0,
+                                height: float = 360.0) -> str:
+    """Single compact per-program grouped-ratio SVG (fast/norm/slow)."""
+    cells = cells if isinstance(cells, dict) else {}
+    programs = [p for p in programs if isinstance(p, str)]
+    margin = {"l": 56.0, "r": 12.0, "t": 16.0, "b": 96.0}
+    plot_w = width - margin["l"] - margin["r"]
+    plot_h = height - margin["t"] - margin["b"]
+    n_prog = max(1, len(programs))
+    slot = plot_w / n_prog
+    cluster_w = slot * 0.88 / len(SPEEDS)
+    bar_w = min(11.0, (cluster_w * 0.82) / max(1, len(PERPROGRAM_BACKENDS)))
+    out = [f'<svg viewBox="0 0 {width:.0f} {height:.0f}" role="img" '
+           f'aria-label="NoFib per-program ratio vs Native, fast norm slow">']
+    vals = []
+    for program in programs:
+        for speed in SPEEDS:
+            for backend in PERPROGRAM_BACKENDS:
+                cell = cells.get(program, {}).get(speed, {}).get(backend) \
+                    if isinstance(cells.get(program, {}).get(speed, {}), dict) \
+                    else None
+                if isinstance(cell, dict) and _is_good(cell.get("ratio")):
+                    vals.append(float(cell["ratio"]))
+    if not vals:
+        out.append(_svg_text(width / 2, height / 2, "No data",
+                             size=13.0, fill="#6b7280"))
+        out.append("</svg>")
+        return "\n".join(out)
+    ticks = _unified_y_ticks(vals)
+    lo = min(min(vals), 1.0)
+    hi = max(max(vals), 1.0)
+    span = math.log10(hi) - math.log10(lo)
+    pad = max(0.10, span * 0.10)
+    log_lo, log_hi = math.log10(lo) - pad, math.log10(hi) + pad
+    if ticks:
+        log_lo = min(log_lo, math.log10(ticks[0]))
+        log_hi = max(log_hi, math.log10(ticks[-1]))
+
+    def y_of(value: float) -> float:
+        frac = (math.log10(value) - log_lo) / (log_hi - log_lo)
+        return margin["t"] + plot_h * (1 - frac)
+
+    for tick in ticks:
+        y = y_of(tick)
+        parity = abs(math.log10(tick)) < 1e-9
+        grid_color = "#9ca3af" if parity else "#e5e7eb"
+        dash = ' stroke-dasharray="4,3"' if parity else ""
+        out.append(f'<line x1="{margin["l"]:.1f}" y1="{y:.1f}" '
+                   f'x2="{(width - margin["r"]):.1f}" y2="{y:.1f}" '
+                   f'stroke="{grid_color}" '
+                   f'stroke-width="1"{dash}/>')
+        out.append(_svg_text(margin["l"] - 6, y + 4,
+                             _fmt_ratio_tick(tick),
+                             anchor="end", size=10.0))
+    out.append(_svg_text(margin["l"], margin["t"] - 4,
+                         "Per-program ratio vs Native (log10; Native = 1.00\u00d7 parity)",
+                         size=10.5, anchor="start", fill="#6b7280"))
+    base_y = margin["t"] + plot_h
+    for pi, program in enumerate(programs):
+        gx = margin["l"] + slot * pi
+        cx_prog = gx + slot / 2
+        for si, speed in enumerate(SPEEDS):
+            cluster_cx = gx + slot * (0.06 + 0.88 * (si + 0.5) / len(SPEEDS))
+            present = [b for b in PERPROGRAM_BACKENDS
+                       if isinstance(cells.get(program, {}).get(speed, {}),
+                                     dict)
+                       and isinstance(cells[program][speed].get(b), dict)
+                       and _is_good(cells[program][speed][b].get("ratio"))]
+            for bi, backend in enumerate(present):
+                cell = cells[program][speed][backend]
+                info = SERIES_INFO[backend]
+                ratio = float(cell["ratio"])
+                x = (cluster_cx - (len(present) * bar_w) / 2
+                     + bi * bar_w)
+                y = y_of(ratio)
+                ms_txt = (f'{cell["ms"]:.3g} ms'
+                          if _is_good(cell.get("ms")) else "ms n/a")
+                tip = (f'{info["label"]} | {program} | {speed} | '
+                       f'ratio {ratio:.3g}\u00d7 vs native | {ms_txt}')
+                out.append(
+                    f'<g data-backend="{backend}" '
+                    f'data-family="{info["family"]}" '
+                    f'data-backend-family="{info["family"]}">'
+                    f'<title>{xml_escape(tip)}</title>'
+                    f'<rect x="{x:.1f}" y="{y:.1f}" width="{bar_w:.1f}" '
+                    f'height="{max(1.0, base_y - y):.1f}" '
+                    f'fill="{info["color"]}">'
+                    f'</rect></g>')
+            out.append(_svg_text(cluster_cx, base_y + 14, speed[0],
+                                 size=8.5, fill="#6b7280"))
+        out.append(_svg_text(cx_prog, base_y + 30, program, size=10.0,
+                             anchor="end",
+                             transform=f"rotate(-32 {cx_prog:.1f} {base_y + 30:.1f})"))
+    out.append("</svg>")
+    return "\n".join(out)
+
+
+def _nofib_view_toggle_js(section_id: str) -> str:
+    return (
+        f'<script>(function(){{var root=document.getElementById("{section_id}");'
+        'if(!root){return;}'
+        'var btns=root.querySelectorAll("[data-nofib-view-btn]");'
+        'function show(v){root.querySelectorAll("[data-nofib-view]").forEach('
+        'function(el){el.style.display='
+        '(el.getAttribute("data-nofib-view")===v)?"":"none";});'
+        'btns.forEach(function(b){b.setAttribute("aria-pressed",'
+        '(b.getAttribute("data-nofib-view-btn")===v)?"true":"false");});}'
+        'btns.forEach(function(b){b.addEventListener("click",function(){'
+        'show(b.getAttribute("data-nofib-view-btn"));});});})();</script>'
+    )
+
+
 def render_nofib_scaling_html(snapshot: dict, scaling_data: dict) -> str:
-    """Full NoFib scaling section HTML for ``perf-dashboard.html``."""
+    """Unified NoFib scaling section HTML for ``perf-dashboard.html``.
+
+    Exactly ONE default-visible ``<svg>`` (the unified geomean chart);
+    the per-program grouped view lives hidden in the same card and is
+    toggled inline by the two view buttons.
+    """
+    snapshot = snapshot if isinstance(snapshot, dict) else {}
+    scaling_data = scaling_data if isinstance(scaling_data, dict) else {}
+    stats = _unified_tier_stats(snapshot, scaling_data)
     cells = scaling_data.get("cells", {})
+    if not isinstance(cells, dict):
+        cells = {}
     programs = scaling_data.get("programs", [])
+    if not isinstance(programs, list):
+        programs = []
     parts = ['<section id="nofib-scaling">',
              "<h2>NoFib input-size / time scaling "
              "(fast \u00b7 norm \u00b7 slow)</h2>",
-             '<p class="sub">Stratified by backend family. '
-             "Use the backend family filter pills above; "
-             "the metric toggle switches throughput, wall time, and "
-             "native-ratio views.</p>",
-             '<div role="group" aria-label="Scaling metric">'
-             '<button type="button" data-metric-btn="throughput" '
-             'aria-pressed="true">Throughput: input-size / ms</button> '
-             '<button type="button" data-metric-btn="ms" '
-             'aria-pressed="false">Wall/Warm Time (ms)</button> '
-             '<button type="button" data-metric-btn="ratio" '
-             'aria-pressed="false">Normalized Ratio vs Native</button>'
+             '<p class="sub">Geomean ratio vs Native GHC across input-size '
+             "tiers (log10; lower is better). Marker/segment opacity encodes "
+             "N/M benchmark coverage. Use the view toggle for the per-program "
+             "breakdown; the backend family filter pills above apply to "
+             "both views.</p>",
+             '<div role="group" aria-label="NoFib scaling view">'
+             '<button type="button" data-nofib-view-btn="geomean" '
+             'aria-pressed="true">Geomean Scaling '
+             "(fast \u2192 norm \u2192 slow)</button> "
+             '<button type="button" data-nofib-view-btn="programs" '
+             'aria-pressed="false">Per-Program (fast / norm / slow)</button>'
+             "</div>",
+             '<div data-nofib-view="geomean">',
+             render_nofib_unified_svg(stats),
+             "</div>",
+             '<div data-nofib-view="programs" style="display:none">',
+             render_nofib_perprogram_svg(cells, programs),
+             '<p class="sub">Grouped per-program ratio vs Native '
+             "(Native = 1.00\u00d7 parity line). Bars missing for a "
+             "program/speed/backend mean no canonical data was ingested.</p>",
              "</div>"]
-    for speed in SPEEDS:
-        parts.append(f"<h3>NoFib \u00b7 {xml_escape(speed)}</h3>")
-        parts.append(render_tier_svg(cells, programs, speed))
-    parts.append("<h3>Per-benchmark fast \u2192 norm \u2192 slow scaling</h3>")
-    parts.append('<p class="sub">One log-log panel per program; '
-                 "three points (fast, norm, slow) per backend.</p>")
-    parts.append(render_scaling_grid_svg(cells, programs, y_metric="ms"))
-    legend = ['<p class="legend">'] + [
-        f'<span data-backend="{b}" data-family="{SERIES_INFO[b]["family"]}" '
-        f'data-backend-family="{SERIES_INFO[b]["family"]}">'
-        f'<span class="swatch" style="background:{SERIES_INFO[b]["color"]}">'
-        f"</span>{xml_escape(SERIES_INFO[b]['label'])}</span>"
-        for b in SERIES_KEYS]
+    legend = ['<p class="legend">']
+    for backend in UNIFIED_KEYS:
+        info = UNIFIED_INFO[backend]
+        if stats.get(backend):
+            legend.append(
+                f'<span data-backend="{backend}" '
+                f'data-family="{info["family"]}" '
+                f'data-backend-family="{info["family"]}">'
+                f'<span class="swatch" style="background:{info["color"]}">'
+                f"</span>{xml_escape(info['label'])}</span>")
+        else:
+            legend.append(
+                f'<span data-backend="{backend}" '
+                f'data-family="{info["family"]}" '
+                f'data-backend-family="{info["family"]}" class="muted" '
+                f'style="opacity:0.62">'
+                f'<span class="swatch" style="background:{info["color"]};'
+                f'opacity:0.45">'
+                f"</span>{xml_escape(info['label'] + NO_CANONICAL_SUFFIX)}</span>")
     parts.append(" ".join(legend) + "</p>")
-    parts.append(_metric_toggle_js("nofib-scaling"))
+    parts.append(_nofib_view_toggle_js("nofib-scaling"))
     parts.append("</section>")
     return "\n".join(parts)
 
