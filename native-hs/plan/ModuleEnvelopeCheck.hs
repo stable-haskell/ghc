@@ -82,6 +82,7 @@ import ModuleEnvelope
   , Envelope (..)
   , EnvelopeRefusal (..)
   , LibraryEnvelope (..)
+  , classifyAbandonedWriteClose
   , classifyCloseOutcome
   , encodeEnvelope
   , encodeLibraryEnvelope
@@ -1424,6 +1425,27 @@ digestFailureControls = do
     (classifyCloseOutcome (Just (Left (userError "boom"))) == CloseUnresolved)
   assert "timed-out close is unresolved"
     (classifyCloseOutcome Nothing == CloseUnresolved)
+  -- Failed write-end disposal after a write timeout proves nothing
+  -- about the device release either — except the one report the
+  -- production path can make: with a CONFIRMED reap the vanished
+  -- reader is the expected dead-pipe report (the recipient is gone,
+  -- so the abandoned bytes are undeliverable). This pins the exact
+  -- production mapping ('classifyAbandonedWriteClose') both ways, so
+  -- a genuine un-reaped release or a wedged flush is NEVER a
+  -- cleanup-PASS.
+  assert "completed abandoned write-end release is clean"
+    (classifyAbandonedWriteClose (Just (Right ())) True == ClosedClean)
+  assert "completed abandoned write-end release is clean without a reap"
+    (classifyAbandonedWriteClose (Just (Right ())) False == ClosedClean)
+  let vanishedWrite = mkIOError resourceVanishedErrorType "hClose" Nothing Nothing :: IOException
+  assert "vanished-reader failure with a confirmed reap is a completed release"
+    (classifyAbandonedWriteClose (Just (Left vanishedWrite)) True == ClosedClean)
+  assert "vanished-reader failure without a reap stays unresolved"
+    (classifyAbandonedWriteClose (Just (Left vanishedWrite)) False == CloseUnresolved)
+  assert "unrelated failure with a confirmed reap stays unresolved"
+    (classifyAbandonedWriteClose (Just (Left (userError "boom"))) True == CloseUnresolved)
+  assert "timed-out abandoned write-end release stays unresolved"
+    (classifyAbandonedWriteClose Nothing True == CloseUnresolved)
   pong shaTool
   unspawnedCell <- newIORef Nothing
   unspawned <- hashInputArgsObserved "/nonexistent/sha256sum-missing" [] "probe" unspawnedCell

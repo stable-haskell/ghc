@@ -14,9 +14,11 @@ for two defect classes:
 
 Narrative mentions (doc prose, code comments, docstrings, zero-Hadrian
 refusal guards, abolish-transition records, process-supervision markers)
-are reported as non-blocking informational findings. Only code that
-*uses* Hadrian as a build system, and only patches that widen the
-invasive surface, block.
+and UI redaction-token data (a 'hadrian' token inside a *REDACT*
+string-literal collection, e.g. dashboard blur regexes) are reported
+as non-blocking informational findings. Only code that *uses* Hadrian
+as a build system, and only patches that widen the invasive surface,
+block.
 
 Standard library only. Reads files, never executes anything: no child
 processes are spawned. Output is deterministic: files and findings are
@@ -98,6 +100,69 @@ REFUSAL_RE = re.compile(r"""["']hadrian["']\s+in\b|zero[-_ ]hadrian""", re.IGNOR
 SUPERVISION_RE = re.compile(
     r'''"hadrian"\s*,|==\s*["']hadrian["']|\bcomm\b.*hadrian''', re.IGNORECASE
 )
+
+# A UI redaction-token collection: an assignment to a *REDACT* name whose
+# value is a parenthesized/bracketed sequence of string literals (regex
+# alternations for screenshot blur, e.g. dashboard_chrome._REDACT_TERMS).
+# Data only: a 'hadrian' token inside such strings names no build, so it
+# reports as non-blocking REDACT_TERM_ONLY, while any executable
+# reference on the same line (matched by INVOCATION_RE first, or sitting
+# in code position) keeps its normal blocking classification.
+REDACT_ASSIGN_RE = re.compile(r"^\s*([A-Za-z_][A-Za-z0-9_]*)\s*=\s*[\(\[]")
+
+
+def _is_redact_collection_open(line: str) -> bool:
+    """True when the line opens a *REDACT* = (...)/[...] collection."""
+    match = REDACT_ASSIGN_RE.search(line)
+    return bool(match) and "REDACT" in match.group(1).upper()
+
+_PY_SINGLE_STRING_RE = re.compile(r"'(?:[^'\\\n]|\\.)*'|\"(?:[^\"\\\n]|\\.)*\"")
+
+
+def _strip_py_single_line_strings(line: str) -> str:
+    """Remove single-line '...' and "..." spans from one .py line."""
+    return _PY_SINGLE_STRING_RE.sub("", line)
+
+
+def _track_redact_block(
+    line: str, in_block: bool, depth: int
+) -> tuple[bool, bool, int]:
+    """Track a REDACT* = (...)/[...] token-collection block (.py only).
+
+    Returns (applies_to_this_line, in_block_for_next_line, depth).
+    Comment lines never open, extend, or close the block; the opening
+    line itself already applies. Depth counts brackets outside
+    single-line string spans, so '|' alternations and brackets inside
+    UI token data cannot unbalance it.
+    """
+    if _is_comment_line(line.strip(), ".py"):
+        return in_block, in_block, depth
+    if not in_block:
+        if _is_redact_collection_open(line):
+            code = _strip_py_single_line_strings(line)
+            opened = (
+                code.count("(") + code.count("[")
+                - code.count(")") - code.count("]")
+            )
+            if opened > 0:
+                return True, True, opened
+            return True, False, 0
+        return False, False, 0
+    code = _strip_py_single_line_strings(line)
+    depth += code.count("(") + code.count("[") - code.count(")") - code.count("]")
+    if depth <= 0:
+        return True, False, 0
+    return True, True, depth
+
+
+def _hadrian_only_in_strings(line: str) -> bool:
+    """True when 'hadrian' occurs only inside single-line string spans.
+
+    Code-position occurrences (imports, child-process argv, shell
+    commands, attribute names) keep their normal classification, so an
+    executable Hadrian reference is never laundered through this check.
+    """
+    return not HADRIAN_RE.search(_strip_py_single_line_strings(line))
 
 FLAG_PARITY_RE = re.compile(
     r"hadrian.{0,60}-(O\d|f[A-Za-z])|-(O\d|f[A-Za-z]).{0,60}hadrian",
@@ -217,9 +282,17 @@ def scan_hadrian_mentions(root: Path) -> list[Finding]:
             continue
         suffix = Path(rel).suffix
         in_docstring = False
+        in_redact_block = False
+        redact_depth = 0
         for lineno, line in enumerate(
             raw.decode("utf-8", errors="replace").splitlines(), 1
         ):
+            if suffix == ".py":
+                applies_redact, in_redact_block, redact_depth = (
+                    _track_redact_block(line, in_redact_block, redact_depth)
+                )
+            else:
+                applies_redact = False
             if not HADRIAN_RE.search(line):
                 if suffix == ".py":
                     quotes = line.count('"""') + line.count("'''")
@@ -277,6 +350,13 @@ def scan_hadrian_mentions(root: Path) -> list[Finding]:
                         Finding(rel, lineno, "HADRIAN_INVOCATION", "error", True,
                                 "hardcoded Hadrian build invocation blocks "
                                 "Hadrian removal")
+                    )
+                elif applies_redact and _hadrian_only_in_strings(line):
+                    findings.append(
+                        Finding(rel, lineno, "REDACT_TERM_ONLY", "info", False,
+                                "redaction-token data (UI blur alternation), "
+                                "not build coupling; executable references "
+                                "still block")
                     )
                 elif (
                     REFUSAL_RE.search(line)

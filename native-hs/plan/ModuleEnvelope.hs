@@ -94,10 +94,12 @@ module ModuleEnvelope
   , readBoundedFile
   , CloseEvidence (..)
   , classifyCloseOutcome
+  , classifyAbandonedWriteClose
   ) where
 
 import Control.Concurrent (threadDelay)
 import Control.Exception (IOException, bracket, catch, evaluate, mask, onException, try)
+import GHC.IO.Exception (IOErrorType (ResourceVanished), ioe_type)
 import Control.Monad (unless, when)
 import Data.Char (ord)
 import Data.IORef (IORef, newIORef, readIORef, writeIORef)
@@ -3466,8 +3468,9 @@ hashStageMicros = 40000000
 
 -- | Bounded stdin write deadline: 30 seconds wall. A non-reading
 -- child fills the pipe buffer and parks the writer; the bound turns
--- that wedge into a refusal, and the cleanup signals FIRST before
--- touching the flushed handle. The bound covers the digest tool's
+-- that wedge into a refusal, and the write-timeout disposal signals
+-- FIRST (see 'cleanupAfterWriteTimeout') before releasing either pipe
+-- end. The bound covers the digest tool's
 -- own startup (a multicall dispatch plus exec, well under a second
 -- alone but scheduler-latency dependent on a shared host) plus the
 -- bulk transfer itself (milliseconds once the child drains), so
@@ -3587,6 +3590,27 @@ classifyCloseOutcome :: Maybe (Either IOException ()) -> CloseEvidence
 classifyCloseOutcome (Just (Right ())) = ClosedClean
 classifyCloseOutcome _ = CloseUnresolved
 
+-- | Pure verdict for one abandoned write-end release after a write
+-- timeout: only a completed release is clean — plus, with a
+-- CONFIRMED reap, the vanished-reader report (EPIPE into the dead
+-- pipe, 'ResourceVanished' under the pinned handle semantics: the
+-- buffer still held abandoned bytes for a refused digest, the
+-- recipient is gone, and the device reports the dead pipe instead of
+-- a release). The descriptor itself is released by the close either
+-- way (a failed 'hClose' still closes the handle, so the EPIPE report
+-- cannot hide a leaked descriptor behind a refused digest).
+-- Without a confirmed reap — or on any wedged (timed-out) or
+-- unrelated failure — the outcome stays unresolved: an unreaped child
+-- or a parked flush is never a clean disposal. A top-level
+-- declaration like 'classifyCloseOutcome'
+-- above, exported for the maintained check's discriminating pins
+-- (the production mapping below is the single source).
+classifyAbandonedWriteClose :: Maybe (Either IOException ()) -> Bool -> CloseEvidence
+classifyAbandonedWriteClose (Just (Right ())) _ = ClosedClean
+classifyAbandonedWriteClose (Just (Left err)) True
+  | ioe_type err == ResourceVanished = ClosedClean
+classifyAbandonedWriteClose _ _ = CloseUnresolved
+
 -- | SHA-256 digest of snapshot bytes already read, piped to the
 -- external @sha256sum@ program with no extra arguments and no
 -- second path open, so the digest binds the exact bytes the caller
@@ -3696,7 +3720,12 @@ hashInputArgsObserved tool args text probeCell = do
       written <- timeout hashWriteMicros (hPutStr hin text >> hFlush hin >> hClose hin)
       case written of
         Nothing -> do
-          reaped <- cleanup (Just hin) (Just hout) worker
+          -- The buffer still holds abandoned bytes for a refused
+          -- digest: reconcile through the reap-first disposal below,
+          -- never through a close-first 'cleanup' whose flush would
+          -- block behind a live non-reader or fail EPIPE after the
+          -- child died while the reap below still confirms it gone.
+          reaped <- cleanupAfterWriteTimeout hin hout worker
           pure (Left ("sha256sum pipe write timed out" ++ reapNote reaped))
         Just () -> do
           hSetEncoding hout utf8
@@ -3767,19 +3796,23 @@ hashInputArgsObserved tool args text probeCell = do
     -- never blocks; releasing a pipe end first could park behind a
     -- non-reading child), then the SIGKILL escalation of the owned
     -- pid (a TERM-resistant child is never assumed dead), then each
-    -- pipe end released with its own bounded deadline (close-only:
-    -- the write end carries no buffered bytes by construction, and
+    -- pipe end released with its own bounded deadline (close-only;
     -- the read end is never flushed — see 'closeReleased'), then
     -- the TERM-grace poll plus the forceful committed reap below.
-    -- Every step is exception-safe and the whole runs
-    -- interruptible, so an outer cancellation still lands. Returns
-    -- True only on a confirmed reap with every observed step
-    -- clean: both pipe ends need completed releases. A failed TERM
-    -- delivery (or pid lookup), a failed grace re-signal, any
-    -- failed close (including a vanished-reader failure, which
-    -- proves nothing about the device release per the pinned base),
-    -- or any poll/reap failure is an honest unknown, never a
-    -- claimed reap. The KILL
+    -- Every reconciled path below passes already-released ends (a
+    -- timed-out write, whose buffer still holds abandoned bytes,
+    -- never reports through this path — see
+    -- 'cleanupAfterWriteTimeout'); only the async emergency path can
+    -- arrive with a pending write buffer, and its close stays
+    -- conservatively unresolved here. Every step is exception-safe
+    -- and the whole runs interruptible, so an outer cancellation
+    -- still lands. Returns True only on a confirmed reap with every
+    -- observed step clean: both pipe ends need completed releases.
+    -- A failed TERM delivery (or pid lookup), a failed grace
+    -- re-signal, any failed close (including a vanished-reader
+    -- failure, which proves nothing about the device release per the
+    -- pinned base), or any poll/reap failure is an honest unknown,
+    -- never a claimed reap. The KILL
     -- escalation is best-effort: its outcome is settled by the
     -- confirmed reap that follows. Every signal here names only the owned still-unreaped
     -- handle's pid: the entry signal runs before any reap on its
@@ -3812,6 +3845,55 @@ hashInputArgsObserved tool args text probeCell = do
             ClosedClean -> True
             CloseUnresolved -> False
       pure (termClean && graceClean && inClean && outClean && reaped)
+    -- Write-timeout disposal: the write end still holds abandoned
+    -- buffered bytes (the bulk write above was killed mid-flush), so
+    -- a close-first order would flush them into the pipe — blocking
+    -- behind a still-live non-reader, or failing with a vanished
+    -- reader (EPIPE) after the child died. Neither outcome proves
+    -- anything about the child, so this path reaps FIRST (TERM, KILL
+    -- escalation, then the bounded grace plus forceful reap) and only
+    -- then releases the pipe ends: after a confirmed reap the
+    -- recipient is gone and the pipe reports the dead reader, so the
+    -- abandoned bytes are undeliverable and the vanished-reader
+    -- failure on the write end is the expected device report, not a
+    -- cleanup hole — see 'disposeAbandonedWriteEnd'. A genuinely
+    -- unreaped child, a failed TERM delivery or grace re-signal, or
+    -- any wedged or timed-out release stays the honest unknown:
+    -- every step keeps the 'cleanup' contract above, only the order
+    -- moves (reap before release, so a release can never park behind
+    -- or flush into the child this path is reconciling).
+    cleanupAfterWriteTimeout :: Handle -> Handle -> ProcessHandle -> IO Bool
+    cleanupAfterWriteTimeout hin hout worker = do
+      termClean <- trySignal worker sigTERM
+      escalateKill worker
+      (mCode, graceClean) <- reapBounded worker hashCleanupPolls
+      let reaped = case mCode of
+            Just _ -> True
+            Nothing -> False
+      outEv <- closeReleased hout
+      inEv <- disposeAbandonedWriteEnd hin reaped
+      let outClean = case outEv of
+            ClosedClean -> True
+            CloseUnresolved -> False
+          inClean = case inEv of
+            ClosedClean -> True
+            CloseUnresolved -> False
+      pure (termClean && graceClean && inClean && outClean && reaped)
+    -- Release of the write end after a write timeout: the buffer
+    -- holds abandoned bytes for a refused digest, so the release must
+    -- not deliver them. After a CONFIRMED reap the recipient is gone
+    -- and the device reports the vanished reader (EPIPE fast — a dead
+    -- pipe never parks a flush); the failed close still releases the
+    -- descriptor, so 'classifyAbandonedWriteClose' counts exactly that
+    -- report as a completed release. Without a confirmed reap — or on
+    -- any wedged (timed-out) or unrelated failure — the outcome stays
+    -- unresolved: an unreaped child or a parked flush is never a clean
+    -- disposal. Runs inside the single close deadline above, so no
+    -- bound moves.
+    disposeAbandonedWriteEnd :: Handle -> Bool -> IO CloseEvidence
+    disposeAbandonedWriteEnd handle reaped = do
+      outcome <- closeAttempt handle
+      pure (classifyAbandonedWriteClose outcome reaped)
     -- One owned-pid signal attempt, reporting cleanliness: the pid
     -- comes from 'getPid' on the still-unreaped owned handle, so
     -- the kernel cannot have recycled it, and a failed delivery is
@@ -3831,16 +3913,23 @@ hashInputArgsObserved tool args text probeCell = do
       where
         refuseSignal :: IOException -> IO Bool
         refuseSignal _ = pure False
+    -- One bounded close attempt shared by the releases: the attempt
+    -- is close-only, never a flush, inside the single close deadline
+    -- above, so no bound moves.
+    closeAttempt :: Handle -> IO (Maybe (Either IOException ()))
+    closeAttempt handle =
+      timeout hashCloseMicros (try (hClose handle) :: IO (Either IOException ()))
     -- Bounded release reporting observed evidence (see the top-level
     -- 'CloseEvidence'): the release is close-only, never a flush.
-    -- Flushing here would be wrong twice over: the write end
-    -- carries no buffered bytes by construction ('exchange' binds
-    -- it unbuffered before the first byte, so the bounded write
-    -- already delivered everything), and flushing the read end is
+    -- Flushing here would be wrong twice over: on every path that
+    -- reaches this release the write end carries no buffered bytes
+    -- (the in-band write flushes explicitly before closing inside
+    -- its own deadline, so the buffer is empty at release; a
+    -- timed-out write never reaches this release — see
+    -- 'disposeAbandonedWriteEnd'), and flushing the read end is
     -- an illegal operation that would fail a healthy release (the
-    -- v38 positive regression). Only the completed release counts,
-    -- inside the single close deadline above, so no bound moves. A
-    -- handle-state read after a failed release proves nothing
+    -- v38 positive regression). Only the completed release counts.
+    -- A handle-state read after a failed release proves nothing
     -- about the device close, so the verdict never consults one:
     -- a completed release is clean and every failed release
     -- (including a vanished reader, which per the pinned base can
@@ -3851,7 +3940,7 @@ hashInputArgsObserved tool args text probeCell = do
     -- the check pins the exact production rule.
     closeReleased :: Handle -> IO CloseEvidence
     closeReleased handle = do
-      outcome <- timeout hashCloseMicros (try (hClose handle) :: IO (Either IOException ()))
+      outcome <- closeAttempt handle
       pure (classifyCloseOutcome outcome)
     -- Bounded reap with TERM-grace plus a committed forceful reap:
     -- the SIGKILL escalation already ran in 'cleanup', so while the

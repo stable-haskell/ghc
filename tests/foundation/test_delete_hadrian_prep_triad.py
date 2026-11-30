@@ -87,6 +87,25 @@ diff --git a/compiler/GHC/Driver/Backend.hs b/compiler/GHC/Driver/Backend.hs
 +runHook = installMstgHook
 """
 
+# Exact dashboard_chrome.py _REDACT_TERMS shape (UI screenshot-blur regex
+# alternation): a 'hadrian' token inside a REDACT string-literal
+# collection, zero build coupling. BLOCKED before the REDACT_TERM_ONLY
+# fix, CLEAN after.
+REDACT_CHROME = """\
+#!/usr/bin/env python3
+\"\"\"Shared cockpit chrome (blur toggle).\"\"\"
+REDACT_STORAGE_KEY = "ghc_jvm_redact"
+_REDACT_TERMS = (
+    "ghc-jvm|ghc-ng|stable-ghc|pure-th|pureth|template-haskell|"
+    "template haskell|spliceth|hadrian|9\\\\.14\\\\.1|9\\\\.14|"
+    "GHC|ghc|Haskell|JVM|Java|Temurin|"
+)
+"""
+
+REAL_INVOCATION_APPENDED = (
+    "\nBUILD_CMD = [\"hadrian/build\", \"--flavour=quick\"]\n"
+)
+
 
 def write(root: Path, rel: str, content: bytes | str) -> None:
     path = root / rel
@@ -127,6 +146,16 @@ class DeleteHadrianPrepRegressionTest(unittest.TestCase):
                 "HADRIAN_COUPLING_PATCH",
             ):
                 self.assertIn(expected, found)
+
+    def test_regression_redact_terms_tuple_is_not_coupling(self):
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            write(root, "scripts/dashboard_chrome.py", REDACT_CHROME)
+            report = audit.build_report(root)
+            self.assertEqual(report["summary"]["status"], "CLEAN")
+            self.assertEqual(report["summary"]["blocking_findings"], 0)
+            info = {f["code"] for f in report["findings"] if not f["blocking"]}
+            self.assertIn("REDACT_TERM_ONLY", info)
 
 
 class DeleteHadrianPrepPositiveTest(unittest.TestCase):
@@ -177,6 +206,26 @@ class DeleteHadrianPrepPositiveTest(unittest.TestCase):
             second = json.dumps(audit.build_report(root), sort_keys=True)
             self.assertEqual(first, second)
 
+    def test_positive_redact_collection_variants_stay_clean(self):
+        variants = (
+            # single-line tuple form under another REDACT name
+            'PRIVACY_REDACT_TOKENS = ("ghc-jvm|hadrian|blur",)\n',
+            # list form with a single-quoted hadrian token
+            "REDACT_EXTRA = [\n    'hadrian',\n    'ghc',\n]\n",
+            # token substring (never a bare build reference) stays data
+            "_REDACT_TERMS = (\n    \"pre-hadrian-post|ghc\",\n)\n",
+        )
+        for index, content in enumerate(variants):
+            with tempfile.TemporaryDirectory() as td:
+                root = Path(td)
+                write(root, f"scripts/chrome{index}.py", content)
+                report = audit.build_report(root)
+                self.assertEqual(
+                    report["summary"]["status"], "CLEAN",
+                    f"positive: redact variant {index} unexpectedly blocked",
+                )
+                self.assertEqual(report["summary"]["blocking_findings"], 0)
+
 
 class DeleteHadrianPrepNegativeTest(unittest.TestCase):
     """Negative (-): corrupt/adversarial inputs fail closed, zero crash."""
@@ -221,6 +270,32 @@ class DeleteHadrianPrepNegativeTest(unittest.TestCase):
             report = audit.build_report(root)
             self.assertEqual(report["summary"]["status"], "CLEAN")
             self.assertEqual(report["summary"]["blocking_findings"], 0)
+
+    def test_negative_real_invocation_in_chrome_file_still_blocks(self):
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            write(
+                root,
+                "scripts/dashboard_chrome.py",
+                REDACT_CHROME + REAL_INVOCATION_APPENDED,
+            )
+            report = audit.build_report(root)
+            self.assertEqual(report["summary"]["status"], "BLOCKED")
+            self.assertIn("HADRIAN_INVOCATION", codes(report))
+
+    def test_negative_invocation_token_inside_redact_tuple_still_blocks(self):
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            write(
+                root,
+                "scripts/dashboard_chrome.py",
+                REDACT_CHROME.replace(
+                    "spliceth|hadrian|", "spliceth|hadrian/build X|"
+                ),
+            )
+            report = audit.build_report(root)
+            self.assertEqual(report["summary"]["status"], "BLOCKED")
+            self.assertIn("HADRIAN_INVOCATION", codes(report))
 
     def test_negative_auditor_spawns_zero_child_processes(self):
         source = Path(audit.__file__).read_text(encoding="utf-8")
