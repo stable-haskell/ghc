@@ -188,4 +188,81 @@ public final class DeviceErrno {
       c.hostErrno = errno;
     }
   }
+
+  /**
+   * Note [Single-probe carrier session]
+   *
+   * <p>The FFI downcall/upcall hot paths used to bracket every native
+   * transition with two or three full stripe-cell probes (one {@code
+   * Thread.currentThread} + identity-hash + stripe-table load per {@link
+   * #get}, {@link #set}, {@link #getBound}, {@link #setBound}, and {@link
+   * #unbindFiber} call). The probes all resolve to the same stripe cell for
+   * the calling thread, so a synchronous downcall or upcall can pin the cell
+   * once and reuse it: one probe per session instead of two or three.
+   *
+   * <p>The pin is an opaque {@code Object} (the stripe cell, never exposed
+   * by type so no caller can fabricate or retain one across threads). Every
+   * pinned accessor re-reads the live {@code bound} fiber from the pinned
+   * cell on each call, exactly as the re-probing originals do, so a {@code
+   * null} pin fails fast with {@code NullPointerException} and a pin used
+   * on its owning thread observes identical state. Pins must not cross
+   * threads or asynchronous suspensions: every session below spans only
+   * synchronous native transitions on the pinning carrier, where the bound
+   * fiber cannot change (no Java runs on the carrier mid-session and no
+   * other carrier touches this cell).
+   *
+   * <p>Pin the calling carrier's errno cell for one synchronous FFI
+   * session. Zero allocation: returns the live stripe cell opaquely.
+   */
+  static Object pinCarrierCell() {
+    return carrierCell();
+  }
+
+  /**
+   * Pinned {@link #get}: the calling Haskell thread's device errno without a
+   * second probe. Refuses with {@code NullPointerException} on a {@code
+   * null} pin.
+   */
+  static int pinnedGet(Object pin) {
+    CarrierErrno c = (CarrierErrno) pin;
+    Fiber f = c.bound;
+    return f != null ? f.deviceErrno : c.hostErrno;
+  }
+
+  /**
+   * Pinned {@link #set}: records the device errno without a second probe.
+   * Refuses with {@code NullPointerException} on a {@code null} pin.
+   */
+  static void pinnedSet(Object pin, int errno) {
+    CarrierErrno c = (CarrierErrno) pin;
+    Fiber f = c.bound;
+    if (f != null) {
+      f.deviceErrno = errno;
+    } else {
+      c.hostErrno = errno;
+    }
+  }
+
+  /** Pinned {@link #getBound} without a second probe. See the Note above. */
+  static Fiber pinnedGetBound(Object pin) {
+    return ((CarrierErrno) pin).bound;
+  }
+
+  /** Pinned {@link #setBound}/{@link #unbindFiber} without a second probe. */
+  static void pinnedSetBound(Object pin, Fiber f) {
+    ((CarrierErrno) pin).bound = f;
+  }
+
+  /**
+   * Single-probe {@link #getBound} + {@link #setBound}: installs {@code f}
+   * as the calling carrier's bound fiber and returns the previous binding
+   * (the {@link #unbindFiber} restore point) with one stripe probe instead
+   * of two.
+   */
+  static Fiber swapBound(Fiber f) {
+    CarrierErrno c = carrierCell();
+    Fiber prev = c.bound;
+    c.bound = f;
+    return prev;
+  }
 }

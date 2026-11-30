@@ -21680,8 +21680,8 @@
       "default": "false",
       "production_reads": 27,
       "production_mentions": 1,
-      "test_refs": 445,
-      "override_refs": 349,
+      "test_refs": 448,
+      "override_refs": 352,
       "hot_reads": 28,
       "first_hot_read": "jvm/rts/src/ghcjvm/rts/Apply.java:36",
       "values_seen": [],
@@ -21844,13 +21844,13 @@
         },
         {
           "file": "jvm/rts/src/ghcjvm/rts/MVar.java",
-          "line": 927,
+          "line": 904,
           "role": "override",
           "detail": "-D=true}"
         },
         {
           "file": "jvm/rts/src/ghcjvm/rts/MVar.java",
-          "line": 932,
+          "line": 909,
           "role": "read",
           "detail": "Boolean.getBoolean=false"
         },
@@ -26607,12 +26607,12 @@
       "test_refs": 22,
       "override_refs": 18,
       "hot_reads": 1,
-      "first_hot_read": "jvm/rts/src/ghcjvm/rts/MallocOps.java:1311",
+      "first_hot_read": "jvm/rts/src/ghcjvm/rts/MallocOps.java:1315",
       "values_seen": [],
       "defining": [
         {
           "file": "jvm/rts/src/ghcjvm/rts/MallocOps.java",
-          "line": 1311,
+          "line": 1315,
           "role": "read",
           "detail": "System.getProperty="
         },

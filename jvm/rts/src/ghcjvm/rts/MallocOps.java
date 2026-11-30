@@ -881,13 +881,17 @@ public final class MallocOps {
     java.lang.foreign.MemorySegment errnoState = null;
     int preErrno = 0;
     java.lang.foreign.MemorySegment errnoCell = null;
+    // Slot 5 single-probe session: one stripe probe for publish+restore.
+    // See Note [Single-probe carrier session] in DeviceErrno.
+    Object errnoPin = null;
     if (capturesErrno) {
       // Wave 10-5: single per-carrier FFI context; the pre-adapted spreader
       // is already allocation-free, so the only per-call array left is the
       // spreader argument vector itself.
       CarrierFfiState ffi = fastCarrierState();
       errnoState = ffi.captureState;
-      preErrno = DeviceErrno.get();
+      errnoPin = DeviceErrno.pinCarrierCell();
+      preErrno = DeviceErrno.pinnedGet(errnoPin);
       errnoCell =
           Thread.currentThread().isVirtual() ? null : carrierErrnoCell(ffi);
       if (errnoCell != null) {
@@ -933,7 +937,7 @@ public final class MallocOps {
     if (capturesErrno) {
       // F4: read the captured cell before any helper that might touch errno.
       int postErrno = (int) CAPTURED_ERRNO_HANDLE.get(errnoState, 0L);
-      DeviceErrno.set(postErrno);
+      DeviceErrno.pinnedSet(errnoPin, postErrno);
       markCStdioDirty();
       if (errnoCell != null) {
         errnoCell.set(
@@ -4784,7 +4788,10 @@ public final class MallocOps {
       // cell (carrier migration) and fall back to setNativeErrno.
       CarrierFfiState ffi = fastCarrierState();
       java.lang.foreign.MemorySegment errnoState = ffi.captureState;
-      int preErrno = DeviceErrno.get();
+      // Slot 5 single-probe session: one stripe probe for publish+restore.
+      // See Note [Single-probe carrier session] in DeviceErrno.
+      Object errnoPin = DeviceErrno.pinCarrierCell();
+      int preErrno = DeviceErrno.pinnedGet(errnoPin);
       java.lang.foreign.MemorySegment errnoCell =
           Thread.currentThread().isVirtual() ? null : carrierErrnoCell(ffi);
       if (errnoCell != null) {
@@ -4795,7 +4802,7 @@ public final class MallocOps {
       try {
         long raw = (long) plan.mh1L().invokeExact(errnoState, a0);
         int postErrno = (int) CAPTURED_ERRNO_HANDLE.get(errnoState, 0L);
-        DeviceErrno.set(postErrno);
+        DeviceErrno.pinnedSet(errnoPin, postErrno);
         markCStdioDirty();
         if (errnoCell != null) {
           errnoCell.set(java.lang.foreign.ValueLayout.JAVA_INT_UNALIGNED, 0L, postErrno);
@@ -4844,7 +4851,10 @@ public final class MallocOps {
       // Wave 10-5: single per-carrier FFI context; see invokeForeignPlan1L.
       CarrierFfiState ffi = fastCarrierState();
       java.lang.foreign.MemorySegment errnoState = ffi.captureState;
-      int preErrno = DeviceErrno.get();
+      // Slot 5 single-probe session: one stripe probe for publish+restore.
+      // See Note [Single-probe carrier session] in DeviceErrno.
+      Object errnoPin = DeviceErrno.pinCarrierCell();
+      int preErrno = DeviceErrno.pinnedGet(errnoPin);
       java.lang.foreign.MemorySegment errnoCell =
           Thread.currentThread().isVirtual() ? null : carrierErrnoCell(ffi);
       if (errnoCell != null) {
@@ -4855,7 +4865,7 @@ public final class MallocOps {
       try {
         long raw = (long) plan.mh2L().invokeExact(errnoState, a0, a1);
         int postErrno = (int) CAPTURED_ERRNO_HANDLE.get(errnoState, 0L);
-        DeviceErrno.set(postErrno);
+        DeviceErrno.pinnedSet(errnoPin, postErrno);
         markCStdioDirty();
         if (errnoCell != null) {
           errnoCell.set(java.lang.foreign.ValueLayout.JAVA_INT_UNALIGNED, 0L, postErrno);
@@ -4912,7 +4922,10 @@ public final class MallocOps {
       markCStdioDirty();
       CarrierFfiState ffi = fastCarrierState();
       java.lang.foreign.MemorySegment errnoState = ffi.captureState;
-      int preErrno = DeviceErrno.get();
+      // Slot 5 single-probe session: one stripe probe for publish+restore.
+      // See Note [Single-probe carrier session] in DeviceErrno.
+      Object errnoPin = DeviceErrno.pinCarrierCell();
+      int preErrno = DeviceErrno.pinnedGet(errnoPin);
       java.lang.foreign.MemorySegment errnoCell =
           Thread.currentThread().isVirtual() ? null : carrierErrnoCell(ffi);
       if (errnoCell != null) {
@@ -4923,7 +4936,7 @@ public final class MallocOps {
       try {
         long raw = (long) plan.mh0L().invokeExact(errnoState);
         int postErrno = (int) CAPTURED_ERRNO_HANDLE.get(errnoState, 0L);
-        DeviceErrno.set(postErrno);
+        DeviceErrno.pinnedSet(errnoPin, postErrno);
         markCStdioDirty();
         if (errnoCell != null) {
           errnoCell.set(java.lang.foreign.ValueLayout.JAVA_INT_UNALIGNED, 0L, postErrno);
@@ -4970,7 +4983,10 @@ public final class MallocOps {
       markCStdioDirty();
       CarrierFfiState ffi = fastCarrierState();
       java.lang.foreign.MemorySegment errnoState = ffi.captureState;
-      int preErrno = DeviceErrno.get();
+      // Slot 5 single-probe session: one stripe probe for publish+restore.
+      // See Note [Single-probe carrier session] in DeviceErrno.
+      Object errnoPin = DeviceErrno.pinCarrierCell();
+      int preErrno = DeviceErrno.pinnedGet(errnoPin);
       java.lang.foreign.MemorySegment errnoCell =
           Thread.currentThread().isVirtual() ? null : carrierErrnoCell(ffi);
       if (errnoCell != null) {
@@ -4981,7 +4997,7 @@ public final class MallocOps {
       try {
         long raw = (long) plan.mh3L().invokeExact(errnoState, a0, a1, a2);
         int postErrno = (int) CAPTURED_ERRNO_HANDLE.get(errnoState, 0L);
-        DeviceErrno.set(postErrno);
+        DeviceErrno.pinnedSet(errnoPin, postErrno);
         markCStdioDirty();
         if (errnoCell != null) {
           errnoCell.set(java.lang.foreign.ValueLayout.JAVA_INT_UNALIGNED, 0L, postErrno);
@@ -5028,7 +5044,10 @@ public final class MallocOps {
       markCStdioDirty();
       CarrierFfiState ffi = fastCarrierState();
       java.lang.foreign.MemorySegment errnoState = ffi.captureState;
-      int preErrno = DeviceErrno.get();
+      // Slot 5 single-probe session: one stripe probe for publish+restore.
+      // See Note [Single-probe carrier session] in DeviceErrno.
+      Object errnoPin = DeviceErrno.pinCarrierCell();
+      int preErrno = DeviceErrno.pinnedGet(errnoPin);
       java.lang.foreign.MemorySegment errnoCell =
           Thread.currentThread().isVirtual() ? null : carrierErrnoCell(ffi);
       if (errnoCell != null) {
@@ -5039,7 +5058,7 @@ public final class MallocOps {
       try {
         long raw = (long) plan.mh4L().invokeExact(errnoState, a0, a1, a2, a3);
         int postErrno = (int) CAPTURED_ERRNO_HANDLE.get(errnoState, 0L);
-        DeviceErrno.set(postErrno);
+        DeviceErrno.pinnedSet(errnoPin, postErrno);
         markCStdioDirty();
         if (errnoCell != null) {
           errnoCell.set(java.lang.foreign.ValueLayout.JAVA_INT_UNALIGNED, 0L, postErrno);
@@ -5086,7 +5105,10 @@ public final class MallocOps {
       markCStdioDirty();
       CarrierFfiState ffi = fastCarrierState();
       java.lang.foreign.MemorySegment errnoState = ffi.captureState;
-      int preErrno = DeviceErrno.get();
+      // Slot 5 single-probe session: one stripe probe for publish+restore.
+      // See Note [Single-probe carrier session] in DeviceErrno.
+      Object errnoPin = DeviceErrno.pinCarrierCell();
+      int preErrno = DeviceErrno.pinnedGet(errnoPin);
       java.lang.foreign.MemorySegment errnoCell =
           Thread.currentThread().isVirtual() ? null : carrierErrnoCell(ffi);
       if (errnoCell != null) {
@@ -5097,7 +5119,7 @@ public final class MallocOps {
       try {
         long raw = (long) plan.mh5L().invokeExact(errnoState, a0, a1, a2, a3, a4);
         int postErrno = (int) CAPTURED_ERRNO_HANDLE.get(errnoState, 0L);
-        DeviceErrno.set(postErrno);
+        DeviceErrno.pinnedSet(errnoPin, postErrno);
         markCStdioDirty();
         if (errnoCell != null) {
           errnoCell.set(java.lang.foreign.ValueLayout.JAVA_INT_UNALIGNED, 0L, postErrno);
@@ -5152,7 +5174,10 @@ public final class MallocOps {
       markCStdioDirty();
       CarrierFfiState ffi = fastCarrierState();
       java.lang.foreign.MemorySegment errnoState = ffi.captureState;
-      int preErrno = DeviceErrno.get();
+      // Slot 5 single-probe session: one stripe probe for publish+restore.
+      // See Note [Single-probe carrier session] in DeviceErrno.
+      Object errnoPin = DeviceErrno.pinCarrierCell();
+      int preErrno = DeviceErrno.pinnedGet(errnoPin);
       java.lang.foreign.MemorySegment errnoCell =
           Thread.currentThread().isVirtual() ? null : carrierErrnoCell(ffi);
       if (errnoCell != null) {
@@ -5163,7 +5188,7 @@ public final class MallocOps {
       try {
         long raw = (long) plan.mh6L().invokeExact(errnoState, a0, a1, a2, a3, a4, a5);
         int postErrno = (int) CAPTURED_ERRNO_HANDLE.get(errnoState, 0L);
-        DeviceErrno.set(postErrno);
+        DeviceErrno.pinnedSet(errnoPin, postErrno);
         markCStdioDirty();
         if (errnoCell != null) {
           errnoCell.set(java.lang.foreign.ValueLayout.JAVA_INT_UNALIGNED, 0L, postErrno);
@@ -6018,10 +6043,14 @@ public final class MallocOps {
       // and its code provably never reads or writes errno).
       java.lang.foreign.MemorySegment errnoState = null;
       java.lang.foreign.MemorySegment errnoCell = null;
+      // Slot 5 single-probe session: one stripe probe for publish+restore.
+      // See Note [Single-probe carrier session] in DeviceErrno.
+      Object errnoPin = null;
       if (!leaf) {
         CarrierFfiState ffi = fastCarrierState();
         errnoState = ffi.captureState;
-        int preErrno = DeviceErrno.get();
+        errnoPin = DeviceErrno.pinCarrierCell();
+        int preErrno = DeviceErrno.pinnedGet(errnoPin);
         errnoCell = Thread.currentThread().isVirtual() ? null : carrierErrnoCell(ffi);
         if (errnoCell != null) {
           errnoCell.set(java.lang.foreign.ValueLayout.JAVA_INT_UNALIGNED, 0L, preErrno);
@@ -6042,7 +6071,7 @@ public final class MallocOps {
       // which leaves the other stream buffered.
       if (!leaf) {
         int postErrno = (int) CAPTURED_ERRNO_HANDLE.get(errnoState, 0L);
-        DeviceErrno.set(postErrno);
+        DeviceErrno.pinnedSet(errnoPin, postErrno);
         markCStdioDirty();
         if (errnoCell != null) {
           errnoCell.set(java.lang.foreign.ValueLayout.JAVA_INT_UNALIGNED, 0L, postErrno);
@@ -6060,7 +6089,9 @@ public final class MallocOps {
               : null;
       Object conv =
           libcHeap != null ? libcHeap : convertResultForRep(resRep, res, args, startIdx, arity);
-      Fiber curFiber = DeviceErrno.getBound();
+      // Slot 5: reuse the downcall session pin when the errno protocol ran
+      // (verified leaves never pinned); identical cell, zero extra probe.
+      Fiber curFiber = errnoPin != null ? DeviceErrno.pinnedGetBound(errnoPin) : DeviceErrno.getBound();
       if (curFiber != null
           && (curFiber.raised != null
               || (curFiber.scheduler != null && curFiber.scheduler.exitRequest != null))) {
@@ -6147,10 +6178,14 @@ public final class MallocOps {
       boolean leaf = plan.verifiedErrnoFreeLeaf();
       java.lang.foreign.MemorySegment errnoState = null;
       java.lang.foreign.MemorySegment errnoCell = null;
+      // Slot 5 single-probe session: one stripe probe for publish+restore.
+      // See Note [Single-probe carrier session] in DeviceErrno.
+      Object errnoPin = null;
       if (!leaf) {
         CarrierFfiState ffi = fastCarrierState();
         errnoState = ffi.captureState;
-        int preErrno = DeviceErrno.get();
+        errnoPin = DeviceErrno.pinCarrierCell();
+        int preErrno = DeviceErrno.pinnedGet(errnoPin);
         errnoCell = Thread.currentThread().isVirtual() ? null : carrierErrnoCell(ffi);
         if (errnoCell != null) {
           errnoCell.set(java.lang.foreign.ValueLayout.JAVA_INT_UNALIGNED, 0L, preErrno);
@@ -6182,7 +6217,7 @@ public final class MallocOps {
       }
       if (!leaf) {
         int postErrno = (int) CAPTURED_ERRNO_HANDLE.get(errnoState, 0L);
-        DeviceErrno.set(postErrno);
+        DeviceErrno.pinnedSet(errnoPin, postErrno);
         markCStdioDirty();
         if (errnoCell != null) {
           errnoCell.set(java.lang.foreign.ValueLayout.JAVA_INT_UNALIGNED, 0L, postErrno);
@@ -7456,6 +7491,13 @@ public final class MallocOps {
     Fiber callingFiber;
     Fiber prevBound;
     long entrySeq;
+    /**
+     * Slot 5 single-probe carrier session: pinned on entry, used for the
+     * bound swap and the exit restore, nulled at exit (INV-HEAP-002: no
+     * caller state survives the return into C).
+     * See Note [Single-probe carrier session] in DeviceErrno.
+     */
+    Object errnoPin;
   }
 
   /**
@@ -7505,7 +7547,13 @@ public final class MallocOps {
     // binding doubles as the calling fiber (scheduler propagation below)
     // and the restore point (exit unbind), so the set below needs no
     // second get. W29N: the stripe-cached getBound skips ThreadLocalMap.
-    Fiber callingFiber = DeviceErrno.getBound();
+    // Slot 5: pin the carrier cell once and read the bound fiber from the
+    // pin (one probe for get+set, not two; the exit restores through the
+    // same pin with zero probes).
+    // See Note [Single-probe carrier session] in DeviceErrno.
+    Object errnoPin = DeviceErrno.pinCarrierCell();
+    e.errnoPin = errnoPin;
+    Fiber callingFiber = DeviceErrno.pinnedGetBound(errnoPin);
     e.callingFiber = callingFiber;
     if (callingFiber != null && callingFiber.scheduler != null) {
       subSched.programName = callingFiber.scheduler.programName;
@@ -7558,7 +7606,7 @@ public final class MallocOps {
     }
     e.sub = sub;
     e.pooled = pooled;
-    DeviceErrno.setBound(sub);
+    DeviceErrno.pinnedSetBound(errnoPin, sub);
     e.prevBound = callingFiber;
     return e;
   }
@@ -7569,7 +7617,9 @@ public final class MallocOps {
    * drains C stdio only when the callback dirtied it past the entry sequence.
    */
   private static void exitUpcall(UpcallEnter e) {
-    DeviceErrno.unbindFiber(e.prevBound);
+    // Slot 5: restore through the entry pin (zero probes); the pin itself
+    // is nulled below with the other session refs.
+    DeviceErrno.pinnedSetBound(e.errnoPin, e.prevBound);
     if (e.pooled) {
       checkinUpcallFiber(e.subSched, e.sub, e.slot);
     } else {
@@ -7582,6 +7632,7 @@ public final class MallocOps {
     e.sub = null;
     e.callingFiber = null;
     e.prevBound = null;
+    e.errnoPin = null;
     // P2-5 edge: the Haskell callback may have dirtied C stdio (e.g. a
     // putchar FFI); drain before returning to native C. W29J: skip the
     // drain when the sequence is unchanged since upcall entry: fd writers
