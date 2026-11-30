@@ -2178,9 +2178,13 @@ coerceTo want (have, code)
         Right (code ++ [ILdFld valueTuple2Item2, IUnboxAny TInt64, IConv ConvI4])
       (TClass vt, TFloat64) | vt == valueTuple2Ref ->
         Right (code ++ [ILdFld valueTuple2Item2, IUnboxAny TFloat64])
-      (TClass _, TInt64) -> Right (code ++ [IUnboxAny TInt64])
-      (TClass _, TInt32) -> Right (code ++ [IUnboxAny TInt64, IConv ConvI4])
-      (TClass _, TFloat64) -> Right (code ++ [IUnboxAny TFloat64])
+      -- No general @TClass -> scalar@ arm (see Note [Join
+      -- continuations as parameters]): a reference-typed value is
+      -- never an unboxed scalar, so unboxing it as one can only die
+      -- at runtime with 'InvalidCastException'. Reference payloads
+      -- that are genuinely integers arrive boxed as 'TObject' (or
+      -- through the nested-tuple lane above); anything else refuses
+      -- here instead of crashing the target.
       _ -> Left ("representation mismatch in coercion: have "
         ++ show have ++ ", want " ++ show want)
 
@@ -2197,6 +2201,7 @@ data BindingPlan = BindingPlan
   , bpDirect :: Bool
   , bpEmit :: String
   , bpEmitWorker :: String
+  , bpCont :: Set.Set String
   } deriving (Show)
 
 -- | Callee entry: wrapper name (always callable, never depth-guarded),
@@ -2260,11 +2265,12 @@ planBindings binds = do
   -- threading]) before names are assigned, so worker\/wrapper splits
   -- and disambiguation see the final depth discipline.
   let plansD = map (flipDepth (tailDepthSet plans)) plans
-  checkDistinct "name collision: " (map planKey plansD)
-  checkDistinct "name collision: " (concatMap workerNames plansD)
-  mapM_ checkParams plansD
-  let emitted = disambiguate (concatMap emitNames plansD)
-  return (assignEmitted plansD emitted)
+      plansC = applyContMarks plansD
+  checkDistinct "name collision: " (map planKey plansC)
+  checkDistinct "name collision: " (concatMap workerNames plansC)
+  mapM_ checkParams plansC
+  let emitted = disambiguate (concatMap emitNames plansC)
+  return (assignEmitted plansC emitted)
   where
     planName :: Ast.AstBind -> String
     planName (Ast.AstBind binder _) = identKey (Ast.binderIdent binder)
@@ -2344,9 +2350,9 @@ planBinding bind@(Ast.AstBind binder rhs) = do
             | not depth = name
             | direct = name ++ "$clrDirect"
             | otherwise = name ++ "$fiber"
-      Right (BindingPlan bind name params ret worker depth direct "" "")
+      Right (BindingPlan bind name params ret worker depth direct "" "" Set.empty)
     Ast.AstConRhs _ _ _ _ ->
-      Right (BindingPlan bind name [] TObject name False False "" "")
+      Right (BindingPlan bind name [] TObject name False False "" "" Set.empty)
 
 -- | Parameter name and type from a closure argument binder (a
 -- binder with zero or many reps is refused\/defaulted, see
@@ -2358,6 +2364,296 @@ paramType :: Ast.AstBinder -> Either String (String, CilType)
 paramType binder = do
   ty <- binderType binder
   return (identKey (Ast.binderIdent binder), ty)
+
+-- Note [Join continuations as parameters]
+--
+-- GHC worker-transforms recursive loops and lambda-lifts the workers:
+-- a nullary join continuation (a @jumped-to@ closure returning an
+-- unboxed value) captured by a lifted worker becomes an @Int#@
+-- parameter of the lifted binding, and call sites pass the
+-- continuation explicitly. The CIL backend materializes a join used
+-- as a value as a 'Pap' object ('papForLocal'), while the callee
+-- declares an unboxed parameter for it: the caller then coerces the
+-- 'Pap' with @unbox.any Int64@ (the unsound @TClass -> scalar@
+-- 'coerceTo' arms) and the worker body loads the parameter as an
+-- integer instead of jumping. At runtime the unbox dies with
+-- 'InvalidCastException' (@Int64@ vs @GhcClr.Rts.Pap@); observed on
+-- tier2 @primes@ 'main_$s$wgo$fiber', whose isPrime loop captures
+-- the two trial-division continuations as @Int64@ parameters, builds
+-- a 'Pap' for each at the call site, and unboxes them into the call.
+--
+-- The repair re-types, per top-level binding, parameters that only
+-- ever receive join continuations to 'TObject' (see
+-- 'contParamMarks'): call sites pass the 'Pap' unchanged, and
+-- nullary applications of such a parameter in the body dispatch
+-- through 'PapApply0' instead of loading an integer (see the
+-- continuation branch in 'lowerExpr'). The analysis is purely
+-- structural -- use positions plus call-site arguments -- with no
+-- benchmark-, symbol-, or name-specific logic. Genuinely ambiguous
+-- shapes keep the scalar type and fail closed at compile time: the
+-- unsound coercion arms are removed and 'emitApply' refuses scalar
+-- function values, mirroring the pre-existing 'lowerHigherOrder'
+-- guard. Join continuations captured by lifted locals keep the
+-- existing 'TObject' capture convention; a continuation passed
+-- through a lifted local into an unboxed slot refuses loudly instead
+-- of crashing.
+--
+-- | Parameter use positions within one binding body, for the
+-- continuation analysis (see Note [Join continuations as
+-- parameters]). A use is either a nullary application in a value
+-- (non-scrutinee) position at the unit's own level, which is
+-- compatible with a join jump, or anything else (a value use, a
+-- scrutinee, an applied use, a nested-closure occurrence, or a
+-- rebinding), which vetoes the continuation reading.
+data ParamUse = ParamUse
+  { puNullary :: Bool
+  , puOther :: Bool
+  } deriving (Eq, Show)
+
+-- | Scan result for one unit (a top-level binding body or a lifted
+-- local body): per-parameter use positions, call sites, and nullary
+-- join binders bound in the unit (with binding counts, so shadowing
+-- vetoes the join reading).
+data UnitScan = UnitScan
+  { usUses :: Map.Map String ParamUse
+  , usCalls :: [(String, [Ast.AstArg])]
+  , usJoins :: Map.Map String Int
+  } deriving (Show)
+
+-- | Whether a nested right-hand side lowers as its own method (and
+-- therefore as a separate analysis unit): mirrors the lifting
+-- decision in 'collectLocalFuns' -- declared parameters, or a
+-- zero-argument join point.
+isLiftedRhs :: Ast.AstRhs -> Bool
+isLiftedRhs (Ast.AstClosure update _ _ args _ _ _) =
+  not (null args) || update == "jumped-to"
+isLiftedRhs _ = False
+
+-- | Scan one unit body. @tracked@ holds the unit's own parameter
+-- keys; other units' bodies are scanned with an empty set (their
+-- calls and join binders still count, but no parameter is tracked).
+-- @selfKey@/@paramOrder@ identify the unit's own binding and
+-- parameter order, so a self-call passing its own parameter through
+-- stays neutral instead of vetoing (see Note [Join continuations as
+-- parameters]).
+scanUnit :: Set.Set String -> String -> [String] -> Ast.AstExpr
+  -> UnitScan
+scanUnit tracked selfKey paramOrder body = go False body emptyScan
+  where
+    emptyScan = UnitScan Map.empty [] Map.empty
+    markNullary key s = s
+      { usUses = Map.alter bump key (usUses s) }
+      where
+        bump Nothing = Just (ParamUse True False)
+        bump (Just u) = Just (u { puNullary = True })
+    markOther key s = s
+      { usUses = Map.alter bump key (usUses s) }
+      where
+        bump Nothing = Just (ParamUse False True)
+        bump (Just u) = Just (u { puOther = True })
+    isTracked key = Set.member key tracked
+    -- go scrutinee expr scan
+    go :: Bool -> Ast.AstExpr -> UnitScan -> UnitScan
+    go _ (Ast.AstLit _) s = s
+    go _ (Ast.AstCon _ args _) s = foldArgs args s
+    go _ (Ast.AstOp _ args _ _) s = foldArgs args s
+    go scrut (Ast.AstApp f args) s =
+      let fkey = identKey f
+          sCall = s { usCalls = (fkey, args) : usCalls s }
+          sFun
+            | not (isTracked fkey) = sCall
+            | scrut = markOther fkey sCall
+            | null args = markNullary fkey sCall
+            | otherwise = markOther fkey sCall
+      in foldCallArgs fkey args sFun
+    go scrut (Ast.AstCase scrutE binder _ alts) s =
+      let sScrut = go True scrutE s
+          sBind = shadowBinder binder sScrut
+      in foldl (goAlt scrut) sBind alts
+    go scrut (Ast.AstTick _ e) s = go scrut e s
+    go scrut (Ast.AstLet _ binds body') s =
+      goLets scrut binds body' s
+    go scrut (Ast.AstLetNoEscape _ binds body') s =
+      goLets scrut binds body' s
+    -- Arguments of the unit's own call are neutral when they pass
+    -- the identically-positioned parameter through; every other
+    -- tracked argument occurrence is a value use.
+    foldCallArgs fkey args s
+      | fkey == selfKey =
+          foldl selfArg s (zip [0 :: Int ..] args)
+      | otherwise = foldArgs args s
+      where
+        selfArg s' (i, Ast.AstVar v)
+          | i < length paramOrder && identKey v == paramOrder !! i = s'
+          | isTracked (identKey v) = markOther (identKey v) s'
+          | otherwise = s'
+        selfArg s' _ = s'
+    goAlt :: Bool -> UnitScan -> Ast.AstAlt -> UnitScan
+    goAlt scrut s (Ast.AstAlt _ binders e) =
+      go scrut e (foldl (flip shadowBinder) s binders)
+    goLets :: Bool -> [Ast.AstBind] -> Ast.AstExpr -> UnitScan
+      -> UnitScan
+    goLets scrut binds body' s =
+      let sBinds = foldl shadowBind s binds
+      in go scrut body' (foldl (goRhs scrut) sBinds binds)
+    -- Right-hand sides: lifted closures lower (and analyze) as their
+    -- own units, so occurrences inside them veto the outer reading;
+    -- every other shape lowers inline and shares the outer scope.
+    goRhs :: Bool -> UnitScan -> Ast.AstBind -> UnitScan
+    goRhs scrut s (Ast.AstBind binder rhs) =
+      let s' = noteJoin binder rhs s
+      in case rhs of
+        Ast.AstClosure _ _ _ _ cbody _ _
+          | isLiftedRhs rhs -> vetoNested cbody s'
+          | otherwise -> go scrut cbody s'
+        Ast.AstConRhs _ _ cargs _ -> foldArgs cargs s'
+    -- Occurrences inside a nested lifted body cannot observe the
+    -- outer continuation convention: veto every tracked key the
+    -- nested body mentions (calls inside it still count, since they
+    -- evaluate with whatever the outer parameter holds).
+    vetoNested :: Ast.AstExpr -> UnitScan -> UnitScan
+    vetoNested e s = veto True e s
+      where
+        veto _ (Ast.AstApp f args) s' =
+          foldArgs args (vetoFun f s')
+        veto _ (Ast.AstCase scrutE _ _ alts) s' =
+          foldl vetoAlt (veto True scrutE s') alts
+        veto _ (Ast.AstTick _ e') s' = veto True e' s'
+        veto _ (Ast.AstLet _ binds body') s' =
+          veto True body' (foldl vetoBind s' binds)
+        veto _ (Ast.AstLetNoEscape _ binds body') s' =
+          veto True body' (foldl vetoBind s' binds)
+        veto _ _ s' = s'
+        vetoFun f s'
+          | isTracked (identKey f) = markOther (identKey f) s'
+          | otherwise = s'
+        vetoAlt s' (Ast.AstAlt _ _ e') = veto True e' s'
+        vetoBind s' (Ast.AstBind _ rhs) = case rhs of
+          Ast.AstClosure _ _ _ _ cbody _ _ -> veto True cbody s'
+          _ -> s'
+    noteJoin :: Ast.AstBinder -> Ast.AstRhs -> UnitScan -> UnitScan
+    noteJoin binder rhs s = case rhs of
+      Ast.AstClosure update _ _ cargs _ _ _
+        | null cargs && update == "jumped-to" ->
+            let key = identKey (Ast.binderIdent binder)
+            in s { usJoins = Map.insertWith (+) key 1 (usJoins s) }
+      _ -> s
+    shadowBinder :: Ast.AstBinder -> UnitScan -> UnitScan
+    shadowBinder binder s =
+      let key = identKey (Ast.binderIdent binder)
+      in if isTracked key then markOther key s else s
+    shadowBind :: UnitScan -> Ast.AstBind -> UnitScan
+    shadowBind s (Ast.AstBind binder _) = shadowBinder binder s
+    foldArgs :: [Ast.AstArg] -> UnitScan -> UnitScan
+    foldArgs args s = foldl arg s args
+      where
+        arg s' (Ast.AstVar v) =
+          let key = identKey v
+          in if isTracked key then markOther key s' else s'
+        arg s' (Ast.AstLitArg _) = s'
+
+-- | Decide, per top-level plan, which value-typed parameters must
+-- ride 'TObject' because they only ever receive join continuations
+-- (see Note [Join continuations as parameters]). The first argument
+-- describes every top-level binding (plan key, parameter types,
+-- body); the second describes every lifted-local body with its
+-- enclosing top-level key. The marking is monotone, so iterating to
+-- stability terminates; a self-call passing its own parameter
+-- through is neutral, which grounds the common directly
+-- self-recursive shape without guessing.
+contParamMarks :: [(String, [(String, CilType)], Ast.AstExpr)]
+  -> [(String, String, Ast.AstExpr)]
+  -> Map.Map String (Set.Set String)
+contParamMarks tops locals = fixpoint Map.empty
+  where
+    topParams :: Map.Map String [(String, CilType)]
+    topParams = Map.fromList [(k, ps) | (k, ps, _) <- tops]
+    positions :: String -> Map.Map String Int
+    positions k = Map.fromList
+      (zip (map fst (Map.findWithDefault [] k topParams)) [0 :: Int ..])
+    scanned :: [(String, String, UnitScan)]
+    scanned =
+      [(k, k, scanUnit (Set.fromList (map fst ps)) k (map fst ps) b)
+      | (k, ps, b) <- tops] ++
+      [(lk, t, scanUnit Set.empty lk [] b) | (lk, t, b) <- locals]
+    scanOf :: Map.Map String UnitScan
+    scanOf = Map.fromList [(c, s) | (c, _, s) <- scanned]
+    topOf :: Map.Map String String
+    topOf = Map.fromList [(c, t) | (c, t, _) <- scanned]
+    joinsOf :: Map.Map String (Map.Map String Int)
+    joinsOf = Map.fromListWith (Map.unionWith (+))
+      [(c, usJoins s) | (c, _, s) <- scanned]
+    candidates :: String -> [String]
+    candidates k = case Map.lookup k topParams of
+      Just ps -> [p | (p, ty) <- ps, isValueType ty]
+      Nothing -> []
+    fixpoint :: Map.Map String (Set.Set String)
+      -> Map.Map String (Set.Set String)
+    fixpoint marks =
+      let marks' = Map.fromList
+            [(k, Set.fromList [p | p <- candidates k, keep k p marks])
+            | (k, _, _) <- tops]
+      in if marks' == marks then marks else fixpoint marks'
+    keep :: String -> String -> Map.Map String (Set.Set String) -> Bool
+    keep k p marks = case Map.lookup k scanOf of
+      Nothing -> False
+      Just u -> case Map.lookup p (usUses u) of
+        Just (ParamUse True False) -> sitesOk k p marks
+        _ -> False
+    sitesOk :: String -> String -> Map.Map String (Set.Set String) -> Bool
+    sitesOk k p marks =
+      all (siteOk k p marks) allSites
+      where
+        allSites = [(c, f, args)
+          | (c, s) <- Map.toList scanOf, (f, args) <- usCalls s]
+    siteOk :: String -> String -> Map.Map String (Set.Set String)
+      -> (String, String, [Ast.AstArg]) -> Bool
+    siteOk k p marks (caller, f, args)
+      | f /= k = True
+      | idx < 0 || idx >= length args = True
+      | otherwise = case args !! idx of
+          Ast.AstLitArg _ -> False
+          Ast.AstVar v ->
+            let vkey = identKey v
+            in selfPassthrough vkey || joinArg vkey || markedArg vkey
+      where
+        idx = Map.findWithDefault (-1) p (positions k)
+        -- A self-call passing its own parameter through preserves
+        -- whatever flows in, so it neither grounds nor vetoes.
+        selfPassthrough vkey = caller == k && vkey == p
+        joinArg vkey = case Map.lookup caller joinsOf of
+          Just jm -> Map.findWithDefault 0 vkey jm == 1
+          Nothing -> False
+        markedArg vkey = case Map.lookup caller topOf of
+          Just t -> Set.member vkey
+            (Map.findWithDefault Set.empty t marks)
+          Nothing -> False
+
+-- | Rewrite top-level plans with the continuation analysis: re-type
+-- marked parameters to 'TObject' and record them in 'bpCont'.
+applyContMarks :: [BindingPlan] -> [BindingPlan]
+applyContMarks plans = map rewrite plans
+  where
+    describe plan = case bpBind plan of
+      Ast.AstBind _ (Ast.AstClosure _ _ _ _ cbody _ _) ->
+        Just (planKey plan, bpParams plan, cbody)
+      _ -> Nothing
+    tops = [t | Just t <- map describe plans]
+    localBody plan lf = case lfBind lf of
+      Ast.AstBind _ (Ast.AstClosure _ _ _ _ cbody _ _) ->
+        [(lfKey lf, planKey plan, cbody)]
+      _ -> []
+    locals = concat
+      [localBody plan lf
+      | plan <- plans
+      , lf <- collectLocalFuns (planKey plan) (bpBind plan)]
+    marks = contParamMarks tops locals
+    rewrite plan = case Map.lookup (planKey plan) marks of
+      Just cs | not (Set.null cs) ->
+        plan { bpParams = retype (bpParams plan) cs, bpCont = cs }
+      _ -> plan { bpCont = Set.empty }
+    retype params cs =
+      [(n, if Set.member n cs then TObject else t) | (n, t) <- params]
 
 -- | Build the callee table every call site resolves against, with
 -- each entry's home code class: the map must cover every plan key
@@ -2641,6 +2937,7 @@ data LEnv = LEnv
   , leCons :: Map.Map String ConShape
   , leTycons :: Map.Map String [(Integer, String)]
   , leLenient :: Bool
+  , leContParams :: Set.Set String
   , leLocals :: Map.Map String LocalCallee
   , lePaps :: Map.Map String PapTarget
   , lePapStack :: [String]
@@ -3010,7 +3307,15 @@ lowerExpr expr = case expr of
               frees <- mapM loadFreeVar (lcFreeVars local)
               papForLocal key local frees
           | otherwise -> lowerDirectLocal env fun args local
-        Nothing -> do
+        Nothing
+          -- See Note [Join continuations as parameters]: a nullary
+          -- application of a continuation parameter dispatches through
+          -- 'PapApply0' instead of loading the parameter as an
+          -- integer. In-scope joins still direct-call above; this
+          -- covers continuations passed in from another scope.
+          | null args, Set.member key (leContParams env) ->
+              papApplyCont key
+          | otherwise -> do
           mLocal <- localRef key
           case mLocal of
             Just v | null args -> return v
@@ -5208,6 +5513,15 @@ emitApply k pap extras
         emitApply 1 pap [e0]
       emitApply (length rest) mid rest
 emitApply k (papTy, papCode) extras = do
+  -- See Note [Join continuations as parameters]: a statically
+  -- scalar (or void) function value is ill-typed IR -- a 'Pap'
+  -- position never holds an unboxed scalar. Boxing it and calling
+  -- the dispatch would die at runtime with 'InvalidCastException',
+  -- so every Pap-application producer refuses here instead.
+  case papTy of
+    TObject -> return ()
+    TClass _ -> return ()
+    _ -> throwL ("higher-order apply of scalar value: " ++ show papTy)
   papObj <- case coerceTo TObject (papTy, papCode) of
     Left err -> throwL err
     Right c -> return c
@@ -5394,6 +5708,20 @@ lowerHigherOrder _ fun args = do
       ++ Ast.identName fun)
   lowered <- mapM lowerArg args
   emitApply (length lowered) funVal lowered
+
+-- | Invoke a continuation parameter: the parameter must hold a 'Pap'
+-- object (see Note [Join continuations as parameters]), so a
+-- nullary application dispatches through 'PapApply0' and returns the
+-- boxed result for the surrounding unification to unbox. Anything
+-- else in the slot is a planning/lowering skew and fails closed.
+papApplyCont :: String -> Lower (CilType, [CilInstr])
+papApplyCont key = do
+  env <- askEnv
+  idx <- case Map.lookup key (leParams env) of
+    Just (i, TObject) -> return i
+    Just (i, TClass _) -> return i
+    _ -> throwL ("internal: continuation parameter missing: " ++ key)
+  emitApply 0 (TObject, [ILdArg idx]) []
 
 -- Note [Canonical Handles and Text IO]
 -- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
@@ -8853,8 +9181,8 @@ lowerPlan codeRef papHost table conMap tyconMap lenient ctx paps exts extVals pl
     mkEnv :: Map.Map String (Word32, CilType) -> Bool -> CilType
       -> Maybe Label -> LEnv
     mkEnv ptypes hasDepth ret loop = LEnv codeRef papHost table selfKey
-      hasDepth 0 ptypes True False conMap tyconMap lenient (lcxSigs ctx)
-      paps [] exts extVals ret loop
+      hasDepth 0 ptypes True False conMap tyconMap lenient (bpCont plan)
+      (lcxSigs ctx) paps [] exts extVals ret loop
 
 -- | Lower a depth-guarded worker plus its depth-0 wrapper. The guard
 -- throws 'BounceException' at the budget; direct self-tail calls in
@@ -8873,7 +9201,8 @@ lowerWorker codeRef papHost table conMap tyconMap lenient ctx paps exts extVals
       workerParams = params ++ [("depth", TInt32)]
       loopL = Label (bpEmitWorker plan ++ "$loop")
       env = LEnv codeRef papHost table selfKey True depthIdx ptypes
-        True (bpDirect plan) conMap tyconMap lenient (lcxSigs ctx) paps [] exts
+        True (bpDirect plan) conMap tyconMap lenient (bpCont plan)
+        (lcxSigs ctx) paps [] exts
         extVals (bpRet plan) (Just loopL)
   (lowered, methodLocals, stubs, used) <- execLower env (lowerExpr body)
   finalCode <- finishBody (bpRet plan) lowered

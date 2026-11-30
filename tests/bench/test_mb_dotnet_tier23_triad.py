@@ -60,6 +60,24 @@ in the MSTG census (link-lint stage); ``bernoulli`` needs the
 ``integerAbs``/``integerSignum`` entries the suite-extension triad
 reserves for its follow-up chain; ``$fEqThreadId``-style dictionary
 PAPs need dictionary support. Each stays loudly refused.
+
+Defect #4 (this slice): ``tier2/primes/default`` died at runtime with
+``System.InvalidCastException: Int64 -> GhcClr.Rts.Pap`` inside
+``main_$s$wgo$fiber``. The MstgOpt lambda-lift turns the isPrime loop
+into a top-level worker whose captured join continuations become
+``Int64`` parameters; the backend materialized those continuations as
+``Pap`` objects and coerced them with ``unbox.any Int64`` (plus
+``emitApply`` boxed scalar function values into ``PapApplyK``). The
+fix re-types join-continuation parameters to ``TObject`` by a
+structural use/call-site analysis (see Note [Join continuations as
+parameters] in ``JstgToCil.hs``) and dispatches their uses through
+``PapApply0``, while ``emitApply`` refuses scalar function values and
+the unsound ``TClass -> scalar`` coercions are removed. The triad
+below pins the guard, the Note, and the analysis in source
+(regression), drives a minimal unit-level IR case through ``lowerDoc``
+(negative: malformed shapes refuse closed; positive: valid unboxed-int
+worker, closure/``Pap``, and value-position ``Pap`` shapes lower), and
+keeps the live ``tier2/primes/default`` pairing as the execution leg.
 """
 
 from __future__ import annotations
@@ -86,6 +104,12 @@ HARNESS_DIR = ROOT / "benchmarks" / "harness"
 SUITE_DIR = ROOT / "benchmarks" / "suite"
 
 RUN_TIMEOUT = 600
+
+PROBE = ROOT / "tests" / "bench" / "fixtures" / "ClrPapScalarProbe.hs"
+CLRDIR = ROOT / "native-hs" / "clr"
+JSTGDIR = ROOT / "native-hs" / "jstg"
+
+_scalar_probe_cache: dict[str, str] | None = None
 
 
 def which(name: str) -> str | None:
@@ -182,6 +206,41 @@ def triad_cell(tier: str, benchmark: str, variant: str) -> dict:
                if c["benchmark"] == benchmark and c["variant"] == variant]
     assert matches, f"no such triad cell: {tier}/{benchmark}/{variant}"
     return matches[0]
+
+
+def run_scalar_probe() -> dict[str, str]:
+    """Compile and run the ``ClrPapScalarProbe`` unit-level IR fixture
+    (Note [Join continuations as parameters]). Returns the probe's
+    ``name: status`` lines. Cached per process; the probe is
+    self-checking (nonzero exit when any property fails, so a stale
+    lowerer fails here, not silently)."""
+    global _scalar_probe_cache
+    if _scalar_probe_cache is not None:
+        return _scalar_probe_cache
+    ghc = which("ghc")
+    if ghc is None:
+        raise unittest.SkipTest("ghc not on PATH: cannot build IR probe")
+    work = Path(tempfile.mkdtemp(prefix="clr-pap-scalar-probe-"))
+    exe = work / "probe"
+    build = subprocess.run(
+        [ghc, "--make", "-Wall", "-inative-hs/clr", "-inative-hs/jstg",
+         str(PROBE), "-outputdir", str(work / "obj"), "-o", str(exe)],
+        capture_output=True, text=True, timeout=300, cwd=ROOT)
+    if build.returncode != 0:
+        raise AssertionError(f"probe build failed:\n{build.stderr[-4000:]}")
+    proc = subprocess.run([str(exe)], capture_output=True, text=True,
+                          timeout=120)
+    if proc.returncode != 0:
+        raise AssertionError(
+            f"probe FAILED:\n{proc.stdout[-4000:]}\n{proc.stderr[-4000:]}")
+    parsed: dict[str, str] = {}
+    for line in proc.stdout.splitlines():
+        if ":" not in line:
+            continue
+        name, _, rest = line.partition(":")
+        parsed[name.strip()] = rest.strip()
+    _scalar_probe_cache = parsed
+    return parsed
 
 
 class SharedLiveWorkdir:
@@ -561,6 +620,91 @@ class NegativeRefusalTests(SharedLiveWorkdir, unittest.TestCase):
         self.assertNotEqual(
             proc.returncode, 0,
             msg="corrupt CLR assembly must not exit 0")
+
+    def test_scalar_pap_apply_refuses_closed(self) -> None:
+        """Negative (-) leg: an unboxed value in Pap position (scalar
+        worker over-applied so the call result flows into
+        ``PapApplyK``) refuses at compile time instead of crashing the
+        target with ``InvalidCastException``."""
+        parsed = run_scalar_probe()
+        refusal = parsed.get("overapply-scalar", "")
+        self.assertTrue(
+            refusal.startswith("refused:higher-order apply of scalar value"),
+            msg=f"over-applied scalar must refuse closed, got: {refusal!r}")
+
+    def test_joincont_miscompile_shape_absent(self) -> None:
+        """Negative (-) leg: lowering a join-continuation parameter
+        shape never emits ``INewObj`` immediately followed by
+        ``IUnboxAny`` (the exact miscompile that boxed a ``Pap`` and
+        unboxed it as ``Int64`` in ``main_$s$wgo$fiber``)."""
+        parsed = run_scalar_probe()
+        self.assertEqual(parsed.get("joincont-no-unbox-after-newobj"),
+                         "absent")
+
+
+class RegressionScalarPapApplyTests(unittest.TestCase):
+    """Regression leg for the ``tier2/primes/default``
+    ``InvalidCastException`` (``Int64`` vs ``GhcClr.Rts.Pap`` in
+    ``main_$s$wgo$fiber``). The probe's ``joincont`` legs reproduce
+    the reported failure shape pre-fix (a ``Pap`` built for the
+    continuation then unboxed as ``Int64``) and pass post-fix; the
+    source pins below fail without the guard, the Note, and the
+    continuation-parameter analysis."""
+
+    def test_emit_apply_guard_present(self) -> None:
+        """``emitApply`` refuses statically scalar function values."""
+        text = LOWERER.read_text()
+        self.assertIn("higher-order apply of scalar value", text)
+
+    def test_note_defined(self) -> None:
+        """Note [Join continuations as parameters] is defined and
+        referenced from the lowering sites it governs."""
+        text = LOWERER.read_text()
+        self.assertIn("Note [Join continuations as parameters]", text)
+        self.assertGreaterEqual(
+            text.count("See Note [Join continuations as parameters]"), 2)
+
+    def test_cont_param_analysis_present(self) -> None:
+        """The continuation-parameter analysis and its plumbing exist:
+        use/call-site fixpoint, plan field, environment threading, and
+        the ``PapApply0`` use-site dispatch."""
+        text = LOWERER.read_text()
+        for needle in ("contParamMarks", "bpCont", "leContParams",
+                       "papApplyCont", "applyContMarks"):
+            self.assertIn(needle, text)
+
+    def test_unsound_coercions_removed(self) -> None:
+        """No blind ``TClass -> scalar`` unbox arm remains: a reference
+        is never an unboxed scalar."""
+        text = LOWERER.read_text()
+        self.assertNotIn(
+            "(TClass _, TInt64) -> Right (code ++ [IUnboxAny TInt64])", text)
+        self.assertNotIn("(TClass _, TFloat64)", text)
+
+    def test_joincont_probe_shapes(self) -> None:
+        """The minimal unit-level IR case: a worker taking join
+        continuations as ``Int64`` parameters lowers with no
+        unbox-after-``newobj`` and dispatches the continuations
+        through ``PapApply0``."""
+        parsed = run_scalar_probe()
+        self.assertEqual(parsed.get("joincont-no-unbox-after-newobj"),
+                         "absent")
+        self.assertEqual(parsed.get("joincont-dispatch-via-papapply"),
+                         "present")
+
+
+class PositiveScalarPapProbeTests(unittest.TestCase):
+    """Positive (+) leg: valid unboxed-int worker calls, object
+    closure/``Pap`` dispatch, and defunctionalized value-position
+    ``Pap`` shapes lower cleanly (the compile half; the live
+    ``tier2/primes/default`` pairing in
+    ``PositiveTier23LiveTests`` covers execution)."""
+
+    def test_valid_shapes_lower(self) -> None:
+        parsed = run_scalar_probe()
+        self.assertEqual(parsed.get("saturated-int-worker"), "lowered")
+        self.assertEqual(parsed.get("higher-order-object-apply"), "lowered")
+        self.assertEqual(parsed.get("pap-value-lenient"), "lowered")
 
 
 if __name__ == "__main__":
