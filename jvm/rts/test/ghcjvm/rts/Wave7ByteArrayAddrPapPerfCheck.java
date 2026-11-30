@@ -642,9 +642,18 @@ public final class Wave7ByteArrayAddrPapPerfCheck {
             && sB.words()[1] == 22L && sA.fun() == sB.fun(),
         "sequential applies must capture their own arguments");
     sA.words()[1] = 999L;
+    // Flat shapes carry no backing array (arrayWordsOrNull is the shared
+    // empty singleton), so isolation is asserted on values: the sibling
+    // saturation keeps its own arguments and the prefixes still extend
+    // with exactly their captured argument.
+    long[] p1w = new long[p1.wordCount()];
+    p1.copyWordsInto(p1w, 0);
+    Object sC = p1.applyWord(23L);
     check("w7-pap-sat-isolated",
-        sB.words()[1] == 22L && p1.arrayWordsOrNull().length == 1 && p1.arrayWordsOrNull()[0] == 11L
-            && base.arrayWordsOrNull().length == 0,
+        sB.words()[0] == 11L && sB.words()[1] == 22L && p1w.length == 1 && p1w[0] == 11L
+            && base.wordCount() == 0 && base.arityLeft == 2
+            && sC instanceof Pap.Saturated sc
+            && sc.words()[0] == 11L && sc.words()[1] == 23L,
         "mutating one saturation must not touch siblings or prefixes");
     // Reference-lane saturation and void delivery.
     Info funR = funInfo("w7-r", 0, 2, 2);
@@ -679,15 +688,28 @@ public final class Wave7ByteArrayAddrPapPerfCheck {
     check("w7-pap-sharing",
         shared.arrayWordsOrNull() == sharedW && shared.arrayRefsOrNull() == sharedR && shared.argReps() == sharedA,
         "unsafeSharingEnv must adopt caller arrays");
-    // Adopting factory: validation intact, zero copies.
-    long[] aw = new long[] {3L};
-    Object[] ar = new Object[] {"r"};
-    byte[] aa = new byte[] {Abi.REP_INT, Abi.REP_REF};
+    // Adopting factory: validation intact, zero copies. Wide captures land
+    // in array-backed N storing the caller arrays by reference; lane-only
+    // captures land in the flat subclass (no backing array exists).
+    long[] aw = new long[] {3L, 4L, 5L};
+    Object[] ar = new Object[] {"r", "s"};
+    byte[] aa = new byte[] {Abi.REP_INT, Abi.REP_INT, Abi.REP_INT, Abi.REP_REF, Abi.REP_REF};
     Pap adopted = Pap.adopt(Pap.descriptor("w7/adopt"), funR, aw, ar, aa, 2);
     check("w7-pap-adopt-ident",
         adopted.arrayWordsOrNull() == aw && adopted.arrayRefsOrNull() == ar && adopted.argReps() == aa
-            && adopted.arityLeft == 2,
+            && adopted.arityLeft == 2 && adopted.wordCount() == 3 && adopted.refCount() == 2,
         "adopt must store caller arrays by reference");
+    Pap adoptedFlat = Pap.adopt(Pap.descriptor("w7/adopt-flat"), funR, new long[] {3L},
+        new Object[] {"r"}, new byte[] {Abi.REP_INT, Abi.REP_REF}, 2);
+    long[] afw = new long[adoptedFlat.wordCount()];
+    Object[] afr = new Object[adoptedFlat.refCount()];
+    adoptedFlat.copyWordsInto(afw, 0);
+    adoptedFlat.copyRefsInto(afr, 0);
+    check("w7-pap-adopt-flat",
+        adoptedFlat.arityLeft == 2 && afw.length == 1 && afw[0] == 3L && afr.length == 1
+            && afr[0].equals("r")
+            && Arrays.equals(adoptedFlat.argReps(), new byte[] {Abi.REP_INT, Abi.REP_REF}),
+        "lane-only adopt lands flat with exact lanes");
     final Pap badFun = adopted;
     expectThrows("w7-pap-adopt-badfun", IllegalArgumentException.class,
         () -> Pap.adopt(Pap.descriptor("w7/adopt"), badFun.fun, new long[0], new Object[0],
@@ -821,32 +843,49 @@ public final class Wave7ByteArrayAddrPapPerfCheck {
     Info fun4 = funInfo("w7-f4", 2, 2, 4);
     Pap pap4 = Pap.ofFunction(fun4);
     Fiber f = new Fiber(1_000_000L, 4096, false);
+    // Lane assertions read through the representation-agnostic accessors:
+    // lane-only undersaturations land flat (no backing array exists), so
+    // lane content is asserted on values, never on backing identity. The
+    // vacuous flat sharing conjuncts are dropped; w7-apply-src-intact pins
+    // source non-mutation.
     check("w7-apply-rr", Apply.applyRR(f, pap4, "a0", "a1") == Abi.RETURN, "RR undersat status");
     Pap rRR = (Pap) f.r[0];
+    Object[] rRRr = new Object[rRR.refCount()];
+    rRR.copyRefsInto(rRRr, 0);
     check("w7-apply-rr-pap",
-        rRR.arityLeft == 2 && rRR.arrayWordsOrNull() == pap4.arrayWordsOrNull() && rRR.arrayRefsOrNull().length == 2
-            && rRR.arrayRefsOrNull()[0].equals("a0") && rRR.arrayRefsOrNull()[1].equals("a1")
+        rRR.arityLeft == 2 && rRR.wordCount() == 0 && rRRr.length == 2
+            && rRRr[0].equals("a0") && rRRr[1].equals("a1")
             && Arrays.equals(rRR.argReps(), new byte[] {Abi.REP_REF, Abi.REP_REF}),
         "RR lanes and reps");
     check("w7-apply-rw", Apply.applyRW(f, pap4, "b0", 11L) == Abi.RETURN, "RW undersat status");
     Pap rRW = (Pap) f.r[0];
+    long[] rRWw = new long[rRW.wordCount()];
+    Object[] rRWr = new Object[rRW.refCount()];
+    rRW.copyWordsInto(rRWw, 0);
+    rRW.copyRefsInto(rRWr, 0);
     check("w7-apply-rw-pap",
-        rRW.arityLeft == 2 && rRW.arrayWordsOrNull().length == 1 && rRW.arrayWordsOrNull()[0] == 11L
-            && rRW.arrayRefsOrNull().length == 1 && rRW.arrayRefsOrNull()[0].equals("b0")
+        rRW.arityLeft == 2 && rRWw.length == 1 && rRWw[0] == 11L
+            && rRWr.length == 1 && rRWr[0].equals("b0")
             && Arrays.equals(rRW.argReps(), new byte[] {Abi.REP_REF, Abi.REP_INT}),
         "RW lanes and reps");
     check("w7-apply-wr", Apply.applyWR(f, pap4, 22L, "c1") == Abi.RETURN, "WR undersat status");
     Pap rWR = (Pap) f.r[0];
+    long[] rWRw = new long[rWR.wordCount()];
+    Object[] rWRr = new Object[rWR.refCount()];
+    rWR.copyWordsInto(rWRw, 0);
+    rWR.copyRefsInto(rWRr, 0);
     check("w7-apply-wr-pap",
-        rWR.arityLeft == 2 && rWR.arrayWordsOrNull().length == 1 && rWR.arrayWordsOrNull()[0] == 22L
-            && rWR.arrayRefsOrNull().length == 1 && rWR.arrayRefsOrNull()[0].equals("c1")
+        rWR.arityLeft == 2 && rWRw.length == 1 && rWRw[0] == 22L
+            && rWRr.length == 1 && rWRr[0].equals("c1")
             && Arrays.equals(rWR.argReps(), new byte[] {Abi.REP_INT, Abi.REP_REF}),
         "WR lanes and reps");
     check("w7-apply-ww", Apply.applyWW(f, pap4, 33L, 44L) == Abi.RETURN, "WW undersat status");
     Pap rWW = (Pap) f.r[0];
+    long[] rWWw = new long[rWW.wordCount()];
+    rWW.copyWordsInto(rWWw, 0);
     check("w7-apply-ww-pap",
-        rWW.arityLeft == 2 && rWW.arrayWordsOrNull().length == 2 && rWW.arrayWordsOrNull()[0] == 33L
-            && rWW.arrayWordsOrNull()[1] == 44L && rWW.arrayRefsOrNull() == pap4.arrayRefsOrNull()
+        rWW.arityLeft == 2 && rWWw.length == 2 && rWWw[0] == 33L
+            && rWWw[1] == 44L && rWW.refCount() == 0
             && Arrays.equals(rWW.argReps(), new byte[] {Abi.REP_INT, Abi.REP_INT}),
         "WW lanes and reps");
     check("w7-apply-src-intact",
@@ -906,8 +945,12 @@ public final class Wave7ByteArrayAddrPapPerfCheck {
         folded.arrayWordsOrNull() != pap6.arrayWordsOrNull() && folded.arrayRefsOrNull() != pap6.arrayRefsOrNull()
             && folded.argReps() != pap6.argReps(),
         "combineDrained must own fresh arrays");
+    // pap6 is a lane-only flat shape (no backing array); source integrity
+    // is asserted on values through the lane accessors.
+    long[] p6w = new long[pap6.wordCount()];
+    pap6.copyWordsInto(p6w, 0);
     check("w7-apply-drain-src",
-        pap6.arrayWordsOrNull().length == 1 && pap6.arrayWordsOrNull()[0] == 10L && pap6.arityLeft == 5,
+        p6w.length == 1 && p6w[0] == 10L && pap6.arityLeft == 5,
         "combineDrained must not mutate the source Pap");
   }
 
