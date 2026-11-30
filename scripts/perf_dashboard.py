@@ -8682,7 +8682,7 @@ _CARRYFORWARD_SHORT_LABELS: dict[str, str] = {
 
 #: Concise legend note rendered on every trendline SVG.
 _COVERAGE_LEGEND_NOTE = (
-    "\u25cf full suite (N=M) \u00b7 \u25cb / dashed = "
+    "\u25cf opacity = coverage N/M (100% solid \u2192 near-transparent 0%; "
     "partial coverage (N<M, geomean may skew)"
 )
 
@@ -8853,23 +8853,33 @@ def _is_full_coverage(coverage: tuple[int, int] | None) -> bool:
             and coverage[1] > 0 and coverage[0] == coverage[1])
 
 
+def _coverage_alpha(coverage: tuple[int, int] | None) -> float:
+    """Continuous opacity in [0.15, 1.00] proportional to N/M (full = 1.00)."""
+    if coverage is None or coverage[1] <= 0:
+        return 0.35
+    ratio = max(0.0, min(1.0, float(coverage[0]) / float(coverage[1])))
+    return round(0.15 + 0.85 * ratio, 2)
+
+
 def _coverage_marker_attrs(color: str,
                             coverage: tuple[int, int] | None) -> str:
-    """Circle fragment: solid iff full coverage, else hollow + data-partial."""
-    if _is_full_coverage(coverage):
-        return f'fill="{color}" data-partial="0"'
-    return (f'fill="var(--bg-card, #ffffff)" stroke="{color}" '
-            f'stroke-width="2.2" data-partial="1"')
+    """Circle fragment: continuous fill/stroke opacity weighted by N/M."""
+    alpha = _coverage_alpha(coverage)
+    partial = "0" if _is_full_coverage(coverage) else "1"
+    stroke_a = min(1.0, round(alpha + 0.15, 2))
+    return (f'fill="{color}" fill-opacity="{alpha:.2f}" '
+            f'stroke="{color}" stroke-opacity="{stroke_a:.2f}" '
+            f'stroke-width="1.2" data-partial="{partial}" '
+            f'data-coverage-alpha="{alpha:.2f}"')
 
 
 def _coverage_segment_attrs(color: str, cov_a: tuple[int, int] | None,
                             cov_b: tuple[int, int] | None,
                             width: int = 2) -> str:
-    """Segment fragment: solid only when BOTH endpoints are full-coverage."""
-    if _is_full_coverage(cov_a) and _is_full_coverage(cov_b):
-        return f'stroke="{color}" stroke-width="{width}"'
-    return (f'stroke="{color}" stroke-width="{width}" '
-            f'stroke-dasharray="5 3"')
+    """Segment fragment: opacity weighted by min(N_a/M_a, N_b/M_b)."""
+    alpha = min(_coverage_alpha(cov_a), _coverage_alpha(cov_b))
+    return (f'stroke="{color}" stroke-opacity="{alpha:.2f}" '
+            f'stroke-width="{width}"')
 
 
 def _partial_coverage_warning(coverage: tuple[int, int] | None) -> str:

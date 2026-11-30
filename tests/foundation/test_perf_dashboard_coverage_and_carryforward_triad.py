@@ -38,15 +38,17 @@ class PerfDashboardHonestyTriad(unittest.TestCase):
         """Positive (+): solid vs hollow markers, solid vs dashed segments, common-subset geomean."""
         full_m = pd._coverage_marker_attrs("#2563eb", (38, 38))
         part_m = pd._coverage_marker_attrs("#2563eb", (33, 39))
+        thin_m = pd._coverage_marker_attrs("#2563eb", (3, 42))
         self.assertIn('data-partial="0"', full_m)
-        self.assertIn('fill="#2563eb"', full_m)
+        self.assertIn('fill-opacity="1.00"', full_m)
         self.assertIn('data-partial="1"', part_m)
-        self.assertNotIn('fill="#2563eb"', part_m)
+        self.assertIn('fill-opacity="0.87"', part_m)
+        self.assertIn('fill-opacity="0.21"', thin_m)
 
-        solid_seg = pd._coverage_segment_attrs("#2563eb", (38, 38), (38, 38))
-        dash_seg = pd._coverage_segment_attrs("#2563eb", (38, 38), (33, 39))
-        self.assertNotIn("stroke-dasharray", solid_seg)
-        self.assertIn("stroke-dasharray", dash_seg)
+        full_seg = pd._coverage_segment_attrs("#2563eb", (38, 38), (38, 38))
+        part_seg = pd._coverage_segment_attrs("#2563eb", (38, 38), (3, 42))
+        self.assertIn('stroke-opacity="1.00"', full_seg)
+        self.assertIn('stroke-opacity="0.21"', part_seg)
 
         warn = pd._partial_coverage_warning((33, 39))
         self.assertIn("Partial coverage", warn)

@@ -1,6 +1,6 @@
 # GHC-JVM Project Dashboard
 
-HEAD `dfae3d31c` - master - Generated 2026-11-30 01:45 UTC.
+HEAD `59af34eb7` - master - Generated 2026-11-30 02:04 UTC.
 
 Sibling views: `perf-dashboard.html`, `estimation-dashboard.html`, `testsuite-pixel-normal.html`, `PERF-DASHBOARD.md`, `FLAG-SPRAWL-AUDIT.md`.
 
@@ -10,11 +10,11 @@ Sibling views: `perf-dashboard.html`, `estimation-dashboard.html`, `testsuite-pi
 - Upstream testsuite: 5,729/7,776 stock-passing (73.7%) on normal (-O0)
 - Ecosystem readiness: 0/71 pkgs PASS, 9/9 apps PASS (flagship 10/10 probes pass; stackage 408 cells PENDING)
 - TODO: 147 / 185 (79.5% [x]); flags: 126 permanent, 260 slated for retirement
-- Fleet: 112 commits / 24h; 26 worktrees tracked
+- Fleet: 114 commits / 24h; 30 worktrees tracked
 
 ## Commit Velocity (Hourly)
 
-Last 24h: 112 commits; 7d: 1070; 14d: 1426; 28d: 2000; 56d: 5520; Since 2026-08-20: 8,055 commits; peak 203/hr at 2026-09-21T20.
+Last 24h: 114 commits; 7d: 1076; 14d: 1432; 28d: 2006; 56d: 5526; Since 2026-08-20: 8,061 commits; peak 203/hr at 2026-09-21T20.
 
 
 ## Tracks (Engine % | Prod ghc and Corpus %)
@@ -114,6 +114,12 @@ Capacity and priority: P0 unblockers: 0 slices (0 IN_FLIGHT, 0 READY_PARALLEL); 
 
 ## Recent master Landings
 
+- `59af34eb7` 2026-11-30 11:03 [GEN] cockpit-live: Lane 84 archive full remote job logs (zstd/gzip, 7d TTL) + Show Full Log toggle
+- `d808c800a` 2026-11-30 11:02 [GEN] cockpit-live: Lane 82 add Live Agent Quotas strip via CodexBarCLI (PII-free)
+- `3deffc8f8` 2026-11-30 10:48 [PIXEL] testsuite-pixel batch82: adapter mega-cluster (O/backpack/module/unit/verbosity/codegen)
+- `3a72b19f2` 2026-11-30 10:55 [PERF] Batch 82 Slot 11E: fix three failing RTS verification checks (OptGc unwind, PostToOwner tail, Wave16 scalar attach) + triads
+- `89d7cf7c1` 2026-11-30 10:53 [PERF] perf-dashboard: Lane 83 carry forward latest canonical multibackend wave and mark partial N<M coverage
+- `5e0d27a33` 2026-11-30 10:48 [GEN] dashboard: lock background scroll in #jobLogModal and place tilted Gantt idle labels in top axis header
 - `dfae3d31c` 2026-11-30 10:33 [RTS] reports: re-render project-dashboard for Lane 81 queue log modal
 - `c3cc23756` 2026-11-30 10:31 [GEN] cockpit-live: Lane 81 bridge BUILDQUEUE.md dispatch to idle remote hosts and add GET /api/queue/log + #jobLogModal
 - `e314230a5` 2026-11-30 10:16 [RTS] reports(w44): ingest stock-optasm (5215 pass) and refresh all 6 dashboards
@@ -144,12 +150,6 @@ Capacity and priority: P0 unblockers: 0 slices (0 IN_FLIGHT, 0 READY_PARALLEL); 
 - `e109ee859` 2026-11-30 03:18 [PIXEL] testsuite runner: checkout-independent backlog provenance + -pgmL unlit companion
 - `6ae3eb029` 2026-11-30 03:18 [GEN] Batch 82 Slot 5C (ncg-aarch64): minimal MOVZ/MOVK immediate materialization + Slice 10 triad
 - `0fad19757` 2026-11-30 03:29 [PIXEL] build_testsuite_closure: unlink and skip docs already shipped in boot-archive/docs
-- `f144cce5e` 2026-11-30 02:42 [PERF] rem-p2-perf-sub2x: Integer unit/zero identity legs in BigNatOps cores
-- `b6f8c84c5` 2026-11-30 02:30 [MULTIBACKEND] wasmgc: pair dissolved-shape suite35 WASI drivers via outlined kernel + Int# bitwise rows
-- `ee1febedd` 2026-11-30 02:25 [GEN] stock runner + buildqueue presets: fix zero-Hadrian remote automation gaps
-- `cf549ab7c` 2026-11-30 01:38 [GEN] Fix test_note_crossref_hygiene failures: one Note def per file, wired See refs
-- `811b9aa16` 2026-11-30 01:24 [GEN] flagship-apps: close cardanoCryptoCheck fail-open with per-triple iohk-nix gate + triad
-- `39e0cbd43` 2026-11-30 00:57 [PERF] rem-p2-perf-sub2x: R3 folds manifest unboxed-tuple scrutinees + triad
 
 ## Dependency Graph
 
@@ -218,19 +218,19 @@ flowchart LR
     classDef doneC fill:#dcfce7,stroke:#16a34a,color:#166534
     classDef workC fill:#fef3c7,stroke:#d97706,color:#92400e
     class cas-declscc ccs-profiling pure-th zero-io-pkg-cas ghcd-daemon qual-consolidation jvm-performance flagship-probes done-core-jvm-rts done-resumable-irs done-llvm-bitcode-got done-direct-native-images done-artifact-abi done-host-vm-ffi done-perf-provenance-auditor done-transcript-archiver ncg-image-writer-depth pkgcas-v2-distributed doneC
-    class ccs-profiling closed-loop-remediation jvm-performance mstg-multibackend stackage-conformance testsuite-pixel workC
+    class ccs-profiling closed-loop-remediation ghcd-daemon jvm-performance mstg-multibackend pure-th stackage-conformance testsuite-pixel workC
 ```
 
 
 ## Estimated Timeline (Gantt)
 
-Est. makespan: 3.4h (done ~2026-11-30 05:06 UTC); total work: 9.3h; effective parallelism: 2.8x; model: 6 Local L/M, 1 Build Lock, 2 Remote -j8.
+Est. makespan: 3.4h (done ~2026-11-30 05:25 UTC); total work: 9.3h; effective parallelism: 2.8x; model: 6 Local L/M, 1 Build Lock, 2 Remote -j8.
 
 Estimate calibration: 0.70x median actual/est over 217 samples (MAE 21.2m); calibrated ETA ~2.3h.
 
 - toolchain-liblink-alpha1/alpha1-stable-ghc-ng-cutover: +0h00m -> +0h37m on BuildLock-1 [P1 H 37m (raw 60m · H 0.62x)]
-- mstg-multibackend/mb-dotnet: -1h42m -> +0h05m on Local-1 [P1 M 20m (raw 30m · M 0.67x)]
-- testsuite-pixel/pixel-triage: -0h44m -> +0h05m on Local-2 [P1 M 20m (raw 30m · M 0.67x)]
+- mstg-multibackend/mb-dotnet: -2h00m -> +0h05m on Local-1 [P1 M 20m (raw 30m · M 0.67x)]
+- testsuite-pixel/pixel-triage: +0h00m -> +0h20m on Local-2 [P1 M 20m (raw 30m · M 0.67x)]
 - closed-loop-remediation/rem-p2-perf-sub2x: +0h00m -> +0h27m on Local-3 [P2 M 27m (raw 40m · M 0.67x)]
 - closed-loop-remediation/rem-p3-pixel-clusters: +0h00m -> +0h23m on Local-4 [P2 M 23m (raw 35m · M 0.67x)]
 - flagship-apps/flagship:alex: +0h00m -> +0h30m on Local-5 [P1 M 30m (raw 45m · M 0.67x)]
@@ -247,6 +247,12 @@ Estimate calibration: 0.70x median actual/est over 217 samples (MAE 21.2m); cali
 
 ## Recent master Landings
 
+- `59af34eb7` 2026-11-30 11:03 [GEN] cockpit-live: Lane 84 archive full remote job logs (zstd/gzip, 7d TTL) + Show Full Log toggle
+- `d808c800a` 2026-11-30 11:02 [GEN] cockpit-live: Lane 82 add Live Agent Quotas strip via CodexBarCLI (PII-free)
+- `3deffc8f8` 2026-11-30 10:48 [PIXEL] testsuite-pixel batch82: adapter mega-cluster (O/backpack/module/unit/verbosity/codegen)
+- `3a72b19f2` 2026-11-30 10:55 [PERF] Batch 82 Slot 11E: fix three failing RTS verification checks (OptGc unwind, PostToOwner tail, Wave16 scalar attach) + triads
+- `89d7cf7c1` 2026-11-30 10:53 [PERF] perf-dashboard: Lane 83 carry forward latest canonical multibackend wave and mark partial N<M coverage
+- `5e0d27a33` 2026-11-30 10:48 [GEN] dashboard: lock background scroll in #jobLogModal and place tilted Gantt idle labels in top axis header
 - `dfae3d31c` 2026-11-30 10:33 [RTS] reports: re-render project-dashboard for Lane 81 queue log modal
 - `c3cc23756` 2026-11-30 10:31 [GEN] cockpit-live: Lane 81 bridge BUILDQUEUE.md dispatch to idle remote hosts and add GET /api/queue/log + #jobLogModal
 - `e314230a5` 2026-11-30 10:16 [RTS] reports(w44): ingest stock-optasm (5215 pass) and refresh all 6 dashboards
@@ -277,23 +283,16 @@ Estimate calibration: 0.70x median actual/est over 217 samples (MAE 21.2m); cali
 - `e109ee859` 2026-11-30 03:18 [PIXEL] testsuite runner: checkout-independent backlog provenance + -pgmL unlit companion
 - `6ae3eb029` 2026-11-30 03:18 [GEN] Batch 82 Slot 5C (ncg-aarch64): minimal MOVZ/MOVK immediate materialization + Slice 10 triad
 - `0fad19757` 2026-11-30 03:29 [PIXEL] build_testsuite_closure: unlink and skip docs already shipped in boot-archive/docs
-- `f144cce5e` 2026-11-30 02:42 [PERF] rem-p2-perf-sub2x: Integer unit/zero identity legs in BigNatOps cores
-- `b6f8c84c5` 2026-11-30 02:30 [MULTIBACKEND] wasmgc: pair dissolved-shape suite35 WASI drivers via outlined kernel + Int# bitwise rows
-- `ee1febedd` 2026-11-30 02:25 [GEN] stock runner + buildqueue presets: fix zero-Hadrian remote automation gaps
-- `cf549ab7c` 2026-11-30 01:38 [GEN] Fix test_note_crossref_hygiene failures: one Note def per file, wired See refs
-- `811b9aa16` 2026-11-30 01:24 [GEN] flagship-apps: close cardanoCryptoCheck fail-open with per-triple iohk-nix gate + triad
-- `39e0cbd43` 2026-11-30 00:57 [PERF] rem-p2-perf-sub2x: R3 folds manifest unboxed-tuple scrutinees + triad
 
 ## Remote Hosts
 
 - aarch64-darwin-1.lan: idle - reachable, queue idle
 - aarch64-darwin-3.lan: active - scripts/run_nofib.py --speed norm --ghc /nix/store/yvg3dxx4hl7dn6r0m4vxzvgdw80zngyi-ghc-jvm-native-oracle-9.14/bin/ghc -
-- aarch64-darwin-4.lan: active - scripts/run_native_vs_jvm_bench.py --tier all --mode warm --opt O1 --jvm both --compiler all --native-ghc /nix/store/yvg
+- aarch64-darwin-4.lan: idle - reachable, queue idle
 - aarch64-darwin-5.lan: idle - reachable, queue idle
 
 ## Remote Build Queue
 
-Running 2, queued 0, done 6, failed 14, cancelled 0.
-- job-0054: [P0] d4-w90g-suite35-warm-all-post8450 on aarch64-darwin-4.lan: running
+Running 1, queued 0, done 7, failed 13, cancelled 0.
 - job-0058: [P0] d3-w90e-nofib-norm-118-srcdeps on aarch64-darwin-3.lan: running
 
