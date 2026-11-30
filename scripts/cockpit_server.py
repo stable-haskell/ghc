@@ -858,32 +858,51 @@ def queue_partial_html(queue: dict) -> str:
     waiting = sorted(
         [r for r in queued if isinstance(r, dict)],
         key=lambda r: _QUEUE_PRI_RANK.get(str(r.get("priority", "P1")), 1))
+    def _fmt_elapsed_s(val: object) -> str:
+        try:
+            s = float(val)  # type: ignore[arg-type]
+        except (TypeError, ValueError):
+            return "n/a"
+        if s != s or s < 0:
+            return "n/a"
+        if s < 60:
+            return f"{int(s)}s"
+        if s < 3600:
+            return f"{int(s // 60)}m"
+        return f"{int(s // 3600)}h {int((s % 3600) // 60)}m"
+
+    def _short_host(host: object) -> str:
+        return re.sub(r"^aarch64-darwin-(\d+)\.lan$", r"mac-\1", str(host or ""))
+
     wrows: list[str] = []
     for row in waiting:
         pri = str(row.get("priority", "P1"))
         st = str(row.get("status", "queued"))
         cancel = (_queue_cancel_button(row.get("id"))
                   if st == "queued" and row.get("id") else "")
+        lbl = html.escape(str(row.get("label", "")))
+        host_raw = str(row.get("host", ""))
+        wait_s = html.escape(_fmt_elapsed_s(row.get("elapsed_s")))
+        if row.get("rc") is not None:
+            wait_s += " &middot; rc=" + html.escape(str(row.get("rc")))
         wrows.append(
             "<tr>"
             '<td><span class="pill %s">%s</span></td>'
-            '<td class="mono">%s</td>'
-            '<td class="mono">%s</td>'
-            '<td>%s%s</td>'
-            '<td class="mono">%s / %s</td></tr>'
+            '<td class="mono q-job" title="%s">%s</td>'
+            '<td class="mono" title="%s">%s</td>'
+            '<td class="q-status">%s%s</td>'
+            '<td class="mono">%s</td></tr>'
             % (pri_cls.get(pri, "slate"), html.escape(pri),
-               html.escape(str(row.get("label", ""))),
-               html.escape(str(row.get("host", ""))),
+               lbl, lbl,
+               html.escape(host_raw), html.escape(_short_host(host_raw)),
                _queue_status_cell(st, row.get("rc"), row), cancel,
-               html.escape(str(row.get("elapsed_s", "n/a"))),
-               "n/a" if row.get("rc") is None
-               else html.escape(str(row.get("rc")))))
+               wait_s))
     if not wrows:
         wrows.append('<tr><td colspan="5"><p class="k-sub">'
                      'No waiting builds</p></td></tr>')
     waiting_html = (
         "<table><thead><tr><th>Priority</th><th>Job</th><th>Host</th>"
-        "<th>Status</th><th>Elapsed / RC</th></tr></thead><tbody>"
+        "<th>Status</th><th>Wait</th></tr></thead><tbody>"
         + "".join(wrows) + "</tbody></table>")
     actives = [r for r in running if isinstance(r, dict)]
     arows: list[str] = []
@@ -891,15 +910,17 @@ def queue_partial_html(queue: dict) -> str:
         st = str(row.get("status", "running"))
         log_btn = (_queue_log_button(row.get("id"), row.get("remote_log"))
                    if row.get("id") else "")
+        lbl = html.escape(str(row.get("label", "")))
+        host_raw = str(row.get("host", ""))
         arows.append(
             "<tr>"
+            '<td class="mono q-job" title="%s">%s</td>'
+            '<td class="mono" title="%s"><span class="dot g"></span>%s</td>'
             '<td class="mono">%s</td>'
-            '<td class="mono"><span class="dot g"></span>%s</td>'
-            '<td class="mono">%s</td>'
-            '<td>%s%s</td></tr>'
-            % (html.escape(str(row.get("label", ""))),
-               html.escape(str(row.get("host", ""))),
-               html.escape(str(row.get("elapsed_s", "n/a"))),
+            '<td class="q-status">%s%s</td></tr>'
+            % (lbl, lbl,
+               html.escape(host_raw), html.escape(_short_host(host_raw)),
+               html.escape(_fmt_elapsed_s(row.get("elapsed_s"))),
                _queue_status_cell(st, row.get("rc"), row),
                log_btn + _queue_investigate_button(row)))
     if not arows:
@@ -915,15 +936,17 @@ def queue_partial_html(queue: dict) -> str:
         st = str(row.get("status", "done"))
         log_btn = (_queue_log_button(row.get("id"), row.get("remote_log"))
                    if row.get("id") else "")
+        lbl = html.escape(str(row.get("label", "")))
+        host_raw = str(row.get("host", ""))
         drows.append(
             "<tr>"
+            '<td class="mono q-job" title="%s">%s</td>'
+            '<td class="mono" title="%s">%s</td>'
             '<td class="mono">%s</td>'
-            '<td class="mono">%s</td>'
-            '<td class="mono">%s</td>'
-            '<td>%s%s</td></tr>'
-            % (html.escape(str(row.get("label", ""))),
-               html.escape(str(row.get("host", ""))),
-               html.escape(str(row.get("elapsed_s", "n/a"))),
+            '<td class="q-status">%s%s</td></tr>'
+            % (lbl, lbl,
+               html.escape(host_raw), html.escape(_short_host(host_raw)),
+               html.escape(_fmt_elapsed_s(row.get("elapsed_s"))),
                _queue_status_cell(st, row.get("rc"), row),
                log_btn + _queue_investigate_button(row)))
     if not drows:
