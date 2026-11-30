@@ -1,6 +1,6 @@
 # GHC-JVM Project Dashboard
 
-HEAD `a47f88b48` - master - Generated 2026-11-30 07:51 UTC.
+HEAD `7e729140c` - master - Generated 2026-11-30 07:54 UTC.
 
 Sibling views: `perf-dashboard.html`, `estimation-dashboard.html`, `testsuite-pixel-normal.html`, `PERF-DASHBOARD.md`, `FLAG-SPRAWL-AUDIT.md`.
 
@@ -10,11 +10,11 @@ Sibling views: `perf-dashboard.html`, `estimation-dashboard.html`, `testsuite-pi
 - Upstream testsuite: 5,729/7,776 stock-passing (73.7%) on normal (-O0)
 - Ecosystem readiness: 0/71 pkgs PASS, 0/9 apps PASS (flagship 10/10 probes pass; stackage 550 cells PENDING)
 - TODO: 147 / 186 (79.0% [x]); flags: 126 permanent, 260 slated for retirement
-- Fleet: 158 commits / 24h; 26 worktrees tracked
+- Fleet: 159 commits / 24h; 26 worktrees tracked
 
 ## Commit Velocity (Hourly)
 
-Last 24h: 158 commits; 7d: 1150; 14d: 1506; 28d: 2080; 56d: 5600; Since 2026-08-20: 8,135 commits; peak 203/hr at 2026-09-21T20.
+Last 24h: 159 commits; 7d: 1152; 14d: 1508; 28d: 2082; 56d: 5602; Since 2026-08-20: 8,137 commits; peak 203/hr at 2026-09-21T20.
 
 
 ## Tracks (Engine % | Prod ghc and Corpus %)
@@ -115,6 +115,8 @@ Capacity and priority: P0 unblockers: 0 slices (0 IN_FLIGHT, 0 READY_PARALLEL); 
 
 ## Recent master Landings
 
+- `7e729140c` 2026-11-30 16:52 [GEN] dashboard(queue): single-line truncated job titles with hover tooltip, nowrap host/status/wait, drop cryptic RC n/a
+- `7bfd375c6` 2026-11-30 16:49 [GEN] toolchain-liblink-alpha1: native zero-Python toolchain driver (alpha1-toolchain)
 - `a47f88b48` 2026-11-30 16:48 [GEN] test(quotas): isolate LKG_PATH in negative tests & align Antigravity label/windows
 - `32111809c` 2026-11-30 16:45 [GEN] fix(rca): extract full-log failure digest before tail so multi-test sweeps never blind Muse RCA
 - `61923764b` 2026-11-30 16:30 [GEN] toolchain-liblink-alpha1: native liblink static-archive linking (liblink.a)
@@ -149,8 +151,6 @@ Capacity and priority: P0 unblockers: 0 slices (0 IN_FLIGHT, 0 READY_PARALLEL); 
 - `035b53ec3` 2026-11-30 14:02 [CONSOLIDATION] module-envelope: remove redundant Data.List.foldl' import (-Werror)
 - `258bc974b` 2026-11-30 14:01 [GEN] flagship-dashboard: separate 0/72 full target PASS builds from 10/10 synthetic probes in KPI strip (INV-TEST-005)
 - `3f064346d` 2026-11-30 13:57 [GEN] controller-mcp: normalize markdown links and trailing ellipsis when matching TODO titles in _find_item
-- `65b05039b` 2026-11-30 13:35 [CAS/IR] module-envelope: cap join-inline occurrence counting so cascading joins refuse fast (P0 bounded-RSS)
-- `ad0705863` 2026-11-30 13:37 [STACKAGE] cockpit-live: fix buildqueue _supervise CLI order, reconcile 5s SSE remotes + reload mtimes, paused pill on darwin-1, and structured quota dropdown overlay
 
 ## Dependency Graph
 
@@ -225,12 +225,12 @@ flowchart LR
 
 ## Estimated Timeline (Gantt)
 
-Est. makespan: 3.4h (done ~2026-11-30 11:12 UTC); total work: 9.3h; effective parallelism: 2.8x; model: 6 Local L/M, 1 Build Lock, 2 Remote -j8.
+Est. makespan: 3.4h (done ~2026-11-30 11:15 UTC); total work: 9.3h; effective parallelism: 2.8x; model: 6 Local L/M, 1 Build Lock, 2 Remote -j8.
 
 Estimate calibration: 0.70x median actual/est over 217 samples (MAE 21.2m); calibrated ETA ~2.3h.
 
 - toolchain-liblink-alpha1/alpha1-stable-ghc-ng-cutover: +0h00m -> +0h37m on BuildLock-1 [P1 H 37m (raw 60m · H 0.62x)]
-- mstg-multibackend/mb-dotnet: -1h37m -> +0h05m on Local-1 [P1 M 20m (raw 30m · M 0.67x)]
+- mstg-multibackend/mb-dotnet: -1h40m -> +0h05m on Local-1 [P1 M 20m (raw 30m · M 0.67x)]
 - testsuite-pixel/pixel-triage: +0h00m -> +0h20m on Local-2 [P1 M 20m (raw 30m · M 0.67x)]
 - closed-loop-remediation/rem-p2-perf-sub2x: +0h00m -> +0h27m on Local-3 [P2 M 27m (raw 40m · M 0.67x)]
 - closed-loop-remediation/rem-p3-pixel-clusters: +0h00m -> +0h23m on Local-4 [P2 M 23m (raw 35m · M 0.67x)]
@@ -248,6 +248,8 @@ Estimate calibration: 0.70x median actual/est over 217 samples (MAE 21.2m); cali
 
 ## Recent master Landings
 
+- `7e729140c` 2026-11-30 16:52 [GEN] dashboard(queue): single-line truncated job titles with hover tooltip, nowrap host/status/wait, drop cryptic RC n/a
+- `7bfd375c6` 2026-11-30 16:49 [GEN] toolchain-liblink-alpha1: native zero-Python toolchain driver (alpha1-toolchain)
 - `a47f88b48` 2026-11-30 16:48 [GEN] test(quotas): isolate LKG_PATH in negative tests & align Antigravity label/windows
 - `32111809c` 2026-11-30 16:45 [GEN] fix(rca): extract full-log failure digest before tail so multi-test sweeps never blind Muse RCA
 - `61923764b` 2026-11-30 16:30 [GEN] toolchain-liblink-alpha1: native liblink static-archive linking (liblink.a)
@@ -282,19 +284,16 @@ Estimate calibration: 0.70x median actual/est over 217 samples (MAE 21.2m); cali
 - `035b53ec3` 2026-11-30 14:02 [CONSOLIDATION] module-envelope: remove redundant Data.List.foldl' import (-Werror)
 - `258bc974b` 2026-11-30 14:01 [GEN] flagship-dashboard: separate 0/72 full target PASS builds from 10/10 synthetic probes in KPI strip (INV-TEST-005)
 - `3f064346d` 2026-11-30 13:57 [GEN] controller-mcp: normalize markdown links and trailing ellipsis when matching TODO titles in _find_item
-- `65b05039b` 2026-11-30 13:35 [CAS/IR] module-envelope: cap join-inline occurrence counting so cascading joins refuse fast (P0 bounded-RSS)
-- `ad0705863` 2026-11-30 13:37 [STACKAGE] cockpit-live: fix buildqueue _supervise CLI order, reconcile 5s SSE remotes + reload mtimes, paused pill on darwin-1, and structured quota dropdown overlay
 
 ## Remote Hosts
 
 - aarch64-darwin-1.lan: idle - reachable, queue idle
-- aarch64-darwin-3.lan: active - -B /private/tmp/jvm-ghc-pixel/scripts/ghc_testsuite_compiler_adapter.py --config ghc_pkg= --config haddock=/nix/store/fd
+- aarch64-darwin-3.lan: idle - reachable, queue idle
 - aarch64-darwin-4.lan: active - scripts/run_native_vs_jvm_bench.py --tier all --mode warm --opt O1 --jvm both --compiler all --native-ghc /nix/store/yvg
 - aarch64-darwin-5.lan: idle - reachable, queue idle
 
 ## Remote Build Queue
 
-Running 2, queued 0, done 6, failed 14, cancelled 0.
+Running 1, queued 0, done 6, failed 14, cancelled 0.
 - job-0089: [P0] d4-w92a-warm-all-post-afcca3bcb on aarch64-darwin-4.lan: running
-- job-0100: [P1] d3-w92j-temurin-jar-normal on aarch64-darwin-3.lan: running
 

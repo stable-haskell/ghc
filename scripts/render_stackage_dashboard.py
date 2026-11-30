@@ -77,6 +77,63 @@ except ImportError:  # direct ``scripts/`` execution puts helpers on sys.path
         variant_dicts as _variant_dicts,
     )
 
+def _fallback_diff_verdict(cell: dict, oracle_cell: dict | None) -> str:
+    """Honest local differential verdict when the runner is unimportable.
+
+    Never fabricates ``MATCH``: executed cells with fresh suites on both
+    sides compare pass tallies and stdout hashes, everything else stays
+    ``PENDING``/``UNRUN``/``ORACLE_FAIL`` (INV-TEST-002).
+    """
+    if oracle_cell is None:
+        return "ORACLE_FAIL"
+    if cell.get("status") not in ("PASS", "FAIL"):
+        return "UNRUN"
+    if oracle_cell.get("status") not in ("PASS", "FAIL"):
+        return "ORACLE_FAIL"
+    mine = _fresh_suites(cell)
+    theirs = _fresh_suites(oracle_cell)
+    if not mine or not theirs:
+        return "PENDING"
+    my_pass = sum(1 for s in mine if str(s.get("status")).upper() == "PASS")
+    or_pass = sum(1 for s in theirs
+                  if str(s.get("status")).upper() == "PASS")
+    if (my_pass, len(mine)) != (or_pass, len(theirs)):
+        return "DIVERGED"
+    my_out = "".join(str(s.get("stdout", "")) for s in mine)
+    or_out = "".join(str(s.get("stdout", "")) for s in theirs)
+    if (hashlib.sha256(my_out.encode()).hexdigest()
+            != hashlib.sha256(or_out.encode()).hexdigest()):
+        return "DIVERGED"
+    return "MATCH"
+
+
+try:
+    from scripts.run_stackage_matrix import (  # noqa: F401
+        LAYER_ORDER as _LAYER_ORDER,
+        STACKAGE_LAYERS as _STACKAGE_LAYERS,
+        diff_vs_stock_for_cell as _diff_vs_stock_for_cell,
+    )
+except ImportError:  # direct ``scripts/`` execution puts helpers on sys.path
+    try:
+        from run_stackage_matrix import (  # type: ignore[no-redef]
+            LAYER_ORDER as _LAYER_ORDER,
+            STACKAGE_LAYERS as _STACKAGE_LAYERS,
+            diff_vs_stock_for_cell as _diff_vs_stock_for_cell,
+        )
+    except ImportError:
+        _LAYER_ORDER = ("L0", "L1", "L2", "L3")
+        _STACKAGE_LAYERS = {
+            "L0": {"label": "L0 · Core Backbone", "target_count": 71,
+                   "description": "Core backbone (PR/daily smoke gate)"},
+            "L1": {"label": "L1 · App Closure", "target_count": 300,
+                   "description": "Flagship app closure + top Hackage libs"},
+            "L2": {"label": "L2 · Mid-Tier", "target_count": 1000,
+                   "description": "Web, crypto, networking, database, math"},
+            "L3": {"label": "L3 · Full Stackage", "target_count": 3500,
+                   "description": "Full Nightly 9.14 snapshot sweep"},
+        }
+        _diff_vs_stock_for_cell = _fallback_diff_verdict
+
 try:
     from scripts.check_dashboard_js import (
         lint_html_js as _lint_html_js,
@@ -121,6 +178,21 @@ ORACLE_KEY = "stock"
 VARIANT_ORDER: tuple[str, ...] = tuple(_VARIANT_ORDER)
 _VARIANT_META: dict[str, dict[str, str]] = {
     v["key"]: v for v in _variant_dicts() if isinstance(v, dict)}
+
+#: Lane-92 layer model re-exported from the matrix runner (single source).
+LAYER_ORDER: tuple[str, ...] = tuple(_LAYER_ORDER)
+STACKAGE_LAYERS: dict[str, dict[str, object]] = dict(_STACKAGE_LAYERS)
+
+
+def _layer_of(pkg: dict) -> str:
+    raw = pkg.get("layer")
+    if isinstance(raw, str) and raw.strip() in STACKAGE_LAYERS:
+        return raw.strip()
+    return "L0"
+
+
+def _fmt_count(n: int) -> str:
+    return f"{n:,}"
 
 CELL_CLASSES = {
     "PASS": "green",
@@ -246,12 +318,16 @@ def _normalize_cell(pkg: dict, variant: str, raw: object) -> dict:
     never zeros-as-data and never invented samples.
     """
     meta = _VARIANT_META.get(variant, {})
+    layer = _layer_of(pkg)
+    if isinstance(raw, dict) and str(raw.get("layer", "")) in STACKAGE_LAYERS:
+        layer = str(raw["layer"])
     base = {
         "package": pkg["name"],
         "version": pkg.get("version", "unknown"),
         "variant": variant,
         "wave": pkg.get("wave", 0),
         "profile": pkg.get("profile", "unknown"),
+        "layer": layer,
         "label": meta.get("label", variant),
         "short_label": meta.get("short_label", variant),
         "description": meta.get("description", ""),
@@ -276,6 +352,16 @@ def _normalize_cell(pkg: dict, variant: str, raw: object) -> dict:
         artifact_bytes=None,
         meta={},
         note="No recorded run for this (package, variant) cell yet.",
+        # Lane-92 differential smoke-test fields (INV-TEST-002: unrun
+        # cells stay UNRUN/PENDING, never fabricated MATCH).
+        compile_wall_s=None,
+        compile_cpu_s=None,
+        compile_peak_rss_mb=None,
+        test_suite_rc=None,
+        test_suite_passed=0,
+        test_suite_failed=0,
+        test_suite_stdout_sha256=None,
+        diff_vs_stock="UNRUN",
     )
     if not isinstance(raw, dict):
         return pending
@@ -348,6 +434,24 @@ def _normalize_cell(pkg: dict, variant: str, raw: object) -> dict:
         raw.get("test_telemetry"), dict) else {}
     test_wall = _finite_nonneg(test_tel.get("wall_seconds"))
     note = raw.get("note")
+    # Lane-92: preserve recorded compile/differential fields; derive honest
+    # fallbacks from executed telemetry when the record predates the lane.
+    compile_wall = _finite_nonneg(raw.get("compile_wall_s"))
+    if compile_wall is None:
+        compile_wall = wall
+    compile_rss = _finite_nonneg(raw.get("compile_peak_rss_mb"))
+    if compile_rss is None:
+        compile_rss = rss
+    compile_cpu = _finite_nonneg(raw.get("compile_cpu_s"))
+    if compile_cpu is None and wall is not None and avg is not None:
+        compile_cpu = wall * avg / 100.0
+    fresh = [s for s in suites
+             if isinstance(s, dict) and not _is_legacy_suite(s)
+             and str(s.get("status", "")).upper() in ("PASS", "FAIL")]
+    rc_raw = raw.get("test_suite_rc")
+    diff_raw = raw.get("diff_vs_stock")
+    diff = (diff_raw if diff_raw in ("MATCH", "DIVERGED", "ORACLE_FAIL",
+                                    "PENDING", "UNRUN") else "PENDING")
     return dict(
         base, status=status, status_class=CELL_CLASSES[status],
         exit_code=raw.get("exit_code"),
@@ -369,6 +473,22 @@ def _normalize_cell(pkg: dict, variant: str, raw: object) -> dict:
                         and artifact_bytes >= 0 else None),
         meta=(raw.get("meta") if isinstance(raw.get("meta"), dict) else {}),
         note=(note if isinstance(note, str) else ""),
+        compile_wall_s=compile_wall,
+        compile_cpu_s=compile_cpu,
+        compile_peak_rss_mb=compile_rss,
+        test_suite_rc=(rc_raw if isinstance(rc_raw, int) else
+                       (fresh[-1].get("exit_code")
+                        if fresh and isinstance(
+                            fresh[-1].get("exit_code"), int) else None)),
+        test_suite_passed=sum(1 for s in fresh
+                              if str(s.get("status")).upper() == "PASS"),
+        test_suite_failed=sum(1 for s in fresh
+                              if str(s.get("status")).upper() == "FAIL"),
+        test_suite_stdout_sha256=(
+            raw.get("test_suite_stdout_sha256")
+            if isinstance(raw.get("test_suite_stdout_sha256"), str)
+            else None),
+        diff_vs_stock=diff,
     )
 
 
@@ -456,6 +576,28 @@ def collect_packages(repo: Path, matrix_doc: dict | None,
                  for key in VARIANT_ORDER]
         by_variant = {c["variant"]: c for c in cells}
         oracle = by_variant[ORACLE_KEY]
+        # Lane-92 differential verdicts vs the stock oracle cell, computed
+        # from the normalized fresh suites (INV-TEST-002: unexecuted cells
+        # stay UNRUN, never fabricated MATCH).
+        for cell in cells:
+            if cell["status"] in ("PASS", "FAIL"):
+                verdict = _diff_vs_stock_for_cell(cell, oracle)
+                cell["diff_vs_stock"] = (
+                    verdict if verdict in (
+                        "MATCH", "DIVERGED", "ORACLE_FAIL", "PENDING",
+                        "UNRUN") else "PENDING")
+                if cell["variant"] == ORACLE_KEY and cell["status"] in (
+                        "PASS", "FAIL"):
+                    fresh_here = _fresh_suites(cell)
+                    cell["diff_vs_stock"] = (
+                        "MATCH" if fresh_here else "PENDING")
+            else:
+                cell["diff_vs_stock"] = "UNRUN"
+            fresh = _fresh_suites(cell)
+            cell["test_suite_passed"] = sum(
+                1 for s in fresh if str(s.get("status")).upper() == "PASS")
+            cell["test_suite_failed"] = sum(
+                1 for s in fresh if str(s.get("status")).upper() == "FAIL")
         comparisons = {c["variant"]: compare_cells(oracle, c) for c in cells}
         legacy_suites = [
             {"name": str(s.get("suite", s.get("name", "unknown"))),
@@ -469,6 +611,7 @@ def collect_packages(repo: Path, matrix_doc: dict | None,
             "wave": pkg.get("wave", 0)
             if isinstance(pkg.get("wave"), int) else 0,
             "profile": str(pkg.get("profile", "unknown")),
+            "layer": _layer_of(pkg),
             "legacy_build": str(pkg.get("buildStatus", "unknown")),
             "legacy_suites": legacy_suites,
             "cells": cells,
@@ -520,6 +663,32 @@ def summarize(records: list[dict]) -> dict:
             "bytes_ratio": _ratio(float(total_bytes), float(stock_bytes))
             if stock_bytes else None,
         }
+    layers: dict[str, dict] = {}
+    for layer_key in LAYER_ORDER:
+        info = STACKAGE_LAYERS[layer_key]
+        layer_recs = [r for r in records if r.get("layer", "L0") == layer_key]
+        layer_cells = [c for r in layer_recs for c in r["cells"]]
+        diff_counts = {"MATCH": 0, "DIVERGED": 0, "ORACLE_FAIL": 0,
+                       "PENDING": 0, "UNRUN": 0}
+        for c in layer_cells:
+            diff_counts[c.get("diff_vs_stock", "UNRUN")] = diff_counts.get(
+                c.get("diff_vs_stock", "UNRUN"), 0) + 1
+        telemetry_cells = sum(
+            1 for c in layer_cells if c.get("compile_wall_s") is not None
+            or c.get("wall_seconds") is not None)
+        layers[layer_key] = {
+            "label": str(info.get("label", layer_key)),
+            "description": str(info.get("description", "")),
+            "target_count": int(info.get("target_count", 0)),
+            "cataloged_count": len(layer_recs),
+            "cells_total": len(layer_cells),
+            "cells_passed": sum(1 for c in layer_cells
+                                if c.get("status") == "PASS"),
+            "telemetry_cells": telemetry_cells,
+            "diff_match_count": diff_counts.get("MATCH", 0),
+            "diff_diverged_count": diff_counts.get("DIVERGED", 0),
+            "diff_counts": diff_counts,
+        }
     return {
         "packages_total": len(records),
         "cells_total": len(cells),
@@ -530,6 +699,7 @@ def summarize(records: list[dict]) -> dict:
         "cells_missing_sdist": sum(1 for c in cells
                                    if c["status"] == "MISSING_SDIST"),
         "by_variant": by_variant,
+        "layers": layers,
     }
 
 
@@ -664,6 +834,13 @@ def _ratio_text(value: float | None) -> str:
     return f"{value:.2f}x"
 
 
+def _layer_md_label(summary: dict, key: str) -> str:
+    layers = summary.get("layers", {})
+    info = layers.get(key, {})
+    label = str(info.get("label", STACKAGE_LAYERS[key].get("label", key)))
+    return label.replace("|", "/")
+
+
 def _cell_anchor(pkg_name: str, variant: str) -> str:
     slug = re.sub(r"[^a-zA-Z0-9]+", "-", pkg_name).strip("-")
     return f"pkg-{slug}--{variant}"
@@ -686,6 +863,70 @@ def render_kpi_strip(summary: dict) -> str:
         f'<div class="l">{_esc(label)}</div></div>'
         for v, label in cards
     ) + "</div>"
+
+
+def _layer_queue_state(cataloged: int, target: int) -> str:
+    if target <= 0:
+        return "queued"
+    if cataloged >= target:
+        return "cataloged"
+    if cataloged > 0:
+        return "in progress"
+    return "queued"
+
+
+def render_layer_ladder(summary: dict) -> str:
+    """Lane-92 Layer Ladder strip (L0 -> L1 -> L2 -> L3).
+
+    Shows per-layer package counts (cataloged vs target), compile
+    telemetry coverage (wall/CPU/peak RSS vs stock), and differential
+    ``cabal test`` parity (MATCH / DIVERGED / PENDING).
+    """
+    layers = summary.get("layers", {})
+    rows = []
+    for key in LAYER_ORDER:
+        info = layers.get(key, {})
+        label = str(info.get("label", STACKAGE_LAYERS[key].get(
+            "label", key)))
+        target = int(info.get("target_count",
+                              STACKAGE_LAYERS[key].get("target_count", 0)))
+        cataloged = int(info.get("cataloged_count", 0))
+        tele = int(info.get("telemetry_cells", 0))
+        cells_total = int(info.get("cells_total", 0))
+        diff = info.get("diff_counts", {})
+        match = int(info.get("diff_match_count",
+                             diff.get("MATCH", 0) if isinstance(
+                                 diff, dict) else 0))
+        diverged = int(info.get("diff_diverged_count",
+                                diff.get("DIVERGED", 0) if isinstance(
+                                    diff, dict) else 0))
+        pending = (int(diff.get("PENDING", 0)) + int(diff.get("UNRUN", 0))
+                   if isinstance(diff, dict) else cells_total - match)
+        state = _layer_queue_state(cataloged, target)
+        rows.append(
+            "<tr>"
+            f"<td><span class=\"pill blue\">{_esc(key)}</span></td>"
+            f"<td>{_esc(label)}</td>"
+            f"<td>{_fmt_count(cataloged)}/{_fmt_count(target)} "
+            f"{_esc(state)}</td>"
+            f"<td>{_fmt_count(tele)}/{_fmt_count(cells_total)} cells</td>"
+            f"<td>{_fmt_count(match)} MATCH / "
+            f"{_fmt_count(diverged)} DIVERGED / "
+            f"{_fmt_count(pending)} PENDING</td>"
+            "</tr>"
+        )
+    return (
+        '<div class="card matrix-wrap"><table class="grid" id="layerLadder">'
+        "<thead><tr><th>Layer</th><th>Scope</th><th>Packages</th>"
+        "<th>Compile telemetry (wall/CPU/peak RSS vs stock)</th>"
+        "<th>Differential cabal test parity</th></tr></thead>"
+        "<tbody>" + "".join(rows) + "</tbody></table></div>"
+        "<p class=\"notice\">L0 is the 71-package core backbone "
+        "(PR/daily smoke gate); L1-L3 scale transparently to the full "
+        "Stackage Nightly 9.14 snapshot. Telemetry and parity count "
+        "executed (package, variant) cells only; unrun cells stay honestly "
+        "PENDING with empty samples.</p>"
+    )
 
 
 def render_variant_rollup(summary: dict) -> str:
@@ -747,10 +988,15 @@ def _row_flags(rec: dict) -> tuple[bool, bool, bool]:
 def render_matrix(records: list[dict]) -> str:
     waves = sorted({r["wave"] for r in records})
     profiles = sorted({r["profile"] for r in records})
+    present_layers = [k for k in LAYER_ORDER
+                      if any(r.get("layer", "L0") == k for r in records)]
     wave_opts = ('<option value="">All waves</option>' + "".join(
         f'<option value="{w}">wave {w}</option>' for w in waves))
     prof_opts = ('<option value="">All profiles</option>' + "".join(
         f'<option value="{_esc(p)}">{_esc(p)}</option>' for p in profiles))
+    layer_opts = ('<option value="">All layers</option>' + "".join(
+        f'<option value="{_esc(k)}">{_esc(k)}</option>'
+        for k in present_layers))
     header_cells = "".join(
         f"<th><span title=\"{_esc(_VARIANT_META[key]['description'])}\">"
         f"{_esc(_VARIANT_META[key]['short_label'])}</span></th>"
@@ -783,16 +1029,19 @@ def render_matrix(records: list[dict]) -> str:
                 f"<span class=\"cell-delta\">{_esc(delta)}</span></a></td>"
             )
         sort_key = f"{rec['wave']:02d}-{rec['name']}"
+        layer = rec.get("layer", "L0")
         rows.append(
             f"<tr data-wave=\"{rec['wave']}\" "
             f"data-profile=\"{_esc(rec['profile'])}\" "
+            f"data-layer=\"{_esc(layer)}\" "
             f"data-diff=\"{int(has_diff)}\" "
             f"data-failure=\"{int(has_failure)}\" "
             f"data-built=\"{int(has_built)}\" "
             f"data-name=\"{_esc(rec['name'].lower())}\" "
             f"data-sort=\"{_esc(sort_key)}\">"
             f"<td><strong>{_esc(rec['name'])}</strong> "
-            f"{_esc(rec['version'])}<br>"
+            f"{_esc(rec['version'])} "
+            f"<span class=\"pill blue\">{_esc(layer)}</span><br>"
             f"<span class=\"notice\">wave {rec['wave']} · "
             f"{_esc(rec['profile'])} · legacy: "
             f"{_esc(rec['legacy_build'][:60])}</span></td>"
@@ -804,6 +1053,8 @@ def render_matrix(records: list[dict]) -> str:
         f'<select id="fWave">{wave_opts}</select></div>'
         '<div><label for="fProfile">Profile</label>'
         f'<select id="fProfile">{prof_opts}</select></div>'
+        '<div><label for="fLayer">Layer</label>'
+        f'<select id="fLayer">{layer_opts}</select></div>'
         '<div><label for="fStatus">Status</label><select id="fStatus">'
         '<option value="">All</option>'
         '<option value="diff">Diff vs Stock</option>'
@@ -973,10 +1224,12 @@ document.querySelectorAll("a.cell-link").forEach(function(a){
 function applyFilters(){
   var w=document.getElementById("fWave");
   var p=document.getElementById("fProfile");
+  var ly=document.getElementById("fLayer");
   var s=document.getElementById("fStatus");
   var q=document.getElementById("fSearch");
   var sort=document.getElementById("fSort");
-  var wv=w?w.value:"", pf=p?p.value:"", st=s?s.value:"",
+  var wv=w?w.value:"", pf=p?p.value:"", lv=ly?ly.value:"",
+      st=s?s.value:"",
       qv=(q?q.value:"").toLowerCase(), mode=sort?sort.value:"wave";
   var tb=document.querySelector("#matrixTable tbody");
   if(!tb){return;}
@@ -985,6 +1238,7 @@ function applyFilters(){
     var ok=true;
     if(wv&&r.getAttribute("data-wave")!==wv){ok=false;}
     if(pf&&r.getAttribute("data-profile")!==pf){ok=false;}
+    if(lv&&r.getAttribute("data-layer")!==lv){ok=false;}
     if(st==="diff"&&r.getAttribute("data-diff")!=="1"){ok=false;}
     if(st==="failures"&&r.getAttribute("data-failure")!=="1"){ok=false;}
     if(st==="built"&&r.getAttribute("data-built")!=="1"){ok=false;}
@@ -1000,7 +1254,7 @@ function applyFilters(){
   });
   rows.forEach(function(r){tb.appendChild(r);});
 }
-["fWave","fProfile","fStatus","fSort"].forEach(function(id){
+["fWave","fProfile","fLayer","fStatus","fSort"].forEach(function(id){
   var el=document.getElementById(id);
   if(el){el.addEventListener("change",applyFilters);}
 });
@@ -1202,6 +1456,7 @@ def render_dossiers(records: list[dict]) -> str:
                       if c["variant"] == ORACLE_KEY)
         head = (
             f"<h3>{_esc(rec['name'])} {_esc(rec['version'])} "
+            f"<span class=\"pill blue\">{_esc(rec.get('layer', 'L0'))}</span> "
             f"<span class=\"meta\">wave {rec['wave']} · "
             f"{_esc(rec['profile'])}</span></h3>"
             f"{_legacy_block(rec)}"
@@ -1297,9 +1552,10 @@ def render_html(generated: str, records: list[dict], summary: dict) -> str:
         '<header class="topbar cockpit-header"><div>'
         "<h1>Stackage 9.14 Matrix</h1>"
         '<p class="sub">Package x variant build matrix, oracle comparison '
-        "ratios, and per-cell telemetry dossiers for the 71-package "
-        f"Stackage 9.14 smoke set across all {len(VARIANT_ORDER)} canonical compiler/runtime "
-        "variants (stock is the ground-truth oracle)</p>"
+        "ratios, and per-cell telemetry dossiers for the L0 71-package "
+        f"Stackage 9.14 core backbone across all {len(VARIANT_ORDER)} canonical compiler/runtime "
+        "variants (stock is the ground-truth oracle; ladder: "
+        "L1: 300, L2: 1k, L3: 3.5k+ full)</p>"
         f"<p class=\"meta\">Generated {_esc(generated)} &middot; "
         f"source: {_esc(str(MATRIX_REL))} + {_esc(str(CONFORMANCE_REL))}"
         "</p></div></header>")
@@ -1316,12 +1572,15 @@ def render_html(generated: str, records: list[dict], summary: dict) -> str:
         '<section><h2>Executive KPIs <span class="side">recomputed from '
         "recorded matrix runs; unmeasured cells stay PENDING</span></h2>"
         f"{render_kpi_strip(summary)}</section>"
+        '<section><h2>Layer Ladder <span class="side">L0 core backbone '
+        "scales to the full Stackage snapshot at L3</span></h2>"
+        f"{render_layer_ladder(summary)}</section>"
         f'<section><h2>Variant Rollup <span class="side">rows: {len(VARIANT_ORDER)} canonical '
         "variants (stock highlighted as oracle baseline)</span></h2>"
         f"{render_variant_rollup(summary)}</section>"
         '<section><h2>Package x Variant Matrix <span class="side">'
-        "filter by wave, profile, status; sort by wave or name; click a "
-        "cell for its dossier</span></h2>"
+        "filter by wave, profile, layer, status; sort by wave or name; "
+        "click a cell for its dossier</span></h2>"
         f"{render_matrix(records)}</section>"
         '<section><h2>Per-Package Dossiers <span class="side">'
         "expandable panels: variant tabs, side-by-side vs stock, "
@@ -1350,17 +1609,26 @@ def render_snapshot(generated: str, records: list[dict],
         "source": {"matrix_runs": str(MATRIX_REL),
                    "conformance": str(CONFORMANCE_REL)},
         "summary": summary,
+        "layers": {key: {
+            "label": str(STACKAGE_LAYERS[key].get("label", key)),
+            "description": str(STACKAGE_LAYERS[key].get("description", "")),
+            "target_count": int(
+                STACKAGE_LAYERS[key].get("target_count", 0)),
+            **summary.get("layers", {}).get(key, {}),
+        } for key in LAYER_ORDER},
         "variants": _variant_dicts(),
         "packages": [
             {
                 "name": r["name"], "version": r["version"],
                 "wave": r["wave"], "profile": r["profile"],
+                "layer": r.get("layer", "L0"),
                 "legacy_build": r["legacy_build"],
                 "legacy_suites": r["legacy_suites"],
                 "cells": [
                     {
                         "variant": c["variant"],
                         "status": c["status"],
+                        "layer": c.get("layer", r.get("layer", "L0")),
                         "exit_code": c["exit_code"],
                         "timed_out": c["timed_out"],
                         "wall_seconds": c["wall_seconds"],
@@ -1375,6 +1643,18 @@ def render_snapshot(generated: str, records: list[dict],
                         "build": c["build"],
                         "suites": c["suites"],
                         "note": c["note"],
+                        "compile_wall_s": c.get("compile_wall_s"),
+                        "compile_cpu_s": c.get("compile_cpu_s"),
+                        "compile_peak_rss_mb": c.get(
+                            "compile_peak_rss_mb"),
+                        "test_suite_rc": c.get("test_suite_rc"),
+                        "test_suite_passed": c.get(
+                            "test_suite_passed", 0),
+                        "test_suite_failed": c.get(
+                            "test_suite_failed", 0),
+                        "test_suite_stdout_sha256": c.get(
+                            "test_suite_stdout_sha256"),
+                        "diff_vs_stock": c.get("diff_vs_stock", "UNRUN"),
                         "oracle": r["oracle"][c["variant"]],
                     }
                     for c in r["cells"]
@@ -1389,7 +1669,8 @@ def render_markdown(generated: str, records: list[dict],
                     summary: dict) -> str:
     short = {key: _VARIANT_META[key]["short_label"] for key in VARIANT_ORDER}
     lines = [
-        f"# STACKAGE-DASHBOARD — 71-package, {len(VARIANT_ORDER)}-variant build & telemetry status",
+        f"# STACKAGE-DASHBOARD — L0 71-package, {len(VARIANT_ORDER)}-variant "
+        "build & telemetry status (L1: 300 · L2: 1k · L3: 3.5k+ full)",
         "",
         f"Generated {generated}; sources `{MATRIX_REL}` + `{CONFORMANCE_REL}`.",
         "",
@@ -1402,6 +1683,22 @@ def render_markdown(generated: str, records: list[dict],
         f"{summary['cells_executed']}/{summary['cells_total']} "
         f"({summary['cells_pending']} pending, {summary['cells_blocked']} "
         f"blocked, {summary['cells_missing_sdist']} missing-sdist).",
+        "",
+        "## Layer Ladder (L0 -> L1 -> L2 -> L3)",
+        "",
+        "| layer | scope | packages | compile telemetry | "
+        "differential cabal test parity |",
+        "| --- | --- | --- | --- | --- |",
+    ] + [
+        f"| {key} | {_layer_md_label(summary, key)} | "
+        f"{summary['layers'][key]['cataloged_count']}/"
+        f"{summary['layers'][key]['target_count']} | "
+        f"{summary['layers'][key]['telemetry_cells']}/"
+        f"{summary['layers'][key]['cells_total']} cells | "
+        f"{summary['layers'][key]['diff_match_count']} MATCH / "
+        f"{summary['layers'][key]['diff_diverged_count']} DIVERGED |"
+        for key in LAYER_ORDER
+    ] + [
         "",
         "## Variant rollup",
         "",
@@ -1429,9 +1726,9 @@ def render_markdown(generated: str, records: list[dict],
         "",
         "## Per-package oracle verdicts (stock vs rest)",
         "",
-        "| package | version | wave | profile | " +
+        "| package | version | wave | profile | layer | " +
         " | ".join(short[k] for k in VARIANT_ORDER) + " |",
-        "| --- | --- | --- | --- | " +
+        "| --- | --- | --- | --- | --- | " +
         " | ".join("---" for _ in VARIANT_ORDER) + " |",
     ]
     for rec in records:
@@ -1448,7 +1745,8 @@ def render_markdown(generated: str, records: list[dict],
                     f"{cell['peak_rss_mb']:.0f}MB {comp['parity']}")
         lines.append(
             f"| {rec['name']} | {rec['version']} | {rec['wave']} | "
-            f"{rec['profile']} | " + " | ".join(cells) + " |"
+            f"{rec['profile']} | {rec.get('layer', 'L0')} | " +
+            " | ".join(cells) + " |"
         )
     lines += [
         "",
@@ -1485,7 +1783,10 @@ def check_outputs(html_text: str, snapshot: dict,
             problems.append(
                 f"{rec['name']}: cell columns {got} != "
                 f"{list(VARIANT_ORDER)}")
-    for token in ("Executive KPIs", "Variant Rollup",
+    for token in ("Executive KPIs", "Variant Rollup", "Layer Ladder",
+                  "layerLadder", "Layer",
+                  "Compile telemetry (wall/CPU/peak RSS vs stock)",
+                  "Differential cabal test parity",
                   "Package x Variant Matrix",
                   "Per-Package Dossiers",
                   "Memory &amp; CPU over time",
@@ -1495,11 +1796,35 @@ def check_outputs(html_text: str, snapshot: dict,
                   "cockpit-nav-wrap", "ghc_jvm_theme",
                   "scrollbar-gutter: stable",
                   "max-width: 1440px", "scripts/compiler_variants.py",
-                  "VARIANT_ORDER", "fWave", "fProfile", "fStatus",
+                  "VARIANT_ORDER", "fWave", "fProfile", "fLayer", "fStatus",
                   "fSearch", "fSort", "matrixTable", "vtab", "vpanel",
+                  "data-layer", "layerLadder",
                   "No build telemetry recorded yet for this cell"):
         if token not in html_text:
             problems.append(f"HTML: missing required section/token {token!r}")
+    for layer_key in LAYER_ORDER:
+        if layer_key not in html_text:
+            problems.append(f"HTML: missing layer marker {layer_key!r}")
+    summary = snapshot.get("summary", {}) if isinstance(
+        snapshot.get("summary"), dict) else {}
+    layers = summary.get("layers")
+    if not isinstance(layers, dict) or set(layers) != set(LAYER_ORDER):
+        problems.append("summary: layers must cover L0..L3")
+    else:
+        for layer_key in LAYER_ORDER:
+            info = layers[layer_key]
+            for field in ("label", "target_count", "cataloged_count",
+                          "cells_passed", "diff_match_count",
+                          "diff_diverged_count", "telemetry_cells"):
+                if field not in info:
+                    problems.append(
+                        f"summary: layers[{layer_key}] missing {field!r}")
+        if layers.get("L0", {}).get("cataloged_count") != len(records):
+            problems.append("summary: layers[L0].cataloged_count != records")
+        top_layers = snapshot.get("layers")
+        if not isinstance(top_layers, dict) or set(top_layers) != set(
+                LAYER_ORDER):
+            problems.append("snapshot: top-level layers must cover L0..L3")
     for key in VARIANT_ORDER:
         meta = _VARIANT_META[key]
         if _esc(meta["short_label"]) not in html_text:

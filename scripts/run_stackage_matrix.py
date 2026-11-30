@@ -77,9 +77,54 @@ CONFORMANCE_REL = Path("docs/reports/stackage-914-conformance.json")
 DEFAULT_OUT_REL = Path("docs/reports/stackage-matrix-runs.json")
 
 TOOL = "run_stackage_matrix.py"
-TOOL_VERSION = "1.0"
+TOOL_VERSION = "1.1"
 SCHEMA = 1
 ORACLE_KEY = "stock"
+
+#: Canonical 4-layer Stackage 9.14 differential smoke-test model
+#: (Lane 92, single source of truth; imported by the dashboard renderers).
+#: L0 is the 71-package core backbone; L1-L3 scale transparently to the
+#: full ~3,500+ Stackage Nightly 9.14 snapshot.
+STACKAGE_LAYERS: dict[str, dict[str, object]] = {
+    "L0": {
+        "label": "L0 · Core Backbone",
+        "target_count": 71,
+        "description": (
+            "Boot-adjacent, containers/text/bytestring, parsers, "
+            "async/STM, serialization, test frameworks "
+            "(PR/daily smoke gate)"
+        ),
+    },
+    "L1": {
+        "label": "L1 · App Closure",
+        "target_count": 300,
+        "description": (
+            "Transitive dependency closure of the 9 flagship apps + "
+            "top-downloaded Hackage libs"
+        ),
+    },
+    "L2": {
+        "label": "L2 · Mid-Tier",
+        "target_count": 1000,
+        "description": (
+            "Broad web, crypto, networking, database, math, and "
+            "PureTH-heavy Stackage libraries"
+        ),
+    },
+    "L3": {
+        "label": "L3 · Full Stackage",
+        "target_count": 3500,
+        "description": (
+            "Complete SHA-256-pinned Stackage Nightly 9.14 snapshot "
+            "build + differential test-suite sweep"
+        ),
+    },
+}
+LAYER_ORDER: tuple[str, ...] = ("L0", "L1", "L2", "L3")
+
+#: Differential test-suite verdicts vs the stock oracle (INV-TEST-002:
+#: unexecuted cells stay PENDING/UNRUN, never fabricated MATCH).
+DIFF_VS_STOCK_VALUES = ("MATCH", "DIVERGED", "ORACLE_FAIL", "PENDING", "UNRUN")
 
 #: Variant toolchain probe program per canonical variant key. ``None``
 #: means "no distinct driver; reuse the stock probe" (never invent one).
@@ -125,6 +170,33 @@ def _is_finite_nonneg(value: object) -> bool:
     )
 
 
+def layer_of(pkg: dict) -> str:
+    """Layer tag for one package record; unlisted packages default to L0."""
+    raw = pkg.get("layer")
+    if isinstance(raw, str) and raw.strip() in STACKAGE_LAYERS:
+        return raw.strip()
+    return "L0"
+
+
+def parse_layer(raw: str | None) -> str | None:
+    """Parse ``--layer``; ``None``/``all`` means no filtering.
+
+    Fail closed (``SystemExit``) on anything that is not a canonical
+    layer name or ``all``.
+    """
+    if raw is None:
+        return None
+    name = raw.strip()
+    if name.lower() == "all":
+        return None
+    if name not in STACKAGE_LAYERS:
+        raise SystemExit(
+            f"error: bad --layer {raw!r}, want one of "
+            f"{', '.join(LAYER_ORDER)} or all"
+        )
+    return name
+
+
 def load_smoke_set(repo: Path) -> list[dict]:
     """Load the 71-package smoke set; fail closed on malformed input."""
     path = repo / CONFORMANCE_REL
@@ -148,6 +220,7 @@ def load_smoke_set(repo: Path) -> list[dict]:
                 if isinstance(pkg.get("wave"), int)
                 else 0,
                 "buildStatus": str(pkg.get("buildStatus", "unknown")),
+                "layer": layer_of(pkg),
                 "suites": [
                     s for s in pkg.get("suites", []) if isinstance(s, dict)
                 ],
@@ -203,6 +276,7 @@ def select_packages(
     packages: str | None,
     waves: set[int] | None,
     shard: tuple[int, int] | None,
+    layer: str | None = None,
 ) -> list[dict]:
     """Filter then deterministically shard (round-robin over wave order)."""
     selected = list(smoke)
@@ -214,6 +288,13 @@ def select_packages(
         selected = [p for p in selected if p["name"] in wanted]
     if waves is not None:
         selected = [p for p in selected if p["wave"] in waves]
+    if layer is not None:
+        if layer not in STACKAGE_LAYERS:
+            raise SystemExit(
+                f"error: bad layer {layer!r}, want one of "
+                f"{', '.join(LAYER_ORDER)}"
+            )
+        selected = [p for p in selected if layer_of(p) == layer]
     selected.sort(key=lambda p: (p["wave"], p["name"]))
     if shard is not None:
         k, n = shard
@@ -306,6 +387,145 @@ def default_build_argv(
     return ([prog, "-O1", "-o", exe, main_hs], [exe])
 
 
+def compile_telemetry_summary(cell: dict) -> dict:
+    """Backwards-compatible compile-telemetry aliases (Lane 92).
+
+    Derives ``compile_wall_s`` / ``compile_cpu_s`` / ``compile_peak_rss_mb``
+    from the existing sampled ``telemetry`` block; unexecuted cells keep
+    honest ``None`` values (INV-TEST-002: never fabricated).
+    """
+    tel = cell.get("telemetry") if isinstance(cell.get("telemetry"), dict) \
+        else {}
+    wall = tel.get("wall_seconds")
+    rss = tel.get("peak_rss_mb")
+    avg = tel.get("avg_cpu_pct")
+    wall_f = wall if _is_finite_nonneg(wall) else None
+    rss_f = rss if _is_finite_nonneg(rss) else None
+    cpu_s: float | None = None
+    if wall_f is not None and _is_finite_nonneg(avg):
+        cpu_s = float(wall_f) * float(avg) / 100.0
+    return {
+        "compile_wall_s": wall_f,
+        "compile_cpu_s": cpu_s,
+        "compile_peak_rss_mb": rss_f,
+    }
+
+
+def _fresh_probe_suites(cell: dict) -> list[dict]:
+    return [
+        s for s in cell.get("suites", [])
+        if isinstance(s, dict) and not s.get("legacy", False)
+        and str(s.get("status", "")).upper() in ("PASS", "FAIL")
+    ]
+
+
+def diff_vs_stock_for_cell(cell: dict, oracle_cell: dict | None) -> str:
+    """Differential ``cabal test`` verdict for one cell vs stock oracle.
+
+    ``MATCH``: both sides executed with identical pass/fail tallies and
+    identical fresh-suite stdout hashes. ``DIVERGED``: both sides executed
+    but pass tallies or stdout hashes differ (including a fixed oracle
+    failure). ``ORACLE_FAIL``: the stock oracle side is missing or was
+    never executed, so no comparison exists. ``PENDING``: this cell
+    executed but suite comparison is not yet available. ``UNRUN``: this
+    cell never executed (INV-TEST-002: never fabricate ``MATCH``).
+    """
+    if oracle_cell is None:
+        return "ORACLE_FAIL"
+    if cell.get("status") not in ("PASS", "FAIL"):
+        return "UNRUN"
+    if oracle_cell.get("status") not in ("PASS", "FAIL"):
+        return "ORACLE_FAIL"
+    mine = _fresh_probe_suites(cell)
+    theirs = _fresh_probe_suites(oracle_cell)
+    if not mine or not theirs:
+        return "PENDING"
+    my_pass = sum(1 for s in mine if str(s.get("status")).upper() == "PASS")
+    or_pass = sum(1 for s in theirs if str(s.get("status")).upper() == "PASS")
+    if (my_pass, len(mine)) != (or_pass, len(theirs)):
+        return "DIVERGED"
+    my_out = "".join(str(s.get("stdout", "")) for s in mine)
+    or_out = "".join(str(s.get("stdout", "")) for s in theirs)
+    my_hash = hashlib.sha256(my_out.encode()).hexdigest()
+    or_hash = hashlib.sha256(or_out.encode()).hexdigest()
+    cell["test_suite_stdout_sha256"] = my_hash
+    if my_hash != or_hash:
+        return "DIVERGED"
+    return "MATCH"
+
+
+def annotate_diff_vs_stock(cells: dict[str, dict]) -> None:
+    """Fill per-cell differential test-suite fields in place (Lane 92)."""
+    by_pkg: dict[str, dict[str, dict]] = {}
+    for key, cell in cells.items():
+        if not isinstance(cell, dict):
+            continue
+        by_pkg.setdefault(str(cell.get("package", "")), {})[
+            str(cell.get("variant", ""))] = cell
+    for variants in by_pkg.values():
+        oracle = variants.get(ORACLE_KEY)
+        for variant, cell in variants.items():
+            suites = _fresh_probe_suites(cell)
+            cell["test_suite_passed"] = sum(
+                1 for s in suites if str(s.get("status")).upper() == "PASS")
+            cell["test_suite_failed"] = sum(
+                1 for s in suites if str(s.get("status")).upper() == "FAIL")
+            rc = suites[-1].get("exit_code") if suites else None
+            cell["test_suite_rc"] = rc if isinstance(rc, int) else None
+            if "test_suite_stdout_sha256" not in cell:
+                if suites:
+                    blob = "".join(str(s.get("stdout", "")) for s in suites)
+                    cell["test_suite_stdout_sha256"] = hashlib.sha256(
+                        blob.encode()).hexdigest()
+                else:
+                    cell["test_suite_stdout_sha256"] = None
+            verdict = diff_vs_stock_for_cell(
+                cell, oracle if variant != ORACLE_KEY else cell)
+            if variant == ORACLE_KEY and cell.get("status") in ("PASS",
+                                                                "FAIL"):
+                verdict = "MATCH" if suites else "PENDING"
+                if "test_suite_stdout_sha256" not in cell:
+                    cell["test_suite_stdout_sha256"] = None
+            cell["diff_vs_stock"] = verdict
+            cell.update({k: v for k, v in compile_telemetry_summary(cell).items()
+                         if k not in cell})
+
+
+def _stamp_cell_lane92(cell: dict) -> dict:
+    """Fill Lane-92 cell fields for a single-cell context (no oracle).
+
+    Executed cells (PASS/FAIL) get honest compile aliases and suite
+    tallies with a ``PENDING`` differential placeholder; the shard-level
+    :func:`annotate_diff_vs_stock` refines the verdict once the stock
+    oracle cell is known. Unexecuted cells stay ``UNRUN`` (INV-TEST-002).
+    """
+    if not str(cell.get("layer", "")) in STACKAGE_LAYERS:
+        cell["layer"] = "L0"
+    for key, value in compile_telemetry_summary(cell).items():
+        if cell.get(key) is None:
+            cell[key] = value
+    suites = _fresh_probe_suites(cell)
+    cell["test_suite_passed"] = sum(
+        1 for s in suites if str(s.get("status")).upper() == "PASS")
+    cell["test_suite_failed"] = sum(
+        1 for s in suites if str(s.get("status")).upper() == "FAIL")
+    if cell.get("test_suite_rc") is None:
+        rc = suites[-1].get("exit_code") if suites else None
+        cell["test_suite_rc"] = rc if isinstance(rc, int) else None
+    if cell.get("test_suite_stdout_sha256") is None and suites:
+        blob = "".join(str(s.get("stdout", "")) for s in suites)
+        cell["test_suite_stdout_sha256"] = hashlib.sha256(
+            blob.encode()).hexdigest()
+    if cell.get("diff_vs_stock") not in DIFF_VS_STOCK_VALUES:
+        cell["diff_vs_stock"] = "UNRUN"
+    if cell.get("status") in ("PASS", "FAIL"):
+        if cell.get("diff_vs_stock") == "UNRUN":
+            cell["diff_vs_stock"] = "PENDING"
+    else:
+        cell["diff_vs_stock"] = "UNRUN"
+    return cell
+
+
 def run_cell(
     pkg: dict,
     variant_key: str,
@@ -332,6 +552,7 @@ def run_cell(
         "variant": variant_key,
         "wave": pkg.get("wave", 0),
         "profile": pkg.get("profile", "unknown"),
+        "layer": layer_of(pkg),
         "status": "PENDING",
         "exit_code": None,
         "timed_out": False,
@@ -345,6 +566,14 @@ def run_cell(
         "suites": [],
         "telemetry": empty_telemetry(),
         "test_telemetry": empty_telemetry(),
+        "compile_wall_s": None,
+        "compile_cpu_s": None,
+        "compile_peak_rss_mb": None,
+        "test_suite_rc": None,
+        "test_suite_passed": 0,
+        "test_suite_failed": 0,
+        "test_suite_stdout_sha256": None,
+        "diff_vs_stock": "UNRUN",
         "products": [],
         "artifact_bytes": 0,
         "meta": {
@@ -382,7 +611,7 @@ def run_cell(
                 "legacy campaign reports missing-sdist; no sdist staged "
                 "in this shard so no build was attempted."
             )
-            return cell
+            return _stamp_cell_lane92(cell)
         if shutil.which(prog) is None:
             # Note [Missing-toolchain PENDING]: a variant whose
             # Haskell toolchain is absent on this host was never
@@ -404,7 +633,7 @@ def run_cell(
                 "stdout": "",
                 "stderr": f"{prog}: command not found",
             }
-            return cell
+            return _stamp_cell_lane92(cell)
 
     workdir = Path(
         tempfile.mkdtemp(
@@ -465,7 +694,7 @@ def run_cell(
                 else "injected build command failed or timed out; "
                 "see build log (whole process group reaped)."
             )
-            return cell
+            return _stamp_cell_lane92(cell)
 
         products, total = collect_products(workdir)
         cell["products"] = products
@@ -474,7 +703,7 @@ def run_cell(
         if not test_cmd:
             cell["status"] = "PASS"
             cell["note"] = "build passed; no test command recorded."
-            return cell
+            return _stamp_cell_lane92(cell)
         test_rec = _telemetry.sample_build(
             test_cmd, cwd=str(workdir), timeout=timeout
         )
@@ -516,7 +745,7 @@ def run_cell(
             if not injected
             else "injected build+test commands executed in this shard."
         )
-        return cell
+        return _stamp_cell_lane92(cell)
     finally:
         shutil.rmtree(workdir, ignore_errors=True)
 
@@ -557,9 +786,10 @@ def run_shard(
                 cells[key] = fut.result()
             except Exception as exc:  # a cell must never kill its shard
                 pkg_name, variant = key.split("\0")
-                cells[key] = {
+                cells[key] = _stamp_cell_lane92({
                     "package": pkg_name,
                     "variant": variant,
+                    "layer": "L0",
                     "status": "FAIL",
                     "exit_code": None,
                     "timed_out": False,
@@ -573,11 +803,20 @@ def run_shard(
                     "suites": [],
                     "telemetry": empty_telemetry(),
                     "test_telemetry": empty_telemetry(),
+                    "test_suite_rc": None,
+                    "test_suite_passed": 0,
+                    "test_suite_failed": 0,
+                    "test_suite_stdout_sha256": None,
+                    "diff_vs_stock": "PENDING",
+                    "compile_wall_s": None,
+                    "compile_cpu_s": None,
+                    "compile_peak_rss_mb": None,
                     "products": [],
                     "artifact_bytes": 0,
                     "meta": {},
                     "note": f"runner-internal error: {exc}",
-                }
+                })
+    annotate_diff_vs_stock(cells)
     ordered = {k: cells[k] for k, _ in sorted(cells.items(), key=_cell_sort_key)}
     counts: dict[str, int] = {s: 0 for s in CELL_STATUSES}
     for cell in ordered.values():
@@ -629,6 +868,11 @@ def merge_shards(docs: list[dict]) -> tuple[dict[str, dict], dict]:
                 new_rank = _executed_rank(str(cell.get("status")))
                 if new_rank > old_rank:
                     merged[key] = cell
+    for cell in merged.values():
+        # Backfill Lane-92 fields onto pre-lane records (backwards
+        # compatible: existing telemetry/suites are preserved as-is).
+        _stamp_cell_lane92(cell)
+    annotate_diff_vs_stock(merged)
     ordered = {k: merged[k] for k, _ in sorted(merged.items(), key=_cell_sort_key)}
     counts: dict[str, int] = {s: 0 for s in CELL_STATUSES}
     for cell in ordered.values():
@@ -663,10 +907,13 @@ def main(argv: list[str] | None = None) -> int:
                     help="glob(s) or paths of shard JSONs to merge")
     ap.add_argument("--dry-run", action="store_true")
     ap.add_argument("--list-packages", action="store_true")
+    ap.add_argument("--layer", default="all",
+                    help="layer filter: L0, L1, L2, L3, or all (default: all)")
     args = ap.parse_args(argv)
 
     repo = REPO
     variants = list(VARIANT_ORDER)
+    layer = parse_layer(args.layer)
 
     if args.merge_shards:
         paths: list[str] = []
@@ -714,18 +961,19 @@ def main(argv: list[str] | None = None) -> int:
     waves = parse_waves(args.wave or None)
     shard = parse_shard(args.shard)
     selected = select_packages(smoke, packages=args.packages, waves=waves,
-                               shard=shard)
+                               shard=shard, layer=layer)
     shard_label = args.shard
+    layer_label = f"layer {layer}" if layer else "all layers"
 
     if args.list_packages or args.dry_run:
         for pkg in selected:
             print(f"{pkg['wave']}\t{pkg['name']}-{pkg['version']}\t"
-                  f"{pkg['profile']}")
+                  f"{pkg['profile']}\t{pkg.get('layer', 'L0')}")
         if args.dry_run:
             label = f"shard {shard_label}" if shard_label else "unsharded"
             print(f"dry-run: {len(selected)} packages x {len(variants)} "
                   f"variants = {len(selected) * len(variants)} cells "
-                  f"({label}, jobs={args.jobs})")
+                  f"({label}, {layer_label}, jobs={args.jobs})")
         return 0
 
     if args.jobs < 1:

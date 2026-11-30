@@ -958,7 +958,7 @@ def _flagship_probe_pct_from_text(text: str) -> float | None:
 def collect_ecosystem(repo: Path) -> dict:
     """Live Stackage + Flagship readiness (drives the Ecosystem KPI card).
 
-    Headline counts come from the worktree dashboards (Stackage 71-pkg
+    Headline counts come from the worktree dashboards (Stackage L0 71-pkg
     matrix, Flagship 9-app matrix, honest PASS vs PENDING split); the
     sparkline samples flagship probe pass percent across up to 12 evenly
     sampled commits touching either dashboard file, falling back to a flat
@@ -5594,7 +5594,7 @@ def render_kpi_strip(ctx: dict) -> str:
     card3 = (
         '<div class="card"><div class="k-label">Ecosystem Readiness</div>'
         f'<div class="k-val">{st_p}/{st_t} curated pkgs &middot; {fl_p}/{fl_t} apps</div>'
-        f'<div class="k-sub">Stackage {st_t}-pkg subset (of 3.5k+ LTS) &middot; Flagship: '
+        f'<div class="k-sub">Stackage L0: {st_t} core pkgs (L1: 300 &middot; L2: 1k &middot; L3: 3.5k+ full) &middot; Flagship: '
         f'{fl_p}/{fl_t} built ({eco.get("flagship_probe_pass", 0)}/'
         f'{eco.get("flagship_probe_total", 0)} probes{pend_note})</div>'
         f'{eco_spark}'
