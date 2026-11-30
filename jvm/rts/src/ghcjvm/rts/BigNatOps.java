@@ -11211,6 +11211,117 @@ public final class BigNatOps {
   }
 
   /**
+   * Note [General same-length divMod fast path]
+   *
+   * <p>Both operands are non-small canonical magnitudes with the same
+   * effective limb count ({@code an == bn > 0}). A single decode pass reads
+   * each backing once (tag, trimmed length, zero-copy limb view); the
+   * top-down unsigned compare then decides everything without re-walking:
+   * equal magnitudes answer {@code (|q|, 0)}, a smaller dividend answers the
+   * {@code (0, a)} alias leg, and a larger dividend with {@code |a| < 2|b|}
+   * answers the single-subtract {@code (|q| == 1)} pair. Wider quotients
+   * ({@code |q| >= 2}) decline to the general Knuth legs, and every other
+   * shape (small words, differing lengths, malformed backings) declines to
+   * the exact existing chain, so outputs are bit-identical to the legs this
+   * lane short-circuits.
+   *
+   * <p>Gating is only on effective limb counts and canonicity: no shape,
+   * width, or value special-casing. Outputs pack through the shared
+   * {@link #boxIS}/{@link #packSignedLimbs} constructors with a null fiber
+   * (uncharged, exactly like the small-direct legs), so the caller charges
+   * each fresh output once under its own {@code Info}; the aliased
+   * remainder reuses the canonical input {@code Con} uncharged, exactly like
+   * the short legs. The flooring variant folds the opposite-sign adjustment
+   * ({@code q - 1}, {@code |b| - |r|}) over the same decoded views instead of
+   * re-dividing or adjusting through {@link #integerSub}/{@link #integerAdd}.
+   */
+  private static UnboxedRet.RetRR sameLenPairDirect(Con ca, Con cb,
+      Info infoIS, Info infoIP, Info infoIN, boolean floor) {
+    if (ca instanceof Con.W1 || cb instanceof Con.W1) {
+      return null;
+    }
+    if (!(ca instanceof Con.R1 ra) || !(cb instanceof Con.R1 rb)) {
+      return null;
+    }
+    if (ca.info == null || cb.info == null) {
+      return null;
+    }
+    int ta = ca.info.tag;
+    int tb = cb.info.tag;
+    if ((ta != 2 && ta != 3) || (tb != 2 && tb != 3)) {
+      return null;
+    }
+    if (!(ra.r0 instanceof ByteArray aa) || !(rb.r0 instanceof ByteArray bb)) {
+      return null;
+    }
+    int rawA = aa.length();
+    int rawB = bb.length();
+    if (rawA == 0 || (rawA & 7) != 0 || rawB == 0 || (rawB & 7) != 0) {
+      return null;
+    }
+    int an = effLen(aa, rawA >>> 3);
+    int bn = effLen(bb, rawB >>> 3);
+    if (an == 0 || bn == 0 || an != bn) {
+      return null;
+    }
+    int sa = ta == 2 ? 1 : -1;
+    int sb = tb == 2 ? 1 : -1;
+    long[] ma = readMagLimbsNoCopy(ca, an);
+    long[] mb = readMagLimbsNoCopy(cb, bn);
+    int top = compareLimbs(ma, an, mb, bn);
+    if (top == 0) {
+      Con q = boxIS(null, sa == sb ? 1L : -1L, infoIS);
+      Con r = boxIS(null, 0L, infoIS);
+      if (q == null || r == null) {
+        return null;
+      }
+      return new UnboxedRet.RetRR(q, r);
+    }
+    if (top < 0) {
+      if (!floor || sa == sb) {
+        Con q = boxIS(null, 0L, infoIS);
+        if (q == null) {
+          return null;
+        }
+        Con r = isCanonicalIntCon(ca) ? ca
+            : packSignedLimbs(null, sa, magLimbsCons(ca), infoIS, infoIP, infoIN);
+        if (r == null) {
+          return null;
+        }
+        return new UnboxedRet.RetRR(q, r);
+      }
+      Con q = boxIS(null, -1L, infoIS);
+      if (q == null) {
+        return null;
+      }
+      Con r = packSignedLimbs(null, sb, subMag(mb, bn, ma, an), infoIS, infoIP, infoIN);
+      if (r == null) {
+        return null;
+      }
+      return new UnboxedRet.RetRR(q, r);
+    }
+    long[] d = subMag(ma, an, mb, bn);
+    if (compareLimbs(d, effectiveLength(d, an), mb, bn) >= 0) {
+      return null;
+    }
+    if (!floor || sa == sb) {
+      Con q = boxIS(null, sa == sb ? 1L : -1L, infoIS);
+      Con r = packSignedLimbs(null, sa, d, infoIS, infoIP, infoIN);
+      if (q == null || r == null) {
+        return null;
+      }
+      return new UnboxedRet.RetRR(q, r);
+    }
+    Con q = boxIS(null, -2L, infoIS);
+    Con r = packSignedLimbs(null, sb, subMag(mb, bn, d, effectiveLength(d, an)),
+        infoIS, infoIP, infoIN);
+    if (q == null || r == null) {
+      return null;
+    }
+    return new UnboxedRet.RetRR(q, r);
+  }
+
+  /**
    * {@code integerQuotRem#} (truncation): quotient in {@code f.r[0]},
    * remainder in {@code f.r[1]}; {@code false} on divisor 0. W9-1 magnitude
    * shortcut between the small leg and the {@code BigInteger} leg.
@@ -11219,16 +11330,6 @@ public final class BigNatOps {
       Fiber f, Object a, Object b, Info infoIS, Info infoIP, Info infoIN) {
     Con ca = unwrapEvaluatedCon(a);
     Con cb = unwrapEvaluatedCon(b);
-    // W21-5: shape checks live in fastModReturnA/isSmallVsWide (now covering
-    // non-negative IS vs positive IP too), so call it directly.
-    if (fastModReturnA(f, ca, cb)) {
-      // W20-1: unrolled O(1) quotRemMag fast path (q = 0, r = a).
-      // W34AL: q = 0 via newIS without BigInteger decode/repack.
-      f.r[1] = f.r[0];
-      f.r[0] = newIS(f, 0L, infoIS);
-      noteQuotRemPair(ca, cb, (Con) f.r[0], (Con) f.r[1]);
-      return true;
-    }
     if (isSmallWord(ca) && isSmallWord(cb)) {
       long x = smallWord(ca);
       long y = smallWord(cb);
@@ -11241,6 +11342,36 @@ public final class BigNatOps {
         noteQuotRemPair(ca, cb, (Con) f.r[0], (Con) f.r[1]);
         return true;
       }
+    }
+    // Lane 5E: single-decode same-length lane ahead of the multi-leg chain
+    // (See Note [General same-length divMod fast path]): it reproduces the
+    // same-length outcomes of the alias/small-direct/short legs below
+    // (alias, exact, and single-subtract pairs) in one decode, so hitting
+    // shapes skip the three-lane alias miss plus two re-decodes. Fresh
+    // outputs charge once under their own Info; the aliased remainder stays
+    // uncharged, exactly like the short legs.
+    UnboxedRet.RetRR sl = sameLenPairDirect(ca, cb, infoIS, infoIP, infoIN, false);
+    if (sl != null) {
+      Con sq = (Con) sl.r0;
+      Con sr = (Con) sl.r1;
+      chargeCon(f, sq.info);
+      if (sr != ca) {
+        chargeCon(f, sr.info);
+      }
+      f.r[0] = sq;
+      f.r[1] = sr;
+      noteQuotRemPair(ca, cb, sq, sr);
+      return true;
+    }
+    // W21-5: shape checks live in fastModReturnA/isSmallVsWide (now covering
+    // non-negative IS vs positive IP too), so call it directly.
+    if (fastModReturnA(f, ca, cb)) {
+      // W20-1: unrolled O(1) quotRemMag fast path (q = 0, r = a).
+      // W34AL: q = 0 via newIS without BigInteger decode/repack.
+      f.r[1] = f.r[0];
+      f.r[0] = newIS(f, 0L, infoIS);
+      noteQuotRemPair(ca, cb, (Con) f.r[0], (Con) f.r[1]);
+      return true;
     }
     // W11-2 zero-box legs: no IntView allocation.
     if (!isValidIntCon(ca) || !isValidIntCon(cb)) {
@@ -11333,6 +11464,22 @@ public final class BigNatOps {
     // W34Y: a just-computed quotRem on this exact pair derives divMod in O(1)
     // (the integer-divmod checkPair shape); miss falls through untouched.
     if (deriveDivModFromQuotRem(f, ca, cb, infoIS, infoIP, infoIN)) {
+      return true;
+    }
+    // Lane 5E: single-decode same-length flooring lane ahead of the
+    // multi-leg chain (See Note [General same-length divMod fast path]).
+    // Fresh outputs charge once under their own Info; the aliased remainder
+    // stays uncharged, exactly like the short legs below.
+    UnboxedRet.RetRR sl = sameLenPairDirect(ca, cb, infoIS, infoIP, infoIN, true);
+    if (sl != null) {
+      Con sq = (Con) sl.r0;
+      Con sr = (Con) sl.r1;
+      chargeCon(f, sq.info);
+      if (sr != ca) {
+        chargeCon(f, sr.info);
+      }
+      f.r[0] = sq;
+      f.r[1] = sr;
       return true;
     }
     // Flooring small-direct: zero-clone 1..5-limb shapes first (same fused
