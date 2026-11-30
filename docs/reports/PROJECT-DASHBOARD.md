@@ -1,20 +1,20 @@
 # GHC-JVM Project Dashboard
 
-HEAD `4eda9ff86` - master - Generated 2026-11-30 05:57 UTC.
+HEAD `8f723b605` - master - Generated 2026-11-30 06:36 UTC.
 
 Sibling views: `perf-dashboard.html`, `estimation-dashboard.html`, `testsuite-pixel-normal.html`, `PERF-DASHBOARD.md`, `FLAG-SPRAWL-AUDIT.md`.
 
 ## Executive KPIs
 
-- JVM warm geomean (Temurin 25): 1.33x vs ghc -O2 (14/38 < 1.0x, 26/38 < 2.0x)
+- JVM warm geomean (Temurin 25): 1.40x vs ghc -O2 (13/38 < 1.0x, 25/38 < 2.0x)
 - Upstream testsuite: 5,729/7,776 stock-passing (73.7%) on normal (-O0)
 - Ecosystem readiness: 0/71 pkgs PASS, 0/9 apps PASS (flagship 10/10 probes pass; stackage 550 cells PENDING)
 - TODO: 147 / 186 (79.0% [x]); flags: 126 permanent, 260 slated for retirement
-- Fleet: 141 commits / 24h; 26 worktrees tracked
+- Fleet: 148 commits / 24h; 26 worktrees tracked
 
 ## Commit Velocity (Hourly)
 
-Last 24h: 141 commits; 7d: 1124; 14d: 1480; 28d: 2054; 56d: 5574; Since 2026-08-20: 8,109 commits; peak 203/hr at 2026-09-21T20.
+Last 24h: 148 commits; 7d: 1133; 14d: 1489; 28d: 2063; 56d: 5583; Since 2026-08-20: 8,118 commits; peak 203/hr at 2026-09-21T20.
 
 
 ## Tracks (Engine % | Prod ghc and Corpus %)
@@ -35,7 +35,7 @@ Last 24h: 141 commits; 7d: 1124; 14d: 1480; 28d: 2054; 56d: 5574; Since 2026-08-
 | Zero-Temp-File Pipeline, -dynamic-too Abolition, and Zero-Copy mmap .pkg-cas | DONE | 100% | 100% | 128B-stride .pkg-cas v1 + NativeHsCpp/NativeUnlit + legacy .hi projector + P1 S6 (ed890ea26) + cpp oracle (c3c94d951) + pkgcas-dynamic-too | Complete: WO-P1 zero-/tmp default-on cutover landed (16f0697ee). |
 | Resident Single-Engine Daemon (ghcd --lsp / --dap / --mcp) | DONE | 100% | 100% | GreenCst + SidecarShard + zero-deopt DapRuntimeGate/stepBack + single binary (0be295bd9) + jcstress (c73ae13) + hls wrapper (b4395f1f4) + fuzz207 + install cutover | Complete: GreenCst commutation proven over 207 boot modules; single ghcd binary is the default install. |
 | INV-QUAL-001..007 native-hs/* Island Consolidation and Flag-Sprawl Retirement | DONE | 100% | 100% | 228 -> 12 dirs (100.0% retired toward GHC.* hierarchy) | None -- qual-consolidation closed: 12 unified homes restored (d13b6a56c) + 384 flag-sprawl registry verified via audit --check. |
-| JVM Runtime and JstgOpt Performance (Waves 1-41 to <2.0x / <1.0x Native) | DONE | 100% | 100% | 1.33x warm 38/38 Temurin (14/38 <1.0x, 26/38 <2.0x) - NoFib 18.92x | Complete: perf-tier5 and perf-w41-promo landed and verified (18300eef6, 3c62da1cf). |
+| JVM Runtime and JstgOpt Performance (Waves 1-41 to <2.0x / <1.0x Native) | DONE | 100% | 100% | 1.40x warm 38/38 Temurin (13/38 <1.0x, 25/38 <2.0x) | Complete: perf-tier5 and perf-w41-promo landed and verified (18300eef6, 3c62da1cf). |
 | Flagship Kernel Probes & FFM Boundary Admission Harness (10/10 Probes) | DONE | 100% | 100% | 10/10 kernel probes byte-identical + FFM boundary contract pins + flagship-dashboard telemetry matrix (54/72 probed, 18/18 triad green). | Complete (kernel probes & harness done; full upstream app builds tracked individually under flagship-apps). |
 | Core JVM Compiler, RTS, Explicit Stack, STM/Async, Weak/Ephemerons, and FFM (Goals 0000-0035) | DONE | 100% | 100% | Zero-Python jvm-unknown-java25-ghc + 207/207 boot-archive + full RTS/FFM stack | Complete. |
 | Resumable, Losslessly Round-Trippable Compiler IRs (Core | STG | USTG | MSTG | Cmm | Bitcode) | DONE | 100% | 100% | 362/362 checks green (5089a57de), dual binary/S-expr codecs, <2ms pass bisector | Complete. |
@@ -115,6 +115,15 @@ Capacity and priority: P0 unblockers: 0 slices (0 IN_FLIGHT, 0 READY_PARALLEL); 
 
 ## Recent master Landings
 
+- `8f723b605` 2026-11-30 15:26 [GEN] docs(AGENTS): prefer APFS copy-on-write (cp -c / cp -Rc) for local tree/artifact copies on macOS
+- `650b12c01` 2026-11-30 15:23 [GEN] ops: add tmux_roles.py tag-self subcommand using $TMUX_PANE for restore-script resilience
+- `afcca3bcb` 2026-11-30 14:20 [GEN] fix(compiler,primops): admit VEC boxed fields in charge lane; close integerToStringBytes# spec gap
+- `736fa0ec8` 2026-11-30 15:15 [GEN] ops: deduplicate unread [EVENT:*] wakeups in coordinator tmux tray and fail closed when pane cannot resolve
+- `e50590457` 2026-11-30 15:07 [GEN] cockpit-live: initialize watchdog_idle_ticks and watchdog_alerted on CockpitState
+- `3b8b92125` 2026-11-30 15:06 [GEN] ops: deduplicate queued standing rules in buildqueue.auto_refill and add stuck/ghost-job watchdog in cockpit_server
+- `510ab7ab3` 2026-11-30 15:01 [GEN] lane90: incremental & parallel refresh_all_dashboards (8x faster rebuilds)
+- `1322af3cf` 2026-11-30 15:00 [GEN] buildqueue: run remote presets inside nix develop --offline (lane 89)
+- `eef22fac4` 2026-11-30 14:58 [GEN] controller-mcp: strip markdown asterisks and backticks in _norm_title_for_match and set s390x NCG milestone to alpha.1
 - `4eda9ff86` 2026-11-30 13:44 [RTS] fix(compiler,test): repair darwin-5 job-0069 CatchStmEmitCheck + CcsCheck
 - `ddc73b0a7` 2026-11-30 14:21 [PERF] rem-p2-perf-sub2x: fused single-walk BigNat probe + hoisted limb views
 - `e14d307cb` 2026-11-30 14:27 [GEN] small-alg-int-dispatch: general int-tag switch for defaulted two-way constructor dispatch + triad
@@ -142,15 +151,6 @@ Capacity and priority: P0 unblockers: 0 slices (0 IN_FLIGHT, 0 READY_PARALLEL); 
 - `065085f0a` 2026-11-30 11:59 [GEN] forwarder-call-through: general saturated-forwarder collapse + triad
 - `b1677f0c3` 2026-11-30 12:00 [PERF] fix(rts,wave7): assert flat-PAP lanes through accessors, not backing arrays
 - `77234cdd7` 2026-11-30 11:24 [MULTIBACKEND] Batch 81 Slot 6 (mstg-multibackend P1 mb-llvm): LLVM Phase-B external/FFI/boxing triad
-- `31b2bdede` 2026-11-30 12:01 [GEN] cockpit-live: Lane 87 header-inline pace-colored Weekly Agent Quotas, LKG timeout cache, expanded GHC/TH redaction, and estimation R^2
-- `9435f7bdc` 2026-11-30 11:49 [PERF] reports: re-render perf-dashboard for Lane 86 unified NoFib scaling graph
-- `8bce6aedb` 2026-11-30 11:36 [PERF] Lane 86: unify NoFib input-size/time scaling into one clean graph
-- `2d0f054c1` 2026-11-30 11:47 [RTS] todo: add Safe C (Lean-proven memory-safety macros) evaluation for .c RTS and liblink
-- `a1d4f86cd` 2026-11-30 11:40 [GEN] dashboard: omit internal plan/loginMethod strings from Agent Quotas cards
-- `10745db28` 2026-11-30 11:37 [GEN] dashboard: style .q-inv-btn identically to .q-log-btn and keep status/action buttons on one line
-- `af811bc9b` 2026-11-30 11:34 [RTS] reports: re-render project-dashboard for Lane 85 job RCA, Investigate button, and top-of-page quotas
-- `6d55ef389` 2026-11-30 11:27 [GEN] lane85: closed-loop job RCA with false-green rc=0 detection + investigate
-- `1c75fac67` 2026-11-30 11:27 [PIXEL] cockpit-live: fix self-reload loop, scope SSE reload per-page, label executed vs total pass% in testsuite matrix, drop // on Gantt idle labels
 
 ## Dependency Graph
 
@@ -219,18 +219,18 @@ flowchart LR
     classDef doneC fill:#dcfce7,stroke:#16a34a,color:#166534
     classDef workC fill:#fef3c7,stroke:#d97706,color:#92400e
     class cas-declscc ccs-profiling pure-th zero-io-pkg-cas ghcd-daemon qual-consolidation jvm-performance flagship-probes done-core-jvm-rts done-resumable-irs done-llvm-bitcode-got done-direct-native-images done-artifact-abi done-host-vm-ffi done-perf-provenance-auditor done-transcript-archiver ncg-image-writer-depth pkgcas-v2-distributed doneC
-    class closed-loop-remediation jvm-performance mstg-multibackend stackage-conformance testsuite-pixel workC
+    class ccs-profiling closed-loop-remediation jvm-performance mstg-multibackend stackage-conformance testsuite-pixel workC
 ```
 
 
 ## Estimated Timeline (Gantt)
 
-Est. makespan: 3.4h (done ~2026-11-30 09:18 UTC); total work: 9.3h; effective parallelism: 2.8x; model: 6 Local L/M, 1 Build Lock, 2 Remote -j8.
+Est. makespan: 3.4h (done ~2026-11-30 09:57 UTC); total work: 9.3h; effective parallelism: 2.8x; model: 6 Local L/M, 1 Build Lock, 2 Remote -j8.
 
 Estimate calibration: 0.70x median actual/est over 217 samples (MAE 21.2m); calibrated ETA ~2.3h.
 
 - toolchain-liblink-alpha1/alpha1-stable-ghc-ng-cutover: +0h00m -> +0h37m on BuildLock-1 [P1 H 37m (raw 60m · H 0.62x)]
-- mstg-multibackend/mb-dotnet: -0h45m -> +0h05m on Local-1 [P1 M 20m (raw 30m · M 0.67x)]
+- mstg-multibackend/mb-dotnet: -1h24m -> +0h05m on Local-1 [P1 M 20m (raw 30m · M 0.67x)]
 - testsuite-pixel/pixel-triage: +0h00m -> +0h20m on Local-2 [P1 M 20m (raw 30m · M 0.67x)]
 - closed-loop-remediation/rem-p2-perf-sub2x: +0h00m -> +0h27m on Local-3 [P2 M 27m (raw 40m · M 0.67x)]
 - closed-loop-remediation/rem-p3-pixel-clusters: +0h00m -> +0h23m on Local-4 [P2 M 23m (raw 35m · M 0.67x)]
@@ -248,6 +248,15 @@ Estimate calibration: 0.70x median actual/est over 217 samples (MAE 21.2m); cali
 
 ## Recent master Landings
 
+- `8f723b605` 2026-11-30 15:26 [GEN] docs(AGENTS): prefer APFS copy-on-write (cp -c / cp -Rc) for local tree/artifact copies on macOS
+- `650b12c01` 2026-11-30 15:23 [GEN] ops: add tmux_roles.py tag-self subcommand using $TMUX_PANE for restore-script resilience
+- `afcca3bcb` 2026-11-30 14:20 [GEN] fix(compiler,primops): admit VEC boxed fields in charge lane; close integerToStringBytes# spec gap
+- `736fa0ec8` 2026-11-30 15:15 [GEN] ops: deduplicate unread [EVENT:*] wakeups in coordinator tmux tray and fail closed when pane cannot resolve
+- `e50590457` 2026-11-30 15:07 [GEN] cockpit-live: initialize watchdog_idle_ticks and watchdog_alerted on CockpitState
+- `3b8b92125` 2026-11-30 15:06 [GEN] ops: deduplicate queued standing rules in buildqueue.auto_refill and add stuck/ghost-job watchdog in cockpit_server
+- `510ab7ab3` 2026-11-30 15:01 [GEN] lane90: incremental & parallel refresh_all_dashboards (8x faster rebuilds)
+- `1322af3cf` 2026-11-30 15:00 [GEN] buildqueue: run remote presets inside nix develop --offline (lane 89)
+- `eef22fac4` 2026-11-30 14:58 [GEN] controller-mcp: strip markdown asterisks and backticks in _norm_title_for_match and set s390x NCG milestone to alpha.1
 - `4eda9ff86` 2026-11-30 13:44 [RTS] fix(compiler,test): repair darwin-5 job-0069 CatchStmEmitCheck + CcsCheck
 - `ddc73b0a7` 2026-11-30 14:21 [PERF] rem-p2-perf-sub2x: fused single-walk BigNat probe + hoisted limb views
 - `e14d307cb` 2026-11-30 14:27 [GEN] small-alg-int-dispatch: general int-tag switch for defaulted two-way constructor dispatch + triad
@@ -275,15 +284,6 @@ Estimate calibration: 0.70x median actual/est over 217 samples (MAE 21.2m); cali
 - `065085f0a` 2026-11-30 11:59 [GEN] forwarder-call-through: general saturated-forwarder collapse + triad
 - `b1677f0c3` 2026-11-30 12:00 [PERF] fix(rts,wave7): assert flat-PAP lanes through accessors, not backing arrays
 - `77234cdd7` 2026-11-30 11:24 [MULTIBACKEND] Batch 81 Slot 6 (mstg-multibackend P1 mb-llvm): LLVM Phase-B external/FFI/boxing triad
-- `31b2bdede` 2026-11-30 12:01 [GEN] cockpit-live: Lane 87 header-inline pace-colored Weekly Agent Quotas, LKG timeout cache, expanded GHC/TH redaction, and estimation R^2
-- `9435f7bdc` 2026-11-30 11:49 [PERF] reports: re-render perf-dashboard for Lane 86 unified NoFib scaling graph
-- `8bce6aedb` 2026-11-30 11:36 [PERF] Lane 86: unify NoFib input-size/time scaling into one clean graph
-- `2d0f054c1` 2026-11-30 11:47 [RTS] todo: add Safe C (Lean-proven memory-safety macros) evaluation for .c RTS and liblink
-- `a1d4f86cd` 2026-11-30 11:40 [GEN] dashboard: omit internal plan/loginMethod strings from Agent Quotas cards
-- `10745db28` 2026-11-30 11:37 [GEN] dashboard: style .q-inv-btn identically to .q-log-btn and keep status/action buttons on one line
-- `af811bc9b` 2026-11-30 11:34 [RTS] reports: re-render project-dashboard for Lane 85 job RCA, Investigate button, and top-of-page quotas
-- `6d55ef389` 2026-11-30 11:27 [GEN] lane85: closed-loop job RCA with false-green rc=0 detection + investigate
-- `1c75fac67` 2026-11-30 11:27 [PIXEL] cockpit-live: fix self-reload loop, scope SSE reload per-page, label executed vs total pass% in testsuite matrix, drop // on Gantt idle labels
 
 ## Remote Hosts
 
@@ -294,6 +294,7 @@ Estimate calibration: 0.70x median actual/est over 217 samples (MAE 21.2m); cali
 
 ## Remote Build Queue
 
-Running 1, queued 0, done 12, failed 8, cancelled 0.
-- job-0077: [P0] d4-w90j-suite-tier4-cold-and-warm-all on aarch64-darwin-4.lan: running
+Running 2, queued 0, done 12, failed 8, cancelled 0.
+- job-0089: [P0] d4-w92a-warm-all-post-afcca3bcb on aarch64-darwin-4.lan: running
+- job-0090: [P1] d5-w92d-bench-triads-sweep on aarch64-darwin-5.lan: running
 
