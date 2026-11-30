@@ -277,13 +277,23 @@ def load_cells(suite_root: Path, tiers: list[str]) -> list[dict]:
                 entry_map = spec.get("target_entries", {})
                 if not isinstance(entry_map, dict):
                     entry_map = {}
+                # The variant is cell identity: benchmarks dispatch on
+                # the ``variant`` extra (``pExtra``), so a named variant
+                # must reach the executable or every variant cell
+                # vacuously runs the default path (the tier-3 FFI
+                # ``callback`` cell paired without ever calling the
+                # wrapper). ``default`` cells pass nothing, preserving
+                # legacy argv exactly.
+                params = dict(spec.get("parameters", {}))
+                if variant != "default":
+                    params.setdefault("variant", variant)
                 cells.append({
                     "benchmark": bid,
                     "variant": variant,
                     "tier": tier,
                     "source": str(source),
                     "c_sources": list(c_sources),
-                    "parameters": spec.get("parameters", {}),
+                    "parameters": params,
                     "target_entries": {
                         str(k): str(v)
                         for k, v in entry_map.items()
@@ -719,9 +729,15 @@ def _run_cell_inner(cell: dict, target: str, args: argparse.Namespace,
 
     if target == "llvm-pb":
         exe = cell_work / "target-exe"
+        # The target link carries the cell's C companions (foreign
+        # 'ccall' downcalls resolve against them) exactly like the
+        # native leg, plus the bench include dir for companion
+        # headers. Cells without C sources link unchanged.
+        link_argv = ([args.clang, str(artifact)]
+                     + [str(p) for p in companions]
+                     + [f"-I{source.parent}", "-o", str(exe)])
         try:
-            link = run_capture([args.clang, str(artifact), "-o", str(exe)],
-                               args.timeout)
+            link = run_capture(link_argv, args.timeout)
         except subprocess.TimeoutExpired:
             record["status"] = STATUS_TIMEOUT
             record["note"] = "clang link of target .bc timed out"

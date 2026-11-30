@@ -186,7 +186,7 @@ import LlvmProtoTable
   )
 
 import qualified Data.ByteString as BS
-import Data.Char (isAlphaNum, isDigit, ord)
+import Data.Char (isAlpha, isAlphaNum, isDigit, ord)
 import Debug.Trace (trace)
 import Data.List (find, isInfixOf, isPrefixOf, isSuffixOf, nub, sortBy)
 import qualified Data.Map.Strict as Map
@@ -450,6 +450,7 @@ data St = St
   , stBitIntrin :: [String]
   , stIntrins :: [UsedIntrinsic]
   , stClosures :: [ClosureSite]
+  , stForeign :: [(String, LlvmType, [LlvmType])]
   }
 
 newtype M a = M { unM :: St -> Either String (a, St) }
@@ -662,6 +663,7 @@ withFuncBody entry env (M g) = M $ \st ->
                   , stBitIntrin = stBitIntrin local'
                   , stIntrins = stIntrins local'
                   , stClosures = stClosures local'
+                  , stForeign = stForeign local'
                   }
            in Right ((a, blocks, stBack local'), kept)
 
@@ -947,12 +949,18 @@ effectfulPrimops =
   , "writeWord8Array#"
   , "copyByteArray#"
   , "copyMutableByteArray#"
+  , "copyAddrToByteArray#"
   , "compareByteArrays#"
   , "setByteArray#"
   , "unsafeFreezeByteArray#"
   , "newMutVar#"
   , "readMutVar#"
   , "writeMutVar#"
+  , "makeStablePtr#"
+  , "deRefStablePtr#"
+  , "keepAlive#"
+  , "atomicSwapMutVar#"
+  , "finalizeWeak#"
   , "newMVar#"
   , "newEmptyMVar#"
   , "takeMVar#"
@@ -1084,6 +1092,24 @@ noteBitIntrin name = M $ \st ->
         else st { stBitIntrin = stBitIntrin st ++ [name] }
     )
 
+-- | Record use of a general C foreign declaration (see Note
+-- [General C Foreign Calls]): the @(label, return, parameters)@
+-- triple is accumulated so the module emits exactly one @CCC@
+-- declaration per label. Re-noting a label with a differing
+-- prototype is a loud drift failure, never a silent merge: two call
+-- sites disagreeing on one C symbol's ABI would miscompile one of
+-- them.
+noteForeignDecl :: String -> LlvmType -> [LlvmType] -> M ()
+noteForeignDecl label ret params = M $ \st ->
+  case lookup label [(l, (r, ps)) | (l, r, ps) <- stForeign st] of
+    Nothing ->
+      Right ((), st { stForeign = stForeign st ++ [(label, ret, params)] })
+    Just (r0, ps0)
+      | r0 == ret && ps0 == params -> Right ((), st)
+      | otherwise ->
+          Left
+            ("MstgToLlvmBitcode: foreign prototype drift for " ++ label)
+
 -- | Parameter attributes for a signature: the leading '%cap' (when
 -- present) is @noalias nonnull@; every other parameter is plain.
 sigParamAttrs :: Sig -> [(LlvmType, [LlvmAttr])]
@@ -1133,6 +1159,7 @@ docInterfaceProtosFor (triple, _) doc = case unM collect initSt of
       , stBitIntrin = []
       , stIntrins = []
       , stClosures = []
+      , stForeign = []
       }
     collect = do
       topTypes <- eitherFail
@@ -1269,6 +1296,14 @@ builtinInferredType callee
   | isBaseFn callee "GHC.Internal.List" "iterate" = Just [TyPtr]
   | isBaseFn callee "GHC.Internal.List" "lvl" = Just [TyPtr]
   | isBaseFn callee "GHC.Internal.List" "$wlenAcc" = Just [i64]
+  -- 'cycle1'\/'head1' take the call stack and never return (see
+  -- Note [Empty-List Error Closures]): the value is unreachable, so
+  -- the lifted spelling is never observed.
+  | isBaseFn callee "GHC.Internal.List" "cycle1" = Just [TyPtr]
+  | isBaseFn callee "GHC.Internal.List" "head1" = Just [TyPtr]
+  -- General spine append returns a lifted list (see Note [List
+  -- Append]).
+  | isBaseFn callee "GHC.Internal.Base" "++" = Just [TyPtr]
   | isBaseFn callee "GHC.Internal.Foreign.Marshal.Alloc" "$wallocaBytesAligned" =
       Just [TyStruct False [TyPtr]]
   | isBaseFn callee "GHC.Internal.Err" "error" = Just [TyPtr]
@@ -1297,6 +1332,31 @@ builtinInferredType callee
       Just [TyStruct False [TyPtr, TyPtr]]
   | isBaseFn callee "GHC.Internal.Bignum.Integer" "integerNe" = Just [TyPtr]
   | isBaseFn callee "GHC.Internal.Bignum.Integer" "integerGe" = Just [TyPtr]
+  -- Unboxed 'Integer' comparisons return a bare 'Int#' 0\/1 (see
+  -- Note [Canonical Integer Bignum Lowering]).
+  | isBaseFn callee "GHC.Internal.Bignum.Integer" "integerEq#" = Just [i64]
+  | isBaseFn callee "GHC.Internal.Bignum.Integer" "integerNe#" = Just [i64]
+  | isBaseFn callee "GHC.Internal.Bignum.Integer" "integerLt#" = Just [i64]
+  | isBaseFn callee "GHC.Internal.Bignum.Integer" "integerLe#" = Just [i64]
+  | isBaseFn callee "GHC.Internal.Bignum.Integer" "integerGt#" = Just [i64]
+  | isBaseFn callee "GHC.Internal.Bignum.Integer" "integerGe#" = Just [i64]
+  | isBaseFn callee "GHC.Internal.Bignum.Integer" "integerQuotRem#" =
+      Just [TyStruct False [TyPtr, TyPtr]]
+  | isBaseFn callee "GHC.Internal.Bignum.Integer" "integerDivMod#" =
+      Just [TyStruct False [TyPtr, TyPtr]]
+  -- 'Num Int' methods return boxed 'Int's (see Note [Num Int
+  -- Methods]).
+  | isBaseFn callee "GHC.Internal.Num" "$fNumInt_$c+" = Just [TyPtr]
+  | isBaseFn callee "GHC.Internal.Num" "$fNumInt_$c-" = Just [TyPtr]
+  | isBaseFn callee "GHC.Internal.Num" "$fNumInt_$c*" = Just [TyPtr]
+  | isBaseFn callee "GHC.Internal.Num" "$fNumInt_$cnegate" = Just [TyPtr]
+  | isBaseFn callee "GHC.Internal.Num" "$fNumInt_$cabs" = Just [TyPtr]
+  | isBaseFn callee "GHC.Internal.Num" "$fNumInt_$csignum" = Just [TyPtr]
+  | isBaseFn callee "GHC.Internal.Num" "$fNumInt_$cfromInteger" = Just [TyPtr]
+  -- Finalizer-list execution returns its unit through the
+  -- single-field struct (see Note [ForeignPtr Finalizers]).
+  | isBaseFn callee "GHC.Internal.ForeignPtr" "addForeignPtrConcFinalizer2" =
+      Just [TyStruct False [TyPtr]]
   | isBaseFn callee "GHC.Internal.Bignum.Integer" "integerAnd" = Just [TyPtr]
   | isBaseFn callee "GHC.Internal.Bignum.Integer" "integerOr" = Just [TyPtr]
   | isBaseFn callee "GHC.Internal.Bignum.Integer" "integerXor" = Just [TyPtr]
@@ -1413,10 +1473,18 @@ coerceTo (val, from) to
               (ICast (if w1 == 1 then CZExt else CSExt) val to)
         | w1 > w2 -> emitV (ICast CTrunc val to)
       -- Representation crossings never launder: an integer in
-      -- lifted position is boxed ('I#'), and a heap object in
-      -- first-order position is entered and unboxed (see 'unboxTo').
+      -- lifted position is boxed ('I#'), a double\/float in lifted
+      -- position is boxed ('D#'\/'F#', see Note [Box Family
+      -- Unboxing]), and a heap object in first-order position is
+      -- entered and unboxed (see 'unboxTo').
       (TyInt _, TyPtr) -> do
         (boxed, _) <- boxInt (val, from)
+        pure boxed
+      (TyDouble, TyPtr) -> do
+        (boxed, _) <- boxScalar "D#" (val, from)
+        pure boxed
+      (TyFloat, TyPtr) -> do
+        (boxed, _) <- boxScalar "F#" (val, from)
         pure boxed
       (TyInt 64, TyFloat) -> do
         narrow <- emitV (ICast CTrunc val (TyInt 32))
@@ -1743,26 +1811,55 @@ forceObj obj = do
 getCons :: M [AstConstructor]
 getCons = M $ \st -> Right (stCons st, st)
 
+-- Note [Box Family Unboxing]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- GHC's fixed-width boxes share the machine-word fat-slot lane:
+-- 'W64#' carries the same 64-bit payload as 'W#', 'I32#'\/'W32#'
+-- the same 32-bit payload as 'C#', and so on down to 8 bits;
+-- 'D#' rides the word lane as float bits exactly like the numeric
+-- float conversions (see the fat-slot contract), and 'F#' as
+-- zero-extended 32-bit payload. Boxing and unboxing are therefore
+-- width-directed, never spelling-directed: 'coerceTo' boxes any
+-- 'Double#' to 'D#' (any 'Float#' to 'F#'), and 'unboxTo' accepts
+-- every declared spelling of the target width's family, so a
+-- program using only 'W64#' (or only 'D#') lowers whether or not it
+-- also mentions 'I#'. Narrowing is exact ('coerceFromWord'
+-- truncates; 'coerceWord' zero-extends unsigned payloads), and a
+-- width with no declared box at all refuses loudly instead of
+-- inventing a tag. The three use sites below carry the back-link.
+--
 -- | Box constructor tags accepted when unboxing to a first-order
--- type. A missing box constructor is a loud lowering failure (the
--- supported fragment always declares the boxes it uses).
+-- type. Every listed spelling is recognized ('I#'\/'W#' for
+-- machine words, 'I64#'\/'W64#' for fixed-width 64-bit boxes,
+-- 'C#'\/'I32#'\/'W32#' for 32-bit codepoints\/words, the
+-- 16\/8-bit fixed-width pairs, 'F#'\/'D#' for floats\/doubles);
+-- only constructors the document actually declares are accepted,
+-- so a program casing on 'W64#' works whether or not it also
+-- mentions 'I#'. No declared member of the target width's family is
+-- a loud lowering failure (a first-order flow with no box in scope
+-- cannot be entered). See Note [Box Family Unboxing].
 unboxTagsFor :: LlvmType -> [AstConstructor] -> M [Integer]
 unboxTagsFor want cons = case want of
-  TyInt 64 -> tags ["I#", "W#"]
-  TyInt 32 -> tags ["C#"]
+  TyInt 64 -> tags ["I#", "W#", "I64#", "W64#"]
+  TyInt 32 -> tags ["C#", "I32#", "W32#"]
+  TyInt 16 -> tags ["I16#", "W16#"]
+  TyInt 8 -> tags ["I8#", "W8#"]
   TyFloat -> tags ["F#"]
   TyDouble -> tags ["D#"]
   _ ->
     lowerFail
       ("MstgToLlvmBitcode: cannot unbox to: " ++ show want)
   where
-    tags names = mapM findTag names
-    findTag name =
-      case [tag | AstConstructor con _ tag _ _ <- cons, identName con == name] of
-        (tag : _) -> pure tag
+    tags names =
+      case [tag | AstConstructor con _ tag _ _ <- cons, identName con `elem` names] of
         [] ->
           lowerFail
-            ("MstgToLlvmBitcode: box constructor missing: " ++ name)
+            ("MstgToLlvmBitcode: no declared box constructor for "
+               ++ show want
+               ++ " (want one of: "
+               ++ show names
+               ++ ")")
+        found -> pure found
 
 -- | Enter a heap object and read its first-order payload. The forced
 -- object must be a single-word box ('I#'\/'W#' for integers and
@@ -1813,6 +1910,24 @@ boxInt (v, ty) = do
     (t : _) -> pure t
     [] ->
       lowerFail "MstgToLlvmBitcode: I# constructor missing (cannot box Int)"
+  allocObject (intConst i64 tag) [(w, i64)]
+
+-- | Box a first-order scalar in the named single-word box (see Note
+-- [Box Family Unboxing]): 'D#' for 'Double#' (64-bit payload) and
+-- 'F#' for 'Float#' (32-bit payload, zero-extended into the word
+-- lane exactly like every other narrow payload, so 'coerceFromWord'
+-- truncates it back). A missing declaration is a loud lowering
+-- failure; a pointer argument never reaches here ('coerceWord'
+-- refuses it: heap references ride the pointer lane).
+boxScalar :: String -> (LlvmValue, LlvmType) -> M (LlvmValue, LlvmType)
+boxScalar name (v, ty) = do
+  w <- coerceWord (v, ty)
+  cons <- getCons
+  tag <- case [t | AstConstructor con _ t _ _ <- cons, identName con == name] of
+    (t : _) -> pure t
+    [] ->
+      lowerFail
+        ("MstgToLlvmBitcode: " ++ name ++ " constructor missing (cannot box scalar)")
   allocObject (intConst i64 tag) [(w, i64)]
 
 -- | Bind a string literal's bytes to a module global, creating it on
@@ -2094,6 +2209,24 @@ applyClosureOn tk ctx callee fv args mWant
   | null args = pure (fv, TyPtr)
   | otherwise = do
       actuals <- mapM lowerArg args
+      applyClosureVals tk ctx callee fv actuals mWant
+
+-- | Apply an unknown closure object to already-lowered actuals (see
+-- Note [First-Class Function Values]): the shared filtering and
+-- dispatch core behind 'applyClosureOn', reused by builtins that
+-- materialize their own actuals (notably the 'ForeignPtr'
+-- finalizer runner, whose state actual is repackaged, not spelled
+-- in source). The empty-actuals rule lives in 'applyClosureOn':
+-- direct callers always apply to at least one actual.
+applyClosureVals
+  :: TailKind
+  -> Ctx
+  -> AstIdent
+  -> LlvmValue
+  -> [(LlvmValue, LlvmType)]
+  -> Maybe LlvmType
+  -> M (LlvmValue, LlvmType)
+applyClosureVals tk ctx callee fv actuals mWant = do
       sites <- getClosures
       -- The true callee's explicit slots carry exactly the actuals'
       -- representations (lowering is rep-directed), so strict type
@@ -2326,25 +2459,64 @@ emitApplyTramp ctx cs = do
 -- 'AstCon' of the 'UnboxedLayout' constructor, so 'lowerCon' must
 -- build that struct ('buildStruct') instead of heap-allocating: a heap
 -- object ('TyPtr') can never coerce to the declared struct and the
--- lanes would be unobservable. Single-field unboxed constructors
--- ('MkSolo#', the state-token shape) keep the historical heap object:
--- existing state consumers scrutinize that object and the declared
--- single-lane signature already matches it. Matching is by document
--- layout ('conLayoutOf'), never by constructor name, so any future
--- multi-field unboxed constructor lowers the same way.
+-- lanes would be unobservable. A multi-lane unboxed
+-- constructor applied to fewer arguments than its declared arity is
+-- the state-erased spelling (@(# s, x #)@ with the token dropped
+-- upstream, e.g. @keepAlive#@ continuations): the single payload IS
+-- the value, the signature already erased the token, and
+-- heap-allocating would hand every consumer a pair object whose word
+-- lane reads 0, so 'lowerCon' returns it directly. The optimizer
+-- additionally spells a fully state-erased @(# s, x #)@ as the
+-- single-field @MkSolo# [x]@ ('MUnboxedReturn'): a single lifted
+-- payload is likewise the value itself and is returned directly
+-- (observed live: @keepAlive#@ continuations returning 0 through a
+-- heap-allocated wrapper). Only non-lifted single payloads (notably
+-- the @i64@ state token) keep the historical heap object: existing
+-- state consumers scrutinize that object and the declared single-lane
+-- signature already matches it. Matching is by document layout
+-- ('conLayoutOf') plus declared arity and payload reps; the
+-- 'MkSolo#' value shape additionally keys on the constructor name,
+-- so any future multi-field unboxed constructor lowers the struct
+-- way below unchanged.
 -- See Note [Unboxed Tuple Returns] at 'lowerCon' and 'conLayoutOf'.
 
 -- | Constructor value: unboxed multi-value constructors build the
--- anonymous struct (see Note [Unboxed Tuple Returns]); every other
--- constructor keeps the explicit tag/payload heap allocation.
+-- anonymous struct (see Note [Unboxed Tuple Returns]); a state-erased
+-- multi-lane constructor applied to its single value returns that
+-- value directly, as does a state-erased 'MkSolo#' value shape with a
+-- single lifted payload; every other constructor keeps the explicit
+-- tag/payload heap allocation.
 -- See Note [Unboxed Tuple Returns].
 lowerCon :: Ctx -> AstIdent -> [AstArg] -> M (LlvmValue, LlvmType)
 lowerCon ctx con args = do
-  (tag, _arity) <- findCon ctx con
+  (tag, arity) <- findCon ctx con
   payloads <- mapM (lowerConArg ctx) args
   case conLayoutOf ctx con of
     Just (UnboxedLayout _) | length payloads /= 1 ->
       buildStruct (map snd payloads) payloads
+    Just (UnboxedLayout _)
+      | fromInteger arity > length args
+      , [pair] <- payloads ->
+          -- State-erased multi-lane constructor: @(# s, x #)@ arrives
+          -- with the token dropped upstream, so the single payload IS
+          -- the value and the signature already erased the token.
+          -- Heap-allocating would hand every consumer a pair object
+          -- whose word lane reads 0 (observed live: @withForeignPtr@
+          -- bodies returning 0 through @keepAlive#@). Return it
+          -- directly; see also the 'MkSolo#' value shape below.
+          pure pair
+      | identName con == "MkSolo#"
+      , [(val, TyPtr)] <- payloads ->
+          -- State-erased single value (see Note [Unboxed Tuple
+          -- Returns]): the optimizer spells @(# s, x #)@ with the token
+          -- erased as @MkSolo# [x]@ ('MUnboxedReturn'), so the single
+          -- lifted payload IS the value. Heap-allocating would hand
+          -- every consumer a wrapper object whose word lane reads 0
+          -- (observed live: @keepAlive#@ continuations returning 0).
+          -- Return it directly. Non-lifted payloads (notably the
+          -- @i64@ state token) keep the historical heap object below:
+          -- existing state consumers scrutinize that object.
+          pure (val, TyPtr)
     _ -> allocObject (intConst i64 tag) payloads
 
 -- | Constructor layout from the document table, if declared.
@@ -2572,6 +2744,91 @@ allocTagCon ctx tc tag = do
 -- live-parity leg). See Note [Canonical Bit-Manipulation Lowering]
 -- for the sibling intrinsics.
 --
+-- Note [Fixed-Width Word Arithmetic]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- Pinned GHC 9.14 STG keeps fixed-width machine arithmetic in its
+-- own primop spellings: 'Word64#' shifts arrive as
+-- 'uncheckedShiftL64#'/'uncheckedShiftRL64#' (not the machine-word
+-- 'uncheckedShiftL#'), and 'Word32#' arithmetic\/comparisons arrive
+-- as 'plusWord32#'\/'timesWord32#'\/... (not widened 'Word#'
+-- spellings). They lower through the same 'intBinop'\/'intCmp'
+-- lanes as their machine-word siblings with unsigned semantics:
+-- LLVM integer instructions are width-polymorphic, so the i32\/i64
+-- lane selects the exact GHC modular arithmetic (verified name by
+-- name against the pinned GHC: 'negateWord32#',
+-- 'and32#'\/'or32#'\/'xor32#' and the 32-bit shift spellings do not
+-- exist -- that traffic widens through 'and#'\/'uncheckedShiftL#'
+-- plus 'narrow32Word#' instead, and any such spelling refuses
+-- loudly). See Note [Fixed-Width Word Arithmetic] at 'lowerPrimop'.
+--
+-- Note [Stable Pointers Without a Collector]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- The backend has no moving collector ('INV-HEAP-001': ordinary
+-- objects, host reclamation), so a stable pointer is the object
+-- pointer itself: 'makeStablePtr#' passes its lifted payload
+-- through ('StablePtr#' rides the 'Addr#'\/pointer lane, exactly
+-- like every other heap reference, never laundered through an
+-- integer), 'deRefStablePtr#' passes it back, and freeing is
+-- identity. An unlifted payload refuses loudly (there is no box to
+-- point at). 'keepAlive#' runs its known-function continuation on
+-- the incoming state after forcing the object (the force is the
+-- rooting operation a collector would need); the single-field
+-- struct matches the 'MkSolo#' use site. 'atomicSwapMutVar#' is a
+-- plain read-then-write: single-threaded cells admit no
+-- interleaving, so the swap is observably atomic. 'finalizeWeak#'
+-- has no driver (no automatic reclamation); explicit
+-- 'finalizeForeignPtr' runs Haskell finalizers synchronously
+-- through the 'ForeignPtr' builtins instead, and a genuine weak
+-- trigger traps loudly rather than silently skipping (the
+-- 'divZeroError' precedent for statically-dead error arms).
+-- See Note [Stable Pointers Without a Collector] at 'makeStablePtr',
+-- 'deRefStablePtr', 'keepAlive', 'atomicSwapMutVar' and
+-- 'finalizeWeak'.
+--
+-- | 'keepAlive#' on raw arguments (see Note [Stable Pointers
+-- Without a Collector]): @a -> State# -> (State# -> (# State#,
+-- b #)) -> (# State#, b #)@. Unlike every other primop it is
+-- handled at the 'AstOp' site, because its continuation arrives as
+-- a raw function reference and the pre-lowered primop arguments no
+-- longer name it. The continuation must be a known function (the
+-- same shape 'runMainIO1' demands); it runs on the incoming state
+-- with the object kept alive by the forcing read below (a GC root
+-- in the collecting backend, a plain value here). The call result
+-- is repackaged as the single-field struct the 'MkSolo#' use site
+-- unwraps, exactly like the other state-pair primops.
+keepAliveRaw :: Ctx -> [AstArg] -> [LlvmType] -> M (LlvmValue, LlvmType)
+keepAliveRaw ctx rawArgs retTys = case rawArgs of
+  [obj, s, AstVar k] -> do
+    (objVal, objTy) <- lowerArg obj
+    case objTy of
+      TyPtr -> do
+        _ <- forceObj objVal
+        pure ()
+      _ -> pure ()
+    found <- lookupEnv k
+    (code, funSig, freevals) <- case found of
+      Just (EVFun funCode funSig frees) -> pure (funCode, funSig, frees)
+      _ -> case lookup k (ctxTops ctx) of
+        Just (EVFun funCode funSig frees) -> pure (funCode, funSig, frees)
+        _ -> lowerFail
+          "MstgToLlvmBitcode: keepAlive# needs a known function continuation"
+    (sVal, sTy) <- lowerArg s
+    -- The continuation takes its captures then the state (the same
+    -- freevals-plus-arguments convention 'runMainIO1' and
+    -- 'withFile1' demand): the state rides the last slot.
+    actuals <- case sigParams funSig of
+      [] -> lowerFail
+        "MstgToLlvmBitcode: keepAlive# continuation takes no state"
+      params -> do
+        let wantTy = last params
+        sActual <- coerceTo (sVal, sTy) wantTy
+        pure (freevals ++ [(sActual, wantTy)])
+    (v, t) <- callWith TailNone ctx code funSig actuals
+    ret <- oneRet retTys "keepAlive#"
+    out <- coerceTo (v, t) ret
+    buildStruct retTys [(out, ret)]
+  _ -> lowerFail "MstgToLlvmBitcode: keepAlive# needs 3 args"
+
 -- | Lower a machine operation. Integer/word/address/float/double
 -- arithmetic, comparisons and conversions map to single LLVM
 -- instructions; multi-value results (quotRem, seq#, state pairs) map
@@ -2656,6 +2913,25 @@ lowerPrimop ctx name args rets tycon = case name of
   "geWord64#" -> intCmp False ICmpUge
   "ltWord64#" -> intCmp False ICmpUlt
   "leWord64#" -> intCmp False ICmpUle
+  -- 'Word64#' shift spellings GHC 9.14 emits for fixed-width shifts
+  -- (see Note [Fixed-Width Word Arithmetic]): same two's-complement
+  -- lane as 'Word#', unsigned shift semantics.
+  "uncheckedShiftL64#" -> intBinop False BShl
+  "uncheckedShiftRL64#" -> intBinop False BLShr
+  -- 'Word32#' arithmetic and comparisons (see Note [Fixed-Width
+  -- Word Arithmetic]): 32-bit lanes, unsigned division and shift
+  -- semantics, wrapping on overflow exactly like GHC.
+  "plusWord32#" -> intBinop False BAdd
+  "subWord32#" -> intBinop False BSub
+  "timesWord32#" -> intBinop False BMul
+  "quotWord32#" -> intBinop False BUDiv
+  "remWord32#" -> intBinop False BURem
+  "eqWord32#" -> intCmp False ICmpEq
+  "neWord32#" -> intCmp False ICmpNe
+  "gtWord32#" -> intCmp False ICmpUgt
+  "geWord32#" -> intCmp False ICmpUge
+  "ltWord32#" -> intCmp False ICmpUlt
+  "leWord32#" -> intCmp False ICmpUle
   -- 'Int64#' arithmetic (same two's-complement machine words as
   -- 'Int#'; signed division semantics, like 'Int#').
   "plusInt64#" -> intBinop True BAdd
@@ -2792,6 +3068,10 @@ lowerPrimop ctx name args rets tycon = case name of
   "tagToEnum#" -> tagToEnum
   "reallyUnsafePtrEquality#" -> ptrEq
   "touch#" -> touch
+  "makeStablePtr#" -> makeStablePtr
+  "deRefStablePtr#" -> deRefStablePtr
+  "atomicSwapMutVar#" -> atomicSwapMutVar
+  "finalizeWeak#" -> finalizeWeak
   "seq#" -> seqPrim
   "raise#" -> raisePrim
   "raiseIO#" -> raisePrim
@@ -2808,6 +3088,7 @@ lowerPrimop ctx name args rets tycon = case name of
   "writeWord8Array#" -> writeWord8Array
   "copyByteArray#" -> copyByteArray
   "copyMutableByteArray#" -> copyMutableByteArray
+  "copyAddrToByteArray#" -> copyAddrToByteArray
   "compareByteArrays#" -> compareByteArrays
   "setByteArray#" -> setByteArray
   "unsafeFreezeByteArray#" -> freezeByteArray
@@ -3144,6 +3425,66 @@ lowerPrimop ctx name args rets tycon = case name of
     touch = case args of
       [_, s] -> pure s
       _ -> lowerFail "MstgToLlvmBitcode: touch# needs 2 args"
+    -- Note [Stable Pointers Without a Collector] at 'makeStablePtr'.
+    makeStablePtr = case args of
+      [(obj, TyPtr), _s] -> do
+        ret <- oneRet rets name
+        out <- coerceTo (obj, TyPtr) ret
+        buildStruct rets [(out, ret)]
+      [_, _] -> lowerFail
+        "MstgToLlvmBitcode: makeStablePtr# needs a lifted (pointer) payload"
+      _ -> lowerFail "MstgToLlvmBitcode: makeStablePtr# needs 2 args"
+    deRefStablePtr = case args of
+      [(sp, TyPtr), _s] -> do
+        ret <- oneRet rets name
+        out <- coerceTo (sp, TyPtr) ret
+        buildStruct rets [(out, ret)]
+      [_, _] -> lowerFail
+        "MstgToLlvmBitcode: deRefStablePtr# needs a stable pointer"
+      _ -> lowerFail "MstgToLlvmBitcode: deRefStablePtr# needs 2 args"
+    -- 'keepAlive#' is handled at the 'AstOp' site ('keepAliveRaw'):
+    -- its continuation arrives as a raw function reference, which
+    -- the pre-lowered primop arguments no longer name.
+    -- 'atomicSwapMutVar#' (see Note [Stable Pointers Without a
+    -- Collector]): @MutVar# s a -> a -> State# -> (# State#, a #)@.
+    -- Single-threaded cells make the swap observably atomic (no
+    -- second thread can interleave); the old value rides the bare
+    -- lane at its cell type.
+    atomicSwapMutVar = case args of
+      [c, (xVal, xTy), _s] -> do
+        cell <- coerceTo c TyPtr
+        old <- emitV (ILoad xTy cell Nothing False)
+        _ <- emit (IStore xVal cell Nothing False)
+        buildStruct rets [(old, xTy)]
+      _ -> lowerFail "MstgToLlvmBitcode: atomicSwapMutVar# needs 3 args"
+    -- 'finalizeWeak#' has no collector to drive it (see Note
+    -- [Stable Pointers Without a Collector]): without automatic
+    -- reclamation a weak-pointer finalizer can only run through an
+    -- explicit 'finalizeForeignPtr', which the 'ForeignPtr'
+    -- builtins run synchronously instead. A genuine trigger traps
+    -- loudly (the 'divZeroError' precedent), never silently skips.
+    -- The trap carries the primop's full @(# Int#, finalizer #)@
+    -- lanes as a dead 'undef' struct past 'unreachable' in a fresh
+    -- continuation block (the 'divErrorBuiltin' pattern: no
+    -- instruction may follow the terminator in the aborted block;
+    -- base's 'finalizeForeignPtr' scrutinizes the flag and applies
+    -- the finalizer function, so a single-lane result would mis-shape
+    -- the use site).
+    finalizeWeak = case rets of
+      [_, _] -> do
+        let abortTy = TyFun TyVoid [] False
+        _ <- emit (ICall TailNone CCC abortTy (ValGlobal "mstg.abort") [] [])
+        _ <- emit IUnreachable
+        cont <- fresh "finalizeweak.cont"
+        beginBlock cont
+        let structTy = TyStruct False rets
+        pure (ValConstTy structTy ConstUndef, structTy)
+      _ ->
+        lowerFail
+          ( "MstgToLlvmBitcode: primop " ++ name
+              ++ " needs two result reps, got "
+              ++ show rets
+          )
     seqPrim = case args of
       [x, s] -> buildStruct rets [s, x]
       _ -> lowerFail "MstgToLlvmBitcode: seq# needs 2 args"
@@ -3240,6 +3581,22 @@ lowerPrimop ctx name args rets tycon = case name of
     copyByteArray = case args of
       [src, so, dst, do_, n, _s] -> copyBytes src so dst do_ n
       _ -> lowerFail "MstgToLlvmBitcode: copyByteArray# needs 6 args"
+    -- 'copyAddrToByteArray#' (see Note [Byte-Array Bulk Operations]):
+    -- @Addr# -> MutableByteArray# -> Int# -> Int# -> State# -> State#@.
+    -- The source address is absolute (small-'BigNat' literal decoding
+    -- copies from a static string), so unlike 'copyBytes' there is no
+    -- source offset lane: the address lowers to the pointer lane
+    -- directly and the destination offset rides the byte lane.
+    copyAddrToByteArray = case args of
+      [src, dst, do_, n, _s] -> do
+        x <- coerceTo src TyPtr
+        y <- bufByteSlot dst do_
+        len <- coerceI64 n
+        let moveTy = TyFun TyPtr [TyPtr, TyPtr, i64] False
+        _ <- emitV
+          (ICall TailNone CCC moveTy (ValGlobal "memmove") [y, x, len] [])
+        buildStruct rets []
+      _ -> lowerFail "MstgToLlvmBitcode: copyAddrToByteArray# needs 5 args"
     copyMutableByteArray = case args of
       [src, so, dst, do_, n, _s] -> copyBytes src so dst do_ n
       _ ->
@@ -4004,6 +4361,8 @@ lowerVal ctx expr = case expr of
     actuals <- mapM lowerArg args
     retTys <- mapM (eitherFail . repType) reps
     case op of
+      -- See 'keepAliveRaw': the continuation is a raw reference.
+      PrimOp "keepAlive#" -> keepAliveRaw ctx args retTys
       PrimOp name -> lowerPrimop ctx name actuals retTys tycon
       PrimCall label unit ->
         lowerFail
@@ -4014,11 +4373,7 @@ lowerVal ctx expr = case expr of
         | isMonotonicClockCall conv safety label isFunc args retTys ->
             -- See Note [Monotonic Clock Foreign Calls].
             clockMonotonicBuiltin retTys
-        | otherwise ->
-            lowerFail
-              ("MstgToLlvmBitcode: foreign static calls unsupported: "
-                ++ label
-              )
+        | otherwise -> foreignStaticCall conv safety label isFunc args retTys
   AstCase scrut binder alttype alts -> lowerCaseVal ctx scrut binder alttype alts
   AstLet rec binds body -> do
     lowerLetBinds ctx rec binds
@@ -4751,7 +5106,7 @@ lowerLocalBind ctx (AstBind binder rhs) = case rhs of
     if null args && update /= "jumped-to"
       then do
         codeName <- freshCode "let.thunk"
-        emitThunkCode ctx codeName caps resultTys [] body
+        emitThunkCode ctx codeName Nothing caps resultTys [] body
         obj <- allocThunkObject codeName caps
         bindEnv (binderIdent binder) (EVVal obj TyPtr)
       else do
@@ -4918,7 +5273,10 @@ bindMember info
 lowerMemberBody :: Ctx -> [Member] -> Member -> M ()
 lowerMemberBody ctx infos info
   | mThunk info =
-      emitThunkCode ctx (mCode info) (mFree info) (mRetTys info) funFellows (mBody info)
+      -- See Note [Recursive Thunk Self-Reference]: a 'Rec' thunk
+      -- body resolves its own name to its object.
+      emitThunkCode ctx (mCode info) (Just (binderIdent (mBinder info)))
+        (mFree info) (mRetTys info) funFellows (mBody info)
   | otherwise =
       emitFunCode ctx (binderIdent (mBinder info)) (mCode info) (mSig info)
         (mFree info) (mArgs info)
@@ -5000,19 +5358,36 @@ thunkCodeTy = TyFun thunkRetTy [TyPtr, TyPtr] False
 -- (integers, words, float\/double bits, heap pointers). A heap
 -- reference result is entered to WHNF before returning, so a thunk
 -- value is always a value and never another thunk.
+-- Note [Recursive Thunk Self-Reference]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- A recursive @Rec@ thunk (notably @cycle@'s inlined @xs' = xs ++
+-- xs'@ worker) names itself in its own body. The uniform thunk
+-- code receives its own heap object as @ValArg 0@ (see
+-- 'thunkCodeTy'), so the member's own identifier is bound to that
+-- object on entry: a self-use lowers to the lazy object pointer
+-- (entered if and when a consumer forces it), never to an eager
+-- self-force (which would blackhole immediately). Genuine value
+-- loops still abort at runtime through the forcer's blackhole
+-- check; a self-use that cannot resolve (outside its own body)
+-- keeps refusing loudly at the use site. See Note [Recursive
+-- Thunk Self-Reference] at 'emitThunkCode' and 'lowerMemberBody'.
 emitThunkCode
   :: Ctx
   -> String
+  -> Maybe AstIdent
   -> [Capture]
   -> [LlvmType]
   -> [Member]
   -> AstExpr
   -> M ()
-emitThunkCode ctx code caps resultTys fellows body = do
+emitThunkCode ctx code self caps resultTys fellows body = do
   _ <- checkThunkable resultTys
   ((), blocks, _) <-
     withFuncBody (code ++ ".entry") (ctxTops ctx) (do
       setCap (Just (ValArg 1))
+      case self of
+        Just ident -> bindEnv ident (EVVal (ValArg 0) TyPtr)
+        Nothing -> pure ()
       unpackValueEnv caps
       resolved <- mapM resolveFellow fellows
       mapM_ (uncurry bindEnv) [entry | Just entry <- resolved]
@@ -5973,6 +6348,16 @@ ecvtDecl =
 strtodDecl :: LlvmFunc
 strtodDecl =
   mkDecl "strtod" LExternal CCC TyDouble [(TyPtr, []), (TyPtr, [])] [] []
+
+-- | General C foreign declaration (see Note [General C Foreign
+-- Calls]): one @CCC@ declaration per recorded
+-- @(label, return, parameters)@ triple, exactly matching the call
+-- sites that recorded it (see 'noteForeignDecl'), so
+-- 'canonicalizeModule' merges them without conflict and
+-- 'auditModuleQuality' sees prototype agreement.
+foreignDecl :: (String, LlvmType, [LlvmType]) -> LlvmFunc
+foreignDecl (label, ret, params) =
+  mkDecl label LExternal CCC ret (map (, []) params) [] []
 
 -- | Apply one @ShowS@ heap object to a @[Char]@ tail: function
 -- fragments call through; specialized 'sshowSignedFloat' fragments
@@ -6969,6 +7354,175 @@ clockMonotonicBuiltin retTys = do
   out <- coerceTo (ns, i64) ret
   pure (out, ret)
 
+-- Note [General C Foreign Calls]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- Beyond the clock family, pinned GHC 9.14 STG spells C downcalls
+-- as @ForeignStatic "ccall" safe|unsafe <label> True@ with
+-- first-order unboxed arguments (machine integers, 32-bit words,
+-- addresses riding the pointer lane, floats, doubles) plus an
+-- erased state token, and a single first-order result (the
+-- tier-3 FFI suite's @bench_transform@\/@bench_call_cb@ helpers:
+-- @(i32) -> i32@ and @(ptr, i32) -> i32@ through the allowlisted
+-- C companion, which the runner links into the target executable
+-- exactly like the native leg). They lower to direct @CCC@ calls
+-- against one recorded declaration per label (the "noteForeignDecl"
+-- recorder with the "foreignDecl" emitter): the prototype is read
+-- off the lowered argument and result lanes, so declaration and call agree
+-- by construction and 'canonicalizeModule' merges them without
+-- conflict. Admission is exact-shape: @ccall@ only, @safe@ or
+-- @unsafe@ (no thread runtime exists, so both lower to a direct
+-- call), a function symbol (never a global address), a valid C
+-- identifier label, erased state\/void arguments only, and a
+-- single first-order result lane. Anything else -- @capi@ (the
+-- pinned frontend has no @interruptible@ spelling at all: it is a
+-- parse error there, so @capi@ is the exercised
+-- unsupported-convention refusal at 'emit-target'; the backend
+-- guard stays for other frontends), lifted\/struct results,
+-- unknown argument lanes -- refuses loudly at 'emit-target', never
+-- guessed. @safe@ and @unsafe@ share one lowering deliberately:
+-- without threads or asynchronous delivery they are
+-- observationally identical.
+--
+-- Two pinned-base C helpers bypass the external declaration:
+-- @rintDouble@\/@rintFloat@ (base's @round@ for 'Double'\/'Float')
+-- lower to the matching @llvm.rint@ intrinsic ('rintCall'), never
+-- to a link-time symbol (base's cbits do not ship with the target
+-- link). The intrinsic is round-half-even, exactly GHC's 'round'
+-- for finite in-range inputs; NaN, infinities, and magnitudes past
+-- the 'Int' range are a documented boundary (native wraps or
+-- raises, the target truncates the rint value). Any other shape
+-- under the same label refuses loudly, never rerouted.
+--
+-- @wrapper@ imports need an RTS trampoline ('createAdjustor'
+-- machine code the collector-free backend cannot synthesize), so
+-- the exact 'createAdjustor' label traps loudly at the call site
+-- (the 'divZeroError' precedent: the abort is the whole observable
+-- behavior on the taken path, and no link-time symbol is needed).
+-- 'ForeignDynamic' (a computed address with no static declaration
+-- to record) still refuses loudly. See Note [General C Foreign Calls]
+-- at 'foreignStaticCall' and "noteForeignDecl".
+--
+-- | Admit one general C downcall or refuse loudly (see Note
+-- [General C Foreign Calls]): the monotonic-clock family is
+-- claimed before this runs (see the 'ForeignStatic' case of
+-- 'lowerVal').
+foreignStaticCall
+  :: String -> String -> String -> Bool -> [AstArg] -> [LlvmType]
+  -> M (LlvmValue, LlvmType)
+foreignStaticCall conv safety label isFunc args retTys
+  | label == "createAdjustor" = do
+      _ <- emit
+        (ICall TailNone CCC (TyFun TyVoid [] False)
+          (ValGlobal "mstg.abort") [] [])
+      _ <- emit IUnreachable
+      cont <- fresh "adjustor.cont"
+      beginBlock cont
+      pure (ValConstTy TyPtr ConstUndef, TyPtr)
+  | (label == "rintDouble" || label == "rintFloat")
+  , conv == "ccall"
+  , isFunc
+  , validForeignLabel label = rintCall label args retTys
+  | conv == "ccall"
+  , safety == "safe" || safety == "unsafe"
+  , isFunc
+  , validForeignLabel label = do
+      lowered <- mapM lowerArg args
+      let live = [(v, t) | (arg, (v, t)) <- zip args lowered, not (isErasedArg arg)]
+          hasState = length live < length lowered
+      actuals <- mapM checkLane live
+      let params = map snd actuals
+      case retTys of
+        [ret]
+          | isFirstOrder ret -> do
+              noteForeignDecl label ret params
+              v <- emitV
+                (ICall TailNone CCC (TyFun ret params False)
+                  (ValGlobal label) (map fst actuals) [])
+              -- A stateful downcall returns its value through the
+              -- 'MkSolo#' single-field struct (like the other
+              -- state-pair primops); a pure downcall returns it bare.
+              if hasState
+                then buildStruct retTys [(v, ret)]
+                else pure (v, ret)
+          | otherwise -> foreignRefuse
+        _ -> foreignRefuse
+  | otherwise = foreignRefuse
+  where
+    foreignRefuse =
+      lowerFail
+        ("MstgToLlvmBitcode: foreign static calls unsupported: "
+           ++ label
+           ++ " ("
+           ++ conv
+           ++ "/"
+           ++ safety
+           ++ ")"
+        )
+    isErasedArg (AstVar ident) = isVoidPrim ident || isRealWorldPrim ident
+    isErasedArg _ = False
+    -- | Base's C rounding helpers (see Note [General C Foreign
+    -- Calls]): @rintDouble :: Double -> Double@ ('round' for
+    -- 'Double') and @rintFloat@ funnel through the matching
+    -- @llvm.rint@ intrinsic (round-half-even, exactly GHC's 'round'
+    -- for finite in-range inputs). The shape must match exactly --
+    -- a same-named symbol with any other prototype is a loud
+    -- refusal, never a rerouted call -- and no declaration is
+    -- recorded (intrinsics need no C symbol, so the link stays
+    -- hermetic).
+    rintCall lbl fargs frets = do
+      let (wantTy, intrin) =
+            if lbl == "rintDouble"
+              then (TyDouble, "llvm.rint.f64")
+              else (TyFloat, "llvm.rint.f32")
+      lowered <- mapM lowerArg fargs
+      let live =
+            [ (v, t)
+            | (arg, (v, t)) <- zip fargs lowered
+            , not (isErasedArg arg)
+            ]
+          hasState = length live < length lowered
+      actuals <- mapM checkLane live
+      case (actuals, frets) of
+        ([(x, t)], [ret])
+          | t == wantTy && ret == wantTy -> do
+              noteBitIntrin intrin
+              v <-
+                emitV
+                  (ICall TailNone CCC (TyFun wantTy [wantTy] False)
+                    (ValGlobal intrin)
+                    [x]
+                    []
+                  )
+              if hasState
+                then buildStruct frets [(v, ret)]
+                else pure (v, ret)
+        _ -> foreignRefuse
+    checkLane (v, t) = case t of
+      TyInt 64 -> pure (v, t)
+      TyInt 32 -> pure (v, t)
+      TyInt 16 -> pure (v, t)
+      TyInt 8 -> pure (v, t)
+      TyFloat -> pure (v, t)
+      TyDouble -> pure (v, t)
+      TyPtr -> pure (v, t)
+      _ ->
+        lowerFail
+          ("MstgToLlvmBitcode: foreign argument needs a first-order lane, got: "
+             ++ show t
+          )
+    isFirstOrder t = case t of
+      TyInt 64 -> True
+      TyInt 32 -> True
+      TyInt 16 -> True
+      TyInt 8 -> True
+      TyFloat -> True
+      TyDouble -> True
+      TyPtr -> True
+      _ -> False
+    validForeignLabel (c : cs) =
+      (c == '_' || isAlpha c) && all (\x -> x == '_' || isAlphaNum x) cs
+    validForeignLabel [] = False
+
 -- Note [Canonical Integer Bignum Lowering]
 -- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 -- The canonical tier-2 suite threads exact 'Integer' arithmetic
@@ -7338,6 +7892,128 @@ integerCmpBuiltin ctx args pred' = case args of
 integerNeBuiltin, integerGeBuiltin :: Ctx -> [AstArg] -> M (LlvmValue, LlvmType)
 integerNeBuiltin ctx args = integerCmpBuiltin ctx args ICmpNe
 integerGeBuiltin ctx args = integerCmpBuiltin ctx args ICmpSge
+
+-- | Unboxed 'Integer' comparison (see Note [Canonical Integer Bignum
+-- Lowering]): the '#' family takes two heap 'Integer's through the
+-- shared 'mstg.integerCmp' core and returns the bare 'Int#' 0\/1
+-- the 'PrimAlt' use site matches (not the lifted 'Bool' objects the
+-- boxed family selects). The predicate comes from the dispatch
+-- site, never from program data.
+integerNeHashBuiltin :: Ctx -> [AstArg] -> ICmpPred -> M (LlvmValue, LlvmType)
+integerNeHashBuiltin ctx args pred' = case args of
+  [xArg, yArg] -> do
+    tags <- resolveIntTags ctx
+    ensureIntegerCore tags
+    x <- forceHeapArg xArg
+    y <- forceHeapArg yArg
+    c <- emitV
+      (ICall TailNone CCFast (TyFun i64 [TyPtr, TyPtr] False)
+        (ValGlobal "mstg.integerCmp") [x, y] [])
+    cond <- emitV (ICmp pred' i64 c (intConst i64 0))
+    out <- emitV (ICast CZExt cond i64)
+    pure (out, i64)
+  _ -> lowerFail
+    "MstgToLlvmBitcode: unboxed integer comparison needs 2 heap arguments"
+
+-- Note [Num Int Methods]
+-- ~~~~~~~~~~~~~~~~~~~~~~
+-- Pinned GHC 9.14 sometimes leaves the 'Num Int' dictionary methods
+-- ('GHC.Internal.Num.$fNumInt_$c+', '$c-', '$c*', '$cnegate',
+-- '$cabs', '$csignum', '$cfromInteger') as out-of-line calls instead
+-- of inlining them to 'Int#' primops (notably the seed-carrying
+-- accumulator of list-building loops, where the accumulator stays
+-- boxed). Each takes boxed 'Int's (forced and unboxed like the
+-- 'itos' argument: an 'I#' or a 'W#' box, never a guessed tag) and
+-- returns a boxed 'Int' ('I#', the canonical 'Int' box, exactly
+-- what a downstream 'case' on 'I#' scrutinizes). Arithmetic is the
+-- exact two's-complement 'i64' lane ('fromInteger' truncates through
+-- the shared 'mstg.integerToInt' core, exactly like
+-- 'integerToInt#'); 'abs' of 'minBound' wraps (GHC semantics) and
+-- 'signum' is 0 for 0, 1 for positives, -1 for negatives. Any other
+-- arity or a non-'Int' argument refuses loudly. See Note [Num Int
+-- Methods] at 'numIntBinBuiltin', 'numIntNegBuiltin',
+-- 'numIntAbsBuiltin', 'numIntSignumBuiltin' and
+-- 'numIntFromIntegerBuiltin'.
+--
+-- | One 'Num Int' binary method ('+', '-', '*') on boxed 'Int's.
+numIntBinBuiltin :: Binop -> [AstArg] -> M (LlvmValue, LlvmType)
+numIntBinBuiltin op args = case args of
+  [xArg, yArg] -> do
+    x <- unboxIntArg xArg
+    y <- unboxIntArg yArg
+    v <- emitV (IBinop op [] i64 x y)
+    (boxed, _) <- boxInt (v, i64)
+    pure (boxed, TyPtr)
+  _ -> lowerFail
+    "MstgToLlvmBitcode: Num Int binary method needs 2 Int arguments"
+
+-- | The 'Num Int' negation method on a boxed 'Int'.
+numIntNegBuiltin :: [AstArg] -> M (LlvmValue, LlvmType)
+numIntNegBuiltin args = case args of
+  [xArg] -> do
+    x <- unboxIntArg xArg
+    v <- emitV (IBinop BSub [] i64 (intConst i64 0) x)
+    (boxed, _) <- boxInt (v, i64)
+    pure (boxed, TyPtr)
+  _ -> lowerFail
+    "MstgToLlvmBitcode: Num Int negate needs 1 Int argument"
+
+-- | The 'Num Int' absolute-value method on a boxed 'Int' ('minBound'
+-- wraps, exactly like GHC's 'absInt').
+numIntAbsBuiltin :: [AstArg] -> M (LlvmValue, LlvmType)
+numIntAbsBuiltin args = case args of
+  [xArg] -> do
+    x <- unboxIntArg xArg
+    neg <- emitV (ICmp ICmpSlt i64 x (intConst i64 0))
+    nx <- emitV (IBinop BSub [] i64 (intConst i64 0) x)
+    v <- emitV (ISelect i64 neg nx x)
+    (boxed, _) <- boxInt (v, i64)
+    pure (boxed, TyPtr)
+  _ -> lowerFail
+    "MstgToLlvmBitcode: Num Int abs needs 1 Int argument"
+
+-- | The 'Num Int' sign method on a boxed 'Int'.
+numIntSignumBuiltin :: [AstArg] -> M (LlvmValue, LlvmType)
+numIntSignumBuiltin args = case args of
+  [xArg] -> do
+    x <- unboxIntArg xArg
+    neg <- emitV (ICmp ICmpSlt i64 x (intConst i64 0))
+    pos <- emitV (ICmp ICmpSgt i64 x (intConst i64 0))
+    v <- emitV (ISelect i64 neg (intConst i64 (-1)) (intConst i64 0))
+    w <- emitV (ISelect i64 pos (intConst i64 1) v)
+    (boxed, _) <- boxInt (w, i64)
+    pure (boxed, TyPtr)
+  _ -> lowerFail
+    "MstgToLlvmBitcode: Num Int signum needs 1 Int argument"
+
+-- | The 'Num Int' conversion method: one heap 'Integer' in, one
+-- boxed 'Int' out (truncation through the shared core, exactly like
+-- 'integerToInt#').
+numIntFromIntegerBuiltin :: Ctx -> [AstArg] -> M (LlvmValue, LlvmType)
+numIntFromIntegerBuiltin ctx args = case args of
+  [xArg] -> do
+    tags <- resolveIntTags ctx
+    ensureIntegerCore tags
+    x <- forceHeapArg xArg
+    v <- emitV
+      (ICall TailNone CCFast (TyFun i64 [TyPtr] False)
+        (ValGlobal "mstg.integerToInt") [x] [])
+    (boxed, _) <- boxInt (v, i64)
+    pure (boxed, TyPtr)
+  _ -> lowerFail
+    "MstgToLlvmBitcode: Num Int fromInteger needs 1 Integer argument"
+
+-- | Unbox one 'Int' method argument: a bare word passes through,
+-- a heap object is entered and unboxed through the 'I#'\/'W#' box
+-- family (see Note [Box Family Unboxing]).
+unboxIntArg :: AstArg -> M LlvmValue
+unboxIntArg arg = do
+  (val, ty) <- lowerArg arg
+  case ty of
+    TyInt 64 -> pure val
+    TyPtr -> unboxTo i64 val
+    _ -> lowerFail
+      "MstgToLlvmBitcode: Num Int method needs an Int (or box)"
 
 -- | Canonical 'Integer' bitwise builtin: two heap arguments plus a
 -- static op code (@0@ and, @1@ or, @2@ xor) into the shared
@@ -9377,6 +10053,72 @@ lowerBuiltinApp ctx callee args
   -- whole observable behavior on the taken path.
   | isBaseFn callee "GHC.Internal.Err" "errorWithoutStackTrace" =
       Just <$> errorNoStackBuiltin args
+  -- 'HasCallStack' empty-list error closures (see Note [Empty-List
+  -- Error Closures]): 'cycle1' and 'head1' are the unexported
+  -- partial-application workers behind 'cycle' and 'head' (see
+  -- '--show-iface' evidence at the Note); they take the call stack
+  -- and never return, exactly like 'lvl' for 'tail'.
+  | isBaseFn callee "GHC.Internal.List" "cycle1" =
+      Just <$> emptyListBottomBuiltin args
+  | isBaseFn callee "GHC.Internal.List" "head1" =
+      Just <$> emptyListBottomBuiltin args
+  -- 'Num Int' dictionary methods (See Note [Num Int Methods]): the
+  -- pinned '$fNumInt' methods surviving @-O2@ as out-of-line calls
+  -- (notably the accumulator step of list-building loops). Each
+  -- takes boxed 'Int's and returns a boxed 'Int'.
+  | isBaseFn callee "GHC.Internal.Num" "$fNumInt_$c+" =
+      Just <$> numIntBinBuiltin BAdd args
+  | isBaseFn callee "GHC.Internal.Num" "$fNumInt_$c-" =
+      Just <$> numIntBinBuiltin BSub args
+  | isBaseFn callee "GHC.Internal.Num" "$fNumInt_$c*" =
+      Just <$> numIntBinBuiltin BMul args
+  | isBaseFn callee "GHC.Internal.Num" "$fNumInt_$cnegate" =
+      Just <$> numIntNegBuiltin args
+  | isBaseFn callee "GHC.Internal.Num" "$fNumInt_$cabs" =
+      Just <$> numIntAbsBuiltin args
+  | isBaseFn callee "GHC.Internal.Num" "$fNumInt_$csignum" =
+      Just <$> numIntSignumBuiltin args
+  | isBaseFn callee "GHC.Internal.Num" "$fNumInt_$cfromInteger" =
+      Just <$> numIntFromIntegerBuiltin ctx args
+  -- Unboxed 'Integer' comparisons (see Note [Canonical Integer
+  -- Bignum Lowering]): the '#' family ('integerNe#', 'integerGe#',
+  -- and siblings) takes two heap 'Integer's and returns a bare
+  -- 'Int#' 0\/1, unlike the boxed 'Bool' family above.
+  | isBaseFn callee "GHC.Internal.Bignum.Integer" "integerEq#" =
+      Just <$> integerNeHashBuiltin ctx args ICmpEq
+  | isBaseFn callee "GHC.Internal.Bignum.Integer" "integerNe#" =
+      Just <$> integerNeHashBuiltin ctx args ICmpNe
+  | isBaseFn callee "GHC.Internal.Bignum.Integer" "integerLt#" =
+      Just <$> integerNeHashBuiltin ctx args ICmpSlt
+  | isBaseFn callee "GHC.Internal.Bignum.Integer" "integerLe#" =
+      Just <$> integerNeHashBuiltin ctx args ICmpSle
+  | isBaseFn callee "GHC.Internal.Bignum.Integer" "integerGt#" =
+      Just <$> integerNeHashBuiltin ctx args ICmpSgt
+  | isBaseFn callee "GHC.Internal.Bignum.Integer" "integerGe#" =
+      Just <$> integerNeHashBuiltin ctx args ICmpSge
+  -- Unboxed 'Integer' division pairs: 'integerQuotRem#' and
+  -- 'integerDivMod#' return '(# Integer, Integer #)' through the
+  -- shared 'mstg.integerDivModQR' core (truncated versus floored by
+  -- flag), repackaged as the two-lane struct the 'MultiAlt' use
+  -- site unwraps lane by lane, exactly like the boxed pair.
+  | isBaseFn callee "GHC.Internal.Bignum.Integer" "integerQuotRem#" =
+      Just <$> integerDivQRBuiltin ctx args False Nothing
+  | isBaseFn callee "GHC.Internal.Bignum.Integer" "integerDivMod#" =
+      Just <$> integerDivQRBuiltin ctx args True Nothing
+  -- List append (See Note [List Append]): the general @[a]@ spine
+  -- append surviving @-O2@ in library error-message code (notably
+  -- 'bytestring' bounds errors built from 'itos' fragments).
+  | isBaseFn callee "GHC.Internal.Base" "++" =
+      Just <$> appendBuiltin ctx args
+  -- 'ForeignPtr' finalizer workers (see Note [ForeignPtr
+  -- Finalizers]): adding a Haskell finalizer and running a
+  -- finalizer list synchronously. Anything else from that module
+  -- ('mallocForeignPtrBytes', 'withForeignPtr' internals that need
+  -- addresses, ...) falls through to the honest refusal.
+  | isBaseFn callee "GHC.Internal.ForeignPtr" "$waddForeignPtrConcFinalizer" =
+      Just <$> addForeignPtrFinalizerBuiltin ctx args
+  | isBaseFn callee "GHC.Internal.ForeignPtr" "addForeignPtrConcFinalizer2" =
+      Just <$> runForeignPtrFinalizersBuiltin ctx args
   | otherwise = pure Nothing
 
 -- | Division error helpers (see 'lowerBuiltinApp' and Note [Diagnostic
@@ -9623,6 +10365,261 @@ tailEmptyBuiltin args = case args of
     pure (ValConstTy TyPtr ConstUndef, TyPtr)
   _ -> lowerFail
     "MstgToLlvmBitcode: tail-empty closure needs 1 call-stack argument"
+
+-- Note [Empty-List Error Closures]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- Pinned base (9.14) keeps unexported @HasCallStack@ workers behind
+-- the partial list functions ('--show-iface' evidence:
+-- @cycle1 :: HasCallStack => [a]@, arity 1;
+-- @head1 :: HasCallStack => a@, arity 1): 'cycle' unfolds to
+-- @case xs of { [] -> cycle1 cs; ... }@ and 'head' to
+-- @case xs of { [] -> head1 cs; ... }@. Entering one means the
+-- pinned oracle raises (exiting nonzero), so the lowering traps
+-- loudly instead of returning a fabricated value, exactly like
+-- 'lvl' (see Note [List Tail Empty]). Any other arity is a loud
+-- refusal, never a guessed closure.
+-- See Note [Empty-List Error Closures] at 'emptyListBottomBuiltin'.
+emptyListBottomBuiltin :: [AstArg] -> M (LlvmValue, LlvmType)
+emptyListBottomBuiltin args = case args of
+  [_csArg] -> do
+    _ <- emit
+      (ICall TailNone CCFast (TyFun TyVoid [] False)
+        (ValGlobal "mstg.abort") [] [])
+    _ <- emit IUnreachable
+    cont <- fresh "emptylist.cont"
+    beginBlock cont
+    pure (ValConstTy TyPtr ConstUndef, TyPtr)
+  _ -> lowerFail
+    "MstgToLlvmBitcode: empty-list closure needs 1 call-stack argument"
+
+-- Note [List Append]
+-- ~~~~~~~~~~~~~~~~~~
+-- The general @[a]@ spine append ('GHC.Internal.Base.++') survives
+-- @-O2@ in library error-message code (notably 'bytestring' bounds
+-- errors built from 'itos' fragments). It lowers through one shared
+-- per-module @mstg.append@ helper with direct self-recursion (the
+-- supported fragment's rule for tail recursion, exactly like
+-- 'mstg.revAppend'): @[]@ yields the second spine, a cons cell
+-- copies its lazy head pointer verbatim (never forced, so element
+-- thunks stay lazy exactly like base) ahead of the recursion, and a
+-- malformed spine traps loudly instead of returning a fabricated
+-- list. The copy is spine-strict (the helper recurses eagerly):
+-- error-message spines are finite by construction, and an infinite
+-- first spine diverges where native @++@ answers prefix queries
+-- lazily (documented boundary, never a silent value).
+-- See Note [List Append] at 'appendBuiltin' and 'emitAppendHelp'.
+--
+-- | @xs ++ ys@: spine-strict append through the shared helper.
+appendBuiltin :: Ctx -> [AstArg] -> M (LlvmValue, LlvmType)
+appendBuiltin ctx args = case args of
+  [xsArg, ysArg] -> do
+    tags <- resolveRtTags ctx
+    xs <- forceHeapArg xsArg
+    (ysVal, ysTy) <- lowerArg ysArg
+    ys <- coerceTo (ysVal, ysTy) TyPtr
+    ensureHelper "mstg.append" (emitAppendHelp tags)
+    v <- emitV
+      (ICall TailNone CCFast (TyFun TyPtr [TyPtr, TyPtr] False)
+        (ValGlobal "mstg.append") [xs, ys] [])
+    pure (v, TyPtr)
+  _ -> lowerFail "MstgToLlvmBitcode: ++ needs 2 spines"
+
+-- | @mstg.append(xs, ys) -> ptr@: spine-strict append (see Note
+-- [List Append]). Direct self-recursion, never native nose
+-- recursion depth: each level copies one cons cell, so the native
+-- stack grows with the first spine exactly like the @C@ stack
+-- would for a hand-rolled loop-free append; long error-message
+-- spines are short by construction.
+emitAppendHelp :: RtTags -> M ()
+emitAppendHelp tags = do
+  let name = "mstg.append"
+  ((), blocks, _) <- withFuncBody (name ++ ".entry") [] $ do
+    let xs = ValArg 0
+        ys = ValArg 1
+    obj <- forceObj xs
+    tag <- loadTag obj
+    isNil <- emitV (ICmp ICmpEq i64 tag (intConst i64 (rtNil tags)))
+    tNil <- fresh "append.nil"
+    tCons <- fresh "append.cons"
+    tBad <- fresh "append.bad"
+    _ <- emit (ICondBr isNil tNil tCons)
+    beginBlock tBad
+    trapHere
+    beginBlock tNil
+    _ <- emit (IRet (Just (TyPtr, ys)))
+    beginBlock tCons
+    isCons <- emitV (ICmp ICmpEq i64 tag (intConst i64 (rtCons tags)))
+    tGo <- fresh "append.go"
+    _ <- emit (ICondBr isCons tGo tBad)
+    beginBlock tGo
+    h <- loadPtr obj 0
+    t <- loadPtr obj 1
+    rest <- emitV
+      (ICall TailNone CCFast (TyFun TyPtr [TyPtr, TyPtr] False)
+        (ValGlobal "mstg.append") [t, ys] [])
+    out <- consCell (rtCons tags) (h, TyPtr) (rest, TyPtr)
+    _ <- emit (IRet (Just (TyPtr, out)))
+    pure ()
+  checkBlocks blocks
+  addFunc (mkFunc name LInternal CCFast TyPtr [(TyPtr, []), (TyPtr, [])] [] [] blocks)
+
+-- Note [ForeignPtr Finalizers]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- The pinned base represents a plain 'ForeignPtr' as
+-- @PlainForeignPtr@ of a 'MutVar' holding the finalizer state
+-- (@NoFinalizers@, @CFinalizers@, @HaskellFinalizers@): adding a
+-- Haskell finalizer ('$waddForeignPtrConcFinalizer') reads the
+-- state, conses the action ahead (a @CFinalizers@ cell refuses
+-- loudly, mirroring base's no-mixing error), and writes the new
+-- state back. Single-threaded cells admit no interleaving, so the
+-- read-then-write is observably atomic. Running a finalizer list
+-- ('addForeignPtrConcFinalizer2') walks the spine and applies each
+-- 'IO ()' action to the state through the shared generic-apply
+-- dispatch (see Note [First-Class Function Values]): heads are
+-- ordinary outlined functions, so the true callee always survives
+-- the registry filter while same-shaped impostors drop out. The
+-- unit result is the shared @()@ global (actions return it too).
+-- A malformed spine or a non-function list element traps loudly;
+-- 'CFinalizers' execution and automatic collection need a real
+-- collector ('finalizeWeak#' traps, see Note [Stable Pointers
+-- Without a Collector]) -- explicit 'finalizeForeignPtr' runs only
+-- the synchronous Haskell path. See Note [ForeignPtr Finalizers]
+-- at 'addForeignPtrFinalizerBuiltin',
+-- 'runForeignPtrFinalizersBuiltin' and 'unitObject'.
+--
+-- | Add one Haskell finalizer to a plain 'ForeignPtr'
+-- ('$waddForeignPtrConcFinalizer'): @ForeignPtrContents -> IO ()
+-- -> State# -> State#@. Returns the incoming state token (like
+-- 'touch#': the 'MkSolo#' use site binds nothing).
+addForeignPtrFinalizerBuiltin :: Ctx -> [AstArg] -> M (LlvmValue, LlvmType)
+addForeignPtrFinalizerBuiltin ctx args = case args of
+  [contentsArg, finArg, sArg] -> do
+    contents <- forceHeapArg contentsArg
+    (finVal, finTy) <- lowerArg finArg
+    fin <- coerceTo (finVal, finTy) TyPtr
+    (sVal, sTy) <- lowerArg sArg
+    plainTag <- fst <$> findCon ctx (conIdent "GHC.Internal.ForeignPtr" "PlainForeignPtr")
+    noFinTag <- fst <$> findCon ctx (conIdent "GHC.Internal.ForeignPtr" "NoFinalizers")
+    cFinTag <- fst <$> findCon ctx (conIdent "GHC.Internal.ForeignPtr" "CFinalizers")
+    haskTag <- fst <$> findCon ctx (conIdent "GHC.Internal.ForeignPtr" "HaskellFinalizers")
+    tags <- resolveRtTags ctx
+    tag <- loadTag contents
+    isPlain <- emitV (ICmp ICmpEq i64 tag (intConst i64 plainTag))
+    tPlain <- fresh "addfin.plain"
+    tBad <- fresh "addfin.bad"
+    _ <- emit (ICondBr isPlain tPlain tBad)
+    beginBlock tBad
+    trapHere
+    beginBlock tPlain
+    mvar <- loadPtr contents 0
+    cur <- emitV (ILoad TyPtr mvar Nothing False)
+    curObj <- forceObj cur
+    curTag <- loadTag curObj
+    isNo <- emitV (ICmp ICmpEq i64 curTag (intConst i64 noFinTag))
+    tNo <- fresh "addfin.no"
+    tHas <- fresh "addfin.has"
+    tJoin <- fresh "addfin.join"
+    _ <- emit (ICondBr isNo tNo tHas)
+    beginBlock tNo
+    (nilObj, _) <- allocObject (intConst i64 (rtNil tags)) []
+    cellNo <- consCell (rtCons tags) (fin, TyPtr) (nilObj, TyPtr)
+    (newNo, _) <- allocObject (intConst i64 haskTag) [(cellNo, TyPtr)]
+    _ <- emit (IStore newNo mvar Nothing False)
+    _ <- emit (IBr tJoin)
+    beginBlock tHas
+    isC <- emitV (ICmp ICmpEq i64 curTag (intConst i64 cFinTag))
+    tC <- fresh "addfin.c"
+    tHask <- fresh "addfin.hask"
+    _ <- emit (ICondBr isC tC tHask)
+    beginBlock tC
+    trapHere
+    beginBlock tHask
+    oldList <- loadPtr curObj 0
+    cellHask <- consCell (rtCons tags) (fin, TyPtr) (oldList, TyPtr)
+    (newHask, _) <- allocObject (intConst i64 haskTag) [(cellHask, TyPtr)]
+    _ <- emit (IStore newHask mvar Nothing False)
+    _ <- emit (IBr tJoin)
+    beginBlock tJoin
+    pure (sVal, sTy)
+  _ -> lowerFail
+    "MstgToLlvmBitcode: $waddForeignPtrConcFinalizer needs contents, finalizer and state"
+
+-- | Run one Haskell finalizer list ('addForeignPtrConcFinalizer2'):
+-- @[IO ()] -> State# -> (# State#, () #)@. The per-module
+-- @mstg.runFinalizers@ helper walks the spine with direct
+-- self-recursion (the supported fragment's rule, exactly like
+-- 'mstg.append'): @[]@ yields the shared @()@ global, a cons cell
+-- runs its head action on the state through generic-apply dispatch
+-- pinned to a lifted result (heads are ordinary outlined functions,
+-- so the true callee always survives the registry filter) before
+-- recursing on the tail, and a malformed spine traps loudly. The
+-- call site repackages the result as the single-field struct the
+-- 'MkSolo#' use site unwraps.
+runForeignPtrFinalizersBuiltin :: Ctx -> [AstArg] -> M (LlvmValue, LlvmType)
+runForeignPtrFinalizersBuiltin ctx args = case args of
+  [listArg, sArg] -> do
+    xs <- forceHeapArg listArg
+    (sVal, sTy) <- lowerArg sArg
+    s <- case sTy of
+      TyInt 64 -> pure sVal
+      _ -> pure voidDummy
+    ensureHelper "mstg.runFinalizers" (emitRunFinHelp ctx)
+    v <- emitV
+      (ICall TailNone CCFast (TyFun TyPtr [TyPtr, i64] False)
+        (ValGlobal "mstg.runFinalizers") [xs, s] [])
+    buildStruct [TyPtr] [(v, TyPtr)]
+  _ -> lowerFail
+    "MstgToLlvmBitcode: addForeignPtrConcFinalizer2 needs a finalizer list and state"
+
+-- | @mstg.runFinalizers(xs, s) -> ptr@: run one Haskell finalizer
+-- list synchronously (see Note [ForeignPtr Finalizers]). Direct
+-- self-recursion: each level runs one 'IO ()' action, so the
+-- native stack grows with the finalizer list exactly like the
+-- 'IO' sequencing it replaces; finalizer lists are short by
+-- construction.
+emitRunFinHelp :: Ctx -> M ()
+emitRunFinHelp ctx = do
+  tags <- resolveRtTags ctx
+  let name = "mstg.runFinalizers"
+  ((), blocks, _) <- withFuncBody (name ++ ".entry") [] $ do
+    let xs = ValArg 0
+        s = ValArg 1
+    obj <- forceObj xs
+    tag <- loadTag obj
+    isNil <- emitV (ICmp ICmpEq i64 tag (intConst i64 (rtNil tags)))
+    tNil <- fresh "runfin.nil"
+    tCons <- fresh "runfin.cons"
+    tBad <- fresh "runfin.bad"
+    _ <- emit (ICondBr isNil tNil tCons)
+    beginBlock tBad
+    trapHere
+    beginBlock tNil
+    unit <- unitObject ctx
+    _ <- emit (IRet (Just (TyPtr, unit)))
+    beginBlock tCons
+    isCons <- emitV (ICmp ICmpEq i64 tag (intConst i64 (rtCons tags)))
+    tGo <- fresh "runfin.go"
+    _ <- emit (ICondBr isCons tGo tBad)
+    beginBlock tGo
+    h <- loadPtr obj 0
+    t <- loadPtr obj 1
+    _ <- applyClosureVals TailNone ctx (conIdent "GHC.Internal.ForeignPtr" "addForeignPtrConcFinalizer2") h [(s, i64)] (Just TyPtr)
+    rest <- emitV
+      (ICall TailNone CCFast (TyFun TyPtr [TyPtr, i64] False)
+        (ValGlobal "mstg.runFinalizers") [t, s] [])
+    _ <- emit (IRet (Just (TyPtr, rest)))
+    pure ()
+  checkBlocks blocks
+  addFunc (mkFunc name LInternal CCFast TyPtr [(TyPtr, []), (i64, [])] [] [] blocks)
+
+-- | The shared @()@ global: the nullary constructor the document
+-- declares (see 'declareNullaries' for the global naming).
+unitObject :: Ctx -> M LlvmValue
+unitObject ctx = do
+  (tag, arity) <- findCon ctx (conIdent "GHC.Internal.Tuple" "()")
+  if arity /= 0
+    then lowerFail "MstgToLlvmBitcode: () constructor is not nullary"
+    else pure (ValGlobal (mangleTop (conIdent "GHC.Internal.Tuple" "()") ++ ".null." ++ show tag))
 
 -- Note [List Unsafe Take]
 -- ~~~~~~~~~~~~~~~~~~~~~~
@@ -11596,6 +12593,11 @@ bitIntrinDecl name = case splitDots name of
     , [(n, "")] <- reads w ->
       mkDecl name LExternal CCC (TyStruct False [TyInt n, TyInt 1])
         [(TyInt n, []), (TyInt n, [])] [] []
+  ["llvm", "rint", 'f' : w]
+    | [(n, "")] <- reads w
+    , n == (32 :: Int) || n == 64 ->
+      let t = if n == 64 then TyDouble else TyFloat
+       in mkDecl name LExternal CCC t [(t, [])] [] []
   _ -> error ("MstgToLlvmBitcode: unknown bit intrinsic: " ++ name)
   where
     splitDots s = case break (== '.') s of
@@ -12277,6 +13279,7 @@ docSigMapFor (triple, _) doc = case unM collect initSt of
       , stBitIntrin = []
       , stIntrins = []
       , stClosures = []
+      , stForeign = []
       }
     collect = do
       topTypes <- eitherFail
@@ -12319,6 +13322,7 @@ lowerDocWithLayoutTarget layout mainOverride (triple, datalayout) extraProtos si
       , stBitIntrin = []
       , stIntrins = []
       , stClosures = []
+      , stForeign = []
       }
     items = astItems doc
     binds = [bind | AstBindGroup _ bs <- items, bind <- bs]
@@ -12368,6 +13372,7 @@ lowerDocWithLayoutTarget layout mainOverride (triple, datalayout) extraProtos si
               -- holds 'IBswap' and this list cannot duplicate the
               -- 'bswapDecl' declarations above.
               ++ map intrinsicDecl (stIntrins st)
+              ++ map foreignDecl (stForeign st)
               ++ map coalesceAllocSlabsFunc (stFuncs st)
               ++ [func | Just func <- [mainFunc]]
           raw =
