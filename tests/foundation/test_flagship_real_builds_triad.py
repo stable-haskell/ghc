@@ -1665,5 +1665,389 @@ class TestAdvanceLiveJvm(unittest.TestCase):
             self.assertNotIn("unlit", detail)
 
 
+def _has_jvm_build() -> bool:
+    """The real ``ghc_jvm.py build`` lane is runnable on this host."""
+    try:
+        if R.jvm_toolchain_status(Path(tempfile.gettempdir()),
+                                  refresh=True)["ok"] is not True:
+            return False
+    except Exception:  # noqa: BLE001 - any probe failure skips live legs
+        return False
+    return all((ROOT / rel).is_file() for rel in (
+        ".build/frontend/bin/ghc-jvm-frontend",
+        ".build/jvm/ghc-jvm-compiler.jar",
+        ".build/jvm/ghc-jvm-rts.jar"))
+
+
+class TestBootDocsVisibilityTriad(unittest.TestCase):
+    """``+`` / ``-`` / regression for base-unit visibility (slot7).
+
+    Defect: the ``ghc_jvm.py build`` lane compiled a package's own
+    units only, so every ``base``/``ghc-internal`` reference refused
+    at link time (``call of ... from unit ghc-internal, which is not
+    in the program``) -- the exact ``alex/temurin-jar`` compiler-step
+    refusal past the ``GHC-83865`` fix. The repair compiles the
+    pinned boot snapshot positionally with the user documents
+    (``--boot-docs``), generally for every package: no app, module,
+    or flag name is special-cased.
+
+    ``+`` legs: the flag parses (space/``=``/absent), the resolver
+    maps a missing flag to a closed program, the checkout helper
+    finds the pinned snapshot, and a real base-importing program
+    builds end to end (live).
+
+    ``-`` legs: a missing path, a file, and an empty directory all
+    fail closed, and a checkout without the snapshot blocks before
+    unpacking instead of linking a base-less jar.
+
+    Regression leg: the exact failing-first shape -- a base-importing
+    program built WITHOUT ``--boot-docs`` refuses with the
+    byte-identical ``not in the program`` diagnostic.
+    """
+
+    HELLO = ("module Main where\n"
+             "main :: IO ()\n"
+             "main = putStrLn \"hi\"\n")
+
+    def _hello_src(self, tmp: str) -> Path:
+        src = Path(tmp) / "Hello.hs"
+        src.write_text(self.HELLO, encoding="utf-8")
+        return src
+
+    def _jvm_env(self, scratch: Path) -> dict[str, str]:
+        return R._jvm_child_env(
+            R.jvm_toolchain_status(scratch, refresh=True))
+
+    # -- positive: flag shapes --------------------------------------
+
+    def test_boot_docs_parser_space_glued_absent(self) -> None:
+        """Positive: ``--boot-docs`` parses in every spelling."""
+        args = G.parse_build_argv(
+            ["build", "--io", "--out", "o", "--entry", "Main.main",
+             "--boot-docs", ".build/boot-archive/docs", "Main.hs"])
+        self.assertEqual(args.boot_docs, [".build/boot-archive/docs"])
+        self.assertEqual(args.modules, ["Main.hs"])
+        args = G.parse_build_argv(
+            ["build", "--io", "--out", "o", "--entry", "Main.main",
+             "--boot-docs=.build/boot-archive/docs", "Main.hs"])
+        self.assertEqual(args.boot_docs, [".build/boot-archive/docs"])
+        args = G.parse_build_argv(
+            ["build", "--io", "--out", "o", "--entry", "Main.main",
+             "--boot-docs", "boot-docs",
+             "--boot-docs", "closure-docs", "Main.hs"])
+        self.assertEqual(args.boot_docs, ["boot-docs", "closure-docs"])
+        args = G.parse_build_argv(
+            ["build", "--io", "--out", "o", "--entry", "Main.main",
+             "Main.hs"])
+        self.assertIsNone(args.boot_docs)
+
+    def test_resolve_boot_docs_absent_means_closed(self) -> None:
+        """Positive: no flag is a closed program, not a guess."""
+        docs, err = G.resolve_boot_docs(None)
+        self.assertEqual(docs, [])
+        self.assertIsNone(err)
+
+    def test_boot_snapshot_dir_found(self) -> None:
+        """Positive: the helper maps the checkout snapshot faithfully."""
+        saved = R.BOOT_SNAPSHOT_DOCS
+        try:
+            with tempfile.TemporaryDirectory() as tmp:
+                empty = Path(tmp) / "empty"
+                empty.mkdir()
+                R.BOOT_SNAPSHOT_DOCS = empty  # type: ignore[assignment]
+                self.assertIsNone(R.boot_snapshot_dir())
+                (empty / "GHC.Internal.Base.jstg.json").write_text(
+                    "{}", encoding="utf-8")
+                self.assertEqual(R.boot_snapshot_dir(), empty)
+                R.BOOT_SNAPSHOT_DOCS = Path(tmp) / "missing"  # type: ignore[assignment]
+                self.assertIsNone(R.boot_snapshot_dir())
+        finally:
+            R.BOOT_SNAPSHOT_DOCS = saved  # type: ignore[assignment]
+        if R.BOOT_SNAPSHOT_DOCS.is_dir() and any(
+                R.BOOT_SNAPSHOT_DOCS.glob("*.jstg.json")):
+            self.assertEqual(R.boot_snapshot_dir(),
+                             R.BOOT_SNAPSHOT_DOCS)
+        else:
+            self.assertIsNone(R.boot_snapshot_dir())
+
+    # -- negative: fail closed ---------------------------------------
+
+    def test_resolve_boot_docs_refusals(self) -> None:
+        """Negative: unusable snapshot locations fail closed."""
+        with tempfile.TemporaryDirectory() as tmp:
+            docs, err = G.resolve_boot_docs([str(Path(tmp) / "missing")])
+            self.assertEqual(docs, [])
+            self.assertIn("not a directory", err or "")
+            probe = Path(tmp) / "file.txt"
+            probe.write_text("x", encoding="utf-8")
+            docs, err = G.resolve_boot_docs([str(probe)])
+            self.assertEqual(docs, [])
+            self.assertIn("not a directory", err or "")
+            docs, err = G.resolve_boot_docs([tmp])
+            self.assertEqual(docs, [])
+            self.assertIn("no .jstg.json documents", err or "")
+
+    def test_resolve_boot_docs_concatenates_dirs(self) -> None:
+        """Positive: every snapshot directory compiles positionally."""
+        with tempfile.TemporaryDirectory() as tmp:
+            first = Path(tmp) / "boot"
+            second = Path(tmp) / "closure"
+            first.mkdir()
+            second.mkdir()
+            (first / "A.jstg.json").write_text("{}", encoding="utf-8")
+            (second / "B.jstg.json").write_text("{}", encoding="utf-8")
+            (second / "C.jstg.json").write_text("{}", encoding="utf-8")
+            docs, err = G.resolve_boot_docs([str(first), str(second)])
+            self.assertIsNone(err)
+            self.assertEqual([Path(p).name for p in docs],
+                             ["A.jstg.json", "B.jstg.json", "C.jstg.json"])
+
+    def test_snapshot_doc_dirs_wires_boot_and_closure(self) -> None:
+        """Positive: the checkout wiring names boot plus the closure."""
+        boot, extras = R.snapshot_doc_dirs()
+        self.assertIsNotNone(boot)
+        assert boot is not None
+        self.assertTrue(boot.is_dir())
+        self.assertEqual(extras, [R.LIBRARY_CLOSURE_DOCS]
+                         if R.LIBRARY_CLOSURE_DOCS.is_dir() and any(
+                             R.LIBRARY_CLOSURE_DOCS.glob("*.jstg.json"))
+                         else [])
+        saved_boot, saved_closure = R.BOOT_SNAPSHOT_DOCS, R.LIBRARY_CLOSURE_DOCS
+        try:
+            with tempfile.TemporaryDirectory() as tmp:
+                R.BOOT_SNAPSHOT_DOCS = Path(tmp) / "no-boot"  # type: ignore[assignment]
+                R.LIBRARY_CLOSURE_DOCS = Path(tmp) / "no-closure"  # type: ignore[assignment]
+                empty_boot, empty_extras = R.snapshot_doc_dirs()
+                self.assertIsNone(empty_boot)
+                self.assertEqual(empty_extras, [])
+        finally:
+            R.BOOT_SNAPSHOT_DOCS = saved_boot  # type: ignore[assignment]
+            R.LIBRARY_CLOSURE_DOCS = saved_closure  # type: ignore[assignment]
+
+    def test_jvm_build_missing_snapshot_blocks_before_unpack(self) -> None:
+        """Negative: no snapshot blocks before any package work."""
+        saved = R.snapshot_doc_dirs
+        try:
+            R.snapshot_doc_dirs = lambda: (None, [])  # type: ignore[assignment]
+            with tempfile.TemporaryDirectory() as tmp:
+                tarball = Path(tmp) / "alex-3.5.4.0.tar.gz"
+                tarball.write_bytes(b"not-a-tarball")
+                scratch = Path(tmp) / "scratch"
+                scratch.mkdir()
+                rec = R.real_build_tier1_jvm(
+                    "alex", "3.5.4.0", "temurin-jar", tarball, scratch,
+                    {"operation": "ghc_jvm.py",
+                     "java_version": "java",
+                     "detail": "fake-ok",
+                     "ok": True})
+        finally:
+            R.snapshot_doc_dirs = saved  # type: ignore[assignment]
+        self.assertEqual(rec["status"], "BLOCKED")
+        self.assertEqual(rec["blocker"]["code"], R.BLOCKER_TOOLCHAIN)
+        self.assertIn("boot-snapshot", rec["blocker"]["detail"])
+
+    # -- live: failing-first regression + repaired positive -----------
+
+    @unittest.skipUnless(_has_toolchain() and _has_offline_store()
+                         and _has_jvm_build(),
+                         "needs GHC + store + runnable JVM build lane")
+    def test_no_boot_docs_refuses_base_imports(self) -> None:
+        """Regression: without the snapshot, base is not in the program.
+
+        The exact failing-first shape of the slot7 defect: a program
+        importing ``base`` compiles its own units and then refuses
+        with ``which is not in the program`` -- the diagnostic the
+        ``alex/temurin-jar`` compiler step carried past ``GHC-83865``.
+        """
+        with tempfile.TemporaryDirectory() as tmp:
+            src = self._hello_src(tmp)
+            outdir = Path(tmp) / "out"
+            proc = R._run_child(
+                [sys.executable, str(ROOT / "scripts" / "ghc_jvm.py"),
+                 "build", "--io", "--out", str(outdir),
+                 "--entry", "Main.main", str(src)],
+                cwd=Path(tmp), timeout=600.0,
+                extra_env=self._jvm_env(Path(tmp)))
+            combined = (proc.stdout + proc.stderr).decode(
+                "utf-8", "replace")
+            self.assertNotEqual(proc.returncode, 0)
+            self.assertIn("not in the program", combined)
+
+    @unittest.skipUnless(_has_toolchain() and _has_offline_store()
+                         and _has_jvm_build(),
+                         "needs GHC + store + runnable JVM build lane")
+    def test_boot_docs_build_links_hello(self) -> None:
+        """Positive: with the snapshot, a base program builds + links.
+
+        The repaired lane compiles the pinned snapshot positionally
+        with the user program, so admission sees ``ghc-internal`` and
+        the link step (inside ``build``) accepts the entry.
+        """
+        with tempfile.TemporaryDirectory() as tmp:
+            src = self._hello_src(tmp)
+            outdir = Path(tmp) / "out"
+            boot, extras = R.snapshot_doc_dirs()
+            assert boot is not None
+            snapshot_args: list[str] = []
+            for snap in [boot, *extras]:
+                snapshot_args += ["--boot-docs", str(snap)]
+            proc = R._run_child(
+                [sys.executable, str(ROOT / "scripts" / "ghc_jvm.py"),
+                 "build", "--io", "--out", str(outdir),
+                 "--entry", "Main.main",
+                 *snapshot_args, str(src)],
+                cwd=Path(tmp), timeout=R.JVM_BUILD_TIMEOUT,
+                extra_env=self._jvm_env(Path(tmp)))
+            combined = (proc.stdout + proc.stderr).decode(
+                "utf-8", "replace")
+            self.assertEqual(proc.returncode, 0, msg=combined[-3000:])
+            self.assertTrue((outdir / "program.jar").is_file())
+
+
+class TestReceiptsFileMergeTriad(unittest.TestCase):
+    """``+`` / ``-`` / regression for receipts-file merging (slot7).
+
+    Defect: ``main`` wrote the fresh ``--app`` subset document
+    straight over ``flagship-real-builds.json``, so a single-app run
+    dropped every other app (nine apps became one). The repair merges
+    per ``(app, variant)``: the fresh run replaces what it executed
+    and everything else is preserved verbatim.
+
+    ``+`` legs: fresh variants replace same-key entries, new apps are
+    added, and an end-to-end ``main`` run with a stubbed collection
+    keeps unselected apps.
+
+    ``-`` legs: a missing, corrupt, or non-object previous file never
+    blocks the write -- the fresh document wins.
+
+    Regression leg: the exact failing-first shape -- a one-app fresh
+    document merged over a two-app previous document keeps the other
+    app byte-for-byte.
+    """
+
+    def _doc(self, builds: dict) -> dict:
+        return {"schema": R.SCHEMA, "tool": R.TOOL,
+                "tool_version": R.TOOL_VERSION,
+                "phase": "full-upstream-build", "inv": "INV-FFI-004",
+                "compat": {}, "ffi_provenance": {},
+                "builds": builds}
+
+    def _variant_blocked(self, app: str, variant: str) -> dict:
+        return R._blocker(app, variant, R.BLOCKER_TOOLCHAIN,
+                          "pending in this subset run")
+
+    def test_single_app_merge_preserves_other_apps(self) -> None:
+        """Regression: a one-app fresh doc keeps the other app intact."""
+        old_happy = R._build_result(
+            "happy", "stock", "BUILT+TESTED",
+            tarball="happy-2.1.7.tar.gz",
+            tarball_sha256="a" * 64, output_sha256="b" * 64,
+            compiler="/nix/store/x-ghc/bin/ghc")
+        prev = self._doc({"alex": {"stock": self._variant_blocked(
+            "alex", "stock")},
+            "happy": {"stock": old_happy}})
+        fresh_alex = R._build_result(
+            "alex", "stock", "BUILT+TESTED",
+            tarball="alex-3.5.4.0.tar.gz",
+            tarball_sha256="c" * 64, output_sha256="d" * 64,
+            compiler="/nix/store/x-ghc/bin/ghc")
+        fresh = self._doc({"alex": {"stock": fresh_alex}})
+        merged = R.merge_receipts_docs(prev, fresh)
+        self.assertEqual(merged["builds"]["happy"]["stock"], old_happy)
+        self.assertEqual(merged["builds"]["alex"]["stock"], fresh_alex)
+        self.assertEqual(sorted(merged["builds"]), ["alex", "happy"])
+
+    def test_fresh_variants_replace_same_keys(self) -> None:
+        """Positive: executed variants supersede, siblings survive."""
+        old_stock = R._build_result(
+            "alex", "stock", "BUILT+TESTED",
+            tarball="alex-3.5.4.0.tar.gz",
+            tarball_sha256="a" * 64, output_sha256="b" * 64,
+            compiler="/nix/store/x-ghc/bin/ghc")
+        prev = self._doc({"alex": {
+            "stock": old_stock,
+            "temurin-jar": self._variant_blocked(
+                "alex", "temurin-jar")}})
+        new_jar = R._blocker("alex", "temurin-jar", R.BLOCKER_DEPS,
+                             "JVM backend build timed out after 600s")
+        merged = R.merge_receipts_docs(
+            prev, self._doc({"alex": {"temurin-jar": new_jar}}))
+        self.assertEqual(merged["builds"]["alex"]["stock"], old_stock)
+        self.assertEqual(merged["builds"]["alex"]["temurin-jar"], new_jar)
+
+    def test_unusable_previous_file_yields_fresh(self) -> None:
+        """Negative: missing/corrupt/non-object prev never blocks."""
+        fresh = self._doc({"alex": {"stock": self._variant_blocked(
+            "alex", "stock")}})
+        self.assertEqual(R.merge_receipts_docs({}, fresh)["builds"],
+                         fresh["builds"])
+        self.assertEqual(
+            R.merge_receipts_docs({"builds": None}, fresh)["builds"],
+            fresh["builds"])
+        with tempfile.TemporaryDirectory() as tmp:
+            missing = Path(tmp) / "absent.json"
+            self.assertEqual(R._load_receipts(missing), {})
+            corrupt = Path(tmp) / "corrupt.json"
+            corrupt.write_text("{not json", encoding="utf-8")
+            self.assertEqual(R._load_receipts(corrupt), {})
+            non_object = Path(tmp) / "list.json"
+            non_object.write_text("[1, 2]", encoding="utf-8")
+            self.assertEqual(R._load_receipts(non_object), {})
+
+    def test_main_subset_run_keeps_unselected_apps(self) -> None:
+        """Regression: ``main --app alex`` preserves other receipts."""
+        old_happy = R._build_result(
+            "happy", "stock", "BUILT+TESTED",
+            tarball="happy-2.1.7.tar.gz",
+            tarball_sha256="a" * 64, output_sha256="b" * 64,
+            compiler="/nix/store/x-ghc/bin/ghc")
+        fresh_alex = {
+            variant: (R._build_result(
+                "alex", variant, "BUILT+TESTED",
+                tarball="alex-3.5.4.0.tar.gz",
+                tarball_sha256="c" * 64, output_sha256="d" * 64,
+                compiler="/nix/store/x-ghc/bin/ghc")
+                if variant == "stock"
+                else self._variant_blocked("alex", variant))
+            for variant in list(R.NATIVE_VARIANTS) + list(R.JVM_VARIANTS)}
+        fresh_doc = {"schema": R.SCHEMA, "tool": R.TOOL,
+                     "tool_version": R.TOOL_VERSION,
+                     "phase": "full-upstream-build", "inv": "INV-FFI-004",
+                     "compat": {}, "builds": {"alex": fresh_alex},
+                     "ffi_provenance": {
+                         "overlay": R.CRYPTO_OVERLAY,
+                         "realized_store_paths": {},
+                         "refuses_stock_nixpkgs_libsodium_for_cardano":
+                         True}}
+        saved = R.collect_builds
+        try:
+            R.collect_builds = lambda **kwargs: (fresh_doc, [])  # type: ignore[assignment]
+            with tempfile.TemporaryDirectory() as tmp:
+                receipts = Path(tmp) / "receipts.json"
+                status = Path(tmp) / "status.json"
+                prev_happy = dict(
+                    {"stock": old_happy},
+                    **{variant: self._variant_blocked("happy", variant)
+                       for variant in list(R.NATIVE_VARIANTS)
+                       + list(R.JVM_VARIANTS)
+                       if variant != "stock"})
+                prev = dict(fresh_doc)
+                prev["builds"] = {"happy": prev_happy}
+                receipts.write_text(json.dumps(prev), encoding="utf-8")
+                status.write_text(json.dumps({"apps": []}),
+                                  encoding="utf-8")
+                self.assertEqual(R.main(
+                    ["--check", "--app", "alex",
+                     "--json", str(receipts),
+                     "--status", str(status)]), 0)
+                written = json.loads(receipts.read_text(encoding="utf-8"))
+                self.assertEqual(written["builds"]["happy"]["stock"],
+                                 old_happy)
+                self.assertEqual(written["builds"]["alex"],
+                                 fresh_alex)
+        finally:
+            R.collect_builds = saved  # type: ignore[assignment]
+
+
 if __name__ == "__main__":
     unittest.main()

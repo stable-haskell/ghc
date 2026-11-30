@@ -205,6 +205,33 @@ def build(args: argparse.Namespace) -> int:
     return status
 
 
+def resolve_boot_docs(boot_docs: list[str] | None) -> tuple[list[str], str | None]:
+    """Resolve ``--boot-docs`` directories to positional snapshot docs.
+
+    Returns ``(docs, error)``: the concatenated sorted ``*.jstg.json``
+    documents of every directory, or ``([], reason)`` when the flag is
+    absent (``None``, meaning a closed program with no base visibility)
+    or unusable (a missing path, a non-directory, or a directory with
+    no snapshot documents). Anything unusable fails closed here so the
+    compiler never silently links a partial base.
+    """
+    if not boot_docs:
+        return [], None
+    docs: list[str] = []
+    for boot_dir in boot_docs:
+        try:
+            d = Path(boot_dir)
+            if not d.is_dir():
+                return [], f"--boot-docs is not a directory: {boot_dir}"
+            found = sorted(str(p) for p in d.glob("*.jstg.json"))
+        except (OSError, ValueError) as exc:
+            return [], f"--boot-docs unreadable ({exc})"
+        if not found:
+            return [], f"--boot-docs has no .jstg.json documents: {boot_dir}"
+        docs.extend(found)
+    return docs, None
+
+
 def build_steps(args: argparse.Namespace, out: Path) -> int:
     jar = out / "program.jar"
     for name, tool in (("frontend", FRONTEND), ("compiler.jar", COMPILER_JAR), ("rts.jar", RTS_JAR)):
@@ -212,6 +239,10 @@ def build_steps(args: argparse.Namespace, out: Path) -> int:
             print(f"ghc_jvm: {name} ({tool}) is missing; run `make frontend jvm`", file=sys.stderr)
             return 2
     assert FRONTEND is not None and COMPILER_JAR is not None and RTS_JAR is not None
+    boot_docs, boot_err = resolve_boot_docs(getattr(args, "boot_docs", None))
+    if boot_err is not None:
+        print(f"ghc_jvm: {boot_err}", file=sys.stderr)
+        return 2
     src = out / "src"
     jstg = out / "jstg"
     shutil.rmtree(src, ignore_errors=True)
@@ -230,13 +261,18 @@ def build_steps(args: argparse.Namespace, out: Path) -> int:
     if fe.returncode != 0:
         return 1
     docs = sorted(str(p) for p in jstg.glob("*.jstg.json"))
-    v = noted_step(args, "validator", [sys.executable, "-m", "jstg2", *docs], ROOT)
+    # The boot snapshot compiles positionally with the user documents
+    # (the ordinary full compile owns the boot documents itself, exactly
+    # like the no-bound-archive lane): user diagnostics stay at the
+    # tail of step output, after the pinned snapshot's.
+    all_docs = [*boot_docs, *docs]
+    v = noted_step(args, "validator", [sys.executable, "-m", "jstg2", *all_docs], ROOT)
     if v.returncode != 0:
         return 3
     tmp = out / "program.jar.building"
     classpath = os.pathsep.join([str(COMPILER_JAR), str(RTS_JAR), str(BCPROV_JAR)])
     c = noted_step(args, "compiler", [java(), "-Xmx1g", "-cp", classpath, "ghcjvm.compiler.Main", "--jar", str(tmp),
-                                      *docs], ROOT)
+                                      *all_docs], ROOT)
     if c.returncode != 0:
         return 4
     entry_args = ["--io", str(tmp), args.entry] if getattr(args, "io", False) else [str(tmp), args.entry, "0"]
@@ -2960,6 +2996,11 @@ def parse_build_argv(argv: list[str]) -> argparse.Namespace:
                        help="bare -O means -O1, like GHC")
     level.add_argument("-Onot", dest="opt", action="store_const", const="-O0",
                        help="-Onot means -O0, like GHC")
+    parser.add_argument("--boot-docs", default=None, action="append",
+                        help="directory of pinned snapshot *.jstg.json docs (repeatable: "
+                        "boot-archive, then the library closure); they compile "
+                        "positionally with the user modules so base stays visible (absent: "
+                        "closed program, base references refuse)")
     parser.add_argument("--timeout", type=float, default=TIMEOUT, help="wall-clock seconds per step")
     parser.add_argument("--initial-unique", type=int, help="pass -dinitial-unique=N to the frontend")
     parser.add_argument("--unique-increment", type=int, help="pass -dunique-increment=N to the frontend")

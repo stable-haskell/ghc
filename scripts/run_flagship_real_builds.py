@@ -45,7 +45,7 @@ only; network fetch is always refused).
 verifies every ``INV-FFI-004`` provenance pin, validates both
 documents, and writes them (sorted keys, no timestamps; reruns are
 byte-stable). ``--app`` subsets merge without disturbing other apps'
-``full_builds`` entries.
+``full_builds`` entries or previously written receipts.
 Exit status: 0 success, 1 build/contract/evidence mismatch,
 2 usage or missing-toolchain environment failure.
 
@@ -116,6 +116,63 @@ PINNED = {
 
 #: Boot/standalone tier: real full-upstream build + test-suite target.
 TIER1 = ("alex", "happy", "hscolour", "ShellCheck")
+
+#: Pinned boot-snapshot documents the JVM backend compiles positionally
+#: with a package's own units (``ghc_jvm.py build --boot-docs``): the
+#: 207 ``.build/boot-archive/docs/*.jstg.json`` modules that bind
+#: ``base``/``ghc-internal``. Without them every tier-1 unit importing
+#: ``base`` refuses at link time (``call of ... from unit
+#: ghc-internal, which is not in the program``) -- the exact
+#: ``alex/temurin-jar`` compiler-step refusal past the ``GHC-83865``
+#: fix. One checkout-wide snapshot for every app: no package,
+#: module, or flag name is special-cased here.
+BOOT_SNAPSHOT_DOCS = ROOT / ".build" / "boot-archive" / "docs"
+
+#: Pre-exported library closure (``array``, ``bytestring``,
+#: ``containers``, ``mtl``, ``text``, ``transformers``, ...): the
+#: ``.build/testsuite-closure/*.jstg.json`` documents binding the
+#: tier-1 ``build-depends`` beyond ``base``. Compiled positionally
+#: right after the boot snapshot, exactly like the boot documents.
+LIBRARY_CLOSURE_DOCS = ROOT / ".build" / "testsuite-closure"
+
+
+def snapshot_doc_dirs() -> tuple[Path | None, list[Path]]:
+    """Snapshot doc directories for one JVM-backend package build.
+
+    Returns ``(boot, extras)``: the mandatory boot-snapshot
+    directory (``None`` when the checkout carries no snapshot
+    document) plus every optional library-closure directory that
+    exists with documents. Callers fail closed on a missing boot
+    snapshot; an absent closure simply rides no ``--boot-docs``
+    entry, and the missing packages refuse honestly downstream.
+    The recorded build command carries exactly the passed entries.
+    """
+    boot: Path | None = None
+    try:
+        if BOOT_SNAPSHOT_DOCS.is_dir() and any(
+                BOOT_SNAPSHOT_DOCS.glob("*.jstg.json")):
+            boot = BOOT_SNAPSHOT_DOCS
+    except OSError:
+        boot = None
+    extras: list[Path] = []
+    try:
+        if LIBRARY_CLOSURE_DOCS.is_dir() and any(
+                LIBRARY_CLOSURE_DOCS.glob("*.jstg.json")):
+            extras.append(LIBRARY_CLOSURE_DOCS)
+    except OSError:
+        pass
+    return boot, extras
+
+
+def boot_snapshot_dir() -> Path | None:
+    """The pinned boot-snapshot doc directory, or ``None``.
+
+    ``None`` unless the checkout carries at least one snapshot
+    document; callers fail closed with a structured blocker instead
+    of linking a base-less program.
+    """
+    boot, _ = snapshot_doc_dirs()
+    return boot
 
 #: All nine flagship apps in canonical order (``--app`` filters this).
 ALL_APPS = list(TIER1) + ["cabal-install", "pandoc", "ghcup",
@@ -1857,6 +1914,21 @@ def real_build_tier1_jvm(app: str, version: str, variant: str,
     digest = _sha256_file(tarball)
     compiler = jvm["operation"] or "ghc_jvm.py (absent)"
     compiler_version = jvm["java_version"] or jvm["detail"]
+    # The pinned snapshots bind ``base`` plus the library closure
+    # for every tier-1 program (see ``snapshot_doc_dirs``); a checkout
+    # without the boot snapshot fails closed before unpacking instead
+    # of linking a base-less jar. This is a checkout precondition,
+    # independent of the package, so it precedes all per-package work.
+    boot_dir, extra_dirs = snapshot_doc_dirs()
+    if boot_dir is None:
+        return _blocker(
+            app, variant, BLOCKER_TOOLCHAIN,
+            "checkout has no boot-snapshot docs "
+            f"({BOOT_SNAPSHOT_DOCS} missing or empty); refusing "
+            "to link a base-less program",
+            tarball=tarball.name, tarball_sha256=digest,
+            compiler=compiler,
+            compiler_version=compiler_version)
     work = Path(tempfile.mkdtemp(prefix=f"realbuild-{app}-{variant}-",
                                  dir=str(scratch)))
     try:
@@ -1963,8 +2035,12 @@ def real_build_tier1_jvm(app: str, version: str, variant: str,
         # flag is recorded verbatim in the receipt's build command
         # (see ``jvm_pgm_args``).
         pgm_args = jvm_pgm_args(units, find_unlit())
+        snapshot_args = ["--boot-docs", str(boot_dir)]
+        for extra in extra_dirs:
+            snapshot_args += ["--boot-docs", str(extra)]
         build_cmd = ([sys.executable, compiler, "build", "--io",
                       "--out", str(outdir), "--entry", entry]
+                     + snapshot_args
                      + flags + pgm_args + [str(u) for u in units])
         # The verified JDK rides along (see ``_jvm_child_env``): the
         # backend resolves ``java`` itself, so the receipt's java
@@ -2236,6 +2312,42 @@ def merge_into_status(builds_doc: dict,
     return []
 
 
+def _load_receipts(path: Path) -> dict:
+    """Previously written receipts, or ``{}`` when absent/unusable.
+
+    A missing or corrupt receipts file never blocks a run: the fresh
+    document wins and the merged write recreates the file. Callers
+    must still merge per (app, variant) so an ``--app`` subset never
+    drops apps or variants it did not execute (slot7: a single-app
+    run overwrote the nine-app document with one app).
+    """
+    try:
+        prev = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError):
+        return {}
+    return prev if isinstance(prev, dict) else {}
+
+
+def merge_receipts_docs(prev_doc: dict, fresh_doc: dict) -> dict:
+    """Merge one run's receipts over previously written receipts.
+
+    Per ``(app, variant)``: every variant the fresh run executed
+    replaces its previous receipt; apps and variants outside this
+    run are preserved verbatim. Top-level metadata (schema, tool,
+    compat, ...) comes from the fresh run, which is byte-identical
+    across reruns for unchanged code and environment.
+    """
+    merged_builds: dict[str, dict] = {}
+    for app, per in ((prev_doc or {}).get("builds") or {}).items():
+        merged_builds[app] = dict(per or {})
+    for app, per in ((fresh_doc or {}).get("builds") or {}).items():
+        slot = merged_builds.setdefault(app, {})
+        slot.update(per or {})
+    merged = dict(fresh_doc or {})
+    merged["builds"] = merged_builds
+    return merged
+
+
 def _cli_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         description="Full-upstream flagship builds (INV-FFI-004)")
@@ -2271,9 +2383,13 @@ def main(argv: list[str] | None = None) -> int:
     if not doc:
         print(f"{TOOL}: FATAL: {'; '.join(problems)}")
         return 2
-    problems.extend(validate_builds(doc))
+    # An ``--app`` subset merges over the previously written receipts
+    # per (app, variant): apps outside this run keep their receipts
+    # verbatim instead of being dropped by the overwrite (slot7).
     out = Path(args.json)
-    out.write_text(json.dumps(doc, indent=2, sort_keys=True) + "\n",
+    merged = merge_receipts_docs(_load_receipts(out), doc)
+    problems.extend(validate_builds(merged))
+    out.write_text(json.dumps(merged, indent=2, sort_keys=True) + "\n",
                    encoding="utf-8")
     merge_problems = merge_into_status(doc, Path(args.status))
     problems.extend(merge_problems)
