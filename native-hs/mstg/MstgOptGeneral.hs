@@ -474,71 +474,78 @@ lambdaLift mm = goFix (0 :: Int) mm
 liftItem :: ([MstgItem], LlState, [MstgBind]) -> MstgItem -> ([MstgItem], LlState, [MstgBind])
 liftItem (acc, st, helpers) item = case item of
   MBindGroup rec binds ->
-    let (binds2, helpers2, st2) = liftBinds st Map.empty binds
+    let (binds2, helpers2, st2) = liftBinds st Map.empty Set.empty binds
      in (MBindGroup rec binds2 : acc, st2, helpers2 ++ helpers)
   MStringItem _ _ -> (item : acc, st, helpers)
 
 -- | Lift inside every right-hand side body; enclosing binders seed the
 -- available-parameter map.
-liftBinds :: LlState -> Map.Map MstgIdent MstgBinder -> [MstgBind] -> ([MstgBind], [MstgBind], LlState)
-liftBinds st avail binds = foldl step ([], [], st) binds
+liftBinds :: LlState -> Map.Map MstgIdent MstgBinder -> Set.Set MstgIdent -> [MstgBind] -> ([MstgBind], [MstgBind], LlState)
+liftBinds st avail joins binds = foldl step ([], [], st) binds
   where
     step (acc, helpers, stA) (MstgBind binder rhs) =
-      let (rhs2, helpers2, stB) = liftRhs stA avail rhs
+      let (rhs2, helpers2, stB) = liftRhs stA avail joins rhs
        in (acc ++ [MstgBind binder rhs2], helpers ++ helpers2, stB)
 
-liftRhs :: LlState -> Map.Map MstgIdent MstgBinder -> MstgRhs -> (MstgRhs, [MstgBind], LlState)
-liftRhs st avail rhs = case rhs of
+liftRhs :: LlState -> Map.Map MstgIdent MstgBinder -> Set.Set MstgIdent -> MstgRhs -> (MstgRhs, [MstgBind], LlState)
+liftRhs st avail joins rhs = case rhs of
   MClosure u c free args body tr dd ->
     let avail2 = avail `Map.union` Map.fromList [(binderIdent p, p) | p <- args]
-        (body2, helpers, st2) = liftExpr st avail2 body
+        (body2, helpers, st2) = liftExpr st avail2 joins body
      in (MClosure u c free args body2 tr dd, helpers, st2)
   MThunk body ->
-    let (body2, helpers, st2) = liftExpr st avail body
+    let (body2, helpers, st2) = liftExpr st avail joins body
      in (MThunk body2, helpers, st2)
   MSingleEntry body ->
-    let (body2, helpers, st2) = liftExpr st avail body
+    let (body2, helpers, st2) = liftExpr st avail joins body
      in (MSingleEntry body2, helpers, st2)
   _ -> (rhs, [], st)
 
 -- | Bottom-up lift over expressions. Nested lets are processed
 -- innermost-first so an outer lift sees the rewritten continuation.
-liftExpr :: LlState -> Map.Map MstgIdent MstgBinder -> MstgExpr -> (MstgExpr, [MstgBind], LlState)
-liftExpr st avail expr = case expr of
+-- The enclosing join-point set flows lexically
+-- (See Note [Lambda lifting skips join-point captures]): each @MLet@
+-- extends it with its own group for the continuation, never for siblings.
+liftExpr :: LlState -> Map.Map MstgIdent MstgBinder -> Set.Set MstgIdent -> MstgExpr -> (MstgExpr, [MstgBind], LlState)
+liftExpr st avail joins expr = case expr of
   MCase scrut binder altType alts ->
-    let (scrut2, h1, st2) = liftExpr st avail scrut
+    let (scrut2, h1, st2) = liftExpr st avail joins scrut
         availAlt = Map.insert (binderIdent binder) binder avail
-        (alts2, h2, st3) = liftAlts st2 availAlt alts
+        (alts2, h2, st3) = liftAlts st2 availAlt joins alts
      in (MCase scrut2 binder altType alts2, h1 ++ h2, st3)
   MLet rec binds body ->
     let availRhs = liftAvailRhs avail rec binds
-        (binds2, h1, st2) = liftLetBinds st availRhs binds
-        (body2, h2, st3) = liftExpr st2 (avail `Map.union` Map.fromList [(binderIdent b, b) | MstgBind b _ <- binds2]) body
-     in case tryLift st3 avail body2 binds2 of
+        -- See Note [Lambda lifting skips join-point captures].
+        joinsHere = Set.union joins (joinsOf binds)
+        (binds2, h1, st2) = liftLetBinds st availRhs joinsHere binds
+        (body2, h2, st3) = liftExpr st2 (avail `Map.union` Map.fromList [(binderIdent b, b) | MstgBind b _ <- binds2]) joinsHere body
+     in case tryLift st3 avail joinsHere body2 binds2 of
           Just (lifted, helper, st4) -> (lifted, h1 ++ h2 ++ [helper], st4)
           Nothing -> (MLet rec binds2 body2, h1 ++ h2, st3)
   MLetNoEscape rec binds body ->
     let availRhs = liftAvailRhs avail rec binds
-        (binds2, h1, st2) = liftLetBinds st availRhs binds
-        (body2, h2, st3) = liftExpr st2 (avail `Map.union` Map.fromList [(binderIdent b, b) | MstgBind b _ <- binds2]) body
-     in case tryLift st3 avail body2 binds2 of
+        -- See Note [Lambda lifting skips join-point captures].
+        joinsHere = Set.union joins (joinsOf binds)
+        (binds2, h1, st2) = liftLetBinds st availRhs joinsHere binds
+        (body2, h2, st3) = liftExpr st2 (avail `Map.union` Map.fromList [(binderIdent b, b) | MstgBind b _ <- binds2]) joinsHere body
+     in case tryLift st3 avail joinsHere body2 binds2 of
           Just (lifted, helper, st4) -> (lifted, h1 ++ h2 ++ [helper], st4)
           Nothing -> (MLetNoEscape rec binds2 body2, h1 ++ h2, st3)
   MTick tick body ->
-    let (body2, h, st2) = liftExpr st avail body
+    let (body2, h, st2) = liftExpr st avail joins body
      in (MTick tick body2, h, st2)
   MSpeculativeEval budget fast fallback ->
-    let (fast2, h1, st2) = liftExpr st avail fast
-        (fallback2, h2, st3) = liftExpr st2 avail fallback
+    let (fast2, h1, st2) = liftExpr st avail joins fast
+        (fallback2, h2, st3) = liftExpr st2 avail joins fallback
      in (MSpeculativeEval budget fast2 fallback2, h1 ++ h2, st3)
   MTmcLoop hole input nil cons elemFn tailFn ->
-    let (nil2, h, st2) = liftExpr st (Map.insert (binderIdent hole) hole avail) nil
+    let (nil2, h, st2) = liftExpr st (Map.insert (binderIdent hole) hole avail) joins nil
      in (MTmcLoop hole input nil2 cons elemFn tailFn, h, st2)
   MSimdCountedLoop width idx bound body ->
-    let (body2, h, st2) = liftExpr st (Map.insert (binderIdent idx) idx avail) body
+    let (body2, h, st2) = liftExpr st (Map.insert (binderIdent idx) idx avail) joins body
      in (MSimdCountedLoop width idx bound body2, h, st2)
   MChargeBytes n body ->
-    let (body2, h, st2) = liftExpr st avail body
+    let (body2, h, st2) = liftExpr st avail joins body
      in (MChargeBytes n body2, h, st2)
   _ -> (expr, [], st)
 
@@ -549,27 +556,60 @@ liftAvailRhs avail rec binds
   | rec = avail `Map.union` Map.fromList [(binderIdent b, b) | MstgBind b _ <- binds]
   | otherwise = avail
 
-liftLetBinds :: LlState -> Map.Map MstgIdent MstgBinder -> [MstgBind] -> ([MstgBind], [MstgBind], LlState)
-liftLetBinds st availRhs binds = foldl step ([], [], st) binds
+liftLetBinds :: LlState -> Map.Map MstgIdent MstgBinder -> Set.Set MstgIdent -> [MstgBind] -> ([MstgBind], [MstgBind], LlState)
+liftLetBinds st availRhs joins binds = foldl step ([], [], st) binds
   where
     step (acc, helpers, stA) (MstgBind binder rhs) =
-      let (rhs2, helpers2, stB) = liftRhs stA availRhs rhs
+      let (rhs2, helpers2, stB) = liftRhs stA availRhs joins rhs
        in (acc ++ [MstgBind binder rhs2], helpers ++ helpers2, stB)
 
-liftAlts :: LlState -> Map.Map MstgIdent MstgBinder -> [MstgAlt] -> ([MstgAlt], [MstgBind], LlState)
-liftAlts st _ [] = ([], [], st)
-liftAlts st avail (MstgAlt con binders rhs : rest) =
-  let (rhs2, h1, st2) = liftExpr st (avail `Map.union` Map.fromList [(binderIdent b, b) | b <- binders]) rhs
-      (rest2, h2, st3) = liftAlts st2 avail rest
+liftAlts :: LlState -> Map.Map MstgIdent MstgBinder -> Set.Set MstgIdent -> [MstgAlt] -> ([MstgAlt], [MstgBind], LlState)
+liftAlts st _ _ [] = ([], [], st)
+liftAlts st avail joins (MstgAlt con binders rhs : rest) =
+  let (rhs2, h1, st2) = liftExpr st (avail `Map.union` Map.fromList [(binderIdent b, b) | b <- binders]) joins rhs
+      (rest2, h2, st3) = liftAlts st2 avail joins rest
    in (MstgAlt con binders rhs2 : rest2, h1 ++ h2, st3)
+
+-- | Join-point binders of one binding group: closures with update
+-- @"jumped-to"@ (See Note [Lambda lifting skips join-point captures]).
+-- A join point is a control label, never a first-order
+-- value, so only jumps to it are sound; capturing it as a lifted
+-- worker parameter would pass the label where a value is expected.
+joinsOf :: [MstgBind] -> Set.Set MstgIdent
+joinsOf binds =
+  Set.fromList
+    [ binderIdent b
+    | MstgBind b (MClosure u _ _ _ _ _ _) <- binds
+    , u == "jumped-to"
+    ]
+
+-- Note [Lambda lifting skips join-point captures]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- A captured join point (a @jumped-to@ closure) is a control label,
+-- never a first-order value: floating its worker to top level would
+-- pass the label as a leading parameter where the worker body expects
+-- a value, so every call site miscompiles the argument. The LLVM
+-- backend materializes the label as a function closure whose tag its
+-- unboxing check rejects, trapping the program (observed live as an
+-- @llvm.trap@ @SIGTRAP@ on both canary seeds for a worker looping
+-- over a trial-division prime sieve with two join-point exits, while
+-- native paired byte-identically). Skipping the lift is therefore not
+-- a missed optimization but the only sound float: the worker stays
+-- local, where its exits lower to direct jumps. The refusal is keyed
+-- strictly on the @jumped-to@ update flag -- never on binder, module,
+-- or symbol names -- and only skips join-capturing workers; workers
+-- capturing ordinary values lift exactly as before.
+-- See Note [Lambda lifting skips join-point captures] at 'tryLift',
+-- 'liftExpr' and 'joinsOf'.
 
 -- | Attempt the lift of one single-binding group: a non-recursive
 -- closure, or a directly self-recursive worker
 -- (See Note [Recursive lambda lifting]). The group list is passed so
 -- Multi-binding groups (mutual recursion) fail closed without
--- inspecting siblings.
-tryLift :: LlState -> Map.Map MstgIdent MstgBinder -> MstgExpr -> [MstgBind] -> Maybe (MstgExpr, MstgBind, LlState)
-tryLift st avail body binds = case binds of
+-- inspecting siblings. Workers capturing enclosing join points stay
+-- local (See Note [Lambda lifting skips join-point captures]).
+tryLift :: LlState -> Map.Map MstgIdent MstgBinder -> Set.Set MstgIdent -> MstgExpr -> [MstgBind] -> Maybe (MstgExpr, MstgBind, LlState)
+tryLift st avail joins body binds = case binds of
   [MstgBind binder rhs] -> case rhs of
       MClosure u c _ args@(_ : _) closureBody tr dd -> do
             let arity = length args
@@ -612,6 +652,10 @@ tryLift st avail body binds = case binds of
                 -- Higher-Order Pair Results]).
                 if length needed > lambdaLiftCap
                   || any (`Map.notMember` avail) needed
+                  -- See Note [Lambda lifting skips join-point captures]:
+                  -- a captured join point would float as a value
+                  -- parameter, so the worker stays local.
+                  || any (`Set.member` joins) needed
                   || not (Set.null (Set.fromList needed `Set.intersection` boundIdentsExpr body))
                   || not (Set.null (Set.fromList needed `Set.intersection` boundIdentsExpr closureBody))
                   || fun `Set.member` boundIdentsExpr body
