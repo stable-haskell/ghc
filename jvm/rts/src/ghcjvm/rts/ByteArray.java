@@ -79,9 +79,14 @@ import java.util.Arrays;
  * single-capability direct path: exact-width lanes need no sub-word RMW, so
  * while {@code SP_SINGLE_CAPABILITY && SP_NO_PIN_OR_SHRINK} both hold, a
  * monitor-virgin unpinned array ({@code lengthOwner.pin == null}) runs
- * scalar, {@link #length}, bulk, {@link #compare}, {@link #copy} and {@link
- * #elemIndex} reads/writes straight on the heap segment with zero striped
- * {@code EPOCH} fences. (2) Pinned-at-birth isolation: arrays allocated
+ * scalar, {@link #length}, bulk, {@link #compare} and {@link #elemIndex}
+ * reads straight on the heap segment with zero striped {@code EPOCH} fences.
+ * Stores (scalar, {@code setRange}, {@code copy}) always enroll in the
+ * striped epoch first (W13-fix: an unenrolled store checked before a
+ * concurrent {@code pin()}/{@code shrink()} could land after the
+ * pin-copy/shrink-zero, and concurrent same-word {@code words[]} RMWs tear;
+ * the enrolled exact-width lanes keep disjoint lanes clean). (2)
+ * Pinned-at-birth isolation: arrays allocated
  * already pinned never entered the unpinned fast path, so still-pinned
  * {@link #shrink(int)} / {@link #resize(int)} mutate under the monitor with
  * no JVM-wide invalidation. (3) Loop/region-coalesced {@code EPOCH}
@@ -1052,41 +1057,15 @@ public final class ByteArray {
   }
 
   public void writeInt8(int i, byte v) {
-    // W21-5: unpinned-at-birth zero-volatile lane (0 ldar; see readInt8).
-    if (!frozen && HEAP_WORDS_LE && unpinnedBirthFast()) {
-      int len = capacity;
-      if (i >= 0 && (long) i + 1 <= len) {
-        int wi = i >>> 3;
-        int sh = (i & 7) << 3;
-        long mask = 0xFFL << sh;
-        words[wi] = (words[wi] & ~mask) | (((v & 0xFFL)) << sh);
-        return;
-      }
-    }
-    // W20-1: single-capability zero-volatile words[] RMW (race-free: one
-    // capability thread, zero concurrent pinners/shrinkers; C2 unrollable).
-    if (!frozen && HEAP_WORDS_LE && singleCapWords()) {
-      int len = lengthOwner.inlineLength;
-      if (i >= 0 && (long) i + 1 <= len) {
-        int wi = i >>> 3;
-        int sh = (i & 7) << 3;
-        long mask = 0xFFL << sh;
-        words[wi] = (words[wi] & ~mask) | (((v & 0xFFL)) << sh);
-        return;
-      }
-    }
-    // D2b: zero-fence single-capability direct lane (no EPOCH RMWs).
-    if (!frozen && zeroFence()) {
-      MemorySegment seg = heapViewFast();
-      if (seg != null) {
-        int len = lengthOwner.inlineLength;
-        if (i >= 0 && (long) i + 1 <= len) {
-          seg.set(ValueLayout.JAVA_BYTE, (long) i, v);
-          return;
-        }
-      }
-    }
-    // See Note [W43 Int8 Inline Budget]: epoch fallback + locked tail.
+    // W13-fix: no unenrolled store lane. The retired zero-volatile/zero-fence
+    // lanes skipped the striped epoch, so a store checked before a concurrent
+    // pin()/shrink() could land after the pin-copy/shrink-zero (lost update,
+    // tail resurrection), and concurrent same-word words[] RMWs could tear
+    // each other (B2 acked-write loss). Every fast store enrolls in the epoch
+    // and uses an exact-width segment lane; the lifecycle drain in pin()/
+    // shrink()/resize() retires in-flight stores first. Single-threaded
+    // verdicts are unchanged (same gate order, bounds, frozen/lifted
+    // precedence in writeInt8Slow).
     writeInt8Slow(i, v);
   }
 
@@ -1217,9 +1196,9 @@ public final class ByteArray {
   /**
    * 16-bit scalar store (any alignment; ADR 0022 D1/D2/D2a).
    *
-   * <p>Note [W43 Int16 Inline Budget]: Wave 43 keeps the three hottest
-   * zero-volatile/zero-fence lanes inline and delegates the rest verbatim
-   * to {@link #writeInt16Slow} (the D2a epoch fallback lane plus the exact D2
+   * <p>Note [W43 Int16 Inline Budget]: Wave 43 delegates to
+   * {@link #writeInt16Slow} (W13-fix: every fast store enrolls in the striped
+   * epoch with an exact-width segment lane; the D2a epoch lane plus the exact D2
    * locked tail: same gate order, same {@code synchronized (ensurePin())}
    * monitor, same epoch enter/re-check/drain discipline, same
    * frozen/bounds/lifted precedence), so this accessor sits under HotSpot C2
@@ -1227,34 +1206,10 @@ public final class ByteArray {
    * no benchmark or symbol special-casing (INV-QUAL-006).
    */
   public void writeInt16(int i, short v) {
-    // W21-5: unpinned-at-birth zero-volatile lane (0 ldar; see readInt8).
-    if (!frozen && HEAP_WORDS_LE && unpinnedBirthFast()) {
-      int len = capacity;
-      if (i >= 0 && (long) i + 2 <= len) {
-        store16Heap(words, i, v);
-        return;
-      }
-    }
-    // W20-1: single-capability zero-volatile words[] lane (race-free RMW).
-    if (!frozen && HEAP_WORDS_LE && singleCapWords()) {
-      int len = lengthOwner.inlineLength;
-      if (i >= 0 && (long) i + 2 <= len) {
-        store16Heap(words, i, v);
-        return;
-      }
-    }
-    // D2b: zero-fence single-capability direct lane (no EPOCH RMWs).
-    if (!frozen && zeroFence()) {
-      MemorySegment seg = heapViewFast();
-      if (seg != null) {
-        int len = lengthOwner.inlineLength;
-        if (i >= 0 && (long) i + 2 <= len) {
-          VH_I16_PLAIN.set(seg, (long) i, v);
-          return;
-        }
-      }
-    }
-    // See Note [W43 Int16 Inline Budget]: epoch fallback + locked tail.
+    // W13-fix: no unenrolled store lane (same defect as writeInt8: late
+    // stores vs pin-copy/shrink-zero, same-word RMW tearing between
+    // concurrent writers). Every fast store enrolls in the epoch and uses
+    // the exact-width 16-bit lane in writeInt16Slow.
     writeInt16Slow(i, v);
   }
 
@@ -1379,9 +1334,9 @@ public final class ByteArray {
   /**
    * 32-bit scalar store (any alignment; ADR 0022 D1/D2/D2a).
    *
-   * <p>Note [W43 Int32 Inline Budget]: Wave 43 keeps the three hottest
-   * zero-volatile/zero-fence lanes inline and delegates the rest verbatim
-   * to {@link #writeInt32Slow} (the D2a epoch fallback lane plus the exact D2
+   * <p>Note [W43 Int32 Inline Budget]: Wave 43 delegates to
+   * {@link #writeInt32Slow} (W13-fix: every fast store enrolls in the striped
+   * epoch with an exact-width segment lane; the D2a epoch lane plus the exact D2
    * locked tail: same gate order, same {@code synchronized (ensurePin())}
    * monitor, same epoch enter/re-check/drain discipline, same
    * frozen/bounds/lifted precedence), so this accessor sits under HotSpot C2
@@ -1389,34 +1344,10 @@ public final class ByteArray {
    * no benchmark or symbol special-casing (INV-QUAL-006).
    */
   public void writeInt32(int i, int v) {
-    // W21-5: unpinned-at-birth zero-volatile lane (0 ldar; see readInt8).
-    if (!frozen && HEAP_WORDS_LE && unpinnedBirthFast()) {
-      int len = capacity;
-      if (i >= 0 && (long) i + 4 <= len) {
-        store32Heap(words, i, v);
-        return;
-      }
-    }
-    // W20-1: single-capability zero-volatile words[] lane (race-free RMW).
-    if (!frozen && HEAP_WORDS_LE && singleCapWords()) {
-      int len = lengthOwner.inlineLength;
-      if (i >= 0 && (long) i + 4 <= len) {
-        store32Heap(words, i, v);
-        return;
-      }
-    }
-    // D2b: zero-fence single-capability direct lane (no EPOCH RMWs).
-    if (!frozen && zeroFence()) {
-      MemorySegment seg = heapViewFast();
-      if (seg != null) {
-        int len = lengthOwner.inlineLength;
-        if (i >= 0 && (long) i + 4 <= len) {
-          VH_I32_PLAIN.set(seg, (long) i, v);
-          return;
-        }
-      }
-    }
-    // See Note [W43 Int32 Inline Budget]: epoch fallback + locked tail.
+    // W13-fix: no unenrolled store lane (same defect as writeInt8: late
+    // stores vs pin-copy/shrink-zero, same-word RMW tearing between
+    // concurrent writers). Every fast store enrolls in the epoch and uses
+    // the exact-width 32-bit lane in writeInt32Slow.
     writeInt32Slow(i, v);
   }
 
@@ -1546,43 +1477,10 @@ public final class ByteArray {
   }
 
   public void writeInt64(int i, long v) {
-    // W21-5: unpinned-at-birth zero-volatile lane (0 ldar; see readInt8).
-    if (!frozen && HEAP_WORDS_LE && unpinnedBirthFast()) {
-      int len = capacity;
-      if (i >= 0 && (long) i + 8 <= len) {
-        if ((i & 7) == 0) {
-          words[i >>> 3] = v;
-        } else {
-          store64Heap(words, i, v);
-        }
-        return;
-      }
-    }
-    // W20-1: single-capability zero-volatile words[] lane (direct saload
-    // for aligned, words[] RMW otherwise; race-free under single-cap).
-    if (!frozen && HEAP_WORDS_LE && singleCapWords()) {
-      int len = lengthOwner.inlineLength;
-      if (i >= 0 && (long) i + 8 <= len) {
-        if ((i & 7) == 0) {
-          words[i >>> 3] = v;
-        } else {
-          store64Heap(words, i, v);
-        }
-        return;
-      }
-    }
-    // D2b: zero-fence single-capability direct lane (no EPOCH RMWs).
-    if (!frozen && zeroFence()) {
-      MemorySegment seg = heapViewFast();
-      if (seg != null) {
-        int len = lengthOwner.inlineLength;
-        if (i >= 0 && (long) i + 8 <= len) {
-          VH_I64_PLAIN.set(seg, (long) i, v);
-          return;
-        }
-      }
-    }
-    // See Note [W43 Int64 Inline Budget]: epoch fallback + locked tail.
+    // W13-fix: no unenrolled store lane (same defect as writeInt8: late
+    // stores vs pin-copy/shrink-zero, straddling words[] RMW tearing between
+    // concurrent writers). Every fast store enrolls in the epoch and uses
+    // the exact-width 64-bit lane in writeInt64Slow.
     writeInt64Slow(i, v);
   }
 
@@ -1710,9 +1608,9 @@ public final class ByteArray {
   /**
    * 32-bit float scalar store (any alignment; ADR 0022 D1/D2/D2a).
    *
-   * <p>Note [W43 Float Inline Budget]: Wave 43 keeps the three hottest
-   * zero-volatile/zero-fence lanes inline and delegates the rest verbatim
-   * to {@link #writeFloatSlow} (the D2a epoch fallback lane plus the exact D2
+   * <p>Note [W43 Float Inline Budget]: Wave 43 delegates to
+   * {@link #writeFloatSlow} (W13-fix: every fast store enrolls in the striped
+   * epoch with an exact-width segment lane; the D2a epoch lane plus the exact D2
    * locked tail: same gate order, same {@code synchronized (ensurePin())}
    * monitor, same epoch enter/re-check/drain discipline, same
    * frozen/bounds/lifted precedence, same raw-bit NaN preservation, aligned
@@ -1722,34 +1620,10 @@ public final class ByteArray {
    * no benchmark or symbol special-casing (INV-QUAL-006).
    */
   public void writeFloat(int i, float v) {
-    // W21-5: unpinned-at-birth zero-volatile lane (0 ldar; see readInt8).
-    if (!frozen && HEAP_WORDS_LE && unpinnedBirthFast()) {
-      int len = capacity;
-      if (i >= 0 && (long) i + 4 <= len) {
-        store32Heap(words, i, Float.floatToRawIntBits(v));
-        return;
-      }
-    }
-    // W20-1: single-capability zero-volatile words[] lane (raw bits).
-    if (!frozen && HEAP_WORDS_LE && singleCapWords()) {
-      int len = lengthOwner.inlineLength;
-      if (i >= 0 && (long) i + 4 <= len) {
-        store32Heap(words, i, Float.floatToRawIntBits(v));
-        return;
-      }
-    }
-    // D2b: zero-fence single-capability direct lane (no EPOCH RMWs).
-    if (!frozen && zeroFence()) {
-      MemorySegment seg = heapViewFast();
-      if (seg != null) {
-        int len = lengthOwner.inlineLength;
-        if (i >= 0 && (long) i + 4 <= len) {
-          VH_F32_PLAIN.set(seg, (long) i, v);
-          return;
-        }
-      }
-    }
-    // See Note [W43 Float Inline Budget]: epoch fallback + locked tail.
+    // W13-fix: no unenrolled store lane (same defect as writeInt8: late
+    // stores vs pin-copy/shrink-zero, same-word RMW tearing between
+    // concurrent writers; raw bits preserved by the enrolled lane).
+    // Every fast store enrolls in the epoch via writeFloatSlow.
     writeFloatSlow(i, v);
   }
 
@@ -1882,9 +1756,9 @@ public final class ByteArray {
   /**
    * 64-bit float scalar store (any alignment; ADR 0022 D1/D2/D2a).
    *
-   * <p>Note [W43 Double Inline Budget]: Wave 43 keeps the three hottest
-   * zero-volatile/zero-fence lanes inline and delegates the rest verbatim
-   * to {@link #writeDoubleSlow} (the D2a epoch fallback lane plus the exact D2
+   * <p>Note [W43 Double Inline Budget]: Wave 43 delegates to
+   * {@link #writeDoubleSlow} (W13-fix: every fast store enrolls in the
+   * striped epoch with an exact-width segment lane; the D2a epoch lane plus the exact D2
    * locked tail: same gate order, same {@code synchronized (ensurePin())}
    * monitor, same epoch enter/re-check/drain discipline, same
    * frozen/bounds/lifted precedence, same raw-bit NaN preservation, aligned
@@ -1894,44 +1768,10 @@ public final class ByteArray {
    * no benchmark or symbol special-casing (INV-QUAL-006).
    */
   public void writeDouble(int i, double v) {
-    // W21-5: unpinned-at-birth zero-volatile lane (0 ldar; see readInt8).
-    if (!frozen && HEAP_WORDS_LE && unpinnedBirthFast()) {
-      int len = capacity;
-      if (i >= 0 && (long) i + 8 <= len) {
-        long bits = Double.doubleToRawLongBits(v);
-        if ((i & 7) == 0) {
-          words[i >>> 3] = bits;
-        } else {
-          store64Heap(words, i, bits);
-        }
-        return;
-      }
-    }
-    // W20-1: single-capability zero-volatile words[] lane (raw bits).
-    if (!frozen && HEAP_WORDS_LE && singleCapWords()) {
-      int len = lengthOwner.inlineLength;
-      if (i >= 0 && (long) i + 8 <= len) {
-        long bits = Double.doubleToRawLongBits(v);
-        if ((i & 7) == 0) {
-          words[i >>> 3] = bits;
-        } else {
-          store64Heap(words, i, bits);
-        }
-        return;
-      }
-    }
-    // D2b: zero-fence single-capability direct lane (no EPOCH RMWs).
-    if (!frozen && zeroFence()) {
-      MemorySegment seg = heapViewFast();
-      if (seg != null) {
-        int len = lengthOwner.inlineLength;
-        if (i >= 0 && (long) i + 8 <= len) {
-          VH_F64_PLAIN.set(seg, (long) i, v);
-          return;
-        }
-      }
-    }
-    // See Note [W43 Double Inline Budget]: epoch fallback + locked tail.
+    // W13-fix: no unenrolled store lane (same defect as writeInt8: late
+    // stores vs pin-copy/shrink-zero, straddling words[] RMW tearing between
+    // concurrent writers; raw bits preserved by the enrolled lane).
+    // Every fast store enrolls in the epoch via writeDoubleSlow.
     writeDoubleSlow(i, v);
   }
 
@@ -2701,9 +2541,9 @@ public final class ByteArray {
    * D2b zero-fence direct slice fill, the D2a epoch-guarded slice fill
    * under {@code -N > 1}, and the exact D2 locked fill otherwise.
    *
-   * <p>Note [W43 SetRange Inline Budget]: Wave 43 keeps the two hottest
-   * zero-volatile/zero-fence fill lanes inline and delegates the rest verbatim
-   * to {@link #setRangeSlow} (the D2a epoch-guarded slice-fill lane plus the
+   * <p>Note [W43 SetRange Inline Budget]: Wave 43 delegates to
+   * {@link #setRangeSlow} (W13-fix: every fill enrolls in the striped epoch;
+   * the D2a epoch-guarded slice-fill lane plus the
    * exact D2 locked tail: same gate order, same {@code synchronized
    * (ensurePin())} monitor, same epoch enter/re-check/drain discipline, same
    * bounds-throw precedence, same frozen/lifted refusal order), so this
@@ -2712,33 +2552,11 @@ public final class ByteArray {
    * (INV-QUAL-006).
    */
   public void setRange(int offset, int len, byte value) {
-    // W20-1: single-capability zero-volatile words[] fill (edge masks +
-    // Arrays.fill over whole words; no heapView volatile, no FFM dispatch).
-    if (!frozen && HEAP_WORDS_LE && singleCapWords()) {
-      int cur = lengthOwner.inlineLength;
-      int w = len == 0 ? 0 : 1;
-      if (offset >= 0 && (long) offset + w <= cur && len >= 0 && offset <= cur - len) {
-        if (len > 0) {
-          fillWords(words, offset, len, value);
-        }
-        return;
-      }
-    }
-    // D2b: zero-fence single-capability direct fill (no EPOCH RMWs).
-    if (!frozen && zeroFence()) {
-      MemorySegment seg = heapViewFast();
-      if (seg != null) {
-        int cur = lengthOwner.inlineLength;
-        int w = len == 0 ? 0 : 1;
-        if (offset >= 0 && (long) offset + w <= cur && len >= 0 && offset <= cur - len) {
-          if (len > 0) {
-            seg.asSlice(offset, len).fill(value);
-          }
-          return;
-        }
-      }
-    }
-    // See Note [W43 SetRange Inline Budget]: epoch fallback + locked tail.
+    // W13-fix: no unenrolled fill lane. The retired words[] fill tore
+    // against concurrent same-word stores, and the retired zero-fence slice
+    // fill could land after a concurrent shrink-zero. Every fill enrolls in
+    // the epoch via setRangeSlow (same gate order, bounds, frozen/lifted
+    // precedence).
     setRangeSlow(offset, len, value);
   }
 
@@ -3089,22 +2907,15 @@ public final class ByteArray {
     if (!RtsSwitchPoints.isNoPinOrShrink()) {
       return false;
     }
-    // D2b: when both sides never touched a monitor and the single-capability
-    // speculation holds, skip the striped EPOCH fences (zero-fence direct
-    // bulk transfer); otherwise enroll one slot exactly as D2a.
-    boolean zf = RtsSwitchPoints.isSingleCapability()
-        && src.lengthOwner.pin == null && dst.lengthOwner.pin == null;
-    int slot = zf ? -1 : epochSlot();
-    if (!zf) {
-      EPOCH.getAndIncrement(slot);
-    }
+    // W13-fix: no zero-fence bulk lane. An unenrolled bulk transfer checked
+    // before a concurrent pin()/shrink() could land after the pin-copy/
+    // shrink-zero it raced, so every fast copy enrolls one striped slot
+    // exactly as D2a (the lifecycle drain retires it first); a transition
+    // between the gate and the re-check still falls through to D2.
+    int slot = epochSlot();
+    EPOCH.getAndIncrement(slot);
     try {
       if (!RtsSwitchPoints.isNoPinOrShrink()) {
-        return false;
-      }
-      // A lifecycle transition between the gate check and the re-check
-      // refutes the zero-fence verdict: fall through to D2.
-      if (zf && (src.lengthOwner.pin != null || dst.lengthOwner.pin != null)) {
         return false;
       }
       MemorySegment sv = src.heapViewFast();
@@ -3124,9 +2935,7 @@ public final class ByteArray {
       }
       return true;
     } finally {
-      if (!zf) {
-        EPOCH.getAndDecrement(slot);
-      }
+      EPOCH.getAndDecrement(slot);
     }
   }
 

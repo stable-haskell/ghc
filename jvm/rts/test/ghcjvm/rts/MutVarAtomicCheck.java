@@ -174,9 +174,16 @@ public final class MutVarAtomicCheck {
     if (f == null) {
       return;
     }
+    // W13-fix: undersaturation legs assert through the lane seams
+    // (wordCount/refCount/refAt), not the array-backed sharing accessors:
+    // flat-preserving adopt (Wave 26A) keeps lane-only extensions in flat
+    // shapes whose arrayWordsOrNull/arrayRefsOrNull are the shared EMPTY
+    // singletons by contract. Same verification power (arity 1, zero words,
+    // exactly one captured ref identical to old) under flat and array-backed
+    // shapes alike.
     check("thunk-function: forcing to a 2-argument PAP then applying old returns a 1-argument PAP",
-        f.r[0] instanceof Pap p && p.arityLeft == 1 && p.arrayWordsOrNull().length == 0
-            && p.arrayRefsOrNull().length == 1 && p.arrayRefsOrNull()[0] == ten,
+        f.r[0] instanceof Pap p && p.arityLeft == 1 && p.wordCount() == 0
+            && p.refCount() == 1 && p.refAt(0) == ten,
         "r0=" + f.r[0]);
     check("thunk-function: the target thunk was evaluated once",
         fn.stateAcquire() == Thunk.INDIRECTION,
@@ -193,8 +200,8 @@ public final class MutVarAtomicCheck {
       return;
     }
     check("function-value: _# application returns an under-saturated PAP",
-        f.r[0] instanceof Pap p && p.arityLeft == 1 && p.arrayWordsOrNull().length == 0
-            && p.arrayRefsOrNull().length == 1 && p.arrayRefsOrNull()[0] == ten,
+        f.r[0] instanceof Pap p && p.arityLeft == 1 && p.wordCount() == 0
+            && p.refCount() == 1 && p.refAt(0) == ten,
         "r0=" + f.r[0]);
   }
 

@@ -1810,12 +1810,14 @@ public final class Scheduler implements Waker {
    * carrier dispatching, empty inbox, no pending migration): no wake is
    * ever applied twice or lost, the empty-inbox gate keeps strict FIFO,
    * and the token ABA check plus {@link #unlinkThrowToWaiter} keep
-   * async-scrub semantics. Gate order is cheapest-first: {@code recordTrace}
-   * (final field) and {@code singleCap} short-circuit multi-capability
-   * wakes before any property read; {@link #fastRuntimeAtInit} (sampled at
-   * construction) short-circuits the live {@link #isFastRuntime()} property
-   * re-check, which only runs when the JVM started without fast runtime
-   * (honouring mid-JVM {@code ghcjvm.allowUserFfi} toggles).
+   * async-scrub semantics. The gate is safety-only (single capability,
+   * owning carrier, live dispatch, empty inbox, no migration, BLOCKED with
+   * matching token): observability modes never route a safe wake to the
+   * fallback — the bypass emits the identical {@code post
+   * MessageHandOffComplete} line when {@link #recordTrace} holds, so traced
+   * harnesses observe the same event with zero allocation. Gate order is
+   * cheapest-first: {@code singleCap} (final field) short-circuits
+   * multi-capability wakes before any property read.
    */
   void postHandoffWake(Fiber fiber, Object token) {
     if (fiber == null) {
@@ -1843,10 +1845,16 @@ public final class Scheduler implements Waker {
       throw new IllegalArgumentException("postHandoffWake: bad capId " + id);
     }
     Capability c = caps.get(id);
-    if (!recordTrace
-        && singleCap
+    // W13-fix (P2): the bypass gate is safety-only. The retired
+    // {@code !recordTrace} and {@code fastRuntimeAtInit || isFastRuntime()}
+    // legs are observability modes, not safety properties: they kept every
+    // traced-harness (default, non-fastRuntime) wake on the allocating inbox
+    // fallback, so the miniature-dispatcher twins saw a non-empty inbox and
+    // an off-queue waiter on the hot path. Tracing is preserved by emitting
+    // the identical {@code post MessageHandOffComplete} line on the bypass
+    // when {@link #recordTrace} holds (same string as the fallback).
+    if (singleCap
         && RtsSwitchPoints.isSingleCapability()
-        && (fastRuntimeAtInit || isFastRuntime())
         // Opaque carrier leg (See Note [Single-Carrier Opaque Identity Read]
         // in RtsSwitchPoints): self-equality only, verdict-identical.
         && c.carrierOpaque() == Thread.currentThread()
@@ -1872,6 +1880,12 @@ public final class Scheduler implements Waker {
         unlinkThrowToWaiter(blocker, fiber);
       }
       enqueueLocked(c, fiber);
+      // The bypass applies the wake with zero allocation, but traced
+      // harnesses still observe the identical post line the fallback emits
+      // (MVarCheck pins its presence before drain).
+      if (recordTrace) {
+        trace.add("post " + MessageHandOffComplete.class.getSimpleName() + " " + fiber.id);
+      }
       return;
     }
     c.inbox.addLast(new MessageHandOffComplete(fiber, token, MVar.HANDOFF_SLOT_ZERO));
