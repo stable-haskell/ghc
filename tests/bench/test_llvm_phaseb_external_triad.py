@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: Apache-2.0
 """LLVM Phase-B external/FFI/boxing triad (slot6).
 
 Covers the Batch-81 slot6 slice of ``native-hs/llvm/MstgToLlvmBitcode.hs``

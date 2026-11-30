@@ -1,4 +1,5 @@
 #!/usr/bin/env python3
+# SPDX-License-Identifier: Apache-2.0
 """Zero-dependency stdlib MCP JSON-RPC 2.0 server for BUILDQUEUE.md + TODO.md.
 
 Exposes 5 build-queue tools (``BUILDQUEUE.md`` via ``buildqueue.py``) and 6

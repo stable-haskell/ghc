@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: Apache-2.0
 """LLVM Phase-B ``tier2/primes`` SIGTRAP triad.
 
 Covers the recursive lambda-lifting join-point capture bug in

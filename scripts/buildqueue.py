@@ -1,4 +1,5 @@
 #!/usr/bin/env python3
+# SPDX-License-Identifier: Apache-2.0
 """BUILDQUEUE.md ground-truth parser, mutator, and standing auto-refill.
 
 The build queue is a human-editable Markdown file (repo root ``BUILDQUEUE.md``)

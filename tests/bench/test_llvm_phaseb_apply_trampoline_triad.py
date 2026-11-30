@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: Apache-2.0
 """LLVM Phase-B apply-trampoline tail-call triad.
 
 Covers the ``emitApplyTramp`` packed-overflow shape in

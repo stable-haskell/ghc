@@ -146,6 +146,18 @@ for rel in required:
         errors.append(f"missing required file: {rel}")
 _note("required-files", time.perf_counter() - _t)
 
+# JSON gate carve-outs live in scripts/handoff_json_gate.py (unit-tested by
+# tests/foundation/test_handoff_json_gate_triad.py): intentionally-invalid
+# negative fixtures are excused only when parsing actually fails, and
+# valid-but-deep corpus gets one raised-limit retry. A corrupt file outside
+# a marked fixture still fails closed here, and every skipped file is still
+# hashed by MANIFEST.json.
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from handoff_json_gate import (  # noqa: E402
+    is_known_invalid_json_fixture,
+    loads_json_relaxed,
+)
+
 # Parse all JSON.
 _t = time.perf_counter()
 _n_json = 0
@@ -157,8 +169,12 @@ for path in iter_repo_files():
         _n_json += 1
         _t_load = time.perf_counter()
     try:
-        json.loads(path.read_text(encoding="utf-8"))
+        loads_json_relaxed(path.read_text(encoding="utf-8"))
     except Exception as e:
+        if is_known_invalid_json_fixture(ROOT, path):
+            if _TIMING:
+                _t_json_load += time.perf_counter() - _t_load
+            continue
         errors.append(f"invalid JSON {path.relative_to(ROOT)}: {e}")
     if _TIMING:
         _t_json_load += time.perf_counter() - _t_load

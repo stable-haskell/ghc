@@ -208,9 +208,11 @@ class RuntestsIngestorPositiveTest(unittest.TestCase):
             # well-formed store without a stock baseline still renders,
             # and the cluster panel names exactly what is missing
             # instead of fabricating parity.
+            # Lane 75 unified the legacy stock-ghc-oracle row into the
+            # canonical stock row, so the reason names the stock baseline.
             self.assertIn("clusterPanel", html)
             self.assertIn("cluster analysis unavailable", html)
-            self.assertIn("missing stock-ghc-oracle baseline", html)
+            self.assertIn("missing stock baseline", html)
 
     def test_render_html_with_baseline_shows_cluster_panel(self):
         # Positive (+): with a stock baseline present the viewer renders

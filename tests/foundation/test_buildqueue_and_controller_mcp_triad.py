@@ -1,4 +1,5 @@
 #!/usr/bin/env python3
+# SPDX-License-Identifier: Apache-2.0
 """Lane 79 triad: BUILDQUEUE.md ground truth + auto-refill + controller MCP.
 
 Positive (+): queue parses/validates, enqueue->list->complete round-trip

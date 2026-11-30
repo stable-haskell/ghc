@@ -1,4 +1,5 @@
 #!/usr/bin/env python3
+# SPDX-License-Identifier: Apache-2.0
 """+ / - / regression triad for named tmux pane roles (scripts/tmux_roles.py)."""
 
 from __future__ import annotations

@@ -924,8 +924,9 @@ class FoldedIslandPathsTriadTests(unittest.TestCase):
     the folded island layout.
 
     Regression anchor: the contract suites referenced pre-fold island
-    paths (``native-hs/cil-writer/JstgToCil.hs``,
-    ``native-hs/llvm-bitcode/MstgToLlvmBitcode.hs``), so every ``_src``
+    paths (the retired ``cil-writer`` and ``llvm-bitcode`` islands, now
+    unified as ``native-hs/clr/JstgToCil.hs`` and
+    ``native-hs/llvm/MstgToLlvmBitcode.hs``), so every ``_src``
     helper errored, and ``cls.fail`` inside ``@classmethod`` helpers
     crashed with ``AttributeError`` (``TestCase.fail`` is an instance
     method) instead of failing closed.

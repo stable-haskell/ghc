@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: Apache-2.0
 """Batch 19 Slot 2A: `driver` Pixel Matrix FAIL cluster (oracle-PASS / JVM-FAIL).
 
 Ground truth: ``docs/reports/testsuite-pixel-normal.json``,

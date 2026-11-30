@@ -1,4 +1,5 @@
 #!/usr/bin/env python3
+# SPDX-License-Identifier: Apache-2.0
 """Lane 78B triad: milestone combobox + ``POST /mcp`` + BUILDQUEUE auto-refill.
 
 Positive (+): ``POST /api/todo/milestone`` assigns a freetext milestone and
