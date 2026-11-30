@@ -1,0 +1,824 @@
+// SPDX-License-Identifier: Apache-2.0
+package ghcjvm.compiler.opt;
+
+import ghcjvm.compiler.Jstg.Alt;
+import ghcjvm.compiler.Jstg.App;
+import ghcjvm.compiler.Jstg.Arg;
+import ghcjvm.compiler.Jstg.Bind;
+import ghcjvm.compiler.Jstg.BindGroup;
+import ghcjvm.compiler.Jstg.Binder;
+import ghcjvm.compiler.Jstg.CaseE;
+import ghcjvm.compiler.Jstg.Closure;
+import ghcjvm.compiler.Jstg.ConE;
+import ghcjvm.compiler.Jstg.ConRhs;
+import ghcjvm.compiler.Jstg.Doc;
+import ghcjvm.compiler.Jstg.Expr;
+import ghcjvm.compiler.Jstg.Ident;
+import ghcjvm.compiler.Jstg.Item;
+import ghcjvm.compiler.Jstg.LetE;
+import ghcjvm.compiler.Jstg.OpE;
+import ghcjvm.compiler.Jstg.Rhs;
+import ghcjvm.compiler.Jstg.TickE;
+import ghcjvm.compiler.Jstg.VarArg;
+import java.util.ArrayList;
+import java.util.HashMap;
+import java.util.HashSet;
+import java.util.List;
+import java.util.Map;
+import java.util.Set;
+
+/**
+ * General staged-PAP completion ({@code "staged-pap-complete"}).
+ *
+ * <p>Completes a let-staged partial application into saturated direct calls:
+ * {@code let p = F a1..ak in E[p b1..bm ..]} with {@code k + m == arity(F)}
+ * becomes {@code E[F a1..ak b1..bm ..]} and the staging binding disappears.
+ * Every completed site drops one {@code Pap} allocation plus its thunk
+ * update traffic, and replaces the generic {@code Fun}/{@code Pap} apply
+ * dispatch with the direct saturated call {@code Codegen} already lowers for
+ * known functions. No benchmark, module, symbol, literal, or constant is
+ * recognized anywhere: the rule is keyed only on binder keys, formal counts,
+ * and expression shapes. See Note [Staged PAP completion].
+ *
+ * <p>Note [Staged PAP completion]
+ * ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+ * A staging binding is a non-recursive, non-{@code noEscape} {@code LetE}
+ * member {@code p} with a non-exported binder whose right-hand side is a
+ * zero-argument closure (any pure-allocation update marker: {@code
+ * reentrant}, {@code updatable}, or {@code single-entry}; never {@code
+ * jumped-to}, which is control flow, not a value) whose body is exactly
+ * {@code App(F, pargs)} with {@code 1 <= pargs.size() < arity(F)}. The
+ * callee {@code F} must be a same-document top-level closure with at least
+ * one formal and {@code deadEnd == false} (its formal count is the exact
+ * arity, read off the compiled binding itself, so the completed call is
+ * saturated by construction; external callees fail closed because their
+ * arity is not proved by a same-document binding). A completion site is
+ * {@code App(p, rest)} with {@code pargs.size() + rest.size() ==
+ * arity(F)}: entering the staging thunk only allocates the intermediate
+ * {@code Pap} (partial arguments are atomic variables or literals, so no
+ * user code runs), hence completing the saturation is unobservable and
+ * removes the sharing obligation along with the allocation. Covered sites
+ * may sit anywhere the binding dominates except under a nested {@link
+ * Closure} body (splicing partial arguments there would change capture
+ * lists, so those uses fail closed, exactly like the constructor-pass
+ * satellite rule); case scrutinees, alternatives, nested lets, and
+ * multi-use fans all complete. Anything else fails the whole binding
+ * closed: a value use of {@code p} (bare {@code App(p, [])}, an argument
+ * or constructor-field occurrence, a free-list mention), an
+ * under/over-saturated completion, a partial argument or {@code rest}
+ * mentioning {@code p} itself, a use under a nested closure or at a
+ * different tick depth, any binder on the path reusing the {@code p},
+ * {@code F}, or partial-argument keys (the completed call must resolve to
+ * the same bindings), an exported staging binder, a sibling of a
+ * multi-bind group mentioning {@code p} or reusing the {@code F} /
+ * partial-argument keys, and a self-named callee ({@code F == p}) all keep
+ * the program unchanged with zero rewrites. Dropping the binding repairs
+ * no capture list: completed sites reference only variables already
+ * referenced in the same enclosing body, and no nested closure ever
+ * referenced {@code p} (any such use vetoed the binding).
+ *
+ * <p>Complementary to {@code PapCoalesce} in {@code Codegen}, which fuses
+ * only single-use spine nests through <em>unknown</em> callees (known
+ * functions are refused there because only exact-arity calls are sound for
+ * them): this pass proves the exact saturation from the same-document
+ * callee binding, so it covers known callees, multi-use fans, and
+ * off-spine sites that emission never fuses.
+ */
+public final class StagedPapCompletePass implements JstgPass {
+  /** Stable pass name for specs, stats, and lint attribution. */
+  public static final String NAME = "staged-pap-complete";
+
+  /** Rule name for match/rewrite statistics. */
+  public static final String PAP_COMPLETE = "pap-complete";
+
+  @Override
+  public String name() {
+    return NAME;
+  }
+
+  @Override
+  public Doc apply(OptCtx ctx, Doc doc) {
+    if (doc == null) {
+      throw new IllegalArgumentException("doc is null");
+    }
+    OptCtx c = ctx == null ? new OptCtx() : ctx;
+    Map<String, Integer> arities = topArities(doc);
+    if (arities.isEmpty()) {
+      return doc;
+    }
+    List<Item> items = new ArrayList<>();
+    boolean changed = false;
+    for (Item item : doc.bindings()) {
+      if (item instanceof BindGroup g) {
+        List<Bind> binds = new ArrayList<>();
+        boolean groupChanged = false;
+        for (Bind b : g.binds()) {
+          Bind nb = rewriteTop(c, arities, b);
+          binds.add(nb);
+          groupChanged |= nb != b;
+        }
+        items.add(groupChanged ? new BindGroup(g.rec(), List.copyOf(binds)) : item);
+        changed |= groupChanged;
+      } else {
+        items.add(item);
+      }
+    }
+    // See Note [Identity-stable no-op passes] in JstgOpt.
+    if (!changed) {
+      return doc;
+    }
+    return new Doc(doc.unit(), doc.module(), doc.requires(), List.copyOf(items),
+        doc.constructors(), doc.tycons(), doc.externals(), doc.iface());
+  }
+
+  /**
+   * Exact arities of unambiguous same-document top-level function closures.
+   * See Note [Staged PAP completion]: only a binding in the document proves
+   * its own arity; duplicate keys register nowhere (fail closed).
+   */
+  private static Map<String, Integer> topArities(Doc doc) {
+    Map<String, Integer> counts = new HashMap<>();
+    Map<String, Bind> single = new HashMap<>();
+    for (Item item : doc.bindings()) {
+      if (item instanceof BindGroup g) {
+        for (Bind b : g.binds()) {
+          String key = b.binder().id().key();
+          counts.merge(key, 1, Integer::sum);
+          single.put(key, b);
+        }
+      }
+    }
+    Map<String, Integer> out = new HashMap<>();
+    for (Map.Entry<String, Integer> e : counts.entrySet()) {
+      if (e.getValue() != 1) {
+        continue;
+      }
+      Bind b = single.get(e.getKey());
+      if (b.rhs() instanceof Closure cl && !cl.args().isEmpty() && !cl.deadEnd()) {
+        out.put(e.getKey(), cl.args().size());
+      }
+    }
+    return out;
+  }
+
+  /** Rewrite one top-level binding's body bottom-up. */
+  private static Bind rewriteTop(OptCtx ctx, Map<String, Integer> arities, Bind b) {
+    if (!(b.rhs() instanceof Closure cl) || cl.body() == null) {
+      return b;
+    }
+    Set<String> above = new HashSet<>();
+    for (Binder a : cl.args()) {
+      above.add(a.id().key());
+    }
+    Expr body = rewriteExpr(ctx, arities, cl.body(), 0, above);
+    if (body == cl.body()) {
+      return b;
+    }
+    return new Bind(b.binder(), new Closure(cl.update(), cl.ccs(), cl.free(), cl.args(), body,
+        cl.typeReps(), cl.deadEnd()));
+  }
+
+  /** Bottom-up expression rewrite; TickE depth is tracked for the tick gate. */
+  private static Expr rewriteExpr(OptCtx ctx, Map<String, Integer> arities, Expr e, int ticks,
+      Set<String> above) {
+    if (e instanceof CaseE c) {
+      Expr scrut = rewriteExpr(ctx, arities, c.scrut(), ticks, above);
+      List<Alt> alts = null;
+      for (int i = 0; i < c.alts().size(); i++) {
+        Alt alt = c.alts().get(i);
+        Set<String> altScope = new HashSet<>(above);
+        altScope.add(c.binder().id().key());
+        for (Binder bd : alt.binders()) {
+          altScope.add(bd.id().key());
+        }
+        Expr rhs = rewriteExpr(ctx, arities, alt.rhs(), ticks, altScope);
+        if (rhs != alt.rhs()) {
+          if (alts == null) {
+            alts = new ArrayList<>(c.alts());
+          }
+          alts.set(i, new Alt(alt.c(), alt.con(), alt.lit(), alt.binders(), rhs));
+        }
+      }
+      if (scrut == c.scrut() && alts == null) {
+        return e;
+      }
+      return new CaseE(scrut, c.binder(), c.altType(),
+          alts == null ? c.alts() : List.copyOf(alts));
+    }
+    if (e instanceof LetE l) {
+      List<Bind> binds = null;
+      for (int i = 0; i < l.binds().size(); i++) {
+        Bind b = l.binds().get(i);
+        Bind nb = rewriteBind(ctx, arities, b, ticks, scopeWithFormals(rhsScope(l, b, above), b));
+        if (nb != b) {
+          if (binds == null) {
+            binds = new ArrayList<>(l.binds());
+          }
+          binds.set(i, nb);
+        }
+      }
+      List<Bind> cur = binds == null ? l.binds() : List.copyOf(binds);
+      Set<String> bodyScope = new HashSet<>(above);
+      for (Bind xb : l.binds()) {
+        bodyScope.add(xb.binder().id().key());
+      }
+      Expr body = rewriteExpr(ctx, arities, l.body(), ticks, bodyScope);
+      LetE rebuilt = (binds != null || body != l.body())
+          ? new LetE(l.noEscape(), l.rec(), cur, body) : l;
+      Expr out = tryCompleteGroup(ctx, arities, rebuilt, ticks, above);
+      return out == null ? rebuilt : out;
+    }
+    if (e instanceof TickE t) {
+      Expr inner = rewriteExpr(ctx, arities, t.body(), ticks + 1, above);
+      if (inner == t.body()) {
+        return e;
+      }
+      return new TickE(t.tick(), inner);
+    }
+    return e;
+  }
+
+  /** Right-hand-side scope of one binding: the enclosing scope plus its formals. */
+  private static Set<String> scopeWithFormals(Set<String> scope, Bind b) {
+    if (!(b.rhs() instanceof Closure cl) || cl.args().isEmpty()) {
+      return scope;
+    }
+    Set<String> out = new HashSet<>(scope);
+    for (Binder a : cl.args()) {
+      out.add(a.id().key());
+    }
+    return out;
+  }
+
+  /** The right-hand-side scope of a let group: the enclosing scope plus group keys when recursive. */
+  private static Set<String> rhsScope(LetE l, Bind b, Set<String> above) {
+    Set<String> out = new HashSet<>(above);
+    if (l.rec()) {
+      for (Bind sib : l.binds()) {
+        out.add(sib.binder().id().key());
+      }
+    }
+    return out;
+  }
+
+  /** Rewrite one nested binding's right-hand side. */
+  private static Bind rewriteBind(OptCtx ctx, Map<String, Integer> arities, Bind b, int ticks,
+      Set<String> above) {
+    if (!(b.rhs() instanceof Closure cl) || cl.body() == null) {
+      return b;
+    }
+    Expr body = rewriteExpr(ctx, arities, cl.body(), ticks, above);
+    if (body == cl.body()) {
+      return b;
+    }
+    return new Bind(b.binder(), new Closure(cl.update(), cl.ccs(), cl.free(), cl.args(), body,
+        cl.typeReps(), cl.deadEnd()));
+  }
+
+  /**
+   * Try every staging member of one (already bottom-up rewritten) let
+   * group. See Note [Staged PAP completion]. Returns the replacement
+   * expression (a {@link LetE} with members dropped, or the bare body when
+   * the group dissolves), or null when no member completes.
+   */
+  private static Expr tryCompleteGroup(
+      OptCtx ctx, Map<String, Integer> arities, LetE let, int ticks, Set<String> above) {
+    if (let.rec() || let.noEscape()) {
+      return null;
+    }
+    Expr cur = let;
+    for (Bind b : let.binds()) {
+      if (!(cur instanceof LetE cl)) {
+        break;
+      }
+      Expr next = tryCompleteOne(ctx, arities, cl, b, ticks, above);
+      if (next != null) {
+        cur = next;
+      }
+    }
+    return cur == let ? null : cur;
+  }
+
+  /**
+   * Complete one staging member across its whole group. Returns the
+   * replacement expression (a {@link LetE} with the member dropped, or the
+   * bare body when the group dissolves), or null when the member fails any
+   * gate. See Note [Staged PAP completion].
+   */
+  private static Expr tryCompleteOne(
+      OptCtx ctx, Map<String, Integer> arities, LetE let, Bind b, int ticks,
+      Set<String> above) {
+    if (!(b.rhs() instanceof Closure c) || !c.args().isEmpty()) {
+      return null;
+    }
+    if (!("reentrant".equals(c.update()) || "updatable".equals(c.update())
+        || "single-entry".equals(c.update()))) {
+      return null;
+    }
+    if (!("none".equals(c.ccs()) || "dont-care".equals(c.ccs()))) {
+      return null;
+    }
+    if (b.binder().exported()) {
+      return null;
+    }
+    if (!(c.body() instanceof App inner) || inner.args().isEmpty()) {
+      return null;
+    }
+    String target = b.binder().id().key();
+    String funKey = inner.fun().key();
+    if (funKey.equals(target)) {
+      return null;
+    }
+    // An enclosing binder reusing the callee key would make the completed
+    // call resolve to the wrong binding; the target key itself is harmless
+    // (the staging let shadows it) and partial keys keep their binding
+    // (they only move within the dominated region).
+    if (above.contains(funKey)) {
+      return null;
+    }
+    Integer arity = arities.get(funKey);
+    if (arity == null || inner.args().size() >= arity) {
+      return null;
+    }
+    int need = arity - inner.args().size();
+    // Partial arguments are atomic by construction, but they must not stage
+    // the target itself (dropping the binding would dangle the splice).
+    for (Arg a : inner.args()) {
+      if (a instanceof VarArg v && v.id().key().equals(target)) {
+        return null;
+      }
+    }
+    Set<String> pargVars = new HashSet<>();
+    for (Arg a : inner.args()) {
+      if (a instanceof VarArg v) {
+        pargVars.add(v.id().key());
+      }
+    }
+    // Sibling gate for multi-bind groups: no sibling may mention the
+    // target, and no sibling key may collide with the callee or partial
+    // keys (the body scope the splice lands in also binds the siblings).
+    Set<String> sibKeys = new HashSet<>();
+    for (Bind sib : let.binds()) {
+      if (sib != b) {
+        sibKeys.add(sib.binder().id().key());
+      }
+    }
+    if (sibKeys.contains(target) || sibKeys.contains(funKey)
+        || pargVars.stream().anyMatch(sibKeys::contains)) {
+      return null;
+    }
+    for (Bind sib : let.binds()) {
+      if (sib != b && siblingMentions(sib, target)) {
+        return null;
+      }
+    }
+    ctx.recordMatch(NAME, PAP_COMPLETE);
+    Occurs occ = collectUses(let.body(), target, funKey, pargVars, need, ticks);
+    if (occ == null || occ.sites().isEmpty()) {
+      return null;
+    }
+    List<Arg> prefix = List.copyOf(inner.args());
+    Expr body = let.body();
+    for (int[] site : occ.sites()) {
+      Expr next = spliceAt(body, site, 0, target, inner.fun(), prefix, need);
+      if (next == null) {
+        return null;
+      }
+      body = next;
+    }
+    for (int i = 0; i < occ.sites().size(); i++) {
+      ctx.recordRewrite(NAME, PAP_COMPLETE);
+    }
+    List<Bind> rest = new ArrayList<>();
+    for (Bind sib : let.binds()) {
+      if (sib != b) {
+        rest.add(sib);
+      }
+    }
+    if (rest.isEmpty()) {
+      return body;
+    }
+    return new LetE(let.noEscape(), let.rec(), List.copyOf(rest), body);
+  }
+
+  /** True when the sibling's right-hand side or capture list names {@code key}. */
+  private static boolean siblingMentions(Bind sib, String key) {
+    Rhs rhs = sib.rhs();
+    if (rhs instanceof Closure cl) {
+      for (Ident f : cl.free()) {
+        if (f != null && key.equals(f.key())) {
+          return true;
+        }
+      }
+      return mentions(cl.body(), key, new HashSet<>());
+    }
+    if (rhs instanceof ConRhs cr) {
+      for (Arg a : cr.args()) {
+        if (a instanceof VarArg v && v.id() != null && key.equals(v.id().key())) {
+          return true;
+        }
+      }
+    }
+    return false;
+  }
+
+  /** True when {@code key} occurs free in {@code e} (shadow-aware). */
+  private static boolean mentions(Expr e, String key, Set<String> shadowed) {
+    if (e instanceof App a) {
+      if (!shadowed.contains(a.fun().key()) && a.fun().key().equals(key)) {
+        return true;
+      }
+      for (Arg arg : a.args()) {
+        if (arg instanceof VarArg v && !shadowed.contains(v.id().key())
+            && v.id().key().equals(key)) {
+          return true;
+        }
+      }
+      return false;
+    }
+    if (e instanceof ConE ce) {
+      for (Arg arg : ce.args()) {
+        if (arg instanceof VarArg v && !shadowed.contains(v.id().key())
+            && v.id().key().equals(key)) {
+          return true;
+        }
+      }
+      return false;
+    }
+    if (e instanceof OpE o) {
+      for (Arg arg : o.args()) {
+        if (arg instanceof VarArg v && !shadowed.contains(v.id().key())
+            && v.id().key().equals(key)) {
+          return true;
+        }
+      }
+      return false;
+    }
+    if (e instanceof CaseE ce) {
+      if (mentions(ce.scrut(), key, shadowed)) {
+        return true;
+      }
+      Set<String> inner = new HashSet<>(shadowed);
+      inner.add(ce.binder().id().key());
+      for (Alt a : ce.alts()) {
+        Set<String> alt = new HashSet<>(inner);
+        for (Binder bd : a.binders()) {
+          alt.add(bd.id().key());
+        }
+        if (mentions(a.rhs(), key, alt)) {
+          return true;
+        }
+      }
+      return false;
+    }
+    if (e instanceof LetE l) {
+      Set<String> rhsScope = new HashSet<>(shadowed);
+      if (l.rec()) {
+        for (Bind b : l.binds()) {
+          rhsScope.add(b.binder().id().key());
+        }
+      }
+      for (Bind b : l.binds()) {
+        if (b.rhs() instanceof Closure cl) {
+          Set<String> rhsInner = new HashSet<>(rhsScope);
+          for (Binder a : cl.args()) {
+            rhsInner.add(a.id().key());
+          }
+          if (mentions(cl.body(), key, rhsInner)) {
+            return true;
+          }
+        } else if (b.rhs() instanceof ConRhs cr) {
+          for (Arg arg : cr.args()) {
+            if (arg instanceof VarArg v && !rhsScope.contains(v.id().key())
+                && v.id().key().equals(key)) {
+              return true;
+            }
+          }
+        }
+      }
+      Set<String> body = new HashSet<>(shadowed);
+      for (Bind b : l.binds()) {
+        body.add(b.binder().id().key());
+      }
+      return mentions(l.body(), key, body);
+    }
+    if (e instanceof TickE t) {
+      return mentions(t.body(), key, shadowed);
+    }
+    return false;
+  }
+
+  /** One completion site as a child-index path from the let body. */
+  private record Occurs(List<int[]> sites) {}
+
+  /**
+   * Collect every completion site for {@code target} in the let body.
+   * Returns null when any gate fails (value use, arity mismatch, capture
+   * risk, tick crossing, shadowing). See Note [Staged PAP completion].
+   */
+  private static Occurs collectUses(Expr body, String target, String funKey,
+      Set<String> pargVars, int need, int letTicks) {
+    List<int[]> sites = new ArrayList<>();
+    if (!collectInto(body, target, funKey, pargVars, need, letTicks, letTicks,
+        new HashSet<>(), false, new ArrayList<>(), sites)) {
+      return null;
+    }
+    return new Occurs(List.copyOf(sites));
+  }
+
+  /**
+   * Depth-first use walk. Child paths use small integer steps: CaseE
+   * scrutinee -1, alternative i as i; LetE body -3; TickE body -5. Closure
+   * bodies are never descended for rewriting (any target mention there,
+   * free list included, fails closed); sibling and nested-closure
+   * right-hand sides are scanned veto-only by the caller.
+   */
+  private static boolean collectInto(Expr e, String target, String funKey, Set<String> pargVars,
+      int need, int letTicks, int depth, Set<String> shadowed, boolean underClosure,
+      List<Integer> path, List<int[]> sites) {
+    if (e instanceof App a) {
+      if (!shadowed.contains(a.fun().key()) && a.fun().key().equals(target)) {
+        // Exact saturation only: the splice concatenates the partial and
+        // rest arguments, so any other arity fails closed.
+        if (underClosure || depth != letTicks || shadowsAny(shadowed, funKey, pargVars)
+            || a.args().size() != need) {
+          return false;
+        }
+        for (Arg arg : a.args()) {
+          if (arg instanceof VarArg v && v.id().key().equals(target)) {
+            return false;
+          }
+        }
+        sites.add(toArray(path));
+        return true;
+      }
+      for (Arg arg : a.args()) {
+        if (arg instanceof VarArg v && !shadowed.contains(v.id().key())
+            && v.id().key().equals(target)) {
+          return false;
+        }
+      }
+      return true;
+    }
+    if (e instanceof ConE ce) {
+      for (Arg arg : ce.args()) {
+        if (arg instanceof VarArg v && !shadowed.contains(v.id().key())
+            && v.id().key().equals(target)) {
+          return false;
+        }
+      }
+      return true;
+    }
+    if (e instanceof OpE o) {
+      for (Arg arg : o.args()) {
+        if (arg instanceof VarArg v && !shadowed.contains(v.id().key())
+            && v.id().key().equals(target)) {
+          return false;
+        }
+      }
+      return true;
+    }
+    if (e instanceof CaseE ce) {
+      path.add(-1);
+      boolean ok = collectInto(ce.scrut(), target, funKey, pargVars, need, letTicks, depth,
+          shadowed, underClosure, path, sites);
+      path.remove(path.size() - 1);
+      if (!ok) {
+        return false;
+      }
+      if (shadowed.contains(ce.binder().id().key())) {
+        // The binder key is already bound above: occurrences below denote
+        // the shadowing binders, but a free target mention would still
+        // denote the staging binding, so fail closed on any mention.
+        if (mentions(ce.scrut(), target, shadowed)) {
+          return false;
+        }
+        for (Alt a : ce.alts()) {
+          Set<String> alt = new HashSet<>(shadowed);
+          alt.add(ce.binder().id().key());
+          for (Binder bd : a.binders()) {
+            alt.add(bd.id().key());
+          }
+          if (mentions(a.rhs(), target, alt)) {
+            return false;
+          }
+        }
+        return true;
+      }
+      boolean shadowHit = ce.binder().id().key().equals(target)
+          || ce.binder().id().key().equals(funKey) || pargVars.contains(ce.binder().id().key());
+      Set<String> inner = shadowHit ? shadowed : extended(shadowed, ce.binder().id().key());
+      if (shadowHit) {
+        // The case binder shadows a completion key: no site below can
+        // complete, and any target mention below denotes the shadow.
+        // Fail closed when the target is mentioned; otherwise skip.
+        return !mentionsSubtree(ce, target, inner);
+      }
+      for (int i = 0; i < ce.alts().size(); i++) {
+        Alt alt = ce.alts().get(i);
+        Set<String> altScope = new HashSet<>(inner);
+        boolean altShadow = false;
+        for (Binder bd : alt.binders()) {
+          if (bd.id().key().equals(target) || bd.id().key().equals(funKey)
+              || pargVars.contains(bd.id().key())) {
+            altShadow = true;
+          }
+          altScope.add(bd.id().key());
+        }
+        path.add(i);
+        boolean altOk;
+        if (altShadow) {
+          altOk = !mentions(alt.rhs(), target, altScope);
+        } else {
+          altOk = collectInto(alt.rhs(), target, funKey, pargVars, need, letTicks, depth,
+              altScope, underClosure, path, sites);
+        }
+        path.remove(path.size() - 1);
+        if (!altOk) {
+          return false;
+        }
+      }
+      return true;
+    }
+    if (e instanceof LetE l) {
+      // Nested right-hand sides are veto-scanned (never rewritten here):
+      // a target mention under a nested closure fails the binding closed.
+      Set<String> rhsScope = new HashSet<>(shadowed);
+      if (l.rec()) {
+        for (Bind b : l.binds()) {
+          rhsScope.add(b.binder().id().key());
+        }
+      }
+      for (Bind b : l.binds()) {
+        if (b.rhs() instanceof Closure cl) {
+          for (Ident f : cl.free()) {
+            if (f != null && !rhsScope.contains(f.key()) && f.key().equals(target)) {
+              return false;
+            }
+          }
+          Set<String> rhsInner = new HashSet<>(rhsScope);
+          for (Binder a : cl.args()) {
+            rhsInner.add(a.id().key());
+          }
+          if (mentionsTargetAllowingSites(cl.body(), target, rhsInner)) {
+            return false;
+          }
+        } else if (b.rhs() instanceof ConRhs cr) {
+          for (Arg arg : cr.args()) {
+            if (arg instanceof VarArg v && !rhsScope.contains(v.id().key())
+                && v.id().key().equals(target)) {
+              return false;
+            }
+          }
+        }
+      }
+      Set<String> bodyScope = new HashSet<>(shadowed);
+      for (Bind b : l.binds()) {
+        String k = b.binder().id().key();
+        if (k.equals(target) || k.equals(funKey) || pargVars.contains(k)) {
+          // A nested binder shadows a completion key over the body below:
+          // fail closed when the target is still mentioned there.
+          bodyScope.add(k);
+          if (mentions(l.body(), target, bodyScope)) {
+            return false;
+          }
+          return true;
+        }
+        bodyScope.add(k);
+      }
+      path.add(-3);
+      boolean ok = collectInto(l.body(), target, funKey, pargVars, need, letTicks, depth,
+          bodyScope, underClosure, path, sites);
+      path.remove(path.size() - 1);
+      return ok;
+    }
+    if (e instanceof TickE t) {
+      path.add(-5);
+      boolean ok = collectInto(t.body(), target, funKey, pargVars, need, letTicks, depth + 1,
+          shadowed, underClosure, path, sites);
+      path.remove(path.size() - 1);
+      return ok;
+    }
+    return true;
+  }
+
+  private static boolean shadowsAny(Set<String> shadowed, String funKey, Set<String> pargVars) {
+    if (shadowed.contains(funKey)) {
+      return true;
+    }
+    for (String p : pargVars) {
+      if (shadowed.contains(p)) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  private static Set<String> extended(Set<String> base, String key) {
+    Set<String> out = new HashSet<>(base);
+    out.add(key);
+    return out;
+  }
+
+  private static int[] toArray(List<Integer> path) {
+    int[] out = new int[path.size()];
+    for (int i = 0; i < path.size(); i++) {
+      out[i] = path.get(i);
+    }
+    return out;
+  }
+
+  /**
+   * True when the nested closure body mentions the target at all (sites
+   * and value uses alike): anything under a nested closure fails closed,
+   * so no distinction is needed here.
+   */
+  private static boolean mentionsTargetAllowingSites(Expr e, String target, Set<String> shadowed) {
+    return mentions(e, target, shadowed);
+  }
+
+  /** True when the case subtree mentions the target under the given scope. */
+  private static boolean mentionsSubtree(CaseE ce, String target, Set<String> shadowed) {
+    if (mentions(ce.scrut(), target, shadowed)) {
+      return true;
+    }
+    Set<String> inner = new HashSet<>(shadowed);
+    inner.add(ce.binder().id().key());
+    for (Alt a : ce.alts()) {
+      Set<String> alt = new HashSet<>(inner);
+      for (Binder bd : a.binders()) {
+        alt.add(bd.id().key());
+      }
+      if (mentions(a.rhs(), target, alt)) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  /**
+   * Splice one completion site: {@code App(target, rest)} becomes {@code
+   * App(fun, prefix ++ rest)}. The path was recorded by {@link
+   * #collectInto}; arity was already proved there, and the checks below
+   * fail closed (null) on any inconsistency instead of throwing.
+   */
+  private static Expr spliceAt(Expr e, int[] site, int at, String target, Ident fun,
+      List<Arg> prefix, int need) {
+    if (at == site.length) {
+      if (!(e instanceof App a) || !a.fun().key().equals(target)
+          || a.args().size() != need) {
+        return null;
+      }
+      List<Arg> args = new ArrayList<>(prefix.size() + a.args().size());
+      args.addAll(prefix);
+      args.addAll(a.args());
+      return new App(fun, List.copyOf(args));
+    }
+    int step = site[at];
+    if (e instanceof CaseE c) {
+      if (step == -1) {
+        Expr scrut = spliceAt(c.scrut(), site, at + 1, target, fun, prefix, need);
+        if (scrut == null) {
+          return null;
+        }
+        return scrut == c.scrut() ? e
+            : new CaseE(scrut, c.binder(), c.altType(), c.alts());
+      }
+      if (step < 0 || step >= c.alts().size()) {
+        return null;
+      }
+      Alt alt = c.alts().get(step);
+      Expr rhs = spliceAt(alt.rhs(), site, at + 1, target, fun, prefix, need);
+      if (rhs == null) {
+        return null;
+      }
+      if (rhs == alt.rhs()) {
+        return e;
+      }
+      List<Alt> alts = new ArrayList<>(c.alts());
+      alts.set(step, new Alt(alt.c(), alt.con(), alt.lit(), alt.binders(), rhs));
+      return new CaseE(c.scrut(), c.binder(), c.altType(), List.copyOf(alts));
+    }
+    if (e instanceof LetE l) {
+      if (step != -3) {
+        return null;
+      }
+      Expr body = spliceAt(l.body(), site, at + 1, target, fun, prefix, need);
+      if (body == null) {
+        return null;
+      }
+      return body == l.body() ? e : new LetE(l.noEscape(), l.rec(), l.binds(), body);
+    }
+    if (e instanceof TickE t) {
+      if (step != -5) {
+        return null;
+      }
+      Expr inner = spliceAt(t.body(), site, at + 1, target, fun, prefix, need);
+      if (inner == null) {
+        return null;
+      }
+      return inner == t.body() ? e : new TickE(t.tick(), inner);
+    }
+    return null;
+  }
+}

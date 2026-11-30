@@ -42,8 +42,8 @@ import java.util.Set;
  * document identically; {@code "default"} runs
  * {@code [char-builder-sink, peephole-licm, counted-array-loop,
  * stream-fold, peephole-licm, result-wrapped-tmc, constructor-specialize,
- * known-hof-specialize, demand-thunk-elision, closure-env-slim,
- * lambda-lift]} plus
+ * known-hof-specialize, demand-thunk-elision, staged-pap-complete,
+ * closure-env-slim, lambda-lift]} plus
  * {@code grin-points-to-eval-devirt} (iso-w41-05, default-on since the
  * Round-2 promotion), the Wave 41 opt-in gate below when its system
  * property is set, and {@code forwarder-call-through} (always last, so
@@ -179,8 +179,8 @@ public final class JstgOpt {
       // Wave 41: the gates below run AFTER LambdaLiftPass so they see
       // flat top-level producers; each pass re-checks its own system
       // property and returns the input identically when off, so explicit
-      // =false restores the twelve-pass legacy pipeline byte-identically
-      // (eleven shape passes plus the always-last forwarder call-through).
+      // =false restores the thirteen-pass legacy pipeline byte-identically
+      // (twelve shape passes plus the always-last forwarder call-through).
       // Batch 81 slot 2: ClosureEnvSlimPass ("closure-env-slim") runs in
       // default AFTER DemandThunkElisionPass (elision leaves dead
       // captures behind) and BEFORE LambdaLiftPass, so the lift budget
@@ -197,11 +197,20 @@ public final class JstgOpt {
       // Default-on with no system-property gate (INV-QUAL-006:
       // general-purpose, no benchmark/module/symbol recognition); -O0
       // ("none") still runs zero passes.
+      // rem-p2-perf-sub2x: StagedPapCompletePass ("staged-pap-complete")
+      // runs in default AFTER DemandThunkElisionPass and BEFORE
+      // ClosureEnvSlimPass, so completed direct calls land before capture
+      // slimming and lambda lifting (fewer lifted bindings, minimal
+      // environments). Default-on with no system-property gate
+      // (INV-QUAL-006: general-purpose, keyed only on binder keys, formal
+      // counts, and expression shapes); -O0 ("none") still runs zero
+      // passes.
       List<JstgPass> passes = new ArrayList<>(List.of(new CharBuilderSinkPass(),
           new PeepholeLicmPass(), new CountedArrayLoopPass(), new StreamFoldFusionPass(),
           new PeepholeLicmPass(), new ResultWrappedTmcPass(),
           new ConstructorSpecializePass(), new KnownHofSpecializePass(),
-          new DemandThunkElisionPass(), new ClosureEnvSlimPass(), new LambdaLiftPass()));
+          new DemandThunkElisionPass(), new StagedPapCompletePass(),
+          new ClosureEnvSlimPass(), new LambdaLiftPass()));
       if (GrinPointsToEvalDevirtPass.isEnabled()) {
         passes.add(new GrinPointsToEvalDevirtPass());
       }
@@ -233,6 +242,7 @@ public final class JstgOpt {
       case "constructor-specialize" -> new ConstructorSpecializePass();
       case "known-hof-specialize" -> new KnownHofSpecializePass();
       case "demand-thunk-elision" -> new DemandThunkElisionPass();
+      case "staged-pap-complete" -> new StagedPapCompletePass();
       case "closure-env-slim" -> new ClosureEnvSlimPass();
       case "lambda-lift" -> new LambdaLiftPass();
       case "grin-points-to-eval-devirt" -> new GrinPointsToEvalDevirtPass();
