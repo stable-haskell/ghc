@@ -530,6 +530,52 @@ public final class Slot12PapDispatcherSub2xCheck {
           && got[0] == Abi.REP_INT8 && got[1] == Abi.REP_REF && got[2] == Abi.REP_INT
           && grown.info() == pap.info(), "tag=" + grown.shapeTag());
     }
+    // Hand-built exotic mixed reps + void rides the general path with the
+    // exotic prefix preserved verbatim (regression: extendVoidFlatMixed
+    // used to check only the reps length — always true — and rebuilt the
+    // result through the normalizing of* factory, silently rewriting
+    // exotic bytes to canonical lane reps; the guard now requires a
+    // non-negative lane mask and falls back to adopt for exotic vectors).
+    {
+      Info fun = funInfo("s12pap-f-exotic-void", 1, 1, 3);
+      Pap pap = new Pap.W1R1(fun, 7L, "a",
+          new byte[] {Abi.REP_INT8, Abi.REP_REF}, 3);
+      Pap grown = (Pap) pap.applyVoid();
+      byte[] got = grown.argReps();
+      check("s12pap-fallback-exotic-void", grown.shapeTag() == Pap.TAG_N
+          && grown.arityLeft == 2 && grown.wordAt(0) == 7L
+          && "a".equals(grown.refAt(0))
+          && got.length == 2
+          && got[0] == Abi.REP_INT8 && got[1] == Abi.REP_REF
+          && grown.info() == pap.info(), "tag=" + grown.shapeTag());
+    }
+    // Exotic void on the sibling mixed shapes stays verbatim too.
+    {
+      Info fun = funInfo("s12pap-f-exotic-void2", 2, 1, 4);
+      Pap pap = new Pap.W2R1(fun, 7L, 8L, "a",
+          new byte[] {Abi.REP_INT, Abi.REP_INT8, Abi.REP_REF}, 4);
+      Pap grown = (Pap) pap.applyVoid();
+      byte[] got = grown.argReps();
+      check("s12pap-fallback-exotic-void2", grown.shapeTag() == Pap.TAG_N
+          && grown.arityLeft == 3 && grown.wordAt(0) == 7L && grown.wordAt(1) == 8L
+          && "a".equals(grown.refAt(0))
+          && got.length == 3
+          && got[0] == Abi.REP_INT && got[1] == Abi.REP_INT8 && got[2] == Abi.REP_REF
+          && grown.info() == pap.info(), "tag=" + grown.shapeTag());
+    }
+    {
+      Info fun = funInfo("s12pap-f-exotic-void3", 1, 2, 4);
+      Pap pap = new Pap.W1R2(fun, 7L, "a", "b",
+          new byte[] {Abi.REP_INT8, Abi.REP_REF, Abi.REP_REF}, 4);
+      Pap grown = (Pap) pap.applyVoid();
+      byte[] got = grown.argReps();
+      check("s12pap-fallback-exotic-void3", grown.shapeTag() == Pap.TAG_N
+          && grown.arityLeft == 3 && grown.wordAt(0) == 7L
+          && "a".equals(grown.refAt(0)) && "b".equals(grown.refAt(1))
+          && got.length == 3
+          && got[0] == Abi.REP_INT8 && got[1] == Abi.REP_REF && got[2] == Abi.REP_REF
+          && grown.info() == pap.info(), "tag=" + grown.shapeTag());
+    }
     // N + void with a flat-fitting (1, 1) image rides adopt into the flat
     // W1R1 shape with identical lanes (the general path is unchanged).
     {
@@ -710,6 +756,18 @@ public final class Slot12PapDispatcherSub2xCheck {
         threw = true;
       }
       check("s12pap-refuse-malformed-reps", threw, "malformed W1R1 must throw");
+    }
+    // An exotic void source with a short reps vector is refused at
+    // construction (fail closed before any void extension runs).
+    {
+      Info fun = funInfo("s12pap-n-exotic-void", 1, 2, 4);
+      boolean threw = false;
+      try {
+        new Pap.W1R2(fun, 7L, "a", "b", new byte[] {Abi.REP_INT8}, 3);
+      } catch (IllegalArgumentException expected) {
+        threw = true;
+      }
+      check("s12pap-refuse-exotic-void", threw, "short exotic W1R2 must throw");
     }
     // Word saturation of an N-shape over capacity faults rather than
     // smashing the register file (enter path, not the adopt path).

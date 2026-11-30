@@ -1576,28 +1576,28 @@ public abstract sealed class Pap
     switch (shapeTag) {
       case TAG_W1R1: {
         W1R1 p = (W1R1) this;
-        if (p.reps == null || p.reps.length != 2) {
+        if (p.reps == null || repsMaskOrNegative(p.reps) < 0) {
           return null;
         }
         return ofW1R1(info(), eff, p.w0, p.r0, p.reps, left);
       }
       case TAG_W1R2: {
         W1R2 p = (W1R2) this;
-        if (p.reps == null || p.reps.length != 3) {
+        if (p.reps == null || repsMaskOrNegative(p.reps) < 0) {
           return null;
         }
         return ofW1R2(info(), eff, p.w0, p.r0, p.r1, p.reps, left);
       }
       case TAG_W2R1: {
         W2R1 p = (W2R1) this;
-        if (p.reps == null || p.reps.length != 3) {
+        if (p.reps == null || repsMaskOrNegative(p.reps) < 0) {
           return null;
         }
         return ofW2R1(info(), eff, p.w0, p.w1, p.r0, p.reps, left);
       }
       case TAG_W2R2: {
         W2R2 p = (W2R2) this;
-        if (p.reps == null || p.reps.length != 4) {
+        if (p.reps == null || repsMaskOrNegative(p.reps) < 0) {
           return null;
         }
         return ofW2R2(info(), eff, p.w0, p.w1, p.r0, p.r1, p.reps, left);

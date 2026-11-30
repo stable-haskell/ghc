@@ -936,6 +936,68 @@ public final class Apply {
   }
 
   /**
+   * Slot-12 fused-path fixed-arity appends: the varargs overload above
+   * allocates a hidden {@code Object[]} / {@code long[]} carrier on every
+   * fused {@code papExtend*} call (24 B for two refs), cancelling the very
+   * saving the fused path exists to deliver. These overloads copy
+   * field-to-field with no carrier array; the varargs forms stay for
+   * generality but the fused path must call these.
+   */
+  private static long[] appendWordsTo(Pap pap, long a0) {
+    int n = wordCountOf(pap);
+    long[] out = new long[n + 1];
+    copyWordsInto(pap, out, 0);
+    out[n] = a0;
+    return out;
+  }
+
+  private static long[] appendWordsTo(Pap pap, long a0, long a1) {
+    int n = wordCountOf(pap);
+    long[] out = new long[n + 2];
+    copyWordsInto(pap, out, 0);
+    out[n] = a0;
+    out[n + 1] = a1;
+    return out;
+  }
+
+  private static long[] appendWordsTo(Pap pap, long a0, long a1, long a2) {
+    int n = wordCountOf(pap);
+    long[] out = new long[n + 3];
+    copyWordsInto(pap, out, 0);
+    out[n] = a0;
+    out[n + 1] = a1;
+    out[n + 2] = a2;
+    return out;
+  }
+
+  private static Object[] appendRefsTo(Pap pap, Object a0) {
+    int n = refCountOf(pap);
+    Object[] out = new Object[n + 1];
+    copyRefsInto(pap, out, 0);
+    out[n] = a0;
+    return out;
+  }
+
+  private static Object[] appendRefsTo(Pap pap, Object a0, Object a1) {
+    int n = refCountOf(pap);
+    Object[] out = new Object[n + 2];
+    copyRefsInto(pap, out, 0);
+    out[n] = a0;
+    out[n + 1] = a1;
+    return out;
+  }
+
+  private static Object[] appendRefsTo(Pap pap, Object a0, Object a1, Object a2) {
+    int n = refCountOf(pap);
+    Object[] out = new Object[n + 3];
+    copyRefsInto(pap, out, 0);
+    out[n] = a0;
+    out[n + 1] = a1;
+    out[n + 2] = a2;
+    return out;
+  }
+
+  /**
    * W10-2 P2 lane sharing for rep arrays: like {@link #growWords}, a zero
    * addition shares the source (canonicalized to the shared empty instance
    * when empty); otherwise a fresh copy with room for {@code added} lanes.

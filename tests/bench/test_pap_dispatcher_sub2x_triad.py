@@ -20,15 +20,19 @@ in-test only, never rendered on any dashboard):
   devirtualization pins: all fail on the pre-slot-12 repair regardless of
   host load. Metrics are in-process ``System.nanoTime`` per-op costs (JVM
   startup excluded); the reported value per leg is the min over 3 runs.
-* JVM A/B: the same legs run against a HEAD-baseline ``Pap``
-  (``git show HEAD:.../Pap.java`` compiled over the current tree; public
-  signatures are unchanged so linkage is identical) versus the patched
-  classes. Allocation per op (``ThreadMXBean`` thread-allocated bytes,
-  deterministic and load-independent) is gated: patched must not allocate
-  more than baseline on any leg, and strictly less on the optimized
-  curried-extension leg. Wall-time warm medians are recorded but not gated:
-  on a shared host C2/GC timing noise across JVMs exceeds the per-op
-  signal, so a time gate would trip on noise rather than on the change.
+* JVM A/B: the same legs run against a pre-slot-12 baseline (the
+  parent of the commit that introduced the slot-12 anchor into
+  ``Pap.java``, resolved dynamically via ``git log -S`` so the pin
+  survives cherry-picks; both ``Pap.java`` and ``Apply.java`` are
+  shadowed from that commit and compiled over the current tree —
+  public signatures are unchanged so linkage is identical) versus the
+  patched classes. Allocation per op (``ThreadMXBean`` thread-allocated
+  bytes, deterministic and load-independent) is gated: patched must not
+  allocate more than baseline on any leg, and strictly less on the
+  optimized curried-extension leg. Wall-time warm medians are recorded
+  but not gated: on a shared host C2/GC timing noise across JVMs exceeds
+  the per-op signal, so a time gate would trip on noise rather than on
+  the change.
 * Full-suite A/B on ``higher-order-pap`` (``opaque-pap`` and ``fusion``) and
   ``tak`` remains bench-fleet work (Temurin ``d4-w94d`` / Graal ``d3-w94g``
   runners with the whole compiler pipeline); this triad covers the exact
@@ -42,11 +46,15 @@ INV-QUAL-007 triad mapping:
   plus the ``extend*Flat`` presence/budget/devirtual pins (all fail without
   the repair); source-shape pins (no probe debris, no benchmark-name
   literals in ``Pap``/``Dispatcher``/``Closure``/``Fiber`` apply/dispatch
-  code); the retained named checks green, except the single known
-  ``Wave20`` magnitude-leg interaction (see ``Wave20InteractionTests``):
-  slot12 retires the exact dead temp array that bar pins, the fused-still-
-  wins intent pin stays gated, and the new saving is recorded for
-  adjudication without duplicating the bar.
+  code); the retained named checks green, including ``Wave20`` with its
+  strict ``>= 32 B/op`` median-saving bar intact (see
+  ``Wave20InteractionTests``): the fused path stops allocating its hidden
+  24 B varargs carrier via fixed-arity ``appendRefsTo``/``appendWordsTo``
+  overloads, so the one-extra-flat-Pap asymmetry measures the full 32 B
+  again. The exotic-void regression (``s12pap-fallback-exotic-void``:
+  hand-built ``REP_INT8`` mixed reps + ``applyVoid`` must ride the general
+  path with verbatim reps instead of being silently normalized) fails
+  without the ``repsMaskOrNegative`` guard fix.
 * positive (+): exact lanes/reps/arity/descriptors on all flat word/ref/void
   extensions (canonical-reps identity included); wide/exotic/array-backed
   fallbacks unchanged; saturation packages unchanged; kill-switch
@@ -74,14 +82,16 @@ RTS_TEST_SRC = ROOT / "jvm/rts/test"
 CHECK = ROOT / "jvm/rts/test/ghcjvm/rts/Slot12PapDispatcherSub2xCheck.java"
 
 PAP = ROOT / "jvm/rts/src/ghcjvm/rts/Pap.java"
+APPLY = ROOT / "jvm/rts/src/ghcjvm/rts/Apply.java"
 DISPATCHER = ROOT / "jvm/rts/src/ghcjvm/rts/Dispatcher.java"
 CLOSURE = ROOT / "jvm/rts/src/ghcjvm/rts/Closure.java"
 FIBER = ROOT / "jvm/rts/src/ghcjvm/rts/Fiber.java"
 
 # Task-named retained checks. Wave20 is gated separately (see
-# Wave20InteractionTests): slot12 removes the dead single-step temp array its
-# w20-alloc-saving 32B bar pins, so that one magnitude leg is recorded for
-# adjudication while its fused-still-wins intent pin stays gated.
+# Wave20InteractionTests) with its strict >= 32 B/op median-saving bar
+# intact: the fused path's hidden 24 B varargs carrier is removed via
+# fixed-arity append overloads, so the seq-vs-fused asymmetry measures the
+# full flat Pap again.
 WAVE_CHECKS = (
     "Wave36RtsUnwindBigNatFastCheck",
     "Slot12ExceptionUnwindSub2xCheck",
@@ -533,46 +543,62 @@ class RegressionTests(unittest.TestCase):
 
 
 class Wave20InteractionTests(unittest.TestCase):
-    """Wave20 interaction (recorded, not gated): slot12 vs the 32B bar.
+    """Wave20 strict contract (restored oracle, senior-review fix).
 
-    Lane slot12 removes the dead single-step temp array (one 24B ``Object[]``
-    per flat-to-flat curried step) that ``w20-alloc-saving`` pins at
-    ``>= 32 B/op``. The fused path still wins every round
-    (``w20-alloc-less`` stays green: the intent contract is preserved), while
-    the magnitude bar measures the retired temp. This test gates the
-    preserved intent pin and records the new saving for adjudication; it
-    does not duplicate the magnitude bar and it fails if anything BEYOND
-    the known single-leg interaction breaks (any ``FAIL`` line, a missing
-    intent pin, or a different AssertionError).
+    The ``w20-alloc-saving >= 32 B/op`` median bar is intact per
+    ``INV-TEST-001``/``INV-TEST-003`` (no oracle weakening): the sequential
+    path builds one extra intermediate flat Pap per step, and the fused
+    path (``Apply.papExtendRR``) must win it by the full 32 B. The fused
+    path used to allocate a hidden 24 B varargs ``Object[]`` carrier on
+    every call, which cancelled most of the asymmetry (7-8 B/op measured);
+    fixed-arity ``appendRefsTo``/``appendWordsTo`` overloads remove that
+    carrier. This test gates the full green run in BOTH modes (flagless
+    and ``fastRuntime``) and asserts the median saving is ``>= 32 B/op``
+    in each; any ``FAIL`` line or a non-zero exit still fails loudly.
     """
 
     @classmethod
     def setUpClass(cls) -> None:
         CheckOutputCache.ensure(cls)
 
-    def test_wave20_intent_preserved_interaction_recorded(self) -> None:
+    def _wave20_strict(self, fast: bool) -> None:
         assert CheckOutputCache.classes is not None
         proc = _run_check(CheckOutputCache.classes, "ghcjvm.rts." + WAVE20,
-                          True)
-        out = (proc.stdout or "") + (proc.stderr or "")
-        markers, _ = _markers_and_metrics(proc.stdout or "")
-        self.assertIn("w20-alloc-less", markers,
-                      msg="fused-still-wins intent pin must stay green")
-        self.assertEqual(_fail_lines(proc.stdout or ""), [],
-                         msg="unexpected FAIL lines in Wave20 output")
+                          fast)
+        out = proc.stdout or ""
+        mode = "fast" if fast else "flagless"
+        self.assertEqual(proc.returncode, 0,
+                         msg=f"Wave20 must pass strictly ({mode}):\n"
+                             + out[-2000:] + (proc.stderr or "")[-1000:])
+        self.assertEqual(_fail_lines(out), [],
+                         msg=f"unexpected FAIL lines in Wave20 ({mode})")
+        markers, _ = _markers_and_metrics(out)
+        for marker in ("w20-alloc-less", "w20-alloc-saving"):
+            self.assertIn(marker, markers,
+                          msg=f"missing {marker} ({mode})")
         savings: list[str] = []
-        for line in (proc.stdout or "").splitlines():
+        for line in out.splitlines():
             m = re.match(r"w20-alloc round\d+ seq/op=\d+ ext/op=\d+ "
                          r"saving/op=(\d+)", line.strip())
             if m:
                 savings.append(m.group(1))
-        print("wave20 interaction: exit=" + str(proc.returncode)
-              + " saving/op rounds=" + ",".join(savings)
-              + " (32B bar retired with the dead temp; adjudication pending)")
-        self.assertIn("w20-alloc-saving", out,
-                      msg="expected the known w20-alloc-saving interaction; "
-                          "a clean Wave20 run or a different failure needs "
-                          "triage, not silence")
+        med = re.search(r"w20-alloc seq/op=(\d+) ext/op=(\d+)",
+                        out)
+        self.assertIsNotNone(med, msg=f"missing median line ({mode})")
+        assert med is not None
+        saving_med = int(med.group(1)) - int(med.group(2))
+        print(f"wave20 strict ({mode}): exit=0 saving/op rounds="
+              + ",".join(savings)
+              + f" median saving={saving_med}B/op (bar >= 32 B/op)")
+        self.assertGreaterEqual(
+            saving_med, 32,
+            msg=f"Wave20 median saving {saving_med}B/op < 32 B/op ({mode})")
+
+    def test_wave20_strict_contract_fast(self) -> None:
+        self._wave20_strict(True)
+
+    def test_wave20_strict_contract_flagless(self) -> None:
+        self._wave20_strict(False)
 
 
 class PositiveTests(unittest.TestCase):
@@ -590,6 +616,9 @@ class PositiveTests(unittest.TestCase):
                        "s12pap-ref-w1r1", "s12pap-ref-w2r1",
                        "s12pap-void-w1r1", "s12pap-void-w2r2",
                        "s12pap-fallback-exotic", "s12pap-fallback-nvoid",
+                       "s12pap-fallback-exotic-void",
+                       "s12pap-fallback-exotic-void2",
+                       "s12pap-fallback-exotic-void3",
                        "s12pap-sat-word", "s12pap-sat-closure",
                        "s12pap-switch-reenabled", "s12pap-dispatch-chain",
                        "s12pap-dispatch-catch-live",
@@ -613,7 +642,7 @@ class PositiveTests(unittest.TestCase):
 
 
 class ABTests(unittest.TestCase):
-    """Live A/B: patched classes versus HEAD-baseline Pap (min of 3)."""
+    """Live A/B: patched classes versus pre-slot-12 Pap+Apply (min of 3)."""
 
     AB_VALUES: dict[str, dict[str, float]] = {}
     _built: Path | None = None
@@ -627,16 +656,37 @@ class ABTests(unittest.TestCase):
         tmpdir = tempfile.TemporaryDirectory(prefix="s12-pap-ab-")
         CheckOutputCache._tmpdirs.append(tmpdir)
         work = Path(tmpdir.name)
-        # HEAD-baseline Pap.java compiled over the current tree (public
-        # signatures unchanged, so linkage is identical); it shadows the
-        # patched Pap when its directory leads the classpath.
-        show = subprocess.run(
-            ["git", "show", "HEAD:jvm/rts/src/ghcjvm/rts/Pap.java"],
+        # Pre-slot-12 baseline Pap.java + Apply.java compiled over the
+        # current tree (public signatures unchanged, so linkage is
+        # identical); they shadow the patched classes when their directory
+        # leads the classpath. Both files are needed: the slice under test
+        # spans Pap (extend*Flat) and Apply (fused papExtend* carriers).
+        # The baseline commit is the parent of the commit that introduced
+        # the slot-12 anchor, located dynamically with pickaxe so the pin
+        # survives cherry-picks and squashes (a hardcoded SHA would rot).
+        pick = subprocess.run(
+            ["git", "log", "--format=%H", "-S",
+             "Slot-12 Flat Undersaturated Extension",
+             "--", "jvm/rts/src/ghcjvm/rts/Pap.java"],
             cwd=str(ROOT), capture_output=True, text=True, timeout=60)
-        assert show.returncode == 0, "git show HEAD Pap.java failed"
+        assert pick.returncode == 0, "git log -S slot-12 anchor failed"
+        anchors = [ln.strip() for ln in pick.stdout.splitlines()
+                   if ln.strip()]
+        assert anchors, "slot-12 anchor commit not found in history"
+        parent = subprocess.run(
+            ["git", "rev-parse", anchors[0] + "^"],
+            cwd=str(ROOT), capture_output=True, text=True, timeout=60)
+        assert parent.returncode == 0, "git rev-parse baseline parent failed"
+        base = parent.stdout.strip()
+        print(f"A/B baseline commit: {base}")
         pkgdir = work / "baseline-src" / "ghcjvm" / "rts"
         pkgdir.mkdir(parents=True)
-        (pkgdir / "Pap.java").write_text(show.stdout)
+        for name in ("Pap.java", "Apply.java"):
+            show = subprocess.run(
+                ["git", "show", f"{base}:jvm/rts/src/ghcjvm/rts/{name}"],
+                cwd=str(ROOT), capture_output=True, text=True, timeout=60)
+            assert show.returncode == 0, f"git show baseline {name} failed"
+            (pkgdir / name).write_text(show.stdout)
         baseline_classes = work / "baseline-classes"
         baseline_classes.mkdir()
         build = subprocess.run(
@@ -644,10 +694,10 @@ class ABTests(unittest.TestCase):
              "-d", str(baseline_classes),
              "-cp", str(CheckOutputCache.classes),
              "--source-path", str(RTS_SRC),
-             str(pkgdir / "Pap.java")],
+             str(pkgdir / "Pap.java"), str(pkgdir / "Apply.java")],
             cwd=str(ROOT), capture_output=True, text=True,
             timeout=BUILD_TIMEOUT)
-        assert build.returncode == 0, ("baseline Pap javac failed:\n"
+        assert build.returncode == 0, ("baseline Pap+Apply javac failed:\n"
                                        + build.stderr[-3000:])
         cls._baseline_classes = baseline_classes
         harness_pkg = work / "harness-src" / "ghcjvm" / "rts"
@@ -709,7 +759,8 @@ class ABTests(unittest.TestCase):
 
     def test_ab_alloc_no_regression(self) -> None:
         # Allocation A/B (deterministic, load-independent): patched must not
-        # allocate more than the HEAD baseline on any leg; the optimized
+        # allocate more than the pre-slot-12 baseline (Pap+Apply from the
+        # anchor commit's parent) on any leg; the optimized
         # curried-extension leg must allocate strictly less. Wall-time
         # medians are recorded for the report but not gated: on this shared
         # host C2/GC timing noise across JVMs exceeds the per-op signal
@@ -781,6 +832,7 @@ class NegativeTests(unittest.TestCase):
             CheckOutputCache.fast_run.stdout or "")
         for marker in ("s12pap-refuse-arity0", "s12pap-refuse-capacity",
                        "s12pap-refuse-malformed-reps",
+                       "s12pap-refuse-exotic-void",
                        "s12pap-refuse-enter-capacity"):
             self.assertIn(marker, markers, msg=f"missing {marker}")
 
