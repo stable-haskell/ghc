@@ -1,5 +1,47 @@
 # TODO
 
+<!-- BEGIN:TRACKS-SYNC -->
+
+Active Tracks: 8/26 open (18/26 DONE) · Open Slices: 19 (canonical source: docs/reports/project-tracks.json)
+
+**Open Tracks** (`status != "DONE"`)
+
+| Track | Priority | Status | Eng% | Prod% | Open slices |
+| --- | --- | --- | --- | --- | --- |
+| `testsuite-pixel` | P1 | QUALIFYING | 99 | 99 | 1 |
+| `mstg-multibackend` | P1 | PROD CUTOVER | 99 | 96 | 1 |
+| `stackage-conformance` | P2 | ACTIVE | 99 | 98 | 4 |
+| `flagship-apps` | P1 | ACTIVE | 85 | 10 | 9 |
+| `release-distribution` | P2 | ACTIVE | 95 | 75 | 1 |
+| `dependent-haskell` | P2 | ISOLATED | 90 | 90 | 0 |
+| `closed-loop-remediation` | P2 | ACTIVE | 70 | 60 | 2 |
+| `toolchain-liblink-alpha1` | P1 | ACTIVE | 90 | 65 | 1 |
+
+**Open Slices** (`missing_to_100[]`; only Slices are scheduled on the Gantt)
+
+| Track | Slice | State | Class | Est(min) | Dep | Title |
+| --- | --- | --- | --- | --- | --- | --- |
+| `testsuite-pixel` | `pixel-triage` | IN_FLIGHT | M | 30 | none | Triage and fix remaining FAIL:COMPILE + timeout cells |
+| `mstg-multibackend` | `mb-dotnet` | IN_FLIGHT | M | 30 | none | .NET 10 full 35/35 + NoFib-114 qualification |
+| `stackage-conformance` | `stackage-l0-core-71` | IN_FLIGHT | X | 90 | stackage-w5b-aeson-net | Stackage L0 (71 core pkgs): compile wall/CPU/RSS + differential cabal test across 10 variants |
+| `stackage-conformance` | `stackage-l1-app-closure-300` | DEP_GATED | X | 180 | stackage-l0-core-71 | Stackage L1 (~300 flagship app-closure pkgs): SHA-256 pin + sharded compile & diff test sweep |
+| `stackage-conformance` | `stackage-l2-midtier-1000` | DEP_GATED | X | 240 | stackage-l1-app-closure-300 | Stackage L2 (~1,000 mid-tier pkgs): sharded differential build & cabal test sweep |
+| `stackage-conformance` | `stackage-l3-full-3500` | DEP_GATED | X | 360 | stackage-l2-midtier-1000 | Stackage L3 (Full 3,652-pkg Nightly 9.14): massive differential smoke test |
+| `flagship-apps` | `flagship:alex` | READY_PARALLEL | M | 90 | none | Full upstream alex build + test-suite across canonical variants |
+| `flagship-apps` | `flagship:happy` | READY_PARALLEL | M | 90 | none | Full upstream happy build + test-suite across canonical variants |
+| `flagship-apps` | `flagship:hscolour` | READY_PARALLEL | M | 90 | none | Full upstream hscolour build + test-suite across canonical variants |
+| `flagship-apps` | `flagship:ShellCheck` | READY_PARALLEL | X | 120 | none | Full upstream ShellCheck build + test-suite across canonical variants |
+| `flagship-apps` | `flagship:cabal-install` | READY_PARALLEL | X | 240 | none | Full upstream cabal-install build + test-suite (Nix-flake zlib) |
+| `flagship-apps` | `flagship:pandoc` | READY_PARALLEL | X | 240 | none | Full upstream pandoc build + test-suite across canonical variants |
+| `flagship-apps` | `flagship:ghcup` | READY_PARALLEL | X | 180 | none | Full upstream ghcup build + test-suite across canonical variants |
+| `flagship-apps` | `flagship:simplex-chat` | READY_PARALLEL | X | 300 | none | Full upstream simplex-chat build + test-suite (Nix-flake sqlite/libsodium) |
+| `flagship-apps` | `flagship:cardano-node` | READY_PARALLEL | X | 480 | none | Full upstream cardano-node build + test-suite (iohk-nix blst/secp256k1/libsodium-vrf) |
+| `release-distribution` | `dist-live-signed-release-cut` | DEP_GATED | M | 60 | none | Live signed/notarized alpha.1 release cut (Apple .pkg notarization, live APT/DNF/ghcup hosting, Windows .msi test) |
+| `closed-loop-remediation` | `rem-p2-perf-sub2x` | IN_FLIGHT | M | 40 | none | Drain remaining >=2.0x suite cells & P2 perf regressions via remediation-backlog.json |
+| `closed-loop-remediation` | `rem-p3-pixel-clusters` | IN_FLIGHT | M | 35 | none | Drain top stock=PASS vs jvm!=PASS testsuite clusters (--next-filler) |
+| `toolchain-liblink-alpha1` | `alpha1-stable-ghc-ng-cutover` | READY_PARALLEL | H | 60 | none | Verify standalone liblink + abolished system-cxx-std-lib/ghc-toolchain inside live stable-ghc-ng-9.14 build |
+
+<!-- END:TRACKS-SYNC -->
 ## Overarching Quality Charter: Genuine Upstreamable GHC & Industrial-Compiler Standard
 
 > **North Star ([`AGENTS.md`](AGENTS.md) `INV-QUAL-001..007`):** Every addition to this repository — across `MSTG 3.0`, multi-target backends (`JVM`, `CLR`, `WasmGC`, `LLVM` bitcode, direct `Mach-O`/`ELF`/`PE` & `ARMv7-A`/`x86-64`/`RV64`/`s390x` NCGs), content-addressed compilation (`DeclSCC`, `H_sig`/`H_sem`/`H_mstg`, `.pkg-cas`), `PureTH`, in-process `NativeHsCpp`/`NativeUnlit`, `-dynamic-too` abolition, and `ghcd` (`--lsp`, `--dap`, `--mcp`) — is built as a **genuine, upstreamable GHC contribution of industrial-compiler quality**:

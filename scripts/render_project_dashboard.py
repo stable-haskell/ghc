@@ -6909,6 +6909,32 @@ def render_snapshot(ctx: dict) -> dict:
     }
 
 
+# Note [TODO/TRACKS-SYNC gate (Lane 96)]: ``TODO.md`` carries a
+# mechanically synced mirror of ``project-tracks.json`` between
+# ``<!-- BEGIN:TRACKS-SYNC -->`` / ``<!-- END:TRACKS-SYNC -->`` (See
+# scripts/sync_todo_tracks.py and docs/operations/WORK-TAXONOMY.md).
+# The default ``--check`` stays a pure dashboard probe; the opt-in
+# ``--check-todo-sync`` flag additionally verifies the mirror is fresh.
+# Both paths are read-only file reads, so the gate stays fast.
+def check_todo_sync(repo: Path,
+                    tracks_rel: Path = TRACKS_REL,
+                    todo_rel: Path = TODO_REL) -> list[str]:
+    """Verify the ``TODO.md`` TRACKS-SYNC mirror; [] means in sync."""
+    try:
+        from scripts.sync_todo_tracks import check_todo as _check_todo
+    except ImportError:
+        try:
+            from sync_todo_tracks import check_todo as _check_todo
+        except ImportError as exc:
+            return [f"todo-sync: cannot import sync_todo_tracks: {exc}"]
+    tracks = tracks_rel if tracks_rel.is_absolute() else repo / tracks_rel
+    todo = todo_rel if todo_rel.is_absolute() else repo / todo_rel
+    try:
+        return list(_check_todo(tracks, todo))
+    except Exception as exc:  # fail closed: a crashing check is a problem
+        return [f"todo-sync: check crashed: {exc}"]
+
+
 def check_outputs(html_text: str, md_text: str, snapshot: dict) -> list[str]:
     problems = []
     for name, text in (("HTML", html_text), ("Markdown", md_text),
@@ -6935,6 +6961,8 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--live-remotes-json", default=str(REMOTES_REL))
     ap.add_argument("--probe-remotes", action="store_true")
     ap.add_argument("--check", action="store_true")
+    ap.add_argument("--check-todo-sync", action="store_true",
+                    help="also verify the TODO.md TRACKS-SYNC mirror")
     ap.add_argument("--audit-breakdown", action="store_true")
     args = ap.parse_args(argv)
 
@@ -6953,6 +6981,8 @@ def main(argv: list[str] | None = None) -> int:
     # See Note [Dashboard JS lint gate]: inline JS syntax errors fail
     # --check immediately (and block artifact writes the same way).
     problems += check_inline_js(html_text)
+    if args.check_todo_sync:
+        problems += check_todo_sync(repo, Path(args.tracks_json))
     # Determinism: identical context must render byte-identical artifacts.
     if render_html(ctx) != html_text or render_md(ctx) != md_text:
         problems.append("render is not deterministic")
