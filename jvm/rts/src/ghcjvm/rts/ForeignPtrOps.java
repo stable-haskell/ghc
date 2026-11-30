@@ -320,7 +320,9 @@ public final class ForeignPtrOps {
    * — atomically swap the cell back to {@code NoFinalizers} (whoever wins runs the list once;
    * every loser is a clean no-op), then sequence {@code HaskellFinalizers} through the shared
    * sequence loop, claim a {@code CFinalizers} weak exactly once, or stop on an empty cell.
-   * Entered once per weak death with {@code (env, mutvar)} captured; never entered, never
+   * A single-cons list whose tail is the canonical nil skips the loop setup and enters the
+   * head directly under a minimal resume that publishes the canonical unit. Entered once
+   * per weak death with {@code (env, mutvar)} captured; never entered, never
    * resolved at install time.
    */
   static final class DrainCode extends Code {
@@ -330,6 +332,8 @@ public final class ForeignPtrOps {
         Info.blockWithFormal(CODE, 0, Abi.FUNCTION, "<foreignptr-drain-run>", 0, 2, 3, 0, 0);
     static final Info DRAIN_RESUME =
         Info.block(CODE, 1, Abi.RETURN_POINT, "<foreignptr-drain-forced>", 0, 1, 0, 0);
+    static final Info DRAIN_SINGLE_RESUME =
+        Info.block(CODE, 2, Abi.RETURN_POINT, "<foreignptr-drain-single>", 0, 1, 0, 0);
 
     private DrainCode() {}
 
@@ -343,6 +347,15 @@ public final class ForeignPtrOps {
           return f.fault("foreignptr-drain: lost environment");
         }
         return drainCase(f, env, forced);
+      }
+      if (label == 2) {
+        f.popR(); // DRAIN_SINGLE_RESUME (continuations pop their own frame first)
+        Object envObj = f.popR();
+        if (!(envObj instanceof DrainEnv env)) {
+          return f.fault("foreignptr-drain: lost environment");
+        }
+        f.r[0] = env.unitStatic;
+        return Abi.RETURN;
       }
       Object envObj = f.takeR(0);
       Object bx = f.takeR(1);
@@ -405,6 +418,21 @@ public final class ForeignPtrOps {
         if (!f.reserve(0, 2)) {
           return f.reserveFailed();
         }
+        // Single-finalizer fast path: the overwhelmingly common drain shape (one
+        // install, one explicit finalize) enters the head action directly under a
+        // minimal resume that publishes the canonical unit, skipping the sequence
+        // loop setup (shared [unit, nil] spills, enter, tail spill, end-test pops).
+        // Reference identity against the canonical nil is the same end test the
+        // loop uses; the head rides the same Apply entry, so thunks, partial
+        // applications, and refusal shapes behave exactly as through the loop.
+        // Anything else (empty, multi-element, wide-constructor, lazy spine)
+        // keeps the exact sequence path below.
+        if (list instanceof Con.R2 single && single.r1 == env.nilStatic) {
+          f.pushR(env);
+          f.pushContinuation(DRAIN_SINGLE_RESUME);
+          f.r[0] = single.r0;
+          return Apply.applyVoid(f, single.r0);
+        }
         // The shared values ride the explicit fiber stack below the sequence frames,
         // so action entries cannot clobber them: [unit, nil].
         f.pushR(env.unitStatic);
@@ -428,7 +456,7 @@ public final class ForeignPtrOps {
 
     @Override
     public Info info(int label) {
-      return label == 1 ? DRAIN_RESUME : DRAIN;
+      return label == 1 ? DRAIN_RESUME : label == 2 ? DRAIN_SINGLE_RESUME : DRAIN;
     }
   }
 
