@@ -43,6 +43,23 @@ contradictory older role prompts and workflow rules.
   independently and replay its full context window `N×` per hour. See
   `docs/operations/THREE-TIER-MULTI-AGENT-PLAYBOOK.md` for the complete
   Three-Tier + Escalation operating model and reusable launcher pattern.
+- **Fleet Operational Hygiene (Always-In-Context Rules for Coordinators & Workers):**
+  - **Sparse worktrees by default:** Create new `muse` worktrees with
+    `git worktree add --no-checkout` + `git sparse-checkout set <needed-dirs>` +
+    `git checkout HEAD` (~3s vs. 120s for a full 20k-file checkout), and prune
+    clean merged worktrees regularly (`git worktree prune`).
+  - **Incremental remote sync only (never full `tar -czf`):** Sync code to
+    remote Macs (`darwin-3`/`4`/`5`) via bounded `scripts/remote_ssh.sh --rsync`
+    (never re-tarring `/tmp/fast-sync.tar.gz`).
+  - **Never dump compressed logs raw to stdout:** Always pipe `gzip -dc` /
+    `zstd -dc` through `tail -n 120` (or query `GET /api/queue/log?id=<id>`),
+    never bare `gzip -dc <file>` which can wedge a PTY on 50 MB+ logs.
+  - **Named tmux roles (`@jvm_ghc_role`):** Resolve supervisor/coordinator panes
+    via `scripts/tmux_roles.py resolve <role>` (`jvm-ghc-neon-supervisor`,
+    `jvm-ghc-hydrogen-coordinator`) — never hardcode `%2` or `%37`.
+  - **Shard remote sweeps & bound local concurrency:** Split multi-hour perf
+    sweeps across `darwin-3`/`4`/`5` in parallel (no 2h single-host monoliths)
+    and keep `muse` in `8–12` lanes with max `1` local heavy build at a time.
 - Keep concise ownership, interfaces, next runnable outcome, and actual blockers
   in the existing CURRENT/status/handoff. Report working code and discriminating
   checks at meaningful milestones; reuse unchanged passed evidence.

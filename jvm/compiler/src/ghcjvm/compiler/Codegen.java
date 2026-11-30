@@ -30499,10 +30499,10 @@ final class Codegen {
    * split read/write.
    *
    * <p>Refusal is unreachable here: {@code allocate} already admitted the
-   * fields through {@link #boxedFields} (no void, no vectors), so the width
-   * switch below is total. Thunk/Pap/fun-value, static, and synthetic
-   * (non-{@code allocate}) allocations are intentionally NOT charged by this
-   * helper.
+   * fields through {@link #boxedFields} (no void; vectors ride the pointer
+   * lane per F-VEC-REF-001), so the width switch below is total.
+   * Thunk/Pap/fun-value, static, and synthetic (non-{@code allocate})
+   * allocations are intentionally NOT charged by this helper.
    */
   static long constructorChargeBytes(List<Rep> fields) throws Failure {
     // Exact port of the HeapClosureOps.constructorSizeWords packing over the
@@ -30511,11 +30511,15 @@ final class Codegen {
     // payload with min(8, width) alignment (ADDR rides the word lane at 8
     // bytes, matching Linker.repCode mapping "addr" to REP_REF, which
     // fieldBytes counts as one word of payload, never a pointer).
+    // F-VEC-REF-001: a vector field is one object reference (Rep.isRef),
+    // allocated into the Con refs lane by allocate/readFields, so it rides
+    // the pointer lane (one word, exactly what an 8-byte payload lane would
+    // also debit; the reference shape is what the emitted object carries).
     int pointers = 0;
     long sectionBytes = 0;
     for (Rep field : fields) {
       switch (field.kind()) {
-        case LIFTED, UNLIFTED, BOXED -> pointers++;
+        case LIFTED, UNLIFTED, BOXED, VEC -> pointers++;
         case INT, INT64, WORD, WORD64, DOUBLE, ADDR ->
             sectionBytes = alignUp(sectionBytes, 8) + 8;
         case INT32, WORD32, FLOAT -> sectionBytes = alignUp(sectionBytes, 4) + 4;

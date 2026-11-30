@@ -506,6 +506,7 @@ intToInt16#	1	1
 intToInt32#	1	1
 intToInt64#	1	1
 intToInt8#	1	1
+integerToStringBytes#	1	1
 isByteArrayPinned#	1	1
 isByteArrayWeaklyPinned#	1	1
 isCurrentThreadBound#	1	2
