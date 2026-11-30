@@ -18,12 +18,13 @@ deterministic per-cell verdict:
   ratio.
 
 Refusal is fail-closed (exit 2, no output file): tampered
-``canonical_source_sha256``, a missing/failing 2-seed canary, a
-stdout-mismatch cell masquerading as paired, timings on a non-paired
-cell, an unknown cell status, synthetic-corpus fingerprints anywhere in
-the receipt, or zero cells. A receipt whose only cells are honest gaps
-still ingests (exit 0, all ``unsupported``): an honest gap is a
-verified outcome, not a verification failure.
+``canonical_source_sha256``, a native/target source-hash divergence, a
+missing/failing 2-seed canary, a stdout-mismatch cell (flag or pinned
+per-side stdout digests) masquerading as paired, timings on a
+non-paired cell, an unknown cell status, synthetic-corpus fingerprints
+anywhere in the receipt, or zero cells. A receipt whose only cells are
+honest gaps still ingests (exit 0, all ``unsupported``): an honest gap
+is a verified outcome, not a verification failure.
 
 This script never touches ``perf-history.json``, any
 ``*-summary.json``, or ``PERF-DASHBOARD.md``: dashboard ingestion is
@@ -257,6 +258,9 @@ def ingest_receipt(receipt: object, suite_root: Path,
 
 def _check_paired_cell(cell: dict, observed: str) -> str | None:
     """Return a refusal reason for an invalid ``ok`` cell, else None."""
+    if cell.get("native_source_sha256") != cell.get("target_source_sha256"):
+        return ("native_source_sha256 != target_source_sha256: native "
+                "and target compiled different sources; refusing ingest")
     for side in ("native_source_sha256", "target_source_sha256"):
         if cell.get(side) != observed:
             return (f"{side} does not match the verified canonical "
@@ -273,6 +277,14 @@ def _check_paired_cell(cell: dict, observed: str) -> str | None:
             or seeds[0] == seeds[1]):
         return ("seeded_canary_seeds does not name two distinct seeds; "
                 "refusing ingest")
+    for native_key, target_key in dash.STDOUT_DIGEST_PAIRS:
+        native_stdout = cell.get(native_key)
+        target_stdout = cell.get(target_key)
+        if native_stdout is None and target_stdout is None:
+            continue
+        if native_stdout != target_stdout:
+            return (f"{native_key} != {target_key}: stdout digests "
+                    "differ between native and target; refusing ingest")
     for metric in ("native_ms", "target_ms"):
         value = cell.get(metric)
         if not isinstance(value, (int, float)) or value < 0:

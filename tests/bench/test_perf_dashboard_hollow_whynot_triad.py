@@ -41,6 +41,7 @@ if str(SCRIPTS) not in sys.path:
 
 import perf_dashboard as dash
 
+import run_canonical_multibackend as cmb
 import run_canonical_multibackend_suite35 as s35
 
 
@@ -68,6 +69,8 @@ def _bench_cell(benchmark: str, runtime: str, ratio: float,
 def _paired_cell(benchmark: str, target: str, ratio: float,
                  hashes: dict[str, str], native_ms: float = 1.0) -> dict:
     cell_id = f"{benchmark}:default"
+    seed1 = 1
+    seed2 = cmb.canary_seed(seed1)
     return {
         "benchmark": benchmark, "variant": "default", "tier": "tier1",
         "target": target,
@@ -79,8 +82,11 @@ def _paired_cell(benchmark: str, target: str, ratio: float,
         "ratio_target_over_native": ratio,
         "provenance_mode": "canonical-hs-pipeline",
         "canonical_source_sha256": hashes[cell_id],
+        "native_source_sha256": hashes[cell_id],
+        "target_source_sha256": hashes[cell_id],
         "same_argv": True, "stdout_byte_identical": True,
         "seeded_canary_passed": True,
+        "seeded_canary_seeds": [seed1, seed2],
     }
 
 

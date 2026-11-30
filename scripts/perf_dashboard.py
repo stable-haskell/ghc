@@ -2005,6 +2005,17 @@ HAND_EMITTER_MARKERS: tuple[str, ...] = (
     "LiveBenchCorpus",
 )
 
+# Paired-cell stdout-identity digest pairs (INV-TEST-004). Receipt cells
+# that pin per-side stdout digests must agree on both sides: a present
+# but mismatched (or one-sided) digest pair is a refused pairing claim.
+# Cells without any digest keys keep the legacy ``stdout_byte_identical``
+# flag proof (producers predate digest pinning).
+STDOUT_DIGEST_PAIRS: tuple[tuple[str, str], ...] = (
+    ("native_stdout_sha256", "target_stdout_sha256"),
+    ("native_stdout_digest", "target_stdout_digest"),
+    ("native_stdout_hash", "target_stdout_hash"),
+)
+
 # Backends whose bench ingest passes through the provenance gate.
 # GraalVM rides along with Temurin in ``--ingest-bench-json`` (JVM
 # family) and is NOT gated here.
@@ -2725,6 +2736,41 @@ def _canonical_paired_proof_ok(
             "INV-TEST-004: refusing unverified pairing claim: "
             "canonical_source_sha256 is not SHA-256 hex"
         )
+    for side in ("native_source_sha256", "target_source_sha256"):
+        present = cell.get(side)
+        if present is not None and present != digest:
+            return False, (
+                "INV-TEST-004: refusing unverified pairing claim: "
+                f"{side} does not match canonical_source_sha256 "
+                "(native and target must compile the identical .hs bytes)"
+            )
+    native_hash = cell.get("native_source_sha256")
+    target_hash = cell.get("target_source_sha256")
+    if (isinstance(native_hash, str) and isinstance(target_hash, str)
+            and native_hash != target_hash):
+        return False, (
+            "INV-TEST-004: refusing unverified pairing claim: "
+            "native_source_sha256 != target_source_sha256 (sides "
+            "compiled different sources)"
+        )
+    seeds = cell.get("seeded_canary_seeds")
+    if (not isinstance(seeds, list) or len(seeds) < 2
+            or seeds[0] == seeds[1]):
+        return False, (
+            "INV-TEST-004: refusing unverified pairing claim: "
+            "seeded_canary_seeds does not name two distinct seeds"
+        )
+    for native_key, target_key in STDOUT_DIGEST_PAIRS:
+        native_stdout = cell.get(native_key)
+        target_stdout = cell.get(target_key)
+        if native_stdout is None and target_stdout is None:
+            continue
+        if native_stdout != target_stdout:
+            return False, (
+                "INV-TEST-004: refusing unverified pairing claim: "
+                f"{native_key} != {target_key} (stdout digests "
+                "differ between native and target)"
+            )
     cell_id = f"{cell.get('benchmark')}:{cell.get('variant')}"
     expected = expected_hashes.get(
         cell_id, expected_hashes.get(str(cell.get("benchmark"))))
