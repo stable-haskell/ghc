@@ -64,8 +64,10 @@ oracle, skipped when no oracle ``ghc`` is on PATH).
 Negative (-) legs: JVM ``-Xss`` / ``-Xmx``, bare ``-X``,
 lowercase ``-Xfoo``, trailing-newline smuggling, ``-package``
 anything-but-``template-haskell`` (including bare ``-package``),
-``-ddump-simpl``, ``-O3``, ``-c`` and unknown flags still refuse at
-the adapter; nested ``$(runIO ...)``, unknown quasi-quoters, FFI in
+``-ddump-simpl``, ``-O3`` and unknown flags still refuse at
+the adapter (``-c`` now rides: Batch 82 Slot 4c forwards the exact
+upstream should_compile compile-only shape); nested ``$(runIO ...)``,
+unknown quasi-quoters, FFI in
 executed splices, empty splices and unclosed quotes still fail
 closed with attribution on every mirror; ``-package containers``
 (``T10796a``/``T10796b``) and ``-ddump-splices`` members stay out of
@@ -82,7 +84,12 @@ compile the two real hook modules with the pinned oracle GHC once
 Contract note: no ``tests/e2e/test_ghc_testsuite_compiler_adapter.py``
 pin is weakened -- the exact-spelling refusal tests still pass
 unmodified; the ``HELPERS`` adapter hash binding is refreshed for
-the intended edit (precedent ``91f9a3325``). Nothing in the Slot-2
+the intended edit (precedent ``91f9a3325``). Batch 82 Slot 4c
+intentionally moves ``-c`` out of those refusal pins (e2e
+``test_supplied_native_diagnostic_rts_and_unknown_flags_refuse``
+plus the two legs above): the upstream should_compile compile-only
+shape now forwards, which is a contract expansion with its own
+triad, not a weakened expectation. Nothing in the Slot-2
 (``test_p3_th_compile_triad.py``), Slot-5
 (``test_p3_th_compile_timeout_triad.py``,
 ``test_pixel_th_cluster_triad.py``) or Java ``PureThQuoteMask``
@@ -247,8 +254,11 @@ STILL_REFUSED_FLAGS = (
     "-dasm-lint", "--ghc-arg", "-fobject-code",
     "-fexternal-interpreter", "-fPIC", "-rtsopts",
     "-no-user-package-db", "-fshow-warning-groups",
-    "-Werror=compat", "-dno-debug-output", "-O3", "-c",
+    "-Werror=compat", "-dno-debug-output", "-O3",
 )
+# -c rode above until Batch 82 Slot 4c: the upstream should_compile
+# shape (-c, no link) now forwards, so it is covered by the
+# test_pixel_c_compileonly_cluster_triad contract instead.
 
 # The quote-mask flip set: refused before the fix with the recorded
 # category/symbol, admitted after on every mirror.
@@ -530,7 +540,7 @@ class AdapterContractTest(unittest.TestCase):
         # maintained refusal pins all still fail closed.
         for option in ("-Xss256k", "-Xmx1g", "-X", "-Xfoo",
                        "-ddump-simpl", "-dcore-lint=yes", "-O3",
-                       "-c", "-rtsopts", "--way=optasm", "-package"):
+                       "-rtsopts", "--way=optasm", "-package"):
             with self.subTest(option=option):
                 with self.assertRaisesRegex(
                         self.adapter.AdapterError, "unsupported"):

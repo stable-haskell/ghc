@@ -15,9 +15,15 @@ support; activation requires the selected native cohort's original-source
 native/JAR qualification. No O2 compatibility result is implied here.
 Exact -v0 and -dcore-lint/-dstg-lint/-dcmm-lint reach the qualified native CLI
 unchanged. The lint options check GHC's producer/oracle-native
-stages; Cmm lint does not validate JVM lowering. -c, package queries, other
-diagnostics and RTS flags remain unsupported. There is no quiet-output filter
-or alternate compiler pipeline; the default recipe remains normal/-O0.
+stages; Cmm lint does not validate JVM lowering. Exact -c rides verbatim:
+upstream should_compile tests invoke {{compiler}} -c src flags (no link),
+and the installed CLI owns that compile-only lane (.hs -> .jstg ->
+.class, no :Main.main entry, no fat-JAR packaging); the adapter only
+relaxes the link profile (one .hs + explicit -o) to the compile-only
+profile (at least one .hs, -o optional) and never drops the flag.
+Package queries, other diagnostics and RTS flags remain unsupported.
+There is no quiet-output filter or alternate compiler pipeline; the
+default recipe remains normal/-O0.
 
 Harness variants: temurin-jar/graal-jar run JVM bytecode under the target
 wrapper; ghc-ng-ncg/ghc-ng-llvm/temurin-ncg/temurin-llvm are native-cross
@@ -579,6 +585,7 @@ def compile_arguments(argv: list[str]) -> list[str]:
     """
     forwarded, sources = [], []
     output, make_seen, opt_seen = None, False, False
+    compile_only = False
     index = 0
     while index < len(argv):
         arg = argv[index]
@@ -586,6 +593,19 @@ def compile_arguments(argv: list[str]) -> list[str]:
             if make_seen:
                 raise AdapterError('duplicate --make')
             make_seen = True  # native CLI always performs the real whole-source link
+        elif arg == '-c':
+            # Note [Adapter compile-only lane]
+            # Upstream should_compile tests invoke {{compiler}} -c src
+            # flags (testlib simple_build, non-link branch): compile-only
+            # with no link step. The installed CLI owns that lane
+            # (.hs -> .jstg -> .class, no :Main.main entry, no fat-JAR
+            # packaging); the adapter forwards the exact token verbatim
+            # and only relaxes the invocation profile below (at least
+            # one .hs source, -o optional). Repeats ride like every
+            # other repeat-preserving flag; the pinned CLI validates
+            # the combination (e.g. with --make) loudly.
+            compile_only = True
+            forwarded.append(arg)
         elif arg == '-o':
             index += 1
             if output is not None or index == len(argv) or not argv[index] \
@@ -625,9 +645,17 @@ def compile_arguments(argv: list[str]) -> list[str]:
         else:
             raise AdapterError(f'unsupported source/input {arg!r}; initial .hs link profile only')
         index += 1
-    if len(sources) != 1 or output is None:
+    if compile_only:
+        # See Note [Adapter compile-only lane]: the link profile
+        # (exactly one .hs plus explicit -o) does not apply -- GHC
+        # -c compiles each named module with no link step, and -o is
+        # optional (names the object file). Multi-source -c rides for
+        # the same reason: the pinned CLI validates each file loudly.
+        if not sources:
+            raise AdapterError('compile-only (-c) needs at least one .hs source')
+    elif len(sources) != 1 or output is None:
         raise AdapterError('initial link profile needs exactly one .hs source and explicit -o output')
-    if any(c in output for c in '\0\r\n'):
+    if output is not None and any(c in output for c in '\0\r\n'):
         raise AdapterError('invalid output path')
     return forwarded if opt_seen else ['-O0', *forwarded]
 

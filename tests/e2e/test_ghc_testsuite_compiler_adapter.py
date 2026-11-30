@@ -341,6 +341,38 @@ class AdapterTest(unittest.TestCase):
         self.assertEqual(adapter.compile_arguments(['-o', 'has space', 'Main.hs']),
                          ['-O0', '-o', 'has space', 'Main.hs'])
 
+    def test_compile_only_lane_forwards_without_link_profile(self):
+        # Batch 82 Slot 4c: upstream should_compile tests invoke
+        # {{compiler}} -c src flags (testlib simple_build, non-link
+        # branch). The exact token rides verbatim; the link profile
+        # (exactly one .hs plus explicit -o) relaxes to the
+        # compile-only profile (at least one .hs, -o optional), and
+        # the harness -O0 default still applies exactly like link
+        # mode. The installed CLI owns per-file compile-only
+        # semantics; the adapter never drops or invents flags.
+        self.assertEqual(adapter.compile_arguments(['-c', 'T11342a.hs']),
+                         ['-O0', '-c', 'T11342a.hs'])
+        self.assertEqual(
+            adapter.compile_arguments(['-c', 'AutoDeriveTypeable.hs', '-O0']),
+            ['-c', 'AutoDeriveTypeable.hs', '-O0'])
+        self.assertEqual(
+            adapter.compile_arguments(
+                ['-c', 'BlockArguments.hs', '-O0', '-XBlockArguments']),
+            ['-c', 'BlockArguments.hs', '-O0', '-XBlockArguments'])
+        self.assertEqual(
+            adapter.compile_arguments(['-c', 'T10518.hs', '-o', 'T10518.o']),
+            ['-O0', '-c', 'T10518.hs', '-o', 'T10518.o'])
+        self.assertEqual(
+            adapter.compile_arguments(['-c', 'A.hs', 'B.hs', '-O1']),
+            ['-c', 'A.hs', 'B.hs', '-O1'])
+        for args in (['-c'], ['-c', '-O0'], ['-c', '-o', 'out.o'],
+                     ['-c', 'Main', '-O0']):
+            with self.subTest(args=args):
+                rc, out, err, execute = self.invoke(args)
+                self.assertEqual((rc, out), (2, ''))
+                self.assertTrue(err)
+                execute.assert_not_called()
+
     def test_exact_O2_preserves_every_optimization_order_and_repeat(self):
         for levels in product(('-O0', '-O1', '-O2'), repeat=3):
             args = ['--make', levels[0], '-o', 'NonNativeSwitch',
@@ -538,7 +570,7 @@ class AdapterTest(unittest.TestCase):
     def test_supplied_native_diagnostic_rts_and_unknown_flags_refuse(self):
         for option in ('-rtsopts',
                        '-no-user-package-db', '-fshow-warning-groups', '-Werror=compat',
-                       '-dno-debug-output', '-O3', '-c', '-package', '+RTS', '--home'):
+                       '-dno-debug-output', '-O3', '-package', '+RTS', '--home'):
             rc, out, err, execute = self.invoke(['-o', 'prog', 'Main.hs', option])
             self.assertEqual((rc, out), (2, ''))
             self.assertIn('unsupported', err)
