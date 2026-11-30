@@ -841,7 +841,6 @@ def live_client_js() -> str:
         'h+=\'<div class="quota-card" data-quota-provider="\'+prov+\'">\';'
         'h+=\'<div class="quota-head\''
         '+"><span class=\\"quota-name\\">"+label+"</span>";'
-        'if(p.plan)h+=\' <span class="quota-plan">\'+esc(p.plan)+"</span>";'
         'if(p.status==="error"||p.status==="unavailable"){'
         'var errTxt=String(p.error||"unavailable");'
         'var elow=errTxt.toLowerCase();'
