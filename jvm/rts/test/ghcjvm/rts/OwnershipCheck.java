@@ -422,6 +422,7 @@ public final class OwnershipCheck {
 
     Scheduler s2 = new Scheduler(1);
     Fiber fn = s2.newFiber(0);
+    fn.next = ReEnter.frame(); // adopted arm validation (RC-2): ResumePoint required
     try (NioWait nio = new NioWait(s2.trace)) {
       nio.waitReadable(fn);
       check("O2R-5: nio parked", fn.state == FiberState.BLOCKED, "got " + fn.state);
@@ -947,6 +948,7 @@ public final class OwnershipCheck {
     Scheduler s2 = new Scheduler(1);
     s2.bindCarrier(0);
     Fiber fn = s2.newFiber(0);
+    fn.next = ReEnter.frame(); // adopted arm validation (RC-2): ResumePoint required
     try {
       try (NioWait nio = new NioWait(s2.trace)) {
         nio.waitReadable(fn);

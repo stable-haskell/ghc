@@ -13,16 +13,14 @@ package ghcjvm.rts;
  * {@code false}), but a contended wake no longer inflates a per-edge object
  * monitor. Object identity remains the {@code Fiber.waitToken} protocol token.
  *
- * <p>Wave 29AD: one narrow reuse exception — a fiber's {@code MVar} parks
- * reuse a single fiber-private edge ({@code Fiber.reusableMVarWaitEdge},
- * gated by an {@code inUse} flag, rearmed by {@link #resetForMVarReuse} and
- * detached by {@link #clearForMVarRelease}). Same-identity reuse is safe
- * here because every use validates the token against the live {@code
- * Fiber.waitToken} under {@link RtsLock#LOCK} at use time (a stale holder
- * reads the current token, never a stored one), each park emits at most one
- * wake message (consumed exactly once by the matching wake/cancel), and a
- * second park reuses the edge only after the first park's wake/cancel
- * detached it ({@code inUse == false}). All other blockers keep fresh edges.
+ * <p>Retired Wave 29AD reuse (O2R-2 / Decision 5): a fiber-private edge
+ * reused across {@code MVar} parks is UNSOUND here. The protocol token is
+ * {@code WaitEdge} object identity on {@link Fiber#waitToken}, compared by
+ * reference in owner applyWake; reusing the same object for the next park
+ * makes a stale wake message from the previous park compare equal to the
+ * live token, so the stale wake is applied instead of refused and counted.
+ * Every {@code MVar} park mints a fresh edge (all blockers keep fresh
+ * edges, no exceptions).
  */
 public final class WaitEdge {
   public enum Kind {
@@ -61,12 +59,9 @@ public final class WaitEdge {
   public final Kind kind;
   public final EdgeClass edgeClass;
   /**
-   * Wave 29AD: non-final for the fiber-private {@code MVar} edge reuse (see
-   * the class note). Rearmed per park by {@link #resetForMVarReuse} and
-   * detached by {@link #clearForMVarRelease}; always mutated under {@link
-   * RtsLock#LOCK} plus the parking {@code MVar} monitor, so every use
-   * observes a consistent park's values. All other blockers install theirs
-   * once at construction and never mutate them.
+   * Park resource this edge waits on. Installed once at construction under
+   * {@link RtsLock#LOCK} plus the parking resource monitor; never rearmed
+   * (Wave 29AD reuse retired for O2R-2 — every park mints a fresh edge).
    */
   public Object resource;
   public final Fiber waiter;
@@ -74,9 +69,6 @@ public final class WaitEdge {
    * Legacy long field from Goal 0010. Not the W0.7 / WE-9 protocol token; the
    * token is {@link WaitEdge} object identity on {@link Fiber#waitToken}. Kept
    * for existing Goal 0010 edges; new park paths must not compare it.
-   *
-   * <p>Wave 29AD: non-final for the same reuse (a fresh monotonic sequence
-   * per {@code MVar} park, mirroring the old per-park constructor value).
    */
   public long cancelToken;
   private volatile State state;
@@ -100,31 +92,6 @@ public final class WaitEdge {
     this.waiter = waiter;
     this.cancelToken = cancelToken;
     this.state = State.BLOCKED;
-  }
-
-  /**
-   * Wave 29AD: re-arm a released fiber-private {@code MVar} edge for one more
-   * park (same identity, fresh resource/token, state back to {@link
-   * State#BLOCKED}). The caller holds {@link RtsLock#LOCK} plus the parking
-   * {@code MVar} monitor, and the edge is queued nowhere ({@code inUse} was
-   * false); the release-store below pairs with the volatile state reads on
-   * the next park's settle path.
-   */
-  void resetForMVarReuse(Object resource, long cancelToken) {
-    this.resource = resource;
-    this.cancelToken = cancelToken;
-    STATE.setRelease(this, State.BLOCKED);
-  }
-
-  /**
-   * Wave 29AD: detach a fiber-private {@code MVar} edge after its wake,
-   * unlink, or cancel (the {@code MVar} reference must not outlive the
-   * park — INV-HEAP-002). The settled state is left untouched until the next
-   * {@link #resetForMVarReuse}; no live waiter can observe it (the waiter
-   * queue and {@code Fiber.waitToken} no longer name this edge).
-   */
-  void clearForMVarRelease() {
-    this.resource = null;
   }
 
   public State state() {

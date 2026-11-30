@@ -203,19 +203,15 @@ public final class MVar implements Blocker {
    * (INV-HEAP-002). The Fiber-embedded node stays cached for reuse but
    * unmarked; fallback nodes become garbage. Caller holds the locks.
    *
-   * <p>Wave 29AD: detaches the fiber-private reusable edge as well (resource
-   * refs cleared for INV-HEAP-002, {@code inUse} released for the next
-   * park). Fallback edges skip this (they were never cached).
+   * <p>O2R-2: WaitEdge identity is the per-park ABA token, so edges are
+   * never cached or rearmed across parks (Wave 29AD reuse retired); the
+   * released edge simply becomes garbage once the waiter and any drained
+   * message drop it.
    */
   private static void releaseWaiter(Waiter w) {
     Fiber f = w.fiber;
-    WaitEdge e = w.edge;
     // Clear the token/edge reference first: zero dead closures.
     w.edge = null;
-    if (e != null && f.reusableMVarWaitEdge == e) {
-      e.clearForMVarRelease();
-      f.reusableMVarWaitEdgeInUse = false;
-    }
     if (f.mvarWaiterCache == w) {
       f.mvarWaiterLive = false;
     }
@@ -839,8 +835,12 @@ public final class MVar implements Blocker {
               }
               if (cur == EMPTY || cur instanceof Contended) {
                 if (f.next == ContinueResume.frame() && hasGeneratedReturnFrame(f)) {
+                  // O2R-1: parking stages only the pending operation (next +
+                  // r[1]); the result register r[0] is left untouched. A
+                  // hand-off delivery writes r[0] + clears r[1]; the retry in
+                  // MVarPutResume reads r[1] only. Clearing r[0] here would
+                  // clobber the caller's register on a pure BLOCK.
                   f.next = MVarPutResume.takeFrame();
-                  f.r[0] = null;
                   f.r[1] = this;
                 }
                 return parkLocked(f, KIND_TAKE, false, "mvar-block-take");
@@ -850,8 +850,8 @@ public final class MVar implements Blocker {
           if (s instanceof Contended c) {
             if (!c.full) {
               if (f.next == ContinueResume.frame() && hasGeneratedReturnFrame(f)) {
+                // O2R-1: park stages next + r[1] only; r[0] untouched (see above).
                 f.next = MVarPutResume.takeFrame();
-                f.r[0] = null;
                 f.r[1] = this;
               }
               return parkLocked(f, KIND_TAKE, false, "mvar-block-take");
@@ -1353,8 +1353,8 @@ public final class MVar implements Blocker {
           return Abi.CONTINUE;
         }
         if (f.next == ContinueResume.frame() && hasGeneratedReturnFrame(f)) {
+          // O2R-1: park stages next + r[1] only; r[0] untouched (see takeSlow).
           f.next = MVarPutResume.readFrame();
-          f.r[0] = null;
           f.r[1] = this;
         }
         return parkLocked(f, KIND_READ, true, "mvar-block-read");
@@ -1889,46 +1889,20 @@ public final class MVar implements Blocker {
     if (s instanceof Contended c) {
       c.emptyHandOffs = 0;
     }
-    // Wave 29AD: fiber-private edge reuse — a fiber parks on at most one
-    // MVar at a time, so the steady-state ping-pong links the cached edge
-    // with zero heap allocation. The cached edge is rearmed (fresh resource
-    // + monotonic token, state back to BLOCKED) exactly when it is queued
-    // nowhere (inUse false); a re-park while the previous park is still
-    // linked falls back to a fresh edge and never disturbs the live one.
-    // Wakeup queueing order and lock/handoff semantics are untouched: the
-    // same edge object flows through link/park/wake/cancel exactly once per
-    // park, like a fresh allocation. Gated on single-capability plus no
-    // deferred lost token (throwTo cancel racing a re-park keeps the fresh
-    // edge); no allocation census on the hot path (no atomic RMW in
-    // parkLocked).
-    WaitEdge edge;
-    if (!f.reusableMVarWaitEdgeInUse
-        && f.deferredLostToken == null
-        && RtsSwitchPoints.isSingleCapability()) {
-      WaitEdge cached = f.reusableMVarWaitEdge;
-      if (cached == null) {
-        cached =
-            new WaitEdge(
-                WaitEdge.Kind.MVAR,
-                WaitEdge.EdgeClass.RESOURCE_TO_WAITER,
-                this,
-                f,
-                nextEdge++);
-        f.reusableMVarWaitEdge = cached;
-      } else {
-        cached.resetForMVarReuse(this, nextEdge++);
-      }
-      f.reusableMVarWaitEdgeInUse = true;
-      edge = cached;
-    } else {
-      edge =
-          new WaitEdge(
-              WaitEdge.Kind.MVAR,
-              WaitEdge.EdgeClass.RESOURCE_TO_WAITER,
-              this,
-              f,
-              nextEdge++);
-    }
+    // Decision 5 (O2R-2): every park mints a FRESH WaitEdge whose object
+    // identity is the ABA token. A fiber-private cached edge reused across
+    // parks (Wave 29AD) breaks this: a stale wake message holding the old
+    // park's edge object compares equal (==) to the live waitToken after a
+    // re-park, so the stale wake is wrongly applied instead of refused and
+    // counted. Fresh identity per park is the protocol; the waiter NODE
+    // (mvarWaiterCache) stays reusable (its identity is never compared).
+    WaitEdge edge =
+        new WaitEdge(
+            WaitEdge.Kind.MVAR,
+            WaitEdge.EdgeClass.RESOURCE_TO_WAITER,
+            this,
+            f,
+            nextEdge++);
     linkingKind = kind;
     linkingInto = null;
     linkingReader = reader;

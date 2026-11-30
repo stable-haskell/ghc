@@ -25,12 +25,12 @@ import java.lang.classfile.MethodModel;
  *       accounting; {@code refreshPollFlags} reports no queued work on a
  *       fresh fiber without touching the deque, and delivery order/content
  *       is unchanged (LIFO).</li>
- *   <li>Single-capability ABA-proof {@code MVar} edge reuse: a fiber's first
- *       contended park caches one fiber-private {@link WaitEdge}; wake
- *       detaches it (resource cleared, INV-HEAP-002); the next park reuses
- *       the same identity with a fresh token. Multi-capability and
- *       deferred-lost-token parks keep fresh edges; DONE fibers drop the
- *       cache.</li>
+ *   <li>Per-park fresh {@code MVar} {@link WaitEdge} identity (O2R-2 /
+ *       Decision 5): every contended park mints a fresh edge whose object
+ *       identity is the ABA token, so a stale wake from a previous park can
+ *       never match a re-parked wait. Wake clears the wait; DONE fibers drop
+ *       the waiter cache (INV-HEAP-002). (Wave 29AD same-identity reuse
+ *       retired: it made stale wakes compare equal to the live token.)</li>
  *   <li>Catch smoke: a small compiled {@code catch#} nest raises and
  *       re-raises with the handler on top and the wrapper reused, proving
  *       the guarded {@code pushInfo} path keeps raise semantics exact.</li>
@@ -235,52 +235,46 @@ public final class Wave29ADCleanConcurrencyAndCatchCheck {
       MVar ma = new MVar();
       Fiber a = mounted(s, cap);
 
-      // First contended park caches one fiber-private edge.
+      // First contended park mints a fresh per-park edge (O2R-2 Decision 5).
       parkTake(ma, a);
-      WaitEdge e1 = a.reusableMVarWaitEdge;
-      check("ad-edge-cached", e1 != null);
-      check("ad-edge-inuse", a.reusableMVarWaitEdgeInUse);
-      check("ad-edge-resource", e1 != null && e1.resource == ma,
-          e1 == null ? "null" : String.valueOf(e1.resource));
-      check("ad-edge-token", a.waitToken == e1);
-      check("ad-edge-blocked", e1 != null && e1.state() == WaitEdge.State.BLOCKED,
-          e1 == null ? "null" : String.valueOf(e1.state()));
+      check("ad-edge-token", a.waitToken instanceof WaitEdge);
+      WaitEdge e1 = (WaitEdge) a.waitToken;
+      check("ad-edge-resource", e1.resource == ma, String.valueOf(e1.resource));
+      check("ad-edge-blocked", e1.state() == WaitEdge.State.BLOCKED,
+          String.valueOf(e1.state()));
 
-      // Wake detaches it: in-use released, resource cleared (INV-HEAP-002).
+      // Wake delivers the payload and clears the wait.
       Object payload = new Object();
       wakePut(ma, s, cap, payload);
       check("ad-edge-woke", a.state == FiberState.READY, String.valueOf(a.state));
-      check("ad-edge-released", !a.reusableMVarWaitEdgeInUse);
-      check("ad-edge-detached", e1 != null && e1.resource == null);
+      check("ad-edge-cleared", a.waitToken == null && a.blockedOn == null);
       check("ad-edge-payload", a.r[0] == payload);
 
-      // Second park reuses the same identity with a fresh token: zero new
-      // allocation on the steady-state trajectory.
+      // Second park mints a FRESH identity (never the same object): a stale
+      // wake holding e1 must not match the live wait (O2R-2 Decision 5).
       long token1 = e1.cancelToken;
       parkTake(ma, a);
-      check("ad-edge-reused", a.reusableMVarWaitEdge == e1);
-      check("ad-edge-retoken", a.reusableMVarWaitEdge != null
-          && a.reusableMVarWaitEdge.cancelToken != token1,
-          "token=" + (a.reusableMVarWaitEdge == null
-              ? "null" : a.reusableMVarWaitEdge.cancelToken) + " before=" + token1);
-      check("ad-edge-rearmed",
-          a.reusableMVarWaitEdgeInUse && a.reusableMVarWaitEdge.resource == ma);
+      check("ad-edge-fresh", a.waitToken instanceof WaitEdge && a.waitToken != e1);
+      WaitEdge e2 = (WaitEdge) a.waitToken;
+      check("ad-edge-retoken", e2.cancelToken != token1,
+          "token=" + e2.cancelToken + " before=" + token1);
+      check("ad-edge-reblocked",
+          e2.state() == WaitEdge.State.BLOCKED && e2.resource == ma);
       wakePut(ma, s, cap, new Object());
       check("ad-edge-rewoke", a.state == FiberState.READY, String.valueOf(a.state));
-      check("ad-edge-rereleased",
-          !a.reusableMVarWaitEdgeInUse && e1.resource == null);
+      check("ad-edge-recleared", a.waitToken == null && a.blockedOn == null);
 
-      // DONE fibers drop the cache so no MVar stays retained.
+      // DONE fibers drop the waiter cache edge so no MVar stays retained.
       a.releaseDoneStorage();
       check("ad-edge-done-cleared",
-          a.reusableMVarWaitEdge == null && !a.reusableMVarWaitEdgeInUse);
+          a.mvarWaiterCache == null || a.mvarWaiterCache.edge == null);
     } finally {
       RtsSwitchPoints.resetForTests();
     }
   }
 
   private static void mvarEdgeFallbacks() {
-    // Multi-capability parks keep fresh edges and never arm the cache.
+    // Multi-capability parks mint fresh edges (no cache ever existed).
     RtsSwitchPoints.invalidateSingleCapability();
     try {
       Scheduler s = new Scheduler(1);
@@ -288,16 +282,15 @@ public final class Wave29ADCleanConcurrencyAndCatchCheck {
       MVar m = new MVar();
       Fiber c = mounted(s, cap);
       parkTake(m, c);
-      check("ad-edge-multicap-fresh",
-          c.reusableMVarWaitEdge == null && !c.reusableMVarWaitEdgeInUse);
+      check("ad-edge-multicap-fresh", c.waitToken instanceof WaitEdge);
       wakePut(m, s, cap, new Object());
       check("ad-edge-multicap-woke", c.state == FiberState.READY, String.valueOf(c.state));
     } finally {
       RtsSwitchPoints.resetForTests();
     }
 
-    // A deferred lost token (throwTo cancel racing a re-park) keeps the
-    // fresh edge so the live park is never disturbed.
+    // A deferred lost token (throwTo cancel racing a re-park) still parks
+    // on a fresh edge so the live park is never disturbed.
     RtsSwitchPoints.resetForTests();
     try {
       Scheduler s = new Scheduler(1);
@@ -306,8 +299,7 @@ public final class Wave29ADCleanConcurrencyAndCatchCheck {
       Fiber d = mounted(s, cap);
       d.deferredLostToken = new Object();
       parkTake(m, d);
-      check("ad-edge-losttoken-fresh",
-          d.reusableMVarWaitEdge == null && !d.reusableMVarWaitEdgeInUse);
+      check("ad-edge-losttoken-fresh", d.waitToken instanceof WaitEdge);
       d.deferredLostToken = null;
       wakePut(m, s, cap, new Object());
       check("ad-edge-losttoken-woke", d.state == FiberState.READY,

@@ -510,16 +510,11 @@ public final class Fiber implements Stack {
     hasUnboxedAddrReturn = false;
     // W21-3: drop any cached MVar waiter token so a DONE fiber retains no
     // MVar/edge closure (INV-HEAP-002). The node itself is fiber-private.
+    // (Wave 29AD edge cache retired for O2R-2: edges are fresh per park,
+    // so there is no cached edge to drop here.)
     if (mvarWaiterCache != null) {
       mvarWaiterCache.edge = null;
       mvarWaiterLive = false;
-    }
-    // Wave 29AD: drop the reusable MVar edge for the same reason (a DONE
-    // fiber retained in the registry must not pin an MVar).
-    if (reusableMVarWaitEdge != null) {
-      reusableMVarWaitEdge.clearForMVarRelease();
-      reusableMVarWaitEdge = null;
-      reusableMVarWaitEdgeInUse = false;
     }
     // Wave 29A: drop the cached USER wrapper so a DONE fiber retains no
     // thrown payload past termination (INV-HEAP-002). The cell itself is
@@ -1064,22 +1059,6 @@ public final class Fiber implements Stack {
    */
   MVar.Waiter mvarWaiterCache = null;
   boolean mvarWaiterLive = false;
-
-  /**
-   * Wave 29AD fiber-private reusable {@code MVar} wait edge (zero per-park
-   * heap allocation while parked on at most one {@code MVar} at a time — the
-   * {@code mvar-pingpong}/{@code thread-ring} steady state). {@link MVar}
-   * rearms it per park (same identity, fresh resource/token) while {@code
-   * reusableMVarWaitEdgeInUse} is false; a second concurrent park (only
-   * reachable via re-park before the first park detached, e.g. throwTo
-   * cancel racing a re-park) falls back to a fresh edge and never disturbs
-   * the live one. Guarded by {@link RtsLock#LOCK} together with the
-   * {@code MVar} queues, exactly like the waiter cache above. Release clears
-   * the resource reference so no dead {@code MVar} stays retained
-   * (INV-HEAP-002: the cached edge retains only its owning fiber).
-   */
-  WaitEdge reusableMVarWaitEdge = null;
-  boolean reusableMVarWaitEdgeInUse = false;
 
   /**
    * Async request deferred after {@link CancelResult#LOST}: raise at the
