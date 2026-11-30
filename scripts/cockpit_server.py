@@ -448,11 +448,21 @@ def feedback_pane_default() -> str:
 
 
 def format_feedback_message(page: str, selector: str, note: str,
-                             text_snippet: str) -> str:
-    """One-line ``[COCKPIT FEEDBACK | page | selector] note`` summary."""
-    return ("[COCKPIT FEEDBACK | %s | %s] %s (context: %s)"
+                             text_snippet: str,
+                             selected_text: str = "") -> str:
+    """One-line ``[COCKPIT FEEDBACK | page | selector] note`` summary.
+
+    Non-empty *selected_text* (trimmed, capped at 240 chars) is appended
+    as ``sel="..."`` so the ``--feedback-pane`` session sees the exact
+    highlighted passage.
+    """
+    base = ("[COCKPIT FEEDBACK | %s | %s] %s (context: %s)"
             % (page or "?", selector or "?", note or "",
                (text_snippet or "")[:140]))
+    sel = (selected_text or "").strip()[:240]
+    if sel:
+        base += ' sel="%s"' % sel
+    return base
 
 
 def log_feedback(record: dict,
@@ -546,8 +556,42 @@ def _queue_pill(counts: dict, key: str, label: str, cls: str) -> str:
                html.escape(label), n))
 
 
+_QUEUE_PRI_RANK = {"P0": 0, "P1": 1, "P2": 2}
+
+
+def _queue_status_cell(status: str, rc: object) -> str:
+    """Status pill: ``done (rc=0)`` / ``failed (rc=N)`` carry the exit code."""
+    rc_s = "n/a" if rc is None else html.escape(str(rc))
+    if status == "done":
+        return ('<span class="pill slate">done (rc=%s)</span>' % rc_s)
+    if status == "failed":
+        return ('<span class="pill amber">failed (rc=%s)</span>' % rc_s)
+    if status == "running":
+        return ('<span class="pill green">%s</span>'
+                % html.escape(status))
+    if status == "queued":
+        return ('<span class="pill blue">%s</span>'
+                % html.escape(status))
+    return ('<span class="pill slate">%s</span>' % html.escape(status))
+
+
+def _queue_cancel_button(job_id: object) -> str:
+    job = html.escape(str(job_id), quote=True)
+    return (
+        ' <button type="button" class="queue-cancel" '
+        'hx-post="/api/queue/cancel" hx-target="#remote-queue-panel" '
+        'hx-swap="innerHTML" hx-vals="{&quot;id&quot;: &quot;%s&quot;}"'
+        '>Cancel</button>' % job)
+
+
 def queue_partial_html(queue: dict) -> str:
-    """Inner HTML for ``#remote-queue-panel`` (HTMX partial + static)."""
+    """Inner HTML for ``#remote-queue-panel`` (HTMX partial + static).
+
+    Three bands in fixed order: ``Waiting (Queued)`` (priority-ordered
+    ``P0 > P1 > P2`` with ``Cancel``), ``Active (Running)`` in the
+    middle (green dot + host + elapsed), then ``Last 5 Completed``
+    (strictly the 5 most recent, ``done (rc=0)`` / ``failed (rc=N)``).
+    """
     queue = queue if isinstance(queue, dict) else {}
     counts = queue.get("counts", {}) if isinstance(
         queue.get("counts", {}), dict) else {}
@@ -564,43 +608,83 @@ def queue_partial_html(queue: dict) -> str:
         _queue_pill(counts, "running", "Running", "green")
         + _queue_pill(counts, "queued", "Queued", "blue")
         + _queue_pill(counts, "done", "Recent Done", "slate"))
-    rows: list[str] = []
-    status_cls = {"running": "green", "queued": "blue", "done": "slate",
-                  "failed": "amber", "cancelled": "slate"}
-    for row in list(running) + list(queued) + list(recent[:8]):
-        if not isinstance(row, dict):
-            continue
+    pri_cls = {"P0": "amber", "P1": "blue", "P2": "slate"}
+    waiting = sorted(
+        [r for r in queued if isinstance(r, dict)],
+        key=lambda r: _QUEUE_PRI_RANK.get(str(r.get("priority", "P1")), 1))
+    wrows: list[str] = []
+    for row in waiting:
         pri = str(row.get("priority", "P1"))
         st = str(row.get("status", "queued"))
-        rc = row.get("rc")
-        rc_s = "n/a" if rc is None else html.escape(str(rc))
-        cancel = ""
-        if st == "queued" and row.get("id"):
-            job_id = html.escape(str(row.get("id")), quote=True)
-            cancel = (
-                ' <button type="button" class="queue-cancel" '
-                'hx-post="/api/queue/cancel" hx-target="#remote-queue-panel" '
-                'hx-swap="innerHTML" hx-vals="{&quot;id&quot;: &quot;%s&quot;}"'
-                '>Cancel</button>' % job_id)
-        rows.append(
+        cancel = (_queue_cancel_button(row.get("id"))
+                  if st == "queued" and row.get("id") else "")
+        wrows.append(
             "<tr>"
-            '<td><span class="pill slate">%s</span></td>'
+            '<td><span class="pill %s">%s</span></td>'
             '<td class="mono">%s</td>'
             '<td class="mono">%s</td>'
-            '<td><span class="pill %s">%s</span>%s</td>'
+            '<td>%s%s</td>'
             '<td class="mono">%s / %s</td></tr>'
-            % (html.escape(pri), html.escape(str(row.get("label", ""))),
+            % (pri_cls.get(pri, "slate"), html.escape(pri),
+               html.escape(str(row.get("label", ""))),
                html.escape(str(row.get("host", ""))),
-               status_cls.get(st, "slate"), html.escape(st), cancel,
-               html.escape(str(row.get("elapsed_s", "n/a"))), rc_s))
-    if rows:
-        body = (
-            "<table><thead><tr><th>Priority</th><th>Job</th><th>Host</th>"
-            "<th>Status</th><th>Elapsed / RC</th></tr></thead><tbody>"
-            + "".join(rows) + "</tbody></table>")
-    else:
-        body = ('<p class="k-sub">Queue empty \u2014 enqueue via '
-                'scripts/remote_queue.py enqueue</p>')
+               _queue_status_cell(st, row.get("rc")), cancel,
+               html.escape(str(row.get("elapsed_s", "n/a"))),
+               "n/a" if row.get("rc") is None
+               else html.escape(str(row.get("rc")))))
+    if not wrows:
+        wrows.append('<tr><td colspan="5"><p class="k-sub">'
+                     'No waiting builds</p></td></tr>')
+    waiting_html = (
+        "<table><thead><tr><th>Priority</th><th>Job</th><th>Host</th>"
+        "<th>Status</th><th>Elapsed / RC</th></tr></thead><tbody>"
+        + "".join(wrows) + "</tbody></table>")
+    actives = [r for r in running if isinstance(r, dict)]
+    arows: list[str] = []
+    for row in actives:
+        st = str(row.get("status", "running"))
+        arows.append(
+            "<tr>"
+            '<td class="mono">%s</td>'
+            '<td class="mono"><span class="dot g"></span>%s</td>'
+            '<td class="mono">%s</td>'
+            '<td>%s</td></tr>'
+            % (html.escape(str(row.get("label", ""))),
+               html.escape(str(row.get("host", ""))),
+               html.escape(str(row.get("elapsed_s", "n/a"))),
+               _queue_status_cell(st, row.get("rc"))))
+    if not arows:
+        arows.append('<tr><td colspan="4"><p class="k-sub">'
+                     'No active builds</p></td></tr>')
+    active_html = (
+        "<table><thead><tr><th>Job</th><th>Host</th>"
+        "<th>Elapsed</th><th>Status</th></tr></thead><tbody>"
+        + "".join(arows) + "</tbody></table>")
+    dones = [r for r in recent[:5] if isinstance(r, dict)]
+    drows: list[str] = []
+    for row in dones:
+        st = str(row.get("status", "done"))
+        drows.append(
+            "<tr>"
+            '<td class="mono">%s</td>'
+            '<td class="mono">%s</td>'
+            '<td class="mono">%s</td>'
+            '<td>%s</td></tr>'
+            % (html.escape(str(row.get("label", ""))),
+               html.escape(str(row.get("host", ""))),
+               html.escape(str(row.get("elapsed_s", "n/a"))),
+               _queue_status_cell(st, row.get("rc"))))
+    if not drows:
+        drows.append('<tr><td colspan="4"><p class="k-sub">'
+                     'No completed builds yet</p></td></tr>')
+    done_html = (
+        "<table><thead><tr><th>Job</th><th>Host</th>"
+        "<th>Duration</th><th>Status</th></tr></thead><tbody>"
+        + "".join(drows) + "</tbody></table>")
+    body = ('<h4 class="qband">Waiting (Queued)</h4>%s'
+            '<h4 class="qband">Active (Running)</h4>%s'
+            '<h4 class="qband">Last 5 Completed</h4>%s'
+            % (waiting_html, active_html, done_html))
     return ('<h3 class="block">Remote Build Queue</h3>'
             '<div class="queue-pills" data-qpills="1" '
             'hx-get="/partials/queue" hx-trigger="every 45s" '
@@ -1073,6 +1157,9 @@ class CockpitHandler(BaseHTTPRequestHandler):
         attrs = payload.get("attrs", {})
         if not isinstance(attrs, dict):
             attrs = {}
+        raw_sel = payload.get("selected_text", "")
+        selected_text = str(raw_sel).strip()[:240] if isinstance(
+            raw_sel, str) else ""
         record = {
             "page": page,
             "selector": selector,
@@ -1085,6 +1172,8 @@ class CockpitHandler(BaseHTTPRequestHandler):
             "gantt": str(payload.get("gantt", ""))[:160],
             "epoch": time.time(),
         }
+        if selected_text:
+            record["selected_text"] = selected_text
         try:
             log_feedback(record)
             logged = True
@@ -1093,7 +1182,7 @@ class CockpitHandler(BaseHTTPRequestHandler):
         delivered = False
         if logged and not getattr(self.state, "no_tmux_feedback", False):
             message = format_feedback_message(
-                page, selector, note.strip(), snippet)
+                page, selector, note.strip(), snippet, selected_text)
             pane = getattr(self.state, "feedback_pane", None) \
                 or feedback_pane_default()
             delivered = send_feedback_to_tmux(message, pane)

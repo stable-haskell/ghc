@@ -5627,18 +5627,47 @@ def _fmt_queue_elapsed(seconds: object) -> str:
     return f"{int(s // 3600)}h {int((s % 3600) // 60)}m"
 
 
+_QUEUE_PRI_RANK = {"P0": 0, "P1": 1, "P2": 2}
+
+
+def _queue_status_cell(status: str, rc: object) -> str:
+    """Status pill: ``done (rc=0)`` / ``failed (rc=N)`` carry the exit code."""
+    rc_s = "n/a" if rc is None else _esc(rc)
+    if status == "done":
+        return f'<span class="pill slate">done (rc={rc_s})</span>'
+    if status == "failed":
+        return f'<span class="pill amber">failed (rc={rc_s})</span>'
+    if status == "running":
+        return f'<span class="pill green">{_esc(status)}</span>'
+    if status == "queued":
+        return f'<span class="pill blue">{_esc(status)}</span>'
+    return f'<span class="pill slate">{_esc(status)}</span>'
+
+
 def render_queue_panel(queue: dict) -> str:
-    """Compact ``Remote Build Queue`` panel (static; patched live in place)."""
+    """Compact ``Remote Build Queue`` panel (static; patched live in place).
+
+    Three bands in fixed order: ``Waiting (Queued)`` (priority-ordered
+    ``P0 > P1 > P2``), ``Active (Running)`` in the middle (green dot +
+    host + elapsed), then ``Last 5 Completed`` (strictly the 5 most
+    recent, ``done (rc=0)`` / ``failed (rc=N)``).
+    """
     counts = queue.get("counts", {}) if isinstance(queue, dict) else {}
     running = queue.get("running", []) if isinstance(queue, dict) else []
     queued = queue.get("queued", []) if isinstance(queue, dict) else []
     recent = queue.get("recent", []) if isinstance(queue, dict) else []
+    if not isinstance(running, list):
+        running = []
+    if not isinstance(queued, list):
+        queued = []
+    if not isinstance(recent, list):
+        recent = []
     try:
-        n_run = int(counts.get("running", len(running) if isinstance(running, list) else 0))
+        n_run = int(counts.get("running", len(running)))
     except (TypeError, ValueError):
         n_run = 0
     try:
-        n_queued = int(counts.get("queued", len(queued) if isinstance(queued, list) else 0))
+        n_queued = int(counts.get("queued", len(queued)))
     except (TypeError, ValueError):
         n_queued = 0
     try:
@@ -5649,33 +5678,70 @@ def render_queue_panel(queue: dict) -> str:
         f'<span class="pill green" data-qpill="running">Running ({n_run})</span>'
         f'<span class="pill blue" data-qpill="queued">Queued ({n_queued})</span>'
         f'<span class="pill slate" data-qpill="done">Recent Done ({n_done})</span>')
-    rows: list[str] = []
-    for row in (list(running or []) + list(queued or [])
-                + list((recent or [])[:8])):
-        if not isinstance(row, dict):
-            continue
+    waiting = sorted(
+        [r for r in queued if isinstance(r, dict)],
+        key=lambda r: _QUEUE_PRI_RANK.get(str(r.get("priority", "P1")), 1))
+    wrows: list[str] = []
+    for row in waiting:
         pri = str(row.get("priority", "P1"))
         pcls = PRIORITY_PILL_CLS.get(pri, "slate")
         st = str(row.get("status", "queued"))
-        scls = _QUEUE_STATUS_PILL.get(st, "slate")
         rc = row.get("rc")
         rc_s = "n/a" if rc is None else _esc(rc)
-        rows.append(
+        wrows.append(
             "<tr>"
             f'<td><span class="pill {pcls}">{_esc(pri)}</span></td>'
             f"<td class=\"mono\">{_esc(row.get('label', ''))}</td>"
             f"<td class=\"mono\">{_esc(row.get('host', ''))}</td>"
-            f'<td><span class="pill {scls}">{_esc(st)}</span></td>'
+            f"<td>{_queue_status_cell(st, rc)}</td>"
             f"<td class=\"mono\">{_esc(_fmt_queue_elapsed(row.get('elapsed_s')))}"
             f" / {rc_s}</td></tr>")
-    if rows:
-        body = (
-            "<table><thead><tr><th>Priority</th><th>Job</th><th>Host</th>"
-            "<th>Status</th><th>Elapsed / RC</th></tr></thead><tbody>"
-            + "".join(rows) + "</tbody></table>")
-    else:
-        body = ("<p class=\"k-sub\">Queue empty \u2014 enqueue via "
-                "scripts/remote_queue.py enqueue</p>")
+    if not wrows:
+        wrows.append('<tr><td colspan="5"><p class="k-sub">'
+                     'No waiting builds</p></td></tr>')
+    waiting_html = (
+        "<table><thead><tr><th>Priority</th><th>Job</th><th>Host</th>"
+        "<th>Status</th><th>Elapsed / RC</th></tr></thead><tbody>"
+        + "".join(wrows) + "</tbody></table>")
+    arows: list[str] = []
+    for row in [r for r in running if isinstance(r, dict)]:
+        st = str(row.get("status", "running"))
+        arows.append(
+            "<tr>"
+            f"<td class=\"mono\">{_esc(row.get('label', ''))}</td>"
+            f"<td class=\"mono\"><span class=\"dot g\"></span>"
+            f"{_esc(row.get('host', ''))}</td>"
+            f"<td class=\"mono\">"
+            f"{_esc(_fmt_queue_elapsed(row.get('elapsed_s')))}</td>"
+            f"<td>{_queue_status_cell(st, row.get('rc'))}</td></tr>")
+    if not arows:
+        arows.append('<tr><td colspan="4"><p class="k-sub">'
+                     'No active builds</p></td></tr>')
+    active_html = (
+        "<table><thead><tr><th>Job</th><th>Host</th>"
+        "<th>Elapsed</th><th>Status</th></tr></thead><tbody>"
+        + "".join(arows) + "</tbody></table>")
+    drows: list[str] = []
+    for row in [r for r in recent[:5] if isinstance(r, dict)]:
+        st = str(row.get("status", "done"))
+        drows.append(
+            "<tr>"
+            f"<td class=\"mono\">{_esc(row.get('label', ''))}</td>"
+            f"<td class=\"mono\">{_esc(row.get('host', ''))}</td>"
+            f"<td class=\"mono\">"
+            f"{_esc(_fmt_queue_elapsed(row.get('elapsed_s')))}</td>"
+            f"<td>{_queue_status_cell(st, row.get('rc'))}</td></tr>")
+    if not drows:
+        drows.append('<tr><td colspan="4"><p class="k-sub">'
+                     'No completed builds yet</p></td></tr>')
+    done_html = (
+        "<table><thead><tr><th>Job</th><th>Host</th>"
+        "<th>Duration</th><th>Status</th></tr></thead><tbody>"
+        + "".join(drows) + "</tbody></table>")
+    body = ('<h4 class="qband">Waiting (Queued)</h4>%s'
+            '<h4 class="qband">Active (Running)</h4>%s'
+            '<h4 class="qband">Last 5 Completed</h4>%s'
+            % (waiting_html, active_html, done_html))
     return (
         '<div id="remote-queue-panel">'
         '<h3 class="block">Remote Build Queue</h3>'

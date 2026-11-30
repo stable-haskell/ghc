@@ -1267,11 +1267,13 @@ def check_outputs(html_text: str, snapshot: dict,
     return problems
 
 
-def build(repo: Path, status_rel: Path = STATUS_REL
+def build(repo: Path, status_rel: Path = STATUS_REL,
+          generated: str | None = None
           ) -> tuple[str, list[dict], dict, dict, str]:
     doc = _load_json(repo / status_rel)
-    generated = datetime.datetime.now(datetime.timezone.utc).replace(
-        second=0, microsecond=0).strftime("%Y-%m-%d %H:%M UTC")
+    if generated is None:
+        generated = datetime.datetime.now(datetime.timezone.utc).replace(
+            second=0, microsecond=0).strftime("%Y-%m-%d %H:%M UTC")
     if doc is None:
         return (generated, [], summarize([]),
                 {"schema_version": SCHEMA_VERSION,
@@ -1300,8 +1302,9 @@ def main(argv: list[str] | None = None) -> int:
     generated, records, summary, snapshot, html_text = build(
         repo, Path(args.status_json))
     problems = check_outputs(html_text, snapshot, records)
-    # Determinism: identical inputs must render byte-identical artifacts.
-    _, records2, summary2, _, html_text2 = build(repo, Path(args.status_json))
+    # Determinism: identical inputs (including timestamp) must render byte-identical artifacts.
+    _, records2, summary2, _, html_text2 = build(
+        repo, Path(args.status_json), generated=generated)
     if html_text2 != html_text or summary2 != summary:
         problems.append("render is not deterministic")
 

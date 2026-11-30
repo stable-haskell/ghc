@@ -1523,12 +1523,14 @@ def check_outputs(html_text: str, snapshot: dict,
 
 
 def build(repo: Path, matrix_rel: Path = MATRIX_REL,
-          conformance_rel: Path = CONFORMANCE_REL
+          conformance_rel: Path = CONFORMANCE_REL,
+          generated: str | None = None
           ) -> tuple[str, list[dict], dict, dict, str]:
     matrix_doc = _load_json(repo / matrix_rel)
     conformance_doc = _load_json(repo / conformance_rel)
-    generated = datetime.datetime.now(datetime.timezone.utc).replace(
-        second=0, microsecond=0).strftime("%Y-%m-%d %H:%M UTC")
+    if generated is None:
+        generated = datetime.datetime.now(datetime.timezone.utc).replace(
+            second=0, microsecond=0).strftime("%Y-%m-%d %H:%M UTC")
     if conformance_doc is None:
         empty_summary = summarize([])
         return (generated, [], empty_summary,
@@ -1560,9 +1562,10 @@ def main(argv: list[str] | None = None) -> int:
     generated, records, summary, snapshot, html_text = build(
         repo, Path(args.matrix_json), Path(args.conformance_json))
     problems = check_outputs(html_text, snapshot, records)
-    # Determinism: identical inputs must render byte-identical artifacts.
+    # Determinism: identical inputs (including timestamp) must render byte-identical artifacts.
     _, records2, summary2, _, html_text2 = build(
-        repo, Path(args.matrix_json), Path(args.conformance_json))
+        repo, Path(args.matrix_json), Path(args.conformance_json),
+        generated=generated)
     if html_text2 != html_text or summary2 != summary:
         problems.append("render is not deterministic")
 

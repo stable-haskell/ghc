@@ -252,7 +252,20 @@ body.annotate-mode, body.annotate-mode * { cursor: crosshair !important; }
   font-weight: 600; }
 .live-refresh { border: none; background: none; color: inherit; cursor: pointer;
   font-size: 13px; line-height: 1; padding: 0 2px; font-family: inherit; }
-.live-refresh:hover { color: var(--text-primary); }"""
+.live-refresh:hover { color: var(--text-primary); }
+.live-refresh.has-update { color: var(--accent-active); font-weight: 700; }
+#annotateSelBtn { position: fixed; z-index: 10002; display: none;
+  align-items: center; gap: 4px; padding: 4px 10px; font-size: 12px;
+  font-weight: 600; font-family: inherit; white-space: nowrap;
+  color: var(--bg-page); background: var(--text-primary);
+  border: 1px solid var(--text-primary); border-radius: 999px;
+  box-shadow: var(--shadow-card); cursor: pointer; }
+#annotateSelBtn:hover { opacity: 0.88; }
+.annotate-popover .annotate-sel { font-family: ui-monospace, SFMono-Regular,
+  Menlo, monospace; font-size: 11px; color: var(--text-secondary);
+  background: var(--bg-subtle); border: 1px solid var(--border-hairline);
+  border-radius: 6px; padding: 6px 8px; word-break: break-word;
+  margin: 0 0 8px; max-height: 72px; overflow: hidden; }"""
 
 
 def render_cockpit_nav(active_id: str, right_extra_html: str = "") -> str:
@@ -378,7 +391,10 @@ def live_client_js() -> str:
     ``live`` SSE payload (or ``/api/live``) carries ``remotes``/``queue``
     (zero full-page flicker on 45s remote probes), and reloads (preserving
     scroll position via ``sessionStorage``) only when a ``reload`` SSE event
-    arrives (master HEAD or dashboard mtime change).
+    arrives (master HEAD or dashboard mtime change). When annotations,
+    selections, or focused inputs are active (``isBusy()``) the reload is
+    deferred via ``window.__cockpitPendingReload``
+    (``#liveRefreshBtn.has-update``) and flushed once the page is idle again.
     """
     return (
         '(function(){try{if(location.protocol!=="file:")'
@@ -420,11 +436,51 @@ def live_client_js() -> str:
         'pill.innerHTML=\'<span class="dot \'+sp.d+\'"></span>\'+esc(h.state)}'
         'var det=el.querySelector?el.querySelector(".remote-detail"):null;'
         'if(det){det.textContent=String(h.detail||"")}}}}catch(e){}}'
+        'function isBusy(){'
+        'try{if(document.documentElement.getAttribute("data-annotate")==="1")'
+        'return true}catch(e){}'
+        'try{var pp=document.getElementById("annotatePopover");'
+        'if(pp){var dd="";'
+        'try{dd=getComputedStyle(pp).display}catch(e2){dd=""}'
+        'if(dd!=="none")return true}}catch(e){}'
+        'try{if(window.getSelection&&'
+        'String(window.getSelection()).trim().length>0)return true}'
+        'catch(e){}'
+        'try{var ae=document.activeElement;'
+        'if(ae&&(ae.tagName==="INPUT"||ae.tagName==="TEXTAREA"||'
+        'ae.tagName==="SELECT"))return true}catch(e){}'
+        'return false}'
+        'function doReload(){try{sessionStorage.setItem('
+        '"cockpit-scroll",String(window.scrollY||0))}catch(e){}'
+        'try{window.__cockpitPendingReload=false}catch(e2){}'
+        'location.reload()}'
+        'function maybeFlushReload(){try{'
+        'if(window.__cockpitPendingReload&&!isBusy())doReload()}'
+        'catch(e){}}'
+        'try{window.__cockpitMaybeFlushReload=maybeFlushReload}'
+        'catch(e){}'
+        'var flushT=null;'
+        'function scheduleFlush(){try{if(flushT)clearTimeout(flushT)}'
+        'catch(e){}try{flushT=setTimeout(maybeFlushReload,120)}'
+        'catch(e){}}'
+        'try{document.addEventListener("selectionchange",scheduleFlush)}'
+        'catch(e){}'
+        'try{document.addEventListener("focusout",scheduleFlush)}'
+        'catch(e){}'
         'function fmtElapsed(s){s=Number(s);'
         'if(!isFinite(s)||s<0)return "n/a";'
         'if(s<60)return Math.floor(s)+"s";'
         'if(s<3600)return Math.floor(s/60)+"m";'
         'return Math.floor(s/3600)+"h "+Math.floor((s%3600)/60)+"m"}'
+        'function priRank(p){return p==="P0"?0:p==="P2"?2:1}'
+        'function statusCell(st,rc){'
+        'if(st==="done")return \'<span class="pill slate">done (rc=\'+'
+        'esc(rc==null?"n/a":rc)+")</span>";'
+        'if(st==="failed")return \'<span class="pill amber">failed (rc=\'+'
+        'esc(rc==null?"n/a":rc)+")</span>";'
+        'if(st==="cancelled")return \'<span class="pill slate">\'+'
+        'esc(st)+"</span>";'
+        'return \'<span class="pill blue">\'+esc(st)+"</span>"}'
         'function patchQueue(q){if(!q||!q.counts)return;'
         'try{var panel=document.getElementById("remote-queue-panel");'
         'if(!panel)return;var counts=q.counts;'
@@ -436,27 +492,59 @@ def live_client_js() -> str:
         '"Recent Done";'
         'for(var i=0;i<nodes.length;i++)'
         '{nodes[i].textContent=label+" ("+(Number(want[key])||0)+")"}}'
-        'var rows=(q.running||[]).concat(q.queued||[])'
-        '.concat((q.recent||[]).slice(0,8));'
+        'var queued=(q.queued||[]).slice().sort(function(a,b){'
+        'return priRank(String((a||{}).priority||"P1"))-'
+        'priRank(String((b||{}).priority||"P1"))});'
+        'var running=q.running||[];'
+        'var recent=(q.recent||[]).slice(0,5);'
         'var box=panel.querySelector("[data-qtable]");if(!box)return;'
-        'if(!rows.length){box.innerHTML=\'<p class="k-sub">Queue empty '
-        '\u2014 enqueue via scripts/remote_queue.py enqueue</p>\';return}'
-        'var pcls={P0:"amber",P1:"blue",P2:"slate"};'
-        'var scls={running:"green",queued:"blue",done:"slate",'
-        'failed:"amber",cancelled:"slate"};'
-        'var h=\'<table><thead><tr><th>Priority</th><th>Job</th><th>Host</th>'
-        '<th>Status</th><th>Elapsed / RC</th></tr></thead><tbody>\';'
-        'for(var n=0;n<rows.length;n++){var row=rows[n]||{};'
-        'var pri=String(row.priority||"P1");'
+        'function qrow(row,cancel){var pri=String(row.priority||"P1");'
+        'var pc=pri==="P0"?"amber":pri==="P2"?"slate":"blue";'
         'var st=String(row.status||"queued");'
         'var rc=(row.rc==null)?"n/a":String(row.rc);'
-        'h+="<tr><td><span class=\\"pill "+(pcls[pri]||"slate")+"\\">"+esc(pri)'
-        '+"</span></td><td class=\\"mono\\">"+esc(row.label)+"</td>'
-        '<td class=\\"mono\\">"+esc(row.host)+"</td>'
-        '<td><span class=\\"pill "+(scls[st]||"slate")+"\\">"+esc(st)'
-        '+"</span></td><td class=\\"mono\\">"+esc(fmtElapsed(row.elapsed_s))'
+        'var cb="";'
+        'if(cancel&&st==="queued"&&row.id){cb=\' <button type="button" \'+'
+        '"class=\\"queue-cancel\\" hx-post=\\"/api/queue/cancel\\" "+'
+        '"hx-target=\\"#remote-queue-panel\\" hx-swap=\\"innerHTML\\" "+'
+        '"hx-vals=\'{&quot;id&quot;: &quot;"+esc(row.id)+"&quot;}\'>"+'
+        '"Cancel</button>"}'
+        'return "<tr><td><span class=\\"pill "+pc+"\\">"+esc(pri)+'
+        '"</span></td><td class=\\"mono\\">"+esc(row.label)+"</td>"'
+        '+ "<td class=\\"mono\\">"+esc(row.host)+"</td>"'
+        '+ "<td>"+statusCell(st,rc)+cb+"</td>"'
+        '+ "<td class=\\"mono\\">"+esc(fmtElapsed(row.elapsed_s))'
         '+" / "+esc(rc)+"</td></tr>"}'
-        'h+="</tbody></table>";box.innerHTML=h}catch(e){}}'
+        'function rrow(row){var st=String(row.status||"queued");'
+        'var rc=(row.rc==null)?"n/a":String(row.rc);'
+        'var dot=st==="running"?'
+        '"<span class=\\"dot g\\"></span> ":"";'
+        'return "<tr><td class=\\"mono\\">"+esc(row.label)+"</td>"'
+        '+ "<td class=\\"mono\\">"+dot+esc(row.host)+"</td>"'
+        '+ "<td class=\\"mono\\">"+esc(fmtElapsed(row.elapsed_s))+"</td>"'
+        '+ "<td>"+statusCell(st,rc)+"</td></tr>"}'
+        'var h=\'<h4 class="qband">Waiting (Queued)</h4>\'+'
+        '\'<table><thead><tr><th>Priority</th>\'+'
+        '"<th>Job</th><th>Host</th><th>Status</th><th>Elapsed / RC</th>"'
+        '+ "</tr></thead><tbody>";'
+        'for(var a=0;a<queued.length;a++)h+=qrow(queued[a]||{},true);'
+        'if(!queued.length)h+=\'<tr><td colspan="5">\'+'
+        '\'<p class="k-sub">No waiting builds</p></td></tr>\';'
+        'h+="</tbody></table>";'
+        'h+=\'<h4 class="qband">Active (Running)</h4>\'+'
+        '\'<table><thead><tr><th>Job</th><th>Host</th>\'+'
+        '"<th>Elapsed</th><th>Status</th></tr></thead><tbody>";'
+        'for(var b=0;b<running.length;b++)h+=rrow(running[b]||{});'
+        'if(!running.length)h+=\'<tr><td colspan="4">\'+'
+        '\'<p class="k-sub">No active builds</p></td></tr>\';'
+        'h+="</tbody></table>";'
+        'h+=\'<h4 class="qband">Last 5 Completed</h4>\'+'
+        '\'<table><thead><tr><th>Job</th><th>Host</th>\'+'
+        '"<th>Duration</th><th>Status</th></tr></thead><tbody>";'
+        'for(var c=0;c<recent.length;c++)h+=rrow(recent[c]||{});'
+        'if(!recent.length)h+=\'<tr><td colspan="4">\'+'
+        '\'<p class="k-sub">No completed builds yet</p></td></tr>\';'
+        'h+="</tbody></table>";'
+        'box.innerHTML=h}catch(e){}}'
         'function patchLive(m){if(!m)return;'
         'if(m.remotes)patchRemotes(m.remotes);'
         'if(m.queue)patchQueue(m.queue)}'
@@ -465,6 +553,9 @@ def live_client_js() -> str:
         "var yy=parseInt(y,10)||0;"
         "setTimeout(function(){window.scrollTo(0,yy)},0)}}catch(e){}"
         'if(r)r.addEventListener("click",function(){'
+        'try{window.__cockpitPendingReload=false}catch(e){}'
+        'try{r.classList.remove("has-update");'
+        'r.title="Refresh all dashboards"}catch(e2){}'
         'try{fetch("/api/refresh",{method:"POST"})}catch(e){}});'
         'try{fetch("/api/live").then(function(x){return x.json()})'
         '.then(function(j){if(j&&j.head)show(j.head);patchLive(j)})'
@@ -474,9 +565,11 @@ def live_client_js() -> str:
         "try{m=JSON.parse(ev.data||\"{}\")}catch(e2){return}"
         "if(m&&m.head)show(m.head);"
         "patchLive(m);"
-        "if(m&&m.reload){try{sessionStorage.setItem("
-        '"cockpit-scroll",String(window.scrollY||0))}catch(e3){}'
-        "location.reload()}};"
+        "if(m&&m.reload){"
+        "if(isBusy()){window.__cockpitPendingReload=true;"
+        'try{if(r){r.classList.add("has-update");'
+        'r.title="Update ready \\u2014 click to reload"}}catch(e3){}}'
+        "else{doReload()}}};"
         "s.onerror=function(){}}catch(e){}})();"
     )
 
@@ -492,7 +585,12 @@ def annotate_client_js() -> str:
     ``#annotatePopover`` with auto-captured page, selector, snippet, and
     Gantt zoom/scroll state, a textarea, Send (Cmd/Ctrl+Enter) and Cancel
     (Esc). Send POSTs ``/api/feedback`` and shows a ``Sent to session``
-    toast. Does nothing on ``file://`` (zero fetches).
+    toast. Selecting text (>= 2 chars) outside Annotate Mode surfaces a
+    floating ``#annotateSelBtn`` pill that opens the same popover
+    pre-populated with ``selected_text``. Annotate Mode sets
+    ``data-annotate="1"`` so live reloads defer via
+    ``window.__cockpitPendingReload``. Does nothing on ``file://``
+    (zero fetches).
     """
     return (
         '(function(){if(location.protocol==="file:")return;'
@@ -542,26 +640,34 @@ def annotate_client_js() -> str:
         'function exit(){mode=false;'
         'btn.setAttribute("aria-pressed","false");'
         'try{document.body.classList.remove("annotate-mode")}catch(e){}'
-        'clearHl();closePop()}'
+        'try{document.documentElement.removeAttribute("data-annotate")}'
+        'catch(e){}'
+        'clearHl();closePop();hideSelBtn();'
+        'try{if(window.__cockpitMaybeFlushReload)'
+        'window.__cockpitMaybeFlushReload()}catch(e){}}'
         'function send(note,ctx){'
         'var payload={page:ctx.page,selector:ctx.sel,'
         'text_snippet:ctx.snip,attrs:ctx.attrs,note:note,'
         'url:String(location.href).slice(0,500),'
         'viewport:window.innerWidth+"x"+window.innerHeight,'
         'gantt:ctx.gantt};'
+        'if(ctx.selText)payload.selected_text=String(ctx.selText)'
+        '.slice(0,240);'
         'fetch("/api/feedback",{method:"POST",'
         'headers:{"Content-Type":"application/json"},'
         'body:JSON.stringify(payload)})'
         '.then(function(r){return r.json()})'
         '.then(function(){toast("Sent to session")})'
         '.catch(function(){toast("Sent to session")})}'
-        'function openPop(el,x,y){closePop();'
+        'function openPop(el,x,y,st){closePop();hideSelBtn();'
         'var sel=selector(el),snip=snippet(el),pg=page(),'
         'gz=gantt(el),at=attrs(el);'
+        'var selText=(st==null?"":String(st)).slice(0,240);'
         'pop=document.createElement("div");pop.id="annotatePopover";'
         'pop.className="annotate-popover";'
         'pop.innerHTML="<p class=\\"annotate-ctx\\">"+esc(pg)+" | "+esc(sel)'
         '+(gz?" | "+esc(gz):"")+"</p>"'
+        '+(selText?("<p class=\\"annotate-sel\\">"+esc(selText)+"</p>"):"")'
         '+ "<textarea placeholder=" + String.fromCharCode(34) + "Describe '
         'what looks off or what you want changed..." + '
         'String.fromCharCode(34) + "></textarea>"'
@@ -575,7 +681,8 @@ def annotate_client_js() -> str:
         'pop.style.top=Math.max(8,Math.min(y+14,window.innerHeight-ph-8))'
         '+"px";'
         'var ta=pop.querySelector("textarea");if(ta)ta.focus();'
-        'var ctx={page:pg,sel:sel,snip:snip,attrs:at,gantt:gz};'
+        'var ctx={page:pg,sel:sel,snip:snip,attrs:at,gantt:gz,'
+        'selText:selText};'
         'var sbtn=pop.querySelector(".annotate-send");'
         'var cbtn=pop.querySelector(".annotate-cancel");'
         'if(sbtn)sbtn.addEventListener("click",function(){'
@@ -589,9 +696,12 @@ def annotate_client_js() -> str:
         'btn.addEventListener("click",function(){'
         'if(mode){exit();return}'
         'mode=true;btn.setAttribute("aria-pressed","true");'
-        'try{document.body.classList.add("annotate-mode")}catch(e){}});'
+        'try{document.body.classList.add("annotate-mode")}catch(e){}'
+        'try{document.documentElement.setAttribute("data-annotate","1")}'
+        'catch(e){}hideSelBtn()});'
         'document.addEventListener("keydown",function(ev){'
-        'if(ev.key==="Escape"&&(mode||pop)){exit()}});'
+        'if(ev.key==="Escape"&&(mode||pop)){exit()}'
+        'if(ev.key==="Escape"){hideSelBtn()}});'
         'document.addEventListener("mouseover",function(ev){'
         'if(!mode||!ev.target||!ev.target.closest)return;'
         'var el=ev.target.closest("*");'
@@ -609,7 +719,59 @@ def annotate_client_js() -> str:
         'if(pop&&pop.contains(ev.target))return;'
         'ev.preventDefault();ev.stopPropagation();'
         'var el=ev.target.closest?ev.target.closest("*"):ev.target;'
-        'openPop(el,ev.clientX||80,ev.clientY||80)},true)})();'
+        'openPop(el,ev.clientX||80,ev.clientY||80)},true);'
+        'var selBtn=null,selT=null;'
+        'function isLive(){try{return document.documentElement'
+        '.getAttribute("data-live")==="1"}catch(e){return false}}'
+        'function hideSelBtn(){try{if(selBtn&&selBtn.parentNode)'
+        '{selBtn.parentNode.removeChild(selBtn)}}catch(e){}selBtn=null}'
+        'function curSelText(){try{var s=window.getSelection();'
+        'if(!s||!s.rangeCount)return "";return String(s.toString()).trim()}'
+        'catch(e){return""}}'
+        'function curSelAnchor(){try{var s=window.getSelection();'
+        'if(!s||!s.rangeCount)return null;var n=s.anchorNode;if(!n)'
+        'return null;if(n.nodeType===1)return n;'
+        'return n.parentElement||null}catch(e){return null}}'
+        'function openFromSelection(){try{'
+        'var t=curSelText().slice(0,240);'
+        'var anchor=curSelAnchor()||document.body;'
+        'var bx=80,by=80;'
+        'try{var rr=window.getSelection().getRangeAt(0)'
+        '.getBoundingClientRect();bx=rr.left;by=rr.bottom}catch(e){}'
+        'openPop(anchor,bx,by,t)}catch(e){}}'
+        'function maybeShowSelBtn(){'
+        'if(!isLive()||mode||pop){hideSelBtn();return}'
+        'var t=curSelText();'
+        'if(t.length<2){hideSelBtn();return}'
+        'try{var s=window.getSelection();'
+        'if(!s||!s.rangeCount){hideSelBtn();return}'
+        'var anchor=curSelAnchor();'
+        'if(anchor&&anchor.closest&&'
+        'anchor.closest("#annotatePopover,#annotateSelBtn"))'
+        '{hideSelBtn();return}'
+        'var rc=s.getRangeAt(0).getBoundingClientRect();'
+        'if(!rc||(rc.width===0&&rc.height===0)){hideSelBtn();return}'
+        'if(!selBtn){selBtn=document.createElement("button");'
+        'selBtn.id="annotateSelBtn";selBtn.type="button";'
+        'selBtn.textContent="Annotate";'
+        'selBtn.setAttribute("aria-label","Annotate selected text");'
+        'selBtn.addEventListener("mousedown",function(ev){'
+        'try{ev.preventDefault()}catch(e){}});'
+        'selBtn.addEventListener("click",function(ev){'
+        'try{ev.preventDefault();ev.stopPropagation()}catch(e){}'
+        'openFromSelection()});'
+        'document.body.appendChild(selBtn)}'
+        'selBtn.style.display="inline-flex";'
+        'var px=Math.max(8,Math.min(rc.left,window.innerWidth-110));'
+        'var py=rc.bottom+8;'
+        'if(py>window.innerHeight-44)py=Math.max(8,rc.top-40);'
+        'selBtn.style.left=px+"px";selBtn.style.top=py+"px"}'
+        'catch(e){}}'
+        'function scheduleSel(){try{if(selT)clearTimeout(selT)}catch(e){}'
+        'try{selT=setTimeout(maybeShowSelBtn,60)}catch(e){}}'
+        'document.addEventListener("mouseup",scheduleSel);'
+        'document.addEventListener("keyup",function(ev){'
+        'if(ev&&ev.key==="Escape"){hideSelBtn();return}scheduleSel()})})();'
     )
 
 

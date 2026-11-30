@@ -1,6 +1,6 @@
 # GHC-JVM Project Dashboard
 
-HEAD `8450ed3fe` - master - Generated 2026-11-30 00:08 UTC.
+HEAD `07cacfae8` - master - Generated 2026-11-30 00:55 UTC.
 
 Sibling views: `perf-dashboard.html`, `estimation-dashboard.html`, `testsuite-pixel-normal.html`, `PERF-DASHBOARD.md`, `FLAG-SPRAWL-AUDIT.md`.
 
@@ -9,12 +9,12 @@ Sibling views: `perf-dashboard.html`, `estimation-dashboard.html`, `testsuite-pi
 - JVM warm geomean (Temurin 25): 1.33x vs ghc -O2 (14/38 < 1.0x, 26/38 < 2.0x)
 - Upstream testsuite: 5,729/7,776 stock-passing (73.7%) on normal (-O0)
 - Ecosystem readiness: 0/71 pkgs PASS, 9/9 apps PASS (flagship 10/10 probes pass; stackage 408 cells PENDING)
-- TODO: 147 / 185 (79.5% [x]); flags: 126 permanent, 258 slated for retirement
-- Fleet: 109 commits / 24h; 26 worktrees tracked
+- TODO: 147 / 185 (79.5% [x]); flags: 126 permanent, 260 slated for retirement
+- Fleet: 107 commits / 24h; 26 worktrees tracked
 
 ## Commit Velocity (Hourly)
 
-Last 24h: 109 commits; 7d: 1054; 14d: 1410; 28d: 1984; 56d: 5504; Since 2026-08-20: 8,039 commits; peak 203/hr at 2026-09-21T20.
+Last 24h: 107 commits; 7d: 1062; 14d: 1418; 28d: 1992; 56d: 5512; Since 2026-08-20: 8,047 commits; peak 203/hr at 2026-09-21T20.
 
 
 ## Tracks (Engine % | Prod ghc and Corpus %)
@@ -114,6 +114,14 @@ Capacity and priority: P0 unblockers: 0 slices (0 IN_FLIGHT, 0 READY_PARALLEL); 
 
 ## Recent master Landings
 
+- `07cacfae8` 2026-11-30 09:45 [GEN] cockpit-live: Lane 80 defer SSE reload during annotate/selection/input, select-to-annotate floating pill, and 3-band Remote Build Queue with failed(rc=N)
+- `5c30428dc` 2026-11-30 09:22 [GEN] flagship-tools: real upstream alex/happy builds with live receipt + triad
+- `9242b0937` 2026-11-30 09:22 [PIXEL] testsuite-pixel slot4c: forward upstream -c compile-only shape in adapter
+- `c46c3d964` 2026-11-30 09:11 [CAS/IR] demand-thunk-elision: general multi-bind enclosing-case collapse + triad
+- `485a7c2cd` 2026-11-30 09:04 [PERF] nofib: stage vendored SRC_DEPS in-place via _NOFIB_SRC_DEPS
+- `0522bd737` 2026-11-30 09:09 [RTS] build(resource-budget): bake -with-rtsopts=-M1G into ghc-jvm-module-envelope and module-envelope-check to prevent 60GB+ OOM
+- `e9fdc46c8` 2026-11-30 09:03 [MULTIBACKEND] wasmgc: suite35 scope-correct freeness + Int64/driver admissions + triad
+- `2c1db9cfa` 2026-11-30 09:09 [PERF] reports(w44): full Tier 1-4 warm/cold + NoFib fast (112/118) + Temurin/Graal norm (110/118)
 - `8450ed3fe` 2026-11-30 08:28 [PERF] rem-p2-perf-sub2x: cache flat-PAP descriptors per FUNCTION Info
 - `979334957` 2026-11-30 08:30 [GEN] docs(todo): add Conservative / Minimal Compiler Memory Use & Strict RSS Budgets item [milestone:alpha.1]
 - `1770cd430` 2026-11-30 07:21 [CAS/IR] module-envelope: general nested-case dispatch with multi-save resumes + triad
@@ -142,14 +150,6 @@ Capacity and priority: P0 unblockers: 0 slices (0 IN_FLIGHT, 0 READY_PARALLEL); 
 - `bf76443b1` 2026-11-29 23:35 [PERF] fix(bench): refresh stale Tier-2 oracle pins after rescale 2a0cb01ee
 - `b25cfb038` 2026-11-29 23:50 [GEN] remote_queue+remote_ssh: mkdir log parent dir and resolve nix/python timeout in non-login SSH PATH
 - `24e14e4d0` 2026-11-29 22:39 [GEN] dashboards: refresh Project Cockpit with pure-TODO.md Milestone combobox + BUILDQUEUE.md MCP
-- `10f9b128f` 2026-11-29 22:32 [GEN] cockpit-live: Lane 78B pure-TODO.md datalist Milestone combobox + mount POST /mcp & BUILDQUEUE.md auto-refill in cockpit_server.py
-- `09b5975ac` 2026-11-29 22:14 [RTS] reports: align remediation backlog target lookup + ingest w81 suite35 & stock optasm
-- `b0e949e9a` 2026-11-29 21:08 [GEN] Batch 81 Slot 7: pinned-GHC oracle discovery wins over PATH, strictfusion build cache
-- `97b34689d` 2026-11-29 21:59 [GEN] Lane 79: BUILDQUEUE.md ground truth + standing auto-refill + controller MCP
-- `b4fc7e007` 2026-11-29 21:37 [GEN] cockpit-live: Lane 77 zero-flicker data-live, @view-transition, local htmx queue partials, and click-to-annotate feedback -> %2
-- `04b3aa87b` 2026-11-29 21:13 [GEN] project-dashboard: remove redundant legacy Remote Hosts table below .remote-grid cards
-- `c0cfb0fee` 2026-11-29 20:58 [PERF] project-dashboard: classify Distant Goals & Wave 2 as UNSTARTED, add Milestone column (alpha.1 / post-alpha.1 / upstream), tag Delete Hadrian as alpha.1
-- `1fd4991d5` 2026-11-29 20:52 [PIXEL] testsuite-pixel: SIP-safe MAKE/SHELL, scoped argv guard, read-only store staging
 
 ## Dependency Graph
 
@@ -218,19 +218,19 @@ flowchart LR
     classDef doneC fill:#dcfce7,stroke:#16a34a,color:#166534
     classDef workC fill:#fef3c7,stroke:#d97706,color:#92400e
     class cas-declscc ccs-profiling pure-th zero-io-pkg-cas ghcd-daemon qual-consolidation jvm-performance flagship-probes done-core-jvm-rts done-resumable-irs done-llvm-bitcode-got done-direct-native-images done-artifact-abi done-host-vm-ffi done-perf-provenance-auditor done-transcript-archiver ncg-image-writer-depth pkgcas-v2-distributed doneC
-    class ccs-profiling closed-loop-remediation flagship-apps jvm-performance mstg-multibackend stackage-conformance testsuite-pixel workC
+    class ccs-profiling closed-loop-remediation jvm-performance mstg-multibackend stackage-conformance testsuite-pixel workC
 ```
 
 
 ## Estimated Timeline (Gantt)
 
-Est. makespan: 3.4h (done ~2026-11-30 03:29 UTC); total work: 9.3h; effective parallelism: 2.8x; model: 6 Local L/M, 1 Build Lock, 2 Remote -j8.
+Est. makespan: 3.4h (done ~2026-11-30 04:16 UTC); total work: 9.3h; effective parallelism: 2.8x; model: 6 Local L/M, 1 Build Lock, 2 Remote -j8.
 
 Estimate calibration: 0.70x median actual/est over 217 samples (MAE 21.2m); calibrated ETA ~2.3h.
 
 - toolchain-liblink-alpha1/alpha1-stable-ghc-ng-cutover: +0h00m -> +0h37m on BuildLock-1 [P1 H 37m (raw 60m · H 0.62x)]
-- mstg-multibackend/mb-dotnet: -1h22m -> +0h05m on Local-1 [P1 M 20m (raw 30m · M 0.67x)]
-- testsuite-pixel/pixel-triage: -0h09m -> +0h11m on Local-2 [P1 M 20m (raw 30m · M 0.67x)]
+- mstg-multibackend/mb-dotnet: -0h51m -> +0h05m on Local-1 [P1 M 20m (raw 30m · M 0.67x)]
+- testsuite-pixel/pixel-triage: +0h00m -> +0h20m on Local-2 [P1 M 20m (raw 30m · M 0.67x)]
 - closed-loop-remediation/rem-p2-perf-sub2x: +0h00m -> +0h27m on Local-3 [P2 M 27m (raw 40m · M 0.67x)]
 - closed-loop-remediation/rem-p3-pixel-clusters: +0h00m -> +0h23m on Local-4 [P2 M 23m (raw 35m · M 0.67x)]
 - flagship-apps/flagship:alex: +0h00m -> +0h30m on Local-5 [P1 M 30m (raw 45m · M 0.67x)]
@@ -247,6 +247,14 @@ Estimate calibration: 0.70x median actual/est over 217 samples (MAE 21.2m); cali
 
 ## Recent master Landings
 
+- `07cacfae8` 2026-11-30 09:45 [GEN] cockpit-live: Lane 80 defer SSE reload during annotate/selection/input, select-to-annotate floating pill, and 3-band Remote Build Queue with failed(rc=N)
+- `5c30428dc` 2026-11-30 09:22 [GEN] flagship-tools: real upstream alex/happy builds with live receipt + triad
+- `9242b0937` 2026-11-30 09:22 [PIXEL] testsuite-pixel slot4c: forward upstream -c compile-only shape in adapter
+- `c46c3d964` 2026-11-30 09:11 [CAS/IR] demand-thunk-elision: general multi-bind enclosing-case collapse + triad
+- `485a7c2cd` 2026-11-30 09:04 [PERF] nofib: stage vendored SRC_DEPS in-place via _NOFIB_SRC_DEPS
+- `0522bd737` 2026-11-30 09:09 [RTS] build(resource-budget): bake -with-rtsopts=-M1G into ghc-jvm-module-envelope and module-envelope-check to prevent 60GB+ OOM
+- `e9fdc46c8` 2026-11-30 09:03 [MULTIBACKEND] wasmgc: suite35 scope-correct freeness + Int64/driver admissions + triad
+- `2c1db9cfa` 2026-11-30 09:09 [PERF] reports(w44): full Tier 1-4 warm/cold + NoFib fast (112/118) + Temurin/Graal norm (110/118)
 - `8450ed3fe` 2026-11-30 08:28 [PERF] rem-p2-perf-sub2x: cache flat-PAP descriptors per FUNCTION Info
 - `979334957` 2026-11-30 08:30 [GEN] docs(todo): add Conservative / Minimal Compiler Memory Use & Strict RSS Budgets item [milestone:alpha.1]
 - `1770cd430` 2026-11-30 07:21 [CAS/IR] module-envelope: general nested-case dispatch with multi-save resumes + triad
@@ -275,25 +283,16 @@ Estimate calibration: 0.70x median actual/est over 217 samples (MAE 21.2m); cali
 - `bf76443b1` 2026-11-29 23:35 [PERF] fix(bench): refresh stale Tier-2 oracle pins after rescale 2a0cb01ee
 - `b25cfb038` 2026-11-29 23:50 [GEN] remote_queue+remote_ssh: mkdir log parent dir and resolve nix/python timeout in non-login SSH PATH
 - `24e14e4d0` 2026-11-29 22:39 [GEN] dashboards: refresh Project Cockpit with pure-TODO.md Milestone combobox + BUILDQUEUE.md MCP
-- `10f9b128f` 2026-11-29 22:32 [GEN] cockpit-live: Lane 78B pure-TODO.md datalist Milestone combobox + mount POST /mcp & BUILDQUEUE.md auto-refill in cockpit_server.py
-- `09b5975ac` 2026-11-29 22:14 [RTS] reports: align remediation backlog target lookup + ingest w81 suite35 & stock optasm
-- `b0e949e9a` 2026-11-29 21:08 [GEN] Batch 81 Slot 7: pinned-GHC oracle discovery wins over PATH, strictfusion build cache
-- `97b34689d` 2026-11-29 21:59 [GEN] Lane 79: BUILDQUEUE.md ground truth + standing auto-refill + controller MCP
-- `b4fc7e007` 2026-11-29 21:37 [GEN] cockpit-live: Lane 77 zero-flicker data-live, @view-transition, local htmx queue partials, and click-to-annotate feedback -> %2
-- `04b3aa87b` 2026-11-29 21:13 [GEN] project-dashboard: remove redundant legacy Remote Hosts table below .remote-grid cards
-- `c0cfb0fee` 2026-11-29 20:58 [PERF] project-dashboard: classify Distant Goals & Wave 2 as UNSTARTED, add Milestone column (alpha.1 / post-alpha.1 / upstream), tag Delete Hadrian as alpha.1
-- `1fd4991d5` 2026-11-29 20:52 [PIXEL] testsuite-pixel: SIP-safe MAKE/SHELL, scoped argv guard, read-only store staging
 
 ## Remote Hosts
 
 - aarch64-darwin-1.lan: idle - reachable, queue idle
-- aarch64-darwin-3.lan: active - -B -u /nix/store/7kh082xaxd67nih90lmwzgi9xn9bikg0-ghc-9.14.1-raw-src/testsuite/driver/runtests.py --config-file /nix/sto
+- aarch64-darwin-3.lan: idle - reachable, queue idle
 - aarch64-darwin-4.lan: active - scripts/run_native_vs_jvm_bench.py --tier all --mode warm --opt O1 --jvm both --compiler all --native-ghc /nix/store/yvg
 - aarch64-darwin-5.lan: idle - reachable, queue idle
 
 ## Remote Build Queue
 
-Running 2, queued 0, done 7, failed 13, cancelled 0.
-- job-0053: [P1] d3-w90d-stock-optasm-j8 on aarch64-darwin-3.lan: running
+Running 1, queued 0, done 7, failed 13, cancelled 0.
 - job-0054: [P0] d4-w90g-suite35-warm-all-post8450 on aarch64-darwin-4.lan: running
 

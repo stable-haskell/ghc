@@ -8,11 +8,11 @@
       "state": "idle"
     },
     {
-      "detail": "-B -u /nix/store/7kh082xaxd67nih90lmwzgi9xn9bikg0-ghc-9.14.1-raw-src/testsuite/driver/runtests.py --config-file /nix/sto",
+      "detail": "reachable, queue idle",
       "eta": "",
       "host": "aarch64-darwin-3.lan",
       "progress_pct": null,
-      "state": "active"
+      "state": "idle"
     },
     {
       "detail": "scripts/run_native_vs_jvm_bench.py --tier all --mode warm --opt O1 --jvm both --compiler all --native-ghc /nix/store/yvg",
