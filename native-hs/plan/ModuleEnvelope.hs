@@ -101,7 +101,9 @@ import Control.Exception (IOException, bracket, catch, evaluate, mask, onExcepti
 import Control.Monad (unless, when)
 import Data.Char (ord)
 import Data.IORef (IORef, newIORef, readIORef, writeIORef)
-import Data.List (isInfixOf, nub, partition, sortOn)
+import Data.List (foldl', isInfixOf, nub, partition, sortOn)
+import qualified Data.Map.Strict as Map
+import qualified Data.Set as Set
 import qualified LinkMetadata as LM
 import ModuleBody (BodyRole (..))
 import FinishedMethod
@@ -293,6 +295,74 @@ envelopeCoverage = "full"
 maxInputBytes :: Integer
 maxInputBytes = 1048576
 
+-- Note [Envelope resource limits]
+-- The JSTG decoder envelopes bound the intake ('Jstg.Ast' caps the
+-- decoded nodes, characters, depth and width, with the boot-archive
+-- envelope admitting all 207 pinned GHC-9.14 modules). The producer
+-- layer below needs the same discipline: 'admissionGate' admits the
+-- document inventory, 'collectEntryMethods'/'collectionPlacements'
+-- derive one placed row per binding, and each placed binding lowers
+-- to entry plus resume methods with one provenance row, so a hostile
+-- document (a deep DAG re-expanded per row, a 20k-binding module)
+-- would otherwise turn the per-row scans below into quadratic time
+-- and retain whole-module method lists across the join. The caps
+-- below refuse such documents fail-closed ('UnsupportedShape': well
+-- formed but outside the producer scope) while admitting every real
+-- module with wide headroom: the largest in-repo fixture carries
+-- 725 bindings, so the admission caps sit at 22x that scale and the
+-- method cap covers entry plus resume rows per placement twice over.
+envMaxAdmittedBindings :: Int
+envMaxAdmittedBindings = 16384
+
+envMaxPlacedRows :: Int
+envMaxPlacedRows = 16384
+
+envMaxLoweredMethods :: Int
+envMaxLoweredMethods = 65536
+
+envMaxProvenanceRows :: Int
+envMaxProvenanceRows = 16384
+
+-- | Fail-closed admission count: documents past the cap refuse with
+-- the violated table and both counts named, instead of building
+-- retention chains across the join. See Note [Envelope resource
+-- limits].
+checkEnvelopeCount :: String -> Int -> Int -> Either EnvelopeRefusal ()
+checkEnvelopeCount what got cap =
+  maybe (Right ()) (Left . UnsupportedShape) (envelopeCountRefusal what got cap)
+
+-- | The same bound for the 'Either String' join paths below, which
+-- keep their exact refusal shape.
+checkEnvelopeCountString :: String -> Int -> Int -> Either String ()
+checkEnvelopeCountString what got cap =
+  maybe (Right ()) Left (envelopeCountRefusal what got cap)
+
+envelopeCountRefusal :: String -> Int -> Int -> Maybe String
+envelopeCountRefusal what got cap
+  | got <= cap = Nothing
+  | otherwise = Just ("envelope refuses oversized " ++ what
+      ++ ": got " ++ show got ++ ", cap " ++ show cap)
+
+-- | Order-preserving duplicate removal over the canonical
+-- full-identity key (the same key 'LinkMetadata.checkDuplicates'
+-- uses as its duplicate criterion): the exact output of
+-- 'Data.List.nub' (first occurrences in order) in @O(n log n)@
+-- instead of @O(n^2)@.
+nubIdentities :: [LM.Identity] -> [LM.Identity]
+nubIdentities = go Set.empty
+  where
+    go _ [] = []
+    go seen (x : xs)
+      | Set.member k seen = go seen xs
+      | otherwise = x : go (Set.insert k seen) xs
+      where
+        k = LM.identityKey x
+
+-- | Duplicate check over a projected key in @O(n log n)@: 'True'
+-- exactly when 'Data.List.nub' would keep every element.
+hasNoDupsOn :: Ord b => (a -> b) -> [a] -> Bool
+hasNoDupsOn key xs = Set.size (Set.fromList (map key xs)) == length xs
+
 -- | One admitted envelope: the carried byte digests, the five
 -- finished tail methods in @b0@..@b4@ order, the three imports, the
 -- four statics and the six data bindings in table order, the
@@ -446,7 +516,10 @@ produceEnvelope docHash srcHash rawDoc = do
 -- envelope scope (an unsupported shape). Both yield no envelope.
 admissionGate :: AstDoc -> Either EnvelopeRefusal [AdmittedBinding]
 admissionGate doc = case nativeUniqueAdmitted doc of
-  Right admitted -> Right admitted
+  Right admitted -> do
+    -- See Note [Envelope resource limits].
+    checkEnvelopeCount "admitted bindings" (length admitted) envMaxAdmittedBindings
+    Right admitted
   Left why
     | "unique" `isInfixOf` why || "more than once" `isInfixOf` why ->
         Left (InvalidDocument ("envelope admission refuses the top-level inventory: " ++ why))
@@ -1274,7 +1347,15 @@ runLibraryJoin doc req placed methods = do
   mapM_ joinNestedPrivateHandler placed
   mapM_ (joinMainMethod placedTriples docHash srcHash) methods
   placements <- collectionPlacements req
-  let methodLabels cm = case [infos | (i,_,Nothing,infos) <- placed,i==cmBinding cm] of
+  -- See Note [Envelope resource limits].
+  checkEnvelopeCountString "placed rows" (length placed) envMaxPlacedRows
+  let placedRows = foldl' insertPlacedRow Map.empty [(LM.identityKey i, infs) | (i,_,Nothing,infs) <- placed]
+      insertPlacedRow acc (k, v) = Map.insertWith (++) k [v] acc
+      -- One entry per placed binding: exactly one plan-less row with
+      -- several infos contributes its full indices, anything else the
+      -- module-global label. Order plays no role here (only the
+      -- singleton row's infos are ever read).
+      methodLabels cm = case Map.findWithDefault [] (LM.identityKey (cmBinding cm)) placedRows of
         [infos] | length infos > 1 -> map (toInteger . miIndex) infos
         _ -> [cmLabel cm]
       expectedNames = ["b"++show label | cm <- placements,label <- methodLabels cm]
@@ -1289,12 +1370,17 @@ runLibraryJoin doc req placed methods = do
   libraryCheckTables req
   () <$ joinCafRegistrationsWithLocalFunctions (concatMap bodyAltLocalFunctionInfos (mrBodyAlts req)) (concatMap bodyAltAlgebraicInfos (mrBodyAlts req)) (concatMap bodyAltPrivateInfos (mrBodyAlts req)) (concatMap bodyAltLexicalInfos (mrBodyAlts req)) (map LM.staticEntryId (mrStatics req)) methods
   let staticIds = map LM.staticEntryId (mrStatics req)
-  mapM_ (\cm -> case [m | m <- methods,fmBinding m==cmBinding cm,fmName m=="b"++show (cmLabel cm)] of
+      -- Single entry-method index: one O(M) build plus O(1) probes
+      -- instead of one O(M) scan per placement. Duplicates and gaps
+      -- keep the exact refusal below (only singletons are read).
+      entryIndex = foldl' insertEntry Map.empty [((LM.identityKey (fmBinding m), fmName m), m) | m <- methods]
+      insertEntry acc (k, m) = Map.insertWith (++) k [m] acc
+  mapM_ (\cm -> case Map.findWithDefault [] (LM.identityKey (cmBinding cm), "b" ++ show (cmLabel cm)) entryIndex of
       [entry] -> checkOne staticIds (cm,entry)
       _ -> Left "library binding has no unique placed entry method") placements
   let provided = map cmBinding placements
       labelMap = [(cmBinding cm,label) | cm <- placements,label <- methodLabels cm]
-  spineScopes <- requestSpineScopes doc (nub (map fmBinding methods))
+  spineScopes <- requestSpineScopes doc (nubIdentities (map fmBinding methods))
   validateRequestFinishedMethodsWithScopes req provided labelMap spineScopes methods
   where
     rederive placedTriples_ docHash_ srcHash_ entry = case helperLowerOne doc req placedTriples_ docHash_ srcHash_ entry of
@@ -1474,7 +1560,7 @@ libraryCheckTables req = do
     staticIds = map LM.staticEntryId (mrStatics req)
     dataIds = libraryDataBindings req
     distinctTable (what, ids) =
-      unless (nub ids == ids)
+      unless (hasNoDupsOn LM.identityKey ids)
         (Left ("library " ++ what ++ " table is not distinct full identities"))
 
 -- | Source-proven coordinator groups for the envelope wire, derived
@@ -1531,12 +1617,26 @@ envelopeGroupProvenance doc req placed =
 -- of all same-binding lowered methods, in envelope order, must equal
 -- the projected label list exactly.
 checkGroupProvenance :: [FinishedMethod] -> [(LM.Identity, [Integer], [Integer])] -> Either EnvelopeRefusal ()
-checkGroupProvenance methods groups =
-  case [(ident, labels) | (ident, labels, _) <- groups, methodLabels ident /= labels] of
+checkGroupProvenance methods groups = do
+  -- See Note [Envelope resource limits].
+  checkEnvelopeCount "lowered methods" (length methods) envMaxLoweredMethods
+  checkEnvelopeCount "provenance rows" (length groups) envMaxProvenanceRows
+  case [(ident, labels) | (ident, labels, _) <- groups, lookupLabels ident /= labels] of
     [] -> Right ()
     (ident, _):_ -> Left (InvalidDocument ("envelope group provenance contradicts lowered methods for: " ++ LM.prettyIdentity ident))
   where
-    methodLabels ident_ = [toInteger (miIndex info) | m <- methods, fmBinding m == ident_, info <- fmInfos m]
+    -- Single-pass method-label index over the lowered methods in
+    -- envelope order, keyed by the canonical full-identity key: one
+    -- O(M) build plus O(1) probes instead of one O(M) scan per group
+    -- row. Each per-key list is accumulated by prepending and
+    -- reversed once, so every probed label list keeps exact envelope
+    -- order.
+    labelIndex :: Map.Map String [Integer]
+    labelIndex = Map.map reverse (foldl' insertLabel Map.empty flattened)
+      where
+        flattened = [(LM.identityKey (fmBinding m), toInteger (miIndex info)) | m <- methods, info <- fmInfos m]
+        insertLabel acc (k, v) = Map.insertWith (++) k [v] acc
+    lookupLabels ident = Map.findWithDefault [] (LM.identityKey ident) labelIndex
 
 -- | The complete CAF registration join validates each library cell:
 -- the entryless consumer records registration through its tables.
@@ -1649,11 +1749,23 @@ requestFromProduce docHash srcHash doc blockPlans =
 -- scope, so it refuses with its placement named instead of failing
 -- the backend lookup downstream.
 pairBlockPlans :: [(LM.Identity, Integer, [Integer], [BodyRole])] -> [(LM.Identity, Integer, Plan, Maybe (Integer, Plan))] -> Either String BlockPlans
-pairBlockPlans placements planned = concat <$> mapM one planned
+pairBlockPlans placements planned = do
+  placementIndex <- indexPlacements placements
+  concat <$> mapM (one placementIndex) planned
   where
-    one (ident, entryGlobal, entryPlan, mPair) = do
-      (_, _, blockGlobals, _) <- case [p | p@(i, _, _, _) <- placements, i == ident] of
-        [found] -> Right found
+    -- Single authoritative-placement index: one O(P) build plus O(1)
+    -- probes instead of one O(P) scan per planned row. Duplicate
+    -- placements keep the exact refusal below. See Note [Envelope
+    -- resource limits].
+    indexPlacements rows =
+      foldl' insertPlacement (Right Map.empty) [(LM.identityKey i, p) | p@(i, _, _, _) <- rows]
+    insertPlacement (Left e) _ = Left e
+    insertPlacement (Right m) (k, p) = case Map.lookup k m of
+      Just _ -> Left ("envelope block plans without exactly one authoritative placement: " ++ k)
+      Nothing -> Right (Map.insert k p m)
+    one placementIndex (ident, entryGlobal, entryPlan, mPair) = do
+      (_, _, blockGlobals, _) <- case Map.lookup (LM.identityKey ident) placementIndex of
+        Just found -> Right found
         _ -> Left ("envelope block plans without exactly one authoritative placement: " ++ LM.identityKey ident)
       case mPair of
         Just (resumeGlobal, resumePlan) -> do
@@ -1818,7 +1930,7 @@ assemblePairCollection doc req pairs methods = do
   mapM_ (checkPairPlacedMethod doc geo placed pairs) grouped
   let provided = map cmBinding (cgMethods geo)
       labelMap = [(cmBinding cm, l) | cm <- cgMethods geo, l <- pairMethodLabels pairs cm]
-  spineScopes <- requestSpineScopes doc (nub (map fmBinding methods))
+  spineScopes <- requestSpineScopes doc (nubIdentities (map fmBinding methods))
   validateRequestFinishedMethodsWithScopes req provided labelMap spineScopes methods
   unless (freshMethods == methods)
     (Left "collection methods are not the adaptation of the bound entry plans")
@@ -1946,7 +2058,7 @@ adaptPairPlaced doc geo req placed pairs entry@(ident, label, mplan, infos) =
 pairCheckDuplicateDecls :: [FinishedMethod] -> Either String ()
 pairCheckDuplicateDecls methods = do
   let decls = [(fmOwner m, miIndex info) | m <- methods, info <- fmInfos m]
-  unless (nub decls == decls)
+  unless (hasNoDupsOn id decls)
     (Left "scaffold carries a duplicate (owner,index) info declaration")
 
 -- | Table placement for the pair join: every table carries distinct
@@ -1961,7 +2073,7 @@ pairCheckCollectionTables geo = do
     (Left "collection statics table carries the erased void#")
   where
     distinctTable (what, ids) =
-      unless (nub ids == ids)
+      unless (hasNoDupsOn LM.identityKey ids)
         (Left ("collection " ++ what ++ " table is not distinct full identities"))
 
 -- | Entry placement: the recorded entry label resolves to exactly one
@@ -2306,7 +2418,8 @@ collectionBindings doc classified req ctors extDecl = mapM row classified
           Nothing -> Left (InvalidDocument ("envelope collection binding without a module-global label: "
             ++ LM.identityKey ident))
         let runtimeIds = bindingIds ++ map LM.importId (mrImports req) ++ map LM.staticEntryId (mrStatics req)
-            refs = nub (mbRefs request ++ [r | r <- caseGlobalRefs body, r `elem` runtimeIds, r /= voidIdentity])
+            runtimeKeys = Set.fromList (map LM.identityKey runtimeIds)
+            refs = nub (mbRefs request ++ [r | r <- caseGlobalRefs body, Set.member (LM.identityKey r) runtimeKeys, r /= voidIdentity])
         case (update, formals, mbKind request) of
           ("updatable", [], LM.KindCaf) -> Right (LM.Binding
             { LM.bindingId = ident

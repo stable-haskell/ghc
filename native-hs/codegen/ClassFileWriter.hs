@@ -37,7 +37,7 @@ module ClassFileWriter
 import qualified Data.ByteString as BS
 import Data.Bits (shiftR, (.&.))
 import Data.Char (ord)
-import Data.List (sortOn)
+import Data.List (foldl', sortOn)
 import ModuleFastPathMethods
   ( admittedIndySites
   , applyBootstrapOwner
@@ -208,18 +208,24 @@ writeModuleCodeClass spec = do
       (cp2, others) <- threadWorkers tables c cp1 rest
       Right (cp2, built : others)
     buildFields :: [(String, String)] -> CP -> Either String (CP, [Word8])
-    buildFields specs cp = Right (foldl buildOne (cp, []) specs)
+    buildFields specs cp =
+      let (cp', revChunks) = foldl' buildOne (cp, []) specs
+      in Right (cp', concat (reverse revChunks))
       where
-        buildOne :: (CP, [Word8]) -> (String, String) -> (CP, [Word8])
-        buildOne (c, acc) fieldSpec =
+        -- Field bytes accumulate in reverse and concatenate once, so
+        -- serializing @f@ fields is @O(total bytes)@ instead of
+        -- @O(f * total bytes)@ with no suspended left-nest thunk
+        -- chain; the flattened order is unchanged.
+        buildOne :: (CP, [[Word8]]) -> (String, String) -> (CP, [[Word8]])
+        buildOne (c, revChunks) fieldSpec =
           let (c1, bytes) = buildField c fieldSpec
-          in (c1, acc ++ bytes)
+          in (c1, bytes : revChunks)
     buildMethods :: CP -> [BuiltMethod] -> Either String (CP, [Word8])
     buildMethods cp bms = do
       -- Per-method byte chunks accumulate in reverse and concatenate
       -- once, so serializing @m@ methods is @O(total bytes)@ instead
       -- of @O(m * total bytes)@; the flattened order is unchanged.
-      (c, revChunks) <- foldl buildOne (Right (cp, [])) bms
+      (c, revChunks) <- foldl' buildOne (Right (cp, [])) bms
       Right (c, concat (reverse revChunks))
       where
         buildOne :: Either String (CP, [[Word8]]) -> BuiltMethod -> Either String (CP, [[Word8]])
@@ -344,8 +350,8 @@ buildBootstrapMethods :: [String] -> [(String, String, String, Int)] -> CP -> Ei
 buildBootstrapMethods [] [] cp = Right (cp, [], 0)
 buildBootstrapMethods applyBsms importBsms cp = do
   let (cp1, nameIdx) = cpUtf8 "BootstrapMethods" cp
-      (cp2, revApply) = foldl internApply (cp1, []) applyBsms
-      (cp3, revImport) = foldl internImport (cp2, []) importBsms
+      (cp2, revApply) = foldl' internApply (cp1, []) applyBsms
+      (cp3, revImport) = foldl' internImport (cp2, []) importBsms
       entries = concatMap entryBytesApply (reverse revApply)
         ++ concatMap entryBytesImport (reverse revImport)
       body = u2 (length applyBsms + length importBsms) ++ entries
@@ -1861,7 +1867,7 @@ emitInfoEntry pubNames cp dep info =
 
 -- | Stack-depth bumps folded left to right.
 bumps :: [Int] -> Depth -> Depth
-bumps ds dep = foldl (flip bump) dep ds
+bumps ds dep = foldl' (flip bump) dep ds
 
 -- | The body-literal pool population (exactly
 -- @BodyLiteralPoolEmitter.emit@): @aload_0@, the pool size, a fresh
@@ -1880,7 +1886,7 @@ emitBodyLiterals cls cp dep lits =
       -- Per-literal item lists accumulate in reverse and flatten once,
       -- so pooling @l@ literals of @b@ total payload bytes is @O(b)@
       -- instead of @O(b^2)@; the flattened order is unchanged.
-      (cp3, dep1, litRev) = foldl stepLit (cp2, dep0, []) lits
+      (cp3, dep1, litRev) = foldl' stepLit (cp2, dep0, []) lits
       (cp4, putB) = fieldRefBytes 0xb5 cls "bodyLiterals" "[Ljava/lang/Object;" cp3
       dep2 = bump (-2) dep1
   in (cp4, dep2, [IRaw [0x2a], IRaw nB, IRaw anew] ++ reverse litRev ++ [IRaw putB])
@@ -1892,7 +1898,7 @@ emitBodyLiterals cls cp dep lits =
           (c3, addrB) = methodRefBytes 0xb8 "ghcjvm/rts/Addr" "staticBytes"
             "([B)Lghcjvm/rts/Addr;" c2
           d0 = bumps [1, 1, 1, 0] d
-          (c4, d1, byteRev) = foldl stepByte (c3, d0, []) (zip [0 ..] payload)
+          (c4, d1, byteRev) = foldl' stepByte (c3, d0, []) (zip [0 ..] payload)
           d2 = bumps [0, -3] d1
           chunk = [IRaw [0x59], IRaw idxB, IRaw lenB, IRaw [0xbc, 8]]
             ++ reverse byteRev ++ [IRaw addrB, IRaw [0x53]]
@@ -1915,7 +1921,7 @@ emitCafs _ cp dep [] = (cp, dep, [])
 emitCafs cls cp dep cafs =
   -- Per-slot items accumulate in reverse and flatten once, so
   -- registering @k@ slots is @O(k)@ instead of @O(k^2)@.
-  let (c, d, rev) = foldl step (cp, dep, []) cafs
+  let (c, d, rev) = foldl' step (cp, dep, []) cafs
   in (c, d, reverse rev)
   where
     step :: (CP, Depth, [Item]) -> (Int, String, Int) -> (CP, Depth, [Item])
@@ -1963,7 +1969,7 @@ emitConstructor cls pubNames lits cafs cp methods = do
       depInfos = bumps [1, 1, 0] depLits
       -- Per-entry items accumulate in reverse and flatten once, so
       -- filling @e@ info slots is @O(e)@ instead of @O(e^2)@.
-      (cp8, depMid, entriesRev) = foldl stepEntry (cp7, depInfos, []) allInfos
+      (cp8, depMid, entriesRev) = foldl' stepEntry (cp7, depInfos, []) allInfos
       (cp9, putInfos) = fieldRefBytes 0xb5 cls "infos" "[Lghcjvm/rts/Info;" cp8
       depAfterInfos = bump (-2) depMid
       (cp10, depEnd, cafItems) = emitCafs cls cp9 depAfterInfos cafs
@@ -2014,7 +2020,7 @@ emitRun cls cp methods vals = do
       entryLocals = FlowState [FObj cls, FInt, FObj fiberClass] []
       -- Arm call bytes accumulate in reverse and flatten once, so
       -- building @m@ arms is @O(m)@ instead of @O(m^2)@.
-      (cp1, armCallsRev) = foldl buildCall (cp, []) pairs
+      (cp1, armCallsRev) = foldl' buildCall (cp, []) pairs
       armCalls = reverse armCallsRev
       (cp2, strB) = ldcString "no block with this label" cp1
       (cp3, faultB) = methodRefBytes 0xb6 fiberClass "fault" "(Ljava/lang/String;)I" cp2
@@ -2075,7 +2081,7 @@ emitMethodCode tables cls cp m = do
   (states, peak) <- analyzeFlow code entry
   -- Instruction items accumulate in reverse and flatten once, so
   -- replaying @n@ ops is @O(n)@ instead of @O(n^2)@.
-  let (cp1, itemsRev) = foldl buildItem (cp, []) code
+  let (cp1, itemsRev) = foldl' buildItem (cp, []) code
       items = reverse itemsRev
   (bytes, _, itemOffs) <- layoutItems items
   let newOffsets = Map.fromList
