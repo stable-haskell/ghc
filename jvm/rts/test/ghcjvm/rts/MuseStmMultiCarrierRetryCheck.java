@@ -18,11 +18,23 @@ import java.util.concurrent.atomic.AtomicReference;
  * checks order every interleaving through one carrier or a seam hook. This
  * check is the Goal 0023 two-platform-thread evidence for the STM retry
  * block kind: real {@link Thread} carriers race a park against a commit
- * (non-last and last TVar) and a commit against a cancel. Assertions are
- * end-state and count based, so they hold in every schedule: a commit that
- * wins before park validation reports CONFLICT with no registration and no
- * wake; a park that registers first yields exactly one canonical wake; a
- * cancel raced with a commit ends READY with at most one wake posted.
+ * (non-last and last TVar) and a commit against a cancel.
+ *
+ * <p>D-028 observation-point discipline (darwin-5 job-0062): the commit's
+ * exactly-once claim ({@link TVar#collectRetryWakes}) clears the fiber watch
+ * list EAGERLY in the same {@link RtsLock} section as the claim — before the
+ * wake is posted and long before either carrier joins. By join time the fiber
+ * list is therefore always empty on the RETRY path, while {@code waitToken}
+ * (the canonical edge) and {@code blockedOn} (the canonical head TVar) stay
+ * put until the owner drain. A post-join assertion on the pre-drain fiber
+ * list can never observe the registration it names. Registration shape (both
+ * watches share the canonical first-read token) is pinned instead by the
+ * deterministic park-then-commit legs below, where no concurrent claimer
+ * exists; the two-thread races assert only end-state and counts, which hold
+ * in every schedule: a commit that wins before park validation reports
+ * CONFLICT with no registration and no wake; a park that registers first
+ * yields exactly one canonical wake; a cancel raced with a commit ends READY
+ * with at most one wake.
  *
  * <p>Source-only check (host hold: EXECUTION UNRUN). Uses only pre-existing
  * seams ({@link StmTxn}, {@link TVar}, {@link Stm}, {@link Scheduler},
@@ -118,6 +130,94 @@ public final class MuseStmMultiCarrierRetryCheck {
   }
 
   /**
+   * Deterministic registration proof for one park-then-commit schedule
+   * (positive leg of the INV-QUAL-007 triad; {@code label} is "first" for the
+   * discriminating non-last write, "last" for the waking control). With no
+   * concurrent claimer, the park registration is synchronously observable:
+   * both watches share the canonical first-read token, {@code blockedOn} is
+   * the canonical head TVar, and the commit's exactly-once claim then clears
+   * the fiber list eagerly while {@code waitToken}/{@code blockedOn} survive
+   * until the owner drain — the protocol the two-thread race below can only
+   * observe end-state. A stale refusal (non-canonical wake delivery) would
+   * leave the fiber BLOCKED after the drain, so READY plus exactly one wake
+   * proves the canonical token rode the wake.
+   */
+  private static void parkThenCommitDeterministic(String label, boolean targetIsFirst) {
+    List<String> trace = new ArrayList<>();
+    Scheduler scheduler = new Scheduler(2);
+    TVar a = Stm.newTVar(0, trace);
+    TVar b = Stm.newTVar(0, trace);
+    TVar target = targetIsFirst ? a : b;
+    Fiber waiter = scheduler.newFiber(0);
+    Fiber writer = scheduler.newFiber(1);
+    StmTxn.Outcome parkOutcome = parkAB(waiter, a, b, trace);
+    check(
+        "muse-park-" + label + "-parked",
+        parkOutcome == StmTxn.Outcome.RETRY,
+        "park=" + parkOutcome);
+    check(
+        "muse-park-" + label + "-blocked",
+        waiter.state == FiberState.BLOCKED,
+        "state=" + waiter.state);
+    Object canonical = waiter.waitToken;
+    check(
+        "muse-park-" + label + "-canonical-token",
+        canonical instanceof WaitEdge,
+        "waitToken=" + canonical);
+    boolean membersShare =
+        waiter.stmWatchTokens != null && waiter.stmWatchTokens.size() == 2;
+    if (membersShare) {
+      for (StmTxn.StmWatch watch : waiter.stmWatchTokens) {
+        if (watch.group == null || watch.group.canonical() != canonical) {
+          membersShare = false;
+          break;
+        }
+      }
+    }
+    check("muse-park-" + label + "-members-share-canonical", membersShare, "tokens="
+        + waiter.stmWatchTokens);
+    if (canonical instanceof WaitEdge edge) {
+      check(
+          "muse-park-" + label + "-canonical-first-read",
+          edge.resource == a,
+          "resource=" + edge.resource);
+    }
+    check(
+        "muse-park-" + label + "-commit",
+        commitWrite(writer, target, 1, trace) == StmTxn.Outcome.COMMITTED,
+        "commit did not win");
+    // D-028 eager claim: the fiber list is already empty before the drain,
+    // while the canonical token and the head pin survive until owner apply.
+    check(
+        "muse-park-" + label + "-claimed",
+        waiter.stmWatchTokens == null || waiter.stmWatchTokens.isEmpty(),
+        "tokens=" + waiter.stmWatchTokens);
+    check(
+        "muse-park-" + label + "-token-survives-claim",
+        waiter.waitToken == canonical,
+        "waitToken=" + waiter.waitToken);
+    check(
+        "muse-park-" + label + "-still-blocked",
+        waiter.state == FiberState.BLOCKED && waiter.blockedOn == a,
+        "state=" + waiter.state + " blockedOn=" + waiter.blockedOn);
+    scheduler.caps.get(0).drainInbox();
+    check(
+        "muse-park-" + label + "-ready",
+        waiter.state == FiberState.READY,
+        "state=" + waiter.state + " blockedOn=" + waiter.blockedOn);
+    checkClean("muse-park-" + label + "-woke", waiter);
+    check(
+        "muse-park-" + label + "-one-wake",
+        wakeCount(trace) == 1,
+        trace.toString());
+    scheduler.caps.get(0).drainInbox();
+    check(
+        "muse-park-" + label + "-no-duplicate",
+        wakeCount(trace) == 1 && waiter.state == FiberState.READY,
+        trace.toString());
+  }
+
+  /**
    * Race a park on [a, b] against a single commit of {@code target} on two
    * platform threads. {@code label} names the leg ("first" for the
    * discriminating non-last write, "last" for the waking control). Both read
@@ -208,23 +308,15 @@ public final class MuseStmMultiCarrierRetryCheck {
         "muse-race-" + label + "-blocked",
         waiter.state == FiberState.BLOCKED,
         "state=" + waiter.state);
+    // The canonical token and the head pin survive the eager claim (only the
+    // fiber watch list is cleared at commit), so they stay observable here;
+    // the shared-canonical list shape itself is pinned deterministically
+    // above (parkThenCommitDeterministic) — see the class discipline note.
     Object canonical = waiter.waitToken;
     check(
         "muse-race-" + label + "-canonical-token",
         canonical instanceof WaitEdge,
         "waitToken=" + canonical);
-    boolean membersShare =
-        waiter.stmWatchTokens != null && waiter.stmWatchTokens.size() == 2;
-    if (membersShare) {
-      for (StmTxn.StmWatch watch : waiter.stmWatchTokens) {
-        if (watch.group == null || watch.group.canonical() != canonical) {
-          membersShare = false;
-          break;
-        }
-      }
-    }
-    check("muse-race-" + label + "-members-share-canonical", membersShare, "tokens="
-        + waiter.stmWatchTokens);
     if (canonical instanceof WaitEdge edge) {
       check(
           "muse-race-" + label + "-canonical-first-read",
@@ -365,6 +457,8 @@ public final class MuseStmMultiCarrierRetryCheck {
   }
 
   public static void main(String[] args) {
+    parkThenCommitDeterministic("first", true);
+    parkThenCommitDeterministic("last", false);
     raceSingleWrite("first", true);
     raceSingleWrite("last", false);
     raceConflictAfterRead();
