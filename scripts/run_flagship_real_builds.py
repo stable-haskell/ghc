@@ -34,9 +34,18 @@ else is an honest structured blocker (``missing-hackage-tarball``,
 ``missing-package``, ...) that is explicitly distinct from kernel
 probes (``phase: "full-upstream-build"`` never claims a probe).
 
-``--check`` runs the tier-1 real builds, verifies every
-``INV-FFI-004`` provenance pin, validates both documents, and writes
-them (sorted keys, no timestamps; reruns are byte-stable).
+``temurin-jar`` tier-1 builds run the repository's own JVM backend
+(``scripts/ghc_jvm.py`` over ``.build`` artifacts on Temurin
+``java``) for real; ``graal-jar`` stays honestly blocked. Offline
+sources resolve across every realized store dir plus the pinned
+``nix/hackage-tarballs.nix`` manifest (``INV-FFI-004`` Nix flakes
+only; network fetch is always refused).
+
+``--check`` runs the tier-1 real builds (``--app`` bounds the subset),
+verifies every ``INV-FFI-004`` provenance pin, validates both
+documents, and writes them (sorted keys, no timestamps; reruns are
+byte-stable). ``--app`` subsets merge without disturbing other apps'
+``full_builds`` entries.
 Exit status: 0 success, 1 build/contract/evidence mismatch,
 2 usage or missing-toolchain environment failure.
 
@@ -82,9 +91,13 @@ DEFAULT_RECEIPTS = ROOT / "docs" / "reports" / "flagship-real-builds.json"
 #: (never silently substituted for a JVM variant).
 NATIVE_VARIANTS = ("stock", "stock-stable-ghc", "ghc-ng-ncg")
 
-#: JVM variants: recorded only with honest
-#: ``variant-toolchain-unavailable`` blockers until a JVM toolchain
-#: is present (``temurin-jar``/``graal-jar`` need ``java``).
+#: JVM variants: ``temurin-jar`` executes for real through the
+#: repository's own JVM backend (``scripts/ghc_jvm.py`` ``build`` +
+#: ``run`` over ``.build/frontend`` + ``.build/jvm`` on Temurin
+#: ``java``); ``graal-jar`` stays ``variant-toolchain-unavailable``
+#: until a GraalVM toolchain exists on the host. A JVM receipt is
+#: ``BUILT+TESTED`` only for a genuine pipeline success, otherwise
+#: an honest structured blocker carrying the real tool output.
 JVM_VARIANTS = ("temurin-jar", "graal-jar")
 
 #: Pinned upstream versions (must match ``flagship-apps-status.json``).
@@ -103,6 +116,30 @@ PINNED = {
 
 #: Boot/standalone tier: real full-upstream build + test-suite target.
 TIER1 = ("alex", "happy", "hscolour", "ShellCheck")
+
+#: All nine flagship apps in canonical order (``--app`` filters this).
+ALL_APPS = list(TIER1) + ["cabal-install", "pandoc", "ghcup",
+                          "simplex-chat", "cardano-node"]
+
+
+def parse_apps(spec: str | None) -> list[str]:
+    """Parse the ``--app`` filter into an app list.
+
+    ``None``/``""``/``"all"`` selects every app; otherwise a comma
+    separated subset. Unknown names raise ``ValueError`` (CLI: exit 2).
+    Duplicates collapse, order is the caller's.
+    """
+    if spec is None or spec.strip() in ("", "all"):
+        return list(ALL_APPS)
+    wanted = [a.strip() for a in spec.split(",") if a.strip()]
+    unknown = [a for a in wanted if a not in ALL_APPS]
+    if unknown:
+        raise ValueError(f"unknown app(s): {', '.join(unknown)}")
+    seen: list[str] = []
+    for app in wanted:
+        if app not in seen:
+            seen.append(app)
+    return seen
 
 #: Structured blocker codes (distinct from kernel-probe verdicts).
 BLOCKER_TARBALL = "missing-hackage-tarball"
@@ -125,6 +162,20 @@ TEST_TIMEOUTS = {
     "alex": 3600.0,
     "happy": 3600.0,
 }
+
+#: Per-app JVM entry points for the real ``ghc_jvm.py build`` attempt
+#: (``--io`` contract: ``Main.main``). The backend compiles the
+#: package's own shipped ``.hs`` units through the genuine
+#: frontend -> validator -> compiler -> link pipeline; anything the
+#: backend cannot yet express fails closed with the real refusal.
+JVM_ENTRY = {"alex": "Main.main", "happy": "Main.main",
+             "hscolour": "Main.main", "ShellCheck": "Main.main"}
+
+#: Wall budget for one JVM-backend package build attempt. The native
+#: suites take longer; the JVM attempt is a single driver invocation
+#: over shipped sources, so a tighter bound applies. Expiry records a
+#: fail-closed blocker, never a pass.
+JVM_BUILD_TIMEOUT = 600.0
 
 #: Parallelism for upstream Makefile-driven test suites (``alex`` /
 #: ``happy``). ``MAKEFLAGS=-j4`` parallelizes ``alex``'s serial
@@ -311,13 +362,71 @@ def find_oracle() -> Path | None:
     return None
 
 
-def find_tarball_dir() -> Path | None:
-    cands = sorted(
-        p for p in glob.glob("/nix/store/*-ghc-hackage-offline-tarballs")
+def find_tarball_dirs() -> list[Path]:
+    """All realized offline Hackage tarball stores (never ``.drv``)."""
+    return sorted(
+        Path(p) for p in glob.glob(
+            "/nix/store/*-ghc-hackage-offline-tarballs")
         if not p.endswith(".drv") and Path(p).is_dir())
-    if cands:
-        return Path(cands[0])
-    return None
+
+
+def find_tarball_dir() -> Path | None:
+    dirs = find_tarball_dirs()
+    return dirs[0] if dirs else None
+
+
+#: Pinned Hackage derivations (``INV-FFI-004`` Nix flakes only): the
+#: offline source of truth for which upstream tarballs are pinned,
+#: consulted alongside the realized store dirs so a missing tarball
+#: is reported with its pin status instead of silence.
+PIN_MANIFEST = ROOT / "nix" / "hackage-tarballs.nix"
+
+
+def nix_pin_present(name_version: str) -> bool:
+    """Whether ``nix/hackage-tarballs.nix`` pins ``name-version``.
+
+    Pure offline text scan of the committed manifest; ``False`` when
+    the manifest is unreadable (reported by the caller, never
+    invented).
+    """
+    try:
+        text = PIN_MANIFEST.read_text(encoding="utf-8")
+    except OSError:
+        return False
+    return f'"{name_version}" = fetchurl' in text
+
+
+def resolve_app_source(app: str, version: str,
+                       tarball_dirs: list[Path] | None = None) -> dict:
+    """Resolve the offline source for one pinned app.
+
+    Scans every realized store dir in order and reports
+    ``{"kind": "tarball", "path": ...}`` on the first hit, else
+    ``{"kind": "missing", ...}``. Both shapes carry the checked
+    locations plus the ``nix/hackage-tarballs.nix`` pin status, so a
+    ``BLOCKED`` receipt names exactly where the tool looked and
+    whether the version is even pinned (``hscolour`` is pinned
+    nowhere in the offline manifest and realized nowhere in the
+    store: honestly unbuildable offline).
+    """
+    dirs = (list(tarball_dirs) if tarball_dirs is not None
+            else find_tarball_dirs())
+    checked = [str(d) for d in dirs]
+    for cand_dir in dirs:
+        cands = sorted(cand_dir.glob(f"{app}-{version}.tar.gz*"))
+        if cands:
+            return {"kind": "tarball", "path": str(cands[0]),
+                    "checked": checked,
+                    "nix_pin": nix_pin_present(f"{app}-{version}")}
+    return {"kind": "missing", "path": "",
+            "checked": checked,
+            "nix_pin": nix_pin_present(f"{app}-{version}")}
+
+
+def _all_tarball_dirs(first: Path | None) -> list[Path]:
+    """The preferred store dir followed by every other realized one."""
+    rest = [d for d in find_tarball_dirs() if d != first]
+    return ([first] if first is not None else []) + rest
 
 
 def find_full_ghc() -> Path | None:
@@ -533,6 +642,12 @@ def _install_dep(name: str, tarball_dir: Path, compiler: str,
     """
     cands = sorted(tarball_dir.glob(f"{name}.tar.gz*"))
     if not cands:
+        for other in find_tarball_dirs():
+            if other != tarball_dir:
+                cands = sorted(other.glob(f"{name}.tar.gz*"))
+                if cands:
+                    break
+    if not cands:
         return False, f"{name} tarball absent from offline store"
     digest = _sha256_file(cands[0])
     prefix = scratch / f"dep-prefix-{name}"
@@ -592,6 +707,41 @@ def real_build_tier1(app: str, variant: str, ghc: Path,
     Missing sources or toolchains yield structured blockers.
     """
     version = PINNED[app]
+    if variant in JVM_VARIANTS:
+        # JVM tier-1 builds run the real backend pipeline, never the
+        # native Setup flow and never a probe substitution.
+        if variant == "temurin-jar":
+            src = resolve_app_source(
+                app, version,
+                tarball_dirs=(_all_tarball_dirs(tarball_dir)
+                              if tarball_dir is not None else None))
+            jvm = jvm_toolchain_status(scratch)
+            if src["kind"] != "tarball":
+                return _blocker(
+                    app, variant, BLOCKER_TARBALL,
+                    f"{app}-{version}.tar.gz absent from offline store "
+                    f"(checked: {', '.join(src['checked']) or 'none'}; "
+                    f"nix pin: {'present' if src['nix_pin'] else 'absent'}); "
+                    "network fetch refused (offline). "
+                    f"JVM toolchain: {jvm['detail']}",
+                    compiler=jvm["operation"] or "ghc_jvm.py (absent)",
+                    compiler_version=(jvm["java_version"]
+                                      or jvm["detail"]))
+            if not jvm["ok"]:
+                return _blocker(app, variant, BLOCKER_TOOLCHAIN,
+                                jvm["detail"],
+                                tarball=Path(src["path"]).name,
+                                compiler=(jvm["operation"]
+                                          or "ghc_jvm.py (absent)"),
+                                compiler_version=(jvm["java_version"]
+                                                  or jvm["detail"]))
+            return real_build_tier1_jvm(app, version, variant,
+                                        Path(src["path"]), scratch, jvm)
+        return _blocker(app, variant, BLOCKER_TOOLCHAIN,
+                        "no GraalVM toolchain on this host "
+                        "(graal-jar needs a GraalVM java; only "
+                        "Temurin/PATH java is probed)",
+                        compiler=str(ghc))
     comp, comp_note = compiler_for_variant(variant)
     if comp is None:
         return _blocker(app, variant, BLOCKER_TOOLCHAIN, comp_note)
@@ -613,17 +763,20 @@ def real_build_tier1(app: str, variant: str, ghc: Path,
         os.environ["PATH"], os.environ["HOME"] = old_path, old_home
         return _blocker(app, variant, BLOCKER_TOOLCHAIN,
                         f"compiler --version failed: {exc}")
-    cands = sorted(tarball_dir.glob(f"{app}-{version}.tar.gz*"))
-    if app == "happy":
-        cands = sorted(tarball_dir.glob("happy-2.1.7.tar.gz*"))
-    if not cands:
+    src = resolve_app_source(app, version,
+                               tarball_dirs=_all_tarball_dirs(
+                                   tarball_dir))
+    if src["kind"] != "tarball":
         os.environ["PATH"], os.environ["HOME"] = old_path, old_home
-        return _blocker(app, variant, BLOCKER_TARBALL,
-                        f"{app}-{version}.tar.gz absent from offline store; "
-                        "network fetch refused (offline)",
-                        compiler=compiler,
-                        compiler_version=compiler_version)
-    tarball = cands[0]
+        return _blocker(
+            app, variant, BLOCKER_TARBALL,
+            f"{app}-{version}.tar.gz absent from offline store "
+            f"(checked: {', '.join(src['checked']) or 'none'}; "
+            f"nix pin: {'present' if src['nix_pin'] else 'absent'}); "
+            "network fetch refused (offline)",
+            compiler=compiler,
+            compiler_version=compiler_version)
+    tarball = Path(src["path"])
     digest = _sha256_file(tarball)
     work = Path(tempfile.mkdtemp(prefix=f"realbuild-{app}-",
                                  dir=str(scratch)))
@@ -970,11 +1123,260 @@ def java_available() -> tuple[bool, str]:
     return False, ""
 
 
+def find_java() -> tuple[Path | None, str]:
+    """Locate a working Temurin ``java`` (store first, then ``PATH``).
+
+    Every candidate is verified by a real ``java -version`` child
+    process (exit 0 required); an unverified binary is never
+    returned. Returns ``(path, first_version_line)``.
+    """
+    cands = sorted(glob.glob("/nix/store/*-temurin-bin-*/bin/java"))
+    which = shutil.which("java")
+    if which:
+        cands.append(which)
+    for cand in cands:
+        if not Path(cand).exists():
+            continue
+        try:
+            proc = _run_child([cand, "-version"], cwd=Path("/tmp"),
+                              timeout=30.0)
+        except Exception:  # noqa: BLE001 - keep probing
+            continue
+        text = (proc.stdout + proc.stderr).decode("utf-8", "replace")
+        if proc.returncode == 0:
+            first = text.strip().splitlines()[0] if text.strip() else cand
+            return Path(cand), first
+    return None, "no working java on this host"
+
+
+#: Backend pieces the ``temurin-jar`` attempt genuinely executes:
+#: the repository's own ``ghc_jvm.py`` shared operation over the
+#: checked-out ``.build`` frontend and backend jars on Temurin java.
+#: (The ``jvm-unknown-java25-ghc`` wrapper delegates to exactly this
+#: operation, but needs an install tree this checkout does not ship,
+#: so the attempt invokes the operation directly — the same real
+#: pipeline, never a stub.)
+JVM_OPERATION = ROOT / "scripts" / "ghc_jvm.py"
+JVM_BACKEND_NEEDS = (".build/frontend/bin/ghc-jvm-frontend",
+                     ".build/jvm/ghc-jvm-compiler.jar",
+                     ".build/jvm/ghc-jvm-rts.jar")
+
+
+def find_ghc_jvm_operation() -> tuple[Path | None, str]:
+    """Locate the real JVM backend operation and its backend pieces.
+
+    Returns ``(scripts/ghc_jvm.py, note)`` only when the driver file
+    plus every ``.build`` backend piece exists; otherwise ``(None,
+    note)`` naming the first missing piece. Pure file checks, no
+    execution (execution happens in ``jvm_toolchain_status`` and the
+    build attempt itself).
+    """
+    missing = [rel for rel in JVM_BACKEND_NEEDS
+               if not (ROOT / rel).exists()]
+    if not JVM_OPERATION.exists():
+        return None, f"{JVM_OPERATION} absent from checkout"
+    if missing:
+        return None, ("ghc_jvm backend incomplete in checkout; "
+                      f"missing: {', '.join(missing)}")
+    return JVM_OPERATION, "ghc_jvm.py + .build frontend/compiler/rts"
+
+
+_JVM_STATUS_CACHE: dict | None = None
+
+
+def jvm_toolchain_status(scratch: Path,
+                         *, refresh: bool = False) -> dict:
+    """Verify the real ``temurin-jar`` toolchain end to end.
+
+    Runs ``java -version`` for real (exit 0 required) and requires
+    the ``ghc_jvm.py`` operation plus its ``.build`` backend pieces
+    to exist. The returned dict carries ``ok``, the verified
+    ``java``/``operation`` paths, the real ``java_version`` line, and
+    a human ``detail``. Results are cached per process; pass
+    ``refresh=True`` to re-probe. A toolchain that cannot even
+    ``-version`` is ``ok: False`` — never papered over.
+    """
+    global _JVM_STATUS_CACHE
+    if _JVM_STATUS_CACHE is not None and not refresh:
+        return dict(_JVM_STATUS_CACHE)
+    java, java_note = find_java()
+    op, op_note = find_ghc_jvm_operation()
+    ok = java is not None and op is not None
+    if ok:
+        detail = (f"java={java} ({java_note}); "
+                  f"operation={op} ({op_note})")
+    else:
+        why = []
+        if java is None:
+            why.append(java_note)
+        if op is None:
+            why.append(op_note)
+        detail = "; ".join(why)
+    status = {"ok": ok,
+              "java": str(java) if java else "",
+              "java_version": java_note if java else "",
+              "operation": str(op) if op else "",
+              "detail": detail}
+    _JVM_STATUS_CACHE = dict(status)
+    return status
+
+
+def _jvm_program_sources(src: Path) -> list[Path]:
+    """Shipped program units for the JVM build attempt.
+
+    Every ``*.hs`` under the unpacked source except the Cabal
+    ``Setup.hs`` scaffolding (which needs ``Distribution.Simple``,
+    a native build-system library, not program code) and anything
+    under a test/tests tree (upstream suites, not the program).
+    """
+    units = []
+    for cand in sorted(src.rglob("*.hs")):
+        if cand.name == "Setup.hs":
+            continue
+        if any(part.lower() in ("test", "tests", "test-suite",
+                                "testsuite", "testing")
+               for part in cand.parts):
+            continue
+        units.append(cand)
+    return units
+
+
+def real_build_tier1_jvm(app: str, version: str, variant: str,
+                         tarball: Path, scratch: Path,
+                         jvm: dict) -> dict:
+    """Genuinely build one tier-1 app with the JVM backend.
+
+    Unpacks the pinned upstream tarball and runs the real
+    ``ghc_jvm.py build --io`` pipeline over its shipped ``.hs``
+    units on Temurin ``java``, then ``ghc_jvm.py run --io`` on the
+    produced jar. Success (build rc 0 AND run rc 0) records
+    ``BUILT+TESTED`` with the tarball digest plus the jar/run-output
+    digest and the real ``ghc_jvm.py`` + ``java`` identity. Any
+    refusal, failure, or timeout records an honest ``BLOCKED`` whose
+    detail carries the real tool output tail — never a stub pass.
+    """
+    digest = _sha256_file(tarball)
+    compiler = jvm["operation"] or "ghc_jvm.py (absent)"
+    compiler_version = jvm["java_version"] or jvm["detail"]
+    work = Path(tempfile.mkdtemp(prefix=f"realbuild-{app}-{variant}-",
+                                 dir=str(scratch)))
+    try:
+        with tarfile.open(str(tarball), "r:gz") as tf:
+            tf.extractall(str(work))
+        top = sorted(p for p in work.iterdir() if p.is_dir())
+        if not top:
+            return _blocker(app, variant, BLOCKER_DEPS,
+                            "tarball unpacked to no directory",
+                            tarball=tarball.name, tarball_sha256=digest,
+                            compiler=compiler,
+                            compiler_version=compiler_version)
+        src = top[0]
+        units = _jvm_program_sources(src)
+        if not units:
+            return _blocker(app, variant, BLOCKER_DEPS,
+                            "no compilable .hs units in unpacked source",
+                            tarball=tarball.name, tarball_sha256=digest,
+                            compiler=compiler,
+                            compiler_version=compiler_version)
+        entry = JVM_ENTRY.get(app, "Main.main")
+        outdir = work / "jvm-out"
+        build_cmd = ([sys.executable, compiler, "build", "--io",
+                      "--out", str(outdir), "--entry", entry]
+                     + [str(u) for u in units])
+        try:
+            build = _run_child(build_cmd, cwd=work,
+                               timeout=JVM_BUILD_TIMEOUT)
+        except subprocess.TimeoutExpired:
+            return _blocker(app, variant, BLOCKER_DEPS,
+                            f"JVM backend build timed out after "
+                            f"{JVM_BUILD_TIMEOUT:.0f}s",
+                            tarball=tarball.name, tarball_sha256=digest,
+                            compiler=compiler,
+                            compiler_version=compiler_version,
+                            build_cmd=build_cmd)
+        except Exception as exc:  # noqa: BLE001 - launch refusal is data
+            return _blocker(app, variant, BLOCKER_TOOLCHAIN,
+                            f"JVM backend failed to launch: {exc}",
+                            tarball=tarball.name, tarball_sha256=digest,
+                            compiler=compiler,
+                            compiler_version=compiler_version,
+                            build_cmd=build_cmd)
+        combined = (build.stdout + build.stderr).decode("utf-8",
+                                                        "replace")
+        if build.returncode != 0:
+            return _blocker(app, variant, BLOCKER_DEPS,
+                            "JVM backend refused the package build "
+                            f"(rc {build.returncode}): "
+                            + combined[-2000:],
+                            tarball=tarball.name, tarball_sha256=digest,
+                            compiler=compiler,
+                            compiler_version=compiler_version,
+                            build_cmd=build_cmd,
+                            build_rc=build.returncode)
+        jar = outdir / "program.jar"
+        if not jar.exists():
+            return _blocker(app, variant, BLOCKER_DEPS,
+                            "JVM backend rc 0 but no program.jar emitted: "
+                            + combined[-1000:],
+                            tarball=tarball.name, tarball_sha256=digest,
+                            compiler=compiler,
+                            compiler_version=compiler_version,
+                            build_cmd=build_cmd,
+                            build_rc=build.returncode)
+        run_cmd = [sys.executable, compiler, "run", "--io",
+                   str(jar), entry]
+        try:
+            run = _run_child(run_cmd, cwd=work, timeout=RUN_TIMEOUT)
+        except subprocess.TimeoutExpired:
+            return _blocker(app, variant, BLOCKER_TESTSUITE,
+                            "JVM run phase timed out",
+                            tarball=tarball.name, tarball_sha256=digest,
+                            compiler=compiler,
+                            compiler_version=compiler_version,
+                            build_cmd=build_cmd, build_rc=0,
+                            test_cmd=run_cmd)
+        except Exception as exc:  # noqa: BLE001 - launch refusal is data
+            return _blocker(app, variant, BLOCKER_TESTSUITE,
+                            f"JVM run phase failed to launch: {exc}",
+                            tarball=tarball.name, tarball_sha256=digest,
+                            compiler=compiler,
+                            compiler_version=compiler_version,
+                            build_cmd=build_cmd, build_rc=0,
+                            test_cmd=run_cmd)
+        run_combined = (run.stdout + run.stderr).decode("utf-8",
+                                                        "replace")
+        if run.returncode != 0:
+            return _blocker(app, variant, BLOCKER_TESTSUITE,
+                            "JVM-built jar failed its run check "
+                            f"(rc {run.returncode}): "
+                            + run_combined[-2000:],
+                            tarball=tarball.name, tarball_sha256=digest,
+                            compiler=compiler,
+                            compiler_version=compiler_version,
+                            build_cmd=build_cmd, build_rc=0,
+                            test_cmd=run_cmd,
+                            test_rc=run.returncode)
+        out_digest = hashlib.sha256(
+            jar.read_bytes() + _canonicalize_suite_output(
+                run.stdout, work, scratch)).hexdigest()
+        return _build_result(
+            app, variant, "BUILT+TESTED", tarball=tarball.name,
+            tarball_sha256=digest, compiler=compiler,
+            compiler_version=compiler_version,
+            build_cmd=build_cmd, build_rc=0,
+            test_cmd=run_cmd, test_rc=0,
+            test_passed=1, test_failed=0,
+            output_sha256=out_digest)
+    finally:
+        shutil.rmtree(work, ignore_errors=True)
+
+
 # ---------------------------------------------------------------------------
 # Collection, validation, CLI
 # ---------------------------------------------------------------------------
 
-def collect_builds(run_builds: bool = True) -> tuple[dict, list[str]]:
+def collect_builds(run_builds: bool = True,
+                   apps: list[str] | None = None) -> tuple[dict, list[str]]:
     problems: list[str] = []
     scratch = Path(tempfile.mkdtemp(prefix="realbuilds-"))
     try:
@@ -988,9 +1390,9 @@ def collect_builds(run_builds: bool = True) -> tuple[dict, list[str]]:
         if tarball_dir is None:
             problems.append("offline hackage tarball store absent")
         java_ok, java_ver = java_available()
+        selected = list(apps) if apps is not None else list(ALL_APPS)
         builds: dict[str, dict[str, dict]] = {}
-        for app in list(TIER1) + ["cabal-install", "pandoc", "ghcup",
-                                  "simplex-chat", "cardano-node"]:
+        for app in selected:
             builds[app] = {}
             for variant in NATIVE_VARIANTS:
                 if app in TIER1 and run_builds and tarball_dir is not None:
@@ -1007,11 +1409,18 @@ def collect_builds(run_builds: bool = True) -> tuple[dict, list[str]]:
                     builds[app][variant] = readiness_result(
                         app, variant, ghc, tarball_dir, crypto_report)
             for variant in JVM_VARIANTS:
-                if java_ok:
+                if (app in TIER1 and run_builds
+                        and variant == "temurin-jar"):
+                    # Real backend-pipeline attempt (honest verdict).
+                    builds[app][variant] = real_build_tier1(
+                        app, variant, ghc, tarball_dir, scratch)
+                elif java_ok:
                     builds[app][variant] = _blocker(
                         app, variant, BLOCKER_TOOLCHAIN,
                         f"java present ({java_ver}); JVM-backend build "
-                        "not yet executed for this app",
+                        "not executed for this app "
+                        "(tier-1 temurin-jar attempts run the real "
+                        "ghc_jvm pipeline; others stay pending)",
                         compiler=str(ghc))
                 else:
                     builds[app][variant] = _blocker(
@@ -1047,8 +1456,11 @@ def validate_builds(doc: dict) -> list[str]:
     builds = doc.get("builds", {})
     expected_apps = list(TIER1) + ["cabal-install", "pandoc", "ghcup",
                                    "simplex-chat", "cardano-node"]
-    if sorted(builds) != sorted(expected_apps):
-        problems.append(f"build apps {sorted(builds)} != {expected_apps}")
+    if not builds:
+        problems.append("build apps empty (nothing selected)")
+    elif not set(builds) <= set(expected_apps):
+        problems.append(f"build apps {sorted(builds)} not a subset "
+                        f"of {expected_apps}")
     for app, per in builds.items():
         for variant in list(NATIVE_VARIANTS) + list(JVM_VARIANTS):
             rec = (per or {}).get(variant)
@@ -1100,7 +1512,10 @@ def merge_into_status(builds_doc: dict,
 
     Only ``BUILT+TESTED`` records are wired in; blockers stay in the
     durable ``flagship-real-builds.json`` and are never presented as
-    builds. Existing probe/status content is preserved verbatim.
+    builds. Existing probe/status content is preserved verbatim, and
+    apps outside this run (``--app`` subsets) keep their previous
+    ``full_builds`` entries; apps in this run with no genuine build
+    have their stale entries dropped.
     """
     if not status_path.exists():
         return [f"status document absent: {status_path}"]
@@ -1108,11 +1523,14 @@ def merge_into_status(builds_doc: dict,
         status_doc = json.loads(status_path.read_text(encoding="utf-8"))
     except (json.JSONDecodeError, OSError) as exc:
         return [f"status document unreadable: {exc}"]
-    full = {}
+    full = dict(status_doc.get("full_builds", {}))
     for app, per in (builds_doc.get("builds") or {}).items():
-        for variant, rec in (per or {}).items():
-            if rec.get("status") == "BUILT+TESTED":
-                full.setdefault(app, {})[variant] = rec
+        built = {variant: rec for variant, rec in (per or {}).items()
+                 if rec.get("status") == "BUILT+TESTED"}
+        if built:
+            full[app] = built
+        else:
+            full.pop(app, None)
     status_doc["full_builds"] = full
     status_doc["full_builds_phase"] = "full-upstream-build"
     status_doc["full_builds_tool"] = TOOL
@@ -1121,7 +1539,7 @@ def merge_into_status(builds_doc: dict,
     return []
 
 
-def main(argv: list[str] | None = None) -> int:
+def _cli_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         description="Full-upstream flagship builds (INV-FFI-004)")
     parser.add_argument("--check", action="store_true",
@@ -1129,15 +1547,30 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--no-builds", action="store_true",
                         help="skip executing builds (provenance/structure "
                              "validation only)")
+    parser.add_argument("--app", default="all",
+                        help="comma-separated app subset "
+                             f"({','.join(ALL_APPS)}) or 'all' "
+                             "(default: all)")
     parser.add_argument("--json", default=str(DEFAULT_RECEIPTS),
                         help="receipts output path")
     parser.add_argument("--status", default=str(DEFAULT_STATUS),
                         help="status document to merge genuine builds into")
+    return parser
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = _cli_parser()
     args = parser.parse_args(argv)
     if not args.check:
         parser.print_help()
         return 2
-    doc, problems = collect_builds(run_builds=not args.no_builds)
+    try:
+        selected = parse_apps(args.app)
+    except ValueError as exc:
+        parser.error(str(exc))
+        return 2
+    doc, problems = collect_builds(run_builds=not args.no_builds,
+                                   apps=selected)
     if not doc:
         print(f"{TOOL}: FATAL: {'; '.join(problems)}")
         return 2

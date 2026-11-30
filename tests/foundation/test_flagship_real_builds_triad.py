@@ -502,5 +502,304 @@ class TestRealBuildsRegression(unittest.TestCase):
         self.assertNotIn("GHCRTS", R.TEST_SUITE_ENV)
 
 
+class TestAppFilterAndDiscovery(unittest.TestCase):
+    """Regression legs for ``--app``, source discovery, merge safety.
+
+    Pure (temporary directories + the committed ``nix/`` manifest):
+    no toolchain or store needed.
+    """
+
+    def test_parse_apps_defaults_all(self) -> None:
+        for spec in (None, "", "all"):
+            self.assertEqual(R.parse_apps(spec), R.ALL_APPS)
+
+    def test_parse_apps_subset_dedup_order(self) -> None:
+        self.assertEqual(R.parse_apps("happy,alex,happy"),
+                         ["happy", "alex"])
+
+    def test_parse_apps_unknown_raises(self) -> None:
+        with self.assertRaises(ValueError):
+            R.parse_apps("alex,nope")
+
+    def test_cli_help_lists_app(self) -> None:
+        self.assertIn("--app", R._cli_parser().format_help())
+
+    def test_nix_pin_status(self) -> None:
+        self.assertTrue(R.nix_pin_present("alex-3.5.4.0"))
+        self.assertTrue(R.nix_pin_present("happy-2.1.7"))
+        self.assertFalse(R.nix_pin_present("hscolour-1.25"))
+        self.assertFalse(R.nix_pin_present("no-such-pkg-0.0"))
+
+    def test_resolve_scans_every_store_dir(self) -> None:
+        import tarfile
+        with tempfile.TemporaryDirectory() as tmp:
+            first = Path(tmp) / "first-store"
+            second = Path(tmp) / "second-store"
+            first.mkdir()
+            second.mkdir()
+            src = Path(tmp) / "alex-3.5.4.0"
+            src.mkdir()
+            (src / "Main.hs").write_text("module Main where\n",
+                                         encoding="utf-8")
+            tarball = second / "alex-3.5.4.0.tar.gz"
+            with tarfile.open(str(tarball), "w:gz") as tf:
+                tf.add(str(src), arcname="alex-3.5.4.0")
+            # Only the SECOND dir holds the tarball: discovery must
+            # scan past the first instead of stopping early.
+            rec = R.resolve_app_source("alex", "3.5.4.0",
+                                       tarball_dirs=[first, second])
+            self.assertEqual(rec["kind"], "tarball")
+            self.assertEqual(rec["path"], str(tarball))
+
+    def test_resolve_missing_names_checked_and_pin(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            empty = Path(tmp) / "empty-store"
+            empty.mkdir()
+            rec = R.resolve_app_source("hscolour", "1.25",
+                                       tarball_dirs=[empty])
+            self.assertEqual(rec["kind"], "missing")
+            self.assertIn(str(empty), rec["checked"])
+            self.assertFalse(rec["nix_pin"])
+
+    def test_jvm_program_sources_excludes_setup_and_tests(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            src = Path(tmp) / "pkg-1.0"
+            (src / "src").mkdir(parents=True)
+            (src / "tests").mkdir(parents=True)
+            main = src / "src" / "Main.hs"
+            main.write_text("module Main where\n", encoding="utf-8")
+            (src / "Setup.hs").write_text("import Distribution.Simple\n",
+                                          encoding="utf-8")
+            (src / "tests" / "Test.hs").write_text("module Test where\n",
+                                                   encoding="utf-8")
+            units = R._jvm_program_sources(src)
+            self.assertEqual(units, [main])
+
+    def test_stock_variant_uses_setup_capable_ghc(self) -> None:
+        """Regression: ``stock`` is the Setup-capable GHC from nix/PATH.
+
+        The pinned oracle bindir ships ``ghc`` only, so ``Setup
+        configure`` (which needs ``ghc-pkg``) cannot run under it;
+        ``stock`` must resolve to a compiler with ``ghc-pkg``
+        beside it. Fails closed when no such GHC exists.
+        """
+        comp, _note = R.compiler_for_variant("stock")
+        if comp is None:
+            self.skipTest("no Setup-capable stock GHC on this host")
+        self.assertTrue(
+            (comp.parent / "ghc-pkg").exists(),
+            msg=f"{comp} has no ghc-pkg beside it")
+
+    def test_merge_subset_preserves_other_apps(self) -> None:
+        """Regression: an ``--app`` subset never wipes other receipts.
+
+        Merging a run that only covered ``alex`` (blocked) must keep
+        a previously recorded ``happy`` genuine build and must drop
+        a stale ``alex`` entry.
+        """
+        with tempfile.TemporaryDirectory() as tmp:
+            status = Path(tmp) / "status.json"
+            old_built = R._build_result(
+                "happy", "stock", "BUILT+TESTED",
+                tarball="happy-2.1.7.tar.gz",
+                tarball_sha256="a" * 64, output_sha256="b" * 64,
+                compiler="/nix/store/x-ghc/bin/ghc")
+            stale = R._build_result(
+                "alex", "stock", "BUILT+TESTED",
+                tarball="alex-3.5.4.0.tar.gz",
+                tarball_sha256="c" * 64, output_sha256="d" * 64,
+                compiler="/nix/store/x-ghc/bin/ghc")
+            status.write_text(json.dumps(
+                {"apps": [], "full_builds": {"happy": {"stock": old_built},
+                                             "alex": {"stock": stale}}}),
+                encoding="utf-8")
+            blocked = R._blocker("alex", "stock", R.BLOCKER_DEPS, "x")
+            self.assertEqual(R.merge_into_status(
+                {"builds": {"alex": {"stock": blocked}}}, status), [])
+            merged = json.loads(status.read_text(encoding="utf-8"))
+            self.assertEqual(merged["full_builds"]["happy"]["stock"],
+                             old_built)
+            self.assertNotIn("alex", merged["full_builds"])
+
+    def test_validate_accepts_app_subset(self) -> None:
+        """Regression: ``--app`` receipts validate as a subset."""
+        rec = R._build_result(
+            "alex", "stock", "BUILT+TESTED",
+            tarball="alex-3.5.4.0.tar.gz",
+            tarball_sha256="a" * 64, output_sha256="b" * 64,
+            compiler="/nix/store/x-ghc/bin/ghc")
+        doc = {"schema": R.SCHEMA, "phase": "full-upstream-build",
+               "inv": "INV-FFI-004",
+               "builds": {"alex": {
+                   "stock": rec,
+                   "stock-stable-ghc": R._blocker(
+                       "alex", "stock-stable-ghc",
+                       R.BLOCKER_TOOLCHAIN, "x"),
+                   "ghc-ng-ncg": R._blocker(
+                       "alex", "ghc-ng-ncg", R.BLOCKER_TOOLCHAIN, "x"),
+                   "temurin-jar": R._blocker(
+                       "alex", "temurin-jar", R.BLOCKER_TOOLCHAIN, "x"),
+                   "graal-jar": R._blocker(
+                       "alex", "graal-jar", R.BLOCKER_TOOLCHAIN, "x")}},
+               "ffi_provenance": {
+                   "overlay": R.CRYPTO_OVERLAY,
+                   "realized_store_paths": {},
+                   "refuses_stock_nixpkgs_libsodium_for_cardano": True}}
+        problems = [p for p in R.validate_builds(doc)
+                    if "subset" in p or "empty" in p]
+        self.assertEqual(problems, [])
+
+    def test_validate_rejects_unknown_app(self) -> None:
+        doc = {"schema": R.SCHEMA, "phase": "full-upstream-build",
+               "inv": "INV-FFI-004",
+               "builds": {"nope": {}},
+               "ffi_provenance": {
+                   "overlay": R.CRYPTO_OVERLAY,
+                   "realized_store_paths": {},
+                   "refuses_stock_nixpkgs_libsodium_for_cardano": True}}
+        self.assertTrue(any("subset" in p for p in R.validate_builds(doc)))
+
+    def test_main_unknown_app_exits_2(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            with self.assertRaises(SystemExit) as ctx:
+                R.main(["--check", "--app", "nope",
+                        "--json", str(Path(tmp) / "r.json"),
+                        "--status", str(Path(tmp) / "s.json")])
+            self.assertEqual(ctx.exception.code, 2)
+
+    def test_graal_jar_stays_toolchain_blocked(self) -> None:
+        """Negative: ``graal-jar`` never builds (no GraalVM here)."""
+        scratch = Path(tempfile.mkdtemp(prefix="triad-graal-"))
+        try:
+            rec = R.real_build_tier1(
+                "alex", "graal-jar", Path("/nonexistent-ghc"),
+                None, scratch)  # type: ignore[arg-type]
+        finally:
+            import shutil
+            shutil.rmtree(scratch, ignore_errors=True)
+        self.assertEqual(rec["status"], "BLOCKED")
+        self.assertEqual(rec["blocker"]["code"], R.BLOCKER_TOOLCHAIN)
+        self.assertIn("GraalVM", rec["blocker"]["detail"])
+
+    def test_jvm_launch_failure_blocks_without_crash(self) -> None:
+        """Negative: an unusable backend path fails closed, no crash.
+
+        A synthesized minimal tarball plus a nonexistent operation
+        path must yield ``BLOCKED`` (real launch error in the
+        detail), never an exception and never a pass.
+        """
+        import tarfile
+        with tempfile.TemporaryDirectory() as tmp:
+            src = Path(tmp) / "alex-3.5.4.0"
+            src.mkdir()
+            (src / "Main.hs").write_text("module Main where\n",
+                                         encoding="utf-8")
+            tarball = Path(tmp) / "alex-3.5.4.0.tar.gz"
+            with tarfile.open(str(tarball), "w:gz") as tf:
+                tf.add(str(src), arcname="alex-3.5.4.0")
+            scratch = Path(tempfile.mkdtemp(prefix="triad-jvmbad-"))
+            try:
+                rec = R.real_build_tier1_jvm(
+                    "alex", "3.5.4.0", "temurin-jar", tarball,
+                    scratch, {"ok": True, "operation": "/nonexistent/"
+                              "ghc_jvm.py", "java_version": "",
+                              "java": "", "detail": "absent"})
+            finally:
+                import shutil
+                shutil.rmtree(scratch, ignore_errors=True)
+        self.assertEqual(rec["status"], "BLOCKED")
+        self.assertEqual(rec["phase"], "full-upstream-build")
+        self.assertTrue(rec["blocker"]["detail"])
+
+
+@unittest.skipUnless(_has_toolchain() and _has_offline_store(),
+                     "needs toolchain + offline hackage store")
+class TestRealBuildsJvmAndHscolour(unittest.TestCase):
+    """Live ``+``/``-`` legs for the new tier-1 coverage.
+
+    ``stock`` on ``alex``/``happy`` exercises the Setup-capable GHC
+    from nix/PATH; ``temurin-jar`` runs the real ``ghc_jvm.py``
+    backend pipeline (genuine verdict either way, never a stub);
+    ``hscolour`` stays honestly ``BLOCKED`` on both (no offline
+    tarball, no nix pin).
+    """
+
+    def _live(self, app: str, variant: str) -> dict:
+        scratch = Path(tempfile.mkdtemp(prefix="triad-jvm-"))
+        try:
+            return R.real_build_tier1(
+                app, variant, R.find_oracle(),  # type: ignore[arg-type]
+                R.find_tarball_dir(), scratch)  # type: ignore[arg-type]
+        finally:
+            import shutil
+            shutil.rmtree(scratch, ignore_errors=True)
+
+    def test_stock_alex_is_genuine_native_build(self) -> None:
+        rec = self._live("alex", "stock")
+        self.assertEqual(rec["status"], "BUILT+TESTED", msg=rec.get("blocker"))
+        self.assertTrue((Path(rec["compiler"]).parent / "ghc-pkg").exists())
+
+    def test_temurin_jar_alex_runs_real_pipeline(self) -> None:
+        """Positive-or-honest: the real backend verdict for alex.
+
+        Either the genuine pipeline built and ran the jar
+        (``BUILT+TESTED`` with SHAs + ``ghc_jvm.py`` identity) or it
+        refused with real tool output in the detail. Both are live
+        results of the real toolchain; a stub pass would fail here.
+        """
+        rec = self._live("alex", "temurin-jar")
+        self.assertEqual(rec["phase"], "full-upstream-build")
+        self.assertIn("ghc_jvm", rec["compiler"])
+        if rec["status"] == "BUILT+TESTED":
+            self.assertTrue(R._SHA_RE.match(rec["tarball_sha256"]))
+            self.assertTrue(R._SHA_RE.match(rec["output_sha256"]))
+            self.assertIsNone(rec["blocker"])
+        else:
+            self.assertEqual(rec["status"], "BLOCKED")
+            self.assertIn(rec["blocker"]["code"],
+                          (R.BLOCKER_DEPS, R.BLOCKER_TARBALL,
+                           R.BLOCKER_TOOLCHAIN, R.BLOCKER_TESTSUITE,
+                           R.BLOCKER_LINK))
+            self.assertTrue(rec["blocker"]["detail"].strip())
+
+    def test_hscolour_blocked_on_stock_and_jvm(self) -> None:
+        """Negative: ``hscolour`` is unbuildable offline, both paths.
+
+        No tarball in any realized store dir and no pin in
+        ``nix/hackage-tarballs.nix``: the receipts must stay
+        ``missing-hackage-tarball`` and name where the tool looked.
+        """
+        for variant in ("stock", "temurin-jar"):
+            with self.subTest(variant=variant):
+                rec = self._live("hscolour", variant)
+                self.assertEqual(rec["status"], "BLOCKED")
+                self.assertEqual(rec["blocker"]["code"],
+                                 R.BLOCKER_TARBALL)
+                self.assertIn("nix pin: absent",
+                              rec["blocker"]["detail"])
+
+    def test_jvm_toolchain_status_shape(self) -> None:
+        """Regression: the toolchain verdict is real evidence.
+
+        Either the toolchain verifies (paths exist on disk, version
+        line is real ``java -version`` output) or it honestly
+        reports the missing piece — never an empty claim.
+        """
+        scratch = Path(tempfile.mkdtemp(prefix="triad-jvmstat-"))
+        try:
+            status = R.jvm_toolchain_status(scratch, refresh=True)
+        finally:
+            import shutil
+            shutil.rmtree(scratch, ignore_errors=True)
+        self.assertNotIn("phase", status)
+        if status["ok"]:
+            self.assertTrue(Path(status["java"]).exists())
+            self.assertTrue(Path(status["operation"]).exists())
+            self.assertTrue(status["java_version"].strip())
+            self.assertIn("ghc_jvm", status["detail"])
+        else:
+            self.assertTrue(status["detail"].strip())
+
+
 if __name__ == "__main__":
     unittest.main()
