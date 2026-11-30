@@ -1,6 +1,6 @@
 # GHC-JVM Project Dashboard
 
-HEAD `7e729140c` - master - Generated 2026-11-30 07:54 UTC.
+HEAD `44cee54a9` - master - Generated 2026-11-30 08:53 UTC.
 
 Sibling views: `perf-dashboard.html`, `estimation-dashboard.html`, `testsuite-pixel-normal.html`, `PERF-DASHBOARD.md`, `FLAG-SPRAWL-AUDIT.md`.
 
@@ -8,13 +8,13 @@ Sibling views: `perf-dashboard.html`, `estimation-dashboard.html`, `testsuite-pi
 
 - JVM warm geomean (Temurin 25): 1.40x vs ghc -O2 (13/38 < 1.0x, 25/38 < 2.0x)
 - Upstream testsuite: 5,729/7,776 stock-passing (73.7%) on normal (-O0)
-- Ecosystem readiness: 0/71 pkgs PASS, 0/9 apps PASS (flagship 10/10 probes pass; stackage 550 cells PENDING)
+- Ecosystem readiness: 0/71 pkgs PASS, 0/9 apps PASS (flagship 10/10 probes pass; stackage 710 cells PENDING)
 - TODO: 147 / 186 (79.0% [x]); flags: 126 permanent, 260 slated for retirement
 - Fleet: 159 commits / 24h; 26 worktrees tracked
 
 ## Commit Velocity (Hourly)
 
-Last 24h: 159 commits; 7d: 1152; 14d: 1508; 28d: 2082; 56d: 5602; Since 2026-08-20: 8,137 commits; peak 203/hr at 2026-09-21T20.
+Last 24h: 159 commits; 7d: 1159; 14d: 1515; 28d: 2089; 56d: 5609; Since 2026-08-20: 8,144 commits; peak 203/hr at 2026-09-21T20.
 
 
 ## Tracks (Engine % | Prod ghc and Corpus %)
@@ -48,13 +48,13 @@ Last 24h: 159 commits; 7d: 1152; 14d: 1508; 28d: 2082; 56d: 5602; Since 2026-08-
 | Native Codegen & Image Writer Hardening (AArch64 PAC/BTI, s390x VX/TLS, PowerPC64 ELFv2, DWARFv5) | DONE | 100% | 100% | AArch64 S6-8 (PAC/BTI, SVE, chained-fixup GOT) + s390x S8-10 (VX SIMD, FMA, stack-clash, dynamic CFA) + PowerPC64 S11 (ELFv2 PLT/IFUNC/TLS) + image-writer DWARFv5/Universal Mach-O |  |
 | .pkg-cas v2 — Distributed CAS, Merkle Sync, SLSA Provenance & Trained Compression | DONE | 100% | 100% | .pkg-cas Slices 14-17 (Merkle proofs, signed tombstone GC, self-healing mirror, SLSA/in-toto provenance, trained-dict compression) + DeclSCC 1,000-module .hie cache |  |
 
-Work-breakdown audit: 5 IN_FLIGHT, 10 READY_PARALLEL, 1 DEP_GATED across 7 incomplete tracks.
+Work-breakdown audit: 5 IN_FLIGHT, 10 READY_PARALLEL, 4 DEP_GATED across 7 incomplete tracks.
 
-Capacity and priority: P0 unblockers: 0 slices (0 IN_FLIGHT, 0 READY_PARALLEL); class L 0, M 8, H 1, X 7; ~1010 min total (H/X serialized on build lock).
+Capacity and priority: P0 unblockers: 0 slices (0 IN_FLIGHT, 0 READY_PARALLEL); class L 0, M 8, H 1, X 10; ~1790 min total (H/X serialized on build lock).
 
 - testsuite-pixel: P1 - 1 slices [M 30m]
 - mstg-multibackend: P1 - 1 slices [M 30m]
-- stackage-conformance: P2 - 1 slices [X 90m]
+- stackage-conformance: P2 - 4 slices [X 90m, X 180m, X 240m, X 360m]
 - flagship-apps: P1 - 9 slices [M 45m, M 45m, M 35m, X 60m, X 90m, X 90m, X 60m, X 120m, X 120m]
 - release-distribution: P2 - 1 slices [M 60m]
 - dependent-haskell: P2 - 0 slices [complete]
@@ -115,6 +115,13 @@ Capacity and priority: P0 unblockers: 0 slices (0 IN_FLIGHT, 0 READY_PARALLEL); 
 
 ## Recent master Landings
 
+- `44cee54a9` 2026-11-30 17:49 [PIXEL] fix(pixel-adapter): forward default TEST_HC_OPTS, dump/include/c-src flags; guarantee junit/summary outputs
+- `aeb2d20c5` 2026-11-30 17:24 [GEN] toolchain-liblink-alpha1: declarative c-compiler load-bearing + native legacy refusal
+- `4ba5e1611` 2026-11-30 17:26 [STACKAGE] fix(stackage): SHA-256 pin remaining 11 L0 sdists in nix/stackage-914-snapshot.nix (71/71 L0 pinned, 0 MISSING_SDIST)
+- `7f2fbcb8d` 2026-11-30 17:08 [GEN] toolchain-liblink-alpha1: native driver-link wiring in check-alpha1-toolchain
+- `24c962c35` 2026-11-30 17:08 [GEN] Suite35-next: directly self-recursive lambda-lifting plus triad
+- `b3f2bde98` 2026-11-30 16:54 [GEN] feat(release-distribution): end-to-end smoke-install verification harness + receipt
+- `5722a0c0c` 2026-11-30 16:55 [STACKAGE] feat(stackage): 4-layer (L0-L3) differential smoke-test model, compile telemetry & cabal test parity (Lane 92)
 - `7e729140c` 2026-11-30 16:52 [GEN] dashboard(queue): single-line truncated job titles with hover tooltip, nowrap host/status/wait, drop cryptic RC n/a
 - `7bfd375c6` 2026-11-30 16:49 [GEN] toolchain-liblink-alpha1: native zero-Python toolchain driver (alpha1-toolchain)
 - `a47f88b48` 2026-11-30 16:48 [GEN] test(quotas): isolate LKG_PATH in negative tests & align Antigravity label/windows
@@ -144,13 +151,6 @@ Capacity and priority: P0 unblockers: 0 slices (0 IN_FLIGHT, 0 READY_PARALLEL); 
 - `1322af3cf` 2026-11-30 15:00 [GEN] buildqueue: run remote presets inside nix develop --offline (lane 89)
 - `eef22fac4` 2026-11-30 14:58 [GEN] controller-mcp: strip markdown asterisks and backticks in _norm_title_for_match and set s390x NCG milestone to alpha.1
 - `4eda9ff86` 2026-11-30 13:44 [RTS] fix(compiler,test): repair darwin-5 job-0069 CatchStmEmitCheck + CcsCheck
-- `ddc73b0a7` 2026-11-30 14:21 [PERF] rem-p2-perf-sub2x: fused single-walk BigNat probe + hoisted limb views
-- `e14d307cb` 2026-11-30 14:27 [GEN] small-alg-int-dispatch: general int-tag switch for defaulted two-way constructor dispatch + triad
-- `fced92c85` 2026-11-30 14:30 [MULTIBACKEND] reports: re-render stackage, flagship, and project dashboards for 10 canonical variants (WasmGC + CLR .NET 10)
-- `51f22a052` 2026-11-30 14:29 [MULTIBACKEND] variants: Lane 88 add ghc-ng-wasmgc (WasmGC) and ghc-ng-clr (CLR .NET 10) to canonical 10-variant registry
-- `035b53ec3` 2026-11-30 14:02 [CONSOLIDATION] module-envelope: remove redundant Data.List.foldl' import (-Werror)
-- `258bc974b` 2026-11-30 14:01 [GEN] flagship-dashboard: separate 0/72 full target PASS builds from 10/10 synthetic probes in KPI strip (INV-TEST-005)
-- `3f064346d` 2026-11-30 13:57 [GEN] controller-mcp: normalize markdown links and trailing ellipsis when matching TODO titles in _find_item
 
 ## Dependency Graph
 
@@ -219,35 +219,45 @@ flowchart LR
     classDef doneC fill:#dcfce7,stroke:#16a34a,color:#166534
     classDef workC fill:#fef3c7,stroke:#d97706,color:#92400e
     class cas-declscc ccs-profiling pure-th zero-io-pkg-cas ghcd-daemon qual-consolidation jvm-performance flagship-probes done-core-jvm-rts done-resumable-irs done-llvm-bitcode-got done-direct-native-images done-artifact-abi done-host-vm-ffi done-perf-provenance-auditor done-transcript-archiver ncg-image-writer-depth pkgcas-v2-distributed doneC
-    class ccs-profiling closed-loop-remediation jvm-performance mstg-multibackend stackage-conformance testsuite-pixel workC
+    class ccs-profiling closed-loop-remediation flagship-apps jvm-performance mstg-multibackend qual-consolidation stackage-conformance testsuite-pixel workC
 ```
 
 
 ## Estimated Timeline (Gantt)
 
-Est. makespan: 3.4h (done ~2026-11-30 11:15 UTC); total work: 9.3h; effective parallelism: 2.8x; model: 6 Local L/M, 1 Build Lock, 2 Remote -j8.
+Est. makespan: 9.5h (done ~2026-11-30 18:21 UTC); total work: 15.7h; effective parallelism: 1.6x; model: 6 Local L/M, 1 Build Lock, 2 Remote -j8.
 
-Estimate calibration: 0.70x median actual/est over 217 samples (MAE 21.2m); calibrated ETA ~2.3h.
+Estimate calibration: 0.70x median actual/est over 217 samples (MAE 21.2m); calibrated ETA ~6.6h.
 
 - toolchain-liblink-alpha1/alpha1-stable-ghc-ng-cutover: +0h00m -> +0h37m on BuildLock-1 [P1 H 37m (raw 60m · H 0.62x)]
-- mstg-multibackend/mb-dotnet: -1h40m -> +0h05m on Local-1 [P1 M 20m (raw 30m · M 0.67x)]
+- mstg-multibackend/mb-dotnet: -0h40m -> +0h05m on Local-1 [P1 M 20m (raw 30m · M 0.67x)]
 - testsuite-pixel/pixel-triage: +0h00m -> +0h20m on Local-2 [P1 M 20m (raw 30m · M 0.67x)]
 - closed-loop-remediation/rem-p2-perf-sub2x: +0h00m -> +0h27m on Local-3 [P2 M 27m (raw 40m · M 0.67x)]
 - closed-loop-remediation/rem-p3-pixel-clusters: +0h00m -> +0h23m on Local-4 [P2 M 23m (raw 35m · M 0.67x)]
 - flagship-apps/flagship:alex: +0h00m -> +0h30m on Local-5 [P1 M 30m (raw 45m · M 0.67x)]
 - flagship-apps/flagship:happy: +0h00m -> +0h30m on Local-6 [P1 M 30m (raw 45m · M 0.67x)]
-- stackage-conformance/stackage-w6-full-diff: +0h00m -> +0h44m on Remote-1 [P2 X 44m (raw 90m · X 0.49x)]
-- flagship-apps/flagship:cardano-node: +0h00m -> +0h59m on Remote-2 [P1 X 59m (raw 120m · X 0.49x)] [critical]
+- stackage-conformance/stackage-l0-core-71: +0h00m -> +0h44m on Remote-1 [P2 X 44m (raw 90m · X 0.49x)] [critical]
+- flagship-apps/flagship:cardano-node: +0h00m -> +0h59m on Remote-2 [P1 X 59m (raw 120m · X 0.49x)]
 - flagship-apps/flagship:hscolour: +0h20m -> +0h43m on Local-1 [P1 M 23m (raw 35m · M 0.67x)]
-- flagship-apps/flagship:simplex-chat: +0h44m -> +1h43m on Remote-1 [P1 X 59m (raw 120m · X 0.49x)] [critical]
+- flagship-apps/flagship:simplex-chat: +0h44m -> +1h43m on Remote-1 [P1 X 59m (raw 120m · X 0.49x)]
 - flagship-apps/flagship:cabal-install: +0h59m -> +1h43m on Remote-2 [P1 X 44m (raw 90m · X 0.49x)]
 - flagship-apps/flagship:pandoc: +1h43m -> +2h27m on Remote-1 [P1 X 44m (raw 90m · X 0.49x)]
 - flagship-apps/flagship:ShellCheck: +1h43m -> +2h12m on Remote-2 [P1 X 29m (raw 60m · X 0.49x)]
 - flagship-apps/flagship:ghcup: +2h12m -> +2h41m on Remote-2 [P1 X 29m (raw 60m · X 0.49x)]
-- release-distribution/dist-live-signed-release-cut: +2h41m -> +3h21m on Local-1 [P2 M 40m (raw 60m · M 0.67x)] [critical]
+- stackage-conformance/stackage-l1-app-closure-300: +2h27m -> +3h55m on Remote-1 [P2 X 88m (raw 180m · X 0.49x)] [critical]
+- stackage-conformance/stackage-l2-midtier-1000: +3h55m -> +5h52m on Remote-1 [P2 X 117m (raw 240m · X 0.49x)] [critical]
+- stackage-conformance/stackage-l3-full-3500: +5h52m -> +8h48m on Remote-1 [P2 X 176m (raw 360m · X 0.49x)] [critical]
+- release-distribution/dist-live-signed-release-cut: +8h48m -> +9h28m on Local-1 [P2 M 40m (raw 60m · M 0.67x)] [critical]
 
 ## Recent master Landings
 
+- `44cee54a9` 2026-11-30 17:49 [PIXEL] fix(pixel-adapter): forward default TEST_HC_OPTS, dump/include/c-src flags; guarantee junit/summary outputs
+- `aeb2d20c5` 2026-11-30 17:24 [GEN] toolchain-liblink-alpha1: declarative c-compiler load-bearing + native legacy refusal
+- `4ba5e1611` 2026-11-30 17:26 [STACKAGE] fix(stackage): SHA-256 pin remaining 11 L0 sdists in nix/stackage-914-snapshot.nix (71/71 L0 pinned, 0 MISSING_SDIST)
+- `7f2fbcb8d` 2026-11-30 17:08 [GEN] toolchain-liblink-alpha1: native driver-link wiring in check-alpha1-toolchain
+- `24c962c35` 2026-11-30 17:08 [GEN] Suite35-next: directly self-recursive lambda-lifting plus triad
+- `b3f2bde98` 2026-11-30 16:54 [GEN] feat(release-distribution): end-to-end smoke-install verification harness + receipt
+- `5722a0c0c` 2026-11-30 16:55 [STACKAGE] feat(stackage): 4-layer (L0-L3) differential smoke-test model, compile telemetry & cabal test parity (Lane 92)
 - `7e729140c` 2026-11-30 16:52 [GEN] dashboard(queue): single-line truncated job titles with hover tooltip, nowrap host/status/wait, drop cryptic RC n/a
 - `7bfd375c6` 2026-11-30 16:49 [GEN] toolchain-liblink-alpha1: native zero-Python toolchain driver (alpha1-toolchain)
 - `a47f88b48` 2026-11-30 16:48 [GEN] test(quotas): isolate LKG_PATH in negative tests & align Antigravity label/windows
@@ -277,23 +287,17 @@ Estimate calibration: 0.70x median actual/est over 217 samples (MAE 21.2m); cali
 - `1322af3cf` 2026-11-30 15:00 [GEN] buildqueue: run remote presets inside nix develop --offline (lane 89)
 - `eef22fac4` 2026-11-30 14:58 [GEN] controller-mcp: strip markdown asterisks and backticks in _norm_title_for_match and set s390x NCG milestone to alpha.1
 - `4eda9ff86` 2026-11-30 13:44 [RTS] fix(compiler,test): repair darwin-5 job-0069 CatchStmEmitCheck + CcsCheck
-- `ddc73b0a7` 2026-11-30 14:21 [PERF] rem-p2-perf-sub2x: fused single-walk BigNat probe + hoisted limb views
-- `e14d307cb` 2026-11-30 14:27 [GEN] small-alg-int-dispatch: general int-tag switch for defaulted two-way constructor dispatch + triad
-- `fced92c85` 2026-11-30 14:30 [MULTIBACKEND] reports: re-render stackage, flagship, and project dashboards for 10 canonical variants (WasmGC + CLR .NET 10)
-- `51f22a052` 2026-11-30 14:29 [MULTIBACKEND] variants: Lane 88 add ghc-ng-wasmgc (WasmGC) and ghc-ng-clr (CLR .NET 10) to canonical 10-variant registry
-- `035b53ec3` 2026-11-30 14:02 [CONSOLIDATION] module-envelope: remove redundant Data.List.foldl' import (-Werror)
-- `258bc974b` 2026-11-30 14:01 [GEN] flagship-dashboard: separate 0/72 full target PASS builds from 10/10 synthetic probes in KPI strip (INV-TEST-005)
-- `3f064346d` 2026-11-30 13:57 [GEN] controller-mcp: normalize markdown links and trailing ellipsis when matching TODO titles in _find_item
 
 ## Remote Hosts
 
 - aarch64-darwin-1.lan: idle - reachable, queue idle
-- aarch64-darwin-3.lan: idle - reachable, queue idle
-- aarch64-darwin-4.lan: active - scripts/run_native_vs_jvm_bench.py --tier all --mode warm --opt O1 --jvm both --compiler all --native-ghc /nix/store/yvg
-- aarch64-darwin-5.lan: idle - reachable, queue idle
+- aarch64-darwin-3.lan: active - scripts/run_native_vs_jvm_bench.py --tier 1,2,3 --mode warm --opt O1 --jvm graal --compiler all --native-ghc /nix/store/
+- aarch64-darwin-4.lan: idle - reachable, queue idle
+- aarch64-darwin-5.lan: active - -m unittest tests/e2e/test_execution.py
 
 ## Remote Build Queue
 
-Running 1, queued 0, done 6, failed 14, cancelled 0.
-- job-0089: [P0] d4-w92a-warm-all-post-afcca3bcb on aarch64-darwin-4.lan: running
+Running 2, queued 0, done 9, failed 11, cancelled 0.
+- job-0107: [P1] d3-w92l-graal-warm-t123 on aarch64-darwin-3.lan: running
+- job-0111: [P1] d5-w93b-py-bench-and-e2e-sweep on aarch64-darwin-5.lan: running
 

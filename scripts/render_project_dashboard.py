@@ -4629,8 +4629,10 @@ def collect_past_work_items(records: list[dict] | None,
 # the Local lanes). Dashboard-only refresh commits are excluded, and every
 # fallback tooltip carries "(from git log; uncalibrated)".
 _GITLOG_FALLBACK_SUBJECT_RE = re.compile(
-    r"Batch \d+ Slot \w+|Slot \d+|Lane \d+")
-_GITLOG_FALLBACK_SKIP_RE = re.compile(r"refresh", re.IGNORECASE)
+    r"Batch \d+ Slot \w+|Slot \d+|Lane \d+|"
+    r"^(?:feat|fix|perf|refactor|test|dashboard)\(|"
+    r"^(?:toolchain-|Suite35|W\d+|Wave \d+|cockpit-|variants:|stackage|flagship)")
+_GITLOG_FALLBACK_SKIP_RE = re.compile(r"refresh|re-render", re.IGNORECASE)
 _GITLOG_FALLBACK_WINDOW_MIN = 15
 _GITLOG_FALLBACK_MAX_BARS = 40
 

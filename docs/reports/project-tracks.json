@@ -506,12 +506,36 @@
       ],
       "missing_to_100": [
         {
-          "id": "stackage-w6-full-diff",
-          "title": "Wave 6 Stackage 9.14 differential package test-suite run",
+          "id": "stackage-l0-core-71",
+          "title": "Stackage L0 (71 core pkgs): compile wall/CPU/RSS + differential cabal test across 10 variants",
           "state": "IN_FLIGHT",
           "resource_class": "X",
           "est_min": 90,
           "dep": "stackage-w5b-aeson-net"
+        },
+        {
+          "id": "stackage-l1-app-closure-300",
+          "title": "Stackage L1 (~300 flagship app-closure pkgs): SHA-256 pin + sharded compile & diff test sweep",
+          "state": "DEP_GATED",
+          "resource_class": "X",
+          "est_min": 180,
+          "dep": "stackage-l0-core-71"
+        },
+        {
+          "id": "stackage-l2-midtier-1000",
+          "title": "Stackage L2 (~1,000 mid-tier pkgs): sharded differential build & cabal test sweep",
+          "state": "DEP_GATED",
+          "resource_class": "X",
+          "est_min": 240,
+          "dep": "stackage-l1-app-closure-300"
+        },
+        {
+          "id": "stackage-l3-full-3500",
+          "title": "Stackage L3 (Full 3,652-pkg Nightly 9.14): massive differential smoke test",
+          "state": "DEP_GATED",
+          "resource_class": "X",
+          "est_min": 360,
+          "dep": "stackage-l2-midtier-1000"
         }
       ],
       "prod_pct": 98,

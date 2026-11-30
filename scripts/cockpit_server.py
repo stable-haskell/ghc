@@ -437,7 +437,8 @@ def probe_remotes(state: CockpitState) -> None:
             _rca_w.sweep(state.repo)
         except Exception:
             pass
-    _watchdog_check_running_jobs(state)
+    if getattr(state, "dispatch_queue", False):
+        _watchdog_check_running_jobs(state)
 
 
 def _watchdog_check_running_jobs(state: CockpitState) -> None:
@@ -480,10 +481,15 @@ def _watchdog_check_running_jobs(state: CockpitState) -> None:
                                          feedback_pane_default()))
             else:
                 state.watchdog_idle_ticks.pop(jid, None)
-            if elapsed > 7200.0 and jid not in state.watchdog_alerted:
+            try:
+                job_to_s = float(job.get("timeout_s") or 0)
+            except (TypeError, ValueError):
+                job_to_s = 0.0
+            limit_s = max(7200.0, job_to_s * 0.90)
+            if elapsed > limit_s and jid not in state.watchdog_alerted:
                 state.watchdog_alerted.add(jid)
                 msg = (f"[STUCK JOB WATCHDOG | {jid} | {host}] "
-                       f"Running for {int(elapsed // 60)}m (>120m) — "
+                       f"Running for {int(elapsed // 60)}m (>{int(limit_s // 60)}m) — "
                        f"label={job.get('label', '')}. Check if stalled.")
                 if not getattr(state, "no_tmux_feedback", False):
                     send_feedback_to_tmux(
