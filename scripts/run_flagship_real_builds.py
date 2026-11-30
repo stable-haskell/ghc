@@ -336,6 +336,69 @@ def ghc_pkg_for_compiler(compiler: str | Path) -> Path | None:
     return versioned[0] if versioned else None
 
 
+def _is_store_exe(cand: Path) -> bool:
+    """True when *cand* is an executable file under ``/nix/store``."""
+    try:
+        return (cand.is_file() and os.access(cand, os.X_OK)
+                and str(cand.resolve()).startswith("/nix/store/"))
+    except OSError:
+        return False
+
+
+def find_unlit() -> Path | None:
+    """Locate a real store-pinned ``unlit`` literate preprocessor.
+
+    Search order: ``unlit`` beside the pinned oracle ``ghc``, then
+    a bounded scan of the store root above the oracle
+    (``<root>/<sub>/bin/unlit`` over sorted immediate
+    subdirectories -- the same general rule the frontend itself
+    applies in ``frontend/app/Main.hs`` Note [Literate preprocessing
+    finds unlit], without naming any layout), then ``unlit`` beside
+    the Setup-capable full GHC. Only ``/nix/store`` executables
+    qualify (``INV-FFI-004``: no silent host ``unlit``, mirroring
+    ``run_flagship_tools_real.py``); ``None`` when nothing resolves
+    (the caller then passes no ``-pgmL`` and GHC fails closed with
+    its standard diagnostic, never a guessed preprocessor).
+    """
+    oracle = find_oracle()
+    if oracle is not None:
+        cand = oracle.parent / "unlit"
+        if _is_store_exe(cand):
+            return cand
+        root = oracle.parent.parent
+        try:
+            subs = sorted(p for p in root.iterdir() if p.is_dir())
+        except OSError:
+            subs = []
+        for sub in subs:
+            cand = sub / "bin" / "unlit"
+            if _is_store_exe(cand):
+                return cand
+    full = find_full_ghc()
+    if full is not None:
+        cand = full.parent / "unlit"
+        if _is_store_exe(cand):
+            return cand
+    return None
+
+
+def jvm_pgm_args(units: list[Path], unlit: Path | None) -> list[str]:
+    """``-pgmL`` argv for one JVM-backend build (general, no app names).
+
+    Literate units (``.lhs``) need the real literate preprocessor
+    named explicitly: the pinned oracle's ``lib/settings`` points at
+    ``$topdir/../bin/unlit``, which its split-output derivation does
+    not ship. Returns ``["-pgmL", str(unlit)]`` exactly when the unit
+    closure holds a literate source AND a real ``unlit`` resolved;
+    otherwise ``[]`` (no literate units, or no discoverable
+    ``unlit``: no ``-pgmL`` is passed and GHC fails closed with its
+    standard diagnostic, never a guessed preprocessor).
+    """
+    if unlit is not None and any(u.suffix == ".lhs" for u in units):
+        return ["-pgmL", str(unlit)]
+    return []
+
+
 def setup_configure_argv(compiler: str, prefix: Path) -> list[str]:
     """The general ``./Setup configure`` argv for one compiler.
 
@@ -363,7 +426,9 @@ def setup_configure_argv(compiler: str, prefix: Path) -> list[str]:
 # package's own shipped units through the real ``ghc_jvm.py`` pipeline,
 # so it needs the same per-component flags a native ``./Setup build``
 # applies: ``default-language`` (as ``-X<Lang>``),
-# ``default-extensions`` / ``other-extensions`` (as ``-X...``),
+# ``default-extensions`` (as ``-X...``; ``other-extensions`` is never
+# forwarded globally -- those live in per-file ``LANGUAGE`` pragmas,
+# exactly like ``Distribution.Simple``),
 # forwardable ``ghc-options`` tokens, ``cpp-options`` ``-D``/``-U``
 # tokens, ``include-dirs`` (as ``-I...``), and the component unit
 # closure (``hs-source-dirs`` + ``main-is`` + ``other-modules`` +
@@ -504,12 +569,22 @@ def cabal_component_flags(
 
     Returns ``(flags, refused)``: ``default-language`` becomes a
     single ``-X<Lang>`` (unknown spellings land in ``refused``),
-    ``default-extensions`` / ``other-extensions`` / ``extensions``
+    ``default-extensions`` and the deprecated ``extensions`` alias
     become ``-X...`` (malformed names land in ``refused``), and
     ``ghc-options`` tokens ride only when they match the forwardable
     shapes (``-X``/``-f``/``-W``/``-d``/``-O``/``-rtsopts``/joined
     ``-D``/``-U``/``-I``/``-i``); anything else is refused, never
     silently dropped.
+
+    ``other-extensions`` is deliberately NOT forwarded: per the Cabal
+    specification it names extensions some modules enable through
+    their own per-file ``LANGUAGE`` pragmas (``Distribution.Simple``
+    passes only ``default-extensions`` as global ``-X`` flags).
+    Forwarding it globally miscompiles pragma-less modules: ``alex``
+    lists ``OverloadedLists`` there while only ``CharSet``/``UTF8``
+    opt in, so a global ``-XOverloadedLists`` rejects ``Main.hs``
+    list literals with ``GHC-83865`` ambiguity errors that the real
+    ``./Setup build`` never reports.
     """
     flags: list[str] = []
     refused: list[str] = []
@@ -518,7 +593,7 @@ def cabal_component_flags(
             flags.append("-X" + lang)
         else:
             refused.append(lang)
-    for key in ("default-extensions", "other-extensions", "extensions"):
+    for key in ("default-extensions", "extensions"):
         for ext in split_cabal_list(fields.get(key, "")):
             if _EXTENSION_RE.match(ext):
                 flags.append("-X" + ext)
@@ -631,8 +706,15 @@ def synthesize_paths_module(package_name: str, version: str) -> str:
 
 
 def units_importing(units: list[Path], module: str) -> list[Path]:
-    """Units whose text has a real ``import <module>`` line."""
-    pat = re.compile(r"^\s*import\s+(?:qualified\s+)?"
+    """Units whose text has a real ``import <module>`` line.
+
+    Literate (``.lhs``) bird-track lines (``> import ...``) count:
+    the code a literate preprocessor feeds GHC is the de-birded
+    text, so a ``Paths_<pkg>`` import behind ``> `` still needs the
+    synthesized autogen stub. LaTeX-style ``\\begin{code}`` blocks
+    need no special case (their imports are already plain lines).
+    """
+    pat = re.compile(r"^\s*(?:>\s*)?import\s+(?:qualified\s+)?"
                      + re.escape(module) + r"\b", re.M)
     found = []
     for unit in units:
@@ -810,19 +892,132 @@ def find_full_ghc() -> Path | None:
     return None
 
 
+#: Process-lifetime toolchain caches: the store scans plus
+#: ``--version`` probes cost seconds each, and the realized host
+#: toolchains cannot change under a single harness run.
+_STABLE_GHC_CACHE: list[Path | None] | None = None
+_GHC_NG_CACHE: list[Path | None] | None = None
+
+
+def find_stable_ghc() -> Path | None:
+    """Locate a Setup-capable Stable-Haskell-family GHC 9.14.
+
+    The ``stock-stable-ghc`` variant is the ``stable-haskell/ghc``
+    ``stable-ghc-9.14`` branch built as a native compiler; it must
+    ship ``ghc-pkg`` (``./Setup configure`` requires it) and report
+    the Stable Haskell Edition identity. Candidates cover realized
+    nix store bindirs first (immutable), then user-local ``ghcup``
+    bindirs, then ``PATH``; each needs ``ghc-pkg`` beside it and a
+    real ``ghc --version`` naming ``9.14`` plus ``Stable Haskell
+    Edition`` (a path name alone never qualifies a toolchain).
+    ``None`` when no candidate qualifies. The result is cached for
+    the process lifetime (see ``_STABLE_GHC_CACHE``).
+    """
+    global _STABLE_GHC_CACHE
+    if _STABLE_GHC_CACHE is not None:
+        return _STABLE_GHC_CACHE[0]
+    cands = sorted(glob.glob("/nix/store/*-ghc-*/bin/ghc"))
+    cands += sorted(glob.glob(
+        os.path.expanduser("~/.ghcup/ghc/*/bin/ghc")))
+    which = shutil.which("ghc")
+    if which:
+        cands.append(which)
+    seen: set[str] = set()
+    for cand in cands:
+        if cand in seen:
+            continue
+        seen.add(cand)
+        comp = Path(cand)
+        if not comp.is_file():
+            continue
+        if ghc_pkg_for_compiler(comp) is None:
+            continue
+        try:
+            proc = _run_child([cand, "--version"], cwd=Path("/tmp"),
+                              timeout=30.0)
+        except Exception:  # noqa: BLE001 - keep probing
+            continue
+        if proc.returncode != 0:
+            continue
+        text = (proc.stdout + proc.stderr).decode("utf-8", "replace")
+        if "9.14" in text and "Stable Haskell Edition" in text:
+            _STABLE_GHC_CACHE = [comp]
+            return comp
+    _STABLE_GHC_CACHE = [None]
+    return None
+
+
+def find_ghc_ng() -> Path | None:
+    """Locate a realized ``ghc-ng`` NCG toolchain (general probe).
+
+    Candidates are realized nix store ``*ghc-ng*`` bindirs plus a
+    ``ghc-ng`` on ``PATH``; each needs ``ghc-pkg`` beside it and a
+    successful ``--version`` run (the exact version string is
+    recorded verbatim in the receipt, never asserted here).
+    ``None`` on this host: no ``ghc-ng`` toolchain is realized, so
+    the variant records an honest ``variant-toolchain-unavailable``
+    blocker instead of borrowing another variant's compiler. The
+    result is cached for the process lifetime (see ``_GHC_NG_CACHE``).
+    """
+    global _GHC_NG_CACHE
+    if _GHC_NG_CACHE is not None:
+        return _GHC_NG_CACHE[0]
+    cands = sorted(glob.glob("/nix/store/*ghc-ng*/bin/ghc"))
+    which = shutil.which("ghc-ng")
+    if which:
+        cands.append(which)
+    seen: set[str] = set()
+    for cand in cands:
+        if cand in seen:
+            continue
+        seen.add(cand)
+        comp = Path(cand)
+        if not comp.is_file():
+            continue
+        if ghc_pkg_for_compiler(comp) is None:
+            continue
+        try:
+            proc = _run_child([cand, "--version"], cwd=Path("/tmp"),
+                              timeout=30.0)
+        except Exception:  # noqa: BLE001 - keep probing
+            continue
+        if proc.returncode == 0:
+            _GHC_NG_CACHE = [comp]
+            return comp
+    _GHC_NG_CACHE = [None]
+    return None
+
+
 def compiler_for_variant(variant: str) -> tuple[Path | None, str]:
     """Return ``(compiler, note)`` for a native variant.
 
     ``stock`` uses the Setup-capable stock GHC; ``stock-stable-ghc``
-    and ``ghc-ng-ncg`` use the pinned oracle (which genuinely
-    compiles single-module probes but cannot run ``Setup configure``
-    — recorded as an honest blocker, never silently substituted).
+    uses a Setup-capable Stable-Haskell-family GHC when one is
+    realized on the host; ``ghc-ng-ncg`` uses a realized ``ghc-ng``
+    toolchain when one exists. A variant with no Setup-capable
+    toolchain returns ``None`` (the caller records an honest
+    ``variant-toolchain-unavailable`` blocker) -- never the pinned
+    oracle borrowed under another variant's name.
     """
     if variant == "stock":
         full = find_full_ghc()
         if full is not None:
             return full, "stock GHC 9.14.1 with ghc-pkg (Setup-capable)"
         return None, "no Setup-capable stock GHC on this host"
+    if variant == "stock-stable-ghc":
+        stable = find_stable_ghc()
+        if stable is not None:
+            return (stable, "Stable Haskell GHC 9.14 with ghc-pkg "
+                    "(Setup-capable)")
+        return None, ("no Setup-capable Stable-Haskell GHC on this host "
+                      "(realized nix bindirs, ~/.ghcup bindirs, and PATH "
+                      "probed; ghc-pkg beside the compiler required)")
+    if variant == "ghc-ng-ncg":
+        ng = find_ghc_ng()
+        if ng is not None:
+            return ng, "ghc-ng NCG toolchain with ghc-pkg (Setup-capable)"
+        return None, ("no realized ghc-ng NCG toolchain on this host "
+                      "(nix store *ghc-ng* bindirs and PATH probed)")
     oracle = find_oracle()
     if oracle is None:
         return None, "no pinned oracle GHC on this host"
@@ -1616,6 +1811,32 @@ def _jvm_program_sources(src: Path) -> list[Path]:
     return units
 
 
+def _jvm_child_env(jvm: dict) -> dict[str, str]:
+    """Environment for the ``ghc_jvm.py`` backend children.
+
+    The harness verified exactly one ``java``
+    (``jvm_toolchain_status``: real ``-version``, exit 0 required);
+    the backend driver resolves its JVM as ``$JAVA_HOME/bin/java``
+    else ``java`` on ``PATH`` (``ghc_jvm.java``), so both are pinned
+    to the verified JDK here. Otherwise an ambient ``java`` (e.g.
+    the macOS ``/usr/bin/java`` stub) silently substitutes for the
+    Temurin runtime the receipt's ``compiler_version`` names --
+    observed as ``Unable to locate a Java Runtime`` in the compiler
+    step. ``JAVA_HOME`` plus a leading ``PATH`` bindir, exactly like
+    the suite ``PATH`` repair in ``_suite_env_for_test``.
+    """
+    env: dict[str, str] = {}
+    java = jvm.get("java", "")
+    if java:
+        java_path = Path(java)
+        env["JAVA_HOME"] = str(java_path.parent.parent
+                               if java_path.parent.name == "bin"
+                               else java_path.parent)
+        env["PATH"] = (str(java_path.parent) + ":"
+                       + os.environ.get("PATH", ""))
+    return env
+
+
 def real_build_tier1_jvm(app: str, version: str, variant: str,
                          tarball: Path, scratch: Path,
                          jvm: dict) -> dict:
@@ -1738,12 +1959,21 @@ def real_build_tier1_jvm(app: str, version: str, variant: str,
                             compiler=compiler,
                             compiler_version=compiler_version)
         outdir = work / "jvm-out"
+        # An explicit ``-pgmL`` always wins in the frontend, and the
+        # flag is recorded verbatim in the receipt's build command
+        # (see ``jvm_pgm_args``).
+        pgm_args = jvm_pgm_args(units, find_unlit())
         build_cmd = ([sys.executable, compiler, "build", "--io",
                       "--out", str(outdir), "--entry", entry]
-                     + flags + [str(u) for u in units])
+                     + flags + pgm_args + [str(u) for u in units])
+        # The verified JDK rides along (see ``_jvm_child_env``): the
+        # backend resolves ``java`` itself, so the receipt's java
+        # identity must be the child's java too.
+        jvm_env = _jvm_child_env(jvm)
         try:
             build = _run_child(build_cmd, cwd=work,
-                               timeout=JVM_BUILD_TIMEOUT)
+                               timeout=JVM_BUILD_TIMEOUT,
+                               extra_env=jvm_env)
         except subprocess.TimeoutExpired:
             return _blocker(app, variant, BLOCKER_DEPS,
                             f"JVM backend build timed out after "
@@ -1784,7 +2014,8 @@ def real_build_tier1_jvm(app: str, version: str, variant: str,
         run_cmd = [sys.executable, compiler, "run", "--io",
                    str(jar), entry]
         try:
-            run = _run_child(run_cmd, cwd=work, timeout=RUN_TIMEOUT)
+            run = _run_child(run_cmd, cwd=work, timeout=RUN_TIMEOUT,
+                             extra_env=jvm_env)
         except subprocess.TimeoutExpired:
             return _blocker(app, variant, BLOCKER_TESTSUITE,
                             "JVM run phase timed out",
@@ -1972,8 +2203,14 @@ def merge_into_status(builds_doc: dict,
     durable ``flagship-real-builds.json`` and are never presented as
     builds. Existing probe/status content is preserved verbatim, and
     apps outside this run (``--app`` subsets) keep their previous
-    ``full_builds`` entries; apps in this run with no genuine build
-    have their stale entries dropped.
+    ``full_builds`` entries. Within an app that has at least one
+    genuine build in this run, the merge is per variant
+    (``full_builds[app][variant]``): previously recorded sibling
+    variants (``stock``, ``stock-stable-ghc``, ``temurin-jar``, ...)
+    are preserved and only genuinely built variants are added or
+    refreshed -- a run that adds ``stock-stable-ghc`` must never wipe
+    a verified ``stock`` record. Apps in this run with no genuine
+    build at all have their stale entries dropped.
     """
     if not status_path.exists():
         return [f"status document absent: {status_path}"]
@@ -1986,7 +2223,9 @@ def merge_into_status(builds_doc: dict,
         built = {variant: rec for variant, rec in (per or {}).items()
                  if rec.get("status") == "BUILT+TESTED"}
         if built:
-            full[app] = built
+            merged = dict(full.get(app, {}) or {})
+            merged.update(built)
+            full[app] = merged
         else:
             full.pop(app, None)
     status_doc["full_builds"] = full

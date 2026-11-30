@@ -4,13 +4,13 @@
       "ghc-ng-ncg": {
         "app": "ShellCheck",
         "blocker": {
-          "code": "missing-hackage-tarball",
-          "detail": "ShellCheck-0.11.0.tar.gz absent from offline store (checked: /nix/store/0sbx2arx3zff7ji7lkg7b5zl56h2lfv3-ghc-hackage-offline-tarballs, /nix/store/bfdrsqv8hr1h8z4anjri58jsl0bmh1l6-ghc-hackage-offline-tarballs; nix pin: absent); network fetch refused (offline)"
+          "code": "variant-toolchain-unavailable",
+          "detail": "no realized ghc-ng NCG toolchain on this host (nix store *ghc-ng* bindirs and PATH probed)"
         },
         "build_command": [],
         "build_exit": null,
-        "compiler": "/nix/store/yvg3dxx4hl7dn6r0m4vxzvgdw80zngyi-ghc-jvm-native-oracle-9.14/bin/ghc",
-        "compiler_version": "The Glorious Glasgow Haskell Compilation System, version 9.14 (Stable Haskell Edition)",
+        "compiler": "",
+        "compiler_version": "",
         "output_sha256": "",
         "phase": "full-upstream-build",
         "status": "BLOCKED",
@@ -72,7 +72,7 @@
         },
         "build_command": [],
         "build_exit": null,
-        "compiler": "/nix/store/yvg3dxx4hl7dn6r0m4vxzvgdw80zngyi-ghc-jvm-native-oracle-9.14/bin/ghc",
+        "compiler": "/Users/angerman/.ghcup/ghc/multi-9.14.0.stable.1/bin/ghc",
         "compiler_version": "The Glorious Glasgow Haskell Compilation System, version 9.14 (Stable Haskell Edition)",
         "output_sha256": "",
         "phase": "full-upstream-build",
@@ -111,21 +111,18 @@
       "ghc-ng-ncg": {
         "app": "alex",
         "blocker": {
-          "code": "missing-build-deps-offline",
-          "detail": "Setup configure refused offline (missing build-deps) (no ghc-pkg beside this compiler, so no --with-ghc-pkg was passed; the compiler bindir was already first on PATH): Error: [Cabal-7620]\nThe program 'ghc-pkg' is required but it could not be found.\n"
+          "code": "variant-toolchain-unavailable",
+          "detail": "no realized ghc-ng NCG toolchain on this host (nix store *ghc-ng* bindirs and PATH probed)"
         },
-        "build_command": [
-          "./Setup",
-          "configure"
-        ],
-        "build_exit": 1,
-        "compiler": "/nix/store/yvg3dxx4hl7dn6r0m4vxzvgdw80zngyi-ghc-jvm-native-oracle-9.14/bin/ghc",
-        "compiler_version": "The Glorious Glasgow Haskell Compilation System, version 9.14 (Stable Haskell Edition)",
+        "build_command": [],
+        "build_exit": null,
+        "compiler": "",
+        "compiler_version": "",
         "output_sha256": "",
         "phase": "full-upstream-build",
         "status": "BLOCKED",
-        "tarball": "alex-3.5.4.0.tar.gz",
-        "tarball_sha256": "a9ea70f2c4900e685312cf330d1fe955a3e8f00acd1328d463ae150481d28ade",
+        "tarball": "",
+        "tarball_sha256": "",
         "test_command": [],
         "test_exit": null,
         "test_failed": 0,
@@ -155,15 +152,36 @@
       },
       "stock": {
         "app": "alex",
+        "blocker": {
+          "code": "variant-toolchain-unavailable",
+          "detail": "compiler --version failed: Command '['/nix/store/cl4yyabnr48mw07ysydiq00lm7605sjk-ghc-9.14.1/bin/ghc', '--version']' timed out after 300.0 seconds"
+        },
+        "build_command": [],
+        "build_exit": null,
+        "compiler": "",
+        "compiler_version": "",
+        "output_sha256": "",
+        "phase": "full-upstream-build",
+        "status": "BLOCKED",
+        "tarball": "",
+        "tarball_sha256": "",
+        "test_command": [],
+        "test_exit": null,
+        "test_failed": 0,
+        "test_passed": 0,
+        "variant": "stock"
+      },
+      "stock-stable-ghc": {
+        "app": "alex",
         "blocker": null,
         "build_command": [
           "./Setup",
           "configure+build"
         ],
         "build_exit": 0,
-        "compiler": "/nix/store/cl4yyabnr48mw07ysydiq00lm7605sjk-ghc-9.14.1/bin/ghc",
-        "compiler_version": "The Glorious Glasgow Haskell Compilation System, version 9.14.1",
-        "output_sha256": "1bad5e0cac545c8cabb4c486e564c18d61ee09111943763c7ceabce89ccdf4e2",
+        "compiler": "/Users/angerman/.ghcup/ghc/multi-9.14.0.stable.1/bin/ghc",
+        "compiler_version": "The Glorious Glasgow Haskell Compilation System, version 9.14 (Stable Haskell Edition)",
+        "output_sha256": "85c4117eb922dec99b21b86fe123c1e945e2474340dd71a5ed16c75585939dee",
         "phase": "full-upstream-build",
         "status": "BUILT+TESTED",
         "tarball": "alex-3.5.4.0.tar.gz",
@@ -175,37 +193,13 @@
         "test_exit": 0,
         "test_failed": 0,
         "test_passed": 1,
-        "variant": "stock"
-      },
-      "stock-stable-ghc": {
-        "app": "alex",
-        "blocker": {
-          "code": "missing-build-deps-offline",
-          "detail": "Setup configure refused offline (missing build-deps) (no ghc-pkg beside this compiler, so no --with-ghc-pkg was passed; the compiler bindir was already first on PATH): Error: [Cabal-7620]\nThe program 'ghc-pkg' is required but it could not be found.\n"
-        },
-        "build_command": [
-          "./Setup",
-          "configure"
-        ],
-        "build_exit": 1,
-        "compiler": "/nix/store/yvg3dxx4hl7dn6r0m4vxzvgdw80zngyi-ghc-jvm-native-oracle-9.14/bin/ghc",
-        "compiler_version": "The Glorious Glasgow Haskell Compilation System, version 9.14 (Stable Haskell Edition)",
-        "output_sha256": "",
-        "phase": "full-upstream-build",
-        "status": "BLOCKED",
-        "tarball": "alex-3.5.4.0.tar.gz",
-        "tarball_sha256": "a9ea70f2c4900e685312cf330d1fe955a3e8f00acd1328d463ae150481d28ade",
-        "test_command": [],
-        "test_exit": null,
-        "test_failed": 0,
-        "test_passed": 0,
         "variant": "stock-stable-ghc"
       },
       "temurin-jar": {
         "app": "alex",
         "blocker": {
           "code": "missing-build-deps-offline",
-          "detail": "JVM backend refused the package build (rc 1): t.NonEmpty  ( pattern (:|) )\n   |                              ^^^^^^^\n\nMain.hs:116:9: error: [GHC-83865]\n    \u2022 Couldn't match expected type: GHC.Internal.IsList.Item\n                                      (t2 [Char])\n                  with actual type: [Char]\n      The type variable \u2018t2\u2019 is ambiguous\n    \u2022 In the expression: \"Warning: \"\n      In the first argument of \u2018concat\u2019, namely\n        \u2018[\"Warning: \", file, \":\", ....]\u2019\n      In the second argument of \u2018($)\u2019, namely\n        \u2018concat [\"Warning: \", file, \":\", ....]\u2019\n    |\n116 |       [ \"Warning: \"\n    |         ^^^^^^^^^^^\n\nMain.hs:368:5: error: [GHC-83865]\n    \u2022 Couldn't match expected type: GHC.Internal.IsList.Item\n                                      (t1 [String])\n                  with actual type: [String]\n      The type variable \u2018t1\u2019 is ambiguous\n    \u2022 In the expression: optNoWarnings\n      In the first argument of \u2018concat\u2019, namely\n        \u2018[optNoWarnings, [\"{-# LANGUAGE CPP #-}\"],\n          [\"{-# LANGUAGE MagicHash #-}\" | target == GhcTarget]]\u2019\n      In the expression:\n        concat\n          [optNoWarnings, [\"{-# LANGUAGE CPP #-}\"],\n           [\"{-# LANGUAGE MagicHash #-}\" | target == GhcTarget]]\n    |\n368 |   [ optNoWarnings\n    |     ^^^^^^^^^^^^^\n\nMain.hs:453:7: error: [GHC-83865]\n    \u2022 Couldn't match expected type: GHC.Internal.IsList.Item\n                                      (t0 [[Char]])\n                  with actual type: [[Char]]\n      The type variable \u2018t0\u2019 is ambiguous\n    \u2022 In the expression: [\"GHC\" | target == GhcTarget]\n      In the first argument of \u2018concat\u2019, namely\n        \u2018[[\"GHC\" | target == GhcTarget], [\"LATIN1\" | encoding == Latin1],\n          [\"NOPRED\" | usespreds == DoesntUsePreds], ....]\u2019\n      In the second argument of \u2018($)\u2019, namely\n        \u2018concat\n           [[\"GHC\" | target == GhcTarget], [\"LATIN1\" | encoding == Latin1],\n            [\"NOPRED\" | usespreds == DoesntUsePreds], ....]\u2019\n    |\n453 |     [ [ \"GHC\"    | target == GhcTarget ]\n    |       ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^\n\n"
+          "detail": "JVM backend refused the package build (rc 4): nfo             ( Info.hs, /private/var/folders/pr/d_p9k5mj2ng95cw0z3b0ksy80000gn/T/realbuilds-n73__0yl/realbuild-alex-temurin-jar-h71viygr/jvm-out/ghc/Info.o )\n[17 of 19] Compiling DFAMin           ( DFAMin.hs, /private/var/folders/pr/d_p9k5mj2ng95cw0z3b0ksy80000gn/T/realbuilds-n73__0yl/realbuild-alex-temurin-jar-h71viygr/jvm-out/ghc/DFAMin.o )\n[18 of 19] Compiling DFA              ( DFA.hs, /private/var/folders/pr/d_p9k5mj2ng95cw0z3b0ksy80000gn/T/realbuilds-n73__0yl/realbuild-alex-temurin-jar-h71viygr/jvm-out/ghc/DFA.o )\n[19 of 19] Compiling Main             ( Main.hs, /private/var/folders/pr/d_p9k5mj2ng95cw0z3b0ksy80000gn/T/realbuilds-n73__0yl/realbuild-alex-temurin-jar-h71viygr/jvm-out/ghc/Main.o )\nPaths_alex.hs:4:51: warning: [GHC-68441] [-Wdeprecations]\n    In the use of record field of Version \u2018versionTags\u2019\n    (imported from Data.Version, but defined in GHC.Internal.Data.Version):\n    Deprecated: \"See GHC ticket #2496\"\n  |\n4 | version = Version { versionBranch = [3, 5, 4, 0], versionTags = [] }\n  |                                                   ^^^^^^^^^^^\n\nCharSet.hs:45:39: warning: [GHC-68383] [-Wpattern-namespace-specifier]\n    The \u2018pattern\u2019 namespace specifier is deprecated.\n    Suggested fix:\n      Use the \u2018ExplicitNamespaces\u2019 extension (implied by \u2018TypeFamilies\u2019 and \u2018TypeOperators\u2019)\n      and replace \u2018pattern\u2019 with \u2018data\u2019.\n   |\n45 | import           Data.List.NonEmpty ( pattern (:|), (<|) )\n   |                                       ^^^^^^^\n\nParseMonad.hs:19:30: warning: [GHC-68383] [-Wpattern-namespace-specifier]\n    The \u2018pattern\u2019 namespace specifier is deprecated.\n    Suggested fix:\n      Use the \u2018ExplicitNamespaces\u2019 extension (implied by \u2018TypeFamilies\u2019 and \u2018TypeOperators\u2019)\n      and replace \u2018pattern\u2019 with \u2018data\u2019.\n   |\n19 | import Data.List.NonEmpty  ( pattern (:|) )\n   |                              ^^^^^^^\n\nThe operation couldn\u2019t be completed. Unable to locate a Java Runtime.\nPlease visit http://www.java.com for information on installing Java.\n\n"
         },
         "build_command": [
           "/Applications/Xcode.app/Contents/Developer/usr/bin/python3",
@@ -213,7 +207,7 @@
           "build",
           "--io",
           "--out",
-          "/var/folders/pr/d_p9k5mj2ng95cw0z3b0ksy80000gn/T/realbuilds-46nyaxrr/realbuild-alex-temurin-jar-hc49oiuz/jvm-out",
+          "/var/folders/pr/d_p9k5mj2ng95cw0z3b0ksy80000gn/T/realbuilds-n73__0yl/realbuild-alex-temurin-jar-h71viygr/jvm-out",
           "--entry",
           "Main.main",
           "-XHaskell2010",
@@ -221,35 +215,30 @@
           "-XPatternSynonyms",
           "-XScopedTypeVariables",
           "-XTupleSections",
-          "-XCPP",
-          "-XFlexibleContexts",
-          "-XMagicHash",
-          "-XNondecreasingIndentation",
-          "-XOverloadedLists",
           "-Wall",
           "-Wcompat",
           "-rtsopts",
-          "/var/folders/pr/d_p9k5mj2ng95cw0z3b0ksy80000gn/T/realbuilds-46nyaxrr/realbuild-alex-temurin-jar-hc49oiuz/alex-3.5.4.0/src/Main.hs",
-          "/var/folders/pr/d_p9k5mj2ng95cw0z3b0ksy80000gn/T/realbuilds-46nyaxrr/realbuild-alex-temurin-jar-hc49oiuz/alex-3.5.4.0/src/AbsSyn.hs",
-          "/var/folders/pr/d_p9k5mj2ng95cw0z3b0ksy80000gn/T/realbuilds-46nyaxrr/realbuild-alex-temurin-jar-hc49oiuz/alex-3.5.4.0/src/CharSet.hs",
-          "/var/folders/pr/d_p9k5mj2ng95cw0z3b0ksy80000gn/T/realbuilds-46nyaxrr/realbuild-alex-temurin-jar-hc49oiuz/alex-3.5.4.0/src/DFA.hs",
-          "/var/folders/pr/d_p9k5mj2ng95cw0z3b0ksy80000gn/T/realbuilds-46nyaxrr/realbuild-alex-temurin-jar-hc49oiuz/alex-3.5.4.0/src/DFAMin.hs",
-          "/var/folders/pr/d_p9k5mj2ng95cw0z3b0ksy80000gn/T/realbuilds-46nyaxrr/realbuild-alex-temurin-jar-hc49oiuz/alex-3.5.4.0/src/DFS.hs",
-          "/var/folders/pr/d_p9k5mj2ng95cw0z3b0ksy80000gn/T/realbuilds-46nyaxrr/realbuild-alex-temurin-jar-hc49oiuz/alex-3.5.4.0/src/Info.hs",
-          "/var/folders/pr/d_p9k5mj2ng95cw0z3b0ksy80000gn/T/realbuilds-46nyaxrr/realbuild-alex-temurin-jar-hc49oiuz/alex-3.5.4.0/src/NFA.hs",
-          "/var/folders/pr/d_p9k5mj2ng95cw0z3b0ksy80000gn/T/realbuilds-46nyaxrr/realbuild-alex-temurin-jar-hc49oiuz/alex-3.5.4.0/src/Output.hs",
-          "/var/folders/pr/d_p9k5mj2ng95cw0z3b0ksy80000gn/T/realbuilds-46nyaxrr/realbuild-alex-temurin-jar-hc49oiuz/alex-3.5.4.0/src/Parser.hs",
-          "/var/folders/pr/d_p9k5mj2ng95cw0z3b0ksy80000gn/T/realbuilds-46nyaxrr/realbuild-alex-temurin-jar-hc49oiuz/alex-3.5.4.0/src/ParseMonad.hs",
-          "/var/folders/pr/d_p9k5mj2ng95cw0z3b0ksy80000gn/T/realbuilds-46nyaxrr/realbuild-alex-temurin-jar-hc49oiuz/alex-3.5.4.0/src/Scan.hs",
-          "/var/folders/pr/d_p9k5mj2ng95cw0z3b0ksy80000gn/T/realbuilds-46nyaxrr/realbuild-alex-temurin-jar-hc49oiuz/alex-3.5.4.0/src/Util.hs",
-          "/var/folders/pr/d_p9k5mj2ng95cw0z3b0ksy80000gn/T/realbuilds-46nyaxrr/realbuild-alex-temurin-jar-hc49oiuz/alex-3.5.4.0/src/UTF8.hs",
-          "/var/folders/pr/d_p9k5mj2ng95cw0z3b0ksy80000gn/T/realbuilds-46nyaxrr/realbuild-alex-temurin-jar-hc49oiuz/alex-3.5.4.0/src/Data/Ranged.hs",
-          "/var/folders/pr/d_p9k5mj2ng95cw0z3b0ksy80000gn/T/realbuilds-46nyaxrr/realbuild-alex-temurin-jar-hc49oiuz/alex-3.5.4.0/src/Data/Ranged/Boundaries.hs",
-          "/var/folders/pr/d_p9k5mj2ng95cw0z3b0ksy80000gn/T/realbuilds-46nyaxrr/realbuild-alex-temurin-jar-hc49oiuz/alex-3.5.4.0/src/Data/Ranged/RangedSet.hs",
-          "/var/folders/pr/d_p9k5mj2ng95cw0z3b0ksy80000gn/T/realbuilds-46nyaxrr/realbuild-alex-temurin-jar-hc49oiuz/alex-3.5.4.0/src/Data/Ranged/Ranges.hs",
-          "/var/folders/pr/d_p9k5mj2ng95cw0z3b0ksy80000gn/T/realbuilds-46nyaxrr/realbuild-alex-temurin-jar-hc49oiuz/Paths_alex.hs"
+          "/var/folders/pr/d_p9k5mj2ng95cw0z3b0ksy80000gn/T/realbuilds-n73__0yl/realbuild-alex-temurin-jar-h71viygr/alex-3.5.4.0/src/Main.hs",
+          "/var/folders/pr/d_p9k5mj2ng95cw0z3b0ksy80000gn/T/realbuilds-n73__0yl/realbuild-alex-temurin-jar-h71viygr/alex-3.5.4.0/src/AbsSyn.hs",
+          "/var/folders/pr/d_p9k5mj2ng95cw0z3b0ksy80000gn/T/realbuilds-n73__0yl/realbuild-alex-temurin-jar-h71viygr/alex-3.5.4.0/src/CharSet.hs",
+          "/var/folders/pr/d_p9k5mj2ng95cw0z3b0ksy80000gn/T/realbuilds-n73__0yl/realbuild-alex-temurin-jar-h71viygr/alex-3.5.4.0/src/DFA.hs",
+          "/var/folders/pr/d_p9k5mj2ng95cw0z3b0ksy80000gn/T/realbuilds-n73__0yl/realbuild-alex-temurin-jar-h71viygr/alex-3.5.4.0/src/DFAMin.hs",
+          "/var/folders/pr/d_p9k5mj2ng95cw0z3b0ksy80000gn/T/realbuilds-n73__0yl/realbuild-alex-temurin-jar-h71viygr/alex-3.5.4.0/src/DFS.hs",
+          "/var/folders/pr/d_p9k5mj2ng95cw0z3b0ksy80000gn/T/realbuilds-n73__0yl/realbuild-alex-temurin-jar-h71viygr/alex-3.5.4.0/src/Info.hs",
+          "/var/folders/pr/d_p9k5mj2ng95cw0z3b0ksy80000gn/T/realbuilds-n73__0yl/realbuild-alex-temurin-jar-h71viygr/alex-3.5.4.0/src/NFA.hs",
+          "/var/folders/pr/d_p9k5mj2ng95cw0z3b0ksy80000gn/T/realbuilds-n73__0yl/realbuild-alex-temurin-jar-h71viygr/alex-3.5.4.0/src/Output.hs",
+          "/var/folders/pr/d_p9k5mj2ng95cw0z3b0ksy80000gn/T/realbuilds-n73__0yl/realbuild-alex-temurin-jar-h71viygr/alex-3.5.4.0/src/Parser.hs",
+          "/var/folders/pr/d_p9k5mj2ng95cw0z3b0ksy80000gn/T/realbuilds-n73__0yl/realbuild-alex-temurin-jar-h71viygr/alex-3.5.4.0/src/ParseMonad.hs",
+          "/var/folders/pr/d_p9k5mj2ng95cw0z3b0ksy80000gn/T/realbuilds-n73__0yl/realbuild-alex-temurin-jar-h71viygr/alex-3.5.4.0/src/Scan.hs",
+          "/var/folders/pr/d_p9k5mj2ng95cw0z3b0ksy80000gn/T/realbuilds-n73__0yl/realbuild-alex-temurin-jar-h71viygr/alex-3.5.4.0/src/Util.hs",
+          "/var/folders/pr/d_p9k5mj2ng95cw0z3b0ksy80000gn/T/realbuilds-n73__0yl/realbuild-alex-temurin-jar-h71viygr/alex-3.5.4.0/src/UTF8.hs",
+          "/var/folders/pr/d_p9k5mj2ng95cw0z3b0ksy80000gn/T/realbuilds-n73__0yl/realbuild-alex-temurin-jar-h71viygr/alex-3.5.4.0/src/Data/Ranged.hs",
+          "/var/folders/pr/d_p9k5mj2ng95cw0z3b0ksy80000gn/T/realbuilds-n73__0yl/realbuild-alex-temurin-jar-h71viygr/alex-3.5.4.0/src/Data/Ranged/Boundaries.hs",
+          "/var/folders/pr/d_p9k5mj2ng95cw0z3b0ksy80000gn/T/realbuilds-n73__0yl/realbuild-alex-temurin-jar-h71viygr/alex-3.5.4.0/src/Data/Ranged/RangedSet.hs",
+          "/var/folders/pr/d_p9k5mj2ng95cw0z3b0ksy80000gn/T/realbuilds-n73__0yl/realbuild-alex-temurin-jar-h71viygr/alex-3.5.4.0/src/Data/Ranged/Ranges.hs",
+          "/var/folders/pr/d_p9k5mj2ng95cw0z3b0ksy80000gn/T/realbuilds-n73__0yl/realbuild-alex-temurin-jar-h71viygr/Paths_alex.hs"
         ],
-        "build_exit": 1,
+        "build_exit": 4,
         "compiler": "/Users/angerman/Projects/zw3rk/jvm-ghc/.worktrees/wt-cas-s4/scripts/ghc_jvm.py",
         "compiler_version": "openjdk version \"25.0.4.1\" 2026-08-18 LTS",
         "output_sha256": "",
@@ -268,18 +257,18 @@
       "ghc-ng-ncg": {
         "app": "happy",
         "blocker": {
-          "code": "missing-build-deps-offline",
-          "detail": "happy-lib-2.1.7: configure failed: Error: [Cabal-7620]\nThe program 'ghc-pkg' is required but it could not be found.\n"
+          "code": "variant-toolchain-unavailable",
+          "detail": "no realized ghc-ng NCG toolchain on this host (nix store *ghc-ng* bindirs and PATH probed)"
         },
         "build_command": [],
         "build_exit": null,
-        "compiler": "/nix/store/yvg3dxx4hl7dn6r0m4vxzvgdw80zngyi-ghc-jvm-native-oracle-9.14/bin/ghc",
-        "compiler_version": "The Glorious Glasgow Haskell Compilation System, version 9.14 (Stable Haskell Edition)",
+        "compiler": "",
+        "compiler_version": "",
         "output_sha256": "",
         "phase": "full-upstream-build",
         "status": "BLOCKED",
-        "tarball": "happy-2.1.7.tar.gz",
-        "tarball_sha256": "9e390f0ab082d11d46598f6215b2f6e8253059721860f81082409091532d7e2a",
+        "tarball": "",
+        "tarball_sha256": "",
         "test_command": [],
         "test_exit": null,
         "test_failed": 0,
@@ -309,15 +298,36 @@
       },
       "stock": {
         "app": "happy",
+        "blocker": {
+          "code": "variant-toolchain-unavailable",
+          "detail": "compiler --version failed: Command '['/nix/store/cl4yyabnr48mw07ysydiq00lm7605sjk-ghc-9.14.1/bin/ghc', '--version']' timed out after 300.0 seconds"
+        },
+        "build_command": [],
+        "build_exit": null,
+        "compiler": "",
+        "compiler_version": "",
+        "output_sha256": "",
+        "phase": "full-upstream-build",
+        "status": "BLOCKED",
+        "tarball": "",
+        "tarball_sha256": "",
+        "test_command": [],
+        "test_exit": null,
+        "test_failed": 0,
+        "test_passed": 0,
+        "variant": "stock"
+      },
+      "stock-stable-ghc": {
+        "app": "happy",
         "blocker": null,
         "build_command": [
           "./Setup",
           "configure+build"
         ],
         "build_exit": 0,
-        "compiler": "/nix/store/cl4yyabnr48mw07ysydiq00lm7605sjk-ghc-9.14.1/bin/ghc",
-        "compiler_version": "The Glorious Glasgow Haskell Compilation System, version 9.14.1",
-        "output_sha256": "ce345f15d0a185c4cc88af4737e41cb5a6305468baaf13e429dd04c9649b4309",
+        "compiler": "/Users/angerman/.ghcup/ghc/multi-9.14.0.stable.1/bin/ghc",
+        "compiler_version": "The Glorious Glasgow Haskell Compilation System, version 9.14 (Stable Haskell Edition)",
+        "output_sha256": "74404aaf1799d8fe519a427bea92dc4893ebf2da60883c290500aa0d6e8f6b04",
         "phase": "full-upstream-build",
         "status": "BUILT+TESTED",
         "tarball": "happy-2.1.7.tar.gz",
@@ -329,34 +339,13 @@
         "test_exit": 0,
         "test_failed": 0,
         "test_passed": 1,
-        "variant": "stock"
-      },
-      "stock-stable-ghc": {
-        "app": "happy",
-        "blocker": {
-          "code": "missing-build-deps-offline",
-          "detail": "happy-lib-2.1.7: configure failed: Error: [Cabal-7620]\nThe program 'ghc-pkg' is required but it could not be found.\n"
-        },
-        "build_command": [],
-        "build_exit": null,
-        "compiler": "/nix/store/yvg3dxx4hl7dn6r0m4vxzvgdw80zngyi-ghc-jvm-native-oracle-9.14/bin/ghc",
-        "compiler_version": "The Glorious Glasgow Haskell Compilation System, version 9.14 (Stable Haskell Edition)",
-        "output_sha256": "",
-        "phase": "full-upstream-build",
-        "status": "BLOCKED",
-        "tarball": "happy-2.1.7.tar.gz",
-        "tarball_sha256": "9e390f0ab082d11d46598f6215b2f6e8253059721860f81082409091532d7e2a",
-        "test_command": [],
-        "test_exit": null,
-        "test_failed": 0,
-        "test_passed": 0,
         "variant": "stock-stable-ghc"
       },
       "temurin-jar": {
         "app": "happy",
         "blocker": {
           "code": "missing-build-deps-offline",
-          "detail": "JVM backend refused the package build (rc 1): ghc: Literate pre-processor: could not execute: `/nix/store/yvg3dxx4hl7dn6r0m4vxzvgdw80zngyi-ghc-jvm-native-oracle-9.14/lib/../bin/unlit'\n"
+          "detail": "JVM backend refused the package build (rc 1): rror: [GHC-87110]\n    Could not find module \u2018Happy.Frontend.AbsSyn\u2019.\n    Use -v to see a list of the files searched for.\n   |\n16 | > import Happy.Frontend.AbsSyn\n   |   ^^^^^^^^^^^^^^^^^^^^^^^^^^^^\n\nMain.lhs:17:3: error: [GHC-87110]\n    Could not find module \u2018Happy.Frontend.Mangler\u2019.\n    Use -v to see a list of the files searched for.\n   |\n17 | > import Happy.Frontend.Mangler\n   |   ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^\n\nMain.lhs:18:3: error: [GHC-87110]\n    Could not find module \u2018Happy.Frontend.PrettyGrammar\u2019.\n    Use -v to see a list of the files searched for.\n   |\n18 | > import Happy.Frontend.PrettyGrammar\n   |   ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^\n\nMain.lhs:19:3: error: [GHC-87110]\n    Could not find module \u2018Happy.Backend.LALR\u2019.\n    Use -v to see a list of the files searched for.\n   |\n19 | > import Happy.Backend.LALR\n   |   ^^^^^^^^^^^^^^^^^^^^^^^^^\n\nMain.lhs:20:3: error: [GHC-87110]\n    Could not find module \u2018Happy.Backend.LALR.ProduceCode\u2019.\n    Use -v to see a list of the files searched for.\n   |\n20 | > import Happy.Backend.LALR.ProduceCode (produceParser)\n   |   ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^\n\nMain.lhs:21:3: error: [GHC-87110]\n    Could not find module \u2018Happy.Backend.GLR\u2019.\n    Use -v to see a list of the files searched for.\n   |\n21 | > import Happy.Backend.GLR\n   |   ^^^^^^^^^^^^^^^^^^^^^^^^\n\nMain.lhs:22:3: error: [GHC-87110]\n    Could not find module \u2018Happy.Backend.GLR.ProduceCode\u2019.\n    Use -v to see a list of the files searched for.\n   |\n22 | > import Happy.Backend.GLR.ProduceCode\n   |   ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^\n\nMain.lhs:23:3: error: [GHC-87110]\n    Could not find module \u2018Happy.Tabular\u2019.\n    Use -v to see a list of the files searched for.\n   |\n23 | > import Happy.Tabular\n   |   ^^^^^^^^^^^^^^^^^^^^\n\nMain.lhs:24:3: error: [GHC-87110]\n    Could not find module \u2018Happy.Tabular.Info\u2019.\n    Use -v to see a list of the files searched for.\n   |\n24 | > import Happy.Tabular.Info (genInfoFile)\n   |   ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^\n\n"
         },
         "build_command": [
           "/Applications/Xcode.app/Contents/Developer/usr/bin/python3",
@@ -364,7 +353,7 @@
           "build",
           "--io",
           "--out",
-          "/var/folders/pr/d_p9k5mj2ng95cw0z3b0ksy80000gn/T/realbuilds-46nyaxrr/realbuild-happy-temurin-jar-l08qd8sy/jvm-out",
+          "/var/folders/pr/d_p9k5mj2ng95cw0z3b0ksy80000gn/T/realbuilds-n73__0yl/realbuild-happy-temurin-jar-o7qji5nt/jvm-out",
           "--entry",
           "Main.main",
           "-XHaskell98",
@@ -374,7 +363,10 @@
           "-XNamedFieldPuns",
           "-Wall",
           "-Wno-incomplete-uni-patterns",
-          "/var/folders/pr/d_p9k5mj2ng95cw0z3b0ksy80000gn/T/realbuilds-46nyaxrr/realbuild-happy-temurin-jar-l08qd8sy/happy-2.1.7/app/Main.lhs"
+          "-pgmL",
+          "/nix/store/yvg3dxx4hl7dn6r0m4vxzvgdw80zngyi-ghc-jvm-native-oracle-9.14/e4-host-ghc/bin/unlit",
+          "/var/folders/pr/d_p9k5mj2ng95cw0z3b0ksy80000gn/T/realbuilds-n73__0yl/realbuild-happy-temurin-jar-o7qji5nt/happy-2.1.7/app/Main.lhs",
+          "/var/folders/pr/d_p9k5mj2ng95cw0z3b0ksy80000gn/T/realbuilds-n73__0yl/realbuild-happy-temurin-jar-o7qji5nt/Paths_happy.hs"
         ],
         "build_exit": 1,
         "compiler": "/Users/angerman/Projects/zw3rk/jvm-ghc/.worktrees/wt-cas-s4/scripts/ghc_jvm.py",
@@ -395,13 +387,13 @@
       "ghc-ng-ncg": {
         "app": "hscolour",
         "blocker": {
-          "code": "missing-hackage-tarball",
-          "detail": "hscolour-1.25.tar.gz absent from offline store (checked: /nix/store/0sbx2arx3zff7ji7lkg7b5zl56h2lfv3-ghc-hackage-offline-tarballs, /nix/store/bfdrsqv8hr1h8z4anjri58jsl0bmh1l6-ghc-hackage-offline-tarballs; nix pin: absent); network fetch refused (offline)"
+          "code": "variant-toolchain-unavailable",
+          "detail": "no realized ghc-ng NCG toolchain on this host (nix store *ghc-ng* bindirs and PATH probed)"
         },
         "build_command": [],
         "build_exit": null,
-        "compiler": "/nix/store/yvg3dxx4hl7dn6r0m4vxzvgdw80zngyi-ghc-jvm-native-oracle-9.14/bin/ghc",
-        "compiler_version": "The Glorious Glasgow Haskell Compilation System, version 9.14 (Stable Haskell Edition)",
+        "compiler": "",
+        "compiler_version": "",
         "output_sha256": "",
         "phase": "full-upstream-build",
         "status": "BLOCKED",
@@ -463,7 +455,7 @@
         },
         "build_command": [],
         "build_exit": null,
-        "compiler": "/nix/store/yvg3dxx4hl7dn6r0m4vxzvgdw80zngyi-ghc-jvm-native-oracle-9.14/bin/ghc",
+        "compiler": "/Users/angerman/.ghcup/ghc/multi-9.14.0.stable.1/bin/ghc",
         "compiler_version": "The Glorious Glasgow Haskell Compilation System, version 9.14 (Stable Haskell Edition)",
         "output_sha256": "",
         "phase": "full-upstream-build",

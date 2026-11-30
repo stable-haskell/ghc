@@ -247,6 +247,30 @@
         "test_failed": 0,
         "test_passed": 1,
         "variant": "stock"
+      },
+      "stock-stable-ghc": {
+        "app": "alex",
+        "blocker": null,
+        "build_command": [
+          "./Setup",
+          "configure+build"
+        ],
+        "build_exit": 0,
+        "compiler": "/Users/angerman/.ghcup/ghc/multi-9.14.0.stable.1/bin/ghc",
+        "compiler_version": "The Glorious Glasgow Haskell Compilation System, version 9.14 (Stable Haskell Edition)",
+        "output_sha256": "85c4117eb922dec99b21b86fe123c1e945e2474340dd71a5ed16c75585939dee",
+        "phase": "full-upstream-build",
+        "status": "BUILT+TESTED",
+        "tarball": "alex-3.5.4.0.tar.gz",
+        "tarball_sha256": "a9ea70f2c4900e685312cf330d1fe955a3e8f00acd1328d463ae150481d28ade",
+        "test_command": [
+          "./Setup",
+          "test"
+        ],
+        "test_exit": 0,
+        "test_failed": 0,
+        "test_passed": 1,
+        "variant": "stock-stable-ghc"
       }
     },
     "happy": {
@@ -273,6 +297,30 @@
         "test_failed": 0,
         "test_passed": 1,
         "variant": "stock"
+      },
+      "stock-stable-ghc": {
+        "app": "happy",
+        "blocker": null,
+        "build_command": [
+          "./Setup",
+          "configure+build"
+        ],
+        "build_exit": 0,
+        "compiler": "/Users/angerman/.ghcup/ghc/multi-9.14.0.stable.1/bin/ghc",
+        "compiler_version": "The Glorious Glasgow Haskell Compilation System, version 9.14 (Stable Haskell Edition)",
+        "output_sha256": "74404aaf1799d8fe519a427bea92dc4893ebf2da60883c290500aa0d6e8f6b04",
+        "phase": "full-upstream-build",
+        "status": "BUILT+TESTED",
+        "tarball": "happy-2.1.7.tar.gz",
+        "tarball_sha256": "9e390f0ab082d11d46598f6215b2f6e8253059721860f81082409091532d7e2a",
+        "test_command": [
+          "./Setup",
+          "test"
+        ],
+        "test_exit": 0,
+        "test_failed": 0,
+        "test_passed": 1,
+        "variant": "stock-stable-ghc"
       }
     }
   },

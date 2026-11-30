@@ -525,6 +525,12 @@ _FRONTEND_VALUE_FLAGS = frozenset({
     "-ohi", "-osuf", "-odsuf",
     "-fplugin", "-fplugin-opt", "-fplugin-library", "-ffrontend-opt",
     "-dinline-check", "-drule-check",
+    # ``-pgmL`` (the literate preprocessor command, GHC ``HasArg`` in
+    # ``compiler/GHC/Driver/Session.hs``): rides with its value so a
+    # caller can name the real ``unlit`` explicitly. An absent value
+    # rides lone and the pinned frontend reports GHC's own
+    # missing-argument error downstream, like every other value flag.
+    "-pgmL",
 })
 
 # Standalone single-dash shapes GHC accepts without a separate value
@@ -621,6 +627,15 @@ def extract_frontend_passthrough(argv: list[str]) -> tuple[list[str], list[str],
             continue
         if (tok.startswith(("-D", "-U")) and len(tok) > 2) or (
                 tok.startswith(("-I", "-i")) and len(tok) > 2):
+            extra.append(tok)
+            i += 1
+            continue
+        if tok.startswith("-pgmL") and len(tok) > len("-pgmL"):
+            # Glued ``-pgmL<cmd>`` (the sibling tools-real harness
+            # pins the oracle companion this way): GHC ``HasArg``
+            # accepts the glued spelling, so it rides whole and
+            # consumes nothing further. The exact ``-pgmL`` shape is
+            # consumed with its value by _FRONTEND_VALUE_FLAGS above.
             extra.append(tok)
             i += 1
             continue
@@ -2924,11 +2939,12 @@ def parse_build_argv(argv: list[str]) -> argparse.Namespace:
     GHC-bound flags travel verbatim to the pinned frontend (which is
     GHC and validates them loudly): the shared
     ``extract_frontend_passthrough`` shapes (``-rtsopts``, ``-opt*``,
-    ``-j``, ...) plus single-token ``-X``/``-f``/``-W``/``-d`` flags
-    (e.g. ``-XPatternSynonyms`` from a package's ``default-extensions``)
-    land in ``extra_frontend_args`` in original order; the canonical
-    ``-O`` spelling lands in ``opt``. Anything else dash-led fails
-    closed with exit 2, exactly like the ``executable`` driver.
+    ``-j``, ``-pgmL``, ...) plus single-token ``-X``/``-f``/``-W``/``-d``
+    flags (e.g. ``-XPatternSynonyms`` from a package's
+    ``default-extensions``) land in ``extra_frontend_args`` in original
+    order; the canonical ``-O`` spelling lands in ``opt``. Anything else
+    dash-led fails closed with exit 2, exactly like the ``executable``
+    driver.
     """
     parser = argparse.ArgumentParser(prog="ghc_jvm.py build")
     parser.add_argument("command", choices=["build"])

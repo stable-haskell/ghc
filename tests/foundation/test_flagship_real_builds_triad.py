@@ -21,6 +21,7 @@ from __future__ import annotations
 
 import copy
 import json
+import os
 import shutil
 import sys
 import tempfile
@@ -349,6 +350,42 @@ class TestRealBuildsNegative(unittest.TestCase):
             self.assertNotIn("happy", merged["full_builds"])
             self.assertEqual(merged["full_builds_phase"],
                              "full-upstream-build")
+
+    def test_merge_adds_variant_preserves_sibling(self) -> None:
+        """Regression: adding ``stock-stable-ghc`` keeps ``stock``.
+
+        A run that genuinely builds only the ``stock-stable-ghc``
+        variant for ``alex`` must merge per variant
+        (``full_builds[app][variant]``): the previously recorded
+        verified ``stock`` entry is preserved byte-for-byte and the
+        new ``stock-stable-ghc`` entry is added. The old whole-app
+        overwrite (``full[app] = built``) wiped ``stock`` here.
+        """
+        with tempfile.TemporaryDirectory() as tmp:
+            status = Path(tmp) / "status.json"
+            old_stock = R._build_result(
+                "alex", "stock", "BUILT+TESTED",
+                tarball="alex-3.5.4.0.tar.gz",
+                tarball_sha256="a" * 64, output_sha256="b" * 64,
+                compiler="/nix/store/x-ghc/bin/ghc")
+            status.write_text(json.dumps(
+                {"apps": [],
+                 "full_builds": {"alex": {"stock": old_stock}}}),
+                encoding="utf-8")
+            new_stable = R._build_result(
+                "alex", "stock-stable-ghc", "BUILT+TESTED",
+                tarball="alex-3.5.4.0.tar.gz",
+                tarball_sha256="c" * 64, output_sha256="d" * 64,
+                compiler="/Users/x/.ghcup/ghc/x/bin/ghc")
+            self.assertEqual(R.merge_into_status(
+                {"builds": {"alex": {"stock-stable-ghc": new_stable}}},
+                status), [])
+            merged = json.loads(status.read_text(encoding="utf-8"))
+            self.assertEqual(merged["full_builds"]["alex"]["stock"],
+                             old_stock)
+            self.assertEqual(
+                merged["full_builds"]["alex"]["stock-stable-ghc"],
+                new_stable)
 
 
 @unittest.skipUnless(shutil.which("nix"), "needs nix for INV-FFI-004 gate")
@@ -1015,6 +1052,9 @@ executable alex
   other-extensions:
     CPP
     FlexibleContexts
+    MagicHash
+    NondecreasingIndentation
+    OverloadedLists
   ghc-options: -Wall -Wcompat -rtsopts
   other-modules:
     AbsSyn
@@ -1040,14 +1080,25 @@ test-suite tests
         return fields
 
     def test_component_flags_forward_alex_extensions(self) -> None:
-        """Positive: the exact alex flag set forwards, refused stays empty."""
+        """Positive: the exact alex flag set forwards, refused stays empty.
+
+        ``other-extensions`` (``OverloadedLists`` et al.) is NOT
+        forwarded: those live in per-file ``LANGUAGE`` pragmas,
+        exactly like ``Distribution.Simple``. The old expectation
+        (global ``-XCPP``/``-XFlexibleContexts``) encoded the
+        ``GHC-83865`` defect: a global ``-XOverloadedLists`` rejects
+        ``Main.hs`` list literals that the real ``./Setup build``
+        accepts (``alex/stock`` is ``BUILT+TESTED``).
+        """
         flags, refused = R.cabal_component_flags(self._alex_fields())
         self.assertEqual(refused, [])
         for flag in ("-XHaskell2010", "-XDeriveFunctor", "-XPatternSynonyms",
                      "-XScopedTypeVariables", "-XTupleSections",
-                     "-XCPP", "-XFlexibleContexts",
                      "-Wall", "-Wcompat", "-rtsopts"):
             self.assertIn(flag, flags)
+        for flag in ("-XOverloadedLists", "-XCPP", "-XFlexibleContexts",
+                     "-XMagicHash", "-XNondecreasingIndentation"):
+            self.assertNotIn(flag, flags)
         # The test-suite's ``-threaded`` must not leak into the exe build.
         self.assertNotIn("-threaded", flags)
 
@@ -1271,6 +1322,347 @@ test-suite tests
             str(pkg).startswith(str(full.parent)))
         argv = R.setup_configure_argv(str(full), Path("/tmp/prefix"))
         self.assertIn("--with-ghc-pkg=" + str(pkg), argv)
+
+
+class TestFlagshipAdvanceTriad(unittest.TestCase):
+    """``+`` / ``-`` / regression for the flagship-advance slice.
+
+    Regression legs pin the four investigated blockers with exact
+    failing-first reproducers: ``other-extensions`` must never ride
+    as global ``-X`` flags (``alex`` ``GHC-83865``), bird-track
+    ``> import`` lines must count for the autogen stub (``happy``
+    ``Main.lhs``), ``-pgmL`` must reach the ``ghc_jvm.py build``
+    frontend, and ``ghc-ng-ncg`` must never borrow the oracle
+    (honest ``variant-toolchain-unavailable`` instead of a
+    misleading missing-deps blocker).
+
+    ``+`` legs validate the repaired paths against the real pinned
+    corpus (offline tarballs) and the real discovered toolchains;
+    ``-`` legs verify corrupt/refused inputs fail closed.
+    """
+
+    # -- regression: other-extensions never forwarded (GHC-83865) ----
+
+    def test_other_extensions_never_forwarded(self) -> None:
+        """Regression: ``other-extensions`` is not global ``-X`` state.
+
+        ``alex`` lists ``OverloadedLists`` under
+        ``other-extensions`` (only ``CharSet``/``UTF8`` opt in via
+        pragma); forwarding it globally rejects ``Main.hs`` list
+        literals with ``GHC-83865`` while ``./Setup build`` stays
+        clean. The old code forwarded every entry.
+        """
+        flags, refused = R.cabal_component_flags(
+            {"default-language": "Haskell2010",
+             "default-extensions": "PatternSynonyms",
+             "other-extensions": "CPP OverloadedLists",
+             "ghc-options": "-Wall"})
+        self.assertEqual(refused, [])
+        self.assertIn("-XPatternSynonyms", flags)
+        self.assertNotIn("-XOverloadedLists", flags)
+        self.assertNotIn("-XCPP", flags)
+
+    def test_legacy_extensions_alias_still_forwarded(self) -> None:
+        """Positive: the deprecated ``extensions`` alias keeps working."""
+        flags, refused = R.cabal_component_flags(
+            {"extensions": "CPP"})
+        self.assertEqual(refused, [])
+        self.assertIn("-XCPP", flags)
+
+    # -- regression: bird-track imports (.lhs) ------------------------
+
+    def test_bird_track_import_counts_for_autogen(self) -> None:
+        """Regression: ``> import Paths_pkg`` needs the stub too.
+
+        ``happy``'s ``Main.lhs`` imports ``Paths_happy`` behind a
+        bird-track marker; the old line-anchored regex missed it, so
+        no stub was synthesized and the module silently dropped out
+        of the closure.
+        """
+        with tempfile.TemporaryDirectory() as tmp:
+            lhs = Path(tmp) / "Main.lhs"
+            lhs.write_text("> module Main where\n"
+                           "> import Paths_happy\n"
+                           "> main = print version\n",
+                           encoding="utf-8")
+            self.assertEqual(
+                [u.name for u in R.units_importing([lhs], "Paths_happy")],
+                ["Main.lhs"])
+            self.assertEqual(
+                R.units_importing([lhs], "Paths_happy_missing"), [])
+
+    def test_bird_track_qualified_import_counts(self) -> None:
+        """Positive: qualified bird-track imports count as well."""
+        with tempfile.TemporaryDirectory() as tmp:
+            lhs = Path(tmp) / "M.lhs"
+            lhs.write_text("> import qualified Paths_pkg as P\n",
+                           encoding="utf-8")
+            self.assertEqual(
+                [u.name for u in R.units_importing([lhs], "Paths_pkg")],
+                ["M.lhs"])
+
+    # -- regression: -pgmL reaches the frontend -----------------------
+
+    def test_pgmL_rides_to_frontend(self) -> None:
+        """Regression: ``-pgmL <unlit>`` must survive ``build`` parsing.
+
+        The old ``_FRONTEND_VALUE_FLAGS`` had no ``-pgmL``, so the
+        literate-preprocessor pin died with ``unrecognized
+        arguments`` (exit 2) instead of reaching the frontend.
+        """
+        args = G.parse_build_argv(
+            ["build", "--io", "--out", "o", "--entry", "Main.main",
+             "-pgmL", "/nix/store/x/bin/unlit", "Main.lhs"])
+        self.assertEqual(
+            args.extra_frontend_args[:2],
+            ["-pgmL", "/nix/store/x/bin/unlit"])
+        self.assertEqual(args.modules, ["Main.lhs"])
+
+    def test_pgmL_eq_shape_rides_whole(self) -> None:
+        """Positive: the ``-pgmL=path`` glued shape rides verbatim."""
+        args = G.parse_build_argv(
+            ["build", "--out", "o", "--entry", "Main.main",
+             "-pgmL=/nix/store/x/bin/unlit", "Main.hs"])
+        self.assertIn("-pgmL=/nix/store/x/bin/unlit",
+                      args.extra_frontend_args)
+
+    def test_pgmL_glued_shape_rides_whole(self) -> None:
+        """Positive: the glued ``-pgmL<cmd>`` shape rides verbatim.
+
+        The sibling tools-real harness pins the oracle companion as
+        ``-pgmL<path>`` (no space); the ``build`` driver must accept
+        the same GHC ``HasArg`` spelling instead of dying with
+        ``unrecognized arguments``.
+        """
+        args = G.parse_build_argv(
+            ["build", "--out", "o", "--entry", "Main.main",
+             "-pgmL/nix/store/x/bin/unlit", "Main.hs"])
+        self.assertIn("-pgmL/nix/store/x/bin/unlit",
+                      args.extra_frontend_args)
+        self.assertEqual(args.modules, ["Main.hs"])
+
+    def test_jvm_pgm_args_decision(self) -> None:
+        """``-``/``+``: the ``-pgmL`` decision never guesses.
+
+        Literate units plus a discovered ``unlit`` pin it; plain
+        units, or no discoverable ``unlit``, pass nothing (GHC then
+        fails closed with its standard diagnostic).
+        """
+        unlit = Path("/nix/store/x-host-ghc/bin/unlit")
+        self.assertEqual(
+            R.jvm_pgm_args([Path("a/Main.lhs")], unlit),
+            ["-pgmL", str(unlit)])
+        self.assertEqual(R.jvm_pgm_args([Path("a/Main.hs")], unlit), [])
+        self.assertEqual(R.jvm_pgm_args([Path("a/Main.lhs")], None), [])
+        self.assertEqual(R.jvm_pgm_args([], unlit), [])
+
+    def test_jvm_child_env_pins_verified_jdk(self) -> None:
+        """Regression: backend children run the verified JDK.
+
+        ``alex/temurin-jar`` compiled all 19 units and then died in
+        the compiler step with ``Unable to locate a Java Runtime``:
+        the backend resolves ``java`` itself
+        (``$JAVA_HOME/bin/java`` else ``PATH``), but the harness
+        never passed its verified Temurin path down, so an ambient
+        stub won. Both variables must pin the verified JDK; an
+        empty ``java`` pins nothing.
+        """
+        env = R._jvm_child_env(
+            {"java": "/nix/store/x-temurin-bin-25.0.4/bin/java"})
+        self.assertEqual(env["JAVA_HOME"],
+                         "/nix/store/x-temurin-bin-25.0.4")
+        self.assertTrue(env["PATH"].startswith(
+            "/nix/store/x-temurin-bin-25.0.4/bin:"))
+        self.assertEqual(R._jvm_child_env({"java": ""}), {})
+
+    def test_find_unlit_never_invents_path(self) -> None:
+        """Negative: discovery yields a store executable or ``None``.
+
+        Only ``/nix/store`` executables qualify (``INV-FFI-004``:
+        no silent host ``unlit``, mirroring the sibling tools-real
+        harness); anything else fails closed downstream.
+        """
+        found = R.find_unlit()
+        if found is None:
+            self.skipTest("no unlit discovered on this host")
+        self.assertTrue(found.is_file())
+        self.assertTrue(os.access(found, os.X_OK))
+        self.assertTrue(str(found.resolve()).startswith("/nix/store/"))
+
+    # -- regression: ghc-ng-ncg honest blocker ------------------------
+
+    def test_ghc_ng_variant_never_borrows_oracle(self) -> None:
+        """Regression: ``ghc-ng-ncg`` without a toolchain is TOOLCHAIN.
+
+        The old dispatch returned the pinned oracle, so ``./Setup
+        configure`` failed with a misleading ``missing-build-deps``
+        (``Cabal-7620``) under another variant's name. Now it is
+        either a Setup-capable toolchain or ``None``.
+        """
+        comp, note = R.compiler_for_variant("ghc-ng-ncg")
+        if comp is None:
+            self.assertIn("ghc-ng", note)
+        else:
+            self.assertTrue((comp.parent / "ghc-pkg").exists())
+
+    def test_ghc_ng_blocked_with_toolchain_code(self) -> None:
+        """Negative: no ``ghc-ng`` on this host blocks fast, no crash."""
+        comp, _ = R.compiler_for_variant("ghc-ng-ncg")
+        if comp is not None:
+            self.skipTest("ghc-ng toolchain realized on this host")
+        scratch = Path(tempfile.mkdtemp(prefix="triad-ghcng-"))
+        try:
+            rec = R.real_build_tier1(
+                "alex", "ghc-ng-ncg", R.find_oracle(),  # type: ignore[arg-type]
+                R.find_tarball_dir(), scratch)  # type: ignore[arg-type]
+        finally:
+            import shutil
+            shutil.rmtree(scratch, ignore_errors=True)
+        self.assertEqual(rec["status"], "BLOCKED")
+        self.assertEqual(rec["blocker"]["code"], R.BLOCKER_TOOLCHAIN)
+        self.assertIn("ghc-ng", rec["blocker"]["detail"])
+
+    def test_stable_variant_setup_capable_when_present(self) -> None:
+        """Positive: ``stock-stable-ghc`` pins ``--with-ghc-pkg``."""
+        comp, _note = R.compiler_for_variant("stock-stable-ghc")
+        if comp is None:
+            self.skipTest("no Setup-capable Stable-Haskell GHC here")
+        self.assertTrue((comp.parent / "ghc-pkg").exists())
+        argv = R.setup_configure_argv(str(comp), Path("/tmp/prefix"))
+        self.assertIn("--with-ghc-pkg=" + str(comp.parent / "ghc-pkg"),
+                      argv)
+
+    # -- positive: real pinned corpus ---------------------------------
+
+    @unittest.skipUnless(_has_offline_store(),
+                         "needs offline hackage store")
+    def test_real_alex_corpus_flags_match_setup(self) -> None:
+        """Positive: the real ``alex`` stanza maps to Setup's flags."""
+        import tarfile
+        cands = sorted(R.find_tarball_dir().glob("alex-3.5.4.0.tar.gz"))  # type: ignore[union-attr]
+        with tarfile.open(str(cands[0]), "r:gz") as tf:
+            member = "alex-3.5.4.0/alex.cabal"
+            text = tf.extractfile(member).read().decode("utf-8")  # type: ignore[union-attr]
+        _top, stanzas = R.parse_cabal_stanzas(text)
+        selected = R.select_cabal_component(stanzas, "Main")
+        self.assertIsNotNone(selected)
+        assert selected is not None
+        _header, fields = selected
+        flags, refused = R.cabal_component_flags(fields)
+        self.assertEqual(refused, [])
+        for flag in ("-XHaskell2010", "-XDeriveFunctor",
+                     "-XPatternSynonyms", "-XScopedTypeVariables",
+                     "-XTupleSections"):
+            self.assertIn(flag, flags)
+        for flag in ("-XOverloadedLists", "-XCPP", "-XMagicHash",
+                     "-XNondecreasingIndentation", "-XFlexibleContexts"):
+            self.assertNotIn(flag, flags)
+
+    @unittest.skipUnless(_has_offline_store(),
+                         "needs offline hackage store")
+    def test_real_happy_corpus_lhs_unit_and_paths_import(self) -> None:
+        """Positive: the real ``happy`` stanza resolves ``Main.lhs``."""
+        import tarfile
+        cands = sorted(R.find_tarball_dir().glob("happy-2.1.7.tar.gz"))  # type: ignore[union-attr]
+        with tempfile.TemporaryDirectory(prefix="triad-happycab-") as tmp:
+            with tarfile.open(str(cands[0]), "r:gz") as tf:
+                tf.extractall(str(tmp))
+            src = Path(tmp) / "happy-2.1.7"
+            cabal_files = sorted(src.glob("*.cabal"))
+            self.assertEqual(len(cabal_files), 1)
+            text = cabal_files[0].read_text(encoding="utf-8")
+            _top, stanzas = R.parse_cabal_stanzas(text)
+            selected = R.select_cabal_component(stanzas, "Main")
+            self.assertIsNotNone(selected)
+            assert selected is not None
+            _header, fields = selected
+            flags, refused = R.cabal_component_flags(fields)
+            self.assertEqual(refused, [])
+            self.assertIn("-XHaskell98", flags)
+            units, missing = R.cabal_component_units(src, fields)
+            self.assertTrue(any(u.suffix == ".lhs" for u in units),
+                            msg=[u.name for u in units])
+            self.assertIn(R.paths_module_name("happy"), missing)
+            self.assertTrue(R.units_importing(
+                units, R.paths_module_name("happy")))
+            pgm = R.jvm_pgm_args(units, Path("/x/bin/unlit"))
+            self.assertEqual(pgm, ["-pgmL", "/x/bin/unlit"])
+
+    # -- negative: refused tokens + absent offline sources ------------
+
+    def test_value_taking_options_refused_not_consumed(self) -> None:
+        """Negative: value-taking tokens never ride or eat a neighbor."""
+        flags, refused = R.cabal_component_flags(
+            {"ghc-options": "-Wall -package base -main-is Main.hs"})
+        self.assertIn("-Wall", flags)
+        self.assertNotIn("-package", flags)
+        self.assertIn("-package", refused)
+        self.assertIn("-main-is", refused)
+
+    def test_absent_offline_sources_have_no_pin(self) -> None:
+        """Negative: ``hscolour``/``ShellCheck``/``cabal-install``.
+
+        None is pinned in the committed offline manifest, so an
+        empty store resolves ``missing`` with a negative pin status:
+        the honest ``missing-hackage-tarball`` blocker, never a
+        guessed source.
+        """
+        for app, version in (("hscolour", R.PINNED["hscolour"]),
+                             ("ShellCheck", R.PINNED["ShellCheck"]),
+                             ("cabal-install",
+                              R.PINNED["cabal-install"])):
+            with self.subTest(app=app):
+                self.assertFalse(
+                    R.nix_pin_present(f"{app}-{version}"))
+                with tempfile.TemporaryDirectory() as tmp:
+                    rec = R.resolve_app_source(
+                        app, version,
+                        tarball_dirs=[Path(tmp)])
+                    self.assertEqual(rec["kind"], "missing")
+                    self.assertFalse(rec["nix_pin"])
+
+
+@unittest.skipUnless(_has_toolchain() and _has_offline_store(),
+                     "needs toolchain + offline hackage store")
+class TestAdvanceLiveJvm(unittest.TestCase):
+    """Live ``+``-or-honest legs for the repaired JVM tier-1 path."""
+
+    def _live(self, app: str, variant: str) -> dict:
+        scratch = Path(tempfile.mkdtemp(prefix="triad-advance-"))
+        try:
+            return R.real_build_tier1(
+                app, variant, R.find_oracle(),  # type: ignore[arg-type]
+                R.find_tarball_dir(), scratch)  # type: ignore[arg-type]
+        finally:
+            import shutil
+            shutil.rmtree(scratch, ignore_errors=True)
+
+    def test_temurin_jar_happy_runs_real_pipeline(self) -> None:
+        """Positive-or-honest: the real backend verdict for happy.
+
+        Either the genuine pipeline built and ran the jar
+        (``BUILT+TESTED``) or it refused with real tool output in
+        the detail (e.g. the next missing module past ``unlit``).
+        Both are live results of the real toolchain; a stub pass or
+        an ``unlit``-era refusal would fail here.
+        """
+        rec = self._live("happy", "temurin-jar")
+        self.assertEqual(rec["phase"], "full-upstream-build")
+        self.assertIn("ghc_jvm", rec["compiler"])
+        if rec["status"] == "BUILT+TESTED":
+            self.assertTrue(R._SHA_RE.match(rec["tarball_sha256"]))
+            self.assertTrue(R._SHA_RE.match(rec["output_sha256"]))
+            self.assertIsNone(rec["blocker"])
+        else:
+            self.assertEqual(rec["status"], "BLOCKED")
+            self.assertIn(rec["blocker"]["code"],
+                          (R.BLOCKER_DEPS, R.BLOCKER_TARBALL,
+                           R.BLOCKER_TOOLCHAIN, R.BLOCKER_TESTSUITE,
+                           R.BLOCKER_LINK))
+            detail = rec["blocker"]["detail"]
+            self.assertTrue(detail.strip())
+            self.assertNotIn("could not execute", detail)
+            self.assertNotIn("unlit", detail)
 
 
 if __name__ == "__main__":
