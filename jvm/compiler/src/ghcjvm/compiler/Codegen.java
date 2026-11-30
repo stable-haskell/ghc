@@ -24989,11 +24989,15 @@ final class Codegen {
         // GHC leaves a single-method dictionary as a bare function Pap
         // forced and bound as-is here (T5913/T7126 superclass selection).
         // A checkcast would fault on such values.
-        // W11-1: dense tag dispatch through a JVM switch (three or more
+        // W11-1: dense tag dispatch through a JVM switch (two or more
         // data alternatives, distinct tags). Duplicate tags keep the legacy
         // first-match chain; the DEFAULT-only case above is untouched (Pap
         // single-method dictionary: no checkcast, T5913/T7126).
-        List<Integer> switchTags = algSwitchTags(alts);
+        // rem-p2-perf-sub2x: a bare two-way split with no default and no
+        // otherwise-tail keeps the W21-1 single-compare fast path below, so
+        // only defaulted/tailed two-way cases join the switch here.
+        List<Integer> switchTags =
+            (alts.size() == 2 && deflt == null && slot == null) ? null : algSwitchTags(alts);
         if (switchTags != null) {
           // W3-1 sibling scoping: snapshot before the first alternative;
           // each arm restores it identically to the legacy chain.
@@ -25014,8 +25018,8 @@ final class Codegen {
         // for tag 0, if_icmpeq otherwise), falling through to the second
         // arm. On a well-typed scrutinee this is exactly the legacy
         // chain's verdict (first-match included: duplicate tags still take
-        // the first arm); the otherwise-tail driver keeps the legacy chain
-        // (slot != null), and ill-typed tags keep the legacy trap below.
+        // the first arm); an otherwise-tail (slot != null) joins the switch
+        // above, and ill-typed tags keep the legacy trap below.
         if (slot == null && alts.size() == 2 && deflt == null) {
           Constructor con0 = doc.constructors().get(alts.get(0).con().key());
           Constructor con1 = doc.constructors().get(alts.get(1).con().key());
@@ -25053,14 +25057,16 @@ final class Codegen {
           }
           // A missing descriptor refuses exactly like the legacy chain.
         }
+        // rem-p2-perf-sub2x: the legacy chain compares int tags directly
+        // (no i2l widening, no 64-bit compare): constructor tags fit int32
+        // by construction, so the long dance only cost slots and cycles.
         Local tag = m.alloc(false);
         if (!alts.isEmpty()) {
           cb.aload(scrut.slot());
           cb.checkcast(CD_CON);
           cb.getfield(CD_CON, "info", CD_INFO);
           cb.getfield(CD_INFO, "tag", CD_int);
-          cb.i2l();
-          cb.lstore(tag.slot());
+          cb.istore(tag.slot());
         }
         // W3-1 sibling scoping: pattern binders and nested lowering of one
         // alternative live in fresh slots but must not leak into the next
@@ -25082,10 +25088,9 @@ final class Codegen {
           // even when this module never allocates one.
           cons.computeIfAbsent(a.con().key(), x -> cons.size());
           Label next = cb.newLabel();
-          cb.lload(tag.slot());
-          cb.ldc((long) con.tag());
-          cb.lcmp();
-          cb.ifne(next);
+          cb.iload(tag.slot());
+          cb.ldc(con.tag());
+          cb.if_icmpne(next);
           readFields(scrut, con, a.binders(), m);
           expr(a.rhs(), outer, m, null);
           restoreSiblingScope(m, sibLocals, sibReps, sibJoins, sibFns, sibZero, sibInline);
@@ -25133,12 +25138,18 @@ final class Codegen {
 
   /**
    * W11-1: constructor tags for an {@code alg} switch, or null when the
-   * legacy compare chain must run (fewer than three alternatives or any
+   * legacy compare chain must run (fewer than two alternatives or any
    * duplicate tag). Missing descriptors refuse exactly like the legacy path.
    * Every matched constructor is registered for the linker, as before.
+   * rem-p2-perf-sub2x: two data alternatives (with a default or an
+   * otherwise-tail; the bare two-way split keeps its W21-1 fast path at the
+   * call site above) dispatch through the same int-tag switch, so nested
+   * constructor matches with fallthrough arms avoid the legacy 64-bit
+   * compare chain. Keyed only on alternative count and tag distinctness:
+   * no module, binder, or constructor recognition of any kind.
    */
   private List<Integer> algSwitchTags(List<Alt> alts) throws Failure {
-    if (alts.size() < 3) {
+    if (alts.size() < 2) {
       return null;
     }
     List<Integer> tags = new ArrayList<>(alts.size());

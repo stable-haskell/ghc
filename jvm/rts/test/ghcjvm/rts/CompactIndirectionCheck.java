@@ -153,8 +153,14 @@ public final class CompactIndirectionCheck {
   private static void quantumAndCapturedPayload() {
     Target target = target();
     Con original = leaf(10);
-    Thunk inner = settled("Ind.inner", original);
+    // Wave 33O publish unwraps an already-settled thunk (slots never point
+    // at an evaluated thunk), so the outer/inner chain is built the way real
+    // lazy returns build it: the outer alias publishes while the inner is
+    // still unevaluated, then the inner settles. Hops and retention below
+    // are unchanged.
+    Thunk inner = thunk("Ind.inner");
     Thunk outer = settled("Ind.outer", inner);
+    settle(inner, original);
     CompactCopySession session = new CompactCopySession(target.storage(), outer, true);
     CompactCopyResume resume = session.advance(1);
     check("first hop suspends", resume != null && resume.session() == session && session.totalSteps() == 1);
@@ -178,8 +184,10 @@ public final class CompactIndirectionCheck {
 
   private static void betweenHopApStack() {
     Target target = target();
-    Thunk inner = settled("Ind.republish", leaf(1));
+    // Same Wave 33O chain construction as above: alias first, settle after.
+    Thunk inner = thunk("Ind.republish");
     Thunk outer = settled("Ind.before-republish", inner);
+    settle(inner, leaf(1));
     CompactCopySession session = new CompactCopySession(target.storage(), outer, true);
     CompactCopyResume resume = session.advance(1);
     check("republish first hop", resume != null && session.totalSteps() == 1);

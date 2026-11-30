@@ -25,12 +25,21 @@ public final class RealFastOps {
   private RealFastOps() {}
 
   /**
-   * {@code $w$sreduce x y}: {@code d = gcd(x, y)}; declines on {@code d ==
-   * 0} (the slow path raises {@code divZeroError}); otherwise {@code (x
-   * `quot` d, y `quot` d)}.
+   * {@code $w$sreduce x y}: declines on a zero denominator (the slow path
+   * raises {@code ratioZeroDenominatorError}, exactly like {@code reduce _
+   * 0}); otherwise {@code d = gcd(x, y)}, declining on {@code d == 0} (the
+   * slow path raises {@code divZeroError}), otherwise {@code (x `quot` d,
+   * y `quot` d)}. The denominator peek mirrors the worker (which cases on
+   * the denominator first) and preserves forcing order: it evaluates
+   * nothing, and thunks decline to the slow path. Non-canonical shapes
+   * decline at {@code integerGcd} below.
    */
   public static boolean reducePairToScratch(
       Fiber f, Object x, Object y, Info isInfo, Info ipInfo, Info inInfo) {
+    Con cy = BigNatOps.unwrapEvaluatedCon(y);
+    if (cy == null || BigNatOps.intSignOfValid(cy) == 0) {
+      return false;
+    }
     if (!BigNatOps.integerGcd(f, x, y, isInfo, ipInfo, inInfo)) {
       return false;
     }

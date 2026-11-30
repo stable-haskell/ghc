@@ -614,8 +614,17 @@ public final class StackCloneCheck {
     check("probe4 async run completes", Dispatcher.run(a) == Abi.DONE);
     check("probe4 handler ran via delivery", handler.ran);
     if (handler.captured != null) {
+      // Async delivery installs the handler masked (native Exception.cmm
+      // rule): the live boundary is the stop frame plus the pending
+      // mask-restore carrying the pre-catch UNMASKED mask.
+      List<StackClone.Frame> boundary = handler.captured.framesBottomFirst();
       check("probe4 handler boundary coherent",
-          frameNames(handler.captured.framesBottomFirst()).equals(List.of("<stop>")));
+          frameNames(boundary).equals(List.of("<stop>", "<mask>")));
+      check("probe4 handler boundary restores the pre-catch mask",
+          boundary.size() == 2 && boundary.get(1).words().length == 1
+              && boundary.get(1).words()[0] == Abi.UNMASKED);
+      check("probe4 handler runs masked (entryMask=" + handler.entryMask + ")",
+          handler.entryMask == Abi.MASKED_INTERRUPTIBLE);
     } else {
       check("probe4 handler captured", false);
     }
@@ -654,6 +663,7 @@ public final class StackCloneCheck {
     final Info self = Info.block(this, 0, Abi.FUNCTION, "capture-handler", 0, 1, 0, 0);
     boolean armed;
     boolean ran;
+    int entryMask = -1;
     StackClone.Snapshot captured;
 
     @Override
@@ -662,6 +672,7 @@ public final class StackCloneCheck {
         return f.fault("handler ran unarmed");
       }
       ran = true;
+      entryMask = f.mask;
       try {
         captured = StackClone.snapshot(f);
       } catch (StackClone.CloneFailedException e) {

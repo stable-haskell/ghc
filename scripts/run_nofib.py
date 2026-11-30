@@ -643,6 +643,12 @@ def required_stdin_name(stem: str, make: dict, speed: str) -> str | None:
 #: under either ceiling, so widening admits only the genuine workload.
 NOFIB_OUTPUT_CAP = 64 * 1024 * 1024
 
+#: Absolute ceiling for adaptive output-cap escalation (see the timed
+#: fork loop in :py:func:`run_benchmark`). Doubling stops here so a
+#: genuinely unbounded emitter still fails closed instead of filling
+#: the disk; slow ``fasta`` (25M units, ~255 MB) fits under it.
+ADAPTIVE_OUTPUT_CAP_MAX = 1024 * 1024 * 1024
+
 
 def _boot_mode_count(bench_dir: Path, speed: str) -> int | None:
     """Replication count from ``boot.sh`` (``FAST_OPTS=...``) for templates."""
@@ -3841,109 +3847,140 @@ def run_benchmark(
                 except Exception as exc:  # noqa: BLE001
                     warmup_errors.append(f"jvm-warmup-{wfork}:{exc}")
     record["warmup_errors"] = warmup_errors
-    for fork in range(forks):
-        for side in fork_runtime_order(("native", "jvm"), fork):
-            if side == "native":
-                if native_readable_list is None or native_failed:
-                    continue
-                argv = native_argv_with_inner(
-                    [str(out_bin), *rts_args_for_native(run_argv, rts_args)])
-                try:
-                    fork_cwd = native_run_dirs[fork] if native_run_dirs else None
-                    fork_extra = (
-                        (f'(allow file-write* (subpath "{fork_cwd}"))',)
-                        if fork_cwd is not None else ()
-                    )
-                    rec, wall_ms = launch_program(
-                        argv, readable=native_readable_list,
-                        stdin_path=staged_stdin,
-                        run_cwd=fork_cwd, timeout=run_timeout,
-                        cpu_seconds=int(run_timeout), jdk=None, home=home,
-                        cap=output_cap,
-                        sandbox_extra=fork_extra,
-                    )
-                    native_runs.append({
-                        "fork": fork, "status": rec.status, "ended": rec.ended,
-                        "wall_ms": wall_ms,
-                        "inner_ms": extract_inner_ms(rec.stderr, "rts"),
-                        "stdout_bytes": len(rec.stdout),
-                        "stdout_sha256": hashlib.sha256(rec.stdout).hexdigest(),
-                        "stderr_tail": rec.stderr.decode("utf-8", "replace")[-500:],
-                    })
-                    if fork == 0:
-                        record["native_stdout_bytes"] = len(rec.stdout)
-                        record["_native_stdout"] = rec.stdout
-                except Exception as exc:  # noqa: BLE001
-                    native_runs.append({"fork": fork, "error": str(exc)})
-                    native_failed = True
-            else:
-                if jvm_readable_list is None or jvm_failed:
-                    continue
-                # Default shared Leyden cache (Temurin 25 and GraalVM 25+
-                # via leyden_aot_supported): map the content-hashed
-                # RTS+boot-archive .aot on the appended -cp prefix; fall
-                # back to the plain -jar launch when the suite resolved no
-                # cache (opt-outs, pre-25 GraalVM, missing inputs).
-                cached_argv = aot_program_argv(
-                    aot_helper, java=java,
-                    shared_jar=aot_shared, program_jar=out_jar,
-                    aot_path=aot_path,
-                    jvm_flags=_cached_jvm_flags,
-                    profile_flags=jvm_profile_defines("native"),
-                    program_args=run_argv, tmpdir="{work}",
-                )
-                if cached_argv is not None:
-                    argv = cached_argv
+    # Adaptive output-ceiling escalation (general: no benchmark names,
+    # no sizes read from any Makefile). A genuine workload larger than
+    # the per-stream ceiling ends runs with ``ended == 'output cap'``
+    # on the side that emits it (norm ``fasta`` emits ~76 MB against
+    # the 64 MB default, identically on both sides). When any timed
+    # fork ends that way, double the ceiling (bounded by
+    # ``ADAPTIVE_OUTPUT_CAP_MAX``) and rerun the timed forks, so the
+    # byte-identity and golden verdicts below still compare complete
+    # outputs. Benchmarks that fit the ceiling never rerun: their
+    # rows, stdout, and recorded ceiling are exactly a single pass.
+    cap_escalations = 0
+    while True:
+        for fork in range(forks):
+            for side in fork_runtime_order(("native", "jvm"), fork):
+                if side == "native":
+                    if native_readable_list is None or native_failed:
+                        continue
+                    argv = native_argv_with_inner(
+                        [str(out_bin), *rts_args_for_native(run_argv, rts_args)])
+                    try:
+                        fork_cwd = native_run_dirs[fork] if native_run_dirs else None
+                        fork_extra = (
+                            (f'(allow file-write* (subpath "{fork_cwd}"))',)
+                            if fork_cwd is not None else ()
+                        )
+                        rec, wall_ms = launch_program(
+                            argv, readable=native_readable_list,
+                            stdin_path=staged_stdin,
+                            run_cwd=fork_cwd, timeout=run_timeout,
+                            cpu_seconds=int(run_timeout), jdk=None, home=home,
+                            cap=output_cap,
+                            sandbox_extra=fork_extra,
+                        )
+                        native_runs.append({
+                            "fork": fork, "status": rec.status, "ended": rec.ended,
+                            "wall_ms": wall_ms,
+                            "inner_ms": extract_inner_ms(rec.stderr, "rts"),
+                            "stdout_bytes": len(rec.stdout),
+                            "stdout_sha256": hashlib.sha256(rec.stdout).hexdigest(),
+                            "stderr_tail": rec.stderr.decode("utf-8", "replace")[-500:],
+                        })
+                        if fork == 0:
+                            record["native_stdout_bytes"] = len(rec.stdout)
+                            record["_native_stdout"] = rec.stdout
+                    except Exception as exc:  # noqa: BLE001
+                        native_runs.append({"fork": fork, "error": str(exc)})
+                        native_failed = True
                 else:
-                    argv = [
-                        *jvm_argv(
-                            java, out_jar, jvm_heap,
-                            jvm_extra_flags=jvm_extra_flags,
-                        ),
-                        *run_argv,
-                    ]
-                # Zero-javaagent inner timer: `-Dghcjvm.innerTimer=true`
-                # enables JarMain's own NOFIB_INNER_NS stderr marker with
-                # zero JVMTI/classpath fingerprint change, so the Leyden
-                # -XX:AOTCache stays 100% active on cached AND plain
-                # launches (a -javaagent would implicitly add module
-                # java.instrument, invalidating JDK 25 AOT caches and
-                # breaking the byte-identical oracle).
-                argv = with_inner_timer_argv(argv)
-                try:
-                    fork_cwd = jvm_run_dirs[fork] if jvm_run_dirs else None
-                    fork_extra = (
-                        (f'(allow file-write* (subpath "{fork_cwd}"))',)
-                        if fork_cwd is not None else ()
+                    if jvm_readable_list is None or jvm_failed:
+                        continue
+                    # Default shared Leyden cache (Temurin 25 and GraalVM 25+
+                    # via leyden_aot_supported): map the content-hashed
+                    # RTS+boot-archive .aot on the appended -cp prefix; fall
+                    # back to the plain -jar launch when the suite resolved no
+                    # cache (opt-outs, pre-25 GraalVM, missing inputs).
+                    cached_argv = aot_program_argv(
+                        aot_helper, java=java,
+                        shared_jar=aot_shared, program_jar=out_jar,
+                        aot_path=aot_path,
+                        jvm_flags=_cached_jvm_flags,
+                        profile_flags=jvm_profile_defines("native"),
+                        program_args=run_argv, tmpdir="{work}",
                     )
-                    rec, wall_ms = launch_program(
-                        argv, readable=jvm_readable_list,
-                        stdin_path=staged_stdin,
-                        run_cwd=fork_cwd, timeout=run_timeout,
-                        cpu_seconds=jvm_cpu_seconds(run_timeout),
-                        jdk=jdk, home=home, cap=output_cap,
-                        sandbox_extra=fork_extra,
-                        extra_env={"GHC_JVM_INNER_TIMER_STDERR": "1"},
-                    )
-                    jvm_runs.append({
-                        "fork": fork, "status": rec.status, "ended": rec.ended,
-                        "wall_ms": wall_ms,
-                        "inner_ms": extract_inner_ms(rec.stderr, "agent"),
-                        "stdout_bytes": len(rec.stdout),
-                        "stdout_sha256": hashlib.sha256(rec.stdout).hexdigest(),
-                        "stderr_tail": rec.stderr.decode("utf-8", "replace")[-500:],
-                    })
-                    if fork == 0:
-                        record["jvm_stdout_bytes"] = len(rec.stdout)
-                        record["_jvm_stdout"] = rec.stdout
-                except Exception as exc:  # noqa: BLE001
-                    jvm_runs.append({"fork": fork, "error": str(exc)})
-                    jvm_failed = True
-        # One host-load reading per fork, stamped on both sides' rows.
-        load = host_loadavg_1m()
-        for row in (*native_runs, *jvm_runs):
-            if row.get("fork") == fork:
-                row["loadavg_1m"] = load
+                    if cached_argv is not None:
+                        argv = cached_argv
+                    else:
+                        argv = [
+                            *jvm_argv(
+                                java, out_jar, jvm_heap,
+                                jvm_extra_flags=jvm_extra_flags,
+                            ),
+                            *run_argv,
+                        ]
+                    # Zero-javaagent inner timer: `-Dghcjvm.innerTimer=true`
+                    # enables JarMain's own NOFIB_INNER_NS stderr marker with
+                    # zero JVMTI/classpath fingerprint change, so the Leyden
+                    # -XX:AOTCache stays 100% active on cached AND plain
+                    # launches (a -javaagent would implicitly add module
+                    # java.instrument, invalidating JDK 25 AOT caches and
+                    # breaking the byte-identical oracle).
+                    argv = with_inner_timer_argv(argv)
+                    try:
+                        fork_cwd = jvm_run_dirs[fork] if jvm_run_dirs else None
+                        fork_extra = (
+                            (f'(allow file-write* (subpath "{fork_cwd}"))',)
+                            if fork_cwd is not None else ()
+                        )
+                        rec, wall_ms = launch_program(
+                            argv, readable=jvm_readable_list,
+                            stdin_path=staged_stdin,
+                            run_cwd=fork_cwd, timeout=run_timeout,
+                            cpu_seconds=jvm_cpu_seconds(run_timeout),
+                            jdk=jdk, home=home, cap=output_cap,
+                            sandbox_extra=fork_extra,
+                            extra_env={"GHC_JVM_INNER_TIMER_STDERR": "1"},
+                        )
+                        jvm_runs.append({
+                            "fork": fork, "status": rec.status, "ended": rec.ended,
+                            "wall_ms": wall_ms,
+                            "inner_ms": extract_inner_ms(rec.stderr, "agent"),
+                            "stdout_bytes": len(rec.stdout),
+                            "stdout_sha256": hashlib.sha256(rec.stdout).hexdigest(),
+                            "stderr_tail": rec.stderr.decode("utf-8", "replace")[-500:],
+                        })
+                        if fork == 0:
+                            record["jvm_stdout_bytes"] = len(rec.stdout)
+                            record["_jvm_stdout"] = rec.stdout
+                    except Exception as exc:  # noqa: BLE001
+                        jvm_runs.append({"fork": fork, "error": str(exc)})
+                        jvm_failed = True
+            # One host-load reading per fork, stamped on both sides' rows.
+            load = host_loadavg_1m()
+            for row in (*native_runs, *jvm_runs):
+                if row.get("fork") == fork:
+                    row["loadavg_1m"] = load
+        cap_hit = any(row.get("ended") == "output cap"
+                      for row in (*native_runs, *jvm_runs))
+        if not cap_hit or output_cap >= ADAPTIVE_OUTPUT_CAP_MAX:
+            break
+        output_cap = min(ADAPTIVE_OUTPUT_CAP_MAX, output_cap * 2)
+        cap_escalations += 1
+        # Preserve launch/input error rows (pre-loop readable failures
+        # and mid-loop launch exceptions) so the rerun never drops a
+        # recorded failure; successful timed rows are rerun fresh. The
+        # flags recompute exactly as before the loop (``bool(rows)``).
+        native_runs = [row for row in native_runs if "error" in row]
+        jvm_runs = [row for row in jvm_runs if "error" in row]
+        native_failed = bool(native_runs)
+        jvm_failed = bool(jvm_runs)
+        for stale_key in ("native_stdout_bytes", "jvm_stdout_bytes",
+                          "_native_stdout", "_jvm_stdout"):
+            record.pop(stale_key, None)
+    record["output_cap_bytes"] = output_cap
+    record["output_cap_escalations"] = cap_escalations
     record["native_runs"] = native_runs
     record["jvm_runs"] = jvm_runs
     record_loads = _fork_load_values(native_runs) + _fork_load_values(jvm_runs)

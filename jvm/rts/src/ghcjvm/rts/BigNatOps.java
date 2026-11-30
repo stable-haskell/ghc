@@ -7975,8 +7975,14 @@ public final class BigNatOps {
     return false;
   }
 
-  /** Sign of a valid {@code Integer} Con: -1/0/1. Call only after validation. */
-  private static int intSignOfValid(Con c) {
+  /**
+   * Sign of a valid {@code Integer} Con: -1/0/1. Call only after validation;
+   * {@link RealFastOps} also peeks pre-validation denominators with it (thunks
+   * decline via the {@code null} unwrap; a non-canonical zero-limbed carrier
+   * reads by tag and declines downstream at {@code integerGcd}, so the slow
+   * path still raises exactly as the worker does).
+   */
+  static int intSignOfValid(Con c) {
     if (c instanceof Con.W1 w) {
       return Long.signum(w.w0);
     }

@@ -115,10 +115,11 @@ public final class ApStackResumeBoundCheck {
   /**
    * Adjacent void-replay boundary: K void frames between the update frames.
    * At the exact fit the replay completes with the effect once; one void
-   * deeper the inner entry pre-reserve refuses (outer reverts per R3-2,
-   * inner suspension intact); three deeper the outer entry pre-reserve
-   * refuses with the outer suspension intact. Either way no body runs and
-   * the replay never grows past the lane.
+   * deeper the inner entry pre-reserve refuses (the entered outer re-claim
+   * reverts per D-180 P1 over a fresh suspension with the inner suspension
+   * intact); three deeper the outer entry pre-reserve refuses with the outer
+   * suspension intact. Either way no body runs and the replay never grows
+   * past the lane.
    */
   private static void deepVoidBoundary() {
     int entry = measureReplayEntryDepth();
@@ -198,8 +199,15 @@ public final class ApStackResumeBoundCheck {
         check("resume-bound: " + tag + " inner overflow reaches the handler",
             st2 == Abi.DONE && replayHandler.got == RtsExceptions.stackOverflow(),
             "st=" + st2 + " got=" + replayHandler.got + " fault=" + g.faultMessage());
+        // D-180 P1: the unwind crosses the outer UPDATE after its suspension
+        // was entered, so the revert preserves the suspension over a fresh
+        // ApStack (single-entry: the entered instance never runs twice)
+        // instead of UNEVALUATED. A roomier re-force resumes it exactly once.
+        Object reverted = outer.payload();
         check("resume-bound: " + tag + " outer reverts, inner suspension intact",
-            outer.stateAcquire() == Thunk.UNEVALUATED
+            outer.stateAcquire() == Thunk.INDIRECTION && reverted instanceof ApStack fresh
+                && fresh != frozenOuter && !fresh.isEntered()
+                && fresh.frames().equals(frozenOuter.frames())
                 && inner.stateAcquire() == Thunk.INDIRECTION
                 && inner.payload() == frozenInner,
             "outer=" + outer.stateAcquire() + " inner=" + inner.stateAcquire());
