@@ -714,7 +714,24 @@ def render_nofib_perprogram_svg(cells: dict, programs: list[str],
     n_prog = max(1, len(programs))
     slot = plot_w / n_prog
     cluster_w = slot * 0.88 / len(SPEEDS)
-    bar_w = min(11.0, (cluster_w * 0.82) / max(1, len(PERPROGRAM_BACKENDS)))
+    max_present = 1
+    for program in programs:
+        for speed in SPEEDS:
+            sp_map = cells.get(program, {}).get(speed, {})
+            if isinstance(sp_map, dict):
+                cnt = sum(
+                    1 for b in PERPROGRAM_BACKENDS
+                    if isinstance(sp_map.get(b), dict)
+                    and _is_good(sp_map[b].get("ratio"))
+                )
+                if cnt > max_present:
+                    max_present = cnt
+    bar_gap = 1.8 if max_present > 1 else 0.0
+    bar_w = min(
+        16.0,
+        max(2.0, (cluster_w * 0.86 - bar_gap * max(0, max_present - 1))
+            / max(1, max_present)),
+    )
     out = [f'<svg viewBox="0 0 {width:.0f} {height:.0f}" role="img" '
            f'aria-label="NoFib per-program ratio vs Native, fast norm slow">']
     vals = []
@@ -771,12 +788,12 @@ def render_nofib_perprogram_svg(cells: dict, programs: list[str],
                                      dict)
                        and isinstance(cells[program][speed].get(b), dict)
                        and _is_good(cells[program][speed][b].get("ratio"))]
+            total_w = len(present) * bar_w + max(0, len(present) - 1) * bar_gap
             for bi, backend in enumerate(present):
                 cell = cells[program][speed][backend]
                 info = SERIES_INFO[backend]
                 ratio = float(cell["ratio"])
-                x = (cluster_cx - (len(present) * bar_w) / 2
-                     + bi * bar_w)
+                x = cluster_cx - total_w / 2 + bi * (bar_w + bar_gap)
                 y = y_of(ratio)
                 ms_txt = (f'{cell["ms"]:.3g} ms'
                           if _is_good(cell.get("ms")) else "ms n/a")
