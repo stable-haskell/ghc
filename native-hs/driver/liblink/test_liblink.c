@@ -25,8 +25,8 @@ static int failures = 0;
     } while (0)
 
 int main(int argc, char **argv) {
-    if (argc != 5) {
-        fprintf(stderr, "usage: test_liblink <probe> <dup_a> <dup_b> <dir>\n");
+    if (argc != 5 && argc != 6) {
+        fprintf(stderr, "usage: test_liblink <probe> <dup_a> <dup_b> <dir> [archive]\n");
         return 2;
     }
     const char *probe_path = argv[1];
@@ -107,6 +107,19 @@ int main(int argc, char **argv) {
     }
     if (hb != NULL) {
         CHECK(liblink_unload(hb) == 0, "liblink-unload-dup-b");
+    }
+
+    // Archive boundary (see Note [Static archive link path] in the
+    // Makefile): a static archive is consumed at link time only. The
+    // host dynamic loader cannot `dlopen` it, so `liblink_load` of an
+    // archive path must fail closed with a diagnostic, never load.
+    if (argc == 6) {
+        const char *archive_path = argv[5];
+        char aerr[512];
+        aerr[0] = '\0';
+        LibLinkHandle *ah = liblink_load(archive_path, aerr, sizeof aerr);
+        CHECK(ah == NULL, "liblink-archive-load-refused");
+        CHECK(aerr[0] != '\0', "liblink-archive-load-diagnostic");
     }
 
     if (failures == 0) {

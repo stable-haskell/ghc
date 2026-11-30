@@ -49,6 +49,24 @@ The upstream-format patch is
 `patches/stable-ghc-alpha1/pr202-liblink-standalone.patch`: new-file-only
 hunks adding `rts/linker/standalone/` to a pinned-tree checkout.
 
+### 1a. Static-archive link path (`liblink.a`)
+
+Downstream native-driver static linking consumes `liblink` as an `ar`
+archive (`native-hs/driver/liblink` builds `liblink.a` via `$(AR) crus`
++ `$(RANLIB)`, overridable per target), never by recompiling
+`LibLink.c` into each consumer. `make check` proves both flows:
+`test_liblink` (historical direct flow) and `test_liblink_archive`
+(linked against `liblink.a`), each running the full leg matrix green.
+`ar t` lists the `LibLink.o` member and `nm` proves the archive
+preserves exactly the three public APIs with no RTS undefineds.
+
+Boundary: archives are link-time artifacts only. `liblink_load` of an
+archive path fails closed with a diagnostic
+(`liblink-archive-load-refused` / `-diagnostic` legs); truncated and
+corrupt archives fail the host link or the runtime load closed, and a
+memberless archive fails closed at creation or link time. Triad:
+`tests/foundation/test_alpha1_liblink_archive_triad.py`.
+
 ## 2. `TimerManager` strict queue (PR `#201` equivalent)
 
 Pinned sources:
