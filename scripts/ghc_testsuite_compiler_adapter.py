@@ -520,12 +520,15 @@ _BLESSED_PACKAGE = "template-haskell"
 # recorded under: ``-dsuppress-uniques`` (74 ``th/`` + 8
 # ``deriving/should_compile`` members), ``-dsuppress-idinfo`` /
 # ``-dno-typeable-binds`` (``deriving/should_compile:T17339``),
-# ``-dppr-debug`` (``deriving/should_run:T20371``). Pure rendering
-# options: no codegen, no execution model, no package surface. The
-# pinned frontend honors each identically to stock.
+# ``-dppr-debug`` (``deriving/should_run:T20371``),
+# ``-dsuppress-all`` (a ``corelint`` member) and ``-dsuppress-ticks``
+# (``simplCore/should_compile`` members). Pure rendering options: no
+# codegen, no execution model, no package surface. The pinned frontend
+# honors each identically to stock.
 _OUTPUT_NORMALIZATION_FLAGS = (
     "-dsuppress-uniques", "-dsuppress-idinfo",
     "-dno-typeable-binds", "-dppr-debug",
+    "-dsuppress-all", "-dsuppress-ticks",
 )
 
 # Oracle-compared diagnostic dumps the cluster's ``compile`` goldens
@@ -544,14 +547,55 @@ _ORACLE_DUMP_FLAGS = ("-ddump-splices", "-ddump-deriv", "-ddump-tc")
 # ``-fdefer-type-errors`` (``quotes:LiftErrMsgDefer`` expects deferred
 # errors), ``-fdiagnostics-show-caret`` (``QQError`` / ``QQTopError``
 # goldens carry carets), ``-fenable-th-splice-warnings``
-# (``th:T17270b``), ``-fno-max-valid-hole-fits`` (``th:T10267``). The
-# pinned frontend implements each identically to stock.
-# The execution-model toggle ``-fexternal-interpreter`` stays refused
+# (``th:T17270b``), ``-fno-max-valid-hole-fits`` (``th:T10267``),
+# ``-fdefer-typed-holes`` (``partial-sigs`` typed-hole rows),
+# ``-funclutter-valid-hole-fits`` (``typecheck`` hole-fit rows) and
+# ``-w`` (a ``typecheck`` row suppressing every warning). The pinned
+# frontend implements each identically to stock. The
+# execution-model toggle ``-fexternal-interpreter`` stays refused
 # (no interpreter on this lane); ``-fobject-code`` rides below as an
 # exact codegen spelling.
 _DIAGNOSTIC_TOGGLES = (
     "-fdefer-type-errors", "-fdiagnostics-show-caret",
     "-fenable-th-splice-warnings", "-fno-max-valid-hole-fits",
+    "-fdefer-typed-holes", "-funclutter-valid-hole-fits",
+    "-w",
+)
+
+# Type-printing toggles the cluster's ``compile`` / ``compile_fail``
+# goldens are recorded under: ``-fprint-explicit-foralls``
+# (``roles`` rows), ``-fprint-explicit-kinds`` (``polykinds`` /
+# ``partial-sigs`` rows), ``-fprint-explicit-runtime-reps`` (a
+# ``polykinds`` row), ``-fprint-expanded-synonyms`` (``typecheck`` /
+# ``perf/compiler`` rows) and ``-fprint-typechecker-elaboration``
+# (``typecheck`` / ``roles`` rows). Pure error/dump rendering: no
+# codegen, no execution model, no package surface. The pinned frontend
+# honors each identically to stock.
+_PRINT_TOGGLES = (
+    "-fprint-explicit-foralls", "-fprint-explicit-kinds",
+    "-fprint-explicit-runtime-reps", "-fprint-expanded-synonyms",
+    "-fprint-typechecker-elaboration",
+)
+
+# Exact lint spellings evidenced by live upstream ``all.T`` rows:
+# ``-dcore-lint`` / ``-dstg-lint`` / ``-dcmm-lint`` (the long-standing
+# qualified lane), ``-dlinear-core-lint`` (``linear`` rows) and
+# ``-dlint`` (``core-to-stg`` / ``typecheck`` rows). They check GHC's
+# producer/oracle-native stages; no lint validates JVM lowering. The
+# pinned frontend honors each identically to stock.
+_LINT_FLAGS = (
+    "-dcore-lint", "-dstg-lint", "-dcmm-lint",
+    "-dlinear-core-lint", "-dlint",
+)
+
+# Exact interface-output spelling evidenced by live upstream rows:
+# ``-fwrite-interface`` (multimod ``-fno-code -fwrite-interface``
+# lanes in the ``driver`` and ``splice-imports`` suites). The pinned
+# CLI owns per-module interface output and validates every combination
+# loudly; the adapter only forwards the token verbatim. Neighboring
+# pipeline, codegen, and interpreter spellings stay refused.
+_INTERFACE_SPELLINGS = (
+    "-fwrite-interface",
 )
 
 # Exact codegen spellings evidenced by live upstream ``all.T`` rows:
@@ -633,26 +677,37 @@ def compile_arguments(argv: list[str]) -> list[str]:
     ride likewise: output-normalization spellings
     (``_OUTPUT_NORMALIZATION_FLAGS``), oracle-compared diagnostic dumps
     (``_ORACLE_DUMP_FLAGS``), diagnostic-behavior toggles
-    (``_DIAGNOSTIC_TOGGLES``), and exact codegen spellings
-    (``_CODEGEN_TOGGLES``) -- every one evidenced by live ``all.T``
-    rows and validated loudly by the pinned frontend. The remaining
-    valid GHC families ride by grammar, never by name: bare ``-O``
-    (the documented ``-O1`` alias, carried by driver ``compile``
-    rows), ``-v1`` verbosity (driver multimod rows), ``-fwarn-`` /
-    ``-fno-warn-`` warning controls (``warnings/``, ``pmcheck/``,
-    ...), ``-unit`` / ``-main-is`` value pairs (multiple-home-unit
-    and module entry-point rows), and module-name source positionals
-    (``testlib.simple_build`` passes the runner's ``top_mod``
-    verbatim: ``--make -o <name> <name>``, ``--make <Module>``;
-    ``extras_build`` compiles module-named extras with ``-c``).
+    (``_DIAGNOSTIC_TOGGLES``), type-printing toggles
+    (``_PRINT_TOGGLES``), exact lint spellings (``_LINT_FLAGS``),
+    the interface-output spelling (``_INTERFACE_SPELLINGS``), and
+    exact codegen spellings (``_CODEGEN_TOGGLES``) -- every one
+    evidenced by live ``all.T`` rows and validated loudly by the
+    pinned frontend. The remaining valid GHC families ride by grammar,
+    never by name: bare ``-O`` (the documented ``-O1`` alias, carried
+    by driver ``compile`` rows), ``-v1`` verbosity (driver multimod
+    rows), ``-fwarn-`` / ``-fno-warn-`` warning controls
+    (``warnings/``, ``pmcheck/``, ...), ``-unit`` / ``-main-is``
+    value pairs (multiple-home-unit and module entry-point rows), and
+    module-name source positionals (``testlib.simple_build`` passes
+    the runner's ``top_mod`` verbatim: ``--make -o <name> <name>``,
+    ``--make <Module>``; ``extras_build`` compiles module-named
+    extras with ``-c``).
     Deliberately no generic namespace escape: spelling variants such
     as ``-dcore-lint=yes`` or ``-ddump-simpl``, unbounded dumps
     (``-ddump-simpl``, ``-ddump-tc-trace``), the interpreter toggle
     (``-fexternal-interpreter``) and neighboring unlisted ``-f``
-    toggles (``-fno-full-laziness``, ...), ``--backpack`` (no
-    Backpack elaboration on this lane), JVM-style ``-Xss`` /
-    ``-Xmx``, ``-W`` spellings (``-Werror=compat``), and any other
-    ``-package`` value still refuse here (see
+    toggles (``-fno-full-laziness``, ``-fhide-source-paths``, ...),
+    optimizer/codegen toggles, profiling/threaded/dynamic flags,
+    package-database spellings (``-package-db``,
+    ``-hide-all-packages``, ``-trust``), ``-no-hs-main`` (C-source
+    lanes), ``-outputdir`` / ``-hidir`` / ``-odir`` (no output-dir
+    lane), ``-cpp``, ``--backpack`` (no Backpack elaboration on this
+    lane), JVM-style ``-Xss`` / ``-Xmx``, ``-W`` spellings
+    (``-Werror``, ``-Werror=compat``, ``-Wall``), ``=``-payload
+    spellings (``-dppr-cols=200``,
+    ``-frefinement-level-hole-fits=2``), non-``.hs`` inputs
+    (``.lhs``, ``.hs-boot``), and any other ``-package`` value still
+    refuse here (see
     ``test_lint_spelling_variants_are_not_a_generic_ghc_argument_escape``),
     exactly like the pre-existing ``-dcore-lint``/``-v0`` exact entries.
     """
@@ -695,15 +750,21 @@ def compile_arguments(argv: list[str]) -> list[str]:
             # opt level is present.
             opt_seen = True
             forwarded.append(arg)  # preserve order: per-test levels follow default -O0
-        elif arg in ('-v0', '-v1', '-dcore-lint', '-dstg-lint', '-dcmm-lint'):
-            forwarded.append(arg)  # exact native options, including order/repeats
+        elif arg in ('-v0', '-v1'):
+            forwarded.append(arg)  # exact verbosity spellings, order/repeats kept
+        elif arg in _LINT_FLAGS:
+            forwarded.append(arg)  # exact lint spelling; real GHC validates
         elif arg in ('-fno-code', '-fwrite-ide-info',
                      '-fvalidate-ide-info', '-ddump-hie'):
             forwarded.append(arg)  # exact hiefile spellings; real GHC validates
+        elif arg in _INTERFACE_SPELLINGS:
+            forwarded.append(arg)  # exact interface-output spelling
         elif arg in _OUTPUT_NORMALIZATION_FLAGS:
             forwarded.append(arg)  # exact output-normalization spelling
         elif arg in _ORACLE_DUMP_FLAGS:
             forwarded.append(arg)  # exact oracle-compared dump spelling
+        elif arg in _PRINT_TOGGLES:
+            forwarded.append(arg)  # exact type-printing toggle
         elif arg in _DIAGNOSTIC_TOGGLES:
             forwarded.append(arg)  # exact diagnostic-behavior toggle
         elif arg in _CODEGEN_TOGGLES:
