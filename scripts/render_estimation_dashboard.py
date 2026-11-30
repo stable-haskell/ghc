@@ -64,6 +64,7 @@ REPO = Path(__file__).resolve().parents[1]
 CALIB_REL = Path("docs/reports/estimate-calibration.json")
 HTML_REL = Path("docs/reports/estimation-dashboard.html")
 JSON_REL = Path("docs/reports/estimation-dashboard.json")
+MD_REL = Path("docs/reports/ESTIMATION-DASHBOARD.md")
 
 SCHEMA_VERSION = 1
 RESOURCE_CLASSES = ("L", "M", "H", "X")
@@ -71,6 +72,18 @@ MIN_PRIORS = 3
 MULT_LO = 0.35
 MULT_HI = 3.0
 ROLL_WINDOW = 8
+# Note [Guarded per-class calibration (Lane 93)]: a per-class multiplier
+# ``mult != 1.0`` is applied ONLY when BOTH (a) the class has at least
+# ``GUARDED_MIN_SAMPLES`` samples AND (b) the walk-forward calibrated class
+# MAE is no worse than the raw class MAE (``cal_mae <= raw_mae``).
+# Otherwise the class falls back to ``mult == 1.0`` with
+# ``guarded_fallback: True`` plus a human-readable ``guard_reason``. This
+# is the ONE shared rule (mirrored verbatim in
+# ``scripts/render_project_dashboard.py``): it stops thin, noisy classes
+# (e.g. class X: 11 mostly-fast-probe samples, min_ratio 0.14x) from
+# halving heavy-build projections. ``MIN_PRIORS`` (3) stays as the
+# walk-forward prior minimum inside trusted classes.
+GUARDED_MIN_SAMPLES = 15
 
 # Emoji / pictograph guard: fail --check when any of these appear in output.
 _EMOJI_RE = re.compile(
@@ -167,6 +180,83 @@ def _parse_sort_epoch(value: object) -> int | None:
 # than MIN_PRIORS priors the multiplier is exactly 1.0 (raw == calibrated);
 # otherwise it is the median prior actual/est ratio clamped to
 # [MULT_LO, MULT_HI]. Priors update only AFTER the current sample scores.
+# Classes in ``disabled_classes`` (See Note [Guarded per-class calibration
+# (Lane 93)]) always score 1.0 so untrusted classes never bend predictions.
+def _percentile(values: list[float], pct: float) -> float | None:
+    """Deterministic percentile (linear interpolation, never raises)."""
+    if not values:
+        return None
+    try:
+        frac = float(pct)  # type: ignore[arg-type]
+    except (TypeError, ValueError):
+        return None
+    if not math.isfinite(frac):
+        return None
+    ordered = sorted(values)
+    if len(ordered) == 1:
+        return float(ordered[0])
+    frac = max(0.0, min(100.0, frac))
+    rank = frac / 100.0 * (len(ordered) - 1)
+    lo = int(math.floor(rank))
+    hi = int(math.ceil(rank))
+    if lo == hi:
+        return float(ordered[lo])
+    return float(ordered[lo] + (ordered[hi] - ordered[lo]) * (rank - lo))
+
+
+def guarded_class_decision(samples: int, raw_mae: float | None,
+                           cal_mae: float | None) -> tuple[bool, str]:
+    """Apply the shared Lane 93 guard (See Note [Guarded per-class
+    calibration (Lane 93)]): return ``(fallback, reason)`` where
+    ``fallback`` is True when the class must stay at ``mult == 1.0``."""
+    try:
+        n = int(samples)  # type: ignore[arg-type]
+    except (TypeError, ValueError):
+        return (True, "unreadable sample count; staying at 1.0x")
+    if n < GUARDED_MIN_SAMPLES:
+        return (True, f"only {n} samples (<{GUARDED_MIN_SAMPLES}); "
+                      "needs more history before trusting a multiplier")
+    if raw_mae is None or cal_mae is None:
+        return (True, "missing MAE; cannot prove calibration helps")
+    try:
+        raw = float(raw_mae)  # type: ignore[arg-type]
+        cal = float(cal_mae)  # type: ignore[arg-type]
+    except (TypeError, ValueError):
+        return (True, "non-numeric MAE; cannot prove calibration helps")
+    if not math.isfinite(raw) or not math.isfinite(cal):
+        return (True, "non-finite MAE; cannot prove calibration helps")
+    if cal <= raw:
+        return (False, "")
+    return (True, f"cal_mae {cal:.1f}m > raw_mae {raw:.1f}m "
+                  "(calibration hurts); staying at 1.0x")
+
+
+def decide_guarded_fallback(rows: list[dict]) -> dict[str, dict]:
+    """Decide the Lane 93 guard per class from UNGUARDED walk-forward rows.
+
+    Returns ``{class: {"guarded_fallback": bool, "guard_reason": str,
+    "unguarded_mult": float}}`` where ``unguarded_mult`` is the clamped
+    full-history median (kept for transparent tooltips even when guarded).
+    """
+    decisions: dict[str, dict] = {}
+    for c in RESOURCE_CLASSES:
+        sub = [r for r in rows if r.get("resource_class") == c]
+        n = len(sub)
+        if not sub:
+            decisions[c] = {"guarded_fallback": True,
+                            "guard_reason": "no samples; staying at 1.0x",
+                            "unguarded_mult": 1.0}
+            continue
+        ratios = [r["actual_min"] / r["est_min"] for r in sub]
+        unguarded = (_clamp_mult(_median(ratios))
+                     if n >= MIN_PRIORS else 1.0)
+        raw_mae = sum(r["raw_abs"] for r in sub) / n
+        cal_mae = sum(r["cal_abs"] for r in sub) / n
+        fallback, reason = guarded_class_decision(n, raw_mae, cal_mae)
+        decisions[c] = {"guarded_fallback": fallback,
+                        "guard_reason": reason,
+                        "unguarded_mult": unguarded}
+    return decisions
 def collect_samples(records: object) -> list[dict]:
     """Filter valid records and sort chronologically (file order ties)."""
     if not isinstance(records, list):
@@ -203,8 +293,19 @@ def collect_samples(records: object) -> list[dict]:
     return valid
 
 
-def walk_forward(samples: list[dict]) -> list[dict]:
-    """Score every sample with raw and walk-forward calibrated predictions."""
+def walk_forward(samples: list[dict],
+                 disabled_classes: object = None) -> list[dict]:
+    """Score every sample with raw and walk-forward calibrated predictions.
+
+    ``disabled_classes`` (a set of resource classes, default empty) forces
+    ``mult == 1.0`` for untrusted classes (See Note [Guarded per-class
+    calibration (Lane 93)]); omit it for the legacy unguarded pass used to
+    DECIDE the guard.
+    """
+    try:
+        disabled = set(disabled_classes or ())  # type: ignore[arg-type]
+    except TypeError:
+        disabled = set()
     priors: dict[str, list[float]] = {c: [] for c in RESOURCE_CLASSES}
     rows: list[dict] = []
     cum = {"raw_abs": 0.0, "cal_abs": 0.0, "raw_sq": 0.0, "cal_sq": 0.0,
@@ -213,7 +314,11 @@ def walk_forward(samples: list[dict]) -> list[dict]:
         rclass = s["resource_class"]
         est, actual = s["est_min"], s["actual_min"]
         prior = priors[rclass]
-        mult = _clamp_mult(_median(prior)) if len(prior) >= MIN_PRIORS else 1.0
+        if rclass in disabled:
+            mult = 1.0
+        else:
+            mult = (_clamp_mult(_median(prior))
+                    if len(prior) >= MIN_PRIORS else 1.0)
         raw_pred = est
         cal_pred = est * mult
         raw_abs = abs(actual - raw_pred)
@@ -238,7 +343,8 @@ def walk_forward(samples: list[dict]) -> list[dict]:
         rows.append({
             "idx": step, "date": s["date"], "slice_id": s["slice_id"],
             "track_id": s["track_id"], "resource_class": rclass,
-            "est_min": est, "mult": mult, "cal_pred": cal_pred,
+            "est_min": est, "mult": mult, "guarded": rclass in disabled,
+            "cal_pred": cal_pred,
             "actual_min": actual, "ratio": actual / est,
             "raw_abs": raw_abs, "cal_abs": cal_abs,
             "raw_ll": raw_ll, "cal_ll": cal_ll,
@@ -281,13 +387,23 @@ def _r_squared(actuals: list[float], preds: list[float]) -> float | None:
         return None
 
 
-def summarize(rows: list[dict]) -> dict:
-    """Headline KPIs plus per-class calibration summary."""
+def summarize(rows: list[dict], guard_info: dict | None = None) -> dict:
+    """Headline KPIs plus per-class calibration summary.
+
+    ``guard_info`` is the ``decide_guarded_fallback`` map from the
+    UNGUARDED pass (``build`` always passes it); classes flagged
+    ``guarded_fallback`` report ``mult == 1.0`` with the reason attached.
+    Omit it for the legacy unguarded summary used by small-sample unit
+    probes.
+    """
     n = len(rows)
     if not n:
         per = {c: {"samples": 0, "mult": 1.0, "raw_mae": None,
                    "cal_mae": None, "mean_bias": None,
-                   "min_ratio": None, "max_ratio": None}
+                   "min_ratio": None, "max_ratio": None,
+                   "guarded_fallback": True,
+                   "guard_reason": "no samples; staying at 1.0x",
+                   "unguarded_mult": 1.0}
                for c in RESOURCE_CLASSES}
         return {"samples": 0, "raw_mae": None, "cal_mae": None,
                 "mae_improve_pct": None, "raw_ll": None, "cal_ll": None,
@@ -295,35 +411,55 @@ def summarize(rows: list[dict]) -> dict:
                 "raw_hit": None, "cal_hit": None,
                 "r2_raw": None, "r2_cal": None,
                 "roll20_raw_med_ll": None, "roll20_cal_med_ll": None,
+                "p50_ratio": None, "p80_ratio": None,
                 "per_class": per,
                 "date_from": "", "date_to": ""}
     last = rows[-1]
     raw_mae, cal_mae = last["cum_raw_mae"], last["cum_cal_mae"]
+    info = guard_info or {}
     per: dict[str, dict] = {}
     for c in RESOURCE_CLASSES:
         sub = [r for r in rows if r["resource_class"] == c]
         if not sub:
             per[c] = {"samples": 0, "mult": 1.0, "raw_mae": None,
                       "cal_mae": None, "mean_bias": None,
-                      "min_ratio": None, "max_ratio": None}
+                      "min_ratio": None, "max_ratio": None,
+                      "guarded_fallback": True,
+                      "guard_reason": "no samples; staying at 1.0x",
+                      "unguarded_mult": 1.0}
             continue
         ratios = [r["actual_min"] / r["est_min"] for r in sub]
         med = _median(ratios)
+        legacy_mult = _clamp_mult(med) if len(sub) >= MIN_PRIORS else 1.0
+        entry = info.get(c) or {}
+        fallback = bool(entry.get("guarded_fallback", False))
+        reason = str(entry.get("guard_reason") or "")
+        unguarded = entry.get("unguarded_mult", legacy_mult)
+        try:
+            unguarded = float(unguarded)  # type: ignore[arg-type]
+        except (TypeError, ValueError):
+            unguarded = legacy_mult
+        if not math.isfinite(unguarded):
+            unguarded = legacy_mult
         per[c] = {
             "samples": len(sub),
-            "mult": _clamp_mult(med) if len(sub) >= MIN_PRIORS else 1.0,
+            "mult": 1.0 if fallback else legacy_mult,
             "raw_mae": sum(r["raw_abs"] for r in sub) / len(sub),
             "cal_mae": sum(r["cal_abs"] for r in sub) / len(sub),
             "mean_bias": sum(r["actual_min"] - r["cal_pred"]
                              for r in sub) / len(sub),
             "min_ratio": min(ratios),
             "max_ratio": max(ratios),
+            "guarded_fallback": fallback,
+            "guard_reason": reason,
+            "unguarded_mult": unguarded,
         }
     # Note [Estimation R-squared and rolling-20 median (Lane 87)]: R-squared
     # is ``1 - SS_res / SS_tot`` over actuals (``None`` on zero variance);
     # the rolling-20 median ``|ln(actual/pred)|`` is outlier-resistant
     # where cumulative means retain early outliers.
     actuals = [r["actual_min"] for r in rows]
+    all_ratios = [r["actual_min"] / r["est_min"] for r in rows]
     tail = rows[max(0, n - 20):]
     return {
         "samples": n,
@@ -337,6 +473,8 @@ def summarize(rows: list[dict]) -> dict:
         "r2_cal": _r_squared(actuals, [r["cal_pred"] for r in rows]),
         "roll20_raw_med_ll": _median([r["raw_ll"] for r in tail]),
         "roll20_cal_med_ll": _median([r["cal_ll"] for r in tail]),
+        "p50_ratio": _median(all_ratios),
+        "p80_ratio": _percentile(all_ratios, 80.0),
         "per_class": per,
         "date_from": rows[0]["date"], "date_to": rows[-1]["date"],
     }
@@ -638,7 +776,10 @@ def render_kpi_strip(summary: dict) -> str:
                 '<div class="k-sub">no valid calibration records</div>'
                 "</div></div>")
     mults = " &middot; ".join(
-        f"{c} {_f(summary['per_class'][c]['mult'])}x" for c in RESOURCE_CLASSES)
+        (f"{c} {_f(summary['per_class'][c]['mult'])}x"
+         + (" (guarded)" if summary['per_class'][c].get("guarded_fallback")
+            else ""))
+        for c in RESOURCE_CLASSES)
     cards = [
         ("Total Samples", f"{n}",
          f"{_esc(summary['date_from'])} to {_esc(summary['date_to'])}"),
@@ -662,8 +803,8 @@ def render_kpi_strip(summary: dict) -> str:
          f"{_f(summary['roll20_raw_med_ll'], 3)} vs "
          f"{_f(summary['roll20_cal_med_ll'], 3)}",
          "outlier-resistant median |ln(actual/pred)|, last ≤20 samples"),
-        ("Current Per-Class Multipliers", mults,
-         "median actual/est over full class history"),
+        ("Current Per-Class Multipliers (Guarded)", mults,
+         "trusted median actual/est; guarded classes stay 1.0x"),
     ]
     return ('<div class="kpi-grid">' + "".join(
         f'<div class="card"><div class="k-label">{_esc(label)}</div>'
@@ -672,14 +813,41 @@ def render_kpi_strip(summary: dict) -> str:
         for label, value, sub in cards) + "</div>")
 
 
+def render_guard_note(summary: dict) -> str:
+    """Human-readable Lane 93 guard note (empty when nothing is guarded)."""
+    guarded = [(c, summary["per_class"][c]) for c in RESOURCE_CLASSES
+               if summary["per_class"][c].get("guarded_fallback")]
+    if not guarded:
+        return ("<p class=\"k-sub\">Guarded calibration (Lane 93): every "
+                "class meets the 15-sample / cal-improves bar; all "
+                "multipliers are trusted.</p>")
+    bits = []
+    for c, pc in guarded:
+        bits.append(
+            f"{c} 1.00x guarded ({_esc(pc.get('guard_reason') or '')}; "
+            f"unguarded median would be {_f(pc.get('unguarded_mult'))}x)")
+    return ("<p class=\"k-sub\" title=\"A guarded class keeps mult = 1.0 "
+            "until it has 15+ samples AND its calibrated MAE beats raw MAE.\">"
+            "Guarded calibration (Lane 93): "
+            + "; ".join(bits) + ".</p>")
+
+
 def render_class_table(summary: dict) -> str:
     rows = []
     for c in RESOURCE_CLASSES:
         pc = summary["per_class"][c]
+        if pc.get("guarded_fallback"):
+            tip = (f"Guarded fallback (Lane 93): {pc.get('guard_reason')}; "
+                   f"unguarded median would be "
+                   f"{_f(pc.get('unguarded_mult'))}x; using 1.00x")
+            mult_cell = (f"<td class=\"num\" title=\"{_esc(tip)}\">"
+                         f"{_f(pc['mult'])} (guarded)</td>")
+        else:
+            mult_cell = f"<td class=\"num\">{_f(pc['mult'])}</td>"
         rows.append(
             f"<tr><td><span class=\"mono\">{c}</span></td>"
             f"<td class=\"num\">{int(pc['samples'])}</td>"
-            f"<td class=\"num\">{_f(pc['mult'])}</td>"
+            f"{mult_cell}"
             f"<td class=\"num\">{_f(pc['raw_mae'], 1)}</td>"
             f"<td class=\"num\">{_f(pc['cal_mae'], 1)}</td>"
             f"<td class=\"num\">{_f(pc['mean_bias'], 1)}</td>"
@@ -691,7 +859,8 @@ def render_class_table(summary: dict) -> str:
         "<th class=\"num\">Cal MAE (m)</th>"
         "<th class=\"num\">Mean Bias actual-cal (m)</th>"
         "<th class=\"num\">Min / Max Ratio</th></tr></thead><tbody>"
-        + "".join(rows) + "</tbody></table>")
+        + "".join(rows) + "</tbody></table>"
+        + render_guard_note(summary))
 
 
 def render_ledger(rows: list[dict]) -> str:
@@ -772,7 +941,8 @@ def render_html(generated: str, rows: list[dict], summary: dict,
         f'<span class="legend">{class_dots}</span></div>'
         f"{_scatter_svg(rows)}</div></section>"
         '<section><h2>Per-Class Calibration Summary <span class="side">'
-        "multiplier is the full-history median actual/est ratio</span></h2>"
+        "guarded multiplier: 15+ samples and cal MAE beats raw MAE, "
+        "else 1.0x</span></h2>"
         f'<div class="card">{render_class_table(summary)}</div></section>'
         '<section><h2>Chronological Sample Ledger <span class="side">'
         "walk-forward order; file order breaks same-day ties</span></h2>"
@@ -811,6 +981,8 @@ def render_snapshot(generated: str, rows: list[dict], summary: dict,
             "r2_cal": summary.get("r2_cal"),
             "roll20_raw_med_ll": summary.get("roll20_raw_med_ll"),
             "roll20_cal_med_ll": summary.get("roll20_cal_med_ll"),
+            "p50_ratio": summary.get("p50_ratio"),
+            "p80_ratio": summary.get("p80_ratio"),
             "date_from": summary["date_from"],
             "date_to": summary["date_to"],
             "per_class": summary["per_class"],
@@ -821,6 +993,7 @@ def render_snapshot(generated: str, rows: list[dict], summary: dict,
                 "slice_id": r["slice_id"], "track_id": r["track_id"],
                 "resource_class": r["resource_class"],
                 "est_min": r["est_min"], "mult": r["mult"],
+                "guarded": bool(r.get("guarded", False)),
                 "cal_pred": r["cal_pred"], "actual_min": r["actual_min"],
                 "ratio": r["ratio"], "raw_abs": r["raw_abs"],
                 "cal_abs": r["cal_abs"], "raw_ll": r["raw_ll"],
@@ -871,8 +1044,15 @@ def audit_rows(rows: list[dict], summary: dict) -> list[str]:
                    for v in (est, actual, mult, cal)) or est <= 0:
             problems.append(f"row {pos}: non-finite/non-positive estimate")
             continue
-        want_mult = (_clamp_mult(_median(priors[rclass]))
-                     if len(priors[rclass]) >= MIN_PRIORS else 1.0)
+        per_map = ((summary.get("per_class") or {})
+                   if isinstance(summary, dict) else {})
+        guarded_here = bool((per_map.get(rclass) or {})
+                            .get("guarded_fallback", False))
+        if guarded_here:
+            want_mult = 1.0
+        else:
+            want_mult = (_clamp_mult(_median(priors[rclass]))
+                         if len(priors[rclass]) >= MIN_PRIORS else 1.0)
         if not math.isclose(mult, want_mult, rel_tol=1e-9, abs_tol=1e-12):
             problems.append(
                 f"row {pos} ({r.get('slice_id')}): mult {mult} != "
@@ -924,7 +1104,68 @@ def audit_rows(rows: list[dict], summary: dict) -> list[str]:
     if counted != len(rows):
         problems.append(
             f"per-class samples sum to {counted}, ledger has {len(rows)}")
+    for c in RESOURCE_CLASSES:
+        entry = per.get(c) or {}
+        sub = [r for r in rows if r.get("resource_class") == c]
+        if not sub:
+            continue
+        ratios = [r["actual_min"] / r["est_min"] for r in sub
+                  if isinstance(r.get("actual_min"), (int, float))
+                  and isinstance(r.get("est_min"), (int, float))]
+        if not ratios:
+            continue
+        legacy = (_clamp_mult(_median(ratios))
+                  if len(sub) >= MIN_PRIORS else 1.0)
+        want = 1.0 if entry.get("guarded_fallback") else legacy
+        try:
+            got = float(entry.get("mult"))
+        except (TypeError, ValueError):
+            problems.append(f"per-class {c}: non-numeric mult")
+            continue
+        if not math.isclose(got, want, rel_tol=1e-9, abs_tol=1e-12):
+            problems.append(f"per-class {c}: mult {got} != guarded {want}")
+        if entry.get("guarded_fallback") and not entry.get("guard_reason"):
+            problems.append(f"per-class {c}: guarded fallback without reason")
     return problems
+
+
+def render_md(generated: str, summary: dict) -> str:
+    """Human-readable markdown summary (ESTIMATION-DASHBOARD.md)."""
+    lines = ["# Estimation Model and Loss Over Time",
+             "",
+             f"Generated {generated}; walk-forward, zero lookahead.",
+             ""]
+    lines.append(f"- Samples: {summary['samples']} "
+                 f"({summary['date_from']} to {summary['date_to']})")
+    lines.append(f"- MAE raw vs calibrated: {_f(summary['raw_mae'], 1)}m "
+                 f"vs {_f(summary['cal_mae'], 1)}m "
+                 f"({_f(summary['mae_improve_pct'], 1)}% delta)")
+    lines.append(f"- R2 raw vs calibrated: {_f(summary['r2_raw'])} "
+                 f"vs {_f(summary['r2_cal'])}")
+    lines.append(f"- Rolling-20 median |log-ratio| raw vs calibrated: "
+                 f"{_f(summary['roll20_raw_med_ll'], 3)} vs "
+                 f"{_f(summary['roll20_cal_med_ll'], 3)}")
+    lines.append(f"- Overall actual/est P50 / P80: "
+                 f"{_f(summary.get('p50_ratio'))} / "
+                 f"{_f(summary.get('p80_ratio'))}")
+    lines.append("")
+    lines.append("## Per-class guarded multipliers (Lane 93)")
+    lines.append("")
+    lines.append("| Class | N | Mult | Raw MAE | Cal MAE | Guarded | Reason |")
+    lines.append("| --- | ---: | ---: | ---: | ---: | --- | --- |")
+    for c in RESOURCE_CLASSES:
+        pc = summary["per_class"][c]
+        lines.append(
+            f"| {c} | {int(pc['samples'] or 0)} | {_f(pc['mult'])} | "
+            f"{_f(pc['raw_mae'], 1)} | {_f(pc['cal_mae'], 1)} | "
+            f"{'yes' if pc.get('guarded_fallback') else 'no'} | "
+            f"{pc.get('guard_reason') or 'trusted'} |")
+    lines.append("")
+    lines.append("Guard rule: a class multiplier != 1.0x applies only with "
+                 "15+ samples AND calibrated MAE <= raw MAE; otherwise "
+                 "mult = 1.0x (guarded fallback).")
+    lines.append("")
+    return "\n".join(lines)
 
 
 def check_outputs(html_text: str, snapshot: dict) -> list[str]:
@@ -943,14 +1184,23 @@ def check_outputs(html_text: str, snapshot: dict) -> list[str]:
     return problems
 
 
+# Note [Two-pass guarded build]: the first (unguarded) walk-forward pass
+# measures whether calibration actually helps each class; the second pass
+# re-scores with untrusted classes disabled (mult == 1.0 throughout), so
+# headline MAE / R-squared / log-loss reflect the SHIPPED guarded model.
 def build(repo: Path, calib_rel: Path = CALIB_REL
           ) -> tuple[str, list[dict], dict, dict, dict, int]:
     data = _load_json(repo / calib_rel)
     records = data.get("records") if isinstance(data, dict) else None
     total = len(records) if isinstance(records, list) else 0
     samples = collect_samples(records)
-    rows = walk_forward(samples)
-    summary = summarize(rows)
+    unguarded_rows = walk_forward(samples)
+    guard_info = decide_guarded_fallback(unguarded_rows)
+    disabled = {c for c, d in guard_info.items()
+                if d.get("guarded_fallback")}
+    rows = (walk_forward(samples, disabled_classes=disabled)
+            if disabled else unguarded_rows)
+    summary = summarize(rows, guard_info=guard_info)
     generated = datetime.datetime.now(datetime.timezone.utc).replace(
         second=0, microsecond=0).strftime("%Y-%m-%d %H:%M UTC")
     _loss, payload = _loss_svg(rows)
@@ -964,19 +1214,55 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--calib-json", default=str(CALIB_REL))
     ap.add_argument("--out-html", default=str(HTML_REL))
     ap.add_argument("--out-json", default=str(JSON_REL))
+    ap.add_argument("--out-md", default=str(MD_REL))
     ap.add_argument("--check", action="store_true")
     ap.add_argument("--audit-breakdown", action="store_true")
+    ap.add_argument("--sync-queue", action="store_true",
+                    help="ingest fresh completed remote-queue jobs into "
+                    "estimate-calibration.json before rendering (fail-closed; "
+                    "skipped under --check to keep it deterministic)")
+    ap.add_argument("--queue-file", default=None,
+                    help="override remote queue JSON path for --sync-queue "
+                    "(tests use a fixture here)")
     args = ap.parse_args(argv)
 
     repo = Path(args.repo_root).resolve()
+    if args.sync_queue and not args.check:
+        # Lightweight, non-blocking, fail-closed: a missing/corrupt queue or
+        # a failed ingest only prints a warning, never breaks the render.
+        try:
+            from scripts.ingest_calibration_samples import (
+                sync_queue_into_calibration as _sync_q,
+            )
+        except ImportError:  # pragma: no cover - direct scripts/ execution
+            try:
+                from ingest_calibration_samples import (  # type: ignore
+                    sync_queue_into_calibration as _sync_q,
+                )
+            except ImportError:
+                _sync_q = None  # type: ignore[assignment]
+        if _sync_q is None:
+            print("sync-queue: helper unavailable; rendering without ingest")
+        else:
+            try:
+                added = _sync_q(repo, queue_path=args.queue_file)
+                print(f"sync-queue: ingested {added} new sample(s)")
+            except Exception as exc:  # fail closed: stale data still renders
+                print(f"sync-queue: ingest failed ({exc}); "
+                      "rendering without ingest")
+    elif args.sync_queue and args.check:
+        print("sync-queue: skipped under --check (determinism)")
     generated, rows, summary, payload, snapshot, _total = build(repo)
     html_text = render_html(generated, rows, summary, payload)
+    md_text = render_md(generated, summary)
     problems = check_outputs(html_text, snapshot)
     if args.audit_breakdown:
         problems += audit_rows(rows, summary)
     # Determinism: identical inputs must render byte-identical artifacts.
     if render_html(generated, rows, summary, payload) != html_text:
         problems.append("render is not deterministic")
+    if render_md(generated, summary) != md_text:
+        problems.append("markdown render is not deterministic")
 
     if args.check:
         if problems:
@@ -995,7 +1281,8 @@ def main(argv: list[str] | None = None) -> int:
     (repo / args.out_json).write_text(
         json.dumps(snapshot, indent=2, sort_keys=True) + "\n",
         encoding="utf-8")
-    print(f"wrote {args.out_html}, {args.out_json}")
+    (repo / args.out_md).write_text(md_text, encoding="utf-8")
+    print(f"wrote {args.out_html}, {args.out_json}, {args.out_md}")
     return 0
 
 

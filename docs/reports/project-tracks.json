@@ -624,7 +624,7 @@
         {
           "id": "flagship:alex",
           "title": "Full upstream alex build + test-suite across canonical variants",
-          "est_min": 45,
+          "est_min": 90,
           "resource_class": "M",
           "state": "READY_PARALLEL",
           "dep": "none"
@@ -632,7 +632,7 @@
         {
           "id": "flagship:happy",
           "title": "Full upstream happy build + test-suite across canonical variants",
-          "est_min": 45,
+          "est_min": 90,
           "resource_class": "M",
           "state": "READY_PARALLEL",
           "dep": "none"
@@ -640,7 +640,7 @@
         {
           "id": "flagship:hscolour",
           "title": "Full upstream hscolour build + test-suite across canonical variants",
-          "est_min": 35,
+          "est_min": 90,
           "resource_class": "M",
           "state": "READY_PARALLEL",
           "dep": "none"
@@ -648,7 +648,7 @@
         {
           "id": "flagship:ShellCheck",
           "title": "Full upstream ShellCheck build + test-suite across canonical variants",
-          "est_min": 60,
+          "est_min": 120,
           "resource_class": "X",
           "state": "READY_PARALLEL",
           "dep": "none"
@@ -656,7 +656,7 @@
         {
           "id": "flagship:cabal-install",
           "title": "Full upstream cabal-install build + test-suite (Nix-flake zlib)",
-          "est_min": 90,
+          "est_min": 240,
           "resource_class": "X",
           "state": "READY_PARALLEL",
           "dep": "none"
@@ -664,7 +664,7 @@
         {
           "id": "flagship:pandoc",
           "title": "Full upstream pandoc build + test-suite across canonical variants",
-          "est_min": 90,
+          "est_min": 240,
           "resource_class": "X",
           "state": "READY_PARALLEL",
           "dep": "none"
@@ -672,7 +672,7 @@
         {
           "id": "flagship:ghcup",
           "title": "Full upstream ghcup build + test-suite across canonical variants",
-          "est_min": 60,
+          "est_min": 180,
           "resource_class": "X",
           "state": "READY_PARALLEL",
           "dep": "none"
@@ -680,7 +680,7 @@
         {
           "id": "flagship:simplex-chat",
           "title": "Full upstream simplex-chat build + test-suite (Nix-flake sqlite/libsodium)",
-          "est_min": 120,
+          "est_min": 300,
           "resource_class": "X",
           "state": "READY_PARALLEL",
           "dep": "none"
@@ -688,7 +688,7 @@
         {
           "id": "flagship:cardano-node",
           "title": "Full upstream cardano-node build + test-suite (iohk-nix blst/secp256k1/libsodium-vrf)",
-          "est_min": 120,
+          "est_min": 480,
           "resource_class": "X",
           "state": "READY_PARALLEL",
           "dep": "none"

@@ -1,6 +1,6 @@
 # GHC-JVM Project Dashboard
 
-HEAD `44cee54a9` - master - Generated 2026-11-30 08:53 UTC.
+HEAD `b92976f08` - master - Generated 2026-11-30 09:38 UTC.
 
 Sibling views: `perf-dashboard.html`, `estimation-dashboard.html`, `testsuite-pixel-normal.html`, `PERF-DASHBOARD.md`, `FLAG-SPRAWL-AUDIT.md`.
 
@@ -14,7 +14,7 @@ Sibling views: `perf-dashboard.html`, `estimation-dashboard.html`, `testsuite-pi
 
 ## Commit Velocity (Hourly)
 
-Last 24h: 159 commits; 7d: 1159; 14d: 1515; 28d: 2089; 56d: 5609; Since 2026-08-20: 8,144 commits; peak 203/hr at 2026-09-21T20.
+Last 24h: 159 commits; 7d: 1162; 14d: 1518; 28d: 2092; 56d: 5612; Since 2026-08-20: 8,147 commits; peak 203/hr at 2026-09-21T20.
 
 
 ## Tracks (Engine % | Prod ghc and Corpus %)
@@ -50,12 +50,12 @@ Last 24h: 159 commits; 7d: 1159; 14d: 1515; 28d: 2089; 56d: 5609; Since 2026-08-
 
 Work-breakdown audit: 5 IN_FLIGHT, 10 READY_PARALLEL, 4 DEP_GATED across 7 incomplete tracks.
 
-Capacity and priority: P0 unblockers: 0 slices (0 IN_FLIGHT, 0 READY_PARALLEL); class L 0, M 8, H 1, X 10; ~1790 min total (H/X serialized on build lock).
+Capacity and priority: P0 unblockers: 0 slices (0 IN_FLIGHT, 0 READY_PARALLEL); class L 0, M 8, H 1, X 10; ~2955 min total (H/X serialized on build lock).
 
 - testsuite-pixel: P1 - 1 slices [M 30m]
 - mstg-multibackend: P1 - 1 slices [M 30m]
 - stackage-conformance: P2 - 4 slices [X 90m, X 180m, X 240m, X 360m]
-- flagship-apps: P1 - 9 slices [M 45m, M 45m, M 35m, X 60m, X 90m, X 90m, X 60m, X 120m, X 120m]
+- flagship-apps: P1 - 9 slices [M 90m, M 90m, M 90m, X 120m, X 240m, X 240m, X 180m, X 300m, X 480m]
 - release-distribution: P2 - 1 slices [M 60m]
 - dependent-haskell: P2 - 0 slices [complete]
 - closed-loop-remediation: P2 - 2 slices [M 40m, M 35m]
@@ -115,6 +115,9 @@ Capacity and priority: P0 unblockers: 0 slices (0 IN_FLIGHT, 0 READY_PARALLEL); 
 
 ## Recent master Landings
 
+- `b92976f08` 2026-11-30 18:18 [PERF] rem-p2-perf-sub2x-bignum-alloc: fused counted same-length reduction + clone freshening
+- `7468458da` 2026-11-30 18:20 [GEN] fix(rca): skip sweep trigger when cached log is not yet fetched instead of escalating empty prompts
+- `15250f801` 2026-11-30 18:04 [STACKAGE] fix(gantt,watchdog): include conventional/toolchain commits in Gantt past bars, add Stackage L0-L3 steps, and guard stuck-job watchdog
 - `44cee54a9` 2026-11-30 17:49 [PIXEL] fix(pixel-adapter): forward default TEST_HC_OPTS, dump/include/c-src flags; guarantee junit/summary outputs
 - `aeb2d20c5` 2026-11-30 17:24 [GEN] toolchain-liblink-alpha1: declarative c-compiler load-bearing + native legacy refusal
 - `4ba5e1611` 2026-11-30 17:26 [STACKAGE] fix(stackage): SHA-256 pin remaining 11 L0 sdists in nix/stackage-914-snapshot.nix (71/71 L0 pinned, 0 MISSING_SDIST)
@@ -148,9 +151,6 @@ Capacity and priority: P0 unblockers: 0 slices (0 IN_FLIGHT, 0 READY_PARALLEL); 
 - `e50590457` 2026-11-30 15:07 [GEN] cockpit-live: initialize watchdog_idle_ticks and watchdog_alerted on CockpitState
 - `3b8b92125` 2026-11-30 15:06 [GEN] ops: deduplicate queued standing rules in buildqueue.auto_refill and add stuck/ghost-job watchdog in cockpit_server
 - `510ab7ab3` 2026-11-30 15:01 [GEN] lane90: incremental & parallel refresh_all_dashboards (8x faster rebuilds)
-- `1322af3cf` 2026-11-30 15:00 [GEN] buildqueue: run remote presets inside nix develop --offline (lane 89)
-- `eef22fac4` 2026-11-30 14:58 [GEN] controller-mcp: strip markdown asterisks and backticks in _norm_title_for_match and set s390x NCG milestone to alpha.1
-- `4eda9ff86` 2026-11-30 13:44 [RTS] fix(compiler,test): repair darwin-5 job-0069 CatchStmEmitCheck + CcsCheck
 
 ## Dependency Graph
 
@@ -225,32 +225,35 @@ flowchart LR
 
 ## Estimated Timeline (Gantt)
 
-Est. makespan: 9.5h (done ~2026-11-30 18:21 UTC); total work: 15.7h; effective parallelism: 1.6x; model: 6 Local L/M, 1 Build Lock, 2 Remote -j8.
+Est. makespan: 27.2h (done ~2026-12-01 12:48 UTC); total work: 46.7h; effective parallelism: 1.7x; model: 6 Local L/M, 1 Build Lock, 2 Remote -j8.
 
-Estimate calibration: 0.70x median actual/est over 217 samples (MAE 21.2m); calibrated ETA ~6.6h.
+Estimate calibration: 0.70x median actual/est over 217 samples (MAE 21.2m); calibrated ETA ~19.0h; P50 (nominal) ETA ~27.2h / P80 (conservative) ETA ~43.3h (80th-pct ratio 1.12x).
 
-- toolchain-liblink-alpha1/alpha1-stable-ghc-ng-cutover: +0h00m -> +0h37m on BuildLock-1 [P1 H 37m (raw 60m · H 0.62x)]
-- mstg-multibackend/mb-dotnet: -0h40m -> +0h05m on Local-1 [P1 M 20m (raw 30m · M 0.67x)]
+- toolchain-liblink-alpha1/alpha1-stable-ghc-ng-cutover: +0h00m -> +1h00m on BuildLock-1 [P1 H 60m]
+- mstg-multibackend/mb-dotnet: -1h25m -> +0h05m on Local-1 [P1 M 20m (raw 30m · M 0.67x)]
 - testsuite-pixel/pixel-triage: +0h00m -> +0h20m on Local-2 [P1 M 20m (raw 30m · M 0.67x)]
 - closed-loop-remediation/rem-p2-perf-sub2x: +0h00m -> +0h27m on Local-3 [P2 M 27m (raw 40m · M 0.67x)]
 - closed-loop-remediation/rem-p3-pixel-clusters: +0h00m -> +0h23m on Local-4 [P2 M 23m (raw 35m · M 0.67x)]
-- flagship-apps/flagship:alex: +0h00m -> +0h30m on Local-5 [P1 M 30m (raw 45m · M 0.67x)]
-- flagship-apps/flagship:happy: +0h00m -> +0h30m on Local-6 [P1 M 30m (raw 45m · M 0.67x)]
-- stackage-conformance/stackage-l0-core-71: +0h00m -> +0h44m on Remote-1 [P2 X 44m (raw 90m · X 0.49x)] [critical]
-- flagship-apps/flagship:cardano-node: +0h00m -> +0h59m on Remote-2 [P1 X 59m (raw 120m · X 0.49x)]
-- flagship-apps/flagship:hscolour: +0h20m -> +0h43m on Local-1 [P1 M 23m (raw 35m · M 0.67x)]
-- flagship-apps/flagship:simplex-chat: +0h44m -> +1h43m on Remote-1 [P1 X 59m (raw 120m · X 0.49x)]
-- flagship-apps/flagship:cabal-install: +0h59m -> +1h43m on Remote-2 [P1 X 44m (raw 90m · X 0.49x)]
-- flagship-apps/flagship:pandoc: +1h43m -> +2h27m on Remote-1 [P1 X 44m (raw 90m · X 0.49x)]
-- flagship-apps/flagship:ShellCheck: +1h43m -> +2h12m on Remote-2 [P1 X 29m (raw 60m · X 0.49x)]
-- flagship-apps/flagship:ghcup: +2h12m -> +2h41m on Remote-2 [P1 X 29m (raw 60m · X 0.49x)]
-- stackage-conformance/stackage-l1-app-closure-300: +2h27m -> +3h55m on Remote-1 [P2 X 88m (raw 180m · X 0.49x)] [critical]
-- stackage-conformance/stackage-l2-midtier-1000: +3h55m -> +5h52m on Remote-1 [P2 X 117m (raw 240m · X 0.49x)] [critical]
-- stackage-conformance/stackage-l3-full-3500: +5h52m -> +8h48m on Remote-1 [P2 X 176m (raw 360m · X 0.49x)] [critical]
-- release-distribution/dist-live-signed-release-cut: +8h48m -> +9h28m on Local-1 [P2 M 40m (raw 60m · M 0.67x)] [critical]
+- flagship-apps/flagship:alex: +0h00m -> +1h00m on Local-5 [P1 M 60m (raw 90m · M 0.67x)]
+- flagship-apps/flagship:happy: +0h00m -> +1h00m on Local-6 [P1 M 60m (raw 90m · M 0.67x)]
+- stackage-conformance/stackage-l0-core-71: +0h00m -> +1h30m on Remote-1 [P2 X 90m] [critical]
+- flagship-apps/flagship:cardano-node: +0h00m -> +8h00m on Remote-2 [P1 X 480m]
+- flagship-apps/flagship:hscolour: +0h20m -> +1h20m on Local-1 [P1 M 60m (raw 90m · M 0.67x)]
+- flagship-apps/flagship:simplex-chat: +1h30m -> +6h30m on Remote-1 [P1 X 300m]
+- flagship-apps/flagship:cabal-install: +6h30m -> +10h30m on Remote-1 [P1 X 240m]
+- flagship-apps/flagship:pandoc: +8h00m -> +12h00m on Remote-2 [P1 X 240m]
+- flagship-apps/flagship:ghcup: +10h30m -> +13h30m on Remote-1 [P1 X 180m]
+- flagship-apps/flagship:ShellCheck: +12h00m -> +14h00m on Remote-2 [P1 X 120m]
+- stackage-conformance/stackage-l1-app-closure-300: +13h30m -> +16h30m on Remote-1 [P2 X 180m] [critical]
+- stackage-conformance/stackage-l2-midtier-1000: +16h30m -> +20h30m on Remote-1 [P2 X 240m] [critical]
+- stackage-conformance/stackage-l3-full-3500: +20h30m -> +26h30m on Remote-1 [P2 X 360m] [critical]
+- release-distribution/dist-live-signed-release-cut: +26h30m -> +27h10m on Local-1 [P2 M 40m (raw 60m · M 0.67x)] [critical]
 
 ## Recent master Landings
 
+- `b92976f08` 2026-11-30 18:18 [PERF] rem-p2-perf-sub2x-bignum-alloc: fused counted same-length reduction + clone freshening
+- `7468458da` 2026-11-30 18:20 [GEN] fix(rca): skip sweep trigger when cached log is not yet fetched instead of escalating empty prompts
+- `15250f801` 2026-11-30 18:04 [STACKAGE] fix(gantt,watchdog): include conventional/toolchain commits in Gantt past bars, add Stackage L0-L3 steps, and guard stuck-job watchdog
 - `44cee54a9` 2026-11-30 17:49 [PIXEL] fix(pixel-adapter): forward default TEST_HC_OPTS, dump/include/c-src flags; guarantee junit/summary outputs
 - `aeb2d20c5` 2026-11-30 17:24 [GEN] toolchain-liblink-alpha1: declarative c-compiler load-bearing + native legacy refusal
 - `4ba5e1611` 2026-11-30 17:26 [STACKAGE] fix(stackage): SHA-256 pin remaining 11 L0 sdists in nix/stackage-914-snapshot.nix (71/71 L0 pinned, 0 MISSING_SDIST)
@@ -284,20 +287,17 @@ Estimate calibration: 0.70x median actual/est over 217 samples (MAE 21.2m); cali
 - `e50590457` 2026-11-30 15:07 [GEN] cockpit-live: initialize watchdog_idle_ticks and watchdog_alerted on CockpitState
 - `3b8b92125` 2026-11-30 15:06 [GEN] ops: deduplicate queued standing rules in buildqueue.auto_refill and add stuck/ghost-job watchdog in cockpit_server
 - `510ab7ab3` 2026-11-30 15:01 [GEN] lane90: incremental & parallel refresh_all_dashboards (8x faster rebuilds)
-- `1322af3cf` 2026-11-30 15:00 [GEN] buildqueue: run remote presets inside nix develop --offline (lane 89)
-- `eef22fac4` 2026-11-30 14:58 [GEN] controller-mcp: strip markdown asterisks and backticks in _norm_title_for_match and set s390x NCG milestone to alpha.1
-- `4eda9ff86` 2026-11-30 13:44 [RTS] fix(compiler,test): repair darwin-5 job-0069 CatchStmEmitCheck + CcsCheck
 
 ## Remote Hosts
 
 - aarch64-darwin-1.lan: idle - reachable, queue idle
 - aarch64-darwin-3.lan: active - scripts/run_native_vs_jvm_bench.py --tier 1,2,3 --mode warm --opt O1 --jvm graal --compiler all --native-ghc /nix/store/
-- aarch64-darwin-4.lan: idle - reachable, queue idle
-- aarch64-darwin-5.lan: active - -m unittest tests/e2e/test_execution.py
+- aarch64-darwin-4.lan: active - scripts/run_native_vs_jvm_bench.py --tier 1,2,3 --mode warm --opt O1 --jvm temurin --compiler all --budget-seconds 6800 
+- aarch64-darwin-5.lan: idle - reachable, queue idle
 
 ## Remote Build Queue
 
 Running 2, queued 0, done 9, failed 11, cancelled 0.
 - job-0107: [P1] d3-w92l-graal-warm-t123 on aarch64-darwin-3.lan: running
-- job-0111: [P1] d5-w93b-py-bench-and-e2e-sweep on aarch64-darwin-5.lan: running
+- job-0114: [P0] d4-w93b-warm-t123-temurin-post-44cee54a9 on aarch64-darwin-4.lan: running
 

@@ -1071,6 +1071,67 @@ def collect_ecosystem(repo: Path) -> dict:
 # fields, unknown resource classes, and non-positive est_min are skipped
 # (never ZeroDivisionError), so a corrupt row can only shrink the sample,
 # never crash the render or skew a ratio.
+#
+# Note [Guarded per-class calibration (Lane 93)]: a per-class multiplier
+# ``!= 1.0`` is applied ONLY when BOTH (a) the class has at least
+# ``GUARDED_MIN_SAMPLES`` samples AND (b) the class calibrated MAE (mean
+# ``|actual - est * median|``) is no worse than the raw MAE
+# (``cal_mae <= raw_mae``). Otherwise the class falls back to ``1.0`` with
+# ``guarded_fallback: True`` plus ``guard_reason``. This is the ONE shared
+# rule (mirrored verbatim in ``scripts/render_estimation_dashboard.py``):
+# it stops thin, noisy classes (e.g. class X) from halving heavy builds.
+# ``_calibration_factor`` still honors legacy ``{"samples",
+# "median_ratio"}`` dicts (unit probes) via the old ``>= 3``-sample rule.
+GUARDED_MIN_SAMPLES = 15
+
+
+def _guarded_class_decision(samples: int, raw_mae: float | None,
+                            cal_mae: float | None) -> tuple[bool, str]:
+    """Shared Lane 93 guard: ``(fallback, reason)`` for one class."""
+    try:
+        n = int(samples)  # type: ignore[arg-type]
+    except (TypeError, ValueError):
+        return (True, "unreadable sample count; staying at 1.0x")
+    if n < GUARDED_MIN_SAMPLES:
+        return (True, f"only {n} samples (<{GUARDED_MIN_SAMPLES}); "
+                      "needs more history before trusting a multiplier")
+    if raw_mae is None or cal_mae is None:
+        return (True, "missing MAE; cannot prove calibration helps")
+    try:
+        raw = float(raw_mae)  # type: ignore[arg-type]
+        cal = float(cal_mae)  # type: ignore[arg-type]
+    except (TypeError, ValueError):
+        return (True, "non-numeric MAE; cannot prove calibration helps")
+    if not math.isfinite(raw) or not math.isfinite(cal):
+        return (True, "non-finite MAE; cannot prove calibration helps")
+    if cal <= raw:
+        return (False, "")
+    return (True, f"cal_mae {cal:.1f}m > raw_mae {raw:.1f}m "
+                  "(calibration hurts); staying at 1.0x")
+
+
+def _calib_percentile(values: list[float], pct: float) -> float | None:
+    """Deterministic percentile (linear interpolation, never raises)."""
+    if not values:
+        return None
+    try:
+        frac = float(pct)  # type: ignore[arg-type]
+    except (TypeError, ValueError):
+        return None
+    if not math.isfinite(frac):
+        return None
+    ordered = sorted(values)
+    if len(ordered) == 1:
+        return float(ordered[0])
+    frac = max(0.0, min(100.0, frac))
+    rank = frac / 100.0 * (len(ordered) - 1)
+    lo = int(math.floor(rank))
+    hi = int(math.ceil(rank))
+    if lo == hi:
+        return float(ordered[lo])
+    return float(ordered[lo] + (ordered[hi] - ordered[lo]) * (rank - lo))
+
+
 def _calib_median(values: list[float]) -> float | None:
     if not values:
         return None
@@ -1104,6 +1165,7 @@ def collect_estimate_calibration(repo: Path,
     """
     empty = {"samples": 0, "median_ratio": None, "mae_min": None,
              "over_estimated": 0, "under_estimated": 0, "per_class": {},
+             "p50_ratio": None, "p80_ratio": None,
              "biggest_over": None, "biggest_under": None}
     try:
         data = json.loads((repo / calib_rel).read_text(encoding="utf-8"))
@@ -1129,9 +1191,11 @@ def collect_estimate_calibration(repo: Path,
         delta = actual - est
         ratios.append(ratio)
         errors.append(abs(delta))
-        slot = by_class.setdefault(rclass, {"ratios": [], "errors": []})
+        slot = by_class.setdefault(
+            rclass, {"ratios": [], "errors": [], "pairs": []})
         slot["ratios"].append(ratio)
         slot["errors"].append(abs(delta))
+        slot["pairs"].append((actual, est))
         sid = str(rec.get("slice_id") or "unknown")
         deltas.append((delta, sid, ratio))
     if not ratios:
@@ -1141,24 +1205,44 @@ def collect_estimate_calibration(repo: Path,
         slot = by_class.get(rclass)
         if not slot:
             per_class[rclass] = {"samples": 0, "median_ratio": None,
-                                 "mae_min": None}
+                                 "mae_min": None, "cal_mae_min": None,
+                                 "applied_ratio": None,
+                                 "guarded_fallback": True,
+                                 "guard_reason": "no samples; "
+                                 "staying at 1.0x"}
         else:
+            median = _calib_median(slot["ratios"])
+            raw_mae = sum(slot["errors"]) / len(slot["errors"])
+            cal_mae: float | None = None
+            if median is not None and median > 0 \
+                    and math.isfinite(median):
+                cal_mae = sum(abs(a - e * median)
+                              for a, e in slot["pairs"]) / len(slot["pairs"])
+            fallback, reason = _guarded_class_decision(
+                len(slot["ratios"]), raw_mae, cal_mae)
             per_class[rclass] = {
                 "samples": len(slot["ratios"]),
-                "median_ratio": _calib_median(slot["ratios"]),
-                "mae_min": sum(slot["errors"]) / len(slot["errors"]),
+                "median_ratio": median,
+                "mae_min": raw_mae,
+                "cal_mae_min": cal_mae,
+                "applied_ratio": None if fallback else median,
+                "guarded_fallback": fallback,
+                "guard_reason": reason,
             }
     overs = [(d, s, r) for d, s, r in deltas if d < 0]
     unders = [(d, s, r) for d, s, r in deltas if d > 0]
     over = min(overs) if overs else None
     under = max(unders) if unders else None
+    overall_median = _calib_median(ratios)
     return {
         "samples": len(ratios),
-        "median_ratio": _calib_median(ratios),
+        "median_ratio": overall_median,
         "mae_min": sum(errors) / len(errors),
         "over_estimated": len(overs),
         "under_estimated": len(unders),
         "per_class": per_class,
+        "p50_ratio": overall_median,
+        "p80_ratio": _calib_percentile(ratios, 80.0),
         "biggest_over": ({"slice_id": over[1], "ratio": over[2],
                            "delta_min": over[0]} if over else None),
         "biggest_under": ({"slice_id": under[1], "ratio": under[2],
@@ -3633,10 +3717,32 @@ def render_gantt_section(ctx: dict) -> str:
     if calib.get("samples") and calib.get("median_ratio"):
         median = float(calib["median_ratio"])
         cal_eta_h = g["makespan_min"] * median / 60.0
+        # Note [P50/P80 ETA range (Lane 93)]: the Gantt makespan is already
+        # the guarded-calibrated nominal (P50) schedule; the conservative
+        # P80 bound scales it by the empirical 80th-percentile / median
+        # actual-vs-est spread so projected completion stays honest.
+        p50 = calib.get("p50_ratio")
+        p80 = calib.get("p80_ratio")
+        try:
+            p50f = float(p50)  # type: ignore[arg-type]
+            p80f = float(p80)  # type: ignore[arg-type]
+        except (TypeError, ValueError):
+            p50f, p80f = median, median
+        if not math.isfinite(p50f) or p50f <= 0:
+            p50f, p80f = median, median
+        if not math.isfinite(p80f) or p80f <= 0:
+            p80f = p50f
+        p50_h = g["makespan_min"] / 60.0
+        p80_h = g["makespan_min"] * (p80f / p50f) / 60.0
         calib_pill = (
-            f'<span class="pill green">Calibration: {median:.2f}x median '
+            f'<span class="pill green" title="Nominal P50 ETA from the '
+            f'guarded-calibrated schedule; conservative P80 ETA scales by '
+            f'the empirical 80th-percentile ratio ({p80f:.2f}x vs median '
+            f'{p50f:.2f}x).">Calibration: {median:.2f}x median '
             f"actual/est &middot; {int(calib['samples'])} samples &middot; "
-            f"Calibrated ETA: ~{cal_eta_h:.1f}h</span>")
+            f"Calibrated ETA: ~{cal_eta_h:.1f}h</span>"
+            f'<span class="pill blue">ETA P50: ~{p50_h:.1f}h (nominal) '
+            f"&middot; P80: ~{p80_h:.1f}h (conservative)</span>")
         rows = []
         for rclass in RESOURCE_CLASSES:
             pc = (calib.get("per_class") or {}).get(rclass) or {}
@@ -3644,10 +3750,18 @@ def render_gantt_section(ctx: dict) -> str:
             if not n or pc.get("median_ratio") is None:
                 rows.append(f"<li>{rclass}: no samples</li>")
                 continue
-            rows.append(
-                f"<li>{rclass}: {n} samples &middot; "
-                f"{float(pc['median_ratio']):.2f}x median &middot; "
-                f"MAE {float(pc['mae_min']):.1f}m</li>")
+            bit = (f"<li>{rclass}: {n} samples &middot; "
+                   f"{float(pc['median_ratio']):.2f}x median &middot; "
+                   f"MAE {float(pc['mae_min']):.1f}m")
+            if pc.get("guarded_fallback"):
+                bit += (f" &middot; guarded at 1.00x "
+                        f"({_esc(str(pc.get('guard_reason') or ''))}; "
+                        f"median would be "
+                        f"{float(pc.get('median_ratio')):.2f}x)")
+            elif pc.get("applied_ratio") is not None:
+                bit += (f" &middot; applied "
+                        f"{float(pc['applied_ratio']):.2f}x")
+            rows.append(bit + "</li>")
         misses = []
         for key in ("biggest_under", "biggest_over"):
             big = calib.get(key) or {}
@@ -3872,10 +3986,28 @@ def _gantt_est(value: object) -> int:
 # estimates keep their legacy zero-duration ticks, so corrupt calibration
 # input can only shrink the adjustment, never crash the schedule.
 def _calibration_factor(calibration: dict | None, rclass: str) -> float:
-    """Per-class duration scale factor; 1.0 when unknown or untrusted."""
+    """Per-class duration scale factor; 1.0 when unknown or untrusted.
+
+    Guarded entries (See Note [Guarded per-class calibration (Lane 93)])
+    use their ``applied_ratio`` (None under fallback); legacy probe dicts
+    without guard keys keep the old ``>= 3``-sample median rule.
+    """
     try:
         per = (calibration or {}).get("per_class") or {}
         entry = per.get(rclass) or {}
+    except (TypeError, ValueError, AttributeError):
+        return 1.0
+    if "guarded_fallback" in entry or "applied_ratio" in entry:
+        if entry.get("guarded_fallback"):
+            return 1.0
+        try:
+            applied = float(entry.get("applied_ratio"))  # type: ignore[arg-type]
+        except (TypeError, ValueError):
+            return 1.0
+        if not math.isfinite(applied) or applied <= 0:
+            return 1.0
+        return max(0.40, min(2.50, applied))
+    try:
         samples = int(entry.get("samples") or 0)
         median = float(entry.get("median_ratio"))
     except (TypeError, ValueError):
@@ -6661,11 +6793,25 @@ def render_md(ctx: dict) -> str:
     if calib.get("samples") and calib.get("median_ratio"):
         median = float(calib["median_ratio"])
         cal_eta_h = g["makespan_min"] * median / 60.0
+        p50 = calib.get("p50_ratio", median)
+        p80 = calib.get("p80_ratio", median)
+        try:
+            p50f = float(p50)  # type: ignore[arg-type]
+            p80f = float(p80)  # type: ignore[arg-type]
+        except (TypeError, ValueError):
+            p50f, p80f = median, median
+        if not math.isfinite(p50f) or p50f <= 0:
+            p50f, p80f = median, median
+        if not math.isfinite(p80f) or p80f <= 0:
+            p80f = p50f
+        p80_eta_h = g["makespan_min"] * (p80f / p50f) / 60.0
         lines.append(
             f"Estimate calibration: {median:.2f}x median actual/est over "
             f"{int(calib['samples'])} samples "
             f"(MAE {float(calib['mae_min']):.1f}m); calibrated ETA "
-            f"~{cal_eta_h:.1f}h.")
+            f"~{cal_eta_h:.1f}h; P50 (nominal) ETA "
+            f"~{g['makespan_min'] / 60.0:.1f}h / P80 (conservative) ETA "
+            f"~{p80_eta_h:.1f}h (80th-pct ratio {p80f:.2f}x).")
     else:
         lines.append("Estimate calibration: no completed samples yet.")
     lines.append("")
