@@ -702,6 +702,7 @@ data Ctx = Ctx
   { ctxTops :: [(AstIdent, EnvVal)]
   , ctxTopTypes :: [(AstIdent, [LlvmType])]
   , ctxCons :: [AstConstructor]
+  , ctxTycons :: [AstTycon]
   , ctxProtos :: ProtoTable
   , ctxExternal :: InterfaceProtoMap
   , ctxSigMap :: Map.Map String Sig
@@ -947,6 +948,9 @@ effectfulPrimops =
   , "indexWord8Array#"
   , "readWord8Array#"
   , "writeWord8Array#"
+  , "indexWord8OffAddr#"
+  , "readWord8OffAddr#"
+  , "writeWord8OffAddr#"
   , "copyByteArray#"
   , "copyMutableByteArray#"
   , "copyAddrToByteArray#"
@@ -1177,6 +1181,49 @@ findCon ctx ident =
   where
     isWanted (AstConstructor con _ _ _ _) = con == ident
 
+-- | Version-tolerant constructor lookup for external (non-home-unit)
+-- library constructors (see Note [ByteString Builder Workers]):
+-- match by defining module and constructor name only, ignoring the
+-- package\/unit (which pins the exact dependency version and rots
+-- across pins). Prefers the linked document's own entry (tag and
+-- arity); anything else is a loud refusal, never an invented layout.
+findExtCon :: Ctx -> String -> String -> M (AstIdent, Integer, Integer)
+findExtCon ctx modName conName =
+  case filter isWanted (ctxCons ctx) of
+    (AstConstructor con _ tag arity _ : _) -> pure (con, tag, arity)
+    [] ->
+      lowerFail
+        ("MstgToLlvmBitcode: constructor not in table: "
+          ++ modName ++ "." ++ conName)
+  where
+    isWanted (AstConstructor con _ _ _ _) =
+      identEntity con == ConstructorEntity
+        && identNamespace con == "d"
+        && identModule con == Just modName
+        && identName con == conName
+
+-- | Version-tolerant constructor tag lookup through the linked
+-- document's type-constructor table (see Note [ByteString Builder
+-- Workers]): for sums whose constructors the home modules never
+-- mention (no datacon entry), the tag still resolves from the tycon's
+-- declaration order. Anything else is a loud refusal.
+resolveExtTag :: Ctx -> String -> String -> String -> M Integer
+resolveExtTag ctx modName tcName conName =
+  case
+    [ tag
+    | AstTycon tcId entries <- ctxTycons ctx
+    , identEntity tcId == TyconEntity
+    , identModule tcId == Just modName
+    , identName tcId == tcName
+    , (conId, tag) <- entries
+    , identName conId == conName
+    ] of
+    (tag : _) -> pure tag
+    [] ->
+      lowerFail
+        ("MstgToLlvmBitcode: constructor tag not in table: "
+          ++ modName ++ "." ++ tcName ++ "." ++ conName)
+
 -- | Result types of a closure RHS: the declared @type_reps@, or a
 -- syntactic inference for bodies missing the annotation. Local
 -- bindings (let-bound functions) extend the known-type map.
@@ -1200,11 +1247,47 @@ inferTypes ctx binder locals expr = do
     Just tys -> pure tys
     Nothing -> case expr of
       AstApp callee args -> appInferredType ctx binder callee args
+      -- A case scrutinizes one value down every alternative, so all
+      -- alternatives share the body's result type: resolve through
+      -- the first one exactly like the pure pass does (a well-typed
+      -- program's alternatives always agree, and lowering types the
+      -- same alternative the same way). Ticks carry no type.
+      AstCase _ _ _ (AstAlt _ _ rhs : _) -> inferTypes ctx binder locals rhs
+      AstTick _ body -> inferTypes ctx binder locals body
+      -- A let floats auxiliary bindings (notably the saturated
+      -- bottom PAPs GHC floats out of hot call sites) around the
+      -- body: resolve the locals exactly like the pure pass does,
+      -- then resolve the body with them in scope.
+      AstLet _ binds body ->
+        inferLetTypes ctx binder locals envKnown binds body
+      AstLetNoEscape _ binds body ->
+        inferLetTypes ctx binder locals envKnown binds body
       _ ->
         lowerFail
           ("MstgToLlvmBitcode: cannot infer result type (type_reps missing) for: "
-             ++ show binder
+             ++ show binder ++ " at: " ++ take 160 (show expr)
           )
+
+-- | Result types under floated let bindings: the locals resolve
+-- exactly like 'inferBindPure' resolves them (a binding the pure
+-- pass cannot see through refuses loudly here, just as it would at
+-- lowering), then the body resolves with them in scope.
+inferLetTypes
+  :: Ctx
+  -> AstIdent
+  -> [(AstIdent, [LlvmType])]
+  -> [(AstIdent, [LlvmType])]
+  -> [AstBind]
+  -> AstExpr
+  -> M [LlvmType]
+inferLetTypes ctx binder locals envKnown binds body =
+  case mapM (inferBindPure (locals ++ envKnown ++ ctxTopTypes ctx)) binds of
+    Just localTypes -> inferTypes ctx binder (localTypes ++ locals) body
+    Nothing ->
+      lowerFail
+        ("MstgToLlvmBitcode: cannot infer result type (type_reps missing) for: "
+           ++ show binder ++ " at: " ++ take 160 (show body)
+        )
 
 -- | Result lanes of everything already in scope: values carry their
 -- type, functions their (un-tupled) result, strings are pointers.
@@ -1254,7 +1337,7 @@ appInferredType ctx binder callee args =
     refuse =
       lowerFail
         ("MstgToLlvmBitcode: cannot infer result type (type_reps missing) for: "
-           ++ show binder
+           ++ show binder ++ " callee: " ++ show callee
         )
 
 -- | Result lanes of the fixed-shape base-library builtins (mirrors
@@ -1366,6 +1449,12 @@ builtinInferredType callee
   | isBaseFn callee "GHC.Internal.Bignum.Integer" "integerToWord#" =
       Just [i64]
   | isBaseFn callee "GHC.Internal.Real" "$w$spowImpl1" = Just [TyPtr]
+  -- The @(^)@ specialization at @Integer -> Integer -> Integer@
+  -- (see Note [Integer Big-Exponent Power]): the pinned oracle
+  -- exposes no unfolding for the @USPEC powImpl @Integer @Integer@
+  -- rule, so the call survives to the backend and lowers through
+  -- 'mstg.integerPow' after an exact range check.
+  | isBaseFn callee "GHC.Internal.Real" "powImpl_$spowImpl2" = Just [TyPtr]
   -- Unboxed @(^)@-at-machine-word worker (see Note [Word Power
   -- Worker]): same base name as the @Integer@ worker above under a
   -- different GHC unique, but a different shape: two bare words in,
@@ -1383,6 +1472,22 @@ builtinInferredType callee
   | isSuffixedBaseFn "GHC.Internal.Text.Read" "readEither" callee = Just [TyPtr]
   | isBaseFn callee "GHC.Internal.Err" "errorWithoutStackTrace" =
       Just [TyPtr]
+  -- Bottoms infer as pointers since their value never observes (see
+  -- Note [Diagnostic Bottoms] and Note [Frozen Call Stacks and IO
+  -- Errors]): 'moduleError' and the 'ioError' family trap; the
+  -- 'withFrozenCallStack' entry is only valid with the 'ioError'
+  -- bodies its lowering accepts, so the approximation can never
+  -- materialize a mistyped value.
+  | isBaseFn callee "GHC.Internal.Control.Exception.Base" "patError" =
+      Just [TyPtr]
+  | isExtFn callee "Data.ByteString" "moduleError" = Just [TyPtr]
+  | isIoErrorFn callee = Just [TyPtr]
+  | isBaseFn callee "GHC.Internal.Stack" "withFrozenCallStack" =
+      Just [TyPtr]
+  -- The 'Show Integer' worker returns a '[Char]' spine (see Note
+  -- [Integer ShowsPrec Worker]).
+  | isSuffixedBaseFn "GHC.Internal.Show" "$w$cshowsPrec" callee =
+      Just [TyPtr]
   | otherwise = Nothing
 
 -- | Pure syntactic result-type inference. Returns 'Nothing' when the
@@ -1392,7 +1497,15 @@ inferTypesPure :: [(AstIdent, [LlvmType])] -> AstExpr -> Maybe [LlvmType]
 inferTypesPure known expr = case expr of
   AstLit lit -> (: []) <$> eitherToMaybe (litType lit)
   AstCon {} -> Just [TyPtr]
-  AstApp ident _ -> lookup ident known
+  -- A call the pure pass cannot see through (not a local, not yet
+  -- in scope) resolves exactly like the call will: fixed-shape
+  -- builtins — including bottoms, which infer as pointers since
+  -- their value never observes — carry their lowering result type
+  -- (see 'builtinInferredType'). Signature and external prototypes
+  -- stay with 'appInferredType', which sees the full context.
+  AstApp ident _ -> case lookup ident known of
+    Just tys -> Just tys
+    Nothing -> builtinInferredType ident
   AstOp _ _ reps _ -> eitherToMaybe (mapM repType reps)
   AstCase _ _ _ [] -> Nothing
   AstCase _ _ _ (AstAlt _ _ rhs : _) -> inferTypesPure known rhs
@@ -2093,6 +2206,8 @@ lowerVar ident = do
     Nothing
       | isVoidPrim ident -> pure (voidDummy, i64)
       | isRealWorldPrim ident -> pure (ValConstTy TyPtr ConstNull, TyPtr)
+      | isExtFn ident "Data.ByteString.Lazy.Internal" "toStrict1" ->
+          bsErrorThunk ident
       | otherwise -> case baseConst ident of
           Just val -> pure val
           Nothing -> do
@@ -2748,6 +2863,24 @@ allocTagCon ctx tc tag = do
 -- 'copyBytes', 'compareByteArrays', 'setByteArray', 'memcmpDecl',
 -- 'memmoveDecl' and 'memsetDecl'.
 --
+-- Note [Address Byte Lane]
+-- ~~~~~~~~~~~~~~~~~~~~~~~
+-- 'Foreign.Ptr'/'Foreign.Storable' traffic over 'Ptr Word8' ('peek',
+-- 'poke', 'plusPtr'-adjusted addresses, 'mallocBytes' buffers, and the
+-- 'memmove'-based 'copyBytes') reaches the backend as the raw-address
+-- byte primops 'indexWord8OffAddr#', 'readWord8OffAddr#' and
+-- 'writeWord8OffAddr#'. They lower through the same unsigned byte
+-- lane as the pinned-buffer accessors ('zextByte' zero-extends on
+-- load, 'coerceTo' truncates to 8 bits on store), except the slot is
+-- a true byte offset from the address ('addrByteSlot'): an 'Addr#'
+-- points at real memory, so unlike 'bufByteSlot' there is no word-0
+-- count header to skip. Offsets are always byte counts; a negative or
+-- out-of-range offset is a caller bug the host would fault on
+-- natively, and the target GEP faults the same way. Every other
+-- 'OffAddr#' spelling still fails loudly at 'lowerPrimop'.
+-- See Note [Address Byte Lane] at 'addrByteSlot',
+-- 'indexWord8OffAddr', 'readWord8OffAddr' and 'writeWord8OffAddr'.
+--
 -- Note [Canonical Float Symbolic Primops]
 -- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 -- Pinned GHC 9.14 STG spells 'Double#' arithmetic with symbolic
@@ -3177,9 +3310,14 @@ lowerPrimop ctx name args rets tycon = case name of
   "indexWord8Array#" -> indexWord8Array
   "readWord8Array#" -> readWord8Array
   "writeWord8Array#" -> writeWord8Array
+  -- Raw-address byte lane (see Note [Address Byte Lane]).
+  "indexWord8OffAddr#" -> indexWord8OffAddr
+  "readWord8OffAddr#" -> readWord8OffAddr
+  "writeWord8OffAddr#" -> writeWord8OffAddr
   "copyByteArray#" -> copyByteArray
   "copyMutableByteArray#" -> copyMutableByteArray
   "copyAddrToByteArray#" -> copyAddrToByteArray
+  "copyAddrToAddrNonOverlapping#" -> copyAddrToAddr
   "compareByteArrays#" -> compareByteArrays
   "setByteArray#" -> setByteArray
   "unsafeFreezeByteArray#" -> freezeByteArray
@@ -3311,9 +3449,13 @@ lowerPrimop ctx name args rets tycon = case name of
         pure (out, ret)
       _ -> lowerFail "MstgToLlvmBitcode: minusAddr# needs 2 args"
     intCast op = case args of
-      [a] -> do
+      [(v, t)] -> do
         ret <- oneRet rets name
-        out <- emitV (ICast op (fst a) ret)
+        -- Same-width casts are the identity: LLVM rejects e.g.
+        -- @zext i64 to i64@, and on 64-bit targets a 'Char#' already
+        -- rides the 'i64' lane, so 'ord#' is a no-op (see Note
+        -- [Canonical Bit-Manipulation Lowering]).
+        out <- if t == ret then pure v else emitV (ICast op v ret)
         pure (out, ret)
       _ -> lowerFail ("MstgToLlvmBitcode: " ++ name ++ " needs 1 arg")
     narrowInt ext w = case args of
@@ -3585,17 +3727,27 @@ lowerPrimop ctx name args rets tycon = case name of
       _ <- emit (ICall TailNone CCC abortTy (ValGlobal "mstg.abort") [] [])
       _ <- emit IUnreachable
       pure (ValConstTy ret ConstUndef, ret)
-    callocTy = TyFun TyPtr [i64, i64] False
+    -- Word lane: word @i@ lives at buffer word @i + 1@ (word 0
+    -- holds the word count, see 'newByteArray').
     bufSlot buf idx = do
       base <- coerceTo buf TyPtr
       off <- coerceI64 idx
-      emitV (IGetElementPtr True i64 base [off])
+      off1 <- emitV (IBinop BAdd [] i64 off (intConst i64 1))
+      emitV (IGetElementPtr True i64 base [off1])
     newByteArray = case args of
       [n, _s] -> do
         bytes <- coerceI64 n
-        buf <- emitV
-          (ICall TailNone CCC callocTy (ValGlobal "calloc")
-            [bytes, intConst i64 1] [])
+        -- Header-consistent buffer: word 0 holds the word count
+        -- @ceil(bytes/8)@ (see Note [Byte-Array Bulk Operations]),
+        -- so a frozen 'IP'/'IN' magnitude decodes with the count
+        -- 'intDecode' expects (see Note [Canonical Integer Bignum
+        -- Lowering]); words @1..@ hold the bytes, zero-padded by
+        -- 'calloc'. A raw headerless buffer would decode its first
+        -- limb as the count (a top-bit-set low limb goes negative
+        -- and shows @"0"@; 'add' sizes a gigantic pad and traps).
+        bytes7 <- emitV (IBinop BAdd [] i64 bytes (intConst i64 7))
+        nWords <- emitV (IBinop BUDiv [] i64 bytes7 (intConst i64 8))
+        buf <- callocMagBuf nWords
         buildStruct rets [(buf, TyPtr)]
       _ -> lowerFail "MstgToLlvmBitcode: newByteArray# needs 2 args"
     readWordArray = case args of
@@ -3627,10 +3779,13 @@ lowerPrimop ctx name args rets tycon = case name of
     -- Byte slot: GEP over the @i8@ lane, so offsets and counts are in
     -- bytes, unlike 'bufSlot' word offsets (see Note [Byte-Array Bulk
     -- Operations]).
+    -- Byte lane: byte @i@ lives at buffer byte @i + 8@ (past the
+    -- word-0 count header, see 'newByteArray').
     bufByteSlot buf idx = do
       base <- coerceTo buf TyPtr
       off <- coerceI64 idx
-      emitV (IGetElementPtr True (TyInt 8) base [off])
+      off8 <- emitV (IBinop BAdd [] i64 off (intConst i64 8))
+      emitV (IGetElementPtr True (TyInt 8) base [off8])
     -- Bytes are unsigned: widening a loaded byte zero-extends
     -- (never 'coerceTo', which sign-extends integers).
     zextByte ret byte = case ret of
@@ -3669,6 +3824,41 @@ lowerPrimop ctx name args rets tycon = case name of
         _ <- emit (IStore byte slot Nothing False)
         buildStruct rets []
       _ -> lowerFail "MstgToLlvmBitcode: writeWord8Array# needs 4 args"
+    -- Raw address byte slot (see Note [Address Byte Lane]): GEP over
+    -- the @i8@ lane with a true byte offset. Unlike 'bufByteSlot',
+    -- an 'Addr#' points at real memory, so there is no word-0 count
+    -- header to skip.
+    addrByteSlot base idx = do
+      ptr <- coerceTo base TyPtr
+      off <- coerceI64 idx
+      emitV (IGetElementPtr True (TyInt 8) ptr [off])
+    indexWord8OffAddr = case args of
+      [a, i] -> do
+        slot <- addrByteSlot a i
+        byte <- emitV (ILoad (TyInt 8) slot Nothing False)
+        ret <- oneRet rets name
+        out <- zextByte ret byte
+        pure (out, ret)
+      _ -> lowerFail "MstgToLlvmBitcode: indexWord8OffAddr# needs 2 args"
+    readWord8OffAddr = case args of
+      [a, i, _s] -> do
+        slot <- addrByteSlot a i
+        byte <- emitV (ILoad (TyInt 8) slot Nothing False)
+        case rets of
+          [ret] -> do
+            out <- zextByte ret byte
+            buildStruct rets [(out, ret)]
+          _ ->
+            lowerFail
+              "MstgToLlvmBitcode: readWord8OffAddr# needs one result rep"
+      _ -> lowerFail "MstgToLlvmBitcode: readWord8OffAddr# needs 3 args"
+    writeWord8OffAddr = case args of
+      [a, i, w, _s] -> do
+        slot <- addrByteSlot a i
+        byte <- coerceTo w (TyInt 8)
+        _ <- emit (IStore byte slot Nothing False)
+        buildStruct rets []
+      _ -> lowerFail "MstgToLlvmBitcode: writeWord8OffAddr# needs 4 args"
     copyByteArray = case args of
       [src, so, dst, do_, n, _s] -> copyBytes src so dst do_ n
       _ -> lowerFail "MstgToLlvmBitcode: copyByteArray# needs 6 args"
@@ -3693,6 +3883,24 @@ lowerPrimop ctx name args rets tycon = case name of
       _ ->
         lowerFail
           "MstgToLlvmBitcode: copyMutableByteArray# needs 6 args"
+    -- 'copyAddrToAddrNonOverlapping#' (see Note [Byte-Array Bulk
+    -- Operations]): @Addr# -> Addr# -> Int# -> State# -> State#@.
+    -- The primop takes the source address first (verified against
+    -- the pinned oracle's 'copyBytes1' unfolding:
+    -- @copyAddrToAddrNonOverlapping# src# dest# size# s@). Both
+    -- addresses are absolute, so both lower to the pointer lane
+    -- directly; @memmove@ admits overlap, so it soundly implements
+    -- the non-overlapping contract.
+    copyAddrToAddr = case args of
+      [src, dst, n, _s] -> do
+        x <- coerceTo src TyPtr
+        y <- coerceTo dst TyPtr
+        len <- coerceI64 n
+        let moveTy = TyFun TyPtr [TyPtr, TyPtr, i64] False
+        _ <- emitV
+          (ICall TailNone CCC moveTy (ValGlobal "memmove") [y, x, len] [])
+        buildStruct rets []
+      _ -> lowerFail "MstgToLlvmBitcode: copyAddrToAddrNonOverlapping# needs 4 args"
     -- Shared overlap-safe copy core: @memmove@ is a sound
     -- implementation for both the immutable-source and the
     -- mutable-source primop (see Note [Byte-Array Bulk Operations]).
@@ -4121,6 +4329,9 @@ bindSoloPayload ctx con (sv, st) binders = case con of
 lowerScrutinee
   :: Ctx -> AstExpr -> AstAltType -> [AstAlt] -> M (LlvmValue, LlvmType)
 lowerScrutinee ctx scrut alttype alts = case scrut of
+  AstApp callee args
+    | isBottomCallee callee || isWfcErrorTail callee args ->
+        lowerBottomScrutinee ctx scrut alttype alts
   AstApp callee args -> case expectedScrutineeObject alttype alts of
     Just want -> do
       found <- lookupEnv callee
@@ -4130,6 +4341,38 @@ lowerScrutinee ctx scrut alttype alts = case scrut of
         _ -> lowerVal ctx scrut
     Nothing -> lowerVal ctx scrut
   _ -> lowerVal ctx scrut
+
+-- | A bottom callee in scrutinee position (see Note [Diagnostic
+-- Bottoms] and Note [Frozen Call Stacks and IO Errors]): the call
+-- traps, so no alternative is reachable. The call still lowers first
+-- (emitting the abort into the dead path), then the scrutinee value
+-- is an 'undef' shaped by the lanes the alternatives bind (their
+-- declared representation types), so the downstream binder and lane
+-- projection match the scrutinee shape exactly. The case value
+-- itself still comes from the normal (dead) alternative lowering
+-- downstream, hence from the same first-alternative right-hand side
+-- 'inferTypesPure' types. An empty alternative list refuses loudly.
+lowerBottomScrutinee
+  :: Ctx -> AstExpr -> AstAltType -> [AstAlt] -> M (LlvmValue, LlvmType)
+lowerBottomScrutinee ctx scrut alttype alts = do
+  _ <- lowerVal ctx scrut
+  lanes <- case alttype of
+    MultiAlt _ -> case alts of
+      (AstAlt _ binders _ : _) ->
+        mapM (eitherFail . repType) (concatMap binderReps binders)
+      [] -> lowerFail
+        "MstgToLlvmBitcode: bottom scrutinee with no alternatives"
+    PolyAlt -> case alts of
+      [AstAlt _ binders _] ->
+        case concatMap binderReps binders of
+          [] -> pure [TyPtr]
+          reps -> mapM (eitherFail . repType) reps
+      _ -> lowerFail
+        "MstgToLlvmBitcode: bottom scrutinee needs one PolyAlt alternative"
+    PrimAlt rep -> (: []) <$> eitherFail (repType rep)
+    AlgAlt _ -> pure [TyPtr]
+  let ty = tupleOf lanes
+  pure (ValConstTy ty ConstUndef, ty)
 
 -- | The payload alternative of a solo-unboxed case (see Note [Solo
 -- Unboxed Scrutinees]): exactly one data alternative, plus an
@@ -4773,8 +5016,9 @@ lowerDirectTail ctx _self sig callee args = do
           pure ()
         _ -> do
           (v, t) <- lowerApp TailCall ctx callee args
-          -- A bottom tail never produces a value (see 'isBottomCallee').
-          if isBottomCallee callee
+          -- A bottom tail never produces a value (see 'isBottomCallee'
+          -- and 'isWfcErrorTail').
+          if isBottomCallee callee || isWfcErrorTail callee args
             then retBottom (sigRet sig)
             else do
               out <- coerceTo (v, t) (sigRet sig)
@@ -4930,6 +5174,50 @@ isSuffixedBaseFn modName stem ident =
   where
     rest = drop (length stem) (identName ident)
 
+-- | A library function identity that ignores the package version:
+-- 'identUnit' carries the full installed version (observed
+-- @"bytestring-0.12.2.0"@ for 'Data.ByteString'), which rots across
+-- pins, while the (module, name) pair identifies the function. Used
+-- only for diagnostic bottoms outside 'ghc-internal' (see Note
+-- [Diagnostic Bottoms]); the entity\/namespace checks keep
+-- constructors and locals from ever matching.
+isExtFn :: AstIdent -> String -> String -> Bool
+isExtFn ident modName target =
+  identEntity ident == BindingEntity
+    && identModule ident == Just modName
+    && identNamespace ident == "v"
+    && identName ident == target
+
+-- | The exception-raising 'IO' bottoms (see Note [Frozen Call Stacks
+-- and IO Errors]): 'GHC.Internal.IO.Exception.ioError', its worker
+-- 'ioError1' and the underlying 'ioException' raiser (which the
+-- workers unfold to) raise the given 'IOException'. The supported
+-- fragment has no exception handlers, so a taken path traps instead
+-- of continuing with a fabricated value. Matching is by exact name:
+-- the digit-suffixed lookalikes ('ioError2'..'ioError5',
+-- 'ioException1'..'ioException4') are 'SrcLoc'\/'[Char]'\/'Addr#'
+-- allocation-site CAFs, never callees, so a version-tolerant stem
+-- match would mistake data for a raise.
+isIoErrorFn :: AstIdent -> Bool
+isIoErrorFn f =
+  isBaseFn f "GHC.Internal.IO.Exception" "ioError"
+    || isBaseFn f "GHC.Internal.IO.Exception" "ioError1"
+    || isBaseFn f "GHC.Internal.IO.Exception" "ioException"
+
+-- | A 'withFrozenCallStack' application whose body is an 'ioError'
+-- raise (see Note [Frozen Call Stacks and IO Errors]): the frozen
+-- evidence supplies the body's own evidence argument, so the whole
+-- application traps exactly like the 'ioError' bottom itself. Any
+-- other body shape refuses loudly at lowering ('withFrozenCallStack'
+-- is the identity, but the frozen evidence cannot be materialized
+-- for bodies that must observe it).
+isWfcErrorTail :: AstIdent -> [AstArg] -> Bool
+isWfcErrorTail callee args =
+  isBaseFn callee "GHC.Internal.Stack" "withFrozenCallStack"
+    && case args of
+      (_ : AstVar f : _) -> isIoErrorFn f
+      _ -> False
+
 -- | Bottom callees (see Note [Diagnostic Bottoms] and the
 -- division-error helpers): calls that trap and never produce a value.
 -- A tail call to one returns the expected type's 'undef' in the dead
@@ -4942,6 +5230,9 @@ isBottomCallee callee =
     || isBaseFn callee "GHC.Internal.Err" "errorWithoutStackTrace"
     || isBaseFn callee "GHC.Internal.Err" "error"
     || isBaseFn callee "GHC.Internal.System.Exit" "exitFailure"
+    || isIoErrorFn callee
+    || isBaseFn callee "GHC.Internal.Control.Exception.Base" "patError"
+    || isExtFn callee "Data.ByteString" "moduleError"
 
 -- | Terminate a dead bottom tail with the expected type's 'undef' (a
 -- bare return for @void@). The callee already trapped
@@ -5670,18 +5961,26 @@ allocThunkObject code caps = do
   (obj, _) <- allocObject (intConst i64 thunkTag) payloads
   pure obj
 
--- | Every block is non-empty and ends with a terminator.
+-- | Every block is non-empty and ends with a terminator. The entry
+-- block rides first, so failures name it: the entry label is the
+-- function code name plus @.entry@, which identifies the binder under
+-- lowering when a join dangles.
 checkBlocks :: [LlvmBlock] -> M ()
-checkBlocks = mapM_ check
+checkBlocks blocks = mapM_ check blocks
   where
+    entryName = case blocks of
+      (b : _) -> blockName b
+      [] -> "<no-blocks>"
     check blk = case blockInsts blk of
-      [] -> lowerFail ("MstgToLlvmBitcode: empty block: " ++ blockName blk)
+      [] -> lowerFail ("MstgToLlvmBitcode: empty block: " ++ blockName blk
+                        ++ " (entry " ++ entryName ++ ")")
       insts
         | isTerminator (last insts) -> pure ()
         | otherwise ->
             lowerFail
               ("MstgToLlvmBitcode: block without terminator: "
                  ++ blockName blk
+                 ++ " (entry " ++ entryName ++ ")"
               )
     isTerminator (IRet _) = True
     isTerminator (IBr _) = True
@@ -6204,16 +6503,25 @@ freeDecl =
 -- directly. Both are dead paths on every valid benchmark input (the
 -- native oracle proves it); a genuine trigger fails loudly instead of
 -- continuing with a fabricated value. The nullary division-error
--- helpers ('divZeroError', 'overflowError') trap the same way.
--- Every bottom produces only a single-lane placeholder in value
--- position, so a tail call to one ('isBottomCallee') returns the
--- expected type's 'undef' ('retBottom') in the dead continuation
--- block instead of coercing: notably, a dead divisor check inside a
--- multi-lane pair-returning join point terminates with a pair-typed
--- 'undef' no live path observes.
+-- helpers ('divZeroError', 'overflowError') trap the same way, as do
+-- the 'ioError' family (see Note [Frozen Call Stacks and IO Errors]),
+-- 'Data.ByteString.moduleError' (the bytestring bounds-error bottom:
+-- semantically 'error' with a module prefix, so the same
+-- force-print-trap contract; its unit is matched version-agnostically
+-- (see 'isExtFn') because 'identUnit' pins the installed version) and
+-- 'patError' (the incomplete-pattern bottom, whose unboxed message
+-- aborts like 'errorWithoutStackTrace').
+-- A bottom in scrutinee position traps the same way and binds
+-- 'undef' lanes ('lowerBottomScrutinee'). Every bottom produces only
+-- a single-lane placeholder in value position, so a tail call to one
+-- ('isBottomCallee') returns the expected type's 'undef' ('retBottom')
+-- in the dead continuation block instead of coercing: notably, a
+-- dead divisor check inside a multi-lane pair-returning join point
+-- terminates with a pair-typed 'undef' no live path observes.
 -- See Note [Diagnostic Bottoms] at 'errorBuiltin',
--- 'exitFailureBuiltin', 'divErrorBuiltin', 'isBottomCallee' and
--- 'retBottom'.
+-- 'exitFailureBuiltin', 'divErrorBuiltin', 'isBottomCallee',
+-- 'retBottom', 'moduleErrorBuiltin', 'patErrorBuiltin' and
+-- 'lowerBottomScrutinee'.
 --
 -- Note [Buffering Is Write-Through]
 -- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
@@ -7498,7 +7806,8 @@ clockMonotonicBuiltin retTys = do
 -- as @ForeignStatic "ccall" safe|unsafe <label> True@ with
 -- first-order unboxed arguments (machine integers, 32-bit words,
 -- addresses riding the pointer lane, floats, doubles) plus an
--- erased state token, and a single first-order result (the
+-- erased state token, and a single first-order result (or no result
+-- for @IO ()@ downcalls such as 'free'; the
 -- tier-3 FFI suite's @bench_transform@\/@bench_call_cb@ helpers:
 -- @(i32) -> i32@ and @(ptr, i32) -> i32@ through the allowlisted
 -- C companion, which the runner links into the target executable
@@ -7530,6 +7839,11 @@ clockMonotonicBuiltin retTys = do
 -- the 'Int' range are a documented boundary (native wraps or
 -- raises, the target truncates the rint value). Any other shape
 -- under the same label refuses loudly, never rerouted.
+--
+-- Unit-result downcalls (@IO ()@ foreign imports such as 'free')
+-- lower to a @void@ call with no value lanes (the state token is
+-- erased, like the other state-only primops); a pure unit downcall
+-- refuses loudly instead of silently dropping the call.
 --
 -- @wrapper@ imports need an RTS trampoline ('createAdjustor'
 -- machine code the collector-free backend cannot synthesize), so
@@ -7570,6 +7884,21 @@ foreignStaticCall conv safety label isFunc args retTys
       actuals <- mapM checkLane live
       let params = map snd actuals
       case retTys of
+        []
+          -- A unit-result downcall ('free', and any other @IO ()@
+          -- foreign import): the state token is erased, the call
+          -- returns @void@, and the state struct has no value lanes
+          -- (like the other state-only primops, see Note [General C
+          -- Foreign Calls]). A pure unit downcall (no state token)
+          -- has no observable effect, so it refuses loudly instead
+          -- of silently dropping the call.
+          | hasState -> do
+              noteForeignDecl label TyVoid params
+              _ <- emit
+                (ICall TailNone CCC (TyFun TyVoid params False)
+                  (ValGlobal label) (map fst actuals) [])
+              buildStruct retTys []
+          | otherwise -> foreignRefuse
         [ret]
           | isFirstOrder ret -> do
               noteForeignDecl label ret params
@@ -8262,6 +8591,141 @@ integerPowBuiltin ctx args = case args of
   _ -> lowerFail
     "MstgToLlvmBitcode: $w$spowImpl1 needs a heap base and an Int# exponent"
 
+-- Note [Integer Big-Exponent Power]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- 'GHC.Internal.Real.powImpl_$spowImpl2' is the pinned @(^)@
+-- specialization at @Integer -> Integer -> Integer@ (the @USPEC
+-- powImpl @Integer @Integer@ rule, verified in the pinned interface
+-- files): unlike the @Int@-exponent sibling it carries no unfolding,
+-- so calls survive simplification and reach the backend. Its
+-- semantics, read off the generic 'powImpl' and verified on the
+-- pinned oracle (@2^0 = 1@, @0^5 = 0@, a negative exponent raises
+-- @ErrorCall "Negative exponent"@ and exits nonzero):
+--
+-- * a zero exponent yields @1@ (including @0^0@, like the oracle);
+-- * a negative exponent traps, exactly like 'mstg.integerPow' (and
+--   the oracle's raise: nonzero exit, no stdout to pair);
+-- * an exponent that fits in a signed 64-bit word lowers through
+--   the shared 'mstg.integerPow' squaring core (same result as the
+--   'Int#'-exponent worker on every feasible input);
+-- * an exponent past the signed range is unrepresentable whenever
+--   @|b| >= 2@ (no machine could hold the result; the oracle itself
+--   can only exhaust resources, never print a value), so it traps
+--   instead of fabricating digits -- while @0@, @1@ and @-1@ bases
+--   stay exact (@0^e = 0@, @1^e = 1@, @(-1)^e@ by the lowest limb's
+--   parity bit, since the low limb is the value mod 2^64).
+--
+-- The fit check reads the exponent's decoded sign and limb count
+-- through the shared 'intDecode' (see Note [Canonical Integer
+-- Bignum Lowering]) with the same bounds 'intEncode' uses
+-- ('maxIntMag' for positive, 'minNegMag' for negative exponents),
+-- so the two can never disagree on what fits. Any other arity or a
+-- non-heap argument refuses loudly.
+-- See Note [Integer Big-Exponent Power] at 'powImpl2Builtin'.
+--
+-- | @powImpl_$spowImpl2 base exp@: exact @Integer@ power with a heap
+-- 'Integer' exponent (see Note [Integer Big-Exponent Power]). The
+-- base and the exponent are forced like every other bignum entry
+-- point; a non-heap argument refuses at compile time, and only an
+-- unrepresentable result traps at runtime (fail-closed, never a
+-- fabricated power).
+-- See Note [Integer Big-Exponent Power].
+powImpl2Builtin :: Ctx -> [AstArg] -> M (LlvmValue, LlvmType)
+powImpl2Builtin ctx args = case args of
+  [bArg, eArg] -> do
+    tags <- resolveIntTags ctx
+    ensureIntegerCore tags
+    b <- forceHeapArg bArg
+    e <- forceHeapArg eArg
+    (sE, nE, pE) <- intDecode tags e
+    isZeroE <- emitV (ICmp ICmpEq i64 nE (intConst i64 0))
+    vE <- branchVal TyPtr isZeroE
+      (do one <- intBoxIS tags (intConst i64 1)
+          pure (one, TyPtr))
+      (do singleE <- emitV (ICmp ICmpEq i64 nE (intConst i64 1))
+          vS <- branchVal TyPtr singleE
+            (singleLimbExp tags b sE pE)
+            (bigExp tags b sE pE)
+          pure (vS, TyPtr))
+    pure (vE, TyPtr)
+  _ -> lowerFail
+    "MstgToLlvmBitcode: powImpl_$spowImpl2 needs a heap base and a heap exponent"
+  where
+    powCall base expo = emitV
+      (ICall TailNone CCFast (TyFun TyPtr [TyPtr, i64] False)
+        (ValGlobal "mstg.integerPow") [base, expo] [])
+    -- A trap arm's block is terminated by the trap, so the value
+    -- below is dead: it only satisfies the pure result shape (the
+    -- same contract as the bottom builtins, e.g. 'errorBuiltin').
+    -- The combinator closes the fresh dead block with its join
+    -- branch, never the trapped block.
+    deadArm = do
+      trapHere
+      dead <- fresh "powimpl2.dead"
+      beginBlock dead
+      pure (ValConstTy TyPtr ConstUndef, TyPtr)
+    -- One exponent limb: convert exactly when it fits in a signed
+    -- word, else share the unrepresentable-exponent tail.
+    singleLimbExp tags base sExp pExp = do
+      lo <- limbLoad pExp (intConst i64 0)
+      posExp <- emitV (ICmp ICmpSgt i64 sExp (intConst i64 0))
+      fitsPos <- emitV (ICmp ICmpUle i64 lo (intConst i64 maxIntMag))
+      fitsNeg <- emitV (ICmp ICmpUle i64 lo (intConst i64 minNegMag))
+      fits <- emitV (ISelect (TyInt 1) posExp fitsPos fitsNeg)
+      isFit <- emitV
+        (ICmp ICmpNe (TyInt 1) fits (ValConst (ConstInt (TyInt 1) 0)))
+      vF <- branchVal TyPtr isFit
+        (do negLo <- emitV (IBinop BSub [] i64 (intConst i64 0) lo)
+            expo <- emitV (ISelect i64 posExp lo negLo)
+            v <- powCall base expo
+            pure (v, TyPtr))
+        (bigExp tags base sExp pExp)
+      pure (vF, TyPtr)
+    -- The exponent does not fit in a signed word. A negative one
+    -- traps (like 'mstg.integerPow' and the oracle's raise); a huge
+    -- positive one is exact for @0@/@1@/@-1@ bases and traps
+    -- otherwise (unrepresentable: the oracle can only exhaust
+    -- resources there, never print a value).
+    bigExp tags base sExp pExp = do
+      negExp <- emitV (ICmp ICmpSlt i64 sExp (intConst i64 0))
+      vN <- branchVal TyPtr negExp
+        deadArm
+        (do (sB, nB, pB) <- intDecode tags base
+            bZero <- emitV (ICmp ICmpEq i64 nB (intConst i64 0))
+            vB <- branchVal TyPtr bZero
+              (do z <- intBoxIS tags (intConst i64 0)
+                  pure (z, TyPtr))
+              (smallBase tags sB nB pB pExp)
+            pure (vB, TyPtr))
+      pure (vN, TyPtr)
+    -- Huge positive exponent, nonzero base: @1^e = 1@, @(-1)^e@ by
+    -- the exponent's parity bit, anything else traps.
+    smallBase tags sBase nBase pBase pExp = do
+      singleB <- emitV (ICmp ICmpEq i64 nBase (intConst i64 1))
+      vS <- branchVal TyPtr singleB
+        (do loB <- limbLoad pBase (intConst i64 0)
+            isOneMag <- emitV (ICmp ICmpEq i64 loB (intConst i64 1))
+            vO <- branchVal TyPtr isOneMag
+              (do posB <- emitV (ICmp ICmpSgt i64 sBase (intConst i64 0))
+                  vP <- branchVal TyPtr posB
+                    (do one <- intBoxIS tags (intConst i64 1)
+                        pure (one, TyPtr))
+                    (do loE <- limbLoad pExp (intConst i64 0)
+                        bit <- emitV (IBinop BAnd [] i64 loE (intConst i64 1))
+                        oddE <- emitV
+                          (ICmp ICmpNe i64 bit (intConst i64 0))
+                        negOne <- intBoxIS tags (intConst i64 (-1))
+                        vE <- branchVal TyPtr oddE
+                          (pure (negOne, TyPtr))
+                          (do one <- intBoxIS tags (intConst i64 1)
+                              pure (one, TyPtr))
+                        pure (vE, TyPtr))
+                  pure (vP, TyPtr))
+              deadArm
+            pure (vO, TyPtr))
+        deadArm
+      pure (vS, TyPtr)
+
 -- Note [Word Power Worker]
 -- ~~~~~~~~~~~~~~~~~~~~~~~~
 -- 'GHC.Internal.Real.$w$spowImpl' is the strict worker for '(^)' at
@@ -8810,7 +9274,30 @@ emitIntegerDivModQR tags =
           branchValP qrTy aLtB
             (do z <- intBoxIS tags (intConst i64 0)
                 ra <- intEncode tags sA nA pA
-                buildStruct [TyPtr, TyPtr] [(z, TyPtr), (ra, TyPtr)])
+                -- @|a| < |b|@: truncation is @(0, a)@, but a floored
+                -- division with differing signs rounds the nonzero
+                -- quotient down to @-1@ with remainder @a + b@ (the
+                -- zero dividend takes the 'aZero' arm above, so both
+                -- operands are nonzero here and @|a + b| < |b|@
+                -- keeps the divisor's sign).
+                sNeL <- emitV (ICmp ICmpNe i64 sA sB)
+                wantFloorL <- emitV
+                  (ICmp ICmpNe i1 floorF
+                    (ValConst (ConstInt (TyInt 1) 0)))
+                adjustL <- emitV (IBinop BAnd [] i1 sNeL wantFloorL)
+                branchValP qrTy adjustL
+                  (do oneBuf <- callocMagBuf (intConst i64 1)
+                      _ <- limbStore oneBuf (intConst i64 0)
+                        (intConst i64 1)
+                      qm1 <- intEncode tags (intConst i64 (-1))
+                        (intConst i64 1) oneBuf
+                      r2 <- emitV
+                        (ICall TailNone CCFast
+                          (TyFun TyPtr [TyPtr, TyPtr] False)
+                          (ValGlobal "mstg.integerAdd")
+                          [aObj, bObj] [])
+                      buildStruct [TyPtr, TyPtr] [(qm1, TyPtr), (r2, TyPtr)])
+                  (buildStruct [TyPtr, TyPtr] [(z, TyPtr), (ra, TyPtr)]))
             (computeQR tags sA nA pA sB nB _pB floorF))
     _ <- emit (IRet (Just (qrTy, out)))
     pure ()
@@ -8865,8 +9352,14 @@ computeQR tags sA nA pA sB nB pB floorF = do
         -- The floor-adjust increment can carry out of the 'qn1'-limb
         -- quotient (the spare limb is allocated for exactly that).
         _ <- limbStore need qn1 qCarry
-        negSq <- emitV (IBinop BSub [] i64 (intConst i64 0) sq)
-        q2 <- intEncode tags negSq qn2 need
+        -- The floor quotient keeps the truncated quotient's sign:
+        -- the adjust path only fires when the operand signs differ
+        -- (so 'sq' is -1) with a nonzero truncated remainder, and
+        -- @need@ is one past the truncated magnitude, hence the
+        -- floored quotient is @sq * need@, never its negation
+        -- (the old negation gave @divMod (-253) 56 = (5, 27)@
+        -- instead of @(-5, 27)@).
+        q2 <- intEncode tags sq qn2 need
         sub <- callocMagBuf nB
         _ <- emitV
           (ICall TailNone CCFast
@@ -10080,6 +10573,48 @@ lowerBuiltinApp ctx callee args
       Just <$> errorBuiltin ctx args
   | isBaseFn callee "GHC.Internal.System.Exit" "exitFailure" =
       Just <$> exitFailureBuiltin args
+  -- 'Data.ByteString.moduleError' (see Note [Diagnostic Bottoms]):
+  -- the bytestring bounds-error bottom; same fail-loudly contract
+  -- as 'error'. The unit is version-pinned (see 'isExtFn'), so only
+  -- the (module, name) pair is matched.
+  | isExtFn callee "Data.ByteString" "moduleError" =
+      Just <$> moduleErrorBuiltin ctx args
+  -- 'Data.ByteString.Builder.Internal' buffer workers (see Note
+  -- [ByteString Builder Workers]): the pinned unit is ignored (see
+  -- 'isExtFn'); only the (module, name) pair is matched, never any
+  -- benchmark.
+  | isExtFn callee "Data.ByteString.Builder.Internal" "$wwrappedBytesCopyStep" =
+      Just <$> bsCopyStepBuiltin ctx callee args
+  | isExtFn callee "Data.ByteString.Builder.Internal" "toLazyByteString" =
+      Just <$> bsToLazyByteStringBuiltin ctx callee args
+  | isExtFn callee "Data.ByteString.Internal.Type" "$wcompareBytes" =
+      Just <$> bsCompareBytesBuiltin ctx args
+  | isExtFn callee "Data.ByteString.Internal.Type" "$wunsafePackLenBytes" =
+      Just <$> bsPackLenBytesBuiltin ctx args
+  | isExtFn callee "Data.ByteString.Lazy.Internal" "$wgoLen" =
+      Just <$> bsGoLenBuiltin ctx callee args
+  -- 'patError' (see Note [Diagnostic Bottoms]): the incomplete-
+  -- pattern bottom (@Addr# -> a@); the unboxed message names no
+  -- materializable value, so it aborts like 'errorWithoutStackTrace'.
+  | isBaseFn callee "GHC.Internal.Control.Exception.Base" "patError" =
+      Just <$> patErrorBuiltin args
+  -- 'ioError'\/'ioError1'\/'ioException' (see Note [Frozen Call
+  -- Stacks and IO Errors]): raising an 'IOException' aborts; the
+  -- fragment has no exception handlers, so a taken path traps.
+  | isIoErrorFn callee =
+      Just <$> ioErrorBuiltin args
+  -- 'withFrozenCallStack' (see Note [Frozen Call Stacks and IO
+  -- Errors]): the frozen evidence supplies the body's own evidence
+  -- argument. Only 'ioError' bodies lower today; anything else
+  -- refuses loudly.
+  | isBaseFn callee "GHC.Internal.Stack" "withFrozenCallStack" =
+      Just <$> withFrozenCallStackBuiltin ctx args
+  -- 'Show Integer'\/'Show Natural' precedence worker (see Note
+  -- [Integer ShowsPrec Worker]): the pinned '$w$cshowsPrec<N>'
+  -- specialization (also used by 'show' and 'showList') renders exact
+  -- decimal digits with base's precedence\/parenthesisation rules.
+  | isSuffixedBaseFn "GHC.Internal.Show" "$w$cshowsPrec" callee =
+      Just <$> showsIntegerBuiltin ctx args
   -- See Note [Buffering Is Write-Through]: buffering is a no-op.
   | isBaseFn callee "GHC.Internal.IO.Handle" "hSetBuffering1" =
       Just <$> hSetBufferingBuiltin ctx args
@@ -10159,6 +10694,12 @@ lowerBuiltinApp ctx callee args
   -- representation falls through to the honest refusal.
   | isBaseFn callee "GHC.Internal.Real" "$w$spowImpl1" =
       Just <$> integerPowBuiltin ctx args
+  -- Integer-base @(^)@ with an 'Integer' exponent (see Note
+  -- [Integer Big-Exponent Power]): the opaque pinned @USPEC@
+  -- specialization. Any other arity or a non-heap argument is a
+  -- loud refusal, never a guessed power.
+  | isBaseFn callee "GHC.Internal.Real" "powImpl_$spowImpl2" =
+      Just <$> powImpl2Builtin ctx args
   -- Unboxed machine-word @(^)@ worker (see Note [Word Power
   -- Worker]); never the @Integer@ helper above.
   | isBaseFn callee "GHC.Internal.Real" "$w$spowImpl" =
@@ -10353,6 +10894,76 @@ showWordBuiltin ctx args = case args of
         (ValGlobal "mstg.showWord") [w, rest] [])
     pure (v, TyPtr)
   _ -> lowerFail "MstgToLlvmBitcode: showWord needs 2 args"
+
+-- Note [Integer ShowsPrec Worker]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- Pinned base compiles 'Show Integer' (and 'Show Natural' for big
+-- values, plus 'show'\/'showList' which delegate) to the shared
+-- worker @$w$cshowsPrec<N> :: Int# -> Integer -> [Char] -> [Char]@
+-- (verified in the pinned interface files: the number varies per
+-- module specialization census, hence the digit-suffixed match, and
+-- 'Int' calls compile to direct 'itos' instead, so the worker only
+-- ever carries 'Integer' values in the supported fragment). Its
+-- semantics, read off the worker unfolding:
+--
+-- * @IS i@: 'itos' digits; a negative value with precedence above 6
+--   parenthesizes (@(-5)@), otherwise renders bare (@-5@).
+-- * @IP@: decimal digits of the magnitude, no sign.
+-- * @IN@: @-@ plus decimal digits of the magnitude, parenthesized
+--   when the precedence exceeds 6.
+-- * zero (always @IS 0@ by the encoder) renders @0@.
+--
+-- 'showsIntegerBuiltin' takes a bare 'Int#' precedence (literal or
+-- variable; anything else refuses), a heap 'Integer' (forcing the
+-- argument, like every other bignum entry point) and a '[Char]'
+-- tail (forced and head-checked, like 'itos'), and calls the
+-- per-module 'mstg.showsInteger' helper. A non-heap second argument
+-- refuses at compile time, so an 'Int'-shaped worker can never
+-- misroute here; a heap object that is not an 'Integer' traps at
+-- runtime in 'intDecode' (fail-closed, never a fabricated spine;
+-- that shape never compiled before this entry existed, so no
+-- previously-passing program changes behavior).
+--
+-- 'mstg.showsInteger' mirrors the worker exactly: single-limb values
+-- go through the exact 'mstg.itos' core (including 'minBound');
+-- multi-limb magnitudes render most-significant group first via
+-- 'mstg.showsGroups' (repeated 'integerQuotRem' against @10^18@,
+-- exactly base's chunking), each following group zero-padded to 18
+-- digits ('mstg.showsPad18': digit count plus 'mstg.zerosFill'
+-- ahead of 'mstg.itos', since 'itos' renders no leading zeros).
+-- See Note [Integer ShowsPrec Worker] at 'showsIntegerBuiltin',
+-- 'emitShowsIntegerHelp', 'emitShowsGroupsHelp' and
+-- 'emitShowsPad18Help'.
+
+-- | @$w$cshowsPrec prec int tail@: exact decimal 'Integer' rendering
+-- with base's precedence\/parenthesisation rules (see Note [Integer
+-- ShowsPrec Worker]). The precedence arrives bare ('Int#'); the
+-- 'Integer' and the tail arrive as heap objects. Any other shape
+-- refuses loudly.
+-- See Note [Integer ShowsPrec Worker].
+showsIntegerBuiltin :: Ctx -> [AstArg] -> M (LlvmValue, LlvmType)
+showsIntegerBuiltin ctx args = case args of
+  [precArg, intArg, tailArg] -> do
+    intTags <- resolveIntTags ctx
+    ensureIntegerCore intTags
+    (precVal, precTy) <- lowerArg precArg
+    prec <- case precTy of
+      TyInt 64 -> pure precVal
+      _ -> lowerFail
+        "MstgToLlvmBitcode: $cshowsPrec needs a bare Int# precedence"
+    intObj <- forceHeapArg intArg
+    tags <- resolveRtTags ctx
+    tailObj <- forceHeapArg tailArg
+    checkListHead tags tailObj
+    ensureHelper "mstg.showsInteger" (emitShowsIntegerHelp intTags)
+    ensureHelper "mstg.showsGroups" (emitShowsGroupsHelp intTags)
+    ensureHelper "mstg.showsPad18" emitShowsPad18Help
+    ensureHelper "mstg.countDigits" emitCountDigitsHelp
+    v <- emitV
+      (ICall TailNone CCFast (TyFun TyPtr [i64, TyPtr, TyPtr] False)
+        (ValGlobal "mstg.showsInteger") [prec, intObj, tailObj] [])
+    pure (v, TyPtr)
+  _ -> lowerFail "MstgToLlvmBitcode: $cshowsPrec needs precedence, Integer and tail"
 
 -- Note [Boxed Word Byte Swaps]
 -- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~
@@ -10896,6 +11507,695 @@ emitUnsafeTakeHelp tags = do
                 _ -> lowerFail
                   "MstgToLlvmBitcode: take loop header shape drift"
           | otherwise = pure blk
+
+-- Note [ByteString Builder Workers]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- The pinned @bytestring-0.12.2.0@ library's buffer workers survive
+-- @-O2@ intact as external calls: the link unit only ever merges the
+-- home modules (@Main@ plus the harness), so cross-module
+-- @bytestring@ workers have no definitions to link and the generic
+-- higher-order machinery honestly refuses them (see 'lowerAppPlain').
+-- Six such references reach this backend in builder programs:
+-- @Data.ByteString.Builder.Internal.$wwrappedBytesCopyStep@ (the
+-- buffer-wrap copy step), @... .toLazyByteString@ (the builder
+-- driver), @Data.ByteString.Internal.Type.$wcompareBytes@ (the
+-- lexicographic comparator), @... .$wunsafePackLenBytes@ (the
+-- list-packing worker), @Data.ByteString.Lazy.Internal.$wgoLen@
+-- (the multi-chunk @toStrict@ worker), and the @... .toStrict1@
+-- checked-arithmetic error bottom (a bare external thunk value, so it
+-- lowers at 'lowerVar', not at 'lowerBuiltinApp').
+--
+-- Each builtin mirrors the pinned unfolding exactly (verified with
+-- @ghc --show-iface@ on the pinned @.hi@ files and the
+-- @bytestring-0.12.2.0@ sources): the copy step copies what fits and
+-- otherwise returns @BufferFull@ with a heap continuation that
+-- resumes the remaining copy; the driver runs @runBuilder@ with a
+-- backend @finalBuildStep@ over @safeStrategy@ buffers
+-- (@smallChunkSize = 4080@, @defaultChunkSize = 32752@, first buffer
+-- @4080@, later @max minSize 32752@), collecting flat lazy @Chunk@
+-- values; trimming is observably irrelevant (it only decides whether
+-- the filled prefix is copied, never the bytes), so chunks always
+-- reference their buffers directly. @compareBytes@ is @memcmp@ over
+-- the common prefix with a signed length tiebreak; @packLenBytes@
+-- allocates the computed length and fills it from the @[Word8]@
+-- spine; @goLen@ measures the remaining spine with checked addition,
+-- allocates the total once, and copies every chunk of the original
+-- spine. @toStrict1@ is the dead checked-addition overflow path, so
+-- it traps like every other diagnostic bottom.
+--
+-- Matching is always by library identity, never by benchmark: the
+-- pinned unit is ignored ('isExtFn', 'findExtCon',
+-- 'resolveExtTag'), exactly like 'Data.ByteString.moduleError'. Tags
+-- and layouts come from the linked document's own tables (datacon
+-- entries where the home modules mention the constructor, tycon
+-- declaration order otherwise); nothing is hardcoded and nothing is
+-- invented. Foreign-pointer contents ride opaque ('touch#' is a
+-- no-op keep-alive, so contents are never inspected); every payload
+-- read goes through the documented lane ('loadPtr'\/'loadWord' at
+-- the datacon field position). Malformed spines, unknown signal
+-- tags, length overruns and arithmetic overflow trap loudly (fail
+-- closed); the fragment has no exception handlers, so a taken bottom
+-- never returns.
+--
+-- | Resolved @bytestring@ constructor tags (see Note [ByteString
+-- Builder Workers]). Every tag comes from the linked document's own
+-- tables ('findExtCon' for mentioned constructors, 'resolveExtTag'
+-- for the never-mentioned 'Done'); nothing is hardcoded.
+data BsTags = BsTags
+  { bsBufRangeTag :: Integer
+  , bsBufFullTag :: Integer
+  , bsDoneTag :: Integer
+  , bsInsertTag :: Integer
+  , bsChunkTag :: Integer
+  , bsEmptyTag :: Integer
+  , bsPlainPtrTag :: Integer
+  , bsLtTag :: Integer
+  , bsEqTag :: Integer
+  , bsGtTag :: Integer
+  , bsW8Tag :: Integer
+  , bsNilTag :: Integer
+  , bsConsTag :: Integer
+  }
+
+-- | Resolve every tag the @bytestring@ builtins need (see Note
+-- [ByteString Builder Workers]). Anything missing is a loud refusal,
+-- never an invented layout.
+resolveBsTags :: Ctx -> M BsTags
+resolveBsTags ctx = do
+  (_, bufRangeTag, _) <-
+    findExtCon ctx "Data.ByteString.Builder.Internal" "BufferRange"
+  (_, bufFullTag, _) <-
+    findExtCon ctx "Data.ByteString.Builder.Internal" "BufferFull"
+  doneTag <-
+    resolveExtTag ctx "Data.ByteString.Builder.Internal" "BuildSignal" "Done"
+  (_, insertTag, _) <-
+    findExtCon ctx "Data.ByteString.Builder.Internal" "InsertChunk"
+  (_, chunkTag, _) <-
+    findExtCon ctx "Data.ByteString.Lazy.Internal" "Chunk"
+  (_, emptyTag, _) <-
+    findExtCon ctx "Data.ByteString.Lazy.Internal" "Empty"
+  (_, plainPtrTag, _) <-
+    findExtCon ctx "GHC.Internal.ForeignPtr" "PlainPtr"
+  ltTag <- resolveExtTag ctx "GHC.Internal.Types" "Ordering" "LT"
+  eqTag <- resolveExtTag ctx "GHC.Internal.Types" "Ordering" "EQ"
+  gtTag <- resolveExtTag ctx "GHC.Internal.Types" "Ordering" "GT"
+  (_, w8Tag, _) <- findExtCon ctx "GHC.Internal.Word" "W8#"
+  nilTag <- resolveExtTag ctx "GHC.Internal.Types" "List" "[]"
+  consTag <- resolveExtTag ctx "GHC.Internal.Types" "List" ":"
+  pure
+    (BsTags bufRangeTag bufFullTag doneTag insertTag chunkTag emptyTag
+      plainPtrTag ltTag eqTag gtTag w8Tag nilTag consTag)
+
+-- | The pinned @toStrict1@ checked-arithmetic error bottom (see Note
+-- [ByteString Builder Workers]): trap the dead branch and continue
+-- in a fresh block with a dead 'undef' value (the 'mstg.abort' call
+-- is 'noreturn', so the value never observes).
+bsErrorThunk :: AstIdent -> M (LlvmValue, LlvmType)
+bsErrorThunk _ = do
+  _ <- emit
+    (ICall TailNone CCFast (TyFun TyVoid [] False)
+      (ValGlobal "mstg.abort") [] [])
+  _ <- emit IUnreachable
+  cont <- fresh "bserr.cont"
+  beginBlock cont
+  pure (ValConstTy TyPtr ConstUndef, TyPtr)
+
+-- | @Data.ByteString.Internal.Type.$wcompareBytes@ (see Note
+-- [ByteString Builder Workers]): @(Addr#, contents, Int#)@ pairs in,
+-- fresh @Ordering@ out. @memcmp@ over the common prefix decides
+-- unequal prefixes (unsigned bytes, exactly like the @memcmp@ core in
+-- the pinned unfolding); equal prefixes fall through to the signed
+-- length tiebreak. The @Ordering@ object is freshly allocated (the
+-- home modules may only mention @EQ@, so the shared globals cannot
+-- be relied on); immutable nullaries carry no identity.
+bsCompareBytesBuiltin :: Ctx -> [AstArg] -> M (LlvmValue, LlvmType)
+bsCompareBytesBuiltin ctx args = case args of
+  [p1A, _fpc1A, n1A, p2A, _fpc2A, n2A] -> do
+    tags <- resolveBsTags ctx
+    p1p <- lowerArg p1A
+    p1 <- coerceTo p1p TyPtr
+    (n1v, n1t) <- lowerArg n1A
+    n1 <- coerceI64 (n1v, n1t)
+    p2p <- lowerArg p2A
+    p2 <- coerceTo p2p TyPtr
+    (n2v, n2t) <- lowerArg n2A
+    n2 <- coerceI64 (n2v, n2t)
+    isN1Lt <- emitV (ICmp ICmpUlt i64 n1 n2)
+    m <- emitV (ISelect i64 isN1Lt n1 n2)
+    isEmpty <- emitV (ICmp ICmpEq i64 m (intConst i64 0))
+    (r, _) <- branchValP i32 isEmpty
+      (pure (intConst i32 0, i32))
+      (do
+        v <- emitV
+          (ICall TailNone CCC (TyFun i32 [TyPtr, TyPtr, i64] False)
+            (ValGlobal "memcmp") [p1, p2, m] [])
+        pure (v, i32))
+    neg <- emitV (ICmp ICmpSlt i32 r (intConst i32 0))
+    pos <- emitV (ICmp ICmpSgt i32 r (intConst i32 0))
+    n1Lt <- emitV (ICmp ICmpSlt i64 n1 n2)
+    n1Gt <- emitV (ICmp ICmpSgt i64 n1 n2)
+    out <- branchValP TyPtr neg
+      (allocOrd (bsLtTag tags))
+      (branchValP TyPtr pos
+        (allocOrd (bsGtTag tags))
+        (branchValP TyPtr n1Lt
+          (allocOrd (bsLtTag tags))
+          (branchValP TyPtr n1Gt
+            (allocOrd (bsGtTag tags))
+            (allocOrd (bsEqTag tags)))))
+    pure out
+  _ -> lowerFail
+    "MstgToLlvmBitcode: $wcompareBytes needs (ptr, contents, len, ptr, contents, len)"
+  where
+    allocOrd tag = do
+      (obj, _) <- allocObject (intConst i64 tag) []
+      pure (obj, TyPtr)
+
+-- | @Data.ByteString.Internal.Type.$wunsafePackLenBytes@ (see Note
+-- [ByteString Builder Workers]): @Int#@ length plus @[Word8]@ spine
+-- in, the @(Addr#, contents, Int#)@ triple out. The buffer is
+-- zero-allocated (deterministic under the caller-guaranteed exact
+-- length) and filled from the spine with a direct recursive helper;
+-- overruns trap (memory safety) and short spines trap (fail closed).
+-- The contents lane carries the buffer itself, exactly as the pinned
+-- unfolding threads the pinned array through @PlainPtr@.
+bsPackLenBytesBuiltin :: Ctx -> [AstArg] -> M (LlvmValue, LlvmType)
+bsPackLenBytesBuiltin ctx args = case args of
+  [lenA, xsA] -> do
+    tags <- resolveBsTags ctx
+    (lenv, lent) <- lowerArg lenA
+    n <- coerceI64 (lenv, lent)
+    (xsv, xst) <- lowerArg xsA
+    case xst of
+      TyPtr -> do
+        buf <- emitV
+          (ICall TailNone CCC (TyFun TyPtr [i64, i64] False)
+            (ValGlobal "calloc") [n, intConst i64 1] [])
+        ensureHelper "mstg.bsPackFill" (emitBsPackFillHelp ctx tags)
+        filled <- emitV
+          (ICall TailNone CCFast (TyFun i64 [TyPtr, i64, TyPtr] False)
+            (ValGlobal "mstg.bsPackFill") [buf, n, xsv] [])
+        filledOk <- emitV (ICmp ICmpEq i64 filled n)
+        okBlock <- fresh "pack.ok"
+        badBlock <- fresh "pack.bad"
+        _ <- emit (ICondBr filledOk okBlock badBlock)
+        beginBlock badBlock
+        trapHere
+        beginBlock okBlock
+        buildStruct [TyPtr, TyPtr, i64] [(buf, TyPtr), (buf, TyPtr), (n, i64)]
+      _ -> lowerFail
+        "MstgToLlvmBitcode: $wunsafePackLenBytes needs a heap spine"
+  _ -> lowerFail
+    "MstgToLlvmBitcode: $wunsafePackLenBytes needs a length and a spine"
+
+-- | @mstg.bsPackFill(buf, n, xs) -> i64@: fill the zeroed buffer
+-- from the @[Word8]@ spine (see Note [ByteString Builder Workers]),
+-- returning the byte count. @[]@ ends the fill; a cons cell unboxes
+-- its @W8#@ head (tag-checked) and stores the low byte, trapping on
+-- overrun; anything else traps.
+emitBsPackFillHelp :: Ctx -> BsTags -> M ()
+emitBsPackFillHelp ctx tags = do
+  let name = "mstg.bsPackFill"
+      entryBlk = name ++ ".entry"
+  ((), blocks, _) <- withFuncBody entryBlk [] $ do
+    let buf = ValArg 0
+        n = ValArg 1
+        xs = ValArg 2
+    (filled, _) <- emitBsPackLoop ctx tags buf n (intConst i64 0) xs
+    _ <- emit (IRet (Just (i64, filled)))
+    pure ()
+  checkBlocks blocks
+  addFunc
+    (mkFunc name LInternal CCFast i64
+      [(TyPtr, []), (i64, []), (TyPtr, [])] [] [] blocks)
+
+-- | The pack-fill recursion body used by 'emitBsPackFillHelp'.
+emitBsPackLoop :: Ctx -> BsTags -> LlvmValue -> LlvmValue -> LlvmValue -> LlvmValue -> M (LlvmValue, LlvmType)
+emitBsPackLoop ctx tags buf n i xs = do
+  obj <- forceObj xs
+  tag <- loadTag obj
+  isNil <- emitV (ICmp ICmpEq i64 tag (intConst i64 (bsNilTag tags)))
+  isCons <- emitV (ICmp ICmpEq i64 tag (intConst i64 (bsConsTag tags)))
+  isList <- emitV (IBinop BOr [] (TyInt 1) isNil isCons)
+  tBad <- fresh "packfill.bad"
+  tOk <- fresh "packfill.ok"
+  _ <- emit (ICondBr isList tOk tBad)
+  beginBlock tBad
+  trapHere
+  beginBlock tOk
+  (out, _) <- branchValP i64 isNil
+    (pure (i, i64))
+    (do
+      full <- emitV (ICmp ICmpUge i64 i n)
+      tFull <- fresh "packfill.full"
+      tRoom <- fresh "packfill.room"
+      _ <- emit (ICondBr full tFull tRoom)
+      beginBlock tFull
+      trapHere
+      beginBlock tRoom
+      (hv, _) <- (do
+        h <- loadPtr obj 0
+        w <- unboxMachineInt ctx (bsW8Tag tags) (h, TyPtr)
+        pure (w, i64))
+      byte <- emitV (ICast CTrunc hv (TyInt 8))
+      slot <- emitV (IGetElementPtr True (TyInt 8) buf [i])
+      _ <- emit (IStore byte slot Nothing False)
+      iNext <- emitV (IBinop BAdd [] i64 i (intConst i64 1))
+      tailObj <- forceObj =<< loadPtr obj 1
+      emitBsPackLoop ctx tags buf n iNext tailObj)
+  pure (out, i64)
+
+-- | @Data.ByteString.Lazy.Internal.$wgoLen@ (see Note [ByteString
+-- Builder Workers]): the multi-chunk @toStrict@ worker. @cs0@ is the
+-- original spine (copied from), @total@ the accumulated length, @cs@
+-- the remaining spine (measured): the total is checked-added
+-- (overflow traps, exactly like @S.checkedAdd@), a single buffer is
+-- allocated, and every chunk of @cs0@ is copied in order. Returns
+-- the @(Addr#, contents, Int#)@ triple; the contents lane carries
+-- the buffer itself.
+bsGoLenBuiltin :: Ctx -> AstIdent -> [AstArg] -> M (LlvmValue, LlvmType)
+bsGoLenBuiltin ctx _callee args = case args of
+  [cs0A, totalA, csA] -> do
+    tags <- resolveBsTags ctx
+    cs0 <- forceHeapArg cs0A
+    (totalv, totalt) <- lowerArg totalA
+    total <- coerceI64 (totalv, totalt)
+    cs <- forceHeapArg csA
+    ensureHelper "mstg.bsGoLenSum" (emitBsGoLenSumHelp ctx tags)
+    ensureHelper "mstg.bsGoCopy" (emitBsGoCopyHelp ctx tags)
+    rest <- emitV
+      (ICall TailNone CCFast (TyFun i64 [TyPtr] False)
+        (ValGlobal "mstg.bsGoLenSum") [cs] [])
+    total1 <- bsCheckedAdd total rest
+    buf <- emitV
+      (ICall TailNone CCC (TyFun TyPtr [i64] False)
+        (ValGlobal "malloc") [total1] [])
+    _ <- emitV
+      (ICall TailNone CCFast (TyFun TyPtr [TyPtr, TyPtr] False)
+        (ValGlobal "mstg.bsGoCopy") [cs0, buf] [])
+    buildStruct [TyPtr, TyPtr, i64] [(buf, TyPtr), (buf, TyPtr), (total1, i64)]
+  _ -> lowerFail
+    "MstgToLlvmBitcode: $wgoLen needs (spine, total, spine)"
+
+-- | Checked addition for chunk lengths (see Note [ByteString Builder
+-- Workers]): the sum of non-negative lengths, trapping on overflow
+-- (negative result), exactly like @S.checkedAdd@.
+bsCheckedAdd :: LlvmValue -> LlvmValue -> M LlvmValue
+bsCheckedAdd a b = do
+  s <- emitV (IBinop BAdd [] i64 a b)
+  neg <- emitV (ICmp ICmpSlt i64 s (intConst i64 0))
+  tBad <- fresh "checkedadd.bad"
+  tOk <- fresh "checkedadd.ok"
+  _ <- emit (ICondBr neg tBad tOk)
+  beginBlock tBad
+  trapHere
+  beginBlock tOk
+  pure s
+
+-- | @mstg.bsGoLenSum(xs) -> i64@: checked length of a lazy spine
+-- (see Note [ByteString Builder Workers]). @Empty@ ends the sum; a
+-- @Chunk@ adds its length lane with checked addition and recurses on
+-- the tail; anything else traps.
+emitBsGoLenSumHelp :: Ctx -> BsTags -> M ()
+emitBsGoLenSumHelp _ctx tags = do
+  let name = "mstg.bsGoLenSum"
+      entryBlk = name ++ ".entry"
+  ((), blocks, _) <- withFuncBody entryBlk [] $ do
+    (total, _) <- emitBsGoLenSumLoop tags (ValArg 0) (intConst i64 0)
+    _ <- emit (IRet (Just (i64, total)))
+    pure ()
+  checkBlocks blocks
+  addFunc
+    (mkFunc name LInternal CCFast i64 [(TyPtr, [])] [] [] blocks)
+
+-- | The length-measure recursion body used by
+-- 'emitBsGoLenSumHelp'.
+emitBsGoLenSumLoop :: BsTags -> LlvmValue -> LlvmValue -> M (LlvmValue, LlvmType)
+emitBsGoLenSumLoop tags xs acc = do
+  obj <- forceObj xs
+  tag <- loadTag obj
+  isEmpty <- emitV (ICmp ICmpEq i64 tag (intConst i64 (bsEmptyTag tags)))
+  isChunk <- emitV (ICmp ICmpEq i64 tag (intConst i64 (bsChunkTag tags)))
+  isSpine <- emitV (IBinop BOr [] (TyInt 1) isEmpty isChunk)
+  tBad <- fresh "golen.bad"
+  tOk <- fresh "golen.ok"
+  _ <- emit (ICondBr isSpine tOk tBad)
+  beginBlock tBad
+  trapHere
+  beginBlock tOk
+  (out, _) <- branchValP i64 isEmpty
+    (pure (acc, i64))
+    (do
+      len <- loadWord obj 2
+      acc1 <- bsCheckedAdd acc len
+      tailObj <- forceObj =<< loadPtr obj 3
+      emitBsGoLenSumLoop tags tailObj acc1)
+  pure (out, i64)
+
+-- | @mstg.bsGoCopy(xs, dst) -> ptr@: copy every chunk of the lazy
+-- spine @xs@ to @dst@ in order (see Note [ByteString Builder
+-- Workers]), returning the end pointer. @Empty@ ends the copy; a
+-- @Chunk@ @memmove@s its @(addr, len)@ lanes and recurses on the
+-- tail; anything else traps.
+emitBsGoCopyHelp :: Ctx -> BsTags -> M ()
+emitBsGoCopyHelp _ctx tags = do
+  let name = "mstg.bsGoCopy"
+      entryBlk = name ++ ".entry"
+  ((), blocks, _) <- withFuncBody entryBlk [] $ do
+    (endp, _) <- emitBsGoCopyLoop tags (ValArg 0) (ValArg 1)
+    _ <- emit (IRet (Just (TyPtr, endp)))
+    pure ()
+  checkBlocks blocks
+  addFunc
+    (mkFunc name LInternal CCFast TyPtr
+      [(TyPtr, []), (TyPtr, [])] [] [] blocks)
+
+-- | The chunk-copy recursion body used by 'emitBsGoCopyHelp'.
+emitBsGoCopyLoop :: BsTags -> LlvmValue -> LlvmValue -> M (LlvmValue, LlvmType)
+emitBsGoCopyLoop tags xs dst = do
+  obj <- forceObj xs
+  tag <- loadTag obj
+  isEmpty <- emitV (ICmp ICmpEq i64 tag (intConst i64 (bsEmptyTag tags)))
+  isChunk <- emitV (ICmp ICmpEq i64 tag (intConst i64 (bsChunkTag tags)))
+  isSpine <- emitV (IBinop BOr [] (TyInt 1) isEmpty isChunk)
+  tBad <- fresh "gocopy.bad"
+  tOk <- fresh "gocopy.ok"
+  _ <- emit (ICondBr isSpine tOk tBad)
+  beginBlock tBad
+  trapHere
+  beginBlock tOk
+  (out, _) <- branchValP TyPtr isEmpty
+    (pure (dst, TyPtr))
+    (do
+      addr <- loadPtr obj 0
+      len <- loadWord obj 2
+      let moveTy = TyFun TyPtr [TyPtr, TyPtr, i64] False
+      _ <- emitV
+        (ICall TailNone CCC moveTy (ValGlobal "memmove") [dst, addr, len] [])
+      dst1 <- emitV (IGetElementPtr True (TyInt 8) dst [len])
+      tailObj <- forceObj =<< loadPtr obj 3
+      emitBsGoCopyLoop tags tailObj dst1)
+  pure (out, TyPtr)
+
+-- | @Data.ByteString.Builder.Internal.$wwrappedBytesCopyStep@
+-- (see Note [ByteString Builder Workers]): @(src, contents, len,
+-- step, dst, dstEnd, state)@ in, the @BuildSignal@ out (the state
+-- lane is erased, so the pair is a single object). The whole @$wgo@
+-- loop is delegated to the registered backend continuation (see
+-- 'emitBsCopyContHelp'): the worker materializes the initial
+-- @BufferRange@ and applies its own continuation object to it,
+-- exactly as the pinned unfolding applies @$wgo@ to the initial
+-- range.
+bsCopyStepBuiltin :: Ctx -> AstIdent -> [AstArg] -> M (LlvmValue, LlvmType)
+bsCopyStepBuiltin ctx callee args = case args of
+  [srcA, fpcA, lenA, kA, dstA, dstEndA, sA] -> do
+    ensureBsCopyCont ctx callee
+    tags <- resolveBsTags ctx
+    srcp <- lowerArg srcA
+    src <- coerceTo srcp TyPtr
+    fpcp <- lowerArg fpcA
+    fpc <- coerceTo fpcp TyPtr
+    (lenv, lent) <- lowerArg lenA
+    len <- coerceI64 (lenv, lent)
+    kp <- lowerArg kA
+    k <- coerceTo kp TyPtr
+    dstp <- lowerArg dstA
+    dst <- coerceTo dstp TyPtr
+    dstEndp <- lowerArg dstEndA
+    dstEnd <- coerceTo dstEndp TyPtr
+    (sv, st) <- lowerArg sA
+    s <- coerceI64 (sv, st)
+    (rangeObj, _) <- allocObject (intConst i64 (bsBufRangeTag tags))
+      [(dst, TyPtr), (dstEnd, TyPtr)]
+    (contObj, _) <- materializeClosure "mstg.bsCopyStepCont"
+      [(src, TyPtr), (fpc, TyPtr), (len, i64), (k, TyPtr)]
+    applyClosureVals TailNone ctx callee contObj
+      [(rangeObj, TyPtr), (s, i64)] (Just TyPtr)
+  _ -> lowerFail
+    "MstgToLlvmBitcode: $wwrappedBytesCopyStep needs (src, contents, len, step, dst, end, state)"
+
+-- | Ensure the copy-step continuation and the final step (see Note
+-- [ByteString Builder Workers]): register their closure sites (so
+-- every generic-apply site, in any lowering order and in the
+-- registry pre-pass replay, sees them) and emit their code once.
+-- Idempotent: safe to call from every builtin that needs either.
+ensureBsCopyCont :: Ctx -> AstIdent -> M ()
+ensureBsCopyCont ctx callee = do
+  registerClosure "mstg.bsCopyStepCont"
+    (Sig [TyPtr, TyPtr, i64, TyPtr, TyPtr, i64] TyPtr False [])
+    [TyPtr, TyPtr, i64, TyPtr]
+  registerClosure "mstg.bsFinalStep"
+    (Sig [TyPtr, i64] TyPtr False [])
+    []
+  ensureHelper "mstg.bsCopyStepCont" (emitBsCopyContHelp ctx callee)
+  ensureHelper "mstg.bsFinalStep" (emitBsFinalStepHelp ctx)
+
+-- | @mstg.bsCopyStepCont(src, contents, len, step, range, state)@
+-- (see Note [ByteString Builder Workers]): the backend @$wgo@ loop
+-- for the wrapped copy step, mirroring the pinned unfolding lane for
+-- lane. Fits: copy and apply the step to the advanced range.
+-- Overflows: copy what fits and return @BufferFull@ with a fresh
+-- continuation closing over the remaining copy. The explicit slots
+-- @(range, state)@ match every backend @BuildStep@ application, so
+-- generic dispatch reaches this code by code pointer.
+emitBsCopyContHelp :: Ctx -> AstIdent -> M ()
+emitBsCopyContHelp ctx callee = do
+  tags <- resolveBsTags ctx
+  let name = "mstg.bsCopyStepCont"
+      entryBlk = name ++ ".entry"
+  ((), blocks, _) <- withFuncBody entryBlk [] $ do
+    let src = ValArg 0
+        fpc = ValArg 1
+        len = ValArg 2
+        k = ValArg 3
+        range = ValArg 4
+        s = ValArg 5
+    dst <- loadPtr range 0
+    dstEnd <- loadPtr range 1
+    dstI <- emitV (ICast CPtrToInt dst i64)
+    endI <- emitV (ICast CPtrToInt dstEnd i64)
+    outRem <- emitV (IBinop BSub [] i64 endI dstI)
+    fits <- emitV (ICmp ICmpSle i64 len outRem)
+    -- The join carries the @BuildSignal@ out of both arms, then the
+    -- helper returns it: without the 'IRet' the join block would be
+    -- left with only its phi and fail 'checkBlocks'.
+    (out, _) <- branchValP TyPtr fits
+      (do
+        let moveTy = TyFun TyPtr [TyPtr, TyPtr, i64] False
+        _ <- emitV
+          (ICall TailNone CCC moveTy (ValGlobal "memmove") [dst, src, len] [])
+        dst1 <- emitV (IGetElementPtr True (TyInt 8) dst [len])
+        (newRange, _) <- allocObject (intConst i64 (bsBufRangeTag tags))
+          [(dst1, TyPtr), (dstEnd, TyPtr)]
+        applyClosureVals TailNone ctx callee k
+          [(newRange, TyPtr), (s, i64)] (Just TyPtr))
+      (do
+        let moveTy = TyFun TyPtr [TyPtr, TyPtr, i64] False
+        _ <- emitV
+          (ICall TailNone CCC moveTy (ValGlobal "memmove") [dst, src, outRem] [])
+        newSrc <- emitV (IGetElementPtr True (TyInt 8) src [outRem])
+        newRem <- emitV (IBinop BSub [] i64 len outRem)
+        (contObj, _) <- materializeClosure "mstg.bsCopyStepCont"
+          [(newSrc, TyPtr), (fpc, TyPtr), (newRem, i64), (k, TyPtr)]
+        (bfObj, _) <- allocObject (intConst i64 (bsBufFullTag tags))
+          [(intConst i64 1, i64), (dstEnd, TyPtr), (contObj, TyPtr)]
+        pure (bfObj, TyPtr))
+    _ <- emit (IRet (Just (TyPtr, out)))
+    pure ()
+  checkBlocks blocks
+  addFunc
+    (mkFunc name LInternal CCFast TyPtr
+      [(TyPtr, []), (TyPtr, []), (i64, []), (TyPtr, []), (TyPtr, []), (i64, [])]
+      [] [] blocks)
+
+-- | @mstg.bsFinalStep(range, state)@ (see Note [ByteString Builder
+-- Workers]): the backend @finalBuildStep@: wrap the range start in
+-- a @Done@ signal. The payload is unobserved (the driver discards
+-- it), so it rides null.
+emitBsFinalStepHelp :: Ctx -> M ()
+emitBsFinalStepHelp ctx = do
+  tags <- resolveBsTags ctx
+  let name = "mstg.bsFinalStep"
+      entryBlk = name ++ ".entry"
+  ((), blocks, _) <- withFuncBody entryBlk [] $ do
+    let range = ValArg 0
+    op <- loadPtr range 0
+    (doneObj, _) <- allocObject (intConst i64 (bsDoneTag tags))
+      [(op, TyPtr), (ValConstTy TyPtr ConstNull, TyPtr)]
+    _ <- emit (IRet (Just (TyPtr, doneObj)))
+    pure ()
+  checkBlocks blocks
+  addFunc
+    (mkFunc name LInternal CCFast TyPtr
+      [(TyPtr, []), (i64, [])] [] [] blocks)
+
+-- | Allocate a builder buffer (see Note [ByteString Builder
+-- Workers]): @malloc@ payload plus a @PlainPtr@ contents object
+-- wrapping it. Contents are never inspected ('touch#' is a no-op),
+-- but the object is a genuine data value, so an accidental force
+-- passes through instead of blackholing.
+bsNewBuffer :: Integer -> LlvmValue -> M (LlvmValue, LlvmValue, LlvmValue)
+bsNewBuffer plainPtrTag n = do
+  base <- emitV
+    (ICall TailNone CCC (TyFun TyPtr [i64] False)
+      (ValGlobal "malloc") [n] [])
+  end <- emitV (IGetElementPtr True (TyInt 8) base [n])
+  (fpc, _) <- allocObject (intConst i64 plainPtrTag) [(base, TyPtr)]
+  pure (fpc, base, end)
+
+-- | Prepend the filled prefix @[base, op)@ as a flat lazy @Chunk@
+-- ahead of @tail@ (see Note [ByteString Builder Workers]); an empty
+-- prefix links @tail@ directly, exactly like @wrapChunk@.
+bsPrependChunk :: BsTags -> LlvmValue -> LlvmValue -> LlvmValue -> LlvmValue -> M LlvmValue
+bsPrependChunk tags base op fpc rest = do
+  baseI <- emitV (ICast CPtrToInt base i64)
+  opI <- emitV (ICast CPtrToInt op i64)
+  len <- emitV (IBinop BSub [] i64 opI baseI)
+  isEmpty <- emitV (ICmp ICmpEq i64 len (intConst i64 0))
+  branchVal TyPtr isEmpty
+    (pure (rest, TyPtr))
+    (do
+      (chunk, _) <- allocObject (intConst i64 (bsChunkTag tags))
+        [(base, TyPtr), (fpc, TyPtr), (len, i64), (rest, TyPtr)]
+      pure (chunk, TyPtr))
+
+-- | @mstg.bsDrive(step, contents, base, cur, end, state)@ (see Note
+-- [ByteString Builder Workers]): run one @BuildStep@ to a signal
+-- and stream it into flat lazy @Chunk@s, recursing through
+-- continuations with fresh @safeStrategy@ buffers. @Done@ ends the
+-- spine with @Empty@; @BufferFull@ chunks the filled prefix and
+-- continues with @max minSize 32752@; @InsertChunk@ links the
+-- strict chunk (skipped when empty, exactly like @yield1@) then
+-- continues on a fresh @32752@ buffer (or the same buffer when the
+-- prefix is empty). Unknown signal tags trap.
+emitBsDriveHelp :: Ctx -> AstIdent -> M ()
+emitBsDriveHelp ctx callee = do
+  tags <- resolveBsTags ctx
+  let name = "mstg.bsDrive"
+      entryBlk = name ++ ".entry"
+      driveTy = TyFun TyPtr
+        [TyPtr, TyPtr, TyPtr, TyPtr, TyPtr, i64] False
+  ((), blocks, _) <- withFuncBody entryBlk [] $ do
+    let step = ValArg 0
+        fpc = ValArg 1
+        base = ValArg 2
+        cur = ValArg 3
+        end = ValArg 4
+        s = ValArg 5
+    (rangeObj, _) <- allocObject (intConst i64 (bsBufRangeTag tags))
+      [(cur, TyPtr), (end, TyPtr)]
+    (sigObj, _) <- applyClosureVals TailNone ctx callee step
+      [(rangeObj, TyPtr), (s, i64)] (Just TyPtr)
+    sig <- forceObj sigObj
+    tag <- loadTag sig
+    isDone <- emitV (ICmp ICmpEq i64 tag (intConst i64 (bsDoneTag tags)))
+    isFull <- emitV (ICmp ICmpEq i64 tag (intConst i64 (bsBufFullTag tags)))
+    isIns <- emitV (ICmp ICmpEq i64 tag (intConst i64 (bsInsertTag tags)))
+    known1 <- emitV (IBinop BOr [] (TyInt 1) isDone isFull)
+    known <- emitV (IBinop BOr [] (TyInt 1) known1 isIns)
+    tBad <- fresh "drive.bad"
+    tKnown <- fresh "drive.known"
+    _ <- emit (ICondBr known tKnown tBad)
+    beginBlock tBad
+    trapHere
+    beginBlock tKnown
+    out <- branchValP TyPtr isDone
+      (do
+        op <- loadPtr sig 0
+        (emptyObj, _) <- allocObject (intConst i64 (bsEmptyTag tags)) []
+        endChunk <- bsPrependChunk tags base op fpc emptyObj
+        pure (endChunk, TyPtr))
+      (branchValP TyPtr isFull
+        (do
+          minSize <- loadWord sig 0
+          op <- loadPtr sig 1
+          cont <- loadPtr sig 2
+          bigEnough <- emitV (ICmp ICmpSge i64 minSize (intConst i64 32752))
+          newSize <- emitV (ISelect i64 bigEnough minSize (intConst i64 32752))
+          (newFpc, newBase, newEnd) <- bsNewBuffer (bsPlainPtrTag tags) newSize
+          (tailObj, _) <- (do
+            v <- emitV
+              (ICall TailNone CCFast driveTy (ValGlobal "mstg.bsDrive")
+                [cont, newFpc, newBase, newBase, newEnd, s] [])
+            pure (v, TyPtr))
+          fullChunk <- bsPrependChunk tags base op fpc tailObj
+          pure (fullChunk, TyPtr))
+        (do
+          op <- loadPtr sig 0
+          bs <- loadPtr sig 1
+          cont <- loadPtr sig 2
+          bAddr <- loadPtr bs 0
+          bFpc <- loadPtr bs 1
+          bLen <- loadWord bs 2
+          prefixEmpty <- emitV (ICmp ICmpEq TyPtr op base)
+          tSame <- fresh "drive.samebuf"
+          tFresh <- fresh "drive.freshbuf"
+          tJoin <- fresh "drive.join"
+          _ <- emit (ICondBr prefixEmpty tSame tFresh)
+          beginBlock tSame
+          sameTail <- emitV
+            (ICall TailNone CCFast driveTy (ValGlobal "mstg.bsDrive")
+              [cont, fpc, base, cur, end, s] [])
+          _ <- emit (IBr tJoin)
+          beginBlock tFresh
+          (newFpc, newBase, newEnd) <-
+            bsNewBuffer (bsPlainPtrTag tags) (intConst i64 32752)
+          freshTail <- emitV
+            (ICall TailNone CCFast driveTy (ValGlobal "mstg.bsDrive")
+              [cont, newFpc, newBase, newBase, newEnd, s] [])
+          _ <- emit (IBr tJoin)
+          beginBlock tJoin
+          restTail <- emitV (IPhi TyPtr [(sameTail, tSame), (freshTail, tFresh)])
+          -- The inserted strict chunk links between the filled
+          -- prefix and the tail; an empty one is skipped, exactly
+          -- like 'yield1'.
+          bsEmpty <- emitV (ICmp ICmpEq i64 bLen (intConst i64 0))
+          (withBs, _) <- branchValP TyPtr bsEmpty
+            (pure (restTail, TyPtr))
+            (do
+              (chunk, _) <- allocObject (intConst i64 (bsChunkTag tags))
+                [(bAddr, TyPtr), (bFpc, TyPtr), (bLen, i64), (restTail, TyPtr)]
+              pure (chunk, TyPtr))
+          insChunk <- bsPrependChunk tags base op fpc withBs
+          pure (insChunk, TyPtr)))
+    -- The join carries the signal object out; the helper returns it
+    -- (a bare join value would leave the join block unterminated,
+    -- see 'emitBsCopyContHelp').
+    _ <- emit (IRet (Just (TyPtr, fst out)))
+    pure ()
+  checkBlocks blocks
+  addFunc
+    (mkFunc name LInternal CCFast TyPtr
+      [(TyPtr, []), (TyPtr, []), (TyPtr, []), (TyPtr, []), (TyPtr, []), (i64, [])]
+      [] [] blocks)
+
+-- | @Data.ByteString.Builder.Internal.toLazyByteString@ (see Note
+-- [ByteString Builder Workers]): run the builder with the backend
+-- @finalBuildStep@ over a fresh @4080@-byte buffer and stream it
+-- with 'emitBsDriveHelp'. The tail is @Empty@ and the strategy is
+-- @safeStrategy@, exactly as the pinned definition bakes in.
+bsToLazyByteStringBuiltin :: Ctx -> AstIdent -> [AstArg] -> M (LlvmValue, LlvmType)
+bsToLazyByteStringBuiltin ctx callee args = case args of
+  [bA] -> do
+    ensureBsCopyCont ctx callee
+    tags <- resolveBsTags ctx
+    (bv, bt) <- lowerArg bA
+    builder0 <- coerceTo (bv, bt) TyPtr
+    builder <- forceObj builder0
+    (finObj, _) <- materializeClosure "mstg.bsFinalStep" []
+    (stepObj, _) <- applyClosureVals TailNone ctx callee builder
+      [(finObj, TyPtr)] (Just TyPtr)
+    (fpc0, base0, end0) <-
+      bsNewBuffer (bsPlainPtrTag tags) (intConst i64 4080)
+    ensureHelper "mstg.bsDrive" (emitBsDriveHelp ctx callee)
+    spine <- emitV
+      (ICall TailNone CCFast
+        (TyFun TyPtr [TyPtr, TyPtr, TyPtr, TyPtr, TyPtr, i64] False)
+        (ValGlobal "mstg.bsDrive")
+        [stepObj, fpc0, base0, base0, end0, intConst i64 0] [])
+    pure (spine, TyPtr)
+  _ -> lowerFail
+    "MstgToLlvmBitcode: toLazyByteString needs a builder"
 
 -- Note [List Iterate]
 -- ~~~~~~~~~~~~~~~~~~~~~
@@ -11849,6 +13149,82 @@ errorBuiltin ctx args = case args of
     ("MstgToLlvmBitcode: error needs a CallStack and a message, got: "
        ++ show (length args) ++ " args")
 
+-- Note [Frozen Call Stacks and IO Errors]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- Pinned base wraps every 'ioError' raise in 'withFrozenCallStack'
+-- (see the 'ioError' unfolding: @noinline withFrozenCallStack ip
+-- (ioError1 exc)@): operationally 'withFrozenCallStack' is the
+-- identity (verified on the pinned oracle: @withFrozenCallStack f =
+-- f@ optimizes to @f@), and its purpose is to supply the frozen
+-- call stack as the body's own 'HasCallStack' evidence. The backend
+-- never materializes call stacks (consistent with the 'cycle1'\/
+-- 'head1'\/'lvl' bottoms, which ignore the evidence), so a general
+-- lowering supplies the frozen evidence to the body unchanged:
+-- @withFrozenCallStack ev f rest...@ lowers as the application @f
+-- ev rest...@ through the normal pipeline.
+--
+-- Only 'ioError' bodies lower today: 'ioError', its worker
+-- 'ioError1' and the underlying 'ioException' raiser (which the
+-- workers unfold to, carrying the frozen-evidence dictionary past
+-- the match) raise the given 'IOException', and the supported
+-- fragment has no exception handlers ('catch', STM, concurrency live
+-- in an unimplemented RTS subsystem and refuse elsewhere), so a
+-- taken raise traps through 'mstg.abort' instead of continuing with
+-- a fabricated value, exactly like 'error'. The evidence, exception
+-- and state arguments are never lowered: the payload may name an
+-- unmaterializable external CAF (like the allocation-site strings
+-- behind 'mallocBytes', or the 'PushCallStack' 'ioException3'\/
+-- 'ioError5' metadata behind the frozen evidence), and
+-- 'errorWithoutStackTrace' sets the precedent of ignoring the
+-- payload (see Note [Diagnostic Bottoms]). Any other body shape
+-- refuses loudly: a body that must observe the frozen stack
+-- (notably 'getCallStack') cannot be served without a call-stack
+-- representation, and guessing one would be silent miscompilation.
+-- See Note [Frozen Call Stacks and IO Errors] at 'ioErrorBuiltin',
+-- 'withFrozenCallStackBuiltin', 'isIoErrorFn' and 'isWfcErrorTail'.
+
+-- | @ioError ev exc s@\/@ioError1 ev exc s@\/@ioException ev exc s@:
+-- abort (see Note [Frozen Call Stacks and IO Errors]). The
+-- evidence, exception and state arguments are never lowered: the
+-- exception payload may name an unmaterializable external CAF (like
+-- the allocation-site strings behind 'mallocBytes'), so forcing it
+-- would refuse programs whose abort path is perfectly servable;
+-- 'errorWithoutStackTrace' sets the precedent of ignoring the
+-- payload (see Note [Diagnostic Bottoms]). Any other arity refuses
+-- loudly.
+ioErrorBuiltin :: [AstArg] -> M (LlvmValue, LlvmType)
+ioErrorBuiltin args = case args of
+  [_evArg, _excArg, _stArg] -> do
+    _ <- emit
+      (ICall TailNone CCFast (TyFun TyVoid [] False)
+        (ValGlobal "mstg.abort") [] [])
+    _ <- emit IUnreachable
+    cont <- fresh "ioerror.cont"
+    beginBlock cont
+    pure (ValConstTy TyPtr ConstUndef, TyPtr)
+  _ -> lowerFail
+    ("MstgToLlvmBitcode: ioError needs evidence, exception and state, got: "
+       ++ show (length args) ++ " args")
+
+-- | @withFrozenCallStack ev f rest...@: the frozen evidence supplies
+-- the body's own evidence argument, so an 'ioError' body aborts
+-- exactly like the 'ioError' bottom itself (see Note [Frozen Call
+-- Stacks and IO Errors]). The evidence, exception and state
+-- arguments are never lowered: 'ioErrorBuiltin' ignores them all,
+-- so unmaterializable external CAFs in the payload (like the
+-- allocation-site strings behind 'mallocBytes', or 'ioException3'
+-- behind 'userError') can never block a servable abort path. Only
+-- 'ioError' bodies lower; anything else (including a bare
+-- 'withFrozenCallStack' applied to itself) refuses loudly.
+-- See Note [Frozen Call Stacks and IO Errors].
+withFrozenCallStackBuiltin :: Ctx -> [AstArg] -> M (LlvmValue, LlvmType)
+withFrozenCallStackBuiltin _ctx args = case args of
+  (evArg : AstVar f : restArgs)
+    | isIoErrorFn f -> ioErrorBuiltin (evArg : restArgs)
+  _ -> lowerFail
+    ("MstgToLlvmBitcode: withFrozenCallStack needs an ioError body, got "
+       ++ show (length args) ++ " args")
+
 -- | @exitFailure s@: exit the process with status 1
 -- (see Note [Diagnostic Bottoms]).
 -- See Note [Diagnostic Bottoms].
@@ -11865,6 +13241,50 @@ exitFailureBuiltin args = case args of
     stPtr <- coerceTo (stVal, stTy) TyPtr
     buildStruct [TyPtr] [(stPtr, TyPtr)]
   _ -> lowerFail "MstgToLlvmBitcode: exitFailure needs the state token"
+
+-- | @moduleError ev dict msg@: the bytestring bounds-error bottom
+-- (see Note [Diagnostic Bottoms]). Same fail-loudly contract as
+-- 'error': force the message to WHNF, write it to descriptor 2, and
+-- trap. The call-stack evidence and implicit-parameter dictionary
+-- are ignored (never materialized, like every other bottom). Any
+-- other arity refuses loudly.
+-- See Note [Diagnostic Bottoms].
+moduleErrorBuiltin :: Ctx -> [AstArg] -> M (LlvmValue, LlvmType)
+moduleErrorBuiltin ctx args = case args of
+  [_evArg, _dictArg, msgArg] -> do
+    msgObj <- forceHeapArg msgArg
+    tags <- resolveRtTags ctx
+    checkListHead tags msgObj
+    _ <- emitV
+      (ICall TailNone CCFast (TyFun (TyStruct False [TyPtr]) [TyPtr, TyInt 1] False)
+        (ValGlobal "mstg.putErr") [msgObj, ValConst (ConstInt (TyInt 1) 1)] [])
+    _ <- emit
+      (ICall TailNone CCFast (TyFun TyVoid [] False)
+        (ValGlobal "mstg.abort") [] [])
+    _ <- emit IUnreachable
+    cont <- fresh "moduleerror.cont"
+    beginBlock cont
+    pure (ValConstTy TyPtr ConstUndef, TyPtr)
+  _ -> lowerFail
+    ("MstgToLlvmBitcode: moduleError needs evidence, dictionary and message, got: "
+       ++ show (length args) ++ " args")
+
+-- | @patError msg@: the incomplete-pattern bottom (see Note
+-- [Diagnostic Bottoms]). The message arrives unboxed ('Addr#') and
+-- names no materializable value, so it aborts exactly like
+-- 'errorWithoutStackTrace'. Any other arity refuses loudly.
+-- See Note [Diagnostic Bottoms].
+patErrorBuiltin :: [AstArg] -> M (LlvmValue, LlvmType)
+patErrorBuiltin args = case args of
+  [_msgArg] -> do
+    _ <- emit
+      (ICall TailNone CCFast (TyFun TyVoid [] False)
+        (ValGlobal "mstg.abort") [] [])
+    _ <- emit IUnreachable
+    cont <- fresh "paterror.cont"
+    beginBlock cont
+    pure (ValConstTy TyPtr ConstUndef, TyPtr)
+  _ -> lowerFail "MstgToLlvmBitcode: patError needs one message"
 
 -- | @hSetBuffering1 h mode s@: write-through no-op returning the state
 -- (see Note [Buffering Is Write-Through]). The handle must be a
@@ -12222,6 +13642,177 @@ emitIntPartPadHelp = do
   addFunc
     (mkFunc name LInternal CCFast TyPtr
       [(i64, []), (TyPtr, []), (i64, []), (i64, []), (TyPtr, [])] [] [] blocks)
+
+-- | @mstg.countDigits(r) -> i64@: decimal digit count of @r@
+-- (see Note [Integer ShowsPrec Worker]). Every call site passes
+-- @r < 10^18@, so the self-recursion depth is bounded by 18
+-- (native stack frames, like 'mstg.append').
+emitCountDigitsHelp :: M ()
+emitCountDigitsHelp = do
+  let name = "mstg.countDigits"
+      sig = TyFun i64 [i64] False
+  ((), blocks, _) <- withFuncBody (name ++ ".entry") [] $ do
+    let r = ValArg 0
+        call v =
+          emitV (ICall TailNone CCFast sig (ValGlobal name) [v] [])
+    small <- emitV (ICmp ICmpUlt i64 r (intConst i64 10))
+    out <- branchVal i64 small
+      (pure (intConst i64 1, i64))
+      (do q <- emitV (IBinop BUDiv [] i64 r (intConst i64 10))
+          k <- call q
+          v <- emitV (IBinop BAdd [] i64 k (intConst i64 1))
+          pure (v, i64))
+    _ <- emit (IRet (Just (i64, out)))
+    pure ()
+  checkBlocks blocks
+  addFunc (mkFunc name LInternal CCFast i64 [(i64, [])] [] [] blocks)
+
+-- | @mstg.showsPad18(r, tail) -> ptr@: @r@ (@< 10^18@) zero-padded
+-- to exactly 18 decimal digits ahead of @tail@ (see Note [Integer
+-- ShowsPrec Worker]): the digit count plus 'mstg.zerosFill' ahead
+-- of the 'mstg.itos' rendering, since 'itos' emits no leading zeros.
+emitShowsPad18Help :: M ()
+emitShowsPad18Help = do
+  let name = "mstg.showsPad18"
+      itosSig = TyFun TyPtr [i64, TyPtr] False
+      zerosSig = TyFun TyPtr [i64, TyPtr] False
+      countSig = TyFun i64 [i64] False
+  ((), blocks, _) <- withFuncBody (name ++ ".entry") [] $ do
+    let r = ValArg 0
+        rest = ValArg 1
+    nd <- emitV
+      (ICall TailNone CCFast countSig (ValGlobal "mstg.countDigits") [r] [])
+    z <- emitV (IBinop BSub [] i64 (intConst i64 18) nd)
+    d <- emitV
+      (ICall TailNone CCFast itosSig (ValGlobal "mstg.itos") [r, rest] [])
+    out <- emitV
+      (ICall TailNone CCFast zerosSig (ValGlobal "mstg.zerosFill") [z, d] [])
+    _ <- emit (IRet (Just (TyPtr, out)))
+    pure ()
+  checkBlocks blocks
+  addFunc (mkFunc name LInternal CCFast TyPtr [(i64, []), (TyPtr, [])] [] [] blocks)
+
+-- | @mstg.showsGroups(q, ten18, tail) -> ptr@: decimal digits of the
+-- nonnegative heap 'Integer' @q@ ahead of @tail@ (see Note [Integer
+-- ShowsPrec Worker]). Most-significant group first via the shared
+-- truncating 'mstg.integerDivModQR' core; every following group is
+-- zero-padded to 18 digits ('mstg.showsPad18'). The quotient only
+-- shrinks, so the self-recursion terminates (native stack frames,
+-- like 'mstg.append').
+emitShowsGroupsHelp :: IntTags -> M ()
+emitShowsGroupsHelp tags = do
+  let name = "mstg.showsGroups"
+      sig = TyFun TyPtr [TyPtr, TyPtr, TyPtr] False
+      qrTy = TyStruct False [TyPtr, TyPtr]
+      divmodSig = TyFun qrTy [TyPtr, TyPtr, TyInt 1] False
+      toIntSig = TyFun i64 [TyPtr] False
+      itosSig = TyFun TyPtr [i64, TyPtr] False
+      padSig = TyFun TyPtr [i64, TyPtr] False
+  ((), blocks, _) <- withFuncBody (name ++ ".entry") [] $ do
+    let q = ValArg 0
+        ten18 = ValArg 1
+        rest = ValArg 2
+    both <- emitV
+      (ICall TailNone CCFast divmodSig (ValGlobal "mstg.integerDivModQR")
+        [q, ten18, ValConst (ConstInt (TyInt 1) 0)] [])
+    (qq, _) <- extractComponent both qrTy 0
+    (rr, _) <- extractComponent both qrTy 1
+    r64 <- emitV
+      (ICall TailNone CCFast toIntSig (ValGlobal "mstg.integerToInt") [rr] [])
+    (sq, _, _) <- intDecode tags qq
+    qZero <- emitV (ICmp ICmpEq i64 sq (intConst i64 0))
+    out <- branchVal TyPtr qZero
+      (do v <- emitV
+            (ICall TailNone CCFast itosSig (ValGlobal "mstg.itos")
+              [r64, rest] [])
+          pure (v, TyPtr))
+      (do p <- emitV
+            (ICall TailNone CCFast padSig (ValGlobal "mstg.showsPad18")
+              [r64, rest] [])
+          v <- emitV
+            (ICall TailNone CCFast sig (ValGlobal name) [qq, ten18, p] [])
+          pure (v, TyPtr))
+    _ <- emit (IRet (Just (TyPtr, out)))
+    pure ()
+  checkBlocks blocks
+  addFunc
+    (mkFunc name LInternal CCFast TyPtr
+      [(TyPtr, []), (TyPtr, []), (TyPtr, [])] [] [] blocks)
+
+-- | @mstg.showsInteger(prec, int, tail) -> ptr@: exact decimal
+-- rendering per the pinned worker rules (see Note [Integer
+-- ShowsPrec Worker]): zero renders @0@; single-limb values go
+-- through the exact 'mstg.itos' core (including 'minBound');
+-- multi-limb magnitudes render via 'mstg.showsGroups'; a negative
+-- value gains @-@, parenthesized when the precedence exceeds 6.
+emitShowsIntegerHelp :: IntTags -> M ()
+emitShowsIntegerHelp tags = do
+  let name = "mstg.showsInteger"
+      itosSig = TyFun TyPtr [i64, TyPtr] False
+      groupsSig = TyFun TyPtr [TyPtr, TyPtr, TyPtr] False
+      consSig = TyFun TyPtr [i64, TyPtr] False
+      consCh c r =
+        emitV
+          (ICall TailNone CCFast consSig (ValGlobal "mstg.consChar") [c, r] [])
+      one1 = ValConst (ConstInt (TyInt 1) 1)
+  ((), blocks, _) <- withFuncBody (name ++ ".entry") [] $ do
+    let prec = ValArg 0
+        obj = ValArg 1
+        rest = ValArg 2
+    (s, n, p) <- intDecode tags obj
+    sZero <- emitV (ICmp ICmpEq i64 s (intConst i64 0))
+    out <- branchVal TyPtr sZero
+      (do v <- emitV
+            (ICall TailNone CCFast itosSig (ValGlobal "mstg.itos")
+              [intConst i64 0, rest] [])
+          pure (v, TyPtr))
+      (do neg <- emitV (ICmp ICmpSlt i64 s (intConst i64 0))
+          hiPrec <- emitV (ICmp ICmpSgt i64 prec (intConst i64 6))
+          useParens <- emitV (IBinop BAnd [] (TyInt 1) neg hiPrec)
+          closeInner <- branchVal TyPtr useParens
+            (do c <- consCh (intConst i64 41) rest
+                pure (c, TyPtr))
+            (pure (rest, TyPtr))
+          single <- emitV (ICmp ICmpEq i64 n (intConst i64 1))
+          lo <- limbLoad p (intConst i64 0)
+          loNeg <- emitV (ICmp ICmpSlt i64 lo (intConst i64 0))
+          notNeg <- emitV (IBinop BXor [] (TyInt 1) neg one1)
+          posBig <- emitV (IBinop BAnd [] (TyInt 1) notNeg loNeg)
+          notPosBig <- emitV (IBinop BXor [] (TyInt 1) posBig one1)
+          useFast <- emitV (IBinop BAnd [] (TyInt 1) single notPosBig)
+          digits <- branchVal TyPtr useFast
+            (do negLo <- emitV
+                  (IBinop BSub [] i64 (intConst i64 0) lo)
+                signed <- emitV (ISelect i64 neg negLo lo)
+                v <- emitV
+                  (ICall TailNone CCFast itosSig (ValGlobal "mstg.itos")
+                    [signed, closeInner] [])
+                pure (v, TyPtr))
+            (do magObj <- intEncode tags (intConst i64 1) n p
+                ten18 <- intBoxIS tags (intConst i64 1000000000000000000)
+                v <- emitV
+                  (ICall TailNone CCFast groupsSig
+                    (ValGlobal "mstg.showsGroups")
+                    [magObj, ten18, closeInner] [])
+                pure (v, TyPtr))
+          -- The single-limb fast path renders through 'mstg.itos',
+          -- which already emits the minus sign, so only the
+          -- multi-limb digits gain one here.
+          notFast <- emitV (IBinop BXor [] (TyInt 1) useFast one1)
+          needMinus <- emitV (IBinop BAnd [] (TyInt 1) neg notFast)
+          negDigits <- branchVal TyPtr needMinus
+            (do d <- consCh (intConst i64 45) digits
+                pure (d, TyPtr))
+            (pure (digits, TyPtr))
+          body <- branchVal TyPtr useParens
+            (do o <- consCh (intConst i64 40) negDigits
+                pure (o, TyPtr))
+            (pure (negDigits, TyPtr))
+          pure (body, TyPtr))
+    _ <- emit (IRet (Just (TyPtr, out)))
+    pure ()
+  checkBlocks blocks
+  addFunc (mkFunc name LInternal CCFast TyPtr [(i64, []), (TyPtr, []), (TyPtr, [])] [] [] blocks)
 
 -- | @mstg.zerosFill(k, rest)@: @k@ @\'0\'@ bytes ahead of @rest@.
 emitZerosFillHelp :: M ()
@@ -13215,7 +14806,18 @@ refsInBind (AstBind _ rhs) = case rhs of
 -- | Identifiers referenced by an expression, including applied functions,
 -- constructor and type-constructor positions.
 refsInExpr :: AstExpr -> [AstIdent]
-refsInExpr (AstApp callee args) = callee : concatMap refsInArg args
+refsInExpr (AstApp callee args)
+  -- A bottom call whose arguments the lowering never materializes
+  -- keeps no binding alive (see Note [Frozen Call Stacks and IO
+  -- Errors]): the frozen evidence (notably the 'PushCallStack'
+  -- allocation-site metadata behind 'withFrozenCallStack') and the
+  -- exception payload are ignored by the abort, so the floated
+  -- dictionaries and payload closures they mention are dead. Only
+  -- these argument-ignoring bottoms prune: 'error'\/'moduleError'
+  -- payloads are written out by the lowering, so their references
+  -- stay live.
+  | isWfcErrorTail callee args || isIoErrorFn callee = [callee]
+  | otherwise = callee : concatMap refsInArg args
 refsInExpr (AstLit _) = []
 refsInExpr (AstCon con args _) = con : concatMap refsInArg args
 refsInExpr (AstOp _ args _ tycon) =
@@ -13488,7 +15090,7 @@ lowerDocWithLayoutTarget layout mainOverride (triple, datalayout) extraProtos si
             Map.union (topProtos bindTops)
               (Map.union (sigmapProtos sigmap)
                 (Map.union extraProtos rtsInterface))
-          ctx = Ctx tops topTypes consoles protos extraProtos sigmap
+          ctx = Ctx tops topTypes consoles (astTycons doc) protos extraProtos sigmap
       -- See Note [Closure Registry Pre-Pass]: seed the generic-apply
       -- registry with every outlined function before any body lowers,
       -- so dispatch sites see later-outlined closures too. The
