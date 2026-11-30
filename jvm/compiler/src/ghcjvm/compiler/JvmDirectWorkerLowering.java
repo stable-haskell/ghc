@@ -13230,6 +13230,12 @@ final class JvmDirectWorkerLowering {
       }
       Con.Shape shape = Con.shape(nw, nr);
       ClassDesc cls = Codegen.shapeClass(shape);
+      // Wave 21 TMC transparency (mirrors Codegen.readFields): TMC
+      // destination-passing builds 2-ref constructors as Con.TmcR2 twins
+      // (same Info, so tag dispatch accepts them), which a shape checkcast
+      // to Con.R2 would reject with a ClassCastException. Non-R2 shapes
+      // keep the exact legacy emission.
+      boolean twin = shape == Con.Shape.R2;
       int wi = 0;
       int ri = 0;
       List<String> added = new ArrayList<>();
@@ -13237,22 +13243,58 @@ final class JvmDirectWorkerLowering {
       // W29V: field/case lanes ride laneEnv for later downcalls.
       List<String> laneAdded = new ArrayList<>();
       List<Rep> lanePrevs = new ArrayList<>();
+      // Validate binders and allocate field locals before emitting any
+      // read, so the fast path and the twin slow path below store into the
+      // same locals in the same order.
+      List<Codegen.Local> fieldLocals = new ArrayList<>(fields.size());
+      List<Integer> fieldIndex = new ArrayList<>(fields.size());
       for (int i = 0; i < fields.size(); i++) {
         boolean ref = fields.get(i).isRef();
-        int index = ref ? ri++ : wi++;
-        m.cb.aload(scrut.slot());
-        m.cb.checkcast(cls);
-        m.cb.getfield(cls, (ref ? "r" : "w") + index, ref ? CD_Object : CD_long);
+        fieldIndex.add(ref ? ri++ : wi++);
         List<Rep> breps = a.binders().get(i).reps();
         if (breps == null || breps.size() != 1 || breps.get(0).isVoid()
             || breps.get(0).isRef() != ref) {
           throw new Codegen.Failure("jvmDirect: bad field binder");
         }
         Codegen.Local l = tmp(breps.get(0));
-        storeLocal(l);
+        fieldLocals.add(l);
         added.add(a.binders().get(i).id().key());
         prevs.add(env.put(a.binders().get(i).id().key(), l));
         putLane(a.binders().get(i).id().key(), breps.get(0), laneAdded, lanePrevs);
+      }
+      Label twinSlow = null;
+      Label twinDone = null;
+      if (twin && !fieldLocals.isEmpty()) {
+        twinSlow = m.cb.newLabel();
+        twinDone = m.cb.newLabel();
+        m.cb.aload(scrut.slot());
+        m.cb.instanceOf(Codegen.CD_CON_TMCR2);
+        m.cb.ifne(twinSlow);
+      }
+      for (int i = 0; i < fields.size(); i++) {
+        boolean ref = fields.get(i).isRef();
+        int index = fieldIndex.get(i);
+        m.cb.aload(scrut.slot());
+        m.cb.checkcast(cls);
+        m.cb.getfield(cls, (ref ? "r" : "w") + index, ref ? CD_Object : CD_long);
+        storeLocal(fieldLocals.get(i));
+      }
+      if (twin && !fieldLocals.isEmpty()) {
+        // TMC twin slow path: a Con.TmcR2 scrutinee reads through the
+        // Con.ref(int) virtual into the same field locals (the twin tail
+        // slot is package-private: no direct getfield from guest code).
+        // R2 shapes carry two references and no words, so field i is ref i.
+        m.cb.goto_(twinDone);
+        m.cb.labelBinding(twinSlow);
+        for (int i = 0; i < fields.size(); i++) {
+          m.cb.aload(scrut.slot());
+          m.cb.checkcast(Codegen.CD_CON);
+          EmitterSupport.pushInt(m.cb, i);
+          m.cb.invokevirtual(Codegen.CD_CON, "ref",
+              MethodTypeDesc.of(CD_Object, CD_int));
+          storeLocal(fieldLocals.get(i));
+        }
+        m.cb.labelBinding(twinDone);
       }
       // W24: the case binder names the peeked WHNF constructor (not the
       // raw scrutinee, which may have been an evaluated-thunk wrapper).

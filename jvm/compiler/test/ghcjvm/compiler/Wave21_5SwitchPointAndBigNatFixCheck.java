@@ -635,7 +635,11 @@ public final class Wave21_5SwitchPointAndBigNatFixCheck {
         fused.binds().size() == 3 && fused.rec() && fused.noEscape());
     boolean hasPrimLoop = false;
     for (Bind b : fused.binds()) {
-      if (b.rhs() instanceof Closure c && mentionsPrimop(c.body(), "xorInt#")) {
+      // The register loop uses the unboxed int xor primop, spelled xorI#
+      // codebase-wide since the -O2 SpeculativeIsLoopLowering promotion
+      // (IntFamily, JvmDirectWorkerLowering, OptimisticEval, Primops and
+      // PureWorkerLowering all admit xorI#; the xorInt# spelling is gone).
+      if (b.rhs() instanceof Closure c && mentionsPrimop(c.body(), "xorI#")) {
         hasPrimLoop = true;
       }
     }

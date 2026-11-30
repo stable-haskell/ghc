@@ -108,6 +108,14 @@ final class Codegen {
   /** Wave 34T slab chain class ({@code Con.TmcSlab}), admitted by the Loader's {@code Con$*} prefix rule. */
   static final ClassDesc CD_CON_TMCSLAB = ClassDesc.of("ghcjvm.rts.Con$TmcSlab");
   /**
+   * Wave 21 TMC twin class ({@code Con.TmcR2}), admitted by the Loader's
+   * {@code Con$*} prefix rule. TMC destination-passing builds {@code 2}-ref
+   * constructors as this sibling of {@code Con.R2} (same {@code Info}, so
+   * tag dispatch accepts both); {@link #readFields} keeps the {@code R2}
+   * fast path and reads twins through the {@code Con.ref(int)} virtual.
+   */
+  static final ClassDesc CD_CON_TMCR2 = ClassDesc.of("ghcjvm.rts.Con$TmcR2");
+  /**
    * Wave 34T slab prepend: {@code Con.tmcSlabPrepend(Info, Object, Object)}
    * threads the worker-private slab chain (element plus accumulator) and
    * answers the (possibly reused) slab. The RTS sibling owns the method;
@@ -31187,6 +31195,16 @@ final class Codegen {
     // Iso-05 part 2 (gate committed off): wide scrutinees are ConN; cast to
     // the constructor shape class.
     ClassDesc readCls = cls;
+    // Wave 21 TMC transparency: TMC destination-passing builds 2-ref
+    // constructors as Con.TmcR2 twins (same Info, so tag dispatch accepts
+    // them), which a shape checkcast to Con.R2 would reject with a
+    // ClassCastException. Non-R2 shapes have no twin and keep the exact
+    // legacy emission; an R2 read with no live field keeps it too (no
+    // checkcast is emitted at all), so only live R2 reads grow by one
+    // instanceof plus a slow path through the Con.ref(int) virtual (the
+    // twin's tail slot is package-private: no direct getfield from guest
+    // code). The fast path stays checkcast plus getfield, bit-identical.
+    boolean tmcTwin = shape == Con.Shape.R2;
     // W11-1: with two or more bound fields, cast once into a typed scrutinee
     // local instead of repeating checkcast per field. Binding order is
     // unchanged (m.bind runs in exact binder order); zero or one bound field
@@ -31201,6 +31219,15 @@ final class Codegen {
       }
     }
     Local typedScrut = null;
+    Label tmcSlow = null;
+    Label tmcDone = null;
+    if (tmcTwin && live > 0) {
+      tmcSlow = m.cb.newLabel();
+      tmcDone = m.cb.newLabel();
+      cb.aload(scrut.slot());
+      cb.instanceOf(CD_CON_TMCR2);
+      cb.ifne(tmcSlow);
+    }
     if (live >= 2) {
       typedScrut = m.alloc(true);
       cb.aload(scrut.slot());
@@ -31231,6 +31258,29 @@ final class Codegen {
         cb.getfield(cls, (ref ? "r" : "w") + index, ref ? CD_Object : CD_long);
       }
       store(l, cb);
+    }
+    if (tmcTwin && live > 0) {
+      // TMC twin slow path: a Con.TmcR2 scrutinee (same Info, same arity)
+      // reads through the Con.ref(int) virtual into the same bound locals,
+      // in the same order, with the same values as the fast path above.
+      cb.goto_(tmcDone);
+      cb.labelBinding(tmcSlow);
+      Local twinTmp = m.alloc(true);
+      cb.aload(scrut.slot());
+      cb.checkcast(CD_CON);
+      cb.astore(twinTmp.slot());
+      for (int i = 0; i < binders.size(); i++) {
+        Local l = bound.get(i);
+        if (l == null) {
+          continue;
+        }
+        // R2 shapes carry two references and no words, so field i is ref i.
+        cb.aload(twinTmp.slot());
+        cb.ldc(i);
+        cb.invokevirtual(CD_CON, "ref", MethodTypeDesc.of(CD_Object, CD_int));
+        store(l, cb);
+      }
+      cb.labelBinding(tmcDone);
     }
   }
 

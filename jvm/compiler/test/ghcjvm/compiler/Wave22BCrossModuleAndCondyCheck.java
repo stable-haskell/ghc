@@ -1734,6 +1734,25 @@ public final class Wave22BCrossModuleAndCondyCheck {
     }
   }
 
+  /**
+   * Grin points-to devirt isolation for the CAF-emission mechanism legs.
+   * The devirt (default-on) folds the kernel's manifest {@code dict} CAF to
+   * its value before any CAF load reaches codegen, which would leave the
+   * {@code CafBootstrap} indy emission below unexercised. Pinning it off
+   * here isolates the mechanism under test; production non-manifest and
+   * cross-module CAF loads still take the indy path, and the default
+   * pipeline (devirt on) stays covered by {@link #linkAndRun}.
+   */
+  private static void withGrin(boolean grin, Runnable body) {
+    String old = System.getProperty("ghcjvm.codegen.grinPointsToEvalDevirt");
+    System.setProperty("ghcjvm.codegen.grinPointsToEvalDevirt", Boolean.toString(grin));
+    try {
+      body.run();
+    } finally {
+      setOrClear("ghcjvm.codegen.grinPointsToEvalDevirt", old);
+    }
+  }
+
   private static void codegenEmission() throws Exception {
     // Flags off (bulk condy opt-in off, sdirect default-on): no CAF indy;
     // bulk cons[]/infos[]/statics[] stay array-backed, so at most the single
@@ -1761,7 +1780,7 @@ public final class Wave22BCrossModuleAndCondyCheck {
     });
     // CAF bootstrap on: the CAF load is an invokedynamic, still loader-clean.
     // Bulk condy stays off, so only the sdirect singleton (Object) may remain.
-    withFlags(true, false, () -> {
+    withFlags(true, false, () -> withGrin(false, () -> {
       try {
         byte[] bytes = classBytes(compileDoc("W22bEmitCaf"), "W22bEmitCaf");
         check("w22b: caf emits indy",
@@ -1780,7 +1799,7 @@ public final class Wave22BCrossModuleAndCondyCheck {
       } catch (Exception e) {
         throw new RuntimeException(e);
       }
-    });
+    }));
     // Linker-condy on: C0 + Info loads are condy, loader-clean.
     withFlags(false, true, () -> {
       try {
@@ -1805,7 +1824,7 @@ public final class Wave22BCrossModuleAndCondyCheck {
     });
     // Both on: CAF loads prefer the resealable indy; the rest is condy.
     // Bulk condy is opt-in via -Dghcjvm.codegen.linkerCondy=true.
-    withFlags(true, true, () -> {
+    withFlags(true, true, () -> withGrin(false, () -> {
       try {
         byte[] bytes = classBytes(compileDoc("W22bEmitBoth"), "W22bEmitBoth");
         check("w22b: both emits caf indy",
@@ -1820,7 +1839,7 @@ public final class Wave22BCrossModuleAndCondyCheck {
       } catch (Exception e) {
         throw new RuntimeException(e);
       }
-    });
+    }));
   }
 
   /**

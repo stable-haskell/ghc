@@ -1182,21 +1182,75 @@ public final class Wave22APromotedIsoAndBootCotuneCheck {
         check("w22c-irc-tak-no-popframe",
             !anyDirectBodyHas(tak.bytes(), internal, i -> i.popFrame()),
             "tak must keep the legacy path (zero blowup)");
+        // W24 $jvmDirect speculation (production default) wraps each nested
+        // non-tail call in a guard plus a $jvmDirect twin: the $direct body
+        // legitimately exceeds the pre-speculation FreqInlineSize budget.
+        // Pin the evolved shape structurally (one guard per nested site, the
+        // twin present) and prove it runs exactly (tak(18,12,6) == 18,
+        // reference-interpreter oracle); the absolute legacy bound moves to
+        // the speculation-off compile below, where the gate must add zero
+        // bytes.
+        check("w22c-irc-tak-jvmdirect-twin",
+            anyMethodNamedPrefix(tak.bytes(), "b0$jvmDirect"),
+            "speculation twin must exist");
+        int guards = countInvokes(tak.bytes(), "ghcjvm/rts/JvmDirectSupport", "shouldEnter");
+        check("w22c-irc-tak-speculation-guards", guards >= 3,
+            "one speculation guard per nested call site, got " + guards);
+        try {
+          Info takEntry = linkSingle(tak, "NonTail", "tak", 3,
+              List.of("int", "int", "int"), List.of("int"));
+          Scheduler sched = new Scheduler(1);
+          Fiber f = sched.newFiber(0);
+          if (!f.reserve(3, 1)) {
+            throw new IllegalStateException("reserve failed: " + f.faultMessage());
+          }
+          f.pushInfo(Stop.frame(1, 0));
+          f.w[0] = 18L;
+          f.w[1] = 12L;
+          f.w[2] = 6L;
+          f.next = takEntry;
+          int status = Dispatcher.run(f);
+          while (status == Abi.YIELD) {
+            status = Dispatcher.run(f);
+          }
+          check("w22c-irc-tak-runs",
+              status == Abi.DONE && f.w[0] == 18L,
+              "tak(18,12,6) must be 18, got status=" + status + " w0=" + f.w[0]
+                  + " fault=" + f.faultMessage());
+        } catch (Throwable t) {
+          check("w22c-irc-tak-runs", false, String.valueOf(t));
+        }
+      } catch (Throwable t) {
+        check("w22c-irc-tak-compiles", false, String.valueOf(t));
+      }
+      // Legacy shape, speculation off: the immediate-return gate must add
+      // zero bytes, so the $direct stays under FreqInlineSize exactly as
+      // before the W24 speculation. The flag reads dynamically per call in
+      // plain test JVMs; fail loudly if a frozen fast runtime keeps it on.
+      String jvmDirectSaved = savedProp("ghcjvm.codegen.jvmDirect");
+      try {
+        System.setProperty("ghcjvm.codegen.jvmDirect", "false");
+        check("w22c-irc-tak-speculation-off",
+            !ghcjvm.rts.JvmDirectSupport.enabled(), "flag did not take effect");
+        Compiled legacy = compileSingle(takDoc());
+        checkLoader(legacy, "tak-legacy");
         boolean sizesOk = true;
         StringBuilder sizes = new StringBuilder();
-        for (MethodModel m : ClassFile.of().parse(tak.bytes()).methods()) {
+        for (MethodModel m : ClassFile.of().parse(legacy.bytes()).methods()) {
           String name = m.methodName().stringValue();
           if (name.matches("b[0-9]+\\$direct")) {
-            int len = HotMethodOutliner.codeBytes(tak.bytes(), name);
+            int len = HotMethodOutliner.codeBytes(legacy.bytes(), name);
             sizes.append(name).append('=').append(len).append(' ');
             if (len > 325) {
               sizesOk = false;
             }
           }
         }
-        check("w22c-irc-tak-size-pin", sizesOk, "FreqInlineSize <= 325B: " + sizes);
+        check("w22c-irc-tak-legacy-size-pin", sizesOk, "FreqInlineSize <= 325B: " + sizes);
       } catch (Throwable t) {
-        check("w22c-irc-tak-compiles", false, String.valueOf(t));
+        check("w22c-irc-tak-legacy-compiles", false, String.valueOf(t));
+      } finally {
+        restoreProp("ghcjvm.codegen.jvmDirect", jvmDirectSaved);
       }
       try {
         Compiled loop = compileSingle(scalarLoopDoc());
