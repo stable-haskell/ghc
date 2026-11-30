@@ -11,13 +11,13 @@ idle-slot fillers for Tier 2 dispatcher consumption via
 - stock baseline: `runtests:stock-ghc-9.14.1:normal`
 - facets: graal-jar/O2, graal-jar/normal, graal-jar/opt, stock-stable-ghc/ghci, stock-stable-ghc/ghci-opt, stock-stable-ghc/normal, stock-stable-ghc/optasm, stock-stable-ghc/threaded1, stock-stable-ghc/threaded2, temurin-jar/normal, temurin-jar/opt
 - perf history: `docs/reports/perf-history.json`
-- prev wave: `2026-11-25-post-wave40-darwin4`
-- latest wave: `2026-11-29-post-wave43-darwin3`
+- prev wave: `2026-11-29-post-wave43-darwin3`
+- latest wave: `2026-11-30-post-wave44-darwin4`
 
 ## Summary
 
-- total items: 54
-- P2 regression alerts: 7
+- total items: 56
+- P2 regression alerts: 9
 - P3 idle-slot fillers: 47
 
 ## Remediation delta (commit-over-commit)
@@ -36,15 +36,15 @@ SKIPPED/BLOCKED counts as neither fixed nor eliminated.
 
 | rank | id | priority | source | kind | impact | est_min | title |
 | --- | --- | --- | --- | --- | --- | --- | --- |
-| 1 | `perf-suite-regression-word-bitops-wrapper` | P2 | perf_suite | regression | 95.0 | 35 | Perf wave regression: word-bitops:wrapper (+31.5% vs prev wave) |
-| 2 | `perf-suite-regression-tail-sum-integer-tail` | P2 | perf_suite | regression | 92.39 | 35 | Perf wave regression: tail-sum:integer-tail (+12.4% vs prev wave) |
-| 3 | `perf-suite-regression-ffi-downcall-upcall-unsafe-downcall` | P2 | perf_suite | regression | 90.17 | 35 | Perf wave regression: ffi-downcall-upcall:unsafe-downcall (+10.2% vs prev wave) |
-| 4 | `perf-suite-regression-collatz-default` | P2 | perf_suite | regression | 88.89 | 35 | Perf wave regression: collatz:default (+8.9% vs prev wave) |
-| 5 | `perf-suite-regression-thread-enumerate-default` | P2 | perf_suite | regression | 87.53 | 35 | Perf wave regression: thread-enumerate:default (+7.5% vs prev wave) |
-| 6 | `perf-suite-regression-integer-divmod-default` | P2 | perf_suite | regression | 87.12 | 35 | Perf wave regression: integer-divmod:default (+7.1% vs prev wave) |
-| 7 | `perf-suite-regression-carry-overflow-default` | P2 | perf_suite | regression | 85.33 | 35 | Perf wave regression: carry-overflow:default (+5.3% vs prev wave) |
-| 8 | `perf-suite-outlier-bernoulli-default` | P3 | perf_suite | outlier | 79.99 | 35 | Slow warm cell: bernoulli:default (39.33x) |
-| 9 | `perf-suite-outlier-wheel-sieve1-default` | P3 | perf_suite | outlier | 79.99 | 35 | Slow warm cell: wheel-sieve1:default (78.51x) |
+| 1 | `perf-suite-regression-collatz-default` | P2 | perf_suite | regression | 95.0 | 35 | Perf wave regression: collatz:default (+53.7% vs prev wave) |
+| 2 | `perf-suite-regression-ffi-downcall-upcall-safe-downcall` | P2 | perf_suite | regression | 95.0 | 35 | Perf wave regression: ffi-downcall-upcall:safe-downcall (+93.2% vs prev wave) |
+| 3 | `perf-suite-regression-primes-default` | P2 | perf_suite | regression | 95.0 | 35 | Perf wave regression: primes:default (+22.7% vs prev wave) |
+| 4 | `perf-suite-regression-stm-contended-bank-default` | P2 | perf_suite | regression | 95.0 | 35 | Perf wave regression: stm-contended-bank:default (+17.4% vs prev wave) |
+| 5 | `perf-suite-regression-higher-order-pap-fusion` | P2 | perf_suite | regression | 93.01 | 35 | Perf wave regression: higher-order-pap:fusion (+13.0% vs prev wave) |
+| 6 | `perf-suite-regression-integer-divmod-default` | P2 | perf_suite | regression | 90.8 | 35 | Perf wave regression: integer-divmod:default (+10.8% vs prev wave) |
+| 7 | `perf-suite-regression-atomic-primops-cas-default` | P2 | perf_suite | regression | 89.58 | 35 | Perf wave regression: atomic-primops-cas:default (+9.6% vs prev wave) |
+| 8 | `perf-suite-regression-ffi-downcall-upcall-callback` | P2 | perf_suite | regression | 88.86 | 35 | Perf wave regression: ffi-downcall-upcall:callback (+8.9% vs prev wave) |
+| 9 | `perf-suite-regression-addr-scan-copy-default` | P2 | perf_suite | regression | 87.96 | 35 | Perf wave regression: addr-scan-copy:default (+8.0% vs prev wave) |
 | 10 | `ts-cluster-normal-backpack-fail` | P3 | testsuite | cluster | 79.99 | 30 | Gap cluster: backpack FAIL (135 tests, temurin-jar/normal) |
 | 11 | `ts-cluster-normal-codegen-fail` | P3 | testsuite | cluster | 79.99 | 30 | Gap cluster: codeGen FAIL (215 tests, temurin-jar/normal) |
 | 12 | `ts-cluster-normal-dependent-fail` | P3 | testsuite | cluster | 79.99 | 30 | Gap cluster: dependent FAIL (147 tests, temurin-jar/normal) |
@@ -65,43 +65,45 @@ SKIPPED/BLOCKED counts as neither fixed nor eliminated.
 | 27 | `ts-cluster-normal-safehaskell-fail` | P3 | testsuite | cluster | 79.99 | 30 | Gap cluster: safeHaskell FAIL (129 tests, temurin-jar/normal) |
 | 28 | `ts-cluster-normal-simplcore-fail` | P3 | testsuite | cluster | 79.99 | 30 | Gap cluster: simplCore FAIL (257 tests, temurin-jar/normal) |
 | 29 | `ts-cluster-normal-typecheck-fail` | P3 | testsuite | cluster | 79.99 | 30 | Gap cluster: typecheck FAIL (1692 tests, temurin-jar/normal) |
-| 30 | `perf-nofib-outlier-sphere` | P3 | perf_nofib | outlier | 73.76 | 35 | NoFib outlier: sphere (47.53x) |
-| 31 | `perf-nofib-outlier-anna` | P3 | perf_nofib | outlier | 73.14 | 35 | NoFib outlier: anna (46.28x) |
-| 32 | `perf-nofib-outlier-simple` | P3 | perf_nofib | outlier | 73.14 | 35 | NoFib outlier: simple (46.27x) |
-| 33 | `perf-nofib-outlier-fluid` | P3 | perf_nofib | outlier | 72.36 | 35 | NoFib outlier: fluid (44.72x) |
-| 34 | `perf-nofib-outlier-cacheprof` | P3 | perf_nofib | outlier | 70.21 | 35 | NoFib outlier: cacheprof (40.42x) |
-| 35 | `perf-nofib-outlier-hartel-event` | P3 | perf_nofib | outlier | 68.91 | 35 | NoFib outlier: hartel/event (37.82x) |
-| 36 | `perf-nofib-outlier-prolog` | P3 | perf_nofib | outlier | 68.66 | 35 | NoFib outlier: prolog (37.33x) |
-| 37 | `perf-nofib-outlier-paraffins` | P3 | perf_nofib | outlier | 68.36 | 35 | NoFib outlier: paraffins (36.72x) |
-| 38 | `perf-nofib-outlier-mate` | P3 | perf_nofib | outlier | 68.34 | 35 | NoFib outlier: mate (36.68x) |
-| 39 | `perf-nofib-outlier-hidden` | P3 | perf_nofib | outlier | 68.3 | 35 | NoFib outlier: hidden (36.59x) |
-| 40 | `perf-nofib-outlier-parser` | P3 | perf_nofib | outlier | 68.19 | 35 | NoFib outlier: parser (36.38x) |
-| 41 | `perf-nofib-outlier-life` | P3 | perf_nofib | outlier | 68.11 | 35 | NoFib outlier: life (36.21x) |
-| 42 | `perf-nofib-outlier-hpg` | P3 | perf_nofib | outlier | 67.81 | 35 | NoFib outlier: hpg (35.63x) |
-| 43 | `perf-nofib-outlier-lift` | P3 | perf_nofib | outlier | 67.68 | 35 | NoFib outlier: lift (35.35x) |
-| 44 | `perf-nofib-outlier-scs` | P3 | perf_nofib | outlier | 67.34 | 35 | NoFib outlier: scs (34.67x) |
-| 45 | `perf-suite-outlier-integer-divmod-default` | P3 | perf_suite | outlier | 63.26 | 35 | Slow warm cell: integer-divmod:default (13.26x) |
-| 46 | `perf-suite-outlier-bignum-arith-show-arith` | P3 | perf_suite | outlier | 58.98 | 35 | Slow warm cell: bignum-arith-show:arith (8.98x) |
-| 47 | `perf-suite-outlier-stm-contended-bank-default` | P3 | perf_suite | outlier | 56.43 | 35 | Slow warm cell: stm-contended-bank:default (6.43x) |
-| 48 | `perf-suite-outlier-mvar-pingpong-default` | P3 | perf_suite | outlier | 56.3 | 35 | Slow warm cell: mvar-pingpong:default (6.30x) |
-| 49 | `perf-suite-outlier-bignum-arith-show-show` | P3 | perf_suite | outlier | 55.92 | 35 | Slow warm cell: bignum-arith-show:show (5.92x) |
-| 50 | `perf-suite-outlier-atomic-primops-cas-default` | P3 | perf_suite | outlier | 54.45 | 35 | Slow warm cell: atomic-primops-cas:default (4.45x) |
-| 51 | `perf-suite-outlier-thread-ring-default` | P3 | perf_suite | outlier | 53.37 | 35 | Slow warm cell: thread-ring:default (3.37x) |
-| 52 | `perf-suite-outlier-ffi-downcall-upcall-foreignptr-finalize` | P3 | perf_suite | outlier | 53.18 | 35 | Slow warm cell: ffi-downcall-upcall:foreignptr-finalize (3.18x) |
-| 53 | `perf-suite-outlier-ffi-downcall-upcall-unsafe-downcall` | P3 | perf_suite | outlier | 52.74 | 35 | Slow warm cell: ffi-downcall-upcall:unsafe-downcall (2.74x) |
-| 54 | `perf-suite-outlier-primes-default` | P3 | perf_suite | outlier | 52.33 | 35 | Slow warm cell: primes:default (2.33x) |
+| 30 | `perf-nofib-outlier-simple` | P3 | perf_nofib | outlier | 75.06 | 35 | NoFib outlier: simple (50.13x) |
+| 31 | `perf-nofib-outlier-anna` | P3 | perf_nofib | outlier | 74.11 | 35 | NoFib outlier: anna (48.22x) |
+| 32 | `perf-nofib-outlier-puzzle` | P3 | perf_nofib | outlier | 73.63 | 35 | NoFib outlier: puzzle (47.26x) |
+| 33 | `perf-nofib-outlier-fluid` | P3 | perf_nofib | outlier | 71.61 | 35 | NoFib outlier: fluid (43.22x) |
+| 34 | `perf-nofib-outlier-mate` | P3 | perf_nofib | outlier | 69.69 | 35 | NoFib outlier: mate (39.38x) |
+| 35 | `perf-nofib-outlier-sphere` | P3 | perf_nofib | outlier | 69.34 | 35 | NoFib outlier: sphere (38.67x) |
+| 36 | `perf-nofib-outlier-rewrite` | P3 | perf_nofib | outlier | 68.59 | 35 | NoFib outlier: rewrite (37.18x) |
+| 37 | `perf-nofib-outlier-parser` | P3 | perf_nofib | outlier | 67.93 | 35 | NoFib outlier: parser (35.86x) |
+| 38 | `perf-nofib-outlier-hpg` | P3 | perf_nofib | outlier | 67.21 | 35 | NoFib outlier: hpg (34.41x) |
+| 39 | `perf-nofib-outlier-paraffins` | P3 | perf_nofib | outlier | 67.21 | 35 | NoFib outlier: paraffins (34.41x) |
+| 40 | `perf-nofib-outlier-hartel-nucleic2` | P3 | perf_nofib | outlier | 67.17 | 35 | NoFib outlier: hartel/nucleic2 (34.34x) |
+| 41 | `perf-nofib-outlier-hidden` | P3 | perf_nofib | outlier | 66.54 | 35 | NoFib outlier: hidden (33.08x) |
+| 42 | `perf-nofib-outlier-veritas` | P3 | perf_nofib | outlier | 65.85 | 35 | NoFib outlier: veritas (31.69x) |
+| 43 | `perf-nofib-outlier-hartel-fft` | P3 | perf_nofib | outlier | 65.59 | 35 | NoFib outlier: hartel/fft (31.17x) |
+| 44 | `perf-nofib-outlier-cacheprof` | P3 | perf_nofib | outlier | 65.49 | 35 | NoFib outlier: cacheprof (30.97x) |
+| 45 | `perf-suite-outlier-integer-divmod-default` | P3 | perf_suite | outlier | 64.69 | 35 | Slow warm cell: integer-divmod:default (14.69x) |
+| 46 | `perf-suite-outlier-exception-catch-unwind-async` | P3 | perf_suite | outlier | 58.94 | 35 | Slow warm cell: exception-catch-unwind:async (8.94x) |
+| 47 | `perf-suite-outlier-exception-catch-unwind-sync` | P3 | perf_suite | outlier | 57.66 | 35 | Slow warm cell: exception-catch-unwind:sync (7.66x) |
+| 48 | `perf-suite-outlier-bignum-arith-show-arith` | P3 | perf_suite | outlier | 57.63 | 35 | Slow warm cell: bignum-arith-show:arith (7.63x) |
+| 49 | `perf-suite-outlier-stm-contended-bank-default` | P3 | perf_suite | outlier | 57.54 | 35 | Slow warm cell: stm-contended-bank:default (7.54x) |
+| 50 | `perf-suite-outlier-mvar-pingpong-default` | P3 | perf_suite | outlier | 55.11 | 35 | Slow warm cell: mvar-pingpong:default (5.11x) |
+| 51 | `perf-suite-outlier-atomic-primops-cas-default` | P3 | perf_suite | outlier | 54.88 | 35 | Slow warm cell: atomic-primops-cas:default (4.88x) |
+| 52 | `perf-suite-outlier-thread-ring-default` | P3 | perf_suite | outlier | 53.16 | 35 | Slow warm cell: thread-ring:default (3.16x) |
+| 53 | `perf-suite-outlier-ffi-downcall-upcall-foreignptr-finalize` | P3 | perf_suite | outlier | 53.12 | 35 | Slow warm cell: ffi-downcall-upcall:foreignptr-finalize (3.12x) |
+| 54 | `perf-suite-outlier-exception-catch-unwind-cancel-o0` | P3 | perf_suite | outlier | 52.87 | 35 | Slow warm cell: exception-catch-unwind:cancel-O0 (2.87x) |
+| 55 | `perf-suite-outlier-primes-default` | P3 | perf_suite | outlier | 52.86 | 35 | Slow warm cell: primes:default (2.86x) |
+| 56 | `perf-suite-outlier-ffi-downcall-upcall-unsafe-downcall` | P3 | perf_suite | outlier | 52.69 | 35 | Slow warm cell: ffi-downcall-upcall:unsafe-downcall (2.69x) |
 
 ## Evidence notes
 
-- `perf-suite-regression-word-bitops-wrapper`: {"cell": "word-bitops:wrapper", "latest_snapshot": "2026-11-29-post-wave43-darwin3", "latest_warm_ratio": 0.5523210046788678, "prev_snapshot": "2026-11-25-post-wave40-darwin4", "prev_warm_ratio": 0.41987661106815877, "regression_pct": 31.54}
-- `perf-suite-regression-tail-sum-integer-tail`: {"cell": "tail-sum:integer-tail", "latest_snapshot": "2026-11-29-post-wave43-darwin3", "latest_warm_ratio": 0.10030818287624335, "prev_snapshot": "2026-11-25-post-wave40-darwin4", "prev_warm_ratio": 0.0892470956697383, "regression_pct": 12.39}
-- `perf-suite-regression-ffi-downcall-upcall-unsafe-downcall`: {"cell": "ffi-downcall-upcall:unsafe-downcall", "latest_snapshot": "2026-11-29-post-wave43-darwin3", "latest_warm_ratio": 2.741507252142412, "prev_snapshot": "2026-11-25-post-wave40-darwin4", "prev_warm_ratio": 2.488402676453753, "regression_pct": 10.17}
-- `perf-suite-regression-collatz-default`: {"cell": "collatz:default", "latest_snapshot": "2026-11-29-post-wave43-darwin3", "latest_warm_ratio": 0.5605316513927526, "prev_snapshot": "2026-11-25-post-wave40-darwin4", "prev_warm_ratio": 0.5147879093704227, "regression_pct": 8.89}
-- `perf-suite-regression-thread-enumerate-default`: {"cell": "thread-enumerate:default", "latest_snapshot": "2026-11-29-post-wave43-darwin3", "latest_warm_ratio": 0.6576389620285749, "prev_snapshot": "2026-11-25-post-wave40-darwin4", "prev_warm_ratio": 0.6115591590112675, "regression_pct": 7.53}
-- `perf-suite-regression-integer-divmod-default`: {"cell": "integer-divmod:default", "latest_snapshot": "2026-11-29-post-wave43-darwin3", "latest_warm_ratio": 13.258221489038629, "prev_snapshot": "2026-11-25-post-wave40-darwin4", "prev_warm_ratio": 12.3766715907417, "regression_pct": 7.12}
-- `perf-suite-regression-carry-overflow-default`: {"cell": "carry-overflow:default", "latest_snapshot": "2026-11-29-post-wave43-darwin3", "latest_warm_ratio": 1.9753368986179038, "prev_snapshot": "2026-11-25-post-wave40-darwin4", "prev_warm_ratio": 1.8754136149637255, "regression_pct": 5.33}
-- `perf-suite-outlier-bernoulli-default`: {"cell": "bernoulli:default", "jvm_warm_ms": 2.5537196555555557, "latest_snapshot": "2026-11-29-post-wave43-darwin3", "native_warm_ms": 0.06916666666666667, "warm_ratio": 39.32754893818911}
-- `perf-suite-outlier-wheel-sieve1-default`: {"cell": "wheel-sieve1:default", "jvm_warm_ms": 0.19168493333333336, "latest_snapshot": "2026-11-29-post-wave43-darwin3", "native_warm_ms": 0.002472222222222222, "warm_ratio": 78.50968593578614}
+- `perf-suite-regression-collatz-default`: {"cell": "collatz:default", "latest_snapshot": "2026-11-30-post-wave44-darwin4", "latest_warm_ratio": 0.8617080650400222, "prev_snapshot": "2026-11-29-post-wave43-darwin3", "prev_warm_ratio": 0.5605316513927526, "regression_pct": 53.73}
+- `perf-suite-regression-ffi-downcall-upcall-safe-downcall`: {"cell": "ffi-downcall-upcall:safe-downcall", "latest_snapshot": "2026-11-30-post-wave44-darwin4", "latest_warm_ratio": 0.5410241974959511, "prev_snapshot": "2026-11-29-post-wave43-darwin3", "prev_warm_ratio": 0.27998990565017395, "regression_pct": 93.23}
+- `perf-suite-regression-primes-default`: {"cell": "primes:default", "latest_snapshot": "2026-11-30-post-wave44-darwin4", "latest_warm_ratio": 2.8629238750030934, "prev_snapshot": "2026-11-29-post-wave43-darwin3", "prev_warm_ratio": 2.3340752265362985, "regression_pct": 22.66}
+- `perf-suite-regression-stm-contended-bank-default`: {"cell": "stm-contended-bank:default", "latest_snapshot": "2026-11-30-post-wave44-darwin4", "latest_warm_ratio": 7.543105460606899, "prev_snapshot": "2026-11-29-post-wave43-darwin3", "prev_warm_ratio": 6.427153087320804, "regression_pct": 17.36}
+- `perf-suite-regression-higher-order-pap-fusion`: {"cell": "higher-order-pap:fusion", "latest_snapshot": "2026-11-30-post-wave44-darwin4", "latest_warm_ratio": 1.7392945723781166, "prev_snapshot": "2026-11-29-post-wave43-darwin3", "prev_warm_ratio": 1.5391005634540262, "regression_pct": 13.01}
+- `perf-suite-regression-integer-divmod-default`: {"cell": "integer-divmod:default", "latest_snapshot": "2026-11-30-post-wave44-darwin4", "latest_warm_ratio": 14.689739418756508, "prev_snapshot": "2026-11-29-post-wave43-darwin3", "prev_warm_ratio": 13.258221489038629, "regression_pct": 10.8}
+- `perf-suite-regression-atomic-primops-cas-default`: {"cell": "atomic-primops-cas:default", "latest_snapshot": "2026-11-30-post-wave44-darwin4", "latest_warm_ratio": 4.880056965027441, "prev_snapshot": "2026-11-29-post-wave43-darwin3", "prev_warm_ratio": 4.453481678931444, "regression_pct": 9.58}
+- `perf-suite-regression-ffi-downcall-upcall-callback`: {"cell": "ffi-downcall-upcall:callback", "latest_snapshot": "2026-11-30-post-wave44-darwin4", "latest_warm_ratio": 1.6718908743115264, "prev_snapshot": "2026-11-29-post-wave43-darwin3", "prev_warm_ratio": 1.5358674496039397, "regression_pct": 8.86}
+- `perf-suite-regression-addr-scan-copy-default`: {"cell": "addr-scan-copy:default", "latest_snapshot": "2026-11-30-post-wave44-darwin4", "latest_warm_ratio": 0.3111972844492569, "prev_snapshot": "2026-11-29-post-wave43-darwin3", "prev_warm_ratio": 0.28826489492484153, "regression_pct": 7.96}
 - `ts-cluster-normal-backpack-fail`: {"affected_count": 135, "facet": "temurin-jar/normal", "failure_status": "FAIL", "latest_run_id": "runtests:temurin-jar:normal:7d09fba6d", "sample_tests": ["backpack/reexport:bkpreex01", "backpack/reexport:bkpreex02", "backpack/reexport:bkpreex06", "backpack/reexport:bkpreex07", "backpack/reexport:bkpreex08"], "suggested_slice_id": "rem-ts-backpack-fail", "testsuite_subdir": "backpack"}
 - `ts-cluster-normal-codegen-fail`: {"affected_count": 215, "facet": "temurin-jar/normal", "failure_status": "FAIL", "latest_run_id": "runtests:temurin-jar:normal:7d09fba6d", "sample_tests": ["codeGen/should_compile:T10518", "codeGen/should_compile:T10667", "codeGen/should_compile:T12115", "codeGen/should_compile:T12355", "codeGen/should_compile:T14373"], "suggested_slice_id": "rem-ts-codegen-fail", "testsuite_subdir": "codeGen"}
 - `ts-cluster-normal-dependent-fail`: {"affected_count": 147, "facet": "temurin-jar/normal", "failure_status": "FAIL", "latest_run_id": "runtests:temurin-jar:normal:7d09fba6d", "sample_tests": ["dependent/should_compile:Dep1", "dependent/should_compile:Dep2", "dependent/should_compile:DkNameRes", "dependent/should_compile:GADTSingletons", "dependent/should_compile:InferDependency"], "suggested_slice_id": "rem-ts-dependent-fail", "testsuite_subdir": "dependent"}
@@ -122,28 +124,30 @@ SKIPPED/BLOCKED counts as neither fixed nor eliminated.
 - `ts-cluster-normal-safehaskell-fail`: {"affected_count": 129, "facet": "temurin-jar/normal", "failure_status": "FAIL", "latest_run_id": "runtests:temurin-jar:normal:7d09fba6d", "sample_tests": ["safeHaskell/check/pkg01:ImpSafe01", "safeHaskell/check/pkg01:ImpSafe02", "safeHaskell/check/pkg01:ImpSafe03", "safeHaskell/check/pkg01:ImpSafe04", "safeHaskell/check:Check01"], "suggested_slice_id": "rem-ts-safehaskell-fail", "testsuite_subdir": "safeHaskell"}
 - `ts-cluster-normal-simplcore-fail`: {"affected_count": 257, "facet": "temurin-jar/normal", "failure_status": "FAIL", "latest_run_id": "runtests:temurin-jar:normal:7d09fba6d", "sample_tests": ["simplCore/T9646:T9646", "simplCore/prog001:simplCore.prog001", "simplCore/prog002:simplCore.prog002", "simplCore/should_compile:DataToTagFamilyScrut", "simplCore/should_compile:DsSpecPragmas"], "suggested_slice_id": "rem-ts-simplcore-fail", "testsuite_subdir": "simplCore"}
 - `ts-cluster-normal-typecheck-fail`: {"affected_count": 1692, "facet": "temurin-jar/normal", "failure_status": "FAIL", "latest_run_id": "runtests:temurin-jar:normal:7d09fba6d", "sample_tests": ["typecheck/T11342:T11342a", "typecheck/T11342:T11342c", "typecheck/T11342:T11342d", "typecheck/T11342:T11342e", "typecheck/T11342:T11342f"], "suggested_slice_id": "rem-ts-typecheck-fail", "testsuite_subdir": "typecheck"}
-- `perf-nofib-outlier-sphere`: {"benchmark": "sphere", "category": "spectral", "jvm_ms": 4306.492, "latest_snapshot": "2026-11-29-post-wave43-darwin3", "native_ms": 90.61, "ratio": 47.527778390906086}
-- `perf-nofib-outlier-anna`: {"benchmark": "anna", "category": "real", "jvm_ms": 8741.586, "latest_snapshot": "2026-11-29-post-wave43-darwin3", "native_ms": 188.892, "ratio": 46.27822247633568}
-- `perf-nofib-outlier-simple`: {"benchmark": "simple", "category": "spectral", "jvm_ms": 5219.218, "latest_snapshot": "2026-11-29-post-wave43-darwin3", "native_ms": 112.791, "ratio": 46.27335514358415}
-- `perf-nofib-outlier-fluid`: {"benchmark": "fluid", "category": "real", "jvm_ms": 4230.127, "latest_snapshot": "2026-11-29-post-wave43-darwin3", "native_ms": 94.595, "ratio": 44.71829377874095}
-- `perf-nofib-outlier-cacheprof`: {"benchmark": "cacheprof", "category": "real", "jvm_ms": 3335.447, "latest_snapshot": "2026-11-29-post-wave43-darwin3", "native_ms": 82.525, "ratio": 40.41741290518025}
-- `perf-nofib-outlier-hartel-event`: {"benchmark": "hartel/event", "category": "spectral", "jvm_ms": 3663.473, "latest_snapshot": "2026-11-29-post-wave43-darwin3", "native_ms": 96.874, "ratio": 37.81688585172492}
-- `perf-nofib-outlier-prolog`: {"benchmark": "prolog", "category": "real", "jvm_ms": 3100.686, "latest_snapshot": "2026-11-29-post-wave43-darwin3", "native_ms": 83.066, "ratio": 37.327980160354414}
-- `perf-nofib-outlier-paraffins`: {"benchmark": "paraffins", "category": "imaginary", "jvm_ms": 2849.845, "latest_snapshot": "2026-11-29-post-wave43-darwin3", "native_ms": 77.604, "ratio": 36.722913767331576}
-- `perf-nofib-outlier-mate`: {"benchmark": "mate", "category": "spectral", "jvm_ms": 2296.518, "latest_snapshot": "2026-11-29-post-wave43-darwin3", "native_ms": 62.61, "ratio": 36.67973167225683}
-- `perf-nofib-outlier-hidden`: {"benchmark": "hidden", "category": "real", "jvm_ms": 3719.153, "latest_snapshot": "2026-11-29-post-wave43-darwin3", "native_ms": 101.632, "ratio": 36.59431084697733}
-- `perf-nofib-outlier-parser`: {"benchmark": "parser", "category": "real", "jvm_ms": 2812.826, "latest_snapshot": "2026-11-29-post-wave43-darwin3", "native_ms": 77.32, "ratio": 36.3790222452147}
-- `perf-nofib-outlier-life`: {"benchmark": "life", "category": "spectral", "jvm_ms": 2352.207, "latest_snapshot": "2026-11-29-post-wave43-darwin3", "native_ms": 64.957, "ratio": 36.211755469002576}
-- `perf-nofib-outlier-hpg`: {"benchmark": "hpg", "category": "real", "jvm_ms": 3346.14, "latest_snapshot": "2026-11-29-post-wave43-darwin3", "native_ms": 93.924, "ratio": 35.626038073335884}
-- `perf-nofib-outlier-lift`: {"benchmark": "lift", "category": "real", "jvm_ms": 2750.475, "latest_snapshot": "2026-11-29-post-wave43-darwin3", "native_ms": 77.802, "ratio": 35.35224030230585}
-- `perf-nofib-outlier-scs`: {"benchmark": "scs", "category": "real", "jvm_ms": 3427.868, "latest_snapshot": "2026-11-29-post-wave43-darwin3", "native_ms": 98.858, "ratio": 34.67466467053754}
-- `perf-suite-outlier-integer-divmod-default`: {"cell": "integer-divmod:default", "jvm_warm_ms": 18.346964594444444, "latest_snapshot": "2026-11-29-post-wave43-darwin3", "native_warm_ms": 1.3716444444444444, "warm_ratio": 13.258221489038629}
-- `perf-suite-outlier-bignum-arith-show-arith`: {"cell": "bignum-arith-show:arith", "jvm_warm_ms": 0.06276683888888888, "latest_snapshot": "2026-11-29-post-wave43-darwin3", "native_warm_ms": 0.007416666666666667, "warm_ratio": 8.98497269110292}
-- `perf-suite-outlier-stm-contended-bank-default`: {"cell": "stm-contended-bank:default", "jvm_warm_ms": 2.8423749444444444, "latest_snapshot": "2026-11-29-post-wave43-darwin3", "native_warm_ms": 0.46321666666666667, "warm_ratio": 6.427153087320804}
-- `perf-suite-outlier-mvar-pingpong-default`: {"cell": "mvar-pingpong:default", "jvm_warm_ms": 4.5645009611111105, "latest_snapshot": "2026-11-29-post-wave43-darwin3", "native_warm_ms": 0.7548722222222222, "warm_ratio": 6.2986839174998295}
-- `perf-suite-outlier-bignum-arith-show-show`: {"cell": "bignum-arith-show:show", "jvm_warm_ms": 0.096616, "latest_snapshot": "2026-11-29-post-wave43-darwin3", "native_warm_ms": 0.018283333333333332, "warm_ratio": 5.920132604760444}
-- `perf-suite-outlier-atomic-primops-cas-default`: {"cell": "atomic-primops-cas:default", "jvm_warm_ms": 3.244270877777778, "latest_snapshot": "2026-11-29-post-wave43-darwin3", "native_warm_ms": 0.7440166666666667, "warm_ratio": 4.453481678931444}
-- `perf-suite-outlier-thread-ring-default`: {"cell": "thread-ring:default", "jvm_warm_ms": 10.10285301111111, "latest_snapshot": "2026-11-29-post-wave43-darwin3", "native_warm_ms": 2.9840055555555556, "warm_ratio": 3.368937033118568}
-- `perf-suite-outlier-ffi-downcall-upcall-foreignptr-finalize`: {"cell": "ffi-downcall-upcall:foreignptr-finalize", "jvm_warm_ms": 0.1451845111111111, "latest_snapshot": "2026-11-29-post-wave43-darwin3", "native_warm_ms": 0.04881111111111112, "warm_ratio": 3.182487963216809}
-- `perf-suite-outlier-ffi-downcall-upcall-unsafe-downcall`: {"cell": "ffi-downcall-upcall:unsafe-downcall", "jvm_warm_ms": 0.11839145, "latest_snapshot": "2026-11-29-post-wave43-darwin3", "native_warm_ms": 0.04356111111111111, "warm_ratio": 2.741507252142412}
-- `perf-suite-outlier-primes-default`: {"cell": "primes:default", "jvm_warm_ms": 1.163023627777778, "latest_snapshot": "2026-11-29-post-wave43-darwin3", "native_warm_ms": 0.5223444444444444, "warm_ratio": 2.3340752265362985}
+- `perf-nofib-outlier-simple`: {"benchmark": "simple", "category": "spectral", "jvm_ms": 4518.194, "latest_snapshot": "2026-11-30-post-wave44-darwin4", "native_ms": 90.132, "ratio": 50.128633559668046}
+- `perf-nofib-outlier-anna`: {"benchmark": "anna", "category": "real", "jvm_ms": 4591.59, "latest_snapshot": "2026-11-30-post-wave44-darwin4", "native_ms": 95.213, "ratio": 48.22440212996125}
+- `perf-nofib-outlier-puzzle`: {"benchmark": "puzzle", "category": "spectral", "jvm_ms": 5186.363, "latest_snapshot": "2026-11-30-post-wave44-darwin4", "native_ms": 109.736, "ratio": 47.262183786542245}
+- `perf-nofib-outlier-fluid`: {"benchmark": "fluid", "category": "real", "jvm_ms": 3456.24, "latest_snapshot": "2026-11-30-post-wave44-darwin4", "native_ms": 79.974, "ratio": 43.21704553980043}
+- `perf-nofib-outlier-mate`: {"benchmark": "mate", "category": "spectral", "jvm_ms": 1951.007, "latest_snapshot": "2026-11-30-post-wave44-darwin4", "native_ms": 49.546, "ratio": 39.37768941993299}
+- `perf-nofib-outlier-sphere`: {"benchmark": "sphere", "category": "spectral", "jvm_ms": 3668.744, "latest_snapshot": "2026-11-30-post-wave44-darwin4", "native_ms": 94.872, "ratio": 38.67046125305675}
+- `perf-nofib-outlier-rewrite`: {"benchmark": "rewrite", "category": "spectral", "jvm_ms": 2401.912, "latest_snapshot": "2026-11-30-post-wave44-darwin4", "native_ms": 64.6, "ratio": 37.181300309597525}
+- `perf-nofib-outlier-parser`: {"benchmark": "parser", "category": "real", "jvm_ms": 2328.634, "latest_snapshot": "2026-11-30-post-wave44-darwin4", "native_ms": 64.941, "ratio": 35.85768620748063}
+- `perf-nofib-outlier-hpg`: {"benchmark": "hpg", "category": "real", "jvm_ms": 2747.577, "latest_snapshot": "2026-11-30-post-wave44-darwin4", "native_ms": 79.843, "ratio": 34.412246533822625}
+- `perf-nofib-outlier-paraffins`: {"benchmark": "paraffins", "category": "imaginary", "jvm_ms": 2221.175, "latest_snapshot": "2026-11-30-post-wave44-darwin4", "native_ms": 64.545, "ratio": 34.41281276628709}
+- `perf-nofib-outlier-hartel-nucleic2`: {"benchmark": "hartel/nucleic2", "category": "spectral", "jvm_ms": 2735.235, "latest_snapshot": "2026-11-30-post-wave44-darwin4", "native_ms": 79.654, "ratio": 34.338953473774076}
+- `perf-nofib-outlier-hidden`: {"benchmark": "hidden", "category": "real", "jvm_ms": 3154.193, "latest_snapshot": "2026-11-30-post-wave44-darwin4", "native_ms": 95.355, "ratio": 33.07842273609145}
+- `perf-nofib-outlier-veritas`: {"benchmark": "veritas", "category": "real", "jvm_ms": 2536.206, "latest_snapshot": "2026-11-30-post-wave44-darwin4", "native_ms": 80.031, "ratio": 31.69029501068336}
+- `perf-nofib-outlier-hartel-fft`: {"benchmark": "hartel/fft", "category": "spectral", "jvm_ms": 2014.451, "latest_snapshot": "2026-11-30-post-wave44-darwin4", "native_ms": 64.618, "ratio": 31.174765545204124}
+- `perf-nofib-outlier-cacheprof`: {"benchmark": "cacheprof", "category": "real", "jvm_ms": 2951.11, "latest_snapshot": "2026-11-30-post-wave44-darwin4", "native_ms": 95.283, "ratio": 30.972051677633996}
+- `perf-suite-outlier-integer-divmod-default`: {"cell": "integer-divmod:default", "jvm_warm_ms": 19.684836994444446, "latest_snapshot": "2026-11-30-post-wave44-darwin4", "native_warm_ms": 1.3547, "warm_ratio": 14.689739418756508}
+- `perf-suite-outlier-exception-catch-unwind-async`: {"cell": "exception-catch-unwind:async", "jvm_warm_ms": 5.5282328666666665, "latest_snapshot": "2026-11-30-post-wave44-darwin4", "native_warm_ms": 0.6384666666666666, "warm_ratio": 8.93628716906919}
+- `perf-suite-outlier-exception-catch-unwind-sync`: {"cell": "exception-catch-unwind:sync", "jvm_warm_ms": 77.92414022777778, "latest_snapshot": "2026-11-30-post-wave44-darwin4", "native_warm_ms": 10.168083333333334, "warm_ratio": 7.661109490734115}
+- `perf-suite-outlier-bignum-arith-show-arith`: {"cell": "bignum-arith-show:arith", "jvm_warm_ms": 0.06405438333333333, "latest_snapshot": "2026-11-30-post-wave44-darwin4", "native_warm_ms": 0.008794444444444443, "warm_ratio": 7.633132039270253}
+- `perf-suite-outlier-stm-contended-bank-default`: {"cell": "stm-contended-bank:default", "jvm_warm_ms": 2.7061004833333335, "latest_snapshot": "2026-11-30-post-wave44-darwin4", "native_warm_ms": 0.3832388888888889, "warm_ratio": 7.543105460606899}
+- `perf-suite-outlier-mvar-pingpong-default`: {"cell": "mvar-pingpong:default", "jvm_warm_ms": 3.8286308333333334, "latest_snapshot": "2026-11-30-post-wave44-darwin4", "native_warm_ms": 0.7804777777777778, "warm_ratio": 5.111308400213186}
+- `perf-suite-outlier-atomic-primops-cas-default`: {"cell": "atomic-primops-cas:default", "jvm_warm_ms": 2.988699505555555, "latest_snapshot": "2026-11-30-post-wave44-darwin4", "native_warm_ms": 0.6416, "warm_ratio": 4.880056965027441}
+- `perf-suite-outlier-thread-ring-default`: {"cell": "thread-ring:default", "jvm_warm_ms": 8.64986225, "latest_snapshot": "2026-11-30-post-wave44-darwin4", "native_warm_ms": 2.7452666666666663, "warm_ratio": 3.1579500158552913}
+- `perf-suite-outlier-ffi-downcall-upcall-foreignptr-finalize`: {"cell": "ffi-downcall-upcall:foreignptr-finalize", "jvm_warm_ms": 0.14558497222222222, "latest_snapshot": "2026-11-30-post-wave44-darwin4", "native_warm_ms": 0.05144444444444444, "warm_ratio": 3.1208026989908255}
+- `perf-suite-outlier-exception-catch-unwind-cancel-o0`: {"cell": "exception-catch-unwind:cancel-O0", "jvm_warm_ms": 3.5503900388888887, "latest_snapshot": "2026-11-30-post-wave44-darwin4", "native_warm_ms": 1.25275, "warm_ratio": 2.8719185563109946}
+- `perf-suite-outlier-primes-default`: {"cell": "primes:default", "jvm_warm_ms": 1.3029504777777778, "latest_snapshot": "2026-11-30-post-wave44-darwin4", "native_warm_ms": 0.47706111111111105, "warm_ratio": 2.8629238750030934}
+- `perf-suite-outlier-ffi-downcall-upcall-unsafe-downcall`: {"cell": "ffi-downcall-upcall:unsafe-downcall", "jvm_warm_ms": 0.12343984999999999, "latest_snapshot": "2026-11-30-post-wave44-darwin4", "native_warm_ms": 0.04915, "warm_ratio": 2.6888721196715193}

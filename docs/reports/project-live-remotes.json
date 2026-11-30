@@ -8,14 +8,14 @@
       "state": "idle"
     },
     {
-      "detail": "scripts/run_nofib.py --speed norm --jvm graal --ghc /nix/store/yvg3dxx4hl7dn6r0m4vxzvgdw80zngyi-ghc-jvm-native-oracle-9.",
+      "detail": "-B -u /nix/store/7kh082xaxd67nih90lmwzgi9xn9bikg0-ghc-9.14.1-raw-src/testsuite/driver/runtests.py --config-file /nix/sto",
       "eta": "",
       "host": "aarch64-darwin-3.lan",
       "progress_pct": null,
       "state": "active"
     },
     {
-      "detail": "scripts/run_nofib.py --speed fast --ghc /nix/store/yvg3dxx4hl7dn6r0m4vxzvgdw80zngyi-ghc-jvm-native-oracle-9.14/bin/ghc -",
+      "detail": "scripts/run_native_vs_jvm_bench.py --tier all --mode warm --opt O1 --jvm both --compiler all --native-ghc /nix/store/yvg",
       "eta": "",
       "host": "aarch64-darwin-4.lan",
       "progress_pct": null,

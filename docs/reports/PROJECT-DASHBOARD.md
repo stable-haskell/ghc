@@ -1,12 +1,12 @@
 # GHC-JVM Project Dashboard
 
-HEAD `1770cd430` - master - Generated 2026-11-29 23:27 UTC.
+HEAD `8450ed3fe` - master - Generated 2026-11-30 00:08 UTC.
 
 Sibling views: `perf-dashboard.html`, `estimation-dashboard.html`, `testsuite-pixel-normal.html`, `PERF-DASHBOARD.md`, `FLAG-SPRAWL-AUDIT.md`.
 
 ## Executive KPIs
 
-- JVM warm geomean (Temurin 25): 1.32x vs ghc -O2 (14/37 < 1.0x, 25/37 < 2.0x)
+- JVM warm geomean (Temurin 25): 1.33x vs ghc -O2 (14/38 < 1.0x, 26/38 < 2.0x)
 - Upstream testsuite: 5,729/7,776 stock-passing (73.7%) on normal (-O0)
 - Ecosystem readiness: 0/71 pkgs PASS, 9/9 apps PASS (flagship 10/10 probes pass; stackage 408 cells PENDING)
 - TODO: 147 / 185 (79.5% [x]); flags: 126 permanent, 258 slated for retirement
@@ -14,7 +14,7 @@ Sibling views: `perf-dashboard.html`, `estimation-dashboard.html`, `testsuite-pi
 
 ## Commit Velocity (Hourly)
 
-Last 24h: 109 commits; 7d: 1052; 14d: 1408; 28d: 1982; 56d: 5502; Since 2026-08-20: 8,037 commits; peak 203/hr at 2026-09-21T20.
+Last 24h: 109 commits; 7d: 1054; 14d: 1410; 28d: 1984; 56d: 5504; Since 2026-08-20: 8,039 commits; peak 203/hr at 2026-09-21T20.
 
 
 ## Tracks (Engine % | Prod ghc and Corpus %)
@@ -35,7 +35,7 @@ Last 24h: 109 commits; 7d: 1052; 14d: 1408; 28d: 1982; 56d: 5502; Since 2026-08-
 | Zero-Temp-File Pipeline, -dynamic-too Abolition, and Zero-Copy mmap .pkg-cas | DONE | 100% | 100% | 128B-stride .pkg-cas v1 + NativeHsCpp/NativeUnlit + legacy .hi projector + P1 S6 (ed890ea26) + cpp oracle (c3c94d951) + pkgcas-dynamic-too | Complete: WO-P1 zero-/tmp default-on cutover landed (16f0697ee). |
 | Resident Single-Engine Daemon (ghcd --lsp / --dap / --mcp) | DONE | 100% | 100% | GreenCst + SidecarShard + zero-deopt DapRuntimeGate/stepBack + single binary (0be295bd9) + jcstress (c73ae13) + hls wrapper (b4395f1f4) + fuzz207 + install cutover | Complete: GreenCst commutation proven over 207 boot modules; single ghcd binary is the default install. |
 | INV-QUAL-001..007 native-hs/* Island Consolidation and Flag-Sprawl Retirement | DONE | 100% | 100% | 228 -> 12 dirs (100.0% retired toward GHC.* hierarchy) | None -- qual-consolidation closed: 12 unified homes restored (d13b6a56c) + 384 flag-sprawl registry verified via audit --check. |
-| JVM Runtime and JstgOpt Performance (Waves 1-41 to <2.0x / <1.0x Native) | DONE | 100% | 100% | 1.32x warm 37/37 Temurin (14/37 <1.0x, 25/37 <2.0x) | Complete: perf-tier5 and perf-w41-promo landed and verified (18300eef6, 3c62da1cf). |
+| JVM Runtime and JstgOpt Performance (Waves 1-41 to <2.0x / <1.0x Native) | DONE | 100% | 100% | 1.33x warm 38/38 Temurin (14/38 <1.0x, 26/38 <2.0x) - NoFib 18.92x | Complete: perf-tier5 and perf-w41-promo landed and verified (18300eef6, 3c62da1cf). |
 | Flagship Kernel Probes & FFM Boundary Admission Harness (10/10 Probes) | DONE | 100% | 100% | 10/10 kernel probes byte-identical + FFM boundary contract pins + flagship-dashboard telemetry matrix (54/72 probed, 18/18 triad green). | Complete (kernel probes & harness done; full upstream app builds tracked individually under flagship-apps). |
 | Core JVM Compiler, RTS, Explicit Stack, STM/Async, Weak/Ephemerons, and FFM (Goals 0000-0035) | DONE | 100% | 100% | Zero-Python jvm-unknown-java25-ghc + 207/207 boot-archive + full RTS/FFM stack | Complete. |
 | Resumable, Losslessly Round-Trippable Compiler IRs (Core | STG | USTG | MSTG | Cmm | Bitcode) | DONE | 100% | 100% | 362/362 checks green (5089a57de), dual binary/S-expr codecs, <2ms pass bisector | Complete. |
@@ -114,6 +114,8 @@ Capacity and priority: P0 unblockers: 0 slices (0 IN_FLIGHT, 0 READY_PARALLEL); 
 
 ## Recent master Landings
 
+- `8450ed3fe` 2026-11-30 08:28 [PERF] rem-p2-perf-sub2x: cache flat-PAP descriptors per FUNCTION Info
+- `979334957` 2026-11-30 08:30 [GEN] docs(todo): add Conservative / Minimal Compiler Memory Use & Strict RSS Budgets item [milestone:alpha.1]
 - `1770cd430` 2026-11-30 07:21 [CAS/IR] module-envelope: general nested-case dispatch with multi-save resumes + triad
 - `27520121d` 2026-11-30 07:23 [PIXEL] testsuite-closure: unlink versioned-filename module-level boot duplicates + triad
 - `0694d1b90` 2026-11-30 07:28 [RTS] rts: capture ProgramArgv on the direct --io program boundary
@@ -148,8 +150,6 @@ Capacity and priority: P0 unblockers: 0 slices (0 IN_FLIGHT, 0 READY_PARALLEL); 
 - `04b3aa87b` 2026-11-29 21:13 [GEN] project-dashboard: remove redundant legacy Remote Hosts table below .remote-grid cards
 - `c0cfb0fee` 2026-11-29 20:58 [PERF] project-dashboard: classify Distant Goals & Wave 2 as UNSTARTED, add Milestone column (alpha.1 / post-alpha.1 / upstream), tag Delete Hadrian as alpha.1
 - `1fd4991d5` 2026-11-29 20:52 [PIXEL] testsuite-pixel: SIP-safe MAKE/SHELL, scoped argv guard, read-only store staging
-- `89529d8ec` 2026-11-29 20:54 [GEN] cockpit-live: Lane 76 server-owned remote build queue (scripts/remote_queue.py) + live Remote Build Queue panel & flicker-free SSE DOM patching
-- `6a3d5e466` 2026-11-29 20:30 [PERF] nofib: fix non-linker W43 failures toward 118/118 (revcomp stdin, maillist CPU, dep staging)
 
 ## Dependency Graph
 
@@ -224,13 +224,13 @@ flowchart LR
 
 ## Estimated Timeline (Gantt)
 
-Est. makespan: 3.4h (done ~2026-11-30 02:48 UTC); total work: 9.3h; effective parallelism: 2.8x; model: 6 Local L/M, 1 Build Lock, 2 Remote -j8.
+Est. makespan: 3.4h (done ~2026-11-30 03:29 UTC); total work: 9.3h; effective parallelism: 2.8x; model: 6 Local L/M, 1 Build Lock, 2 Remote -j8.
 
 Estimate calibration: 0.70x median actual/est over 217 samples (MAE 21.2m); calibrated ETA ~2.3h.
 
 - toolchain-liblink-alpha1/alpha1-stable-ghc-ng-cutover: +0h00m -> +0h37m on BuildLock-1 [P1 H 37m (raw 60m · H 0.62x)]
-- mstg-multibackend/mb-dotnet: -1h31m -> +0h05m on Local-1 [P1 M 20m (raw 30m · M 0.67x)]
-- testsuite-pixel/pixel-triage: +0h00m -> +0h20m on Local-2 [P1 M 20m (raw 30m · M 0.67x)]
+- mstg-multibackend/mb-dotnet: -1h22m -> +0h05m on Local-1 [P1 M 20m (raw 30m · M 0.67x)]
+- testsuite-pixel/pixel-triage: -0h09m -> +0h11m on Local-2 [P1 M 20m (raw 30m · M 0.67x)]
 - closed-loop-remediation/rem-p2-perf-sub2x: +0h00m -> +0h27m on Local-3 [P2 M 27m (raw 40m · M 0.67x)]
 - closed-loop-remediation/rem-p3-pixel-clusters: +0h00m -> +0h23m on Local-4 [P2 M 23m (raw 35m · M 0.67x)]
 - flagship-apps/flagship:alex: +0h00m -> +0h30m on Local-5 [P1 M 30m (raw 45m · M 0.67x)]
@@ -247,6 +247,8 @@ Estimate calibration: 0.70x median actual/est over 217 samples (MAE 21.2m); cali
 
 ## Recent master Landings
 
+- `8450ed3fe` 2026-11-30 08:28 [PERF] rem-p2-perf-sub2x: cache flat-PAP descriptors per FUNCTION Info
+- `979334957` 2026-11-30 08:30 [GEN] docs(todo): add Conservative / Minimal Compiler Memory Use & Strict RSS Budgets item [milestone:alpha.1]
 - `1770cd430` 2026-11-30 07:21 [CAS/IR] module-envelope: general nested-case dispatch with multi-save resumes + triad
 - `27520121d` 2026-11-30 07:23 [PIXEL] testsuite-closure: unlink versioned-filename module-level boot duplicates + triad
 - `0694d1b90` 2026-11-30 07:28 [RTS] rts: capture ProgramArgv on the direct --io program boundary
@@ -281,21 +283,17 @@ Estimate calibration: 0.70x median actual/est over 217 samples (MAE 21.2m); cali
 - `04b3aa87b` 2026-11-29 21:13 [GEN] project-dashboard: remove redundant legacy Remote Hosts table below .remote-grid cards
 - `c0cfb0fee` 2026-11-29 20:58 [PERF] project-dashboard: classify Distant Goals & Wave 2 as UNSTARTED, add Milestone column (alpha.1 / post-alpha.1 / upstream), tag Delete Hadrian as alpha.1
 - `1fd4991d5` 2026-11-29 20:52 [PIXEL] testsuite-pixel: SIP-safe MAKE/SHELL, scoped argv guard, read-only store staging
-- `89529d8ec` 2026-11-29 20:54 [GEN] cockpit-live: Lane 76 server-owned remote build queue (scripts/remote_queue.py) + live Remote Build Queue panel & flicker-free SSE DOM patching
-- `6a3d5e466` 2026-11-29 20:30 [PERF] nofib: fix non-linker W43 failures toward 118/118 (revcomp stdin, maillist CPU, dep staging)
 
 ## Remote Hosts
 
 - aarch64-darwin-1.lan: idle - reachable, queue idle
-- aarch64-darwin-3.lan: active - scripts/run_nofib.py --speed norm --jvm graal --ghc /nix/store/yvg3dxx4hl7dn6r0m4vxzvgdw80zngyi-ghc-jvm-native-oracle-9.
-- aarch64-darwin-4.lan: active - scripts/run_native_vs_jvm_bench.py --tier 4 --mode cold --opt O1 --jvm both --compiler all --native-ghc /nix/store/yvg3d
+- aarch64-darwin-3.lan: active - -B -u /nix/store/7kh082xaxd67nih90lmwzgi9xn9bikg0-ghc-9.14.1-raw-src/testsuite/driver/runtests.py --config-file /nix/sto
+- aarch64-darwin-4.lan: active - scripts/run_native_vs_jvm_bench.py --tier all --mode warm --opt O1 --jvm both --compiler all --native-ghc /nix/store/yvg
 - aarch64-darwin-5.lan: idle - reachable, queue idle
 
 ## Remote Build Queue
 
-Running 2, queued 2, done 5, failed 15, cancelled 0.
-- job-0042: [P0] d3-w90b-nofib-norm-graal on aarch64-darwin-3.lan: running
-- job-0049: [P0] d4-w90f-suite-tier4-warm-cold on aarch64-darwin-4.lan: running
-- job-0043: [P1] d3-w90c-stock-optasm-j8 on aarch64-darwin-3.lan: queued
-- job-0046: [P1] d4-w90d-flagship-real on aarch64-darwin-4.lan: queued
+Running 2, queued 0, done 7, failed 13, cancelled 0.
+- job-0053: [P1] d3-w90d-stock-optasm-j8 on aarch64-darwin-3.lan: running
+- job-0054: [P0] d4-w90g-suite35-warm-all-post8450 on aarch64-darwin-4.lan: running
 
