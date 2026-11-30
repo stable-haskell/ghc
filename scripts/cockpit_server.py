@@ -162,6 +162,8 @@ class CockpitState:
                        "failed": 0, "cancelled": 0},
             "running": [], "queued": [], "recent": [],
         }
+        self.watchdog_idle_ticks: dict[str, int] = {}
+        self.watchdog_alerted: set[str] = set()
 
 
 def _run(cmd: list[str], timeout: int = 10) -> str | None:
