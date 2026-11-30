@@ -5705,6 +5705,11 @@ rts-weak-check: rts-build-fast rts-test-build-fast ## Check Goals 0027/0012 sema
 	@ulimit -t 60 && timeout -k 5 120 java -Xmx1g -XX:ActiveProcessorCount=4 -cp "$(BUILD_ROOT)/jvm/rts:$(BUILD_ROOT)/jvm/rts-test" ghcjvm.rts.RtsWeakFinalizerLitmusCheck </dev/null
 	@ulimit -t 60 && timeout -k 5 120 java -Dghcjvm.fastRuntime=true -Xmx1g -XX:ActiveProcessorCount=4 -cp "$(BUILD_ROOT)/jvm/rts:$(BUILD_ROOT)/jvm/rts-test" ghcjvm.rts.RtsWeakFinalizerLitmusCheck </dev/null
 
+.PHONY: rts-w34z-narrow-int-site-check
+rts-w34z-narrow-int-site-check: rts-build-fast rts-test-build-fast ## W34Z narrow int-carrier FFI sites: pristine binding, boundary agreement, narrow-lane/long-carrier refusals (default + fastRuntime modes)
+	@ulimit -t 60 && timeout -k 5 120 java --enable-native-access=ALL-UNNAMED -Xmx1g -XX:ActiveProcessorCount=4 -cp "$(BUILD_ROOT)/jvm/rts:$(BUILD_ROOT)/jvm/rts-test" ghcjvm.rts.Wave34ZNarrowIntSiteCheck </dev/null
+	@ulimit -t 60 && timeout -k 5 120 java --enable-native-access=ALL-UNNAMED -Dghcjvm.fastRuntime=true -Xmx1g -XX:ActiveProcessorCount=4 -cp "$(BUILD_ROOT)/jvm/rts:$(BUILD_ROOT)/jvm/rts-test" ghcjvm.rts.Wave34ZNarrowIntSiteCheck </dev/null
+
 .PHONY: rts-wo-w42-hotspot-fastpath-check
 rts-wo-w42-hotspot-fastpath-check: rts-build-fast rts-test-build-fast ## WO-W42 Pap saturation fast path + WO-10-3A Pass 3 C2 split (FreqInlineSize budgets; default and fastRuntime modes)
 	@ulimit -t 60 && timeout -k 5 120 java -Xmx1g -XX:ActiveProcessorCount=4 -cp "$(BUILD_ROOT)/jvm/rts:$(BUILD_ROOT)/jvm/rts-test" ghcjvm.rts.Wave42PapSaturationFastpathCheck </dev/null
