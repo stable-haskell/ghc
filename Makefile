@@ -1627,7 +1627,7 @@ PLAN_ROUTE_LANE_INCLUDES := \
 native-module-envelope-build: ## Strict single-job build of the native finished-module envelope producer CLI (qualified PINNED_GHC argv incl owned dumps; wall 600s TERM + 60s KILL backstop; outputs under $(BUILD_ROOT)/native-cli; plus shared PlanRoute lane closure for ModuleCollection)
 	@set -eu; \
 	OUTDIR="$(BUILD_ROOT)/native-cli/envelope-obj"; DUMPDIR="$(BUILD_ROOT)/native-cli/envelope-dumps"; mkdir -p "$$OUTDIR" "$$DUMPDIR" "$(BUILD_ROOT)/native-cli/bin"; \
-	timeout -k 60 600 "$(PINNED_GHC)" --make -Wall -Werror -threaded -rtsopts -hide-all-packages \
+	timeout -k 60 600 "$(PINNED_GHC)" --make -Wall -Werror -threaded -rtsopts -with-rtsopts=-M1G -hide-all-packages \
 	  -package base -package containers -package directory -package filepath -package process -package unix -package bytestring -package text \
 	 -inative-hs/native-cli -inative-hs/plan -inative-hs/codegen -inative-hs/driver -inative-hs/jstg $(PLAN_ROUTE_LANE_INCLUDES) \
 	  -dumpdir "$$DUMPDIR" -ddump-file-prefix module-envelope \
@@ -1828,7 +1828,7 @@ native-stm-app-check-build: ## Build the source-bound STM application-shape regr
 native-module-envelope-check-build: ## Strict envelope producer checks (exact -i closure plan, classfile-writer, link-metadata, jstg, plus shared PlanRoute lane closure for ModuleCollection; separate owned obj/dumps; pure legs plus fixture hashing, no tools needed)
 	@set -eu; \
 	OUTDIR="$(BUILD_ROOT)/native-cli/envelopecheck-obj"; DUMPDIR="$(BUILD_ROOT)/native-cli/envelopecheck-dumps"; mkdir -p "$$OUTDIR" "$$DUMPDIR" "$(BUILD_ROOT)/native-cli/bin"; \
-	timeout -k 60 600 "$(PINNED_GHC)" --make -Wall -Werror -threaded -rtsopts -hide-all-packages \
+	timeout -k 60 600 "$(PINNED_GHC)" --make -Wall -Werror -threaded -rtsopts -with-rtsopts=-M1G -hide-all-packages \
 	  -package base -package containers -package directory -package filepath -package process -package unix -package bytestring -package text \
 	 -inative-hs/plan -inative-hs/driver -inative-hs/jstg $(PLAN_ROUTE_LANE_INCLUDES) \
 	  -dumpdir "$$DUMPDIR" -ddump-file-prefix module-envelope-check \
@@ -1919,9 +1919,9 @@ native-module-envelope-check-reuse-run: ## Run the reuse-built envelope checks w
 	  { echo "native-module-envelope-check-reuse-run: requires the admitted one-heavy controller (GHC_JVM_NATIVE_PLAN_LEASED=1); the check spawns bounded sha256sum/yes/sh children"; exit 2; }; \
 	BIN="$(BUILD_ROOT)/native-cli/bin/module-envelope-check"; test -x "$$BIN" || \
 	  { echo "native-module-envelope-check-reuse-run: missing $$BIN (build it first via native-module-envelope-check-reuse-build)"; exit 2; }; \
-	timeout -k 10 300 "$$BIN" </dev/null; \
+	timeout -k 10 300 "$$BIN" +RTS -M1G -RTS </dev/null; \
 	T="$$(mktemp -d)"; trap 'rm -rf "$$T"' EXIT INT TERM; \
-	timeout -k 10 300 "$$BIN" --write-envelope "$$T/envelope.json" </dev/null; \
+	timeout -k 10 300 "$$BIN" +RTS -M1G -RTS --write-envelope "$$T/envelope.json" </dev/null; \
 	test -s "$$T/envelope.json"
 
 .PHONY: native-envelope-cli-reuse-run
