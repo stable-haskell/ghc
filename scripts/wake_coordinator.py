@@ -180,6 +180,27 @@ def _pending_receipts(queue_dir: str) -> list[dict]:
     return receipts
 
 
+def _pane_has_queued_event(target: str, msg: str) -> bool:
+    """True when *target* tmux pane already shows an unread queued event of the same kind."""
+    m = re.match(r"^(\[EVENT:[A-Z0-9_]+)", str(msg or "").strip())
+    if not m:
+        return False
+    prefix = m.group(1)
+    try:
+        proc = subprocess.run(
+            ["timeout", "3", "tmux", "capture-pane", "-t", target, "-p", "-S", "-25"],
+            capture_output=True, text=True, timeout=6, check=False,
+        )
+        if proc.returncode != 0:
+            return False
+        for line in proc.stdout.splitlines():
+            if f"\u25b8 {prefix}" in line:
+                return True
+    except (OSError, subprocess.TimeoutExpired):
+        return False
+    return False
+
+
 def _deliver_tmux_wake(pane: str, msg: str) -> None:
     """Deliver a wake message to a live tmux pane.
 
@@ -202,7 +223,7 @@ def _deliver_tmux_wake(pane: str, msg: str) -> None:
         if _tr is not None:
             resolved = _tr.resolve_pane(str(pane))
             if not resolved:
-                return
+                raise RuntimeError(f"cannot resolve tmux pane {pane}")
             target = resolved
     for argv in (
         ["tmux", "send-keys", "-t", target, "-l", msg],
@@ -346,6 +367,34 @@ def cmd_emit(args: argparse.Namespace) -> dict:
                     os.replace(src, os.path.join(notified_dir, name))
                 except OSError:
                     pass
+            print(json.dumps(decision, sort_keys=True))
+            return decision
+
+        # Deduplicate unread queued events of the same kind in the target pane
+        # tray so a busy coordinator never accumulates 25+ duplicate wakeups.
+        tray_target = args.pane
+        if not str(tray_target).startswith("%"):
+            try:
+                from scripts import tmux_roles as _tr2
+            except ImportError:
+                try:
+                    import tmux_roles as _tr2  # type: ignore[no-redef]
+                except ImportError:
+                    _tr2 = None  # type: ignore[assignment]
+            if _tr2 is not None:
+                tray_target = _tr2.resolve_pane(str(tray_target)) or tray_target
+        if str(tray_target).startswith("%") and _pane_has_queued_event(
+                str(tray_target), payload):
+            decision = {
+                "action": "tray_dedup",
+                "ok": True,
+                "queue": queue,
+                "slot": slot,
+                "pending_count": pending_count,
+                "payload": payload,
+                "delivered": False,
+                "reason": "unread event already queued in coordinator tray",
+            }
             print(json.dumps(decision, sort_keys=True))
             return decision
 
