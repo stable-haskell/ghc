@@ -24,8 +24,11 @@
 --   each live in their own single-subtype group afterwards, deduplicated
 --   by arity and sorts in first-use order. Higher-order (fun-sorted)
 --   parameters resolve to one concrete signature each by whole-module
---   analysis of which functions flow into them; mutually recursive
---   signatures that cannot be ordered backwards are refused.
+--   analysis of which functions flow into them; any parameter applied
+--   in function position counts as higher-order whatever its declared
+--   spelling says (see Note [Applied parameters are funcref in
+--   WasmGC]); mutually recursive signatures that cannot be ordered
+--   backwards are refused.
 -- * Functions: every top-level 'MClosure' reachable from the entry
 --   becomes one wasm function (top-level order, then synthetic lifted
 --   and thunk functions in first-encounter order). Tail calls (body,
@@ -46,9 +49,11 @@
 --   lanes, @Double#@\/@Float#@ arithmetic, comparisons and conversions
 --   on @f64@ lanes; multi-result primops (@quotRemInt#@, @plusWord2#@,
 --   @quotRemWord#@, ...) are refused; 'MCase' over an
---   @i64@ scrutinee with 'MLitAlt' plus a trailing 'MDefaultAlt'
---   ('MPrimAlt' is accepted the same way); 'MCase' 'MAlgAlt' with
---   'MDataAlt' plus a trailing 'MDefaultAlt' over declared constructors
+--   @i64@ scrutinee with 'MLitAlt' plus an optional trailing
+--   'MDefaultAlt' ('MPrimAlt' is accepted the same way; a missing
+--   default traps, see Note [Exhaustive cases without a default in
+--   WasmGC]); 'MCase' 'MAlgAlt' with 'MDataAlt' plus an optional
+--   trailing 'MDefaultAlt' over declared constructors
 --   (tag dispatch via @struct.get 0@ plus an if-chain; fields are read
 --   through a @ref.cast@ to the constructor type, then bound to locals);
 --   'MCase' 'MMultiAlt' over a syntactic 'MUnboxedReturn' scrutinee
@@ -87,6 +92,14 @@
 --   sorts, effect intrinsics, or bodies capturing locals) evaluate
 --   strictly once at the let into a plain local, which keeps loop
 --  -carried bindings sound.
+-- * Bottom globals ('divZeroError', 'overflowError', 'error',
+--   'errorWithoutStackTrace', 'exitFailure' by exact GHC identity;
+--   see Note [Bottom globals trap in WasmGC]) trap with
+--   'unreachable' at nullary 'Int' positions; calls with arguments
+--   stay refused.
+-- * Non-recursive single-binding 'MLetNoEscape' groups lower exactly
+--   like ordinary lets (see Note [No-escape lets in WasmGC]);
+--   recursive or multi-binding no-escape groups stay refused.
 -- * 'MStringItem' items are ignored. Everything else (foreign calls,
 --   'MPrimCall', 'MManagedSlice', 'MMakeHaskellWeak', 'MTmcLoop',
 --   'MSimdCountedLoop', unknown primops, multi-result primops, unknown
@@ -94,7 +107,8 @@
 --   ('MCon', 'MAllocCon', 'MRegionVirtualCon', 'MConRhs', 'MSelector',
 --   'MAllocSelector', algebraic data alternatives), over-budget
 --   unboxed lanes, non-tail 'MUnboxedReturn' outside 'MMultiAlt',
---   recursive or multi-binding lets, 'MLetNoEscape', 'MPolyAlt',
+--   recursive or multi-binding lets, recursive or multi-binding
+--   'MLetNoEscape', 'MPolyAlt',
 --   unbound variables, global data used as values) is refused.
 --
 -- Output is deterministic: type indices follow declaration order,
@@ -301,6 +315,57 @@ refuse reason = Left ("refuse-wasmgc: " ++ reason)
 orRefuse :: Maybe a -> String -> Either String a
 orRefuse (Just x) _ = Right x
 orRefuse Nothing reason = refuse reason
+
+-- Note [Bottom globals trap in WasmGC]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- GHC inserts nullary bottom references on statically-dead branches
+-- ('divZeroError'/'overflowError' on divisor checks, 'error' and
+-- 'errorWithoutStackTrace' on unreachable cases, 'exitFailure' on
+-- failing guards). The supported kernels never take those branches
+-- (the native oracle proves it); lower them to the 'unreachable'
+-- trap so a genuine trigger fails loudly instead of continuing
+-- with a fabricated value. Matching is exact on GHC identity
+-- (unit, module, name) and arity (nullary values trap; calls with
+-- arguments refuse); no benchmark, workload, or library symbol
+-- appears here. See Note [Diagnostic Bottoms] in
+-- 'MstgToLlvmBitcode' and the 'CanonDivZeroError' precedent in
+-- 'JstgToCil'.
+isWasmBottom :: MstgIdent -> Bool
+isWasmBottom ident =
+  (miUnit ident == Just "ghc-internal" && miModule ident == Just "GHC.Internal.Real" &&
+    (miName ident == "divZeroError" || miName ident == "overflowError")) ||
+  (miUnit ident == Just "ghc-internal" && miModule ident == Just "GHC.Internal.Err" &&
+    (miName ident == "error" || miName ident == "errorWithoutStackTrace")) ||
+  (miUnit ident == Just "ghc-internal" && miModule ident == Just "GHC.Internal.System.Exit" &&
+    miName ident == "exitFailure")
+
+-- Note [No-escape lets in WasmGC]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- 'MLetNoEscape' marks join points whose closures never escape.
+-- The backend keeps no stack-allocated join-point representation,
+-- so non-recursive single-binding no-escape lets lower exactly
+-- like ordinary lets in every pass (inference, constraint
+-- collection, classification, layout, code generation); the
+-- annotation is a sound-to-ignore allocation hint. Recursive
+-- no-escape groups and multi-binding groups stay refused. This
+-- mirrors 'JvmProductionLower', where 'MLetNoEscape False' rides
+-- the ordinary let path and 'True' is refused.
+
+-- Note [Exhaustive cases without a default in WasmGC]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- GHC -O2 emits exhaustive cases with no trailing 'MDefaultAlt'
+-- (boolean guards and two-constructor dispatches with 'True'/'False'
+-- or full data coverage). STG cases are exhaustive by construction
+-- (a default or full coverage), and the optimizer preserves
+-- totality, so a default-less case covers every live value.
+-- Code generation lowers the
+-- missing fallthrough to 'unreachable', so a value outside the
+-- covered set (impossible by construction) traps loudly instead
+-- of continuing with a fabricated value. Layout needs no change
+-- beyond accepting the shape, and inference already joins arms
+-- without requiring a default. No constructor, literal, or
+-- scrutinee shape is special-cased: any default-less case in any
+-- position gets the same trap fallthrough.
 
 -- | Canonical decimal rendering accepted for integer literals
 -- (matches the lint contract: @0@ or a nonzero leading digit).
@@ -1085,9 +1150,34 @@ walkFun key encName body disc = walkExpr body disc
 -- binder sorts (higher-order positions stay raw until resolution).
 type RawEnv = Map.Map MstgIdent RawSort
 
+-- Note [Applied parameters are funcref in WasmGC]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- MstgOpt lambda-lifting floats workers past their join points and
+-- captures the join point as a leading argument. Join-point binders
+-- carry heap representation spellings (a join point is a code label,
+-- not a heap object, so no spelling describes it), and the captured
+-- parameter arrives declared as a heap reference while the worker
+-- body applies it as a function. Resolution is occurrence-based and
+-- total: any parameter applied in function position ('MApp',
+-- 'MDirectCall', 'MPureRecCall' target) is a function, and resolves
+-- through the existing whole-module higher-order signature analysis
+-- exactly like an explicitly @fun@-spelled binder; an argument that
+-- is not a lifted function still fails closed at the argument check.
+-- This changes no program that already compiles: applying a
+-- heap-declared parameter previously failed closed at code
+-- generation, so only gaps can move, never successes.
+paramRawsOf :: TypeEnv -> FunDef -> Either String [RawSort]
+paramRawsOf te def = do
+  raws <- map (normalizeRaw te) <$> mapM parseBinderRep (fdBinders def)
+  let applied = Set.fromList (funTargetsInExpr (fdBody def))
+  return
+    [ if binderIdent binder `Set.member` applied then RRawFun else raw
+    | (binder, raw) <- zip (fdBinders def) raws
+    ]
+
 rawParamEnv :: TypeEnv -> FunDef -> Either String RawEnv
 rawParamEnv te def = do
-  sorts <- map (normalizeRaw te) <$> mapM parseBinderRep (fdBinders def)
+  sorts <- paramRawsOf te def
   return (Map.fromList (zip (map binderIdent (fdBinders def)) sorts))
 
 -- | Raw value sorts of an expression: single-element for plain
@@ -1125,7 +1215,11 @@ rawValueSorts te callee env expr = case expr of
       sort <- rawRhsSort rhs
       rawValueSorts te callee (Map.insert (binderIdent binder) sort env) body
     _ -> refuse "only single-binding lets supported"
-  MLetNoEscape _ _ _ -> refuse "MLetNoEscape is unsupported"
+  MLetNoEscape False [MstgBind binder rhs] body -> do
+    sort <- rawRhsSort rhs
+    rawValueSorts te callee (Map.insert (binderIdent binder) sort env) body
+  MLetNoEscape True _ _ -> refuse "recursive no-escape lets are unsupported"
+  MLetNoEscape _ _ _ -> refuse "only single-binding lets supported"
   MTick _ sub -> rawValueSorts te callee env sub
   MChargeBytes _ sub -> rawValueSorts te callee env sub
   MSpeculativeEval _ fast _ -> rawValueSorts te callee env fast
@@ -1142,9 +1236,11 @@ rawValueSorts te callee env expr = case expr of
     armSortsOf binder_ altType_ scrutSorts alt@(MstgAlt _ _ rhs) = do
       ext <- inferArmEnv te scrutSorts binder_ altType_ alt
       rawValueSorts te callee (foldr (uncurry Map.insert) env ext) rhs
-    rawVar env0 ident = case Map.lookup ident env0 of
-      Just raw -> Right raw
-      Nothing -> refuse ("unbound variable: " ++ show ident)
+    rawVar env0 ident
+      | isWasmBottom ident = Right RInt
+      | otherwise = case Map.lookup ident env0 of
+          Just raw -> Right raw
+          Nothing -> refuse ("unbound variable: " ++ show ident)
     rawConSort con = do
       _ <- heapFieldsOf te con
       parent <- orRefuse (Map.lookup con (teConTycon te)) ("unknown constructor: " ++ show con)
@@ -1351,7 +1447,16 @@ tailLanes te callee env expr = case expr of
           [sort] -> tailLanes te callee (Map.insert (binderIdent binder) sort env) body
           _ -> refuse "let-bound right-hand side must produce exactly one value"
     _ -> refuse "only single-binding lets supported"
-  MLetNoEscape _ _ _ -> refuse "MLetNoEscape is unsupported"
+  MLetNoEscape False [MstgBind binder rhs] body -> case rhs of
+    MClosure _ _ _ (_ : _) _ _ _ ->
+      tailLanes te callee (Map.insert (binderIdent binder) RRawFun env) body
+    _ -> do
+      sorts <- rawValueSorts te callee env (rhsExpr rhs)
+      case sorts of
+        [sort] -> tailLanes te callee (Map.insert (binderIdent binder) sort env) body
+        _ -> refuse "let-bound right-hand side must produce exactly one value"
+  MLetNoEscape True _ _ -> refuse "recursive no-escape lets are unsupported"
+  MLetNoEscape _ _ _ -> refuse "only single-binding lets supported"
   MCase scrut binder altType alts -> case altType of
     MMultiAlt arity -> case alts of
       [alt@(MstgAlt _ _ rhs)] -> do
@@ -1435,6 +1540,7 @@ computeResults te defs globOf = do
             Just ls -> return ls
             Nothing -> rawValueSorts te busyCallee env (fdBody def)
     callee busy ident
+      | isWasmBottom ident = Right [RInt]
       | isLocalIdent ident = Right [RInt]
       | otherwise = case Map.lookup ident globOf of
           Just target -> funResRaw busy target
@@ -1565,7 +1671,7 @@ collectWalk
   -> Either String Constraints
 collectWalk te rawRes defs globOf liftBind key = do
   def <- orRefuse (Map.lookup key defs) "unknown function in constraint collection"
-  paramRaws <- map (normalizeRaw te) <$> mapM parseBinderRep (fdBinders def)
+  paramRaws <- paramRawsOf te def
   let paramPos = Map.fromList
         [(ident, idx) | (idx, binder) <- zip [0 ..] (fdBinders def)
                       , let ident = binderIdent binder
@@ -1573,8 +1679,9 @@ collectWalk te rawRes defs globOf liftBind key = do
       env = Map.fromList (zip (map binderIdent (fdBinders def)) paramRaws)
   walkExpr env paramPos (fdBody def)
   where
-    rawParamsOf = mapM (\target -> map (normalizeRaw te) <$> mapM parseBinderRep (fdBinders target)) defs
+    rawParamsOf = mapM (paramRawsOf te) defs
     walkCallee ident
+      | isWasmBottom ident = Right [RInt]
       | isLocalIdent ident = Right [RInt]
       | otherwise = case Map.lookup ident globOf >>= (`Map.lookup` rawRes) of
           Just raws -> Right raws
@@ -1607,7 +1714,13 @@ collectWalk te rawRes defs globOf liftBind key = do
           rhsWalk <- walkRhs env paramPos rhs
           return (appendConstraints rhsWalk rest)
         _ -> refuse "only single-binding lets supported"
-      MLetNoEscape _ _ _ -> refuse "MLetNoEscape is unsupported"
+      MLetNoEscape False [MstgBind binder rhs] body -> do
+        sort <- letRaw rhs
+        rest <- walkExpr (Map.insert (binderIdent binder) sort env) paramPos body
+        rhsWalk <- walkRhs env paramPos rhs
+        return (appendConstraints rhsWalk rest)
+      MLetNoEscape True _ _ -> refuse "recursive no-escape lets are unsupported"
+      MLetNoEscape _ _ _ -> refuse "only single-binding lets supported"
       MTick _ sub -> walkExpr env paramPos sub
       MChargeBytes _ sub -> walkExpr env paramPos sub
       MSpeculativeEval _ fast _ -> walkExpr env paramPos fast
@@ -1841,7 +1954,8 @@ recLen te = case teRecGroup te of
 
 -- | Classify every let site in the given functions (in order),
 -- assigning thunk function names in encounter order. Recursive and
--- multi-binding lets and 'MLetNoEscape' are refused.
+-- multi-binding lets (including 'MLetNoEscape') are refused (see
+-- 'Note [No-escape lets in WasmGC]' above).
 classifyAll
   :: TypeEnv
   -> (MstgIdent -> Either String [RawSort])
@@ -1886,7 +2000,22 @@ classifyAll te callee liftBind keys defs = go keys emptySt
         st2 <- walkRhs key rhs st1
         walkExpr key body st2
       MLet _ _ _ -> refuse "only single-binding nonrecursive lets supported"
-      MLetNoEscape _ _ _ -> refuse "MLetNoEscape is unsupported"
+      MLetNoEscape False [MstgBind binder rhs] body -> do
+        cls <- classifyLet te callee liftBind key binder rhs
+        -- A nullary join point that survived nullary join splicing has
+        -- a non-jump use (see Note [Nullary Join Splicing] in
+        -- 'MstgOptGeneral'); strict lowering would evaluate its body
+        -- unconditionally, so it fails closed here.
+        _ <- case (rhs, cls) of
+          (MClosure upd _ _ [] _ _ _, LCStrict)
+            | upd == "jumped-to" ->
+                refuse "join point escaped nullary splicing with a non-tail use"
+          _ -> Right ()
+        st1 <- record cls key binder st
+        st2 <- walkRhs key rhs st1
+        walkExpr key body st2
+      MLetNoEscape True _ _ -> refuse "recursive no-escape lets are unsupported"
+      MLetNoEscape _ _ _ -> refuse "only single-binding nonrecursive lets supported"
       MTick _ sub -> walkExpr key sub st
       MChargeBytes _ sub -> walkExpr key sub st
       MSpeculativeEval _ fast _ -> walkExpr key fast st
@@ -2070,6 +2199,7 @@ buildLayout ctx classMap thunkNames cyclic key globBase = do
       VIMemo s v t _ -> VIMemo s v t idx
       _ -> info
     layCallee st ident
+      | isWasmBottom ident = Right [VT_I64]
       | isLocalIdent ident = case Map.lookup ident (lsVars st) of
           Just (VIFun _ sigIdx _) -> case Map.lookup sigIdx (cxSigTypes ctx) of
             Just sig -> Right (ftResults sig)
@@ -2101,7 +2231,9 @@ buildLayout ctx classMap thunkNames cyclic key globBase = do
       MCase scrut binder altType alts -> walkCase st scrut binder altType alts
       MLet False [MstgBind binder rhs] body -> walkLet st binder rhs body
       MLet _ _ _ -> refuse "only single-binding nonrecursive lets supported"
-      MLetNoEscape _ _ _ -> refuse "MLetNoEscape is unsupported"
+      MLetNoEscape False [MstgBind binder rhs] body -> walkLet st binder rhs body
+      MLetNoEscape True _ _ -> refuse "recursive no-escape lets are unsupported"
+      MLetNoEscape _ _ _ -> refuse "only single-binding nonrecursive lets supported"
       MTick _ sub -> walkLay st sub
       MChargeBytes _ sub -> walkLay st sub
       MSpeculativeEval _ fast _ -> walkLay st fast
@@ -2204,11 +2336,10 @@ buildLayout ctx classMap thunkNames cyclic key globBase = do
         _ <- case alts of
           [] -> refuse "case needs at least one alternative"
           _ -> Right ()
-        _ <- case alts of
-          [] -> refuse "case needs at least one alternative"
-          _ -> case altConOf (last alts) of
-            MDefaultAlt -> Right ()
-            _ -> refuse "case needs a trailing default alternative"
+        -- A missing trailing default is an exhaustive case (see
+        -- 'Note [Exhaustive cases without a default in WasmGC]' above):
+        -- code generation traps the fallthrough, so layout only
+        -- walks the scrutinee and every arm.
         st1 <- walkLay st scrut
         rawEnv <- rawEnvOf st1
         let rawCallee ident = layCallee st1 ident >>= mapM (rawOfVal te idxToRaw)
@@ -2227,8 +2358,6 @@ buildLayout ctx classMap thunkNames cyclic key globBase = do
           _ -> refuse "case scrutinee must produce exactly one sort"
         st2 <- allocCaseBinder st1 binder scrutRaw
         foldAlts st2 rawEnv rawScrut binder altType alts
-      where
-        altConOf (MstgAlt con _ _) = con
     allocCaseBinder st binder raw = do
       _ <- checkBinderRep binder raw
       sort <- concreteSort te raw
@@ -2327,14 +2456,26 @@ data Ctx = Ctx
   , cxIdxToRaw :: Map.Map Word32 RawSort
   }
 
--- | Separate-function bodies (lifted closures and memoized thunks)
--- are first-order straight-line: no nested lets or cases, so every
--- binder belongs unambiguously to one function key.
+-- Note [Lifted bodies with lets and cases in WasmGC]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- Lifted closures and memoized thunks are ordinary first-order
+-- functions: their bodies may bind locals with single-binding lets
+-- and branch with cases exactly like top-level closures. The
+-- discovery walk ('discover'), constraint collection
+-- ('collectWalk'), classification ('classifyAll'), and layout
+-- ('buildLayout') already recurse into nested lets and cases, so
+-- every binder still belongs unambiguously to one function key.
+-- This check only rejects the nodes every other pass rejects
+-- (recursive 'MLetNoEscape', 'MTmcLoop', 'MManagedSlice',
+-- 'MSimdCountedLoop', 'MMakeHaskellWeak'); honest shape refusals
+-- stay with the downstream passes. See Note [Scope-correct free
+-- variables] in 'MstgAst' and Note [No-escape lets in WasmGC].
 checkStraightLine :: MstgExpr -> Either String ()
 checkStraightLine expr = case expr of
-  MLet _ _ _ -> refuse "synthetic function bodies must be let-free and case-free"
-  MLetNoEscape _ _ _ -> refuse "synthetic function bodies must be let-free and case-free"
-  MCase _ _ _ _ -> refuse "synthetic function bodies must be let-free and case-free"
+  MLet _ binds body -> mapM_ checkRhs binds >> checkStraightLine body
+  MLetNoEscape False binds body -> mapM_ checkRhs binds >> checkStraightLine body
+  MLetNoEscape True _ _ -> refuse "recursive no-escape lets are unsupported"
+  MCase scrut _ _ alts -> checkStraightLine scrut >> mapM_ checkAlt alts
   MApp _ _ -> Right ()
   MVar _ -> Right ()
   MLit _ -> Right ()
@@ -2353,6 +2494,13 @@ checkStraightLine expr = case expr of
   MSimdCountedLoop _ _ _ _ -> refuse "MSimdCountedLoop is unsupported"
   MMakeHaskellWeak _ _ _ -> refuse "MMakeHaskellWeak is unsupported"
   MChargeBytes _ sub -> checkStraightLine sub
+  where
+    checkAlt (MstgAlt _ _ rhs) = checkStraightLine rhs
+    checkRhs (MstgBind _ rhs) = case rhs of
+      MClosure _ _ _ _ cbody _ _ -> checkStraightLine cbody
+      MThunk sub -> checkStraightLine sub
+      MSingleEntry sub -> checkStraightLine sub
+      _ -> Right ()
 
 -- ------------------------------------------------------------ code generation
 
@@ -2439,16 +2587,22 @@ forceSeq state val thunk scratch =
   ]
 
 -- | Materialize one variable use.
+-- Bottom globals (see Note [Bottom globals trap in WasmGC]) trap
+-- with the 'i64' lane: they only occur at 'Int' positions in the
+-- supported kernels, and any other position stays an honest gap
+-- via the caller's sort check.
 cmpVar :: Ctx -> Env -> MstgIdent -> Either String ([Instr], ValType)
-cmpVar ctx env ident = case Map.lookup ident (envVars env) of
-  Just (VIStack sort idx) -> Right ([I_LocalGet idx], sort)
-  Just (VIMemo s v t scratch) -> Right (forceSeq s v t scratch, VT_I64)
-  Just (VIFun sort _ idx) -> Right ([I_LocalGet idx], sort)
-  Nothing -> case Map.lookup ident (cxGlobOf ctx) of
-    Just _ -> refuse "global function used as a value"
-    Nothing -> case Set.member ident (cxTopIdents ctx) of
-      True -> refuse "global data used as a value"
-      False -> refuse ("unbound variable: " ++ show ident)
+cmpVar ctx env ident
+  | isWasmBottom ident = Right ([I_Unreachable], VT_I64)
+  | otherwise = case Map.lookup ident (envVars env) of
+      Just (VIStack sort idx) -> Right ([I_LocalGet idx], sort)
+      Just (VIMemo s v t scratch) -> Right (forceSeq s v t scratch, VT_I64)
+      Just (VIFun sort _ idx) -> Right ([I_LocalGet idx], sort)
+      Nothing -> case Map.lookup ident (cxGlobOf ctx) of
+        Just _ -> refuse "global function used as a value"
+        Nothing -> case Set.member ident (cxTopIdents ctx) of
+          True -> refuse "global data used as a value"
+          False -> refuse ("unbound variable: " ++ show ident)
 
 -- | One argument expected to be @i64@.
 cmpIntArg :: Ctx -> Env -> MstgArg -> Either String [Instr]
@@ -2510,7 +2664,7 @@ resolveCallTarget ctx env fun
       Just (VIFun _ sigIdx _) -> do
         sig <- orRefuse (Map.lookup sigIdx (cxSigTypes ctx)) "unknown signature"
         return (CTLocal sigIdx sig)
-      Just _ -> refuse "applied non-function"
+      Just _ -> refuse ("applied non-function: " ++ show fun ++ " in " ++ show (envKey env))
       Nothing -> refuse ("unbound function: " ++ show fun)
   | otherwise = do
       key <- orRefuse (Map.lookup fun (cxGlobOf ctx)) ("unknown function: " ++ show fun)
@@ -2831,12 +2985,13 @@ cmpSel ctx env field con scrut tail = do
   return (scrutCode ++ [cast, I_StructGet cidx (fromIntegral field + 1)], [fieldSort])
 
 -- | Compile a primitive case: the scrutinee is bound, then literal
--- tests plus a required trailing default chain as nested ifs. Both
+-- tests plus the trailing default (or an 'unreachable' trap when the
+-- case is exhaustive with no default) chain as nested ifs. Both
 -- @i64@ (integer) and @f64@ (double, see Note [Float widening])
 -- scrutinees are supported with lane-matching literals.
 cmpPrimCase :: Ctx -> Env -> MstgExpr -> MstgBinder -> [MstgAlt] -> Bool -> Either String ([Instr], [ValType])
 cmpPrimCase ctx env scrut binder alts tail = do
-  (litAlts, defAlt) <- splitAlts alts
+  (litAlts, mDef) <- splitAlts alts
   (scrutCode, scrutSorts) <- cmpExpr ctx env scrut False
   lane <- case scrutSorts of
     [VT_I64] -> do
@@ -2847,13 +3002,29 @@ cmpPrimCase ctx env scrut binder alts tail = do
       return LaneF64
     _ -> refuse "primitive case scrutinee must produce one int or double"
   binderIdx <- stackIdxOf ctx env binder (laneSort lane)
-  (defCode, defSorts) <- cmpExpr ctx env (altRhs defAlt) tail
+  (defCode, defSorts, defBinders) <- case mDef of
+    Just d -> do
+      (c, s) <- cmpExpr ctx env (altRhs d) tail
+      return (c, s, altBinders d)
+    -- No trailing default: the case is exhaustive (see Note
+    -- [Exhaustive cases without a default in WasmGC]), so the
+    -- fallthrough traps.
+    Nothing -> Right ([I_Unreachable], [], [])
   resultT <- case tail of
     True -> singleResult env True
     False -> case defSorts of
       [sort] -> Right sort
+      [] -> case litAlts of
+        ((_, rhs0) : _) -> do
+          (_, s0) <- cmpExpr ctx env rhs0 False
+          case s0 of
+            [sort] -> Right sort
+            _ -> refuse "case alternatives must produce exactly one value"
+        [] -> refuse "case needs at least one alternative"
       _ -> refuse "default alternative must produce exactly one value"
-  base <- cmpDefaultArmCode ctx env (altBinders defAlt) binderIdx (laneSort lane) resultT (defCode, defSorts)
+  base <- case mDef of
+    Just _ -> cmpDefaultArmCode ctx env defBinders binderIdx (laneSort lane) resultT (defCode, defSorts)
+    Nothing -> Right [I_Unreachable]
   chain <- foldr (wrapLit lane binderIdx resultT) (Right base) litAlts
   return (scrutCode ++ [I_LocalSet binderIdx] ++ chain, [resultT])
   where
@@ -2865,8 +3036,10 @@ cmpPrimCase ctx env scrut binder alts tail = do
     splitAlts xs = case last xs of
       MstgAlt MDefaultAlt _ _ -> do
         lits <- mapM checkLit (init xs)
-        return (lits, last xs)
-      _ -> refuse "case needs a trailing default alternative"
+        return (lits, Just (last xs))
+      _ -> do
+        lits <- mapM checkLit xs
+        return (lits, Nothing)
     checkLit (MstgAlt (MLitAlt lit) [] rhs) = do
       key <- case laneOfLit lit of
         Just key -> Right key
@@ -2894,10 +3067,19 @@ cmpPrimCase ctx env scrut binder alts tail = do
     wrapEq binderIdx resultT test rhs restM = do
       rest <- restM
       (rhsCode, rhsSorts) <- cmpExpr ctx env rhs tail
-      _ <- case rhsSorts of
-        [sort] | heapSubtypeOf (cxTe ctx) sort resultT -> Right ()
-        _ -> refuse "case alternatives disagree"
+      _ <- checkArmSort ctx env resultT (rhsCode, rhsSorts)
       return ([I_LocalGet binderIdx] ++ test ++ [I_If (BT_Val resultT) rhsCode rest])
+
+-- | Check a case arm against the case result: an 'unreachable'
+-- trap arm (see Notes [Bottom globals trap in WasmGC] and
+-- [Exhaustive cases without a default in WasmGC]) validates at any
+-- result type, so only genuinely value-producing arms are checked.
+checkArmSort :: Ctx -> Env -> ValType -> ([Instr], [ValType]) -> Either String ()
+checkArmSort ctx env resultT (rhsCode, rhsSorts) = case rhsCode of
+  [I_Unreachable] -> Right ()
+  _ -> case rhsSorts of
+    [sort] | heapSubtypeOf (cxTe ctx) sort resultT -> Right ()
+    _ -> refuse ("case alternatives disagree: resultT=" ++ show resultT ++ " rhsSorts=" ++ show rhsSorts ++ " in " ++ show (envKey env))
 
 -- | Compile the default arm: optionally bind the scrutinee value,
 -- then the right-hand side.
@@ -2916,9 +3098,7 @@ cmpDefaultArmCode ctx env binders binderIdx scrutSort resultT (rhsCode, rhsSorts
       idx <- stackIdxOf ctx env single scrutSort
       return [I_LocalGet binderIdx, I_LocalSet idx]
     _ -> refuse "default alternative binds at most one variable"
-  _ <- case rhsSorts of
-    [sort] | heapSubtypeOf (cxTe ctx) sort resultT -> Right ()
-    _ -> refuse "case alternatives disagree"
+  _ <- checkArmSort ctx env resultT (rhsCode, rhsSorts)
   return (prefix ++ rhsCode)
 
 -- | Look up a plain local index, verifying its sort.
@@ -2947,7 +3127,7 @@ cmpAlgCase ctx env scrut tycon binder alts tail = do
   let tySort = VT_Ref (RefType True (HT_Var tyIdx))
   _ <- checkBinderRep binder (RRefTy tycon)
   binderIdx <- stackIdxOf ctx env binder tySort
-  (dataAlts, defAlt) <- splitAlts alts
+  (dataAlts, mDef) <- splitAlts alts
   (scrutCode, scrutSorts) <- cmpExpr ctx env scrut False
   -- A generic closure scrutinee is downcast to the scrutinized tycon
   -- (see Note [Lifted heap references in WasmGC]); anything else must
@@ -2958,7 +3138,12 @@ cmpAlgCase ctx env scrut tycon binder alts tail = do
       Right [I_RefCast (RefType False (HT_Var tyIdx))]
     _ -> refuse "algebraic case scrutinee sort disagrees"
   resultT <- singleResult env tail
-  base <- cmpDefaultArm ctx env defAlt binderIdx tySort resultT tail
+  base <- case mDef of
+    Just d -> cmpDefaultArm ctx env d binderIdx tySort resultT tail
+    -- No trailing default: the case is exhaustive (see Note
+    -- [Exhaustive cases without a default in WasmGC]), so the
+    -- fallthrough traps.
+    Nothing -> Right [I_Unreachable]
   chain <- foldr (wrapData binderIdx tyIdx resultT) (Right base) dataAlts
   return (scrutCode ++ scrutCast ++ [I_LocalSet binderIdx] ++ chain, [resultT])
   where
@@ -2966,8 +3151,10 @@ cmpAlgCase ctx env scrut tycon binder alts tail = do
     splitAlts xs = case last xs of
       MstgAlt MDefaultAlt _ _ -> do
         datas <- mapM checkData (init xs)
-        return (datas, last xs)
-      _ -> refuse "case needs a trailing default alternative"
+        return (datas, Just (last xs))
+      _ -> do
+        datas <- mapM checkData xs
+        return (datas, Nothing)
     checkData (MstgAlt (MDataAlt con) binders rhs) = do
       let te2 = cxTe ctx
       _ <- heapFieldsOf te2 con
@@ -2988,9 +3175,7 @@ cmpAlgCase ctx env scrut tycon binder alts tail = do
         False -> refuse "alt binder count disagrees with constructor field count"
       fieldSets <- concat <$> mapM (fieldSet cidx binderIdx) (zip3 [1 ..] binders fields)
       (rhsCode, rhsSorts) <- cmpExpr ctx env rhs tail
-      _ <- case rhsSorts of
-        [sort] | heapSubtypeOf (cxTe ctx) sort resultT -> Right ()
-        _ -> refuse "case alternatives disagree"
+      _ <- checkArmSort ctx env resultT (rhsCode, rhsSorts)
       let getTag = [I_LocalGet binderIdx, I_StructGet tyIdx 0, I_I32Const tag, I_I32Eq]
       return (getTag ++ [I_If (BT_Val resultT) (fieldSets ++ rhsCode) rest])
     fieldSet cidx scrutIdx (fidx, fieldBinder, raw) = do
@@ -3140,11 +3325,21 @@ cmpExpr ctx env expr tail = case expr of
         return ([I_F64Const x], [VT_F64])
       VT_I32 -> refuse "literal sort is not a scalar lane"
       VT_Ref _ -> refuse "literal sort is not a scalar lane"
-  MVar ident -> do
-    (code, sort) <- cmpVar ctx env ident
-    _ <- checkTail (cxTe ctx) env [sort] tail
-    return (code, [sort])
-  MApp fun args -> cmpCall ctx env fun args tail
+  MVar ident
+    | isWasmBottom ident -> case tail of
+        True -> Right ([I_Unreachable], envResults env)
+        False -> Right ([I_Unreachable], [VT_I64])
+    | otherwise -> do
+        (code, sort) <- cmpVar ctx env ident
+        _ <- checkTail (cxTe ctx) env [sort] tail
+        return (code, [sort])
+  MApp fun args
+    | isWasmBottom fun -> case args of
+        [] -> case tail of
+          True -> Right ([I_Unreachable], envResults env)
+          False -> Right ([I_Unreachable], [VT_I64])
+        _ -> refuse "bottom callee takes no arguments"
+    | otherwise -> cmpCall ctx env fun args tail
   MDirectCall fun args _ -> cmpCall ctx env fun args tail
   MPureRecCall fun args _ _ -> cmpCall ctx env fun args tail
   MOp op args resReps _ -> cmpOp ctx env op args resReps tail
@@ -3155,7 +3350,9 @@ cmpExpr ctx env expr tail = case expr of
     MPolyAlt -> refuse "MPolyAlt is unsupported"
   MLet False [MstgBind binder rhs] body -> cmpLet ctx env binder rhs body tail
   MLet _ _ _ -> refuse "only single-binding nonrecursive lets supported"
-  MLetNoEscape _ _ _ -> refuse "MLetNoEscape is unsupported"
+  MLetNoEscape False [MstgBind binder rhs] body -> cmpLet ctx env binder rhs body tail
+  MLetNoEscape True _ _ -> refuse "recursive no-escape lets are unsupported"
+  MLetNoEscape _ _ _ -> refuse "only single-binding nonrecursive lets supported"
   MTick _ sub -> cmpExpr ctx env sub tail
   MChargeBytes _ sub -> cmpExpr ctx env sub tail
   MSpeculativeEval _ fast _ -> cmpExpr ctx env fast tail
@@ -3283,7 +3480,12 @@ collectRefFuncs ctx order = dedup <$> concat <$> mapM (walkDef ctx) order
               there <- walkExpr params body
               return (here ++ there)
             _ -> refuse "only single-binding lets supported"
-          MLetNoEscape _ _ _ -> refuse "MLetNoEscape is unsupported"
+          MLetNoEscape False [MstgBind _ rhs] body -> do
+            here <- walkRhs params rhs
+            there <- walkExpr params body
+            return (here ++ there)
+          MLetNoEscape True _ _ -> refuse "recursive no-escape lets are unsupported"
+          MLetNoEscape _ _ _ -> refuse "only single-binding lets supported"
           MTick _ sub -> walkExpr params sub
           MChargeBytes _ sub -> walkExpr params sub
           MSpeculativeEval _ fast _ -> walkExpr params fast
@@ -3421,7 +3623,7 @@ compileWith profile mod_ entry exportSpecs = do
       allDefs2 = Map.union allDefs thunkDefs
       rawRes2 = foldr (\tkey acc -> Map.insert tkey [RInt] acc) rawRes thunkKeys
       valRes2 = foldr (\tkey acc -> Map.insert tkey [VT_I64] acc) valRes thunkKeys
-  rawParams <- mapM (\def -> map (normalizeRaw te) <$> mapM parseBinderRep (fdBinders def)) allDefs2
+  rawParams <- mapM (paramRawsOf te) allDefs2
   cons <- fmap (foldr appendConstraints noConstraints) (mapM (collectWalk te rawRes2 allDefs2 globOf (discLiftBind disc)) funOrder)
   (paramSorts, funTypeIdx, sigGroups, sigTypes) <- resolveSigs te allDefs2 rawParams valRes2 funOrder cons
   funParams <- mapM (resolveKeyParams te paramSorts rawParams) funOrder
@@ -3531,11 +3733,13 @@ valSortsResolved
   -> Either String [ValType]
 valSortsResolved te idxToRaw callee env expr = case expr of
   MLit lit -> (: []) <$> litSort lit
-  MVar ident -> case Map.lookup ident env of
-    Just sort -> case sort of
-      VT_Ref (RefType False _) -> refuse "funcref used as a plain value"
-      _ -> Right [sort]
-    Nothing -> refuse ("unbound variable: " ++ show ident)
+  MVar ident
+    | isWasmBottom ident -> Right [VT_I64]
+    | otherwise -> case Map.lookup ident env of
+        Just sort -> case sort of
+          VT_Ref (RefType False _) -> refuse "funcref used as a plain value"
+          _ -> Right [sort]
+        Nothing -> refuse ("unbound variable: " ++ show ident)
   MApp fun _ -> callee fun
   MDirectCall fun _ _ -> callee fun
   MPureRecCall fun _ _ _ -> callee fun
@@ -3599,7 +3803,15 @@ valSortsResolved te idxToRaw callee env expr = case expr of
           [sort] -> goSorts (Map.insert (binderIdent binder) sort env) body
           _ -> refuse "let-bound right-hand side must produce exactly one value"
     _ -> refuse "only single-binding lets supported"
-  MLetNoEscape _ _ _ -> refuse "MLetNoEscape is unsupported"
+  MLetNoEscape False [MstgBind binder rhs] body -> case rhs of
+    MClosure _ _ _ (_ : _) _ _ _ -> refuse "local function in sort inference"
+    _ -> do
+      sorts <- goSorts env (rhsValueExpr rhs)
+      case sorts of
+        [sort] -> goSorts (Map.insert (binderIdent binder) sort env) body
+        _ -> refuse "let-bound right-hand side must produce exactly one value"
+  MLetNoEscape True _ _ -> refuse "recursive no-escape lets are unsupported"
+  MLetNoEscape _ _ _ -> refuse "only single-binding lets supported"
   MTick _ sub -> goSorts env sub
   MChargeBytes _ sub -> goSorts env sub
   MSpeculativeEval _ fast _ -> goSorts env fast

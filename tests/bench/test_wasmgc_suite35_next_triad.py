@@ -46,6 +46,7 @@ MSTGDIR = ROOT / "native-hs" / "mstg"
 JSTGDIR = ROOT / "native-hs" / "jstg"
 OPT = MSTGDIR / "MstgOptGeneral.hs"
 PROBE = Path(__file__).resolve().parent / "fixtures" / "RecLiftProbe.hs"
+JOIN_PROBE = Path(__file__).resolve().parent / "fixtures" / "JoinInlineProbe.hs"
 
 SELF = Path("tests/bench/test_wasmgc_suite35_next_triad.py")
 
@@ -292,6 +293,131 @@ class RecLiftNegativeRefusals(unittest.TestCase):
             with self.subTest(fixture=fixture):
                 self.assertEqual(got["lifted:" + fixture], "False")
                 self.assertEqual(got["recgroup:" + fixture], "False")
+
+
+def run_join_probe() -> dict[str, str]:
+    """Compile the join-splice probe against the working tree and run it."""
+    ghc = shutil.which("ghc")
+    if ghc is None:
+        raise unittest.SkipTest("probe needs ghc on PATH")
+    with tempfile.TemporaryDirectory(prefix="joininline-probe-") as tmp:
+        out = Path(tmp) / "probe"
+        obj = Path(tmp) / "obj"
+        obj.mkdir()
+        build = subprocess.run(
+            [ghc, "--make", "-Wall",
+             "-i" + str(MSTGDIR), "-i" + str(JSTGDIR),
+             str(JOIN_PROBE), "-outputdir", str(obj), "-o", str(out)],
+            capture_output=True, text=True, timeout=300,
+        )
+        if build.returncode != 0:
+            raise AssertionError(
+                "probe build failed:\n" + build.stderr[-4000:])
+        run = subprocess.run(
+            [str(out)], capture_output=True, text=True, timeout=120)
+        if run.returncode != 0:
+            raise AssertionError(
+                "probe soundness property FAILED:\n" + run.stdout
+                + run.stderr[-2000:])
+        parsed = {}
+        for line in run.stdout.splitlines():
+            parts = line.split(":", 2)
+            if len(parts) == 3:
+                parsed[parts[0] + ":" + parts[1]] = parts[2]
+        return parsed
+
+
+class JoinSpliceRegression(unittest.TestCase):
+    """Failing-first reproducers: nullary joins splice before lifting."""
+
+    @classmethod
+    def setUpClass(cls) -> None:
+        cls.opt = OPT.read_text(encoding="utf-8")
+
+    def test_note_defined_once(self) -> None:
+        """The splice Note exists exactly once with its gates."""
+        self.assertEqual(
+            self.opt.count("-- Note [Nullary Join Splicing]"), 1)
+        self.assertIn("jumped-to", self.opt)
+        self.assertIn("spliceJoinUses", self.opt)
+
+    def test_splice_gates_present(self) -> None:
+        """No self-reference, no rebinding, tail bare uses only."""
+        for gate in ("freeVarsRhsSet rhs",
+                     "boundIdentsExpr body",
+                     "upd == \"jumped-to\"",
+                     "refreshFrees"):
+            with self.subTest(gate=gate):
+                self.assertIn(gate, self.opt)
+
+    def test_pipeline_order_splice_before_lift(self) -> None:
+        """The pass runs before lambda lifting in the pipeline."""
+        pipe = (ROOT / "native-hs" / "mstg" / "MstgOpt.hs").read_text(
+            encoding="utf-8")
+        self.assertLess(pipe.index("passNullaryJoinInline"),
+                        pipe.index("passLambdaLift"))
+        for _entry in ("passNullaryJoinInline", "inlineNullaryJoins",
+                       "\"nullary-join-inline\""):
+            with self.subTest(entry=_entry):
+                self.assertIn(_entry, pipe)
+
+    def test_no_workload_names_in_trigger_positions(self) -> None:
+        """INV-QUAL-006: the pass matches shapes, never workload symbols."""
+        opt = OPT.read_text(encoding="utf-8")
+        for name in ("benchmark", "nofib", "tail-sum", "primes", "collatz",
+                     "rfib", "tak", "wheel", "sieve", "bernoulli",
+                     "fibonacci"):
+            with self.subTest(name=name):
+                self.assertIsNone(
+                    re.search(r"\b%s\b" % re.escape(name), opt,
+                              re.IGNORECASE),
+                    name)
+
+
+class JoinSplicePositiveSemantics(unittest.TestCase):
+    """Valid inputs across the repaired path, executed for real."""
+
+    def test_tail_joins_splice_and_stay_scoped(self) -> None:
+        """Multi-use, nested-worker, dead, and binder-ful joins splice."""
+        try:
+            got = run_join_probe()
+        except unittest.SkipTest:
+            raise
+        for fixture in ("jumpbasic", "jumpnested", "jumpdead",
+                        "jumpmultibind"):
+            with self.subTest(fixture=fixture):
+                self.assertEqual(got["spliced:" + fixture], "True")
+                self.assertEqual(got["scope:" + fixture], "True")
+                self.assertEqual(got["idem:" + fixture], "True")
+                self.assertEqual(got["nodups:" + fixture], "True")
+
+
+class JoinSpliceNegativeRefusals(unittest.TestCase):
+    """Malformed or out-of-contract inputs fail closed, deterministically."""
+
+    @classmethod
+    def setUpClass(cls) -> None:
+        cls.opt = OPT.read_text(encoding="utf-8")
+
+    def test_fail_closed_gates_intact(self) -> None:
+        """Every splice veto keeps the group untouched."""
+        for gate in ("if null args && isTail then Just splice else Nothing",
+                     "| v == target -> Nothing",
+                     "| fun == target -> Nothing"):
+            with self.subTest(gate=gate):
+                self.assertIn(gate, self.opt)
+
+    def test_nonjump_uses_stay_put(self) -> None:
+        """Argument, scrutinee, recursive, and shadowed uses refuse."""
+        try:
+            got = run_join_probe()
+        except unittest.SkipTest:
+            raise
+        for fixture in ("jumparguse", "jumpscrutinee", "jumpselfrec",
+                        "jumpwithargs", "nonjoinnullary", "jumpshadowed"):
+            with self.subTest(fixture=fixture):
+                self.assertEqual(got["unchanged:" + fixture], "True")
+                self.assertEqual(got["scope:" + fixture], "True")
 
 
 if __name__ == "__main__":

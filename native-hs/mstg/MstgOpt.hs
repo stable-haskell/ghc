@@ -34,6 +34,7 @@ module MstgOpt
   , passPeephole
   , passSingleEntrySelector
   , passVirtualCon
+  , passNullaryJoinInline
   , passLambdaLift
   , passContify
   , passStrictFusion
@@ -52,6 +53,7 @@ import MstgLint (LintError (..), lintErrors)
 import MstgOptGeneral
   ( contify
   , generalWorkerTier
+  , inlineNullaryJoins
   , lambdaLift
   , strictConProjectionElim
   , strictFusion
@@ -59,6 +61,12 @@ import MstgOptGeneral
 
 -- General semantic passes (bodies in 'MstgOptGeneral', keyed strictly
 -- on STG\/MSTG shapes, never on symbol names).
+
+-- | 'MstgOptGeneral.inlineNullaryJoins' as a pipeline step: splice
+-- nullary join points at their jump sites before lambda lifting can
+-- capture them as value parameters.
+passNullaryJoinInline :: MstgToDo
+passNullaryJoinInline = MstgPass "nullary-join-inline" (\_ -> inlineNullaryJoins)
 
 -- | 'MstgOptGeneral.lambdaLift' as a pipeline step.
 passLambdaLift :: MstgToDo
@@ -137,6 +145,7 @@ defaultPipeline =
   [ passPeephole
   , passSingleEntrySelector
   , passVirtualCon
+  , passNullaryJoinInline
   , passLambdaLift
   , passContify
   , passStrictFusion

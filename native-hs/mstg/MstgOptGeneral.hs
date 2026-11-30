@@ -82,6 +82,7 @@ module MstgOptGeneral
   , isEnclosingCaseSite
   , countEnclosingCaseSites
   , refreshFrees
+  , inlineNullaryJoins
   , generalWorkerTier
   , moGrinEvalDevirt
   , moDemandProducerClone
@@ -414,6 +415,389 @@ topIdents :: MstgModule -> [MstgIdent]
 topIdents mm =
   [binderIdent binder | item <- mstgItems mm, binder <- boundBindersItem item]
     ++ [ident | MstgExternal ident _ _ _ _ _ <- mstgExternals mm]
+
+-- Note [Nullary Join Splicing]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- A non-recursive single-binding 'MLetNoEscape' group whose
+-- right-hand side is a nullary @jumped-to@ closure (a join point
+-- taking no parameters, invoked only by jumping to it) is spliced at
+-- every use site: each tail-position bare occurrence is replaced by
+-- the closure body, and the binding disappears. Backends lower strict
+-- let bindings by evaluating the right-hand side unconditionally at
+-- the binding site, which diverges for a join point whose body loops
+-- back into the enclosing function; a jump must evaluate the body
+-- only when taken. Splicing is exactly jump semantics (one body
+-- evaluation per taken jump), so the rewrite is evaluator-identical:
+-- strictness at every use site is unchanged, and no closure object is
+-- ever needed.
+--
+-- Soundness gates (every violation leaves the group untouched):
+--
+-- * The right-hand side is a parameterless @jumped-to@ closure.
+--   Closures with parameters, thunks, and non-join bindings keep
+--   their existing paths.
+-- * The binder never occurs free in its own right-hand side
+--   ('freeVarsRhsSet'): direct and loop-back self-reference stays
+--   put.
+-- * The binder is rebound nowhere in the continuation
+--   ('boundIdentsExpr'): every mention the rewriter sees is the
+--   bound join point, so no occurrence is missed and none is
+--   rewritten under a shadow.
+-- * The body's free locals are rebound nowhere in the continuation:
+--   the splice moves the body under no new binder.
+-- * Every occurrence is a tail-position bare use ('MVar', or a
+--   saturated nullary 'MApp'): splicing under a strict argument,
+--   scrutinee, or thunk position would evaluate the body eagerly, so
+--   any other occurrence form fails the group closed. Nested
+--   function bodies are their own tail contexts (a use there is
+--   strict exactly when the function reaches it); thunk bodies are
+--   lazy contexts and veto the splice.
+--
+-- Every spliced copy binds freshly (see 'uniquifyLocals'): a
+-- multi-use splice copies the join body verbatim, so a binder inside
+-- the body (a case binder, a nested let binder) would occur once per
+-- jump site while backends key locals by identity and refuse
+-- duplicates. Each copy's locally-bound identifiers are therefore
+-- freshened to ordinals above every ordinal in the group, with
+-- references following the nearest binding; the body's free locals
+-- ('needed') keep their identity because the splice gates prove no
+-- continuation binder can capture them. Declared closure capture
+-- lists go stale at enclosing closures (they lose the join binder
+-- and gain the body's frees); the end-of-pass 'refreshFrees'
+-- recomputes them.
+--
+-- The pass runs before lambda lifting: floating a worker past an
+-- unspliced join point captures the join point as a value parameter,
+-- which no backend can invoke. Splicing first keeps every remaining
+-- capture a plain value.
+inlineNullaryJoins :: MstgModule -> MstgModule
+inlineNullaryJoins mm = refreshFrees (mm {mstgItems = map inlineItem (mstgItems mm)})
+  where
+    inlineItem (MBindGroup rec binds) =
+      MBindGroup rec (map inlineBind binds)
+    inlineItem other@(MStringItem _ _) = other
+    inlineBind (MstgBind binder rhs) = MstgBind binder (inlineRhsBind rhs)
+    inlineExpr expr = case expr of
+      MCase scrut binder altType alts ->
+        MCase (inlineExpr scrut) binder altType (map inlineAlt alts)
+        where
+          inlineAlt (MstgAlt con binders rhs) =
+            MstgAlt con binders (inlineExpr rhs)
+      MLet rec binds body ->
+        MLet rec (map inlineLetBind binds) (inlineExpr body)
+      MLetNoEscape False [MstgBind binder rhs] body ->
+        let rhs2 = inlineRhsBind rhs
+            body2 = inlineExpr body
+         in case trySpliceNullaryJoin binder rhs2 body2 of
+              Just spliced -> spliced
+              Nothing -> MLetNoEscape False [MstgBind binder rhs2] body2
+      MLetNoEscape rec binds body ->
+        MLetNoEscape rec (map inlineLetBind binds) (inlineExpr body)
+      MTick tick body -> MTick tick (inlineExpr body)
+      MSpeculativeEval budget fast fallback ->
+        MSpeculativeEval budget (inlineExpr fast) (inlineExpr fallback)
+      MTmcLoop hole input nil cons elemFn tailFn ->
+        MTmcLoop hole input (inlineExpr nil) cons elemFn tailFn
+      MSimdCountedLoop width idx bound body ->
+        MSimdCountedLoop width idx bound (inlineExpr body)
+      MChargeBytes n body -> MChargeBytes n (inlineExpr body)
+      _ -> expr
+    inlineLetBind (MstgBind binder rhs) = MstgBind binder (inlineRhsBind rhs)
+    inlineRhsBind rhs = case rhs of
+      MClosure u c free args body tr dd ->
+        MClosure u c free args (inlineExpr body) tr dd
+      MThunk body -> MThunk (inlineExpr body)
+      MSingleEntry body -> MSingleEntry (inlineExpr body)
+      _ -> rhs
+
+-- | Attempt the splice of one nullary join group (see Note [Nullary
+-- Join Splicing]). Anything but a parameterless @jumped-to@ closure
+-- with no self-reference, no rebinding, and only tail bare uses is
+-- returned unchanged. A successful splice copies the join body once
+-- per jump site, so the result is passed through 'uniquifyLocals' to
+-- keep every binder unique for backends that key locals by identity.
+trySpliceNullaryJoin :: MstgBinder -> MstgRhs -> MstgExpr -> Maybe MstgExpr
+trySpliceNullaryJoin binder rhs body = case rhs of
+  MClosure upd _ _ [] rhsBody _ _
+    | upd == "jumped-to"
+    , target `Set.notMember` freeVarsRhsSet rhs
+    , target `Set.notMember` boundIdentsExpr body
+    , Set.null (needed `Set.intersection` boundIdentsExpr body) ->
+        uniquifyLocals <$> spliceJoinUses target rhsBody True body
+    where
+      target = binderIdent binder
+      needed = Set.filter isLocalIdent (freeVarsExprSet rhsBody)
+  _ -> Nothing
+
+-- | Restore binder uniqueness in an expression (see Note [Nullary
+-- Join Splicing]): every binder already bound in an enclosing scope
+-- is freshened to an ordinal above every ordinal in the expression,
+-- and every reference follows the nearest enclosing binding. Nested
+-- closures share the lexical scope (their bodies may capture outer
+-- binders), so the renaming map propagates into them while their
+-- parameters extend it. With globally-unique input only genuinely
+-- duplicated binders are renamed; the walk is deterministic (fresh
+-- ordinals ascend in traversal order) and idempotent (a second run
+-- finds no duplicates and changes nothing).
+uniquifyLocals :: MstgExpr -> MstgExpr
+uniquifyLocals expr = fst (go Set.empty Map.empty base expr)
+  where
+    base = 1 + maximum (0 : [o | Just o <- map miOrdinal (Set.toList idents)])
+    idents = boundIdentsExpr expr `Set.union` freeVarsExprSet expr
+    rename renaming v = Map.findWithDefault v v renaming
+    -- Every binder a processed right-hand side contributes to the
+    -- enclosing backend local namespace (strict bodies are walked
+    -- inline, so nested binders share it; see 'walkLet' in
+    -- 'MstgToWasmGc').
+    rhsBinds rhs = case rhs of
+      MClosure _ _ _ args body _ _ ->
+        Set.fromList (map binderIdent args) `Set.union` boundIdentsExpr body
+      MThunk body -> boundIdentsExpr body
+      MSingleEntry body -> boundIdentsExpr body
+      MConRhs _ _ _ _ -> Set.empty
+      MSelector _ _ _ -> Set.empty
+    -- Bind one binder: freshen on duplicates, otherwise keep.
+    bindOne bound renaming next binder =
+      let ident = binderIdent binder
+       in if ident `Set.member` bound
+            then let ident' = ident {miOrdinal = Just next}
+                     binder' = binder {binderIdent = ident'}
+                  in (binder', Set.insert ident' bound, Map.insert ident ident' renaming, next + 1)
+            else (binder, Set.insert ident bound, Map.insert ident ident renaming, next)
+    bindAll bound renaming next [] = ([], bound, renaming, next)
+    bindAll bound renaming next (binder : rest) =
+      let (binder', bound1, renaming1, next1) = bindOne bound renaming next binder
+          (rest', bound2, renaming2, next2) = bindAll bound1 renaming1 next1 rest
+       in (binder' : rest', bound2, renaming2, next2)
+    goArgs bound renaming next args = goArgList bound renaming next args
+    goArgList _ _ next [] = ([], next)
+    goArgList bound renaming next (arg : rest) =
+      let (arg', next1) = goArg bound renaming next arg
+          (rest', next2) = goArgList bound renaming next1 rest
+       in (arg' : rest', next2)
+    goArg _ renaming next arg = case arg of
+      MVarArg v -> (MVarArg (rename renaming v), next)
+      MLitArg _ -> (arg, next)
+    -- Case alternatives share one backend local namespace (the
+    -- layout threads a single state across arms) while remaining
+    -- independent lexical scopes: duplicates are detected against
+    -- every previous arm ('boundAcc'), but each arm resolves
+    -- references from the outer map plus its own binders only.
+    goAlts boundOuter renamingOuter next alts = goAltsAcc boundOuter next alts
+      where
+        goAltsAcc boundAcc nextAcc [] = ([], boundAcc, nextAcc)
+        goAltsAcc boundAcc nextAcc (MstgAlt con binders rhs : rest) =
+          let (binders', bound1, renaming1, next1) = bindAll boundAcc renamingOuter nextAcc binders
+              (rhs', next2) = go bound1 renaming1 next1 rhs
+              bound2 = bound1 `Set.union` boundIdentsExpr rhs'
+              (rest', bound3, next3) = goAltsAcc bound2 next2 rest
+           in (MstgAlt con binders' rhs' : rest', bound3, next3)
+    goRhs bound renaming next rhs = case rhs of
+      MClosure u c free args body tr dd ->
+        let (args', bound1, renaming1, next1) = bindAll bound renaming next args
+            (body', next2) = go bound1 renaming1 next1 body
+         in (MClosure u c (map (rename renaming1) free) args' body' tr dd, next2)
+      MThunk body ->
+        let (body', next') = go bound renaming next body
+         in (MThunk body', next')
+      MSingleEntry body ->
+        let (body', next') = go bound renaming next body
+         in (MSingleEntry body', next')
+      MConRhs conName con args ticks ->
+        let (args', next') = goArgs bound renaming next args
+         in (MConRhs conName (rename renaming con) args' ticks, next')
+      MSelector field con scrut ->
+        let (scrut', next') = goArg bound renaming next scrut
+         in (MSelector field (rename renaming con) scrut', next')
+    go bound renaming next e = case e of
+      MApp fun args ->
+        let (args', next') = goArgs bound renaming next args
+         in (MApp (rename renaming fun) args', next')
+      MVar v -> (MVar (rename renaming v), next)
+      MLit _ -> (e, next)
+      MCon con args ->
+        let (args', next') = goArgs bound renaming next args
+         in (MCon (rename renaming con) args', next')
+      MOp op args reps tycon ->
+        let (args', next') = goArgs bound renaming next args
+         in (MOp op args' reps (fmap (rename renaming) tycon), next')
+      MCase scrut binder altType alts ->
+        let (scrut', next1) = go bound renaming next scrut
+            boundScrut = bound `Set.union` boundIdentsExpr scrut'
+            (binder', bound1, renaming1, next2) = bindOne boundScrut renaming next1 binder
+            (alts', _, next3) = goAlts bound1 renaming1 next2 alts
+         in (MCase scrut' binder' altType alts', next3)
+      MLet rec binds body ->
+        let (binds', bound1, renaming1, next1) = goLetBinds rec bound renaming next binds
+            (body', next2) = go bound1 renaming1 next1 body
+         in (MLet rec binds' body', next2)
+      MLetNoEscape rec binds body ->
+        let (binds', bound1, renaming1, next1) = goLetBinds rec bound renaming next binds
+            (body', next2) = go bound1 renaming1 next1 body
+         in (MLetNoEscape rec binds' body', next2)
+      MTick tick body ->
+        let (body', next') = go bound renaming next body
+         in (MTick tick body', next')
+      MDirectCall fun args reps ->
+        let (args', next') = goArgs bound renaming next args
+         in (MDirectCall (rename renaming fun) args' reps, next')
+      MPureRecCall fun args depth reps ->
+        let (args', next') = goArgs bound renaming next args
+         in (MPureRecCall (rename renaming fun) args' depth reps, next')
+      MUnboxedReturn con args ->
+        let (args', next') = goArgs bound renaming next args
+         in (MUnboxedReturn (rename renaming con) args', next')
+      MAllocCon mode con args ->
+        let (args', next') = goArgs bound renaming next args
+         in (MAllocCon mode (rename renaming con) args', next')
+      MAllocSelector field con scrut ->
+        let (scrut', next') = goArg bound renaming next scrut
+         in (MAllocSelector field (rename renaming con) scrut', next')
+      MSpeculativeEval budget fast fallback ->
+        -- The branches are alternatives (independent scopes) sharing
+        -- one backend namespace: duplicates are detected across both,
+        -- references resolve per branch.
+        let (fast', next1) = go bound renaming next fast
+            boundFast = bound `Set.union` boundIdentsExpr fast'
+            (fallback', next2) = go boundFast renaming next1 fallback
+         in (MSpeculativeEval budget fast' fallback', next2)
+      MRegionVirtualCon con args ->
+        let (args', next') = goArgs bound renaming next args
+         in (MRegionVirtualCon (rename renaming con) args', next')
+      MTmcLoop hole input nil cons elemFn tailFn ->
+        let (input', next1) = goArg bound renaming next input
+            (hole', bound1, renaming1, next2) = bindOne bound renaming next1 hole
+            (nil', next3) = go bound1 renaming1 next2 nil
+         in ( MTmcLoop hole' input' nil' (rename renaming cons)
+                (rename renaming elemFn) (rename renaming tailFn)
+            , next3 )
+      MManagedSlice first second third ->
+        let (first', next1) = goArg bound renaming next first
+            (second', next2) = goArg bound renaming next1 second
+            (third', next3) = goArg bound renaming next2 third
+         in (MManagedSlice first' second' third', next3)
+      MSimdCountedLoop width idx bound_ body ->
+        let (bound', next1) = goArg bound renaming next bound_
+            (idx', bound1, renaming1, next2) = bindOne bound renaming next1 idx
+            (body', next3) = go bound1 renaming1 next2 body
+         in (MSimdCountedLoop width idx' bound' body', next3)
+      MMakeHaskellWeak key val final ->
+        let (key', next1) = goArg bound renaming next key
+            (val', next2) = goArg bound renaming next1 val
+            (final', next3) = case final of
+              Nothing -> (Nothing, next2)
+              Just arg ->
+                let (arg', next') = goArg bound renaming next2 arg
+                 in (Just arg', next')
+         in (MMakeHaskellWeak key' val' final', next3)
+      MChargeBytes n body ->
+        let (body', next') = go bound renaming next body
+         in (MChargeBytes n body', next')
+    -- Let bindings: recursive groups scope every binder over every
+    -- right-hand side (self- and mutual recursion); non-recursive
+    -- groups scope each binder only over later right-hand sides and
+    -- the body, matching 'freeVarsExprSet'. Processed right-hand
+    -- sides contribute their nested binders to the namespace
+    -- subsequent siblings are checked against (see 'rhsBinds').
+    goLetBinds rec bound renaming next binds
+      | rec =
+          let binders = [binder | MstgBind binder _ <- binds]
+              (binders', bound1, renaming1, next1) = bindAll bound renaming next binders
+              (rhsList, bound2, next2) = goRhsList bound1 renaming1 next1 [rhs | MstgBind _ rhs <- binds]
+           in ([MstgBind binder rhs | (binder, rhs) <- zip binders' rhsList], bound2, renaming1, next2)
+      | otherwise = goNonRec bound renaming next binds
+    goNonRec bound renaming next [] = ([], bound, renaming, next)
+    goNonRec bound renaming next (MstgBind binder rhs : rest) =
+      let (rhs', next1) = goRhs bound renaming next rhs
+          boundRhs = bound `Set.union` rhsBinds rhs'
+          (binder', bound1, renaming1, next2) = bindOne boundRhs renaming next1 binder
+          (rest', bound2, renaming2, next3) = goNonRec bound1 renaming1 next2 rest
+       in (MstgBind binder' rhs' : rest', bound2, renaming2, next3)
+    goRhsList bound _ next [] = ([], bound, next)
+    goRhsList bound renaming next (rhs : rest) =
+      let (rhs', next1) = goRhs bound renaming next rhs
+          bound1 = bound `Set.union` rhsBinds rhs'
+          (rest', bound2, next2) = goRhsList bound1 renaming next1 rest
+       in (rhs' : rest', bound2, next2)
+
+-- | Replace every tail-position bare occurrence of a nullary join
+-- binder by the join body (see Note [Nullary Join Splicing]).
+-- 'Nothing' vetoes the whole splice: a non-tail, argument-position,
+-- or mismatched-arity occurrence, or a worker-tier call marking,
+-- cannot carry jump semantics.
+spliceJoinUses :: MstgIdent -> MstgExpr -> Bool -> MstgExpr -> Maybe MstgExpr
+spliceJoinUses target splice isTail expr = case expr of
+  MApp fun args
+    | fun == target ->
+        if null args && isTail then Just splice else Nothing
+    | otherwise -> MApp fun <$> spliceJoinArgs args
+  MVar v
+    | v == target -> if isTail then Just splice else Nothing
+    | otherwise -> Just expr
+  MLit _ -> Just expr
+  MCon con args -> MCon con <$> spliceJoinArgs args
+  MOp op args reps tycon ->
+    (\args2 -> MOp op args2 reps tycon) <$> spliceJoinArgs args
+  MCase scrut binder altType alts ->
+    MCase <$> go False scrut <*> pure binder <*> pure altType <*> mapM goAlt alts
+    where
+      goAlt (MstgAlt con binders rhs) =
+        MstgAlt con binders <$> go isTail rhs
+  MLet rec binds body ->
+    MLet rec <$> mapM goBind binds <*> go isTail body
+    where
+      goBind (MstgBind binder rhs) = MstgBind binder <$> goRhs rhs
+  MLetNoEscape rec binds body ->
+    MLetNoEscape rec <$> mapM goBind binds <*> go isTail body
+    where
+      goBind (MstgBind binder rhs) = MstgBind binder <$> goRhs rhs
+  MTick tick body -> MTick tick <$> go isTail body
+  MDirectCall fun args reps
+    | fun == target -> Nothing
+    | otherwise ->
+        (\args2 -> MDirectCall fun args2 reps) <$> spliceJoinArgs args
+  MPureRecCall fun args depth reps
+    | fun == target -> Nothing
+    | otherwise ->
+        (\args2 -> MPureRecCall fun args2 depth reps) <$> spliceJoinArgs args
+  MUnboxedReturn con args -> MUnboxedReturn con <$> spliceJoinArgs args
+  MAllocCon mode con args -> MAllocCon mode con <$> spliceJoinArgs args
+  MAllocSelector field con scrut ->
+    MAllocSelector field con <$> spliceJoinArg scrut
+  MSpeculativeEval budget fast fallback ->
+    MSpeculativeEval budget <$> go False fast <*> go False fallback
+  MRegionVirtualCon con args -> MRegionVirtualCon con <$> spliceJoinArgs args
+  MTmcLoop hole input nil cons elemFn tailFn ->
+    MTmcLoop hole <$> spliceJoinArg input <*> go False nil
+      <*> pure cons <*> pure elemFn <*> pure tailFn
+  MManagedSlice first second third ->
+    MManagedSlice <$> spliceJoinArg first <*> spliceJoinArg second
+      <*> spliceJoinArg third
+  MSimdCountedLoop width idx bound body ->
+    MSimdCountedLoop width idx <$> spliceJoinArg bound <*> go False body
+  MMakeHaskellWeak key val final ->
+    MMakeHaskellWeak <$> spliceJoinArg key <*> spliceJoinArg val
+      <*> spliceJoinMaybeArg final
+  MChargeBytes n body -> MChargeBytes n <$> go isTail body
+  where
+    go tailNow sub = spliceJoinUses target splice tailNow sub
+    goRhs rhs = case rhs of
+      MClosure u c free args body tr dd ->
+        MClosure u c free args <$> go True body <*> pure tr <*> pure dd
+      MThunk body -> MThunk <$> go False body
+      MSingleEntry body -> MSingleEntry <$> go False body
+      MConRhs conName con args ticks ->
+        MConRhs conName con <$> spliceJoinArgs args <*> pure ticks
+      MSelector field con scrut ->
+        MSelector field con <$> spliceJoinArg scrut
+    spliceJoinArgs = mapM spliceJoinArg
+    spliceJoinArg arg = case arg of
+      MVarArg v
+        | v == target -> Nothing
+        | otherwise -> Just arg
+      MLitArg _ -> Just arg
+    spliceJoinMaybeArg Nothing = Just Nothing
+    spliceJoinMaybeArg (Just arg) = Just <$> spliceJoinArg arg
 
 -- Note [Recursive lambda lifting]
 -- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
