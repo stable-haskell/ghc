@@ -35,13 +35,13 @@
     ]
   },
   "summary": {
-    "total": 384,
+    "total": 386,
     "keep-user": 46,
     "keep-diagnostic": 80,
     "retire-commit-default": 42,
-    "retire-dead": 216,
+    "retire-dead": 218,
     "sysprop": 96,
-    "env": 274,
+    "env": 276,
     "compiler-flag": 14
   },
   "flags": [
@@ -376,7 +376,7 @@
         },
         {
           "file": "native-hs/codegen/MstgToArm64Atoms.hs",
-          "line": 1130,
+          "line": 1165,
           "role": "read",
           "detail": "flag"
         },
@@ -656,9 +656,9 @@
       "bucket": "keep-diagnostic",
       "rationale": "Load-bearing diagnostic/verification/profiling switch.",
       "default": "off (opt-in MSTG lint pass)",
-      "production_reads": 66,
+      "production_reads": 67,
       "production_mentions": 0,
-      "test_refs": 13,
+      "test_refs": 14,
       "override_refs": 0,
       "hot_reads": 2,
       "first_hot_read": "native-hs/mstg/StgMultiTargetPipeline.hs:137",
@@ -3640,13 +3640,13 @@
       "defining": [
         {
           "file": "native-hs/codegen/ClassFileWriterCheck.hs",
-          "line": 4523,
+          "line": 4556,
           "role": "read",
           "detail": "get"
         },
         {
           "file": "native-hs/codegen/ClassFileWriterCheck.hs",
-          "line": 4527,
+          "line": 4560,
           "role": "mention",
           "detail": "mention"
         }
@@ -3668,13 +3668,13 @@
       "defining": [
         {
           "file": "native-hs/codegen/ClassFileWriterCheck.hs",
-          "line": 4522,
+          "line": 4555,
           "role": "read",
           "detail": "get"
         },
         {
           "file": "native-hs/codegen/ClassFileWriterCheck.hs",
-          "line": 4527,
+          "line": 4560,
           "role": "mention",
           "detail": "mention"
         }
@@ -3810,19 +3810,19 @@
         },
         {
           "file": "native-hs/codegen/ClassFileWriterCheck.hs",
-          "line": 4484,
+          "line": 4517,
           "role": "mention",
           "detail": "mention"
         },
         {
           "file": "native-hs/codegen/ClassFileWriterCheck.hs",
-          "line": 4487,
+          "line": 4520,
           "role": "read",
           "detail": "get"
         },
         {
           "file": "native-hs/codegen/ClassFileWriterCheck.hs",
-          "line": 4489,
+          "line": 4522,
           "role": "mention",
           "detail": "mention"
         },
@@ -6838,31 +6838,31 @@
         },
         {
           "file": "scripts/run_nofib.py",
-          "line": 1734,
+          "line": 2316,
           "role": "mention",
           "detail": "mention"
         },
         {
           "file": "scripts/run_nofib.py",
-          "line": 1740,
+          "line": 2322,
           "role": "mention",
           "detail": "mention"
         },
         {
           "file": "scripts/run_nofib.py",
-          "line": 1741,
+          "line": 2323,
           "role": "mention",
           "detail": "mention"
         },
         {
           "file": "scripts/run_nofib.py",
-          "line": 4542,
+          "line": 5200,
           "role": "mention",
           "detail": "mention"
         },
         {
           "file": "scripts/run_nofib.py",
-          "line": 4552,
+          "line": 5210,
           "role": "mention",
           "detail": "mention"
         },
@@ -7654,13 +7654,13 @@
         },
         {
           "file": "scripts/run_nofib.py",
-          "line": 2646,
+          "line": 3272,
           "role": "mention",
           "detail": "mention"
         },
         {
           "file": "scripts/run_nofib.py",
-          "line": 3276,
+          "line": 3932,
           "role": "mention",
           "detail": "mention"
         },
@@ -8012,37 +8012,37 @@
         },
         {
           "file": "native-hs/codegen/ClassFileWriterCheck.hs",
-          "line": 4183,
+          "line": 4214,
           "role": "mention",
           "detail": "mention"
         },
         {
           "file": "native-hs/codegen/ClassFileWriterCheck.hs",
-          "line": 4232,
+          "line": 4263,
           "role": "mention",
           "detail": "mention"
         },
         {
           "file": "native-hs/codegen/ClassFileWriterCheck.hs",
-          "line": 4320,
+          "line": 4351,
           "role": "mention",
           "detail": "mention"
         },
         {
           "file": "native-hs/codegen/ClassFileWriterCheck.hs",
-          "line": 4338,
+          "line": 4369,
           "role": "read",
           "detail": "get"
         },
         {
           "file": "native-hs/codegen/ClassFileWriterCheck.hs",
-          "line": 4379,
+          "line": 4412,
           "role": "read",
           "detail": "get"
         },
         {
           "file": "native-hs/codegen/ClassFileWriterCheck.hs",
-          "line": 4401,
+          "line": 4434,
           "role": "mention",
           "detail": "mention"
         },
@@ -9742,19 +9742,19 @@
         },
         {
           "file": "scripts/run_nofib.py",
-          "line": 2836,
+          "line": 3462,
           "role": "mention",
           "detail": "mention"
         },
         {
           "file": "scripts/run_nofib.py",
-          "line": 4291,
+          "line": 4949,
           "role": "mention",
           "detail": "mention"
         },
         {
           "file": "scripts/run_nofib.py",
-          "line": 4579,
+          "line": 5237,
           "role": "mention",
           "detail": "mention"
         },
@@ -11626,25 +11626,25 @@
         },
         {
           "file": "scripts/ghc_jvm.py",
-          "line": 1600,
+          "line": 1601,
           "role": "mention",
           "detail": "mention"
         },
         {
           "file": "scripts/ghc_jvm.py",
-          "line": 1623,
+          "line": 1624,
           "role": "mention",
           "detail": "mention"
         },
         {
           "file": "scripts/ghc_jvm.py",
-          "line": 2355,
+          "line": 2356,
           "role": "mention",
           "detail": "mention"
         },
         {
           "file": "scripts/ghc_jvm.py",
-          "line": 2864,
+          "line": 2865,
           "role": "mention",
           "detail": "mention"
         },
@@ -11896,13 +11896,13 @@
       "defining": [
         {
           "file": "native-hs/codegen/ClassFileWriterCheck.hs",
-          "line": 4524,
+          "line": 4557,
           "role": "read",
           "detail": "get"
         },
         {
           "file": "native-hs/codegen/ClassFileWriterCheck.hs",
-          "line": 4527,
+          "line": 4560,
           "role": "mention",
           "detail": "mention"
         }
@@ -12254,7 +12254,7 @@
         },
         {
           "file": "tests/foundation/test_alpha1_toolchain_triad.py",
-          "line": 211,
+          "line": 222,
           "role": "read",
           "detail": "get="
         },
@@ -13076,13 +13076,13 @@
         },
         {
           "file": "scripts/run_upstream_runtests.py",
-          "line": 573,
+          "line": 574,
           "role": "mention",
           "detail": "mention"
         },
         {
           "file": "scripts/run_upstream_runtests.py",
-          "line": 639,
+          "line": 640,
           "role": "mention",
           "detail": "mention"
         },
@@ -15819,8 +15819,8 @@
       "rationale": "CI/harness orchestration plumbing that load-bearing workflows depend on (not a user contract; revisit if the workflow retires).",
       "default": "unset",
       "production_reads": 3,
-      "production_mentions": 13,
-      "test_refs": 20,
+      "production_mentions": 26,
+      "test_refs": 41,
       "override_refs": 4,
       "hot_reads": 0,
       "first_hot_read": "",
@@ -15846,81 +15846,165 @@
         },
         {
           "file": "scripts/run_upstream_runtests.py",
-          "line": 779,
+          "line": 780,
           "role": "mention",
           "detail": "shell-ref"
         },
         {
           "file": "scripts/run_upstream_runtests.py",
-          "line": 796,
+          "line": 859,
+          "role": "mention",
+          "detail": "shell-ref"
+        },
+        {
+          "file": "scripts/run_upstream_runtests.py",
+          "line": 863,
+          "role": "mention",
+          "detail": "shell-ref"
+        },
+        {
+          "file": "scripts/run_upstream_runtests.py",
+          "line": 865,
+          "role": "mention",
+          "detail": "shell-ref"
+        },
+        {
+          "file": "scripts/run_upstream_runtests.py",
+          "line": 866,
+          "role": "mention",
+          "detail": "shell-ref"
+        },
+        {
+          "file": "scripts/run_upstream_runtests.py",
+          "line": 868,
+          "role": "mention",
+          "detail": "shell-ref"
+        },
+        {
+          "file": "scripts/run_upstream_runtests.py",
+          "line": 872,
+          "role": "mention",
+          "detail": "shell-ref"
+        },
+        {
+          "file": "scripts/run_upstream_runtests.py",
+          "line": 877,
+          "role": "mention",
+          "detail": "shell-ref"
+        },
+        {
+          "file": "scripts/run_upstream_runtests.py",
+          "line": 879,
+          "role": "mention",
+          "detail": "shell-ref"
+        },
+        {
+          "file": "scripts/run_upstream_runtests.py",
+          "line": 890,
           "role": "read",
           "detail": "get"
         },
         {
           "file": "scripts/run_upstream_runtests.py",
-          "line": 802,
+          "line": 902,
           "role": "mention",
           "detail": "shell-ref"
         },
         {
           "file": "scripts/run_upstream_runtests.py",
-          "line": 813,
+          "line": 910,
           "role": "mention",
           "detail": "shell-ref"
         },
         {
           "file": "scripts/run_upstream_runtests.py",
-          "line": 821,
+          "line": 922,
+          "role": "mention",
+          "detail": "shell-ref"
+        },
+        {
+          "file": "scripts/run_upstream_runtests.py",
+          "line": 924,
+          "role": "mention",
+          "detail": "shell-ref"
+        },
+        {
+          "file": "scripts/run_upstream_runtests.py",
+          "line": 927,
+          "role": "mention",
+          "detail": "shell-ref"
+        },
+        {
+          "file": "scripts/run_upstream_runtests.py",
+          "line": 937,
           "role": "mention",
           "detail": "mention"
         },
         {
           "file": "scripts/run_upstream_runtests.py",
-          "line": 830,
+          "line": 946,
           "role": "mention",
           "detail": "shell-ref"
         },
         {
           "file": "scripts/run_upstream_runtests.py",
-          "line": 831,
+          "line": 947,
           "role": "mention",
           "detail": "shell-ref"
         },
         {
           "file": "scripts/run_upstream_runtests.py",
-          "line": 1120,
+          "line": 1173,
+          "role": "mention",
+          "detail": "shell-ref"
+        },
+        {
+          "file": "scripts/run_upstream_runtests.py",
+          "line": 1533,
           "role": "mention",
           "detail": "mention"
         },
         {
           "file": "scripts/run_upstream_runtests.py",
-          "line": 1125,
+          "line": 1539,
           "role": "read",
           "detail": "get"
         },
         {
           "file": "scripts/run_upstream_runtests.py",
-          "line": 1126,
+          "line": 1540,
           "role": "mention",
           "detail": "shell-ref"
         },
         {
           "file": "scripts/run_upstream_runtests.py",
-          "line": 1453,
+          "line": 1541,
+          "role": "mention",
+          "detail": "shell-ref"
+        },
+        {
+          "file": "scripts/run_upstream_runtests.py",
+          "line": 1908,
           "role": "read",
           "detail": "get"
         },
         {
           "file": "scripts/run_upstream_runtests.py",
-          "line": 1499,
+          "line": 1982,
           "role": "mention",
           "detail": "mention"
         },
         {
           "file": "scripts/run_upstream_runtests.py",
-          "line": 1506,
+          "line": 1997,
           "role": "mention",
           "detail": "mention"
+        },
+        {
+          "file": "tests/foundation/test_nofib_unlit_companion_triad.py",
+          "line": 366,
+          "role": "mention",
+          "detail": "shell-ref"
         },
         {
           "file": "tests/foundation/test_run_upstream_runtests_and_ingest.py",
@@ -15960,87 +16044,155 @@
         },
         {
           "file": "tests/foundation/test_run_upstream_runtests_and_ingest.py",
-          "line": 1195,
+          "line": 1224,
           "role": "mention",
           "detail": "mention"
         },
         {
           "file": "tests/foundation/test_run_upstream_runtests_and_ingest.py",
-          "line": 1206,
+          "line": 1235,
           "role": "mention",
           "detail": "shell-ref"
         },
         {
           "file": "tests/foundation/test_run_upstream_runtests_and_ingest.py",
-          "line": 1219,
+          "line": 1248,
           "role": "mention",
           "detail": "mention"
         },
         {
           "file": "tests/foundation/test_run_upstream_runtests_and_ingest.py",
-          "line": 1219,
+          "line": 1248,
+          "role": "set",
+          "detail": "set"
+        }
+      ]
+    },
+    {
+      "name": "GHC_PROBE_HS",
+      "kind": "env",
+      "bucket": "retire-dead",
+      "rationale": "Unread in production: referenced only in tests/Makefile or via bare mentions with no production reader. Delete the lookup/plumbing.",
+      "default": "unset",
+      "production_reads": 0,
+      "production_mentions": 0,
+      "test_refs": 6,
+      "override_refs": 2,
+      "hot_reads": 0,
+      "first_hot_read": "",
+      "values_seen": [],
+      "defining": [
+        {
+          "file": "tests/foundation/test_aarch64_ncg_slice10_triad.py",
+          "line": 311,
+          "role": "mention",
+          "detail": "mention"
+        },
+        {
+          "file": "tests/foundation/test_aarch64_ncg_slice10_triad.py",
+          "line": 311,
           "role": "set",
           "detail": "set"
         },
         {
-          "file": "tests/foundation/test_run_upstream_runtests_and_ingest.py",
-          "line": 1262,
-          "role": "mention",
-          "detail": "shell-ref"
-        },
-        {
-          "file": "tests/foundation/test_run_upstream_runtests_and_ingest.py",
-          "line": 1302,
+          "file": "tests/foundation/test_aarch64_ncg_slice10_triad.py",
+          "line": 455,
           "role": "mention",
           "detail": "mention"
         },
         {
-          "file": "tests/foundation/test_run_upstream_runtests_and_ingest.py",
-          "line": 1302,
+          "file": "tests/foundation/test_aarch64_ncg_slice11_triad.py",
+          "line": 526,
+          "role": "mention",
+          "detail": "mention"
+        },
+        {
+          "file": "tests/foundation/test_aarch64_ncg_slice11_triad.py",
+          "line": 526,
           "role": "set",
           "detail": "set"
         },
         {
-          "file": "tests/foundation/test_run_upstream_runtests_and_ingest.py",
-          "line": 1317,
+          "file": "tests/foundation/test_aarch64_ncg_slice11_triad.py",
+          "line": 761,
+          "role": "mention",
+          "detail": "mention"
+        }
+      ]
+    },
+    {
+      "name": "GHC_PROBE_VALUES",
+      "kind": "env",
+      "bucket": "retire-dead",
+      "rationale": "Unread in production: referenced only in tests/Makefile or via bare mentions with no production reader. Delete the lookup/plumbing.",
+      "default": "unset",
+      "production_reads": 0,
+      "production_mentions": 0,
+      "test_refs": 10,
+      "override_refs": 2,
+      "hot_reads": 0,
+      "first_hot_read": "",
+      "values_seen": [],
+      "defining": [
+        {
+          "file": "tests/foundation/test_aarch64_ncg_slice10_triad.py",
+          "line": 296,
           "role": "mention",
           "detail": "mention"
         },
         {
-          "file": "tests/foundation/test_runtests_ingestor.py",
-          "line": 477,
-          "role": "read",
-          "detail": "get"
-        },
-        {
-          "file": "tests/foundation/test_runtests_multiway_triad.py",
-          "line": 210,
-          "role": "mention",
-          "detail": "mention"
-        },
-        {
-          "file": "tests/foundation/test_upstream_runtests_ways_triad.py",
-          "line": 27,
-          "role": "mention",
-          "detail": "shell-ref"
-        },
-        {
-          "file": "tests/foundation/test_upstream_runtests_ways_triad.py",
-          "line": 225,
-          "role": "mention",
-          "detail": "mention"
-        },
-        {
-          "file": "tests/foundation/test_upstream_runtests_ways_triad.py",
-          "line": 225,
+          "file": "tests/foundation/test_aarch64_ncg_slice10_triad.py",
+          "line": 296,
           "role": "set",
           "detail": "set"
         },
         {
-          "file": "tests/foundation/test_upstream_runtests_ways_triad.py",
-          "line": 294,
-          "role": "read",
-          "detail": "get"
+          "file": "tests/foundation/test_aarch64_ncg_slice10_triad.py",
+          "line": 324,
+          "role": "mention",
+          "detail": "mention"
+        },
+        {
+          "file": "tests/foundation/test_aarch64_ncg_slice10_triad.py",
+          "line": 470,
+          "role": "mention",
+          "detail": "mention"
+        },
+        {
+          "file": "tests/foundation/test_aarch64_ncg_slice10_triad.py",
+          "line": 471,
+          "role": "mention",
+          "detail": "mention"
+        },
+        {
+          "file": "tests/foundation/test_aarch64_ncg_slice11_triad.py",
+          "line": 514,
+          "role": "mention",
+          "detail": "mention"
+        },
+        {
+          "file": "tests/foundation/test_aarch64_ncg_slice11_triad.py",
+          "line": 514,
+          "role": "set",
+          "detail": "set"
+        },
+        {
+          "file": "tests/foundation/test_aarch64_ncg_slice11_triad.py",
+          "line": 547,
+          "role": "mention",
+          "detail": "mention"
+        },
+        {
+          "file": "tests/foundation/test_aarch64_ncg_slice11_triad.py",
+          "line": 776,
+          "role": "mention",
+          "detail": "mention"
+        },
+        {
+          "file": "tests/foundation/test_aarch64_ncg_slice11_triad.py",
+          "line": 777,
+          "role": "mention",
+          "detail": "mention"
         }
       ]
     },
@@ -16648,9 +16800,9 @@
       "bucket": "keep-diagnostic",
       "rationale": "CI/harness orchestration plumbing that load-bearing workflows depend on (not a user contract; revisit if the workflow retires).",
       "default": "unset",
-      "production_reads": 0,
-      "production_mentions": 2,
-      "test_refs": 32,
+      "production_reads": 1,
+      "production_mentions": 4,
+      "test_refs": 38,
       "override_refs": 10,
       "hot_reads": 0,
       "first_hot_read": "",
@@ -16669,6 +16821,24 @@
           "detail": "shell-ref"
         },
         {
+          "file": "scripts/run_upstream_runtests.py",
+          "line": 1534,
+          "role": "read",
+          "detail": "get"
+        },
+        {
+          "file": "scripts/run_upstream_runtests.py",
+          "line": 1536,
+          "role": "mention",
+          "detail": "shell-ref"
+        },
+        {
+          "file": "scripts/run_upstream_runtests.py",
+          "line": 1867,
+          "role": "mention",
+          "detail": "shell-ref"
+        },
+        {
           "file": "tests/foundation/test_run_upstream_runtests_and_ingest.py",
           "line": 67,
           "role": "read",
@@ -16679,6 +16849,42 @@
           "line": 85,
           "role": "mention",
           "detail": "shell-ref"
+        },
+        {
+          "file": "tests/foundation/test_run_upstream_runtests_sip_and_staging_triad.py",
+          "line": 42,
+          "role": "mention",
+          "detail": "shell-ref"
+        },
+        {
+          "file": "tests/foundation/test_run_upstream_runtests_sip_and_staging_triad.py",
+          "line": 46,
+          "role": "mention",
+          "detail": "shell-ref"
+        },
+        {
+          "file": "tests/foundation/test_run_upstream_runtests_sip_and_staging_triad.py",
+          "line": 1283,
+          "role": "mention",
+          "detail": "shell-ref"
+        },
+        {
+          "file": "tests/foundation/test_run_upstream_runtests_sip_and_staging_triad.py",
+          "line": 1286,
+          "role": "mention",
+          "detail": "mention"
+        },
+        {
+          "file": "tests/foundation/test_run_upstream_runtests_sip_and_staging_triad.py",
+          "line": 1363,
+          "role": "mention",
+          "detail": "shell-ref"
+        },
+        {
+          "file": "tests/foundation/test_run_upstream_runtests_sip_and_staging_triad.py",
+          "line": 1369,
+          "role": "mention",
+          "detail": "mention"
         },
         {
           "file": "tests/foundation/test_w43_opt_slice22_triad.py",
@@ -16841,24 +17047,6 @@
           "line": 198,
           "role": "mention",
           "detail": "mention"
-        },
-        {
-          "file": "tests/test_emit_boot_consumer_record.py",
-          "line": 59,
-          "role": "mention",
-          "detail": "mention"
-        },
-        {
-          "file": "tests/test_emit_boot_consumer_record.py",
-          "line": 59,
-          "role": "set",
-          "detail": "set"
-        },
-        {
-          "file": "tests/test_emit_boot_consumer_record.py",
-          "line": 129,
-          "role": "mention",
-          "detail": "mention"
         }
       ]
     },
@@ -16918,19 +17106,19 @@
         },
         {
           "file": "scripts/run_upstream_runtests.py",
-          "line": 294,
+          "line": 295,
           "role": "mention",
           "detail": "mention"
         },
         {
           "file": "scripts/run_upstream_runtests.py",
-          "line": 299,
+          "line": 300,
           "role": "mention",
           "detail": "mention"
         },
         {
           "file": "scripts/run_upstream_runtests.py",
-          "line": 369,
+          "line": 370,
           "role": "mention",
           "detail": "mention"
         },
@@ -17686,43 +17874,43 @@
         },
         {
           "file": "jvm/rts/src/ghcjvm/rts/Addr.java",
-          "line": 1058,
+          "line": 1088,
           "role": "read",
           "detail": "Boolean.getBoolean=false"
         },
         {
           "file": "jvm/rts/src/ghcjvm/rts/Addr.java",
-          "line": 1273,
+          "line": 1303,
           "role": "read",
           "detail": "Boolean.getBoolean=false"
         },
         {
           "file": "jvm/rts/src/ghcjvm/rts/Addr.java",
-          "line": 1852,
+          "line": 1882,
           "role": "read",
           "detail": "Boolean.getBoolean=false"
         },
         {
           "file": "jvm/rts/src/ghcjvm/rts/Addr.java",
-          "line": 1905,
+          "line": 1935,
           "role": "read",
           "detail": "Boolean.getBoolean=false"
         },
         {
           "file": "jvm/rts/src/ghcjvm/rts/Addr.java",
-          "line": 2182,
+          "line": 2212,
           "role": "read",
           "detail": "Boolean.getBoolean=false"
         },
         {
           "file": "jvm/rts/src/ghcjvm/rts/Addr.java",
-          "line": 2385,
+          "line": 2415,
           "role": "read",
           "detail": "Boolean.getBoolean=false"
         },
         {
           "file": "jvm/rts/src/ghcjvm/rts/Addr.java",
-          "line": 2616,
+          "line": 2646,
           "role": "read",
           "detail": "Boolean.getBoolean=false"
         },
@@ -17978,25 +18166,25 @@
         },
         {
           "file": "scripts/run_nofib.py",
-          "line": 2043,
+          "line": 2625,
           "role": "override",
           "detail": "-Dflag"
         },
         {
           "file": "scripts/run_nofib.py",
-          "line": 2837,
+          "line": 3463,
           "role": "override",
           "detail": "-D=false"
         },
         {
           "file": "scripts/run_nofib.py",
-          "line": 4291,
+          "line": 4949,
           "role": "override",
           "detail": "-D=false"
         },
         {
           "file": "scripts/run_nofib.py",
-          "line": 4580,
+          "line": 5238,
           "role": "override",
           "detail": "-D=false"
         },
@@ -18436,7 +18624,7 @@
         },
         {
           "file": "jvm/rts/src/ghcjvm/rts/Main.java",
-          "line": 1513,
+          "line": 1528,
           "role": "read",
           "detail": "Boolean.getBoolean=false"
         },
@@ -18942,7 +19130,7 @@
         },
         {
           "file": "jvm/compiler/src/ghcjvm/compiler/opt/JstgOpt.java",
-          "line": 59,
+          "line": 60,
           "role": "override",
           "detail": "-D=true}.</li>"
         },
@@ -18984,67 +19172,67 @@
         },
         {
           "file": "jvm/compiler/test/ghcjvm/compiler/Wave41GrinCprOptGateCheck.java",
-          "line": 472,
+          "line": 478,
           "role": "override",
           "detail": "clearProperty"
         },
         {
           "file": "jvm/compiler/test/ghcjvm/compiler/Wave41GrinCprOptGateCheck.java",
-          "line": 495,
+          "line": 501,
           "role": "override",
           "detail": "setProperty"
         },
         {
           "file": "jvm/compiler/test/ghcjvm/compiler/Wave41GrinCprOptGateCheck.java",
-          "line": 575,
+          "line": 581,
           "role": "override",
           "detail": "clearProperty"
         },
         {
           "file": "jvm/compiler/test/ghcjvm/compiler/Wave41GrinCprOptGateCheck.java",
-          "line": 625,
+          "line": 631,
           "role": "override",
           "detail": "clearProperty"
         },
         {
           "file": "jvm/compiler/test/ghcjvm/compiler/Wave41GrinCprOptGateCheck.java",
-          "line": 674,
+          "line": 680,
           "role": "override",
           "detail": "setProperty"
         },
         {
           "file": "jvm/compiler/test/ghcjvm/compiler/Wave41GrinCprOptGateCheck.java",
-          "line": 781,
+          "line": 787,
           "role": "override",
           "detail": "setProperty"
         },
         {
           "file": "jvm/compiler/test/ghcjvm/compiler/Wave41GrinCprOptGateCheck.java",
-          "line": 837,
+          "line": 843,
           "role": "override",
           "detail": "setProperty"
         },
         {
           "file": "jvm/compiler/test/ghcjvm/compiler/Wave41GrinCprOptGateCheck.java",
-          "line": 920,
+          "line": 926,
           "role": "override",
           "detail": "setProperty"
         },
         {
           "file": "jvm/compiler/test/ghcjvm/compiler/Wave41GrinCprOptGateCheck.java",
-          "line": 1079,
+          "line": 1085,
           "role": "override",
           "detail": "clearProperty"
         },
         {
           "file": "jvm/compiler/test/ghcjvm/compiler/Wave41GrinCprOptGateCheck.java",
-          "line": 1116,
+          "line": 1122,
           "role": "override",
           "detail": "clearProperty"
         },
         {
           "file": "jvm/compiler/test/ghcjvm/compiler/Wave41GrinCprOptGateCheck.java",
-          "line": 1178,
+          "line": 1184,
           "role": "override",
           "detail": "clearProperty"
         },
@@ -19118,7 +19306,7 @@
         },
         {
           "file": "jvm/compiler/src/ghcjvm/compiler/opt/JstgOpt.java",
-          "line": 56,
+          "line": 57,
           "role": "override",
           "detail": "-D=false}"
         },
@@ -19160,67 +19348,67 @@
         },
         {
           "file": "jvm/compiler/test/ghcjvm/compiler/Wave41GrinCprOptGateCheck.java",
-          "line": 471,
+          "line": 477,
           "role": "override",
           "detail": "setProperty"
         },
         {
           "file": "jvm/compiler/test/ghcjvm/compiler/Wave41GrinCprOptGateCheck.java",
-          "line": 494,
+          "line": 500,
           "role": "override",
           "detail": "setProperty"
         },
         {
           "file": "jvm/compiler/test/ghcjvm/compiler/Wave41GrinCprOptGateCheck.java",
-          "line": 574,
+          "line": 580,
           "role": "override",
           "detail": "setProperty"
         },
         {
           "file": "jvm/compiler/test/ghcjvm/compiler/Wave41GrinCprOptGateCheck.java",
-          "line": 624,
+          "line": 630,
           "role": "override",
           "detail": "setProperty"
         },
         {
           "file": "jvm/compiler/test/ghcjvm/compiler/Wave41GrinCprOptGateCheck.java",
-          "line": 673,
+          "line": 679,
           "role": "override",
           "detail": "setProperty"
         },
         {
           "file": "jvm/compiler/test/ghcjvm/compiler/Wave41GrinCprOptGateCheck.java",
-          "line": 780,
+          "line": 786,
           "role": "override",
           "detail": "setProperty"
         },
         {
           "file": "jvm/compiler/test/ghcjvm/compiler/Wave41GrinCprOptGateCheck.java",
-          "line": 836,
+          "line": 842,
           "role": "override",
           "detail": "setProperty"
         },
         {
           "file": "jvm/compiler/test/ghcjvm/compiler/Wave41GrinCprOptGateCheck.java",
-          "line": 919,
+          "line": 925,
           "role": "override",
           "detail": "setProperty"
         },
         {
           "file": "jvm/compiler/test/ghcjvm/compiler/Wave41GrinCprOptGateCheck.java",
-          "line": 1078,
+          "line": 1084,
           "role": "override",
           "detail": "setProperty"
         },
         {
           "file": "jvm/compiler/test/ghcjvm/compiler/Wave41GrinCprOptGateCheck.java",
-          "line": 1115,
+          "line": 1121,
           "role": "override",
           "detail": "setProperty"
         },
         {
           "file": "jvm/compiler/test/ghcjvm/compiler/Wave41GrinCprOptGateCheck.java",
-          "line": 1177,
+          "line": 1183,
           "role": "override",
           "detail": "setProperty"
         },
@@ -20566,13 +20754,13 @@
         },
         {
           "file": "jvm/compiler/src/ghcjvm/compiler/opt/JstgOpt.java",
-          "line": 451,
+          "line": 461,
           "role": "mention",
           "detail": "literal"
         },
         {
           "file": "jvm/compiler/src/ghcjvm/compiler/opt/JstgOpt.java",
-          "line": 513,
+          "line": 523,
           "role": "read",
           "detail": "parseBoolean(getProperty)=true"
         },
@@ -21584,7 +21772,7 @@
         },
         {
           "file": "jvm/rts/src/ghcjvm/rts/Main.java",
-          "line": 1262,
+          "line": 1277,
           "role": "read",
           "detail": "Boolean.getBoolean=false"
         },
@@ -22070,79 +22258,79 @@
         },
         {
           "file": "scripts/run_nofib.py",
-          "line": 2046,
+          "line": 2628,
           "role": "override",
           "detail": "-Dflag"
         },
         {
           "file": "scripts/run_nofib.py",
-          "line": 2062,
+          "line": 2644,
           "role": "override",
           "detail": "-Dflag"
         },
         {
           "file": "scripts/run_nofib.py",
-          "line": 2078,
+          "line": 2660,
           "role": "override",
           "detail": "-Dflag"
         },
         {
           "file": "scripts/run_nofib.py",
-          "line": 2645,
+          "line": 3271,
           "role": "override",
           "detail": "-D=true"
         },
         {
           "file": "scripts/run_nofib.py",
-          "line": 2675,
+          "line": 3301,
           "role": "override",
           "detail": "-D=true"
         },
         {
           "file": "scripts/run_nofib.py",
-          "line": 2724,
+          "line": 3350,
           "role": "override",
           "detail": "-D=true"
         },
         {
           "file": "scripts/run_nofib.py",
-          "line": 2728,
+          "line": 3354,
           "role": "override",
           "detail": "-D=true"
         },
         {
           "file": "scripts/run_nofib.py",
-          "line": 2947,
+          "line": 3573,
           "role": "override",
           "detail": "-D=true"
         },
         {
           "file": "scripts/run_nofib.py",
-          "line": 3129,
+          "line": 3781,
           "role": "override",
           "detail": "-D=true"
         },
         {
           "file": "scripts/run_nofib.py",
-          "line": 3256,
+          "line": 3911,
           "role": "override",
           "detail": "-D=true"
         },
         {
           "file": "scripts/run_nofib.py",
-          "line": 4150,
+          "line": 4808,
           "role": "override",
           "detail": "-D=true"
         },
         {
           "file": "scripts/run_nofib.py",
-          "line": 4311,
+          "line": 4969,
           "role": "override",
           "detail": "-D=true"
         },
         {
           "file": "scripts/run_nofib.py",
-          "line": 4314,
+          "line": 4972,
           "role": "override",
           "detail": "-D=true"
         },
@@ -22470,13 +22658,13 @@
         },
         {
           "file": "scripts/run_nofib.py",
-          "line": 2045,
+          "line": 2627,
           "role": "override",
           "detail": "-Dflag"
         },
         {
           "file": "scripts/run_nofib.py",
-          "line": 2077,
+          "line": 2659,
           "role": "override",
           "detail": "-Dflag"
         },
@@ -23994,19 +24182,19 @@
         },
         {
           "file": "scripts/run_nofib.py",
-          "line": 2363,
+          "line": 2989,
           "role": "mention",
           "detail": "literal"
         },
         {
           "file": "scripts/run_nofib.py",
-          "line": 2384,
+          "line": 3010,
           "role": "override",
           "detail": "-D=true"
         },
         {
           "file": "scripts/run_nofib.py",
-          "line": 4126,
+          "line": 4784,
           "role": "override",
           "detail": "-D=true"
         },
@@ -25434,13 +25622,13 @@
         },
         {
           "file": "jvm/compiler/src/ghcjvm/compiler/opt/JstgOpt.java",
-          "line": 452,
+          "line": 462,
           "role": "mention",
           "detail": "literal"
         },
         {
           "file": "jvm/compiler/src/ghcjvm/compiler/opt/JstgOpt.java",
-          "line": 514,
+          "line": 524,
           "role": "read",
           "detail": "parseBoolean(getProperty)=true"
         },
@@ -26254,7 +26442,7 @@
         },
         {
           "file": "scripts/run_nofib.py",
-          "line": 2041,
+          "line": 2623,
           "role": "override",
           "detail": "-Dflag"
         },
@@ -26528,7 +26716,7 @@
         },
         {
           "file": "jvm/compiler/src/ghcjvm/compiler/opt/JstgOpt.java",
-          "line": 158,
+          "line": 159,
           "role": "override",
           "detail": "-D=true"
         },

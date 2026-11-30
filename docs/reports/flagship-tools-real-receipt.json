@@ -1,0 +1,3166 @@
+{
+  "compat": {
+    "ghc_source": "9.14.1 pinned oracle yvg3dxx4hl7dn6r0m4vxzvgdw80zngyi-native-oracle-9.14",
+    "ghc_source_profile": "stable-ghc-9.14",
+    "jstg_abi": "jstg-2.2-draft",
+    "jvm": "Temurin 25.0.3+ (major 25)",
+    "jvm_version": "25",
+    "machine": "aarch64 64-bit",
+    "machine_model": "64-bit",
+    "profiles": "pure + native (FFM opt-in)",
+    "rts_abi": "ghc-jvm-rts-0.4-draft"
+  },
+  "oracle": {
+    "compiler": "/nix/store/yvg3dxx4hl7dn6r0m4vxzvgdw80zngyi-ghc-jvm-native-oracle-9.14/bin/ghc",
+    "ghc_rev": "2c2ebfa8a18a017f023d3681efc98e6731281abd",
+    "version": "The Glorious Glasgow Haskell Compilation System, version 9.14 (Stable Haskell Edition)"
+  },
+  "overall": "pass",
+  "pins_file": "/Users/angerman/Projects/zw3rk/jvm-ghc/.worktrees/wt-w30/nix/hackage-tarballs.nix",
+  "problems": [],
+  "schema": 1,
+  "tarball_dir": "/nix/store/0sbx2arx3zff7ji7lkg7b5zl56h2lfv3-ghc-hackage-offline-tarballs",
+  "timing_note": "wall_seconds are measured live, not byte-stable; every other field is deterministic across reruns.",
+  "tool": "run_flagship_tools_real.py",
+  "tool_version": "1.0",
+  "tools": {
+    "ShellCheck": {
+      "functional": {
+        "binary": "/nix/store/0qxyki0kvcyfyw3384882d0hs0yrd942-ShellCheck-0.11.0/bin/shellcheck",
+        "binary_sha256": "1b2bab9e77a61a9f3755bed7fe3396f0e4f9df28d4e674a014c06185500da71e",
+        "cases": [
+          {
+            "codes": [
+              "SC2068",
+              "SC2086"
+            ],
+            "exit_code": 1,
+            "expected_subset": [
+              "SC2086"
+            ],
+            "name": "args.sh",
+            "pass": true,
+            "stdout_sha256": "6abd0ebc73d85c719066b7520875e2c34d4e24b532d83f7f1a013433e43dc759",
+            "timed_out": false
+          },
+          {
+            "codes": [
+              "SC2006",
+              "SC2086"
+            ],
+            "exit_code": 1,
+            "expected_subset": [
+              "SC2006",
+              "SC2086"
+            ],
+            "name": "legacy.sh",
+            "pass": true,
+            "stdout_sha256": "0d4d95041fc28952fdbbef0cd7d5e9f7691c7696006eea0097b4ad299b98d667",
+            "timed_out": false
+          },
+          {
+            "codes": [
+              "SC2034"
+            ],
+            "exit_code": 1,
+            "expected_subset": [
+              "SC2034"
+            ],
+            "name": "unused.sh",
+            "pass": true,
+            "stdout_sha256": "167898f698380f0e9477a56cacf35f80f3776e83441aedda8eab0d72bafd7c8c",
+            "timed_out": false
+          },
+          {
+            "codes": [
+              "SC1010",
+              "SC2164"
+            ],
+            "exit_code": 1,
+            "expected_subset": [
+              "SC2164"
+            ],
+            "name": "cd.sh",
+            "pass": true,
+            "stdout_sha256": "fcc2ce460a4e743338c49faebe8ce44264e5954899255a207cdb519053780693",
+            "timed_out": false
+          },
+          {
+            "codes": [],
+            "exit_code": 0,
+            "expected_subset": [],
+            "name": "clean.sh",
+            "pass": true,
+            "stdout_sha256": "37517e5f3dc66819f61f5a7bb8ace1921282415f10551d2defa5c3eb0985b570",
+            "timed_out": false
+          },
+          {
+            "codes": [
+              "SC1009",
+              "SC1072",
+              "SC1073"
+            ],
+            "exit_code": 1,
+            "expected_subset": [
+              "SC1073"
+            ],
+            "name": "syntax.sh",
+            "pass": true,
+            "stdout_sha256": "8fa4fe2f35ee6cc68edb55c286c7ccd1f26459fbb13625252e60c2b3f1d09b81",
+            "timed_out": false
+          }
+        ],
+        "failed": 0,
+        "passed": 6,
+        "store_hash": "sha256:1v4jd2qjc1rj4bj1qj905dkld7imlnd8gjbfrgk06k0345l9b0c5",
+        "system_libs": [
+          "/System/Library/Frameworks/Security.framework/Versions/A/Security (compatibility version 1.0.0, current version 61123.100.169)",
+          "/nix/store/f0afx0r5bzvk3gdf8bdh4fssl0p75m1k-libffi-40/lib/libffi.7.dylib (compatibility version 9.0.0, current version 9.0.0)",
+          "/nix/store/vbfjrppkj89nzlb861xsr5k5zfsq60xp-gmp-with-cxx-6.3.0/lib/libgmp.10.dylib (compatibility version 16.0.0, current version 16.0.0)",
+          "/nix/store/wjb6smwmv8cynnr776j01kjjzdks1863-libiconv-113/lib/libiconv.2.dylib (compatibility version 7.0.0, current version 7.0.0)",
+          "/usr/lib/libSystem.B.dylib (compatibility version 1.0.0, current version 1345.100.2)"
+        ],
+        "system_libs_inspector": "/usr/bin/otool",
+        "total": 6,
+        "version": "ShellCheck - shell script analysis tool\nversion: 0.11.0\nlicense: GNU General Public License, version 3\nwebsite: https://www.shellcheck.net",
+        "version_record": {
+          "command": [
+            "/nix/store/0qxyki0kvcyfyw3384882d0hs0yrd942-ShellCheck-0.11.0/bin/shellcheck",
+            "--version"
+          ],
+          "exit_code": 0,
+          "wall_seconds": 0.24
+        }
+      },
+      "kind": "prebuilt-store-binary",
+      "name": "ShellCheck",
+      "package": "ShellCheck",
+      "source": {
+        "reason": "no ShellCheck sdist in offline tarball dir; rebuild from source not possible offline",
+        "status": "MISSING_OFFLINE_SOURCE",
+        "tarball_dir_glob": "ShellCheck-*.tar.gz"
+      },
+      "variants": {
+        "stock": {
+          "functional_ref": true,
+          "note": "Same nix-built 0.11.0 binary (hash-verified); cannot rebuild per variant without offline source. Functional checks ran live.",
+          "shared_binary": true,
+          "status": "PREBUILT_VERIFIED"
+        },
+        "stock-stable-ghc": {
+          "functional_ref": true,
+          "note": "Same nix-built 0.11.0 binary (hash-verified); cannot rebuild per variant without offline source. Functional checks ran live.",
+          "shared_binary": true,
+          "status": "PREBUILT_VERIFIED"
+        },
+        "temurin-jar": {
+          "compiler": null,
+          "jvm_present": {
+            "java": "/usr/bin/java",
+            "version": "openjdk version \"25.0.3\" 2026-04-21 LTS"
+          },
+          "reason": "no JVM-hosted 9.14 compiler artifact in /nix/store; temurin-jar compilation not yet available",
+          "status": "BLOCKED_JVM_COMPILER",
+          "store_glob_hits": [],
+          "store_globs_attempted": [
+            "/nix/store/*ghc*jar*",
+            "/nix/store/*ghc-on-jvm*",
+            "/nix/store/*ghc-jvm-compiler*"
+          ]
+        }
+      },
+      "version": "0.11.0"
+    },
+    "alex": {
+      "cross_variant_stdout_match": true,
+      "kind": "real-upstream-build",
+      "name": "alex",
+      "package": "alex",
+      "source": {
+        "nix_sha256_base32": "1plasa0h85dfcga2h4yd1bqfi8smx4ghscyg299nh3lhqkr71sm9",
+        "provenance": "pinned-nix",
+        "sha256": "a9ea70f2c4900e685312cf330d1fe955a3e8f00acd1328d463ae150481d28ade",
+        "status": "VERIFIED",
+        "store_tarball": "/nix/store/0sbx2arx3zff7ji7lkg7b5zl56h2lfv3-ghc-hackage-offline-tarballs/alex-3.5.4.0.tar.gz",
+        "unpacked_top": "alex-3.5.4.0",
+        "url": "https://hackage.haskell.org/package/alex-3.5.4.0/alex-3.5.4.0.tar.gz"
+      },
+      "variants": {
+        "stock": {
+          "binary": {
+            "ephemeral_scratch": true,
+            "paths_module": "generated-harness (cabal-equivalent version+datadir only; upstream sources untouched)",
+            "sha256": "f1c03f31e9368350fbaecde59e66feda8cdc51d49cfa1803d7d7d9e5f92afb25",
+            "stdlib_deps": [
+              "base >= 4.9",
+              "array",
+              "containers",
+              "directory"
+            ],
+            "system_libs": [
+              "/nix/store/x66vl94b37qshkwsbcwsa6izzl36467a-libiconv-115.100.1/lib/libiconv.2.dylib (compatibility version 7.0.0, current version 7.0.0)",
+              "/nix/store/xm36788bm9i0s7fd2x24ny6r215mf59p-gmp-with-cxx-6.3.0/lib/libgmp.10.dylib (compatibility version 16.0.0, current version 16.0.0)",
+              "/nix/store/yakc89h1xr3jzzrlffybpywh3qm0m0mc-libffi-40/lib/libffi.7.dylib (compatibility version 9.0.0, current version 9.0.0)",
+              "/usr/lib/libSystem.B.dylib (compatibility version 1.0.0, current version 1345.100.2)"
+            ],
+            "system_libs_inspector": "/usr/bin/otool"
+          },
+          "build": {
+            "command": [
+              "/nix/store/cl4yyabnr48mw07ysydiq00lm7605sjk-ghc-9.14.1/bin/ghc",
+              "--make",
+              "-O1",
+              "-rtsopts",
+              "-i/tmp/nix-shell.4HkLbc/flagship-tools-real-hciibp8_/src-alex-3.5.4.0/alex-3.5.4.0/src",
+              "-i/tmp/nix-shell.4HkLbc/flagship-tools-real-hciibp8_/work-alex-stock/autogen",
+              "-XHaskell2010",
+              "-XDeriveFunctor",
+              "-XPatternSynonyms",
+              "-XScopedTypeVariables",
+              "-XTupleSections",
+              "/tmp/nix-shell.4HkLbc/flagship-tools-real-hciibp8_/src-alex-3.5.4.0/alex-3.5.4.0/src/Main.hs",
+              "-o",
+              "/tmp/nix-shell.4HkLbc/flagship-tools-real-hciibp8_/work-alex-stock/alex"
+            ],
+            "exit_code": 0,
+            "timed_out": false,
+            "wall_seconds": 38.491
+          },
+          "build_stderr_tail": "",
+          "compiler": {
+            "path": "/nix/store/cl4yyabnr48mw07ysydiq00lm7605sjk-ghc-9.14.1/bin/ghc",
+            "version": "The Glorious Glasgow Haskell Compilation System, version 9.14.1"
+          },
+          "note": "Real upstream alex built from sdist with stock compiler; upstream tests/Makefile ran end to end (generate -> stock-ghc -> execute).",
+          "status": "BUILT",
+          "tests": {
+            "cases": [
+              {
+                "exit_code": 0,
+                "name": "basic_typeclass.g.bin",
+                "stderr_tail": "",
+                "stdout_bytes": 0,
+                "stdout_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+                "timed_out": false
+              },
+              {
+                "exit_code": 0,
+                "name": "basic_typeclass.i.bin",
+                "stderr_tail": "",
+                "stdout_bytes": 0,
+                "stdout_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+                "timed_out": false
+              },
+              {
+                "exit_code": 0,
+                "name": "basic_typeclass.n.bin",
+                "stderr_tail": "",
+                "stdout_bytes": 0,
+                "stdout_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+                "timed_out": false
+              },
+              {
+                "exit_code": 0,
+                "name": "basic_typeclass_bytestring.g.bin",
+                "stderr_tail": "",
+                "stdout_bytes": 0,
+                "stdout_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+                "timed_out": false
+              },
+              {
+                "exit_code": 0,
+                "name": "basic_typeclass_bytestring.i.bin",
+                "stderr_tail": "",
+                "stdout_bytes": 0,
+                "stdout_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+                "timed_out": false
+              },
+              {
+                "exit_code": 0,
+                "name": "basic_typeclass_bytestring.n.bin",
+                "stderr_tail": "",
+                "stdout_bytes": 0,
+                "stdout_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+                "timed_out": false
+              },
+              {
+                "exit_code": 0,
+                "name": "default_typeclass.g.bin",
+                "stderr_tail": "",
+                "stdout_bytes": 0,
+                "stdout_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+                "timed_out": false
+              },
+              {
+                "exit_code": 0,
+                "name": "default_typeclass.i.bin",
+                "stderr_tail": "",
+                "stdout_bytes": 0,
+                "stdout_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+                "timed_out": false
+              },
+              {
+                "exit_code": 0,
+                "name": "default_typeclass.n.bin",
+                "stderr_tail": "",
+                "stdout_bytes": 0,
+                "stdout_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+                "timed_out": false
+              },
+              {
+                "exit_code": 0,
+                "name": "gscan_typeclass.g.bin",
+                "stderr_tail": "",
+                "stdout_bytes": 0,
+                "stdout_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+                "timed_out": false
+              },
+              {
+                "exit_code": 0,
+                "name": "gscan_typeclass.i.bin",
+                "stderr_tail": "",
+                "stdout_bytes": 0,
+                "stdout_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+                "timed_out": false
+              },
+              {
+                "exit_code": 0,
+                "name": "gscan_typeclass.n.bin",
+                "stderr_tail": "",
+                "stdout_bytes": 0,
+                "stdout_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+                "timed_out": false
+              },
+              {
+                "exit_code": 0,
+                "name": "issue_119.g.bin",
+                "stderr_tail": "",
+                "stdout_bytes": 0,
+                "stdout_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+                "timed_out": false
+              },
+              {
+                "exit_code": 0,
+                "name": "issue_119.i.bin",
+                "stderr_tail": "",
+                "stdout_bytes": 0,
+                "stdout_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+                "timed_out": false
+              },
+              {
+                "exit_code": 0,
+                "name": "issue_119.n.bin",
+                "stderr_tail": "",
+                "stdout_bytes": 0,
+                "stdout_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+                "timed_out": false
+              },
+              {
+                "exit_code": 0,
+                "name": "issue_141.g.bin",
+                "stderr_tail": "",
+                "stdout_bytes": 0,
+                "stdout_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+                "timed_out": false
+              },
+              {
+                "exit_code": 0,
+                "name": "issue_141.i.bin",
+                "stderr_tail": "",
+                "stdout_bytes": 0,
+                "stdout_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+                "timed_out": false
+              },
+              {
+                "exit_code": 0,
+                "name": "issue_141.n.bin",
+                "stderr_tail": "",
+                "stdout_bytes": 0,
+                "stdout_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+                "timed_out": false
+              },
+              {
+                "exit_code": 0,
+                "name": "issue_197.g.bin",
+                "stderr_tail": "",
+                "stdout_bytes": 0,
+                "stdout_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+                "timed_out": false
+              },
+              {
+                "exit_code": 0,
+                "name": "issue_197.i.bin",
+                "stderr_tail": "",
+                "stdout_bytes": 0,
+                "stdout_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+                "timed_out": false
+              },
+              {
+                "exit_code": 0,
+                "name": "issue_197.n.bin",
+                "stderr_tail": "",
+                "stdout_bytes": 0,
+                "stdout_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+                "timed_out": false
+              },
+              {
+                "exit_code": 0,
+                "name": "issue_262.g.bin",
+                "stderr_tail": "",
+                "stdout_bytes": 0,
+                "stdout_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+                "timed_out": false
+              },
+              {
+                "exit_code": 0,
+                "name": "issue_262.i.bin",
+                "stderr_tail": "",
+                "stdout_bytes": 0,
+                "stdout_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+                "timed_out": false
+              },
+              {
+                "exit_code": 0,
+                "name": "issue_262.n.bin",
+                "stderr_tail": "",
+                "stdout_bytes": 0,
+                "stdout_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+                "timed_out": false
+              },
+              {
+                "exit_code": 0,
+                "name": "issue_269_part1.g.bin",
+                "stderr_tail": "",
+                "stdout_bytes": 0,
+                "stdout_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+                "timed_out": false
+              },
+              {
+                "exit_code": 0,
+                "name": "issue_269_part1.i.bin",
+                "stderr_tail": "",
+                "stdout_bytes": 0,
+                "stdout_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+                "timed_out": false
+              },
+              {
+                "exit_code": 0,
+                "name": "issue_269_part1.n.bin",
+                "stderr_tail": "",
+                "stdout_bytes": 0,
+                "stdout_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+                "timed_out": false
+              },
+              {
+                "exit_code": 0,
+                "name": "issue_269_part2.g.bin",
+                "stderr_tail": "",
+                "stdout_bytes": 0,
+                "stdout_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+                "timed_out": false
+              },
+              {
+                "exit_code": 0,
+                "name": "issue_269_part2.i.bin",
+                "stderr_tail": "",
+                "stdout_bytes": 0,
+                "stdout_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+                "timed_out": false
+              },
+              {
+                "exit_code": 0,
+                "name": "issue_269_part2.n.bin",
+                "stderr_tail": "",
+                "stdout_bytes": 0,
+                "stdout_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+                "timed_out": false
+              },
+              {
+                "exit_code": 0,
+                "name": "issue_71.g.bin",
+                "stderr_tail": "",
+                "stdout_bytes": 0,
+                "stdout_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+                "timed_out": false
+              },
+              {
+                "exit_code": 0,
+                "name": "issue_71.i.bin",
+                "stderr_tail": "",
+                "stdout_bytes": 0,
+                "stdout_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+                "timed_out": false
+              },
+              {
+                "exit_code": 0,
+                "name": "issue_71.n.bin",
+                "stderr_tail": "",
+                "stdout_bytes": 0,
+                "stdout_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+                "timed_out": false
+              },
+              {
+                "exit_code": 0,
+                "name": "monadUserState_typeclass.g.bin",
+                "stderr_tail": "",
+                "stdout_bytes": 0,
+                "stdout_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+                "timed_out": false
+              },
+              {
+                "exit_code": 0,
+                "name": "monadUserState_typeclass.i.bin",
+                "stderr_tail": "",
+                "stdout_bytes": 0,
+                "stdout_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+                "timed_out": false
+              },
+              {
+                "exit_code": 0,
+                "name": "monadUserState_typeclass.n.bin",
+                "stderr_tail": "",
+                "stdout_bytes": 0,
+                "stdout_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+                "timed_out": false
+              },
+              {
+                "exit_code": 0,
+                "name": "monadUserState_typeclass_bytestring.g.bin",
+                "stderr_tail": "",
+                "stdout_bytes": 0,
+                "stdout_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+                "timed_out": false
+              },
+              {
+                "exit_code": 0,
+                "name": "monadUserState_typeclass_bytestring.i.bin",
+                "stderr_tail": "",
+                "stdout_bytes": 0,
+                "stdout_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+                "timed_out": false
+              },
+              {
+                "exit_code": 0,
+                "name": "monadUserState_typeclass_bytestring.n.bin",
+                "stderr_tail": "",
+                "stdout_bytes": 0,
+                "stdout_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+                "timed_out": false
+              },
+              {
+                "exit_code": 0,
+                "name": "monad_typeclass.g.bin",
+                "stderr_tail": "",
+                "stdout_bytes": 0,
+                "stdout_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+                "timed_out": false
+              },
+              {
+                "exit_code": 0,
+                "name": "monad_typeclass.i.bin",
+                "stderr_tail": "",
+                "stdout_bytes": 0,
+                "stdout_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+                "timed_out": false
+              },
+              {
+                "exit_code": 0,
+                "name": "monad_typeclass.n.bin",
+                "stderr_tail": "",
+                "stdout_bytes": 0,
+                "stdout_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+                "timed_out": false
+              },
+              {
+                "exit_code": 0,
+                "name": "monad_typeclass_bytestring.g.bin",
+                "stderr_tail": "",
+                "stdout_bytes": 0,
+                "stdout_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+                "timed_out": false
+              },
+              {
+                "exit_code": 0,
+                "name": "monad_typeclass_bytestring.i.bin",
+                "stderr_tail": "",
+                "stdout_bytes": 0,
+                "stdout_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+                "timed_out": false
+              },
+              {
+                "exit_code": 0,
+                "name": "monad_typeclass_bytestring.n.bin",
+                "stderr_tail": "",
+                "stdout_bytes": 0,
+                "stdout_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+                "timed_out": false
+              },
+              {
+                "exit_code": 0,
+                "name": "monadic_expr.g.bin",
+                "stderr_tail": "",
+                "stdout_bytes": 0,
+                "stdout_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+                "timed_out": false
+              },
+              {
+                "exit_code": 0,
+                "name": "monadic_expr.i.bin",
+                "stderr_tail": "",
+                "stdout_bytes": 0,
+                "stdout_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+                "timed_out": false
+              },
+              {
+                "exit_code": 0,
+                "name": "monadic_expr.n.bin",
+                "stderr_tail": "",
+                "stdout_bytes": 0,
+                "stdout_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+                "timed_out": false
+              },
+              {
+                "exit_code": 0,
+                "name": "null.g.bin",
+                "stderr_tail": "",
+                "stdout_bytes": 0,
+                "stdout_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+                "timed_out": false
+              },
+              {
+                "exit_code": 0,
+                "name": "null.i.bin",
+                "stderr_tail": "",
+                "stdout_bytes": 0,
+                "stdout_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+                "timed_out": false
+              },
+              {
+                "exit_code": 0,
+                "name": "null.n.bin",
+                "stderr_tail": "",
+                "stdout_bytes": 0,
+                "stdout_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+                "timed_out": false
+              },
+              {
+                "exit_code": 0,
+                "name": "posn_typeclass.g.bin",
+                "stderr_tail": "",
+                "stdout_bytes": 0,
+                "stdout_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+                "timed_out": false
+              },
+              {
+                "exit_code": 0,
+                "name": "posn_typeclass.i.bin",
+                "stderr_tail": "",
+                "stdout_bytes": 0,
+                "stdout_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+                "timed_out": false
+              },
+              {
+                "exit_code": 0,
+                "name": "posn_typeclass.n.bin",
+                "stderr_tail": "",
+                "stdout_bytes": 0,
+                "stdout_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+                "timed_out": false
+              },
+              {
+                "exit_code": 0,
+                "name": "posn_typeclass_bytestring.g.bin",
+                "stderr_tail": "",
+                "stdout_bytes": 0,
+                "stdout_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+                "timed_out": false
+              },
+              {
+                "exit_code": 0,
+                "name": "posn_typeclass_bytestring.i.bin",
+                "stderr_tail": "",
+                "stdout_bytes": 0,
+                "stdout_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+                "timed_out": false
+              },
+              {
+                "exit_code": 0,
+                "name": "posn_typeclass_bytestring.n.bin",
+                "stderr_tail": "",
+                "stdout_bytes": 0,
+                "stdout_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+                "timed_out": false
+              },
+              {
+                "exit_code": 0,
+                "name": "posn_typeclass_strict_text.g.bin",
+                "stderr_tail": "",
+                "stdout_bytes": 0,
+                "stdout_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+                "timed_out": false
+              },
+              {
+                "exit_code": 0,
+                "name": "posn_typeclass_strict_text.i.bin",
+                "stderr_tail": "",
+                "stdout_bytes": 0,
+                "stdout_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+                "timed_out": false
+              },
+              {
+                "exit_code": 0,
+                "name": "posn_typeclass_strict_text.n.bin",
+                "stderr_tail": "",
+                "stdout_bytes": 0,
+                "stdout_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+                "timed_out": false
+              },
+              {
+                "exit_code": 0,
+                "name": "simple.g.bin",
+                "stderr_tail": "",
+                "stdout_bytes": 0,
+                "stdout_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+                "timed_out": false
+              },
+              {
+                "exit_code": 0,
+                "name": "simple.i.bin",
+                "stderr_tail": "",
+                "stdout_bytes": 0,
+                "stdout_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+                "timed_out": false
+              },
+              {
+                "exit_code": 0,
+                "name": "simple.n.bin",
+                "stderr_tail": "",
+                "stdout_bytes": 0,
+                "stdout_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+                "timed_out": false
+              },
+              {
+                "exit_code": 0,
+                "name": "strict_text_typeclass.g.bin",
+                "stderr_tail": "",
+                "stdout_bytes": 0,
+                "stdout_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+                "timed_out": false
+              },
+              {
+                "exit_code": 0,
+                "name": "strict_text_typeclass.i.bin",
+                "stderr_tail": "",
+                "stdout_bytes": 0,
+                "stdout_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+                "timed_out": false
+              },
+              {
+                "exit_code": 0,
+                "name": "strict_text_typeclass.n.bin",
+                "stderr_tail": "",
+                "stdout_bytes": 0,
+                "stdout_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+                "timed_out": false
+              },
+              {
+                "exit_code": 0,
+                "name": "strict_typeclass.g.bin",
+                "stderr_tail": "",
+                "stdout_bytes": 0,
+                "stdout_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+                "timed_out": false
+              },
+              {
+                "exit_code": 0,
+                "name": "strict_typeclass.i.bin",
+                "stderr_tail": "",
+                "stdout_bytes": 0,
+                "stdout_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+                "timed_out": false
+              },
+              {
+                "exit_code": 0,
+                "name": "strict_typeclass.n.bin",
+                "stderr_tail": "",
+                "stdout_bytes": 0,
+                "stdout_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+                "timed_out": false
+              },
+              {
+                "exit_code": 0,
+                "name": "tokens.g.bin",
+                "stderr_tail": "",
+                "stdout_bytes": 0,
+                "stdout_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+                "timed_out": false
+              },
+              {
+                "exit_code": 0,
+                "name": "tokens.i.bin",
+                "stderr_tail": "",
+                "stdout_bytes": 0,
+                "stdout_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+                "timed_out": false
+              },
+              {
+                "exit_code": 0,
+                "name": "tokens.n.bin",
+                "stderr_tail": "",
+                "stdout_bytes": 0,
+                "stdout_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+                "timed_out": false
+              },
+              {
+                "exit_code": 0,
+                "name": "tokens_bytestring.g.bin",
+                "stderr_tail": "",
+                "stdout_bytes": 0,
+                "stdout_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+                "timed_out": false
+              },
+              {
+                "exit_code": 0,
+                "name": "tokens_bytestring.i.bin",
+                "stderr_tail": "",
+                "stdout_bytes": 0,
+                "stdout_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+                "timed_out": false
+              },
+              {
+                "exit_code": 0,
+                "name": "tokens_bytestring.n.bin",
+                "stderr_tail": "",
+                "stdout_bytes": 0,
+                "stdout_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+                "timed_out": false
+              },
+              {
+                "exit_code": 0,
+                "name": "tokens_bytestring_unicode.g.bin",
+                "stderr_tail": "",
+                "stdout_bytes": 0,
+                "stdout_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+                "timed_out": false
+              },
+              {
+                "exit_code": 0,
+                "name": "tokens_bytestring_unicode.i.bin",
+                "stderr_tail": "",
+                "stdout_bytes": 0,
+                "stdout_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+                "timed_out": false
+              },
+              {
+                "exit_code": 0,
+                "name": "tokens_bytestring_unicode.n.bin",
+                "stderr_tail": "",
+                "stdout_bytes": 0,
+                "stdout_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+                "timed_out": false
+              },
+              {
+                "exit_code": 0,
+                "name": "tokens_gscan.g.bin",
+                "stderr_tail": "",
+                "stdout_bytes": 0,
+                "stdout_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+                "timed_out": false
+              },
+              {
+                "exit_code": 0,
+                "name": "tokens_gscan.i.bin",
+                "stderr_tail": "",
+                "stdout_bytes": 0,
+                "stdout_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+                "timed_out": false
+              },
+              {
+                "exit_code": 0,
+                "name": "tokens_gscan.n.bin",
+                "stderr_tail": "",
+                "stdout_bytes": 0,
+                "stdout_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+                "timed_out": false
+              },
+              {
+                "exit_code": 0,
+                "name": "tokens_monadUserState_bytestring.g.bin",
+                "stderr_tail": "",
+                "stdout_bytes": 0,
+                "stdout_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+                "timed_out": false
+              },
+              {
+                "exit_code": 0,
+                "name": "tokens_monadUserState_bytestring.i.bin",
+                "stderr_tail": "",
+                "stdout_bytes": 0,
+                "stdout_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+                "timed_out": false
+              },
+              {
+                "exit_code": 0,
+                "name": "tokens_monadUserState_bytestring.n.bin",
+                "stderr_tail": "",
+                "stdout_bytes": 0,
+                "stdout_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+                "timed_out": false
+              },
+              {
+                "exit_code": 0,
+                "name": "tokens_monadUserState_strict_text.g.bin",
+                "stderr_tail": "",
+                "stdout_bytes": 0,
+                "stdout_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+                "timed_out": false
+              },
+              {
+                "exit_code": 0,
+                "name": "tokens_monadUserState_strict_text.i.bin",
+                "stderr_tail": "",
+                "stdout_bytes": 0,
+                "stdout_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+                "timed_out": false
+              },
+              {
+                "exit_code": 0,
+                "name": "tokens_monadUserState_strict_text.n.bin",
+                "stderr_tail": "",
+                "stdout_bytes": 0,
+                "stdout_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+                "timed_out": false
+              },
+              {
+                "exit_code": 0,
+                "name": "tokens_monad_bytestring.g.bin",
+                "stderr_tail": "",
+                "stdout_bytes": 0,
+                "stdout_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+                "timed_out": false
+              },
+              {
+                "exit_code": 0,
+                "name": "tokens_monad_bytestring.i.bin",
+                "stderr_tail": "",
+                "stdout_bytes": 0,
+                "stdout_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+                "timed_out": false
+              },
+              {
+                "exit_code": 0,
+                "name": "tokens_monad_bytestring.n.bin",
+                "stderr_tail": "",
+                "stdout_bytes": 0,
+                "stdout_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+                "timed_out": false
+              },
+              {
+                "exit_code": 0,
+                "name": "tokens_posn.g.bin",
+                "stderr_tail": "",
+                "stdout_bytes": 0,
+                "stdout_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+                "timed_out": false
+              },
+              {
+                "exit_code": 0,
+                "name": "tokens_posn.i.bin",
+                "stderr_tail": "",
+                "stdout_bytes": 0,
+                "stdout_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+                "timed_out": false
+              },
+              {
+                "exit_code": 0,
+                "name": "tokens_posn.n.bin",
+                "stderr_tail": "",
+                "stdout_bytes": 0,
+                "stdout_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+                "timed_out": false
+              },
+              {
+                "exit_code": 0,
+                "name": "tokens_posn_bytestring.g.bin",
+                "stderr_tail": "",
+                "stdout_bytes": 0,
+                "stdout_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+                "timed_out": false
+              },
+              {
+                "exit_code": 0,
+                "name": "tokens_posn_bytestring.i.bin",
+                "stderr_tail": "",
+                "stdout_bytes": 0,
+                "stdout_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+                "timed_out": false
+              },
+              {
+                "exit_code": 0,
+                "name": "tokens_posn_bytestring.n.bin",
+                "stderr_tail": "",
+                "stdout_bytes": 0,
+                "stdout_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+                "timed_out": false
+              },
+              {
+                "exit_code": 0,
+                "name": "tokens_scan_user.g.bin",
+                "stderr_tail": "",
+                "stdout_bytes": 0,
+                "stdout_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+                "timed_out": false
+              },
+              {
+                "exit_code": 0,
+                "name": "tokens_scan_user.i.bin",
+                "stderr_tail": "",
+                "stdout_bytes": 0,
+                "stdout_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+                "timed_out": false
+              },
+              {
+                "exit_code": 0,
+                "name": "tokens_scan_user.n.bin",
+                "stderr_tail": "",
+                "stdout_bytes": 0,
+                "stdout_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+                "timed_out": false
+              },
+              {
+                "exit_code": 0,
+                "name": "tokens_strict_bytestring.g.bin",
+                "stderr_tail": "",
+                "stdout_bytes": 0,
+                "stdout_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+                "timed_out": false
+              },
+              {
+                "exit_code": 0,
+                "name": "tokens_strict_bytestring.i.bin",
+                "stderr_tail": "",
+                "stdout_bytes": 0,
+                "stdout_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+                "timed_out": false
+              },
+              {
+                "exit_code": 0,
+                "name": "tokens_strict_bytestring.n.bin",
+                "stderr_tail": "",
+                "stdout_bytes": 0,
+                "stdout_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+                "timed_out": false
+              },
+              {
+                "exit_code": 0,
+                "name": "unicode.g.bin",
+                "stderr_tail": "",
+                "stdout_bytes": 0,
+                "stdout_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+                "timed_out": false
+              },
+              {
+                "exit_code": 0,
+                "name": "unicode.i.bin",
+                "stderr_tail": "",
+                "stdout_bytes": 0,
+                "stdout_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+                "timed_out": false
+              },
+              {
+                "exit_code": 0,
+                "name": "unicode.n.bin",
+                "stderr_tail": "",
+                "stdout_bytes": 0,
+                "stdout_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+                "timed_out": false
+              }
+            ],
+            "failed": 0,
+            "make": {
+              "command": [
+                "/nix/store/4y3f94ni19371cldnlykkz7ifw8i0hv3-gnumake-4.4.1/bin/make",
+                "-C",
+                "tests",
+                "-j10",
+                "tests"
+              ],
+              "exit_code": 0,
+              "timed_out": false,
+              "wall_seconds": 336.415
+            },
+            "make_clean": {
+              "command": [
+                "/nix/store/4y3f94ni19371cldnlykkz7ifw8i0hv3-gnumake-4.4.1/bin/make",
+                "-C",
+                "tests",
+                "clean"
+              ],
+              "exit_code": 0,
+              "timed_out": false,
+              "wall_seconds": 0.259
+            },
+            "make_stderr_tail": "Warning: issue_71.x:29:14: Regular expression [..]* matches the empty string.\nWarning: issue_71.x:29:14: Regular expression [..]* matches the empty string.\nWarning: issue_71.x:29:14: Regular expression [..]* matches the empty string.\nWarning: issue_262.x:17:39: Regular expression [..]* matches the empty string.\nWarning: issue_262.x:17:39: Regular expression [..]* matches the empty string.\nWarning: issue_262.x:17:39: Regular expression [..]* matches the empty string.\n",
+            "passed": 105,
+            "suite": "upstream-cabal-tests",
+            "total": 105
+          }
+        },
+        "stock-stable-ghc": {
+          "binary": {
+            "ephemeral_scratch": true,
+            "paths_module": "generated-harness (cabal-equivalent version+datadir only; upstream sources untouched)",
+            "sha256": "204ff32333aa8f19b36ce5a9b1ae4178dd30d2f968ab3d811b9a000d82b4b1f6",
+            "stdlib_deps": [
+              "base >= 4.9",
+              "array",
+              "containers",
+              "directory"
+            ],
+            "system_libs": [
+              "/nix/store/x66vl94b37qshkwsbcwsa6izzl36467a-libiconv-115.100.1/lib/libiconv.2.dylib (compatibility version 7.0.0, current version 7.0.0)",
+              "/usr/lib/libSystem.B.dylib (compatibility version 1.0.0, current version 1345.100.2)"
+            ],
+            "system_libs_inspector": "/usr/bin/otool"
+          },
+          "build": {
+            "command": [
+              "/nix/store/yvg3dxx4hl7dn6r0m4vxzvgdw80zngyi-ghc-jvm-native-oracle-9.14/bin/ghc",
+              "--make",
+              "-O1",
+              "-rtsopts",
+              "-i/tmp/nix-shell.4HkLbc/flagship-tools-real-hciibp8_/src-alex-3.5.4.0/alex-3.5.4.0/src",
+              "-i/tmp/nix-shell.4HkLbc/flagship-tools-real-hciibp8_/work-alex-stock-stable-ghc/autogen",
+              "-XHaskell2010",
+              "-XDeriveFunctor",
+              "-XPatternSynonyms",
+              "-XScopedTypeVariables",
+              "-XTupleSections",
+              "/tmp/nix-shell.4HkLbc/flagship-tools-real-hciibp8_/src-alex-3.5.4.0/alex-3.5.4.0/src/Main.hs",
+              "-o",
+              "/tmp/nix-shell.4HkLbc/flagship-tools-real-hciibp8_/work-alex-stock-stable-ghc/alex"
+            ],
+            "exit_code": 0,
+            "timed_out": false,
+            "wall_seconds": 160.813
+          },
+          "build_stderr_tail": "",
+          "compiler": {
+            "path": "/nix/store/yvg3dxx4hl7dn6r0m4vxzvgdw80zngyi-ghc-jvm-native-oracle-9.14/bin/ghc",
+            "version": "The Glorious Glasgow Haskell Compilation System, version 9.14 (Stable Haskell Edition)"
+          },
+          "note": "Real upstream alex built from sdist with stock-stable-ghc compiler; upstream tests/Makefile ran end to end (generate -> stock-stable-ghc-ghc -> execute).",
+          "status": "BUILT",
+          "tests": {
+            "cases": [
+              {
+                "exit_code": 0,
+                "name": "basic_typeclass.g.bin",
+                "stderr_tail": "",
+                "stdout_bytes": 0,
+                "stdout_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+                "timed_out": false
+              },
+              {
+                "exit_code": 0,
+                "name": "basic_typeclass.i.bin",
+                "stderr_tail": "",
+                "stdout_bytes": 0,
+                "stdout_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+                "timed_out": false
+              },
+              {
+                "exit_code": 0,
+                "name": "basic_typeclass.n.bin",
+                "stderr_tail": "",
+                "stdout_bytes": 0,
+                "stdout_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+                "timed_out": false
+              },
+              {
+                "exit_code": 0,
+                "name": "basic_typeclass_bytestring.g.bin",
+                "stderr_tail": "",
+                "stdout_bytes": 0,
+                "stdout_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+                "timed_out": false
+              },
+              {
+                "exit_code": 0,
+                "name": "basic_typeclass_bytestring.i.bin",
+                "stderr_tail": "",
+                "stdout_bytes": 0,
+                "stdout_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+                "timed_out": false
+              },
+              {
+                "exit_code": 0,
+                "name": "basic_typeclass_bytestring.n.bin",
+                "stderr_tail": "",
+                "stdout_bytes": 0,
+                "stdout_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+                "timed_out": false
+              },
+              {
+                "exit_code": 0,
+                "name": "default_typeclass.g.bin",
+                "stderr_tail": "",
+                "stdout_bytes": 0,
+                "stdout_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+                "timed_out": false
+              },
+              {
+                "exit_code": 0,
+                "name": "default_typeclass.i.bin",
+                "stderr_tail": "",
+                "stdout_bytes": 0,
+                "stdout_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+                "timed_out": false
+              },
+              {
+                "exit_code": 0,
+                "name": "default_typeclass.n.bin",
+                "stderr_tail": "",
+                "stdout_bytes": 0,
+                "stdout_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+                "timed_out": false
+              },
+              {
+                "exit_code": 0,
+                "name": "gscan_typeclass.g.bin",
+                "stderr_tail": "",
+                "stdout_bytes": 0,
+                "stdout_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+                "timed_out": false
+              },
+              {
+                "exit_code": 0,
+                "name": "gscan_typeclass.i.bin",
+                "stderr_tail": "",
+                "stdout_bytes": 0,
+                "stdout_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+                "timed_out": false
+              },
+              {
+                "exit_code": 0,
+                "name": "gscan_typeclass.n.bin",
+                "stderr_tail": "",
+                "stdout_bytes": 0,
+                "stdout_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+                "timed_out": false
+              },
+              {
+                "exit_code": 0,
+                "name": "issue_119.g.bin",
+                "stderr_tail": "",
+                "stdout_bytes": 0,
+                "stdout_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+                "timed_out": false
+              },
+              {
+                "exit_code": 0,
+                "name": "issue_119.i.bin",
+                "stderr_tail": "",
+                "stdout_bytes": 0,
+                "stdout_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+                "timed_out": false
+              },
+              {
+                "exit_code": 0,
+                "name": "issue_119.n.bin",
+                "stderr_tail": "",
+                "stdout_bytes": 0,
+                "stdout_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+                "timed_out": false
+              },
+              {
+                "exit_code": 0,
+                "name": "issue_141.g.bin",
+                "stderr_tail": "",
+                "stdout_bytes": 0,
+                "stdout_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+                "timed_out": false
+              },
+              {
+                "exit_code": 0,
+                "name": "issue_141.i.bin",
+                "stderr_tail": "",
+                "stdout_bytes": 0,
+                "stdout_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+                "timed_out": false
+              },
+              {
+                "exit_code": 0,
+                "name": "issue_141.n.bin",
+                "stderr_tail": "",
+                "stdout_bytes": 0,
+                "stdout_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+                "timed_out": false
+              },
+              {
+                "exit_code": 0,
+                "name": "issue_197.g.bin",
+                "stderr_tail": "",
+                "stdout_bytes": 0,
+                "stdout_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+                "timed_out": false
+              },
+              {
+                "exit_code": 0,
+                "name": "issue_197.i.bin",
+                "stderr_tail": "",
+                "stdout_bytes": 0,
+                "stdout_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+                "timed_out": false
+              },
+              {
+                "exit_code": 0,
+                "name": "issue_197.n.bin",
+                "stderr_tail": "",
+                "stdout_bytes": 0,
+                "stdout_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+                "timed_out": false
+              },
+              {
+                "exit_code": 0,
+                "name": "issue_262.g.bin",
+                "stderr_tail": "",
+                "stdout_bytes": 0,
+                "stdout_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+                "timed_out": false
+              },
+              {
+                "exit_code": 0,
+                "name": "issue_262.i.bin",
+                "stderr_tail": "",
+                "stdout_bytes": 0,
+                "stdout_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+                "timed_out": false
+              },
+              {
+                "exit_code": 0,
+                "name": "issue_262.n.bin",
+                "stderr_tail": "",
+                "stdout_bytes": 0,
+                "stdout_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+                "timed_out": false
+              },
+              {
+                "exit_code": 0,
+                "name": "issue_269_part1.g.bin",
+                "stderr_tail": "",
+                "stdout_bytes": 0,
+                "stdout_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+                "timed_out": false
+              },
+              {
+                "exit_code": 0,
+                "name": "issue_269_part1.i.bin",
+                "stderr_tail": "",
+                "stdout_bytes": 0,
+                "stdout_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+                "timed_out": false
+              },
+              {
+                "exit_code": 0,
+                "name": "issue_269_part1.n.bin",
+                "stderr_tail": "",
+                "stdout_bytes": 0,
+                "stdout_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+                "timed_out": false
+              },
+              {
+                "exit_code": 0,
+                "name": "issue_269_part2.g.bin",
+                "stderr_tail": "",
+                "stdout_bytes": 0,
+                "stdout_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+                "timed_out": false
+              },
+              {
+                "exit_code": 0,
+                "name": "issue_269_part2.i.bin",
+                "stderr_tail": "",
+                "stdout_bytes": 0,
+                "stdout_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+                "timed_out": false
+              },
+              {
+                "exit_code": 0,
+                "name": "issue_269_part2.n.bin",
+                "stderr_tail": "",
+                "stdout_bytes": 0,
+                "stdout_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+                "timed_out": false
+              },
+              {
+                "exit_code": 0,
+                "name": "issue_71.g.bin",
+                "stderr_tail": "",
+                "stdout_bytes": 0,
+                "stdout_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+                "timed_out": false
+              },
+              {
+                "exit_code": 0,
+                "name": "issue_71.i.bin",
+                "stderr_tail": "",
+                "stdout_bytes": 0,
+                "stdout_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+                "timed_out": false
+              },
+              {
+                "exit_code": 0,
+                "name": "issue_71.n.bin",
+                "stderr_tail": "",
+                "stdout_bytes": 0,
+                "stdout_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+                "timed_out": false
+              },
+              {
+                "exit_code": 0,
+                "name": "monadUserState_typeclass.g.bin",
+                "stderr_tail": "",
+                "stdout_bytes": 0,
+                "stdout_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+                "timed_out": false
+              },
+              {
+                "exit_code": 0,
+                "name": "monadUserState_typeclass.i.bin",
+                "stderr_tail": "",
+                "stdout_bytes": 0,
+                "stdout_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+                "timed_out": false
+              },
+              {
+                "exit_code": 0,
+                "name": "monadUserState_typeclass.n.bin",
+                "stderr_tail": "",
+                "stdout_bytes": 0,
+                "stdout_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+                "timed_out": false
+              },
+              {
+                "exit_code": 0,
+                "name": "monadUserState_typeclass_bytestring.g.bin",
+                "stderr_tail": "",
+                "stdout_bytes": 0,
+                "stdout_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+                "timed_out": false
+              },
+              {
+                "exit_code": 0,
+                "name": "monadUserState_typeclass_bytestring.i.bin",
+                "stderr_tail": "",
+                "stdout_bytes": 0,
+                "stdout_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+                "timed_out": false
+              },
+              {
+                "exit_code": 0,
+                "name": "monadUserState_typeclass_bytestring.n.bin",
+                "stderr_tail": "",
+                "stdout_bytes": 0,
+                "stdout_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+                "timed_out": false
+              },
+              {
+                "exit_code": 0,
+                "name": "monad_typeclass.g.bin",
+                "stderr_tail": "",
+                "stdout_bytes": 0,
+                "stdout_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+                "timed_out": false
+              },
+              {
+                "exit_code": 0,
+                "name": "monad_typeclass.i.bin",
+                "stderr_tail": "",
+                "stdout_bytes": 0,
+                "stdout_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+                "timed_out": false
+              },
+              {
+                "exit_code": 0,
+                "name": "monad_typeclass.n.bin",
+                "stderr_tail": "",
+                "stdout_bytes": 0,
+                "stdout_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+                "timed_out": false
+              },
+              {
+                "exit_code": 0,
+                "name": "monad_typeclass_bytestring.g.bin",
+                "stderr_tail": "",
+                "stdout_bytes": 0,
+                "stdout_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+                "timed_out": false
+              },
+              {
+                "exit_code": 0,
+                "name": "monad_typeclass_bytestring.i.bin",
+                "stderr_tail": "",
+                "stdout_bytes": 0,
+                "stdout_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+                "timed_out": false
+              },
+              {
+                "exit_code": 0,
+                "name": "monad_typeclass_bytestring.n.bin",
+                "stderr_tail": "",
+                "stdout_bytes": 0,
+                "stdout_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+                "timed_out": false
+              },
+              {
+                "exit_code": 0,
+                "name": "monadic_expr.g.bin",
+                "stderr_tail": "",
+                "stdout_bytes": 0,
+                "stdout_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+                "timed_out": false
+              },
+              {
+                "exit_code": 0,
+                "name": "monadic_expr.i.bin",
+                "stderr_tail": "",
+                "stdout_bytes": 0,
+                "stdout_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+                "timed_out": false
+              },
+              {
+                "exit_code": 0,
+                "name": "monadic_expr.n.bin",
+                "stderr_tail": "",
+                "stdout_bytes": 0,
+                "stdout_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+                "timed_out": false
+              },
+              {
+                "exit_code": 0,
+                "name": "null.g.bin",
+                "stderr_tail": "",
+                "stdout_bytes": 0,
+                "stdout_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+                "timed_out": false
+              },
+              {
+                "exit_code": 0,
+                "name": "null.i.bin",
+                "stderr_tail": "",
+                "stdout_bytes": 0,
+                "stdout_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+                "timed_out": false
+              },
+              {
+                "exit_code": 0,
+                "name": "null.n.bin",
+                "stderr_tail": "",
+                "stdout_bytes": 0,
+                "stdout_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+                "timed_out": false
+              },
+              {
+                "exit_code": 0,
+                "name": "posn_typeclass.g.bin",
+                "stderr_tail": "",
+                "stdout_bytes": 0,
+                "stdout_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+                "timed_out": false
+              },
+              {
+                "exit_code": 0,
+                "name": "posn_typeclass.i.bin",
+                "stderr_tail": "",
+                "stdout_bytes": 0,
+                "stdout_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+                "timed_out": false
+              },
+              {
+                "exit_code": 0,
+                "name": "posn_typeclass.n.bin",
+                "stderr_tail": "",
+                "stdout_bytes": 0,
+                "stdout_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+                "timed_out": false
+              },
+              {
+                "exit_code": 0,
+                "name": "posn_typeclass_bytestring.g.bin",
+                "stderr_tail": "",
+                "stdout_bytes": 0,
+                "stdout_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+                "timed_out": false
+              },
+              {
+                "exit_code": 0,
+                "name": "posn_typeclass_bytestring.i.bin",
+                "stderr_tail": "",
+                "stdout_bytes": 0,
+                "stdout_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+                "timed_out": false
+              },
+              {
+                "exit_code": 0,
+                "name": "posn_typeclass_bytestring.n.bin",
+                "stderr_tail": "",
+                "stdout_bytes": 0,
+                "stdout_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+                "timed_out": false
+              },
+              {
+                "exit_code": 0,
+                "name": "posn_typeclass_strict_text.g.bin",
+                "stderr_tail": "",
+                "stdout_bytes": 0,
+                "stdout_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+                "timed_out": false
+              },
+              {
+                "exit_code": 0,
+                "name": "posn_typeclass_strict_text.i.bin",
+                "stderr_tail": "",
+                "stdout_bytes": 0,
+                "stdout_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+                "timed_out": false
+              },
+              {
+                "exit_code": 0,
+                "name": "posn_typeclass_strict_text.n.bin",
+                "stderr_tail": "",
+                "stdout_bytes": 0,
+                "stdout_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+                "timed_out": false
+              },
+              {
+                "exit_code": 0,
+                "name": "simple.g.bin",
+                "stderr_tail": "",
+                "stdout_bytes": 0,
+                "stdout_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+                "timed_out": false
+              },
+              {
+                "exit_code": 0,
+                "name": "simple.i.bin",
+                "stderr_tail": "",
+                "stdout_bytes": 0,
+                "stdout_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+                "timed_out": false
+              },
+              {
+                "exit_code": 0,
+                "name": "simple.n.bin",
+                "stderr_tail": "",
+                "stdout_bytes": 0,
+                "stdout_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+                "timed_out": false
+              },
+              {
+                "exit_code": 0,
+                "name": "strict_text_typeclass.g.bin",
+                "stderr_tail": "",
+                "stdout_bytes": 0,
+                "stdout_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+                "timed_out": false
+              },
+              {
+                "exit_code": 0,
+                "name": "strict_text_typeclass.i.bin",
+                "stderr_tail": "",
+                "stdout_bytes": 0,
+                "stdout_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+                "timed_out": false
+              },
+              {
+                "exit_code": 0,
+                "name": "strict_text_typeclass.n.bin",
+                "stderr_tail": "",
+                "stdout_bytes": 0,
+                "stdout_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+                "timed_out": false
+              },
+              {
+                "exit_code": 0,
+                "name": "strict_typeclass.g.bin",
+                "stderr_tail": "",
+                "stdout_bytes": 0,
+                "stdout_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+                "timed_out": false
+              },
+              {
+                "exit_code": 0,
+                "name": "strict_typeclass.i.bin",
+                "stderr_tail": "",
+                "stdout_bytes": 0,
+                "stdout_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+                "timed_out": false
+              },
+              {
+                "exit_code": 0,
+                "name": "strict_typeclass.n.bin",
+                "stderr_tail": "",
+                "stdout_bytes": 0,
+                "stdout_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+                "timed_out": false
+              },
+              {
+                "exit_code": 0,
+                "name": "tokens.g.bin",
+                "stderr_tail": "",
+                "stdout_bytes": 0,
+                "stdout_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+                "timed_out": false
+              },
+              {
+                "exit_code": 0,
+                "name": "tokens.i.bin",
+                "stderr_tail": "",
+                "stdout_bytes": 0,
+                "stdout_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+                "timed_out": false
+              },
+              {
+                "exit_code": 0,
+                "name": "tokens.n.bin",
+                "stderr_tail": "",
+                "stdout_bytes": 0,
+                "stdout_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+                "timed_out": false
+              },
+              {
+                "exit_code": 0,
+                "name": "tokens_bytestring.g.bin",
+                "stderr_tail": "",
+                "stdout_bytes": 0,
+                "stdout_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+                "timed_out": false
+              },
+              {
+                "exit_code": 0,
+                "name": "tokens_bytestring.i.bin",
+                "stderr_tail": "",
+                "stdout_bytes": 0,
+                "stdout_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+                "timed_out": false
+              },
+              {
+                "exit_code": 0,
+                "name": "tokens_bytestring.n.bin",
+                "stderr_tail": "",
+                "stdout_bytes": 0,
+                "stdout_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+                "timed_out": false
+              },
+              {
+                "exit_code": 0,
+                "name": "tokens_bytestring_unicode.g.bin",
+                "stderr_tail": "",
+                "stdout_bytes": 0,
+                "stdout_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+                "timed_out": false
+              },
+              {
+                "exit_code": 0,
+                "name": "tokens_bytestring_unicode.i.bin",
+                "stderr_tail": "",
+                "stdout_bytes": 0,
+                "stdout_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+                "timed_out": false
+              },
+              {
+                "exit_code": 0,
+                "name": "tokens_bytestring_unicode.n.bin",
+                "stderr_tail": "",
+                "stdout_bytes": 0,
+                "stdout_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+                "timed_out": false
+              },
+              {
+                "exit_code": 0,
+                "name": "tokens_gscan.g.bin",
+                "stderr_tail": "",
+                "stdout_bytes": 0,
+                "stdout_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+                "timed_out": false
+              },
+              {
+                "exit_code": 0,
+                "name": "tokens_gscan.i.bin",
+                "stderr_tail": "",
+                "stdout_bytes": 0,
+                "stdout_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+                "timed_out": false
+              },
+              {
+                "exit_code": 0,
+                "name": "tokens_gscan.n.bin",
+                "stderr_tail": "",
+                "stdout_bytes": 0,
+                "stdout_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+                "timed_out": false
+              },
+              {
+                "exit_code": 0,
+                "name": "tokens_monadUserState_bytestring.g.bin",
+                "stderr_tail": "",
+                "stdout_bytes": 0,
+                "stdout_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+                "timed_out": false
+              },
+              {
+                "exit_code": 0,
+                "name": "tokens_monadUserState_bytestring.i.bin",
+                "stderr_tail": "",
+                "stdout_bytes": 0,
+                "stdout_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+                "timed_out": false
+              },
+              {
+                "exit_code": 0,
+                "name": "tokens_monadUserState_bytestring.n.bin",
+                "stderr_tail": "",
+                "stdout_bytes": 0,
+                "stdout_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+                "timed_out": false
+              },
+              {
+                "exit_code": 0,
+                "name": "tokens_monadUserState_strict_text.g.bin",
+                "stderr_tail": "",
+                "stdout_bytes": 0,
+                "stdout_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+                "timed_out": false
+              },
+              {
+                "exit_code": 0,
+                "name": "tokens_monadUserState_strict_text.i.bin",
+                "stderr_tail": "",
+                "stdout_bytes": 0,
+                "stdout_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+                "timed_out": false
+              },
+              {
+                "exit_code": 0,
+                "name": "tokens_monadUserState_strict_text.n.bin",
+                "stderr_tail": "",
+                "stdout_bytes": 0,
+                "stdout_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+                "timed_out": false
+              },
+              {
+                "exit_code": 0,
+                "name": "tokens_monad_bytestring.g.bin",
+                "stderr_tail": "",
+                "stdout_bytes": 0,
+                "stdout_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+                "timed_out": false
+              },
+              {
+                "exit_code": 0,
+                "name": "tokens_monad_bytestring.i.bin",
+                "stderr_tail": "",
+                "stdout_bytes": 0,
+                "stdout_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+                "timed_out": false
+              },
+              {
+                "exit_code": 0,
+                "name": "tokens_monad_bytestring.n.bin",
+                "stderr_tail": "",
+                "stdout_bytes": 0,
+                "stdout_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+                "timed_out": false
+              },
+              {
+                "exit_code": 0,
+                "name": "tokens_posn.g.bin",
+                "stderr_tail": "",
+                "stdout_bytes": 0,
+                "stdout_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+                "timed_out": false
+              },
+              {
+                "exit_code": 0,
+                "name": "tokens_posn.i.bin",
+                "stderr_tail": "",
+                "stdout_bytes": 0,
+                "stdout_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+                "timed_out": false
+              },
+              {
+                "exit_code": 0,
+                "name": "tokens_posn.n.bin",
+                "stderr_tail": "",
+                "stdout_bytes": 0,
+                "stdout_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+                "timed_out": false
+              },
+              {
+                "exit_code": 0,
+                "name": "tokens_posn_bytestring.g.bin",
+                "stderr_tail": "",
+                "stdout_bytes": 0,
+                "stdout_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+                "timed_out": false
+              },
+              {
+                "exit_code": 0,
+                "name": "tokens_posn_bytestring.i.bin",
+                "stderr_tail": "",
+                "stdout_bytes": 0,
+                "stdout_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+                "timed_out": false
+              },
+              {
+                "exit_code": 0,
+                "name": "tokens_posn_bytestring.n.bin",
+                "stderr_tail": "",
+                "stdout_bytes": 0,
+                "stdout_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+                "timed_out": false
+              },
+              {
+                "exit_code": 0,
+                "name": "tokens_scan_user.g.bin",
+                "stderr_tail": "",
+                "stdout_bytes": 0,
+                "stdout_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+                "timed_out": false
+              },
+              {
+                "exit_code": 0,
+                "name": "tokens_scan_user.i.bin",
+                "stderr_tail": "",
+                "stdout_bytes": 0,
+                "stdout_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+                "timed_out": false
+              },
+              {
+                "exit_code": 0,
+                "name": "tokens_scan_user.n.bin",
+                "stderr_tail": "",
+                "stdout_bytes": 0,
+                "stdout_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+                "timed_out": false
+              },
+              {
+                "exit_code": 0,
+                "name": "tokens_strict_bytestring.g.bin",
+                "stderr_tail": "",
+                "stdout_bytes": 0,
+                "stdout_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+                "timed_out": false
+              },
+              {
+                "exit_code": 0,
+                "name": "tokens_strict_bytestring.i.bin",
+                "stderr_tail": "",
+                "stdout_bytes": 0,
+                "stdout_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+                "timed_out": false
+              },
+              {
+                "exit_code": 0,
+                "name": "tokens_strict_bytestring.n.bin",
+                "stderr_tail": "",
+                "stdout_bytes": 0,
+                "stdout_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+                "timed_out": false
+              },
+              {
+                "exit_code": 0,
+                "name": "unicode.g.bin",
+                "stderr_tail": "",
+                "stdout_bytes": 0,
+                "stdout_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+                "timed_out": false
+              },
+              {
+                "exit_code": 0,
+                "name": "unicode.i.bin",
+                "stderr_tail": "",
+                "stdout_bytes": 0,
+                "stdout_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+                "timed_out": false
+              },
+              {
+                "exit_code": 0,
+                "name": "unicode.n.bin",
+                "stderr_tail": "",
+                "stdout_bytes": 0,
+                "stdout_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+                "timed_out": false
+              }
+            ],
+            "failed": 0,
+            "make": {
+              "command": [
+                "/nix/store/4y3f94ni19371cldnlykkz7ifw8i0hv3-gnumake-4.4.1/bin/make",
+                "-C",
+                "tests",
+                "-j10",
+                "tests"
+              ],
+              "exit_code": 0,
+              "timed_out": false,
+              "wall_seconds": 309.211
+            },
+            "make_clean": {
+              "command": [
+                "/nix/store/4y3f94ni19371cldnlykkz7ifw8i0hv3-gnumake-4.4.1/bin/make",
+                "-C",
+                "tests",
+                "clean"
+              ],
+              "exit_code": 0,
+              "timed_out": false,
+              "wall_seconds": 38.482
+            },
+            "make_stderr_tail": "Warning: issue_71.x:29:14: Regular expression [..]* matches the empty string.\nWarning: issue_71.x:29:14: Regular expression [..]* matches the empty string.\nWarning: issue_71.x:29:14: Regular expression [..]* matches the empty string.\nWarning: issue_262.x:17:39: Regular expression [..]* matches the empty string.\nWarning: issue_262.x:17:39: Regular expression [..]* matches the empty string.\nWarning: issue_262.x:17:39: Regular expression [..]* matches the empty string.\n",
+            "passed": 105,
+            "suite": "upstream-cabal-tests",
+            "total": 105
+          }
+        },
+        "temurin-jar": {
+          "compiler": null,
+          "jvm_present": {
+            "java": "/usr/bin/java",
+            "version": "openjdk version \"25.0.3\" 2026-04-21 LTS"
+          },
+          "reason": "no JVM-hosted 9.14 compiler artifact in /nix/store; temurin-jar compilation not yet available",
+          "status": "BLOCKED_JVM_COMPILER",
+          "store_glob_hits": [],
+          "store_globs_attempted": [
+            "/nix/store/*ghc*jar*",
+            "/nix/store/*ghc-on-jvm*",
+            "/nix/store/*ghc-jvm-compiler*"
+          ]
+        }
+      },
+      "version": "3.5.4.0"
+    },
+    "happy": {
+      "cross_variant_stdout_match": true,
+      "kind": "real-upstream-build",
+      "name": "happy",
+      "package": "happy",
+      "source": {
+        "nix_sha256_base32": "0aky5m9r3420h88ghq0qf9ck09g8ysr1aqlgb531vlc2n050yfcy",
+        "provenance": "pinned-nix",
+        "sha256": "9e390f0ab082d11d46598f6215b2f6e8253059721860f81082409091532d7e2a",
+        "status": "VERIFIED",
+        "store_tarball": "/nix/store/0sbx2arx3zff7ji7lkg7b5zl56h2lfv3-ghc-hackage-offline-tarballs/happy-2.1.7.tar.gz",
+        "unpacked_top": "happy-2.1.7",
+        "url": "https://hackage.haskell.org/package/happy-2.1.7/happy-2.1.7.tar.gz"
+      },
+      "variants": {
+        "stock": {
+          "binary": {
+            "ephemeral_scratch": true,
+            "paths_module": "generated-harness (cabal-equivalent version+datadir only; upstream sources untouched)",
+            "sha256": "ff45efcb8a1b1f8d192bbe1df2fa1742705a9a7d112912ccdb28eb3279cdbc2a",
+            "stdlib_deps": [
+              "base >= 4.9",
+              "array",
+              "containers >= 0.4.2",
+              "mtl >= 2.2.1",
+              "happy-lib == 2.1.7"
+            ],
+            "system_libs": [
+              "/nix/store/x66vl94b37qshkwsbcwsa6izzl36467a-libiconv-115.100.1/lib/libiconv.2.dylib (compatibility version 7.0.0, current version 7.0.0)",
+              "/nix/store/xm36788bm9i0s7fd2x24ny6r215mf59p-gmp-with-cxx-6.3.0/lib/libgmp.10.dylib (compatibility version 16.0.0, current version 16.0.0)",
+              "/nix/store/yakc89h1xr3jzzrlffybpywh3qm0m0mc-libffi-40/lib/libffi.7.dylib (compatibility version 9.0.0, current version 9.0.0)",
+              "/usr/lib/libSystem.B.dylib (compatibility version 1.0.0, current version 1345.100.2)"
+            ],
+            "system_libs_inspector": "/usr/bin/otool"
+          },
+          "build": {
+            "command": [
+              "/nix/store/cl4yyabnr48mw07ysydiq00lm7605sjk-ghc-9.14.1/bin/ghc",
+              "--make",
+              "-O1",
+              "-rtsopts",
+              "-i/tmp/nix-shell.4HkLbc/flagship-tools-real-hciibp8_/src-happy-2.1.7/happy-2.1.7/app",
+              "-i/tmp/nix-shell.4HkLbc/flagship-tools-real-hciibp8_/src-happy-lib-2.1.7/happy-lib-2.1.7/grammar/src",
+              "-i/tmp/nix-shell.4HkLbc/flagship-tools-real-hciibp8_/src-happy-lib-2.1.7/happy-lib-2.1.7/frontend/src",
+              "-i/tmp/nix-shell.4HkLbc/flagship-tools-real-hciibp8_/src-happy-lib-2.1.7/happy-lib-2.1.7/tabular/src",
+              "-i/tmp/nix-shell.4HkLbc/flagship-tools-real-hciibp8_/src-happy-lib-2.1.7/happy-lib-2.1.7/backend-lalr/src",
+              "-i/tmp/nix-shell.4HkLbc/flagship-tools-real-hciibp8_/src-happy-lib-2.1.7/happy-lib-2.1.7/backend-glr/src",
+              "-i/tmp/nix-shell.4HkLbc/flagship-tools-real-hciibp8_/work-happy-stock/autogen",
+              "-XHaskell98",
+              "-XCPP",
+              "-XMagicHash",
+              "-XFlexibleContexts",
+              "-XNamedFieldPuns",
+              "-XPatternGuards",
+              "-Wall",
+              "-Wno-incomplete-uni-patterns",
+              "/tmp/nix-shell.4HkLbc/flagship-tools-real-hciibp8_/src-happy-2.1.7/happy-2.1.7/app/Main.lhs",
+              "-o",
+              "/tmp/nix-shell.4HkLbc/flagship-tools-real-hciibp8_/work-happy-stock/happy"
+            ],
+            "exit_code": 0,
+            "timed_out": false,
+            "wall_seconds": 146.27
+          },
+          "build_stderr_tail": "ude, but defined in GHC.Internal.List):\n    \"This is a partial function, it throws an error on empty lists. Use pattern matching, 'Data.List.uncons' or 'Data.Maybe.listToMaybe' instead. Consider refactoring to use \"Data.List.NonEmpty\".\"\n    |\n227 | >   start_prod = token_names g ! (let (_,_,i,_) = head $ starts g in i)\n    |                                                   ^^^^\n\n/tmp/nix-shell.4HkLbc/flagship-tools-real-hciibp8_/src-happy-lib-2.1.7/happy-lib-2.1.7/backend-glr/src/Happy/Backend/GLR/ProduceCode.lhs:332:26: warning: [GHC-63394] [-Wx-partial]\n    In the use of \u2018tail\u2019\n    (imported from Prelude, but defined in GHC.Internal.List):\n    \"This is a partial function, it throws an error on empty lists. Replace it with 'drop' 1, or use pattern matching or 'GHC.Internal.Data.List.uncons' instead. Consider refactoring to use \"Data.List.NonEmpty\".\"\n    |\n332 | >     mkReds rs = \"[\" ++ tail (concat [ \",\" ++ mkRed r | LR'Reduce r _ <- rs ]) ++ \"]\"\n    |                          ^^^^\n\n",
+          "compiler": {
+            "path": "/nix/store/cl4yyabnr48mw07ysydiq00lm7605sjk-ghc-9.14.1/bin/ghc",
+            "version": "The Glorious Glasgow Haskell Compilation System, version 9.14.1"
+          },
+          "note": "Real upstream happy built from sdist with stock compiler; upstream tests/Makefile ran end to end (generate -> stock-ghc -> execute).",
+          "status": "BUILT",
+          "tests": {
+            "cases": [
+              {
+                "exit_code": 0,
+                "name": "AttrGrammar001.c.bin",
+                "stderr_tail": "",
+                "stdout_bytes": 11,
+                "stdout_sha256": "4d8dd0a2a923ec83a6ac6b9918067832b7fd0bb09f05a1e3c43f59f3deee52b5",
+                "timed_out": false
+              },
+              {
+                "exit_code": 0,
+                "name": "AttrGrammar001.n.bin",
+                "stderr_tail": "",
+                "stdout_bytes": 11,
+                "stdout_sha256": "4d8dd0a2a923ec83a6ac6b9918067832b7fd0bb09f05a1e3c43f59f3deee52b5",
+                "timed_out": false
+              },
+              {
+                "exit_code": 0,
+                "name": "AttrGrammar002.c.bin",
+                "stderr_tail": "",
+                "stdout_bytes": 12,
+                "stdout_sha256": "3a49248fd7421d3f971ced570aef238a8aa1f231907671de20f6e3183742378c",
+                "timed_out": false
+              },
+              {
+                "exit_code": 0,
+                "name": "AttrGrammar002.n.bin",
+                "stderr_tail": "",
+                "stdout_bytes": 12,
+                "stdout_sha256": "3a49248fd7421d3f971ced570aef238a8aa1f231907671de20f6e3183742378c",
+                "timed_out": false
+              },
+              {
+                "exit_code": 0,
+                "name": "Partial.c.bin",
+                "stderr_tail": "",
+                "stdout_bytes": 15,
+                "stdout_sha256": "9b4e5e0334fba02c7bd0edc8a16b12f94d61ca74e30209f4d69c6f87c03a5dbb",
+                "timed_out": false
+              },
+              {
+                "exit_code": 0,
+                "name": "Partial.n.bin",
+                "stderr_tail": "",
+                "stdout_bytes": 15,
+                "stdout_sha256": "9b4e5e0334fba02c7bd0edc8a16b12f94d61ca74e30209f4d69c6f87c03a5dbb",
+                "timed_out": false
+              },
+              {
+                "exit_code": 0,
+                "name": "Pragma.c.bin",
+                "stderr_tail": "",
+                "stdout_bytes": 25,
+                "stdout_sha256": "c45b362783431f85ec48292aa669172d11a8acf31c92b206e3a395720e9110c5",
+                "timed_out": false
+              },
+              {
+                "exit_code": 0,
+                "name": "Pragma.n.bin",
+                "stderr_tail": "",
+                "stdout_bytes": 25,
+                "stdout_sha256": "c45b362783431f85ec48292aa669172d11a8acf31c92b206e3a395720e9110c5",
+                "timed_out": false
+              },
+              {
+                "exit_code": 0,
+                "name": "Test.c.bin",
+                "stderr_tail": "",
+                "stdout_bytes": 15,
+                "stdout_sha256": "9b4e5e0334fba02c7bd0edc8a16b12f94d61ca74e30209f4d69c6f87c03a5dbb",
+                "timed_out": false
+              },
+              {
+                "exit_code": 0,
+                "name": "Test.d.bin",
+                "stderr_tail": "\ttoken: 12,\taction: reduce (rule 4), goto state 4\nstate: 4,\ttoken: 12,\taction: reduce (rule 2), goto state 10\nstate: 10,\ttoken: 12,\taction: shift, enter state 21\nstate: 21,\ttoken: 13,\taction: reduce (rule 11), goto state 20\nstate: 20,\ttoken: 13,\taction: reduce (rule 6), goto state 5\nstate: 5,\ttoken: 13,\taction: reduce (rule 5), goto state 4\nstate: 4,\ttoken: 13,\taction: reduce (rule 2), goto state 24\nstate: 24,\ttoken: 13,\taction: reduce (rule 1), goto state 3\nstate: 3,\ttoken: 13,\taction: accept.\n",
+                "stdout_bytes": 15,
+                "stdout_sha256": "9b4e5e0334fba02c7bd0edc8a16b12f94d61ca74e30209f4d69c6f87c03a5dbb",
+                "timed_out": false
+              },
+              {
+                "exit_code": 0,
+                "name": "Test.n.bin",
+                "stderr_tail": "",
+                "stdout_bytes": 15,
+                "stdout_sha256": "9b4e5e0334fba02c7bd0edc8a16b12f94d61ca74e30209f4d69c6f87c03a5dbb",
+                "timed_out": false
+              },
+              {
+                "exit_code": 0,
+                "name": "TestMulti.c.bin",
+                "stderr_tail": "",
+                "stdout_bytes": 15,
+                "stdout_sha256": "9b4e5e0334fba02c7bd0edc8a16b12f94d61ca74e30209f4d69c6f87c03a5dbb",
+                "timed_out": false
+              },
+              {
+                "exit_code": 0,
+                "name": "TestMulti.n.bin",
+                "stderr_tail": "",
+                "stdout_bytes": 15,
+                "stdout_sha256": "9b4e5e0334fba02c7bd0edc8a16b12f94d61ca74e30209f4d69c6f87c03a5dbb",
+                "timed_out": false
+              },
+              {
+                "exit_code": 0,
+                "name": "TestPrecedence.c.bin",
+                "stderr_tail": "",
+                "stdout_bytes": 15,
+                "stdout_sha256": "9b4e5e0334fba02c7bd0edc8a16b12f94d61ca74e30209f4d69c6f87c03a5dbb",
+                "timed_out": false
+              },
+              {
+                "exit_code": 0,
+                "name": "TestPrecedence.n.bin",
+                "stderr_tail": "",
+                "stdout_bytes": 15,
+                "stdout_sha256": "9b4e5e0334fba02c7bd0edc8a16b12f94d61ca74e30209f4d69c6f87c03a5dbb",
+                "timed_out": false
+              },
+              {
+                "exit_code": 0,
+                "name": "bogus-token.c.bin",
+                "stderr_tail": "",
+                "stdout_bytes": 12,
+                "stdout_sha256": "3a49248fd7421d3f971ced570aef238a8aa1f231907671de20f6e3183742378c",
+                "timed_out": false
+              },
+              {
+                "exit_code": 0,
+                "name": "bogus-token.n.bin",
+                "stderr_tail": "",
+                "stdout_bytes": 12,
+                "stdout_sha256": "3a49248fd7421d3f971ced570aef238a8aa1f231907671de20f6e3183742378c",
+                "timed_out": false
+              },
+              {
+                "exit_code": 0,
+                "name": "bug001.c.bin",
+                "stderr_tail": "",
+                "stdout_bytes": 3,
+                "stdout_sha256": "084c799cd551dd1d8d5c5f9a5d593b2e931f5e36122ee5c793c1d08a19839cc0",
+                "timed_out": false
+              },
+              {
+                "exit_code": 0,
+                "name": "bug001.n.bin",
+                "stderr_tail": "",
+                "stdout_bytes": 3,
+                "stdout_sha256": "084c799cd551dd1d8d5c5f9a5d593b2e931f5e36122ee5c793c1d08a19839cc0",
+                "timed_out": false
+              },
+              {
+                "exit_code": 0,
+                "name": "bug002.c.bin",
+                "stderr_tail": "",
+                "stdout_bytes": 0,
+                "stdout_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+                "timed_out": false
+              },
+              {
+                "exit_code": 0,
+                "name": "bug002.n.bin",
+                "stderr_tail": "",
+                "stdout_bytes": 0,
+                "stdout_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+                "timed_out": false
+              },
+              {
+                "exit_code": 0,
+                "name": "issue91.c.bin",
+                "stderr_tail": "",
+                "stdout_bytes": 0,
+                "stdout_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+                "timed_out": false
+              },
+              {
+                "exit_code": 0,
+                "name": "issue91.n.bin",
+                "stderr_tail": "",
+                "stdout_bytes": 0,
+                "stdout_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+                "timed_out": false
+              },
+              {
+                "exit_code": 0,
+                "name": "issue93.c.bin",
+                "stderr_tail": "",
+                "stdout_bytes": 0,
+                "stdout_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+                "timed_out": false
+              },
+              {
+                "exit_code": 0,
+                "name": "issue93.n.bin",
+                "stderr_tail": "",
+                "stdout_bytes": 0,
+                "stdout_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+                "timed_out": false
+              },
+              {
+                "exit_code": 0,
+                "name": "issue94.c.bin",
+                "stderr_tail": "",
+                "stdout_bytes": 0,
+                "stdout_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+                "timed_out": false
+              },
+              {
+                "exit_code": 0,
+                "name": "issue94.n.bin",
+                "stderr_tail": "",
+                "stdout_bytes": 0,
+                "stdout_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+                "timed_out": false
+              },
+              {
+                "exit_code": 0,
+                "name": "issue95.c.bin",
+                "stderr_tail": "",
+                "stdout_bytes": 0,
+                "stdout_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+                "timed_out": false
+              },
+              {
+                "exit_code": 0,
+                "name": "issue95.n.bin",
+                "stderr_tail": "",
+                "stdout_bytes": 0,
+                "stdout_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+                "timed_out": false
+              },
+              {
+                "exit_code": 0,
+                "name": "monad001.c.bin",
+                "stderr_tail": "",
+                "stdout_bytes": 3,
+                "stdout_sha256": "b8736b999909049671d0ea075a42b308a5fbe2df1854899123fe09eb0ee9de61",
+                "timed_out": false
+              },
+              {
+                "exit_code": 0,
+                "name": "monad001.n.bin",
+                "stderr_tail": "",
+                "stdout_bytes": 3,
+                "stdout_sha256": "b8736b999909049671d0ea075a42b308a5fbe2df1854899123fe09eb0ee9de61",
+                "timed_out": false
+              },
+              {
+                "exit_code": 0,
+                "name": "monad002.c.bin",
+                "stderr_tail": "",
+                "stdout_bytes": 15,
+                "stdout_sha256": "9b4e5e0334fba02c7bd0edc8a16b12f94d61ca74e30209f4d69c6f87c03a5dbb",
+                "timed_out": false
+              },
+              {
+                "exit_code": 0,
+                "name": "monad002.n.bin",
+                "stderr_tail": "",
+                "stdout_bytes": 15,
+                "stdout_sha256": "9b4e5e0334fba02c7bd0edc8a16b12f94d61ca74e30209f4d69c6f87c03a5dbb",
+                "timed_out": false
+              },
+              {
+                "exit_code": 0,
+                "name": "monaderror-explist.c.bin",
+                "stderr_tail": "",
+                "stdout_bytes": 24,
+                "stdout_sha256": "9aa9e84d2e4745b3fd1ff0a305b0005758b9905308f09aec94456dcd9e21f5fd",
+                "timed_out": false
+              },
+              {
+                "exit_code": 0,
+                "name": "monaderror-explist.n.bin",
+                "stderr_tail": "",
+                "stdout_bytes": 24,
+                "stdout_sha256": "9aa9e84d2e4745b3fd1ff0a305b0005758b9905308f09aec94456dcd9e21f5fd",
+                "timed_out": false
+              },
+              {
+                "exit_code": 0,
+                "name": "monaderror.c.bin",
+                "stderr_tail": "",
+                "stdout_bytes": 0,
+                "stdout_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+                "timed_out": false
+              },
+              {
+                "exit_code": 0,
+                "name": "monaderror.n.bin",
+                "stderr_tail": "",
+                "stdout_bytes": 0,
+                "stdout_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+                "timed_out": false
+              },
+              {
+                "exit_code": 0,
+                "name": "precedence001.c.bin",
+                "stderr_tail": "",
+                "stdout_bytes": 0,
+                "stdout_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+                "timed_out": false
+              },
+              {
+                "exit_code": 0,
+                "name": "precedence001.n.bin",
+                "stderr_tail": "",
+                "stdout_bytes": 0,
+                "stdout_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+                "timed_out": false
+              },
+              {
+                "exit_code": 0,
+                "name": "precedence002.c.bin",
+                "stderr_tail": "",
+                "stdout_bytes": 43,
+                "stdout_sha256": "1ec902a0d5c9d407a44ee983513674656c1e1a5354a0eaf3dd11beecbc1de78e",
+                "timed_out": false
+              },
+              {
+                "exit_code": 0,
+                "name": "precedence002.n.bin",
+                "stderr_tail": "",
+                "stdout_bytes": 43,
+                "stdout_sha256": "1ec902a0d5c9d407a44ee983513674656c1e1a5354a0eaf3dd11beecbc1de78e",
+                "timed_out": false
+              },
+              {
+                "exit_code": 0,
+                "name": "rank2.c.bin",
+                "stderr_tail": "",
+                "stdout_bytes": 13,
+                "stdout_sha256": "24ef2d6f2dbdeba76a824daa42a02f2d3adab48d474f4b4fb29d1053b65d290e",
+                "timed_out": false
+              },
+              {
+                "exit_code": 0,
+                "name": "rank2.n.bin",
+                "stderr_tail": "",
+                "stdout_bytes": 13,
+                "stdout_sha256": "24ef2d6f2dbdeba76a824daa42a02f2d3adab48d474f4b4fb29d1053b65d290e",
+                "timed_out": false
+              },
+              {
+                "exit_code": 0,
+                "name": "shift01.c.bin",
+                "stderr_tail": "",
+                "stdout_bytes": 0,
+                "stdout_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+                "timed_out": false
+              },
+              {
+                "exit_code": 0,
+                "name": "shift01.n.bin",
+                "stderr_tail": "",
+                "stdout_bytes": 0,
+                "stdout_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+                "timed_out": false
+              },
+              {
+                "exit_code": 0,
+                "name": "test_rules.c.bin",
+                "stderr_tail": "",
+                "stdout_bytes": 14,
+                "stdout_sha256": "d68a86c000c31c1821887f5e8db30cdbdd5c17ab55eb2e07c2617fd28de495be",
+                "timed_out": false
+              },
+              {
+                "exit_code": 0,
+                "name": "test_rules.n.bin",
+                "stderr_tail": "",
+                "stdout_bytes": 14,
+                "stdout_sha256": "d68a86c000c31c1821887f5e8db30cdbdd5c17ab55eb2e07c2617fd28de495be",
+                "timed_out": false
+              },
+              {
+                "exit_code": 0,
+                "name": "typeclass_monad001.c.bin",
+                "stderr_tail": "",
+                "stdout_bytes": 3,
+                "stdout_sha256": "b8736b999909049671d0ea075a42b308a5fbe2df1854899123fe09eb0ee9de61",
+                "timed_out": false
+              },
+              {
+                "exit_code": 0,
+                "name": "typeclass_monad001.n.bin",
+                "stderr_tail": "",
+                "stdout_bytes": 3,
+                "stdout_sha256": "b8736b999909049671d0ea075a42b308a5fbe2df1854899123fe09eb0ee9de61",
+                "timed_out": false
+              },
+              {
+                "exit_code": 0,
+                "name": "typeclass_monad002.c.bin",
+                "stderr_tail": "",
+                "stdout_bytes": 15,
+                "stdout_sha256": "9b4e5e0334fba02c7bd0edc8a16b12f94d61ca74e30209f4d69c6f87c03a5dbb",
+                "timed_out": false
+              },
+              {
+                "exit_code": 0,
+                "name": "typeclass_monad002.n.bin",
+                "stderr_tail": "",
+                "stdout_bytes": 15,
+                "stdout_sha256": "9b4e5e0334fba02c7bd0edc8a16b12f94d61ca74e30209f4d69c6f87c03a5dbb",
+                "timed_out": false
+              },
+              {
+                "exit_code": 0,
+                "name": "typeclass_monad_lexer.c.bin",
+                "stderr_tail": "",
+                "stdout_bytes": 15,
+                "stdout_sha256": "9b4e5e0334fba02c7bd0edc8a16b12f94d61ca74e30209f4d69c6f87c03a5dbb",
+                "timed_out": false
+              },
+              {
+                "exit_code": 0,
+                "name": "typeclass_monad_lexer.n.bin",
+                "stderr_tail": "",
+                "stdout_bytes": 15,
+                "stdout_sha256": "9b4e5e0334fba02c7bd0edc8a16b12f94d61ca74e30209f4d69c6f87c03a5dbb",
+                "timed_out": false
+              }
+            ],
+            "failed": 0,
+            "make": {
+              "command": [
+                "/nix/store/4y3f94ni19371cldnlykkz7ifw8i0hv3-gnumake-4.4.1/bin/make",
+                "-C",
+                "tests",
+                "-j10",
+                "all"
+              ],
+              "exit_code": 0,
+              "timed_out": false,
+              "wall_seconds": 163.964
+            },
+            "make_clean": {
+              "command": [
+                "/nix/store/4y3f94ni19371cldnlykkz7ifw8i0hv3-gnumake-4.4.1/bin/make",
+                "-C",
+                "tests",
+                "clean"
+              ],
+              "exit_code": 0,
+              "timed_out": false,
+              "wall_seconds": 0.224
+            },
+            "make_stderr_tail": "unused terminals: 1\nshift/reduce conflicts:  6\nunused terminals: 1\nshift/reduce conflicts:  6\nunused terminals: 1\nunused terminals: 1\nunused terminals: 1\nunused terminals: 1\nunused terminals: 1\nunused terminals: 1\nshift/reduce conflicts:  9\nshift/reduce conflicts:  9\nunused rules: 26\nunused terminals: 1\nunused rules: 26\nunused terminals: 1\n",
+            "passed": 53,
+            "suite": "upstream-cabal-tests",
+            "total": 53
+          }
+        },
+        "stock-stable-ghc": {
+          "binary": {
+            "ephemeral_scratch": true,
+            "paths_module": "generated-harness (cabal-equivalent version+datadir only; upstream sources untouched)",
+            "sha256": "a0d5d0fa8e46a50df490a42eca41cee31b10e3c5dd32f4e263f20b26cae0e232",
+            "stdlib_deps": [
+              "base >= 4.9",
+              "array",
+              "containers >= 0.4.2",
+              "mtl >= 2.2.1",
+              "happy-lib == 2.1.7"
+            ],
+            "system_libs": [
+              "/nix/store/x66vl94b37qshkwsbcwsa6izzl36467a-libiconv-115.100.1/lib/libiconv.2.dylib (compatibility version 7.0.0, current version 7.0.0)",
+              "/usr/lib/libSystem.B.dylib (compatibility version 1.0.0, current version 1345.100.2)"
+            ],
+            "system_libs_inspector": "/usr/bin/otool"
+          },
+          "build": {
+            "command": [
+              "/nix/store/yvg3dxx4hl7dn6r0m4vxzvgdw80zngyi-ghc-jvm-native-oracle-9.14/bin/ghc",
+              "--make",
+              "-O1",
+              "-rtsopts",
+              "-i/tmp/nix-shell.4HkLbc/flagship-tools-real-hciibp8_/src-happy-2.1.7/happy-2.1.7/app",
+              "-i/tmp/nix-shell.4HkLbc/flagship-tools-real-hciibp8_/src-happy-lib-2.1.7/happy-lib-2.1.7/grammar/src",
+              "-i/tmp/nix-shell.4HkLbc/flagship-tools-real-hciibp8_/src-happy-lib-2.1.7/happy-lib-2.1.7/frontend/src",
+              "-i/tmp/nix-shell.4HkLbc/flagship-tools-real-hciibp8_/src-happy-lib-2.1.7/happy-lib-2.1.7/tabular/src",
+              "-i/tmp/nix-shell.4HkLbc/flagship-tools-real-hciibp8_/src-happy-lib-2.1.7/happy-lib-2.1.7/backend-lalr/src",
+              "-i/tmp/nix-shell.4HkLbc/flagship-tools-real-hciibp8_/src-happy-lib-2.1.7/happy-lib-2.1.7/backend-glr/src",
+              "-i/tmp/nix-shell.4HkLbc/flagship-tools-real-hciibp8_/work-happy-stock-stable-ghc/autogen",
+              "-pgmL/nix/store/yvg3dxx4hl7dn6r0m4vxzvgdw80zngyi-ghc-jvm-native-oracle-9.14/e4-host-ghc/bin/unlit",
+              "-XHaskell98",
+              "-XCPP",
+              "-XMagicHash",
+              "-XFlexibleContexts",
+              "-XNamedFieldPuns",
+              "-XPatternGuards",
+              "-Wall",
+              "-Wno-incomplete-uni-patterns",
+              "/tmp/nix-shell.4HkLbc/flagship-tools-real-hciibp8_/src-happy-2.1.7/happy-2.1.7/app/Main.lhs",
+              "-o",
+              "/tmp/nix-shell.4HkLbc/flagship-tools-real-hciibp8_/work-happy-stock-stable-ghc/happy"
+            ],
+            "exit_code": 0,
+            "timed_out": false,
+            "wall_seconds": 313.874
+          },
+          "build_stderr_tail": "ude, but defined in GHC.Internal.List):\n    \"This is a partial function, it throws an error on empty lists. Use pattern matching, 'Data.List.uncons' or 'Data.Maybe.listToMaybe' instead. Consider refactoring to use \"Data.List.NonEmpty\".\"\n    |\n227 | >   start_prod = token_names g ! (let (_,_,i,_) = head $ starts g in i)\n    |                                                   ^^^^\n\n/tmp/nix-shell.4HkLbc/flagship-tools-real-hciibp8_/src-happy-lib-2.1.7/happy-lib-2.1.7/backend-glr/src/Happy/Backend/GLR/ProduceCode.lhs:332:26: warning: [GHC-63394] [-Wx-partial]\n    In the use of \u2018tail\u2019\n    (imported from Prelude, but defined in GHC.Internal.List):\n    \"This is a partial function, it throws an error on empty lists. Replace it with 'drop' 1, or use pattern matching or 'GHC.Internal.Data.List.uncons' instead. Consider refactoring to use \"Data.List.NonEmpty\".\"\n    |\n332 | >     mkReds rs = \"[\" ++ tail (concat [ \",\" ++ mkRed r | LR'Reduce r _ <- rs ]) ++ \"]\"\n    |                          ^^^^\n\n",
+          "compiler": {
+            "path": "/nix/store/yvg3dxx4hl7dn6r0m4vxzvgdw80zngyi-ghc-jvm-native-oracle-9.14/bin/ghc",
+            "version": "The Glorious Glasgow Haskell Compilation System, version 9.14 (Stable Haskell Edition)"
+          },
+          "note": "Real upstream happy built from sdist with stock-stable-ghc compiler; upstream tests/Makefile ran end to end (generate -> stock-stable-ghc-ghc -> execute).",
+          "status": "BUILT",
+          "tests": {
+            "cases": [
+              {
+                "exit_code": 0,
+                "name": "AttrGrammar001.c.bin",
+                "stderr_tail": "",
+                "stdout_bytes": 11,
+                "stdout_sha256": "4d8dd0a2a923ec83a6ac6b9918067832b7fd0bb09f05a1e3c43f59f3deee52b5",
+                "timed_out": false
+              },
+              {
+                "exit_code": 0,
+                "name": "AttrGrammar001.n.bin",
+                "stderr_tail": "",
+                "stdout_bytes": 11,
+                "stdout_sha256": "4d8dd0a2a923ec83a6ac6b9918067832b7fd0bb09f05a1e3c43f59f3deee52b5",
+                "timed_out": false
+              },
+              {
+                "exit_code": 0,
+                "name": "AttrGrammar002.c.bin",
+                "stderr_tail": "",
+                "stdout_bytes": 12,
+                "stdout_sha256": "3a49248fd7421d3f971ced570aef238a8aa1f231907671de20f6e3183742378c",
+                "timed_out": false
+              },
+              {
+                "exit_code": 0,
+                "name": "AttrGrammar002.n.bin",
+                "stderr_tail": "",
+                "stdout_bytes": 12,
+                "stdout_sha256": "3a49248fd7421d3f971ced570aef238a8aa1f231907671de20f6e3183742378c",
+                "timed_out": false
+              },
+              {
+                "exit_code": 0,
+                "name": "Partial.c.bin",
+                "stderr_tail": "",
+                "stdout_bytes": 15,
+                "stdout_sha256": "9b4e5e0334fba02c7bd0edc8a16b12f94d61ca74e30209f4d69c6f87c03a5dbb",
+                "timed_out": false
+              },
+              {
+                "exit_code": 0,
+                "name": "Partial.n.bin",
+                "stderr_tail": "",
+                "stdout_bytes": 15,
+                "stdout_sha256": "9b4e5e0334fba02c7bd0edc8a16b12f94d61ca74e30209f4d69c6f87c03a5dbb",
+                "timed_out": false
+              },
+              {
+                "exit_code": 0,
+                "name": "Pragma.c.bin",
+                "stderr_tail": "",
+                "stdout_bytes": 25,
+                "stdout_sha256": "c45b362783431f85ec48292aa669172d11a8acf31c92b206e3a395720e9110c5",
+                "timed_out": false
+              },
+              {
+                "exit_code": 0,
+                "name": "Pragma.n.bin",
+                "stderr_tail": "",
+                "stdout_bytes": 25,
+                "stdout_sha256": "c45b362783431f85ec48292aa669172d11a8acf31c92b206e3a395720e9110c5",
+                "timed_out": false
+              },
+              {
+                "exit_code": 0,
+                "name": "Test.c.bin",
+                "stderr_tail": "",
+                "stdout_bytes": 15,
+                "stdout_sha256": "9b4e5e0334fba02c7bd0edc8a16b12f94d61ca74e30209f4d69c6f87c03a5dbb",
+                "timed_out": false
+              },
+              {
+                "exit_code": 0,
+                "name": "Test.d.bin",
+                "stderr_tail": "\ttoken: 12,\taction: reduce (rule 4), goto state 4\nstate: 4,\ttoken: 12,\taction: reduce (rule 2), goto state 10\nstate: 10,\ttoken: 12,\taction: shift, enter state 21\nstate: 21,\ttoken: 13,\taction: reduce (rule 11), goto state 20\nstate: 20,\ttoken: 13,\taction: reduce (rule 6), goto state 5\nstate: 5,\ttoken: 13,\taction: reduce (rule 5), goto state 4\nstate: 4,\ttoken: 13,\taction: reduce (rule 2), goto state 24\nstate: 24,\ttoken: 13,\taction: reduce (rule 1), goto state 3\nstate: 3,\ttoken: 13,\taction: accept.\n",
+                "stdout_bytes": 15,
+                "stdout_sha256": "9b4e5e0334fba02c7bd0edc8a16b12f94d61ca74e30209f4d69c6f87c03a5dbb",
+                "timed_out": false
+              },
+              {
+                "exit_code": 0,
+                "name": "Test.n.bin",
+                "stderr_tail": "",
+                "stdout_bytes": 15,
+                "stdout_sha256": "9b4e5e0334fba02c7bd0edc8a16b12f94d61ca74e30209f4d69c6f87c03a5dbb",
+                "timed_out": false
+              },
+              {
+                "exit_code": 0,
+                "name": "TestMulti.c.bin",
+                "stderr_tail": "",
+                "stdout_bytes": 15,
+                "stdout_sha256": "9b4e5e0334fba02c7bd0edc8a16b12f94d61ca74e30209f4d69c6f87c03a5dbb",
+                "timed_out": false
+              },
+              {
+                "exit_code": 0,
+                "name": "TestMulti.n.bin",
+                "stderr_tail": "",
+                "stdout_bytes": 15,
+                "stdout_sha256": "9b4e5e0334fba02c7bd0edc8a16b12f94d61ca74e30209f4d69c6f87c03a5dbb",
+                "timed_out": false
+              },
+              {
+                "exit_code": 0,
+                "name": "TestPrecedence.c.bin",
+                "stderr_tail": "",
+                "stdout_bytes": 15,
+                "stdout_sha256": "9b4e5e0334fba02c7bd0edc8a16b12f94d61ca74e30209f4d69c6f87c03a5dbb",
+                "timed_out": false
+              },
+              {
+                "exit_code": 0,
+                "name": "TestPrecedence.n.bin",
+                "stderr_tail": "",
+                "stdout_bytes": 15,
+                "stdout_sha256": "9b4e5e0334fba02c7bd0edc8a16b12f94d61ca74e30209f4d69c6f87c03a5dbb",
+                "timed_out": false
+              },
+              {
+                "exit_code": 0,
+                "name": "bogus-token.c.bin",
+                "stderr_tail": "",
+                "stdout_bytes": 12,
+                "stdout_sha256": "3a49248fd7421d3f971ced570aef238a8aa1f231907671de20f6e3183742378c",
+                "timed_out": false
+              },
+              {
+                "exit_code": 0,
+                "name": "bogus-token.n.bin",
+                "stderr_tail": "",
+                "stdout_bytes": 12,
+                "stdout_sha256": "3a49248fd7421d3f971ced570aef238a8aa1f231907671de20f6e3183742378c",
+                "timed_out": false
+              },
+              {
+                "exit_code": 0,
+                "name": "bug001.c.bin",
+                "stderr_tail": "",
+                "stdout_bytes": 3,
+                "stdout_sha256": "084c799cd551dd1d8d5c5f9a5d593b2e931f5e36122ee5c793c1d08a19839cc0",
+                "timed_out": false
+              },
+              {
+                "exit_code": 0,
+                "name": "bug001.n.bin",
+                "stderr_tail": "",
+                "stdout_bytes": 3,
+                "stdout_sha256": "084c799cd551dd1d8d5c5f9a5d593b2e931f5e36122ee5c793c1d08a19839cc0",
+                "timed_out": false
+              },
+              {
+                "exit_code": 0,
+                "name": "bug002.c.bin",
+                "stderr_tail": "",
+                "stdout_bytes": 0,
+                "stdout_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+                "timed_out": false
+              },
+              {
+                "exit_code": 0,
+                "name": "bug002.n.bin",
+                "stderr_tail": "",
+                "stdout_bytes": 0,
+                "stdout_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+                "timed_out": false
+              },
+              {
+                "exit_code": 0,
+                "name": "issue91.c.bin",
+                "stderr_tail": "",
+                "stdout_bytes": 0,
+                "stdout_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+                "timed_out": false
+              },
+              {
+                "exit_code": 0,
+                "name": "issue91.n.bin",
+                "stderr_tail": "",
+                "stdout_bytes": 0,
+                "stdout_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+                "timed_out": false
+              },
+              {
+                "exit_code": 0,
+                "name": "issue93.c.bin",
+                "stderr_tail": "",
+                "stdout_bytes": 0,
+                "stdout_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+                "timed_out": false
+              },
+              {
+                "exit_code": 0,
+                "name": "issue93.n.bin",
+                "stderr_tail": "",
+                "stdout_bytes": 0,
+                "stdout_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+                "timed_out": false
+              },
+              {
+                "exit_code": 0,
+                "name": "issue94.c.bin",
+                "stderr_tail": "",
+                "stdout_bytes": 0,
+                "stdout_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+                "timed_out": false
+              },
+              {
+                "exit_code": 0,
+                "name": "issue94.n.bin",
+                "stderr_tail": "",
+                "stdout_bytes": 0,
+                "stdout_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+                "timed_out": false
+              },
+              {
+                "exit_code": 0,
+                "name": "issue95.c.bin",
+                "stderr_tail": "",
+                "stdout_bytes": 0,
+                "stdout_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+                "timed_out": false
+              },
+              {
+                "exit_code": 0,
+                "name": "issue95.n.bin",
+                "stderr_tail": "",
+                "stdout_bytes": 0,
+                "stdout_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+                "timed_out": false
+              },
+              {
+                "exit_code": 0,
+                "name": "monad001.c.bin",
+                "stderr_tail": "",
+                "stdout_bytes": 3,
+                "stdout_sha256": "b8736b999909049671d0ea075a42b308a5fbe2df1854899123fe09eb0ee9de61",
+                "timed_out": false
+              },
+              {
+                "exit_code": 0,
+                "name": "monad001.n.bin",
+                "stderr_tail": "",
+                "stdout_bytes": 3,
+                "stdout_sha256": "b8736b999909049671d0ea075a42b308a5fbe2df1854899123fe09eb0ee9de61",
+                "timed_out": false
+              },
+              {
+                "exit_code": 0,
+                "name": "monad002.c.bin",
+                "stderr_tail": "",
+                "stdout_bytes": 15,
+                "stdout_sha256": "9b4e5e0334fba02c7bd0edc8a16b12f94d61ca74e30209f4d69c6f87c03a5dbb",
+                "timed_out": false
+              },
+              {
+                "exit_code": 0,
+                "name": "monad002.n.bin",
+                "stderr_tail": "",
+                "stdout_bytes": 15,
+                "stdout_sha256": "9b4e5e0334fba02c7bd0edc8a16b12f94d61ca74e30209f4d69c6f87c03a5dbb",
+                "timed_out": false
+              },
+              {
+                "exit_code": 0,
+                "name": "monaderror-explist.c.bin",
+                "stderr_tail": "",
+                "stdout_bytes": 24,
+                "stdout_sha256": "9aa9e84d2e4745b3fd1ff0a305b0005758b9905308f09aec94456dcd9e21f5fd",
+                "timed_out": false
+              },
+              {
+                "exit_code": 0,
+                "name": "monaderror-explist.n.bin",
+                "stderr_tail": "",
+                "stdout_bytes": 24,
+                "stdout_sha256": "9aa9e84d2e4745b3fd1ff0a305b0005758b9905308f09aec94456dcd9e21f5fd",
+                "timed_out": false
+              },
+              {
+                "exit_code": 0,
+                "name": "monaderror.c.bin",
+                "stderr_tail": "",
+                "stdout_bytes": 0,
+                "stdout_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+                "timed_out": false
+              },
+              {
+                "exit_code": 0,
+                "name": "monaderror.n.bin",
+                "stderr_tail": "",
+                "stdout_bytes": 0,
+                "stdout_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+                "timed_out": false
+              },
+              {
+                "exit_code": 0,
+                "name": "precedence001.c.bin",
+                "stderr_tail": "",
+                "stdout_bytes": 0,
+                "stdout_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+                "timed_out": false
+              },
+              {
+                "exit_code": 0,
+                "name": "precedence001.n.bin",
+                "stderr_tail": "",
+                "stdout_bytes": 0,
+                "stdout_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+                "timed_out": false
+              },
+              {
+                "exit_code": 0,
+                "name": "precedence002.c.bin",
+                "stderr_tail": "",
+                "stdout_bytes": 43,
+                "stdout_sha256": "1ec902a0d5c9d407a44ee983513674656c1e1a5354a0eaf3dd11beecbc1de78e",
+                "timed_out": false
+              },
+              {
+                "exit_code": 0,
+                "name": "precedence002.n.bin",
+                "stderr_tail": "",
+                "stdout_bytes": 43,
+                "stdout_sha256": "1ec902a0d5c9d407a44ee983513674656c1e1a5354a0eaf3dd11beecbc1de78e",
+                "timed_out": false
+              },
+              {
+                "exit_code": 0,
+                "name": "rank2.c.bin",
+                "stderr_tail": "",
+                "stdout_bytes": 13,
+                "stdout_sha256": "24ef2d6f2dbdeba76a824daa42a02f2d3adab48d474f4b4fb29d1053b65d290e",
+                "timed_out": false
+              },
+              {
+                "exit_code": 0,
+                "name": "rank2.n.bin",
+                "stderr_tail": "",
+                "stdout_bytes": 13,
+                "stdout_sha256": "24ef2d6f2dbdeba76a824daa42a02f2d3adab48d474f4b4fb29d1053b65d290e",
+                "timed_out": false
+              },
+              {
+                "exit_code": 0,
+                "name": "shift01.c.bin",
+                "stderr_tail": "",
+                "stdout_bytes": 0,
+                "stdout_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+                "timed_out": false
+              },
+              {
+                "exit_code": 0,
+                "name": "shift01.n.bin",
+                "stderr_tail": "",
+                "stdout_bytes": 0,
+                "stdout_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+                "timed_out": false
+              },
+              {
+                "exit_code": 0,
+                "name": "test_rules.c.bin",
+                "stderr_tail": "",
+                "stdout_bytes": 14,
+                "stdout_sha256": "d68a86c000c31c1821887f5e8db30cdbdd5c17ab55eb2e07c2617fd28de495be",
+                "timed_out": false
+              },
+              {
+                "exit_code": 0,
+                "name": "test_rules.n.bin",
+                "stderr_tail": "",
+                "stdout_bytes": 14,
+                "stdout_sha256": "d68a86c000c31c1821887f5e8db30cdbdd5c17ab55eb2e07c2617fd28de495be",
+                "timed_out": false
+              },
+              {
+                "exit_code": 0,
+                "name": "typeclass_monad001.c.bin",
+                "stderr_tail": "",
+                "stdout_bytes": 3,
+                "stdout_sha256": "b8736b999909049671d0ea075a42b308a5fbe2df1854899123fe09eb0ee9de61",
+                "timed_out": false
+              },
+              {
+                "exit_code": 0,
+                "name": "typeclass_monad001.n.bin",
+                "stderr_tail": "",
+                "stdout_bytes": 3,
+                "stdout_sha256": "b8736b999909049671d0ea075a42b308a5fbe2df1854899123fe09eb0ee9de61",
+                "timed_out": false
+              },
+              {
+                "exit_code": 0,
+                "name": "typeclass_monad002.c.bin",
+                "stderr_tail": "",
+                "stdout_bytes": 15,
+                "stdout_sha256": "9b4e5e0334fba02c7bd0edc8a16b12f94d61ca74e30209f4d69c6f87c03a5dbb",
+                "timed_out": false
+              },
+              {
+                "exit_code": 0,
+                "name": "typeclass_monad002.n.bin",
+                "stderr_tail": "",
+                "stdout_bytes": 15,
+                "stdout_sha256": "9b4e5e0334fba02c7bd0edc8a16b12f94d61ca74e30209f4d69c6f87c03a5dbb",
+                "timed_out": false
+              },
+              {
+                "exit_code": 0,
+                "name": "typeclass_monad_lexer.c.bin",
+                "stderr_tail": "",
+                "stdout_bytes": 15,
+                "stdout_sha256": "9b4e5e0334fba02c7bd0edc8a16b12f94d61ca74e30209f4d69c6f87c03a5dbb",
+                "timed_out": false
+              },
+              {
+                "exit_code": 0,
+                "name": "typeclass_monad_lexer.n.bin",
+                "stderr_tail": "",
+                "stdout_bytes": 15,
+                "stdout_sha256": "9b4e5e0334fba02c7bd0edc8a16b12f94d61ca74e30209f4d69c6f87c03a5dbb",
+                "timed_out": false
+              }
+            ],
+            "failed": 0,
+            "make": {
+              "command": [
+                "/nix/store/4y3f94ni19371cldnlykkz7ifw8i0hv3-gnumake-4.4.1/bin/make",
+                "-C",
+                "tests",
+                "-j10",
+                "all"
+              ],
+              "exit_code": 0,
+              "timed_out": false,
+              "wall_seconds": 200.253
+            },
+            "make_clean": {
+              "command": [
+                "/nix/store/4y3f94ni19371cldnlykkz7ifw8i0hv3-gnumake-4.4.1/bin/make",
+                "-C",
+                "tests",
+                "clean"
+              ],
+              "exit_code": 0,
+              "timed_out": false,
+              "wall_seconds": 6.555
+            },
+            "make_stderr_tail": "unused terminals: 1\nshift/reduce conflicts:  6\nunused terminals: 1\nshift/reduce conflicts:  6\nunused terminals: 1\nunused terminals: 1\nunused terminals: 1\nunused terminals: 1\nunused terminals: 1\nunused terminals: 1\nshift/reducseh iconflicts:  9\nft/reduce conflicts:  9\nunused rules: 26\nunused terminals: 1\nunused rules: 26\nunused terminals: 1\n",
+            "passed": 53,
+            "suite": "upstream-cabal-tests",
+            "total": 53
+          }
+        },
+        "temurin-jar": {
+          "compiler": null,
+          "jvm_present": {
+            "java": "/usr/bin/java",
+            "version": "openjdk version \"25.0.3\" 2026-04-21 LTS"
+          },
+          "reason": "no JVM-hosted 9.14 compiler artifact in /nix/store; temurin-jar compilation not yet available",
+          "status": "BLOCKED_JVM_COMPILER",
+          "store_glob_hits": [],
+          "store_globs_attempted": [
+            "/nix/store/*ghc*jar*",
+            "/nix/store/*ghc-on-jvm*",
+            "/nix/store/*ghc-jvm-compiler*"
+          ]
+        }
+      },
+      "version": "2.1.7"
+    },
+    "hscolour": {
+      "kind": "missing-offline-source",
+      "name": "hscolour",
+      "package": "hscolour",
+      "source": {
+        "reason": "no hscolour sdist in offline tarball dir; rebuild from source not possible offline",
+        "status": "MISSING_OFFLINE_SOURCE",
+        "store_exe_globs_attempted": [
+          "/nix/store/*/bin/hscolour"
+        ],
+        "store_exe_hits": [],
+        "store_lib_hits": [
+          "/nix/store/8xrf0vfpf9lmp1s56wwm9jb0sp5743gr-hscolour-lib-hscolour-1.25",
+          "/nix/store/wq9wmlsg722j4dy90axiixfmw2hd16gx-hscolour-lib-hscolour-1.25",
+          "/nix/store/xl7w9bbn10jqxd6ryhsxmf4j4nvdrz8a-hscolour"
+        ],
+        "tarball_dir_glob": "hscolour-*.tar.gz"
+      },
+      "variants": {
+        "stock": {
+          "reason": "no source offline; no nix-built exe in /nix/store (library only)",
+          "status": "MISSING_OFFLINE_SOURCE"
+        },
+        "stock-stable-ghc": {
+          "reason": "no source offline; no nix-built exe in /nix/store (library only)",
+          "status": "MISSING_OFFLINE_SOURCE"
+        },
+        "temurin-jar": {
+          "compiler": null,
+          "jvm_present": {
+            "java": "/usr/bin/java",
+            "version": "openjdk version \"25.0.3\" 2026-04-21 LTS"
+          },
+          "reason": "no JVM-hosted 9.14 compiler artifact in /nix/store; temurin-jar compilation not yet available",
+          "status": "BLOCKED_JVM_COMPILER",
+          "store_glob_hits": [],
+          "store_globs_attempted": [
+            "/nix/store/*ghc*jar*",
+            "/nix/store/*ghc-on-jvm*",
+            "/nix/store/*ghc-jvm-compiler*"
+          ]
+        }
+      },
+      "version": "1.25"
+    }
+  },
+  "variants": [
+    {
+      "description": "Unmodified upstream ghc-9.14 baseline compiler emitting native code via NCG (-fasm; cross-capable).",
+      "key": "stock",
+      "label": "Stock GHC 9.14"
+    },
+    {
+      "description": "stable-haskell/ghc stable-ghc-9.14 branch built as a native compiler emitting native code via NCG (-fasm; cross-capable).",
+      "key": "stock-stable-ghc",
+      "label": "Stock Stable GHC"
+    },
+    {
+      "description": "ghc-ng running on Eclipse Temurin 25 producing JVM bytecode (.jar) (cross-capable).",
+      "key": "temurin-jar",
+      "label": "Temurin (.jar)"
+    }
+  ]
+}

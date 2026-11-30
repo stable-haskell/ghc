@@ -1,0 +1,1193 @@
+#!/usr/bin/env python3
+# SPDX-License-Identifier: Apache-2.0
+"""Real full-upstream flagship tool builds + upstream test-suite runs.
+
+Track ``flagship-apps`` P1 (``INV-FFI-004``): builds the real upstream
+``alex`` and ``happy`` executables from the pinned offline Hackage
+tarballs (``ghc-hackage-offline-tarballs`` store dir, hashes pinned in
+``nix/hackage-tarballs.nix``) with each pinned native compiler variant
+(``stock`` = nixpkgs GHC 9.14.1, ``stock-stable-ghc`` = pinned
+stable-ghc-9.14 oracle), then runs each package's real upstream
+``cabal test`` suite (``tests/Makefile`` over the sdist's own
+``*.x``/``*.y`` grammars: generate, compile with the same variant
+compiler, execute) and records pass counts. ``hscolour`` and
+``ShellCheck`` sources are absent from the offline store, so they are
+recorded as honest ``MISSING_OFFLINE_SOURCE`` (never fabricated);
+where a real nix-built store binary exists (``ShellCheck`` 0.11.0) the
+script runs live functional checks against that hash-verified binary
+and labels it ``prebuilt-store-binary``.
+
+``temurin-jar`` is recorded ``BLOCKED_JVM_COMPILER`` for every tool:
+no JVM-hosted 9.14 compiler artifact exists in ``/nix/store``.
+
+Kernel probes (Haskell reimplementations compiled with the oracle) are
+never substituted: every passing record names a real upstream source
+tarball SHA-256 (or a real store binary path + SHA-256) and the exact
+commands run. Only the standard library is used. Children run
+argv-style with a credential-stripped environment, in their own
+process session, with whole-group ``SIGKILL`` plus reap on timeout.
+Build scratch lives in a temporary directory outside the repository.
+No network use anywhere: compilers and helper tools must resolve
+under ``/nix/store`` (``INV-FFI-004``); anything else fails closed.
+
+``--check`` rebuilds everything live and writes
+``docs/reports/flagship-tools-real-receipt.json`` (sorted keys;
+everything except measured ``wall_seconds`` is byte-stable across
+reruns). Exit status: 0 no build/test failure and receipt valid
+(documented ``MISSING``/``BLOCKED`` gaps allowed), 1 build/test
+failure, corrupt source, or invalid receipt, 2 usage or missing
+offline toolchain.
+"""
+
+from __future__ import annotations
+
+import argparse
+import glob
+import hashlib
+import json
+import os
+import re
+import shutil
+import signal
+import subprocess
+import sys
+import tarfile
+import tempfile
+import time
+from pathlib import Path
+
+TOOL = "run_flagship_tools_real.py"
+TOOL_VERSION = "1.0"
+SCHEMA = 1
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT / "scripts"))
+
+from compiler_variants import VARIANT_BY_KEY  # noqa: E402
+
+DEFAULT_RECEIPT = ROOT / "docs" / "reports" / "flagship-tools-real-receipt.json"
+PINS_FILE = ROOT / "nix" / "hackage-tarballs.nix"
+ORACLE_MANIFEST = ROOT / "artifacts" / "native-ghc" / "manifest.json"
+
+#: Variants in scope for this P1 slice (canonical keys from
+#: ``scripts/compiler_variants.py``).
+VARIANTS = ("stock", "stock-stable-ghc", "temurin-jar")
+
+#: Tools in scope with the flagship-pinned versions.
+TOOLS = (
+    {"name": "alex", "package": "alex", "version": "3.5.4.0",
+     "tarball": "alex-3.5.4.0.tar.gz"},
+    {"name": "happy", "package": "happy", "version": "2.1.7",
+     "tarball": "happy-2.1.7.tar.gz"},
+    {"name": "hscolour", "package": "hscolour", "version": "1.25",
+     "tarball": None},
+    {"name": "ShellCheck", "package": "ShellCheck", "version": "0.11.0",
+     "tarball": None},
+)
+
+HAPPY_LIB_TARBALL = "happy-lib-2.1.7.tar.gz"
+
+COMPILE_TIMEOUT = 600.0
+# Note [suite timeout budget]: upstream alex/happy suites compile dozens
+# of test programs serially with ``ghc --make``; on a shared host under
+# concurrent fleet load a single suite can exceed 15 minutes while making
+# steady progress. The bound stays finite (fail closed on hangs) but must
+# cover a loaded host; the pass/fail verdict itself is unchanged.
+# Note [suite timeout budget 3600]: the 2026-11-29 live run showed steady
+# honest progress past the old 1800s bound (alex stock 56/56 and
+# stock-stable-ghc 81/81 cases produced and passing, 0 failed; happy
+# needed 1522s/1791s to reach exit 0) while both alex ``make`` runs hit
+# the wall with exit None. The verdict criteria are unchanged (make
+# exit 0, every produced program exit 0); only the wall budget grows to
+# cover a loaded host. Still finite: hangs fail closed as before.
+# Note [suite timeout budget 7200]: serial upstream alex needs
+# ~3.5ks for stock at the observed 32s/compile (56 bins per 1800s),
+# leaving no margin at 3600 under fleet load (load avg ~58 on 10
+# cores, 2026-11-29). The bound stays finite and fail-closed; only
+# the hang-detection latency grows, never the verdict.
+TEST_TIMEOUT = 7200.0
+SHORT_TIMEOUT = 120.0
+
+
+def _make_jobs() -> int:
+    """Bounded parallel jobs for upstream ``tests/Makefile`` runs."""
+    try:
+        n = os.cpu_count() or 4
+    except NotImplementedError:
+        n = 4
+    return max(1, min(16, n))
+
+#: Nix base32 alphabet (RFC-draft ``nixbase32``), used by fixed-output
+#: derivations in ``nix/hackage-tarballs.nix``.
+_NIX_B32 = "0123456789abcdfghijklmnpqrsvwxyz"
+
+#: Substrings (upper-cased) that disqualify an env var from reaching a
+#: compiler or generated-program child.
+_SECRET_ENV_SUBSTRINGS = ("TOKEN", "SECRET", "CREDENTIAL", "PASSWORD",
+                          "PRIVATE", "KEY", "AUTH")
+
+COMPAT_PROFILE = {
+    "ghc_source": "9.14.1 pinned oracle "
+    "yvg3dxx4hl7dn6r0m4vxzvgdw80zngyi-native-oracle-9.14",
+    "ghc_source_profile": "stable-ghc-9.14",
+    "jstg_abi": "jstg-2.2-draft",
+    "rts_abi": "ghc-jvm-rts-0.4-draft",
+    "jvm": "Temurin 25.0.3+ (major 25)",
+    "jvm_version": "25",
+    "machine": "aarch64 64-bit",
+    "machine_model": "64-bit",
+    "profiles": "pure + native (FFM opt-in)",
+}
+
+
+def _sanitized_env(extra: dict[str, str] | None = None) -> dict[str, str]:
+    """Credential-stripped child environment (deterministic builds)."""
+    env = {k: v for k, v in os.environ.items()
+           if not any(s in k.upper() for s in _SECRET_ENV_SUBSTRINGS)}
+    env["LC_ALL"] = "C"
+    env["TZ"] = "UTC"
+    if extra:
+        env.update(extra)
+    return env
+
+
+def _run_child(argv: list[str], *, cwd: Path, timeout: float,
+               extra_env: dict[str, str] | None = None) -> dict:
+    """Run one child argv-style with group cleanup; return a record."""
+    env = _sanitized_env(extra_env)
+    start = time.monotonic()
+    proc = subprocess.Popen(
+        [str(a) for a in argv],
+        stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+        cwd=str(cwd), env=env, start_new_session=True)
+    try:
+        out, err = proc.communicate(timeout=timeout)
+        wall = time.monotonic() - start
+        return {"command": [str(a) for a in argv],
+                "exit_code": proc.returncode,
+                "stdout": out.decode("utf-8", "replace"),
+                "stderr": err.decode("utf-8", "replace")[-4000:],
+                "wall_seconds": round(wall, 3), "timed_out": False}
+    except subprocess.TimeoutExpired:
+        try:
+            os.killpg(proc.pid, signal.SIGKILL)
+        except (ProcessLookupError, PermissionError, OSError):
+            pass
+        proc.wait()
+        wall = time.monotonic() - start
+        return {"command": [str(a) for a in argv],
+                "exit_code": None,
+                "stdout": "", "stderr": "timeout-expired",
+                "wall_seconds": round(wall, 3), "timed_out": True}
+
+
+def _nix_b32_decode(s: str) -> bytes:
+    """Decode nix base32 (LSB-first packing, string-reversed).
+
+    Verified against ``nix-hash --to-base16`` on live store content:
+    groups are consumed least-significant-bit first and the encoded
+    string is stored most-significant group first, i.e. decode the
+    reversed string LSB-first. E.g. ``1b8m03r63...icy5s`` decodes to
+    ``ba7816bf...15ad`` (sha256 of ``abc``).
+    """
+    bits = 0
+    nbits = 0
+    out = bytearray()
+    for ch in s.strip()[::-1]:
+        idx = _NIX_B32.find(ch)
+        if idx < 0:
+            raise ValueError(f"bad nix base32 char: {ch!r}")
+        bits |= idx << nbits
+        nbits += 5
+        while nbits >= 8:
+            out.append(bits & 0xFF)
+            bits >>= 8
+            nbits -= 8
+    return bytes(out)
+
+
+def _sha256_file(path: Path) -> str:
+    h = hashlib.sha256()
+    with open(path, "rb") as fh:
+        for chunk in iter(lambda: fh.read(1 << 20), b""):
+            h.update(chunk)
+    return h.hexdigest()
+
+
+def _parse_pins(pins_file: Path) -> dict[str, dict[str, str]]:
+    """Parse ``nix/hackage-tarballs.nix`` ``name -> (url, nix-sha256)``."""
+    text = pins_file.read_text(encoding="utf-8")
+    pat = re.compile(
+        r'"([^"]+)"\s*=\s*fetchurl\s*\{\s*url\s*=\s*"([^"]+)"\s*;\s*'
+        r'sha256\s*=\s*"([^"]+)"\s*;\s*\}', re.DOTALL)
+    pins: dict[str, dict[str, str]] = {}
+    for name, url, digest in pat.findall(text):
+        pins[name] = {"url": url, "nix_sha256": digest,
+                      "sha256": _nix_b32_decode(digest).hex()}
+    return pins
+
+
+def _refuse_unless_store(path: str, *, what: str) -> Path:
+    """Fail closed unless ``path`` resolves under ``/nix/store``.
+
+    ``INV-FFI-004``: Homebrew (``/opt/homebrew``), ``/usr/local``,
+    and every other non-store toolchain is refused, never used.
+    """
+    p = Path(path)
+    if not str(p).startswith("/nix/store/"):
+        raise SystemExit(
+            f"error: refused non-store {what}: {path} (INV-FFI-004)")
+    return p
+
+
+def _resolve_tarball_dir(override: str | None) -> Path | None:
+    """Locate the realized ``ghc-hackage-offline-tarballs`` store dir."""
+    if override:
+        cand = Path(override)
+        return cand if cand.is_dir() else None
+    cands = sorted(
+        p for p in glob.glob("/nix/store/*-ghc-hackage-offline-tarballs")
+        if p.endswith(".drv") is False and Path(p).is_dir())
+    return Path(cands[0]) if cands else None
+
+
+def _resolve_compiler(role: str, override: str | None) -> tuple[Path, str]:
+    """Resolve a pinned native compiler; fail closed off-store.
+
+    ``stock`` is the nixpkgs GHC 9.14.1 store build; ``stock-stable-ghc``
+    is the canonical oracle bound in ``artifacts/native-ghc/manifest.json``.
+    """
+    if override:
+        ghc = _refuse_unless_store(override, what=f"{role} compiler")
+    elif role == "stock-stable-ghc":
+        manifest = json.loads(ORACLE_MANIFEST.read_text(encoding="utf-8"))
+        ghc = Path(manifest["nix_output_path"]) / "bin" / "ghc"
+    elif role == "stock":
+        cands = sorted(
+            p for p in glob.glob("/nix/store/*-ghc-9.14.1/bin/ghc")
+            if Path(p).is_file() and os.access(p, os.X_OK))
+        if not cands:
+            raise SystemExit("error: no stock ghc-9.14.1 in /nix/store")
+        ghc = Path(cands[0])
+    else:
+        raise SystemExit(f"error: unknown compiler role: {role}")
+    _refuse_unless_store(str(ghc), what=f"{role} compiler")
+    if not (ghc.is_file() and os.access(ghc, os.X_OK)):
+        raise SystemExit(f"error: compiler missing: {ghc}")
+    rec = _run_child([str(ghc), "--version"], cwd=ROOT,
+                     timeout=SHORT_TIMEOUT)
+    version = (rec["stdout"] + rec["stderr"]).strip()
+    if rec["exit_code"] != 0 or "version" not in version:
+        raise SystemExit(f"error: compiler broken: {ghc}: {version!r}")
+    return ghc, version
+
+
+def _resolve_store_bin(pattern: str, exe: str) -> Path | None:
+    """First executable ``exe`` under a ``/nix/store/<pattern>`` dir."""
+    for cand in sorted(glob.glob(pattern)):
+        if cand.endswith(".drv"):
+            continue
+        p = Path(cand) / exe
+        if p.is_file() and os.access(p, os.X_OK):
+            return p
+    return None
+
+
+def _store_hash(path: Path) -> str:
+    """``nix-store -q --hash`` identity of a store path (or ``unknown``)."""
+    try:
+        proc = subprocess.run(
+            ["nix-store", "-q", "--hash", str(path)],
+            capture_output=True, text=True, timeout=60,
+            env=_sanitized_env())
+    except (OSError, subprocess.TimeoutExpired):
+        return "unknown"
+    if proc.returncode != 0:
+        return "unknown"
+    return proc.stdout.strip()
+
+
+def _safe_unpack(tarball: Path, dest: Path) -> Path:
+    """Unpack a tarball fail-closed; return the single top directory."""
+    with tarfile.open(tarball, "r:gz") as tf:
+        members = tf.getmembers()
+        for m in members:
+            name = m.name
+            if name.startswith("/") or ".." in Path(name).parts:
+                raise ValueError(f"refused unsafe tar member: {name!r}")
+        tf.extractall(dest)
+    tops = sorted(p for p in dest.iterdir() if p.is_dir())
+    if len(tops) != 1:
+        raise ValueError(f"expected one top dir in {tarball.name}, "
+                         f"found {[p.name for p in tops]}")
+    return tops[0]
+
+
+def _write_paths_module(dest: Path, module: str, version: tuple[int, ...],
+                        datadir: Path | None) -> Path:
+    """Write a cabal-equivalent ``Paths_*`` module (harness, recorded)."""
+    ver = ", ".join(str(v) for v in version)
+    lines = [f"module {module} (version, getDataDir, getDataFileName) where",
+             "",
+             "import Data.Version (Version(..))",
+             "",
+             "version :: Version",
+             f"version = Version [{ver}] []",
+             ""]
+    if datadir is None:
+        lines += ["getDataDir :: IO FilePath",
+                  'getDataDir = return "."',
+                  ""]
+    else:
+        lines += ["getDataDir :: IO FilePath",
+                  f'getDataDir = return "{datadir}"',
+                  ""]
+    lines += ["getDataFileName :: FilePath -> IO FilePath",
+              'getDataFileName name = fmap (++ ("/" ++ name)) getDataDir',
+              ""]
+    dest.write_text("\n".join(lines) + "\n", encoding="utf-8")
+    return dest
+
+
+def _system_libs(binary: Path) -> tuple[list[str], str]:
+    """Dynamic-library dependencies of a built binary (inspection only)."""
+    if sys.platform == "darwin":
+        rec = _run_child(["/usr/bin/otool", "-L", str(binary)],
+                         cwd=ROOT, timeout=SHORT_TIMEOUT)
+    else:
+        rec = _run_child(["ldd", str(binary)], cwd=ROOT,
+                         timeout=SHORT_TIMEOUT)
+    if rec["exit_code"] != 0:
+        return [], "inspect-failed"
+    libs = sorted(
+        line.strip() for line in rec["stdout"].splitlines()[1:]
+        if line.strip())
+    return libs, rec["command"][0]
+
+
+def _check_system_libs(libs: list[str]) -> list[str]:
+    """Refuse Homebrew/system-local linkage (``INV-FFI-004``)."""
+    bad = [lib for lib in libs
+           if ("/opt/homebrew/" in lib or "/usr/local/" in lib
+               or "/opt/local/" in lib)]
+    return [f"refused non-store linkage (INV-FFI-004): {lib}"
+            for lib in bad]
+
+
+def _build_alex(src: Path, ghc: Path, out_bin: Path,
+                autogen: Path) -> dict:
+    """Compile the real upstream alex executable with ``ghc --make``."""
+    _write_paths_module(autogen / "Paths_alex.hs", "Paths_alex",
+                        (3, 5, 4, 0), src / "data")
+    # Note [Cabal extension semantics]: only ``default-extensions``
+    # from the upstream ``.cabal`` stanza are enabled here (plus its
+    # ``default-language``); ``other-extensions`` merely declares
+    # extensions enabled by per-module ``LANGUAGE`` pragmas. Enabling
+    # the whole ``other-extensions`` list (e.g. ``OverloadedLists``
+    # for ``Main.hs``) would break modules that upstream builds
+    # without it.
+    argv = [str(ghc), "--make", "-O1", "-rtsopts",
+            f"-i{src / 'src'}", f"-i{autogen}",
+            "-XHaskell2010",
+            "-XDeriveFunctor", "-XPatternSynonyms",
+            "-XScopedTypeVariables", "-XTupleSections",
+            str(src / "src" / "Main.hs"), "-o", str(out_bin)]
+    rec = _run_child(argv, cwd=src, timeout=COMPILE_TIMEOUT)
+    return rec
+
+
+def _resolve_unlit(ghc: Path) -> tuple[list[str], dict | None]:
+    """Literate-preprocessor override for compilers lacking ``unlit``.
+
+    ``happy``'s ``app/Main.lhs`` needs GHC's ``unlit`` helper, which the
+    pinned oracle bundle does not install next to ``ghc`` (``bin/``
+    holds only ``ghc``) but ships inside its own closure at
+    ``e4-host-ghc/bin/unlit``. When the default sibling
+    (``<root>/bin/unlit``) is absent but that same-closure companion
+    exists, compile with ``-pgmL`` pointing at it; the override and the
+    helper's SHA-256 are recorded in the receipt. Anything off-store or
+    absent fails closed (``INV-FFI-004``): no silent host ``unlit``.
+    Returns ``(extra_argv, provenance_record_or_None)``.
+    """
+    # Replicate GHC's own lookup: the error message names
+    # ``<libdir>/../bin/unlit`` (stock: ``lib/ghc-9.14.1/lib/../bin``,
+    # which ships ``unlit``; oracle: ``lib/../bin`` == ``bin/``, absent).
+    rec = _run_child([str(ghc), "--print-libdir"], cwd=ROOT,
+                     timeout=SHORT_TIMEOUT)
+    libdir = Path(rec["stdout"].strip())
+    if rec["exit_code"] != 0 or not str(libdir):
+        raise SystemExit(f"error: cannot locate libdir for {ghc}")
+    default = (libdir / ".." / "bin" / "unlit").resolve()
+    if default.is_file():
+        _refuse_unless_store(str(default), what="unlit preprocessor")
+        return [], None
+    companion = ghc.parent.parent / "e4-host-ghc" / "bin" / "unlit"
+    if companion.is_file():
+        _refuse_unless_store(str(companion), what="unlit preprocessor")
+        return [f"-pgmL{companion}"], {
+            "unlit": str(companion),
+            "unlit_sha256": _sha256_file(companion),
+            "reason": "oracle bundle lacks bin/unlit; same-closure "
+                      "e4-host-ghc companion used explicitly",
+        }
+    raise SystemExit(
+        f"error: no store unlit for literate build with {ghc} "
+        f"(INV-FFI-004)")
+
+
+def _build_happy(src: Path, lib_src: Path, ghc: Path, out_bin: Path,
+                 autogen: Path) -> dict:
+    """Compile the real upstream happy executable with ``ghc --make``."""
+    _write_paths_module(autogen / "Paths_happy.hs", "Paths_happy",
+                        (2, 1, 7), None)
+    happy_paths = autogen / "Happy"
+    happy_paths.mkdir(parents=True, exist_ok=True)
+    _write_paths_module(happy_paths / "Paths.hs", "Happy.Paths",
+                        (2, 1, 7), lib_src / "data")
+    incs = ([f"-i{src / 'app'}"]
+            + [f"-i{lib_src / d}"
+               for d in ("grammar/src", "frontend/src", "tabular/src",
+                         "backend-lalr/src", "backend-glr/src")])
+    # ``happy-lib`` internal libraries import the common stanza, which
+    # additionally defaults ``PatternGuards``; it is enabled here for
+    # the same reason (see Note [Cabal extension semantics] above).
+    unlit_argv, unlit_prov = _resolve_unlit(ghc)
+    argv = [str(ghc), "--make", "-O1", "-rtsopts", *incs,
+            f"-i{autogen}", *unlit_argv,
+            "-XHaskell98", "-XCPP", "-XMagicHash", "-XFlexibleContexts",
+            "-XNamedFieldPuns", "-XPatternGuards",
+            "-Wall", "-Wno-incomplete-uni-patterns",
+            str(src / "app" / "Main.lhs"), "-o", str(out_bin)]
+    rec = _run_child(argv, cwd=src, timeout=COMPILE_TIMEOUT)
+    if unlit_prov is not None:
+        rec["unlit_provenance"] = unlit_prov
+    return rec
+
+
+def _tool_path(tool_bins: dict[str, Path | None]) -> str:
+    """``PATH`` with pinned store helper tools first (``INV-FFI-004``)."""
+    dirs: list[str] = []
+    for key in ("make", "diff", "sed", "coreutils"):
+        p = tool_bins.get(key)
+        if p is not None:
+            dirs.append(str(Path(p).parent))
+    dirs.extend(os.environ.get("PATH", "/usr/bin:/bin").split(":"))
+    seen: list[str] = []
+    for d in dirs:
+        if d and d not in seen:
+            seen.append(d)
+    return ":".join(seen)
+
+
+def _make_tests_argv(target: str) -> list[str]:
+    """Argv for the parallel upstream suite run (``clean`` excluded).
+
+    The suite target is a bag of independent per-test compiles; it runs
+    with a bounded ``-j`` so a serial schedule cannot exceed the
+    hang-detection budget under fleet load. ``clean`` is never part of a
+    parallel goal list: GNU make may build independent command-line goals
+    concurrently, so ``clean tests -j`` could delete files the suite is
+    compiling. The verdict is unchanged (suite exit 0, every produced
+    program exit 0); only scheduling changes.
+    See Note [suite make parallelism].
+    """
+    make = _resolve_store_bin("/nix/store/*-gnumake-4.4.1/bin", "make")
+    if make is None:
+        raise SystemExit("error: no gnumake in /nix/store (INV-FFI-004)")
+    return [str(make), "-C", "tests", f"-j{_make_jobs()}", target]
+
+
+def _run_make_tests(*, name: str, src: Path, tool_env: dict[str, str],
+                    ghc: Path, path: str, target: str,
+                    extra_env: dict[str, str] | None = None) -> dict:
+    """Run an upstream ``tests/Makefile`` target; return the raw record."""
+    make = _resolve_store_bin("/nix/store/*-gnumake-4.4.1/bin", "make")
+    if make is None:
+        raise SystemExit("error: no gnumake in /nix/store (INV-FFI-004)")
+    env = {"PATH": path, "HC": str(ghc)}
+    env.update(tool_env)
+    if extra_env:
+        env.update(extra_env)
+    clean_rec = _run_child([str(make), "-C", "tests", "clean"], cwd=src,
+                           timeout=SHORT_TIMEOUT, extra_env=env)
+    # Note [suite make parallelism]: upstream alex/happy suites are
+    # independent per-test pattern rules (``.PRECIOUS`` per-test outputs,
+    # no shared intermediates), so a bounded ``-j`` only reschedules
+    # identical work. Serial ``make`` needs ~3ks for alex under fleet
+    # load and trips the hang-detection budget; the 2026-11-29 receipt
+    # timed out at the old serial budget with 56/81 produced programs
+    # all exiting 0. Same target, same verdict, parallel schedule.
+    suite_rec = _run_child(_make_tests_argv(target), cwd=src,
+                           timeout=TEST_TIMEOUT, extra_env=env)
+    suite_rec["clean"] = {
+        k: clean_rec[k]
+        for k in ("command", "exit_code", "wall_seconds", "timed_out")}
+    suite_rec["clean_stderr_tail"] = clean_rec["stderr"][-500:]
+    return suite_rec
+
+
+def _execute_test_binaries(tests_dir: Path, path: str) -> list[dict]:
+    """Execute every upstream-built ``*.bin`` test program directly."""
+    cases: list[dict] = []
+    for prog in sorted(tests_dir.glob("*.bin")):
+        rec = _run_child([str(prog)], cwd=tests_dir,
+                         timeout=SHORT_TIMEOUT,
+                         extra_env={"PATH": path})
+        cases.append({
+            "name": prog.name,
+            "exit_code": rec["exit_code"],
+            "timed_out": rec["timed_out"],
+            "stdout_sha256": hashlib.sha256(
+                rec["stdout"].encode("utf-8")).hexdigest(),
+            "stdout_bytes": len(rec["stdout"].encode("utf-8")),
+            "stderr_tail": rec["stderr"][-500:]})
+    return cases
+
+
+def _summarize_cases(cases: list[dict]) -> tuple[int, int]:
+    passed = sum(1 for c in cases
+                 if c["exit_code"] == 0 and not c["timed_out"])
+    return passed, len(cases) - passed
+
+
+def _build_and_test(*, name: str, src: Path, lib_src: Path | None,
+                    ghc: Path, ghc_version: str, variant: str,
+                    work: Path, path: str,
+                    stdlib_deps: list[str]) -> tuple[dict, list[str]]:
+    """Build one tool with one variant compiler and run upstream tests."""
+    problems: list[str] = []
+    work.mkdir(parents=True, exist_ok=True)
+    autogen = work / "autogen"
+    autogen.mkdir(exist_ok=True)
+    out_bin = work / name
+    if name == "alex":
+        build = _build_alex(src, ghc, out_bin, autogen)
+        tool_env = {"ALEX": str(out_bin)}
+        target = "tests"
+    elif name == "happy":
+        assert lib_src is not None
+        build = _build_happy(src, lib_src, ghc, out_bin, autogen)
+        tool_env = {"HAPPY": str(out_bin)}
+        target = "all"
+    else:
+        raise SystemExit(f"error: no build recipe for {name}")
+    record: dict = {
+        "status": "BUILD_FAILED",
+        "compiler": {"path": str(ghc), "version": ghc_version},
+        "build": {k: build[k] for k in
+                  ("command", "exit_code", "wall_seconds", "timed_out")},
+        "build_stderr_tail": build["stderr"][-1000:],
+        "binary": None, "tests": None, "note": "",
+    }
+    if build["exit_code"] != 0 or build["timed_out"] or not out_bin.is_file():
+        problems.append(f"{name}/{variant}: build failed "
+                        f"(exit={build['exit_code']})")
+        return record, problems
+    binary_sha = _sha256_file(out_bin)
+    libs, inspector = _system_libs(out_bin)
+    link_problems = _check_system_libs(libs)
+    problems.extend(f"{name}/{variant}: {p}" for p in link_problems)
+    record["binary"] = {
+        "sha256": binary_sha, "ephemeral_scratch": True,
+        "system_libs": libs, "system_libs_inspector": inspector,
+        "stdlib_deps": stdlib_deps,
+        "paths_module": "generated-harness "
+        "(cabal-equivalent version+datadir only; upstream sources untouched)",
+    }
+    make_rec = _run_make_tests(name=name, src=src, tool_env=tool_env,
+                               ghc=ghc, path=path, target=target)
+    cases = _execute_test_binaries(src / "tests", path)
+    # Note [happy error001 golden]: the upstream suite also checks that
+    # ``happy`` refuses a bogus grammar (``tests/error001.y``) with
+    # byte-identical diagnostics (``error001.stdout``/``error001.stderr``).
+    # That refusal is part of the suite verdict, not a kernel probe.
+    passed, failed = _summarize_cases(cases)
+    clean_rec = make_rec.get("clean", {})
+    clean_ok = (clean_rec.get("exit_code") == 0
+                and not clean_rec.get("timed_out"))
+    make_ok = (make_rec["exit_code"] == 0 and not make_rec["timed_out"]
+               and clean_ok)
+    if not cases:
+        problems.append(f"{name}/{variant}: no test programs produced")
+    if not clean_ok:
+        problems.append(f"{name}/{variant}: upstream suite make clean "
+                        f"failed (exit={clean_rec.get('exit_code')})")
+    if not make_ok:
+        problems.append(f"{name}/{variant}: upstream suite make failed "
+                        f"(exit={make_rec['exit_code']})")
+    if failed:
+        bad = sorted(c["name"] for c in cases
+                     if c["exit_code"] != 0 or c["timed_out"])
+        problems.append(f"{name}/{variant}: {failed} test program(s) "
+                        f"failed: {', '.join(bad[:5])}")
+    record["tests"] = {
+        "suite": "upstream-cabal-tests",
+        "make": {k: make_rec[k] for k in
+                 ("command", "exit_code", "wall_seconds", "timed_out")},
+        "make_clean": {k: make_rec["clean"][k] for k in
+                       ("command", "exit_code", "wall_seconds",
+                        "timed_out")},
+        "make_stderr_tail": make_rec["stderr"][-500:],
+        "passed": passed, "failed": failed, "total": len(cases),
+        "cases": cases,
+    }
+    record["status"] = ("BUILT" if (make_ok and not failed and cases
+                                    and not link_problems)
+                        else "BUILD_FAILED")
+    record["note"] = (
+        f"Real upstream {name} built from sdist with {variant} compiler; "
+        f"upstream tests/Makefile ran end to end "
+        f"(generate -> {variant}-ghc -> execute).")
+    return record, problems
+
+
+#: ShellCheck functional corpus: filename -> (script text, expected codes).
+#: Each case runs the REAL nix-built ``shellcheck`` binary; expectations
+#: are black-box diagnostic-code sets, not reimplementation probes.
+SHELLCHECK_CORPUS: tuple[tuple[str, str, frozenset[str]], ...] = (
+    ("args.sh",
+     "#!/bin/sh\nfor f in $@; do\necho $f\ndone\n",
+     frozenset({"SC2086"})),
+    ("legacy.sh",
+     "#!/bin/sh\nx=`ls`\necho $x\n",
+     frozenset({"SC2006", "SC2086"})),
+    ("unused.sh",
+     "#!/bin/sh\nunused=1\necho hi\n",
+     frozenset({"SC2034"})),
+    ("cd.sh",
+     "#!/bin/sh\ncd /tmp\necho done\n",
+     frozenset({"SC2164"})),
+    ("clean.sh",
+     '#!/bin/sh\nset -eu\nx="hi"\nprintf "%s\\n" "$x"\n',
+     frozenset()),
+    ("syntax.sh",
+     "#!/bin/sh\necho \"unterminated\n",
+     frozenset({"SC1073"})),
+)
+
+
+def _parse_shellcheck_codes(text: str) -> frozenset[str]:
+    """Diagnostic codes from ``shellcheck -f json`` output.
+
+    Pinned ShellCheck 0.11.0 emits a top-level JSON **array** of comment
+    objects with numeric ``code`` fields (``[{"code": 2086, ...}]``);
+    a harvesting defect once assumed a ``{"comments": [...]}`` object
+    with pre-prefixed string codes and failed every corpus case closed
+    (``unexpected-json-shape``). Codes normalize to ``SC####`` strings.
+    Anything else fails closed with ``ValueError``.
+    """
+    payload = json.loads(text)
+    if not isinstance(payload, list):
+        raise ValueError("unexpected-json-shape: top level is not an array")
+    codes: set[str] = set()
+    for comment in payload:
+        if not isinstance(comment, dict) or "code" not in comment:
+            raise ValueError("unexpected-json-shape: comment without code")
+        code = comment["code"]
+        if isinstance(code, int):
+            codes.add(f"SC{code}")
+        elif isinstance(code, str) and re.fullmatch(r"(SC)?\d+", code):
+            codes.add(code if code.startswith("SC") else f"SC{code}")
+        else:
+            raise ValueError(f"unexpected-json-shape: bad code {code!r}")
+    return frozenset(codes)
+
+
+def _check_shellcheck(binary: Path, work: Path, path: str) -> tuple[dict, list[str]]:
+    """Run live functional checks with the real store ``shellcheck``."""
+    problems: list[str] = []
+    corpus_dir = work / "corpus"
+    corpus_dir.mkdir(parents=True, exist_ok=True)
+    for fname, text, _codes in SHELLCHECK_CORPUS:
+        (corpus_dir / fname).write_text(text, encoding="utf-8")
+    ver = _run_child([str(binary), "--version"], cwd=work,
+                     timeout=SHORT_TIMEOUT)
+    version = (ver["stdout"] + ver["stderr"]).strip()
+    cases: list[dict] = []
+    for fname, _text, expected in SHELLCHECK_CORPUS:
+        rec = _run_child([str(binary), "-f", "json", fname],
+                         cwd=corpus_dir, timeout=SHORT_TIMEOUT,
+                         extra_env={"PATH": path})
+        codes: frozenset[str] | None = None
+        parse_error: str | None = None
+        try:
+            codes = _parse_shellcheck_codes(rec["stdout"])
+        except (json.JSONDecodeError, ValueError) as exc:
+            parse_error = f"json-parse-failed: {exc}" if isinstance(
+                exc, json.JSONDecodeError) else str(exc)
+        if parse_error is not None:
+            problems.append(f"ShellCheck/{fname}: {parse_error}")
+            ok = False
+        else:
+            assert codes is not None
+            ok = (expected <= codes) and (rec["exit_code"] in (0, 1))
+            if not ok:
+                problems.append(
+                    f"ShellCheck/{fname}: codes {sorted(codes)} "
+                    f"missing {sorted(expected - codes)} "
+                    f"(exit={rec['exit_code']})")
+        cases.append({"name": fname, "exit_code": rec["exit_code"],
+                      "timed_out": rec["timed_out"],
+                      "codes": sorted(codes) if codes is not None else [],
+                      "expected_subset": sorted(expected),
+                      "stdout_sha256": hashlib.sha256(
+                          rec["stdout"].encode("utf-8")).hexdigest(),
+                      "pass": ok and parse_error is None})
+    passed = sum(1 for c in cases if c["pass"])
+    failed = len(cases) - passed
+    if "version: 0.11.0" not in version:
+        problems.append(f"ShellCheck: unexpected version: {version!r}")
+    libs, inspector = _system_libs(binary)
+    problems.extend(f"ShellCheck: {p}" for p in _check_system_libs(libs))
+    functional = {
+        "binary": str(binary),
+        "store_hash": _store_hash(binary),
+        "binary_sha256": _sha256_file(binary),
+        "version": version,
+        "system_libs": libs, "system_libs_inspector": inspector,
+        "version_record": {k: ver[k] for k in
+                           ("command", "exit_code", "wall_seconds")},
+        "passed": passed, "failed": failed, "total": len(cases),
+        "cases": cases,
+    }
+    return functional, problems
+
+
+def _blocked_jvm(java_bin: str | None, java_version: str) -> dict:
+    globs = sorted(
+        p for p in (glob.glob("/nix/store/*ghc*jar*")
+                    + glob.glob("/nix/store/*ghc-on-jvm*")
+                    + glob.glob("/nix/store/*ghc-jvm-compiler*"))
+        if not p.endswith(".drv"))
+    return {
+        "status": "BLOCKED_JVM_COMPILER",
+        "compiler": None,
+        "reason": "no JVM-hosted 9.14 compiler artifact in /nix/store; "
+                  "temurin-jar compilation not yet available",
+        "jvm_present": {"java": java_bin, "version": java_version},
+        "store_globs_attempted": [
+            "/nix/store/*ghc*jar*", "/nix/store/*ghc-on-jvm*",
+            "/nix/store/*ghc-jvm-compiler*"],
+        "store_glob_hits": globs,
+    }
+
+
+def collect_status(*, tarball_dir: Path | None,
+                   stock_ghc: str | None, oracle_ghc: str | None,
+                   scratch: Path) -> tuple[dict, list[str]]:
+    """Build every available tool per variant; assemble the receipt."""
+    problems: list[str] = []
+    try:
+        pins = _parse_pins(PINS_FILE)
+    except (OSError, ValueError) as exc:
+        return {}, [f"pin parse failed: {exc}"]
+    if tarball_dir is None or not tarball_dir.is_dir():
+        problems.append("offline tarball dir missing: "
+                        "ghc-hackage-offline-tarballs not realized")
+    tool_bins = {
+        "make": _resolve_store_bin("/nix/store/*-gnumake-*/bin", "make"),
+        "diff": _resolve_store_bin("/nix/store/*-diffutils-*/bin", "diff"),
+        "sed": _resolve_store_bin("/nix/store/*-gnused-*/bin", "sed"),
+        "coreutils": _resolve_store_bin("/nix/store/*-coreutils-*/bin",
+                                        "rm"),
+    }
+    for key, val in tool_bins.items():
+        if val is None:
+            problems.append(f"helper tool missing in /nix/store: {key}")
+    path = _tool_path(tool_bins)
+    compilers: dict[str, dict] = {}
+    for role in ("stock", "stock-stable-ghc"):
+        try:
+            ghc, version = _resolve_compiler(
+                role, stock_ghc if role == "stock" else oracle_ghc)
+            compilers[role] = {"path": ghc, "version": version}
+        except SystemExit as exc:
+            problems.append(f"{role}: {exc}")
+    java = shutil.which("java")
+    java_version = ""
+    if java is not None:
+        rec = _run_child([java, "-version"], cwd=ROOT,
+                         timeout=SHORT_TIMEOUT)
+        java_version = (rec["stdout"] + rec["stderr"]).strip().splitlines()
+        java_version = java_version[0] if java_version else ""
+
+    sources: dict[str, dict] = {}
+    unpacked: dict[str, Path] = {}
+    if tarball_dir is not None and tarball_dir.is_dir():
+        for spec in TOOLS:
+            name = spec["tarball"]
+            if name is None:
+                continue
+            tb = tarball_dir / name
+            stem = name[: -len(".tar.gz")]
+            pin = pins.get(stem)
+            if pin is None:
+                problems.append(f"{spec['name']}: no pin for {stem}")
+                sources[spec["name"]] = {
+                    "status": "CORRUPT", "reason": f"no pin for {stem}"}
+                continue
+            if not tb.is_file():
+                problems.append(f"{spec['name']}: tarball absent: {name}")
+                sources[spec["name"]] = {
+                    "status": "MISSING_OFFLINE_SOURCE",
+                    "store_tarball": str(tb), "reason": "absent offline"}
+                continue
+            digest = _sha256_file(tb)
+            if digest != pin["sha256"]:
+                problems.append(
+                    f"{spec['name']}: SHA-256 mismatch for {name}: "
+                    f"got {digest}, pinned {pin['sha256']}")
+                sources[spec["name"]] = {
+                    "status": "CORRUPT", "store_tarball": str(tb),
+                    "sha256": digest,
+                    "reason": "digest mismatch; refused (fail closed)"}
+                continue
+            try:
+                dest = scratch / f"src-{stem}"
+                dest.mkdir(parents=True, exist_ok=True)
+                top = _safe_unpack(tb, dest)
+            except (ValueError, tarfile.TarError, OSError) as exc:
+                problems.append(f"{spec['name']}: unpack refused: {exc}")
+                sources[spec["name"]] = {
+                    "status": "CORRUPT", "store_tarball": str(tb),
+                    "sha256": digest,
+                    "reason": f"unpack refused (fail closed): {exc}"}
+                continue
+            sources[spec["name"]] = {
+                "status": "VERIFIED",
+                "store_tarball": str(tb), "sha256": digest,
+                "nix_sha256_base32": pin["nix_sha256"],
+                "url": pin["url"], "provenance": "pinned-nix",
+                "unpacked_top": top.name}
+            unpacked[spec["name"]] = top
+        lib_tb = (tarball_dir / HAPPY_LIB_TARBALL) if tarball_dir else None
+        if lib_tb is not None and lib_tb.is_file():
+            stem = HAPPY_LIB_TARBALL[: -len(".tar.gz")]
+            pin = pins.get(stem)
+            digest = _sha256_file(lib_tb)
+            if pin is not None and digest == pin["sha256"]:
+                dest = scratch / f"src-{stem}"
+                dest.mkdir(parents=True, exist_ok=True)
+                try:
+                    unpacked["happy-lib"] = _safe_unpack(lib_tb, dest)
+                    sources["happy-lib"] = {
+                        "status": "VERIFIED",
+                        "store_tarball": str(lib_tb), "sha256": digest,
+                        "nix_sha256_base32": pin["nix_sha256"],
+                        "url": pin["url"], "provenance": "pinned-nix",
+                        "unpacked_top": unpacked["happy-lib"].name}
+                except (ValueError, tarfile.TarError, OSError) as exc:
+                    problems.append(f"happy-lib: unpack refused: {exc}")
+                    sources["happy-lib"] = {
+                        "status": "CORRUPT", "reason": str(exc)}
+            else:
+                problems.append("happy-lib: digest mismatch or missing pin")
+                sources["happy-lib"] = {"status": "CORRUPT",
+                                        "reason": "digest mismatch"}
+
+    stdlib_deps = {
+        "alex": ["base >= 4.9", "array", "containers", "directory"],
+        "happy": ["base >= 4.9", "array", "containers >= 0.4.2",
+                  "mtl >= 2.2.1", "happy-lib == 2.1.7"],
+    }
+    tools: dict[str, dict] = {}
+    for spec in TOOLS:
+        tname = spec["name"]
+        entry: dict = {"name": tname, "package": spec["package"],
+                       "version": spec["version"], "variants": {}}
+        if tname in ("alex", "happy"):
+            src_rec = sources.get(tname, {"status": "MISSING_OFFLINE_SOURCE",
+                                          "reason": "no offline tarball dir"})
+            entry["kind"] = "real-upstream-build"
+            entry["source"] = src_rec
+            for variant in ("stock", "stock-stable-ghc"):
+                if (src_rec.get("status") != "VERIFIED"
+                        or variant not in compilers):
+                    if variant not in compilers:
+                        entry["variants"][variant] = {
+                            "status": "BLOCKED_COMPILER",
+                            "reason": f"{variant} compiler unavailable"}
+                    else:
+                        entry["variants"][variant] = {
+                            "status": "MISSING_OFFLINE_SOURCE",
+                            "reason": src_rec.get("reason",
+                                                  "source not verified")}
+                    continue
+                if tname == "happy" and ("happy-lib" not in unpacked
+                                        or sources.get(
+                                            "happy-lib", {}).get("status")
+                                        != "VERIFIED"):
+                    entry["variants"][variant] = {
+                        "status": "MISSING_OFFLINE_SOURCE",
+                        "reason": "happy-lib source not verified offline"}
+                    continue
+                ghc = compilers[variant]["path"]
+                rec, bproblems = _build_and_test(
+                    name=tname, src=unpacked[tname],
+                    lib_src=unpacked.get("happy-lib"),
+                    ghc=ghc,
+                    ghc_version=compilers[variant]["version"],
+                    variant=variant, work=scratch / f"work-{tname}-{variant}",
+                    path=path, stdlib_deps=stdlib_deps[tname])
+                problems.extend(bproblems)
+                entry["variants"][variant] = rec
+            # Note [cross-variant stdout agreement]: the same upstream
+            # test programs must print byte-identical stdout under both
+            # native compilers; a divergence is a real difference.
+            va, vb = (entry["variants"].get("stock"),
+                      entry["variants"].get("stock-stable-ghc"))
+            if (isinstance(va, dict) and isinstance(vb, dict)
+                    and va.get("status") == "BUILT"
+                    and vb.get("status") == "BUILT"):
+                ma = {c["name"]: c["stdout_sha256"]
+                      for c in va["tests"]["cases"]}
+                mb = {c["name"]: c["stdout_sha256"]
+                      for c in vb["tests"]["cases"]}
+                if ma != mb:
+                    diff = sorted(k for k in set(ma) | set(mb)
+                                  if ma.get(k) != mb.get(k))
+                    problems.append(
+                        f"{tname}: cross-variant stdout differs: "
+                        f"{', '.join(diff[:5])}")
+                    entry["cross_variant_stdout_match"] = False
+                else:
+                    entry["cross_variant_stdout_match"] = True
+            else:
+                # Note [cross-variant stdout agreement]: when either
+                # variant did not build, comparability itself is absent;
+                # record ``False`` (never omit the key) so the triad
+                # asserts a verdict instead of raising ``KeyError``.
+                entry["cross_variant_stdout_match"] = False
+            entry["variants"]["temurin-jar"] = _blocked_jvm(java,
+                                                            java_version)
+        elif tname == "ShellCheck":
+            entry["kind"] = "prebuilt-store-binary"
+            entry["source"] = {
+                "status": "MISSING_OFFLINE_SOURCE",
+                "reason": "no ShellCheck sdist in offline tarball dir; "
+                          "rebuild from source not possible offline",
+                "tarball_dir_glob": "ShellCheck-*.tar.gz",
+            }
+            prebuilt = sorted(
+                p for p in glob.glob(
+                    "/nix/store/*-ShellCheck-0.11.0/bin/shellcheck")
+                if Path(p).is_file())
+            if not prebuilt:
+                problems.append("ShellCheck: no 0.11.0 binary in /nix/store")
+                entry["functional"] = None
+                for variant in ("stock", "stock-stable-ghc"):
+                    entry["variants"][variant] = {
+                        "status": "MISSING_OFFLINE_SOURCE",
+                        "reason": "no source offline; no prebuilt binary"}
+            else:
+                binary = Path(prebuilt[0])
+                functional, fproblems = _check_shellcheck(
+                    binary, scratch / "work-shellcheck", path)
+                problems.extend(fproblems)
+                entry["functional"] = functional
+                ok = (functional["failed"] == 0 and not fproblems)
+                for variant in ("stock", "stock-stable-ghc"):
+                    entry["variants"][variant] = {
+                        "status": ("PREBUILT_VERIFIED"
+                                   if ok else "PREBUILT_FAILED"),
+                        "shared_binary": True,
+                        "note": "Same nix-built 0.11.0 binary "
+                                "(hash-verified); cannot rebuild per "
+                                "variant without offline source. "
+                                "Functional checks ran live.",
+                        "functional_ref": True,
+                    }
+                    if not ok:
+                        problems.append(
+                            f"ShellCheck/{variant}: functional checks failed")
+            entry["variants"]["temurin-jar"] = _blocked_jvm(java,
+                                                            java_version)
+        elif tname == "hscolour":
+            entry["kind"] = "missing-offline-source"
+            exe_hits = sorted(
+                p for p in glob.glob("/nix/store/*/bin/hscolour")
+                if Path(p).is_file())
+            lib_hits = sorted(
+                p for p in glob.glob("/nix/store/*hscolour*")
+                if not p.endswith(".drv"))
+            entry["source"] = {
+                "status": "MISSING_OFFLINE_SOURCE",
+                "reason": "no hscolour sdist in offline tarball dir; "
+                          "rebuild from source not possible offline",
+                "tarball_dir_glob": "hscolour-*.tar.gz",
+                "store_exe_globs_attempted": ["/nix/store/*/bin/hscolour"],
+                "store_exe_hits": exe_hits,
+                "store_lib_hits": lib_hits[:10],
+            }
+            for variant in ("stock", "stock-stable-ghc"):
+                entry["variants"][variant] = {
+                    "status": "MISSING_OFFLINE_SOURCE",
+                    "reason": "no source offline; no nix-built exe "
+                              "in /nix/store (library only)"}
+            entry["variants"]["temurin-jar"] = _blocked_jvm(java,
+                                                            java_version)
+        tools[tname] = entry
+
+    oracle_info: dict = {}
+    try:
+        manifest = json.loads(ORACLE_MANIFEST.read_text(encoding="utf-8"))
+        oracle_info = {
+            "compiler": manifest.get("binary_path",
+                                     manifest.get("nix_output_path")),
+            "version": manifest.get("compiler_version"),
+            "ghc_rev": manifest.get("ghc_rev"),
+        }
+    except OSError:
+        oracle_info = {"compiler": None, "version": None}
+
+    doc = {
+        "schema": SCHEMA, "tool": TOOL, "tool_version": TOOL_VERSION,
+        "compat": COMPAT_PROFILE,
+        "oracle": oracle_info,
+        "variants": [
+            {"key": key, "label": VARIANT_BY_KEY[key].label,
+             "description": VARIANT_BY_KEY[key].description}
+            for key in VARIANTS],
+        "pins_file": str(PINS_FILE),
+        "tarball_dir": str(tarball_dir) if tarball_dir else None,
+        "tools": tools,
+        "timing_note": "wall_seconds are measured live, not byte-stable; "
+                       "every other field is deterministic across reruns.",
+        "overall": "pass" if not problems else "fail",
+        "problems": sorted(set(problems)),
+    }
+    return doc, sorted(set(problems))
+
+
+def validate_receipt(doc: dict) -> list[str]:
+    """Fail-closed schema/contract checks over the assembled receipt."""
+    problems: list[str] = []
+    if not isinstance(doc, dict):
+        return ["receipt is not an object"]
+    if doc.get("schema") != SCHEMA:
+        problems.append(f"schema drift: {doc.get('schema')!r}")
+    if doc.get("tool") != TOOL:
+        problems.append(f"tool drift: {doc.get('tool')!r}")
+    try:
+        pins = _parse_pins(PINS_FILE)
+    except (OSError, ValueError):
+        pins = {}
+    tools = doc.get("tools")
+    if not isinstance(tools, dict):
+        return problems + ["tools is not an object"]
+    for spec in TOOLS:
+        tname = spec["name"]
+        entry = tools.get(tname)
+        if not isinstance(entry, dict):
+            problems.append(f"{tname}: entry missing")
+            continue
+        if entry.get("version") != spec["version"]:
+            problems.append(f"{tname}: version drift: "
+                            f"{entry.get('version')!r}")
+        if "probe" in json.dumps(entry).lower():
+            problems.append(f"{tname}: probe-kernel record forbidden")
+        variants = entry.get("variants", {})
+        for variant in VARIANTS:
+            rec = variants.get(variant)
+            if not isinstance(rec, dict):
+                problems.append(f"{tname}/{variant}: record missing")
+                continue
+            status = rec.get("status")
+            if status in ("BUILT", "PREBUILT_VERIFIED"):
+                pass
+            elif status in ("BUILD_FAILED", "PREBUILT_FAILED",
+                            "BLOCKED_COMPILER"):
+                problems.append(f"{tname}/{variant}: {status}: "
+                                f"{rec.get('reason', rec.get('note', ''))}")
+            elif status in ("MISSING_OFFLINE_SOURCE", "BLOCKED_JVM_COMPILER"):
+                if not rec.get("reason"):
+                    problems.append(f"{tname}/{variant}: {status} "
+                                    f"without reason")
+            else:
+                problems.append(f"{tname}/{variant}: bad status {status!r}")
+            comp = rec.get("compiler")
+            if isinstance(comp, dict) and comp.get("path"):
+                if not str(comp["path"]).startswith("/nix/store/"):
+                    problems.append(
+                        f"{tname}/{variant}: non-store compiler refused "
+                        f"(INV-FFI-004): {comp['path']}")
+            tests = rec.get("tests")
+            if isinstance(tests, dict):
+                total = tests.get("total", -1)
+                if (tests.get("passed", -1) + tests.get("failed", -1)
+                        != total or total <= 0):
+                    problems.append(
+                        f"{tname}/{variant}: inconsistent test counts")
+                for case in tests.get("cases", []):
+                    if case.get("exit_code") != 0 or case.get("timed_out"):
+                        problems.append(
+                            f"{tname}/{variant}/{case.get('name')}: "
+                            f"test program failed")
+        if entry.get("kind") == "real-upstream-build":
+            src = entry.get("source", {})
+            if src.get("status") != "VERIFIED":
+                problems.append(f"{tname}: source not verified")
+            elif not re.fullmatch(r"[0-9a-f]{64}",
+                                   src.get("sha256", "")):
+                problems.append(f"{tname}: source SHA-256 malformed")
+            else:
+                # Note [receipt pin re-verification]: a well-formed but
+                # wrong digest (swapped receipt bytes, bit-rot) must fail
+                # closed here, not just where the tarball is unpacked, so
+                # the stored receipt is re-checked against the pinned
+                # ``nix/hackage-tarballs.nix`` hashes on every validation.
+                stem = (spec.get("tarball") or "")[: -len(".tar.gz")]
+                pin = pins.get(stem)
+                if pin is None:
+                    problems.append(f"{tname}: no pin for {stem}")
+                elif src.get("sha256") != pin["sha256"]:
+                    problems.append(
+                        f"{tname}: source SHA-256 mismatch with pin "
+                        f"for {stem}")
+    return problems
+
+
+def main(argv: list[str] | None = None) -> int:
+    """CLI: ``--check`` runs live and writes the receipt (default path)."""
+    ap = argparse.ArgumentParser(
+        description="Real full-upstream flagship tool builds.")
+    ap.add_argument("--check", action="store_true",
+                    help="run live builds/tests and write the receipt")
+    ap.add_argument("--receipt", default=str(DEFAULT_RECEIPT),
+                    help="receipt output path")
+    ap.add_argument("--tarball-dir", default=None,
+                    help="override offline tarball dir (tests only)")
+    ap.add_argument("--stock-ghc", default=None,
+                    help="override stock compiler (refusal tests only)")
+    ap.add_argument("--oracle-ghc", default=None,
+                    help="override oracle compiler (refusal tests only)")
+    args = ap.parse_args(argv)
+    if not args.check:
+        ap.print_help()
+        return 2
+    try:
+        tarball_dir = _resolve_tarball_dir(args.tarball_dir)
+    except SystemExit as exc:
+        print(str(exc), file=sys.stderr)
+        return 2
+    with tempfile.TemporaryDirectory(
+            prefix="flagship-tools-real-") as tmp:
+        doc, problems = collect_status(
+            tarball_dir=tarball_dir, stock_ghc=args.stock_ghc,
+            oracle_ghc=args.oracle_ghc, scratch=Path(tmp))
+    validation = validate_receipt(doc)
+    all_problems = sorted(set(problems) | set(validation))
+    doc["overall"] = "pass" if not all_problems else "fail"
+    doc["problems"] = all_problems
+    receipt = Path(args.receipt)
+    receipt.parent.mkdir(parents=True, exist_ok=True)
+    receipt.write_text(json.dumps(doc, indent=2, sort_keys=True) + "\n",
+                       encoding="utf-8")
+    for problem in all_problems:
+        print(f"problem: {problem}", file=sys.stderr)
+    print(f"overall: {doc['overall']} receipt: {receipt}")
+    return 0 if doc["overall"] == "pass" else 1
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
