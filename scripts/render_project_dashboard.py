@@ -5860,40 +5860,44 @@ def render_queue_panel(queue: dict) -> str:
         f'<div data-qtable="1">{body}</div></div>')
 
 
-# Note [Agent Quotas strip (Lane 82)]: compact ``#agent-quotas-panel``
-# rendered statically with one deterministic ``.quota-card`` placeholder per
-# provider (``Muse``, ``Antigravity (agy)``, ``Claude``, ``Codex``) so
-# ``file://`` renders stay 100% static and PII-free. Under
-# ``cockpit_server.py`` the ``Refresh`` button (visible only with
-# ``[data-live="1"]``) hits ``GET /api/quotas?refresh=1`` and
-# ``dashboard_chrome.patchQuotas`` replaces the placeholder cards from
-# ``/api/live`` and ``live`` SSE payloads in place.
+# Note [Header-inline compact Agent Quotas (Lane 87)]: the panel renders
+# INSIDE ``<header class="topbar cockpit-header">`` (See :func:`render_html`)
+# right-aligned on the same flex row as the title block. Static
+# ``file://`` placeholders are ultra-compact ``.quota-chip`` spans (short
+# provider name only); under ``cockpit_server.py`` the ``↻`` button
+# (visible only with ``[data-live="1"]``) hits ``GET /api/quotas?refresh=1``
+# and ``dashboard_chrome.patchQuotas`` replaces the placeholder chips with
+# weekly pace-colored chips from ``/api/live`` and ``live`` SSE payloads in
+# place. Full detail (5h windows, reset times, pace, stale_reason) lives in
+# each chip's ``title`` tooltip. The full provider label stays in the chip
+# ``title`` so the face can show the short ``agy`` form.
 _QUOTA_STATIC_PROVIDERS = (
-    ("muse", "Muse"),
-    ("antigravity", "Antigravity (agy)"),
-    ("claude", "Claude"),
-    ("codex", "Codex"),
+    ("muse", "Muse", "Muse"),
+    ("antigravity", "Antigravity", "Antigravity"),
+    ("claude", "Claude", "Claude"),
+    ("codex", "Codex", "Codex"),
 )
 
 
 def render_quotas_panel() -> str:
-    """Static ``Agent Quotas`` strip (deterministic ``file://`` placeholder)."""
-    cards = []
-    for prov, label in _QUOTA_STATIC_PROVIDERS:
-        cards.append(
-            f'<div class="quota-card" data-quota-provider="{_esc(prov)}">'
-            f'<div class="quota-head">'
-            f'<span class="quota-name">{_esc(label)}</span></div>'
-            '<p class="k-sub">live via cockpit_server.py &middot; '
-            "CodexBarCLI</p></div>")
-    grid = ('<div class="quota-grid" data-quota-grid="1">'
-            + "".join(cards) + "</div>")
+    """Static compact ``Agent Quotas`` chips (deterministic placeholder)."""
+    chips = []
+    for prov, short, full in _QUOTA_STATIC_PROVIDERS:
+        chips.append(
+            f'<span class="quota-chip" data-quota-provider="{_esc(prov)}" '
+            f'title="{_esc(full)} — live via cockpit_server.py '
+            f'· CodexBarCLI">'
+            f'<span class="quota-name">{_esc(short)}</span></span>')
+    grid = ('<div class="quota-chips" data-quota-grid="1">'
+            + "".join(chips) + "</div>")
     return (
-        '<div id="agent-quotas-panel">'
-        '<h3 class="block">Agent Quotas'
+        '<div id="agent-quotas-panel" role="status" '
+        'aria-label="Agent quotas">'
+        "<!-- live via cockpit_server.py -->"
+        f"{grid}"
         '<button type="button" id="quotaRefreshBtn" class="quota-refresh" '
-        'title="Refresh agent quotas">Refresh</button></h3>'
-        f"{grid}</div>")
+        'title="Refresh agent quotas" aria-label="Refresh agent quotas">'
+        "&#8635;</button></div>")
 
 
 def _summarize_remote_detail(detail: str) -> str:
@@ -6029,10 +6033,10 @@ def render_worktrees(ctx: dict) -> str:
     queue = ctx.get("queue") if isinstance(ctx, dict) else None
     queue_panel = render_queue_panel(
         queue if isinstance(queue, dict) else {})
-    # Note [Top-of-page Agent Quotas (Lane 85)]: the quotas strip moved
-    # to the top of the page (right under the header, before the
-    # Executive KPI strip) so quotas are visible on page load; the
-    # Remote Hosts section keeps only host cards + the queue panel.
+    # Note [Header-inline Agent Quotas (Lane 87)]: the quotas strip lives
+    # INSIDE the page header (right-aligned on the title row) so quotas
+    # are visible on page load; the Remote Hosts section keeps only host
+    # cards + the queue panel.
     return (
         f'<h3 class="block">Remote Hosts &middot; {probed}</h3>{host_cards}'
         f'{queue_panel}'
@@ -6443,13 +6447,19 @@ def render_open_todos(ctx: dict) -> str:
 
 
 def render_html(ctx: dict) -> str:
+    # Note [Header-inline Agent Quotas (Lane 87)]: ``#agent-quotas-panel``
+    # lives INSIDE the header, right-aligned on the same flex row as the
+    # title block (``margin-left: auto`` in chrome_css; the header wraps on
+    # narrow screens), so quotas are visible on page load without a
+    # separate strip.
     c = ctx["commits"]
     topbar = (
         "<header class=\"topbar cockpit-header\"><div>"
         "<h1>GHC-JVM and Multi-Target Compiler</h1>"
         "<p class=\"sub\">Architecture Progress and Live Operations Cockpit</p>"
         f"<p class=\"meta\">HEAD {_esc(c['head'])} &middot; {_esc(c['branch'])} "
-        f"&middot; Generated {_esc(ctx['generated_utc'])}</p></div></header>")
+        f"&middot; Generated {_esc(ctx['generated_utc'])}</p></div>"
+        f"{render_quotas_panel()}</header>")
     kpi = render_kpi_strip(ctx)
     live = (
         '<section><h2>Currently In Progress <span class="side">live worktrees, '
@@ -6481,7 +6491,6 @@ def render_html(ctx: dict) -> str:
         "'data-theme',s)}}catch(e){}try{if(location.protocol!=='file:')document.documentElement.setAttribute('data-live','1')}catch(e){}</script>\n"
         + _render_cockpit_nav("project") + "\n"
         f'<div class="shell cockpit-page">{topbar}'
-        f'{render_quotas_panel()}'
         f'<section><h2>Executive KPI Strip <span class="side">computed live from '
         f"repo state</span></h2>{kpi}</section>{live}{dep}{gantt}{tracks}{open_todos}{foot}</div>\n"
         "<script>\n" + JS + "\n</script>\n"

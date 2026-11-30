@@ -37,15 +37,21 @@ THEME_STORAGE_KEY = "ghc_jvm_theme"
 REDACT_STORAGE_KEY = "ghc_jvm_redact"
 
 # Case-insensitive identifying-term pattern blurred in screenshot mode. Longer
-# alternatives lead (``ghc-ng`` before ``GHC``, ``GraalVM`` before ``Graal``)
-# so one leftmost match wraps the whole term in a single ``.redact-blur``.
+# alternatives lead (``ghc-jvm``/``ghc-ng`` before ``ghc`` before ``GHC``,
+# ``GraalVM`` before ``Graal``, ``9.14.1`` before ``9.14``) so one leftmost
+# match wraps the whole term in a single ``.redact-blur``. ``\\bth\\b`` only
+# matches word-bounded ``th``/``TH`` (never inside ``with``/``the``); the
+# SVG ``text``/``tspan`` pass in :func:`redact_toggle_js` covers Gantt lane
+# labels (e.g. ``pure-th``) alongside HTML text nodes.
 _REDACT_TERMS = (
-    "ghc-ng|stable-ghc|GHC|Haskell|JVM|Java|Temurin|GraalVM|Graal|"
+    "ghc-jvm|ghc-ng|stable-ghc|pure-th|pureth|template-haskell|"
+    "template haskell|spliceth|hadrian|9\\.14\\.1|9\\.14|"
+    "GHC|ghc|Haskell|JVM|Java|Temurin|GraalVM|Graal|"
     "MSTG|JSTG|STG|Cmm|CoreCLR|\\.NET|WasmGC|Wasm|LLVM|NCG|PureTH|"
-    "DeclSCC|ghcd|Cabal|Stackage|NoFib|Hackage|ghcup|Pandoc|Cardano|"
-    "Simplex|ShellCheck|alex|happy|hscolour|Moritz|MoGGT|zw3rk|angerman|"
-    "darwin-\\d+|\\.lan\\b|pkg-cas|HsSyn|HLS|iserv|liblink|iohk-nix|"
-    "blst|secp256k1|libsodium"
+    "DeclSCC|ghcd|Cabal|Stackage|NoFib|Hackage|ghcup|"
+    "Pandoc|Cardano|Simplex|ShellCheck|alex|happy|hscolour|Moritz|MoGGT|"
+    "zw3rk|angerman|darwin-\\d+|\\.lan\\b|pkg-cas|HsSyn|HLS|iserv|liblink|"
+    "iohk-nix|blst|secp256k1|libsodium|\\bth\\b"
 )
 
 _VALID_IDS = frozenset(page_id for page_id, _, _ in DASHBOARD_PAGES)
@@ -310,7 +316,44 @@ body.annotate-mode, body.annotate-mode * { cursor: crosshair !important; }
   grid-template-columns: repeat(4, minmax(0, 1fr)); }
 @media (max-width: 960px) {
   #agent-quotas-panel .quota-grid {
-    grid-template-columns: repeat(2, minmax(0, 1fr)); } }"""
+    grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+/* Note [Header-inline compact Agent Quotas (Lane 87)]: the panel lives
+  INSIDE ``header.topbar.cockpit-header``, right-aligned on the same flex
+  row as the title block (``margin-left: auto`` pushes it right; the
+  header wraps cleanly below the title on narrow screens). Chips are
+  ultra-compact: short provider name, pace-colored dot + mini bar,
+  weekly "% left", and a muted stale-age tag. Full detail (every window
+  incl. 5h, reset times, pace summary, stale_reason) lives in the chip
+  ``title`` tooltip, never on the face. */
+.cockpit-header #agent-quotas-panel { margin-left: auto; align-self: center;
+  min-width: 0; max-width: 100%; display: flex; align-items: center;
+  gap: 6px; }
+#agent-quotas-panel .quota-chips { display: flex; align-items: center;
+  gap: 6px; flex-wrap: wrap; justify-content: flex-end; min-width: 0; }
+.quota-chip { display: inline-flex; align-items: center; gap: 6px;
+  border: 1px solid var(--border-hairline); border-radius: 999px;
+  padding: 3px 10px; background: var(--bg-subtle); font-size: 12px;
+  color: var(--text-secondary); white-space: nowrap; max-width: 100%; }
+.quota-chip .quota-name { font-weight: 700; color: var(--text-primary); }
+.quota-chip .quota-left { font-weight: 700; color: var(--text-primary);
+  font-variant-numeric: tabular-nums; }
+.quota-chip .quota-stale { color: var(--text-muted); font-size: 11px;
+  font-variant-numeric: tabular-nums; }
+.quota-chip .quota-dot { width: 8px; height: 8px; border-radius: 50%;
+  flex: 0 0 auto; background: var(--text-muted); }
+.quota-chip.qgreen .quota-dot { background: var(--accent-complete); }
+.quota-chip.qamber .quota-dot { background: var(--accent-active); }
+.quota-chip.qred .quota-dot { background: var(--accent-blocked); }
+.quota-chip .quota-minibar { width: 40px; height: 5px; border-radius: 999px;
+  background: var(--bg-surface); border: 1px solid var(--border-hairline);
+  overflow: hidden; flex: 0 0 auto; }
+.quota-chip .quota-minibar > i { display: block; height: 100%; }
+.quota-chip.qgreen .quota-minibar > i { background: var(--accent-complete); }
+.quota-chip.qamber .quota-minibar > i { background: var(--accent-active); }
+.quota-chip.qred .quota-minibar > i { background: var(--accent-blocked); }
+.cockpit-header #quotaRefreshBtn.quota-refresh { margin-left: 0; }
+@media (max-width: 960px) {
+  .cockpit-header #agent-quotas-panel { margin-left: 0; } }"""
 
 
 def render_cockpit_nav(active_id: str, right_extra_html: str = "") -> str:
@@ -827,6 +870,28 @@ def live_client_js() -> str:
         'box.innerHTML=h}catch(e){}}'
         'function quotaBarCls(u){u=Number(u)||0;'
         'return u>85?"qred":u>=60?"qamber":"qgreen"}'
+        'function quotaShort(prov,label){var s=String(prov||"").toLowerCase();'
+        'if(s==="antigravity")return"Antigravity";'
+        'if(s==="muse")return"Muse";'
+        'if(s==="claude")return"Claude";'
+        'if(s==="codex")return"Codex";'
+        'return String(label||prov||"?")}'
+        'function quotaAgo(ts){try{var t=Date.parse(String(ts||""));'
+        'if(isNaN(t))return"";'
+        'var m=Math.max(0,Math.floor((Date.now()-t)/60000));'
+        'if(m<1)return"just now";'
+        'if(m<60)return m+"m ago";'
+        'return Math.floor(m/60)+"h "+(m%60)+"m ago"}catch(e){return""}}'
+        'function quotaPaceCls(p){try{var w=(p.weekly&&typeof p.weekly'
+        '==="object")?p.weekly:null;'
+        'if(w&&w.pace_status){var s=String(w.pace_status).toLowerCase();'
+        'if(s==="red")return"qred";'
+        'if(s==="amber")return"qamber";'
+        'if(s==="green")return"qgreen"}'
+        'var u=w&&w.used_pct!=null?Number(w.used_pct):NaN;'
+        'if(!isFinite(u)){var ws=p.windows||[];'
+        'u=ws.length?Number((ws[0]||{}).used_pct)||0:0}'
+        'return quotaBarCls(u)}catch(e){return"qgreen"}}'
         'function patchQuotas(q){if(!q)return;'
         'try{var panel=document.getElementById("agent-quotas-panel");'
         'if(!panel)return;'
@@ -837,41 +902,47 @@ def live_client_js() -> str:
         'var h="";'
         'for(var i=0;i<provs.length;i++){var p=provs[i]||{};'
         'var prov=esc(p.provider);'
-        'var label=esc(p.label||p.provider||"?");'
-        'h+=\'<div class="quota-card" data-quota-provider="\'+prov+\'">\';'
-        'h+=\'<div class="quota-head\''
-        '+"><span class=\\"quota-name\\">"+label+"</span>";'
-        'if(p.status==="error"||p.status==="unavailable"){'
-        'var errTxt=String(p.error||"unavailable");'
-        'var elow=errTxt.toLowerCase();'
-        'var badge=(elow.indexOf("timed out")!==-1||elow.indexOf("timeout")!==-1)?'
-        '"timed out":(elow.indexOf("keychain")!==-1||elow.indexOf("access")!==-1||'
-        'elow.indexOf("permission")!==-1||elow.indexOf("login")!==-1)?'
-        '"needs access":"error";'
-        'h+=\' <span class="pill amber" title="\'+esc(errTxt)+\'">\'+'
-        'badge+"</span>"}'
-        'h+="</div>";'
-        'if((p.status==="error"||p.status==="unavailable")&&p.error){'
-        'h+=\'<div class="quota-pace" title="\'+esc(p.error)+\'">\'+'
-        'esc(p.error)+"</div>"}'
+        'var short=esc(quotaShort(p.provider,p.label));'
+        'var wk=(p.weekly&&typeof p.weekly==="object")?p.weekly:null;'
         'var wins=p.windows||[];'
-        'for(var w=0;w<wins.length;w++){var wn=wins[w]||{};'
-        'var used=Number(wn.used_pct)||0;'
-        'var left=Number(wn.remaining_pct);'
-        'if(!isFinite(left))left=Math.max(0,100-used);'
-        'var when=wn.reset_desc||wn.resets_at||"";'
-        'h+=\'<div class="quota-win"><div class="quota-win-top">\'+'
-        '"<span>"+esc(wn.name||"Window")+"</span>"'
-        '+ \'<span class="quota-left">\'+Math.round(left)+"% left</span></div>";'
-        'h+=\'<div class="quota-bar \'+quotaBarCls(used)+\'">\';'
-        'h+=\'<i style="width:\'+Math.max(0,Math.min(100,used))+"%\\"></i></div>";'
-        'if(when){h+=\'<div class="quota-win-top"><span></span>\'+'
-        '"<span class=\\"quota-when\\" title=\\""+esc(wn.resets_at||"")+"\\">"+'
-        'esc(when)+"</span></div>"}'
-        'h+="</div>"}'
-        'if(p.pace){h+=\'<div class="quota-pace mono" title="\'+esc(p.pace)+\'">\'+'
-        'esc(p.pace)+"</div>"}'
-        'h+="</div>"}'
+        'var left=null,used=0;'
+        'if(wk&&wk.remaining_pct!=null&&isFinite(Number(wk.remaining_pct)))'
+        '{left=Math.round(Number(wk.remaining_pct));'
+        'used=Number(wk.used_pct)||0}'
+        'else if(wins.length){var fw=wins[0]||{};'
+        'used=Number(fw.used_pct)||0;'
+        'var fl=Number(fw.remaining_pct);'
+        'left=isFinite(fl)?Math.round(fl):Math.round(Math.max(0,100-used))}'
+        'var tip=[String(p.label||p.provider||"?")];'
+        'for(var k=0;k<wins.length;k++){var wn=wins[k]||{};'
+        'var wl=Number(wn.remaining_pct);'
+        'var wline=String(wn.name||"Window")+": "'
+        '+(isFinite(wl)?Math.round(wl)+"% left":"n/a");'
+        'if(wn.resets_at)wline+=" (resets "+wn.resets_at+")";'
+        'else if(wn.reset_desc)wline+=" ("+wn.reset_desc+")";'
+        'tip.push(wline)}'
+        'if(wk&&wk.expected_used_pct!=null)'
+        '{tip.push("Weekly pace: expected "+wk.expected_used_pct+"%, used "'
+        '+wk.used_pct+"% (burn "+(wk.burn_delta!=null?wk.burn_delta:"?")'
+        '+", "+(wk.pace_status||"unknown")+")")}'
+        'else if(p.pace)tip.push("Pace: "+p.pace);'
+        'if(p.stale)tip.push("STALE: "+(p.stale_reason||"probe failed")'
+        '+(p.cached_at?" (cached "+p.cached_at+")":""));'
+        'else if(p.status==="error"||p.status==="unavailable")'
+        'tip.push("Error: "+(p.error||p.status));'
+        'var cls=quotaPaceCls(p);'
+        'var stag="";'
+        'if(p.stale){var ago=quotaAgo(p.cached_at);'
+        'stag=\' <span class="quota-stale\\">\\u00b7 \'+'
+        'esc(ago||"stale")+"</span>"}'
+        'h+=\'<span class="quota-chip \'+cls+\'" data-quota-provider="\'+prov+\'"'
+        '+\' title="\'+esc(tip.join(" \\u00b7 "))+\'">\';'
+        'h+=\'<span class="quota-dot" aria-hidden="true"></span>\';'
+        'h+=\'<span class="quota-name">\'+short+"</span>";'
+        'h+=\'<span class="quota-minibar"><i style="width:\''
+        '+Math.max(0,Math.min(100,used))+"%\\"></i></span>";'
+        'h+=\'<span class="quota-left">\'+(left==null?"n/a":left+"% left")'
+        '+"</span>"+stag+"</span>"}'
         'grid.innerHTML=h}catch(e){}}'
         'function patchLive(m){if(!m)return;'
         'if(m.remotes)patchRemotes(m.remotes);'

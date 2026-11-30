@@ -259,6 +259,28 @@ def walk_forward(samples: list[dict]) -> list[dict]:
     return rows
 
 
+def _r_squared(actuals: list[float], preds: list[float]) -> float | None:
+    """Coefficient of determination ``1 - SS_res / SS_tot`` (never raises).
+
+    Returns ``None`` when undefined: empty input or zero variance
+    (``SS_tot == 0``) fails closed instead of dividing by zero.
+    """
+    try:
+        n = len(actuals)
+        if not n or len(preds) != n:
+            return None
+        mean = sum(actuals) / n
+        ss_tot = sum((a - mean) ** 2 for a in actuals)
+        if not math.isfinite(ss_tot) or ss_tot == 0:
+            return None
+        ss_res = sum((a - p) ** 2 for a, p in zip(actuals, preds))
+        if not math.isfinite(ss_res):
+            return None
+        return 1.0 - ss_res / ss_tot
+    except (TypeError, ValueError, ZeroDivisionError):
+        return None
+
+
 def summarize(rows: list[dict]) -> dict:
     """Headline KPIs plus per-class calibration summary."""
     n = len(rows)
@@ -270,7 +292,10 @@ def summarize(rows: list[dict]) -> dict:
         return {"samples": 0, "raw_mae": None, "cal_mae": None,
                 "mae_improve_pct": None, "raw_ll": None, "cal_ll": None,
                 "raw_rmse": None, "cal_rmse": None,
-                "raw_hit": None, "cal_hit": None, "per_class": per,
+                "raw_hit": None, "cal_hit": None,
+                "r2_raw": None, "r2_cal": None,
+                "roll20_raw_med_ll": None, "roll20_cal_med_ll": None,
+                "per_class": per,
                 "date_from": "", "date_to": ""}
     last = rows[-1]
     raw_mae, cal_mae = last["cum_raw_mae"], last["cum_cal_mae"]
@@ -294,6 +319,12 @@ def summarize(rows: list[dict]) -> dict:
             "min_ratio": min(ratios),
             "max_ratio": max(ratios),
         }
+    # Note [Estimation R-squared and rolling-20 median (Lane 87)]: R-squared
+    # is ``1 - SS_res / SS_tot`` over actuals (``None`` on zero variance);
+    # the rolling-20 median ``|ln(actual/pred)|`` is outlier-resistant
+    # where cumulative means retain early outliers.
+    actuals = [r["actual_min"] for r in rows]
+    tail = rows[max(0, n - 20):]
     return {
         "samples": n,
         "raw_mae": raw_mae, "cal_mae": cal_mae,
@@ -302,6 +333,10 @@ def summarize(rows: list[dict]) -> dict:
         "raw_ll": last["cum_raw_ll"], "cal_ll": last["cum_cal_ll"],
         "raw_rmse": last["cum_raw_rmse"], "cal_rmse": last["cum_cal_rmse"],
         "raw_hit": last["cum_raw_hit"], "cal_hit": last["cum_cal_hit"],
+        "r2_raw": _r_squared(actuals, [r["est_min"] for r in rows]),
+        "r2_cal": _r_squared(actuals, [r["cal_pred"] for r in rows]),
+        "roll20_raw_med_ll": _median([r["raw_ll"] for r in tail]),
+        "roll20_cal_med_ll": _median([r["cal_ll"] for r in tail]),
         "per_class": per,
         "date_from": rows[0]["date"], "date_to": rows[-1]["date"],
     }
@@ -620,6 +655,13 @@ def render_kpi_strip(summary: dict) -> str:
          f"{_f(100.0 * summary['raw_hit'], 1)}% vs "
          f"{_f(100.0 * summary['cal_hit'], 1)}%",
          "fraction with 0.75 &lt;= actual/pred &lt;= 1.25"),
+        ("R² Raw vs Calibrated",
+         f"{_f(summary['r2_raw'])} vs {_f(summary['r2_cal'])}",
+         "1 − SS_res/SS_tot over actuals, target → 1.0"),
+        ("Rolling-20 Median |log-ratio|",
+         f"{_f(summary['roll20_raw_med_ll'], 3)} vs "
+         f"{_f(summary['roll20_cal_med_ll'], 3)}",
+         "outlier-resistant median |ln(actual/pred)|, last ≤20 samples"),
         ("Current Per-Class Multipliers", mults,
          "median actual/est over full class history"),
     ]
@@ -713,7 +755,10 @@ def render_html(generated: str, rows: list[dict], summary: dict,
         f"{render_kpi_strip(summary)}</section>"
         '<section><h2>Estimation Loss Over Time <span class="side">raw '
         "dashed vs walk-forward calibrated solid</span></h2>"
-        '<div class="card"><div class="controls metric-toggle">'
+        '<div class="card">'
+        "<p class=\"k-sub\">Error/loss curves — lower → 0 is better; "
+        "cumulative averages retain early outliers.</p>"
+        '<div class="controls metric-toggle">'
         f"{metric_btns}"
         '<span class="legend"><span><span class="sw" '
         'style="background:#94a3b8"></span>Raw (est)</span><span>'
@@ -762,6 +807,10 @@ def render_snapshot(generated: str, rows: list[dict], summary: dict,
             "cal_rmse": summary["cal_rmse"],
             "raw_hit": summary["raw_hit"],
             "cal_hit": summary["cal_hit"],
+            "r2_raw": summary.get("r2_raw"),
+            "r2_cal": summary.get("r2_cal"),
+            "roll20_raw_med_ll": summary.get("roll20_raw_med_ll"),
+            "roll20_cal_med_ll": summary.get("roll20_cal_med_ll"),
             "date_from": summary["date_from"],
             "date_to": summary["date_to"],
             "per_class": summary["per_class"],
