@@ -55,6 +55,12 @@ import java.util.Map;
  * {@code [Word8]} -&gt; {@code BS.pack} deforestation
  * ({@code bytestring-pack-counted}) and {@code $jvmDirect} {@code Rep.ADDR} /
  * {@code touch#} / {@code overflowError} lowering.
+ *
+ * <p>Link discipline: variants are compiled, linked, measured, and released
+ * strictly sequentially through {@link #linkFresh}, which clears the RTS
+ * static registries before every link. Holding several program images (or
+ * re-linking the same module names without resets) exhausts a 1g heap and
+ * risks stale cross-jar resolution.
  */
 public final class Wave28GByteStringBuilderCheck {
   private Wave28GByteStringBuilderCheck() {}
@@ -254,18 +260,20 @@ public final class Wave28GByteStringBuilderCheck {
         "w28g.synth-pack-5-20-rewrote");
 
     Path work = Files.createTempDirectory("w28g-pack-");
-    Map<String, byte[]> preMap = compileWithBoot(work, "pre", preDoc, "--opt-jstg=none");
-    Map<String, byte[]> postMap = compileWithBoot(work, "post", preDoc, "--opt-jstg=default");
-    Map<String, byte[]> preShiftMap = compileWithBoot(work, "preS", preShiftedDoc, "--opt-jstg=none");
-    Map<String, byte[]> postShiftMap = compileWithBoot(work, "postS", preShiftedDoc, "--opt-jstg=default");
-
     com.sun.management.ThreadMXBean beans =
         (com.sun.management.ThreadMXBean) java.lang.management.ManagementFactory.getThreadMXBean();
+    // Sequential variants (compile, link, measure, release) so at most one
+    // program image plus the shared boot cache is live: holding all four
+    // maps and linkers at once exhausts a 1g heap in manifest ingest, and
+    // re-linking the same module names without registry resets resolves
+    // against the previous jar's classes (stale results or "no exported
+    // binding" refusals). See linkFresh.
     long[] seeds0 = {0L, 1L, 42L, -17L, 99991L};
     long[] preVals = new long[seeds0.length];
     long preAlloc;
     {
-      Linker preLinker = new Linker(preMap);
+      Map<String, byte[]> preMap = compileWithBoot(work, "pre", preDoc, "--opt-jstg=none");
+      Linker preLinker = linkFresh(preMap);
       Info preInfo = preLinker.link("W28GPack", "runPackMany", 2, List.of("int", "int"), List.of("int"));
       for (int i = 0; i < seeds0.length; i++) {
         preVals[i] = execInt2(preInfo, 4L, seeds0[i]);
@@ -275,14 +283,17 @@ public final class Wave28GByteStringBuilderCheck {
       long b0 = beans.getCurrentThreadAllocatedBytes();
       execInt2(preInfo, 300L, 42L);
       preAlloc = beans.getCurrentThreadAllocatedBytes() - b0;
+      preMap = null;
+      preLinker = null;
+      preInfo = null;
     }
-    preMap = null;
     System.gc();
 
     long[] postVals = new long[seeds0.length];
     long postAlloc;
     {
-      Linker postLinker = new Linker(postMap);
+      Map<String, byte[]> postMap = compileWithBoot(work, "post", preDoc, "--opt-jstg=default");
+      Linker postLinker = linkFresh(postMap);
       Info postInfo = postLinker.link("W28GPack", "runPackMany", 2, List.of("int", "int"), List.of("int"));
       for (int i = 0; i < seeds0.length; i++) {
         postVals[i] = execInt2(postInfo, 4L, seeds0[i]);
@@ -292,8 +303,10 @@ public final class Wave28GByteStringBuilderCheck {
       long b1 = beans.getCurrentThreadAllocatedBytes();
       execInt2(postInfo, 300L, 42L);
       postAlloc = beans.getCurrentThreadAllocatedBytes() - b1;
+      postMap = null;
+      postLinker = null;
+      postInfo = null;
     }
-    postMap = null;
     System.gc();
 
     for (int i = 0; i < seeds0.length; i++) {
@@ -310,17 +323,21 @@ public final class Wave28GByteStringBuilderCheck {
     long[] seedsS = {0L, 7L, 12345L};
     long[] preSVals = new long[seedsS.length];
     {
-      Linker preShiftLinker = new Linker(preShiftMap);
+      Map<String, byte[]> preShiftMap = compileWithBoot(work, "preS", preShiftedDoc, "--opt-jstg=none");
+      Linker preShiftLinker = linkFresh(preShiftMap);
       Info preShiftInfo = preShiftLinker.link("W28GPack", "runPackMany", 2, List.of("int", "int"), List.of("int"));
       for (int i = 0; i < seedsS.length; i++) {
         preSVals[i] = execInt2(preShiftInfo, 3L, seedsS[i]);
       }
+      preShiftMap = null;
+      preShiftLinker = null;
+      preShiftInfo = null;
     }
-    preShiftMap = null;
     System.gc();
 
     {
-      Linker postShiftLinker = new Linker(postShiftMap);
+      Map<String, byte[]> postShiftMap = compileWithBoot(work, "postS", preShiftedDoc, "--opt-jstg=default");
+      Linker postShiftLinker = linkFresh(postShiftMap);
       Info postShiftInfo = postShiftLinker.link("W28GPack", "runPackMany", 2, List.of("int", "int"), List.of("int"));
       for (int i = 0; i < seedsS.length; i++) {
         long a = preSVals[i];
@@ -329,8 +346,10 @@ public final class Wave28GByteStringBuilderCheck {
         check(a == b && b == oracle,
             "w28g.pack-5-20-parity-seed-" + seedsS[i] + " (pre=" + a + " post=" + b + " oracle=" + oracle + ")");
       }
+      postShiftMap = null;
+      postShiftLinker = null;
+      postShiftInfo = null;
     }
-    postShiftMap = null;
     System.gc();
   }
 
@@ -385,12 +404,16 @@ public final class Wave28GByteStringBuilderCheck {
     long[] dVals = new long[ns.length];
     boolean dRaised;
     {
-      Linker dLinker = new Linker(directMap);
+      // Same sequential discipline as gate 2 (see linkFresh): the eager
+      // link must not resolve against the direct jar's classes.
+      Linker dLinker = linkFresh(directMap);
       Info dRun = dLinker.link("W28GAddr", "runAddrKernel", 2, List.of("int", "int"), List.of("int"));
       for (int i = 0; i < ns.length; i++) {
         dVals[i] = execInt2(dRun, ns[i], 19L);
       }
       dRaised = didRaiseOrFault(dRun, -1L, 0L);
+      dLinker = null;
+      dRun = null;
     }
     directMap = null;
     System.gc();
@@ -398,12 +421,14 @@ public final class Wave28GByteStringBuilderCheck {
     long[] eVals = new long[ns.length];
     boolean eRaised;
     {
-      Linker eLinker = new Linker(eagerMap);
+      Linker eLinker = linkFresh(eagerMap);
       Info eRun = eLinker.link("W28GAddr", "runAddrKernel", 2, List.of("int", "int"), List.of("int"));
       for (int i = 0; i < ns.length; i++) {
         eVals[i] = execInt2(eRun, ns[i], 19L);
       }
       eRaised = didRaiseOrFault(eRun, -1L, 0L);
+      eLinker = null;
+      eRun = null;
     }
     eagerMap = null;
     System.gc();
@@ -1092,6 +1117,24 @@ public final class Wave28GByteStringBuilderCheck {
   }
 
   // ------------------------------------------------ Helpers
+
+  /**
+   * Fresh {@link Linker} over {@code files} with cleared RTS static
+   * registries. Every gate links the same module names from successive
+   * jars (unoptimized/optimized, shifted, direct/eager): without the
+   * resets the static registries keep the previous jar's classes, so a
+   * later link resolves stale {@code Info}s (wrong values or "no exported
+   * binding" refusals) and accumulates every linked image until a 1g heap
+   * fails in manifest ingest. Mirrors Wave28E's {@code prepareBench}
+   * hygiene; callers link, measure, and release before the next variant.
+   */
+  private static Linker linkFresh(Map<String, byte[]> files) throws Exception {
+    ghcjvm.rts.ImportBootstrap.resetForTests();
+    ghcjvm.rts.CafRegistry.resetForTests();
+    ghcjvm.rts.PapSpecializer.resetForTests();
+    ghcjvm.rts.CombinatorSpecializer.resetForTests();
+    return new Linker(files);
+  }
 
   private static Map<String, byte[]> compileWithBoot(Path work, String tag, Doc mainDoc,
       String optFlag) throws Exception {

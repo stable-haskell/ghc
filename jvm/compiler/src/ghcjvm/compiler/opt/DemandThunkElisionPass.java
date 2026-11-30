@@ -102,6 +102,22 @@ import java.util.Set;
  * whole-program document set is the closed program, never a benchmark
  * allowlist.
  */
+
+/*
+ * Note [Strict-call cases are poly, not alg]
+ * ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+ * The strict-call-arg case drives evaluation of an arbitrary lifted
+ * right-hand side ({@code case RHS of b { default -> call }}): the
+ * scrutinee's type constructor is unknowable in general, and only a
+ * default alternative is emitted. The wire-representable kind for that
+ * shape is {@code poly} (no tycon by definition): {@link Reader} refuses
+ * an {@code alg} case with no tycon, and {@link Writer} throws on
+ * {@code alg} without one, while {@link JstgOpt} promises {@link Writer}
+ * round-trips optimized documents. Codegen evaluates the scrutinee
+ * before dispatch identically for single-default {@code poly} and {@code
+ * alg} (enter-then-case forces WHNF; the dispatch arms converge on the
+ * default), so the kind change is behavior-preserving.
+ */
 public final class DemandThunkElisionPass implements JstgPass {
   /** Stable pass name for specs, stats, and lint attribution. */
   public static final String NAME = "demand-thunk-elision";
@@ -942,7 +958,13 @@ public final class DemandThunkElisionPass implements JstgPass {
       }
     }
     ctx.recordMatch(NAME, STRICT_CALL_ARG);
-    Expr strictCall = new CaseE(c.body(), b.binder(), new AltType("alg", 0, null, null),
+    // See Note [Strict-call cases are poly, not alg]: the scrutinee is an
+    // arbitrary lifted right-hand side whose type constructor is unknown,
+    // and only a default alternative is emitted, so the wire-representable
+    // kind is poly (Reader requires a tycon for alg; Writer cannot write
+    // alg without one). Codegen evaluates the scrutinee before dispatch
+    // identically for single-default poly and alg.
+    Expr strictCall = new CaseE(c.body(), b.binder(), new AltType("poly", 0, null, null),
         List.of(new Alt("default", null, null, List.of(), call)));
     Expr body = replaceNode(let.body(), call, strictCall);
     if (body == null) {

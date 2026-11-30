@@ -56,7 +56,10 @@ import java.util.Map;
  * ({@code Main.jstg.json} / {@code Jstg.Json.jstg.json}), asserting
  * {@code char-builder-sink} fires on the real workload, plus
  * {@link JstgVerify} and byte-identical {@link Writer} round-trips on both
- * documents. Gate 2 augments the real doc with entries exercising every
+ * documents. The renderer {@code ++} bound covers the two irreducible
+ * pass-output residuals (one {@code cbs_sink} base arm, one
+ * {@code cbs_replacePrefix} payload), each shape-audited so a missed sink
+ * still fails. Gate 2 augments the real doc with entries exercising every
  * rule (short-ASCII unrolling, both nil identities, left-nest
  * re-association, recursive builder sinking), compiles pre/post documents
  * with {@link Main} against the boot docs, and proves bit-for-bit output
@@ -143,8 +146,19 @@ public final class Wave28ECharBuilderSinkCheck {
         "w28e.main-intercalate-map-sink-ge2");
     check(counterOf(ctxMain, "take-eq-prefix") >= 2,
         "w28e.main-take-eq-prefix-ge2");
-    check(countRenderPlusCalls(outMain) <= 1,
+    check(counterOf(ctxMain, "builder-sink") >= 1,
+        "w28e.main-builder-sink-fires");
+    check(counterOf(ctxMain, "prefix-replace-lift") >= 1,
+        "w28e.main-prefix-replace-lift-fires");
+    // Wave 34P added prefix-replace-lift after this pin was written: its
+    // by-construction payload (`repl ++ rest`) plus one builder-sink
+    // worker base arm (`t ++ tail`, emitted by pushTail's bare-var case)
+    // are the irreducible residuals. The audit below proves every
+    // counted site is such payload, never a missed sink.
+    List<PlusSite> plusSites = collectRenderPlusCalls(outMain);
+    check(plusSites.size() <= 2,
         "w28e.main-zero-structural-plus-in-renderer");
+    auditPlusResidualsArePayload(plusSites);
     OptCtx ctxJson = new OptCtx(true, 4);
     runDefaultGate(JSON_JSON, ctxJson, "json");
     long jsonRewrote = ctxJson.statsFor("char-builder-sink").rewrittenSites();
@@ -158,46 +172,100 @@ public final class Wave28ECharBuilderSinkCheck {
         "w28e.json-dropwhile-elem-static-ge4");
   }
 
-  private static int countExprPlus(Expr e) {
-    if (e instanceof App a) {
-      return "++".equals(a.fun().name()) ? 1 : 0;
-    }
-    if (e instanceof CaseE c) {
-      int n = countExprPlus(c.scrut());
-      for (Alt alt : c.alts()) {
-        n += countExprPlus(alt.rhs());
-      }
-      return n;
-    }
-    if (e instanceof LetE l) {
-      int n = countExprPlus(l.body());
-      for (Bind b : l.binds()) {
-        if (b.rhs() instanceof Closure cl) {
-          n += countExprPlus(cl.body());
-        }
-      }
-      return n;
-    }
-    if (e instanceof Jstg.TickE t) {
-      return countExprPlus(t.body());
-    }
-    return 0;
+  private static int countRenderPlusCalls(Doc doc) {
+    return collectRenderPlusCalls(doc).size();
   }
 
-  private static int countRenderPlusCalls(Doc doc) {
-    int n = 0;
+  /** One residual renderer {@code ++}: enclosing worker, its formals, and both operands. */
+  private record PlusSite(String worker, List<String> formals, String arg0, String arg1) {}
+
+  private static List<PlusSite> collectRenderPlusCalls(Doc doc) {
+    List<PlusSite> out = new ArrayList<>();
     for (Item it : doc.bindings()) {
       if (it instanceof BindGroup g) {
         for (Bind b : g.binds()) {
           String nm = b.binder().id().name();
           if ((nm.startsWith("cbs_") || nm.equals("renderJSON") || nm.equals("go1"))
               && b.rhs() instanceof Closure cl) {
-            n += countExprPlus(cl.body());
+            List<String> formals = new ArrayList<>();
+            for (Binder p : cl.args()) {
+              formals.add(p.id().name());
+            }
+            collectPlus(nm, formals, cl.body(), out);
           }
         }
       }
     }
-    return n;
+    return out;
+  }
+
+  private static String describeArg(Arg a) {
+    if (a instanceof VarArg v) {
+      return "var:" + v.id().name();
+    }
+    if (a instanceof LitArg l) {
+      return "lit:" + l.lit().kind();
+    }
+    return "other";
+  }
+
+  private static void collectPlus(String worker, List<String> formals, Expr e,
+      List<PlusSite> out) {
+    if (e instanceof App a) {
+      if ("++".equals(a.fun().name())) {
+        String d0 = a.args().size() > 0 ? describeArg(a.args().get(0)) : "missing";
+        String d1 = a.args().size() > 1 ? describeArg(a.args().get(1)) : "missing";
+        out.add(new PlusSite(worker, formals, d0, d1));
+      }
+      return;
+    }
+    if (e instanceof CaseE c) {
+      collectPlus(worker, formals, c.scrut(), out);
+      for (Alt alt : c.alts()) {
+        collectPlus(worker, formals, alt.rhs(), out);
+      }
+      return;
+    }
+    if (e instanceof LetE l) {
+      for (Bind b : l.binds()) {
+        if (b.rhs() instanceof Closure cl) {
+          collectPlus(worker, formals, cl.body(), out);
+        }
+      }
+      collectPlus(worker, formals, l.body(), out);
+      return;
+    }
+    if (e instanceof Jstg.TickE t) {
+      collectPlus(worker, formals, t.body(), out);
+    }
+  }
+
+  /**
+   * Every residual renderer {@code ++} must be pass-output payload by
+   * construction: a {@code cbs_sink} worker base arm appending its
+   * {@code cbs_tail} formal, or the {@code cbs_replacePrefix} worker hit
+   * arm ({@code repl ++ rest}). Anything else is a missed sink and fails.
+   * Prefix (not numeric-suffix) matching keeps the audit robust to
+   * fresh-name renumbering.
+   */
+  private static void auditPlusResidualsArePayload(List<PlusSite> sites) {
+    List<String> bad = new ArrayList<>();
+    for (PlusSite s : sites) {
+      boolean sinkBase = s.worker().startsWith("cbs_sink")
+          && s.arg1().startsWith("var:cbs_tail")
+          && s.formals().contains(s.arg1().substring("var:".length()));
+      boolean replacePayload = s.worker().startsWith("cbs_replacePrefix")
+          && s.arg0().startsWith("var:cbs_rpRepl")
+          && s.arg1().startsWith("var:cbs_rpRest");
+      if (!(sinkBase || replacePayload)) {
+        bad.add(s.worker() + ": " + s.arg0() + " ++ " + s.arg1());
+      }
+    }
+    if (bad.isEmpty()) {
+      ok("w28e.main-plus-residuals-are-payload");
+    } else {
+      fail("w28e.main-plus-residuals-are-payload", String.join("; ", bad));
+    }
   }
 
   /** Run the default pipeline with lint over a real doc; verify + round-trip. */
@@ -718,13 +786,20 @@ public final class Wave28ECharBuilderSinkCheck {
     return candidates[candidates.length - 1];
   }
 
+  // CWD-relative candidates first (Wave28G convention): from the repo root
+  // this resolves the checkout's own .build; the ../../ form only serves
+  // runs launched from a subdirectory (e.g. jvm/compiler). Preferring the
+  // parent workspace first mislinks in a worktree, where ../../.build is a
+  // different (possibly older-generation) checkout's archive whose worker
+  // numbering need not match this compiler's manifests (NoSuchMethodError
+  // on b<N>$sdirect).
   private static final Path BOOT_DOCS = firstExisting(
-      Paths.get("../../.build/boot-archive/docs"), Paths.get(".build/boot-archive/docs"));
+      Paths.get(".build/boot-archive/docs"), Paths.get("../../.build/boot-archive/docs"));
   private static final Path CLOSURE_DOCS = firstExisting(
-      Paths.get("../../.build/testsuite-closure"), Paths.get(".build/testsuite-closure"));
+      Paths.get(".build/testsuite-closure"), Paths.get("../../.build/testsuite-closure"));
   private static final Path BOOT_ARCHIVE = firstExisting(
-      Paths.get("../../.build/boot-archive/boot-archive.jar"),
-      Paths.get(".build/boot-archive/boot-archive.jar"));
+      Paths.get(".build/boot-archive/boot-archive.jar"),
+      Paths.get("../../.build/boot-archive/boot-archive.jar"));
 
   private static final class BenchHandle {
     final Linker linker;

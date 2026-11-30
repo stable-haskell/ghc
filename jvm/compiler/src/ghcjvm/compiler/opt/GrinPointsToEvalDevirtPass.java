@@ -126,6 +126,21 @@ public final class GrinPointsToEvalDevirtPass implements JstgPass {
    *     values, non-recursive bodies) never match, so normal GRIN
    *     devirtualization on real/parser-style lazy traversals is unaffected.
    */
+  /*
+   * Note [Materialized constructors carry empty arg_reps]
+   * ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+   * The devirtualization value is the constructor itself (a direct
+   * {@code ConE} scrutinee where a thunk call stood); the per-field
+   * representation rows are not. {@link Reader} refuses non-empty
+   * {@code arg_reps} on the wire (V6.2, FE-5: the frontend files them
+   * empty), and {@link JstgOpt} promises {@link Writer} round-trips
+   * optimized documents, so a default-on pass must emit wire-representable
+   * output. {@link Codegen} never reads {@code ConE.argReps} for decisions
+   * (it propagates them and resolves descriptors from the document), and
+   * {@link PureWorkerLowering#isVoidTupleArg} treats empty reps as
+   * conservatively false, so filing empty is behavior-preserving and keeps
+   * every post-default document re-ingestible.
+   */
   private static boolean isDirectLoopBind(Bind b, Set<String> groupKeys, boolean groupRec) {
     String name = b.binder().id().name();
     if (name != null && name.endsWith("$jvmDirect")) {
@@ -722,6 +737,8 @@ public final class GrinPointsToEvalDevirtPass implements JstgPass {
      * Build the direct {@link ConE} for a resolved constructor flow, or
      * null when any fail-closed condition trips (missing descriptor,
      * arity mismatch, or an argument unbound at the use site).
+     *
+     * <p>See Note [Materialized constructors carry empty arg_reps].
      */
     private ConE materialize(Target.KnownCon kc) {
       if (doc.constructors() == null) {
@@ -742,14 +759,13 @@ public final class GrinPointsToEvalDevirtPass implements JstgPass {
           return null;
         }
       }
-      List<List<Rep>> reps = new ArrayList<>(desc.fieldReps().size());
       for (Rep r : desc.fieldReps()) {
         if (r == null) {
           return null;
         }
-        reps.add(List.of(r));
       }
-      return new ConE(kc.con(), kc.args(), List.copyOf(reps));
+      // See Note [Materialized constructors carry empty arg_reps].
+      return new ConE(kc.con(), kc.args(), List.of());
     }
 
     /**

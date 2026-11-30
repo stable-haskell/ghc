@@ -1362,6 +1362,11 @@ compiler-wave26b-check: rts-build-fast compiler-build-fast compiler-test-build-f
 compiler-hot-outliner-budget-check: rts-build-fast compiler-build-fast compiler-test-build-fast ## 7-5B: HotMethodOutliner FreqInlineSize / cold-arm audit across the Codegen emitter, $jvmDirect no-bloat (heavy, run batched under owned lease)
 	@java --enable-native-access=ALL-UNNAMED -Xmx1g -XX:ActiveProcessorCount=4 -cp "$(BUILD_ROOT)/jvm/rts:$(BUILD_ROOT)/jvm/compiler:$(BUILD_ROOT)/jvm/compiler-test" ghcjvm.compiler.HotMethodOutlinerBudgetCheck
 
+.PHONY: compiler-wave28eg-check
+compiler-wave28eg-check: rts-build-fast compiler-build-fast compiler-test-build-fast ## Wave 28E/28G: char-builder-sink [Char] fusion + bytestring-builder-binary pack deforestation (heavy: links full boot archive per variant; needs 2g for the DocMemo resident-document cache, run batched under owned lease)
+	@ulimit -t 1200 && timeout -k 10 1500 java -Xmx2g -XX:ActiveProcessorCount=4 -Djava.io.tmpdir="$(BUILD_ROOT)/tmp" -cp "$(BUILD_ROOT)/jvm/rts:$(BUILD_ROOT)/jvm/compiler:$(BUILD_ROOT)/jvm/compiler-test" ghcjvm.compiler.Wave28ECharBuilderSinkCheck </dev/null
+	@ulimit -t 1200 && timeout -k 10 1500 java -Xmx2g -XX:ActiveProcessorCount=4 -Djava.io.tmpdir="$(BUILD_ROOT)/tmp" -cp "$(BUILD_ROOT)/jvm/rts:$(BUILD_ROOT)/jvm/compiler:$(BUILD_ROOT)/jvm/compiler-test" ghcjvm.compiler.Wave28GByteStringBuilderCheck </dev/null
+
 SCHEDULING_ENVELOPE ?=
 .PHONY: compiler-module-scheduling-envelope-check
 compiler-module-scheduling-envelope-check: compiler-test-build ## Actual 31-method scheduling envelope positive/refusal regression (requires SCHEDULING_ENVELOPE; heavy, run batched under owned lease)
