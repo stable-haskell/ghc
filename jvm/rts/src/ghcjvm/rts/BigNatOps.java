@@ -9854,6 +9854,131 @@ public final class BigNatOps {
     return packSignedLimbs(f, sign, mag, infoIS, infoIP, infoIN);
   }
 
+  // ---------------- W82B1 multiply-by-power-of-two shift fusion ------
+  //
+  // A multiply with an exact power-of-two magnitude operand is a left
+  // shift: {@code x * 2^s == x << s}. The general schoolbook/Karatsuba
+  // product legs spend O(n^2) limb multiplies on such shapes (the
+  // {@code 2 ^ k} squaring loop multiplies powers of two by powers of
+  // two, and {@code 2 * mag} multiplies by a single bit), while a shift
+  // is one O(n) pass into a single exact-size array. The probe below
+  // detects the shape with zero input clones (zero-copy
+  // {@link #wordsView}/{@link #limbOf} reads, never
+  // {@link #magLimbsCons}); a miss almost always exits on the first one
+  // or two limbs (a random multi-bit limb fails the single-bit test
+  // immediately), so non-power-of-two multiplies pay a couple of reads
+  // against the product work they keep. Fully general in both operand
+  // widths and signs (INV-QUAL-006): no benchmark, symbol, or constant
+  // special-casing, only the effective limb counts the entry probe
+  // already measured.
+  //
+  // <p>Note [General multiply-by-power-of-two shift fusion]
+  //
+  // <p>Leg ownership: zero magnitudes stay with the zero leg above;
+  // {@code +-1} magnitudes stay with the unit legs above (aliasing and
+  // negation discipline); every other exact {@code 2^s} (s >= 1) shifts.
+  // The shift result provably equals the product, packs through
+  // {@link #packTrimmed} with the exact schoolbook-leg commit/charge
+  // discipline (zero is {@code IS(0)}, fitting magnitudes collapse to
+  // {@code IS}, one constructor charge), never aliases or mutates the
+  // input, and allocates no more than the product array the replaced leg
+  // would have allocated. Wider-than-medium shapes ride the same shift
+  // (O(n) beats every product leg at any size).
+
+  /**
+   * W82B1: exact power-of-two magnitude probe for the shift fusion (see
+   * Note [General multiply-by-power-of-two shift fusion]). Returns the
+   * bit shift {@code s >= 1} when the valid {@code Integer} magnitude is
+   * exactly {@code 2^s}, else {@code -1}. Call only after validity is
+   * established; {@code eff} is the caller's already-measured effective
+   * count, so no walk is repeated.
+   */
+  private static int pow2ShiftOfValid(Con c, int sign, int eff) {
+    if (sign == 0 || eff <= 0) {
+      return -1;
+    }
+    if (c instanceof Con.W1 w) {
+      long x = w.w0;
+      // Branchless magnitude, matching magLimbOfValid (-Long.MIN_VALUE
+      // keeps the 2^63 bit pattern, so MIN_VALUE probes as shift 63).
+      long m = x >= 0L ? x : -x;
+      if (Long.bitCount(m) != 1) {
+        return -1;
+      }
+      int s = Long.numberOfTrailingZeros(m);
+      // s == 0 means |c| == 1, owned by the unit legs above.
+      return s == 0 ? -1 : s;
+    }
+    long[] vw = wordsView(c);
+    long bitPos = -1L;
+    for (int i = 0; i < eff; i++) {
+      long limb = limbOf(c, vw, i);
+      if (limb == 0L) {
+        continue;
+      }
+      if (Long.bitCount(limb) != 1 || bitPos >= 0L) {
+        return -1;
+      }
+      bitPos = ((long) i << 6) + Long.numberOfTrailingZeros(limb);
+    }
+    if (bitPos <= 0L || bitPos > Integer.MAX_VALUE) {
+      return -1;
+    }
+    return (int) bitPos;
+  }
+
+  /**
+   * W82B1: {@code src * 2^shift} as a single left shift (See Note [General
+   * multiply-by-power-of-two shift fusion]). Shifts the caller's
+   * already-measured {@code srcEff} magnitude limbs by {@code shift >= 1}
+   * in one pass into a single exact-size array (plus the unavoidable
+   * {@code ByteArray} shell), then packs through {@link #packTrimmed}.
+   * The output top limb is provably nonzero (the input top limb is
+   * nonzero and a shift preserves that), so the trailing trim is a
+   * no-op guard and the backing usually wraps with zero copy.
+   */
+  private static Con shiftLeftMulCon(Fiber f, Con src, int srcEff, int shift, int sign,
+      Info infoIS, Info infoIP, Info infoIN) {
+    int wordShift = shift >>> 6;
+    int bitShift = shift & 63;
+    long[] w = wordsView(src);
+    // Exact-size backing (the packTrimmed copy below never fires): the
+    // top output slot is provably nonzero, so the trim loop stays a
+    // no-op guard. When bitShift == 0 the shifted top limb is the
+    // nonzero source top limb. Otherwise the carry out of the source
+    // top limb decides: a nonzero carry takes the extra slot (which then
+    // holds exactly that carry); a zero carry means the source top limb
+    // is below 2^(64-bitShift), so its shifted image is exact and
+    // nonzero (the OR-ed carry-in can only set further bits) and no
+    // extra slot is needed. Callers guarantee srcEff >= 1, shift >= 1,
+    // sign != 0 (zero/unit shapes stay with their owning legs above).
+    long topCarry = 0L;
+    if (bitShift != 0) {
+      topCarry = limbOf(src, w, srcEff - 1) >>> (64 - bitShift);
+    }
+    long[] out = new long[srcEff + wordShift + (topCarry != 0L ? 1 : 0)];
+    if (bitShift == 0) {
+      for (int i = 0; i < srcEff; i++) {
+        out[i + wordShift] = limbOf(src, w, i);
+      }
+    } else {
+      long carry = 0L;
+      for (int i = 0; i < srcEff; i++) {
+        long limb = limbOf(src, w, i);
+        out[i + wordShift] = (limb << bitShift) | carry;
+        carry = limb >>> (64 - bitShift);
+      }
+      if (topCarry != 0L) {
+        out[srcEff + wordShift] = carry;
+      }
+    }
+    int eff = out.length;
+    while (eff > 0 && out[eff - 1] == 0L) {
+      eff--;
+    }
+    return packTrimmed(f, sign, out, eff, infoIS, infoIP, infoIN);
+  }
+
   private static Con tryMulLimbsCon(Fiber f, Con a, Con b,
       int aSign, int an, int bSign, int bn,
       Info infoIS, Info infoIP, Info infoIN) {
@@ -9885,6 +10010,29 @@ public final class BigNatOps {
     }
     if (bu == -1) {
       return negateValid(f, a, infoIS, infoIP, infoIN);
+    }
+    // W82B1: multiply-by-power-of-two is a left shift (See Note [General
+    // multiply-by-power-of-two shift fusion]). The smaller side is probed
+    // first (cheaper scan); a miss costs one or two limb reads, a hit
+    // replaces the O(n^2) product with one O(n) shift pass at any width.
+    if (bn <= an) {
+      int shB = pow2ShiftOfValid(b, bSign, bn);
+      if (shB > 0) {
+        return shiftLeftMulCon(f, a, an, shB, aSign * bSign, infoIS, infoIP, infoIN);
+      }
+      int shA = pow2ShiftOfValid(a, aSign, an);
+      if (shA > 0) {
+        return shiftLeftMulCon(f, b, bn, shA, aSign * bSign, infoIS, infoIP, infoIN);
+      }
+    } else {
+      int shA = pow2ShiftOfValid(a, aSign, an);
+      if (shA > 0) {
+        return shiftLeftMulCon(f, b, bn, shA, aSign * bSign, infoIS, infoIP, infoIN);
+      }
+      int shB = pow2ShiftOfValid(b, bSign, bn);
+      if (shB > 0) {
+        return shiftLeftMulCon(f, a, an, shB, aSign * bSign, infoIS, infoIP, infoIN);
+      }
     }
     if (an <= MEDIUM_LIMB_CAP && bn <= MEDIUM_LIMB_CAP) {
       return mulMagFast(f, a, b, aSign, bSign, an, bn, infoIS, infoIP, infoIN);
@@ -11606,6 +11754,29 @@ public final class BigNatOps {
       return false;
     }
     int s = intSignOfValid(ca);
+    if (s == 0) {
+      f.r[0] = newIS(f, 0L, infoIS);
+      return true;
+    }
+    // Zero-copy canonical legs (the negateValid shared-backing idiom):
+    // abs leaves the magnitude untouched, so a canonical non-negative
+    // input aliases itself and a canonical negative input shares its
+    // ByteArray under the flipped positive constructor. Both legs keep
+    // the exact one-constructor charge of the packed leg below, so
+    // allocation-limit accounting is unchanged while the limb copy, the
+    // ByteArray shell, and (for non-negative inputs) the Con itself are
+    // gone. Non-canonical inputs keep the legacy canonicalizing pack.
+    if (ca instanceof Con.R1 r && r.r0 instanceof ByteArray ba && isCanonicalIntCon(ca)) {
+      if (s > 0) {
+        f.r[0] = ca;
+        chargeCon(f, ca.info);
+        return true;
+      }
+      Con out = new Con.R1(infoIP, ba);
+      chargeCon(f, infoIP);
+      f.r[0] = out;
+      return true;
+    }
     if (s >= 0) {
       f.r[0] = packSignedLimbs(f, s, magLimbsCons(ca), infoIS, infoIP, infoIN);
       return true;
