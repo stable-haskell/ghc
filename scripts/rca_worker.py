@@ -207,14 +207,58 @@ def _import(name: str):
         return __import__(name)
 
 
+_FAIL_LINE_RE = re.compile(
+    r"^(?:FAIL[: ]|ERROR[: ]|FATAL[: ]|AssertionError:|"
+    r".*(?:BUILD FAILED|FAIL_OR_MISSING|REMOTE_QUEUE_DONE|Segmentation fault|"
+    r"ClassNotFoundException|NoClassDefFoundError|OutOfMemoryError))"
+)
+
+
+def _extract_failure_digest(full_text: str, max_lines: int = 40,
+                            max_chars: int = 2400) -> str:
+    """Extract concise failure/error lines across the entire log.
+
+    Prevents tail-blindness when a multi-test sweep log ends in a giant
+    source-file diff or verbose assertion payload.
+    """
+    if not full_text:
+        return ""
+    hits: list[str] = []
+    seen: set[str] = set()
+    total = 0
+    for raw in full_text.splitlines():
+        s = raw.strip()
+        if not s or not _FAIL_LINE_RE.match(s):
+            continue
+        clipped = s[:200]
+        if clipped in seen:
+            continue
+        seen.add(clipped)
+        if total + len(clipped) + 1 > max_chars or len(hits) >= max_lines:
+            break
+        hits.append(clipped)
+        total += len(clipped) + 1
+    return "\n".join(hits)
+
+
 def _cached_tail(job_id: str, tail_lines: int = 250) -> str:
     try:
         _jls = _import("job_log_store")
-        text, _, _, _ = _jls.read_cached_log(job_id,
+        tail, _, _, _ = _jls.read_cached_log(job_id,
                                              tail_lines=tail_lines)
+        full_text, _, _, _ = _jls.read_cached_log(job_id, tail_lines=None)
     except Exception:
         return ""
-    return text or ""
+    tail = tail or ""
+    digest = _extract_failure_digest(full_text or "")
+    if digest:
+        return (
+            "=== FAILURE DIGEST (extracted across full log) ===\n"
+            + digest
+            + "\n=== LOG TAIL ===\n"
+            + tail[-3200:]
+        )
+    return tail
 
 
 def _heuristic_rca(job_id: str):
