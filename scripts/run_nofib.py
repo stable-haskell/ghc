@@ -1761,19 +1761,21 @@ def _is_driver_dead_note(note: str) -> bool:
 
 
 def _start_fresh_driver(
-    java: str, compiler_java_opts: Sequence[str] = ()
+    java: str, compiler_java_opts: Sequence[str] = (),
+    timeout: float = 300.0,
 ) -> FullBackendDriver:
     """Start a new warm batch driver (raises on refusal or startup failure).
 
     ``compiler_java_opts`` is the campaign's
     :func:`extract_compiler_java_opts` subset: it rides the batch driver
-    JVM so a treatment arm compiles under the claimed gate.
+    JVM so a treatment arm compiles under the claimed gate. ``timeout``
+    bounds the READY-line wait (campaign ``--driver-timeout``).
     """
     driver = FullBackendDriver(
         java=java, compiler_java_opts=list(compiler_java_opts)
     )
     with _sanitized_process_env():
-        driver.start()
+        driver.start(timeout=timeout)
     return driver
 
 
@@ -1825,6 +1827,7 @@ def _driver_compile(
         fresh = _start_fresh_driver(
             holder["java"],
             compiler_java_opts=list(holder.get("compiler_java_opts", ())),
+            timeout=float(holder.get("driver_timeout", 300.0)),
         )
         holder["driver"] = fresh
     except Exception as exc:  # noqa: BLE001
@@ -4934,6 +4937,18 @@ def run_campaign(args: argparse.Namespace) -> int:
               file=sys.stderr)
         return 2
     try:
+        driver_timeout = float(getattr(args, "driver_timeout", 300.0))
+    except (TypeError, ValueError):
+        print("run_nofib: --driver-timeout must be a number of seconds, "
+              f"got {getattr(args, 'driver_timeout', None)!r}",
+              file=sys.stderr)
+        return 2
+    if not math.isfinite(driver_timeout) or driver_timeout <= 0:
+        print("run_nofib: --driver-timeout must be > 0, "
+              f"got {getattr(args, 'driver_timeout', None)!r}",
+              file=sys.stderr)
+        return 2
+    try:
         set_frontend_opt_override(getattr(args, "frontend_opt", None))
     except ValueError as exc:
         print(f"run_nofib: {exc}", file=sys.stderr)
@@ -5010,6 +5025,8 @@ def run_campaign(args: argparse.Namespace) -> int:
     )
     holder: dict = {"java": java, "driver": None, "restarts": 0,
                     "max_restarts": 3,
+                    "driver_timeout": float(
+                        getattr(args, "driver_timeout", 300.0)),
                     "compiler_java_opts": list(
                         effective_compiler_java_opts)}
     # Pre-exported library closure (base/bytestring/containers/text/...):
@@ -5034,7 +5051,8 @@ def run_campaign(args: argparse.Namespace) -> int:
         )
         try:
             with _sanitized_process_env():
-                candidate.start()
+                candidate.start(
+                    timeout=float(getattr(args, "driver_timeout", 300.0)))
         except (CompileRefused, CompileFailed, subprocess.TimeoutExpired) as exc:
             driver_error = str(exc)
             candidate = None
@@ -5223,6 +5241,10 @@ def build_parser() -> argparse.ArgumentParser:
                         help="wall/CPU seconds per sandboxed program run")
     parser.add_argument("--compile-timeout", type=float, default=600.0,
                         help="seconds per compiler invocation")
+    parser.add_argument("--driver-timeout", type=float, default=300.0,
+                        help="seconds to wait for the warm batch-driver JVM "
+                        "READY line (raise on loaded hosts instead of "
+                        "forking this script; default 300.0)")
     parser.add_argument("--frontend-cotune", dest="frontend_cotune",
                         action="store_const", const=True, default=None,
                         help="append W25 selective frontend passes "

@@ -26,7 +26,9 @@ the real toolchain are gated on its presence and skipped otherwise.
   general compiler/RTS/primop root-cause repairs with real-corpus
   regression coverage (extended below as each repair lands). Group B
   below lands the first scs-class repair (Ratio worker fast-path
-  zero-denominator admission); the CCE/overrun root causes follow.
+  zero-denominator admission); Group C pins the fannkuch-redux
+  span-refusal classification (fail-closed by design, Wave5-pinned at
+  the RTS layer); the CCE root causes follow.
 """
 from __future__ import annotations
 
@@ -72,21 +74,24 @@ def make_cap_bench(directory: Path,
 
 
 def launch_record(status: int, stdout: bytes,
-                  ended: str | None) -> jvm_sandbox.Record:
+                  ended: str | None,
+                  stderr: bytes = b"") -> jvm_sandbox.Record:
     return jvm_sandbox.Record(
-        status=status, stdout=stdout, stderr=b"", ended=ended,
+        status=status, stdout=stdout, stderr=stderr, ended=ended,
         fatal_error_report=None)
 
 
 class LaunchScript:
     """Ordered ``launch_program`` double capturing per-call ceilings.
 
-    ``steps`` is a list of ``(status, stdout_fn, ended)`` triples; each
-    call consumes the next step (the last step repeats). ``stdout_fn``
-    receives the call's ``cap`` so cap-hit payloads can be cap-sized.
+    ``steps`` is a list of ``(status, stdout_fn, ended)`` triples (each
+    call consumes the next step; the last step repeats) or
+    ``(status, stdout_fn, ended, stderr)`` quadruples when the leg
+    needs to pin stderr content. ``stdout_fn`` receives the call's
+    ``cap`` so cap-hit payloads can be cap-sized.
     """
 
-    def __init__(self, steps: list[tuple[int, object, str | None]]):
+    def __init__(self, steps: list[tuple]):
         self._steps = list(steps)
         self.calls: list[dict] = []
 
@@ -95,9 +100,11 @@ class LaunchScript:
                  extra_env=None):
         self.calls.append({"cap": cap, "argv": list(argv)})
         index = min(len(self.calls) - 1, len(self._steps) - 1)
-        status, stdout_fn, ended = self._steps[index]
+        step = self._steps[index]
+        status, stdout_fn, ended = step[0], step[1], step[2]
+        stderr = step[3] if len(step) > 3 else b""
         stdout = stdout_fn(cap) if callable(stdout_fn) else stdout_fn
-        return launch_record(status, stdout, ended), 1.0
+        return launch_record(status, stdout, ended, stderr), 1.0
 
 
 def run_fixture_bench(bench_dir: Path, work_root: Path,
@@ -507,6 +514,154 @@ class RatioZeroDenominatorTests(unittest.TestCase):
                              "ratio driver failed:\n" + run.stdout[-3000:]
                              + run.stderr[-2000:])
             self.assertIn("SLOT9E-RATIO-OK", run.stdout)
+
+
+# ---------------------------------------------------------------------------
+# Group C - shootout/fannkuch-redux ``copyAddrToAddr#`` span refusal
+# ---------------------------------------------------------------------------
+#
+# The benchmark's terminal cascade copies one byte past a 10-byte
+# ``allocaArray`` (``moveArray p (p + 1) 10`` reads ``[1, 11)``); native
+# tolerates this via allocator slack, which is genuine out-of-bounds
+# undefined behavior. The RTS fails closed by design
+# (Wave5AddrCopyNofibCheck pins the refusal, lawful copies, and
+# closed-destination refusal at the RTS layer), so the campaign must
+# record the benchmark as blocked with the verbatim RTS diagnosis and
+# must never escalate or retry it: a refusal is target-defined
+# behavior, not a ceiling artifact. All legs below are mock-level
+# (fixture trees, no toolchain); the RTS behavior itself is covered
+# by the pinned Wave5 check, which this group references but does not
+# duplicate.
+
+_FANNKUCH_REFUSAL = (
+    "ghc-jvm: fault: java.lang.IndexOutOfBoundsException: "
+    "copyAddrToAddr# src range overruns span"
+)
+
+
+class FannkuchRefusalTests(unittest.TestCase):
+    """Group C: fannkuch-redux span-refusal classification triad."""
+
+    def test_span_refusal_blocked_verbatim_no_retry(self) -> None:
+        """Regression: the exact RTS span-refusal shape (status 4 fault,
+        zero stdout, refusal on stderr) records blocked with the
+        verbatim diagnosis in ``stderr_tail``, zero cap escalations,
+        and exactly one launch per side."""
+        refusal = _FANNKUCH_REFUSAL.encode("utf-8")
+        launcher = LaunchScript([
+            (0, b"Done\n", None),
+            (4, b"", None, refusal),
+        ])
+        with tempfile.TemporaryDirectory() as tmp:
+            tmpdir = Path(tmp)
+            record = run_fixture_bench(tmpdir / "bench", tmpdir / "work",
+                                       launcher)
+        self.assertFalse(record["ok"])
+        self.assertEqual(record["status"], "blocked: jvm-run-failed")
+        self.assertIn("copyAddrToAddr# src range overruns span",
+                      record["jvm_runs"][0]["stderr_tail"])
+        self.assertEqual(record["output_cap_bytes"], nofib.NOFIB_OUTPUT_CAP)
+        self.assertEqual(record["output_cap_escalations"], 0)
+        self.assertEqual(len(launcher.calls), 2)
+
+    def test_lawful_run_still_passes(self) -> None:
+        """Positive (+): a lawful run with the expected output on both
+        sides still verifies byte-identical with no escalation: the
+        refusal classification must not swallow genuine passes."""
+        launcher = LaunchScript([
+            (0, b"Done\n", None),
+            (0, b"Done\n", None),
+        ])
+        with tempfile.TemporaryDirectory() as tmp:
+            tmpdir = Path(tmp)
+            record = run_fixture_bench(tmpdir / "bench", tmpdir / "work",
+                                       launcher)
+        self.assertTrue(record["ok"], record.get("blocker"))
+        self.assertEqual(record["output_cap_bytes"], nofib.NOFIB_OUTPUT_CAP)
+        self.assertEqual(record["output_cap_escalations"], 0)
+        self.assertEqual(len(launcher.calls), 2)
+
+    def test_huge_stderr_refusal_never_escalates(self) -> None:
+        """Negative (-): a refusal accompanied by a large stderr (repeated
+        fault lines) must not trigger cap escalation: the ceiling is a
+        stdout bound, and stderr volume is diagnostic evidence, not a
+        workload signal."""
+        big_stderr = ((_FANNKUCH_REFUSAL + "\n") * 4096).encode("utf-8")
+        launcher = LaunchScript([
+            (0, b"Done\n", None),
+            (4, b"", None, big_stderr),
+        ])
+        with tempfile.TemporaryDirectory() as tmp:
+            tmpdir = Path(tmp)
+            record = run_fixture_bench(tmpdir / "bench", tmpdir / "work",
+                                       launcher)
+        self.assertFalse(record["ok"])
+        self.assertEqual(record["output_cap_bytes"], nofib.NOFIB_OUTPUT_CAP)
+        self.assertEqual(record["output_cap_escalations"], 0)
+        self.assertEqual(len(launcher.calls), 2)
+
+
+# ---------------------------------------------------------------------------
+# Group D - ``--driver-timeout`` campaign plumbing + refusal
+# ---------------------------------------------------------------------------
+#
+# The campaign's warm batch-driver JVM start bounds its READY-line wait by
+# ``--driver-timeout`` (default 300 s) instead of forking this script on
+# loaded hosts. Non-positive/non-finite values refuse fail-fast (exit 2)
+# before any toolchain or filesystem work. All legs below are
+# mock-level (argument parsing plus a ``FullBackendDriver`` double, no
+# JVM, no NoFib tree).
+
+
+class DriverTimeoutTests(unittest.TestCase):
+    """Group D: ``--driver-timeout`` default/plumbing/refusal triad."""
+
+    def test_default_timeout_is_300s(self) -> None:
+        """Regression: the flag exists and defaults to 300 s."""
+        args = nofib.build_parser().parse_args([])
+        self.assertEqual(float(args.driver_timeout), 300.0)
+
+    def test_custom_timeout_parses_and_plumbs_to_driver(self) -> None:
+        """Positive (+): a valid custom timeout parses and reaches
+        ``driver.start`` through ``_start_fresh_driver`` unchanged."""
+        args = nofib.build_parser().parse_args(["--driver-timeout", "600"])
+        self.assertEqual(float(args.driver_timeout), 600.0)
+        seen: dict = {}
+
+        class FakeDriver:
+            def __init__(self, *, java, compiler_java_opts=()):
+                seen["java"] = java
+                seen["opts"] = list(compiler_java_opts)
+
+            def start(self, timeout: float = 300.0):
+                seen["timeout"] = timeout
+                return {}
+
+        with mock.patch.object(nofib, "FullBackendDriver", FakeDriver):
+            nofib._start_fresh_driver("java-bin", ["-Xmx1g"], timeout=600.0)
+        self.assertEqual(seen["java"], "java-bin")
+        self.assertEqual(seen["opts"], ["-Xmx1g"])
+        self.assertEqual(seen["timeout"], 600.0)
+
+    def test_zero_and_negative_timeouts_refuse(self) -> None:
+        """Negative (-): zero/negative timeouts refuse with exit 2
+        before any toolchain or filesystem work."""
+        import contextlib
+        import io
+        for bad in ("0", "-5", "nan", "inf"):
+            args = nofib.build_parser().parse_args(
+                ["--driver-timeout", bad])
+            buf = io.StringIO()
+            with contextlib.redirect_stderr(buf):
+                rc = nofib.run_campaign(args)
+            self.assertEqual(rc, 2, f"--driver-timeout {bad} must refuse")
+            self.assertIn("--driver-timeout", buf.getvalue())
+
+    def test_non_numeric_timeout_refuses(self) -> None:
+        """Negative (-): a non-numeric timeout never reaches the
+        campaign: ``argparse`` rejects it at parse time."""
+        with self.assertRaises(SystemExit):
+            nofib.build_parser().parse_args(["--driver-timeout", "abc"])
 
 
 if __name__ == "__main__":
