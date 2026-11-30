@@ -166,6 +166,11 @@ def main(argv: list[str] | None = None) -> int:
     p_tag = sub.add_parser("tag", help="Tag a pane with a logical role")
     p_tag.add_argument("pane_id", help="Target tmux pane ID (e.g. %2)")
     p_tag.add_argument("role", help="Logical role name (e.g. jvm-ghc-neon-supervisor)")
+    p_self = sub.add_parser(
+        "tag-self",
+        help="Tag the current pane ($TMUX_PANE) with a logical role (restore-script friendly)",
+    )
+    p_self.add_argument("role", help="Logical role name")
     p_res = sub.add_parser("resolve", help="Resolve a logical role to %N")
     p_res.add_argument("role", help="Logical role name or %N")
     args = parser.parse_args(argv)
@@ -181,6 +186,20 @@ def main(argv: list[str] | None = None) -> int:
                   file=sys.stderr)
             return 1
         print(f"tagged {args.pane_id} -> {canonical_role(args.role)}")
+        return 0
+    if args.cmd == "tag-self":
+        import os
+        pane_id = os.environ.get("TMUX_PANE", "").strip()
+        if not pane_id:
+            print("error: $TMUX_PANE is not set (not inside tmux)",
+                  file=sys.stderr)
+            return 1
+        ok = tag_pane(pane_id, args.role)
+        if not ok:
+            print(f"error: failed to tag {pane_id} as {args.role}",
+                  file=sys.stderr)
+            return 1
+        print(f"tagged {pane_id} -> {canonical_role(args.role)}")
         return 0
     if args.cmd == "resolve":
         pid = resolve_pane(args.role)
