@@ -664,6 +664,9 @@ public final class BcoAndReflectionQualCheck {
         }
         Path posiLib =
             firstPresent(
+                // In-tree fast-build output sits beside the boot jar.
+                bootJar == null ? null
+                    : bootJar.getParent().resolve("native/native/darwin64/libposixsignal.dylib"),
                 prefixGuess == null ? null
                     : prefixGuess.resolve("libexec/ghc-jvm/native/native/darwin64/libposixsignal.dylib"),
                 Path.of(INSTALL_PREFIX + "/libexec/ghc-jvm/native/native/darwin64/libposixsignal.dylib"));

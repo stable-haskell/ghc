@@ -386,27 +386,59 @@ public final class UnpackClosureEmitCheck {
   /** The {@code P Int# Word# Double#} carrier with its exact heap record. */
   private record Carrier(Info info, Con con) {}
 
+  private static final long[] P_WORDS = new long[] {WORD_INT, WORD_WORD, WORD_DBL};
+  private static final long[] N_WORDS =
+      new long[] {WORD_INT, WORD_WORD, WORD_DBL, WORD_INT, WORD_WORD};
+
   private static Carrier pCarrier() throws Exception {
     Info info = Info.constructor("UC.P", 1,
         new byte[] {Abi.REP_INT, Abi.REP_WORD, Abi.REP_DOUBLE},
         new String[] {"int", "word", "double"});
     linkExact(info);
-    Con con = Con.make(info, new long[] {WORD_INT, WORD_WORD, WORD_DBL}, new Object[0]);
-    check("p is ConN", con instanceof Con.ConN);
+    Con con = Con.make(info, P_WORDS.clone(), new Object[0]);
+    // Regression (darwin-5 job-0085): the Wave 21/25 flat-shape cliff
+    // selects the specialized W3 carrier for 3W/0R (ConN when this check
+    // was written). Production UnpackClosureOps.shapeWords serves W3 on
+    // its own branch, so this carrier exercises that real path; pin the
+    // selection exactly so future shape drift fails loud.
+    check("p selects the W3 production shape", con instanceof Con.W3);
+    check("p word extent", con.wordCount() == 3 && con.refCount() == 0);
+    check("p word payload",
+        con.word(0) == WORD_INT && con.word(1) == WORD_WORD && con.word(2) == WORD_DBL);
     return new Carrier(info, con);
   }
 
-  private static void expectTriple(String name, Fiber f, Info info) {
+  /**
+   * Positive: a payload wider than every cliff shape (5W/0R) still
+   * selects the generic {@code ConN}, so the {@code ConN} branch of
+   * {@code UnpackClosureOps.shapeWords} stays covered now that the
+   * 3-word carrier exercises {@code W3}.
+   */
+  private static Carrier nCarrier() throws Exception {
+    Info info = Info.constructor("UC.N5", 1,
+        new byte[] {Abi.REP_INT, Abi.REP_INT, Abi.REP_INT, Abi.REP_INT, Abi.REP_INT},
+        new String[] {"w0", "w1", "w2", "w3", "w4"});
+    linkExact(info);
+    Con con = Con.make(info, N_WORDS.clone(), new Object[0]);
+    check("n is ConN", con instanceof Con.ConN);
+    check("n word extent", con.wordCount() == 5 && con.refCount() == 0);
+    check("n word payload",
+        con.word(0) == WORD_INT && con.word(1) == WORD_WORD && con.word(2) == WORD_DBL
+            && con.word(3) == WORD_INT && con.word(4) == WORD_WORD);
+    return new Carrier(info, con);
+  }
+
+  private static void expectTriple(String name, Fiber f, Info info, long[] words) {
     check(name + " struct addr", f.r[0] instanceof Addr
         && f.r[0] == info.heapInfo().structAddr());
     check(name + " bytes carrier", f.r[1] instanceof ByteArray);
     ByteArray bytes = (ByteArray) f.r[1];
-    check(name + " bytes length", bytes.length() == 32);
+    check(name + " bytes length", bytes.length() == 8 + 8 * words.length);
     check(name + " bytes frozen", bytes.isFrozen());
     check(name + " header ordinal nonzero", bytes.readInt64(0) != 0);
-    check(name + " word 0", bytes.readInt64(8) == WORD_INT);
-    check(name + " word 1", bytes.readInt64(16) == WORD_WORD);
-    check(name + " word 2", bytes.readInt64(24) == WORD_DBL);
+    for (int i = 0; i < words.length; i++) {
+      check(name + " word " + i, bytes.readInt64(8 + 8 * i) == words[i]);
+    }
     check(name + " array carrier", f.r[2] instanceof HsArray);
     HsArray array = (HsArray) f.r[2];
     check(name + " array length", array.length() == 0);
@@ -414,8 +446,23 @@ public final class UnpackClosureEmitCheck {
   }
 
   private static void execution(boolean tail) throws Exception {
+    execution("p", tail, pCarrier(), P_WORDS, 10032L);
+  }
+
+  /**
+   * Positive generic-path leg: the {@code ConN} carrier unpacks through
+   * the same emitted helper with its wider byte image. Join marker:
+   * {@code 10000 + (8 + 8 * 5) + 100 * 0 = 10048}.
+   */
+  private static void genericPath() throws Exception {
+    Carrier carrier = nCarrier();
+    execution("n", true, carrier, N_WORDS, 10048L);
+    execution("n", false, carrier, N_WORDS, 10048L);
+  }
+
+  private static void execution(String tag, boolean tail, Carrier carrier, long[] words,
+      long joinMarker) throws Exception {
     Generated generated = emit(tail);
-    Carrier carrier = pCarrier();
     Fiber f = new Fiber(1000, 1000, true);
     f.pushInfo(tail ? Stop.frame(0, 3) : Stop.frame(1, 3));
     f.r[0] = carrier.con();
@@ -423,13 +470,13 @@ public final class UnpackClosureEmitCheck {
       f.w[0] = SENTINEL_W;
     }
     f.next = generated.code().info(0);
-    check("generated unpack returns DONE " + tail, Dispatcher.run(f) == Abi.DONE
+    check("generated unpack returns DONE " + tag + " " + tail, Dispatcher.run(f) == Abi.DONE
         && f.stackDepthWords() == 0 && f.stackDepthRefs() == 0);
-    expectTriple("generated unpack " + tail, f, carrier.info());
+    expectTriple("generated unpack " + tag + " " + tail, f, carrier.info(), words);
     if (tail) {
-      check("generated unpack word bank untouched", f.w[0] == SENTINEL_W);
+      check("generated unpack word bank untouched " + tag, f.w[0] == SENTINEL_W);
     } else {
-      check("generated unpack join marker", f.w[0] == 10032L);
+      check("generated unpack join marker " + tag, f.w[0] == joinMarker);
     }
   }
 
@@ -481,6 +528,7 @@ public final class UnpackClosureEmitCheck {
     handlerGuards();
     execution(true);
     execution(false);
+    genericPath();
     faultLegs();
     if (args.length == 1) {
       registeredMode();

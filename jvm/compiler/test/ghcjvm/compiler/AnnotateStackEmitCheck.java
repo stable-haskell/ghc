@@ -22,6 +22,7 @@ import java.lang.classfile.Instruction;
 import java.lang.classfile.Opcode;
 import java.lang.classfile.instruction.ConstantInstruction;
 import java.lang.classfile.instruction.FieldInstruction;
+import java.lang.classfile.instruction.InvokeDynamicInstruction;
 import java.lang.classfile.instruction.InvokeInstruction;
 import java.lang.classfile.instruction.LoadInstruction;
 import java.lang.constant.ClassDesc;
@@ -254,12 +255,26 @@ public final class AnnotateStackEmitCheck {
     List<InvokeInstruction> calls = code.stream()
         .filter(InvokeInstruction.class::isInstance).map(InvokeInstruction.class::cast).toList();
     int pushIndex = code.indexOf(pushCall(code));
-    List<InvokeInstruction> enters = calls.stream()
-        .filter(call -> call.method().owner().asInternalName().equals("ghcjvm/rts/Apply")
-            && call.method().name().stringValue().equals("applyVoid"))
+    // Regression (darwin-5 job-0085): Codegen.enterNullary emits the
+    // ADR-0012 §1a invokedynamic site bootstrapped by ApplyBootstrap
+    // (same (Fiber, Object)->int shape as the legacy Apply.applyVoid);
+    // generated code no longer names Apply directly.
+    List<InvokeDynamicInstruction> enters = code.stream()
+        .filter(InvokeDynamicInstruction.class::isInstance)
+        .map(InvokeDynamicInstruction.class::cast)
+        .filter(indy -> indy.bootstrapMethod() != null
+            && indy.bootstrapMethod().owner().equals(ClassDesc.of("ghcjvm.rts.ApplyBootstrap"))
+            && indy.bootstrapMethod().methodName().equals("bootstrapVoid")
+            && indy.name().stringValue().equals("applyVoid")
+            && indy.type().stringValue().equals(
+                MethodTypeDesc.of(ConstantDescs.CD_int, ClassDesc.of("ghcjvm.rts.Fiber"),
+                    ConstantDescs.CD_Object).descriptorString()))
         .toList();
-    require(enters.size() == 1, "one Apply.applyVoid call");
+    require(enters.size() == 1, "one ApplyBootstrap.bootstrapVoid applyVoid indy call");
     require(code.indexOf(enters.get(0)) > pushIndex, "enter follows push");
+    require(calls.stream().noneMatch(call ->
+        call.method().owner().asInternalName().equals("ghcjvm/rts/Apply")),
+        "no legacy invokestatic Apply call");
     require(calls.stream().anyMatch(call -> call.method().name().stringValue()
         .equals("reserveFailed")), "reserve-failure branch");
     require(code.stream().filter(FieldInstruction.class::isInstance)
