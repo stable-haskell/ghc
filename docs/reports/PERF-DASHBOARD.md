@@ -137,12 +137,12 @@ _NoFib geomean per input-size speed on the latest snapshot. `last: <val> (<wave>
 
 | Runtime | Speed | Geomean | Source |
 | --- | --- | --- | --- |
-| Temurin | `fast` | 18.9x | `2026-11-30-post-wave44-darwin4` (current) |
-| Temurin | `norm` | 9.85x | `2026-11-30-post-wave44-darwin4` (current) |
-| Temurin | `slow` | 8.56x | last: 8.56x @ `wave-40` |
-| GraalVM | `fast` | 25.5x | last: 25.5x @ `wave-43` |
-| GraalVM | `norm` | 12.2x | `2026-11-30-post-wave44-darwin4` (current) |
-| GraalVM | `slow` | 9.85x | last: 9.85x @ `wave-40` |
+| Temurin | `fast` | 18.9x (112/118 · partial) | `2026-11-30-post-wave44-darwin4` (current) |
+| Temurin | `norm` | 9.85x (110/118 · partial) | `2026-11-30-post-wave44-darwin4` (current) |
+| Temurin | `slow` | 8.56x (106/118 · partial) | last: 8.56x @ `wave-40` |
+| GraalVM | `fast` | 25.5x (103/118 · partial) | last: 25.5x @ `wave-43` |
+| GraalVM | `norm` | 12.2x (110/118 · partial) | `2026-11-30-post-wave44-darwin4` (current) |
+| GraalVM | `slow` | 9.85x (103/118 · partial) | last: 9.85x @ `wave-40` |
 
 
 <details>
@@ -217,6 +217,8 @@ _Waves: baseline, wave-2, wave-3, wave-4, wave-5, wave-5b, wave-6, wave-7, wave-
 ## Executive summary
 
 Warm-jit JVM/Native geomean ratio: 67.9x → 1.33x (50.92x ratio improvement, log10 Δ -1.707). (`2026-11-09-pre-wave1` @ `d860ad7db` → `2026-11-30-post-wave44-darwin4` @ `8450ed3fe`). Ratio gain (×) = `pre_ratio / post_ratio`; JVM time speedup (×) = `pre_jvm_ms / post_jvm_ms` (see per-cell table; the two differ when the native baseline shifts).
+
+Common-subset (33/33, apples-to-apples wave-over-wave): 67.9x → 1.22x.
 
 ## Log-scale cell chart (warm ratios; ○ pre, ● post)
 
@@ -396,12 +398,12 @@ _Temurin and GraalVM NoFib geomeans stratified by input-size speed. `fast` is th
 
 | Speed | Runtime | Passed / Total | Geomean | log10 | p10 / p50 / p90 | imaginary | real | shootout | spectral |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| `fast` | Temurin | 112/118 | 18.9x | 1.277 | 9.84x / 22.1x / 32.9x | 15.8x | 15.2x | 14.8x | 23.0x |
-| `fast` | GraalVM | — | last: 25.5x @ `wave-43` | — | — | — | — | — | — |
-| `norm` | Temurin | 110/118 | 9.85x | 0.993 | 2.96x / 12.3x / 19.1x | 5.12x | 8.83x | 6.85x | 12.8x |
-| `norm` | GraalVM | 110/118 | 12.2x | 1.088 | 3.34x / 15.9x / 24.9x | 6.18x | 11.1x | 7.64x | 16.1x |
-| `slow` | Temurin | — | last: 8.56x @ `wave-40` | — | — | — | — | — | — |
-| `slow` | GraalVM | — | last: 9.85x @ `wave-40` | — | — | — | — | — | — |
+| `fast` | Temurin | 112/118 | 18.9x (112/118 · partial) | 1.277 | 9.84x / 22.1x / 32.9x | 15.8x | 15.2x | 14.8x | 23.0x |
+| `fast` | GraalVM | — | last: 25.5x @ `wave-43` (103/118 · partial) | — | — | — | — | — | — |
+| `norm` | Temurin | 110/118 | 9.85x (110/118 · partial) | 0.993 | 2.96x / 12.3x / 19.1x | 5.12x | 8.83x | 6.85x | 12.8x |
+| `norm` | GraalVM | 110/118 | 12.2x (110/118 · partial) | 1.088 | 3.34x / 15.9x / 24.9x | 6.18x | 11.1x | 7.64x | 16.1x |
+| `slow` | Temurin | — | last: 8.56x @ `wave-40` (106/118 · partial) | — | — | — | — | — | — |
+| `slow` | GraalVM | — | last: 9.85x @ `wave-40` (103/118 · partial) | — | — | — | — | — | — |
 
 ### Longitudinal speed-stratified history
 
@@ -696,6 +698,8 @@ Throughput is `input_size / ms` (higher is better). Times are warm means; ratios
 
 ## Matched-cells head-to-head (`2026-11-29-post-wave43-darwin3`)
 
+_Latest snapshot `2026-11-30-post-wave44-darwin4` has no verified backend data; showing the most recent canonical snapshot `2026-11-29-post-wave43-darwin3` (carried forward)._
+
 Each backend's geomean over the exact intersection of 4 cells resolved on every backend below (`log10(Target/Native) == 0.0` is parity).
 
 | Backend | Overall geomean | Matched geomean | Matched cells | Resolved cells |
@@ -704,6 +708,7 @@ Each backend's geomean over the exact intersection of 4 cells resolved on every 
 | GraalVM 25 | 1.47x | 1.13x | 4 | 34 |
 | CoreCLR 10 | 0.69x | 0.69x | 4 | 4 |
 | LLVM Phase B | 1.34x | 0.73x | 4 | 14 |
+| WasmGC | n/a (0 resolved · 57 gaps) | n/a | 0 | 0 |
 | NativeAOT | n/a (pending canonical .hs compile — INV-TEST-004) | n/a (pending canonical .hs compile — INV-TEST-004) | 0 | 0 |
 
 ## Quarantined Synthetic-Kernel Archive (Non-Head-to-Head — INV-TEST-004)

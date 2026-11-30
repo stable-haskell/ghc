@@ -5258,6 +5258,15 @@ def render_markdown(history: dict) -> str:
                 f"table; the two differ when the native baseline shifts).",
                 "",
             ]
+        common = common_subset_geomean(
+            old.get("cells", {}), new.get("cells", {}), "warm_ratio")
+        if common is not None:
+            out += [
+                f"Common-subset ({common[0]}/{common[0]}, apples-to-apples "
+                f"wave-over-wave): {fmt_ratio(common[1])} → "
+                f"{fmt_ratio(common[2])}.",
+                "",
+            ]
         else:
             out += ["Warm-jit geomean unavailable for one endpoint.", ""]
         old_cells = old.get("cells", {})
@@ -5857,6 +5866,10 @@ def svg_trend(snapshots: list[dict], width: int = 880,
             f'font-size="11" fill="#4b5563">{fmt_ratio(tick)}</text>'
         )
     n = len(snapshots)
+    parts.append(
+        f'<text x="{margin["l"]}" y="13" font-size="11" fill="#6b7280" '
+        f'class="coverage-note">{xml_escape(_COVERAGE_LEGEND_NOTE)}</text>'
+    )
     for series, color, name, summary_key in (
         (warm, "#0f766e", "Temurin 25 warm", "suite_warm"),
         (cold, "#6b7280", "Temurin 25 cold", "suite_cold"),
@@ -5872,12 +5885,24 @@ def svg_trend(snapshots: list[dict], width: int = 880,
             parts.append(
                 f'<g data-backend="{summary_key}" data-family="jvm">'
             )
+        coverages = {
+            i: _parse_cells_coverage(
+                _multibackend_series_cells(snapshots[i], summary_key))
+            for i, _ in indexed
+        }
         pts = [(x_of(i, n), y_of(v)) for i, v in indexed]
-        if len(pts) >= 2:
-            path = "M" + " L".join(f"{x:.1f},{y:.1f}" for x, y in pts)
+        # Connecting segments: solid only when BOTH endpoints are
+        # full-coverage, dashed (5 3) whenever either is partial.
+        for ((x1, y1), (i, _v1)), ((x2, y2), (j, _v2)) in zip(
+                zip(pts, indexed), zip(pts[1:], indexed[1:])):
+            if j != i + 1:
+                continue
+            seg = _coverage_segment_attrs(color, coverages[i], coverages[j])
             parts.append(
-                f'<path d="{path}" fill="none" stroke="{color}" stroke-width="2"/>'
+                f'<line x1="{x1:.1f}" y1="{y1:.1f}" '
+                f'x2="{x2:.1f}" y2="{y2:.1f}" fill="none" {seg}/>'
             )
+        if len(pts) >= 2:
             slope, intercept = _trend_line_fit(indexed)
             i_first = indexed[0][0]
             i_last = indexed[-1][0]
@@ -5896,6 +5921,8 @@ def svg_trend(snapshots: list[dict], width: int = 880,
                 f"{fmt_ratio(fit_first)} -&gt; {fmt_ratio(fit_last)} "
                 f"({per_wave_pct:+.1f}%/wave)</title></line>"
             )
+        ratio_key = ("warm_ratio" if summary_key == "suite_warm"
+                       else "cold_ratio")
         for (x, y), (i, v) in zip(pts, indexed):
             cells_txt = _multibackend_series_cells(snapshots[i], summary_key)
             bench_suffix = (
@@ -5903,18 +5930,33 @@ def svg_trend(snapshots: list[dict], width: int = 880,
                 if cells_txt != "n/a"
                 else ""
             )
+            marker = _coverage_marker_attrs(color, coverages[i])
+            warn = xml_escape(
+                _partial_coverage_warning(coverages[i]))
+            common_suffix = ""
+            if i > 0:
+                prev_cells = (snapshots[i - 1].get("cells")
+                              if isinstance(snapshots[i - 1], dict) else None)
+                cur_cells = (snapshots[i].get("cells")
+                             if isinstance(snapshots[i], dict) else None)
+                common_suffix = _common_subset_tooltip_suffix(
+                    prev_cells, cur_cells, ratio_key)
             parts.append(
-                f'<circle cx="{x:.1f}" cy="{y:.1f}" r="4" fill="{color}">'
+                f'<circle cx="{x:.1f}" cy="{y:.1f}" r="4" {marker}>'
                 f"<title>{xml_escape(name)}: {fmt_ratio(v)}"
-                f"{bench_suffix}</title></circle>"
+                f"{bench_suffix}{warn}{common_suffix}</title></circle>"
             )
         if has_mb:
             parts.append("</g>")
-    for summary_key, backend, label, dashed, values in mb_series:
+    for summary_key, backend, label, _dashed, values in mb_series:
         color = BACKENDS[backend]["color"]
         family = BACKENDS[backend]["family"]
-        dash_attr = ' stroke-dasharray="6,4"' if dashed else ""
         indexed = [(i, v) for i, v in enumerate(values) if isinstance(v, float)]
+        coverages = {
+            i: _parse_cells_coverage(
+                _multibackend_series_cells(snapshots[i], summary_key))
+            for i, _ in indexed
+        }
         runs: list[list[tuple[int, float]]] = []
         for i, v in indexed:
             if runs and i == runs[-1][-1][0] + 1:
@@ -5926,13 +5968,13 @@ def svg_trend(snapshots: list[dict], width: int = 880,
             f'data-family="{xml_escape(family)}">'
         )
         for run in runs:
-            if len(run) >= 2:
-                path = "M" + " L".join(
-                    f"{x_of(i, n):.1f},{y_of(v):.1f}" for i, v in run
-                )
+            for (i, v), (j, w) in zip(run, run[1:]):
+                seg = _coverage_segment_attrs(
+                    color, coverages[i], coverages[j])
                 parts.append(
-                    f'<path d="{path}" fill="none" stroke="{color}" '
-                    f'stroke-width="2"{dash_attr}/>'
+                    f'<line x1="{x_of(i, n):.1f}" y1="{y_of(v):.1f}" '
+                    f'x2="{x_of(j, n):.1f}" y2="{y_of(w):.1f}" '
+                    f'fill="none" {seg}/>'
                 )
         if len(indexed) >= 2:
             slope, intercept = _trend_line_fit(indexed)
@@ -5956,17 +5998,24 @@ def svg_trend(snapshots: list[dict], width: int = 880,
                 )
         for i, v in indexed:
             cells_txt = _multibackend_series_cells(snapshots[i], summary_key)
+            marker = _coverage_marker_attrs(color, coverages[i])
+            warn = xml_escape(
+                _partial_coverage_warning(coverages[i]))
             parts.append(
                 f'<circle cx="{x_of(i, n):.1f}" cy="{y_of(v):.1f}" r="4" '
-                f'fill="{color}">'
+                f'{marker}>'
                 f"<title>{xml_escape(label)}: {fmt_ratio(v)} "
-                f"({xml_escape(cells_txt)} benchmarks)</title></circle>"
+                f"({xml_escape(cells_txt)} benchmarks){warn}</title></circle>"
             )
         parts.append("</g>")
-    for slot, family, label, speed, dashed, values in nofib_series:
+    for slot, family, label, speed, _dashed, values in nofib_series:
         color = _STRAT_SPEED_COLORS[speed]
-        dash_attr = ' stroke-dasharray="6,4"' if dashed else ""
         indexed = [(i, v) for i, v in enumerate(values) if isinstance(v, float)]
+        coverages = {
+            i: _nofib_summary_coverage(snapshots[i].get(slot))
+            if isinstance(snapshots[i], dict) else None
+            for i, _ in indexed
+        }
         runs: list[list[tuple[int, float]]] = []
         for i, v in indexed:
             if runs and i == runs[-1][-1][0] + 1:
@@ -5978,19 +6027,23 @@ def svg_trend(snapshots: list[dict], width: int = 880,
             f'data-family="{xml_escape(family)}">'
         )
         for run in runs:
-            if len(run) >= 2:
-                path = "M" + " L".join(
-                    f"{x_of(i, n):.1f},{y_of(v):.1f}" for i, v in run
-                )
+            for (i, v), (j, w) in zip(run, run[1:]):
+                seg = _coverage_segment_attrs(
+                    color, coverages[i], coverages[j], width=1.6)
                 parts.append(
-                    f'<path d="{path}" fill="none" stroke="{color}" '
-                    f'stroke-width="1.6"{dash_attr}/>'
+                    f'<line x1="{x_of(i, n):.1f}" y1="{y_of(v):.1f}" '
+                    f'x2="{x_of(j, n):.1f}" y2="{y_of(w):.1f}" '
+                    f'fill="none" {seg}/>'
                 )
         for i, v in indexed:
+            marker = _coverage_marker_attrs(color, coverages[i])
+            warn = xml_escape(
+                _partial_coverage_warning(coverages[i]))
             parts.append(
                 f'<circle cx="{x_of(i, n):.1f}" cy="{y_of(v):.1f}" r="3" '
-                f'fill="{color}">'
-                f"<title>{xml_escape(label)}: {fmt_ratio(v)}</title></circle>"
+                f'{marker}>'
+                f"<title>{xml_escape(label)}: {fmt_ratio(v)}{warn}"
+                f"</title></circle>"
             )
         parts.append("</g>")
     y_lab = base_y + 10
@@ -6034,11 +6087,16 @@ def _dumbbell_order(old: dict, new: dict) -> list[str]:
 
 
 def svg_dumbbell(old: dict, new: dict, old_label: str, new_label: str,
-                 width: int = 880, row_h: int = 30) -> str:
+                 width: int = 880, row_h: int = 30,
+                 carried: dict | None = None) -> str:
     """Per-cell ○ vs ● comparison on a horizontal log axis (1x..2000x+).
 
     Hover tooltips lead with ultra-short ``wave-N`` names while keeping
-    the full snapshot ids verbatim for searchability.
+    the full snapshot ids verbatim for searchability. ``carried`` maps
+    backend ids to :func:`carried_backend_sources` metadata; carried
+    markers name their source snapshot id and coverage (``LLVM BC ·
+    14/39 (carried from <snap_id>)``) instead of claiming to be
+    latest-snapshot measurements.
     """
     old_short = short_wave_label(str(old_label))
     new_short = short_wave_label(str(new_label))
@@ -6114,13 +6172,26 @@ def svg_dumbbell(old: dict, new: dict, old_label: str, new_label: str,
             )
             gap_suffix = (f", {gap_n} gap{'s' if gap_n != 1 else ''}"
                           if gap_n else "")
+            carry_info = (carried or {}).get(backend)
+            if carry_info is not None:
+                short_label = _CARRYFORWARD_SHORT_LABELS.get(
+                    backend, b_info["label"])
+                header_title = (
+                    f"{short_label} warm coverage "
+                    f"({carry_info['resolved']}/{carry_info['total']} cells, "
+                    f"carried from {carry_info['snap_id']}{gap_suffix})"
+                )
+            else:
+                header_title = (
+                    f"{b_info['label']} warm coverage "
+                    f"({resolved_n}/{len(cell_ids)} cells{gap_suffix})"
+                )
             parts.append(
                 f'<g data-backend="{backend}" data-family="{b_info["family"]}">'
                 f'<text x="{col_cx:.1f}" y="{margin["t"] - 10:.1f}" '
                 f'text-anchor="middle" font-size="10" font-weight="700" '
                 f'fill="{b_info["color"]}">'
-                f"<title>{xml_escape(b_info['label'])} warm coverage "
-                f"({resolved_n}/{len(cell_ids)} cells{gap_suffix})</title>"
+                f"<title>{xml_escape(header_title)}</title>"
                 f"{xml_escape(short_code)}</text></g>"
             )
         sep_x = margin["l"] - 6
@@ -6293,16 +6364,32 @@ def svg_dumbbell(old: dict, new: dict, old_label: str, new_label: str,
                     ms_detail = (
                         f" ({float(b_ms):.3g} ms vs {float(b_nat):.3g} ms native)"
                     )
+                carry_marker = (carried or {}).get(backend)
+                if carry_marker is not None:
+                    short_label = _CARRYFORWARD_SHORT_LABELS.get(
+                        backend, b_info["label"])
+                    marker_title = (
+                        f"{short_label} \u00b7 "
+                        f"{carry_marker['resolved']}/"
+                        f"{carry_marker['total']} "
+                        f"(carried from {carry_marker['snap_id']}) "
+                        f"\u00b7 {cell_id}: "
+                        f"{fmt_ratio(float(b_ratio))}{ms_detail}"
+                    )
+                else:
+                    marker_title = (
+                        f"{b_info['label']} warm @ "
+                        f"{new_short} ({new_label}) "
+                        f"\u00b7 {cell_id}: "
+                        f"{fmt_ratio(float(b_ratio))}{ms_detail}"
+                    )
                 parts.append(
                     f'<g data-backend="{backend}" '
                     f'data-family="{b_info["family"]}">'
                     f'<circle cx="{bx:.1f}" cy="{by:.1f}" r="3.8" '
                     f'fill="{b_info["color"]}" stroke="#ffffff" '
                     f'stroke-width="1" opacity="0.92">'
-                    f"<title>{xml_escape(b_info['label'])} warm @ "
-                    f"{xml_escape(new_short)} ({xml_escape(str(new_label))}) "
-                    f"\u00b7 {xml_escape(cell_id)}: "
-                    f"{fmt_ratio(float(b_ratio))}{xml_escape(ms_detail)}"
+                    f"<title>{xml_escape(marker_title)}"
                     f"</title></circle></g>"
                 )
     parts.append("</svg>")
@@ -7089,12 +7176,35 @@ def nofib_speed_slot_value(
     return None, None, False
 
 
+def _nofib_slot_coverage_by_source(
+        snapshots: list[dict], source_id: str | None,
+        slot: str) -> tuple[int, int] | None:
+    """``(passed, total)`` coverage from the snapshot supplying a slot value."""
+    if source_id is None:
+        return None
+    for snap in snapshots:
+        if not isinstance(snap, dict):
+            continue
+        if str(snap.get("id")) != str(source_id):
+            continue
+        return _nofib_summary_coverage(snap.get(slot))
+    return None
+
+
+def _is_partial_coverage(coverage: tuple[int, int] | None) -> bool:
+    """True when coverage is known and short of full (``N < M``)."""
+    return (coverage is not None and coverage[1] > 0
+            and coverage[0] < coverage[1])
+
+
 def nofib_speed_kpi_rows(snapshots: list[dict]) -> list[dict]:
     """Six ``(runtime x speed)`` rows anchored on the latest snapshot.
 
     Every row carries the latest snapshot's geomean when present, else the
     latest non-null historical value (``is_current=False``) or ``None``
-    when the speed was never ingested. Callers render ``[]`` as nothing so
+    when the speed was never ingested. Each row also carries the
+    ``(passed, total)`` coverage of the snapshot that supplied its value
+    (``None`` when unknown). Callers render ``[]`` as nothing so
     NoFib-free histories stay byte-identical.
     """
     if not snapshots:
@@ -7108,6 +7218,8 @@ def nofib_speed_kpi_rows(snapshots: list[dict]) -> list[dict]:
             "runtime": "Temurin", "speed": speed, "slot": slot,
             "value": value, "source_id": source_id,
             "is_current": is_current,
+            "coverage": _nofib_slot_coverage_by_source(
+                snapshots, source_id, slot),
         })
     for speed, slot in _STRAT_GRAAL_SPEEDS:
         value, source_id, is_current = nofib_speed_slot_value(
@@ -7116,6 +7228,8 @@ def nofib_speed_kpi_rows(snapshots: list[dict]) -> list[dict]:
             "runtime": "GraalVM", "speed": speed, "slot": slot,
             "value": value, "source_id": source_id,
             "is_current": is_current,
+            "coverage": _nofib_slot_coverage_by_source(
+                snapshots, source_id, slot),
         })
     if not any(r["value"] is not None for r in rows):
         return []
@@ -7132,6 +7246,14 @@ def _nofib_speed_source_md(row: dict, latest_id: object) -> str:
     short = short_wave_label(
         str(source_id)) if source_id is not None else "?"
     return f"last: {fmt_ratio(value)} @ `{short}`"
+
+
+def _coverage_suffix_md(coverage: tuple[int, int] | None) -> str:
+    """``" (N/M · partial)"`` annotation, else ``""``."""
+    if _is_partial_coverage(coverage):
+        assert coverage is not None
+        return f" ({coverage[0]}/{coverage[1]}{_PARTIAL_PILL_SUFFIX})"
+    return ""
 
 
 def render_nofib_speed_kpi_markdown(snapshots: list[dict]) -> str:
@@ -7155,7 +7277,8 @@ def render_nofib_speed_kpi_markdown(snapshots: list[dict]) -> str:
     for row in rows:
         lines.append(
             f"| {row['runtime']} | `{row['speed']}` | "
-            f"{fmt_ratio(row['value'])} | "
+            f"{fmt_ratio(row['value'])}"
+            f"{_coverage_suffix_md(row.get('coverage'))} | "
             f"{_nofib_speed_source_md(row, latest_id)} |"
         )
     lines += [""]
@@ -7169,6 +7292,7 @@ def render_nofib_speed_kpi_html(snapshots: list[dict]) -> str:
         return ""
     pills = []
     for row in rows:
+        partial = _is_partial_coverage(row.get("coverage"))
         if row["value"] is None:
             pill_text = (f"{row['runtime']} {row['speed']}: "
                          "— (never run)")
@@ -7181,17 +7305,31 @@ def render_nofib_speed_kpi_html(snapshots: list[dict]) -> str:
                 str(source_id)) if source_id is not None else "?"
             pill_text = (f"{row['runtime']} {row['speed']}: last "
                          f"{fmt_ratio(row['value'])} @ {short}")
+        if partial:
+            coverage = row.get("coverage")
+            assert coverage is not None
+            pill_text += (f" ({coverage[0]}/{coverage[1]}"
+                          f"{_PARTIAL_PILL_SUFFIX})")
+        if partial:
+            style = ('display:inline-block;padding:2px 10px;'
+                     'border-radius:9999px;background:#fffbeb;'
+                     'border:1px solid #f59e0b;color:#92400e;'
+                     'font-weight:600;font-size:0.82rem;')
+        else:
+            style = ('display:inline-block;padding:2px 10px;'
+                     'border-radius:9999px;background:#f3f4f6;'
+                     'border:1px solid #e5e7eb;font-weight:600;'
+                     'font-size:0.82rem;')
         pills.append(
-            '<span style="display:inline-block;padding:2px 10px;'
-            "border-radius:9999px;background:#f3f4f6;"
-            "border:1px solid #e5e7eb;font-weight:600;font-size:0.82rem;"
+            f'<span style="{style}'
             f'margin:2px 4px 2px 0">{xml_escape(pill_text)}</span>'
         )
     body = "".join(
         "<tr>"
         f"<td>{xml_escape(str(row['runtime']))}</td>"
         f"<td><code>{xml_escape(str(row['speed']))}</code></td>"
-        f"<td class='num'>{fmt_ratio(row['value'])}</td>"
+        f"<td class='num'>{fmt_ratio(row['value'])}"
+        f"{xml_escape(_coverage_suffix_md(row.get('coverage')))}</td>"
         f"<td style='text-align:left'>{xml_escape(_nofib_speed_source_md(row, snapshots[-1].get('id') if snapshots else None))}</td>"
         "</tr>"
         for row in rows
@@ -7383,7 +7521,8 @@ def _strat_summary_row_md(
     return (
         f"| `{speed}` | {runtime} | {summary.get('passed')}/"
         f"{summary.get('total')} | "
-        f"{fmt_ratio(summary.get('geomean_ratio'))} | "
+        f"{fmt_ratio(summary.get('geomean_ratio'))}"
+        f"{_coverage_suffix_md(_nofib_summary_coverage(summary))} | "
         f"{fmt_log10(summary.get('log10_geomean_ratio'))} | "
         f"{fmt_ratio(p10)} / {fmt_ratio(p50)} / {fmt_ratio(p90)} | "
         f"{fmt_ratio(cats.get('imaginary'))} | "
@@ -7407,7 +7546,10 @@ def _strat_fallback_summary_row_md(
         geo_cell = "— (never run)"
     else:
         short = short_wave_label(str(source_id))
-        geo_cell = f"last: {fmt_ratio(value)} @ `{short}`"
+        fallback_cov = _nofib_slot_coverage_by_source(
+            snapshots, source_id, slot)
+        geo_cell = (f"last: {fmt_ratio(value)} @ `{short}`"
+                    f"{_coverage_suffix_md(fallback_cov)}")
     return (
         f"| `{speed}` | {runtime} | — | {geo_cell} | — | — | — | — | — | — |"
     )
@@ -7613,6 +7755,7 @@ def svg_nofib_stratified(
     solid, GraalVM translucent).
     """
     series: list[tuple[str, str, str, dict, float | None]] = []
+    coverages: dict[str, tuple[int, int] | None] = {}
     for speed in ("fast", "norm", "slow"):
         if speed in temurin:
             geo = temurin[speed].get("geomean_ratio")
@@ -7622,6 +7765,8 @@ def svg_nofib_stratified(
                 float(geo) if isinstance(geo, (int, float)) and geo > 0
                 else None,
             ))
+            coverages[f"Temurin {speed}"] = _nofib_summary_coverage(
+                temurin[speed])
         if speed in graal:
             geo = graal[speed].get("geomean_ratio")
             series.append((
@@ -7630,6 +7775,8 @@ def svg_nofib_stratified(
                 float(geo) if isinstance(geo, (int, float)) and geo > 0
                 else None,
             ))
+            coverages[f"GraalVM {speed}"] = _nofib_summary_coverage(
+                graal[speed])
     overall: dict[str, float | None] = {
         label: geo for label, _, _, _, geo in series
     }
@@ -7688,11 +7835,15 @@ def svg_nofib_stratified(
             if not (isinstance(value, (int, float)) and value > 0):
                 continue
             cy = y0 + 10 + (si + 0.5) * lane_h
+            coverage = coverages.get(label)
+            marker = _coverage_marker_attrs(color, coverage)
+            warn = xml_escape(
+                _partial_coverage_warning(coverage))
             parts.append(
                 f'<circle cx="{x_of(float(value)):.1f}" cy="{cy:.1f}" '
-                f'r="6" fill="{color}" opacity="{opacity}">'
+                f'r="6" {marker} opacity="{opacity}">'
                 f"<title>{xml_escape(label)} {xml_escape(cat)} geomean: "
-                f"{fmt_ratio(float(value))}</title></circle>"
+                f"{fmt_ratio(float(value))}{warn}</title></circle>"
             )
             parts.append(
                 f'<text x="{x_of(float(value)) + 9:.1f}" y="{cy + 4:.1f}" '
@@ -7707,7 +7858,9 @@ def svg_nofib_stratified(
             f"{xml_escape(label)}"
             for label, color, _, _, _ in series
         )
-        + " · log10 axis; GraalVM translucent</p>"
+        + " · log10 axis; GraalVM translucent · "
+        + xml_escape(_COVERAGE_LEGEND_NOTE)
+        + "</p>"
     )
     return "".join(parts) + legend
 
@@ -7745,9 +7898,11 @@ def _strat_pills_html(
     for speed in ("fast", "norm", "slow"):
         for runtime, summaries in (("Temurin", temurin), ("GraalVM", graal)):
             summary = summaries.get(speed)
+            coverage: tuple[int, int] | None = None
             if summary is not None:
                 text = (f"{runtime} {speed}: "
                         f"{fmt_ratio(summary.get('geomean_ratio'))}")
+                coverage = _nofib_summary_coverage(summary)
             else:
                 slot = _NOFIB_SPEED_SLOTS.get(
                     (_STRAT_RUNTIME_FAMILY[runtime], speed), "")
@@ -7759,10 +7914,25 @@ def _strat_pills_html(
                     short = short_wave_label(str(source_id))
                     text = (f"{runtime} {speed}: last "
                             f"{fmt_ratio(value)} @ {short}")
+                    coverage = _nofib_slot_coverage_by_source(
+                        snapshots, source_id, slot)
+            partial = _is_partial_coverage(coverage)
+            if partial:
+                assert coverage is not None
+                text += (f" ({coverage[0]}/{coverage[1]}"
+                         f"{_PARTIAL_PILL_SUFFIX})")
+            if partial:
+                style = ('display:inline-block;padding:2px 10px;'
+                         'border-radius:9999px;background:#fffbeb;'
+                         'border:1px solid #f59e0b;color:#92400e;'
+                         'font-weight:600;font-size:0.82rem;')
+            else:
+                style = ('display:inline-block;padding:2px 10px;'
+                         'border-radius:9999px;background:#f3f4f6;'
+                         'border:1px solid #e5e7eb;font-weight:600;'
+                         'font-size:0.82rem;')
             pills.append(
-                '<span style="display:inline-block;padding:2px 10px;'
-                "border-radius:9999px;background:#f3f4f6;"
-                "border:1px solid #e5e7eb;font-weight:600;font-size:0.82rem;"
+                f'<span style="{style}'
                 f'margin:2px 4px 2px 0">{xml_escape(text)}</span>'
             )
     if not pills:
@@ -7790,13 +7960,16 @@ def _strat_summary_rows_html(
                 p10 = summary.get("p10_ratio")
                 p50 = summary.get("p50_ratio")
                 p90 = summary.get("p90_ratio")
+                geo_suffix = xml_escape(_coverage_suffix_md(
+                    _nofib_summary_coverage(summary)))
                 rows.append(
                     "<tr>"
                     f"<td><code>{xml_escape(speed)}</code></td>"
                     f"<td>{xml_escape(runtime)}</td>"
                     f"<td class='num'>{summary.get('passed')}/"
                     f"{summary.get('total')}</td>"
-                    f"<td class='num'>{fmt_ratio(summary.get('geomean_ratio'))}</td>"
+                    f"<td class='num'>{fmt_ratio(summary.get('geomean_ratio'))}"
+                    f"{geo_suffix}</td>"
                     f"<td class='num'>{fmt_log10(summary.get('log10_geomean_ratio'))}</td>"
                     f"<td class='num'>{fmt_ratio(p10)} / {fmt_ratio(p50)} / "
                     f"{fmt_ratio(p90)}</td>"
@@ -7815,8 +7988,11 @@ def _strat_summary_rows_html(
                 geo_cell = "— (never run)"
             else:
                 short = short_wave_label(str(source_id))
+                fallback_cov = _nofib_slot_coverage_by_source(
+                    snapshots, source_id, slot)
+                suffix = xml_escape(_coverage_suffix_md(fallback_cov))
                 geo_cell = (f"last: {fmt_ratio(value)} @ "
-                            f"<code>{xml_escape(short)}</code>")
+                            f"<code>{xml_escape(short)}</code>{suffix}")
             rows.append(
                 "<tr>"
                 f"<td><code>{xml_escape(speed)}</code></td>"
@@ -8483,6 +8659,283 @@ def _multibackend_series_cells(snapshot: dict, summary_key: str) -> str:
     return f"{resolved}/{total}"
 
 
+# --------------------------------------------------------------------------
+# Latest-snapshot multi-backend carry-forward + partial-coverage honesty
+# --------------------------------------------------------------------------
+
+#: Backends carried forward onto the latest per-benchmark chart (and
+#: summary cards) when the newest snapshot is JVM-only. Only
+#: canonical-accept snapshots (INV-TEST-004) qualify as carry sources;
+#: ``M == 0`` / missing cells / non-canonical snapshots never carry.
+_CARRYFORWARD_BACKENDS: tuple[str, ...] = (
+    "clr_net10",
+    "llvm_phaseb",
+    "wasmgc_wasmtime47",
+)
+
+#: Compact display names used in carry-forward legend / tooltip labels.
+_CARRYFORWARD_SHORT_LABELS: dict[str, str] = {
+    "clr_net10": "CLR (.NET 10)",
+    "llvm_phaseb": "LLVM BC",
+    "wasmgc_wasmtime47": "WasmGC",
+}
+
+#: Concise legend note rendered on every trendline SVG.
+_COVERAGE_LEGEND_NOTE = (
+    "\u25cf full suite (N=M) \u00b7 \u25cb / dashed = "
+    "partial coverage (N<M, geomean may skew)"
+)
+
+#: Amber/muted partial-coverage pill suffix + table annotation.
+_PARTIAL_PILL_SUFFIX = " \u00b7 partial"
+
+
+def _positive_finite_number(value: object) -> float | None:
+    """Positive finite float for *value*, else None."""
+    if (isinstance(value, (int, float)) and not isinstance(value, bool)
+            and math.isfinite(value) and value > 0):
+        return float(value)
+    return None
+
+
+def _backend_has_renderable_cells(cells: dict, backend: str) -> bool:
+    """True when *cells* carry any renderable record for *backend*.
+
+    Either a positive finite warm ratio or an explicit why-not gap
+    record counts: a backend with only gaps still renders (as hollow
+    gap dots), while a backend with neither stays invisible.
+    """
+    if not isinstance(cells, dict):
+        return False
+    keys = _backend_cell_keys(backend)
+    for entry in cells.values():
+        if not isinstance(entry, dict):
+            continue
+        if (_positive_finite_number(entry.get(keys["warm_ratio"]))
+                is not None):
+            return True
+        if backend_why_not(entry, backend) is not None:
+            return True
+    return False
+
+
+def _backend_cell_coverage(cells: dict, backend: str) -> tuple[int, int]:
+    """``(resolved, gaps)`` warm-cell counts for *backend* in *cells*."""
+    resolved = 0
+    gaps = 0
+    if not isinstance(cells, dict):
+        return (0, 0)
+    keys = _backend_cell_keys(backend)
+    for entry in cells.values():
+        if not isinstance(entry, dict):
+            continue
+        if (_positive_finite_number(entry.get(keys["warm_ratio"]))
+                is not None):
+            resolved += 1
+        elif backend_why_not(entry, backend) is not None:
+            gaps += 1
+    return (resolved, gaps)
+
+
+def carried_backend_sources(snapshots: list[dict]) -> dict[str, dict]:
+    """Most recent canonical carry source per backend missing on latest.
+
+    Walks backward from the newest snapshot: a backend already
+    renderable on the latest snapshot needs no carry; otherwise the
+    newest earlier snapshot with canonical ``accept`` provenance
+    (INV-TEST-004) and at least one renderable per-cell record
+    (ratio or why-not gap) becomes the carry source. Snapshots with
+    ``M == 0`` / missing cells / non-canonical provenance are skipped
+    (they never carry forward illegally). Returns
+    ``{backend: {"snap_id", "short", "index", "resolved", "total",
+    "gaps"}}``.
+    """
+    out: dict[str, dict] = {}
+    if not snapshots:
+        return out
+    latest = snapshots[-1]
+    if not isinstance(latest, dict):
+        return out
+    latest_cells = _sanitized_render_cells(latest)
+    for backend in _CARRYFORWARD_BACKENDS:
+        if _backend_has_renderable_cells(latest_cells, backend):
+            continue
+        for j in range(len(snapshots) - 2, -1, -1):
+            snap = snapshots[j]
+            if not isinstance(snap, dict):
+                continue
+            if not backend_has_canonical_accept(snap, backend):
+                continue
+            src_cells = _sanitized_render_cells(snap)
+            if not _backend_has_renderable_cells(src_cells, backend):
+                continue
+            summary = snap.get(f"{backend}_warm")
+            total = (summary.get("total_cells")
+                     if isinstance(summary, dict) else None)
+            if not isinstance(total, int) or isinstance(total, bool) \
+                    or total <= 0:
+                total = EXPECTED_BACKEND_CELLS
+            resolved, gaps = _backend_cell_coverage(src_cells, backend)
+            out[backend] = {
+                "snap_id": str(snap.get("id")),
+                "short": short_wave_label(str(snap.get("id"))),
+                "index": j,
+                "resolved": resolved,
+                "total": total,
+                "gaps": gaps,
+            }
+            break
+    return out
+
+
+def apply_backend_carryforward(
+        snapshots: list[dict]) -> tuple[dict, dict]:
+    """Latest render cells with carried-forward backend records merged in.
+
+    Returns ``(merged_cells, carried)`` where *merged_cells* is the
+    sanitized latest snapshot's cells plus the carried backends' warm
+    ratio/ms/native + why-not records (latest values always win; only
+    cell ids already present on the latest snapshot are annotated), and
+    *carried* is :func:`carried_backend_sources` metadata for legend /
+    tooltip labeling.
+    """
+    carried = carried_backend_sources(snapshots)
+    base: dict = {}
+    if snapshots and isinstance(snapshots[-1], dict):
+        base = _sanitized_render_cells(snapshots[-1])
+    merged: dict = {
+        cid: (dict(entry) if isinstance(entry, dict) else entry)
+        for cid, entry in base.items()
+    }
+    for backend, info in carried.items():
+        src = _sanitized_render_cells(snapshots[info["index"]])
+        keys = _backend_cell_keys(backend)
+        copy_keys = (keys["warm_ratio"], keys["warm_ms"],
+                     keys["warm_native_ms"], f"{backend}_why_not")
+        for cid, entry in src.items():
+            if not isinstance(entry, dict) or cid not in merged:
+                continue
+            target = merged[cid]
+            if not isinstance(target, dict):
+                target = {}
+                merged[cid] = target
+            for key in copy_keys:
+                if key in entry and key not in target:
+                    target[key] = entry[key]
+            failures = entry.get("backend_failures")
+            if (isinstance(failures, dict)
+                    and isinstance(failures.get(backend), dict)):
+                target_failures = target.get("backend_failures")
+                if not isinstance(target_failures, dict):
+                    target_failures = {}
+                    target["backend_failures"] = target_failures
+                if backend not in target_failures:
+                    target_failures[backend] = failures[backend]
+    return merged, carried
+
+
+def _parse_cells_coverage(cells_txt: str) -> tuple[int, int] | None:
+    """``"N/M"`` coverage string to ``(N, M)`` (``"n/a"`` -> None)."""
+    if not isinstance(cells_txt, str) or "/" not in cells_txt:
+        return None
+    try:
+        num_s, den_s = cells_txt.split("/", 1)
+        return (int(num_s.strip()), int(den_s.strip()))
+    except (ValueError, AttributeError):
+        return None
+
+
+def _is_full_coverage(coverage: tuple[int, int] | None) -> bool:
+    """True only for known full coverage (``N == M`` with ``M > 0``)."""
+    return (coverage is not None and len(coverage) == 2
+            and isinstance(coverage[0], int)
+            and isinstance(coverage[1], int)
+            and coverage[1] > 0 and coverage[0] == coverage[1])
+
+
+def _coverage_marker_attrs(color: str,
+                            coverage: tuple[int, int] | None) -> str:
+    """Circle fragment: solid iff full coverage, else hollow + data-partial."""
+    if _is_full_coverage(coverage):
+        return f'fill="{color}" data-partial="0"'
+    return (f'fill="var(--bg-card, #ffffff)" stroke="{color}" '
+            f'stroke-width="2.2" data-partial="1"')
+
+
+def _coverage_segment_attrs(color: str, cov_a: tuple[int, int] | None,
+                            cov_b: tuple[int, int] | None,
+                            width: int = 2) -> str:
+    """Segment fragment: solid only when BOTH endpoints are full-coverage."""
+    if _is_full_coverage(cov_a) and _is_full_coverage(cov_b):
+        return f'stroke="{color}" stroke-width="{width}"'
+    return (f'stroke="{color}" stroke-width="{width}" '
+            f'stroke-dasharray="5 3"')
+
+
+def _partial_coverage_warning(coverage: tuple[int, int] | None) -> str:
+    """``⚠ Partial coverage (N/M) — ...`` suffix, else ``""``."""
+    if not _is_partial_coverage(coverage):
+        return ""
+    return (f" \u26a0 Partial coverage ({coverage[0]}/{coverage[1]}) "
+            "\u2014 geomean not directly comparable to full-suite points")
+
+
+def _nofib_summary_coverage(summary: object) -> tuple[int, int] | None:
+    """``(passed, total)`` for a NoFib summary, else None."""
+    if not isinstance(summary, dict):
+        return None
+    passed = summary.get("passed")
+    total = summary.get("total")
+    if (isinstance(passed, int) and not isinstance(passed, bool)
+            and isinstance(total, int) and not isinstance(total, bool)):
+        return (passed, total)
+    return None
+
+
+def common_subset_geomean(
+        cells_a: dict, cells_b: dict,
+        ratio_key: str = "warm_ratio",
+) -> tuple[int, float | None, float | None] | None:
+    """Apples-to-apples geomeans over the exact cell intersection.
+
+    Returns ``(K, geo_a, geo_b)`` where ``K`` is the number of cells
+    with a positive finite *ratio_key* in BOTH maps (``None`` when a
+    map is missing or the intersection is empty).
+    """
+    if not isinstance(cells_a, dict) or not isinstance(cells_b, dict):
+        return None
+    vals_a: list[float] = []
+    vals_b: list[float] = []
+    for cell_id, entry_a in cells_a.items():
+        if not isinstance(entry_a, dict):
+            continue
+        entry_b = cells_b.get(cell_id)
+        if not isinstance(entry_b, dict):
+            continue
+        ratio_a = _positive_finite_number(entry_a.get(ratio_key))
+        ratio_b = _positive_finite_number(entry_b.get(ratio_key))
+        if ratio_a is None or ratio_b is None:
+            continue
+        vals_a.append(ratio_a)
+        vals_b.append(ratio_b)
+    if not vals_a:
+        return None
+    return (len(vals_a), safe_geomean(vals_a), safe_geomean(vals_b))
+
+
+def _common_subset_tooltip_suffix(cells_prev: object, cells_cur: object,
+                                  ratio_key: str = "warm_ratio") -> str:
+    """``common-set (K/K): A→B`` tooltip fragment, else ``""``."""
+    if not isinstance(cells_prev, dict) or not isinstance(cells_cur, dict):
+        return ""
+    result = common_subset_geomean(cells_prev, cells_cur, ratio_key)
+    if result is None:
+        return ""
+    count, geo_prev, geo_cur = result
+    return (f" common-set ({count}/{count}): {fmt_ratio(geo_prev)} "
+            f"-&gt; {fmt_ratio(geo_cur)}")
+
+
 def svg_multibackend_trend(snapshots: list[dict], width: int = 880,
                            height: int = 460) -> str:
     """Per-backend warm/cold geomean trends on the shared log10 axis.
@@ -8579,17 +9032,27 @@ def svg_multibackend_trend(snapshots: list[dict], width: int = 880,
             f'font-size="11" fill="#4b5563">{fmt_ratio(tick)}</text>'
         )
     n = len(snapshots)
-    for series_idx, (summary_key, backend, label, dashed) in enumerate(
+    parts.append(
+        f'<text x="{margin["l"]}" y="13" font-size="11" fill="#6b7280" '
+        f'class="coverage-note">{xml_escape(_COVERAGE_LEGEND_NOTE)}</text>'
+    )
+    for series_idx, (summary_key, backend, label, _dashed) in enumerate(
             _MULTIBACKEND_TREND_SERIES):
         values = series_values[series_idx]
         if not any(isinstance(v, float) for v in values):
             continue
         color = BACKENDS[backend]["color"]
         family = BACKENDS[backend]["family"]
-        dash_attr = ' stroke-dasharray="6,4"' if dashed else ""
         indexed = [(i, v) for i, v in enumerate(values)
                    if isinstance(v, float)]
-        # Gap-free runs: connect only consecutive resolved snapshots.
+        coverages = {
+            i: _parse_cells_coverage(
+                _multibackend_series_cells(snapshots[i], summary_key))
+            for i, _ in indexed
+        }
+        # Gap-free runs: connect only consecutive resolved snapshots;
+        # each segment is solid only when BOTH endpoints are
+        # full-coverage, dashed (5 3) whenever either is partial.
         runs: list[list[tuple[int, float]]] = []
         for i, v in indexed:
             if runs and i == runs[-1][-1][0] + 1:
@@ -8600,20 +9063,24 @@ def svg_multibackend_trend(snapshots: list[dict], width: int = 880,
             f'<g data-backend="{xml_escape(summary_key)}" '
             f'data-family="{xml_escape(family)}">')
         for run in runs:
-            if len(run) >= 2:
-                path = "M" + " L".join(
-                    f"{x_of(i, n):.1f},{y_of(v):.1f}" for i, v in run)
+            for (i, v), (j, w) in zip(run, run[1:]):
+                seg = _coverage_segment_attrs(
+                    color, coverages[i], coverages[j])
                 parts.append(
-                    f'<path d="{path}" fill="none" stroke="{color}" '
-                    f'stroke-width="2"{dash_attr}/>'
+                    f'<line x1="{x_of(i, n):.1f}" y1="{y_of(v):.1f}" '
+                    f'x2="{x_of(j, n):.1f}" y2="{y_of(w):.1f}" '
+                    f'fill="none" {seg}/>'
                 )
         for i, v in indexed:
             cells_txt = _multibackend_series_cells(snapshots[i], summary_key)
+            marker = _coverage_marker_attrs(color, coverages[i])
+            warn = xml_escape(
+                _partial_coverage_warning(coverages[i]))
             parts.append(
                 f'<circle cx="{x_of(i, n):.1f}" cy="{y_of(v):.1f}" r="4" '
-                f'fill="{color}">'
+                f'{marker}>'
                 f"<title>{xml_escape(label)}: {fmt_ratio(v)} "
-                f"({xml_escape(cells_txt)} benchmarks)</title></circle>"
+                f"({xml_escape(cells_txt)} benchmarks){warn}</title></circle>"
             )
         parts.append("</g>")
     y_lab = base_y + 10
@@ -8721,7 +9188,12 @@ def render_multibackend_table_html(history: dict) -> str:
         if backend not in head
         and not backend_has_canonical_accept(snap, backend)
     ]
-    if not head and not quarantined_only:
+    carried_gap_backends = [
+        backend for backend in _CARRYFORWARD_BACKENDS
+        if backend not in head
+        and backend_has_canonical_accept(snap, backend)
+    ]
+    if not head and not quarantined_only and not carried_gap_backends:
         return ""
     order = [b for b in ("temurin", "graalvm", "clr_net10",
                          "clr_nativeaot", "llvm_phaseb",
@@ -8743,6 +9215,21 @@ def render_multibackend_table_html(history: dict) -> str:
             f"<td class='num'>{stats['matched_cells']}</td>"
             f"<td class='num'>{stats['resolved_cells']}</td></tr>"
         )
+    for backend in carried_gap_backends:
+        _, gaps = _backend_cell_coverage(render_cells, backend)
+        label = BACKENDS.get(backend, {}).get("label", backend)
+        short_label = _CARRYFORWARD_SHORT_LABELS.get(backend, label)
+        family = BACKENDS.get(backend, {}).get("family", "")
+        rows.append(
+            f"<tr data-backend='{xml_escape(backend)}' "
+            f"data-family='{xml_escape(family)}'>"
+            f"<td>{xml_escape(short_label)}</td>"
+            f"<td class='num'>n/a (0 resolved \u00b7 "
+            f"{gaps} gap{'s' if gaps != 1 else ''})</td>"
+            f"<td class='num'>n/a</td>"
+            f"<td class='num'>0</td>"
+            f"<td class='num'>0</td></tr>"
+        )
     for backend in quarantined_only:
         label = _QUARANTINE_BACKEND_LABELS.get(backend, backend)
         family = BACKENDS.get(backend, {}).get("family", "")
@@ -8757,9 +9244,23 @@ def render_multibackend_table_html(history: dict) -> str:
         )
     matched_cells = (
         next(iter(head.values()))["matched_cells"] if head else 0)
+    snapshots_all = [s for s in history.get("snapshots", []) or []
+                     if isinstance(s, dict)]
+    true_latest = snapshots_all[-1] if snapshots_all else None
+    carried_note = ""
+    if (isinstance(true_latest, dict)
+            and str(true_latest.get("id")) != str(snap.get("id"))):
+        carried_note = (
+            f"<p class=\"legend\">Latest snapshot "
+            f"<code>{xml_escape(str(true_latest.get('id')))}</code> has no "
+            f"verified backend data; showing the most recent canonical "
+            f"snapshot <code>{xml_escape(str(snap.get('id')))}</code> "
+            f"(carried forward).</p>"
+        )
     table = (
         "<h2>4 · Matched-cells head-to-head "
         "(shared 1.00x native baseline)</h2>"
+        f"{carried_note}"
         f"<p>Snapshot <code>{xml_escape(str(snap.get('id')))}</code>: each "
         f"backend's geomean over the exact intersection of "
         f"{matched_cells} cells resolved on every backend below "
@@ -8809,12 +9310,17 @@ def render_multibackend_filter_pills_html(history: dict) -> str:
 
 
 def _multibackend_legend_swatches_html(history: dict) -> str:
-    """Extra legend swatches for active multi-backend series on svg_trend."""
+    """Extra legend swatches for active multi-backend series on svg_trend.
+
+    Swatches are solid color keys (warm/cold rides in the label text):
+    connecting-segment dash now encodes coverage honesty (solid iff
+    both endpoints are full-coverage), never the warm/cold distinction.
+    """
     if not history_has_multibackend(history):
         return ""
     snapshots = history.get("snapshots", [])
     items: list[str] = []
-    for summary_key, backend, label, dashed in _MULTIBACKEND_TREND_SERIES:
+    for summary_key, backend, label, _dashed in _MULTIBACKEND_TREND_SERIES:
         if summary_key in ("suite_warm", "suite_cold"):
             continue
         if not any(isinstance(
@@ -8822,21 +9328,21 @@ def _multibackend_legend_swatches_html(history: dict) -> str:
                 for s in snapshots):
             continue
         color = BACKENDS[backend]["color"]
-        swatch = (f'<span class="swatch" style="background:{color}"></span>'
-                  if not dashed else
-                  f'<span class="swatch" style="border:2px dashed {color}; '
-                  'background:#fff"></span>')
+        swatch = (f'<span class="swatch" style="background:{color}"></span>')
         items.append(f"{swatch}{xml_escape(label)}")
     return (" " + " ".join(items)) if items else ""
 
 
-def _dumbbell_multibackend_swatches_html(cells: dict) -> str:
+def _dumbbell_multibackend_swatches_html(
+        cells: dict, carried: dict | None = None) -> str:
     """Extra legend swatches for active non-Temurin warm markers on Chart 2.
 
     Backends with paired cells keep the solid ``●`` swatch; backends
     with only explicit gap records get a hollow ``○`` swatch. Both
     annotate their gap counts (``N gap(s)``) so the 39/39 accounting is
     visible in the Section 2 summary without opening every tooltip.
+    Carried-forward backends additionally name their source snapshot
+    and coverage (``LLVM BC ● · 14/39 (carried from <snap_id>)``).
     """
     if not isinstance(cells, dict):
         return ""
@@ -8861,18 +9367,29 @@ def _dumbbell_multibackend_swatches_html(cells: dict) -> str:
         if not paired and not gaps:
             continue
         info = BACKENDS[backend]
+        carry_info = (carried or {}).get(backend)
+        display_label = (
+            _CARRYFORWARD_SHORT_LABELS.get(backend, info["label"])
+            if carry_info is not None else f"{info['label']} warm"
+        )
         if paired:
             swatch = (
                 f'<span class="swatch" '
                 f'style="background:{info["color"]}"></span>'
-                f'{xml_escape(info["label"])} warm ●'
+                f'{xml_escape(display_label)} ●'
             )
         else:
             swatch = (
                 f'<span class="swatch" '
                 f'style="border:2px solid {info["color"]}; '
                 f'background:#fff"></span>'
-                f'{xml_escape(info["label"])} warm ○'
+                f'{xml_escape(display_label)} ○'
+            )
+        if carry_info is not None:
+            swatch += (
+                f" \u00b7 {carry_info['resolved']}/"
+                f"{carry_info['total']} "
+                f"(carried from {xml_escape(carry_info['snap_id'])})"
             )
         if gaps:
             swatch += f" ({gaps} gap{'s' if gaps != 1 else ''})"
@@ -9447,15 +9964,31 @@ def render_multibackend_markdown(history: dict) -> str:
     latest = snapshots[-1]
     original_latest = live.get(latest.get("id"), latest)
     head = matched_head_to_head(latest.get("cells", {}) or {})
-    if head:
+    carried_gap_backends = [
+        backend for backend in _CARRYFORWARD_BACKENDS
+        if backend not in head
+        and _render_quarantine_row_backend_ok(original_latest, backend)
+    ]
+    if head or carried_gap_backends:
         order = [b for b in ("temurin", "graalvm", "clr_net10",
                              "clr_nativeaot", "llvm_phaseb",
                              "wasmgc_wasmtime47") if b in head]
         order += [b for b in head if b not in order]
-        matched_cells = next(iter(head.values()))["matched_cells"]
+        matched_cells = (next(iter(head.values()))["matched_cells"]
+                         if head else 0)
         out += [f"## Matched-cells head-to-head (`{latest.get('id')}`)",
-                "",
-                f"Each backend's geomean over the exact intersection of "
+                ""]
+        history_snaps = [s for s in history.get("snapshots", []) or []
+                         if isinstance(s, dict)]
+        true_latest = history_snaps[-1] if history_snaps else None
+        if (isinstance(true_latest, dict)
+                and str(true_latest.get("id")) != str(latest.get("id"))):
+            out += [f"_Latest snapshot `{true_latest.get('id')}` has no "
+                    f"verified backend data; showing the most recent "
+                    f"canonical snapshot `{latest.get('id')}` "
+                    f"(carried forward)._",
+                    ""]
+        out += [f"Each backend's geomean over the exact intersection of "
                 f"{matched_cells} cells resolved on every backend below "
                 f"(`log10(Target/Native) == 0.0` is parity).", "",
                 "| Backend | Overall geomean | Matched geomean | "
@@ -9468,6 +10001,14 @@ def render_multibackend_markdown(history: dict) -> str:
                 f"| {label} | {fmt_ratio(stats['overall_geomean'])} | "
                 f"{fmt_ratio(stats['matched_geomean'])} | "
                 f"{stats['matched_cells']} | {stats['resolved_cells']} |")
+        for backend in carried_gap_backends:
+            _, gaps = _backend_cell_coverage(
+                latest.get("cells", {}) or {}, backend)
+            label = BACKENDS.get(backend, {}).get("label", backend)
+            short_label = _CARRYFORWARD_SHORT_LABELS.get(backend, label)
+            out.append(
+                f"| {short_label} | n/a (0 resolved \u00b7 "
+                f"{gaps} gap{'s' if gaps != 1 else ''}) | n/a | 0 | 0 |")
         for backend in NON_JVM_PROVENANCE_BACKENDS:
             if backend in head:
                 continue
@@ -9515,7 +10056,9 @@ def render_html(history: dict) -> str:
         f"Temurin 25 cold{extra_swatches}"
         f"{_nofib_trend_legend_swatches_html(snapshots)} · y-axis: 0x floor, "
         "1x parity (dashed), "
-        "log10 scale above 1x · dashed = cold / log-linear trendline</p>",
+        f"log10 scale above 1x · {xml_escape(_COVERAGE_LEGEND_NOTE)} · "
+        "cold series share their backend color (see labels); thin dashed "
+        "lines are log-linear trendlines, not coverage</p>",
         *([nofib_kpi_html] if nofib_kpi_html else []),
     ]
     prov_items = host_provenance_html_items(snapshots)
@@ -9537,6 +10080,15 @@ def render_html(history: dict) -> str:
         new_summary = new.get("suite_summary", {})
         old_geo = old_summary.get("geomean_warm_ratio")
         new_geo = new_summary.get("geomean_warm_ratio")
+        common_txt = ""
+        common = common_subset_geomean(
+            old.get("cells", {}), new.get("cells", {}), "warm_ratio")
+        if common is not None:
+            common_txt = (
+                f" Common-subset ({common[0]}/{common[0]}, "
+                f"apples-to-apples): {fmt_ratio(common[1])} → "
+                f"{fmt_ratio(common[2])}."
+            )
         if old_geo and new_geo:
             factor = old_geo / new_geo
             parts.append(
@@ -9549,12 +10101,13 @@ def render_html(history: dict) -> str:
                 f"{xml_escape(str(new.get('id')))} @ "
                 f"{xml_escape(str(new.get('commit')))}). "
                 f"Ratio gain (×) = pre_ratio / post_ratio; JVM time "
-                f"speedup (×) = pre_jvm_ms / post_jvm_ms.</p>"
+                f"speedup (×) = pre_jvm_ms / post_jvm_ms.{common_txt}</p>"
             )
-        new_render_cells = _sanitized_render_cells(new)
+        new_render_cells, carried_sources = apply_backend_carryforward(
+            snapshots)
         old_render_cells = _sanitized_render_cells(old)
         dumbbell_swatches = _dumbbell_multibackend_swatches_html(
-            new_render_cells
+            new_render_cells, carried_sources
         )
         coverage_legend = (
             ' <span class="swatch" style="background:#0f766e"></span>'
@@ -9571,6 +10124,7 @@ def render_html(history: dict) -> str:
             svg_dumbbell(
                 old_render_cells, new_render_cells,
                 str(old.get("id")), str(new.get("id")),
+                carried=carried_sources,
             ),
             '<p class="legend">'
             '<span class="swatch" style="border:2px solid #6b7280; '
