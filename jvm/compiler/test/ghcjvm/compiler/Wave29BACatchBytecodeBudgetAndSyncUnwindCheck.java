@@ -664,7 +664,38 @@ public final class Wave29BACatchBytecodeBudgetAndSyncUnwindCheck {
             new OpE(primop("maskAsyncExceptions#"),
                 List.of(new VarArg(actB), new VarArg(sw)), LIFTED, null),
             LIFTED, false));
-    Expr hBody = new App(caps.get(0), List.of());
+    // The handler genuinely consumes all five captures (unbox each Box and
+    // sum): its live set exceeds the 4-ref lazy-frame elision envelope, so it
+    // stays materialized on the standard push and the catch keeps the
+    // standard geometry (no narrow/wide push, no nested-mask fold). A handler
+    // body naming only caps.get(0) would leave a 1-live-capture set that
+    // legitimately elides narrow and folds — that shape is already covered by
+    // the fold leg above, not this fail-closed leg.
+    List<Ident> liveInts = new ArrayList<>();
+    List<Ident> liveScrs = new ArrayList<>();
+    for (int i = 0; i < 5; i++) {
+      liveScrs.add(lid(name + "_scr" + i, base + 110 + i));
+      liveInts.add(lid(name + "_n" + i, base + 120 + i));
+    }
+    List<Ident> accIds = new ArrayList<>();
+    for (int i = 0; i < 4; i++) {
+      accIds.add(lid(name + "_t" + i, base + 130 + i));
+    }
+    Expr hBody = new ConE(boxCon(mod), List.of(new VarArg(accIds.get(3))), List.of());
+    Ident[] accLhs = {liveInts.get(0), accIds.get(0), accIds.get(1), accIds.get(2)};
+    for (int i = 3; i >= 0; i--) {
+      hBody = new CaseE(
+          new OpE(primop("+#"), List.of(new VarArg(accLhs[i]), new VarArg(liveInts.get(i + 1))),
+              INT, null),
+          localBinder(accIds.get(i), INT), primInt(),
+          List.of(new Alt("default", null, null, List.of(), hBody)));
+    }
+    for (int i = 4; i >= 0; i--) {
+      hBody = new CaseE(new App(caps.get(i), List.of()), localBinder(liveScrs.get(i), LIFTED),
+          algBox(mod),
+          List.of(new Alt("data", boxCon(mod), null, List.of(localBinder(liveInts.get(i), INT)),
+              hBody)));
+    }
     Bind hnd = new Bind(localBinder(hndB, LIFTED),
         new Closure("reentrant", "none", new ArrayList<>(caps),
             List.of(localBinder(he, LIFTED), voidBinder(hs)), hBody, LIFTED, false));

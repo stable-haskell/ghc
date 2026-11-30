@@ -461,10 +461,21 @@ public final class Wave29BFfiAndIntegerFastPathCheck {
         }
       }
     }
-    check("inline LDIV emitted for quot/quotRem", ldivs >= 2, "ldivs=" + ldivs);
-    check("inline LREM emitted for quotRem", lrems >= 1, "lrems=" + lrems);
-    check("inline Math.floorDiv emitted for div/divMod", floorDivs >= 2, "floorDivs=" + floorDivs);
-    check("inline Math.floorMod emitted for divMod", floorMods >= 1, "floorMods=" + floorMods);
+    // Wave 29B single-division divMod: integerDivMod# divides once
+    // (LDIV+LREM plus the O(1) truncating-to-flooring sign correction in
+    // BigNatIntrinsic.emitQuotRemPairSpec) instead of the old two-call
+    // floorDiv+floorMod form that paid two hardware divisions. So the
+    // compiled unit carries LDIV x3 (quot, quotRem, divMod), LREM x2
+    // (quotRem, divMod), floorDiv x1 (integerDiv single only) and zero
+    // floorMod (no integerMod is bound in this unit). The flooring
+    // semantics of the new shape are pinned by the 8 div/divMod value
+    // cases below (negative dividends AND divisors, MIN_VALUE/-1 slow
+    // leg), not by the redundant call shape.
+    check("inline LDIV emitted for quot/quotRem/divMod", ldivs >= 3, "ldivs=" + ldivs);
+    check("inline LREM emitted for quotRem/divMod", lrems >= 2, "lrems=" + lrems);
+    check("inline Math.floorDiv emitted for div", floorDivs >= 1, "floorDivs=" + floorDivs);
+    check("no Math.floorMod: divMod divides once (LDIV+LREM+sign adjust)", floorMods == 0,
+        "floorMods=" + floorMods);
     check("inline BigNatOps.boxIS emitted across 5 IS-spec workers", boxIsCalls >= 7, "boxIS=" + boxIsCalls);
 
     Linker linker = new Linker(files);

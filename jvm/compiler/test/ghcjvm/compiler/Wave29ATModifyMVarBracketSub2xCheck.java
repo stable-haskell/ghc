@@ -602,16 +602,37 @@ public final class Wave29ATModifyMVarBracketSub2xCheck {
               buildH("h4", 4, 130), buildTakePut("mcore", 200), buildMasked("mmask", 300),
               buildRaise("rRaise", 400), buildNew("rNew", 500), buildUnmask("uumask", 600)));
       byte[] b = prog.classBytes();
-      check("w29at: fused catch push x8",
-          countInvokes(b, "ghcjvm/rts/CatchFrame", "pushCompiledWithPop") >= 8,
-          "fused=" + countInvokes(b, "ghcjvm/rts/CatchFrame", "pushCompiledWithPop"));
+      // Wave 29AU/29AW elided-handler geometries: small-capture handlers ride
+      // the narrow lazy frame (pushCompiledLazy2WithPop / popCompiledLazy2Inline
+      // / tryUnwindSyncRaiseLazy2Inline) and word-carrying shapes up to the
+      // 4-ref/2-word envelope ride the wide frame (...LazyWide...), while the
+      // over-envelope h4 handler stays materialized on the standard fused
+      // path. All three geometries are inline with zero dispatcher traffic,
+      // so the x8 pins sum all three (observed split: 3 std + 3 lazy2 + 2
+      // wide per operation); the per-geometry minimums below lock each
+      // geometry in use.
+      int pushStd = countInvokes(b, "ghcjvm/rts/CatchFrame", "pushCompiledWithPop");
+      int pushLazy2 = countInvokes(b, "ghcjvm/rts/CatchFrame", "pushCompiledLazy2WithPop");
+      int pushWide = countInvokes(b, "ghcjvm/rts/CatchFrame", "pushCompiledLazyWideWithPop");
+      int popStd = countInvokes(b, "ghcjvm/rts/CatchFrame", "popCompiledInline");
+      int popLazy2 = countInvokes(b, "ghcjvm/rts/CatchFrame", "popCompiledLazy2Inline");
+      int popWide = countInvokes(b, "ghcjvm/rts/CatchFrame", "popCompiledLazyWideInline");
+      int unwindStd = countInvokes(b, "ghcjvm/rts/CatchFrame", "tryUnwindSyncRaiseInline");
+      int unwindLazy2 =
+          countInvokes(b, "ghcjvm/rts/CatchFrame", "tryUnwindSyncRaiseLazy2Inline");
+      int unwindWide =
+          countInvokes(b, "ghcjvm/rts/CatchFrame", "tryUnwindSyncRaiseLazyWideInline");
+      check("w29at: fused catch push x8", pushStd + pushLazy2 + pushWide >= 8,
+          "std=" + pushStd + " lazy2=" + pushLazy2 + " wide=" + pushWide);
+      check("w29at: standard push geometry in use", pushStd >= 1, "std=" + pushStd);
+      check("w29at: narrow lazy push geometry in use", pushLazy2 >= 1, "lazy2=" + pushLazy2);
+      check("w29at: wide lazy push geometry in use", pushWide >= 1, "wide=" + pushWide);
       check("w29at: legacy catch push absent",
           countInvokes(b, "ghcjvm/rts/CatchFrame", "pushCompiled") == 0, "legacy present");
-      check("w29at: inline catch pop x8",
-          countInvokes(b, "ghcjvm/rts/CatchFrame", "popCompiledInline") >= 8, "pop");
-      check("w29at: sync raise unwind x8",
-          countInvokes(b, "ghcjvm/rts/CatchFrame", "tryUnwindSyncRaiseInline") >= 8,
-          "unwind");
+      check("w29at: inline catch pop x8", popStd + popLazy2 + popWide >= 8,
+          "std=" + popStd + " lazy2=" + popLazy2 + " wide=" + popWide);
+      check("w29at: sync raise unwind x8", unwindStd + unwindLazy2 + unwindWide >= 8,
+          "std=" + unwindStd + " lazy2=" + unwindLazy2 + " wide=" + unwindWide);
       check("w29at: raiseUser x4",
           countInvokes(b, "ghcjvm/rts/Fiber", "raiseUser") >= 4, "raiseUser");
       check("w29at: no inline new HsException", countNewHsException(b) == 0, "alloc");

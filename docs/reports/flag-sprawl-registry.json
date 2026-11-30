@@ -19952,31 +19952,31 @@
         },
         {
           "file": "jvm/compiler/test/ghcjvm/compiler/Wave29BACatchBytecodeBudgetAndSyncUnwindCheck.java",
-          "line": 959,
+          "line": 990,
           "role": "override",
           "detail": "-D=...}"
         },
         {
           "file": "jvm/compiler/test/ghcjvm/compiler/Wave29BACatchBytecodeBudgetAndSyncUnwindCheck.java",
-          "line": 1050,
+          "line": 1081,
           "role": "read",
           "detail": "System.getProperty=unset"
         },
         {
           "file": "jvm/compiler/test/ghcjvm/compiler/Wave29BACatchBytecodeBudgetAndSyncUnwindCheck.java",
-          "line": 1053,
+          "line": 1084,
           "role": "override",
           "detail": "clearProperty"
         },
         {
           "file": "jvm/compiler/test/ghcjvm/compiler/Wave29BACatchBytecodeBudgetAndSyncUnwindCheck.java",
-          "line": 1076,
+          "line": 1107,
           "role": "override",
           "detail": "clearProperty"
         },
         {
           "file": "jvm/compiler/test/ghcjvm/compiler/Wave29BACatchBytecodeBudgetAndSyncUnwindCheck.java",
-          "line": 1078,
+          "line": 1109,
           "role": "override",
           "detail": "setProperty"
         },
@@ -21710,8 +21710,8 @@
       "default": "false",
       "production_reads": 27,
       "production_mentions": 1,
-      "test_refs": 452,
-      "override_refs": 355,
+      "test_refs": 454,
+      "override_refs": 356,
       "hot_reads": 28,
       "first_hot_read": "jvm/rts/src/ghcjvm/rts/Apply.java:36",
       "values_seen": [],

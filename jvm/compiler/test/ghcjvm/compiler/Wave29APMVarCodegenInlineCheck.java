@@ -32,6 +32,7 @@ import ghcjvm.rts.Json;
 import ghcjvm.rts.Linker;
 import ghcjvm.rts.Loader;
 import ghcjvm.rts.MVar;
+import ghcjvm.rts.MVarPutResume;
 import ghcjvm.rts.Scheduler;
 import ghcjvm.rts.Stop;
 import java.lang.classfile.ClassFile;
@@ -251,6 +252,20 @@ public final class Wave29APMVarCodegenInlineCheck {
       check("w29ap[" + tag + "]: Loader.check passes", false, String.valueOf(r));
     }
     return new Prog(files, bytes);
+  }
+
+  /**
+   * Wave 44 verified-window miss entries: a probed miss enters the slow path
+   * through {@code takeMiss}/{@code putMiss}/{@code readMiss} (the exact same
+   * slow take/put/read legs, minus the redundant pre-lock claim the inline
+   * probe already ruled out) instead of the full {@code take}/{@code put}/
+   * {@code read} entry. Every site below is probed, so the slow arm may carry
+   * either entry name; the pin is that the slow arm is kept, with park/wake
+   * behavior proven by the round-trip legs.
+   */
+  private static int countSlowArm(byte[] bytes, String base) throws Exception {
+    return countInvokes(bytes, "ghcjvm/rts/MVar", base)
+        + countInvokes(bytes, "ghcjvm/rts/MVar", base + "Miss");
   }
 
   private static int countInvokes(byte[] bytes, String owner, String name) throws Exception {
@@ -483,7 +498,9 @@ public final class Wave29APMVarCodegenInlineCheck {
       check("w29ap: " + opName + " Tail emits " + probe,
           virtualCalls(code, "ghcjvm/rts/MVar", probe).size() == 1, probe);
       check("w29ap: " + opName + " Tail keeps slow " + slow,
-          virtualCalls(code, "ghcjvm/rts/MVar", slow).size() == 1, slow);
+          virtualCalls(code, "ghcjvm/rts/MVar", slow).size()
+              + virtualCalls(code, "ghcjvm/rts/MVar", slow + "Miss").size() == 1,
+          slow);
       check("w29ap: " + opName + " Tail uses no bounded-tail resume",
           virtualCalls(code, "ghcjvm/rts/Fiber", "tryEnterBoundedTail").isEmpty(),
           "bounded tail in Tail path");
@@ -511,6 +528,12 @@ public final class Wave29APMVarCodegenInlineCheck {
       if (FAST) {
         check("w29ap: " + opName + " Tail hit installs no resume (fast=" + FAST + ")",
             f.next == beforeNext, "next=" + f.next);
+      } else if (opName.equals("putMVar#")) {
+        // Put parks under the explicit pending MVar/value resume, never
+        // ContinueResume (MVarFamily: the slow path installs
+        // MVarPutResume.frame() for put, ContinueResume for take/read).
+        check("w29ap: putMVar# Tail slow path installs MVarPutResume (fast=" + FAST + ")",
+            f.next == MVarPutResume.frame(), "next=" + f.next);
       } else {
         check("w29ap: " + opName + " Tail slow path installs ContinueResume (fast=" + FAST
             + ")", ContinueResume.isContinueResume(f.next), "next=" + f.next);
@@ -545,10 +568,8 @@ public final class Wave29APMVarCodegenInlineCheck {
           "tryTakeSyncFast") >= 1, "probe");
       check("w29ap: takePut emits tryPutSyncFast", countInvokes(chain, "ghcjvm/rts/MVar",
           "tryPutSyncFast") >= 1, "probe");
-      check("w29ap: takePut keeps slow take", countInvokes(chain, "ghcjvm/rts/MVar", "take")
-          >= 1, "take");
-      check("w29ap: takePut keeps slow put", countInvokes(chain, "ghcjvm/rts/MVar", "put")
-          >= 1, "put");
+      check("w29ap: takePut keeps slow take", countSlowArm(chain, "take") >= 1, "take");
+      check("w29ap: takePut keeps slow put", countSlowArm(chain, "put") >= 1, "put");
       // The take and put probes both fire inline in the one small program:
       // the modifyMVar_ core never leaves the uncontended path to the
       // dispatcher on a hit. (Bounded-tail exclusion is asserted on the
@@ -557,14 +578,12 @@ public final class Wave29APMVarCodegenInlineCheck {
       byte[] read = readProg.classBytes();
       check("w29ap: readOnly emits tryReadSyncFast", countInvokes(read, "ghcjvm/rts/MVar",
           "tryReadSyncFast") >= 1, "probe");
-      check("w29ap: readOnly keeps slow read", countInvokes(read, "ghcjvm/rts/MVar", "read")
-          >= 1, "read");
+      check("w29ap: readOnly keeps slow read", countSlowArm(read, "read") >= 1, "read");
       putProg = compile("putFirst", List.of(buildPutFirst("putFirst")));
       byte[] put = putProg.classBytes();
       check("w29ap: putFirst emits tryPutSyncFast", countInvokes(put, "ghcjvm/rts/MVar",
           "tryPutSyncFast") >= 1, "probe");
-      check("w29ap: putFirst keeps slow put", countInvokes(put, "ghcjvm/rts/MVar", "put")
-          >= 1, "put");
+      check("w29ap: putFirst keeps slow put", countSlowArm(put, "put") >= 1, "put");
     } catch (Throwable t) {
       check("w29ap: emission", false, String.valueOf(t));
     }
