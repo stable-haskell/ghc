@@ -75,6 +75,11 @@ GNU targets use `YES`.
   are representative of the `stable-ghc-9.14` layout: re-run
   `git apply --check` against a live checkout (the pinned GHC source tree)
   before upstream submission and rebase context as needed.
+* `make check-alpha1-toolchain` (no Python in the wired path): the
+  `driver-link` block greps the abolish patch surface (removed lines
+  carry `system-cxx-std-lib` / `ghc-toolchain` probe markers, added
+  lines carry the declarative replacement) and scans the native
+  `--emit-settings` output for either abolished marker, failing closed.
 
 ## Native driver (zero-Python self-hosting)
 

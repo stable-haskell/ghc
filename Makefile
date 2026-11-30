@@ -46,7 +46,7 @@ check-aarch64-ncg: ## AArch64 NCG Slices 1-11: strict Haskell checks + Python + 
 	@$(PYTHON) -m unittest tests.foundation.test_aarch64_ncg_abi_triad tests.foundation.test_aarch64_ncg_slice2_triad tests.foundation.test_aarch64_ncg_slice3_triad tests.foundation.test_aarch64_ncg_slice4_triad tests.foundation.test_aarch64_ncg_slice5_triad tests.foundation.test_aarch64_ncg_slice6_triad tests.foundation.test_aarch64_ncg_slice7_triad tests.foundation.test_aarch64_ncg_slice8_triad tests.foundation.test_aarch64_ncg_slice9_triad tests.foundation.test_aarch64_ncg_slice10_triad tests.foundation.test_aarch64_ncg_slice11_triad -v
 
 .PHONY: check-alpha1-toolchain
-check-alpha1-toolchain: ## Alpha.1 toolchain-liblink: LibLink cc/clang + -Wall -Werror Haskell + native toolchain driver + patch applicability + triads + flag-sprawl
+check-alpha1-toolchain: ## Alpha.1 toolchain-liblink: LibLink cc/clang + -Wall -Werror Haskell + native toolchain driver + driver-link wiring + abolish/patch surface + triads + flag-sprawl
 	@$(MAKE) -C native-hs/driver/liblink BUILD=$(BUILD_ROOT)/alpha1-liblink check
 	@mkdir -p "$(BUILD_ROOT)/alpha1-toolchain"
 	@if command -v clang >/dev/null 2>&1; then clang -O2 -Wall -Wextra -Werror -c native-hs/driver/liblink/LibLink.c -o "$(BUILD_ROOT)/alpha1-toolchain/LibLink.clang.o"; else echo "check-alpha1-toolchain: no clang on PATH (cc leg covers C compile)"; fi
@@ -68,7 +68,40 @@ check-alpha1-toolchain: ## Alpha.1 toolchain-liblink: LibLink cc/clang + -Wall -
 	  done; \
 	  echo "check-alpha1-toolchain: pinned-tree abolish targets present"; \
 	else echo "check-alpha1-toolchain: GHC_JVM_SRC unset (synthetic pre-image legs in triad cover applicability)"; fi
-	@PINNED_GHC="$(PINNED_GHC)" $(PYTHON) -m unittest tests.foundation.test_alpha1_toolchain_triad tests.foundation.test_alpha1_liblink_timermanager_triad tests.foundation.test_alpha1_liblink_archive_triad tests.foundation.test_alpha1_abolish_ghc_toolchain_triad tests.foundation.test_alpha1_toolchain_driver_triad -v
+	@set -eu; \
+	ABOLISH=patches/stable-ghc-alpha1/abolish-system-cxx-std-lib-ghc-toolchain.patch; \
+	grep -q '^-.*system-cxx-std-lib' "$$ABOLISH" || { echo "check-alpha1-toolchain: abolish patch drops no system-cxx-std-lib lines" >&2; exit 1; }; \
+	grep -q '^-.*ghc-toolchain' "$$ABOLISH" || { echo "check-alpha1-toolchain: abolish patch drops no ghc-toolchain probe lines" >&2; exit 1; }; \
+	grep -q '^+.*[Dd]eclarative' "$$ABOLISH" || { echo "check-alpha1-toolchain: abolish patch adds no declarative replacement" >&2; exit 1; }; \
+	echo "check-alpha1-toolchain: abolish patch surface markers present"
+	@set -eu; \
+	DL="$(BUILD_ROOT)/alpha1-driver-link"; mkdir -p "$$DL"; \
+	case "$$(uname -s)/$$(uname -m)" in \
+	  Darwin/arm64|Darwin/aarch64) TRIPLE=aarch64-darwin;; \
+	  Darwin/x86_64|Darwin/amd64) TRIPLE=x86_64-darwin;; \
+	  Linux/x86_64|Linux/amd64) TRIPLE=x86_64-linux;; \
+	  Linux/aarch64|Linux/arm64) TRIPLE=aarch64-linux;; \
+	  *) echo "check-alpha1-toolchain: driver-link skipped (no declarative triple for $$(uname -s)/$$(uname -m))"; exit 0;; \
+	esac; \
+	"$(BUILD_ROOT)/alpha1-toolchain/alpha1-toolchain" --emit-settings "$$TRIPLE" > "$$DL/settings.txt"; \
+	if grep -q 'system-cxx-std-lib' "$$DL/settings.txt"; then echo "check-alpha1-toolchain: driver-link emitted legacy unit" >&2; exit 1; fi; \
+	if grep -q 'ghc-toolchain' "$$DL/settings.txt"; then echo "check-alpha1-toolchain: driver-link emitted legacy prober" >&2; exit 1; fi; \
+	AR_WORD=$$(sed -n 's/^("ar", "\(.*\)")$$/\1/p' "$$DL/settings.txt"); \
+	RANLIB_WORD=$$(sed -n 's/^("ranlib", "\(.*\)")$$/\1/p' "$$DL/settings.txt"); \
+	[ -n "$$AR_WORD" ] && [ -n "$$RANLIB_WORD" ] || { echo "check-alpha1-toolchain: driver-link missing ar/ranlib words" >&2; exit 1; }; \
+	command -v "$$AR_WORD" >/dev/null 2>&1 || { echo "check-alpha1-toolchain: driver-link skipped (archive tool $$AR_WORD absent)"; exit 0; }; \
+	cc -O2 -Wall -Wextra -Werror -I native-hs/driver/liblink -c native-hs/driver/liblink/LibLink.c -o "$$DL/LibLink.o"; \
+	"$$AR_WORD" crus "$$DL/liblink-driver.a" "$$DL/LibLink.o"; \
+	"$$RANLIB_WORD" "$$DL/liblink-driver.a"; \
+	if [ "$$(uname -s)" = Darwin ]; then EXT=dylib; else EXT=so; fi; \
+	cc -O2 -Wall -Wextra -Werror -I native-hs/driver/liblink native-hs/driver/liblink/test_liblink.c "$$DL/liblink-driver.a" -o "$$DL/test_liblink_driver"; \
+	"$$DL/test_liblink_driver" "$(BUILD_ROOT)/alpha1-liblink/probe.$$EXT" "$(BUILD_ROOT)/alpha1-liblink/dup_a.$$EXT" "$(BUILD_ROOT)/alpha1-liblink/dup_b.$$EXT" "$$DL" "$$DL/liblink-driver.a" | tee "$$DL/harness.log"; \
+	grep -q 'liblink-harness-green' "$$DL/harness.log"; \
+	"$(BUILD_ROOT)/alpha1-toolchain/TimerChurn" stress 500 | tee "$$DL/timer-stress.log" | grep -q 'stress ok'; \
+	"$(BUILD_ROOT)/alpha1-toolchain/TimerChurn" model 2000 | tee "$$DL/timer-model.log" | grep -q 'model ok'; \
+	"$(BUILD_ROOT)/alpha1-toolchain/TimerChurn" bounds | tee "$$DL/timer-bounds.log" | grep -q 'bounds ok'; \
+	echo "check-alpha1-toolchain: driver-link green ($$TRIPLE via $$AR_WORD/$$RANLIB_WORD, zero Python)"
+	@PINNED_GHC="$(PINNED_GHC)" $(PYTHON) -m unittest tests.foundation.test_alpha1_toolchain_triad tests.foundation.test_alpha1_liblink_timermanager_triad tests.foundation.test_alpha1_liblink_archive_triad tests.foundation.test_alpha1_abolish_ghc_toolchain_triad tests.foundation.test_alpha1_toolchain_driver_triad tests.foundation.test_alpha1_driver_link_triad -v
 	@$(PYTHON) scripts/audit_flag_sprawl.py --check
 
 archive-agent-logs: ## Archive sanitized jvm-ghc agent transcripts to Google Drive My Drive/jvm-ghc-agent-logs/
