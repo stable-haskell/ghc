@@ -2086,9 +2086,16 @@ parseDecimal v
   | B.null v = Nothing
   | otherwise = B.foldl' step (Just 0) v
   where
+    -- Total and overflow-closed: a digit run longer than 'maxBound'
+    -- refuses ('Nothing', reported as a framing violation) instead of
+    -- wrapping 'Int' arithmetic into a small accepted length.
     step Nothing _ = Nothing
     step (Just a) w
-      | w >= 0x30 && w <= 0x39 = Just (a * 10 + fromIntegral (w - 0x30))
+      | w >= 0x30 && w <= 0x39 =
+          let d = fromIntegral (w - 0x30) :: Int
+          in if a <= ((maxBound :: Int) - d) `div` 10
+             then Just (a * 10 + d)
+             else Nothing
       | otherwise = Nothing
 
 -- ------------------------------------------------------- GOT slot toggle

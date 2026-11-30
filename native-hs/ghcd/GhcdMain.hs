@@ -22,6 +22,7 @@ import qualified Data.Map.Strict as Map
 import qualified Data.Set as Set
 import Control.Exception (SomeException, try)
 import Data.List (isInfixOf, isPrefixOf, isSuffixOf, nub, partition, sort)
+import Data.Word (Word8)
 import System.Environment (getArgs)
 import System.Exit (exitFailure, exitSuccess)
 import System.IO (BufferMode (LineBuffering, NoBuffering), hFlush,
@@ -160,10 +161,12 @@ import GhcdMcpTools (McpRenamePlan (..), SccImpact (..),
 -- * @--lsp@ speaks Content-Length-framed LSP 3.17: one framed body in,
 --   one or more framed bodies out (a result plus, for edits, a
 --   @publishDiagnostics@ notification). A header block without a valid
---   @Content-Length@, or a body shorter than declared, is a framing
---   violation: the loop emits one @-32700@ error frame and terminates
---   (fail-closed: the stream cannot be resynchronised, so it never
---   guesses). A well-framed body that is not JSON is @-32700@ and the
+--   @Content-Length@, a declaration above 'maxFrameBytes' (64 MiB),
+--   or a body shorter than declared, is a framing violation: the loop
+--   emits one @-32700@ error frame and terminates (fail-closed: the
+--   stream cannot be resynchronised, so it never guesses, and no
+--   header can drive an unbounded 'B.hGet' past the @-M@ heap bound).
+--   A well-framed body that is not JSON is @-32700@ and the
 --   loop continues, since framing stays intact. The @exit@
 --   notification ends the loop; every response is flushed before the
 --   next read, so pipelined requests are answered in order.
@@ -282,6 +285,20 @@ encodeFrameLsp body = B.concat
   , body
   ]
 
+-- | Largest accepted @Content-Length@ (64 MiB, shared by the @--lsp@
+-- and @--dap@ stdio loops): a larger declaration is a framing
+-- violation, so a hostile header can never drive an unbounded 'B.hGet'
+-- allocation past the @-M@ heap bound. Well-formed control traffic
+-- (whole-document @didOpen@ bodies included) stays orders of
+-- magnitude below this cap.
+-- See Note [Unified CLI dispatch].
+maxFrameBytes :: Int
+maxFrameBytes = 64 * 1024 * 1024
+
+-- | Digit-word test for the total decimal header parser below.
+isDigitW :: Word8 -> Bool
+isDigitW w = w >= 48 && w <= 57
+
 -- | One framed JSON-RPC parse error body (id is null: no id survived).
 frameErr :: String -> String
 frameErr msg =
@@ -324,14 +341,22 @@ readFrameLsp = do
     contentLengthOf hs = case [n | Just n <- map parseCL hs] of
       (n : _) -> Right n
       [] -> Left (frameErr "missing Content-Length")
+    -- Total decimal header value: leading whitespace, digits, then
+    -- trailing spaces only (no signs, no wrapping 'readInt' overflow,
+    -- no trailing garbage), bounded by 'maxFrameBytes' so a hostile
+    -- header refuses instead of driving an unbounded 'B.hGet'.
+    -- See Note [Unified CLI dispatch].
     parseCL :: B.ByteString -> Maybe Int
     parseCL line =
       case stripPrefixCI clPrefix line of
         Nothing -> Nothing
         Just rest ->
-          case B8.readInt (dropSpaces rest) of
-            Just (n, trail) | n >= 0 && B.all (== 32) trail -> Just n
-            _other -> Nothing
+          let (digs, trail) = B.span isDigitW (dropSpaces rest)
+          in if B.null digs || not (B.all (== 32) trail)
+             then Nothing
+             else case reads (B8.unpack digs) :: [(Integer, String)] of
+               [(n, "")] | n <= fromIntegral maxFrameBytes -> Just (fromIntegral n)
+               _other -> Nothing
     clPrefix = B8.pack "Content-Length:"
     dropSpaces bs = case B.uncons bs of
       Just (w, rest) | w == 32 || w == 9 -> dropSpaces rest
@@ -422,19 +447,29 @@ readFrameDap = do
               line <- B8.hGetLine stdin
               if line == B.pack [13] || B.null line
                 then return (Just (contentLengthOf acc))
-                else go (line : acc)
+                else go (stripCR line : acc)
     contentLengthOf :: [B.ByteString] -> Either String Int
     contentLengthOf hs = case [ n | Just n <- map parseCL hs ] of
       (n : _) -> Right n
       [] -> Left "missing Content-Length"
+    -- Total decimal header value: leading whitespace, digits, then
+    -- trailing spaces only (no signs, no wrapping 'readInt' overflow,
+    -- no trailing garbage), bounded by 'maxFrameBytes' so a hostile
+    -- header refuses instead of driving an unbounded 'B.hGet'.
+    -- Header lines carry 'stripCR' so the strict trailing check still
+    -- accepts the standard @\r@ terminator. See Note [Unified CLI
+    -- dispatch].
     parseCL :: B.ByteString -> Maybe Int
     parseCL line =
       case B.stripPrefix clPrefix line of
         Nothing -> Nothing
         Just rest ->
-          case B8.readInt (dropSpaces rest) of
-            Just (n, _) | n >= 0 -> Just n
-            _other -> Nothing
+          let (digs, trail) = B.span isDigitW (dropSpaces rest)
+          in if B.null digs || not (B.all (== 32) trail)
+             then Nothing
+             else case reads (B8.unpack digs) :: [(Integer, String)] of
+               [(n, "")] | n <= fromIntegral maxFrameBytes -> Just (fromIntegral n)
+               _other -> Nothing
     clPrefix = B.pack (map (fromIntegral . fromEnum) "Content-Length:")
     dropSpaces bs = case B.uncons bs of
       Just (w, rest) | w == 32 || w == 9 -> dropSpaces rest
