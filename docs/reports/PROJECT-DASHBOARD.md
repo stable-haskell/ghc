@@ -1,6 +1,6 @@
 # GHC-JVM Project Dashboard
 
-HEAD `8f723b605` - master - Generated 2026-11-30 06:36 UTC.
+HEAD `664b8ca91` - master - Generated 2026-11-30 06:37 UTC.
 
 Sibling views: `perf-dashboard.html`, `estimation-dashboard.html`, `testsuite-pixel-normal.html`, `PERF-DASHBOARD.md`, `FLAG-SPRAWL-AUDIT.md`.
 
@@ -10,11 +10,11 @@ Sibling views: `perf-dashboard.html`, `estimation-dashboard.html`, `testsuite-pi
 - Upstream testsuite: 5,729/7,776 stock-passing (73.7%) on normal (-O0)
 - Ecosystem readiness: 0/71 pkgs PASS, 0/9 apps PASS (flagship 10/10 probes pass; stackage 550 cells PENDING)
 - TODO: 147 / 186 (79.0% [x]); flags: 126 permanent, 260 slated for retirement
-- Fleet: 148 commits / 24h; 26 worktrees tracked
+- Fleet: 149 commits / 24h; 26 worktrees tracked
 
 ## Commit Velocity (Hourly)
 
-Last 24h: 148 commits; 7d: 1133; 14d: 1489; 28d: 2063; 56d: 5583; Since 2026-08-20: 8,118 commits; peak 203/hr at 2026-09-21T20.
+Last 24h: 149 commits; 7d: 1134; 14d: 1490; 28d: 2064; 56d: 5584; Since 2026-08-20: 8,119 commits; peak 203/hr at 2026-09-21T20.
 
 
 ## Tracks (Engine % | Prod ghc and Corpus %)
@@ -115,6 +115,7 @@ Capacity and priority: P0 unblockers: 0 slices (0 IN_FLIGHT, 0 READY_PARALLEL); 
 
 ## Recent master Landings
 
+- `664b8ca91` 2026-11-30 15:35 [GEN] lane91: dedicated automated muse RCA & triage worker
 - `8f723b605` 2026-11-30 15:26 [GEN] docs(AGENTS): prefer APFS copy-on-write (cp -c / cp -Rc) for local tree/artifact copies on macOS
 - `650b12c01` 2026-11-30 15:23 [GEN] ops: add tmux_roles.py tag-self subcommand using $TMUX_PANE for restore-script resilience
 - `afcca3bcb` 2026-11-30 14:20 [GEN] fix(compiler,primops): admit VEC boxed fields in charge lane; close integerToStringBytes# spec gap
@@ -150,7 +151,6 @@ Capacity and priority: P0 unblockers: 0 slices (0 IN_FLIGHT, 0 READY_PARALLEL); 
 - `e4b48c2a7` 2026-11-30 12:08 [STACKAGE] cockpit-live: finish Lane 87 deploy, style .queue-cancel button, reconcile remotes with running queue, and fix Ecosystem Readiness real-built count
 - `065085f0a` 2026-11-30 11:59 [GEN] forwarder-call-through: general saturated-forwarder collapse + triad
 - `b1677f0c3` 2026-11-30 12:00 [PERF] fix(rts,wave7): assert flat-PAP lanes through accessors, not backing arrays
-- `77234cdd7` 2026-11-30 11:24 [MULTIBACKEND] Batch 81 Slot 6 (mstg-multibackend P1 mb-llvm): LLVM Phase-B external/FFI/boxing triad
 
 ## Dependency Graph
 
@@ -225,12 +225,12 @@ flowchart LR
 
 ## Estimated Timeline (Gantt)
 
-Est. makespan: 3.4h (done ~2026-11-30 09:57 UTC); total work: 9.3h; effective parallelism: 2.8x; model: 6 Local L/M, 1 Build Lock, 2 Remote -j8.
+Est. makespan: 3.4h (done ~2026-11-30 09:58 UTC); total work: 9.3h; effective parallelism: 2.8x; model: 6 Local L/M, 1 Build Lock, 2 Remote -j8.
 
 Estimate calibration: 0.70x median actual/est over 217 samples (MAE 21.2m); calibrated ETA ~2.3h.
 
 - toolchain-liblink-alpha1/alpha1-stable-ghc-ng-cutover: +0h00m -> +0h37m on BuildLock-1 [P1 H 37m (raw 60m · H 0.62x)]
-- mstg-multibackend/mb-dotnet: -1h24m -> +0h05m on Local-1 [P1 M 20m (raw 30m · M 0.67x)]
+- mstg-multibackend/mb-dotnet: -1h26m -> +0h05m on Local-1 [P1 M 20m (raw 30m · M 0.67x)]
 - testsuite-pixel/pixel-triage: +0h00m -> +0h20m on Local-2 [P1 M 20m (raw 30m · M 0.67x)]
 - closed-loop-remediation/rem-p2-perf-sub2x: +0h00m -> +0h27m on Local-3 [P2 M 27m (raw 40m · M 0.67x)]
 - closed-loop-remediation/rem-p3-pixel-clusters: +0h00m -> +0h23m on Local-4 [P2 M 23m (raw 35m · M 0.67x)]
@@ -248,6 +248,7 @@ Estimate calibration: 0.70x median actual/est over 217 samples (MAE 21.2m); cali
 
 ## Recent master Landings
 
+- `664b8ca91` 2026-11-30 15:35 [GEN] lane91: dedicated automated muse RCA & triage worker
 - `8f723b605` 2026-11-30 15:26 [GEN] docs(AGENTS): prefer APFS copy-on-write (cp -c / cp -Rc) for local tree/artifact copies on macOS
 - `650b12c01` 2026-11-30 15:23 [GEN] ops: add tmux_roles.py tag-self subcommand using $TMUX_PANE for restore-script resilience
 - `afcca3bcb` 2026-11-30 14:20 [GEN] fix(compiler,primops): admit VEC boxed fields in charge lane; close integerToStringBytes# spec gap
@@ -283,7 +284,6 @@ Estimate calibration: 0.70x median actual/est over 217 samples (MAE 21.2m); cali
 - `e4b48c2a7` 2026-11-30 12:08 [STACKAGE] cockpit-live: finish Lane 87 deploy, style .queue-cancel button, reconcile remotes with running queue, and fix Ecosystem Readiness real-built count
 - `065085f0a` 2026-11-30 11:59 [GEN] forwarder-call-through: general saturated-forwarder collapse + triad
 - `b1677f0c3` 2026-11-30 12:00 [PERF] fix(rts,wave7): assert flat-PAP lanes through accessors, not backing arrays
-- `77234cdd7` 2026-11-30 11:24 [MULTIBACKEND] Batch 81 Slot 6 (mstg-multibackend P1 mb-llvm): LLVM Phase-B external/FFI/boxing triad
 
 ## Remote Hosts
 
@@ -294,7 +294,6 @@ Estimate calibration: 0.70x median actual/est over 217 samples (MAE 21.2m); cali
 
 ## Remote Build Queue
 
-Running 2, queued 0, done 12, failed 8, cancelled 0.
+Running 1, queued 0, done 11, failed 9, cancelled 0.
 - job-0089: [P0] d4-w92a-warm-all-post-afcca3bcb on aarch64-darwin-4.lan: running
-- job-0090: [P1] d5-w92d-bench-triads-sweep on aarch64-darwin-5.lan: running
 
