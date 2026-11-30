@@ -379,7 +379,7 @@ def _write_snapshot_atomic(payload: dict) -> None:
 
 def probe_agent_quotas(providers: tuple[str, ...] | list[str]
                        = DEFAULT_PROVIDERS,
-                       timeout_s: float = 15.0,
+                       timeout_s: float = 25.0,
                        cli_path: str | None = None) -> dict:
     """Probe all providers in parallel (never raises).
 

@@ -1,6 +1,6 @@
 # GHC-JVM Project Dashboard
 
-HEAD `59af34eb7` - master - Generated 2026-11-30 02:04 UTC.
+HEAD `46ed6eed0` - master - Generated 2026-11-30 02:13 UTC.
 
 Sibling views: `perf-dashboard.html`, `estimation-dashboard.html`, `testsuite-pixel-normal.html`, `PERF-DASHBOARD.md`, `FLAG-SPRAWL-AUDIT.md`.
 
@@ -10,11 +10,11 @@ Sibling views: `perf-dashboard.html`, `estimation-dashboard.html`, `testsuite-pi
 - Upstream testsuite: 5,729/7,776 stock-passing (73.7%) on normal (-O0)
 - Ecosystem readiness: 0/71 pkgs PASS, 9/9 apps PASS (flagship 10/10 probes pass; stackage 408 cells PENDING)
 - TODO: 147 / 185 (79.5% [x]); flags: 126 permanent, 260 slated for retirement
-- Fleet: 114 commits / 24h; 30 worktrees tracked
+- Fleet: 117 commits / 24h; 30 worktrees tracked
 
 ## Commit Velocity (Hourly)
 
-Last 24h: 114 commits; 7d: 1076; 14d: 1432; 28d: 2006; 56d: 5526; Since 2026-08-20: 8,061 commits; peak 203/hr at 2026-09-21T20.
+Last 24h: 117 commits; 7d: 1079; 14d: 1435; 28d: 2009; 56d: 5529; Since 2026-08-20: 8,064 commits; peak 203/hr at 2026-09-21T20.
 
 
 ## Tracks (Engine % | Prod ghc and Corpus %)
@@ -114,6 +114,9 @@ Capacity and priority: P0 unblockers: 0 slices (0 IN_FLIGHT, 0 READY_PARALLEL); 
 
 ## Recent master Landings
 
+- `46ed6eed0` 2026-11-30 11:07 [GEN] ghcd: bound Content-Length framing and close parseDecimal overflow
+- `3c6339337` 2026-11-30 10:41 [PERF] fix(rts,wave6): genuine deep indirection chains; flooring small-direct lane
+- `57bf293a6` 2026-11-30 11:08 [PERF] perf-dashboard: weight marker & segment opacity by coverage N/M + re-render Lane 82/84 project dashboard
 - `59af34eb7` 2026-11-30 11:03 [GEN] cockpit-live: Lane 84 archive full remote job logs (zstd/gzip, 7d TTL) + Show Full Log toggle
 - `d808c800a` 2026-11-30 11:02 [GEN] cockpit-live: Lane 82 add Live Agent Quotas strip via CodexBarCLI (PII-free)
 - `3deffc8f8` 2026-11-30 10:48 [PIXEL] testsuite-pixel batch82: adapter mega-cluster (O/backpack/module/unit/verbosity/codegen)
@@ -147,9 +150,6 @@ Capacity and priority: P0 unblockers: 0 slices (0 IN_FLIGHT, 0 READY_PARALLEL); 
 - `15cb600ca` 2026-11-30 04:27 [GEN] qual-consolidation: keep dashboard chrome and JS under compactness budgets + triad
 - `6c98c2a92` 2026-11-30 04:20 [GEN] Batch 82 Slot 5D (ncg-aarch64): general peephole selection + Slice 11 triad
 - `7161bf38b` 2026-11-30 04:08 [PERF] nofib: close settings-baked unlit gap with -pgmL companion
-- `e109ee859` 2026-11-30 03:18 [PIXEL] testsuite runner: checkout-independent backlog provenance + -pgmL unlit companion
-- `6ae3eb029` 2026-11-30 03:18 [GEN] Batch 82 Slot 5C (ncg-aarch64): minimal MOVZ/MOVK immediate materialization + Slice 10 triad
-- `0fad19757` 2026-11-30 03:29 [PIXEL] build_testsuite_closure: unlink and skip docs already shipped in boot-archive/docs
 
 ## Dependency Graph
 
@@ -218,18 +218,18 @@ flowchart LR
     classDef doneC fill:#dcfce7,stroke:#16a34a,color:#166534
     classDef workC fill:#fef3c7,stroke:#d97706,color:#92400e
     class cas-declscc ccs-profiling pure-th zero-io-pkg-cas ghcd-daemon qual-consolidation jvm-performance flagship-probes done-core-jvm-rts done-resumable-irs done-llvm-bitcode-got done-direct-native-images done-artifact-abi done-host-vm-ffi done-perf-provenance-auditor done-transcript-archiver ncg-image-writer-depth pkgcas-v2-distributed doneC
-    class ccs-profiling closed-loop-remediation ghcd-daemon jvm-performance mstg-multibackend pure-th stackage-conformance testsuite-pixel workC
+    class closed-loop-remediation jvm-performance mstg-multibackend stackage-conformance testsuite-pixel workC
 ```
 
 
 ## Estimated Timeline (Gantt)
 
-Est. makespan: 3.4h (done ~2026-11-30 05:25 UTC); total work: 9.3h; effective parallelism: 2.8x; model: 6 Local L/M, 1 Build Lock, 2 Remote -j8.
+Est. makespan: 3.4h (done ~2026-11-30 05:34 UTC); total work: 9.3h; effective parallelism: 2.8x; model: 6 Local L/M, 1 Build Lock, 2 Remote -j8.
 
 Estimate calibration: 0.70x median actual/est over 217 samples (MAE 21.2m); calibrated ETA ~2.3h.
 
 - toolchain-liblink-alpha1/alpha1-stable-ghc-ng-cutover: +0h00m -> +0h37m on BuildLock-1 [P1 H 37m (raw 60m · H 0.62x)]
-- mstg-multibackend/mb-dotnet: -2h00m -> +0h05m on Local-1 [P1 M 20m (raw 30m · M 0.67x)]
+- mstg-multibackend/mb-dotnet: -1h06m -> +0h05m on Local-1 [P1 M 20m (raw 30m · M 0.67x)]
 - testsuite-pixel/pixel-triage: +0h00m -> +0h20m on Local-2 [P1 M 20m (raw 30m · M 0.67x)]
 - closed-loop-remediation/rem-p2-perf-sub2x: +0h00m -> +0h27m on Local-3 [P2 M 27m (raw 40m · M 0.67x)]
 - closed-loop-remediation/rem-p3-pixel-clusters: +0h00m -> +0h23m on Local-4 [P2 M 23m (raw 35m · M 0.67x)]
@@ -247,6 +247,9 @@ Estimate calibration: 0.70x median actual/est over 217 samples (MAE 21.2m); cali
 
 ## Recent master Landings
 
+- `46ed6eed0` 2026-11-30 11:07 [GEN] ghcd: bound Content-Length framing and close parseDecimal overflow
+- `3c6339337` 2026-11-30 10:41 [PERF] fix(rts,wave6): genuine deep indirection chains; flooring small-direct lane
+- `57bf293a6` 2026-11-30 11:08 [PERF] perf-dashboard: weight marker & segment opacity by coverage N/M + re-render Lane 82/84 project dashboard
 - `59af34eb7` 2026-11-30 11:03 [GEN] cockpit-live: Lane 84 archive full remote job logs (zstd/gzip, 7d TTL) + Show Full Log toggle
 - `d808c800a` 2026-11-30 11:02 [GEN] cockpit-live: Lane 82 add Live Agent Quotas strip via CodexBarCLI (PII-free)
 - `3deffc8f8` 2026-11-30 10:48 [PIXEL] testsuite-pixel batch82: adapter mega-cluster (O/backpack/module/unit/verbosity/codegen)
@@ -280,19 +283,17 @@ Estimate calibration: 0.70x median actual/est over 217 samples (MAE 21.2m); cali
 - `15cb600ca` 2026-11-30 04:27 [GEN] qual-consolidation: keep dashboard chrome and JS under compactness budgets + triad
 - `6c98c2a92` 2026-11-30 04:20 [GEN] Batch 82 Slot 5D (ncg-aarch64): general peephole selection + Slice 11 triad
 - `7161bf38b` 2026-11-30 04:08 [PERF] nofib: close settings-baked unlit gap with -pgmL companion
-- `e109ee859` 2026-11-30 03:18 [PIXEL] testsuite runner: checkout-independent backlog provenance + -pgmL unlit companion
-- `6ae3eb029` 2026-11-30 03:18 [GEN] Batch 82 Slot 5C (ncg-aarch64): minimal MOVZ/MOVK immediate materialization + Slice 10 triad
-- `0fad19757` 2026-11-30 03:29 [PIXEL] build_testsuite_closure: unlink and skip docs already shipped in boot-archive/docs
 
 ## Remote Hosts
 
 - aarch64-darwin-1.lan: idle - reachable, queue idle
 - aarch64-darwin-3.lan: active - scripts/run_nofib.py --speed norm --ghc /nix/store/yvg3dxx4hl7dn6r0m4vxzvgdw80zngyi-ghc-jvm-native-oracle-9.14/bin/ghc -
-- aarch64-darwin-4.lan: idle - reachable, queue idle
+- aarch64-darwin-4.lan: active - scripts/run_native_vs_jvm_bench.py --tier 1,2 --mode cold --opt O1 --jvm both --compiler all --native-ghc /nix/store/yvg
 - aarch64-darwin-5.lan: idle - reachable, queue idle
 
 ## Remote Build Queue
 
-Running 1, queued 0, done 7, failed 13, cancelled 0.
+Running 2, queued 0, done 8, failed 12, cancelled 0.
 - job-0058: [P0] d3-w90e-nofib-norm-118-srcdeps on aarch64-darwin-3.lan: running
+- job-0063: [P0] d4-w90h-suite35-cold-tier12-post-w34z on aarch64-darwin-4.lan: running
 
