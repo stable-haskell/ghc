@@ -643,6 +643,9 @@ def sweep(repo_dir: Path | None = None,
             if isinstance(saved, dict) and saved.get(
                     "source") == "muse-rca":
                 continue
+            if not saved and not _cached_tail(jid, tail_lines=10).strip():
+                out["skipped"] = int(out.get("skipped", 0)) + 1
+                continue
             candidates.append(row)
     for row in candidates:
         if len(in_flight_jobs()) >= MAX_CONCURRENT_RCA and not dry_run:
