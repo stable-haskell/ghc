@@ -238,7 +238,13 @@ def _dashboard_mtimes(repo: Path) -> dict[str, float | None]:
 
 
 def _refresh_queue_snapshot(state: CockpitState) -> None:
-    """Best-effort queue snapshot refresh (never raises, never blocks)."""
+    """Best-effort queue snapshot refresh (never raises, never blocks).
+
+    Note [Single server-owned remote queue (Lane 97)]:
+    ``remote_queue.snapshot()`` is the single source of truth — no merge
+    with ``BUILDQUEUE.md`` ground truth (that file is declarative intake
+    only, synced into the queue by ``probe_remotes`` before dispatch).
+    """
     try:
         from scripts import remote_queue as _rq
     except ImportError:
@@ -250,10 +256,6 @@ def _refresh_queue_snapshot(state: CockpitState) -> None:
         snap = _rq.snapshot()
     except Exception:
         return
-    try:
-        _merge_buildqueue_snapshot(snap, state.repo)
-    except Exception:
-        pass
     with state.lock:
         state.queue = snap
 
@@ -376,7 +378,27 @@ def probe_remotes(state: CockpitState) -> None:
     else:
         with state.lock:
             state.last_remote_probe = time.time()
+    # Note [Single server-owned remote queue (Lane 97)]: ONE clean flow —
+    # (1) sync BUILDQUEUE.md intake + standing rules into remote-queue.json
+    # (guarded by ``state.dispatch_queue``, fail-closed, never raises),
+    # (2) dispatch queued jobs onto idle Macs via ``remote_queue`` ONCE,
+    # (3) refresh ``state.queue`` from ``remote_queue.snapshot()``.
+    # The legacy dual-dispatch and snapshot-merge paths are retired from
+    # the live tick: intake now flows through the sync helper above.
     if getattr(state, "dispatch_queue", False):
+        try:
+            try:
+                from scripts import buildqueue as _bq
+            except ImportError:
+                import buildqueue as _bq  # type: ignore[no-redef]
+            with state.lock:
+                _hosts_now = [dict(r) for r in state.remotes]
+            if hasattr(_bq, "sync_into_remote_queue"):
+                _bq.sync_into_remote_queue(
+                    _hosts_now, str(state.repo / "BUILDQUEUE.md"),
+                    str(state.repo))
+        except Exception:
+            pass
         try:
             from scripts import remote_queue as _rq
         except ImportError:
@@ -391,38 +413,6 @@ def probe_remotes(state: CockpitState) -> None:
                 _rq.dispatch_once(hosts_now)
             except Exception:
                 pass
-        # Lane 78B: BUILDQUEUE.md standing auto-refill against freshly
-        # probed idle Macs. ``pick_next_for_host`` (via ``auto_refill``)
-        # already refuses a hot darwin-1 (loadavg >= 6.0); never raises.
-        # Lane 81: ``dispatch_idle_hosts`` then claims ``## Queued`` entries
-        # onto the idle Macs (skipping hosts already running a job and a
-        # hot darwin-1); never raises.
-        try:
-            try:
-                from scripts import buildqueue as _bq
-            except ImportError:
-                import buildqueue as _bq  # type: ignore[no-redef]
-            _runtime = os.environ.get("JVM_GHC_BUILDQUEUE_RUNTIME",
-                                      _bq.DEFAULT_RUNTIME)
-            _bq.auto_refill(str(live_path),
-                            str(state.repo / "BUILDQUEUE.md"),
-                            _runtime, str(state.repo), dry_run=False)
-        except Exception:
-            pass
-        try:
-            try:
-                from scripts import buildqueue as _bq2
-            except ImportError:
-                import buildqueue as _bq2  # type: ignore[no-redef]
-            with state.lock:
-                _hosts_now = [dict(r) for r in state.remotes]
-            _runtime2 = os.environ.get("JVM_GHC_BUILDQUEUE_RUNTIME",
-                                       _bq2.DEFAULT_RUNTIME)
-            _bq2.dispatch_idle_hosts(
-                _hosts_now, str(state.repo / "BUILDQUEUE.md"),
-                _runtime2, str(state.repo), dry_run=False)
-        except Exception:
-            pass
     _refresh_queue_snapshot(state)
     # Lane 91: auto-diagnose failed/warn remote jobs via the dedicated
     # RCA worker without waiting for a human click. Guarded by

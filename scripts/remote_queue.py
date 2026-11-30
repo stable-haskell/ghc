@@ -480,7 +480,17 @@ def _pick_job(queued: list[dict], host: str) -> dict | None:
 
 
 def _wrap_remote_cmd(job: dict, state_file: str) -> str:
-    """Remote shell: ensure log dir, resolve timeout, append DONE trailer."""
+    """Remote shell: Nix-wrapped run, timeout, DONE trailer.
+
+    The inner command runs inside ``nix develop --offline`` whenever the
+    checkout carries ``flake.nix`` and ``nix`` is on ``PATH`` — that shell
+    provides ``ghc``, ``javac``, ``java`` and ``python3`` from Nix so
+    synced preset jobs never fail in seconds on a bare remote login
+    shell. Hosts without ``nix`` fall back to a bare ``bash -lc``.
+    (See Note [Nix-wrapped remote execution (Lane 89)] in
+    ``scripts/buildqueue.py``; the unified single queue in Lane 97
+    funnels every remote job through this one wrapper.)
+    """
     timeout_s = int(job.get("timeout_s") or 3600)
     log = str(job.get("remote_log") or "")
     inner = str(job.get("cmd") or "true")
@@ -489,17 +499,36 @@ def _wrap_remote_cmd(job: dict, state_file: str) -> str:
     timeout_exec = (
         "_TO=$(command -v timeout || ls /opt/homebrew/bin/timeout "
         "/nix/store/*coreutils*/bin/timeout 2>/dev/null | head -n1); "
-        f'if [ -n "$_TO" ]; then "$_TO" {timeout_s}s bash -lc {shlex.quote(inner)}; '
-        "else python3 -c \"import subprocess,sys\\ntry:\\n "
-        "sys.exit(subprocess.call(['bash','-lc',sys.argv[1]],timeout=int(sys.argv[2])))\\n"
+        f'if [ -n "$_TO" ]; then "$_TO" {timeout_s}s $_WRAP {shlex.quote(inner)}; '
+        "else python3 -c \"import os,shutil,subprocess,sys\\n"
+        "base=['bash','-lc',sys.argv[1]]\\n"
+        "if os.path.isfile('flake.nix') and shutil.which('nix'):\\n "
+        "base=['nix','develop','--offline','.',"
+        "'-c','bash','-lc',sys.argv[1]]\\ntry:\\n "
+        "sys.exit(subprocess.call(base,timeout=int(sys.argv[2])))\\n"
         'except subprocess.TimeoutExpired:\\n sys.exit(124)" '
         f"{shlex.quote(inner)} {timeout_s}; fi"
     )
     # Note [Live Python log streaming (Lane 85)]: export
     # ``PYTHONUNBUFFERED=1`` so Python benchmark/test logs stream live
     # without stdout buffering.
+    # Note [Nix-wrapped remote execution (Lane 89)]: ``$_WRAP`` stays an
+    # unquoted split (``nix develop --offline . -c bash -lc`` vs bare
+    # ``bash -lc``) while the inner command stays single-quoted, so preset
+    # ``$(...)``/``${...}`` substitutions expand only in the inner Nix
+    # shell, never in the outer login shell.
     return (
-        f"export PYTHONUNBUFFERED=1; {mkdir_stmt}{timeout_exec}; "
+        f"export PYTHONUNBUFFERED=1; "
+        f'for _d in /private/tmp/jvm-ghc-pixel "$HOME/jvm-ghc-builder" '
+        f'"$HOME/Projects/zw3rk/jvm-ghc"; do '
+        f'if [ -d "$_d/scripts" ]; then cd "$_d"; break; fi; done; '
+        f'export PATH="/nix/var/nix/profiles/default/bin:'
+        f'/opt/homebrew/bin:/usr/local/bin:$PATH"; '
+        f"{mkdir_stmt}"
+        f'if [ -f flake.nix ] && command -v nix >/dev/null 2>&1; then '
+        f'_WRAP="nix develop --offline . -c bash -lc"; '
+        f'else _WRAP="bash -lc"; fi; '
+        f"{timeout_exec}; "
         f"rc=$?; echo REMOTE_QUEUE_DONE id={shlex.quote(str(job.get('id')))} "
         f"rc=$rc >>{shlex.quote(log)}; exit $rc"
     )

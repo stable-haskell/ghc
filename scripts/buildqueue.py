@@ -1350,6 +1350,384 @@ def dispatch_idle_hosts(remotes_hosts: list[dict] | None,
     return assignments
 
 
+# ---------------------------------------------------------------------------
+# Unified single-queue sync (Lane 97)
+# ---------------------------------------------------------------------------
+#
+# Note [Single server-owned remote queue (Lane 97)]: ``remote-queue.json``
+# (``scripts/remote_queue.py``) is the ONE canonical runtime queue for
+# waiting/running/completed remote jobs. ``BUILDQUEUE.md`` is a declarative
+# standing-rules + human-intake layer only: ``sync_into_remote_queue()``
+# imports manually-written ``## Queued`` entries and evaluates
+# ``## Standing Auto-Refill`` rules for currently-idle hosts, enqueueing the
+# resulting jobs directly into ``remote_queue`` (deduplicated, fail-closed,
+# never raising). ``scripts/cockpit_server.py probe_remotes()`` calls this
+# once per tick, then ``remote_queue.dispatch_once()`` exactly once.
+# Legacy ``dispatch_idle_hosts()``/``auto_refill()`` below remain for
+# backwards-compatible CLI use; the live server no longer dispatches
+# through them.
+
+def _rq_module():
+    """Import the ``remote_queue`` module (never raises; None when missing)."""
+    try:
+        from scripts import remote_queue as _rq
+        return _rq
+    except ImportError:
+        pass
+    try:
+        import remote_queue as _rq  # type: ignore[no-redef]
+        return _rq
+    except ImportError:
+        return None
+
+
+def sync_into_remote_queue(
+    hosts: list[dict] | None,
+    queue_md_path: str = DEFAULT_QUEUE,
+    repo_dir: str = REPO,
+    state_file: str | None = None,
+    runtime_path: str = DEFAULT_RUNTIME,
+) -> dict:
+    """Import ``BUILDQUEUE.md`` intake + standing rules into ``remote_queue``.
+
+    (a) Every valid ``## Queued`` entry is imported as a ``queued`` remote
+    job (preset names resolved to their full shell command via
+    :func:`resolve_job_cmd`; unknown presets / empty commands are skipped
+    fail-closed). (b) ``## Standing Auto-Refill`` rules are evaluated for
+    each currently-idle host (via :func:`pick_next_for_host` with
+    ``persist=False`` so ``BUILDQUEUE.md`` itself is never mutated) and the
+    first applicable rule per uncovered host is enqueued directly into
+    ``remote_queue``.
+
+    Deduplication: an entry is skipped when ``remote_queue`` already holds
+    a queued/running job with the same ``BUILDQUEUE.md`` id (``bq_id``),
+    the same label, or — for standing jobs — the same ``[rule:...]``.
+    Hosts already running a remote job, and a hot ``aarch64-darwin-1.lan``
+    (loadavg >= 6.0), never receive standing jobs.
+
+    Never raises: missing/corrupt intake files fail closed leaving
+    ``remote-queue.json`` byte-identical. Returns
+    ``{"imported": [...], "standing": [...], "skipped": int}`` (remote ids).
+    """
+    result: dict = {"imported": [], "standing": [], "skipped": 0}
+    try:
+        entries = [h for h in (hosts or []) if isinstance(h, dict)]
+    except Exception:
+        return result
+    _rq = _rq_module()
+    if _rq is None:
+        result["error"] = "remote_queue unavailable"
+        return result
+    try:
+        rq_path = _rq.resolve_state_file(state_file)
+    except Exception:
+        result["error"] = "cannot resolve remote state file"
+        return result
+    try:
+        parsed = parse_queue_file(queue_md_path)
+    except (OSError, ValueError):
+        result["error"] = f"cannot read queue file {queue_md_path}"
+        return result
+    except Exception:
+        result["error"] = f"cannot read queue file {queue_md_path}"
+        return result
+    try:
+        rq_state = _rq._read_state_locked(rq_path)
+    except Exception:
+        rq_state = {"schema_version": 1, "updated_at": 0.0, "jobs": []}
+    if not isinstance(rq_state, dict) or \
+            not isinstance(rq_state.get("jobs"), list):
+        rq_state = {"schema_version": 1, "updated_at": 0.0, "jobs": []}
+
+    def _live_sets(jobs: list) -> tuple[set, set, set, set, set]:
+        ids, bq_ids, labels, rules, busy = set(), set(), set(), set(), set()
+        for job in jobs:
+            if not isinstance(job, dict):
+                continue
+            if job.get("status") not in ("queued", "running"):
+                continue
+            jid = str(job.get("id") or "")
+            if jid:
+                ids.add(jid)
+            bq = str(job.get("bq_id") or "")
+            if bq:
+                bq_ids.add(bq)
+            lab = str(job.get("label") or "")
+            if lab:
+                labels.add(lab)
+            rule = job.get("rule")
+            if isinstance(rule, str) and rule:
+                rules.add(rule)
+            if job.get("status") == "running" and job.get("assigned_host"):
+                busy.add(str(job["assigned_host"]))
+        return ids, bq_ids, labels, rules, busy
+
+    try:
+        ids, bq_ids, labels, rules_live, busy = _live_sets(
+            rq_state.get("jobs", []))
+    except Exception:
+        return result
+
+    specs: list[dict] = []
+
+    def _note_skip() -> None:
+        result["skipped"] = int(result.get("skipped", 0)) + 1
+
+    # (a) Import manually-written ## Queued entries.
+    try:
+        queued_cbs = list(parsed.get("queued", []) or [])
+    except Exception:
+        queued_cbs = []
+    for cb in queued_cbs:
+        try:
+            if not isinstance(cb, dict):
+                _note_skip()
+                continue
+            tags = cb.get("tags", {})
+            if not isinstance(tags, dict):
+                _note_skip()
+                continue
+            bq_id = str(tags.get("id") or "")
+            if not bq_id or not ID_RE.match(bq_id):
+                _note_skip()
+                continue
+            title = str(cb.get("title") or "").strip()
+            if not title:
+                _note_skip()
+                continue
+            priority = str(tags.get("priority", "P1"))
+            if priority not in PRIORITIES:
+                _note_skip()
+                continue
+            affinity = str(tags.get("host", "any"))
+            if affinity != "any" and affinity not in _rq.REMOTE_HOSTS:
+                _note_skip()
+                continue
+            cmd = resolve_job_cmd({"cmd": tags.get("cmd"),
+                                   "preset": tags.get("preset")})
+            if not cmd or not cmd.strip():
+                _note_skip()  # unknown preset / empty command: fail closed
+                continue
+            try:
+                timeout_s = int(parse_duration_s(
+                    str(tags.get("timeout", "3600s"))))
+            except QueueError:
+                _note_skip()
+                continue
+            if timeout_s <= 0 or timeout_s > min(
+                    MAX_TIMEOUT_S, _rq.MAX_TIMEOUT_S):
+                _note_skip()
+                continue
+            if bq_id in ids or bq_id in bq_ids or title in labels:
+                _note_skip()
+                continue
+            rule = tags.get("rule")
+            spec = {
+                "kind": "imported",
+                "bq_id": bq_id,
+                "label": title,
+                "cmd": cmd,
+                "host_affinity": affinity,
+                "priority": priority,
+                "timeout_s": timeout_s,
+            }
+            if isinstance(rule, str) and rule in STANDING_RULES:
+                if rule in rules_live:
+                    _note_skip()
+                    continue
+                spec["rule"] = rule
+            specs.append(spec)
+            ids.add(bq_id)
+            bq_ids.add(bq_id)
+            labels.add(title)
+            if "rule" in spec:
+                rules_live.add(str(spec["rule"]))
+        except Exception:
+            _note_skip()
+            continue
+
+    # (b) Evaluate standing rules for idle hosts with no eligible queued job.
+    try:
+        local_load: float | None = os.getloadavg()[0]
+    except (OSError, AttributeError):
+        local_load = None
+    for entry in entries:
+        try:
+            host = entry.get("host")
+            if host not in BUILD_HOSTS or entry.get("state") != "idle":
+                continue
+            if host not in _rq.REMOTE_HOSTS:
+                continue
+            if host in busy:
+                continue  # never double-book an already-assigned host
+            raw_load = entry.get("loadavg")
+            try:
+                lavg = (float(raw_load) if raw_load is not None
+                        else local_load)
+            except (TypeError, ValueError):
+                lavg = local_load
+            if (host == "aarch64-darwin-1.lan" and lavg is not None
+                    and lavg >= _DARWIN1_LOAD_GUARD):
+                continue
+            try:
+                live_jobs = rq_state.get("jobs", [])
+                eligible = any(
+                    isinstance(j, dict) and j.get("status") == "queued"
+                    and j.get("host_affinity") in (host, "any")
+                    for j in live_jobs)
+            except Exception:
+                eligible = False
+            if eligible:
+                continue  # explicit intake already covers this host
+            try:
+                pick = pick_next_for_host(
+                    host, loadavg=lavg, queue_path=queue_md_path,
+                    runtime_path=runtime_path, repo_root=repo_dir,
+                    persist=False)
+            except Exception:
+                continue
+            if not isinstance(pick, dict) or "rule" not in pick:
+                continue  # explicit-only pick or nothing applicable
+            rule = str(pick.get("rule") or "")
+            if not rule or rule in rules_live:
+                _note_skip()
+                continue
+            title = str(pick.get("title") or "").strip()
+            if not title or title in labels:
+                _note_skip()
+                continue
+            cmd = resolve_job_cmd(pick)
+            if not cmd or not cmd.strip():
+                _note_skip()
+                continue
+            priority = str(pick.get("priority", "P1"))
+            if priority not in PRIORITIES:
+                priority = "P1"
+            affinity = str(pick.get("host", "any"))
+            if affinity != "any" and affinity not in _rq.REMOTE_HOSTS:
+                affinity = "any"
+            try:
+                timeout_s = int(pick.get("timeout_s") or 3600)
+            except (TypeError, ValueError):
+                timeout_s = 3600
+            if timeout_s <= 0 or timeout_s > _rq.MAX_TIMEOUT_S:
+                _note_skip()
+                continue
+            specs.append({
+                "kind": "standing",
+                "bq_id": f"auto-{rule}",
+                "label": title,
+                "cmd": cmd,
+                "host_affinity": affinity,
+                "priority": priority,
+                "timeout_s": timeout_s,
+                "rule": rule,
+            })
+            labels.add(title)
+            rules_live.add(rule)
+            bq_ids.add(f"auto-{rule}")
+        except Exception:
+            continue
+
+    if not specs:
+        return result
+    # Single locked read-modify-write so concurrent ticks never fork ids.
+    try:
+        with open(rq_path, "a+", encoding="utf-8") as fh:
+            try:
+                _fcntl_flock(fh, True)
+            except OSError:
+                result["error"] = "cannot lock remote state file"
+                return {"imported": [], "standing": [],
+                        "skipped": result.get("skipped", 0),
+                        "error": result.get("error")}
+            try:
+                fh.seek(0)
+                raw = fh.read()
+                try:
+                    fresh = (json.loads(raw) if raw.strip()
+                             else {"schema_version": 1, "jobs": []})
+                except ValueError:
+                    result["error"] = (
+                        f"state file {rq_path} holds corrupt JSON; "
+                        "refusing to append")
+                    return {"imported": [], "standing": [],
+                            "skipped": result.get("skipped", 0),
+                            "error": result.get("error")}
+                if not isinstance(fresh, dict) or \
+                        not isinstance(fresh.get("jobs"), list):
+                    result["error"] = (
+                        f"state file {rq_path} has an unknown schema; "
+                        "refusing to append")
+                    return {"imported": [], "standing": [],
+                            "skipped": result.get("skipped", 0),
+                            "error": result.get("error")}
+                f_ids, f_bq, f_labels, f_rules, _ = _live_sets(
+                    fresh.get("jobs", []))
+                now = time.time()
+                for spec in specs:
+                    if (spec["bq_id"] in f_ids or spec["bq_id"] in f_bq
+                            or spec["label"] in f_labels):
+                        _note_skip()
+                        continue
+                    if ("rule" in spec and spec["kind"] == "standing"
+                            and spec["rule"] in f_rules):
+                        _note_skip()
+                        continue
+                    problem = _rq._validate_enqueue(
+                        spec["label"], spec["cmd"],
+                        spec["host_affinity"], spec["priority"],
+                        float(spec["timeout_s"]))
+                    if problem is not None:
+                        _note_skip()
+                        continue
+                    job = {
+                        "id": _rq._next_id(fresh["jobs"]),
+                        "label": spec["label"],
+                        "cmd": spec["cmd"],
+                        "host_affinity": spec["host_affinity"],
+                        "priority": spec["priority"],
+                        "status": "queued",
+                        "assigned_host": None,
+                        "remote_log": None,
+                        "enqueued_at": now,
+                        "started_at": None,
+                        "finished_at": None,
+                        "rc": None,
+                        "timeout_s": int(spec["timeout_s"]),
+                        "bq_id": spec["bq_id"],
+                    }
+                    if "rule" in spec:
+                        job["rule"] = spec["rule"]
+                    fresh["jobs"].append(job)
+                    f_ids.add(str(job["id"]))
+                    f_bq.add(str(spec["bq_id"]))
+                    f_labels.add(str(spec["label"]))
+                    if "rule" in spec:
+                        f_rules.add(str(spec["rule"]))
+                    result[spec["kind"]].append(job["id"])
+                _rq._prune_completed(fresh)
+                fresh["schema_version"] = _rq.SCHEMA_VERSION
+                fresh["updated_at"] = time.time()
+                fh.seek(0)
+                fh.truncate(0)
+                fh.write(json.dumps(fresh, indent=2, sort_keys=True) + "\n")
+                fh.flush()
+                os.fsync(fh.fileno())
+            finally:
+                _fcntl_flock(fh, False)
+    except OSError:
+        return {"imported": [], "standing": [],
+                "skipped": result.get("skipped", 0),
+                "error": f"cannot write remote state file {rq_path}"}
+    return result
+
+
+def _fcntl_flock(fh, exclusive: bool) -> None:
+    """``fcntl.flock`` helper (split out for testability)."""
+    fcntl.flock(fh, fcntl.LOCK_EX if exclusive else fcntl.LOCK_UN)
+
+
 def _parse_done_rc(tail: str, job_id: str) -> int | None:
     """Parse the ``REMOTE_QUEUE_DONE`` trailer rc for *job_id* (None if absent)."""
     for line in tail.splitlines():
