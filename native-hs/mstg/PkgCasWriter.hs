@@ -938,6 +938,17 @@ buildCodeSec unit base
               else Right ()
         )
         (concatMap (\(a, b, c3) -> [a, b, c3]) placed)
+      -- 'putI32le' emits the low 32 bits silently: refuse an
+      -- out-of-range addend here instead of wrapping the wire word.
+      -- See Note [PkgCas I32 Codec Range and Align Overflow] in
+      -- PkgCasFormat.
+      mapM_
+        ( \r ->
+            if relAddend r < -0x80000000 || relAddend r > 0x7FFFFFFF
+              then Left (pkgCasCorrupt "build" 0 0 "reloc addend exceeds 32 bits")
+              else Right ()
+        )
+        (concatMap codeRelocs codes)
       let entries =
             mconcat
               [ BB.byteString (codeMstg c)

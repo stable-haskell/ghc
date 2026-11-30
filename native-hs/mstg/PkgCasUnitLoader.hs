@@ -346,6 +346,11 @@ memUpto n
 -- | Parse the raw TOC into range-checked rows.
 parseMemToc :: B.ByteString -> Word64 -> Word64 -> Word64 -> Either PkgCasError [MemToc]
 parseMemToc tocRaw sc total tocEnd = do
+  -- Defense in depth: callers bound @sc@ to 4..11, but an unbounded @sc@
+  -- here would materialize a huge index list before any range check runs.
+  if sc > maxSectionCount
+    then Left (pkgCasCorrupt "mem-toc" 0 0 "sectionCount exceeds bound")
+    else Right ()
   entries <- mapM parseOne (take (fromIntegral sc) [0 ..])
   mapM_ checkEntry entries
   checkOverlap (sortBy (comparing mtOff) entries)
@@ -529,13 +534,25 @@ parseMemStr bytes tocs selfH = do
     else Right ()
   let strCount64 = fromIntegral strCount32 :: Word64
       descBase = 20 + arenaLen
+  -- A corrupt @arenaLen@ near @maxBound@ wraps @descBase@ to a small
+  -- value; every later read is still range-checked, but refuse the wrap
+  -- here with attribution instead of misparsing downstream.
+  if descBase < 20
+    then Left (pkgCasCorrupt "mem-STR" 20 arenaLen "descriptor base wraps")
+    else Right ()
   arena <- memSlice body 20 arenaLen
   descPairs <- mapM (parseDesc body arena arenaLen descBase) (memUpto strCount32)
   let strs = Map.fromList (zip (memUpto strCount32) descPairs)
       strIndex = Map.fromList [(bs, i) | (i, bs) <- zip (memUpto strCount32) descPairs]
       modBase = descBase + strCount64 * 24
+  if modBase < descBase
+    then Left (pkgCasCorrupt "mem-STR" descBase modBase "module base wraps")
+    else Right ()
   mods <- mapM (parseMod body strs strCount64 modBase) (memUpto modCount32)
   let availBase = modBase + fromIntegral modCount32 * 20
+  if availBase < modBase
+    then Left (pkgCasCorrupt "mem-STR" modBase availBase "re-export base wraps")
+    else Right ()
   targets <- mapM (parseAvail body strCount64 availBase) (memUpto availCount32)
   let depHs = dedupSorted (sortBy compare [h | h <- targets, h /= selfH])
       modPairs = [(p, n) | (p, n, _, _) <- mods]

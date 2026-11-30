@@ -91,6 +91,7 @@ module PkgCasFormat
   , checkRange
   , checkAligned
   , alignUp64
+  , alignUp64Checked
   , listAt
     -- * Little-endian codec
   , putU16le
@@ -339,6 +340,29 @@ checkAligned section off align len
 alignUp64 :: Word64 -> Word64
 alignUp64 n = ((n + 63) `div` 64) * 64
 
+-- Note [PkgCas I32 Codec Range and Align Overflow]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- 'putI32le' emits the low 32 bits of an 'Int'; values outside the signed
+-- 32-bit range would wrap, so every writer call site range-checks its
+-- input and fails closed before emitting (see the @relAddend@ guard in
+-- 'PkgCasWriter.buildCodeSec'). 'getI32le' sign-extends the wire word:
+-- a naive @fromIntegral w32 -> Int@ zero-extends on 64-bit targets and
+-- turns @0xFFFFFFFF@ into @4294967295@ instead of @-1@, so the decoder
+-- subtracts @2^32@ above @0x7FFFFFFF@. Codec offsets convert @Word64@
+-- to 'Int' only after 'checkRange' pins @off + len@ inside the resident
+-- buffer, whose length fits 'maxBound :: Int', so the conversion is
+-- exact. 'alignUp64' wraps near @maxBound@, so untrusted sizes must go
+-- through 'alignUp64Checked', which fails closed instead of wrapping.
+--
+-- | Overflow-checked 64 B round-up for untrusted sizes: fails closed
+-- instead of wrapping near @maxBound@.
+-- See Note [PkgCas I32 Codec Range and Align Overflow].
+alignUp64Checked :: String -> Word64 -> Either PkgCasError Word64
+alignUp64Checked section n
+  | n > maxBound - 63 =
+      Left (pkgCasCorrupt section n 63 "size rounds past 64-bit range")
+  | otherwise = Right (alignUp64 n)
+
 -- | Total list indexing for (INV-QUAL-004): 'Nothing' on negative or
 -- out-of-range offsets, so no partial indexing operator remains here.
 listAt :: [a] -> Int -> Maybe a
@@ -369,6 +393,10 @@ putU64le w =
   putU32le (fromIntegral w)
     <> putU32le (fromIntegral (w `shiftR` 32))
 
+-- | Emit the low 32 bits of an 'Int' as a signed little-endian word.
+-- The caller must range-check to @[-2^31, 2^31-1]@ first: out-of-range
+-- inputs would wrap silently.
+-- See Note [PkgCas I32 Codec Range and Align Overflow].
 putI32le :: Int -> BB.Builder
 putI32le i = putU32le (fromIntegral i)
 
@@ -401,7 +429,10 @@ getU64le bs off = do
 getI32le :: B.ByteString -> Word64 -> Either PkgCasError Int
 getI32le bs off = do
   w <- getU32le bs off
-  return (fromIntegral w)
+  -- Sign-extend: 'fromIntegral' alone would zero-extend on 64-bit
+  -- targets and decode @0xFFFFFFFF@ as @4294967295@ instead of @-1@.
+  -- See Note [PkgCas I32 Codec Range and Align Overflow].
+  return (if w < 0x80000000 then fromIntegral w else fromIntegral w - 0x100000000)
 
 -- ------------------------------------------------------------ UTF-8
 
