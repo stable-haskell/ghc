@@ -17,7 +17,7 @@ app coverage match, and the pinned-store manifest shape.
   repointing cardano ``blst`` at stock nixpkgs evaluated ``true`` before
   the ``cardanoTripleOk`` fix (fail-open) and ``false`` after; the
   manifest app keys match the nine wave apps built by
-  ``scripts/run_flagship_real_builds.py`` (``PINNED_VERSIONS`` minus the
+  ``scripts/run_flagship_real_builds.py`` (``PINNED`` minus the
   ``happy-lib`` helper library): ``alex``, ``happy``, ``hscolour``,
   ``ShellCheck``, ``cabal-install``, ``pandoc``, ``ghcup``,
   ``simplex-chat``, ``cardano-node``.  (``hlint``/``crypton`` are not
@@ -44,7 +44,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[2]
 MODULE = ROOT / "nix" / "flagship-native-deps.nix"
 
-#: The nine wave-1/2 flagship apps (mirrors ``PINNED_VERSIONS`` in
+#: The nine wave-1/2 flagship apps (mirrors ``PINNED`` in
 #: ``scripts/run_flagship_real_builds.py``; ``happy-lib`` is a library
 #: dep of ``happy``, not an app).  Hardcoded (not imported) to stay
 #: hermetic and disjoint from the lane editing that script.
