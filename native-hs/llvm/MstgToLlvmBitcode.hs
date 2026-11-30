@@ -1537,9 +1537,22 @@ tailKindFor sig tk
 -- 'TyFun' and refuses loudly on any drift; otherwise (locally
 -- outlined codes) it uses the call-site signature and the
 -- 'canonicalizeModule' post-pass pins it to the definition.
+-- Spilling shapes demote the marker via 'tailKindFor' (a @tail@ or
+-- @musttail@ jump would hand the callee a frame under which the
+-- caller-allocated overflow struct dangles); callers that guarantee
+-- no caller-stack address crosses (heap-allocated overflow or a
+-- reused incoming slot) use 'directCallKeep' instead.
 directCall :: TailKind -> Ctx -> String -> Sig -> [LlvmValue] -> M LlvmValue
-directCall tk ctx name sig argVals = do
-  let tk' = tailKindFor sig tk
+directCall tk ctx name sig argVals =
+  directCallKeep (tailKindFor sig tk) ctx name sig argVals
+
+-- | Direct call that keeps the requested 'TailKind' verbatim (see
+-- Note [Apply Trampoline Tail Calls]): the caller guarantees no
+-- caller-stack address crosses the jump, so the marker survives even
+-- for spilling shapes. The whole-module prototype assertion still
+-- applies unchanged.
+directCallKeep :: TailKind -> Ctx -> String -> Sig -> [LlvmValue] -> M LlvmValue
+directCallKeep tk ctx name sig argVals = do
   (funTy, cc) <- case Map.lookup name (ctxProtos ctx) of
     Just proto -> do
       let wantTy = protoFuncType proto
@@ -1557,9 +1570,9 @@ directCall tk ctx name sig argVals = do
     Nothing -> pure (TyFun (sigRet sig) (sigParams sig) False, CCFast)
   if sigRet sig == TyVoid
     then do
-      _ <- emit (ICall tk' cc funTy (ValGlobal name) argVals [])
+      _ <- emit (ICall tk cc funTy (ValGlobal name) argVals [])
       pure (ValConstTy TyPtr ConstNull)
-    else emitV (ICall tk' cc funTy (ValGlobal name) argVals [])
+    else emitV (ICall tk cc funTy (ValGlobal name) argVals [])
 
 -- | Call a callee known by signature, coercing actuals to parameters.
 -- A leading '%cap' is forwarded (or rooted at 'capGlobalName'), and
@@ -1578,6 +1591,62 @@ callWith
   -> [(LlvmValue, LlvmType)]
   -> M (LlvmValue, LlvmType)
 callWith tk ctx name sig actuals = do
+  (capVs, keptVals, overflowVals) <- prepareCallActuals name sig actuals
+  overflowPtr <- case sigOverflow sig of
+    [] -> pure []
+    _ -> (: []) <$> buildOverflowStruct sig overflowVals
+  val <- directCall tk ctx name sig (capVs ++ keptVals ++ overflowPtr)
+  pure (val, sigRet sig)
+
+-- Note [Apply Trampoline Tail Calls]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- A generic-apply trampoline ('emitApplyTramp', see Note [First-Class
+-- Function Values]) unpacks one candidate's captures from the heap
+-- object and direct-calls its code with the site actuals. Its inner
+-- call is always in tail position (the result is returned directly),
+-- so a closure-dispatched worker loop must cross it without consuming
+-- a native frame per dispatched iteration ('INV-STACK-001',
+-- 'INV-STACK-004'): the stack-allocated overflow struct plus a demoted
+-- plain call grows the native stack by one frame on every lap (observed
+-- live as a native-stack segfault at canonical size), while the
+-- heap-allocated overflow struct plus the preserved @tail@ hint runs
+-- every lap frameless (cf. 'heapOverflowArgs' and the spilling tail
+-- shapes in 'lowerDirectTail').
+--
+-- The trampoline therefore never forwards the 'callWith' alloca: it
+-- coerces its actuals with 'prepareCallActuals' (shared with the
+-- value-position path, so both pack identically), materializes any
+-- packed overflow lanes with 'heapOverflowArgs' (one libc-'malloc'
+-- cell, sized at 8 bytes per lane, which always covers the backend's
+-- scalar lanes; heap memory outlives the frame-reusing jump, so no
+-- caller-stack address crosses it), and crosses with 'directCallKeep',
+-- which keeps the requested @tail@ marker instead of demoting it
+-- (compare 'directCall', which demotes spilling shapes via
+-- 'tailKindFor'). Register-only callees cross with no allocation at
+-- all. The crossing rule mirrors the 'lowerDirectTail' spilling table
+-- (same-layout slot reuse, heap cell, @musttail@ only under positional
+-- agreement, @tail@ hint otherwise), so trampolines and direct tail
+-- calls verify identically under @opt -passes=verify@: the LLVM
+-- verifier's @musttail@ prototype rule is never violated and no
+-- @musttail@ ABI rule is ever bent. The whole shape is 100% general:
+-- no benchmark, symbol, or constant is special-cased anywhere on this
+-- path (see 'INV-QUAL-006').
+-- See Note [Apply Trampoline Tail Calls] at 'prepareCallActuals',
+-- 'directCallKeep', 'callWithHeap' and 'emitApplyTramp'.
+
+-- | Coerce call-site actuals against a callee signature and split them
+-- into capability, register-lane and overflow-lane actuals (see Note
+-- [Apply Trampoline Tail Calls]). Shared by the value-position
+-- 'callWith' path (caller-allocated struct) and the trampoline
+-- 'callWithHeap' path (heap-allocated struct), so both pack
+-- identically: captures plus explicit arguments line up against
+-- @sigUserRegs sig ++ sigOverflow sig@ in declaration order.
+prepareCallActuals
+  :: String
+  -> Sig
+  -> [(LlvmValue, LlvmType)]
+  -> M ([LlvmValue], [LlvmValue], [LlvmValue])
+prepareCallActuals name sig actuals = do
   let full = sigUserRegs sig ++ sigOverflow sig
   if length actuals /= length full
     then
@@ -1591,13 +1660,31 @@ callWith tk ctx name sig actuals = do
       let nKept = length (sigUserRegs sig)
           (keptVals, overflowVals) = splitAt nKept coerced
       capVals <- if sigCap sig then (: []) <$> capActual else pure []
-      overflowPtr <- case sigOverflow sig of
-        [] -> pure []
-        _ -> (: []) <$> buildOverflowStruct sig overflowVals
-      val <- directCall tk ctx name sig (capVals ++ keptVals ++ overflowPtr)
-      pure (val, sigRet sig)
+      pure (capVals, keptVals, overflowVals)
   where
     coerceTo' (v, t) want = coerceTo (v, t) want
+
+-- | Call a callee known by signature with heap-allocated packed
+-- overflow (see Note [Apply Trampoline Tail Calls]): like 'callWith',
+-- but overflow lanes travel in a 'heapOverflowArgs' cell and the jump
+-- keeps its 'TailKind' via 'directCallKeep', so a tail-position cross
+-- never forwards a caller-stack address and never consumes a native
+-- frame per call. Used by 'emitApplyTramp'; value-position calls keep
+-- the 'callWith' alloca.
+callWithHeap
+  :: TailKind
+  -> Ctx
+  -> String
+  -> Sig
+  -> [(LlvmValue, LlvmType)]
+  -> M (LlvmValue, LlvmType)
+callWithHeap tk ctx name sig actuals = do
+  (capVs, keptVals, overflowVals) <- prepareCallActuals name sig actuals
+  overflowPtr <- case sigOverflow sig of
+    [] -> pure []
+    _ -> (: []) <$> heapOverflowArgs sig overflowVals
+  val <- directCallKeep tk ctx name sig (capVs ++ keptVals ++ overflowPtr)
+  pure (val, sigRet sig)
 
 -- | Materialize packed overflow arguments into a caller-allocated
 -- struct: @insertvalue@ chain on @undef@, one @alloca@, one store.
@@ -2109,7 +2196,8 @@ lowerAppPlain tk ctx callee args = do
 -- ('emitApplyTramp', emitted lazily via 'ensureHelper') that
 -- unpacks that function's captures from the object and direct-calls
 -- its code with the site actuals (capability forwarded, overflow
--- packed by 'callWith'), then joins the arms in a phi. The default
+-- heap-packed by 'callWithHeap', see Note [Apply Trampoline Tail
+-- Calls]), then joins the arms in a phi. The default
 -- arm traps: a code pointer matching no known function cannot arise
 -- from materialization.
 --
@@ -2410,8 +2498,11 @@ emitApplyCall tk cs obj coerced = do
 -- | Emit one candidate's apply trampoline: unpack its captures from
 -- the object and direct-call its code (see Note [First-Class
 -- Function Values]). The inner call is always in tail position (its
--- result is returned directly), so it carries 'TailCall' (see Note
--- [Tail-Call Fastcc Continuation Jumps]).
+-- result is returned directly), so it carries 'TailCall', and any
+-- packed overflow travels in a heap cell rather than the 'callWith'
+-- caller-stack alloca, so the jump stays frameless (see Note [Apply
+-- Trampoline Tail Calls] and Note [Tail-Call Fastcc Continuation
+-- Jumps]).
 emitApplyTramp :: Ctx -> ClosureSite -> M ()
 emitApplyTramp ctx cs = do
   let code = csCode cs
@@ -2439,7 +2530,7 @@ emitApplyTramp ctx cs = do
               pure (v, t)
             )
             (zip [0 :: Int ..] (csCapSlots cs))
-        (v, _) <- callWith TailCall ctx code sig (caps ++ zip explicitVals wantTys)
+        (v, _) <- callWithHeap TailCall ctx code sig (caps ++ zip explicitVals wantTys)
         _ <- emit (IRet (Just (retTy, v)))
         pure ()
       checkBlocks blocks
@@ -3969,23 +4060,60 @@ extractComponent sval sty idx = do
 -- miscompile.
 -- See Note [Solo Unboxed Scrutinees] at 'bindSoloPayload',
 -- 'lowerCaseVal' and 'lowerCaseTail'.
+-- Note [Erased State-Tuple Projection]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- A state-erased unboxed pair @(# s, x #)@ reaches the backend with the
+-- state token dropped upstream, so the single remaining payload IS the
+-- value (see Note [Unboxed Tuple Returns]): 'lowerCon' returns a
+-- single lifted payload directly and never heap-allocates that shape.
+-- The optimizer spells the fully erased pair as the single-field
+-- @MkSolo# [x]@ ('MUnboxedReturn' over a 'MMultiAlt 1' case), so the
+-- consumer side ('bindSoloPayload') must bind the single binder to the
+-- forced scrutinee itself, never to payload lane 0. Lane 0 is the
+-- token's null pointer lane here: projecting it binds word 2 of the
+-- bare record instead of the value (observed live: every Tier 1-3 cell
+-- segfaulted at startup in 'runBenchmark1' entry, on small inputs as
+-- well as canonical sizes, with and without the trampoline slice).
+-- Genuine @MkSolo#@ heap objects are different: they carry the
+-- unlifted @i64@ state token, so their single binder is never lifted
+-- and they keep the lane-0 projection below. The discriminator is
+-- therefore the spelling plus a single lifted binder, never the
+-- constructor name alone: @MkSolo#@ with one @lifted@ binder binds the
+-- scrutinee, anything else projects lane 0 as before.
+-- See Note [Erased State-Tuple Projection] at 'bindSoloPayload'.
 bindSoloPayload :: Ctx -> AstAltCon -> (LlvmValue, LlvmType) -> [AstBinder] -> M ()
 bindSoloPayload ctx con (sv, st) binders = case con of
   DataAlt ident -> case conLayoutOf ctx ident of
     Just (FieldReps _) ->
       lowerFail
         "MstgToLlvmBitcode: MultiAlt solo binds a lifted constructor"
-    _ -> go
-  _ -> go
+    _ -> go (Just ident)
+  _ -> go Nothing
   where
-    go = case (st, binders) of
+    go mIdent = case (st, binders) of
       (_, []) -> pure ()
-      (TyPtr, [b]) -> do
-        obj <- forceObj sv
-        bindFieldBinders obj 0 [b]
+      (TyPtr, [b])
+        | isErasedStatePair mIdent b -> do
+            -- State-erased solo pair (see Note [Erased State-Tuple
+            -- Projection]): the forced scrutinee IS the payload, so
+            -- bind it directly instead of projecting lane 0.
+            obj <- forceObj sv
+            bindBinder b (obj, TyPtr)
+        | otherwise -> do
+            obj <- forceObj sv
+            bindFieldBinders obj 0 [b]
       (_, [b]) -> bindBinder b (sv, st)
       _ ->
         lowerFail "MstgToLlvmBitcode: MultiAlt solo shape mismatch"
+    -- A fully state-erased @(# s, x #)@, spelled @MkSolo# [x]@ with a
+    -- single lifted binder (see Note [Erased State-Tuple
+    -- Projection]): the single lifted payload IS the value itself.
+    -- Genuine @MkSolo#@ heap objects carry the unlifted @i64@ state
+    -- token and keep the lane-0 projection above.
+    isErasedStatePair (Just ident) b =
+      identName ident == "MkSolo#"
+        && map repSpelling (binderReps b) == ["lifted"]
+    isErasedStatePair _ _ = False
 
 -- | Scrutinee lowering with an expected object type for unknown
 -- function applications (see Note [Expected-Type Higher-Order
@@ -4595,14 +4723,24 @@ lowerDirectTail ctx _self sig callee args = do
         && sigOverflow calleeSig == sigOverflow sig -> do
           -- Same overflow layout as the caller: store the next lanes
           -- into the caller's incoming @ptr %overflow@ slot
-          -- (ancestor-owned memory that outlives the jump) and cross
-          -- by @musttail@ (see Note [Tail-Call Fastcc Continuation
-          -- Jumps]). The slot is the caller's trailing register
-          -- parameter ('mkSig' packs exactly there).
+          -- (ancestor-owned memory that outlives the jump). The slot
+          -- is the caller's trailing register parameter ('mkSig'
+          -- packs exactly there). Crossing by @musttail@ additionally
+          -- demands positional agreement with the caller's parameters
+          -- (the verifier's @musttail@ prototype rule: a guaranteed
+          -- tail call needs identical parameter lists, and the rule
+          -- applies across functions, not just to self recursion), so
+          -- the jump keeps @musttail@ only under full agreement and
+          -- falls back to a @tail@ hint otherwise (see Note
+          -- [Tail-Call Fastcc Continuation Jumps]).
           (capVs, keptU, ovfU) <- tailCallActuals calleeSig freevals args
           let incoming = ValArg (length (sigParams sig) - 1)
           storeOverflowArgs calleeSig incoming ovfU
-          finishDirectTail TailMustTail calleeSig name
+          let tk =
+                if sigParams calleeSig == sigParams sig
+                  then TailMustTail
+                  else TailCall
+          finishDirectTail tk calleeSig name
             (capVs ++ keptU ++ [incoming])
     Just (name, calleeSig, freevals)
       | sigRet calleeSig == sigRet sig
