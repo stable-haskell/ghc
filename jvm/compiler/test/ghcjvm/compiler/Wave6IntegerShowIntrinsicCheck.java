@@ -446,6 +446,64 @@ public final class Wave6IntegerShowIntrinsicCheck {
   // fastPathFiresThroughRealEntryBlock and fastPathEndToEnd below, and the
   // runtime semantics are proved by BigNatBridgePerfCheck.
 
+  /**
+   * W16-4/W29B rationale: workers routed through
+   * {@code BigNatIntrinsic.emitIntegerWithISSpec} (every {@code ISSpec}
+   * member) or {@code emitFromWordSpec} ({@code integerFromWord#}) emit an
+   * inline IS-speculation prelude ahead of the shared slow call. The
+   * direct-emit shape therefore carries prelude loads on top of the
+   * slow-call extras: two IS {@code cons[]} loads per guarded lifted
+   * argument ({@code emitISCheck} unboxes {@code w0} only for evaluated
+   * {@code Con.W1} cells with the exact IS {@code Info}), one IS
+   * {@code cons[]} load per {@code boxIS} answer, and one
+   * {@code statics[]} load per boxed-answer store (both comparison
+   * branches are emitted, so both {@code emitStoreStatic} sites count).
+   * Membership is read reflectively from production
+   * ({@code ISSpec.of}); only the per-kind load numbers below are pinned,
+   * and an unknown kind fails loudly instead of passing silently.
+   */
+  private static String isSpecKind(String jstg) {
+    try {
+      Class<?> spec = Class.forName("ghcjvm.compiler.BigNatIntrinsic$ISSpec");
+      java.lang.reflect.Method of = spec.getDeclaredMethod("of", String.class);
+      of.setAccessible(true);
+      Object kind = of.invoke(null, (Object) jstg);
+      return kind == null ? null : ((Enum<?>) kind).name();
+    } catch (ReflectiveOperationException e) {
+      throw new IllegalStateException("w61: ISSpec reflection: " + e, e);
+    }
+  }
+
+  /**
+   * Prelude {@code (cons loads, statics loads, boxIS invokes)} for one
+   * direct emission: the IS-speculation prelude shape per {@code ISSpec}
+   * kind ({@code emitArithSpec} answers one {@code boxIS}; the
+   * two-result {@code QREM}/{@code DMOD} pair answers two;
+   * {@code emitCmpISpec} answers {@code f.w} with no call; the boxed and
+   * ordering comparisons answer shared statics with no call), plus the
+   * single-answer {@code emitFromWordSpec} prelude. Plain
+   * {@code emitLifted} workers carry no prelude.
+   */
+  private static long[] preludeLoads(String jstg, String rtsMethod) {
+    String kind = isSpecKind(jstg);
+    if (kind == null) {
+      if ("integerFromWord".equals(rtsMethod)) {
+        return new long[] {1, 0, 1};
+      }
+      return new long[] {0, 0, 0};
+    }
+    return switch (kind) {
+      case "ADD", "SUB", "MUL", "XOR", "AND", "OR", "MOD", "REM", "QUOT", "DIV" ->
+          new long[] {3, 0, 1};
+      case "QREM", "DMOD" -> new long[] {4, 0, 2};
+      case "NEG", "ABS" -> new long[] {2, 0, 1};
+      case "EQ_I", "NE_I", "LT_I", "LE_I", "GT_I", "GE_I" -> new long[] {2, 0, 0};
+      case "EQ_B", "NE_B", "LT_B", "LE_B", "GT_B", "GE_B" -> new long[] {2, 2, 0};
+      case "CMP_ORD" -> new long[] {2, 3, 0};
+      default -> null;
+    };
+  }
+
   private record DirectEmit(boolean fired, List<CodeElement> elements, Codegen cg, Doc doc) {}
 
   private static DirectEmit emitDirect(String unit, String module, String jstg, List<Rep> args,
@@ -624,6 +682,14 @@ public final class Wave6IntegerShowIntrinsicCheck {
           List<Rep> args = laneReps(paramLanes);
           List<Rep> res = laneReps(resLanes);
           Map<String, Constructor> cons = consForExtras(extraLanes);
+          // The IS-speculation prelude validates the IS constructor key
+          // explicitly, even for primop comparisons whose slow-call specs
+          // carry no extras: without IS in the synthetic doc those workers
+          // fail closed (previous "no fast path" drift). The union is
+          // idempotent for workers whose extras already include INT_INFOS.
+          if (isSpecKind(jstg) != null) {
+            cons = union(cons, intCons());
+          }
           if (res.size() == 2) {
             cons = union(cons, tupleCons());
           }
@@ -693,15 +759,38 @@ public final class Wave6IntegerShowIntrinsicCheck {
                 }
               }
             }
-            long wantCons = extraLanes.stream()
+            long slowCons = extraLanes.stream()
                 .filter(e -> !(e.equals("FALSE") || e.equals("TRUE") || e.equals("LT")
                     || e.equals("EQ") || e.equals("GT")))
                 .count();
-            long wantStatics = extraLanes.size() - wantCons;
+            long slowStatics = extraLanes.size() - slowCons;
+            // Total shape = slow-call extras + IS-speculation prelude (see
+            // preludeLoads): previous pins counted the slow call alone,
+            // hence the doubled "got=6 want=3" drift on every speculated
+            // worker and "got=3 want=2" on integerFromWord#.
+            long[] pre = preludeLoads(jstg, rtsMethod);
+            if (pre == null) {
+              check("w61: emit " + jstg + " prelude kind known", false,
+                  "unknown ISSpec kind for " + jstg);
+              continue;
+            }
+            long wantCons = slowCons + pre[0];
+            long wantStatics = slowStatics + pre[1];
             check("w61: emit " + jstg + " cons loads", consLoads == wantCons,
                 "got=" + consLoads + " want=" + wantCons);
             check("w61: emit " + jstg + " statics loads", staticsLoads == wantStatics,
                 "got=" + staticsLoads + " want=" + wantStatics);
+            long boxInvokes = 0;
+            for (CodeElement el : emit.elements()) {
+              if (el instanceof InvokeInstruction inv
+                  && inv.opcode() == Opcode.INVOKESTATIC
+                  && inv.owner().asInternalName().equals("ghcjvm/rts/BigNatOps")
+                  && inv.name().stringValue().equals("boxIS")) {
+                boxInvokes++;
+              }
+            }
+            check("w61: emit " + jstg + " prelude boxIS", boxInvokes == pre[2],
+                "boxIS=" + boxInvokes + " want=" + pre[2]);
             check("w61: emit " + jstg + " ifeq fallback", hasIfeq, "no ifeq");
             // Registration: every required key present, statics marked constructor.
             boolean registered = true;
@@ -811,23 +900,29 @@ public final class Wave6IntegerShowIntrinsicCheck {
   /**
    * Compiles and links a worker through the real {@code Codegen.entryBlock}
    * path (P2-5: the enclosing instance is passed explicitly) and asserts the
-   * fast path fires exactly once in the emitted class.
+   * expected number of {@code BigNatOps} fast-path invokes in the emitted
+   * class: plain {@code emitLifted} workers carry exactly one (the slow
+   * call), while IS-speculated workers carry two (the prelude {@code boxIS}
+   * plus the slow call) and the two-result pair prelude carries three (two
+   * {@code boxIS} plus the slow call).
    */
   private static Linked linkThroughEntry(String module, String jstg, List<Rep> args, List<Rep> res,
       Map<String, Constructor> cons,
-      java.util.function.Function<List<Binder>, Expr> fallback) throws Exception {
+      java.util.function.Function<List<Binder>, Expr> fallback, long wantInvokes)
+      throws Exception {
     Compiled cc = compileDoc(workerDoc(UNIT, module, jstg, args, res, cons, fallback));
     ClassModel cm = ClassFile.of().parse(cc.bytes());
-    check("w61: entry " + jstg + " emits one fast path through entryBlock",
-        countAnyBigNatInvoke(cm) == 1, "invokes=" + countAnyBigNatInvoke(cm));
+    check("w61: entry " + jstg + " emits fast path through entryBlock",
+        countAnyBigNatInvoke(cm) == wantInvokes, "invokes=" + countAnyBigNatInvoke(cm));
     return linkEntry(cc, module, jstg, args.size(), repNames(args), repNames(res));
   }
 
   private static void fastPathFiresThroughRealEntryBlock() {
     try {
+      // QUOT carries the IS prelude: boxIS plus the slow call is 2 invokes.
       Linked quot = linkThroughEntry(INT_MOD, "integerQuot",
           List.of(Rep.LIFTED, Rep.LIFTED), List.of(Rep.LIFTED),
-          intCons(), refFallback(1));
+          intCons(), refFallback(1), 2);
       Object num = conInteger(BigInteger.valueOf(12345));
       Object den = conInteger(BigInteger.ZERO);
       Fiber f = runWorker(quot, List.of(Rep.LIFTED, Rep.LIFTED), List.of(Rep.LIFTED),
@@ -837,7 +932,7 @@ public final class Wave6IntegerShowIntrinsicCheck {
       check("w61: quot-zero falls back", f.r[0] == den, "r0=" + f.r[0]);
       Linked subT = linkThroughEntry(NAT_MOD, "naturalSubThrow",
           List.of(Rep.LIFTED, Rep.LIFTED), List.of(Rep.LIFTED),
-          natCons(), refFallback(0));
+          natCons(), refFallback(0), 1);
       Object small = conNatural(BigInteger.valueOf(3));
       Object bigN = conNatural(BigInteger.valueOf(4));
       f = runWorker(subT, List.of(Rep.LIFTED, Rep.LIFTED), List.of(Rep.LIFTED),
@@ -845,7 +940,7 @@ public final class Wave6IntegerShowIntrinsicCheck {
       check("w61: nsubthrow-under falls back", f.r[0] == small, "r0=" + f.r[0]);
       Linked toStr = linkThroughEntry(SHOW_MOD, "$fShowInteger_integerToString'",
           List.of(Rep.LIFTED, Rep.LIFTED), List.of(Rep.LIFTED),
-          showCons(), refFallback(1));
+          showCons(), refFallback(1), 1);
       Object neg = conInteger(BigInteger.valueOf(-42));
       // An INDIRECTION tail: entering it runs no user code, and the fallback
       // answers it untouched. (Strict never-forced proofs for the fast path
@@ -860,7 +955,7 @@ public final class Wave6IntegerShowIntrinsicCheck {
       check("w61: tostr-negative falls back", f.r[0] == seven, "r0=" + f.r[0]);
       Linked qr = linkThroughEntry(NAT_MOD, "naturalQuotRem#",
           List.of(Rep.LIFTED, Rep.LIFTED), List.of(Rep.LIFTED, Rep.LIFTED),
-          union(natCons(), tupleCons()), pairFallback());
+          union(natCons(), tupleCons()), pairFallback(), 1);
       Object some = conNatural(BigInteger.valueOf(99));
       Object zero = conNatural(BigInteger.ZERO);
       f = runWorker(qr, List.of(Rep.LIFTED, Rep.LIFTED), List.of(Rep.LIFTED, Rep.LIFTED),
@@ -868,9 +963,10 @@ public final class Wave6IntegerShowIntrinsicCheck {
       check("w61: nquotrem-zero falls back", f.r[0] == some && f.r[1] == zero,
           "r0=" + f.r[0] + " r1=" + f.r[1]);
       // A valid arithmetic input answers through the fast path itself.
+      // ADD carries the IS prelude: boxIS plus the slow call is 2 invokes.
       Linked add = linkThroughEntry(INT_MOD, "integerAdd",
           List.of(Rep.LIFTED, Rep.LIFTED), List.of(Rep.LIFTED),
-          intCons(), refFallback(0));
+          intCons(), refFallback(0), 2);
       f = runWorker(add, List.of(Rep.LIFTED, Rep.LIFTED), List.of(Rep.LIFTED),
           new Object[] {conInteger(BigInteger.valueOf(40)), conInteger(BigInteger.valueOf(2))},
           new long[0]);
@@ -916,9 +1012,10 @@ public final class Wave6IntegerShowIntrinsicCheck {
     try {
       // integerFromWord#: the emitted 2-Info descriptor links (P2-3) and the
       // unsigned word packs canonically (IS below 2^63, IP above).
+      // integerFromWord# carries its own boxIS prelude: 2 invokes.
       Linked fromWord = linkThroughEntry(INT_MOD, "integerFromWord#",
           List.of(Rep.WORD), List.of(Rep.LIFTED), intCons(),
-          fallbackFor(INT_MOD, List.of(Rep.WORD), List.of(Rep.LIFTED), intCons()));
+          fallbackFor(INT_MOD, List.of(Rep.WORD), List.of(Rep.LIFTED), intCons()), 2);
       Fiber f = runWorker(fromWord, List.of(Rep.WORD), List.of(Rep.LIFTED),
           new Object[0], new long[] {5L});
       Con small = BigNatOps.unwrapEvaluatedCon(f.r[0]);
@@ -935,7 +1032,7 @@ public final class Wave6IntegerShowIntrinsicCheck {
       Linked cmp = linkThroughEntry(BIGNAT_MOD, "bigNatCompare",
           List.of(Rep.UNLIFTED, Rep.UNLIFTED), List.of(Rep.LIFTED), ordCons(),
           fallbackFor(BIGNAT_MOD, List.of(Rep.UNLIFTED, Rep.UNLIFTED), List.of(Rep.LIFTED),
-              ordCons()));
+              ordCons()), 1);
       ByteArray five = bn(BigInteger.valueOf(5));
       ByteArray seven = bn(BigInteger.valueOf(7));
       Object lt = runWorker(cmp, List.of(Rep.UNLIFTED, Rep.UNLIFTED), List.of(Rep.LIFTED),
@@ -953,7 +1050,7 @@ public final class Wave6IntegerShowIntrinsicCheck {
       Linked cmpW = linkThroughEntry(BIGNAT_MOD, "bigNatCompareWord#",
           List.of(Rep.UNLIFTED, Rep.WORD), List.of(Rep.LIFTED), ordCons(),
           fallbackFor(BIGNAT_MOD, List.of(Rep.UNLIFTED, Rep.WORD), List.of(Rep.LIFTED),
-              ordCons()));
+              ordCons()), 1);
       ByteArray empty = bn(BigInteger.ZERO);
       ByteArray one = bn(BigInteger.ONE);
       List<Rep> cmpWArgs = List.of(Rep.UNLIFTED, Rep.WORD);
@@ -973,7 +1070,7 @@ public final class Wave6IntegerShowIntrinsicCheck {
       // naturalAdd over a multi-limb magnitude answers NB through the fast path.
       Linked nadd = linkThroughEntry(NAT_MOD, "naturalAdd",
           List.of(Rep.LIFTED, Rep.LIFTED), List.of(Rep.LIFTED),
-          natCons(), refFallback(0));
+          natCons(), refFallback(0), 1);
       f = runWorker(nadd, List.of(Rep.LIFTED, Rep.LIFTED), List.of(Rep.LIFTED),
           new Object[] {conNatural(BigInteger.ONE.shiftLeft(70)),
               conNatural(BigInteger.valueOf(5))},
@@ -986,14 +1083,14 @@ public final class Wave6IntegerShowIntrinsicCheck {
       // Show workers prepend digits onto the tail through the fast path.
       Linked toStr = linkThroughEntry(SHOW_MOD, "$fShowInteger_integerToString'",
           List.of(Rep.LIFTED, Rep.LIFTED), List.of(Rep.LIFTED),
-          showCons(), refFallback(1));
+          showCons(), refFallback(1), 1);
       Thunk tail = unevaluatedThunk();
       f = runWorker(toStr, List.of(Rep.LIFTED, Rep.LIFTED), List.of(Rep.LIFTED),
           new Object[] {conInteger(BigInteger.valueOf(42)), tail}, new long[0]);
       check("w61: e2e tostr renders 42", readEmittedChars(f.r[0], tail).equals("42"), "");
       Linked shows = linkThroughEntry(SHOW_MOD, "$w$cshowsPrec2",
           List.of(Rep.INT, Rep.LIFTED, Rep.LIFTED), List.of(Rep.LIFTED),
-          showCons(), refFallback(2));
+          showCons(), refFallback(2), 1);
       Thunk tail2 = unevaluatedThunk();
       f = runWorker(shows, List.of(Rep.INT, Rep.LIFTED, Rep.LIFTED), List.of(Rep.LIFTED),
           new Object[] {conInteger(BigInteger.valueOf(-42)), tail2}, new long[] {7L});
@@ -1362,7 +1459,13 @@ public final class Wave6IntegerShowIntrinsicCheck {
         new C("nat-wrong-module", UNIT, INT_MOD, "naturalAdd",
             List.of(Rep.LIFTED, Rep.LIFTED), List.of(Rep.LIFTED), natCons(), refFallback(0)),
         new C("shiftl-unlifted-size", UNIT, INT_MOD, "integerShiftL#",
-            List.of(Rep.LIFTED, Rep.UNLIFTED), List.of(Rep.LIFTED), intCons(), refFallback(0)));
+            List.of(Rep.LIFTED, Rep.UNLIFTED), List.of(Rep.LIFTED), intCons(), refFallback(0)),
+        // Regression pin for the removed dead INT_OPS "integerFromInt"
+        // entry: the pinned frontend binds the boxed wrapper as
+        // [lifted]->[lifted] (casing on I#), so no [int]-lane intrinsic
+        // may claim it. The wrapper must refuse and run its STG body.
+        new C("boxed-fromint-lifted-lane", UNIT, INT_MOD, "integerFromInt",
+            List.of(Rep.LIFTED), List.of(Rep.LIFTED), intCons(), refFallback(0)));
     for (C c : cases) {
       try {
         DirectEmit emit = emitDirect(c.unit(), c.module(), c.jstg(), c.args(), c.res(),

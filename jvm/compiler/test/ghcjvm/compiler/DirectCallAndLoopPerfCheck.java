@@ -34,6 +34,7 @@ import ghcjvm.rts.Info;
 import ghcjvm.rts.Json;
 import ghcjvm.rts.Linker;
 import ghcjvm.rts.Pap;
+import ghcjvm.rts.RtsSwitchPoints;
 import ghcjvm.rts.Scheduler;
 import ghcjvm.rts.Stop;
 import java.lang.classfile.ClassFile;
@@ -41,15 +42,19 @@ import java.lang.classfile.ClassModel;
 import java.lang.classfile.CodeElement;
 import java.lang.classfile.CodeModel;
 import java.lang.classfile.Instruction;
+import java.lang.classfile.Label;
 import java.lang.classfile.MethodModel;
 import java.lang.classfile.Opcode;
+import java.lang.classfile.instruction.BranchInstruction;
 import java.lang.classfile.instruction.FieldInstruction;
 import java.lang.classfile.instruction.InvokeDynamicInstruction;
 import java.lang.classfile.instruction.InvokeInstruction;
 import java.util.ArrayList;
+import java.util.IdentityHashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 
 /**
  * WT-2 compiler performance: intra-method tail-loop and join-point lowering.
@@ -245,25 +250,99 @@ public final class DirectCallAndLoopPerfCheck {
     return n;
   }
 
-  private static List<MethodModel> blockMethods(ClassModel cm) {
-    List<String> names = new ArrayList<>();
-    for (MethodModel m : cm.methods()) {
-      names.add(m.methodName().stringValue());
-    }
-    List<MethodModel> out = new ArrayList<>();
-    for (MethodModel m : cm.methods()) {
-      String name = m.methodName().stringValue();
-      if (name.length() > 1 && name.charAt(0) == 'b' && Character.isDigit(name.charAt(1))) {
-        // W11-1 split: a b<N> with a b<N>$direct twin is a thin
-        // register-reading wrapper; the logical block is the body method,
-        // so the wrapper is excluded from block counts and shape scans.
-        if (!name.contains("$") && names.contains(name + "$direct")) {
-          continue;
-        }
-        out.add(m);
+  /**
+   * Per-block worker suffixes the emitter may add to a logical block's
+   * method family. Disassembly evidence (loop/mutual/localrec docs):
+   * {@code bN} is the thin register-reading wrapper (W11-1), {@code
+   * bN$direct} the full body, {@code bN$sdirect} a 6-10-instruction
+   * fuel-free static forwarder (Wave 22B), and {@code $pure}/{@code
+   * $pureRec}/{@code $unboxed}/{@code $jvmDirect}/{@code $addr2} are
+   * unboxed/speculative workers. None of them is a second logical block.
+   */
+  private static final Set<String> KNOWN_WORKER_SUFFIXES = Set.of(
+      "$direct", "$sdirect", "$pure", "$pureRec", "$unboxed", "$jvmDirect", "$addr2");
+
+  /** Logical-block family key for a method name ({@code bN...} to {@code N}), else null. */
+  private static String blockFamily(String name) {
+    if (name.length() > 1 && name.charAt(0) == 'b' && Character.isDigit(name.charAt(1))) {
+      int i = 1;
+      while (i < name.length() && Character.isDigit(name.charAt(i))) {
+        i++;
+      }
+      String rest = name.substring(i);
+      if (rest.isEmpty() || rest.charAt(0) == '$') {
+        return name.substring(1, i);
       }
     }
+    return null;
+  }
+
+  private static List<MethodModel> blockMethods(ClassModel cm) {
+    // One entry per logical block family: the body method ({@code
+    // bN$direct} when present, else {@code bN} itself), in class order.
+    // A family member with an unrecognized suffix is counted on its own
+    // (fail closed): new outlining must trip the count pins, never hide
+    // behind family grouping.
+    Map<String, MethodModel> rep = new LinkedHashMap<>();
+    Map<String, String> repName = new LinkedHashMap<>();
+    List<MethodModel> extra = new ArrayList<>();
+    for (MethodModel m : cm.methods()) {
+      String name = m.methodName().stringValue();
+      String key = blockFamily(name);
+      if (key == null) {
+        continue;
+      }
+      String suffix = name.contains("$") ? name.substring(name.indexOf('$')) : "";
+      if (!suffix.isEmpty() && !KNOWN_WORKER_SUFFIXES.contains(suffix)) {
+        extra.add(m);
+        continue;
+      }
+      if (!rep.containsKey(key)) {
+        rep.put(key, m);
+        repName.put(key, name);
+      } else if (name.equals("b" + key + "$direct")) {
+        // W11-1 split: a b<N> with a b<N>$direct twin is a thin
+        // register-reading wrapper; the logical block is the body method.
+        rep.put(key, m);
+        repName.put(key, name);
+      }
+    }
+    List<MethodModel> out = new ArrayList<>(rep.values());
+    out.addAll(extra);
     return out;
+  }
+
+  /**
+   * True when the method lowers a self-loop: it contains a backward
+   * intra-method {@code GOTO} (a jump to an earlier-bound label, i.e. the
+   * backedge). Disassembly evidence: every self-recursive body in the
+   * loop/mix/localrec/cyclic docs carries exactly one backward {@code
+   * GOTO}; transfer-only bodies (mutual even/odd, top entries) carry only
+   * forward guard branches, and wrappers/forwarders carry none. The
+   * W24 {@code $jvmDirect} speculation prologue gate and the W27
+   * block-exit transfer polls are forward-only fuel traffic, so they never
+   * satisfy this predicate.
+   */
+  private static boolean hasBackedge(MethodModel m) {
+    if (m.code().isEmpty()) {
+      return false;
+    }
+    List<CodeElement> els = new ArrayList<>(m.code().get().elementList());
+    Map<Label, Integer> bindings = new IdentityHashMap<>();
+    for (int i = 0; i < els.size(); i++) {
+      if (els.get(i) instanceof Label l) {
+        bindings.put(l, i);
+      }
+    }
+    for (int i = 0; i < els.size(); i++) {
+      if (els.get(i) instanceof BranchInstruction bi && bi.opcode() == Opcode.GOTO) {
+        Integer target = bindings.get(bi.target());
+        if (target != null && target < i) {
+          return true;
+        }
+      }
+    }
+    return false;
   }
 
   /**
@@ -389,10 +468,14 @@ public final class DirectCallAndLoopPerfCheck {
           "gotos=" + gotos);
       check("direct: backedge keeps the fuel safe-point poll", fuelPolls >= 1,
           "fuelPolls=" + fuelPolls);
-      // Execution under the verifying loader: 100000 iterations cross the
-      // 65536 fuel reset, so the run exercises both the goto fast path and
-      // the yield-and-resume path; the dispatcher still owns the safe-point.
+      // Execution under the verifying loader: 100000 iterations would cross
+      // the 65536 fuel reset on the legacy lane, so the run exercises both
+      // the goto fast path and the yield-and-resume path.
       Info entry = linkEntry(c, "down", 1, List.of("int"), List.of("int"));
+      // Deterministic switch-point era: this section runs first in a fresh
+      // check JVM, but later sections must observe the globally dead guard
+      // they see today, so the reset happens exactly once, here.
+      RtsSwitchPoints.resetForTests();
       Scheduler sched = new Scheduler(1);
       Fiber f = sched.newFiber(0);
       if (!f.reserve(1, 1)) {
@@ -402,9 +485,12 @@ public final class DirectCallAndLoopPerfCheck {
       f.pushInfo(Stop.frame(1, 0));
       f.w[0] = 100_000L;
       f.next = entry;
-      // The driver resumes across scheduler quantum yields exactly as the
-      // scheduler does: 100000 iterations cross one 65536 fuel reset, so
-      // the run yields once and then completes.
+      // Wave 19 Track 4: the $direct twin's backedge takes the
+      // SP_SINGLE_FIBER_UNBOUNDED fuel-skip guard while the loop's only
+      // fiber is undisputed, so a lone fiber spends no fuel and crosses no
+      // quantum. The driver still resumes to DONE with the exact result.
+      check("direct: unbounded fast path holds", RtsSwitchPoints.isSingleFiberUnbounded(),
+          "guard already dead");
       int status = Abi.YIELD;
       int yields = 0;
       while (status == Abi.YIELD) {
@@ -415,9 +501,39 @@ public final class DirectCallAndLoopPerfCheck {
       }
       check("direct: countdown loop runs to DONE", status == Abi.DONE,
           "status=" + status + " fault=" + f.faultMessage());
-      check("direct: countdown yields on fuel exhaustion", yields >= 1,
+      check("direct: unbounded fast path skips quantum yield", yields == 0,
           "yields=" + yields);
       check("direct: countdown result is 0", f.w[0] == 0, "w0=" + f.w[0]);
+      // Falsified guard: a second spawned fiber retires the speculation, so
+      // the same loop takes the legacy decrementing lane and must yield on
+      // fuel exhaustion exactly as before. No reset afterwards: later
+      // sections already run in the dead-guard era this creates, and
+      // reviving the guard could only hide their quantum yields.
+      RtsSwitchPoints.noteFiberSpawned();
+      RtsSwitchPoints.noteFiberSpawned();
+      check("direct: guard falsified", !RtsSwitchPoints.isSingleFiberUnbounded(),
+          "guard still holds");
+      Fiber f2 = sched.newFiber(0);
+      if (!f2.reserve(1, 1)) {
+        check("direct: countdown reserve (legacy lane)", false, f2.faultMessage());
+        return;
+      }
+      f2.pushInfo(Stop.frame(1, 0));
+      f2.w[0] = 100_000L;
+      f2.next = entry;
+      int status2 = Abi.YIELD;
+      int yields2 = 0;
+      while (status2 == Abi.YIELD) {
+        status2 = Dispatcher.run(f2);
+        if (status2 == Abi.YIELD) {
+          yields2++;
+        }
+      }
+      check("direct: legacy lane runs to DONE", status2 == Abi.DONE,
+          "status=" + status2 + " fault=" + f2.faultMessage());
+      check("direct: legacy lane yields on fuel exhaustion", yields2 >= 1,
+          "yields=" + yields2);
+      check("direct: legacy lane result is 0", f2.w[0] == 0, "w0=" + f2.w[0]);
     } catch (Throwable t) {
       check("direct: loop module compiles and runs", false, t.toString());
     }
@@ -722,7 +838,9 @@ public final class DirectCallAndLoopPerfCheck {
             hasGoto = true;
           }
         }
-        if (hasFuel) {
+        // Only a self-loop backedge's poll counts: a transfer-only body
+        // (top entry) carries W27 block-exit poll traffic but no backedge.
+        if (hasFuel && hasBackedge(b)) {
           fuelBlocks++;
         }
         if (hasFuel && hasGoto) {
@@ -1046,6 +1164,12 @@ public final class DirectCallAndLoopPerfCheck {
       long fuelPolls = 0;
       for (MethodModel b : blocks) {
         if (b.code().isEmpty()) {
+          continue;
+        }
+        // Only backedge polls count: the W24 $jvmDirect speculation
+        // prologue gate and the W27 transfer polls are forward-only fuel
+        // traffic, not self-loop backedges (see hasBackedge).
+        if (!hasBackedge(b)) {
           continue;
         }
         for (CodeElement el : b.code().get()) {

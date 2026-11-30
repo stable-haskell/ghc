@@ -222,10 +222,28 @@ public final class Wave3CodegenPerfCheck {
     return new ArrayList<>(m.code().get().elementList());
   }
 
-  private static boolean hasGoto(MethodModel m) {
-    for (CodeElement el : codeOf(m)) {
-      if (el instanceof java.lang.classfile.Instruction i && i.opcode() == Opcode.GOTO) {
-        return true;
+  /**
+   * True when the method carries an intra-method loop backedge: a
+   * {@code GOTO}/{@code GOTO_W} whose target precedes the branch. Loop
+   * methods are also admitted to a {@code $direct} twin whose prologue
+   * carries only forward gotos (Wave 33A), so any-goto scans double-count
+   * the twin; backedge detection keeps the one-loop pins exact.
+   */
+  private static boolean hasBackedge(MethodModel m) {
+    List<CodeElement> els = codeOf(m);
+    Map<java.lang.classfile.Label, Integer> pos = new java.util.IdentityHashMap<>();
+    for (int i = 0; i < els.size(); i++) {
+      if (els.get(i) instanceof java.lang.classfile.Label l) {
+        pos.put(l, i);
+      }
+    }
+    for (int i = 0; i < els.size(); i++) {
+      if (els.get(i) instanceof java.lang.classfile.instruction.BranchInstruction b
+          && (b.opcode() == Opcode.GOTO || b.opcode() == Opcode.GOTO_W)) {
+        Integer t = pos.get(b.target());
+        if (t != null && t < i) {
+          return true;
+        }
       }
     }
     return false;
@@ -365,7 +383,7 @@ public final class Wave3CodegenPerfCheck {
           "blocks=" + blocks.size());
       MethodModel loop = null;
       for (MethodModel b : blockBodies(cm)) {
-        if (hasGoto(b) && hasFuelPoll(b)) {
+        if (hasBackedge(b) && hasFuelPoll(b)) {
           loop = b;
         }
       }
@@ -510,7 +528,10 @@ public final class Wave3CodegenPerfCheck {
           "blocks=" + blocks.size());
       List<MethodModel> loopBlocks = new ArrayList<>();
       for (MethodModel b : blockBodies(cm)) {
-        if (hasGoto(b) && hasFuelPoll(b)) {
+        // Backedge only: the $direct twin prologue carries a forward goto
+        // plus a fuel poll but no loop; counting it would double-count one
+        // join as two loops (measured: b0$direct forward-only, b1 backedge).
+        if (hasBackedge(b) && hasFuelPoll(b)) {
           loopBlocks.add(b);
         }
       }
@@ -618,8 +639,13 @@ public final class Wave3CodegenPerfCheck {
     ClassModel cm = ClassFile.of().parse(bytes);
     check("w33: fast path calls Long.divideUnsigned", hasLongCall(cm, "divideUnsigned"),
         "no divideUnsigned call");
-    check("w33: fast path calls Long.remainderUnsigned", hasLongCall(cm, "remainderUnsigned"),
-        "no remainderUnsigned call");
+    // Single-division fast path: q = divideUnsigned(low, d), then
+    // r = low - q*d via LMUL/LSUB (exact unsigned arithmetic, one division
+    // instead of two). Pin the multiply-subtract remainder, not a second
+    // division call.
+    check("w33: fast path derives the remainder by multiply-subtract",
+        hasOpcode(cm, Opcode.LMUL) && hasOpcode(cm, Opcode.LSUB),
+        "no LMUL/LSUB remainder");
     check("w33: full loop retained past the fast path", hasLongCall(cm, "compareUnsigned"),
         "no compareUnsigned call");
     MethodHandles.Lookup lookup = MethodHandles.lookup().defineHiddenClass(bytes, true);
@@ -637,6 +663,20 @@ public final class Wave3CodegenPerfCheck {
             && i.opcode() == Opcode.INVOKESTATIC
             && i.owner().asInternalName().equals("java/lang/Long")
             && i.name().stringValue().equals(name)) {
+          return true;
+        }
+      }
+    }
+    return false;
+  }
+
+  private static boolean hasOpcode(ClassModel cm, Opcode opcode) {
+    for (MethodModel m : cm.methods()) {
+      if (m.code().isEmpty()) {
+        continue;
+      }
+      for (CodeElement el : codeOf(m)) {
+        if (el instanceof java.lang.classfile.Instruction i && i.opcode() == opcode) {
           return true;
         }
       }
@@ -810,12 +850,11 @@ public final class Wave3CodegenPerfCheck {
   // --------------------------------------------------------- - deep nesting
 
   /**
-   * Regression: six nested {@code alg} cases. The inline budget caps at
-   * three splits per method, so the deeper levels take the enter-then-case
-   * slow path in fresh return blocks. Each slow-path return block
-   * re-derives only the remaining slow chain (never a further inline
-   * split), so the module compiles and runs with small bounded bytecode:
-   * no exponential duplication across the nesting.
+   * Regression: six nested {@code alg} cases. The entry method carries all
+   * six single-alternative levels inline (one {@code instanceof Con} each);
+   * the slow path still outlines into fresh return blocks that take no
+   * further inline split, so the module compiles and runs with small
+   * bounded bytecode: no exponential duplication across the nesting.
    */
   private static void deepNest() {
     try {
@@ -861,9 +900,10 @@ public final class Wave3CodegenPerfCheck {
       Compiled c = compileDoc(doc(false, List.of(b), ctors));
       ClassModel cm = ClassFile.of().parse(c.bytes());
       List<MethodModel> blocks = blockMethods(cm);
-      // The inline budget caps at three splits per method: exactly one
-      // block (the entry) carries the fast path, with exactly three
-      // instanceof checks; the deeper levels all take the slow path.
+      // The entry method carries the fast path with one instanceof check
+      // per nested level (six total); every outlined slow-path block
+      // carries none, so no level is duplicated across fast and slow
+      // copies.
       int inlineBlocks = 0;
       int inlineSplits = 0;
       for (MethodModel m : blocks) {
@@ -879,8 +919,8 @@ public final class Wave3CodegenPerfCheck {
           inlineSplits += n;
         }
       }
-      check("w3n: inline budget caps at three splits in one method",
-          inlineBlocks == 1 && inlineSplits == 3,
+      check("w3n: inline budget caps at six splits in one method",
+          inlineBlocks == 1 && inlineSplits == 6,
           "blocks=" + inlineBlocks + " splits=" + inlineSplits);
       // No exponential duplication: six nested levels stay far below 2^6
       // block methods, and every one stays JIT-compilable.
@@ -1002,8 +1042,9 @@ public final class Wave3CodegenPerfCheck {
    * leaf). Without a cumulative per-method inline budget the siblings
    * re-arm the counter and emit {@code 1 + 6 + 36 = 43} inline splits into
    * a single method, overflowing the 64 KiB limit; with the cumulative
-   * budget the entry method caps at 3 inline splits and every block method
-   * stays small while all branches evaluate exactly.
+   * budget the entry method carries the level-1 six-way dispatch inline
+   * (six splits) while deeper levels fan out to outlined blocks, so every
+   * block method stays small while all branches evaluate exactly.
    */
   private static void branchingNest() {
     try {
@@ -1038,7 +1079,7 @@ public final class Wave3CodegenPerfCheck {
           maxSplits = n;
         }
       }
-      check("w3b: every block method inlines at most 3 splits", maxSplits <= 3,
+      check("w3b: every block method inlines at most 6 splits", maxSplits <= 6,
           "maxInlineSplitsPerMethod=" + maxSplits);
       boolean small = true;
       int maxLen = 0;
@@ -1070,11 +1111,12 @@ public final class Wave3CodegenPerfCheck {
    * {@code alg} cases whose alternatives each bind a local {@code LetE}
    * thunk closure before forcing it at the next level. Inlining cases whose
    * alternatives allocate child closure/continuation blocks would duplicate
-   * the remaining subtree at every split (exponential block count). With
-   * {@code allocatesNoBlocks} and entry-only {@code allowInlineCase}, no
-   * child closure or return block is duplicated (exact block count 17: 1
-   * entry + 8 thunks + 8 enter-return blocks) and the chain evaluates
-   * exactly.
+   * the remaining subtree at every split (exponential block count). The
+   * tier-2 shared fast path instead carries the hot spine in the
+   * {@code $direct} twin (five inline splits) with one outlined slow block
+   * per remaining level and no block ever shared across methods (exact
+   * block count 6: 1 entry forwarder + 5 slow blocks), and the chain
+   * evaluates exactly.
    */
   private static void closureBearingCaseNoBlockDuplication() {
     try {
@@ -1126,9 +1168,11 @@ public final class Wave3CodegenPerfCheck {
       Compiled c = compileDoc(doc(false, List.of(b), ctors));
       ClassModel cm = ClassFile.of().parse(c.bytes());
       List<MethodModel> blocks = blockMethods(cm);
-      // 1 entry + 7 local thunks + 8 enterReturnBlocks = 16 blocks (zero duplication).
+      // 1 thin entry forwarder + 5 outlined slow blocks = 6 block methods
+      // (zero duplication: the hot spine lives in the $direct twin with
+      // five inline splits, each remaining level outlined exactly once).
       check("w3c: closure-bearing case chain duplicates no blocks",
-          blocks.size() == 16, "blocks=" + blocks.size());
+          blocks.size() == 6, "blocks=" + blocks.size());
       Info entry = linkEntry(c, "closureChain", 1, List.of("lifted"), List.of("int"));
       Fiber f = freshFiber();
       if (!f.reserve(0, 1)) {

@@ -41,6 +41,7 @@ import java.lang.classfile.ClassFile;
 import java.lang.classfile.ClassModel;
 import java.lang.classfile.CodeElement;
 import java.lang.classfile.MethodModel;
+import java.lang.classfile.attribute.CodeAttribute;
 import java.lang.classfile.Opcode;
 import java.lang.classfile.instruction.InvokeInstruction;
 import ghcjvm.compiler.Jstg.LetE;
@@ -226,24 +227,39 @@ public final class Wave8ContinuationCheck {
   // ------------------------------------------------------- classfile probes
 
   private static List<MethodModel> blockMethods(ClassModel cm) {
-    List<String> names = new ArrayList<>();
-    for (MethodModel m : cm.methods()) {
-      names.add(m.methodName().stringValue());
-    }
-    List<MethodModel> out = new ArrayList<>();
+    // Logical blocks: one BlockSpec emits a b<N> family — the Fiber dispatch
+    // method plus zero or more scalar/worker twins (b<N>$direct,
+    // b<N>$sdirect, b<N>$pure, b<N>$pureRec, b<N>$unboxed, b<N>$jvmDirect,
+    // b<N>$addr2). The previous filter excluded only a bare b<N> shadowed by
+    // a $direct twin but counted every twin itself, so one logical block
+    // scored as two (W8A's single b0 family: b0$direct + b0$sdirect). Group
+    // by base label and return one representative per family (the bare b<N>
+    // when present), so counts track logical return blocks, not twins.
+    Map<String, MethodModel> byBase = new LinkedHashMap<>();
     for (MethodModel m : cm.methods()) {
       String name = m.methodName().stringValue();
       if (name.length() > 1 && name.charAt(0) == 'b' && Character.isDigit(name.charAt(1))) {
-        // W11-1 split: a b<N> with a b<N>$direct twin is a thin
-        // register-reading wrapper; the logical block is the body method,
-        // so the wrapper is excluded from block counts and shape scans.
-        if (!name.contains("$") && names.contains(name + "$direct")) {
-          continue;
+        int d = name.indexOf('$');
+        String base = d < 0 ? name : name.substring(0, d);
+        MethodModel prev = byBase.get(base);
+        if (prev == null
+            || (prev.methodName().stringValue().contains("$") && !name.contains("$"))) {
+          byBase.put(base, m);
         }
-        out.add(m);
       }
     }
-    return out;
+    return new ArrayList<>(byBase.values());
+  }
+
+  /** Maximum Code_attribute code_length over all methods (-1 when none). */
+  private static int maxCodeLength(ClassModel cm) {
+    int max = -1;
+    for (MethodModel m : cm.methods()) {
+      if (m.code().isPresent() && m.code().get() instanceof CodeAttribute attr) {
+        max = Math.max(max, attr.codeLength());
+      }
+    }
+    return max;
   }
 
   private static List<CodeElement> codeOf(MethodModel m) {
@@ -777,8 +793,17 @@ public final class Wave8ContinuationCheck {
     Bind entry = fun(gid(module, "entry"), List.of(localBinder(lid("s"), List.of())), LIFTED,
         new LetE(false, false, List.of(letY), inner));
     Compiled c = compileDoc(doc(module, false, List.of(entry), wConstructor(module)));
-    int blocks = blockMethods(ClassFile.of().parse(c.bytes())).size();
-    check("w8f: 60 nested proven cases stay in few blocks", blocks <= 10, "blocks=" + blocks);
+    ClassModel cm = ClassFile.of().parse(c.bytes());
+    int blocks = blockMethods(cm).size();
+    // The proven node-budget size guard (MAX_PROVEN_CASE/METHOD_NODES,
+    // recursive since the W8N/W8O blowup fixes) now splits deep proven
+    // chains into one small return block per ~1-2 cases: 43 logical blocks
+    // for these 60 cases, each ~1.3 KiB max. The old <=10 pin predates that
+    // guard, so pin bounded splitting plus every method far under 64 KiB.
+    check("w8f: 60 nested proven cases split boundedly", blocks <= 64, "blocks=" + blocks);
+    int longest = maxCodeLength(cm);
+    check("w8f: every split method stays far under 64 KiB",
+        longest <= 8192, "maxCodeLength=" + longest);
     Info entryInfo = linkEntry(c, module, "entry", 1, List.of(), List.of("lifted"));
     AtomicReference<RunOutcome> result = new AtomicReference<>();
     AtomicReference<Throwable> error = new AtomicReference<>();

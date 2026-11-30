@@ -317,24 +317,29 @@ public final class Wave7ConShapesAndCodegenCheck {
     long w0 = 0x5EED_0007_0001L;
     long w1 = 0x5EED_0007_0002L;
     long before = sptKeyCount();
-    new Con.W2(plain, w0, w1);
+    // W27: raw Con constructors stay pure for C2/Graal escape analysis and
+    // never register; only Con.make (and generated code's gated
+    // registerStaticPtr call) registers via noteConstructed.
+    new Con.W2(plain, w0 + 100, w1);
+    check("spt.raw-ctor-pure", sptKeyCount() == before, "count=" + sptKeyCount());
+    Con.make(plain, new long[] {w0, w1}, new Object[0]);
     check("spt.plain-registers", sptKeyCount() == before + 1, "count=" + sptKeyCount());
-    new Con.W2(plain, w0, w1);
+    Con.make(plain, new long[] {w0, w1}, new Object[0]);
     check("spt.idempotent", sptKeyCount() == before + 1, "count=" + sptKeyCount());
-    new Con.W2(qualified, w0 + 1, w1);
+    Con.make(qualified, new long[] {w0 + 1, w1}, new Object[0]);
     check("spt.qualified-registers", sptKeyCount() == before + 2, "count=" + sptKeyCount());
     new Con.W2(other, w0 + 2, w1);
     check("spt.other-silent", sptKeyCount() == before + 2, "count=" + sptKeyCount());
     Object payload = new Object();
-    new Con.W2R1(plain, w0 + 3, w1, payload);
+    Con.make(plain, new long[] {w0 + 3, w1}, new Object[] {payload});
     check("spt.w2r1-registers", sptKeyCount() == before + 3, "count=" + sptKeyCount());
-    new Con.W2R2(plain, w0 + 4, w1, payload, payload);
+    Con.make(plain, new long[] {w0 + 4, w1}, new Object[] {payload, payload});
     check("spt.w2r2-registers", sptKeyCount() == before + 4, "count=" + sptKeyCount());
     Info w2r3spt = Info.constructor("GHC.Internal.StaticPtr.StaticPtr", 1,
         new byte[] {Abi.REP_WORD, Abi.REP_WORD, Abi.REP_REF},
         new String[] {"int", "int", "lifted"});
     check("spt.w2r3-flag", w2r3spt.isStaticPtrCon, "false");
-    new Con.W2R3(w2r3spt, w0 + 5, w1, payload, payload, payload);
+    Con.make(w2r3spt, new long[] {w0 + 5, w1}, new Object[] {payload, payload, payload});
     check("spt.w2r3-registers", sptKeyCount() == before + 5, "count=" + sptKeyCount());
     Info w2r3plain = Info.constructor("Main.T", 1,
         new byte[] {Abi.REP_WORD, Abi.REP_WORD, Abi.REP_REF, Abi.REP_REF, Abi.REP_REF},
@@ -997,8 +1002,12 @@ public final class Wave7ConShapesAndCodegenCheck {
       Pap pap = Pap.ofFunction(applyFun("w7-rw-under", 1, 2, 3));
       Fiber f = freshFiber();
       int st = Apply.applyRW(f, pap, "a", 7L);
+      // Lane-polymorphic readers: Pap.adopt returns flat shapes (W1R1 here)
+      // whose arrayRefsOrNull/arrayWordsOrNull are the shared EMPTY
+      // singletons; refAt/wordAt observe captures on flat and N paps alike.
       boolean ok = st == Abi.RETURN && f.r[0] instanceof Pap p && p.arityLeft == 1
-          && "a".equals(p.arrayRefsOrNull()[0]) && p.arrayWordsOrNull()[0] == 7L;
+          && p.refCount() == 1 && p.wordCount() == 1
+          && "a".equals(p.refAt(0)) && p.wordAt(0) == 7L;
       check("apply.rw-under", ok, "status=" + st + " r0=" + f.r[0]);
     }
     // Oversaturation (arity 1) pushes the second argument's frame.
@@ -1022,8 +1031,9 @@ public final class Wave7ConShapesAndCodegenCheck {
   // ------------------------------------------------- void apply discipline
 
   private static void voidApplyNoMisroute() throws Exception {
-    // [REF, VOID] keeps the marker-only void frame under one head applyRef
-    // and never routes through applyRR..WW.
+    // Wave32B: [REF, VOID] rides one head applyRefVoid indy (bootstrapRV);
+    // the void step rides the transfer itself, so no marker-only void frame
+    // is pushed, and the apply never routes through applyRR..WW.
     String module = "W7AppVoid";
     List<Object> formals = List.of(formal("f", List.of("lifted")),
         formal("x", List.of("lifted")), formal("s", List.of()));
@@ -1038,13 +1048,13 @@ public final class Wave7ConShapesAndCodegenCheck {
     List<String> calls = applyCalls(bytes, "ghcjvm/rts/Apply");
     List<String> indy = indyApplyCalls(bytes);
     List<String> bsms = indyBootstrapNames(bytes);
-    check("appvoid.head-ref", hasApplyShape(calls, indy, bsms, "applyRef", "bootstrapRef"),
+    check("appvoid.head-ref", hasApplyShape(calls, indy, bsms, "applyRefVoid", "bootstrapRV"),
         String.valueOf(calls) + " indy=" + indy + " bsm=" + bsms);
     check("appvoid.no-2arg",
         hasNoApplyShapes(calls, indy, "applyRR", "applyRW", "applyWR", "applyWW"),
         String.valueOf(calls) + " indy=" + indy);
     List<String> frames = applyCalls(bytes, "ghcjvm/rts/ApplyFrame");
-    check("appvoid.void-frame", frames.contains("voidFrame"), String.valueOf(frames));
+    check("appvoid.void-frame", frames.isEmpty(), String.valueOf(frames));
   }
 
   // ------------------------------------------------- quota under constant charge

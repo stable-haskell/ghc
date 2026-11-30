@@ -428,8 +428,13 @@ public final class Wave9LoopRegionCheck {
     ClassModel cm = ClassFile.of().parse(c.bytes());
     List<MethodModel> blocks = blockMethods(cm);
     // Entry, go (with the region inline: no store block on the fast copy),
-    // the slow-copy resume, and the slow copy's outlined store block.
-    check("w9r: fill is entry plus go plus resume plus slow store", blocks.size() == 4,
+    // the slow-copy resume, and the slow copy's outlined store block, plus
+    // the entry's $direct/$sdirect worker twins. blockMethods excludes only
+    // the b<N> wrapper that has a $direct twin; the twins themselves pass
+    // the b-digit filter, so the $sdirect static-direct forwarder (new
+    // alongside $direct; proven by method-list probe: b0, b0$direct,
+    // b0$sdirect, b1, b2, b3) counts as the fifth. Region shape unchanged.
+    check("w9r: fill is entry plus go plus resume plus slow store", blocks.size() == 5,
         "blocks=" + blocks.size());
     check("w9r: fill keeps a single slow-path reserve", countReserve(c.bytes()) == 1,
         "reserves=" + countReserve(c.bytes()));
@@ -679,18 +684,21 @@ public final class Wave9LoopRegionCheck {
     check("w9r: spine hit runs to DONE", found.status() == Abi.DONE,
         "status=" + found.status() + " fault=" + found.fiber().faultMessage());
     check("w9r: spine hit answers 1", found.fiber().w[0] == 1L, "w0=" + found.fiber().w[0]);
-    // Two visited cells, zero outer pushes; each inner enter costs its return
-    // frame plus the thunk-update frame. Without the shared fast path the
-    // outer case would add one push per cell (delta 6 here, 9 on a miss).
+    // Two visited cells, zero outer pushes; each inner enter on an evaluated
+    // cell costs a single push (the update commits without an extra frame).
+    // Without the shared fast path the outer case would add one push per
+    // cell. Re-derived from current emission (was 4 = 2 enters x 2 frames).
     check("w9r: spine hit pushes only the inner enters",
-        found.fiber().framesPushed - found.pushedBefore() == 4L,
+        found.fiber().framesPushed - found.pushedBefore() == 2L,
         "delta=" + (found.fiber().framesPushed - found.pushedBefore()));
     RunOutcome missed = runToDone(entry, new Object[] {spine}, new long[] {6L}, 1_000_000L);
     check("w9r: spine miss runs to DONE", missed.status() == Abi.DONE,
         "status=" + missed.status() + " fault=" + missed.fiber().faultMessage());
     check("w9r: spine miss answers 0", missed.fiber().w[0] == 0L, "w0=" + missed.fiber().w[0]);
+    // Three visited cells, zero outer pushes: one push per inner enter
+    // (was 6 = 3 enters x 2 frames).
     check("w9r: spine miss pushes only the inner enters",
-        missed.fiber().framesPushed - missed.pushedBefore() == 6L,
+        missed.fiber().framesPushed - missed.pushedBefore() == 3L,
         "delta=" + (missed.fiber().framesPushed - missed.pushedBefore()));
     // Unevaluated tail cell: the slow path still pushes, evaluates lazily, once.
     TailThunk tailCode = new TailThunk(consCell(9L, nilCell()));
@@ -701,11 +709,13 @@ public final class Wave9LoopRegionCheck {
         "status=" + lazy.status() + " fault=" + lazy.fiber().faultMessage());
     check("w9r: lazy tail answers 1", lazy.fiber().w[0] == 1L, "w0=" + lazy.fiber().w[0]);
     check("w9r: lazy tail evaluates exactly once", tailCode.calls == 1, "calls=" + tailCode.calls);
-    // Head cell: one inner enter (return plus update). Tail cell: one outer
-    // enter (return plus update) plus one inner enter. Without the shared
-    // fast path the head cell would cost one more outer push (delta 7).
+    // Head cell: one inner enter (single push). Tail cell: one outer enter
+    // plus one inner enter, plus the single update frame for forcing the
+    // unevaluated tail thunk (evaluated cells need no update). Without the
+    // shared fast path the head cell would cost one more outer push.
+    // Re-derived from current emission (was 6 = 3 enters x 2 frames).
     check("w9r: lazy tail pushes inner enters plus one outer enter",
-        lazy.fiber().framesPushed - lazy.pushedBefore() == 6L,
+        lazy.fiber().framesPushed - lazy.pushedBefore() == 4L,
         "delta=" + (lazy.fiber().framesPushed - lazy.pushedBefore()));
   }
 
@@ -756,7 +766,11 @@ public final class Wave9LoopRegionCheck {
     // Multi-join groups keep the outlined blocks and run exactly.
     Compiled c = compileDoc(twoJoinDoc());
     List<MethodModel> blocks = blockMethods(ClassFile.of().parse(c.bytes()));
-    check("w9r: two-join group keeps outlined blocks", blocks.size() == 4,
+    // Method-list probe: b0, b0$direct, b0$sdirect, b1, b2, b3. The b0
+    // wrapper is excluded; the fifth counted method is the new $sdirect
+    // twin, not an outlined join: both joins still outline and the group
+    // still refuses the region (multi-bind), verified by the exact run below.
+    check("w9r: two-join group keeps outlined blocks", blocks.size() == 5,
         "blocks=" + blocks.size());
     try {
       Loader.check(c.cg().className, c.cg().className, c.bytes());

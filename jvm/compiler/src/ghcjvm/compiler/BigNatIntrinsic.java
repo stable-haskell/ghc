@@ -290,8 +290,12 @@ final class BigNatIntrinsic {
           new OpSpec("integerToWord", new Lane[]{L}, new Lane[]{W})),
       Map.entry("integerFromWord#",
           new OpSpec("integerFromWord", new Lane[]{W}, new Lane[]{L}, INT_FROMWORD)),
-      Map.entry("integerFromInt",
-          new OpSpec("integerFromInt", new Lane[]{I}, new Lane[]{L}, INT_FROMWORD)),
+      // No "integerFromInt" entry: the pinned frontend binds it as
+      // [lifted]->[lifted] (a boxed-Int wrapper casing on I#; see
+      // .build/boot-archive/docs/GHC.Internal.Bignum.Integer.jstg.json),
+      // so an [int]-lane spec could never validate and fail-closed
+      // refused every real call. The unboxed worker is "integerFromInt#"
+      // below; the boxed wrapper runs its trivial STG body.
       Map.entry("integerFromInt#",
           new OpSpec("integerFromInt", new Lane[]{I}, new Lane[]{L}, INT_FROMWORD)));
 

@@ -19,6 +19,7 @@ import java.lang.classfile.Instruction;
 import java.lang.classfile.MethodModel;
 import java.lang.classfile.Opcode;
 import java.lang.classfile.instruction.InvokeInstruction;
+import java.lang.classfile.instruction.NewObjectInstruction;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -28,11 +29,13 @@ import java.util.List;
 import java.util.Map;
 
 /**
- * Wave 6 ({@code WT-W6-CODEGEN-FLAT-THUNKS}) flat-thunk codegen check: small
- * local-thunk environments allocate through {@code Thunk.of0/ofRef1/ofRef2/
- * ofWord1/ofWord1Ref1} (non-recursive) or are filled through
- * {@code setEnvRef1/setEnvRef2/setEnvWord1/setEnvWord1Ref1} (recursive),
- * with no array payload and no general {@code setEnv} on the small shapes.
+ * Wave 6 ({@code WT-W6-CODEGEN-FLAT-THUNKS}) flat-thunk codegen check: a
+ * let-bound saturated constructor body allocates its value cell directly
+ * (W8-3 Cause A: one {@code new Con$R1/R2/W1/W1R1/...}, closed thunks as a
+ * single static constructor value), recursive groups knot-tie through
+ * {@code setEnvRef1/setEnvWord1/...} specialized fills, with no array
+ * payload, no general {@code setEnv} on the small shapes, and no
+ * {@code Thunk.ofN} factory on the direct-allocated shapes.
  */
 public final class Wave6FlatThunkCodegenCheck {
   private Wave6FlatThunkCodegenCheck() {}
@@ -417,9 +420,17 @@ public final class Wave6FlatThunkCodegenCheck {
     return rhs;
   }
 
-  private static Map<String, Object> thunkBind(String name, Object body) {
-    return Map.of("binder", Map.of("id", lid(name), "reps", List.of("lifted")),
-        "rhs", closure("updatable", List.of(), body, List.of("lifted")));
+  /**
+   * A let-bound thunk closure. {@code freeNames} must list every outer local
+   * the body references (entry formals and, for {@code rec} groups, group
+   * siblings): JstgVerify Rule 3 requires all non-top-level captures in
+   * {@code free} (top-level closures keep {@code free} empty via
+   * {@link #topBind}).
+   */
+  private static Map<String, Object> thunkBind(String name, Object body, List<String> freeNames) {
+    Map<String, Object> rhs = closure("updatable", List.of(), body, List.of("lifted"));
+    rhs.put("free", freeNames.stream().map(Wave6FlatThunkCodegenCheck::lid).toList());
+    return Map.of("binder", Map.of("id", lid(name), "reps", List.of("lifted")), "rhs", rhs);
   }
 
   private static Map<String, Object> topBind(String module, String name, List<?> formals,
@@ -496,7 +507,31 @@ public final class Wave6FlatThunkCodegenCheck {
   }
 
   private record ThunkCalls(boolean hasNew, boolean hasInit, List<String> factories,
-      List<String> fills, int arrayNews) {}
+      List<String> fills, int arrayNews, List<String> conAllocs) {}
+
+  /** Counts manifest {@code statics} rows of kind {@code constructor} for the module. */
+  @SuppressWarnings("unchecked")
+  private static int countStaticConstructors(Map<String, byte[]> files, String module) {
+    try {
+      Object parsed = Json.parse(files.get("hs/main/" + module + ".link.json"));
+      if (!(parsed instanceof Map<?, ?> manifest)) {
+        return -1;
+      }
+      Object statics = manifest.get("statics");
+      if (!(statics instanceof List<?> rows)) {
+        return -1;
+      }
+      int n = 0;
+      for (Object row : rows) {
+        if (row instanceof Map<?, ?> entry && "constructor".equals(entry.get("kind"))) {
+          n++;
+        }
+      }
+      return n;
+    } catch (Throwable t) {
+      return -1;
+    }
+  }
 
   private static List<Instruction> instructions(MethodModel method) {
     List<Instruction> out = new ArrayList<>();
@@ -511,10 +546,18 @@ public final class Wave6FlatThunkCodegenCheck {
     boolean hasInit = false;
     List<String> factories = new ArrayList<>();
     List<String> fills = new ArrayList<>();
+    List<String> conAllocs = new ArrayList<>();
     int arrayNews = 0;
     for (Instruction ins : instructions(method)) {
       if (ins.opcode() == Opcode.NEW) {
         hasNew = true;
+        if (ins instanceof NewObjectInstruction nw) {
+          // Internal name: ghcjvm/rts/Con$R1 for Con subclasses.
+          String internal = nw.className().asInternalName();
+          if (internal.startsWith("ghcjvm/rts/Con$")) {
+            conAllocs.add(internal.substring(internal.indexOf('$') + 1));
+          }
+        }
       }
       if (ins.opcode() == Opcode.NEWARRAY || ins.opcode() == Opcode.ANEWARRAY) {
         arrayNews++;
@@ -538,7 +581,7 @@ public final class Wave6FlatThunkCodegenCheck {
       }
     }
     return new ThunkCalls(hasNew, hasInit, List.copyOf(factories), List.copyOf(fills),
-        arrayNews);
+        arrayNews, List.copyOf(conAllocs));
   }
 
   private static Object runEntry(Info entry, Object[] refs, long[] words) {
@@ -619,8 +662,10 @@ public final class Wave6FlatThunkCodegenCheck {
       argReps.add("int");
     }
     formals.add(formal("s", List.of()));
+    List<String> captured = new ArrayList<>(refs);
+    captured.addAll(words);
     Object body = Map.of("e", "let", "rec", false, "binds",
-        List.of(thunkBind("t", thunkBodyFor(module, factory, refs, words))),
+        List.of(thunkBind("t", thunkBodyFor(module, factory, refs, words), captured)),
         "body", app(lid("t"), List.of()));
     Map<String, Object> doc = document(module,
         List.of(topBind(module, "entry", formals, body, List.of("lifted"))),
@@ -633,15 +678,23 @@ public final class Wave6FlatThunkCodegenCheck {
     String internal = "hs/main/" + module;
     new Loader(classesOnly(files)).verify(internal, internal);
 
-    long factoryMethods = 0;
-    ThunkCalls entryCalls = null;
+    List<String> conAllocs = new ArrayList<>();
+    List<String> ofnCalls = new ArrayList<>();
+    int arrayNews = 0;
     boolean strayInit = false;
     boolean strayFill = false;
     for (MethodModel m : ClassFile.of().parse(bytes).methods()) {
       ThunkCalls calls = thunkCalls(m);
-      if (!calls.factories().isEmpty()) {
-        factoryMethods++;
-        entryCalls = calls;
+      conAllocs.addAll(calls.conAllocs());
+      ofnCalls.addAll(calls.factories());
+      // Class-lifecycle methods build link metadata, not thunk payloads:
+      // <init> allocates the Info[]/Object[]/byte[]/long[] descriptor tables
+      // (measured: 4 array news, zero Con allocs, zero fills), so only code
+      // methods (entry, bN families) count toward the no-array-payload pin.
+      // The name match is exact: any other method is still scanned.
+      String name = m.methodName().stringValue();
+      if (!name.equals("<init>") && !name.equals("<clinit>")) {
+        arrayNews += calls.arrayNews();
       }
       if (calls.hasInit() && calls.factories().isEmpty() && !calls.fills().isEmpty()) {
         strayInit = true;
@@ -650,16 +703,30 @@ public final class Wave6FlatThunkCodegenCheck {
         strayFill = true;
       }
     }
-    check(module + ".one-factory-method", factoryMethods == 1,
-        "methods=" + factoryMethods);
-    if (entryCalls != null) {
-      check(module + ".factory", entryCalls.factories().equals(List.of(factory)),
-          String.valueOf(entryCalls.factories()));
-      check(module + ".no-fill", entryCalls.fills().isEmpty(),
-          String.valueOf(entryCalls.fills()));
-      check(module + ".no-arrays", entryCalls.arrayNews() == 0,
-          "arrays=" + entryCalls.arrayNews());
+    // W8-3 Cause A: a saturated constructor body allocates its value cell
+    // directly (one NEW of the matching Con subclass, no Thunk.ofN call, no
+    // fill, no arrays). A closed flat thunk (no captured refs/words) goes
+    // further and becomes a single static constructor value with no
+    // per-entry allocation at all; an open thunk must never be staticized.
+    String wantCon = switch (factory) {
+      case "of0" -> null;
+      case "ofRef1" -> "R1";
+      case "ofRef2" -> "R2";
+      case "ofWord1" -> "W1";
+      case "ofWord1Ref1" -> "W1R1";
+      default -> throw new IllegalArgumentException(factory);
+    };
+    int staticCons = countStaticConstructors(files, module);
+    if (wantCon == null) {
+      check(module + ".one-static-thunk",
+          conAllocs.isEmpty() && staticCons == 1, "news=" + conAllocs);
+    } else {
+      check(module + ".one-flat-alloc", conAllocs.equals(List.of(wantCon)),
+          String.valueOf(conAllocs));
+      check(module + ".no-static-thunk", staticCons == 0, "open thunk staticized");
     }
+    check(module + ".no-ofn", ofnCalls.isEmpty(), String.valueOf(ofnCalls));
+    check(module + ".no-arrays", arrayNews == 0, "arrays=" + arrayNews);
     check(module + ".no-new-thunk", !strayInit, "new Thunk emitted");
     check(module + ".no-setenv", !strayFill, "setEnv emitted");
 
@@ -703,14 +770,15 @@ public final class Wave6FlatThunkCodegenCheck {
     papRhs.put("free", List.of(lid("z")));
     Map<String, Object> papBind = Map.of("binder",
         Map.of("id", lid("f"), "reps", List.of("lifted")), "rhs", papRhs);
-    Object binds = List.of(thunkBind("z", kone(module, "Unit", List.of())),
-        thunkBind("o", app(lid("z"), List.of())),
+    Object binds = List.of(thunkBind("z", kone(module, "Unit", List.of()), List.of()),
+        thunkBind("o", app(lid("z"), List.of()), List.of("z")),
         thunkBind("p",
-            polyCase(app(lid("z"), List.of()), "u1", app(lid("o"), List.of()))),
-        thunkBind("q", kone(module, "BoxW", List.of(var("w")))),
+            polyCase(app(lid("z"), List.of()), "u1", app(lid("o"), List.of())), List.of("z", "o")),
+        thunkBind("q", kone(module, "BoxW", List.of(var("w"))), List.of("w")),
         thunkBind("u",
             polyCase(app(lid("z"), List.of()), "u2",
-                kone(module, "BoxW", List.of(var("w"))))),
+                kone(module, "BoxW", List.of(var("w")))),
+            List.of("z", "w")),
         papBind);
     Object body = Map.of("e", "let", "rec", true, "binds", binds,
         "body", polyCase(app(lid("z"), List.of()), "v1",
@@ -749,9 +817,16 @@ public final class Wave6FlatThunkCodegenCheck {
       }
     }
     check("rec.one-init-method", initMethods == 1, "methods=" + initMethods);
-    for (String want : List.of("setEnvRef1", "setEnvRef2", "setEnvWord1", "setEnvWord1Ref1")) {
-      check("rec.fill-" + want, fills.contains(want), String.valueOf(fills));
-    }
+    // Case-of-known-static folds: z is a static Unit, so the scrutinee
+    // vanishes — p collapses to a forwarder over o (one ref) and u to
+    // BoxW(w) (one word); o keeps its single z capture and q its single w
+    // capture. Verified per-binder by isolation variants (V-O/V-P/V-Q/V-U).
+    // All specialized, none general, exact multiset (sorted, order-free).
+    List<String> sortedFills = fills.stream().sorted().toList();
+    check("rec.fills",
+        sortedFills.equals(
+            List.of("setEnvRef1", "setEnvRef1", "setEnvWord1", "setEnvWord1")),
+        String.valueOf(fills));
     check("rec.no-general-setenv", !generalSetEnv, String.valueOf(fills));
     check("rec.no-factory", !anyFactory, "factory emitted");
 
@@ -784,7 +859,7 @@ public final class Wave6FlatThunkCodegenCheck {
     Map<String, Object> funBind = Map.of("binder",
         Map.of("id", lid("f"), "reps", List.of("lifted")), "rhs", funRhs);
     Object binds = List.of(funBind,
-        thunkBind("t", kone(module, "Box1", List.of(var("f")))));
+        thunkBind("t", kone(module, "Box1", List.of(var("f"))), List.of("f")));
     Object body = Map.of("e", "let", "rec", true, "binds", binds,
         "body", app(lid("f"), List.of(var("w"))));
     Map<String, Object> doc = document(module,
@@ -835,13 +910,16 @@ public final class Wave6FlatThunkCodegenCheck {
     Object force = polyCase(app(lid("a"), List.of()), "u1",
         polyCase(app(lid("b"), List.of()), "u2", app(lid("c"), List.of())));
     Object body = Map.of("e", "let", "rec", false, "binds",
-        List.of(thunkBind("a", kone(module, "Box2", List.of(var("w1"), var("w2"))))),
+        List.of(thunkBind("a", kone(module, "Box2", List.of(var("w1"), var("w2"))),
+            List.of("w1", "w2"))),
         "body", Map.of("e", "let", "rec", false, "binds",
             List.of(thunkBind("b",
-                kone(module, "Box3", List.of(var("r1"), var("r2"), var("r3"))))),
+                kone(module, "Box3", List.of(var("r1"), var("r2"), var("r3"))),
+                List.of("r1", "r2", "r3"))),
             "body", Map.of("e", "let", "rec", false, "binds",
                 List.of(thunkBind("c",
-                    kone(module, "BoxM", List.of(var("w1"), var("r1"), var("r2"))))),
+                    kone(module, "BoxM", List.of(var("w1"), var("r1"), var("r2"))),
+                    List.of("w1", "r1", "r2"))),
                 "body", force)));
     Map<String, Object> doc = document(module,
         List.of(topBind(module, "entry", formals, body, List.of("lifted"))),
@@ -859,6 +937,7 @@ public final class Wave6FlatThunkCodegenCheck {
     int general = 0;
     boolean specialized = false;
     boolean factory = false;
+    List<String> bigAllocs = new ArrayList<>();
     for (MethodModel m : ClassFile.of().parse(bytes).methods()) {
       ThunkCalls calls = thunkCalls(m);
       for (String fill : calls.fills()) {
@@ -871,10 +950,20 @@ public final class Wave6FlatThunkCodegenCheck {
       if (!calls.factories().isEmpty()) {
         factory = true;
       }
+      bigAllocs.addAll(calls.conAllocs());
     }
-    check("big.general-setenv", general == 3, "general=" + general);
+    // W8-3 Cause A again: all three bodies are saturated constructor
+    // applications, so each allocates its Con directly (Box2 as W2, Box3 as
+    // R3, BoxM as W1R2) with no thunk allocation and no environment fill at
+    // all. Capturing formals rules out statics.
+    check("big.direct-allocs",
+        bigAllocs.stream().sorted().toList().equals(List.of("R3", "W1R2", "W2")),
+        String.valueOf(bigAllocs));
+    check("big.general-setenv", general == 0, "general=" + general);
     check("big.no-specialized", !specialized, "specialized fill emitted");
     check("big.no-factory", !factory, "factory emitted");
+    check("big.no-statics", countStaticConstructors(files, module) == 0,
+        "capturing thunk staticized");
 
     Info entry = new Linker(files).link(module, "entry", formals.size(),
         List.of("int", "int", "lifted", "lifted", "lifted"), List.of("lifted"));
