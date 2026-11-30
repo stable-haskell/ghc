@@ -911,16 +911,19 @@ public final class Wave4DirectCallPerfCheck {
 
   // --------------------------------- P1: wide frames stay off direct calls
 
-  private static final int WIDE_ARGS = 256;
+  // Frozen admitted-lane capacity (see Note [Frozen admitted-lane capacity]
+  // in Abi: 64 registers per lane; DeadEndTailCallCheck pins 64 admits /
+  // 65 refuses byte-for-byte): the widest admittable word frame.
+  private static final int WIDE_ARGS = 64;
   private static final int WIDE_CHAIN = 64;
 
   /**
-   * P1 regression: a chain of 64 functions, each taking 256 word arguments
-   * (512 JVM local slots per Java frame), must NOT use the direct-call fast
-   * path. The frame/argument budget ({@code vals.size() <= 8}) forces every
-   * call onto the bounce path, so the chain runs to the exact result with a
-   * flat Java stack instead of overflowing {@code -Xss256k} around
-   * {@code directDepth == 33}.
+   * P1 regression: a chain of 64 functions, each taking 64 word arguments
+   * (128 JVM local slots per Java frame, the frozen 64/lane maximum), must
+   * NOT use the direct-call fast path. The frame/argument budget
+   * ({@code vals.size() <= 8}) forces every call onto the bounce path, so
+   * the chain runs to the exact result with a flat Java stack instead of
+   * overflowing {@code -Xss256k} around {@code directDepth == 33}.
    */
   private static void wideChain256StaysOffDirect() {
     try {
@@ -949,9 +952,9 @@ public final class Wave4DirectCallPerfCheck {
       }
       Compiled c = compileDoc(doc(true, binds, Map.of()));
       ClassModel cm = ClassFile.of().parse(c.bytes());
-      check("w41: 256-arg chain emits no direct block invokes",
+      check("w41: 64-arg chain emits no direct block invokes",
           countDirectInvokes(cm, c.cg().className) == 0, "direct present");
-      check("w41: 256-arg chain emits no tryEnterDirect",
+      check("w41: 64-arg chain emits no tryEnterDirect",
           countTryEnterDirect(cm) == 0, "tryEnterDirect present");
       List<String> argReps = new ArrayList<>();
       for (int j = 0; j < WIDE_ARGS; j++) {
@@ -959,7 +962,7 @@ public final class Wave4DirectCallPerfCheck {
       }
       Fiber f = runEntry(c, "w0", WIDE_ARGS, argReps, List.of("int"),
           new long[WIDE_ARGS], new Object[0]);
-      check("w41: 256-arg 64-chain runs to exact 7", f.w[0] == 7L, "w0=" + f.w[0]);
+      check("w41: 64-arg 64-chain runs to exact 7", f.w[0] == 7L, "w0=" + f.w[0]);
       check("w41: wide chain leaves no direct depth", f.directDepth == 0,
           "depth=" + f.directDepth);
       check("w41: wide chain unwinds the explicit stack",

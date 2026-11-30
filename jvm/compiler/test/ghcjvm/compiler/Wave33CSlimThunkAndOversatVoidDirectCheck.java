@@ -747,6 +747,11 @@ public final class Wave33CSlimThunkAndOversatVoidDirectCheck {
       for (Class<?> c : seen) {
         names.add(c.getName());
       }
+      // Genuine taxonomy evolution: Thunk$ThunkW1 (unboxed scalar-result
+      // carrier) and Thunk$PrimResult (Wave 41-02 32-byte unboxed scalar
+      // thunk; see its Note [PrimResult 32-Byte Unboxed Scalar Thunk &
+      // JMM Ordering]) joined the sealed hierarchy. The no-Env-carrier
+      // and base-field pins below are unchanged.
       Set<String> want = Set.of("ghcjvm.rts.Thunk", "ghcjvm.rts.Thunk$R1",
           "ghcjvm.rts.Thunk$R2", "ghcjvm.rts.Thunk$W1", "ghcjvm.rts.Thunk$W1R1",
           "ghcjvm.rts.Thunk$N", "ghcjvm.rts.Thunk$SingleEntry",
@@ -754,7 +759,8 @@ public final class Wave33CSlimThunkAndOversatVoidDirectCheck {
           "ghcjvm.rts.Thunk$SingleEntry$R3", "ghcjvm.rts.Thunk$SingleEntry$W1",
           "ghcjvm.rts.Thunk$SingleEntry$W2", "ghcjvm.rts.Thunk$SingleEntry$W1R1",
           "ghcjvm.rts.Thunk$SingleEntry$W2R1", "ghcjvm.rts.Thunk$SingleEntry$W2R2",
-          "ghcjvm.rts.Thunk$SingleEntry$W1R2");
+          "ghcjvm.rts.Thunk$SingleEntry$W1R2", "ghcjvm.rts.Thunk$ThunkW1",
+          "ghcjvm.rts.Thunk$PrimResult");
       check("w33c: permitted Thunk taxonomy unchanged", names.equals(want),
           "seen=" + names);
       boolean noEnv = true;

@@ -396,6 +396,49 @@ public final class Wave17HotfixCompilerCheck {
     return n;
   }
 
+  /** W21-1 escape-aware seam sites ({@code Con.boxIntW1} invokes). */
+  private static int boxIntW1Calls(byte[] bytes) throws Exception {
+    int n = 0;
+    for (MethodModel m : methodsOf(bytes)) {
+      for (CodeElement el : codeOf(m)) {
+        if (el instanceof InvokeInstruction inv
+            && inv.method().owner().asInternalName().equals("ghcjvm/rts/Con")
+            && inv.method().name().stringValue().equals("boxIntW1")) {
+          n++;
+        }
+      }
+    }
+    return n;
+  }
+
+  /** Fresh {@code new Con.W1} allocations in bytecode (direct leg). */
+  private static int freshConW1(byte[] bytes) throws Exception {
+    int n = 0;
+    for (MethodModel m : methodsOf(bytes)) {
+      for (CodeElement el : codeOf(m)) {
+        if (el instanceof NewObjectInstruction ni
+            && ni.className().asInternalName().equals("ghcjvm/rts/Con$W1")) {
+          n++;
+        }
+      }
+    }
+    return n;
+  }
+
+  /** Whether the uncached {@code Con.boxInt} seam is used. */
+  private static boolean hasBoxInt(byte[] bytes) throws Exception {
+    for (MethodModel m : methodsOf(bytes)) {
+      for (CodeElement el : codeOf(m)) {
+        if (el instanceof InvokeInstruction inv
+            && inv.method().owner().asInternalName().equals("ghcjvm/rts/Con")
+            && inv.method().name().stringValue().equals("boxInt")) {
+          return true;
+        }
+      }
+    }
+    return false;
+  }
+
   // ------------------------------------------------- Test 1: $pureRec preemption
 
   /** tak(12,8,4) reference. */
@@ -648,10 +691,24 @@ public final class Wave17HotfixCompilerCheck {
     }
   }
 
+  /**
+   * Compile with the SCC switch forced, isolating the {@code scc$} path
+   * from W24 {@code $jvmDirect} preemption: small (≤6-formal) SCC members
+   * now take per-member speculative workers first ("never swallow a
+   * {@code $jvmDirect} function into {@code scc$}"), so under default
+   * flags no {@code scc$} method forms for these fixtures. Pinning
+   * {@code ghcjvm.codegen.jvmDirect=false} here exercises the live
+   * {@code scc$} path in every shape and runtime leg below; the default-flag
+   * preemption itself is pinned once in {@link #sccSelfLoop} and in the
+   * foundation triad.
+   */
   private static Compiled compileWithScc(Doc doc, boolean enabled) throws Exception {
     String key = "ghcjvm.sccSupermethod";
     String prev = System.getProperty(key);
+    String jdKey = "ghcjvm.codegen.jvmDirect";
+    String jdPrev = System.getProperty(jdKey);
     System.setProperty(key, enabled ? "true" : "false");
+    System.setProperty(jdKey, "false");
     try {
       return compileDoc(doc);
     } finally {
@@ -659,6 +716,11 @@ public final class Wave17HotfixCompilerCheck {
         System.clearProperty(key);
       } else {
         System.setProperty(key, prev);
+      }
+      if (jdPrev == null) {
+        System.clearProperty(jdKey);
+      } else {
+        System.setProperty(jdKey, jdPrev);
       }
     }
   }
@@ -760,6 +822,27 @@ public final class Wave17HotfixCompilerCheck {
     check("whf: low-fuel parity across the kill switch",
         yon.fiber().w[0] == yoff.fiber().w[0],
         "on=" + yon.fiber().w[0] + " off=" + yoff.fiber().w[0]);
+    // W24 division of labor under default flags: small SCC members take
+    // per-member $jvmDirect workers first, so no scc$ method forms even
+    // with the supermethod switch on. The preempted module stays exact
+    // and matches the isolated scc$ path above.
+    Compiled jd = compileDoc(selfCrossDoc(module));
+    checkLoader(jd, "whf self-cross default-flags module");
+    check("whf: default flags preempt scc$ for $jvmDirect",
+        sccMethods(jd.bytes()).isEmpty(), "scc$ emitted");
+    boolean hasJvmDirect = false;
+    for (MethodModel mm : methodsOf(jd.bytes())) {
+      if (mm.methodName().stringValue().contains("$jvmDirect")) {
+        hasJvmDirect = true;
+      }
+    }
+    check("whf: default flags emit $jvmDirect workers", hasJvmDirect, "none");
+    RunResult rjd = runEntry(jd, module, "whfGoSC",
+        List.of("int"), List.of("int"), new long[] {10L}, Abi.DEFAULT_FUEL);
+    check("whf: preempted run reaches DONE", rjd.status() == Abi.DONE,
+        "st=" + rjd.status());
+    check("whf: preempted run matches the scc$ path",
+        rjd.fiber().w[0] == oracle, "w0=" + rjd.fiber().w[0]);
   }
 
   // ------------------------------------------------- Test 3: region ordering
@@ -851,9 +934,15 @@ public final class Wave17HotfixCompilerCheck {
     checkLoader(off, "whf direct-caller disabled module");
     check("whf: local helper inlines with the rewrite on",
         onStats.inlinedClosures() >= 1, String.valueOf(onStats));
-    check("whf: $direct set identical with rewrite on/off",
-        directNames(on.bytes()).equals(directNames(off.bytes())),
-        "on=" + directNames(on.bytes()) + " off=" + directNames(off.bytes()));
+    // The rewrite inlines the local helper, so exactly its $direct twin
+    // disappears with the block; every surviving entry keeps its $direct
+    // twin in both modes (the old blind equality failed once small local
+    // closures gained $direct twins of their own).
+    List<String> onDirects = directNames(on.bytes());
+    List<String> offDirects = directNames(off.bytes());
+    check("whf: rewrite only removes the inlined helper $direct",
+        offDirects.containsAll(onDirects) && offDirects.size() == onDirects.size() + 1,
+        "on=" + onDirects + " off=" + offDirects);
     check("whf: caller and callee keep $direct",
         directNames(on.bytes()).size() >= 2, String.valueOf(directNames(on.bytes())));
     RunResult ron = runEntry(on, "WHF4", "whfGoDC",
@@ -1022,9 +1111,12 @@ public final class Wave17HotfixCompilerCheck {
 
   /**
    * A {@code let x = I#(w)} scrutinized hot but returned once cold is a
-   * SINKABLE shape that must stay legacy for the canonical box seam (the
-   * let-bound box emits the HotSpot scalar-replaceable {@code new Con.W1}),
-   * while a case-only box still folds away entirely.
+   * SINKABLE shape that must stay legacy for the region-escape decision
+   * (single cold escape, nothing sunk, case-only use folds), while the
+   * emitted boxes follow the W21-1 escape-aware seam: both escaping boxes
+   * route through {@code Con.boxIntW1} (zero-alloc in range, fresh inside
+   * the seam out of range), never a direct {@code new Con.W1} in bytecode
+   * and never the uncached {@code boxInt} helper.
    */
   private static Doc boxSeamDoc(String module) {
     Map<String, Constructor> ctors = Map.of(boxIIdent().key(), boxIDesc());
@@ -1100,8 +1192,9 @@ public final class Wave17HotfixCompilerCheck {
         RegionEscapeLowering.classifyLetCon(boxBind, List.of(), virtBody, ctors);
     check("whf: case-only I# still folds",
         dVirt.outcome() == RegionEscapeLowering.Outcome.VIRTUAL, String.valueOf(dVirt));
-    // End to end: the legacy box and the hot-arm materialization both emit
-    // concrete new Con.W1, never a boxInt helper call.
+    // End to end: the legacy box and the hot-arm materialization both
+    // escape, so both route through the boxIntW1 seam (two seam sites,
+    // zero fresh Con.W1 in bytecode, never the uncached boxInt helper).
     RegionEscapeLowering.drainStats();
     Compiled on = compileWithRegion(boxSeamDoc("WHF7"), true);
     RegionEscapeLowering.Stats onStats = RegionEscapeLowering.drainStats();
@@ -1109,8 +1202,12 @@ public final class Wave17HotfixCompilerCheck {
     check("whf: box-seam compile sinks nothing",
         onStats.sunkLets() == 0, String.valueOf(onStats));
     check("whf: case-only box folds", onStats.foldedLets() >= 1, String.valueOf(onStats));
-    check("whf: box module emits two concrete Con.W1 sites",
-        conAllocs(on.bytes()) == 2, "allocs=" + conAllocs(on.bytes()));
+    check("whf: box module routes both escaping boxes through boxIntW1",
+        boxIntW1Calls(on.bytes()) == 2, "sites=" + boxIntW1Calls(on.bytes()));
+    check("whf: box module emits no fresh Con.W1 in bytecode",
+        freshConW1(on.bytes()) == 0, "fresh=" + freshConW1(on.bytes()));
+    check("whf: box module never takes the uncached boxInt seam",
+        !hasBoxInt(on.bytes()), "boxInt present");
     Info info = linkEntry(on, "WHF7", "whfGoBX", 2,
         List.of("int", "int"), List.of("lifted"));
     Fiber fcold = freshFiber(Abi.DEFAULT_FUEL);

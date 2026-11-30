@@ -653,10 +653,18 @@ public final class Wave34TTmcSlabJsonSub2xCheck {
       for (JstgPass p : passes) {
         names.add(p.name());
       }
+      // Genuine pipeline evolution (rem-p2-perf-sub2x + Wave 41 gates): the
+      // default grew demand-thunk-elision, staged-pap-complete,
+      // enum-fold-fusion, closure-env-slim, the default-on
+      // grin-points-to-eval-devirt gate, and the always-last
+      // forwarder-call-through after lambda-lift. The TMC invariant is
+      // unchanged: result-wrapped-tmc still runs strictly after stream-fold.
       List<String> want = List.of("char-builder-sink",
           "peephole-licm", "counted-array-loop", "stream-fold",
           "peephole-licm", "result-wrapped-tmc", "constructor-specialize",
-          "known-hof-specialize", "lambda-lift");
+          "known-hof-specialize", "demand-thunk-elision", "staged-pap-complete",
+          "enum-fold-fusion", "closure-env-slim", "lambda-lift",
+          "grin-points-to-eval-devirt", "forwarder-call-through");
       check(names.equals(want), "w34t-pass-order", names.toString());
       int fold = names.indexOf("stream-fold");
       int tmc = names.indexOf("result-wrapped-tmc");
@@ -664,6 +672,10 @@ public final class Wave34TTmcSlabJsonSub2xCheck {
           "fold=" + fold + " tmc=" + tmc);
       check(names.indexOf("result-wrapped-tmc") >= 0, "w34t-tmc-in-default",
           names.toString());
+      int enumFold = names.indexOf("enum-fold-fusion");
+      check(enumFold > names.indexOf("staged-pap-complete")
+          && enumFold < names.indexOf("closure-env-slim"),
+          "w34t-enum-fold-placement", names.toString());
     } catch (Exception e) {
       check(false, "w34t-pass-order", String.valueOf(e));
     }

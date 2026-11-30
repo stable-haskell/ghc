@@ -251,6 +251,35 @@ public final class Wave17SccSupermethodCheck {
     }
   }
 
+  /**
+   * Compile with the supermethod switch forced while isolating the
+   * {@code scc$} path from W24 {@code $jvmDirect} preemption (small
+   * word/ref members take per-member speculative workers first, so under
+   * default flags no {@code scc$} method forms for the scanner, suspend,
+   * and bench fixtures). The default-flag preemption itself is pinned in
+   * {@code Wave17HotfixCompilerCheck} and the foundation triad.
+   */
+  private static Compiled compileWithIsolated(Doc doc, boolean enabled) throws Exception {
+    String prev = System.getProperty("ghcjvm.sccSupermethod");
+    String jdPrev = System.getProperty("ghcjvm.codegen.jvmDirect");
+    System.setProperty("ghcjvm.sccSupermethod", enabled ? "true" : "false");
+    System.setProperty("ghcjvm.codegen.jvmDirect", "false");
+    try {
+      return compileDoc(doc);
+    } finally {
+      if (prev == null) {
+        System.clearProperty("ghcjvm.sccSupermethod");
+      } else {
+        System.setProperty("ghcjvm.sccSupermethod", prev);
+      }
+      if (jdPrev == null) {
+        System.clearProperty("ghcjvm.codegen.jvmDirect");
+      } else {
+        System.setProperty("ghcjvm.codegen.jvmDirect", jdPrev);
+      }
+    }
+  }
+
   private static Ident voidToken(String module, String name) {
     Map<String, Object> m = new LinkedHashMap<>();
     m.put("entity", "binding");
@@ -617,8 +646,8 @@ public final class Wave17SccSupermethodCheck {
     try {
       String module = "W17B";
       Doc doc = scannerDoc(module);
-      Compiled on = compileWith(doc, true);
-      Compiled off = compileWith(doc, false);
+      Compiled on = compileWithIsolated(doc, true);
+      Compiled off = compileWithIsolated(doc, false);
       checkLoader(on, "w17b enabled module");
       checkLoader(off, "w17b disabled module");
       List<MethodModel> sccs = sccMethods(on.bytes());
@@ -931,8 +960,8 @@ public final class Wave17SccSupermethodCheck {
               new BindGroup(true, List.of(aBind, bBind)),
               new BindGroup(false, List.of(goBind))),
           ctors);
-      Compiled on = compileWith(doc, true);
-      Compiled off = compileWith(doc, false);
+      Compiled on = compileWithIsolated(doc, true);
+      Compiled off = compileWithIsolated(doc, false);
       checkLoader(on, "w17s enabled module");
       check("w17: suspend module emits one scc$ method", sccMethods(on.bytes()).size() == 1,
           "found " + sccMethods(on.bytes()).size());
@@ -1043,8 +1072,8 @@ public final class Wave17SccSupermethodCheck {
       String module = "W17P";
       long n = 1_000_000L;
       Doc doc = benchDoc(module);
-      Compiled on = compileWith(doc, true);
-      Compiled off = compileWith(doc, false);
+      Compiled on = compileWithIsolated(doc, true);
+      Compiled off = compileWithIsolated(doc, false);
       checkLoader(on, "w17p enabled module");
       check("w17: bench module emits one scc$ method", sccMethods(on.bytes()).size() == 1,
           "found " + sccMethods(on.bytes()).size());

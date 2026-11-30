@@ -655,10 +655,15 @@ public final class Wave12CodegenAndAllocPerfCheck {
 
   private static void boxSeam() {
     try {
-      // W16-6: a dynamic I# payload compiles to a direct new Con.W1 so
-      // HotSpot C2 scalar-replaces the short-lived box (routing it
-      // through Con.boxInt/boxIntW1 would merge Phi(cache, new W1) and
-      // propagate the shared cache's GlobalEscape onto the fresh box).
+      // W21-1 escape-aware routing (Wave 21 Slice 1, pinned independently by
+      // Wave21ConFlatAndInlineCaseCheck w21.escape.*): a dynamic box that
+      // demonstrably escapes (returned across blocks here) shares the
+      // cached box through Con.boxIntW1/boxCharW1 instead of a direct new
+      // Con.W1. In-range payloads alias the per-descriptor cache (zero
+      // allocation, a genuine win over the old direct leg); out-of-range
+      // payloads allocate fresh inside the seam (one box either way, value
+      // identical). The W16-6 scalar-replacement shape survives on the
+      // local (non-escaping) leg pinned below.
       Ident w = lid("w12w");
       Bind mkI = fun(gid("u", "W12B", "mkI"), List.of(localBinder(w, List.of(Rep.INT))),
           List.of(Rep.LIFTED),
@@ -668,14 +673,13 @@ public final class Wave12CodegenAndAllocPerfCheck {
               new Constructor(intBoxId(), null, 1, 1, List.of(Rep.INT), null)),
           Map.of());
       Compiled ic = compileDoc(iDoc);
-      check("w12: dynamic I# allocates a direct Con.W1",
-          hasNew(ic.bytes(), "ghcjvm/rts/Con$W1")
-              && hasInvoke(ic.bytes(), "ghcjvm/rts/Con$W1", "<init>")
-              && !hasInvoke(ic.bytes(), "ghcjvm/rts/Con", "boxInt")
-              && !hasInvoke(ic.bytes(), "ghcjvm/rts/Con", "boxIntW1"),
-          "no direct W1 or box seam leaked");
+      check("w12: escaping dynamic I# shares the cached boxIntW1 seam",
+          hasInvoke(ic.bytes(), "ghcjvm/rts/Con", "boxIntW1")
+              && !hasNew(ic.bytes(), "ghcjvm/rts/Con$W1")
+              && !hasInvoke(ic.bytes(), "ghcjvm/rts/Con", "boxInt"),
+          "no boxIntW1 seam");
 
-      // C#: a dynamic payload likewise bypasses the shared CHARLIKE seam.
+      // C#: an escaping dynamic payload likewise takes the shared seam.
       Bind mkC = fun(gid("u", "W12B", "mkC"), List.of(localBinder(w, List.of(Rep.INT))),
           List.of(Rep.LIFTED),
           new ConE(charBoxId(), List.of(new VarArg(w)), List.of(List.of(Rep.WORD))));
@@ -684,12 +688,46 @@ public final class Wave12CodegenAndAllocPerfCheck {
               new Constructor(charBoxId(), null, 1, 1, List.of(Rep.WORD), null)),
           Map.of());
       Compiled cc = compileDoc(cDoc);
-      check("w12: dynamic C# allocates a direct Con.W1",
-          hasNew(cc.bytes(), "ghcjvm/rts/Con$W1")
-              && hasInvoke(cc.bytes(), "ghcjvm/rts/Con$W1", "<init>")
-              && !hasInvoke(cc.bytes(), "ghcjvm/rts/Con", "boxChar")
-              && !hasInvoke(cc.bytes(), "ghcjvm/rts/Con", "boxCharW1"),
-          "no direct W1 or box seam leaked");
+      check("w12: escaping dynamic C# shares the cached boxCharW1 seam",
+          hasInvoke(cc.bytes(), "ghcjvm/rts/Con", "boxCharW1")
+              && !hasNew(cc.bytes(), "ghcjvm/rts/Con$W1")
+              && !hasInvoke(cc.bytes(), "ghcjvm/rts/Con", "boxChar"),
+          "no boxCharW1 seam");
+
+      // Local (non-escaping) leg: a dynamic I# box consumed by in-method
+      // dispatch keeps the direct new Con.W1 (the W16-6 HotSpot
+      // scalar-replacement shape). The outer case carries a
+      // default-with-binder arm, which the known-constructor fold refuses
+      // (the binder names the scrutinee), so the box materializes once
+      // through the non-escaping conApp leg while every use stays in
+      // method (same shape Wave21ConFlatAndInlineCaseCheck pins).
+      Ident lx = lid("w12lx");
+      Ident lb = lid("w12lb");
+      Ident lw2 = lid("w12lw2");
+      AltType algAlt = new AltType("alg", 0, null, null);
+      CaseE localInner = new CaseE(new App(lx, List.of()),
+          localBinder(lb, List.of(Rep.LIFTED)), algAlt,
+          List.of(new Alt("data", intBoxId(), null,
+              List.of(localBinder(lw2, List.of(Rep.INT))),
+              new OpE(primop("+#"),
+                  List.of(new VarArg(lw2), new LitArg(intLit("1"))),
+                  List.of(Rep.INT), null))));
+      CaseE localOuter = new CaseE(
+          new ConE(intBoxId(), List.of(new VarArg(w)), List.of(List.of(Rep.INT))),
+          localBinder(lx, List.of(Rep.LIFTED)), algAlt,
+          List.of(new Alt("default", null, null,
+              List.of(localBinder(lx, List.of(Rep.LIFTED))), localInner)));
+      Bind mkILocal = fun(gid("u", "W12B", "mkILocal"),
+          List.of(localBinder(w, List.of(Rep.INT))), List.of(Rep.INT), localOuter);
+      Doc iLocalDoc = docOf("W12B", List.of(mkILocal),
+          Map.of(intBoxId().key(),
+              new Constructor(intBoxId(), null, 1, 1, List.of(Rep.INT), null)),
+          Map.of());
+      Compiled icLocal = compileDoc(iLocalDoc);
+      check("w12: local dynamic I# allocates a direct Con.W1",
+          hasNew(icLocal.bytes(), "ghcjvm/rts/Con$W1")
+              && !hasInvoke(icLocal.bytes(), "ghcjvm/rts/Con", "boxIntW1"),
+          "seam on the local leg kills scalar replacement");
 
       // Compile-time literals inside the cached range share the
       // zero-allocation box through the concrete-typed seam (each worker
@@ -731,11 +769,15 @@ public final class Wave12CodegenAndAllocPerfCheck {
               new Constructor(intBoxId(), null, 1, 1, List.of(Rep.INT), null)),
           Map.of());
       Compiled icBig = compileDoc(iBigDoc);
-      check("w12: out-of-range I# literal allocates a direct Con.W1",
-          hasNew(icBig.bytes(), "ghcjvm/rts/Con$W1")
-              && !hasInvoke(icBig.bytes(), "ghcjvm/rts/Con", "boxInt")
-              && !hasInvoke(icBig.bytes(), "ghcjvm/rts/Con", "boxIntW1"),
-          "seam leaked");
+      // Out-of-range literals escape here, so they share the seam too (the
+      // seam allocates fresh inside for out-of-range payloads: still one
+      // box, identical value; the legacy direct leg survives only for the
+      // local shape pinned above).
+      check("w12: out-of-range I# literal shares the boxIntW1 seam",
+          hasInvoke(icBig.bytes(), "ghcjvm/rts/Con", "boxIntW1")
+              && !hasNew(icBig.bytes(), "ghcjvm/rts/Con$W1")
+              && !hasInvoke(icBig.bytes(), "ghcjvm/rts/Con", "boxInt"),
+          "direct leg or uncached seam");
 
       // Legacy (non-canonical unit) construction keeps the new/init path.
       Ident kx = conIdent("u", "W12B", "Kx");
@@ -771,25 +813,40 @@ public final class Wave12CodegenAndAllocPerfCheck {
         }
       }
       check("w12: join machine dispatches via tableswitch", hasTableSwitch, "none");
-      // The whole module touches f.fuel only at machine entry/edges: entry
-      // load, yield spill, resume reload. Legacy per-backedge field traffic
-      // would repeat getfield+putfield per member transition.
-      long fuelGets = 0;
-      long fuelPuts = 0;
+      // Per-method hoisting (W24 $jvmDirect evolution): every emitted twin
+      // (b0$direct, b1, jd0$jvmDirect, jd1$jvmDirect) carries its own
+      // entry-load / yield-spill / resume-reload triple, so module totals
+      // scale with the deliberately duplicated method count instead of
+      // staying at the pre-twin 3/3. The invariant that matters — fuel is
+      // touched O(1) times per method at entry/edges, never per backedge —
+      // is pinned per method: no method may exceed the hoisted triple.
+      int fuelMethods = 0;
+      boolean perMethodHoisted = true;
+      StringBuilder fuelDetail = new StringBuilder();
       for (MethodModel m : ClassFile.of().parse(c.bytes()).methods()) {
+        long g = 0, p = 0;
         for (CodeElement el : codeOf(m)) {
           if (el instanceof FieldInstruction fi
               && fi.field().name().stringValue().equals("fuel")) {
             if (fi.opcode() == Opcode.GETFIELD) {
-              fuelGets++;
+              g++;
             } else if (fi.opcode() == Opcode.PUTFIELD) {
-              fuelPuts++;
+              p++;
             }
           }
         }
+        if (g + p > 0) {
+          fuelMethods++;
+          if (g > 3 || p > 2) {
+            perMethodHoisted = false;
+          }
+          fuelDetail.append(m.methodName().stringValue())
+              .append("=").append(g).append("/").append(p).append(" ");
+        }
       }
-      check("w12: hoisted fuel keeps field traffic bounded",
-          fuelGets <= 3 && fuelPuts <= 3, "gets=" + fuelGets + " puts=" + fuelPuts);
+      check("w12: hoisted fuel keeps field traffic bounded per method",
+          perMethodHoisted && fuelMethods <= 4,
+          "methods=" + fuelMethods + " " + fuelDetail);
       // Exact accounting across yields: the HoistReload path is exercised by
       // the multi-join execution check (N = 100_000 below).
     } catch (Throwable t) {

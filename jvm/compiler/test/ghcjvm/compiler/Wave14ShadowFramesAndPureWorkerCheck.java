@@ -62,12 +62,19 @@ import java.util.Map;
  *   {@code SP_NO_PROMPTS} holds, two once prompts are invalidated (the eager
  *   fallback). Both paths return the exact oracle value.</li>
  *   <li>A 7-argument leaf ({@code mix7}) exercises the shadow-inline path
- *   through {@code $direct}: same one-push fast path, same eager fallback,
- *   no {@code $pure} method emitted.</li>
- *   <li>Recursive {@code tak}/{@code fib}/{@code ack} keep the eager
- *   {@code $direct} path (a multi-level lazy unwind would invert frame order
- *   without {@code Fiber.wsp}/{@code Fiber.rsp} pointer access, which lives
- *   in W14-2-owned {@code Fiber}; see {@code PureWorkerLowering} and the
+ *   through {@code $direct} and additionally earns its own {@code $pure}
+ *   worker: the raw convention admits up to 8 non-void formals (matching
+ *   the direct-call budget), so the widened gate covers 7-argument leaves.
+ *   Same one-push fast path, same eager fallback.</li>
+ *   <li>Recursive word-only {@code tak} speculates through a guarded
+ *   {@code $jvmDirect} worker (prompt guard plus fuel/depth/abort grants,
+ *   eager fallback intact): exact oracle values, empty direct depth, at
+ *   most the harness {@code Stop} frame while {@code SP_NO_PROMPTS} holds,
+ *   full eager frame materialization once prompts are invalidated.
+ *   {@code fib}/{@code ack} keep the eager {@code $direct} path (a
+ *   multi-level lazy unwind would invert frame order without
+ *   {@code Fiber.wsp}/{@code Fiber.rsp} pointer access, which lives in
+ *   W14-2-owned {@code Fiber}; see {@code PureWorkerLowering} and the
  *   {@code shadowLeafCall} notes in {@code Codegen}): exact oracle values,
  *   empty direct depth, loader-clean classes.</li>
  *   <li>{@code INT64}/{@code WORD64} leaves ({@code id64}, {@code idw64},
@@ -956,8 +963,15 @@ public final class Wave14ShadowFramesAndPureWorkerCheck {
     try {
       TAK_C = compileDoc(takDoc("W14T"));
       checkLoader(TAK_C, "tak module");
-      check("w14: recursive tak keeps the eager path (no shadow guard)",
-          !hasInvoke(TAK_C.bytes(), "ghcjvm/rts/Info", "isNoPrompts"), "guard present");
+      // W24 evolution: the word-only self-recursive worker speculates
+      // through a guarded $jvmDirect worker (prompt-era guard, entry grant,
+      // fuel minimum, abort cell into the eager fallback) instead of
+      // materializing eager frames up front. The guard plus the eager
+      // fallback (pinned dynamically in invalidation()) keep the
+      // speculation sound; exactness and empty direct depth below are
+      // unchanged, and loader-cleanliness is asserted by checkLoader.
+      check("w14: recursive tak runs guarded $jvmDirect speculation (prompt guard present)",
+          hasInvoke(TAK_C.bytes(), "ghcjvm/rts/Info", "isNoPrompts"), "guard absent");
       check("w14: recursive tak has no $pure worker (no status channel for unwind)",
           pureMethods(TAK_C.bytes()).isEmpty(), "pure emitted");
       Fiber f12 = runEntry(TAK_C, "W14T", "tak", 3, List.of("int", "int", "int"), List.of("int"),
@@ -965,7 +979,11 @@ public final class Wave14ShadowFramesAndPureWorkerCheck {
       check("w14: tak(12,8,4) is exact", f12.w[0] == 12L, "w0=" + f12.w[0]);
       check("w14: tak leaves no direct depth", f12.directDepth == 0,
           "depth=" + f12.directDepth);
-      check("w14: tak materializes eager frames", f12.framesPushed > 100,
+      // Fast leg: the whole tak(12,8,4) completes inside speculation, so at
+      // most the harness Stop frame is pushed. The eager leg (full frame
+      // materialization) is pinned after prompt invalidation below, where
+      // the guard forces the fallback path.
+      check("w14: tak fast leg pushes (almost) no frames", f12.framesPushed <= 2,
           "framesPushed=" + f12.framesPushed);
       long expectSmall = takRef(12L, 8L, 4L);
       check("w14: oracle pins tak(12,8,4)", expectSmall == 12L, "oracle=" + expectSmall);
@@ -1069,8 +1087,17 @@ public final class Wave14ShadowFramesAndPureWorkerCheck {
     try {
       MIX_C = compileDoc(mixDoc("W14M"));
       checkLoader(MIX_C, "mix module");
-      check("w14: mix7 has no $pure worker (7 args exceed the raw convention)",
-          pureMethods(MIX_C.bytes()).isEmpty(), "pure emitted");
+      // Widened raw convention (up to 8 non-void formals, Wave 23): the
+      // 7-argument leaf earns its own $pure worker alongside the
+      // shadow-inline $direct caller below. The worker stays Fiber-free
+      // (raw longs/objects only) exactly like its 3-argument siblings.
+      List<MethodModel> mixPures = pureMethods(MIX_C.bytes());
+      check("w14: mix7 gets one $pure worker (7 args fit the widened convention)",
+          mixPures.size() == 1, "n=" + mixPures.size());
+      for (MethodModel m : mixPures) {
+        check("w14: $pure " + m.methodName().stringValue() + " touches no Fiber state",
+            !methodTouchesFiber(m), "touches Fiber");
+      }
       check("w14: shadow-inline callers guard on SP_NO_PROMPTS",
           hasInvoke(MIX_C.bytes(), "ghcjvm/rts/Info", "isNoPrompts"), "guard absent");
       String internal = MIX_C.cg().className;
@@ -1224,6 +1251,11 @@ public final class Wave14ShadowFramesAndPureWorkerCheck {
           new long[] {12L, 8L, 4L}, new Object[0], Abi.DEFAULT_FUEL, 1 << 20);
       check("w14: tak(12,8,4) stays exact after invalidation", f12.w[0] == 12L,
           "w0=" + f12.w[0]);
+      // Eager leg: with prompts invalidated the prompt guard forces the
+      // fallback path, which materializes the full frame chain (the
+      // pre-speculation behavior the fast leg above replaces).
+      check("w14: tak eager leg materializes frames after invalidation",
+          f12.framesPushed > 100, "framesPushed=" + f12.framesPushed);
     } catch (Throwable t) {
       check("w14: invalidation", false, String.valueOf(t));
     }
