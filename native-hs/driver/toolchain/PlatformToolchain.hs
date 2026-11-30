@@ -23,6 +23,8 @@ module PlatformToolchain
   , validatePlan
   ) where
 
+import Data.List (isInfixOf)
+
 -- | Fixed tool row for one target triple.
 data ToolchainPlan = ToolchainPlan
   { planTriple :: !String
@@ -66,6 +68,18 @@ supportedPlans =
 cxxVocab :: [String]
 cxxVocab = ["-lc++", "-lstdc++", "-lm", "-lc"]
 
+-- | Abolished legacy markers: the configure-time toolchain prober and the
+-- fake C++-runtime package unit must never appear in an emitted plan.
+-- This table is the Haskell mirror of @LEGACY_MARKERS@ in
+-- @scripts\/alpha1_toolchain_plan.py@; mentioning the markers here is the
+-- enforcement mechanism itself, never an emission.
+legacyMarkers :: [String]
+legacyMarkers = ["system-cxx-std-lib", "ghc-toolchain"]
+
+-- | True when a plan field carries either abolished legacy marker.
+carriesLegacy :: String -> Bool
+carriesLegacy field = any (`isInfixOf` field) legacyMarkers
+
 -- | All supported target triples, in canonical order.
 supportedTriples :: [String]
 supportedTriples = map planTriple supportedPlans
@@ -86,6 +100,8 @@ validatePlan plan
   | null (planCxxLibs plan) = Left (InvalidPlan ("empty cxx libs in " ++ planTriple plan))
   | any (`notElem` cxxVocab) (planCxxLibs plan) =
       Left (InvalidPlan ("cxx lib outside closed vocabulary in " ++ planTriple plan))
+  | any carriesLegacy (planTriple plan : planMergeObjs plan : tools ++ planCxxLibs plan) =
+      Left (InvalidPlan ("abolished legacy marker in " ++ planTriple plan))
   | otherwise = Right plan
   where
     tools = [ planCc plan, planCxx plan, planLd plan

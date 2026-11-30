@@ -88,20 +88,22 @@ check-alpha1-toolchain: ## Alpha.1 toolchain-liblink: LibLink cc/clang + -Wall -
 	if grep -q 'ghc-toolchain' "$$DL/settings.txt"; then echo "check-alpha1-toolchain: driver-link emitted legacy prober" >&2; exit 1; fi; \
 	AR_WORD=$$(sed -n 's/^("ar", "\(.*\)")$$/\1/p' "$$DL/settings.txt"); \
 	RANLIB_WORD=$$(sed -n 's/^("ranlib", "\(.*\)")$$/\1/p' "$$DL/settings.txt"); \
-	[ -n "$$AR_WORD" ] && [ -n "$$RANLIB_WORD" ] || { echo "check-alpha1-toolchain: driver-link missing ar/ranlib words" >&2; exit 1; }; \
+	CC_WORD=$$(sed -n 's/^("c-compiler", "\(.*\)")$$/\1/p' "$$DL/settings.txt"); \
+	[ -n "$$AR_WORD" ] && [ -n "$$RANLIB_WORD" ] && [ -n "$$CC_WORD" ] || { echo "check-alpha1-toolchain: driver-link missing ar/ranlib/c-compiler words" >&2; exit 1; }; \
 	command -v "$$AR_WORD" >/dev/null 2>&1 || { echo "check-alpha1-toolchain: driver-link skipped (archive tool $$AR_WORD absent)"; exit 0; }; \
-	cc -O2 -Wall -Wextra -Werror -I native-hs/driver/liblink -c native-hs/driver/liblink/LibLink.c -o "$$DL/LibLink.o"; \
+	command -v "$$CC_WORD" >/dev/null 2>&1 || { echo "check-alpha1-toolchain: driver-link skipped (c-compiler $$CC_WORD absent)"; exit 0; }; \
+	"$$CC_WORD" -O2 -Wall -Wextra -Werror -I native-hs/driver/liblink -c native-hs/driver/liblink/LibLink.c -o "$$DL/LibLink.o"; \
 	"$$AR_WORD" crus "$$DL/liblink-driver.a" "$$DL/LibLink.o"; \
 	"$$RANLIB_WORD" "$$DL/liblink-driver.a"; \
 	if [ "$$(uname -s)" = Darwin ]; then EXT=dylib; else EXT=so; fi; \
-	cc -O2 -Wall -Wextra -Werror -I native-hs/driver/liblink native-hs/driver/liblink/test_liblink.c "$$DL/liblink-driver.a" -o "$$DL/test_liblink_driver"; \
+	"$$CC_WORD" -O2 -Wall -Wextra -Werror -I native-hs/driver/liblink native-hs/driver/liblink/test_liblink.c "$$DL/liblink-driver.a" -o "$$DL/test_liblink_driver"; \
 	"$$DL/test_liblink_driver" "$(BUILD_ROOT)/alpha1-liblink/probe.$$EXT" "$(BUILD_ROOT)/alpha1-liblink/dup_a.$$EXT" "$(BUILD_ROOT)/alpha1-liblink/dup_b.$$EXT" "$$DL" "$$DL/liblink-driver.a" | tee "$$DL/harness.log"; \
 	grep -q 'liblink-harness-green' "$$DL/harness.log"; \
 	"$(BUILD_ROOT)/alpha1-toolchain/TimerChurn" stress 500 | tee "$$DL/timer-stress.log" | grep -q 'stress ok'; \
 	"$(BUILD_ROOT)/alpha1-toolchain/TimerChurn" model 2000 | tee "$$DL/timer-model.log" | grep -q 'model ok'; \
 	"$(BUILD_ROOT)/alpha1-toolchain/TimerChurn" bounds | tee "$$DL/timer-bounds.log" | grep -q 'bounds ok'; \
-	echo "check-alpha1-toolchain: driver-link green ($$TRIPLE via $$AR_WORD/$$RANLIB_WORD, zero Python)"
-	@PINNED_GHC="$(PINNED_GHC)" $(PYTHON) -m unittest tests.foundation.test_alpha1_toolchain_triad tests.foundation.test_alpha1_liblink_timermanager_triad tests.foundation.test_alpha1_liblink_archive_triad tests.foundation.test_alpha1_abolish_ghc_toolchain_triad tests.foundation.test_alpha1_toolchain_driver_triad tests.foundation.test_alpha1_driver_link_triad -v
+	echo "check-alpha1-toolchain: driver-link green ($$TRIPLE via $$CC_WORD + $$AR_WORD/$$RANLIB_WORD, zero Python)"
+	@PINNED_GHC="$(PINNED_GHC)" $(PYTHON) -m unittest tests.foundation.test_alpha1_toolchain_triad tests.foundation.test_alpha1_liblink_timermanager_triad tests.foundation.test_alpha1_liblink_archive_triad tests.foundation.test_alpha1_abolish_ghc_toolchain_triad tests.foundation.test_alpha1_toolchain_driver_triad tests.foundation.test_alpha1_driver_link_triad tests.foundation.test_alpha1_declarative_cc_triad -v
 	@$(PYTHON) scripts/audit_flag_sprawl.py --check
 
 archive-agent-logs: ## Archive sanitized jvm-ghc agent transcripts to Google Drive My Drive/jvm-ghc-agent-logs/

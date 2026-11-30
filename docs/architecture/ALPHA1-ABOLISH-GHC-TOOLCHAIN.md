@@ -89,9 +89,14 @@ counterpart of the oracle: `--list-targets` and `--emit-settings
 TRIPLE` resolve the same fixed rows from `PlatformToolchain` and render
 byte-identical settings text with no probing, no subprocess, and no
 Python at build or run time (`INV-COMP-006`). Downstream native
-consumers link the RTS-free `liblink.a` archive with the `ar`/`ranlib`
-words this driver reports for their triple. Triad:
-`tests/foundation/test_alpha1_toolchain_driver_triad.py`
+consumers compile against the `c-compiler` word and link the RTS-free
+`liblink.a` archive with the `ar`/`ranlib` words this driver reports
+for their triple; `PlatformToolchain.validatePlan` refuses any plan
+field carrying the abolished `system-cxx-std-lib` / `ghc-toolchain`
+markers, mirroring the oracle's schema invariant, so the native path
+enforces abolition by itself. Triads:
+`tests/foundation/test_alpha1_toolchain_driver_triad.py` and
+`tests/foundation/test_alpha1_declarative_cc_triad.py`
 (`INV-QUAL-007`).
 
 ## Compatibility (`INV-COMP-003`)

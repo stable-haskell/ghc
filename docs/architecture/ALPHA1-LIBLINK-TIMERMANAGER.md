@@ -72,14 +72,16 @@ memberless archive fails closed at creation or link time. Triad:
 The gate's `alpha1-driver-link` block proves the three native artifacts
 interoperate with zero Python at build/run time (INV-COMP-006): the
 `alpha1-toolchain` binary resolves the host triple, the exact
-driver-reported `ar`/`ranlib` words archive `LibLink.o` into
-`liblink-driver.a`, the archive-linked harness runs green against the
-`make check` probes, and `TimerChurn` `stress 500` / `model 2000` /
-`bounds` run green. Tampered archiver words fail the archive step, so
-the wired words are load-bearing, not decorative; the emitted settings
-are scanned for the abolished markers (see
-`ALPHA1-ABOLISH-GHC-TOOLCHAIN.md`). Triad:
-`tests/foundation/test_alpha1_driver_link_triad.py` (INV-QUAL-007).
+driver-reported `c-compiler` word compiles `LibLink.o` and links the
+harness while the driver-reported `ar`/`ranlib` words archive
+`LibLink.o` into `liblink-driver.a`, the archive-linked harness runs
+green against the `make check` probes, and `TimerChurn` `stress 500` /
+`model 2000` / `bounds` run green. A tampered compiler or archiver word
+fails its step, so the wired words are load-bearing, not decorative;
+the emitted settings are scanned for the abolished markers (see
+`ALPHA1-ABOLISH-GHC-TOOLCHAIN.md`). Triads:
+`tests/foundation/test_alpha1_driver_link_triad.py` and
+`tests/foundation/test_alpha1_declarative_cc_triad.py` (INV-QUAL-007).
 
 ## 2. `TimerManager` strict queue (PR `#201` equivalent)
 
