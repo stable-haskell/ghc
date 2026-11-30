@@ -1907,7 +1907,7 @@ native-module-envelope-check-reuse-build: ## Strict envelope check build reusing
 	for obj in $(ENVELOPE_REUSE_142_OBJS); do \
 	  test -r "$$JAR_REUSE_OBJDIR/$$obj"; set -- "$$@" "$$JAR_REUSE_OBJDIR/$$obj"; \
 	done; \
-	timeout -k 60 600 "$(PINNED_GHC)" -threaded -rtsopts -hide-all-packages \
+	timeout -k 60 600 "$(PINNED_GHC)" -threaded -rtsopts -with-rtsopts=-M1G -hide-all-packages \
 	  -package base -package containers -package directory -package filepath -package process -package unix -package bytestring -package text \
 	  "$$@" \
 	  -o "$(BUILD_ROOT)/native-cli/bin/module-envelope-check"
@@ -2296,7 +2296,7 @@ native-envelope-reuse-build: ## Strict CLI-only envelope build reusing the seale
 	; do \
 	  test -r "$$JAR_REUSE_OBJDIR/$$obj"; set -- "$$@" "$$JAR_REUSE_OBJDIR/$$obj"; \
 	done; \
-	timeout -k 60 600 "$(PINNED_GHC)" -threaded -rtsopts -hide-all-packages \
+	timeout -k 60 600 "$(PINNED_GHC)" -threaded -rtsopts -with-rtsopts=-M1G -hide-all-packages \
 	  -package base -package containers -package directory -package filepath -package process -package unix -package bytestring -package text \
 	  "$$@" \
 	  -o "$(BUILD_ROOT)/native-cli/bin/ghc-jvm-module-envelope"

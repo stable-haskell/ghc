@@ -10,6 +10,7 @@
 module Main (main) where
 import Control.Monad (unless)
 import Data.List (isInfixOf)
+import GHC.Clock (getMonotonicTime)
 import qualified LinkMetadata as LM
 import FinishedMethod
 import Jstg.Ast
@@ -22,9 +23,13 @@ import ModuleRefCaseLower
 import ModuleScaffold (assembleCollection)
 import ModuleStmMainLower (mainMain1Shape, mainRunContinuationShape, mainWMainProof, mainWMainShape, mwmLevels)
 import System.Environment (getArgs)
+import System.IO (BufferMode (NoBuffering), hSetBuffering, stdout)
 
 main :: IO ()
 main = do
+  hSetBuffering stdout NoBuffering
+  putStrLn "ModuleRefCaseLowerCheck: bounded-RSS legs start"
+  checkJoinInlineBudget
   raw <- readFile "tests/e2e/fixtures-finished-method/native-args/Main.jstg.json"
   value <- right "raw" (parseJson raw)
   doc <- right "source" (readAstDoc value)
@@ -150,6 +155,143 @@ main = do
           AstBindGroup rec [AstBind b (AstClosure u c f as (AstCase (change scrut) bind typ alts) rs dead)]:rest
         go (x:xs) = x:go xs
         go [] = []
+-- | P0 bounded-RSS legs (INV-QUAL-007): the @1770cd430@ join inliner
+-- materialized the full @O(2^N)@ @AstLetNoEscape@ cascade BEFORE its
+-- post-check, and @bestEffortBody@ ran that expansion inside the
+-- @caseShape@ probe for every reentrant binding, eating 60GB+ twice.
+-- These legs pin the online budget (see Note [Join-inline budget] in
+-- 'ModuleRefCaseLower'): the exponential cascade fails closed fast
+-- under a tiny heap, small valid join nests still engage lowering,
+-- and recursive/escaping/arity shapes refuse loudly. They run FIRST
+-- in 'main' so they execute even where fixture files are absent.
+checkJoinInlineBudget :: IO ()
+checkJoinInlineBudget = do
+  start <- getMonotonicTime
+  assert "cascading joins refuse the resume layout" (isLeft (caseResumeLayout cascadeDoc cascadeIdent))
+  assert "cascading joins never engage the case probe" (not (caseShape cascadeDoc cascadeIdent))
+  end <- getMonotonicTime
+  let elapsed = end - start
+  assert "cascading joins fail closed in under a second" (elapsed < 1)
+  putStrLn ("ModuleRefCaseLowerCheck: cascading join diamond refuses within budget in " ++ show elapsed ++ "s")
+  assert "small valid join nest engages the case probe" (caseShape smallJoinDoc smallJoinIdent)
+  -- The small nest uses its joins in scrutinee position: inlining
+  -- succeeds within budget (no budget refusal), but the general lane
+  -- only resumes over application scrutinees, so the layout refuses
+  -- on the scrutinee contract instead of laying out resumes. Joins in
+  -- scrutinee position need case-of-case handling that no lane
+  -- provides; that limitation predates the join-inline budget and is
+  -- out of scope for this bounded-RSS slice.
+  assert "small valid join nest inlines within budget but refuses the scrutinee contract"
+    (caseResumeLayout smallJoinDoc smallJoinIdent == Left "REF case scrutinee is not an application")
+  -- The join-specific diagnostics live in the lowering layer
+  -- ('refBodyOf'): the layout gate ('caseResumeLayout') refuses these
+  -- bindings earlier with the generic shape diagnostic, so the
+  -- specific refusals are pinned at the layer that owns them.
+  assert "recursive join group refuses" (isRefusal "recursive" (refBodyOf (workerDoc recursiveBody) cascadeIdent))
+  assert "escaping join use refuses" (isRefusal "escapes" (refBodyOf (workerDoc escapingBody) cascadeIdent))
+  assert "join arity disagreement refuses" (isRefusal "arity" (refBodyOf (workerDoc arityBody) cascadeIdent))
+  putStrLn "ModuleRefCaseLowerCheck: bounded join-inline RSS legs passed"
+  where
+    isRefusal :: String -> Either String a -> Bool
+    isRefusal needle = either (needle `isInfixOf`) (const False)
+-- | Exponential join cascade: level @i@ binds a join whose body nests
+-- the next level and uses it twice around the continuation, so
+-- inlining doubles the tree per level (depth 24 is ~2^24 nodes
+-- unbounded). The leaf is a case so that successful inlining would
+-- engage the probe: refusal proves the budget fired, not the shape.
+cascadeDoc :: AstDoc
+cascadeDoc = workerDoc (cascade 24)
+cascadeIdent :: LM.Identity
+cascadeIdent = LM.Identity "binding" "main" "Main" "work" "v" (Just 0) Nothing
+cascade :: Integer -> AstExpr
+cascade n = foldr level leaf [1 .. n]
+  where
+    leaf = AstCase (AstApp extG []) (liftedB "cb" (Just 900)) (AlgAlt (tyCon "T"))
+      [AstAlt DefaultAlt [] (AstApp extG [])]
+    level i inner =
+      let j = bssId ("j" ++ show i) (Just i)
+          x = liftedB ("x" ++ show i) (Just (100 + i))
+          a = bssId ("a" ++ show i) (Just (200 + i))
+          c = liftedB ("cb" ++ show i) (Just (300 + i))
+          tc = AlgAlt (tyCon "T")
+          use = AstApp j [AstVar a]
+          joinBody = AstCase (AstApp extG [AstVar (binderIdent x)])
+            (liftedB ("jc" ++ show i) (Just (400 + i))) tc
+            [AstAlt DefaultAlt [] inner]
+          cont u = AstCase u c tc [AstAlt DefaultAlt [] (AstCase u c tc [AstAlt DefaultAlt [] inner])]
+      in AstLetNoEscape False [AstBind (liftedB ("j" ++ show i) (Just i)) (joinClosure x joinBody)] (cont use)
+-- | Small valid join nest (depth 2, two saturated uses per join, the
+-- worker formal as the actual): inlines within budget and lays out
+-- every nested resume. External callees carry their representation
+-- proof; the tycon needs no table since every alternative is
+-- @DEFAULT@-only effect dispatch.
+smallJoinDoc :: AstDoc
+smallJoinDoc = (workerDoc (cascadeWith smallActual 2)) { astExternals = [extEntry] }
+smallJoinIdent :: LM.Identity
+smallJoinIdent = cascadeIdent
+smallActual :: AstIdent
+smallActual = bssId "w" (Just 500)
+extEntry :: AstExternal
+extEntry = AstExternal extG 0 "" "" (Just [AstRep "lifted"]) Nothing
+cascadeWith :: AstIdent -> Integer -> AstExpr
+cascadeWith actual n = foldr level leaf [1 .. n]
+  where
+    leaf = AstCase (AstApp extG []) (liftedB "cb" (Just 900)) (AlgAlt (tyCon "T"))
+      [AstAlt DefaultAlt [] (AstApp extG [])]
+    level i inner =
+      let j = bssId ("j" ++ show i) (Just i)
+          x = liftedB ("x" ++ show i) (Just (100 + i))
+          c = liftedB ("cb" ++ show i) (Just (300 + i))
+          tc = AlgAlt (tyCon "T")
+          use = AstApp j [AstVar actual]
+          joinBody = AstCase (AstApp extG [AstVar (binderIdent x)])
+            (liftedB ("jc" ++ show i) (Just (400 + i))) tc
+            [AstAlt DefaultAlt [] inner]
+          cont u = AstCase u c tc [AstAlt DefaultAlt [] (AstCase u c tc [AstAlt DefaultAlt [] inner])]
+      in AstLetNoEscape False [AstBind (liftedB ("j" ++ show i) (Just i)) (joinClosure x joinBody)] (cont use)
+-- | Recursive join: the group member mentions itself.
+recursiveBody :: AstExpr
+recursiveBody =
+  let j = bssId "j" (Just 1)
+      x = liftedB "x" (Just 101)
+  in AstLetNoEscape False [AstBind (liftedB "j" (Just 1)) (joinClosure x (AstApp j [AstVar (binderIdent x)]))]
+    (AstApp extG [])
+-- | Escaping join: a use site passes the join as a value.
+escapingBody :: AstExpr
+escapingBody =
+  let j = bssId "j" (Just 1)
+      x = liftedB "x" (Just 101)
+  in AstLetNoEscape False [AstBind (liftedB "j" (Just 1)) (joinClosure x (AstApp extG [AstVar (binderIdent x)]))]
+    (AstApp extG [AstVar j])
+-- | Arity disagreement: the join takes two formals, the use supplies one.
+arityBody :: AstExpr
+arityBody =
+  let j = bssId "j" (Just 1)
+      x = liftedB "x" (Just 101)
+      y = liftedB "y" (Just 102)
+      a = bssId "a" (Just 201)
+  in AstLetNoEscape False [AstBind (liftedB "j" (Just 1))
+    (AstClosure "reentrant" "" [] [x, y] (AstApp extG [AstVar (binderIdent x)]) (Just [AstRep "lifted"]) Nothing)]
+    (AstApp j [AstVar a])
+-- | One reentrant worker document over a synthetic body.
+workerDoc :: AstExpr -> AstDoc
+workerDoc body = AstDoc
+  { astVersion = "1", astUnit = "main", astModule = "Main", astHeader = []
+  , astItems = [AstBindGroup False [AstBind (liftedB "work" (Just 0)) workerRhs]]
+  , astConstructors = [], astTycons = [], astExternals = []
+  }
+  where
+    workerRhs = AstClosure "reentrant" "" [] [liftedB "w" (Just 500)] body (Just [AstRep "lifted"]) Nothing
+joinClosure :: AstBinder -> AstExpr -> AstRhs
+joinClosure x body = AstClosure "reentrant" "" [] [x] body (Just [AstRep "lifted"]) Nothing
+bssId :: String -> Maybe Integer -> AstIdent
+bssId name ord = AstIdent BindingEntity (Just "main") (Just "Main") "v" name Nothing ord
+liftedB :: String -> Maybe Integer -> AstBinder
+liftedB name ord = AstBinder (bssId name ord) [AstRep "lifted"] Nothing
+tyCon :: String -> AstIdent
+tyCon name = AstIdent TyconEntity (Just "main") (Just "Main") "t" name Nothing Nothing
+extG :: AstIdent
+extG = AstIdent BindingEntity (Just "base") (Just "GHC.Internal.Base") "v" "g" Nothing Nothing
 isLeft :: Either a b -> Bool
 isLeft (Left _) = True
 isLeft _ = False

@@ -6,7 +6,7 @@
 -- stack payloads. External callable shapes are never guessed: Apply consumes
 -- source-proven lifted values and the source case proves its result lanes.
 module ModuleRefCaseLower
-  ( unboxedCaseConstructor, caseShape, supportedCaseShape, caseMethodInfos, casePrivateInfos, caseResumeLayout, caseGlobalRefs, entryKind, lowerRefCaseMethods, schedPrivateCount, caseSpineScopes, requestSpineScopes, sourceLabel ) where
+  ( unboxedCaseConstructor, caseShape, supportedCaseShape, caseMethodInfos, casePrivateInfos, caseResumeLayout, caseGlobalRefs, entryKind, lowerRefCaseMethods, schedPrivateCount, caseSpineScopes, requestSpineScopes, sourceLabel, refBodyOf ) where
 
 import ModuleGlobalRefs (caseGlobalRefs)
 import ModuleParkedInputLower (parkedInputShape, parkedBlockLayout, parkedPrivateCount)
@@ -257,13 +257,129 @@ free e = ordNubIdent $ case e of
 -- as triples, so the predicate admits the whole tuple family by arity
 -- instead of enumerating spellings. Anything outside the tuple layout or
 -- without tag 1 still refuses.
+-- Note [Join-inline budget]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~
+-- 'inlineRefJoins' used to substitute every join and only afterwards
+-- check @countNodes out <= 8 * before + 64@: a cascading
+-- @AstLetNoEscape@ diamond (two saturated calls per level, each join
+-- body nesting the next level) doubles the tree per level, so depth
+-- 24 materializes ~2^24 nodes (tens of gigabytes) BEFORE the guard
+-- ever ran. Worse, 'bestEffortBody' ran that same unbounded expansion
+-- inside the 'caseShape' probe for every reentrant binding of every
+-- scanned module, which is how the envelope ate 60GB+ twice. The fix
+-- checks the budget ONLINE, before performing each substitution: use
+-- sites are counted and body sizes measured first (both strict single
+-- passes), the exact post-substitution size is computed
+-- arithmetically (beta reduction replaces one argument atom with
+-- another, so the projection is exact, never an estimate), and the
+-- substitution runs only when the exact projection fits
+-- @8 * topSize + 64@. Refusals therefore cost O(input) counting work
+-- with O(1) extra residency instead of O(2^N) materialization. Sizes
+-- are threaded bottom-up (every 'go' result carries its exact node
+-- count, so growth is decided arithmetically before it allocates),
+-- and a final exact recount defends the arithmetic: any drift fails
+-- closed, never miscompiles. Additionally, 'bestEffortBody' skips
+-- bodies without joins (the common probe path stays a no-op) and
+-- declines huge join bodies without expanding them, leaving the loud
+-- refusal to 'refBodyOf'. Every count on the refusal path is capped:
+-- 'countNodes' unfolds shared subtrees per occurrence, so an
+-- unbounded count over a cascading diamond visits O(2^N) occurrences
+-- before any bound below ever runs. 'countNodesUpTo' returns the
+-- exact count below the input bound and reports past it in O(bound)
+-- time, so the probe ('bestEffortBody') and the inliner
+-- ('inlineRefJoins') cap first and probe for joins only on small
+-- inputs.
+-- | Hard input bound for join inlining: single bodies above this node
+-- count refuse instead of risking a residency blowup in a predicate
+-- probe. Real worker bodies are hundreds of nodes; the bound is
+-- orders of magnitude above them and only bites on adversarial or
+-- degenerate cascades.
+joinInlineMaxInputNodes :: Int
+joinInlineMaxInputNodes = 20000
+-- | Output budget for one inlining: the exact historical post-check
+-- (@8 * before + 64@), now enforced online before each substitution.
+joinInlineBudget :: Int -> Int
+joinInlineBudget topSize = 8 * topSize + 64
+-- | Cheap single-pass probe: whether an expression contains any
+-- @let-no-escape@ group at all (inside bodies and binders alike).
+hasLetNoEscape :: AstExpr -> Bool
+hasLetNoEscape e = case e of
+  AstLetNoEscape _ _ _ -> True
+  AstCase s _ _ as -> hasLetNoEscape s || any (hasLetNoEscape . altBody) as
+  AstLet _ binds b -> any (hasRhs . bindRhs) binds || hasLetNoEscape b
+  AstTick _ b -> hasLetNoEscape b
+  _ -> False
+  where
+    altBody (AstAlt _ _ r) = r
+    bindRhs (AstBind _ rhs) = rhs
+    hasRhs rhs@AstClosure{} = hasLetNoEscape (closureBody rhs)
+    hasRhs _ = False
+-- | Count saturated uses of one join in a continuation, with the exact
+-- shadowing rules of 'substJoin' (a subtree that rebinds the join
+-- contributes no uses and is left alone downstream). Arity
+-- disagreement refuses here, exactly as substitution would. The two
+-- traversals must agree; the exact recount in 'inlineRefJoins' fails
+-- closed on any drift.
+countUses :: AstIdent -> Int -> AstExpr -> Either String Int
+countUses f arity = go
+  where
+    go (AstApp g args)
+      | g == f = do
+          unless (length args == arity)
+            (Left "REF join arity disagrees at use site")
+          pure 1
+      | otherwise = pure 0
+    go (AstCon _ _ _) = pure 0
+    go (AstOp _ _ _ _) = pure 0
+    go (AstLit _) = pure 0
+    go (AstCase scrut b _ alts)
+      | binderIdent b == f || any shadowed alts = pure 0
+      | otherwise = do
+          n0 <- go scrut
+          ns <- mapM goAlt alts
+          pure (n0 + sum ns)
+    go (AstLet _ binds bd)
+      | any shadowBind binds = pure 0
+      | otherwise = do
+          n0 <- goBinds binds
+          n1 <- go bd
+          pure (n0 + n1)
+    go (AstLetNoEscape _ binds bd)
+      | any shadowBind binds = pure 0
+      | otherwise = do
+          n0 <- goBinds binds
+          n1 <- go bd
+          pure (n0 + n1)
+    go (AstTick _ bd) = go bd
+    goAlt (AstAlt _ _ r) = go r
+    goBinds [] = pure 0
+    goBinds (AstBind _ rhs : rest) = do
+      n0 <- goRhs rhs
+      n1 <- goBinds rest
+      pure (n0 + n1)
+    goRhs rhs@AstClosure{} = go (closureBody rhs)
+    goRhs _ = pure 0
+    shadowed (AstAlt _ bs _) = any ((== f) . binderIdent) bs
+    shadowBind (AstBind b _) = binderIdent b == f
 -- | Best-effort join body for predicates: inline @let-no-escape@
 -- groups when possible, otherwise analyze the original body so legacy
--- admissions never change.
+-- admissions never change. Bodies without joins skip the inliner
+-- entirely, and huge join bodies decline without expanding (see Note
+-- [Join-inline budget]); the lowering path still refuses loudly via
+-- 'refBodyOf'.
 bestEffortBody :: AstRhs -> AstExpr
-bestEffortBody rhs = case inlineRefJoins (bodyOf rhs) of
-  Right inlined -> inlined
-  Left _ -> bodyOf rhs
+bestEffortBody rhs
+  | occSize > joinInlineMaxInputNodes = body
+  | not (hasLetNoEscape body) = body
+  | otherwise = case inlineRefJoins body of
+      Right inlined -> inlined
+      Left _ -> body
+  where
+    body = bodyOf rhs
+    -- Capped occurrence count (see Note [Join-inline budget]): an
+    -- unbounded 'countNodes' would itself unfold a cascading join
+    -- diamond per occurrence before the bound above ever ran.
+    occSize = countNodesUpTo joinInlineMaxInputNodes body
 -- | Join-inlined body for lowering: @let-no-escape@ groups must inline
 -- (or refuse loudly) before case analysis, since every resume position
 -- is a case, an application or a constructor.
@@ -277,51 +393,74 @@ refBodyOf doc ident = do
 -- copies stay distinct for resume placement. Recursive groups refuse;
 -- regular @let@s are left for downstream lanes or refusal.
 inlineRefJoins :: AstExpr -> Either String AstExpr
-inlineRefJoins top = do
-  (out, _) <- go 0 top
-  let (before, after) = (countNodes top, countNodes out)
-  unless (after <= 8 * before + 64)
-    (Left "REF join inline budget exceeded: nested joins duplicate faulting code")
-  pure out
+inlineRefJoins top
+  -- The occurrence count below is capped (see Note [Join-inline
+  -- budget]): an unbounded 'countNodes' would itself unfold a
+  -- cascading join diamond per occurrence before the input bound ever
+  -- ran. The common probe path has no joins: keep the legacy no-op
+  -- without paying for a single substitution pass.
+  | topSize > joinInlineMaxInputNodes =
+      Left "REF join inline budget exceeded: source body exceeds the inline input bound"
+  | not (hasLetNoEscape top) = Right top
+  | otherwise = do
+      (out, _, outSize) <- go 0 top
+      -- Exact arithmetic below tracks every size; the recount defends
+      -- it and forces the result spine (see Note [Join-inline budget]).
+      unless (outSize <= budget && countNodes out <= budget)
+        (Left "REF join inline budget exceeded: nested joins duplicate faulting code")
+      pure out
   where
-    go :: Integer -> AstExpr -> Either String (AstExpr, Integer)
-    go fresh e = case e of
-      AstLetNoEscape rec binds body
-        | rec -> Left "REF recursive join group needs out-of-line join methods"
-        | otherwise -> do
-            mapM_ (checkJoinBind binds) binds
-            (binds', fresh1) <- threadBinds fresh binds
-            (body', fresh2) <- go fresh1 body
-            foldM (\(acc, n) (AstBind b rhs) -> case rhs of
-              AstClosure{closureArgs = formals, closureBody = rhsBody} ->
-                inlineOne (binderIdent b) formals rhsBody acc n >>= \(out, n') -> pure (out, n')
-              _ -> Left "REF join binder lacks a function body") (body', fresh2) binds'
-      AstLet rec binds body -> do
-        (binds', fresh1) <- threadBinds fresh binds
-        (body', fresh2) <- go fresh1 body
-        pure (AstLet rec binds' body', fresh2)
-      AstCase scrut b typ alts -> do
-        (scrut', fresh1) <- go fresh scrut
-        (alts', fresh2) <- threadAlts fresh1 alts
-        pure (AstCase scrut' b typ alts', fresh2)
-      AstTick s body -> do
-        (body', fresh') <- go fresh body
-        pure (AstTick s body', fresh')
-      _ -> pure (e, fresh)
-    threadBinds n [] = pure ([], n)
-    threadBinds n (AstBind b rhs : rest) = do
-      (rhs', n') <- goRhs n rhs
-      (rest', n'') <- threadBinds n' rest
-      pure (AstBind b rhs' : rest', n'')
+    topSize = countNodesUpTo joinInlineMaxInputNodes top
+    budget = joinInlineBudget topSize
+    -- 'go' returns the rewritten subtree with its EXACT node count
+    -- (same units as 'countNodes'), so every growth step is decided
+    -- arithmetically before it allocates.
+    go :: Integer -> AstExpr -> Either String (AstExpr, Integer, Int)
+    go fresh e@(AstApp _ args) = pure (e, fresh, 1 + length args)
+    go fresh e@(AstCon _ args _) = pure (e, fresh, 1 + length args)
+    go fresh e@(AstOp _ args _ _) = pure (e, fresh, 1 + length args)
+    go fresh e@(AstLit _) = pure (e, fresh, 1)
+    go fresh (AstTick s body) = do
+      (body', fresh', sz) <- go fresh body
+      pure (AstTick s body', fresh', 1 + sz)
+    go fresh (AstCase scrut b typ alts) = do
+      (scrut', fresh1, ssz) <- go fresh scrut
+      (alts', fresh2, asz) <- threadAlts fresh1 alts 0
+      pure (AstCase scrut' b typ alts', fresh2, 1 + ssz + asz)
+    go fresh (AstLet rec binds body) = do
+      (binds', fresh1, bsz) <- threadBinds fresh binds 0
+      (body', fresh2, bodysz) <- go fresh1 body
+      pure (AstLet rec binds' body', fresh2, 1 + bsz + bodysz)
+    go fresh (AstLetNoEscape rec binds body)
+      | rec = Left "REF recursive join group needs out-of-line join methods"
+      | otherwise = do
+          mapM_ (checkJoinBind binds) binds
+          (binds', fresh1, _) <- threadBinds fresh binds 0
+          (body', fresh2, bodysz) <- go fresh1 body
+          -- The group wrapper and the templates are dropped by
+          -- inlining; every surviving copy is gated in 'inlineStep',
+          -- so the continuation alone decides the budget (under
+          -- 'countNodes' a subtree never exceeds its final tree).
+          inlineAll (body', fresh2, bodysz) binds'
+      where
+        inlineAll acc [] = pure acc
+        inlineAll (cont, fr, sz) (AstBind b rhs : rest) = do
+          (cont', fr', sz') <- inlineStep (cont, fr, sz) (AstBind b rhs)
+          seq cont' (seq fr' (seq sz' (inlineAll (cont', fr', sz') rest)))
+    threadBinds n [] acc = pure ([], n, acc)
+    threadBinds n (AstBind b rhs : rest) acc = do
+      (rhs', n', sz) <- goRhs n rhs
+      (rest', n'', acc') <- threadBinds n' rest (acc + sz)
+      pure (AstBind b rhs' : rest', n'', acc')
     goRhs n rhs@AstClosure{closureBody = body} = do
-      (body', n') <- go n body
-      pure (rhs { closureBody = body' }, n')
-    goRhs n rhs = pure (rhs, n)
-    threadAlts n [] = pure ([], n)
-    threadAlts n (AstAlt c bs r : rest) = do
-      (r', n') <- go n r
-      (rest', n'') <- threadAlts n' rest
-      pure (AstAlt c bs r' : rest', n'')
+      (body', n', sz) <- go n body
+      pure (rhs { closureBody = body' }, n', sz)
+    goRhs n rhs@(AstConRhs _ _ args _) = pure (rhs, n, 1 + length args)
+    threadAlts n [] acc = pure ([], n, acc)
+    threadAlts n (AstAlt c bs r : rest) acc = do
+      (r', n', sz) <- go n r
+      (rest', n'', acc') <- threadAlts n' rest (acc + sz)
+      pure (AstAlt c bs r' : rest', n'', acc')
     checkJoinBind binds (AstBind b rhs) =
       let others = [binderIdent b' | AstBind b' _ <- binds, binderIdent b' /= binderIdent b]
           rhsBody = case rhs of AstClosure{closureBody = bdy} -> bdy; _ -> bodyOf rhs
@@ -330,12 +469,25 @@ inlineRefJoins top = do
           (Left "REF join group is recursive and needs out-of-line join methods")
         mapM_ (\o -> unless (not (mentions o rhsBody))
           (Left "REF join group shares members and needs out-of-line join methods")) others
-    inlineOne f formals rhsBody cont n = do
-      let (freshBody, n') = freshenBinders n rhsBody
-      (out, _) <- substJoin f formals freshBody cont
-      unless (not (mentions f out))
-        (Left "REF join use escapes saturated calls and needs out-of-line join methods")
-      pure (out, n')
+    -- | Inline one join after proving the exact projection fits the
+    -- budget. Each saturated use site (@1 + arity@ nodes) becomes one
+    -- beta-reduced body copy (@bodySize@ nodes: beta replaces one
+    -- argument atom with another, so sizes are exact), hence
+    -- @projected = contSize + uses * (bodySize - 1 - arity)@.
+    inlineStep (cont, fr, contSize) (AstBind b rhs) = case rhs of
+      AstClosure{closureArgs = formals, closureBody = rhsBody} -> do
+        let bodySize = countNodes rhsBody
+            f = binderIdent b
+        uses <- countUses f (length formals) cont
+        let projected = contSize + uses * (bodySize - 1 - length formals)
+        unless (projected <= budget)
+          (Left "REF join inline budget exceeded: nested joins duplicate faulting code")
+        let (freshBody, fr') = freshenBinders fr rhsBody
+        (out, _) <- substJoin f formals freshBody cont
+        unless (not (mentions f out))
+          (Left "REF join use escapes saturated calls and needs out-of-line join methods")
+        pure (out, fr', projected)
+      _ -> Left "REF join binder lacks a function body"
 -- | Rename every case and alternative binder in a copied join body to a
 -- fresh negative ordinal (GHC source ordinals are non-negative), so
 -- duplicated copies stay distinct for resume placement. Free variables
@@ -509,19 +661,72 @@ mentions v e = case e of
     mentionsBind w (AstBind b rhs) = binderIdent b == w || mentionsRhs w rhs
     mentionsRhs w rhs@AstClosure{} = mentions w (closureBody rhs)
     mentionsRhs _ _ = False
--- | Node count for the inline blowup guard.
+-- | Node count for the inline blowup guard. Constructor-static
+-- right-hand sides count their atoms; the old catch-all returned the
+-- enclosing expression itself and diverged.
 countNodes :: AstExpr -> Int
 countNodes e = case e of
   AstApp _ args -> 1 + length args
   AstCon _ args _ -> 1 + length args
   AstOp _ args _ _ -> 1 + length args
   AstCase scrut _ _ alts -> 1 + countNodes scrut + sum [countNodes r | AstAlt _ _ r <- alts]
-  AstLet _ binds body -> 1 + sum [countNodes (rhsBody rhs) | AstBind _ rhs <- binds] + countNodes body
-  AstLetNoEscape _ binds body -> 1 + sum [countNodes (rhsBody rhs) | AstBind _ rhs <- binds] + countNodes body
+  AstLet _ binds body -> 1 + sum [countNodesRhs rhs | AstBind _ rhs <- binds] + countNodes body
+  AstLetNoEscape _ binds body -> 1 + sum [countNodesRhs rhs | AstBind _ rhs <- binds] + countNodes body
   AstLit _ -> 1
   AstTick _ body -> 1 + countNodes body
-  where rhsBody rhs@AstClosure{} = closureBody rhs
-        rhsBody _ = e
+  where
+    countNodesRhs rhs@AstClosure{} = countNodes (closureBody rhs)
+    countNodesRhs (AstConRhs _ _ args _) = 1 + length args
+-- | Occurrence count capped at @bound + 1@: the exact 'countNodes'
+-- result when it fits the bound, @bound + 1@ otherwise, in O(bound)
+-- time. Shared subtrees are unfolded per occurrence exactly like
+-- 'countNodes', but each visited node spends one fuel unit and
+-- exhaustion fails closed, so a cascading join diamond reports past
+-- the bound after O(bound) visits instead of O(2^N). Every refusal
+-- path must count through this cap, never through 'countNodes'
+-- directly (see Note [Join-inline budget]).
+countNodesUpTo :: Int -> AstExpr -> Int
+countNodesUpTo bound top = case go bound top of
+  Just (_, n) -> n
+  Nothing -> bound + 1
+  where
+    go :: Int -> AstExpr -> Maybe (Int, Int)
+    go fuel _ | fuel <= 0 = Nothing
+    go fuel e = case e of
+      AstApp _ args -> Just (fuel - 1, 1 + length args)
+      AstCon _ args _ -> Just (fuel - 1, 1 + length args)
+      AstOp _ args _ _ -> Just (fuel - 1, 1 + length args)
+      AstLit _ -> Just (fuel - 1, 1)
+      AstTick _ body -> do
+        (fuel1, sz) <- go (fuel - 1) body
+        pure (fuel1, 1 + sz)
+      AstCase scrut _ _ alts -> do
+        (fuel1, ssz) <- go (fuel - 1) scrut
+        (fuel2, asz) <- goAlts fuel1 alts
+        pure (fuel2, 1 + ssz + asz)
+      AstLet _ binds body -> do
+        (fuel1, bsz) <- goBinds (fuel - 1) binds
+        (fuel2, bodysz) <- go fuel1 body
+        pure (fuel2, 1 + bsz + bodysz)
+      AstLetNoEscape _ binds body -> do
+        (fuel1, bsz) <- goBinds (fuel - 1) binds
+        (fuel2, bodysz) <- go fuel1 body
+        pure (fuel2, 1 + bsz + bodysz)
+    goAlts fuel [] = Just (fuel, 0)
+    goAlts fuel (AstAlt _ _ r : rest) = do
+      (fuel1, sz) <- go fuel r
+      (fuel2, acc) <- goAlts fuel1 rest
+      pure (fuel2, sz + acc)
+    goBinds fuel [] = Just (fuel, 0)
+    goBinds fuel (AstBind _ rhs : rest) = do
+      (fuel1, sz) <- goRhs fuel rhs
+      (fuel2, acc) <- goBinds fuel1 rest
+      pure (fuel2, sz + acc)
+    goRhs fuel _ | fuel <= 0 = Nothing
+    goRhs fuel rhs@AstClosure{} = do
+      (fuel1, sz) <- go (fuel - 1) (closureBody rhs)
+      pure (fuel1, sz)
+    goRhs fuel (AstConRhs _ _ args _) = Just (fuel - 1, 1 + length args)
 unboxedCaseConstructor :: AstConstructor -> Bool
 unboxedCaseConstructor (AstConstructor con tc tag arity (UnboxedLayout "tuple")) =
   tag == 1 && case unboxedTupleName arity of
