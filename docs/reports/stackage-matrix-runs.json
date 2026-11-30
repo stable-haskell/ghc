@@ -32585,6 +32585,8 @@
     "temurin-jar",
     "temurin-ncg",
     "temurin-llvm",
-    "graal-jar"
+    "graal-jar",
+    "ghc-ng-wasmgc",
+    "ghc-ng-clr"
   ]
 }
