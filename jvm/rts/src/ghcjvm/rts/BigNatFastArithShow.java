@@ -464,6 +464,209 @@ final class BigNatFastArithShow {
     return new long[][] {qq, mmT};
   }
 
+  // Flooring counterpart of `quotRemTruncSmallDirect` for the `divMod`,
+  // `div` and `mod` entries: the same fused-probe, zero-clone 1..5-limb
+  // lane (same decline shapes, same canonical packing via `packExact`),
+  // with the opposite-sign adjustment folded before `Con` construction —
+  // never a re-divide, never `BigInteger`, never caller-extracted limb
+  // clones, never a truncating `Con` pair adjusted via `integerSub` /
+  // `integerAdd`. Gates only on effective limb counts (INV-QUAL-006);
+  // bit-identical to the `floorShortCon` / `floorKnuthCon` legs it
+  // short-circuits. Only the `needQ` / `needR` sides are packed; the
+  // magnitudes for both sides are still computed (the floor adjustment
+  // needs the remainder either way).
+  static UnboxedRet.RetRR divModFloorSmallDirect(Con ca, Con cb,
+      Info is, Info ip, Info in, boolean needQ, boolean needR) {
+    if (ca == null || cb == null || is == null || ip == null || in == null) {
+      return null;
+    }
+    long pa = signEffOf(ca);
+    long pb = signEffOf(cb);
+    int sa = packedSign(pa);
+    int sb = packedSign(pb);
+    if (sa == INVALID || sb == INVALID || sb == 0 || sa == 0) {
+      return null;
+    }
+    int an = packedEff(pa);
+    int bn = packedEff(pb);
+    if (an <= 0 || bn <= 0 || bn > 4 || an > 5 || an < bn) {
+      return null;
+    }
+    if (an == bn) {
+      int top = 0;
+      for (int i = an - 1; i >= 0; i--) {
+        top = Long.compareUnsigned(conLimb(ca, i), conLimb(cb, i));
+        if (top != 0) {
+          break;
+        }
+      }
+      if (top == 0) {
+        // |a| == |b|: exact, so floor == trunc.
+        Con q = needQ ? BigNatOps.boxIS(null, sa == sb ? 1L : -1L, is) : null;
+        Con r = needR ? BigNatOps.boxIS(null, 0L, is) : null;
+        if ((needQ && q == null) || (needR && r == null)) {
+          return null;
+        }
+        return new UnboxedRet.RetRR(q, r);
+      }
+      if (top < 0) {
+        return null;
+      }
+      // |a| > |b|: single-subtract probe. |q| == 1 iff |a| - |b| < |b|.
+      long[] d = new long[an];
+      long borrow = 0L;
+      for (int i = 0; i < an; i++) {
+        long x = conLimb(ca, i);
+        long y = conLimb(cb, i);
+        long dd = x - y - borrow;
+        borrow = Long.compareUnsigned(x, y) < 0
+            || (borrow != 0L && x - y == 0L) ? 1L : 0L;
+        d[i] = dd;
+      }
+      if (borrow != 0L) {
+        return null;
+      }
+      int de = an;
+      while (de > 0 && d[de - 1] == 0L) {
+        de--;
+      }
+      boolean dLtB = de < bn;
+      if (!dLtB) {
+        if (de > bn) {
+          return null;
+        }
+        int c = 0;
+        for (int i = bn - 1; i >= 0; i--) {
+          long di = i < de ? d[i] : 0L;
+          c = Long.compareUnsigned(di, conLimb(cb, i));
+          if (c != 0) {
+            break;
+          }
+        }
+        dLtB = c < 0;
+      }
+      if (!dLtB) {
+        return null;
+      }
+      if (sa == sb) {
+        Con q = needQ ? BigNatOps.boxIS(null, 1L, is) : null;
+        Con r = needR ? packExact(is, ip, in, sa, d, de) : null;
+        if ((needQ && q == null) || (needR && r == null)) {
+          return null;
+        }
+        return new UnboxedRet.RetRR(q, r);
+      }
+      // Opposite signs, inexact: q = -2, m = |b| - d (d < |b|, no borrow-out).
+      Con q = needQ ? BigNatOps.boxIS(null, -2L, is) : null;
+      Con r = null;
+      if (needR) {
+        long[] mm = new long[bn];
+        long br = 0L;
+        for (int i = 0; i < bn; i++) {
+          long x = conLimb(cb, i);
+          long y = i < de ? d[i] : 0L;
+          long dd = x - y - br;
+          br = Long.compareUnsigned(x, y) < 0
+              || (br != 0L && x - y == 0L) ? 1L : 0L;
+          mm[i] = dd;
+        }
+        if (br != 0L) {
+          return null;
+        }
+        int me = bn;
+        while (me > 0 && mm[me - 1] == 0L) {
+          me--;
+        }
+        r = packExact(is, ip, in, sb, mm, me);
+        if (r == null) {
+          return null;
+        }
+      }
+      if (needQ && q == null) {
+        return null;
+      }
+      return new UnboxedRet.RetRR(q, r);
+    }
+    // an > bn from here.
+    if (an == 5 && bn == 1) {
+      long b0 = conLimb(cb, 0);
+      if (b0 == 0L) {
+        return null;
+      }
+      long rem = 0L;
+      long q4 = quot128(rem, conLimb(ca, 4), b0);
+      rem = conLimb(ca, 4) - q4 * b0;
+      long q3 = quot128(rem, conLimb(ca, 3), b0);
+      rem = conLimb(ca, 3) - q3 * b0;
+      long q2 = quot128(rem, conLimb(ca, 2), b0);
+      rem = conLimb(ca, 2) - q2 * b0;
+      long q1 = quot128(rem, conLimb(ca, 1), b0);
+      rem = conLimb(ca, 1) - q1 * b0;
+      long q0 = quot128(rem, conLimb(ca, 0), b0);
+      rem = conLimb(ca, 0) - q0 * b0;
+      int qn = 5;
+      if (q4 == 0L) {
+        qn = 4;
+      }
+      if (qn == 4 && q3 == 0L) {
+        qn = 3;
+      }
+      if (qn == 3 && q2 == 0L) {
+        qn = 2;
+      }
+      if (qn == 2 && q1 == 0L) {
+        qn = 1;
+      }
+      if (qn == 1 && q0 == 0L) {
+        qn = 0;
+      }
+      long[] qm = switch (qn) {
+        case 5 -> new long[] {q0, q1, q2, q3, q4};
+        case 4 -> new long[] {q0, q1, q2, q3};
+        case 3 -> new long[] {q0, q1, q2};
+        case 2 -> new long[] {q0, q1};
+        case 1 -> new long[] {q0};
+        default -> EMPTY_MAG;
+      };
+      long[] rm = rem == 0L ? EMPTY_MAG : new long[] {rem};
+      if (qm.length == 0) {
+        return null;
+      }
+      if (sa != sb && rem != 0L) {
+        long[] q1m = new long[qm.length + 1];
+        long carry = 1L;
+        for (int i = 0; i < qm.length; i++) {
+          long s = qm[i] + carry;
+          carry = Long.compareUnsigned(s, qm[i]) < 0 ? 1L : 0L;
+          q1m[i] = s;
+        }
+        q1m[qm.length] = carry;
+        int qe = q1m.length;
+        while (qe > 0 && q1m[qe - 1] == 0L) {
+          qe--;
+        }
+        qm = qe == q1m.length ? q1m : Arrays.copyOf(q1m, qe);
+        rm = new long[] {b0 - rem};
+      }
+      Con q = needQ ? packExact(is, ip, in, sa == sb ? 1 : -1, qm, qm.length) : null;
+      Con r = needR ? packExact(is, ip, in, sb, rm, rm.length) : null;
+      if ((needQ && q == null) || (needR && r == null)) {
+        return null;
+      }
+      return new UnboxedRet.RetRR(q, r);
+    }
+    long[][] fm = quotRemFloorSmall(ca, cb, an, bn, sa, sb);
+    if (fm == null) {
+      return null;
+    }
+    Con q = needQ ? packExact(is, ip, in, sa == sb ? 1 : -1, fm[0], fm[0].length) : null;
+    Con r = needR ? packExact(is, ip, in, sb, fm[1], fm[1].length) : null;
+    if ((needQ && q == null) || (needR && r == null)) {
+      return null;
+    }
+    return new UnboxedRet.RetRR(q, r);
+  }
+
   private static final long[] EMPTY_MAG = new long[0];
 
   private static final long MASK32 = 0xFFFF_FFFFL;

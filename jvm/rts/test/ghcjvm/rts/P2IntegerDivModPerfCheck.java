@@ -173,6 +173,34 @@ public final class P2IntegerDivModPerfCheck {
             && (tq[1].signum() == 0 || tq[1].signum() == n.signum()));
   }
 
+  /**
+   * Flooring small-direct leg: fresh Cons per entry (derive cache misses),
+   * differentials the pair, div, and mod entries against the BigInteger
+   * oracle with reconstruction/bound/sign laws.
+   */
+  private static void checkFloorDirectLegs(String tag, BigInteger n, BigInteger d) {
+    BigInteger[] fl = oracleDivMod(n, d);
+    Fiber f1 = fiber();
+    check(tag + "-divmod-alone-runs",
+        BigNatOps.integerDivMod(f1, conInteger(n), conInteger(d),
+            INFO_IS, INFO_IP, INFO_IN));
+    check(tag + "-divmod-alone-q", decodeInteger(f1.r[0]).equals(fl[0]));
+    check(tag + "-divmod-alone-r", decodeInteger(f1.r[1]).equals(fl[1]));
+    Fiber f2 = fiber();
+    check(tag + "-div-runs",
+        BigNatOps.integerDiv(f2, conInteger(n), conInteger(d),
+            INFO_IS, INFO_IP, INFO_IN));
+    check(tag + "-div", decodeInteger(f2.r[0]).equals(fl[0]));
+    Fiber f3 = fiber();
+    check(tag + "-mod-runs",
+        BigNatOps.integerMod(f3, conInteger(n), conInteger(d),
+            INFO_IS, INFO_IP, INFO_IN));
+    check(tag + "-mod", decodeInteger(f3.r[0]).equals(fl[1]));
+    check(tag + "-divmod-reconstruct", fl[0].multiply(d).add(fl[1]).equals(n));
+    check(tag + "-divmod-bound", fl[1].abs().compareTo(d.abs()) < 0
+        && (fl[1].signum() == 0 || fl[1].signum() == d.signum()));
+  }
+
   private static void expectRefusal(String tag, BigInteger n, BigInteger d) {
     Object cn = conInteger(n);
     Object cd = conInteger(d);
@@ -304,6 +332,53 @@ public final class P2IntegerDivModPerfCheck {
     check("minvalue-div", decodeInteger(fd.r[0]).equals(two63));
     check("minvalue-mod", decodeInteger(fd.r[1]).equals(BigInteger.ZERO));
     ok("divmod-minvalue-neg1-deopt");
+    // Flooring small-direct differentials: the 3- and 5-limb shapes (plus
+    // the 5x1 quot128 chain and the same-length opposite-sign adjust) that
+    // only the divModFloorSmallDirect lane serves directly. Fresh Cons per
+    // call so the derive cache misses and the new lane takes the division;
+    // every case differentials the pair, div, and mod entries against the
+    // BigInteger oracle with reconstruction/bound/sign laws.
+    // Limb-count key: 2^100 is 2 limbs, 2^130 is 3 limbs, 2^200 is 4 limbs,
+    // 2^300 is 5 limbs, 2^63 is a 1-limb IP.
+    BigInteger p100 = BigInteger.ONE.shiftLeft(100);
+    BigInteger p130 = BigInteger.ONE.shiftLeft(130);
+    BigInteger p200 = BigInteger.ONE.shiftLeft(200);
+    BigInteger p300 = BigInteger.ONE.shiftLeft(300);
+    BigInteger[][] floorDirectCases = {
+        // 3-limb vs 2-limb, both sign combinations.
+        {p130.add(BigInteger.valueOf(12345)), p100.add(BigInteger.valueOf(7))},
+        {p130.add(BigInteger.valueOf(12345)).negate(), p100.add(BigInteger.valueOf(7))},
+        // 3x3 same length: single-subtract hit, same and opposite signs.
+        {p130.add(BigInteger.valueOf(999)), p130.subtract(BigInteger.valueOf(3))},
+        {p130.add(BigInteger.valueOf(999)).negate(), p130.subtract(BigInteger.valueOf(3))},
+        // 3x3 equal magnitudes, opposite signs: exact, q = -1, m = 0.
+        {p130.add(BigInteger.ONE), p130.add(BigInteger.ONE).negate()},
+        // 4x1 and 5x1 chains, same and opposite signs.
+        {p200.add(BigInteger.valueOf(5)), BigInteger.valueOf(1000000007L)},
+        {p200.add(BigInteger.valueOf(5)).negate(), BigInteger.valueOf(1000000007L)},
+        {p300.add(BigInteger.valueOf(17)), BigInteger.valueOf(999983L)},
+        {p300.add(BigInteger.valueOf(17)).negate(), BigInteger.valueOf(999983L)},
+        // 5x3 and 5x4: above the lane's 4-limb divider cap, so they decline
+        // to the Knuth legs with the lane installed (coverage parity with
+        // the truncating lane, which declines the same shapes).
+        {p300.add(BigInteger.valueOf(17)), p130.add(BigInteger.valueOf(3))},
+        {p300.add(BigInteger.valueOf(17)).negate(), p200.add(BigInteger.valueOf(9))},
+        // 5x5: above the lane's bn <= 4 gate, so Knuth handles the adjust.
+        {p300.add(BigInteger.valueOf(101)).negate(), p300.subtract(BigInteger.valueOf(7))},
+        // 5x5 |n| < |d|: decline to the alias leg with the lane installed.
+        {p300.subtract(BigInteger.valueOf(7)), p300.add(BigInteger.valueOf(101))},
+        // 2x2 and 1-limb IP shapes through the new lane.
+        {p130.add(BigInteger.valueOf(999)).negate(),
+            BigInteger.ONE.shiftLeft(70).add(BigInteger.valueOf(3)).negate()},
+        {BigInteger.ONE.shiftLeft(63), BigInteger.valueOf(7)},
+        {BigInteger.ONE.shiftLeft(63).negate(), BigInteger.valueOf(7)},
+    };
+    for (BigInteger[] c : floorDirectCases) {
+      checkFloorDirectLegs("floordirect", c[0], c[1]);
+    }
+    ok("divmod-floor-direct-differential-3limb");
+    ok("divmod-floor-direct-differential-5limb");
+    ok("divmod-floor-direct-differential-samelen-adjust");
     // Negative (-): fail-closed refusal legs.
     expectRefusal("div-by-zero", BigInteger.valueOf(7), BigInteger.ZERO);
     expectRefusal("div-by-zero-wide",

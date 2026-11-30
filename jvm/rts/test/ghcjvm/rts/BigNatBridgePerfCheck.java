@@ -1389,10 +1389,19 @@ public final class BigNatBridgePerfCheck {
     Thunk three = indirectionTo(indirectionTo(indirectionTo(target)));
     check("unwrap-three", BigNatOps.unwrapEvaluatedCon(three) == target);
     // A 100-hop chain exceeds the bound and fails closed (terminates).
-    Object deep = target;
-    for (int i = 0; i < 100; i++) {
-      deep = indirectionTo(deep);
+    // Each link is published while its inner link is still unevaluated:
+    // Thunk.publish collapses an already-evaluated (INDIRECTION) payload to
+    // WHNF (unwrapWhnfDeep), so publishing outside-in would fold the whole
+    // chain to one hop and never exercise the 64-hop bound.
+    Thunk[] links = new Thunk[100];
+    for (int i = 0; i < links.length; i++) {
+      links[i] = unevaluatedThunk();
     }
+    for (int i = 0; i < links.length - 1; i++) {
+      links[i].publish(links[i + 1]);
+    }
+    links[links.length - 1].publish(target);
+    Object deep = links[0];
     check("unwrap-deep-null", BigNatOps.unwrapEvaluatedCon(deep) == null);
     // A two-thunk cycle terminates instead of looping forever.
     Thunk cycA = unevaluatedThunk();

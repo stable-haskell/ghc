@@ -10331,6 +10331,15 @@ public final class BigNatOps {
     if (!isValidIntCon(ca) || !isValidIntCon(cb)) {
       return false;
     }
+    // Flooring small-direct (single-side pack; see the divMod pair lane).
+    UnboxedRet.RetRR dd = BigNatFastArithShow.divModFloorSmallDirect(
+        ca, cb, infoIS, infoIP, infoIN, true, false);
+    if (dd != null) {
+      Con dq = (Con) dd.r0;
+      chargeCon(f, dq.info);
+      f.r[0] = dq;
+      return true;
+    }
     Con[] s = floorShortCon(f, ca, cb, NEED_Q, infoIS, infoIP, infoIN);
     if (s != null) {
       f.r[0] = s[0];
@@ -10659,6 +10668,15 @@ public final class BigNatOps {
     if (!isValidIntCon(ca) || !isValidIntCon(cb)) {
       return false;
     }
+    // Flooring small-direct (single-side pack; see the divMod pair lane).
+    UnboxedRet.RetRR dd = BigNatFastArithShow.divModFloorSmallDirect(
+        ca, cb, infoIS, infoIP, infoIN, false, true);
+    if (dd != null) {
+      Con dr = (Con) dd.r1;
+      chargeCon(f, dr.info);
+      f.r[0] = dr;
+      return true;
+    }
     Con[] s = floorShortCon(f, ca, cb, NEED_R, infoIS, infoIP, infoIN);
     if (s != null) {
       f.r[0] = s[1];
@@ -10946,6 +10964,20 @@ public final class BigNatOps {
     // W34Y: a just-computed quotRem on this exact pair derives divMod in O(1)
     // (the integer-divmod checkPair shape); miss falls through untouched.
     if (deriveDivModFromQuotRem(f, ca, cb, infoIS, infoIP, infoIN)) {
+      return true;
+    }
+    // Flooring small-direct: zero-clone 1..5-limb shapes first (same fused
+    // probe and ownership split as the truncating lane; each output charges
+    // once under its own Info exactly like the packSignedLimbs legs below).
+    UnboxedRet.RetRR dd = BigNatFastArithShow.divModFloorSmallDirect(
+        ca, cb, infoIS, infoIP, infoIN, true, true);
+    if (dd != null) {
+      Con dq = (Con) dd.r0;
+      Con dr = (Con) dd.r1;
+      chargeCon(f, dq.info);
+      chargeCon(f, dr.info);
+      f.r[0] = dq;
+      f.r[1] = dr;
       return true;
     }
     Con[] s = floorShortCon(f, ca, cb, NEED_Q | NEED_R, infoIS, infoIP, infoIN);

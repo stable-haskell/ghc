@@ -151,13 +151,20 @@ public final class Wave6RtsCatchStmPerfCheck {
     check(
         "unwrap-r2-shape",
         ThreadObserveOps.unwrapEvaluatedThreadId(new Con.R2(ti, tid, tid)) == null);
-    // A 65-deep indirection chain exceeds the hop bound.
-    Object deep = boxedTid(tid, ti);
-    for (int i = 0; i < 65; i++) {
-      Thunk t = freshThunk();
-      t.publish(deep);
-      deep = t;
+    // A 65-deep indirection chain exceeds the hop bound. Each link is
+    // published while its inner link is still unevaluated: Thunk.publish
+    // collapses an already-evaluated (INDIRECTION) payload to WHNF, so
+    // publishing outside-in would fold the whole chain to one hop and
+    // never exercise the 64-hop bound.
+    Thunk[] links = new Thunk[65];
+    for (int i = 0; i < links.length; i++) {
+      links[i] = freshThunk();
     }
+    for (int i = 0; i < links.length - 1; i++) {
+      links[i].publish(links[i + 1]);
+    }
+    links[links.length - 1].publish(boxedTid(tid, ti));
+    Object deep = links[0];
     check("unwrap-deep-null", ThreadObserveOps.unwrapEvaluatedThreadId(deep) == null);
   }
 
