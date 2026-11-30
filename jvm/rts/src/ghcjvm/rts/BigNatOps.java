@@ -8981,6 +8981,88 @@ public final class BigNatOps {
     return ba.readInt64(i << 3);
   }
 
+  /** Packed-probe sentinel: operand malformed (exactly where {@link #isValidIntCon} is false). */
+  private static final int PROBE_INVALID = Integer.MIN_VALUE;
+
+  /**
+   * P2 sub2x remediation: single-walk fused {@code (sign, eff)} probe for an
+   * evaluated {@code Integer} {@link Con} (general widths, zero
+   * benchmark/symbol special-casing per INV-QUAL-006). Packs {@code sign} in
+   * the high 32 bits ({@link #PROBE_INVALID} when malformed, exactly the
+   * complement of {@link #isValidIntCon}, else {@link #intSignOfValid}) and
+   * the trimmed effective limb count in the low 32 (exactly {@link
+   * #magEffOfValid}, including {@code 0} for a zero {@code IS}).
+   *
+   * <p>Replaces the entry-plus-core double {@code effLen} walk pair (the
+   * entry {@code isValidIntCon} plus the core {@code magEffOfValid}: two
+   * full top-down scans per operand per {@code integerAdd}/{@code
+   * integerSub}/{@code integerMul} on both the eager and {@code $jvmDirect}
+   * legs, and the {@code isValidIntCon} plus {@code intEffOfValid} pair on
+   * the show entries) with one scan; pure probe fusion, zero behavior
+   * change. Callers that also need the raw backing length (non-canonical
+   * top-zero detection on the show path) keep their single top-limb read.
+   */
+  private static long probeValidEff(Con c) {
+    if (c instanceof Con.W1 w) {
+      if (c.info == null || c.info.tag != 1) {
+        return ((long) PROBE_INVALID) << 32;
+      }
+      long x = w.w0;
+      int sign = x > 0L ? 1 : x < 0L ? -1 : 0;
+      return (((long) sign) << 32) | (x == 0L ? 0 : 1);
+    }
+    if (c instanceof Con.R1 r && c.info != null && r.r0 instanceof ByteArray ba) {
+      int tag = c.info.tag;
+      if (tag != 2 && tag != 3) {
+        return ((long) PROBE_INVALID) << 32;
+      }
+      int len = ba.length();
+      if (len == 0 || (len & 7) != 0) {
+        return ((long) PROBE_INVALID) << 32;
+      }
+      int eff = effLen(ba, len >>> 3);
+      if (eff == 0) {
+        return ((long) PROBE_INVALID) << 32;
+      }
+      return (((long) (tag == 2 ? 1 : -1)) << 32) | (eff & 0xFFFFFFFFL);
+    }
+    return ((long) PROBE_INVALID) << 32;
+  }
+
+  /** Sign half of {@link #probeValidEff} (kept tiny so probe sites inline). */
+  private static int probeSign(long packed) {
+    return (int) (packed >> 32);
+  }
+
+  /** Effective-limb half of {@link #probeValidEff} (kept tiny so probe sites inline). */
+  private static int probeEff(long packed) {
+    return (int) packed;
+  }
+
+  /**
+   * P2 sub2x remediation: single-fetch limb view for the tiny unrolled
+   * kernels (general widths, INV-QUAL-006). Returns the live {@code
+   * words[]} when the backing is an unpinned little-endian array, else
+   * {@code null} (pinned shapes and {@code W1} keep the exact per-limb
+   * fallback). Callers fetch once per operand and read every limb through
+   * {@link #limbOf} instead of paying one volatile fetch plus bounds chase
+   * per limb via {@link #magLimbOfValid}.
+   */
+  private static long[] wordsView(Con c) {
+    if (c instanceof Con.R1 r && r.r0 instanceof ByteArray ba) {
+      return HEAP_WORDS_LE ? ba.wordsIfUnpinned() : null;
+    }
+    return null;
+  }
+
+  /** Limb {@code i} of a valid {@code Con} through a hoisted view (see {@link #wordsView}). */
+  private static long limbOf(Con c, long[] w, int i) {
+    if (w != null && i < w.length) {
+      return w[i];
+    }
+    return magLimbOfValid(c, i);
+  }
+
   /**
    * W28F: canonical {@code Con} for a pre-trimmed {@code out[0..eff)}
    * magnitude with zero copy. Exactly mirrors {@link #packSignedLimbs}
@@ -9037,27 +9119,31 @@ public final class BigNatOps {
       Info infoIS, Info infoIP, Info infoIN) {
     // Wave 33N: accumulate in 5 scalar longs and allocate exact-size long[eff]
     // once so packTrimmed never performs a second Arrays.copyOf.
-    long x0 = magLimbOfValid(a, 0);
-    long y0 = magLimbOfValid(b, 0);
+    // P2 sub2x: one view fetch per operand; every limb below reads the
+    // hoisted view (no per-limb volatile fetch).
+    long[] aw = wordsView(a);
+    long[] bw = wordsView(b);
+    long x0 = limbOf(a, aw, 0);
+    long y0 = limbOf(b, bw, 0);
     long s0 = x0 + y0;
     long carry = (Long.compareUnsigned(s0, x0) >> 31) & 1;
 
-    long x1 = magLimbOfValid(a, 1);
-    long y1 = magLimbOfValid(b, 1);
+    long x1 = limbOf(a, aw, 1);
+    long y1 = limbOf(b, bw, 1);
     long s1 = x1 + y1;
     long c1 = (Long.compareUnsigned(s1, x1) >> 31) & 1;
     s1 += carry;
     carry = c1 + ((Long.compareUnsigned(s1, carry) >> 31) & 1);
 
-    long x2 = magLimbOfValid(a, 2);
-    long y2 = magLimbOfValid(b, 2);
+    long x2 = limbOf(a, aw, 2);
+    long y2 = limbOf(b, bw, 2);
     long s2 = x2 + y2;
     long c2 = (Long.compareUnsigned(s2, x2) >> 31) & 1;
     s2 += carry;
     carry = c2 + ((Long.compareUnsigned(s2, carry) >> 31) & 1);
 
-    long x3 = magLimbOfValid(a, 3);
-    long y3 = magLimbOfValid(b, 3);
+    long x3 = limbOf(a, aw, 3);
+    long y3 = limbOf(b, bw, 3);
     long s3 = x3 + y3;
     long c3 = (Long.compareUnsigned(s3, x3) >> 31) & 1;
     s3 += carry;
@@ -9088,14 +9174,17 @@ public final class BigNatOps {
    */
   private static Con subMag4(Fiber f, Con minu, Con subt, int sign,
       Info infoIS, Info infoIP, Info infoIN) {
-    long m0 = magLimbOfValid(minu, 0);
-    long r0 = magLimbOfValid(subt, 0);
-    long m1 = magLimbOfValid(minu, 1);
-    long r1 = magLimbOfValid(subt, 1);
-    long m2 = magLimbOfValid(minu, 2);
-    long r2 = magLimbOfValid(subt, 2);
-    long m3 = magLimbOfValid(minu, 3);
-    long r3 = magLimbOfValid(subt, 3);
+    // P2 sub2x: one view fetch per operand (see addSameSign4).
+    long[] mw = wordsView(minu);
+    long[] rw = wordsView(subt);
+    long m0 = limbOf(minu, mw, 0);
+    long r0 = limbOf(subt, rw, 0);
+    long m1 = limbOf(minu, mw, 1);
+    long r1 = limbOf(subt, rw, 1);
+    long m2 = limbOf(minu, mw, 2);
+    long r2 = limbOf(subt, rw, 2);
+    long m3 = limbOf(minu, mw, 3);
+    long r3 = limbOf(subt, rw, 3);
     long d0 = m0 - r0;
     long br = Long.compareUnsigned(m0, r0) < 0 ? 1L : 0L;
     long d1 = m1 - r1 - br;
@@ -9176,9 +9265,12 @@ public final class BigNatOps {
     }
     long[] out = new long[n + 1];
     long carry = 0L;
+    // P2 sub2x: one view fetch per operand (see addSameSign4).
+    long[] aw = wordsView(a);
+    long[] bw = wordsView(b);
     for (int i = 0; i <= n; i++) {
-      long x = magLimbOfValid(a, i);
-      long y = magLimbOfValid(b, i);
+      long x = limbOf(a, aw, i);
+      long y = limbOf(b, bw, i);
       long s = x + y;
       long c = Long.compareUnsigned(s, x) < 0 ? 1L : 0L;
       s += carry;
@@ -9229,9 +9321,12 @@ public final class BigNatOps {
     }
     long[] out = new long[n];
     long borrow = 0L;
+    // P2 sub2x: one view fetch per operand (see addSameSign4).
+    long[] mw = wordsView(minu);
+    long[] rw = wordsView(subt);
     for (int i = 0; i < n; i++) {
-      long x = magLimbOfValid(minu, i);
-      long y = magLimbOfValid(subt, i);
+      long x = limbOf(minu, mw, i);
+      long y = limbOf(subt, rw, i);
       out[i] = x - y - borrow;
       borrow = Long.compareUnsigned(x, y) < 0 || (borrow != 0L && x - y == 0L) ? 1L : 0L;
     }
@@ -9294,8 +9389,11 @@ public final class BigNatOps {
       return newIS(f, 0L, infoIS);
     }
     if (an <= 2 && bn <= 2) {
-      long[] q = mulMag2x2(magLimbOfValid(a, 0), magLimbOfValid(a, 1),
-          magLimbOfValid(b, 0), magLimbOfValid(b, 1));
+      // P2 sub2x: one view fetch per operand (see addSameSign4).
+      long[] aw = wordsView(a);
+      long[] bw = wordsView(b);
+      long[] q = mulMag2x2(limbOf(a, aw, 0), limbOf(a, aw, 1),
+          limbOf(b, bw, 0), limbOf(b, bw, 1));
       int eff = 4;
       while (eff > 0 && q[eff - 1] == 0L) {
         eff--;
@@ -9316,8 +9414,11 @@ public final class BigNatOps {
   private static Con mulMagSchoolbook4x4(Fiber f, Con a, Con b, int aSign, int bSign,
       int an, int bn, Info infoIS, Info infoIP, Info infoIN) {
     long[] p = new long[an + bn];
+    // P2 sub2x: one view fetch per operand (see addSameSign4).
+    long[] aw = wordsView(a);
+    long[] bw = wordsView(b);
     for (int i = 0; i < an; i++) {
-      long ai = magLimbOfValid(a, i);
+      long ai = limbOf(a, aw, i);
       if (ai == 0L) {
         continue;
       }
@@ -9325,7 +9426,7 @@ public final class BigNatOps {
       long carryTop = 0L;
       int k = i;
       for (int j = 0; j < bn; j++, k++) {
-        long bj = magLimbOfValid(b, j);
+        long bj = limbOf(b, bw, j);
         long pLo = ai * bj;
         long pHi = Math.unsignedMultiplyHigh(ai, bj);
         long s = p[k] + pLo;
@@ -9495,14 +9596,12 @@ public final class BigNatOps {
   }
 
   private static Con doAddLimbsCon(Fiber f, Con a, Con b,
+      int aSign, int an, int bSign, int bn,
       Info infoIS, Info infoIP, Info infoIN) {
-    int aSign = intSignOfValid(a);
-    int bSign = intSignOfValid(b);
     // W28F: zero-input-copy fast path (no magLimbsCons clones). Lane 5D:
     // the general loop legs below cover the full 4..31-limb medium window
-    // with no per-shape special-casing (INV-QUAL-006).
-    int an = magEffOfValid(a);
-    int bn = magEffOfValid(b);
+    // with no per-shape special-casing (INV-QUAL-006). P2 sub2x: (sign, eff)
+    // arrive pre-measured from the single-walk entry probe (no re-walk).
     // P2 sub2x: x+0 = x and 0+x = x alias the live operand (no limb work,
     // no charge, no fresh Con) when the surviving operand is already
     // canonical; non-canonical survivors fall through to the
@@ -9546,6 +9645,7 @@ public final class BigNatOps {
   }
 
   private static Con doSubLimbsCon(Fiber f, Con a, Con b,
+      int aSign, int an, int bSign, int bn,
       Info infoIS, Info infoIP, Info infoIN) {
     // P2 sub2x: x-x = 0 answers canonical IS(0) with one charge (the
     // subMagFast cmp==0 rule); same reference means same value on every
@@ -9553,13 +9653,10 @@ public final class BigNatOps {
     if (a == b) {
       return newIS(f, 0L, infoIS);
     }
-    int aSign = intSignOfValid(a);
-    int bSign = intSignOfValid(b);
     int nbSign = -bSign;
-    // P2 sub2x: an/bn measured before the legs so the canonicity probe
-    // and the medium dispatch share one measurement.
-    int an = magEffOfValid(a);
-    int bn = magEffOfValid(b);
+    // P2 sub2x: (sign, eff) arrive pre-measured from the single-walk entry
+    // probe, so the canonicity probe and the medium dispatch share the one
+    // measurement with no re-walk.
     // P2 sub2x: x-0 = x aliases the live operand (no charge) when x is
     // already canonical; 0-x = -x canonicalizes through negateValid (one
     // charge). Non-canonical survivors fall through to the
@@ -9659,18 +9756,16 @@ public final class BigNatOps {
   }
 
   private static Con tryMulLimbsCon(Fiber f, Con a, Con b,
+      int aSign, int an, int bSign, int bn,
       Info infoIS, Info infoIP, Info infoIN) {
-    int aSign = intSignOfValid(a);
-    int bSign = intSignOfValid(b);
     if (aSign == 0 || bSign == 0) {
       return newIS(f, 0L, infoIS);
     }
     // W28F: zero-input-copy fast path (no magLimbsCons clones). Lane 5D:
     // the schoolbook legs below are fully general in (an, bn), so the
     // 4..31-limb medium window rides them with zero per-shape
-    // special-casing (INV-QUAL-006).
-    int an = magEffOfValid(a);
-    int bn = magEffOfValid(b);
+    // special-casing (INV-QUAL-006). P2 sub2x: (sign, eff) arrive
+    // pre-measured from the single-walk entry probe (no re-walk).
     // P2 sub2x: x*1 = x aliases the live operand (no charge) when x is
     // already canonical, and x*(-1) = -x canonicalizes through
     // negateValid (one charge). Unit detection reuses the already-measured
@@ -10127,10 +10222,17 @@ public final class BigNatOps {
       }
     }
     // W11-2 zero-box limb leg: no IntView allocation.
-    if (!isValidIntCon(ca) || !isValidIntCon(cb)) {
+    // P2 sub2x: single-walk fused probe per operand; the core reuses the
+    // measurement (no second effLen walk).
+    long pa = probeValidEff(ca);
+    long pb = probeValidEff(cb);
+    int aSign = probeSign(pa);
+    int bSign = probeSign(pb);
+    if (aSign == PROBE_INVALID || bSign == PROBE_INVALID) {
       return false;
     }
-    f.r[0] = doAddLimbsCon(f, ca, cb, infoIS, infoIP, infoIN);
+    f.r[0] = doAddLimbsCon(f, ca, cb, aSign, probeEff(pa), bSign, probeEff(pb),
+        infoIS, infoIP, infoIN);
     return true;
   }
 
@@ -10154,10 +10256,17 @@ public final class BigNatOps {
       }
     }
     // W11-2 zero-box limb leg: no IntView allocation (negation folded in).
-    if (!isValidIntCon(ca) || !isValidIntCon(cb)) {
+    // P2 sub2x: single-walk fused probe per operand; the core reuses the
+    // measurement (no second effLen walk).
+    long pa = probeValidEff(ca);
+    long pb = probeValidEff(cb);
+    int aSign = probeSign(pa);
+    int bSign = probeSign(pb);
+    if (aSign == PROBE_INVALID || bSign == PROBE_INVALID) {
       return false;
     }
-    f.r[0] = doSubLimbsCon(f, ca, cb, infoIS, infoIP, infoIN);
+    f.r[0] = doSubLimbsCon(f, ca, cb, aSign, probeEff(pa), bSign, probeEff(pb),
+        infoIS, infoIP, infoIN);
     return true;
   }
 
@@ -10197,10 +10306,17 @@ public final class BigNatOps {
     }
     // W11-2 zero-box limb leg: no IntView allocation. W12-3: pure-limb at
     // every size (schoolbook/Karatsuba), so the BigInteger leg is gone.
-    if (!isValidIntCon(ca) || !isValidIntCon(cb)) {
+    // P2 sub2x: single-walk fused probe per operand; the core reuses the
+    // measurement (no second effLen walk).
+    long pa = probeValidEff(ca);
+    long pb = probeValidEff(cb);
+    int aSign = probeSign(pa);
+    int bSign = probeSign(pb);
+    if (aSign == PROBE_INVALID || bSign == PROBE_INVALID) {
       return false;
     }
-    f.r[0] = tryMulLimbsCon(f, ca, cb, infoIS, infoIP, infoIN);
+    f.r[0] = tryMulLimbsCon(f, ca, cb, aSign, probeEff(pa), bSign, probeEff(pb),
+        infoIS, infoIP, infoIN);
     return true;
   }
 
@@ -13497,10 +13613,14 @@ public final class BigNatOps {
     if (c == null || isNonCanonicalBigNat(c) || limbsTooBigCon(c, maxBytes)) {
       return null;
     }
-    if (!isValidIntCon(c)) {
+    // P2 sub2x: single-walk fused probe replaces the isValidIntCon plus
+    // intEffOfValid walk pair (no second scan).
+    long p = probeValidEff(c);
+    int sign = probeSign(p);
+    if (sign == PROBE_INVALID) {
       return null;
     }
-    int sign = intSignOfValid(c);
+    int eff = probeEff(p);
     // P2 sub2x remediation: zero-copy magnitude view. The decimal engines
     // copy into their own work areas first (rented scratch below the limb
     // cap, exact-size buffers above), so the backing is never mutated and
@@ -13508,12 +13628,10 @@ public final class BigNatOps {
     // live limbs; pinned/ragged backings keep the exact clone fallback).
     // Small words keep the trivial single-limb clone.
     long[] mag;
-    int eff;
     if (c instanceof Con.W1) {
       mag = magLimbsCons(c);
       eff = mag.length;
     } else {
-      eff = intEffOfValid(c);
       mag = readMagLimbsNoCopy(c, eff);
     }
     if (eff > SHOW_LIMB_CAP) {
@@ -13681,7 +13799,12 @@ public final class BigNatOps {
     if (limbsTooBigCon(c, maxBytes)) {
       return false;
     }
-    if (isValidIntCon(c) && intSignOfValid(c) >= 0) {
+    // P2 sub2x: single-walk fused probe (see integerToStringBytes). The old
+    // shape called isValidIntCon twice here (two full walks); one scan now
+    // decides validity, sign, and effective length together.
+    long pIs = probeValidEff(c);
+    int pIsSign = probeSign(pIs);
+    if (pIsSign != PROBE_INVALID && pIsSign >= 0) {
       // P2 sub2x remediation: same zero-copy magnitude view as
       // integerToStringBytes (the decimal engine copies into its own work
       // area first, so the backing is never mutated).
@@ -13691,7 +13814,7 @@ public final class BigNatOps {
         mag = magLimbsCons(c);
         eff = mag.length;
       } else {
-        eff = intEffOfValid(c);
+        eff = probeEff(pIs);
         mag = readMagLimbsNoCopy(c, eff);
       }
       if (eff <= SHOW_LIMB_CAP) {
@@ -13699,7 +13822,7 @@ public final class BigNatOps {
         f.r[0] = prependDigitsFromAscii(f, bytes, 0, bytes.length, cs, infoCons, infoChar);
         return true;
       }
-    } else if (isValidIntCon(c) && intSignOfValid(c) < 0) {
+    } else if (pIsSign != PROBE_INVALID) {
       return false;
     }
     BigInteger bv = integerValueCon(c);
@@ -13743,7 +13866,10 @@ public final class BigNatOps {
     if (limbsTooBigCon(c, maxBytes)) {
       return false;
     }
-    if (isValidIntCon(c)) {
+    // P2 sub2x: single-walk fused probe (see integerToStringBytes); the old
+    // shape walked isValidIntCon plus intEffOfValid (two full scans).
+    long pCs = probeValidEff(c);
+    if (probeSign(pCs) != PROBE_INVALID) {
       // P2 sub2x remediation: same zero-copy magnitude view as
       // integerToStringBytes (the decimal engine copies into its own work
       // area first, so the backing is never mutated).
@@ -13753,11 +13879,11 @@ public final class BigNatOps {
         mag = magLimbsCons(c);
         eff = mag.length;
       } else {
-        eff = intEffOfValid(c);
+        eff = probeEff(pCs);
         mag = readMagLimbsNoCopy(c, eff);
       }
       if (eff <= SHOW_LIMB_CAP) {
-        boolean neg = intSignOfValid(c) < 0;
+        boolean neg = probeSign(pCs) < 0;
         byte[] digits = decimalBytesFromEff(mag, eff);
         if (!neg) {
           f.r[0] = prependDigitsFromAscii(f, digits, 0, digits.length, r, infoCons, infoChar);
@@ -13942,9 +14068,20 @@ public final class BigNatOps {
   public static Con integerAddDirect(Fiber f, Object a, Object b) {
     Con ca = unwrapEvaluatedCon(a);
     Con cb = unwrapEvaluatedCon(b);
-    if (ca == null || cb == null || !isValidIntCon(ca) || !isValidIntCon(cb)) {
+    if (ca == null || cb == null) {
       return null;
     }
+    // P2 sub2x: single-walk fused probe per operand (see integerAdd); the
+    // limb core below reuses the measurement (no second effLen walk).
+    long pa = probeValidEff(ca);
+    long pb = probeValidEff(cb);
+    int aSign = probeSign(pa);
+    int bSign = probeSign(pb);
+    if (aSign == PROBE_INVALID || bSign == PROBE_INVALID) {
+      return null;
+    }
+    int an = probeEff(pa);
+    int bn = probeEff(pb);
     // S3: the small-word leg needs only IS, so it runs above the
     // three-Info gate (a missing IP/IN must not refuse small operands).
     // W28F-3E: branchless overflow check (no ArithmeticException): the sum
@@ -13968,7 +14105,7 @@ public final class BigNatOps {
     if (is == null || ip == null || in == null) {
       return null;
     }
-    Con r = doAddLimbsCon(null, ca, cb, is, ip, in);
+    Con r = doAddLimbsCon(null, ca, cb, aSign, an, bSign, bn, is, ip, in);
     chargeDirect(f, r, ca, cb);
     return r;
   }
@@ -13977,9 +14114,20 @@ public final class BigNatOps {
   public static Con integerSubDirect(Fiber f, Object a, Object b) {
     Con ca = unwrapEvaluatedCon(a);
     Con cb = unwrapEvaluatedCon(b);
-    if (ca == null || cb == null || !isValidIntCon(ca) || !isValidIntCon(cb)) {
+    if (ca == null || cb == null) {
       return null;
     }
+    // P2 sub2x: single-walk fused probe per operand (see integerSub); the
+    // limb core below reuses the measurement (no second effLen walk).
+    long pa = probeValidEff(ca);
+    long pb = probeValidEff(cb);
+    int aSign = probeSign(pa);
+    int bSign = probeSign(pb);
+    if (aSign == PROBE_INVALID || bSign == PROBE_INVALID) {
+      return null;
+    }
+    int an = probeEff(pa);
+    int bn = probeEff(pb);
     // S3: the small-word leg needs only IS, so it runs above the
     // three-Info gate (see integerAddDirect).
     // W28F-3E: branchless overflow check (no ArithmeticException): the
@@ -14004,7 +14152,7 @@ public final class BigNatOps {
     if (is == null || ip == null || in == null) {
       return null;
     }
-    Con r = doSubLimbsCon(null, ca, cb, is, ip, in);
+    Con r = doSubLimbsCon(null, ca, cb, aSign, an, bSign, bn, is, ip, in);
     chargeDirect(f, r, ca, cb);
     return r;
   }
@@ -14013,9 +14161,20 @@ public final class BigNatOps {
   public static Con integerMulDirect(Fiber f, Object a, Object b) {
     Con ca = unwrapEvaluatedCon(a);
     Con cb = unwrapEvaluatedCon(b);
-    if (ca == null || cb == null || !isValidIntCon(ca) || !isValidIntCon(cb)) {
+    if (ca == null || cb == null) {
       return null;
     }
+    // P2 sub2x: single-walk fused probe per operand (see integerMul); the
+    // limb core below reuses the measurement (no second effLen walk).
+    long pa = probeValidEff(ca);
+    long pb = probeValidEff(cb);
+    int aSign = probeSign(pa);
+    int bSign = probeSign(pb);
+    if (aSign == PROBE_INVALID || bSign == PROBE_INVALID) {
+      return null;
+    }
+    int an = probeEff(pa);
+    int bn = probeEff(pb);
     // Branchless IS * IS (no ArithmeticException storm): signed-high
     // decides fit, and overflow packs the unsigned 128-bit product
     // directly (see integerMul). The small leg needs only IS.
@@ -14040,7 +14199,7 @@ public final class BigNatOps {
     if (is == null || ip == null || in == null) {
       return null;
     }
-    Con r = tryMulLimbsCon(null, ca, cb, is, ip, in);
+    Con r = tryMulLimbsCon(null, ca, cb, aSign, an, bSign, bn, is, ip, in);
     chargeDirect(f, r, ca, cb);
     return r;
   }
