@@ -27,9 +27,11 @@ public final class FrameBridgeCheck {
 
   private static final String DOC_HASH_PLACEHOLDER = "d".repeat(64);
   private static final String SOURCE_HASH = "e".repeat(64);
-  private static final byte[] CALLER_DOC = ("{\"bindings\":[{\"binder\":{\"id\":{"
+  // JSTG v2 (D-162): bindings live under kind "bind" groups; the pre-D-162
+  // group-level binder/rhs shape refuses (see legacyGroupRefuses).
+  private static final byte[] CALLER_DOC = ("{\"bindings\":[{\"binds\":[{\"binder\":{\"id\":{"
       + "\"entity\":\"binding\",\"module\":\"Main\",\"name\":\"caller\","
-      + "\"ns\":\"v\",\"unit\":\"main\"}},\"rhs\":{}}]}")
+      + "\"ns\":\"v\",\"unit\":\"main\"}},\"rhs\":{}}],\"kind\":\"bind\"}]}")
       .getBytes(StandardCharsets.UTF_8);
 
   private static int checks;
@@ -263,6 +265,24 @@ public final class FrameBridgeCheck {
         refusal != null && refusal.contains("doc hash mismatch"));
   }
 
+  /** Pre-D-162 group-level binder/rhs (no kind "bind") refuses fail-closed. */
+  private static void legacyGroupRefuses() throws Exception {
+    byte[] legacy = ("{\"bindings\":[{\"binder\":{\"id\":{"
+        + "\"entity\":\"binding\",\"module\":\"Main\",\"name\":\"caller\","
+        + "\"ns\":\"v\",\"unit\":\"main\"}},\"rhs\":{}}]}")
+        .getBytes(StandardCharsets.UTF_8);
+    byte[] frameBytes = validSidecar(legacy).getBytes(StandardCharsets.UTF_8);
+    String refusal;
+    try {
+      FrameBridge.validateBytes(Path.of("mod.frame.json"), frameBytes, legacy);
+      refusal = null;
+    } catch (Codegen.Failure f) {
+      refusal = f.getMessage();
+    }
+    check("legacy group-level binder/rhs without kind bind refuses",
+        refusal != null && refusal.contains("no admitted binding"));
+  }
+
   /** A symlink at the sidecar path is refused without following its target. */
   private static void symlinkSidecar() throws Exception {
     Path dir = Files.createTempDirectory("framebridge-symlink");
@@ -355,6 +375,7 @@ public final class FrameBridgeCheck {
     boundedReaderConsumption();
     malformedUtf8();
     changedDocumentRefuses();
+    legacyGroupRefuses();
     symlinkSidecar();
     garbageSidecar();
     directorySidecar();

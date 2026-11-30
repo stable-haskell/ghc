@@ -376,6 +376,10 @@ public final class HeapClosureEmitCheck {
             "allocate", Ident.class, List.class, Codegen.Method.class);
         allocate.setAccessible(true);
         allocate.invoke(cg, conId, args, m);
+        // W27: allocate accumulates into pendingAllocChargeBytes; the block
+        // boundary flush (same as deliver/transfer in production) emits the
+        // single combined debit observed below.
+        Codegen.flushAllocCharge(m);
       } catch (ReflectiveOperationException failure) {
         throw new IllegalStateException(failure);
       }
@@ -451,19 +455,49 @@ public final class HeapClosureEmitCheck {
     Ident conId = conIdent("charge-test.Probe" + shape);
     byte[] bytes = emitAllocateProbe(conId, fieldReps, shape, "Charge" + shape);
     List<Instruction> body = methodInstructions(bytes, "b0");
+    int site = findSingleSite(body, Opcode.INVOKESPECIAL, initOwner, "<init>", initType, shape);
+    pinChargeTail(bytes, body, site, shape, fieldReps, shapeClass);
+  }
+
+  /**
+   * The N branch: a wide constructor (here nine references, past the R8
+   * fixed-shape cliff) allocates through the {@code ofTrustedArrays}
+   * ownership-taking factory instead of a fixed-shape {@code <init>}.
+   * The charge pins after the factory site are identical to the
+   * fixed-shape legs, keeping the file's documented both-branches
+   * (fixed-shape and N) contract after W25 introduced fixed R5..R8.
+   */
+  private static void chargeFactoryLeg(String shape, List<Rep> fieldReps,
+      Class<? extends Con> shapeClass) throws Exception {
+    Ident conId = conIdent("charge-test.Probe" + shape);
+    byte[] bytes = emitAllocateProbe(conId, fieldReps, shape, "Charge" + shape);
+    List<Instruction> body = methodInstructions(bytes, "b0");
+    int site = findSingleSite(body, Opcode.INVOKESTATIC, "ghcjvm/rts/Con", "ofTrustedArrays",
+        "(Lghcjvm/rts/Info;[J[Ljava/lang/Object;)Lghcjvm/rts/Con$ConN;", shape);
+    pinChargeTail(bytes, body, site, shape, fieldReps, shapeClass);
+  }
+
+  private static int findSingleSite(List<Instruction> body, Opcode opcode, String owner, String name,
+      String type, String shape) {
     int site = -1;
     int sites = 0;
     for (int i = 0; i < body.size(); i++) {
-      if (isInvoke(body.get(i), Opcode.INVOKESPECIAL, initOwner, "<init>", initType)) {
+      if (isInvoke(body.get(i), opcode, owner, name, type)) {
         site = i;
         sites++;
       }
     }
     check("one allocate site " + shape, sites == 1);
-    // Wave 7 compile-time charge: fiber operand, one ldc2_w byte constant,
-    // one chargeAfterSuccess debit (whose runtime body is the single atomic
-    // getAndAdd). No cons[ci] load and no constructorSizeWords call remain
-    // in the emitted code.
+    return site;
+  }
+
+  private static void pinChargeTail(byte[] bytes, List<Instruction> body, int site, String shape,
+      List<Rep> fieldReps, Class<? extends Con> shapeClass) throws Exception {
+    // Wave 7 compile-time charge (W27: the probe flushes the block boundary,
+    // as production deliver/transfer does): fiber operand, one ldc2_w byte
+    // constant, one chargeAfterSuccess debit (whose runtime body is the
+    // single atomic getAndAdd). No cons[ci] load and no
+    // constructorSizeWords call remain in the emitted code.
     long expected = 8L * HeapClosureOps.constructorSizeWords(runtimeInfoFor(shape, fieldReps));
     check("fiber operand first " + shape, isALoad(body.get(site + 1), 1));
     check("charge is constant bytes " + shape,
@@ -525,8 +559,15 @@ public final class HeapClosureEmitCheck {
         List.of(Rep.INT, Rep.LIFTED), Con.W1R1.class);
     chargeLeg("W2R1", "ghcjvm/rts/Con$W2R1", "(Lghcjvm/rts/Info;JJLjava/lang/Object;)V",
         List.of(Rep.INT, Rep.INT, Rep.LIFTED), Con.W2R1.class);
-    chargeLeg("R5", "ghcjvm/rts/Con$ConN", "(Lghcjvm/rts/Info;[J[Ljava/lang/Object;)V",
-        List.of(Rep.LIFTED, Rep.LIFTED, Rep.LIFTED, Rep.LIFTED, Rep.LIFTED), Con.ConN.class);
+    // W25: (0,5) selects the fixed R5 carrier, not ConN.
+    chargeLeg("R5", "ghcjvm/rts/Con$R5",
+        "(Lghcjvm/rts/Info;Ljava/lang/Object;Ljava/lang/Object;Ljava/lang/Object;"
+            + "Ljava/lang/Object;Ljava/lang/Object;)V",
+        List.of(Rep.LIFTED, Rep.LIFTED, Rep.LIFTED, Rep.LIFTED, Rep.LIFTED), Con.R5.class);
+    chargeFactoryLeg("N9",
+        List.of(Rep.LIFTED, Rep.LIFTED, Rep.LIFTED, Rep.LIFTED, Rep.LIFTED, Rep.LIFTED, Rep.LIFTED,
+            Rep.LIFTED, Rep.LIFTED),
+        Con.ConN.class);
     chargeAbsenceLeg();
     if (args.length == 1) {
       registeredMode();
