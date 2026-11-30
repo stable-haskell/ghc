@@ -16522,6 +16522,22 @@ final class Codegen {
           MethodTypeDesc.of(CD_long, CD_long, CD_long));
     }
     cb.lstore(xs.slot());
+    // Scalarized result (Note [Scalarized call-site results],
+    // b82-scalar-divfold): the boxed arithmetic result is statically the I#
+    // descriptor, so a matching single-alternative case takes the payload
+    // with no box and no charge.
+    ScalarResult scalar = matchScalarResult(k, icon.id().key(), m);
+    if (scalar != null) {
+      // A scalar match implies a Scrut continuation, so the slow path is
+      // always the non-tail imported call below.
+      Local dst = m.bind(scalar.field());
+      cb.lload(xs.slot());
+      cb.lstore(dst.slot());
+      expr(scalar.rhs(), scalar.outer(), m);
+      cb.labelBinding(fallback);
+      callCold(vals, importLoad(f, callee), k, m);
+      return true;
+    }
     cb.new_(w1);
     cb.dup();
     cb.aload(infoI.slot());
@@ -17231,6 +17247,100 @@ final class Codegen {
   }
 
   /**
+   * Note [Scalarized call-site results] (b82-scalar-divfold)
+   * ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+   * A saturated call to a known single-field-strict function whose result is
+   * immediately scrutinized by a matching single-alternative case needs no
+   * box: the payload the fast path already computed in a word local is
+   * delivered straight into the field binder. Concretely,
+   * {@code case f(x) of C v -> body} with exactly one {@code data}
+   * alternative binding one word-lane field (plus, only when the result
+   * constructor is statically known, an unreachable {@code default} arm)
+   * lowers to the payload computation followed by {@code body} with the
+   * field binder mapped to the payload local. The case binder must be dead
+   * in the arm (verified by a free-variable check); the dropped dispatch
+   * and any dropped default arm are unreachable by construction (the value
+   * is definitely the matched box). No allocation charge is recorded: the
+   * elided box is never allocated, exactly like a primop scrutinee (which
+   * never boxes). Same-box sites pass no known key (the result reuses the
+   * input box's info, so no descriptor is consulted) and therefore refuse
+   * any default arm; the single remaining alternative is trusted to name
+   * the callee's result constructor exactly as the boxing path trusts the
+   * call to return a single-field box. Transcendentally pure and total
+   * callees only: every
+   * call-site intrinsic that offers scalarization computes a total
+   * mathematical function of an already-evaluated argument, so forcing the
+   * argument and computing the payload is observationally identical to the
+   * call. Anything else (multiple data alternatives, lifted field binders,
+   * a live case binder, an unknown result shape) keeps the boxing path.
+   * See Note [Forwarder call-through] in {@code ForwarderCallThroughPass}
+   * for the companion call-side collapse.
+   */
+  private record ScalarResult(Binder field, Expr rhs, Cont outer) {}
+
+  /**
+   * Match the scalarizable shape of Note [Scalarized call-site results].
+   * {@code knownCtorKey} is the statically-known result constructor key, or
+   * null when the result shape is only known to be a single-field box (in
+   * which case a {@code default} arm is refused: the dispatch may be load
+   * bearing). Returns null when the continuation does not qualify.
+   */
+  private ScalarResult matchScalarResult(Cont k, String knownCtorKey, Method m) {
+    if (!(k instanceof Scrut s)) {
+      return null;
+    }
+    CaseE c = s.caseE();
+    if (c.alts().size() < 1 || c.alts().size() > 2) {
+      return null;
+    }
+    Alt hit = null;
+    boolean sawDefault = false;
+    for (Alt a : c.alts()) {
+      if ("data".equals(a.c())) {
+        if (hit != null) {
+          return null;
+        }
+        hit = a;
+      } else if ("default".equals(a.c())) {
+        if (sawDefault) {
+          return null;
+        }
+        sawDefault = true;
+      } else {
+        return null;
+      }
+    }
+    if (hit == null) {
+      return null;
+    }
+    if (sawDefault && knownCtorKey == null) {
+      return null;
+    }
+    if (knownCtorKey != null && (hit.con() == null || !knownCtorKey.equals(hit.con().key()))) {
+      return null;
+    }
+    if (hit.binders().size() != 1) {
+      return null;
+    }
+    Binder f = hit.binders().get(0);
+    if (isVoidFormal(f)) {
+      return null;
+    }
+    if (f.reps() == null || f.reps().size() != 1 || f.reps().get(0).isRef()) {
+      return null;
+    }
+    Binder caseBinder = c.binder();
+    if (caseBinder != null && !isVoidFormal(caseBinder)) {
+      for (Ident v : FreeExpr.collect(hit.rhs(), Set.of(), m.joins, m.fns)) {
+        if (v.key().equals(caseBinder.id().key())) {
+          return null;
+        }
+      }
+    }
+    return new ScalarResult(f, hit.rhs(), s.outer());
+  }
+
+  /**
    * Wave 32D Pillar 2: saturated known-external {@code
    * ghc-internal:GHC.Internal.Word} unary bit-manipulation call sites with
    * an inline {@code Con.W1} fast path. Same-box ops ({@code byteSwap64},
@@ -17365,6 +17475,26 @@ final class Codegen {
       return false;
     }
     cb.lstore(r.slot());
+    // Scalarized result (Note [Scalarized call-site results],
+    // b82-scalar-divfold): when the continuation scrutinizes exactly the
+    // box this site would allocate,
+    // deliver the payload with no box and no allocation charge. The intOp
+    // result is statically the I# descriptor; sameBox results reuse the
+    // input info, so only a single-alternative dispatch (a no-op dispatch)
+    // scalarizes there.
+    ScalarResult scalar = matchScalarResult(k,
+        intOp >= 0 ? iCon.id().key() : null, m);
+    if (scalar != null) {
+      // A scalar match implies a Scrut continuation, so the slow path is
+      // always the non-tail imported call below.
+      Local dst = m.bind(scalar.field());
+      cb.lload(r.slot());
+      cb.lstore(dst.slot());
+      expr(scalar.rhs(), scalar.outer(), m);
+      cb.labelBinding(slow);
+      callCold(vals, importLoad(f, callee), k, m);
+      return true;
+    }
     Local out = m.alloc(true);
     cb.new_(w1);
     cb.dup();

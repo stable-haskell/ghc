@@ -699,7 +699,15 @@ public final class PeepholeLicmPass implements JstgPass {
 
   private Bind rewriteTopBind(OptCtx ctx, Bind b) {
     if (b.rhs() instanceof Closure c) {
-      Expr body = rewriteExpr(ctx, c.body(), Map.of(), Set.of(), 0);
+      // b82-scalar-divfold: seed the divisor-guard evaluated scope.
+      Set<String> seed = new HashSet<>();
+      for (Binder a : c.args()) {
+        if (isEvaluatedWordBinder(a)) {
+          seed.add(a.id().key());
+        }
+      }
+      Expr pre = foldDivNegOneGuards(ctx, c.body(), seed);
+      Expr body = rewriteExpr(ctx, pre, Map.of(), Set.of(), 0);
       if (body != c.body()) {
         Map<String, Ident> scope = new LinkedHashMap<>();
         for (Binder a : c.args()) {
@@ -4305,6 +4313,216 @@ public final class PeepholeLicmPass implements JstgPass {
     }
     ctx.recordRewrite(NAME, "rem-sign-adjust-zero");
     return new CaseE(remCase.scrut(), remCase.binder(), remCase.altType(), List.copyOf(alts));
+  }
+
+  /**
+   * Fold a dead {@code -1} divisor arm into a {@code remInt#} divisor guard
+   * (b82-scalar-divfold).
+   * GHC emits guarded signed-remainder loops as
+   * {@code case y of { 0# -> E0; -1# -> K; _ -> case remInt# x y of
+   * { 0# -> K; _ -> D } }}, routing both the {@code -1} divisor and a zero
+   * remainder to the same outcome (mathematically {@code x rem -1 == 0} for
+   * every {@code x}, with no overflow unlike {@code quot}). When the two
+   * {@code K} arms are structurally identical and {@code K} does not mention
+   * the remainder binder, the {@code -1} arm is redundant: dropping it
+   * routes {@code y == -1} through {@code remInt#}, which still yields
+   * {@code K}. Soundness rests on the dividend already being evaluated:
+   * routing {@code -1} through the primop forces {@code x}, so {@code x}
+   * must be a literal or a variable proven evaluated on entry (a function
+   * formal, a prim-case binder, or an unboxed field binder — all denote
+   * evaluated words by calling convention and match semantics; see the
+   * {@code evaluated} scope threaded by {@link #foldDivNegOneGuards}).
+   * Anything else — differing arms, a live remainder binder, an unevaluated
+   * dividend — keeps the guard unchanged.
+   */
+  private Expr tryFoldDivNegOneGuard(OptCtx ctx, CaseE c, Set<String> evaluated) {
+    if (!"prim".equals(c.altType().t()) || c.alts().size() != 3) {
+      return null;
+    }
+    if (!(c.scrut() instanceof App s) || !s.args().isEmpty()) {
+      return null;
+    }
+    String yKey = s.fun().key();
+    String wildKey = c.binder().id().key();
+    Alt zeroArm = null;
+    Alt negOneArm = null;
+    Alt defaultArm = null;
+    for (Alt a : c.alts()) {
+      if ("default".equals(a.c())) {
+        if (defaultArm != null || !a.binders().isEmpty()) {
+          return null;
+        }
+        defaultArm = a;
+      } else if ("lit".equals(a.c()) && a.binders().isEmpty() && a.lit() != null) {
+        if (isIntLit(a.lit(), "0") && zeroArm == null) {
+          zeroArm = a;
+        } else if (isIntLit(a.lit(), "-1") && negOneArm == null) {
+          negOneArm = a;
+        } else {
+          return null;
+        }
+      } else {
+        return null;
+      }
+    }
+    if (zeroArm == null || negOneArm == null || defaultArm == null) {
+      return null;
+    }
+    if (!(defaultArm.rhs() instanceof CaseE rem) || !"prim".equals(rem.altType().t())
+        || rem.alts().size() != 2 || !(rem.scrut() instanceof OpE op)
+        || !isPrimop(op, "remInt#") || op.args().size() != 2) {
+      return null;
+    }
+    Arg dividend = op.args().get(0);
+    Arg divisor = op.args().get(1);
+    if (!(divisor instanceof VarArg dv)
+        || (!dv.id().key().equals(yKey) && !dv.id().key().equals(wildKey))) {
+      return null;
+    }
+    // The dividend is forced on the folded path, so it must already denote
+    // an evaluated word: a literal, or a variable in the evaluated scope.
+    if (dividend instanceof VarArg xv) {
+      if (!evaluated.contains(xv.id().key())) {
+        return null;
+      }
+    } else if (!(dividend instanceof LitArg la && la.lit() != null
+        && "number".equals(la.lit().kind()) && "int".equals(la.lit().type()))) {
+      return null;
+    }
+    Alt remZero = null;
+    Alt remDefault = null;
+    for (Alt a : rem.alts()) {
+      if ("default".equals(a.c())) {
+        if (remDefault != null || !a.binders().isEmpty()) {
+          return null;
+        }
+        remDefault = a;
+      } else if ("lit".equals(a.c()) && a.binders().isEmpty() && isIntLit(a.lit(), "0")) {
+        if (remZero != null) {
+          return null;
+        }
+        remZero = a;
+      } else {
+        return null;
+      }
+    }
+    if (remZero == null || remDefault == null) {
+      return null;
+    }
+    if (!negOneArm.rhs().equals(remZero.rhs())) {
+      return null;
+    }
+    String rKey = rem.binder().id().key();
+    if (occursFree(negOneArm.rhs(), rKey, new HashSet<>())
+        || occursFree(remDefault.rhs(), rKey, new HashSet<>())) {
+      return null;
+    }
+    ctx.recordMatch(NAME, "div-neg-one-guard-fold");
+    List<Alt> alts = new ArrayList<>(2);
+    for (Alt a : c.alts()) {
+      if (a != negOneArm) {
+        alts.add(a);
+      }
+    }
+    ctx.recordRewrite(NAME, "div-neg-one-guard-fold");
+    return new CaseE(c.scrut(), c.binder(), c.altType(), List.copyOf(alts));
+  }
+
+  /** True for binders denoting an evaluated word (single live flat lane). */
+  private static boolean isEvaluatedWordBinder(Binder b) {
+    return b != null && b.reps() != null && b.reps().size() == 1
+        && !b.reps().get(0).isRef() && !b.reps().get(0).isVoid();
+  }
+
+  /**
+   * Top-down driver for {@link #tryFoldDivNegOneGuard}: threads the set of
+   * binder keys denoting evaluated words (function formals, prim-case
+   * binders, and unboxed field binders, all strict by calling convention
+   * and match semantics) so the fold's dividend-forcing is sound. Every
+   * binder kills its key first; only word-lane binders re-add it.
+   */
+  private Expr foldDivNegOneGuards(OptCtx ctx, Expr e, Set<String> evaluated) {
+    if (e instanceof CaseE c) {
+      Expr folded = tryFoldDivNegOneGuard(ctx, c, evaluated);
+      CaseE cur = folded instanceof CaseE fc ? fc : c;
+      Expr scrut = foldDivNegOneGuards(ctx, cur.scrut(), evaluated);
+      Set<String> binderScope = new HashSet<>(evaluated);
+      binderScope.remove(cur.binder().id().key());
+      if (isEvaluatedWordBinder(cur.binder())) {
+        binderScope.add(cur.binder().id().key());
+      }
+      List<Alt> alts = new ArrayList<>(cur.alts().size());
+      boolean changed = folded != null || scrut != cur.scrut();
+      for (Alt a : cur.alts()) {
+        Set<String> altScope = new HashSet<>(binderScope);
+        for (Binder b : a.binders()) {
+          altScope.remove(b.id().key());
+        }
+        for (Binder b : a.binders()) {
+          if (isEvaluatedWordBinder(b)) {
+            altScope.add(b.id().key());
+          }
+        }
+        Expr rhs = foldDivNegOneGuards(ctx, a.rhs(), altScope);
+        if (rhs != a.rhs()) {
+          changed = true;
+        }
+        alts.add(rhs == a.rhs() ? a
+            : new Alt(a.c(), a.con(), a.lit(), a.binders(), rhs));
+      }
+      if (!changed) {
+        return e;
+      }
+      return new CaseE(scrut, cur.binder(), cur.altType(), List.copyOf(alts));
+    }
+    if (e instanceof LetE l) {
+      Set<String> inner = new HashSet<>(evaluated);
+      for (Bind b : l.binds()) {
+        inner.remove(b.binder().id().key());
+      }
+      List<Bind> binds = new ArrayList<>(l.binds().size());
+      boolean changed = false;
+      for (Bind b : l.binds()) {
+        Rhs rhs = b.rhs();
+        if (rhs instanceof Closure cl) {
+          Closure folded = foldClosureDivGuards(ctx, cl, inner);
+          if (folded != cl) {
+            changed = true;
+            rhs = folded;
+          }
+        }
+        binds.add(rhs == b.rhs() ? b : new Bind(b.binder(), rhs));
+      }
+      Expr body = foldDivNegOneGuards(ctx, l.body(), inner);
+      if (!changed && body == l.body()) {
+        return e;
+      }
+      return new LetE(l.noEscape(), l.rec(), List.copyOf(binds), body);
+    }
+    if (e instanceof TickE t) {
+      Expr body = foldDivNegOneGuards(ctx, t.body(), evaluated);
+      return body == t.body() ? e : new TickE(t.tick(), body);
+    }
+    return e;
+  }
+
+  /** Fold inside a nested closure, seeding its word-lane formals. */
+  private Closure foldClosureDivGuards(OptCtx ctx, Closure cl, Set<String> outer) {
+    Set<String> inner = new HashSet<>(outer);
+    for (Binder a : cl.args()) {
+      inner.remove(a.id().key());
+    }
+    for (Binder a : cl.args()) {
+      if (isEvaluatedWordBinder(a)) {
+        inner.add(a.id().key());
+      }
+    }
+    Expr body = foldDivNegOneGuards(ctx, cl.body(), inner);
+    if (body == cl.body()) {
+      return cl;
+    }
+    return new Closure(cl.update(), cl.ccs(), cl.free(), cl.args(), body, cl.typeReps(),
+        cl.deadEnd());
   }
 
   /** One single-{@code default} pure-primop tower level. */
