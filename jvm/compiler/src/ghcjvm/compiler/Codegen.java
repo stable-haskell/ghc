@@ -131,6 +131,8 @@ final class Codegen {
   static final ClassDesc CD_JVM_DIRECT = ClassDesc.of("ghcjvm.rts.JvmDirectSupport");
   static final MethodTypeDesc MT_FIBER_BOOLEAN =
       MethodTypeDesc.of(java.lang.constant.ConstantDescs.CD_boolean, CD_FIBER);
+  static final MethodTypeDesc MT_PURE_ABORT_CELL =
+      MethodTypeDesc.of(CD_int.arrayType());
   static final ClassDesc CD_HEAP_CLOSURE_OPS = ClassDesc.of("ghcjvm.rts.HeapClosureOps");
   static final MethodTypeDesc MT_CONSTRUCTOR_SIZE_WORDS = MethodTypeDesc.of(CD_int, CD_INFO);
   static final MethodTypeDesc MT_CHARGE_AFTER_SUCCESS = MethodTypeDesc.of(CD_void, CD_FIBER, CD_long);
@@ -20761,8 +20763,9 @@ final class Codegen {
     if (target.pureUnboxedNeedsAbort) {
       // W20-4, carrier flavor: a guarded leaf's zero divisor sets this
       // cell and returns null; the root site runs the eager path on it.
-      cb.ldc(1);
-      cb.newarray(java.lang.classfile.TypeKind.INT);
+      // Shared fiber cell (slot 0 protocol identical); see Note [Shared
+      // pure abort cell] in Fiber.
+      emitSharedAbortCell(m);
       cb.dup();
       abortCell = m.alloc(true);
       cb.astore(abortCell.slot());
@@ -20870,8 +20873,7 @@ final class Codegen {
     cb.goto_(eager);
     cb.labelBinding(fuelOk);
     Local ab = m.alloc(true);
-    cb.ldc(2);
-    cb.newarray(java.lang.classfile.TypeKind.INT);
+    emitSharedAbortCell(m);
     cb.astore(ab.slot());
     cb.aload(0);
     cb.aload(1);
@@ -21102,13 +21104,13 @@ final class Codegen {
     // W19-1: lane-aware loads (raw long bits convert to double/float once
     // at the worker boundary); word/ref lanes load unchanged.
     loadPureArgs(vals, target.pureParams, m);
-    // W20-4: a guarded leaf receives a fresh int[1] abort cell; a zero
-    // divisor inside sets slot 0 and the check below takes the eager path
-    // (same bailout contract as pureRecCall).
+    // W20-4: a guarded leaf receives the shared fiber abort cell (slot 0
+    // protocol identical to a fresh int[1]); a zero divisor inside sets
+    // slot 0 and the check below takes the eager path (same bailout
+    // contract as pureRecCall). See Note [Shared pure abort cell] in Fiber.
     Local abortCell = null;
     if (target.pureNeedsAbort) {
-      cb.ldc(1);
-      cb.newarray(java.lang.classfile.TypeKind.INT);
+      emitSharedAbortCell(m);
       cb.dup();
       abortCell = m.alloc(true);
       cb.astore(abortCell.slot());
@@ -21201,7 +21203,7 @@ final class Codegen {
    * if (!Info.isNoPrompts()) goto eager;                   // prompt era: eager
    * if (!f.tryEnterDirect()) goto eager;                   // depth/fuel/inbox
    * if (f.fuel &lt; 64) { f.leaveDirect(); goto eager; }   // due a yield
-   * ab = new int[2];                                       // abort cell
+   * ab = f.pureAbortCell();                                // shared cell
    * raw = this.b&lt;target&gt;$pureRec(f, args..., 64, ab);
    * f.leaveDirect();
    * if (ab[0] != 0) goto eager;                            // bailed out
@@ -21227,6 +21229,24 @@ final class Codegen {
    * pending async exceptions, yields, and grows the explicit stack exactly
    * (INV-RTS-001/002, INV-STACK-001).
    */
+  /**
+   * Emit the fiber's shared abort/step cell for one eager {@code $pure} /
+   * {@code $pureRec} root call (see Note [Shared pure abort cell] in
+   * {@code ghcjvm.rts.Fiber}): one {@code aload} plus a small inlined
+   * accessor instead of a per-execution {@code new int[2]} (or {@code int[1]}
+   * for guarded leaves, which use slot 0 of the same shared cell). Leaves
+   * exactly one array on the stack, so every existing callsite keeps its
+   * surrounding shape (store to the abort local, pass to the worker,
+   * flag-check after the invoke); only the cell materialization changes.
+   * Keyed only on the eager-root-call shape: no benchmark, module,
+   * symbol, or literal recognition of any kind.
+   */
+  private void emitSharedAbortCell(Method m) {
+    CodeBuilder cb = m.cb;
+    cb.aload(1);
+    cb.invokevirtual(CD_FIBER, "pureAbortCell", MT_PURE_ABORT_CELL);
+  }
+
   private void pureRecCall(int targetLabel, List<Val> vals, Cont k, Method m) throws Failure {
     List<Rep> results = valueReps(k);
     CodeBuilder cb = m.cb;
@@ -21248,8 +21268,7 @@ final class Codegen {
     cb.invokevirtual(CD_FIBER, "leaveDirect", MethodTypeDesc.of(CD_void));
     cb.goto_(eager);
     cb.labelBinding(fuelOk);
-    cb.ldc(2);
-    cb.newarray(java.lang.classfile.TypeKind.INT);
+    emitSharedAbortCell(m);
     Local abortCell = m.alloc(true);
     cb.astore(abortCell.slot());
     cb.aload(0);

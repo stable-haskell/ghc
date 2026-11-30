@@ -940,6 +940,54 @@ public final class Fiber implements Stack {
    */
   public long jvmDirectCharge;
 
+  /**
+   * Note [Shared pure abort cell]
+   *
+   * <p>Eager {@code $pure} / {@code $pureRec} root calls need a two-slot
+   * abort/step cell (slot 0: worker-set abort flag, slot 1: accumulated
+   * speculation steps bounded by the worker). Allocating a fresh {@code
+   * int[2]} per call puts one small heap object on every loop iteration
+   * whose body makes a strict nested worker call (a trial-division sieve
+   * step, a tree-map insert probe, any counted loop with an inner kernel).
+   * Instead the fiber owns one lazily-created cell shared by every root
+   * call in every method: {@link #pureAbortCell()} hands out the same
+   * array with both slots zeroed, so each call observes exactly the
+   * fresh-array protocol the workers were compiled against.
+   *
+   * <p>Sharing is sound because the root protocol is strictly
+   * zero-then-invoke-then-read with no interleaving root call in between:
+   * workers only run nested worker calls (which take the cell as an
+   * explicit parameter, never re-enter a root callsite), and the eager
+   * fallback runs only after the flag read. Nested calls therefore share
+   * the cell exactly like a fresh per-call array (same object down the
+   * whole nest), and sequential calls each re-zero before invoking, so a
+   * set abort flag or a saturated step count can never leak from one call
+   * into the next. Guarded {@code $pure} leaves use slot 0 only (their
+   * compiled protocol never touches slot 1), so they share the same cell
+   * with no additional clearing. Fibers are capability-owned and workers
+   * are synchronous Java calls, so no cross-thread or re-entrant use can
+   * interleave a zero-invoke-read sequence (and even a foreign unwind
+   * stays sound: the next use re-zeroes first).
+   */
+  public int[] pureAbortCell;
+
+  /**
+   * The fiber's shared {@code $pure} / {@code $pureRec} abort/step cell
+   * (see Note [Shared pure abort cell]): created once per fiber, handed
+   * out zeroed on every root call. Generated code calls this instead of
+   * allocating a fresh array per call site execution.
+   */
+  public int[] pureAbortCell() {
+    int[] cell = pureAbortCell;
+    if (cell == null) {
+      cell = new int[2];
+      pureAbortCell = cell;
+    }
+    cell[0] = 0;
+    cell[1] = 0;
+    return cell;
+  }
+
   /** Scheduler identity (Goal 0009). Zero until a scheduler assigns one. */
   public int id;
   /** Capability index. */
