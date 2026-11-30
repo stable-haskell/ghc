@@ -21194,6 +21194,24 @@ final class Codegen {
   }
 
   /**
+   * Emit the fiber's shared abort/step cell for one eager {@code $pure} /
+   * {@code $pureRec} root call (see Note [Shared pure abort cell] in
+   * {@code ghcjvm.rts.Fiber}): one {@code aload} plus a small inlined
+   * accessor instead of a per-execution {@code new int[2]} (or {@code int[1]}
+   * for guarded leaves, which use slot 0 of the same shared cell). Leaves
+   * exactly one array on the stack, so every existing callsite keeps its
+   * surrounding shape (store to the abort local, pass to the worker,
+   * flag-check after the invoke); only the cell materialization changes.
+   * Keyed only on the eager-root-call shape: no benchmark, module,
+   * symbol, or literal recognition of any kind.
+   */
+  private void emitSharedAbortCell(Method m) {
+    CodeBuilder cb = m.cb;
+    cb.aload(1);
+    cb.invokevirtual(CD_FIBER, "pureAbortCell", MT_PURE_ABORT_CELL);
+  }
+
+  /**
    * W16-5a: non-tail call to an emitted recursive scalar SCC member with a
    * raw-signature fit. The caller checks the prompt era, the direct grant,
    * and the fuel minimum. While all hold the callee runs as a raw {@code
@@ -21229,24 +21247,6 @@ final class Codegen {
    * pending async exceptions, yields, and grows the explicit stack exactly
    * (INV-RTS-001/002, INV-STACK-001).
    */
-  /**
-   * Emit the fiber's shared abort/step cell for one eager {@code $pure} /
-   * {@code $pureRec} root call (see Note [Shared pure abort cell] in
-   * {@code ghcjvm.rts.Fiber}): one {@code aload} plus a small inlined
-   * accessor instead of a per-execution {@code new int[2]} (or {@code int[1]}
-   * for guarded leaves, which use slot 0 of the same shared cell). Leaves
-   * exactly one array on the stack, so every existing callsite keeps its
-   * surrounding shape (store to the abort local, pass to the worker,
-   * flag-check after the invoke); only the cell materialization changes.
-   * Keyed only on the eager-root-call shape: no benchmark, module,
-   * symbol, or literal recognition of any kind.
-   */
-  private void emitSharedAbortCell(Method m) {
-    CodeBuilder cb = m.cb;
-    cb.aload(1);
-    cb.invokevirtual(CD_FIBER, "pureAbortCell", MT_PURE_ABORT_CELL);
-  }
-
   private void pureRecCall(int targetLabel, List<Val> vals, Cont k, Method m) throws Failure {
     List<Rep> results = valueReps(k);
     CodeBuilder cb = m.cb;
