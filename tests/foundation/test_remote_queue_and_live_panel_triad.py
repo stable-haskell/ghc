@@ -336,11 +336,33 @@ class QueuePositiveTest(unittest.TestCase):
         for host in ("aarch64-darwin-1.lan", "aarch64-darwin-3.lan",
                      "aarch64-darwin-4.lan", "aarch64-darwin-5.lan"):
             with self.subTest(host=host):
-                self.assertGreaterEqual(
-                    html_text.count(f'data-remote-host="{host}"'), 2,
-                    f"{host} needs a card AND a table row hook")
+                self.assertEqual(
+                    html_text.count(f'data-remote-host="{host}"'), 1,
+                    f"{host} must appear exactly once (card only, no duplicate table)")
         self.assertIn("remote-state-pill", html_text)
-        self.assertIn("remote-detail", html_text)
+        self.assertIn('class="remote-detail mono" title="', html_text)
+        scripts_dir = str(Path(__file__).resolve().parents[2] / "scripts")
+        if scripts_dir not in sys.path:
+            sys.path.insert(0, scripts_dir)
+        import render_project_dashboard as rpd
+        self.assertEqual(
+            rpd._summarize_remote_detail(
+                "-B -u /nix/store/7kh082xaxd67nih90lmwzgi9xn9bikg0-ghc-9.14.1-raw-src/"
+                "testsuite/driver/runtests.py --config-file /nix/store/foo"
+            ),
+            "runtests.py · GHC 9.14 testsuite",
+        )
+        self.assertEqual(
+            rpd._summarize_remote_detail(
+                "scripts/run_native_vs_jvm_bench.py --tier all --mode warm "
+                "--opt O1 --jvm both --compiler all"
+            ),
+            "bench: tier=all warm O1 both",
+        )
+        self.assertEqual(
+            rpd._summarize_remote_detail("reachable, queue idle"),
+            "reachable, queue idle",
+        )
         for pill in ("Running (", "Queued (", "Recent Done ("):
             self.assertIn(pill, html_text)
         self.assertIn("Priority", html_text)

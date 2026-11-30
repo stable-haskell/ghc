@@ -5752,6 +5752,66 @@ def render_queue_panel(queue: dict) -> str:
         f'<div data-qtable="1">{body}</div></div>')
 
 
+def _summarize_remote_detail(detail: str) -> str:
+    """Turn a raw remote `ps` command line into a concise readable label.
+
+    The full raw string is always preserved in the HTML `title` attribute on
+    `.remote-detail` so hovering reveals the exact command line.
+    """
+    s = " ".join(str(detail or "").split())
+    if not s:
+        return ""
+    low = s.lower()
+    if (low.startswith("reachable") or low.startswith("idle")
+            or low.startswith("offline") or low.startswith("unreachable")
+            or low.startswith("cached")):
+        return s
+
+    def _opt(flag: str) -> str:
+        m = re.search(rf"{re.escape(flag)}(?:=|\s+)([^\s]+)", s)
+        return m.group(1) if m else ""
+
+    if "runtests.py" in s:
+        parts = ["runtests.py"]
+        way = _opt("--way") or _opt("-e")
+        only = _opt("--only")
+        if only:
+            parts.append(only)
+        elif way:
+            parts.append(way)
+        else:
+            parts.append("GHC 9.14 testsuite")
+        return " · ".join(parts)
+    if "run_native_vs_jvm_bench.py" in s:
+        bits = [b for b in (
+            f"tier={_opt('--tier')}" if _opt("--tier") else "",
+            _opt("--mode"),
+            _opt("--opt"),
+            _opt("--jvm"),
+        ) if b]
+        return "bench: " + (" ".join(bits) if bits else "native vs jvm")
+    if "run_nofib.py" in s:
+        bits = [b for b in (_opt("--mode"), _opt("--jvm"), _opt("--suite")) if b]
+        return "nofib: " + (" ".join(bits) if bits else "suite")
+    if "run_canonical_multibackend" in s:
+        bits = [b for b in (_opt("--suite"), _opt("--backend")) if b]
+        return "multibackend: " + (" ".join(bits) if bits else "suite")
+    if "run_stackage_matrix.py" in s:
+        shard = _opt("--shard")
+        return f"stackage: shard {shard}" if shard else "stackage matrix"
+    if "flagship" in low:
+        return "flagship builds"
+    if "gradlew" in low:
+        m = re.search(r"gradlew\s+([^\s]+)", s)
+        return f"gradlew {m.group(1)}" if m else "gradlew"
+
+    # Generic cleanup: strip /nix/store/<hash>- prefixes and python flags
+    cleaned = re.sub(r"/nix/store/[a-z0-9]{32}-", "", s)
+    cleaned = re.sub(r"^(?:python3?|bash|sh)\s+(?:-[A-Za-z]+\s+)*", "", cleaned)
+    cleaned = re.sub(r"^-[A-Za-z]+\s+(?:-[A-Za-z]+\s+)*", "", cleaned)
+    return cleaned if len(cleaned) <= 46 else cleaned[:45].rstrip() + "…"
+
+
 def render_worktrees(ctx: dict) -> str:
     all_wts = ctx["worktrees"]
     interesting = [
@@ -5795,9 +5855,7 @@ def render_worktrees(ctx: dict) -> str:
         '<th>HEAD</th></tr></thead><tbody>' + "".join(rows) + "</tbody></table>"
         + extra_note
         if rows else '<p class="k-sub">No worktrees reported.</p>')
-    hosts = []
     cards = []
-    host_rows = []
     for h in ctx["remotes"]["hosts"]:
         raw_state = str(h.get("state", ""))
         state = _esc(raw_state)
@@ -5812,35 +5870,23 @@ def render_worktrees(ctx: dict) -> str:
             except (TypeError, ValueError):
                 prog = ""
         host_esc = _esc(h["host"])
-        detail_esc = _esc(h.get("detail", ""))
+        detail_raw = str(h.get("detail", "") or "")
+        detail_short = _esc(_summarize_remote_detail(detail_raw))
+        detail_full = _esc(detail_raw)
         cards.append(
             f"<div class=\"remote-card\" data-remote-host=\"{host_esc}\">"
             f"<span class=\"host mono\">{host_esc}</span>"
             f"<span class=\"remote-state-pill pill {pcls}\">"
             f"<span class=\"dot {dot}\"></span>{state}</span>"
-            f"<div class=\"remote-detail mono\">{detail_esc}{prog}</div></div>")
-        # Note [Remote-host table rows]: each host renders twice — once as a
-        # glanceable card above and once as a row below — so the live cockpit
-        # client (``patchRemotes`` over ``[data-remote-host]``) and the
-        # queue-panel triad each have a card AND a table-row hook carrying
-        # the same ``.remote-state-pill`` / ``.remote-detail`` patch points.
-        host_rows.append(
-            f"<tr data-remote-host=\"{host_esc}\">"
-            f"<td class=\"mono\">{host_esc}</td>"
-            f"<td><span class=\"remote-state-pill pill {pcls}\">"
-            f"<span class=\"dot {dot}\"></span>{state}</span></td>"
-            f"<td class=\"remote-detail mono\">{detail_esc}{prog}</td></tr>")
+            f"<div class=\"remote-detail mono\" title=\"{detail_full}\">"
+            f"{detail_short}{prog}</div></div>")
     host_cards = '<div class="remote-grid">' + "".join(cards) + "</div>"
-    host_table = (
-        "<table><thead><tr><th>Host</th><th>State</th><th>Detail</th>"
-        "</tr></thead><tbody>" + "".join(host_rows) + "</tbody></table>")
     probed = "live probed" if ctx["remotes"]["probed"] else "cached snapshot"
     queue = ctx.get("queue") if isinstance(ctx, dict) else None
     queue_panel = render_queue_panel(
         queue if isinstance(queue, dict) else {})
     return (
         f'<h3 class="block">Remote Hosts &middot; {probed}</h3>{host_cards}'
-        f'{host_table}'
         f'{queue_panel}'
         f'<h3 class="block">Local Worktrees and Rolling Muse Queue</h3>{table}')
 

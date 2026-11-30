@@ -1,6 +1,6 @@
 # GHC-JVM Project Dashboard
 
-HEAD `07cacfae8` - master - Generated 2026-11-30 00:55 UTC.
+HEAD `e84fd6d62` - master - Generated 2026-11-30 01:00 UTC.
 
 Sibling views: `perf-dashboard.html`, `estimation-dashboard.html`, `testsuite-pixel-normal.html`, `PERF-DASHBOARD.md`, `FLAG-SPRAWL-AUDIT.md`.
 
@@ -114,7 +114,7 @@ Capacity and priority: P0 unblockers: 0 slices (0 IN_FLIGHT, 0 READY_PARALLEL); 
 
 ## Recent master Landings
 
-- `07cacfae8` 2026-11-30 09:45 [GEN] cockpit-live: Lane 80 defer SSE reload during annotate/selection/input, select-to-annotate floating pill, and 3-band Remote Build Queue with failed(rc=N)
+- `e84fd6d62` 2026-11-30 09:45 [GEN] cockpit-live: Lane 80 defer SSE reload during annotate/selection/input, select-to-annotate floating pill, and 3-band Remote Build Queue with failed(rc=N)
 - `5c30428dc` 2026-11-30 09:22 [GEN] flagship-tools: real upstream alex/happy builds with live receipt + triad
 - `9242b0937` 2026-11-30 09:22 [PIXEL] testsuite-pixel slot4c: forward upstream -c compile-only shape in adapter
 - `c46c3d964` 2026-11-30 09:11 [CAS/IR] demand-thunk-elision: general multi-bind enclosing-case collapse + triad
@@ -224,12 +224,12 @@ flowchart LR
 
 ## Estimated Timeline (Gantt)
 
-Est. makespan: 3.4h (done ~2026-11-30 04:16 UTC); total work: 9.3h; effective parallelism: 2.8x; model: 6 Local L/M, 1 Build Lock, 2 Remote -j8.
+Est. makespan: 3.4h (done ~2026-11-30 04:21 UTC); total work: 9.3h; effective parallelism: 2.8x; model: 6 Local L/M, 1 Build Lock, 2 Remote -j8.
 
 Estimate calibration: 0.70x median actual/est over 217 samples (MAE 21.2m); calibrated ETA ~2.3h.
 
 - toolchain-liblink-alpha1/alpha1-stable-ghc-ng-cutover: +0h00m -> +0h37m on BuildLock-1 [P1 H 37m (raw 60m · H 0.62x)]
-- mstg-multibackend/mb-dotnet: -0h51m -> +0h05m on Local-1 [P1 M 20m (raw 30m · M 0.67x)]
+- mstg-multibackend/mb-dotnet: -0h56m -> +0h05m on Local-1 [P1 M 20m (raw 30m · M 0.67x)]
 - testsuite-pixel/pixel-triage: +0h00m -> +0h20m on Local-2 [P1 M 20m (raw 30m · M 0.67x)]
 - closed-loop-remediation/rem-p2-perf-sub2x: +0h00m -> +0h27m on Local-3 [P2 M 27m (raw 40m · M 0.67x)]
 - closed-loop-remediation/rem-p3-pixel-clusters: +0h00m -> +0h23m on Local-4 [P2 M 23m (raw 35m · M 0.67x)]
@@ -247,7 +247,7 @@ Estimate calibration: 0.70x median actual/est over 217 samples (MAE 21.2m); cali
 
 ## Recent master Landings
 
-- `07cacfae8` 2026-11-30 09:45 [GEN] cockpit-live: Lane 80 defer SSE reload during annotate/selection/input, select-to-annotate floating pill, and 3-band Remote Build Queue with failed(rc=N)
+- `e84fd6d62` 2026-11-30 09:45 [GEN] cockpit-live: Lane 80 defer SSE reload during annotate/selection/input, select-to-annotate floating pill, and 3-band Remote Build Queue with failed(rc=N)
 - `5c30428dc` 2026-11-30 09:22 [GEN] flagship-tools: real upstream alex/happy builds with live receipt + triad
 - `9242b0937` 2026-11-30 09:22 [PIXEL] testsuite-pixel slot4c: forward upstream -c compile-only shape in adapter
 - `c46c3d964` 2026-11-30 09:11 [CAS/IR] demand-thunk-elision: general multi-bind enclosing-case collapse + triad
@@ -293,6 +293,6 @@ Estimate calibration: 0.70x median actual/est over 217 samples (MAE 21.2m); cali
 
 ## Remote Build Queue
 
-Running 1, queued 0, done 7, failed 13, cancelled 0.
+Running 1, queued 0, done 6, failed 14, cancelled 0.
 - job-0054: [P0] d4-w90g-suite35-warm-all-post8450 on aarch64-darwin-4.lan: running
 
