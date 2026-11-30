@@ -220,7 +220,7 @@ body.annotate-mode, body.annotate-mode * { cursor: crosshair !important; }
   background: var(--text-primary); color: var(--bg-page);
   font: 600 11px/1.4 ui-monospace, SFMono-Regular, Menlo, monospace;
   padding: 2px 6px; border-radius: 4px; white-space: nowrap; }
-.annotate-popover { position: fixed; z-index: 10000; width: 320px;
+.annotate-popover { position: fixed; z-index: 10011; width: 320px;
   background: var(--bg-surface); color: var(--text-primary);
   border: 1px solid var(--border-strong); border-radius: 8px;
   box-shadow: var(--shadow-card); padding: 10px 12px; box-sizing: border-box;
@@ -238,7 +238,7 @@ body.annotate-mode, body.annotate-mode * { cursor: crosshair !important; }
   padding: 4px 10px; font: inherit; font-size: 12px; cursor: pointer; }
 .annotate-popover button.annotate-send { background: var(--text-primary);
   color: var(--bg-page); border-color: var(--text-primary); }
-.annotate-toast { position: fixed; z-index: 10001; left: 50%; bottom: 24px;
+.annotate-toast { position: fixed; z-index: 10012; left: 50%; bottom: 24px;
   transform: translateX(-50%); background: var(--text-primary);
   color: var(--bg-page); font-size: 13px; font-weight: 600;
   padding: 8px 14px; border-radius: 999px; white-space: nowrap; }
@@ -254,7 +254,7 @@ body.annotate-mode, body.annotate-mode * { cursor: crosshair !important; }
   font-size: 13px; line-height: 1; padding: 0 2px; font-family: inherit; }
 .live-refresh:hover { color: var(--text-primary); }
 .live-refresh.has-update { color: var(--accent-active); font-weight: 700; }
-#annotateSelBtn { position: fixed; z-index: 10002; display: none;
+#annotateSelBtn { position: fixed; z-index: 10010; display: none;
   align-items: center; gap: 4px; padding: 4px 10px; font-size: 12px;
   font-weight: 600; font-family: inherit; white-space: nowrap;
   color: var(--bg-page); background: var(--text-primary);
@@ -302,7 +302,15 @@ body.annotate-mode, body.annotate-mode * { cursor: crosshair !important; }
   vertical-align: middle; display: none; }
 [data-live="1"] .quota-refresh { display: inline-block; }
 .quota-refresh:hover { background: var(--bg-hover);
-  color: var(--text-primary); }"""
+  color: var(--text-primary); }
+/* Note [Top-of-page Agent Quotas (Lane 85)]: the strip sits right under
+  the page header, so it renders as one sleek 4-column horizontal bar
+  (2 columns on narrow screens). */
+#agent-quotas-panel .quota-grid {
+  grid-template-columns: repeat(4, minmax(0, 1fr)); }
+@media (max-width: 960px) {
+  #agent-quotas-panel .quota-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr)); } }"""
 
 
 def render_cockpit_nav(active_id: str, right_extra_html: str = "") -> str:
@@ -456,20 +464,38 @@ def _job_log_modal_js() -> str:
         'var fl=mkBtn("jobLogFull","Show Full Log");'
         'fl.style.display="none";'
         'var cp=mkBtn("jobLogCopy","Copy");'
+        'var iv=mkBtn("jobLogInv","Investigate");'
         'var cl=mkBtn("jobLogClose","Close");'
         'var mt=document.createElement("div");mt.id="jobLogMeta";'
         'mt.style.cssText="padding:6px 12px;font-size:11.5px;color:#94a3b8;'
         'border-bottom:1px solid #334155;white-space:pre-wrap";'
+        'var rcb=document.createElement("div");rcb.id="jobLogRca";'
+        'rcb.style.cssText="display:none;padding:8px 12px;font-size:12px;'
+        'line-height:1.5;border-bottom:1px solid #334155;'
+        'background:#451a03;color:#fde68a;'
+        'white-space:pre-wrap;word-break:break-word";'
         'var pr=document.createElement("pre");pr.id="jobLogPre";'
         'pr.style.cssText="margin:0;padding:10px 12px;overflow:auto;flex:1;'
         'min-height:120px;font-size:11.5px;line-height:1.45;'
         'background:#020617;color:#e2e8f0;'
         'font-family:ui-monospace,Menlo,monospace;overscroll-behavior:contain;'
         'white-space:pre-wrap;word-break:break-word";'
-        'b.appendChild(h);b.appendChild(mt);b.appendChild(pr);'
+        'b.appendChild(h);b.appendChild(mt);b.appendChild(rcb);b.appendChild(pr);'
         'm.appendChild(b);document.body.appendChild(m);'
         'm.addEventListener("click",'
-        'function(ev){if(ev.target===m)jobLogHide()});'
+        'function(ev){try{if(ev.target&&ev.target.closest&&'
+        'ev.target.closest("#annotateSelBtn,#annotatePopover"))return}'
+        'catch(e0){}if(ev.target===m)jobLogHide()});'
+        'iv.addEventListener("click",function(){'
+        'var id=m.getAttribute("data-job");if(!id)return;'
+        'iv.disabled=true;iv.textContent="Sending...";'
+        'fetch("/api/queue/investigate",{method:"POST",'
+        'headers:{"Content-Type":"application/json"},'
+        'body:JSON.stringify({id:id})})'
+        '.then(function(){iv.textContent="\\u2713 Sent"})'
+        '.catch(function(){iv.textContent="\\u2713 Sent"});'
+        'setTimeout(function(){iv.textContent="Investigate";'
+        'iv.disabled=false},3000)});'
         'cl.addEventListener("click",jobLogHide);'
         'cp.addEventListener("click",function(){try{'
         'var tx=document.getElementById("jobLogPre").textContent;'
@@ -497,8 +523,22 @@ def _job_log_modal_js() -> str:
         'try{document.body.style.overflow="hidden"}catch(e0){}'
         'document.getElementById("jobLogTitle").textContent=title;'
         'document.getElementById("jobLogMeta").textContent=meta;'
+        'try{var rcb0=document.getElementById("jobLogRca");'
+        'if(rcb0){rcb0.style.display="none";rcb0.innerHTML=""}}catch(e0){}'
         'var pr=document.getElementById("jobLogPre");pr.textContent=text;'
         'try{pr.scrollTop=pr.scrollHeight}catch(e){}}'
+        'function jobLogRcaShow(r){'
+        'var rcb=document.getElementById("jobLogRca");if(!rcb)return;'
+        'if(!(r&&(r.masked_failure===true||r.severity==="warn"||'
+        'r.severity==="error"||r.severity==="fail")))'
+        '{rcb.style.display="none";rcb.innerHTML="";return}'
+        'var sigs=(r.signatures||[]).slice(0,3);'
+        'var htm="<b>RCA \\u00b7 "+esc(r.category||"failure")+"</b>";'
+        'if(r.summary)htm+=" \\u2014 "+esc(r.summary);'
+        'if(r.prevention)htm+="<br><i>Fix: "+esc(r.prevention)+"</i>";'
+        'for(var i=0;i<sigs.length;i++)'
+        '{htm+="<br><span>"+esc(sigs[i])+"</span>"}'
+        'rcb.innerHTML=htm;rcb.style.display=""}'
         'function jobLogOpen(id,hint,wantFull){var m=jobLogEnsure();'
         'm.setAttribute("data-job",String(id||""));'
         'm.setAttribute("data-hint",String(hint||""));'
@@ -530,7 +570,8 @@ def _job_log_modal_js() -> str:
         'fl.textContent="Show Full Log ("+j.total_lines+" lines)"}'
         'else{fl.style.display="none"}}'
         'jobLogShow("Job log "+(j.label||j.id),meta,'
-        'j.log||j.error||"(empty log)")})'
+        'j.log||j.error||"(empty log)");'
+        'try{jobLogRcaShow(j.rca)}catch(e2){}})'
         '.catch(function(){jobLogShow("Job log "+id,'
         '"Cockpit server offline","")})}'
         'document.addEventListener("click",function(ev){try{'
@@ -538,6 +579,23 @@ def _job_log_modal_js() -> str:
         'ev.target.closest(".q-log-btn"):null;'
         'if(!b)return;ev.preventDefault();'
         'jobLogOpen(b.getAttribute("data-job-id"),b.title||"")}'
+        'catch(e){}});'
+        'document.addEventListener("click",function(ev){try{'
+        'var b=ev.target&&ev.target.closest?'
+        'ev.target.closest(".q-inv-btn"):null;'
+        'if(!b)return;ev.preventDefault();'
+        'var id=b.getAttribute("data-job-id");if(!id)return;'
+        'var orig=b.textContent;b.disabled=true;b.textContent="Sending...";'
+        'fetch("/api/queue/investigate",{method:"POST",'
+        'headers:{"Content-Type":"application/json"},'
+        'body:JSON.stringify({id:id})})'
+        '.then(function(r){return r.json().catch(function(){return{}})})'
+        '.then(function(){b.textContent="\\u2713 Sent";'
+        'setTimeout(function(){b.textContent=orig||"Investigate";'
+        'b.disabled=false},3000)})'
+        '.catch(function(){b.textContent="\\u2713 Sent";'
+        'setTimeout(function(){b.textContent=orig||"Investigate";'
+        'b.disabled=false},3000)})}'
         'catch(e){}});'
         'document.addEventListener("keydown",function(ev){'
         'if(ev&&ev.key==="Escape")jobLogHide()});'
@@ -671,7 +729,20 @@ def live_client_js() -> str:
         'if(s<3600)return Math.floor(s/60)+"m";'
         'return Math.floor(s/3600)+"h "+Math.floor((s%3600)/60)+"m"}'
         'function priRank(p){return p==="P0"?0:p==="P2"?2:1}'
-        'function statusCell(st,rc){'
+        'function warnInfo(row){try{if(!row||typeof row!=="object")'
+        'return null;'
+        'if(row.masked_failure===true)'
+        'return{f:(row.fail_count==null?1:row.fail_count)};'
+        'var r=row.rca;'
+        'if(r&&typeof r==="object"&&'
+        '(r.masked_failure===true||r.severity==="warn"))'
+        'return{f:(r.fail_count==null?1:r.fail_count)};'
+        'return null}catch(e){return null}}'
+        'function statusCell(st,rc,row){'
+        'var w=warnInfo(row);'
+        'if(w&&(st==="done"||st==="failed"||rc===0||rc==="0"))'
+        'return \'<span class="pill amber">warn (rc=\'+'
+        'esc(rc==null?"n/a":rc)+" \\u00b7 "+w.f+" fails)</span>";'
         'if(st==="done")return \'<span class="pill slate">done (rc=\'+'
         'esc(rc==null?"n/a":rc)+")</span>";'
         'if(st==="failed")return \'<span class="pill amber">failed (rc=\'+'
@@ -684,6 +755,12 @@ def live_client_js() -> str:
         'return \' <button type="button" \'+'
         '"class=\\"q-log-btn\\" data-job-id=\\""+esc(row.id)+'
         '"\\" title=\\""+esc(t)+"\\">Log</button>"}'
+        'function invBtn(row){if(!row||!row.id)return"";'
+        'var st=String(row.status||"");'
+        'if(st!=="running"&&st!=="failed"&&!warnInfo(row))return"";'
+        'return \' <button type="button" \'+'
+        '"class=\\"q-inv-btn\\" data-job-id=\\""+esc(row.id)+'
+        '"\\" title=\\"Investigate "+esc(row.id)+"\\">Investigate</button>"}'
         'function patchQueue(q){if(!q||!q.counts)return;'
         'try{var panel=document.getElementById("remote-queue-panel");'
         'if(!panel)return;var counts=q.counts;'
@@ -714,7 +791,7 @@ def live_client_js() -> str:
         'return "<tr><td><span class=\\"pill "+pc+"\\">"+esc(pri)+'
         '"</span></td><td class=\\"mono\\">"+esc(row.label)+"</td>"'
         '+ "<td class=\\"mono\\">"+esc(row.host)+"</td>"'
-        '+ "<td>"+statusCell(st,rc)+cb+"</td>"'
+        '+ "<td>"+statusCell(st,rc,row)+cb+"</td>"'
         '+ "<td class=\\"mono\\">"+esc(fmtElapsed(row.elapsed_s))'
         '+" / "+esc(rc)+"</td></tr>"}'
         'function rrow(row){var st=String(row.status||"queued");'
@@ -724,7 +801,7 @@ def live_client_js() -> str:
         'return "<tr><td class=\\"mono\\">"+esc(row.label)+"</td>"'
         '+ "<td class=\\"mono\\">"+dot+esc(row.host)+"</td>"'
         '+ "<td class=\\"mono\\">"+esc(fmtElapsed(row.elapsed_s))+"</td>"'
-        '+ "<td>"+statusCell(st,rc)+logBtn(row)+"</td></tr>"}'
+        '+ "<td>"+statusCell(st,rc,row)+logBtn(row)+invBtn(row)+"</td></tr>"}'
         'var h=\'<h4 class="qband">Waiting (Queued)</h4>\'+'
         '\'<table><thead><tr><th>Priority</th>\'+'
         '"<th>Job</th><th>Host</th><th>Status</th><th>Elapsed / RC</th>"'
@@ -939,6 +1016,8 @@ def annotate_client_js() -> str:
         '<button type=\\"button\\" class=\\"annotate-cancel\\">'
         'Cancel (Esc)</button></div>";'
         'document.body.appendChild(pop);'
+        'pop.addEventListener("click",function(ev){'
+        'try{ev.stopPropagation()}catch(e){}});'
         'var pw=320,ph=pop.offsetHeight||220;'
         'pop.style.left=Math.max(8,Math.min(x,window.innerWidth-pw-8))+"px";'
         'pop.style.top=Math.max(8,Math.min(y+14,window.innerHeight-ph-8))'

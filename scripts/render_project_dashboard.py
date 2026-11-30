@@ -5650,9 +5650,56 @@ def _fmt_queue_elapsed(seconds: object) -> str:
 _QUEUE_PRI_RANK = {"P0": 0, "P1": 1, "P2": 2}
 
 
-def _queue_status_cell(status: str, rc: object) -> str:
+def _row_warn_info(row: dict | None) -> tuple[bool, int]:
+    """``(is_warn, fail_count)`` for a queue row (never raises).
+
+    Closed-loop RCA (Lane 85): a completed ``rc=0`` job whose log hides
+    failures (``masked_failure`` on the row, an embedded ``rca`` dict,
+    or a saved RCA with ``severity == "warn"``) renders an amber
+    ``warn`` pill instead of green ``done``.
+    """
+    try:
+        if isinstance(row, dict):
+            if row.get("masked_failure") is True:
+                try:
+                    return True, int(row.get("fail_count") or 1)
+                except (TypeError, ValueError):
+                    return True, 1
+            rca = row.get("rca")
+            if isinstance(rca, dict) and (
+                    rca.get("masked_failure") is True
+                    or rca.get("severity") == "warn"):
+                try:
+                    return True, int(rca.get("fail_count") or 1)
+                except (TypeError, ValueError):
+                    return True, 1
+            jid = str(row.get("id") or "")
+            if row.get("status") in ("done", "failed") and jid:
+                try:
+                    from scripts import job_rca as _rca
+                except ImportError:
+                    import job_rca as _rca  # type: ignore[no-redef]
+                saved = _rca.load_rca(jid)
+                if isinstance(saved, dict) and (
+                        saved.get("masked_failure") is True
+                        or saved.get("severity") == "warn"):
+                    try:
+                        return True, int(saved.get("fail_count") or 1)
+                    except (TypeError, ValueError):
+                        return True, 1
+    except Exception:
+        pass
+    return False, 0
+
+
+def _queue_status_cell(status: str, rc: object,
+                       row: dict | None = None) -> str:
     """Status pill: ``done (rc=0)`` / ``failed (rc=N)`` carry the exit code."""
     rc_s = "n/a" if rc is None else _esc(rc)
+    is_warn, fails = _row_warn_info(row)
+    if is_warn and (status in ("done", "failed") or rc == 0):
+        return (f'<span class="pill amber">warn (rc={rc_s} \u00b7 '
+                f'{fails} fails)</span>')
     if status == "done":
         return f'<span class="pill slate">done (rc={rc_s})</span>'
     if status == "failed":
@@ -5676,6 +5723,30 @@ def _queue_log_button(row: dict) -> str:
     return (
         f' <button type="button" class="q-log-btn" data-job-id="{_esc(jid)}"'
         f' title="{_esc(row.get("remote_log") or jid)}">Log</button>')
+
+
+def _queue_investigate_button(row: dict) -> str:
+    """Compact ``Investigate`` button (Lane 85).
+
+    Shown on Active (Running) rows and on Failed / Warn completed rows;
+    clean ``done`` rows stay quiet. Clicking POSTs
+    ``/api/queue/investigate`` (wired by
+    ``dashboard_chrome.live_client_js``) and flips to ``✓ Sent``.
+    """
+    if not isinstance(row, dict) or not row.get("id"):
+        return ""
+    st = str(row.get("status", ""))
+    if st == "running":
+        show = True
+    elif st == "failed":
+        show = True
+    else:
+        show, _ = _row_warn_info(row)
+    if not show:
+        return ""
+    return (
+        f' <button type="button" class="q-inv-btn" data-job-id="{_esc(row["id"])}"'
+        f' title="Investigate {_esc(row["id"])}">Investigate</button>')
 
 
 def render_queue_panel(queue: dict) -> str:
@@ -5727,7 +5798,7 @@ def render_queue_panel(queue: dict) -> str:
             f'<td><span class="pill {pcls}">{_esc(pri)}</span></td>'
             f"<td class=\"mono\">{_esc(row.get('label', ''))}</td>"
             f"<td class=\"mono\">{_esc(row.get('host', ''))}</td>"
-            f"<td>{_queue_status_cell(st, rc)}</td>"
+            f"<td>{_queue_status_cell(st, rc, row)}</td>"
             f"<td class=\"mono\">{_esc(_fmt_queue_elapsed(row.get('elapsed_s')))}"
             f" / {rc_s}</td></tr>")
     if not wrows:
@@ -5747,8 +5818,8 @@ def render_queue_panel(queue: dict) -> str:
             f"{_esc(row.get('host', ''))}</td>"
             f"<td class=\"mono\">"
             f"{_esc(_fmt_queue_elapsed(row.get('elapsed_s')))}</td>"
-            f"<td>{_queue_status_cell(st, row.get('rc'))}"
-            f"{_queue_log_button(row)}</td></tr>")
+            f"<td>{_queue_status_cell(st, row.get('rc'), row)}"
+            f"{_queue_log_button(row)}{_queue_investigate_button(row)}</td></tr>")
     if not arows:
         arows.append('<tr><td colspan="4"><p class="k-sub">'
                      'No active builds</p></td></tr>')
@@ -5765,8 +5836,8 @@ def render_queue_panel(queue: dict) -> str:
             f"<td class=\"mono\">{_esc(row.get('host', ''))}</td>"
             f"<td class=\"mono\">"
             f"{_esc(_fmt_queue_elapsed(row.get('elapsed_s')))}</td>"
-            f"<td>{_queue_status_cell(st, row.get('rc'))}"
-            f"{_queue_log_button(row)}</td></tr>")
+            f"<td>{_queue_status_cell(st, row.get('rc'), row)}"
+            f"{_queue_log_button(row)}{_queue_investigate_button(row)}</td></tr>")
     if not drows:
         drows.append('<tr><td colspan="4"><p class="k-sub">'
                      'No completed builds yet</p></td></tr>')
@@ -5957,10 +6028,13 @@ def render_worktrees(ctx: dict) -> str:
     queue = ctx.get("queue") if isinstance(ctx, dict) else None
     queue_panel = render_queue_panel(
         queue if isinstance(queue, dict) else {})
+    # Note [Top-of-page Agent Quotas (Lane 85)]: the quotas strip moved
+    # to the top of the page (right under the header, before the
+    # Executive KPI strip) so quotas are visible on page load; the
+    # Remote Hosts section keeps only host cards + the queue panel.
     return (
         f'<h3 class="block">Remote Hosts &middot; {probed}</h3>{host_cards}'
         f'{queue_panel}'
-        f'{render_quotas_panel()}'
         f'<h3 class="block">Local Worktrees and Rolling Muse Queue</h3>{table}')
 
 
@@ -6406,6 +6480,7 @@ def render_html(ctx: dict) -> str:
         "'data-theme',s)}}catch(e){}try{if(location.protocol!=='file:')document.documentElement.setAttribute('data-live','1')}catch(e){}</script>\n"
         + _render_cockpit_nav("project") + "\n"
         f'<div class="shell cockpit-page">{topbar}'
+        f'{render_quotas_panel()}'
         f'<section><h2>Executive KPI Strip <span class="side">computed live from '
         f"repo state</span></h2>{kpi}</section>{live}{dep}{gantt}{tracks}{open_todos}{foot}</div>\n"
         "<script>\n" + JS + "\n</script>\n"

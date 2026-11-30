@@ -1051,7 +1051,10 @@ def _wrap_bq_cmd(job_id: str, cmd: str, timeout_s: int,
                  remote_log: str) -> str:
     """Remote shell: resolve timeout, append ``REMOTE_QUEUE_DONE`` trailer."""
     inner = shlex.quote(cmd)
+    # Note [Live Python log streaming (Lane 85)]: ``PYTHONUNBUFFERED=1``
+    # so Python benchmark/test logs stream live without stdout buffering.
     return (
+        f"export PYTHONUNBUFFERED=1; "
         f"mkdir -p {shlex.quote(os.path.dirname(remote_log) or '.')}; "
         f"_TO=$(command -v timeout || ls /opt/homebrew/bin/timeout "
         f"/nix/store/*coreutils*/bin/timeout 2>/dev/null | head -n1); "
@@ -1375,6 +1378,25 @@ def supervise_job(job_id: str, host: str, remote_log: str,
         except ImportError:  # pragma: no cover - direct-script fallback
             import job_log_store as _jls  # type: ignore[no-redef]
         _jls.archive_remote_log(job_id, host, remote_log, repo_dir)
+    except Exception:
+        pass
+    # Note [Closed-loop job RCA (Lane 85)]: analyze the cached log tail
+    # (false-green ``rc=0`` detection included) and persist the RCA so
+    # the cockpit renders a ``warn`` pill + banner. Never blocks
+    # completion or the coordinator wake.
+    try:
+        _rca_text: str | None = None
+        try:
+            _rca_text, _, _, _ = _jls.read_cached_log(job_id)
+        except Exception:
+            _rca_text = None
+        if _rca_text:
+            try:
+                from scripts import job_rca as _rca
+            except ImportError:  # pragma: no cover - direct-script fallback
+                import job_rca as _rca  # type: ignore[no-redef]
+            _rca.save_rca(job_id, _rca.analyze_log_text(
+                job_id, rc, _rca_text, ""))
     except Exception:
         pass
     dur_s = max(0, int(time.time() - started_at)) if started_at else 0

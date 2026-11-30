@@ -640,9 +640,56 @@ def _queue_pill(counts: dict, key: str, label: str, cls: str) -> str:
 _QUEUE_PRI_RANK = {"P0": 0, "P1": 1, "P2": 2}
 
 
-def _queue_status_cell(status: str, rc: object) -> str:
+def _row_warn_info(row: dict | None) -> tuple[bool, int]:
+    """``(is_warn, fail_count)`` for a queue row (never raises).
+
+    Closed-loop RCA (Lane 85): a completed ``rc=0`` job whose log hides
+    failures (``masked_failure`` on the row, an embedded ``rca`` dict,
+    or a saved RCA with ``severity == "warn"``) renders an amber
+    ``warn`` pill instead of green ``done``.
+    """
+    try:
+        if isinstance(row, dict):
+            if row.get("masked_failure") is True:
+                try:
+                    return True, int(row.get("fail_count") or 1)
+                except (TypeError, ValueError):
+                    return True, 1
+            rca = row.get("rca")
+            if isinstance(rca, dict) and (
+                    rca.get("masked_failure") is True
+                    or rca.get("severity") == "warn"):
+                try:
+                    return True, int(rca.get("fail_count") or 1)
+                except (TypeError, ValueError):
+                    return True, 1
+            jid = str(row.get("id") or "")
+            if row.get("status") in ("done", "failed") and jid:
+                try:
+                    from scripts import job_rca as _rca
+                except ImportError:
+                    import job_rca as _rca  # type: ignore[no-redef]
+                saved = _rca.load_rca(jid)
+                if isinstance(saved, dict) and (
+                        saved.get("masked_failure") is True
+                        or saved.get("severity") == "warn"):
+                    try:
+                        return True, int(saved.get("fail_count") or 1)
+                    except (TypeError, ValueError):
+                        return True, 1
+    except Exception:
+        pass
+    return False, 0
+
+
+def _queue_status_cell(status: str, rc: object,
+                       row: dict | None = None) -> str:
     """Status pill: ``done (rc=0)`` / ``failed (rc=N)`` carry the exit code."""
     rc_s = "n/a" if rc is None else html.escape(str(rc))
+    is_warn, fails = _row_warn_info(row)
+    if is_warn and (status in ("done", "failed") or rc == 0):
+        return ('<span class="pill amber">warn (rc=%s \u00b7 %d fails)</span>'
+                % (rc_s, fails))
     if status == "done":
         return ('<span class="pill slate">done (rc=%s)</span>' % rc_s)
     if status == "failed":
@@ -663,6 +710,22 @@ def _queue_log_button(job_id: object, remote_log: object = None) -> str:
     return (
         ' <button type="button" class="q-log-btn" '
         'data-job-id="%s" title="%s">Log</button>' % (job, title))
+
+
+def _queue_investigate_button(row: dict) -> str:
+    """Compact ``Investigate`` button (Lane 85: Running/Failed/Warn rows)."""
+    if not isinstance(row, dict) or not row.get("id"):
+        return ""
+    st = str(row.get("status", ""))
+    if st not in ("running", "failed"):
+        show, _ = _row_warn_info(row)
+        if not show:
+            return ""
+    job = html.escape(str(row.get("id")), quote=True)
+    return (
+        ' <button type="button" class="q-inv-btn" '
+        'data-job-id="%s" title="Investigate %s">Investigate</button>'
+        % (job, job))
 
 
 def _queue_cancel_button(job_id: object) -> str:
@@ -718,7 +781,7 @@ def queue_partial_html(queue: dict) -> str:
             % (pri_cls.get(pri, "slate"), html.escape(pri),
                html.escape(str(row.get("label", ""))),
                html.escape(str(row.get("host", ""))),
-               _queue_status_cell(st, row.get("rc")), cancel,
+               _queue_status_cell(st, row.get("rc"), row), cancel,
                html.escape(str(row.get("elapsed_s", "n/a"))),
                "n/a" if row.get("rc") is None
                else html.escape(str(row.get("rc")))))
@@ -744,7 +807,8 @@ def queue_partial_html(queue: dict) -> str:
             % (html.escape(str(row.get("label", ""))),
                html.escape(str(row.get("host", ""))),
                html.escape(str(row.get("elapsed_s", "n/a"))),
-               _queue_status_cell(st, row.get("rc")), log_btn))
+               _queue_status_cell(st, row.get("rc"), row),
+               log_btn + _queue_investigate_button(row)))
     if not arows:
         arows.append('<tr><td colspan="4"><p class="k-sub">'
                      'No active builds</p></td></tr>')
@@ -767,7 +831,8 @@ def queue_partial_html(queue: dict) -> str:
             % (html.escape(str(row.get("label", ""))),
                html.escape(str(row.get("host", ""))),
                html.escape(str(row.get("elapsed_s", "n/a"))),
-               _queue_status_cell(st, row.get("rc")), log_btn))
+               _queue_status_cell(st, row.get("rc"), row),
+               log_btn + _queue_investigate_button(row)))
     if not drows:
         drows.append('<tr><td colspan="4"><p class="k-sub">'
                      'No completed builds yet</p></td></tr>')
@@ -929,6 +994,34 @@ def fetch_remote_log_tail(host: str, remote_log: str,
         return None
 
 
+def _rca_for_log_text(job_id: str, rc: object, cmd: object,
+                      log_text: str | None) -> dict | None:
+    """Saved RCA when present, else on-the-fly analysis (never raises).
+
+    Closed-loop job RCA (Lane 85): ``GET /api/queue/log`` always carries
+    an ``"rca"`` dict so the modal banner and ``warn`` pills render even
+    before any supervisor persisted one.
+    """
+    try:
+        try:
+            from scripts import job_rca as _rca
+        except ImportError:
+            import job_rca as _rca  # type: ignore[no-redef]
+        saved = _rca.load_rca(str(job_id))
+        if isinstance(saved, dict):
+            return saved
+        if log_text:
+            try:
+                rc_i = None if rc is None else int(rc)  # type: ignore[arg-type]
+            except (TypeError, ValueError):
+                rc_i = None
+            return _rca.analyze_log_text(str(job_id), rc_i, log_text,
+                                         str(cmd or ""))
+    except Exception:
+        pass
+    return None
+
+
 def queue_log_response(job_id: str, repo: Path,
                        full: bool = False,
                        tail_lines: int | None = 400,
@@ -937,7 +1030,26 @@ def queue_log_response(job_id: str, repo: Path,
 
     ``full=True`` (``?full=1``) returns the whole decompressed log;
     otherwise the last ``tail_lines`` lines (default 400) are served.
+    Every ``200`` payload carries an ``"rca"`` dict (saved when present,
+    computed on-the-fly otherwise; ``None`` when no log exists yet).
     """
+    code, payload = _queue_log_response_inner(
+        job_id, repo, full=full, tail_lines=tail_lines)
+    if code == 200 and isinstance(payload, dict) and "rca" not in payload:
+        try:
+            payload["rca"] = _rca_for_log_text(
+                str(payload.get("id") or job_id), payload.get("rc"),
+                payload.get("cmd"), payload.get("log"))
+        except Exception:
+            payload["rca"] = None
+    return code, payload
+
+
+def _queue_log_response_inner(job_id: str, repo: Path,
+                              full: bool = False,
+                              tail_lines: int | None = 400,
+                              ) -> tuple[int, dict]:
+    """Inner ``GET /api/queue/log`` builder (see :func:`queue_log_response`)."""
     raw = str(job_id or "")
     if not raw or not _JOB_ID_RE.match(raw):
         return (400, {"ok": False, "error": "invalid or missing job id"})
@@ -1324,6 +1436,9 @@ class CockpitHandler(BaseHTTPRequestHandler):
         if path == "/api/queue/cancel":
             self._handle_queue_cancel()
             return
+        if path == "/api/queue/investigate":
+            self._handle_queue_investigate()
+            return
         if path == "/api/feedback":
             self._handle_feedback()
             return
@@ -1528,6 +1643,112 @@ class CockpitHandler(BaseHTTPRequestHandler):
             self._send_json({"ok": False, "error": message}, status=400)
             return
         self._send_json({"ok": True, "id": job_id.strip()})
+
+    def _handle_queue_investigate(self) -> None:
+        """Route one job to the operator pane (Lane 85).
+
+        Accepts ``{"id": "<job_id>"}`` (strict ``job_id`` validation:
+        bad ids fail closed with ``400``, unknown ids with ``404``).
+        Appends an investigate record (job metadata + RCA summary + last
+        25 log lines) to the cockpit feedback JSONL sink and forwards a
+        concise ``[JOB INVESTIGATE | id | host | status]`` prompt to the
+        feedback tmux pane (skipped when ``no_tmux_feedback`` is set,
+        e.g. in tests: ``logged=true, delivered=false``).
+        """
+        raw = self._read_body()
+        if raw is None:
+            self._send_json({"ok": False, "error": "payload too large"},
+                            status=413)
+            return
+        try:
+            text = raw.decode("utf-8", errors="replace")
+        except Exception:
+            text = ""
+        try:
+            payload = json.loads(text or "{}")
+        except ValueError:
+            self._send_json({"ok": False,
+                             "error": "invalid JSON"}, status=400)
+            return
+        if isinstance(payload, dict):
+            job_id = str(payload.get("id", ""))
+        else:
+            fields = dict(parse_qsl(text, keep_blank_values=True))
+            job_id = str(fields.get("id", ""))
+        if not job_id or not _JOB_ID_RE.match(job_id):
+            self._send_json({"ok": False,
+                             "error": "invalid or missing job id"},
+                            status=400)
+            return
+        try:
+            found = lookup_queue_job(job_id, self.state.repo)
+        except Exception:
+            found = None
+        if found is None:
+            self._send_json({"ok": False,
+                             "error": f"unknown job id {job_id!r}"},
+                            status=404)
+            return
+        host = str(found.get("host") or "n/a")
+        status = str(found.get("status") or "unknown")
+        rc = found.get("rc")
+        # Note [Investigate log tail (Lane 85)]: last 25 lines from the
+        # local cache first (zero SSH), falling back to a bounded remote
+        # tail. Never raises; an empty tail still logs + delivers.
+        tail_text = ""
+        try:
+            try:
+                from scripts import job_log_store as _jls
+            except ImportError:
+                import job_log_store as _jls  # type: ignore[no-redef]
+            cached, _, _, _ = _jls.read_cached_log(job_id, tail_lines=25)
+            if cached:
+                tail_text = cached
+        except Exception:
+            tail_text = ""
+        if not tail_text and found.get("host") and found.get("remote_log"):
+            fetched = fetch_remote_log_tail(str(found.get("host")),
+                                            str(found.get("remote_log")),
+                                            lines=25)
+            if fetched:
+                tail_text = fetched
+        tail_lines = tail_text.splitlines()[-25:] if tail_text else []
+        rca_summary = ""
+        try:
+            rca = _rca_for_log_text(job_id, rc, found.get("cmd"),
+                                    "\n".join(tail_lines) if tail_lines
+                                    else None)
+            if isinstance(rca, dict):
+                rca_summary = str(rca.get("summary") or "")
+        except Exception:
+            rca_summary = ""
+        record = {
+            "kind": "job-investigate",
+            "id": job_id,
+            "label": str(found.get("label") or job_id),
+            "host": host,
+            "status": status,
+            "rc": rc,
+            "cmd": str(found.get("cmd") or "")[:500],
+            "rca_summary": rca_summary[:500],
+            "log_tail": tail_lines,
+            "epoch": time.time(),
+        }
+        try:
+            log_feedback(record)
+            logged = True
+        except (OSError, ValueError):
+            logged = False
+        delivered = False
+        message = f"[JOB INVESTIGATE | {job_id} | {host} | {status}]"
+        if rca_summary:
+            message += " " + rca_summary[:300]
+        if logged and not getattr(self.state, "no_tmux_feedback", False):
+            pane = getattr(self.state, "feedback_pane", None) \
+                or feedback_pane_default()
+            delivered = send_feedback_to_tmux(message, pane)
+        self._send_json({"ok": True, "id": job_id,
+                         "delivered": delivered, "logged": logged})
 
     def _handle_feedback(self) -> None:
         raw = self._read_body()
