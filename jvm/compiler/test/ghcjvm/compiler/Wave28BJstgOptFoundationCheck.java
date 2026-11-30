@@ -15,6 +15,7 @@ import ghcjvm.compiler.Jstg.ConRhs;
 import ghcjvm.compiler.Jstg.Constructor;
 import ghcjvm.compiler.Jstg.Doc;
 import ghcjvm.compiler.Jstg.Expr;
+import ghcjvm.compiler.Jstg.External;
 import ghcjvm.compiler.Jstg.Ident;
 import ghcjvm.compiler.Jstg.Interface;
 import ghcjvm.compiler.Jstg.Item;
@@ -395,6 +396,33 @@ public final class Wave28BJstgOptFoundationCheck {
         List.of(new BindGroup(false, List.of(dup, dup))), Map.of(), Map.of(), Map.of(),
         new Interface("aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", Map.of()));
     expectVerifyFails("neg-duplicate-top", badDup, "duplicate");
+    // Cross-module use without an externals entry fails closed (V4.1/V4.3:
+    // every non-local, non-top use must resolve through externals; it is
+    // never an uncaptured outer local and never lands in free).
+    Ident extFn = gid("w28b", "W28BExt", "extFn");
+    Doc badExt = new Doc("w28b", "W28BNeg4", List.of(),
+        List.of(new BindGroup(false, List.of(
+            new Bind(topBinder("w28b", "W28BNeg4", "f", INT),
+                new Closure("reentrant", "none", List.of(), List.of(localBinder("x", INT)),
+                    new App(extFn, List.of(new VarArg(lid("x")))), INT, false))))),
+        Map.of(), Map.of(), Map.of(),
+        new Interface("aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", Map.of()));
+    expectVerifyFails("neg-missing-external", badExt, "extFn");
+    // Control: the same use with its externals entry verifies.
+    Doc goodExt = new Doc("w28b", "W28BNeg4", List.of(),
+        List.of(new BindGroup(false, List.of(
+            new Bind(topBinder("w28b", "W28BNeg4", "f", INT),
+                new Closure("reentrant", "none", List.of(), List.of(localBinder("x", INT)),
+                    new App(extFn, List.of(new VarArg(lid("x")))), INT, false))))),
+        Map.of(), Map.of(), Map.of(extFn.key(),
+            new External(extFn, 1, "function", "other", INT, false)),
+        new Interface("aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", Map.of()));
+    try {
+      JstgVerify.verify(goodExt);
+    } catch (JstgVerifyException e) {
+      fail("pos-external-declared", "declared external should verify: " + e.getMessage());
+    }
+    ok("pos-external-declared");
     // A deliberately buggy pass fails closed naming the exact pass.
     Doc good = sumToDoc();
     JstgPass buggy = new JstgPass() {
