@@ -71,11 +71,13 @@ import java.util.Set;
  *       call, a lazy callee, a shared thunk, or any capture vetoes the
  *       rewrite.</li>
  *   <li>{@code enclosing-case-collapse}: {@code let t = RHS in case t of
- *       alts} (single-bind, non-recursive, non-empty alternatives) becomes
- *       {@code case RHS of b { alts[t := b] }} via capture-avoiding
- *       substitution. The scrutinee is already demanded, so strict
- *       evaluation is identical; memoization is unobservable because the
- *       case binder holds the single computed value.</li>
+ *       alts} (non-recursive, non-empty alternatives) becomes {@code case
+ *       RHS of b { alts[t := b] }} via capture-avoiding substitution. A
+ *       multi-bind group keeps its siblings outside the forced scrutinee
+ *       ({@code let s.. in case RHS of b { ... }}). See Note [Multi-bind
+ *       enclosing-case collapse]. The scrutinee is already demanded, so
+ *       strict evaluation is identical; memoization is unobservable
+ *       because the case binder holds the single computed value.</li>
  *   <li>{@code trivial-thunk-inline}: a single-use thunk whose body is
  *       already a value ({@link LitE}, {@link ConE}) is inlined at its one
  *       use; an indirection body ({@code App(v, [])}) is inlined only on a
@@ -740,13 +742,15 @@ public final class DemandThunkElisionPass implements JstgPass {
 
   /**
    * {@code let t = RHS in case t of alts} becomes {@code case RHS of b {
-   * alts[t := b] }}. Single-bind and non-recursive only; the scrutinee is
-   * already demanded, alternatives are preserved, and capture-avoiding
-   * substitution fails closed. The thunk, its update frame, and its
-   * indirection disappear.
+   * alts[t := b] }}. Non-recursive only; the scrutinee is already demanded,
+   * alternatives are preserved, and capture-avoiding substitution fails
+   * closed. The thunk, its update frame, and its indirection disappear.
+   * Single-bind groups collapse to the bare case; multi-bind groups keep
+   * the sibling binds outside the forced scrutinee (see Note
+   * [Multi-bind enclosing-case collapse]).
    */
   private Expr tryEnclosingCaseCollapse(OptCtx ctx, LetE let, Bind b, Closure c) {
-    if (let.binds().size() != 1 || let.noEscape()) {
+    if (let.noEscape()) {
       return null;
     }
     if (!(let.body() instanceof CaseE k)) {
@@ -757,6 +761,9 @@ public final class DemandThunkElisionPass implements JstgPass {
       return null;
     }
     if (k.alts() == null || k.alts().isEmpty()) {
+      return null;
+    }
+    if (altRebindsCollapsed(k, b)) {
       return null;
     }
     if (containsSuspiciousOp(c.body()) || containsSuspiciousOp(let.body())) {
@@ -773,9 +780,122 @@ public final class DemandThunkElisionPass implements JstgPass {
       alts.add(rhs == a.rhs() ? a
           : new Alt(a.c(), a.con(), a.lit(), a.binders(), rhs));
     }
+    if (let.binds().size() != 1 && !multiBindSafe(let, b, c)) {
+      return null;
+    }
     ctx.recordMatch(NAME, ENCLOSING_CASE_COLLAPSE);
     ctx.recordRewrite(NAME, ENCLOSING_CASE_COLLAPSE);
-    return new CaseE(c.body(), k.binder(), k.altType(), List.copyOf(alts));
+    CaseE collapsed = new CaseE(c.body(), k.binder(), k.altType(), List.copyOf(alts));
+    if (let.binds().size() == 1) {
+      return collapsed;
+    }
+    return dropBind(let, b, collapsed);
+  }
+
+  /*
+   * Note [Multi-bind enclosing-case collapse]
+   * ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+   * The single-bind collapse generalizes to {@code let t = RHS, s.. in
+   * case t of alts} by keeping the siblings outside the forced scrutinee:
+   * {@code let s.. in case RHS of b { alts[t := b] }}. Two structural vetoes
+   * keep the generalization sound, both keyed only on binder keys:
+   *
+   * <ul>
+   *   <li>(scope) The right-hand side must not mention any sibling key.
+   *       Non-recursive right-hand sides never see the group, so a shared
+   *       key denotes an outer variable that floating the sibling outside
+   *       would capture.</li>
+   *   <li>(unambiguity) No sibling right-hand side or capture list may
+   *       mention the target key. Dropping the bind must not dangle a live
+   *       sibling use or leave a stale free entry behind.</li>
+   * </ul>
+   *
+   * <p>Floating the siblings out duplicates nothing (one binding site is
+   * kept, shared across all alternatives), reorders no evaluation (the
+   * scrutinee was already strictly demanded), and preserves memoization
+   * (single use becomes the case binder). Join points ({@code noEscape}),
+   * recursive groups, empty alternatives, and capture-refusing
+   * substitutions still fail closed exactly as before.
+   */
+  /*
+   * Note [Alternative-binder capture]
+   * ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+   * The collapse substitutes the target with the case binder inside every
+   * alternative body ({@code alts[t := b]}). {@link Substitution#apply} sees
+   * only each body, so an alternative binder reusing the target key or the
+   * case-binder key is invisible to its capture pre-check: the inserted
+   * case reference would be captured (or a target occurrence stolen) by
+   * the shadowing binder. Alternative binders with fresh keys are the
+   * ordinary shape (constructor fields); rebinding either collapsed key
+   * is pathological, so the rule fails closed on it.
+   */
+  /**
+   * True when some alternative rebinds the collapsed target or the case
+   * binder it is replaced with. See Note [Alternative-binder capture].
+   */
+  private static boolean altRebindsCollapsed(CaseE k, Bind b) {
+    String target = b.binder().id().key();
+    String replacement = k.binder().id().key();
+    for (Alt a : k.alts()) {
+      if (a.binders() == null) {
+        continue;
+      }
+      for (var ab : a.binders()) {
+        if (ab != null && ab.id() != null
+            && (target.equals(ab.id().key()) || replacement.equals(ab.id().key()))) {
+          return true;
+        }
+      }
+    }
+    return false;
+  }
+
+  /**
+   * True when collapsing {@code b} out of a multi-bind {@code let} keeps
+   * every sibling valid and unshadowed. See Note [Multi-bind
+   * enclosing-case collapse].
+   */
+  private static boolean multiBindSafe(LetE let, Bind b, Closure c) {
+    String key = b.binder().id().key();
+    Set<String> sibKeys = new HashSet<>();
+    for (Bind sib : let.binds()) {
+      if (sib != b && sib.binder() != null && sib.binder().id() != null) {
+        sibKeys.add(sib.binder().id().key());
+      }
+    }
+    Set<String> rhsFree = freeVars(c.body());
+    for (String sk : sibKeys) {
+      if (rhsFree.contains(sk)) {
+        return false;
+      }
+    }
+    for (Bind sib : let.binds()) {
+      if (sib != b && siblingMentions(sib, key)) {
+        return false;
+      }
+    }
+    return true;
+  }
+
+  /** True when the sibling's right-hand side or capture list names {@code key}. */
+  private static boolean siblingMentions(Bind sib, String key) {
+    Rhs rhs = sib.rhs();
+    if (rhs instanceof Closure cl) {
+      for (Ident f : cl.free()) {
+        if (f != null && key.equals(f.key())) {
+          return true;
+        }
+      }
+      return mentions(cl.body(), key, new HashSet<>());
+    }
+    if (rhs instanceof ConRhs cr) {
+      for (Arg a : cr.args()) {
+        if (a instanceof VarArg v && v.id() != null && key.equals(v.id().key())) {
+          return true;
+        }
+      }
+    }
+    return false;
   }
 
   // ---------------------------------------------------- strict-call rule
