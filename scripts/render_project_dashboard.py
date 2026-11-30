@@ -5047,6 +5047,13 @@ tr:last-child td { border-bottom: 0; }
 .remote-detail { font-size: 11.5px; color: var(--text-muted); margin-top: 4px;
   overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 #remote-queue-panel .queue-pills { display: flex; gap: 8px; flex-wrap: wrap; margin: 8px 0; }
+/* Note [Job log viewer] (Lane 81): compact Log buttons on Active and
+   Last-5-Completed rows open the shared #jobLogModal viewer. */
+.q-log-btn { border: 1px solid var(--border-strong); background: var(--bg-subtle);
+  color: var(--text-secondary); border-radius: 6px; padding: 1px 8px;
+  font-size: 11.5px; font-weight: 600; cursor: pointer; font-family: inherit;
+  margin-left: 6px; white-space: nowrap; }
+.q-log-btn:hover { background: var(--bg-hover); color: var(--text-primary); }
 .feed { list-style: none; margin: 0; padding: 0; }
 .feed li { display: flex; gap: 8px; align-items: baseline; padding: 5px 0;
   border-bottom: 1px solid var(--border-hairline); font-size: 12.5px; }
@@ -5659,6 +5666,20 @@ def _queue_status_cell(status: str, rc: object) -> str:
     return f'<span class="pill slate">{_esc(status)}</span>'
 
 
+def _queue_log_button(row: dict) -> str:
+    """Compact ``Log`` button for Active / Last-5-Completed rows (Lane 81).
+
+    ``title`` carries the remote log path as the ``file://`` fallback
+    hint; the live viewer is wired by ``dashboard_chrome.live_client_js``.
+    """
+    jid = row.get("id")
+    if not jid:
+        return ""
+    return (
+        f' <button type="button" class="q-log-btn" data-job-id="{_esc(jid)}"'
+        f' title="{_esc(row.get("remote_log") or jid)}">Log</button>')
+
+
 def render_queue_panel(queue: dict) -> str:
     """Compact ``Remote Build Queue`` panel (static; patched live in place).
 
@@ -5728,7 +5749,8 @@ def render_queue_panel(queue: dict) -> str:
             f"{_esc(row.get('host', ''))}</td>"
             f"<td class=\"mono\">"
             f"{_esc(_fmt_queue_elapsed(row.get('elapsed_s')))}</td>"
-            f"<td>{_queue_status_cell(st, row.get('rc'))}</td></tr>")
+            f"<td>{_queue_status_cell(st, row.get('rc'))}"
+            f"{_queue_log_button(row)}</td></tr>")
     if not arows:
         arows.append('<tr><td colspan="4"><p class="k-sub">'
                      'No active builds</p></td></tr>')
@@ -5745,7 +5767,8 @@ def render_queue_panel(queue: dict) -> str:
             f"<td class=\"mono\">{_esc(row.get('host', ''))}</td>"
             f"<td class=\"mono\">"
             f"{_esc(_fmt_queue_elapsed(row.get('elapsed_s')))}</td>"
-            f"<td>{_queue_status_cell(st, row.get('rc'))}</td></tr>")
+            f"<td>{_queue_status_cell(st, row.get('rc'))}"
+            f"{_queue_log_button(row)}</td></tr>")
     if not drows:
         drows.append('<tr><td colspan="4"><p class="k-sub">'
                      'No completed builds yet</p></td></tr>')

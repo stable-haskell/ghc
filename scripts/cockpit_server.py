@@ -38,6 +38,7 @@ import io
 import json
 import os
 import re
+import shlex
 import subprocess
 import threading
 import time
@@ -292,10 +293,14 @@ def _merge_buildqueue_snapshot(snap: dict, repo: Path) -> None:
         if not jid or jid in seen:
             continue
         seen.add(jid)
+        _cmd = job.get("cmd")
+        if not isinstance(_cmd, str) and isinstance(job.get("preset"), str):
+            _cmd = "preset:" + str(job.get("preset"))
         queued.append({"id": jid, "label": job.get("title", jid),
                        "priority": job.get("priority", "P1"),
                        "host": job.get("host", "any"), "status": "queued",
-                       "rc": None, "elapsed_s": None})
+                       "rc": None, "elapsed_s": None,
+                       "remote_log": None, "cmd": _cmd})
         _bump("queued")
     running_map = st.get("running", {}) or {}
     if isinstance(running_map, dict):
@@ -310,7 +315,9 @@ def _merge_buildqueue_snapshot(snap: dict, repo: Path) -> None:
                             "priority": info.get("priority", "P1"),
                             "host": info.get("host", "any"),
                             "status": "running", "rc": None,
-                            "elapsed_s": None})
+                            "elapsed_s": None,
+                            "remote_log": info.get("remote_log"),
+                            "cmd": info.get("cmd")})
             _bump("running")
     for job in st.get("completed", []) or []:
         if not isinstance(job, dict):
@@ -377,6 +384,9 @@ def probe_remotes(state: CockpitState) -> None:
         # Lane 78B: BUILDQUEUE.md standing auto-refill against freshly
         # probed idle Macs. ``pick_next_for_host`` (via ``auto_refill``)
         # already refuses a hot darwin-1 (loadavg >= 6.0); never raises.
+        # Lane 81: ``dispatch_idle_hosts`` then claims ``## Queued`` entries
+        # onto the idle Macs (skipping hosts already running a job and a
+        # hot darwin-1); never raises.
         try:
             try:
                 from scripts import buildqueue as _bq
@@ -387,6 +397,20 @@ def probe_remotes(state: CockpitState) -> None:
             _bq.auto_refill(str(live_path),
                             str(state.repo / "BUILDQUEUE.md"),
                             _runtime, str(state.repo), dry_run=False)
+        except Exception:
+            pass
+        try:
+            try:
+                from scripts import buildqueue as _bq2
+            except ImportError:
+                import buildqueue as _bq2  # type: ignore[no-redef]
+            with state.lock:
+                _hosts_now = [dict(r) for r in state.remotes]
+            _runtime2 = os.environ.get("JVM_GHC_BUILDQUEUE_RUNTIME",
+                                       _bq2.DEFAULT_RUNTIME)
+            _bq2.dispatch_idle_hosts(
+                _hosts_now, str(state.repo / "BUILDQUEUE.md"),
+                _runtime2, str(state.repo), dry_run=False)
         except Exception:
             pass
     _refresh_queue_snapshot(state)
@@ -575,6 +599,15 @@ def _queue_status_cell(status: str, rc: object) -> str:
     return ('<span class="pill slate">%s</span>' % html.escape(status))
 
 
+def _queue_log_button(job_id: object, remote_log: object = None) -> str:
+    """Compact ``Log`` button opening the ``#jobLogModal`` viewer (Lane 81)."""
+    job = html.escape(str(job_id), quote=True)
+    title = html.escape(str(remote_log or job_id), quote=True)
+    return (
+        ' <button type="button" class="q-log-btn" '
+        'data-job-id="%s" title="%s">Log</button>' % (job, title))
+
+
 def _queue_cancel_button(job_id: object) -> str:
     job = html.escape(str(job_id), quote=True)
     return (
@@ -643,16 +676,18 @@ def queue_partial_html(queue: dict) -> str:
     arows: list[str] = []
     for row in actives:
         st = str(row.get("status", "running"))
+        log_btn = (_queue_log_button(row.get("id"), row.get("remote_log"))
+                   if row.get("id") else "")
         arows.append(
             "<tr>"
             '<td class="mono">%s</td>'
             '<td class="mono"><span class="dot g"></span>%s</td>'
             '<td class="mono">%s</td>'
-            '<td>%s</td></tr>'
+            '<td>%s%s</td></tr>'
             % (html.escape(str(row.get("label", ""))),
                html.escape(str(row.get("host", ""))),
                html.escape(str(row.get("elapsed_s", "n/a"))),
-               _queue_status_cell(st, row.get("rc"))))
+               _queue_status_cell(st, row.get("rc")), log_btn))
     if not arows:
         arows.append('<tr><td colspan="4"><p class="k-sub">'
                      'No active builds</p></td></tr>')
@@ -664,16 +699,18 @@ def queue_partial_html(queue: dict) -> str:
     drows: list[str] = []
     for row in dones:
         st = str(row.get("status", "done"))
+        log_btn = (_queue_log_button(row.get("id"), row.get("remote_log"))
+                   if row.get("id") else "")
         drows.append(
             "<tr>"
             '<td class="mono">%s</td>'
             '<td class="mono">%s</td>'
             '<td class="mono">%s</td>'
-            '<td>%s</td></tr>'
+            '<td>%s%s</td></tr>'
             % (html.escape(str(row.get("label", ""))),
                html.escape(str(row.get("host", ""))),
                html.escape(str(row.get("elapsed_s", "n/a"))),
-               _queue_status_cell(st, row.get("rc"))))
+               _queue_status_cell(st, row.get("rc")), log_btn))
     if not drows:
         drows.append('<tr><td colspan="4"><p class="k-sub">'
                      'No completed builds yet</p></td></tr>')
@@ -702,6 +739,199 @@ def queue_snapshot(state: CockpitState) -> dict:
         return {"counts": {"queued": 0, "running": 0, "done": 0,
                            "failed": 0, "cancelled": 0},
                 "running": [], "queued": [], "recent": []}
+
+
+# Note [Job log viewer] (Lane 81): ``GET /api/queue/log?id=<job_id>``
+# serves captured builder logs. ``job_id`` is strictly validated
+# (``^[A-Za-z0-9._-]{1,80}$``: invalid/missing/unknown ids fail closed
+# with 400/404 and zero file leakage). The job is looked up across both
+# backends (server-owned ``remote_queue`` + ``BUILDQUEUE.md``); a local
+# tail cache (``builders/logs/<id>.log``) is served instantly for
+# finished jobs, while running/uncached jobs fall back to a bounded
+# ``tail -n 250`` SSH fetch that never crashes the request.
+_JOB_ID_RE = re.compile(r"^[A-Za-z0-9._-]{1,80}$")
+
+
+def lookup_queue_job(job_id: str, repo: Path) -> dict | None:
+    """Find one job across both queue backends (never raises).
+
+    Returns ``{id, label, host, status, rc, cmd, remote_log}`` or None.
+    """
+    jid = str(job_id or "")
+    if not jid:
+        return None
+    try:
+        try:
+            from scripts import remote_queue as _rq
+        except ImportError:
+            import remote_queue as _rq  # type: ignore[no-redef]
+        snap = _rq.snapshot()
+        for band in ("running", "queued", "recent"):
+            rows = snap.get(band, [])
+            if not isinstance(rows, list):
+                continue
+            for row in rows:
+                if isinstance(row, dict) and str(row.get("id")) == jid:
+                    return {
+                        "id": jid,
+                        "label": str(row.get("label", jid)),
+                        "host": row.get("host"),
+                        "status": str(row.get("status", "unknown")),
+                        "rc": row.get("rc"),
+                        "cmd": row.get("cmd"),
+                        "remote_log": row.get("remote_log"),
+                    }
+    except Exception:
+        pass
+    try:
+        try:
+            from scripts import buildqueue as _bq
+        except ImportError:
+            import buildqueue as _bq  # type: ignore[no-redef]
+        runtime_path = os.environ.get("JVM_GHC_BUILDQUEUE_RUNTIME",
+                                      _bq.DEFAULT_RUNTIME)
+        st = _bq.list_state(str(repo / "BUILDQUEUE.md"), runtime_path)
+        running = st.get("running", {})
+        if isinstance(running, dict) and jid in running:
+            info = running[jid] if isinstance(running[jid], dict) else {}
+            return {
+                "id": jid,
+                "label": str(info.get("label", jid)),
+                "host": info.get("host"),
+                "status": "running",
+                "rc": None,
+                "cmd": info.get("cmd"),
+                "remote_log": info.get("remote_log"),
+            }
+        for job in st.get("queued", []) or []:
+            if isinstance(job, dict) and str(job.get("id")) == jid:
+                cmd = job.get("cmd")
+                if not isinstance(cmd, str) and isinstance(
+                        job.get("preset"), str):
+                    cmd = "preset:" + str(job.get("preset"))
+                return {
+                    "id": jid,
+                    "label": str(job.get("title", jid)),
+                    "host": job.get("host"),
+                    "status": "queued",
+                    "rc": None,
+                    "cmd": cmd,
+                    "remote_log": None,
+                }
+        for job in st.get("completed", []) or []:
+            if isinstance(job, dict) and str(job.get("id")) == jid:
+                try:
+                    rc = int(str(job.get("rc", "0")))
+                except (TypeError, ValueError):
+                    rc = None
+                return {
+                    "id": jid,
+                    "label": str(job.get("title", jid)),
+                    "host": job.get("host"),
+                    "status": "done" if rc == 0 else "failed",
+                    "rc": rc,
+                    "cmd": job.get("cmd"),
+                    "remote_log": None,
+                }
+    except Exception:
+        pass
+    return None
+
+
+def builder_local_log_path(job_id: str) -> Path:
+    """Local cache path for a job log (env-overridable dir, never raises)."""
+    try:
+        try:
+            from scripts import buildqueue as _bq
+        except ImportError:
+            import buildqueue as _bq  # type: ignore[no-redef]
+        base = Path(_bq.builder_logs_dir())
+    except Exception:
+        base = Path("/tmp/jvm-ghc-events/builders/logs")
+    safe = re.sub(r"[^A-Za-z0-9._-]", "_", str(job_id))[:80] or "job"
+    return base / f"{safe}.log"
+
+
+def fetch_remote_log_tail(host: str, remote_log: str,
+                          lines: int = 250, timeout_s: int = 10) -> str | None:
+    """Bounded SSH ``tail`` of a remote builder log (never raises)."""
+    try:
+        script = str(REPO / "scripts" / "remote_ssh.sh")
+        proc = subprocess.run(
+            ["timeout", str(timeout_s), script, str(host),
+             f"tail -n {int(lines)} {shlex.quote(str(remote_log))}"
+             " 2>/dev/null || true"],
+            cwd=str(REPO), capture_output=True, text=True,
+            timeout=timeout_s + 20)
+        blob = proc.stdout or ""
+        if not blob.strip():
+            return None
+        return blob[-65536:]
+    except (OSError, subprocess.SubprocessError, ValueError):
+        return None
+
+
+def queue_log_response(job_id: str, repo: Path) -> tuple[int, dict]:
+    """Build the ``GET /api/queue/log`` status + payload (never raises)."""
+    raw = str(job_id or "")
+    if not raw or not _JOB_ID_RE.match(raw):
+        return (400, {"ok": False, "error": "invalid or missing job id"})
+    try:
+        found = lookup_queue_job(raw, repo)
+    except Exception:
+        found = None
+    if found is None:
+        return (404, {"ok": False, "error": f"unknown job id {raw!r}"})
+    host = found.get("host")
+    remote_log = found.get("remote_log")
+    status = str(found.get("status", "unknown"))
+    local_log = builder_local_log_path(raw)
+    try:
+        cached = local_log.read_text(
+            encoding="utf-8", errors="replace") if local_log.is_file() \
+            else None
+    except OSError:
+        cached = None
+    if cached is not None and status != "running":
+        return (200, {"ok": True, "id": raw,
+                      "label": found.get("label"),
+                      "host": host, "status": status, "rc": found.get("rc"),
+                      "cmd": found.get("cmd"),
+                      "remote_log": remote_log,
+                      "local_log": str(local_log),
+                      "log": cached[-65536:],
+                      "source": "local"})
+    if host and remote_log:
+        fetched = fetch_remote_log_tail(str(host), str(remote_log))
+        if fetched is not None:
+            return (200, {"ok": True, "id": raw,
+                          "label": found.get("label"),
+                          "host": host, "status": status,
+                          "rc": found.get("rc"),
+                          "cmd": found.get("cmd"),
+                          "remote_log": remote_log,
+                          "local_log": str(local_log),
+                          "log": fetched,
+                          "source": "remote"})
+        return (200, {"ok": False, "id": raw,
+                      "label": found.get("label"),
+                      "host": host, "status": status, "rc": found.get("rc"),
+                      "cmd": found.get("cmd"),
+                      "remote_log": remote_log,
+                      "local_log": str(local_log),
+                      "log": "", "available": False,
+                      "error": f"log not available yet on {host}: "
+                               f"{remote_log}",
+                      "source": "none"})
+    return (200, {"ok": False, "id": raw,
+                  "label": found.get("label"),
+                  "host": host, "status": status, "rc": found.get("rc"),
+                  "cmd": found.get("cmd"),
+                  "remote_log": remote_log,
+                  "local_log": str(local_log),
+                  "log": "", "available": False,
+                  "error": "no log captured for this job yet",
+                  "source": "none"})
 
 
 def live_payload(state: CockpitState) -> dict:
@@ -854,6 +1084,13 @@ class CockpitHandler(BaseHTTPRequestHandler):
             return
         if path == "/api/queue":
             self._send_json(queue_snapshot(self.state))
+            return
+        if path == "/api/queue/log":
+            query = dict(parse_qsl(urlsplit(self.path).query,
+                                   keep_blank_values=True))
+            code, payload = queue_log_response(
+                str(query.get("id", "")), self.state.repo)
+            self._send_json(payload, status=code)
             return
         if path == "/static/htmx.min.js":
             try:

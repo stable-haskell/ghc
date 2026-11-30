@@ -78,6 +78,47 @@ MAX_TIMEOUT_S = 14400
 KEEP_COMPLETED = 20
 # Coordinator tmux pane woken when a builder job finishes.
 WAKE_PANE = "%37"
+# Local dir caching finished-job log tails for instant cockpit viewing.
+BUILDER_LOGS_ENV = "JVM_GHC_BUILDER_LOGS"
+DEFAULT_BUILDER_LOGS_DIR = "/tmp/jvm-ghc-events/builders/logs"
+
+
+def builder_logs_dir() -> str:
+    """Local dir caching finished-job log tails (env-overridable)."""
+    return os.environ.get(BUILDER_LOGS_ENV, DEFAULT_BUILDER_LOGS_DIR)
+
+
+def cache_remote_log_tail(host: str, remote_log: str, job_id: str,
+                          lines: int = 400, timeout_s: int = 10,
+                          log_dir: str | None = None) -> str | None:
+    """Fetch a remote log tail and cache it locally (never raises).
+
+    Returns the local cache path on success, ``None`` when the fetch or
+    write fails. ``job_id`` is basename sanitized so a hostile id can
+    never escape *log_dir*.
+    """
+    import re as _re
+    safe_id = _re.sub(r"[^A-Za-z0-9._-]", "_", str(job_id))[:80] or "job"
+    dest_dir = log_dir or builder_logs_dir()
+    try:
+        os.makedirs(dest_dir, exist_ok=True)
+        dest = os.path.join(dest_dir, f"{safe_id}.log")
+        ssh_script = REPO / "scripts" / "remote_ssh.sh"
+        proc = subprocess.run(
+            ["timeout", str(timeout_s), str(ssh_script), host,
+             f"tail -n {int(lines)} {shlex.quote(remote_log)}"
+             " 2>/dev/null || true"],
+            cwd=str(REPO), capture_output=True, text=True,
+            timeout=timeout_s + 20)
+        blob = proc.stdout or ""
+        if not blob:
+            return None
+        tail = blob[-65536:]
+        with open(dest, "w", encoding="utf-8", errors="replace") as fh:
+            fh.write(tail if tail.endswith("\n") else tail + "\n")
+        return dest
+    except (OSError, subprocess.SubprocessError, ValueError):
+        return None
 
 
 def resolve_state_file(explicit: str | None = None) -> Path:
@@ -366,6 +407,8 @@ def snapshot(state_file: str | Path | None = None) -> dict:
             "host": job.get("assigned_host") or job.get("host_affinity"),
             "status": status, "rc": job.get("rc"),
             "elapsed_s": _elapsed_s(job, now),
+            "remote_log": job.get("remote_log"),
+            "cmd": job.get("cmd"),
         }
         if status == "queued":
             queued.append(row)
@@ -663,6 +706,14 @@ def cmd_supervise(args: argparse.Namespace) -> int:
         time.sleep(60)
     if rc is None:
         rc = 124  # supervisor deadline exceeded: fail closed as timeout
+    # Note [Local log caching on completion] (Lane 81): cache the last 400
+    # lines of the remote log locally BEFORE marking the job complete so
+    # the cockpit ``Log`` viewer serves history instantly with zero SSH.
+    # A failed fetch never blocks completion or the coordinator wake.
+    try:
+        cache_remote_log_tail(host, remote_log, job_id, lines=400)
+    except Exception:
+        pass
     try:
         subprocess.run(
             [sys.executable, str(REPO / "scripts" / "remote_queue.py"),

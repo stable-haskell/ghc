@@ -25,8 +25,11 @@ import fcntl
 import json
 import os
 import re
+import shlex
+import subprocess
 import sys
 import tempfile
+import time
 
 REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 DEFAULT_QUEUE = os.path.join(REPO, "BUILDQUEUE.md")
@@ -881,6 +884,7 @@ def pick_next_for_host(
     repo_root: str = REPO,
     persist: bool = True,
     now: datetime.datetime | None = None,
+    exclude_ids: set[str] | None = None,
 ) -> dict | None:
     """Pick the next job for *host* (explicit queue first, then standing rules).
 
@@ -896,12 +900,14 @@ def pick_next_for_host(
     for info in running.values():
         if isinstance(info, dict) and info.get("host") == host:
             return None  # host already busy
+    excluded = exclude_ids or set()
     eligible = [
         cb
         for cb in parsed["queued"]
         if not cb["done"]
         and cb["tags"].get("host") in (host, "any")
         and cb["tags"].get("id")
+        and str(cb["tags"].get("id")) not in excluded
     ]
     if eligible:
         eligible.sort(
@@ -1002,6 +1008,413 @@ def auto_refill(
 
 
 # ---------------------------------------------------------------------------
+# Idle-host dispatch onto ## Queued (Lane 81)
+# ---------------------------------------------------------------------------
+#
+# Note [BUILDQUEUE idle dispatch]: ``probe_remotes()`` in
+# ``scripts/cockpit_server.py`` calls ``auto_refill()`` (which only
+# synthesizes standing rules into ``## Queued``) and then
+# ``dispatch_idle_hosts()`` here, which actually claims ``## Queued``
+# entries onto idle Macs via ``remote_ssh.sh --bg`` plus a detached
+# ``_supervise`` waiter — mirroring the ``remote_queue.py`` launch /
+# supervise pattern (See Note [Dispatch launch] there). Ephemeral
+# ``running`` claims live in ``buildqueue-runtime.json`` (never Git);
+# ``complete()`` moves the entry to ``## Completed (Recent)``.
+# Coordinator wake uses the same ``builders`` queue / ``%37`` pane.
+
+BUILD_LOG_DIR_ENV = "JVM_GHC_BUILDER_LOGS"
+DEFAULT_BUILD_LOG_DIR = "/tmp/jvm-ghc-events/builders/logs"
+REMOTE_BUILDERS_DIR = "/tmp/jvm-ghc-events/builders"
+WAKE_PANE = "%37"
+_DARWIN1_LOAD_GUARD = 6.0
+
+
+def builder_logs_dir() -> str:
+    """Local dir caching finished-job log tails (env-overridable)."""
+    return os.environ.get(BUILD_LOG_DIR_ENV, DEFAULT_BUILD_LOG_DIR)
+
+
+def resolve_job_cmd(job: dict) -> str | None:
+    """Shell command for a queued job (``[cmd:...]`` or ``[preset:...]``)."""
+    if not isinstance(job, dict):
+        return None
+    cmd = job.get("cmd")
+    if isinstance(cmd, str) and cmd.strip():
+        return cmd
+    preset = job.get("preset")
+    if isinstance(preset, str) and preset in PRESETS:
+        return PRESETS[preset]
+    return None
+
+
+def _wrap_bq_cmd(job_id: str, cmd: str, timeout_s: int,
+                 remote_log: str) -> str:
+    """Remote shell: resolve timeout, append ``REMOTE_QUEUE_DONE`` trailer."""
+    inner = shlex.quote(cmd)
+    return (
+        f"mkdir -p {shlex.quote(os.path.dirname(remote_log) or '.')}; "
+        f"_TO=$(command -v timeout || ls /opt/homebrew/bin/timeout "
+        f"/nix/store/*coreutils*/bin/timeout 2>/dev/null | head -n1); "
+        f'if [ -n "$_TO" ]; then "$_TO" {timeout_s}s bash -lc {inner}; '
+        f"else python3 -c \"import subprocess,sys\ntry:\n "
+        f"sys.exit(subprocess.call(['bash','-lc',sys.argv[1]],"
+        f"timeout=int(sys.argv[2])))\n"
+        f'except subprocess.TimeoutExpired:\n sys.exit(124)" '
+        f"{inner} {timeout_s}; fi; "
+        f"rc=$?; echo REMOTE_QUEUE_DONE id={shlex.quote(job_id)} "
+        f"rc=$rc >>{shlex.quote(remote_log)}; exit $rc"
+    )
+
+
+def cache_remote_log_tail(host: str, remote_log: str, job_id: str,
+                          lines: int = 400, timeout_s: int = 10,
+                          log_dir: str | None = None) -> str | None:
+    """Fetch a remote log tail and cache it locally (never raises).
+
+    Returns the local cache path on success, ``None`` when the fetch or
+    write fails (SSH down, unknown host, ...). ``job_id`` is basename
+    sanitized so a hostile id can never escape *log_dir*.
+    """
+    safe_id = re.sub(r"[^A-Za-z0-9._-]", "_", str(job_id))[:80] or "job"
+    dest_dir = log_dir or builder_logs_dir()
+    try:
+        os.makedirs(dest_dir, exist_ok=True)
+        dest = os.path.join(dest_dir, f"{safe_id}.log")
+        ssh = os.path.join(REPO, "scripts", "remote_ssh.sh")
+        proc = subprocess.run(
+            ["timeout", str(timeout_s), ssh, host,
+             f"tail -n {int(lines)} {shlex.quote(remote_log)}"
+             " 2>/dev/null || true"],
+            capture_output=True, text=True, timeout=timeout_s + 20)
+        blob = proc.stdout or ""
+        if not blob:
+            return None
+        tail = blob[-65536:]
+        with open(dest, "w", encoding="utf-8", errors="replace") as fh:
+            fh.write(tail if tail.endswith("\n") else tail + "\n")
+        return dest
+    except (OSError, subprocess.SubprocessError, ValueError):
+        return None
+
+
+def claim(job_id: str, host: str,
+          queue_path: str = DEFAULT_QUEUE,
+          runtime_path: str = DEFAULT_RUNTIME,
+          remote_log: str | None = None,
+          repo_root: str = REPO) -> dict:
+    """Claim a ``## Queued`` job as running on *host* (fail-closed).
+
+    Records an ephemeral entry in the runtime file (never Git) and
+    returns the claimed job dict (with ``host``, ``remote_log``,
+    ``started_at``, resolved ``cmd``). Raises :exc:`QueueError` when the
+    job is unknown, the host is unknown/busy, affinity mismatches, or no
+    runnable command resolves.
+    """
+    del repo_root  # reserved for future per-host repo-root validation
+    if host not in BUILD_HOSTS:
+        raise QueueError(f"unknown build host [{host}]")
+    parsed = parse_queue_file(queue_path)
+    match = [cb for cb in parsed["queued"]
+             if cb["tags"].get("id") == job_id]
+    if not match:
+        raise QueueError(f"no queued job [{job_id}]")
+    job = _job_from_checkbox(match[0])
+    affinity = job.get("host", "any")
+    if affinity not in (host, "any"):
+        raise QueueError(f"job [{job_id}] pinned to [{affinity}], "
+                         f"not [{host}]")
+    cmd = resolve_job_cmd(job)
+    if not cmd:
+        raise QueueError(f"job [{job_id}] has no runnable [cmd]/[preset]")
+    try:
+        timeout_s = int(job.get("timeout_s") or 3600)
+    except (TypeError, ValueError):
+        timeout_s = 3600
+    rt = load_runtime(runtime_path)
+    running = rt.get("running", {})
+    if not isinstance(running, dict):
+        running = {}
+    for info in running.values():
+        if isinstance(info, dict) and info.get("host") == host:
+            raise QueueError(f"host [{host}] already runs "
+                             f"[{info.get('id', '?')}]")
+    if job_id in running:
+        raise QueueError(f"job [{job_id}] already claimed")
+    log_path = remote_log or f"{REMOTE_BUILDERS_DIR}/{job_id}.log"
+    running[job_id] = {
+        "id": job_id,
+        "host": host,
+        "remote_log": log_path,
+        "label": job.get("title", job_id),
+        "priority": job.get("priority", "P1"),
+        "timeout_s": timeout_s,
+        "started_at": time.time(),
+        "cmd": cmd,
+    }
+    if isinstance(job.get("rule"), str):
+        running[job_id]["rule"] = job["rule"]
+    rt["running"] = running
+    save_runtime(rt, runtime_path)
+    return {**job, "host": host, "remote_log": log_path, "cmd": cmd,
+            "started_at": running[job_id]["started_at"]}
+
+
+def _remote_queue_busy_hosts() -> set[str]:
+    """Hosts with a ``running`` job in ``remote-queue.json`` (never raises)."""
+    try:
+        try:
+            from scripts import remote_queue as _rq
+        except ImportError:
+            import remote_queue as _rq  # type: ignore[no-redef]
+        snap = _rq.snapshot()
+    except Exception:
+        return set()
+    busy: set[str] = set()
+    try:
+        for row in snap.get("running", []) or []:
+            if isinstance(row, dict) and row.get("host"):
+                busy.add(str(row["host"]))
+    except Exception:
+        pass
+    return busy
+
+
+def _launch_bq_job(job: dict, host: str, remote_log: str,
+                   queue_path: str, runtime_path: str,
+                   repo_dir: str) -> bool:
+    """Launch one claimed job detached + spawn its supervisor (bool ok)."""
+    ssh = os.path.join(repo_dir, "scripts", "remote_ssh.sh")
+    try:
+        timeout_s = int(job.get("timeout_s") or 3600)
+    except (TypeError, ValueError):
+        timeout_s = 3600
+    wrapped = _wrap_bq_cmd(str(job.get("id")), str(job.get("cmd") or ""),
+                           timeout_s, remote_log)
+    try:
+        proc = subprocess.run(
+            [ssh, "--bg", remote_log, host, wrapped],
+            cwd=repo_dir, capture_output=True, text=True, timeout=120)
+    except (OSError, subprocess.TimeoutExpired):
+        return False
+    if proc.returncode != 0:
+        return False
+    try:
+        subprocess.Popen(
+            [sys.executable, os.path.join(repo_dir, "scripts",
+                                          "buildqueue.py"),
+             "--queue-file", queue_path, "--runtime-file", runtime_path,
+             "_supervise", "--id", str(job.get("id")),
+             "--host", host, "--remote-log", remote_log,
+             "--timeout", str(timeout_s)],
+            cwd=repo_dir, stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL, stdin=subprocess.DEVNULL,
+            start_new_session=True)
+    except OSError:
+        pass
+    return True
+
+
+def dispatch_idle_hosts(remotes_hosts: list[dict] | None,
+                        queue_file: str = DEFAULT_QUEUE,
+                        runtime_file: str = DEFAULT_RUNTIME,
+                        repo_dir: str = REPO,
+                        dry_run: bool = False,
+                        launcher=None) -> list[dict]:
+    """Claim ``## Queued`` jobs onto idle hosts (never raises).
+
+    Skips any host already running a job (``remote-queue.json`` or the
+    buildqueue runtime file) and skips ``aarch64-darwin-1.lan`` while hot
+    (loadavg >= 6.0, reusing the ``pick_next_for_host`` guard). Returns
+    the planned/final assignments ``[{id, host, dry_run}]``. Under
+    ``dry_run`` no state changes and no SSH is attempted.
+    """
+    try:
+        entries = [h for h in (remotes_hosts or []) if isinstance(h, dict)]
+    except Exception:
+        return []
+    if not entries:
+        return []
+    try:
+        rt_running = load_runtime(runtime_file).get("running", {})
+    except Exception:
+        rt_running = {}
+    if not isinstance(rt_running, dict):
+        rt_running = {}
+    busy: set[str] = set(_remote_queue_busy_hosts())
+    for info in rt_running.values():
+        if isinstance(info, dict) and info.get("host"):
+            busy.add(str(info["host"]))
+    try:
+        local_load: float | None = os.getloadavg()[0]
+    except (OSError, AttributeError):
+        local_load = None
+    launch = launcher or (lambda job, host, rlog, qf, rf, rd:
+                          _launch_bq_job(job, host, rlog, qf, rf, rd))
+    assignments: list[dict] = []
+    claimed_ids: set[str] = set(rt_running.keys())
+    for entry in entries:
+        host = entry.get("host")
+        if host not in BUILD_HOSTS or entry.get("state") != "idle":
+            continue
+        if host in busy:
+            continue  # never double-book an already-assigned host
+        raw_load = entry.get("loadavg")
+        try:
+            lavg = (float(raw_load) if raw_load is not None
+                    else local_load)
+        except (TypeError, ValueError):
+            lavg = local_load
+        if (host == "aarch64-darwin-1.lan" and lavg is not None
+                and lavg >= _DARWIN1_LOAD_GUARD):
+            continue  # respect the VM host load guard
+        try:
+            pick = pick_next_for_host(
+                host, loadavg=lavg, queue_path=queue_file,
+                runtime_path=runtime_file, repo_root=repo_dir,
+                persist=False, exclude_ids=claimed_ids)
+        except QueueError:
+            continue
+        if pick is None:
+            continue
+        jid = str(pick.get("id") or "")
+        if not jid or jid in claimed_ids:
+            continue
+        cmd = resolve_job_cmd(pick)
+        if not cmd:
+            continue
+        remote_log = f"{REMOTE_BUILDERS_DIR}/{jid}.log"
+        if dry_run:
+            assignments.append({"id": jid, "host": host,
+                                "dry_run": True})
+            claimed_ids.add(jid)
+            busy.add(host)
+            continue
+        try:
+            claimed = claim(jid, host, queue_file, runtime_file,
+                            remote_log=remote_log)
+        except QueueError:
+            continue
+        claimed_ids.add(jid)
+        busy.add(host)
+        try:
+            ok = bool(launch(claimed, host, remote_log, queue_file,
+                             runtime_file, repo_dir))
+        except Exception:
+            ok = False
+        if not ok:
+            try:
+                rt = load_runtime(runtime_file)
+                if isinstance(rt.get("running"), dict):
+                    rt["running"].pop(jid, None)
+                    save_runtime(rt, runtime_file)
+            except Exception:
+                pass
+            busy.discard(host)
+            continue
+        assignments.append({"id": jid, "host": host, "dry_run": False})
+    return assignments
+
+
+def _parse_done_rc(tail: str, job_id: str) -> int | None:
+    """Parse the ``REMOTE_QUEUE_DONE`` trailer rc for *job_id* (None if absent)."""
+    for line in tail.splitlines():
+        if "REMOTE_QUEUE_DONE" in line and f"id={job_id}" in line:
+            frag = line.split(f"id={job_id}", 1)[1]
+            for tok in frag.replace("=", " ").split():
+                if tok.lstrip("-").isdigit():
+                    try:
+                        return int(tok)
+                    except ValueError:
+                        continue
+    return None
+
+
+def supervise_job(job_id: str, host: str, remote_log: str,
+                  queue_path: str = DEFAULT_QUEUE,
+                  runtime_path: str = DEFAULT_RUNTIME,
+                  timeout_s: float = 3600.0,
+                  repo_dir: str = REPO) -> int:
+    """Detached waiter: poll the remote log, cache it, complete, wake."""
+    try:
+        timeout_f = float(timeout_s)
+    except (TypeError, ValueError):
+        timeout_f = 3600.0
+    deadline = time.time() + max(60.0, timeout_f + 600.0)
+    ssh = os.path.join(repo_dir, "scripts", "remote_ssh.sh")
+    started_at: float | None = None
+    label = job_id
+    try:
+        info = load_runtime(runtime_path).get("running", {}).get(job_id)
+        if isinstance(info, dict):
+            started_at = info.get("started_at")
+            label = str(info.get("label", job_id))
+    except Exception:
+        pass
+    rc: int | None = None
+    while time.time() < deadline:
+        try:
+            proc = subprocess.run(
+                ["timeout", "60", ssh, host,
+                 f"tail -c 2000 {shlex.quote(remote_log)}"
+                 " 2>/dev/null || true"],
+                cwd=repo_dir, capture_output=True, text=True, timeout=90)
+            tail = proc.stdout or ""
+        except (OSError, subprocess.TimeoutExpired):
+            tail = ""
+        rc = _parse_done_rc(tail, job_id)
+        if rc is not None:
+            break
+        time.sleep(60)
+    if rc is None:
+        rc = 124  # supervisor deadline exceeded: fail closed as timeout
+    cache_remote_log_tail(host, remote_log, job_id, lines=400)
+    dur_s = max(0, int(time.time() - started_at)) if started_at else 0
+    try:
+        complete(job_id, host, rc, f"{dur_s}s", None,
+                 queue_path, runtime_path)
+    except QueueError:
+        pass
+    try:
+        subprocess.run(
+            [sys.executable, os.path.join(repo_dir, "scripts",
+                                          "wake_coordinator.py"),
+             "emit", "--queue", "builders", "--slot", host,
+             "--rc", str(rc), "--job", label, "--pane", WAKE_PANE],
+            cwd=repo_dir, capture_output=True, text=True, timeout=60)
+    except (OSError, subprocess.TimeoutExpired):
+        pass
+    return 0
+
+
+def _cmd_supervise(args: argparse.Namespace) -> int:
+    queue_path = args.queue_file or os.environ.get(
+        "JVM_GHC_BUILDQUEUE_FILE", DEFAULT_QUEUE)
+    runtime_path = args.runtime_file or DEFAULT_RUNTIME
+    return supervise_job(str(args.id), str(args.host),
+                         str(args.remote_log), queue_path, runtime_path,
+                         args.timeout, REPO)
+
+
+def cmd_dispatch_idle(args: argparse.Namespace) -> int:
+    """Feed idle hosts from ``## Queued`` once (or plan with ``--dry-run``)."""
+    queue_path = args.queue_file or os.environ.get(
+        "JVM_GHC_BUILDQUEUE_FILE", DEFAULT_QUEUE)
+    runtime_path = args.runtime_file or DEFAULT_RUNTIME
+    try:
+        with open(args.remotes_json, "r", encoding="utf-8") as fh:
+            data = json.load(fh)
+        hosts = data.get("hosts", []) if isinstance(data, dict) else []
+    except (OSError, ValueError) as exc:
+        print(f"ERROR: cannot read remotes JSON: {exc}", file=sys.stderr)
+        return 2
+    assignments = dispatch_idle_hosts(hosts, queue_path, runtime_path,
+                                      REPO, dry_run=args.dry_run)
+    print(json.dumps({"assignments": assignments,
+                      "dry_run": bool(args.dry_run)}, sort_keys=True))
+    return 0
+
+
+# ---------------------------------------------------------------------------
 # CLI
 # ---------------------------------------------------------------------------
 
@@ -1055,6 +1468,21 @@ def build_parser() -> argparse.ArgumentParser:
 
     p = sub.add_parser("validate", help="fail-closed validation of BUILDQUEUE.md")
     _add_common(p)
+
+    p = sub.add_parser("dispatch-idle", help="claim Queued jobs onto idle hosts")
+    p.add_argument("--remotes-json", required=True)
+    p.add_argument("--dry-run", action="store_true")
+    _add_common(p)
+    p.set_defaults(func=cmd_dispatch_idle)
+
+    sup = sub.add_parser("_supervise",
+                         help="detached remote-log wait (internal)")
+    sup.add_argument("--id", required=True)
+    sup.add_argument("--host", required=True)
+    sup.add_argument("--remote-log", required=True)
+    sup.add_argument("--timeout", default=3600)
+    _add_common(sup)
+    sup.set_defaults(func=_cmd_supervise)
     return ap
 
 
@@ -1123,6 +1551,10 @@ def main(argv: list[str] | None = None) -> int:
                     print(f"ERROR: {err}", file=sys.stderr)
                 return 1
             print(f"OK: {queue_path}")
+        elif args.cmd == "dispatch-idle":
+            return cmd_dispatch_idle(args)
+        elif args.cmd == "_supervise":
+            return _cmd_supervise(args)
         return 0
     except QueueError as exc:
         print(f"ERROR: {exc}", file=sys.stderr)
