@@ -1,6 +1,6 @@
 # GHC-JVM Project Dashboard
 
-HEAD `46ed6eed0` - master - Generated 2026-11-30 02:13 UTC.
+HEAD `0f1ad3c87` - master - Generated 2026-11-30 02:27 UTC.
 
 Sibling views: `perf-dashboard.html`, `estimation-dashboard.html`, `testsuite-pixel-normal.html`, `PERF-DASHBOARD.md`, `FLAG-SPRAWL-AUDIT.md`.
 
@@ -10,11 +10,11 @@ Sibling views: `perf-dashboard.html`, `estimation-dashboard.html`, `testsuite-pi
 - Upstream testsuite: 5,729/7,776 stock-passing (73.7%) on normal (-O0)
 - Ecosystem readiness: 0/71 pkgs PASS, 9/9 apps PASS (flagship 10/10 probes pass; stackage 408 cells PENDING)
 - TODO: 147 / 185 (79.5% [x]); flags: 126 permanent, 260 slated for retirement
-- Fleet: 117 commits / 24h; 30 worktrees tracked
+- Fleet: 125 commits / 24h; 30 worktrees tracked
 
 ## Commit Velocity (Hourly)
 
-Last 24h: 117 commits; 7d: 1079; 14d: 1435; 28d: 2009; 56d: 5529; Since 2026-08-20: 8,064 commits; peak 203/hr at 2026-09-21T20.
+Last 24h: 125 commits; 7d: 1088; 14d: 1444; 28d: 2018; 56d: 5538; Since 2026-08-20: 8,073 commits; peak 203/hr at 2026-09-21T20.
 
 
 ## Tracks (Engine % | Prod ghc and Corpus %)
@@ -114,6 +114,15 @@ Capacity and priority: P0 unblockers: 0 slices (0 IN_FLIGHT, 0 READY_PARALLEL); 
 
 ## Recent master Landings
 
+- `0f1ad3c87` 2026-11-30 11:18 [CONSOLIDATION] compiler-rss: memoize envelope joins, strict folds, fail-closed caps + triad
+- `432315ebb` 2026-11-30 11:17 [PERF] perf-dashboard: anchor slanted NoFib x-axis labels at end with -32deg rotation so they never collide with bar baselines
+- `fec1278bc` 2026-11-30 11:11 [GEN] tests: INV-FFI-004/INV-TEST-005 static crypto flake triad + PINNED drift fix
+- `471897401` 2026-11-30 11:11 [PERF] bench: strengthen INV-TEST-004 mechanical provenance refusal
+- `f8d45170e` 2026-11-30 11:08 [GEN] tests: add INV-COMP-006 zero-Python shipped toolchain guard triad
+- `4d8eaaebf` 2026-11-30 11:10 [GEN] Delete-Hadrian prep & patch-surface audit with INV-QUAL-007 triad
+- `1a36577cb` 2026-11-30 11:09 [CAS/IR] Harden .pkg-cas binary reader bounds, i32 codec, and corrupt-input refusal
+- `60697291f` 2026-11-30 11:09 [GEN] pureth: fail-closed purity gate and deterministic splice-cache hardening
+- `73dac0d15` 2026-11-30 11:15 [GEN] dashboard: fix unclosed .quota-win div nesting, show real quota error/timeout reason, bump CodexBarCLI timeout to 25s
 - `46ed6eed0` 2026-11-30 11:07 [GEN] ghcd: bound Content-Length framing and close parseDecimal overflow
 - `3c6339337` 2026-11-30 10:41 [PERF] fix(rts,wave6): genuine deep indirection chains; flooring small-direct lane
 - `57bf293a6` 2026-11-30 11:08 [PERF] perf-dashboard: weight marker & segment opacity by coverage N/M + re-render Lane 82/84 project dashboard
@@ -141,15 +150,6 @@ Capacity and priority: P0 unblockers: 0 slices (0 IN_FLIGHT, 0 READY_PARALLEL); 
 - `2c1db9cfa` 2026-11-30 09:09 [PERF] reports(w44): full Tier 1-4 warm/cold + NoFib fast (112/118) + Temurin/Graal norm (110/118)
 - `8450ed3fe` 2026-11-30 08:28 [PERF] rem-p2-perf-sub2x: cache flat-PAP descriptors per FUNCTION Info
 - `979334957` 2026-11-30 08:30 [GEN] docs(todo): add Conservative / Minimal Compiler Memory Use & Strict RSS Budgets item [milestone:alpha.1]
-- `1770cd430` 2026-11-30 07:21 [CAS/IR] module-envelope: general nested-case dispatch with multi-save resumes + triad
-- `27520121d` 2026-11-30 07:23 [PIXEL] testsuite-closure: unlink versioned-filename module-level boot duplicates + triad
-- `0694d1b90` 2026-11-30 07:28 [RTS] rts: capture ProgramArgv on the direct --io program boundary
-- `29592376e` 2026-11-30 07:56 [PERF] reports(w44): ingest Post-Wave 44 warm suite35 (1.32x) + NoFib norm (110/118, 9.85x) + stock-normal pixel (8624 pass)
-- `1c38aedc5` 2026-11-30 04:19 [GEN] mb-dotnet-tier12: .NET 10 primop/worker lowerings, closure capture fixes + triad
-- `beb278629` 2026-11-30 04:54 [GEN] flagship-real-builds: deterministic suite digests + built-bindir PATH
-- `15cb600ca` 2026-11-30 04:27 [GEN] qual-consolidation: keep dashboard chrome and JS under compactness budgets + triad
-- `6c98c2a92` 2026-11-30 04:20 [GEN] Batch 82 Slot 5D (ncg-aarch64): general peephole selection + Slice 11 triad
-- `7161bf38b` 2026-11-30 04:08 [PERF] nofib: close settings-baked unlit gap with -pgmL companion
 
 ## Dependency Graph
 
@@ -224,12 +224,12 @@ flowchart LR
 
 ## Estimated Timeline (Gantt)
 
-Est. makespan: 3.4h (done ~2026-11-30 05:34 UTC); total work: 9.3h; effective parallelism: 2.8x; model: 6 Local L/M, 1 Build Lock, 2 Remote -j8.
+Est. makespan: 3.4h (done ~2026-11-30 05:48 UTC); total work: 9.3h; effective parallelism: 2.8x; model: 6 Local L/M, 1 Build Lock, 2 Remote -j8.
 
 Estimate calibration: 0.70x median actual/est over 217 samples (MAE 21.2m); calibrated ETA ~2.3h.
 
 - toolchain-liblink-alpha1/alpha1-stable-ghc-ng-cutover: +0h00m -> +0h37m on BuildLock-1 [P1 H 37m (raw 60m · H 0.62x)]
-- mstg-multibackend/mb-dotnet: -1h06m -> +0h05m on Local-1 [P1 M 20m (raw 30m · M 0.67x)]
+- mstg-multibackend/mb-dotnet: -1h20m -> +0h05m on Local-1 [P1 M 20m (raw 30m · M 0.67x)]
 - testsuite-pixel/pixel-triage: +0h00m -> +0h20m on Local-2 [P1 M 20m (raw 30m · M 0.67x)]
 - closed-loop-remediation/rem-p2-perf-sub2x: +0h00m -> +0h27m on Local-3 [P2 M 27m (raw 40m · M 0.67x)]
 - closed-loop-remediation/rem-p3-pixel-clusters: +0h00m -> +0h23m on Local-4 [P2 M 23m (raw 35m · M 0.67x)]
@@ -247,6 +247,15 @@ Estimate calibration: 0.70x median actual/est over 217 samples (MAE 21.2m); cali
 
 ## Recent master Landings
 
+- `0f1ad3c87` 2026-11-30 11:18 [CONSOLIDATION] compiler-rss: memoize envelope joins, strict folds, fail-closed caps + triad
+- `432315ebb` 2026-11-30 11:17 [PERF] perf-dashboard: anchor slanted NoFib x-axis labels at end with -32deg rotation so they never collide with bar baselines
+- `fec1278bc` 2026-11-30 11:11 [GEN] tests: INV-FFI-004/INV-TEST-005 static crypto flake triad + PINNED drift fix
+- `471897401` 2026-11-30 11:11 [PERF] bench: strengthen INV-TEST-004 mechanical provenance refusal
+- `f8d45170e` 2026-11-30 11:08 [GEN] tests: add INV-COMP-006 zero-Python shipped toolchain guard triad
+- `4d8eaaebf` 2026-11-30 11:10 [GEN] Delete-Hadrian prep & patch-surface audit with INV-QUAL-007 triad
+- `1a36577cb` 2026-11-30 11:09 [CAS/IR] Harden .pkg-cas binary reader bounds, i32 codec, and corrupt-input refusal
+- `60697291f` 2026-11-30 11:09 [GEN] pureth: fail-closed purity gate and deterministic splice-cache hardening
+- `73dac0d15` 2026-11-30 11:15 [GEN] dashboard: fix unclosed .quota-win div nesting, show real quota error/timeout reason, bump CodexBarCLI timeout to 25s
 - `46ed6eed0` 2026-11-30 11:07 [GEN] ghcd: bound Content-Length framing and close parseDecimal overflow
 - `3c6339337` 2026-11-30 10:41 [PERF] fix(rts,wave6): genuine deep indirection chains; flooring small-direct lane
 - `57bf293a6` 2026-11-30 11:08 [PERF] perf-dashboard: weight marker & segment opacity by coverage N/M + re-render Lane 82/84 project dashboard
@@ -274,26 +283,16 @@ Estimate calibration: 0.70x median actual/est over 217 samples (MAE 21.2m); cali
 - `2c1db9cfa` 2026-11-30 09:09 [PERF] reports(w44): full Tier 1-4 warm/cold + NoFib fast (112/118) + Temurin/Graal norm (110/118)
 - `8450ed3fe` 2026-11-30 08:28 [PERF] rem-p2-perf-sub2x: cache flat-PAP descriptors per FUNCTION Info
 - `979334957` 2026-11-30 08:30 [GEN] docs(todo): add Conservative / Minimal Compiler Memory Use & Strict RSS Budgets item [milestone:alpha.1]
-- `1770cd430` 2026-11-30 07:21 [CAS/IR] module-envelope: general nested-case dispatch with multi-save resumes + triad
-- `27520121d` 2026-11-30 07:23 [PIXEL] testsuite-closure: unlink versioned-filename module-level boot duplicates + triad
-- `0694d1b90` 2026-11-30 07:28 [RTS] rts: capture ProgramArgv on the direct --io program boundary
-- `29592376e` 2026-11-30 07:56 [PERF] reports(w44): ingest Post-Wave 44 warm suite35 (1.32x) + NoFib norm (110/118, 9.85x) + stock-normal pixel (8624 pass)
-- `1c38aedc5` 2026-11-30 04:19 [GEN] mb-dotnet-tier12: .NET 10 primop/worker lowerings, closure capture fixes + triad
-- `beb278629` 2026-11-30 04:54 [GEN] flagship-real-builds: deterministic suite digests + built-bindir PATH
-- `15cb600ca` 2026-11-30 04:27 [GEN] qual-consolidation: keep dashboard chrome and JS under compactness budgets + triad
-- `6c98c2a92` 2026-11-30 04:20 [GEN] Batch 82 Slot 5D (ncg-aarch64): general peephole selection + Slice 11 triad
-- `7161bf38b` 2026-11-30 04:08 [PERF] nofib: close settings-baked unlit gap with -pgmL companion
 
 ## Remote Hosts
 
 - aarch64-darwin-1.lan: idle - reachable, queue idle
-- aarch64-darwin-3.lan: active - scripts/run_nofib.py --speed norm --ghc /nix/store/yvg3dxx4hl7dn6r0m4vxzvgdw80zngyi-ghc-jvm-native-oracle-9.14/bin/ghc -
+- aarch64-darwin-3.lan: idle - reachable, queue idle
 - aarch64-darwin-4.lan: active - scripts/run_native_vs_jvm_bench.py --tier 1,2 --mode cold --opt O1 --jvm both --compiler all --native-ghc /nix/store/yvg
 - aarch64-darwin-5.lan: idle - reachable, queue idle
 
 ## Remote Build Queue
 
-Running 2, queued 0, done 8, failed 12, cancelled 0.
-- job-0058: [P0] d3-w90e-nofib-norm-118-srcdeps on aarch64-darwin-3.lan: running
+Running 1, queued 0, done 7, failed 13, cancelled 0.
 - job-0063: [P0] d4-w90h-suite35-cold-tier12-post-w34z on aarch64-darwin-4.lan: running
 

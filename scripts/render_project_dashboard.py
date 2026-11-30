@@ -3363,7 +3363,7 @@ def _gantt_bars_svg(items: list[dict], rows: list[tuple[str, str]],
             'style="transform-box: fill-box; transform-origin: left center; '
             'transform: scale(var(--gantt-inv-x, 1), 1) rotate(-28deg); '
             'pointer-events:none">'
-            f"// {_esc(gap_label)} idle //</text></g>")
+            f"{_esc(gap_label)} idle</text></g>")
     for r, (rid, label) in enumerate(rows):
         band_top, band_h, _n_sub = bands[rid]
         # Pinned pane: alternating band background plus the row title and

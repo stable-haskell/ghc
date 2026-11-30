@@ -814,8 +814,12 @@ def live_client_js() -> str:
         'if(qb)qb.addEventListener("click",function(){'
         'try{fetch("/api/quotas?refresh=1").then(function(x){return x.json()})'
         '.then(function(j){patchQuotas(j)})}catch(e){}})}catch(e){}'
+        'var myPage=(location.pathname.split("/").pop()||"project-dashboard.html");'
+        'var myMtime=null;'
         'try{fetch("/api/live").then(function(x){return x.json()})'
-        '.then(function(j){if(j&&j.head)show(j.head);patchLive(j)})'
+        '.then(function(j){if(j&&j.head)show(j.head);'
+        'if(j&&j.mtimes&&j.mtimes[myPage]!=null)myMtime=j.mtimes[myPage];'
+        'patchLive(j)})'
         '.catch(function(){offline()})}catch(e){offline()}'
         'try{var s=new EventSource("/events");'
         "s.onmessage=function(ev){var m=null;"
@@ -823,6 +827,7 @@ def live_client_js() -> str:
         "if(m&&m.head)show(m.head);"
         "patchLive(m);"
         "if(m&&m.reload){"
+        "if(m.mtimes&&myMtime!==null&&m.mtimes[myPage]!=null&&m.mtimes[myPage]===myMtime){return}"
         "if(Date.now()<(window.__cockpitMuteReloadUntil||0)){return}"
         "if(isBusy()){window.__cockpitPendingReload=true;"
         'try{if(r){r.classList.add("has-update");'

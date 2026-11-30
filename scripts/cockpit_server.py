@@ -1107,6 +1107,15 @@ def _master_ref_mtime(repo: Path) -> float | None:
     return None
 
 
+_SELF_GENERATED_REPORT_JSONS = frozenset({
+    "project-live-remotes.json",
+    "project-dashboard.json",
+    "estimation-dashboard.json",
+    "flagship-dashboard.json",
+    "stackage-dashboard.json",
+})
+
+
 def _receipt_mtimes(repo: Path) -> dict[str, float | None]:
     stamps: dict[str, float | None] = {}
     try:
@@ -1114,6 +1123,8 @@ def _receipt_mtimes(repo: Path) -> dict[str, float | None]:
     except OSError:
         return stamps
     for path in paths:
+        if path.name in _SELF_GENERATED_REPORT_JSONS:
+            continue
         try:
             stamps[path.name] = path.stat().st_mtime
         except OSError:

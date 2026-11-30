@@ -4054,8 +4054,18 @@ def _unified_row_label_html(catalog, run, prev_run, stock_row):
     passed, delta, parity_pct, parity_denom = unified_row_stat(
         catalog, run, prev_run, stock_row)
     total = len(catalog.get("tests", []))
-    pct = (100.0 * passed / total) if total else 0.0
-    bits = ["PASS %d (%.1f%%)" % (passed, pct)]
+    tally, _rec = _canonical_summary_tally(run)
+    executed = (tally["passed"] + tally["xpass"] + tally["xfail"]
+                + tally["fail"] + tally["compile_fail"]
+                + tally["timeouts"] + tally["blocked"])
+    exec_pct = (100.0 * passed / executed) if executed else 0.0
+    all_pct = (100.0 * passed / total) if total else 0.0
+    if executed and executed < total:
+        metrics_txt = "PASS %d (%.1f%% run · %.1f%% all)" % (
+            passed, exec_pct, all_pct)
+    else:
+        metrics_txt = "PASS %d (%.1f%%)" % (passed, all_pct)
+    bits = [metrics_txt]
     if parity_pct is not None:
         bits.append("%.1f%% of stock" % parity_pct)
     if delta is not None:
@@ -4079,7 +4089,7 @@ def _unified_row_label_html(catalog, run, prev_run, stock_row):
         "data-way=\"%s\" data-run=\"%s\" title=\"%s\">"
         "<span class=\"utarget ut-%s\">%s</span> "
         "<span class=\"uhash\">%s</span> "
-        "<span class=\"umetrics\">PASS %d (%.1f%%)</span> "
+        "<span class=\"umetrics\">%s</span> "
         "<span class=\"udelta%s\">%s</span> "
         "<span class=\"uparity\">%s</span>"
         "<span class=\"usummary\" hidden>%s</span>"
@@ -4094,7 +4104,7 @@ def _unified_row_label_html(catalog, run, prev_run, stock_row):
            html.escape(pill_cls, quote=True),
            html.escape(pill_text),
            html.escape(_short_hash(run.get("commit", ""))),
-           passed, pct, delta_cls,
+           html.escape(metrics_txt), delta_cls,
            html.escape("%s%d vs prior" % ("+" if (delta or 0) >= 0 else "",
                                            delta) if delta is not None
                        else "first row"),
