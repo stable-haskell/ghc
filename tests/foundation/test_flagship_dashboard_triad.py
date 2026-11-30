@@ -1,8 +1,8 @@
 # SPDX-License-Identifier: Apache-2.0
 # Copyright (c) 2026 Moritz Angermann, zw3rk pte. ltd.
-"""INV-QUAL-007 triad for Lane 56 ``flagship-dashboard``.
+"""INV-QUAL-007 triad for Lane 56 ``flagship-dashboard`` (Lane 88: 10 variants).
 
-Positive (+): the 8-variant matrix columns come from
+Positive (+): the 10-variant matrix columns come from
 ``scripts/compiler_variants.py`` (keys, short labels, hover descriptions)
 for all 9 flagship apps; the real process-tree sampler
 (``scripts/flagship_telemetry.py``) captures ``wall_seconds``,
@@ -17,8 +17,9 @@ all fail closed (PENDING with empty samples, or validator problems) —
 never a crash, never invented numbers, never an orphan process.
 
 Regression: targets with no recorded run stay honestly PENDING with
-empty ``samples`` (never fabricated), and all 8 canonical variants appear
+empty ``samples`` (never fabricated), and all 10 canonical variants appear
 for all 9 flagship apps in the matrix, the dossiers, and the snapshot.
+Unexecuted WasmGC/CLR cells stay honestly PENDING with empty samples.
 """
 
 from __future__ import annotations
@@ -54,7 +55,8 @@ matrix = _load("run_flagship_apps_matrix")
 NAMES = list(render.EXPECTED_APPS)
 VARIANT_KEYS = list(variants_mod.VARIANT_ORDER)
 EXPECTED_VARIANTS = ("stock", "stock-stable-ghc", "ghc-ng-ncg", "ghc-ng-llvm",
-                     "temurin-jar", "temurin-ncg", "temurin-llvm", "graal-jar")
+                     "temurin-jar", "temurin-ncg", "temurin-llvm", "graal-jar",
+                     "ghc-ng-wasmgc", "ghc-ng-clr")
 
 
 def _probe(name, verdict="pass", detail="byte-identical stdout"):
@@ -160,7 +162,7 @@ def _run_short_build() -> dict:
 class PositiveTest(unittest.TestCase):
     """Executed code paths render every required surface cleanly."""
 
-    def test_eight_variants_from_registry_for_all_nine_apps(self):
+    def test_ten_variants_from_registry_for_all_nine_apps(self):
         self.assertEqual(tuple(VARIANT_KEYS), EXPECTED_VARIANTS)
         self.assertEqual(tuple(render.VARIANT_ORDER), EXPECTED_VARIANTS)
         repo = _write_repo({
@@ -181,12 +183,19 @@ class PositiveTest(unittest.TestCase):
                     self.assertIn(target["status"],
                                   ("PASS", "PROBED", "FAIL", "BLOCKED",
                                    "PENDING"))
-            self.assertEqual(summary["target_cells_total"], 72)
+            self.assertEqual(summary["target_cells_total"], 9 * 10)
             self.assertEqual(snapshot["variants"],
                              variants_mod.variant_dicts())
             for key in EXPECTED_VARIANTS:
                 meta = variants_mod.VARIANT_BY_KEY[key]
                 self.assertIn(meta.short_label, html_text)
+            wasmgc = next(t for t in records[0]["targets"]
+                          if t["variant"] == "ghc-ng-wasmgc")
+            clr = next(t for t in records[0]["targets"]
+                       if t["variant"] == "ghc-ng-clr")
+            for target in (wasmgc, clr):
+                self.assertEqual(target["status"], "PENDING")
+                self.assertEqual(target["samples"], [])
                 self.assertIn(f'title="{render._esc(meta.description)}"',
                                 html_text)
             for rec in records:
@@ -458,7 +467,7 @@ class MissingToolchainHygieneTest(unittest.TestCase):
 
 
 class RegressionTest(unittest.TestCase):
-    """No-run targets stay PENDING; the 8x9 matrix is total."""
+    """No-run targets stay PENDING; the 10x9 matrix is total."""
 
     def test_no_run_targets_stay_honestly_pending(self):
         repo = _write_repo({
@@ -467,8 +476,8 @@ class RegressionTest(unittest.TestCase):
         })
         try:
             _, records, summary, snapshot, html_text = render.build(repo)
-            self.assertEqual(summary["target_cells_total"], 72)
-            self.assertEqual(summary["target_pending"], 72)
+            self.assertEqual(summary["target_cells_total"], 9 * 10)
+            self.assertEqual(summary["target_pending"], 9 * 10)
             for rec in records:
                 for target in rec["targets"]:
                     self.assertEqual(target["status"], "PENDING")
@@ -481,7 +490,7 @@ class RegressionTest(unittest.TestCase):
             self.assertNotIn("<svg", html_text.split("tchart")[0]
                              if "tchart" in html_text else html_text)
             snap_targets = snapshot["apps"][0]["targets"]
-            self.assertEqual(len(snap_targets), 8)
+            self.assertEqual(len(snap_targets), 10)
             self.assertTrue(all(t["samples"] == [] for t in snap_targets))
             problems = render.check_outputs(html_text, snapshot, records)
             self.assertEqual(problems, [])
@@ -501,7 +510,7 @@ class RegressionTest(unittest.TestCase):
         for rec in records:
             self.assertEqual([t["variant"] for t in rec["targets"]],
                              list(EXPECTED_VARIANTS))
-        self.assertEqual(summary["target_cells_total"], 72)
+        self.assertEqual(summary["target_cells_total"], 9 * 10)
         problems = render.check_outputs(html_text, snapshot, records)
         self.assertEqual(problems, [])
         self.assertEqual(render.main(["--repo-root", str(REPO),

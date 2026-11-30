@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: Apache-2.0
 # Copyright (c) 2026 Moritz Angermann, zw3rk pte. ltd.
-"""Stackage 9.14 eight-variant matrix dashboard (Lane 57).
+"""Stackage 9.14 matrix dashboard (Lane 57; variant count from VARIANT_ORDER).
 
 Reads recorded runs from ``docs/reports/stackage-matrix-runs.json``
 (written by ``scripts/run_stackage_matrix.py``) and seeds legacy
@@ -822,7 +822,7 @@ def render_matrix(records: list[dict]) -> str:
         'id="matrixTable">'
         f"<thead><tr><th>Package</th>{header_cells}</tr></thead><tbody>"
         + "".join(rows) + "</tbody></table></div>"
-        "<p class=\"notice\">All 8 columns come from "
+        f"<p class=\"notice\">All {len(VARIANT_ORDER)} columns come from "
         "<code class=\"cmd\">scripts/compiler_variants.py</code> "
         "(canonical <code class=\"cmd\">VARIANT_ORDER</code>; every variant "
         "is in principle a cross-compiler). "
@@ -1298,7 +1298,7 @@ def render_html(generated: str, records: list[dict], summary: dict) -> str:
         "<h1>Stackage 9.14 Matrix</h1>"
         '<p class="sub">Package x variant build matrix, oracle comparison '
         "ratios, and per-cell telemetry dossiers for the 71-package "
-        "Stackage 9.14 smoke set across all 8 canonical compiler/runtime "
+        f"Stackage 9.14 smoke set across all {len(VARIANT_ORDER)} canonical compiler/runtime "
         "variants (stock is the ground-truth oracle)</p>"
         f"<p class=\"meta\">Generated {_esc(generated)} &middot; "
         f"source: {_esc(str(MATRIX_REL))} + {_esc(str(CONFORMANCE_REL))}"
@@ -1316,7 +1316,7 @@ def render_html(generated: str, records: list[dict], summary: dict) -> str:
         '<section><h2>Executive KPIs <span class="side">recomputed from '
         "recorded matrix runs; unmeasured cells stay PENDING</span></h2>"
         f"{render_kpi_strip(summary)}</section>"
-        '<section><h2>Variant Rollup <span class="side">rows: 8 canonical '
+        f'<section><h2>Variant Rollup <span class="side">rows: {len(VARIANT_ORDER)} canonical '
         "variants (stock highlighted as oracle baseline)</span></h2>"
         f"{render_variant_rollup(summary)}</section>"
         '<section><h2>Package x Variant Matrix <span class="side">'
@@ -1389,7 +1389,7 @@ def render_markdown(generated: str, records: list[dict],
                     summary: dict) -> str:
     short = {key: _VARIANT_META[key]["short_label"] for key in VARIANT_ORDER}
     lines = [
-        "# STACKAGE-DASHBOARD — 71-package, eight-variant build & telemetry status",
+        f"# STACKAGE-DASHBOARD — 71-package, {len(VARIANT_ORDER)}-variant build & telemetry status",
         "",
         f"Generated {generated}; sources `{MATRIX_REL}` + `{CONFORMANCE_REL}`.",
         "",

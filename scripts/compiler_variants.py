@@ -137,6 +137,32 @@ COMPILER_VARIANTS: tuple[CompilerVariant, ...] = (
             "(cross-capable)."
         ),
     ),
+    CompilerVariant(
+        key="ghc-ng-wasmgc",
+        label="ghc-ng (WasmGC)",
+        short_label="WasmGC",
+        source_tree="stable-ghc-ng-9.14 (next generation)",
+        host_runtime="native (aarch64-darwin)",
+        backend="wasmgc",
+        target_output="WasmGC bytecode (.wasm)",
+        description=(
+            "ghc-ng (next generation) emitting WasmGC bytecode (.wasm) "
+            "via MSTG 3.0 -> WasmGC (Wasmtime 47; cross-capable)."
+        ),
+    ),
+    CompilerVariant(
+        key="ghc-ng-clr",
+        label="ghc-ng (CLR .NET 10)",
+        short_label="CLR .NET 10",
+        source_tree="stable-ghc-ng-9.14 (next generation)",
+        host_runtime="native (aarch64-darwin)",
+        backend="clr",
+        target_output="CLR IL assembly (.dll / .NET 10)",
+        description=(
+            "ghc-ng (next generation) emitting .NET 10 CLR IL assemblies "
+            "via MSTG 3.0 -> CLR (cross-capable)."
+        ),
+    ),
 )
 
 VARIANT_ORDER: tuple[str, ...] = tuple(v.key for v in COMPILER_VARIANTS)

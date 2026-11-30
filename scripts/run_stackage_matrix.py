@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: Apache-2.0
 # Copyright (c) 2026 Moritz Angermann, zw3rk pte. ltd.
-"""Stackage 9.14 eight-variant matrix runner (Lane 57).
+"""Stackage 9.14 matrix runner (Lane 57; variant count from VARIANT_ORDER).
 
 Stdlib-only CLI that splits the 71-package Stackage 9.14 smoke set
 (``docs/reports/stackage-914-conformance.json``) into concurrent shards,
@@ -645,7 +645,7 @@ def merge_shards(docs: list[dict]) -> tuple[dict[str, dict], dict]:
 
 def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(
-        description="Stackage 9.14 eight-variant matrix runner"
+        description="Stackage 9.14 matrix runner (variants from VARIANT_ORDER)"
     )
     ap.add_argument("--wave", action="append", default=[],
                     help="wave filter, repeatable; N, A..B, or a,b")

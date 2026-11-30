@@ -181,6 +181,17 @@ class GatePositiveTest(unittest.TestCase):
             any("03d0eb5ec" in hit for hit in hits),
             f"03d0eb5ec evidence missing: {hits}")
 
+    def test_canonical_variants_include_wasmgc_and_clr(self):
+        self.assertEqual(len(compiler_variants.VARIANT_ORDER), 10)
+        self.assertEqual(
+            tuple(compiler_variants.VARIANT_ORDER),
+            ("stock", "stock-stable-ghc", "ghc-ng-ncg", "ghc-ng-llvm",
+             "temurin-jar", "temurin-ncg", "temurin-llvm", "graal-jar",
+             "ghc-ng-wasmgc", "ghc-ng-clr"))
+        by_key = compiler_variants.VARIANT_BY_KEY
+        self.assertEqual(by_key["ghc-ng-wasmgc"].short_label, "WasmGC")
+        self.assertEqual(by_key["ghc-ng-clr"].short_label, "CLR .NET 10")
+
     def test_committed_audit_sections_are_clean(self):
         snapshot = json.loads(
             (REPORTS / "project-dashboard.json").read_text(

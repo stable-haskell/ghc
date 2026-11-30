@@ -2,7 +2,7 @@
 # Copyright (c) 2026 Moritz Angermann, zw3rk pte. ltd.
 """INV-QUAL-007 triad for Lane 57 ``stackage-dashboard``.
 
-Positive (+): all 71 smoke-set packages x all 8 canonical variants come
+Positive (+): all 71 smoke-set packages x all 10 canonical variants come
 from ``scripts/compiler_variants.py``; exact oracle comparison ratios
 (``wall``, ``rss``, ``artifact_bytes``) are computed vs the ``stock``
 oracle; ``run_stackage_matrix.py`` executes a real synthetic mini-package
@@ -17,8 +17,9 @@ denominator (no divide-by-zero), and timed-out build subprocesses all
 fail closed cleanly with zero orphan processes.
 
 Regression: unrun ``(package, variant)`` cells stay honestly ``PENDING``
-with empty ``samples`` (never fabricated), and all 8 canonical variants
-appear for every one of the 71 packages.
+with empty ``samples`` (never fabricated), and all 10 canonical variants
+appear for every one of the 71 packages. Unexecuted WasmGC/CLR cells stay
+honestly PENDING with empty samples.
 """
 
 from __future__ import annotations
@@ -52,7 +53,8 @@ variants_mod = _load("compiler_variants")
 checker = _load("check_dashboard_js")
 
 EXPECTED_VARIANTS = ("stock", "stock-stable-ghc", "ghc-ng-ncg", "ghc-ng-llvm",
-                     "temurin-jar", "temurin-ncg", "temurin-llvm", "graal-jar")
+                     "temurin-jar", "temurin-ncg", "temurin-llvm", "graal-jar",
+                     "ghc-ng-wasmgc", "ghc-ng-clr")
 
 SMOKE = json.loads(
     (REPO / "docs/reports/stackage-914-conformance.json").read_text(
@@ -150,14 +152,14 @@ def _real_records(extra_cells=None):
 class PositiveTest(unittest.TestCase):
     """Executed code paths render every required surface cleanly."""
 
-    def test_eight_variants_from_registry_for_all_71_packages(self):
+    def test_ten_variants_from_registry_for_all_71_packages(self):
         self.assertEqual(tuple(matrix.VARIANT_ORDER), EXPECTED_VARIANTS)
         self.assertEqual(tuple(render.VARIANT_ORDER), EXPECTED_VARIANTS)
         self.assertEqual(tuple(variants_mod.VARIANT_ORDER), EXPECTED_VARIANTS)
         records, summary, snapshot, html_text = _real_records()
         self.assertEqual(len(records), 71)
         self.assertEqual(summary["packages_total"], 71)
-        self.assertEqual(summary["cells_total"], 71 * 8)
+        self.assertEqual(summary["cells_total"], 71 * 10)
         for rec in records:
             self.assertEqual([c["variant"] for c in rec["cells"]],
                              list(EXPECTED_VARIANTS))
@@ -312,7 +314,7 @@ class NegativeTest(unittest.TestCase):
             _, records, summary, _, _ = render.build(repo)
             self.assertEqual(len(records), 71)
             # A corrupt matrix doc degrades every cell to PENDING.
-            self.assertEqual(summary["cells_pending"], 71 * 8)
+            self.assertEqual(summary["cells_pending"], 71 * 10)
         finally:
             shutil.rmtree(repo, ignore_errors=True)
         cells = {"Diff\0stock": _executed_cell("Diff", "stock"),
@@ -429,14 +431,21 @@ class NegativeTest(unittest.TestCase):
 
 
 class RegressionTest(unittest.TestCase):
-    """Unrun cells stay PENDING; the 71x8 matrix is total."""
+    """Unrun cells stay PENDING; the 71x10 matrix is total."""
 
     def test_unrun_cells_stay_honestly_pending(self):
         records, summary, snapshot, html_text = _real_records()
-        self.assertEqual(summary["cells_pending"], 71 * 8)
+        self.assertEqual(summary["cells_pending"], 71 * 10)
         self.assertEqual(summary["cells_executed"], 0)
         for rec in records:
-            self.assertEqual(len(rec["cells"]), 8)
+            self.assertEqual(len(rec["cells"]), 10)
+            wasmgc = next(c for c in rec["cells"]
+                          if c["variant"] == "ghc-ng-wasmgc")
+            clr = next(c for c in rec["cells"]
+                       if c["variant"] == "ghc-ng-clr")
+            for pending in (wasmgc, clr):
+                self.assertEqual(pending["status"], "PENDING")
+                self.assertEqual(pending["samples"], [])
             for cell in rec["cells"]:
                 self.assertEqual(cell["status"], "PENDING")
                 self.assertEqual(cell["samples"], [])
@@ -450,7 +459,7 @@ class RegressionTest(unittest.TestCase):
                       html_text)
         self.assertIn("no telemetry", html_text)
         snap_pkg = snapshot["packages"][0]
-        self.assertEqual(len(snap_pkg["cells"]), 8)
+        self.assertEqual(len(snap_pkg["cells"]), 10)
         self.assertTrue(all(c["samples"] == []
                             for c in snap_pkg["cells"]))
         problems = render.check_outputs(html_text, snapshot, records)

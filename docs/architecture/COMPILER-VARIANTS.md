@@ -32,6 +32,8 @@ variant key identifies **which source tree, host runtime, and output backend**
 | `temurin-ncg` | Temurin (NCG) | `stable-ghc-ng-9.14` (next generation) | Eclipse Temurin 25 | Native (`-fasm` NCG) |
 | `temurin-llvm` | Temurin (LLVM) | `stable-ghc-ng-9.14` (next generation) | Eclipse Temurin 25 | Native (LLVM) |
 | `graal-jar` | GraalVM (`.jar`) | `stable-ghc-ng-9.14` (next generation) | GraalVM 25 | JVM bytecode (`.jar`) on GraalVM |
+| `ghc-ng-wasmgc` | `ghc-ng` (WasmGC) | `stable-ghc-ng-9.14` (next generation) | Native (`aarch64-darwin`) | WasmGC bytecode (`.wasm`) via MSTG 3.0 (Wasmtime 47) |
+| `ghc-ng-clr` | `ghc-ng` (CLR .NET 10) | `stable-ghc-ng-9.14` (next generation) | Native (`aarch64-darwin`) | CLR IL assembly (`.dll` / .NET 10) via MSTG 3.0 |
 
 ## Usage Rules
 

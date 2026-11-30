@@ -374,8 +374,13 @@ def check_dashboard_inputs() -> list[str]:
     if expected is not None and set(expected) != status_apps:
         problems.append("EXPECTED_APPS != flagship-apps-status.json apps")
     variants = _load_variants()
-    if variants is None or len(variants) != 8:
-        problems.append("compiler_variants VARIANT_ORDER is not 8 keys")
+    if variants is None or len(variants) != 10:
+        problems.append("compiler_variants VARIANT_ORDER is not 10 keys")
+    elif set(variants) != {"stock", "stock-stable-ghc", "ghc-ng-ncg",
+                           "ghc-ng-llvm", "temurin-jar", "temurin-ncg",
+                           "temurin-llvm", "graal-jar", "ghc-ng-wasmgc",
+                           "ghc-ng-clr"}:
+        problems.append("compiler_variants VARIANT_ORDER misses WasmGC/CLR keys")
     else:
         try:
             matrix_doc = json.loads(MATRIX_JSON.read_text(encoding="utf-8"))

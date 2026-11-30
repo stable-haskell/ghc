@@ -712,7 +712,7 @@ def render_target_matrix(records: list[dict], summary: dict) -> str:
         '<div class="card matrix-wrap"><table class="grid matrix">'
         f"<thead><tr><th>App</th>{header_cells}</tr></thead><tbody>"
         + "".join(rows) + "</tbody></table></div>"
-        "<p class=\"notice\">All 8 columns come from "
+        f"<p class=\"notice\">All {len(VARIANT_ORDER)} columns come from "
         "<code class=\"cmd\">scripts/compiler_variants.py</code> "
         "(canonical <code class=\"cmd\">VARIANT_ORDER</code>; every variant "
         "is in principle a cross-compiler). Clicking a cell jumps to and "
@@ -1059,8 +1059,8 @@ def render_html(generated: str, records: list[dict], summary: dict) -> str:
         '<header class="topbar cockpit-header"><div>'
         "<h1>Flagship Applications</h1>"
         '<p class="sub">Build logs, build products, and test-suite results '
-        "for all nine flagship applications across all 8 canonical "
-        "compiler/runtime target variants</p>"
+        f"for all nine flagship applications across all {len(VARIANT_ORDER)} "
+        "canonical compiler/runtime target variants</p>"
         f"<p class=\"meta\">Generated {_esc(generated)} &middot; "
         f"source: {_esc(str(STATUS_REL))}</p></div></header>")
     return (
@@ -1153,7 +1153,7 @@ def render_markdown(generated: str, records: list[dict], summary: dict) -> str:
     short = {key: _VARIANT_META[key]["short_label"]
              for key in VARIANT_ORDER}
     lines = [
-        "# FLAGSHIP-DASHBOARD — nine-app, eight-variant build & telemetry status",
+        f"# FLAGSHIP-DASHBOARD — nine-app, {len(VARIANT_ORDER)}-variant build & telemetry status",
         "",
         f"Generated {generated}; source `{STATUS_REL}`.",
         "",
