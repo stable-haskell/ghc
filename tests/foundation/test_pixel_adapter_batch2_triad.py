@@ -151,13 +151,20 @@ class Batch2RegressionTest(unittest.TestCase):
         # INV-QUAL-006: the fix is grammar tables and value grammars,
         # never a per-test allowlist -- no member, suite, unit, entry,
         # or warning name from the cluster appears in the adapter.
+        # Batch 82 cluster 4 (test_pixel_adapter_batch4_triad)
+        # forwards the Session.hs-pinned -W warning vocabulary, which
+        # includes -Wincomplete-patterns (12 live upstream rows): that
+        # name is product vocabulary now, not a test identity, so it
+        # left this token list. Every other token still pins the
+        # no-allowlist contract, and unknown/custom warning
+        # spellings still refuse.
         text = ADAPTER_PATH.read_text(encoding="utf-8")
         for pid, _src, argv in FAILING_FIRST:
             self.assertNotIn(pid.split(":")[-1], text,
                              "per-test special-casing: %r" % pid)
         for token in ("T18369", "CheckBoundsOK", "tcrun025", "T13704b2",
                       "T21752", "dsrun014", "T12574", "unitA",
-                      "Main.program", "incomplete-patterns",
+                      "Main.program",
                       "missing-local-signatures"):
             self.assertNotIn(token, text,
                              "per-test special-casing: %r" % token)

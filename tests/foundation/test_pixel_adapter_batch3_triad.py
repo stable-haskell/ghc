@@ -32,7 +32,8 @@ spellings ride verbatim via ``_OUTPUT_NORMALIZATION_FLAGS``,
 ``_DIAGNOSTIC_TOGGLES``, ``_PRINT_TOGGLES``, ``_LINT_FLAGS`` and
 ``_INTERFACE_SPELLINGS`` -- every one evidenced by live ``all.T``
 rows and validated loudly by the pinned frontend. Truly unsupported
-modes fail closed loudly and unchanged: ``-W`` spellings,
+modes fail closed loudly and unchanged: ``-W`` spellings (the pinned
+warning vocabulary itself now rides -- see the batch4 triad),
 ``=``-payload spellings, package-database/trust spellings,
 profiling/threaded/dynamic flags, optimizer/codegen toggles,
 ``-no-hs-main`` (C-source lanes), ``-outputdir`` / ``-hidir`` /
@@ -66,8 +67,10 @@ suppression flags with closed ``-no-hs-main`` / ``-ddump-cmm``;
 ``T16197b`` pairs admitted suppression flags with closed
 ``-ddump-simpl``; ``readFail048`` pairs closed ``-cpp`` with closed
 ``-haddock``); package/db/trust, execution-model, output-dir,
-dependency-mode, non-``.hs``-input, ``-W``-family and ``=``-payload
-shapes refuse; ``-c`` / ``--make`` with no source still refuse.
+dependency-mode, non-``.hs``-input, unpinned/custom/payload
+``-W``-family and ``=``-payload shapes refuse (the pinned warning
+vocabulary itself now rides -- see the batch4 triad); ``-c`` /
+``--make`` with no source still refuse.
 
 Execution note: all legs are in-process adapter calls
 (milliseconds), except the pinned-source existence legs which read
@@ -359,12 +362,13 @@ class Batch3NegativeTest(unittest.TestCase):
                     self.adapter.compile_arguments(list(argv))
 
     def test_negative_warn_family_and_payloads_refuse(self):
-        # No generic -W escape (existing batch2 contract holds) and
-        # no =-payload spellings anywhere.
-        for argv in (["-o", "prog", "Main.hs", "-Wall"],
-                     ["-o", "prog", "Main.hs", "-Werror"],
-                     ["-o", "prog", "Main.hs", "-Winvalid-haddock"],
-                     ["-o", "prog", "Main.hs", "-dppr-cols=200"],
+        # Batch 82 cluster 4 (test_pixel_adapter_batch4_triad)
+        # forwards the Session.hs-pinned warning groups and
+        # WarningFlag spellings (-Wall, -Werror, -Winvalid-haddock
+        # among them), so those three legs moved to the batch4
+        # positive triad. What stays closed here is the payload
+        # boundary: no =-payload spellings anywhere.
+        for argv in (["-o", "prog", "Main.hs", "-dppr-cols=200"],
                      ["-o", "prog", "Main.hs",
                       "-dunique-increment=-1"]):
             with self.subTest(argv=argv):

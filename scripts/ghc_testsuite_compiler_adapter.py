@@ -548,16 +548,21 @@ _ORACLE_DUMP_FLAGS = ("-ddump-splices", "-ddump-deriv", "-ddump-tc")
 # errors), ``-fdiagnostics-show-caret`` (``QQError`` / ``QQTopError``
 # goldens carry carets), ``-fenable-th-splice-warnings``
 # (``th:T17270b``), ``-fno-max-valid-hole-fits`` (``th:T10267``),
-# ``-fdefer-typed-holes`` (``partial-sigs`` typed-hole rows),
-# ``-funclutter-valid-hole-fits`` (``typecheck`` hole-fit rows) and
-# ``-w`` (a ``typecheck`` row suppressing every warning). The pinned
-# frontend implements each identically to stock. The
+# ``-fno-max-refinement-hole-fits`` (four ``typecheck`` hole-fit
+# rows), ``-fno-show-error-context`` (a ``driver`` compile_fail
+# row), ``-fdefer-typed-holes`` (``partial-sigs``
+# typed-hole rows), ``-funclutter-valid-hole-fits`` (``typecheck``
+# hole-fit rows) and ``-w`` (a ``typecheck`` row suppressing every
+# warning). The pinned frontend implements each identically to stock
+# (``Session.hs``: ``fmax-refinement-hole-fits`` /
+# ``show-error-context`` are ordinary ``f`` flags). The
 # execution-model toggle ``-fexternal-interpreter`` stays refused
 # (no interpreter on this lane); ``-fobject-code`` rides below as an
 # exact codegen spelling.
 _DIAGNOSTIC_TOGGLES = (
     "-fdefer-type-errors", "-fdiagnostics-show-caret",
     "-fenable-th-splice-warnings", "-fno-max-valid-hole-fits",
+    "-fno-max-refinement-hole-fits", "-fno-show-error-context",
     "-fdefer-typed-holes", "-funclutter-valid-hole-fits",
     "-w",
 )
@@ -641,6 +646,88 @@ def _is_target_name(arg: str) -> bool:
     return _TARGET_NAME_RE.fullmatch(arg) is not None
 
 
+# Warning-group spellings evidenced by live upstream rows: bare ``-W``
+# (``W_extra``: a ``deSugar`` should_compile member and five
+# siblings), ``-Wall`` (24 members across the ``ado`` / ``module`` /
+# ``warnings`` suites, link and multimod lanes) and ``-Werror`` (16
+# members across the ``quotes`` / ``rename`` / ``warnings`` suites).
+# Pure frontend controls pinned by GHC 9.14 ``Session.hs``
+# (``setWarningGroup`` / ``Opt_WarnIsError``); the pinned frontend
+# validates each loudly, including turning the member's own warnings
+# into errors under ``-Werror``. The remaining groups (``-Wextra``,
+# ``-Weverything``, ``-Wdefault``, ``-Wcompat``, ...) have no live
+# ``simple_build`` row and stay refused.
+_WARNING_GROUPS = (
+    "-W", "-Wall", "-Werror",
+)
+
+# WarningFlag names pinned by GHC 9.14
+# ``GHC.Driver.Flags.warnFlagNames`` and evidenced by live upstream
+# ``all.T`` rows in ``simple_build`` lanes. ``-W<name>`` /
+# ``-Wno-<name>`` ride verbatim in either polarity (``Session.hs``
+# generates both spellings uniformly via ``setWarningFlag`` /
+# ``unSetWarningFlag``), even when only one polarity is live for a
+# given name. Unknown spellings (``-Wfoo``, ``-Wbar``, ``-Wfoobar``),
+# custom categories (``-Wx-...``, ``-Wno-x-...``), warning categories
+# (``deprecations``, ``extended-warnings``, ``warnings-deprecations``)
+# and every ``=``-payload spelling (``-Werror=...``, ``-Wwarn=...``,
+# ``-Wno-error=...``) stay refused: they are outside the pinned
+# vocabulary this lane forwards, and existing pins (batch2 ``-Wfoo``
+# / ``-Werror=compat``, batch3 ``-Wbar`` / ``-Werror=x-dangerous`` /
+# ``-Wwarn=extended-warnings``) plus INV-TEST-003 hold.
+_WARNING_NAMES = (
+    "all-missed-specialisations", "cpp-undef",
+    "defaulted-exception-context", "deprecated-flags",
+    "deriving-typeable", "dodgy-exports", "dodgy-imports",
+    "duplicate-exports", "gadt-mono-local-binds", "implicit-lift",
+    "incomplete-export-warnings", "incomplete-patterns",
+    "incomplete-record-selectors", "incomplete-record-updates",
+    "incomplete-uni-patterns", "invalid-haddock",
+    "missing-home-modules", "missing-signatures", "name-shadowing",
+    "overlapping-patterns", "overflowed-literals",
+    "partial-type-signatures", "prepositive-qualified-module",
+    "redundant-bang-patterns", "redundant-constraints",
+    "redundant-record-wildcards", "redundant-strictness-flags",
+    "safe", "simplifiable-class-constraints", "tabs",
+    "term-variable-capture", "type-defaults",
+    "unicode-bidirectional-format-characters",
+    "unrecognised-warning-flags", "unsupported-llvm-version",
+    "unused-foralls", "unused-imports", "unused-matches",
+    "unused-packages", "unused-record-wildcards", "unused-top-binds",
+    "unused-type-patterns",
+)
+
+# Exact preprocessing spelling evidenced by live upstream rows:
+# ``-cpp`` (a ``driver`` compile_and_run member, a ``parser``
+# compile_fail member). The pinned frontend runs the Cpp stage
+# identically to stock (oracle-verified on pinned GHC 9.14: a
+# ``#define`` module preprocesses under ``-cpp`` and lexically
+# errors without it, using the default ``pgmP``). Custom
+# preprocessors and C-toolchain companions (``-pgmP`` / ``-pgmL``,
+# ``-D`` / ``-U`` / ``-I``, ``-optP*``, ``-optc*``, ``-optl*``) stay
+# refused: arbitrary program exec and C/linker surface have no lane
+# here.
+_CPP_FLAGS = ("-cpp",)
+
+
+def _is_warning_flag(arg: str) -> bool:
+    """Whether ``arg`` is a pinned GHC warning spelling this lane forwards.
+
+    Exactly ``-W`` / ``-Wall`` / ``-Werror`` or ``-W<name>`` /
+    ``-Wno-<name>`` with ``name`` in ``_WARNING_NAMES``
+    (prefix scan, so no newline smuggling and no ``=`` payloads).
+    The name set is the intersection of GHC 9.14 ``warnFlagNames``
+    with spellings live in upstream ``simple_build`` rows; the pinned
+    real-GHC frontend validates each loudly.
+    """
+    if arg in _WARNING_GROUPS:
+        return True
+    for prefix in ("-Wno-", "-W"):
+        if arg.startswith(prefix):
+            return arg[len(prefix):] in _WARNING_NAMES
+    return False
+
+
 def _is_warning_control(arg: str) -> bool:
     """Whether ``arg`` is a GHC warning control the frontend validates.
 
@@ -680,18 +767,22 @@ def compile_arguments(argv: list[str]) -> list[str]:
     (``_DIAGNOSTIC_TOGGLES``), type-printing toggles
     (``_PRINT_TOGGLES``), exact lint spellings (``_LINT_FLAGS``),
     the interface-output spelling (``_INTERFACE_SPELLINGS``), and
-    exact codegen spellings (``_CODEGEN_TOGGLES``) -- every one
-    evidenced by live ``all.T`` rows and validated loudly by the
-    pinned frontend. The remaining valid GHC families ride by grammar,
-    never by name: bare ``-O`` (the documented ``-O1`` alias, carried
-    by driver ``compile`` rows), ``-v1`` verbosity (driver multimod
-    rows), ``-fwarn-`` / ``-fno-warn-`` warning controls
-    (``warnings/``, ``pmcheck/``, ...), ``-unit`` / ``-main-is``
-    value pairs (multiple-home-unit and module entry-point rows), and
-    module-name source positionals (``testlib.simple_build`` passes
-    the runner's ``top_mod`` verbatim: ``--make -o <name> <name>``,
-    ``--make <Module>``; ``extras_build`` compiles module-named
-    extras with ``-c``).
+    exact codegen spellings (``_CODEGEN_TOGGLES``), the exact
+    preprocessing spelling (``_CPP_FLAGS``) -- every one evidenced
+    by live ``all.T`` rows and validated loudly by the pinned
+    frontend. The remaining valid GHC families ride by pinned
+    grammar, never by test name: bare ``-O`` (the documented
+    ``-O1`` alias, carried by driver ``compile`` rows), ``-v1``
+    verbosity (driver multimod rows), ``-fwarn-`` / ``-fno-warn-``
+    warning controls (``warnings/``, ``pmcheck/``, ...), pinned
+    ``-W`` / ``-Wall`` / ``-Werror`` groups and ``-W<name>`` /
+    ``-Wno-<name>`` spellings for ``_WARNING_NAMES``
+    (``warnings/``, ``unsatisfiable/``, ``pmcheck/``, ...),
+    ``-unit`` / ``-main-is`` value pairs (multiple-home-unit and
+    module entry-point rows), and module-name source positionals
+    (``testlib.simple_build`` passes the runner's ``top_mod``
+    verbatim: ``--make -o <name> <name>``, ``--make <Module>``;
+    ``extras_build`` compiles module-named extras with ``-c``).
     Deliberately no generic namespace escape: spelling variants such
     as ``-dcore-lint=yes`` or ``-ddump-simpl``, unbounded dumps
     (``-ddump-simpl``, ``-ddump-tc-trace``), the interpreter toggle
@@ -701,13 +792,24 @@ def compile_arguments(argv: list[str]) -> list[str]:
     package-database spellings (``-package-db``,
     ``-hide-all-packages``, ``-trust``), ``-no-hs-main`` (C-source
     lanes), ``-outputdir`` / ``-hidir`` / ``-odir`` (no output-dir
-    lane), ``-cpp``, ``--backpack`` (no Backpack elaboration on this
-    lane), JVM-style ``-Xss`` / ``-Xmx``, ``-W`` spellings
-    (``-Werror``, ``-Werror=compat``, ``-Wall``), ``=``-payload
+    lane: only one ``driver`` ``cmm_src`` row pairs ``-outputdir=.``
+    with refused ``-no-hs-main``; every other use is a
+    makefile/test-framework directive, never ``simple_build``
+    ``extra_hc_opts``), C-toolchain companions (``-pgmP`` /
+    ``-pgmL``, ``-D`` / ``-U`` / ``-I``, ``-optP*`` / ``-optc*`` /
+    ``-optl*``), ``--backpack`` (no Backpack elaboration on this
+    lane), JVM-style ``-Xss`` / ``-Xmx``, unpinned/unknown/custom
+    ``-W`` spellings (``-Wfoo``, ``-Wbar``, ``-Wfoobar``,
+    ``-Wx-...``, warning categories) and every ``-W`` ``=``-payload
+    spelling (``-Werror=compat``, ``-Werror=x-dangerous``,
+    ``-Wwarn=...``, ``-Wno-error=...``), other ``=``-payload
     spellings (``-dppr-cols=200``,
     ``-frefinement-level-hole-fits=2``), non-``.hs`` inputs
-    (``.lhs``, ``.hs-boot``), and any other ``-package`` value still
-    refuse here (see
+    (``.lhs``, ``.hs-boot``: literate tests run under the
+    ``literate`` way, never selected on this seam, and the JVM
+    frontend tree ships no ``unlit`` binary; ``.hs-boot`` files only
+    ever arrive as ``extra_files``, never as source positionals),
+    and any other ``-package`` value still refuse here (see
     ``test_lint_spelling_variants_are_not_a_generic_ghc_argument_escape``),
     exactly like the pre-existing ``-dcore-lint``/``-v0`` exact entries.
     """
@@ -752,6 +854,10 @@ def compile_arguments(argv: list[str]) -> list[str]:
             forwarded.append(arg)  # preserve order: per-test levels follow default -O0
         elif arg in ('-v0', '-v1'):
             forwarded.append(arg)  # exact verbosity spellings, order/repeats kept
+        elif arg in _CPP_FLAGS:
+            forwarded.append(arg)  # exact preprocessing spelling; real GHC validates
+        elif _is_warning_flag(arg):
+            forwarded.append(arg)  # pinned warning group/flag; real GHC validates
         elif arg in _LINT_FLAGS:
             forwarded.append(arg)  # exact lint spelling; real GHC validates
         elif arg in ('-fno-code', '-fwrite-ide-info',
