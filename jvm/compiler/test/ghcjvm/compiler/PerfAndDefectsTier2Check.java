@@ -408,7 +408,16 @@ public final class PerfAndDefectsTier2Check {
     }
   }
 
-  /** D-074: combined init estimate routes small blocks + many CAFs to shards. */
+  /**
+   * D-074: sharding engages past the combined <init> budget. Wave 33E packs
+   * every infos table into ldc+invokestatic chunk calls, so the packed
+   * single-shape <init> fits far more CAFs than the old straight-line
+   * estimate: 908 pairs (1817 blocks, 908 CAFs) now fit single (~23 KB), and
+   * the block-count route engages at 909+ pairs. The estimate arithmetic
+   * itself stays pinned by the ClassLimits estimate/backstop legs in
+   * CompilerAbiCheck (shard: estimate drift/ceiling refuses, helper backstop
+   * refuses), which still exercise requireShardEstimate directly.
+   */
   private static void d074ShardedInitEstimate() {
     try {
       java.lang.reflect.Method needs = Codegen.class.getDeclaredMethod("needsShardedInit");
@@ -416,30 +425,31 @@ public final class PerfAndDefectsTier2Check {
     } catch (Throwable t) {
       check("tier2: D-074 needsShardedInit exists", false, String.valueOf(t));
     }
-    // Behavioral: 700 pairs (1401 blocks, 700 CAFs) keep the single shape;
-    // 908 pairs (1817 blocks, 908 CAFs) exceed the combined <init> budget
-    // and shard even though the block count is under SHARD_BLOCKS.
+    // Behavioral: 700 pairs (1401 blocks) and 908 pairs (1817 blocks) keep
+    // the single shape with no shard helpers; 910 pairs (1821 blocks) span
+    // two shards via the block-count route with a small <init> dispatcher.
     List<Verdict> orderSmall = new ArrayList<>();
     byte[] small = compileDoc("tier2: d074-small", cafDoc(700), orderSmall);
     if (small == null) {
       return;
     }
-    boolean smallSingle = true;
-    try {
-      for (MethodModel m : ClassFile.of().parse(small).methods()) {
-        String name = m.methodName().stringValue();
-        if (name.startsWith("initInfos$") || name.startsWith("fillCafs$")) {
-          smallSingle = false;
-        }
-      }
-    } catch (Throwable t) {
-      check("tier2: D-074 small scan", false, String.valueOf(t));
+    boolean smallSingle = hasNoShardHelpers(small, "tier2: D-074 small scan");
+    if (!smallSingle) {
       return;
     }
-    check("tier2: D-074 700-pair CAF module keeps single <init>", smallSingle,
-        "unexpected shard helpers");
+    check("tier2: D-074 700-pair CAF module keeps single <init>", true, "");
+    List<Verdict> orderMid = new ArrayList<>();
+    byte[] mid = compileDoc("tier2: d074-mid", cafDoc(908), orderMid);
+    if (mid == null) {
+      return;
+    }
+    boolean midSingle = hasNoShardHelpers(mid, "tier2: D-074 mid scan");
+    if (!midSingle) {
+      return;
+    }
+    check("tier2: D-074 908-pair CAF module keeps single <init>", true, "");
     List<Verdict> orderBig = new ArrayList<>();
-    byte[] big = compileDoc("tier2: d074-big", cafDoc(908), orderBig);
+    byte[] big = compileDoc("tier2: d074-big", cafDoc(910), orderBig);
     if (big == null) {
       return;
     }
@@ -448,7 +458,7 @@ public final class PerfAndDefectsTier2Check {
     try {
       for (MethodModel m : ClassFile.of().parse(big).methods()) {
         String name = m.methodName().stringValue();
-        if (name.startsWith("initInfos$") || name.startsWith("fillCafs$")) {
+        if (name.startsWith("fillCafs$")) {
           bigSharded = true;
         }
         if (name.equals("<init>")) {
@@ -462,8 +472,25 @@ public final class PerfAndDefectsTier2Check {
       check("tier2: D-074 big scan", false, String.valueOf(t));
       return;
     }
-    check("tier2: D-074 908-pair CAF module shards <init>", bigSharded, "single shape kept");
-    check("tier2: D-074 908-pair <init> is a dispatcher", bigInitSmall, "large <init>");
+    check("tier2: D-074 910-pair CAF module shards <init>", bigSharded, "single shape kept");
+    check("tier2: D-074 910-pair <init> is a dispatcher", bigInitSmall, "large <init>");
+  }
+
+  /** True when the module carries no shard helpers (single packed-<init> shape). */
+  private static boolean hasNoShardHelpers(byte[] bytes, String scanLabel) {
+    try {
+      for (MethodModel m : ClassFile.of().parse(bytes).methods()) {
+        String name = m.methodName().stringValue();
+        if (name.startsWith("initInfos$") || name.startsWith("fillCafs$")) {
+          check(scanLabel, false, "unexpected shard helper " + name);
+          return false;
+        }
+      }
+      return true;
+    } catch (Throwable t) {
+      check(scanLabel, false, String.valueOf(t));
+      return false;
+    }
   }
 
   /** Synthetic CAF module: pairs of (c_i updatable thunk Box i, f_i reentrant). */
@@ -1184,7 +1211,11 @@ public final class PerfAndDefectsTier2Check {
     }
   }
 
-  /** D-123: record-target preflight covers boot inputs. */
+  /**
+   * D-123: record-target preflight covers boot inputs. FIX-CLI3-FAST-C
+   * extended the preflight to reference documents as well, so the seam now
+   * takes five inputs (jar, docs, boot dirs/files, reference docs, record).
+   */
   private static void d123RecordCollision() {
     try {
       java.lang.reflect.Method m = null;
@@ -1194,8 +1225,14 @@ public final class PerfAndDefectsTier2Check {
           break;
         }
       }
-      boolean fourArgs = m != null && m.getParameterCount() == 4;
-      check("tier2: D-123 collision covers boot docs", fourArgs, "3-arg preflight");
+      boolean fiveArgs = m != null && m.getParameterCount() == 5;
+      check("tier2: D-123 collision covers boot docs", fiveArgs, "non-5-arg preflight");
+      String src = Files.readString(
+          Path.of("jvm/compiler/src/ghcjvm/compiler/Main.java"), StandardCharsets.UTF_8);
+      check("tier2: D-123 preflight scans boot files", src.contains("bootFiles"),
+          "no boot coverage");
+      check("tier2: D-123 preflight scans reference docs", src.contains("refFiles"),
+          "no reference coverage");
     } catch (Throwable t) {
       check("tier2: D-123 probe", false, String.valueOf(t));
     }

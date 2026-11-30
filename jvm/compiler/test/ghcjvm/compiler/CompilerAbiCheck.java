@@ -1492,13 +1492,17 @@ public final class CompilerAbiCheck {
       Map<String, Integer> methods = shardMethods(bytes);
       long blocks = methods.keySet().stream().filter(m -> m.matches("b\\d+")).count();
       check(tag + ": one block per binding", blocks == n, "blocks=" + blocks);
+      // Wave 33E packs every infos table into ldc+invokestatic chunk calls, so
+      // <init> needs no per-shard initInfos$k helpers in any shape (the
+      // fillCafs$k helpers still shard CAF registration; runRange$k still
+      // shards run). A CAF-free module therefore has zero init helpers even
+      // past SHARD_BLOCKS; the sharded <init> stays a small dispatcher below.
       long initHelpers = methods.keySet().stream().filter(m -> m.startsWith("initInfos$")).count();
       long cafHelpers = methods.keySet().stream().filter(m -> m.startsWith("fillCafs$")).count();
       long runHelpers = methods.keySet().stream().filter(m -> m.startsWith("runRange$")).count();
-      int expectInit = n > ClassLimits.SHARD_BLOCKS ? ClassLimits.shardCount(n, ClassLimits.SHARD_BLOCKS) : 0;
       int expectRun =
           n > ClassLimits.RUN_SHARD_BLOCKS ? ClassLimits.shardCount(n, ClassLimits.RUN_SHARD_BLOCKS) : 0;
-      check(tag + ": init helper count", initHelpers == expectInit, "helpers=" + initHelpers);
+      check(tag + ": init helper count", initHelpers == 0, "helpers=" + initHelpers);
       check(tag + ": run helper count", runHelpers == expectRun, "helpers=" + runHelpers);
       check(tag + ": no CAF helpers without CAF uses", cafHelpers == 0, "helpers=" + cafHelpers);
       boolean sizesOk = true;
@@ -1778,10 +1782,11 @@ public final class CompilerAbiCheck {
   }
 
   /**
-   * CS1-1 (ADR 0018): sharded {@code initInfos$k} must record the explicit
-   * FUNCTION formal arity, exactly like the single shape. Compares the same
-   * logical blocks (labels 0..1: {@code c0}, {@code f0}) between a 3-block
-   * unsharded module and a module just past one shard.
+   * CS1-1 (ADR 0018): the sharded shape must record the explicit FUNCTION
+   * formal arity, exactly like the single shape (Wave 33E: both shapes share
+   * the packed infos emitter). Compares the same logical blocks (labels 0..1:
+   * {@code c0}, {@code f0}) between a 3-block unsharded module and a module
+   * just past one shard.
    */
   private static void shardFormalArity() {
     String tag = "shard: formal-arity";
@@ -1843,9 +1848,11 @@ public final class CompilerAbiCheck {
       return;
     }
     Map<String, Integer> methods = shardMethods(big);
+    // Wave 33E: the 3801-block module still spans three shards, but the packed
+    // <init> needs no initInfos$k helpers; CAF registration still shards.
     long initHelpers = methods.keySet().stream().filter(m -> m.startsWith("initInfos$")).count();
     long cafHelpers = methods.keySet().stream().filter(m -> m.startsWith("fillCafs$")).count();
-    check(tag + ": three init shards", initHelpers == 3, "helpers=" + initHelpers);
+    check(tag + ": no initInfos helpers in the packed shape", initHelpers == 0, "helpers=" + initHelpers);
     check(tag + ": one fillCafs helper per non-empty shard", cafHelpers == 3, "helpers=" + cafHelpers);
     Object[] staticsSmall = new Object[1];
     ghcjvm.rts.Code unsharded = shardInstantiate(tag + " small", small, staticsSmall);
@@ -1920,9 +1927,10 @@ public final class CompilerAbiCheck {
    * probe executes the emitter on fabricated specs with distinct slots.
    * CSF-4: the cross-shape comparison also covers shard 1 via the common
    * prefix of an unsharded 1401-block module with the sharded 1821-block
-   * module, plus an absolute FUNCTION pin at label 1819 (shard 1). (1817
-   * blocks cannot stay unsharded: the single-shape {@code <init>} would
-   * exceed the JVMS cap, so 1401 is the comparison vehicle.)
+   * module, plus an absolute FUNCTION pin at label 1819 (shard 1). (Wave 33E
+   * packs <init>, so even 1817 blocks fit the single shape; 1401 stays the
+   * comparison vehicle because its labels are a strict prefix of the 1821
+   * module's.)
    */
   private static void shardInfosEquality() {
     String tag = "shard: infos-equality";
@@ -1976,15 +1984,27 @@ public final class CompilerAbiCheck {
     if (mid == null) {
       return;
     }
+    // Wave 33E: the single shape has no shard helpers at all (packed <init>
+    // fills infos inline and there are no per-shard helpers to emit).
     Map<String, Integer> midMethods = shardMethods(mid);
     check(tag + ": 1401-block module keeps the single shape",
-        midMethods.keySet().stream().noneMatch(n -> n.startsWith("initInfos$")),
+        midMethods.keySet().stream()
+            .noneMatch(n -> n.startsWith("initInfos$") || n.startsWith("fillCafs$")),
         midMethods.keySet().toString());
+    // Wave 33E: the 1821-block module spans two shards via the block-count
+    // route. Infos fill through packed chunk calls in a small <init>
+    // dispatcher; only CAF registration shards (one fillCafs$k helper per
+    // non-empty shard).
     Map<String, Integer> bigMethods = shardMethods(big);
-    check(tag + ": 1821-block module shards initInfos",
-        bigMethods.containsKey("initInfos$0") && bigMethods.containsKey("initInfos$1")
-            && !bigMethods.containsKey("initInfos$2"),
+    boolean noInitHelpers =
+        bigMethods.keySet().stream().noneMatch(n -> n.startsWith("initInfos$"));
+    check(tag + ": 1821-block module shards fillCafs, not initInfos",
+        noInitHelpers && bigMethods.containsKey("fillCafs$0") && bigMethods.containsKey("fillCafs$1")
+            && !bigMethods.containsKey("fillCafs$2"),
         bigMethods.keySet().toString());
+    check(tag + ": 1821-block sharded <init> is a dispatcher",
+        bigMethods.get("<init>") != null && bigMethods.get("<init>") <= 512,
+        "<init>=" + bigMethods.get("<init>"));
     ghcjvm.rts.Code midCode = shardInstantiate(tag + " mid", mid, new Object[700]);
     if (midCode == null) {
       return;
@@ -2389,6 +2409,17 @@ public final class CompilerAbiCheck {
    * The bytes are {@code Hello JVM!}, the empty string, and a string with a
    * NUL. {@code :Main.main} in this document must link (validator V3.2 / linker N1).
    * A string item whose reps are not {@code addr} stays refused.
+   *
+   * <p>Shape note (Wave 33E + JstgOpt): the plain {@code entry} folds to the
+   * identity (its unused-binder case chain over known static constructors is
+   * dead code), so it carries no string payload and the module {@code statics}
+   * array is empty. Runtime payload pins therefore go through the live
+   * {@code entryHello/entryEmpty/entryNul} returns: each returns its static
+   * {@code S} box, which must hold the exact {@code Addr} bytes. The same
+   * folding makes the bad-reps {@code entry} unreachable from the refused
+   * string, so the refusal leg links {@code entryHello} (genuinely
+   * reachable) while the folded {@code entry} must still link (no false
+   * positive on dead code).
    */
   private static void h0StringAddr() {
     byte[] hello = "Hello JVM!".getBytes(StandardCharsets.UTF_8);
@@ -2411,19 +2442,6 @@ public final class CompilerAbiCheck {
       check("H0: no top-level string refusal",
           !manifest.contains("top-level string literal"), manifest);
       Info entry = new Linker(jarFiles).link("H0Str", "entry", 1, List.of("int"), List.of("int"));
-      Field st = entry.code.getClass().getDeclaredField("statics");
-      st.setAccessible(true);
-      Object[] statics = (Object[]) st.get(entry.code);
-      List<byte[]> payloads = new ArrayList<>();
-      for (Object o : statics) {
-        if (o instanceof Con.R1 r && r.r0 instanceof Addr a) {
-          payloads.add(a.staticPayload());
-        }
-      }
-      check("H0: three TrNameS addr fields", payloads.size() == 3, "got " + payloads.size());
-      check("H0: static bytes include Hello JVM!", containsBytes(payloads, hello), describe(payloads));
-      check("H0: static bytes include empty", containsBytes(payloads, empty), describe(payloads));
-      check("H0: static bytes include embedded NUL", containsBytes(payloads, nul), describe(payloads));
       Scheduler sched = new Scheduler(1);
       Fiber f = sched.newFiber(0);
       check("H0: reserve Stop", f.reserve(0, 1), f.faultMessage());
@@ -2433,6 +2451,12 @@ public final class CompilerAbiCheck {
       int status = Dispatcher.run(f);
       check("H0: entry DONE", status == Abi.DONE, "status=" + status + " fault=" + f.faultMessage());
       check("H0: entry returns its Int#", f.w[0] == 7, "w0=" + f.w[0]);
+      // Live materialization legs (see shape note above): each entry returns
+      // its static S box, which must be a one-field constructor holding the
+      // exact static Addr bytes.
+      checkBoxAddr(jarFiles, "entryHello", hello);
+      checkBoxAddr(jarFiles, "entryEmpty", empty);
+      checkBoxAddr(jarFiles, "entryNul", nul);
     } catch (Throwable t) {
       check("H0: compile+link static Addr bytes", false, t.toString());
     }
@@ -2446,17 +2470,55 @@ public final class CompilerAbiCheck {
       String manifest = new String(jarFiles.get("hs/main/H0Str.link.json"), StandardCharsets.UTF_8);
       check("H0: non-addr string literal refused",
           manifest.contains("top-level string literal must have representation addr"), manifest);
+      // The folded entry is unreachable from the refused string, so it must
+      // still link and run (refusing dead code would be a false positive).
+      boolean foldedLinks = false;
+      String foldedDetail = "";
+      try {
+        Info folded = new Linker(jarFiles).link("H0Str", "entry", 1, List.of("int"), List.of("int"));
+        Fiber f = runIntEntry(folded, 7, "H0: bad-reps folded entry");
+        foldedLinks = f.w[0] == 7;
+        foldedDetail = "w0=" + f.w[0];
+      } catch (Throwable t) {
+        foldedDetail = t.toString();
+      }
+      check("H0: unreachable refusal is not a false positive", foldedLinks, foldedDetail);
+      // entryHello genuinely reaches boxHello, whose static def needs the
+      // refused bytes, so the link must refuse with the genuine diagnostic.
+      // entryEmpty/entryNul touch only good strings and stay linkable: the
+      // refusal is surgical, not module-wide.
       boolean refused = false;
       String msg = "";
       try {
-        new Linker(jarFiles).link("H0Str", "entry", 1, List.of("int"), List.of("int"));
+        new Linker(jarFiles).link("H0Str", "entryHello", 1, List.of("int"), List.of("lifted"));
       } catch (Linker.Refused r) {
         refused = true;
         msg = r.getMessage();
       }
-      check("H0: reachable non-addr string refuses the link", refused, msg);
+      check("H0: reachable non-addr string refuses the link",
+          refused && msg.contains("top-level string literal must have representation addr"), msg);
+      checkBoxAddr(jarFiles, "entryEmpty", empty);
+      checkBoxAddr(jarFiles, "entryNul", nul);
     } catch (Throwable t) {
       check("H0: non-addr string boundary", false, t.toString());
+    }
+  }
+
+  /**
+   * Links {@code entryName} ({@code int -> lifted}, returning one static
+   * {@code S} box) and pins the returned constructor's {@code Addr} payload
+   * to {@code want} byte-for-byte.
+   */
+  private static void checkBoxAddr(Map<String, byte[]> jarFiles, String entryName, byte[] want) {
+    try {
+      Info box = new Linker(jarFiles).link("H0Str", entryName, 1, List.of("int"), List.of("lifted"));
+      Fiber f = runIntEntry(box, 7, "H0: " + entryName);
+      Object r = f.r[0];
+      boolean ok =
+          r instanceof Con.R1 c && c.r0 instanceof Addr a && Arrays.equals(a.staticPayload(), want);
+      check("H0: " + entryName + " holds its static Addr bytes", ok, String.valueOf(r));
+    } catch (Throwable t) {
+      check("H0: " + entryName + " box payload", false, t.toString());
     }
   }
 
