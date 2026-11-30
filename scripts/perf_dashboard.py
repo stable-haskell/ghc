@@ -8679,10 +8679,14 @@ def _multibackend_series_cells(snapshot: dict, summary_key: str) -> str:
     if (backend is not None and isinstance(snapshot, dict)
             and not backend_has_canonical_accept(snapshot, backend)):
         return "n/a"
+    snap_total = max(
+        EXPECTED_BACKEND_CELLS,
+        len(snapshot.get("cells") or {}) if isinstance(snapshot, dict) else 0,
+    )
     if summary_key == "suite_warm":
         summary = snapshot.get("suite_summary") or {}
         resolved = summary.get("paired_cells")
-        return f"{resolved}/{EXPECTED_BACKEND_CELLS}" if isinstance(
+        return f"{resolved}/{max(snap_total, resolved)}" if isinstance(
             resolved, int) else "n/a"
     if summary_key == "suite_cold":
         summary = snapshot.get("suite_summary") or {}
@@ -8695,13 +8699,15 @@ def _multibackend_series_cells(snapshot: dict, summary_key: str) -> str:
                 and e["cold_ratio"] > 0
             ]
             resolved = len(cold_cells) if cold_cells else None
-        return f"{resolved}/{EXPECTED_BACKEND_CELLS}" if isinstance(
+        return f"{resolved}/{max(snap_total, resolved)}" if isinstance(
             resolved, int) else "n/a"
     summary = snapshot.get(summary_key)
     if not isinstance(summary, dict):
         return "n/a"
     resolved = summary.get("resolved_cells", summary.get("paired_cells"))
-    total = summary.get("total_cells", EXPECTED_BACKEND_CELLS)
+    total = summary.get("total_cells", snap_total)
+    if isinstance(resolved, int) and isinstance(total, int):
+        total = max(total, snap_total, resolved)
     return f"{resolved}/{total}"
 
 
