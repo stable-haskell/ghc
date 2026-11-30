@@ -58,9 +58,9 @@ import java.util.Map;
  * <ul>
  *   <li>Regression leg: with both properties unset (the new default),
  *       the {@code "default"} pipeline output is byte-identical to the
- *       explicit promoted pass list (the eleven pre-existing passes plus
+ *       explicit promoted pass list (the twelve pre-existing passes plus
  *       the default-on GRIN gate); with the GRIN gate explicitly
- *       {@code =false} it is byte-identical to the exact eleven-pass
+ *       {@code =false} it is byte-identical to the exact twelve-pass
  *       pre-Wave-41 pipeline (the legacy kill-switch); each gate pass
  *       applied alone while explicitly off is a no-op returning the
  *       identical document; and gate-on versus gate-off evaluation
@@ -267,9 +267,10 @@ public final class Wave41GrinCprOptGateCheck {
   }
 
   /**
-   * The exact eleven-pass default list from before the Wave 41 gates
+   * The exact twelve-pass default list from before the Wave 41 gates
    * (batch 81 slot 2 added {@code closure-env-slim} between {@code
-   * demand-thunk-elision} and {@code lambda-lift}, matching {@link
+   * demand-thunk-elision} and {@code lambda-lift}, and batch 82 slot 2E
+   * appended {@code forwarder-call-through} last, matching {@link
    * JstgOpt}).
    */
   private static List<JstgPass> preWave41Default() {
@@ -283,7 +284,8 @@ public final class Wave41GrinCprOptGateCheck {
         JstgOpt.forName("known-hof-specialize"),
         JstgOpt.forName("demand-thunk-elision"),
         JstgOpt.forName("closure-env-slim"),
-        JstgOpt.forName("lambda-lift"));
+        JstgOpt.forName("lambda-lift"),
+        JstgOpt.forName("forwarder-call-through"));
   }
 
   // ------------------------------------------------------- compile/run infra
@@ -436,7 +438,7 @@ public final class Wave41GrinCprOptGateCheck {
 
   // --------------------------------------------- regression leg (gates off)
 
-  /** The promoted default pipeline: the legacy eleven passes plus the default-on GRIN gate. */
+  /** The promoted default pipeline: the legacy twelve passes plus the default-on GRIN gate. */
   private static List<JstgPass> promotedDefault() {
     List<JstgPass> passes = new ArrayList<>(preWave41Default());
     passes.add(JstgOpt.forName("grin-points-to-eval-devirt"));
@@ -468,7 +470,7 @@ public final class Wave41GrinCprOptGateCheck {
   /**
    * Negative (-) leg: with the promoted GRIN gate explicitly
    * {@code =false}, {@code JstgOpt.run(doc, "default")} is
-   * byte-identical to the exact eleven-pass pre-Wave-41 pipeline, so the
+   * byte-identical to the exact twelve-pass pre-Wave-41 pipeline, so the
    * fail-closed kill-switch restores the legacy pipeline.
    */
   private static void regressionExplicitFalseRestoresLegacy() {
@@ -480,7 +482,7 @@ public final class Wave41GrinCprOptGateCheck {
       Doc viaDefault = JstgOpt.run(doc, "default", new OptCtx());
       Doc viaExplicit = JstgOpt.runPasses(doc, preWave41Default(), new OptCtx());
       check("w41: default pipeline byte-identical with gates off",
-          viaDefault.equals(viaExplicit), "default != legacy eleven-pass output");
+          viaDefault.equals(viaExplicit), "default != legacy twelve-pass output");
     } catch (Throwable e) {
       check("w41: default pipeline byte-identical with gates off", false, String.valueOf(e));
     } finally {

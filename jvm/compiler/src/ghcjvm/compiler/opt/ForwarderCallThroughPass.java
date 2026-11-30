@@ -1,0 +1,367 @@
+// SPDX-License-Identifier: Apache-2.0
+package ghcjvm.compiler.opt;
+
+import ghcjvm.compiler.Jstg.Alt;
+import ghcjvm.compiler.Jstg.App;
+import ghcjvm.compiler.Jstg.Arg;
+import ghcjvm.compiler.Jstg.Bind;
+import ghcjvm.compiler.Jstg.BindGroup;
+import ghcjvm.compiler.Jstg.Binder;
+import ghcjvm.compiler.Jstg.CaseE;
+import ghcjvm.compiler.Jstg.Closure;
+import ghcjvm.compiler.Jstg.Doc;
+import ghcjvm.compiler.Jstg.Expr;
+import ghcjvm.compiler.Jstg.Ident;
+import ghcjvm.compiler.Jstg.Item;
+import ghcjvm.compiler.Jstg.LetE;
+import ghcjvm.compiler.Jstg.TickE;
+import ghcjvm.compiler.Jstg.VarArg;
+import java.util.ArrayList;
+import java.util.HashMap;
+import java.util.HashSet;
+import java.util.List;
+import java.util.Map;
+import java.util.Set;
+
+/**
+ * General saturated-forwarder call-through ({@code "forwarder-call-through"}).
+ *
+ * <p>Collapses one local call hop out of saturated calls to module-local
+ * forwarder closures: a binding {@code f x1..xn = g x1..xn} whose body is a
+ * saturated application of an <em>external</em> function to its own formals,
+ * unchanged and in order, is a pure beta-redex at every saturated call site.
+ * Rewriting {@code f a1..an} to {@code g a1..an} removes the local entry,
+ * the argument shuffle, and the return jump while computing exactly the same
+ * value: entering {@code f} binds the formals and evaluates the body, which
+ * is already the call to {@code g}. No benchmark, module, symbol, literal,
+ * or constant is recognized anywhere: the rule is keyed only on binder keys
+ * and expression shapes. See Note [Forwarder call-through].
+ *
+ * <p>Note [Forwarder call-through]
+ * ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+ * A forwarder is a {@link Closure} with at least one formal, an empty
+ * capture list, a profiling-agnostic cost centre ({@code "none"} or {@code
+ * "dont-care"}), and a body that is exactly {@code App(g, [x1..xn])} where
+ * each argument is the matching formal passed as a plain variable, in order.
+ * Thunks (zero formals) never qualify: collapsing {@code f = g} would
+ * duplicate the evaluation of {@code g} at every use and destroy the
+ * sharing the thunk memoizes. Targets must be external (no binder anywhere
+ * in the document carries the target key), so a forwarder can never
+ * (mutually) recurse through its own body and collapsing cannot oscillate:
+ * imports are never rewritten. The forwarder binding itself is kept, so
+ * exported entry points and interface references stay intact; only call
+ * sites are retargeted. Shadowing is scope-tracked: a nested binder that
+ * reuses a forwarder key deactivates it for its subtree, and a forwarder
+ * whose key is bound twice registers nowhere (fail closed).
+ */
+public final class ForwarderCallThroughPass implements JstgPass {
+  /** Stable pass name for specs, stats, and lint attribution. */
+  public static final String NAME = "forwarder-call-through";
+
+  /** Rule name for match/rewrite statistics. */
+  public static final String FORWARD_CALL = "forward-call";
+
+  @Override
+  public String name() {
+    return NAME;
+  }
+
+  @Override
+  public Doc apply(OptCtx ctx, Doc doc) {
+    if (doc == null) {
+      throw new IllegalArgumentException("doc is null");
+    }
+    OptCtx c = ctx == null ? new OptCtx() : ctx;
+    // See Note [Forwarder call-through]: targets must be external, so every
+    // binder key in the document disqualifies a same-keyed target.
+    Set<String> bound = new HashSet<>();
+    for (Item item : doc.bindings()) {
+      if (item instanceof BindGroup g) {
+        for (Bind b : g.binds()) {
+          collectKeys(b, bound);
+        }
+      }
+    }
+    Map<String, Target> forwarders = new HashMap<>();
+    Set<String> ambiguous = new HashSet<>();
+    for (Item item : doc.bindings()) {
+      if (item instanceof BindGroup g) {
+        for (Bind b : g.binds()) {
+          register(b, bound, forwarders, ambiguous, c);
+        }
+      }
+    }
+    if (forwarders.isEmpty()) {
+      return doc;
+    }
+    List<Item> items = new ArrayList<>();
+    boolean changed = false;
+    for (Item item : doc.bindings()) {
+      if (item instanceof BindGroup g) {
+        List<Bind> binds = new ArrayList<>();
+        boolean groupChanged = false;
+        for (Bind b : g.binds()) {
+          Bind nb = rewriteBind(c, b, forwarders);
+          binds.add(nb);
+          groupChanged |= nb != b;
+        }
+        items.add(groupChanged ? new BindGroup(g.rec(), List.copyOf(binds)) : item);
+        changed |= groupChanged;
+      } else {
+        items.add(item);
+      }
+    }
+    // See Note [Identity-stable no-op passes] in JstgOpt.
+    if (!changed) {
+      return doc;
+    }
+    return new Doc(doc.unit(), doc.module(), doc.requires(), List.copyOf(items),
+        doc.constructors(), doc.tycons(), doc.externals(), doc.iface());
+  }
+
+  /** Every binder key bound by one binding, including nested scopes. */
+  private static void collectKeys(Bind b, Set<String> out) {
+    out.add(b.binder().id().key());
+    if (b.rhs() instanceof Closure cl) {
+      // Formals bind too: a target that resolves to any enclosing formal
+      // is a local reference, never an external import.
+      for (Binder a : cl.args()) {
+        out.add(a.id().key());
+      }
+      collectExprKeys(cl.body(), out);
+    }
+  }
+
+  private static void collectExprKeys(Expr e, Set<String> out) {
+    if (e instanceof CaseE c) {
+      if (c.binder() != null) {
+        out.add(c.binder().id().key());
+      }
+      collectExprKeys(c.scrut(), out);
+      for (Alt a : c.alts()) {
+        for (Binder bd : a.binders()) {
+          out.add(bd.id().key());
+        }
+        collectExprKeys(a.rhs(), out);
+      }
+    } else if (e instanceof LetE l) {
+      for (Bind b : l.binds()) {
+        collectKeys(b, out);
+      }
+      collectExprKeys(l.body(), out);
+    } else if (e instanceof TickE t) {
+      collectExprKeys(t.body(), out);
+    }
+  }
+
+  /** One collapsible forwarder: the external target plus its formal count. */
+  private record Target(Ident fun, int arity) {}
+
+  /**
+   * Register one forwarder candidate. See Note [Forwarder call-through].
+   * Anything that is not exactly {@code f x1..xn = g x1..xn} with an
+   * external {@code g} registers nothing. Only top-level bindings register:
+   * nested forwarder-shaped closures stay untouched (fail closed).
+   */
+  private static void register(Bind b, Set<String> bound, Map<String, Target> forwarders,
+      Set<String> ambiguous, OptCtx ctx) {
+    if (!(b.rhs() instanceof Closure cl)) {
+      return;
+    }
+    if (cl.body() == null || cl.args().isEmpty() || !cl.free().isEmpty()) {
+      return;
+    }
+    if (!("none".equals(cl.ccs()) || "dont-care".equals(cl.ccs()))) {
+      return;
+    }
+    if (!(cl.body() instanceof App app)) {
+      return;
+    }
+    List<Binder> formals = cl.args();
+    List<Arg> args = app.args();
+    if (args.size() != formals.size()) {
+      return;
+    }
+    for (int i = 0; i < formals.size(); i++) {
+      if (!(args.get(i) instanceof VarArg v)) {
+        return;
+      }
+      if (!v.id().key().equals(formals.get(i).id().key())) {
+        return;
+      }
+    }
+    Ident target = app.fun();
+    if (target == null || bound.contains(target.key())) {
+      return;
+    }
+    String key = b.binder().id().key();
+    if (target.key().equals(key)) {
+      return;
+    }
+    if (ambiguous.contains(key) || forwarders.containsKey(key)) {
+      // A key bound twice as a forwarder (or re-registered) is ambiguous:
+      // drop it so no call site can pick the wrong target.
+      forwarders.remove(key);
+      ambiguous.add(key);
+      return;
+    }
+    forwarders.put(key, new Target(target, formals.size()));
+    ctx.recordMatch(NAME, FORWARD_CALL);
+  }
+
+  /** Rewrite one binding's right-hand side with scope-tracked shadowing. */
+  private static Bind rewriteBind(OptCtx ctx, Bind b, Map<String, Target> forwarders) {
+    if (!(b.rhs() instanceof Closure cl) || cl.body() == null) {
+      return b;
+    }
+    Scope scope = new Scope(forwarders);
+    for (Binder a : cl.args()) {
+      scope.shadow(a.id().key());
+    }
+    // The forwarder's own formals shadow its key only when they collide;
+    // the binding itself stays visible to recursive positions, but a
+    // forwarder body never references itself (external target), so no
+    // self-rewrite can arise. See Note [Forwarder call-through].
+    Expr body = rewriteExpr(ctx, cl.body(), scope);
+    if (body == cl.body()) {
+      return b;
+    }
+    return new Bind(b.binder(), new Closure(cl.update(), cl.ccs(), cl.free(), cl.args(), body,
+        cl.typeReps(), cl.deadEnd()));
+  }
+
+  /** Lexical scope: nested binders deactivate same-keyed forwarders. */
+  private static final class Scope {
+    private final Map<String, Target> active = new HashMap<>();
+    private final List<String> pushed = new ArrayList<>();
+    private final List<Target> saved = new ArrayList<>();
+
+    Scope(Map<String, Target> forwarders) {
+      active.putAll(forwarders);
+    }
+
+    void shadow(String key) {
+      pushed.add(key);
+      saved.add(active.remove(key));
+    }
+
+    void restore(int mark) {
+      while (pushed.size() > mark) {
+        String key = pushed.remove(pushed.size() - 1);
+        Target prev = saved.remove(saved.size() - 1);
+        if (prev != null) {
+          active.put(key, prev);
+        }
+      }
+    }
+
+    int mark() {
+      return pushed.size();
+    }
+
+    Target lookup(String key) {
+      return active.get(key);
+    }
+  }
+
+  private static Expr rewriteExpr(OptCtx ctx, Expr e, Scope scope) {
+    if (e instanceof App a) {
+      Target target = scope.lookup(a.fun().key());
+      // Saturation gate: only a call supplying exactly the forwarder's
+      // formal count is the beta-redex the registration proved; under- or
+      // over-saturated sites keep the local call (fail closed).
+      if (target != null && a.args().size() == target.arity()) {
+        ctx.recordRewrite(NAME, FORWARD_CALL);
+        return new App(target.fun(), a.args());
+      }
+      return e;
+    }
+    if (e instanceof CaseE c) {
+      Expr scrut = rewriteExpr(ctx, c.scrut(), scope);
+      int mark = scope.mark();
+      if (c.binder() != null) {
+        scope.shadow(c.binder().id().key());
+      }
+      List<Alt> alts = null;
+      for (int i = 0; i < c.alts().size(); i++) {
+        Alt alt = c.alts().get(i);
+        int altMark = scope.mark();
+        for (Binder bd : alt.binders()) {
+          scope.shadow(bd.id().key());
+        }
+        Expr rhs = rewriteExpr(ctx, alt.rhs(), scope);
+        scope.restore(altMark);
+        if (rhs != alt.rhs()) {
+          if (alts == null) {
+            alts = new ArrayList<>(c.alts());
+          }
+          alts.set(i, new Alt(alt.c(), alt.con(), alt.lit(), alt.binders(), rhs));
+        }
+      }
+      scope.restore(mark);
+      if (scrut == c.scrut() && alts == null) {
+        return e;
+      }
+      return new CaseE(scrut, c.binder(), c.altType(),
+          alts == null ? c.alts() : List.copyOf(alts));
+    }
+    if (e instanceof LetE l) {
+      List<Bind> binds = null;
+      int mark = scope.mark();
+      // The bound names scope over the right-hand sides only in a
+      // recursive group; non-recursive right-hand sides see the outer
+      // scope. Shadowing the group up front is conservative (it can only
+      // suppress a rewrite, never misfire), so one discipline covers both.
+      for (Bind b : l.binds()) {
+        scope.shadow(b.binder().id().key());
+      }
+      for (int i = 0; i < l.binds().size(); i++) {
+        Bind b = l.binds().get(i);
+        Bind nb = rewriteBindIn(ctx, b, scope);
+        if (nb != b) {
+          if (binds == null) {
+            binds = new ArrayList<>(l.binds());
+          }
+          binds.set(i, nb);
+        }
+      }
+      Expr body = rewriteExpr(ctx, l.body(), scope);
+      scope.restore(mark);
+      if (binds == null && body == l.body()) {
+        return e;
+      }
+      return new LetE(l.noEscape(), l.rec(),
+          binds == null ? l.binds() : List.copyOf(binds), body);
+    }
+    if (e instanceof TickE t) {
+      Expr inner = rewriteExpr(ctx, t.body(), scope);
+      if (inner == t.body()) {
+        return e;
+      }
+      return new TickE(t.tick(), inner);
+    }
+    return e;
+  }
+
+  /**
+   * Rewrite a nested binding with the group's names already shadowed. The
+   * nested forwarder rule registers the binding from the outer collection
+   * walk, so this only retargets its call sites.
+   */
+  private static Bind rewriteBindIn(OptCtx ctx, Bind b, Scope scope) {
+    if (!(b.rhs() instanceof Closure cl) || cl.body() == null) {
+      return b;
+    }
+    int mark = scope.mark();
+    for (Binder a : cl.args()) {
+      scope.shadow(a.id().key());
+    }
+    Expr body = rewriteExpr(ctx, cl.body(), scope);
+    scope.restore(mark);
+    if (body == cl.body()) {
+      return b;
+    }
+    return new Bind(b.binder(), new Closure(cl.update(), cl.ccs(), cl.free(), cl.args(), body,
+        cl.typeReps(), cl.deadEnd()));
+  }
+}

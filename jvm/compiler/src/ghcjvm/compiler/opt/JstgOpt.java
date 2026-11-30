@@ -45,8 +45,10 @@ import java.util.Set;
  * known-hof-specialize, demand-thunk-elision, closure-env-slim,
  * lambda-lift]} plus
  * {@code grin-points-to-eval-devirt} (iso-w41-05, default-on since the
- * Round-2 promotion) and the Wave 41 opt-in gate below when its system
- * property is set; otherwise a comma-separated pass list.
+ * Round-2 promotion), the Wave 41 opt-in gate below when its system
+ * property is set, and {@code forwarder-call-through} (always last, so
+ * every shape-based pass above sees the pre-collapse program unchanged);
+ * otherwise a comma-separated pass list.
  * Unknown names fail closed with {@link IllegalArgumentException}. With
  * {@link OptCtx#lintEnabled()}, {@link JstgVerify} runs before pass 0 and
  * after every pass, attributing the exact offending pass.
@@ -55,9 +57,20 @@ import java.util.Set;
  * <ul>
  *   <li>{@code "grin-points-to-eval-devirt"} (iso-w41-05, default {@code
  *       true}; explicit {@code -Dghcjvm.codegen.grinPointsToEvalDevirt=false}
- *       restores the eleven-pass legacy pipeline).</li>
+ *       restores the twelve-pass legacy pipeline (eleven shape passes plus
+ *       the always-last forwarder call-through)).</li>
  *   <li>{@code "demand-producer-clone"} (iso-w41-06, default {@code false})
  *       behind {@code -Dghcjvm.codegen.demandProducerCloning=true}.</li>
+ *   <li>{@code "forwarder-call-through"} (rem-p2-perf-sub2x, always
+ *       last): collapses saturated calls to module-local single-hop
+ *       forwarders ({@code f x1..xn = g x1..xn} with an external {@code
+ *       g}) into direct calls to {@code g}. Last so every shape-based
+ *       pass above sees the pre-collapse program unchanged; only
+ *       {@link ghcjvm.compiler.Codegen} observes the retargeted sites
+ *       (its import call-site fast paths re-verify them fail-closed).
+ *       No gate: like the other shape passes it carries no system
+ *       property, so {@code -O0} ({@code "none"}) still runs zero
+ *       passes.</li>
  * </ul>
  *
  * <p>Per-binding 2.3-draft {@link OptFacts} are carried across passes on
@@ -166,7 +179,8 @@ public final class JstgOpt {
       // Wave 41: the gates below run AFTER LambdaLiftPass so they see
       // flat top-level producers; each pass re-checks its own system
       // property and returns the input identically when off, so explicit
-      // =false restores the eleven-pass legacy pipeline byte-identically.
+      // =false restores the twelve-pass legacy pipeline byte-identically
+      // (eleven shape passes plus the always-last forwarder call-through).
       // Batch 81 slot 2: ClosureEnvSlimPass ("closure-env-slim") runs in
       // default AFTER DemandThunkElisionPass (elision leaves dead
       // captures behind) and BEFORE LambdaLiftPass, so the lift budget
@@ -175,6 +189,14 @@ public final class JstgOpt {
       // system-property gate (INV-QUAL-006: general-purpose, no
       // benchmark/module/symbol recognition); -O0 ("none") still runs
       // zero passes.
+      // Batch 82 slot 2E: ForwarderCallThroughPass
+      // ("forwarder-call-through") runs in default LAST, after the Wave 41
+      // gates, so every shape-based pass above sees the pre-collapse
+      // program unchanged and only Codegen observes the retargeted sites
+      // (its import call-site fast paths re-verify them fail-closed).
+      // Default-on with no system-property gate (INV-QUAL-006:
+      // general-purpose, no benchmark/module/symbol recognition); -O0
+      // ("none") still runs zero passes.
       List<JstgPass> passes = new ArrayList<>(List.of(new CharBuilderSinkPass(),
           new PeepholeLicmPass(), new CountedArrayLoopPass(), new StreamFoldFusionPass(),
           new PeepholeLicmPass(), new ResultWrappedTmcPass(),
@@ -186,6 +208,7 @@ public final class JstgOpt {
       if (DemandProducerCloningPass.isEnabled()) {
         passes.add(new DemandProducerCloningPass());
       }
+      passes.add(new ForwarderCallThroughPass());
       return List.copyOf(passes);
     }
     List<JstgPass> out = new ArrayList<>();
@@ -214,6 +237,7 @@ public final class JstgOpt {
       case "lambda-lift" -> new LambdaLiftPass();
       case "grin-points-to-eval-devirt" -> new GrinPointsToEvalDevirtPass();
       case "demand-producer-clone" -> new DemandProducerCloningPass();
+      case "forwarder-call-through" -> new ForwarderCallThroughPass();
       case StingySelectorPeekPass.NAME -> new StingySelectorPeekPass();
       default -> throw new IllegalArgumentException("unknown JSTG opt pass " + name);
     };
