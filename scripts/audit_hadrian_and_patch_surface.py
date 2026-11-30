@@ -1,0 +1,503 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright (c) 2026 Moritz Angermann, zw3rk pte. ltd.
+"""Delete-Hadrian prep and upstream patch-surface auditor (INV-COMP-002).
+
+Scans ``docs/architecture/``, ``scripts/`` and the compiler/driver build
+orchestration (``frontend/``, ``native-hs/``, ``patches/``, ``Makefile``)
+for two defect classes:
+
+* hardcoded ``hadrian`` build-system assumptions that would block clean
+  Hadrian removal (invocations, build-rule inputs, prescriptive docs);
+* upstream GHC rebase patch-surface isolation failures (INV-COMP-002):
+  invasive edits to version-adapter-owned core files, patches that
+  strengthen ``hadrian/`` build rules, and unparseable patch files.
+
+Narrative mentions (doc prose, code comments, docstrings, zero-Hadrian
+refusal guards, abolish-transition records, process-supervision markers)
+are reported as non-blocking informational findings. Only code that
+*uses* Hadrian as a build system, and only patches that widen the
+invasive surface, block.
+
+Standard library only. Reads files, never executes anything: no child
+processes are spawned. Output is deterministic: files and findings are
+sorted, keys are sorted, and the report carries no timestamps.
+
+Usage::
+
+    python3 scripts/audit_hadrian_and_patch_surface.py        # JSON to stdout
+    python3 scripts/audit_hadrian_and_patch_surface.py --check # exit 1 on blockers
+    python3 scripts/audit_hadrian_and_patch_surface.py --root PATH
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import re
+import sys
+from dataclasses import dataclass
+from pathlib import Path
+
+REPO = Path(__file__).resolve().parents[1]
+SELF_NAME = Path(__file__).name
+
+VERSION = 1
+
+SCOPE_DIRS = ("docs/architecture", "scripts", "frontend", "native-hs", "patches")
+SCOPE_FILES = ("Makefile",)
+
+SCAN_SUFFIXES = frozenset(
+    {
+        ".py",
+        ".hs",
+        ".java",
+        ".c",
+        ".h",
+        ".md",
+        ".rst",
+        ".txt",
+        ".nix",
+        ".m4",
+        ".cabal",
+        ".in",
+        ".sh",
+        ".yaml",
+        ".yml",
+    }
+)
+
+EXCLUDE_DIR_NAMES = frozenset(
+    {
+        ".git",
+        ".worktrees",
+        ".build",
+        "target",
+        "oracle",
+        "agent-scratch",
+        "__pycache__",
+        ".gradle",
+        "node_modules",
+        "fixtures",
+        "observed",
+        "corpus",
+        "fakes",
+    }
+)
+
+HADRIAN_RE = re.compile(r"hadrian", re.IGNORECASE)
+HOOK_MENTION_RE = re.compile(r"[Hh]ook")
+
+INVOCATION_RE = re.compile(
+    r"hadrian/build|hadrian\s+(build|run|compile)|runhadrian"
+    r"|\$\(?\{?HADRIAN|hadrian\s+-{1,2}\S|hadrian.*\.shake",
+    re.IGNORECASE,
+)
+
+REFUSAL_RE = re.compile(r"""["']hadrian["']\s+in\b|zero[-_ ]hadrian""", re.IGNORECASE)
+
+SUPERVISION_RE = re.compile(
+    r'''"hadrian"\s*,|==\s*["']hadrian["']|\bcomm\b.*hadrian''', re.IGNORECASE
+)
+
+FLAG_PARITY_RE = re.compile(
+    r"hadrian.{0,60}-(O\d|f[A-Za-z])|-(O\d|f[A-Za-z]).{0,60}hadrian",
+    re.IGNORECASE,
+)
+
+NARRATIVE_RE = re.compile(
+    r"zero|refus|never|no[ _/]|not |without|legacy|abolish|upstream"
+    r"|plumbing|recipe|guard|instead|describe|consulted|free\b|documents that"
+    r"|equivalent",
+    re.IGNORECASE,
+)
+
+PRESCRIPTION_RE = re.compile(
+    r"\b(build|compile|run|invoke)\b.{0,50}\bhadrian/build\b", re.IGNORECASE
+)
+PRESCRIPTION_EXEMPT_RE = re.compile(
+    r"legacy|not this|abolish|instead|never|not how|no longer|still say",
+    re.IGNORECASE,
+)
+
+COMMENT_PREFIXES = ("#", "--", "//", "*", "/*", "dnl", ";")
+
+# Exact (repo-relative path, line needle) records that name a transitional
+# Hadrian reference which is NOT build coupling. Named individually with a
+# reason; never a prefix or directory skip.
+ACKNOWLEDGED: dict[tuple[str, str], str] = {
+    (
+        "Makefile",
+        "hadrian/src/Rules/Generate.hs",
+    ): "abolish pre-image existence check (check-alpha1-toolchain): skipped "
+       "unless GHC_JVM_SRC is set; verifies the pinned-tree file the abolish "
+       "patch deletes, never invokes Hadrian",
+}
+
+THIN_MAX_HUNKS = 2
+THIN_MAX_ADDED = 15
+
+FORBIDDEN_CORE = frozenset(
+    {
+        "compiler/GHC/Stg/Syntax.hs",
+        "compiler/GHC/CoreToStg.hs",
+        "compiler/GHC/Stg/Unarise.hs",
+        "compiler/GHC/StgToCmm/Prim.hs",
+        "compiler/GHC/Builtin/PrimOps.hs",
+    }
+)
+
+ABOLISH_PATCH_PREFIX = "patches/stable-ghc-alpha1/"
+
+
+@dataclass
+class Finding:
+    path: str
+    line: int
+    code: str
+    severity: str  # "error" (blocking) | "info" (advisory)
+    blocking: bool
+    detail: str
+
+    def as_dict(self) -> dict:
+        return {
+            "path": self.path,
+            "line": self.line,
+            "code": self.code,
+            "severity": self.severity,
+            "blocking": self.blocking,
+            "detail": self.detail,
+        }
+
+
+def _excluded(rel: Path) -> bool:
+    return any(part in EXCLUDE_DIR_NAMES for part in rel.parts)
+
+
+def iter_scan_files(root: Path) -> list[str]:
+    out: list[str] = []
+    for base in SCOPE_DIRS:
+        top = root / base
+        if not top.is_dir():
+            continue
+        for path in sorted(top.rglob("*")):
+            if not path.is_file():
+                continue
+            rel = path.relative_to(root)
+            if _excluded(rel):
+                continue
+            if rel.suffix in SCAN_SUFFIXES:
+                out.append(rel.as_posix())
+    for name in SCOPE_FILES:
+        if (root / name).is_file():
+            out.append(name)
+    return sorted(set(out))
+
+
+def _is_comment_line(stripped: str, suffix: str) -> bool:
+    if suffix == ".md" or suffix in {".rst", ".txt"}:
+        return True
+    for prefix in COMMENT_PREFIXES:
+        if stripped.startswith(prefix):
+            return True
+    return False
+
+
+def scan_hadrian_mentions(root: Path) -> list[Finding]:
+    findings: list[Finding] = []
+    for rel in iter_scan_files(root):
+        if rel.endswith(".patch"):
+            continue
+        if Path(rel).name == SELF_NAME:
+            continue
+        try:
+            raw = (root / rel).read_bytes()
+        except OSError:
+            continue
+        if b"\x00" in raw:
+            continue
+        suffix = Path(rel).suffix
+        in_docstring = False
+        for lineno, line in enumerate(
+            raw.decode("utf-8", errors="replace").splitlines(), 1
+        ):
+            if not HADRIAN_RE.search(line):
+                if suffix == ".py":
+                    quotes = line.count('"""') + line.count("'''")
+                    if quotes % 2 == 1:
+                        in_docstring = not in_docstring
+                continue
+            stripped = line.strip()
+            if suffix == ".py":
+                docstring_line = in_docstring
+                quotes = line.count('"""') + line.count("'''")
+                if quotes % 2 == 1:
+                    in_docstring = not in_docstring
+            else:
+                docstring_line = False
+            if rel.startswith(ABOLISH_PATCH_PREFIX) or (
+                "ALPHA1-ABOLISH" in rel and rel.endswith(".md")
+            ):
+                findings.append(
+                    Finding(rel, lineno, "ABOLISH_TRANSITION", "info", False,
+                            "abolish-transition record: deletes Hadrian rules, "
+                            "does not invoke them")
+                )
+            elif _is_comment_line(stripped, suffix) or docstring_line:
+                if PRESCRIPTION_RE.search(line) and not PRESCRIPTION_EXEMPT_RE.search(
+                    line
+                ):
+                    findings.append(
+                        Finding(rel, lineno, "FORBIDDEN_DOC_PRESCRIPTION",
+                                "error", True,
+                                "narrative prescribes hadrian/build for this "
+                                "compiler")
+                    )
+                else:
+                    findings.append(
+                        Finding(rel, lineno, "NARRATIVE_MENTION", "info", False,
+                                "prose/comment/docstring mention; no build coupling")
+                    )
+            elif SUPERVISION_RE.search(line):
+                findings.append(
+                    Finding(rel, lineno, "PROCESS_SUPERVISION", "info", False,
+                            "process-supervision marker, not a build dependency")
+                )
+            else:
+                key = next(
+                    ((p, n) for (p, n) in ACKNOWLEDGED if p == rel and n in line),
+                    None,
+                )
+                if key is not None:
+                    findings.append(
+                        Finding(rel, lineno, "ACKNOWLEDGED_TRANSITIONAL",
+                                "info", False, ACKNOWLEDGED[key])
+                    )
+                elif INVOCATION_RE.search(line):
+                    findings.append(
+                        Finding(rel, lineno, "HADRIAN_INVOCATION", "error", True,
+                                "hardcoded Hadrian build invocation blocks "
+                                "Hadrian removal")
+                    )
+                elif (
+                    REFUSAL_RE.search(line)
+                    or NARRATIVE_RE.search(line)
+                    or FLAG_PARITY_RE.search(line)
+                ):
+                    findings.append(
+                        Finding(rel, lineno, "REFUSAL_GUARD", "info", False,
+                                "zero-Hadrian refusal guard, flag-parity label, "
+                                "or narrative code mention")
+                    )
+                else:
+                    findings.append(
+                        Finding(rel, lineno, "HADRIAN_COUPLING", "error", True,
+                                "hardcoded Hadrian build-system reference blocks "
+                                "Hadrian removal")
+                    )
+    findings.sort(key=lambda f: (f.path, f.line, f.code))
+    return findings
+
+
+@dataclass
+class PatchTouch:
+    upstream: str
+    hunks: int
+    added: int
+    removed: int
+    hook: bool
+
+
+def parse_patch_file(root: Path, rel: str) -> tuple[list[PatchTouch], str | None]:
+    """Parse one unified-diff patch; second element is an error tag or None."""
+    try:
+        raw = (root / rel).read_bytes()
+    except OSError:
+        return [], "unreadable"
+    if b"\x00" in raw:
+        return [], "binary"
+    files: dict[str, list] = {}
+    current: str | None = None
+    in_diff = False
+    for line in raw.decode("utf-8", errors="replace").splitlines():
+        if line.startswith("diff --git"):
+            in_diff = True
+            m = re.search(r" b/(.+)$", line)
+            if not m:
+                return [], "malformed-header"
+            current = m.group(1)
+            files[current] = [0, 0, 0, False]
+        elif not in_diff:
+            continue
+        elif line.startswith("@@ "):
+            assert current is not None
+            files[current][0] += 1
+        elif line.startswith("+++ ") or line.startswith("--- "):
+            pass
+        elif line.startswith("+"):
+            assert current is not None
+            files[current][1] += 1
+            if HOOK_MENTION_RE.search(line):
+                files[current][3] = True
+        elif line.startswith("-"):
+            assert current is not None
+            files[current][2] += 1
+    if not files:
+        return [], "no-diffs"
+    touches = [
+        PatchTouch(up, h, a, r, k) for up, (h, a, r, k) in sorted(files.items())
+    ]
+    return touches, None
+
+
+def scan_patch_surface(root: Path) -> tuple[list[Finding], list[str]]:
+    findings: list[Finding] = []
+    unparsed: list[str] = []
+    patch_paths: list[str] = []
+    top = root / "patches"
+    if top.is_dir():
+        for path in sorted(top.rglob("*.patch")):
+            if not path.is_file():
+                continue
+            rel = path.relative_to(root)
+            if _excluded(rel):
+                continue
+            patch_paths.append(rel.as_posix())
+    patch_paths.sort()
+    for rel in patch_paths:
+        touches, error = parse_patch_file(root, rel)
+        if error is not None:
+            unparsed.append(rel)
+            findings.append(
+                Finding(rel, 0, "UNPARSED_PATCH", "error", True,
+                        f"patch fails closed: {error}; cannot prove the "
+                        "rebase surface")
+            )
+            continue
+        for touch in touches:
+            if touch.upstream.startswith("hadrian/"):
+                if touch.removed >= touch.added and rel.startswith(
+                    ABOLISH_PATCH_PREFIX
+                ):
+                    findings.append(
+                        Finding(rel, 0, "ABOLISH_PATCH", "info", False,
+                                f"deletes Hadrian rule ({touch.upstream}): "
+                                f"-{touch.removed}/+{touch.added}; "
+                                "removal-enabling, not coupling")
+                    )
+                else:
+                    findings.append(
+                        Finding(rel, 0, "HADRIAN_COUPLING_PATCH", "error", True,
+                                f"patch strengthens hadrian/ build rules "
+                                f"({touch.upstream}): -{touch.removed}/"
+                                f"+{touch.added}")
+                    )
+            elif touch.upstream in FORBIDDEN_CORE:
+                findings.append(
+                    Finding(rel, 0, "INVASIVE_CORE_PATCH", "error", True,
+                            f"patch touches version-adapter-owned core file "
+                            f"{touch.upstream}: {touch.hunks} hunks, "
+                            f"-{touch.removed}/+{touch.added}")
+                )
+            elif (
+                touch.removed == 0
+                and touch.hunks <= THIN_MAX_HUNKS
+                and touch.added <= THIN_MAX_ADDED
+                and touch.hook
+            ):
+                findings.append(
+                    Finding(rel, 0, "THIN_HOOK_SEAM", "info", False,
+                            f"thin hook addition in {touch.upstream}: "
+                            f"{touch.hunks} hunks, +{touch.added}")
+                )
+            else:
+                findings.append(
+                    Finding(rel, 0, "TRACKED_UPSTREAM_EDIT", "info", False,
+                            f"upstream edit tracked under rebase budgets "
+                            f"({touch.upstream}): {touch.hunks} hunks, "
+                            f"-{touch.removed}/+{touch.added}; enforced by "
+                            f"audit_upstream_rebase_surface.py")
+                )
+    findings.sort(key=lambda f: (f.path, f.line, f.code, f.detail))
+    return findings, sorted(unparsed)
+
+
+def build_report(root: Path) -> dict:
+    hadrian_findings = scan_hadrian_mentions(root)
+    patch_findings, unparsed = scan_patch_surface(root)
+    findings = sorted(
+        hadrian_findings + patch_findings,
+        key=lambda f: (f.path, f.line, f.code, f.detail),
+    )
+    blockers = [f for f in findings if f.blocking]
+    hadrian_blockers = [
+        f for f in blockers if f.code in {
+            "HADRIAN_INVOCATION", "HADRIAN_COUPLING",
+            "FORBIDDEN_DOC_PRESCRIPTION", "HADRIAN_COUPLING_PATCH"}
+    ]
+    patch_blockers = [
+        f for f in blockers if f.code in {"INVASIVE_CORE_PATCH", "UNPARSED_PATCH"}
+    ]
+    return {
+        "version": VERSION,
+        "spec": "Delete-Hadrian prep & upstream GHC patch-surface isolation "
+                "(INV-COMP-002)",
+        "scope": {
+            "scan_dirs": list(SCOPE_DIRS),
+            "scan_files": list(SCOPE_FILES),
+            "scan_suffixes": sorted(SCAN_SUFFIXES),
+            "excluded_dir_names": sorted(EXCLUDE_DIR_NAMES),
+            "forbidden_core_files": sorted(FORBIDDEN_CORE),
+            "thin_hook_shape": {
+                "removed_must_be_zero": True,
+                "max_hunks": THIN_MAX_HUNKS,
+                "max_added": THIN_MAX_ADDED,
+                "requires_hook_mention": True,
+            },
+        },
+        "summary": {
+            "total_findings": len(findings),
+            "blocking_findings": len(blockers),
+            "hadrian_blockers": len(hadrian_blockers),
+            "patch_blockers": len(patch_blockers),
+            "unparsed_patch_files": unparsed,
+            "status": "BLOCKED" if blockers else "CLEAN",
+        },
+        "findings": [f.as_dict() for f in findings],
+    }
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(
+        description="Audit Delete-Hadrian prep and INV-COMP-002 patch surface."
+    )
+    parser.add_argument("--root", default=str(REPO),
+                        help="repository root to scan")
+    parser.add_argument("--check", action="store_true",
+                        help="exit 1 when any blocking finding exists")
+    parser.add_argument("--report", default=None,
+                        help="write the JSON report to PATH")
+    args = parser.parse_args(argv)
+    report = build_report(Path(args.root))
+    text = json.dumps(report, indent=2, sort_keys=True) + "\n"
+    if args.report:
+        Path(args.report).write_text(text, encoding="utf-8")
+    else:
+        sys.stdout.write(text)
+    if args.check:
+        summary = report["summary"]
+        if summary["status"] == "BLOCKED":
+            sys.stderr.write(
+                f"BLOCKED: {summary['blocking_findings']} blocking findings "
+                f"({summary['hadrian_blockers']} hadrian, "
+                f"{summary['patch_blockers']} patch)\n"
+            )
+            return 1
+        sys.stderr.write(
+            f"CLEAN: {summary['total_findings']} advisory findings, "
+            "0 blockers\n"
+        )
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
