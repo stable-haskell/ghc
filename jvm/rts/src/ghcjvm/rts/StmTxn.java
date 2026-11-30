@@ -106,16 +106,6 @@ public final class StmTxn {
   private static final int INLINE_CAP = 8;
 
   /**
-   * Wave 29AS abort sentinel for {@link #applyWritesTracedLocked}: returned
-   * by identity when a traced write fails its version check. The sentinel is
-   * a dedicated empty list, never a live wake list (live lists are either
-   * {@code null} or heap-allocated {@code ArrayList}s), so the identity
-   * comparison in {@code finishInline} cannot confuse an empty success with
-   * an abort.
-   */
-  private static final List<TVar.Watch> TRACED_ABORTED = List.of();
-
-  /**
    * Wave 29W fast paths (graduate, committed on): pooled acquire installs
    * only the new trace (finish() already scrubbed every live slot), and
    * single-cap commits use the post-release census shape below.
@@ -1761,6 +1751,8 @@ public final class StmTxn {
         note("stm-abort");
         return Outcome.ABORTED;
       }
+      // Wave 45: validated above under these same locks — publish without
+      // the dead version re-check (see TVar.publishWriteLocked).
       for (int i = 0; i < n; i++) {
         TVar tv = order[i];
         if (!hasWrite(tv)) {
@@ -1770,10 +1762,7 @@ public final class StmTxn {
           deferred = new ArrayList<>(writeCount());
         }
         long expect = snapshotVersionOf(tv);
-        if (!tv.applyWriteLocked(expect, writeOf(tv), deferred)) {
-          note("stm-abort");
-          return Outcome.ABORTED;
-        }
+        tv.publishWriteLocked(expect, writeOf(tv), deferred);
       }
       note("stm-commit");
       if (deferred != null && !deferred.isEmpty()) {
@@ -2004,6 +1993,9 @@ public final class StmTxn {
       if (trace == NO_TRACE) {
         // Wave 33I: all n commit locks are already held; iterate inline slots
         // 0..n-1 directly by writeMask instead of 3x indexOf scans per TVar.
+        // Wave 45: writes publish through TVar.publishWriteLocked — the
+        // version re-check is dead here (readsValidLocked above ran under
+        // these same locks, so no writer can interleave).
         int wm = writeMask;
         for (int i = 0; i < n; i++) {
           if ((wm & (1 << i)) == 0) {
@@ -2013,20 +2005,14 @@ public final class StmTxn {
           if (deferred == null && tv.hasWatchers()) {
             deferred = new ArrayList<>(Integer.bitCount(wm));
           }
-          if (!tv.applyWriteLocked(snapVerAt(i), writeAt(i), deferred)) {
-            return Outcome.ABORTED;
-          }
+          tv.publishWriteLocked(snapVerAt(i), writeAt(i), deferred);
         }
       } else {
         // Wave 29AS: traced write application is outlined (test/observed
         // transactions only) so the production NO_TRACE loop above keeps
-        // this hot method small; the abort sentinel preserves the exact
-        // pre-outline trace event below.
+        // this hot method small. Wave 45: publication cannot fail (the
+        // read set validated above under these same locks).
         deferred = applyWritesTracedLocked(n);
-        if (deferred == TRACED_ABORTED) {
-          note("stm-abort");
-          return Outcome.ABORTED;
-        }
       }
       note("stm-commit");
       if (deferred != null && !deferred.isEmpty()) {
@@ -2048,9 +2034,10 @@ public final class StmTxn {
    * inlineSize == 2} with an overflow-free log: deterministic {@code
    * lockOrderId} order over two ordered locals (zero {@code TVar[]} array,
    * zero sort), direct acquire reads for validation, insertion-order (t0,
-   * t1) write application through {@link TVar#applyWriteLocked} (the same
+   * t1) write application through {@link TVar#publishWriteLocked} (the same
    * payload-before-version release publication, the same lazily allocated
-   * deferred wake list, the same version-failure abort), and the same D-028
+   * deferred wake list; no version-failure abort — validation above is
+   * authoritative under the held locks), and the same D-028
    * post-commit-lock wake posting (INV-RTS-004). Production-only
    * ({@code NO_TRACE}): traced 2-TVar commits ride {@link #finishInlineGeneral}
    * exactly as the general path does. Called only after the
@@ -2096,11 +2083,13 @@ public final class StmTxn {
    * Wave 29AX locked body of {@link #finishInline2}. Caller holds both
    * commit locks in {@code lockOrderId} order. Production-only ({@code
    * NO_TRACE}, enforced by {@link #finishInline}): direct slot validation
-   * and write application, same version-failure abort, same lazily
-   * allocated deferred wake list, same D-028 collect-under-locks via
-   * {@link #collectWakes}. Returns the pending wakes (possibly {@code
-   * null} when nothing drained), or {@link #LOCKED_ABORTED} by identity on
-   * validation/write failure; never posts.
+   * and write application, same lazily allocated deferred wake list, same
+   * D-028 collect-under-locks via {@link #collectWakes}. Wave 45: writes
+   * publish through {@link TVar#publishWriteLocked} — the version re-check
+   * is dead here (both locks held since the validation above, so no writer
+   * can interleave). Returns the pending wakes (possibly {@code null} when
+   * nothing drained), or {@link #LOCKED_ABORTED} by identity on validation
+   * failure; never posts.
    */
   private List<MessageWakeup> finishInline2Locked() {
     if (t0.version() != sv0 || t1.version() != sv1) {
@@ -2113,17 +2102,13 @@ public final class StmTxn {
       if (deferred == null && t0.hasWatchers()) {
         deferred = new ArrayList<>(Integer.bitCount(wm));
       }
-      if (!t0.applyWriteLocked(sv0, w0, deferred)) {
-        return LOCKED_ABORTED;
-      }
+      t0.publishWriteLocked(sv0, w0, deferred);
     }
     if ((wm & 2) != 0) {
       if (deferred == null && t1.hasWatchers()) {
         deferred = new ArrayList<>(Integer.bitCount(wm));
       }
-      if (!t1.applyWriteLocked(sv1, w1, deferred)) {
-        return LOCKED_ABORTED;
-      }
+      t1.publishWriteLocked(sv1, w1, deferred);
     }
     note("stm-commit");
     if (deferred != null && !deferred.isEmpty()) {
@@ -2151,10 +2136,12 @@ public final class StmTxn {
    * #NO_TRACE} path keeps its direct-slot loop inline). Applies every written
    * inline slot's payload under the already-held ordered commit locks,
    * allocating the deferred wake list lazily exactly as the pre-outline loop
-   * did. Returns the deferred list (possibly {@code null} when no committed
-   * TVar drained watchers) on success, or {@link #TRACED_ABORTED} by identity
-   * when a version check failed. Caller holds the commit locks; lock ordering
-   * ({@code lockOrderId}), payload-before-version publication, and D-028
+   * did. Wave 45: publishes through {@link TVar#publishWriteLocked} — the
+   * version re-check is dead here (the caller validated under these same
+   * locks in {@link #readsValidLocked}), so this always succeeds and returns
+   * the deferred list (possibly {@code null} when no committed TVar drained
+   * watchers). Caller holds the commit locks; lock ordering ({@code
+   * lockOrderId}), payload-before-version publication, and D-028
    * deferred-wake discipline are unchanged.
    */
   private List<TVar.Watch> applyWritesTracedLocked(int n) {
@@ -2169,9 +2156,7 @@ public final class StmTxn {
       if (deferred == null && tv.hasWatchers()) {
         deferred = new ArrayList<>(Integer.bitCount(writeMask));
       }
-      if (!tv.applyWriteLocked(expect, writeOf(tv), deferred)) {
-        return TRACED_ABORTED;
-      }
+      tv.publishWriteLocked(expect, writeOf(tv), deferred);
     }
     return deferred;
   }
@@ -2359,6 +2344,8 @@ public final class StmTxn {
       }
       // Wave 29AS: indexed loop (zero Iterator allocation on the general
       // >8-TVar path); element order and deferred discipline are unchanged.
+      // Wave 45: validated above under these same locks — publish without
+      // the dead version re-check (see TVar.publishWriteLocked).
       for (int i = 0, n = locked.size(); i < n; i++) {
         TVar tv = locked.get(i);
         if (!hasWrite(tv)) {
@@ -2371,10 +2358,7 @@ public final class StmTxn {
           deferred = new ArrayList<>(writeCount());
         }
         long expect = snapshotVersionOf(tv);
-        if (!tv.applyWriteLocked(expect, writeOf(tv), deferred)) {
-          note("stm-abort");
-          return Outcome.ABORTED;
-        }
+        tv.publishWriteLocked(expect, writeOf(tv), deferred);
       }
       note("stm-commit");
       if (deferred != null && !deferred.isEmpty()) {

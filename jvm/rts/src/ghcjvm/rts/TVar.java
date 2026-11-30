@@ -316,6 +316,36 @@ public final class TVar {
     if (cur != expectedVersion) {
       return false;
     }
+    publishWriteLocked(expectedVersion, newValue, deferred);
+    return true;
+  }
+
+  /**
+   * Wave 45: publish an already-validated write while holding this TVar's
+   * {@link #commitLock}. Every production commit path ({@link
+   * StmTxn#finishInline2Locked}, {@link StmTxn#finishInlineGeneral}, {@link
+   * StmTxn#commitUnderLocks}, {@link StmTxn#commitUnderLocksFlat}, and the
+   * traced applier) validates the whole read set under the ordered commit
+   * locks first, so the version re-check in {@link #applyWriteLocked} is dead
+   * on those paths: every writer mutates value and version only while holding
+   * this lock (the lock-free {@link #applyWriteSingleCap} lane runs only on
+   * the single registered carrier while no other mutator can interleave — see
+   * Note [Single-Carrier Identity for Non-CAS MVar/STM Fast Paths] in {@link
+   * RtsSwitchPoints}), and the caller holds it from validation through this
+   * call, so the version cannot change in between. Publication
+   * (payload-before-version release), the watcher census, the {@link
+   * RtsLock#LOCK} drain, and the trace notes are exactly {@link
+   * #applyWriteLocked}'s; only the redundant acquire re-read and its failure
+   * branch are gone. Cannot abort: callers publish only after the read set
+   * validated, and every written TVar carries a read entry (see {@link
+   * StmTxn}), so the published set is exactly the validated set.
+   *
+   * <p>Requires: caller holds {@link #commitLock}; {@code version ==
+   * expectedVersion}; {@code deferred} is non-null whenever a watcher may be
+   * drained (callers allocate it under the same commit locks that exclude new
+   * insertions, exactly like {@link #applyWriteLocked}).
+   */
+  void publishWriteLocked(long expectedVersion, Object newValue, List<Watch> deferred) {
     VALUE.setRelease(this, newValue);
     VERSION.setRelease(this, expectedVersion + 1);
     if (watcherCount == 0) {
@@ -324,7 +354,7 @@ public final class TVar {
           note("stm-write");
         }
       }
-      return true;
+      return;
     }
     synchronized (RtsLock.LOCK) {
       note("stm-write");
@@ -333,7 +363,6 @@ public final class TVar {
       }
       watcherCount = 0;
     }
-    return true;
   }
 
   /**
