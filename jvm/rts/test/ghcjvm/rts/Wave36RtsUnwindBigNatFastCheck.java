@@ -230,6 +230,9 @@ public final class Wave36RtsUnwindBigNatFastCheck {
     check("w36:top-no-fault", f.faultMessage() == null, String.valueOf(f.faultMessage()));
     check("w36:top-fast", f.unwindZeroUpdateFast == 1L, "fast=" + f.unwindZeroUpdateFast);
     check("w36:top-jumps", f.unwindFastJumps == 1L, "jumps=" + f.unwindFastJumps);
+    // Empty-state invariant: the final catch was consumed by the handler
+    // install, so zero catches remain and the gate parks at empty.
+    check("w36:top-drained", f.topCatchRsp == Integer.MAX_VALUE, "tc=" + f.topCatchRsp);
   }
 
   private static void checkCatchUnderMasksFast() {
@@ -238,12 +241,17 @@ public final class Wave36RtsUnwindBigNatFastCheck {
     f.pushInfo(Stop.frame(0, 0));
     RecordingHandler h = new RecordingHandler();
     check("w36:masks-push-catch", CatchFrame.push(f, h.self(), Abi.UNMASKED), "reserve");
+    int masksCatchDepth = f.rsp;
     check("w36:masks-push-m0", MaskFrame.push(f, Abi.UNMASKED), "reserve");
     check("w36:masks-push-m1",
         MaskFrame.push(f, Abi.MASKED_INTERRUPTIBLE), "reserve");
     check("w36:masks-push-m2",
         MaskFrame.push(f, Abi.MASKED_UNINTERRUPTIBLE), "reserve");
     pushFillers(f, 3);
+    // Live-state invariant: while the catch is live before the unwind, the
+    // gate names it exactly.
+    check("w36:masks-tracked-live", f.topCatchRsp == masksCatchDepth,
+        "tc=" + f.topCatchRsp + " catch=" + masksCatchDepth);
     f.mask = Abi.MASKED_UNINTERRUPTIBLE;
     f.next = new Raiser(payload).self();
     int st = Dispatcher.run(f);
@@ -255,7 +263,11 @@ public final class Wave36RtsUnwindBigNatFastCheck {
     check("w36:masks-no-fault", f.faultMessage() == null, String.valueOf(f.faultMessage()));
     check("w36:masks-fast", f.unwindZeroUpdateFast == 1L, "fast=" + f.unwindZeroUpdateFast);
     check("w36:masks-jumps", f.unwindFastJumps >= 1L, "jumps=" + f.unwindFastJumps);
-    check("w36:masks-tracked", f.topCatchRsp != Integer.MAX_VALUE,
+    // Empty-state invariant (09d400180 repair): the final catch was consumed
+    // by the handler install, so zero catches remain and the gate parks at
+    // empty. The old `!= MAX_VALUE` pinned the stale-high value the
+    // never-shrunk gate left behind, not a live catch.
+    check("w36:masks-tracked", f.topCatchRsp == Integer.MAX_VALUE,
         "tc=" + f.topCatchRsp);
   }
 
@@ -266,6 +278,7 @@ public final class Wave36RtsUnwindBigNatFastCheck {
     RecordingHandler outer = new RecordingHandler();
     RecordingHandler inner = new RecordingHandler();
     check("w36:nest-push-outer", CatchFrame.push(f, outer.self(), Abi.UNMASKED), "reserve");
+    int outerDepth = f.rsp;
     check("w36:nest-push-inner", CatchFrame.push(f, inner.self(), Abi.UNMASKED), "reserve");
     int innerDepth = f.rsp;
     check("w36:nest-tracked-inner", f.topCatchRsp == innerDepth,
@@ -279,6 +292,11 @@ public final class Wave36RtsUnwindBigNatFastCheck {
     check("w36:nest-outer-quiet", outer.got == null, "outer=" + outer.got);
     check("w36:nest-no-fault", f.faultMessage() == null, String.valueOf(f.faultMessage()));
     check("w36:nest-fast", f.unwindZeroUpdateFast == 1L, "fast=" + f.unwindZeroUpdateFast);
+    // Live-outer invariant: the inner catch was consumed but the outer catch
+    // is still live, so the gate repairs to the outer depth (never stale,
+    // never empty).
+    check("w36:nest-tracked-outer", f.topCatchRsp == outerDepth,
+        "tc=" + f.topCatchRsp + " outer=" + outerDepth);
   }
 
   // ------------------------------------------- unwind: intervening updates
@@ -560,6 +578,9 @@ public final class Wave36RtsUnwindBigNatFastCheck {
     check("w36:comp-mask", f.mask == Abi.MASKED_INTERRUPTIBLE, "mask=" + f.mask);
     check("w36:comp-no-fault", f.faultMessage() == null, String.valueOf(f.faultMessage()));
     check("w36:comp-fast", f.unwindZeroUpdateFast == 1L, "fast=" + f.unwindZeroUpdateFast);
+    // Empty-state invariant for the compiled geometry: the fused catch was
+    // consumed by the handler install, so zero catches remain.
+    check("w36:comp-drained", f.topCatchRsp == Integer.MAX_VALUE, "tc=" + f.topCatchRsp);
   }
 
   // ------------------------------------------------------------ BigNat: shape

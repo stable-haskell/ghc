@@ -356,13 +356,26 @@ public final class Fiber implements Stack {
    */
   int syncCatchHint = -1;
   /**
-   * W69: post-push {@code rsp} of the newest pushed {@code CatchFrame}, or
-   * {@link Integer#MAX_VALUE} when none is known. Set unconditionally on
-   * every catch push in {@link #pushInfo} (even when the side-stack record
-   * is skipped); removals never touch it. A stale-high value can only name
-   * a dead frame (pushes strictly grow {@code rsp}, so a live catch pushed
-   * later sits strictly higher), hence fails the slot-identity validation
-   * in {@link #tryUnwindZeroUpdateFast} and takes the exact slow path.
+   * W69: post-push {@code rsp} of the newest live {@code CatchFrame}, or
+   * {@link Integer#MAX_VALUE} when zero catches are live. Set unconditionally
+   * on every catch push in {@link #pushInfo} (even when the side-stack record
+   * is skipped); repaired on every side-stack pop in {@link
+   * #refreshTopCatchAfterPop} (via {@link #dropTopSpecialIf}).
+   *
+   * <p>Exact two-state invariant (INV-STACK-002):
+   * <ol>
+   *   <li>Live catch: while a catch is live — including an outer catch that
+   *   survives an inner catch's unwind — the gate names the newest live
+   *   catch's post-push {@code rsp} ({@code != Integer.MAX_VALUE}). A mask
+   *   restore pushed after a repair nests above the gate and is consumed
+   *   inline by the O(1) loop by design.</li>
+   *   <li>Empty: when the final catch is popped (normal return or raise
+   *   commit) and zero catches remain, the gate parks at {@link
+   *   Integer#MAX_VALUE}. A stale-high value can only name a dead frame
+   *   (pushes strictly grow {@code rsp}, so a live catch pushed later sits
+   *   strictly higher), hence fails the slot-identity validation in {@link
+   *   #tryUnwindZeroUpdateFast} and takes the exact slow path.</li>
+   * </ol>
    * Reset in {@link #clearSpecials} (bank identity change). An int pins no
    * heap reference (INV-HEAP-002).
    */
