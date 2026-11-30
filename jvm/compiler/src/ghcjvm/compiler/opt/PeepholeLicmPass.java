@@ -255,6 +255,19 @@ public final class PeepholeLicmPass implements JstgPass {
   // redrive folds the resulting case-of-case/let shapes). Every local
   // binder of the inlined copy is freshened first, so multiple call sites
   // in one loop never collide.
+  //
+  // <p>Note [Rec-group worker harvest]
+  // ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+  // Grouping is a frontend presentation detail, not semantics: GHC/STG
+  // top-level groups routinely bundle mutually independent bindings into
+  // one {@code rec} group. A member whose body mentions no key bound in
+  // its own group is semantically a non-recursive binding, so it harvests
+  // exactly like a singleton non-{@code rec} binding (same candidate gate,
+  // same freshening substitution, same budgets). Members mentioning any
+  // group key stay out: inlining a (mutually) recursive binding would copy
+  // a self-reference the freshening cannot discharge. Only top-level
+  // groups harvest; nested groups keep their local scoping. See Note
+  // [Rec-group worker harvest].
 
   /** W28F-3E: phase-2 driver over rewritten top-level bindings. */
   private List<Item> inlineLoopWorkers(OptCtx ctx, List<Item> items) {
@@ -265,6 +278,19 @@ public final class PeepholeLicmPass implements JstgPass {
         if (b.rhs() instanceof Closure c
             && isLoopWorkerCandidate(b.binder().id().key(), c)) {
           workers.put(b.binder().id().key(), c);
+        }
+      } else if (item instanceof BindGroup g && g.rec()) {
+        // See Note [Rec-group worker harvest].
+        Set<String> groupKeys = new HashSet<>();
+        for (Bind b : g.binds()) {
+          groupKeys.add(b.binder().id().key());
+        }
+        for (Bind b : g.binds()) {
+          if (b.rhs() instanceof Closure c
+              && isLoopWorkerCandidate(b.binder().id().key(), c)
+              && mentionsNoGroupKey(c.body(), groupKeys)) {
+            workers.put(b.binder().id().key(), c);
+          }
         }
       }
     }
@@ -584,6 +610,21 @@ public final class PeepholeLicmPass implements JstgPass {
       return false;
     }
     return !occursFree(cl.body(), key, new HashSet<>());
+  }
+
+  /**
+   * See Note [Rec-group worker harvest]: true when {@code body} mentions no
+   * key bound in its own {@code rec} group (shadow-aware via {@link
+   * #occursFree}, which tracks case/alt/let binders). The worker's own key
+   * is among the group keys, so self-mention is refused here as well.
+   */
+  private static boolean mentionsNoGroupKey(Expr body, Set<String> groupKeys) {
+    for (String key : groupKeys) {
+      if (occursFree(body, key, new HashSet<>())) {
+        return false;
+      }
+    }
+    return true;
   }
 
   /** W28F-3E: true when a non-join closure is bound inside any let. */
