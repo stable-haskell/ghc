@@ -8,8 +8,9 @@
 -- @single-entry-selector@ ('AllocSingleEntry' promotion and
 -- 'AllocSelector' shortening), @virtual-con@ (non-escaping local
 -- allocations marked 'RegionVirtualCon' within the target field budget),
--- @lambda-lift@ (closed\/small-capture local closures hoisted to
--- top-level workers with explicit parameters), @contify@ (tail-called
+-- @lambda-lift@ (closed\/small-capture local closures, non-recursive
+-- and directly self-recursive, hoisted to top-level workers with
+-- explicit parameters), @contify@ (tail-called
 -- local SCCs into 'MLetNoEscape' join points), @strict-fusion@
 -- (single-use finite-producer\/strict-consumer deforestation,
 -- accumulator sinking, case-of-known-value elimination, case-of-case

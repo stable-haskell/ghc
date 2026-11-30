@@ -11,8 +11,10 @@
 --
 -- * 'passLambdaLift': lift closed or small-capture local closures to
 --   top-level workers, generalizing captured locals into explicit
---   parameters (free-variable cap 4). Unlocks worker-tier classification
---   for the lifted workers on every backend.
+--   parameters (free-variable cap 4) -- non-recursive closures and
+--   directly self-recursive workers alike
+--   (See Note [Recursive lambda lifting]). Unlocks worker-tier
+--   classification for the lifted workers on every backend.
 -- * 'passContify': convert tail-called local (mutually) recursive SCCs
 --   whose every use is a saturated tail call into 'MLetNoEscape'
 --   join-point form. No heap closure allocation on any backend.
@@ -413,9 +415,33 @@ topIdents mm =
   [binderIdent binder | item <- mstgItems mm, binder <- boundBindersItem item]
     ++ [ident | MstgExternal ident _ _ _ _ _ <- mstgExternals mm]
 
+-- Note [Recursive lambda lifting]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- A single-binding directly self-recursive local closure lifts exactly
+-- like a non-recursive one: the captured locals become
+-- leading parameters of a fresh top-level worker, and every call site
+-- -- in the continuation and the worker body itself -- gains the
+-- captured arguments. Self-calls through 'MApp', 'MDirectCall' and
+-- 'MPureRecCall' are uniformly rewritten to plain 'MApp' of the worker
+-- (See 'rewriteCalls'), so after the rewrite no trace of the local
+-- binding remains: the module matches one where the worker was
+-- top-level all along, up to fresh names and leading parameters.
+-- Soundness rests on the same occurrence preconditions as the
+-- non-recursive lift (every free use a saturated call, no shadowing of
+-- the worker or of any captured name, captured locals all lexically
+-- enclosing, captured globals module-qualified), plus two recursive
+-- gates: every self-use is a saturated call, and the worker is not
+-- rebound inside its own body. Multi-binding groups (mutual recursion)
+-- stay local: 'tryLift' never inspects siblings, so they fail closed.
+-- Self-referencing helpers are grouped recursively (see 'liftOnce');
+-- lint-clean input stays lint-clean because the helper mentions only
+-- module-qualified globals in its @free@ list and every rewritten call
+-- targets a top-level worker in scope.
+--
 -- | Lift closed or small-capture local closures to top-level workers.
--- A liftable binding is a single non-recursive 'MLet'\/'MLetNoEscape'
--- closure with at least one parameter, whose every free use is a
+-- A liftable binding is a single 'MLet'\/'MLetNoEscape' closure with
+-- at least one parameter -- non-recursive, or directly self-recursive
+-- (See Note [Recursive lambda lifting]) -- whose every free use is a
 -- saturated call, whose captured locals are all lexically enclosing
 -- binders (at most 'lambdaLiftCap'), and whose captured globals are
 -- all module-qualified. The lifted worker takes the sorted captured
@@ -434,7 +460,16 @@ lambdaLift mm = goFix (0 :: Int) mm
       let taken = Set.fromList [miName ident | ident <- topIdents m]
           st0 = LlState (mstgUnit m) (mstgName m) taken
           (items, _, helpers) = foldl liftItem ([], st0, []) (mstgItems m)
-       in m {mstgItems = reverse items ++ [MBindGroup False [h] | h <- reverse helpers]}
+       in m {mstgItems = reverse items ++ [wrapHelper h | h <- reverse helpers]}
+    -- Helpers are emitted one binding per group. A helper that calls
+    -- itself (See Note [Recursive lambda lifting]) groups recursively;
+    -- anything else groups non-recursively, exactly as before. The
+    -- self-reference test is exact: a non-recursive lift leaves no
+    -- occurrence of its fresh binder behind, so only a lifted
+    -- self-recursive worker mentions its own binder.
+    wrapHelper h@(MstgBind binder rhs)
+      | binderIdent binder `Set.member` freeVarsRhsSet rhs = MBindGroup True [h]
+      | otherwise = MBindGroup False [h]
 
 liftItem :: ([MstgItem], LlState, [MstgBind]) -> MstgItem -> ([MstgItem], LlState, [MstgBind])
 liftItem (acc, st, helpers) item = case item of
@@ -528,34 +563,59 @@ liftAlts st avail (MstgAlt con binders rhs : rest) =
       (rest2, h2, st3) = liftAlts st2 avail rest
    in (MstgAlt con binders rhs2 : rest2, h1 ++ h2, st3)
 
--- | Attempt the lift of one single-binding non-recursive group. The
--- group list is passed so multi-binding or recursive groups fail
--- closed without inspecting siblings.
+-- | Attempt the lift of one single-binding group: a non-recursive
+-- closure, or a directly self-recursive worker
+-- (See Note [Recursive lambda lifting]). The group list is passed so
+-- Multi-binding groups (mutual recursion) fail closed without
+-- inspecting siblings.
 tryLift :: LlState -> Map.Map MstgIdent MstgBinder -> MstgExpr -> [MstgBind] -> Maybe (MstgExpr, MstgBind, LlState)
 tryLift st avail body binds = case binds of
   [MstgBind binder rhs] -> case rhs of
-      MClosure u c _ args@(_ : _) closureBody tr dd
-        | binderIdent binder `Set.notMember` freeVarsRhsSet rhs -> do
+      MClosure u c _ args@(_ : _) closureBody tr dd -> do
             let arity = length args
-                uses = collectUses (Map.singleton (binderIdent binder) arity) False body
-            -- Every free use is a saturated call, at least one exists.
-            if null uses || any (\(_, _, sat) -> not sat) uses
+                fun = binderIdent binder
+                -- A directly self-recursive worker mentions itself in
+                -- its own body; a single-binding group admits no other
+                -- form of recursion. (A stale free-list mention without
+                -- occurrences lifts exactly like a non-recursive
+                -- worker.)
+                selfRec = fun `Set.member` freeVarsExprSet closureBody
+                uses = collectUses (Map.singleton fun arity) False body
+                -- Self-uses live in the worker body and rewrite exactly
+                -- like continuation uses; a non-recursive worker has
+                -- none (See Note [Recursive lambda lifting]).
+                selfUses =
+                  if selfRec
+                    then collectUses (Map.singleton fun arity) False closureBody
+                    else []
+            -- Every free use, in the continuation and in the worker
+            -- itself, is a saturated call; at least one continuation
+            -- use exists (an uncalled worker is dead, not lifted).
+            if null uses || any (\(_, _, sat) -> not sat) (uses ++ selfUses)
               then Nothing
               else do
-                let captured = freeVarsExprSet closureBody `Set.difference` Set.fromList (map binderIdent args)
+                -- The worker itself is never a captured parameter: a
+                -- self-recursive mention is a call to rewrite, not a
+                -- value to close over
+                -- (See Note [Recursive lambda lifting]).
+                let captured = Set.delete fun (freeVarsExprSet closureBody `Set.difference` Set.fromList (map binderIdent args))
                     needed = Set.toList (Set.filter isLocalIdent captured)
                     globalRefs = Set.toList (captured `Set.difference` Set.fromList needed)
                 -- Captured locals are few, all lexically enclosing, and
                 -- unshadowed at every call site and inside the worker;
-                -- captured globals are all module-qualified. A worker
-                -- whose declared result is multi-lane and whose body
-                -- applies a captured local stays local (see Note
-                -- [Lifted Higher-Order Pair Results]).
+                -- captured globals are all module-qualified. The worker
+                -- itself is unshadowed in the continuation and inside
+                -- its own body, so every mention the rewriter sees is
+                -- the bound worker. A worker whose
+                -- declared result is multi-lane and whose body applies a
+                -- captured local stays local (see Note [Lifted
+                -- Higher-Order Pair Results]).
                 if length needed > lambdaLiftCap
                   || any (`Map.notMember` avail) needed
                   || not (Set.null (Set.fromList needed `Set.intersection` boundIdentsExpr body))
                   || not (Set.null (Set.fromList needed `Set.intersection` boundIdentsExpr closureBody))
-                  || binderIdent binder `Set.member` boundIdentsExpr body
+                  || fun `Set.member` boundIdentsExpr body
+                  || fun `Set.member` boundIdentsExpr closureBody
                   || any (== Nothing) [miModule ident | ident <- globalRefs]
                   || (isMultiLaneResult tr && not (Set.null (Set.fromList needed `Set.intersection` appliedFunIdents closureBody)))
                   then Nothing
@@ -563,17 +623,28 @@ tryLift st avail body binds = case binds of
                     let ordered = Set.toAscList (Set.fromList needed)
                         paramBinders = map (\v -> avail Map.! v) ordered
                     (freshIdent, st2) <- Just (freshGlobal st)
-                    let helper =
+                    -- The helper body is the worker body with every call
+                    -- (including self-calls) rewritten to the worker and
+                    -- its free lists repaired; the continuation is
+                    -- rewritten the same way
+                    -- (See Note [Recursive lambda lifting]).
+                    let helperBody =
+                          repairFree
+                            fun
+                            ordered
+                            (Map.keysSet avail)
+                            (rewriteCalls fun freshIdent ordered closureBody)
+                        helper =
                           MstgBind
                             (MstgBinder freshIdent (binderReps binder) (binderExported binder))
-                            ( MClosure u c globalRefs (paramBinders ++ args) closureBody tr dd
+                            ( MClosure u c globalRefs (paramBinders ++ args) helperBody tr dd
                             )
                         rewritten =
                           repairFree
-                            (binderIdent binder)
+                            fun
                             ordered
                             (Map.keysSet avail)
-                            (rewriteCalls (binderIdent binder) freshIdent ordered body)
+                            (rewriteCalls fun freshIdent ordered body)
                     return (rewritten, helper, st2)
       _ -> Nothing
   _ -> Nothing
@@ -593,6 +664,11 @@ freshGlobal st = go (0 :: Int) st
 
 -- | Rewrite every saturated call @f args@ into @f' needed args@. The
 -- caller guarantees no shadowing of @f@ and no non-call uses.
+-- Direct and pure-recursive calls to @f@ normalize to plain 'MApp' of
+-- the worker: after the lift the program reads exactly as if the
+-- worker had been top-level all along
+-- (See Note [Recursive lambda lifting]). Call arguments are binder
+-- references only, so there is nothing to rewrite inside them.
 rewriteCalls :: MstgIdent -> MstgIdent -> [MstgIdent] -> MstgExpr -> MstgExpr
 rewriteCalls fun fresh needed = go
   where
@@ -610,8 +686,12 @@ rewriteCalls fun fresh needed = go
       MLet rec binds body -> MLet rec (map goBind binds) (go body)
       MLetNoEscape rec binds body -> MLetNoEscape rec (map goBind binds) (go body)
       MTick tick body -> MTick tick (go body)
-      MDirectCall target args reps -> MDirectCall target args reps
-      MPureRecCall target args depth reps -> MPureRecCall target args depth reps
+      MDirectCall target args reps
+        | target == fun -> MApp fresh (extra ++ args)
+        | otherwise -> MDirectCall target args reps
+      MPureRecCall target args _depth reps
+        | target == fun -> MApp fresh (extra ++ args)
+        | otherwise -> MPureRecCall target args _depth reps
       MUnboxedReturn con args -> MUnboxedReturn con args
       MAllocCon mode con args -> MAllocCon mode con args
       MAllocSelector field con scrut -> MAllocSelector field con scrut
