@@ -457,15 +457,19 @@ class AdapterFlagNegativeTest(unittest.TestCase):
         # (Batch5 forwards '-ddump-simpl', '-fshow-warning-groups',
         # '-Werror=compat' and '-dno-debug-output' as evidenced
         # spellings, so those four left this list -- see the batch5
-        # triad.)
+        # triad. The job-0119 triad forwards '-ddump-rules',
+        # '-ddump-types', '-ddump-rule-firings', '-ddump-parsed-ast',
+        # '-ddump-spec', '-ddump-to-file', '-haddock',
+        # '-fhide-source-paths' and '-with-rtsopts' the same way, so
+        # those left this list too; '-ddump-tc-trace' stays as the
+        # still-closed sibling dump.)
         adapter = _adapter()
         for argv in (["--make", "-o", "prog", "-dcore-lint=yes", "Foo.hs"],
                      ["--make", "-o", "prog", "-dstg-lint=1", "Foo.hs"],
                      ["--make", "-o", "prog", "-dcmm-lint-all", "Foo.hs"],
                      ["--make", "-o", "prog", "-dasm-lint", "Foo.hs"],
                      ["--make", "-o", "prog", "-ddump-tc-trace",
-                      "Foo.hs"],
-                     ["--make", "-o", "prog", "-ddump-rules", "Foo.hs"]):
+                      "Foo.hs"]):
             with self.subTest(argv=argv):
                 with self.assertRaises(adapter.AdapterError):
                     adapter.compile_arguments(argv)

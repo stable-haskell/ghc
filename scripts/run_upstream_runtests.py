@@ -1929,14 +1929,77 @@ def write_cluster_report(store_path, catalog_path, report_path):
 # lane most perf compiles fail closed at the adapter, so their stats
 # are absent (``None``) and the driver dies with ``TypeError: int()
 # ... NoneType`` at the very end of a long run -- leaving
-# ``junit.xml`` 0 bytes and no ``summary.txt`` for the ingest below.
-# The pinned driver cannot be patched, so this runner guarantees the
-# contract itself: after the driver exits, ``ensure_driver_outputs``
-# verifies both files (present, non-empty, and -- for JUnit --
-# parsing as XML with a testsuite root).  Anything missing or unusable
-# is replaced by a minimal well-formed fallback recording the
-# harness-level failure, and the run reports nonzero.  Valid driver
-# outputs are never touched, so honest per-test evidence always wins.
+# ``junit.xml`` 0 bytes and no ``summary.txt`` for the ingest below
+# (job-0119: all 10,463 verdicts lost).  The pinned driver file
+# cannot be patched, so this runner launches it through a minimal
+# inline ``-c`` transport (:func:`build_driver_launch_argv`) that
+# re-execs the driver's own source with a single in-memory None-guard
+# (a ``None`` stat renders as ``0``; every non-``None`` value formats
+# exactly as before), and -- after the driver exits --
+# ``ensure_driver_outputs`` verifies both files (present, non-empty,
+# and -- for JUnit -- parsing as XML with a testsuite root) as an
+# additional safety net.  Anything missing or unusable is replaced by
+# a minimal well-formed fallback recording the harness-level failure,
+# and the run reports nonzero.  Valid driver outputs are never
+# touched, so honest per-test evidence always wins.
+#
+# Note [None-safe driver launch]
+# ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+# The transport is the same source, same interpreter, same arguments,
+# with only the crashing format guarded: it preserves the driver's
+# ``sys.argv`` (``argv[0]`` is the driver path, exactly as in a
+# direct launch), ``__file__``, ``__name__ == '__main__'``,
+# ``sys.path[0]`` (the driver directory, exactly as in a direct
+# launch), stdio, exit code, and every ``--config`` / ``-e`` payload
+# byte-identically.  When the guard pattern is absent (a future
+# driver that fixed or reworded the line), the source runs
+# unmodified and ``ensure_driver_outputs`` below stays the safety
+# net.
+DRIVER_NONE_GUARD_PATTERN = (
+    r"int\(([A-Za-z_][A-Za-z0-9_]*\.stat\.value)\)")
+DRIVER_NONE_GUARD_REPLACEMENT = (
+    r"(0 if \1 is None else int(\1))")
+
+# Inline ``-c`` transport re-executing the upstream driver None-safely
+# (see Note [None-safe driver launch]).  Operands: ``sys.argv[1]``
+# is the driver path, ``sys.argv[2:]`` the driver args.  Built from
+# the single-source guard pair above so the transport can never drift
+# from the documented pattern.
+DRIVER_RUNNER_CODE = (
+    "import os, re, sys\n"
+    "driver = sys.argv[1]\n"
+    "sys.argv = sys.argv[1:]\n"
+    "driver_dir = os.path.dirname(os.path.abspath(driver))\n"
+    "if sys.path and sys.path[0] == '':\n"
+    "    sys.path[0] = driver_dir\n"
+    "else:\n"
+    "    sys.path.insert(0, driver_dir)\n"
+    "text = open(driver, encoding='utf-8').read()\n"
+    "text = re.sub(r'" + DRIVER_NONE_GUARD_PATTERN + "',\n"
+    "              r'" + DRIVER_NONE_GUARD_REPLACEMENT + "', text)\n"
+    "code = compile(text, driver, 'exec')\n"
+    "exec(code, {'__name__': '__main__', '__file__': driver})\n"
+)
+
+
+def build_driver_launch_argv(argv):
+    """Map a :func:`build_argv` driver argv to the None-safe launch argv.
+
+    ``argv[:3]`` is ``[python, -B, -u]``, ``argv[3]`` the driver path,
+    ``argv[4:]`` the driver args.  The launch runs the inline
+    transport (:data:`DRIVER_RUNNER_CODE`) under the same interpreter
+    with the driver path as its first operand and the driver args
+    following untouched.  :func:`build_argv` output (and
+    ``--dry-run``) stays the canonical readable driver argv; this is
+    the execution transport only.  Raises ``ValueError`` on a short
+    argv (never a driver invocation).
+    """
+    if len(argv) < 4:
+        raise ValueError(
+            "driver argv needs [python, -B, -u, driver, ...args], "
+            "got %d token(s)" % len(argv))
+    return [argv[0], "-B", "-u", "-c", DRIVER_RUNNER_CODE,
+            argv[3], *argv[4:]]
 def _is_usable_junit(path) -> bool:
     """True when ``path`` is a non-empty JUnit file with a testsuite root."""
     try:
@@ -2290,12 +2353,17 @@ def main(argv=None) -> int:
             seen.add(d)
             prepend.append(d)
     env["PATH"] = os.pathsep.join(prepend)
-    proc = subprocess.run(argv, env=env, check=False)
-    # See Note [Driver outputs are always written]: a driver that dies
-    # tabulating absent (None) perf stats leaves junit.xml empty and no
-    # summary behind. Guarantee usable outputs before any ingest, and
-    # report nonzero when fallbacks were written (the driver's own exit
-    # is preserved when its outputs were fine).
+    # See Note [None-safe driver launch]: the pinned driver is
+    # re-executed through the inline transport, so a None perf stat
+    # renders as 0 instead of killing the run before --junit /
+    # --summary-file are written.  See Note [Driver outputs are
+    # always written]: a driver that still dies (genuinely, before
+    # writing) leaves junit.xml empty and no summary behind.
+    # Guarantee usable outputs before any ingest, and report nonzero
+    # when fallbacks were written (the driver's own exit is preserved
+    # when its outputs were fine).
+    proc = subprocess.run(build_driver_launch_argv(argv), env=env,
+                          check=False)
     outputs_rc = ensure_driver_outputs(args, proc.returncode)
     if args.ingest_into:
         rc = ingest_and_report(args)

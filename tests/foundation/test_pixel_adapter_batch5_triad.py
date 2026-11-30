@@ -85,7 +85,9 @@ present, and the mega-combine of old and new shapes forwards.
 
 Negative (-) legs: mixed admitted+refused invocations still refuse
 (new flags beside closed ``-M`` / ``-ddump-tc-trace`` /
-``--backpack``); ``-M``, ``.cmm``+``-no-hs-main``+``-outputdir``
+``--backpack``; ``-ddump-rules`` now rides -- see the job-0119
+triad -- so that leg uses the still-closed ``-ddump-tc-trace``
+sibling); ``-M``, ``.cmm``+``-no-hs-main``+``-outputdir``
 (T9050 shape), ``--backpack``+``-outputdir``, bare ``-i``,
 ``-ignore-dot-ghci``, unevidenced dumps, neighbor payloads and
 unknown flags refuse; sourceless ``-c`` / ``--make`` with new flags
@@ -434,8 +436,10 @@ class Batch5NegativeTest(unittest.TestCase):
              "--backpack", "-outputdir", "M.out"],
             # New -i dir beside closed unevidenced dump.
             ["-c", "M.hs", "-O0", "-iT17045", "-ddump-tc-trace"],
-            # New -ddump-simpl beside closed -ddump-rules.
-            ["-c", "M.hs", "-O0", "-ddump-simpl", "-ddump-rules"],
+            # New -ddump-simpl beside the still-closed
+            # -ddump-tc-trace sibling (-ddump-rules now rides -- see
+            # the job-0119 triad).
+            ["-c", "M.hs", "-O0", "-ddump-simpl", "-ddump-tc-trace"],
             # New rendering spellings beside closed payload.
             ["-c", "M.hs", "-O0", "-fshow-warning-groups",
              "-Werror=x-dangerous"],

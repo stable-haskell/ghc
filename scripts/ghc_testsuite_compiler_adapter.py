@@ -641,10 +641,13 @@ _CODEGEN_TOGGLES = (
 # Dump control (job-0100: 7,091 mass refusals on
 # ``-fno-dump-with-ways``): ``-fno-dump-with-ways`` is the default-line
 # spelling and ``-fdump-with-ways`` its paired polarity (per-test
-# overrides). Pure dump-file naming: no codegen, no execution model,
-# no package surface.
+# overrides). Job-0119 (``temurin-jar/normal``) evidenced
+# ``-ddump-to-file`` (5 rows) the same way: it only redirects dump
+# output into ``<module>.dump-*`` files. Pure dump-file naming: no
+# codegen, no execution model, no package surface.
 _DUMP_CONTROL_FLAGS = (
     "-fno-dump-with-ways", "-fdump-with-ways",
+    "-ddump-to-file",
 )
 
 # Simplifier dump evidenced by a live job-0100 refusal singleton (a
@@ -652,11 +655,17 @@ _DUMP_CONTROL_FLAGS = (
 # -dsuppress-idinfo -dno-typeable-binds``): the dump goes to stdout,
 # which testlib redirects into ``comp.stderr`` and compares honestly
 # against the golden, so forwarding preserves exit-code semantics and
-# never masks output. Sibling unbounded dumps with no live evidence
-# (``-ddump-tc-trace``, ``-ddump-rules``, ``-ddump-types``, ...)
+# never masks output. Job-0119 (``temurin-jar/normal``) evidenced the
+# remaining unbounded dump siblings the same way (per-test
+# ``extra_hc_opts`` the pinned frontend validates loudly):
+# ``-ddump-types`` (58 rows), ``-ddump-rule-firings`` (10),
+# ``-ddump-rules`` (10), ``-ddump-parsed-ast`` (9) and ``-ddump-spec``
+# (5).  Still-unevidenced unbounded dumps (``-ddump-tc-trace``, ...)
 # stay refused.
 _UNBOUNDED_DUMP_FLAGS = (
     "-ddump-simpl",
+    "-ddump-types", "-ddump-rule-firings", "-ddump-rules",
+    "-ddump-parsed-ast", "-ddump-spec",
 )
 
 # C-source lane marker: upstream ``testlib.simple_build`` appends
@@ -813,6 +822,28 @@ _WARNING_NAMES = (
 # here.
 _CPP_FLAGS = ("-cpp",)
 
+# Exact Haddock doc-mode spelling evidenced by job-0119
+# (``temurin-jar/normal``: 62 rows carry ``-haddock`` in per-test
+# ``extra_hc_opts``). The pinned frontend (real GHC) implements the
+# mode identically to stock, and the sibling driver
+# (``scripts/ghc_jvm.py`` ``_FRONTEND_BOOL_FLAGS``, grounded in the
+# pinned GHC flag table) already forwards it as a boolean flag, so
+# this seam forwards it verbatim for parity. The negated spelling
+# (``-no-haddock``) has no live row and stays refused: exact spelling
+# only, no polarity escape.
+_HADDOCK_FLAGS = ("-haddock",)
+
+# Exact source-path rendering spelling evidenced by job-0119
+# (``temurin-jar/normal``: 19 rows carry ``-fhide-source-paths`` in
+# per-test ``extra_hc_opts``). Pure diagnostic rendering (hides
+# source paths in messages for byte-stable goldens); the pinned
+# frontend validates it loudly. Neighboring unlisted ``-f`` toggles
+# (``-fno-full-laziness``, ``-fshow-valid-hole-fits``, ...) stay
+# refused: no generic ``-f`` escape.
+_SOURCE_PATH_FLAGS = (
+    "-fhide-source-paths",
+)
+
 
 def _is_warning_flag(arg: str) -> bool:
     """Whether ``arg`` is a pinned GHC warning spelling this lane forwards.
@@ -893,11 +924,17 @@ def compile_arguments(argv: list[str]) -> list[str]:
     (``_PRINT_TOGGLES``), exact lint spellings (``_LINT_FLAGS``),
     the interface-output spelling (``_INTERFACE_SPELLINGS``), and
     exact codegen spellings (``_CODEGEN_TOGGLES``), the exact
-    preprocessing spelling (``_CPP_FLAGS``) -- every one evidenced
-    by live ``all.T`` rows and validated loudly by the pinned
-    frontend. The upstream default ``TEST_HC_OPTS`` line rides too
-    (see Note [Adapter upstream default TEST_HC_OPTS]): dump-control
-    spellings (``_DUMP_CONTROL_FLAGS``), the evidenced simplifier dump
+    preprocessing spelling (``_CPP_FLAGS``), the ``-haddock``
+    doc-mode spelling (``_HADDOCK_FLAGS``), the
+    ``-fhide-source-paths`` rendering spelling
+    (``_SOURCE_PATH_FLAGS``), and the ``-with-rtsopts`` value flag in
+    space form (consumed literally, even dash-led, exactly like GHC)
+    and ``=``-joined form -- every one evidenced by live ``all.T``
+    rows (job-0119 for the last three families) and validated loudly
+    by the pinned frontend. The upstream default ``TEST_HC_OPTS``
+    line rides too (see Note [Adapter upstream default
+    TEST_HC_OPTS]): dump-control spellings
+    (``_DUMP_CONTROL_FLAGS``), the evidenced unbounded dumps
     (``_UNBOUNDED_DUMP_FLAGS``), the C-source lane marker
     (``_NO_HS_MAIN_FLAGS``), package-db suppression
     (``_PACKAGE_DB_SUPPRESSION_FLAGS``), the RTS link option
@@ -916,19 +953,18 @@ def compile_arguments(argv: list[str]) -> list[str]:
     (``warnings/``, ``unsatisfiable/``, ``pmcheck/``, ...),
     ``-unit`` / ``-main-is`` value pairs (multiple-home-unit and
     module entry-point rows), joined ``-i<dir>`` import paths
-    (``parser:T17045b`` multimod rows), and module-name source
-    positionals (``testlib.simple_build`` passes the runner's
-    ``top_mod`` verbatim: ``--make -o <name> <name>``,
+    (``parser:T17045b`` multimod rows), and
+    module-name source positionals (``testlib.simple_build`` passes
+    the runner's ``top_mod`` verbatim: ``--make -o <name> <name>``,
     ``--make <Module>``; ``extras_build`` compiles module-named
     extras with ``-c``).
     Deliberately no generic namespace escape: spelling variants such
-    as ``-dcore-lint=yes``, unevidenced unbounded dumps
-    (``-ddump-tc-trace``, ``-ddump-rules``, ``-ddump-types``, ...),
-    the interpreter toggle (``-fexternal-interpreter``) and
-    neighboring unlisted ``-f`` toggles (``-fno-full-laziness``,
-    ``-fhide-source-paths``, ``-fshow-valid-hole-fits``, ...),
-    optimizer/codegen toggles, profiling/threaded/dynamic flags,
-    the GHCi flag (``-ignore-dot-ghci``: no interpreter lane),
+    as ``-dcore-lint=yes``, still-unevidenced unbounded dumps
+    (``-ddump-tc-trace``, ...), the interpreter toggle
+    (``-fexternal-interpreter``) and neighboring unlisted ``-f``
+    toggles (``-fno-full-laziness``, ``-fshow-valid-hole-fits``,
+    ...), optimizer/codegen toggles, profiling/threaded/dynamic
+    flags, the GHCi flag (``-ignore-dot-ghci``: no interpreter lane),
     dependency mode (``-M``: makefile-dependency output, never a
     compile), package-database spellings beyond the one suppression
     (``-package-db``, ``-hide-all-packages``, ``-trust``),
@@ -945,9 +981,10 @@ def compile_arguments(argv: list[str]) -> list[str]:
     ``-Wx-...``, warning categories) and the remaining ``-W``
     ``=``-payload spellings (``-Werror=x-dangerous``,
     ``-Wwarn=...``, ``-Wno-error=...``), other ``=``-payload
-    spellings beyond the pinned ``=never`` rendering pair
-    (``-dppr-cols=200``,
-    ``-frefinement-level-hole-fits=2``), non-``.hs`` inputs
+    spellings beyond the pinned ``=never`` rendering pair and the
+    evidenced ``-with-rtsopts=`` value form (``-dppr-cols=200``,
+    ``-frefinement-level-hole-fits=2``, ``-rtsopts=all``),
+    non-``.hs`` inputs
     (``.lhs``, ``.hs-boot``, ``.cmm``: literate tests run under the
     ``literate`` way, never selected on this seam, and the JVM
     frontend tree ships no ``unlit`` binary; ``.hs-boot`` files only
@@ -1035,6 +1072,42 @@ def compile_arguments(argv: list[str]) -> list[str]:
             forwarded.append(arg)  # exact warning-behavior spelling; real GHC validates
         elif arg in _DEBUG_OUTPUT_FLAGS:
             forwarded.append(arg)  # exact debug suppression; real GHC validates
+        elif arg in _HADDOCK_FLAGS:
+            forwarded.append(arg)  # exact doc-mode spelling; real GHC validates
+        elif arg in _SOURCE_PATH_FLAGS:
+            forwarded.append(arg)  # exact rendering spelling; real GHC validates
+        elif arg == "-with-rtsopts":
+            # Note [Adapter RTS default-options value flag]: the
+            # standard GHC value flag (job-0119: 6 rows), the mirror
+            # of the already-supported ``-rtsopts`` link option. The
+            # space form consumes the next token literally -- even a
+            # dash-led RTS value such as ``-T`` (``rts:T17574``),
+            # exactly like GHC -- and the pinned frontend validates
+            # the value loudly. A missing or NUL/newline-carrying
+            # value refuses here (never silently dropped); a value
+            # that looks like a source is consumed as the value
+            # (again exactly like GHC), so the profile check below
+            # fails the sourceless invocation closed.
+            index += 1
+            if index >= len(argv) or not argv[index] \
+                    or any(c in argv[index] for c in '\0\r\n'):
+                raise AdapterError(
+                    '-with-rtsopts needs one nonempty value '
+                    '(no NUL/newline smuggling)')
+            forwarded.extend([arg, argv[index]])
+        elif arg.startswith("-with-rtsopts="):
+            # The ``=``-joined spelling rides whole and consumes
+            # nothing further (GHC ``HasArg`` dropEq precedent); an
+            # empty or NUL/newline-carrying payload refuses.  Exact
+            # ``-with-rtsopts=`` prefix only: no generic ``=`` escape
+            # (``-Werror=x-dangerous``, ``-dppr-cols=200`` and every
+            # other unevidenced payload spelling still refuse).
+            payload = arg[len("-with-rtsopts="):]
+            if not payload or any(c in payload for c in '\0\r\n'):
+                raise AdapterError(
+                    '-with-rtsopts= needs a nonempty payload '
+                    '(no NUL/newline smuggling)')
+            forwarded.append(arg)  # exact value spelling; real GHC validates
         elif arg == "-ignore-dot-ghci":
             # Note [Adapter no GHCi lane]: the interactive flag would
             # otherwise match the joined ``-i<dir>`` grammar below

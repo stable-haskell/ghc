@@ -80,9 +80,12 @@ pair admitted ``-Werror`` / ``-Wall`` / ``-w`` with closed custom,
 category and payload spellings; ``driver:T12752pass`` pairs
 admitted ``-Wcpp-undef`` with closed ``-D``; ``simplCore:T23864``
 pairs admitted lint with closed ``-package ghc``;
-``simplCore:T18649`` pairs admitted ``-O`` with closed
-``-ddump-rules``; ``driver:json_warn`` / ``json2`` pair closed
-``-fdiagnostics-as-json`` / dumps with refused customs;
+``simplCore:T18649`` pairs admitted ``-O`` with the still-closed
+``-ddump-tc-trace`` sibling (its exact ``-ddump-rules`` argv now
+forwards -- see the job-0119 triad); ``driver:json_warn`` /
+``json2`` pair closed ``-fdiagnostics-as-json`` / dumps (``-ddump-types``
+now rides beside the still-closed ``-ddump-json``) with refused
+customs;
 ``typecheck:refinement_hole_fits`` pairs the admitted hole-fit
 toggles with the closed ``=``-payload; ``driver:T9050`` pairs
 closed ``-outputdir=.`` with ``-no-hs-main`` (riding since batch5)
@@ -402,9 +405,11 @@ class Batch4NegativeTest(unittest.TestCase):
             # closed -package ghc.
             ["-c", "T23864.hs", "-O", "-dcore-lint",
              "-package", "ghc", "-Wno-gadt-mono-local-binds"],
-            # simplCore:T18649: admitted -O/-Wno- name beside
-            # closed -ddump-rules.
-            ["-c", "T18649.hs", "-O", "-ddump-rules",
+            # simplCore:T18649: admitted -O/-Wno- name beside the
+            # still-closed -ddump-tc-trace sibling (T18649's exact
+            # -ddump-rules argv now forwards -- see the job-0119
+            # triad -- so this leg uses the still-closed dump).
+            ["-c", "T18649.hs", "-O", "-ddump-tc-trace",
              "-Wno-simplifiable-class-constraints"],
             # driver:json_warn: closed -fdiagnostics-as-json and
             # custom -Wx-partial beside admitted -Wunused-matches.

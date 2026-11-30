@@ -69,8 +69,10 @@ suppression flags (and ``-no-hs-main``, riding since batch5) with
 closed ``-ddump-cmm``; the suppression-flags leg pairs admitted
 flags with closed ``-ddump-tc-trace`` (T16197b's exact
 ``-ddump-simpl`` argv now forwards -- see the batch5 triad);
-``readFail048`` pairs closed ``-cpp`` with closed
-``-haddock``); package/db/trust, execution-model, output-dir,
+``readFail048`` pairs admitted ``-cpp`` with the still-closed
+``-ddump-tc-trace`` sibling (its exact ``-haddock`` argv now
+forwards -- see the job-0119 triad); package/db/trust,
+execution-model, output-dir,
 dependency-mode, non-``.hs``-input, unpinned/custom/payload
 ``-W``-family and ``=``-payload shapes refuse (the pinned warning
 vocabulary itself now rides -- see the batch4 triad); ``-c`` /
@@ -325,8 +327,11 @@ class Batch3NegativeTest(unittest.TestCase):
             # sibling dump).
             ["-c", "T16197b.hs", "-O0", "-ddump-tc-trace",
              "-dsuppress-uniques", "-dsuppress-all"],
-            # parser:readFail048: closed -cpp with closed -haddock.
-            ["-c", "readFail048.hs", "-O0", "-cpp", "-haddock"],
+            # parser:readFail048: admitted -cpp beside the
+            # still-closed -ddump-tc-trace sibling (readFail048's
+            # exact -haddock argv now forwards -- see the job-0119
+            # triad -- so this leg uses the still-closed dump).
+            ["-c", "readFail048.hs", "-O0", "-cpp", "-ddump-tc-trace"],
         )
         for argv in cases:
             with self.subTest(argv=argv):
