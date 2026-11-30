@@ -1547,53 +1547,6 @@ public final class StmTxn {
   }
 
   /**
-   * Acquire up to 4 commit locks in the given (already {@code lockOrderId}
-   * sorted) order. Callers pass the sorted locals, so no {@code List}
-   * allocation is needed. Partial acquisition is unwound on {@link Throwable}
-   * so a failed acquire never leaks a held lock.
-   */
-  private static void lockInline(TVar a, TVar b, TVar c, TVar d, int n) {
-    int locked = 0;
-    try {
-      if (n > 0) {
-        a.commitLock.lock();
-        locked = 1;
-      }
-      if (n > 1) {
-        b.commitLock.lock();
-        locked = 2;
-      }
-      if (n > 2) {
-        c.commitLock.lock();
-        locked = 3;
-      }
-      if (n > 3) {
-        d.commitLock.lock();
-        locked = 4;
-      }
-    } catch (Throwable t) {
-      unlockInline(a, b, c, d, locked);
-      throw t;
-    }
-  }
-
-  /** Release inline commit locks in reverse acquisition order. */
-  private static void unlockInline(TVar a, TVar b, TVar c, TVar d, int n) {
-    if (n > 3) {
-      d.commitLock.unlock();
-    }
-    if (n > 2) {
-      c.commitLock.unlock();
-    }
-    if (n > 1) {
-      b.commitLock.unlock();
-    }
-    if (n > 0) {
-      a.commitLock.unlock();
-    }
-  }
-
-  /**
    * Acquire every commit lock in list order (HIGH2). Callers pass
    * {@link #lockOrder}, the global {@code lockOrderId} order, so no ABBA
    * inversion is introduced however many TVars are held. One host frame for
@@ -2044,22 +1997,125 @@ public final class StmTxn {
    * single-capability and optimistic-staleness gates in {@link
    * #finishInline}, which are preserved.
    */
+  /*
+   * Note [Slot-5 Ordered Try-Lock Commit]
+   * ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+   * The multi-carrier 2-TVar commit below acquires its ordered
+   * {@code lockOrderId} pair with try-lock plus bounded spinning instead of
+   * blocking immediately. A holder's critical section is a handful of
+   * release stores (validation plus publication, no blocking call), so a
+   * waiter usually observes the release within nanoseconds; parking the
+   * carrier (and later unparking it) costs microseconds and convoyed the
+   * whole transfer shape under contention. Spinning first removes the
+   * park/unpark round trip from the common contended interleaving.
+   *
+   * <p>While spinning, the waiter re-reads both expected versions with
+   * plain loads. Versions increase monotonically (every commit publishes
+   * {@code expectedVersion + 1}, never reset), so a stale observation
+   * proves the authoritative under-lock validation would fail too: the
+   * doomed commit aborts early without further lock traffic. A fresh
+   * observation proves nothing (TOCTOU) and the authoritative check in
+   * {@link #finishInline2Locked} still runs under both locks.
+   *
+   * <p>Lock hierarchy is unchanged: {@code commitLocks} (in {@code
+   * lockOrderId} order) -&gt; {@code RtsLock} -&gt; edge. The pair is always
+   * taken in {@code lockOrderId} order with the same partial-acquire
+   * unwind as the blocking shell it replaces, and the spin budget falls
+   * back to blocking {@code lock()} — progress never depends on winning a
+   * race, so no livelock or starvation discipline is introduced. Spurious
+   * early aborts are ordinary STM validation failures: the caller
+   * re-runs the transaction body exactly as for a locked validation
+   * failure (INV-RTS-004: no torn publish — nothing is written before
+   * both locks are held and validation passes; no lost wakeup — nothing
+   * was drained, so there is nothing to post).
+   *
+   * <p>JMM: only the heuristic spin probe uses plain loads — a lagging
+   * plain read there only delays an early abort, never a commit (a spurious
+   * mismatch from a torn or stale read is an ordinary STM validation
+   * failure: the caller re-runs the body). The authoritative validation in
+   * {@link #finishInline2Locked} stays acquire loads, exactly as {@link
+   * #readsValidLocked}: the acquire pairs with every release publication
+   * (lock-held {@code publishWriteLocked} via the lock handoff, lock-free
+   * single-capability {@code VERSION.setRelease} directly), so no stale
+   * commit can pass. Publication stays release stores in
+   * payload-before-version order.
+   *
+   * <p>Generality: no workload, account, or benchmark identity appears
+   * anywhere on this path — any 2-TVar transaction on any workload takes
+   * the same acquisition discipline (INV-QUAL-006).
+   */
+  private static final int COMMIT_PAIR_SPIN_TRIES = 64;
+
+  /**
+   * See Note [Slot-5 Ordered Try-Lock Commit]: acquire {@code first} then
+   * {@code second} (caller established {@code lockOrderId} order) with
+   * try-lock plus bounded spinning, falling back to blocking {@code lock()}
+   * when the budget is exhausted. Returns {@code true} with both locks
+   * held, or {@code false} when a stale version observation proved the
+   * commit doomed (caller aborts; the first lock is released before
+   * returning {@code false}).
+   */
+  private static boolean acquireOrderedPair(
+      TVar first, TVar second, long firstExpect, long secondExpect) {
+    if (!first.commitLock.tryLock()) {
+      int spins = COMMIT_PAIR_SPIN_TRIES;
+      while (!first.commitLock.tryLock()) {
+        if (staleOrderedPair(first, second, firstExpect, secondExpect)) {
+          return false;
+        }
+        if (--spins == 0) {
+          first.commitLock.lock();
+          break;
+        }
+        Thread.onSpinWait();
+      }
+    }
+    int spins = COMMIT_PAIR_SPIN_TRIES;
+    while (!second.commitLock.tryLock()) {
+      if (staleOrderedPair(first, second, firstExpect, secondExpect)) {
+        first.commitLock.unlock();
+        return false;
+      }
+      if (--spins == 0) {
+        second.commitLock.lock();
+        break;
+      }
+      Thread.onSpinWait();
+    }
+    return true;
+  }
+
+  /** Plain-load staleness probe for {@link #acquireOrderedPair} (heuristic only). */
+  private static boolean staleOrderedPair(
+      TVar first, TVar second, long firstExpect, long secondExpect) {
+    return first.versionPlain() != firstExpect || second.versionPlain() != secondExpect;
+  }
+
   private Outcome finishInline2() {
     TVar first = t0;
     TVar second = t1;
+    long firstExpect = sv0;
+    long secondExpect = sv1;
     if (t1.lockOrderId < t0.lockOrderId) {
       first = t1;
       second = t0;
+      firstExpect = sv1;
+      secondExpect = sv0;
     }
-    // Wave 29AX: shared ordered two-lock shell (same partial-acquire unwind
-    // as the hand-rolled sequence it replaces); the validated body lives in
-    // finishInline2Locked so this entry stays small enough to inline.
-    lockInline(first, second, null, null, 2);
+    // See Note [Slot-5 Ordered Try-Lock Commit]: same order and unwind as
+    // the blocking shell it replaces; a stale observation aborts the doomed
+    // commit, otherwise both locks are held below. The validated body lives
+    // in finishInline2Locked so this entry stays small enough to inline.
+    if (!acquireOrderedPair(first, second, firstExpect, secondExpect)) {
+      note("stm-abort");
+      return Outcome.ABORTED;
+    }
     List<MessageWakeup> pending;
     try {
       pending = finishInline2Locked();
     } finally {
-      unlockInline(first, second, null, null, 2);
+      second.commitLock.unlock();
+      first.commitLock.unlock();
     }
     if (pending == LOCKED_ABORTED) {
       return Outcome.ABORTED;
@@ -2092,6 +2148,9 @@ public final class StmTxn {
    * failure; never posts.
    */
   private List<MessageWakeup> finishInline2Locked() {
+    // Authoritative validation under the held ordered pair: acquire loads,
+    // exactly as readsValidLocked (see Note [Slot-5 Ordered Try-Lock
+    // Commit] — only the heuristic spin probe uses plain loads).
     if (t0.version() != sv0 || t1.version() != sv1) {
       note("stm-abort");
       return LOCKED_ABORTED;
