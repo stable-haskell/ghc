@@ -66,6 +66,7 @@ module WasmGcWasiDriver
 
 import Data.Char (ord)
 import Data.List (findIndex, isInfixOf)
+import qualified Data.Set as Set
 import Data.Word (Word32, Word8)
 
 import MstgAst
@@ -105,20 +106,32 @@ import WasmGcTailAndWasiAst (shiftFuncIndices)
 --   parameters and the fused @maybe-eqString@ boolean test, which is
 --   decided for the missing-key arm. A @Just@-arm mentioning a key
 --   that is also an integer parameter refuses: the static choice
---   would be wrong even for default argv.
+--   would be wrong even for default argv. Post-opt arithmetic over
+--   unboxed integers reaches the temporaries case-dissolved
+--   (@case op# args of cb -> body@ over the 'IntExpr' language,
+--   including reboxing through the 'isIntBoxCon' family); the case
+--   binder carries the computed value. Anything outside that
+--   language -- dynamic comparisons, optimizer-lifted defaults that
+--   no longer reduce to a literal -- refuses exactly as before.
 -- * Region: the seed lambda body is outlined to a fresh top-level
 --   kernel (@wasiOutlinedKernel@) over the unboxed integers the
 --   unboxing cases bind (parameters, then seed). Unboxing cases
---   over known values become binders; variant selectors over known
---   strings\/booleans take their arm; every other case branches
---   transparently with binders unioned. The terminal @Solo#@
---   return unwraps to the unboxed core. Outlining is pure float-out
---   of a closed region: evaluation count and strictness are
---   unchanged (arguments are strict @i64@ values; thunks are
---   replicated exactly by the harness-equivalent parser), and every
---   free name must be an outlined binder, a top-level value, or
---   pure metadata -- harness code and void tokens refuse. Any
---   analysis imprecision can only miss a pair, never forge one:
+--   over known values become binders, over the boxed-integer
+--   family ('isIntBoxCon': @I#@ and @I64#@ share the @i64@ lane);
+--   variant selectors over known strings\/booleans take their arm;
+--   every other case branches transparently with binders unioned.
+--   The terminal @Solo#@ return unwraps to the unboxed core, and
+--   saturated calls, primops, literals, and saturated constructors
+--   end regions whose value the kernel computes directly. Outlining
+--   is pure float-out of a closed region: evaluation count and
+--   strictness are unchanged (arguments are strict @i64@ values;
+--   thunks are replicated exactly by the harness-equivalent
+--   parser), and every free name must be an outlined binder, a
+--   top-level value, or pure metadata -- harness code and void
+--   tokens refuse. Freeness is scope-correct
+--   ('freeVarsExprStrict', See Note [Scope-correct free variables]
+--   in 'MstgAst'): nested closure parameters are bound, not free.
+--   Any analysis imprecision can only miss a pair, never forge one:
 --   the runner pairs byte-identical stdout on both seeds, and the
 --   kernel still lowers through the genuine 'MstgToWasmGc' pipeline,
 --   which refuses what it cannot compile.
@@ -533,9 +546,12 @@ analyzePrepare :: MstgModule -> String -> MstgIdent -> AEnv -> MstgExpr -> Eithe
 analyzePrepare linked bench _prepIdent env expr = do
   (params, eSeed, lamBody) <- walk env [] expr
   (binders, argExprs, core) <- analyzeSeedRegion linked eSeed lamBody
+  -- The kernel closure captures exactly the quarantine-passing free
+  -- names (see 'analyzeSeedRegion'): the scope-correct set, so
+  -- nested closure parameters never leak into the capture list.
   let freeTop =
         [ ident
-        | ident <- freeVarsExpr core
+        | ident <- Set.toList (freeVarsExprStrict core)
         , ident `notElem` map binderIdent binders
         ]
       kbind =
@@ -636,6 +652,22 @@ isParamsCon con =
 isIHashCon :: MstgIdent -> Bool
 isIHashCon con =
   miName con == "I#" && miModule con `elem` map Just ["GHC.Internal.Types", "GHC.Types"]
+
+-- | The boxed-integer constructors the driver's @i64@ lane models
+-- exactly: @I#@ and @I64#@ unbox to the same two's-complement value
+-- the kernel receives as an argument. The parse worker, the static
+-- literal defaults, and the @Solo#@ result keep their @I#@-only
+-- shapes (that is the harness @Int@ contract); unboxing, reboxing,
+-- and let-tracking through the region admit the @Int64@ spelling
+-- too, since the lane never distinguishes them. 'Word#' spellings
+-- stay out: unsigned division and comparison are not the 'IntExpr'
+-- language. See Note [WASI paired-CLI entry shapes].
+isIntBoxCon :: MstgIdent -> Bool
+isIntBoxCon con =
+  isIHashCon con
+    || ( miName con == "I64#"
+          && miModule con `elem` map Just ["GHC.Internal.Int", "GHC.Int"]
+       )
 
 -- | Boolean constructors.
 isTrueCon, isFalseCon :: MstgIdent -> Bool
@@ -738,14 +770,18 @@ analyzeParamCase linked env _binder fields inner = case fields of
       (nothingBody, justBinder, justBody) <- case findArms alts of
         Just arms -> Right arms
         Nothing -> refuseWasi "maybe case is not Nothing/Just"
-      intDef <- resolveBoxedExpr linked nothingBody
       case justBody of
         -- Identity readback: a string parameter.
         MVar s | s == justBinder -> do
           defStr <- resolveStaticExpr linked nothingBody
           Right (Nothing, AStr defStr)
-        -- @read@ readback: an integer parameter.
-        _ | mentions justBinder justBody && anyRead justBody ->
+        -- @read@ readback: an integer parameter. The missing-key
+        -- default is resolved here only: the string arm above and
+        -- the fused boolean arm below never needed an integer
+        -- default, and resolving it eagerly refused their
+        -- (non-integer) missing-key arms.
+        _ | mentions justBinder justBody && anyRead justBody -> do
+          intDef <- resolveBoxedExpr linked nothingBody
           Right (Just (key, intDef), AParam key)
         -- Fused boolean test: statically the missing-key arm. The
         -- runtime argv guard (string extras exit 1, integer
@@ -840,7 +876,13 @@ analyzeSeedRegion linked env regionBody = do
   (pairs, core) <- go env [] regionBody
   let (binders, argExprs) = unzip pairs
       bound = map binderIdent binders
-  mapM_ (quarantine bound) (freeVarsExpr core)
+  -- Scope-correct freeness: the region keeps nested closures (join
+  -- points, loop workers) verbatim, and their parameters are bound,
+  -- not free. The shared 'freeVarsExprSet' reports those parameters
+  -- as free, which misrefused every region with a local closure;
+  -- 'freeVarsExprStrict' deletes closure parameters. See Note
+  -- [Scope-correct free variables] in 'MstgAst'.
+  mapM_ (quarantine bound) (Set.toList (freeVarsExprStrict core))
   Right (binders, argExprs, core)
   where
     topBound =
@@ -861,12 +903,14 @@ analyzeSeedRegion linked env regionBody = do
       | ident `elem` topBound = Right ()
       | ident `elem` topStrings = Right ()
       | miNamespace ident /= "v" = Right ()
-      | otherwise = refuseWasi ("unresolved kernel reference: " ++ miName ident)
+      | otherwise = refuseWasi ("unresolved kernel reference: " ++ show ident)
     go :: AEnv -> [(MstgIdent, MstgRhs)] -> MstgExpr -> Either String ([(MstgBinder, IntExpr)], MstgExpr)
     go e rhsMap expr = case stripCharge expr of
-      -- Strip unboxing cases over known integers into binders.
+      -- Strip unboxing cases over known integers into binders. The
+      -- boxed-integer family ('isIntBoxCon') unboxes to the same
+      -- @i64@ lane; the case binder carries the same value reboxed.
       MCase (MVar v) cb (MAlgAlt _) [MstgAlt (MDataAlt con) [xb] armBody]
-        | isIHashCon con
+        | isIntBoxCon con
         , Just ix <- lookup v e >>= avalIntExpr -> do
             (rest, core) <- go ((binderIdent xb, intExprAval ix) : (binderIdent cb, intExprAval ix) : e)
                                 rhsMap armBody
@@ -911,6 +955,20 @@ analyzeSeedRegion linked env regionBody = do
             core <- stripSolo rhsMap e r
             Right ([], core)
       MVar v -> Right ([], MVar v)
+      -- Calls, primops, literals, and saturated constructors end
+      -- regions whose value the kernel computes directly: they are
+      -- kept verbatim. Quarantine still confines every free name to
+      -- outlined binders, top-level values, or pure metadata, and
+      -- the lowering still refuses what it cannot compile, so a
+      -- terminal admitted here can only miss a pair, never forge
+      -- one.
+      term@(MApp _ _) -> Right ([], term)
+      term@(MDirectCall _ _ _) -> Right ([], term)
+      term@(MPureRecCall _ _ _ _) -> Right ([], term)
+      term@(MOp (MPrimOp _) _ _ _) -> Right ([], term)
+      term@(MLit _) -> Right ([], term)
+      term@(MCon _ _) -> Right ([], term)
+      term@(MAllocCon _ _ _) -> Right ([], term)
       _ -> refuseWasi "seed region does not end in a supported terminal"
     goArm e rhsMap cb (MstgAlt _con bs armBody) = do
       let e' = [(binderIdent b, AOpaque) | b <- bs] ++ [(binderIdent cb, AOpaque)] ++ e
@@ -996,7 +1054,7 @@ analyzeSeedRegion linked env regionBody = do
       MClosure _ _ _ [] body _ _ -> exprAval (stripCharge body)
       MSingleEntry body -> exprAval (stripCharge body)
       MClosure _ _ _ (_ : _) _ _ _ -> Right AOpaque
-      MConRhs _ con [arg] _ | isIHashCon con -> argAval arg
+      MConRhs _ con [arg] _ | isIntBoxCon con -> argAval arg
       MConRhs _ con [] _ | isTrueCon con -> Right (ABool True)
       MConRhs _ con [] _ | isFalseCon con -> Right (ABool False)
       MSelector _ _ _ -> Right AOpaque
@@ -1017,8 +1075,8 @@ analyzeSeedRegion linked env regionBody = do
             Right n -> ALit n
             Left _ -> AOpaque)
           MLit (StringLit s) -> Right (AStr s)
-          MCon con [arg] | isIHashCon con -> argAval arg
-          MAllocCon _ con [arg] | isIHashCon con -> argAval arg
+          MCon con [arg] | isIntBoxCon con -> argAval arg
+          MAllocCon _ con [arg] | isIntBoxCon con -> argAval arg
           _ -> Right AOpaque
     avalIntExpr (AParam name) = Just (IEParam name)
     avalIntExpr ASeed = Just IESeed
@@ -1032,7 +1090,10 @@ analyzeSeedRegion linked env regionBody = do
 
 -- | Pure integer expression analysis: literals, variables,
 -- machine primops, and the small closed family of base integer
--- operations. Constructor wrapping (@I#@) is transparent.
+-- operations. Constructor wrapping (the 'isIntBoxCon' family) is
+-- transparent, and post-opt case-dissolved primop temporaries
+-- (@case op# args of cb -> body@ over the 'IntExpr' language) bind
+-- the computed value. Anything else refuses.
 analyzePure :: MstgModule -> AEnv -> MstgExpr -> Either String Aval
 analyzePure linked env expr = case stripCharge expr of
   MVar v -> case lookup v env of
@@ -1049,16 +1110,33 @@ analyzePure linked env expr = case stripCharge expr of
         ey <- argExpr y
         Right (AExpr (IEDivMod kind ex ey))
   MCon con [x]
-    | miName con == "I#" -> analyzePure linked env (argToExpr x)
+    | isIntBoxCon con -> analyzePure linked env (argToExpr x)
   MAllocCon _ con [x]
-    | isIHashCon con -> analyzePure linked env (argToExpr x)
+    | isIntBoxCon con -> analyzePure linked env (argToExpr x)
   MCase scrut caseBinder _ [MstgAlt (MDataAlt con) [xb] body]
-    | miName con == "I#" -> do
+    | isIntBoxCon con -> do
         scrutAval <- analyzePure linked env scrut
         analyzePure linked ((binderIdent xb, scrutAval) : (binderIdent caseBinder, scrutAval) : env) body
   MTick _ e -> analyzePure linked env e
+  MCase (MOp (MPrimOp op) args _ _) cb (MPrimAlt _) [MstgAlt MDefaultAlt [] body]
+    -- Post-opt arithmetic over unboxed integers reaches prepare
+    -- temporaries case-dissolved: @case op# args of cb -> body@
+    -- computes the primop and continues in the arm, with the case
+    -- binder carrying the computed value. 'primopExpr' is exactly
+    -- the 'IntExpr' language the driver models, so the binder
+    -- extends the environment with the computed expression; a
+    -- refused primop falls through to the refusal below. Anything
+    -- outside that language -- dynamic comparisons, boolean
+    -- reboxings -- refuses exactly as before. See Note
+    -- [WASI paired-CLI entry shapes].
+    | Right ix <- primopExpr op args ->
+        analyzePure linked ((binderIdent cb, intExprAval ix) : env) body
   _ -> refuseWasi "unsupported driver expression"
   where
+    intExprAval (IELit n) = ALit n
+    intExprAval (IEParam name) = AParam name
+    intExprAval IESeed = ASeed
+    intExprAval ix = AExpr ix
     argToExpr (MVarArg v) = MVar v
     argToExpr (MLitArg lit) = MLit lit
     argExpr (MVarArg v) = avalIntExpr v

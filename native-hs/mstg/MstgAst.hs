@@ -38,6 +38,8 @@ module MstgAst
   , freeVarsRhs
   , freeVarsExprSet
   , freeVarsRhsSet
+  , freeVarsExprStrict
+  , freeVarsRhsStrict
   , boundBindersItem
   , localIdent
   , isLocalIdent
@@ -366,6 +368,93 @@ freeVarsRhsSet rhs = case rhs of
   MConRhs _ con args _ -> Set.insert con (Set.unions (map freeVarsArgSet args))
   MThunk body -> freeVarsExprSet body
   MSingleEntry body -> freeVarsExprSet body
+  MSelector _ con scrut -> Set.insert con (freeVarsArgSet scrut)
+
+-- Note [Scope-correct free variables]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- 'freeVarsRhsSet' (and through it 'freeVarsExprSet') reports a
+-- closure's own parameters as free: the 'MClosure' case unions the
+-- declared free list with the body's free variables without deleting
+-- the closure's argument binders. Every pre-existing consumer
+-- compensates at its own use site -- external argument filtering (as
+-- in 'refsTop') or expression-level traversal with an explicit
+-- argument list -- so the shared predicate is left unchanged.
+-- Analyses that close over an expression wholesale need the
+-- scope-correct set: the 'Strict' variants repeat exactly the same
+-- traversal but delete closure parameters, so a locally bound
+-- identifier (a join-point binder, a loop worker argument) never
+-- reads as a free reference.
+freeVarsExprStrict :: MstgExpr -> Set.Set MstgIdent
+freeVarsExprStrict expr = case expr of
+  MApp fun args -> Set.insert fun (Set.unions (map freeVarsArgSet args))
+  MVar ident -> Set.singleton ident
+  MLit _ -> Set.empty
+  MCon con args -> Set.insert con (Set.unions (map freeVarsArgSet args))
+  MOp _ args _ tycon ->
+    Set.unions (map freeVarsArgSet args)
+      `Set.union` maybe Set.empty Set.singleton tycon
+  MCase scrut binder _ alts ->
+    freeVarsExprStrict scrut
+      `Set.union` Set.delete (binderIdent binder) (Set.unions (map freeVarsAltStrict alts))
+  MLet _ binds body ->
+    let bound = [binderIdent binder | MstgBind binder _ <- binds]
+        frees =
+          Set.unions (map (freeVarsRhsStrict . rhsOf) binds)
+            `Set.union` freeVarsExprStrict body
+     in foldr Set.delete frees bound
+  MLetNoEscape _ binds body ->
+    let bound = [binderIdent binder | MstgBind binder _ <- binds]
+        frees =
+          Set.unions (map (freeVarsRhsStrict . rhsOf) binds)
+            `Set.union` freeVarsExprStrict body
+     in foldr Set.delete frees bound
+  MTick _ body -> freeVarsExprStrict body
+  MDirectCall fun args _ -> Set.insert fun (Set.unions (map freeVarsArgSet args))
+  MPureRecCall fun args _ _ -> Set.insert fun (Set.unions (map freeVarsArgSet args))
+  MUnboxedReturn con args -> Set.insert con (Set.unions (map freeVarsArgSet args))
+  MAllocCon _ con args -> Set.insert con (Set.unions (map freeVarsArgSet args))
+  MAllocSelector _ con scrut -> Set.insert con (freeVarsArgSet scrut)
+  MSpeculativeEval _ fast fallback -> freeVarsExprStrict fast `Set.union` freeVarsExprStrict fallback
+  MRegionVirtualCon con args -> Set.insert con (Set.unions (map freeVarsArgSet args))
+  MTmcLoop hole input nil cons elemFn tailFn ->
+    Set.delete
+      (binderIdent hole)
+      ( freeVarsArgSet input
+          `Set.union` freeVarsExprStrict nil
+          `Set.union` Set.fromList [cons, elemFn, tailFn]
+      )
+  MManagedSlice owner off len -> Set.unions (map freeVarsArgSet [owner, off, len])
+  MSimdCountedLoop _ idx bound body ->
+    freeVarsArgSet bound
+      `Set.union` Set.delete (binderIdent idx) (freeVarsExprStrict body)
+  MMakeHaskellWeak key val fin ->
+    Set.unions (map freeVarsArgSet (key : val : maybe [] (: []) fin))
+  MChargeBytes _ body -> freeVarsExprStrict body
+  where
+    rhsOf (MstgBind _ rhs) = rhs
+
+-- | Scope-correct alt traversal behind 'freeVarsExprStrict'.
+-- See Note [Scope-correct free variables].
+freeVarsAltStrict :: MstgAlt -> Set.Set MstgIdent
+freeVarsAltStrict (MstgAlt altCon binders body) =
+  let bound = map binderIdent binders
+   in foldr Set.delete (altConFree altCon `Set.union` freeVarsExprStrict body) bound
+  where
+    altConFree MDefaultAlt = Set.empty
+    altConFree (MDataAlt con) = Set.singleton con
+    altConFree (MLitAlt _) = Set.empty
+
+-- | Scope-correct right-hand-side traversal: identical to
+-- 'freeVarsRhsSet' except closure parameters are deleted.
+-- See Note [Scope-correct free variables].
+freeVarsRhsStrict :: MstgRhs -> Set.Set MstgIdent
+freeVarsRhsStrict rhs = case rhs of
+  MClosure _ _ free args body _ _ ->
+    (Set.fromList free `Set.union` freeVarsExprStrict body)
+      `Set.difference` Set.fromList (map binderIdent args)
+  MConRhs _ con args _ -> Set.insert con (Set.unions (map freeVarsArgSet args))
+  MThunk body -> freeVarsExprStrict body
+  MSingleEntry body -> freeVarsExprStrict body
   MSelector _ con scrut -> Set.insert con (freeVarsArgSet scrut)
 
 -- | Binders introduced by one top-level item.

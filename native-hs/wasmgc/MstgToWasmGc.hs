@@ -141,6 +141,7 @@ import MstgAst
   , TargetProfile (..)
   , boundBindersItem
   , freeVarsExprSet
+  , freeVarsExprStrict
   , isLocalIdent
   )
 import WasmGcAst
@@ -517,6 +518,16 @@ primSpec name = lookup name table
       , ("or64#", i2 (binary (binI64 I_I64Or)))
       , ("xor64#", i2 (binary (binI64 I_I64Xor)))
       , ("not64#", i1 (unary notI64))
+      -- Pinned GHC 9.14 also spells the @Int64#@ bitwise operators
+      -- with the @Int64#@ suffix (verified against @ghc-prim@:
+      -- @xorInt64# :: Int64# -> Int64# -> Int64#@, and likewise for
+      -- @and@/@or@/@not@). Two's-complement bitwise code is
+      -- representation-identical across the signed\/unsigned lane,
+      -- so they share the @i64@ instructions bit-for-bit.
+      , ("andInt64#", i2 (binary (binI64 I_I64And)))
+      , ("orInt64#", i2 (binary (binI64 I_I64Or)))
+      , ("xorInt64#", i2 (binary (binI64 I_I64Xor)))
+      , ("notInt64#", i1 (unary notI64))
       , ("int64ToWord64#", i1 (unary id))
       , ("word64ToInt64#", i1 (unary id))
       , ("word64ToWord#", i1 (unary id))
@@ -1024,9 +1035,15 @@ walkFun key encName body disc = walkExpr body disc
             (disc2, more) <- walkExpr cbody disc1
             return (disc2, more)
         | otherwise -> do
+            -- Scope-correct freeness: the body keeps nested closures
+            -- (join points, workers) verbatim, and their parameters
+            -- are bound, not captured. The shared 'freeVarsExprSet'
+            -- reports those parameters as free, which misrefused
+            -- liftable closures; 'freeVarsExprStrict' deletes them.
+            -- See Note [Scope-correct free variables] in 'MstgAst'.
             let freeLocals =
                   [ ident
-                  | ident <- Set.toList (freeVarsExprSet cbody)
+                  | ident <- Set.toList (freeVarsExprStrict cbody)
                   , isLocalIdent ident
                   , ident `notElem` map binderIdent args
                   ]

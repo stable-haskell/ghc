@@ -11,8 +11,9 @@ acceptance, and matching `I_F64Neg` / `I_F64ConvertUI64` coverage in
 the AST, binary writer, heap lowering, both verifiers and the sim
 oracle.
 
-Triad layout (INV-QUAL-007): regression tests pin the exact 135-entry
-primop table, the wasm opcode goldens (including the `I_F64Neg =
+Triad layout (INV-QUAL-007): regression tests pin the exact 155-entry
+primop table (135 Tier-3/4 rows plus the Int#/Word# I#/64# bitwise,
+bit-count/byteswap rows), the wasm opcode goldens (including the `I_F64Neg =
 0x9A` fix: 0x8C is f32.neg per the MVP numeric table, never f64.neg),
 the signed quotient overflow guard and the VT_F64 call-argument lane
 fix; positive tests model valid boundary semantics (i64 wraparound,
@@ -87,6 +88,8 @@ EXPECTED_PRIMOPS = {
     "quotWord#": (2, "i64"), "remWord#": (2, "i64"),
     "and#": (2, "i64"), "or#": (2, "i64"), "xor#": (2, "i64"),
     "not#": (1, "i64"),
+    "andI#": (2, "i64"), "orI#": (2, "i64"), "xorI#": (2, "i64"),
+    "notI#": (1, "i64"),
     "uncheckedShiftL#": (2, "i64"), "uncheckedShiftRL#": (2, "i64"),
     "eqWord#": (2, "i64"), "neWord#": (2, "i64"),
     "ltWord#": (2, "i64"), "leWord#": (2, "i64"),
@@ -105,6 +108,10 @@ EXPECTED_PRIMOPS = {
     "eqWord64#": (2, "i64"), "neWord64#": (2, "i64"),
     "ltWord64#": (2, "i64"), "leWord64#": (2, "i64"),
     "gtWord64#": (2, "i64"), "geWord64#": (2, "i64"),
+    "and64#": (2, "i64"), "or64#": (2, "i64"), "xor64#": (2, "i64"),
+    "not64#": (1, "i64"),
+    "andInt64#": (2, "i64"), "orInt64#": (2, "i64"),
+    "xorInt64#": (2, "i64"), "notInt64#": (1, "i64"),
     "int64ToWord64#": (1, "i64"), "word64ToInt64#": (1, "i64"),
     "word64ToWord#": (1, "i64"), "wordToWord64#": (1, "i64"),
     "narrow8Word#": (1, "i64"),
@@ -113,6 +120,10 @@ EXPECTED_PRIMOPS = {
     "word8ToWord#": (1, "i64"),
     "word16ToWord#": (1, "i64"),
     "word32ToWord#": (1, "i64"),
+    "popCnt64#": (1, "i64"), "popCnt#": (1, "i64"),
+    "clz64#": (1, "i64"), "clz#": (1, "i64"),
+    "ctz64#": (1, "i64"), "ctz#": (1, "i64"),
+    "byteSwap64#": (1, "i64"), "byteSwap#": (1, "i64"),
     "plusWord8#": (2, "i64"), "plusWord16#": (2, "i64"),
     "plusWord32#": (2, "i64"),
     "subWord8#": (2, "i64"), "subWord16#": (2, "i64"),
@@ -252,7 +263,7 @@ class Tier3TableRegression(unittest.TestCase):
             for path in (VERIFIER, ORACLE, PHASE2)
         }
 
-    def test_table_pins_all_135_primops(self) -> None:
+    def test_table_pins_all_155_primops(self) -> None:
         """The full Tier-3 breadth: no missing or extra rows."""
         self.assertEqual(dict(EXPECTED_PRIMOPS), self.table)
 
