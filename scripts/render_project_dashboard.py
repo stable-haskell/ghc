@@ -5816,7 +5816,8 @@ def render_queue_panel(queue: dict) -> str:
             "<tr>"
             f'<td><span class="pill {pcls}">{_esc(pri)}</span></td>'
             f"<td class=\"mono\">{_esc(row.get('label', ''))}</td>"
-            f"<td class=\"mono\">{_esc(row.get('host', ''))}</td>"
+            f"<td class=\"mono\" title=\"{_esc(row.get('host', ''))}\">"
+            f"{_esc(_short_host(row.get('host', '')))}</td>"
             f"<td>{_queue_status_cell(st, rc, row)}</td>"
             f"<td class=\"mono\">{_esc(_fmt_queue_elapsed(row.get('elapsed_s')))}"
             f" / {rc_s}</td></tr>")
@@ -5833,8 +5834,9 @@ def render_queue_panel(queue: dict) -> str:
         arows.append(
             "<tr>"
             f"<td class=\"mono\">{_esc(row.get('label', ''))}</td>"
-            f"<td class=\"mono\"><span class=\"dot g\"></span>"
-            f"{_esc(row.get('host', ''))}</td>"
+            f"<td class=\"mono\" title=\"{_esc(row.get('host', ''))}\">"
+            f"<span class=\"dot g\"></span>"
+            f"{_esc(_short_host(row.get('host', '')))}</td>"
             f"<td class=\"mono\">"
             f"{_esc(_fmt_queue_elapsed(row.get('elapsed_s')))}</td>"
             f"<td>{_queue_status_cell(st, row.get('rc'), row)}"
@@ -5852,7 +5854,8 @@ def render_queue_panel(queue: dict) -> str:
         drows.append(
             "<tr>"
             f"<td class=\"mono\">{_esc(row.get('label', ''))}</td>"
-            f"<td class=\"mono\">{_esc(row.get('host', ''))}</td>"
+            f"<td class=\"mono\" title=\"{_esc(row.get('host', ''))}\">"
+            f"{_esc(_short_host(row.get('host', '')))}</td>"
             f"<td class=\"mono\">"
             f"{_esc(_fmt_queue_elapsed(row.get('elapsed_s')))}</td>"
             f"<td>{_queue_status_cell(st, row.get('rc'), row)}"
@@ -5916,6 +5919,12 @@ def render_quotas_panel() -> str:
         '<button type="button" id="quotaRefreshBtn" class="quota-refresh" '
         'title="Refresh agent quotas" aria-label="Refresh agent quotas">'
         "&#8635;</button></div>")
+
+
+def _short_host(host: object) -> str:
+    """Compact display name for remote Macs: aarch64-darwin-N.lan -> mac-N."""
+    s = str(host or "")
+    return re.sub(r"^aarch64-darwin-(\d+)\.lan$", r"mac-\1", s)
 
 
 def _summarize_remote_detail(detail: str) -> str:
@@ -6037,12 +6046,13 @@ def render_worktrees(ctx: dict) -> str:
             except (TypeError, ValueError):
                 prog = ""
         host_esc = _esc(h["host"])
+        host_short = _esc(_short_host(h["host"]))
         detail_raw = str(h.get("detail", "") or "")
         detail_short = _esc(_summarize_remote_detail(detail_raw))
         detail_full = _esc(detail_raw)
         cards.append(
             f"<div class=\"remote-card\" data-remote-host=\"{host_esc}\">"
-            f"<span class=\"host mono\">{host_esc}</span>"
+            f"<span class=\"host mono\" title=\"{host_esc}\">{host_short}</span>"
             f"<span class=\"remote-state-pill pill {pcls}\">"
             f"<span class=\"dot {dot}\"></span>{state}</span>"
             f"<div class=\"remote-detail mono\" title=\"{detail_full}\">"

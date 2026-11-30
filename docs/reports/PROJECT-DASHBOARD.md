@@ -1,6 +1,6 @@
 # GHC-JVM Project Dashboard
 
-HEAD `664b8ca91` - master - Generated 2026-11-30 06:37 UTC.
+HEAD `9a3596e43` - master - Generated 2026-11-30 07:11 UTC.
 
 Sibling views: `perf-dashboard.html`, `estimation-dashboard.html`, `testsuite-pixel-normal.html`, `PERF-DASHBOARD.md`, `FLAG-SPRAWL-AUDIT.md`.
 
@@ -10,11 +10,11 @@ Sibling views: `perf-dashboard.html`, `estimation-dashboard.html`, `testsuite-pi
 - Upstream testsuite: 5,729/7,776 stock-passing (73.7%) on normal (-O0)
 - Ecosystem readiness: 0/71 pkgs PASS, 0/9 apps PASS (flagship 10/10 probes pass; stackage 550 cells PENDING)
 - TODO: 147 / 186 (79.0% [x]); flags: 126 permanent, 260 slated for retirement
-- Fleet: 149 commits / 24h; 26 worktrees tracked
+- Fleet: 151 commits / 24h; 26 worktrees tracked
 
 ## Commit Velocity (Hourly)
 
-Last 24h: 149 commits; 7d: 1134; 14d: 1490; 28d: 2064; 56d: 5584; Since 2026-08-20: 8,119 commits; peak 203/hr at 2026-09-21T20.
+Last 24h: 151 commits; 7d: 1141; 14d: 1497; 28d: 2071; 56d: 5591; Since 2026-08-20: 8,126 commits; peak 203/hr at 2026-09-21T20.
 
 
 ## Tracks (Engine % | Prod ghc and Corpus %)
@@ -115,6 +115,13 @@ Capacity and priority: P0 unblockers: 0 slices (0 IN_FLIGHT, 0 READY_PARALLEL); 
 
 ## Recent master Landings
 
+- `9a3596e43` 2026-11-30 16:02 [GEN] fix(compiler,test): repair FrameBridgeCheck kind-bind fixture and HeapClosureEmitCheck charge pins
+- `f5483e5a3` 2026-11-30 16:05 [GEN] ops(rca): add 2-tier Muse -> Neon escalation for low-confidence, complex, or recurring failures
+- `91c10eedd` 2026-11-30 15:47 [PERF] wave41-wave4-darwin5-job0067: P1 frame-budget guards + gate-aware v2 legs
+- `950d14b1d` 2026-11-30 15:39 [PERF] rts-test: fix drifted expectations in 5 failing RTS checks (JFR/STM/startup/Self/Wave3)
+- `a2d310e06` 2026-11-30 15:19 [GEN] batch82-slot7j: reap-first write-timeout disposal for digest child; REDACT_TERM_ONLY audit class
+- `350e85d16` 2026-11-30 15:38 [RTS] reports: re-render project-dashboard for Lane 91 automated Muse RCA worker
+- `c9848b938` 2026-11-30 15:37 [PERF] reports: ingest stock threaded1/threaded2/ghci/ghci-opt + darwin-4 post-w34z cold+warm bench & refresh all 6 dashboards
 - `664b8ca91` 2026-11-30 15:35 [GEN] lane91: dedicated automated muse RCA & triage worker
 - `8f723b605` 2026-11-30 15:26 [GEN] docs(AGENTS): prefer APFS copy-on-write (cp -c / cp -Rc) for local tree/artifact copies on macOS
 - `650b12c01` 2026-11-30 15:23 [GEN] ops: add tmux_roles.py tag-self subcommand using $TMUX_PANE for restore-script resilience
@@ -144,13 +151,6 @@ Capacity and priority: P0 unblockers: 0 slices (0 IN_FLIGHT, 0 READY_PARALLEL); 
 - `53f3b3d2d` 2026-11-30 12:32 [GEN] ops: auto-cd into builder repo in buildqueue remote wrapper and surface darwin-1 load-throttle reason in Remote Hosts
 - `002a15ddb` 2026-11-30 12:25 [GEN] flagship-real-builds: real temurin-jar JVM pipeline + --app filter/discovery + triad
 - `eb1ac833e` 2026-11-30 12:27 [GEN] ops: add persistent named tmux pane roles (@jvm_ghc_role) and replace hardcoded %2/%37 defaults
-- `a9cf4e50c` 2026-11-30 12:09 [RTS] Tier-5 layer-2: sat-cdcl, mini-sql, hindley-milner, lz77 families plus lexical-thunk owner generalization
-- `18ca7be70` 2026-11-30 12:13 [RTS] Fix darwin-5 STM RTS harness failures (job-0062): D-028 observation point + snapshot publish-order contract
-- `efd999a93` 2026-11-30 12:08 [GEN] mb-dotnet-tier12: dedup CanonIntegerMod declaration/match + dedup triad
-- `a79789b35` 2026-11-30 11:46 [PERF] rem-p2-perf-sub2x: fiber-shared pure abort cell, zero per-call alloc
-- `e4b48c2a7` 2026-11-30 12:08 [STACKAGE] cockpit-live: finish Lane 87 deploy, style .queue-cancel button, reconcile remotes with running queue, and fix Ecosystem Readiness real-built count
-- `065085f0a` 2026-11-30 11:59 [GEN] forwarder-call-through: general saturated-forwarder collapse + triad
-- `b1677f0c3` 2026-11-30 12:00 [PERF] fix(rts,wave7): assert flat-PAP lanes through accessors, not backing arrays
 
 ## Dependency Graph
 
@@ -225,12 +225,12 @@ flowchart LR
 
 ## Estimated Timeline (Gantt)
 
-Est. makespan: 3.4h (done ~2026-11-30 09:58 UTC); total work: 9.3h; effective parallelism: 2.8x; model: 6 Local L/M, 1 Build Lock, 2 Remote -j8.
+Est. makespan: 3.4h (done ~2026-11-30 10:32 UTC); total work: 9.3h; effective parallelism: 2.8x; model: 6 Local L/M, 1 Build Lock, 2 Remote -j8.
 
 Estimate calibration: 0.70x median actual/est over 217 samples (MAE 21.2m); calibrated ETA ~2.3h.
 
 - toolchain-liblink-alpha1/alpha1-stable-ghc-ng-cutover: +0h00m -> +0h37m on BuildLock-1 [P1 H 37m (raw 60m · H 0.62x)]
-- mstg-multibackend/mb-dotnet: -1h26m -> +0h05m on Local-1 [P1 M 20m (raw 30m · M 0.67x)]
+- mstg-multibackend/mb-dotnet: -2h00m -> +0h05m on Local-1 [P1 M 20m (raw 30m · M 0.67x)]
 - testsuite-pixel/pixel-triage: +0h00m -> +0h20m on Local-2 [P1 M 20m (raw 30m · M 0.67x)]
 - closed-loop-remediation/rem-p2-perf-sub2x: +0h00m -> +0h27m on Local-3 [P2 M 27m (raw 40m · M 0.67x)]
 - closed-loop-remediation/rem-p3-pixel-clusters: +0h00m -> +0h23m on Local-4 [P2 M 23m (raw 35m · M 0.67x)]
@@ -248,6 +248,13 @@ Estimate calibration: 0.70x median actual/est over 217 samples (MAE 21.2m); cali
 
 ## Recent master Landings
 
+- `9a3596e43` 2026-11-30 16:02 [GEN] fix(compiler,test): repair FrameBridgeCheck kind-bind fixture and HeapClosureEmitCheck charge pins
+- `f5483e5a3` 2026-11-30 16:05 [GEN] ops(rca): add 2-tier Muse -> Neon escalation for low-confidence, complex, or recurring failures
+- `91c10eedd` 2026-11-30 15:47 [PERF] wave41-wave4-darwin5-job0067: P1 frame-budget guards + gate-aware v2 legs
+- `950d14b1d` 2026-11-30 15:39 [PERF] rts-test: fix drifted expectations in 5 failing RTS checks (JFR/STM/startup/Self/Wave3)
+- `a2d310e06` 2026-11-30 15:19 [GEN] batch82-slot7j: reap-first write-timeout disposal for digest child; REDACT_TERM_ONLY audit class
+- `350e85d16` 2026-11-30 15:38 [RTS] reports: re-render project-dashboard for Lane 91 automated Muse RCA worker
+- `c9848b938` 2026-11-30 15:37 [PERF] reports: ingest stock threaded1/threaded2/ghci/ghci-opt + darwin-4 post-w34z cold+warm bench & refresh all 6 dashboards
 - `664b8ca91` 2026-11-30 15:35 [GEN] lane91: dedicated automated muse RCA & triage worker
 - `8f723b605` 2026-11-30 15:26 [GEN] docs(AGENTS): prefer APFS copy-on-write (cp -c / cp -Rc) for local tree/artifact copies on macOS
 - `650b12c01` 2026-11-30 15:23 [GEN] ops: add tmux_roles.py tag-self subcommand using $TMUX_PANE for restore-script resilience
@@ -277,13 +284,6 @@ Estimate calibration: 0.70x median actual/est over 217 samples (MAE 21.2m); cali
 - `53f3b3d2d` 2026-11-30 12:32 [GEN] ops: auto-cd into builder repo in buildqueue remote wrapper and surface darwin-1 load-throttle reason in Remote Hosts
 - `002a15ddb` 2026-11-30 12:25 [GEN] flagship-real-builds: real temurin-jar JVM pipeline + --app filter/discovery + triad
 - `eb1ac833e` 2026-11-30 12:27 [GEN] ops: add persistent named tmux pane roles (@jvm_ghc_role) and replace hardcoded %2/%37 defaults
-- `a9cf4e50c` 2026-11-30 12:09 [RTS] Tier-5 layer-2: sat-cdcl, mini-sql, hindley-milner, lz77 families plus lexical-thunk owner generalization
-- `18ca7be70` 2026-11-30 12:13 [RTS] Fix darwin-5 STM RTS harness failures (job-0062): D-028 observation point + snapshot publish-order contract
-- `efd999a93` 2026-11-30 12:08 [GEN] mb-dotnet-tier12: dedup CanonIntegerMod declaration/match + dedup triad
-- `a79789b35` 2026-11-30 11:46 [PERF] rem-p2-perf-sub2x: fiber-shared pure abort cell, zero per-call alloc
-- `e4b48c2a7` 2026-11-30 12:08 [STACKAGE] cockpit-live: finish Lane 87 deploy, style .queue-cancel button, reconcile remotes with running queue, and fix Ecosystem Readiness real-built count
-- `065085f0a` 2026-11-30 11:59 [GEN] forwarder-call-through: general saturated-forwarder collapse + triad
-- `b1677f0c3` 2026-11-30 12:00 [PERF] fix(rts,wave7): assert flat-PAP lanes through accessors, not backing arrays
 
 ## Remote Hosts
 
@@ -294,6 +294,6 @@ Estimate calibration: 0.70x median actual/est over 217 samples (MAE 21.2m); cali
 
 ## Remote Build Queue
 
-Running 1, queued 0, done 11, failed 9, cancelled 0.
+Running 1, queued 0, done 10, failed 10, cancelled 0.
 - job-0089: [P0] d4-w92a-warm-all-post-afcca3bcb on aarch64-darwin-4.lan: running
 
