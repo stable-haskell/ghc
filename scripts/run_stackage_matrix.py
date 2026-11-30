@@ -606,12 +606,26 @@ def run_cell(
     prog = VARIANT_TOOLCHAIN.get(variant_key, "ghc")
     if not injected:
         if str(pkg.get("buildStatus", "")).startswith("missing-sdist"):
-            cell["status"] = "MISSING_SDIST"
-            cell["note"] = (
-                "legacy campaign reports missing-sdist; no sdist staged "
-                "in this shard so no build was attempted."
+            pv = f"{pkg.get('name', '')}-{pkg.get('version', '')}"
+            nix_snap = (
+                Path(__file__).resolve().parents[1]
+                / "nix" / "stackage-914-snapshot.nix"
             )
-            return _stamp_cell_lane92(cell)
+            pinned = False
+            try:
+                if nix_snap.is_file():
+                    pinned = f'"{pv}" = fetchurl' in nix_snap.read_text(
+                        encoding="utf-8"
+                    )
+            except OSError:
+                pinned = False
+            if not pinned:
+                cell["status"] = "MISSING_SDIST"
+                cell["note"] = (
+                    "legacy campaign reports missing-sdist and no SHA-256 "
+                    "pin exists in nix/stackage-914-snapshot.nix."
+                )
+                return _stamp_cell_lane92(cell)
         if shutil.which(prog) is None:
             # Note [Missing-toolchain PENDING]: a variant whose
             # Haskell toolchain is absent on this host was never

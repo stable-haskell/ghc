@@ -524,11 +524,11 @@
         "profile": "unknown",
         "wave": 6
       },
-      "note": "legacy campaign reports missing-sdist; no sdist staged in this shard so no build was attempted.",
+      "note": "SHA-256 sdist pinned in nix/stackage-914-snapshot.nix; queued for execution.",
       "package": "Glob",
       "products": [],
       "profile": "unknown",
-      "status": "MISSING_SDIST",
+      "status": "PENDING",
       "suites": [],
       "telemetry": {
         "avg_cpu_pct": null,
@@ -571,11 +571,11 @@
         "profile": "unknown",
         "wave": 6
       },
-      "note": "legacy campaign reports missing-sdist; no sdist staged in this shard so no build was attempted.",
+      "note": "SHA-256 sdist pinned in nix/stackage-914-snapshot.nix; queued for execution.",
       "package": "Glob",
       "products": [],
       "profile": "unknown",
-      "status": "MISSING_SDIST",
+      "status": "PENDING",
       "suites": [],
       "telemetry": {
         "avg_cpu_pct": null,
@@ -618,11 +618,11 @@
         "profile": "unknown",
         "wave": 6
       },
-      "note": "legacy campaign reports missing-sdist; no sdist staged in this shard so no build was attempted.",
+      "note": "SHA-256 sdist pinned in nix/stackage-914-snapshot.nix; queued for execution.",
       "package": "Glob",
       "products": [],
       "profile": "unknown",
-      "status": "MISSING_SDIST",
+      "status": "PENDING",
       "suites": [],
       "telemetry": {
         "avg_cpu_pct": null,
@@ -665,11 +665,11 @@
         "profile": "unknown",
         "wave": 6
       },
-      "note": "legacy campaign reports missing-sdist; no sdist staged in this shard so no build was attempted.",
+      "note": "SHA-256 sdist pinned in nix/stackage-914-snapshot.nix; queued for execution.",
       "package": "Glob",
       "products": [],
       "profile": "unknown",
-      "status": "MISSING_SDIST",
+      "status": "PENDING",
       "suites": [],
       "telemetry": {
         "avg_cpu_pct": null,
@@ -712,11 +712,11 @@
         "profile": "unknown",
         "wave": 6
       },
-      "note": "legacy campaign reports missing-sdist; no sdist staged in this shard so no build was attempted.",
+      "note": "SHA-256 sdist pinned in nix/stackage-914-snapshot.nix; queued for execution.",
       "package": "Glob",
       "products": [],
       "profile": "unknown",
-      "status": "MISSING_SDIST",
+      "status": "PENDING",
       "suites": [],
       "telemetry": {
         "avg_cpu_pct": null,
@@ -759,11 +759,11 @@
         "profile": "unknown",
         "wave": 6
       },
-      "note": "legacy campaign reports missing-sdist; no sdist staged in this shard so no build was attempted.",
+      "note": "SHA-256 sdist pinned in nix/stackage-914-snapshot.nix; queued for execution.",
       "package": "Glob",
       "products": [],
       "profile": "unknown",
-      "status": "MISSING_SDIST",
+      "status": "PENDING",
       "suites": [],
       "telemetry": {
         "avg_cpu_pct": null,
@@ -806,11 +806,11 @@
         "profile": "unknown",
         "wave": 6
       },
-      "note": "legacy campaign reports missing-sdist; no sdist staged in this shard so no build was attempted.",
+      "note": "SHA-256 sdist pinned in nix/stackage-914-snapshot.nix; queued for execution.",
       "package": "Glob",
       "products": [],
       "profile": "unknown",
-      "status": "MISSING_SDIST",
+      "status": "PENDING",
       "suites": [],
       "telemetry": {
         "avg_cpu_pct": null,
@@ -853,11 +853,11 @@
         "profile": "unknown",
         "wave": 6
       },
-      "note": "legacy campaign reports missing-sdist; no sdist staged in this shard so no build was attempted.",
+      "note": "SHA-256 sdist pinned in nix/stackage-914-snapshot.nix; queued for execution.",
       "package": "Glob",
       "products": [],
       "profile": "unknown",
-      "status": "MISSING_SDIST",
+      "status": "PENDING",
       "suites": [],
       "telemetry": {
         "avg_cpu_pct": null,
@@ -2100,11 +2100,11 @@
         "profile": "unknown",
         "wave": 1
       },
-      "note": "legacy campaign reports missing-sdist; no sdist staged in this shard so no build was attempted.",
+      "note": "SHA-256 sdist pinned in nix/stackage-914-snapshot.nix; queued for execution.",
       "package": "ansi-terminal-types",
       "products": [],
       "profile": "unknown",
-      "status": "MISSING_SDIST",
+      "status": "PENDING",
       "suites": [],
       "telemetry": {
         "avg_cpu_pct": null,
@@ -2147,11 +2147,11 @@
         "profile": "unknown",
         "wave": 1
       },
-      "note": "legacy campaign reports missing-sdist; no sdist staged in this shard so no build was attempted.",
+      "note": "SHA-256 sdist pinned in nix/stackage-914-snapshot.nix; queued for execution.",
       "package": "ansi-terminal-types",
       "products": [],
       "profile": "unknown",
-      "status": "MISSING_SDIST",
+      "status": "PENDING",
       "suites": [],
       "telemetry": {
         "avg_cpu_pct": null,
@@ -2194,11 +2194,11 @@
         "profile": "unknown",
         "wave": 1
       },
-      "note": "legacy campaign reports missing-sdist; no sdist staged in this shard so no build was attempted.",
+      "note": "SHA-256 sdist pinned in nix/stackage-914-snapshot.nix; queued for execution.",
       "package": "ansi-terminal-types",
       "products": [],
       "profile": "unknown",
-      "status": "MISSING_SDIST",
+      "status": "PENDING",
       "suites": [],
       "telemetry": {
         "avg_cpu_pct": null,
@@ -2241,11 +2241,11 @@
         "profile": "unknown",
         "wave": 1
       },
-      "note": "legacy campaign reports missing-sdist; no sdist staged in this shard so no build was attempted.",
+      "note": "SHA-256 sdist pinned in nix/stackage-914-snapshot.nix; queued for execution.",
       "package": "ansi-terminal-types",
       "products": [],
       "profile": "unknown",
-      "status": "MISSING_SDIST",
+      "status": "PENDING",
       "suites": [],
       "telemetry": {
         "avg_cpu_pct": null,
@@ -2288,11 +2288,11 @@
         "profile": "unknown",
         "wave": 1
       },
-      "note": "legacy campaign reports missing-sdist; no sdist staged in this shard so no build was attempted.",
+      "note": "SHA-256 sdist pinned in nix/stackage-914-snapshot.nix; queued for execution.",
       "package": "ansi-terminal-types",
       "products": [],
       "profile": "unknown",
-      "status": "MISSING_SDIST",
+      "status": "PENDING",
       "suites": [],
       "telemetry": {
         "avg_cpu_pct": null,
@@ -2335,11 +2335,11 @@
         "profile": "unknown",
         "wave": 1
       },
-      "note": "legacy campaign reports missing-sdist; no sdist staged in this shard so no build was attempted.",
+      "note": "SHA-256 sdist pinned in nix/stackage-914-snapshot.nix; queued for execution.",
       "package": "ansi-terminal-types",
       "products": [],
       "profile": "unknown",
-      "status": "MISSING_SDIST",
+      "status": "PENDING",
       "suites": [],
       "telemetry": {
         "avg_cpu_pct": null,
@@ -2382,11 +2382,11 @@
         "profile": "unknown",
         "wave": 1
       },
-      "note": "legacy campaign reports missing-sdist; no sdist staged in this shard so no build was attempted.",
+      "note": "SHA-256 sdist pinned in nix/stackage-914-snapshot.nix; queued for execution.",
       "package": "ansi-terminal-types",
       "products": [],
       "profile": "unknown",
-      "status": "MISSING_SDIST",
+      "status": "PENDING",
       "suites": [],
       "telemetry": {
         "avg_cpu_pct": null,
@@ -2429,11 +2429,11 @@
         "profile": "unknown",
         "wave": 1
       },
-      "note": "legacy campaign reports missing-sdist; no sdist staged in this shard so no build was attempted.",
+      "note": "SHA-256 sdist pinned in nix/stackage-914-snapshot.nix; queued for execution.",
       "package": "ansi-terminal-types",
       "products": [],
       "profile": "unknown",
-      "status": "MISSING_SDIST",
+      "status": "PENDING",
       "suites": [],
       "telemetry": {
         "avg_cpu_pct": null,
@@ -2476,11 +2476,11 @@
         "profile": "unknown",
         "wave": 7
       },
-      "note": "legacy campaign reports missing-sdist; no sdist staged in this shard so no build was attempted.",
+      "note": "SHA-256 sdist pinned in nix/stackage-914-snapshot.nix; queued for execution.",
       "package": "ansi-wl-pprint",
       "products": [],
       "profile": "unknown",
-      "status": "MISSING_SDIST",
+      "status": "PENDING",
       "suites": [],
       "telemetry": {
         "avg_cpu_pct": null,
@@ -2523,11 +2523,11 @@
         "profile": "unknown",
         "wave": 7
       },
-      "note": "legacy campaign reports missing-sdist; no sdist staged in this shard so no build was attempted.",
+      "note": "SHA-256 sdist pinned in nix/stackage-914-snapshot.nix; queued for execution.",
       "package": "ansi-wl-pprint",
       "products": [],
       "profile": "unknown",
-      "status": "MISSING_SDIST",
+      "status": "PENDING",
       "suites": [],
       "telemetry": {
         "avg_cpu_pct": null,
@@ -2570,11 +2570,11 @@
         "profile": "unknown",
         "wave": 7
       },
-      "note": "legacy campaign reports missing-sdist; no sdist staged in this shard so no build was attempted.",
+      "note": "SHA-256 sdist pinned in nix/stackage-914-snapshot.nix; queued for execution.",
       "package": "ansi-wl-pprint",
       "products": [],
       "profile": "unknown",
-      "status": "MISSING_SDIST",
+      "status": "PENDING",
       "suites": [],
       "telemetry": {
         "avg_cpu_pct": null,
@@ -2617,11 +2617,11 @@
         "profile": "unknown",
         "wave": 7
       },
-      "note": "legacy campaign reports missing-sdist; no sdist staged in this shard so no build was attempted.",
+      "note": "SHA-256 sdist pinned in nix/stackage-914-snapshot.nix; queued for execution.",
       "package": "ansi-wl-pprint",
       "products": [],
       "profile": "unknown",
-      "status": "MISSING_SDIST",
+      "status": "PENDING",
       "suites": [],
       "telemetry": {
         "avg_cpu_pct": null,
@@ -2664,11 +2664,11 @@
         "profile": "unknown",
         "wave": 7
       },
-      "note": "legacy campaign reports missing-sdist; no sdist staged in this shard so no build was attempted.",
+      "note": "SHA-256 sdist pinned in nix/stackage-914-snapshot.nix; queued for execution.",
       "package": "ansi-wl-pprint",
       "products": [],
       "profile": "unknown",
-      "status": "MISSING_SDIST",
+      "status": "PENDING",
       "suites": [],
       "telemetry": {
         "avg_cpu_pct": null,
@@ -2711,11 +2711,11 @@
         "profile": "unknown",
         "wave": 7
       },
-      "note": "legacy campaign reports missing-sdist; no sdist staged in this shard so no build was attempted.",
+      "note": "SHA-256 sdist pinned in nix/stackage-914-snapshot.nix; queued for execution.",
       "package": "ansi-wl-pprint",
       "products": [],
       "profile": "unknown",
-      "status": "MISSING_SDIST",
+      "status": "PENDING",
       "suites": [],
       "telemetry": {
         "avg_cpu_pct": null,
@@ -2758,11 +2758,11 @@
         "profile": "unknown",
         "wave": 7
       },
-      "note": "legacy campaign reports missing-sdist; no sdist staged in this shard so no build was attempted.",
+      "note": "SHA-256 sdist pinned in nix/stackage-914-snapshot.nix; queued for execution.",
       "package": "ansi-wl-pprint",
       "products": [],
       "profile": "unknown",
-      "status": "MISSING_SDIST",
+      "status": "PENDING",
       "suites": [],
       "telemetry": {
         "avg_cpu_pct": null,
@@ -2805,11 +2805,11 @@
         "profile": "unknown",
         "wave": 7
       },
-      "note": "legacy campaign reports missing-sdist; no sdist staged in this shard so no build was attempted.",
+      "note": "SHA-256 sdist pinned in nix/stackage-914-snapshot.nix; queued for execution.",
       "package": "ansi-wl-pprint",
       "products": [],
       "profile": "unknown",
-      "status": "MISSING_SDIST",
+      "status": "PENDING",
       "suites": [],
       "telemetry": {
         "avg_cpu_pct": null,
@@ -3860,11 +3860,11 @@
         "profile": "unknown",
         "wave": 0
       },
-      "note": "legacy campaign reports missing-sdist; no sdist staged in this shard so no build was attempted.",
+      "note": "SHA-256 sdist pinned in nix/stackage-914-snapshot.nix; queued for execution.",
       "package": "base-compat",
       "products": [],
       "profile": "unknown",
-      "status": "MISSING_SDIST",
+      "status": "PENDING",
       "suites": [],
       "telemetry": {
         "avg_cpu_pct": null,
@@ -3907,11 +3907,11 @@
         "profile": "unknown",
         "wave": 0
       },
-      "note": "legacy campaign reports missing-sdist; no sdist staged in this shard so no build was attempted.",
+      "note": "SHA-256 sdist pinned in nix/stackage-914-snapshot.nix; queued for execution.",
       "package": "base-compat",
       "products": [],
       "profile": "unknown",
-      "status": "MISSING_SDIST",
+      "status": "PENDING",
       "suites": [],
       "telemetry": {
         "avg_cpu_pct": null,
@@ -3954,11 +3954,11 @@
         "profile": "unknown",
         "wave": 0
       },
-      "note": "legacy campaign reports missing-sdist; no sdist staged in this shard so no build was attempted.",
+      "note": "SHA-256 sdist pinned in nix/stackage-914-snapshot.nix; queued for execution.",
       "package": "base-compat",
       "products": [],
       "profile": "unknown",
-      "status": "MISSING_SDIST",
+      "status": "PENDING",
       "suites": [],
       "telemetry": {
         "avg_cpu_pct": null,
@@ -4001,11 +4001,11 @@
         "profile": "unknown",
         "wave": 0
       },
-      "note": "legacy campaign reports missing-sdist; no sdist staged in this shard so no build was attempted.",
+      "note": "SHA-256 sdist pinned in nix/stackage-914-snapshot.nix; queued for execution.",
       "package": "base-compat",
       "products": [],
       "profile": "unknown",
-      "status": "MISSING_SDIST",
+      "status": "PENDING",
       "suites": [],
       "telemetry": {
         "avg_cpu_pct": null,
@@ -4048,11 +4048,11 @@
         "profile": "unknown",
         "wave": 0
       },
-      "note": "legacy campaign reports missing-sdist; no sdist staged in this shard so no build was attempted.",
+      "note": "SHA-256 sdist pinned in nix/stackage-914-snapshot.nix; queued for execution.",
       "package": "base-compat",
       "products": [],
       "profile": "unknown",
-      "status": "MISSING_SDIST",
+      "status": "PENDING",
       "suites": [],
       "telemetry": {
         "avg_cpu_pct": null,
@@ -4095,11 +4095,11 @@
         "profile": "unknown",
         "wave": 0
       },
-      "note": "legacy campaign reports missing-sdist; no sdist staged in this shard so no build was attempted.",
+      "note": "SHA-256 sdist pinned in nix/stackage-914-snapshot.nix; queued for execution.",
       "package": "base-compat",
       "products": [],
       "profile": "unknown",
-      "status": "MISSING_SDIST",
+      "status": "PENDING",
       "suites": [],
       "telemetry": {
         "avg_cpu_pct": null,
@@ -4142,11 +4142,11 @@
         "profile": "unknown",
         "wave": 0
       },
-      "note": "legacy campaign reports missing-sdist; no sdist staged in this shard so no build was attempted.",
+      "note": "SHA-256 sdist pinned in nix/stackage-914-snapshot.nix; queued for execution.",
       "package": "base-compat",
       "products": [],
       "profile": "unknown",
-      "status": "MISSING_SDIST",
+      "status": "PENDING",
       "suites": [],
       "telemetry": {
         "avg_cpu_pct": null,
@@ -4189,11 +4189,11 @@
         "profile": "unknown",
         "wave": 0
       },
-      "note": "legacy campaign reports missing-sdist; no sdist staged in this shard so no build was attempted.",
+      "note": "SHA-256 sdist pinned in nix/stackage-914-snapshot.nix; queued for execution.",
       "package": "base-compat",
       "products": [],
       "profile": "unknown",
-      "status": "MISSING_SDIST",
+      "status": "PENDING",
       "suites": [],
       "telemetry": {
         "avg_cpu_pct": null,
@@ -7356,11 +7356,11 @@
         "profile": "unknown",
         "wave": 0
       },
-      "note": "legacy campaign reports missing-sdist; no sdist staged in this shard so no build was attempted.",
+      "note": "SHA-256 sdist pinned in nix/stackage-914-snapshot.nix; queued for execution.",
       "package": "code-page",
       "products": [],
       "profile": "unknown",
-      "status": "MISSING_SDIST",
+      "status": "PENDING",
       "suites": [],
       "telemetry": {
         "avg_cpu_pct": null,
@@ -7403,11 +7403,11 @@
         "profile": "unknown",
         "wave": 0
       },
-      "note": "legacy campaign reports missing-sdist; no sdist staged in this shard so no build was attempted.",
+      "note": "SHA-256 sdist pinned in nix/stackage-914-snapshot.nix; queued for execution.",
       "package": "code-page",
       "products": [],
       "profile": "unknown",
-      "status": "MISSING_SDIST",
+      "status": "PENDING",
       "suites": [],
       "telemetry": {
         "avg_cpu_pct": null,
@@ -7450,11 +7450,11 @@
         "profile": "unknown",
         "wave": 0
       },
-      "note": "legacy campaign reports missing-sdist; no sdist staged in this shard so no build was attempted.",
+      "note": "SHA-256 sdist pinned in nix/stackage-914-snapshot.nix; queued for execution.",
       "package": "code-page",
       "products": [],
       "profile": "unknown",
-      "status": "MISSING_SDIST",
+      "status": "PENDING",
       "suites": [],
       "telemetry": {
         "avg_cpu_pct": null,
@@ -7497,11 +7497,11 @@
         "profile": "unknown",
         "wave": 0
       },
-      "note": "legacy campaign reports missing-sdist; no sdist staged in this shard so no build was attempted.",
+      "note": "SHA-256 sdist pinned in nix/stackage-914-snapshot.nix; queued for execution.",
       "package": "code-page",
       "products": [],
       "profile": "unknown",
-      "status": "MISSING_SDIST",
+      "status": "PENDING",
       "suites": [],
       "telemetry": {
         "avg_cpu_pct": null,
@@ -7544,11 +7544,11 @@
         "profile": "unknown",
         "wave": 0
       },
-      "note": "legacy campaign reports missing-sdist; no sdist staged in this shard so no build was attempted.",
+      "note": "SHA-256 sdist pinned in nix/stackage-914-snapshot.nix; queued for execution.",
       "package": "code-page",
       "products": [],
       "profile": "unknown",
-      "status": "MISSING_SDIST",
+      "status": "PENDING",
       "suites": [],
       "telemetry": {
         "avg_cpu_pct": null,
@@ -7591,11 +7591,11 @@
         "profile": "unknown",
         "wave": 0
       },
-      "note": "legacy campaign reports missing-sdist; no sdist staged in this shard so no build was attempted.",
+      "note": "SHA-256 sdist pinned in nix/stackage-914-snapshot.nix; queued for execution.",
       "package": "code-page",
       "products": [],
       "profile": "unknown",
-      "status": "MISSING_SDIST",
+      "status": "PENDING",
       "suites": [],
       "telemetry": {
         "avg_cpu_pct": null,
@@ -7638,11 +7638,11 @@
         "profile": "unknown",
         "wave": 0
       },
-      "note": "legacy campaign reports missing-sdist; no sdist staged in this shard so no build was attempted.",
+      "note": "SHA-256 sdist pinned in nix/stackage-914-snapshot.nix; queued for execution.",
       "package": "code-page",
       "products": [],
       "profile": "unknown",
-      "status": "MISSING_SDIST",
+      "status": "PENDING",
       "suites": [],
       "telemetry": {
         "avg_cpu_pct": null,
@@ -7685,11 +7685,11 @@
         "profile": "unknown",
         "wave": 0
       },
-      "note": "legacy campaign reports missing-sdist; no sdist staged in this shard so no build was attempted.",
+      "note": "SHA-256 sdist pinned in nix/stackage-914-snapshot.nix; queued for execution.",
       "package": "code-page",
       "products": [],
       "profile": "unknown",
-      "status": "MISSING_SDIST",
+      "status": "PENDING",
       "suites": [],
       "telemetry": {
         "avg_cpu_pct": null,
@@ -7732,11 +7732,11 @@
         "profile": "unknown",
         "wave": 0
       },
-      "note": "legacy campaign reports missing-sdist; no sdist staged in this shard so no build was attempted.",
+      "note": "SHA-256 sdist pinned in nix/stackage-914-snapshot.nix; queued for execution.",
       "package": "colour",
       "products": [],
       "profile": "unknown",
-      "status": "MISSING_SDIST",
+      "status": "PENDING",
       "suites": [],
       "telemetry": {
         "avg_cpu_pct": null,
@@ -7779,11 +7779,11 @@
         "profile": "unknown",
         "wave": 0
       },
-      "note": "legacy campaign reports missing-sdist; no sdist staged in this shard so no build was attempted.",
+      "note": "SHA-256 sdist pinned in nix/stackage-914-snapshot.nix; queued for execution.",
       "package": "colour",
       "products": [],
       "profile": "unknown",
-      "status": "MISSING_SDIST",
+      "status": "PENDING",
       "suites": [],
       "telemetry": {
         "avg_cpu_pct": null,
@@ -7826,11 +7826,11 @@
         "profile": "unknown",
         "wave": 0
       },
-      "note": "legacy campaign reports missing-sdist; no sdist staged in this shard so no build was attempted.",
+      "note": "SHA-256 sdist pinned in nix/stackage-914-snapshot.nix; queued for execution.",
       "package": "colour",
       "products": [],
       "profile": "unknown",
-      "status": "MISSING_SDIST",
+      "status": "PENDING",
       "suites": [],
       "telemetry": {
         "avg_cpu_pct": null,
@@ -7873,11 +7873,11 @@
         "profile": "unknown",
         "wave": 0
       },
-      "note": "legacy campaign reports missing-sdist; no sdist staged in this shard so no build was attempted.",
+      "note": "SHA-256 sdist pinned in nix/stackage-914-snapshot.nix; queued for execution.",
       "package": "colour",
       "products": [],
       "profile": "unknown",
-      "status": "MISSING_SDIST",
+      "status": "PENDING",
       "suites": [],
       "telemetry": {
         "avg_cpu_pct": null,
@@ -7920,11 +7920,11 @@
         "profile": "unknown",
         "wave": 0
       },
-      "note": "legacy campaign reports missing-sdist; no sdist staged in this shard so no build was attempted.",
+      "note": "SHA-256 sdist pinned in nix/stackage-914-snapshot.nix; queued for execution.",
       "package": "colour",
       "products": [],
       "profile": "unknown",
-      "status": "MISSING_SDIST",
+      "status": "PENDING",
       "suites": [],
       "telemetry": {
         "avg_cpu_pct": null,
@@ -7967,11 +7967,11 @@
         "profile": "unknown",
         "wave": 0
       },
-      "note": "legacy campaign reports missing-sdist; no sdist staged in this shard so no build was attempted.",
+      "note": "SHA-256 sdist pinned in nix/stackage-914-snapshot.nix; queued for execution.",
       "package": "colour",
       "products": [],
       "profile": "unknown",
-      "status": "MISSING_SDIST",
+      "status": "PENDING",
       "suites": [],
       "telemetry": {
         "avg_cpu_pct": null,
@@ -8014,11 +8014,11 @@
         "profile": "unknown",
         "wave": 0
       },
-      "note": "legacy campaign reports missing-sdist; no sdist staged in this shard so no build was attempted.",
+      "note": "SHA-256 sdist pinned in nix/stackage-914-snapshot.nix; queued for execution.",
       "package": "colour",
       "products": [],
       "profile": "unknown",
-      "status": "MISSING_SDIST",
+      "status": "PENDING",
       "suites": [],
       "telemetry": {
         "avg_cpu_pct": null,
@@ -8061,11 +8061,11 @@
         "profile": "unknown",
         "wave": 0
       },
-      "note": "legacy campaign reports missing-sdist; no sdist staged in this shard so no build was attempted.",
+      "note": "SHA-256 sdist pinned in nix/stackage-914-snapshot.nix; queued for execution.",
       "package": "colour",
       "products": [],
       "profile": "unknown",
-      "status": "MISSING_SDIST",
+      "status": "PENDING",
       "suites": [],
       "telemetry": {
         "avg_cpu_pct": null,
@@ -10116,11 +10116,11 @@
         "profile": "unknown",
         "wave": 1
       },
-      "note": "legacy campaign reports missing-sdist; no sdist staged in this shard so no build was attempted.",
+      "note": "SHA-256 sdist pinned in nix/stackage-914-snapshot.nix; queued for execution.",
       "package": "dlist",
       "products": [],
       "profile": "unknown",
-      "status": "MISSING_SDIST",
+      "status": "PENDING",
       "suites": [],
       "telemetry": {
         "avg_cpu_pct": null,
@@ -10163,11 +10163,11 @@
         "profile": "unknown",
         "wave": 1
       },
-      "note": "legacy campaign reports missing-sdist; no sdist staged in this shard so no build was attempted.",
+      "note": "SHA-256 sdist pinned in nix/stackage-914-snapshot.nix; queued for execution.",
       "package": "dlist",
       "products": [],
       "profile": "unknown",
-      "status": "MISSING_SDIST",
+      "status": "PENDING",
       "suites": [],
       "telemetry": {
         "avg_cpu_pct": null,
@@ -10210,11 +10210,11 @@
         "profile": "unknown",
         "wave": 1
       },
-      "note": "legacy campaign reports missing-sdist; no sdist staged in this shard so no build was attempted.",
+      "note": "SHA-256 sdist pinned in nix/stackage-914-snapshot.nix; queued for execution.",
       "package": "dlist",
       "products": [],
       "profile": "unknown",
-      "status": "MISSING_SDIST",
+      "status": "PENDING",
       "suites": [],
       "telemetry": {
         "avg_cpu_pct": null,
@@ -10257,11 +10257,11 @@
         "profile": "unknown",
         "wave": 1
       },
-      "note": "legacy campaign reports missing-sdist; no sdist staged in this shard so no build was attempted.",
+      "note": "SHA-256 sdist pinned in nix/stackage-914-snapshot.nix; queued for execution.",
       "package": "dlist",
       "products": [],
       "profile": "unknown",
-      "status": "MISSING_SDIST",
+      "status": "PENDING",
       "suites": [],
       "telemetry": {
         "avg_cpu_pct": null,
@@ -10304,11 +10304,11 @@
         "profile": "unknown",
         "wave": 1
       },
-      "note": "legacy campaign reports missing-sdist; no sdist staged in this shard so no build was attempted.",
+      "note": "SHA-256 sdist pinned in nix/stackage-914-snapshot.nix; queued for execution.",
       "package": "dlist",
       "products": [],
       "profile": "unknown",
-      "status": "MISSING_SDIST",
+      "status": "PENDING",
       "suites": [],
       "telemetry": {
         "avg_cpu_pct": null,
@@ -10351,11 +10351,11 @@
         "profile": "unknown",
         "wave": 1
       },
-      "note": "legacy campaign reports missing-sdist; no sdist staged in this shard so no build was attempted.",
+      "note": "SHA-256 sdist pinned in nix/stackage-914-snapshot.nix; queued for execution.",
       "package": "dlist",
       "products": [],
       "profile": "unknown",
-      "status": "MISSING_SDIST",
+      "status": "PENDING",
       "suites": [],
       "telemetry": {
         "avg_cpu_pct": null,
@@ -10398,11 +10398,11 @@
         "profile": "unknown",
         "wave": 1
       },
-      "note": "legacy campaign reports missing-sdist; no sdist staged in this shard so no build was attempted.",
+      "note": "SHA-256 sdist pinned in nix/stackage-914-snapshot.nix; queued for execution.",
       "package": "dlist",
       "products": [],
       "profile": "unknown",
-      "status": "MISSING_SDIST",
+      "status": "PENDING",
       "suites": [],
       "telemetry": {
         "avg_cpu_pct": null,
@@ -10445,11 +10445,11 @@
         "profile": "unknown",
         "wave": 1
       },
-      "note": "legacy campaign reports missing-sdist; no sdist staged in this shard so no build was attempted.",
+      "note": "SHA-256 sdist pinned in nix/stackage-914-snapshot.nix; queued for execution.",
       "package": "dlist",
       "products": [],
       "profile": "unknown",
-      "status": "MISSING_SDIST",
+      "status": "PENDING",
       "suites": [],
       "telemetry": {
         "avg_cpu_pct": null,
@@ -10492,11 +10492,11 @@
         "profile": "unknown",
         "wave": 7
       },
-      "note": "legacy campaign reports missing-sdist; no sdist staged in this shard so no build was attempted.",
+      "note": "SHA-256 sdist pinned in nix/stackage-914-snapshot.nix; queued for execution.",
       "package": "doctest-parallel",
       "products": [],
       "profile": "unknown",
-      "status": "MISSING_SDIST",
+      "status": "PENDING",
       "suites": [],
       "telemetry": {
         "avg_cpu_pct": null,
@@ -10539,11 +10539,11 @@
         "profile": "unknown",
         "wave": 7
       },
-      "note": "legacy campaign reports missing-sdist; no sdist staged in this shard so no build was attempted.",
+      "note": "SHA-256 sdist pinned in nix/stackage-914-snapshot.nix; queued for execution.",
       "package": "doctest-parallel",
       "products": [],
       "profile": "unknown",
-      "status": "MISSING_SDIST",
+      "status": "PENDING",
       "suites": [],
       "telemetry": {
         "avg_cpu_pct": null,
@@ -10586,11 +10586,11 @@
         "profile": "unknown",
         "wave": 7
       },
-      "note": "legacy campaign reports missing-sdist; no sdist staged in this shard so no build was attempted.",
+      "note": "SHA-256 sdist pinned in nix/stackage-914-snapshot.nix; queued for execution.",
       "package": "doctest-parallel",
       "products": [],
       "profile": "unknown",
-      "status": "MISSING_SDIST",
+      "status": "PENDING",
       "suites": [],
       "telemetry": {
         "avg_cpu_pct": null,
@@ -10633,11 +10633,11 @@
         "profile": "unknown",
         "wave": 7
       },
-      "note": "legacy campaign reports missing-sdist; no sdist staged in this shard so no build was attempted.",
+      "note": "SHA-256 sdist pinned in nix/stackage-914-snapshot.nix; queued for execution.",
       "package": "doctest-parallel",
       "products": [],
       "profile": "unknown",
-      "status": "MISSING_SDIST",
+      "status": "PENDING",
       "suites": [],
       "telemetry": {
         "avg_cpu_pct": null,
@@ -10680,11 +10680,11 @@
         "profile": "unknown",
         "wave": 7
       },
-      "note": "legacy campaign reports missing-sdist; no sdist staged in this shard so no build was attempted.",
+      "note": "SHA-256 sdist pinned in nix/stackage-914-snapshot.nix; queued for execution.",
       "package": "doctest-parallel",
       "products": [],
       "profile": "unknown",
-      "status": "MISSING_SDIST",
+      "status": "PENDING",
       "suites": [],
       "telemetry": {
         "avg_cpu_pct": null,
@@ -10727,11 +10727,11 @@
         "profile": "unknown",
         "wave": 7
       },
-      "note": "legacy campaign reports missing-sdist; no sdist staged in this shard so no build was attempted.",
+      "note": "SHA-256 sdist pinned in nix/stackage-914-snapshot.nix; queued for execution.",
       "package": "doctest-parallel",
       "products": [],
       "profile": "unknown",
-      "status": "MISSING_SDIST",
+      "status": "PENDING",
       "suites": [],
       "telemetry": {
         "avg_cpu_pct": null,
@@ -10774,11 +10774,11 @@
         "profile": "unknown",
         "wave": 7
       },
-      "note": "legacy campaign reports missing-sdist; no sdist staged in this shard so no build was attempted.",
+      "note": "SHA-256 sdist pinned in nix/stackage-914-snapshot.nix; queued for execution.",
       "package": "doctest-parallel",
       "products": [],
       "profile": "unknown",
-      "status": "MISSING_SDIST",
+      "status": "PENDING",
       "suites": [],
       "telemetry": {
         "avg_cpu_pct": null,
@@ -10821,11 +10821,11 @@
         "profile": "unknown",
         "wave": 7
       },
-      "note": "legacy campaign reports missing-sdist; no sdist staged in this shard so no build was attempted.",
+      "note": "SHA-256 sdist pinned in nix/stackage-914-snapshot.nix; queued for execution.",
       "package": "doctest-parallel",
       "products": [],
       "profile": "unknown",
-      "status": "MISSING_SDIST",
+      "status": "PENDING",
       "suites": [],
       "telemetry": {
         "avg_cpu_pct": null,
@@ -13876,11 +13876,11 @@
         "profile": "unknown",
         "wave": 2
       },
-      "note": "legacy campaign reports missing-sdist; no sdist staged in this shard so no build was attempted.",
+      "note": "SHA-256 sdist pinned in nix/stackage-914-snapshot.nix; queued for execution.",
       "package": "ghc-exactprint",
       "products": [],
       "profile": "unknown",
-      "status": "MISSING_SDIST",
+      "status": "PENDING",
       "suites": [],
       "telemetry": {
         "avg_cpu_pct": null,
@@ -13923,11 +13923,11 @@
         "profile": "unknown",
         "wave": 2
       },
-      "note": "legacy campaign reports missing-sdist; no sdist staged in this shard so no build was attempted.",
+      "note": "SHA-256 sdist pinned in nix/stackage-914-snapshot.nix; queued for execution.",
       "package": "ghc-exactprint",
       "products": [],
       "profile": "unknown",
-      "status": "MISSING_SDIST",
+      "status": "PENDING",
       "suites": [],
       "telemetry": {
         "avg_cpu_pct": null,
@@ -13970,11 +13970,11 @@
         "profile": "unknown",
         "wave": 2
       },
-      "note": "legacy campaign reports missing-sdist; no sdist staged in this shard so no build was attempted.",
+      "note": "SHA-256 sdist pinned in nix/stackage-914-snapshot.nix; queued for execution.",
       "package": "ghc-exactprint",
       "products": [],
       "profile": "unknown",
-      "status": "MISSING_SDIST",
+      "status": "PENDING",
       "suites": [],
       "telemetry": {
         "avg_cpu_pct": null,
@@ -14017,11 +14017,11 @@
         "profile": "unknown",
         "wave": 2
       },
-      "note": "legacy campaign reports missing-sdist; no sdist staged in this shard so no build was attempted.",
+      "note": "SHA-256 sdist pinned in nix/stackage-914-snapshot.nix; queued for execution.",
       "package": "ghc-exactprint",
       "products": [],
       "profile": "unknown",
-      "status": "MISSING_SDIST",
+      "status": "PENDING",
       "suites": [],
       "telemetry": {
         "avg_cpu_pct": null,
@@ -14064,11 +14064,11 @@
         "profile": "unknown",
         "wave": 2
       },
-      "note": "legacy campaign reports missing-sdist; no sdist staged in this shard so no build was attempted.",
+      "note": "SHA-256 sdist pinned in nix/stackage-914-snapshot.nix; queued for execution.",
       "package": "ghc-exactprint",
       "products": [],
       "profile": "unknown",
-      "status": "MISSING_SDIST",
+      "status": "PENDING",
       "suites": [],
       "telemetry": {
         "avg_cpu_pct": null,
@@ -14111,11 +14111,11 @@
         "profile": "unknown",
         "wave": 2
       },
-      "note": "legacy campaign reports missing-sdist; no sdist staged in this shard so no build was attempted.",
+      "note": "SHA-256 sdist pinned in nix/stackage-914-snapshot.nix; queued for execution.",
       "package": "ghc-exactprint",
       "products": [],
       "profile": "unknown",
-      "status": "MISSING_SDIST",
+      "status": "PENDING",
       "suites": [],
       "telemetry": {
         "avg_cpu_pct": null,
@@ -14158,11 +14158,11 @@
         "profile": "unknown",
         "wave": 2
       },
-      "note": "legacy campaign reports missing-sdist; no sdist staged in this shard so no build was attempted.",
+      "note": "SHA-256 sdist pinned in nix/stackage-914-snapshot.nix; queued for execution.",
       "package": "ghc-exactprint",
       "products": [],
       "profile": "unknown",
-      "status": "MISSING_SDIST",
+      "status": "PENDING",
       "suites": [],
       "telemetry": {
         "avg_cpu_pct": null,
@@ -14205,11 +14205,11 @@
         "profile": "unknown",
         "wave": 2
       },
-      "note": "legacy campaign reports missing-sdist; no sdist staged in this shard so no build was attempted.",
+      "note": "SHA-256 sdist pinned in nix/stackage-914-snapshot.nix; queued for execution.",
       "package": "ghc-exactprint",
       "products": [],
       "profile": "unknown",
-      "status": "MISSING_SDIST",
+      "status": "PENDING",
       "suites": [],
       "telemetry": {
         "avg_cpu_pct": null,
@@ -14252,11 +14252,11 @@
         "profile": "unknown",
         "wave": 0
       },
-      "note": "legacy campaign reports missing-sdist; no sdist staged in this shard so no build was attempted.",
+      "note": "SHA-256 sdist pinned in nix/stackage-914-snapshot.nix; queued for execution.",
       "package": "ghc-paths",
       "products": [],
       "profile": "unknown",
-      "status": "MISSING_SDIST",
+      "status": "PENDING",
       "suites": [],
       "telemetry": {
         "avg_cpu_pct": null,
@@ -14299,11 +14299,11 @@
         "profile": "unknown",
         "wave": 0
       },
-      "note": "legacy campaign reports missing-sdist; no sdist staged in this shard so no build was attempted.",
+      "note": "SHA-256 sdist pinned in nix/stackage-914-snapshot.nix; queued for execution.",
       "package": "ghc-paths",
       "products": [],
       "profile": "unknown",
-      "status": "MISSING_SDIST",
+      "status": "PENDING",
       "suites": [],
       "telemetry": {
         "avg_cpu_pct": null,
@@ -14346,11 +14346,11 @@
         "profile": "unknown",
         "wave": 0
       },
-      "note": "legacy campaign reports missing-sdist; no sdist staged in this shard so no build was attempted.",
+      "note": "SHA-256 sdist pinned in nix/stackage-914-snapshot.nix; queued for execution.",
       "package": "ghc-paths",
       "products": [],
       "profile": "unknown",
-      "status": "MISSING_SDIST",
+      "status": "PENDING",
       "suites": [],
       "telemetry": {
         "avg_cpu_pct": null,
@@ -14393,11 +14393,11 @@
         "profile": "unknown",
         "wave": 0
       },
-      "note": "legacy campaign reports missing-sdist; no sdist staged in this shard so no build was attempted.",
+      "note": "SHA-256 sdist pinned in nix/stackage-914-snapshot.nix; queued for execution.",
       "package": "ghc-paths",
       "products": [],
       "profile": "unknown",
-      "status": "MISSING_SDIST",
+      "status": "PENDING",
       "suites": [],
       "telemetry": {
         "avg_cpu_pct": null,
@@ -14440,11 +14440,11 @@
         "profile": "unknown",
         "wave": 0
       },
-      "note": "legacy campaign reports missing-sdist; no sdist staged in this shard so no build was attempted.",
+      "note": "SHA-256 sdist pinned in nix/stackage-914-snapshot.nix; queued for execution.",
       "package": "ghc-paths",
       "products": [],
       "profile": "unknown",
-      "status": "MISSING_SDIST",
+      "status": "PENDING",
       "suites": [],
       "telemetry": {
         "avg_cpu_pct": null,
@@ -14487,11 +14487,11 @@
         "profile": "unknown",
         "wave": 0
       },
-      "note": "legacy campaign reports missing-sdist; no sdist staged in this shard so no build was attempted.",
+      "note": "SHA-256 sdist pinned in nix/stackage-914-snapshot.nix; queued for execution.",
       "package": "ghc-paths",
       "products": [],
       "profile": "unknown",
-      "status": "MISSING_SDIST",
+      "status": "PENDING",
       "suites": [],
       "telemetry": {
         "avg_cpu_pct": null,
@@ -14534,11 +14534,11 @@
         "profile": "unknown",
         "wave": 0
       },
-      "note": "legacy campaign reports missing-sdist; no sdist staged in this shard so no build was attempted.",
+      "note": "SHA-256 sdist pinned in nix/stackage-914-snapshot.nix; queued for execution.",
       "package": "ghc-paths",
       "products": [],
       "profile": "unknown",
-      "status": "MISSING_SDIST",
+      "status": "PENDING",
       "suites": [],
       "telemetry": {
         "avg_cpu_pct": null,
@@ -14581,11 +14581,11 @@
         "profile": "unknown",
         "wave": 0
       },
-      "note": "legacy campaign reports missing-sdist; no sdist staged in this shard so no build was attempted.",
+      "note": "SHA-256 sdist pinned in nix/stackage-914-snapshot.nix; queued for execution.",
       "package": "ghc-paths",
       "products": [],
       "profile": "unknown",
-      "status": "MISSING_SDIST",
+      "status": "PENDING",
       "suites": [],
       "telemetry": {
         "avg_cpu_pct": null,
@@ -14628,11 +14628,11 @@
         "profile": "unknown",
         "wave": 5
       },
-      "note": "legacy campaign reports missing-sdist; no sdist staged in this shard so no build was attempted.",
+      "note": "SHA-256 sdist pinned in nix/stackage-914-snapshot.nix; queued for execution.",
       "package": "hashable",
       "products": [],
       "profile": "unknown",
-      "status": "MISSING_SDIST",
+      "status": "PENDING",
       "suites": [],
       "telemetry": {
         "avg_cpu_pct": null,
@@ -14675,11 +14675,11 @@
         "profile": "unknown",
         "wave": 5
       },
-      "note": "legacy campaign reports missing-sdist; no sdist staged in this shard so no build was attempted.",
+      "note": "SHA-256 sdist pinned in nix/stackage-914-snapshot.nix; queued for execution.",
       "package": "hashable",
       "products": [],
       "profile": "unknown",
-      "status": "MISSING_SDIST",
+      "status": "PENDING",
       "suites": [],
       "telemetry": {
         "avg_cpu_pct": null,
@@ -14722,11 +14722,11 @@
         "profile": "unknown",
         "wave": 5
       },
-      "note": "legacy campaign reports missing-sdist; no sdist staged in this shard so no build was attempted.",
+      "note": "SHA-256 sdist pinned in nix/stackage-914-snapshot.nix; queued for execution.",
       "package": "hashable",
       "products": [],
       "profile": "unknown",
-      "status": "MISSING_SDIST",
+      "status": "PENDING",
       "suites": [],
       "telemetry": {
         "avg_cpu_pct": null,
@@ -14769,11 +14769,11 @@
         "profile": "unknown",
         "wave": 5
       },
-      "note": "legacy campaign reports missing-sdist; no sdist staged in this shard so no build was attempted.",
+      "note": "SHA-256 sdist pinned in nix/stackage-914-snapshot.nix; queued for execution.",
       "package": "hashable",
       "products": [],
       "profile": "unknown",
-      "status": "MISSING_SDIST",
+      "status": "PENDING",
       "suites": [],
       "telemetry": {
         "avg_cpu_pct": null,
@@ -14816,11 +14816,11 @@
         "profile": "unknown",
         "wave": 5
       },
-      "note": "legacy campaign reports missing-sdist; no sdist staged in this shard so no build was attempted.",
+      "note": "SHA-256 sdist pinned in nix/stackage-914-snapshot.nix; queued for execution.",
       "package": "hashable",
       "products": [],
       "profile": "unknown",
-      "status": "MISSING_SDIST",
+      "status": "PENDING",
       "suites": [],
       "telemetry": {
         "avg_cpu_pct": null,
@@ -14863,11 +14863,11 @@
         "profile": "unknown",
         "wave": 5
       },
-      "note": "legacy campaign reports missing-sdist; no sdist staged in this shard so no build was attempted.",
+      "note": "SHA-256 sdist pinned in nix/stackage-914-snapshot.nix; queued for execution.",
       "package": "hashable",
       "products": [],
       "profile": "unknown",
-      "status": "MISSING_SDIST",
+      "status": "PENDING",
       "suites": [],
       "telemetry": {
         "avg_cpu_pct": null,
@@ -14910,11 +14910,11 @@
         "profile": "unknown",
         "wave": 5
       },
-      "note": "legacy campaign reports missing-sdist; no sdist staged in this shard so no build was attempted.",
+      "note": "SHA-256 sdist pinned in nix/stackage-914-snapshot.nix; queued for execution.",
       "package": "hashable",
       "products": [],
       "profile": "unknown",
-      "status": "MISSING_SDIST",
+      "status": "PENDING",
       "suites": [],
       "telemetry": {
         "avg_cpu_pct": null,
@@ -14957,11 +14957,11 @@
         "profile": "unknown",
         "wave": 5
       },
-      "note": "legacy campaign reports missing-sdist; no sdist staged in this shard so no build was attempted.",
+      "note": "SHA-256 sdist pinned in nix/stackage-914-snapshot.nix; queued for execution.",
       "package": "hashable",
       "products": [],
       "profile": "unknown",
-      "status": "MISSING_SDIST",
+      "status": "PENDING",
       "suites": [],
       "telemetry": {
         "avg_cpu_pct": null,
@@ -15004,11 +15004,11 @@
         "profile": "unknown",
         "wave": 0
       },
-      "note": "legacy campaign reports missing-sdist; no sdist staged in this shard so no build was attempted.",
+      "note": "SHA-256 sdist pinned in nix/stackage-914-snapshot.nix; queued for execution.",
       "package": "hostname",
       "products": [],
       "profile": "unknown",
-      "status": "MISSING_SDIST",
+      "status": "PENDING",
       "suites": [],
       "telemetry": {
         "avg_cpu_pct": null,
@@ -15051,11 +15051,11 @@
         "profile": "unknown",
         "wave": 0
       },
-      "note": "legacy campaign reports missing-sdist; no sdist staged in this shard so no build was attempted.",
+      "note": "SHA-256 sdist pinned in nix/stackage-914-snapshot.nix; queued for execution.",
       "package": "hostname",
       "products": [],
       "profile": "unknown",
-      "status": "MISSING_SDIST",
+      "status": "PENDING",
       "suites": [],
       "telemetry": {
         "avg_cpu_pct": null,
@@ -15098,11 +15098,11 @@
         "profile": "unknown",
         "wave": 0
       },
-      "note": "legacy campaign reports missing-sdist; no sdist staged in this shard so no build was attempted.",
+      "note": "SHA-256 sdist pinned in nix/stackage-914-snapshot.nix; queued for execution.",
       "package": "hostname",
       "products": [],
       "profile": "unknown",
-      "status": "MISSING_SDIST",
+      "status": "PENDING",
       "suites": [],
       "telemetry": {
         "avg_cpu_pct": null,
@@ -15145,11 +15145,11 @@
         "profile": "unknown",
         "wave": 0
       },
-      "note": "legacy campaign reports missing-sdist; no sdist staged in this shard so no build was attempted.",
+      "note": "SHA-256 sdist pinned in nix/stackage-914-snapshot.nix; queued for execution.",
       "package": "hostname",
       "products": [],
       "profile": "unknown",
-      "status": "MISSING_SDIST",
+      "status": "PENDING",
       "suites": [],
       "telemetry": {
         "avg_cpu_pct": null,
@@ -15192,11 +15192,11 @@
         "profile": "unknown",
         "wave": 0
       },
-      "note": "legacy campaign reports missing-sdist; no sdist staged in this shard so no build was attempted.",
+      "note": "SHA-256 sdist pinned in nix/stackage-914-snapshot.nix; queued for execution.",
       "package": "hostname",
       "products": [],
       "profile": "unknown",
-      "status": "MISSING_SDIST",
+      "status": "PENDING",
       "suites": [],
       "telemetry": {
         "avg_cpu_pct": null,
@@ -15239,11 +15239,11 @@
         "profile": "unknown",
         "wave": 0
       },
-      "note": "legacy campaign reports missing-sdist; no sdist staged in this shard so no build was attempted.",
+      "note": "SHA-256 sdist pinned in nix/stackage-914-snapshot.nix; queued for execution.",
       "package": "hostname",
       "products": [],
       "profile": "unknown",
-      "status": "MISSING_SDIST",
+      "status": "PENDING",
       "suites": [],
       "telemetry": {
         "avg_cpu_pct": null,
@@ -15286,11 +15286,11 @@
         "profile": "unknown",
         "wave": 0
       },
-      "note": "legacy campaign reports missing-sdist; no sdist staged in this shard so no build was attempted.",
+      "note": "SHA-256 sdist pinned in nix/stackage-914-snapshot.nix; queued for execution.",
       "package": "hostname",
       "products": [],
       "profile": "unknown",
-      "status": "MISSING_SDIST",
+      "status": "PENDING",
       "suites": [],
       "telemetry": {
         "avg_cpu_pct": null,
@@ -15333,11 +15333,11 @@
         "profile": "unknown",
         "wave": 0
       },
-      "note": "legacy campaign reports missing-sdist; no sdist staged in this shard so no build was attempted.",
+      "note": "SHA-256 sdist pinned in nix/stackage-914-snapshot.nix; queued for execution.",
       "package": "hostname",
       "products": [],
       "profile": "unknown",
-      "status": "MISSING_SDIST",
+      "status": "PENDING",
       "suites": [],
       "telemetry": {
         "avg_cpu_pct": null,
@@ -18180,11 +18180,11 @@
         "profile": "unknown",
         "wave": 4
       },
-      "note": "legacy campaign reports missing-sdist; no sdist staged in this shard so no build was attempted.",
+      "note": "SHA-256 sdist pinned in nix/stackage-914-snapshot.nix; queued for execution.",
       "package": "prettyprinter",
       "products": [],
       "profile": "unknown",
-      "status": "MISSING_SDIST",
+      "status": "PENDING",
       "suites": [],
       "telemetry": {
         "avg_cpu_pct": null,
@@ -18227,11 +18227,11 @@
         "profile": "unknown",
         "wave": 4
       },
-      "note": "legacy campaign reports missing-sdist; no sdist staged in this shard so no build was attempted.",
+      "note": "SHA-256 sdist pinned in nix/stackage-914-snapshot.nix; queued for execution.",
       "package": "prettyprinter",
       "products": [],
       "profile": "unknown",
-      "status": "MISSING_SDIST",
+      "status": "PENDING",
       "suites": [],
       "telemetry": {
         "avg_cpu_pct": null,
@@ -18274,11 +18274,11 @@
         "profile": "unknown",
         "wave": 4
       },
-      "note": "legacy campaign reports missing-sdist; no sdist staged in this shard so no build was attempted.",
+      "note": "SHA-256 sdist pinned in nix/stackage-914-snapshot.nix; queued for execution.",
       "package": "prettyprinter",
       "products": [],
       "profile": "unknown",
-      "status": "MISSING_SDIST",
+      "status": "PENDING",
       "suites": [],
       "telemetry": {
         "avg_cpu_pct": null,
@@ -18321,11 +18321,11 @@
         "profile": "unknown",
         "wave": 4
       },
-      "note": "legacy campaign reports missing-sdist; no sdist staged in this shard so no build was attempted.",
+      "note": "SHA-256 sdist pinned in nix/stackage-914-snapshot.nix; queued for execution.",
       "package": "prettyprinter",
       "products": [],
       "profile": "unknown",
-      "status": "MISSING_SDIST",
+      "status": "PENDING",
       "suites": [],
       "telemetry": {
         "avg_cpu_pct": null,
@@ -18368,11 +18368,11 @@
         "profile": "unknown",
         "wave": 4
       },
-      "note": "legacy campaign reports missing-sdist; no sdist staged in this shard so no build was attempted.",
+      "note": "SHA-256 sdist pinned in nix/stackage-914-snapshot.nix; queued for execution.",
       "package": "prettyprinter",
       "products": [],
       "profile": "unknown",
-      "status": "MISSING_SDIST",
+      "status": "PENDING",
       "suites": [],
       "telemetry": {
         "avg_cpu_pct": null,
@@ -18415,11 +18415,11 @@
         "profile": "unknown",
         "wave": 4
       },
-      "note": "legacy campaign reports missing-sdist; no sdist staged in this shard so no build was attempted.",
+      "note": "SHA-256 sdist pinned in nix/stackage-914-snapshot.nix; queued for execution.",
       "package": "prettyprinter",
       "products": [],
       "profile": "unknown",
-      "status": "MISSING_SDIST",
+      "status": "PENDING",
       "suites": [],
       "telemetry": {
         "avg_cpu_pct": null,
@@ -18462,11 +18462,11 @@
         "profile": "unknown",
         "wave": 4
       },
-      "note": "legacy campaign reports missing-sdist; no sdist staged in this shard so no build was attempted.",
+      "note": "SHA-256 sdist pinned in nix/stackage-914-snapshot.nix; queued for execution.",
       "package": "prettyprinter",
       "products": [],
       "profile": "unknown",
-      "status": "MISSING_SDIST",
+      "status": "PENDING",
       "suites": [],
       "telemetry": {
         "avg_cpu_pct": null,
@@ -18509,11 +18509,11 @@
         "profile": "unknown",
         "wave": 4
       },
-      "note": "legacy campaign reports missing-sdist; no sdist staged in this shard so no build was attempted.",
+      "note": "SHA-256 sdist pinned in nix/stackage-914-snapshot.nix; queued for execution.",
       "package": "prettyprinter",
       "products": [],
       "profile": "unknown",
-      "status": "MISSING_SDIST",
+      "status": "PENDING",
       "suites": [],
       "telemetry": {
         "avg_cpu_pct": null,
@@ -18556,11 +18556,11 @@
         "profile": "unknown",
         "wave": 5
       },
-      "note": "legacy campaign reports missing-sdist; no sdist staged in this shard so no build was attempted.",
+      "note": "SHA-256 sdist pinned in nix/stackage-914-snapshot.nix; queued for execution.",
       "package": "prettyprinter-ansi-terminal",
       "products": [],
       "profile": "unknown",
-      "status": "MISSING_SDIST",
+      "status": "PENDING",
       "suites": [],
       "telemetry": {
         "avg_cpu_pct": null,
@@ -18603,11 +18603,11 @@
         "profile": "unknown",
         "wave": 5
       },
-      "note": "legacy campaign reports missing-sdist; no sdist staged in this shard so no build was attempted.",
+      "note": "SHA-256 sdist pinned in nix/stackage-914-snapshot.nix; queued for execution.",
       "package": "prettyprinter-ansi-terminal",
       "products": [],
       "profile": "unknown",
-      "status": "MISSING_SDIST",
+      "status": "PENDING",
       "suites": [],
       "telemetry": {
         "avg_cpu_pct": null,
@@ -18650,11 +18650,11 @@
         "profile": "unknown",
         "wave": 5
       },
-      "note": "legacy campaign reports missing-sdist; no sdist staged in this shard so no build was attempted.",
+      "note": "SHA-256 sdist pinned in nix/stackage-914-snapshot.nix; queued for execution.",
       "package": "prettyprinter-ansi-terminal",
       "products": [],
       "profile": "unknown",
-      "status": "MISSING_SDIST",
+      "status": "PENDING",
       "suites": [],
       "telemetry": {
         "avg_cpu_pct": null,
@@ -18697,11 +18697,11 @@
         "profile": "unknown",
         "wave": 5
       },
-      "note": "legacy campaign reports missing-sdist; no sdist staged in this shard so no build was attempted.",
+      "note": "SHA-256 sdist pinned in nix/stackage-914-snapshot.nix; queued for execution.",
       "package": "prettyprinter-ansi-terminal",
       "products": [],
       "profile": "unknown",
-      "status": "MISSING_SDIST",
+      "status": "PENDING",
       "suites": [],
       "telemetry": {
         "avg_cpu_pct": null,
@@ -18744,11 +18744,11 @@
         "profile": "unknown",
         "wave": 5
       },
-      "note": "legacy campaign reports missing-sdist; no sdist staged in this shard so no build was attempted.",
+      "note": "SHA-256 sdist pinned in nix/stackage-914-snapshot.nix; queued for execution.",
       "package": "prettyprinter-ansi-terminal",
       "products": [],
       "profile": "unknown",
-      "status": "MISSING_SDIST",
+      "status": "PENDING",
       "suites": [],
       "telemetry": {
         "avg_cpu_pct": null,
@@ -18791,11 +18791,11 @@
         "profile": "unknown",
         "wave": 5
       },
-      "note": "legacy campaign reports missing-sdist; no sdist staged in this shard so no build was attempted.",
+      "note": "SHA-256 sdist pinned in nix/stackage-914-snapshot.nix; queued for execution.",
       "package": "prettyprinter-ansi-terminal",
       "products": [],
       "profile": "unknown",
-      "status": "MISSING_SDIST",
+      "status": "PENDING",
       "suites": [],
       "telemetry": {
         "avg_cpu_pct": null,
@@ -18838,11 +18838,11 @@
         "profile": "unknown",
         "wave": 5
       },
-      "note": "legacy campaign reports missing-sdist; no sdist staged in this shard so no build was attempted.",
+      "note": "SHA-256 sdist pinned in nix/stackage-914-snapshot.nix; queued for execution.",
       "package": "prettyprinter-ansi-terminal",
       "products": [],
       "profile": "unknown",
-      "status": "MISSING_SDIST",
+      "status": "PENDING",
       "suites": [],
       "telemetry": {
         "avg_cpu_pct": null,
@@ -18885,11 +18885,11 @@
         "profile": "unknown",
         "wave": 5
       },
-      "note": "legacy campaign reports missing-sdist; no sdist staged in this shard so no build was attempted.",
+      "note": "SHA-256 sdist pinned in nix/stackage-914-snapshot.nix; queued for execution.",
       "package": "prettyprinter-ansi-terminal",
       "products": [],
       "profile": "unknown",
-      "status": "MISSING_SDIST",
+      "status": "PENDING",
       "suites": [],
       "telemetry": {
         "avg_cpu_pct": null,
@@ -18932,11 +18932,11 @@
         "profile": "unknown",
         "wave": 6
       },
-      "note": "legacy campaign reports missing-sdist; no sdist staged in this shard so no build was attempted.",
+      "note": "SHA-256 sdist pinned in nix/stackage-914-snapshot.nix; queued for execution.",
       "package": "prettyprinter-compat-ansi-wl-pprint",
       "products": [],
       "profile": "unknown",
-      "status": "MISSING_SDIST",
+      "status": "PENDING",
       "suites": [],
       "telemetry": {
         "avg_cpu_pct": null,
@@ -18979,11 +18979,11 @@
         "profile": "unknown",
         "wave": 6
       },
-      "note": "legacy campaign reports missing-sdist; no sdist staged in this shard so no build was attempted.",
+      "note": "SHA-256 sdist pinned in nix/stackage-914-snapshot.nix; queued for execution.",
       "package": "prettyprinter-compat-ansi-wl-pprint",
       "products": [],
       "profile": "unknown",
-      "status": "MISSING_SDIST",
+      "status": "PENDING",
       "suites": [],
       "telemetry": {
         "avg_cpu_pct": null,
@@ -19026,11 +19026,11 @@
         "profile": "unknown",
         "wave": 6
       },
-      "note": "legacy campaign reports missing-sdist; no sdist staged in this shard so no build was attempted.",
+      "note": "SHA-256 sdist pinned in nix/stackage-914-snapshot.nix; queued for execution.",
       "package": "prettyprinter-compat-ansi-wl-pprint",
       "products": [],
       "profile": "unknown",
-      "status": "MISSING_SDIST",
+      "status": "PENDING",
       "suites": [],
       "telemetry": {
         "avg_cpu_pct": null,
@@ -19073,11 +19073,11 @@
         "profile": "unknown",
         "wave": 6
       },
-      "note": "legacy campaign reports missing-sdist; no sdist staged in this shard so no build was attempted.",
+      "note": "SHA-256 sdist pinned in nix/stackage-914-snapshot.nix; queued for execution.",
       "package": "prettyprinter-compat-ansi-wl-pprint",
       "products": [],
       "profile": "unknown",
-      "status": "MISSING_SDIST",
+      "status": "PENDING",
       "suites": [],
       "telemetry": {
         "avg_cpu_pct": null,
@@ -19120,11 +19120,11 @@
         "profile": "unknown",
         "wave": 6
       },
-      "note": "legacy campaign reports missing-sdist; no sdist staged in this shard so no build was attempted.",
+      "note": "SHA-256 sdist pinned in nix/stackage-914-snapshot.nix; queued for execution.",
       "package": "prettyprinter-compat-ansi-wl-pprint",
       "products": [],
       "profile": "unknown",
-      "status": "MISSING_SDIST",
+      "status": "PENDING",
       "suites": [],
       "telemetry": {
         "avg_cpu_pct": null,
@@ -19167,11 +19167,11 @@
         "profile": "unknown",
         "wave": 6
       },
-      "note": "legacy campaign reports missing-sdist; no sdist staged in this shard so no build was attempted.",
+      "note": "SHA-256 sdist pinned in nix/stackage-914-snapshot.nix; queued for execution.",
       "package": "prettyprinter-compat-ansi-wl-pprint",
       "products": [],
       "profile": "unknown",
-      "status": "MISSING_SDIST",
+      "status": "PENDING",
       "suites": [],
       "telemetry": {
         "avg_cpu_pct": null,
@@ -19214,11 +19214,11 @@
         "profile": "unknown",
         "wave": 6
       },
-      "note": "legacy campaign reports missing-sdist; no sdist staged in this shard so no build was attempted.",
+      "note": "SHA-256 sdist pinned in nix/stackage-914-snapshot.nix; queued for execution.",
       "package": "prettyprinter-compat-ansi-wl-pprint",
       "products": [],
       "profile": "unknown",
-      "status": "MISSING_SDIST",
+      "status": "PENDING",
       "suites": [],
       "telemetry": {
         "avg_cpu_pct": null,
@@ -19261,11 +19261,11 @@
         "profile": "unknown",
         "wave": 6
       },
-      "note": "legacy campaign reports missing-sdist; no sdist staged in this shard so no build was attempted.",
+      "note": "SHA-256 sdist pinned in nix/stackage-914-snapshot.nix; queued for execution.",
       "package": "prettyprinter-compat-ansi-wl-pprint",
       "products": [],
       "profile": "unknown",
-      "status": "MISSING_SDIST",
+      "status": "PENDING",
       "suites": [],
       "telemetry": {
         "avg_cpu_pct": null,
@@ -20508,11 +20508,11 @@
         "profile": "unknown",
         "wave": 5
       },
-      "note": "legacy campaign reports missing-sdist; no sdist staged in this shard so no build was attempted.",
+      "note": "SHA-256 sdist pinned in nix/stackage-914-snapshot.nix; queued for execution.",
       "package": "regex-posix",
       "products": [],
       "profile": "unknown",
-      "status": "MISSING_SDIST",
+      "status": "PENDING",
       "suites": [],
       "telemetry": {
         "avg_cpu_pct": null,
@@ -20555,11 +20555,11 @@
         "profile": "unknown",
         "wave": 5
       },
-      "note": "legacy campaign reports missing-sdist; no sdist staged in this shard so no build was attempted.",
+      "note": "SHA-256 sdist pinned in nix/stackage-914-snapshot.nix; queued for execution.",
       "package": "regex-posix",
       "products": [],
       "profile": "unknown",
-      "status": "MISSING_SDIST",
+      "status": "PENDING",
       "suites": [],
       "telemetry": {
         "avg_cpu_pct": null,
@@ -20602,11 +20602,11 @@
         "profile": "unknown",
         "wave": 5
       },
-      "note": "legacy campaign reports missing-sdist; no sdist staged in this shard so no build was attempted.",
+      "note": "SHA-256 sdist pinned in nix/stackage-914-snapshot.nix; queued for execution.",
       "package": "regex-posix",
       "products": [],
       "profile": "unknown",
-      "status": "MISSING_SDIST",
+      "status": "PENDING",
       "suites": [],
       "telemetry": {
         "avg_cpu_pct": null,
@@ -20649,11 +20649,11 @@
         "profile": "unknown",
         "wave": 5
       },
-      "note": "legacy campaign reports missing-sdist; no sdist staged in this shard so no build was attempted.",
+      "note": "SHA-256 sdist pinned in nix/stackage-914-snapshot.nix; queued for execution.",
       "package": "regex-posix",
       "products": [],
       "profile": "unknown",
-      "status": "MISSING_SDIST",
+      "status": "PENDING",
       "suites": [],
       "telemetry": {
         "avg_cpu_pct": null,
@@ -20696,11 +20696,11 @@
         "profile": "unknown",
         "wave": 5
       },
-      "note": "legacy campaign reports missing-sdist; no sdist staged in this shard so no build was attempted.",
+      "note": "SHA-256 sdist pinned in nix/stackage-914-snapshot.nix; queued for execution.",
       "package": "regex-posix",
       "products": [],
       "profile": "unknown",
-      "status": "MISSING_SDIST",
+      "status": "PENDING",
       "suites": [],
       "telemetry": {
         "avg_cpu_pct": null,
@@ -20743,11 +20743,11 @@
         "profile": "unknown",
         "wave": 5
       },
-      "note": "legacy campaign reports missing-sdist; no sdist staged in this shard so no build was attempted.",
+      "note": "SHA-256 sdist pinned in nix/stackage-914-snapshot.nix; queued for execution.",
       "package": "regex-posix",
       "products": [],
       "profile": "unknown",
-      "status": "MISSING_SDIST",
+      "status": "PENDING",
       "suites": [],
       "telemetry": {
         "avg_cpu_pct": null,
@@ -20790,11 +20790,11 @@
         "profile": "unknown",
         "wave": 5
       },
-      "note": "legacy campaign reports missing-sdist; no sdist staged in this shard so no build was attempted.",
+      "note": "SHA-256 sdist pinned in nix/stackage-914-snapshot.nix; queued for execution.",
       "package": "regex-posix",
       "products": [],
       "profile": "unknown",
-      "status": "MISSING_SDIST",
+      "status": "PENDING",
       "suites": [],
       "telemetry": {
         "avg_cpu_pct": null,
@@ -20837,11 +20837,11 @@
         "profile": "unknown",
         "wave": 5
       },
-      "note": "legacy campaign reports missing-sdist; no sdist staged in this shard so no build was attempted.",
+      "note": "SHA-256 sdist pinned in nix/stackage-914-snapshot.nix; queued for execution.",
       "package": "regex-posix",
       "products": [],
       "profile": "unknown",
-      "status": "MISSING_SDIST",
+      "status": "PENDING",
       "suites": [],
       "telemetry": {
         "avg_cpu_pct": null,
@@ -29596,11 +29596,11 @@
         "profile": "unknown",
         "wave": 1
       },
-      "note": "legacy campaign reports missing-sdist; no sdist staged in this shard so no build was attempted.",
+      "note": "SHA-256 sdist pinned in nix/stackage-914-snapshot.nix; queued for execution.",
       "package": "transformers-compat",
       "products": [],
       "profile": "unknown",
-      "status": "MISSING_SDIST",
+      "status": "PENDING",
       "suites": [],
       "telemetry": {
         "avg_cpu_pct": null,
@@ -29643,11 +29643,11 @@
         "profile": "unknown",
         "wave": 1
       },
-      "note": "legacy campaign reports missing-sdist; no sdist staged in this shard so no build was attempted.",
+      "note": "SHA-256 sdist pinned in nix/stackage-914-snapshot.nix; queued for execution.",
       "package": "transformers-compat",
       "products": [],
       "profile": "unknown",
-      "status": "MISSING_SDIST",
+      "status": "PENDING",
       "suites": [],
       "telemetry": {
         "avg_cpu_pct": null,
@@ -29690,11 +29690,11 @@
         "profile": "unknown",
         "wave": 1
       },
-      "note": "legacy campaign reports missing-sdist; no sdist staged in this shard so no build was attempted.",
+      "note": "SHA-256 sdist pinned in nix/stackage-914-snapshot.nix; queued for execution.",
       "package": "transformers-compat",
       "products": [],
       "profile": "unknown",
-      "status": "MISSING_SDIST",
+      "status": "PENDING",
       "suites": [],
       "telemetry": {
         "avg_cpu_pct": null,
@@ -29737,11 +29737,11 @@
         "profile": "unknown",
         "wave": 1
       },
-      "note": "legacy campaign reports missing-sdist; no sdist staged in this shard so no build was attempted.",
+      "note": "SHA-256 sdist pinned in nix/stackage-914-snapshot.nix; queued for execution.",
       "package": "transformers-compat",
       "products": [],
       "profile": "unknown",
-      "status": "MISSING_SDIST",
+      "status": "PENDING",
       "suites": [],
       "telemetry": {
         "avg_cpu_pct": null,
@@ -29784,11 +29784,11 @@
         "profile": "unknown",
         "wave": 1
       },
-      "note": "legacy campaign reports missing-sdist; no sdist staged in this shard so no build was attempted.",
+      "note": "SHA-256 sdist pinned in nix/stackage-914-snapshot.nix; queued for execution.",
       "package": "transformers-compat",
       "products": [],
       "profile": "unknown",
-      "status": "MISSING_SDIST",
+      "status": "PENDING",
       "suites": [],
       "telemetry": {
         "avg_cpu_pct": null,
@@ -29831,11 +29831,11 @@
         "profile": "unknown",
         "wave": 1
       },
-      "note": "legacy campaign reports missing-sdist; no sdist staged in this shard so no build was attempted.",
+      "note": "SHA-256 sdist pinned in nix/stackage-914-snapshot.nix; queued for execution.",
       "package": "transformers-compat",
       "products": [],
       "profile": "unknown",
-      "status": "MISSING_SDIST",
+      "status": "PENDING",
       "suites": [],
       "telemetry": {
         "avg_cpu_pct": null,
@@ -29878,11 +29878,11 @@
         "profile": "unknown",
         "wave": 1
       },
-      "note": "legacy campaign reports missing-sdist; no sdist staged in this shard so no build was attempted.",
+      "note": "SHA-256 sdist pinned in nix/stackage-914-snapshot.nix; queued for execution.",
       "package": "transformers-compat",
       "products": [],
       "profile": "unknown",
-      "status": "MISSING_SDIST",
+      "status": "PENDING",
       "suites": [],
       "telemetry": {
         "avg_cpu_pct": null,
@@ -29925,11 +29925,11 @@
         "profile": "unknown",
         "wave": 1
       },
-      "note": "legacy campaign reports missing-sdist; no sdist staged in this shard so no build was attempted.",
+      "note": "SHA-256 sdist pinned in nix/stackage-914-snapshot.nix; queued for execution.",
       "package": "transformers-compat",
       "products": [],
       "profile": "unknown",
-      "status": "MISSING_SDIST",
+      "status": "PENDING",
       "suites": [],
       "telemetry": {
         "avg_cpu_pct": null,
@@ -30372,11 +30372,11 @@
         "profile": "unknown",
         "wave": 6
       },
-      "note": "legacy campaign reports missing-sdist; no sdist staged in this shard so no build was attempted.",
+      "note": "SHA-256 sdist pinned in nix/stackage-914-snapshot.nix; queued for execution.",
       "package": "unordered-containers",
       "products": [],
       "profile": "unknown",
-      "status": "MISSING_SDIST",
+      "status": "PENDING",
       "suites": [],
       "telemetry": {
         "avg_cpu_pct": null,
@@ -30419,11 +30419,11 @@
         "profile": "unknown",
         "wave": 6
       },
-      "note": "legacy campaign reports missing-sdist; no sdist staged in this shard so no build was attempted.",
+      "note": "SHA-256 sdist pinned in nix/stackage-914-snapshot.nix; queued for execution.",
       "package": "unordered-containers",
       "products": [],
       "profile": "unknown",
-      "status": "MISSING_SDIST",
+      "status": "PENDING",
       "suites": [],
       "telemetry": {
         "avg_cpu_pct": null,
@@ -30466,11 +30466,11 @@
         "profile": "unknown",
         "wave": 6
       },
-      "note": "legacy campaign reports missing-sdist; no sdist staged in this shard so no build was attempted.",
+      "note": "SHA-256 sdist pinned in nix/stackage-914-snapshot.nix; queued for execution.",
       "package": "unordered-containers",
       "products": [],
       "profile": "unknown",
-      "status": "MISSING_SDIST",
+      "status": "PENDING",
       "suites": [],
       "telemetry": {
         "avg_cpu_pct": null,
@@ -30513,11 +30513,11 @@
         "profile": "unknown",
         "wave": 6
       },
-      "note": "legacy campaign reports missing-sdist; no sdist staged in this shard so no build was attempted.",
+      "note": "SHA-256 sdist pinned in nix/stackage-914-snapshot.nix; queued for execution.",
       "package": "unordered-containers",
       "products": [],
       "profile": "unknown",
-      "status": "MISSING_SDIST",
+      "status": "PENDING",
       "suites": [],
       "telemetry": {
         "avg_cpu_pct": null,
@@ -30560,11 +30560,11 @@
         "profile": "unknown",
         "wave": 6
       },
-      "note": "legacy campaign reports missing-sdist; no sdist staged in this shard so no build was attempted.",
+      "note": "SHA-256 sdist pinned in nix/stackage-914-snapshot.nix; queued for execution.",
       "package": "unordered-containers",
       "products": [],
       "profile": "unknown",
-      "status": "MISSING_SDIST",
+      "status": "PENDING",
       "suites": [],
       "telemetry": {
         "avg_cpu_pct": null,
@@ -30607,11 +30607,11 @@
         "profile": "unknown",
         "wave": 6
       },
-      "note": "legacy campaign reports missing-sdist; no sdist staged in this shard so no build was attempted.",
+      "note": "SHA-256 sdist pinned in nix/stackage-914-snapshot.nix; queued for execution.",
       "package": "unordered-containers",
       "products": [],
       "profile": "unknown",
-      "status": "MISSING_SDIST",
+      "status": "PENDING",
       "suites": [],
       "telemetry": {
         "avg_cpu_pct": null,
@@ -30654,11 +30654,11 @@
         "profile": "unknown",
         "wave": 6
       },
-      "note": "legacy campaign reports missing-sdist; no sdist staged in this shard so no build was attempted.",
+      "note": "SHA-256 sdist pinned in nix/stackage-914-snapshot.nix; queued for execution.",
       "package": "unordered-containers",
       "products": [],
       "profile": "unknown",
-      "status": "MISSING_SDIST",
+      "status": "PENDING",
       "suites": [],
       "telemetry": {
         "avg_cpu_pct": null,
@@ -30701,11 +30701,11 @@
         "profile": "unknown",
         "wave": 6
       },
-      "note": "legacy campaign reports missing-sdist; no sdist staged in this shard so no build was attempted.",
+      "note": "SHA-256 sdist pinned in nix/stackage-914-snapshot.nix; queued for execution.",
       "package": "unordered-containers",
       "products": [],
       "profile": "unknown",
-      "status": "MISSING_SDIST",
+      "status": "PENDING",
       "suites": [],
       "telemetry": {
         "avg_cpu_pct": null,
@@ -30748,11 +30748,11 @@
         "profile": "unknown",
         "wave": 2
       },
-      "note": "legacy campaign reports missing-sdist; no sdist staged in this shard so no build was attempted.",
+      "note": "SHA-256 sdist pinned in nix/stackage-914-snapshot.nix; queued for execution.",
       "package": "utf8-string",
       "products": [],
       "profile": "unknown",
-      "status": "MISSING_SDIST",
+      "status": "PENDING",
       "suites": [],
       "telemetry": {
         "avg_cpu_pct": null,
@@ -30795,11 +30795,11 @@
         "profile": "unknown",
         "wave": 2
       },
-      "note": "legacy campaign reports missing-sdist; no sdist staged in this shard so no build was attempted.",
+      "note": "SHA-256 sdist pinned in nix/stackage-914-snapshot.nix; queued for execution.",
       "package": "utf8-string",
       "products": [],
       "profile": "unknown",
-      "status": "MISSING_SDIST",
+      "status": "PENDING",
       "suites": [],
       "telemetry": {
         "avg_cpu_pct": null,
@@ -30842,11 +30842,11 @@
         "profile": "unknown",
         "wave": 2
       },
-      "note": "legacy campaign reports missing-sdist; no sdist staged in this shard so no build was attempted.",
+      "note": "SHA-256 sdist pinned in nix/stackage-914-snapshot.nix; queued for execution.",
       "package": "utf8-string",
       "products": [],
       "profile": "unknown",
-      "status": "MISSING_SDIST",
+      "status": "PENDING",
       "suites": [],
       "telemetry": {
         "avg_cpu_pct": null,
@@ -30889,11 +30889,11 @@
         "profile": "unknown",
         "wave": 2
       },
-      "note": "legacy campaign reports missing-sdist; no sdist staged in this shard so no build was attempted.",
+      "note": "SHA-256 sdist pinned in nix/stackage-914-snapshot.nix; queued for execution.",
       "package": "utf8-string",
       "products": [],
       "profile": "unknown",
-      "status": "MISSING_SDIST",
+      "status": "PENDING",
       "suites": [],
       "telemetry": {
         "avg_cpu_pct": null,
@@ -30936,11 +30936,11 @@
         "profile": "unknown",
         "wave": 2
       },
-      "note": "legacy campaign reports missing-sdist; no sdist staged in this shard so no build was attempted.",
+      "note": "SHA-256 sdist pinned in nix/stackage-914-snapshot.nix; queued for execution.",
       "package": "utf8-string",
       "products": [],
       "profile": "unknown",
-      "status": "MISSING_SDIST",
+      "status": "PENDING",
       "suites": [],
       "telemetry": {
         "avg_cpu_pct": null,
@@ -30983,11 +30983,11 @@
         "profile": "unknown",
         "wave": 2
       },
-      "note": "legacy campaign reports missing-sdist; no sdist staged in this shard so no build was attempted.",
+      "note": "SHA-256 sdist pinned in nix/stackage-914-snapshot.nix; queued for execution.",
       "package": "utf8-string",
       "products": [],
       "profile": "unknown",
-      "status": "MISSING_SDIST",
+      "status": "PENDING",
       "suites": [],
       "telemetry": {
         "avg_cpu_pct": null,
@@ -31030,11 +31030,11 @@
         "profile": "unknown",
         "wave": 2
       },
-      "note": "legacy campaign reports missing-sdist; no sdist staged in this shard so no build was attempted.",
+      "note": "SHA-256 sdist pinned in nix/stackage-914-snapshot.nix; queued for execution.",
       "package": "utf8-string",
       "products": [],
       "profile": "unknown",
-      "status": "MISSING_SDIST",
+      "status": "PENDING",
       "suites": [],
       "telemetry": {
         "avg_cpu_pct": null,
@@ -31077,11 +31077,11 @@
         "profile": "unknown",
         "wave": 2
       },
-      "note": "legacy campaign reports missing-sdist; no sdist staged in this shard so no build was attempted.",
+      "note": "SHA-256 sdist pinned in nix/stackage-914-snapshot.nix; queued for execution.",
       "package": "utf8-string",
       "products": [],
       "profile": "unknown",
-      "status": "MISSING_SDIST",
+      "status": "PENDING",
       "suites": [],
       "telemetry": {
         "avg_cpu_pct": null,
@@ -31628,11 +31628,11 @@
         "profile": "unknown",
         "wave": 4
       },
-      "note": "legacy campaign reports missing-sdist; no sdist staged in this shard so no build was attempted.",
+      "note": "SHA-256 sdist pinned in nix/stackage-914-snapshot.nix; queued for execution.",
       "package": "xml",
       "products": [],
       "profile": "unknown",
-      "status": "MISSING_SDIST",
+      "status": "PENDING",
       "suites": [],
       "telemetry": {
         "avg_cpu_pct": null,
@@ -31675,11 +31675,11 @@
         "profile": "unknown",
         "wave": 4
       },
-      "note": "legacy campaign reports missing-sdist; no sdist staged in this shard so no build was attempted.",
+      "note": "SHA-256 sdist pinned in nix/stackage-914-snapshot.nix; queued for execution.",
       "package": "xml",
       "products": [],
       "profile": "unknown",
-      "status": "MISSING_SDIST",
+      "status": "PENDING",
       "suites": [],
       "telemetry": {
         "avg_cpu_pct": null,
@@ -31722,11 +31722,11 @@
         "profile": "unknown",
         "wave": 4
       },
-      "note": "legacy campaign reports missing-sdist; no sdist staged in this shard so no build was attempted.",
+      "note": "SHA-256 sdist pinned in nix/stackage-914-snapshot.nix; queued for execution.",
       "package": "xml",
       "products": [],
       "profile": "unknown",
-      "status": "MISSING_SDIST",
+      "status": "PENDING",
       "suites": [],
       "telemetry": {
         "avg_cpu_pct": null,
@@ -31769,11 +31769,11 @@
         "profile": "unknown",
         "wave": 4
       },
-      "note": "legacy campaign reports missing-sdist; no sdist staged in this shard so no build was attempted.",
+      "note": "SHA-256 sdist pinned in nix/stackage-914-snapshot.nix; queued for execution.",
       "package": "xml",
       "products": [],
       "profile": "unknown",
-      "status": "MISSING_SDIST",
+      "status": "PENDING",
       "suites": [],
       "telemetry": {
         "avg_cpu_pct": null,
@@ -31816,11 +31816,11 @@
         "profile": "unknown",
         "wave": 4
       },
-      "note": "legacy campaign reports missing-sdist; no sdist staged in this shard so no build was attempted.",
+      "note": "SHA-256 sdist pinned in nix/stackage-914-snapshot.nix; queued for execution.",
       "package": "xml",
       "products": [],
       "profile": "unknown",
-      "status": "MISSING_SDIST",
+      "status": "PENDING",
       "suites": [],
       "telemetry": {
         "avg_cpu_pct": null,
@@ -31863,11 +31863,11 @@
         "profile": "unknown",
         "wave": 4
       },
-      "note": "legacy campaign reports missing-sdist; no sdist staged in this shard so no build was attempted.",
+      "note": "SHA-256 sdist pinned in nix/stackage-914-snapshot.nix; queued for execution.",
       "package": "xml",
       "products": [],
       "profile": "unknown",
-      "status": "MISSING_SDIST",
+      "status": "PENDING",
       "suites": [],
       "telemetry": {
         "avg_cpu_pct": null,
@@ -31910,11 +31910,11 @@
         "profile": "unknown",
         "wave": 4
       },
-      "note": "legacy campaign reports missing-sdist; no sdist staged in this shard so no build was attempted.",
+      "note": "SHA-256 sdist pinned in nix/stackage-914-snapshot.nix; queued for execution.",
       "package": "xml",
       "products": [],
       "profile": "unknown",
-      "status": "MISSING_SDIST",
+      "status": "PENDING",
       "suites": [],
       "telemetry": {
         "avg_cpu_pct": null,
@@ -31957,11 +31957,11 @@
         "profile": "unknown",
         "wave": 4
       },
-      "note": "legacy campaign reports missing-sdist; no sdist staged in this shard so no build was attempted.",
+      "note": "SHA-256 sdist pinned in nix/stackage-914-snapshot.nix; queued for execution.",
       "package": "xml",
       "products": [],
       "profile": "unknown",
-      "status": "MISSING_SDIST",
+      "status": "PENDING",
       "suites": [],
       "telemetry": {
         "avg_cpu_pct": null,
