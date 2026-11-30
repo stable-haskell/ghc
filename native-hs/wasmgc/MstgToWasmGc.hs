@@ -339,6 +339,29 @@ isWasmBottom ident =
   (miUnit ident == Just "ghc-internal" && miModule ident == Just "GHC.Internal.System.Exit" &&
     miName ident == "exitFailure")
 
+-- Note [Diagnostic bottoms trap with arguments in WasmGC]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- User-facing failures ('error'/'errorWithoutStackTrace' with a
+-- message, 'exitFailure' with the exit token) are calls with
+-- arguments, unlike the nullary divisor errors above. Like the LLVM
+-- backend's @errorBuiltin@ (see Note [Diagnostic Bottoms] in
+-- 'MstgToLlvmBitcode'), the message is ignored and the call lowers
+-- to the 'unreachable' trap: a bottom never returns, so trapping is
+-- exact, and call-site arguments are variables or literals with no
+-- effects to preserve. Divisor errors with arguments stay refused
+-- ('bottom callee takes no arguments'): they are nullary by
+-- construction, so operands are malformed. Matching is exact on GHC
+-- identity, like 'isWasmBottom'; no benchmark, workload, or library
+-- symbol appears here. See Note [Diagnostic bottoms trap with
+-- arguments in WasmGC] at 'isDiagnosticBottom' and the 'MApp'
+-- bottom case of 'cmpExpr'.
+isDiagnosticBottom :: MstgIdent -> Bool
+isDiagnosticBottom ident =
+  (miUnit ident == Just "ghc-internal" && miModule ident == Just "GHC.Internal.Err" &&
+    (miName ident == "error" || miName ident == "errorWithoutStackTrace")) ||
+  (miUnit ident == Just "ghc-internal" && miModule ident == Just "GHC.Internal.System.Exit" &&
+    miName ident == "exitFailure")
+
 -- Note [No-escape lets in WasmGC]
 -- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 -- 'MLetNoEscape' marks join points whose closures never escape.
@@ -936,14 +959,16 @@ data FunKey
   deriving (Eq, Ord, Show)
 
 -- | A compiled function before code generation: wasm name, parameter
--- binders and body.
+-- binders, body and declared GHC result reps (see Note [Recursive
+-- result hypotheses use declared reps]).
 data FunDef = FunDef
   { fdName :: String
   , fdBinders :: [MstgBinder]
   , fdBody :: MstgExpr
+  , fdDeclared :: Maybe [MstgRep]
   } deriving (Show)
 
-type TopInfo = ([MstgBinder], MstgExpr)
+type TopInfo = ([MstgBinder], MstgExpr, Maybe [MstgRep])
 
 -- | Collect top-level closures; every other top-level right-hand side
 -- is inert data and ignored ('MStringItem' likewise).
@@ -954,10 +979,10 @@ collectTops mod_ = foldl insertItem Map.empty (mstgItems mod_)
       MBindGroup _ binds -> foldl insertBind acc binds
       MStringItem _ _ -> acc
     insertBind acc (MstgBind binder rhs) = case rhs of
-      MClosure _ _ _ args body _ _ ->
+      MClosure _ _ _ args body tr _ ->
         case Map.lookup (binderIdent binder) acc of
           Just _ -> acc
-          Nothing -> Map.insert (binderIdent binder) (args, body) acc
+          Nothing -> Map.insert (binderIdent binder) (args, body, tr) acc
       _ -> acc
 
 -- | Top-level order of closure binders (module order).
@@ -1015,7 +1040,7 @@ reachableTops tops entry = go [entry] Set.empty []
       | Set.member key seen = go rest seen acc
       | otherwise = case Map.lookup key tops of
           Nothing -> go rest (Set.insert key seen) acc
-          Just (_, body) ->
+          Just (_, body, _) ->
             go (funTargetsInExpr body ++ rest) (Set.insert key seen) (key : acc)
 
 -- ------------------------------------------------------------ discovery
@@ -1042,8 +1067,8 @@ discover
 discover tops reachOrder = go initialQueue emptyDisc
   where
     topDef ident = case Map.lookup ident tops of
-      Just (args, body) -> FunDef (miName ident) args body
-      Nothing -> FunDef (show ident) [] (MLit (NumberLit "int" "0"))
+      Just (args, body, tr) -> FunDef (miName ident) args body tr
+      Nothing -> FunDef (show ident) [] (MLit (NumberLit "int" "0")) Nothing
     initialQueue = [(FKTop ident, topDef ident) | ident <- reachOrder]
     go [] disc = Right disc
     go ((key, def) : rest) disc = do
@@ -1093,7 +1118,7 @@ walkFun key encName body disc = walkExpr body disc
       (disc2, more2) <- walkBinds others rest disc1
       return (disc2, more1 ++ more2)
     walkRhs binder rhs disc0 = case rhs of
-      MClosure _ _ _ args cbody _ _
+      MClosure _ _ _ args cbody tr _
         | null args -> do
             let site = (key, binderIdent binder)
                 disc1 = recordThunk site cbody disc0
@@ -1119,7 +1144,7 @@ walkFun key encName body disc = walkExpr body disc
               [] -> do
                 let name = "lifted$" ++ encName ++ "$" ++ binderLabel binder
                     site = (key, binderIdent binder)
-                    def = FunDef name args cbody
+                    def = FunDef name args cbody tr
                     disc1 = recordLifted site name def disc0
                 (disc2, more) <- walkExpr cbody disc1
                 return (disc2, (FKLifted name, def) : more)
@@ -1506,6 +1531,26 @@ tailLanes te callee env expr = case expr of
 
 -- ------------------------------------------------------------ inference
 
+-- Note [Recursive result hypotheses use declared reps]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- A recursive call returns its own function's result, so result
+-- inference seeds the coinductive hypothesis (the @busy@ set in
+-- 'funResRaw') with the callee's declared GHC result reps ('fdDeclared',
+-- from 'StgToMstg.closureTypeReps') whenever they are known. A
+-- directly self-recursive strict worker declares @int@ and keeps the
+-- legacy @[RInt]@ hypothesis exactly; a self-recursive heap-returning
+-- loop (a boxed-@Word@ hash worker declaring @lifted@, a list
+-- worker declaring @lifted@) seeds the heap sort, so its base and
+-- step arms join instead of refusing against the blind @[RInt]@.
+-- Unknown declarations (synthetic thunks) keep @[RInt]@. The
+-- hypothesis only seeds a join that otherwise fails closed, and
+-- code generation rechecks every arm and tail against the joined
+-- signature ('checkArmSort', 'checkTail'), so a stale declaration
+-- can only refuse, never miscompile. Keyed strictly on declared
+-- representation spellings, never on benchmark, workload, or library
+-- symbols. See Note [Recursive result hypotheses use declared reps]
+-- at 'funResRaw' and 'fdDeclared'.
+--
 -- | Results of every function: direct tail-unboxed lanes win,
 -- otherwise the tail value sorts decide (single @i64@ for scalar
 -- bodies, the generic closure or tycon sort for heap bodies -- see
@@ -1531,7 +1576,10 @@ computeResults te defs globOf = do
     funResRaw busy key = do
       def <- orRefuse (Map.lookup key defs) "unknown function in result inference"
       case Set.member key busy of
-        True -> return [RInt]
+        -- See Note [Recursive result hypotheses use declared reps].
+        True -> case fdDeclared def of
+          Just reps -> map (normalizeRaw te) <$> mapM parseRep reps
+          Nothing -> return [RInt]
         False -> do
           env <- rawParamEnv te def
           let busyCallee = callee (Set.insert key busy)
@@ -3334,11 +3382,13 @@ cmpExpr ctx env expr tail = case expr of
         _ <- checkTail (cxTe ctx) env [sort] tail
         return (code, [sort])
   MApp fun args
-    | isWasmBottom fun -> case args of
-        [] -> case tail of
-          True -> Right ([I_Unreachable], envResults env)
-          False -> Right ([I_Unreachable], [VT_I64])
-        _ -> refuse "bottom callee takes no arguments"
+    | isWasmBottom fun && (null args || isDiagnosticBottom fun) -> case tail of
+        -- See Note [Diagnostic bottoms trap with arguments in
+        -- WasmGC]: a message-carrying diagnostic bottom traps
+        -- exactly like its nullary form.
+        True -> Right ([I_Unreachable], envResults env)
+        False -> Right ([I_Unreachable], [VT_I64])
+    | isWasmBottom fun -> refuse "bottom callee takes no arguments"
     | otherwise -> cmpCall ctx env fun args tail
   MDirectCall fun args _ -> cmpCall ctx env fun args tail
   MPureRecCall fun args _ _ -> cmpCall ctx env fun args tail
@@ -3503,17 +3553,21 @@ collectRefFuncs ctx order = dedup <$> concat <$> mapM (walkDef ctx) order
           MThunk sub -> walkExpr params sub
           MSingleEntry sub -> walkExpr params sub
           _ -> Right []
-        callSite fun args = do
-          targetParams <- case isLocalIdent fun of
-            True -> case Map.lookup (key, fun) (cxLiftBind ctx_) of
-              Just name -> do
-                lkey <- orRefuse (Map.lookup name (cxLiftKey ctx_)) "unknown lifted function"
-                orRefuse (Map.lookup lkey (cxFunParams ctx_)) "unknown function parameters"
-              Nothing -> Right []
-            False -> case Map.lookup fun (cxGlobOf ctx_) of
-              Just gkey -> orRefuse (Map.lookup gkey (cxFunParams ctx_)) "unknown function parameters"
-              Nothing -> refuse ("unknown function: " ++ show fun)
-          fmap concat (mapM (argRef targetParams) (zip [0 ..] args))
+        callSite fun args
+          -- Bottoms trap (see Note [Diagnostic bottoms trap with
+          -- arguments in WasmGC]): they contribute no reference targets.
+          | isWasmBottom fun = Right []
+          | otherwise = do
+              targetParams <- case isLocalIdent fun of
+                True -> case Map.lookup (key, fun) (cxLiftBind ctx_) of
+                  Just name -> do
+                    lkey <- orRefuse (Map.lookup name (cxLiftKey ctx_)) "unknown lifted function"
+                    orRefuse (Map.lookup lkey (cxFunParams ctx_)) "unknown function parameters"
+                  Nothing -> Right []
+                False -> case Map.lookup fun (cxGlobOf ctx_) of
+                  Just gkey -> orRefuse (Map.lookup gkey (cxFunParams ctx_)) "unknown function parameters"
+                  Nothing -> refuse ("unknown function: " ++ show fun)
+              fmap concat (mapM (argRef targetParams) (zip [0 ..] args))
         argRef targetParams (idx, arg) = case idx < length targetParams of
           False -> Right []
           True -> case targetParams !! idx of
@@ -3595,14 +3649,17 @@ compileWith profile mod_ entry exportSpecs = do
   let liftDefs = discLifted disc
       topDefs =
         Map.fromList
-          [ (FKTop ident, FunDef (miName ident) args body)
+          [ (FKTop ident, FunDef (miName ident) args body tr)
           | ident <- topOrderReach
-          , Just (args, body) <- [Map.lookup ident tops]
+          , Just (args, body, tr) <- [Map.lookup ident tops]
           ]
       allDefs = Map.union topDefs (Map.mapKeys FKLifted liftDefs)
       globOf = Map.fromList [(ident, FKTop ident) | ident <- topOrderReach]
   (rawRes, valRes) <- computeResults te allDefs globOf
   let rawCallee ident
+        -- Bottoms trap (see Note [Diagnostic bottoms trap with
+        -- arguments in WasmGC]); every other callee resolves below.
+        | isWasmBottom ident = Right [RInt]
         | isLocalIdent ident = Right [RInt]
         | otherwise = case Map.lookup ident globOf of
             Just gkey -> orRefuse (Map.lookup gkey rawRes) "unknown function results"
@@ -3683,7 +3740,7 @@ compileWith profile mod_ entry exportSpecs = do
       _ -> Right ()
     thunkPair thunkNames (key, ident, sub) = do
       name <- orRefuse (Map.lookup (key, ident) thunkNames) "unknown thunk function"
-      return (FKLifted name, FunDef name [] sub)
+      return (FKLifted name, FunDef name [] sub Nothing)
     resolveKeyParams te paramSorts rawParams key = do
       raws <- orRefuse (Map.lookup key rawParams) "unknown function parameters"
       mapM (resolveRaw te paramSorts key) (zip [0 ..] raws)

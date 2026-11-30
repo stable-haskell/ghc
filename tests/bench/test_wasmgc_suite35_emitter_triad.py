@@ -110,11 +110,26 @@ class EmitterRegression(unittest.TestCase):
     def test_bottom_trap_present(self) -> None:
         """Bottom globals trap by exact GHC identity (5 names)."""
         self.assertEqual(self.src.count("-- Note [Bottom globals trap in WasmGC]"), 1)
-        self.assertEqual(self.src.count("isWasmBottom"), 9 + 1)
+        # 10 legacy references plus 4 Tier 2/3 diagnostic-bottom rows,
+        # every one keyed on exact GHC identity (never on benchmark,
+        # workload, or library symbols): the predicate Note mention,
+        # the MApp gate, the collectRefFuncs row, and the
+        # result-inference row. The rows below pin the extension shape
+        # explicitly, so this count cannot drift silently.
+        self.assertEqual(self.src.count("isWasmBottom"), 13 + 1)
         for name in ("divZeroError", "overflowError", "error",
                      "errorWithoutStackTrace", "exitFailure"):
             self.assertIn('"%s"' % name, self.src)
         self.assertIn("bottom callee takes no arguments", self.src)
+        self.assertEqual(
+            self.src.count(
+                "-- Note [Diagnostic bottoms trap with arguments in WasmGC]"),
+            1)
+        self.assertIn(
+            "isWasmBottom fun && (null args || isDiagnosticBottom fun)",
+            self.src)
+        self.assertIn("| isWasmBottom fun = Right []", self.src)
+        self.assertIn("isDiagnosticBottom :: MstgIdent -> Bool", self.src)
 
     def test_noescape_lowering_present(self) -> None:
         """Non-recursive no-escape lets ride the ordinary let path."""

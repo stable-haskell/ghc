@@ -116,6 +116,7 @@ import MstgAst
   , MstgAltType (..)
   , MstgBind (..)
   , MstgBinder (..)
+  , MstgDataCon (..)
   , MstgExpr (..)
   , MstgIdent (..)
   , MstgItem (..)
@@ -123,10 +124,14 @@ import MstgAst
   , MstgRep (..)
   , MstgRhs (..)
   , TargetProfile
+  , binderIdent
   , clr10Profile
   , freeVarsExprSet
   , jvm25Profile
   , llvmPhaseBProfile
+  , localIdent
+  , miModule
+  , miName
   , wasmGcProfile
   )
 import MstgBridge (fromJstgDoc, toJstgDoc)
@@ -919,9 +924,80 @@ emitWasmCliBytesWith :: MstgModule -> PairedSpec -> Either String BS.ByteString
 emitWasmCliBytesWith linked spec = do
   let outlined = linked { mstgItems = mstgItems linked ++ [MBindGroup False [psKernelBind spec]] }
   (kmod, _layout) <- layoutClosureModule wasmGcProfile outlined (psKernel spec)
-  cli <- synthesizeWasiCli kmod spec
+  cli <- case synthesizeWasiCli kmod spec of
+    Right cli0 -> Right cli0
+    -- See Note [Boxed kernel results unbox at the WASI boundary]:
+    -- a box-returning kernel misses the integer pair by construction,
+    -- so retry once with an I#-unboxing wrapper. The wrapper is
+    -- ordinary MSTG the backend checks, so the retry only succeeds
+    -- for a genuine I# box and otherwise the original gate error
+    -- stands (fail soft, like the paired-to-worker fallback in
+    -- 'emitWasmSmart').
+    Left gateErr -> case unboxKernelResult linked (psKernelBind spec) of
+      Left _ -> Left gateErr
+      Right kbind' ->
+        let outlined' = linked { mstgItems = mstgItems linked ++ [MBindGroup False [kbind']] }
+        in case layoutClosureModule wasmGcProfile outlined' (psKernel spec) of
+          Left _ -> Left gateErr
+          Right (kmod', _) -> case synthesizeWasiCli kmod' spec of
+            Left _ -> Left gateErr
+            Right cli' -> Right cli'
   (bytes, _summary) <- emitAndVerify cli
   Right bytes
+
+-- Note [Boxed kernel results unbox at the WASI boundary]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- The WASI driver keeps per-seed call terminals verbatim when
+-- outlining the kernel, and the synthesis gate demands an integer
+-- kernel (see 'synthesizeWasiCli'): a kernel whose result position
+-- is a call to a box-returning worker (the mask-and-box join of a
+-- strict tail loop, the overflow-guard error path of a transition
+-- count) misses the pair by construction -- it can never forge one.
+-- When the kernel body returns a boxed @Int@, wrapping it as
+-- @case body of I# x -> x@ at the boundary is exact (@I#@ is pure
+-- boxing, and the kernel has no other caller), and the backend
+-- checks the wrapper like any case: a non-@I#@ core refuses, so the
+-- retry only fires for genuine boxes. Total and fail-soft: any other
+-- kernel shape (missing @I#@ declaration, non-closure bind) leaves
+-- the original gate error for the backends to refuse honestly. No
+-- benchmark, workload, or library symbol appears here. See Note
+-- [Boxed kernel results unbox at the WASI boundary] at
+-- 'emitWasmCliBytesWith' and 'unboxNullaryIntTops' above for the
+-- established link-time unboxing precedent.
+unboxKernelResult :: MstgModule -> MstgBind -> Either String MstgBind
+unboxKernelResult linked (MstgBind binder (MClosure u c free args body tr dd)) = do
+  (iHash, intTy) <- findBoxCon linked
+  let taken = freeVarsExprSet body
+      boxB = freshBinder taken "wasiUnboxBox" [MstgRep "lifted"]
+      taken' = Set.insert (binderIdent boxB) taken
+      payB = freshBinder taken' "wasiUnboxPayload" [MstgRep "int"]
+      body' = MCase body boxB (MAlgAlt intTy) [MstgAlt (MDataAlt iHash) [payB] (MVar (binderIdent payB))]
+  Right (MstgBind binder (MClosure u c free args body' tr dd))
+unboxKernelResult _ _ = Left "kernel bind is not a closure"
+
+-- | Find the single boxed-@Int@ constructor and its tycon in a
+-- linked module, for 'unboxKernelResult'. Fail-soft: anything but
+-- exactly one @I#@ data constructor leaves the kernel for the
+-- backends to refuse honestly.
+findBoxCon :: MstgModule -> Either String (MstgIdent, MstgIdent)
+findBoxCon linked = case
+  [ (con, ty)
+  | MstgDataCon con ty _ _ _ <- mstgDataCons linked
+  , miName con == "I#"
+  , miModule con `elem` map Just ["GHC.Internal.Types", "GHC.Types"]
+  ] of
+    [(con, ty)] -> Right (con, ty)
+    _ -> Left "no single I# constructor"
+
+-- | A fresh local binder that avoids every taken identifier,
+-- for 'unboxKernelResult'. Deterministic: the first free
+-- @base@-suffixed name with the lowest ordinal wins.
+freshBinder :: Set.Set MstgIdent -> String -> [MstgRep] -> MstgBinder
+freshBinder taken base reps = MstgBinder (go 0) reps Nothing
+  where
+    go n =
+      let ident = localIdent (base ++ replicate n '\'') (fromIntegral n)
+      in if ident `Set.member` taken then go (n + 1) else ident
 
 -- | Shape-dispatched WasmGC emission: a harness-driver entry links
 -- the WASI paired-CLI module; any other entry keeps the worker

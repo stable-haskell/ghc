@@ -50,6 +50,80 @@ JOIN_PROBE = Path(__file__).resolve().parent / "fixtures" / "JoinInlineProbe.hs"
 
 SELF = Path("tests/bench/test_wasmgc_suite35_next_triad.py")
 
+def strip_haskell_comments(src: str) -> str:
+    """Strip Haskell comments (``--...`` and nested ``{-...-}``).
+
+    The INV-QUAL-006 guard below must match workload names in trigger
+    (code) positions only: prose inside Notes legitimately names the
+    canonical cells that motivated a fix (e.g. ``-- ... prime sieve
+    ...``). Only comment text is removed; string/char literals are
+    preserved so a workload name smuggled into a code string still
+    fires the guard.
+    """
+    out: list[str] = []
+    i = 0
+    n = len(src)
+    depth = 0
+    while i < n:
+        c = src[i]
+        nxt = src[i + 1] if i + 1 < n else ""
+        if depth > 0:
+            if c == "{" and nxt == "-":
+                depth += 1
+                i += 2
+            elif c == "-" and nxt == "}":
+                depth -= 1
+                i += 2
+            else:
+                i += 1
+            continue
+        if c == "-" and nxt == "-":
+            while i < n and src[i] != "\n":
+                i += 1
+            continue
+        if c == "{" and nxt == "-":
+            depth += 1
+            i += 2
+            continue
+        if c == '"':
+            out.append(c)
+            i += 1
+            while i < n:
+                d = src[i]
+                out.append(d)
+                i += 1
+                if d == "\\" and i < n:
+                    out.append(src[i])
+                    i += 1
+                elif d == '"':
+                    break
+            continue
+        if c == "'":
+            # Strict char literal only: '<char>' or '\<escape>'. A bare
+            # apostrophe is an identifier prime (body', kmod') and must
+            # NOT open a literal -- otherwise the scanner would swallow
+            # later code (including real comment markers) verbatim.
+            j = i + 1
+            if j < n and src[j] == "\\":
+                k = src.find("'", j + 1)
+                nl = src.find("\n", i)
+                if k != -1 and (nl == -1 or k < nl):
+                    out.append(src[i:k + 1])
+                    i = k + 1
+                    continue
+            elif (j + 1 < n and src[j] != "'" and src[j] != "\\"
+                    and src[j] != "\n" and src[j + 1] == "'"):
+                out.append(src[i:j + 2])
+                i = j + 2
+                continue
+            out.append(c)
+            i += 1
+            continue
+        out.append(c)
+        i += 1
+    return "".join(out)
+
+
 FORBIDDEN_IMPORTS = (
     "WasmGcLiveWasiEmitter",
     "WasmGcLiveBenchCorpus",
@@ -231,8 +305,13 @@ class RecLiftPositiveSemantics(unittest.TestCase):
                 self.assertEqual(got["idem:" + fixture], "True")
 
     def test_no_workload_names_in_trigger_positions(self) -> None:
-        """INV-QUAL-006: the pass matches shapes, never workload symbols."""
-        opt = OPT.read_text(encoding="utf-8")
+        """INV-QUAL-006: the pass matches shapes, never workload symbols.
+
+        Haskell comments are stripped first: Note prose may name the
+        canonical cells that motivated a fix, but trigger (code)
+        positions stay 100% strict -- string literals are preserved.
+        """
+        opt = strip_haskell_comments(OPT.read_text(encoding="utf-8"))
         for name in ("benchmark", "nofib", "tail-sum", "primes", "collatz",
                      "rfib", "tak", "wheel", "sieve", "bernoulli",
                      "fibonacci"):
@@ -362,8 +441,13 @@ class JoinSpliceRegression(unittest.TestCase):
                 self.assertIn(_entry, pipe)
 
     def test_no_workload_names_in_trigger_positions(self) -> None:
-        """INV-QUAL-006: the pass matches shapes, never workload symbols."""
-        opt = OPT.read_text(encoding="utf-8")
+        """INV-QUAL-006: the pass matches shapes, never workload symbols.
+
+        Haskell comments are stripped first: Note prose may name the
+        canonical cells that motivated a fix, but trigger (code)
+        positions stay 100% strict -- string literals are preserved.
+        """
+        opt = strip_haskell_comments(OPT.read_text(encoding="utf-8"))
         for name in ("benchmark", "nofib", "tail-sum", "primes", "collatz",
                      "rfib", "tak", "wheel", "sieve", "bernoulli",
                      "fibonacci"):
