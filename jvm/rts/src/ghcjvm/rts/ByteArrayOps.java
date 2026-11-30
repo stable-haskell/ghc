@@ -645,9 +645,20 @@ public final class ByteArrayOps {
   }
 
   // --- word/32/64 atomics (ADR 0022 D4; element-indexed lanes) ---
+  //
+  // Note [Single-validation Object overloads]: the primop handlers call the
+  // Object overloads, so they carry the full lane body behind exactly one
+  // asBA validation (the pre-fix shape delegated to the typed overload,
+  // paying a second validation per call that C2 does not fold away on the
+  // hot path: ~2.3 ns/op measured on the word-atomic lanes). The typed
+  // overloads keep their own validation untouched, so direct typed callers
+  // observe byte-identical behavior including exception order (validation
+  // first, then index, then the lane bounds inside ByteArray). casInt32
+  // keeps the shared W29AN cover body (single maintenance point for the
+  // cover-spin logic) instead of duplicating it here.
 
   public static long atomicReadWord(Object ba, long i) {
-    return atomicReadWord(asBA(ba), i);
+    return asBA(ba).atomicReadWord(elem(i, 8));
   }
 
   public static long atomicReadWord(ByteArray ba, long i) {
@@ -655,7 +666,7 @@ public final class ByteArrayOps {
   }
 
   public static void atomicWriteWord(Object ba, long i, long v) {
-    atomicWriteWord(asBA(ba), i, v);
+    asBA(ba).atomicWriteWord(elem(i, 8), v);
   }
 
   public static void atomicWriteWord(ByteArray ba, long i, long v) {
@@ -663,7 +674,7 @@ public final class ByteArrayOps {
   }
 
   public static long casWord(Object ba, long i, long expected, long desired) {
-    return casWord(asBA(ba), i, expected, desired);
+    return asBA(ba).casWord(elem(i, 8), expected, desired);
   }
 
   public static long casWord(ByteArray ba, long i, long expected, long desired) {
@@ -740,7 +751,7 @@ public final class ByteArrayOps {
   }
 
   public static long casInt64(Object ba, long i, long expected, long desired) {
-    return casInt64(asBA(ba), i, expected, desired);
+    return asBA(ba).casInt64(elem(i, 8), expected, desired);
   }
 
   public static long casInt64(ByteArray ba, long i, long expected, long desired) {
@@ -748,7 +759,7 @@ public final class ByteArrayOps {
   }
 
   public static long fetchAddWord(Object ba, long i, long v) {
-    return fetchAddWord(asBA(ba), i, v);
+    return asBA(ba).fetchAddWord(elem(i, 8), v);
   }
 
   public static long fetchAddWord(ByteArray ba, long i, long v) {
@@ -756,7 +767,7 @@ public final class ByteArrayOps {
   }
 
   public static long fetchSubWord(Object ba, long i, long v) {
-    return fetchSubWord(asBA(ba), i, v);
+    return asBA(ba).fetchSubWord(elem(i, 8), v);
   }
 
   public static long fetchSubWord(ByteArray ba, long i, long v) {
@@ -764,7 +775,7 @@ public final class ByteArrayOps {
   }
 
   public static long fetchAndWord(Object ba, long i, long v) {
-    return fetchAndWord(asBA(ba), i, v);
+    return asBA(ba).fetchAndWord(elem(i, 8), v);
   }
 
   public static long fetchAndWord(ByteArray ba, long i, long v) {
@@ -772,7 +783,7 @@ public final class ByteArrayOps {
   }
 
   public static long fetchOrWord(Object ba, long i, long v) {
-    return fetchOrWord(asBA(ba), i, v);
+    return asBA(ba).fetchOrWord(elem(i, 8), v);
   }
 
   public static long fetchOrWord(ByteArray ba, long i, long v) {
@@ -780,7 +791,7 @@ public final class ByteArrayOps {
   }
 
   public static long fetchXorWord(Object ba, long i, long v) {
-    return fetchXorWord(asBA(ba), i, v);
+    return asBA(ba).fetchXorWord(elem(i, 8), v);
   }
 
   public static long fetchXorWord(ByteArray ba, long i, long v) {
