@@ -801,5 +801,179 @@ class TestRealBuildsJvmAndHscolour(unittest.TestCase):
             self.assertTrue(status["detail"].strip())
 
 
+class TestRealBuildsReceiptRunTriad(unittest.TestCase):
+    """``+`` / ``-`` / regression for the 4-app receipt run (this slice).
+
+    The commanded ``--check --app alex,happy,hscolour,ShellCheck
+    --json docs/reports/flagship-real-builds-receipt.json`` run writes
+    a subset receipt that is ingested only via ``validate_builds`` +
+    ``merge_into_status`` (genuine ``BUILT+TESTED`` only). ``hscolour``
+    / ``ShellCheck`` have no offline source, so their honest record is
+    ``BLOCKED``/``missing-hackage-tarball`` — a fabricated pass for
+    either must fail closed here.
+    """
+
+    COMMANDED_APPS = ["alex", "happy", "hscolour", "ShellCheck"]
+    RECEIPT = ROOT / "docs" / "reports" / "flagship-real-builds-receipt.json"
+
+    def _subset_doc(self) -> dict:
+        """Synthetic commanded-subset doc: one genuine build, rest honest."""
+        genuine = R._build_result(
+            "alex", "stock", "BUILT+TESTED",
+            tarball="alex-3.5.4.0.tar.gz",
+            tarball_sha256="a" * 64, output_sha256="b" * 64,
+            compiler="/nix/store/x-ghc/bin/ghc")
+        builds: dict[str, dict[str, dict]] = {}
+        for app in self.COMMANDED_APPS:
+            builds[app] = {}
+            for variant in list(R.NATIVE_VARIANTS) + list(R.JVM_VARIANTS):
+                if app == "alex" and variant == "stock":
+                    builds[app][variant] = genuine
+                else:
+                    builds[app][variant] = R._blocker(
+                        app, variant, R.BLOCKER_TARBALL, "absent offline")
+        # hscolour/ShellCheck carry the honest missing-tarball detail the
+        # real discovery produces (checked locations + pin status).
+        for app in ("hscolour", "ShellCheck"):
+            for variant in builds[app]:
+                builds[app][variant]["blocker"]["detail"] = (
+                    f"{app} absent from offline store (checked: <store>); "
+                    "nix pin: absent; network fetch refused (offline)")
+        return {"schema": R.SCHEMA, "phase": "full-upstream-build",
+                "inv": "INV-FFI-004", "builds": builds,
+                "ffi_provenance": {
+                    "overlay": R.CRYPTO_OVERLAY,
+                    "realized_store_paths": {},
+                    "refuses_stock_nixpkgs_libsodium_for_cardano": True}}
+
+    def test_commanded_subset_parses_in_order(self) -> None:
+        """Positive: the exact commanded ``--app`` filter selects 4 apps."""
+        self.assertEqual(R.parse_apps("alex,happy,hscolour,ShellCheck"),
+                         self.COMMANDED_APPS)
+        parser = R._cli_parser()
+        self.assertIn("--json", parser.format_help())
+        self.assertIn("--status", parser.format_help())
+        self.assertEqual(parser.get_default("json"),
+                         str(R.DEFAULT_RECEIPTS))
+        self.assertEqual(parser.get_default("status"), str(R.DEFAULT_STATUS))
+
+    def test_subset_receipt_validates_and_merges_genuine_only(self) -> None:
+        """Positive: subset receipt round-trips and ingests genuine only."""
+        doc = self._subset_doc()
+        self.assertEqual(R.validate_builds(doc), [])
+        with tempfile.TemporaryDirectory() as tmp:
+            receipt = Path(tmp) / "flagship-real-builds-receipt.json"
+            status = Path(tmp) / "status.json"
+            status.write_text(json.dumps({"apps": []}), encoding="utf-8")
+            receipt.write_text(json.dumps(doc, indent=2, sort_keys=True)
+                               + "\n", encoding="utf-8")
+            ingested = json.loads(receipt.read_text(encoding="utf-8"))
+            self.assertEqual(R.validate_builds(ingested), [])
+            self.assertEqual(R.merge_into_status(ingested, status), [])
+            merged = json.loads(status.read_text(encoding="utf-8"))
+            self.assertEqual(sorted(merged["full_builds"]), ["alex"])
+            self.assertEqual(merged["full_builds_phase"],
+                             "full-upstream-build")
+            raw = receipt.read_bytes()
+            self.assertEqual(
+                raw, (json.dumps(json.loads(raw), indent=2, sort_keys=True)
+                      + "\n").encode())
+
+    def test_live_receipt_honest_when_present(self) -> None:
+        """Positive-or-skip: the real receipt validates; missing sources
+        stay honestly blocked, genuine passes carry SHA-256 evidence."""
+        if not self.RECEIPT.is_file():
+            self.skipTest("live 4-app receipt not yet written")
+        doc = json.loads(self.RECEIPT.read_text(encoding="utf-8"))
+        self.assertEqual(R.validate_builds(doc), [])
+        self.assertEqual(sorted(doc["builds"]),
+                         sorted(self.COMMANDED_APPS))
+        for app in ("hscolour", "ShellCheck"):
+            for variant, rec in doc["builds"][app].items():
+                with self.subTest(app=app, variant=variant):
+                    self.assertEqual(rec["phase"], "full-upstream-build")
+                    if rec["status"] == "BUILT+TESTED":
+                        self.assertTrue(
+                            R._SHA_RE.match(rec["tarball_sha256"] or ""))
+                        self.assertTrue(
+                            R._SHA_RE.match(rec["output_sha256"] or ""))
+                    elif variant == "graal-jar":
+                        # No GraalVM toolchain exists on this host, so
+                        # ``graal-jar`` blocks on the toolchain before
+                        # source discovery ever runs (honest, distinct).
+                        self.assertEqual(rec["blocker"]["code"],
+                                         R.BLOCKER_TOOLCHAIN)
+                    else:
+                        self.assertEqual(
+                            rec["blocker"]["code"], R.BLOCKER_TARBALL)
+                        self.assertIn("nix pin:",
+                                      rec["blocker"]["detail"])
+        for app, per in doc["builds"].items():
+            for variant, rec in per.items():
+                if rec["status"] == "BUILT+TESTED":
+                    with self.subTest(app=app, variant=variant):
+                        self.assertTrue(
+                            R._SHA_RE.match(rec["tarball_sha256"] or ""))
+                        self.assertTrue(
+                            R._SHA_RE.match(rec["output_sha256"] or ""))
+                        self.assertTrue(rec["compiler"])
+                        self.assertIsNone(rec["blocker"])
+
+    def test_fabricated_hscolour_pass_refused(self) -> None:
+        """Negative: inventing a pass for a sourceless app fails closed.
+
+        A ``BUILT+TESTED`` without SHA-256 evidence is refused by the
+        gate; a shape-valid fabrication additionally contradicts honest
+        discovery (no tarball anywhere, no nix pin), which the live
+        receipt leg above pins end to end.
+        """
+        doc = self._subset_doc()
+        doc["builds"]["hscolour"]["stock"] = R._build_result(
+            "hscolour", "stock", "BUILT+TESTED",
+            tarball="hscolour-1.25.tar.gz",
+            compiler="/nix/store/x-ghc/bin/ghc")
+        self.assertTrue(any("sha256" in p
+                            for p in R.validate_builds(doc)))
+        with tempfile.TemporaryDirectory() as tmp:
+            empty = Path(tmp) / "empty-store"
+            empty.mkdir()
+            src = R.resolve_app_source("hscolour", "1.25",
+                                       tarball_dirs=[empty])
+            self.assertEqual(src["kind"], "missing")
+            self.assertFalse(src["nix_pin"])
+            rec = doc["builds"]["hscolour"]["stock"]
+            self.assertEqual(rec["status"], "BUILT+TESTED")
+            self.assertNotIn(rec["tarball"], src.get("path", ""))
+
+    def test_tampered_probe_phase_and_blocker_refused(self) -> None:
+        """Negative: smuggled probe phase / unknown blocker fail closed."""
+        doc = self._subset_doc()
+        tampered = copy.deepcopy(doc)
+        tampered["phase"] = "kernel-probe"
+        self.assertTrue(any("phase" in p
+                            for p in R.validate_builds(tampered)))
+        tampered = copy.deepcopy(doc)
+        tampered["builds"]["ShellCheck"]["stock"] = R._blocker(
+            "ShellCheck", "stock", "PROBED", "smuggled probe verdict")
+        self.assertTrue(any("blocker code" in p
+                            for p in R.validate_builds(tampered)))
+
+    def test_hscolour_discovery_names_checked_and_pin(self) -> None:
+        """Regression: missing-source detail keeps checked dirs + pin.
+
+        Guards the honest-``BLOCKED`` contract for ``hscolour`` (no
+        offline tarball, no nix pin): the detail must name where the
+        tool looked so a silent skip can never pass as evidence.
+        """
+        with tempfile.TemporaryDirectory() as tmp:
+            empty = Path(tmp) / "empty-store"
+            empty.mkdir()
+            rec = R.resolve_app_source("hscolour", "1.25",
+                                       tarball_dirs=[empty])
+            self.assertEqual(rec["kind"], "missing")
+            self.assertIn(str(empty), rec["checked"])
+            self.assertFalse(rec["nix_pin"])
+
+
 if __name__ == "__main__":
     unittest.main()
