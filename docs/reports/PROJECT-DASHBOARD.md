@@ -1,6 +1,6 @@
 # GHC-JVM Project Dashboard
 
-HEAD `51f22a052` - master - Generated 2026-11-30 05:30 UTC.
+HEAD `4eda9ff86` - master - Generated 2026-11-30 05:57 UTC.
 
 Sibling views: `perf-dashboard.html`, `estimation-dashboard.html`, `testsuite-pixel-normal.html`, `PERF-DASHBOARD.md`, `FLAG-SPRAWL-AUDIT.md`.
 
@@ -10,11 +10,11 @@ Sibling views: `perf-dashboard.html`, `estimation-dashboard.html`, `testsuite-pi
 - Upstream testsuite: 5,729/7,776 stock-passing (73.7%) on normal (-O0)
 - Ecosystem readiness: 0/71 pkgs PASS, 0/9 apps PASS (flagship 10/10 probes pass; stackage 550 cells PENDING)
 - TODO: 147 / 186 (79.0% [x]); flags: 126 permanent, 260 slated for retirement
-- Fleet: 140 commits / 24h; 26 worktrees tracked
+- Fleet: 141 commits / 24h; 26 worktrees tracked
 
 ## Commit Velocity (Hourly)
 
-Last 24h: 140 commits; 7d: 1120; 14d: 1476; 28d: 2050; 56d: 5570; Since 2026-08-20: 8,105 commits; peak 203/hr at 2026-09-21T20.
+Last 24h: 141 commits; 7d: 1124; 14d: 1480; 28d: 2054; 56d: 5574; Since 2026-08-20: 8,109 commits; peak 203/hr at 2026-09-21T20.
 
 
 ## Tracks (Engine % | Prod ghc and Corpus %)
@@ -74,7 +74,7 @@ Capacity and priority: P0 unblockers: 0 slices (0 IN_FLIGHT, 0 READY_PARALLEL); 
   - [UNSTARTED] Phase 3 (`[SuppressGCTransition]` Native C FFI, `clr-unknown-net10-ghc` Driver, Cabal `clr-sources`, Warm Daemon, & Perf Dashboard...
   - [UNSTARTED] Phase 4 (NoFib-114, Upstream GHC Testsuite, Self-Hosted `ghc.dll`, & `.NET NativeAOTclr-unknown-net10-aot-ghc`)
 - Upstream / Stable-GHC Native Backend Track: ARMv7-A & z/Linux `s390x` Native Code Generators (`-fasm`):
-  - [UNSTARTED] z/Linux `s390x` Native Code Generator (`-fasm` `GHC.CmmToAsm.S390X.` & `MSTG 3.0 -> s390x` Direct Big-Endian `ELF64` `EM_S390`) (low...
+  - [UNSTARTED] z/Linux `s390x` Native Code Generator (`-fasmGHC.CmmToAsm.S390X.` & `MSTG 3.0 -> s390x` Direct Big-Endian `ELF64EM_S390`) (low priority...
 - Pre-Release Cleanup & Hardening:
   - [UNSTARTED] Massive Stackage 9.14 Snapshot Build & Differential Package Test-Suite Conformance Campaign (`native-hs/stackage-conformance/`...
   - [UNSTARTED] End-to-End Demo Highlights & Flagship Application Suite (`ghcup`, `cabal-install`, `pandoc`, `simplex-chat`, `cardano-node`, `alex`...
@@ -115,6 +115,10 @@ Capacity and priority: P0 unblockers: 0 slices (0 IN_FLIGHT, 0 READY_PARALLEL); 
 
 ## Recent master Landings
 
+- `4eda9ff86` 2026-11-30 13:44 [RTS] fix(compiler,test): repair darwin-5 job-0069 CatchStmEmitCheck + CcsCheck
+- `ddc73b0a7` 2026-11-30 14:21 [PERF] rem-p2-perf-sub2x: fused single-walk BigNat probe + hoisted limb views
+- `e14d307cb` 2026-11-30 14:27 [GEN] small-alg-int-dispatch: general int-tag switch for defaulted two-way constructor dispatch + triad
+- `fced92c85` 2026-11-30 14:30 [MULTIBACKEND] reports: re-render stackage, flagship, and project dashboards for 10 canonical variants (WasmGC + CLR .NET 10)
 - `51f22a052` 2026-11-30 14:29 [MULTIBACKEND] variants: Lane 88 add ghc-ng-wasmgc (WasmGC) and ghc-ng-clr (CLR .NET 10) to canonical 10-variant registry
 - `035b53ec3` 2026-11-30 14:02 [CONSOLIDATION] module-envelope: remove redundant Data.List.foldl' import (-Werror)
 - `258bc974b` 2026-11-30 14:01 [GEN] flagship-dashboard: separate 0/72 full target PASS builds from 10/10 synthetic probes in KPI strip (INV-TEST-005)
@@ -147,10 +151,6 @@ Capacity and priority: P0 unblockers: 0 slices (0 IN_FLIGHT, 0 READY_PARALLEL); 
 - `af811bc9b` 2026-11-30 11:34 [RTS] reports: re-render project-dashboard for Lane 85 job RCA, Investigate button, and top-of-page quotas
 - `6d55ef389` 2026-11-30 11:27 [GEN] lane85: closed-loop job RCA with false-green rc=0 detection + investigate
 - `1c75fac67` 2026-11-30 11:27 [PIXEL] cockpit-live: fix self-reload loop, scope SSE reload per-page, label executed vs total pass% in testsuite matrix, drop // on Gantt idle labels
-- `0f1ad3c87` 2026-11-30 11:18 [CONSOLIDATION] compiler-rss: memoize envelope joins, strict folds, fail-closed caps + triad
-- `432315ebb` 2026-11-30 11:17 [PERF] perf-dashboard: anchor slanted NoFib x-axis labels at end with -32deg rotation so they never collide with bar baselines
-- `fec1278bc` 2026-11-30 11:11 [GEN] tests: INV-FFI-004/INV-TEST-005 static crypto flake triad + PINNED drift fix
-- `471897401` 2026-11-30 11:11 [PERF] bench: strengthen INV-TEST-004 mechanical provenance refusal
 
 ## Dependency Graph
 
@@ -219,18 +219,18 @@ flowchart LR
     classDef doneC fill:#dcfce7,stroke:#16a34a,color:#166534
     classDef workC fill:#fef3c7,stroke:#d97706,color:#92400e
     class cas-declscc ccs-profiling pure-th zero-io-pkg-cas ghcd-daemon qual-consolidation jvm-performance flagship-probes done-core-jvm-rts done-resumable-irs done-llvm-bitcode-got done-direct-native-images done-artifact-abi done-host-vm-ffi done-perf-provenance-auditor done-transcript-archiver ncg-image-writer-depth pkgcas-v2-distributed doneC
-    class ccs-profiling closed-loop-remediation jvm-performance mstg-multibackend stackage-conformance testsuite-pixel workC
+    class closed-loop-remediation jvm-performance mstg-multibackend stackage-conformance testsuite-pixel workC
 ```
 
 
 ## Estimated Timeline (Gantt)
 
-Est. makespan: 3.4h (done ~2026-11-30 08:51 UTC); total work: 9.3h; effective parallelism: 2.8x; model: 6 Local L/M, 1 Build Lock, 2 Remote -j8.
+Est. makespan: 3.4h (done ~2026-11-30 09:18 UTC); total work: 9.3h; effective parallelism: 2.8x; model: 6 Local L/M, 1 Build Lock, 2 Remote -j8.
 
 Estimate calibration: 0.70x median actual/est over 217 samples (MAE 21.2m); calibrated ETA ~2.3h.
 
 - toolchain-liblink-alpha1/alpha1-stable-ghc-ng-cutover: +0h00m -> +0h37m on BuildLock-1 [P1 H 37m (raw 60m · H 0.62x)]
-- mstg-multibackend/mb-dotnet: -0h18m -> +0h05m on Local-1 [P1 M 20m (raw 30m · M 0.67x)]
+- mstg-multibackend/mb-dotnet: -0h45m -> +0h05m on Local-1 [P1 M 20m (raw 30m · M 0.67x)]
 - testsuite-pixel/pixel-triage: +0h00m -> +0h20m on Local-2 [P1 M 20m (raw 30m · M 0.67x)]
 - closed-loop-remediation/rem-p2-perf-sub2x: +0h00m -> +0h27m on Local-3 [P2 M 27m (raw 40m · M 0.67x)]
 - closed-loop-remediation/rem-p3-pixel-clusters: +0h00m -> +0h23m on Local-4 [P2 M 23m (raw 35m · M 0.67x)]
@@ -248,6 +248,10 @@ Estimate calibration: 0.70x median actual/est over 217 samples (MAE 21.2m); cali
 
 ## Recent master Landings
 
+- `4eda9ff86` 2026-11-30 13:44 [RTS] fix(compiler,test): repair darwin-5 job-0069 CatchStmEmitCheck + CcsCheck
+- `ddc73b0a7` 2026-11-30 14:21 [PERF] rem-p2-perf-sub2x: fused single-walk BigNat probe + hoisted limb views
+- `e14d307cb` 2026-11-30 14:27 [GEN] small-alg-int-dispatch: general int-tag switch for defaulted two-way constructor dispatch + triad
+- `fced92c85` 2026-11-30 14:30 [MULTIBACKEND] reports: re-render stackage, flagship, and project dashboards for 10 canonical variants (WasmGC + CLR .NET 10)
 - `51f22a052` 2026-11-30 14:29 [MULTIBACKEND] variants: Lane 88 add ghc-ng-wasmgc (WasmGC) and ghc-ng-clr (CLR .NET 10) to canonical 10-variant registry
 - `035b53ec3` 2026-11-30 14:02 [CONSOLIDATION] module-envelope: remove redundant Data.List.foldl' import (-Werror)
 - `258bc974b` 2026-11-30 14:01 [GEN] flagship-dashboard: separate 0/72 full target PASS builds from 10/10 synthetic probes in KPI strip (INV-TEST-005)
@@ -280,10 +284,6 @@ Estimate calibration: 0.70x median actual/est over 217 samples (MAE 21.2m); cali
 - `af811bc9b` 2026-11-30 11:34 [RTS] reports: re-render project-dashboard for Lane 85 job RCA, Investigate button, and top-of-page quotas
 - `6d55ef389` 2026-11-30 11:27 [GEN] lane85: closed-loop job RCA with false-green rc=0 detection + investigate
 - `1c75fac67` 2026-11-30 11:27 [PIXEL] cockpit-live: fix self-reload loop, scope SSE reload per-page, label executed vs total pass% in testsuite matrix, drop // on Gantt idle labels
-- `0f1ad3c87` 2026-11-30 11:18 [CONSOLIDATION] compiler-rss: memoize envelope joins, strict folds, fail-closed caps + triad
-- `432315ebb` 2026-11-30 11:17 [PERF] perf-dashboard: anchor slanted NoFib x-axis labels at end with -32deg rotation so they never collide with bar baselines
-- `fec1278bc` 2026-11-30 11:11 [GEN] tests: INV-FFI-004/INV-TEST-005 static crypto flake triad + PINNED drift fix
-- `471897401` 2026-11-30 11:11 [PERF] bench: strengthen INV-TEST-004 mechanical provenance refusal
 
 ## Remote Hosts
 
@@ -294,6 +294,6 @@ Estimate calibration: 0.70x median actual/est over 217 samples (MAE 21.2m); cali
 
 ## Remote Build Queue
 
-Running 1, queued 0, done 11, failed 9, cancelled 0.
+Running 1, queued 0, done 12, failed 8, cancelled 0.
 - job-0077: [P0] d4-w90j-suite-tier4-cold-and-warm-all on aarch64-darwin-4.lan: running
 

@@ -187,6 +187,8 @@ def _norm_title_for_match(s: str) -> str:
         t = t[:-3].rstrip()
     elif t.endswith("\u2026"):
         t = t[:-1].rstrip()
+    t = t.replace("*", "").replace("`", "")
+    t = re.sub(r"\s+", " ", t).strip()
     return t.lower()
 
 
