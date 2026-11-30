@@ -424,6 +424,19 @@ def probe_remotes(state: CockpitState) -> None:
         except Exception:
             pass
     _refresh_queue_snapshot(state)
+    # Lane 91: auto-diagnose failed/warn remote jobs via the dedicated
+    # RCA worker without waiting for a human click. Guarded by
+    # dispatch_queue so unit tests (dispatch off) stay isolated; never
+    # raises and never blocks the probe tick.
+    if getattr(state, "dispatch_queue", False):
+        try:
+            try:
+                from scripts import rca_worker as _rca_w
+            except ImportError:
+                import rca_worker as _rca_w  # type: ignore[no-redef]
+            _rca_w.sweep(state.repo)
+        except Exception:
+            pass
     _watchdog_check_running_jobs(state)
 
 
@@ -1851,8 +1864,25 @@ class CockpitHandler(BaseHTTPRequestHandler):
             pane = getattr(self.state, "feedback_pane", None) \
                 or feedback_pane_default()
             delivered = send_feedback_to_tmux(message, pane)
+        # Lane 91: offload agent forensics to the dedicated RCA worker
+        # (muse-spark-1.3, read-only, capped at MAX_CONCURRENT_RCA).
+        # Never raises; a worker failure must not break investigate.
+        rca_triggered = False
+        try:
+            try:
+                from scripts import rca_worker as _rca_worker
+            except ImportError:
+                import rca_worker as _rca_worker  # type: ignore[no-redef]
+            res = _rca_worker.trigger_rca(job_id, self.state.repo)
+            rca_triggered = bool(isinstance(res, dict)
+                                 and res.get("status") in (
+                                     "triggered", "already_diagnosed",
+                                     "already_in_flight"))
+        except Exception:
+            rca_triggered = False
         self._send_json({"ok": True, "id": job_id,
-                         "delivered": delivered, "logged": logged})
+                         "delivered": delivered, "logged": logged,
+                         "rca_triggered": rca_triggered})
 
     def _handle_feedback(self) -> None:
         raw = self._read_body()
