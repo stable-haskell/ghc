@@ -585,7 +585,19 @@ class InteractiveHtmlTests(unittest.TestCase):
         self.assertIn("<circle", svg)
         self.assertNotIn('data-backend="clr_net10_warm"', svg)
         html = dash.render_html(history)
-        self.assertNotRegex(html, r"\bnull\b")
+        # Shared cockpit chrome (theme/localStorage guards, live-client
+        # polling, annotate, quota popovers) legitimately uses `null` in
+        # its own JS (`return null`, `== null`), so the blanket ban only
+        # applies outside <script>/<style>: no null/NaN may leak into
+        # markup, SVG, or chart data.
+        import re
+
+        chrome_free = re.sub(r"<script.*?</script>", "",
+                             html, flags=re.S)
+        chrome_free = re.sub(r"<style.*?</style>", "",
+                             chrome_free, flags=re.S)
+        self.assertNotRegex(chrome_free, r"\bnull\b")
+        self.assertNotRegex(chrome_free, r"\bNaN\b")
         for tick in ("1.00x", "2.00x", "5.00x", "10.0x"):
             self.assertIn(tick, html)
 
@@ -856,7 +868,10 @@ class BackendReingestTests(unittest.TestCase):
         # 1. X-axis tick labels are slanted (-45 deg) so dense log ticks stay readable.
         rotations = re.findall(r'transform="rotate\(-45 [0-9.]+ [0-9.]+\)"', svg)
         self.assertGreaterEqual(len(rotations), 8)
-        # 2. Y-axis per-backend coverage headers (T, G, C, W, L) + checkmarks / dots.
+        # 2. Y-axis per-backend coverage headers (T, G, C, W, L) + dots:
+        # measured cells render a solid dot, failed cells a hollow
+        # why-not dot, unrun cells a faint middle dot (Lane 66 merged
+        # the old fail rail into these dots; the old checkmarks are gone).
         for short_code, label_snip in (
             ("T", "Temurin 25 warm coverage (2/2 cells)"),
             ("G", "GraalVM 25 warm coverage (2/2 cells)"),
@@ -866,15 +881,22 @@ class BackendReingestTests(unittest.TestCase):
         ):
             self.assertIn(label_snip, svg)
             self.assertIn(f">{short_code}</text>", svg)
-        self.assertIn("CoreCLR 10: 2.96x on collatz:default</title>\u2713</text>", svg)
         self.assertIn(
-            "CoreCLR 10: not measured on stm-contended-bank:default</title>\u00b7</text>",
+            "CoreCLR 10 \u00b7 collatz:default: 2.96x</title>\u25CF</text>",
+            svg)
+        self.assertIn(
+            "CoreCLR 10 \u00b7 stm-contended-bank:default: "
+            "not yet run on this snapshot</title>\u00b7</text>",
             svg,
         )
-        # 3. JVM-only inputs omit extra coverage columns and preserve 250px left margin.
+        # 3. JVM-only inputs render only the Temurin coverage column:
+        # Lane 66 made T a first-class column (every cell/backend pair
+        # renders measured/hollow/unrun exactly once), so one column
+        # (18px + 14px pad) widens 880 -> 912 while G/C/A/W/L stay out.
         jvm_only_svg = dash.svg_dumbbell(old, old, "baseline", "baseline")
-        self.assertIn('viewBox="0 0 880 ', jvm_only_svg)
-        self.assertNotIn("warm coverage (", jvm_only_svg)
+        self.assertIn('viewBox="0 0 912 ', jvm_only_svg)
+        self.assertIn("Temurin 25 warm coverage (2/2 cells)", jvm_only_svg)
+        self.assertEqual(jvm_only_svg.count("warm coverage ("), 1)
         self.assertIn('transform="rotate(-45 ', jvm_only_svg)
 
 

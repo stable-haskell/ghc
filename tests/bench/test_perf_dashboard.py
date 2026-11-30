@@ -3258,7 +3258,16 @@ class ReuseNativeCampaignTests(unittest.TestCase):
             )
             manifest = bench_runner.load_manifest()
             t123 = bench_runner.select_cells(manifest, tier="1,2,3", only=[])
-            self.assertEqual(len(t123), 35)
+            # Tier 1-3 legitimately grew 35 -> 39 cells as the suite
+            # manifest added families (Tier 1: 10 + Tier 2: 17 +
+            # Tier 3: 12 per benchmarks/suite/manifest.json). The
+            # pinned count documents the known-good total while the
+            # manifest-derived count below fails loudly on any future
+            # Tier drift instead of silently changing campaign coverage.
+            want = sum(len(f["variants"]) for f in manifest["families"]
+                       if f["tier"] in (1, 2, 3))
+            self.assertEqual(len(t123), want)
+            self.assertEqual(len(t123), 39)
             self.assertTrue(all(c["tier"] in (1, 2, 3) for c in t123))
 
 

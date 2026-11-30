@@ -241,26 +241,59 @@ class TestScalingGrid(unittest.TestCase):
 
 
 class TestHtmlSection(unittest.TestCase):
+    # Lane 86 unified the section into one geomean chart plus a hidden
+    # per-program view behind a view toggle: per-speed "NoFib \u00b7 fast"
+    # headings now live only in Markdown (see TestMarkdown) and the old
+    # metric toggle (`data-metric-btn` / `g[data-metric]`, whose helper
+    # is now caller-less) gave way to the `data-nofib-view-btn` toggle.
     def test_section_structure(self):
         data = _synthetic_cells()
         html = P.render_nofib_scaling_html({}, data)
         self.assertIn('<section id="nofib-scaling">', html)
-        for speed in P.SPEEDS:
-            self.assertIn(f"NoFib \u00b7 {speed}", html)
-        self.assertIn("data-metric-btn", html)
+        self.assertIn("NoFib input-size / time scaling", html)
+        self.assertIn('data-nofib-view-btn="geomean"', html)
+        self.assertIn('data-nofib-view-btn="programs"', html)
+        self.assertIn('data-nofib-view="geomean"', html)
+        self.assertIn('data-nofib-view="programs"', html)
+        self.assertIn("NoFib geomean ratio vs Native", html)
+        self.assertIn("NoFib per-program ratio vs Native", html)
         self.assertIn("</section>", html)
 
-    def test_metric_toggle_js_present(self):
+    def test_view_toggle_js_present(self):
         data = _synthetic_cells()
         html = P.render_nofib_scaling_html({}, data)
-        self.assertIn("data-metric-btn", html)
-        self.assertIn("g[data-metric]", html)
+        self.assertIn("data-nofib-view-btn", html)
+        self.assertIn('[data-nofib-view-btn]', html)
+        self.assertIn("[data-nofib-view]", html)
+        self.assertIn('aria-pressed="true"', html)
 
     def test_legend_covers_all_series(self):
+        # With an empty snapshot every unified backend renders a muted
+        # "(no canonical NoFib yet)" badge; Native is the 1.00x parity
+        # baseline, not a legend series, so P.SERIES is intentionally
+        # not the oracle here.
         data = _synthetic_cells()
         html = P.render_nofib_scaling_html({}, data)
-        for _key, label, _color, _family in P.SERIES:
-            self.assertIn(label.split(" \u00b7 ")[0], html)
+        for _key, label, _color, _family, *_slots in P.UNIFIED_SERIES:
+            self.assertIn(label + P.NO_CANONICAL_SUFFIX, html)
+        for backend in P.UNIFIED_KEYS:
+            self.assertIn(f'data-backend="{backend}"', html)
+        # A snapshot with canonical Temurin summaries lights up exactly
+        # that badge and replaces the geomean placeholder with a polyline.
+        snapshot = {
+            slot: {"geomean_ratio": 1.5, "passed": 5, "total": 12,
+                   "speed": tier}
+            for slot, tier in (("nofib_summary", "fast"),
+                               ("nofib_norm_summary", "norm"),
+                               ("nofib_slow_summary", "slow"))
+        }
+        lit = P.render_nofib_scaling_html(snapshot, data)
+        self.assertIn(">Temurin 25</span>", lit)
+        self.assertNotIn("Temurin 25" + P.NO_CANONICAL_SUFFIX, lit)
+        self.assertIn("GraalVM 25" + P.NO_CANONICAL_SUFFIX, lit)
+        self.assertNotIn("No canonical NoFib data yet", lit)
+        self.assertIn("Temurin 25 | fast | geomean 1.5\u00d7 vs native (5/12)",
+                      lit)
 
 
 class TestMarkdown(unittest.TestCase):
