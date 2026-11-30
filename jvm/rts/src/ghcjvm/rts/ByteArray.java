@@ -2214,6 +2214,104 @@ public final class ByteArray {
     }
   }
 
+  /**
+   * Control signal for the single-guard int32 cover (See Note [Single-guard
+   * int32 cover]): the cover takes the exact locked path. A stateless
+   * singleton with no stack trace; thrown only on doubt, never on a decided
+   * lane outcome, so catching it never masks a real refusal (the exact path
+   * reproduces every precise fault).
+   */
+  static final class CoverDoubt extends RuntimeException {
+    @java.io.Serial
+    private static final long serialVersionUID = 1L;
+
+    private static final CoverDoubt INSTANCE = new CoverDoubt();
+
+    private CoverDoubt() {
+      super(null, null, false, false);
+    }
+  }
+
+  /**
+   * Note [Single-guard int32 cover]
+   *
+   * <p>Monitor-free 32-bit CAS cover with ONE fast-guard entry for the whole
+   * spin loop. The legacy shape paid two full lane traversals per spin (one
+   * {@code atomicReadWord} plus one {@code casWord}, each with its own
+   * virtual dispatch, fast-guard entry/exit, bounds, and alignment checks);
+   * under high-half contention every spin re-validated what the previous
+   * spin already proved. This helper enters {@link #enterAtomicWordsFast}
+   * once for the aligned 64-bit cover word and spins on the raw volatile
+   * word VarHandle, preserving the exact legacy outcomes: a lane mismatch
+   * returns the current lane witness without storing (sign-extended), a
+   * winning cover CAS is the lane's linearization point (neighbors preserved
+   * bit-for-bit), and any doubt throws {@link CoverDoubt} so the caller
+   * falls back to the exact locked path, which owns frozen, bounds,
+   * alignment, and lifted-cell precedence and reproduces every precise
+   * fault.
+   *
+   * <p>Cover-span refusals (a sub-word array whose 8-byte cover overhangs
+   * the capacity, a frozen array, a pinned array, a big-endian host) fail
+   * the single entry exactly like the legacy first traversal did, so the
+   * fallback observes identical inputs. Mid-cover invalidation exits within
+   * one spin: the zero-fence lane ({@code -2}) re-checks the folded
+   * single-capability plus no-pin-or-shrink lifeline every spin (zero
+   * volatile traffic while valid, so no thread can spin on after the
+   * mutation it guards against), while the enrolled lane ({@code >= 0})
+   * holds its striped epoch slot across the bounded spins, so a racing
+   * lifecycle transition drains only after the cover exits. The spin bound
+   * is the caller's (the legacy {@code CAS_INT32_COVER_SPIN} shape), so
+   * lock-freedom is unchanged.
+   *
+   * <p>INV-RTS-004: the cover uses the same volatile word VarHandles as the
+   * word lanes (the same linearization points as two traversals, minus the
+   * re-validation). Coherence with borrowed {@code Addr} atomics holds for
+   * the same reason the word lanes hold: the monitor-free cover applies
+   * only when no native view exists (fast guard implies {@code pin} is
+   * null), and any pinned or aliased cell runs the exact gated path here
+   * or inside the cover word ops.
+   *
+   * @return the sign-extended lane witness (match-win or mismatch).
+   * @throws CoverDoubt on any doubt (guard, span, frozen, invalidation).
+   */
+  long casInt32Cover(int o, int expected, int desired, int spins) {
+    int w = o & ~7;
+    int shift = (o & 7) * 8;
+    int fast = enterAtomicWordsFast(w);
+    if (fast == -1) {
+      throw CoverDoubt.INSTANCE;
+    }
+    try {
+      long mask = 0xFFFFFFFFL << shift;
+      long insert = ((long) desired & 0xFFFFFFFFL) << shift;
+      for (int attempt = 0; ; attempt++) {
+        // Per-spin lifeline on the zero-fence lane only: the enrolled lane
+        // holds its epoch slot across the bounded spins (a racing lifecycle
+        // transition drains after the exit), while the unenrolled lane must
+        // observe a mid-cover invalidation within one spin.
+        if (fast == -2 && !unpinnedBirthFast()) {
+          throw CoverDoubt.INSTANCE;
+        }
+        long cur64 = (long) VH_WORDS_ATOMIC.getVolatile(words, w >>> 3);
+        int cur32 = (int) (cur64 >>> shift);
+        if (cur32 != expected) {
+          return cur32;
+        }
+        long next64 = (cur64 & ~mask) | insert;
+        if ((long) VH_WORDS_ATOMIC.compareAndExchange(words, w >>> 3, cur64, next64)
+            == cur64) {
+          return expected;
+        }
+        if (attempt >= spins) {
+          break;
+        }
+      }
+    } finally {
+      exitAtomicWordsFast(fast);
+    }
+    throw CoverDoubt.INSTANCE;
+  }
+
   /** 64-bit compare-and-exchange. */
   public long casInt64(int i, long expected, long desired) {
     int fast = enterAtomicWordsFast(i);
