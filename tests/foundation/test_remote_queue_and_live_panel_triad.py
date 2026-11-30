@@ -366,7 +366,13 @@ class QueuePositiveTest(unittest.TestCase):
         for pill in ("Running (", "Queued (", "Recent Done ("):
             self.assertIn(pill, html_text)
         self.assertIn("Priority", html_text)
-        self.assertIn("Elapsed / RC", html_text)
+        # The old combined "Elapsed / RC" column was deliberately split
+        # per band (dashboard queue redesign dropping cryptic "RC n/a";
+        # RC now rides in the Status cell as "failed (rc=N)"). Assert all
+        # three replacement headers instead of the removed combined one.
+        for header in ("<th>Wait</th>", "<th>Elapsed</th>",
+                       "<th>Duration</th>"):
+            self.assertIn(header, html_text)
 
 
 class QueueNegativeTest(unittest.TestCase):
