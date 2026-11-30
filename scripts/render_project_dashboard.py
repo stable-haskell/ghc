@@ -1635,7 +1635,7 @@ def probe_remote(repo: Path, host: str) -> dict | None:
         "/bin/sh -c '"
         "echo HOST_UP; "
         "uptime | sed \"s/.*load averages:/LOAD:/\"; "
-        "ps aux | grep -E \"[r]untests\\.py|[g]hc_testsuite_run|[r]un_canonical_multibackend|[r]un_stackage_matrix|[r]un_full_testsuite_matrix|[r]un_ab_reeval|[r]un_nofib|[r]un_native_vs_jvm|[r]un_flagship|[R]EMOTE_QUEUE_DONE|python3 -m [u]nittest|[c]abal (build|test)|[g]radlew\" | head -n 2; "
+        "ps auxww | grep -E \"[r]untests\\.py|[g]hc_testsuite_run|[r]un_canonical_multibackend|[r]un_stackage_matrix|[r]un_full_testsuite_matrix|[r]un_ab_reeval|[r]un_nofib|[r]un_native_vs_jvm|[r]un_flagship|[R]EMOTE_QUEUE_DONE|python3 -m [u]nittest|[c]abal (build|test)|[g]radlew\" | head -n 2; "
         "f=$(ls -t /private/tmp/pixel-runs/*/outcomes.jsonl 2>/dev/null | head -n 1); "
         "if [ -n \"$f\" ] && [ -f \"$f\" ]; then echo PIXEL_OUT:$f:$(wc -l < \"$f\"); fi; "
         "true'"
