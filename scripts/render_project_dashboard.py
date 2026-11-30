@@ -5930,7 +5930,7 @@ def _summarize_remote_detail(detail: str) -> str:
     low = s.lower()
     if (low.startswith("reachable") or low.startswith("idle")
             or low.startswith("offline") or low.startswith("unreachable")
-            or low.startswith("cached")):
+            or low.startswith("cached") or low.startswith("paused:")):
         return s
 
     def _opt(flag: str) -> str:

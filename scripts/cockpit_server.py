@@ -1214,6 +1214,10 @@ def live_payload(state: CockpitState) -> dict:
         for j in (queue.get("running") or [])
         if isinstance(j, dict) and j.get("host")
     }
+    try:
+        local_load1 = float(os.getloadavg()[0])
+    except OSError:
+        local_load1 = 0.0
     for r in remotes:
         host = str(r.get("host") or "")
         if host in running_by_host and r.get("state") == "idle":
@@ -1221,6 +1225,10 @@ def live_payload(state: CockpitState) -> dict:
             r["state"] = "active"
             r["detail"] = str(job.get("label") or job.get("cmd")
                               or r.get("detail") or "running")
+        elif (host == "aarch64-darwin-1.lan" and r.get("state") == "idle"
+              and local_load1 >= 6.0):
+            r["detail"] = (f"paused: load {local_load1:.1f} >= 6.0 "
+                           "(dispatch throttled)")
     return {
         "head": head["sha"],
         "subject": head["subject"],

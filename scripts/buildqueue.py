@@ -1055,6 +1055,9 @@ def _wrap_bq_cmd(job_id: str, cmd: str, timeout_s: int,
     # so Python benchmark/test logs stream live without stdout buffering.
     return (
         f"export PYTHONUNBUFFERED=1; "
+        f'for _d in /private/tmp/jvm-ghc-pixel "$HOME/jvm-ghc-builder" '
+        f'"$HOME/Projects/zw3rk/jvm-ghc"; do '
+        f'if [ -d "$_d/scripts" ]; then cd "$_d"; break; fi; done; '
         f"mkdir -p {shlex.quote(os.path.dirname(remote_log) or '.')}; "
         f"_TO=$(command -v timeout || ls /opt/homebrew/bin/timeout "
         f"/nix/store/*coreutils*/bin/timeout 2>/dev/null | head -n1); "

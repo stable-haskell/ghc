@@ -696,7 +696,7 @@ def live_client_js() -> str:
         'function shortRemoteDetail(raw){var s=String(raw||"").replace(/\\s+/g," ").trim();'
         'if(!s)return"";var l=s.toLowerCase();'
         'if(l.indexOf("reachable")===0||l.indexOf("idle")===0||l.indexOf("offline")===0||'
-        'l.indexOf("unreachable")===0||l.indexOf("cached")===0)return s;'
+        'l.indexOf("unreachable")===0||l.indexOf("cached")===0||l.indexOf("paused:")===0)return s;'
         'function opt(f){var m=s.match(new RegExp(f.replace(/[.*+?^${}()|[\\]\\\\]/g,"\\\\$&")+'
         '"(?:=|\\\\s+)([^\\\\s]+)"));return m?m[1]:""}'
         'if(s.indexOf("runtests.py")!==-1){var o=opt("--only")||opt("--way");'
