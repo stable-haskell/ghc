@@ -5573,7 +5573,6 @@ data CanonBuiltin
   | CanonMaxBoundWord64
   | CanonIntegerSub
   | CanonIntegerDiv
-  | CanonIntegerMod
   | CanonIntegerFromWord
   deriving (Eq, Show)
 
@@ -5695,8 +5694,6 @@ matchCanonBuiltin fun args =
       [_, _]) -> Just CanonIntegerSub
     (Just "ghc-internal", Just "GHC.Internal.Bignum.Integer", "integerDiv",
       [_, _]) -> Just CanonIntegerDiv
-    (Just "ghc-internal", Just "GHC.Internal.Bignum.Integer", "integerMod",
-      [_, _]) -> Just CanonIntegerMod
     (Just "ghc-internal", Just "GHC.Internal.Bignum.Integer",
       "integerFromWord#", [_]) -> Just CanonIntegerFromWord
     -- See Note [Canonical Integer Bitwise and Addition]: the boxed

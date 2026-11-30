@@ -379,6 +379,48 @@ class RegressionCanonWorkerTests(unittest.TestCase):
         self.assertIn('powLoop "canon$ipow"', text)
 
 
+class RegressionCanonDedupTests(unittest.TestCase):
+    """regression leg: no duplicate ``CanonBuiltin`` constructors.
+
+    The ``integerMod`` entry point was declared twice on the sum type
+    (and matched twice), which is a hard GHC compile error, so the
+    backend could not build at all. The fix keeps exactly one
+    declaration and one match arm.
+    """
+
+    def test_no_duplicate_constructors_in_sum_type(self) -> None:
+        """Every ``| Canon<Name>`` declaration appears exactly once.
+
+        The check is structural over the ``data CanonBuiltin`` span,
+        not a name list, so any future duplicate fails the same way.
+        """
+        import re
+        text = LOWERER.read_text(encoding="utf-8")
+        start = text.index("data CanonBuiltin")
+        end = text.index("deriving (Eq, Show)", start)
+        span = text[start:end]
+        ctors = re.findall(r"^\s*\|\s+(Canon\w+)", span, re.MULTILINE)
+        self.assertTrue(ctors, msg="no CanonBuiltin constructors found")
+        seen: set[str] = set()
+        for ctor in ctors:
+            self.assertNotIn(ctor, seen,
+                             msg=f"duplicate constructor declaration: {ctor}")
+            seen.add(ctor)
+
+    def test_integer_mod_declared_matched_and_lowered_once(self) -> None:
+        """``integerMod`` keeps one declaration, one match, one lowering.
+
+        The boxed ``integerMod`` entry point has a single
+        (unit, module, name, arity) identity, so exactly one match arm
+        is both necessary and sufficient; the lowering projects the
+        floored-remainder carrier through ``lowerIntegerMod``.
+        """
+        text = LOWERER.read_text(encoding="utf-8")
+        self.assertEqual(text.count("-> Just CanonIntegerMod"), 1,
+                         msg="integerMod must match exactly once")
+        self.assertIn("CanonIntegerMod -> lowerIntegerMod", text)
+
+
 class RegressionIntegerFoldTests(unittest.TestCase):
     """regression leg: the Integer limb fold verifies on .NET 10."""
 
