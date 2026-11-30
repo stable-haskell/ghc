@@ -176,7 +176,7 @@ def evaluate_findings(report: dict, *, tier2_warn_rate: float = 35.0,
     return warns
 
 
-def collect_live_report() -> dict:
+def collect_live_report(tier2_pane: str | None = None) -> dict:
     coords = {}
     for name, cid, _ in DEFAULT_COORDINATORS:
         tp = BRAIN_DIR / cid / ".system_generated" / "logs" / "transcript.jsonl"
@@ -193,9 +193,9 @@ def collect_live_report() -> dict:
             from scripts import tmux_roles as _tr
         except ImportError:
             import tmux_roles as _tr  # type: ignore[no-redef]
-        coord_pane = _tr.resolve_pane(
-            _tr.ROLE_COORDINATOR, fallback="%37"
-        ) or "%37"
+        coord_pane = tier2_pane or (
+            _tr.resolve_pane(_tr.ROLE_COORDINATOR, fallback="%1") or "%1"
+        )
         tmux_out = subprocess.check_output(
             ["tmux", "capture-pane", "-t", coord_pane, "-p"],
             text=True, stderr=subprocess.DEVNULL, timeout=5,
@@ -214,8 +214,9 @@ def collect_live_report() -> dict:
 def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(description="Audit coordinator token burn and setup drift.")
     ap.add_argument("--json", action="store_true")
+    ap.add_argument("--tier2-pane", default=None, help="Explicit tmux pane for Tier-2 coordinator (default: resolve @jvm_ghc_role)")
     args = ap.parse_args(argv)
-    rep = collect_live_report()
+    rep = collect_live_report(tier2_pane=args.tier2_pane)
     if args.json:
         print(json.dumps(rep, indent=2, sort_keys=True))
         return 0
