@@ -21,7 +21,7 @@ whole-module lane to at-least-one-source with optional ``-o``
 plus explicit ``-o``.
 
 Triage over ``docs/reports/testsuite-pixel-normal.json``
-(``stock-ghc-oracle`` PASS vs ``jvm-temurin`` FAIL in ``normal``,
+(``stock`` oracle-baseline PASS vs ``temurin-jar`` FAIL in ``normal``,
 compile runners only): the hiefile cluster is exactly the 15 ids below
 -- the only ``hiefile/should_compile`` oracle-PASS rows that fail. All
 15 share one root cause (the adapter's narrow gate); the sibling driver
@@ -96,8 +96,8 @@ FRONTEND = REPO / ".build" / "frontend" / "bin" / "ghc-jvm-frontend"
 CRASH_MARKERS = ("Uncaught exception", "HasCallStack",
                  "Exception in thread", "java.lang.NullPointerException")
 
-# The exact pixel-grounded cluster: stock-ghc-oracle PASS /
-# jvm-temurin FAIL (normal, compile runner) rows in hiefile.
+# The exact pixel-grounded cluster: stock oracle-baseline PASS /
+# temurin-jar FAIL (normal, compile runner) rows in hiefile.
 CLUSTER = frozenset({
     "hiefile/should_compile:CPP",
     "hiefile/should_compile:Constructors",
@@ -136,8 +136,18 @@ def _adapter():
     return _load("ghc_testsuite_compiler_adapter")
 
 
+# Canonical pixel baselines (targets were renamed; the old
+# ``stock-ghc-oracle:normal`` / ``jvm-temurin:normal`` keys are gone --
+# several ``stock:normal`` runs now coexist, so selection is by run_id).
+# The stock oracle baseline keeps the ``stock-ghc-oracle`` run_id; the
+# JVM baseline is the canonical ``temurin-jar:normal`` run the sibling
+# triads pin (``runtests:temurin-jar:normal:7d09fba6d``).
+STOCK_BASELINE_RUN = "runtests:stock-ghc-oracle:normal:stock-ghc-9."
+JVM_BASELINE_RUN = "runtests:temurin-jar:normal:7d09fba6d"
+
+
 def _pixel_runs():
-    return {r["target"] + ":" + r["way"]: r["outcomes"] for r in json.loads(
+    return {r["run_id"]: r["outcomes"] for r in json.loads(
         (REPO / "docs/reports/testsuite-pixel-normal.json").read_text(
             encoding="utf-8"))["runs"]}
 
@@ -225,6 +235,23 @@ def _name_of(key):
     return key.split(":")[-1]
 
 
+# Shapes a per-test branch would take when naming the ``CPP`` cluster
+# test. ``CPP`` is also the GHC preprocessing flag/extension family
+# (``-cpp``, ``CPP`` directives), so bare-substring matching
+# false-positives on legitimate prose and identifiers (``_CPP_FLAGS``,
+# driver docs) -- while every other cluster token stays naively banned
+# and every full test id (including ``hiefile/should_compile:CPP``)
+# stays banned in the callers.
+_CPP_REFERENCE_SHAPES = ('"CPP"', "'CPP'", ":CPP")
+
+
+def _assert_no_bare_tokens(test, text):
+    for token in sorted(CLUSTER_TOKENS - {"CPP"}):
+        test.assertNotIn(token, text, token)
+    for shape in _CPP_REFERENCE_SHAPES:
+        test.assertNotIn(shape, text, shape)
+
+
 class AdapterFlagRegressionTest(unittest.TestCase):
     """Regression: the failing-first repro for the refused cluster flags."""
 
@@ -234,8 +261,8 @@ class AdapterFlagRegressionTest(unittest.TestCase):
         # hiefile/should_compile with the compile runner.
         byid = _catalog()
         runs = _pixel_runs()
-        stock = runs["stock-ghc-oracle:normal"]
-        jvm_n = runs["jvm-temurin:normal"]
+        stock = runs[STOCK_BASELINE_RUN]
+        jvm_n = runs[JVM_BASELINE_RUN]
         cluster = sorted(
             key for key, verdict in stock.items()
             if verdict == "PASS" and jvm_n.get(key) == "FAIL"
@@ -286,8 +313,7 @@ class AdapterFlagRegressionTest(unittest.TestCase):
         text = ADAPTER.read_text(encoding="utf-8")
         for test_id in sorted(CLUSTER):
             self.assertNotIn(test_id, text, test_id)
-        for token in sorted(CLUSTER_TOKENS):
-            self.assertNotIn(token, text, token)
+        _assert_no_bare_tokens(self, text)
         self.assertNotIn("hiefile/should_compile", text)
 
     @unittest.skipUnless(_frontend_available(),
@@ -352,6 +378,11 @@ class AdapterFlagPositiveTest(unittest.TestCase):
             ["--make", "-o", "prog", "-O2", "-fno-code", "Foo.hs"])
         self.assertIn("-O2", leveled)
         self.assertNotIn("-O0", leveled)
+        # Positive sibling-driver bonus: warning suppression rides
+        # verbatim (a ``typecheck`` row suppresses every warning).
+        warned = adapter.compile_arguments(
+            ["--make", "-o", "prog", "-w", "Foo.hs"])
+        self.assertIn("-w", warned)
 
     @unittest.skipUnless(_frontend_available(),
                          "frontend binary missing; run `make frontend` "
@@ -399,14 +430,19 @@ class AdapterFlagNegativeTest(unittest.TestCase):
     def test_unknown_dash_flags_still_refuse(self):
         # Negative adversarial: genuinely out-of-contract dash flags
         # are never silently swallowed -- they refuse loudly (exit 2
-        # at the adapter boundary) instead of miscompiling.
+        # at the adapter boundary) instead of miscompiling. (``-w``
+        # left this list: warning suppression rides as an evidenced
+        # diagnostic toggle -- see the positive leg. ``-Wfoo`` and
+        # ``-D...`` stay refused: unpinned warning names and C-toolchain
+        # companions have no lane here.)
         adapter = _adapter()
         for argv in (["--make", "-o", "prog", "--target", "x", "Foo.hs"],
                      ["--make", "-o", "prog", "-j4", "Foo.hs"],
                      ["--make", "-o", "prog", "-rtsopts=all", "Foo.hs"],
                      ["--make", "-o", "prog", "-Ofoo", "Foo.hs"],
                      ["--make", "-o", "prog", "-outputdir", "d", "Foo.hs"],
-                     ["--make", "-o", "prog", "-w", "Foo.hs"],
+                     ["--make", "-o", "prog", "-fno-full-laziness",
+                      "Foo.hs"],
                      ["--make", "-o", "prog", "-DSHOULD_PASS=1", "Foo.hs"],
                      ["--make", "-o", "prog", "-Wfoo", "Foo.hs"]):
             with self.subTest(argv=argv):
@@ -491,8 +527,7 @@ class AdapterFlagNegativeTest(unittest.TestCase):
             text = rel.read_text(encoding="utf-8")
             for test_id in sorted(CLUSTER):
                 self.assertNotIn(test_id, text, test_id)
-            for token in sorted(CLUSTER_TOKENS):
-                self.assertNotIn(token, text, token)
+            _assert_no_bare_tokens(self, text)
 
 
 if __name__ == "__main__":

@@ -571,18 +571,28 @@ class AdapterContractTest(unittest.TestCase):
     def test_regression_output_dump_toggle_tables(self):
         # Regression: the Batch 71 exact-spelling tables hold exactly
         # the evidenced members -- no more (no generic namespace
-        # escape), no fewer.
+        # escape), no fewer. (Batch 82 cluster 3 added the evidenced
+        # ``-dsuppress-all`` / ``-dsuppress-ticks`` normalization
+        # members and the ``-fno-max-refinement-hole-fits`` /
+        # ``-fno-show-error-context`` / ``-fdefer-typed-holes`` /
+        # ``-funclutter-valid-hole-fits`` / ``-w`` diagnostic members;
+        # batch5 moved the evidenced ``-ddump-simpl`` dump out of the
+        # refusal pins. Refusal pins below are unchanged.)
         self.assertEqual(
             self.adapter._OUTPUT_NORMALIZATION_FLAGS,
             ("-dsuppress-uniques", "-dsuppress-idinfo",
-             "-dno-typeable-binds", "-dppr-debug"))
+             "-dno-typeable-binds", "-dppr-debug",
+             "-dsuppress-all", "-dsuppress-ticks"))
         self.assertEqual(
             self.adapter._ORACLE_DUMP_FLAGS,
             ("-ddump-splices", "-ddump-deriv", "-ddump-tc"))
         self.assertEqual(
             self.adapter._DIAGNOSTIC_TOGGLES,
             ("-fdefer-type-errors", "-fdiagnostics-show-caret",
-             "-fenable-th-splice-warnings", "-fno-max-valid-hole-fits"))
+             "-fenable-th-splice-warnings", "-fno-max-valid-hole-fits",
+             "-fno-max-refinement-hole-fits", "-fno-show-error-context",
+             "-fdefer-typed-holes", "-funclutter-valid-hole-fits",
+             "-w"))
 
     def test_positive_cluster_flag_argvs_forward(self):
         # Positive (+): the exact failing-first harness argvs -- every
