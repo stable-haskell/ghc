@@ -2183,9 +2183,30 @@ public final class PeepholeLicmPass implements JstgPass {
     if (hotBody == null) {
       return null;
     }
+    // rem-p2-perf-sub2x-bignum-alloc: alpha-rename the hot-loop clone's
+    // formals. Reusing `cl.args()` verbatim declares two distinct binders
+    // (the original loop's formals and the clone's) under identical keys,
+    // breaking the key-uniqueness every key-indexed analysis downstream
+    // (Substitution environments, occursFree bound sets, takenKeys
+    // freshening, binder-slot codegen) assumes. The rename is
+    // capture-avoiding (`Substitution.apply` fails closed); the
+    // first-iteration arm keeps the original formals (it stays in the
+    // original scope, so its free references still denote the original
+    // loop's formals). Fails closed before recording the rewrite.
+    Map<String, Arg> ren = new HashMap<>();
+    List<Binder> freshArgs = new ArrayList<>(cl.args().size());
+    for (Binder b : cl.args()) {
+      Binder fb = freshBinder(b);
+      freshArgs.add(fb);
+      ren.put(b.id().key(), new VarArg(fb.id()));
+    }
+    Expr hotBodyRen = Substitution.apply(ren, hotBody);
+    if (hotBodyRen == null) {
+      return null;
+    }
     ctx.recordRewrite(NAME, "licm-prim-guard");
-    boolean hotSelfRec = occursFree(hotBody, gHotId.key(), argKeySet(cl.args()));
-    Closure clHot = new Closure(cl.update(), cl.ccs(), List.of(), cl.args(), hotBody,
+    boolean hotSelfRec = occursFree(hotBodyRen, gHotId.key(), argKeySet(freshArgs));
+    Closure clHot = new Closure(cl.update(), cl.ccs(), List.of(), List.copyOf(freshArgs), hotBodyRen,
         cl.typeReps(), cl.deadEnd());
     Binder gHotBinder = new Binder(gHotId, gBinder.reps(), false);
     LetE hotLet =

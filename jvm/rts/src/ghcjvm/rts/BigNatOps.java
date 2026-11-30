@@ -1577,6 +1577,101 @@ public final class BigNatOps {
     s.len[dst] = n;
   }
 
+  // ---------------- Note [Fused counted same-length reduction] ----------------
+  //
+  // The flooring `MOD` (and truncating `REM`) fast path for `0 < a < b`
+  // used to walk equal-length magnitudes twice on every same-length
+  // reduction: a full top-down `compareCountedMag` scan to learn the
+  // order, then a full `copyCountedReg` pass to publish `a`. That is
+  // the per-round shape of every multi-round `mod`-capped Integer
+  // recurrence (the accumulator reduction `acc < m` at equal limb
+  // lengths fires every round), so the double walk is per-iteration
+  // traffic on general Integer arithmetic, not just one benchmark.
+  //
+  // `copyCountedIfLess` fuses the two walks into one top-down pass
+  // that copies `a` into the detached, capacious `dst` bank while
+  // deciding the order. It answers true with `(sign, len, limbs)`
+  // published exactly when `|a| < |b|` (bit-identical to
+  // compare-then-copy); on any other order it answers false and the
+  // caller runs the exact slow path (which owns `dst` afterwards, so a
+  // partial prefix in `dst` is never observed). The fused leg requires
+  // equal non-zero lengths with `dst` distinct from both inputs;
+  // aliased registers keep the two-pass fallback with its exact old
+  // behavior. Zero allocation (owned banks only); the stamp bump in
+  // `touchCounted` keeps the `countedBig` cache coherent on both
+  // outcomes. 100% general (INV-QUAL-006): the leg keys only on
+  // effective limb counts and register distinctness — never on
+  // benchmark names, symbols, widths, or values — so every
+  // equal-length `MOD`/`REM` reduction at every width rides it.
+  //
+  // Each fused call site below carries a See-reference back to this note.
+  //
+  // `lessThanCountedCopy` is the single entry point both fast paths share:
+  // width-mismatched magnitudes decide by length alone (no scan), equal
+  // lengths ride `copyCountedIfLess`, and anything else (greater
+  // magnitudes, aliased registers) answers false so the caller runs its
+  // exact slow path. Charges and results are bit-identical to the old
+  // compare-then-copy on every input.
+  //
+  // See Note [Fused counted same-length reduction]: single-pass
+  // equal-length `|a| < |b|` probe with copy.
+  private static boolean lessThanCountedCopy(LoopScratch s, int dst, int a, int b) {
+    int la = s.len[a];
+    int lb = s.len[b];
+    if (la < lb) {
+      // Width-mismatched magnitudes decide by length alone: no scan.
+      copyCountedReg(s, dst, a);
+      return true;
+    }
+    if (la == lb) {
+      if (dst != a && dst != b && copyCountedIfLess(s, dst, a, b)) {
+        return true;
+      }
+      // Fused leg refused (aliased registers): exact two-pass fallback.
+      if (compareCountedMag(s, a, b) < 0) {
+        copyCountedReg(s, dst, a);
+        return true;
+      }
+    }
+    return false;
+  }
+
+  // See Note [Fused counted same-length reduction]: single-pass
+  // equal-length `|a| < |b|` probe with copy.
+  private static boolean copyCountedIfLess(LoopScratch s, int dst, int a, int b) {
+    int n = s.len[a];
+    if (n == 0 || n != s.len[b]) {
+      return false;
+    }
+    // Snapshot the input views before any growth (see `addCountedMag`):
+    // growth replaces (never mutates), so pre-growth views stay valid.
+    long[] aa = s.limbs[a];
+    long[] bb = s.limbs[b];
+    touchCounted(s, dst);
+    ensureCountedCap(s, dst, n);
+    long[] dd = s.limbs[dst];
+    boolean decided = false;
+    for (int i = n - 1; i >= 0; i--) {
+      long x = aa[i];
+      dd[i] = x;
+      if (!decided) {
+        int c = Long.compareUnsigned(x, bb[i]);
+        if (c != 0) {
+          decided = true;
+          if (c > 0) {
+            return false;
+          }
+        }
+      }
+    }
+    if (!decided) {
+      return false;
+    }
+    s.sign[dst] = s.sign[a];
+    s.len[dst] = n;
+    return true;
+  }
+
   /** In-place signed magnitude multiply into `dst` (aliasing-safe). */
   private static void countedMul(LoopScratch s, int dst, int a, int b) {
     touchCounted(s, dst);
@@ -1713,9 +1808,13 @@ public final class BigNatOps {
         zeroCountedReg(s, dst);
         return 0L;
       }
-      if (sa > 0 && s.sign[b] > 0 && compareCountedMag(s, a, b) < 0) {
-        copyCountedReg(s, dst, a);
-        return 0L;
+      if (sa > 0 && s.sign[b] > 0) {
+        // See Note [Fused counted same-length reduction]: the shared leg
+        // is complete (true exactly on `|a| < |b|`, publishing `a`), so no
+        // trailing compare remains here.
+        if (lessThanCountedCopy(s, dst, a, b)) {
+          return 0L;
+        }
       }
     }
     return countedDivSlow(s, dst, a, b, which);
@@ -1723,13 +1822,13 @@ public final class BigNatOps {
 
   /** Outlined general `MOD`/`QUOT`/`REM` path so `countedDiv` stays `< 120B`. */
   private static long countedDivSlow(LoopScratch s, int dst, int a, int b, int which) {
-    if (which != COUNTED_OP_INT_MOD && compareCountedMag(s, a, b) < 0) {
-      if (which == COUNTED_OP_INT_QUOT) {
-        zeroCountedReg(s, dst);
-        return 16L;
-      }
-      copyCountedReg(s, dst, a);
+    // See Note [Fused counted same-length reduction].
+    if (which == COUNTED_OP_INT_REM && lessThanCountedCopy(s, dst, a, b)) {
       return 0L;
+    }
+    if (which == COUNTED_OP_INT_QUOT && compareCountedMag(s, a, b) < 0) {
+      zeroCountedReg(s, dst);
+      return 16L;
     }
     if (countedFitsSigned(s, a) && countedFitsSigned(s, b)) {
       long va = countedSignedValue(s, a);

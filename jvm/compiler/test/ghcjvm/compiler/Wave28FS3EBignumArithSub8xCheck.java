@@ -298,13 +298,30 @@ public final class Wave28FS3EBignumArithSub8xCheck {
         body, INT1, false);
   }
 
-  /** Huge worker body: a 30-deep default-case spine (well over 24 nodes). */
+  /**
+   * Huge worker body: a 30-deep default-case spine (well over the 64-node
+   * loop-worker gate).
+   *
+   * <p>rem-p2-perf-sub2x-bignum-alloc: every default arm binds its
+   * scrutinee and the next layer scrutinizes that binder, so no layer
+   * folds ({@code case-var-alias-fold} requires binder-free arms) and
+   * no binder is dead. The previous binder-free spine folded away in
+   * phase 1 (each layer was {@code case v of _ {default -> ...}} over a
+   * bare variable), leaving a 1-node worker that inlined everywhere and
+   * exercising none of the huge-stays-out gate this leg pins.
+   */
   private static Closure bigWorker(Ident a, Ident b) {
-    Expr e = new App(a, List.of());
+    Ident[] vs = new Ident[30];
     for (int k = 0; k < 30; k++) {
+      vs[k] = wLocal("bigv" + k);
+    }
+    Expr e = new App(vs[29], List.of());
+    for (int k = 29; k >= 0; k--) {
       Ident c = wLocal("bigc" + k);
-      e = new CaseE(new App(a, List.of()), new Binder(c, INT1, false), wPrimAlt(),
-          List.of(new Alt("default", null, null, List.of(), e)));
+      Ident scrut = k == 0 ? a : vs[k - 1];
+      e = new CaseE(new App(scrut, List.of()), new Binder(c, INT1, false), wPrimAlt(),
+          List.of(new Alt("default", null, null,
+              List.of(new Binder(vs[k], INT1, false)), e)));
     }
     return new Closure("reentrant", "none", List.of(),
         List.of(new Binder(a, INT1, false), new Binder(b, INT1, false)),
