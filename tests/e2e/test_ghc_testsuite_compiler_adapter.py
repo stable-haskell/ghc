@@ -365,8 +365,11 @@ class AdapterTest(unittest.TestCase):
         self.assertEqual(
             adapter.compile_arguments(['-c', 'A.hs', 'B.hs', '-O1']),
             ['-c', 'A.hs', 'B.hs', '-O1'])
+        # Batch 82 adapter mega-cluster: '-c Main' now rides as a
+        # module target word (batch2 triad), so the non-source leg
+        # uses a dotted file spelling instead.
         for args in (['-c'], ['-c', '-O0'], ['-c', '-o', 'out.o'],
-                     ['-c', 'Main', '-O0']):
+                     ['-c', 'Main.hi', '-O0']):
             with self.subTest(args=args):
                 rc, out, err, execute = self.invoke(args)
                 self.assertEqual((rc, out), (2, ''))
@@ -386,7 +389,10 @@ class AdapterTest(unittest.TestCase):
                          ['-O0', 'Main.hs', '-o', 'program'])
 
     def test_O2_variants_and_missing_inputs_refuse_before_exec(self):
-        for option in ('-O', '-O3', '-O02', '-O20', '-O2=1', '-O2 ', '-O2\n',
+        # Batch 82 adapter mega-cluster: bare '-O' (GHC's documented
+        # -O1 alias, driver compile rows) now rides, so it is covered
+        # by the batch2 triad instead of this refusal pin.
+        for option in ('-O3', '-O02', '-O20', '-O2=1', '-O2 ', '-O2\n',
                        '--opt-level=2', '-O2 -O0', '-O2\t-O0'):
             with self.subTest(option=option):
                 rc, out, err, execute = self.invoke(['-o', 'prog', 'Main.hs', option])
@@ -532,7 +538,9 @@ class AdapterTest(unittest.TestCase):
                          ['-O0', '-v0', 'Main.hs', '-o', 'program', '-v0'])
 
     def test_quiet_spelling_variants_refuse_without_exec_or_signal_restore(self):
-        for option in ('-v', '-v1', '-v00', '-v=0', '--quiet', '-v0 -O1'):
+        # Batch 82 adapter mega-cluster: exact '-v1' (driver multimod
+        # rows) now rides, so it is covered by the batch2 triad.
+        for option in ('-v', '-v00', '-v=0', '--quiet', '-v0 -O1'):
             with self.subTest(option=option):
                 rc, out, err, execute = self.invoke(['-o', 'prog', 'Main.hs', option])
                 self.assertEqual((rc, out), (2, ''))
@@ -577,7 +585,9 @@ class AdapterTest(unittest.TestCase):
             execute.assert_not_called()
 
     def test_only_exact_quiet_spelling_is_supported(self):
-        for option in ('-v', '-v00', '-v1', '-v2', '-v0=1', '--v0', '-v0 ', '-v0 -O0'):
+        # Batch 82 adapter mega-cluster: exact '-v1' now rides (batch2
+        # triad); '-v0' stays the only other accepted verbosity.
+        for option in ('-v', '-v00', '-v2', '-v0=1', '--v0', '-v0 ', '-v0 -O0'):
             with self.subTest(option=option):
                 rc, out, err, execute = self.invoke(['-o', 'prog', 'Main.hs', option])
                 self.assertEqual((rc, out), (2, ''))
@@ -792,8 +802,14 @@ class AdapterTest(unittest.TestCase):
                                for target in node.targets))
         self.assertEqual(helpers['scripts/ghc_testsuite_compiler_adapter.py'],
                          hashlib.sha256(Path(adapter.__file__).read_bytes()).hexdigest())
+        # Batch 67 Slot 12 (commit 3dca184a2) legitimately extended the
+        # wrapper with the cross-native ELF/PE + emulator route
+        # (detect_target_kind, qemu/wine dispatch, fail-closed
+        # GHC_TARGET_EMULATOR); the file at HEAD equals that
+        # commit's blob, so this pin follows it. The older
+        # 56b8a39a.../14afcca0... bindings predate that change.
         self.assertEqual(helpers['scripts/ghc_testsuite_target_wrapper.py'],
-                         '56b8a39a9e071baa9a85065d5fe48e3bb36cb680f69d112f3c5a4cffd6d2ffcc')
+                         'f63fcf5e09699b5323067faddc6b23c34df3defc76b8b7c59e4bb6a7ea34c706')
         self.assertEqual(helpers['tests/ghc-testsuite/jvm-normal-config.py'],
                          hashlib.sha256(CONFIG.read_bytes()).hexdigest())
 

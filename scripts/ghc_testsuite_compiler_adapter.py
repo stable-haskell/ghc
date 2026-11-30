@@ -546,12 +546,75 @@ _ORACLE_DUMP_FLAGS = ("-ddump-splices", "-ddump-deriv", "-ddump-tc")
 # goldens carry carets), ``-fenable-th-splice-warnings``
 # (``th:T17270b``), ``-fno-max-valid-hole-fits`` (``th:T10267``). The
 # pinned frontend implements each identically to stock.
-# Execution-model toggles (``-fobject-code``,
-# ``-fexternal-interpreter``) stay refused.
+# The execution-model toggle ``-fexternal-interpreter`` stays refused
+# (no interpreter on this lane); ``-fobject-code`` rides below as an
+# exact codegen spelling.
 _DIAGNOSTIC_TOGGLES = (
     "-fdefer-type-errors", "-fdiagnostics-show-caret",
     "-fenable-th-splice-warnings", "-fno-max-valid-hole-fits",
 )
+
+# Exact codegen spellings evidenced by live upstream ``all.T`` rows:
+# ``-fcheck-prim-bounds`` (a ``codeGen`` should_fail row plus its
+# should_run bounds-check row), ``-funoptimized-core-for-interpreter``
+# (the same bounds-check row), ``-fobject-code`` (``codeGen``,
+# ``deSugar``, ``deriving``, ``driver`` and ``ffi`` should_run rows).
+# Pure pipeline options on this lane (the compile-only shape already
+# emits object code, so ``-fobject-code`` is a no-op the pinned
+# frontend honors); the pinned CLI validates each loudly. Neighboring
+# ``-f`` toggles and ``-fexternal-interpreter`` stay refused.
+_CODEGEN_TOGGLES = (
+    "-fcheck-prim-bounds", "-funoptimized-core-for-interpreter",
+    "-fobject-code",
+)
+
+# A GHC ``--make`` target word: a bare identifier or dotted path.
+# Upstream ``testlib.simple_build`` passes the runner's ``top_mod``
+# verbatim as the source position (``--make -o <name> <name>``,
+# ``--make <Module>``), and ``extras_build`` compiles module-named
+# extra sources with ``-c`` -- so a target word rides exactly like a
+# ``.hs`` source and the pinned CLI resolves it loudly. Dotted file
+# spellings (``Main.lhs``, ``Main.hi``, ``Main.o``) are not targets:
+# every component after the first must stay uppercase-led, so they
+# still refuse.
+_TARGET_NAME_RE = re.compile(r"[A-Za-z][A-Za-z0-9_]*(\.[A-Z][A-Za-z0-9_]*)*")
+
+# A ``-main-is`` value: the entry point's dotted path (``Main.main``
+# style: a dotted module path plus the entry name; components may
+# start lowercase for the trailing function and carry primes). The
+# pinned frontend validates the entry point loudly.
+_MAIN_IS_RE = re.compile(r"[A-Za-z][A-Za-z0-9_']*(\.[A-Za-z][A-Za-z0-9_']*)*")
+
+# A ``-unit`` value: a plain unit id or an ``@``-prefixed unit-group
+# reference, as emitted by upstream ``testlib.simple_build``'s units
+# branch (``--make -unit @<unit>``; see the multiple-home-unit
+# lanes). The pinned frontend validates the unit loudly.
+_UNIT_ID_RE = re.compile(r"@?[A-Za-z0-9_][A-Za-z0-9_.+-]*")
+
+
+def _is_target_name(arg: str) -> bool:
+    """Whether ``arg`` is a GHC --make target word (grammar, never a list)."""
+    return _TARGET_NAME_RE.fullmatch(arg) is not None
+
+
+def _is_warning_control(arg: str) -> bool:
+    """Whether ``arg`` is a GHC warning control the frontend validates.
+
+    Exactly ``-fwarn-<name>`` / ``-fno-warn-<name>`` with a
+    lowercase-led hyphenated name (character-class scan, so no
+    newline smuggling and no ``=`` payloads): the ``warnings/``,
+    ``typecheck/``, ``rename/``, ``partial-sigs/`` and ``pmcheck/``
+    suites carry dozens of these via ``extra_hc_opts``. The name set
+    is open by grammar -- no per-warning allowlist -- and the pinned
+    real-GHC frontend validates each name loudly. Deliberately not a
+    generic ``-W``/``-f`` escape: ``-Werror=compat``,
+    ``-fshow-warning-groups`` and every other ``-W`` / ``-f`` shape
+    still refuse.
+    """
+    for prefix in ("-fwarn-", "-fno-warn-"):
+        if arg.startswith(prefix):
+            return re.fullmatch(r"[a-z][a-z0-9-]*", arg[len(prefix):]) is not None
+    return False
 
 
 def compile_arguments(argv: list[str]) -> list[str]:
@@ -569,17 +632,27 @@ def compile_arguments(argv: list[str]) -> list[str]:
     validates both loudly. The cluster's remaining exact flag shapes
     ride likewise: output-normalization spellings
     (``_OUTPUT_NORMALIZATION_FLAGS``), oracle-compared diagnostic dumps
-    (``_ORACLE_DUMP_FLAGS``), and diagnostic-behavior toggles
-    (``_DIAGNOSTIC_TOGGLES``) -- every one evidenced by a live
-    ``all.T`` entry (``-dsuppress-uniques`` / ``-ddump-splices`` /
-    ``-ddump-deriv`` / ``-ddump-tc`` / ``-fdefer-type-errors`` /
-    ``-fdiagnostics-show-caret`` / ...) and validated loudly by the
-    pinned frontend. Deliberately no generic namespace escape:
-    spelling variants such as ``-dcore-lint=yes`` or ``-ddump-simpl``,
-    unbounded dumps (``-ddump-simpl``, ``-ddump-tc-trace``),
-    execution-model toggles (``-fobject-code``,
-    ``-fexternal-interpreter``), JVM-style ``-Xss`` / ``-Xmx``, and any
-    other ``-package`` value still refuse here (see
+    (``_ORACLE_DUMP_FLAGS``), diagnostic-behavior toggles
+    (``_DIAGNOSTIC_TOGGLES``), and exact codegen spellings
+    (``_CODEGEN_TOGGLES``) -- every one evidenced by live ``all.T``
+    rows and validated loudly by the pinned frontend. The remaining
+    valid GHC families ride by grammar, never by name: bare ``-O``
+    (the documented ``-O1`` alias, carried by driver ``compile``
+    rows), ``-v1`` verbosity (driver multimod rows), ``-fwarn-`` /
+    ``-fno-warn-`` warning controls (``warnings/``, ``pmcheck/``,
+    ...), ``-unit`` / ``-main-is`` value pairs (multiple-home-unit
+    and module entry-point rows), and module-name source positionals
+    (``testlib.simple_build`` passes the runner's ``top_mod``
+    verbatim: ``--make -o <name> <name>``, ``--make <Module>``;
+    ``extras_build`` compiles module-named extras with ``-c``).
+    Deliberately no generic namespace escape: spelling variants such
+    as ``-dcore-lint=yes`` or ``-ddump-simpl``, unbounded dumps
+    (``-ddump-simpl``, ``-ddump-tc-trace``), the interpreter toggle
+    (``-fexternal-interpreter``) and neighboring unlisted ``-f``
+    toggles (``-fno-full-laziness``, ...), ``--backpack`` (no
+    Backpack elaboration on this lane), JVM-style ``-Xss`` /
+    ``-Xmx``, ``-W`` spellings (``-Werror=compat``), and any other
+    ``-package`` value still refuse here (see
     ``test_lint_spelling_variants_are_not_a_generic_ghc_argument_escape``),
     exactly like the pre-existing ``-dcore-lint``/``-v0`` exact entries.
     """
@@ -613,10 +686,16 @@ def compile_arguments(argv: list[str]) -> list[str]:
                 raise AdapterError('need one nonempty -o output path')
             output = argv[index]
             forwarded.extend([arg, output])
-        elif arg in ('-O0', '-O1', '-O2'):
+        elif arg in ('-O', '-O0', '-O1', '-O2'):
+            # Note [Adapter bare -O alias]: bare -O is GHC's documented
+            # -O1 alias (a driver should_compile row plus its 170
+            # sibling all.T rows ride it). It forwards verbatim and
+            # counts as an explicit opt level like every other -O<n>,
+            # so the harness -O0 default still yields exactly when no
+            # opt level is present.
             opt_seen = True
             forwarded.append(arg)  # preserve order: per-test levels follow default -O0
-        elif arg in ('-v0', '-dcore-lint', '-dstg-lint', '-dcmm-lint'):
+        elif arg in ('-v0', '-v1', '-dcore-lint', '-dstg-lint', '-dcmm-lint'):
             forwarded.append(arg)  # exact native options, including order/repeats
         elif arg in ('-fno-code', '-fwrite-ide-info',
                      '-fvalidate-ide-info', '-ddump-hie'):
@@ -627,6 +706,42 @@ def compile_arguments(argv: list[str]) -> list[str]:
             forwarded.append(arg)  # exact oracle-compared dump spelling
         elif arg in _DIAGNOSTIC_TOGGLES:
             forwarded.append(arg)  # exact diagnostic-behavior toggle
+        elif arg in _CODEGEN_TOGGLES:
+            forwarded.append(arg)  # exact codegen spelling; real GHC validates
+        elif _is_warning_control(arg):
+            forwarded.append(arg)  # GHC warning control; pinned frontend validates
+        elif arg in ('-unit', '-main-is'):
+            # Note [Adapter unit/entry value pairs]: upstream
+            # testlib.simple_build emits '--make -unit @<unit>' for its
+            # units branch and module entry-point rows carry '-main-is
+            # <dotted.entry>'. Both ride as verbatim two-token pairs;
+            # the pinned frontend validates the unit id / entry point
+            # loudly. Anything else in value position (missing,
+            # dash-led, whitespace/NUL, or a -main-is value outside
+            # the dotted-path grammar) refuses here.
+            index += 1
+            if index >= len(argv) or not argv[index] \
+                    or argv[index].startswith('-') \
+                    or any(c in argv[index] for c in '\0\r\n \t'):
+                raise AdapterError(f'{arg} needs one nonempty value, '
+                                   'not a flag, blank, or whitespace/NUL input')
+            value = argv[index]
+            if arg == '-main-is' and _MAIN_IS_RE.fullmatch(value) is None:
+                raise AdapterError(f'unsupported -main-is value {value!r}; '
+                                   'need a dotted entry path like Main.main')
+            if arg == '-unit' and _UNIT_ID_RE.fullmatch(value) is None:
+                raise AdapterError(f'unsupported -unit value {value!r}; '
+                                   'need a unit id like main or @<unit>')
+            forwarded.extend([arg, value])
+        elif arg == '--backpack':
+            # Note [Adapter Backpack lane refusal]: Backpack
+            # elaboration ('ghc --backpack recipe.bkp', emitted by
+            # upstream testlib.simple_build's backpack branch) has no
+            # lane on this target. The refusal names the lane and its
+            # exit-2 usage signal so harness classifiers keep firing
+            # on it instead of on a generic flag message.
+            raise AdapterError('unsupported --backpack lane: Backpack elaboration '
+                               'has no JVM target lane (fail closed)')
         elif _is_language_toggle(arg):
             forwarded.append(arg)  # GHC language toggle; pinned frontend validates
         elif arg == '-package':
@@ -642,6 +757,20 @@ def compile_arguments(argv: list[str]) -> list[str]:
         elif arg.endswith('.hs') and not any(c in arg for c in '\0\r\n'):
             sources.append(arg)
             forwarded.append(arg)
+        elif _is_target_name(arg):
+            # Note [Adapter module-name sources]: upstream
+            # testlib.simple_build passes the runner's top_mod verbatim
+            # as the source position, so link/no-link --make lanes
+            # arrive with module names ('--make -o <name> <name>',
+            # '--make <Module>', 'multimod --make A.hs B.hs'), and
+            # extras_build compiles module-named extras with '-c'
+            # alongside .hs inputs. A grammar-valid target word rides
+            # exactly like a .hs source; the pinned CLI resolves it
+            # loudly. File positionals that merely look source-ish
+            # ('Main.hi', 'Main.lhs', 'Main.o') still refuse below:
+            # they match neither suffix nor grammar.
+            sources.append(arg)
+            forwarded.append(arg)
         else:
             raise AdapterError(f'unsupported source/input {arg!r}; initial .hs link profile only')
         index += 1
@@ -653,6 +782,17 @@ def compile_arguments(argv: list[str]) -> list[str]:
         # the same reason: the pinned CLI validates each file loudly.
         if not sources:
             raise AdapterError('compile-only (-c) needs at least one .hs source')
+    elif make_seen:
+        # Note [Adapter make lane profile]: '--make' is the upstream
+        # whole-module lane (testlib.simple_build: '--make ' [+ '-o
+        # name'] + srcname, where srcname is a module name, one file,
+        # or a spaced file list). It needs at least one .hs/module
+        # source; -o is optional (present: link, absent: multimod
+        # no-link compile like the driver multimod and module
+        # no-link rows). The pinned CLI validates link vs no-link
+        # loudly.
+        if not sources:
+            raise AdapterError('--make needs at least one .hs or module-name source')
     elif len(sources) != 1 or output is None:
         raise AdapterError('initial link profile needs exactly one .hs source and explicit -o output')
     if output is not None and any(c in output for c in '\0\r\n'):

@@ -13,6 +13,12 @@ one carrying ``-fno-code -fwrite-ide-info -fvalidate-ide-info`` (plus
 handles those flags exactly like GHC (typecheck-only success with no
 documents, ``.hie`` written and validated; see Note [No-code backend is
 typecheck-only success] in ``frontend/app/Main.hs``).
+Batch 82's adapter mega-cluster separately relaxes the ``--make``
+whole-module lane to at-least-one-source with optional ``-o``
+(batch2 triad: upstream ``testlib.simple_build`` passes the runner's
+``top_mod`` verbatim, so multimod rows arrive multi-source and
+``-o``-less); the plain-link profile below stays exactly-one-source
+plus explicit ``-o``.
 
 Triage over ``docs/reports/testsuite-pixel-normal.json``
 (``stock-ghc-oracle`` PASS vs ``jvm-temurin`` FAIL in ``normal``,
@@ -20,8 +26,8 @@ compile runners only): the hiefile cluster is exactly the 15 ids below
 -- the only ``hiefile/should_compile`` oracle-PASS rows that fail. All
 15 share one root cause (the adapter's narrow gate); the sibling driver
 cluster (``-w``/``-Wfoo``/``-D`` shapes) rides the same general rule as
-a bonus, while genuinely out-of-profile shapes (multi-source,
-``-j<n>``, unknown ``--`` flags) stay refused.
+a bonus, while genuinely out-of-profile shapes (plain-link
+multi-source, ``-j<n>``, unknown ``--`` flags) stay refused.
 
 Ground truth was reproduced locally with current code: the pinned
 oracle exits 0 on 5 sampled cluster modules, the real frontend exits 0
@@ -55,10 +61,14 @@ verbatim with order preserved and the ``-O0`` default intact.
 
 Negative (-) leg: corrupt/adversarial inputs fail closed
 deterministically -- unknown dash flags, spelling variants outside
-the exact allowlist, malformed ``-O`` shapes, two-source and
-missing-output invocations, duplicate ``--make``, NUL and non-``.hs``
-sources, and two-token value shapes all still refuse; and neither the
-adapter nor either driver names a cluster test or suite.
+the exact allowlist, malformed ``-O`` shapes, plain-link two-source
+and missing-output invocations, sourceless ``--make``, duplicate
+``--make``, NUL and non-target sources, and unknown two-token value
+shapes (``-fplugin`` with a non-source value) all still refuse; and
+neither the adapter nor either driver names a cluster test or suite.
+(Batch 82 mega-cluster: multi-source / ``-o``-less ``--make`` and the
+``-unit`` / ``-main-is`` value pairs now ride -- see the make-lane
+positive leg and the batch2 triad.)
 """
 
 import glob
@@ -421,19 +431,38 @@ class AdapterFlagNegativeTest(unittest.TestCase):
                 with self.assertRaises(adapter.AdapterError):
                     adapter.compile_arguments(argv)
 
-    def test_structural_profile_still_strict(self):
-        # Negative malformed: the single-source link profile stays
-        # strict -- two sources, a missing or dash-led -o value, a
-        # duplicate --make, NUL bytes, and non-.hs inputs all refuse
-        # instead of compiling half the program.
+    def test_make_lane_profile_forwards(self):
+        # Positive (Batch 82 adapter mega-cluster): '--make' is the
+        # upstream whole-module lane (testlib.simple_build passes the
+        # runner's top_mod verbatim, so multimod rows arrive as
+        # '--make A.hs B.hs' with no -o, and multimod link rows as
+        # '--make -o prog A.hs B.hs'). The make lane needs at least
+        # one source with optional -o; the pinned CLI validates link
+        # vs no-link loudly.
         adapter = _adapter()
         for argv in (["--make", "-o", "prog", "Foo.hs", "Bar.hs"],
-                     ["--make", "Foo.hs"],
+                     ["--make", "Foo.hs"]):
+            with self.subTest(argv=argv):
+                forwarded = adapter.compile_arguments(argv)
+                self.assertIn("Foo.hs", forwarded)
+
+    def test_structural_profile_still_strict(self):
+        # Negative malformed: the plain-link profile stays strict
+        # (exactly one source plus explicit -o) and the make lane
+        # still needs at least one source -- a missing or dash-led -o
+        # value, a duplicate --make, NUL bytes, sourceless --make,
+        # and non-.hs inputs all refuse instead of compiling half
+        # the program. (The two '--make' multi/no-link shapes above
+        # left this list for the make-lane positive leg.)
+        adapter = _adapter()
+        for argv in (["-o", "prog", "Foo.hs", "Bar.hs"],
                      ["--make", "-o", "-O0", "Foo.hs"],
                      ["--make", "--make", "-o", "prog", "Foo.hs"],
                      ["--make", "-o", "prog", "Foo\0.hs"],
                      ["--make", "-o", "prog", "Foo.o"],
-                     ["--make", "-o", "prog with\0nul", "Foo.hs"]):
+                     ["--make", "-o", "prog with\0nul", "Foo.hs"],
+                     ["--make"],
+                     ["--make", "-o", "prog"]):
             with self.subTest(argv=argv):
                 with self.assertRaises(adapter.AdapterError):
                     adapter.compile_arguments(argv)

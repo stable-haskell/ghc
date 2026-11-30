@@ -52,13 +52,17 @@ output-normalization, oracle dumps, diagnostic toggles, ``-package
 template-haskell``, ``-O1``/``-O2``); link-mode forwarding is
 byte-identical to before.
 
-Negative (-) legs: ``-c`` with no source, with a non-``.hs``
-positional, or with an invalid ``-o`` refuses; link mode still
-requires exactly one ``.hs`` plus explicit ``-o`` (multi-source and
-missing-output link invocations keep refusing); every other
-maintained pin (``-O3``, ``-O``, ``-ddump-simpl``, ``-fobject-code``,
-``-package`` values, ``--backpack``/``-unit``, ``-main-is``,
-``-fcheck-prim-bounds``, unknown flags) refuses unchanged.
+Negative (-) legs: ``-c`` with no source, with a non-target
+positional, or with an invalid ``-o`` refuses; plain-link mode still
+requires exactly one source plus explicit ``-o`` (multi-source and
+missing-output plain-link invocations keep refusing); every other
+maintained pin (``-O3``, ``-ddump-simpl``,
+``-fexternal-interpreter``, ``-package`` values, ``--backpack``,
+bare ``-unit`` / ``-main-is``, unknown flags) refuses unchanged.
+(Batch 82 mega-cluster: ``-O``, ``-fobject-code``,
+``-fcheck-prim-bounds``, ``-v1``, target words, multi-source /
+``-o``-less ``--make``, and the ``-unit`` / ``-main-is`` pairs now
+ride -- see the batch2 triad.)
 
 Execution note: all legs are in-process adapter calls
 (milliseconds), except the pinned-source existence legs which read
@@ -203,7 +207,12 @@ class CompileOnlyNegativeTest(unittest.TestCase):
                     self.adapter.compile_arguments(list(argv))
 
     def test_negative_c_with_non_hs_source_refuses(self):
-        for argv in (["-c", "Main", "-O0"], ["-c", "T10487", "-O0"],
+        # Batch 82 adapter mega-cluster: bare module/test-name words
+        # (``Main``, ``T10487``) now ride as --make target words
+        # (batch2 triad), so the non-source legs use dotted file
+        # spellings, which match neither the .hs suffix nor the
+        # target-word grammar.
+        for argv in (["-c", "Main.lhs", "-O0"], ["-c", "foo.o", "-O0"],
                      ["-c", "Main.hi", "-O0"]):
             with self.subTest(argv=argv):
                 with self.assertRaisesRegex(
@@ -225,9 +234,13 @@ class CompileOnlyNegativeTest(unittest.TestCase):
                     self.adapter.compile_arguments(list(argv))
 
     def test_negative_other_pins_unchanged(self):
-        for option in ("-O3", "-O", "-ddump-simpl", "-fobject-code",
+        # Batch 82 adapter mega-cluster: "-O", "-fobject-code",
+        # "-fcheck-prim-bounds" and "-v1" now ride (batch2 triad);
+        # "--backpack" keeps its explicit lane refusal while bare
+        # "-unit" / "-main-is" still refuse on the missing value.
+        for option in ("-O3", "-ddump-simpl",
                        "-fexternal-interpreter", "--backpack", "-unit",
-                       "-main-is", "-fcheck-prim-bounds", "-v1",
+                       "-main-is",
                        "-bogus-flag", "+RTS"):
             with self.subTest(option=option):
                 with self.assertRaisesRegex(

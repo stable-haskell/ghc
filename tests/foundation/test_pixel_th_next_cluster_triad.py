@@ -112,10 +112,14 @@ spellings (normalization + oracle-compared dumps + diagnostic
 toggles); the pinned real-GHC frontend honors each with
 stock-identical semantics (dumps emitted, JSTG still produced,
 deferral honored). Unbounded dumps (``-ddump-simpl``,
-``-ddump-tc-trace``), execution-model toggles (``-fobject-code``,
-``-fexternal-interpreter``), spelling variants, and the native
+``-ddump-tc-trace``), the interpreter toggle
+(``-fexternal-interpreter``), spelling variants, and the native
 baseline pins keep refusing; multi-source ``T10267`` keeps refusing
-on the link profile. No new product CLI flags; no per-test content.
+on the plain-link profile. Batch 82's adapter mega-cluster separately
+promotes exact ``-fobject-code`` to a forwarded codegen spelling
+(batch2 triad: the JVM compile-only shape already emits object code,
+so it is a no-op the pinned frontend honors). No new product CLI
+flags; no per-test content.
 """
 
 import importlib.util as _ilu
@@ -248,10 +252,12 @@ CLUSTER_FLAG_ARGVS = (
 )
 
 # Exact spellings that keep refusing: unbounded dumps, spelling
-# variants, execution-model toggles, and the maintained refusal pins.
+# variants, the interpreter toggle, and the maintained refusal pins
+# (Batch 82 mega-cluster: "-fobject-code" now rides as an exact
+# codegen spelling in the batch2 triad and left this list).
 STILL_REFUSED_FLAGS = (
     "-ddump-simpl", "-ddump-tc-trace", "-dcore-lint=yes",
-    "-dasm-lint", "--ghc-arg", "-fobject-code",
+    "-dasm-lint", "--ghc-arg",
     "-fexternal-interpreter", "-fPIC", "-rtsopts",
     "-no-user-package-db", "-fshow-warning-groups",
     "-Werror=compat", "-dno-debug-output", "-O3",
@@ -574,10 +580,11 @@ class AdapterContractTest(unittest.TestCase):
                     self.adapter.compile_arguments(argv), argv)
 
     def test_negative_dump_model_and_native_pins_refuse(self):
-        # Negative (-): unbounded dumps, execution-model toggles,
+        # Negative (-): unbounded dumps, the interpreter toggle,
         # spelling variants, and the native-baseline pins still fail
         # closed -- including the full T17339 harness argv, which
-        # carries a still-refused -ddump-simpl member.
+        # carries a still-refused -ddump-simpl member. (Exact
+        # -fobject-code left this list for the batch2 triad.)
         for option in STILL_REFUSED_FLAGS:
             with self.subTest(option=option):
                 with self.assertRaisesRegex(
