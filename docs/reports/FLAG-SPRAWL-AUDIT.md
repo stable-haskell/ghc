@@ -172,7 +172,7 @@ Top `retire-commit-default` flags by hot-path bytecode/branch impact. `First hot
 | `GHC_JVM_GHC_LIBDIR` | env | retire-dead | `unset` | 0 | 16 | 0 | 0 |
 | `GHC_JVM_GHC_ROOT` | env | keep-diagnostic | `unset` | 4 | 0 | 0 | 0 |
 | `GHC_JVM_GOAL_STATE` | env | keep-diagnostic | `str(ROOT` | 2 | 3 | 0 | 0 |
-| `GHC_JVM_HOME` | env | keep-user | `unset` | 72 | 140 | 4 | 3 |
+| `GHC_JVM_HOME` | env | keep-user | `unset` | 72 | 143 | 4 | 3 |
 | `GHC_JVM_INNER_TIMER_STDERR` | env | keep-diagnostic | `unset` | 7 | 1 | 0 | 3 |
 | `GHC_JVM_INSTALL_LAYOUT_MAKEFILE` | env | retire-dead | `unset` | 0 | 1 | 0 | 0 |
 | `GHC_JVM_INSTALL_PREFIX` | env | keep-diagnostic | `unset` | 1 | 3 | 0 | 0 |
@@ -377,7 +377,7 @@ Top `retire-commit-default` flags by hot-path bytecode/branch impact. `First hot
 | `ghcjvm.codegen.wideFlatThunk` | sysprop | retire-commit-default | `unset` | 1 | 3 | 2 | 1 |
 | `ghcjvm.compiler` | sysprop | retire-dead | `unset` | 0 | 1 | 0 | 0 |
 | `ghcjvm.driver.inProcessBuildJvm` | sysprop | retire-commit-default | `false` | 3 | 7 | 4 | 3 |
-| `ghcjvm.fastRuntime` | sysprop | retire-commit-default | `false` | 28 | 442 | 346 | 28 |
+| `ghcjvm.fastRuntime` | sysprop | retire-commit-default | `false` | 28 | 445 | 349 | 28 |
 | `ghcjvm.ffi.allowJavaFfi` | sysprop | retire-commit-default | `false` | 1 | 6 | 7 | 1 |
 | `ghcjvm.ffi.javaAllowlist` | sysprop | retire-commit-default | `unset` | 1 | 6 | 7 | 1 |
 | `ghcjvm.fixture` | sysprop | retire-dead | `unset` | 0 | 1 | 0 | 0 |
@@ -407,7 +407,7 @@ Top `retire-commit-default` flags by hot-path bytecode/branch impact. `First hot
 | `ghcjvm.pinnedJstgDir` | sysprop | retire-dead | `unset` | 0 | 1 | 0 | 0 |
 | `ghcjvm.pkgCasDir` | sysprop | retire-commit-default | `unset` | 8 | 5 | 0 | 8 |
 | `ghcjvm.posi.lib` | sysprop | keep-user | `unset` | 5 | 91 | 65 | 5 |
-| `ghcjvm.probeFreshSpill` | sysprop | retire-dead | `unset` | 0 | 1 | 0 | 0 |
+| `ghcjvm.probeFreshSpill` | sysprop | retire-dead | `unset` | 0 | 2 | 0 | 0 |
 | `ghcjvm.profile` | sysprop | retire-dead | `unset` | 0 | 16 | 16 | 0 |
 | `ghcjvm.program.jar` | sysprop | retire-dead | `unset` | 0 | 4 | 3 | 0 |
 | `ghcjvm.reexec.granted` | sysprop | retire-dead | `unset` | 0 | 5 | 5 | 0 |

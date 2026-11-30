@@ -7360,7 +7360,7 @@
       "default": "unset",
       "production_reads": 6,
       "production_mentions": 66,
-      "test_refs": 140,
+      "test_refs": 143,
       "override_refs": 4,
       "hot_reads": 3,
       "first_hot_read": "jvm/compiler/src/ghcjvm/compiler/driver/Resources.java:21",
@@ -16014,19 +16014,19 @@
         },
         {
           "file": "scripts/run_upstream_runtests.py",
-          "line": 2221,
+          "line": 2304,
           "role": "read",
           "detail": "get"
         },
         {
           "file": "scripts/run_upstream_runtests.py",
-          "line": 2308,
+          "line": 2391,
           "role": "mention",
           "detail": "mention"
         },
         {
           "file": "scripts/run_upstream_runtests.py",
-          "line": 2328,
+          "line": 2411,
           "role": "mention",
           "detail": "mention"
         },
@@ -16852,7 +16852,7 @@
         },
         {
           "file": "scripts/run_upstream_runtests.py",
-          "line": 2170,
+          "line": 2253,
           "role": "mention",
           "detail": "shell-ref"
         },
@@ -21680,8 +21680,8 @@
       "default": "false",
       "production_reads": 27,
       "production_mentions": 1,
-      "test_refs": 442,
-      "override_refs": 346,
+      "test_refs": 445,
+      "override_refs": 349,
       "hot_reads": 28,
       "first_hot_read": "jvm/rts/src/ghcjvm/rts/Apply.java:36",
       "values_seen": [],
@@ -21790,19 +21790,19 @@
         },
         {
           "file": "jvm/rts/src/ghcjvm/rts/Fiber.java",
-          "line": 4530,
+          "line": 4612,
           "role": "read",
           "detail": "Boolean.getBoolean=false"
         },
         {
           "file": "jvm/rts/src/ghcjvm/rts/Fiber.java",
-          "line": 4671,
+          "line": 4753,
           "role": "override",
           "detail": "-D=true}"
         },
         {
           "file": "jvm/rts/src/ghcjvm/rts/Fiber.java",
-          "line": 4678,
+          "line": 4760,
           "role": "read",
           "detail": "Boolean.getBoolean=false"
         },
@@ -23912,7 +23912,7 @@
       "default": "unset",
       "production_reads": 0,
       "production_mentions": 0,
-      "test_refs": 1,
+      "test_refs": 2,
       "override_refs": 0,
       "hot_reads": 0,
       "first_hot_read": "",
@@ -23921,6 +23921,12 @@
         {
           "file": "tests/bench/test_exception_catch_fastpath_triad.py",
           "line": 185,
+          "role": "mention",
+          "detail": "literal"
+        },
+        {
+          "file": "tests/bench/test_exception_unwind_sub2x_triad.py",
+          "line": 211,
           "role": "mention",
           "detail": "literal"
         }
@@ -25625,30 +25631,30 @@
       "test_refs": 3,
       "override_refs": 2,
       "hot_reads": 3,
-      "first_hot_read": "jvm/rts/src/ghcjvm/rts/Fiber.java:4679",
+      "first_hot_read": "jvm/rts/src/ghcjvm/rts/Fiber.java:4761",
       "values_seen": [],
       "defining": [
         {
           "file": "jvm/rts/src/ghcjvm/rts/Fiber.java",
-          "line": 4672,
+          "line": 4754,
           "role": "override",
           "detail": "-D=false}"
         },
         {
           "file": "jvm/rts/src/ghcjvm/rts/Fiber.java",
-          "line": 4679,
+          "line": 4761,
           "role": "read",
           "detail": "System.getProperty=unset"
         },
         {
           "file": "jvm/rts/src/ghcjvm/rts/Fiber.java",
-          "line": 4682,
+          "line": 4764,
           "role": "read",
           "detail": "parseBoolean(getProperty)=true"
         },
         {
           "file": "jvm/rts/src/ghcjvm/rts/Fiber.java",
-          "line": 4687,
+          "line": 4769,
           "role": "read",
           "detail": "parseBoolean(getProperty)=true"
         },
