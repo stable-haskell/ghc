@@ -386,16 +386,25 @@ public final class CasPhaseHookAdapter implements DriverPhaseHooks {
     Objects.requireNonNull(hMstg, "hMstg");
     Objects.requireNonNull(canonicalBytes, "canonicalBytes");
     Objects.requireNonNull(store, "store");
-    if (!store.contains(hMstg)) {
-      store.putScc(hMstg, canonicalBytes, Map.of());
-      return ReconcileOutcome.MISS;
+    // Single-flight: the contains -> put -> re-verify sequence is atomic
+    // under the store monitor, so concurrent transforms of the same
+    // document record exactly one miss and the rest hits. CasStore's own
+    // locks guard its internal maps (never `this`), so taking the store
+    // monitor here introduces no lock-ordering hazard. Each caller still
+    // moves its hit/miss counter exactly once per decision, keeping
+    // telemetry exact across threads.
+    synchronized (store) {
+      if (!store.contains(hMstg)) {
+        store.putScc(hMstg, canonicalBytes, Map.of());
+        return ReconcileOutcome.MISS;
+      }
+      CasStore.Entry entry = store.readScc(hMstg);
+      if (!Arrays.equals(canonicalBytes, entry.canonicalBytes())) {
+        throw new CasStore.CorruptedException(
+            "cas entry payload mismatch for " + hMstg.toHex());
+      }
+      return ReconcileOutcome.HIT;
     }
-    CasStore.Entry entry = store.readScc(hMstg);
-    if (!Arrays.equals(canonicalBytes, entry.canonicalBytes())) {
-      throw new CasStore.CorruptedException(
-          "cas entry payload mismatch for " + hMstg.toHex());
-    }
-    return ReconcileOutcome.HIT;
   }
 
   /**

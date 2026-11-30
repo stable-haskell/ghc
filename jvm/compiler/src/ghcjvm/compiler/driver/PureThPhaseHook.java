@@ -3372,6 +3372,12 @@ public final class PureThPhaseHook implements DriverPhaseHooks {
    * count. Empty means the source is clean for hermetic splice
    * expansion.
    *
+   * <p>Raw reading: splice markers never gate this method, so a
+   * marker-free IO-heavy module still reports its banned tokens here.
+   * The marker (and executable-position) admission decision lives in
+   * {@link #evaluateSourceWithEnv}, which stays splice-scoped for the
+   * gate verdict.
+   *
    * <p>Slice 5 classifies the gate text (see {@link
    * #expandCppForGate}) when the source carries column-zero
    * directives and the raw source otherwise, so directive-free
@@ -3400,6 +3406,26 @@ public final class PureThPhaseHook implements DriverPhaseHooks {
       CppDefineEnv predefined, String source) {
     Objects.requireNonNull(predefined, "predefined");
     Objects.requireNonNull(source, "source");
+    // Raw scan: markers never gate this method. Marker-free IO-heavy
+    // modules still report their banned tokens here; the marker (and
+    // executable-position) decision lives in {@link #evaluateSourceWithEnv}.
+    return scanImpurity(predefined, source, false);
+  }
+
+  /**
+   * Shared impurity scan over the expanded, masked gate text.
+   *
+   * <p>When {@code spliceScoped} is false the banned-token table always
+   * runs (the raw {@link #findImpurity} reading: tokens decide). When
+   * true, banned tokens in runtime-only or quotation-data positions
+   * never execute at compile time, so a unit with no executable splice
+   * position skips the banned table outright while ill-scoped shapes,
+   * unknown quasi-quoters, and live {@code #error}s still fail closed.
+   * See Note [PureTH splice-scoped admission] in {@code
+   * GhcJvm.Frontend.PureThSplice}.
+   */
+  private static Optional<ImpurityHit> scanImpurity(
+      CppDefineEnv predefined, String source, boolean spliceScoped) {
     // Always expanded under the environment: the oracle applies
     // predefined and header macros to every file, whether or not the
     // file itself carries directives. With an empty environment this
@@ -3422,14 +3448,7 @@ public final class PureThPhaseHook implements DriverPhaseHooks {
     // GhcJvm.Frontend.PureThSplice}.
     String gate = PureThQuoteMask.maskInertQuoteRegions(
         expandCppForGate(predefined, stripSandboxedDeps(source)));
-    // Splice-scoped admission: banned tokens in runtime-only or
-    // quotation-data positions never execute at compile time, so a
-    // unit with no executable splice position skips the banned table
-    // outright. Ill-scoped shapes and unknown quasi-quoters already
-    // failed closed above.
-    // See Note [PureTH splice-scoped admission] in {@code
-    // GhcJvm.Frontend.PureThSplice}.
-    if (hasExecutableSplice(gate)) {
+    if (!spliceScoped || hasExecutableSplice(gate)) {
       for (BannedToken banned : BANNED_TOKENS) {
         if (tokenHit(banned.token(), gate)) {
           return Optional.of(
@@ -3659,7 +3678,12 @@ public final class PureThPhaseHook implements DriverPhaseHooks {
     if (!hasSpliceMarkers(source)) {
       return Optional.empty();
     }
-    Optional<ImpurityHit> hit = findImpurityWithDefines(predefined, source);
+    // Splice-scoped gate verdict: quotation-data or runtime-only units
+    // with no executable splice position admit (the banned table stays
+    // silent), while ill-scoped shapes, unknown quasi-quoters, and live
+    // #errors still fail closed. See Note [PureTH splice-scoped
+    // admission] in {@code GhcJvm.Frontend.PureThSplice}.
+    Optional<ImpurityHit> hit = scanImpurity(predefined, source, true);
     if (hit.isEmpty()) {
       return Optional.empty();
     }
