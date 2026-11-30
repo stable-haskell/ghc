@@ -2792,10 +2792,11 @@ public final class Fiber implements Stack {
   /**
    * Wave 29Z queued leg of {@link #refreshPollFlags}, outlined for size.
    *
-   * <p>Wave 29AD: {@link #pollAsync} and {@link #drainPendingAsync} both null
-   * {@link #pending} as soon as it drains empty, so {@code this.pending != null}
-   * short-circuits without touching an empty deque while staying compatible
-   * with white-box reflection probes.
+   * <p>Wave 29AD: {@link #drainPendingAsync} nulls {@link #pending} as soon
+   * as it drains empty, so {@code this.pending != null} short-circuits
+   * without touching an empty deque while staying compatible with
+   * white-box reflection probes. {@link #pollAsync} deliberately keeps an
+   * emptied deque allocated until {@link #releaseDoneStorage} scrubs it.
    */
   private boolean hasQueuedAsync() {
     return deferredAsync != null || (this.pending != null && !this.pending.isEmpty());
@@ -3782,16 +3783,17 @@ public final class Fiber implements Stack {
     return pending == null ? 0 : pending.size();
   }
 
-  /** Pop the most recently enqueued pending request (LIFO). */
+  /**
+   * Pop the most recently enqueued pending request (LIFO). An emptied deque
+   * stays allocated until {@link #drainPendingAsync} or {@link
+   * #releaseDoneStorage} scrubs it, so a drained-but-live fiber still
+   * observes a non-null queue (the slow-path throwTo delivery shape).
+   */
   AsyncReq pollAsync() {
     if (pending == null) {
       return null;
     }
-    AsyncReq req = pending.pollFirst();
-    if (pending.isEmpty()) {
-      pending = null;
-    }
-    return req;
+    return pending.pollFirst();
   }
 
   /**

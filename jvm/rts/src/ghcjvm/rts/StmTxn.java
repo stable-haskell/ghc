@@ -2188,18 +2188,46 @@ public final class StmTxn {
    * and {@code indexOf} linear scans while preserving release-store publication
    * and D-028 post-commit watcher wakeups.
    */
+  private boolean readsValidSingleCapPlain(int n) {
+    // Single-capability plain-version validation over the inline slots in
+    // slot order. Same loads and same short-circuit order as the former
+    // inline chain; NO_TRACE carries no trace so a mismatch returns false
+    // with no note. Cold outline: C2 inlines this tiny leaf back into the
+    // hot entry while the bytecode budget counts the call, not the chain.
+    if (n > 0 && t0.versionPlain() != sv0) {
+      return false;
+    }
+    if (n > 1 && t1.versionPlain() != sv1) {
+      return false;
+    }
+    if (n > 2 && t2.versionPlain() != sv2) {
+      return false;
+    }
+    if (n > 3 && t3.versionPlain() != sv3) {
+      return false;
+    }
+    if (n > 4 && t4.versionPlain() != sv4) {
+      return false;
+    }
+    if (n > 5 && t5.versionPlain() != sv5) {
+      return false;
+    }
+    if (n > 6 && t6.versionPlain() != sv6) {
+      return false;
+    }
+    if (n > 7 && t7.versionPlain() != sv7) {
+      return false;
+    }
+    return true;
+  }
+
   private Outcome finishInlineSingleCap(int n) {
     // Wave 29AX: the hot entry keeps only the post-release census shape
     // (W29W graduate, committed on) so it stays small enough to inline
-    // into finishInline.
-    if ((n > 0 && t0.versionPlain() != sv0)
-        || (n > 1 && t1.versionPlain() != sv1)
-        || (n > 2 && t2.versionPlain() != sv2)
-        || (n > 3 && t3.versionPlain() != sv3)
-        || (n > 4 && t4.versionPlain() != sv4)
-        || (n > 5 && t5.versionPlain() != sv5)
-        || (n > 6 && t6.versionPlain() != sv6)
-        || (n > 7 && t7.versionPlain() != sv7)) {
+    // into finishInline. The plain-version validation chain lives in
+    // readsValidSingleCapPlain below (same loads, same order, same
+    // no-note ABORTED on mismatch: NO_TRACE carries no trace either way).
+    if (!readsValidSingleCapPlain(n)) {
       return Outcome.ABORTED;
     }
     int wm = writeMask;

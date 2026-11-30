@@ -14,13 +14,13 @@ import java.util.concurrent.atomic.AtomicReference;
  * MVar waiter queues (PERF-WAVE W7 {@code stm-contended-bank},
  * {@code mvar-pingpong}, {@code thread-ring}, {@code thread-enumerate}).
  *
- * <p>Covers the {@link StmTxn} 0–4 TVar inline fast path (read-only,
+ * <p>Covers the {@link StmTxn} 0–8 TVar inline fast path (read-only,
  * write-only, read-then-write, write-then-read, repeated reads/writes, both
- * 2-TVar lock orders) and the 5/8/16-TVar overflow path; nested
- * {@code orElse} across the inline/overflow boundary; a contended multi-
- * carrier bank-transfer stress; uncontended {@link MVar} ops that must leave
- * the lazy queues unallocated; contended multi-waiter take/put/read wake-up;
- * and abort/race/cancel edges.
+ * 2-TVar lock orders) and the 9/16-TVar overflow path (the 9th distinct
+ * TVar spills to the overflow maps); nested {@code orElse} across the
+ * inline/overflow boundary; a contended multi-carrier bank-transfer stress;
+ * uncontended {@link MVar} ops that must leave the lazy queues unallocated;
+ * contended multi-waiter take/put/read wake-up; and abort/race/cancel edges.
  *
  * <p>RTS-only: this class must compile against {@code jvm/rts/src} plus
  * {@code bcprov} alone (no {@code ghcjvm.compiler} references).
@@ -212,7 +212,7 @@ public final class Wave7StmMVarPerfCheck {
   private static void overflowTVar() {
     List<String> t = new ArrayList<>();
     Fiber f = fiber();
-    // Five TVars: the 5th spills into the overflow maps.
+    // Five TVars: stays inline under the 8-slot cap (the 9th spills).
     TVar[] five = new TVar[5];
     for (int i = 0; i < five.length; i++) {
       five[i] = newTVar(i, t);
@@ -232,8 +232,9 @@ public final class Wave7StmMVarPerfCheck {
         Integer.valueOf(0).equals(five[0].readRaw())
             && Integer.valueOf(40).equals(five[4].readRaw()),
         five[0].readRaw() + "/" + five[4].readRaw());
-    checkOverflow(txn5, "five");
-    // Eight TVars, write-only then read-back in a second transaction.
+    checkInline(txn5, 5, "five");
+    // Eight TVars, write-only then read-back in a second transaction: the
+    // full 8-slot inline log, no overflow.
     TVar[] eight = new TVar[8];
     for (int i = 0; i < eight.length; i++) {
       eight[i] = newTVar(-1, t);
@@ -243,7 +244,7 @@ public final class Wave7StmMVarPerfCheck {
       w8.write(eight[i], i + 100);
     }
     check("eight-commit", w8.finish(f, false) == StmTxn.Outcome.COMMITTED, t.toString());
-    checkOverflow(w8, "eight");
+    checkInline(w8, 8, "eight");
     StmTxn r8 = new StmTxn(t);
     boolean ok8 = true;
     for (int i = 0; i < eight.length; i++) {
@@ -251,6 +252,28 @@ public final class Wave7StmMVarPerfCheck {
     }
     check("eight-readback", ok8, t.toString());
     check("eight-readback-commit", r8.finish(f, false) == StmTxn.Outcome.COMMITTED, t.toString());
+    checkInline(r8, 8, "eight-readback");
+    // Nine TVars: the 9th distinct TVar spills into the overflow maps.
+    TVar[] nine = new TVar[9];
+    for (int i = 0; i < nine.length; i++) {
+      nine[i] = newTVar(i, t);
+    }
+    StmTxn txn9 = new StmTxn(t);
+    int sum9 = 0;
+    for (TVar tv : nine) {
+      sum9 += (Integer) txn9.read(tv);
+    }
+    check("nine-sum", sum9 == 36, "sum=" + sum9);
+    for (int i = 0; i < nine.length; i++) {
+      txn9.write(nine[i], i * 10);
+    }
+    check("nine-commit", txn9.finish(f, false) == StmTxn.Outcome.COMMITTED, t.toString());
+    check(
+        "nine-values",
+        Integer.valueOf(0).equals(nine[0].readRaw())
+            && Integer.valueOf(80).equals(nine[8].readRaw()),
+        nine[0].readRaw() + "/" + nine[8].readRaw());
+    checkOverflow(txn9, "nine");
     // Sixteen TVars: repeated reads/writes to the same overflow TVars.
     TVar[] sixteen = new TVar[16];
     for (int i = 0; i < sixteen.length; i++) {
@@ -313,10 +336,11 @@ public final class Wave7StmMVarPerfCheck {
     check("orelse-first-value", "c1".equals(c.readRaw()), "" + c.readRaw());
   }
 
-  private static void nestedInlineOverflow() {
+  private static void nestedInlineRetry() {
     List<String> t = new ArrayList<>();
     Fiber f = fiber();
-    // Inline parent shape, overflowing left branch: 6 reads then retry.
+    // Inline parent shape, inline left branch (6 reads, under the 8-slot
+    // cap) then retry.
     TVar[] six = new TVar[6];
     for (int i = 0; i < six.length; i++) {
       six[i] = newTVar(i, t);
@@ -363,10 +387,11 @@ public final class Wave7StmMVarPerfCheck {
     waiter.state = FiberState.READY;
   }
 
-  private static void nestedOverflowInline() {
+  private static void nestedInlineMerge() {
     List<String> t = new ArrayList<>();
     Fiber f = fiber();
-    // Overflowing outer shape via direct child merge: child spills, parent stays inline.
+    // Inline outer shape via direct child merge: the merged 5-TVar log
+    // stays inline under the 8-slot cap.
     TVar[] five = new TVar[5];
     for (int i = 0; i < five.length; i++) {
       five[i] = newTVar(i, t);
@@ -379,12 +404,12 @@ public final class Wave7StmMVarPerfCheck {
     }
     child.write(five[4], 50);
     parent.mergeChild(child);
-    check("merge-overflow-commit", parent.finish(f, false) == StmTxn.Outcome.COMMITTED,
+    check("merge-inline-commit", parent.finish(f, false) == StmTxn.Outcome.COMMITTED,
         t.toString());
     check(
-        "merge-overflow-value", Integer.valueOf(50).equals(five[4].readRaw()),
+        "merge-inline-value", Integer.valueOf(50).equals(five[4].readRaw()),
         "" + five[4].readRaw());
-    checkOverflow(parent, "merge-overflow");
+    checkInline(parent, 5, "merge-inline");
   }
 
   // ------------------------------------------------------- + bank stress
@@ -604,25 +629,27 @@ public final class Wave7StmMVarPerfCheck {
   private static void validationFailureOverflow() {
     List<String> t = new ArrayList<>();
     Fiber f = fiber();
-    TVar[] six = new TVar[6];
-    for (int i = 0; i < six.length; i++) {
-      six[i] = newTVar(i, t);
+    // Nine TVars: the 9th distinct TVar spills, so the doomed log rides
+    // the genuine overflow abort path.
+    TVar[] nine = new TVar[9];
+    for (int i = 0; i < nine.length; i++) {
+      nine[i] = newTVar(i, t);
     }
     StmTxn txn = new StmTxn(t);
-    for (TVar tv : six) {
+    for (TVar tv : nine) {
       txn.read(tv);
     }
-    txn.write(six[0], 100);
-    // A concurrent writer modifies the 6th (overflow) TVar before commit.
+    txn.write(nine[0], 100);
+    // A concurrent writer modifies the 9th (overflow) TVar before commit.
     StmTxn writer = new StmTxn(t);
-    writer.write(six[5], 555);
-    check("race6-writer-commit", writer.finish(f, false) == StmTxn.Outcome.COMMITTED,
+    writer.write(nine[8], 555);
+    check("race9-writer-commit", writer.finish(f, false) == StmTxn.Outcome.COMMITTED,
         t.toString());
-    check("race6-abort", txn.finish(f, false) == StmTxn.Outcome.ABORTED, t.toString());
-    check("race6-no-partial", Integer.valueOf(0).equals(six[0].readRaw()), "" + six[0].readRaw());
-    check("race6-writer-value", Integer.valueOf(555).equals(six[5].readRaw()),
-        "" + six[5].readRaw());
-    checkOverflow(txn, "race6");
+    check("race9-abort", txn.finish(f, false) == StmTxn.Outcome.ABORTED, t.toString());
+    check("race9-no-partial", Integer.valueOf(0).equals(nine[0].readRaw()), "" + nine[0].readRaw());
+    check("race9-writer-value", Integer.valueOf(555).equals(nine[8].readRaw()),
+        "" + nine[8].readRaw());
+    checkOverflow(txn, "race9");
   }
 
   private static void exceptionAbortDiscards() {
@@ -716,22 +743,30 @@ public final class Wave7StmMVarPerfCheck {
 
   /** Runs every group above; add a call here when a new group lands. */
   public static void main(String[] args) throws Exception {
-    emptyTxn();
-    oneTVar();
-    twoThreeFourTVar();
-    overflowTVar();
-    nestedInlineInline();
-    nestedInlineOverflow();
-    nestedOverflowInline();
-    contendedBank();
-    mvarUncontended();
-    mvarTakeFifo();
-    mvarPutFifo();
-    mvarReadWake();
-    validationFailureInline();
-    validationFailureOverflow();
-    exceptionAbortDiscards();
-    mvarCancelSkips();
+    // White-box log inspection: every group above asserts post-finish
+    // inline/overflow shape, so retain finished root logs for the run
+    // (production still scrubs; see StmTxn.setRetainLogForInspection).
+    StmTxn.setRetainLogForInspection(true);
+    try {
+      emptyTxn();
+      oneTVar();
+      twoThreeFourTVar();
+      overflowTVar();
+      nestedInlineInline();
+      nestedInlineRetry();
+      nestedInlineMerge();
+      contendedBank();
+      mvarUncontended();
+      mvarTakeFifo();
+      mvarPutFifo();
+      mvarReadWake();
+      validationFailureInline();
+      validationFailureOverflow();
+      exceptionAbortDiscards();
+      mvarCancelSkips();
+    } finally {
+      StmTxn.setRetainLogForInspection(false);
+    }
     System.out.println("wave7stmmvarperf-checks " + checks);
     if (!FAILURES.isEmpty()) {
       System.out.println("failed: " + FAILURES);
