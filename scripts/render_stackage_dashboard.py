@@ -1156,10 +1156,10 @@ def render_telemetry_chart(cell: dict) -> str:
             "style=\"stroke:var(--border-hairline);stroke-width:1\"/>"
             f"<text x=\"{_CHART_PAD_L - 5}\" y=\"{gy + 4:.1f}\" "
             "text-anchor=\"end\" font-size=\"10\" "
-            "style=\"fill:var(--text-muted)\">{_esc(lab_l)}</text>"
+            f"style=\"fill:var(--text-muted)\">{_esc(lab_l)}</text>"
             f"<text x=\"{_CHART_W - _CHART_PAD_R + 5}\" y=\"{gy + 4:.1f}\" "
             "text-anchor=\"start\" font-size=\"10\" "
-            "style=\"fill:var(--text-muted)\">{_esc(lab_r)}</text>"
+            f"style=\"fill:var(--text-muted)\">{_esc(lab_r)}</text>"
         )
     xticks = []
     for frac in (0.0, 0.5, 1.0):

@@ -128,7 +128,14 @@ DIFF_VS_STOCK_VALUES = ("MATCH", "DIVERGED", "ORACLE_FAIL", "PENDING", "UNRUN")
 
 #: Variant toolchain probe program per canonical variant key. ``None``
 #: means "no distinct driver; reuse the stock probe" (never invent one).
-VARIANT_TOOLCHAIN: dict[str, str] = {
+#: Every key of ``VARIANT_ORDER`` that should ever execute must appear
+#: here; keys absent from this map (e.g. ``ghc-ng-wasmgc``,
+#: ``ghc-ng-clr`` until their drivers land) never execute and stay
+#: honestly ``PENDING`` (see Note [Unmapped-variant PENDING] in
+#: :func:`run_cell`). Silently reusing the stock ``ghc`` probe for an
+#: unmapped variant would misattribute stock telemetry to that variant
+#: (``INV-TEST-002``).
+VARIANT_TOOLCHAIN: dict[str, str | None] = {
     "stock": "ghc",
     "stock-stable-ghc": "ghc-stable",
     "ghc-ng-ncg": "ghc-ng",
@@ -603,7 +610,30 @@ def run_cell(
     ]
     cell["suites"] = list(legacy_suites)
 
-    prog = VARIANT_TOOLCHAIN.get(variant_key, "ghc")
+    # Note [Unmapped-variant PENDING]: a variant key with no entry in
+    # ``VARIANT_TOOLCHAIN`` has no known driver on any host, so the cell
+    # was never executed here and stays honestly ``PENDING`` (never
+    # ``BLOCKED``). In particular this must NOT fall back to the stock
+    # ``ghc`` probe: that would misattribute stock telemetry to the
+    # unmapped variant (INV-TEST-002). An explicit ``None`` entry keeps
+    # the documented "reuse the stock probe" meaning.
+    if variant_key not in VARIANT_TOOLCHAIN:
+        cell["status"] = "PENDING"
+        cell["note"] = (
+            f"variant {variant_key!r} has no toolchain mapping in "
+            "VARIANT_TOOLCHAIN; no driver attempted here yet."
+        )
+        cell["build"] = {
+            "command": [],
+            "exit_code": None,
+            "timed_out": False,
+            "stdout": "",
+            "stderr": f"no toolchain mapping for variant {variant_key!r}",
+        }
+        return _stamp_cell_lane92(cell)
+    prog = VARIANT_TOOLCHAIN[variant_key]
+    if prog is None:
+        prog = "ghc"
     if not injected:
         if str(pkg.get("buildStatus", "")).startswith("missing-sdist"):
             pv = f"{pkg.get('name', '')}-{pkg.get('version', '')}"

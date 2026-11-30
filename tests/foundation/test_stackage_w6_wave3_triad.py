@@ -815,8 +815,11 @@ class Positive(unittest.TestCase):
 
     def test_stub_tasty_failure_agreement_reports_exact_counts(self) -> None:
         """Stub-driven positive: legs that agree on a real tasty
-        failure bucket ``pass`` (differential agreement) with the
-        exact ``(5, 2)`` counts -- not the old ``(0, 1)``."""
+        failure report the exact ``(5, 2)`` counts -- not the old
+        ``(0, 1)`` -- but bucket ``output-diff`` (never ``pass``):
+        pass integrity requires both legs at exit code 0 and
+        ``fail_count == 0`` (see the pass-integrity rule in
+        ``run_stackage_w6_diff.run_suite``)."""
         with tempfile.TemporaryDirectory() as tmp:
             tmpdir = Path(tmp)
             native = _write_stub(tmpdir / "native-ghc",
@@ -829,8 +832,8 @@ class Positive(unittest.TestCase):
                 self, package="w6-posix", suite="clock-laws",
                 source=source, native=native, target=target,
                 profile="posix-unix")
-            self.assertEqual(code, 0, doc)
-            self.assertEqual(doc["classification"], "pass", doc)
+            self.assertEqual(code, 1, doc)
+            self.assertEqual(doc["classification"], "output-diff", doc)
             self.assertEqual((doc["pass_count"], doc["fail_count"]), (5, 2))
 
     def test_timing_normalization_branch_live(self) -> None:

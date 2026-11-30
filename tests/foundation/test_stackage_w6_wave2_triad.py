@@ -903,8 +903,11 @@ class Positive(unittest.TestCase):
 
     def test_stub_failure_counts_shape_parses(self) -> None:
         """Stub-driven positive: a failing HUnit leg still parses to an
-        exact pair, and the wave buckets it ``pass`` only when both
-        legs agree (see Negative for the divergent case)."""
+        exact ``(4, 1)`` pair, but the wave buckets identically-failing
+        legs ``output-diff`` (never ``pass``): pass integrity requires
+        both legs at exit code 0 and ``fail_count == 0`` (see the
+        pass-integrity rule in ``run_stackage_w6_diff.run_suite``; the
+        divergent case stays ``output-diff`` in Negative)."""
         with tempfile.TemporaryDirectory() as tmp:
             tmpdir = Path(tmp)
             native = _write_stub(tmpdir / "native-ghc",
@@ -916,8 +919,8 @@ class Positive(unittest.TestCase):
             doc, code, _work, _rep = _run(
                 self, package="w6-hunit", suite="counts", source=source,
                 native=native, target=target)
-            self.assertEqual(code, 0, doc)
-            self.assertEqual(doc["classification"], "pass", doc)
+            self.assertEqual(code, 1, doc)
+            self.assertEqual(doc["classification"], "output-diff", doc)
             self.assertEqual((doc["pass_count"], doc["fail_count"]), (4, 1))
 
 

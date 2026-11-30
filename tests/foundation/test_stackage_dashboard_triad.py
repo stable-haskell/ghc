@@ -299,6 +299,21 @@ class PositiveTest(unittest.TestCase):
         finally:
             shutil.rmtree(repo, ignore_errors=True)
 
+    def test_telemetry_chart_gridlines_show_real_axis_values(self):
+        pkg = _pkg("Diff")
+        norm = render._normalize_cell(
+            pkg, "stock",
+            _executed_cell("Diff", "stock", wall=4.0, rss=100.0,
+                           cpu=50.0, cpu_peak=180.0))
+        chart = render.render_telemetry_chart(norm)
+        self.assertIn("<svg", chart)
+        # Left axis spans 0..peak_rss_mb (100 MiB): gridlines at 0/50/100.
+        self.assertIn("50</text>", chart)
+        self.assertIn("100</text>", chart)
+        # Right axis spans 0..peak_cpu_pct (180%): gridlines at 0/90/180.
+        self.assertIn("90</text>", chart)
+        self.assertIn("180</text>", chart)
+
 
 class NegativeTest(unittest.TestCase):
     """Malformed, hostile, and missing inputs fail closed."""
@@ -392,18 +407,26 @@ class NegativeTest(unittest.TestCase):
         self.assertEqual(norm["samples"], [])
 
     def test_genuine_missing_sdist_stays_missing_sdist(self):
-        for name in ("Glob", "ansi-terminal-types", "code-page"):
-            try:
-                pkg = _pkg(name)
-            except AssertionError:
-                continue
-            cell = matrix.run_cell(pkg, "stock", timeout=30.0)
-            self.assertEqual(cell["status"], "MISSING_SDIST")
-            norm = render._normalize_cell(pkg, "stock", cell)
-            self.assertEqual(norm["status"], "MISSING_SDIST")
-            break
-        else:
-            self.fail("smoke set has no missing-sdist package")
+        # All 71 L0 sdists are SHA-256-pinned in
+        # ``nix/stackage-914-snapshot.nix`` (71/71 pinned, 0 MISSING_SDIST
+        # in the live matrix), so no real smoke-set package reaches the
+        # missing-sdist gate anymore. Exercise the gate with a synthetic
+        # unpinned package that keeps the legacy ``missing-sdist``
+        # campaign label: it must stay honestly MISSING_SDIST (never
+        # PENDING, never an executed PASS/FAIL).
+        pkg = _pkg("Diff")
+        pkg = dict(
+            pkg,
+            name="missing-sdist-unpinned-probe",
+            version="0",
+            buildStatus="missing-sdist:pure:pure Haskell",
+        )
+        cell = matrix.run_cell(pkg, "stock", timeout=30.0)
+        self.assertEqual(cell["status"], "MISSING_SDIST")
+        self.assertEqual(cell["telemetry"]["samples"], [])
+        norm = render._normalize_cell(pkg, "stock", cell)
+        self.assertEqual(norm["status"], "MISSING_SDIST")
+        self.assertEqual(norm["samples"], [])
 
     def test_genuine_nonzero_build_still_fails(self):
         pkg = _pkg("Diff")
@@ -415,6 +438,18 @@ class NegativeTest(unittest.TestCase):
         # A genuinely executed non-zero build stays FAIL end-to-end
         # (never degraded to PENDING or BLOCKED).
         self.assertEqual(norm["status"], "FAIL")
+
+    def test_telemetry_chart_empty_samples_renders_honest_empty_state(self):
+        pkg = _pkg("Diff")
+        cell = _executed_cell("Diff", "stock")
+        cell["telemetry"]["samples"] = []
+        norm = render._normalize_cell(pkg, "stock", cell)
+        self.assertEqual(norm["samples"], [])
+        chart = render.render_telemetry_chart(norm)
+        # No samples: honest empty-state box, never a broken half-SVG.
+        self.assertNotIn("<svg", chart)
+        self.assertIn("No build telemetry recorded yet", chart)
+        self.assertNotIn("{_", chart)
 
     def test_package_blocker_status_preserved_by_renderer(self):
         # Lane 58 reserves BLOCKED for actual package-level blockers
@@ -474,6 +509,25 @@ class RegressionTest(unittest.TestCase):
         errors = checker.lint_html_js(html_text,
                                       label="stackage-dashboard.html")
         self.assertEqual(errors, [])
+
+    def test_telemetry_chart_gridlines_fully_interpolated(self):
+        # Missing f-string prefixes on the SVG y-axis gridline labels
+        # emitted literal ``{_esc(lab_l)}`` / ``{_esc(lab_r)}`` tokens
+        # into every executed cell's chart, which
+        # ``scripts/check_all_dashboards.py`` rejects as an
+        # uninterpolated template token. Executed charts must carry
+        # zero ``{_`` tokens.
+        pkg = _pkg("Diff")
+        norm = render._normalize_cell(
+            pkg, "stock", _executed_cell("Diff", "stock"))
+        chart = render.render_telemetry_chart(norm)
+        self.assertIn("<svg", chart)
+        self.assertNotIn("{_", chart)
+        self.assertNotIn("{_esc(", chart)
+        cells = {"Diff\0stock": _executed_cell("Diff", "stock"),
+                 "Diff\0ghc-ng-ncg": _executed_cell("Diff", "ghc-ng-ncg")}
+        _, _, _, html_text = _real_records(cells)
+        self.assertNotIn("{_", html_text)
 
 
 if __name__ == "__main__":

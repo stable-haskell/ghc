@@ -234,9 +234,11 @@ class LiveRegression(unittest.TestCase):
             doc, _code, _work, _rep = _run(
                 self, source=src, native=native, target=target)
             # Both legs agree byte-identically on the failing summary,
-            # so the classification is agreement; the counts must still
-            # carry the failure.
-            self.assertEqual(doc["classification"], "pass")
+            # so the counts carry the failure exactly; the
+            # classification is ``output-diff`` (never ``pass``) per
+            # the pass-integrity rule in
+            # ``run_stackage_w6_diff.run_suite``.
+            self.assertEqual(doc["classification"], "output-diff")
             self.assertEqual(
                 (doc["pass_count"], doc["fail_count"]), (4, 1))
 
