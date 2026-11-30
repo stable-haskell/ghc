@@ -475,6 +475,29 @@ DEFAULT_COMPILER_ALWAYS_FLAGS = (
     "-fprint-error-index-links=never -Werror=compat -dno-debug-output"
 )
 
+# Note [test.mk parity]
+# ~~~~~~~~~~~~~~~~~~~~~
+# ``stable-ghc-9.14``'s ``nix-ci.yml`` runs the standalone testsuite via
+# ``testsuite/mk/test.mk`` (``make -C testsuite/tests test``) with
+# ``TEST_HC``/``GHC_PKG``/``HP2PS_ABS``/``HPC``/``RUNGHC``/``TEST_CC`` from
+# the dist bindir, the ``TEST_HC_OPTS`` below (``test.mk`` lines 40-61),
+# and ``SKIP_PERF_TESTS=YES``.  ``--use-test-mk`` reproduces exactly that
+# recipe: the canonical flags (same multiset as
+# ``DEFAULT_COMPILER_ALWAYS_FLAGS``, in ``nix-ci.yml`` order),
+# ``--skip-perf-tests`` on, ``config.local=True`` (``test.mk`` defaults
+# ``LOCAL`` to in-tree runs), full ``--ghc-src`` validation (the tree
+# must carry ``utils/`` for ``extra_files`` such as
+# ``utils/check-exact/ExactPrint.hs``), and the ``TEST_CC`` /
+# ``SKIP_PERF_TESTS`` child-env exports.  Without the flag every
+# default is unchanged, so existing matrix lanes keep their behavior.
+TEST_MK_CANONICAL_FLAGS = (
+    "-dcore-lint -dstg-lint -dcmm-lint -no-user-package-db "
+    "-fno-dump-with-ways -fprint-error-index-links=never -rtsopts "
+    "-fno-warn-missed-specialisations -fshow-warning-groups "
+    "-fdiagnostics-color=never -fno-diagnostics-show-caret "
+    "-Werror=compat -dno-debug-output"
+)
+
 
 def _parse_info(text):
     """Parse ``ghc --info`` ``(key, value)`` pairs into a dict."""
@@ -1416,6 +1439,91 @@ def have_fast_bignum(ghc_pkg, libdir):
     return "GMP" in out
 
 
+def validate_ghc_src(ghc_src, *, require_utils=False, config_file=None):
+    """Fail closed unless ``ghc_src`` is a usable GHC source tree.
+
+    Always required: ``testsuite/driver/runtests.py`` (plus the
+    default driver config ``testsuite/config/ghc`` when no explicit
+    ``config_file`` is given; an explicit file is checked by the
+    caller instead).  With ``require_utils`` (``--use-test-mk``) the
+    tree must additionally carry ``testsuite/tests/`` and ``utils/``:
+    perf/ghc-api tests copy ``extra_files`` from outside
+    ``testsuite/`` (e.g. ``T23103`` copies
+    ``../../../../../utils/check-exact/ExactPrint.hs``), and a
+    testsuite-only checkout framework-fails every such test with
+    ``extra_file does not exist``.  Returns the ``Path`` unchanged.
+    """
+    src = Path(ghc_src)
+    driver = src / "testsuite" / "driver" / "runtests.py"
+    if not driver.is_file():
+        raise SystemExit("no upstream driver at %s" % driver)
+    if config_file is None:
+        config = src / "testsuite" / "config" / "ghc"
+        if not config.is_file():
+            raise SystemExit("no driver config file at %s (pass "
+                             "--config-file or set $CONFIG)" % config)
+    if require_utils:
+        tests = src / "testsuite" / "tests"
+        if not tests.is_dir():
+            raise SystemExit(
+                "no testsuite/tests at %s: --use-test-mk needs the "
+                "full GHC source tree" % tests)
+        if not (src / "utils").is_dir():
+            raise SystemExit(
+                "no utils/ at %s: --use-test-mk needs the full GHC "
+                "source tree (perf/ghc-api tests copy extra_files "
+                "such as utils/check-exact/ExactPrint.hs from outside "
+                "testsuite/; a testsuite-only checkout fails them "
+                "with 'extra_file does not exist')" % (src / "utils"))
+    return src
+
+
+def resolve_test_cc(explicit=None):
+    """C compiler for makefile recipes (``TEST_CC``), or ``""``.
+
+    Precedence is the explicit ``--test-cc`` flag, then ``$CC`` (the
+    ``nix-ci.yml`` ``${CC:-cc}`` spelling), then ``cc`` on ``PATH``.
+    ``""`` leaves ``TEST_CC`` unset for the child (recipes that need a
+    C compiler then fail loudly instead of running under a surprise
+    default).
+    """
+    if explicit:
+        return explicit
+    env_cc = os.environ.get("CC") or ""
+    if env_cc:
+        return env_cc
+    return shutil.which("cc") or ""
+
+
+def test_mk_env_bundle(*, test_hc, ghc_pkg, hp2ps, hpc, runghc, test_cc,
+                       always_flags, skip_perf_tests):
+    """The ``nix-ci.yml``/``test.mk`` child-env recipe as pairs.
+
+    ``TEST_HC``/``GHC_PKG``/``HP2PS_ABS``/``HPC``/``RUNGHC``/``TEST_CC``/
+    ``TEST_HC_OPTS`` mirror the ``make -C testsuite/tests test``
+    invocation (empty tools stay empty: the caller leaves them
+    unexported so recipes fail loudly instead of running under a
+    version-skewed substitute); ``SKIP_PERF_TESTS=YES`` is present
+    exactly when perf tests are skipped.  The same pairs feed
+    ``--dry-run`` output and the real child env, so the printed recipe
+    is the executed recipe (``TEST_HC_OPTS`` itself travels to driver
+    compilations via the ``-e ghc_compiler_always_flags=`` channel in
+    the argv below, exactly as ``test.mk`` translates it).
+    """
+    bundle = [
+        ("TEST_HC", test_hc),
+        ("GHC_PKG", ghc_pkg),
+        ("HP2PS_ABS", hp2ps or ""),
+        ("HPC", hpc or ""),
+        ("RUNGHC", runghc or ""),
+        ("TEST_CC", test_cc or ""),
+        ("TEST_HC_OPTS", always_flags),
+    ]
+    if skip_perf_tests:
+        bundle.append(("SKIP_PERF_TESTS", "YES"))
+    return bundle
+
+
 def build_argv(args, facts, tools):
     """Assemble the exact upstream driver argv; never touches Hadrian/Cabal."""
     ghc_src = Path(args.ghc_src)
@@ -1433,6 +1541,10 @@ def build_argv(args, facts, tools):
              "--threads", str(args.threads),
              "--junit", args.junit,
              "--summary-file", args.summary_file]
+    if getattr(args, "skip_perf_tests", False):
+        argv += ["--skip-perf-tests"]
+    if getattr(args, "metrics_file", None):
+        argv += ["--metrics-file", args.metrics_file]
     wrapper_cmd = (tools or {}).get("target_wrapper") or ""
     if wrapper_cmd:
         # See Note [Why both wrapper channels]: the flag is the
@@ -1591,6 +1703,24 @@ def parse_args(argv=None):
     parser.add_argument("--always-flags", default=None,
                         help="ghc_compiler_always_flags (default: test.mk "
                              "TEST_HC_OPTS + $EXTRA_HC_OPTS)")
+    parser.add_argument("--use-test-mk", action="store_true",
+                        help="reproduce the stable-ghc-9.14 nix-ci.yml "
+                             "standalone recipe (testsuite/mk/test.mk): "
+                             "canonical TEST_HC_OPTS order, "
+                             "--skip-perf-tests on, config.local=True, "
+                             "full --ghc-src validation incl. utils/, "
+                             "TEST_CC/SKIP_PERF_TESTS child env")
+    parser.add_argument("--skip-perf-tests", action="store_true",
+                        help="pass --skip-perf-tests to the driver (as "
+                             "SKIP_PERF_TESTS=YES does under test.mk; "
+                             "implied by --use-test-mk)")
+    parser.add_argument("--metrics-file", default=None,
+                        help="perf metrics CSV (default: unset; test.mk "
+                             "METRICS_FILE)")
+    parser.add_argument("--test-cc", default=None,
+                        help="C compiler for makefile recipes "
+                             "(default: $CC or cc on PATH; nix-ci "
+                             "TEST_CC=${CC:-cc})")
     parser.add_argument("--local", action="store_true",
                         help="run tests in-tree (-e config.local=True); "
                              "default runs each test in /tmp")
@@ -1975,9 +2105,9 @@ def main(argv=None) -> int:
         raise SystemExit("no compiler: pass --hc or set $TEST_HC")
     if not args.ghc_src:
         raise SystemExit("no GHC source tree: pass --ghc-src or set $GHC_SRC")
-    driver = Path(args.ghc_src) / "testsuite" / "driver" / "runtests.py"
-    if not driver.is_file():
-        raise SystemExit("no upstream driver at %s" % driver)
+    validate_ghc_src(args.ghc_src,
+                     require_utils=getattr(args, "use_test_mk", False),
+                     config_file=args.config_file)
     if args.config_file is None:
         args.config_file = str(Path(args.ghc_src) / "testsuite" / "config"
                                / "ghc")
@@ -1986,10 +2116,20 @@ def main(argv=None) -> int:
                          "or set $CONFIG)" % args.config_file)
     if args.threads is not None and args.threads < 1:
         raise SystemExit("--threads must be >= 1")
+    if getattr(args, "use_test_mk", False):
+        # See Note [test.mk parity]: in-tree runs, no perf tests.
+        args.local = True
+        args.skip_perf_tests = True
+    elif (not getattr(args, "skip_perf_tests", False)
+            and os.environ.get("SKIP_PERF_TESTS", "").strip().upper()
+            in ("YES", "1", "TRUE")):
+        args.skip_perf_tests = True
     if args.always_flags is None:
         extra = os.environ.get("EXTRA_HC_OPTS", "")
-        args.always_flags = (DEFAULT_COMPILER_ALWAYS_FLAGS
-                             + (" " + extra if extra else ""))
+        base = (TEST_MK_CANONICAL_FLAGS
+                if getattr(args, "use_test_mk", False)
+                else DEFAULT_COMPILER_ALWAYS_FLAGS)
+        args.always_flags = base + (" " + extra if extra else "")
     staged = stage_writable_top(args.ghc_src, args.top)
     if staged is not None:
         src_top = args.top or str(Path(args.ghc_src) / "testsuite")
@@ -2071,8 +2211,21 @@ def main(argv=None) -> int:
         print("run_upstream_runtests: closing settings-baked unlit gap "
               "with %s" % unlit_flag)
         args.always_flags = (args.always_flags + " " + unlit_flag).strip()
+    # Upstream boilerplate.mk derives RUNGHC from TEST_HC's bindir when
+    # the env is empty; resolve the recipe companions before the
+    # dry-run exit so --dry-run prints the executed recipe env (see
+    # Note [test.mk parity]).
+    runghc = resolve_runghc(args.hc, ghc_pkg, args.runghc)
+    test_cc = resolve_test_cc(getattr(args, "test_cc", None))
+    bundle = test_mk_env_bundle(
+        test_hc=test_hc, ghc_pkg=ghc_pkg, hp2ps=tools["hp2ps"],
+        hpc=tools["hpc"], runghc=runghc, test_cc=test_cc,
+        always_flags=args.always_flags,
+        skip_perf_tests=getattr(args, "skip_perf_tests", False))
     argv = build_argv(args, facts, tools)
     if args.dry_run:
+        for key, value in bundle:
+            print("%s=%s" % (key, shlex.quote(value)))
         print(" ".join(argv))
         return 0
     env = dict(os.environ)
@@ -2095,13 +2248,18 @@ def main(argv=None) -> int:
     hsc2hs = resolve_hsc2hs(args.hc, ghc_pkg, args.hsc2hs)
     if hsc2hs:
         env["HSC2HS"] = hsc2hs
-    # Upstream boilerplate.mk derives RUNGHC from TEST_HC's bindir when
-    # the env is empty; export the resolved companion so makefile
-    # recipes (runghc/, T17171a/b) find a same-toolchain interpreter
+    # Export the resolved recipe companions so makefile recipes find
+    # a same-toolchain interpreter (runghc/, T17171a/b) and C compiler
     # instead of failing on the oracle's missing ``bin/runghc``.
-    runghc = resolve_runghc(args.hc, ghc_pkg, args.runghc)
+    # ``TEST_HC_OPTS`` itself is deliberately NOT exported: it travels
+    # via the ``-e ghc_compiler_always_flags=`` driver channel
+    # (``test.mk`` translates its own ``TEST_HC_OPTS`` the same way).
     if runghc:
         env["RUNGHC"] = runghc
+    if test_cc:
+        env["TEST_CC"] = test_cc
+    if getattr(args, "skip_perf_tests", False):
+        env["SKIP_PERF_TESTS"] = "YES"
     unlit = tools["unlit"]
     # Makefile-test plumbing: upstream boilerplate.mk hard-requires
     # GHC_PKG/HSC2HS/HP2PS_ABS/HPC to exist (only HADDOCK is optional)
