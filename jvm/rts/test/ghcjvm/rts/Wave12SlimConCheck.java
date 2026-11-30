@@ -337,10 +337,26 @@ public final class Wave12SlimConCheck {
     live.markGuestStatic();
     live.setCompactOwner(liveRegion);
     // Settle leftovers from earlier legs (their frames are gone), then baseline.
-    for (int round = 0; round < 3; round++) {
+    // HotSpot's ReferenceHandler enqueues cleared WeakReferences asynchronously
+    // AFTER System.gc() returns, so a zero-sleep loop can sample the baseline
+    // while a dead entry (e.g. sideTablePin's marked `a`) is still queued:
+    // baseline reads high, the 20k growth loop expunges it mid-loop, and all
+    // three expiry legs fail together. Poll with GC + sleep until the write-
+    // side expunge has drained the queues (bounded; a real leak still fails
+    // the `== 1` pin below). Re-touching `live` on every round both keeps it
+    // present and triggers expungeStatics/expungeOwners.
+    for (int round = 0; round < 20; round++) {
       System.gc();
+      try {
+        Thread.sleep(50);
+      } catch (InterruptedException ignored) {
+        Thread.currentThread().interrupt();
+      }
       live.markGuestStatic();
       live.setCompactOwner(liveRegion);
+      if (staticMap.size() == 1 && ownerMap.size() == 1) {
+        break;
+      }
     }
     int staticBase = staticMap.size();
     int ownerBase = ownerMap.size();
@@ -363,10 +379,10 @@ public final class Wave12SlimConCheck {
     holders.clear();
     regionHolders.clear();
     boolean settled = false;
-    for (int round = 0; round < 10 && !settled; round++) {
+    for (int round = 0; round < 20 && !settled; round++) {
       System.gc();
       try {
-        Thread.sleep(25);
+        Thread.sleep(50);
       } catch (InterruptedException ignored) {
         Thread.currentThread().interrupt();
       }
