@@ -1253,8 +1253,9 @@ public final class Admission {
               }
             }
           }
-          if (words > Abi.REGISTER_CAPACITY || refs > Abi.REGISTER_CAPACITY) {
-            c.refuse("more arguments than registers (" + Abi.REGISTER_CAPACITY + " per lane)");
+          if (words > Abi.ADMITTED_LANE_CAPACITY || refs > Abi.ADMITTED_LANE_CAPACITY) {
+            // See Note [Frozen admitted-lane capacity] in Abi.
+            c.refuse("more arguments than registers (" + Abi.ADMITTED_LANE_CAPACITY + " per lane)");
           }
           c.resultCapacity(cl.typeReps());
           c.known = LocalFunctions.of(cl.body());
@@ -2557,8 +2558,9 @@ public final class Admission {
           words++;
         }
       }
-      if (words > Abi.REGISTER_CAPACITY || refs > Abi.REGISTER_CAPACITY) {
-        refuse("more results than registers (" + Abi.REGISTER_CAPACITY + " per lane)");
+      if (words > Abi.ADMITTED_LANE_CAPACITY || refs > Abi.ADMITTED_LANE_CAPACITY) {
+        // See Note [Frozen admitted-lane capacity] in Abi.
+        refuse("more results than registers (" + Abi.ADMITTED_LANE_CAPACITY + " per lane)");
       }
     }
 

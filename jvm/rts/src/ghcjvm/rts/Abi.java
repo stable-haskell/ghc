@@ -80,9 +80,34 @@ public final class Abi {
    * Registers per lane. A call that needs more is refused by the compiler.
    * 256-bank target profile (tier-1 sizing: unblocks the remaining
    * register-pressure refusals with zero calling-convention change; every
-   * use is symbolic off this constant).
+   * physical use is symbolic off this constant).
    */
   public static final int REGISTER_CAPACITY = 256;
+
+  /**
+   * Note [Frozen admitted-lane capacity]
+   * ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+   * The physical register file is {@link #REGISTER_CAPACITY} (256, tier-1),
+   * but the admitted JSTG lane ABI stays frozen at 64 registers per lane. The
+   * October 2026 intake checks pin the 64 bound byte-for-byte
+   * ({@code DeadEndTailCallCheck} 64+64 admits / 65 refuses for both
+   * arguments and results, {@code FmaRegMaterializeCheck} 65-combined
+   * RETURN routing and 65-result refusal, {@code VecStructAbiProbeCheck}
+   * 65-param/65-result entry refusal): widening {@link #REGISTER_CAPACITY}
+   * silently widened every symbolic compiler gate with it, so 65-wide
+   * result banks linked instead of refusing and 65-combined continuations
+   * took the JOIN path instead of the explicit RETURN prologue (which also
+   * made the small-stack {@code stack limit exceeded} fault unreachable).
+   * The gates below therefore use this frozen constant, never the physical
+   * one: {@code Admission} top-level argument and result gates, and the
+   * {@code Codegen} continuation capacity gate plus the materialize
+   * result-alone / result+capture combined threshold. Gates without a
+   * frozen-64 oracle (the control0#/annotate families, local-function and
+   * function-value mirrors, optimizer mirrors, multi-join shaping, and the
+   * physical register write bounds) stay symbolic off
+   * {@link #REGISTER_CAPACITY} deliberately.
+   */
+  public static final int ADMITTED_LANE_CAPACITY = 64;
 
   /** Backedge polls between two yields. */
   public static final long DEFAULT_FUEL = 1L << 16;

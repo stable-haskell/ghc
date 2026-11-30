@@ -25421,8 +25421,9 @@ final class Codegen {
     int[] freeLanes = laneCountsOfReps(freeReps);
     int[] lanes = laneCountsOfReps(paramReps);
     capacity(resultLanes, "continuation of " + inner.binder().id());
-    if (resultLanes[0] + freeLanes[0] > Abi.REGISTER_CAPACITY
-        || resultLanes[1] + freeLanes[1] > Abi.REGISTER_CAPACITY) {
+    // See Note [Frozen admitted-lane capacity] in Abi.
+    if (resultLanes[0] + freeLanes[0] > Abi.ADMITTED_LANE_CAPACITY
+        || resultLanes[1] + freeLanes[1] > Abi.ADMITTED_LANE_CAPACITY) {
       pushReturnFrameIfNeeded(s, m);
       return new Tail();
     }
@@ -25635,8 +25636,9 @@ final class Codegen {
    * the enclosing top-level binding is refused (F4, freeze N08).
    */
   private void capacity(int[] lanes, String what) throws Failure {
-    if (lanes[0] > Abi.REGISTER_CAPACITY || lanes[1] > Abi.REGISTER_CAPACITY) {
-      throw new Failure(what + " needs more than " + Abi.REGISTER_CAPACITY
+    // See Note [Frozen admitted-lane capacity] in Abi.
+    if (lanes[0] > Abi.ADMITTED_LANE_CAPACITY || lanes[1] > Abi.ADMITTED_LANE_CAPACITY) {
+      throw new Failure(what + " needs more than " + Abi.ADMITTED_LANE_CAPACITY
           + " registers per lane for its arguments and free variables", owner);
     }
   }

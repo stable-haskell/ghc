@@ -175,8 +175,10 @@ public final class VecStructAbiProbeCheck {
     check("mixed65w64v-result-entry-refused",
         resCap.equals(admitWide("unpackInt8X64#", List.of(Rep.INT), mixed65w)));
 
-    // The frozen constant behind the refusal text.
-    check("register-capacity-64", Abi.REGISTER_CAPACITY == 64);
+    // The frozen constant behind the refusal text (see Note [Frozen
+    // admitted-lane capacity] in Abi: the physical file is 256, the
+    // admitted lane ABI stays 64).
+    check("register-capacity-64", Abi.ADMITTED_LANE_CAPACITY == 64);
 
     System.out.println("vecstruct-abi-probes " + probes);
   }
