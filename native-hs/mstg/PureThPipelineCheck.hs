@@ -333,12 +333,13 @@ sPoison ref fixtures = do
   oldPath <- lookupEnv "PATH"
   setEnv "PATH" dir
   duringPath <- lookupEnv "PATH"
-  outcome <- try (evaluate (forceExpansion fixtures)) :: IO (Either SomeException ([ThHookModule], ThHookState))
+  outcome <- try (evaluate (forceExpansion fixtures)) :: IO (Either SomeException (Either String ([ThHookModule], ThHookState)))
   setEnv "PATH" (maybe "/nonexistent-poison" id oldPath)
   checkEq ref "PATH was poisoned during run" (Just dir) duringPath
   case outcome of
     Left ex -> check ref ("poisoned run succeeds (" ++ show ex ++ ")") False
-    Right (ms, _) -> do
+    Right (Left herr) -> check ref ("poisoned run succeeds (" ++ herr ++ ")") False
+    Right (Right (ms, _)) -> do
       check ref "poisoned run succeeds" True
       checkEq ref "poisoned values"
         [43, 42, 42, 21, 42, 43, 3]
@@ -348,13 +349,17 @@ sPoison ref fixtures = do
   markerGone <- doesFileExist marker
   check ref "marker file still present for inspection" markerGone
   where
+    -- Total hook-error channel (INV-QUAL-004): hook failures are
+    -- returned as 'Left' instead of raised with partial 'error', so
+    -- the poisoned-PATH run reports them as ordinary assertion
+    -- failures.
     forceExpansion fs =
       let (r, st) = runThHookOnSources defaultThPolicy emptyThHookState fs
       in case r of
-        Left err -> error (renderThHookError err)
+        Left err -> Left (renderThHookError err)
         Right ms ->
           let vals = [esValue ev | m <- ms, ev <- thmSplices m]
-          in sum vals `seq` thsEvals st `seq` (ms, st)
+          in sum vals `seq` thsEvals st `seq` Right (ms, st)
 
 -- ---------------------------------------------------------------------------
 -- Cache: second-run hits, unrelated-edit preservation, semantic-change

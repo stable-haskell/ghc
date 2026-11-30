@@ -586,9 +586,13 @@ sReify ref = do
   checkEq ref "newName deterministic" a1 a2
   check ref "newName seed sensitive" (a1 /= b1)
   check ref "newName counter sensitive" (a1 /= c1)
-  -- 100 counters are pairwise distinct (no global counter drift)
+  -- 100 counters are pairwise distinct (no global counter drift).
+  -- The adjacency walk is total: @zip@ truncates to the shorter list,
+  -- so no partial indexing is needed (INV-QUAL-004).
   let names = [newName 7 "v" i | i <- [1 .. 100]]
-  mapM_ (\i -> check ref ("newName distinct " ++ show i) (names !! (i - 1) /= names !! i)) [1 .. 99]
+      adjacent = zip names (drop 1 names)
+  mapM_ (\(i, (a, b)) -> check ref ("newName distinct " ++ show i) (a /= b))
+    (zip [(1 :: Int) ..] adjacent)
   checkEq ref "newName count" 100 (length names)
   where
     isInfixOf needle hay = any (needle `isPrefixOf`) (tails hay)

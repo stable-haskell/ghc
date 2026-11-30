@@ -444,10 +444,33 @@ scanName ctx n =
 
 -- | Raw text scan (quote bodies, pragmas): substring match over the
 -- exact author-written source, with sandboxed dependency
--- registrations blanked first ('stripSandboxedDeps').
+-- registrations blanked first ('stripSandboxedDeps'), plus a
+-- whitespace-normalised pass so @foreign import@ split across blanks
+-- or lines still fails closed ('scanForeignSpelling').
 scanRaw :: Ctx -> String -> [ImpurityDiagnosis]
 scanRaw ctx raw =
-  concatMap (scanSubstring ctx (stripSandboxedDeps raw)) bannedSubstrings
+  let clean = stripSandboxedDeps raw
+  in concatMap (scanSubstring ctx clean) bannedSubstrings
+       ++ scanForeignSpelling ctx clean
+
+-- | Refuse @foreign import@/@foreign export@ under any blank
+-- separation inside raw text: the normalised single-blank spelling is
+-- matched, so multi-blank and cross-line spellings fail closed exactly
+-- like the single-blank form the structured 'ForeignD' scan catches.
+-- This owns the two @foreign@ spellings (they are deliberately absent
+-- from 'bannedSubstrings' so one occurrence yields one diagnostic).
+scanForeignSpelling :: Ctx -> String -> [ImpurityDiagnosis]
+scanForeignSpelling ctx clean =
+  [ refuse ctx cat sym remedy
+  | (cat, sym, remedy) <- foreignSpellings
+  , sym `isInfixOf` normalizeBlanks clean
+  ]
+  where
+    foreignSpellings =
+      [ (CatForeignImport, "foreign import", "foreign imports are host effects; express the computation in pure Haskell")
+      , (CatForeignImport, "foreign export", "foreign exports are host effects; express the computation in pure Haskell")
+      ]
+    normalizeBlanks = unwords . words
 
 -- | Scan one raw substring hit.
 scanSubstring :: Ctx -> String -> (ImpurityCategory, String, String) -> [ImpurityDiagnosis]
@@ -554,26 +577,57 @@ bannedNames =
 
 -- | Banned raw-text substrings: @(category, substring, remediation)@.
 -- These catch what name resolution cannot: string-embedded primop
--- invocations, @iserv@ RPC markers, and @foreign import@ spellings in
--- raw quote bodies and pragmas.
+-- invocations, @iserv@ RPC markers, and impure operation spellings in
+-- raw quote bodies and pragmas. The table mirrors 'bannedNames' so
+-- every statically refused symbol is also refused inside quotes; the
+-- two @foreign@ spellings live in 'scanForeignSpelling' instead, which
+-- additionally matches them across arbitrary blank separation.
 bannedSubstrings :: [(ImpurityCategory, String, String)]
 bannedSubstrings =
   [ (CatRunIO, "runIO", "runIO executes arbitrary IO at compile time; express the splice as a pure expression")
   , (CatRunIO, "qRunIO", "qRunIO executes arbitrary IO at compile time; express the splice as a pure expression")
+  , (CatRunIO, "runQ", "runQ escapes the quotation context; keep splices inside a single quotation")
   , (CatRunIO, "qAddModFinalizer", "module finalizers schedule arbitrary Q after typechecking; inline the declarations instead")
   , (CatFileIO, "qAddDependentFile", "file dependencies require filesystem access; inline the content instead")
   , (CatFileIO, "qAddTempFile", "temporary files require filesystem access; compute the content purely")
   , (CatFileIO, "qAddForeignFilePath", "foreign file paths require filesystem access; link the object outside the splice")
   , (CatFileIO, "qAddCorePlugin", "compiler plugins are host toolchain effects; disable plugin loading in splices")
   , (CatFileIO, "readFile", "file reads are IO; inline the content instead")
+  , (CatFileIO, "writeFile", "file writes are IO; return the content as a quotation")
+  , (CatFileIO, "appendFile", "file writes are IO; return the content as a quotation")
+  , (CatFileIO, "withFile", "file handles are IO; inline the content instead")
+  , (CatFileIO, "openFile", "file handles are IO; inline the content instead")
+  , (CatFileIO, "hGetContents", "file reads are IO; inline the content instead")
+  , (CatFileIO, "hPutStr", "file writes are IO; return the content as a quotation")
+  , (CatFileIO, "doesFileExist", "filesystem probes are IO; fix the answer at the splice site")
+  , (CatFileIO, "getFileSize", "filesystem probes are IO; fix the answer at the splice site")
   , (CatFileIO, "getDirectoryContents", "directory reads are IO; enumerate inputs outside the splice")
+  , (CatDirIO, "createDirectory", "directory writes are IO; create outputs outside the splice")
+  , (CatDirIO, "doesDirectoryExist", "filesystem probes are IO; fix the answer at the splice site")
+  , (CatDirIO, "listDirectory", "directory reads are IO; enumerate inputs outside the splice")
+  , (CatDirIO, "getCurrentDirectory", "working-directory probes are IO; pass paths in explicitly")
+  , (CatDirIO, "setCurrentDirectory", "working-directory effects are IO; pass paths in explicitly")
   , (CatEnvIO, "getEnv", "environment probes are IO; pass configuration in explicitly")
+  , (CatEnvIO, "lookupEnv", "environment probes are IO; pass configuration in explicitly")
+  , (CatEnvIO, "getEnvironment", "environment probes are IO; pass configuration in explicitly")
+  , (CatEnvIO, "setEnv", "environment effects are IO; configure the build outside the splice")
   , (CatClockIO, "getCurrentTime", "clock reads are nondeterministic; fix timestamps outside the splice")
+  , (CatClockIO, "getPOSIXTime", "clock reads are nondeterministic; fix timestamps outside the splice")
+  , (CatClockIO, "getCPUTime", "clock reads are nondeterministic; fix timestamps outside the splice")
   , (CatNetworkIO, "socket", "network access is forbidden in splices; fetch inputs before expansion")
+  , (CatNetworkIO, "connect", "network access is forbidden in splices; fetch inputs before expansion")
+  , (CatNetworkIO, "getAddrInfo", "DNS lookups are IO; resolve hosts outside the splice")
+  , (CatNetworkIO, "simpleHttp", "network access is forbidden in splices; fetch inputs before expansion")
   , (CatProcessIO, "readProcess", "subprocesses are forbidden in splices; compute the value purely")
+  , (CatProcessIO, "callProcess", "subprocesses are forbidden in splices; compute the value purely")
+  , (CatProcessIO, "readCreateProcess", "subprocesses are forbidden in splices; compute the value purely")
   , (CatProcessIO, "createProcess", "subprocesses are forbidden in splices; compute the value purely")
+  , (CatProcessIO, "getProcessID", "process probes are IO; fix the answer at the splice site")
   , (CatForeignPtr, "Foreign.Ptr", "raw pointers cannot cross the hermetic boundary; use pure values")
+  , (CatForeignPtr, "Foreign.ForeignPtr", "finalizers run IO; use pure values")
+  , (CatForeignPtr, "Foreign.StablePtr", "stable pointers pin host objects; use pure values")
   , (CatForeignPtr, "StaticPtr", "static pointers need linker-backed code addresses; use pure values")
+  , (CatForeignPtr, "Ptr", "raw pointers cannot cross the hermetic boundary; use pure values")
   , (CatForeignPtr, "FunPtr", "function pointers are native code addresses; use pure values")
   , (CatForeignPtr, "Addr#", "raw addresses are target-specific; use pure values")
   , (CatStorable, "Storable", "Storable describes host memory layout; use platform-independent encodings")
@@ -581,16 +635,23 @@ bannedSubstrings =
   , (CatStorable, "alignment", "host layout queries are target-specific; use fixed 64-bit abstract semantics")
   , (CatStorable, "peek", "memory reads are IO and layout-dependent; use pure values")
   , (CatStorable, "poke", "memory writes are IO and layout-dependent; use pure values")
+  , (CatStorable, "peekByteOff", "memory reads are IO and layout-dependent; use pure values")
+  , (CatStorable, "pokeByteOff", "memory writes are IO and layout-dependent; use pure values")
   , (CatWordSizeProbe, "bitSize", "host word-size probes are target-specific; use fixed 64-bit abstract semantics")
+  , (CatWordSizeProbe, "bitSizeMaybe", "host word-size probes are target-specific; use fixed 64-bit abstract semantics")
   , (CatWordSizeProbe, "finiteBitSize", "host word-size probes are target-specific; use fixed 64-bit abstract semantics")
+  , (CatWordSizeProbe, "wordSizeAsInt", "host word-size probes are target-specific; use fixed 64-bit abstract semantics")
+  , (CatWordSizeProbe, "intSizeInBits", "host word-size probes are target-specific; use fixed 64-bit abstract semantics")
   , (CatEndiannessProbe, "getSystemEndianness", "endianness probes are target-specific; PureTH uses fixed little-endian abstract semantics")
+  , (CatEndiannessProbe, "targetByteOrder", "endianness probes are target-specific; PureTH uses fixed little-endian abstract semantics")
   , (CatSystemInfo, "System.Info", "host toolchain probes are target-specific; write platform-independent splices")
   , (CatSystemInfo, "compilerVersion", "toolchain probes are target-specific; pin versions outside the splice")
-  , (CatForeignImport, "foreign import", "foreign imports are host effects; express the computation in pure Haskell")
-  , (CatForeignImport, "foreign export", "foreign exports are host effects; express the computation in pure Haskell")
   , (CatIservRpc, "iserv", "external interpreter round-trips are forbidden; evaluation stays inside BCOv2")
   , (CatIservRpc, "dlopen", "dynamic loading is a host effect; link libraries outside the splice")
+  , (CatIservRpc, "dlsym", "dynamic loading is a host effect; link libraries outside the splice")
   , (CatUnsafePerform, "unsafePerformIO", "unsafe IO escapes the hermetic boundary; express the splice purely")
+  , (CatUnsafePerform, "unsafeDupablePerformIO", "unsafe IO escapes the hermetic boundary; express the splice purely")
+  , (CatUnsafePerform, "unsafeInterleaveIO", "lazy IO escapes the hermetic boundary; express the splice purely")
   ]
 
 -- | Scan one dynamic service name (primop, import, or foreign service)
