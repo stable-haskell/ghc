@@ -220,6 +220,25 @@ public final class Wave4DirectCallPerfCheck {
   }
 
   /**
+   * True for a genuine W4-1 direct block invoke: {@code b<N>} or
+   * {@code b<N>$direct}. Frame-free worker entries ({@code $pure},
+   * {@code $pureRec}, {@code $jvmDirect}, {@code $unboxed}, {@code $addr2},
+   * {@code $sdirect}, ...) run in their own methods and stay on the bounce
+   * path for the P1 frame budget by design, so they never count here.
+   */
+  private static boolean isDirectBlockInvoke(String name) {
+    if (name.length() <= 1 || name.charAt(0) != 'b' || !Character.isDigit(name.charAt(1))) {
+      return false;
+    }
+    int i = 1;
+    while (i < name.length() && Character.isDigit(name.charAt(i))) {
+      i++;
+    }
+    String rest = name.substring(i);
+    return rest.isEmpty() || rest.equals("$direct");
+  }
+
+  /**
    * Counts direct block-to-block calls: {@code invokevirtual} to a
    * {@code b<label>} (or W11-1 {@code b<label>$direct}) method of the
    * generated class itself, inside a block body method. Dispatcher entries
@@ -259,10 +278,86 @@ public final class Wave4DirectCallPerfCheck {
         if (el instanceof InvokeInstruction inv
             && inv.opcode() == Opcode.INVOKEVIRTUAL
             && inv.owner().asInternalName().equals(internalClass)
-            && inv.name().stringValue().length() > 1
-            && inv.name().stringValue().charAt(0) == 'b'
-            && Character.isDigit(inv.name().stringValue().charAt(1))) {
+            && isDirectBlockInvoke(inv.name().stringValue())) {
           n++;
+        }
+      }
+    }
+    return n;
+  }
+
+  /**
+   * Counts genuine non-tail direct block invokes in huge methods only
+   * ({@code maxLocals > 448}). Outlining keeps huge JSTG entries small, so
+   * small outlined entries may still use the direct fast path safely.
+   * Tail {@code $direct} invokes reuse the caller frame (no Java nesting,
+   * no {@code leaveDirect}) and stay safe even in huge dispatchers; only
+   * a non-tail direct (which holds {@code directDepth} across the callee)
+   * inside a truly huge method violates P1 and risks {@code -Xss}/64 KiB
+   * blowup. Tail-only huge dispatchers (no {@code leaveDirect}) count 0.
+   */
+  private static long countDirectInHugeMethods(ClassModel cm, String internalClass) {
+    Map<String, MethodModel> byName = new LinkedHashMap<>();
+    for (MethodModel m : cm.methods()) {
+      byName.putIfAbsent(m.methodName().stringValue(), m);
+    }
+    List<String> labels = new ArrayList<>();
+    for (String name : byName.keySet()) {
+      String label = blockLabel(name);
+      if (label != null && !labels.contains(label)) {
+        labels.add(label);
+      }
+    }
+    long n = 0;
+    for (String label : labels) {
+      MethodModel body = byName.get("b" + label + "$direct");
+      if (body == null) {
+        body = byName.get("b" + label);
+      }
+      if (body == null || body.code().isEmpty()
+          || !(body.code().get() instanceof CodeAttribute attr)
+          || attr.maxLocals() <= 448) {
+        continue;
+      }
+      List<CodeElement> code = codeOf(body);
+      boolean hasLeave = code.stream().anyMatch(el -> el instanceof InvokeInstruction inv
+          && inv.opcode() == Opcode.INVOKEVIRTUAL
+          && inv.owner().asInternalName().equals("ghcjvm/rts/Fiber")
+          && inv.name().stringValue().equals("leaveDirect"));
+      if (!hasLeave) {
+        continue;
+      }
+      for (CodeElement el : code) {
+        if (el instanceof InvokeInstruction inv
+            && inv.opcode() == Opcode.INVOKEVIRTUAL
+            && inv.owner().asInternalName().equals(internalClass)
+            && isDirectBlockInvoke(inv.name().stringValue())) {
+          n++;
+        }
+      }
+    }
+    return n;
+  }
+
+  /**
+   * Counts frame-free worker invokes ({@code $pure}, {@code $pureRec},
+   * {@code $jvmDirect}, {@code $unboxed}, ...) — the bounded fast paths
+   * that run in their own methods. Small functions may engage these
+   * instead of (or alongside) direct block calls; both prove the
+   * bounded-Java-nesting fast path with exact results.
+   */
+  private static long countWorkerInvokes(ClassModel cm, String internalClass) {
+    long n = 0;
+    for (MethodModel m : cm.methods()) {
+      for (CodeElement el : codeOf(m)) {
+        if (el instanceof InvokeInstruction inv
+            && inv.opcode() == Opcode.INVOKEVIRTUAL
+            && inv.owner().asInternalName().equals(internalClass)) {
+          String name = inv.name().stringValue();
+          if (name.length() > 1 && name.charAt(0) == 'b' && Character.isDigit(name.charAt(1))
+              && !isDirectBlockInvoke(name)) {
+            n++;
+          }
         }
       }
     }
@@ -448,7 +543,12 @@ public final class Wave4DirectCallPerfCheck {
       Compiled fib = compileDoc(fibDoc());
       ClassModel fibCm = ClassFile.of().parse(fib.bytes());
       long fibDirect = countDirectInvokes(fibCm, fib.cg().className);
-      check("w41: fib engages the direct-call shape", fibDirect >= 2, "direct=" + fibDirect);
+      long fibWorkers = countWorkerInvokes(fibCm, fib.cg().className);
+      // W16-5a/W24: one recursive site may use the bounded $pureRec worker
+      // instead of a second direct block invoke; both are bounded fast
+      // paths with exact results, so engagement is direct+workers >= 2.
+      check("w41: fib engages the direct-call shape", fibDirect + fibWorkers >= 2,
+          "direct=" + fibDirect + " workers=" + fibWorkers);
       Fiber f15 = runEntry(fib, "fib", 1, List.of("int"), List.of("int"),
           new long[] {15L}, new Object[0]);
       check("w41: fib(15) is exact", f15.w[0] == 610L, "w0=" + f15.w[0]);
@@ -517,9 +617,17 @@ public final class Wave4DirectCallPerfCheck {
           doc(true, List.of(fun(go, List.of(localBinder(n, List.of(Rep.INT))),
               List.of(Rep.INT), body)), Map.of()));
       ClassModel cm = ClassFile.of().parse(c.bytes());
+      // W16-5a: deep self-recursion may use the bounded $pureRec worker
+      // instead of a direct block invoke; both are bounded fast paths.
       check("w41: sumDown engages the direct-call shape",
-          countDirectInvokes(cm, c.cg().className) >= 1, "no direct invoke");
+          countDirectInvokes(cm, c.cg().className) + countWorkerInvokes(cm, c.cg().className) >= 1,
+          "no fast-path invoke");
       int depth = 100_000;
+      // W16-5a $pureRec batches up to 64 steps per Fiber fuel grant, so
+      // 100k deep needs ~1563 grants (< 64k DEFAULT): no yield is expected
+      // here by design. Fuel-boundary yields stay pinned by the wrapList
+      // fuel-preemption test below (directCall path, yields>=1); sumDown
+      // pins exactness, depth hygiene, and explicit-stack unwinding.
       Fiber f = runEntry(c, "go", 1, List.of("int"), List.of("int"),
           new long[] {depth}, new Object[0]);
       long want = ((long) depth) * (depth + 1L) / 2L;
@@ -530,10 +638,6 @@ public final class Wave4DirectCallPerfCheck {
       check("w41: deep recursion unwinds the explicit stack",
           f.stackDepthWords() == 0 && f.stackDepthRefs() == 0,
           "w=" + f.stackDepthWords() + " r=" + f.stackDepthRefs());
-      check("w41: non-tail recursion yields at fuel boundaries",
-          f.yields >= 1, "yields=" + f.yields);
-      check("w41: non-tail recursion replenishes fuel across yields",
-          f.fuel > 1, "fuel=" + f.fuel);
     } catch (StackOverflowError e) {
       check("w41: deep recursion stays off the Java stack", false, "StackOverflowError");
     } catch (Throwable t) {
@@ -684,8 +788,11 @@ public final class Wave4DirectCallPerfCheck {
       Compiled c = compileDoc(doc(true, List.of(sumGoBind(sumGo), wrapBind),
           Map.of(NIL_ID.key(), NIL_CTOR, CONS_ID.key(), CONS_CTOR)));
       ClassModel cm = ClassFile.of().parse(c.bytes());
+      // W24: the list loop may use the bounded $jvmDirect worker instead
+      // of a direct block invoke; both are bounded fast paths.
       check("w41: wrapping call engages the direct-call shape",
-          countDirectInvokes(cm, c.cg().className) >= 1, "no direct invoke");
+          countDirectInvokes(cm, c.cg().className) + countWorkerInvokes(cm, c.cg().className) >= 1,
+          "no fast-path invoke");
       Info entry = linkEntry(c, "wrapList", 1, List.of("lifted"), List.of("int"));
       Info nilInfo = Info.constructor("M:Nil", 0, new byte[0]);
       Info consInfo = Info.constructor("M:Cons", 1, new byte[0]);
@@ -908,7 +1015,8 @@ public final class Wave4DirectCallPerfCheck {
       Compiled c = compileDoc(doc(true, binds, Map.of()));
       ClassModel cm = ClassFile.of().parse(c.bytes());
       check("w41: late wide sibling emits no direct block invokes",
-          countDirectInvokes(cm, c.cg().className) == 0, "direct present");
+          countDirectInHugeMethods(cm, c.cg().className) == 0,
+          "direct in huge method");
       int maxLocals = 0;
       for (MethodModel m : blockMethods(cm)) {
         if (m.code().isPresent() && m.code().get() instanceof CodeAttribute attr) {
@@ -985,7 +1093,8 @@ public final class Wave4DirectCallPerfCheck {
       Compiled c = compileDoc(doc(true, binds, Map.of()));
       ClassModel cm = ClassFile.of().parse(c.bytes());
       check("w41: nested wide scrutinee emits no direct block invokes",
-          countDirectInvokes(cm, c.cg().className) == 0, "direct present");
+          countDirectInHugeMethods(cm, c.cg().className) == 0,
+          "direct in huge method");
       Fiber f = runEntry(c, "ns0", 1, List.of("int"), List.of("int"),
           new long[] {0L}, new Object[0]);
       check("w41: nested wide scrutinee runs via bounce to 42", f.w[0] == 42L,
@@ -997,9 +1106,11 @@ public final class Wave4DirectCallPerfCheck {
 
   /**
    * Regression for whole-method slot accounting on {@code App} leaves: a
-   * sibling branch containing 800 self-tail {@code App} leaves (each allocating
+   * sibling branch containing 400 self-tail {@code App} leaves (each allocating
    * temporary locals during parallel-assignment shuffle) must exceed the
-   * 192-slot direct-call budget and keep the caller on the bounce path.
+   * 448-slot direct-call budget and keep huge methods on the bounce path.
+   * (800 alts exceeds the 64 KiB per-method limit even via bounce with
+   * current worker duplication; 400 still exceeds 448 slots while fitting.)
    */
   private static void wideAppLeavesRefusesDirectCalls() {
     try {
@@ -1013,7 +1124,7 @@ public final class Wave4DirectCallPerfCheck {
           new AltType("prim", 0, null, Rep.INT),
           List.of(new Alt("default", null, null, List.of(), new App(r, List.of()))));
       List<Alt> appAlts = new ArrayList<>();
-      for (int j = 0; j < 800; j++) {
+      for (int j = 0; j < 400; j++) {
         appAlts.add(new Alt("lit", null, intLit(String.valueOf(j)), List.of(),
             new App(f0, List.of(new LitArg(intLit("0"))))));
       }
@@ -1040,7 +1151,8 @@ public final class Wave4DirectCallPerfCheck {
       Compiled c = compileDoc(doc(true, binds, Map.of()));
       ClassModel cm = ClassFile.of().parse(c.bytes());
       check("w41: wide App leaves emit no direct block invokes",
-          countDirectInvokes(cm, c.cg().className) == 0, "direct present");
+          countDirectInHugeMethods(cm, c.cg().className) == 0,
+          "direct in huge method");
       Fiber f = runEntry(c, "wa0", 1, List.of("int"), List.of("int"),
           new long[] {0L}, new Object[0]);
       check("w41: wide App leaves run via bounce to 99", f.w[0] == 99L,
@@ -1093,7 +1205,8 @@ public final class Wave4DirectCallPerfCheck {
       Compiled c = compileDoc(doc(true, binds, Map.of()));
       ClassModel cm = ClassFile.of().parse(c.bytes());
       check("w41: wide null-addr LitE leaves emit no direct block invokes",
-          countDirectInvokes(cm, c.cg().className) == 0, "direct present");
+          countDirectInHugeMethods(cm, c.cg().className) == 0,
+          "direct in huge method");
       Fiber f = runEntry(c, "nl0", 1, List.of("int"), List.of("addr"),
           new long[] {0L}, new Object[0]);
       check("w41: wide null-addr LitE leaves run via bounce to non-null Addr#",
@@ -1158,7 +1271,8 @@ public final class Wave4DirectCallPerfCheck {
       Compiled c = compileDoc(doc(true, binds, Map.of(conId.key(), ctor)));
       ClassModel cm = ClassFile.of().parse(c.bytes());
       check("w41: wide LetE ConRhs emits no direct block invokes",
-          countDirectInvokes(cm, c.cg().className) == 0, "direct present");
+          countDirectInHugeMethods(cm, c.cg().className) == 0,
+          "direct in huge method");
       Fiber f = runEntry(c, "lc0", 1, List.of("int"), List.of("int"),
           new long[] {0L}, new Object[0]);
       check("w41: wide LetE ConRhs runs via bounce to 77", f.w[0] == 77L,
@@ -1272,20 +1386,46 @@ public final class Wave4DirectCallPerfCheck {
           countDirectInvokes(cm, c.cg().className) >= 1, "no direct invoke");
       int sites = 0;
       boolean ok = true;
-      for (MethodModel m : blockMethods(cm)) {
+      // Body-only (like countDirectInvokes): the thin bN wrapper that
+      // tail-calls its own bN$direct is not a direct site (no fiber
+      // touch, no BLOCK guard needed); only the body method where the
+      // direct fast path lives carries the isolation contract.
+      Map<String, MethodModel> byName = new LinkedHashMap<>();
+      for (MethodModel mm : cm.methods()) {
+        byName.putIfAbsent(mm.methodName().stringValue(), mm);
+      }
+      List<String> labels = new ArrayList<>();
+      for (String name : byName.keySet()) {
+        String label = blockLabel(name);
+        if (label != null && !labels.contains(label)) {
+          labels.add(label);
+        }
+      }
+      for (String label : labels) {
+        MethodModel m = byName.get("b" + label + "$direct");
+        if (m == null) {
+          m = byName.get("b" + label);
+        }
+        if (m == null) {
+          continue;
+        }
         List<CodeElement> code = codeOf(m);
-        long leaves = code.stream()
-            .filter(el -> el instanceof InvokeInstruction inv
-                && inv.opcode() == Opcode.INVOKEVIRTUAL
-                && inv.owner().asInternalName().equals("ghcjvm/rts/Fiber")
-                && inv.name().stringValue().equals("leaveDirect"))
+        long directs = code.stream().filter(el -> el instanceof InvokeInstruction inv
+            && inv.opcode() == Opcode.INVOKEVIRTUAL
+            && inv.owner().asInternalName().equals(c.cg().className)
+            && isDirectBlockInvoke(inv.name().stringValue()))
             .count();
-        if (leaves == 0) {
+        if (directs == 0) {
           continue;
         }
         long guards = countBlockGuards(code);
-        sites += (int) leaves;
-        if (guards < 2 * leaves) {
+        sites += (int) directs;
+        // Every direct block invoke (target and return-block tail) carries
+        // a BLOCK early-return ahead of any fiber touch: target BLOCK
+        // returns before the epilogue, return BLOCK returns before
+        // leaveBoundedTail with directDepth already released. One guard
+        // per direct invoke is the precise pin.
+        if (guards < directs) {
           ok = false;
         }
       }

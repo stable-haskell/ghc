@@ -72,7 +72,12 @@ import java.util.concurrent.atomic.AtomicReference;
  *
  * <p>Mode-agnostic: green with and without
  * {@code -Dghcjvm.fastRuntime=true} and with and without
- * {@code -Dghcjvm.lazySpillWindow=true}.
+ * {@code -Dghcjvm.lazySpillWindow=true}. Leg C is additionally
+ * WO-W41-07-GATE mode-agnostic: gate-off
+ * (no {@code -Dghcjvm.codegen.optimisticEvalV2=true}, the default) fails
+ * closed deterministically (unknown slot, refused capture signatures, no
+ * registered site), while gate-on runs the full v2 warmup/abort/hammer
+ * triad; the negative refusals run in both modes.
  */
 public final class Wave41CombinedJcstressCheck {
   private Wave41CombinedJcstressCheck() {}
@@ -1708,6 +1713,49 @@ public final class Wave41CombinedJcstressCheck {
     SpeculativeEvalBootstrap.v2Reset();
   }
 
+  /**
+   * WO-W41-07-GATE: gate-off fails closed. A v2 host pair never links
+   * without {@code -Dghcjvm.codegen.optimisticEvalV2=true}: the ()Object
+   * site falls through to the Wave 32E path (unknown slot), the general
+   * capture signature is refused, and no v2 site registers. Mirrors the
+   * gate-off leg of {@code Wave41OptimisticEvalV2Check}.
+   */
+  private static void v2GateOffFailClosed() {
+    SpeculativeEvalBootstrap.v2Reset();
+    try {
+      SpeculativeEvalBootstrap.bootstrap(MethodHandles.lookup(), "q3b-v2",
+          MethodType.methodType(Object.class), 0);
+      check("v2.gateoff.refuses-pair", false, "linked without the flag");
+    } catch (BootstrapMethodError expected) {
+      check("v2.gateoff.refuses-pair",
+          String.valueOf(expected.getMessage()).contains("unknown speculation slot"),
+          String.valueOf(expected.getMessage()));
+    } catch (Throwable t) {
+      check("v2.gateoff.refuses-pair", false, "wrong fault: " + t);
+    }
+    try {
+      SpeculativeEvalBootstrap.bootstrap(MethodHandles.lookup(), "q3b-v2",
+          MethodType.methodType(Object.class, Object.class), 0);
+      check("v2.gateoff.refuses-capture", false, "linked without the flag");
+    } catch (BootstrapMethodError expected) {
+      check("v2.gateoff.refuses-capture",
+          String.valueOf(expected.getMessage()).contains("()Object"),
+          String.valueOf(expected.getMessage()));
+    } catch (Throwable t) {
+      check("v2.gateoff.refuses-capture", false, "wrong fault: " + t);
+    }
+    try {
+      SpeculativeEvalBootstrap.v2Stats(Wave41CombinedJcstressCheck.class, 0);
+      check("v2.gateoff.no-site", false, "site exists without the flag");
+    } catch (IllegalStateException expected) {
+      check("v2.gateoff.no-site", true, "");
+    } catch (Throwable t) {
+      check("v2.gateoff.no-site", false, "wrong fault: " + t);
+    }
+    check("v2.gateoff.default-off",
+        !SpeculativeEvalBootstrap.optimisticEvalV2Enabled(), "gate on without the flag");
+  }
+
   private static void v2Negative() {
     // Malformed bootstrap shapes refuse fail-closed.
     try {
@@ -1752,19 +1800,28 @@ public final class Wave41CombinedJcstressCheck {
     spillThrowToStorm();
     spillMvarCatchLeg();
     spillNegativeGuards();
-    // Leg C: v2 warmup/abort/batch-syncAll litmus (throws Throwable).
-    try {
-      v2RegressionDecide();
-      v2Hammer();
-    } catch (Throwable t) {
-      check("v2.throws", false, "threw: " + t);
+    // Leg C: WO-W41-07-GATE mode-agnostic. Gate-off (the default) fails
+    // closed like Wave 32E (unknown slot, general signatures refused, no
+    // site registers). Gate-on runs the full v2 + / - / regression triad
+    // below. Either way the negative refusals run in both modes.
+    if (!SpeculativeEvalBootstrap.optimisticEvalV2Enabled()) {
+      v2GateOffFailClosed();
+    } else {
+      try {
+        v2RegressionDecide();
+        v2Hammer();
+      } catch (Throwable t) {
+        check("v2.throws", false, "threw: " + t);
+      }
     }
     v2Negative();
     if (fails != 0) {
       System.err.println("wave41-combined-jcstress: " + fails + " failure(s)");
       System.exit(1);
     }
-    System.out.println("wave41-combined-jcstress cases passed: " + passes);
+    System.out.println("wave41-combined-jcstress cases passed: " + passes
+        + " (v2gate="
+        + (SpeculativeEvalBootstrap.optimisticEvalV2Enabled() ? "on" : "off") + ")");
   }
 
   private static final AtomicLong LOST_WAKEUPS = new AtomicLong();

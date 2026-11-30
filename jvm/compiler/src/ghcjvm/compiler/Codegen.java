@@ -3727,8 +3727,10 @@ final class Codegen {
             // W16-5a: pre-populate the $pureRec signature on every emitted
             // SCC member (same order-independence argument as $pure above).
             // The verdict already carries the cycle, target-closure,
-            // substitution, and external-caller gates.
-            if (pv.pureRec() && pv.multi() == null) {
+            // substitution, and external-caller gates. P1 64 KiB guard:
+            // huge bodies stay on the entry path so the worker does not
+            // duplicate 800+ alts into its own method.
+            if (pv.pureRec() && pv.multi() == null && isSmallFrameTarget(cl)) {
               BlockSpec spec = blocks.get(entryLabel.get(b.binder().id().key()));
               spec.pureRecParams = pureParamsOf(cl);
               spec.pureRecWordResult = pv.wordResult();
@@ -3748,7 +3750,7 @@ final class Codegen {
               spec.pureUnboxedLanes = List.copyOf(pv.multi());
               spec.pureUnboxedNeedsAbort = pv.pureGuarded();
             }
-            if (pv.pureRec() && pv.multi() != null) {
+            if (pv.pureRec() && pv.multi() != null && isSmallFrameTarget(cl)) {
               BlockSpec spec = blocks.get(entryLabel.get(b.binder().id().key()));
               spec.pureRecParams = pureParamsOf(cl);
               spec.pureRecMultiLanes = List.copyOf(pv.multi());
@@ -3779,7 +3781,9 @@ final class Codegen {
             // external-caller, and $pureRec-precedence gates.
             JvmDirectWorkerLowering.Verdict jv = jvmDirectVerdicts
                 .getOrDefault(b.binder().id().key(), JvmDirectWorkerLowering.Verdict.NONE);
-            if (jv.jvmDirect()) {
+            // P1 64 KiB guard: a $jvmDirect worker duplicates the body into
+            // its own method, so huge bodies (800+ alts) must not get one.
+            if (jv.jvmDirect() && isJvmDirectWorkerSmall(cl)) {
               BlockSpec spec = blocks.get(entryLabel.get(b.binder().id().key()));
               spec.jvmDirectParams = JvmDirectWorkerLowering.methodParams(cl);
               spec.jvmDirectFormalReps = formalRepsOf(cl);
@@ -14802,7 +14806,11 @@ final class Codegen {
         pureLeafCall(lab, vals, k, m);
         return;
       }
-      if (direct) {
+      // P1 frame budget: shadow block invokes bloat the caller method, so
+      // they require the whole-method smallFrame budget even when the
+      // frame-free $pure leaf above stays exempt in wide methods. This
+      // keeps 800+ alt callers on the bounce path (64 KiB limit, -Xss256k).
+      if (direct && directCallBudgetOk(callee, vals, k, m)) {
         shadowLeafCall(lab, vals, k, m);
         return;
       }
@@ -14933,7 +14941,10 @@ final class Codegen {
           }
           if (vi < vals.size() && vals.get(vi).ref() && vals.get(vi).local() != null) {
             Local scrutLocal = vals.get(vi).local();
-            if (m.knownWhnf.contains(scrutLocal)) {
+            // P1 frame budget: the static-WHNF shadow leg emits a block
+            // invoke, so it requires the whole-method budget (directBud),
+            // never the wide-method leaf exemption.
+            if (m.knownWhnf.contains(scrutLocal) && directBud) {
               shadowLeafCall(lab, vals, k, m);
               return;
             }
@@ -19870,8 +19881,9 @@ final class Codegen {
     // W16-5a: attach the $pureRec worker body for an emitted SCC member.
     // The formals stay mutable for self-tail loop-back; depth, abort-cell,
     // and quantum-scratch locals follow them (slot 1 is still the fiber, so
-    // constructor charge paths keep working).
-    if (v.pureRec() && v.multi() == null) {
+    // constructor charge paths keep working). P1 64 KiB guard: huge bodies
+    // stay on the entry path.
+    if (v.pureRec() && v.multi() == null && isSmallFrameTarget(cl)) {
       spec.pureRecParams = pureParamsOf(cl);
       spec.pureRecWordResult = v.wordResult();
       spec.pureRecResult = singleValueRep(cl);
@@ -19942,7 +19954,8 @@ final class Codegen {
     }
     // W23: attach the carrier $pureRec body for an emitted recursive
     // multi member (same linkage as single $pureRec, carrier return).
-    if (v.pureRec() && v.multi() != null) {
+    // P1 64 KiB guard: huge bodies stay on the entry path.
+    if (v.pureRec() && v.multi() != null && isSmallFrameTarget(cl)) {
       spec.pureRecParams = pureParamsOf(cl);
       spec.pureRecMultiLanes = List.copyOf(v.multi());
       List<Rep> lanes = spec.pureRecMultiLanes;
@@ -19998,7 +20011,9 @@ final class Codegen {
     // accumulation keeps working). Word lanes take two slots, refs one.
     JvmDirectWorkerLowering.Verdict jv =
         jvmDirectVerdicts.getOrDefault(fn.key(), JvmDirectWorkerLowering.Verdict.NONE);
-    if (jv.jvmDirect()) {
+    // P1 64 KiB guard (see the pre-population above): huge bodies stay on
+    // the entry path so neither the worker nor the caller overflows.
+    if (jv.jvmDirect() && isJvmDirectWorkerSmall(cl)) {
       spec.jvmDirectParams = JvmDirectWorkerLowering.methodParams(cl);
       spec.jvmDirectFormalReps = formalRepsOf(cl);
       spec.jvmDirectWordResult = jvmDirectWordResultOf(cl);

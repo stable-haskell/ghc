@@ -76,6 +76,17 @@ public final class Wave41OptimisticEvalV2Check {
     FAILURES.clear();
     SpeculativeEvalBootstrap.v2Reset();
     w41BottomForced = 0;
+    // WO-W41-07-GATE: mode-agnostic. Gate-off (the default) fails closed
+    // like Wave 32E (no v2 site links, general signatures refused) and
+    // still pins the analysis + half-pair contracts. Gate-on runs the full
+    // v2 + / - / regression triad below.
+    if (!SpeculativeEvalBootstrap.optimisticEvalV2Enabled()) {
+      gateOffFailClosed();
+      positiveAnalysis();
+      negativeHalfPairFailClosed();
+      negativeAnalysis();
+      return FAILURES.size();
+    }
     regressionDivZero();
     regressionErrorBoom();
     regressionFuelBounce();
@@ -92,13 +103,55 @@ public final class Wave41OptimisticEvalV2Check {
     return FAILURES.size();
   }
 
+  /**
+   * Regression: gate-off fails closed. A v2 host pair never links without
+   * {@code -Dghcjvm.codegen.optimisticEvalV2=true}: the ()Object site falls
+   * through to the Wave 32E path (unknown slot), the general capture
+   * signature is refused, and no v2 site registers.
+   */
+  private static void gateOffFailClosed() {
+    try {
+      v2Site(101, MT_VOID_OBJECT);
+      check("w41-07: gate-off refuses the v2 pair", false, "linked without the flag");
+    } catch (BootstrapMethodError expected) {
+      String msg = String.valueOf(expected.getMessage());
+      check("w41-07: gate-off refuses the v2 pair",
+          msg.contains("unknown speculation slot"), msg);
+    } catch (Throwable t) {
+      check("w41-07: gate-off refuses the v2 pair", false, "wrong fault: " + t);
+    }
+    try {
+      v2Site(107, MethodType.methodType(Object.class, String.class, long.class));
+      check("w41-07: gate-off refuses general capture signatures", false,
+          "linked without the flag");
+    } catch (BootstrapMethodError expected) {
+      String msg = String.valueOf(expected.getMessage());
+      check("w41-07: gate-off refuses general capture signatures",
+          msg.contains("()Object"), msg);
+    } catch (Throwable t) {
+      check("w41-07: gate-off refuses general capture signatures", false,
+          "wrong fault: " + t);
+    }
+    try {
+      SpeculativeEvalBootstrap.v2Stats(Wave41OptimisticEvalV2Check.class, 101);
+      check("w41-07: gate-off registers no v2 site", false, "site exists without the flag");
+    } catch (IllegalStateException expected) {
+      check("w41-07: gate-off registers no v2 site", true, "");
+    } catch (Throwable t) {
+      check("w41-07: gate-off registers no v2 site", false, "wrong fault: " + t);
+    }
+    check("w41-07: gate-off default is off",
+        !SpeculativeEvalBootstrap.optimisticEvalV2Enabled(), "gate on without the flag");
+  }
+
   public static void main(String[] args) {
     int n = run();
     if (n != 0) {
       System.out.println("failed: " + FAILURES);
       System.exit(1);
     }
-    System.out.println("wave41-optimistic-eval-v2-checks ok");
+    System.out.println("wave41-optimistic-eval-v2-checks ok (gate="
+        + (SpeculativeEvalBootstrap.optimisticEvalV2Enabled() ? "on" : "off") + ")");
   }
 
   private static void check(String name, boolean ok, String detail) {
