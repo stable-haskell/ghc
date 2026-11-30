@@ -8,6 +8,7 @@ module NativeCliPlanPairCheck (main) where
 
 import Data.List (isInfixOf)
 import InstalledResources (installLayout)
+import System.FilePath (takeDirectory)
 import Jstg.Json (JVal (..))
 import qualified Main as Cli
 import Pipeline (PipelineRequest (..))
@@ -31,11 +32,32 @@ refused :: [String] -> Bool
 refused args = case Cli.parseArgs args of Left _ -> True; Right _ -> False
 
 request :: Cli.JarCliOpts -> JarRequest
-request opts = JarRequest (Just "/owned/install") Nothing (JStr "bound-schema-placeholder")
-  (Cli.coMaxJstgBytes opts) "/bound/supervisor" (Cli.coTimeoutSecs opts)
-  (Cli.coCpuSecs opts) Cli.jarCaps source "/owned/output/program.jar"
-  (Cli.coOpt opts) (Cli.coFrontendChecks opts) (Cli.coPrune opts)
-  (Cli.coSaveMainJstg opts)
+request opts = JarRequest
+  { jrHome = Just "/owned/install"
+  , jrDigestProvider = Nothing
+  , jrSchema = JStr "bound-schema-placeholder"
+  , jrMaxJstgBytes = Cli.coMaxJstgBytes opts
+  , jrSupervisor = "/bound/supervisor"
+  , jrTimeoutSecs = Cli.coTimeoutSecs opts
+  , jrCpuSecs = Cli.coCpuSecs opts
+  , jrCaps = Cli.jarCaps
+  , jrSource = source
+  , jrSourceDisplay = source
+  , jrDriverCwd = takeDirectory source
+  , jrOutput = "/owned/output/program.jar"
+  , jrOpt = Cli.coOpt opts
+  , jrFrontendChecks = Cli.coFrontendChecks opts
+  , jrPrune = Cli.coPrune opts
+  , jrSaveMainJstg = Cli.coSaveMainJstg opts
+  , jrCompileOnly = Cli.coCompileOnly opts
+  , jrExtraSources = []
+  , jrFrontendArgs = Cli.coGhcArgs opts
+  , jrOutputDir = Cli.coOutputDir opts
+  , jrHidir = Cli.coHidir opts
+  , jrOdir = Cli.coOdir opts
+  , jrHiedir = Cli.coHiedir opts
+  , jrOutputExplicit = False
+  }
 
 frontend :: Cli.JarCliOpts -> SupervisedRequest
 frontend opts = plFrontend (pipelineRequest (request opts) (installLayout "/owned/install")
@@ -71,7 +93,9 @@ checks =
      ["--native-plan-pair",source,"--prune"], ["--prune",source,"--native-plan-pair"],
      ["--native-plan-pair",source,"-O3"], ["--native-plan-pair",source,"--ghc-arg"],
      ["--native-plan-pair",source,"--cpu","0"], ["--native-plan-pair",source,"--timeout","bad"],
-     ["--native-plan-pair",source,"--max-jstg-bytes","0"]]]
+     ["--native-plan-pair",source,"--max-jstg-bytes","0"],
+     ["-c",source,"--native-plan-pair"], ["--make",source,"--native-plan-pair"],
+     ["--make","--native-plan-pair",source]]]
   ++ [("sidecar " ++ path,planCollectionSidecarFor path == expected) | (path,expected) <-
     [("/owned/Main.jstg.json","/owned/Main.plans.json"),
      ("/owned/path with spaces/M.jstg.json","/owned/path with spaces/M.plans.json"),

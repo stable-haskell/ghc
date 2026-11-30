@@ -223,6 +223,14 @@ mintAfterPreflight home java supervisor shaExe out timeout cpu = do
                         , jrFrontendChecks = []
                         , jrPrune = False
                         , jrSaveMainJstg = Nothing
+                        , jrCompileOnly = False
+                        , jrExtraSources = []
+                        , jrFrontendArgs = []
+                        , jrOutputDir = Nothing
+                        , jrHidir = Nothing
+                        , jrOdir = Nothing
+                        , jrHiedir = Nothing
+                        , jrOutputExplicit = False
                         }
                   made <- try (createDirectory stage) :: IO (Either IOException ())
                   case made of

@@ -179,6 +179,11 @@ module SourceToJar
   , runSourceToJarPrunedAnnounced
   , runSourceToJarPrunedAnnouncedTimed
   , runSourceToJarPrunedAnnouncedTimedWithVerifier
+  , runSourceToJarCompileOnly
+  , runSourceToJarCompileOnlyAnnounced
+  , runSourceToJarCompileOnlyAnnouncedTimed
+  , runSourceToJarCompileOnlyAnnouncedTimedWithVerifier
+  , CompileOnlySuccess (..)
   , runSourceToJarAuto
   , runSourceToJarAutoAnnounced
   , runSourceToJarAutoAnnouncedTimed
@@ -212,6 +217,7 @@ module SourceToJar
   , discoveryArgs
   , frontendBaseArgs
   , frontendCompileArgs
+  , frontendCompileArgsFor
   , frontendImportDir
   , digestDiscoveredHelpers
   , helperUnitSources
@@ -275,7 +281,8 @@ import Control.Exception
 import Data.Char (chr, isSpace)
 import Data.Bits ((.&.))
 import Data.IORef (newIORef, readIORef, writeIORef)
-import Data.List (intercalate, isPrefixOf, isSuffixOf, nub, sort)
+import Data.List (find, intercalate, isPrefixOf, isSuffixOf, nub, sort)
+import Data.Maybe (maybeToList)
 import Data.Word (Word8)
 import DriverBinding (readToolRecord)
 import Foreign.Marshal.Alloc (allocaBytes)
@@ -378,6 +385,7 @@ import System.Directory
   ( canonicalizePath
   , copyFile
   , createDirectory
+  , doesDirectoryExist
   , doesFileExist
   , getFileSize
   , getTemporaryDirectory
@@ -386,7 +394,7 @@ import System.Directory
   , removeDirectoryRecursive
   , removeFile
   )
-import System.FilePath ((</>), isAbsolute, normalise, splitDirectories, takeDirectory, takeFileName)
+import System.FilePath ((</>), isAbsolute, normalise, splitDirectories, takeDirectory, takeExtension, takeFileName)
 import System.IO (IOMode (ReadMode), hClose, hGetBuf, hPutStrLn, stderr, withBinaryFile)
 import System.IO.Error (isAlreadyExistsError, isDoesNotExistError)
 import System.Posix.Files (FileStatus, deviceID, fileID, fileMode, fileOwner, getFileStatus, getSymbolicLinkStatus, isDirectory, isRegularFile, setFileMode)
@@ -444,6 +452,46 @@ data JarRequest = JarRequest
   , jrFrontendChecks :: ![FrontendCheck]
   , jrPrune :: !Bool
   , jrSaveMainJstg :: !(Maybe FilePath)
+  -- | Compile-only (@-c@, or @--make@ without @-o@) mode: run the real
+  -- GHC frontend per source and publish its object/interface outputs,
+  -- with no @Main@ entry requirement and no JAR link. The pinned CLI
+  -- computes this bit (see 'Note [Adapter compile-only lane]' in the
+  -- testsuite adapter); the library only obeys it.
+  , jrCompileOnly :: !Bool
+  -- | Extra source modules beyond the entry: (caller spelling,
+  -- canonical absolute) pairs, mirroring 'jrSourceDisplay'/'jrSource'
+  -- per source. Empty on the historical single-source lane; the
+  -- testsuite @--make@ multimod and @-c@ multi-source lanes populate
+  -- it. Every absolute path obeys the same absoluteness contract as
+  -- 'jrSource'.
+  , jrExtraSources :: ![(FilePath, FilePath)]
+  -- | Extra GHC frontend flags forwarded verbatim (CLI order) from the
+  -- testsuite adapter's validated set: @-X@ toggles, @-W@ groups and
+  -- pinned @-W\<name\>@ spellings, @-fwarn-@ controls, exact @-f@/@-d@
+  -- spellings, @-cpp@, @-haddock@, @-no-hs-main@, @-rtsopts@,
+  -- @-fno-code@/@-fwrite-ide-info@/@-fvalidate-ide-info@/@-ddump-hie@,
+  -- @-i\<dir\>@ import paths, @-package@/@-unit@/@-main-is@ value pairs,
+  -- @-with-rtsopts@, and @-v1@. The real GHC frontend validates every
+  -- combination loudly; output-placement flags (@-outputdir@ and
+  -- friends) never ride here -- the staged @-outputdir@ below stays
+  -- the sole placement flag on the frontend argv (see 'Note
+  -- [Compile-only output placement]').
+  , jrFrontendArgs :: ![String]
+  -- | Accepted testsuite/makefile output-placement spellings, honored
+  -- by the compile-only publisher below and recorded (but staging-owned)
+  -- on the link lane. The adapter never forwards them; the staged
+  -- frontend @-outputdir@ always owns containment (see 'Note
+  -- [Compile-only output placement]').
+  , jrOutputDir :: !(Maybe FilePath)
+  , jrHidir :: !(Maybe FilePath)
+  , jrOdir :: !(Maybe FilePath)
+  , jrHiedir :: !(Maybe FilePath)
+  -- | True when the caller passed an explicit @-o@ (rather than the
+  -- CLI's default output). The compile-only publisher needs the
+  -- distinction: an explicit @-o@ names the single object file
+  -- (GHC @-c -o@ semantics), while the default is a staging anchor
+  -- only and never receives bytes on this lane.
+  , jrOutputExplicit :: !Bool
   }
 
 -- | Exactly which stage refused, with that stage's own evidence.
@@ -1312,7 +1360,7 @@ runStagesWorker verifier bootJava timing spec ann req stage = do
                     Left failure -> return (Left failure)
                     Right (helperPre, manifest) -> do
                       ann ("Compiling " ++ takeFileName (jrSource req))
-                      jstg <- runStagedPipeline verifier timing req layout jstgDir ghcDir jstgFile stage (frontendToolsDirs resources) penv
+                      jstg <- runEntryPlusExtras verifier timing ann req layout jstgDir ghcDir jstgFile stage (frontendToolsDirs resources) penv
                       case jstg of
                         Left failure -> return (Left (JarJSTG failure))
                         Right got -> do
@@ -1755,7 +1803,7 @@ runStagesAutoWorker mode pack verifier bootJava timing _tools ann req stage = do
                     Left failure -> return (Left failure)
                     Right (helperPre, manifest) -> do
                       ann ("Compiling " ++ takeFileName (jrSource req))
-                      jstg <- runStagedPipeline verifier timing req layout jstgDir ghcDir jstgFile stage (frontendToolsDirs resourcesBoot) penv
+                      jstg <- runEntryPlusExtras verifier timing ann req layout jstgDir ghcDir jstgFile stage (frontendToolsDirs resourcesBoot) penv
                       case jstg of
                         Left failure -> return (Left (JarJSTG failure))
                         Right got -> do
@@ -2893,6 +2941,14 @@ checkUsageCore req
       Left "output path is not absolute; refusing unbound output"
   | jrOpt req `notElem` ["-O0", "-O1", "-O2"] =
       Left ("unknown opt level (want -O0, -O1 or -O2): " ++ jrOpt req)
+  | Just bad <- firstNonAbsolute (map snd (jrExtraSources req)) =
+      Left ("extra source path is not absolute; refusing unbound source: " ++ bad)
+  | Just bad <- firstNonAbsolute (maybeToList (jrOutputDir req) ++ maybeToList (jrHidir req) ++ maybeToList (jrOdir req) ++ maybeToList (jrHiedir req)) =
+      Left ("output directory flag is not absolute; refusing unbound directory: " ++ bad)
+  | jrPrune req && jrCompileOnly req =
+      Left "--prune needs a link; refusing with compile-only (-c / --make without -o)"
+  | jrCompileOnly req && jrSaveMainJstg req /= Nothing =
+      Left "--save-main-jstg exports the linked Main document; refusing with compile-only (-c / --make without -o)"
   | otherwise = Right ()
   where
     -- Legacy leading-slash check, kept byte-identical in meaning;
@@ -2901,26 +2957,32 @@ checkUsageCore req
     isAbsPath :: FilePath -> Bool
     isAbsPath (c : _) = c == '/'
     isAbsPath [] = False
+    firstNonAbsolute :: [FilePath] -> Maybe FilePath
+    firstNonAbsolute = find (not . isAbsPath)
 
 -- | Source\/output identity refusal: normalized-path equality plus a
--- file-identity alias check when the output already exists. An
--- unreadable comparison refuses closed, never assumes distinct.
+-- file-identity alias check when the output already exists. Every
+-- request source (the entry plus testsuite extras) is compared, so a
+-- compile-only @-o@ can never name any input file. An unreadable
+-- comparison refuses closed, never assumes distinct.
 checkIdentity :: JarRequest -> IO (Either String ())
-checkIdentity req = do
-  resolved <- tryCanonical (jrSource req) (jrOutput req)
-  case resolved of
-    Left why -> return (Left why)
-    Right (src, out)
-      | src == out ->
-          return (Left ("output is the source file (" ++ src ++ "); refusing to overwrite it"))
-      | otherwise -> do
-          alias <- tryAlias out src
-          case alias of
-            Left why -> return (Left why)
-            Right True ->
-              return (Left ("output aliases the source file (" ++ src ++ "); refusing to overwrite it"))
-            Right False -> return (Right ())
+checkIdentity req = checkSources (jrSource req : map snd (jrExtraSources req))
   where
+    checkSources [] = return (Right ())
+    checkSources (src : rest) = do
+      resolved <- tryCanonical src (jrOutput req)
+      case resolved of
+        Left why -> return (Left why)
+        Right (canonicalSrc, out)
+          | canonicalSrc == out ->
+              return (Left ("output is the source file (" ++ canonicalSrc ++ "); refusing to overwrite it"))
+          | otherwise -> do
+              alias <- tryAlias out canonicalSrc
+              case alias of
+                Left why -> return (Left why)
+                Right True ->
+                  return (Left ("output aliases the source file (" ++ canonicalSrc ++ "); refusing to overwrite it"))
+                Right False -> checkSources rest
     tryCanonical :: FilePath -> FilePath -> IO (Either String (FilePath, FilePath))
     tryCanonical src out = do
       result <- try ((,) <$> canonicalizePath src <*> canonicalizePath out) :: IO (Either IOException (FilePath, FilePath))
@@ -2986,17 +3048,23 @@ frontendImportDir spelling = case takeDirectory spelling of
   "" -> "."
   dir -> dir
 
--- | Shared frontend flag core: the opt level, lint check flags, and
--- the hermetic GHC invocation (@-no-link@, ambient package state
--- disabled, owned absolute output dir). The entry-source spelling
--- (import dir plus target) is supplied by the caller, so discovery
--- and compilation cannot drift in flags while differing in spelling
--- (see 'frontendBaseArgs' / 'frontendCompileArgs'). Mirrors the
--- reference step.
+-- | Shared frontend flag core: the opt level, lint check flags, the
+-- caller-forwarded testsuite GHC flags ('jrFrontendArgs', validated by
+-- the CLI against the adapter's exact set and validated loudly again
+-- by the real frontend), and the hermetic GHC invocation (@-no-link@,
+-- ambient package state disabled, owned absolute output dir). The
+-- entry-source spelling (import dir plus target) is supplied by the
+-- caller, so discovery and compilation cannot drift in flags while
+-- differing in spelling (see 'frontendBaseArgs' /
+-- 'frontendCompileArgs'). Mirrors the reference step. The staged
+-- @-outputdir@ below stays the SOLE placement flag: caller
+-- @-outputdir@/@-hidir@/@-odir@/@-hiedir@ spellings never ride here
+-- (see 'Note [Compile-only output placement]').
 frontendFlagCore :: JarRequest -> FilePath -> [String]
 frontendFlagCore req ghcDir =
   [ jrOpt req ]
   ++ map frontendCheckFlag (jrFrontendChecks req)
+  ++ jrFrontendArgs req
   ++ [ "-no-link"
      -- Ignore ambient package state: -no-user-package-db skips the
      -- user DB (sandbox EPERM on ~/.ghc reads), and -package-env -
@@ -3026,9 +3094,18 @@ frontendBaseArgs req ghcDir =
 -- the compiled output. Run with 'jrDriverCwd' as cwd.
 frontendCompileArgs :: JarRequest -> FilePath -> [String]
 frontendCompileArgs req ghcDir =
+  frontendCompileArgsFor req ghcDir (jrSourceDisplay req)
+
+-- | Frontend argv for one source spelling: the shared flag core plus
+-- the CALLER spelling of that source, so every extra @--make@/@-c@
+-- source compiles with the same flags and native-style SrcSpans as
+-- the entry (see 'frontendCompileArgs'). The import dir derives from
+-- the same spelling, exactly like the entry lane.
+frontendCompileArgsFor :: JarRequest -> FilePath -> FilePath -> [String]
+frontendCompileArgsFor req ghcDir display =
   frontendFlagCore req ghcDir
-  ++ [ "-i" ++ frontendImportDir (jrSourceDisplay req)
-     , jrSourceDisplay req
+  ++ [ "-i" ++ frontendImportDir display
+     , display
      ]
 
 -- | The JSTG-stage request: frontend argv mirrors the reference step,
@@ -3309,7 +3386,14 @@ readHeadBytes path limit =
 -- arbitrary filesystem path can ever be granted.
 entrySourceReadableRoots :: JarRequest -> FilePath -> [FilePath]
 entrySourceReadableRoots req canonicalSrc =
-  nub (filter readableRoot [takeDirectory (jrSource req), jrDriverCwd req, takeDirectory canonicalSrc])
+  nub (filter readableRoot ([takeDirectory (jrSource req), jrDriverCwd req, takeDirectory canonicalSrc]
+    -- Extra testsuite sources may live in sibling import dirs (the
+    -- adapter's @-i\<dir\>@ multimod lanes); their directories join
+    -- the frontend grant exactly like the entry's. Request fields
+    -- only, never argv-derived (the confused-deputy rule above
+    -- stands). Empty on the historical single-source lane, so the
+    -- grant list is byte-identical there.
+    ++ map (takeDirectory . snd) (jrExtraSources req)))
   where
     readableRoot path =
       not (null path)
@@ -3458,6 +3542,433 @@ runStagedPipeline verifier timing req layout jstgDir ghcDir jstgFile stage tools
                   case staged of
                     Left why -> pure (Left (ToolUnbound fe why))
                     Right outcome -> pure outcome
+
+-- | Note [Compile-only output placement]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- The testsuite adapter's compile-only lane (@-c@, and @--make@
+-- without @-o@) never links: GHC semantics place each module's own
+-- outputs beside its source (@-o@ names the single object file,
+-- @-odir@/@-hidir@ (and @-outputdir@ for both) redirect objects and
+-- interfaces). The compile-only entry below honors exactly that,
+-- copying only what the real frontend emitted (@.o@, @.hi@, @.hie@
+-- and their dynamic variants):
+--
+-- * single source with an explicit @-o@: the lone object file lands
+--   at @-o@ exactly (GHC names the object file); interfaces land in
+--   @-hidir@ (else @-outputdir@, else beside @-o@). With @-fno-code@
+--   there is no object by construction (GHC behaves the same), so
+--   @-o@ names nothing and only interfaces publish;
+-- * otherwise: objects land in @-odir@ (else @-outputdir@, else
+--   beside their source), interfaces in @-hidir@ (else @-outputdir@,
+--   else beside their source).
+--
+-- Multi-source compile-only with an explicit @-o@ refuses (GHC: an
+-- @-o@ names one object file, never several). A missing destination
+-- directory refuses (GHC fails the same way); a failed build creates
+-- nothing. The frontend argv itself NEVER carries a caller placement
+-- flag: the staged @-outputdir@ stays the sole placement flag there,
+-- so containment cannot be escaped (the confused-deputy rule on
+-- 'compilerStageInputs' stands).
+--
+-- | Entry plus testsuite extras for the link lane: the frozen entry
+-- pipeline first (byte-identical admission, receipts and provider
+-- behavior on the historical single-source lane), then one thin
+-- staged frontend run per extra CLI-listed source into the shared
+-- document/object dirs (see 'runExtraFrontends'). The caller wraps
+-- refusals as 'JarJSTG' exactly like entry frontend failures.
+runEntryPlusExtras :: Maybe ResourceVerifier -> Timing -> Announcer -> JarRequest -> InstalledLayout
+  -> FilePath -> FilePath -> FilePath -> FilePath -> [FilePath] -> PolicyBind
+  -> IO (Either PipelineFailure PipelineSuccess)
+runEntryPlusExtras verifier timing ann req layout jstgDir ghcDir jstgFile stage toolsDirs bind = do
+  jstg <- runStagedPipeline verifier timing req layout jstgDir ghcDir jstgFile stage toolsDirs bind
+  case jstg of
+    Left failure -> pure (Left failure)
+    Right got -> do
+      extraOk <- runExtraFrontends timing ann req layout jstgDir ghcDir
+        (jrExtraSources req) stage toolsDirs bind
+      case extraOk of
+        Left failure -> pure (Left failure)
+        Right _ -> pure (Right got)
+
+-- | One thin staged frontend run per extra source. Each run uses the
+-- same flags ('frontendFlagCore', so callers' @-X@/@-W@/@-f@/@-d@
+-- spellings apply identically), the same sandbox grants
+-- ('compilerStageInputs', whose readable roots cover every request
+-- source), and the same driver-cwd caller spelling
+-- ('frontendCompileArgsFor') as the entry lane -- but performs NO
+-- document readback or validation: documents accumulate in the
+-- shared @jstgDir@ for the link lane's existing 'collectDocs' plus
+-- 'validateExtraDocs' steps, and objects in the shared @ghcDir@.
+-- Every extra announces its own @Compiling@ line, mirroring the
+-- entry. The first failure wins, rendering exactly like an entry
+-- frontend failure ('FrontendFailed', so the CLI exits 1 with the
+-- real GHC diagnostic).
+runExtraFrontends :: Timing -> Announcer -> JarRequest -> InstalledLayout
+  -> FilePath -> FilePath -> [(FilePath, FilePath)] -> FilePath -> [FilePath] -> PolicyBind
+  -> IO (Either PipelineFailure [[String]])
+runExtraFrontends _ _ _ _ _ _ [] _ _ _ = pure (Right [])
+runExtraFrontends timing ann req layout jstgDir ghcDir ((display, absolute) : rest) stage toolsDirs bind = do
+  ann ("Compiling " ++ takeFileName display)
+  one <- runOneFrontend timing req layout jstgDir ghcDir (display, absolute)
+    stage toolsDirs bind (stage </> ("frontend-extra-policy-" ++ show (length rest)))
+  case one of
+    Left failure -> pure (Left failure)
+    Right argv -> do
+      others <- runExtraFrontends timing ann req layout jstgDir ghcDir rest stage toolsDirs bind
+      case others of
+        Left failure -> pure (Left failure)
+        Right argvs -> pure (Right (argv : argvs))
+
+-- | The supervised request for one thin frontend run: the @--jstg-out@
+-- flag plus the per-source compile argv (same spelling rules as the
+-- entry compile).
+extraFrontendRequest :: JarRequest -> InstalledLayout -> FilePath -> FilePath -> FilePath -> SupervisedRequest
+extraFrontendRequest req layout jstgDir ghcDir display =
+  SupervisedRequest (jrSupervisor req) (frontendExe layout)
+    (["--jstg-out", jstgDir] ++ frontendCompileArgsFor req ghcDir display)
+    (jrTimeoutSecs req) (jrCpuSecs req) (jrTimeoutSecs req)
+
+-- | Run one thin frontend compilation, staged exactly like the entry
+-- compile ('runStagedPipeline' is the reference: same tool binding,
+-- assembler/linker chain, grants, policy wrap, driver-cwd capture
+-- and 'Frontend' phase). The legacy unstaged branch mirrors the
+-- reference's unstaged branch. The policy directory is caller-owned
+-- (unique per call within the stage); the child tmp is ensured once
+-- and shared (see 'ensureChildTmp'). No document is read back: the
+-- exit code IS the verdict (real GHC diagnostics ride the
+-- 'FrontendFailed' capture on failure). Success carries the exact
+-- executed tool argv (staged wrapper included, never reconstructed
+-- -- the same honesty rule as 'JarSuccess').
+runOneFrontend :: Timing -> JarRequest -> InstalledLayout -> FilePath -> FilePath
+  -> (FilePath, FilePath) -> FilePath -> [FilePath] -> PolicyBind -> FilePath
+  -> IO (Either PipelineFailure [String])
+runOneFrontend timing req layout jstgDir ghcDir (display, _absolute) stage toolsDirs bind policyDir =
+  case bind of
+    Nothing -> do
+      let request = extraFrontendRequest req layout jstgDir ghcDir display
+      captured <- withPhase timing Frontend
+        (runCapturedIn (jrDriverCwd req) request (jrCaps req))
+      pure (toOutcome (srTool request : srToolArgs request) captured)
+    Just (Left why) ->
+      pure (Left (ToolUnbound (frontendExe layout) ("compiler stage environment unavailable: " ++ why)))
+    Just (Right env) -> do
+      feT <- resolveExecTarget (frontendExe layout)
+      supT <- resolveExecTarget (jrSupervisor req)
+      asmT <- resolveAssemblerExecs toolsDirs (fst env)
+      linkT <- resolveLinkerExecs toolsDirs (fst env)
+      case (feT, supT, asmT, linkT) of
+        (Left why, _, _, _) -> pure (Left (ToolUnbound (frontendExe layout) ("frontend executable unresolvable: " ++ why)))
+        (_, Left why, _, _) -> pure (Left (ToolUnbound (jrSupervisor req) ("supervisor unresolvable: " ++ why)))
+        (_, _, Left why, _) -> pure (Left (ToolUnbound (frontendExe layout) ("frontend assembler unbound: " ++ why)))
+        (_, _, _, Left why) -> pure (Left (ToolUnbound (frontendExe layout) ("frontend linker unbound: " ++ why)))
+        (Right fe, Right supTarget, Right asmExecs, Right linkExecs) -> do
+          canonSrc <- canonicalEntrySource req
+          let feInvocation = frontendExe layout
+              supInvocation = jrSupervisor req
+              inputs = compilerStageInputs feInvocation fe supInvocation supTarget
+                req canonSrc jstgDir ghcDir stage (nub (asmExecs ++ linkExecs)) env
+          madeTmp <- ensureChildTmp stage
+          case madeTmp of
+            Left why -> pure (Left (ToolUnbound fe why))
+            Right () -> do
+              madePol <- makeOwnedDir policyDir
+              case madePol of
+                Left why -> pure (Left (ToolUnbound fe why))
+                Right _ -> do
+                  staged <- withStagedFrontendPolicy policyDir inputs $ \(eff, profile) ->
+                    case wrapRequestArgv eff profile (feInvocation : srToolArgs (extraFrontendRequest req layout jstgDir ghcDir display)) of
+                      Left why -> pure (Left (ToolUnbound fe ("compiler stage policy refused: " ++ why)))
+                      Right [] -> pure (Left (ToolUnbound fe "compiler stage policy produced empty argv"))
+                      Right executed@(exe : args) -> withPhase timing Frontend
+                        (fmap (toOutcome executed) (runCapturedIn (jrDriverCwd req)
+                          (SupervisedRequest (jrSupervisor req) exe args
+                            (jrTimeoutSecs req) (jrCpuSecs req) (jrTimeoutSecs req))
+                          (jrCaps req)))
+                  case staged of
+                    Left why -> pure (Left (ToolUnbound fe why))
+                    Right outcome -> pure outcome
+  where
+    toOutcome :: [String] -> CapturedOutcome -> Either PipelineFailure [String]
+    toOutcome executed captured = case coProc captured of
+      ProcOk -> Right executed
+      _ -> Left (FrontendFailed captured)
+
+-- | Ensure the owned frontend child-tmp leaf: create-and-verify it
+-- when absent (same ownership checks as 'makeOwnedDir'), tolerate it
+-- when the entry compile already created it. Never removes or reuses
+-- an unowned directory: only this stage's own leaf is named here.
+ensureChildTmp :: FilePath -> IO (Either String ())
+ensureChildTmp stage = do
+  let tmp = stage </> "child-tmp"
+  created <- try (createDirectory tmp) :: IO (Either IOException ())
+  case created of
+    Right () -> fmap (fmap (const ())) (verifyOwnedDir tmp)
+    Left err
+      | isAlreadyExistsError err -> pure (Right ())
+      | otherwise -> pure (Left ("cannot create owned child directory " ++ tmp ++ ": " ++ show err))
+
+-- | Compile-only admission evidence: every published artifact path
+-- with its byte count (sorted for determinism), plus the per-source
+-- frontend evidence argv exactly as executed (tool plus args, staged
+-- wrapper included -- observed, never reconstructed, the same
+-- honesty rule as 'JarSuccess').
+data CompileOnlySuccess = CompileOnlySuccess
+  { cosOutputs :: ![(FilePath, Integer)]
+  , cosFrontendArgv :: ![[String]]
+  } deriving (Eq, Show)
+
+-- | Compile-only entry (@-c@, or @--make@ without @-o@): usage and
+-- identity preflight first (no output created), then one thin staged
+-- frontend run per source (real GHC typecheck and object/interface
+-- emission, real diagnostics on failure), then GHC-faithful artifact
+-- publication (see 'Note [Compile-only output placement]'). No @Main@
+-- entry requirement, no Java compile, no JAR link, no boot gate (no
+-- boot document is read on this lane; the staged sandbox, the bound
+-- schema check at the CLI, and the optional batched resource
+-- verification below carry integrity instead).
+runSourceToJarCompileOnly :: JarRequest -> IO (Either JarFailure CompileOnlySuccess)
+runSourceToJarCompileOnly = runSourceToJarCompileOnlyAnnounced silentAnnouncer
+
+-- | Compile-only entry with stage announcements. Each source
+-- announces its own @Compiling@ line (no @Linking@ line: nothing
+-- links on this lane); preflight refusal announces nothing.
+runSourceToJarCompileOnlyAnnounced :: Announcer -> JarRequest -> IO (Either JarFailure CompileOnlySuccess)
+runSourceToJarCompileOnlyAnnounced = runSourceToJarCompileOnlyAnnouncedTimed noTiming
+
+-- | Explicit opt-in timing; announcements and typed outcomes unchanged.
+runSourceToJarCompileOnlyAnnouncedTimed :: Timing -> Announcer -> JarRequest -> IO (Either JarFailure CompileOnlySuccess)
+runSourceToJarCompileOnlyAnnouncedTimed timing ann req = do
+  outcome <- entryCompileOnly Nothing timing ann req
+  case outcome of
+    Left failure -> return (Left failure)
+    Right success -> return (Right success)
+
+-- | Compile-only entry with the installed-resource integrity strategy
+-- (the same batched verifier the link lane threads through
+-- 'Pipeline'; see the 'ResourceVerifier' contract there). Refusal
+-- fails the build before any frontend runs.
+runSourceToJarCompileOnlyAnnouncedTimedWithVerifier :: Maybe ResourceVerifier -> Timing -> Announcer -> JarRequest -> IO (Either JarFailure CompileOnlySuccess)
+runSourceToJarCompileOnlyAnnouncedTimedWithVerifier verifier timing ann req =
+  entryCompileOnly verifier timing ann req
+
+-- | Shared guarded compile-only entry: usage/identity preflight,
+-- masked staging, and genuine-async propagation are identical to the
+-- link entries; only the stage worker differs.
+entryCompileOnly :: Maybe ResourceVerifier -> Timing -> Announcer -> JarRequest -> IO (Either JarFailure CompileOnlySuccess)
+entryCompileOnly verifier timing ann req = do
+  result <- try (do
+    pre <- preflight req
+    case pre of
+      Left failure -> return (Left failure)
+      Right () -> maskedCompileOnly verifier timing ann req) :: IO (Either SomeException (Either JarFailure CompileOnlySuccess))
+  case result of
+    Right outcome -> return outcome
+    Left err
+      | isAsync err -> throwIO err
+      | otherwise ->
+          return (Left (JarPublish (jrOutput req ++ ": pipeline internal failure: " ++ show err)))
+
+-- | Staged compile-only run with no async leak: root allocation and
+-- per-source subdirectories sit under one mask with the stages
+-- restored to interruptible; the 'finally' cleanup removes any
+-- successfully allocated root on every path. A removal failure never
+-- masks the run outcome.
+maskedCompileOnly :: Maybe ResourceVerifier -> Timing -> Announcer -> JarRequest -> IO (Either JarFailure CompileOnlySuccess)
+maskedCompileOnly verifier timing ann req =
+  mask $ \restore -> do
+    fresh <- freshStageDir (jrOutput req)
+    case fresh of
+      Left why -> return (Left (JarStage why))
+      Right stage ->
+        (restore (runCompileOnlyStages verifier timing ann req stage))
+        `finally` (removeDirectoryRecursive stage `catch` ignoreIO)
+  where
+    ignoreIO :: IOException -> IO ()
+    ignoreIO _ = return ()
+
+-- | The compile-only stages in order, inside caller-owned staging;
+-- the first refusal wins.
+runCompileOnlyStages :: Maybe ResourceVerifier -> Timing -> Announcer -> JarRequest -> FilePath -> IO (Either JarFailure CompileOnlySuccess)
+runCompileOnlyStages verifier timing ann req stage = do
+  disco <- discoverInstalledResources (jrHome req)
+  case disco of
+    Left refusal -> return (Left (JarDiscovery (show refusal)))
+    Right resources -> do
+      let layout = layoutOf resources
+      verified <- case verifier of
+        Nothing -> pure (Right ())
+        Just check -> do
+          snaps <- check resources
+          case snaps of
+            Left refusal -> pure (Left ("compile-only resource integrity refused: " ++ show refusal))
+            Right _ -> pure (Right ())
+      case verified of
+        Left why -> return (Left (JarDiscovery why))
+        Right () -> do
+          penv <- Just <$> stagePolicyEnv resources
+          let sources = (jrSourceDisplay req, jrSource req) : jrExtraSources req
+          runSources penv resources layout sources 0 []
+  where
+    runSources :: PolicyBind -> DiscoveredResources -> InstalledLayout
+      -> [(FilePath, FilePath)] -> Int -> [[String]]
+      -> IO (Either JarFailure CompileOnlySuccess)
+    runSources _ _ _ [] _ argvEv =
+      publishCompileOnly req stage argvEv
+    runSources penv resources layout ((display, absolute) : rest) index argvEv = do
+      sub <- makeOwnedDir (stage </> ("c" ++ show index))
+      case sub of
+        Left why -> return (Left (JarStage why))
+        Right subDir -> do
+          jstgMade <- makeOwnedDir (subDir </> "jstg")
+          case jstgMade of
+            Left why -> return (Left (JarStage why))
+            Right jstgDir -> do
+              ghcMade <- makeOwnedDir (subDir </> "ghc")
+              case ghcMade of
+                Left why -> return (Left (JarStage why))
+                Right ghcDir -> do
+                  ann ("Compiling " ++ takeFileName display)
+                  one <- runOneFrontend timing req layout jstgDir ghcDir (display, absolute)
+                    subDir (frontendToolsDirs resources) penv (subDir </> "frontend-policy")
+                  case one of
+                    Left failure -> return (Left (JarJSTG failure))
+                    Right executed ->
+                      runSources penv resources layout rest (index + 1) (argvEv ++ [executed])
+
+-- | Publish compile-only artifacts with GHC-faithful placement (see
+-- 'Note [Compile-only output placement]'). Every emitted object or
+-- interface file is copied once; destinations that do not exist
+-- refuse (GHC fails the same way). A failed build creates nothing:
+-- copies happen only after every source compiled successfully.
+publishCompileOnly :: JarRequest -> FilePath -> [[String]] -> IO (Either JarFailure CompileOnlySuccess)
+publishCompileOnly req stage argvEv = do
+  listed <- listCompileOutputs stage
+  case listed of
+    Left why -> return (Left (JarPublish why))
+    Right artifacts -> do
+      placed <- placeCompileOutputs req artifacts
+      case placed of
+        Left why -> return (Left (JarPublish why))
+        Right paths -> do
+          sized <- mapM sizeOutput (map fst paths)
+          case sequence sized of
+            Left why -> return (Left (JarPublish why))
+            Right outputs -> return (Right (CompileOnlySuccess (sort outputs) argvEv))
+  where
+    sizeOutput :: FilePath -> IO (Either String (FilePath, Integer))
+    sizeOutput path = do
+      sized <- try (getFileSize path) :: IO (Either IOException Integer)
+      case sized of
+        Left err -> return (Left ("cannot size published artifact " ++ path ++ ": " ++ show err))
+        Right n -> return (Right (path, n))
+
+-- | Every compiler-emitted object/interface file under the per-source
+-- stage dirs, sorted for determinism: GHC object (@.o@),
+-- interface (@.hi@), HIE (@.hie@) and dynamic variants. JSTG
+-- documents are intermediate on this lane and never publish.
+listCompileOutputs :: FilePath -> IO (Either String [(FilePath, FilePath)])
+listCompileOutputs stage = do
+  subs <- try (listDirectory stage) :: IO (Either IOException [FilePath])
+  case subs of
+    Left err -> return (Left ("cannot list compile-only stage: " ++ show err))
+    Right names -> go (sort [stage </> name </> "ghc" | name <- names]) []
+  where
+    go :: [FilePath] -> [(FilePath, FilePath)] -> IO (Either String [(FilePath, FilePath)])
+    go [] acc = return (Right (sort acc))
+    go (dir : rest) acc = do
+      entries <- try (listDirectory dir) :: IO (Either IOException [FilePath])
+      case entries of
+        Left err -> return (Left ("cannot list compile-only object directory " ++ dir ++ ": " ++ show err))
+        Right files ->
+          let kept = [(dir </> file, file) | file <- files, takeExtension file `elem` compileArtifactExtensions]
+          in go rest (acc ++ kept)
+
+-- | Compiler-emitted artifact extensions published by
+-- 'publishCompileOnly'. Diagnostics dumps (@.dump-*@) stay in
+-- staging: the testsuite compares compiler streams, not files.
+compileArtifactExtensions :: [String]
+compileArtifactExtensions = [".o", ".hi", ".hie", ".dyn_o", ".dyn_hi"]
+
+-- | Copy each artifact to its GHC-faithful destination (see 'Note
+-- [Compile-only output placement]'). Single source with an explicit
+-- @-o@: the lone object lands at @-o@ exactly. Returns the placed
+-- paths for sizing.
+placeCompileOutputs :: JarRequest -> [(FilePath, FilePath)] -> IO (Either String [(FilePath, ())])
+placeCompileOutputs req artifacts = do
+  let entryDir = takeDirectory (jrSource req)
+      objDir = firstJust [jrOdir req, jrOutputDir req]
+      hiDir = firstJust [jrHidir req, jrOutputDir req]
+      hieDir = firstJust [jrHiedir req, jrHidir req, jrOutputDir req]
+  case (jrExtraSources req, jrOutputExplicit req) of
+    ([], True) -> placeSingleExplicit entryDir objDir hiDir hieDir artifacts
+    _ -> placeGeneral entryDir objDir hiDir hieDir artifacts
+  where
+    firstJust :: [Maybe FilePath] -> Maybe FilePath
+    firstJust [] = Nothing
+    firstJust (Just dir : _) = Just dir
+    firstJust (Nothing : rest) = firstJust rest
+    -- Single source with an explicit @-o@: the lone @.o@ lands at @-o@
+    -- exactly; everything else lands beside it (modulo @-*dir@ flags).
+    -- No object (e.g. @-fno-code@) publishes interfaces only, exactly
+    -- like GHC.
+    placeSingleExplicit :: FilePath -> Maybe FilePath -> Maybe FilePath -> Maybe FilePath
+      -> [(FilePath, FilePath)] -> IO (Either String [(FilePath, ())])
+    placeSingleExplicit _entryDir objDir hiDir hieDir found = do
+      let objects = [pair | pair@(_, base) <- found, takeExtension base == ".o"]
+          others = [pair | pair@(_, base) <- found, takeExtension base /= ".o"]
+          outDir = takeDirectory (jrOutput req)
+      case objects of
+        [(staged, _)] -> do
+          named <- copyTo (jrOutput req) staged
+          case named of
+            Left why -> return (Left why)
+            Right () -> placeAll outDir (orElse hiDir outDir) (orElse hieDir (orElse hiDir outDir)) others
+        _ -> placeGeneral outDir objDir hiDir hieDir found
+    -- General placement: objects to @-odir@ (else the default),
+    -- interfaces to @-hidir@, HIE files to @-hiedir@.
+    placeGeneral :: FilePath -> Maybe FilePath -> Maybe FilePath -> Maybe FilePath
+      -> [(FilePath, FilePath)] -> IO (Either String [(FilePath, ())])
+    placeGeneral entryDir objDir hiDir hieDir found =
+      placeAll (orElse objDir entryDir) (orElse hiDir entryDir) (orElse hieDir (orElse hiDir entryDir)) found
+    orElse :: Maybe FilePath -> FilePath -> FilePath
+    orElse (Just dir) _ = dir
+    orElse Nothing def = def
+    -- Verify every destination directory first (GHC fails the same
+    -- way on a missing directory), then copy every artifact once.
+    placeAll :: FilePath -> FilePath -> FilePath -> [(FilePath, FilePath)] -> IO (Either String [(FilePath, ())])
+    placeAll defObj defHi defHie found = do
+      let dests = nub [destOf base | (_, base) <- found]
+      missing <- firstMissing dests
+      case missing of
+        Just dir -> return (Left ("compile-only destination directory does not exist: " ++ dir))
+        Nothing -> go found
+      where
+        destOf :: FilePath -> FilePath
+        destOf base = case takeExtension base of
+          ext | ext == ".o" || ext == ".dyn_o" -> defObj
+              | ext == ".hie" -> defHie
+              | otherwise -> defHi
+        firstMissing [] = return Nothing
+        firstMissing (dir : rest) = do
+          exists <- doesDirectoryExist dir
+          if exists then firstMissing rest else return (Just dir)
+        go [] = return (Right [])
+        go ((staged, base) : rest) = do
+          let dest = destOf base </> base
+          copied <- copyTo dest staged
+          case copied of
+            Left why -> return (Left why)
+            Right () -> do
+              placed <- go rest
+              case placed of
+                Left why -> return (Left why)
+                Right paths -> return (Right ((dest, ()) : paths))
+    copyTo :: FilePath -> FilePath -> IO (Either String ())
+    copyTo dest staged = do
+      copied <- try (copyFile staged dest) :: IO (Either IOException ())
+      case copied of
+        Left err -> return (Left ("cannot publish compile-only artifact to " ++ dest ++ ": " ++ show err))
+        Right () -> return (Right ())
 
 -- | Pinned-Java-25 probe: @java -version@ must exit 0 with complete
 -- diagnostics, and its first non-blank output line must name major 25

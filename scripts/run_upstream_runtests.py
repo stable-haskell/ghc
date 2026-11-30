@@ -2015,6 +2015,77 @@ def _is_usable_junit(path) -> bool:
     return root.tag in ("testsuite", "testsuites")
 
 
+# Note [JUnit illegal XML 1.0 control characters]
+# ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+# Upstream ``testsuite/driver/junit.py`` serializes the raw compiler
+# stdout/stderr bytes of every test into the ``--junit`` document via
+# ``ET.ElementTree(testsuites).write(...)``.  Compiler diagnostics for
+# bidi/binary tests (``T20263`` and friends) carry ANSI escapes and
+# bidirectional controls (``\\x1b``, ``\\u202a``-``\\u202e`` renders,
+# raw ``\\x00``-``\\x1f`` bytes), which are illegal in an XML 1.0
+# document: ``ET.fromstring`` then fails with ``ParseError:
+# not well-formed (invalid token)`` and the whole campaign verdict set
+# is lost to the one-error fallback below.  The repair here strips
+# ONLY the code points XML 1.0 forbids -- ``\\x00``-``\\x08``,
+# ``\\x0b``, ``\\x0c``, ``\\x0e``-``\\x1f``, ``\\x7f``-``\\x84``,
+# ``\\x86``-``\\x9f`` (tab/LF/CR and ``\\x85`` stay: they are legal)
+# -- and ONLY when the stripped bytes parse clean with a testsuite
+# root.  Anything else (empty, missing, truncated, structurally
+# invalid XML, undecodable bytes) keeps the historical fail-closed
+# behavior: the fallback below still replaces the file and the run
+# still reports nonzero.  Genuine malformed-XML failure behavior is
+# therefore preserved exactly; only the control-character corruption
+# the upstream writer demonstrably produces is repaired.
+_ILLEGAL_XML_1_0_RE = re.compile(
+    "[\x00-\x08\x0b\x0c\x0e-\x1f\x7f-\x84\x86-\x9f]")
+
+
+def _repair_illegal_xml_chars(path) -> bool:
+    """Strip illegal XML 1.0 control chars in place; True on repair.
+
+    Reads ``path`` as UTF-8, removes exactly
+    :data:`_ILLEGAL_XML_1_0_RE` matches, and -- only when the stripped
+    text parses with a ``testsuite``/``testsuites`` root -- replaces
+    the file atomically (same-directory temp file plus ``os.replace``,
+    so observers see old or complete bytes, never partial).  Returns
+    True when the file was repaired and is now usable.  Returns False
+    (leaving every byte untouched) when the file already parses, when
+    it is undecodable, or when stripping does not yield a usable
+    document -- the caller then takes the historical fallback path.
+    """
+    target = Path(path)
+    try:
+        text = target.read_text(encoding="utf-8")
+    except (OSError, UnicodeDecodeError):
+        return False
+    try:
+        ET.fromstring(text)
+    except ET.ParseError:
+        pass
+    else:
+        return False
+    cleaned = _ILLEGAL_XML_1_0_RE.sub("", text)
+    if cleaned == text:
+        return False
+    try:
+        root = ET.fromstring(cleaned)
+    except ET.ParseError:
+        return False
+    if root.tag not in ("testsuite", "testsuites"):
+        return False
+    tmp = target.parent / (target.name + ".clean-%d" % os.getpid())
+    try:
+        tmp.write_text(cleaned, encoding="utf-8")
+        os.replace(tmp, target)
+    except OSError:
+        try:
+            tmp.unlink()
+        except OSError:
+            pass
+        return False
+    return True
+
+
 def _is_usable_summary(path) -> bool:
     """True when ``path`` is a non-empty summary file."""
     try:
@@ -2071,13 +2142,25 @@ def ensure_driver_outputs(args, driver_rc) -> int:
 
     Verifies each file independently; missing, empty, or (for JUnit)
     malformed outputs are replaced by well-formed fallbacks recording
-    the harness-level failure.  Returns ``0`` when both files were
-    already usable (the caller preserves the driver exit), else ``1``.
-    Never touches valid driver outputs.
+    the harness-level failure, except that JUnit rejected only for
+    illegal XML 1.0 control characters (see Note [JUnit illegal XML
+    1.0 control characters]) is repaired in place and kept.  Returns
+    ``0`` when both files were already usable (the caller preserves
+    the driver exit), else ``1``.  Never touches valid driver
+    outputs, and never rewrites a file whose stripped bytes still do
+    not parse.
     """
     junit, summary = args.junit, args.summary_file
     problems = []
-    if not junit or not _is_usable_junit(junit):
+    if junit and not _is_usable_junit(junit):
+        if _repair_illegal_xml_chars(junit):
+            print("run_upstream_runtests: junit %r carried illegal XML 1.0 "
+                  "control characters; cleaned in place" % (junit,))
+        else:
+            problems.append("junit %r missing/empty/malformed" % (junit,))
+            _write_fallback_junit(junit, driver_rc=driver_rc,
+                                  problems=list(problems))
+    elif not junit:
         problems.append("junit %r missing/empty/malformed" % (junit,))
         _write_fallback_junit(junit or "junit.xml", driver_rc=driver_rc,
                               problems=list(problems))

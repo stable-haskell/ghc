@@ -184,6 +184,14 @@ wrapperChecks owned = do
         , Jar.jrPrune = False
         , Jar.jrFrontendChecks = []
         , Jar.jrSaveMainJstg = Nothing
+        , Jar.jrCompileOnly = False
+        , Jar.jrExtraSources = []
+        , Jar.jrFrontendArgs = []
+        , Jar.jrOutputDir = Nothing
+        , Jar.jrHidir = Nothing
+        , Jar.jrOdir = Nothing
+        , Jar.jrHiedir = Nothing
+        , Jar.jrOutputExplicit = False
         }
   autoOld <- Jar.runSourceToJarAutoAnnouncedTimed noTiming ann Jar.AutoTools req
   autoNew <- Jar.runSourceToJarAutoAnnouncedTimedWithVerifier Nothing noTiming verifier ann Jar.AutoTools req

@@ -54,6 +54,14 @@ request opts = JarRequest
   , jrFrontendChecks = Cli.coFrontendChecks opts
   , jrPrune = Cli.coPrune opts
   , jrSaveMainJstg = Cli.coSaveMainJstg opts
+  , jrCompileOnly = Cli.coCompileOnly opts
+  , jrExtraSources = []
+  , jrFrontendArgs = Cli.coGhcArgs opts
+  , jrOutputDir = Cli.coOutputDir opts
+  , jrHidir = Cli.coHidir opts
+  , jrOdir = Cli.coOdir opts
+  , jrHiedir = Cli.coHiedir opts
+  , jrOutputExplicit = False
   }
 
 pipeline :: JarRequest -> PipelineRequest
@@ -87,6 +95,9 @@ parserControls = do
     opts <- parsed [first, source, final]
     pure ("last-wins-" ++ first ++ "-" ++ final, Cli.coOpt opts == final))
     [(first, final) | first <- levels, final <- levels]
+  bareO <- parsed ["-O", source]
+  bareOLast <- parsed ["-O2", source, "-O"]
+  bareOFirst <- parsed ["-O", source, "-O2"]
   pure $
     [ ("native-default-stays-O1", Cli.coOpt defaults == "-O1")
     , ("O2-before-or-after-source", optimized == after)
@@ -96,10 +107,13 @@ parserControls = do
         && Cli.coTimings configured && Cli.coFrontendChecks configured == [CoreLint, StgLint, CmmLint])
     , ("resource-defaults-unchanged", Cli.coTimeoutSecs optimized == 600
         && Cli.coCpuSecs optimized == 60 && Cli.coMaxJstgBytes optimized == 1048576)
-    , ("usage-names-three-exact-levels", "[-O0|-O1|-O2]" `isInfixOf` Cli.usage "native-cli")
+    , ("usage-names-opt-family", "[-O|-O0|-O1|-O2]" `isInfixOf` Cli.usage "native-cli")
+    , ("bare-O-is-O1-alias", Cli.coOpt bareO == "-O1")
+    , ("bare-O-last-wins", Cli.coOpt bareOLast == "-O1")
+    , ("bare-O-first-loses", Cli.coOpt bareOFirst == "-O2")
     ] ++ singles ++ pairs ++
     [("unsupported-" ++ show args, refused args) | args <-
-      [["-O2"], ["-O", source], ["-O3", source], ["-O02", source], ["-O20", source],
+      [["-O2"], ["-O3", source], ["-O02", source], ["-O20", source],
        ["-O2=1", source], ["--opt-level=2", source], ["-O2", source, "Other.hs"],
        ["-O2", "-o"], ["-O2", "--cpu", "0", source], ["-O2", "--timeout", "bad", source],
        ["-O2", "--max-jstg-bytes", "0", source], ["-O2", "--ghc-arg", "-O3", source],

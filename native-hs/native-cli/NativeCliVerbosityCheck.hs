@@ -53,6 +53,9 @@ parserControls = do
                   "-o", "/owned/extensionless", "Main.hs"]
   configured <- parsed existing
   configuredQuiet <- parsed ("-v0" : existing)
+  verbose <- parsed ["-v1", "Main.hs"]
+  v0ThenV1 <- parsed ["-v0", "Main.hs", "-v1"]
+  v1ThenV0 <- parsed ["-v1", "Main.hs", "-v0"]
   pure $
     [ ("default-progress-enabled", not (Cli.coQuiet defaults))
     , ("exact-v0-admitted", Cli.coQuiet quiet)
@@ -68,10 +71,13 @@ parserControls = do
           && Cli.coMaxJstgBytes quiet == 1048576 && Cli.coOpt quiet == "-O1")
     , ("configured-resource-caps", Cli.coTimeoutSecs configuredQuiet == 17
           && Cli.coCpuSecs configuredQuiet == 9 && Cli.coMaxJstgBytes configuredQuiet == 8192)
-    , ("usage-names-exact-option", "[-v0]" `isInfixOf` Cli.usage "native-cli")
+    , ("usage-names-exact-option", "[-v0|-v1]" `isInfixOf` Cli.usage "native-cli")
+    , ("explicit-v1-admitted", not (Cli.coQuiet verbose) && Cli.coGhcArgs verbose == ["-v1"])
+    , ("v0-then-v1-last-wins", not (Cli.coQuiet v0ThenV1) && Cli.coGhcArgs v0ThenV1 == ["-v1"])
+    , ("v1-then-v0-last-wins", Cli.coQuiet v1ThenV0 && Cli.coGhcArgs v1ThenV0 == ["-v1"])
     ]
     ++ [("malformed-or-unsupported-" ++ show args, isRefused args) | args <-
-        [["-v0"], ["-v", "Main.hs"], ["-v1", "Main.hs"], ["-v2", "Main.hs"],
+        [["-v0"], ["-v", "Main.hs"], ["-v2", "Main.hs"],
          ["-v00", "Main.hs"], ["-v0=0", "Main.hs"], ["--verbosity=0", "Main.hs"],
          ["-v0", "Main.hs", "Other.hs"], ["-v0", "-o"],
          ["-v0", "--cpu", "0", "Main.hs"], ["-v0", "--timeout", "bad", "Main.hs"],

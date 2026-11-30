@@ -70,7 +70,7 @@
 -- modules (imported read-only, never edited).
 module Main where
 
-import Data.List (isPrefixOf)
+import Data.List (isPrefixOf, isSuffixOf)
 import DriverBinding (bindSchemaFile, installedSchemaOf, isAbsolutePath, readToolRecord)
 import InstalledResources
   ( DiscoveredResources (..)
@@ -91,13 +91,14 @@ import SourceToJar
   , JarRequest (..)
   , renderFailure
   , runSourceToJarAutoAnnouncedTimedWithVerifier
+  , runSourceToJarCompileOnlyAnnouncedTimedWithVerifier
   , runSourceToJarPairAnnouncedTimedWithVerifier
   , runSourceToJarPrunedAnnouncedTimedWithVerifier
   , validateBootJava
   )
 import Control.Exception (IOException, try)
 import SupervisedCapture (CaptureCaps (..))
-import System.Directory (canonicalizePath, getCurrentDirectory)
+import System.Directory (canonicalizePath, doesFileExist, getCurrentDirectory)
 import System.Environment (getArgs, getProgName)
 import System.Exit (ExitCode (..), exitWith)
 import System.FilePath ((</>), takeBaseName)
@@ -136,6 +137,37 @@ data JarCliOpts = JarCliOpts
   , coBootJavaDeadlineMs :: !(Maybe Integer)
   , coBootJavaHeap :: !(Maybe String)
   , coBootJavaPath :: !(Maybe String)
+  -- | GHC compile-only mode (@-c@): no link, no @Main@ entry
+  -- requirement; the real frontend typechecks and emits
+  -- object/interface files (see 'Note [Compile-only output
+  -- placement]' in 'SourceToJar').
+  , coCompileOnly :: !Bool
+  -- | Whole-module lane (@--make@): without @-o@ this is compile-only
+  -- (the adapter's multimod no-link rows); with @-o@ it links.
+  , coMake :: !Bool
+  -- | Extra source/module-name positionals beyond the first, in CLI
+  -- order. Only admitted with @-c@/@--make@ (the link lane keeps its
+  -- historical exactly-one-source shape).
+  , coExtraSources :: ![FilePath]
+  -- | Forwarded GHC flags in CLI order (the adapter's validated set:
+  -- @-X@ toggles, @-W@ groups and pinned @-W\<name\>@ spellings,
+  -- @-fwarn-@ controls, exact @-f@/@-d@ spellings, @-cpp@,
+  -- @-haddock@, @-no-hs-main@, @-rtsopts@, the HIE cluster,
+  -- @-i\<dir\>@ paths, @-package@/@-unit@/@-main-is@ pairs,
+  -- @-with-rtsopts@, @-v1@). The real frontend validates every
+  -- combination loudly; placement flags never ride here.
+  , coGhcArgs :: ![String]
+  -- | @-i\<dir\>@ import paths (also present verbatim in
+  -- 'coGhcArgs'); used to resolve module-name positionals exactly
+  -- like GHC resolves them against @-i@ roots plus the driver cwd.
+  , coIncludeDirs :: ![String]
+  -- | Accepted testsuite/makefile placement spellings (the staged
+  -- frontend keeps its own @-outputdir@; see 'Note [Compile-only
+  -- output placement]' in 'SourceToJar').
+  , coOutputDir :: !(Maybe FilePath)
+  , coHidir :: !(Maybe FilePath)
+  , coOdir :: !(Maybe FilePath)
+  , coHiedir :: !(Maybe FilePath)
   } deriving (Eq, Show)
 
 -- | Fixed stage caps (1MiB each way), matching the prototype CLI
@@ -162,17 +194,27 @@ usage :: String -> String
 usage prog =
   "usage: "
     ++ prog
-    ++ " [SRC] [-o OUT] [-O0|-O1|-O2] [-v0] [--home H] [--schema S]"
+    ++ " [SRC] [-o OUT] [-O|-O0|-O1|-O2] [-v0|-v1] [-c] [--make] [--home H] [--schema S]"
     ++ " [-dcore-lint] [-dstg-lint] [-dcmm-lint]"
     ++ " [--supervisor SV] [--sha256sum E]"
     ++ " [--timeout S] [--cpu S] [--max-jstg-bytes N] [--prune]"
     ++ " [--native-plan-pair] [--timings] [--save-main-jstg DIR]"
     ++ " [--boot-java-deadline-ms N --boot-java-heap FLAG --boot-java-path PATH]"
-    ++ " [--help] [--version]\n"
-    ++ "  exactly one source file is required; OUT defaults to\n"
-    ++ "  <Base>.jar beside the working directory; home, schema,\n"
-    ++ "  supervisor, and sha256sum default to the installed layout\n"
-    ++ "  and its tool records (flags override).\n"
+    ++ " [GHC-FLAGS] [--help] [--version]\n"
+    ++ "  exactly one source file is required (several with -c/--make);\n"
+    ++ "  OUT defaults to <Base>.jar beside the working directory; home,\n"
+    ++ "  schema, supervisor, and sha256sum default to the installed\n"
+    ++ "  layout and its tool records (flags override).\n"
+    ++ "  -c compiles without linking (object/interface files, no Main\n"
+    ++ "  required); --make without -o compiles without linking, with -o\n"
+    ++ "  it links. GHC-FLAGS are the testsuite adapter's validated set\n"
+    ++ "  (-X<Ext>, -W/-Wall/-Werror and pinned -W<name> spellings,\n"
+    ++ "  -fwarn-/-fno-warn- controls, exact -f/-d spellings, -cpp,\n"
+    ++ "  -haddock, -no-hs-main, -package template-haskell, -rtsopts,\n"
+    ++ "  -with-rtsopts, -i<dir>, -unit/-main-is values, -outputdir/\n"
+    ++ "  -hidir/-odir/-hiedir, -hie-file), forwarded to the real GHC\n"
+    ++ "  frontend, which validates every combination loudly. Genuinely\n"
+    ++ "  unknown flags still refuse with exit 2.\n"
     ++ "  Early demo: --prune enables experimental metadata pruning.\n"
     ++ "  --native-plan-pair is an experimental opt-in for two return-only methods; default off, incompatible with --prune.\n"
     ++ "  -v0 suppresses routine progress; diagnostics and explicit --timings remain.\n"
@@ -192,9 +234,14 @@ usage prog =
     ++ "  (A candidate automatic profile exists UNWIRED in the library and is\n"
     ++ "  NOT active: no constants are claimed as installed-profile facts.)"
 
--- | Parse argv: flags anywhere, exactly one positional source, bare
--- @-O0@\/@-O1@\/@-O2@, with the last exact level winning. The default
--- remains @-O1@; this selects frontend optimisation, not a JVM speed claim.
+-- | Parse argv: flags anywhere, one positional source (several with
+-- @-c@\/@--make@), bare @-O@\/@-O0@\/@-O1@\/@-O2@, with the last exact
+-- level winning (@-O@ is GHC's documented @-O1@ alias). The default
+-- remains @-O1@; this selects frontend optimisation, not a JVM speed
+-- claim. Testsuite GHC flags (@-X@, @-W@, @-f@, @-d@, ...) are
+-- accepted by exact spelling or pinned grammar and forwarded verbatim
+-- to the real frontend (see 'testsuiteForwardFlags'); genuinely
+-- unknown flags still refuse, exactly like before.
 parseArgs :: [String] -> Either String JarCliOpts
 parseArgs argv = go argv emptyOpts
   where
@@ -220,6 +267,15 @@ parseArgs argv = go argv emptyOpts
         , coBootJavaDeadlineMs = Nothing
         , coBootJavaHeap = Nothing
         , coBootJavaPath = Nothing
+        , coCompileOnly = False
+        , coMake = False
+        , coExtraSources = []
+        , coGhcArgs = []
+        , coIncludeDirs = []
+        , coOutputDir = Nothing
+        , coHidir = Nothing
+        , coOdir = Nothing
+        , coHiedir = Nothing
         }
     go :: [String] -> JarCliOpts -> Either String JarCliOpts
     go [] opts = finish opts
@@ -227,12 +283,21 @@ parseArgs argv = go argv emptyOpts
     go ("--schema" : v : rest) opts = go rest (opts {coSchema = Just v})
     go ("--supervisor" : v : rest) opts = go rest (opts {coSupervisor = Just v})
     go ("--sha256sum" : v : rest) opts = go rest (opts {coSha256sum = Just v})
-    go ("-o" : v : rest) opts = go rest (opts {coJarOut = Just v})
+    go ("-o" : v : rest) opts
+      | null v || any (`elem` "\0\r\n") v = Left "need one nonempty -o output path (no NUL/newline smuggling)"
+      | "-" `isPrefixOf` v = Left "need one nonempty -o output path, not a flag"
+      | otherwise = go rest (opts {coJarOut = Just v})
     go ("-o" : []) _ = Left "missing value for -o"
+    go ("-O" : rest) opts = go rest (opts {coOpt = "-O1"})
     go ("-O0" : rest) opts = go rest (opts {coOpt = "-O0"})
     go ("-O1" : rest) opts = go rest (opts {coOpt = "-O1"})
     go ("-O2" : rest) opts = go rest (opts {coOpt = "-O2"})
     go ("-v0" : rest) opts = go rest (opts {coQuiet = True})
+    go ("-v1" : rest) opts = go rest (opts {coQuiet = False, coGhcArgs = coGhcArgs opts ++ ["-v1"]})
+    go ("-c" : rest) opts = go rest (opts {coCompileOnly = True})
+    go ("--make" : rest) opts
+      | coMake opts = Left "duplicate --make"
+      | otherwise = go rest (opts {coMake = True})
     go ("-dcore-lint" : rest) opts = go rest (opts {coFrontendChecks = coFrontendChecks opts ++ [CoreLint]})
     go ("-dstg-lint" : rest) opts = go rest (opts {coFrontendChecks = coFrontendChecks opts ++ [StgLint]})
     go ("-dcmm-lint" : rest) opts = go rest (opts {coFrontendChecks = coFrontendChecks opts ++ [CmmLint]})
@@ -266,47 +331,376 @@ parseArgs argv = go argv emptyOpts
       | null v = Left "--boot-java-path needs a nonempty PATH, got empty"
       | otherwise = go rest (opts {coBootJavaPath = Just v})
     go ("--boot-java-path" : []) _ = Left "missing value for --boot-java-path"
+    go ("-package" : v : rest) opts
+      | v /= blessedPackage = Left ("unsupported -package value " ++ show v ++ "; only -package " ++ blessedPackage ++ " rides")
+      | otherwise = go rest (opts {coGhcArgs = coGhcArgs opts ++ ["-package", v]})
+    go ("-package" : []) _ = Left "missing value for -package"
+    go ("-unit" : v : rest) opts
+      | not (isUnitValue v) = Left ("unsupported -unit value " ++ show v ++ "; need a unit id like main or @<unit>")
+      | otherwise = go rest (opts {coGhcArgs = coGhcArgs opts ++ ["-unit", v]})
+    go ("-unit" : []) _ = Left "missing value for -unit"
+    go ("-main-is" : v : rest) opts
+      | not (isMainIsValue v) = Left ("unsupported -main-is value " ++ show v ++ "; need a dotted entry path like Main.main")
+      | otherwise = go rest (opts {coGhcArgs = coGhcArgs opts ++ ["-main-is", v]})
+    go ("-main-is" : []) _ = Left "missing value for -main-is"
+    go ("-with-rtsopts" : v : rest) opts
+      | null v || any (`elem` "\0\r\n") v = Left "-with-rtsopts needs one nonempty value (no NUL/newline smuggling)"
+      | otherwise = go rest (opts {coGhcArgs = coGhcArgs opts ++ ["-with-rtsopts", v]})
+    go ("-with-rtsopts" : []) _ = Left "missing value for -with-rtsopts"
+    go ("-outputdir" : v : rest) opts = dirFlag "outputdir" (setOutputDir opts) v rest
+    go ("-outputdir" : []) _ = Left "missing value for -outputdir"
+    go ("-hidir" : v : rest) opts = dirFlag "hidir" (setHidir opts) v rest
+    go ("-hidir" : []) _ = Left "missing value for -hidir"
+    go ("-odir" : v : rest) opts = dirFlag "odir" (setOdir opts) v rest
+    go ("-odir" : []) _ = Left "missing value for -odir"
+    go ("-hiedir" : v : rest) opts = dirFlag "hiedir" (setHiedir opts) v rest
+    go ("-hiedir" : []) _ = Left "missing value for -hiedir"
+    go ("-hie-file" : v : rest) opts
+      | null v || any (`elem` "\0\r\n") v = Left "-hie-file needs one nonempty value (no NUL/newline smuggling)"
+      | otherwise = go rest (opts {coGhcArgs = coGhcArgs opts ++ ["-hie-file", v]})
+    go ("-hie-file" : []) _ = Left "missing value for -hie-file"
+    go ("-ignore-dot-ghci" : _) _ =
+      Left "unsupported GHCi flag -ignore-dot-ghci; no interpreter lane (use -fno-code lane flags)"
     go (arg : rest) opts
+      | arg `elem` testsuiteForwardFlags = go rest (opts {coGhcArgs = coGhcArgs opts ++ [arg]})
+      | isLanguageToggle arg = go rest (opts {coGhcArgs = coGhcArgs opts ++ [arg]})
+      | isWarningFlag arg = go rest (opts {coGhcArgs = coGhcArgs opts ++ [arg]})
+      | isWarningControl arg = go rest (opts {coGhcArgs = coGhcArgs opts ++ [arg]})
+      | isIncludeDir arg = go rest (opts {coGhcArgs = coGhcArgs opts ++ [arg], coIncludeDirs = coIncludeDirs opts ++ [drop 2 arg]})
+      | isWithRtsoptsEq arg = go rest (opts {coGhcArgs = coGhcArgs opts ++ [arg]})
       | "-" `isPrefixOf` arg = Left ("unknown or incomplete flag: " ++ arg)
+      | isTestsuiteSource arg = addSource arg rest opts
+      | otherwise = Left ("unsupported source/input " ++ show arg ++ "; need a .hs file or module name")
+    setOutputDir opts v = opts {coOutputDir = Just v}
+    setHidir opts v = opts {coHidir = Just v}
+    setOdir opts v = opts {coOdir = Just v}
+    setHiedir opts v = opts {coHiedir = Just v}
+    dirFlag :: String -> (String -> JarCliOpts) -> String -> [String] -> Either String JarCliOpts
+    dirFlag name set v rest
+      | null v || any (`elem` "\0\r\n") v = Left ("-" ++ name ++ " needs one nonempty directory (no NUL/newline smuggling)")
+      | otherwise = go rest (set v)
+    addSource arg rest opts
       | null (coSource opts) = go rest (opts {coSource = arg})
+      | coCompileOnly opts || coMake opts = go rest (opts {coExtraSources = coExtraSources opts ++ [arg]})
       | otherwise = Left "at most one source file"
     finish :: JarCliOpts -> Either String JarCliOpts
     finish opts
       | null (coSource opts) = Left "missing source file"
       | coNativePlanPair opts && coPrune opts = Left "--native-plan-pair is incompatible with --prune"
       | coPrune opts && coSaveMainJstg opts /= Nothing = Left "--save-main-jstg applies to the automatic entry; refusing with --prune"
+      | isCompileOnly opts && coNativePlanPair opts = Left "--native-plan-pair needs a link; refusing with compile-only (-c / --make without -o)"
+      | isCompileOnly opts && bootJavaSet opts = Left "--boot-java-deadline-ms, --boot-java-heap and --boot-java-path need a link; refusing with compile-only (-c)"
+      | isCompileOnly opts && coSaveMainJstg opts /= Nothing = Left "--save-main-jstg exports the linked Main document; refusing with compile-only (-c)"
+      | isCompileOnly opts && coJarOut opts /= Nothing && not (null (coExtraSources opts)) =
+          Left "-o names the single object file; refusing multiple sources with -o in compile-only mode"
       | not (allOrNone [coBootJavaDeadlineMs opts /= Nothing, coBootJavaHeap opts /= Nothing, coBootJavaPath opts /= Nothing]) =
           Left "--boot-java-deadline-ms, --boot-java-heap and --boot-java-path must be given together"
       | otherwise = Right opts
+    -- | True on the compile-only lane: @-c@, or @--make@ without @-o@
+    -- (the adapter's multimod no-link profile).
+    isCompileOnly :: JarCliOpts -> Bool
+    isCompileOnly opts = coCompileOnly opts || (coMake opts && coJarOut opts == Nothing)
+    bootJavaSet :: JarCliOpts -> Bool
+    bootJavaSet opts = coBootJavaDeadlineMs opts /= Nothing || coBootJavaHeap opts /= Nothing || coBootJavaPath opts /= Nothing
     allOrNone :: [Bool] -> Bool
     allOrNone flags = and flags || not (or flags)
 
+-- | The one boot support library the pinned frontend resolves: every
+-- upstream @th@\/@quotes@ member carries @-package template-haskell@
+-- via @extra_hc_opts@. Mirrors the adapter's @_BLESSED_PACKAGE@.
+blessedPackage :: String
+blessedPackage = "template-haskell"
+
+-- | Exact single-token GHC spellings forwarded verbatim to the real
+-- frontend. Mirrors the adapter's validated tables
+-- (@_LINT_FLAGS@ minus the three lint spellings owned by
+-- 'coFrontendChecks', @_OUTPUT_NORMALIZATION_FLAGS@,
+-- @_ORACLE_DUMP_FLAGS@, @_PRINT_TOGGLES@,
+-- @_DIAGNOSTIC_TOGGLES@, @_INTERFACE_SPELLINGS@,
+-- @_CODEGEN_TOGGLES@, @_DUMP_CONTROL_FLAGS@,
+-- @_UNBOUNDED_DUMP_FLAGS@, the HIE cluster, @_NO_HS_MAIN_FLAGS@,
+-- @_PACKAGE_DB_SUPPRESSION_FLAGS@, @_RTS_LINK_FLAGS@,
+-- @_RENDERING_FLAGS@, @_WARNING_ERROR_FLAGS@,
+-- @_DEBUG_OUTPUT_FLAGS@, @_HADDOCK_FLAGS@, @_SOURCE_PATH_FLAGS@,
+-- @_CPP_FLAGS@, @_WARNING_GROUPS@). The pinned frontend validates
+-- each loudly, exactly like the native oracle run.
+testsuiteForwardFlags :: [String]
+testsuiteForwardFlags =
+  [ "-dlinear-core-lint", "-dlint"
+  , "-dsuppress-uniques", "-dsuppress-idinfo", "-dno-typeable-binds"
+  , "-dppr-debug", "-dsuppress-all", "-dsuppress-ticks"
+  , "-ddump-splices", "-ddump-deriv", "-ddump-tc"
+  , "-fprint-explicit-foralls", "-fprint-explicit-kinds"
+  , "-fprint-explicit-runtime-reps", "-fprint-expanded-synonyms"
+  , "-fprint-typechecker-elaboration"
+  , "-fdefer-type-errors", "-fdiagnostics-show-caret"
+  , "-fenable-th-splice-warnings", "-fno-max-valid-hole-fits"
+  , "-fno-max-refinement-hole-fits", "-fno-show-error-context"
+  , "-fdefer-typed-holes", "-funclutter-valid-hole-fits", "-w"
+  , "-fwrite-interface"
+  , "-fcheck-prim-bounds", "-funoptimized-core-for-interpreter"
+  , "-fobject-code"
+  , "-fno-dump-with-ways", "-fdump-with-ways", "-ddump-to-file"
+  , "-ddump-simpl", "-ddump-types", "-ddump-rule-firings"
+  , "-ddump-rules", "-ddump-parsed-ast", "-ddump-spec"
+  , "-fno-code", "-fwrite-ide-info", "-fvalidate-ide-info"
+  , "-ddump-hie"
+  , "-no-hs-main"
+  , "-no-user-package-db"
+  , "-rtsopts"
+  , "-fshow-warning-groups", "-fno-diagnostics-show-caret"
+  , "-fdiagnostics-color=never", "-fprint-error-index-links=never"
+  , "-Werror=compat"
+  , "-dno-debug-output"
+  , "-haddock"
+  , "-fhide-source-paths"
+  , "-cpp"
+  , "-W", "-Wall", "-Werror"
+  ]
+
+-- | Whether the token is a GHC @-X@ language toggle the pinned
+-- frontend validates. Mirrors the adapter's @_is_language_toggle@:
+-- exactly @-X\<Name\>@\/@-XNo\<Name\>@ with a leading uppercase
+-- letter (character-class scan, no newline smuggling). JVM-style
+-- @-Xss@\/@-Xmx@ shapes and bare @-X@ stay on the refusal path.
+isLanguageToggle :: String -> Bool
+isLanguageToggle arg = case arg of
+  ('-' : 'X' : c : rest) ->
+    isUpperAscii c && all isToggleChar (c : rest) && (c : rest) /= "No"
+  _ -> False
+  where
+    isUpperAscii c = 'A' <= c && c <= 'Z'
+    isToggleChar c =
+      ('a' <= c && c <= 'z') || ('A' <= c && c <= 'Z')
+        || ('0' <= c && c <= '9') || c == '_' || c == '\''
+
+-- | Pinned warning spellings evidenced by live upstream rows.
+-- Mirrors the adapter's @_WARNING_NAMES@ (the intersection of GHC
+-- 9.14 @warnFlagNames@ with spellings live in @simple_build@
+-- lanes); the pinned frontend validates each loudly.
+warningNames :: [String]
+warningNames =
+  [ "all-missed-specialisations", "cpp-undef"
+  , "defaulted-exception-context", "deprecated-flags"
+  , "deriving-typeable", "dodgy-exports", "dodgy-imports"
+  , "duplicate-exports", "gadt-mono-local-binds", "implicit-lift"
+  , "incomplete-export-warnings", "incomplete-patterns"
+  , "incomplete-record-selectors", "incomplete-record-updates"
+  , "incomplete-uni-patterns", "invalid-haddock"
+  , "missing-home-modules", "missing-signatures", "name-shadowing"
+  , "overlapping-patterns", "overflowed-literals"
+  , "partial-type-signatures", "prepositive-qualified-module"
+  , "redundant-bang-patterns", "redundant-constraints"
+  , "redundant-record-wildcards", "redundant-strictness-flags"
+  , "safe", "simplifiable-class-constraints", "tabs"
+  , "term-variable-capture", "type-defaults"
+  , "unicode-bidirectional-format-characters"
+  , "unrecognised-warning-flags", "unsupported-llvm-version"
+  , "unused-foralls", "unused-imports", "unused-matches"
+  , "unused-packages", "unused-record-wildcards", "unused-top-binds"
+  , "unused-type-patterns"
+  ]
+
+-- | Whether the token is a pinned GHC warning spelling. Exactly
+-- @-W\<name\>@\/@-Wno-\<name\>@ with @name@ in 'warningNames'.
+-- Mirrors the adapter's @_is_warning_flag@.
+isWarningFlag :: String -> Bool
+isWarningFlag arg =
+  any (`isPrefixOf` arg) ["-Wno-", "-W"]
+    && drop (if "-Wno-" `isPrefixOf` arg then 5 else 2) arg `elem` warningNames
+
+-- | Whether the token is a GHC warning control the frontend
+-- validates. Exactly @-fwarn-\<name\>@\/@-fno-warn-\<name\>@ with a
+-- lowercase-led hyphenated name. Mirrors the adapter's
+-- @_is_warning_control@.
+isWarningControl :: String -> Bool
+isWarningControl arg =
+  any check ["-fwarn-", "-fno-warn-"]
+  where
+    check prefix
+      | prefix `isPrefixOf` arg = case drop (length prefix) arg of
+          (c : rest) -> ('a' <= c && c <= 'z') && all isControlChar rest
+          [] -> False
+      | otherwise = False
+    isControlChar c = ('a' <= c && c <= 'z') || ('0' <= c && c <= '9') || c == '-'
+
+-- | Whether the token is a joined GHC @-i\<dir\>@ import-path
+-- spelling. Exactly @-i@ plus a nonempty non-dash-led directory
+-- word (character-class scan, so @-ignore-dot-ghci@ and its siblings
+-- cannot ride along here). Mirrors the adapter's @_is_include_dir@.
+isIncludeDir :: String -> Bool
+isIncludeDir arg = case arg of
+  ('-' : 'i' : c : rest) ->
+    c /= '-' && all isPathChar (c : rest)
+  _ -> False
+  where
+    isPathChar c = c /= '\0' && c /= '\r' && c /= '\n' && c /= ' ' && c /= '\t'
+
+-- | Whether the token is the @=@-joined RTS default-options
+-- spelling. Mirrors the adapter's @-with-rtsopts=@ lane: exact
+-- prefix only, nonempty payload, no NUL/newline smuggling.
+isWithRtsoptsEq :: String -> Bool
+isWithRtsoptsEq arg =
+  "-with-rtsopts=" `isPrefixOf` arg
+    && let payload = drop (length "-with-rtsopts=") arg
+       in not (null payload) && all (`notElem` "\0\r\n") payload
+
+-- | Whether the token is a @--make@ target word: a bare identifier
+-- or dotted path. Mirrors the adapter's @_TARGET_NAME@ grammar.
+isModuleName :: String -> Bool
+isModuleName arg = case splitDots arg of
+  [] -> False
+  (first : rest) -> isBareIdent first && all isDottedIdent rest
+  where
+    splitDots [] = [""]
+    splitDots ('.' : cs) = "" : splitDots cs
+    splitDots (c : cs) = case splitDots cs of
+      (part : parts) -> (c : part) : parts
+      [] -> [[c]]
+    isBareIdent (c : cs) = isAlphaAscii c && all isIdentChar cs
+    isBareIdent [] = False
+    isDottedIdent (c : cs) = ('A' <= c && c <= 'Z') && all isIdentChar cs
+    isDottedIdent [] = False
+    isAlphaAscii c = ('a' <= c && c <= 'z') || ('A' <= c && c <= 'Z')
+    isIdentChar c = isAlphaAscii c || ('0' <= c && c <= '9') || c == '_'
+
+-- | Whether the token is an adapter-admissible source positional: a
+-- @.hs@ file (no NUL/newline smuggling) or a @--make@ module-name
+-- target word. Mirrors the adapter's source acceptance.
+isTestsuiteSource :: String -> Bool
+isTestsuiteSource arg = isHsSource arg || isModuleName arg
+  where
+    isHsSource name =
+      ".hs" `isSuffixOf` name && all (`notElem` "\0\r\n") name
+
+-- | Whether the value is a plain unit id or a single-@-prefixed
+-- unit-group reference. Mirrors the adapter's @_UNIT_ID_RE@
+-- (@?[A-Za-z0-9_][A-Za-z0-9_.+-]*@, no whitespace/NUL smuggling).
+isUnitValue :: String -> Bool
+isUnitValue value =
+  let stripped = case value of
+        ('@' : rest) -> rest
+        other -> other
+  in case stripped of
+    (c : _) -> not (any (`elem` "\0\r\n \t") value)
+      && isUnitFirst c && all isUnitChar stripped
+    [] -> False
+  where
+    isUnitFirst c =
+      ('a' <= c && c <= 'z') || ('A' <= c && c <= 'Z')
+        || ('0' <= c && c <= '9') || c == '_'
+    isUnitChar c =
+      isUnitFirst c || c `elem` "+-."
+
+-- | Whether the value is a dotted entry path (@Main.main@ style).
+-- Mirrors the adapter's @_MAIN_IS_RE@.
+isMainIsValue :: String -> Bool
+isMainIsValue value = case splitDots value of
+  [] -> False
+  parts -> not (null parts) && all isEntryPart parts
+  where
+    splitDots [] = [""]
+    splitDots ('.' : cs) = "" : splitDots cs
+    splitDots (c : cs) = case splitDots cs of
+      (part : parts) -> (c : part) : parts
+      [] -> [[c]]
+    isEntryPart (c : cs) = isAlphaAscii c && all isEntryChar cs
+    isEntryPart [] = False
+    isAlphaAscii c = ('a' <= c && c <= 'z') || ('A' <= c && c <= 'Z')
+    isEntryChar c = isAlphaAscii c || ('0' <= c && c <= '9') || c == '_' || c == '\''
+
+-- | Resolved CLI paths: the caller spelling plus canonical absolute
+-- source, the absolute output, the driver cwd, the extra sources as
+-- (caller spelling, canonical absolute) pairs, whether @-o@ was
+-- explicit, and the absolutized placement directories.
+data ResolvedPaths = ResolvedPaths
+  { rpDisplay :: !FilePath
+  , rpSource :: !FilePath
+  , rpOutput :: !FilePath
+  , rpCwd :: !FilePath
+  , rpExtras :: ![(FilePath, FilePath)]
+  , rpExplicitOut :: !Bool
+  , rpOutputDir :: !(Maybe FilePath)
+  , rpHidir :: !(Maybe FilePath)
+  , rpOdir :: !(Maybe FilePath)
+  , rpHiedir :: !(Maybe FilePath)
+  } deriving (Eq, Show)
+
 -- | Resolve the source spelling against the working directory (the
 -- library keeps its absolute-only contract for 'jrSource'; the CLI
--- resolves once up front) and default the output beside it. Returns
--- the CALLER spelling alongside the canonical absolute source, the
--- absolute output, and the absolute driver cwd: the compile frontend
--- receives the caller spelling (so GHC records native-style relative
--- SrcSpans) while running with the driver cwd. Canonicalization
--- resolves symlinks (upstream @.run/@ layouts symlink the entry
--- source), so the sandbox grants cover the resolved target parent;
--- a resolution failure keeps the absolute spelling and later stages
--- refuse fail-closed.
-resolvePaths :: JarCliOpts -> IO (FilePath, FilePath, FilePath, FilePath)
+-- resolves once up front) and default the output beside it. Module
+-- names resolve exactly like GHC resolves them: dots map to
+-- directory separators plus @.hs@, searched under each @-i\<dir\>@
+-- root (then the driver cwd). A resolution failure refuses fail-closed
+-- (exit 2): the input names no compilable file. A file that exists
+-- but cannot canonicalize keeps the absolute spelling and later
+-- stages refuse fail-closed.
+resolvePaths :: JarCliOpts -> IO (Either String ResolvedPaths)
 resolvePaths opts = do
   cwd <- getCurrentDirectory
-  let display = coSource opts
-      rawSrc
-        | isAbsolutePath display = display
-        | otherwise = cwd </> display
-      out = case coJarOut opts of
-        Just given
-          | isAbsolutePath given -> given
-          | otherwise -> cwd </> given
-        Nothing -> cwd </> (takeBaseName display ++ ".jar")
-  resolved <- try (canonicalizePath rawSrc) :: IO (Either IOException FilePath)
-  let src = either (const rawSrc) id resolved
-  return (display, src, out, cwd)
+  let incRoots = map (absolutizeDir cwd) (coIncludeDirs opts)
+  entry <- resolveSource cwd incRoots (coSource opts)
+  case entry of
+    Left why -> return (Left why)
+    Right (display, src) -> do
+      extras <- mapM (resolveSource cwd incRoots) (coExtraSources opts)
+      case sequence extras of
+        Left why -> return (Left why)
+        Right pairs -> do
+          let out = case coJarOut opts of
+                Just given
+                  | isAbsolutePath given -> given
+                  | otherwise -> cwd </> given
+                Nothing -> cwd </> (takeBaseName display ++ ".jar")
+          return (Right ResolvedPaths
+            { rpDisplay = display
+            , rpSource = src
+            , rpOutput = out
+            , rpCwd = cwd
+            , rpExtras = pairs
+            , rpExplicitOut = coJarOut opts /= Nothing
+            , rpOutputDir = fmap (absolutizeDir cwd) (coOutputDir opts)
+            , rpHidir = fmap (absolutizeDir cwd) (coHidir opts)
+            , rpOdir = fmap (absolutizeDir cwd) (coOdir opts)
+            , rpHiedir = fmap (absolutizeDir cwd) (coHiedir opts)
+            })
+
+-- | Absolute directory spells stay absolute; relative ones resolve
+-- against the driver cwd, exactly like @-o@.
+absolutizeDir :: FilePath -> FilePath -> FilePath
+absolutizeDir cwd dir
+  | isAbsolutePath dir = dir
+  | otherwise = cwd </> dir
+
+-- | Resolve one CLI source positional to its (caller spelling,
+-- canonical absolute) pair. @.hs@ spellings resolve against the
+-- driver cwd; module names search @<dots-to-slashes>.hs@ under every
+-- @-i@ root, then the driver cwd (GHC's own search order).
+resolveSource :: FilePath -> [FilePath] -> FilePath -> IO (Either String (FilePath, FilePath))
+resolveSource cwd incRoots raw
+  | ".hs" `isSuffixOf` raw = do
+      let absolute
+            | isAbsolutePath raw = raw
+            | otherwise = cwd </> raw
+      resolved <- try (canonicalizePath absolute) :: IO (Either IOException FilePath)
+      return (Right (raw, either (const absolute) id resolved))
+  | isModuleName raw = do
+      let rel = map dotToSlash raw ++ ".hs"
+          candidates = [root </> rel | root <- incRoots ++ [cwd]]
+      found <- firstExisting candidates
+      case found of
+        Nothing -> return (Left ("cannot resolve module " ++ show raw ++ "; searched " ++ show candidates))
+        Just path -> do
+          resolved <- try (canonicalizePath path) :: IO (Either IOException FilePath)
+          return (Right (raw, either (const path) id resolved))
+  | otherwise = return (Left ("unsupported source/input " ++ show raw ++ "; need a .hs file or module name"))
+  where
+    dotToSlash '.' = '/'
+    dotToSlash c = c
+    firstExisting [] = return Nothing
+    firstExisting (path : rest) = do
+      exists <- doesFileExist path
+      if exists then return (Just path) else firstExisting rest
 
 -- | Explicit all-or-nothing boot Java validation from CLI flags:
 -- all three flags bind together (parser-gated) into a validated
@@ -414,70 +808,94 @@ runJar opts = do
           hPutStrLn stderr why
           return (ExitFailure 2)
         Right val -> do
-          (display, src, out, cwd) <- resolvePaths opts
-          let req =
-                JarRequest
-                  { jrHome = coHome opts
-                  , jrDigestProvider = Just provider
-                  , jrSchema = val
-                  , jrMaxJstgBytes = coMaxJstgBytes opts
-                  , jrSupervisor = sup
-                  , jrTimeoutSecs = coTimeoutSecs opts
-                  , jrCpuSecs = coCpuSecs opts
-                  , jrCaps = jarCaps
-                  , jrSource = src
-                  , jrSourceDisplay = display
-                  , jrDriverCwd = cwd
-                  , jrOutput = out
-                  , jrOpt = coOpt opts
-                  , jrFrontendChecks = coFrontendChecks opts
-                  , jrPrune = coPrune opts
-                  , jrSaveMainJstg = coSaveMainJstg opts
-                  }
-          -- Real pruning candidate (UNQUALIFIED: no parity/publication
-          -- acceptance yet, so no support claim): the pruned announced
-          -- entry keeps the exact Compiling/Linking phase lines. The
-          -- legacy entry keeps its loud 'jrPrune' refusal for direct
-          -- API callers; the installed 334 binary stays bound until a
-          -- new candidate passes.
-          --
-          -- NEW QUALIFICATION CANDIDATE (UNQUALIFIED: the maintained
-          -- 3-case public auto acceptance has not run yet, so no
-          -- support claim): the non-prune public CLI routes to the
-          -- automatic single-worker entry, which fires exactly the
-          -- same two phase lines and returns the ordinary product
-          -- unless exactly one worker selects a native plan. The
-          -- legacy 'runSourceToJar' functions stay available in the
-          -- library for API callers. The separate --native-plan-pair
-          -- opt-in permits the frozen exact-two profile; the default
-          -- remains single-worker auto, with no worker-name selector.
-          -- On every CLI route (pruned, automatic single and pair)
-          -- an absent boot config now establishes the bound native
-          -- boot receipt (validated-or-refused, never silent, never
-          -- Java-substituted); an explicit triple keeps the
-          -- supervised Java opt-in.
-          case bootJavaOf opts of
+          resolved <- resolvePaths opts
+          case resolved of
             Left why -> do
               hPutStrLn stderr ("source-to-jar refused: " ++ why)
               return (ExitFailure 2)
-            Right bootJava ->
-              if coPrune opts
-                then case pruneTools resources of
-                  Left why -> do
-                    hPutStrLn stderr ("prune toolchain unbound: " ++ why)
-                    return (ExitFailure 2)
-                  Right tools -> do
-                    outcome <-
-                      runSourceToJarPrunedAnnouncedTimedWithVerifier bootJava timing verifier (withVerbosity opts announceProgress) tools (pruneAdapterSecs opts) req
-                    report outcome
-                else do
-                  if coNativePlanPair opts
+            Right paths -> do
+              let req =
+                    JarRequest
+                      { jrHome = coHome opts
+                      , jrDigestProvider = Just provider
+                      , jrSchema = val
+                      , jrMaxJstgBytes = coMaxJstgBytes opts
+                      , jrSupervisor = sup
+                      , jrTimeoutSecs = coTimeoutSecs opts
+                      , jrCpuSecs = coCpuSecs opts
+                      , jrCaps = jarCaps
+                      , jrSource = rpSource paths
+                      , jrSourceDisplay = rpDisplay paths
+                      , jrDriverCwd = rpCwd paths
+                      , jrOutput = rpOutput paths
+                      , jrOpt = coOpt opts
+                      , jrFrontendChecks = coFrontendChecks opts
+                      , jrPrune = coPrune opts
+                      , jrSaveMainJstg = coSaveMainJstg opts
+                      , jrCompileOnly = coCompileOnly opts || (coMake opts && coJarOut opts == Nothing)
+                      , jrExtraSources = rpExtras paths
+                      , jrFrontendArgs = coGhcArgs opts
+                      , jrOutputDir = rpOutputDir paths
+                      , jrHidir = rpHidir paths
+                      , jrOdir = rpOdir paths
+                      , jrHiedir = rpHiedir paths
+                      , jrOutputExplicit = rpExplicitOut paths
+                      }
+              -- Real pruning candidate (UNQUALIFIED: no parity/publication
+              -- acceptance yet, so no support claim): the pruned announced
+              -- entry keeps the exact Compiling/Linking phase lines. The
+              -- legacy entry keeps its loud 'jrPrune' refusal for direct
+              -- API callers; the installed 334 binary stays bound until a
+              -- new candidate passes.
+              --
+              -- NEW QUALIFICATION CANDIDATE (UNQUALIFIED: the maintained
+              -- 3-case public auto acceptance has not run yet, so no
+              -- support claim): the non-prune public CLI routes to the
+              -- automatic single-worker entry, which fires exactly the
+              -- same two phase lines and returns the ordinary product
+              -- unless exactly one worker selects a native plan. The
+              -- legacy 'runSourceToJar' functions stay available in the
+              -- library for API callers. The separate --native-plan-pair
+              -- opt-in permits the frozen exact-two profile; the default
+              -- remains single-worker auto, with no worker-name selector.
+              -- On every CLI route (pruned, automatic single and pair)
+              -- an absent boot config now establishes the bound native
+              -- boot receipt (validated-or-refused, never silent, never
+              -- Java-substituted); an explicit triple keeps the
+              -- supervised Java opt-in.
+              --
+              -- Compile-only lane (@-c@, or @--make@ without @-o@): the
+              -- real GHC frontend typechecks and emits object/interface
+              -- files with no @Main@ entry requirement and no JAR link
+              -- (one @Compiling@ line per source, no @Linking@ line).
+              -- Type errors exit 1 with the real GHC diagnostic, never
+              -- CLI usage text.
+              case bootJavaOf opts of
+                Left why -> do
+                  hPutStrLn stderr ("source-to-jar refused: " ++ why)
+                  return (ExitFailure 2)
+                Right bootJava ->
+                  if jrCompileOnly req
                     then do
-                      outcome <- runSourceToJarPairAnnouncedTimedWithVerifier bootJava timing verifier (withVerbosity opts announceProgress) AutoTools req
-                      report (fmap fst outcome)
+                      outcome <- runSourceToJarCompileOnlyAnnouncedTimedWithVerifier (Just verifier) timing (withVerbosity opts announceProgress) req
+                      report outcome
+                    else if coPrune opts
+                    then case pruneTools resources of
+                      Left why -> do
+                        hPutStrLn stderr ("prune toolchain unbound: " ++ why)
+                        return (ExitFailure 2)
+                      Right tools -> do
+                        outcome <-
+                          runSourceToJarPrunedAnnouncedTimedWithVerifier bootJava timing verifier (withVerbosity opts announceProgress) tools (pruneAdapterSecs opts) req
+                        report outcome
                     else do
-                      outcome <- runSourceToJarAutoAnnouncedTimedWithVerifier bootJava timing verifier (withVerbosity opts announceProgress) AutoTools req
-                      report (fmap fst outcome)
+                      if coNativePlanPair opts
+                        then do
+                          outcome <- runSourceToJarPairAnnouncedTimedWithVerifier bootJava timing verifier (withVerbosity opts announceProgress) AutoTools req
+                          report (fmap fst outcome)
+                        else do
+                          outcome <- runSourceToJarAutoAnnouncedTimedWithVerifier bootJava timing verifier (withVerbosity opts announceProgress) AutoTools req
+                          report (fmap fst outcome)
     report outcome =
       case outcome of
         Left failure -> do
@@ -486,7 +904,9 @@ runJar opts = do
             JarUsage _ -> return (ExitFailure 2)
             _ -> return (ExitFailure 1)
         -- The typed receipt stays internal: required stdout is
-        -- exactly the two phase lines by default, or empty with -v0.
+        -- exactly the phase lines by default (Compiling/Linking on
+        -- the link lane, one Compiling per source on the compile-only
+        -- lane), or empty with -v0.
         Right _ -> return ExitSuccess
 
 -- | Entry point: @--help@\/@--version@ win wherever they appear.

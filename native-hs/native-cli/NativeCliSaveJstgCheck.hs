@@ -22,9 +22,10 @@ import Control.Monad (forM_, unless)
 import Data.List (isInfixOf)
 import qualified Data.ByteString as BS
 import qualified Data.ByteString.Char8 as BSC
+import InstalledResources (DigestProvider)
 import Jstg.Json (JVal (..))
 import qualified Main as Cli
-import SourceToJar (DigestProvider, JarFailure (..), JarRequest (..), exportMainJstg)
+import SourceToJar (JarFailure (..), JarRequest (..), exportMainJstg)
 import System.Directory (createDirectory, doesDirectoryExist, removeDirectoryRecursive)
 import System.Environment (getArgs)
 import System.FilePath (takeDirectory)
@@ -62,6 +63,14 @@ request opts = JarRequest
   , jrFrontendChecks = Cli.coFrontendChecks opts
   , jrPrune = Cli.coPrune opts
   , jrSaveMainJstg = Cli.coSaveMainJstg opts
+  , jrCompileOnly = Cli.coCompileOnly opts
+  , jrExtraSources = []
+  , jrFrontendArgs = Cli.coGhcArgs opts
+  , jrOutputDir = Cli.coOutputDir opts
+  , jrHidir = Cli.coHidir opts
+  , jrOdir = Cli.coOdir opts
+  , jrHiedir = Cli.coHiedir opts
+  , jrOutputExplicit = False
   , jrSupervisor = "/bound/supervisor"
   }
 
@@ -79,6 +88,8 @@ parserControls = do
     , ("flag-repeat-last-wins", Cli.coSaveMainJstg repeated == Just "/owned/second")
     , ("missing-value-refused", refused ["--save-main-jstg"])
     , ("prune-combination-refused", refused ["--prune", "--save-main-jstg", "/owned/export", source])
+    , ("compile-only-combination-refused", refused ["-c", source, "--save-main-jstg", "/owned/export"])
+    , ("make-no-output-combination-refused", refused ["--make", source, "--save-main-jstg", "/owned/export"])
     , ("prune-alone-still-parses", not (refused ["--prune", source]) && Cli.coSaveMainJstg pruned == Nothing)
     , ("other-options-preserved", flagged {Cli.coSaveMainJstg = Nothing} == defaults)
     , ("usage-names-flag", "--save-main-jstg DIR" `isInfixOf` Cli.usage "probe")

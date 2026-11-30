@@ -150,6 +150,14 @@ frontendReq = JarRequest
   , jrFrontendChecks = []
   , jrPrune = False
   , jrSaveMainJstg = Nothing
+  , jrCompileOnly = False
+  , jrExtraSources = []
+  , jrFrontendArgs = []
+  , jrOutputDir = Nothing
+  , jrHidir = Nothing
+  , jrOdir = Nothing
+  , jrHiedir = Nothing
+  , jrOutputExplicit = False
   }
 
 frontendEnv :: StageEnv

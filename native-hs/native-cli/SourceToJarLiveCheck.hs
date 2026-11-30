@@ -211,7 +211,7 @@ check home supervisor sha fixtures owned maybeClasspath = do
         , jrSchema = schema, jrMaxJstgBytes = defaultMaxJstgBytes
         , jrSupervisor = supervisor, jrTimeoutSecs = 120, jrCpuSecs = 60
         , jrCaps = CaptureCaps 1048576 4194304 1048576 4194304
-        , jrSource = source, jrSourceDisplay = source, jrDriverCwd = takeDirectory source, jrOutput = out, jrOpt = "-O1", jrPrune = False, jrFrontendChecks = [], jrSaveMainJstg = Nothing }
+        , jrSource = source, jrSourceDisplay = source, jrDriverCwd = takeDirectory source, jrOutput = out, jrOpt = "-O1", jrPrune = False, jrFrontendChecks = [], jrSaveMainJstg = Nothing, jrCompileOnly = False, jrExtraSources = [], jrFrontendArgs = [], jrOutputDir = Nothing, jrHidir = Nothing, jrOdir = Nothing, jrHiedir = Nothing, jrOutputExplicit = False }
       -- Success legs reach the envelope and therefore pin the live
       -- total plus its pre/post snapshot recheck (independent exact).
       -- Failure legs refuse at the frontend before any envelope use, so

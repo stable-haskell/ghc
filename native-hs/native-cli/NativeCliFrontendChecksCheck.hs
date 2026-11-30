@@ -53,6 +53,14 @@ request opts = JarRequest
   , jrFrontendChecks = Cli.coFrontendChecks opts
   , jrPrune = Cli.coPrune opts
   , jrSaveMainJstg = Cli.coSaveMainJstg opts
+  , jrCompileOnly = Cli.coCompileOnly opts
+  , jrExtraSources = []
+  , jrFrontendArgs = Cli.coGhcArgs opts
+  , jrOutputDir = Cli.coOutputDir opts
+  , jrHidir = Cli.coHidir opts
+  , jrOdir = Cli.coOdir opts
+  , jrHiedir = Cli.coHiedir opts
+  , jrOutputExplicit = False
   }
 
 layout :: InstalledLayout
@@ -115,6 +123,13 @@ parserControls = do
   orders <- mapM (\ordered -> do
     opts <- parsed (map fst ordered ++ [source])
     pure ("parser-order-" ++ show (map fst ordered), Cli.coFrontendChecks opts == map snd ordered)) (permutations checks)
+  forwarded <- mapM (\flag -> do
+    opts <- parsed [source, flag]
+    req <- pure (request opts)
+    pure ( ("forwarded-" ++ flag
+           , Cli.coGhcArgs opts == [flag]
+             && arguments req == expectedArgs "-O1" [flag]))) ["-dlint", "-fno-code", "-fno-dump-with-ways"]
+  odirOpts <- parsed [source, "-odir", "/outside"]
   pure $
     [ ("default-empty", null (Cli.coFrontendChecks defaults))
     , ("flags-anywhere", before == after)
@@ -124,10 +139,15 @@ parserControls = do
     ] ++ singles ++ orders ++ bootJavaControls ++
     [("unsupported-" ++ show args, refused args) | args <-
       [["-dcore-lint"], ["-dcore-lint=1", source], ["-dstg-lint=0", source], ["-dcmm-lint=1", source],
-       ["-dcore-lints", source], ["-dno-core-lint", source], ["-dlint", source],
-       ["--ghc-arg", "-dcore-lint", source], ["--jstg-only", source], ["-fno-code", source],
-       ["-odir", "/outside", source], ["-dcmm-lint", "1", source],
+       ["-dcore-lints", source], ["-dno-core-lint", source],
+       ["--ghc-arg", "-dcore-lint", source], ["--jstg-only", source],
+       ["-dcmm-lint", "1", source], ["-odir"],
        ["-dcore-lint", "-O3", source], ["-dstg-lint", source, "Other.hs"]]]
+    ++ forwarded
+    ++ [ ("odir-accepted-with-value", Cli.coOdir odirOpts == Just "/outside")
+       , ("odir-not-forwarded-to-frontend",
+           arguments (request odirOpts) == expectedArgs "-O1" [])
+       ]
 
 -- | Boot-Java CLI legs: all-or-nothing binding, positive deadline,
 -- and exact bound facts through the shared constructor.

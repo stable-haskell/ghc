@@ -630,6 +630,14 @@ legRequest st =
     , jrFrontendChecks = []
     , jrPrune = False
     , jrSaveMainJstg = Nothing
+    , jrCompileOnly = False
+    , jrExtraSources = []
+    , jrFrontendArgs = []
+    , jrOutputDir = Nothing
+    , jrHidir = Nothing
+    , jrOdir = Nothing
+    , jrHiedir = Nothing
+    , jrOutputExplicit = False
     }
 
 -- | Run one leg: set up a pristine copy, run the entry, collect the

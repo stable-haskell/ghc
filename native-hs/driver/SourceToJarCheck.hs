@@ -186,6 +186,14 @@ baseReq src out =
     , jrPrune = False
     , jrFrontendChecks = []
     , jrSaveMainJstg = Nothing
+    , jrCompileOnly = False
+    , jrExtraSources = []
+    , jrFrontendArgs = []
+    , jrOutputDir = Nothing
+    , jrHidir = Nothing
+    , jrOdir = Nothing
+    , jrHiedir = Nothing
+    , jrOutputExplicit = False
     }
 
 -- | Installed layout with fixed probe paths.
