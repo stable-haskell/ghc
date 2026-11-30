@@ -51,8 +51,21 @@ public final class Apply {
    * way while any of them is armed.
    */
   static boolean drainGateOpen(Fiber f) {
-    return FAST_RUNTIME
-        && !f.checking
+    return FAST_RUNTIME && directGateOpen(f);
+  }
+
+  /**
+   * Wave 34AJ: gates for the speculative compiled-{@code $direct} entry
+   * probes ({@link #directGuard} and its seven {@code tryDirect*} callers),
+   * minus the {@code FAST_RUNTIME} packaging flag. The same
+   * async/checking/alloc-limit discipline as {@link #drainGateOpen} stays:
+   * checking fibers always clear unused lanes and never take the shortcut.
+   * Fill elision, fuel-decrement YIELD/CONTINUE, the in-place stack drain,
+   * and the evaluated-thunk indirection shortcut stay behind {@link
+   * #drainGateOpen} unchanged.
+   */
+  static boolean directGateOpen(Fiber f) {
+    return !f.checking
         && !f.deliveringAsync
         && !f.allocLimitEnabled
         && !f.skipAsyncPoll
@@ -1025,9 +1038,10 @@ public final class Apply {
   /**
    * W43-28 shared speculative-entry guard for the seven {@code tryDirect*}
    * probes below: the six gates every saturated direct-entry speculation
-   * must pass, in the exact historical order (async/checking discipline,
-   * stale-proxy entry resolution, lane-count/arity match, scalar-shape
-   * gate, scalar-entry presence, bounded-nesting grant). Returns the real
+   * must pass, in the exact historical order (async/checking discipline
+   * via {@link #directGateOpen}, stale-proxy entry resolution,
+   * lane-count/arity match, scalar-shape gate, scalar-entry presence,
+   * bounded-nesting grant). Returns the real
    * entry on success and {@code null} on any decline; callers fall back
    * to the register path with identical semantics. Only a callee with a
    * compiled scalar {@code $direct} entry may run now: the base {@code
@@ -1043,14 +1057,22 @@ public final class Apply {
    * so INV-RTS-004 is unchanged.
    */
   private static Info directGuard(Fiber f, Pap pap, int addW, int addR) {
-    if (!drainGateOpen(f)) {
-      return null;
-    }
+    boolean fast = drainGateOpen(f);
     // Wave 34AJ: resolve a stale proxy Pap so the direct-entry gate below
     // tests the real entry (upgrades pap.fun in place on the first call).
     Info fun = pap.resolvedFun();
     if (fun == null) {
       return null;
+    }
+    if (!fast) {
+      // Outside the fast configuration only a materialized lazy-import
+      // entry may use the compiled direct handle (the Wave 34AJ unwrap
+      // contract). Ordinary entries keep the legacy slow register path
+      // (CONTINUE with f.next set) with identical lanes — see the
+      // w10-sat-direct default-mode legs.
+      if (!fun.slowDirectEligible() || !directGateOpen(f)) {
+        return null;
+      }
     }
     int nw = wordCountOf(pap) + addW;
     int nr = refCountOf(pap) + addR;

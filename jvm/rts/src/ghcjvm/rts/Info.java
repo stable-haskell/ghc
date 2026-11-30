@@ -296,6 +296,18 @@ public final class Info {
   private volatile java.lang.invoke.MethodHandle directEntry;
   private volatile boolean directEntryResolved;
   /**
+   * Wave 34AJ: slow-mode direct-entry eligibility. Set once when the {@link
+   * Linker} records this entry as the resolution target of a lazy import
+   * proxy (patch or first enter), never cleared: a saturated scalar apply
+   * of a materialized lazy import may then enter the compiled {@code
+   * $direct} body even outside the fast configuration (the Wave 34AJ unwrap
+   * contract), while ordinary entries keep the legacy slow register path
+   * (see the {@code w10-sat-direct} default-mode legs). Volatile for safe
+   * publication: the recording thread's materialization happens-before any
+   * reader of this flag, mirroring {@link #directEntry}.
+   */
+  private volatile boolean slowDirectEligible;
+  /**
    * W23: cached bound {@code $unboxed} worker handle plus the exact call-site
    * type it was resolved for (single-slot: one descriptor exposes at most
    * one carrier shape). Guarded by the {@code unboxedEntry} monitor.
@@ -1026,6 +1038,7 @@ public final class Info {
     copy.boxedStaticCache = this.boxedStaticCache;
     copy.directEntry = this.directEntry;
     copy.directEntryResolved = this.directEntryResolved;
+    copy.slowDirectEligible = this.slowDirectEligible;
     copy.unboxedEntry = this.unboxedEntry;
     copy.unboxedEntryType = this.unboxedEntryType;
     return copy;
@@ -1098,6 +1111,7 @@ public final class Info {
     copy.boxedStaticCache = this.boxedStaticCache;
     copy.directEntry = this.directEntry;
     copy.directEntryResolved = this.directEntryResolved;
+    copy.slowDirectEligible = this.slowDirectEligible;
     copy.unboxedEntry = this.unboxedEntry;
     copy.unboxedEntryType = this.unboxedEntryType;
     return copy;
@@ -1208,6 +1222,27 @@ public final class Info {
     }
     this.directEntry = mh;
     this.directEntryResolved = true;
+  }
+
+  /**
+   * Wave 34AJ: whether a saturated scalar apply may enter this entry's
+   * compiled {@code $direct} body outside the fast configuration. True only
+   * for entries the {@link Linker} recorded as a lazy import proxy's
+   * resolution target; ordinary entries always answer false and keep the
+   * legacy slow register path.
+   */
+  boolean slowDirectEligible() {
+    return slowDirectEligible;
+  }
+
+  /**
+   * Wave 34AJ: record this entry as a materialized lazy import target,
+   * enabling the slow-mode direct speculation in {@link
+   * ghcjvm.rts.Apply#directGuard}. Write-once ({@code false -> true});
+   * concurrent recordings store the same value.
+   */
+  void markSlowDirectEligible() {
+    slowDirectEligible = true;
   }
 
   /**

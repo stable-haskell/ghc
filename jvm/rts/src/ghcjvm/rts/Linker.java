@@ -3428,6 +3428,13 @@ public final class Linker {
     void noteResolved(Code real, Info realInfo) {
       resolved = real;
       resolvedInfo = realInfo;
+      if (realInfo != null) {
+        // Wave 34AJ: enable the slow-mode direct speculation for this
+        // entry (see Apply.directGuard): every proxy-resolution funnel
+        // lands here, so patch-time and first-enter recordings mark the
+        // same entry exactly once.
+        realInfo.markSlowDirectEligible();
+      }
     }
 
     Info resolvedInfo() {

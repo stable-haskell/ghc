@@ -1690,38 +1690,46 @@ public final class Fiber implements Stack {
       rhw = p;
     }
     framesPushed++;
-    // W69: O(1) gate tops. Unconditional on side-stack recording: the new
-    // push sits strictly above every live frame, so topCatchRsp always names
-    // the newest catch push and topUpdateRsp always dominates every live
-    // update's depth (see tryUnwindZeroUpdateFast for the exactness proof).
-    // All catch/update installs funnel through here (pushContinuation
-    // rejects specials in checking mode; no direct rs install ever places
-    // a CatchFrame or ThunkUpdate frame), the same funnel the side stack
-    // itself trusts.
-    //
-    // WO-NOFIB-FIBER-STACK-FAST: one unwindKind load feeds both the gate-top
-    // update and the record call. The old shape loaded the field twice with
-    // two branches on every push, including the hot normal-frame trajectory
-    // (now one load plus one predicted not-taken branch). The conjunction
-    // is unchanged: kind != NORMAL gates entry, and inside, a catch push
-    // records while a non-catch records only with a catch live.
+    // Wave 33D: single cold outline. The hot normal-frame trajectory is one
+    // unwindKind load plus one predicted not-taken branch; every special
+    // frame (catch, update, mask, apply) funnels into pushInfoCold, which
+    // maintains the W69 O(1) gate tops and the range-unwind side stack with
+    // the exact legacy semantics. One invoke keeps this method C2-leaf-sized
+    // (see the w33d budget check); C2 re-inlines the cold body on the rare
+    // special trajectory, so the catch-free special pushes that Wave 29AD
+    // used to skip outright now pay one cold call that returns before any
+    // store instead.
+    if (i.unwindKind != Info.UNWIND_NORMAL) {
+      pushInfoCold(i, p);
+    }
+  }
+
+  /**
+   * Wave 33D cold outline of {@link #pushInfo}: W69 gate-top maintenance
+   * plus the range-unwind side-stack record. Runs only for non-normal
+   * frames (ordinary {@code RETURN_POINT} pushes never enter).
+   *
+   * <p>Gate tops are unconditional on side-stack recording: the new push
+   * sits strictly above every live frame, so {@link #topCatchRsp} always
+   * names the newest catch push and {@link #topUpdateRsp} always dominates
+   * every live update's depth (see {@code tryUnwindZeroUpdateFast} for the
+   * exactness proof). All catch/update installs funnel through here
+   * ({@link #pushContinuation} rejects specials in checking mode; no direct
+   * {@code rs} install ever places a {@code CatchFrame} or {@code
+   * ThunkUpdate} frame), the same funnel the side stack itself trusts.
+   * A non-catch special pushed with no catch recorded anywhere stays a
+   * proven no-op inside {@link #noteSpecialPushSlow} (the Wave 29T prefix
+   * returns before any store).
+   */
+  private void pushInfoCold(Info i, int postPushRsp) {
     byte kind = i.unwindKind;
-    if (kind != Info.UNWIND_NORMAL) {
-      if (kind == Info.UNWIND_CATCH) {
-        topCatchRsp = p;
-      } else if (i == ThunkUpdate.frame()) {
-        topUpdateRsp = p;
-      }
-      // Wave 29AD: a non-catch special pushed with no catch recorded anywhere
-      // is a proven no-op inside noteSpecialPushSlow (the Wave 29T prefix
-      // returns before any store), so skip the call: every pushInfo caller on
-      // the catch-free trajectory (atomic-primops-cas Apply/ThunkUpdate pushes)
-      // saves the call plus the two-leg cold predicate. A catch push always
-      // records (it may establish the lowest catch), and anything pushed with
-      // a catch live keeps the exact record path.
-      if (kind == Info.UNWIND_CATCH || lowestCatchRsp != Integer.MAX_VALUE) {
-        noteSpecialPushSlow(i, p);
-      }
+    if (kind == Info.UNWIND_CATCH) {
+      topCatchRsp = postPushRsp;
+    } else if (i == ThunkUpdate.frame()) {
+      topUpdateRsp = postPushRsp;
+    }
+    if (kind == Info.UNWIND_CATCH || lowestCatchRsp != Integer.MAX_VALUE) {
+      noteSpecialPushSlow(i, postPushRsp);
     }
   }
 
