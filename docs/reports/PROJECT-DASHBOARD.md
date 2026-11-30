@@ -1,6 +1,6 @@
 # GHC-JVM Project Dashboard
 
-HEAD `6d55ef389` - master - Generated 2026-11-30 02:33 UTC.
+HEAD `af811bc9b` - master - Generated 2026-11-30 02:37 UTC.
 
 Sibling views: `perf-dashboard.html`, `estimation-dashboard.html`, `testsuite-pixel-normal.html`, `PERF-DASHBOARD.md`, `FLAG-SPRAWL-AUDIT.md`.
 
@@ -10,11 +10,11 @@ Sibling views: `perf-dashboard.html`, `estimation-dashboard.html`, `testsuite-pi
 - Upstream testsuite: 5,729/7,776 stock-passing (73.7%) on normal (-O0)
 - Ecosystem readiness: 0/71 pkgs PASS, 9/9 apps PASS (flagship 10/10 probes pass; stackage 408 cells PENDING)
 - TODO: 147 / 185 (79.5% [x]); flags: 126 permanent, 260 slated for retirement
-- Fleet: 127 commits / 24h; 26 worktrees tracked
+- Fleet: 128 commits / 24h; 26 worktrees tracked
 
 ## Commit Velocity (Hourly)
 
-Last 24h: 127 commits; 7d: 1090; 14d: 1446; 28d: 2020; 56d: 5540; Since 2026-08-20: 8,075 commits; peak 203/hr at 2026-09-21T20.
+Last 24h: 128 commits; 7d: 1091; 14d: 1447; 28d: 2021; 56d: 5541; Since 2026-08-20: 8,076 commits; peak 203/hr at 2026-09-21T20.
 
 
 ## Tracks (Engine % | Prod ghc and Corpus %)
@@ -114,6 +114,7 @@ Capacity and priority: P0 unblockers: 0 slices (0 IN_FLIGHT, 0 READY_PARALLEL); 
 
 ## Recent master Landings
 
+- `af811bc9b` 2026-11-30 11:34 [RTS] reports: re-render project-dashboard for Lane 85 job RCA, Investigate button, and top-of-page quotas
 - `6d55ef389` 2026-11-30 11:27 [GEN] lane85: closed-loop job RCA with false-green rc=0 detection + investigate
 - `1c75fac67` 2026-11-30 11:27 [PIXEL] cockpit-live: fix self-reload loop, scope SSE reload per-page, label executed vs total pass% in testsuite matrix, drop // on Gantt idle labels
 - `0f1ad3c87` 2026-11-30 11:18 [CONSOLIDATION] compiler-rss: memoize envelope joins, strict folds, fail-closed caps + triad
@@ -149,7 +150,6 @@ Capacity and priority: P0 unblockers: 0 slices (0 IN_FLIGHT, 0 READY_PARALLEL); 
 - `485a7c2cd` 2026-11-30 09:04 [PERF] nofib: stage vendored SRC_DEPS in-place via _NOFIB_SRC_DEPS
 - `0522bd737` 2026-11-30 09:09 [RTS] build(resource-budget): bake -with-rtsopts=-M1G into ghc-jvm-module-envelope and module-envelope-check to prevent 60GB+ OOM
 - `e9fdc46c8` 2026-11-30 09:03 [MULTIBACKEND] wasmgc: suite35 scope-correct freeness + Int64/driver admissions + triad
-- `2c1db9cfa` 2026-11-30 09:09 [PERF] reports(w44): full Tier 1-4 warm/cold + NoFib fast (112/118) + Temurin/Graal norm (110/118)
 
 ## Dependency Graph
 
@@ -224,12 +224,12 @@ flowchart LR
 
 ## Estimated Timeline (Gantt)
 
-Est. makespan: 3.4h (done ~2026-11-30 05:54 UTC); total work: 9.3h; effective parallelism: 2.8x; model: 6 Local L/M, 1 Build Lock, 2 Remote -j8.
+Est. makespan: 3.4h (done ~2026-11-30 05:58 UTC); total work: 9.3h; effective parallelism: 2.8x; model: 6 Local L/M, 1 Build Lock, 2 Remote -j8.
 
 Estimate calibration: 0.70x median actual/est over 217 samples (MAE 21.2m); calibrated ETA ~2.3h.
 
 - toolchain-liblink-alpha1/alpha1-stable-ghc-ng-cutover: +0h00m -> +0h37m on BuildLock-1 [P1 H 37m (raw 60m · H 0.62x)]
-- mstg-multibackend/mb-dotnet: -1h26m -> +0h05m on Local-1 [P1 M 20m (raw 30m · M 0.67x)]
+- mstg-multibackend/mb-dotnet: -1h30m -> +0h05m on Local-1 [P1 M 20m (raw 30m · M 0.67x)]
 - testsuite-pixel/pixel-triage: +0h00m -> +0h20m on Local-2 [P1 M 20m (raw 30m · M 0.67x)]
 - closed-loop-remediation/rem-p2-perf-sub2x: +0h00m -> +0h27m on Local-3 [P2 M 27m (raw 40m · M 0.67x)]
 - closed-loop-remediation/rem-p3-pixel-clusters: +0h00m -> +0h23m on Local-4 [P2 M 23m (raw 35m · M 0.67x)]
@@ -247,6 +247,7 @@ Estimate calibration: 0.70x median actual/est over 217 samples (MAE 21.2m); cali
 
 ## Recent master Landings
 
+- `af811bc9b` 2026-11-30 11:34 [RTS] reports: re-render project-dashboard for Lane 85 job RCA, Investigate button, and top-of-page quotas
 - `6d55ef389` 2026-11-30 11:27 [GEN] lane85: closed-loop job RCA with false-green rc=0 detection + investigate
 - `1c75fac67` 2026-11-30 11:27 [PIXEL] cockpit-live: fix self-reload loop, scope SSE reload per-page, label executed vs total pass% in testsuite matrix, drop // on Gantt idle labels
 - `0f1ad3c87` 2026-11-30 11:18 [CONSOLIDATION] compiler-rss: memoize envelope joins, strict folds, fail-closed caps + triad
@@ -282,7 +283,6 @@ Estimate calibration: 0.70x median actual/est over 217 samples (MAE 21.2m); cali
 - `485a7c2cd` 2026-11-30 09:04 [PERF] nofib: stage vendored SRC_DEPS in-place via _NOFIB_SRC_DEPS
 - `0522bd737` 2026-11-30 09:09 [RTS] build(resource-budget): bake -with-rtsopts=-M1G into ghc-jvm-module-envelope and module-envelope-check to prevent 60GB+ OOM
 - `e9fdc46c8` 2026-11-30 09:03 [MULTIBACKEND] wasmgc: suite35 scope-correct freeness + Int64/driver admissions + triad
-- `2c1db9cfa` 2026-11-30 09:09 [PERF] reports(w44): full Tier 1-4 warm/cold + NoFib fast (112/118) + Temurin/Graal norm (110/118)
 
 ## Remote Hosts
 

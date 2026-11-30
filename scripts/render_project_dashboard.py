@@ -5047,11 +5047,12 @@ tr:last-child td { border-bottom: 0; }
 #remote-queue-panel .queue-pills { display: flex; gap: 8px; flex-wrap: wrap; margin: 8px 0; }
 /* Note [Job log viewer] (Lane 81): compact Log buttons on Active and
    Last-5-Completed rows open the shared #jobLogModal viewer. */
-.q-log-btn { border: 1px solid var(--border-strong); background: var(--bg-subtle);
+.q-log-btn, .q-inv-btn { border: 1px solid var(--border-strong); background: var(--bg-subtle);
   color: var(--text-secondary); border-radius: 6px; padding: 1px 8px;
   font-size: 11.5px; font-weight: 600; cursor: pointer; font-family: inherit;
   margin-left: 6px; white-space: nowrap; }
-.q-log-btn:hover { background: var(--bg-hover); color: var(--text-primary); }
+.q-log-btn:hover, .q-inv-btn:hover { background: var(--bg-hover); color: var(--text-primary); }
+#remote-queue-panel td:last-child { white-space: nowrap; }
 .feed { list-style: none; margin: 0; padding: 0; }
 .feed li { display: flex; gap: 8px; align-items: baseline; padding: 5px 0;
   border-bottom: 1px solid var(--border-hairline); font-size: 12.5px; }
