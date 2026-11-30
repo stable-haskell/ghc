@@ -221,13 +221,18 @@ public final class WorkerBridgeCheck {
         "source is not the gated x+1 worker",
         e -> listMap(rhsArgs(e), "args", 0, "args[0]").put("reps", List.of("word")));
     // A genuine capture: a valid full-identity free variable the
-    // Reader accepts, so the refusal comes from the source-shape
-    // gate (empty-capture rule), not from document admission.
+    // Reader accepts. The default pipeline's pre-verify
+    // (JstgVerify before pass char-builder-sink) refuses the
+    // non-local free variable before WorkerBridge.select runs, so
+    // the end-to-end needle pins the pre-verify refusal; the
+    // independent bridge-gate proof below pins the WorkerBridge
+    // empty-capture refusal on the same bytes.
+    EntryEdit captured = e -> rhsMap(e).put("free", List.of(new LinkedHashMap<>(Map.of(
+        "entity", "binding", "module", "WorkerOk", "name", "cap",
+        "ns", "v", "unit", "main", "ord", 9))));
     expectSourceCase("src-captured-", "captured source fails module",
-        "source is not the gated x+1 worker",
-        e -> rhsMap(e).put("free", List.of(new LinkedHashMap<>(Map.of(
-            "entity", "binding", "module", "WorkerOk", "name", "cap",
-            "ns", "v", "unit", "main", "ord", 9)))));
+        "non-local free variable", captured);
+    expectGateCase("captured bridge gate refuses", "source is not the gated x+1 worker", captured);
     expectSourceCase("src-updatable-", "updatable source fails module",
         "source is not the gated x+1 worker", e -> rhsMap(e).put("update", "updatable"));
     expectSourceCase("src-doubleresult-", "double result source fails module",
@@ -238,7 +243,12 @@ public final class WorkerBridgeCheck {
         e -> strMap(binderMap(e), "id", "id").put("module", "Other"));
 
     // Ambiguous identity: two top-level entries carry the selected
-    // identity. The proof refuses instead of picking one.
+    // identity. The default pipeline's pre-verify (JstgVerify before
+    // pass char-builder-sink) refuses the duplicate top-level
+    // binding before WorkerBridge.select runs, so the end-to-end
+    // needle pins the pre-verify refusal; the independent
+    // bridge-gate proof below pins the WorkerBridge ambiguity
+    // refusal on the same bytes instead of picking one.
     {
       Path adir = Files.createTempDirectory("src-ambiguous-");
       Map<String, Object> adoc = mutableDoc(Files.readAllBytes(workerFixture("WorkerOk.jstg.json")));
@@ -249,8 +259,14 @@ public final class WorkerBridgeCheck {
       Path ajstg = adir.resolve("WorkerOk.jstg.json");
       Files.write(ajstg, abytes);
       writeSidecar(adir, "WorkerOk.jstg.json", WORKER, sha256Hex(abytes), SOURCE_SHA, T1_OK);
-      expectModuleFailure(ajstg, "ambiguous binding", "ambiguous source identity fails module");
+      expectModuleFailure(ajstg, "duplicate top-level binding", "ambiguous source identity fails module");
+      expectGateRefusal("ambiguous bridge gate refuses", "ambiguous binding", abytes);
     }
+
+    // Bridge-gate positive: the unmutated Ok document passes the
+    // independent source-shape proof directly (the substituted
+    // end-to-end case above exercises the same gate in situ).
+    expectGateAccepts("ok bridge gate accepts");
   }
 
   /** Functional mutation of the single worker entry of a fresh fixture copy. */
@@ -285,18 +301,61 @@ public final class WorkerBridgeCheck {
   }
 
   static void expectSourceCase(String prefix, String label, String needle, EntryEdit edit) throws Exception {
+    byte[] bytes = mutatedBytes(edit);
     Path dir = Files.createTempDirectory(prefix);
+    Path jstg = dir.resolve("WorkerOk.jstg.json");
+    Files.write(jstg, bytes);
+    writeSidecar(dir, "WorkerOk.jstg.json", WORKER, sha256Hex(bytes), SOURCE_SHA, T1_OK);
+    expectModuleFailure(jstg, needle, label);
+  }
+
+  /** Fresh Ok worker document bytes with one functional entry mutation applied. */
+  static byte[] mutatedBytes(EntryEdit edit) throws Exception {
     Map<String, Object> doc = mutableDoc(Files.readAllBytes(workerFixture("WorkerOk.jstg.json")));
     Map<String, Object> group = groupMap(doc);
     List<Object> binds = bindsList(group);
     @SuppressWarnings("unchecked")
     Map<String, Object> entry = (Map<String, Object>) binds.get(0);
     edit.apply(entry);
-    byte[] bytes = Json.render(doc).getBytes(StandardCharsets.UTF_8);
-    Path jstg = dir.resolve("WorkerOk.jstg.json");
-    Files.write(jstg, bytes);
-    writeSidecar(dir, "WorkerOk.jstg.json", WORKER, sha256Hex(bytes), SOURCE_SHA, T1_OK);
-    expectModuleFailure(jstg, needle, label);
+    return Json.render(doc).getBytes(StandardCharsets.UTF_8);
+  }
+
+  /**
+   * Independent bridge-gate proof for one mutated shape: invokes
+   * {@link WorkerBridge#gateSourceShape} directly (bypassing the
+   * optimizer pre-verify) and pins the WorkerBridge refusal. This
+   * keeps the bridge layer's own fail-closed strings covered even
+   * when the end-to-end compile refuses earlier at pre-verify.
+   */
+  static void expectGateCase(String label, String needle, EntryEdit edit) throws Exception {
+    expectGateRefusal(label, needle, mutatedBytes(edit));
+  }
+
+  /** Direct bridge-gate refusal on explicit document bytes. */
+  static void expectGateRefusal(String label, String needle, byte[] docBytes) {
+    String failed;
+    try {
+      WorkerBridge.gateSourceShape(docBytes, "main", "WorkerOk", "entry", "v",
+          Path.of("WorkerOk.worker.json"));
+      failed = null;
+    } catch (Exception e) {
+      failed = String.valueOf(e.getMessage());
+    }
+    check(label, failed != null && failed.contains(needle), String.valueOf(failed));
+  }
+
+  /** Direct bridge-gate acceptance of the unmutated Ok document. */
+  static void expectGateAccepts(String label) throws Exception {
+    byte[] bytes = Files.readAllBytes(workerFixture("WorkerOk.jstg.json"));
+    String failed;
+    try {
+      WorkerBridge.gateSourceShape(bytes, "main", "WorkerOk", "entry", "v",
+          Path.of("WorkerOk.worker.json"));
+      failed = null;
+    } catch (Exception e) {
+      failed = String.valueOf(e.getMessage());
+    }
+    check(label, failed == null, String.valueOf(failed));
   }
 
   @SuppressWarnings("unchecked")
