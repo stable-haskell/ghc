@@ -695,8 +695,8 @@ def live_client_js() -> str:
         '(function(){try{if(location.protocol!=="file:")'
         'document.documentElement.setAttribute("data-live","1")}'
         'catch(e){}'
-        + _job_log_modal_js() +
         'if(location.protocol==="file:")return;'
+        + _job_log_modal_js() +
         'try{if(!document.querySelector('
         "'script[data-htmx-local]')&&!window.htmx){"
         'var h=document.createElement("script");'
@@ -908,7 +908,7 @@ def live_client_js() -> str:
         'if(s==="codex")return"Codex";'
         'return String(label||prov||"?")}'
         'function quotaAgo(ts){try{var t=Date.parse(String(ts||""));'
-        'if(isNaN(t))return"";'
+        'if(!isFinite(t))return"";'
         'var m=Math.max(0,Math.floor((Date.now()-t)/60000));'
         'if(m<1)return"just now";'
         'if(m<60)return m+"m ago";'
@@ -919,8 +919,8 @@ def live_client_js() -> str:
         'if(s==="red")return"qred";'
         'if(s==="amber")return"qamber";'
         'if(s==="green")return"qgreen"}'
-        'var u=w&&w.used_pct!=null?Number(w.used_pct):NaN;'
-        'if(!isFinite(u)){var ws=p.windows||[];'
+        'var u=w&&w.used_pct!=null?Number(w.used_pct):-1;'
+        'if(u<0||!isFinite(u)){var ws=p.windows||[];'
         'u=ws.length?Number((ws[0]||{}).used_pct)||0:0}'
         'return quotaBarCls(u)}catch(e){return"qgreen"}}'
         'function patchQuotas(q){if(!q)return;'

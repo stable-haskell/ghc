@@ -8227,11 +8227,11 @@ def _ab_crash_badge_md(cells: list[str]) -> str:
 
 
 def _ab_drift_badge_md(cells: list[str]) -> str:
-    """``⚠ native drift >2% (`a`)`` (empty when no drifted cells)."""
+    """``[!] native drift >2% (`a`)`` (empty when no drifted cells)."""
     if not cells:
         return ""
     names = ", ".join(f"`{c}`" for c in cells)
-    return f"⚠ native drift >2% ({names})"
+    return f"[!] native drift >2% ({names})"
 
 
 def _ab_metric_cell_text(metric: object) -> str:
@@ -8303,7 +8303,7 @@ def render_ab_markdown(experiments: list[dict]) -> str:
         "a speedup (lower JVM/Native ratio). Ratio Δ% compares JVM/Native "
         "ratios; JVM Δ% compares direct JVM wall times. `CRASHED / INVALID` "
         "flags cells the experiment arm unilaterally dropped; "
-        "`⚠ native drift >2%` flags native-denominator drift._",
+        "`[!] native drift >2%` flags native-denominator drift._",
         "",
         "| ID | Experiment | Commit | Temurin Warm (Base -> Exp, Δ%) | "
         "GraalVM Warm (Base -> Exp, Δ%) | Temurin NoFib (Base -> Exp, Δ%) | "
@@ -8929,10 +8929,10 @@ def _coverage_segment_attrs(color: str, cov_a: tuple[int, int] | None,
 
 
 def _partial_coverage_warning(coverage: tuple[int, int] | None) -> str:
-    """``⚠ Partial coverage (N/M) — ...`` suffix, else ``""``."""
+    """``[!] Partial coverage (N/M) — ...`` suffix, else ``""``."""
     if not _is_partial_coverage(coverage):
         return ""
-    return (f" \u26a0 Partial coverage ({coverage[0]}/{coverage[1]}) "
+    return (f" [!] Partial coverage ({coverage[0]}/{coverage[1]}) "
             "\u2014 geomean not directly comparable to full-suite points")
 
 
