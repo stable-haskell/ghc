@@ -232,8 +232,9 @@ def render_tier_svg(cells: dict, programs: list[str], speed: str,
                     f'height="{max(1.0, base_y - y):.1f}" '
                     f'fill="{info["color"]}">'
                     f'</rect></g>')
-            out.append(_svg_text(cx, base_y + 12, program, size=10.0,
-                                 transform=f"rotate(28 {cx:.1f} {base_y + 12:.1f})"))
+            out.append(_svg_text(cx, base_y + 14, program, size=10.0,
+                                 anchor="end",
+                                 transform=f"rotate(-32 {cx:.1f} {base_y + 14:.1f})"))
         out.append(_svg_text(margin["l"] - 44, margin["t"] + 8,
                              titles[active], size=11.0, anchor="start",
                              fill="#1f2937"))
