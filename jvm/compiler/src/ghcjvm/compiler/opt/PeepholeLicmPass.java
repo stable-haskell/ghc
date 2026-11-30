@@ -268,6 +268,16 @@ public final class PeepholeLicmPass implements JstgPass {
   // a self-reference the freshening cannot discharge. Only top-level
   // groups harvest; nested groups keep their local scoping. See Note
   // [Rec-group worker harvest].
+  //
+  // <p>Inline targets stay loop-only: a worker inlines into a group member
+  // only when that member lies on a dependency cycle inside its own group
+  // (it reaches itself by following free group-key mentions, covering both
+  // self-recursive loops and mutually-recursive loop nests). A member that
+  // merely calls a group mate on a DAG edge (a 1-shot consumer bundled
+  // into the same {@code rec} group by the frontend) is not a loop body:
+  // inlining there would erase genuine non-tail calls (and their
+  // {@code RETURN_POINT} return frames) outside any loop, which this
+  // loop-worker pass must never do.
 
   /** W28F-3E: phase-2 driver over rewritten top-level bindings. */
   private List<Item> inlineLoopWorkers(OptCtx ctx, List<Item> items) {
@@ -303,10 +313,14 @@ public final class PeepholeLicmPass implements JstgPass {
       boolean changed = false;
       for (Item item : items) {
         if (item instanceof BindGroup g) {
+          // See Note [Rec-group worker harvest]: only members on a
+          // dependency cycle inside their own group are loop bodies and
+          // may receive worker inlines.
+          Set<String> loopKeys = g.rec() ? recursiveBindKeys(g.binds()) : Set.of();
           List<Bind> binds = new ArrayList<>(g.binds().size());
           boolean gChanged = false;
           for (Bind b : g.binds()) {
-            Bind nb = inlineInTopBind(ctx, g.rec(), b);
+            Bind nb = inlineInTopBind(ctx, loopKeys.contains(b.binder().id().key()), b);
             binds.add(nb);
             gChanged |= nb != b;
           }
@@ -322,14 +336,58 @@ public final class PeepholeLicmPass implements JstgPass {
     }
   }
 
+  /**
+   * W28F-3E + W29H: keys of the group members lying on a dependency cycle
+   * inside their own group (each member maps to the group keys mentioned
+   * free in its closure body; a member is a loop body exactly when it
+   * reaches itself). Covers self-recursive loops and mutually-recursive
+   * loop nests; a member calling a group mate on a DAG edge stays out, so
+   * its genuine non-tail calls (and {@code RETURN_POINT} frames) survive.
+   * See Note [Rec-group worker harvest].
+   */
+  private static Set<String> recursiveBindKeys(List<Bind> binds) {
+    Set<String> groupKeys = new HashSet<>();
+    for (Bind b : binds) {
+      groupKeys.add(b.binder().id().key());
+    }
+    Map<String, Set<String>> mentions = new LinkedHashMap<>();
+    for (Bind b : binds) {
+      Set<String> edge = new HashSet<>();
+      if (b.rhs() instanceof Closure c) {
+        for (String key : groupKeys) {
+          if (occursFree(c.body(), key, new HashSet<>())) {
+            edge.add(key);
+          }
+        }
+      }
+      mentions.put(b.binder().id().key(), edge);
+    }
+    Set<String> recursive = new HashSet<>();
+    for (String key : mentions.keySet()) {
+      Set<String> seen = new HashSet<>();
+      List<String> work = new ArrayList<>(mentions.getOrDefault(key, Set.of()));
+      while (!work.isEmpty()) {
+        String cur = work.remove(work.size() - 1);
+        if (cur.equals(key)) {
+          recursive.add(key);
+          break;
+        }
+        if (seen.add(cur)) {
+          work.addAll(mentions.getOrDefault(cur, Set.of()));
+        }
+      }
+    }
+    return recursive;
+  }
+
   /** W28F-3E: inline workers into one top-level closure body. */
-  private Bind inlineInTopBind(OptCtx ctx, boolean groupRec, Bind b) {
+  private Bind inlineInTopBind(OptCtx ctx, boolean inlineWorkers, Bind b) {
     if (!(b.rhs() instanceof Closure c)) {
       return b;
     }
     Expr body = c.body();
     boolean changed = false;
-    if (groupRec) {
+    if (inlineWorkers) {
       Expr inlined = tryInlineLoopWorkerBody(ctx, body);
       if (inlined != body) {
         body = inlined;
@@ -364,17 +422,21 @@ public final class PeepholeLicmPass implements JstgPass {
    */
   private Expr inlineInNestedRecLets(OptCtx ctx, Expr e) {
     if (e instanceof LetE l) {
+      // See Note [Rec-group worker harvest]: nested loop bodies are the
+      // let members on a dependency cycle inside their own group; 1-shot
+      // members bundled into the same rec let keep their calls.
+      Set<String> loopKeys = l.rec() ? recursiveBindKeys(l.binds()) : Set.of();
       List<Bind> binds = new ArrayList<>(l.binds().size());
       boolean changed = false;
       for (Bind b : l.binds()) {
         Bind nb = b;
         if (b.rhs() instanceof Closure c) {
-          if (l.rec()) {
+          if (l.rec() && loopKeys.contains(b.binder().id().key())) {
             Expr inlined = tryInlineLoopWorkerBody(ctx, c.body());
             if (inlined != c.body()) {
               nb = new Bind(b.binder(), withExtendedFrees(c, inlined));
             }
-          } else {
+          } else if (!l.rec()) {
             Expr inner = inlineInNestedRecLets(ctx, c.body());
             if (inner != c.body()) {
               nb = new Bind(b.binder(), new Closure(c.update(), c.ccs(), c.free(),
