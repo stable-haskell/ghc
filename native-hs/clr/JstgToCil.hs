@@ -1880,10 +1880,17 @@ convBoxedSource name
 -- @GHC.Internal.Prim@ (a value-position use would be a bug; as a
 -- trailing argument it carries no runtime content and is dropped
 -- before dispatch, so @catch# act h void#@ lowers like a two-argument
--- op). @NullAddrLiteral@ is a real null address and is never
+-- op). The global @realWorld#@ token is the same erased state in
+-- another spelling: library unfoldings (@newSTRef@, @newMVar@,
+-- @newEmptyMVar@) thread it explicitly where user-written primop code
+-- threads @void#@ (the adapter erases state-typed locals but keeps the
+-- global token), so it drops the same way (mirroring
+-- @MstgToJvmClass.isVoidToken@ and @isClockStateArg@ below).
+-- @NullAddrLiteral@ is a real null address and is never
 -- stripped here (the legacy stateful path drops it explicitly).
 isVoidStateArg :: Ast.AstArg -> Bool
-isVoidStateArg (Ast.AstVar v) = Ast.identName v == "void#"
+isVoidStateArg (Ast.AstVar v) =
+  Ast.identName v == "void#" || Ast.identName v == "realWorld#"
 isVoidStateArg _ = False
 
 -- | Drop trailing erased-state arguments.
@@ -1904,6 +1911,14 @@ stripNullArgs :: [Ast.AstArg] -> [Ast.AstArg]
 stripNullArgs args = case reverse (stripVoidArgs args) of
   (Ast.AstLitArg Ast.NullAddrLiteral : rest) -> reverse rest
   _ -> stripVoidArgs args
+
+-- | One-line shape summary for a refused application (see INV-TEST-002):
+-- the argument count plus each argument's variable name (or @lit@ for a
+-- literal), so the next unlowered shape is diagnosable from the refusal
+-- alone instead of requiring a pipeline dump.
+argBrief :: Ast.AstArg -> String
+argBrief (Ast.AstVar v) = Ast.identName v
+argBrief (Ast.AstLitArg _) = "lit"
 
 -- | Lower an unknown primop to a residual typed stub
 -- (@PrimStub_<name>__<nargs>@ in the code class): the result type
@@ -2015,8 +2030,8 @@ lowerClockMonotonic = do
     )
 
 lowerPrimStub :: String -> [Ast.AstRep] -> [(CilType, [CilInstr])] -> Bool
-  -> Lower (CilType, [CilInstr])
-lowerPrimStub name reps lowered hadNull = do
+  -> [Ast.AstArg] -> Lower (CilType, [CilInstr])
+lowerPrimStub name reps lowered hadNull bare = do
   env <- askEnv
   let ret = stubRetType reps
       stub = stubName ("PrimStub_" ++ stubRetTag ret ++ "_") name (length lowered)
@@ -2036,7 +2051,9 @@ lowerPrimStub name reps lowered hadNull = do
             Right c -> return c
           return (TObject, [ILdNull] ++ paired ++ [INewObj valueTuple2Ctor])
         else return (ret, call)
-    else throwL ("unknown primop: " ++ name)
+    else throwL ("unknown primop: " ++ name
+      ++ " (" ++ show (length bare)
+      ++ " args: " ++ show (map argBrief bare) ++ ")")
 
 -- | Lower a foreign call or GHC RTS @PrimCall@ to a residual typed
 -- stub (@ExtStub_<label>__<nargs>@): state arguments are stripped the
@@ -3032,6 +3049,8 @@ lowerExpr expr = case expr of
       | name == "tagToEnum#" -> lowerTagToEnum tycon (stripVoidArgs args)
       | name == "atomicModifyMutVar2#" || name == "atomicModifyMutVar_#" ->
           lowerAtomicModify name (stripVoidArgs args)
+      | name == "casIntArray#" ->
+          lowerCasIntArray (stripVoidArgs args)
       | name == "dataToTagSmall#" || name == "dataToTagLarge#" ->
           lowerDataToTag name (stripVoidArgs args)
       | name == "quotRemInt#" || name == "quotRemWord#"
@@ -3074,10 +3093,11 @@ lowerExpr expr = case expr of
           lowerStatefulOp name reps (stripVoidArgs args)
       | isPureArrayPrimop name -> lowerPureArrayOp name (stripVoidArgs args)
       | otherwise -> do
-          lowered <- mapM lowerArg (stripNullArgs args)
+          let bare = stripNullArgs args
+          lowered <- mapM lowerArg bare
           case lowerPrimOp name lowered of
             Right val -> return val
-            Left _ -> lowerPrimStub name reps lowered (hadNullState args)
+            Left _ -> lowerPrimStub name reps lowered (hadNullState args) bare
     Ast.PrimCall label unit ->
       lowerForeignStub (label ++ "@" ++ unit) args reps
     Ast.ForeignDynamic conv safety ->
@@ -3338,6 +3358,7 @@ isStatefulPrimop name = name `elem`
   , "indexWord8ArrayAsWord#", "writeWord8ArrayAsWord#"
   , "copyByteArray#", "copyMutableByteArray#", "setByteArray#"
   , "shrinkMutableByteArray#", "fetchAddIntArray#"
+  , "atomicReadIntArray#"
   , "newMutVar#", "readMutVar#", "writeMutVar#", "atomicSwapMutVar#"
   , "newMVar#", "newEmptyMVar#", "putMVar#", "takeMVar#", "tryTakeMVar#"
   , "tryPutMVar#", "readMVar#", "tryReadMVar#", "isEmptyMVar#"
@@ -3451,7 +3472,7 @@ lowerStatefulOp name reps args = do
     _ -> return lowered
   (mode, ty, code) <- case statefulCode name lowered' of
     Left _ -> do
-      (ty', code') <- lowerPrimStub name reps lowered hadNull
+      (ty', code') <- lowerPrimStub name reps lowered hadNull vals
       return (AlreadyPaired, ty', code')
     Right res -> return res
   case (mode, hadNull) of
@@ -3531,6 +3552,11 @@ statefulCode primop vals = case (primop, vals) of
     let upd = arr ++ i ++ arr ++ i ++ [ICall byteArrayGetWord]
           ++ v ++ [IAdd, ICall byteArraySetWord]
     Right (PairIt, TObject, old ++ upd)
+  -- | The atomic read observes the same word lane as the plain read;
+  -- atomicity against preemptive writers arrives with the scheduler
+  -- (see the CAS note at 'lowerCasIntArray').
+  ("atomicReadIntArray#", [(aty, acode), (ity, icode)]) ->
+    directBoxed <$> readWordOp byteArrayGetWord aty acode ity icode
   ("copyByteArray#", [(saty, sacode), (soty, socode)
       , (daty, dacode), (doty, docode), (nty, ncode)]) -> do
     src <- coerceTo (TClass byteArrayRef) (saty, sacode)
@@ -4624,6 +4650,50 @@ lowerAtomicModify name args = case args of
       pap <- lowerArg fnArg
       (_, appCode) <- emitApply 1 pap [(TObject, [ILdLoc oldS])]
       return appCode
+
+-- | Lower @casIntArray# arr i old new@: compare the word lane against
+-- the expected value, replacing it only on equality, and return the
+-- previously stored value (so the winner test is @prev == old@, exactly
+-- as the native primop specifies). The sequence is single-capability
+-- exact: this tier has no preemptive scheduler (@HsThread.Spawn@
+-- verifies the child action but never schedules it, see
+-- 'hsThreadDef'), so no preemptive writer can interleave the
+-- read-compare-write; true multi-threaded atomicity (a locked or
+-- interlocked word lane) arrives with the scheduler and its memory
+-- model, at which point this lowering is the caller of that lane
+-- rather than its reimplementation.
+lowerCasIntArray :: [Ast.AstArg] -> Lower (CilType, [CilInstr])
+lowerCasIntArray args = case args of
+  [arrA, idxA, oldA, newA] -> do
+    (aty, acode) <- lowerArg arrA
+    (ity, icode) <- lowerArg idxA
+    (oty, ocode) <- lowerArg oldA
+    (nty, ncode) <- lowerArg newA
+    arr <- case coerceTo (TClass byteArrayRef) (aty, acode) of
+      Left err -> throwL err
+      Right c -> return c
+    i <- case coerceTo TInt64 (ity, icode) of
+      Left err -> throwL err
+      Right c -> return c
+    old <- case coerceTo TInt64 (oty, ocode) of
+      Left err -> throwL err
+      Right c -> return c
+    new <- case coerceTo TInt64 (nty, ncode) of
+      Left err -> throwL err
+      Right c -> return c
+    skipL <- freshLabel "cas$skip"
+    -- Both the taken and the skipped path leave exactly the observed
+    -- word on the stack; the trailing box consumes it once, and the
+    -- pair wrapper rides the kernel @(null state, payload)@ carrier
+    -- the enclosing multi-case projects (see 'repairState').
+    let body = arr ++ i ++ [ICall byteArrayGetWord]
+          ++ [IDup] ++ old ++ [ICeq, IBrFalse skipL]
+          ++ arr ++ i ++ new ++ [ICall byteArraySetWord]
+          ++ [ILabel skipL]
+    case boxToObject (TInt64, body) of
+      Left err -> throwL err
+      Right boxed -> return (TObject, repairState boxed)
+  _ -> throwL "primop arity mismatch: casIntArray#"
 
 -- | Call a known function with leading arguments plus a null state
 -- lane for a higher-order stateful combinator. Top-level callees go
