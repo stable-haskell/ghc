@@ -1,6 +1,6 @@
 # GHC-JVM Project Dashboard
 
-HEAD `341d52c4d` - master - Generated 2026-11-30 01:08 UTC.
+HEAD `fe46f60ee` - master - Generated 2026-11-30 01:14 UTC.
 
 Sibling views: `perf-dashboard.html`, `estimation-dashboard.html`, `testsuite-pixel-normal.html`, `PERF-DASHBOARD.md`, `FLAG-SPRAWL-AUDIT.md`.
 
@@ -10,11 +10,11 @@ Sibling views: `perf-dashboard.html`, `estimation-dashboard.html`, `testsuite-pi
 - Upstream testsuite: 5,729/7,776 stock-passing (73.7%) on normal (-O0)
 - Ecosystem readiness: 0/71 pkgs PASS, 9/9 apps PASS (flagship 10/10 probes pass; stackage 408 cells PENDING)
 - TODO: 147 / 185 (79.5% [x]); flags: 126 permanent, 260 slated for retirement
-- Fleet: 111 commits / 24h; 26 worktrees tracked
+- Fleet: 112 commits / 24h; 26 worktrees tracked
 
 ## Commit Velocity (Hourly)
 
-Last 24h: 111 commits; 7d: 1066; 14d: 1422; 28d: 1996; 56d: 5516; Since 2026-08-20: 8,051 commits; peak 203/hr at 2026-09-21T20.
+Last 24h: 112 commits; 7d: 1067; 14d: 1423; 28d: 1997; 56d: 5517; Since 2026-08-20: 8,052 commits; peak 203/hr at 2026-09-21T20.
 
 
 ## Tracks (Engine % | Prod ghc and Corpus %)
@@ -114,6 +114,7 @@ Capacity and priority: P0 unblockers: 0 slices (0 IN_FLIGHT, 0 READY_PARALLEL); 
 
 ## Recent master Landings
 
+- `fe46f60ee` 2026-11-30 10:09 [GEN] dashboard: in-place milestone persistence with Saving/Saved indicator and zero page reload
 - `341d52c4d` 2026-11-30 10:07 [GEN] dashboard: rotate Gantt idle-gap labels 90deg vertically with zoom counter-scaling
 - `4c3841bd9` 2026-11-30 09:48 [PERF] Batch 82 Slot 11D: retire Wave 29AD MVar edge reuse (O2R-2 Decision 5) + stale-token triad
 - `0f7ac0a84` 2026-11-30 10:00 [PERF] Wave34Z: pristine exact-type binding for narrow int-carrier FFI sites + triad
@@ -149,7 +150,6 @@ Capacity and priority: P0 unblockers: 0 slices (0 IN_FLIGHT, 0 READY_PARALLEL); 
 - `eacc0c936` 2026-11-30 00:59 [RTS] reports+queue: ingest d3-stock-normal (17 runs, 62 fail) + fix remote_queue _supervise --state-file
 - `0102e7708` 2026-11-30 00:04 [GEN] Batch 82 Slot 11 (toolchain-liblink-alpha1 P1 + release-distribution): retarget abolish patch to pinned tree + live bundle gate
 - `7e315f640` 2026-11-30 00:32 [GEN] Wire ClosureEnvSlimPass into default JSTG pipeline
-- `b794e54fa` 2026-11-29 23:44 [PIXEL] run_upstream_runtests: sibling-first GHC_PKG/tool resolution with pinned-Nix fallback
 
 ## Dependency Graph
 
@@ -224,13 +224,13 @@ flowchart LR
 
 ## Estimated Timeline (Gantt)
 
-Est. makespan: 3.4h (done ~2026-11-30 04:29 UTC); total work: 9.3h; effective parallelism: 2.8x; model: 6 Local L/M, 1 Build Lock, 2 Remote -j8.
+Est. makespan: 3.4h (done ~2026-11-30 04:35 UTC); total work: 9.3h; effective parallelism: 2.8x; model: 6 Local L/M, 1 Build Lock, 2 Remote -j8.
 
 Estimate calibration: 0.70x median actual/est over 217 samples (MAE 21.2m); calibrated ETA ~2.3h.
 
 - toolchain-liblink-alpha1/alpha1-stable-ghc-ng-cutover: +0h00m -> +0h37m on BuildLock-1 [P1 H 37m (raw 60m · H 0.62x)]
-- mstg-multibackend/mb-dotnet: -1h05m -> +0h05m on Local-1 [P1 M 20m (raw 30m · M 0.67x)]
-- testsuite-pixel/pixel-triage: -0h07m -> +0h13m on Local-2 [P1 M 20m (raw 30m · M 0.67x)]
+- mstg-multibackend/mb-dotnet: -1h11m -> +0h05m on Local-1 [P1 M 20m (raw 30m · M 0.67x)]
+- testsuite-pixel/pixel-triage: -0h13m -> +0h07m on Local-2 [P1 M 20m (raw 30m · M 0.67x)]
 - closed-loop-remediation/rem-p2-perf-sub2x: +0h00m -> +0h27m on Local-3 [P2 M 27m (raw 40m · M 0.67x)]
 - closed-loop-remediation/rem-p3-pixel-clusters: +0h00m -> +0h23m on Local-4 [P2 M 23m (raw 35m · M 0.67x)]
 - flagship-apps/flagship:alex: +0h00m -> +0h30m on Local-5 [P1 M 30m (raw 45m · M 0.67x)]
@@ -247,6 +247,7 @@ Estimate calibration: 0.70x median actual/est over 217 samples (MAE 21.2m); cali
 
 ## Recent master Landings
 
+- `fe46f60ee` 2026-11-30 10:09 [GEN] dashboard: in-place milestone persistence with Saving/Saved indicator and zero page reload
 - `341d52c4d` 2026-11-30 10:07 [GEN] dashboard: rotate Gantt idle-gap labels 90deg vertically with zoom counter-scaling
 - `4c3841bd9` 2026-11-30 09:48 [PERF] Batch 82 Slot 11D: retire Wave 29AD MVar edge reuse (O2R-2 Decision 5) + stale-token triad
 - `0f7ac0a84` 2026-11-30 10:00 [PERF] Wave34Z: pristine exact-type binding for narrow int-carrier FFI sites + triad
@@ -282,7 +283,6 @@ Estimate calibration: 0.70x median actual/est over 217 samples (MAE 21.2m); cali
 - `eacc0c936` 2026-11-30 00:59 [RTS] reports+queue: ingest d3-stock-normal (17 runs, 62 fail) + fix remote_queue _supervise --state-file
 - `0102e7708` 2026-11-30 00:04 [GEN] Batch 82 Slot 11 (toolchain-liblink-alpha1 P1 + release-distribution): retarget abolish patch to pinned tree + live bundle gate
 - `7e315f640` 2026-11-30 00:32 [GEN] Wire ClosureEnvSlimPass into default JSTG pipeline
-- `b794e54fa` 2026-11-29 23:44 [PIXEL] run_upstream_runtests: sibling-first GHC_PKG/tool resolution with pinned-Nix fallback
 
 ## Remote Hosts
 

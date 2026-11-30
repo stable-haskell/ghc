@@ -559,7 +559,7 @@ Every head-to-head `(target / native)` ratio ingested into the [performance hist
 - **Mandatory `+`/`-`/Regression test triad:** Every discovered defect ships in the same commit with (1) an exact failing-first regression reproducer, (2) positive valid boundary and real-corpus cases, and (3) negative malformed/adversarial refusal cases proving fail-closed behavior.
 - **Flag-sprawl governance:** Every compiler flag, environment variable, and JVM system property is audited in the [flag-sprawl registry](docs/reports/flag-sprawl-registry.json)[^ch09-3] so superseded experimental switches are retired rather than accumulated:
 
-- **Flag-Sprawl Registry (`docs/reports/flag-sprawl-registry.json`):** `384` audited switches — `46` keep-user, `80` keep-diagnostic, `42` retire-commit-default, `216` retire-dead.
+- **Flag-Sprawl Registry (`docs/reports/flag-sprawl-registry.json`):** `386` audited switches — `46` keep-user, `80` keep-diagnostic, `42` retire-commit-default, `218` retire-dead.
 
 - **Cross-dashboard consistency gate:** Automated HTML/JSON and external `node --check` JS validation gates verify JSON receipts, template hygiene, canonical variant ordering, and cross-panel mathematical consistency across all cockpit dashboards.[^ch09-4]
 
