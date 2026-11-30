@@ -98,9 +98,8 @@ public final class StmChildLogCheck {
     check("external commit remains published", "external-commit".equals(tv.readRaw()), tv.readRaw());
   }
 
-  private static void conflictingMergeCannotCommitOrPark() {
-    List<String> trace = new ArrayList<>();
-    TVar tv = new TVar("before", trace);
+  /** Builds a condemned parent: stale old-branch read merged with a new-branch write. */
+  private static StmTxn condemnedParent(TVar tv, List<String> trace) {
     StmTxn parent = new StmTxn(trace);
     StmTxn oldBranch = parent.beginOrElse();
     StmTxn newBranch = parent.beginOrElse();
@@ -108,11 +107,26 @@ public final class StmChildLogCheck {
     externalWrite(tv, "after", trace);
     check("new branch read", "after".equals(newBranch.read(tv)), newBranch.readsSnapshot());
     newBranch.write(tv, "invalid-child-write");
-
     parent.mergeReads(oldBranch);
     parent.mergeChild(newBranch);
     check("inconsistent child write was rejected", !parent.writesSnapshot().containsKey(tv), parent.writesSnapshot());
-    check("condemned transaction cannot commit", parent.finish(fiber(), false) == StmTxn.Outcome.ABORTED, trace);
+    return parent;
+  }
+
+  private static void conflictingMergeCannotCommitOrPark() {
+    // ABORTED path uses its own condemned parent: finish() is consumptive
+    // (W17-4/W21-3 pool scrub), so reusing one root across two terminal
+    // outcomes observes the scrubbed empty log instead of the condemnation.
+    List<String> traceAbort = new ArrayList<>();
+    TVar tvAbort = new TVar("before", traceAbort);
+    StmTxn parentAbort = condemnedParent(tvAbort, traceAbort);
+    check("condemned transaction cannot commit", parentAbort.finish(fiber(), false) == StmTxn.Outcome.ABORTED, traceAbort);
+    check("abort leaves concurrent value intact", "after".equals(tvAbort.readRaw()), tvAbort.readRaw());
+
+    // CONFLICT/retry paths use a fresh condemned parent that has never finished.
+    List<String> trace = new ArrayList<>();
+    TVar tv = new TVar("before", trace);
+    StmTxn parent = condemnedParent(tv, trace);
     Fiber retryFiber = fiber();
     check("condemned retry conflicts rather than parks", parent.finish(retryFiber, true) == StmTxn.Outcome.CONFLICT, trace);
     check("invalid retry registered no blocked TVar", retryFiber.blockedOn == null, retryFiber.blockedOn);
@@ -120,6 +134,39 @@ public final class StmChildLogCheck {
     parent.requestRetry();
     check("condemned requested retry conflicts", parent.finish(fiber(), false) == StmTxn.Outcome.CONFLICT, trace);
     check("conflict leaves concurrent value intact", "after".equals(tv.readRaw()), tv.readRaw());
+  }
+
+  /**
+   * INV-QUAL-007 triad for the consumptive-finish pool contract (regression:
+   * reusing a root after ABORTED no longer observes CONFLICT; positive: a
+   * fresh condemned root still conflicts; negative: an empty retry aborts
+   * rather than parking forever).
+   */
+  private static void consumptiveFinishTriad() {
+    List<String> trace = new ArrayList<>();
+    TVar tv = new TVar("before", trace);
+    StmTxn parent = condemnedParent(tv, trace);
+    check("triad: condemned aborts",
+        parent.finish(fiber(), false) == StmTxn.Outcome.ABORTED, trace);
+    check("triad: + abort scrubs reads",
+        parent.readsSnapshot().isEmpty(), parent.readsSnapshot());
+    check("triad: + abort scrubs writes",
+        parent.writesSnapshot().isEmpty(), parent.writesSnapshot());
+    // Regression: reuse after a terminal ABORTED sees the scrubbed empty
+    // log (empty-read retry => ABORTED via M9), never the old CONFLICT.
+    Fiber reuseFiber = fiber();
+    check("triad: regression reuse after abort stays ABORTED",
+        parent.finish(reuseFiber, true) == StmTxn.Outcome.ABORTED, trace);
+    // Positive: a fresh condemned root still conflicts on retry.
+    List<String> trace2 = new ArrayList<>();
+    TVar tv2 = new TVar("before", trace2);
+    StmTxn fresh = condemnedParent(tv2, trace2);
+    check("triad: + fresh condemned conflicts",
+        fresh.finish(fiber(), true) == StmTxn.Outcome.CONFLICT, trace2);
+    // Negative: an empty read set retry aborts rather than parking forever.
+    StmTxn empty = new StmTxn(new ArrayList<>());
+    check("triad: - empty retry aborts",
+        empty.finish(fiber(), true) == StmTxn.Outcome.ABORTED, "parked");
   }
 
   private static void mergeReadsFindsConflictingGrandparentEntry() {
@@ -163,6 +210,7 @@ public final class StmChildLogCheck {
     conflictingMergeCannotCommitOrPark();
     mergeReadsFindsConflictingGrandparentEntry();
     compatibleMergeWritesBackOriginal();
+    consumptiveFinishTriad();
     System.out.println("stm-child-log-cases " + passed);
   }
 }

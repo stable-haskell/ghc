@@ -80,6 +80,11 @@ public final class Wave3RtsPerfCheck {
     } catch (Throwable t) {
       check("w3-huge-ran", false, t.toString());
     }
+    try {
+      papFlatTriad();
+    } catch (Throwable t) {
+      check("w3-flat-triad-ran", false, t.toString());
+    }
     return FAILURES.size();
   }
 
@@ -97,6 +102,27 @@ public final class Wave3RtsPerfCheck {
   private static Info funInfo(String name, int wordArgs, int refArgs, int formalArity) {
     return Info.blockWithFormal(new DoneCode(name), 0, Abi.FUNCTION, name,
         wordArgs, refArgs, formalArity, 0, 0);
+  }
+
+  /**
+   * Shape-agnostic lane snapshots: flat Pap shapes (R1/R2/W1/...) carry
+   * lanes in fields with empty array views by design (zero-copy sharing
+   * lives only on N), so tests must read via refAt/wordAt.
+   */
+  private static Object[] refsOf(Pap p) {
+    Object[] out = new Object[p.refCount()];
+    for (int i = 0; i < out.length; i++) {
+      out[i] = p.refAt(i);
+    }
+    return out;
+  }
+
+  private static long[] wordsOf(Pap p) {
+    long[] out = new long[p.wordCount()];
+    for (int i = 0; i < out.length; i++) {
+      out[i] = p.wordAt(i);
+    }
+    return out;
   }
 
   private static final class DoneCode extends Code {
@@ -269,13 +295,13 @@ public final class Wave3RtsPerfCheck {
       check("w3-part-core.left", combined.arityLeft == 1,
           "left=" + combined.arityLeft);
       check("w3-part-core.refs",
-          combined.arrayRefsOrNull().length == 2
-              && "x".equals(combined.arrayRefsOrNull()[0])
-              && "y".equals(combined.arrayRefsOrNull()[1]),
-          "refs=" + java.util.Arrays.toString(combined.arrayRefsOrNull()));
+          combined.refCount() == 2
+              && "x".equals(combined.refAt(0))
+              && "y".equals(combined.refAt(1)),
+          "refs=" + java.util.Arrays.toString(refsOf(combined)));
       check("w3-part-core.words",
-          combined.arrayWordsOrNull().length == 1 && combined.arrayWordsOrNull()[0] == 0xC0FFEEL,
-          "words=" + java.util.Arrays.toString(combined.arrayWordsOrNull()));
+          combined.wordCount() == 1 && combined.wordAt(0) == 0xC0FFEEL,
+          "words=" + java.util.Arrays.toString(wordsOf(combined)));
       check("w3-part-core.reps",
           combined.argReps().length == 3
               && combined.argReps()[0] == Abi.REP_REF
@@ -287,7 +313,7 @@ public final class Wave3RtsPerfCheck {
           f.stackDepthRefs() == 0 && f.stackDepthWords() == 0,
           "refs=" + f.stackDepthRefs() + " words=" + f.stackDepthWords());
       check("w3-part-core.sealed",
-          pap.arityLeft == 4 && pap.arrayRefsOrNull().length == 0 && pap.arrayWordsOrNull().length == 0,
+          pap.arityLeft == 4 && pap.refCount() == 0 && pap.wordCount() == 0,
           "source pap mutated: " + pap.arityLeft);
     }
     // Integrated through applyRef: gate-aware, both modes pinned.
@@ -303,10 +329,10 @@ public final class Wave3RtsPerfCheck {
         check("w3-part-int.status", st == Abi.RETURN, "status=" + st);
         boolean ok = f.r[0] instanceof Pap p
             && p.arityLeft == 1
-            && p.arrayRefsOrNull().length == 3
-            && "x".equals(p.arrayRefsOrNull()[0])
-            && "y".equals(p.arrayRefsOrNull()[1])
-            && "z".equals(p.arrayRefsOrNull()[2]);
+            && p.refCount() == 3
+            && "x".equals(p.refAt(0))
+            && "y".equals(p.refAt(1))
+            && "z".equals(p.refAt(2));
         check("w3-part-int.combined", ok, "r0=" + f.r[0]);
         check("w3-part-int.popped", f.stackDepthRefs() == 0,
             "refs=" + f.stackDepthRefs());
@@ -314,8 +340,8 @@ public final class Wave3RtsPerfCheck {
         check("w3-part-int.fallback-status", st == Abi.RETURN, "status=" + st);
         boolean ok = f.r[0] instanceof Pap p
             && p.arityLeft == 3
-            && p.arrayRefsOrNull().length == 1
-            && "x".equals(p.arrayRefsOrNull()[0]);
+            && p.refCount() == 1
+            && "x".equals(p.refAt(0));
         check("w3-part-int.fallback-pap", ok, "r0=" + f.r[0]);
         check("w3-part-int.fallback-frames", f.stackDepthRefs() == 4,
             "refs=" + f.stackDepthRefs());
@@ -384,12 +410,12 @@ public final class Wave3RtsPerfCheck {
       check("w3-void-part.left", combined.arityLeft == 1,
           "left=" + combined.arityLeft);
       check("w3-void-part.refs",
-          combined.arrayRefsOrNull().length == 2
-              && "x".equals(combined.arrayRefsOrNull()[0])
-              && "y".equals(combined.arrayRefsOrNull()[1]),
-          "refs=" + java.util.Arrays.toString(combined.arrayRefsOrNull()));
-      check("w3-void-part.words", combined.arrayWordsOrNull().length == 0,
-          "words=" + java.util.Arrays.toString(combined.arrayWordsOrNull()));
+          combined.refCount() == 2
+              && "x".equals(combined.refAt(0))
+              && "y".equals(combined.refAt(1)),
+          "refs=" + java.util.Arrays.toString(refsOf(combined)));
+      check("w3-void-part.words", combined.wordCount() == 0,
+          "words=" + java.util.Arrays.toString(wordsOf(combined)));
       check("w3-void-part.reps",
           combined.argReps().length == 2
               && combined.argReps()[0] == Abi.REP_REF
@@ -409,8 +435,8 @@ public final class Wave3RtsPerfCheck {
       check("w3-void-head.left", combined.arityLeft == 1,
           "left=" + combined.arityLeft);
       check("w3-void-head.refs",
-          combined.arrayRefsOrNull().length == 1 && "y".equals(combined.arrayRefsOrNull()[0]),
-          "refs=" + java.util.Arrays.toString(combined.arrayRefsOrNull()));
+          combined.refCount() == 1 && "y".equals(combined.refAt(0)),
+          "refs=" + java.util.Arrays.toString(refsOf(combined)));
       check("w3-void-head.reps",
           combined.argReps().length == 1 && combined.argReps()[0] == Abi.REP_REF,
           "reps=" + java.util.Arrays.toString(combined.argReps()));
@@ -477,9 +503,9 @@ public final class Wave3RtsPerfCheck {
       check("w3-rr-under.status", st == Abi.RETURN, "status=" + st);
       boolean ok = f.r[0] instanceof Pap p
           && p.arityLeft == 1
-          && p.arrayRefsOrNull().length == 2
-          && "a".equals(p.arrayRefsOrNull()[0])
-          && "b".equals(p.arrayRefsOrNull()[1])
+          && p.refCount() == 2
+          && "a".equals(p.refAt(0))
+          && "b".equals(p.refAt(1))
           && p.argReps().length == 2
           && p.argReps()[0] == Abi.REP_REF
           && p.argReps()[1] == Abi.REP_REF;
@@ -495,10 +521,10 @@ public final class Wave3RtsPerfCheck {
       check("w3-rw-under.status", st == Abi.RETURN, "status=" + st);
       boolean ok = f.r[0] instanceof Pap p
           && p.arityLeft == 1
-          && p.arrayRefsOrNull().length == 1
-          && "a".equals(p.arrayRefsOrNull()[0])
-          && p.arrayWordsOrNull().length == 1
-          && p.arrayWordsOrNull()[0] == 7L
+          && p.refCount() == 1
+          && "a".equals(p.refAt(0))
+          && p.wordCount() == 1
+          && p.wordAt(0) == 7L
           && p.argReps().length == 2
           && p.argReps()[0] == Abi.REP_REF
           && p.argReps()[1] == Abi.REP_INT;
@@ -512,10 +538,10 @@ public final class Wave3RtsPerfCheck {
       check("w3-wr-under.status", st == Abi.RETURN, "status=" + st);
       boolean ok = f.r[0] instanceof Pap p
           && p.arityLeft == 1
-          && p.arrayWordsOrNull().length == 1
-          && p.arrayWordsOrNull()[0] == 7L
-          && p.arrayRefsOrNull().length == 1
-          && "b".equals(p.arrayRefsOrNull()[0])
+          && p.wordCount() == 1
+          && p.wordAt(0) == 7L
+          && p.refCount() == 1
+          && "b".equals(p.refAt(0))
           && p.argReps().length == 2
           && p.argReps()[0] == Abi.REP_INT
           && p.argReps()[1] == Abi.REP_REF;
@@ -529,9 +555,9 @@ public final class Wave3RtsPerfCheck {
       check("w3-ww-under.status", st == Abi.RETURN, "status=" + st);
       boolean ok = f.r[0] instanceof Pap p
           && p.arityLeft == 1
-          && p.arrayWordsOrNull().length == 2
-          && p.arrayWordsOrNull()[0] == 7L
-          && p.arrayWordsOrNull()[1] == 9L;
+          && p.wordCount() == 2
+          && p.wordAt(0) == 7L
+          && p.wordAt(1) == 9L;
       check("w3-ww-under.combined", ok, "r0=" + f.r[0]);
     }
     // Oversaturated (arity 1): a1's frame is pushed, a0 enters.
@@ -726,8 +752,8 @@ public final class Wave3RtsPerfCheck {
       check("w3-fb-ref.status", st == Abi.RETURN, "status=" + st);
       boolean ok = f.r[0] instanceof Pap p
           && p.arityLeft == 1
-          && p.arrayRefsOrNull().length == 1
-          && "x".equals(p.arrayRefsOrNull()[0]);
+          && p.refCount() == 1
+          && "x".equals(p.refAt(0));
       check("w3-fb-ref.single-step", ok, "r0=" + f.r[0]);
       check("w3-fb-ref.frames", f.stackDepthRefs() == 2,
           "refs=" + f.stackDepthRefs());
@@ -743,8 +769,8 @@ public final class Wave3RtsPerfCheck {
       check("w3-fb-word.status", st == Abi.RETURN, "status=" + st);
       boolean ok = f.r[0] instanceof Pap p
           && p.arityLeft == 1
-          && p.arrayWordsOrNull().length == 1
-          && p.arrayWordsOrNull()[0] == 7L;
+          && p.wordCount() == 1
+          && p.wordAt(0) == 7L;
       check("w3-fb-word.single-step", ok, "r0=" + f.r[0]);
       check("w3-fb-word.frames",
           f.stackDepthRefs() == 1 && f.stackDepthWords() == 1,
@@ -1149,5 +1175,31 @@ public final class Wave3RtsPerfCheck {
         plusArgv.contains("-XX:+DontCompileHugeMethods")
             && !plusArgv.contains("-XX:-DontCompileHugeMethods"),
         "argv=" + plusArgv);
+  }
+
+  /**
+   * INV-QUAL-007 triad for the flat Pap layout (regression: combined PAPs
+   * expose lanes via refAt/wordAt while array views stay empty; positive:
+   * R2/W1R1 lane round-trips; negative: non-function targets refuse).
+   */
+  private static void papFlatTriad() {
+    Info fun = funInfo("w3-flat-triad", 1, 1, 3);
+    Pap pap = Pap.ofFunction(fun);
+    // Regression: flat C0 has no lanes; array views stay empty by design.
+    check("w3-flat-triad: regression C0 empty",
+        pap.refCount() == 0 && pap.wordCount() == 0, "refs=" + pap.refCount());
+    check("w3-flat-triad: regression C0 array views empty",
+        pap.arrayRefsOrNull().length == 0 && pap.arrayWordsOrNull().length == 0, "array non-empty");
+    // Positive (+): a 2-lane undersaturated PAP keeps order via refAt/wordAt.
+    Fiber f = fiber();
+    int st = Apply.applyRW(f, pap, "a", 7L);
+    boolean ok = st == Abi.RETURN && f.r[0] instanceof Pap q
+        && q.arityLeft == 1 && q.refCount() == 1 && "a".equals(q.refAt(0))
+        && q.wordCount() == 1 && q.wordAt(0) == 7L;
+    check("w3-flat-triad: + RW lanes round-trip", ok, "r0=" + f.r[0]);
+    // Negative (-): non-function targets refuse in every lane signature.
+    Object bad = "not-a-function";
+    check("w3-flat-triad: - RR refuses", Apply.applyRR(fiber(), bad, "a", "b") == Abi.FAULT, "no fault");
+    check("w3-flat-triad: - WW refuses", Apply.applyWW(fiber(), bad, 1L, 2L) == Abi.FAULT, "no fault");
   }
 }

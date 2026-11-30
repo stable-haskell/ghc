@@ -206,6 +206,8 @@ public final class WaveCasSlice3CausalJfrCheck {
     base.put("ghcjvm.rts.Thunk$R2", List.of("r1"));
     base.put("ghcjvm.rts.Thunk$W1", List.of("w0"));
     base.put("ghcjvm.rts.Thunk$W1R1", List.of("w0"));
+    base.put("ghcjvm.rts.Thunk$PrimResult", List.of("capShape", "val"));
+    base.put("ghcjvm.rts.Thunk$ThunkW1", List.of("boxInfo", "w1Box", "w1Val"));
     base.put("ghcjvm.rts.Thunk$N", List.of());
     base.put("ghcjvm.rts.Thunk$SingleEntry", List.of());
     base.put("ghcjvm.rts.Thunk$Selector", List.of("fieldIndex"));
@@ -322,6 +324,59 @@ public final class WaveCasSlice3CausalJfrCheck {
         "copied a shared frame");
     check("zeroByte: withLexicalCostCenterId same id returns this",
         namedFun.withLexicalCostCenterId(namedFun.lexicalCostCenterId) == namedFun, "copied");
+    zeroByteScalarShapesTriad();
+  }
+
+  /**
+   * INV-QUAL-007 triad for the Wave 41 scalar shapes (regression: the
+   * {@code ThunkW1}/{@code PrimResult} baseline entries above fail closed
+   * before the fix with {@code seen=18} vs {@code base=16}; positive:
+   * fresh scalar thunks construct un-evaluated with zero causal fields;
+   * negative: null/non-constructor boxes and pre-evaluation reads refuse).
+   */
+  private static void zeroByteScalarShapesTriad() {
+    Info box = Info.constructor("GHC.Types.I#", 1, new byte[] {Abi.REP_INT});
+    Info thunkInfo = Info.thunk(new ValueBlock(conBox(1), "Test.scalar"), 0, "Test.scalar");
+    // Regression: the sealed taxonomy now carries both scalar shapes.
+    check("zeroByte-triad: regression PrimResult baseline present",
+        thunkFieldBaseline().containsKey("ghcjvm.rts.Thunk$PrimResult"), "missing");
+    check("zeroByte-triad: regression ThunkW1 baseline present",
+        thunkFieldBaseline().containsKey("ghcjvm.rts.Thunk$ThunkW1"), "missing");
+    // Positive (+): fresh scalar thunks start un-evaluated, boxes empty.
+    Thunk.ThunkW1 w1 = Thunk.ThunkW1.ofW1(thunkInfo, box);
+    check("zeroByte-triad: + ThunkW1 starts un-evaluated", !w1.isW1Evaluated(), "evaluated");
+    Thunk.PrimResult pr = Thunk.PrimResult.of(thunkInfo);
+    check("zeroByte-triad: + PrimResult starts un-evaluated", !pr.isPrimEvaluated(), "evaluated");
+    check("zeroByte-triad: + PrimResult box empty pre-settle", pr.boxedIfSettled() == null, "boxed");
+    // Negative (-): invalid boxes and pre-evaluation reads fail closed.
+    boolean nullBoxRefused = false;
+    try {
+      Thunk.ThunkW1.ofW1(thunkInfo, null);
+    } catch (IllegalArgumentException expected) {
+      nullBoxRefused = true;
+    }
+    check("zeroByte-triad: - ThunkW1 null box refused", nullBoxRefused, "accepted");
+    boolean nonCtorRefused = false;
+    try {
+      Thunk.ThunkW1.ofW1(thunkInfo, thunkInfo);
+    } catch (IllegalArgumentException expected) {
+      nonCtorRefused = true;
+    }
+    check("zeroByte-triad: - ThunkW1 non-constructor box refused", nonCtorRefused, "accepted");
+    boolean w1ReadRefused = false;
+    try {
+      w1.readW1IfEvaluated();
+    } catch (IllegalStateException expected) {
+      w1ReadRefused = true;
+    }
+    check("zeroByte-triad: - ThunkW1 pre-eval read refused", w1ReadRefused, "read");
+    boolean prReadRefused = false;
+    try {
+      pr.readPrimIfEvaluated();
+    } catch (IllegalStateException expected) {
+      prReadRefused = true;
+    }
+    check("zeroByte-triad: - PrimResult pre-eval read refused", prReadRefused, "read");
   }
 
   // ------------------------------------------------------------------- 2. gate

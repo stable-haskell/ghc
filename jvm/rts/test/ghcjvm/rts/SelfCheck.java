@@ -1083,13 +1083,32 @@ public final class SelfCheck {
     Map<String, byte[]> n1 = new HashMap<>();
     n1.put("hs/main/A.class", module("hs/main/A", false));
     n1.put("hs/main/B.class", module("hs/main/B", false));
-    n1.put("hs/main/A.link.json", fullManifest("A", List.of(), List.of(), List.of(),
-        List.of(Map.of("id", id("A", "entry"), "refs", List.of(), "kind", "refused", "refusal", "planted")), List.of()));
+    n1.put("hs/main/C.class", module("hs/main/C", false));
+    // No home declaration for A.entry: two conflicting foreign copies must
+    // refuse via N1. (A home declaration would win per the per-module
+    // manifest constant-copy rule and its planted refusal would surface at
+    // reachability instead, so the old home+foreign fixture no longer
+    // exercises N1.)
+    n1.put("hs/main/A.link.json", fullManifest("A", List.of(), List.of(), List.of(), List.of(), List.of()));
     n1.put("hs/main/B.link.json", fullManifest("B", List.of(), List.of(), List.of(),
         List.of(function("A", "entry", 0, List.of())), List.of()));
+    n1.put("hs/main/C.link.json", fullManifest("C", List.of(), List.of(), List.of(),
+        List.of(function("A", "entry", 0, List.of(id("B", "f")))), List.of()));
     String n1Out = linkerCaught(n1, "A", "entry");
     check("R-9 N1: foreign binding id in other manifest refused",
         n1Out.startsWith("refused: ") && (n1Out.contains("declared in module") || n1Out.contains("names module")), n1Out);
+    // Control: a home-planted refusal still fails closed when a foreign copy
+    // is present (home wins, planted refusal surfaces at reachability).
+    Map<String, byte[]> n1c = new HashMap<>();
+    n1c.put("hs/main/A.class", module("hs/main/A", false));
+    n1c.put("hs/main/B.class", module("hs/main/B", false));
+    n1c.put("hs/main/A.link.json", fullManifest("A", List.of(), List.of(), List.of(),
+        List.of(Map.of("id", id("A", "entry"), "refs", List.of(), "kind", "refused", "refusal", "planted")), List.of()));
+    n1c.put("hs/main/B.link.json", fullManifest("B", List.of(), List.of(), List.of(),
+        List.of(function("A", "entry", 0, List.of())), List.of()));
+    String n1cOut = linkerCaught(n1c, "A", "entry");
+    check("R-9 N1-control: home-planted refusal still fails closed with a foreign copy present",
+        n1cOut.startsWith("refused: ") && n1cOut.contains("planted"), n1cOut);
 
     Map<String, byte[]> fe08c = new HashMap<>();
     fe08c.put("hs/main/A.class", module("hs/main/A", false));
@@ -1262,7 +1281,7 @@ public final class SelfCheck {
     Pap p0 = Pap.ofN(Pap.descriptor("f/pap"), fun, new long[0], new Object[0], new byte[0], 2);
     Object p1 = p0.applyWord(1);
     check("pap: undersaturation yields another PAP",
-        p1 instanceof Pap pap1 && pap1.arityLeft == 1 && pap1.arrayWordsOrNull().length == 1 && pap1.arrayWordsOrNull()[0] == 1,
+        p1 instanceof Pap pap1 && pap1.arityLeft == 1 && pap1.wordCount() == 1 && pap1.wordAt(0) == 1,
         String.valueOf(p1));
     Object sat = ((Pap) p1).applyWord(2);
     check("pap: saturation returns words and the function Info",
@@ -1322,7 +1341,7 @@ public final class SelfCheck {
     Pap k2 = Pap.ofN(Pap.descriptor("k2/pap"), kFun, new long[] {7}, new Object[0], new byte[] {Abi.REP_INT}, 2);
     Object kPap = k2.applyVoid();
     check("void: Pap.applyVoid on arityLeft 2 decrements once without entering",
-        kPap instanceof Pap p && p.arityLeft == 1 && p.arrayWordsOrNull().length == 1 && p.arrayWordsOrNull()[0] == 7,
+        kPap instanceof Pap p && p.arityLeft == 1 && p.wordCount() == 1 && p.wordAt(0) == 7,
         String.valueOf(kPap));
 
     // Structural arityLeft >= 1 (R-7): the constructor faults on 0.

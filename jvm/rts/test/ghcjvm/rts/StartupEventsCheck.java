@@ -30,6 +30,12 @@ public final class StartupEventsCheck {
     }
   }
 
+  /** Mirror emission: the resume point precedes any parking wait call. */
+  private static Fiber parkable(Fiber f) {
+    f.next = ContinueResume.frame();
+    return f;
+  }
+
   public static void main(String[] args) throws Exception {
     attachWiresServices();
     timerWakeThroughStep();
@@ -37,6 +43,7 @@ public final class StartupEventsCheck {
     shutdownSettles();
     dispatchUndisturbed();
     constructorRollback();
+    refusedParkWithoutResumePoint();
     if (!FAILURES.isEmpty()) {
       System.out.println("failed: " + FAILURES);
       System.exit(1);
@@ -64,7 +71,7 @@ public final class StartupEventsCheck {
     Scheduler s = new Scheduler(1);
     try {
       StartupEvents.Handle h = StartupEvents.attach(s);
-      Fiber f = s.newFiber(0);
+      Fiber f = parkable(s.newFiber(0));
       h.timers().arm(f, 15);
       check("events: timer parks the fiber off the run queue",
           f.state == FiberState.BLOCKED && !s.caps.get(0).runq.contains(f),
@@ -91,7 +98,7 @@ public final class StartupEventsCheck {
     Scheduler s = new Scheduler(1);
     try {
       StartupEvents.Handle h = StartupEvents.attach(s);
-      Fiber f = s.newFiber(0);
+      Fiber f = parkable(s.newFiber(0));
       h.nio().waitReadable(f);
       check("events: nio parks the fiber off the run queue",
           f.state == FiberState.BLOCKED && !s.caps.get(0).runq.contains(f),
@@ -114,7 +121,7 @@ public final class StartupEventsCheck {
   private static void shutdownSettles() throws Exception {
     Scheduler s = new Scheduler(1);
     StartupEvents.Handle h = StartupEvents.attach(s);
-    Fiber f = s.newFiber(0);
+    Fiber f = parkable(s.newFiber(0));
     h.timers().arm(f, 3_600_000L);
     s.shutdown();
     check("events: shutdown settles the parked fiber",
@@ -253,6 +260,36 @@ public final class StartupEventsCheck {
         events.toString());
     check("events: self-throwing cleanup adds no self-suppressed",
         caught5 != null && caught5.getSuppressed().length == 0, suppressedToString(caught5));
+  }
+
+  /**
+   * INV-QUAL-007 triad for the RC-2 resume-point gate (regression: bare
+   * {@code newFiber} parks threw {@code IllegalStateException} before the
+   * parkable fix; positive: parkable fibers arm; negative: bare fibers
+   * refuse with queues unchanged).
+   */
+  private static void refusedParkWithoutResumePoint() throws Exception {
+    Scheduler s = new Scheduler(1);
+    try {
+      StartupEvents.Handle h = StartupEvents.attach(s);
+      Fiber bare = s.newFiber(0);
+      boolean refused = false;
+      try {
+        h.timers().arm(bare, 15);
+      } catch (IllegalStateException expected) {
+        refused = expected.getMessage() != null
+            && expected.getMessage().contains("ResumePoint");
+      }
+      check("events-triad: regression bare park refused", refused, "armed without ResumePoint");
+      check("events-triad: - bare fiber stays RUNNING",
+          bare.state == FiberState.RUNNING, "state=" + bare.state);
+      Fiber ok = parkable(s.newFiber(0));
+      h.timers().arm(ok, 3_600_000L);
+      check("events-triad: + parkable fiber parks BLOCKED",
+          ok.state == FiberState.BLOCKED, "state=" + ok.state);
+    } finally {
+      s.shutdown();
+    }
   }
 
   private static Throwable constructFailure(
