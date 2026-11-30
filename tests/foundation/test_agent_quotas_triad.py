@@ -200,11 +200,10 @@ class AgentQuotasPositiveTest(unittest.TestCase):
         self.assertEqual(len(out), 1)
         card = out[0]
         self.assertEqual(card["provider"], "antigravity")
-        self.assertEqual(card["label"], "Antigravity (agy)")
+        self.assertEqual(card["label"], "Antigravity")
         self.assertEqual(card["status"], "ok")
         names = [w["name"] for w in card["windows"]]
-        self.assertEqual(names, ["Gemini Models", "Claude and GPT",
-                                 "Gemini 5-hour"])
+        self.assertEqual(names, ["Gemini Models", "Gemini 5-hour"])
         for window in card["windows"]:
             self.assertAlmostEqual(window["remaining_pct"],
                                    100.0 - window["used_pct"])
@@ -306,7 +305,7 @@ class AgentQuotasPositiveTest(unittest.TestCase):
         self.assertIn('id="quotaRefreshBtn"', html)
         self.assertIn("/api/quotas?refresh=1", chrome.live_client_js())
         for prov, label in (("muse", "Muse"),
-                            ("antigravity", "Antigravity (agy)"),
+                            ("antigravity", "Antigravity"),
                             ("claude", "Claude"),
                             ("codex", "Codex")):
             self.assertIn(f'data-quota-provider="{prov}"', html)
@@ -333,7 +332,8 @@ class AgentQuotasNegativeTest(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             env = {"CODEXBAR_CLI": os.path.join(tmp, "no-such-cli"),
                    "PATH": tmp}
-            with mock.patch.dict(os.environ, env, clear=False):
+            with mock.patch.dict(os.environ, env, clear=False), \
+                 mock.patch.object(aq, "LKG_PATH", Path(tmp) / "no-lkg.json"):
                 self.assertIsNone(aq.find_cli())
                 result = aq.probe_agent_quotas(timeout_s=2.0)
         self.assertFalse(result["probed"])
@@ -349,9 +349,10 @@ class AgentQuotasNegativeTest(unittest.TestCase):
             fake.write_text("#!/bin/sh\nsleep 30\n", encoding="utf-8")
             fake.chmod(fake.stat().st_mode | stat.S_IXUSR | stat.S_IXGRP
                        | stat.S_IXOTH)
-            result = aq.probe_agent_quotas(providers=["claude"],
-                                           timeout_s=1.0,
-                                           cli_path=str(fake))
+            with mock.patch.object(aq, "LKG_PATH", Path(tmp) / "no-lkg.json"):
+                result = aq.probe_agent_quotas(providers=["claude"],
+                                               timeout_s=1.0,
+                                               cli_path=str(fake))
         self.assertTrue(result["probed"])
         self.assertTrue(result["cli_found"])
         card = result["providers"][0]
