@@ -64,9 +64,11 @@ oracle, skipped when no oracle ``ghc`` is on PATH).
 Negative (-) legs: JVM ``-Xss`` / ``-Xmx``, bare ``-X``,
 lowercase ``-Xfoo``, trailing-newline smuggling, ``-package``
 anything-but-``template-haskell`` (including bare ``-package``),
-``-ddump-simpl``, ``-O3`` and unknown flags still refuse at
+``-O3`` and unknown flags still refuse at
 the adapter (``-c`` now rides: Batch 82 Slot 4c forwards the exact
-upstream should_compile compile-only shape); nested ``$(runIO ...)``,
+upstream should_compile compile-only shape; ``-ddump-simpl`` now
+rides too: batch5 forwards the evidenced unbounded dump -- see the
+batch5 triad); nested ``$(runIO ...)``,
 unknown quasi-quoters, FFI in
 executed splices, empty splices and unclosed quotes still fail
 closed with attribution on every mirror; ``-package containers``
@@ -81,15 +83,22 @@ compile the two real hook modules with the pinned oracle GHC once
 ``ghc-jvm-frontend`` per file (seconds); stock legs run the oracle
 ``ghc -fno-code`` per file (seconds).
 
-Contract note: no ``tests/e2e/test_ghc_testsuite_compiler_adapter.py``
-pin is weakened -- the exact-spelling refusal tests still pass
-unmodified; the ``HELPERS`` adapter hash binding is refreshed for
-the intended edit (precedent ``91f9a3325``). Batch 82 Slot 4c
-intentionally moves ``-c`` out of those refusal pins (e2e
-``test_supplied_native_diagnostic_rts_and_unknown_flags_refuse``
+Contract note: ``tests/e2e/test_ghc_testsuite_compiler_adapter.py``
+pins evolve only by contract expansion, never by weakening -- the
+exact-spelling refusal tests keep passing with the evidenced
+spellings moved out (``-ddump-simpl`` in batch5); the ``HELPERS``
+adapter hash binding is refreshed for the intended edit (precedent
+``91f9a3325``). Batch 82 Slot 4c intentionally moves ``-c`` out of
+those refusal pins (e2e
+``test_supplied_native_package_and_unknown_flags_refuse``
 plus the two legs above): the upstream should_compile compile-only
 shape now forwards, which is a contract expansion with its own
-triad, not a weakened expectation. Nothing in the Slot-2
+triad, not a weakened expectation. Batch 82 cluster 5 likewise moves
+the evidenced dump ``-ddump-simpl`` and the default TEST_HC_OPTS
+members (``-rtsopts``, ``-no-user-package-db``,
+``-fshow-warning-groups``, ``-Werror=compat``,
+``-dno-debug-output``) out of the refusal pins below, with their own
+triad. Nothing in the Slot-2
 (``test_p3_th_compile_triad.py``), Slot-5
 (``test_p3_th_compile_timeout_triad.py``,
 ``test_pixel_th_cluster_triad.py``) or Java ``PureThQuoteMask``
@@ -111,11 +120,13 @@ any stage for e.g. ``th:T24074``, ``th:TH_Roles2``,
 spellings (normalization + oracle-compared dumps + diagnostic
 toggles); the pinned real-GHC frontend honors each with
 stock-identical semantics (dumps emitted, JSTG still produced,
-deferral honored). Unbounded dumps (``-ddump-simpl``,
-``-ddump-tc-trace``), the interpreter toggle
+deferral honored). Unevidenced unbounded dumps
+(``-ddump-tc-trace``), the interpreter toggle
 (``-fexternal-interpreter``), spelling variants, and the native
-baseline pins keep refusing; multi-source ``T10267`` keeps refusing
-on the plain-link profile. Batch 82's adapter mega-cluster separately
+baseline pins keep refusing (``-ddump-simpl`` left this list in
+batch5 -- the evidenced dump now rides; multi-source ``T10267``
+keeps refusing on the plain-link profile). Batch 82's adapter
+mega-cluster separately
 promotes exact ``-fobject-code`` to a forwarded codegen spelling
 (batch2 triad: the JVM compile-only shape already emits object code,
 so it is a no-op the pinned frontend honors). No new product CLI
@@ -210,8 +221,8 @@ HARNESS_ARGVS = (
 # - ``-ddump-deriv`` / ``-dsuppress-uniques``
 #   (``deriving/should_compile:T17240`` and 7 siblings),
 # - ``-dsuppress-idinfo`` / ``-dno-typeable-binds``
-#   (``deriving/should_compile:T17339`` -- minus the still-refused
-#   ``-ddump-simpl`` member, which keeps refusing),
+#   (``deriving/should_compile:T17339`` -- minus ``-ddump-simpl``,
+#   which rides since batch5; see the batch5 triad),
 # - ``-dppr-debug`` (``deriving/should_run:T20371``),
 # - ``-fenable-th-splice-warnings`` (``th:T17270b``),
 # - ``-fdefer-type-errors`` (``quotes:LiftErrMsgDefer``),
@@ -251,16 +262,18 @@ CLUSTER_FLAG_ARGVS = (
       "-O0", "-v0", "-fno-max-valid-hole-fits", "-dsuppress-uniques"]),
 )
 
-# Exact spellings that keep refusing: unbounded dumps, spelling
-# variants, the interpreter toggle, and the maintained refusal pins
-# (Batch 82 mega-cluster: "-fobject-code" now rides as an exact
-# codegen spelling in the batch2 triad and left this list).
+# Exact spellings that keep refusing: unevidenced unbounded dumps,
+# spelling variants, the interpreter toggle, and the maintained
+# refusal pins. (Batch 82 mega-cluster: "-fobject-code" now rides as
+# an exact codegen spelling in the batch2 triad and left this list.
+# Batch 82 cluster 5: "-ddump-simpl", "-rtsopts",
+# "-no-user-package-db", "-fshow-warning-groups", "-Werror=compat"
+# and "-dno-debug-output" now ride as evidenced spellings in the
+# batch5 triad and left this list.)
 STILL_REFUSED_FLAGS = (
-    "-ddump-simpl", "-ddump-tc-trace", "-dcore-lint=yes",
+    "-ddump-tc-trace", "-dcore-lint=yes",
     "-dasm-lint", "--ghc-arg",
-    "-fexternal-interpreter", "-fPIC", "-rtsopts",
-    "-no-user-package-db", "-fshow-warning-groups",
-    "-Werror=compat", "-dno-debug-output", "-O3",
+    "-fexternal-interpreter", "-fPIC", "-O3",
 )
 # -c rode above until Batch 82 Slot 4c: the upstream should_compile
 # shape (-c, no link) now forwards, so it is covered by the
@@ -543,10 +556,12 @@ class AdapterContractTest(unittest.TestCase):
 
     def test_negative_jvm_and_spelling_variants_refuse(self):
         # Negative (-): JVM -X shapes, spelling variants, and the
-        # maintained refusal pins all still fail closed.
+        # maintained refusal pins all still fail closed. ("-ddump-simpl"
+        # and "-rtsopts" left this list in batch5: the evidenced dump
+        # and the default TEST_HC_OPTS link option now ride.)
         for option in ("-Xss256k", "-Xmx1g", "-X", "-Xfoo",
-                       "-ddump-simpl", "-dcore-lint=yes", "-O3",
-                       "-rtsopts", "--way=optasm", "-package"):
+                       "-dcore-lint=yes", "-O3",
+                       "--way=optasm", "-package"):
             with self.subTest(option=option):
                 with self.assertRaisesRegex(
                         self.adapter.AdapterError, "unsupported"):
@@ -580,23 +595,18 @@ class AdapterContractTest(unittest.TestCase):
                     self.adapter.compile_arguments(argv), argv)
 
     def test_negative_dump_model_and_native_pins_refuse(self):
-        # Negative (-): unbounded dumps, the interpreter toggle,
-        # spelling variants, and the native-baseline pins still fail
-        # closed -- including the full T17339 harness argv, which
-        # carries a still-refused -ddump-simpl member. (Exact
-        # -fobject-code left this list for the batch2 triad.)
+        # Negative (-): unevidenced unbounded dumps, the interpreter
+        # toggle, spelling variants, and the native-baseline pins
+        # still fail closed. (Exact -fobject-code left this list for
+        # the batch2 triad; the full T17339 harness argv -- which
+        # carries the evidenced -ddump-simpl member -- now forwards
+        # and moved to the batch5 regression triad.)
         for option in STILL_REFUSED_FLAGS:
             with self.subTest(option=option):
                 with self.assertRaisesRegex(
                         self.adapter.AdapterError, "unsupported"):
                     self.adapter.compile_arguments(
                         ["-o", "prog", "Main.hs", option])
-        with self.assertRaisesRegex(self.adapter.AdapterError,
-                                    "unsupported"):
-            self.adapter.compile_arguments(
-                ["-o", "T17339", "T17339.hs",
-                 "-O0", "-v0", "-ddump-simpl",
-                 "-dsuppress-idinfo", "-dno-typeable-binds"])
 
     def test_negative_multisource_profile_refuse(self):
         # Negative (-): the live T10267 harness passes two positionals

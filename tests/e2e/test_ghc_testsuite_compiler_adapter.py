@@ -567,18 +567,27 @@ class AdapterTest(unittest.TestCase):
                          ['-O0', 'Main.hs', *options, '-o', 'program'])
 
     def test_lint_spelling_variants_are_not_a_generic_ghc_argument_escape(self):
+        # Batch 82 cluster 5 (test_pixel_adapter_batch5_triad)
+        # forwards the evidenced '-ddump-simpl' (job-0100 singleton),
+        # so it left this list; the sibling unbounded dumps and every
+        # spelling variant still refuse.
         for option in ('-dcore-lint=yes', '-dstg-lint=1', '--dcmm-lint', '-dcmm-lint-all',
-                       '-dcore-lint -dstg-lint', '-ddump-simpl', '-dasm-lint', '--ghc-arg'):
+                       '-dcore-lint -dstg-lint', '-ddump-tc-trace', '-dasm-lint', '--ghc-arg'):
             with self.subTest(option=option):
                 rc, out, err, execute = self.invoke(['Main.hs', '-o', 'program', option])
                 self.assertEqual((rc, out), (2, ''))
                 self.assertIn('unsupported compiler flag', err)
                 execute.assert_not_called()
 
-    def test_supplied_native_diagnostic_rts_and_unknown_flags_refuse(self):
-        for option in ('-rtsopts',
-                       '-no-user-package-db', '-fshow-warning-groups', '-Werror=compat',
-                       '-dno-debug-output', '-O3', '-package', '+RTS', '--home'):
+    def test_supplied_native_package_and_unknown_flags_refuse(self):
+        # Batch 82 cluster 5 (test_pixel_adapter_batch5_triad)
+        # forwards the upstream default TEST_HC_OPTS line verbatim
+        # ('-rtsopts', '-no-user-package-db',
+        # '-fshow-warning-groups', '-Werror=compat',
+        # '-dno-debug-output', plus the rendering/dump siblings), so
+        # those spellings left this list. Everything outside the
+        # evidenced set still refuses.
+        for option in ('-O3', '-package', '+RTS', '--home'):
             rc, out, err, execute = self.invoke(['-o', 'prog', 'Main.hs', option])
             self.assertEqual((rc, out), (2, ''))
             self.assertIn('unsupported', err)
@@ -720,14 +729,19 @@ class AdapterTest(unittest.TestCase):
             self.assertFalse(getattr(config, field), field)
 
     def test_config_preserves_all_supplied_common_flags_for_forward_or_refusal(self):
+        # Batch 82 cluster 5 (test_pixel_adapter_batch5_triad)
+        # forwards '-rtsopts' (upstream default TEST_HC_OPTS), so the
+        # still-refused example here is '-O3': configure_harness
+        # passes every supplied token through, and compile_arguments
+        # refuses exactly the out-of-contract ones.
         for channel in ('ghc_compiler_always_flags', 'TEST_HC_OPTS', 'EXTRA_HC_OPTS'):
             namespace, env = self.namespace(), dict(self.env)
-            options = '-dcore-lint -O1 -O0 -O1 -rtsopts'
+            options = '-dcore-lint -O1 -O0 -O1 -O3'
             (namespace if channel == 'ghc_compiler_always_flags' else env)[channel] = options
             adapter.configure_harness(namespace, SCRIPTS / 'ghc_testsuite_compiler_adapter.py', env, [])
             flags = namespace['config'].compiler_always_flags
-            self.assertEqual(flags, ['-O0', '-dcore-lint', '-O1', '-O0', '-O1', '-rtsopts'])
-            with self.assertRaisesRegex(adapter.AdapterError, '-rtsopts'):
+            self.assertEqual(flags, ['-O0', '-dcore-lint', '-O1', '-O0', '-O1', '-O3'])
+            with self.assertRaisesRegex(adapter.AdapterError, '-O3'):
                 adapter.compile_arguments(['-o', 'prog', 'Main.hs', *flags])
 
     def test_common_quiet_flags_reach_native_in_order_once_with_default_opt(self):

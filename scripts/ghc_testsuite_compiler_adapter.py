@@ -538,9 +538,10 @@ _OUTPUT_NORMALIZATION_FLAGS = (
 # ``T11068_aggressive``, ...), ``-ddump-tc`` (``th:TH_Roles2``). The
 # pinned frontend emits them byte-identically to stock; the pipeline
 # forwards stage output verbatim and still refuses loudly past the
-# output cap, so no dump is ever silently truncated. Unbounded dumps
-# (``-ddump-simpl``, ``-ddump-tc-trace``) stay refused -- see
-# ``test_lint_spelling_variants_are_not_a_generic_ghc_argument_escape``.
+# output cap, so no dump is ever silently truncated. Unevidenced
+# unbounded dumps (``-ddump-tc-trace``, ...) stay refused -- see
+# ``test_lint_spelling_variants_are_not_a_generic_ghc_argument_escape``
+# (``-ddump-simpl`` rides since batch5 as the evidenced dump).
 _ORACLE_DUMP_FLAGS = ("-ddump-splices", "-ddump-deriv", "-ddump-tc")
 
 # Diagnostic-behavior toggles the cluster's goldens are recorded under:
@@ -615,6 +616,109 @@ _INTERFACE_SPELLINGS = (
 _CODEGEN_TOGGLES = (
     "-fcheck-prim-bounds", "-funoptimized-core-for-interpreter",
     "-fobject-code",
+)
+
+# Note [Adapter upstream default TEST_HC_OPTS]
+# ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+# Upstream ``testsuite/mk/test.mk`` passes ``TEST_HC_OPTS`` on EVERY
+# driver compile: ``testlib.get_compiler_flags`` prepends
+# ``config.compiler_always_flags`` ahead of per-test ``extra_hc_opts``
+# (``testsuite/config/ghc`` splits the runner's
+# ``ghc_compiler_always_flags`` string verbatim). The full default
+# line is ``-dcore-lint -dstg-lint -dcmm-lint -fno-dump-with-ways
+# -no-user-package-db -rtsopts -fno-warn-missed-specialisations
+# -fshow-warning-groups -fdiagnostics-color=never
+# -fno-diagnostics-show-caret -fprint-error-index-links=never
+# -Werror=compat -dno-debug-output`` (minus ``-fno-hide-source-paths``,
+# which this lane deliberately omits: there is no output-dir staging
+# here). Lint spellings, the warning control and half the diagnostic
+# spellings already rode; the rest ride below -- each forwarded
+# verbatim (never dropped: the pinned real-GHC frontend validates
+# every one loudly, exactly like the native oracle run), each for a
+# stated fidelity reason. Anything outside this evidenced set stays
+# refused: no generic namespace escape.
+#
+# Dump control (job-0100: 7,091 mass refusals on
+# ``-fno-dump-with-ways``): ``-fno-dump-with-ways`` is the default-line
+# spelling and ``-fdump-with-ways`` its paired polarity (per-test
+# overrides). Pure dump-file naming: no codegen, no execution model,
+# no package surface.
+_DUMP_CONTROL_FLAGS = (
+    "-fno-dump-with-ways", "-fdump-with-ways",
+)
+
+# Simplifier dump evidenced by a live job-0100 refusal singleton (a
+# ``deriving/should_compile`` row carries ``-ddump-simpl
+# -dsuppress-idinfo -dno-typeable-binds``): the dump goes to stdout,
+# which testlib redirects into ``comp.stderr`` and compares honestly
+# against the golden, so forwarding preserves exit-code semantics and
+# never masks output. Sibling unbounded dumps with no live evidence
+# (``-ddump-tc-trace``, ``-ddump-rules``, ``-ddump-types``, ...)
+# stay refused.
+_UNBOUNDED_DUMP_FLAGS = (
+    "-ddump-simpl",
+)
+
+# C-source lane marker: upstream ``testlib.simple_build`` appends
+# ``-no-hs-main`` for every ``c_src`` / ``cxx_src`` compile (the link
+# takes its ``main`` from C). The pinned CLI owns linking on this lane
+# and validates the combination loudly. ``.cmm`` inputs still refuse
+# on the input itself, so this opens only compilable ``.hs`` /
+# module lanes.
+_NO_HS_MAIN_FLAGS = (
+    "-no-hs-main",
+)
+
+# Package-database suppression from the default line:
+# ``-no-user-package-db``. This lane has no package database at all
+# (``--print-libdir`` refuses; see ``query``), so the flag is a
+# hermetic no-op the pinned frontend accepts natively. Neighboring
+# database spellings (``-package-db``, ``-hide-all-packages``,
+# ``-hide-package``, ``-trust``) stay refused.
+_PACKAGE_DB_SUPPRESSION_FLAGS = (
+    "-no-user-package-db",
+)
+
+# Link-time RTS support from the default line: ``-rtsopts`` lets the
+# linked test binary accept ``+RTS`` at runtime. A pure link option on
+# this lane; runtime ``+RTS`` words themselves stay refused (no
+# harness runtime-args lane here).
+_RTS_LINK_FLAGS = (
+    "-rtsopts",
+)
+
+# Diagnostic-rendering spellings from the default line:
+# ``-fshow-warning-groups`` (warning grouping),
+# ``-fno-diagnostics-show-caret`` (pairs the already-riding positive
+# polarity), ``-fdiagnostics-color=never`` and
+# ``-fprint-error-index-links=never`` (exact ``=never`` spellings:
+# keep ``comp.stderr`` byte-stable and link-free for golden
+# comparison, exactly like the native oracle run). Pure rendering: no
+# codegen, no execution model, no package surface. No generic
+# ``=``-payload escape: every other ``=`` spelling
+# (``-dppr-cols=200``, ``-frefinement-level-hole-fits=2``, ...) stays
+# refused.
+_RENDERING_FLAGS = (
+    "-fshow-warning-groups", "-fno-diagnostics-show-caret",
+    "-fdiagnostics-color=never", "-fprint-error-index-links=never",
+)
+
+# Warning-behavior spelling from the default line:
+# ``-Werror=compat``. The native oracle compiles every test with it,
+# so forwarding (not dropping) keeps warning-to-error behavior
+# identical; the pinned frontend validates the ``compat`` warning
+# category loudly. Every other ``-W`` ``=``-payload spelling
+# (``-Werror=x-dangerous``, ``-Wwarn=...``, ``-Wno-error=...``) stays
+# refused: no generic ``-W`` escape.
+_WARNING_ERROR_FLAGS = (
+    "-Werror=compat",
+)
+
+# Debug-output suppression from the default line:
+# ``-dno-debug-output``. Keeps ``comp.stderr`` free of frontend debug
+# chatter for golden comparison, exactly like the native oracle run.
+_DEBUG_OUTPUT_FLAGS = (
+    "-dno-debug-output",
 )
 
 # A GHC ``--make`` target word: a bare identifier or dotted path.
@@ -748,6 +852,27 @@ def _is_warning_control(arg: str) -> bool:
     return False
 
 
+def _is_include_dir(arg: str) -> bool:
+    """Whether ``arg`` is a joined GHC ``-i<dir>`` import-path spelling.
+
+    Exactly ``-i`` followed by a nonempty directory word (character-class
+    scan, so no NUL/newline/whitespace smuggling, and never dash-led so
+    ``-ignore-dot-ghci`` and other ``-i...`` spellings cannot ride along
+    here -- the GHCi flag refuses explicitly below): evidenced live by
+    ``parser/should_compile:T17045b`` (``multimod_compile`` with the
+    ``'-iT17045 Test'`` top-mod string, i.e. ``--make -iT17045 Test``
+    after shell splitting). The pinned real-GHC frontend resolves the
+    directory loudly. Bare ``-i`` (which would CLEAR the import path in
+    GHC) stays refused: no live row carries it.
+    """
+    if not arg.startswith("-i") or len(arg) <= 2:
+        return False
+    rest = arg[2:]
+    if rest.startswith("-"):
+        return False
+    return re.fullmatch(r"[^\0\r\n\s]+", rest) is not None
+
+
 def compile_arguments(argv: list[str]) -> list[str]:
     """Translate structural link mode only; never drop an explicit GHC flag.
 
@@ -770,7 +895,18 @@ def compile_arguments(argv: list[str]) -> list[str]:
     exact codegen spellings (``_CODEGEN_TOGGLES``), the exact
     preprocessing spelling (``_CPP_FLAGS``) -- every one evidenced
     by live ``all.T`` rows and validated loudly by the pinned
-    frontend. The remaining valid GHC families ride by pinned
+    frontend. The upstream default ``TEST_HC_OPTS`` line rides too
+    (see Note [Adapter upstream default TEST_HC_OPTS]): dump-control
+    spellings (``_DUMP_CONTROL_FLAGS``), the evidenced simplifier dump
+    (``_UNBOUNDED_DUMP_FLAGS``), the C-source lane marker
+    (``_NO_HS_MAIN_FLAGS``), package-db suppression
+    (``_PACKAGE_DB_SUPPRESSION_FLAGS``), the RTS link option
+    (``_RTS_LINK_FLAGS``), diagnostic-rendering spellings
+    (``_RENDERING_FLAGS``), the warning-behavior spelling
+    (``_WARNING_ERROR_FLAGS``), and debug-output suppression
+    (``_DEBUG_OUTPUT_FLAGS``) -- every one forwarded verbatim and
+    validated loudly by the pinned frontend, exactly like the native
+    oracle run. The remaining valid GHC families ride by pinned
     grammar, never by test name: bare ``-O`` (the documented
     ``-O1`` alias, carried by driver ``compile`` rows), ``-v1``
     verbosity (driver multimod rows), ``-fwarn-`` / ``-fno-warn-``
@@ -779,37 +915,45 @@ def compile_arguments(argv: list[str]) -> list[str]:
     ``-Wno-<name>`` spellings for ``_WARNING_NAMES``
     (``warnings/``, ``unsatisfiable/``, ``pmcheck/``, ...),
     ``-unit`` / ``-main-is`` value pairs (multiple-home-unit and
-    module entry-point rows), and module-name source positionals
-    (``testlib.simple_build`` passes the runner's ``top_mod``
-    verbatim: ``--make -o <name> <name>``, ``--make <Module>``;
-    ``extras_build`` compiles module-named extras with ``-c``).
+    module entry-point rows), joined ``-i<dir>`` import paths
+    (``parser:T17045b`` multimod rows), and module-name source
+    positionals (``testlib.simple_build`` passes the runner's
+    ``top_mod`` verbatim: ``--make -o <name> <name>``,
+    ``--make <Module>``; ``extras_build`` compiles module-named
+    extras with ``-c``).
     Deliberately no generic namespace escape: spelling variants such
-    as ``-dcore-lint=yes`` or ``-ddump-simpl``, unbounded dumps
-    (``-ddump-simpl``, ``-ddump-tc-trace``), the interpreter toggle
-    (``-fexternal-interpreter``) and neighboring unlisted ``-f``
-    toggles (``-fno-full-laziness``, ``-fhide-source-paths``, ...),
+    as ``-dcore-lint=yes``, unevidenced unbounded dumps
+    (``-ddump-tc-trace``, ``-ddump-rules``, ``-ddump-types``, ...),
+    the interpreter toggle (``-fexternal-interpreter``) and
+    neighboring unlisted ``-f`` toggles (``-fno-full-laziness``,
+    ``-fhide-source-paths``, ``-fshow-valid-hole-fits``, ...),
     optimizer/codegen toggles, profiling/threaded/dynamic flags,
-    package-database spellings (``-package-db``,
-    ``-hide-all-packages``, ``-trust``), ``-no-hs-main`` (C-source
-    lanes), ``-outputdir`` / ``-hidir`` / ``-odir`` (no output-dir
-    lane: only one ``driver`` ``cmm_src`` row pairs ``-outputdir=.``
-    with refused ``-no-hs-main``; every other use is a
-    makefile/test-framework directive, never ``simple_build``
-    ``extra_hc_opts``), C-toolchain companions (``-pgmP`` /
+    the GHCi flag (``-ignore-dot-ghci``: no interpreter lane),
+    dependency mode (``-M``: makefile-dependency output, never a
+    compile), package-database spellings beyond the one suppression
+    (``-package-db``, ``-hide-all-packages``, ``-trust``),
+    ``-outputdir`` / ``-hidir`` / ``-odir`` (no output-dir lane:
+    only ``driver`` ``cmm_src`` rows pair ``-outputdir`` with
+    refused ``-no-hs-main`` on refused ``.cmm`` inputs; every other
+    use is a makefile/test-framework directive, never
+    ``simple_build`` ``extra_hc_opts``), bare ``-i`` (which would
+    clear the import path), C-toolchain companions (``-pgmP`` /
     ``-pgmL``, ``-D`` / ``-U`` / ``-I``, ``-optP*`` / ``-optc*`` /
     ``-optl*``), ``--backpack`` (no Backpack elaboration on this
     lane), JVM-style ``-Xss`` / ``-Xmx``, unpinned/unknown/custom
     ``-W`` spellings (``-Wfoo``, ``-Wbar``, ``-Wfoobar``,
-    ``-Wx-...``, warning categories) and every ``-W`` ``=``-payload
-    spelling (``-Werror=compat``, ``-Werror=x-dangerous``,
+    ``-Wx-...``, warning categories) and the remaining ``-W``
+    ``=``-payload spellings (``-Werror=x-dangerous``,
     ``-Wwarn=...``, ``-Wno-error=...``), other ``=``-payload
-    spellings (``-dppr-cols=200``,
+    spellings beyond the pinned ``=never`` rendering pair
+    (``-dppr-cols=200``,
     ``-frefinement-level-hole-fits=2``), non-``.hs`` inputs
-    (``.lhs``, ``.hs-boot``: literate tests run under the
+    (``.lhs``, ``.hs-boot``, ``.cmm``: literate tests run under the
     ``literate`` way, never selected on this seam, and the JVM
     frontend tree ships no ``unlit`` binary; ``.hs-boot`` files only
-    ever arrive as ``extra_files``, never as source positionals),
-    and any other ``-package`` value still refuse here (see
+    ever arrive as ``extra_files``, never as source positionals; Cmm
+    has no JVM lane), and any other ``-package`` value still refuse
+    here (see
     ``test_lint_spelling_variants_are_not_a_generic_ghc_argument_escape``),
     exactly like the pre-existing ``-dcore-lint``/``-v0`` exact entries.
     """
@@ -875,6 +1019,32 @@ def compile_arguments(argv: list[str]) -> list[str]:
             forwarded.append(arg)  # exact diagnostic-behavior toggle
         elif arg in _CODEGEN_TOGGLES:
             forwarded.append(arg)  # exact codegen spelling; real GHC validates
+        elif arg in _DUMP_CONTROL_FLAGS:
+            forwarded.append(arg)  # exact dump-control spelling; real GHC validates
+        elif arg in _UNBOUNDED_DUMP_FLAGS:
+            forwarded.append(arg)  # exact simpl-dump spelling; honest golden compare
+        elif arg in _NO_HS_MAIN_FLAGS:
+            forwarded.append(arg)  # exact C-source lane marker; pinned CLI owns link
+        elif arg in _PACKAGE_DB_SUPPRESSION_FLAGS:
+            forwarded.append(arg)  # exact hermetic no-op; real GHC validates
+        elif arg in _RTS_LINK_FLAGS:
+            forwarded.append(arg)  # exact link option; runtime +RTS words stay refused
+        elif arg in _RENDERING_FLAGS:
+            forwarded.append(arg)  # exact rendering spelling; real GHC validates
+        elif arg in _WARNING_ERROR_FLAGS:
+            forwarded.append(arg)  # exact warning-behavior spelling; real GHC validates
+        elif arg in _DEBUG_OUTPUT_FLAGS:
+            forwarded.append(arg)  # exact debug suppression; real GHC validates
+        elif arg == "-ignore-dot-ghci":
+            # Note [Adapter no GHCi lane]: the interactive flag would
+            # otherwise match the joined ``-i<dir>`` grammar below
+            # (``gnore-dot-ghci`` is grammar-valid). There is no
+            # interpreter on this lane, so it fails closed here by
+            # name instead of riding as a misclassified include dir.
+            raise AdapterError('unsupported GHCi flag -ignore-dot-ghci; '
+                               'no interpreter lane (use -fno-code lane flags)')
+        elif _is_include_dir(arg):
+            forwarded.append(arg)  # joined -i<dir>; pinned frontend resolves loudly
         elif _is_warning_control(arg):
             forwarded.append(arg)  # GHC warning control; pinned frontend validates
         elif arg in ('-unit', '-main-is'):

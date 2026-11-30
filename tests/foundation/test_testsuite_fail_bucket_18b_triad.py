@@ -41,10 +41,12 @@ The fix adds four exact spelling entries -- the typecheck-only
 spelling, the two IDE-info spellings, and the HIE-dump spelling ride
 verbatim to the installed native CLI (real GHC), which validates them
 loudly. Deliberately no generic namespace escape: spelling variants
-such as ``-dcore-lint=yes`` or ``-ddump-simpl`` still refuse, honoring
-the maintained ``test_lint_spelling_variants_are_not_a_generic_ghc_argument_escape``
-contract. Zero test-name special-casing: the rule names no test and no
-suite, only real GHC flag spellings any test may use.
+such as ``-dcore-lint=yes`` still refuse, honoring the maintained
+``test_lint_spelling_variants_are_not_a_generic_ghc_argument_escape``
+contract (``-ddump-simpl`` left that contract in batch5 -- it is an
+evidenced unbounded dump now; see the batch5 triad). Zero test-name
+special-casing: the rule names no test and no suite, only real GHC
+flag spellings any test may use.
 
 Regression leg: the failing-first repro -- the pixel cluster is
 exactly the 15 ids; every cluster ``hc`` flag token is forwarded
@@ -416,17 +418,18 @@ class AdapterFlagNegativeTest(unittest.TestCase):
         # contract: near-miss spellings of admitted flags (joined
         # ``=`` variants, sibling dump/lint flags, neighboring
         # diagnostic flags) still refuse -- the allowlist is exact.
+        # (Batch5 forwards '-ddump-simpl', '-fshow-warning-groups',
+        # '-Werror=compat' and '-dno-debug-output' as evidenced
+        # spellings, so those four left this list -- see the batch5
+        # triad.)
         adapter = _adapter()
         for argv in (["--make", "-o", "prog", "-dcore-lint=yes", "Foo.hs"],
                      ["--make", "-o", "prog", "-dstg-lint=1", "Foo.hs"],
                      ["--make", "-o", "prog", "-dcmm-lint-all", "Foo.hs"],
-                     ["--make", "-o", "prog", "-ddump-simpl", "Foo.hs"],
                      ["--make", "-o", "prog", "-dasm-lint", "Foo.hs"],
-                     ["--make", "-o", "prog", "-fshow-warning-groups",
+                     ["--make", "-o", "prog", "-ddump-tc-trace",
                       "Foo.hs"],
-                     ["--make", "-o", "prog", "-Werror=compat", "Foo.hs"],
-                     ["--make", "-o", "prog", "-dno-debug-output",
-                      "Foo.hs"]):
+                     ["--make", "-o", "prog", "-ddump-rules", "Foo.hs"]):
             with self.subTest(argv=argv):
                 with self.assertRaises(adapter.AdapterError):
                     adapter.compile_arguments(argv)

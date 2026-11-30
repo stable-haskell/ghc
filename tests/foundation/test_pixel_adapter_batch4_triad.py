@@ -44,9 +44,11 @@ companions (``-pgmP`` / ``-pgmL``, ``-D`` / ``-U`` / ``-I``,
 ``-optP*`` / ``-optc*`` / ``-optl*``), ``-outputdir`` / ``-hidir``
 / ``-odir``, non-``.hs`` inputs (``.lhs``, ``.hs-boot``), and
 dependency mode (``-M``). The refusals the oracle accepts (``-Wfoo``,
-``-Werror=compat``, ``-frefinement-level-hole-fits=2`` exit 0 on
-pinned GHC 9.14) stay refused conservatively under the existing
-batch2/batch3 pins plus INV-TEST-003.
+``-frefinement-level-hole-fits=2`` exit 0 on pinned GHC 9.14) stay
+refused conservatively under the existing batch2/batch3 pins plus
+INV-TEST-003; ``-Werror=compat`` left this list in batch5 -- it is
+an upstream default TEST_HC_OPTS member the oracle runs every test
+with, so the lane forwards it (see the batch5 triad).
 
 Regression legs: the exact failing-first harness argv shapes for 16
 evidenced members -- ``ado:T22483``, ``deSugar:ds058``,
@@ -83,7 +85,8 @@ pairs admitted lint with closed ``-package ghc``;
 ``-fdiagnostics-as-json`` / dumps with refused customs;
 ``typecheck:refinement_hole_fits`` pairs the admitted hole-fit
 toggles with the closed ``=``-payload; ``driver:T9050`` pairs
-closed ``-outputdir=.`` with closed ``-no-hs-main``;
+closed ``-outputdir=.`` with ``-no-hs-main`` (riding since batch5)
+on the refused ``.cmm`` input;
 ``unsatisfiable:UnsatClassMethods`` is the pure ``-Werror=``
 payload; ``warnings:T22676`` pairs admitted warning flags with
 closed ``-working-dir``); unknown/custom/category/payload ``-W``
@@ -96,9 +99,9 @@ Execution note: all legs are in-process adapter calls
 the pinned GHC 9.14.1 source tree (skipped when absent) and the
 oracle-acceptance facts, which were verified once against the
 pinned native oracle GHC 9.14 (``-cpp`` genuinely preprocesses;
-refused ``-Wfoo`` / ``-Werror=compat`` /
-``-frefinement-level-hole-fits=2`` exit 0 there) and are recorded
-here as documentation, not re-executed.
+refused ``-Wfoo`` / ``-frefinement-level-hole-fits=2`` exit 0 there;
+``-Werror=compat`` exits 0 there too and rides since batch5) and are
+recorded here as documentation, not re-executed.
 """
 
 import importlib.util as _ilu
@@ -417,7 +420,8 @@ class Batch4NegativeTest(unittest.TestCase):
              "-fno-max-refinement-hole-fits",
              "-frefinement-level-hole-fits=2"],
             # driver:T9050: closed -outputdir=. with -no-hs-main
-            # in a cmm_src lane.
+            # (riding since batch5) in a cmm_src lane: the .cmm
+            # input itself refuses first.
             ["-c", "T9050.cmm", "-O0",
              "-outputdir=.", "-no-hs-main"],
             # warnings:T22676: admitted warning flags beside
@@ -434,7 +438,9 @@ class Batch4NegativeTest(unittest.TestCase):
     def test_negative_unknown_custom_category_warn_shapes_refuse(self):
         # No generic -W escape: unknowns, customs, categories and
         # the remaining groups refuse (existing batch2/batch3 pins
-        # hold under INV-TEST-003).
+        # hold under INV-TEST-003). ("-Werror=compat" left this list
+        # in batch5: it is an upstream default TEST_HC_OPTS member
+        # that now rides.)
         for flag in ("-Wfoo", "-Wbar", "-Wfoobar", "-Wx-custom",
                      "-Wx-partial", "-Wx-dangerous",
                      "-Wx-mostly-harmless", "-Wno-x-harmless",
@@ -443,7 +449,7 @@ class Batch4NegativeTest(unittest.TestCase):
                      "-Wwarnings-deprecations", "-Wextra",
                      "-Weverything", "-Wdefault", "-Wcompat",
                      "-Wunused-binds", "-Wno-everything", "-Wwarn",
-                     "-Wnot", "-Werror=", "-Werror=compat",
+                     "-Wnot", "-Werror=",
                      "-Werror=missing-methods",
                      "-Werror=unrecognised-warning-flags",
                      "-Werror=x-dangerous",
@@ -492,9 +498,9 @@ class Batch4NegativeTest(unittest.TestCase):
 
     def test_negative_outputdir_hidir_odir_refuse(self):
         # No output-dir lane on this seam (single-tree staging):
-        # only driver:T9050 pairs -outputdir=. with refused
-        # -no-hs-main in a cmm_src lane; every other use is a
-        # makefile/test-framework directive.
+        # only driver:T9050 pairs -outputdir=. with -no-hs-main
+        # (riding since batch5) on a refused .cmm input; every other
+        # use is a makefile/test-framework directive.
         for argv in (["-o", "prog", "Main.hs", "-outputdir", "out"],
                      ["-o", "prog", "Main.hs", "-outputdir=."],
                      ["-o", "prog", "Main.hs", "-outputdir=out"],

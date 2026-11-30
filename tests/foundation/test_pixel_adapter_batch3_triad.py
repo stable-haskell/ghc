@@ -36,9 +36,11 @@ modes fail closed loudly and unchanged: ``-W`` spellings (the pinned
 warning vocabulary itself now rides -- see the batch4 triad),
 ``=``-payload spellings, package-database/trust spellings,
 profiling/threaded/dynamic flags, optimizer/codegen toggles,
-``-no-hs-main`` (C-source lanes), ``-outputdir`` / ``-hidir`` /
+``-outputdir`` / ``-hidir`` /
 ``-odir`` (no output-dir lane), ``-cpp``, non-``.hs`` inputs
 (``.lhs``, ``.hs-boot``), and dependency mode (``-M``).
+(Batch 82 cluster 5 forwards ``-no-hs-main``, ``-ddump-simpl`` and
+the default TEST_HC_OPTS line -- see the batch5 triad.)
 
 Regression legs: the exact failing-first harness argv shapes for 16
 evidenced members -- ``typecheck:holes``, ``holes2``,
@@ -63,9 +65,11 @@ Negative (-) legs: mixed admitted+refused invocations still refuse
 ``refinement_hole_fits`` pairs admitted hole-fit flags with the
 closed ``=``-payload spelling; ``WarningCategory4`` pairs admitted
 ``-w`` with closed ``-W=`` spellings; ``cmm:T24224`` pairs admitted
-suppression flags with closed ``-no-hs-main`` / ``-ddump-cmm``;
-``T16197b`` pairs admitted suppression flags with closed
-``-ddump-simpl``; ``readFail048`` pairs closed ``-cpp`` with closed
+suppression flags (and ``-no-hs-main``, riding since batch5) with
+closed ``-ddump-cmm``; the suppression-flags leg pairs admitted
+flags with closed ``-ddump-tc-trace`` (T16197b's exact
+``-ddump-simpl`` argv now forwards -- see the batch5 triad);
+``readFail048`` pairs closed ``-cpp`` with closed
 ``-haddock``); package/db/trust, execution-model, output-dir,
 dependency-mode, non-``.hs``-input, unpinned/custom/payload
 ``-W``-family and ``=``-payload shapes refuse (the pinned warning
@@ -310,13 +314,16 @@ class Batch3NegativeTest(unittest.TestCase):
             ["--make", "WarningCategory1", "-v0", "-w",
              "-Wx-mostly-harmless", "-Wwarn=extended-warnings",
              "-Werror=x-dangerous", "-Wx-dangerous"],
-            # cmm:T24224: admitted suppression flags beside closed
-            # -no-hs-main and -ddump-cmm.
+            # cmm:T24224: admitted suppression flags (and -no-hs-main,
+            # which rides the compilable lanes since batch5) beside
+            # closed -ddump-cmm.
             ["-c", "T24224.hs", "-O0", "-no-hs-main", "-ddump-cmm",
              "-dsuppress-all", "-dsuppress-uniques"],
-            # dmdanal:T16197b: admitted suppression flags beside
-            # closed -ddump-simpl.
-            ["-c", "T16197b.hs", "-O0", "-ddump-simpl",
+            # Admitted suppression flags beside closed -ddump-tc-trace
+            # (T16197b's exact -ddump-simpl argv now forwards -- see
+            # the batch5 triad -- so this leg uses the still-closed
+            # sibling dump).
+            ["-c", "T16197b.hs", "-O0", "-ddump-tc-trace",
              "-dsuppress-uniques", "-dsuppress-all"],
             # parser:readFail048: closed -cpp with closed -haddock.
             ["-c", "readFail048.hs", "-O0", "-cpp", "-haddock"],
@@ -343,8 +350,10 @@ class Batch3NegativeTest(unittest.TestCase):
                     self.adapter.compile_arguments(list(argv))
 
     def test_negative_execution_model_flags_refuse(self):
-        # Profiling, threaded/dynamic, native codegen, interpreter and
-        # C-source lanes have no JVM target lane.
+        # Profiling, threaded/dynamic, native codegen and interpreter
+        # lanes have no JVM target lane. (-no-hs-main left this list
+        # in batch5: the testlib-appended C-source lane marker now
+        # rides the compilable lanes.)
         for argv in (["-o", "prog", "Main.hs", "-prof"],
                      ["-o", "prog", "Main.hs", "-threaded"],
                      ["-o", "prog", "Main.hs", "-dynamic"],
@@ -353,7 +362,6 @@ class Batch3NegativeTest(unittest.TestCase):
                      ["-o", "prog", "Main.hs", "-fprefer-byte-code"],
                      ["-o", "prog", "Main.hs",
                       "-fno-unoptimized-core-for-interpreter"],
-                     ["-o", "prog", "Main.hs", "-no-hs-main"],
                      ["-o", "prog", "Main.hs", "-outputdir", "out.dir"],
                      ["-M", "Main.hs", "-O0"]):
             with self.subTest(argv=argv):

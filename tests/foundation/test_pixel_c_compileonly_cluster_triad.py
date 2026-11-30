@@ -56,13 +56,14 @@ Negative (-) legs: ``-c`` with no source, with a non-target
 positional, or with an invalid ``-o`` refuses; plain-link mode still
 requires exactly one source plus explicit ``-o`` (multi-source and
 missing-output plain-link invocations keep refusing); every other
-maintained pin (``-O3``, ``-ddump-simpl``,
+maintained pin (``-O3``,
 ``-fexternal-interpreter``, ``-package`` values, ``--backpack``,
 bare ``-unit`` / ``-main-is``, unknown flags) refuses unchanged.
 (Batch 82 mega-cluster: ``-O``, ``-fobject-code``,
 ``-fcheck-prim-bounds``, ``-v1``, target words, multi-source /
 ``-o``-less ``--make``, and the ``-unit`` / ``-main-is`` pairs now
-ride -- see the batch2 triad.)
+ride -- see the batch2 triad; ``-ddump-simpl`` now rides too -- see
+the batch5 triad.)
 
 Execution note: all legs are in-process adapter calls
 (milliseconds), except the pinned-source existence legs which read
@@ -235,10 +236,11 @@ class CompileOnlyNegativeTest(unittest.TestCase):
 
     def test_negative_other_pins_unchanged(self):
         # Batch 82 adapter mega-cluster: "-O", "-fobject-code",
-        # "-fcheck-prim-bounds" and "-v1" now ride (batch2 triad);
+        # "-fcheck-prim-bounds" and "-v1" now ride (batch2 triad),
+        # and "-ddump-simpl" now rides (batch5 triad);
         # "--backpack" keeps its explicit lane refusal while bare
         # "-unit" / "-main-is" still refuse on the missing value.
-        for option in ("-O3", "-ddump-simpl",
+        for option in ("-O3",
                        "-fexternal-interpreter", "--backpack", "-unit",
                        "-main-is",
                        "-bogus-flag", "+RTS"):

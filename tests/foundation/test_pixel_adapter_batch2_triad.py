@@ -58,8 +58,10 @@ open grammar.
 Negative (-) legs: ``--backpack`` refuses naming the lane;
 ``-package ghc`` / ``containers`` / ``-package-db`` chains refuse;
 ``-fexternal-interpreter`` / ``-fno-full-laziness`` /
-``-fhide-source-paths`` / ``-Werror=compat`` / ``-O3`` / ``-v`` /
-``-v2`` / ``-j`` / ``+RTS`` refuse; ``-unit`` / ``-main-is`` with a
+``-fhide-source-paths`` / ``-O3`` / ``-v`` /
+``-v2`` / ``-j`` / ``+RTS`` refuse (``-fshow-warning-groups`` /
+``-Werror=compat`` now ride as default-line members -- see the
+batch5 triad); ``-unit`` / ``-main-is`` with a
 missing, dash-led, blank, or ill-typed value refuse; non-target
 positionals refuse; plain-link still requires exactly one source
 plus explicit ``-o``; ``--make``/``-c`` with no source refuse.
@@ -284,12 +286,13 @@ class Batch2NegativeTest(unittest.TestCase):
 
     def test_negative_unlisted_f_and_warn_shapes_refuse(self):
         # No generic -f / -W escape: neighbors of the admitted
-        # spellings still refuse.
+        # spellings still refuse. (Batch 82 cluster 5
+        # [test_pixel_adapter_batch5_triad] forwards
+        # '-fshow-warning-groups' and '-Werror=compat' as upstream
+        # default TEST_HC_OPTS members, so those two left this list.)
         for argv in (["-o", "prog", "Main.hs", "-fexternal-interpreter"],
                      ["-o", "prog", "Main.hs", "-fno-full-laziness"],
                      ["-o", "prog", "Main.hs", "-fhide-source-paths"],
-                     ["-o", "prog", "Main.hs", "-fshow-warning-groups"],
-                     ["-o", "prog", "Main.hs", "-Werror=compat"],
                      ["-o", "prog", "Main.hs", "-Wfoo"],
                      ["-o", "prog", "Main.hs", "-fwarn-"],
                      ["-o", "prog", "Main.hs", "-fwarn-Foo"],

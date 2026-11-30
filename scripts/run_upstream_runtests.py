@@ -54,7 +54,9 @@ import stat
 import subprocess
 import sys
 import tempfile
+import xml.etree.ElementTree as ET
 from pathlib import Path
+from xml.sax.saxutils import escape as _xml_escape
 
 HERE = Path(__file__).resolve().parent
 REPO = HERE.parent
@@ -1789,6 +1791,114 @@ def write_cluster_report(store_path, catalog_path, report_path):
     return summary
 
 
+# Note [Driver outputs are always written]
+# ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+# Upstream ``runtests.py`` tabulates perf metrics BEFORE writing
+# ``--junit`` / ``--summary-file``: ``tabulate_metrics`` runs
+# ``int(x.stat.value)`` over every collected ``PerfMetric``.  On this
+# lane most perf compiles fail closed at the adapter, so their stats
+# are absent (``None``) and the driver dies with ``TypeError: int()
+# ... NoneType`` at the very end of a long run -- leaving
+# ``junit.xml`` 0 bytes and no ``summary.txt`` for the ingest below.
+# The pinned driver cannot be patched, so this runner guarantees the
+# contract itself: after the driver exits, ``ensure_driver_outputs``
+# verifies both files (present, non-empty, and -- for JUnit --
+# parsing as XML with a testsuite root).  Anything missing or unusable
+# is replaced by a minimal well-formed fallback recording the
+# harness-level failure, and the run reports nonzero.  Valid driver
+# outputs are never touched, so honest per-test evidence always wins.
+def _is_usable_junit(path) -> bool:
+    """True when ``path`` is a non-empty JUnit file with a testsuite root."""
+    try:
+        raw = Path(path).read_bytes()
+    except OSError:
+        return False
+    if not raw.strip():
+        return False
+    try:
+        root = ET.fromstring(raw)
+    except ET.ParseError:
+        return False
+    return root.tag in ("testsuite", "testsuites")
+
+
+def _is_usable_summary(path) -> bool:
+    """True when ``path`` is a non-empty summary file."""
+    try:
+        return Path(path).stat().st_size > 0
+    except OSError:
+        return False
+
+
+def _write_fallback_junit(path, *, driver_rc, problems) -> None:
+    """Write a minimal well-formed harness-error JUnit document.
+
+    One ``<error>`` testcase (named so the matrix ingest records an
+    honest harness ``FAIL``, never per-test verdicts) carrying the
+    driver exit and what was wrong with the outputs.  Callers treat a
+    written fallback as a failed run.
+    """
+    detail = ("upstream driver rc=%d produced no usable outputs (%s); "
+              "no per-test results survived" % (driver_rc, "; ".join(problems)))
+    doc = ("<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n"
+           "<testsuite name=\"upstream-driver\" tests=\"1\" "
+           "failures=\"0\" errors=\"1\" skipped=\"0\">\n"
+           "  <testcase classname=\"harness\" name=\"driver-outputs(normal)\">\n"
+           "    <error type=\"harness\" message=\"%s\">%s</error>\n"
+           "  </testcase>\n"
+           "</testsuite>\n"
+           % (_xml_escape(detail, {'"': "&quot;"}), _xml_escape(detail)))
+    target = Path(path)
+    try:
+        if target.parent and str(target.parent):
+            target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_text(doc, encoding="utf-8")
+    except OSError as exc:
+        raise SystemExit("cannot write fallback JUnit %s: %s" % (path, exc))
+
+
+def _write_fallback_summary(path, *, driver_rc, problems) -> None:
+    """Write a minimal human-readable harness-error summary file."""
+    text = ("Upstream driver run produced no usable summary "
+            "(rc=%d; %s).\n"
+            "No per-test results survived; see the fallback JUnit "
+            "harness error for detail.\n"
+            % (driver_rc, "; ".join(problems)))
+    target = Path(path)
+    try:
+        if target.parent and str(target.parent):
+            target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_text(text, encoding="utf-8")
+    except OSError as exc:
+        raise SystemExit("cannot write fallback summary %s: %s" % (path, exc))
+
+
+def ensure_driver_outputs(args, driver_rc) -> int:
+    """Guarantee usable ``--junit`` / ``--summary-file`` after a driver run.
+
+    Verifies each file independently; missing, empty, or (for JUnit)
+    malformed outputs are replaced by well-formed fallbacks recording
+    the harness-level failure.  Returns ``0`` when both files were
+    already usable (the caller preserves the driver exit), else ``1``.
+    Never touches valid driver outputs.
+    """
+    junit, summary = args.junit, args.summary_file
+    problems = []
+    if not junit or not _is_usable_junit(junit):
+        problems.append("junit %r missing/empty/malformed" % (junit,))
+        _write_fallback_junit(junit or "junit.xml", driver_rc=driver_rc,
+                              problems=list(problems))
+    if not summary or not _is_usable_summary(summary):
+        problems.append("summary %r missing/empty" % (summary,))
+        _write_fallback_summary(summary or "summary.txt", driver_rc=driver_rc,
+                                problems=list(problems))
+    if problems:
+        print("run_upstream_runtests: driver outputs unusable; "
+              "wrote fallbacks (%s)" % "; ".join(problems))
+        return 1
+    return 0
+
+
 def ingest_and_report(args) -> int:
     """Ingest one shard's evidence, merge for resume, then cluster-report.
 
@@ -2023,11 +2133,17 @@ def main(argv=None) -> int:
             prepend.append(d)
     env["PATH"] = os.pathsep.join(prepend)
     proc = subprocess.run(argv, env=env, check=False)
+    # See Note [Driver outputs are always written]: a driver that dies
+    # tabulating absent (None) perf stats leaves junit.xml empty and no
+    # summary behind. Guarantee usable outputs before any ingest, and
+    # report nonzero when fallbacks were written (the driver's own exit
+    # is preserved when its outputs were fine).
+    outputs_rc = ensure_driver_outputs(args, proc.returncode)
     if args.ingest_into:
         rc = ingest_and_report(args)
         if rc != 0:
             return rc
-    return proc.returncode
+    return outputs_rc if outputs_rc != 0 else proc.returncode
 
 
 if __name__ == "__main__":
