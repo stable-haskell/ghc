@@ -3350,7 +3350,6 @@ def _gantt_bars_svg(items: list[dict], rows: list[tuple[str, str]],
                    f"{_fmt_past_offset(ge)} ({gap_label}); "
                    "no bars active on any lane - timeline compressed")
         cx = gx + gw / 2.0
-        cy = (top + svg_h - pad_b) / 2.0
         parts.append(
             f'<g class="gantt-idle"><title>{_esc(gap_tip)}</title>'
             f'<rect x="{gx:.1f}" y="{top - 8}" width="{gw:.1f}" '
@@ -3359,13 +3358,12 @@ def _gantt_bars_svg(items: list[dict], rows: list[tuple[str, str]],
             'stroke="var(--text-muted)" stroke-width="1" '
             'vector-effect="non-scaling-stroke" '
             'stroke-dasharray="5 3" style="pointer-events:none"/>'
-            f'<g transform="translate({cx:.1f} {cy:.1f})">'
-            '<g style="transform: scale(var(--gantt-inv-x, 1), 1); '
-            'transform-origin: 0 0">'
-            '<text class="gantt-idle-label" x="0" y="0" '
-            'transform="rotate(-90)" text-anchor="middle" '
-            'dominant-baseline="central" style="pointer-events:none">'
-            f"// {_esc(gap_label)} idle //</text></g></g></g>")
+            f'<text class="gantt-idle-label" x="{cx:.1f}" '
+            f'y="{top - 8:.0f}" text-anchor="start" '
+            'style="transform-box: fill-box; transform-origin: left center; '
+            'transform: scale(var(--gantt-inv-x, 1), 1) rotate(-28deg); '
+            'pointer-events:none">'
+            f"// {_esc(gap_label)} idle //</text></g>")
     for r, (rid, label) in enumerate(rows):
         band_top, band_h, _n_sub = bands[rid]
         # Pinned pane: alternating band background plus the row title and

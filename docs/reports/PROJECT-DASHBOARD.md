@@ -1,6 +1,6 @@
 # GHC-JVM Project Dashboard
 
-HEAD `c3cc23756` - master - Generated 2026-11-30 01:31 UTC.
+HEAD `dfae3d31c` - master - Generated 2026-11-30 01:45 UTC.
 
 Sibling views: `perf-dashboard.html`, `estimation-dashboard.html`, `testsuite-pixel-normal.html`, `PERF-DASHBOARD.md`, `FLAG-SPRAWL-AUDIT.md`.
 
@@ -14,7 +14,7 @@ Sibling views: `perf-dashboard.html`, `estimation-dashboard.html`, `testsuite-pi
 
 ## Commit Velocity (Hourly)
 
-Last 24h: 112 commits; 7d: 1069; 14d: 1425; 28d: 1999; 56d: 5519; Since 2026-08-20: 8,054 commits; peak 203/hr at 2026-09-21T20.
+Last 24h: 112 commits; 7d: 1070; 14d: 1426; 28d: 2000; 56d: 5520; Since 2026-08-20: 8,055 commits; peak 203/hr at 2026-09-21T20.
 
 
 ## Tracks (Engine % | Prod ghc and Corpus %)
@@ -114,6 +114,7 @@ Capacity and priority: P0 unblockers: 0 slices (0 IN_FLIGHT, 0 READY_PARALLEL); 
 
 ## Recent master Landings
 
+- `dfae3d31c` 2026-11-30 10:33 [RTS] reports: re-render project-dashboard for Lane 81 queue log modal
 - `c3cc23756` 2026-11-30 10:31 [GEN] cockpit-live: Lane 81 bridge BUILDQUEUE.md dispatch to idle remote hosts and add GET /api/queue/log + #jobLogModal
 - `e314230a5` 2026-11-30 10:16 [RTS] reports(w44): ingest stock-optasm (5215 pass) and refresh all 6 dashboards
 - `fe46f60ee` 2026-11-30 10:09 [GEN] dashboard: in-place milestone persistence with Saving/Saved indicator and zero page reload
@@ -149,7 +150,6 @@ Capacity and priority: P0 unblockers: 0 slices (0 IN_FLIGHT, 0 READY_PARALLEL); 
 - `cf549ab7c` 2026-11-30 01:38 [GEN] Fix test_note_crossref_hygiene failures: one Note def per file, wired See refs
 - `811b9aa16` 2026-11-30 01:24 [GEN] flagship-apps: close cardanoCryptoCheck fail-open with per-triple iohk-nix gate + triad
 - `39e0cbd43` 2026-11-30 00:57 [PERF] rem-p2-perf-sub2x: R3 folds manifest unboxed-tuple scrutinees + triad
-- `eacc0c936` 2026-11-30 00:59 [RTS] reports+queue: ingest d3-stock-normal (17 runs, 62 fail) + fix remote_queue _supervise --state-file
 
 ## Dependency Graph
 
@@ -224,13 +224,13 @@ flowchart LR
 
 ## Estimated Timeline (Gantt)
 
-Est. makespan: 3.4h (done ~2026-11-30 04:52 UTC); total work: 9.3h; effective parallelism: 2.8x; model: 6 Local L/M, 1 Build Lock, 2 Remote -j8.
+Est. makespan: 3.4h (done ~2026-11-30 05:06 UTC); total work: 9.3h; effective parallelism: 2.8x; model: 6 Local L/M, 1 Build Lock, 2 Remote -j8.
 
 Estimate calibration: 0.70x median actual/est over 217 samples (MAE 21.2m); calibrated ETA ~2.3h.
 
 - toolchain-liblink-alpha1/alpha1-stable-ghc-ng-cutover: +0h00m -> +0h37m on BuildLock-1 [P1 H 37m (raw 60m · H 0.62x)]
-- mstg-multibackend/mb-dotnet: -1h28m -> +0h05m on Local-1 [P1 M 20m (raw 30m · M 0.67x)]
-- testsuite-pixel/pixel-triage: -0h30m -> +0h05m on Local-2 [P1 M 20m (raw 30m · M 0.67x)]
+- mstg-multibackend/mb-dotnet: -1h42m -> +0h05m on Local-1 [P1 M 20m (raw 30m · M 0.67x)]
+- testsuite-pixel/pixel-triage: -0h44m -> +0h05m on Local-2 [P1 M 20m (raw 30m · M 0.67x)]
 - closed-loop-remediation/rem-p2-perf-sub2x: +0h00m -> +0h27m on Local-3 [P2 M 27m (raw 40m · M 0.67x)]
 - closed-loop-remediation/rem-p3-pixel-clusters: +0h00m -> +0h23m on Local-4 [P2 M 23m (raw 35m · M 0.67x)]
 - flagship-apps/flagship:alex: +0h00m -> +0h30m on Local-5 [P1 M 30m (raw 45m · M 0.67x)]
@@ -247,6 +247,7 @@ Estimate calibration: 0.70x median actual/est over 217 samples (MAE 21.2m); cali
 
 ## Recent master Landings
 
+- `dfae3d31c` 2026-11-30 10:33 [RTS] reports: re-render project-dashboard for Lane 81 queue log modal
 - `c3cc23756` 2026-11-30 10:31 [GEN] cockpit-live: Lane 81 bridge BUILDQUEUE.md dispatch to idle remote hosts and add GET /api/queue/log + #jobLogModal
 - `e314230a5` 2026-11-30 10:16 [RTS] reports(w44): ingest stock-optasm (5215 pass) and refresh all 6 dashboards
 - `fe46f60ee` 2026-11-30 10:09 [GEN] dashboard: in-place milestone persistence with Saving/Saved indicator and zero page reload
@@ -282,7 +283,6 @@ Estimate calibration: 0.70x median actual/est over 217 samples (MAE 21.2m); cali
 - `cf549ab7c` 2026-11-30 01:38 [GEN] Fix test_note_crossref_hygiene failures: one Note def per file, wired See refs
 - `811b9aa16` 2026-11-30 01:24 [GEN] flagship-apps: close cardanoCryptoCheck fail-open with per-triple iohk-nix gate + triad
 - `39e0cbd43` 2026-11-30 00:57 [PERF] rem-p2-perf-sub2x: R3 folds manifest unboxed-tuple scrutinees + triad
-- `eacc0c936` 2026-11-30 00:59 [RTS] reports+queue: ingest d3-stock-normal (17 runs, 62 fail) + fix remote_queue _supervise --state-file
 
 ## Remote Hosts
 
