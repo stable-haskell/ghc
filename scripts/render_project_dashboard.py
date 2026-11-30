@@ -5788,6 +5788,42 @@ def render_queue_panel(queue: dict) -> str:
         f'<div data-qtable="1">{body}</div></div>')
 
 
+# Note [Agent Quotas strip (Lane 82)]: compact ``#agent-quotas-panel``
+# rendered statically with one deterministic ``.quota-card`` placeholder per
+# provider (``Muse``, ``Antigravity (agy)``, ``Claude``, ``Codex``) so
+# ``file://`` renders stay 100% static and PII-free. Under
+# ``cockpit_server.py`` the ``Refresh`` button (visible only with
+# ``[data-live="1"]``) hits ``GET /api/quotas?refresh=1`` and
+# ``dashboard_chrome.patchQuotas`` replaces the placeholder cards from
+# ``/api/live`` and ``live`` SSE payloads in place.
+_QUOTA_STATIC_PROVIDERS = (
+    ("muse", "Muse"),
+    ("antigravity", "Antigravity (agy)"),
+    ("claude", "Claude"),
+    ("codex", "Codex"),
+)
+
+
+def render_quotas_panel() -> str:
+    """Static ``Agent Quotas`` strip (deterministic ``file://`` placeholder)."""
+    cards = []
+    for prov, label in _QUOTA_STATIC_PROVIDERS:
+        cards.append(
+            f'<div class="quota-card" data-quota-provider="{_esc(prov)}">'
+            f'<div class="quota-head">'
+            f'<span class="quota-name">{_esc(label)}</span></div>'
+            '<p class="k-sub">live via cockpit_server.py &middot; '
+            "CodexBarCLI</p></div>")
+    grid = ('<div class="quota-grid" data-quota-grid="1">'
+            + "".join(cards) + "</div>")
+    return (
+        '<div id="agent-quotas-panel">'
+        '<h3 class="block">Agent Quotas'
+        '<button type="button" id="quotaRefreshBtn" class="quota-refresh" '
+        'title="Refresh agent quotas">Refresh</button></h3>'
+        f"{grid}</div>")
+
+
 def _summarize_remote_detail(detail: str) -> str:
     """Turn a raw remote `ps` command line into a concise readable label.
 
@@ -5924,6 +5960,7 @@ def render_worktrees(ctx: dict) -> str:
     return (
         f'<h3 class="block">Remote Hosts &middot; {probed}</h3>{host_cards}'
         f'{queue_panel}'
+        f'{render_quotas_panel()}'
         f'<h3 class="block">Local Worktrees and Rolling Muse Queue</h3>{table}')
 
 

@@ -265,7 +265,44 @@ body.annotate-mode, body.annotate-mode * { cursor: crosshair !important; }
   Menlo, monospace; font-size: 11px; color: var(--text-secondary);
   background: var(--bg-subtle); border: 1px solid var(--border-hairline);
   border-radius: 6px; padding: 6px 8px; word-break: break-word;
-  margin: 0 0 8px; max-height: 72px; overflow: hidden; }"""
+  margin: 0 0 8px; max-height: 72px; overflow: hidden; }
+/* Note [Agent Quotas strip (Lane 82)]: compact live quota cards patched by
+  ``patchQuotas`` in ``live_client_js``. Self-contained: only shared chrome
+  tokens, no dashboard-specific classes. Bars are used-fill color-coded by
+  the JS (``.qgreen`` <60%, ``.qamber`` 60-85%, ``.qred`` >85% used). */
+.quota-grid { display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));
+  gap: 8px; margin: 8px 0 4px; }
+.quota-card { border: 1px solid var(--border-hairline); border-radius: 8px;
+  padding: 8px 10px; background: var(--bg-subtle); min-width: 0; }
+.quota-head { display: flex; align-items: center; gap: 6px; flex-wrap: wrap;
+  margin-bottom: 2px; }
+.quota-name { font-size: 12px; font-weight: 700; color: var(--text-primary); }
+.quota-plan { font-size: 11px; font-weight: 600; color: var(--text-muted); }
+.quota-win { margin-top: 6px; min-width: 0; }
+.quota-win-top { display: flex; justify-content: space-between; gap: 8px;
+  font-size: 11.5px; color: var(--text-muted); margin-bottom: 3px; }
+.quota-win-top .quota-left { font-weight: 700; color: var(--text-primary);
+  white-space: nowrap; }
+.quota-win-top .quota-when { overflow: hidden; text-overflow: ellipsis;
+  white-space: nowrap; }
+.quota-bar { height: 6px; background: var(--bg-surface);
+  border: 1px solid var(--border-hairline); border-radius: 999px;
+  overflow: hidden; }
+.quota-bar > i { display: block; height: 100%; border-radius: 999px; }
+.quota-bar.qgreen > i { background: var(--accent-complete); }
+.quota-bar.qamber > i { background: var(--accent-active); }
+.quota-bar.qred > i { background: var(--accent-blocked); }
+.quota-pace { font-size: 11px; color: var(--text-muted); margin-top: 6px;
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.quota-refresh { border: 1px solid var(--border-strong);
+  background: var(--bg-surface); color: var(--text-secondary);
+  border-radius: 999px; padding: 2px 10px; font-size: 11.5px; font-weight: 600;
+  cursor: pointer; font-family: inherit; margin-left: 8px;
+  vertical-align: middle; display: none; }
+[data-live="1"] .quota-refresh { display: inline-block; }
+.quota-refresh:hover { background: var(--bg-hover);
+  color: var(--text-primary); }"""
 
 
 def render_cockpit_nav(active_id: str, right_extra_html: str = "") -> str:
@@ -496,8 +533,10 @@ def live_client_js() -> str:
     over ``http:``/``https:`` by ``scripts/cockpit_server.py`` it reveals
     ``#liveBadge`` with the HEAD short-hash, wires ``#liveRefreshBtn`` to
     ``POST /api/refresh``, patches remote-host cards
-    (``[data-remote-host]``) and ``#remote-queue-panel`` in place whenever a
-    ``live`` SSE payload (or ``/api/live``) carries ``remotes``/``queue``
+    (``[data-remote-host]``), ``#remote-queue-panel``, and
+    ``#agent-quotas-panel`` (``patchQuotas``) in place whenever a
+    ``live`` SSE payload (or ``/api/live``) carries
+    ``remotes``/``queue``/``quotas``
     (zero full-page flicker on 45s remote probes), and reloads (preserving
     scroll position via ``sessionStorage``) only when a ``reload`` SSE event
     arrives (master HEAD or dashboard mtime change). When annotations,
@@ -690,9 +729,49 @@ def live_client_js() -> str:
         '\'<p class="k-sub">No completed builds yet</p></td></tr>\';'
         'h+="</tbody></table>";'
         'box.innerHTML=h}catch(e){}}'
+        'function quotaBarCls(u){u=Number(u)||0;'
+        'return u>85?"qred":u>=60?"qamber":"qgreen"}'
+        'function patchQuotas(q){if(!q)return;'
+        'try{var panel=document.getElementById("agent-quotas-panel");'
+        'if(!panel)return;'
+        'var grid=panel.querySelector("[data-quota-grid]");'
+        'if(!grid)return;'
+        'var provs=q.providers||[];'
+        'if(!provs.length)return;'
+        'var h="";'
+        'for(var i=0;i<provs.length;i++){var p=provs[i]||{};'
+        'var prov=esc(p.provider);'
+        'var label=esc(p.label||p.provider||"?");'
+        'h+=\'<div class="quota-card" data-quota-provider="\'+prov+\'">\';'
+        'h+=\'<div class="quota-head\''
+        '+"><span class=\\"quota-name\\">"+label+"</span>";'
+        'if(p.plan)h+=\' <span class="quota-plan">\'+esc(p.plan)+"</span>";'
+        'if(p.status==="error"||p.status==="unavailable"){'
+        'h+=\' <span class="pill amber" title="\'+esc(p.error||"unavailable")+\'">'
+        'needs access</span>\'}'
+        'h+="</div>";'
+        'var wins=p.windows||[];'
+        'for(var w=0;w<wins.length;w++){var wn=wins[w]||{};'
+        'var used=Number(wn.used_pct)||0;'
+        'var left=Number(wn.remaining_pct);'
+        'if(!isFinite(left))left=Math.max(0,100-used);'
+        'var when=wn.reset_desc||wn.resets_at||"";'
+        'h+=\'<div class="quota-win"><div class="quota-win-top">\'+'
+        '"<span>"+esc(wn.name||"Window")+"</span>"'
+        '+ \'<span class="quota-left">\'+Math.round(left)+"% left</span></div>";'
+        'h+=\'<div class="quota-bar \'+quotaBarCls(used)+\'">\';'
+        'h+=\'<i style="width:\'+Math.max(0,Math.min(100,used))+"%\\"></i></div>";'
+        'if(when){h+=\'<div class="quota-win-top"><span></span>\'+'
+        '"<span class=\\"quota-when\\" title=\\""+esc(wn.resets_at||"")+"\\">"+'
+        'esc(when)+"</span></div>"}}'
+        'if(p.pace){h+=\'<div class="quota-pace mono" title="\'+esc(p.pace)+\'">\'+'
+        'esc(p.pace)+"</div>"}'
+        'h+="</div>"}'
+        'grid.innerHTML=h}catch(e){}}'
         'function patchLive(m){if(!m)return;'
         'if(m.remotes)patchRemotes(m.remotes);'
-        'if(m.queue)patchQueue(m.queue)}'
+        'if(m.queue)patchQueue(m.queue);'
+        'if(m.quotas)patchQuotas(m.quotas)}'
         "try{var y=sessionStorage.getItem(\"cockpit-scroll\");"
         "if(y!==null){sessionStorage.removeItem(\"cockpit-scroll\");"
         "var yy=parseInt(y,10)||0;"
@@ -702,6 +781,10 @@ def live_client_js() -> str:
         'try{r.classList.remove("has-update");'
         'r.title="Refresh all dashboards"}catch(e2){}'
         'try{fetch("/api/refresh",{method:"POST"})}catch(e){}});'
+        'try{var qb=document.getElementById("quotaRefreshBtn");'
+        'if(qb)qb.addEventListener("click",function(){'
+        'try{fetch("/api/quotas?refresh=1").then(function(x){return x.json()})'
+        '.then(function(j){patchQuotas(j)})}catch(e){}})}catch(e){}'
         'try{fetch("/api/live").then(function(x){return x.json()})'
         '.then(function(j){if(j&&j.head)show(j.head);patchLive(j)})'
         '.catch(function(){offline()})}catch(e){offline()}'

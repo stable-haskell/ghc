@@ -17,7 +17,9 @@ Zero-dependency stdlib server that makes the 7 cockpit dashboards live at
   run (coalescing concurrent clicks), ``202 Accepted``
 
 Background threads: a remote-status refresher (every 45s via
-``scripts/remote_ssh.sh`` with ``timeout 10``, never blocking requests) and
+``scripts/remote_ssh.sh`` with ``timeout 10``, never blocking requests),
+an agent-quota refresher (every 180s via ``scripts/agent_quotas.py``,
+disabled by ``--no-quota-probe``) and
 --watch mode (default ON) polling ``.git/refs/heads/master`` plus
 ``docs/reports/*.json`` every 5s, auto-running the refresh driver (debounced
 5s) and pushing a ``reload`` SSE event on change.
@@ -25,7 +27,7 @@ Background threads: a remote-status refresher (every 45s via
 Usage::
 
     python3 scripts/cockpit_server.py [--port 8787] [--watch/--no-watch]
-        [--dispatch-queue/--no-dispatch-queue]
+        [--dispatch-queue/--no-dispatch-queue] [--quota-probe/--no-quota-probe]
     make cockpit-live
 """
 
@@ -148,6 +150,12 @@ class CockpitState:
              "progress_pct": None, "eta": ""} for h in REMOTE_HOSTS
         ]
         self.last_remote_probe = 0.0
+        # Note [Agent quotas (Lane 82)]: cached CodexBarCLI quota snapshot
+        # (``scripts/agent_quotas.py``), refreshed by ``quota_daemon`` every
+        # 180s and patched live into ``#agent-quotas-panel`` by
+        # ``dashboard_chrome.patchQuotas``. Never raises; never carries PII.
+        self.quotas: dict = {}
+        self.last_quota_probe = 0.0
         self.dispatch_queue = dispatch_queue
         self.queue: dict = {
             "counts": {"queued": 0, "running": 0, "done": 0,
@@ -427,6 +435,55 @@ def remote_daemon(state: CockpitState,
             time.sleep(interval)
         elif stop.wait(interval):
             return
+
+
+def probe_quotas(state: CockpitState) -> None:
+    """Refresh the cached agent-quota snapshot (never raises, never blocks).
+
+    Delegates to ``scripts/agent_quotas.probe_agent_quotas`` (parallel
+    CodexBarCLI probes, ``timeout_s=15``). The normalized snapshot is
+    PII-free by construction (See ``agent_quotas`` Note on privacy).
+    """
+    try:
+        try:
+            from scripts import agent_quotas as _aq
+        except ImportError:
+            import agent_quotas as _aq  # type: ignore[no-redef]
+        snap = _aq.probe_agent_quotas()
+    except Exception:
+        return
+    if not isinstance(snap, dict):
+        return
+    try:
+        with state.lock:
+            state.quotas = snap
+            state.last_quota_probe = time.time()
+    except Exception:
+        pass
+
+
+def quota_daemon(state: CockpitState,
+                 stop: threading.Event | None = None,
+                 interval: float = 180.0) -> None:
+    """Background agent-quota refresher (every 180s; never raises)."""
+    while True:
+        if stop is not None and stop.is_set():
+            return
+        probe_quotas(state)
+        if stop is None:
+            time.sleep(interval)
+        elif stop.wait(interval):
+            return
+
+
+def quota_snapshot(state: CockpitState) -> dict:
+    """Thread-safe copy of the cached quota snapshot (never raises)."""
+    try:
+        with state.lock:
+            quotas = state.quotas
+        return json.loads(json.dumps(quotas)) if quotas else {}
+    except Exception:
+        return {}
 
 
 def run_refresh(state: CockpitState) -> None:
@@ -948,6 +1005,7 @@ def live_payload(state: CockpitState) -> dict:
         "worktree_count": _worktree_count(),
         "remotes": remotes,
         "queue": queue_snapshot(state),
+        "quotas": quota_snapshot(state),
         "dashboard_mtimes": _dashboard_mtimes(state.repo),
         "refreshing": refreshing,
     }
@@ -1091,6 +1149,13 @@ class CockpitHandler(BaseHTTPRequestHandler):
             code, payload = queue_log_response(
                 str(query.get("id", "")), self.state.repo)
             self._send_json(payload, status=code)
+            return
+        if path == "/api/quotas":
+            query = dict(parse_qsl(urlsplit(self.path).query,
+                                   keep_blank_values=True))
+            if query.get("refresh") == "1":
+                probe_quotas(self.state)
+            self._send_json(quota_snapshot(self.state))
             return
         if path == "/static/htmx.min.js":
             try:
@@ -1451,7 +1516,8 @@ class CockpitHandler(BaseHTTPRequestHandler):
                         remotes = [dict(r) for r in self.state.remotes]
                     self._sse({"type": "live", "head": head["sha"],
                                "epoch": head["epoch"], "remotes": remotes,
-                               "queue": queue_snapshot(self.state)})
+                               "queue": queue_snapshot(self.state),
+                               "quotas": quota_snapshot(self.state)})
                     next_heartbeat = now + 5.0
                 else:
                     time.sleep(min(1.0, next_heartbeat - now))
@@ -1470,6 +1536,7 @@ def build_server(repo: Path, port: int,
                  dispatch_queue: bool = True,
                  feedback_pane: str | None = None,
                  no_tmux_feedback: bool = False,
+                 quota_probe: bool = True,
                  ) -> tuple[ThreadingHTTPServer, threading.Event]:
     if feedback_pane is None:
         feedback_pane = feedback_pane_default()
@@ -1483,6 +1550,11 @@ def build_server(repo: Path, port: int,
         target=remote_daemon, args=(CockpitHandler.state, stop),
         daemon=True)
     remote_thread.start()
+    if quota_probe:
+        quota_thread = threading.Thread(
+            target=quota_daemon, args=(CockpitHandler.state, stop),
+            daemon=True)
+        quota_thread.start()
     if watch:
         watch_thread = threading.Thread(
             target=watch_daemon, args=(CockpitHandler.state, stop),
@@ -1519,16 +1591,26 @@ def main(argv: list[str] | None = None) -> int:
     tmux_group.add_argument("--no-tmux-feedback", dest="no_tmux_feedback",
                             action="store_true",
                             help="log /api/feedback notes without tmux")
+    quota_group = parser.add_mutually_exclusive_group()
+    quota_group.add_argument("--quota-probe", dest="quota_probe",
+                             action="store_true", default=True,
+                             help="probe CodexBarCLI agent quotas every 180s "
+                                  "(default on)")
+    quota_group.add_argument("--no-quota-probe", dest="quota_probe",
+                             action="store_false",
+                             help="disable background agent-quota probes")
     args = parser.parse_args(argv)
     repo = Path(args.repo_root).resolve()
     server, _stop = build_server(repo, args.port, args.watch,
                                  dispatch_queue=args.dispatch_queue,
                                  feedback_pane=args.feedback_pane,
-                                 no_tmux_feedback=args.no_tmux_feedback)
+                                 no_tmux_feedback=args.no_tmux_feedback,
+                                 quota_probe=args.quota_probe)
     addr = server.server_address
     print(f"cockpit live at http://127.0.0.1:{addr[1]}/ "
           f"(watch={'on' if args.watch else 'off'}, "
           f"dispatch-queue={'on' if args.dispatch_queue else 'off'}, "
+          f"quota-probe={'on' if args.quota_probe else 'off'}, "
           f"feedback-pane={args.feedback_pane})",
           flush=True)
     try:
