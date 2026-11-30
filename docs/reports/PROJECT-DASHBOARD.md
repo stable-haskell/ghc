@@ -1,6 +1,6 @@
 # GHC-JVM Project Dashboard
 
-HEAD `9a3596e43` - master - Generated 2026-11-30 07:11 UTC.
+HEAD `a47f88b48` - master - Generated 2026-11-30 07:51 UTC.
 
 Sibling views: `perf-dashboard.html`, `estimation-dashboard.html`, `testsuite-pixel-normal.html`, `PERF-DASHBOARD.md`, `FLAG-SPRAWL-AUDIT.md`.
 
@@ -10,11 +10,11 @@ Sibling views: `perf-dashboard.html`, `estimation-dashboard.html`, `testsuite-pi
 - Upstream testsuite: 5,729/7,776 stock-passing (73.7%) on normal (-O0)
 - Ecosystem readiness: 0/71 pkgs PASS, 0/9 apps PASS (flagship 10/10 probes pass; stackage 550 cells PENDING)
 - TODO: 147 / 186 (79.0% [x]); flags: 126 permanent, 260 slated for retirement
-- Fleet: 151 commits / 24h; 26 worktrees tracked
+- Fleet: 158 commits / 24h; 26 worktrees tracked
 
 ## Commit Velocity (Hourly)
 
-Last 24h: 151 commits; 7d: 1141; 14d: 1497; 28d: 2071; 56d: 5591; Since 2026-08-20: 8,126 commits; peak 203/hr at 2026-09-21T20.
+Last 24h: 158 commits; 7d: 1150; 14d: 1506; 28d: 2080; 56d: 5600; Since 2026-08-20: 8,135 commits; peak 203/hr at 2026-09-21T20.
 
 
 ## Tracks (Engine % | Prod ghc and Corpus %)
@@ -76,7 +76,7 @@ Capacity and priority: P0 unblockers: 0 slices (0 IN_FLIGHT, 0 READY_PARALLEL); 
 - Upstream / Stable-GHC Native Backend Track: ARMv7-A & z/Linux `s390x` Native Code Generators (`-fasm`):
   - [UNSTARTED] z/Linux `s390x` Native Code Generator (`-fasmGHC.CmmToAsm.S390X.` & `MSTG 3.0 -> s390x` Direct Big-Endian `ELF64EM_S390`) (low priority...
 - Pre-Release Cleanup & Hardening:
-  - [UNSTARTED] Massive Stackage 9.14 Snapshot Build & Differential Package Test-Suite Conformance Campaign (`native-hs/stackage-conformance/`...
+  - [UNSTARTED] Massive Layered Stackage 9.14 Differential Smoke-Test & Conformance Campaign (`L0 → L1 → L2 → L3`, `scripts/run_stackage_matrix.py`...
   - [UNSTARTED] End-to-End Demo Highlights & Flagship Application Suite (`ghcup`, `cabal-install`, `pandoc`, `simplex-chat`, `cardano-node`, `alex`...
 - Ambitious Goals:
   - [UNSTARTED] Dependent Haskell (` (strictly isolated add-on branch `feat/dependent-haskell-slice1` — NEVER merge into `master`)
@@ -115,6 +115,15 @@ Capacity and priority: P0 unblockers: 0 slices (0 IN_FLIGHT, 0 READY_PARALLEL); 
 
 ## Recent master Landings
 
+- `a47f88b48` 2026-11-30 16:48 [GEN] test(quotas): isolate LKG_PATH in negative tests & align Antigravity label/windows
+- `32111809c` 2026-11-30 16:45 [GEN] fix(rca): extract full-log failure digest before tail so multi-test sweeps never blind Muse RCA
+- `61923764b` 2026-11-30 16:30 [GEN] toolchain-liblink-alpha1: native liblink static-archive linking (liblink.a)
+- `eacf1fff5` 2026-11-30 16:34 [PERF] fix(cockpit): enforce file:// guard before job-log JS, drop NaN/emoji literals in chrome & perf dashboard
+- `7af8f0807` 2026-11-30 16:18 [GEN] Fix compiler annotate-stack and unpack-closure emit checks
+- `0f8bdfa3a` 2026-11-30 16:25 [PIXEL] fix(cockpit,stackage): detect remote_queue/unittest/cabal/gradlew jobs in remote probe & sync stackage-matrix-runs.json to 10 variants
+- `b8e8d6540` 2026-11-30 16:19 [STACKAGE] docs(todo): structure Stackage 9.14 differential smoke test into 4 layers (L0-L3)
+- `64bc67d8f` 2026-11-30 16:03 [GEN] fix(compiler): declare cross-module externals in multi-doc fixtures; lock V4.1/V4.3 scope rule
+- `6d5ae36db` 2026-11-30 16:13 [GEN] dashboard: display compact mac-N host labels with full aarch64-darwin-N.lan on hover
 - `9a3596e43` 2026-11-30 16:02 [GEN] fix(compiler,test): repair FrameBridgeCheck kind-bind fixture and HeapClosureEmitCheck charge pins
 - `f5483e5a3` 2026-11-30 16:05 [GEN] ops(rca): add 2-tier Muse -> Neon escalation for low-confidence, complex, or recurring failures
 - `91c10eedd` 2026-11-30 15:47 [PERF] wave41-wave4-darwin5-job0067: P1 frame-budget guards + gate-aware v2 legs
@@ -142,15 +151,6 @@ Capacity and priority: P0 unblockers: 0 slices (0 IN_FLIGHT, 0 READY_PARALLEL); 
 - `3f064346d` 2026-11-30 13:57 [GEN] controller-mcp: normalize markdown links and trailing ellipsis when matching TODO titles in _find_item
 - `65b05039b` 2026-11-30 13:35 [CAS/IR] module-envelope: cap join-inline occurrence counting so cascading joins refuse fast (P0 bounded-RSS)
 - `ad0705863` 2026-11-30 13:37 [STACKAGE] cockpit-live: fix buildqueue _supervise CLI order, reconcile 5s SSE remotes + reload mtimes, paused pill on darwin-1, and structured quota dropdown overlay
-- `fbfd1c1c4` 2026-11-30 13:12 [GEN] staged-pap-complete: general known-arity staged-PAP completion + triad
-- `592a98aeb` 2026-11-30 13:12 [PIXEL] testsuite-pixel batch82: adapter cluster 4 (warning/cpp/diagnostic spellings)
-- `b2dbb9770` 2026-11-30 12:53 [PERF] Canonical INV-TEST-004 multibackend NoFib runner for LLVM BC, WasmGC, and CLR (.NET 10)
-- `ec6ebb10b` 2026-11-30 12:37 [PIXEL] testsuite-pixel batch82: adapter cluster 3 (diagnostic/print/lint/interface spellings)
-- `79e097b48` 2026-11-30 12:35 [GEN] fix(compiler,test): pin pre-verify refusal layer for two WorkerBridge negatives
-- `121dc0512` 2026-11-30 12:37 [GEN] fix(compiler): attach dangling emitSharedAbortCell javadoc before pureRecCall (-Werror)
-- `53f3b3d2d` 2026-11-30 12:32 [GEN] ops: auto-cd into builder repo in buildqueue remote wrapper and surface darwin-1 load-throttle reason in Remote Hosts
-- `002a15ddb` 2026-11-30 12:25 [GEN] flagship-real-builds: real temurin-jar JVM pipeline + --app filter/discovery + triad
-- `eb1ac833e` 2026-11-30 12:27 [GEN] ops: add persistent named tmux pane roles (@jvm_ghc_role) and replace hardcoded %2/%37 defaults
 
 ## Dependency Graph
 
@@ -225,12 +225,12 @@ flowchart LR
 
 ## Estimated Timeline (Gantt)
 
-Est. makespan: 3.4h (done ~2026-11-30 10:32 UTC); total work: 9.3h; effective parallelism: 2.8x; model: 6 Local L/M, 1 Build Lock, 2 Remote -j8.
+Est. makespan: 3.4h (done ~2026-11-30 11:12 UTC); total work: 9.3h; effective parallelism: 2.8x; model: 6 Local L/M, 1 Build Lock, 2 Remote -j8.
 
 Estimate calibration: 0.70x median actual/est over 217 samples (MAE 21.2m); calibrated ETA ~2.3h.
 
 - toolchain-liblink-alpha1/alpha1-stable-ghc-ng-cutover: +0h00m -> +0h37m on BuildLock-1 [P1 H 37m (raw 60m · H 0.62x)]
-- mstg-multibackend/mb-dotnet: -2h00m -> +0h05m on Local-1 [P1 M 20m (raw 30m · M 0.67x)]
+- mstg-multibackend/mb-dotnet: -1h37m -> +0h05m on Local-1 [P1 M 20m (raw 30m · M 0.67x)]
 - testsuite-pixel/pixel-triage: +0h00m -> +0h20m on Local-2 [P1 M 20m (raw 30m · M 0.67x)]
 - closed-loop-remediation/rem-p2-perf-sub2x: +0h00m -> +0h27m on Local-3 [P2 M 27m (raw 40m · M 0.67x)]
 - closed-loop-remediation/rem-p3-pixel-clusters: +0h00m -> +0h23m on Local-4 [P2 M 23m (raw 35m · M 0.67x)]
@@ -248,6 +248,15 @@ Estimate calibration: 0.70x median actual/est over 217 samples (MAE 21.2m); cali
 
 ## Recent master Landings
 
+- `a47f88b48` 2026-11-30 16:48 [GEN] test(quotas): isolate LKG_PATH in negative tests & align Antigravity label/windows
+- `32111809c` 2026-11-30 16:45 [GEN] fix(rca): extract full-log failure digest before tail so multi-test sweeps never blind Muse RCA
+- `61923764b` 2026-11-30 16:30 [GEN] toolchain-liblink-alpha1: native liblink static-archive linking (liblink.a)
+- `eacf1fff5` 2026-11-30 16:34 [PERF] fix(cockpit): enforce file:// guard before job-log JS, drop NaN/emoji literals in chrome & perf dashboard
+- `7af8f0807` 2026-11-30 16:18 [GEN] Fix compiler annotate-stack and unpack-closure emit checks
+- `0f8bdfa3a` 2026-11-30 16:25 [PIXEL] fix(cockpit,stackage): detect remote_queue/unittest/cabal/gradlew jobs in remote probe & sync stackage-matrix-runs.json to 10 variants
+- `b8e8d6540` 2026-11-30 16:19 [STACKAGE] docs(todo): structure Stackage 9.14 differential smoke test into 4 layers (L0-L3)
+- `64bc67d8f` 2026-11-30 16:03 [GEN] fix(compiler): declare cross-module externals in multi-doc fixtures; lock V4.1/V4.3 scope rule
+- `6d5ae36db` 2026-11-30 16:13 [GEN] dashboard: display compact mac-N host labels with full aarch64-darwin-N.lan on hover
 - `9a3596e43` 2026-11-30 16:02 [GEN] fix(compiler,test): repair FrameBridgeCheck kind-bind fixture and HeapClosureEmitCheck charge pins
 - `f5483e5a3` 2026-11-30 16:05 [GEN] ops(rca): add 2-tier Muse -> Neon escalation for low-confidence, complex, or recurring failures
 - `91c10eedd` 2026-11-30 15:47 [PERF] wave41-wave4-darwin5-job0067: P1 frame-budget guards + gate-aware v2 legs
@@ -275,25 +284,17 @@ Estimate calibration: 0.70x median actual/est over 217 samples (MAE 21.2m); cali
 - `3f064346d` 2026-11-30 13:57 [GEN] controller-mcp: normalize markdown links and trailing ellipsis when matching TODO titles in _find_item
 - `65b05039b` 2026-11-30 13:35 [CAS/IR] module-envelope: cap join-inline occurrence counting so cascading joins refuse fast (P0 bounded-RSS)
 - `ad0705863` 2026-11-30 13:37 [STACKAGE] cockpit-live: fix buildqueue _supervise CLI order, reconcile 5s SSE remotes + reload mtimes, paused pill on darwin-1, and structured quota dropdown overlay
-- `fbfd1c1c4` 2026-11-30 13:12 [GEN] staged-pap-complete: general known-arity staged-PAP completion + triad
-- `592a98aeb` 2026-11-30 13:12 [PIXEL] testsuite-pixel batch82: adapter cluster 4 (warning/cpp/diagnostic spellings)
-- `b2dbb9770` 2026-11-30 12:53 [PERF] Canonical INV-TEST-004 multibackend NoFib runner for LLVM BC, WasmGC, and CLR (.NET 10)
-- `ec6ebb10b` 2026-11-30 12:37 [PIXEL] testsuite-pixel batch82: adapter cluster 3 (diagnostic/print/lint/interface spellings)
-- `79e097b48` 2026-11-30 12:35 [GEN] fix(compiler,test): pin pre-verify refusal layer for two WorkerBridge negatives
-- `121dc0512` 2026-11-30 12:37 [GEN] fix(compiler): attach dangling emitSharedAbortCell javadoc before pureRecCall (-Werror)
-- `53f3b3d2d` 2026-11-30 12:32 [GEN] ops: auto-cd into builder repo in buildqueue remote wrapper and surface darwin-1 load-throttle reason in Remote Hosts
-- `002a15ddb` 2026-11-30 12:25 [GEN] flagship-real-builds: real temurin-jar JVM pipeline + --app filter/discovery + triad
-- `eb1ac833e` 2026-11-30 12:27 [GEN] ops: add persistent named tmux pane roles (@jvm_ghc_role) and replace hardcoded %2/%37 defaults
 
 ## Remote Hosts
 
 - aarch64-darwin-1.lan: idle - reachable, queue idle
-- aarch64-darwin-3.lan: idle - reachable, queue idle
+- aarch64-darwin-3.lan: active - -B /private/tmp/jvm-ghc-pixel/scripts/ghc_testsuite_compiler_adapter.py --config ghc_pkg= --config haddock=/nix/store/fd
 - aarch64-darwin-4.lan: active - scripts/run_native_vs_jvm_bench.py --tier all --mode warm --opt O1 --jvm both --compiler all --native-ghc /nix/store/yvg
 - aarch64-darwin-5.lan: idle - reachable, queue idle
 
 ## Remote Build Queue
 
-Running 1, queued 0, done 10, failed 10, cancelled 0.
+Running 2, queued 0, done 6, failed 14, cancelled 0.
 - job-0089: [P0] d4-w92a-warm-all-post-afcca3bcb on aarch64-darwin-4.lan: running
+- job-0100: [P1] d3-w92j-temurin-jar-normal on aarch64-darwin-3.lan: running
 

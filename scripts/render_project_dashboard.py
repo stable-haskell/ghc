@@ -5070,7 +5070,9 @@ tr:last-child td { border-bottom: 0; }
   font-size: 11.5px; font-weight: 600; cursor: pointer; font-family: inherit;
   margin-left: 6px; white-space: nowrap; }
 .q-log-btn:hover, .q-inv-btn:hover, .queue-cancel:hover { background: var(--bg-hover); color: var(--text-primary); }
-#remote-queue-panel td:last-child { white-space: nowrap; }
+#remote-queue-panel th, #remote-queue-panel td { white-space: nowrap; vertical-align: middle; }
+#remote-queue-panel td.q-job { max-width: 420px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+#remote-queue-panel td.q-status { white-space: nowrap; }
 .feed { list-style: none; margin: 0; padding: 0; }
 .feed li { display: flex; gap: 8px; align-items: baseline; padding: 5px 0;
   border-bottom: 1px solid var(--border-hairline); font-size: 12.5px; }
@@ -5811,36 +5813,39 @@ def render_queue_panel(queue: dict) -> str:
         pcls = PRIORITY_PILL_CLS.get(pri, "slate")
         st = str(row.get("status", "queued"))
         rc = row.get("rc")
-        rc_s = "n/a" if rc is None else _esc(rc)
+        wait_s = _esc(_fmt_queue_elapsed(row.get("elapsed_s")))
+        if rc is not None:
+            wait_s += f" &middot; rc={_esc(rc)}"
+        lbl = str(row.get("label", ""))
         wrows.append(
             "<tr>"
             f'<td><span class="pill {pcls}">{_esc(pri)}</span></td>'
-            f"<td class=\"mono\">{_esc(row.get('label', ''))}</td>"
-            f"<td class=\"mono\" title=\"{_esc(row.get('host', ''))}\">"
-            f"{_esc(_short_host(row.get('host', '')))}</td>"
-            f"<td>{_queue_status_cell(st, rc, row)}</td>"
-            f"<td class=\"mono\">{_esc(_fmt_queue_elapsed(row.get('elapsed_s')))}"
-            f" / {rc_s}</td></tr>")
+            f'<td class="mono q-job" title="{_esc(lbl)}">{_esc(lbl)}</td>'
+            f'<td class="mono" title="{_esc(row.get("host", ""))}">'
+            f'{_esc(_short_host(row.get("host", "")))}</td>'
+            f'<td class="q-status">{_queue_status_cell(st, rc, row)}</td>'
+            f'<td class="mono">{wait_s}</td></tr>')
     if not wrows:
         wrows.append('<tr><td colspan="5"><p class="k-sub">'
                      'No waiting builds</p></td></tr>')
     waiting_html = (
         "<table><thead><tr><th>Priority</th><th>Job</th><th>Host</th>"
-        "<th>Status</th><th>Elapsed / RC</th></tr></thead><tbody>"
+        "<th>Status</th><th>Wait</th></tr></thead><tbody>"
         + "".join(wrows) + "</tbody></table>")
     arows: list[str] = []
     for row in [r for r in running if isinstance(r, dict)]:
         st = str(row.get("status", "running"))
+        lbl = str(row.get("label", ""))
         arows.append(
             "<tr>"
-            f"<td class=\"mono\">{_esc(row.get('label', ''))}</td>"
-            f"<td class=\"mono\" title=\"{_esc(row.get('host', ''))}\">"
-            f"<span class=\"dot g\"></span>"
-            f"{_esc(_short_host(row.get('host', '')))}</td>"
-            f"<td class=\"mono\">"
-            f"{_esc(_fmt_queue_elapsed(row.get('elapsed_s')))}</td>"
-            f"<td>{_queue_status_cell(st, row.get('rc'), row)}"
-            f"{_queue_log_button(row)}{_queue_investigate_button(row)}</td></tr>")
+            f'<td class="mono q-job" title="{_esc(lbl)}">{_esc(lbl)}</td>'
+            f'<td class="mono" title="{_esc(row.get("host", ""))}">'
+            f'<span class="dot g"></span>'
+            f'{_esc(_short_host(row.get("host", "")))}</td>'
+            f'<td class="mono">'
+            f'{_esc(_fmt_queue_elapsed(row.get("elapsed_s")))}</td>'
+            f'<td class="q-status">{_queue_status_cell(st, row.get("rc"), row)}'
+            f'{_queue_log_button(row)}{_queue_investigate_button(row)}</td></tr>')
     if not arows:
         arows.append('<tr><td colspan="4"><p class="k-sub">'
                      'No active builds</p></td></tr>')
@@ -5851,15 +5856,16 @@ def render_queue_panel(queue: dict) -> str:
     drows: list[str] = []
     for row in [r for r in recent[:5] if isinstance(r, dict)]:
         st = str(row.get("status", "done"))
+        lbl = str(row.get("label", ""))
         drows.append(
             "<tr>"
-            f"<td class=\"mono\">{_esc(row.get('label', ''))}</td>"
-            f"<td class=\"mono\" title=\"{_esc(row.get('host', ''))}\">"
-            f"{_esc(_short_host(row.get('host', '')))}</td>"
-            f"<td class=\"mono\">"
-            f"{_esc(_fmt_queue_elapsed(row.get('elapsed_s')))}</td>"
-            f"<td>{_queue_status_cell(st, row.get('rc'), row)}"
-            f"{_queue_log_button(row)}{_queue_investigate_button(row)}</td></tr>")
+            f'<td class="mono q-job" title="{_esc(lbl)}">{_esc(lbl)}</td>'
+            f'<td class="mono" title="{_esc(row.get("host", ""))}">'
+            f'{_esc(_short_host(row.get("host", "")))}</td>'
+            f'<td class="mono">'
+            f'{_esc(_fmt_queue_elapsed(row.get("elapsed_s")))}</td>'
+            f'<td class="q-status">{_queue_status_cell(st, row.get("rc"), row)}'
+            f'{_queue_log_button(row)}{_queue_investigate_button(row)}</td></tr>')
     if not drows:
         drows.append('<tr><td colspan="4"><p class="k-sub">'
                      'No completed builds yet</p></td></tr>')
