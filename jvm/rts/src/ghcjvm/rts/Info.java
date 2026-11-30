@@ -69,7 +69,16 @@ public final class Info {
               || AnnotateStackFrame.class.isAssignableFrom(c)) {
             return UNWIND_SPECIAL;
           }
-          return UNWIND_NORMAL;
+          // O2R/GC-1 (opt.deep-unwound): the table above pins the known
+          // RTS sites, but any other Code subclass may still override
+          // unwind (test-local verification frames, future generated
+          // frames). A custom override always carries an effect beyond
+          // pop-and-raise, so classify it SPECIAL: the range pre-pass
+          // then runs the real override instead of bulk-skipping it.
+          // One cached lookup per distinct class (same shape as
+          // Dispatcher.usesDefaultUnwind); ordinary generated blocks
+          // still read NORMAL with zero hot-path cost.
+          return overridesUnwind(c) ? UNWIND_SPECIAL : UNWIND_NORMAL;
         }
       };
 
@@ -688,6 +697,21 @@ public final class Info {
           "ghcjvm.rts.Scheduler$FinalizerReturn" -> true;
       default -> false;
     };
+  }
+
+  /**
+   * True when {@code c} overrides {@link Code#unwind} with a custom effect.
+   * Clinit-safe: class literals never trigger initialization and {@link
+   * Class#getMethod} works on a merely loaded class, so this never runs a
+   * frame accessor mid-{@code <clinit>}. Fail-closed: a reflection failure
+   * classifies SPECIAL so the real virtual call still runs.
+   */
+  private static boolean overridesUnwind(Class<?> c) {
+    try {
+      return c.getMethod("unwind", Fiber.class).getDeclaringClass() != Code.class;
+    } catch (NoSuchMethodException | SecurityException e) {
+      return true;
+    }
   }
 
   /**

@@ -92,6 +92,7 @@ public final class Wave16IntrusiveWeakCheck {
     Weak.resetForTest();
     lazyNoFinalizer();
     attachTransition();
+    attachRefusals();
     ephemeronReachability();
     massSweep();
     contention();
@@ -138,10 +139,20 @@ public final class Wave16IntrusiveWeakCheck {
     int a1 = Weak.addC(f, release, Addr.nullAddr(), 0L, Addr.nullAddr(), w);
     check("w16.attach-first", a1 == Abi.RETURN && f.w[0] == 1,
         "status=" + a1 + " w0=" + f.w[0]);
-    check("w16.attach-allocates", readCBacking(w) != null && w.cFinalizerCount() == 1,
+    // W29AN: the first attach stays scalar (no deque, no Object[16]
+    // table); only the second attach spills into a newest-first deque.
+    check("w16.attach-first-scalar",
+        readCBacking(w) == null && w.cFinalizerCount() == 1,
         "count=" + w.cFinalizerCount());
+    List<Weak.CFinalizer> first = Weak.peekCFinalizers(w);
+    check("w16.attach-first-peek",
+        first.size() == 1 && first.get(0).fp == release,
+        "size=" + first.size());
     check("w16.attach-has-finalizer", w.hasAnyFinalizer(), "still finalizer-free");
     int a2 = Weak.addC(f, free, Addr.nullAddr(), 0L, Addr.nullAddr(), w);
+    check("w16.attach-spills",
+        readCBacking(w) != null && w.cFinalizerCount() == 2,
+        "count=" + w.cFinalizerCount());
     List<Weak.CFinalizer> peek = Weak.peekCFinalizers(w);
     check("w16.attach-newest-first",
         a2 == Abi.RETURN && peek.size() == 2
@@ -160,6 +171,35 @@ public final class Wave16IntrusiveWeakCheck {
         "c-backing=" + pr.deathRecords.get(0).cFinalizers.size());
     check("w16.attach-swept", Weak.registrySize() == 0,
         "size=" + Weak.registrySize());
+  }
+
+  private static void attachRefusals() throws Exception {
+    // (-) malformed attach fails closed: a non-Addr function refuses with
+    // FAULT, publishes nothing, and must not allocate the lazy backing.
+    Weak.resetForTest();
+    Fiber f = fresh();
+    Weak.mkNoFinalizer(f, box("k"), box("v"));
+    Weak w = (Weak) f.r[0];
+    int bad = Weak.addC(f, "not-an-addr", Addr.nullAddr(), 0L, Addr.nullAddr(), w);
+    check("w16.attach-refuses-nonaddr",
+        bad == Abi.FAULT && w.cFinalizerCount() == 0,
+        "status=" + bad + " count=" + w.cFinalizerCount());
+    check("w16.attach-refusal-keeps-lazy", readCBacking(w) == null,
+        "backing allocated by a refused attach");
+    // (-) attach to a dead weak reports w[0]=0 without prepending.
+    MVar gate = new MVar();
+    Fiber parked = parkOn(gate);
+    WeakTrace.PassResult pr =
+        WeakTrace.runPass(parked, new RootSnapshot.Builder().addFiber(parked).build());
+    check("w16.attach-refusal-death", !pr.aborted && pr.deaths == 1,
+        "aborted=" + pr.aborted + " deaths=" + pr.deaths);
+    int before = w.cFinalizerCount();
+    Addr release = LibdwDisabled.poolReleaseAddress();
+    int st = Weak.addC(f, release, Addr.nullAddr(), 0L, Addr.nullAddr(), w);
+    check("w16.attach-dead-no-prepend",
+        st == Abi.RETURN && f.w[0] == 0 && w.cFinalizerCount() == before,
+        "status=" + st + " w0=" + f.w[0]);
+    Weak.resetForTest();
   }
 
   private static void ephemeronReachability() throws Exception {

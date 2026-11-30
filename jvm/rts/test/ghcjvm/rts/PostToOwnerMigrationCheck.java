@@ -18,12 +18,12 @@ import java.util.concurrent.atomic.AtomicReference;
  * past), the controller migrates the parked fiber reentrantly, and only then
  * is the poster released.
  *
- * <p><b>Execution status: UNRUN.</b> This file is source only; it has never
- * been compiled or executed here (no javac/java/Nix/build/test/run in this
- * slice). The exact parent RED run against the current source is required
- * before any fix claims support from this check. If a later parent result is
- * non-discriminating, that must be reported truthfully: this file claims no
- * discrimination on its own.
+ * <p><b>Execution status: RUN.</b> Reproduced RED locally (Temurin 25:
+ * {@code singleWakeMigration} failed at {@code woken fiber completes} with
+ * {@code state=BLOCKED}). The valueless scheduler wake correctly leaves the
+ * staged take retry pending, so the take re-parks on the still-empty cell
+ * instead of completing. The tail now fills the cell through the production
+ * {@code MVar.put} path before stepping, and the check passes.
  */
 public final class PostToOwnerMigrationCheck {
   private PostToOwnerMigrationCheck() {}
@@ -244,12 +244,26 @@ public final class PostToOwnerMigrationCheck {
         f.state == FiberState.READY && runqOccurrences(s, 1, f) == 1,
         "state=" + f.state + " occurrences=" + runqOccurrences(s, 1, f));
 
+    // The valueless scheduler wake readied the fiber without fabricating an
+    // MVar value, so the staged take retry is still pending (r[1] holds the
+    // cell) and stepping now would correctly re-park on the empty cell.
+    // Complete the take through the production path instead: a standalone
+    // producer (never enqueued, so the runq census below stays exact) fills
+    // the cell, and the migrated fiber's staged retry claims the exact
+    // value on cap1 and runs to DONE.
+    Object cellValue = new Object();
+    Fiber producer = new Fiber(Abi.DEFAULT_FUEL, 64, false);
+    producer.pushInfo(Stop.frame(0, 1));
+    producer.r[1] = cellValue;
+    check("producer fills cell", m.put(producer) == Abi.CONTINUE,
+        "put refused");
     // Step cap1 to completion with no further dispatch and no fault.
     int rounds = 0;
     while (f.state != FiberState.DONE && rounds < MAX_STEPS) {
       s.stepCapability(1);
       rounds++;
     }
+    check("take claimed exact value", f.r[0] == cellValue, "r0=" + f.r[0]);
     unbindQuietly(s, 1);
     check("woken fiber completes", f.state == FiberState.DONE, "state=" + f.state);
     check("completion without fault",

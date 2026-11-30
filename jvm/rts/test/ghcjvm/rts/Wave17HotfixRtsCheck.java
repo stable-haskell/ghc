@@ -229,6 +229,100 @@ public final class Wave17HotfixRtsCheck {
     return new Thunk(new DummyBody().entry());
   }
 
+  /**
+   * O2R/GC-1 triad frame: an unknown {@link Code} subclass with a custom
+   * unwind that verifies its live slots and records visit order. Never part
+   * of the RTS known-sites table, so it pins the generic fallback.
+   */
+  private static final class CustomUnwind extends Code {
+    static final List<Long> order = new ArrayList<>();
+    private final Info self =
+        Info.block(this, 0, Abi.RETURN_POINT, "hf17-custom", 0, 0, 1, 1);
+    final long mark;
+
+    CustomUnwind(long mark) {
+      this.mark = mark;
+    }
+
+    Info frame() {
+      return self;
+    }
+
+    @Override
+    public int run(int label, Fiber f) {
+      return f.fault("hf17-custom ran");
+    }
+
+    @Override
+    public int unwind(Fiber f) {
+      Object top = f.popR();
+      if (top != self) {
+        return f.fault("hf17-custom foreign frame");
+      }
+      Object ref = f.popR();
+      long w = f.popW();
+      if (w != mark || !("c" + mark).equals(ref)) {
+        return f.fault("hf17-custom state w=" + w + " ref=" + ref);
+      }
+      order.add(mark);
+      return Abi.RAISE;
+    }
+
+    @Override
+    public Info info(int label) {
+      return self;
+    }
+  }
+
+  /**
+   * Handler that records its argument and returns, so a completed raise
+   * unwinds all the way back through {@code Stop} with an empty stack.
+   */
+  private static final class RestoringHandler extends Code {
+    private final Info self = Info.block(this, 0, Abi.FUNCTION, "hf17-restore", 0, 0, 0, 0);
+    Object got;
+
+    Info self() {
+      return self;
+    }
+
+    @Override
+    public int run(int label, Fiber f) {
+      got = f.r[0];
+      return Abi.RETURN;
+    }
+
+    @Override
+    public Info info(int label) {
+      return self;
+    }
+  }
+
+  /** Custom unwind that faults: must fault the fiber, never skip silently. */
+  private static final class FaultUnwind extends Code {
+    private final Info self =
+        Info.block(this, 0, Abi.RETURN_POINT, "hf17-faultuw", 0, 0, 0, 0);
+
+    Info frame() {
+      return self;
+    }
+
+    @Override
+    public int run(int label, Fiber f) {
+      return f.fault("hf17-faultuw ran");
+    }
+
+    @Override
+    public int unwind(Fiber f) {
+      return f.fault("hf17-custom-boom");
+    }
+
+    @Override
+    public Info info(int label) {
+      return self;
+    }
+  }
+
   private static Thunk claimedThunk(Fiber f, NeverBody body) {
     Thunk t = new Thunk(body.entry());
     if (!t.tryClaimForTest()) {
@@ -708,8 +802,99 @@ public final class Wave17HotfixRtsCheck {
 
   // ------------------------------------------------------------------ main
 
+  /**
+   * O2R/GC-1 triad (opt.deep-unwound regression): an unknown {@link Code}
+   * subclass with a custom unwind must classify SPECIAL and run through the
+   * range pre-pass in order with live state — never bulk-skipped — while an
+   * unknown subclass without an override stays NORMAL. A faulting custom
+   * unwind faults the fiber instead of installing the handler.
+   */
+  private static void unknownCustomUnwind() {
+    // (+) classification, with cross-checks on every compatible predicate.
+    CustomUnwind probe = new CustomUnwind(1);
+    check(
+        "custom: unknown override is special",
+        probe.frame().unwindKind == Info.UNWIND_SPECIAL,
+        "kind=" + probe.frame().unwindKind);
+    check("custom: compat special", Fiber.isUnwindSpecial(probe.frame()));
+    check(
+        "custom: dispatcher agrees",
+        !Dispatcher.usesDefaultUnwind(CustomUnwind.class));
+    check(
+        "custom: plain stays normal",
+        CaseLike.frame().unwindKind == Info.UNWIND_NORMAL
+            && Dispatcher.usesDefaultUnwind(CaseLike.class));
+
+    // (+) live run: 8 custom frames interleaved with ordinary frames under
+    // one catch; the raise must visit every custom unwind LIFO in order.
+    CustomUnwind.order.clear();
+    RestoringHandler handler = new RestoringHandler();
+    Fiber f = new Fiber(Abi.DEFAULT_FUEL, 1 << 16, false);
+    f.pushInfo(Stop.frame(0, 0));
+    if (!CatchFrame.push(f, handler.self(), Abi.UNMASKED)) {
+      check("custom: catch reserve", false, f.faultMessage());
+      return;
+    }
+    int depth = 8;
+    for (int i = 0; i < depth; i++) {
+      if (!f.reserve(1, 2)) {
+        check("custom: reserve", false, f.faultMessage());
+        return;
+      }
+      f.pushW(i + 1);
+      f.pushR("c" + (i + 1));
+      f.pushInfo(new CustomUnwind(i + 1).frame());
+      if (!f.reserve(0, 1)) {
+        check("custom: reserve ordinary", false, f.faultMessage());
+        return;
+      }
+      f.pushInfo(CaseLike.frame());
+    }
+    Object payload = new Object();
+    f.next = new Raiser(HsException.USER, payload).entry();
+    int st = Dispatcher.run(f);
+    check("custom: done", st == Abi.DONE, "st=" + st + " fault=" + f.faultMessage());
+    check("custom: handler caught", handler.got == payload, "got=" + handler.got);
+    List<Long> expected = new ArrayList<>();
+    for (long k = depth; k >= 1; k--) {
+      expected.add(k);
+    }
+    check("custom: lifo order", CustomUnwind.order.equals(expected),
+        "order=" + CustomUnwind.order);
+    check(
+        "custom: stack restored",
+        f.depthWords() == 0 && f.depthRefs() == 0,
+        "w=" + f.depthWords() + " r=" + f.depthRefs());
+
+    // (-) fault-closed: a faulting custom unwind faults the fiber; the
+    // handler below must never install on the skipped frame.
+    RecordingHandler handler2 = new RecordingHandler();
+    Fiber g = new Fiber(Abi.DEFAULT_FUEL, 1 << 16, false);
+    g.pushInfo(Stop.frame(0, 0));
+    if (!CatchFrame.push(g, handler2.self(), Abi.UNMASKED)) {
+      check("custom: fault catch reserve", false, g.faultMessage());
+      return;
+    }
+    if (!g.reserve(0, 1)) {
+      check("custom: fault reserve", false, g.faultMessage());
+      return;
+    }
+    g.pushInfo(new FaultUnwind().frame());
+    g.next = new Raiser(HsException.USER, new Object()).entry();
+    int st2 = Dispatcher.run(g);
+    check("custom: fault unwind faults", st2 == Abi.FAULT, "st=" + st2);
+    check("custom: handler skipped on fault", handler2.got == null,
+        "got=" + handler2.got);
+    check(
+        "custom: fault message",
+        "hf17-custom-boom".equals(g.faultMessage()),
+        "fault=" + g.faultMessage());
+    CustomUnwind.order.clear();
+  }
+
   public static void main(String[] args) throws Exception {
     auditUnwindKind();
+    unknownCustomUnwind();
     churnNoCatch();
     churnWithCatch();
     catchResetAfterNormalReturn();
