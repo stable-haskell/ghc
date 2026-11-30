@@ -1,6 +1,6 @@
 # GHC-JVM Project Dashboard
 
-HEAD `fbfd1c1c4` - master - Generated 2026-11-30 04:37 UTC.
+HEAD `51f22a052` - master - Generated 2026-11-30 05:30 UTC.
 
 Sibling views: `perf-dashboard.html`, `estimation-dashboard.html`, `testsuite-pixel-normal.html`, `PERF-DASHBOARD.md`, `FLAG-SPRAWL-AUDIT.md`.
 
@@ -8,13 +8,13 @@ Sibling views: `perf-dashboard.html`, `estimation-dashboard.html`, `testsuite-pi
 
 - JVM warm geomean (Temurin 25): 1.33x vs ghc -O2 (14/38 < 1.0x, 26/38 < 2.0x)
 - Upstream testsuite: 5,729/7,776 stock-passing (73.7%) on normal (-O0)
-- Ecosystem readiness: 0/71 pkgs PASS, 0/9 apps PASS (flagship 10/10 probes pass; stackage 408 cells PENDING)
+- Ecosystem readiness: 0/71 pkgs PASS, 0/9 apps PASS (flagship 10/10 probes pass; stackage 550 cells PENDING)
 - TODO: 147 / 186 (79.0% [x]); flags: 126 permanent, 260 slated for retirement
-- Fleet: 139 commits / 24h; 26 worktrees tracked
+- Fleet: 140 commits / 24h; 26 worktrees tracked
 
 ## Commit Velocity (Hourly)
 
-Last 24h: 139 commits; 7d: 1114; 14d: 1470; 28d: 2044; 56d: 5564; Since 2026-08-20: 8,099 commits; peak 203/hr at 2026-09-21T20.
+Last 24h: 140 commits; 7d: 1120; 14d: 1476; 28d: 2050; 56d: 5570; Since 2026-08-20: 8,105 commits; peak 203/hr at 2026-09-21T20.
 
 
 ## Tracks (Engine % | Prod ghc and Corpus %)
@@ -115,6 +115,12 @@ Capacity and priority: P0 unblockers: 0 slices (0 IN_FLIGHT, 0 READY_PARALLEL); 
 
 ## Recent master Landings
 
+- `51f22a052` 2026-11-30 14:29 [MULTIBACKEND] variants: Lane 88 add ghc-ng-wasmgc (WasmGC) and ghc-ng-clr (CLR .NET 10) to canonical 10-variant registry
+- `035b53ec3` 2026-11-30 14:02 [CONSOLIDATION] module-envelope: remove redundant Data.List.foldl' import (-Werror)
+- `258bc974b` 2026-11-30 14:01 [GEN] flagship-dashboard: separate 0/72 full target PASS builds from 10/10 synthetic probes in KPI strip (INV-TEST-005)
+- `3f064346d` 2026-11-30 13:57 [GEN] controller-mcp: normalize markdown links and trailing ellipsis when matching TODO titles in _find_item
+- `65b05039b` 2026-11-30 13:35 [CAS/IR] module-envelope: cap join-inline occurrence counting so cascading joins refuse fast (P0 bounded-RSS)
+- `ad0705863` 2026-11-30 13:37 [STACKAGE] cockpit-live: fix buildqueue _supervise CLI order, reconcile 5s SSE remotes + reload mtimes, paused pill on darwin-1, and structured quota dropdown overlay
 - `fbfd1c1c4` 2026-11-30 13:12 [GEN] staged-pap-complete: general known-arity staged-PAP completion + triad
 - `592a98aeb` 2026-11-30 13:12 [PIXEL] testsuite-pixel batch82: adapter cluster 4 (warning/cpp/diagnostic spellings)
 - `b2dbb9770` 2026-11-30 12:53 [PERF] Canonical INV-TEST-004 multibackend NoFib runner for LLVM BC, WasmGC, and CLR (.NET 10)
@@ -145,12 +151,6 @@ Capacity and priority: P0 unblockers: 0 slices (0 IN_FLIGHT, 0 READY_PARALLEL); 
 - `432315ebb` 2026-11-30 11:17 [PERF] perf-dashboard: anchor slanted NoFib x-axis labels at end with -32deg rotation so they never collide with bar baselines
 - `fec1278bc` 2026-11-30 11:11 [GEN] tests: INV-FFI-004/INV-TEST-005 static crypto flake triad + PINNED drift fix
 - `471897401` 2026-11-30 11:11 [PERF] bench: strengthen INV-TEST-004 mechanical provenance refusal
-- `f8d45170e` 2026-11-30 11:08 [GEN] tests: add INV-COMP-006 zero-Python shipped toolchain guard triad
-- `4d8eaaebf` 2026-11-30 11:10 [GEN] Delete-Hadrian prep & patch-surface audit with INV-QUAL-007 triad
-- `1a36577cb` 2026-11-30 11:09 [CAS/IR] Harden .pkg-cas binary reader bounds, i32 codec, and corrupt-input refusal
-- `60697291f` 2026-11-30 11:09 [GEN] pureth: fail-closed purity gate and deterministic splice-cache hardening
-- `73dac0d15` 2026-11-30 11:15 [GEN] dashboard: fix unclosed .quota-win div nesting, show real quota error/timeout reason, bump CodexBarCLI timeout to 25s
-- `46ed6eed0` 2026-11-30 11:07 [GEN] ghcd: bound Content-Length framing and close parseDecimal overflow
 
 ## Dependency Graph
 
@@ -225,12 +225,12 @@ flowchart LR
 
 ## Estimated Timeline (Gantt)
 
-Est. makespan: 3.4h (done ~2026-11-30 07:58 UTC); total work: 9.3h; effective parallelism: 2.8x; model: 6 Local L/M, 1 Build Lock, 2 Remote -j8.
+Est. makespan: 3.4h (done ~2026-11-30 08:51 UTC); total work: 9.3h; effective parallelism: 2.8x; model: 6 Local L/M, 1 Build Lock, 2 Remote -j8.
 
 Estimate calibration: 0.70x median actual/est over 217 samples (MAE 21.2m); calibrated ETA ~2.3h.
 
 - toolchain-liblink-alpha1/alpha1-stable-ghc-ng-cutover: +0h00m -> +0h37m on BuildLock-1 [P1 H 37m (raw 60m · H 0.62x)]
-- mstg-multibackend/mb-dotnet: -1h28m -> +0h05m on Local-1 [P1 M 20m (raw 30m · M 0.67x)]
+- mstg-multibackend/mb-dotnet: -0h18m -> +0h05m on Local-1 [P1 M 20m (raw 30m · M 0.67x)]
 - testsuite-pixel/pixel-triage: +0h00m -> +0h20m on Local-2 [P1 M 20m (raw 30m · M 0.67x)]
 - closed-loop-remediation/rem-p2-perf-sub2x: +0h00m -> +0h27m on Local-3 [P2 M 27m (raw 40m · M 0.67x)]
 - closed-loop-remediation/rem-p3-pixel-clusters: +0h00m -> +0h23m on Local-4 [P2 M 23m (raw 35m · M 0.67x)]
@@ -248,6 +248,12 @@ Estimate calibration: 0.70x median actual/est over 217 samples (MAE 21.2m); cali
 
 ## Recent master Landings
 
+- `51f22a052` 2026-11-30 14:29 [MULTIBACKEND] variants: Lane 88 add ghc-ng-wasmgc (WasmGC) and ghc-ng-clr (CLR .NET 10) to canonical 10-variant registry
+- `035b53ec3` 2026-11-30 14:02 [CONSOLIDATION] module-envelope: remove redundant Data.List.foldl' import (-Werror)
+- `258bc974b` 2026-11-30 14:01 [GEN] flagship-dashboard: separate 0/72 full target PASS builds from 10/10 synthetic probes in KPI strip (INV-TEST-005)
+- `3f064346d` 2026-11-30 13:57 [GEN] controller-mcp: normalize markdown links and trailing ellipsis when matching TODO titles in _find_item
+- `65b05039b` 2026-11-30 13:35 [CAS/IR] module-envelope: cap join-inline occurrence counting so cascading joins refuse fast (P0 bounded-RSS)
+- `ad0705863` 2026-11-30 13:37 [STACKAGE] cockpit-live: fix buildqueue _supervise CLI order, reconcile 5s SSE remotes + reload mtimes, paused pill on darwin-1, and structured quota dropdown overlay
 - `fbfd1c1c4` 2026-11-30 13:12 [GEN] staged-pap-complete: general known-arity staged-PAP completion + triad
 - `592a98aeb` 2026-11-30 13:12 [PIXEL] testsuite-pixel batch82: adapter cluster 4 (warning/cpp/diagnostic spellings)
 - `b2dbb9770` 2026-11-30 12:53 [PERF] Canonical INV-TEST-004 multibackend NoFib runner for LLVM BC, WasmGC, and CLR (.NET 10)
@@ -278,23 +284,16 @@ Estimate calibration: 0.70x median actual/est over 217 samples (MAE 21.2m); cali
 - `432315ebb` 2026-11-30 11:17 [PERF] perf-dashboard: anchor slanted NoFib x-axis labels at end with -32deg rotation so they never collide with bar baselines
 - `fec1278bc` 2026-11-30 11:11 [GEN] tests: INV-FFI-004/INV-TEST-005 static crypto flake triad + PINNED drift fix
 - `471897401` 2026-11-30 11:11 [PERF] bench: strengthen INV-TEST-004 mechanical provenance refusal
-- `f8d45170e` 2026-11-30 11:08 [GEN] tests: add INV-COMP-006 zero-Python shipped toolchain guard triad
-- `4d8eaaebf` 2026-11-30 11:10 [GEN] Delete-Hadrian prep & patch-surface audit with INV-QUAL-007 triad
-- `1a36577cb` 2026-11-30 11:09 [CAS/IR] Harden .pkg-cas binary reader bounds, i32 codec, and corrupt-input refusal
-- `60697291f` 2026-11-30 11:09 [GEN] pureth: fail-closed purity gate and deterministic splice-cache hardening
-- `73dac0d15` 2026-11-30 11:15 [GEN] dashboard: fix unclosed .quota-win div nesting, show real quota error/timeout reason, bump CodexBarCLI timeout to 25s
-- `46ed6eed0` 2026-11-30 11:07 [GEN] ghcd: bound Content-Length framing and close parseDecimal overflow
 
 ## Remote Hosts
 
 - aarch64-darwin-1.lan: idle - reachable, queue idle
-- aarch64-darwin-3.lan: active - -B -u /nix/store/7kh082xaxd67nih90lmwzgi9xn9bikg0-ghc-9.14.1-raw-src/testsuite/driver/runtests.py --config-file /nix/sto
+- aarch64-darwin-3.lan: idle - reachable, queue idle
 - aarch64-darwin-4.lan: active - scripts/run_native_vs_jvm_bench.py --tier all --mode warm --opt O1 --jvm both --compiler all --native-ghc /nix/store/yvg
 - aarch64-darwin-5.lan: idle - reachable, queue idle
 
 ## Remote Build Queue
 
-Running 2, queued 0, done 12, failed 8, cancelled 0.
+Running 1, queued 0, done 11, failed 9, cancelled 0.
 - job-0077: [P0] d4-w90j-suite-tier4-cold-and-warm-all on aarch64-darwin-4.lan: running
-- job-0082: [P1] d3-w90i-stock-ghci-opt-j8 on aarch64-darwin-3.lan: running
 

@@ -354,6 +354,66 @@
           "truncated": false,
           "variant": "graal-jar",
           "wall_seconds": null
+        },
+        {
+          "avg_cpu_pct": null,
+          "build": {
+            "command": [],
+            "exit_code": null,
+            "stderr": "",
+            "stdout": "",
+            "timed_out": false
+          },
+          "label": "ghc-ng (WasmGC)",
+          "note": "No build telemetry recorded yet for this target.",
+          "peak_cpu_pct": null,
+          "peak_rss_mb": null,
+          "products": [],
+          "samples": [],
+          "short_label": "WasmGC",
+          "status": "PENDING",
+          "tests": {
+            "command": [],
+            "exit_code": null,
+            "failed": 0,
+            "passed": 0,
+            "stderr": "",
+            "stdout": "",
+            "total": 0
+          },
+          "truncated": false,
+          "variant": "ghc-ng-wasmgc",
+          "wall_seconds": null
+        },
+        {
+          "avg_cpu_pct": null,
+          "build": {
+            "command": [],
+            "exit_code": null,
+            "stderr": "",
+            "stdout": "",
+            "timed_out": false
+          },
+          "label": "ghc-ng (CLR .NET 10)",
+          "note": "No build telemetry recorded yet for this target.",
+          "peak_cpu_pct": null,
+          "peak_rss_mb": null,
+          "products": [],
+          "samples": [],
+          "short_label": "CLR .NET 10",
+          "status": "PENDING",
+          "tests": {
+            "command": [],
+            "exit_code": null,
+            "failed": 0,
+            "passed": 0,
+            "stderr": "",
+            "stdout": "",
+            "total": 0
+          },
+          "truncated": false,
+          "variant": "ghc-ng-clr",
+          "wall_seconds": null
         }
       ],
       "verdict": "PROBE_PASS",
@@ -712,6 +772,66 @@
           },
           "truncated": false,
           "variant": "graal-jar",
+          "wall_seconds": null
+        },
+        {
+          "avg_cpu_pct": null,
+          "build": {
+            "command": [],
+            "exit_code": null,
+            "stderr": "",
+            "stdout": "",
+            "timed_out": false
+          },
+          "label": "ghc-ng (WasmGC)",
+          "note": "No build telemetry recorded yet for this target.",
+          "peak_cpu_pct": null,
+          "peak_rss_mb": null,
+          "products": [],
+          "samples": [],
+          "short_label": "WasmGC",
+          "status": "PENDING",
+          "tests": {
+            "command": [],
+            "exit_code": null,
+            "failed": 0,
+            "passed": 0,
+            "stderr": "",
+            "stdout": "",
+            "total": 0
+          },
+          "truncated": false,
+          "variant": "ghc-ng-wasmgc",
+          "wall_seconds": null
+        },
+        {
+          "avg_cpu_pct": null,
+          "build": {
+            "command": [],
+            "exit_code": null,
+            "stderr": "",
+            "stdout": "",
+            "timed_out": false
+          },
+          "label": "ghc-ng (CLR .NET 10)",
+          "note": "No build telemetry recorded yet for this target.",
+          "peak_cpu_pct": null,
+          "peak_rss_mb": null,
+          "products": [],
+          "samples": [],
+          "short_label": "CLR .NET 10",
+          "status": "PENDING",
+          "tests": {
+            "command": [],
+            "exit_code": null,
+            "failed": 0,
+            "passed": 0,
+            "stderr": "",
+            "stdout": "",
+            "total": 0
+          },
+          "truncated": false,
+          "variant": "ghc-ng-clr",
           "wall_seconds": null
         }
       ],
@@ -1072,6 +1192,66 @@
           "truncated": false,
           "variant": "graal-jar",
           "wall_seconds": null
+        },
+        {
+          "avg_cpu_pct": null,
+          "build": {
+            "command": [],
+            "exit_code": null,
+            "stderr": "",
+            "stdout": "",
+            "timed_out": false
+          },
+          "label": "ghc-ng (WasmGC)",
+          "note": "No build telemetry recorded yet for this target.",
+          "peak_cpu_pct": null,
+          "peak_rss_mb": null,
+          "products": [],
+          "samples": [],
+          "short_label": "WasmGC",
+          "status": "PENDING",
+          "tests": {
+            "command": [],
+            "exit_code": null,
+            "failed": 0,
+            "passed": 0,
+            "stderr": "",
+            "stdout": "",
+            "total": 0
+          },
+          "truncated": false,
+          "variant": "ghc-ng-wasmgc",
+          "wall_seconds": null
+        },
+        {
+          "avg_cpu_pct": null,
+          "build": {
+            "command": [],
+            "exit_code": null,
+            "stderr": "",
+            "stdout": "",
+            "timed_out": false
+          },
+          "label": "ghc-ng (CLR .NET 10)",
+          "note": "No build telemetry recorded yet for this target.",
+          "peak_cpu_pct": null,
+          "peak_rss_mb": null,
+          "products": [],
+          "samples": [],
+          "short_label": "CLR .NET 10",
+          "status": "PENDING",
+          "tests": {
+            "command": [],
+            "exit_code": null,
+            "failed": 0,
+            "passed": 0,
+            "stderr": "",
+            "stdout": "",
+            "total": 0
+          },
+          "truncated": false,
+          "variant": "ghc-ng-clr",
+          "wall_seconds": null
         }
       ],
       "verdict": "PROBE_PASS",
@@ -1420,6 +1600,66 @@
           },
           "truncated": false,
           "variant": "graal-jar",
+          "wall_seconds": null
+        },
+        {
+          "avg_cpu_pct": null,
+          "build": {
+            "command": [],
+            "exit_code": null,
+            "stderr": "",
+            "stdout": "",
+            "timed_out": false
+          },
+          "label": "ghc-ng (WasmGC)",
+          "note": "No build telemetry recorded yet for this target.",
+          "peak_cpu_pct": null,
+          "peak_rss_mb": null,
+          "products": [],
+          "samples": [],
+          "short_label": "WasmGC",
+          "status": "PENDING",
+          "tests": {
+            "command": [],
+            "exit_code": null,
+            "failed": 0,
+            "passed": 0,
+            "stderr": "",
+            "stdout": "",
+            "total": 0
+          },
+          "truncated": false,
+          "variant": "ghc-ng-wasmgc",
+          "wall_seconds": null
+        },
+        {
+          "avg_cpu_pct": null,
+          "build": {
+            "command": [],
+            "exit_code": null,
+            "stderr": "",
+            "stdout": "",
+            "timed_out": false
+          },
+          "label": "ghc-ng (CLR .NET 10)",
+          "note": "No build telemetry recorded yet for this target.",
+          "peak_cpu_pct": null,
+          "peak_rss_mb": null,
+          "products": [],
+          "samples": [],
+          "short_label": "CLR .NET 10",
+          "status": "PENDING",
+          "tests": {
+            "command": [],
+            "exit_code": null,
+            "failed": 0,
+            "passed": 0,
+            "stderr": "",
+            "stdout": "",
+            "total": 0
+          },
+          "truncated": false,
+          "variant": "ghc-ng-clr",
           "wall_seconds": null
         }
       ],
@@ -1770,6 +2010,66 @@
           "truncated": false,
           "variant": "graal-jar",
           "wall_seconds": null
+        },
+        {
+          "avg_cpu_pct": null,
+          "build": {
+            "command": [],
+            "exit_code": null,
+            "stderr": "",
+            "stdout": "",
+            "timed_out": false
+          },
+          "label": "ghc-ng (WasmGC)",
+          "note": "No build telemetry recorded yet for this target.",
+          "peak_cpu_pct": null,
+          "peak_rss_mb": null,
+          "products": [],
+          "samples": [],
+          "short_label": "WasmGC",
+          "status": "PENDING",
+          "tests": {
+            "command": [],
+            "exit_code": null,
+            "failed": 0,
+            "passed": 0,
+            "stderr": "",
+            "stdout": "",
+            "total": 0
+          },
+          "truncated": false,
+          "variant": "ghc-ng-wasmgc",
+          "wall_seconds": null
+        },
+        {
+          "avg_cpu_pct": null,
+          "build": {
+            "command": [],
+            "exit_code": null,
+            "stderr": "",
+            "stdout": "",
+            "timed_out": false
+          },
+          "label": "ghc-ng (CLR .NET 10)",
+          "note": "No build telemetry recorded yet for this target.",
+          "peak_cpu_pct": null,
+          "peak_rss_mb": null,
+          "products": [],
+          "samples": [],
+          "short_label": "CLR .NET 10",
+          "status": "PENDING",
+          "tests": {
+            "command": [],
+            "exit_code": null,
+            "failed": 0,
+            "passed": 0,
+            "stderr": "",
+            "stdout": "",
+            "total": 0
+          },
+          "truncated": false,
+          "variant": "ghc-ng-clr",
+          "wall_seconds": null
         }
       ],
       "verdict": "PROBE_PASS",
@@ -2118,6 +2418,66 @@
           },
           "truncated": false,
           "variant": "graal-jar",
+          "wall_seconds": null
+        },
+        {
+          "avg_cpu_pct": null,
+          "build": {
+            "command": [],
+            "exit_code": null,
+            "stderr": "",
+            "stdout": "",
+            "timed_out": false
+          },
+          "label": "ghc-ng (WasmGC)",
+          "note": "No build telemetry recorded yet for this target.",
+          "peak_cpu_pct": null,
+          "peak_rss_mb": null,
+          "products": [],
+          "samples": [],
+          "short_label": "WasmGC",
+          "status": "PENDING",
+          "tests": {
+            "command": [],
+            "exit_code": null,
+            "failed": 0,
+            "passed": 0,
+            "stderr": "",
+            "stdout": "",
+            "total": 0
+          },
+          "truncated": false,
+          "variant": "ghc-ng-wasmgc",
+          "wall_seconds": null
+        },
+        {
+          "avg_cpu_pct": null,
+          "build": {
+            "command": [],
+            "exit_code": null,
+            "stderr": "",
+            "stdout": "",
+            "timed_out": false
+          },
+          "label": "ghc-ng (CLR .NET 10)",
+          "note": "No build telemetry recorded yet for this target.",
+          "peak_cpu_pct": null,
+          "peak_rss_mb": null,
+          "products": [],
+          "samples": [],
+          "short_label": "CLR .NET 10",
+          "status": "PENDING",
+          "tests": {
+            "command": [],
+            "exit_code": null,
+            "failed": 0,
+            "passed": 0,
+            "stderr": "",
+            "stdout": "",
+            "total": 0
+          },
+          "truncated": false,
+          "variant": "ghc-ng-clr",
           "wall_seconds": null
         }
       ],
@@ -2468,6 +2828,66 @@
           "truncated": false,
           "variant": "graal-jar",
           "wall_seconds": null
+        },
+        {
+          "avg_cpu_pct": null,
+          "build": {
+            "command": [],
+            "exit_code": null,
+            "stderr": "",
+            "stdout": "",
+            "timed_out": false
+          },
+          "label": "ghc-ng (WasmGC)",
+          "note": "No build telemetry recorded yet for this target.",
+          "peak_cpu_pct": null,
+          "peak_rss_mb": null,
+          "products": [],
+          "samples": [],
+          "short_label": "WasmGC",
+          "status": "PENDING",
+          "tests": {
+            "command": [],
+            "exit_code": null,
+            "failed": 0,
+            "passed": 0,
+            "stderr": "",
+            "stdout": "",
+            "total": 0
+          },
+          "truncated": false,
+          "variant": "ghc-ng-wasmgc",
+          "wall_seconds": null
+        },
+        {
+          "avg_cpu_pct": null,
+          "build": {
+            "command": [],
+            "exit_code": null,
+            "stderr": "",
+            "stdout": "",
+            "timed_out": false
+          },
+          "label": "ghc-ng (CLR .NET 10)",
+          "note": "No build telemetry recorded yet for this target.",
+          "peak_cpu_pct": null,
+          "peak_rss_mb": null,
+          "products": [],
+          "samples": [],
+          "short_label": "CLR .NET 10",
+          "status": "PENDING",
+          "tests": {
+            "command": [],
+            "exit_code": null,
+            "failed": 0,
+            "passed": 0,
+            "stderr": "",
+            "stdout": "",
+            "total": 0
+          },
+          "truncated": false,
+          "variant": "ghc-ng-clr",
+          "wall_seconds": null
         }
       ],
       "verdict": "PROBE_PASS (driver)",
@@ -2816,6 +3236,66 @@
           },
           "truncated": false,
           "variant": "graal-jar",
+          "wall_seconds": null
+        },
+        {
+          "avg_cpu_pct": null,
+          "build": {
+            "command": [],
+            "exit_code": null,
+            "stderr": "",
+            "stdout": "",
+            "timed_out": false
+          },
+          "label": "ghc-ng (WasmGC)",
+          "note": "No build telemetry recorded yet for this target.",
+          "peak_cpu_pct": null,
+          "peak_rss_mb": null,
+          "products": [],
+          "samples": [],
+          "short_label": "WasmGC",
+          "status": "PENDING",
+          "tests": {
+            "command": [],
+            "exit_code": null,
+            "failed": 0,
+            "passed": 0,
+            "stderr": "",
+            "stdout": "",
+            "total": 0
+          },
+          "truncated": false,
+          "variant": "ghc-ng-wasmgc",
+          "wall_seconds": null
+        },
+        {
+          "avg_cpu_pct": null,
+          "build": {
+            "command": [],
+            "exit_code": null,
+            "stderr": "",
+            "stdout": "",
+            "timed_out": false
+          },
+          "label": "ghc-ng (CLR .NET 10)",
+          "note": "No build telemetry recorded yet for this target.",
+          "peak_cpu_pct": null,
+          "peak_rss_mb": null,
+          "products": [],
+          "samples": [],
+          "short_label": "CLR .NET 10",
+          "status": "PENDING",
+          "tests": {
+            "command": [],
+            "exit_code": null,
+            "failed": 0,
+            "passed": 0,
+            "stderr": "",
+            "stdout": "",
+            "total": 0
+          },
+          "truncated": false,
+          "variant": "ghc-ng-clr",
           "wall_seconds": null
         }
       ],
@@ -3166,13 +3646,73 @@
           "truncated": false,
           "variant": "graal-jar",
           "wall_seconds": null
+        },
+        {
+          "avg_cpu_pct": null,
+          "build": {
+            "command": [],
+            "exit_code": null,
+            "stderr": "",
+            "stdout": "",
+            "timed_out": false
+          },
+          "label": "ghc-ng (WasmGC)",
+          "note": "No build telemetry recorded yet for this target.",
+          "peak_cpu_pct": null,
+          "peak_rss_mb": null,
+          "products": [],
+          "samples": [],
+          "short_label": "WasmGC",
+          "status": "PENDING",
+          "tests": {
+            "command": [],
+            "exit_code": null,
+            "failed": 0,
+            "passed": 0,
+            "stderr": "",
+            "stdout": "",
+            "total": 0
+          },
+          "truncated": false,
+          "variant": "ghc-ng-wasmgc",
+          "wall_seconds": null
+        },
+        {
+          "avg_cpu_pct": null,
+          "build": {
+            "command": [],
+            "exit_code": null,
+            "stderr": "",
+            "stdout": "",
+            "timed_out": false
+          },
+          "label": "ghc-ng (CLR .NET 10)",
+          "note": "No build telemetry recorded yet for this target.",
+          "peak_cpu_pct": null,
+          "peak_rss_mb": null,
+          "products": [],
+          "samples": [],
+          "short_label": "CLR .NET 10",
+          "status": "PENDING",
+          "tests": {
+            "command": [],
+            "exit_code": null,
+            "failed": 0,
+            "passed": 0,
+            "stderr": "",
+            "stdout": "",
+            "total": 0
+          },
+          "truncated": false,
+          "variant": "ghc-ng-clr",
+          "wall_seconds": null
         }
       ],
       "verdict": "PROBE_PASS",
       "version": "0.11.0"
     }
   ],
-  "generated_utc": "2026-11-30 05:01 UTC",
+  "generated_utc": "2026-11-30 05:29 UTC",
   "schema_version": 2,
   "source": {
     "file": "docs/reports/flagship-apps-status.json"
@@ -3187,10 +3727,10 @@
     "probe_total": 10,
     "products_verified": 12,
     "target_blocked": 0,
-    "target_cells_total": 72,
+    "target_cells_total": 90,
     "target_fail": 0,
     "target_pass": 0,
-    "target_pending": 18,
+    "target_pending": 36,
     "target_probed": 54
   },
   "variants": [
@@ -3273,6 +3813,26 @@
       "short_label": "Graal .jar",
       "source_tree": "stable-ghc-ng-9.14 (next generation)",
       "target_output": "JVM bytecode (.jar) on GraalVM"
+    },
+    {
+      "backend": "wasmgc",
+      "description": "ghc-ng (next generation) emitting WasmGC bytecode (.wasm) via MSTG 3.0 -> WasmGC (Wasmtime 47; cross-capable).",
+      "host_runtime": "native (aarch64-darwin)",
+      "key": "ghc-ng-wasmgc",
+      "label": "ghc-ng (WasmGC)",
+      "short_label": "WasmGC",
+      "source_tree": "stable-ghc-ng-9.14 (next generation)",
+      "target_output": "WasmGC bytecode (.wasm)"
+    },
+    {
+      "backend": "clr",
+      "description": "ghc-ng (next generation) emitting .NET 10 CLR IL assemblies via MSTG 3.0 -> CLR (cross-capable).",
+      "host_runtime": "native (aarch64-darwin)",
+      "key": "ghc-ng-clr",
+      "label": "ghc-ng (CLR .NET 10)",
+      "short_label": "CLR .NET 10",
+      "source_tree": "stable-ghc-ng-9.14 (next generation)",
+      "target_output": "CLR IL assembly (.dll / .NET 10)"
     }
   ]
 }
