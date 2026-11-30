@@ -262,7 +262,8 @@ def _query_process_census(
                 if failure is None:
                     failure = error
                 else:
-                    failure.add_note("census diagnostic callback failed: " + repr(error))
+                    if hasattr(failure, "add_note"):
+                        failure.add_note("census diagnostic callback failed: " + repr(error))
         if phase_callback is not None:
             try:
                 phase_callback(CensusPhaseDiagnostic(
@@ -279,10 +280,12 @@ def _query_process_census(
                 if failure is None:
                     failure = error
                 else:
-                    failure.add_note("census phase diagnostic callback failed: " + type(error).__name__)
+                    if hasattr(failure, "add_note"):
+                        failure.add_note("census phase diagnostic callback failed: " + type(error).__name__)
         if failure is not None:
             for detail in cleanup_errors:
-                failure.add_note("census cleanup failed: " + detail)
+                if hasattr(failure, "add_note"):
+                    failure.add_note("census cleanup failed: " + detail)
             raise failure
     return stdout
 
