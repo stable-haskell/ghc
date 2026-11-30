@@ -68,6 +68,8 @@ PRESETS = {
     "stock-stable-ghc-delta-rca": (
         "python3 scripts/run_upstream_runtests.py"
         " --target stock-stable-ghc --way normal --threads 4"
+        ' --hc "$(command -v ghc)"'
+        ' --ghc-src "${GHC_SRC:-$GHC_JVM_SRC}"'
     ),
     "stackage-matrix-shard-1-4": (
         "python3 scripts/run_stackage_matrix.py --shard 1/4 --all --jobs 4"
@@ -91,7 +93,7 @@ PRESETS = {
         "python3 scripts/run_flagship_real_builds.py --check",
     "stock-runtests-refresh": (
         "make rts-build-fast compiler-build-fast && "
-        "python3 scripts/run_stock_ghc_testsuite.py --run --write"
+        "python3 scripts/run_stock_ghc_testsuite.py --run --write --threads 4"
     ),
 }
 
@@ -1049,22 +1051,45 @@ def resolve_job_cmd(job: dict) -> str | None:
 
 def _wrap_bq_cmd(job_id: str, cmd: str, timeout_s: int,
                  remote_log: str) -> str:
-    """Remote shell: resolve timeout, append ``REMOTE_QUEUE_DONE`` trailer."""
+    """Remote shell: run inside Nix when present, append trailer.
+
+    Resolves ``timeout`` and appends the ``REMOTE_QUEUE_DONE`` trailer.
+    (See Note [Nix-wrapped remote execution (Lane 89)].) The inner
+    command runs inside ``nix develop --offline`` whenever the checkout
+    carries ``flake.nix`` and ``nix`` is on ``PATH`` — that shell
+    provides ``ghc``, ``javac``, ``java`` and ``python3`` from Nix so
+    presets never fail in seconds on a bare remote login shell.
+    Hosts without ``nix`` (e.g. unit-test shims) fall back to a bare
+    ``bash -lc``.
+    """
     inner = shlex.quote(cmd)
     # Note [Live Python log streaming (Lane 85)]: ``PYTHONUNBUFFERED=1``
     # so Python benchmark/test logs stream live without stdout buffering.
+    # Note [Nix-wrapped remote execution (Lane 89)]: ``$_WRAP`` stays an
+    # unquoted split (``nix develop --offline . -c bash -lc`` vs bare
+    # ``bash -lc``) while ``inner`` stays single-quoted, so preset
+    # ``$(...)``/``${...}`` substitutions expand only in the inner Nix
+    # shell, never in the outer login shell.
     return (
         f"export PYTHONUNBUFFERED=1; "
         f'for _d in /private/tmp/jvm-ghc-pixel "$HOME/jvm-ghc-builder" '
         f'"$HOME/Projects/zw3rk/jvm-ghc"; do '
         f'if [ -d "$_d/scripts" ]; then cd "$_d"; break; fi; done; '
+        f'export PATH="/nix/var/nix/profiles/default/bin:'
+        f'/opt/homebrew/bin:/usr/local/bin:$PATH"; '
         f"mkdir -p {shlex.quote(os.path.dirname(remote_log) or '.')}; "
         f"_TO=$(command -v timeout || ls /opt/homebrew/bin/timeout "
         f"/nix/store/*coreutils*/bin/timeout 2>/dev/null | head -n1); "
-        f'if [ -n "$_TO" ]; then "$_TO" {timeout_s}s bash -lc {inner}; '
-        f"else python3 -c \"import subprocess,sys\ntry:\n "
-        f"sys.exit(subprocess.call(['bash','-lc',sys.argv[1]],"
-        f"timeout=int(sys.argv[2])))\n"
+        f'if [ -f flake.nix ] && command -v nix >/dev/null 2>&1; then '
+        f'_WRAP="nix develop --offline . -c bash -lc"; '
+        f'else _WRAP="bash -lc"; fi; '
+        f'if [ -n "$_TO" ]; then "$_TO" {timeout_s}s $_WRAP {inner}; '
+        f"else python3 -c \"import os,shutil,subprocess,sys\n"
+        f"base=['bash','-lc',sys.argv[1]]\n"
+        f"if os.path.isfile('flake.nix') and shutil.which('nix'):\n "
+        f"base=['nix','develop','--offline','.',"
+        f"'-c','bash','-lc',sys.argv[1]]\ntry:\n "
+        f"sys.exit(subprocess.call(base,timeout=int(sys.argv[2])))\n"
         f'except subprocess.TimeoutExpired:\n sys.exit(124)" '
         f"{inner} {timeout_s}; fi; "
         f"rc=$?; echo REMOTE_QUEUE_DONE id={shlex.quote(job_id)} "

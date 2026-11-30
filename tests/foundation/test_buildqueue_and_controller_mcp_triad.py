@@ -629,5 +629,46 @@ class PresetCliValidityTest(unittest.TestCase):
             self.assertEqual(flagship_mod.main([]), 2)
 
 
+class WrapBqCmdNixRegressionTest(unittest.TestCase):
+    """Lane 89: remote presets run inside ``nix develop --offline``.
+
+    Regression (was rc=1/2 in 4-17s): presets ran on a bare remote
+    login shell without Nix ``ghc``/``javac``/``java``/``python3`` and
+    without ``--hc``/``--ghc-src``. The wrapper must auto-``cd`` into
+    the checkout, extend ``PATH`` with the Nix profile, prefer
+    ``nix develop --offline`` (falling back to bare ``bash -lc`` when
+    ``nix`` is absent), and keep ``PYTHONUNBUFFERED=1`` plus the
+    ``REMOTE_QUEUE_DONE`` trailer.
+    """
+
+    def test_wrap_prefers_nix_develop_offline(self):
+        wrapped = buildqueue._wrap_bq_cmd(
+            "bq-001", "python3 scripts/run_nofib.py --speed fast",
+            3600, "/tmp/jvm-ghc-events/builders/bq-001.log")
+        self.assertIn("nix develop --offline", wrapped)
+        self.assertIn("bash -lc", wrapped)  # bare fallback stays present
+
+    def test_wrap_keeps_auto_cd_path_streaming_and_trailer(self):
+        wrapped = buildqueue._wrap_bq_cmd(
+            "bq-004", "make rts-build-fast", 60,
+            "/tmp/jvm-ghc-events/builders/bq-004.log")
+        self.assertIn("/private/tmp/jvm-ghc-pixel", wrapped)
+        self.assertIn("/nix/var/nix/profiles/default/bin", wrapped)
+        self.assertIn("export PYTHONUNBUFFERED=1;", wrapped)
+        self.assertIn("REMOTE_QUEUE_DONE", wrapped)
+        self.assertIn("id=bq-004", wrapped)
+
+    def test_wrapped_stock_preset_parses_with_real_parser(self):
+        import run_upstream_runtests as runtests_mod
+        for _script, args in _preset_python_argv(
+                buildqueue.PRESETS["stock-stable-ghc-delta-rca"]):
+            parsed = runtests_mod.parse_args(args)
+            self.assertEqual(parsed.target, "stock-stable-ghc")
+            self.assertEqual(parsed.way, "normal")
+            self.assertEqual(parsed.threads, 4)
+            self.assertTrue(parsed.hc)  # no longer bare: never rc=1
+            self.assertTrue(parsed.ghc_src)
+
+
 if __name__ == "__main__":
     unittest.main()
