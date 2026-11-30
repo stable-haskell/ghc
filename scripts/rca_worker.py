@@ -259,6 +259,9 @@ def build_prompt(job_id: str, log_tail: str, heuristic: dict | None,
         '- "likely_files": list of repo-relative suspect paths (may be [])\n'
         '- "suggested_fix": 1-2 sentence concrete fix spec\n'
         '- "prevention": how to prevent recurrence (1 sentence)\n'
+        '- "confidence": one of high, medium, low\n'
+        '- "needs_senior_rca": true if subtle JMM/concurrency/STM/miscompilation '
+        'or uncertain root cause, else false\n'
     )
 
 
@@ -359,6 +362,10 @@ def _write_muse_rca(job_id: str, agent: dict | None,
         likely = agent.get("likely_files")
         if not isinstance(likely, list):
             likely = []
+        conf = str(agent.get("confidence") or "medium").strip().lower()
+        if conf not in ("high", "medium", "low"):
+            conf = "medium"
+        needs_senior = bool(agent.get("needs_senior_rca", False))
         base.update({
             "source": "muse-rca",
             "category": str(agent.get("category") or base.get(
@@ -368,6 +375,8 @@ def _write_muse_rca(job_id: str, agent: dict | None,
             "suggested_fix": str(agent.get("suggested_fix") or "")[:1000],
             "prevention": str(agent.get("prevention") or base.get(
                 "prevention") or "")[:500],
+            "confidence": conf,
+            "needs_senior_rca": needs_senior,
         })
         summary = str(agent.get("summary") or base.get("summary") or "")
         if summary:
@@ -418,6 +427,62 @@ def _append_fix_spec(job_id: str, merged: dict,
         pass
 
 
+_SENIOR_RCA_KEYWORDS = (
+    "jmm", "data race", "deadlock", "miscompil", "heisenbug",
+    "segfault", "sigsegv", "sigbus", "memory corruption",
+)
+
+
+def should_escalate_to_neon(
+    merged: dict,
+    label: str = "",
+    recent_fixes: list[dict] | None = None,
+) -> tuple[bool, str]:
+    """Decide whether a Muse Tier-1 RCA should escalate to Neon Tier-1."""
+    if not isinstance(merged, dict):
+        return False, ""
+    if merged.get("needs_senior_rca") is True:
+        return True, "muse flagged needs_senior_rca"
+    if str(merged.get("confidence") or "").lower() == "low":
+        return True, "low confidence muse RCA"
+    if str(merged.get("category") or "").lower() == "unknown":
+        return True, "unknown failure category"
+    blob = (
+        str(merged.get("agent_summary") or "") + " "
+        + str(merged.get("summary") or "")
+    ).lower()
+    for kw in _SENIOR_RCA_KEYWORDS:
+        if kw in blob:
+            return True, f"complex failure signature ({kw})"
+    norm_lbl = str(label or "").strip().lower()
+    if norm_lbl and recent_fixes:
+        hits = sum(
+            1 for f in recent_fixes
+            if isinstance(f, dict)
+            and str(f.get("label") or "").strip().lower() == norm_lbl
+        )
+        if hits >= 2:
+            return True, f"recurring failure ({hits}x on {label})"
+    return False, ""
+
+
+def _escalate_to_neon(job_id: str, reason: str, merged: dict,
+                      found: dict | None) -> bool:
+    """Deliver a concise escalation notice to jvm-ghc-neon-supervisor."""
+    if os.environ.get("JVM_GHC_NO_NEON_ESCALATE") == "1":
+        return False
+    try:
+        cs = _import("cockpit_server")
+        host = str((found or {}).get("host") or "n/a")
+        lbl = str((found or {}).get("label") or job_id)
+        summ = str(merged.get("agent_summary") or merged.get("summary") or "")[:240]
+        msg = (f"[SENIOR RCA ESCALATION | {job_id} | {lbl} | {host}] "
+               f"reason={reason} :: {summ}")
+        return bool(cs.send_feedback_to_tmux(msg, "jvm-ghc-neon-supervisor"))
+    except Exception:
+        return False
+
+
 def run_diagnosis(job_id: str, repo_dir: Path) -> dict:
     """Synchronous diagnose path (used by ``_run`` + unit tests)."""
     jid = str(job_id or "")
@@ -457,6 +522,17 @@ def run_diagnosis(job_id: str, repo_dir: Path) -> dict:
                              found)
     if isinstance(agent, dict) and agent:
         _append_fix_spec(jid, merged, found)
+        lbl = str((found or {}).get("label") or jid)
+        esc, reason = should_escalate_to_neon(
+            merged, label=lbl, recent_fixes=list_fixes(limit=50))
+        if esc:
+            merged["escalated_to_neon"] = True
+            merged["escalation_reason"] = reason
+            _escalate_to_neon(jid, reason, merged, found)
+            try:
+                _import("job_rca").save_rca(jid, dict(merged, epoch=time.time()))
+            except Exception:
+                pass
     return {"ok": True, "job_id": jid,
             "agent_parsed": bool(agent), "rca": merged}
 
