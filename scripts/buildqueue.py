@@ -1208,8 +1208,9 @@ def _launch_bq_job(job: dict, host: str, remote_log: str,
         subprocess.Popen(
             [sys.executable, os.path.join(repo_dir, "scripts",
                                           "buildqueue.py"),
-             "--queue-file", queue_path, "--runtime-file", runtime_path,
-             "_supervise", "--id", str(job.get("id")),
+             "_supervise", "--queue-file", queue_path,
+             "--runtime-file", runtime_path,
+             "--id", str(job.get("id")),
              "--host", host, "--remote-log", remote_log,
              "--timeout", str(timeout_s)],
             cwd=repo_dir, stdout=subprocess.DEVNULL,
@@ -1370,7 +1371,7 @@ def supervise_job(job_id: str, host: str, remote_log: str,
         rc = _parse_done_rc(tail, job_id)
         if rc is not None:
             break
-        time.sleep(60)
+        time.sleep(15)
     if rc is None:
         rc = 124  # supervisor deadline exceeded: fail closed as timeout
     # Note [Full compressed log archival] (Lane 84): full zstd/gzip

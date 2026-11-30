@@ -1,6 +1,6 @@
 # GHC-JVM Project Dashboard
 
-HEAD `002a15ddb` - master - Generated 2026-11-30 03:31 UTC.
+HEAD `fbfd1c1c4` - master - Generated 2026-11-30 04:37 UTC.
 
 Sibling views: `perf-dashboard.html`, `estimation-dashboard.html`, `testsuite-pixel-normal.html`, `PERF-DASHBOARD.md`, `FLAG-SPRAWL-AUDIT.md`.
 
@@ -10,11 +10,11 @@ Sibling views: `perf-dashboard.html`, `estimation-dashboard.html`, `testsuite-pi
 - Upstream testsuite: 5,729/7,776 stock-passing (73.7%) on normal (-O0)
 - Ecosystem readiness: 0/71 pkgs PASS, 0/9 apps PASS (flagship 10/10 probes pass; stackage 408 cells PENDING)
 - TODO: 147 / 186 (79.0% [x]); flags: 126 permanent, 260 slated for retirement
-- Fleet: 140 commits / 24h; 26 worktrees tracked
+- Fleet: 139 commits / 24h; 26 worktrees tracked
 
 ## Commit Velocity (Hourly)
 
-Last 24h: 140 commits; 7d: 1107; 14d: 1463; 28d: 2037; 56d: 5557; Since 2026-08-20: 8,092 commits; peak 203/hr at 2026-09-21T20.
+Last 24h: 139 commits; 7d: 1114; 14d: 1470; 28d: 2044; 56d: 5564; Since 2026-08-20: 8,099 commits; peak 203/hr at 2026-09-21T20.
 
 
 ## Tracks (Engine % | Prod ghc and Corpus %)
@@ -115,6 +115,13 @@ Capacity and priority: P0 unblockers: 0 slices (0 IN_FLIGHT, 0 READY_PARALLEL); 
 
 ## Recent master Landings
 
+- `fbfd1c1c4` 2026-11-30 13:12 [GEN] staged-pap-complete: general known-arity staged-PAP completion + triad
+- `592a98aeb` 2026-11-30 13:12 [PIXEL] testsuite-pixel batch82: adapter cluster 4 (warning/cpp/diagnostic spellings)
+- `b2dbb9770` 2026-11-30 12:53 [PERF] Canonical INV-TEST-004 multibackend NoFib runner for LLVM BC, WasmGC, and CLR (.NET 10)
+- `ec6ebb10b` 2026-11-30 12:37 [PIXEL] testsuite-pixel batch82: adapter cluster 3 (diagnostic/print/lint/interface spellings)
+- `79e097b48` 2026-11-30 12:35 [GEN] fix(compiler,test): pin pre-verify refusal layer for two WorkerBridge negatives
+- `121dc0512` 2026-11-30 12:37 [GEN] fix(compiler): attach dangling emitSharedAbortCell javadoc before pureRecCall (-Werror)
+- `53f3b3d2d` 2026-11-30 12:32 [GEN] ops: auto-cd into builder repo in buildqueue remote wrapper and surface darwin-1 load-throttle reason in Remote Hosts
 - `002a15ddb` 2026-11-30 12:25 [GEN] flagship-real-builds: real temurin-jar JVM pipeline + --app filter/discovery + triad
 - `eb1ac833e` 2026-11-30 12:27 [GEN] ops: add persistent named tmux pane roles (@jvm_ghc_role) and replace hardcoded %2/%37 defaults
 - `a9cf4e50c` 2026-11-30 12:09 [RTS] Tier-5 layer-2: sat-cdcl, mini-sql, hindley-milner, lz77 families plus lexical-thunk owner generalization
@@ -144,13 +151,6 @@ Capacity and priority: P0 unblockers: 0 slices (0 IN_FLIGHT, 0 READY_PARALLEL); 
 - `60697291f` 2026-11-30 11:09 [GEN] pureth: fail-closed purity gate and deterministic splice-cache hardening
 - `73dac0d15` 2026-11-30 11:15 [GEN] dashboard: fix unclosed .quota-win div nesting, show real quota error/timeout reason, bump CodexBarCLI timeout to 25s
 - `46ed6eed0` 2026-11-30 11:07 [GEN] ghcd: bound Content-Length framing and close parseDecimal overflow
-- `3c6339337` 2026-11-30 10:41 [PERF] fix(rts,wave6): genuine deep indirection chains; flooring small-direct lane
-- `57bf293a6` 2026-11-30 11:08 [PERF] perf-dashboard: weight marker & segment opacity by coverage N/M + re-render Lane 82/84 project dashboard
-- `59af34eb7` 2026-11-30 11:03 [GEN] cockpit-live: Lane 84 archive full remote job logs (zstd/gzip, 7d TTL) + Show Full Log toggle
-- `d808c800a` 2026-11-30 11:02 [GEN] cockpit-live: Lane 82 add Live Agent Quotas strip via CodexBarCLI (PII-free)
-- `3deffc8f8` 2026-11-30 10:48 [PIXEL] testsuite-pixel batch82: adapter mega-cluster (O/backpack/module/unit/verbosity/codegen)
-- `3a72b19f2` 2026-11-30 10:55 [PERF] Batch 82 Slot 11E: fix three failing RTS verification checks (OptGc unwind, PostToOwner tail, Wave16 scalar attach) + triads
-- `89d7cf7c1` 2026-11-30 10:53 [PERF] perf-dashboard: Lane 83 carry forward latest canonical multibackend wave and mark partial N<M coverage
 
 ## Dependency Graph
 
@@ -225,13 +225,13 @@ flowchart LR
 
 ## Estimated Timeline (Gantt)
 
-Est. makespan: 3.4h (done ~2026-11-30 06:52 UTC); total work: 9.3h; effective parallelism: 2.8x; model: 6 Local L/M, 1 Build Lock, 2 Remote -j8.
+Est. makespan: 3.4h (done ~2026-11-30 07:58 UTC); total work: 9.3h; effective parallelism: 2.8x; model: 6 Local L/M, 1 Build Lock, 2 Remote -j8.
 
 Estimate calibration: 0.70x median actual/est over 217 samples (MAE 21.2m); calibrated ETA ~2.3h.
 
 - toolchain-liblink-alpha1/alpha1-stable-ghc-ng-cutover: +0h00m -> +0h37m on BuildLock-1 [P1 H 37m (raw 60m · H 0.62x)]
-- mstg-multibackend/mb-dotnet: -0h22m -> +0h05m on Local-1 [P1 M 20m (raw 30m · M 0.67x)]
-- testsuite-pixel/pixel-triage: -0h13m -> +0h07m on Local-2 [P1 M 20m (raw 30m · M 0.67x)]
+- mstg-multibackend/mb-dotnet: -1h28m -> +0h05m on Local-1 [P1 M 20m (raw 30m · M 0.67x)]
+- testsuite-pixel/pixel-triage: +0h00m -> +0h20m on Local-2 [P1 M 20m (raw 30m · M 0.67x)]
 - closed-loop-remediation/rem-p2-perf-sub2x: +0h00m -> +0h27m on Local-3 [P2 M 27m (raw 40m · M 0.67x)]
 - closed-loop-remediation/rem-p3-pixel-clusters: +0h00m -> +0h23m on Local-4 [P2 M 23m (raw 35m · M 0.67x)]
 - flagship-apps/flagship:alex: +0h00m -> +0h30m on Local-5 [P1 M 30m (raw 45m · M 0.67x)]
@@ -248,6 +248,13 @@ Estimate calibration: 0.70x median actual/est over 217 samples (MAE 21.2m); cali
 
 ## Recent master Landings
 
+- `fbfd1c1c4` 2026-11-30 13:12 [GEN] staged-pap-complete: general known-arity staged-PAP completion + triad
+- `592a98aeb` 2026-11-30 13:12 [PIXEL] testsuite-pixel batch82: adapter cluster 4 (warning/cpp/diagnostic spellings)
+- `b2dbb9770` 2026-11-30 12:53 [PERF] Canonical INV-TEST-004 multibackend NoFib runner for LLVM BC, WasmGC, and CLR (.NET 10)
+- `ec6ebb10b` 2026-11-30 12:37 [PIXEL] testsuite-pixel batch82: adapter cluster 3 (diagnostic/print/lint/interface spellings)
+- `79e097b48` 2026-11-30 12:35 [GEN] fix(compiler,test): pin pre-verify refusal layer for two WorkerBridge negatives
+- `121dc0512` 2026-11-30 12:37 [GEN] fix(compiler): attach dangling emitSharedAbortCell javadoc before pureRecCall (-Werror)
+- `53f3b3d2d` 2026-11-30 12:32 [GEN] ops: auto-cd into builder repo in buildqueue remote wrapper and surface darwin-1 load-throttle reason in Remote Hosts
 - `002a15ddb` 2026-11-30 12:25 [GEN] flagship-real-builds: real temurin-jar JVM pipeline + --app filter/discovery + triad
 - `eb1ac833e` 2026-11-30 12:27 [GEN] ops: add persistent named tmux pane roles (@jvm_ghc_role) and replace hardcoded %2/%37 defaults
 - `a9cf4e50c` 2026-11-30 12:09 [RTS] Tier-5 layer-2: sat-cdcl, mini-sql, hindley-milner, lz77 families plus lexical-thunk owner generalization
@@ -277,23 +284,17 @@ Estimate calibration: 0.70x median actual/est over 217 samples (MAE 21.2m); cali
 - `60697291f` 2026-11-30 11:09 [GEN] pureth: fail-closed purity gate and deterministic splice-cache hardening
 - `73dac0d15` 2026-11-30 11:15 [GEN] dashboard: fix unclosed .quota-win div nesting, show real quota error/timeout reason, bump CodexBarCLI timeout to 25s
 - `46ed6eed0` 2026-11-30 11:07 [GEN] ghcd: bound Content-Length framing and close parseDecimal overflow
-- `3c6339337` 2026-11-30 10:41 [PERF] fix(rts,wave6): genuine deep indirection chains; flooring small-direct lane
-- `57bf293a6` 2026-11-30 11:08 [PERF] perf-dashboard: weight marker & segment opacity by coverage N/M + re-render Lane 82/84 project dashboard
-- `59af34eb7` 2026-11-30 11:03 [GEN] cockpit-live: Lane 84 archive full remote job logs (zstd/gzip, 7d TTL) + Show Full Log toggle
-- `d808c800a` 2026-11-30 11:02 [GEN] cockpit-live: Lane 82 add Live Agent Quotas strip via CodexBarCLI (PII-free)
-- `3deffc8f8` 2026-11-30 10:48 [PIXEL] testsuite-pixel batch82: adapter mega-cluster (O/backpack/module/unit/verbosity/codegen)
-- `3a72b19f2` 2026-11-30 10:55 [PERF] Batch 82 Slot 11E: fix three failing RTS verification checks (OptGc unwind, PostToOwner tail, Wave16 scalar attach) + triads
-- `89d7cf7c1` 2026-11-30 10:53 [PERF] perf-dashboard: Lane 83 carry forward latest canonical multibackend wave and mark partial N<M coverage
 
 ## Remote Hosts
 
 - aarch64-darwin-1.lan: idle - reachable, queue idle
-- aarch64-darwin-3.lan: idle - reachable, queue idle
-- aarch64-darwin-4.lan: active - scripts/run_native_vs_jvm_bench.py --tier 1,2 --mode cold --opt O1 --jvm both --compiler all --native-ghc /nix/store/yvg
+- aarch64-darwin-3.lan: active - -B -u /nix/store/7kh082xaxd67nih90lmwzgi9xn9bikg0-ghc-9.14.1-raw-src/testsuite/driver/runtests.py --config-file /nix/sto
+- aarch64-darwin-4.lan: active - scripts/run_native_vs_jvm_bench.py --tier all --mode warm --opt O1 --jvm both --compiler all --native-ghc /nix/store/yvg
 - aarch64-darwin-5.lan: idle - reachable, queue idle
 
 ## Remote Build Queue
 
-Running 1, queued 0, done 7, failed 13, cancelled 0.
-- job-0063: [P0] d4-w90h-suite35-cold-tier12-post-w34z on aarch64-darwin-4.lan: running
+Running 2, queued 0, done 12, failed 8, cancelled 0.
+- job-0077: [P0] d4-w90j-suite-tier4-cold-and-warm-all on aarch64-darwin-4.lan: running
+- job-0082: [P1] d3-w90i-stock-ghci-opt-j8 on aarch64-darwin-3.lan: running
 

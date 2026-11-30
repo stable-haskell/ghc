@@ -1203,12 +1203,8 @@ def _queue_log_response_inner(job_id: str, repo: Path,
                   "source": "none"})
 
 
-def live_payload(state: CockpitState) -> dict:
-    head = _git_head()
-    with state.lock:
-        remotes = [dict(r) for r in state.remotes]
-        refreshing = state.refreshing
-    queue = queue_snapshot(state)
+def _reconcile_remotes(remotes: list[dict], queue: dict) -> list[dict]:
+    """Reconcile live-probed remotes with active queue jobs & darwin-1 load."""
     running_by_host = {
         str(j.get("host") or ""): j
         for j in (queue.get("running") or [])
@@ -1218,7 +1214,9 @@ def live_payload(state: CockpitState) -> dict:
         local_load1 = float(os.getloadavg()[0])
     except OSError:
         local_load1 = 0.0
-    for r in remotes:
+    out: list[dict] = []
+    for raw in remotes:
+        r = dict(raw)
         host = str(r.get("host") or "")
         if host in running_by_host and r.get("state") == "idle":
             job = running_by_host[host]
@@ -1227,8 +1225,19 @@ def live_payload(state: CockpitState) -> dict:
                               or r.get("detail") or "running")
         elif (host == "aarch64-darwin-1.lan" and r.get("state") == "idle"
               and local_load1 >= 6.0):
-            r["detail"] = (f"paused: load {local_load1:.1f} >= 6.0 "
-                           "(dispatch throttled)")
+            r["state"] = "paused"
+            r["detail"] = f"load {local_load1:.1f} >= 6.0 (dispatch throttled)"
+        out.append(r)
+    return out
+
+
+def live_payload(state: CockpitState) -> dict:
+    head = _git_head()
+    with state.lock:
+        raw_remotes = [dict(r) for r in state.remotes]
+        refreshing = state.refreshing
+    queue = queue_snapshot(state)
+    remotes = _reconcile_remotes(raw_remotes, queue)
     return {
         "head": head["sha"],
         "subject": head["subject"],
@@ -1868,15 +1877,19 @@ class CockpitHandler(BaseHTTPRequestHandler):
                 if gen != last_gen:
                     last_gen = gen
                     head = _git_head()
-                    self._sse({"reload": True, "head": head["sha"]})
+                    self._sse({"reload": True, "head": head["sha"],
+                               "dashboard_mtimes": _dashboard_mtimes(
+                                   self.state.repo)})
                     next_heartbeat = now + 5.0
                 elif now >= next_heartbeat:
                     head = _git_head()
                     with self.state.lock:
-                        remotes = [dict(r) for r in self.state.remotes]
+                        raw_remotes = [dict(r) for r in self.state.remotes]
+                    q_snap = queue_snapshot(self.state)
+                    remotes = _reconcile_remotes(raw_remotes, q_snap)
                     self._sse({"type": "live", "head": head["sha"],
                                "epoch": head["epoch"], "remotes": remotes,
-                               "queue": queue_snapshot(self.state),
+                               "queue": q_snap,
                                "quotas": quota_snapshot(self.state)})
                     next_heartbeat = now + 5.0
                 else:

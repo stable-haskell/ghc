@@ -330,9 +330,26 @@ body.annotate-mode, body.annotate-mode * { cursor: crosshair !important; }
   gap: 6px; }
 #agent-quotas-panel .quota-chips { display: flex; align-items: center;
   gap: 6px; flex-wrap: wrap; justify-content: flex-end; min-width: 0; }
-.quota-chip { display: inline-flex; align-items: center; gap: 6px;
+.quota-chip { position: relative; display: inline-flex; align-items: center; gap: 6px;
   border: 1px solid var(--border-hairline); border-radius: 999px;
-  padding: 3px 10px; background: var(--bg-subtle); font-size: 12px;
+  padding: 3px 10px; background: var(--bg-subtle); font-size: 12px; }
+.quota-pop { display: none; position: absolute; top: calc(100% + 6px); right: 0;
+  z-index: 10005; min-width: 240px; max-width: 320px; padding: 10px 12px;
+  border-radius: 10px; background: var(--bg-surface);
+  border: 1px solid var(--border-strong);
+  box-shadow: 0 12px 28px rgba(0,0,0,0.28); white-space: normal;
+  text-align: left; color: var(--text-primary); line-height: 1.4; }
+.quota-chip:hover .quota-pop,
+.quota-chip:focus-within .quota-pop { display: block; }
+.quota-pop-head { display: flex; justify-content: space-between; align-items: center;
+  gap: 8px; font-weight: 700; font-size: 12.5px; margin-bottom: 6px;
+  padding-bottom: 5px; border-bottom: 1px solid var(--border-hairline); }
+.quota-pop-row { display: flex; justify-content: space-between; gap: 10px;
+  font-size: 11.5px; margin-top: 4px; color: var(--text-secondary); }
+.quota-pop-row b { color: var(--text-primary); font-variant-numeric: tabular-nums; }
+.quota-pop-sub { font-size: 11px; color: var(--text-muted); margin-top: 3px; }
+.quota-pop-warn { font-size: 11px; color: var(--accent-active); margin-top: 6px;
+  padding-top: 5px; border-top: 1px dashed var(--border-hairline); }
   color: var(--text-secondary); white-space: nowrap; max-width: 100%; }
 .quota-chip .quota-name { font-weight: 700; color: var(--text-primary); }
 .quota-chip .quota-left { font-weight: 700; color: var(--text-primary);
@@ -691,12 +708,14 @@ def live_client_js() -> str:
         'function statePill(st){var p="slate",d="s";'
         'if(st==="active"){p="green";d="g"}'
         'else if(st==="idle"){p="slate";d="s"}'
+        'else if(st==="paused"){p="amber";d="a"}'
         'else if(st==="offline"){p="amber";d="r"}'
         'return{p:p,d:d}}'
         'function shortRemoteDetail(raw){var s=String(raw||"").replace(/\\s+/g," ").trim();'
         'if(!s)return"";var l=s.toLowerCase();'
         'if(l.indexOf("reachable")===0||l.indexOf("idle")===0||l.indexOf("offline")===0||'
-        'l.indexOf("unreachable")===0||l.indexOf("cached")===0||l.indexOf("paused:")===0)return s;'
+        'l.indexOf("unreachable")===0||l.indexOf("cached")===0||l.indexOf("paused:")===0||'
+        'l.indexOf("load ")===0)return s;'
         'function opt(f){var m=s.match(new RegExp(f.replace(/[.*+?^${}()|[\\]\\\\]/g,"\\\\$&")+'
         '"(?:=|\\\\s+)([^\\\\s]+)"));return m?m[1]:""}'
         'if(s.indexOf("runtests.py")!==-1){var o=opt("--only")||opt("--way");'
@@ -728,6 +747,7 @@ def live_client_js() -> str:
         'var pill=el.querySelector?el.querySelector(".remote-state-pill"):null;'
         'if(pill){var sp=statePill(String(h.state||""));'
         'pill.className="remote-state-pill pill "+sp.p;'
+        'pill.title=String(h.detail||"");'
         'pill.innerHTML=\'<span class="dot \'+sp.d+\'"></span>\'+esc(h.state)}'
         'var det=el.querySelector?el.querySelector(".remote-detail"):null;'
         'if(det){var raw=String(h.detail||"");det.title=raw;'
@@ -913,36 +933,45 @@ def live_client_js() -> str:
         'used=Number(fw.used_pct)||0;'
         'var fl=Number(fw.remaining_pct);'
         'left=isFinite(fl)?Math.round(fl):Math.round(Math.max(0,100-used))}'
-        'var tip=[String(p.label||p.provider||"?")];'
+        'var pop=\'<div class="quota-pop"><div class="quota-pop-head"><span>\'+'
+        'esc(p.label||p.provider||"?")+"</span>";'
+        'var pstat=(wk&&wk.pace_status)?wk.pace_status:(p.status||"ok");'
+        'var pcls2=pstat==="green"?"green":pstat==="amber"?"amber":'
+        'pstat==="red"?"red":"slate";'
+        'var plbl=pstat==="green"?"on pace":pstat==="amber"?"slightly over":'
+        'pstat==="red"?"over budget":pstat;'
+        'pop+=\'<span class="pill \'+pcls2+\'">\'+esc(plbl)+"</span></div>";'
         'for(var k=0;k<wins.length;k++){var wn=wins[k]||{};'
         'var wl=Number(wn.remaining_pct);'
-        'var wline=String(wn.name||"Window")+": "'
-        '+(isFinite(wl)?Math.round(wl)+"% left":"n/a");'
-        'if(wn.resets_at)wline+=" (resets "+wn.resets_at+")";'
-        'else if(wn.reset_desc)wline+=" ("+wn.reset_desc+")";'
-        'tip.push(wline)}'
-        'if(wk&&wk.expected_used_pct!=null)'
-        '{tip.push("Weekly pace: expected "+wk.expected_used_pct+"%, used "'
-        '+wk.used_pct+"% (burn "+(wk.burn_delta!=null?wk.burn_delta:"?")'
-        '+", "+(wk.pace_status||"unknown")+")")}'
-        'else if(p.pace)tip.push("Pace: "+p.pace);'
-        'if(p.stale)tip.push("STALE: "+(p.stale_reason||"probe failed")'
-        '+(p.cached_at?" (cached "+p.cached_at+")":""));'
-        'else if(p.status==="error"||p.status==="unavailable")'
-        'tip.push("Error: "+(p.error||p.status));'
+        'var pctTxt=isFinite(wl)?Math.round(wl)+"% left":"n/a";'
+        'pop+=\'<div class="quota-pop-row"><span>\'+esc(wn.name||"Window")+'
+        '"</span><b>"+esc(pctTxt)+"</b></div>";'
+        'var rtxt=wn.reset_desc||wn.resets_at||"";'
+        'if(rtxt)pop+=\'<div class="quota-pop-sub">resets \'+esc(rtxt)+"</div>"}'
+        'if(wk&&wk.expected_used_pct!=null){'
+        'var dlt=(wk.burn_delta!=null?(wk.burn_delta>0?"+":"")+wk.burn_delta+"%":"?");'
+        'pop+=\'<div class="quota-pop-sub">Weekly pace: expected \'+'
+        'esc(wk.expected_used_pct)+"% \\u00b7 used "+esc(wk.used_pct)+'
+        '"% ("+esc(dlt)+")</div>"}'
+        'else if(p.pace){pop+=\'<div class="quota-pop-sub">\'+esc(p.pace)+"</div>"}'
+        'if(p.stale){pop+=\'<div class="quota-pop-warn">Cached \'+'
+        'esc(quotaAgo(p.cached_at)||"stale")+" \\u00b7 "+'
+        'esc(p.stale_reason||"probe failed")+"</div>"}'
+        'else if(p.status==="error"||p.status==="unavailable"){'
+        'pop+=\'<div class="quota-pop-warn">\'+esc(p.error||p.status)+"</div>"}'
+        'pop+="</div>";'
         'var cls=quotaPaceCls(p);'
         'var stag="";'
         'if(p.stale){var ago=quotaAgo(p.cached_at);'
         'stag=\' <span class="quota-stale\\">\\u00b7 \'+'
         'esc(ago||"stale")+"</span>"}'
-        'h+=\'<span class="quota-chip \'+cls+\'" data-quota-provider="\'+prov+\'" '
-        'title="\'+esc(tip.join(" \\u00b7 "))+\'">\';'
+        'h+=\'<span class="quota-chip \'+cls+\'" tabindex="0" data-quota-provider="\'+prov+\'">\';'
         'h+=\'<span class="quota-dot" aria-hidden="true"></span>\';'
         'h+=\'<span class="quota-name">\'+short+"</span>";'
         'h+=\'<span class="quota-minibar"><i style="width:\''
         '+Math.max(0,Math.min(100,used))+"%\\"></i></span>";'
         'h+=\'<span class="quota-left">\'+(left==null?"n/a":left+"% left")'
-        '+"</span>"+stag+"</span>"}'
+        '+"</span>"+stag+pop+"</span>"}'
         'grid.innerHTML=h}catch(e){}}'
         'function patchLive(m){if(!m)return;'
         'if(m.remotes)patchRemotes(m.remotes);'
