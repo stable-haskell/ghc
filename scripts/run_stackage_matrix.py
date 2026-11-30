@@ -209,6 +209,36 @@ VARIANT_TOOLCHAIN: dict[str, str | None] = {
 #: Variants whose probe build emits JVM bytecode run under ``java -jar``.
 JAR_VARIANTS = frozenset({"temurin-jar", "graal-jar"})
 
+#: Native codegen backend exercised by each toolchain-mapped variant.
+#: ``llvm`` variants must compile the probe with ``-fllvm`` so a passing
+#: cell genuinely measures the LLVM path (``opt``/``llc``) instead of
+#: silently re-measuring NCG (``INV-TEST-002``). Every key of
+#: ``VARIANT_TOOLCHAIN`` must appear here; the module assert below fails
+#: fast when a newly mapped variant forgets its backend.
+VARIANT_BACKEND: dict[str, str] = {
+    "stock": "ncg",
+    "stock-stable-ghc": "ncg",
+    "ghc-ng-ncg": "ncg",
+    "ghc-ng-llvm": "llvm",
+    "temurin-jar": "jar",
+    "temurin-ncg": "ncg",
+    "temurin-llvm": "llvm",
+    "graal-jar": "jar",
+}
+
+assert set(VARIANT_BACKEND) == set(VARIANT_TOOLCHAIN), (
+    "VARIANT_BACKEND must cover every VARIANT_TOOLCHAIN key: "
+    f"{set(VARIANT_TOOLCHAIN) ^ set(VARIANT_BACKEND)}"
+)
+
+#: LLVM codegen helpers ``ghc -fllvm`` shells out to at probe-build time.
+LLVM_TOOLS: tuple[str, ...] = ("opt", "llc")
+
+
+def missing_llvm_tools() -> list[str]:
+    """Names of absent ``ghc -fllvm`` helpers (pure PATH probe, no execution)."""
+    return [tool for tool in LLVM_TOOLS if shutil.which(tool) is None]
+
 CELL_STATUSES = ("PASS", "FAIL", "BLOCKED", "MISSING_SDIST", "PENDING")
 
 
@@ -445,13 +475,19 @@ def probe_kernel_source(name: str, version: str) -> tuple[str, str]:
 def default_build_argv(
     variant_key: str, prog: str, workdir: Path, is_jar: bool
 ) -> tuple[list[str], list[str]]:
-    """Default probe build/test commands for one variant toolchain."""
+    """Default probe build/test commands for one variant toolchain.
+
+    ``llvm``-backend variants compile with ``-fllvm`` so an executed cell
+    genuinely exercises the LLVM path; every other native variant keeps
+    the plain NCG ``-O1`` probe.
+    """
     main_hs = str(workdir / "probe" / "Main.hs")
     if is_jar:
         jar = str(workdir / "probe.jar")
         return ([prog, "-o", jar, main_hs], ["java", "-jar", jar])
     exe = str(workdir / "probe-bin")
-    return ([prog, "-O1", "-o", exe, main_hs], [exe])
+    extra = ["-fllvm"] if VARIANT_BACKEND.get(variant_key) == "llvm" else []
+    return ([prog, "-O1", *extra, "-o", exe, main_hs], [exe])
 
 
 def compile_telemetry_summary(cell: dict) -> dict:
@@ -739,6 +775,31 @@ def run_cell(
                 "stderr": f"{prog}: command not found",
             }
             return _stamp_cell_lane92(cell)
+        if not injected and VARIANT_BACKEND.get(variant_key) == "llvm":
+            # Note [Missing-LLVM-tools PENDING]: ``ghc -fllvm`` shells
+            # out to ``opt``/``llc`` at build time. When the driver is
+            # present but its backend helpers are absent from ``PATH``,
+            # the declared LLVM path can never execute here, so the cell
+            # stays honestly ``PENDING`` (never a bogus NCG-measured
+            # ``FAIL`` against the LLVM column) with empty samples.
+            missing = missing_llvm_tools()
+            if missing:
+                cell["status"] = "PENDING"
+                cell["note"] = (
+                    f"llvm backend tools missing from PATH: "
+                    f"{', '.join(missing)} "
+                    f"({prog} -fllvm requires opt+llc); "
+                    "package not attempted here yet."
+                )
+                cell["build"] = {
+                    "command": [prog, "-fllvm", "--version"],
+                    "exit_code": 127,
+                    "timed_out": False,
+                    "stdout": "",
+                    "stderr": f"llvm backend tools missing: "
+                    f"{', '.join(missing)}",
+                }
+                return _stamp_cell_lane92(cell)
 
     workdir = Path(
         tempfile.mkdtemp(
@@ -759,6 +820,8 @@ def run_cell(
             build_cmd, test_cmd = default_build_argv(
                 variant_key, prog, workdir, is_jar
             )
+            if VARIANT_BACKEND.get(variant_key) == "llvm":
+                cell["meta"]["flags"] = ["-O1", "-fllvm"]
             cell["meta"]["modules"] = 1
             try:
                 ver = _telemetry.sample_build(

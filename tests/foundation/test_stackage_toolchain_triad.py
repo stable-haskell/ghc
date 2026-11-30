@@ -272,5 +272,116 @@ class VariantSliceNegativeTest(unittest.TestCase):
                 {"cells": ["not", "a", "mapping"]}, None)
 
 
+class LlvmBackendFlagsRegressionTest(unittest.TestCase):
+    """LLVM variants must probe with ``-fllvm``, never NCG-identical argv.
+
+    Regression: ``default_build_argv`` emitted the same plain ``-O1``
+    probe for every native variant, so an executed ``ghc-ng-llvm`` (or
+    ``temurin-llvm``) cell would silently re-measure the NCG path while
+    reporting under the LLVM column (``INV-TEST-002`` misattribution,
+    same class as the stock-probe-reuse bug above).
+    """
+
+    def test_llvm_variants_probe_with_fllvm(self):
+        for variant in ("ghc-ng-llvm", "temurin-llvm"):
+            with self.subTest(variant=variant):
+                build, _ = matrix.default_build_argv(
+                    variant, "ghc-fake", REPO / "tmp-probe", False)
+                self.assertIn("-fllvm", build)
+                self.assertEqual(build.index("-fllvm"),
+                                 build.index("-O1") + 1)
+
+    def test_ncg_variants_probe_without_fllvm(self):
+        for variant in ("stock", "stock-stable-ghc", "ghc-ng-ncg",
+                        "temurin-ncg"):
+            with self.subTest(variant=variant):
+                build, _ = matrix.default_build_argv(
+                    variant, "ghc-fake", REPO / "tmp-probe", False)
+                self.assertNotIn("-fllvm", build)
+                self.assertIn("-O1", build)
+
+    def test_jar_variants_unchanged(self):
+        for variant in ("temurin-jar", "graal-jar"):
+            with self.subTest(variant=variant):
+                build, test = matrix.default_build_argv(
+                    variant, "ghc-fake", REPO / "tmp-probe", True)
+                self.assertNotIn("-fllvm", build)
+                self.assertEqual(test[:2], ["java", "-jar"])
+
+    def test_backend_map_covers_every_toolchain_key(self):
+        self.assertEqual(set(matrix.VARIANT_BACKEND),
+                         set(matrix.VARIANT_TOOLCHAIN))
+        for variant in ("ghc-ng-llvm", "temurin-llvm"):
+            self.assertEqual(matrix.VARIANT_BACKEND[variant], "llvm")
+
+
+class LlvmBackendPositiveTest(unittest.TestCase):
+    """Backend discovery is a pure PATH probe; injected runs bypass it."""
+
+    def test_missing_llvm_tools_empty_when_helpers_present(self):
+        import stat
+        import tempfile
+        with tempfile.TemporaryDirectory() as tmp:
+            for tool in matrix.LLVM_TOOLS:
+                exe = Path(tmp) / tool
+                exe.write_text("#!/bin/sh\nexit 0\n", encoding="utf-8")
+                exe.chmod(exe.stat().st_mode | stat.S_IXUSR)
+            old = os.environ.get("PATH", "")
+            os.environ["PATH"] = tmp + os.pathsep + old
+            try:
+                self.assertEqual(matrix.missing_llvm_tools(), [])
+            finally:
+                os.environ["PATH"] = old
+
+    def test_injected_run_bypasses_llvm_preflight(self):
+        # Injected child commands exercise the harness, not a real
+        # ``-fllvm`` toolchain, so the opt/llc preflight must not gate
+        # them even on hosts without LLVM installed.
+        cell = matrix.run_cell(
+            _built_pkg(),
+            "ghc-ng-llvm",
+            timeout=120.0,
+            build_argv=[sys.executable, "-c", "pass"],
+            test_argv=None,
+        )
+        self.assertEqual(cell["status"], "PASS")
+        self.assertTrue(cell["telemetry"]["samples"])
+
+
+class LlvmBackendNegativeTest(unittest.TestCase):
+    """Present driver + absent opt/llc stays PENDING, never a bogus FAIL."""
+
+    def _path_with_fake_driver_only(self, tmp: str) -> str:
+        import stat
+        exe = Path(tmp) / "ghc-ng-llvm"
+        exe.write_text("#!/bin/sh\necho fake-ghc-ng-llvm\n", encoding="utf-8")
+        exe.chmod(exe.stat().st_mode | stat.S_IXUSR)
+        return tmp
+
+    def test_present_driver_missing_helpers_stays_pending(self):
+        import tempfile
+        with tempfile.TemporaryDirectory() as tmp:
+            self._path_with_fake_driver_only(tmp)
+            old = os.environ.get("PATH", "")
+            # Driver dir only: ``opt``/``llc`` resolve to nothing here.
+            os.environ["PATH"] = tmp
+            try:
+                missing = matrix.missing_llvm_tools()
+                self.assertEqual(sorted(missing), ["llc", "opt"])
+                cell = matrix.run_cell(
+                    _built_pkg(), "ghc-ng-llvm", timeout=30.0)
+            finally:
+                os.environ["PATH"] = old
+        self.assertEqual(cell["status"], "PENDING")
+        self.assertNotIn(cell["status"], ("PASS", "FAIL"))
+        self.assertEqual(cell["telemetry"]["samples"], [])
+        self.assertIsNone(cell["telemetry"]["wall_seconds"])
+        self.assertEqual(cell["diff_vs_stock"], "UNRUN")
+        self.assertIn("-fllvm", cell["note"])
+        for tool in ("opt", "llc"):
+            self.assertIn(tool, cell["note"])
+        self.assertIn("-fllvm", cell["build"]["command"])
+
+
 if __name__ == "__main__":
     unittest.main()
