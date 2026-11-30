@@ -1,6 +1,6 @@
 # GHC-JVM Project Dashboard
 
-HEAD `10745db28` - master - Generated 2026-11-30 02:39 UTC.
+HEAD `a1d4f86cd` - master - Generated 2026-11-30 02:46 UTC.
 
 Sibling views: `perf-dashboard.html`, `estimation-dashboard.html`, `testsuite-pixel-normal.html`, `PERF-DASHBOARD.md`, `FLAG-SPRAWL-AUDIT.md`.
 
@@ -9,12 +9,12 @@ Sibling views: `perf-dashboard.html`, `estimation-dashboard.html`, `testsuite-pi
 - JVM warm geomean (Temurin 25): 1.33x vs ghc -O2 (14/38 < 1.0x, 26/38 < 2.0x)
 - Upstream testsuite: 5,729/7,776 stock-passing (73.7%) on normal (-O0)
 - Ecosystem readiness: 0/71 pkgs PASS, 9/9 apps PASS (flagship 10/10 probes pass; stackage 408 cells PENDING)
-- TODO: 147 / 185 (79.5% [x]); flags: 126 permanent, 260 slated for retirement
-- Fleet: 129 commits / 24h; 26 worktrees tracked
+- TODO: 147 / 186 (79.0% [x]); flags: 126 permanent, 260 slated for retirement
+- Fleet: 127 commits / 24h; 26 worktrees tracked
 
 ## Commit Velocity (Hourly)
 
-Last 24h: 129 commits; 7d: 1092; 14d: 1448; 28d: 2022; 56d: 5542; Since 2026-08-20: 8,077 commits; peak 203/hr at 2026-09-21T20.
+Last 24h: 127 commits; 7d: 1093; 14d: 1449; 28d: 2023; 56d: 5543; Since 2026-08-20: 8,078 commits; peak 203/hr at 2026-09-21T20.
 
 
 ## Tracks (Engine % | Prod ghc and Corpus %)
@@ -63,7 +63,7 @@ Capacity and priority: P0 unblockers: 0 slices (0 IN_FLIGHT, 0 READY_PARALLEL); 
 
 ## Open & Distant TODOs (UNSTARTED)
 
-33 unchecked items in TODO.md, tracked as UNSTARTED.
+34 unchecked items in TODO.md, tracked as UNSTARTED.
 
 - JVM backend performance experiments & ADR amendments:
   - [UNSTARTED] Wave 32 (Fault-Reverting `OptimisticEval` — Runtime Force-Rate Speculative Thunk Elision) (`OptimisticEval.java`, `Thunk.java`...
@@ -96,6 +96,7 @@ Capacity and priority: P0 unblockers: 0 slices (0 IN_FLIGHT, 0 READY_PARALLEL); 
   - [UNSTARTED] Relocatable `${dbroot}`, Unit Stores, ABI-Qualified Profiling Target, Reinstallable Boot Libraries & Explicit `base`...
   - [UNSTARTED] Abolish `system-cxx-std-lib` & Replace `ghc-toolchain` / Platform-Toolchain Probing (`stable-haskell/ghc#10`, `#20`, `#18`, `#13`)
   - [UNSTARTED] Standalone `liblink` RTS Linker Extraction & `TimerManager` Strict Queue Fix (`stable-haskell/ghcPR #202`, `PR #201`)
+  - [UNSTARTED] Evaluate Safe C (Lean-Proven Memory-Safety Macros) for the `.c` Parts of RTS & `liblink`
   - [UNSTARTED] Compiler `[UX]` & Diagnostics (`stable-haskell/ghc#26`, `#21`, `#19`, `#50`)
   - [UNSTARTED] Platform Abstraction Layer, Clean RTS/Tool Boundaries, End-User OS Matrix CI & Inverse-Fragile Tracking (`stable-haskell/ghc#17`, `#16`...
   - [UNSTARTED] 100% Bit-for-Bit Reproducible Builds Across `-jN` Threads (Eliminate `UniqSupply`-Split Non-Determinism)
@@ -114,6 +115,7 @@ Capacity and priority: P0 unblockers: 0 slices (0 IN_FLIGHT, 0 READY_PARALLEL); 
 
 ## Recent master Landings
 
+- `a1d4f86cd` 2026-11-30 11:40 [GEN] dashboard: omit internal plan/loginMethod strings from Agent Quotas cards
 - `10745db28` 2026-11-30 11:37 [GEN] dashboard: style .q-inv-btn identically to .q-log-btn and keep status/action buttons on one line
 - `af811bc9b` 2026-11-30 11:34 [RTS] reports: re-render project-dashboard for Lane 85 job RCA, Investigate button, and top-of-page quotas
 - `6d55ef389` 2026-11-30 11:27 [GEN] lane85: closed-loop job RCA with false-green rc=0 detection + investigate
@@ -149,7 +151,6 @@ Capacity and priority: P0 unblockers: 0 slices (0 IN_FLIGHT, 0 READY_PARALLEL); 
 - `9242b0937` 2026-11-30 09:22 [PIXEL] testsuite-pixel slot4c: forward upstream -c compile-only shape in adapter
 - `c46c3d964` 2026-11-30 09:11 [CAS/IR] demand-thunk-elision: general multi-bind enclosing-case collapse + triad
 - `485a7c2cd` 2026-11-30 09:04 [PERF] nofib: stage vendored SRC_DEPS in-place via _NOFIB_SRC_DEPS
-- `0522bd737` 2026-11-30 09:09 [RTS] build(resource-budget): bake -with-rtsopts=-M1G into ghc-jvm-module-envelope and module-envelope-check to prevent 60GB+ OOM
 
 ## Dependency Graph
 
@@ -218,18 +219,18 @@ flowchart LR
     classDef doneC fill:#dcfce7,stroke:#16a34a,color:#166534
     classDef workC fill:#fef3c7,stroke:#d97706,color:#92400e
     class cas-declscc ccs-profiling pure-th zero-io-pkg-cas ghcd-daemon qual-consolidation jvm-performance flagship-probes done-core-jvm-rts done-resumable-irs done-llvm-bitcode-got done-direct-native-images done-artifact-abi done-host-vm-ffi done-perf-provenance-auditor done-transcript-archiver ncg-image-writer-depth pkgcas-v2-distributed doneC
-    class closed-loop-remediation jvm-performance mstg-multibackend stackage-conformance testsuite-pixel workC
+    class ccs-profiling closed-loop-remediation jvm-performance mstg-multibackend stackage-conformance testsuite-pixel workC
 ```
 
 
 ## Estimated Timeline (Gantt)
 
-Est. makespan: 3.4h (done ~2026-11-30 06:00 UTC); total work: 9.3h; effective parallelism: 2.8x; model: 6 Local L/M, 1 Build Lock, 2 Remote -j8.
+Est. makespan: 3.4h (done ~2026-11-30 06:07 UTC); total work: 9.3h; effective parallelism: 2.8x; model: 6 Local L/M, 1 Build Lock, 2 Remote -j8.
 
 Estimate calibration: 0.70x median actual/est over 217 samples (MAE 21.2m); calibrated ETA ~2.3h.
 
 - toolchain-liblink-alpha1/alpha1-stable-ghc-ng-cutover: +0h00m -> +0h37m on BuildLock-1 [P1 H 37m (raw 60m · H 0.62x)]
-- mstg-multibackend/mb-dotnet: -1h32m -> +0h05m on Local-1 [P1 M 20m (raw 30m · M 0.67x)]
+- mstg-multibackend/mb-dotnet: -1h39m -> +0h05m on Local-1 [P1 M 20m (raw 30m · M 0.67x)]
 - testsuite-pixel/pixel-triage: +0h00m -> +0h20m on Local-2 [P1 M 20m (raw 30m · M 0.67x)]
 - closed-loop-remediation/rem-p2-perf-sub2x: +0h00m -> +0h27m on Local-3 [P2 M 27m (raw 40m · M 0.67x)]
 - closed-loop-remediation/rem-p3-pixel-clusters: +0h00m -> +0h23m on Local-4 [P2 M 23m (raw 35m · M 0.67x)]
@@ -247,6 +248,7 @@ Estimate calibration: 0.70x median actual/est over 217 samples (MAE 21.2m); cali
 
 ## Recent master Landings
 
+- `a1d4f86cd` 2026-11-30 11:40 [GEN] dashboard: omit internal plan/loginMethod strings from Agent Quotas cards
 - `10745db28` 2026-11-30 11:37 [GEN] dashboard: style .q-inv-btn identically to .q-log-btn and keep status/action buttons on one line
 - `af811bc9b` 2026-11-30 11:34 [RTS] reports: re-render project-dashboard for Lane 85 job RCA, Investigate button, and top-of-page quotas
 - `6d55ef389` 2026-11-30 11:27 [GEN] lane85: closed-loop job RCA with false-green rc=0 detection + investigate
@@ -282,7 +284,6 @@ Estimate calibration: 0.70x median actual/est over 217 samples (MAE 21.2m); cali
 - `9242b0937` 2026-11-30 09:22 [PIXEL] testsuite-pixel slot4c: forward upstream -c compile-only shape in adapter
 - `c46c3d964` 2026-11-30 09:11 [CAS/IR] demand-thunk-elision: general multi-bind enclosing-case collapse + triad
 - `485a7c2cd` 2026-11-30 09:04 [PERF] nofib: stage vendored SRC_DEPS in-place via _NOFIB_SRC_DEPS
-- `0522bd737` 2026-11-30 09:09 [RTS] build(resource-budget): bake -with-rtsopts=-M1G into ghc-jvm-module-envelope and module-envelope-check to prevent 60GB+ OOM
 
 ## Remote Hosts
 
