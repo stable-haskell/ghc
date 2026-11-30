@@ -1849,23 +1849,17 @@ def _driver_compile(
 #: (no ``pretty`` spec exists in the closure builder), and the
 #: ``transformers`` closure holds only ``Signatures``/``Class``/``Reader``.
 #:
-#: Non-boot ``SRC_DEPS`` are deliberately NOT covered here (W5-4
-#: assessment, kept current while the store stays offline):
-#: ``real/smallpt`` needs ``unboxed-ref`` (``Data.STRef.Unboxed``) — no
-#: sources or package DB exist anywhere in the store or the nofib tree,
-#: only unrealized nix recipes, so a local reimplementation would be a
-#: forbidden stub; ``spectral/secretary`` needs ``random``
-#: (``System.Random``) — genuine ``random-1.2.1.3`` + ``splitmix-0.1.3.2``
-#: tarballs exist and compile natively, but their StdGen stream (rewritten
-#: in ``random-1.2``) prints ``[0.3732,...]`` (35B) against the upstream
-#: golden's ``[0.356,...]`` (34B), so wiring them would only trade the
-#: honest compile block for a golden mismatch without touching the
-#: oracle; ``real/ben-raytrace`` needs ``random`` + ``parallel`` +
-#: ``primitive`` and ``parallel`` sources are absent (recipes only), so
-#: its dependency set cannot be completed genuinely. All three stay
-#: ``native-compile-failed``, exactly as upstream nofib behaves without
-#: the packages installed (``mk/ghc-opts.mk`` passes ``-package`` for
-#: ``SRC_DEPS``).
+#: Non-boot ``SRC_DEPS`` are deliberately NOT covered here: they ride
+#: ``_NOFIB_SRC_DEPS`` instead — pinned vendored Hackage sources staged
+#: with ``-i`` on both compilers, so both sides resolve the identical
+#: sources with identical CLI args (``real/smallpt`` via ``unboxed-ref``
+#: + ``primitive``; ``spectral/secretary`` via ``random-1.1``, whose
+#: pre-1.2 ``StdGen`` stream matches the upstream golden;
+#: ``real/ben-raytrace`` via ``random-1.2.1.3`` + ``splitmix`` +
+#: ``parallel`` + ``primitive``). When the pinned tarballs are absent the
+#: staging fails closed with the original missing-module block, exactly
+#: as upstream nofib behaves without the packages installed
+#: (``mk/ghc-opts.mk`` passes ``-package`` for ``SRC_DEPS``).
 #:
 #: Keys are ``"<category>/<name>"`` with a bare-name fallback. Each entry
 #: lists ``(unit_id, store_glob, src_subdir, modules, extra_flags)``; sources
@@ -2196,7 +2190,7 @@ def stage_nofib_deps(bench_id: str, plan: dict, ghc: str,
         if notes:
             staged["note"] = "; ".join(notes)
         return staged
-    plan["roots"].extend(str(root) for root in staged["roots"])
+    plan["roots"].extend(staged["roots"])
     plan["c_files"].extend(staged["objects"])
     try:
         for root in staged["roots"]:
