@@ -104,6 +104,72 @@ except ImportError:  # pragma: no cover - sibling import surface
         return {}
 
 MODE_ALIASES = {"cold": "cold-e2e", "phase": "phase-split", "warm": "warm-jit"}
+# Note [Tier-4 Cold-Only Single-Shot Cells]:
+# compile-module-graph and self-compile-hello execute bare single-shot
+# `print` programs (the generated module-graph Main.hs, Hello.hs) that do
+# not speak the BenchmarkHarness `--metrics-out` protocol which
+# run_warm_cell mandates: the program exits 0 but never writes the
+# metrics file, so every warm-jit fork on BOTH arms is ineligible and the
+# cells summarize to `unpaired: native side has <2 blocks`,
+# ratio=None, classification="unresolved" (Tier-4 remote campaigns run
+# `--tier all --mode warm`). These cells are cold-only by nature (see the
+# "Cold-only cells" accommodation in load_reuse_native); the campaign
+# routes them through cold-e2e execution even in warm campaigns and
+# records the honest cold-e2e per-cell mode. Tier 1-3 cells are untouched.
+TIER4_COLD_ONLY_CELL_IDS = frozenset(
+    {"compile-module-graph", "self-compile-hello"}
+)
+
+
+def cell_execution_mode(cell: dict, campaign_mode: str) -> str:
+    """Per-cell execution mode honoring Note [Tier-4 Cold-Only Cells].
+
+    Bare single-shot Tier-4 programs cannot satisfy the warm-jit metrics
+    protocol, so under a warm-jit campaign they execute cold-e2e. Every
+    other cell runs the campaign mode unchanged.
+    """
+    try:
+        cell_id = cell.get("id")
+    except AttributeError:
+        return campaign_mode
+    if (
+        campaign_mode == "warm-jit"
+        and cell_id in TIER4_COLD_ONLY_CELL_IDS
+    ):
+        return "cold-e2e"
+    return campaign_mode
+
+
+def reuse_record_for(
+    reuse_native: dict,
+    cell: dict,
+    exec_mode: str,
+    campaign_mode: str,
+    opt: str,
+) -> dict | None:
+    """Native reuse entry for a cell executed under ``exec_mode``.
+
+    Prefers the entry recorded under the cell's effective execution
+    mode. A legacy warm-campaign summary records Tier-4 cold-only cells
+    as zero-block ``unpaired_zero_blocks`` entries under warm-jit (see
+    Note [Tier-4 Cold-Only Single-Shot Cells]); such an entry is
+    accepted as-is so established warm A/B flows keep validating, and
+    the existing ``unpaired_zero_blocks`` guard still skips any
+    denominator substitution for it.
+    """
+    key = (cell["id"], cell["variant"], exec_mode, opt)
+    recorded = reuse_native.get(key)
+    if recorded is None and exec_mode != campaign_mode:
+        legacy = reuse_native.get(
+            (cell["id"], cell["variant"], campaign_mode, opt)
+        )
+        if isinstance(legacy, dict) and legacy.get(
+            "unpaired_zero_blocks"
+        ):
+            return legacy
+    return recorded
+
+
 RUNTIMES = ("native", "temurin", "graalvm")
 SUPERVISOR_BIN = HARNESS_DIR / "bench_supervisor"
 
@@ -2424,10 +2490,16 @@ def run_bench_two_seed_canary(
         if not isinstance(cell, dict):
             continue
         try:
-            native_program = programs.get(cell_key(cell, "native", mode, opt))
+            # Note [Tier-4 Cold-Only Single-Shot Cells]: programs are
+            # keyed by effective execution mode (cold-e2e for rerouted
+            # Tier-4 cells even in warm campaigns).
+            exec_mode = cell_execution_mode(cell, mode)
+            native_program = programs.get(
+                cell_key(cell, "native", exec_mode, opt))
             jvm_program = None
             for runtime in JVM_RUNTIMES:
-                candidate = programs.get(cell_key(cell, runtime, mode, opt))
+                candidate = programs.get(
+                    cell_key(cell, runtime, exec_mode, opt))
                 if candidate is not None:
                     jvm_program = candidate
                     break
@@ -2811,7 +2883,8 @@ def run_perf_diagnostics(
             continue
         benchmark = cell_summary["benchmark"]
         variant = cell_summary["variant"]
-        native_key = f"{benchmark}:{variant}:native:{mode}:{opt}"
+        cell_mode = cell_summary.get("mode", mode)
+        native_key = f"{benchmark}:{variant}:native:{cell_mode}:{opt}"
         native_program = programs.get(native_key)
         if native_program is not None and native_program.is_file():
             # Native diagnostic probe: the reference binary itself.
@@ -3322,12 +3395,14 @@ def main(argv: list[str] | None = None) -> int:
     if reuse_native is not None:
         reuse_problems: list[str] = []
         for cell in cells:
-            key = (cell["id"], cell["variant"], mode, args.opt)
-            recorded = reuse_native.get(key)
+            exec_mode = cell_execution_mode(cell, mode)
+            recorded = reuse_record_for(
+                reuse_native, cell, exec_mode, mode, args.opt
+            )
             if recorded is None:
                 reuse_problems.append(
                     f"{cell['id']}:{cell['variant']}: no recorded native "
-                    f"cell for mode={mode} opt={args.opt}"
+                    f"cell for mode={exec_mode} opt={args.opt}"
                 )
                 continue
             current_sha = hashlib.sha256(
@@ -3442,7 +3517,11 @@ def main(argv: list[str] | None = None) -> int:
             input_sha = hashlib.sha256(
                 json.dumps(cell["parameters"], sort_keys=True).encode()
             ).hexdigest()
-            ck = f"{cell['id']}:{cell['variant']}:{mode}:{args.opt}"
+            # Note [Tier-4 Cold-Only Single-Shot Cells]: bare Tier-4
+            # programs execute cold-e2e even in warm campaigns; the
+            # per-cell key, samples, and summary honestly carry cold-e2e.
+            exec_mode = cell_execution_mode(cell, mode)
+            ck = f"{cell['id']}:{cell['variant']}:{exec_mode}:{args.opt}"
             cell_meta[ck] = {
                 "input_manifest_sha256": input_sha,
                 "artifact_packaging": args.artifact,
@@ -3460,7 +3539,7 @@ def main(argv: list[str] | None = None) -> int:
             reference: dict[int, tuple[bytes, int | None]] = {}
             prepared: dict[str, dict] = {}
             for runtime in runtimes:
-                key = cell_key(cell, runtime, mode, args.opt)
+                key = cell_key(cell, runtime, exec_mode, args.opt)
                 if key in done:
                     continue
                 program, builder, compile_status, missing = (
@@ -3490,7 +3569,7 @@ def main(argv: list[str] | None = None) -> int:
                     )
                     record = new_sample(
                         benchmark=cell["id"], variant=cell["variant"],
-                        mode=mode, runtime=runtime, block=0, fork=0,
+                        mode=exec_mode, runtime=runtime, block=0, fork=0,
                         input_manifest_sha256=input_sha,
                         artifact_sha256="missing-prerequisite",
                         wall_ns=None, outcome_kind=outcome_kind,
@@ -3524,7 +3603,9 @@ def main(argv: list[str] | None = None) -> int:
                 extra = cell_param_args(cell)
                 if cell["id"] == "json-parse-render":
                     extra.append(f"--fixture={json_fixture_path()}")
-                label = f"{cell['id']}-{cell['variant']}-{runtime}-{mode}"
+                label = (
+                    f"{cell['id']}-{cell['variant']}-{runtime}-{exec_mode}"
+                )
                 prepared[runtime] = {
                     "key": key,
                     "program": program,
@@ -3536,7 +3617,7 @@ def main(argv: list[str] | None = None) -> int:
             fork_samples_by_runtime: dict[str, list[dict]] = {
                 runtime: [] for runtime in available_runtimes
             }
-            if mode == "warm-jit":
+            if exec_mode == "warm-jit":
                 for fork in range(args.forks):
                     order = fork_runtime_order(available_runtimes, fork)
                     collected: dict[str, tuple[list, dict, float | None]] = {}
@@ -3592,7 +3673,7 @@ def main(argv: list[str] | None = None) -> int:
                             record = new_sample(
                                 benchmark=cell["id"],
                                 variant=cell["variant"],
-                                mode=mode, runtime=runtime,
+                                mode=exec_mode, runtime=runtime,
                                 block=fork, fork=fork,
                                 input_manifest_sha256=input_sha,
                                 artifact_sha256=sha256_file(program)
@@ -3648,7 +3729,7 @@ def main(argv: list[str] | None = None) -> int:
                             sample = new_sample(
                                 benchmark=cell["id"],
                                 variant=cell["variant"],
-                                mode=mode, runtime=runtime,
+                                mode=exec_mode, runtime=runtime,
                                 block=fork, fork=fork,
                                 input_manifest_sha256=input_sha,
                                 artifact_sha256=sha256_file(program),
@@ -3739,7 +3820,7 @@ def main(argv: list[str] | None = None) -> int:
                                 cold_sidecar_path = (
                                     cold_sidecar_dir
                                     / f"{cell['id']}-{cell['variant']}-"
-                                    f"{runtime}-{mode}-fork{fork}.jsonl"
+                                    f"{runtime}-{exec_mode}-fork{fork}.jsonl"
                                 )
                             base_argv = jvm_runtime_argv(
                                 args.java, prep["program"], args.profile,
@@ -3804,7 +3885,7 @@ def main(argv: list[str] | None = None) -> int:
                         )
                         record = new_sample(
                             benchmark=cell["id"], variant=cell["variant"],
-                            mode=mode, runtime=runtime, block=fork, fork=fork,
+                            mode=exec_mode, runtime=runtime, block=fork, fork=fork,
                             input_manifest_sha256=input_sha,
                             artifact_sha256=sha256_file(program),
                             wall_ns=sample_rec["wall_ns"],
@@ -3819,7 +3900,7 @@ def main(argv: list[str] | None = None) -> int:
                         record["system_cpu_ns"] = sample_rec["system_cpu_ns"]
                         record["peak_rss_bytes"] = sample_rec["peak_rss_bytes"]
                         record["loadavg_1m"] = load
-                        if mode == "phase-split":
+                        if exec_mode == "phase-split":
                             record["phases"] = []
                         raw.write(json.dumps(record) + "\n")
                         if eligible:
@@ -3853,9 +3934,14 @@ def main(argv: list[str] | None = None) -> int:
                 # recorded native wall median/blocks supersede the live
                 # native timings at summarize time so both A/B arms divide
                 # by the EXACT same denominator.
-                recorded = reuse_native[
-                    (cell["id"], cell["variant"], mode, args.opt)
-                ]
+                # Note [Tier-4 Cold-Only Single-Shot Cells]: look the
+                # denominator up under the effective execution mode
+                # (preflight above guarantees an entry: a live cold-e2e
+                # recording, or the legacy warm zero-block accommodation
+                # which the guard below still skips).
+                recorded = reuse_record_for(
+                    reuse_native, cell, exec_mode, mode, args.opt
+                )
                 if not recorded.get("unpaired_zero_blocks"):
                     live_vals = list(_eligible_fork_map(
                         samples_by_cell[ck].get("native", [])
