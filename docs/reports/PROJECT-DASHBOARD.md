@@ -1,6 +1,6 @@
 # GHC-JVM Project Dashboard
 
-HEAD `e84fd6d62` - master - Generated 2026-11-30 01:00 UTC.
+HEAD `4c3841bd9` - master - Generated 2026-11-30 01:06 UTC.
 
 Sibling views: `perf-dashboard.html`, `estimation-dashboard.html`, `testsuite-pixel-normal.html`, `PERF-DASHBOARD.md`, `FLAG-SPRAWL-AUDIT.md`.
 
@@ -10,11 +10,11 @@ Sibling views: `perf-dashboard.html`, `estimation-dashboard.html`, `testsuite-pi
 - Upstream testsuite: 5,729/7,776 stock-passing (73.7%) on normal (-O0)
 - Ecosystem readiness: 0/71 pkgs PASS, 9/9 apps PASS (flagship 10/10 probes pass; stackage 408 cells PENDING)
 - TODO: 147 / 185 (79.5% [x]); flags: 126 permanent, 260 slated for retirement
-- Fleet: 107 commits / 24h; 26 worktrees tracked
+- Fleet: 110 commits / 24h; 26 worktrees tracked
 
 ## Commit Velocity (Hourly)
 
-Last 24h: 107 commits; 7d: 1062; 14d: 1418; 28d: 1992; 56d: 5512; Since 2026-08-20: 8,047 commits; peak 203/hr at 2026-09-21T20.
+Last 24h: 110 commits; 7d: 1065; 14d: 1421; 28d: 1995; 56d: 5515; Since 2026-08-20: 8,050 commits; peak 203/hr at 2026-09-21T20.
 
 
 ## Tracks (Engine % | Prod ghc and Corpus %)
@@ -72,7 +72,7 @@ Capacity and priority: P0 unblockers: 0 slices (0 IN_FLIGHT, 0 READY_PARALLEL); 
   - [UNSTARTED] Extended Real-World Haskell Benchmark Suite (`benchmarks/suite/tier5/` — Layers 1 & 2, measurement gated strictly until `< 2.0×` across the...
 - Multi-Target Managed Backend Track: `MSTG 3.0` (*Managed STG*) & CLR Target (`clr-unknown-net10-ghc`):
   - [UNSTARTED] Phase 3 (`[SuppressGCTransition]` Native C FFI, `clr-unknown-net10-ghc` Driver, Cabal `clr-sources`, Warm Daemon, & Perf Dashboard...
-  - [UNSTARTED] Phase 4 (NoFib-114, Upstream GHC Testsuite, Self-Hosted `ghc.dll`, & `.NET NativeAOT` `clr-unknown-net10-aot-ghc`)
+  - [UNSTARTED] Phase 4 (NoFib-114, Upstream GHC Testsuite, Self-Hosted `ghc.dll`, & `.NET NativeAOTclr-unknown-net10-aot-ghc`)
 - Upstream / Stable-GHC Native Backend Track: ARMv7-A & z/Linux `s390x` Native Code Generators (`-fasm`):
   - [UNSTARTED] z/Linux `s390x` Native Code Generator (`-fasm` `GHC.CmmToAsm.S390X.` & `MSTG 3.0 -> s390x` Direct Big-Endian `ELF64` `EM_S390`) (low...
 - Pre-Release Cleanup & Hardening:
@@ -95,7 +95,7 @@ Capacity and priority: P0 unblockers: 0 slices (0 IN_FLIGHT, 0 READY_PARALLEL); 
   - [UNSTARTED] ARMv6 (32-bit ARM) NCG & Cross-Compiler Testsuite Runner (`stable-haskell/ghc#198`, `#53`, `#203`)
   - [UNSTARTED] Relocatable `${dbroot}`, Unit Stores, ABI-Qualified Profiling Target, Reinstallable Boot Libraries & Explicit `base`...
   - [UNSTARTED] Abolish `system-cxx-std-lib` & Replace `ghc-toolchain` / Platform-Toolchain Probing (`stable-haskell/ghc#10`, `#20`, `#18`, `#13`)
-  - [UNSTARTED] Standalone `liblink` RTS Linker Extraction & `TimerManager` Strict Queue Fix (`stable-haskell/ghc` `PR #202`, `PR #201`)
+  - [UNSTARTED] Standalone `liblink` RTS Linker Extraction & `TimerManager` Strict Queue Fix (`stable-haskell/ghcPR #202`, `PR #201`)
   - [UNSTARTED] Compiler `[UX]` & Diagnostics (`stable-haskell/ghc#26`, `#21`, `#19`, `#50`)
   - [UNSTARTED] Platform Abstraction Layer, Clean RTS/Tool Boundaries, End-User OS Matrix CI & Inverse-Fragile Tracking (`stable-haskell/ghc#17`, `#16`...
   - [UNSTARTED] 100% Bit-for-Bit Reproducible Builds Across `-jN` Threads (Eliminate `UniqSupply`-Split Non-Determinism)
@@ -114,6 +114,9 @@ Capacity and priority: P0 unblockers: 0 slices (0 IN_FLIGHT, 0 READY_PARALLEL); 
 
 ## Recent master Landings
 
+- `4c3841bd9` 2026-11-30 09:48 [PERF] Batch 82 Slot 11D: retire Wave 29AD MVar edge reuse (O2R-2 Decision 5) + stale-token triad
+- `0f7ac0a84` 2026-11-30 10:00 [PERF] Wave34Z: pristine exact-type binding for narrow int-carrier FFI sites + triad
+- `ee3d3fb78` 2026-11-30 10:01 [GEN] dashboard: deduplicate Remote Hosts table and abbreviate live commands with full hover tooltip
 - `e84fd6d62` 2026-11-30 09:45 [GEN] cockpit-live: Lane 80 defer SSE reload during annotate/selection/input, select-to-annotate floating pill, and 3-band Remote Build Queue with failed(rc=N)
 - `5c30428dc` 2026-11-30 09:22 [GEN] flagship-tools: real upstream alex/happy builds with live receipt + triad
 - `9242b0937` 2026-11-30 09:22 [PIXEL] testsuite-pixel slot4c: forward upstream -c compile-only shape in adapter
@@ -147,9 +150,6 @@ Capacity and priority: P0 unblockers: 0 slices (0 IN_FLIGHT, 0 READY_PARALLEL); 
 - `7e315f640` 2026-11-30 00:32 [GEN] Wire ClosureEnvSlimPass into default JSTG pipeline
 - `b794e54fa` 2026-11-29 23:44 [PIXEL] run_upstream_runtests: sibling-first GHC_PKG/tool resolution with pinned-Nix fallback
 - `a387e5474` 2026-11-29 23:41 [PIXEL] testsuite-pixel: catalog d3-stock-normal IDs, unify stale stock assertions
-- `bf76443b1` 2026-11-29 23:35 [PERF] fix(bench): refresh stale Tier-2 oracle pins after rescale 2a0cb01ee
-- `b25cfb038` 2026-11-29 23:50 [GEN] remote_queue+remote_ssh: mkdir log parent dir and resolve nix/python timeout in non-login SSH PATH
-- `24e14e4d0` 2026-11-29 22:39 [GEN] dashboards: refresh Project Cockpit with pure-TODO.md Milestone combobox + BUILDQUEUE.md MCP
 
 ## Dependency Graph
 
@@ -224,13 +224,13 @@ flowchart LR
 
 ## Estimated Timeline (Gantt)
 
-Est. makespan: 3.4h (done ~2026-11-30 04:21 UTC); total work: 9.3h; effective parallelism: 2.8x; model: 6 Local L/M, 1 Build Lock, 2 Remote -j8.
+Est. makespan: 3.4h (done ~2026-11-30 04:27 UTC); total work: 9.3h; effective parallelism: 2.8x; model: 6 Local L/M, 1 Build Lock, 2 Remote -j8.
 
 Estimate calibration: 0.70x median actual/est over 217 samples (MAE 21.2m); calibrated ETA ~2.3h.
 
 - toolchain-liblink-alpha1/alpha1-stable-ghc-ng-cutover: +0h00m -> +0h37m on BuildLock-1 [P1 H 37m (raw 60m · H 0.62x)]
-- mstg-multibackend/mb-dotnet: -0h56m -> +0h05m on Local-1 [P1 M 20m (raw 30m · M 0.67x)]
-- testsuite-pixel/pixel-triage: +0h00m -> +0h20m on Local-2 [P1 M 20m (raw 30m · M 0.67x)]
+- mstg-multibackend/mb-dotnet: -1h03m -> +0h05m on Local-1 [P1 M 20m (raw 30m · M 0.67x)]
+- testsuite-pixel/pixel-triage: -0h05m -> +0h15m on Local-2 [P1 M 20m (raw 30m · M 0.67x)]
 - closed-loop-remediation/rem-p2-perf-sub2x: +0h00m -> +0h27m on Local-3 [P2 M 27m (raw 40m · M 0.67x)]
 - closed-loop-remediation/rem-p3-pixel-clusters: +0h00m -> +0h23m on Local-4 [P2 M 23m (raw 35m · M 0.67x)]
 - flagship-apps/flagship:alex: +0h00m -> +0h30m on Local-5 [P1 M 30m (raw 45m · M 0.67x)]
@@ -247,6 +247,9 @@ Estimate calibration: 0.70x median actual/est over 217 samples (MAE 21.2m); cali
 
 ## Recent master Landings
 
+- `4c3841bd9` 2026-11-30 09:48 [PERF] Batch 82 Slot 11D: retire Wave 29AD MVar edge reuse (O2R-2 Decision 5) + stale-token triad
+- `0f7ac0a84` 2026-11-30 10:00 [PERF] Wave34Z: pristine exact-type binding for narrow int-carrier FFI sites + triad
+- `ee3d3fb78` 2026-11-30 10:01 [GEN] dashboard: deduplicate Remote Hosts table and abbreviate live commands with full hover tooltip
 - `e84fd6d62` 2026-11-30 09:45 [GEN] cockpit-live: Lane 80 defer SSE reload during annotate/selection/input, select-to-annotate floating pill, and 3-band Remote Build Queue with failed(rc=N)
 - `5c30428dc` 2026-11-30 09:22 [GEN] flagship-tools: real upstream alex/happy builds with live receipt + triad
 - `9242b0937` 2026-11-30 09:22 [PIXEL] testsuite-pixel slot4c: forward upstream -c compile-only shape in adapter
@@ -280,19 +283,17 @@ Estimate calibration: 0.70x median actual/est over 217 samples (MAE 21.2m); cali
 - `7e315f640` 2026-11-30 00:32 [GEN] Wire ClosureEnvSlimPass into default JSTG pipeline
 - `b794e54fa` 2026-11-29 23:44 [PIXEL] run_upstream_runtests: sibling-first GHC_PKG/tool resolution with pinned-Nix fallback
 - `a387e5474` 2026-11-29 23:41 [PIXEL] testsuite-pixel: catalog d3-stock-normal IDs, unify stale stock assertions
-- `bf76443b1` 2026-11-29 23:35 [PERF] fix(bench): refresh stale Tier-2 oracle pins after rescale 2a0cb01ee
-- `b25cfb038` 2026-11-29 23:50 [GEN] remote_queue+remote_ssh: mkdir log parent dir and resolve nix/python timeout in non-login SSH PATH
-- `24e14e4d0` 2026-11-29 22:39 [GEN] dashboards: refresh Project Cockpit with pure-TODO.md Milestone combobox + BUILDQUEUE.md MCP
 
 ## Remote Hosts
 
 - aarch64-darwin-1.lan: idle - reachable, queue idle
-- aarch64-darwin-3.lan: idle - reachable, queue idle
+- aarch64-darwin-3.lan: active - scripts/run_nofib.py --speed norm --ghc /nix/store/yvg3dxx4hl7dn6r0m4vxzvgdw80zngyi-ghc-jvm-native-oracle-9.14/bin/ghc -
 - aarch64-darwin-4.lan: active - scripts/run_native_vs_jvm_bench.py --tier all --mode warm --opt O1 --jvm both --compiler all --native-ghc /nix/store/yvg
 - aarch64-darwin-5.lan: idle - reachable, queue idle
 
 ## Remote Build Queue
 
-Running 1, queued 0, done 6, failed 14, cancelled 0.
+Running 2, queued 0, done 6, failed 14, cancelled 0.
 - job-0054: [P0] d4-w90g-suite35-warm-all-post8450 on aarch64-darwin-4.lan: running
+- job-0058: [P0] d3-w90e-nofib-norm-118-srcdeps on aarch64-darwin-3.lan: running
 
