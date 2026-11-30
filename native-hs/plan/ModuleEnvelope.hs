@@ -101,7 +101,7 @@ import Control.Exception (IOException, bracket, catch, evaluate, mask, onExcepti
 import Control.Monad (unless, when)
 import Data.Char (ord)
 import Data.IORef (IORef, newIORef, readIORef, writeIORef)
-import Data.List (foldl', isInfixOf, nub, partition, sortOn)
+import Data.List (isInfixOf, nub, partition, sortOn)
 import qualified Data.Map.Strict as Map
 import qualified Data.Set as Set
 import qualified LinkMetadata as LM
