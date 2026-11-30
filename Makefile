@@ -260,6 +260,20 @@ dist-windows-macos-installers: dist-relocatable-archive ## Build Windows/macOS i
 	@$(PYTHON) -m unittest tests.foundation.test_dist_platform_installers_triad
 	@$(PYTHON) scripts/audit_flag_sprawl.py --check
 
+# End-to-end smoke-install verification (dist-smoke-install): takes the
+# real relocatable archives in dist/ (built by dist-relocatable-archive),
+# installs each into a fresh space-containing prefix, executes the shipped
+# launchers (java-free probes plus a fake-java relocation proof), rechecks
+# archive/MANIFEST checksums, scans for Python/host leaks (INV-COMP-006),
+# records the codesign leg explicitly, and binds everything in a
+# deterministic smoke-install receipt that --verify-only re-checks.
+# The receipt and work dirs land in dist/ (staging, not committed).
+.PHONY: dist-smoke-install
+dist-smoke-install: dist-relocatable-archive ## Smoke-install every release archive into a fresh prefix and bind a verification receipt
+	@$(PYTHON) scripts/verify_release_smoke_install.py --dist-dir dist --version "$(DIST_VERSION)" --work-dir "$(CURDIR)/dist/smoke-install-work" --receipt "$(CURDIR)/dist/smoke-install-receipt-$(DIST_VERSION).json"
+	@$(PYTHON) scripts/verify_release_smoke_install.py --verify-only --receipt "$(CURDIR)/dist/smoke-install-receipt-$(DIST_VERSION).json" --dist-dir dist --version "$(DIST_VERSION)" --work-dir "$(CURDIR)/dist/smoke-install-recheck"
+	@$(PYTHON) -m unittest tests.foundation.test_release_smoke_install_triad
+
 # Focused standalone Phase 27 gate: tests/foundation/test_upstream_testsuite_campaign.py
 # is discovered by `foundation-tests` (via `unittest discover -s tests/foundation`,
 # part of `make check`); `make upstream-testsuite-campaign-check` runs that same suite
