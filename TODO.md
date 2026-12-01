@@ -772,8 +772,8 @@ Keep dynamic/modular runtime linking intact (build-time pre-linking is intention
   - Enforce the Unix Rule of Silence by default across builds, test runners, and CLI tools: `build X` should produce `X` (or warnings/errors + `X`) with **zero** routine per-step success spam polluting stdout, logs, agent context windows, or memory.
   - Allow minimal **liveness heartbeats** (e.g., an in-place TTY spinner or compact `.` progress ticks on non-TTY streams) purely to prevent idle/stale session timeouts across SSH, log watchers, and CI runners — never verbose per-item success log lines.
   - Conversely, whenever **any** build, test, or check **fails**, emit a **self-contained, high-context structured diagnostic bundle** (exact failing command/seed/env/inputs, minimal reproducer, expected vs actual diff, and stack/phase context) instead of relying on incidentally printed prior log lines to guess what happened.
-- [ ] **[milestone:post-alpha.1] Expand Conformance Matrix (`testsuite-pixel-normal.html` Target × Way) to Cross-Target Backends (`LLVM BC`, `WasmGC`, `s390x`):**
-  - Add cross-compiled **`LLVM BC` (`llvm-pb`)**, **`WasmGC` (`wasmgc` via Wasmtime)**, and **`s390x` (via QEMU/z/Linux)** target rows into the canonical `Conformance Matrix — Target × Way` ([`testsuite-pixel-normal.html`](docs/reports/testsuite-pixel-normal.html)) so upstream GHC testsuite conformance is tracked uniformly across native, JVM, LLVM bitcode, WasmGC, and s390x cross-targets.
+- [ ] **[milestone:post-alpha.1] Expand Conformance Matrix (`testsuite-pixel-normal.html` Target × Way) to Cross-Target Backends (`CoreCLR .NET 10`, `LLVM BC`, `WasmGC`, `s390x`):**
+  - Add cross-compiled **`CoreCLR (.NET 10)` (`clr-net10` / `NativeAOT`)**, **`LLVM BC` (`llvm-pb`)**, **`WasmGC` (`wasmgc` via Wasmtime)**, and **`s390x` (via QEMU/z/Linux)** target rows into the canonical `Conformance Matrix — Target × Way` ([`testsuite-pixel-normal.html`](docs/reports/testsuite-pixel-normal.html)) so upstream GHC testsuite conformance is tracked uniformly across native, JVM, CLR, LLVM bitcode, WasmGC, and s390x cross-targets.
 
 
 
