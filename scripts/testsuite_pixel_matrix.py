@@ -5492,11 +5492,18 @@ def render_html(catalog, runs_data, title="Testsuite pixel matrix",
            "<div class=\"page cockpit-page\">\n"
            "<header class=\"cockpit-header\"><h1>" + html.escape(title) + "</h1>\n"
            "<p class=\"explainer sub\">Each pixel column is one upstream GHC 9.14 test "
-           "(%d total); each row is one commit from oldest to newest, oldest "
-           "at the top. The top pinned <b>stock</b> row is the stock-GHC "
-           "baseline: greener rows mean closer to stock parity. Hover any "
-           "pixel or commit hash for details. Current runs execute on "
-           "<b>aarch64-darwin</b> (<b>x86_64-linux</b> matrix planned).</p></header>\n" % ntests
+           "in the catalog (<b>%d total</b>); each row is one commit from oldest to newest "
+           "(oldest at the top). Because upstream <code>.T</code> specs gate tests by "
+           "<b>way</b> (<code>only_ways</code>/<code>omit_ways</code>), <b>platform</b> "
+           "(Windows/Linux/x86-only tests skip on <b>aarch64-darwin</b>), and "
+           "<b>compiler capabilities</b> (<code>req_profiling</code>, <code>req_dynamic</code>, "
+           "etc.), each way executes a different eligible subset <b>M</b> (e.g. ~8,535 in "
+           "<code>normal</code>, ~5,232 in <code>optasm</code>, ~2,436 in <code>ghci</code>, "
+           "~1,870 in <code>threaded1/2</code>); skipped/disabled tests are shown neutrally "
+           "and never inflate pass rates (<code>N/M</code> counts only eligible tests run). "
+           "The top pinned <b>stock</b> row is the stock-GHC baseline: greener rows mean "
+           "closer to stock parity. Hover any pixel or commit hash for details "
+           "(<b>x86_64-linux</b> matrix planned).</p></header>\n" % ntests
            + howto_html()
            + "<div class=\"kpis\">\n"
            "<div class=\"card kpi\"><div class=\"k\" title=\"Green pixels in "
