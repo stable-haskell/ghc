@@ -56,6 +56,9 @@ parserControls = do
   verbose <- parsed ["-v1", "Main.hs"]
   v0ThenV1 <- parsed ["-v0", "Main.hs", "-v1"]
   v1ThenV0 <- parsed ["-v1", "Main.hs", "-v0"]
+  debug <- parsed ["-v3", "Main.hs"]
+  v0ThenV3 <- parsed ["-v0", "Main.hs", "-v3"]
+  v3ThenV0 <- parsed ["-v3", "Main.hs", "-v0"]
   pure $
     [ ("default-progress-enabled", not (Cli.coQuiet defaults))
     , ("exact-v0-admitted", Cli.coQuiet quiet)
@@ -71,13 +74,16 @@ parserControls = do
           && Cli.coMaxJstgBytes quiet == 1048576 && Cli.coOpt quiet == "-O1")
     , ("configured-resource-caps", Cli.coTimeoutSecs configuredQuiet == 17
           && Cli.coCpuSecs configuredQuiet == 9 && Cli.coMaxJstgBytes configuredQuiet == 8192)
-    , ("usage-names-exact-option", "[-v0|-v1]" `isInfixOf` Cli.usage "native-cli")
+    , ("usage-names-exact-option", "[-v0|-v1|-v3]" `isInfixOf` Cli.usage "native-cli")
     , ("explicit-v1-admitted", not (Cli.coQuiet verbose) && Cli.coGhcArgs verbose == ["-v1"])
     , ("v0-then-v1-last-wins", not (Cli.coQuiet v0ThenV1) && Cli.coGhcArgs v0ThenV1 == ["-v1"])
     , ("v1-then-v0-last-wins", Cli.coQuiet v1ThenV0 && Cli.coGhcArgs v1ThenV0 == ["-v1"])
+    , ("explicit-v3-admitted", not (Cli.coQuiet debug) && Cli.coGhcArgs debug == ["-v3"])
+    , ("v0-then-v3-last-wins", not (Cli.coQuiet v0ThenV3) && Cli.coGhcArgs v0ThenV3 == ["-v3"])
+    , ("v3-then-v0-last-wins", Cli.coQuiet v3ThenV0 && Cli.coGhcArgs v3ThenV0 == ["-v3"])
     ]
     ++ [("malformed-or-unsupported-" ++ show args, isRefused args) | args <-
-        [["-v0"], ["-v", "Main.hs"], ["-v2", "Main.hs"],
+        [["-v0"], ["-v3"], ["-v", "Main.hs"], ["-v2", "Main.hs"],
          ["-v00", "Main.hs"], ["-v0=0", "Main.hs"], ["--verbosity=0", "Main.hs"],
          ["-v0", "Main.hs", "Other.hs"], ["-v0", "-o"],
          ["-v0", "--cpu", "0", "Main.hs"], ["-v0", "--timeout", "bad", "Main.hs"],
@@ -89,6 +95,8 @@ callbackControls = do
   quiet <- parsed ["Main.hs", "-v0"]
   quietTiming <- parsed ["Main.hs", "-v0", "--timings"]
   quietPrune <- parsed ["Main.hs", "-v0", "--prune"]
+  explicit1 <- parsed ["-v1", "Main.hs"]
+  explicit3 <- parsed ["-v3", "Main.hs"]
   calls <- newIORef ([] :: [String])
   let sink message = modifyIORef' calls (++ [message])
       messages = ["Compiling Main.hs", "Linking extensionless"]
@@ -103,11 +111,28 @@ callbackControls = do
     (\_ -> ioError (userError "announcer failure")) "Compiling Main.hs") :: IO (Either IOException ())
   quietFailure <- try (Cli.withVerbosity quiet
     (\_ -> ioError (userError "announcer failure")) "Compiling Main.hs") :: IO (Either IOException ())
+  -- Compile-only lane: silent like @ghc -c@ by default, announcing
+  -- only under explicit @-v1@/@-v3@ (the testsuite merges compiler
+  -- stdout into @comp.stderr@, so routine lines would pollute
+  -- should_compile goldens).
+  let runCompileOnly opts = do
+        ref <- newIORef ([] :: [String])
+        mapM_ (Cli.compileOnlyAnnouncer opts (\message -> modifyIORef' ref (++ [message])))
+          ["Compiling Main.hs"]
+        readIORef ref
+  defaultCompileOnly <- runCompileOnly defaults
+  quietCompileOnly <- runCompileOnly quiet
+  v1CompileOnly <- runCompileOnly explicit1
+  v3CompileOnly <- runCompileOnly explicit3
   pure
     [ ("default-forwards-exact-messages-in-order", defaultCalls == messages)
     , ("quiet-timing-prune-do-not-call-announcer", quietCalls == messages)
     , ("default-announcer-exception-propagates", case defaultFailure of Left _ -> True; Right _ -> False)
     , ("quiet-announcer-is-not-evaluated", case quietFailure of Right () -> True; Left _ -> False)
+    , ("compile-only-default-silent-like-ghc-c", null defaultCompileOnly)
+    , ("compile-only-quiet-silent", null quietCompileOnly)
+    , ("compile-only-v1-announces", v1CompileOnly == ["Compiling Main.hs"])
+    , ("compile-only-v3-announces", v3CompileOnly == ["Compiling Main.hs"])
     ]
 
 main :: IO ()

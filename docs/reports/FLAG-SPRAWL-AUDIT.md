@@ -12,15 +12,15 @@ Scanned roots: `jvm/`, `native-hs/`, `scripts/`, `tests/`, `Makefile` (excluding
 | Bucket | Count | Meaning |
 | --- | --- | --- |
 | keep-user | 46 | Supported user-facing runtime/driver contract. |
-| keep-diagnostic | 80 | Load-bearing diagnostic/verification/profiling or harness switch. |
+| keep-diagnostic | 76 | Load-bearing diagnostic/verification/profiling or harness switch. |
 | retire-commit-default | 42 | Experimental wave/ISO switch; commit to one default, delete the branch. |
-| retire-dead | 218 | Unread/orphaned; delete lookup and plumbing. |
-| **total** | **386** | across 1098 production references |
+| retire-dead | 219 | Unread/orphaned; delete lookup and plumbing. |
+| **total** | **383** | across 1083 production references |
 
 | Kind | Count |
 | --- | --- |
 | sysprop | 96 |
-| env | 276 |
+| env | 273 |
 | compiler-flag | 14 |
 
 ## Priority Hot-Path Retirement Candidates
@@ -172,10 +172,10 @@ Top `retire-commit-default` flags by hot-path bytecode/branch impact. `First hot
 | `GHC_JVM_GHC_LIBDIR` | env | retire-dead | `unset` | 0 | 16 | 0 | 0 |
 | `GHC_JVM_GHC_ROOT` | env | keep-diagnostic | `unset` | 4 | 0 | 0 | 0 |
 | `GHC_JVM_GOAL_STATE` | env | keep-diagnostic | `str(ROOT` | 2 | 3 | 0 | 0 |
-| `GHC_JVM_HOME` | env | keep-user | `unset` | 72 | 143 | 4 | 3 |
+| `GHC_JVM_HOME` | env | keep-user | `unset` | 71 | 142 | 4 | 3 |
 | `GHC_JVM_INNER_TIMER_STDERR` | env | keep-diagnostic | `unset` | 7 | 1 | 0 | 3 |
 | `GHC_JVM_INSTALL_LAYOUT_MAKEFILE` | env | retire-dead | `unset` | 0 | 1 | 0 | 0 |
-| `GHC_JVM_INSTALL_PREFIX` | env | keep-diagnostic | `unset` | 1 | 3 | 0 | 0 |
+| `GHC_JVM_INSTALL_PREFIX` | env | retire-dead | `unset` | 0 | 2 | 0 | 0 |
 | `GHC_JVM_INTDIV_CHECK_CLASSES` | env | retire-dead | `unset` | 0 | 2 | 0 | 0 |
 | `GHC_JVM_INTDIV_NATIVE_GHC` | env | retire-dead | `unset` | 0 | 2 | 0 | 0 |
 | `GHC_JVM_INTDIV_NATIVE_LIBDIR` | env | retire-dead | `unset` | 0 | 2 | 0 | 0 |
@@ -252,7 +252,7 @@ Top `retire-commit-default` flags by hot-path bytecode/branch impact. `First hot
 | `GHC_JVM_SCHED_INSTALL_HOME` | env | retire-dead | `unset` | 0 | 4 | 0 | 0 |
 | `GHC_JVM_SCHED_NATIVE_GHC` | env | retire-dead | `unset` | 0 | 3 | 0 | 0 |
 | `GHC_JVM_SHARED_JAR` | env | keep-user | `unset` | 8 | 4 | 0 | 0 |
-| `GHC_JVM_SRC` | env | keep-user | `unset` | 15 | 17 | 0 | 1 |
+| `GHC_JVM_SRC` | env | keep-user | `unset` | 11 | 15 | 0 | 1 |
 | `GHC_JVM_STAGE2_WORKER_EXE` | env | keep-diagnostic | `unset` | 9 | 2 | 4 | 0 |
 | `GHC_JVM_STATIC_READ8_COMPILER_JAR` | env | retire-dead | `unset` | 0 | 2 | 0 | 0 |
 | `GHC_JVM_STATIC_READ8_RESULTDIR` | env | retire-dead | `unset` | 0 | 2 | 0 | 0 |
@@ -260,7 +260,7 @@ Top `retire-commit-default` flags by hot-path bytecode/branch impact. `First hot
 | `GHC_JVM_STM_INSTALL_HOME` | env | retire-dead | `unset` | 0 | 8 | 2 | 0 |
 | `GHC_JVM_STM_NATIVE_GHC` | env | retire-dead | `unset` | 0 | 5 | 1 | 0 |
 | `GHC_JVM_STM_O0` | env | retire-dead | `unset` | 0 | 5 | 1 | 0 |
-| `GHC_JVM_STOCK_CONFIG` | env | keep-user | `unset` | 11 | 3 | 0 | 0 |
+| `GHC_JVM_STOCK_CONFIG` | env | keep-user | `unset` | 8 | 0 | 0 | 0 |
 | `GHC_JVM_STOCK_SETUP_ONLY` | env | keep-user | `unset` | 1 | 0 | 0 | 0 |
 | `GHC_JVM_STRUCT_CHECK_CLASSES` | env | retire-dead | `unset` | 0 | 2 | 0 | 0 |
 | `GHC_JVM_STRUCT_NATIVE_GHC` | env | retire-dead | `unset` | 0 | 2 | 0 | 0 |
@@ -315,13 +315,12 @@ Top `retire-commit-default` flags by hot-path bytecode/branch impact. `First hot
 | `GHC_ORACLE_OUT` | env | retire-dead | `unset` | 0 | 3 | 0 | 0 |
 | `GHC_PACKAGE_PATH` | env | keep-diagnostic | `unset` | 8 | 0 | 0 | 0 |
 | `GHC_PIN` | env | keep-diagnostic | `unset` | 9 | 0 | 1 | 0 |
-| `GHC_PINNED_SRC` | env | keep-diagnostic | `unset` | 4 | 59 | 1 | 0 |
-| `GHC_PKG` | env | keep-diagnostic | `unset` | 32 | 46 | 4 | 0 |
+| `GHC_PINNED_SRC` | env | keep-diagnostic | `unset` | 2 | 57 | 1 | 0 |
+| `GHC_PKG` | env | keep-diagnostic | `unset` | 31 | 46 | 4 | 0 |
 | `GHC_PROBE_HS` | env | retire-dead | `unset` | 0 | 6 | 2 | 0 |
 | `GHC_PROBE_VALUES` | env | retire-dead | `unset` | 0 | 10 | 2 | 0 |
 | `GHC_REV` | env | keep-diagnostic | `unset` | 4 | 15 | 3 | 0 |
 | `GHC_REVISION` | env | retire-dead | `unset` | 0 | 15 | 4 | 0 |
-| `GHC_REV_DEFAULT` | env | keep-diagnostic | `unset` | 2 | 0 | 1 | 0 |
 | `GHC_ROOT_ENV` | env | keep-diagnostic | `unset` | 3 | 0 | 1 | 0 |
 | `GHC_RTS_SEED` | env | keep-diagnostic | `unset` | 3 | 1 | 0 | 0 |
 | `GHC_SHA` | env | retire-dead | `unset` | 0 | 7 | 2 | 0 |
@@ -329,18 +328,16 @@ Top `retire-commit-default` flags by hot-path bytecode/branch impact. `First hot
 | `GHC_SOURCE` | env | keep-diagnostic | `unset` | 6 | 2 | 1 | 0 |
 | `GHC_SOURCE_PROFILE` | env | keep-diagnostic | `unset` | 2 | 0 | 1 | 0 |
 | `GHC_SOURCE_REVISION` | env | retire-dead | `unset` | 0 | 4 | 1 | 0 |
-| `GHC_SRC` | env | keep-diagnostic | `unset` | 6 | 39 | 10 | 0 |
-| `GHC_SRC_REV` | env | keep-diagnostic | `GHC_REV_DEFAULT` | 1 | 0 | 0 | 0 |
+| `GHC_SRC` | env | keep-diagnostic | `unset` | 7 | 39 | 10 | 0 |
 | `GHC_TARGET_EMULATOR` | env | keep-diagnostic | `unset` | 6 | 5 | 0 | 0 |
 | `GHC_TESTSUITE_LEDGER` | env | retire-dead | `unset` | 0 | 3 | 1 | 0 |
 | `GHC_TESTSUITE_LEDGER_CURSOR` | env | retire-dead | `unset` | 0 | 4 | 1 | 0 |
-| `GHC_TESTSUITE_ROOT` | env | keep-diagnostic | `_PINNED_TESTSUITE_ROOT` | 1 | 1 | 0 | 0 |
 | `GHC_UNIT` | env | retire-dead | `unset` | 0 | 15 | 0 | 0 |
 | `GHC_USE_DAEMON` | env | keep-user | `unset` | 8 | 22 | 0 | 0 |
 | `GHC_VER` | env | retire-dead | `unset` | 0 | 7 | 2 | 0 |
 | `GHC_VERSION` | env | retire-dead | `unset` | 0 | 23 | 3 | 0 |
 | `ghcjvm.a` | sysprop | retire-dead | `unset` | 0 | 3 | 3 | 0 |
-| `ghcjvm.allowUserFfi` | sysprop | keep-user | `false` | 66 | 488 | 305 | 66 |
+| `ghcjvm.allowUserFfi` | sysprop | keep-user | `false` | 66 | 488 | 304 | 66 |
 | `ghcjvm.aot` | sysprop | keep-user | `unset` | 2 | 3 | 21 | 2 |
 | `ghcjvm.app.jar` | sysprop | keep-user | `unset` | 4 | 4 | 21 | 4 |
 | `ghcjvm.b` | sysprop | retire-dead | `unset` | 0 | 2 | 2 | 0 |
@@ -349,7 +346,7 @@ Top `retire-commit-default` flags by hot-path bytecode/branch impact. `First hot
 | `ghcjvm.bootDocsDir` | sysprop | retire-dead | `unset` | 0 | 6 | 1 | 0 |
 | `ghcjvm.build.root` | sysprop | retire-dead | `unset` | 0 | 3 | 0 | 0 |
 | `ghcjvm.buildRoot` | sysprop | retire-dead | `unset` | 0 | 3 | 1 | 0 |
-| `ghcjvm.checkPrimBounds` | sysprop | keep-diagnostic | `false` | 5 | 16 | 14 | 5 |
+| `ghcjvm.checkPrimBounds` | sysprop | keep-diagnostic | `false` | 5 | 16 | 13 | 5 |
 | `ghcjvm.codegen.boundedLazySpillWindow` | sysprop | retire-dead | `unset` | 0 | 1 | 0 | 0 |
 | `ghcjvm.codegen.cafBootstrap` | sysprop | retire-commit-default | `unset` | 1 | 6 | 6 | 1 |
 | `ghcjvm.codegen.closedWorld` | sysprop | retire-commit-default | `false` | 1 | 17 | 14 | 1 |
@@ -406,7 +403,7 @@ Top `retire-commit-default` flags by hot-path bytecode/branch impact. `First hot
 | `ghcjvm.pinnedBignatJstg` | sysprop | retire-dead | `unset` | 0 | 1 | 0 | 0 |
 | `ghcjvm.pinnedJstgDir` | sysprop | retire-dead | `unset` | 0 | 1 | 0 | 0 |
 | `ghcjvm.pkgCasDir` | sysprop | retire-commit-default | `unset` | 8 | 5 | 0 | 8 |
-| `ghcjvm.posi.lib` | sysprop | keep-user | `unset` | 5 | 91 | 65 | 5 |
+| `ghcjvm.posi.lib` | sysprop | keep-user | `unset` | 5 | 90 | 62 | 5 |
 | `ghcjvm.probeFreshSpill` | sysprop | retire-dead | `unset` | 0 | 2 | 0 | 0 |
 | `ghcjvm.profile` | sysprop | retire-dead | `unset` | 0 | 16 | 16 | 0 |
 | `ghcjvm.program.jar` | sysprop | retire-dead | `unset` | 0 | 4 | 3 | 0 |
@@ -432,7 +429,7 @@ Top `retire-commit-default` flags by hot-path bytecode/branch impact. `First hot
 | `ghcjvm.test.nativeasset` | sysprop | retire-dead | `unset` | 0 | 6 | 1 | 0 |
 | `ghcjvm.tracejit` | sysprop | keep-diagnostic | `unset` | 0 | 1 | 3 | 0 |
 | `ghcjvm.unapproved` | sysprop | retire-dead | `unset` | 0 | 1 | 0 | 0 |
-| `ghcjvm.user.libs` | sysprop | keep-user | `unset` | 1 | 22 | 18 | 1 |
+| `ghcjvm.user.libs` | sysprop | keep-user | `unset` | 1 | 22 | 17 | 1 |
 | `ghcjvm.validator` | sysprop | retire-dead | `unset` | 3 | 2 | 0 | 0 |
 | `ghcjvm.w34q.disable` | sysprop | retire-commit-default | `false` | 8 | 20 | 24 | 8 |
 

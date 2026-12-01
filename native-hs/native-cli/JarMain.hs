@@ -194,7 +194,7 @@ usage :: String -> String
 usage prog =
   "usage: "
     ++ prog
-    ++ " [SRC] [-o OUT] [-O|-O0|-O1|-O2] [-v0|-v1] [-c] [--make] [--home H] [--schema S]"
+    ++ " [SRC] [-o OUT] [-O|-O0|-O1|-O2] [-v0|-v1|-v3] [-c] [--make] [--home H] [--schema S]"
     ++ " [-dcore-lint] [-dstg-lint] [-dcmm-lint]"
     ++ " [--supervisor SV] [--sha256sum E]"
     ++ " [--timeout S] [--cpu S] [--max-jstg-bytes N] [--prune]"
@@ -218,6 +218,7 @@ usage prog =
     ++ "  Early demo: --prune enables experimental metadata pruning.\n"
     ++ "  --native-plan-pair is an experimental opt-in for two return-only methods; default off, incompatible with --prune.\n"
     ++ "  -v0 suppresses routine progress; diagnostics and explicit --timings remain.\n"
+    ++ "  -v3 forwards GHC -v3 and enables Java-alias/boot-reuse debug lines on stderr (otherwise silent).\n"
     ++ "  Lint options run pinned GHC checks; Cmm lint checks oracle-native Cmm, not JVM code.\n"
     ++ "  Per-stage diagnostic cap: 1 MiB; --timings writes phase observations to stderr.\n"
     ++ "  --save-main-jstg DIR is default-off diagnostics: DIR must be absolute and\n"
@@ -294,6 +295,10 @@ parseArgs argv = go argv emptyOpts
     go ("-O2" : rest) opts = go rest (opts {coOpt = "-O2"})
     go ("-v0" : rest) opts = go rest (opts {coQuiet = True})
     go ("-v1" : rest) opts = go rest (opts {coQuiet = False, coGhcArgs = coGhcArgs opts ++ ["-v1"]})
+    -- Debug verbosity: forwarded to the real frontend like -v1, and
+    -- arms the Java-alias/boot-reuse debug lines on stderr (silent
+    -- otherwise). -v2 stays refused: no live row carries it.
+    go ("-v3" : rest) opts = go rest (opts {coQuiet = False, coGhcArgs = coGhcArgs opts ++ ["-v3"]})
     go ("-c" : rest) opts = go rest (opts {coCompileOnly = True})
     go ("--make" : rest) opts
       | coMake opts = Left "duplicate --make"
@@ -761,6 +766,17 @@ withVerbosity opts announce
   | coQuiet opts = const (pure ())
   | otherwise = announce
 
+-- | Compile-only announcements stay silent like @ghc -c@: upstream
+-- @simple_build@ merges compiler stdout into @comp.stderr@ for golden
+-- comparison, so routine @Compiling@ lines may only appear under
+-- explicit verbosity (@-v1@/@-v3@, never @-v0@). The link lane keeps
+-- its exact two phase lines by default.
+compileOnlyAnnouncer :: JarCliOpts -> (String -> IO ()) -> String -> IO ()
+compileOnlyAnnouncer opts announce
+  | coQuiet opts = const (pure ())
+  | any (`elem` coGhcArgs opts) ["-v1", "-v3"] = announce
+  | otherwise = const (pure ())
+
 -- | Run one source-to-JAR compilation: discover, bind schema, run the
 -- frozen library, report the receipt.
 runJar :: JarCliOpts -> IO ExitCode
@@ -867,9 +883,9 @@ runJar opts = do
               -- Compile-only lane (@-c@, or @--make@ without @-o@): the
               -- real GHC frontend typechecks and emits object/interface
               -- files with no @Main@ entry requirement and no JAR link
-              -- (one @Compiling@ line per source, no @Linking@ line).
-              -- Type errors exit 1 with the real GHC diagnostic, never
-              -- CLI usage text.
+              -- (silent like @ghc -c@; one @Compiling@ line per source
+              -- only under @-v1@/@-v3@, no @Linking@ line). Type errors
+              -- exit 1 with the real GHC diagnostic, never CLI usage text.
               case bootJavaOf opts of
                 Left why -> do
                   hPutStrLn stderr ("source-to-jar refused: " ++ why)
@@ -877,7 +893,7 @@ runJar opts = do
                 Right bootJava ->
                   if jrCompileOnly req
                     then do
-                      outcome <- runSourceToJarCompileOnlyAnnouncedTimedWithVerifier (Just verifier) timing (withVerbosity opts announceProgress) req
+                      outcome <- runSourceToJarCompileOnlyAnnouncedTimedWithVerifier (Just verifier) timing (compileOnlyAnnouncer opts announceProgress) req
                       report outcome
                     else if coPrune opts
                     then case pruneTools resources of
@@ -905,8 +921,9 @@ runJar opts = do
             _ -> return (ExitFailure 1)
         -- The typed receipt stays internal: required stdout is
         -- exactly the phase lines by default (Compiling/Linking on
-        -- the link lane, one Compiling per source on the compile-only
-        -- lane), or empty with -v0.
+        -- the link lane; the compile-only lane is silent like ghc -c
+        -- and announces one Compiling per source only under -v1/-v3),
+        -- or empty with -v0.
         Right _ -> return ExitSuccess
 
 -- | Entry point: @--help@\/@--version@ win wherever they appear.

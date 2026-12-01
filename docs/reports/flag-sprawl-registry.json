@@ -35,13 +35,13 @@
     ]
   },
   "summary": {
-    "total": 386,
+    "total": 383,
     "keep-user": 46,
-    "keep-diagnostic": 80,
+    "keep-diagnostic": 76,
     "retire-commit-default": 42,
-    "retire-dead": 218,
+    "retire-dead": 219,
     "sysprop": 96,
-    "env": 276,
+    "env": 273,
     "compiler-flag": 14
   },
   "flags": [
@@ -146,7 +146,7 @@
         },
         {
           "file": "Makefile",
-          "line": 1344,
+          "line": 1322,
           "role": "read",
           "detail": "value=cas-condy"
         },
@@ -1856,49 +1856,49 @@
         },
         {
           "file": "Makefile",
-          "line": 1228,
+          "line": 1206,
           "role": "mention",
           "detail": "mention"
         },
         {
           "file": "Makefile",
-          "line": 1229,
+          "line": 1207,
           "role": "mention",
           "detail": "shell-ref"
         },
         {
           "file": "Makefile",
-          "line": 1230,
+          "line": 1208,
           "role": "mention",
           "detail": "shell-ref"
         },
         {
           "file": "Makefile",
-          "line": 1232,
+          "line": 1210,
           "role": "mention",
           "detail": "shell-ref"
         },
         {
           "file": "Makefile",
-          "line": 5588,
+          "line": 5566,
           "role": "mention",
           "detail": "mention"
         },
         {
           "file": "Makefile",
-          "line": 5588,
+          "line": 5566,
           "role": "set",
           "detail": "set"
         },
         {
           "file": "Makefile",
-          "line": 5589,
+          "line": 5567,
           "role": "mention",
           "detail": "shell-ref"
         },
         {
           "file": "Makefile",
-          "line": 5590,
+          "line": 5568,
           "role": "mention",
           "detail": "shell-ref"
         },
@@ -3696,19 +3696,19 @@
       "defining": [
         {
           "file": "Makefile",
-          "line": 4907,
+          "line": 4885,
           "role": "mention",
           "detail": "shell-ref"
         },
         {
           "file": "Makefile",
-          "line": 4908,
+          "line": 4886,
           "role": "mention",
           "detail": "mention"
         },
         {
           "file": "Makefile",
-          "line": 4909,
+          "line": 4887,
           "role": "mention",
           "detail": "shell-ref"
         }
@@ -3730,19 +3730,19 @@
       "defining": [
         {
           "file": "Makefile",
-          "line": 4907,
+          "line": 4885,
           "role": "mention",
           "detail": "shell-ref"
         },
         {
           "file": "Makefile",
-          "line": 4908,
+          "line": 4886,
           "role": "mention",
           "detail": "mention"
         },
         {
           "file": "Makefile",
-          "line": 4909,
+          "line": 4887,
           "role": "mention",
           "detail": "shell-ref"
         }
@@ -3764,25 +3764,25 @@
       "defining": [
         {
           "file": "Makefile",
-          "line": 4895,
+          "line": 4873,
           "role": "mention",
           "detail": "shell-ref"
         },
         {
           "file": "Makefile",
-          "line": 4896,
+          "line": 4874,
           "role": "mention",
           "detail": "mention"
         },
         {
           "file": "Makefile",
-          "line": 4898,
+          "line": 4876,
           "role": "mention",
           "detail": "shell-ref"
         },
         {
           "file": "Makefile",
-          "line": 4900,
+          "line": 4878,
           "role": "mention",
           "detail": "shell-ref"
         }
@@ -3880,19 +3880,19 @@
       "defining": [
         {
           "file": "Makefile",
-          "line": 4896,
+          "line": 4874,
           "role": "mention",
           "detail": "mention"
         },
         {
           "file": "Makefile",
-          "line": 4897,
+          "line": 4875,
           "role": "mention",
           "detail": "shell-ref"
         },
         {
           "file": "Makefile",
-          "line": 4898,
+          "line": 4876,
           "role": "mention",
           "detail": "shell-ref"
         }
@@ -3914,43 +3914,43 @@
       "defining": [
         {
           "file": "Makefile",
-          "line": 4895,
+          "line": 4873,
           "role": "mention",
           "detail": "shell-ref"
         },
         {
           "file": "Makefile",
-          "line": 4896,
+          "line": 4874,
           "role": "mention",
           "detail": "mention"
         },
         {
           "file": "Makefile",
-          "line": 4898,
+          "line": 4876,
           "role": "mention",
           "detail": "shell-ref"
         },
         {
           "file": "Makefile",
-          "line": 4900,
+          "line": 4878,
           "role": "mention",
           "detail": "shell-ref"
         },
         {
           "file": "Makefile",
-          "line": 4907,
+          "line": 4885,
           "role": "mention",
           "detail": "shell-ref"
         },
         {
           "file": "Makefile",
-          "line": 4908,
+          "line": 4886,
           "role": "mention",
           "detail": "mention"
         },
         {
           "file": "Makefile",
-          "line": 4909,
+          "line": 4887,
           "role": "mention",
           "detail": "shell-ref"
         }
@@ -3972,7 +3972,7 @@
       "defining": [
         {
           "file": "Makefile",
-          "line": 6645,
+          "line": 6623,
           "role": "mention",
           "detail": "shell-ref"
         },
@@ -4006,7 +4006,7 @@
       "defining": [
         {
           "file": "Makefile",
-          "line": 6645,
+          "line": 6623,
           "role": "mention",
           "detail": "shell-ref"
         },
@@ -4034,7 +4034,7 @@
       "defining": [
         {
           "file": "Makefile",
-          "line": 6645,
+          "line": 6623,
           "role": "mention",
           "detail": "shell-ref"
         },
@@ -5360,235 +5360,235 @@
         },
         {
           "file": "Makefile",
-          "line": 1446,
+          "line": 1424,
           "role": "mention",
           "detail": "shell-ref"
         },
         {
           "file": "Makefile",
-          "line": 1454,
+          "line": 1432,
           "role": "mention",
           "detail": "shell-ref"
         },
         {
           "file": "Makefile",
-          "line": 1462,
+          "line": 1440,
           "role": "mention",
           "detail": "shell-ref"
         },
         {
           "file": "Makefile",
-          "line": 1470,
+          "line": 1448,
           "role": "mention",
           "detail": "shell-ref"
         },
         {
           "file": "Makefile",
-          "line": 1481,
+          "line": 1459,
           "role": "mention",
           "detail": "shell-ref"
         },
         {
           "file": "Makefile",
-          "line": 1489,
+          "line": 1467,
           "role": "mention",
           "detail": "shell-ref"
         },
         {
           "file": "Makefile",
-          "line": 1497,
+          "line": 1475,
           "role": "mention",
           "detail": "shell-ref"
         },
         {
           "file": "Makefile",
-          "line": 1505,
+          "line": 1483,
           "role": "mention",
           "detail": "shell-ref"
         },
         {
           "file": "Makefile",
-          "line": 1513,
+          "line": 1491,
           "role": "mention",
           "detail": "shell-ref"
         },
         {
           "file": "Makefile",
-          "line": 1521,
+          "line": 1499,
           "role": "mention",
           "detail": "shell-ref"
         },
         {
           "file": "Makefile",
-          "line": 1529,
+          "line": 1507,
           "role": "mention",
           "detail": "shell-ref"
         },
         {
           "file": "Makefile",
-          "line": 1537,
+          "line": 1515,
           "role": "mention",
           "detail": "shell-ref"
         },
         {
           "file": "Makefile",
-          "line": 1545,
+          "line": 1523,
           "role": "mention",
           "detail": "shell-ref"
         },
         {
           "file": "Makefile",
-          "line": 1553,
+          "line": 1531,
           "role": "mention",
           "detail": "shell-ref"
         },
         {
           "file": "Makefile",
-          "line": 1561,
+          "line": 1539,
           "role": "mention",
           "detail": "shell-ref"
         },
         {
           "file": "Makefile",
-          "line": 1569,
+          "line": 1547,
           "role": "mention",
           "detail": "shell-ref"
         },
         {
           "file": "Makefile",
-          "line": 1577,
+          "line": 1555,
           "role": "mention",
           "detail": "shell-ref"
         },
         {
           "file": "Makefile",
-          "line": 1587,
+          "line": 1565,
           "role": "mention",
           "detail": "shell-ref"
         },
         {
           "file": "Makefile",
-          "line": 1597,
+          "line": 1575,
           "role": "mention",
           "detail": "shell-ref"
         },
         {
           "file": "Makefile",
-          "line": 1606,
+          "line": 1584,
           "role": "mention",
           "detail": "shell-ref"
         },
         {
           "file": "Makefile",
-          "line": 1615,
+          "line": 1593,
           "role": "mention",
           "detail": "shell-ref"
         },
         {
           "file": "Makefile",
-          "line": 1623,
+          "line": 1601,
           "role": "mention",
           "detail": "shell-ref"
         },
         {
           "file": "Makefile",
-          "line": 1640,
+          "line": 1618,
           "role": "mention",
           "detail": "shell-ref"
         },
         {
           "file": "Makefile",
-          "line": 6154,
+          "line": 6132,
           "role": "mention",
           "detail": "shell-ref"
         },
         {
           "file": "Makefile",
-          "line": 6163,
+          "line": 6141,
           "role": "mention",
           "detail": "shell-ref"
         },
         {
           "file": "Makefile",
-          "line": 6191,
+          "line": 6169,
           "role": "mention",
           "detail": "shell-ref"
         },
         {
           "file": "Makefile",
-          "line": 6210,
+          "line": 6188,
           "role": "mention",
           "detail": "shell-ref"
         },
         {
           "file": "Makefile",
-          "line": 6225,
+          "line": 6203,
           "role": "mention",
           "detail": "shell-ref"
         },
         {
           "file": "Makefile",
-          "line": 6613,
+          "line": 6591,
           "role": "mention",
           "detail": "shell-ref"
         },
         {
           "file": "Makefile",
-          "line": 6621,
+          "line": 6599,
           "role": "mention",
           "detail": "shell-ref"
         },
         {
           "file": "Makefile",
-          "line": 6629,
+          "line": 6607,
           "role": "mention",
           "detail": "shell-ref"
         },
         {
           "file": "Makefile",
-          "line": 6637,
+          "line": 6615,
           "role": "mention",
           "detail": "shell-ref"
         },
         {
           "file": "Makefile",
-          "line": 6653,
+          "line": 6631,
           "role": "mention",
           "detail": "shell-ref"
         },
         {
           "file": "Makefile",
-          "line": 6661,
+          "line": 6639,
           "role": "mention",
           "detail": "shell-ref"
         },
         {
           "file": "Makefile",
-          "line": 6669,
+          "line": 6647,
           "role": "mention",
           "detail": "shell-ref"
         },
         {
           "file": "Makefile",
-          "line": 6677,
+          "line": 6655,
           "role": "mention",
           "detail": "shell-ref"
         },
         {
           "file": "Makefile",
-          "line": 6685,
+          "line": 6663,
           "role": "mention",
           "detail": "shell-ref"
         },
         {
           "file": "Makefile",
-          "line": 6693,
+          "line": 6671,
           "role": "mention",
           "detail": "shell-ref"
         },
         {
           "file": "Makefile",
-          "line": 6701,
+          "line": 6679,
           "role": "mention",
           "detail": "shell-ref"
         }
@@ -5628,13 +5628,13 @@
         },
         {
           "file": "Makefile",
-          "line": 641,
+          "line": 619,
           "role": "mention",
           "detail": "shell-ref"
         },
         {
           "file": "Makefile",
-          "line": 642,
+          "line": 620,
           "role": "mention",
           "detail": "mention"
         }
@@ -5836,7 +5836,7 @@
         },
         {
           "file": "Makefile",
-          "line": 370,
+          "line": 348,
           "role": "mention",
           "detail": "mention"
         },
@@ -5876,7 +5876,7 @@
         },
         {
           "file": "Makefile",
-          "line": 370,
+          "line": 348,
           "role": "mention",
           "detail": "mention"
         },
@@ -6908,43 +6908,43 @@
       "defining": [
         {
           "file": "Makefile",
-          "line": 670,
+          "line": 648,
           "role": "mention",
           "detail": "mention"
         },
         {
           "file": "Makefile",
-          "line": 685,
+          "line": 663,
           "role": "mention",
           "detail": "mention"
         },
         {
           "file": "Makefile",
-          "line": 687,
+          "line": 665,
           "role": "mention",
           "detail": "mention"
         },
         {
           "file": "Makefile",
-          "line": 690,
+          "line": 668,
           "role": "mention",
           "detail": "mention"
         },
         {
           "file": "Makefile",
-          "line": 693,
+          "line": 671,
           "role": "mention",
           "detail": "mention"
         },
         {
           "file": "Makefile",
-          "line": 697,
+          "line": 675,
           "role": "mention",
           "detail": "mention"
         },
         {
           "file": "Makefile",
-          "line": 702,
+          "line": 680,
           "role": "mention",
           "detail": "mention"
         }
@@ -7359,8 +7359,8 @@
       "rationale": "Supported user-facing runtime/driver contract.",
       "default": "unset",
       "production_reads": 6,
-      "production_mentions": 66,
-      "test_refs": 143,
+      "production_mentions": 65,
+      "test_refs": 142,
       "override_refs": 4,
       "hot_reads": 3,
       "first_hot_read": "jvm/compiler/src/ghcjvm/compiler/driver/Resources.java:21",
@@ -7697,23 +7697,17 @@
     {
       "name": "GHC_JVM_INSTALL_PREFIX",
       "kind": "env",
-      "bucket": "keep-diagnostic",
-      "rationale": "CI/harness orchestration plumbing that load-bearing workflows depend on (not a user contract; revisit if the workflow retires).",
+      "bucket": "retire-dead",
+      "rationale": "Unread in production: referenced only in tests/Makefile or via bare mentions with no production reader. Delete the lookup/plumbing.",
       "default": "unset",
       "production_reads": 0,
-      "production_mentions": 1,
-      "test_refs": 3,
+      "production_mentions": 0,
+      "test_refs": 2,
       "override_refs": 0,
       "hot_reads": 0,
       "first_hot_read": "",
       "values_seen": [],
       "defining": [
-        {
-          "file": "scripts/run_upstream_testsuite_campaign.py",
-          "line": 631,
-          "role": "mention",
-          "detail": "mention"
-        },
         {
           "file": "jvm/compiler/test/ghcjvm/compiler/UpstreamTestsuiteBatchDriver.java",
           "line": 124,
@@ -7723,12 +7717,6 @@
         {
           "file": "jvm/compiler/test/ghcjvm/compiler/UpstreamTestsuiteBatchDriver.java",
           "line": 395,
-          "role": "mention",
-          "detail": "mention"
-        },
-        {
-          "file": "tests/foundation/test_upstream_testsuite_campaign.py",
-          "line": 74,
           "role": "mention",
           "detail": "mention"
         }
@@ -8814,7 +8802,7 @@
       "defining": [
         {
           "file": "Makefile",
-          "line": 7024,
+          "line": 7002,
           "role": "mention",
           "detail": "shell-ref"
         },
@@ -8848,7 +8836,7 @@
       "defining": [
         {
           "file": "Makefile",
-          "line": 7024,
+          "line": 7002,
           "role": "mention",
           "detail": "shell-ref"
         },
@@ -9310,25 +9298,25 @@
       "defining": [
         {
           "file": "Makefile",
-          "line": 1574,
+          "line": 1552,
           "role": "mention",
           "detail": "mention"
         },
         {
           "file": "Makefile",
-          "line": 1579,
+          "line": 1557,
           "role": "mention",
           "detail": "shell-ref"
         },
         {
           "file": "Makefile",
-          "line": 1588,
+          "line": 1566,
           "role": "mention",
           "detail": "shell-ref"
         },
         {
           "file": "Makefile",
-          "line": 1598,
+          "line": 1576,
           "role": "mention",
           "detail": "shell-ref"
         },
@@ -9398,181 +9386,211 @@
         },
         {
           "file": "Makefile",
-          "line": 1445,
+          "line": 1423,
           "role": "mention",
           "detail": "shell-ref"
         },
         {
           "file": "Makefile",
-          "line": 1453,
+          "line": 1431,
           "role": "mention",
           "detail": "shell-ref"
         },
         {
           "file": "Makefile",
-          "line": 1461,
+          "line": 1439,
           "role": "mention",
           "detail": "shell-ref"
         },
         {
           "file": "Makefile",
-          "line": 1469,
+          "line": 1447,
           "role": "mention",
           "detail": "shell-ref"
         },
         {
           "file": "Makefile",
-          "line": 1480,
+          "line": 1458,
           "role": "mention",
           "detail": "shell-ref"
         },
         {
           "file": "Makefile",
-          "line": 1488,
+          "line": 1466,
           "role": "mention",
           "detail": "shell-ref"
         },
         {
           "file": "Makefile",
-          "line": 1496,
+          "line": 1474,
           "role": "mention",
           "detail": "shell-ref"
         },
         {
           "file": "Makefile",
-          "line": 1504,
+          "line": 1482,
           "role": "mention",
           "detail": "shell-ref"
         },
         {
           "file": "Makefile",
-          "line": 1512,
+          "line": 1490,
           "role": "mention",
           "detail": "shell-ref"
         },
         {
           "file": "Makefile",
-          "line": 1520,
+          "line": 1498,
           "role": "mention",
           "detail": "shell-ref"
         },
         {
           "file": "Makefile",
-          "line": 1528,
+          "line": 1506,
           "role": "mention",
           "detail": "shell-ref"
         },
         {
           "file": "Makefile",
-          "line": 1536,
+          "line": 1514,
           "role": "mention",
           "detail": "shell-ref"
         },
         {
           "file": "Makefile",
-          "line": 1544,
+          "line": 1522,
           "role": "mention",
           "detail": "shell-ref"
         },
         {
           "file": "Makefile",
-          "line": 1552,
+          "line": 1530,
           "role": "mention",
           "detail": "shell-ref"
         },
         {
           "file": "Makefile",
-          "line": 1560,
+          "line": 1538,
           "role": "mention",
           "detail": "shell-ref"
         },
         {
           "file": "Makefile",
-          "line": 1568,
+          "line": 1546,
           "role": "mention",
           "detail": "shell-ref"
         },
         {
           "file": "Makefile",
-          "line": 1576,
+          "line": 1554,
           "role": "mention",
           "detail": "shell-ref"
         },
         {
           "file": "Makefile",
-          "line": 1586,
+          "line": 1564,
           "role": "mention",
           "detail": "shell-ref"
         },
         {
           "file": "Makefile",
-          "line": 1596,
+          "line": 1574,
           "role": "mention",
           "detail": "shell-ref"
         },
         {
           "file": "Makefile",
-          "line": 1605,
+          "line": 1583,
           "role": "mention",
           "detail": "shell-ref"
         },
         {
           "file": "Makefile",
-          "line": 1614,
+          "line": 1592,
           "role": "mention",
           "detail": "shell-ref"
         },
         {
           "file": "Makefile",
-          "line": 1622,
+          "line": 1600,
           "role": "mention",
           "detail": "shell-ref"
         },
         {
           "file": "Makefile",
-          "line": 1630,
+          "line": 1608,
           "role": "mention",
           "detail": "shell-ref"
         },
         {
           "file": "Makefile",
-          "line": 1639,
+          "line": 1617,
           "role": "mention",
           "detail": "shell-ref"
         },
         {
           "file": "Makefile",
-          "line": 1977,
+          "line": 1955,
           "role": "mention",
           "detail": "shell-ref"
         },
         {
           "file": "Makefile",
-          "line": 1978,
+          "line": 1956,
           "role": "mention",
           "detail": "mention"
         },
         {
           "file": "Makefile",
-          "line": 1989,
+          "line": 1967,
           "role": "mention",
           "detail": "shell-ref"
         },
         {
           "file": "Makefile",
-          "line": 1990,
+          "line": 1968,
           "role": "mention",
           "detail": "mention"
         },
         {
           "file": "Makefile",
-          "line": 4894,
+          "line": 4872,
           "role": "mention",
           "detail": "shell-ref"
         },
         {
           "file": "Makefile",
-          "line": 4906,
+          "line": 4884,
+          "role": "mention",
+          "detail": "shell-ref"
+        },
+        {
+          "file": "Makefile",
+          "line": 6078,
+          "role": "mention",
+          "detail": "shell-ref"
+        },
+        {
+          "file": "Makefile",
+          "line": 6082,
+          "role": "mention",
+          "detail": "shell-ref"
+        },
+        {
+          "file": "Makefile",
+          "line": 6086,
+          "role": "mention",
+          "detail": "shell-ref"
+        },
+        {
+          "file": "Makefile",
+          "line": 6092,
+          "role": "mention",
+          "detail": "shell-ref"
+        },
+        {
+          "file": "Makefile",
+          "line": 6096,
           "role": "mention",
           "detail": "shell-ref"
         },
@@ -9584,37 +9602,7 @@
         },
         {
           "file": "Makefile",
-          "line": 6104,
-          "role": "mention",
-          "detail": "shell-ref"
-        },
-        {
-          "file": "Makefile",
-          "line": 6108,
-          "role": "mention",
-          "detail": "shell-ref"
-        },
-        {
-          "file": "Makefile",
-          "line": 6114,
-          "role": "mention",
-          "detail": "shell-ref"
-        },
-        {
-          "file": "Makefile",
-          "line": 6118,
-          "role": "mention",
-          "detail": "shell-ref"
-        },
-        {
-          "file": "Makefile",
-          "line": 6122,
-          "role": "mention",
-          "detail": "shell-ref"
-        },
-        {
-          "file": "Makefile",
-          "line": 6128,
+          "line": 6106,
           "role": "mention",
           "detail": "shell-ref"
         }
@@ -11080,13 +11068,13 @@
       "defining": [
         {
           "file": "Makefile",
-          "line": 6282,
+          "line": 6260,
           "role": "mention",
           "detail": "mention"
         },
         {
           "file": "Makefile",
-          "line": 6283,
+          "line": 6261,
           "role": "mention",
           "detail": "mention"
         },
@@ -11620,31 +11608,31 @@
         },
         {
           "file": "scripts/ghc_jvm.py",
-          "line": 965,
+          "line": 1031,
           "role": "mention",
           "detail": "mention"
         },
         {
           "file": "scripts/ghc_jvm.py",
-          "line": 1617,
+          "line": 1783,
           "role": "mention",
           "detail": "mention"
         },
         {
           "file": "scripts/ghc_jvm.py",
-          "line": 1640,
+          "line": 1806,
           "role": "mention",
           "detail": "mention"
         },
         {
           "file": "scripts/ghc_jvm.py",
-          "line": 2372,
+          "line": 2538,
           "role": "mention",
           "detail": "mention"
         },
         {
           "file": "scripts/ghc_jvm.py",
-          "line": 2881,
+          "line": 3047,
           "role": "mention",
           "detail": "mention"
         },
@@ -11792,25 +11780,25 @@
       "defining": [
         {
           "file": "Makefile",
-          "line": 1574,
+          "line": 1552,
           "role": "mention",
           "detail": "mention"
         },
         {
           "file": "Makefile",
-          "line": 1579,
+          "line": 1557,
           "role": "mention",
           "detail": "shell-ref"
         },
         {
           "file": "Makefile",
-          "line": 1589,
+          "line": 1567,
           "role": "mention",
           "detail": "shell-ref"
         },
         {
           "file": "Makefile",
-          "line": 1598,
+          "line": 1576,
           "role": "mention",
           "detail": "shell-ref"
         },
@@ -12076,9 +12064,9 @@
       "bucket": "keep-user",
       "rationale": "Supported user-facing runtime/driver contract.",
       "default": "unset",
-      "production_reads": 1,
-      "production_mentions": 14,
-      "test_refs": 17,
+      "production_reads": 0,
+      "production_mentions": 11,
+      "test_refs": 15,
       "override_refs": 0,
       "hot_reads": 1,
       "first_hot_read": "jvm/compiler/src/ghcjvm/compiler/driver/Subprocess.java:116",
@@ -12145,34 +12133,10 @@
           "detail": "mention"
         },
         {
-          "file": "scripts/conformance_import_ghc_testsuite.py",
-          "line": 14,
-          "role": "mention",
-          "detail": "shell-ref"
-        },
-        {
-          "file": "scripts/conformance_import_ghc_testsuite.py",
-          "line": 15,
-          "role": "mention",
-          "detail": "shell-ref"
-        },
-        {
-          "file": "scripts/conformance_import_ghc_testsuite.py",
-          "line": 75,
-          "role": "read",
-          "detail": "get"
-        },
-        {
-          "file": "scripts/conformance_import_ghc_testsuite.py",
-          "line": 79,
+          "file": "scripts/buildqueue.py",
+          "line": 102,
           "role": "mention",
           "detail": "mention"
-        },
-        {
-          "file": "scripts/conformance_import_ghc_testsuite.py",
-          "line": 212,
-          "role": "mention",
-          "detail": "shell-ref"
         },
         {
           "file": "Makefile",
@@ -12189,18 +12153,6 @@
         {
           "file": "Makefile",
           "line": 70,
-          "role": "mention",
-          "detail": "mention"
-        },
-        {
-          "file": "tests/conformance/test_harness.py",
-          "line": 1006,
-          "role": "read",
-          "detail": "get"
-        },
-        {
-          "file": "tests/conformance/test_harness.py",
-          "line": 1008,
           "role": "mention",
           "detail": "mention"
         },
@@ -12631,8 +12583,8 @@
       "rationale": "Supported user-facing runtime/driver contract.",
       "default": "unset",
       "production_reads": 2,
-      "production_mentions": 9,
-      "test_refs": 3,
+      "production_mentions": 6,
+      "test_refs": 0,
       "override_refs": 0,
       "hot_reads": 0,
       "first_hot_read": "",
@@ -12683,42 +12635,6 @@
         {
           "file": "native-hs/codegen/StockTestsuiteHc.hs",
           "line": 143,
-          "role": "mention",
-          "detail": "mention"
-        },
-        {
-          "file": "scripts/ghc_testsuite_hc_wrapper.py",
-          "line": 7,
-          "role": "mention",
-          "detail": "mention"
-        },
-        {
-          "file": "scripts/ghc_testsuite_hc_wrapper.py",
-          "line": 51,
-          "role": "mention",
-          "detail": "mention"
-        },
-        {
-          "file": "scripts/run_stock_ghc_testsuite.py",
-          "line": 413,
-          "role": "mention",
-          "detail": "mention"
-        },
-        {
-          "file": "tests/foundation/test_stock_ghc_testsuite.py",
-          "line": 447,
-          "role": "mention",
-          "detail": "mention"
-        },
-        {
-          "file": "tests/foundation/test_stock_ghc_testsuite.py",
-          "line": 595,
-          "role": "mention",
-          "detail": "mention"
-        },
-        {
-          "file": "tests/ghc-testsuite/jvm-fast-config.py",
-          "line": 6,
           "role": "mention",
           "detail": "mention"
         }
@@ -13100,7 +13016,7 @@
         },
         {
           "file": "Makefile",
-          "line": 1631,
+          "line": 1609,
           "role": "mention",
           "detail": "shell-ref"
         },
@@ -13224,199 +13140,199 @@
         },
         {
           "file": "Makefile",
-          "line": 1446,
+          "line": 1424,
           "role": "mention",
           "detail": "shell-ref"
         },
         {
           "file": "Makefile",
-          "line": 1454,
+          "line": 1432,
           "role": "mention",
           "detail": "shell-ref"
         },
         {
           "file": "Makefile",
-          "line": 1462,
+          "line": 1440,
           "role": "mention",
           "detail": "shell-ref"
         },
         {
           "file": "Makefile",
-          "line": 1470,
+          "line": 1448,
           "role": "mention",
           "detail": "shell-ref"
         },
         {
           "file": "Makefile",
-          "line": 1481,
+          "line": 1459,
           "role": "mention",
           "detail": "shell-ref"
         },
         {
           "file": "Makefile",
-          "line": 1489,
+          "line": 1467,
           "role": "mention",
           "detail": "shell-ref"
         },
         {
           "file": "Makefile",
-          "line": 1497,
+          "line": 1475,
           "role": "mention",
           "detail": "shell-ref"
         },
         {
           "file": "Makefile",
-          "line": 1505,
+          "line": 1483,
           "role": "mention",
           "detail": "shell-ref"
         },
         {
           "file": "Makefile",
-          "line": 1513,
+          "line": 1491,
           "role": "mention",
           "detail": "shell-ref"
         },
         {
           "file": "Makefile",
-          "line": 1521,
+          "line": 1499,
           "role": "mention",
           "detail": "shell-ref"
         },
         {
           "file": "Makefile",
-          "line": 1529,
+          "line": 1507,
           "role": "mention",
           "detail": "shell-ref"
         },
         {
           "file": "Makefile",
-          "line": 1537,
+          "line": 1515,
           "role": "mention",
           "detail": "shell-ref"
         },
         {
           "file": "Makefile",
-          "line": 1545,
+          "line": 1523,
           "role": "mention",
           "detail": "shell-ref"
         },
         {
           "file": "Makefile",
-          "line": 1553,
+          "line": 1531,
           "role": "mention",
           "detail": "shell-ref"
         },
         {
           "file": "Makefile",
-          "line": 1561,
+          "line": 1539,
           "role": "mention",
           "detail": "shell-ref"
         },
         {
           "file": "Makefile",
-          "line": 1569,
+          "line": 1547,
           "role": "mention",
           "detail": "shell-ref"
         },
         {
           "file": "Makefile",
-          "line": 1597,
+          "line": 1575,
           "role": "mention",
           "detail": "shell-ref"
         },
         {
           "file": "Makefile",
-          "line": 1606,
+          "line": 1584,
           "role": "mention",
           "detail": "shell-ref"
         },
         {
           "file": "Makefile",
-          "line": 1615,
+          "line": 1593,
           "role": "mention",
           "detail": "shell-ref"
         },
         {
           "file": "Makefile",
-          "line": 1623,
+          "line": 1601,
           "role": "mention",
           "detail": "shell-ref"
         },
         {
           "file": "Makefile",
-          "line": 1631,
+          "line": 1609,
           "role": "mention",
           "detail": "shell-ref"
         },
         {
           "file": "Makefile",
-          "line": 6154,
+          "line": 6132,
           "role": "mention",
           "detail": "shell-ref"
         },
         {
           "file": "Makefile",
-          "line": 6163,
+          "line": 6141,
           "role": "mention",
           "detail": "shell-ref"
         },
         {
           "file": "Makefile",
-          "line": 6191,
+          "line": 6169,
           "role": "mention",
           "detail": "shell-ref"
         },
         {
           "file": "Makefile",
-          "line": 6210,
+          "line": 6188,
           "role": "mention",
           "detail": "shell-ref"
         },
         {
           "file": "Makefile",
-          "line": 6225,
+          "line": 6203,
           "role": "mention",
           "detail": "shell-ref"
         },
         {
           "file": "Makefile",
-          "line": 6613,
+          "line": 6591,
           "role": "mention",
           "detail": "shell-ref"
         },
         {
           "file": "Makefile",
-          "line": 6621,
+          "line": 6599,
           "role": "mention",
           "detail": "shell-ref"
         },
         {
           "file": "Makefile",
-          "line": 6629,
+          "line": 6607,
           "role": "mention",
           "detail": "shell-ref"
         },
         {
           "file": "Makefile",
-          "line": 6637,
+          "line": 6615,
           "role": "mention",
           "detail": "shell-ref"
         },
         {
           "file": "Makefile",
-          "line": 6653,
+          "line": 6631,
           "role": "mention",
           "detail": "shell-ref"
         },
         {
           "file": "Makefile",
-          "line": 6661,
+          "line": 6639,
           "role": "mention",
           "detail": "shell-ref"
         },
         {
           "file": "Makefile",
-          "line": 6669,
+          "line": 6647,
           "role": "mention",
           "detail": "shell-ref"
         }
@@ -13484,7 +13400,7 @@
       "defining": [
         {
           "file": "Makefile",
-          "line": 526,
+          "line": 504,
           "role": "mention",
           "detail": "shell-ref"
         }
@@ -13506,13 +13422,13 @@
       "defining": [
         {
           "file": "Makefile",
-          "line": 1607,
+          "line": 1585,
           "role": "mention",
           "detail": "shell-ref"
         },
         {
           "file": "Makefile",
-          "line": 1608,
+          "line": 1586,
           "role": "mention",
           "detail": "mention"
         },
@@ -13568,7 +13484,7 @@
       "defining": [
         {
           "file": "Makefile",
-          "line": 527,
+          "line": 505,
           "role": "mention",
           "detail": "shell-ref"
         }
@@ -13638,7 +13554,7 @@
         },
         {
           "file": "Makefile",
-          "line": 1632,
+          "line": 1610,
           "role": "mention",
           "detail": "shell-ref"
         },
@@ -13766,7 +13682,7 @@
       "defining": [
         {
           "file": "Makefile",
-          "line": 525,
+          "line": 503,
           "role": "mention",
           "detail": "shell-ref"
         }
@@ -14512,7 +14428,7 @@
       "defining": [
         {
           "file": "Makefile",
-          "line": 1641,
+          "line": 1619,
           "role": "mention",
           "detail": "shell-ref"
         },
@@ -14570,7 +14486,7 @@
       "defining": [
         {
           "file": "Makefile",
-          "line": 1644,
+          "line": 1622,
           "role": "mention",
           "detail": "shell-ref"
         },
@@ -14622,7 +14538,7 @@
       "defining": [
         {
           "file": "Makefile",
-          "line": 1642,
+          "line": 1620,
           "role": "mention",
           "detail": "shell-ref"
         },
@@ -14674,7 +14590,7 @@
       "defining": [
         {
           "file": "Makefile",
-          "line": 1643,
+          "line": 1621,
           "role": "mention",
           "detail": "shell-ref"
         },
@@ -15574,9 +15490,9 @@
       "bucket": "keep-diagnostic",
       "rationale": "CI/harness orchestration plumbing that load-bearing workflows depend on (not a user contract; revisit if the workflow retires).",
       "default": "unset",
-      "production_reads": 2,
+      "production_reads": 0,
       "production_mentions": 2,
-      "test_refs": 59,
+      "test_refs": 57,
       "override_refs": 1,
       "hot_reads": 0,
       "first_hot_read": "",
@@ -15595,68 +15511,56 @@
           "detail": "mention"
         },
         {
-          "file": "scripts/run_upstream_testsuite_campaign.py",
-          "line": 62,
-          "role": "read",
-          "detail": "get"
-        },
-        {
-          "file": "scripts/run_upstream_testsuite_campaign.py",
-          "line": 63,
-          "role": "read",
-          "detail": "get"
-        },
-        {
           "file": "Makefile",
-          "line": 765,
+          "line": 743,
           "role": "mention",
           "detail": "mention"
         },
         {
           "file": "Makefile",
-          "line": 788,
+          "line": 766,
           "role": "mention",
           "detail": "mention"
         },
         {
           "file": "Makefile",
-          "line": 788,
+          "line": 766,
           "role": "set",
           "detail": "set"
         },
         {
           "file": "Makefile",
-          "line": 835,
+          "line": 813,
           "role": "mention",
           "detail": "mention"
         },
         {
           "file": "Makefile",
-          "line": 841,
+          "line": 819,
           "role": "mention",
           "detail": "mention"
         },
         {
           "file": "Makefile",
-          "line": 954,
+          "line": 932,
           "role": "mention",
           "detail": "mention"
         },
         {
           "file": "Makefile",
-          "line": 983,
+          "line": 961,
           "role": "mention",
           "detail": "mention"
         },
         {
           "file": "Makefile",
-          "line": 989,
+          "line": 967,
           "role": "mention",
           "detail": "mention"
         },
         {
           "file": "Makefile",
-          "line": 993,
+          "line": 971,
           "role": "mention",
           "detail": "mention"
         },
@@ -15821,6 +15725,18 @@
           "line": 76,
           "role": "mention",
           "detail": "mention"
+        },
+        {
+          "file": "tests/foundation/test_pixel_adapter_batch2_triad.py",
+          "line": 85,
+          "role": "mention",
+          "detail": "mention"
+        },
+        {
+          "file": "tests/foundation/test_pixel_adapter_batch3_triad.py",
+          "line": 95,
+          "role": "mention",
+          "detail": "mention"
         }
       ]
     },
@@ -15831,19 +15747,13 @@
       "rationale": "CI/harness orchestration plumbing that load-bearing workflows depend on (not a user contract; revisit if the workflow retires).",
       "default": "unset",
       "production_reads": 3,
-      "production_mentions": 29,
+      "production_mentions": 28,
       "test_refs": 46,
       "override_refs": 4,
       "hot_reads": 0,
       "first_hot_read": "",
       "values_seen": [],
       "defining": [
-        {
-          "file": "scripts/run_stock_ghc_testsuite.py",
-          "line": 433,
-          "role": "mention",
-          "detail": "mention"
-        },
         {
           "file": "scripts/run_upstream_runtests.py",
           "line": 8,
@@ -15990,43 +15900,43 @@
         },
         {
           "file": "scripts/run_upstream_runtests.py",
-          "line": 1647,
+          "line": 1651,
           "role": "mention",
           "detail": "mention"
         },
         {
           "file": "scripts/run_upstream_runtests.py",
-          "line": 1653,
+          "line": 1657,
           "role": "read",
           "detail": "get"
         },
         {
           "file": "scripts/run_upstream_runtests.py",
-          "line": 1654,
+          "line": 1658,
           "role": "mention",
           "detail": "shell-ref"
         },
         {
           "file": "scripts/run_upstream_runtests.py",
-          "line": 1655,
+          "line": 1659,
           "role": "mention",
           "detail": "shell-ref"
         },
         {
           "file": "scripts/run_upstream_runtests.py",
-          "line": 2304,
+          "line": 2308,
           "role": "read",
           "detail": "get"
         },
         {
           "file": "scripts/run_upstream_runtests.py",
-          "line": 2391,
+          "line": 2395,
           "role": "mention",
           "detail": "mention"
         },
         {
           "file": "scripts/run_upstream_runtests.py",
-          "line": 2411,
+          "line": 2415,
           "role": "mention",
           "detail": "mention"
         },
@@ -16077,6 +15987,12 @@
           "line": 1224,
           "role": "mention",
           "detail": "mention"
+        },
+        {
+          "file": "tests/foundation/test_run_upstream_runtests_and_ingest.py",
+          "line": 1235,
+          "role": "mention",
+          "detail": "shell-ref"
         }
       ]
     },
@@ -16451,40 +16367,6 @@
       ]
     },
     {
-      "name": "GHC_REV_DEFAULT",
-      "kind": "env",
-      "bucket": "keep-diagnostic",
-      "rationale": "CI/harness orchestration plumbing that load-bearing workflows depend on (not a user contract; revisit if the workflow retires).",
-      "default": "unset",
-      "production_reads": 0,
-      "production_mentions": 2,
-      "test_refs": 0,
-      "override_refs": 1,
-      "hot_reads": 0,
-      "first_hot_read": "",
-      "values_seen": [],
-      "defining": [
-        {
-          "file": "scripts/conformance_import_ghc_testsuite.py",
-          "line": 31,
-          "role": "mention",
-          "detail": "mention"
-        },
-        {
-          "file": "scripts/conformance_import_ghc_testsuite.py",
-          "line": 31,
-          "role": "set",
-          "detail": "set"
-        },
-        {
-          "file": "scripts/conformance_import_ghc_testsuite.py",
-          "line": 193,
-          "role": "mention",
-          "detail": "mention"
-        }
-      ]
-    },
-    {
       "name": "GHC_ROOT_ENV",
       "kind": "env",
       "bucket": "keep-diagnostic",
@@ -16813,7 +16695,7 @@
       "rationale": "CI/harness orchestration plumbing that load-bearing workflows depend on (not a user contract; revisit if the workflow retires).",
       "default": "unset",
       "production_reads": 1,
-      "production_mentions": 5,
+      "production_mentions": 6,
       "test_refs": 39,
       "override_refs": 10,
       "hot_reads": 0,
@@ -16823,6 +16705,12 @@
         {
           "file": "scripts/buildqueue.py",
           "line": 73,
+          "role": "mention",
+          "detail": "shell-ref"
+        },
+        {
+          "file": "scripts/buildqueue.py",
+          "line": 102,
           "role": "mention",
           "detail": "shell-ref"
         },
@@ -16840,19 +16728,19 @@
         },
         {
           "file": "scripts/run_upstream_runtests.py",
-          "line": 1648,
+          "line": 1652,
           "role": "read",
           "detail": "get"
         },
         {
           "file": "scripts/run_upstream_runtests.py",
-          "line": 1650,
+          "line": 1654,
           "role": "mention",
           "detail": "shell-ref"
         },
         {
           "file": "scripts/run_upstream_runtests.py",
-          "line": 2253,
+          "line": 2257,
           "role": "mention",
           "detail": "shell-ref"
         },
@@ -17053,34 +16941,6 @@
           "line": 37,
           "role": "mention",
           "detail": "mention"
-        },
-        {
-          "file": "tests/test_demo_bootlib_index.py",
-          "line": 37,
-          "role": "set",
-          "detail": "set"
-        }
-      ]
-    },
-    {
-      "name": "GHC_SRC_REV",
-      "kind": "env",
-      "bucket": "keep-diagnostic",
-      "rationale": "CI/harness orchestration plumbing that load-bearing workflows depend on (not a user contract; revisit if the workflow retires).",
-      "default": "GHC_REV_DEFAULT",
-      "production_reads": 1,
-      "production_mentions": 0,
-      "test_refs": 0,
-      "override_refs": 0,
-      "hot_reads": 0,
-      "first_hot_read": "",
-      "values_seen": [],
-      "defining": [
-        {
-          "file": "scripts/conformance_import_ghc_testsuite.py",
-          "line": 193,
-          "role": "read",
-          "detail": "get=GHC_REV_DEFAULT"
         }
       ]
     },
@@ -17182,19 +17042,19 @@
       "defining": [
         {
           "file": "Makefile",
-          "line": 373,
+          "line": 351,
           "role": "mention",
           "detail": "mention"
         },
         {
           "file": "Makefile",
-          "line": 373,
+          "line": 351,
           "role": "set",
           "detail": "set"
         },
         {
           "file": "Makefile",
-          "line": 378,
+          "line": 356,
           "role": "mention",
           "detail": "mention"
         }
@@ -17216,55 +17076,27 @@
       "defining": [
         {
           "file": "Makefile",
-          "line": 374,
+          "line": 352,
           "role": "mention",
           "detail": "mention"
         },
         {
           "file": "Makefile",
-          "line": 374,
+          "line": 352,
           "role": "set",
           "detail": "set"
         },
         {
           "file": "Makefile",
-          "line": 377,
+          "line": 355,
           "role": "mention",
           "detail": "mention"
         },
         {
           "file": "Makefile",
-          "line": 378,
+          "line": 356,
           "role": "mention",
           "detail": "mention"
-        }
-      ]
-    },
-    {
-      "name": "GHC_TESTSUITE_ROOT",
-      "kind": "env",
-      "bucket": "keep-diagnostic",
-      "rationale": "CI/harness orchestration plumbing that load-bearing workflows depend on (not a user contract; revisit if the workflow retires).",
-      "default": "_PINNED_TESTSUITE_ROOT",
-      "production_reads": 1,
-      "production_mentions": 0,
-      "test_refs": 1,
-      "override_refs": 0,
-      "hot_reads": 0,
-      "first_hot_read": "",
-      "values_seen": [],
-      "defining": [
-        {
-          "file": "scripts/run_upstream_testsuite_campaign.py",
-          "line": 67,
-          "role": "read",
-          "detail": "get=_PINNED_TESTSUITE_ROOT"
-        },
-        {
-          "file": "tests/foundation/test_upstream_testsuite_campaign.py",
-          "line": 32,
-          "role": "read",
-          "detail": "get"
         }
       ]
     },
@@ -17586,43 +17418,43 @@
       "defining": [
         {
           "file": "Makefile",
-          "line": 924,
+          "line": 902,
           "role": "mention",
           "detail": "mention"
         },
         {
           "file": "Makefile",
-          "line": 924,
+          "line": 902,
           "role": "set",
           "detail": "set"
         },
         {
           "file": "Makefile",
-          "line": 954,
+          "line": 932,
           "role": "mention",
           "detail": "shell-ref"
         },
         {
           "file": "Makefile",
-          "line": 992,
+          "line": 970,
           "role": "mention",
           "detail": "shell-ref"
         },
         {
           "file": "Makefile",
-          "line": 1053,
+          "line": 1031,
           "role": "mention",
           "detail": "mention"
         },
         {
           "file": "Makefile",
-          "line": 1053,
+          "line": 1031,
           "role": "set",
           "detail": "set"
         },
         {
           "file": "Makefile",
-          "line": 1075,
+          "line": 1053,
           "role": "mention",
           "detail": "shell-ref"
         }
@@ -17825,7 +17657,7 @@
       "production_reads": 66,
       "production_mentions": 0,
       "test_refs": 488,
-      "override_refs": 305,
+      "override_refs": 304,
       "hot_reads": 66,
       "first_hot_read": "jvm/compiler/src/ghcjvm/compiler/Admission.java:1873",
       "values_seen": [],
@@ -17958,7 +17790,7 @@
         },
         {
           "file": "jvm/rts/src/ghcjvm/rts/ByteArray.java",
-          "line": 3330,
+          "line": 3428,
           "role": "read",
           "detail": "Boolean.getBoolean=false"
         },
@@ -18611,7 +18443,7 @@
       "production_reads": 5,
       "production_mentions": 0,
       "test_refs": 16,
-      "override_refs": 14,
+      "override_refs": 13,
       "hot_reads": 5,
       "first_hot_read": "jvm/rts/src/ghcjvm/rts/ByteArrayAddrCopyOps.java:61",
       "values_seen": [],
@@ -18649,12 +18481,6 @@
         {
           "file": "native-hs/codegen/StockTestsuiteHc.hs",
           "line": 984,
-          "role": "override",
-          "detail": "-D=true"
-        },
-        {
-          "file": "scripts/ghc_testsuite_hc_wrapper.py",
-          "line": 521,
           "role": "override",
           "detail": "-D=true"
         },
@@ -23686,8 +23512,8 @@
       "default": "unset",
       "production_reads": 1,
       "production_mentions": 4,
-      "test_refs": 91,
-      "override_refs": 65,
+      "test_refs": 90,
+      "override_refs": 62,
       "hot_reads": 5,
       "first_hot_read": "jvm/rts/src/ghcjvm/rts/NativeAssets.java:165",
       "values_seen": [],
@@ -23783,22 +23609,10 @@
           "detail": "-D={posi}"
         },
         {
-          "file": "scripts/ghc_testsuite_hc_wrapper.py",
-          "line": 636,
-          "role": "override",
-          "detail": "-Dflag"
-        },
-        {
           "file": "scripts/run_stackage_live_closure.py",
           "line": 2145,
           "role": "override",
           "detail": "-D={info["
-        },
-        {
-          "file": "scripts/run_upstream_testsuite_campaign.py",
-          "line": 864,
-          "role": "override",
-          "detail": "-D={posi_lib}"
         },
         {
           "file": "jvm/compiler/test/ghcjvm/compiler/BcoAndReflectionQualCheck.java",
@@ -23931,6 +23745,18 @@
           "line": 489,
           "role": "mention",
           "detail": "const-ref"
+        },
+        {
+          "file": "jvm/rts/test/ghcjvm/rts/NativeAssetsCheck.java",
+          "line": 505,
+          "role": "read",
+          "detail": "System.getProperty=unset"
+        },
+        {
+          "file": "jvm/rts/test/ghcjvm/rts/NativeAssetsCheck.java",
+          "line": 506,
+          "role": "read",
+          "detail": "System.getProperty=unset"
         }
       ]
     },
@@ -24800,67 +24626,67 @@
         },
         {
           "file": "Makefile",
-          "line": 1350,
+          "line": 1328,
           "role": "override",
           "detail": "-D=true"
         },
         {
           "file": "Makefile",
-          "line": 1355,
+          "line": 1333,
           "role": "override",
           "detail": "-D=true"
         },
         {
           "file": "Makefile",
-          "line": 5702,
+          "line": 5680,
           "role": "override",
           "detail": "-D=true"
         },
         {
           "file": "Makefile",
-          "line": 5707,
+          "line": 5685,
           "role": "override",
           "detail": "-D=true"
         },
         {
           "file": "Makefile",
-          "line": 5712,
+          "line": 5690,
           "role": "override",
           "detail": "-D=true"
         },
         {
           "file": "Makefile",
-          "line": 5717,
+          "line": 5695,
           "role": "override",
           "detail": "-D=true"
         },
         {
           "file": "Makefile",
-          "line": 5722,
+          "line": 5700,
           "role": "override",
           "detail": "-D=true"
         },
         {
           "file": "Makefile",
-          "line": 5727,
+          "line": 5705,
           "role": "override",
           "detail": "-D=true"
         },
         {
           "file": "Makefile",
-          "line": 5732,
+          "line": 5710,
           "role": "override",
           "detail": "-D=true"
         },
         {
           "file": "Makefile",
-          "line": 5737,
+          "line": 5715,
           "role": "override",
           "detail": "-D=true"
         },
         {
           "file": "Makefile",
-          "line": 5742,
+          "line": 5720,
           "role": "override",
           "detail": "-D=true"
         },
@@ -26058,7 +25884,7 @@
         },
         {
           "file": "scripts/ghc_jvm.py",
-          "line": 481,
+          "line": 547,
           "role": "override",
           "detail": "-D=true"
         },
@@ -26184,7 +26010,7 @@
         },
         {
           "file": "tests/foundation/test_pixel_runtime_cluster_triad.py",
-          "line": 365,
+          "line": 355,
           "role": "override",
           "detail": "-D=true"
         }
@@ -26635,7 +26461,7 @@
       "production_reads": 1,
       "production_mentions": 0,
       "test_refs": 22,
-      "override_refs": 18,
+      "override_refs": 17,
       "hot_reads": 1,
       "first_hot_read": "jvm/rts/src/ghcjvm/rts/MallocOps.java:1315",
       "values_seen": [],
@@ -26651,12 +26477,6 @@
           "line": 982,
           "role": "override",
           "detail": "-Dflag"
-        },
-        {
-          "file": "scripts/ghc_testsuite_hc_wrapper.py",
-          "line": 519,
-          "role": "override",
-          "detail": "-D={user_lib}"
         },
         {
           "file": "jvm/compiler/test/ghcjvm/compiler/Wave20FfiIndyAndSmallMemIntrinsicCheck.java",

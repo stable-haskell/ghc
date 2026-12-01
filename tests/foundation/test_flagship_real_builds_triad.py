@@ -1824,6 +1824,142 @@ class TestBootDocsVisibilityTriad(unittest.TestCase):
             R.BOOT_SNAPSHOT_DOCS = saved_boot  # type: ignore[assignment]
             R.LIBRARY_CLOSURE_DOCS = saved_closure  # type: ignore[assignment]
 
+    def test_partition_snapshot_docs_routes_index_members_to_refs(self) -> None:
+        """Positive: index members ride --ref-doc, the rest positionally."""
+        import hashlib
+        import json
+        with tempfile.TemporaryDirectory() as tmp:
+            snap = Path(tmp) / "snap.json"
+            covered = Path(tmp) / "Covered.jstg.json"
+            covered.write_bytes(b'{"module":"Covered"}\n')
+            extra = Path(tmp) / "Extra.jstg.json"
+            extra.write_bytes(b'{"module":"Extra"}\n')
+            snap.write_text(json.dumps({"docs": [
+                {"path": "Covered.jstg.json",
+                 "sha256": hashlib.sha256(
+                     covered.read_bytes()).hexdigest()}]}) + "\n",
+                encoding="utf-8")
+            refs, positional = G.partition_snapshot_docs(
+                [str(covered), str(extra)], snap)
+            self.assertEqual(refs, [str(covered)])
+            self.assertEqual(positional, [str(extra)])
+
+    def test_partition_snapshot_docs_unreadable_index_falls_back(self) -> None:
+        """Negative: a corrupt index degrades to all-positional, loudly
+        downstream -- never a silent empty program."""
+        with tempfile.TemporaryDirectory() as tmp:
+            snap = Path(tmp) / "snap.json"
+            snap.write_bytes(b"{not json")
+            doc = Path(tmp) / "A.jstg.json"
+            doc.write_text("{}", encoding="utf-8")
+            refs, positional = G.partition_snapshot_docs([str(doc)], snap)
+            self.assertEqual(refs, [])
+            self.assertEqual(positional, [str(doc)])
+
+    def _write_jar(self, path: Path,
+                   entries: list[tuple[str, bytes]]) -> None:
+        import zipfile
+        with zipfile.ZipFile(path, "w",
+                             compression=zipfile.ZIP_DEFLATED) as jar:
+            for name, data in entries:
+                jar.writestr(name, data)
+
+    def test_merge_boot_archive_appends_entries_deterministically(
+            self) -> None:
+        """Positive: the user image plus bound classes merge byte-stable."""
+        with tempfile.TemporaryDirectory() as tmp:
+            user = Path(tmp) / "user.jar"
+            archive = Path(tmp) / "boot.jar"
+            self._write_jar(user, [
+                ("META-INF/MANIFEST.MF", b"Manifest-Version: 1.0\n"),
+                ("hs/Main.class", b"user-main")])
+            self._write_jar(archive, [
+                ("hs/base/GHC/Internal/Base.class", b"base-class"),
+                ("hs/base/GHC/Internal/Base.link.json", b"{}")])
+            self.assertIsNone(
+                G.merge_boot_archive_into_program(user, archive))
+            import zipfile
+            with zipfile.ZipFile(user) as merged:
+                names = merged.namelist()
+            self.assertEqual(names, ["META-INF/MANIFEST.MF", "hs/Main.class",
+                                     "hs/base/GHC/Internal/Base.class",
+                                     "hs/base/GHC/Internal/Base.link.json"])
+            first = user.read_bytes()
+            # Re-merge over a fresh copy: identical bytes, so a no-op.
+            again = Path(tmp) / "user2.jar"
+            again.write_bytes(first)
+            self.assertIsNone(
+                G.merge_boot_archive_into_program(again, archive))
+            self.assertEqual(again.read_bytes(), first)
+
+    def test_merge_boot_archive_refuses_collision_and_garbage(
+            self) -> None:
+        """Negative: same-name clashes and corrupt archives fail closed."""
+        with tempfile.TemporaryDirectory() as tmp:
+            user = Path(tmp) / "user.jar"
+            archive = Path(tmp) / "boot.jar"
+            self._write_jar(user, [("hs/X.class", b"user-bytes")])
+            self._write_jar(archive, [("hs/X.class", b"archive-bytes")])
+            err = G.merge_boot_archive_into_program(user, archive)
+            self.assertIsNotNone(err)
+            self.assertIn("collides", err or "")
+            bad = Path(tmp) / "bad.jar"
+            bad.write_bytes(b"not a zip")
+            self._write_jar(user, [("hs/Main.class", b"m")])
+            err = G.merge_boot_archive_into_program(user, bad)
+            self.assertIsNotNone(err)
+            empty = Path(tmp) / "empty.jar"
+            self._write_jar(empty, [])
+            err = G.merge_boot_archive_into_program(user, empty)
+            self.assertIsNotNone(err)
+            self.assertIn("no entries", err or "")
+
+    def test_bound_checkout_boot_archive_binds_and_refuses(self) -> None:
+        """Positive/negative: the strict binding accepts a matching
+        mint and refuses a stale producer, never assuming reuse."""
+        import hashlib
+        import json
+        saved = (G.CHECKOUT_BOOT_SNAPSHOT_DIR, G.COMPILER_JAR,
+                 G.RTS_JAR, G.BCPROV_JAR)
+        try:
+            with tempfile.TemporaryDirectory() as tmp:
+                snap = Path(tmp)
+                fake = snap / "tool.jar"
+                fake.write_bytes(b"fake-tool")
+                digest = hashlib.sha256(b"fake-tool").hexdigest()
+                index = snap / "bootlib.index.json"
+                index.write_text(json.dumps({"docs": []}), encoding="utf-8")
+                archive = snap / "boot-archive.jar"
+                self._write_jar(archive, [("hs/A.class", b"a")])
+                (snap / "boot-archive.jar.sha256").write_text(
+                    hashlib.sha256(archive.read_bytes()).hexdigest()
+                    + "\n", encoding="utf-8")
+                manifest = {
+                    "manifest": G.BOOT_ARCHIVE_MANIFEST_VERSION,
+                    "archive": {"sha256": hashlib.sha256(
+                        archive.read_bytes()).hexdigest()},
+                    "index": {"sha256": hashlib.sha256(
+                        index.read_bytes()).hexdigest()},
+                    "producer_inputs": [
+                        {"name": "compiler.jar", "sha256": digest},
+                        {"name": "rts.jar", "sha256": digest},
+                        {"name": "bcprov.jar", "sha256": digest}],
+                }
+                (snap / "boot-archive-manifest.json").write_text(
+                    json.dumps(manifest), encoding="utf-8")
+                G.CHECKOUT_BOOT_SNAPSHOT_DIR = snap  # type: ignore[assignment]
+                G.COMPILER_JAR = fake  # type: ignore[assignment]
+                G.RTS_JAR = fake  # type: ignore[assignment]
+                G.BCPROV_JAR = fake  # type: ignore[assignment]
+                self.assertEqual(G.bound_checkout_boot_archive(), archive)
+                manifest["producer_inputs"][0]["sha256"] = "0" * 64
+                (snap / "boot-archive-manifest.json").write_text(
+                    json.dumps(manifest), encoding="utf-8")
+                self.assertIsNone(G.bound_checkout_boot_archive())
+        finally:
+            (G.CHECKOUT_BOOT_SNAPSHOT_DIR, G.COMPILER_JAR, G.RTS_JAR,
+             G.BCPROV_JAR) = saved  # type: ignore[assignment]
+
     def test_jvm_build_missing_snapshot_blocks_before_unpack(self) -> None:
         """Negative: no snapshot blocks before any package work."""
         saved = R.snapshot_doc_dirs

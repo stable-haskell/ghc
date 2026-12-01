@@ -3,7 +3,7 @@
 # Copyright (c) 2026 Moritz Angermann, zw3rk pte. ltd.
 """INV-QUAL-007 triad: native CLI testsuite flag and ``-c``/``--make`` parity.
 
-Two harness/CLI blockers invalidated almost all upstream testsuite
+Three harness/CLI blockers invalidated almost all upstream testsuite
 verdicts on the ``temurin-jar`` lane:
 
 * ``bin/jvm-unknown-java25-ghc`` (``native-hs/native-cli/JarMain.hs``)
@@ -15,24 +15,36 @@ verdicts on the ``temurin-jar`` lane:
 * ``scripts/run_upstream_runtests.py`` overwrote the 10,505-test
   ``junit.xml`` with the 560B harness-error fallback because upstream
   ``junit.py`` serializes raw compiler ANSI/control bytes
-  (``T20263`` bidi/binary stderr) that ``ET.fromstring`` rejects.
+  (``T20263`` bidi/binary stderr) that ``ET.fromstring`` rejects;
+* the native CLI broke every ``should_compile`` golden at once:
+  upstream ``simple_build`` merges compiler stdout+stderr into
+  ``comp.stderr`` (``stderr=subprocess.STDOUT``), but the CLI
+  announced ``Compiling <File>.hs`` per source on stdout even for
+  clean ``-c`` (``ghc -c`` is silent) and printed ``Java alias
+  resolves to ...`` plus ``boot archive reuse declined ...`` to
+  stderr unconditionally (``GADT1.hs``: ``+Compiling GADT1.hs`` on
+  the empty-``/dev/null`` golden, job-0052).
 
 This triad pins the repair end to end:
 
 * regression: the exact failing-first reproducers -- the adapter's
   forwarded flag families must clear the CLI parser (no
   ``unknown or incomplete flag`` on the way to install discovery),
-  and control-character ``junit.xml`` must keep its verdicts instead
-  of collapsing to the one-error fallback;
+  control-character ``junit.xml`` must keep its verdicts instead
+  of collapsing to the one-error fallback, and a clean ``-c``
+  (``GADT1.hs``) plus a clean link must each emit zero bytes on
+  stderr (``-v3`` stays the only debug-chatter lane);
 * positive (+): valid boundary corpus -- every adapter-forwarded
   family is accepted and forwarded, ``-c`` compiles fixtures to
   ``.hi``/``.o`` (exit 0), ``--make -o`` links a JAR (exit 0),
+  explicit ``-v1``/``-v3`` verbosity still compiles ``-c`` cleanly,
   ``--print-libdir``/``--info``/``--numeric-version`` adapter
   contracts stay green, and sanitized JUnit keeps tab/LF/CR plus
   legal ``\\x85`` while dropping only illegal code points;
 * negative (-): corrupt, adversarial, and misrouted inputs fail
   closed -- genuinely bogus flags (``-O3``, ``-Wfoo``, ``-Xss``,
-  bare ``-i``, ``-package foo``, ``-ignore-dot-ghci``, ...) still
+  ``-v2``, bare ``-i``, ``-package foo``, ``-ignore-dot-ghci``,
+  ...) still
   refuse with exit 2, missing sources refuse, truncated/empty/
   structurally-invalid JUnit still falls back with a nonzero exit,
   and undecodable bytes are never rewritten.
@@ -148,6 +160,8 @@ def _write_fixture(directory: Path, name: str, text: str) -> Path:
 HELLO_MAIN = "module Main where\nmain :: IO ()\nmain = putStrLn \"hi\"\n"
 HELLO_LIB = "module Hello where\nhello :: String\nhello = \"hi\"\n"
 BROKEN_LIB = ("module Broken where\nbroken :: Int\nbroken = \"not an int\"\n")
+GADT1_LIB = ("{-# LANGUAGE GADTs #-}\nmodule GADT1 where\n"
+             "data T a where\n  MkT :: T Int\n")
 
 
 class AdapterDemandRegressionTest(unittest.TestCase):
@@ -329,6 +343,23 @@ class CliParseRegressionTest(unittest.TestCase):
                     self.assertEqual(proc.returncode, 2, proc.stderr)
                     self.assertNotIn("unknown or incomplete flag", proc.stderr)
 
+    def test_regression_debug_verbosity_admitted(self):
+        # Regression: -v3 (debug: GHC -v3 plus the Java-alias and
+        # boot-reuse debug lines on stderr) clears the parser exactly
+        # like -v1. Failing-first shape: pre-fix -v3 died with
+        # "unknown or incomplete flag: -v3" before any install
+        # discovery; post-fix it reaches "install undiscoverable".
+        with tempfile.TemporaryDirectory() as tmp:
+            work = Path(tmp)
+            _write_fixture(work, "T1.hs", HELLO_LIB)
+            for args in (["-c", "-v3", "T1.hs"],
+                         ["--make", "-v3", "-o", "prog", "T1.hs"]):
+                with self.subTest(args=args):
+                    proc = _run_cli(self.binary, args, work)
+                    self.assertEqual(proc.returncode, 2, proc.stderr)
+                    self.assertNotIn("unknown or incomplete flag", proc.stderr)
+                    self.assertIn("install undiscoverable", proc.stderr)
+
     def test_regression_include_dir_and_module_positional(self):
         with tempfile.TemporaryDirectory() as tmp:
             work = Path(tmp)
@@ -378,6 +409,7 @@ class CliParseNegativeTest(unittest.TestCase):
         cases = [
             (["-O3", "T1.hs"], "unknown or incomplete flag: -O3"),
             (["-O", "T1.hs", "-O3"], "unknown or incomplete flag: -O3"),
+            (["-v2", "T1.hs"], "unknown or incomplete flag: -v2"),
             (["-Wfoo", "T1.hs"], "unknown or incomplete flag: -Wfoo"),
             (["-Werror=x-dangerous", "T1.hs"],
              "unknown or incomplete flag: -Werror=x-dangerous"),
@@ -488,7 +520,11 @@ class CliLiveCompileOnlyTest(unittest.TestCase):
 
     def test_positive_should_fail_c_reports_ghc_diagnostic(self):
         # should_fail needs the REAL GHC diagnostic (a [GHC-...] code
-        # on stderr) with exit 1 -- never CLI usage text.
+        # on stderr) with exit 1 -- never CLI usage text. The
+        # "source-to-jar refused: frontend failed: ProcExit 1"
+        # wrapper is pinned by test_native_cli_frontend_checks.py
+        # (exact-bytes golden), so it stays: should_fail golden
+        # comparison must normalize the wrapper harness-side.
         with tempfile.TemporaryDirectory() as tmp:
             work = Path(tmp)
             _write_fixture(work, "Broken.hs", BROKEN_LIB)
@@ -507,6 +543,50 @@ class CliLiveCompileOnlyTest(unittest.TestCase):
                                "Main.hs"], work)
             self.assertEqual(proc.returncode, 0, proc.stderr)
             self.assertTrue((work / "hello.jar").is_file())
+
+    def test_regression_stderr_silent_on_clean_c(self):
+        # Regression for job-0052 (temurin-jar/normal should_compile):
+        # upstream simple_build merges compiler stdout+stderr into
+        # comp.stderr and compares against empty, so a clean -c must
+        # emit zero bytes on stderr -- no Compiling lines, no
+        # Java-alias notice. Pre-fix the Java-alias line (installs
+        # whose java is a symlink) and the per-source Compiling
+        # announcement polluted stderr and failed the golden.
+        with tempfile.TemporaryDirectory() as tmp:
+            work = Path(tmp)
+            _write_fixture(work, "GADT1.hs", GADT1_LIB)
+            proc = self._live(["-c", "-fno-dump-with-ways", "-Wall",
+                               "-Werror=compat", "-dno-debug-output",
+                               "-fdiagnostics-color=never",
+                               "-fno-diagnostics-show-caret", "GADT1.hs"],
+                              work)
+            self.assertEqual(proc.returncode, 0, proc.stderr)
+            self.assertEqual(proc.stderr, "")
+
+    def test_regression_stderr_silent_on_clean_link(self):
+        # Regression: the link lane's success path must also stay
+        # byte-silent on stderr -- pre-fix the Java-alias notice and
+        # the boot-archive-reuse-declined line printed unconditionally.
+        with tempfile.TemporaryDirectory() as tmp:
+            work = Path(tmp)
+            _write_fixture(work, "Main.hs", HELLO_MAIN)
+            proc = self._live(["--make", "-O0", "-o", "hello.jar",
+                               "Main.hs"], work)
+            self.assertEqual(proc.returncode, 0, proc.stderr)
+            self.assertEqual(proc.stderr, "")
+
+    def test_positive_verbose_c_still_compiles(self):
+        # Positive (+): explicit verbosity keeps working -- -v1/-v3
+        # re-enable the per-source Compiling announcement and still
+        # compile cleanly.
+        for extra in (["-v1"], ["-v3"]):
+            with self.subTest(extra=extra):
+                with tempfile.TemporaryDirectory() as tmp:
+                    work = Path(tmp)
+                    _write_fixture(work, "T1.hs", HELLO_LIB)
+                    proc = self._live(["-c", *extra, "T1.hs"], work)
+                    self.assertEqual(proc.returncode, 0, proc.stderr)
+                    self.assertTrue((work / "T1.o").is_file())
 
 
 class AdapterQueryPinTest(unittest.TestCase):

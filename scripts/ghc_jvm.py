@@ -58,6 +58,7 @@ import subprocess
 import sys
 import tempfile
 import time
+import zipfile
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -269,12 +270,41 @@ def build_steps(args: argparse.Namespace, out: Path) -> int:
     v = noted_step(args, "validator", [sys.executable, "-m", "jstg2", *all_docs], ROOT)
     if v.returncode != 0:
         return 3
+    # Bound prebuilt boot archive reuse: when the checkout ships an
+    # archive bound to the current jars (strict manifest, index, and
+    # producer binding, never assumed), the snapshot docs ride as
+    # reference-only (--ref-doc: resolved, never compiled) and only
+    # the closure extras plus the user documents compile
+    # positionally, so the -Xmx1g compiler step no longer pays the
+    # whole-snapshot budget. A stale or missing archive keeps the
+    # ordinary full compile above, byte for byte.
+    archive_refs: list[str] = []
+    archive_jar: Path | None = None
+    positional_docs = all_docs
+    if boot_docs:
+        bound = bound_checkout_boot_archive()
+        if bound is not None:
+            refs, extra = partition_snapshot_docs(
+                boot_docs, CHECKOUT_BOOT_SNAPSHOT_DIR / "bootlib.index.json")
+            if refs:
+                archive_refs, positional_docs = refs, [*extra, *docs]
+                archive_jar = bound
     tmp = out / "program.jar.building"
     classpath = os.pathsep.join([str(COMPILER_JAR), str(RTS_JAR), str(BCPROV_JAR)])
-    c = noted_step(args, "compiler", [java(), "-Xmx1g", "-cp", classpath, "ghcjvm.compiler.Main", "--jar", str(tmp),
-                                      *all_docs], ROOT)
+    if archive_jar is not None:
+        c = noted_step(args, "compiler", compiler_argv(
+            java(), classpath, str(tmp), positional_docs,
+            ref_docs=archive_refs), ROOT)
+    else:
+        c = noted_step(args, "compiler", [java(), "-Xmx1g", "-cp", classpath, "ghcjvm.compiler.Main", "--jar", str(tmp),
+                                          *all_docs], ROOT)
     if c.returncode != 0:
         return 4
+    if archive_jar is not None:
+        merge_err = merge_boot_archive_into_program(tmp, archive_jar)
+        if merge_err is not None:
+            print(f"ghc_jvm: {merge_err}", file=sys.stderr)
+            return 4
     entry_args = ["--io", str(tmp), args.entry] if getattr(args, "io", False) else [str(tmp), args.entry, "0"]
     link = noted_step(args, "link", [java(), "-Xmx1g", "-cp", os.pathsep.join([str(RTS_JAR), str(BCPROV_JAR)]),
                                      "ghcjvm.rts.Main", "--link-only",
@@ -1261,6 +1291,106 @@ def boot_archive_for_link(tools: dict[str, Path]) -> Path | None:
         return jar
     except (OSError, ValueError):
         return None
+
+
+CHECKOUT_BOOT_SNAPSHOT_DIR = ROOT / ".build" / "boot-archive"
+
+
+def bound_checkout_boot_archive() -> Path | None:
+    """Usable prebuilt boot archive from this checkout, or None.
+
+    Mirrors ``boot_archive_for_link`` (same strict manifest, index,
+    and producer-toolchain binding; never assumed), but rooted at
+    the checkout's own ``.build/boot-archive`` with the checkout
+    build tools instead of an install tree. A stale archive (any
+    jar rebuilt since the mint) or a missing one resolves to None
+    and the caller keeps the ordinary full compile.
+    """
+    index = CHECKOUT_BOOT_SNAPSHOT_DIR / "bootlib.index.json"
+    tools: dict[str, Path | None] = {"bootlib_index": index,
+                                     "compiler_jar": COMPILER_JAR,
+                                     "rts_jar": RTS_JAR,
+                                     "bcprov_jar": BCPROV_JAR}
+    if any(v is None for v in tools.values()):
+        return None
+    return boot_archive_for_link(tools)  # type: ignore[arg-type]
+
+
+def partition_snapshot_docs(boot_docs: list[str], index: Path) -> tuple[list[str], list[str]]:
+    """Split resolved ``--boot-docs`` into snapshot-bound refs and extras.
+
+    Returns ``(refs, positional)``: ``refs`` are the documents whose
+    bytes are members of the bound snapshot index (covered by the
+    prebuilt archive, so they ride ``--ref-doc`` and are never
+    recompiled); ``positional`` is everything else (the library
+    closure and any caller extras, compiled positionally exactly
+    like today). An unreadable index or unreadable document degrades
+    to all-positional, so the ordinary full compile owns the leg
+    instead of failing closed on bookkeeping.
+    """
+    try:
+        raw = json.loads(index.read_bytes().decode("utf-8"))
+        rows = raw.get("docs", []) if isinstance(raw, dict) else []
+        wanted = {r["sha256"] for r in rows
+                  if isinstance(r, dict) and isinstance(r.get("sha256"), str)}
+    except (OSError, ValueError):
+        return [], list(boot_docs)
+    refs, positional = [], []
+    for doc in boot_docs:
+        try:
+            digest = hashlib.sha256(Path(doc).read_bytes()).hexdigest()
+        except OSError:
+            digest = ""
+        (refs if digest in wanted else positional).append(doc)
+    return refs, positional
+
+
+def merge_boot_archive_into_program(user_jar: Path, archive: Path) -> str | None:
+    """Append a bound boot archive into a freshly compiled program jar.
+
+    The user image owns the program: its entries (order and bytes)
+    are preserved verbatim. Archive entries append in archive order
+    (deterministic for fixed inputs); a name already present with
+    identical bytes is skipped, ``META-INF/*`` packaging metadata
+    from the archive is skipped (the user image owns it), and any
+    other same-name/different-bytes collision fails closed.
+    Returns None on success, else a refusal reason.
+    """
+    try:
+        with zipfile.ZipFile(archive) as zin:
+            archived = [(info, zin.read(info.filename))
+                        for info in zin.infolist()]
+        with zipfile.ZipFile(user_jar) as zuser:
+            present = {info.filename: zuser.read(info.filename)
+                       for info in zuser.infolist()}
+    except (OSError, ValueError, zipfile.BadZipFile) as exc:
+        return f"boot archive merge unreadable ({exc})"
+    if not archived:
+        return "boot archive has no entries; refusing an empty base"
+    extra: list[tuple[zipfile.ZipInfo, bytes]] = []
+    for info, data in archived:
+        old = present.get(info.filename)
+        if old is None:
+            if info.filename.startswith("META-INF/"):
+                continue
+            extra.append((info, data))
+        elif old != data and not info.filename.startswith("META-INF/"):
+            return (f"boot archive entry collides with the program image: "
+                    f"{info.filename}")
+    if not extra:
+        return None
+    try:
+        with zipfile.ZipFile(user_jar) as zuser:
+            ordered = [(info, zuser.read(info.filename))
+                       for info in zuser.infolist()]
+        with zipfile.ZipFile(user_jar, "w") as zout:
+            for info, data in ordered:
+                zout.writestr(info, data)
+            for info, data in extra:
+                zout.writestr(info, data)
+    except (OSError, ValueError, zipfile.BadZipFile) as exc:
+        return f"boot archive merge failed ({exc})"
+    return None
 
 
 def docs_fingerprint(paths: list[str]) -> list[str] | None:

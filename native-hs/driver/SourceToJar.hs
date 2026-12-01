@@ -785,9 +785,14 @@ establishBootLibrary verifier timing _ann req resources java cp programJar jstgD
                   return (Left (JarBootJava
                     ("boot archive reuse refused: " ++ archiveRefusalDetail refusal)))
                 Right (ReuseDeclined why) -> do
-                  -- Diagnostic, not progress: success stdout stays exactly
-                  -- the two phase lines, so this rides on stderr.
-                  hPutStrLn stderr ("boot archive reuse declined (" ++ why ++ "); ordinary boot compile owns this leg")
+                  -- Diagnostic, not progress: success streams stay
+                  -- byte-silent (the testsuite merges compiler stdout
+                  -- into @comp.stderr@), so this prints only under
+                  -- explicit debug verbosity (@-v3@), never
+                  -- unconditional stderr.
+                  if "-v3" `elem` jrFrontendArgs req
+                    then hPutStrLn stderr ("boot archive reuse declined (" ++ why ++ "); ordinary boot compile owns this leg")
+                    else pure ()
                   compileLeg
                 Right (ReuseAccepted receipt) ->
                   return (Right (BootLibraryReused receipt))
@@ -1286,7 +1291,7 @@ runStagesWorker verifier bootJava timing spec ann req stage = do
     Left refusal -> return (Left (JarDiscovery (show refusal)))
     Right resources -> do
       let layout = layoutOf resources
-      boundJava <- bindJavaExec ann resources
+      boundJava <- bindJavaExec ann req resources
       case boundJava of
         Left why -> return (Left (JarDiscovery why))
         Right java -> do
@@ -1762,7 +1767,7 @@ runStagesAutoWorker mode pack verifier bootJava timing _tools ann req stage = do
     Left refusal -> return (Left (JarDiscovery (show refusal)))
     Right resources -> do
       let layout = layoutOf resources
-      boundJava <- bindJavaExec ann resources
+      boundJava <- bindJavaExec ann req resources
       case boundJava of
         Left why -> return (Left (JarDiscovery why))
         Right java -> do
@@ -3015,12 +3020,18 @@ javaExeOf resources =
     SearchPathJava -> Left "java executable is not install-bound (search-path); refusing"
 
 -- | Validate the install-bound Java executable while preserving its
--- recorded invocation spelling. The canonical target is announced
+-- recorded invocation spelling. The canonical target is diagnosed
 -- when it differs, but argv retains the alias because it can select
 -- multicall behavior. Anything unresolvable
 -- refuses before any probe or stage runs.
-bindJavaExec :: Announcer -> DiscoveredResources -> IO (Either String FilePath)
-bindJavaExec _ann resources =
+--
+-- The alias notice is a debug diagnostic, not progress: success
+-- streams stay byte-silent (the testsuite merges compiler stdout
+-- into @comp.stderr@ for golden comparison), so it prints only
+-- under explicit debug verbosity (@-v3@ in the request's frontend
+-- args), never unconditional stderr.
+bindJavaExec :: Announcer -> JarRequest -> DiscoveredResources -> IO (Either String FilePath)
+bindJavaExec _ann req resources =
   case javaExeOf resources of
     Left why -> pure (Left why)
     Right java -> do
@@ -3028,9 +3039,7 @@ bindJavaExec _ann resources =
       case target of
         Left why -> pure (Left why)
         Right resolved -> do
-          -- Diagnostic, not progress: success stdout stays exactly the two
-          -- phase lines, so the alias notice rides on stderr.
-          if resolved /= java
+          if resolved /= java && "-v3" `elem` jrFrontendArgs req
             then hPutStrLn stderr ("Java alias resolves to " ++ resolved)
             else pure ()
           pure (Right java)
