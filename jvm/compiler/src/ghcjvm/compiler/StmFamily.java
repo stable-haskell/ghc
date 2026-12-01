@@ -7,12 +7,14 @@ import static java.lang.constant.ConstantDescs.CD_int;
 import static java.lang.constant.ConstantDescs.CD_void;
 
 import ghcjvm.compiler.Jstg.OpE;
+import ghcjvm.compiler.Jstg.VarArg;
 import ghcjvm.rts.Abi;
 import java.lang.classfile.CodeBuilder;
 import java.lang.classfile.Label;
 import java.lang.constant.ClassDesc;
 import java.lang.constant.MethodTypeDesc;
 import java.util.LinkedHashMap;
+import java.util.List;
 import java.util.Map;
 import java.util.Set;
 
@@ -113,6 +115,42 @@ public final class StmFamily implements PrimopFamilySpi {
   }
 
   /**
+   * Slice B: true when the {@code atomically#} action is a registered local
+   * {@code [VOID]} direct closure capturing at most 2 reference lanes and
+   * zero word lanes. Fail-closed: mask-wrapper actions keep the
+   * materialized path (their toggle still inlines around the inner invocation
+   * in {@code emitInvokeActionVoid}), and any non-local, non-void, or wider
+   * shape keeps the exact materialized frame. The pushed lazy frame carries
+   * the entry plus the live capture locals, so sharing stays correct (each
+   * push snapshots the current captures); the cold legs materialize an equal
+   * {@code Pap} per push. See Note [Slice-B Pap-Free Lazy Atomically Frame]
+   * in {@link ghcjvm.rts.AtomicallyFrame}.
+   */
+  private static boolean isLazy2AtomicallyAction(
+      ghcjvm.compiler.Jstg.Arg actionArg, Codegen.Method m) {
+    if (!(actionArg instanceof VarArg va)) {
+      return false;
+    }
+    if (m.maskedDirectActions.containsKey(va.id().key())) {
+      return false;
+    }
+    Codegen.LocalDirectClosure ldc = m.localDirectClosures.get(va.id().key());
+    if (ldc == null || !ldc.isVoidAction()) {
+      return false;
+    }
+    List<Codegen.Local> frees = ldc.freeLocals();
+    if (frees.size() > 2) {
+      return false;
+    }
+    for (Codegen.Local fl : frees) {
+      if (fl == null || !fl.ref()) {
+        return false;
+      }
+    }
+    return true;
+  }
+
+  /**
    * {@code atomically# action s}: push {@link ghcjvm.rts.AtomicallyFrame}, enter
    * {@code action}. Frame commits on return; STM retry parks or aborts.
    *
@@ -123,22 +161,67 @@ public final class StmFamily implements PrimopFamilySpi {
    * round trip. {@link Integer#MIN_VALUE} resumes the pushed continuation
    * inline; any other status returns directly (inner-frame {@code RETURN}
    * re-drives the frame, {@code BLOCK} parks, conflict re-enters).
+   *
+   * <p>Slice B: a lazy-shape action (see {@link #isLazy2AtomicallyAction})
+   * pushes the Pap-free {@code LAZY2_FRAME} (entry plus captures, no heap
+   * {@code Pap}) and completes through {@code finishInlineLazy2} (same
+   * commit/reenter/park verdicts, Pap materialized only on the cold legs);
+   * after a synchronous commit the direct-return and loop-return gates inline
+   * the pushed continuation before the {@code finishInlineReturnFrame}
+   * fallback, so worker loops reach their backedge with zero {@code b<ret>}
+   * frames and zero {@code Dispatcher} bounces.
    */
   private static void emitAtomically(
       OpE op, Codegen.Cont k, Codegen.Method m, CodegenCtx ctx) throws Codegen.Failure {
-    Codegen.Val action = ctx.argVal(op.args().get(0), m);
-    if (!action.ref() || action.local() == null) {
-      throw new Codegen.Failure("atomically# expects a reference-lane action local");
+    Codegen cg = m.codegen();
+    // Slice B: resolve the lazy shape before touching argVal (the shape gate
+    // needs only the closure registration, never the Pap slot).
+    boolean lazy2 = isLazy2AtomicallyAction(op.args().get(0), m);
+    Codegen.Val action = null;
+    Codegen.LocalDirectClosure lazyLdc = null;
+    if (!lazy2) {
+      action = ctx.argVal(op.args().get(0), m);
+      if (!action.ref() || action.local() == null) {
+        throw new Codegen.Failure("atomically# expects a reference-lane action local");
+      }
+    } else {
+      lazyLdc = m.localDirectClosures.get(((VarArg) op.args().get(0)).id().key());
+      if (lazyLdc == null || !isLazy2AtomicallyAction(op.args().get(0), m)) {
+        throw new Codegen.Failure("atomically# lazy action vanished before push");
+      }
     }
     ClassLimits.requireMethodCode(ctx.ownerPretty("atomically#"), 384);
-    Codegen cg = m.codegen();
     // Non-tail: push the real continuation frame first (results come from IO registers).
     Codegen.PushedReturnFrame retFrame = cg.pushReturnFrameForInline(k, m);
     CodeBuilder cb = m.cb;
-    cb.aload(1);
-    cb.aload(action.local().slot());
-    cb.invokestatic(Codegen.CD_ATOMICALLY_FRAME, "push",
-        MethodTypeDesc.of(CD_boolean, Codegen.CD_FIBER, CD_Object));
+    if (!lazy2) {
+      cb.aload(1);
+      cb.aload(action.local().slot());
+      cb.invokestatic(Codegen.CD_ATOMICALLY_FRAME, "push",
+          MethodTypeDesc.of(CD_boolean, Codegen.CD_FIBER, CD_Object));
+    } else {
+      // Slice B lazy push: the action entry Info, the captures in free
+      // order (missing lanes push null), then freeCount and arityLeft as
+      // separate ints matching AtomicallyFrame.pushLazy2 — no heap Pap.
+      int freeCount = lazyLdc.freeLocals().size();
+      cb.aload(1);
+      ctx.infoLoad(lazyLdc.label()).accept(cb);
+      if (freeCount > 0) {
+        cb.aload(lazyLdc.freeLocals().get(0).slot());
+      } else {
+        cb.aconst_null();
+      }
+      if (freeCount > 1) {
+        cb.aload(lazyLdc.freeLocals().get(1).slot());
+      } else {
+        cb.aconst_null();
+      }
+      cb.ldc(freeCount);
+      cb.ldc(lazyLdc.arityLeft());
+      cb.invokestatic(Codegen.CD_ATOMICALLY_FRAME, "pushLazy2",
+          MethodTypeDesc.of(CD_boolean, Codegen.CD_FIBER, Codegen.CD_INFO, CD_Object,
+              CD_Object, CD_int, CD_int));
+    }
     Label ok = cb.newLabel();
     cb.ifne(ok);
     cb.aload(1);
@@ -162,8 +245,13 @@ public final class StmFamily implements PrimopFamilySpi {
     cb.if_icmpne(nonReturn);
     cb.aload(1);
     cb.iload(depthSlot.slot());
-    cb.invokestatic(Codegen.CD_ATOMICALLY_FRAME, "finishInline",
-        MethodTypeDesc.of(CD_int, Codegen.CD_FIBER, CD_int));
+    if (!lazy2) {
+      cb.invokestatic(Codegen.CD_ATOMICALLY_FRAME, "finishInline",
+          MethodTypeDesc.of(CD_int, Codegen.CD_FIBER, CD_int));
+    } else {
+      cb.invokestatic(Codegen.CD_ATOMICALLY_FRAME, "finishInlineLazy2",
+          MethodTypeDesc.of(CD_int, Codegen.CD_FIBER, CD_int));
+    }
     Codegen.Local st2 = m.alloc(false);
     cb.istore(st2.slot());
     cb.iload(st2.slot());
@@ -173,6 +261,17 @@ public final class StmFamily implements PrimopFamilySpi {
     if (retFrame == null) {
       cb.ldc(Abi.RETURN);
       cb.ireturn();
+    } else if (cg.tryInlineAtomicallyReturnFrame(retFrame, k, m)) {
+      // Slice B: the continuation was inlined above (cold bounce marked) and
+      // every inlined path terminates in the continuation transfer (the same
+      // contract as emitDirectReturnEpilogue's inline legs). Emit nothing
+      // here: a trailing ldc/ireturn would be dead bytes before returnSt2's
+      // binding, which the ClassFile builder rewrites with athrow plus a
+      // java/lang/Throwable StackMapTable frame that the Loader refuses
+      // (see finishInlineReturnFrame's Wave 32C contract). returnSt2 stays
+      // live via the if_icmpne jump above; when this leg declines the
+      // fallback below takes the bounce path (its immediate leg is subsumed
+      // by tryInline's wider direct gate), so its trailer stays live.
     } else {
       cg.finishInlineReturnFrame(retFrame, stSlot, k, m);
       cb.ldc(Abi.RETURN);

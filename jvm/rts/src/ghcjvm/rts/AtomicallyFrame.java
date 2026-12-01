@@ -27,8 +27,65 @@ public final class AtomicallyFrame extends Code {
   private static final Info FRAME =
       Info.block(CODE, 0, Abi.RETURN_POINT, "<atomically>", 0, 0, 0, 2);
 
+  /*
+   * Note [Slice-B Pap-Free Lazy Atomically Frame]
+   * ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+   * A single-use {@code [VOID]} {@code atomically#} action closing over at
+   * most 2 reference lanes and zero word lanes rides {@link #LAZY2_FRAME}
+   * instead of {@link #FRAME}: bottom-to-top {@code parentTxn}, the packed
+   * word, captures {@code c0}/{@code c1} (null below the count), and the
+   * action's linked entry-block {@link Info} (1W4R, same {@link #CODE}
+   * singleton, so the precomputed {@link Info#unwindKind} stays {@link
+   * Info#UNWIND_SPECIAL} and every code-dispatched walk reaches this class).
+   * The packed word carries {@code freeCount} in the low byte and the
+   * phase-1 Pap {@code arityLeft} above it; both are codegen-provided and
+   * re-verified on materialization. No heap {@link Pap} is ever stored in
+   * the frame and none is allocated on the hot commit path: the synchronous
+   * {@code RETURN} completes through {@link #finishInlineLazy2} with the
+   * captures discarded unread. Only the cold legs (conflict re-entry, retry
+   * park, async abort, stack unwind) materialize an equal {@link Pap} via
+   * {@link #materializeLazyPap} — the same raw {@code C0}/{@code R1}/{@code
+   * R2} constructors (same entry, same captures, same arity, canonical
+   * descriptor and all-reference reps) the phase-1 flat path would have
+   * built — and then run the exact standard-frame body with it. Fail-closed:
+   * a null/non-{@code FUNCTION} entry, a count outside {@code 0..2}, or a
+   * failed reservation returns {@code false} (or faults) with no partial
+   * frame, so the materialized-{@code Pap} path is always available.
+   *
+   * <p>Generality: the admission budget is capture-shape only (at most 2
+   * references, zero words, local {@code [VOID]} direct closure) — no
+   * workload, account, or benchmark identity anywhere on this path
+   * (INV-QUAL-006). Actions outside the budget keep the exact {@link #FRAME}
+   * path bit for bit.
+   *
+   * <p>Residual (documented, not fixed here): boundary walks keyed on {@link
+   * #FRAME} identity outside this slice do not name the lazy sibling. {@code
+   * StackCapture}'s capture barrier treats it as a generic return point
+   * (same declared slots, so decoding stays exact and code-dispatched
+   * resume runs this class's legs), and {@code StmCatchOps.restartOuter}'s
+   * boundary scan faults loudly instead of restarting, both only when a
+   * prompt/catchSTM# sits inside a lazy-shaped action. A future slice should
+   * rewire those two sites to {@link #isFrame}.
+   */
+  private static final Info LAZY2_FRAME =
+      Info.block(CODE, 0, Abi.RETURN_POINT, "<atomically-lazy2>", 0, 0, 1, 4);
+
   public static Info frame() {
     return FRAME;
+  }
+
+  /** The Pap-free lazy sibling of {@link #frame()} (see the Note above). */
+  public static Info lazy2Frame() {
+    return LAZY2_FRAME;
+  }
+
+  /**
+   * Exact atomically identity: the standard frame or the lazy sibling, nothing
+   * else. Async unwind delegates either geometry to this {@code code}'s
+   * legs, so no async delivery ever observes a partial frame.
+   */
+  public static boolean isFrame(Info info) {
+    return info == FRAME || info == LAZY2_FRAME;
   }
 
   /**
@@ -47,11 +104,119 @@ public final class AtomicallyFrame extends Code {
     return true;
   }
 
+  /**
+   * Slice B fused lazy push: the {@link #LAZY2_FRAME} frame (1W4R payload
+   * plus the {@link Info} itself, recording on the special stack like {@link
+   * #FRAME}) under ONE atomic {@code reserve(1, 5)}. Either the whole frame
+   * lands or nothing does, exactly like {@link #push}. See Note [Slice-B
+   * Pap-Free Lazy Atomically Frame].
+   *
+   * @param actionEntry the action's linked entry-block {@link Info} (its
+   *     {@code b<label>$direct} worker runs it on every path; the cold legs
+   *     materialize the {@link Pap} from it plus the captures below).
+   * @param c0 the first captured reference lane (null when {@code freeCount}
+   *     is below the lane).
+   * @param c1 the second captured reference lane (null when {@code freeCount}
+   *     is below the lane).
+   * @param freeCount the live reference captures ({@code 0..2}).
+   * @param arityLeft the phase-1 Pap arity for the cold materialization.
+   */
+  public static boolean pushLazy2(
+      Fiber f, Info actionEntry, Object c0, Object c1, int freeCount, int arityLeft) {
+    if (actionEntry == null || actionEntry.kind != Abi.FUNCTION) {
+      return false;
+    }
+    if (freeCount < 0 || freeCount > 2 || arityLeft < 0) {
+      return false;
+    }
+    if (!f.reserve(1, 5)) {
+      return false;
+    }
+    StmTxn parent = f.currentTxn;
+    f.currentTxn = StmTxn.acquire(f, StmTxn.NO_TRACE);
+    f.pushR(parent);
+    f.pushW((((long) arityLeft) << 8) | (freeCount & 0xFFL));
+    int p = f.rsp;
+    Object[] rs = f.rs;
+    rs[p] = c0;
+    rs[p + 1] = c1;
+    rs[p + 2] = actionEntry;
+    f.rsp = p + 3;
+    f.pushInfo(LAZY2_FRAME);
+    return true;
+  }
+
+  /** Low byte of the {@link #LAZY2_FRAME} packed word: live ref captures. */
+  static int lazyFreeCountOf(long packed) {
+    return (int) (packed & 0xFFL);
+  }
+
+  /** Upper bits of the {@link #LAZY2_FRAME} packed word: Pap arity. */
+  static int lazyArityLeftOf(long packed) {
+    return (int) ((packed >>> 8) & 0xFFFFFFL);
+  }
+
+  /**
+   * Slice B cold Pap materialization for {@link #LAZY2_FRAME} (conflict
+   * re-entry, retry park, async abort, stack unwind): the same raw {@code
+   * C0}/{@code R1}/{@code R2} constructors (same entry, same captures, same
+   * arity, canonical descriptor and all-reference reps) the phase-1 flat
+   * {@code Pap.of*} path builds, mirroring {@code
+   * CatchFrame.Compiled#materializeLazyPap}. Runs only off the hot commit
+   * path, so the synchronous commit never allocates. Returns {@code null}
+   * (fail-closed) when the count is outside the {@code 0..2} budget or the
+   * entry is not a function.
+   */
+  static Object materializeLazyPap(
+      Info actionEntry, Object c0, Object c1, int freeCount, int arityLeft) {
+    if (actionEntry == null || actionEntry.kind != Abi.FUNCTION || arityLeft < 0) {
+      return null;
+    }
+    if (freeCount == 0) {
+      return new Pap.C0(actionEntry, arityLeft);
+    } else if (freeCount == 1) {
+      return new Pap.R1(actionEntry, c0, arityLeft);
+    } else if (freeCount == 2) {
+      return new Pap.R2(actionEntry, c0, c1, arityLeft);
+    } else {
+      return null;
+    }
+  }
+
   @Override
   public int run(int label, Fiber f) {
+    // Slice B: unwrap either geometry (the lazy leg materializes the Pap —
+    // the only allocation on this cold path), then run the shared body.
+    if (f.topInfo() == LAZY2_FRAME) {
+      f.popR(); // Info
+      Info entry = (Info) f.popR();
+      Object c1 = f.popR();
+      Object c0 = f.popR();
+      StmTxn parent = (StmTxn) f.popR();
+      long packed = f.popW();
+      f.dropTopSpecialIf(LAZY2_FRAME);
+      Object action = materializeLazyPap(
+          entry, c0, c1, lazyFreeCountOf(packed), lazyArityLeftOf(packed));
+      if (action == null) {
+        return f.fault("atomically lazy action failed to materialize");
+      }
+      return runCold(f, parent, action);
+    }
     f.popR(); // Info
     Object action = f.popR();
     StmTxn parent = (StmTxn) f.popR();
+    f.dropTopSpecialIf(FRAME);
+    return runCold(f, parent, action);
+  }
+
+  /**
+   * Shared commit body for {@link #run} over either geometry: {@code parent}
+   * and the materialized {@code action} are already unwrapped. Popping the
+   * frame drops its stale side-stack entry (see {@link Fiber#dropTopSpecialIf}),
+   * so the next special push in a catch-heavy nest retakes the straight-line
+   * append instead of funneling into {@code noteSpecialPushCold}.
+   */
+  private static int runCold(Fiber f, StmTxn parent, Object action) {
     StmTxn txn = f.currentTxn;
     if (txn == null) {
       return f.fault("atomically return without currentTxn");
@@ -71,9 +236,29 @@ public final class AtomicallyFrame extends Code {
 
   @Override
   public int unwind(Fiber f) {
-    f.popR(); // Info
-    Object action = f.popR();
-    StmTxn parent = (StmTxn) f.popR();
+    // Slice B: unwrap either geometry first (cold materialization only for
+    // the lazy leg), then run the shared raise body below.
+    StmTxn parent;
+    Object action;
+    if (f.topInfo() == LAZY2_FRAME) {
+      f.popR(); // Info
+      Info entry = (Info) f.popR();
+      Object c1 = f.popR();
+      Object c0 = f.popR();
+      parent = (StmTxn) f.popR();
+      long packed = f.popW();
+      f.dropTopSpecialIf(LAZY2_FRAME);
+      action = materializeLazyPap(
+          entry, c0, c1, lazyFreeCountOf(packed), lazyArityLeftOf(packed));
+      if (action == null) {
+        return f.fault("atomically lazy action failed to materialize");
+      }
+    } else {
+      f.popR(); // Info
+      action = f.popR();
+      parent = (StmTxn) f.popR();
+      f.dropTopSpecialIf(FRAME);
+    }
     if (f.raised == null || !HsException.STM_RETRY.equals(f.raised.tag())) {
       StmTxn txn = f.currentTxn;
       if (f.raised != null && txn != null && !txn.validate()) {
@@ -146,13 +331,17 @@ public final class AtomicallyFrame extends Code {
     f.popR(); // Info
     Object action = f.popR();
     StmTxn parent = (StmTxn) f.popR();
+    f.dropTopSpecialIf(FRAME);
     if (txn == null) {
       return f.fault("atomically return without currentTxn");
     }
     StmTxn.Outcome out = txn.finish(f, false);
     if (out == StmTxn.Outcome.COMMITTED) {
       f.currentTxn = parent;
-      if (f.pollFlags != 0 || f.hasPendingAsync()) {
+      // Slice B: the queued-async probe rides behind the no-async-throw
+      // switchpoint (same shape as MaskFrame.finishInline): verdict-identical,
+      // skips the virtual isEmpty call while no throwTo was ever queued.
+      if (f.pollFlags != 0 || (!RtsSwitchPoints.isNoAsyncThrow() && f.hasPendingAsync())) {
         f.fuel = 0L;
         return Abi.RETURN;
       }
@@ -160,6 +349,60 @@ public final class AtomicallyFrame extends Code {
         return Integer.MIN_VALUE;
       }
       return Abi.RETURN;
+    }
+    if (out == StmTxn.Outcome.ABORTED || out == StmTxn.Outcome.CONFLICT) {
+      // Conflict: re-enter the same action under a fresh transaction.
+      return reenter(f, parent, action);
+    }
+    // RETRY from finish (retryRequested without raise): keep frame across park.
+    return parkKeepingFrame(f, parent, action);
+  }
+
+  /**
+   * Slice B: inline fast-path completion for a {@link #LAZY2_FRAME} frame
+   * whose action returned {@link Abi#RETURN} directly at {@code
+   * expectedDepthRefs}. Pops the lazy frame unread — no handler {@link Pap}
+   * is ever materialized on the normal path — drops its stale side-stack
+   * entry, and runs the exact {@link #finishInline} async/fuel verdict
+   * (commit restores, conflict re-enters, retry parks, {@code FAULT} faults).
+   * Conflict/retry legs materialize the Pap from the entry plus captures
+   * first (the only allocation on those cold paths).
+   */
+  public static int finishInlineLazy2(Fiber f, int expectedDepthRefs) {
+    if (f.stackDepthRefs() != expectedDepthRefs || f.topInfo() != LAZY2_FRAME) {
+      return Abi.RETURN;
+    }
+    StmTxn txn = f.currentTxn;
+    if (txn != null && txn.retryRequested()) {
+      return Abi.RETURN;
+    }
+    f.popR(); // Info
+    Info entry = (Info) f.popR();
+    Object c1 = f.popR();
+    Object c0 = f.popR();
+    StmTxn parent = (StmTxn) f.popR();
+    long packed = f.popW();
+    f.dropTopSpecialIf(LAZY2_FRAME);
+    if (txn == null) {
+      return f.fault("atomically return without currentTxn");
+    }
+    StmTxn.Outcome out = txn.finish(f, false);
+    if (out == StmTxn.Outcome.COMMITTED) {
+      f.currentTxn = parent;
+      // Slice B: same no-async-throw gate as finishInline above.
+      if (f.pollFlags != 0 || (!RtsSwitchPoints.isNoAsyncThrow() && f.hasPendingAsync())) {
+        f.fuel = 0L;
+        return Abi.RETURN;
+      }
+      if (FAST_RUNTIME && !f.checking && --f.fuel > 0) {
+        return Integer.MIN_VALUE;
+      }
+      return Abi.RETURN;
+    }
+    Object action = materializeLazyPap(
+        entry, c0, c1, lazyFreeCountOf(packed), lazyArityLeftOf(packed));
+    if (action == null) {
+      return f.fault("atomically lazy action failed to materialize");
     }
     if (out == StmTxn.Outcome.ABORTED || out == StmTxn.Outcome.CONFLICT) {
       // Conflict: re-enter the same action under a fresh transaction.

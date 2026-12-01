@@ -295,6 +295,66 @@ public final class TVar {
     return watcherCount != 0;
   }
 
+  /*
+   * Note [Slice-B Single-Capability Fused Publish Ordering]
+   * ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+   * The single-capability commit path ({@link StmTxn#finishInlineSingleCap})
+   * publishes without holding this TVar's {@link #commitLock}, so the only
+   * ordering between a commit and a concurrent watcher registration is the
+   * VarHandle release/acquire pairing below. The publication MUST stay
+   * {@code VALUE.setRelease} then {@code VERSION.setRelease} with the
+   * {@code watcherCount} census read STRICTLY AFTER both releases
+   * (INV-RTS-004): a pre-release census could miss a watcher registered by an
+   * off-carrier callback that invalidates single-capability mid-method,
+   * losing the wakeup, while a version-before-value publication could expose
+   * a new version with a stale value to a concurrent acquire reader. The
+   * census itself is a volatile read (acquire-or-stronger via volatility),
+   * so a post-release nonzero observation pairs with the registering
+   * thread's release and the drain under {@link RtsLock#LOCK} observes the
+   * registered watch. The hot no-watcher path allocates nothing and returns
+   * {@code deferred} as-is.
+   *
+   * <p>Callers MUST establish {@link RtsSwitchPoints#isSingleCarrierCapability()}
+   * once before the first call of a commit batch (see Note [Single-Carrier
+   * Identity for Non-CAS MVar/STM Fast Paths] in {@link RtsSwitchPoints});
+   * this method performs no carrier re-check of its own. Any unverified
+   * caller must use {@link #applyWriteSingleCap} (same publication with a
+   * per-call carrier gate and locked fallback) instead.
+   */
+
+  /**
+   * Slice B: single-capability fused publish for one already-validated write
+   * (the caller validated the whole read set up front and verified the
+   * single-carrier gate once for the batch). Release publication with the
+   * post-release watcher census per Note [Slice-B Single-Capability Fused
+   * Publish Ordering] above; never aborts on its own (a version mismatch is
+   * an ordinary STM validation failure reported by identity so the caller
+   * re-runs the body — with the up-front validation plus no concurrent
+   * mutator on the single carrier, it cannot fire on a verified batch).
+   *
+   * @return {@link #COMMIT_ABORTED} by identity on version mismatch, else
+   *     the (possibly newly allocated) deferred drain list.
+   */
+  List<Watch> publishWriteSingleCap(
+      long expectedVersion, Object newValue, List<Watch> deferred, int census) {
+    if (version != expectedVersion) {
+      return COMMIT_ABORTED;
+    }
+    VALUE.setRelease(this, newValue);
+    VERSION.setRelease(this, expectedVersion + 1);
+    if (watcherCount == 0) {
+      return deferred;
+    }
+    List<Watch> out = deferred != null ? deferred : new ArrayList<>(census);
+    synchronized (RtsLock.LOCK) {
+      while (!watchers.isEmpty()) {
+        out.add(watchers.pollFirst());
+      }
+      watcherCount = 0;
+    }
+    return out;
+  }
+
   /**
    * Apply a write under {@link #commitLock}: payload then version, drain watchers
    * into {@code deferred} without readying (caller wakes after all commits).

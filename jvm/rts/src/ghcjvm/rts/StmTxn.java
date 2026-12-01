@@ -2286,24 +2286,20 @@ public final class StmTxn {
     // path allocates nothing.
     //
     // Wave 29AX: the whole stm-contended-bank shape (2 TVars, both written)
-    // applies inline; every other mask rides applySingleCapSlots (same
-    // publication, same census, same abort) so this entry stays small
-    // enough to inline into finishInline.
+    // applies through the bank-pair helper below; every other mask rides
+    // the general helper (same publication, same census, same abort) so
+    // this entry stays small enough to inline into finishInline (Wave 29AX
+    // budget: Code < 250B). Slice B: each helper verifies the
+    // single-carrier gate ONCE for its batch and publishes through
+    // TVar.publishWriteSingleCap (fused release-before-census, no per-slot
+    // re-check); a batch that observes the gate lost keeps the exact legacy
+    // per-slot re-checking path below, locked fallback included.
+    List<TVar.Watch> deferred;
     if (n == 2 && wm == 3) {
-      List<TVar.Watch> deferred = t0.applyWriteSingleCap(sv0, w0, null, 2);
-      if (deferred == TVar.COMMIT_ABORTED) {
-        return Outcome.ABORTED;
-      }
-      deferred = t1.applyWriteSingleCap(sv1, w1, deferred, 2);
-      if (deferred == TVar.COMMIT_ABORTED) {
-        return Outcome.ABORTED;
-      }
-      if (deferred != null && !deferred.isEmpty()) {
-        postSingleCapWakes(deferred);
-      }
-      return Outcome.COMMITTED;
+      deferred = applyBankPairSingleCap();
+    } else {
+      deferred = applyGeneralSingleCap(wm);
     }
-    List<TVar.Watch> deferred = applySingleCapSlots(wm, Integer.bitCount(wm));
     if (deferred == TVar.COMMIT_ABORTED) {
       return Outcome.ABORTED;
     }
@@ -2311,6 +2307,43 @@ public final class StmTxn {
       postSingleCapWakes(deferred);
     }
     return Outcome.COMMITTED;
+  }
+
+  /**
+   * Slice B bank-pair batch for {@link #finishInlineSingleCap} (2 TVars,
+   * both written). Verifies the single-carrier gate once for the pair;
+   * verified pairs publish through {@link TVar#publishWriteSingleCap} with
+   * no per-slot re-check, while a pair that observes the gate lost keeps
+   * the exact legacy per-slot re-checking inline apply below. Outlined so
+   * the hot entry above stays under the Wave 29AX inline budget.
+   */
+  private List<TVar.Watch> applyBankPairSingleCap() {
+    if (singleCapMounted && RtsSwitchPoints.isSingleCarrierCapability()) {
+      List<TVar.Watch> deferred = t0.publishWriteSingleCap(sv0, w0, null, 2);
+      if (deferred != TVar.COMMIT_ABORTED) {
+        deferred = t1.publishWriteSingleCap(sv1, w1, deferred, 2);
+      }
+      return deferred;
+    }
+    List<TVar.Watch> deferred = t0.applyWriteSingleCap(sv0, w0, null, 2);
+    if (deferred == TVar.COMMIT_ABORTED) {
+      return TVar.COMMIT_ABORTED;
+    }
+    return t1.applyWriteSingleCap(sv1, w1, deferred, 2);
+  }
+
+  /**
+   * Slice B general-mask batch for {@link #finishInlineSingleCap}. Verifies
+   * the single-carrier gate once for the batch; verified batches ride
+   * {@link #applySingleCapSlotsVerified} (no per-slot re-check), unverified
+   * batches ride {@link #applySingleCapSlots} exactly as before. Outlined
+   * so the hot entry above stays under the Wave 29AX inline budget.
+   */
+  private List<TVar.Watch> applyGeneralSingleCap(int wm) {
+    if (singleCapMounted && RtsSwitchPoints.isSingleCarrierCapability()) {
+      return applySingleCapSlotsVerified(wm, Integer.bitCount(wm));
+    }
+    return applySingleCapSlots(wm, Integer.bitCount(wm));
   }
 
   /**
@@ -2378,6 +2411,69 @@ public final class StmTxn {
     }
     if ((wm & 128) != 0) {
       deferred = t7.applyWriteSingleCap(sv7, w7, deferred, census);
+      if (deferred == TVar.COMMIT_ABORTED) {
+        return TVar.COMMIT_ABORTED;
+      }
+    }
+    return deferred;
+  }
+
+  /**
+   * Slice B verified-batch sibling of {@link #applySingleCapSlots}: the same
+   * per-slot contract in slot order (fused release publication, post-release
+   * census, {@link TVar#COMMIT_ABORTED} by identity on version failure,
+   * lazily allocated deferred list), but through {@link
+   * TVar#publishWriteSingleCap} with no per-slot carrier re-check. Callers
+   * ({@link #applyBankPairSingleCap}, {@link #applyGeneralSingleCap})
+   * verify {@link RtsSwitchPoints#isSingleCarrierCapability()} once for the
+   * batch before delegating here.
+   */
+  private List<TVar.Watch> applySingleCapSlotsVerified(int wm, int census) {
+    List<TVar.Watch> deferred = null;
+    if ((wm & 1) != 0) {
+      deferred = t0.publishWriteSingleCap(sv0, w0, deferred, census);
+      if (deferred == TVar.COMMIT_ABORTED) {
+        return TVar.COMMIT_ABORTED;
+      }
+    }
+    if ((wm & 2) != 0) {
+      deferred = t1.publishWriteSingleCap(sv1, w1, deferred, census);
+      if (deferred == TVar.COMMIT_ABORTED) {
+        return TVar.COMMIT_ABORTED;
+      }
+    }
+    if ((wm & 4) != 0) {
+      deferred = t2.publishWriteSingleCap(sv2, w2, deferred, census);
+      if (deferred == TVar.COMMIT_ABORTED) {
+        return TVar.COMMIT_ABORTED;
+      }
+    }
+    if ((wm & 8) != 0) {
+      deferred = t3.publishWriteSingleCap(sv3, w3, deferred, census);
+      if (deferred == TVar.COMMIT_ABORTED) {
+        return TVar.COMMIT_ABORTED;
+      }
+    }
+    if ((wm & 16) != 0) {
+      deferred = t4.publishWriteSingleCap(sv4, w4, deferred, census);
+      if (deferred == TVar.COMMIT_ABORTED) {
+        return TVar.COMMIT_ABORTED;
+      }
+    }
+    if ((wm & 32) != 0) {
+      deferred = t5.publishWriteSingleCap(sv5, w5, deferred, census);
+      if (deferred == TVar.COMMIT_ABORTED) {
+        return TVar.COMMIT_ABORTED;
+      }
+    }
+    if ((wm & 64) != 0) {
+      deferred = t6.publishWriteSingleCap(sv6, w6, deferred, census);
+      if (deferred == TVar.COMMIT_ABORTED) {
+        return TVar.COMMIT_ABORTED;
+      }
+    }
+    if ((wm & 128) != 0) {
+      deferred = t7.publishWriteSingleCap(sv7, w7, deferred, census);
       if (deferred == TVar.COMMIT_ABORTED) {
         return TVar.COMMIT_ABORTED;
       }

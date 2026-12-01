@@ -23559,6 +23559,91 @@ final class Codegen {
   }
 
   /**
+   * Slice B: atomically# variant of the direct-return epilogue, called from
+   * {@code StmFamily.emitAtomically} after a synchronous commit ({@code
+   * AtomicallyFrame.finishInline} / {@code finishInlineLazy2} returning
+   * {@link Integer#MIN_VALUE}). The pushed continuation frame is still on
+   * the stack with the transaction result in the registers, and no direct
+   * grant is held (the action's direct worker already released it), so the
+   * inline legs below pop the pushed frame and deliver with no {@code
+   * leaveDirect} — the grant-free shape of {@link #finishInlineReturnFrame}'s
+   * immediate leg, widened to the direct-return and loop-return gates. When
+   * a leg admits the continuation, worker loops land on their backedge
+   * (through {@code deliver} into the self-tail transfer) with zero {@code
+   * b<ret>} frames and zero {@code Dispatcher} bounces; the cold bounce
+   * block is marked so it never re-inlines the continuation (the same
+   * mark-cold discipline as the direct/unknown epilogues). Otherwise returns
+   * {@code false} and the caller keeps {@link #finishInlineReturnFrame}
+   * (untouched by this slice).
+   *
+   * @return true when the continuation was inlined (every inlined path
+   *     terminates in the continuation transfer, like the epilogue legs).
+   */
+  boolean tryInlineAtomicallyReturnFrame(PushedReturnFrame frame, Cont k, Method m)
+      throws Failure {
+    CodeBuilder cb = m.cb;
+    List<Rep> results = frame.results();
+    if (m.inlineReturnOk
+        && k instanceof Scrut s
+        && s.outer() instanceof Tail
+        && directReturnInlineEligible(s.caseE(), results)) {
+      cb.aload(1);
+      infoLoad(frame.returnLabel()).accept(cb);
+      cb.invokevirtual(CD_FIBER, "popFrame", MethodTypeDesc.of(CD_void, CD_INFO));
+      Counter c = new Counter();
+      List<Val> rvals = new ArrayList<>();
+      for (Rep r : results) {
+        if (r.isVoid()) {
+          continue;
+        }
+        Local l = m.alloc(r.isRef());
+        loadParam(cb, l, c);
+        rvals.add(new Val(l, null));
+      }
+      boolean saved = m.inlineReturnOk;
+      m.inlineReturnOk = false;
+      try {
+        deliver(rvals, k, m);
+      } finally {
+        m.inlineReturnOk = saved;
+      }
+      markColdBounce(frame.returnLabel());
+      return true;
+    }
+    if (loopReturnInlineEligible(k, results, m)) {
+      cb.aload(1);
+      infoLoad(frame.returnLabel()).accept(cb);
+      cb.invokevirtual(CD_FIBER, "popFrame", MethodTypeDesc.of(CD_void, CD_INFO));
+      Counter c = new Counter();
+      List<Val> rvals = new ArrayList<>();
+      for (Rep r : results) {
+        if (r.isVoid()) {
+          continue;
+        }
+        Local l = m.alloc(r.isRef());
+        loadParam(cb, l, c);
+        rvals.add(new Val(l, null));
+      }
+      m.inlinedLoopReturns++;
+      m.totalInlinedLoopReturns++;
+      boolean savedLoop = m.inlineReturnOk;
+      if (m.inlinedLoopReturns >= ImmediateContAndTailLowering.LOOP_RETURN_MAX_INLINE
+          || m.totalInlinedLoopReturns >= 32) {
+        m.inlineReturnOk = false;
+      }
+      try {
+        deliver(rvals, k, m);
+      } finally {
+        m.inlineReturnOk = savedLoop;
+        m.inlinedLoopReturns--;
+      }
+      markColdBounce(frame.returnLabel());
+      return true;
+    }
+    return false;
+  }
+
+  /**
    * Wave 33H: directly resume an already-pushed return block under the
    * bounded-tail budget ({@link ghcjvm.rts.Fiber#tryEnterBoundedTail} /
    * {@code leaveBoundedTail}, releasing unless {@link Abi#BLOCK} per P1 BLOCK

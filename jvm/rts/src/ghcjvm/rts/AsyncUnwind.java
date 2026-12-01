@@ -118,6 +118,19 @@ public final class AsyncUnwind {
         f.currentTxn = parent;
         continue;
       }
+      // Slice B: the abort discards the action, so the lazy geometry pops
+      // without materializing any Pap (same cancel/restore as above).
+      if (top == AtomicallyFrame.lazy2Frame()) {
+        f.popR(); // Info
+        f.popR(); // action entry
+        f.popR(); // c1
+        f.popR(); // c0
+        StmTxn parent = (StmTxn) f.popR();
+        f.popW(); // packed freeCount/arityLeft
+        Stm.cancel(f);
+        f.currentTxn = parent;
+        continue;
+      }
       if (top == CatchRetryFrame.frame()) {
         f.popR(); // Info
         f.popW(); // phase
@@ -256,6 +269,29 @@ public final class AsyncUnwind {
         // published at inner UPDATEs remain intact; frames below this
         // boundary are collected normally by the continuing walk. The seed
         // carries the action, never the retired transaction or its parent.
+        accum.clear();
+        accum.add(new ApStack.FrameSnap(
+            AtomicallyRestartFrame.frame(), new long[0], new Object[] {action}));
+        continue;
+      }
+      // Slice B: same D-002 resumption over the lazy geometry. The seed
+      // carries the cold-materialized Pap (equal to the phase-1 Pap: same
+      // entry, same captures, same arity), so the resumer re-enters the
+      // action exactly as with the standard frame.
+      if (top == AtomicallyFrame.lazy2Frame()) {
+        f.popR(); // Info
+        Info entry = (Info) f.popR();
+        Object c1 = f.popR();
+        Object c0 = f.popR();
+        StmTxn parent = (StmTxn) f.popR();
+        long packed = f.popW();
+        Object action = AtomicallyFrame.materializeLazyPap(entry, c0, c1,
+            AtomicallyFrame.lazyFreeCountOf(packed), AtomicallyFrame.lazyArityLeftOf(packed));
+        if (action == null) {
+          return f.fault("atomically lazy action failed to materialize");
+        }
+        Stm.cancel(f);
+        f.currentTxn = parent;
         accum.clear();
         accum.add(new ApStack.FrameSnap(
             AtomicallyRestartFrame.frame(), new long[0], new Object[] {action}));
