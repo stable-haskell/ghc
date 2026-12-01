@@ -1592,6 +1592,7 @@ class UnifiedWayGroupedMatrixTest(unittest.TestCase):
         doc = tpm.render_html(catalog, runs_data)
         for token in ("unifiedMatrix", "Normal",
                       "Opt / Optasm", "u-stock-divide",
+                      "ustock-missing", "not yet ingested",
                       "urowlabel", "All Outcomes", "Diff vs Stock Oracle",
                       "modeAll", "modeDiff", "ucanvas"):
             with self.subTest(token=token):
@@ -1612,10 +1613,22 @@ class UnifiedWayGroupedMatrixTest(unittest.TestCase):
         doc = tpm.render_html(catalog, runs_data)
         for token in ("Normal",
                       "Opt / Optasm",
-                      "ustock-missing", "not yet ingested",
+                      "ustock-missing",
                       "Diff vs Stock Oracle", "ucanvas"):
             with self.subTest(token=token):
                 self.assertIn(token, doc)
+        # Placeholder text appears iff at least one present way still
+        # lacks a stock baseline (deterministically tested in
+        # test_unified_section_on_synthetic_store above).
+        any_missing_stock = any(
+            not any(tpm.canonical_target_group(r.get("target")) == "stock"
+                    for r in grp_runs)
+            for _, grp_runs in groups
+        )
+        if any_missing_stock:
+            self.assertIn("not yet ingested", doc)
+        else:
+            self.assertNotIn("not yet ingested", doc)
 
 
 class UnifiedWayHeadTriadTest(unittest.TestCase):
