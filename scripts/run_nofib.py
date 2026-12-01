@@ -1198,15 +1198,68 @@ def main_module_of(path: Path) -> str:
     return match.group(1).split()[0] if match else "Main"
 
 
-def write_unlit_twins(hs_files: list[Path]) -> dict[Path, Path]:
+def _run_real_unlit(
+    unlit_bin: str,
+    text: str,
+    timeout: float = 60.0,
+) -> str | None:
+    """Unliterate via the real ``unlit`` binary filter (None when unusable).
+
+    Runs ``unlit`` as a stdin-to-stdout filter (the interface GHC's own
+    literate phase uses) and validates the authoritative output before
+    trusting it: exit 0, UTF-8-decodable stdout, and exact line-count
+    preservation against the input (the twin contract
+    :func:`unlit_lhs` documents, so downstream line numbers still match
+    the original ``.lhs``). Anything else — missing/non-executable
+    binary, timeout, nonzero exit, undecodable bytes, line-count drift —
+    returns None so the caller falls back to hand-rolled
+    :func:`unlit_lhs`. Never raises; never accepts diverging output.
+    """
+    if not unlit_bin or not _nofib_executable(unlit_bin):
+        return None
+    try:
+        proc = subprocess.run(
+            [unlit_bin],
+            input=text.encode("utf-8", errors="replace"),
+            capture_output=True,
+            timeout=timeout,
+            check=False,
+        )
+    except (OSError, subprocess.SubprocessError):
+        return None
+    if proc.returncode != 0:
+        return None
+    try:
+        out = proc.stdout.decode("utf-8")
+    except ValueError:
+        return None
+    if len(out.splitlines()) != len(text.splitlines()):
+        return None
+    return out
+
+
+def write_unlit_twins(
+    hs_files: list[Path],
+    unlit_bin: str | None = None,
+    methods: dict | None = None,
+) -> dict[Path, Path]:
     """Write line-count-preserving ``.hs`` twins next to staged ``.lhs`` files.
 
-    The JVM frontend tree has no ``unlit`` binary, so every staged
-    ``.lhs`` compile target gets an unliterated ``.hs`` twin (same
-    directory, same stem; ``<stem>.unlit.hs`` when that name is taken).
-    Native GHC keeps compiling the ``.lhs`` originals. Returns
-    ``{original: twin}``.
+    The real ``unlit`` binary is authoritative when available: every
+    staged ``.lhs`` compile target whose text the resolved ``unlit``
+    validates (exit 0 with line-count-preserving output) gets a twin
+    unliterated by that binary. Otherwise the hand-rolled
+    :func:`unlit_lhs` twin is written (same directory, same stem;
+    ``<stem>.unlit.hs`` when that name is taken): the JVM frontend tree
+    has no ``unlit`` binary of its own, so a missing/unusable ``unlit``
+    must never block JVM-side staging. Native GHC keeps compiling the
+    ``.lhs`` originals. Returns ``{original: twin}``; when ``methods``
+    is a dict it is filled with ``{original.name: "real-unlit" |
+    "hand-rolled"}`` provenance per twin. ``unlit_bin`` defaults to the
+    ``PATH`` ``unlit`` (``""`` when absent).
     """
+    if unlit_bin is None:
+        unlit_bin = shutil.which("unlit") or ""
     twins: dict[Path, Path] = {}
     for path in hs_files:
         if path.suffix != ".lhs":
@@ -1218,11 +1271,17 @@ def write_unlit_twins(hs_files: list[Path]) -> dict[Path, Path]:
             text = path.read_text(encoding="utf-8", errors="replace")
         except OSError:
             continue
+        twin_text = _run_real_unlit(unlit_bin, text)
+        method = "real-unlit" if twin_text is not None else "hand-rolled"
+        if twin_text is None:
+            twin_text = unlit_lhs(text)
         try:
-            twin.write_text(unlit_lhs(text), encoding="utf-8")
+            twin.write_text(twin_text, encoding="utf-8")
         except OSError:
             continue
         twins[path] = twin
+        if methods is not None:
+            methods[path.name] = method
     return twins
 
 
@@ -1357,9 +1416,11 @@ def stage_benchmark(
                                 ".faststdout", ".slowstdout")
         and not path.name.endswith((".stdin", ".faststdin", ".slowstdin"))
     )
-    lhs_unlit = write_unlit_twins(hs_files)
+    lhs_unlit_methods: dict[str, str] = {}
+    lhs_unlit = write_unlit_twins(hs_files, methods=lhs_unlit_methods)
     return {"main": main, "base": base, "roots": roots, "hs_files": hs_files,
-            "c_files": c_files, "data": data, "lhs_unlit": lhs_unlit}
+            "c_files": c_files, "data": data, "lhs_unlit": lhs_unlit,
+            "lhs_unlit_method": lhs_unlit_methods}
 
 
 def seed_run_dir(plan: dict, dest: Path) -> Path:
