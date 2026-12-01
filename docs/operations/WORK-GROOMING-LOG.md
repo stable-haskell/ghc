@@ -50,3 +50,23 @@ Each entry records:
 1. **Truthful `INV-TEST-005` track recalibration:** Adjusted `testsuite-pixel` `prod_pct: 99% -> 60%` and split its monolithic `30m` `pixel-triage` item into `pixel-stock-100pct` (`90m`, `X`, `IN_FLIGHT`) and `pixel-jvm-conformance-triage` (`180m`, `M`, `IN_FLIGHT`); adjusted `stackage-conformance` `prod_pct: 98% -> 25%`.
 2. **Cleaned orphaned PID `31978`:** Killed stale `_supervise` process cleanly.
 3. **Synced & re-rendered:** Ran `sync_todo_tracks.py --sync` + `--check` and re-rendered `docs/reports/project-dashboard.html`.
+
+---
+
+## Pass #2 — 2026-12-02 00:35 JST (2026-12-01 15:35 UTC)
+
+### Findings Across Layers 1–5
+- **Layer 1 (Milestones):** `19 / 26` tracks `DONE`, `7` `ACTIVE`. Clean-host `darwin-4` snapshot `2026-12-01-post-865aa0f49-w94z` live (`Temurin 1.483x` warm, `13/37 >= 2.0x`; `Graal 2.223x`; real same-source multibackend `llvm-pb 29/39 1.381x`, `clr 5/39 0.489x`, `wasmgc 5/39 0.643x`; `NoFib fast` `113/118` Temurin `24.04x` / Graal `27.71x`).
+- **Layer 2 (Tracks, `INV-TEST-005`):** Audited all `19 DONE` and `7 ACTIVE` tracks (`mstg-multibackend` `78%` P0, `testsuite-pixel` `60%` P1, `flagship-apps` `10%` P1, `dependent-haskell` `90%` P2, `release-distribution` `75%` P2, `closed-loop-remediation` `60%` P2, `stackage-conformance` `25%` P2). No premature closes detected; all active percentages match live receipts.
+- **Layer 3 (Slices & `TODO.md`):** `scripts/sync_todo_tracks.py --check` OK; `estimation-dashboard.json` calibrated at `284` samples (up from `269`).
+- **Layer 4 (Lanes & Jobs):**
+  - `0` orphaned `remote_queue _supervise` PIDs — all `3` live `_supervise` processes map 1:1 to active jobs across `darwin-3` (`job-0408` `stock` `ghci`), `darwin-4` (`job-0481` `NoFib norm`), and `darwin-5` (`job-0485` `known-green-75x-soak`) — `100%` 3/3 remote host utilization.
+  - Unmodified `stock` GHC 9.14.1 `threaded2` (`job-0407`) finished `rc=0` (`1,879 PASS / 25 FAIL`, `98.69%`, `0` framework failures, `0` missing libraries) — `4/6` unmodified `stock` ways now ingested (`runs=33`).
+  - `muse_fleet` at `live=22` (`wrong_model=0`, `no_session_log=0`, `tier2_tasks=0`, `invoke_subagent=0`); `tier2_hydrogen` 2h burn trending down (`70.5/hr -> 66.0/hr`) after batching nudge.
+  - Worktrees `36` (down from `38` after pruning clean merged `wt-wasmgc-jsffi` + nested subagent worktree).
+- **Layer 5 (Signals):** `remediation-backlog.json` has `64` items (`16 P2 / 48 P3`); top P2 items (`bytearray-compare-copy` vs prior wave) reflect cross-host/clean-host baseline shifts. `flag-sprawl-registry.json` tracks `383` flags.
+
+### Decisions & Actions Taken
+1. Harvested & ingested unmodified `stock` GHC 9.14.1 `threaded2` (`job-0407`) into `docs/reports/testsuite-pixel-normal.json` (`runs=33`) and re-rendered `docs/reports/testsuite-pixel-normal.html` (`js-lint OK`).
+2. Verified all 6 HTML dashboards (`check_dashboard_js.py`), `sync_todo_tracks --check`, `render_estimation_dashboard --check`, and `generate_remediation_backlog --check` green.
+3. Kept `mstg-multibackend` (`P0`) and `testsuite-pixel` (`P1`) on active focus; no premature track promotions or demotions needed this pass.
