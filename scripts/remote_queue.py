@@ -253,6 +253,8 @@ def cmd_enqueue(args: argparse.Namespace) -> int:
                 "finished_at": None,
                 "rc": None,
                 "timeout_s": int(timeout_s),
+                "quiet_on_success": bool(
+                    getattr(args, "quiet_on_success", False)),
             }
             state["jobs"].append(job)
             state["schema_version"] = SCHEMA_VERSION
@@ -498,6 +500,18 @@ def _wrap_remote_cmd(job: dict, state_file: str) -> str:
     timeout_s = int(job.get("timeout_s") or 3600)
     log = str(job.get("remote_log") or "")
     inner = str(job.get("cmd") or "true")
+    if job.get("quiet_on_success"):
+        # Note [Quiet-on-success wrapping (Lane 109)]: opt-in only; the
+        # inner shell command runs under ``bash -lc`` inside
+        # ``scripts/quiet_runner.py`` (repo-relative, valid because the
+        # wrapper ``cd``s into a checkout carrying ``scripts/`` first), so
+        # remote logs stay silent on success and carry a high-context
+        # failure packet otherwise. Jobs without the flag byte-keep the
+        # legacy unwrapped command.
+        qr_label = str(job.get("label") or job.get("id") or "remote-job")
+        inner = (f"python3 scripts/quiet_runner.py --label "
+                 f"{shlex.quote(qr_label)} -- "
+                 f"bash -lc {shlex.quote(inner)}")
     log_dir = posixpath.dirname(log) if "posixpath" in globals() else os.path.dirname(log)
     mkdir_stmt = f"mkdir -p {shlex.quote(log_dir)}; " if log_dir else ""
     timeout_exec = (
@@ -830,6 +844,9 @@ def build_parser() -> argparse.ArgumentParser:
     e.add_argument("--priority", default="P1", help="P0|P1|P2")
     e.add_argument("--timeout-s", default=3600,
                    help="positive seconds, <= 14400")
+    e.add_argument("--quiet-on-success", action="store_true",
+                   help="wrap the remote command in scripts/quiet_runner.py: "
+                        "silent on success, high-context packet on failure")
     e.set_defaults(func=cmd_enqueue)
 
     c = sub.add_parser("cancel", help="cancel a queued job")
