@@ -92,3 +92,26 @@ Each entry records:
 1. Routed exact `job-0500` root cause (`GHC_JVM_TEST_COMPILER_PROFILE` missing) to Hydrogen (`%1`) so `temurin-jar` conformance runs use `scripts/ghc_testsuite_run.py` or export the installed profile JSON paths.
 2. Flagged the `standing perf-freshness` non-ingesting re-queue loop (`job-0423/0489/0498/0503`) for Hydrogen to disable or wire auto-ingest.
 3. Logged Pass #3 cleanly in `docs/operations/WORK-GROOMING-LOG.md`.
+
+---
+
+## Pass #4 — 2026-12-02 08:26 JST (2026-12-01 23:26 UTC)
+
+### Findings Across Layers 1–5
+- **Layer 1 (Milestones):** `19 / 26` tracks `DONE`, `7` `ACTIVE`. Major milestones landed since Pass #3:
+  - **All 6/6 performance slices (A, B, C, D, E, F)** landed on `master` (`aad2b62e2`, `106c430ed`, `a340b9f27`, `20333cd0e`/`58c3f570f`, `865aa0f49`, `b58facab3`).
+  - **Clean-host `NoFib slow` Temurin (`b2322ae10`):** improved **`8.563x (106/118) -> 6.825x (108/118)` (`-20.3%`)**.
+  - **All 5/5 Test-Infra Upstream-Native Cleanup slices** landed (`Lanes 99, 100, 106, 107, 108`), plus **Lane 105** (`ac35838d7`, separating `.aot` training/startup from inner Haskell compute) and **Lane 109** (`807d1f0ed`, `quiet_runner.py` silent-on-success / high-context-on-failure).
+  - **`mb-s390x`** moved to `IN_FLIGHT` (`4f2c5411f`, `feat/mb-s390x`).
+- **Layer 2 (Tracks, `INV-TEST-005`):** Audited all `19 DONE` / `7 ACTIVE` tracks — all active `prod_pct` values remain truthful pending post-Slices-A..F sweep & multibackend/flagship receipts.
+- **Layer 3 (Slices & `TODO.md`):** `sync_todo_tracks --check` OK; `estimation-dashboard --check` OK (`311` samples, up from `284`).
+- **Layer 4 (Lanes & Jobs):**
+  - `0` orphaned `_supervise` PIDs — `3/3` remote hosts active (`darwin-3` `job-0568` + `job-0570` queued, `darwin-4` `job-0545` `post-slices-af-nofib-fast` + `job-0552/0553` queued, `darwin-5` `job-0569` `bb163bbac-clean-rts-triage`).
+  - `muse_fleet`: **`live=25`**, `wrong_model=0`, `no_session_log=0`, `tier2_tasks=1`, `invoke_subagent(6h)=0`.
+  - `tier2_hydrogen` 2h burn rate rose to `87.5/hr` (`> 35/hr` budget) during high-concurrency landings; `tier1_neon` at `28.0/hr` (2h) / `21.2/hr` (6h). Worktrees `41` (will prune clean merged ones after Hydrogen's active batch lands).
+- **Layer 5 (Signals):** `remediation-backlog.json` `64` items (`16 P2 / 48 P3`); `Fiber.java:1011` duplicate `Note` lint fixed (`bb163bbac`); W43 `ByteArray.write*` vs W13 JMM safety decision sent (`keep W13 safety fix, reconcile stale W43 source-pin triads`).
+
+### Decisions & Actions Taken
+1. Verified `TODO.md` and `estimation-dashboard.json` (`311` samples) in sync with zero drift.
+2. Sent firm token-burn batching reminder to Hydrogen (`%1`) to hold `tier2_hydrogen <= 35/hr` via a single `25–30m` harvest/refill timer while keeping `muse` concurrency high.
+3. Logged Pass #4 cleanly in `docs/operations/WORK-GROOMING-LOG.md`.
