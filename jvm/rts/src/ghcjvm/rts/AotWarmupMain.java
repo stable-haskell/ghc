@@ -240,9 +240,15 @@ public final class AotWarmupMain {
     // 256,000 backedges at BIGNAT_WARMUP_ROUNDS=12000; scaled down for fast
     // unit tests) so JEP 515 archives hot Tier-4 MDOs for runCountedIntegerLoop
     // and its helpers at the very top of BigNatOps.class.
+    // Slice E: the counted body must keep the tag-3 driver shape (a
+    // near-miss would silently train the generic runner and reintroduce
+    // the uncommon-trap bias on the real kernel); refuse loudly instead.
+    if (BigNatOps.countedSpecializedShape(WARMUP_COUNTED_BODY_PROG) != 3) {
+      throw new IllegalStateException("warmup counted body lost tag 3");
+    }
     int countedRounds = Math.min(Math.max(rounds, rounds * 2), 16000);
     for (int i = 0; i < countedRounds; i++) {
-      Con loopD = trainCountedLoop(f, ints, bigIP, i);
+      Con loopD = trainCountedLoop(f, ints, bigIP, twoLimbIP, i);
       if (loopD == null) {
         throw new IllegalStateException("warmup counted loop refused at pre-round " + i);
       }
@@ -1000,28 +1006,49 @@ public final class AotWarmupMain {
       BigNatOps.COUNTED_OP_INT_MUL, 33, 32, 2,
       BigNatOps.COUNTED_OP_INT_ADD, 34, 33, 4);
 
+  /**
+   * Slice E: the real 16-quad {@code arithKernel} body (tag 3, as {@link
+   * BigNatOps#matchModMacBody} recognizes it): per-round linear limbs
+   * around the in-body counter step, two in-body reductions, the
+   * accumulator MAC, and the MOV epilogue. Register numbers are renumbered
+   * from the freshly compiled {@code bignum-arith-show} shape so every
+   * input the body reads is initialized on every call: the divisor rides
+   * int reg 1 (the alternating loop invariant below), both linear
+   * constants ride int reg 34 (written by {@code WARMUP_COUNTED_PRE_PROG}
+   * on every call; the real kernel's two hoisted constants share this
+   * slot here so no pre-prologue change is needed), and int regs 0/2/3
+   * ride the accumulator and the small invariants. The previous 17-quad
+   * body matched no driver tag, so AOT training never called the
+   * specialized ModMac drivers (uncommon-trap bias on the real kernel);
+   * this body exercises the tag-3 narrow and wide lanes on every pre-round.
+   */
   private static final String WARMUP_COUNTED_BODY_PROG = BigNatOps.encodeCountedProg(
-      BigNatOps.COUNTED_OP_W_CMP_GE, 36, 0, 5,
-      BigNatOps.COUNTED_OP_W_NEG, 37, 0, 0,
-      BigNatOps.COUNTED_OP_W_SEL, 38, 36, (0 << 6) | 37,
-      BigNatOps.COUNTED_OP_INT_FROM_W, 35, 0, 0,
-      BigNatOps.COUNTED_OP_INT_MUL, 36, 35, 3,
-      BigNatOps.COUNTED_OP_INT_ADD, 37, 34, 36,
-      BigNatOps.COUNTED_OP_INT_MOD, 38, 37, 1,
-      BigNatOps.COUNTED_OP_W_ADD, 39, 0, 4,
-      BigNatOps.COUNTED_OP_INT_FROM_W, 39, 39, 0,
-      BigNatOps.COUNTED_OP_INT_MUL, 40, 39, 3,
-      BigNatOps.COUNTED_OP_INT_ADD, 41, 34, 40,
-      BigNatOps.COUNTED_OP_INT_MOD, 42, 41, 1,
-      BigNatOps.COUNTED_OP_INT_MUL, 43, 38, 42,
-      BigNatOps.COUNTED_OP_INT_ADD, 44, 0, 43,
-      BigNatOps.COUNTED_OP_INT_SUB, 45, 44, 5,
-      BigNatOps.COUNTED_OP_INT_MOD, 0, 45, 1,
-      BigNatOps.COUNTED_OP_W_MOV, 0, 39, 0);
+      BigNatOps.COUNTED_OP_INT_FROM_W, 32, 0, 0,
+      BigNatOps.COUNTED_OP_INT_MUL, 33, 32, 1,
+      BigNatOps.COUNTED_OP_INT_ADD, 36, 34, 33,
+      BigNatOps.COUNTED_OP_INT_ADD, 37, 36, 3,
+      BigNatOps.COUNTED_OP_W_ADD, 36, 0, 4,
+      BigNatOps.COUNTED_OP_INT_FROM_W, 38, 36, 0,
+      BigNatOps.COUNTED_OP_INT_MUL, 39, 38, 1,
+      BigNatOps.COUNTED_OP_INT_ADD, 42, 34, 39,
+      BigNatOps.COUNTED_OP_INT_ADD, 43, 42, 3,
+      BigNatOps.COUNTED_OP_INT_MOD, 44, 43, 1,
+      BigNatOps.COUNTED_OP_INT_MOD, 45, 37, 1,
+      BigNatOps.COUNTED_OP_INT_MUL, 46, 45, 44,
+      BigNatOps.COUNTED_OP_INT_ADD, 47, 0, 46,
+      BigNatOps.COUNTED_OP_INT_MOD, 48, 47, 1,
+      BigNatOps.COUNTED_OP_INT_MOV, 0, 48, 0,
+      BigNatOps.COUNTED_OP_W_MOV, 0, 36, 0);
 
-  private static Con trainCountedLoop(Fiber f, Con[] ints, Con bigIP, int i) {
+  private static Con trainCountedLoop(Fiber f, Con[] ints, Con bigIP, Con twoLimbIP, int i) {
+    // Slice E: the divisor (int reg 1, read by all three in-body DIVs)
+    // alternates between the 64-limb modulus (wide lane), the 2-limb IP
+    // (wide lane), and a 1-limb IS (narrow lane: every named register is
+    // then at most 1 limb), so AOT training profiles both ModMac lanes of
+    // the tag-3 driver. All three are provably non-zero, so no round faults.
+    Object div = (i % 3 == 0) ? bigIP : ((i % 3 == 1) ? twoLimbIP : ints[0]);
     Object[] invRefs = {
-      bigIP,
+      div,
       ints[0],
       ints[1],
       ints[2],

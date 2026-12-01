@@ -679,7 +679,8 @@ public final class Wave34AYBignumZeroAllocArithAndShowSub2xCheck {
     // In-place counted add/sub/mul copy paths.
     String[] arithTree = {
       "countedMul", "countedMul2x2", "countedAddSub", "addCountedMag",
-      "subCountedMag", "copyCountedReg", "compareCountedMag", "countedFromSigned"};
+      "subCountedMag", "copyCountedReg", "compareCountedMag", "countedFromSigned",
+      "narrowMul", "narrowAdd"};
     for (String m : arithTree) {
       checkNoNew(m, "arith");
       checkNoAllocCalls(m, "arith");
@@ -689,7 +690,10 @@ public final class Wave34AYBignumZeroAllocArithAndShowSub2xCheck {
     // and run at most once per loop entry, never per round).
     String[] entryTree = {
       "zeroCountedReg", "countedDivSlow",
-      "execCountedBody", "execModMacC", "stepCountedRound"};
+      "execCountedBody", "execModMacC", "execModMacCNarrow", "execModMacCWide",
+      "isNarrowModMacC", "narrowDiv", "stepCountedRound",
+      "modLimbsByWord", "modWordCon", "modWordDirectCon",
+      "warmSetReg"};
     for (String m : entryTree) {
       checkNoNew(m, "entry");
     }
@@ -706,6 +710,7 @@ public final class Wave34AYBignumZeroAllocArithAndShowSub2xCheck {
       "countedDivPure", "pureDivWordInto", "pureDivSameLenInto", "pureDivKnuthInto",
       "countedDiv", "countedDivSlow", "countedMul", "countedMul2x2",
       "countedAddSub", "addCountedMag", "subCountedMag", "execModMacC",
+      "isNarrowModMacC", "modLimbsByWord",
       "divPass2Chunks", "divQuot1e19", "write19", "putQuad",
       "knuthEstimateStep", "knuthStep64", "execCountedBody", "stepCountedRound"};
     for (String m : hot) {

@@ -197,7 +197,11 @@ class RegressionSourcePins(unittest.TestCase):
             if token.startswith("private static boolean"):
                 self.assertEqual(text.count(token), 1, token)
         # Both fast paths route the shared fused leg (MOD gate + REM gate).
-        self.assertEqual(text.count("lessThanCountedCopy(s, dst, a, b)"), 2)
+        # Slice E: the narrow ModMac lane (`narrowDiv`) routes the same
+        # shared leg for its MOD and REM quads, so the count is 2 (counted
+        # engine) + 2 (narrow lane). Same contract, more wiring — not a
+        # weakening: every routing still answers the fused copy-or-decline.
+        self.assertEqual(text.count("lessThanCountedCopy(s, dst, a, b)"), 4)
         self.assertGreaterEqual(
             text.count("See Note [Fused counted same-length reduction]"), 3)
 

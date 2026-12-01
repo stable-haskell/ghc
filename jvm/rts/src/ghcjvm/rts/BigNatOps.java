@@ -843,15 +843,373 @@ public final class BigNatOps {
   }
 
   /**
+   * Slice E: switch-free real {@code arithKernel} round dispatcher (the
+   * 16-quad javap-verified body: per-round linear limbs around the in-body
+   * counter step, two in-body reductions, the accumulator MAC, and the MOV
+   * epilogue). Rounds whose registers are all at most 1 limb with 1-limb
+   * divisors ride the narrow local-register lane ({@link #execModMacCNarrow}:
+   * scalar {@code long} arithmetic with {@link Math#unsignedMultiplyHigh},
+   * zero calls on the hot path); every other shape rides the verbatim wide
+   * lane ({@link #execModMacCWide}, kept out of line). Both lanes keep the
+   * call order, charge model ({@code 16} per non-division, non-move INT op
+   * plus each division's own delta), and fault discipline (stop at the first
+   * faulting division exactly like {@link #execCountedQuads}) identical to
+   * the generic runner, so values and charges agree bit-for-bit whichever
+   * lane a round takes.
+   */
+  private static long execModMacC(
+      LoopScratch s, int[] q, int divWhich0, int divWhich1, int divWhich2) {
+    if (isNarrowModMacC(s, q)) {
+      return execModMacCNarrow(s, q, divWhich0, divWhich1, divWhich2);
+    }
+    return execModMacCWide(s, q, divWhich0, divWhich1, divWhich2);
+  }
+
+  /**
+   * Slice E: flat quad-field indices of every integer register the tag-3
+   * body names (all INT destinations plus INT sources; word-only fields of
+   * {@code FROM_W} and the word quads are excluded). The narrow gate walks
+   * exactly these fields.
+   */
+  private static final int[] MODMAC_NARROW_REGS = {
+    1, 5, 6, 7, 9, 10, 11, 13, 14, 15, 21, 25, 26, 27, 29, 30, 31,
+    33, 34, 35, 37, 38, 39, 41, 42, 43, 45, 46, 47, 49, 50, 51,
+    53, 54, 55, 57, 58};
+
+  /**
+   * Slice E: narrow-lane entry screen for {@link #execModMacC}. True when
+   * every integer register the body names holds at most 1 limb and all
+   * three divisors hold exactly 1 limb (hence non-zero: effective lengths
+   * trim high zeros, so a 1-limb divisor cannot be zero and the narrow lane
+   * cannot fault). Lengths only, no values: wide rounds reject here with
+   * zero per-quad overhead and ride the verbatim wide lane.
+   */
+  private static boolean isNarrowModMacC(LoopScratch s, int[] q) {
+    for (int k = 0; k < MODMAC_NARROW_REGS.length; k++) {
+      if (s.len[q[MODMAC_NARROW_REGS[k]]] > 1) {
+        return false;
+      }
+    }
+    return s.len[q[39]] == 1 && s.len[q[43]] == 1 && s.len[q[55]] == 1;
+  }
+
+  /**
+   * Slice E: narrow local-register tag-3 round. Same quad order, charges,
+   * and fault discipline as {@link #execModMacCWide}, but every
+   * {@code FROM_W}/{@code MUL}/{@code ADD}/{@code DIV} whose operands fit
+   * the scalar shape executes on {@code long} locals (single-limb
+   * multiply via {@link Math#unsignedMultiplyHigh}, two-limb add/sub with
+   * carry/borrow chains, division via the signed small leg or an unsigned
+   * {@code quot128} scan) instead of paying a helper call: the only calls
+   * left on a fully narrow round are the tiny leaf helpers (register
+   * publish, cache coherence, zero/copy legs). Any operand that misses the
+   * scalar shape on the current round (widened by register aliasing or a
+   * mixed-sign wide dividend) falls back to the exact general helper for
+   * that quad, so values, charges, and faults stay bit-identical to the
+   * wide lane on every input. Stores need no growth: every scalar result is
+   * at most 4 limbs (quotient of a {@code <= 8}-limb dividend by a 1-limb
+   * divisor) and post-{@code touchCounted} banks always hold at least 8.
+   */
+  private static long execModMacCNarrow(
+      LoopScratch s, int[] q, int divWhich0, int divWhich1, int divWhich2) {
+    long charge = 16L * 10;
+    countedFromSigned(s, q[1], s.w[q[2]]);
+    // quad1 MUL.
+    if (!narrowMul(s, q[5], q[6], q[7])) {
+      countedMul(s, q[5], q[6], q[7]);
+    }
+    // quad2 ADD.
+    if (!narrowAdd(s, q[9], q[10], q[11])) {
+      countedAddSub(s, q[9], q[10], q[11], false);
+    }
+    // quad3 ADD.
+    if (!narrowAdd(s, q[13], q[14], q[15])) {
+      countedAddSub(s, q[13], q[14], q[15], false);
+    }
+    long[] w = s.w;
+    w[q[17]] = w[q[18]] + w[q[19]];
+    countedFromSigned(s, q[21], w[q[22]]);
+    // quad6 MUL.
+    if (!narrowMul(s, q[25], q[26], q[27])) {
+      countedMul(s, q[25], q[26], q[27]);
+    }
+    // quad7 ADD.
+    if (!narrowAdd(s, q[29], q[30], q[31])) {
+      countedAddSub(s, q[29], q[30], q[31], false);
+    }
+    // quad8 ADD.
+    if (!narrowAdd(s, q[33], q[34], q[35])) {
+      countedAddSub(s, q[33], q[34], q[35], false);
+    }
+    long divDelta = narrowDiv(s, q[37], q[38], q[39], divWhich0);
+    if (divDelta < 0L) {
+      charge += countedDiv(s, q[37], q[38], q[39], divWhich0);
+      if (s.fault) {
+        return charge;
+      }
+    } else {
+      charge += divDelta;
+      if (s.fault) {
+        return charge;
+      }
+    }
+    divDelta = narrowDiv(s, q[41], q[42], q[43], divWhich1);
+    if (divDelta < 0L) {
+      charge += countedDiv(s, q[41], q[42], q[43], divWhich1);
+      if (s.fault) {
+        return charge;
+      }
+    } else {
+      charge += divDelta;
+      if (s.fault) {
+        return charge;
+      }
+    }
+    // quad11 MUL.
+    if (!narrowMul(s, q[45], q[46], q[47])) {
+      countedMul(s, q[45], q[46], q[47]);
+    }
+    // quad12 ADD.
+    if (!narrowAdd(s, q[49], q[50], q[51])) {
+      countedAddSub(s, q[49], q[50], q[51], false);
+    }
+    divDelta = narrowDiv(s, q[53], q[54], q[55], divWhich2);
+    if (divDelta < 0L) {
+      charge += countedDiv(s, q[53], q[54], q[55], divWhich2);
+      if (s.fault) {
+        return charge;
+      }
+    } else {
+      charge += divDelta;
+      if (s.fault) {
+        return charge;
+      }
+    }
+    copyCountedReg(s, q[57], q[58]);
+    w[q[61]] = w[q[62]];
+    return charge;
+  }
+
+  /**
+   * Slice E: scalar single-limb multiply leg of {@link #execModMacCNarrow}.
+   * True when handled (both operands at most 1 limb: zero publishes
+   * canonical zero, else the unsigned 128-bit product via {@link
+   * Math#unsignedMultiplyHigh}); false when a general helper must run the
+   * quad (wider operands from register aliasing). Values, signs, and the
+   * {@code 16} charge (accounted by the caller) match {@link #countedMul}
+   * exactly; the register-cache stamp discipline ({@code touchCounted}
+   * before every write) is identical.
+   */
+  private static boolean narrowMul(LoopScratch s, int dst, int a, int b) {
+    int sa = s.sign[a];
+    int sb = s.sign[b];
+    if (sa == 0 || sb == 0) {
+      zeroCountedReg(s, dst);
+      return true;
+    }
+    if (s.len[a] != 1 || s.len[b] != 1) {
+      return false;
+    }
+    long a0 = s.limbs[a][0];
+    long b0 = s.limbs[b][0];
+    touchCounted(s, dst);
+    long[] dd = s.limbs[dst];
+    dd[0] = a0 * b0;
+    long hi = Math.unsignedMultiplyHigh(a0, b0);
+    if (hi == 0L) {
+      s.len[dst] = 1;
+    } else {
+      dd[1] = hi;
+      s.len[dst] = 2;
+    }
+    s.sign[dst] = sa * sb;
+    return true;
+  }
+
+  /**
+   * Slice E: scalar add leg of {@link #execModMacCNarrow} (all tag-3
+   * {@code ADD} quads are non-subtracting). True when handled (both
+   * operands at most 2 limbs, any signs: zero operands ride the copy legs,
+   * same signs add magnitudes with a carry chain, differing signs compare
+   * then subtract); false when a general helper must run the quad. Values,
+   * signs, trimming, and the {@code 16} charge (accounted by the caller)
+   * match {@link #countedAddSub} exactly.
+   */
+  private static boolean narrowAdd(LoopScratch s, int dst, int a, int b) {
+    int sa = s.sign[a];
+    int sb = s.sign[b];
+    if (sb == 0) {
+      copyCountedReg(s, dst, a);
+      return true;
+    }
+    if (sa == 0) {
+      copyCountedReg(s, dst, b);
+      return true;
+    }
+    if (s.len[a] > 2 || s.len[b] > 2) {
+      return false;
+    }
+    long[] aa = s.limbs[a];
+    long[] bb = s.limbs[b];
+    long x0 = aa[0];
+    long y0 = bb[0];
+    long x1 = s.len[a] > 1 ? aa[1] : 0L;
+    long y1 = s.len[b] > 1 ? bb[1] : 0L;
+    touchCounted(s, dst);
+    long[] dd = s.limbs[dst];
+    if (sa == sb) {
+      long t0 = x0 + y0;
+      long c0 = Long.compareUnsigned(t0, x0) < 0 ? 1L : 0L;
+      long s1 = x1 + y1;
+      long c1 = Long.compareUnsigned(s1, x1) < 0 ? 1L : 0L;
+      long t1 = s1 + c0;
+      if (Long.compareUnsigned(t1, s1) < 0) {
+        c1++;
+      }
+      dd[0] = t0;
+      dd[1] = t1;
+      if (c1 == 0L) {
+        int n = t1 != 0L ? 2 : (t0 != 0L ? 1 : 0);
+        s.len[dst] = n;
+        s.sign[dst] = n == 0 ? 0 : sa;
+      } else {
+        dd[2] = c1;
+        s.len[dst] = 3;
+        s.sign[dst] = sa;
+      }
+      return true;
+    }
+    int cmp = (x1 != y1)
+        ? Long.compareUnsigned(x1, y1)
+        : Long.compareUnsigned(x0, y0);
+    if (cmp == 0) {
+      zeroCountedReg(s, dst);
+      return true;
+    }
+    long d0;
+    long d1;
+    long br;
+    if (cmp > 0) {
+      d0 = x0 - y0;
+      br = Long.compareUnsigned(d0, x0) > 0 ? 1L : 0L;
+      d1 = x1 - y1 - br;
+      dd[0] = d0;
+      dd[1] = d1;
+      int n = d1 != 0L ? 2 : 1;
+      s.len[dst] = n;
+      s.sign[dst] = sa;
+    } else {
+      d0 = y0 - x0;
+      br = Long.compareUnsigned(d0, y0) > 0 ? 1L : 0L;
+      d1 = y1 - x1 - br;
+      dd[0] = d0;
+      dd[1] = d1;
+      int n = d1 != 0L ? 2 : 1;
+      s.len[dst] = n;
+      s.sign[dst] = sb;
+    }
+    return true;
+  }
+
+  /**
+   * Slice E: scalar division leg of {@link #execModMacCNarrow}. Returns the
+   * logical charge delta, or {@code -1L} when the general {@link
+   * #countedDiv} helper must run the quad (multi-limb divisor, or a
+   * mixed-sign wide dividend needing the {@code BigInteger} floor leg).
+   * Handled shapes replicate {@link #countedDiv} bit-for-bit: zero-divisor
+   * fault, zero-dividend and same-length-reduction fast paths with {@code
+   * 0} charge, below-divisor quotient with {@code 16} charge, the signed
+   * small leg, and the positive-positive 1-limb-divisor unsigned {@code
+   * quot128} scan for dividends up to 8 limbs (quotient and remainder both
+   * publish into the owned destination bank).
+   */
+  private static long narrowDiv(LoopScratch s, int dst, int a, int b, int which) {
+    if (s.len[b] == 0) {
+      s.fault = true;
+      return 0L;
+    }
+    if (which == COUNTED_OP_INT_MOD && s.sign[a] == 0) {
+      zeroCountedReg(s, dst);
+      return 0L;
+    }
+    if (which == COUNTED_OP_INT_MOD) {
+      if (s.sign[a] > 0 && s.sign[b] > 0 && lessThanCountedCopy(s, dst, a, b)) {
+        return 0L;
+      }
+    } else if (which == COUNTED_OP_INT_REM) {
+      if (lessThanCountedCopy(s, dst, a, b)) {
+        return 0L;
+      }
+    } else if (compareCountedMag(s, a, b) < 0) {
+      zeroCountedReg(s, dst);
+      return 16L;
+    }
+    if (countedFitsSigned(s, a) && countedFitsSigned(s, b)) {
+      long va = countedSignedValue(s, a);
+      long vb = countedSignedValue(s, b);
+      if (va == Long.MIN_VALUE && vb == -1L) {
+        return -1L;
+      }
+      if (which == COUNTED_OP_INT_MOD) {
+        countedFromSigned(s, dst, Math.floorMod(va, vb));
+      } else if (which == COUNTED_OP_INT_QUOT) {
+        countedFromSigned(s, dst, va / vb);
+      } else {
+        countedFromSigned(s, dst, va % vb);
+      }
+      return 16L;
+    }
+    if (s.len[b] != 1 || s.sign[a] <= 0 || s.sign[b] <= 0 || s.len[a] > 8) {
+      return -1L;
+    }
+    long d = s.limbs[b][0];
+    long[] ua = s.limbs[a];
+    int la = s.len[a];
+    touchCounted(s, dst);
+    long[] dd = s.limbs[dst];
+    if (which == COUNTED_OP_INT_QUOT) {
+      long rem = 0L;
+      for (int i = la - 1; i >= 0; i--) {
+        long ai = ua[i];
+        long qi = quot128(rem, ai, d);
+        dd[i] = qi;
+        rem = ai - qi * d;
+      }
+      int n = la;
+      while (n > 0 && dd[n - 1] == 0L) {
+        n--;
+      }
+      s.len[dst] = n;
+      s.sign[dst] = n == 0 ? 0 : 1;
+      return 16L;
+    }
+    long rem = 0L;
+    for (int i = la - 1; i >= 0; i--) {
+      long ai = ua[i];
+      rem = ai - quot128(rem, ai, d) * d;
+    }
+    if (rem == 0L) {
+      zeroCountedReg(s, dst);
+      return 16L;
+    }
+    dd[0] = rem;
+    s.len[dst] = 1;
+    s.sign[dst] = 1;
+    return 16L;
+  }
+
+  /**
    * W34AU-fix: switch-free real {@code arithKernel} round (the 16-quad
    * javap-verified body: per-round linear limbs around the in-body counter
    * step, two in-body reductions, the accumulator MAC, and the MOV
    * epilogue). The call order, charge model ({@code 16} per non-division,
    * non-move INT op plus each division's own delta), and fault discipline
    * (stop at the first faulting division exactly like {@link
-   * #execCountedQuads}) are identical to the generic runner.
+   * #execCountedQuads}) are identical to the generic runner. Slice E keeps
+   * this body verbatim as the slow wide fallback, out of line: only rounds
+   * the narrow gate declines ever reach it.
    */
-  private static long execModMacC(
+  private static long execModMacCWide(
       LoopScratch s, int[] q, int divWhich0, int divWhich1, int divWhich2) {
     long charge = 16L * 10;
     countedFromSigned(s, q[1], s.w[q[2]]);
@@ -947,13 +1305,81 @@ public final class BigNatOps {
   };
 
   /**
+   * Slice E: tag-1 (6-quad single-accumulator MAC) warm body: the same shape
+   * {@link #matchModMacA} recognizes (see the direct-loop check's shape A).
+   * Loop invariants ride int regs 1 (non-zero divisor) and 2; the word
+   * counter/step use words 0/1/4 exactly like the tag-3 warm body.
+   */
+  private static final int[] COUNTED_WARM_QUADS_A = {
+    COUNTED_OP_INT_FROM_W, 3, 0, 0,
+    COUNTED_OP_INT_MUL, 3, 3, 3,
+    COUNTED_OP_INT_ADD, 3, 3, 2,
+    COUNTED_OP_INT_ADD, 0, 0, 3,
+    COUNTED_OP_INT_MOD, 0, 0, 1,
+    COUNTED_OP_W_ADD, 0, 0, 4,
+  };
+
+  /**
+   * Slice E: tag-2 (15-quad double-MAC) warm body: the same shape {@link
+   * #matchModMacB} recognizes (see the direct-loop check's shape B).
+   * Loop invariants ride int regs 1-3 and the non-zero divisor reg 4;
+   * words 0-4 carry the counter, limit, selector inputs, and step.
+   */
+  private static final int[] COUNTED_WARM_QUADS_B = {
+    COUNTED_OP_W_CMP_GE, 32, 2, 3,
+    COUNTED_OP_W_NEG, 33, 2, 0,
+    COUNTED_OP_W_SEL, 34, 32, (2 << 6) | 33,
+    COUNTED_OP_W_ADD, 35, 34, 4,
+    COUNTED_OP_INT_FROM_W, 32, 0, 0,
+    COUNTED_OP_INT_FROM_W, 33, 35, 0,
+    COUNTED_OP_INT_MUL, 34, 32, 1,
+    COUNTED_OP_INT_MUL, 35, 33, 2,
+    COUNTED_OP_INT_ADD, 36, 35, 34,
+    COUNTED_OP_INT_ADD, 37, 36, 3,
+    COUNTED_OP_INT_MOD, 38, 37, 4,
+    COUNTED_OP_INT_MUL, 39, 38, 38,
+    COUNTED_OP_INT_ADD, 40, 0, 39,
+    COUNTED_OP_INT_MOD, 0, 40, 4,
+    COUNTED_OP_W_ADD, 0, 0, 4,
+  };
+
+  /**
+   * Slice E: install one warmup magnitude into a scratch register
+   * (canonical: non-zero top limb, so divisors are never zero). Odd
+   * iterations use 2 limbs, even iterations 1 limb, so the warmup trains
+   * both the narrow lane and the wide fallback of every ModMac tag.
+   */
+  private static void warmSetReg(LoopScratch ws, int reg, int i, long oneLimb) {
+    if ((i & 1) == 0) {
+      ws.sign[reg] = 1;
+      ws.len[reg] = 1;
+      ws.limbs[reg][0] = oneLimb;
+    } else {
+      ws.sign[reg] = 1;
+      ws.len[reg] = 2;
+      ws.limbs[reg][0] = oneLimb;
+      ws.limbs[reg][1] = 0x123456789ABCDEFL;
+    }
+  }
+
+  /**
    * One-shot ~0.4ms primitive-only JIT prime on first counted-loop entry so
    * short-lived processes promote {@link #execCountedRounds} and its {@code <325B}
    * leaf helpers from Tier-2 C1 to Tier-4 C2 before measured iterations run.
+   * Slice E: warms all three {@link #matchModMacBody} tags (6/15/16 quads)
+   * with 1-limb and 2-limb magnitudes, so the AOT archive holds hot Tier-4
+   * profiles for {@code execModMacA/B/C} (narrow and wide lanes) instead of
+   * an uncommon-trap bias on the real {@code arithKernel} driver.
    */
   private static void warmCountedRunnerOnce(Fiber f) {
     countedRunnerHot = true;
     LoopScratch ws = new LoopScratch();
+    ws.w[1] = 16L;
+    ws.w[3] = 0L;
+    ws.w[4] = 1L;
+    // Tag 3 (16 quads, real arithKernel shape): 1-limb linear limbs over a
+    // divisor that alternates between a wide 8-limb magnitude (wide lane)
+    // and a 1-limb magnitude (narrow lane), exactly covering both lanes.
     ws.sign[1] = 1;
     ws.len[1] = 1;
     ws.limbs[1][0] = 1442695040888963407L;
@@ -963,18 +1389,46 @@ public final class BigNatOps {
     ws.sign[3] = 1;
     ws.len[3] = 1;
     ws.limbs[3][0] = 0x9E3779B97F4A7C15L;
-    ws.sign[4] = 1;
-    ws.len[4] = 8;
-    ws.limbs[4][7] = 1L;
-    ws.w[1] = 16L;
-    ws.w[3] = 0L;
-    ws.w[4] = 1L;
     for (int i = 0; i < 180; i++) {
       ws.w[0] = 0L;
       ws.w[2] = (i & 1) == 0 ? 607263L + i : -607263L - i;
       ws.sign[0] = 0;
       ws.len[0] = 0;
+      if (i % 3 == 2) {
+        ws.sign[4] = 1;
+        ws.len[4] = 1;
+        ws.limbs[4][0] = 1000000000000000003L;
+      } else {
+        ws.sign[4] = 1;
+        ws.len[4] = 8;
+        ws.limbs[4][7] = 1L;
+      }
       execCountedRounds(f, ws, COUNTED_CMP_GE, COUNTED_WARM_QUADS, 0L);
+    }
+    // Tag 2 (15 quads, double-MAC shape): 1-limb and 2-limb magnitudes on
+    // alternating iterations, divisor included (always non-zero).
+    ws.fault = false;
+    for (int i = 0; i < 60; i++) {
+      warmSetReg(ws, 1, i, 6364136223846793005L);
+      warmSetReg(ws, 2, i + 1, 1442695040888963407L);
+      warmSetReg(ws, 3, i, 0x9E3779B97F4A7C15L);
+      warmSetReg(ws, 4, i + 1, 1000000000000000003L);
+      ws.sign[0] = 0;
+      ws.len[0] = 0;
+      ws.w[0] = 0L;
+      ws.w[2] = (i & 1) == 0 ? 607263L + i : -607263L - i;
+      execCountedRounds(f, ws, COUNTED_CMP_GE, COUNTED_WARM_QUADS_B, 0L);
+    }
+    // Tag 1 (6 quads, single-accumulator MAC): 1-limb and 2-limb divisor
+    // and constant on alternating iterations (always non-zero divisor).
+    ws.fault = false;
+    for (int i = 0; i < 60; i++) {
+      warmSetReg(ws, 1, i, 1000000000000000003L);
+      warmSetReg(ws, 2, i + 1, 6364136223846793005L);
+      ws.sign[0] = 0;
+      ws.len[0] = 0;
+      ws.w[0] = 0L;
+      execCountedRounds(f, ws, COUNTED_CMP_GE, COUNTED_WARM_QUADS_A, 0L);
     }
   }
 
@@ -993,7 +1447,12 @@ public final class BigNatOps {
       Fiber f, Object accInit, Object[] invRefs, long[] invWords, LoopScratch s) {
     // W35B: drop the previous loop's native reprs (fresh conversions below,
     // then zero per-round conversions via `countedBig`/`setCountedBig`).
-    Arrays.fill(s.bigs, null);
+    // Slice E: guarded behind `bigsTouched` (see the field): loops that
+    // never populated the cache skip the fill.
+    if (s.bigsTouched) {
+      Arrays.fill(s.bigs, null);
+      s.bigsTouched = false;
+    }
     Con accCon = unwrapEvaluatedCon(accInit);
     if (accCon == null || !isValidIntCon(accCon)) {
       if (f != null) {
@@ -1184,6 +1643,18 @@ public final class BigNatOps {
     final BigInteger[] bigs = new BigInteger[64];
     final int[] bigStamp = new int[64];
     final int[] regStamp = new int[64];
+    /**
+     * Slice E: dirty flag for the {@code bigs} native-repr cache. The
+     * per-loop-entry {@code Arrays.fill(bigs, null)} in {@link
+     * #prepareCountedLoop} is guarded behind this flag: loops that never
+     * convert a register to {@code BigInteger} (every narrow round rides
+     * pure limbs) skip the 64-reference fill. Sound: a stale entry can
+     * never be read as valid (its {@code bigStamp} mismatches the bumped
+     * {@code regStamp} and is recomputed on miss), and the retained array
+     * holds no {@code Con}/{@code ByteArray} roots (INV-HEAP-002:
+     * administrative cache, explicitly classified).
+     */
+    boolean bigsTouched;
     /**
      * W34AT: copy-on-write borrow markers. {@code borrowed[k]} is true when
      * {@code limbs[k]} aliases an unpinned source {@code ByteArray} installed
@@ -2110,6 +2581,7 @@ public final class BigNatOps {
     b = regToCountedBig(s, k);
     s.bigs[k] = b;
     s.bigStamp[k] = s.regStamp[k];
+    s.bigsTouched = true;
     return b;
   }
 
@@ -2122,6 +2594,7 @@ public final class BigNatOps {
     regFromCountedBig(s, dst, v);
     s.bigs[dst] = v;
     s.bigStamp[dst] = s.regStamp[dst];
+    s.bigsTouched = true;
   }
 
   /** Scratch value as a `BigInteger` (cold paths only). */
@@ -10110,6 +10583,149 @@ public final class BigNatOps {
     return new Con[]{q, r};
   }
 
+  /**
+   * Slice E: allocation-free multi-limb `%` 1-limb scalar fast path for the
+   * eager {@code integerMod}/{@code integerRem} family (and their
+   * {@code $jvmDirect} register helpers). Returns the unsigned remainder of
+   * {@code |a|} divided by {@code |bWord|} via a top-down {@code quot128}
+   * fold (bit-identical to the single-limb leg of {@code quotRemSmall} and
+   * {@code pureDivWordInto}, including the wrapping {@code ai - qi * bWord}
+   * unsigned update: the true remainder is below {@code bWord}, so the
+   * wrapped low word is exact). The caller guarantees {@code bWord != 0}
+   * (zero divisors stay on the {@code null}/refusal path, which raises the
+   * exact {@code divZeroError}); {@code aLimbs} is read-only. Zero
+   * allocation, zero {@code BigInteger}, no boxing (the caller boxes the
+   * single result word: at most one result {@code Con}, zero {@code q}/
+   * {@code rem}/{@code Con[2]} allocations). Total: {@code aEff == 0}
+   * answers {@code 0}.
+   */
+  private static long modLimbsByWord(long[] aLimbs, int aEff, long bWord) {
+    long rem = 0L;
+    for (int i = aEff - 1; i >= 0; i--) {
+      long ai = aLimbs[i];
+      rem = ai - quot128(rem, ai, bWord) * bWord;
+    }
+    return rem;
+  }
+
+  /**
+   * Slice E: 1-limb-divisor remainder core shared by {@link #integerMod},
+   * {@link #integerRem} and the {@code Direct} register helpers. Answers
+   * the boxed remainder {@code Con} when the divisor is a non-zero 1-limb
+   * magnitude, or {@code null} when the shape is not a 1-limb divisor (the
+   * caller runs the short/Knuth/{@code BigInteger} legs). The dividend may
+   * have any effective length: 0-1 limb dividends fold inline with {@link
+   * Long#remainderUnsigned}, wider dividends ride {@link #modLimbsByWord}
+   * over the zero-copy {@link #wordsView} (pinned backings decline to the
+   * caller instead of copying). Sign rules are exact: truncation
+   * ({@code REM}) takes the dividend's sign; floor ({@code MOD}) takes the
+   * divisor's sign on a non-zero remainder with differing operand signs
+   * ({@code |b| - r}, no borrow since {@code r < |b|} unsigned). Zero
+   * remainders box canonical {@code IS(0)}; {@code Long.MIN_VALUE}
+   * dividends/divisors ride the unsigned magnitude legs with no
+   * {@code Math.abs} overflow.
+   */
+  private static long modWordRemainder(Con ca, int aEff, long bWord) {
+    if (aEff <= 1) {
+      return Long.remainderUnsigned(magLimbOfValid(ca, 0), bWord);
+    }
+    long[] ma = wordsView(ca);
+    if (ma == null || aEff > ma.length) {
+      return -1L;
+    }
+    return modLimbsByWord(ma, aEff, bWord);
+  }
+
+  /**
+   * Slice E: eager 1-limb-divisor {@code MOD}/{@code REM} leg (see {@link
+   * #modWordRemainder}). Returns the charged result via {@code f.r}-style
+   * boxing, or {@code null} to run the short/Knuth/{@code BigInteger} legs.
+   */
+  private static Con modWordCon(Fiber f, Con ca, Con cb, boolean floor,
+      Info infoIS, Info infoIP, Info infoIN) {
+    int bSign = intSignOfValid(cb);
+    if (bSign == 0 || intMagLenOfNonZero(cb) != 1) {
+      return null;
+    }
+    long bWord = magLimbOfValid(cb, 0);
+    if (bWord == 0L) {
+      return null;
+    }
+    int aSign = intSignOfValid(ca);
+    if (aSign == 0) {
+      return newIS(f, 0L, infoIS);
+    }
+    long r = modWordRemainder(ca, intMagLenOfNonZero(ca), bWord);
+    if (r < 0L && (intMagLenOfNonZero(ca) > 1)) {
+      return null;
+    }
+    if (r == 0L) {
+      return newIS(f, 0L, infoIS);
+    }
+    if (!floor || aSign == bSign) {
+      return packUnsignedWord(f, aSign, r, infoIS, infoIP, infoIN);
+    }
+    return packUnsignedWord(f, bSign, bWord - r, infoIS, infoIP, infoIN);
+  }
+
+  /**
+   * Slice E: {@code $jvmDirect} 1-limb-divisor {@code MOD}/{@code REM} leg
+   * (see {@link #modWordRemainder}). Returns the uncharged result
+   * {@code Con} (the caller applies {@link #chargeDirect}, exactly like the
+   * neighboring short/Knuth legs), or {@code null} to run those legs.
+   */
+  private static Con modWordDirectCon(Con ca, Con cb, boolean floor,
+      Info is, Info ip, Info in) {
+    int bSign = intSignOfValid(cb);
+    if (bSign == 0 || intMagLenOfNonZero(cb) != 1) {
+      return null;
+    }
+    long bWord = magLimbOfValid(cb, 0);
+    if (bWord == 0L) {
+      return null;
+    }
+    int aSign = intSignOfValid(ca);
+    if (aSign == 0) {
+      return boxIS(null, 0L, is);
+    }
+    int aEff = intMagLenOfNonZero(ca);
+    long r = modWordRemainder(ca, aEff, bWord);
+    if (r < 0L && aEff > 1) {
+      return null;
+    }
+    if (r == 0L) {
+      return boxIS(null, 0L, is);
+    }
+    if (!floor || aSign == bSign) {
+      return packWordDirect(aSign, r, is, ip, in);
+    }
+    return packWordDirect(bSign, bWord - r, is, ip, in);
+  }
+
+  /**
+   * Slice E: single-word {@code $jvmDirect} boxing mirroring {@link
+   * #packUnsignedWord} without fiber or charge (the caller applies {@link
+   * #chargeDirect}, exactly like the neighboring short/Knuth legs).
+   */
+  private static Con packWordDirect(int sign, long m, Info is, Info ip, Info in) {
+    if (sign == 0) {
+      return boxIS(null, 0L, is);
+    }
+    if (sign > 0) {
+      if (m >= 0L) {
+        return boxIS(null, m, is);
+      }
+      return new Con.R1(ip, ByteArray.wrapWords(new long[]{m}, 8));
+    }
+    if (m == Long.MIN_VALUE) {
+      return boxIS(null, Long.MIN_VALUE, is);
+    }
+    if (m > 0L) {
+      return boxIS(null, -m, is);
+    }
+    return new Con.R1(in, ByteArray.wrapWords(new long[]{m}, 8));
+  }
+
   private static Con[] truncShortCon(Fiber f, Con a, Con b, int need,
       Info infoIS, Info infoIP, Info infoIN) {
     int aSign = intSignOfValid(a);
@@ -10652,6 +11268,13 @@ public final class BigNatOps {
       f.r[0] = s[1];
       return true;
     }
+    // Slice E: 1-limb-divisor scalar remainder before the Knuth/`BigInteger`
+    // legs (at most one result `Con`, zero `q`/`rem`/`Con[2]` allocations).
+    Con mw = modWordCon(f, ca, cb, false, infoIS, infoIP, infoIN);
+    if (mw != null) {
+      f.r[0] = mw;
+      return true;
+    }
     Con[] k = truncKnuthCon(f, ca, cb, NEED_R, infoIS, infoIP, infoIN);
     if (k != null) {
       f.r[0] = k[1];
@@ -11049,6 +11672,13 @@ public final class BigNatOps {
     Con[] s = floorShortCon(f, ca, cb, NEED_R, infoIS, infoIP, infoIN);
     if (s != null) {
       f.r[0] = s[1];
+      return true;
+    }
+    // Slice E: 1-limb-divisor scalar remainder before the Knuth/`BigInteger`
+    // legs (at most one result `Con`, zero `q`/`rem`/`Con[2]` allocations).
+    Con mw = modWordCon(f, ca, cb, true, infoIS, infoIP, infoIN);
+    if (mw != null) {
+      f.r[0] = mw;
       return true;
     }
     Con[] k = floorKnuthCon(f, ca, cb, NEED_R, infoIS, infoIP, infoIN);
@@ -15256,6 +15886,13 @@ public final class BigNatOps {
       chargeDirect(f, s[1], ca, cb);
       return s[1];
     }
+    // Slice E: 1-limb-divisor scalar remainder before the Knuth/`BigInteger`
+    // legs (at most one result `Con`, zero `q`/`rem`/`Con[2]` allocations).
+    Con mw = modWordDirectCon(ca, cb, false, is, ip, in);
+    if (mw != null) {
+      chargeDirect(f, mw, ca, cb);
+      return mw;
+    }
     Con[] k = truncKnuthCon(null, ca, cb, NEED_R, is, ip, in);
     if (k != null) {
       chargeDirect(f, k[1], ca, cb);
@@ -15334,6 +15971,13 @@ public final class BigNatOps {
     if (s != null) {
       chargeDirect(f, s[1], ca, cb);
       return s[1];
+    }
+    // Slice E: 1-limb-divisor scalar remainder before the Knuth/`BigInteger`
+    // legs (at most one result `Con`, zero `q`/`rem`/`Con[2]` allocations).
+    Con mw = modWordDirectCon(ca, cb, true, is, ip, in);
+    if (mw != null) {
+      chargeDirect(f, mw, ca, cb);
+      return mw;
     }
     Con[] k = floorKnuthCon(null, ca, cb, NEED_R, is, ip, in);
     if (k != null) {

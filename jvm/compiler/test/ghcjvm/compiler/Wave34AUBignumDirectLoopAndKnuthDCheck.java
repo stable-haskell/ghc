@@ -83,6 +83,7 @@ public final class Wave34AUBignumDirectLoopAndKnuthDCheck {
     BigNatOps.cacheIntegerInfos(INFO_IS, INFO_IP, INFO_IN);
     shapeTags();
     modMacParity();
+    modMacSliceEParity();
     knuthParity();
     divmodWideParity();
     showParity();
@@ -562,6 +563,117 @@ public final class Wave34AUBignumDirectLoopAndKnuthDCheck {
       check(gotR != null && conToBig(gotR).equals(wantR) && !fr.jvmDirectAbort,
           "counted:rem-wide-" + (acc0.signum() < 0 ? "neg" : "pos"));
     }
+  }
+
+  // -------------------------------------------- slice E narrow/wide parity
+
+  /**
+   * Slice E: the tag-3 {@code arithKernel} body through the decomposed
+   * dispatcher ({@code execModMacC} narrow vs wide lanes) agrees with
+   * {@link BigInteger} at 1-limb divisors (every round's registers fit the
+   * narrow lane whenever intermediates stay small) and 2-limb divisors
+   * (wide fallback), with identical charges on repeat runs; QUOT/REM tag-3
+   * variants and a 1-limb zero divisor (fault, exactly like the generic
+   * runner) complete the triad. The oracle simulates the identical quad
+   * order round by round.
+   */
+  private static void modMacSliceEParity() {
+    String preC = BigNatOps.encodeCountedProg(
+        BigNatOps.COUNTED_OP_INT_MOV, 35, 5, 0,
+        BigNatOps.COUNTED_OP_INT_MOV, 41, 6, 0);
+    BigInteger step = BigInteger.valueOf(1442695040888963407L);
+    BigInteger cst = new BigInteger("9E3779B97F4A7C15", 16);
+    BigInteger xb = BigInteger.valueOf(6364136223846793005L).add(BigInteger.ONE);
+    BigInteger yb = xb.add(BigInteger.valueOf(104729L));
+    for (int bits : new int[] {64, 128}) {
+      BigInteger mod = BigInteger.ONE.shiftLeft(bits).subtract(BigInteger.valueOf(159));
+      for (long rounds : new long[] {1L, 8L, 32L}) {
+        Fiber f = freshFiber();
+        long c0 = f.jvmDirectCharge;
+        Con got = BigNatOps.runCountedIntegerLoop(f, BigNatOps.COUNTED_CMP_GE,
+            conInteger(BigInteger.ZERO),
+            new Object[] {
+              conInteger(step), conInteger(BigInteger.ZERO), conInteger(cst),
+              conInteger(mod), conInteger(xb), conInteger(yb)},
+            new long[] {0L, rounds, 0L, 0L, 1L, 0L}, preC, shapeCProg());
+        // Oracle: per-round linear limbs, two in-body reductions, MAC.
+        BigInteger acc = BigInteger.ZERO;
+        for (long r = 0; r < rounds; r++) {
+          BigInteger rr = BigInteger.valueOf(r);
+          BigInteger x = xb.add(rr.multiply(step)).add(cst).mod(mod);
+          BigInteger y = yb.add(BigInteger.valueOf(r + 1).multiply(step)).add(cst).mod(mod);
+          acc = acc.add(x.multiply(y)).mod(mod);
+        }
+        check(got != null && conToBig(got).equals(acc) && !f.jvmDirectAbort,
+            "slice-e:c-bits-" + bits + "-" + rounds);
+        check(f.jvmDirectCharge - c0 > 0, "slice-e:c-charge-" + bits + "-" + rounds);
+        // Deterministic charges: the same loop twice charges identically
+        // whichever lane each round took.
+        Fiber f2 = freshFiber();
+        Con got2 = BigNatOps.runCountedIntegerLoop(f2, BigNatOps.COUNTED_CMP_GE,
+            conInteger(BigInteger.ZERO),
+            new Object[] {
+              conInteger(step), conInteger(BigInteger.ZERO), conInteger(cst),
+              conInteger(mod), conInteger(xb), conInteger(yb)},
+            new long[] {0L, rounds, 0L, 0L, 1L, 0L}, preC, shapeCProg());
+        check(got2 != null && conToBig(got2).equals(acc) && !f2.jvmDirectAbort
+            && f2.jvmDirectCharge == f.jvmDirectCharge,
+            "slice-e:c-charge-deterministic-" + bits + "-" + rounds);
+      }
+    }
+    // QUOT/REM in the tag-3 DIV positions at a 1-limb divisor.
+    BigInteger mod64 = BigInteger.ONE.shiftLeft(64).subtract(BigInteger.valueOf(159));
+    for (int divOp : new int[] {
+        BigNatOps.COUNTED_OP_INT_QUOT, BigNatOps.COUNTED_OP_INT_REM}) {
+      String body = BigNatOps.encodeCountedProg(
+          BigNatOps.COUNTED_OP_INT_FROM_W, 32, 0, 0,
+          BigNatOps.COUNTED_OP_INT_MUL, 33, 32, 1,
+          BigNatOps.COUNTED_OP_INT_ADD, 36, 35, 33,
+          BigNatOps.COUNTED_OP_INT_ADD, 37, 36, 3,
+          BigNatOps.COUNTED_OP_W_ADD, 36, 0, 4,
+          BigNatOps.COUNTED_OP_INT_FROM_W, 38, 36, 0,
+          BigNatOps.COUNTED_OP_INT_MUL, 39, 38, 1,
+          BigNatOps.COUNTED_OP_INT_ADD, 42, 41, 39,
+          BigNatOps.COUNTED_OP_INT_ADD, 43, 42, 3,
+          divOp, 44, 43, 4,
+          divOp, 45, 37, 4,
+          BigNatOps.COUNTED_OP_INT_MUL, 46, 45, 44,
+          BigNatOps.COUNTED_OP_INT_ADD, 47, 0, 46,
+          divOp, 48, 47, 4,
+          BigNatOps.COUNTED_OP_INT_MOV, 0, 48, 0,
+          BigNatOps.COUNTED_OP_W_MOV, 0, 36, 0);
+      check(BigNatOps.countedSpecializedShape(body) == 3, "slice-e:shape-quotrem-tag");
+      Fiber f = freshFiber();
+      Con got = BigNatOps.runCountedIntegerLoop(f, BigNatOps.COUNTED_CMP_GE,
+          conInteger(BigInteger.ZERO),
+          new Object[] {
+            conInteger(step), conInteger(BigInteger.ZERO), conInteger(cst),
+            conInteger(mod64), conInteger(xb), conInteger(yb)},
+          new long[] {0L, 8L, 0L, 0L, 1L, 0L}, preC, body);
+      BigInteger acc = BigInteger.ZERO;
+      for (long r = 0; r < 8; r++) {
+        BigInteger rr = BigInteger.valueOf(r);
+        BigInteger x = xb.add(rr.multiply(step)).add(cst);
+        x = divOp == BigNatOps.COUNTED_OP_INT_QUOT ? x.divide(mod64) : x.remainder(mod64);
+        BigInteger y = yb.add(BigInteger.valueOf(r + 1).multiply(step)).add(cst);
+        y = divOp == BigNatOps.COUNTED_OP_INT_QUOT ? y.divide(mod64) : y.remainder(mod64);
+        acc = acc.add(x.multiply(y));
+        acc = divOp == BigNatOps.COUNTED_OP_INT_QUOT ? acc.divide(mod64) : acc.remainder(mod64);
+      }
+      check(got != null && conToBig(got).equals(acc) && !f.jvmDirectAbort,
+          "slice-e:c-divop-" + divOp);
+    }
+    // Negative (-): a 1-limb zero divisor faults through the dispatcher
+    // with the abort recorded (never a result, never a hang).
+    Fiber fz = freshFiber();
+    Con fault = BigNatOps.runCountedIntegerLoop(fz, BigNatOps.COUNTED_CMP_GE,
+        conInteger(BigInteger.ZERO),
+        new Object[] {
+          conInteger(BigInteger.ONE), conInteger(BigInteger.ZERO),
+          conInteger(BigInteger.ZERO), conInteger(BigInteger.ZERO),
+          conInteger(BigInteger.ZERO), conInteger(BigInteger.ZERO)},
+        new long[] {0L, 4L, 0L, 0L, 1L, 0L}, preC, shapeCProg());
+    check(fault == null && fz.jvmDirectAbort, "slice-e:c-fault");
   }
 
   // ---------------------------------------------------------- knuth parity

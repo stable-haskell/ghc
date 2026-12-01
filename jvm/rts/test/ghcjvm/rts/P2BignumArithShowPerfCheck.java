@@ -188,6 +188,113 @@ public final class P2BignumArithShowPerfCheck {
     }
   }
 
+  /** Flooring mod oracle (Haskell {@code integerMod} semantics). */
+  private static BigInteger floorModBI(BigInteger a, BigInteger b) {
+    BigInteger[] qr = a.divideAndRemainder(b);
+    if (qr[1].signum() == 0) {
+      return BigInteger.ZERO;
+    }
+    if ((qr[1].signum() < 0) != (b.signum() < 0)) {
+      return qr[1].add(b);
+    }
+    return qr[1];
+  }
+
+  /**
+   * Slice E: 1-limb-divisor scalar remainder ({@code modLimbsByWord} leg)
+   * differentials. Every non-zero 1-limb divisor (positive, negative,
+   * top-bit, {@code Long.MIN_VALUE}) crossed with 1-limb, 2-limb, and
+   * multi-limb dividends of both signs (plus zero, plus exact-division
+   * zero remainders) agrees with {@link BigInteger} through all four
+   * entries ({@code integerMod}, {@code integerRem}, and their
+   * {@code Direct} register helpers, floor and truncation). Division by
+   * zero refuses on every entry with registers untouched; {@code
+   * Long.MIN_VALUE} operands ride the unsigned magnitude legs.
+   */
+  private static void modWordParity() {
+    BigInteger[] divisors = {
+      BigInteger.ONE, BigInteger.valueOf(2), BigInteger.valueOf(7),
+      BigInteger.valueOf(1000000000000000003L),
+      BigInteger.ONE.shiftLeft(63),
+      BigInteger.ONE.shiftLeft(64).subtract(BigInteger.ONE),
+      BigInteger.ONE.shiftLeft(63).negate(),
+      BigInteger.valueOf(-7), BigInteger.valueOf(-1),
+    };
+    BigInteger[] dividends = {
+      BigInteger.ZERO, BigInteger.ONE, BigInteger.valueOf(-1),
+      BigInteger.valueOf(7), BigInteger.valueOf(-7),
+      BigInteger.valueOf(Long.MAX_VALUE), BigInteger.valueOf(Long.MIN_VALUE),
+      BigInteger.ONE.shiftLeft(63).negate(),
+      BigInteger.ONE.shiftLeft(64), BigInteger.ONE.shiftLeft(64).add(BigInteger.ONE),
+      BigInteger.ONE.shiftLeft(65).add(BigInteger.valueOf(12345)),
+      BigInteger.ONE.shiftLeft(65).add(BigInteger.valueOf(12345)).negate(),
+      BigInteger.ONE.shiftLeft(300).add(BigInteger.valueOf(987654321L)),
+      BigInteger.ONE.shiftLeft(4096).subtract(BigInteger.valueOf(159)),
+      BigInteger.ONE.shiftLeft(4096).subtract(BigInteger.valueOf(159)).negate(),
+      BigInteger.ONE.shiftLeft(4096).add(BigInteger.valueOf(7)),
+    };
+    for (BigInteger d : divisors) {
+      Object cd = conInteger(d);
+      for (BigInteger n : dividends) {
+        Object cn = conInteger(n);
+        BigInteger wantMod = floorModBI(n, d);
+        BigInteger wantRem = n.remainder(d);
+        Fiber fm = fiber();
+        check("modword-mod-runs", BigNatOps.integerMod(fm, cn, cd, INFO_IS, INFO_IP, INFO_IN));
+        check("modword-mod", decodeInteger(fm.r[0]).equals(wantMod));
+        Fiber fr = fiber();
+        check("modword-rem-runs", BigNatOps.integerRem(fr, cn, cd, INFO_IS, INFO_IP, INFO_IN));
+        check("modword-rem", decodeInteger(fr.r[0]).equals(wantRem));
+        Fiber fd = fiber();
+        Con md = BigNatOps.integerModDirect(fd, cn, cd);
+        check("modword-modd-runs", md != null);
+        check("modword-modd", decodeInteger(md).equals(wantMod));
+        Con rd = BigNatOps.integerRemDirect(fd, cn, cd);
+        check("modword-remd-runs", rd != null);
+        check("modword-remd", decodeInteger(rd).equals(wantRem));
+      }
+      // Exact multiples answer canonical zero through every entry.
+      BigInteger mult = d.multiply(BigInteger.valueOf(123456789L));
+      Object cm = conInteger(mult);
+      Fiber fm = fiber();
+      check("modword-exact-runs", BigNatOps.integerMod(fm, cm, cd, INFO_IS, INFO_IP, INFO_IN));
+      check("modword-exact", decodeInteger(fm.r[0]).equals(BigInteger.ZERO));
+      check("modword-exact-direct", decodeInteger(BigNatOps.integerModDirect(fiber(), cm, cd)).equals(BigInteger.ZERO));
+      check("modword-exact-remd", decodeInteger(BigNatOps.integerRemDirect(fiber(), cm, cd)).equals(BigInteger.ZERO));
+    }
+    // Negative (-): zero divisors refuse on every entry with registers
+    // untouched (the exact eager divZero path, never the scalar leg).
+    Object seven = conInteger(BigInteger.valueOf(7));
+    Object zero = conInteger(BigInteger.ZERO);
+    Fiber f1 = fiber();
+    f1.r[0] = SENTINEL_R;
+    check("modword-divzero-mod-refuses",
+        !BigNatOps.integerMod(f1, seven, zero, INFO_IS, INFO_IP, INFO_IN)
+            && f1.r[0] == SENTINEL_R);
+    Fiber f2 = fiber();
+    f2.r[0] = SENTINEL_R;
+    check("modword-divzero-rem-refuses",
+        !BigNatOps.integerRem(f2, seven, zero, INFO_IS, INFO_IP, INFO_IN)
+            && f2.r[0] == SENTINEL_R);
+    check("modword-divzero-modd-refuses",
+        BigNatOps.integerModDirect(fiber(), seven, zero) == null);
+    check("modword-divzero-remd-refuses",
+        BigNatOps.integerRemDirect(fiber(), seven, zero) == null);
+    // Negative (-): Long.MIN_VALUE / -1 overflows to 2^63 (never wraps to
+    // Long.MIN_VALUE) through every entry.
+    BigInteger min = BigInteger.ONE.shiftLeft(63).negate();
+    Object cmin = conInteger(min);
+    Object cneg1 = conInteger(BigInteger.ONE.negate());
+    Fiber fq = fiber();
+    check("modword-minvalue-rem-runs",
+        BigNatOps.integerRem(fq, cmin, cneg1, INFO_IS, INFO_IP, INFO_IN));
+    check("modword-minvalue-rem", decodeInteger(fq.r[0]).equals(BigInteger.ZERO));
+    Fiber fmd = fiber();
+    Con modd = BigNatOps.integerModDirect(fmd, cmin, cneg1);
+    check("modword-minvalue-modd-runs", modd != null);
+    check("modword-minvalue-modd", decodeInteger(modd).equals(BigInteger.ZERO));
+  }
+
   private static void expectRefusal(String tag, BigInteger n, BigInteger d) {
     Object cn = conInteger(n);
     Object cd = conInteger(d);
@@ -433,6 +540,10 @@ public final class P2BignumArithShowPerfCheck {
               && fr.r[0] == SENTINEL_R);
     }
     ok("negative-shifts-fail-closed");
+    // Slice E: 1-limb-divisor scalar remainder differentials through all
+    // four eager/Direct entries (values, charges, and refusals).
+    modWordParity();
+    ok("slice-e-modword-parity");
     // Perf smoke: a representative batch through the repaired legs (no
     // timing gate here; the campaign owns ratios. Fails closed on a hang
     // or an exception in the repaired legs).
