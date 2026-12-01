@@ -309,28 +309,6 @@ dist-smoke-install: dist-relocatable-archive ## Smoke-install every release arch
 	@$(PYTHON) scripts/verify_release_smoke_install.py --verify-only --receipt "$(CURDIR)/dist/smoke-install-receipt-$(DIST_VERSION).json" --dist-dir dist --version "$(DIST_VERSION)" --work-dir "$(CURDIR)/dist/smoke-install-recheck"
 	@$(PYTHON) -m unittest tests.foundation.test_release_smoke_install_triad
 
-# Focused standalone Phase 27 gate: tests/foundation/test_upstream_testsuite_campaign.py
-# is discovered by `foundation-tests` (via `unittest discover -s tests/foundation`,
-# part of `make check`); `make upstream-testsuite-campaign-check` runs that same suite
-# directly alongside `scripts/run_upstream_testsuite_campaign.py --check` without the
-# rest of `make check` (and without re-running the 563 upstream tests).
-.PHONY: upstream-testsuite-campaign-check
-upstream-testsuite-campaign-check: ## Verify Phase 27 upstream GHC testsuite campaign reports and unit tests
-	@$(PYTHON) scripts/run_upstream_testsuite_campaign.py --check
-	@$(PYTHON) -m unittest tests.foundation.test_upstream_testsuite_campaign -v
-
-# Focused standalone Phase 28 gate: tests/foundation/test_stock_ghc_testsuite.py
-# is discovered by `foundation-tests` (via `unittest discover -s tests/foundation`,
-# part of `make check`); `make stock-ghc-testsuite-check` runs that same suite
-# directly alongside `scripts/run_stock_ghc_testsuite.py --check` without the
-# rest of `make check` (and without re-running the 670 upstream tests).
-# The suite is unittest.TestCase-based (the repo-standard runner; pytest
-# collects it unchanged where available, but pytest is not a repo dependency).
-.PHONY: stock-ghc-testsuite-check
-stock-ghc-testsuite-check: ## Verify Phase 28 stock runtests.py reports and unit tests
-	@$(PYTHON) -m unittest tests.foundation.test_stock_ghc_testsuite -v
-	@$(PYTHON) -B scripts/run_stock_ghc_testsuite.py --check
-
 # Focused standalone perf dashboard audit gate: tests/bench/test_audit_perf_dashboard.py
 # is discovered by `bench-check` (via `unittest discover -s tests/bench`,
 # part of `make check`); `make check-perf-dashboard-audit` runs that suite

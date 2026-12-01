@@ -128,8 +128,8 @@ def implementation_state(repo: Path) -> dict[str, str]:
         relevant = []
         for line in status.splitlines():
             relative = line[3:]
-            if relative.startswith(('scripts/ghc_testsuite_', 'scripts/conformance_import_ghc_testsuite.py',
-                                    'tests/ghc-testsuite/', 'jvm/compiler/', 'jvm/rts/',
+            if relative.startswith(('scripts/ghc_testsuite_', 'tests/ghc-testsuite/',
+                                    'jvm/compiler/', 'jvm/rts/',
                                     'frontend/', 'compiler/', 'native-hs/')):
                 path = repo / relative
                 relevant.append((relative, sha_file(path) if path.is_file() else 'UNKNOWN: dirty path is not a regular file'))

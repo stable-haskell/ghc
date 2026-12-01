@@ -52,10 +52,6 @@ REPO = Path(__file__).resolve().parents[2]
 SCRIPTS = REPO / "scripts"
 sys.path.insert(0, str(SCRIPTS))
 
-from ghc_testsuite_hc_wrapper import (  # noqa: E402 -- repo scripts on sys.path
-    parse_invocation,
-    strip_rts_tokens,
-)
 from ghc_jvm import extract_frontend_passthrough  # noqa: E402
 from run_full_testsuite_matrix import (  # noqa: E402
     backpack_lane_refused,
@@ -65,7 +61,6 @@ from run_full_testsuite_matrix import (  # noqa: E402
 PIXEL = REPO / "docs" / "reports" / "testsuite-pixel-normal.json"
 CATALOG = REPO / "docs" / "testing" / "testsuite-catalog.json"
 DRIVER = SCRIPTS / "jvm_unknown_java25_ghc.py"
-WRAPPER = SCRIPTS / "ghc_testsuite_hc_wrapper.py"
 
 JVM_RUN = "matrix:a285ee726:jvm-temurin:normal"
 STOCK_RUN = "runtests:stock-ghc-9.14.1:normal"
@@ -124,10 +119,6 @@ def _driver(argv, cwd):
         cwd=str(cwd), capture_output=True, text=True, timeout=120)
 
 
-def _wrapper_parse(argv):
-    return parse_invocation(strip_rts_tokens(argv))
-
-
 class BackpackClusterAnatomyTest(unittest.TestCase):
     """Regression: the cluster the work order names is pinned from the store."""
 
@@ -161,15 +152,11 @@ class BackpackClusterAnatomyTest(unittest.TestCase):
         self.assertTrue({"backpack_compile", "backpack_typecheck",
                          "backpack_run"} <= runners)
 
-    def test_wrapper_refusal_matches_classifier_signal(self):
-        # Regression pin: the wrapper-shaped refusal must fire the same
-        # lane classifier as the product-driver refusal (exit 2 naming
-        # the flag). The pre-fix signal (exit 1 ``unsupported input``)
-        # never fired it, splitting one missing feature into two
-        # verdict classes by entry path.
-        with self.assertRaises(SystemExit) as ctx:
-            _wrapper_parse(["--backpack", "mini.bkp"])
-        self.assertEqual(ctx.exception.code, 2)
+    def test_driver_refusal_matches_classifier_signal(self):
+        # Regression pin: the product-driver lane refusal (exit 2 naming
+        # the flag) fires the lane classifier. The pre-fix signal
+        # (exit 1 ``unsupported input``) never fired it, splitting one
+        # missing feature into two verdict classes by entry path.
         self.assertTrue(backpack_lane_refused(
             2, "", "ghc-jvm-hc: unrecognized arguments: --backpack"))
         self.assertTrue(backpack_lane_refused(
@@ -186,16 +173,6 @@ class BackpackClusterAnatomyTest(unittest.TestCase):
 
 class BackpackValidShapesTest(unittest.TestCase):
     """Positive (+): valid general/boundary inputs across the repaired path."""
-
-    def test_wrapper_forwards_no_hs_main(self):
-        inv = _wrapper_parse(["-no-hs-main", "-c", "Main.hs"])
-        self.assertIn("-no-hs-main", inv.forward)
-        self.assertEqual(inv.sources, ["Main.hs"])
-
-    def test_wrapper_forwards_this_unit_id_pair(self):
-        inv = _wrapper_parse(["-this-unit-id", "main", "Main.hs"])
-        self.assertEqual(inv.forward[:2], ["-this-unit-id", "main"])
-        self.assertEqual(inv.sources, ["Main.hs"])
 
     def test_driver_extracts_this_unit_id_pair(self):
         cleaned, extra, _verbose, err = extract_frontend_passthrough(
@@ -227,13 +204,6 @@ class BackpackValidShapesTest(unittest.TestCase):
 
 class BackpackRefusalTest(unittest.TestCase):
     """Negative (-): adversarial/missing inputs fail closed deterministically."""
-
-    def test_wrapper_unit_shapes_refused(self):
-        for argv in (["-unit-id", "main", "Main.hs"],
-                     ["-unit", "@u", "A.hs"]):
-            with self.assertRaises(SystemExit) as ctx:
-                _wrapper_parse(argv)
-            self.assertEqual(ctx.exception.code, 2)
 
     def test_live_missing_impl_recipe_refused_not_built(self):
         # A recipe whose signature hole has no implementing unit on

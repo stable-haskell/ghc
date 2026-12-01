@@ -62,8 +62,8 @@ MAX_TIMEOUT_S = 14400
 # ``rts-build-fast`` before ``compiler-build-fast`` (enforced by
 # ``scripts/jvm_module_build_fast.py``), and ``stock`` jobs use the
 # zero-Hadrian stock runners (``run_upstream_runtests.py`` /
-# ``run_stock_ghc_testsuite.py``), never the JVM-harness admitted
-# controller (``ghc_testsuite_run.py`` only knows JVM/native-JVM
+# ``run_upstream_runtests.py --use-test-mk``), never the JVM-harness
+# admitted controller (``ghc_testsuite_run.py`` only knows JVM/native-JVM
 # targets and requires a leased compiler environment).
 PRESETS = {
     "stock-stable-ghc-delta-rca": (
@@ -96,7 +96,10 @@ PRESETS = {
         "python3 scripts/run_flagship_real_builds.py --check",
     "stock-runtests-refresh": (
         "make rts-build-fast compiler-build-fast && "
-        "python3 scripts/run_stock_ghc_testsuite.py --run --write --threads 4"
+        "python3 scripts/run_upstream_runtests.py --use-test-mk"
+        " --target stock-stable-ghc --way normal --threads 4"
+        ' --hc "$(command -v ghc)"'
+        ' --ghc-src "${GHC_SRC:-$GHC_JVM_SRC}"'
     ),
 }
 

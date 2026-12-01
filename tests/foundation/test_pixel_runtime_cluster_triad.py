@@ -144,7 +144,6 @@ CHARBUILDER = (REPO / "jvm" / "compiler" / "src" / "ghcjvm" / "compiler"
 JSTGOPT = (REPO / "jvm" / "compiler" / "src" / "ghcjvm" / "compiler"
            / "opt" / "JstgOpt.java")
 MATRIX_PY = REPO / "scripts" / "run_full_testsuite_matrix.py"
-WRAPPER_PY = REPO / "scripts" / "ghc_testsuite_hc_wrapper.py"
 LAUNCHER_JAVA = (REPO / "jvm" / "compiler" / "test" / "ghcjvm" / "rts"
                  / "StockTestsuiteLauncher.java")
 
@@ -330,15 +329,6 @@ class IdentityStabilitySourceTest(unittest.TestCase):
         self.assertIn("prog.add(tok);", text)
         self.assertNotIn("prog.remove(0)", text)
         self.assertNotIn("strip a leading", text)
-
-    def test_regression_wrapper_splitter_keeps_dashdash(self):
-        # Regression: the stock-lane wrapper splitter implements the
-        # same pinned rule (module function and the copy embedded in
-        # generated prog scripts).
-        text = WRAPPER_PY.read_text(encoding="utf-8")
-        self.assertNotIn('prog = prog[1:]', text)
-        self.assertNotIn('"    if prog and prog[0] == \'--\':",', text)
-
 
 class TranslatorDashDashTest(unittest.TestCase):
     """Positive (+) and negative (-) legs for the '--' rule (pure)."""

@@ -2743,15 +2743,11 @@ class Normal9ContractTest(unittest.TestCase):
                 self.assertFalse(compare(case.expected, err=b"diagnostic"))
                 self.assertFalse(compare(case.expected, status=1))
 
-    def test_execution_route_only_conformance_screening_never_qualifies(self) -> None:
-        # The conformance-import screener stays pipeline-not-implemented;
-        # its text screen is diagnostic-only, never admission or proof.
-        screen_path = ROOT / "scripts" / "conformance_import_ghc_testsuite.py"
-        screen_text = screen_path.read_text(encoding="utf-8")
-        self.assertIn("DIFFERENTIAL_PIPELINE_READY = False", screen_text)
-        self.assertIn("pipeline-not-implemented", screen_text)
-        # This batch is source-UNRUN on the execution route: selected and
-        # pinned, but with no executed leg it can never read as a pass.
+    def test_execution_route_only_never_qualifies(self) -> None:
+        # Lane 99: the bespoke conformance-import screener is retired;
+        # this batch lives only on the execution route, source-UNRUN:
+        # selected and pinned, but with no executed leg it can never
+        # read as a pass.
         summary = route.summarize(route.inventory(), [], cases=route.NORMAL9_CASES)
         self.assertEqual(summary["cases_pass"], 0)
         self.assertEqual(set(summary["case-outcomes"]), {"CmpInt16", "CmpWord16"})
@@ -3021,15 +3017,11 @@ class Normal10ContractTest(unittest.TestCase):
                 self.assertFalse(compare(case.expected, err=b"diagnostic"))
                 self.assertFalse(compare(case.expected, status=1))
 
-    def test_execution_route_only_conformance_screening_never_qualifies(self) -> None:
-        # The conformance-import screener stays pipeline-not-implemented;
-        # its text screen is diagnostic-only, never admission or proof.
-        screen_path = ROOT / "scripts" / "conformance_import_ghc_testsuite.py"
-        screen_text = screen_path.read_text(encoding="utf-8")
-        self.assertIn("DIFFERENTIAL_PIPELINE_READY = False", screen_text)
-        self.assertIn("pipeline-not-implemented", screen_text)
-        # This batch is source-UNRUN on the execution route: selected and
-        # pinned, but with no executed leg it can never read as a pass.
+    def test_execution_route_only_never_qualifies(self) -> None:
+        # Lane 99: the bespoke conformance-import screener is retired;
+        # this batch lives only on the execution route, source-UNRUN:
+        # selected and pinned, but with no executed leg it can never
+        # read as a pass.
         summary = route.summarize(route.inventory(), [], cases=route.NORMAL10_CASES)
         self.assertEqual(summary["cases_pass"], 0)
         self.assertEqual(set(summary["case-outcomes"]), {"CmpInt32", "CmpWord32"})

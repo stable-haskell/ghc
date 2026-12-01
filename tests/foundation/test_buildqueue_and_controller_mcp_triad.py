@@ -531,7 +531,6 @@ class PresetCliValidityTest(unittest.TestCase):
     def test_python_segments_parse_with_real_parsers(self):
         import run_nofib as nofib_mod
         import run_native_vs_jvm_bench as bench_mod
-        import run_stock_ghc_testsuite as stock_mod
         import run_upstream_runtests as runtests_mod
         import run_stackage_matrix as stackage_mod
 
@@ -547,9 +546,6 @@ class PresetCliValidityTest(unittest.TestCase):
                     self.assertTrue(os.path.isabs(out), msg=(name, out))
                     self.assertNotIn(REPO, os.path.realpath(out),
                                      msg=(name, out))
-                elif base == "run_stock_ghc_testsuite.py":
-                    parsed = stock_mod.parser().parse_args(args)
-                    self.assertTrue(parsed.run, msg=name)
                 elif base == "run_upstream_runtests.py":
                     parsed = runtests_mod.parse_args(args)
                     self.assertEqual(
@@ -614,8 +610,7 @@ class PresetCliValidityTest(unittest.TestCase):
             for script in scripts:
                 self.assertNotIn("ghc_testsuite_run", script, msg=name)
                 self.assertIn(os.path.basename(script),
-                              ("run_upstream_runtests.py",
-                               "run_stock_ghc_testsuite.py"),
+                              ("run_upstream_runtests.py",),
                               msg=(name, script))
 
     def test_flagship_script_still_requires_check(self):
