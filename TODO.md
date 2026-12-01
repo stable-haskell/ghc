@@ -2,15 +2,15 @@
 
 <!-- BEGIN:TRACKS-SYNC -->
 
-Active Tracks: 7/26 open (19/26 DONE) · Open Slices: 21 (canonical source: docs/reports/project-tracks.json)
+Active Tracks: 7/26 open (19/26 DONE) · Open Slices: 22 (canonical source: docs/reports/project-tracks.json)
 
 **Open Tracks** (`status != "DONE"`)
 
 | Track | Priority | Status | Eng% | Prod% | Open slices |
 | --- | --- | --- | --- | --- | --- |
-| `testsuite-pixel` | P1 | QUALIFYING | 99 | 99 | 1 |
+| `testsuite-pixel` | P1 | QUALIFYING | 99 | 60 | 2 |
 | `mstg-multibackend` | P0 | PROD CUTOVER | 99 | 78 | 4 |
-| `stackage-conformance` | P2 | ACTIVE | 99 | 98 | 4 |
+| `stackage-conformance` | P2 | ACTIVE | 99 | 25 | 4 |
 | `flagship-apps` | P1 | ACTIVE | 85 | 10 | 9 |
 | `release-distribution` | P2 | ACTIVE | 95 | 75 | 1 |
 | `dependent-haskell` | P2 | ISOLATED | 90 | 90 | 0 |
@@ -20,7 +20,8 @@ Active Tracks: 7/26 open (19/26 DONE) · Open Slices: 21 (canonical source: docs
 
 | Track | Slice | State | Class | Est(min) | Dep | Title |
 | --- | --- | --- | --- | --- | --- | --- |
-| `testsuite-pixel` | `pixel-triage` | IN_FLIGHT | M | 30 | none | Triage and fix remaining FAIL:COMPILE + timeout cells |
+| `testsuite-pixel` | `pixel-stock-100pct` | IN_FLIGHT | X | 90 | none | Complete 7-way stock + stock-stable-ghc 9.14 baselines toward 100% (6/6 stock-stable-ghc refreshed; stock 9.14.1 queued on mac-3) |
+| `testsuite-pixel` | `pixel-jvm-conformance-triage` | IN_FLIGHT | M | 180 | none | Ingest fresh post-adapter temurin-jar/graal-jar testsuite shards and drain FAIL:COMPILE + timeout clusters |
 | `mstg-multibackend` | `mb-dotnet` | IN_FLIGHT | M | 120 | none | .NET 10 (CoreCLR) real .hs -> MSTG -> IL full 35/35 + NoFib-114 qualification (ilverify + stdout parity) |
 | `mstg-multibackend` | `mb-llvm` | IN_FLIGHT | M | 120 | none | LLVM Phase B real .hs -> MSTG -> LLVM bitcode Tier 3/4 + bytestring parity (llvm-bcanalyzer + opt -passes=verify) |
 | `mstg-multibackend` | `mb-wasmgc` | IN_FLIGHT | M | 120 | none | WasmGC real .hs -> MSTG -> WasmGC Tier 1-3 expansion (wasmtime compile + parity) |

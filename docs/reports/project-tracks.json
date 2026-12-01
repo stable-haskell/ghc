@@ -375,15 +375,23 @@
       ],
       "missing_to_100": [
         {
-          "id": "pixel-triage",
-          "title": "Triage and fix remaining FAIL:COMPILE + timeout cells",
+          "id": "pixel-stock-100pct",
+          "title": "Complete 7-way stock + stock-stable-ghc 9.14 baselines toward 100% (6/6 stock-stable-ghc refreshed; stock 9.14.1 queued on mac-3)",
+          "state": "IN_FLIGHT",
+          "resource_class": "X",
+          "est_min": 90,
+          "dep": "none"
+        },
+        {
+          "id": "pixel-jvm-conformance-triage",
+          "title": "Ingest fresh post-adapter temurin-jar/graal-jar testsuite shards and drain FAIL:COMPILE + timeout clusters",
           "state": "IN_FLIGHT",
           "resource_class": "M",
-          "est_min": 30,
+          "est_min": 180,
           "dep": "none"
         }
       ],
-      "prod_pct": 99,
+      "prod_pct": 60,
       "sources": [
         "docs/reports/testsuite-pixel-normal.json",
         "docs/reports/testsuite-pixel-normal.html",
@@ -562,7 +570,7 @@
           "dep": "stackage-l2-midtier-1000"
         }
       ],
-      "prod_pct": 98,
+      "prod_pct": 25,
       "sources": [
         "native-hs/stackage-conformance",
         "docs/reports/stackage-914-conformance.json"

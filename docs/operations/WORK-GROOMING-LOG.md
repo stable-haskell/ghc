@@ -29,3 +29,24 @@ Each entry records:
 2. **Closed `toolchain-liblink-alpha1` to `100% DONE` (`8e39dcb27`, `501036873`):** Dispatched Lane 103, verified both alpha.1 patches with zero offset against `stable-ghc-9.14@7eb9fecf6` + `32/32` triads OK (`19/26` tracks now `DONE`).
 3. **Wired calibration auto-ingest (`1946ac136`) & fail-closed boot-archive guard (`5a41bfe24`):** Eliminated calibration lag and stale-boot A/B runs mechanically.
 4. **Cadence decision:** Armed permanent **4-hour** grooming daemon cron (`25 */4 * * *`) with append-only logging to this file; re-evaluate extending to 6h/12h after several cycles.
+
+---
+
+## 2026-12-01 20:25 JST (`2026-12-01 11:25 UTC`) — Scheduled 4-Hour Grooming Pass (#1)
+
+### Findings
+- **Layers 1–2 (Milestones & Tracks, `INV-TEST-005`):**
+  - `19 / 26` tracks `DONE`, `7` open (`dependent-haskell` isolated with `0` missing items).
+  - Caught two inflated `prod_pct` scores: `testsuite-pixel` reported `99%` with a single `30m` item despite stale `1/7148` `temurin-jar` pixel rows and queued unmodified `stock` 9.14.1 sweeps; `stackage-conformance` reported `98%` while `L0` is `142/710` (`20%`) and `L1–L3` are `DEP_GATED`.
+- **Layer 3 (Slices & `TODO.md`):**
+  - `TODO.md` in sync (`sync_todo_tracks --check OK`); calibration auto-ingest climbed to **`252` samples** (`R² = 0.299`, MAE improvement **`+18.7%`**, `P50 = 0.64×`, `P80 = 1.05×`).
+  - `flagship:alex/happy/hscolour` (`90m` each) and `mb-s390x` (`90m`) remain `READY_PARALLEL`.
+- **Layer 4 (Lanes & Remote Jobs):**
+  - Found `1` orphaned `remote_queue.py _supervise` PID (`31978`); `3/3` remote builders actively running (`job-0396`, `job-0398`, `job-0399`); `mac-3` holds 5 queued `stock` 9.14.1 jobs; `38` git worktrees, local loadavg `100.0`.
+- **Layer 5 (Signals):**
+  - `remediation-backlog.json`: `62` items (`15 P2 / 47 P3`); `flag-sprawl-registry.json`: `383` entries.
+
+### Decisions & Actions Taken
+1. **Truthful `INV-TEST-005` track recalibration:** Adjusted `testsuite-pixel` `prod_pct: 99% -> 60%` and split its monolithic `30m` `pixel-triage` item into `pixel-stock-100pct` (`90m`, `X`, `IN_FLIGHT`) and `pixel-jvm-conformance-triage` (`180m`, `M`, `IN_FLIGHT`); adjusted `stackage-conformance` `prod_pct: 98% -> 25%`.
+2. **Cleaned orphaned PID `31978`:** Killed stale `_supervise` process cleanly.
+3. **Synced & re-rendered:** Ran `sync_todo_tracks.py --sync` + `--check` and re-rendered `docs/reports/project-dashboard.html`.
