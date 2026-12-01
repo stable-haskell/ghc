@@ -53,13 +53,8 @@ Layout follows the INV-QUAL-007 ``+`` / ``-`` / regression triad:
   of the semantic assertions was weakened (value cases, park/wake legs,
   no-fold fail-closed gates, budget legs).
 * positive (``+``): valid general/boundary inputs still exercise the
-  repaired paths end to end -- the four checks plus the Wave29H and Wave29Z
-  neighbors run green here. The Wave34A (carry/divmod) neighbor stays red
-  on legs owned by slot3's ``integer-divmod`` W39->W40 path
-  (``wgo1-pair`` / ``signedaround-abscmp`` / ``wgo1-found``: the
-  integer-divmod fixture's ``$jvmDirect`` workers no longer call
-  ``integerQuotRemDirect``/``integerDivModDirect``); it is recorded below
-  as an expected failure so the signal survives without claiming green.
+  repaired paths end to end -- the four checks plus the Wave29H, Wave29Z,
+  and reconciled Wave34A neighbors run green here.
 * negative (``-``): adversarial inputs still fail closed -- the nofold
   legs (unmask wrapper, materialized handler) refuse the fold, the legacy
   push stays absent, zero-fuel/async-decline legs decline with zero
@@ -272,14 +267,8 @@ class JavaWave29Triad(unittest.TestCase):
         self._assert_green(self.wz, "Wave29Z",
                            "wave29z-singlecap-handoff-and-bracket-cases ok")
 
-    @unittest.expectedFailure
     def test_neighbor_wave34a_out_of_slice(self) -> None:
-        """Wave34A integer-divmod legs belong to slot3's W39->W40 path.
-
-        Expected to fail until that slice reconciles its ``$jvmDirect``
-        worker shapes; an unexpected success means the neighbor healed and
-        this marker (plus the docstring note above) should be retired.
-        """
+        """Wave34A integer-divmod neighbor runs green alongside Wave29."""
         self._assert_green(self.w34a, "Wave34A", "ok wave34a-checks=")
 
     def test_negative_no_failure_markers(self) -> None:
