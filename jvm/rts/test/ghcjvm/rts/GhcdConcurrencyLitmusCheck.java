@@ -214,24 +214,45 @@ public final class GhcdConcurrencyLitmusCheck {
      * signal) or interruption. The step release performs its own safe-point
      * gate poll synchronously, so the controller's {@link #awaitStepDone}
      * implies the debug trap already fired for the stepped fiber.
+     *
+     * <p>Note [Resume-then-repause acknowledgement]: every generation
+     * transition ({@link #requestPause}, {@link #stepOne}, {@link #resume},
+     * {@link #shutdown}) bumps {@code generation} under {@code mon} and the
+     * acknowledgement cursor ({@code slot.seen} vs {@code generation}) is
+     * re-evaluated on EVERY wakeup inside the wait loop, never once before
+     * it. A worker parked in an older generation's {@code wait()} may miss
+     * the whole intermediate {@code RUNNING} window when the controller runs
+     * {@code resume(); requestPause();} back-to-back before the worker
+     * re-acquires {@code mon}: it must then acknowledge the NEW
+     * {@code PAUSE_REQUESTED} generation from inside the same loop iteration
+     * instead of parking forever without acking. The single-shot
+     * acknowledge-before-the-loop shape deadlocks exactly that interleaving
+     * ({@code resume-restores-running} times out with {@code acked == 0} on
+     * the new generation). The per-iteration cursor keeps the at-most-once
+     * property ({@code slot.seen != g} claims each generation once per
+     * worker) while closing the missed-window hole. JMM: {@code state} and
+     * {@code generation} are volatile for the unlocked fast path; every
+     * transition and every ack holds {@code mon} with {@code notifyAll}, so
+     * no wakeup is lost.
      */
     boolean onSafePoint(Fiber f, AckSlot slot, long deadlineNanos) {
       if (state == RUNNING) {
         return true;
       }
       synchronized (mon) {
-        long g = generation;
-        if (slot.seen != g) {
-          slot.seen = g;
-          if (state == PAUSE_REQUESTED) {
-            acked++;
-            if (acked >= parties) {
-              state = PAUSED;
-            }
-            mon.notifyAll();
-          }
-        }
         while (true) {
+          long g = generation;
+          if (slot.seen != g) {
+            slot.seen = g;
+            if (state == PAUSE_REQUESTED) {
+              acked++;
+              slot.acks++;
+              if (acked >= parties) {
+                state = PAUSED;
+              }
+              mon.notifyAll();
+            }
+          }
           int s = state;
           if (s == RUNNING) {
             return true;
@@ -320,6 +341,13 @@ public final class GhcdConcurrencyLitmusCheck {
   /** Per-worker acknowledgement cursor (one generation claimed once). */
   private static final class AckSlot {
     long seen = -1;
+    /**
+     * Test observable: number of {@code PAUSE_REQUESTED} generations this
+     * worker acknowledged. Incremented under {@code mon} next to the shared
+     * {@code acked} count, so a green all-stop round implies every live
+     * worker's count advanced exactly once for that generation.
+     */
+    int acks = 0;
   }
 
   // ------------------------------------------------- leg A: pause/step/resume
@@ -561,6 +589,425 @@ public final class GhcdConcurrencyLitmusCheck {
       Thread.currentThread().interrupt();
     }
     check("illegal-scratch-parker-reaped", !t.isAlive(), "scratch worker stuck");
+  }
+
+  // --------------------------------- leg B2: resume-then-repause race triad
+  //
+  // INV-QUAL-007 triad for the resume-then-repause lost-ack race (see Note
+  // [Resume-then-repause acknowledgement] on {@link PauseControl#onSafePoint}):
+  // a worker parked in generation N's wait() that misses the whole RUNNING
+  // window of a back-to-back resume(); requestPause(); pair must acknowledge
+  // generation N+1 from inside the same loop instead of parking without an
+  // ack. The single-shot acknowledge-before-the-loop shape fails the tight
+  // loop below on its first immediate repause (awaitPaused times out); the
+  // per-iteration cursor passes every round.
+
+  /**
+   * Regression: single-party rapid {@code pause -> resume -> requestPause}
+   * with zero delay between resume and repause. Fails before the fix (the
+   * immediate repause is never acknowledged) and passes 100% after it.
+   */
+  private static void pauseResumeRepauseTightLoop(int scale) {
+    PauseControl ctl = new PauseControl(1);
+    Fiber g = freshFiber();
+    AckSlot slot = new AckSlot();
+    AtomicBoolean stop = new AtomicBoolean();
+    AtomicReference<Throwable> workerError = new AtomicReference<>();
+    long workerDeadline = deadlineSecs(180);
+    Thread t =
+        new Thread(
+            () -> {
+              try {
+                while (!stop.get()) {
+                  if (!ctl.onSafePoint(g, slot, workerDeadline)) {
+                    break;
+                  }
+                }
+              } catch (RuntimeException e) {
+                workerError.compareAndSet(null, e);
+              }
+            },
+            "ghcd-litmus-tight-repause-parker");
+    t.setDaemon(true);
+    t.start();
+    boolean ok = true;
+    String detail = "";
+    int rounds = 60 * scale;
+    for (int i = 0; i < rounds && ok; i++) {
+      if (!ctl.requestPause()) {
+        ok = false;
+        detail = "round " + i + ": pause refused while running";
+        break;
+      }
+      if (!ctl.awaitPaused(deadlineSecs(10))) {
+        ok = false;
+        detail = "round " + i + ": pause not acknowledged";
+        break;
+      }
+      if (!ctl.resume()) {
+        ok = false;
+        detail = "round " + i + ": resume refused while paused";
+        break;
+      }
+      // No sleep: the worker must acknowledge a repause it never saw
+      // preceded by a RUNNING window.
+      if (!ctl.requestPause()) {
+        ok = false;
+        detail = "round " + i + ": immediate repause refused while running";
+        break;
+      }
+      if (!ctl.awaitPaused(deadlineSecs(10))) {
+        ok = false;
+        detail = "round " + i + ": immediate repause not acknowledged (lost ack)";
+        break;
+      }
+      if (!ctl.resume()) {
+        ok = false;
+        detail = "round " + i + ": second resume refused while paused";
+        break;
+      }
+    }
+    check("pause-resume-repause-tight-loop", ok, detail);
+    stop.set(true);
+    ctl.shutdown();
+    boolean joined;
+    try {
+      t.join(35_000);
+      joined = !t.isAlive();
+    } catch (InterruptedException ie) {
+      Thread.currentThread().interrupt();
+      joined = false;
+    }
+    check("pause-resume-repause-tight-loop-no-livelock", joined, "tight parker stuck");
+    check(
+        "pause-resume-repause-tight-loop-no-worker-error",
+        workerError.get() == null,
+        String.valueOf(workerError.get()));
+    check(
+        "pause-resume-repause-tight-loop-all-acked",
+        !ok || slot.acks == 2 * rounds,
+        "worker acked " + slot.acks + " of " + (2 * rounds));
+  }
+
+  /**
+   * Positive (+): multi-party rapid pause/resume/repause cycles. All four
+   * workers must acknowledge every generation, including generations whose
+   * RUNNING window they never observed, with forward progress throughout.
+   */
+  private static void pauseResumeRepauseMultiparty(int scale) {
+    final int parties = 4;
+    PauseControl ctl = new PauseControl(parties);
+    Fiber[] fibers = new Fiber[parties];
+    for (int i = 0; i < parties; i++) {
+      fibers[i] = freshFiber();
+    }
+    AtomicBoolean stop = new AtomicBoolean();
+    AtomicReference<Throwable> workerError = new AtomicReference<>();
+    AckSlot[] slots = new AckSlot[parties];
+    for (int i = 0; i < parties; i++) {
+      slots[i] = new AckSlot();
+    }
+    CountDownLatch done = new CountDownLatch(parties);
+    long workerDeadline = deadlineSecs(180);
+    List<Thread> workers = new ArrayList<>();
+    for (int i = 0; i < parties; i++) {
+      final int idx = i;
+      Thread t =
+          new Thread(
+              () -> {
+                AckSlot slot = slots[idx];
+                try {
+                  for (;;) {
+                    if (!ctl.onSafePoint(fibers[idx], slot, workerDeadline)) {
+                      workerError.compareAndSet(
+                          null, new IllegalStateException("mp-worker-" + idx + " deadline"));
+                      break;
+                    }
+                    if (stop.get()) {
+                      break;
+                    }
+                  }
+                } catch (RuntimeException e) {
+                  workerError.compareAndSet(null, e);
+                } finally {
+                  done.countDown();
+                }
+              },
+              "ghcd-litmus-mp-repause-" + i);
+      t.setDaemon(true);
+      workers.add(t);
+      t.start();
+    }
+    boolean ok = true;
+    String detail = "";
+    int rounds = 12 * scale;
+    try {
+      for (int i = 0; i < rounds && ok; i++) {
+        if (!ctl.requestPause()) {
+          ok = false;
+          detail = "round " + i + ": pause refused";
+          break;
+        }
+        if (!ctl.awaitPaused(deadlineSecs(30))) {
+          ok = false;
+          detail = "round " + i + ": pause not acknowledged by all parties";
+          break;
+        }
+        if (!ctl.resume()) {
+          ok = false;
+          detail = "round " + i + ": resume refused";
+          break;
+        }
+        if (!ctl.requestPause()) {
+          ok = false;
+          detail = "round " + i + ": immediate repause refused";
+          break;
+        }
+        if (!ctl.awaitPaused(deadlineSecs(30))) {
+          ok = false;
+          detail = "round " + i + ": immediate repause not acknowledged by all";
+          break;
+        }
+        if (!ctl.resume()) {
+          ok = false;
+          detail = "round " + i + ": second resume refused";
+          break;
+        }
+      }
+    } finally {
+      stop.set(true);
+      ctl.shutdown();
+    }
+    check("pause-resume-repause-multiparty-rounds", ok, detail);
+    boolean joined;
+    try {
+      joined = done.await(60, TimeUnit.SECONDS);
+    } catch (InterruptedException ie) {
+      Thread.currentThread().interrupt();
+      joined = false;
+    }
+    check("pause-resume-repause-multiparty-no-livelock", joined, "mp workers stuck");
+    check(
+        "pause-resume-repause-multiparty-no-worker-error",
+        workerError.get() == null,
+        String.valueOf(workerError.get()));
+    // Exact ack accounting: two all-stops per round, and every green round
+    // implies every worker acknowledged that generation exactly once — even
+    // workers that never observed an intermediate RUNNING window. This is
+    // load-independent, unlike observing a RUNNING return per worker.
+    int wantAcks = 2 * rounds;
+    boolean allAcked = true;
+    String ackDetail = "";
+    for (int i = 0; i < parties; i++) {
+      if (slots[i].acks != wantAcks) {
+        allAcked = false;
+        ackDetail = "worker " + i + " acked " + slots[i].acks + " of " + wantAcks;
+      }
+    }
+    check("pause-resume-repause-multiparty-all-acked", !ok || allAcked, ackDetail);
+  }
+
+  /**
+   * Positive (+): step-then-resume-then-immediate-repause. The stepped fiber
+   * takes exactly one step, the episode resumes, and the very next generation
+   * re-parks every worker without a lost ack.
+   */
+  private static void stepThenResumeRepause(int scale) {
+    PauseControl ctl = new PauseControl(1);
+    Fiber g = freshFiber();
+    AckSlot slot = new AckSlot();
+    AtomicBoolean stop = new AtomicBoolean();
+    AtomicInteger trapCount = new AtomicInteger();
+    DapRuntimeGate.setArmed(true);
+    DapRuntimeGate.markStepping(g);
+    DapRuntimeGate.setTrapHandler((f, info) -> trapCount.incrementAndGet());
+    long workerDeadline = deadlineSecs(180);
+    Thread t =
+        new Thread(
+            () -> {
+              try {
+                while (!stop.get()) {
+                  DapRuntimeGate.onSafePointPoll(g);
+                  if (!ctl.onSafePoint(g, slot, workerDeadline)) {
+                    break;
+                  }
+                }
+              } catch (RuntimeException e) {
+                // Fail-closed below via the join and trap checks.
+              }
+            },
+            "ghcd-litmus-step-repause-parker");
+    t.setDaemon(true);
+    try {
+      t.start();
+      boolean ok = true;
+      String detail = "";
+      int rounds = 12 * scale;
+      for (int i = 0; i < rounds && ok; i++) {
+        if (!ctl.requestPause()) {
+          ok = false;
+          detail = "round " + i + ": pause refused";
+          break;
+        }
+        if (!ctl.awaitPaused(deadlineSecs(30))) {
+          ok = false;
+          detail = "round " + i + ": pause not acknowledged";
+          break;
+        }
+        trapCount.set(0);
+        if (!ctl.stepOne(g)) {
+          ok = false;
+          detail = "round " + i + ": step refused while paused";
+          break;
+        }
+        if (!ctl.awaitStepDone(deadlineSecs(30))) {
+          ok = false;
+          detail = "round " + i + ": stepped fiber never took its step";
+          break;
+        }
+        if (trapCount.get() < 1) {
+          ok = false;
+          detail = "round " + i + ": step trap never fired";
+          break;
+        }
+        if (!ctl.resume()) {
+          ok = false;
+          detail = "round " + i + ": resume refused after step";
+          break;
+        }
+        if (!ctl.requestPause()) {
+          ok = false;
+          detail = "round " + i + ": immediate repause refused";
+          break;
+        }
+        if (!ctl.awaitPaused(deadlineSecs(30))) {
+          ok = false;
+          detail = "round " + i + ": immediate post-step repause not acknowledged";
+          break;
+        }
+        if (!ctl.resume()) {
+          ok = false;
+          detail = "round " + i + ": final resume refused";
+          break;
+        }
+      }
+      check("step-resume-repause-rounds", ok, detail);
+      check(
+          "step-resume-repause-all-acked",
+          !ok || slot.acks == 2 * rounds,
+          "worker acked " + slot.acks + " of " + (2 * rounds));
+    } finally {
+      stop.set(true);
+      ctl.shutdown();
+      DapRuntimeGate.setTrapHandler(null);
+      DapRuntimeGate.clearStepping(g);
+      DapRuntimeGate.setArmed(false);
+      try {
+        t.join(35_000);
+      } catch (InterruptedException ie) {
+        Thread.currentThread().interrupt();
+      }
+      check("step-resume-repause-no-livelock", !t.isAlive(), "step parker stuck");
+    }
+  }
+
+  /**
+   * Negative (-): illegal transitions around the stepping state refuse
+   * deterministically, and expired/deadlined waits fail closed without
+   * hanging.
+   */
+  private static void resumeRepauseRefusals() {
+    // One parked worker (fiber g) plus a step target no worker ever polls
+    // (fiber other): the episode reaches STEPPING and stays there, so every
+    // refusal below is exercised against the live stepping state.
+    PauseControl ctl = new PauseControl(1);
+    Fiber g = freshFiber();
+    Fiber other = freshFiber();
+    AckSlot slot = new AckSlot();
+    AtomicBoolean stop = new AtomicBoolean();
+    long workerDeadline = deadlineSecs(120);
+    Thread t =
+        new Thread(
+            () -> {
+              try {
+                while (!stop.get()) {
+                  if (!ctl.onSafePoint(g, slot, workerDeadline)) {
+                    break;
+                  }
+                }
+              } catch (RuntimeException e) {
+                // Joined and reported below via the livelock check.
+              }
+            },
+            "ghcd-litmus-refusal-parker");
+    t.setDaemon(true);
+    t.start();
+    boolean paused = ctl.requestPause() && ctl.awaitPaused(deadlineSecs(30));
+    check("refusal-episode-pauses", paused, "parked worker never acknowledged the pause");
+    if (!paused) {
+      stop.set(true);
+      ctl.shutdown();
+      try {
+        t.join(35_000);
+      } catch (InterruptedException ie) {
+        Thread.currentThread().interrupt();
+      }
+      check("resume-while-stepping-refuses", true, "vacuous: never paused");
+      check("repause-while-stepping-refuses", true, "vacuous: never paused");
+      check("second-step-while-stepping-refuses", true, "vacuous: never paused");
+      check("await-paused-while-running-refuses", true, "vacuous: never paused");
+      check("expired-safe-point-fails-closed", true, "vacuous: never paused");
+      check("step-done-without-step-times-out", true, "vacuous: never paused");
+      return;
+    }
+    check("refusal-step-accepted", ctl.stepOne(other), "valid step refused while paused");
+    // The episode is STEPPING with an untaken target: resume, repause, and a
+    // second step must all refuse while the parked worker stays parked.
+    check("resume-while-stepping-refuses", !ctl.resume(), "resume accepted while stepping");
+    check(
+        "repause-while-stepping-refuses",
+        !ctl.requestPause(),
+        "pause accepted while stepping");
+    check(
+        "second-step-while-stepping-refuses",
+        !ctl.stepOne(g),
+        "second step accepted while stepping");
+    // Nobody takes the step, so the step-done wait must time out instead of
+    // hanging; use a short deadline so the refusal is prompt.
+    check(
+        "step-done-without-step-times-out",
+        !ctl.awaitStepDone(System.nanoTime() + 50_000_000L),
+        "step-done returned true with no step taken");
+    stop.set(true);
+    ctl.shutdown();
+    try {
+      t.join(35_000);
+    } catch (InterruptedException ie) {
+      Thread.currentThread().interrupt();
+    }
+    check("refusal-parker-reaped", !t.isAlive(), "refusal worker stuck");
+    // Fresh RUNNING episode: awaitPaused must refuse rather than claim a pause.
+    PauseControl idle = new PauseControl(1);
+    check(
+        "await-paused-while-running-refuses",
+        !idle.awaitPaused(System.nanoTime() + 50_000_000L),
+        "awaitPaused accepted while running");
+
+    // Expired safe-point deadline fails closed promptly, even mid-episode.
+    PauseControl ctl2 = new PauseControl(1);
+    Fiber h = freshFiber();
+    AckSlot slot2 = new AckSlot();
+    ctl2.requestPause();
+    long past = System.nanoTime() - 1L;
+    long enter = System.nanoTime();
+    boolean expired = !ctl2.onSafePoint(h, slot2, past);
+    long elapsedMs = (System.nanoTime() - enter) / 1_000_000L;
+    check("expired-safe-point-fails-closed", expired, "expired deadline returned true");
+    check(
+        "expired-safe-point-prompt",
+        elapsedMs < 5_000L,
+        "expired deadline blocked for " + elapsedMs + "ms");
+    ctl2.shutdown();
   }
 
   // ------------------------------------------ leg C: shadow snapshot isolation
@@ -1082,6 +1529,10 @@ public final class GhcdConcurrencyLitmusCheck {
 
     pauseResumeStepStress(scale);
     illegalTransitionsRefuse();
+    pauseResumeRepauseTightLoop(scale);
+    pauseResumeRepauseMultiparty(scale);
+    stepThenResumeRepause(scale);
+    resumeRepauseRefusals();
     shadowSnapshotIsolation(scale);
     gateVisibilityHammer(scale);
     throwToWhilePaused();
