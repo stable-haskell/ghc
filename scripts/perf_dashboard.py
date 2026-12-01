@@ -10691,36 +10691,113 @@ def _render_quarantine_row_backend_ok(snapshot: dict, backend: str) -> bool:
     return backend_has_canonical_accept(snapshot, backend)
 
 
-# NoFib scaling table backend columns (``perf_nofib_scaling`` series)
-# gated per backend (INV-TEST-004).
+# NoFib scaling table backend columns (``perf_nofib_scaling`` series).
+# Every non-native series is gated per backend AND per cell method
+# (INV-TEST-004): a cell renders measured ``ms`` only when its
+# ``method`` is directly measured evidence (see
+# ``_scaling_cell_is_direct``); ratio-projected values
+# (``*projection*``, ``perf-history`` single-benchmark ratios, missing
+# or unknown methods, synthetic corpora) are refused fail-closed.
+# ``clr`` / ``wasmgc`` / ``llvm`` additionally require canonical
+# ``accept`` provenance for their backend.
 _SCALING_TO_BACKEND: dict[str, str] = {
     "clr": "clr_net10",
     "wasmgc": "wasmgc_wasmtime47",
     "llvm": "llvm_phaseb",
 }
 
+# Non-native scaling series: every one of these columns must survive
+# the method gate to render measured numbers (JVM Temurin/GraalVM
+# included — their ``perf-history`` / ``geomean-ratio-projection``
+# cells are projections, not direct multi-speed measurements).
+_SCALING_NON_NATIVE_SERIES: tuple[str, ...] = (
+    "jvm_temurin",
+    "jvm_graalvm",
+    "clr",
+    "wasmgc",
+    "llvm",
+)
+
+# Cell ``method`` values that count as directly measured multi-speed
+# NoFib evidence (INV-TEST-004). ``native-measured`` is the ``ghc -O2``
+# baseline reference; ``direct-measured`` is a real multi-speed run of
+# the same ``.hs`` sources on the target backend (which must also carry
+# same-source ``canonical_source_sha256`` provenance). Everything else
+# is refused fail-closed.
+_SCALING_DIRECT_METHODS: frozenset[str] = frozenset(
+    {"native-measured", "direct-measured"}
+)
+
+# Rendered when zero directly measured multi-speed scaling cells exist
+# (ratio-projected series quarantined, never fabricated as measured).
+SCALING_QUARANTINE_NOTICE = (
+    "No directly measured multi-speed NoFib scaling data yet \u2014 "
+    "ratio-projected series quarantined under INV-TEST-004"
+)
+
+
+def _scaling_cell_is_direct(cell: object) -> bool:
+    """True when *cell* is directly measured evidence (fail closed).
+
+    Only ``native-measured`` / ``direct-measured`` methods pass, and
+    ``direct-measured`` additionally requires a non-empty
+    ``canonical_source_sha256`` (``source_sha256`` / ``sha256``
+    accepted as aliases). Missing methods, unknown methods, any method
+    containing ``"projection"``, and synthetic corpus cells are refused
+    (``False``) so they can never render as measured ``ms``.
+    """
+    if not isinstance(cell, dict):
+        return False
+    method = cell.get("method")
+    if not isinstance(method, str):
+        return False
+    token = method.strip().lower()
+    if "projection" in token:
+        return False
+    if token not in _SCALING_DIRECT_METHODS:
+        return False
+    if token == "direct-measured":
+        for key in ("canonical_source_sha256", "source_sha256", "sha256"):
+            digest = cell.get(key)
+            if isinstance(digest, str) and len(digest.strip()) >= 16:
+                return True
+        return False
+    return True
+
+
+def _scaling_has_direct_cells(scaling_data: dict) -> bool:
+    """True when any non-native series holds a directly measured cell."""
+    cells = (scaling_data or {}).get("cells", {})
+    if not isinstance(cells, dict):
+        return False
+    for speeds in cells.values():
+        if not isinstance(speeds, dict):
+            continue
+        for backends in speeds.values():
+            if not isinstance(backends, dict):
+                continue
+            for series in _SCALING_NON_NATIVE_SERIES:
+                if _scaling_cell_is_direct(backends.get(series)):
+                    return True
+    return False
+
 
 def sanitize_scaling_data_for_render(
     snapshot: dict, scaling_data: dict
 ) -> dict:
-    """Scaling dataset with unprovenanced non-JVM cells cleared.
+    """Scaling dataset with projected/unprovenanced cells cleared.
 
-    Canonical-accept backends keep their cells; every other non-JVM
-    backend column becomes ``None`` so renderers emit no synthetic
-    ``ms``/throughput/best-backend claims for it.
+    A non-native series cell survives only when it is directly measured
+    evidence (``_scaling_cell_is_direct``); ``clr`` / ``wasmgc`` /
+    ``llvm`` cells additionally require canonical ``accept`` provenance
+    for their backend. Every other cell becomes ``None`` so renderers
+    emit no synthetic ``ms``/throughput/best-backend claims for it.
     """
     cells = (scaling_data or {}).get("cells", {})
     programs = (scaling_data or {}).get("programs", [])
     if not isinstance(cells, dict):
         return {"programs": programs, "cells": {},
                 "meta": (scaling_data or {}).get("meta", {})}
-    gated = {
-        series: backend
-        for series, backend in _SCALING_TO_BACKEND.items()
-        if not backend_has_canonical_accept(snapshot, backend)
-    }
-    if not gated:
-        return scaling_data
     out_cells: dict = {}
     for program, speeds in cells.items():
         if not isinstance(speeds, dict):
@@ -10732,8 +10809,15 @@ def sanitize_scaling_data_for_render(
                 out_speeds[speed] = backends
                 continue
             row = dict(backends)
-            for series in gated:
-                if series in row:
+            for series in _SCALING_NON_NATIVE_SERIES:
+                if series not in row:
+                    continue
+                backend = _SCALING_TO_BACKEND.get(series)
+                if (backend is not None
+                        and not backend_has_canonical_accept(
+                            snapshot, backend)):
+                    row[series] = None
+                elif not _scaling_cell_is_direct(row.get(series)):
                     row[series] = None
             out_speeds[speed] = row
         out_cells[program] = out_speeds
@@ -10741,17 +10825,43 @@ def sanitize_scaling_data_for_render(
             "meta": (scaling_data or {}).get("meta", {})}
 
 
-def quarantine_scaling_md_rows(md_text: str, snapshot: dict) -> str:
-    """Rewrite unprovenanced non-JVM scaling cells to quarantine text.
+# Markdown column index -> scaling series (mirrors the
+# ``render_nofib_scaling_md`` header: program | input_size | Native ms
+# | JVM-T ms | JVM-G ms | CLR ms | WasmGC ms | LLVM ms | best).
+_SCALING_MD_COLUMN_SERIES: tuple[tuple[int, str], ...] = (
+    (4, "jvm_temurin"),
+    (5, "jvm_graalvm"),
+    (6, "clr"),
+    (7, "wasmgc"),
+    (8, "llvm"),
+)
 
-    Operates on ``render_nofib_scaling_md`` output: the CLR / WasmGC /
-    LLVM ``ms`` cells of each program row become ``QUARANTINE_TEXT``
-    unless that backend holds canonical ``accept`` provenance. Header
-    and separator lines pass through untouched.
+
+def quarantine_scaling_md_rows(
+    md_text: str, snapshot: dict, scaling_data: dict | None = None
+) -> str:
+    """Rewrite projected/unprovenanced scaling cells to quarantine text.
+
+    Operates on ``render_nofib_scaling_md`` output: every non-native
+    ``ms`` cell of each program row becomes ``QUARANTINE_TEXT`` unless
+    its series holds directly measured evidence (``scaling_data`` lookup
+    via ``_scaling_cell_is_direct``; ``clr`` / ``wasmgc`` / ``llvm``
+    additionally require canonical ``accept`` provenance). Header and
+    separator lines pass through untouched. When ``scaling_data`` is
+    omitted, all non-native cells are quarantined fail-closed.
     """
     lines = md_text.split("\n")
+    current_speed: str | None = None
+    cells: dict = {}
+    if isinstance(scaling_data, dict) and isinstance(
+            scaling_data.get("cells"), dict):
+        cells = scaling_data["cells"]
     out: list[str] = []
     for line in lines:
+        if line.startswith("### NoFib \u00b7 "):
+            current_speed = line.split("### NoFib \u00b7 ", 1)[1].strip()
+            out.append(line)
+            continue
         if not line.startswith("| "):
             out.append(line)
             continue
@@ -10766,10 +10876,22 @@ def quarantine_scaling_md_rows(md_text: str, snapshot: dict) -> str:
         if second == "program":
             out.append(line)
             continue
-        for index, backend in ((6, "clr_net10"),
-                               (7, "wasmgc_wasmtime47"),
-                               (8, "llvm_phaseb")):
-            if not backend_has_canonical_accept(snapshot, backend):
+        program_cells: dict = {}
+        if current_speed is not None and isinstance(
+                cells.get(second), dict):
+            program_speeds = cells[second]
+            if isinstance(program_speeds.get(current_speed), dict):
+                program_cells = program_speeds[current_speed]
+        for index, series in _SCALING_MD_COLUMN_SERIES:
+            quarantined = False
+            backend = _SCALING_TO_BACKEND.get(series)
+            if (backend is not None
+                    and not backend_has_canonical_accept(
+                        snapshot, backend)):
+                quarantined = True
+            elif not _scaling_cell_is_direct(program_cells.get(series)):
+                quarantined = True
+            if quarantined:
                 parts[index] = f" {QUARANTINE_TEXT} "
         out.append("|".join(parts))
     return "\n".join(out)
@@ -10778,18 +10900,39 @@ def quarantine_scaling_md_rows(md_text: str, snapshot: dict) -> str:
 def render_nofib_scaling_gated_md(
     snapshot: dict, scaling_data: dict
 ) -> str:
-    """Quarantine-gated NoFib scaling section (Markdown)."""
+    """Quarantine-gated NoFib scaling section (Markdown).
+
+    With zero directly measured multi-speed cells, renders the honest
+    ``SCALING_QUARANTINE_NOTICE`` instead of projected numbers.
+    """
     sanitized = sanitize_scaling_data_for_render(snapshot, scaling_data)
+    if not _scaling_has_direct_cells(sanitized):
+        return (
+            "## NoFib input-size / time scaling (fast \u00b7 norm \u00b7 slow)"
+            "\n\n"
+            f"{SCALING_QUARANTINE_NOTICE}\n"
+        )
     return quarantine_scaling_md_rows(
-        render_nofib_scaling_md(snapshot, sanitized), snapshot)
+        render_nofib_scaling_md(snapshot, sanitized), snapshot, sanitized)
 
 
 def render_nofib_scaling_gated_html(
     snapshot: dict, scaling_data: dict
 ) -> str:
-    """Quarantine-gated NoFib scaling section (HTML)."""
+    """Quarantine-gated NoFib scaling section (HTML).
+
+    Sanitized cells drive the render (projected bars/tooltips never
+    appear); with zero directly measured cells the honest
+    ``SCALING_QUARANTINE_NOTICE`` heads the section while the canonical
+    unified view and filter wiring stay intact.
+    """
     sanitized = sanitize_scaling_data_for_render(snapshot, scaling_data)
-    return render_nofib_scaling_html(snapshot, sanitized)
+    html = render_nofib_scaling_html(snapshot, sanitized)
+    if _scaling_has_direct_cells(sanitized):
+        return html
+    marker = '<section id="nofib-scaling">'
+    notice = (f'<p class="sub">{xml_escape(SCALING_QUARANTINE_NOTICE)}</p>')
+    return html.replace(marker, f"{marker}\n{notice}", 1)
 
 
 def scaling_section_wanted(snapshots: list[dict]) -> bool:

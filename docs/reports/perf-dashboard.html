@@ -622,6 +622,7 @@ code { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 0
 <p class='legend'>No stratified nofib data.</p>
 <table><tr><th>Speed</th><th>Runtime</th><th>Passed/Total</th><th>Geomean</th><th>log10</th><th>p10 / p50 / p90</th><th>imaginary</th><th>real</th><th>shootout</th><th>spectral</th></tr><tr><td><code>fast</code></td><td>Temurin</td><td class='num'>—</td><td class='num'>last: 18.9x @ <code>wave-44</code> (112/118 · partial)</td><td class='num'>—</td><td class='num'>—</td><td class='num'>—</td><td class='num'>—</td><td class='num'>—</td><td class='num'>—</td></tr><tr><td><code>fast</code></td><td>GraalVM</td><td class='num'>—</td><td class='num'>last: 25.5x @ <code>wave-43</code> (103/118 · partial)</td><td class='num'>—</td><td class='num'>—</td><td class='num'>—</td><td class='num'>—</td><td class='num'>—</td><td class='num'>—</td></tr><tr><td><code>norm</code></td><td>Temurin</td><td class='num'>—</td><td class='num'>last: 9.85x @ <code>wave-44</code> (110/118 · partial)</td><td class='num'>—</td><td class='num'>—</td><td class='num'>—</td><td class='num'>—</td><td class='num'>—</td><td class='num'>—</td></tr><tr><td><code>norm</code></td><td>GraalVM</td><td class='num'>—</td><td class='num'>last: 12.2x @ <code>wave-44</code> (110/118 · partial)</td><td class='num'>—</td><td class='num'>—</td><td class='num'>—</td><td class='num'>—</td><td class='num'>—</td><td class='num'>—</td></tr><tr><td><code>slow</code></td><td>Temurin</td><td class='num'>—</td><td class='num'>last: 8.56x @ <code>wave-40</code> (106/118 · partial)</td><td class='num'>—</td><td class='num'>—</td><td class='num'>—</td><td class='num'>—</td><td class='num'>—</td><td class='num'>—</td></tr><tr><td><code>slow</code></td><td>GraalVM</td><td class='num'>—</td><td class='num'>last: 9.85x @ <code>wave-40</code> (103/118 · partial)</td><td class='num'>—</td><td class='num'>—</td><td class='num'>—</td><td class='num'>—</td><td class='num'>—</td><td class='num'>—</td></tr></table>
 <section id="nofib-scaling">
+<p class="sub">No directly measured multi-speed NoFib scaling data yet — ratio-projected series quarantined under INV-TEST-004</p>
 <h2>NoFib input-size / time scaling (fast · norm · slow)</h2>
 <p class="sub">Geomean ratio vs Native GHC across input-size tiers (log10; lower is better). Marker/segment opacity encodes N/M benchmark coverage. Use the view toggle for the per-program breakdown; the backend family filter pills above apply to both views.</p>
 <div role="group" aria-label="NoFib scaling view"><button type="button" data-nofib-view-btn="geomean" aria-pressed="true">Geomean Scaling (fast → norm → slow)</button> <button type="button" data-nofib-view-btn="programs" aria-pressed="false">Per-Program (fast / norm / slow)</button></div>
@@ -632,137 +633,7 @@ code { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 0
 </div>
 <div data-nofib-view="programs" style="display:none">
 <svg viewBox="0 0 980 360" role="img" aria-label="NoFib per-program ratio vs Native, fast norm slow">
-<line x1="56.0" y1="264.0" x2="968.0" y2="264.0" stroke="#e5e7eb" stroke-width="1"/>
-<text x="50.0" y="268.0" font-size="10.0" text-anchor="end" fill="#4b5563">0.5×</text>
-<line x1="56.0" y1="206.6" x2="968.0" y2="206.6" stroke="#9ca3af" stroke-width="1" stroke-dasharray="4,3"/>
-<text x="50.0" y="210.6" font-size="10.0" text-anchor="end" fill="#4b5563">1.00×</text>
-<line x1="56.0" y1="149.2" x2="968.0" y2="149.2" stroke="#e5e7eb" stroke-width="1"/>
-<text x="50.0" y="153.2" font-size="10.0" text-anchor="end" fill="#4b5563">2.00×</text>
-<line x1="56.0" y1="73.4" x2="968.0" y2="73.4" stroke="#e5e7eb" stroke-width="1"/>
-<text x="50.0" y="77.4" font-size="10.0" text-anchor="end" fill="#4b5563">5.00×</text>
-<line x1="56.0" y1="16.0" x2="968.0" y2="16.0" stroke="#e5e7eb" stroke-width="1"/>
-<text x="50.0" y="20.0" font-size="10.0" text-anchor="end" fill="#4b5563">10.0×</text>
-<text x="56.0" y="12.0" font-size="10.5" text-anchor="start" fill="#6b7280">Per-program ratio vs Native (log10; Native = 1.00× parity)</text>
-<g data-backend="jvm_temurin" data-family="jvm" data-backend-family="jvm"><title>JVM · Temurin 25 | tak | fast | ratio 2.91× vs native | 0.384 ms</title><rect x="62.1" y="118.3" width="8.7" height="145.7" fill="#0f766e"></rect></g>
-<g data-backend="jvm_graalvm" data-family="jvm" data-backend-family="jvm"><title>JVM · GraalVM 25 | tak | fast | ratio 4.7× vs native | 0.622 ms</title><rect x="72.6" y="78.4" width="8.7" height="185.6" fill="#7c3aed"></rect></g>
-<text x="71.7" y="278.0" font-size="8.5" text-anchor="middle" fill="#6b7280">f</text>
-<g data-backend="jvm_temurin" data-family="jvm" data-backend-family="jvm"><title>JVM · Temurin 25 | tak | norm | ratio 2.91× vs native | 15.2 ms</title><rect x="84.4" y="118.3" width="8.7" height="145.7" fill="#0f766e"></rect></g>
-<g data-backend="jvm_graalvm" data-family="jvm" data-backend-family="jvm"><title>JVM · GraalVM 25 | tak | norm | ratio 4.7× vs native | 24.6 ms</title><rect x="94.9" y="78.4" width="8.7" height="185.6" fill="#7c3aed"></rect></g>
-<text x="94.0" y="278.0" font-size="8.5" text-anchor="middle" fill="#6b7280">n</text>
-<g data-backend="jvm_temurin" data-family="jvm" data-backend-family="jvm"><title>JVM · Temurin 25 | tak | slow | ratio 2.91× vs native | 98.1 ms</title><rect x="106.7" y="118.3" width="8.7" height="145.7" fill="#0f766e"></rect></g>
-<g data-backend="jvm_graalvm" data-family="jvm" data-backend-family="jvm"><title>JVM · GraalVM 25 | tak | slow | ratio 4.7× vs native | 159 ms</title><rect x="117.2" y="78.4" width="8.7" height="185.6" fill="#7c3aed"></rect></g>
-<text x="116.3" y="278.0" font-size="8.5" text-anchor="middle" fill="#6b7280">s</text>
-<text x="94.0" y="294.0" font-size="10.0" text-anchor="end" fill="#4b5563" transform="rotate(-32 94.0 294.0)">tak</text>
-<g data-backend="jvm_temurin" data-family="jvm" data-backend-family="jvm"><title>JVM · Temurin 25 | fibheaps | fast | ratio 6.36× vs native | 0.00382 ms</title><rect x="138.1" y="53.4" width="8.7" height="210.6" fill="#0f766e"></rect></g>
-<g data-backend="jvm_graalvm" data-family="jvm" data-backend-family="jvm"><title>JVM · GraalVM 25 | fibheaps | fast | ratio 4.7× vs native | 0.00283 ms</title><rect x="148.6" y="78.4" width="8.7" height="185.6" fill="#7c3aed"></rect></g>
-<text x="147.7" y="278.0" font-size="8.5" text-anchor="middle" fill="#6b7280">f</text>
-<g data-backend="jvm_temurin" data-family="jvm" data-backend-family="jvm"><title>JVM · Temurin 25 | fibheaps | norm | ratio 6.36× vs native | 21 ms</title><rect x="160.4" y="53.4" width="8.7" height="210.6" fill="#0f766e"></rect></g>
-<g data-backend="jvm_graalvm" data-family="jvm" data-backend-family="jvm"><title>JVM · GraalVM 25 | fibheaps | norm | ratio 4.7× vs native | 15.5 ms</title><rect x="170.9" y="78.4" width="8.7" height="185.6" fill="#7c3aed"></rect></g>
-<text x="170.0" y="278.0" font-size="8.5" text-anchor="middle" fill="#6b7280">n</text>
-<g data-backend="jvm_temurin" data-family="jvm" data-backend-family="jvm"><title>JVM · Temurin 25 | fibheaps | slow | ratio 6.36× vs native | 1.94e+03 ms</title><rect x="182.7" y="53.4" width="8.7" height="210.6" fill="#0f766e"></rect></g>
-<g data-backend="jvm_graalvm" data-family="jvm" data-backend-family="jvm"><title>JVM · GraalVM 25 | fibheaps | slow | ratio 4.7× vs native | 1.44e+03 ms</title><rect x="193.2" y="78.4" width="8.7" height="185.6" fill="#7c3aed"></rect></g>
-<text x="192.3" y="278.0" font-size="8.5" text-anchor="middle" fill="#6b7280">s</text>
-<text x="170.0" y="294.0" font-size="10.0" text-anchor="end" fill="#4b5563" transform="rotate(-32 170.0 294.0)">fibheaps</text>
-<g data-backend="jvm_temurin" data-family="jvm" data-backend-family="jvm"><title>JVM · Temurin 25 | queens | fast | ratio 4.06× vs native | 39.1 ms</title><rect x="214.1" y="90.6" width="8.7" height="173.4" fill="#0f766e"></rect></g>
-<g data-backend="jvm_graalvm" data-family="jvm" data-backend-family="jvm"><title>JVM · GraalVM 25 | queens | fast | ratio 4.7× vs native | 45.2 ms</title><rect x="224.6" y="78.4" width="8.7" height="185.6" fill="#7c3aed"></rect></g>
-<text x="223.7" y="278.0" font-size="8.5" text-anchor="middle" fill="#6b7280">f</text>
-<g data-backend="jvm_temurin" data-family="jvm" data-backend-family="jvm"><title>JVM · Temurin 25 | queens | norm | ratio 4.06× vs native | 205 ms</title><rect x="236.4" y="90.6" width="8.7" height="173.4" fill="#0f766e"></rect></g>
-<g data-backend="jvm_graalvm" data-family="jvm" data-backend-family="jvm"><title>JVM · GraalVM 25 | queens | norm | ratio 4.7× vs native | 238 ms</title><rect x="246.9" y="78.4" width="8.7" height="185.6" fill="#7c3aed"></rect></g>
-<text x="246.0" y="278.0" font-size="8.5" text-anchor="middle" fill="#6b7280">n</text>
-<g data-backend="jvm_temurin" data-family="jvm" data-backend-family="jvm"><title>JVM · Temurin 25 | queens | slow | ratio 4.06× vs native | 1.21e+03 ms</title><rect x="258.7" y="90.6" width="8.7" height="173.4" fill="#0f766e"></rect></g>
-<g data-backend="jvm_graalvm" data-family="jvm" data-backend-family="jvm"><title>JVM · GraalVM 25 | queens | slow | ratio 4.7× vs native | 1.41e+03 ms</title><rect x="269.2" y="78.4" width="8.7" height="185.6" fill="#7c3aed"></rect></g>
-<text x="268.3" y="278.0" font-size="8.5" text-anchor="middle" fill="#6b7280">s</text>
-<text x="246.0" y="294.0" font-size="10.0" text-anchor="end" fill="#4b5563" transform="rotate(-32 246.0 294.0)">queens</text>
-<g data-backend="jvm_temurin" data-family="jvm" data-backend-family="jvm"><title>JVM · Temurin 25 | primes | fast | ratio 6.47× vs native | 0.0628 ms</title><rect x="290.1" y="52.1" width="8.7" height="211.9" fill="#0f766e"></rect></g>
-<g data-backend="jvm_graalvm" data-family="jvm" data-backend-family="jvm"><title>JVM · GraalVM 25 | primes | fast | ratio 4.7× vs native | 0.0457 ms</title><rect x="300.6" y="78.4" width="8.7" height="185.6" fill="#7c3aed"></rect></g>
-<text x="299.7" y="278.0" font-size="8.5" text-anchor="middle" fill="#6b7280">f</text>
-<g data-backend="jvm_temurin" data-family="jvm" data-backend-family="jvm"><title>JVM · Temurin 25 | primes | norm | ratio 6.47× vs native | 1.14 ms</title><rect x="312.4" y="52.1" width="8.7" height="211.9" fill="#0f766e"></rect></g>
-<g data-backend="jvm_graalvm" data-family="jvm" data-backend-family="jvm"><title>JVM · GraalVM 25 | primes | norm | ratio 4.7× vs native | 0.83 ms</title><rect x="322.9" y="78.4" width="8.7" height="185.6" fill="#7c3aed"></rect></g>
-<text x="322.0" y="278.0" font-size="8.5" text-anchor="middle" fill="#6b7280">n</text>
-<g data-backend="jvm_temurin" data-family="jvm" data-backend-family="jvm"><title>JVM · Temurin 25 | primes | slow | ratio 6.47× vs native | 9.55 ms</title><rect x="334.7" y="52.1" width="8.7" height="211.9" fill="#0f766e"></rect></g>
-<g data-backend="jvm_graalvm" data-family="jvm" data-backend-family="jvm"><title>JVM · GraalVM 25 | primes | slow | ratio 4.7× vs native | 6.95 ms</title><rect x="345.2" y="78.4" width="8.7" height="185.6" fill="#7c3aed"></rect></g>
-<text x="344.3" y="278.0" font-size="8.5" text-anchor="middle" fill="#6b7280">s</text>
-<text x="322.0" y="294.0" font-size="10.0" text-anchor="end" fill="#4b5563" transform="rotate(-32 322.0 294.0)">primes</text>
-<g data-backend="jvm_temurin" data-family="jvm" data-backend-family="jvm"><title>JVM · Temurin 25 | wheel-sieve1 | fast | ratio 3.62× vs native | 0.275 ms</title><rect x="366.1" y="100.1" width="8.7" height="163.9" fill="#0f766e"></rect></g>
-<g data-backend="jvm_graalvm" data-family="jvm" data-backend-family="jvm"><title>JVM · GraalVM 25 | wheel-sieve1 | fast | ratio 4.7× vs native | 0.358 ms</title><rect x="376.6" y="78.4" width="8.7" height="185.6" fill="#7c3aed"></rect></g>
-<text x="375.7" y="278.0" font-size="8.5" text-anchor="middle" fill="#6b7280">f</text>
-<g data-backend="jvm_temurin" data-family="jvm" data-backend-family="jvm"><title>JVM · Temurin 25 | wheel-sieve1 | norm | ratio 3.62× vs native | 5.98 ms</title><rect x="388.4" y="100.1" width="8.7" height="163.9" fill="#0f766e"></rect></g>
-<g data-backend="jvm_graalvm" data-family="jvm" data-backend-family="jvm"><title>JVM · GraalVM 25 | wheel-sieve1 | norm | ratio 4.7× vs native | 7.77 ms</title><rect x="398.9" y="78.4" width="8.7" height="185.6" fill="#7c3aed"></rect></g>
-<text x="398.0" y="278.0" font-size="8.5" text-anchor="middle" fill="#6b7280">n</text>
-<g data-backend="jvm_temurin" data-family="jvm" data-backend-family="jvm"><title>JVM · Temurin 25 | wheel-sieve1 | slow | ratio 3.62× vs native | 122 ms</title><rect x="410.7" y="100.1" width="8.7" height="163.9" fill="#0f766e"></rect></g>
-<g data-backend="jvm_graalvm" data-family="jvm" data-backend-family="jvm"><title>JVM · GraalVM 25 | wheel-sieve1 | slow | ratio 4.7× vs native | 159 ms</title><rect x="421.2" y="78.4" width="8.7" height="185.6" fill="#7c3aed"></rect></g>
-<text x="420.3" y="278.0" font-size="8.5" text-anchor="middle" fill="#6b7280">s</text>
-<text x="398.0" y="294.0" font-size="10.0" text-anchor="end" fill="#4b5563" transform="rotate(-32 398.0 294.0)">wheel-sieve1</text>
-<g data-backend="jvm_temurin" data-family="jvm" data-backend-family="jvm"><title>JVM · Temurin 25 | bernoulli | fast | ratio 6.14× vs native | 0.000767 ms</title><rect x="442.1" y="56.4" width="8.7" height="207.6" fill="#0f766e"></rect></g>
-<g data-backend="jvm_graalvm" data-family="jvm" data-backend-family="jvm"><title>JVM · GraalVM 25 | bernoulli | fast | ratio 4.7× vs native | 0.000588 ms</title><rect x="452.6" y="78.4" width="8.7" height="185.6" fill="#7c3aed"></rect></g>
-<text x="451.7" y="278.0" font-size="8.5" text-anchor="middle" fill="#6b7280">f</text>
-<g data-backend="jvm_temurin" data-family="jvm" data-backend-family="jvm"><title>JVM · Temurin 25 | bernoulli | norm | ratio 6.14× vs native | 0.00117 ms</title><rect x="464.4" y="56.4" width="8.7" height="207.6" fill="#0f766e"></rect></g>
-<g data-backend="jvm_graalvm" data-family="jvm" data-backend-family="jvm"><title>JVM · GraalVM 25 | bernoulli | norm | ratio 4.7× vs native | 0.000894 ms</title><rect x="474.9" y="78.4" width="8.7" height="185.6" fill="#7c3aed"></rect></g>
-<text x="474.0" y="278.0" font-size="8.5" text-anchor="middle" fill="#6b7280">n</text>
-<g data-backend="jvm_temurin" data-family="jvm" data-backend-family="jvm"><title>JVM · Temurin 25 | bernoulli | slow | ratio 6.14× vs native | 0.00187 ms</title><rect x="486.7" y="56.4" width="8.7" height="207.6" fill="#0f766e"></rect></g>
-<g data-backend="jvm_graalvm" data-family="jvm" data-backend-family="jvm"><title>JVM · GraalVM 25 | bernoulli | slow | ratio 4.7× vs native | 0.00143 ms</title><rect x="497.2" y="78.4" width="8.7" height="185.6" fill="#7c3aed"></rect></g>
-<text x="496.3" y="278.0" font-size="8.5" text-anchor="middle" fill="#6b7280">s</text>
-<text x="474.0" y="294.0" font-size="10.0" text-anchor="end" fill="#4b5563" transform="rotate(-32 474.0 294.0)">bernoulli</text>
-<g data-backend="jvm_temurin" data-family="jvm" data-backend-family="jvm"><title>JVM · Temurin 25 | digits-of-e1 | fast | ratio 4.27× vs native | 0.527 ms</title><rect x="518.1" y="86.4" width="8.7" height="177.6" fill="#0f766e"></rect></g>
-<g data-backend="jvm_graalvm" data-family="jvm" data-backend-family="jvm"><title>JVM · GraalVM 25 | digits-of-e1 | fast | ratio 4.7× vs native | 0.581 ms</title><rect x="528.6" y="78.4" width="8.7" height="185.6" fill="#7c3aed"></rect></g>
-<text x="527.7" y="278.0" font-size="8.5" text-anchor="middle" fill="#6b7280">f</text>
-<g data-backend="jvm_temurin" data-family="jvm" data-backend-family="jvm"><title>JVM · Temurin 25 | digits-of-e1 | norm | ratio 4.27× vs native | 145 ms</title><rect x="540.4" y="86.4" width="8.7" height="177.6" fill="#0f766e"></rect></g>
-<g data-backend="jvm_graalvm" data-family="jvm" data-backend-family="jvm"><title>JVM · GraalVM 25 | digits-of-e1 | norm | ratio 4.7× vs native | 160 ms</title><rect x="550.9" y="78.4" width="8.7" height="185.6" fill="#7c3aed"></rect></g>
-<text x="550.0" y="278.0" font-size="8.5" text-anchor="middle" fill="#6b7280">n</text>
-<g data-backend="jvm_temurin" data-family="jvm" data-backend-family="jvm"><title>JVM · Temurin 25 | digits-of-e1 | slow | ratio 4.27× vs native | 4.13e+03 ms</title><rect x="562.7" y="86.4" width="8.7" height="177.6" fill="#0f766e"></rect></g>
-<g data-backend="jvm_graalvm" data-family="jvm" data-backend-family="jvm"><title>JVM · GraalVM 25 | digits-of-e1 | slow | ratio 4.7× vs native | 4.55e+03 ms</title><rect x="573.2" y="78.4" width="8.7" height="185.6" fill="#7c3aed"></rect></g>
-<text x="572.3" y="278.0" font-size="8.5" text-anchor="middle" fill="#6b7280">s</text>
-<text x="550.0" y="294.0" font-size="10.0" text-anchor="end" fill="#4b5563" transform="rotate(-32 550.0 294.0)">digits-of-e1</text>
-<g data-backend="jvm_temurin" data-family="jvm" data-backend-family="jvm"><title>JVM · Temurin 25 | integrate | fast | ratio 6.2× vs native | 0.0807 ms</title><rect x="594.1" y="55.6" width="8.7" height="208.4" fill="#0f766e"></rect></g>
-<g data-backend="jvm_graalvm" data-family="jvm" data-backend-family="jvm"><title>JVM · GraalVM 25 | integrate | fast | ratio 4.7× vs native | 0.0612 ms</title><rect x="604.6" y="78.4" width="8.7" height="185.6" fill="#7c3aed"></rect></g>
-<text x="603.7" y="278.0" font-size="8.5" text-anchor="middle" fill="#6b7280">f</text>
-<g data-backend="jvm_temurin" data-family="jvm" data-backend-family="jvm"><title>JVM · Temurin 25 | integrate | norm | ratio 6.2× vs native | 0.803 ms</title><rect x="616.4" y="55.6" width="8.7" height="208.4" fill="#0f766e"></rect></g>
-<g data-backend="jvm_graalvm" data-family="jvm" data-backend-family="jvm"><title>JVM · GraalVM 25 | integrate | norm | ratio 4.7× vs native | 0.609 ms</title><rect x="626.9" y="78.4" width="8.7" height="185.6" fill="#7c3aed"></rect></g>
-<text x="626.0" y="278.0" font-size="8.5" text-anchor="middle" fill="#6b7280">n</text>
-<g data-backend="jvm_temurin" data-family="jvm" data-backend-family="jvm"><title>JVM · Temurin 25 | integrate | slow | ratio 6.2× vs native | 7.77 ms</title><rect x="638.7" y="55.6" width="8.7" height="208.4" fill="#0f766e"></rect></g>
-<g data-backend="jvm_graalvm" data-family="jvm" data-backend-family="jvm"><title>JVM · GraalVM 25 | integrate | slow | ratio 4.7× vs native | 5.9 ms</title><rect x="649.2" y="78.4" width="8.7" height="185.6" fill="#7c3aed"></rect></g>
-<text x="648.3" y="278.0" font-size="8.5" text-anchor="middle" fill="#6b7280">s</text>
-<text x="626.0" y="294.0" font-size="10.0" text-anchor="end" fill="#4b5563" transform="rotate(-32 626.0 294.0)">integrate</text>
-<g data-backend="jvm_temurin" data-family="jvm" data-backend-family="jvm"><title>JVM · Temurin 25 | exp3_8 | fast | ratio 3.92× vs native | 0.000878 ms</title><rect x="670.1" y="93.6" width="8.7" height="170.4" fill="#0f766e"></rect></g>
-<g data-backend="jvm_graalvm" data-family="jvm" data-backend-family="jvm"><title>JVM · GraalVM 25 | exp3_8 | fast | ratio 4.7× vs native | 0.00105 ms</title><rect x="680.6" y="78.4" width="8.7" height="185.6" fill="#7c3aed"></rect></g>
-<text x="679.7" y="278.0" font-size="8.5" text-anchor="middle" fill="#6b7280">f</text>
-<g data-backend="jvm_temurin" data-family="jvm" data-backend-family="jvm"><title>JVM · Temurin 25 | exp3_8 | norm | ratio 3.92× vs native | 0.0787 ms</title><rect x="692.4" y="93.6" width="8.7" height="170.4" fill="#0f766e"></rect></g>
-<g data-backend="jvm_graalvm" data-family="jvm" data-backend-family="jvm"><title>JVM · GraalVM 25 | exp3_8 | norm | ratio 4.7× vs native | 0.0944 ms</title><rect x="702.9" y="78.4" width="8.7" height="185.6" fill="#7c3aed"></rect></g>
-<text x="702.0" y="278.0" font-size="8.5" text-anchor="middle" fill="#6b7280">n</text>
-<g data-backend="jvm_temurin" data-family="jvm" data-backend-family="jvm"><title>JVM · Temurin 25 | exp3_8 | slow | ratio 3.92× vs native | 3.52 ms</title><rect x="714.7" y="93.6" width="8.7" height="170.4" fill="#0f766e"></rect></g>
-<g data-backend="jvm_graalvm" data-family="jvm" data-backend-family="jvm"><title>JVM · GraalVM 25 | exp3_8 | slow | ratio 4.7× vs native | 4.23 ms</title><rect x="725.2" y="78.4" width="8.7" height="185.6" fill="#7c3aed"></rect></g>
-<text x="724.3" y="278.0" font-size="8.5" text-anchor="middle" fill="#6b7280">s</text>
-<text x="702.0" y="294.0" font-size="10.0" text-anchor="end" fill="#4b5563" transform="rotate(-32 702.0 294.0)">exp3_8</text>
-<g data-backend="jvm_temurin" data-family="jvm" data-backend-family="jvm"><title>JVM · Temurin 25 | gen_regexps | fast | ratio 3.49× vs native | 1.17 ms</title><rect x="746.1" y="103.0" width="8.7" height="161.0" fill="#0f766e"></rect></g>
-<g data-backend="jvm_graalvm" data-family="jvm" data-backend-family="jvm"><title>JVM · GraalVM 25 | gen_regexps | fast | ratio 4.7× vs native | 1.58 ms</title><rect x="756.6" y="78.4" width="8.7" height="185.6" fill="#7c3aed"></rect></g>
-<text x="755.7" y="278.0" font-size="8.5" text-anchor="middle" fill="#6b7280">f</text>
-<g data-backend="jvm_temurin" data-family="jvm" data-backend-family="jvm"><title>JVM · Temurin 25 | gen_regexps | norm | ratio 3.49× vs native | 19.2 ms</title><rect x="768.4" y="103.0" width="8.7" height="161.0" fill="#0f766e"></rect></g>
-<g data-backend="jvm_graalvm" data-family="jvm" data-backend-family="jvm"><title>JVM · GraalVM 25 | gen_regexps | norm | ratio 4.7× vs native | 25.9 ms</title><rect x="778.9" y="78.4" width="8.7" height="185.6" fill="#7c3aed"></rect></g>
-<text x="778.0" y="278.0" font-size="8.5" text-anchor="middle" fill="#6b7280">n</text>
-<g data-backend="jvm_temurin" data-family="jvm" data-backend-family="jvm"><title>JVM · Temurin 25 | gen_regexps | slow | ratio 3.49× vs native | 309 ms</title><rect x="790.7" y="103.0" width="8.7" height="161.0" fill="#0f766e"></rect></g>
-<g data-backend="jvm_graalvm" data-family="jvm" data-backend-family="jvm"><title>JVM · GraalVM 25 | gen_regexps | slow | ratio 4.7× vs native | 416 ms</title><rect x="801.2" y="78.4" width="8.7" height="185.6" fill="#7c3aed"></rect></g>
-<text x="800.3" y="278.0" font-size="8.5" text-anchor="middle" fill="#6b7280">s</text>
-<text x="778.0" y="294.0" font-size="10.0" text-anchor="end" fill="#4b5563" transform="rotate(-32 778.0 294.0)">gen_regexps</text>
-<g data-backend="jvm_temurin" data-family="jvm" data-backend-family="jvm"><title>JVM · Temurin 25 | paraffins | fast | ratio 6.93× vs native | 0.00431 ms</title><rect x="822.1" y="46.4" width="8.7" height="217.6" fill="#0f766e"></rect></g>
-<g data-backend="jvm_graalvm" data-family="jvm" data-backend-family="jvm"><title>JVM · GraalVM 25 | paraffins | fast | ratio 4.7× vs native | 0.00293 ms</title><rect x="832.6" y="78.4" width="8.7" height="185.6" fill="#7c3aed"></rect></g>
-<text x="831.7" y="278.0" font-size="8.5" text-anchor="middle" fill="#6b7280">f</text>
-<g data-backend="jvm_temurin" data-family="jvm" data-backend-family="jvm"><title>JVM · Temurin 25 | paraffins | norm | ratio 6.93× vs native | 0.0881 ms</title><rect x="844.4" y="46.4" width="8.7" height="217.6" fill="#0f766e"></rect></g>
-<g data-backend="jvm_graalvm" data-family="jvm" data-backend-family="jvm"><title>JVM · GraalVM 25 | paraffins | norm | ratio 4.7× vs native | 0.0598 ms</title><rect x="854.9" y="78.4" width="8.7" height="185.6" fill="#7c3aed"></rect></g>
-<text x="854.0" y="278.0" font-size="8.5" text-anchor="middle" fill="#6b7280">n</text>
-<g data-backend="jvm_temurin" data-family="jvm" data-backend-family="jvm"><title>JVM · Temurin 25 | paraffins | slow | ratio 6.93× vs native | 5.07 ms</title><rect x="866.7" y="46.4" width="8.7" height="217.6" fill="#0f766e"></rect></g>
-<g data-backend="jvm_graalvm" data-family="jvm" data-backend-family="jvm"><title>JVM · GraalVM 25 | paraffins | slow | ratio 4.7× vs native | 3.44 ms</title><rect x="877.2" y="78.4" width="8.7" height="185.6" fill="#7c3aed"></rect></g>
-<text x="876.3" y="278.0" font-size="8.5" text-anchor="middle" fill="#6b7280">s</text>
-<text x="854.0" y="294.0" font-size="10.0" text-anchor="end" fill="#4b5563" transform="rotate(-32 854.0 294.0)">paraffins</text>
-<g data-backend="jvm_temurin" data-family="jvm" data-backend-family="jvm"><title>JVM · Temurin 25 | spectral-norm | fast | ratio 4.33× vs native | 25.1 ms</title><rect x="898.1" y="85.3" width="8.7" height="178.7" fill="#0f766e"></rect></g>
-<g data-backend="jvm_graalvm" data-family="jvm" data-backend-family="jvm"><title>JVM · GraalVM 25 | spectral-norm | fast | ratio 4.7× vs native | 27.3 ms</title><rect x="908.6" y="78.4" width="8.7" height="185.6" fill="#7c3aed"></rect></g>
-<text x="907.7" y="278.0" font-size="8.5" text-anchor="middle" fill="#6b7280">f</text>
-<g data-backend="jvm_temurin" data-family="jvm" data-backend-family="jvm"><title>JVM · Temurin 25 | spectral-norm | norm | ratio 4.33× vs native | 705 ms</title><rect x="920.4" y="85.3" width="8.7" height="178.7" fill="#0f766e"></rect></g>
-<g data-backend="jvm_graalvm" data-family="jvm" data-backend-family="jvm"><title>JVM · GraalVM 25 | spectral-norm | norm | ratio 4.7× vs native | 766 ms</title><rect x="930.9" y="78.4" width="8.7" height="185.6" fill="#7c3aed"></rect></g>
-<text x="930.0" y="278.0" font-size="8.5" text-anchor="middle" fill="#6b7280">n</text>
-<g data-backend="jvm_temurin" data-family="jvm" data-backend-family="jvm"><title>JVM · Temurin 25 | spectral-norm | slow | ratio 4.33× vs native | 5.36e+03 ms</title><rect x="942.7" y="85.3" width="8.7" height="178.7" fill="#0f766e"></rect></g>
-<g data-backend="jvm_graalvm" data-family="jvm" data-backend-family="jvm"><title>JVM · GraalVM 25 | spectral-norm | slow | ratio 4.7× vs native | 5.83e+03 ms</title><rect x="953.2" y="78.4" width="8.7" height="185.6" fill="#7c3aed"></rect></g>
-<text x="952.3" y="278.0" font-size="8.5" text-anchor="middle" fill="#6b7280">s</text>
-<text x="930.0" y="294.0" font-size="10.0" text-anchor="end" fill="#4b5563" transform="rotate(-32 930.0 294.0)">spectral-norm</text>
+<text x="490.0" y="180.0" font-size="13.0" text-anchor="middle" fill="#6b7280">No data</text>
 </svg>
 <p class="sub">Grouped per-program ratio vs Native (Native = 1.00× parity line). Bars missing for a program/speed/backend mean no canonical data was ingested.</p>
 </div>

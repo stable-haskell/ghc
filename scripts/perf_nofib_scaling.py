@@ -29,9 +29,11 @@ No third-party or CDN dependencies: the metric toggle is self-contained
 vanilla JS flipping ``<g data-metric=...>`` visibility.
 
 The ``--build`` entry point (see :func:`build_nofib_scaling_dataset`)
-deterministically assembles ``docs/reports/nofib-scaling-multibackend.json``
+is RETIRED under INV-TEST-004 (Lane 100) and fails closed: it used to
+deterministically assemble ``docs/reports/nofib-scaling-multibackend.json``
 from ``NofibScalingRunner`` cells plus ``docs/reports/perf-history.json``
-(JVM Temurin/GraalVM) and the CLR / WasmGC / LLVM single-point summaries.
+(JVM Temurin/GraalVM) and the CLR / WasmGC / LLVM single-point summaries
+by multiplying native means with projected ratios.
 """
 
 from __future__ import annotations
@@ -1153,29 +1155,24 @@ def write_nofib_scaling_dataset(dataset: dict,
 
 
 def _build_main(argv: list[str]) -> int:
-    import argparse
-    parser = argparse.ArgumentParser(
-        description="Build docs/reports/nofib-scaling-multibackend.json")
-    parser.add_argument("--runner-cells", default=str(
-        ROOT / ".build" / "nofib-scaling" / "nofib-scaling-cells.json"))
-    parser.add_argument("--perf-history", default=str(
-        ROOT / "docs" / "reports" / "perf-history.json"))
-    parser.add_argument("--clr-summary", default=str(
-        ROOT / "docs" / "reports" / "clr-net10-nofib-summary.json"))
-    parser.add_argument("--wasmgc-summary", default=str(
-        ROOT / "docs" / "reports" / "wasmgc-wasmtime47-nofib-summary.json"))
-    parser.add_argument("--llvm-summary", default=str(
-        ROOT / "docs" / "reports" / "llvm-phaseb-nofib-summary.json"))
-    parser.add_argument("--output", default=str(DEFAULT_SCALING_JSON))
-    args = parser.parse_args(argv)
-    dataset = build_nofib_scaling_dataset(
-        args.runner_cells, args.perf_history, args.clr_summary,
-        args.wasmgc_summary, args.llvm_summary)
-    out = write_nofib_scaling_dataset(dataset, args.output)
-    print(f"wrote {out} "
-          f"({len(dataset['programs'])} programs, "
-          f"{sum(len(v) for v in dataset['measurements'].values())} cells)")
-    return 0
+    """Refuse ratio-projected scaling generation (INV-TEST-004).
+
+    Lane 100 retired the ``--build`` projection generator: assembling
+    ``nofib-scaling-multibackend.json`` by multiplying native means with
+    ``geomean-ratio-projection`` / ``single-point-ratio-projection``
+    ratios fabricates cross-backend numbers that rendered as measured
+    ``ms``. ``build_nofib_scaling_dataset`` is kept as a pure helper
+    for reference, but the CLI entry point fails closed — ingest real
+    directly measured canonical multi-speed runs instead.
+    """
+    import sys as _sys2
+    print("perf_nofib_scaling: REFUSED: ratio-projected scaling dataset "
+          "generation retired under INV-TEST-004 (Lane 100); "
+          "`--build` would fabricate cross-backend `ms` from "
+          "geomean/single-point ratios instead of directly measured "
+          "multi-speed runs with same-source `.hs` provenance",
+          file=_sys2.stderr)
+    return 2
 
 
 if __name__ == "__main__":

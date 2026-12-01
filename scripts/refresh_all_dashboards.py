@@ -133,7 +133,6 @@ DASHBOARD_DEPS: dict[str, dict[str, list[str]]] = {
     "perf": {
         "inputs": [
             "scripts/perf_dashboard.py",
-            "scripts/perf_nofib_scaling.py",
             "scripts/dashboard_chrome.py",
             "docs/reports/perf-history.json",
         ],
