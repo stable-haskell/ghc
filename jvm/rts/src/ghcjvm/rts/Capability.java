@@ -367,7 +367,17 @@ public final class Capability {
   public void drainInbox() {
     // W3-5b: clear first so a post that lands mid-drain re-raises the flag;
     // anything still queued afterwards re-raises it below.
-    inboxPending = false;
+    // Slot 7D: the clear is guarded by a volatile read. Most safe-point
+    // drains find the flag already false (the batch chains only on an empty
+    // inbox and the throttle drain fires on schedule), so the guard saves
+    // one MESI-exclusive volatile store per quiet drain. Verdict-identical:
+    // skipping a redundant clear of an already-false flag changes no
+    // post/drain interleaving (a post that lands around the drain still
+    // re-raises through the store in PendingInbox.raised or the re-raise
+    // below).
+    if (inboxPending) {
+      inboxPending = false;
+    }
     Scheduler s = scheduler;
     if (s == null) {
       return;

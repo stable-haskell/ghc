@@ -1882,7 +1882,14 @@ public final class Scheduler implements Waker {
         && fiber.waitToken == token
         && fiber.blockedOn instanceof MVar) {
       if (token instanceof WaitEdge edge) {
-        edge.tryAwake();
+        // Slot 7D: RtsLock-only MVAR wakes settle with one release store
+        // (this method holds RtsLock and the gate above proved a live MVar
+        // wait); every other shape keeps the exact CAS.
+        if (edge.kind == WaitEdge.Kind.MVAR) {
+          edge.awakeUnderLock();
+        } else {
+          edge.tryAwake();
+        }
       }
       Object blocker = fiber.blockedOn;
       fiber.blockedOn = null;
@@ -3566,7 +3573,17 @@ public final class Scheduler implements Waker {
     }
     // D-128: each dispatched step invalidates the retained set.
     lastCensusRetained = null;
-    return runFastDispatchBatch(c, f, self, root, stopOnRootDone, maxSteps);
+    // Slot 7D: pin the carrier errno cell once per batch (one stripe probe
+    // per batch instead of two per hop). Each hop publishes its fiber with
+    // one store inside runFastDispatchBatch; the previous binding is
+    // restored once here, on every exit path including Error rethrow.
+    Object errnoPin = DeviceErrno.pinCarrierCell();
+    Fiber errnoPrev = DeviceErrno.pinnedGetBound(errnoPin);
+    try {
+      return runFastDispatchBatch(c, f, self, root, stopOnRootDone, maxSteps, errnoPin);
+    } finally {
+      DeviceErrno.pinnedSetBound(errnoPin, errnoPrev);
+    }
   }
 
   /**
@@ -3575,9 +3592,16 @@ public final class Scheduler implements Waker {
    * Exception}, or {@code Error} — retains nothing (INV-HEAP-002). Kept
    * small enough to stay well under HotSpot's {@code FreqInlineSize}: the
    * chain-eligibility probe lives in {@link #tryChainNextLocked}.
+   *
+   * <p>Slot 7D: each hop dispatches through {@link Dispatcher#runChained}
+   * (no per-hop errno bracket: the caller pinned the carrier cell once per
+   * batch and restores the pre-batch binding once after). {@code errnoPin}
+   * is that pin: the hop publishes its fiber with one store before
+   * dispatching.
    */
   private int runFastDispatchBatch(
-      Capability c, Fiber f, Thread self, Fiber root, boolean stopOnRootDone, int maxSteps) {
+      Capability c, Fiber f, Thread self, Fiber root, boolean stopOnRootDone, int maxSteps,
+      Object errnoPin) {
     OwnerActivity act = c.fastDispatchAct;
     c.fastDispatchAct = null;
     int ran = 0;
@@ -3585,7 +3609,13 @@ public final class Scheduler implements Waker {
       f.next = f.next == null ? Stop.frame(0, 0) : f.next;
       final int st;
       try {
-        st = Dispatcher.run(f);
+        // Slot 7D: one store publishes the hop's fiber (the pin above paid
+        // the single stripe probe for the whole batch). Between hops the
+        // bound names the last-run fiber; no mid-batch reader observes it
+        // (the epilogue below touches only scheduler bookkeeping), and the
+        // caller restores errnoPrev on every batch exit.
+        DeviceErrno.pinnedSetBound(errnoPin, f);
+        st = Dispatcher.runChained(f, c);
       } catch (Exception e) {
         handleFastDispatchFault(c, f, act, e);
         return ran + 1;

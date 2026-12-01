@@ -1675,6 +1675,68 @@ public final class MVar implements Blocker {
     // (unmounted) fibers clear the handoff slots. Wave 29AE: one fused
     // slots-0/1 write (same post-state, one mount check).
     f.writeHandoffRefs01(null, null);
+    // Slot 7D: a completed put with no pending operation resumes the staged
+    // return point directly. The resume-frame gate below is a three-compare
+    // leaf (inlinable, no call): the common function-frame continuation
+    // skips the outlined tail with zero call overhead, while a staged
+    // MVarPutResume still takes the exact fail-closed path inside.
+    if (isMVarResumeNext(f.next)) {
+      maybeDirectResume(f);
+    }
+  }
+
+  /**
+   * Slot 7D leaf gate for {@link #maybeDirectResume}: true only while the
+   * parked {@link MVarPutResume} frame is still installed. Kept tiny so it
+   * inlines into the handoff call sites; the topInfo/tail work stays
+   * outlined in {@link #maybeDirectResume} (which re-checks everything and
+   * stays fail-closed on its own).
+   */
+  private static boolean isMVarResumeNext(Info next) {
+    return next == MVarPutResume.frame()
+        || next == MVarPutResume.takeFrame()
+        || next == MVarPutResume.readFrame();
+  }
+
+  /**
+   * Slot 7D: completed-handoff direct resume. When the handoff left no
+   * pending operation ({@code r[1] == null} through the handoff lane, which
+   * {@link #postHandOff} and {@link #consumePut} both just published) the
+   * parked {@link MVarPutResume} frame would return {@link Abi#RETURN}
+   * immediately, so when it is still installed as {@code fiber.next} and
+   * the stack top is the resumable {@link Abi#RETURN_POINT} the park
+   * staged for ({@link Info#mvarTakeResumable}), resume there directly and
+   * skip one Dispatcher cycle per hand-off. Fail-closed on every other
+   * shape: a pending MVar still retries through MVarPutResume (async
+   * cancel-and-retry during park is untouched), a non-resume {@code next}
+   * is never clobbered, and a non-resumable top (e.g. a test {@code Stop})
+   * keeps the exact MVarPutResume cycle — so corrupt pendings still fault
+   * in MVarPutResume and every waiter order, trace line, and bank write is
+   * unchanged.
+   */
+  private static void maybeDirectResume(Fiber fiber) {
+    if (fiber.readHandoffRef(1) != null) {
+      return;
+    }
+    Info next = fiber.next;
+    if (next != MVarPutResume.frame()
+        && next != MVarPutResume.takeFrame()
+        && next != MVarPutResume.readFrame()) {
+      return;
+    }
+    Info top;
+    try {
+      top = fiber.topInfo();
+    } catch (RuntimeException _) {
+      return;
+    }
+    if (top == null
+        || top.code == null
+        || top.kind != Abi.RETURN_POINT
+        || !top.mvarTakeResumable) {
+      return;
+    }
+    fiber.next = top;
   }
 
   /** Remove {@code f} from every waiter queue. Returns whether it was waiting. */
@@ -1808,6 +1870,13 @@ public final class MVar implements Blocker {
     // fibers) take the array lane, exactly as before. Wave 29AE: one fused
     // slots-0/1 write (same post-state, one mount check, still zero-alloc).
     fiber.writeHandoffRefs01(v, null);
+    // Slot 7D: a completed handoff resumes the staged return point directly
+    // (leaf gate inlines; the outlined tail stays fail-closed: any pending
+    // operation, any non-resume frame, or any non-resumable top keeps
+    // MVarPutResume).
+    if (isMVarResumeNext(fiber.next)) {
+      maybeDirectResume(fiber);
+    }
     postWake(w);
   }
 

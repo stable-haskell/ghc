@@ -36,7 +36,7 @@ public final class Dispatcher {
     Fiber prev = DeviceErrno.bindFiber(f);
     try {
       Capability cap = mountForRun(f);
-      return runInner(f, cap);
+      return runInner(f, cap, 0, false);
     } finally {
       // W14-2: detach from capability scratch, saving the live prefix into
       // the parked slots. Already-unmounted fibers (the BLOCK path: park
@@ -105,6 +105,50 @@ public final class Dispatcher {
   }
 
   /**
+   * Chained-batch dispatch entry (Slot 7 slice D): one hop of {@link
+   * Scheduler#runFastDispatchBatch} without the per-hop {@link
+   * DeviceErrno} bind/unbind. The batch pins the carrier errno cell once
+   * ({@link DeviceErrno#pinCarrierCell}) and publishes each hop's fiber
+   * with one store ({@link DeviceErrno#pinnedSetBound}) before the call,
+   * restoring the previous binding once after the batch; per-hop
+   * correctness is identical to {@link #run} (the bound fiber is the
+   * running fiber during every block). Mounting, the dispatch itself, and
+   * {@link Fiber#saveAndUnmount} on exit match {@link #run} exactly; only
+   * the errno bracket and the loop entry/fast-return below differ.
+   *
+   * @param cap the capability the batch dequeued {@code f} from (its
+   *     scheduler scratch). When it names the fiber's own capability the
+   *     fiber mounts directly without the scheduler walk; any other shape
+   *     (including standalone fibers) falls back to {@link #mountForRun},
+   *     exactly like {@link #run}.
+   */
+  public static int runChained(Fiber f, Capability cap) {
+    RtsSwitchPoints.noteFiberDispatched(f);
+    Capability mount;
+    if (!f.scheduled) {
+      mount = null;
+    } else if (cap != null
+        && f.scheduler != null
+        && f.capId >= 0
+        && f.capId < f.scheduler.caps.size()
+        && f.scheduler.caps.get(f.capId) == cap) {
+      f.mount(cap);
+      mount = cap;
+    } else {
+      mount = mountForRun(f);
+    }
+    try {
+      // A clean fiber (empty poll word: no inbox, async, limit, skip,
+      // queued, or debug leg pending) skips the loop-top throttle drain:
+      // the batch chained only with an empty inbox and re-verifies per hop,
+      // and the in-loop inboxPending legs still catch a mid-hop post.
+      return runInner(f, mount, f.pollFlags == 0 ? 1 : 0, true);
+    } finally {
+      f.saveAndUnmount();
+    }
+  }
+
+  /**
    * The dispatch loop; {@link #run} binds the fiber around it.
    *
    * @param cap the capability scratch from {@link #mountForRun} (null for
@@ -113,8 +157,15 @@ public final class Dispatcher {
    *     unmount, and the BLOCK arm below remounts before continuing after a
    *     delivery. Every other arm (CONTINUE/YIELD/ENTER/RETURN/RAISE/DONE/
    *     FAULT/EXIT_REQUEST) never unmounts, so no other arm needs a remount.
+   * @param tickInit the loop throttle counter entry value ({@code 0} from
+   *     {@link #run}; {@code 1} from {@link #runChained} when the fiber is
+   *     clean, so the first CONTINUE iteration skips the throttle drain and
+   *     relies on the inboxPending leg, exactly as every later tick does).
+   * @param chained true from {@link #runChained}: enables the BLOCK-arm
+   *     fast return below. False from {@link #run}: the arm is
+   *     verdict-identical to the pre-slice shape.
    */
-  private static int runInner(Fiber f, Capability cap) {
+  private static int runInner(Fiber f, Capability cap, int tickInit, boolean chained) {
     // W12-4: nursery buffering is active while the fiber is owned and
     // executing in this loop; charges buffer until a safe-point flush.
     AllocationCounterOps.enterNurseryBuffering(f);
@@ -131,7 +182,7 @@ public final class Dispatcher {
     // W1.6 DO-2: raise gate at Dispatcher.run entry — committed raise before
     // any CONTINUE body / new delivery decision.
     int status = f.deliveringAsync ? Abi.RAISE : Abi.CONTINUE;
-    int tick = 0;
+    int tick = tickInit;
     while (true) {
       switch (status) {
         case Abi.CONTINUE -> {
@@ -406,6 +457,25 @@ public final class Dispatcher {
         case Abi.BLOCK -> {
           // Fiber parked. After Fiber.park, this arm must not mutate wait-state
           // fields on the parking carrier (WE-1). pollAsync may deliver async.
+          // Slot 7D chained fast return: the batch verified an empty inbox
+          // and no owed weak pass before chaining (and re-verifies per hop),
+          // so when the fiber is clean (empty poll word, still no inbox), no
+          // throwTo was ever queued process-wide, and the debug gate is
+          // disarmed, the drain + poll below are provably no-ops: the drain
+          // polls an empty queue, and the poll observes no delivering, limit,
+          // skip, queued, or debug leg and an empty async harness (the park
+          // already flushed nursery charges, so the locked poll's flush is a
+          // no-op too). The RC-2 checking shape is preserved: a checking
+          // fault still falls through to the exact arm below. The only
+          // DapRuntimeGate gate is isArmedFast (no isArmed exists).
+          if (chained
+              && f.pollFlags == 0
+              && !inboxPending(f)
+              && RtsSwitchPoints.isNoAsyncThrow()
+              && !DapRuntimeGate.isArmedFast()
+              && (!f.checking || f.waitToken == null || hasResumeNext(f.next))) {
+            return Abi.BLOCK;
+          }
           drainAtSafePoint(f);
           if (f.checking && f.waitToken != null && !hasResumeNext(f.next)) {
             return f.fault("BLOCK after park without ResumePoint in f.next (RC-2)");

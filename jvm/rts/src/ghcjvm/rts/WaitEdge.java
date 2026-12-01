@@ -103,6 +103,20 @@ public final class WaitEdge {
     return STATE.compareAndSet(this, State.BLOCKED, State.AWAKE);
   }
 
+  /**
+   * Slot 7D: RtsLock-only settle {@code BLOCKED -> AWAKE} for {@link
+   * Kind#MVAR} wakes (see {@link Scheduler#postHandoffWakeLocked}). The
+   * caller holds {@link RtsLock#LOCK} and the bypass gate proved a live
+   * MVar wait (a BLOCKED fiber, a matching token, an MVar blocker); every
+   * MVar edge settle already runs under that same lock, so the CAS retry
+   * loop in {@link #tryAwake} is pure overhead here — one release store
+   * publishes the identical post-state. Not for races: any wake that can
+   * lose to a concurrent cancel must keep {@link #tryAwake}.
+   */
+  void awakeUnderLock() {
+    STATE.setRelease(this, State.AWAKE);
+  }
+
   /** CAS BLOCKED → CANCELLED. Returns false if already settled. */
   public boolean tryCancel() {
     return STATE.compareAndSet(this, State.BLOCKED, State.CANCELLED);

@@ -2814,6 +2814,19 @@ public final class Fiber implements Stack {
    * on this capability never observes stale references (and the
    * capability scratch keeps no garbage alive).
    */
+  private Info unmountReceiver() {
+    Info n = next;
+    if (n == null) {
+      return null;
+    }
+    try {
+      Info recv = liveExtentReceiver(n);
+      return recv != null ? recv : n;
+    } catch (RuntimeException _) {
+      return null;
+    }
+  }
+
   void saveAndUnmount() {
     if (!scheduled) {
       return;
@@ -2828,21 +2841,9 @@ public final class Fiber implements Stack {
       r = UNMOUNTED_R;
       return;
     }
-    int liveWords = 0;
-    int liveRefs = 0;
-    try {
-      Info recv = next == null ? null : liveExtentReceiver(next);
-      if (recv == null) {
-        recv = next;
-      }
-      if (recv != null) {
-        liveWords = Math.max(0, Math.min(recv.wordArgs, REG_CAPACITY));
-        liveRefs = Math.max(0, Math.min(recv.refArgs, REG_CAPACITY));
-      }
-    } catch (RuntimeException _) {
-      liveWords = 0;
-      liveRefs = 0;
-    }
+    Info recv = unmountReceiver();
+    int liveWords = recv == null ? 0 : Math.max(0, Math.min(recv.wordArgs, REG_CAPACITY));
+    int liveRefs = recv == null ? 0 : Math.max(0, Math.min(recv.refArgs, REG_CAPACITY));
     int sw = Math.min(2, wLane.length);
     int sr = Math.min(2, rLane.length);
     // Mirror the first two lanes unconditionally: at/above-extent slots
@@ -2877,6 +2878,24 @@ public final class Fiber implements Stack {
     mountedCap = null;
     if (was != null && was.mountedFiber == this) {
       was.mountedFiber = null;
+    }
+    // Slot 7D: skip the unmounted scheduler walk when the fiber is clean
+    // (empty poll word plus no delivering, limit, skip, or debug-step leg
+    // and no queued async): the recompute could only add the inbox bit, and
+    // the word is only a hint — every safe point drains the queue
+    // structurally through drainInbox (which polls regardless of the word),
+    // the periodic 1024-tick drain backstop bounds a stale-false inbox bit
+    // exactly like any foreign post after unmount (INV-RTS-004), and the
+    // next mount refreshes from the mounted capability with no walk. Any
+    // set leg (or a stale word) still takes the exact refresh below.
+    if (pollFlags == 0
+        && !deliveringAsync
+        && !allocLimitEnabled
+        && !skipAsyncPoll
+        && !debugStepping
+        && deferredAsync == null
+        && (pending == null || pending.isEmpty())) {
+      return;
     }
     refreshPollFlags();
   }
