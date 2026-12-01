@@ -18,6 +18,7 @@ import gzip
 import hashlib
 import html
 import json
+import math
 import re
 import struct
 import subprocess
@@ -4443,23 +4444,129 @@ def _progress_tick_label(epoch):
                                    moment.hour, moment.minute)
 
 
+# Log-near-100% axis ticks (server-rendered default grid) and the
+# linear 0-100% fallback grid (hidden until the toggle selects it).
+_PROGRESS_LOG_TICKS = ((100.0, "100%"), (99.9, "99.9%"), (99.0, "99%"),
+                       (90.0, "90%"), (50.0, "50%"), (0.0, "0%"))
+_PROGRESS_LINEAR_TICKS = ((100.0, "100%"), (75.0, "75%"), (50.0, "50%"),
+                          (25.0, "25%"), (0.0, "0%"))
+
+
+def progress_pct(passed, applicable):
+    """Applicable-denominator pass rate, or ``None`` when undefined.
+
+    ``passed`` counts green ``PASS`` cells; ``applicable`` counts the
+    tests the way actually ran with a definitive verdict (``PASS`` +
+    ``FAIL`` + ``BLOCKED``).  Expectation-annotated ``EXPECTED_BROKEN``
+    / ``UNEXPECTED_PASS``, ``SKIPPED``, and unrecorded (``NOT_RUN``)
+    tests stay out of both ``N`` and ``M`` so partial ways (e.g. a
+    threaded way running ~1.8k of ~10.8k catalog tests) read near 100%
+    instead of near 0%.
+
+    Fail-closed: non-numeric, ``None``, boolean, negative, or
+    zero-denominator inputs yield ``None`` (callers skip the point)
+    instead of raising ``ZeroDivisionError``/``ValueError`` or
+    producing an undefined fraction.  Out-of-range results (``passed``
+    above ``applicable``) also yield ``None``.
+    """
+    if isinstance(passed, bool) or isinstance(applicable, bool):
+        return None
+    if not isinstance(passed, (int, float)) or not isinstance(
+            applicable, (int, float)):
+        return None
+    if not applicable > 0:
+        return None
+    if not passed >= 0:
+        return None
+    try:
+        pct = 100.0 * passed / applicable
+    except (ZeroDivisionError, ValueError, OverflowError):
+        return None
+    if not 0.0 <= pct <= 100.0:
+        return None
+    return pct
+
+
+def progress_applicable_counts(catalog, run):
+    """``(passed, applicable)`` for one progress point.
+
+    ``passed`` is the coarse ``PASS`` count; ``applicable`` is
+    ``PASS`` + ``FAIL`` + ``BLOCKED`` over every catalog column via
+    :func:`facet_matrix` (way-excluded tests count as ``SKIPPED`` and
+    stay out of ``M``).  Expectation-annotated outcomes stay out too,
+    matching :func:`progress_pct`.
+    """
+    counts = _coarse_counts(catalog, run)
+    passed = counts["PASS"]
+    applicable = passed + counts["FAIL"] + counts["BLOCKED"]
+    return passed, applicable
+
+
+def progress_y_log100(pct):
+    """Fraction down the plot (``0.0`` top .. ``1.0`` bottom) on the
+    log-distance-to-100% axis, or ``None`` for invalid input.
+
+    With ``err = max(0.01, 100.0 - pct)`` (clamping ``100.0%`` to the
+    ``0.01%`` floor at the top and ``0.0%`` to the bottom), the axis is
+    linear in ``log10(err)`` over ``[-2, +2]``, so gridlines land at
+    ``100%`` / ``99.9%`` / ``99%`` / ``90%`` / ``50%`` / ``0%`` and
+    ``99.6%`` vs ``99.9%`` separate by ~15% of the chart height.
+    Invalid (``None``, non-numeric, boolean, or out-of-range) inputs
+    yield ``None`` instead of raising or producing undefined values.
+    """
+    if isinstance(pct, bool) or not isinstance(pct, (int, float)):
+        return None
+    if not 0.0 <= pct <= 100.0:
+        return None
+    err = 100.0 - pct
+    if err < 0.01:
+        err = 0.01
+    try:
+        frac = (math.log10(err) + 2.0) / 4.0
+    except (ValueError, OverflowError):
+        return None
+    if frac < 0.0:
+        return 0.0
+    if frac > 1.0:
+        return 1.0
+    return frac
+
+
+def progress_y_linear(pct):
+    """Fraction down the plot on the linear 0-100% axis, else ``None``.
+
+    Same fail-closed contract as :func:`progress_y_log100`.
+    """
+    if isinstance(pct, bool) or not isinstance(pct, (int, float)):
+        return None
+    if not 0.0 <= pct <= 100.0:
+        return None
+    return (100.0 - pct) / 100.0
+
+
 def conformance_progress_series(catalog, runs_data):
     """Per-``(target, way-group)`` chronological conformance series.
 
-    Every plotted point uses the exact same fixed catalog denominator
-    (``len(catalog["tests"])``) as :func:`conformance_cell_stat`, so
-    ``0.0 <= pct <= 100.0`` is clamped by construction and chart dots
-    can never disagree with the left-hand matrix.  Runs are ordered
-    chronologically by ``timestamp_utc`` (``timestamp`` accepted too);
-    runs without a parseable timestamp keep ingestion order after the
-    timestamped ones.  Zero-executed runs (no PASS/FAIL/UNEXPECTED_PASS
-    /BLOCKED outcomes, or an empty catalog) contribute no point, so
-    degenerate stores yield an empty payload instead of ``NaN``.
+    Every plotted point uses the applicable denominator for the way it
+    ran (``PASS`` / ``PASS`` + ``FAIL`` + ``BLOCKED`` via
+    :func:`progress_applicable_counts`), so partial ways label their
+    real ``N / M`` (e.g. ``1,815 / 1,826`` for a threaded way) instead
+    of implying all ``len(catalog["tests"])`` catalog tests ran.  The
+    left-hand matrix (:func:`conformance_cell_stat`) intentionally keeps
+    the fixed catalog denominator, so chart dots and matrix cells
+    answer different questions: per-way progress vs apples-to-apples
+    stock parity.  Runs are ordered chronologically by
+    ``timestamp_utc`` (``timestamp`` accepted too); runs without a
+    parseable timestamp keep ingestion order after the timestamped
+    ones.  Degenerate runs (no definitive ``PASS``/``FAIL``/``BLOCKED``
+    verdict, so ``applicable == 0``) contribute no point, so degenerate
+    stores yield an empty payload instead of an undefined fraction.
 
     Returns a dict with ``series`` (ordered ``(target, group)`` entries
-    carrying ``color``, ``dash``, ``points`` and the latest pct),
-    ``ticks`` (``(x, label)`` axis ticks), ``mode`` (``"time"`` or
-    ``"runs"``), ``catalog_total`` and ``span_s``.
+    carrying ``color``, ``dash``, ``points`` and the latest pct plus
+    its ``N``/``M``), ``ticks`` (``(x, label)`` axis ticks),
+    ``mode`` (``"time"`` or ``"runs"``), ``catalog_total`` and
+    ``span_s``.
     """
     catalog_total = len(catalog.get("tests", []))
     indexed = list(enumerate(runs_data.get("runs", [])))
@@ -4477,17 +4584,10 @@ def conformance_progress_series(catalog, runs_data):
     for rank, run in enumerate(ordered):
         target = run.get("target", "")
         group = way_group_key(run.get("way"))
-        counts = _coarse_counts(catalog, run)
-        passed = counts["PASS"]
-        executed = (counts["PASS"] + counts["UNEXPECTED_PASS"]
-                    + counts["FAIL"] + counts["BLOCKED"])
-        if not executed or not catalog_total:
+        passed, applicable = progress_applicable_counts(catalog, run)
+        pct = progress_pct(passed, applicable)
+        if pct is None:
             continue
-        pct = 100.0 * passed / catalog_total
-        if pct < 0.0:
-            pct = 0.0
-        if pct > 100.0:
-            pct = 100.0
         ts_text = str(
             run.get("timestamp_utc", run.get("timestamp", "")) or "")
         raw.append({
@@ -4496,7 +4596,7 @@ def conformance_progress_series(catalog, runs_data):
             "commit": str(run.get("commit", "") or ""),
             "timestamp": ts_text,
             "epoch": _progress_parse_ts(ts_text),
-            "passed": passed, "pct": pct,
+            "passed": passed, "applicable": applicable, "pct": pct,
         })
     epochs = [p["epoch"] for p in raw if p["epoch"] is not None]
     if len(set(epochs)) >= 2 and (max(epochs) - min(epochs)) > 0:
@@ -4555,13 +4655,46 @@ def conformance_progress_series(catalog, runs_data):
             "dash": _progress_way_dash(group),
             "points": pts, "latest_pct": latest["pct"],
             "latest_passed": latest["passed"],
+            "latest_applicable": latest["applicable"],
         })
     return {"series": series, "ticks": ticks, "mode": mode,
             "catalog_total": catalog_total, "span_s": span}
 
 
+def _progress_grid_group(ticks, y_of, scale, hidden, ml, mt, plot_w,
+                       plot_h):
+    """One Y-axis grid group (log or linear) for the progress chart."""
+    parts = ["<g class=\"pgrid\" data-scale=\"%s\"%s>"
+             % (scale, " style=\"display:none\"" if hidden else "")]
+    for pct, lab in ticks:
+        frac = y_of(pct)
+        if frac is None:
+            continue
+        y = mt + plot_h * frac
+        parts.append(
+            "<line x1=\"%d\" y1=\"%.1f\" x2=\"%d\" y2=\"%.1f\" "
+            "style=\"stroke:var(--border-hairline)\" "
+            "stroke-width=\"1\"/>" % (ml, y, ml + plot_w, y))
+        parts.append(
+            "<text x=\"%d\" y=\"%.1f\" font-size=\"9\" "
+            "style=\"fill:var(--text-muted)\" text-anchor=\"end\" "
+            "dominant-baseline=\"middle\">%s</text>" % (ml - 4, y, lab))
+    parts.append("</g>")
+    return "".join(parts)
+
+
 def _progress_svg(payload):
-    """Render the progress payload as an inline SVG dot-line chart."""
+    """Render the progress payload as an inline SVG dot-line chart.
+
+    The default Y scale is log-distance-to-100% (see
+    :func:`progress_y_log100`): gridlines at ``100%`` / ``99.9%`` /
+    ``99%`` / ``90%`` / ``50%`` / ``0%``.  A hidden linear 0-100%
+    grid plus per-dot ``data-pct`` attributes let the ``[data-pscale]``
+    toggle (``Log near 100%`` / ``Linear 0-100%``) re-seat every dot,
+    polyline, and grid client-side with zero network and zero
+    ``file://`` restrictions.  Every tooltip and legend entry carries
+    the real ``N / M`` applicable counts beside the ``%``.
+    """
     w, hgt = _PROGRESS_VB_W, _PROGRESS_VB_H
     ml, mr, mt, mb = (_PROGRESS_ML, _PROGRESS_MR,
                       _PROGRESS_MT, _PROGRESS_MB)
@@ -4569,20 +4702,14 @@ def _progress_svg(payload):
     plot_h = hgt - mt - mb
     head = ("<svg id=\"progressChart\" class=\"chart\" width=\"100%%\" "
             "height=\"%d\" viewBox=\"0 0 %d %d\" role=\"img\" "
+            "data-ml=\"%d\" data-mt=\"%d\" data-pw=\"%d\" data-ph=\"%d\" "
             "aria-label=\"Conformance percentage over time by target and "
-            "way\">" % (hgt, w, hgt))
-    grid = ""
-    for frac, lab in ((1.0, "100%"), (0.75, "75%"), (0.5, "50%"),
-                      (0.25, "25%"), (0.0, "0%")):
-        y = mt + plot_h * (1.0 - frac)
-        grid += ("<line x1=\"%d\" y1=\"%.1f\" x2=\"%d\" y2=\"%.1f\" "
-                 "style=\"stroke:var(--border-hairline)\" "
-                 "stroke-width=\"1\"/>"
-                 % (ml, y, ml + plot_w, y))
-        grid += ("<text x=\"%d\" y=\"%.1f\" font-size=\"9\" "
-                 "style=\"fill:var(--text-muted)\" text-anchor=\"end\" "
-                 "dominant-baseline=\"middle\">%s</text>"
-                 % (ml - 4, y, lab))
+            "way\">" % (hgt, w, hgt, ml, mt, plot_w, plot_h))
+    grid = (_progress_grid_group(_PROGRESS_LOG_TICKS, progress_y_log100,
+                                 "log", False, ml, mt, plot_w, plot_h)
+            + _progress_grid_group(_PROGRESS_LINEAR_TICKS,
+                                   progress_y_linear, "linear", True,
+                                   ml, mt, plot_w, plot_h))
     ticks = ""
     for frac, label in payload["ticks"]:
         x = ml + plot_w * frac
@@ -4605,20 +4732,24 @@ def _progress_svg(payload):
         pts = entry["points"]
         color = entry["color"]
         body += "<g data-series=\"%d\">" % si
-        if len(pts) >= 2:
-            coords = " ".join(
-                "%.1f,%.1f" % (ml + plot_w * p["frac"],
-                               mt + plot_h * (1.0 - p["pct"] / 100.0))
-                for p in pts)
+        placed = []
+        for p in pts:
+            yfrac = progress_y_log100(p["pct"])
+            if yfrac is None:
+                continue
+            placed.append((p, ml + plot_w * p["frac"],
+                           mt + plot_h * yfrac))
+        if len(placed) >= 2:
+            coords = " ".join("%.1f,%.1f" % (cx, cy)
+                              for _p, cx, cy in placed)
+            pcts = ",".join("%.4f" % p["pct"] for p, _cx, _cy in placed)
             dash = (" stroke-dasharray=\"%s\"" % entry["dash"]
                     if entry["dash"] else "")
-            body += ("<polyline points=\"%s\" fill=\"none\" "
-                     "stroke=\"%s\" stroke-width=\"2\"%s "
+            body += ("<polyline points=\"%s\" data-pcts=\"%s\" "
+                     "fill=\"none\" stroke=\"%s\" stroke-width=\"2\"%s "
                      "stroke-linecap=\"round\" stroke-linejoin=\"round\"/>"
-                     % (coords, color, dash))
-        for p in pts:
-            cx = ml + plot_w * p["frac"]
-            cy = mt + plot_h * (1.0 - p["pct"] / 100.0)
+                     % (coords, pcts, color, dash))
+        for p, cx, cy in placed:
             commit = p["commit"][:12] if p["commit"] else "?"
             stamp = p["timestamp"] or "untimestamped"
             tip = ("%s \u00b7 %s \u00b7 %s \u00b7 %s \u00b7 %s / %s "
@@ -4626,11 +4757,12 @@ def _progress_svg(payload):
                    % (p["target"], way_group_title(p["group"]),
                       commit, stamp,
                       "{:,}".format(p["passed"]),
-                      "{:,}".format(payload["catalog_total"]), p["pct"]))
+                      "{:,}".format(p["applicable"]), p["pct"]))
             body += ("<circle cx=\"%.1f\" cy=\"%.1f\" r=\"4\" "
+                     "data-pct=\"%.4f\" "
                      "fill=\"%s\" stroke=\"#0f172a\" stroke-width=\"1\">"
                      "<title>%s</title></circle>"
-                     % (cx, cy, color, html.escape(tip)))
+                     % (cx, cy, p["pct"], color, html.escape(tip)))
         body += "</g>"
     return head + grid + ticks + body + "</svg>"
 
@@ -4655,6 +4787,54 @@ _PROGRESS_JS = (
     "btn.setAttribute(\"aria-pressed\",\"false\");}\n"
     "});\n"
     "});\n"
+    "var svg=card.querySelector(\"#progressChart\");\n"
+    "function progFrac(pct,mode){\n"
+    "var v=parseFloat(pct);\n"
+    "if(!(v>=0&&v<=100)){return -1;}\n"
+    "if(mode===\"linear\"){return 1-v/100;}\n"
+    "var err=100-v;if(err<0.01){err=0.01;}\n"
+    "var f=(Math.log(err)/Math.log(10)+2)/4;\n"
+    "if(f<0){f=0;}if(f>1){f=1;}return f;}\n"
+    "function progApply(mode){\n"
+    "if(!svg){return;}\n"
+    "var ml=parseFloat(svg.getAttribute(\"data-ml\"));\n"
+    "var mt=parseFloat(svg.getAttribute(\"data-mt\"));\n"
+    "var pw=parseFloat(svg.getAttribute(\"data-pw\"));\n"
+    "var ph=parseFloat(svg.getAttribute(\"data-ph\"));\n"
+    "if(!(ml>=0&&mt>=0&&pw>0&&ph>0)){return;}\n"
+    "var dots=svg.querySelectorAll(\"circle[data-pct]\");\n"
+    "dots.forEach(function(c){\n"
+    "var f=progFrac(c.getAttribute(\"data-pct\"),mode);\n"
+    "if(f<0){return;}\n"
+    "c.setAttribute(\"cy\",(mt+ph*f).toFixed(1));});\n"
+    "var lines=svg.querySelectorAll(\"polyline[data-pcts]\");\n"
+    "lines.forEach(function(pl){\n"
+    "var pts=pl.getAttribute(\"points\");if(!pts){return;}\n"
+    "var ps=pl.getAttribute(\"data-pcts\");if(!ps){return;}\n"
+    "var list=ps.split(\",\");\n"
+    "var parts=pts.trim().split(/\\s+/);\n"
+    "var out=[];\n"
+    "for(var i=0;i<parts.length;i++){\n"
+    "var xy=parts[i].split(\",\");\n"
+    "if(xy.length!==2){continue;}\n"
+    "var one=(i<list.length)?list[i]:\"\";\n"
+    "var f2=progFrac(one,mode);\n"
+    "if(f2<0){continue;}\n"
+    "out.push(xy[0]+\",\"+(mt+ph*f2).toFixed(1));}\n"
+    "pl.setAttribute(\"points\",out.join(\" \"));});\n"
+    "var grids=svg.querySelectorAll(\".pgrid\");\n"
+    "grids.forEach(function(g){\n"
+    "g.style.display=(g.getAttribute(\"data-scale\")===mode)?\"\":\"none\";});}\n"
+    "var scaleBtns=card.querySelectorAll(\"[data-pscale]\");\n"
+    "scaleBtns.forEach(function(btn){\n"
+    "btn.addEventListener(\"click\",function(){\n"
+    "var mode=btn.getAttribute(\"data-pscale\");\n"
+    "scaleBtns.forEach(function(b){\n"
+    "var on=b===btn;\n"
+    "if(b.classList){b.classList.toggle(\"on\",on);}\n"
+    "b.setAttribute(\"aria-pressed\",on?\"true\":\"false\");});\n"
+    "progApply(mode);});\n"
+    "});\n"
     "})();\n"
 )
 
@@ -4663,19 +4843,30 @@ def conformance_progress_card_html(catalog, runs_data):
     """Right-hand progress-over-time card mirroring the matrix card.
 
     Stratifies every run by ``(target, way_group_key(way))`` with color
-    by target and line style by way; dots use the identical fixed
-    catalog denominator as the matrix cells.  Empty or fully
-    zero-executed stores render an honest muted empty state.
+    by target and line style by way; every dot uses the way's own
+    applicable denominator (``N / M``) and the log-distance-to-100% Y
+    axis by default, with a client-side ``Log near 100%`` /
+    ``Linear 0-100%`` toggle.  Empty or fully degenerate stores render
+    an honest muted empty state.
     """
     payload = conformance_progress_series(catalog, runs_data)
-    catalog_total = payload["catalog_total"]
     head = (
         "<section id=\"conformanceProgressCard\" class=\"card\">\n"
         "<h2>Progress Over Time \u2014 Target \u00d7 Way</h2>\n"
-        "<p class=\"hint\">Each dot is one run's catalog-denominator pass "
-        "rate (%s tests); lines connect runs of the same Target \u00d7 "
-        "Way. Click a legend entry to toggle its series.</p>\n"
-        % "{:,}".format(catalog_total))
+        "<p class=\"hint\">Each dot is one run's applicable-denominator "
+        "pass rate (PASS over the tests the way actually ran: "
+        "PASS + FAIL + BLOCKED); lines connect runs of the same "
+        "Target \u00d7 Way. Click a legend entry to toggle its series.</p>\n"
+        "<div class=\"prog-scale\" role=\"group\" "
+        "aria-label=\"Progress Y-axis scale\">"
+        "<button type=\"button\" class=\"segbtn on\" data-pscale=\"log\" "
+        "aria-pressed=\"true\" "
+        "title=\"Log distance to 100%: gridlines at 100, 99.9, 99, 90, "
+        "50, 0 percent\">Log near 100%</button> "
+        "<button type=\"button\" class=\"segbtn\" data-pscale=\"linear\" "
+        "aria-pressed=\"false\" "
+        "title=\"Linear 0 to 100 percent\">Linear 0\u2013100%</button>"
+        "</div>\n")
     if not payload["series"]:
         return (head + "<div class=\"prog-empty\">"
                 "No conformance runs recorded yet</div>\n</section>\n")
@@ -4687,22 +4878,27 @@ def conformance_progress_card_html(catalog, runs_data):
             style = "dotted"
         else:
             style = "solid"
+        nm = ("%s / %s" % ("{:,}".format(entry["latest_passed"]),
+                           "{:,}".format(entry["latest_applicable"])))
         legend += ("<button type=\"button\" class=\"prog-leg\" "
                    "data-series=\"%d\" aria-pressed=\"true\" "
-                   "title=\"%s \u00b7 %s: toggle series\">"
+                   "title=\"%s \u00b7 %s: %s (%.1f%%): toggle series\">"
                    "<span class=\"psw\" style=\"background:%s\"></span>"
                    "<span class=\"pstyle\" style=\"border-top:2px %s %s\">"
-                   "</span>%s \u00b7 %s <b>%.1f%%</b></button>"
+                   "</span>%s \u00b7 %s <b>%.1f%%</b> "
+                   "<span class=\"pnm\">%s</span></button>"
                    % (si,
                       html.escape(str(entry["target"])),
                       html.escape(way_group_title(entry["group"])),
+                      html.escape(nm), entry["latest_pct"],
                       entry["color"], style, entry["color"],
                       html.escape(str(entry["target"])),
                       html.escape(way_group_title(entry["group"])),
-                      entry["latest_pct"]))
-    # Note: the legend toggle lives in ``_PROGRESS_JS``, which the page
-    # appends to the single viewer ``<script>`` bundle (the hover-escape
-    # triad pins exactly four ``</script>`` closers per page).
+                      entry["latest_pct"], html.escape(nm)))
+    # Note: the legend and scale toggles live in ``_PROGRESS_JS``, which
+    # the page appends to the single viewer ``<script>`` bundle (the
+    # hover-escape triad pins exactly seven ``</script>`` closers per
+    # page, so no new script block may be added here).
     return (
         head + _progress_svg(payload)
         + "\n<div class=\"prog-legend\" role=\"group\" "
@@ -4928,7 +5124,7 @@ def _composition_series(catalog, runs_data, target, way, band="_all_"):
     stock-oracle baseline row leads when the facet is not stock itself.
     Missing outcomes mirror :func:`facet_matrix` (way-excluded tests
     count as SKIPPED, everything else as NOT_RUN).  Empty scopes yield
-    an empty series (never NaN fractions downstream).
+    an empty series (never undefined fractions downstream).
     """
     tests = catalog.get("tests", [])
     if band == "_all_":
@@ -5290,6 +5486,8 @@ def render_html(catalog, runs_data, title="Testsuite pixel matrix",
            "#conformanceProgressCard h2{font-size:15px;margin:0 0 4px}\n"
            "#conformanceProgressCard svg.chart{display:block;width:100%;"
            "height:auto;margin-top:8px}\n"
+           ".prog-scale{display:flex;gap:6px;align-items:center;"
+           "margin-top:8px}\n"
            ".prog-legend{display:flex;flex-wrap:wrap;gap:6px;margin-top:8px}\n"
            ".prog-leg{display:inline-flex;align-items:center;gap:6px;"
            "background:var(--bg-page);color:var(--text-primary);"
@@ -5299,6 +5497,8 @@ def render_html(catalog, runs_data, title="Testsuite pixel matrix",
            "border-radius:2px}\n"
            ".prog-leg .pstyle{display:inline-block;width:18px}\n"
            ".prog-leg b{font-variant-numeric:tabular-nums}\n"
+           ".prog-leg .pnm{color:var(--text-muted);"
+           "font-variant-numeric:tabular-nums}\n"
            ".prog-empty{color:var(--text-muted);font-size:12px;"
            "border:1px dashed var(--border-strong);border-radius:8px;"
            "padding:18px;text-align:center;margin-top:8px}\n"
