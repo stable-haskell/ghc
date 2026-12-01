@@ -1082,13 +1082,20 @@ def compiler_for_variant(variant: str) -> tuple[Path | None, str]:
 
 
 def find_store_cabal() -> Path | None:
+    """Resolve the pinned ``cabal-install`` binary (Nix store only).
+
+    Lane 107 (``INV-FFI-004``): only a realized
+    ``/nix/store/*-cabal-install-*/bin/cabal`` is accepted. A ``PATH``
+    ``cabal`` is never used: it is unpinned and could silently
+    substitute an unverified toolchain. Returns ``None`` (honest
+    ``BLOCKED`` at call sites) when no store binary exists.
+    """
     cands = sorted(
         p for p in glob.glob("/nix/store/*-cabal-install-*/bin/cabal")
         if Path(p).exists())
     if cands:
         return Path(cands[0])
-    found = shutil.which("cabal")
-    return Path(found) if found else None
+    return None
 
 
 # ---------------------------------------------------------------------------
