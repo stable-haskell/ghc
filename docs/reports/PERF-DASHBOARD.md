@@ -147,7 +147,7 @@ _NoFib geomean per input-size speed on the latest snapshot. `last: <val> (<wave>
 | Temurin | `norm` | 11.0x (112/118 · partial) | `2026-12-01-post-865aa0f49-w94z` (current) |
 | Temurin | `slow` | 8.56x (106/118 · partial) | last: 8.56x @ `wave-40` |
 | GraalVM | `fast` | 27.7x (113/118 · partial) | `2026-12-01-post-865aa0f49-w94z` (current) |
-| GraalVM | `norm` | 12.2x (110/118 · partial) | last: 12.2x @ `wave-44` |
+| GraalVM | `norm` | 13.8x (112/118 · partial) | `2026-12-01-post-865aa0f49-w94z` (current) |
 | GraalVM | `slow` | 9.85x (103/118 · partial) | last: 9.85x @ `wave-40` |
 
 
@@ -441,7 +441,7 @@ _Temurin and GraalVM NoFib geomeans stratified by input-size speed. `fast` is th
 | `fast` | Temurin | 113/118 | 24.0x (113/118 · partial) | 1.381 | 14.6x / 26.8x / 39.9x | 19.9x | 20.6x | 21.3x | 27.9x |
 | `fast` | GraalVM | 113/118 | 27.7x (113/118 · partial) | 1.443 | 14.7x / 31.8x / 46.8x | 21.4x | 22.6x | 22.7x | 34.1x |
 | `norm` | Temurin | 112/118 | 11.0x (112/118 · partial) | 1.041 | 4.06x / 12.8x / 19.5x | 6.26x | 10.6x | 8.61x | 13.3x |
-| `norm` | GraalVM | — | last: 12.2x @ `wave-44` (110/118 · partial) | — | — | — | — | — | — |
+| `norm` | GraalVM | 112/118 | 13.8x (112/118 · partial) | 1.140 | 4.80x / 16.4x / 26.2x | 7.41x | 13.2x | 9.67x | 17.4x |
 | `slow` | Temurin | — | last: 8.56x @ `wave-40` (106/118 · partial) | — | — | — | — | — | — |
 | `slow` | GraalVM | — | last: 9.85x @ `wave-40` (103/118 · partial) | — | — | — | — | — | — |
 
@@ -505,7 +505,7 @@ _Temurin and GraalVM NoFib geomeans stratified by input-size speed. `fast` is th
 | `2026-11-30-post-wave44-darwin4` | `8450ed3fe` | 18.9x | 9.85x | n/a | n/a | 12.2x | n/a |
 | `2026-11-30-post-w34z-darwin4` | `e314230a5` | n/a | n/a | n/a | n/a | n/a | n/a |
 | `2026-11-30-post-d7fc4af90-w94` | `d7fc4af90` | n/a | n/a | n/a | n/a | n/a | n/a |
-| `2026-12-01-post-865aa0f49-w94z` | `865aa0f49` | 24.0x | 11.0x | n/a | 27.7x | n/a | n/a |
+| `2026-12-01-post-865aa0f49-w94z` | `865aa0f49` | 24.0x | 11.0x | n/a | 27.7x | 13.8x | n/a |
 
 ### Asymptotic input-size scaling & superlinearity stratification (`fast` → `norm` → `slow`)
 
