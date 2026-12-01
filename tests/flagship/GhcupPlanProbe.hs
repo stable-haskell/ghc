@@ -3,7 +3,7 @@ module Main where
 
 import Data.Bits (complement, rotateR, shiftL, shiftR, xor, (.&.), (.|.))
 import Data.Char (isDigit, isSpace, ord)
-import Data.List (foldl', intercalate, maximumBy)
+import Data.List (intercalate, maximumBy)
 import Data.Ord (comparing)
 import Data.Word (Word8, Word32, Word64)
 
@@ -108,10 +108,15 @@ instance Ord SemVer where
   compare = cmpSemVer
 
 splitOn :: Char -> String -> [String]
+-- Note [Total splitting]: both equations produce a non-empty chunk list,
+-- so the tail match is total by construction; the empty case below is
+-- dead code written out for the linter.
 splitOn _ [] = [""]
 splitOn d (c:cs)
   | c == d = "" : splitOn d cs
-  | otherwise = let (h:t) = splitOn d cs in (c:h) : t
+  | otherwise = case splitOn d cs of
+      [] -> [[c]]
+      (h:t) -> (c:h) : t
 
 parseSemVer :: String -> Maybe SemVer
 parseSemVer s = case (splitOn '.' core, pre) of
@@ -152,7 +157,13 @@ trim = reverse . dropWhile isSpace . reverse . dropWhile isSpace
 parseYamlKv :: String -> Either String [(String, String)]
 parseYamlKv = mapM go . filter keep . lines
   where
-    keep l = let t = trim l in not (null t) && head t /= '#'
+    -- Note [Total comment filter]: total by construction -- a trimmed line
+    -- is either empty, a '#' comment, or a candidate entry. The previous
+    -- `head t` form was safe (guarded by `not (null t)`) but partial.
+    keep l = case trim l of
+      [] -> False
+      ('#':_) -> False
+      _ -> True
     go l = case break (== ':') (trim l) of
       (k, ':':v)
         | not (null (trim k)) -> Right (trim k, trim v)

@@ -1,7 +1,7 @@
 -- SPDX-License-Identifier: Apache-2.0
 module Main where
 
-import Data.Bits (shiftL, shiftR, (.&.), (.|.))
+import Data.Bits (shiftR, (.&.), (.|.))
 import Data.List (nub)
 import Data.Word (Word8)
 
@@ -93,9 +93,9 @@ decItem (b:rest)
   | b < 0x3c = decUint (b .&. 0x1f) rest >>= \(v, t) -> Right (CN (-1 - v), t)
   | b < 0x40 = Left "unsupported-major"
   | b == 0x9f = Left "indefinite-refused"
-  | b >= 0x80 && b < 0x98 = decSized (fromIntegral (b .&. 0x1f)) CArr rest
+  | b >= 0x80 && b < 0x98 = decSized (fromIntegral (b .&. 0x1f) :: Int) CArr rest
   | b == 0xbf = Left "indefinite-refused"
-  | b >= 0xa0 && b < 0xb8 = decMap (fromIntegral (b .&. 0x1f)) rest
+  | b >= 0xa0 && b < 0xb8 = decMap (fromIntegral (b .&. 0x1f) :: Int) rest
   | otherwise = Left "unsupported-major"
   where
     decSized n con xs = go n xs []

@@ -79,17 +79,26 @@ parseAtom s0 = do
   v <- parseVerSafe rest
   return (op, v)
 
+-- Note [Total splitting]: both equations produce a non-empty chunk list
+-- (`[]` maps to `[""]`, every cons case prepends), so matching the tail
+-- against `(h:t)` is total by construction. The spelling below makes the
+-- empty case explicit (dead code) instead of relying on the irrefutable
+-- pattern the linter rejects.
 splitOn :: Char -> String -> [String]
 splitOn _ [] = [""]
 splitOn d (c:cs)
   | c == d = "" : splitOn d cs
-  | otherwise = let (h:t) = splitOn d cs in (c:h) : t
+  | otherwise = case splitOn d cs of
+      [] -> [[c]]
+      (h:t) -> (c:h) : t
 
 splitOnStr :: String -> String -> [String]
 splitOnStr _ [] = [""]
 splitOnStr pat s@(c:cs)
   | pat `isPrefixOf` s = "" : splitOnStr pat (drop (length pat) s)
-  | otherwise = let (h:t) = splitOnStr pat cs in (c:h) : t
+  | otherwise = case splitOnStr pat cs of
+      [] -> [[c]]
+      (h:t) -> (c:h) : t
 
 trim :: String -> String
 trim = reverse . dropWhile isSpace . reverse . dropWhile isSpace
@@ -116,7 +125,12 @@ solveOne index (pkg, constrs) = case lookup pkg index of
                     , Just vv <- [parseVerSafe v]
                     , all (satisfiesAll vv) constrs] of
       [] -> Nothing
-      xs -> Just (pkg, snd (last xs))
+      -- Note [Total maximum]: the candidates are sorted ascending, so the
+      -- maximum is the final entry. `reverse` keeps this total; the empty
+      -- case is dead code (`xs` is non-empty here).
+      xs -> case reverse xs of
+        ((_, v):_) -> Just (pkg, v)
+        [] -> Nothing
 
 -- | Deterministic topological order (dependencies first). The alphabetically
 -- smallest ready package wins each step; a leftover set is reported as a

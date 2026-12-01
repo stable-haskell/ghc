@@ -3,7 +3,6 @@ module Main where
 
 import Data.Bits (shiftL, shiftR, xor, (.&.), (.|.))
 import Data.Char (ord)
-import Data.List (foldl')
 import Data.Word (Word8, Word32, Word64)
 
 -- ---------------------------------------------------------------------------
@@ -114,8 +113,13 @@ recvAll ck (s:ss) (f:fs) = case recvMsg ck s f of
 recvAll _ _ _ = Left "length-mismatch"
 
 flipByte :: [Word8] -> Int -> [Word8]
-flipByte xs i =
-  take i xs ++ [head (drop i xs) `xor` 0x01] ++ drop (i + 1) xs
+-- Note [Total byte flip]: total on all inputs. An in-range index flips one
+-- byte exactly as before; an out-of-range index returns the frame
+-- unchanged, which can only make the tamper self-check fail loudly
+-- (unmodified frame verifies cleanly, so `tamperOk` becomes False).
+flipByte xs i = case splitAt i xs of
+  (pre, b:post) | i >= 0 -> pre ++ ((b `xor` 0x01) : post)
+  _ -> xs
 
 main :: IO ()
 main = do
@@ -124,8 +128,16 @@ main = do
       frames = map (\(s, _, f, _) -> (s, f)) sent
       got = recvAll ck0 (map fst frames) (map snd frames)
       orderedOk = got == Right (fourth sent, messages)
-        where fourth xs = case last xs of (_, _, _, ck') -> ck'
-      tag0 = hexOf (drop (length (snd (head frames)) - 8) (snd (head frames)))
+        -- Note [Total fourth]: `sent` holds 8 entries by construction;
+        -- the empty case is dead code that can only fail the check below.
+        where fourth xs = case reverse xs of
+                ((_, _, _, ck'):_) -> ck'
+                [] -> 0
+      -- Note [Total tag display]: `frames` holds 8 entries by
+      -- construction; the empty case can only fail the count check below.
+      tag0 = case frames of
+        ((_, f0):_) -> hexOf (drop (length f0 - 8) f0)
+        [] -> ""
       -- tamper: flip one ciphertext byte of message 3 (index 2)
       (_, ckBefore3, f3, _) = sent !! 2
       tampered = recvMsg ckBefore3 3 (flipByte f3 9)

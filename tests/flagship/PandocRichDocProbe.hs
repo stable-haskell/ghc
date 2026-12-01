@@ -127,11 +127,16 @@ splitCells l =
         other -> other
   in map trim (splitOnChar '|' inner)
 
+-- Note [Total splitting]: both equations produce a non-empty chunk list,
+-- so the tail match is total by construction; the empty case below is
+-- dead code written out for the linter.
 splitOnChar :: Char -> String -> [String]
 splitOnChar _ [] = [""]
 splitOnChar d (c:cs)
   | c == d = "" : splitOnChar d cs
-  | otherwise = let (h:t) = splitOnChar d cs in (c:h) : t
+  | otherwise = case splitOnChar d cs of
+      [] -> [[c]]
+      (h:t) -> (c:h) : t
 
 isDelimCell :: String -> Bool
 isDelimCell c =
@@ -314,7 +319,7 @@ renderItemLatex (LItem t kids) =
 renderBlockLatex :: Block -> String
 renderBlockLatex (Para xs) = renderInlineLatex xs ++ "\n"
 renderBlockLatex (Heading 1 xs) = "\\section{" ++ renderInlineLatex xs ++ "}\n"
-renderBlockLatex (Heading n xs) =
+renderBlockLatex (Heading _ xs) =
   "\\subsection{" ++ renderInlineLatex xs ++ "}\n"
 renderBlockLatex (BulletList items) =
   "\\begin{itemize}\n" ++ unlines (map renderItemLatex items)
