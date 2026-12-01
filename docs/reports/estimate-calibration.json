@@ -2821,6 +2821,48 @@
       "started_at": "2026-11-29T17:49:15+09:00",
       "status": "completed",
       "track_id": "mstg-multibackend"
+    },
+    {
+      "actual_min": 5.62,
+      "completed_at": "2026-12-01T02:24:14+00:00",
+      "delta_min": -39.38,
+      "est_min": 45.0,
+      "est_source": "class-default",
+      "notes": "ingested from remote-queue job-0170 (d4-w94p-warm-t3delta-temurin-fb7034d79)",
+      "ratio": 0.1249,
+      "resource_class": "M",
+      "slice_id": "job-0170",
+      "started_at": "2026-12-01T02:18:37+00:00",
+      "status": "completed",
+      "track_id": "remote-queue"
+    },
+    {
+      "actual_min": 4.58,
+      "completed_at": "2026-12-01T02:25:00+00:00",
+      "delta_min": -40.42,
+      "est_min": 45.0,
+      "est_source": "class-default",
+      "notes": "ingested from remote-queue job-0176 (d5-w94z20-stm-exc-75x-stress-fb7034d79)",
+      "ratio": 0.1019,
+      "resource_class": "M",
+      "slice_id": "job-0176",
+      "started_at": "2026-12-01T02:20:25+00:00",
+      "status": "completed",
+      "track_id": "remote-queue"
+    },
+    {
+      "actual_min": 7.5,
+      "completed_at": "2026-12-01T02:36:00+00:00",
+      "delta_min": -37.5,
+      "est_min": 45.0,
+      "est_source": "class-default",
+      "notes": "ingested from remote-queue job-0183 (d4-w94q-warm-t1-graal-fb7034d79)",
+      "ratio": 0.1667,
+      "resource_class": "M",
+      "slice_id": "job-0183",
+      "started_at": "2026-12-01T02:28:30+00:00",
+      "status": "completed",
+      "track_id": "remote-queue"
     }
   ],
   "schema": "estimate-calibration.v1"

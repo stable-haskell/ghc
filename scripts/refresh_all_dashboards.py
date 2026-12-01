@@ -445,6 +445,20 @@ def main(argv: list[str] | None = None) -> int:
     if args.check_only:
         return _gate_and_summary(repo, args.strict_freshness)
 
+    # Pre-step: incrementally ingest newly completed remote-queue / lane
+    # calibration samples so ``estimate-calibration.json`` stays current
+    # and automatically dirties ``estimation`` + ``project`` (Gantt) when
+    # new samples land. Skipped in minimal temp-repo test fixtures where
+    # the helper script is absent.
+    ingest_script = repo / "scripts" / "ingest_calibration_samples.py"
+    if ingest_script.is_file():
+        code, tail = _run_step(repo, ["scripts/ingest_calibration_samples.py"])
+        if tail:
+            print(f"refresh: [calibration-ingest] {tail}")
+        if code != 0:
+            print(f"refresh: [calibration-ingest] warning: exit {code} "
+                  "(continuing with existing estimate-calibration.json)")
+
     steps_by_name = {name: step for name, step in STEPS}
     # Remote state is an uncacheable input: --probe-remotes forces rebuild.
     force_all = bool(args.force or args.probe_remotes)
