@@ -1,3 +1,4 @@
+{-# LANGUAGE CPP #-}
 -- SPDX-License-Identifier: Apache-2.0
 -- | Self-contained pure-Haskell JVM classfile writer for the
 -- 'FinishedMethod' carrier: the Goal 0030 Step 2 decision. Magic
@@ -37,7 +38,10 @@ module ClassFileWriter
 import qualified Data.ByteString as BS
 import Data.Bits (shiftR, (.&.))
 import Data.Char (ord)
-import Data.List (foldl', sortOn)
+import Data.List (sortOn)
+#if !MIN_VERSION_base(4,20,0)
+import Data.List (foldl')
+#endif
 import ModuleFastPathMethods
   ( admittedIndySites
   , applyBootstrapOwner

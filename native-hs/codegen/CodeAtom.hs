@@ -1,3 +1,4 @@
+{-# LANGUAGE CPP #-}
 -- SPDX-License-Identifier: Apache-2.0
 -- | CAS-addressable machine-code atoms and a pure-Haskell reachable-DAG linker.
 --
@@ -39,7 +40,10 @@ import qualified Data.ByteString as B
 import Data.Bits ((.&.), (.|.), shiftL, shiftR)
 import Data.Char (ord)
 import Data.Int (Int64)
-import Data.List (foldl', sortBy)
+import Data.List (sortBy)
+#if !MIN_VERSION_base(4,20,0)
+import Data.List (foldl')
+#endif
 import Data.Map.Strict (Map)
 import qualified Data.Map.Strict as Map
 import Data.Ord (comparing)

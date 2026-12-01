@@ -39,7 +39,10 @@ import qualified Data.ByteString as BS
 -- GHC 9.8 still needs the explicit import.
 import Data.List (partition, sortBy)
 #else
-import Data.List (foldl', partition, sortBy)
+import Data.List (partition, sortBy)
+#if !MIN_VERSION_base(4,20,0)
+import Data.List (foldl')
+#endif
 #endif
 import Data.Map.Strict (Map)
 import qualified Data.Map.Strict as Map

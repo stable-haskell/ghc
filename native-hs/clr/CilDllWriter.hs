@@ -83,7 +83,10 @@ import Data.Int (Int32, Int64)
 -- GHC 9.8 still needs the explicit import.
 import Data.List (sortBy)
 #else
-import Data.List (foldl', sortBy)
+import Data.List (sortBy)
+#if !MIN_VERSION_base(4,20,0)
+import Data.List (foldl')
+#endif
 #endif
 import qualified Data.Map.Strict as Map
 import Data.Ord (comparing)
