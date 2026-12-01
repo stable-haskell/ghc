@@ -50,6 +50,7 @@ import platform
 import re
 import shlex
 import shutil
+import signal
 import stat
 import subprocess
 import sys
@@ -1375,6 +1376,35 @@ def _redirect_rootdirs_into_staged(rootdir, ghc_src, src_top, staged):
     return out
 
 
+# Checkout siblings the staged testsuite copy needs beside it (see
+# :func:`stage_writable_top`).  The ``uniques`` linter test resolves
+# them tree-root-relatively (``../../compiler``, ``../../linters``);
+# a bare ``testsuite/`` copy leaves those dangling.
+STAGED_CHECKOUT_SIBLINGS = ("compiler", "linters")
+
+
+def _link_checkout_siblings_into_staged(ghc_src, dest_root):
+    """Symlink ``compiler/``/``linters/`` beside a staged top copy.
+
+    ``ghc_src`` is the ``--ghc-src`` checkout root, ``dest_root`` the
+    fresh staging root whose ``testsuite/`` child receives the
+    writable copy.  Each sibling present as a directory in
+    ``ghc_src`` becomes a read-only symlink in ``dest_root``
+    (pointing at the store original: never copied, never
+    chmod'ed).  Siblings absent from ``--ghc-src`` (a
+    testsuite-only checkout) are skipped silently; a pre-existing
+    ``dest_root`` entry is never overwritten.
+    """
+    for name in STAGED_CHECKOUT_SIBLINGS:
+        src = Path(ghc_src) / name
+        if not src.is_dir():
+            continue
+        link = Path(dest_root) / name
+        if os.path.lexists(str(link)):
+            continue
+        os.symlink(str(src), str(link), target_is_directory=True)
+
+
 def stage_writable_top(ghc_src, top):
     """Stage a writable temp copy of a read-only testsuite top (or None).
 
@@ -1385,16 +1415,24 @@ def stage_writable_top(ghc_src, top):
     preserved; owner-write restored since store modes are ``0555``)
     under a fresh ``mkdtemp`` dir and return its ``testsuite`` path;
     the caller points ``--top`` at it (and redirects relative outputs
-    there when the cwd is read-only too).  Returns ``None`` when the
-    effective top is already writable or missing (a missing tree fails
-    closed in the driver itself).  The staged dir persists — it may
-    hold redirected outputs — and :func:`main` prints its path.
+    there when the cwd is read-only too).  ``compiler/`` and
+    ``linters/`` from ``--ghc-src`` are symlinked (read-only, never
+    copied) beside the staged copy so tree-root-relative tests keep
+    working: the ``uniques`` linter test expects them at
+    ``../../compiler``/``../../linters`` and otherwise fails with
+    ``check-uniques: run from wrong directory?``.  Links are created
+    only when the source directory exists (a testsuite-only checkout
+    stages without them).  Returns ``None`` when the effective top is
+    already writable or missing (a missing tree fails closed in the
+    driver itself).  The staged dir persists — it may hold redirected
+    outputs — and :func:`main` prints its path.
     """
     src = Path(top) if top else Path(ghc_src) / "testsuite"
     if not src.is_dir() or os.access(str(src), os.W_OK):
         return None
     dest_root = Path(tempfile.mkdtemp(prefix="jvm-ghc-runtests-top-"))
     dest = dest_root / "testsuite"
+    _link_checkout_siblings_into_staged(Path(ghc_src), dest_root)
     shutil.copytree(src, dest, symlinks=True)
     for root, dirs, files in os.walk(dest):
         for name in dirs:
@@ -2049,6 +2087,52 @@ def build_driver_launch_argv(argv):
             "got %d token(s)" % len(argv))
     return [argv[0], "-B", "-u", "-c", DRIVER_RUNNER_CODE,
             argv[3], *argv[4:]]
+
+
+# Note [Driver SIGHUP disposition under nohup]
+# ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+# Queue runners launch remote commands under ``nohup``, which sets
+# ``SIGHUP`` to ``SIG_IGN`` -- and the ignore disposition is inherited
+# across ``fork``/``exec`` into the driver child and every test it
+# spawns.  Upstream ``process009`` expects the standard disposition
+# (death by ``SIGHUP``, observed as ``ExitFailure (-1)``) and reports
+# ``ExitSuccess`` when the ignored ``SIGHUP`` leaks through.  The
+# driver spawn below therefore resets ``SIGHUP`` to ``SIG_DFL`` in a
+# POSIX ``preexec_fn``: the reset runs in the forked child before
+# ``exec``, so the parent's (possibly ignored) disposition is never
+# consulted and every test observes standard delivery.
+def _restore_sighup_dfl():
+    """Child ``preexec_fn``: reset ``SIGHUP`` to ``SIG_DFL``.
+
+    Best effort by design: a platform without ``SIGHUP`` returns
+    without touching anything (the caller only installs this function
+    where ``SIGHUP`` exists), and a failed reset is swallowed -- the
+    child then behaves exactly as before, never worse.
+    """
+    sighup = getattr(signal, "SIGHUP", None)
+    if sighup is None:
+        return
+    try:
+        signal.signal(sighup, signal.SIG_DFL)
+    except (OSError, RuntimeError, ValueError):
+        pass
+
+
+def _driver_preexec_fn():
+    """``preexec_fn`` resetting ``SIGHUP``, or ``None`` off-POSIX.
+
+    ``preexec_fn`` is POSIX-only (passing it on Windows raises
+    ``ValueError``) and ``SIGHUP`` likewise does not exist there:
+    return :func:`_restore_sighup_dfl` exactly when the platform can
+    both install it and honor it, ``None`` otherwise.
+    """
+    if os.name != "posix":
+        return None
+    if getattr(signal, "SIGHUP", None) is None:
+        return None
+    return _restore_sighup_dfl
+
+
 def _is_usable_junit(path) -> bool:
     """True when ``path`` is a non-empty JUnit file with a testsuite root."""
     try:
@@ -2503,8 +2587,11 @@ def main(argv=None) -> int:
     # Guarantee usable outputs before any ingest, and report nonzero
     # when fallbacks were written (the driver's own exit is preserved
     # when its outputs were fine).
+    # See Note [Driver SIGHUP disposition under nohup]: the forked
+    # driver child resets SIGHUP to SIG_DFL before exec (POSIX only),
+    # so nohup-inherited SIG_IGN never reaches process009 et al.
     proc = subprocess.run(build_driver_launch_argv(argv), env=env,
-                          check=False)
+                          check=False, preexec_fn=_driver_preexec_fn())
     outputs_rc = ensure_driver_outputs(args, proc.returncode)
     if args.ingest_into:
         rc = ingest_and_report(args)

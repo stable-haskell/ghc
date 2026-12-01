@@ -950,7 +950,7 @@ class UnlitPgmLRegressionTest(unittest.TestCase):
             runner.have_gdb_readelf = lambda: (False, False)
             seen = {}
 
-            def _fake_run(argv, env=None, check=False):
+            def _fake_run(argv, env=None, check=False, preexec_fn=None):
                 seen["env"] = dict(env or {})
                 seen["argv"] = list(argv)
 
@@ -1022,7 +1022,7 @@ class UnlitPgmLPositiveTest(unittest.TestCase):
             runner.have_gdb_readelf = lambda: (False, False)
             seen = {}
 
-            def _fake_run(argv, env=None, check=False):
+            def _fake_run(argv, env=None, check=False, preexec_fn=None):
                 seen["env"] = dict(env or {})
 
                 class _Proc:
@@ -1092,7 +1092,7 @@ class UnlitPgmLNegativeTest(unittest.TestCase):
                 root / "oracle" / "e4-host-ghc" / "bin" / "ghc-pkg"))
             seen = {}
 
-            def _fake_run(argv, env=None, check=False):
+            def _fake_run(argv, env=None, check=False, preexec_fn=None):
                 seen["env"] = dict(env or {})
                 seen["argv"] = list(argv)
 
@@ -1152,7 +1152,7 @@ class UnlitPgmLNegativeTest(unittest.TestCase):
                 root / "oracle" / "e4-host-ghc" / "bin" / "ghc-pkg"))
             seen = {}
 
-            def _fake_run(argv, env=None, check=False):
+            def _fake_run(argv, env=None, check=False, preexec_fn=None):
                 seen["env"] = dict(env or {})
                 seen["argv"] = list(argv)
 
@@ -1370,7 +1370,7 @@ class RunghcRootdirNegativeTest(unittest.TestCase):
                 root / "oracle" / "e4-host-ghc" / "bin" / "ghc-pkg"))
             seen = {}
 
-            def _fake_run(argv, env=None, check=False):
+            def _fake_run(argv, env=None, check=False, preexec_fn=None):
                 seen["env"] = dict(env or {})
 
                 class _Proc:

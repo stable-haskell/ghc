@@ -166,6 +166,38 @@ stdenv.mkDerivation {
     runHook preInstall
     mkdir -p $out/bin $out/share/native-ghc
     cp -a _build/dist/bin/ghc $out/bin/ghc
+    # T17171a/b: ship a relocatable bin/runghc.  The inplace stage2
+    # runghc wrapper execs a ghc-stage2 that does not exist in the
+    # installed tree, so testsuite recipes deriving RUNGHC from
+    # TEST_HC's bindir die with ".../runghc/ghc-stage2: No such file".
+    # Resolve the sibling installed ghc (relocatable: no store path
+    # baked in); the absolute $out fallback covers argv[0] lookups
+    # without a slash.
+    cat > $out/bin/runghc <<EOF
+    #!/bin/sh
+    # runghc for the ghc-jvm-native-oracle bindist (T17171a/b): run
+    # scripts with the sibling installed ghc, never the inplace
+    # ghc-stage2 the stage2 build tree references.
+    case "\$0" in
+      */*) bindir=\$(dirname "\$0");;
+      *) bindir=".";;
+    esac
+    if [ -x "\$bindir/ghc" ]; then
+      exec "\$bindir/ghc" --run "\$@"
+    fi
+    exec $out/bin/ghc --run "\$@"
+    EOF
+    chmod +x $out/bin/runghc
+    # T14028: the installed compiler's settings reference
+    # lib/../bin/ghc-iserv, which the bindist install leaves behind
+    # (posix_spawnp: does not exist).  Install each iserv flavor the
+    # build produced (vanilla/dyn/prof as built); missing flavors are
+    # skipped so DYNAMIC=0-style builds keep working.
+    for prog in ghc-iserv ghc-iserv-dyn ghc-iserv-prof; do
+      if [ -e "_build/dist/bin/$prog" ]; then
+        cp -a "_build/dist/bin/$prog" "$out/bin/$prog"
+      fi
+    done
     if [ -e _build/dist/lib ]; then
       mkdir -p $out/lib
       cp -a _build/dist/lib/. $out/lib/
