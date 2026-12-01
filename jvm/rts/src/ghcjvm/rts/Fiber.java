@@ -392,6 +392,25 @@ public final class Fiber implements Stack {
    */
   int topUpdateRsp = Integer.MIN_VALUE;
   /**
+   * Slot-12: live {@code ThunkUpdate} frames in the current segment.
+   * Incremented on every update push in {@link #pushInfoCold} (the same funnel
+   * that sets {@link #topUpdateRsp}), decremented by {@link
+   * #noteThunkUpdatePop} on every update pop ({@link #popThunkUpdatee} normal
+   * return and {@link ThunkUpdate#unwind} raise settlement, including the
+   * inline {@code top.code.unwind(f)} commits in {@code CatchFrame}). When the
+   * count decays to zero the gate parks at {@link Integer#MIN_VALUE}, so
+   * transient {@code bracket_} thunks re-enable {@link
+   * #tryUnwindZeroUpdateFast} (plus the lazy/fast adoption in {@link
+   * #refreshTopCatchAfterPop}) instead of pinning the gate stale-high for the
+   * whole tower. Reset in {@link #clearSpecials} (per-segment: bank identity
+   * change); saved/restored with {@link #topUpdateRsp} in {@link DebugState}
+   * and carried on {@link SavedSegment} across spill/restore. An int pins no
+   * heap reference (INV-HEAP-002). Clamped at zero: an unbalanced pop parks
+   * the gate (fail-closed decline to the exact scan + walk) instead of going
+   * negative (INV-STACK-002).
+   */
+  int segLiveUpdates;
+  /**
    * W17-4 observability: number of bulk-skip jumps executed by {@link
    * #unwindRangeFast} on this fiber. Nonzero proves the range-unwind fast
    * path engaged (a frame-by-frame unwind never touches this). Package
@@ -743,6 +762,7 @@ public final class Fiber implements Stack {
     int syncCatchHint;
     int topCatchRsp;
     int topUpdateRsp;
+    int segLiveUpdates;
   }
 
   /**
@@ -800,6 +820,7 @@ public final class Fiber implements Stack {
     d.syncCatchHint = syncCatchHint;
     d.topCatchRsp = topCatchRsp;
     d.topUpdateRsp = topUpdateRsp;
+    d.segLiveUpdates = segLiveUpdates;
     return d;
   }
 
@@ -875,6 +896,7 @@ public final class Fiber implements Stack {
     syncCatchHint = d.syncCatchHint;
     topCatchRsp = d.topCatchRsp;
     topUpdateRsp = d.topUpdateRsp;
+    segLiveUpdates = d.segLiveUpdates;
     trimSpecials();
     truncateCausalToRsp(committedR + rsp);
     return true;
@@ -1485,13 +1507,21 @@ public final class Fiber implements Stack {
     final int wsp;
     final int rsp;
     final int rhw;
+    final int segLiveUpdates;
 
-    SavedSegment(long[] ws, Object[] rs, int wsp, int rsp, int rhw) {
+    SavedSegment(long[] ws, Object[] rs, int wsp, int rsp, int rhw, int segLiveUpdates) {
       this.ws = ws;
       this.rs = rs;
       this.wsp = wsp;
       this.rsp = rsp;
       this.rhw = rhw;
+      this.segLiveUpdates = segLiveUpdates;
+    }
+
+    // Synthetic segments built outside spill (underflow tests): no live
+    // updates were counted, matching the clearSpecials post-state.
+    SavedSegment(long[] ws, Object[] rs, int wsp, int rsp, int rhw) {
+      this(ws, rs, wsp, rsp, rhw, 0);
     }
   }
 
@@ -1611,7 +1641,7 @@ public final class Fiber implements Stack {
   }
 
   private void spillSegment() {
-    SavedSegment prev = new SavedSegment(ws, rs, wsp, rsp, rhw);
+    SavedSegment prev = new SavedSegment(ws, rs, wsp, rsp, rhw, segLiveUpdates);
     committedW += wsp;
     committedR += rsp;
     if (!checking && cachedSpillWs != null) {
@@ -1653,6 +1683,7 @@ public final class Fiber implements Stack {
     rsp = prev.rsp;
     rhw = prev.rhw;
     clearSpecials();
+    segLiveUpdates = prev.segLiveUpdates;
     recomputeMax();
     if (!checking
         && departingWs.length == Abi.INITIAL_STACK
@@ -1740,6 +1771,7 @@ public final class Fiber implements Stack {
       topCatchRsp = postPushRsp;
     } else if (i == ThunkUpdate.frame()) {
       topUpdateRsp = postPushRsp;
+      segLiveUpdates++;
     }
     if (kind == Info.UNWIND_CATCH || lowestCatchRsp != Integer.MAX_VALUE) {
       noteSpecialPushSlow(i, postPushRsp);
@@ -2270,6 +2302,8 @@ public final class Fiber implements Stack {
     // catch/update and fake the O(1) verdict).
     topCatchRsp = Integer.MAX_VALUE;
     topUpdateRsp = Integer.MIN_VALUE;
+    // Slot-12: the live-update count is per-segment like the gate tops.
+    segLiveUpdates = 0;
   }
 
   /**
@@ -4240,10 +4274,37 @@ public final class Fiber implements Stack {
       if (activeThunkUpdateDepth != 0) {
         truncateCausalToRsp(committedR + rsp);
       }
+      noteThunkUpdatePop();
       return raw;
     }
     popR(); // the UPDATE Info; identical underflow behavior to the old sequence
-    return popR(); // the updatee
+    Object updatee = popR(); // the updatee
+    noteThunkUpdatePop();
+    return updatee;
+  }
+
+  /**
+   * Slot-12: decay the per-segment live-update count after one {@code
+   * ThunkUpdate} frame is popped. Called from {@link #popThunkUpdatee}
+   * (normal return) and {@link ThunkUpdate#unwind} (raise settlement, which
+   * also covers the inline {@code top.code.unwind(f)} commits in {@code
+   * CatchFrame}). When the last live update of this segment is gone the gate
+   * parks at {@link Integer#MIN_VALUE}, re-enabling {@link
+   * #tryUnwindZeroUpdateFast} (and the lazy/fast adoption in {@link
+   * #refreshTopCatchAfterPop}) for the remaining {@code bracket_} tower.
+   * Clamped at zero: an unbalanced pop (no live update recorded, e.g. a
+   * cross-segment frame settled after {@link #clearSpecials}) parks the gate
+   * so the O(1) probe declines to the exact scan + walk instead of going
+   * negative (INV-STACK-002).
+   */
+  void noteThunkUpdatePop() {
+    int live = segLiveUpdates;
+    if (live <= 1) {
+      segLiveUpdates = 0;
+      topUpdateRsp = Integer.MIN_VALUE;
+      return;
+    }
+    segLiveUpdates = live - 1;
   }
 
   private void ensureCausalCapacity(int need) {

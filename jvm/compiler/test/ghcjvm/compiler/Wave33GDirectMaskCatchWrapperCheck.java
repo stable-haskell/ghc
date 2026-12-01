@@ -61,9 +61,11 @@ import java.util.Map;
  * as the {@code catch#} action. Wave 33G records the wrapper and inlines its
  * mask toggle around the inner invocation: no {@code b_action$direct} worker
  * runs on the hot path, and a single-use inner closure allocates no heap
- * {@code Pap} on the hot path either (only its cold {@code !tryEnterDirect}
- * arm builds one). Direct action/handler calls (and the return-continuation
- * gate) stay under {@code Fiber.tryEnterDirect} (24-deep L1-hot discipline).
+ * {@code Pap} on the hot path either (only its cold {@code !tryEnterApplyDirect}
+ * arm builds one). Direct action/handler calls run under {@code
+ * Fiber.tryEnterApplyDirect} (256-deep under fast gates per {@code
+ * Fiber.MAX_APPLY_DIRECT_DEPTH}, 24-deep otherwise), and return
+ * continuations enter {@code Fiber.tryEnterBoundedTail} directly.
  */
 public final class Wave33GDirectMaskCatchWrapperCheck {
   private Wave33GDirectMaskCatchWrapperCheck() {}
@@ -371,7 +373,7 @@ public final class Wave33GDirectMaskCatchWrapperCheck {
   private record WorkerWindows(int count, java.util.Set<String> callees) {}
 
   /**
-   * Wave 33G: Pap-free {@code tryEnterDirect} windows inside {@code
+   * Wave 33G: Pap-free {@code tryEnterApplyDirect} windows inside {@code
    * $direct} worker methods (the live worker-to-worker hot path).
    * Block-to-twin and runDirect entries carry no grant and are excluded, so
    * the count is exactly the live cross-worker direct calls. Throws when a
@@ -391,7 +393,7 @@ public final class Wave33GDirectMaskCatchWrapperCheck {
         }
         String iname = inv.method().name().stringValue();
         if (inv.method().owner().asInternalName().equals("ghcjvm/rts/Fiber")
-            && iname.equals("tryEnterDirect")) {
+            && iname.equals("tryEnterApplyDirect")) {
           armed = true;
         } else if (armed && iname.endsWith("$direct")) {
           n++;
@@ -633,11 +635,11 @@ public final class Wave33GDirectMaskCatchWrapperCheck {
           "ofR1=" + countInvokes(classN, "ghcjvm/rts/Pap", "ofR1"));
       check("w33g: nested nest uses no shared Pap envs", countPapShared(classN) == 0,
           "shared=" + countPapShared(classN));
-      check("w33g: nested nest uses tryEnterDirect",
-          hasInvoke(classN, "ghcjvm/rts/Fiber", "tryEnterDirect"), "no direct grant");
-      check("w33g: nested nest uses no tryEnterApplyDirect",
-          countInvokes(classN, "ghcjvm/rts/Fiber", "tryEnterApplyDirect") == 0,
-          "applyDirect=" + countInvokes(classN, "ghcjvm/rts/Fiber", "tryEnterApplyDirect"));
+      check("w33g: nested nest uses tryEnterApplyDirect",
+          hasInvoke(classN, "ghcjvm/rts/Fiber", "tryEnterApplyDirect"), "no apply-direct grant");
+      check("w33g: nested nest uses no tryEnterDirect",
+          countInvokes(classN, "ghcjvm/rts/Fiber", "tryEnterDirect") == 0,
+          "direct=" + countInvokes(classN, "ghcjvm/rts/Fiber", "tryEnterDirect"));
       int[] hcN = countPapHotCold(classN);
       check("w33g: nested nest hot/cold Pap split is 0 hot + 9 cold",
           hcN[0] == 0 && hcN[1] == 9, "hot=" + hcN[0] + " cold=" + hcN[1]);

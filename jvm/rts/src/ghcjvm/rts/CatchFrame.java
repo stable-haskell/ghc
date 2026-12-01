@@ -2046,9 +2046,15 @@ public final class CatchFrame extends Code {
      * Wave 29BA: popped lazy-catch payload (cold path only). Lets {@link
      * #unwindLazy} / {@link #unwindLazyWide} stay under HotSpot's inline
      * budget: the pop prologue fills one of these and the leg consumes it.
-     * Allocated only on the cold dispatcher path, which already materializes
-     * the handler {@code Pap}. Never a {@link Fiber} field (INV-STACK-004).
+     * Never a {@link Fiber} field (INV-STACK-004): one reusable holder per
+     * thread via {@link #CATCH_POP_CACHE}, so the cold legs allocate zero
+     * heap per unwind (the holder's fields are fully overwritten by the pop
+     * prologue before every use, and consumed before any re-entrant Haskell
+     * execution, so sharing is sound).
      */
+    private static final ThreadLocal<LazyCatchPop> CATCH_POP_CACHE =
+        ThreadLocal.withInitial(LazyCatchPop::new);
+
     private static final class LazyCatchPop {
       Info handlerEntry;
       Object c0;
@@ -2216,7 +2222,8 @@ public final class CatchFrame extends Code {
       }
       // Wave 29BA: the pop prologue is outlined (see unwindLazyPopNarrow)
       // so this leg stays under HotSpot's inline budget.
-      LazyCatchPop pop = new LazyCatchPop();
+      // Slot-12: reused thread-local holder, zero heap per unwind.
+      LazyCatchPop pop = CATCH_POP_CACHE.get();
       unwindLazyPopNarrow(f, pop);
       boolean allowUserFfi = isFastOrAllowUserFfi();
       // Wave 29BA: shared argument tail (see unwindLazyArgument).
@@ -2301,7 +2308,8 @@ public final class CatchFrame extends Code {
       }
       // Wave 29BA: the pop prologue is outlined (see unwindLazyPopWide)
       // so this leg stays under HotSpot's inline budget.
-      LazyCatchPop pop = new LazyCatchPop();
+      // Slot-12: reused thread-local holder, zero heap per unwind.
+      LazyCatchPop pop = CATCH_POP_CACHE.get();
       unwindLazyPopWide(f, pop);
       boolean allowUserFfi = isFastOrAllowUserFfi();
       // Wave 29BA: shared argument + direct-transfer tails (see

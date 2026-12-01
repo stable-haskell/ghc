@@ -369,11 +369,16 @@ public final class Wave36RtsUnwindBigNatFastCheck {
     int depthBefore = f.rsp;
     t.installUpdateFrameForTest(f);
     check("w36:stale-pushed", f.rsp == depthBefore + 2, "rsp=" + f.rsp);
-    // Normal completion pops the update pair and drops the stale side entry;
-    // the tracked top stays stale-high and must decline (never misfire).
+    // Normal completion pops the update pair and drops the stale side entry.
+    // Slot-12 decay parks the gate at MIN_VALUE once zero updates remain, so
+    // re-stage the exact pre-decay stale-high value explicitly: with zero
+    // live updates left, a stale-high tracked top must still decline (never
+    // misfire, INV-TEST-003) while the exact scan + walk still delivers.
+    int staleHigh = f.topUpdateRsp;
     Object updatee = f.popThunkUpdatee();
     check("w36:stale-pop", updatee == (Object) t, "updatee=" + updatee);
     f.dropTopSpecialIf(ThunkUpdate.frame());
+    f.topUpdateRsp = staleHigh;
     pushFillers(f, 1);
     f.mask = Abi.UNMASKED;
     f.next = new Raiser(payload).self();

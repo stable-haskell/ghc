@@ -23305,17 +23305,17 @@ final class Codegen {
   }
 
   /**
-   * Wave 33G Fix 1: the direct half of a {@code $direct} mask/catch
-   * invocation. Emits the {@code tryEnterDirect} guard (24-deep L1-hot
-   * discipline, pinned by {@code Wave33GDirectMaskCatchWrapperCheck}) and
-   * the worker call with free word lanes, formal word lanes, free reference
-   * lanes, then formal reference lanes (the {@code $direct} parameter
-   * order), stores the status, releases the grant unless the status is
-   * {@code Abi.BLOCK}, jumps over the cold arm, and binds the cold label.
-   * The caller emits the cold arm next and binds the returned join label.
-   * Used only by {@link #emitInvokeActionVoid} and {@link
-   * #emitInvokeHandlerRefVoid}, so general same-module direct calls keep
-   * their {@code tryEnterDirect} (24-deep) discipline.
+   * Slot-12: the direct half of a {@code $direct} mask/catch invocation.
+   * Emits the {@code tryEnterApplyDirect} guard (256-deep under fast gates
+   * per {@link ghcjvm.rts.Fiber#MAX_APPLY_DIRECT_DEPTH}, pinned by {@code
+   * Wave33GDirectMaskCatchWrapperCheck}) and the worker call with free word
+   * lanes, formal word lanes, free reference lanes, then formal reference
+   * lanes (the {@code $direct} parameter order), stores the status, releases
+   * the grant unless the status is {@code Abi.BLOCK}, jumps over the cold
+   * arm, and binds the cold label. The caller emits the cold arm next and
+   * binds the returned join label. Used only by {@link #emitInvokeActionVoid}
+   * and {@link #emitInvokeHandlerRefVoid}, so general same-module direct
+   * calls keep their {@code tryEnterDirect} (24-deep) discipline.
    */
   private record DirectCallSite(Local st, Label joined) {}
 
@@ -23335,7 +23335,7 @@ final class Codegen {
     Label cold = cb.newLabel();
     Label joined = cb.newLabel();
     cb.aload(1);
-    cb.invokevirtual(CD_FIBER, "tryEnterDirect", MethodTypeDesc.of(CD_boolean));
+    cb.invokevirtual(CD_FIBER, "tryEnterApplyDirect", MethodTypeDesc.of(CD_boolean));
     cb.ifeq(cold);
     cb.aload(0);
     cb.aload(1);
@@ -23526,21 +23526,17 @@ final class Codegen {
       }
       return;
     }
-    // Wave 33G: same release-before-resume discipline as the direct-call
-    // epilogue above, but under the apply-direct grant (256-deep under fast
-    // gates) so a catch#/mask* return continuation at bracket_ depth 25..64
-    // resumes inline instead of bouncing. On a declined tail grant the
-    // transfer status returns with the frame still pushed for the
-    // dispatcher. Wave32C pins stay green: they check emitDirectReturnEpilogue,
-    // not this method.
-    cb.aload(1);
-    cb.invokevirtual(CD_FIBER, "tryEnterDirect", MethodTypeDesc.of(ghcjvm_boolean()));
-    Label skipDirect = cb.newLabel();
-    cb.ifeq(skipDirect);
-    cb.aload(1);
-    cb.invokevirtual(CD_FIBER, "leaveDirect", MethodTypeDesc.of(CD_void));
+    // Slot-12: return continuations enter tryEnterBoundedTail() directly
+    // (the vestigial tryEnterDirect/leaveDirect prefix is dropped: the direct
+    // grant added nothing — a declined direct grant skipped the tail grant
+    // too, and a granted one was immediately released — while its 24-deep cap
+    // needlessly bounced catch#/mask* return continuations at bracket_ depth
+    // 25..64). On a declined tail grant the transfer status returns with the
+    // frame still pushed for the dispatcher. Wave32C pins stay green: they
+    // check emitDirectReturnEpilogue, not this method.
     cb.aload(1);
     cb.invokevirtual(CD_FIBER, "tryEnterBoundedTail", MethodTypeDesc.of(ghcjvm_boolean()));
+    Label skipDirect = cb.newLabel();
     cb.ifeq(skipDirect);
     cb.aload(0);
     cb.aload(1);

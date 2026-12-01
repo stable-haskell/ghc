@@ -27,6 +27,11 @@ public final class ThunkUpdate extends Code {
     }
     f.popR();
     Object raw = f.popR();
+    // Slot-12: decay the per-segment live-update count so transient
+    // bracket_ thunks re-enable tryUnwindZeroUpdateFast (INV-QUAL-006:
+    // general decay, no benchmark/symbol recognition; INV-STACK-002: the
+    // explicit stack stays the source of truth, the gate only observes it).
+    f.noteThunkUpdatePop();
     if (raw instanceof Thunk thunk) {
       // W7-3 (disclosed non-owned touch): a synchronous failure updates the
       // thunk with a re-raise closure (GHC raiseExceptionHelper) instead of
