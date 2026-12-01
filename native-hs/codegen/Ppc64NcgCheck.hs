@@ -1538,6 +1538,10 @@ shSecSize bs i = fromIntegral (getU64LE bs (shoff + i * 64 + 32))
 shdrLinkOff :: B.ByteString -> Int -> Int
 shdrLinkOff bs i = fromIntegral (getU64LE bs 40) + i * 64 + 40
 
+-- | File offset of the @sh_type@ field of section @i@.
+shdrTypeOff :: B.ByteString -> Int -> Int
+shdrTypeOff bs i = fromIntegral (getU64LE bs 40) + i * 64 + 4
+
 -- | Replace @B.length new@ bytes at @off@.
 patchBytes :: B.ByteString -> Int -> B.ByteString -> B.ByteString
 patchBytes bs off new =
@@ -3745,6 +3749,13 @@ gNeg7 =
       verifyPpc64DynObj
         (patchByte fullNeg7Bytes (shSecOff fullNeg7Bytes 4 + 8) 99)
         `failsWith` "unknown dynamic rela type")
+  -- @SHT_REL@ (9) section type on an addend-carrying @.rela.dyn@ is
+  -- malformed ELF: third-party readers size entries as 16-byte @Rel@
+  -- records and refuse the 24-byte @Rela@ blobs.
+  , ("s7-neg-full7-rela-shtype",
+      verifyPpc64DynObj
+        (patchByte fullNeg7Bytes (shdrTypeOff fullNeg7Bytes 4) 9)
+        `failsWith` "bad section types")
   , ("s7-neg-full7-got-unaligned",
       verifyPpc64DynObj
         (patchBytes fullNeg7Bytes (shSecOff fullNeg7Bytes 4)
@@ -6367,6 +6378,11 @@ gNeg11 =
   , ("s11-neg-ifunc-type",
       verifyPpc64DynObjIFunc (patchByte fullNeg11ABytes relaTypeOff11 21)
         `failsWith` "rela.plt without IRELATIVE")
+  -- Same @SHT_REL@-on-@.rela.dyn@ malformation as
+  -- @s7-neg-full7-rela-shtype@, on the nine-section IFUNC image.
+  , ("s11-neg-ifunc-dyn-shtype",
+      verifyPpc64DynObjIFunc (patchByte fullNeg11ABytes (shdrTypeOff fullNeg11ABytes 4) 9)
+        `failsWith` "bad section types")
   , ("s11-neg-exec-overlap",
       verifyPpc64ExecTLS (patchByte fullNegExec11Bytes 128 0xB0)
         `failsWith` "overlapping PT_TLS")

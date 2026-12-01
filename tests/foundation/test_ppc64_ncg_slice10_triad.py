@@ -15,7 +15,8 @@ a 10,000-edge mutual-sibcall ping-pong proving bounded stack height,
 a three-page probe leaf, and a signed stack-limit check.
 
 Positive (+): the ``make check-ppc64-ncg`` suite builds clean under
-the strict Slice 10 warning set and all 1038 checks pass (962 Slice 1-10 plus 76 Slice 11), including the
+the strict Slice 10 warning set and all 1093 checks pass (Slices 1-12 share the
+``make check-ppc64-ncg`` gate), including the
 span proofs (exact results, restored ``%r1``, two-frame low-water
 marks, ``%r2`` preservation, pinned ``Hp``/``Sp``/``BaseReg``
 agreement) and the probe/limit executions. An independent pure-Python
@@ -36,7 +37,7 @@ local-entry refusals are pinned by the Haskell suite (``gNeg10``).
 
 Regression: the pristine emitted objects verify byte-identically
 across repeated emissions (deterministic output), pin the 24-byte ELF
-header, and the ``make`` target replays the full 1038 differential and
+header, and the ``make`` target replays the full 1093 differential and
 refusal checks including every ``s10-*`` and ``regression10-*`` label.
 """
 from __future__ import annotations
@@ -161,7 +162,7 @@ class Slice10Regression(unittest.TestCase):
         cls.make_output = ensure_built()
 
     def test_make_check_ppc64_ncg_green(self) -> None:
-        self.assertIn("ppc64-ncg: 1038/1038 passed", self.make_output)
+        self.assertIn("ppc64-ncg: 1093/1093 passed", self.make_output)
         self.assertNotIn("FAIL", self.make_output)
         for label in (
             "PASS s10-range-ok",

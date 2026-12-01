@@ -2639,7 +2639,7 @@ emitPpc64DynObj funcs gotSpecs pltSyms exports imports = do
         , shent (shNameOff shstrtab ".plt") 1 6
             (fromIntegral pltLink) (fromIntegral offPlt)
             (fromIntegral pltSize) 0 0 8 0
-        , shent (shNameOff shstrtab ".rela.dyn") 9 2
+        , shent (shNameOff shstrtab ".rela.dyn") 4 2
             (fromIntegral (offRela - 64)) (fromIntegral offRela)
             (fromIntegral relaSize) 5 0 8 24
         , shent (shNameOff shstrtab ".dynsym") 11 2
@@ -2981,7 +2981,7 @@ verifyPpc64DynObj bs = do
       symSh = shAt 5
       strSh = shAt 6
   if shType textSh /= 1 || shType gotSh /= 1 || shType pltSh /= 1
-    || shType relaSh /= 9 || shType symSh /= 11 || shType strSh /= 3
+    || shType relaSh /= 4 || shType symSh /= 11 || shType strSh /= 3
     then Left "ppc64-elf: bad section types"
     else Right ()
   if shLink relaSh /= 5 || shInfo relaSh /= 0
@@ -3361,7 +3361,7 @@ emitPpc64DynObjIFunc funcs gotSpecs pltSyms exports imports ifuncs = do
         , shent (shNameOff shstrtab ".plt") 1 6
             (fromIntegral pltLink) (fromIntegral offPlt)
             (fromIntegral pltSize) 0 0 8 0
-        , shent (shNameOff shstrtab ".rela.dyn") 9 2
+        , shent (shNameOff shstrtab ".rela.dyn") 4 2
             (fromIntegral (offRela - 64)) (fromIntegral offRela)
             (fromIntegral relaSize) 6 0 8 24
         , shent (shNameOff shstrtab ".rela.plt") 4 2
@@ -3803,7 +3803,7 @@ verifyPpc64DynObjIFunc bs = do
       symSh = shAt 6
       strSh = shAt 7
   if shType textSh /= 1 || shType gotSh /= 1 || shType pltSh /= 1
-    || shType relaSh /= 9 || shType relaPltSh /= 4
+    || shType relaSh /= 4 || shType relaPltSh /= 4
     || shType symSh /= 11 || shType strSh /= 3
     then Left "ppc64-elf: bad section types"
     else Right ()

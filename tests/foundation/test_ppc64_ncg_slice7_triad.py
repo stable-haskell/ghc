@@ -15,7 +15,7 @@ covered by the eight-section Dyn7 object, its ``st_other`` bytes, the
 ``.rela.dyn`` coverage of ``.got``, and the ``.plt`` stub-shape check.
 
 Positive (+): the ``make check-ppc64-ncg`` suite builds clean under the
-strict Slice 7 warning set and all 714 checks pass; the emitted Dyn7
+strict Slice 7 warning set and all 1093 checks pass; the emitted Dyn7
 object is valid ELF64 (magic, class, data, ``ET_DYN`` type, machine,
 flags), its section headers name the expected eight sections with
 boundary-correct sizes (284-byte ``.text``, 24-byte ``.got``, 32-byte
@@ -53,7 +53,7 @@ the Haskell suite (``gNeg7``).
 Regression: the pristine emitted object verifies byte-identically
 across repeated emissions (deterministic output), pins the 24-byte
 ELF header, the permute/splat kernel bytes and the ``.text``/``.got``/
-``.plt`` layout, and the ``make`` target replays the full 714
+``.plt`` layout, and the ``make`` target replays the full 1093
 differential/behavioral suite (VSX permute/FMA/compare/splat,
 static/PLT/GOT-indirect/external calls, static/PLT tail calls,
 TOC-pair versus relaxed-PCREL agreement). A seven-section image is
@@ -213,7 +213,7 @@ class Elf64Dyn:
         self.plt = data[plt["off"] : plt["off"] + plt["size"]]
         self._check_plt(plt["off"])
         rela = self.sections[4]
-        self._check(rela["type"] == 9, "ppc64-elf: .rela.dyn not RELA")
+        self._check(rela["type"] == 4, "ppc64-elf: .rela.dyn not SHT_RELA")
         self._check(rela["size"] == 72, "ppc64-elf: bad .rela.dyn size")
         symtab = self.sections[5]
         strtab = self.sections[6]
@@ -336,7 +336,7 @@ class Slice7Regression(unittest.TestCase):
         cls.make_output = ensure_built()
 
     def test_make_check_ppc64_ncg_green(self) -> None:
-        self.assertIn("ppc64-ncg: 962/962 passed", self.make_output)
+        self.assertIn("ppc64-ncg: 1093/1093 passed", self.make_output)
         self.assertNotIn("FAIL", self.make_output)
         for label in (
             "PASS s7-link-plt",
@@ -423,7 +423,7 @@ class Slice7Positive(unittest.TestCase):
 
     def test_sections_valid(self) -> None:
         elf = self.elf
-        self.assertEqual(elf.sections[4]["type"], 9)  # RELA
+        self.assertEqual(elf.sections[4]["type"], 4)  # SHT_RELA
         self.assertEqual(elf.sections[5]["type"], 11)  # DYNSYM
         self.assertEqual(len(elf.text), 284)
         self.assertEqual(len(elf.got), 24)
@@ -488,8 +488,10 @@ class Slice7Positive(unittest.TestCase):
         if tool is None:
             self.skipTest("neither llvm-readobj nor objdump present")
         if tool == "llvm-readobj":
+            # ET_DYN objects carry only .dynsym (no .symtab), so the
+            # dynamic symbol table must be requested explicitly.
             proc = subprocess.run(
-                [tool, "--sections", "--symbols", str(self.obj)],
+                [tool, "--sections", "--dyn-symbols", str(self.obj)],
                 capture_output=True,
                 text=True,
                 timeout=120,
@@ -500,6 +502,22 @@ class Slice7Positive(unittest.TestCase):
                 self.assertIn(section, out)
             for symbol in ("dynArith", "dynShared", "dynCall", "helper7"):
                 self.assertIn(symbol, out)
+            # Regression: .rela.dyn carries 24-byte Rela entries, so it
+            # must be typed SHT_RELA (4). Under SHT_REL (9) llvm-readobj
+            # refuses the section ("unable to read relocations").
+            relocs = subprocess.run(
+                [tool, "--relocs", str(self.obj)],
+                capture_output=True,
+                text=True,
+                timeout=120,
+            )
+            self.assertEqual(relocs.returncode, 0, relocs.stderr)
+            self.assertNotIn(
+                "unable to read relocations",
+                relocs.stdout + relocs.stderr,
+            )
+            self.assertIn("R_PPC64_RELATIVE", relocs.stdout)
+            self.assertIn("R_PPC64_JMP_SLOT", relocs.stdout)
         else:
             proc = subprocess.run(
                 [tool, "-h", "-T", str(self.obj)],
@@ -579,6 +597,25 @@ class Slice7Negative(unittest.TestCase):
             proc = verify_full7_object(dst)
             self.assertNotEqual(proc.returncode, 0)
             self.assertIn("unknown dynamic rela type", proc.stderr)
+
+    def test_rejects_rel_section_type(self) -> None:
+        # The addend-carrying .rela.dyn must be SHT_RELA (4); the
+        # legacy SHT_REL (9) tag fails closed on both oracles.
+        with tempfile.TemporaryDirectory() as tmp:
+            src = Path(tmp) / "base.o"
+            emit_full7_object(src)
+            elf = Elf64Dyn(src.read_bytes())
+            shtype_off = elf.shoff + 4 * 64 + 4
+
+            def patch(raw: bytearray) -> None:
+                raw[shtype_off] = 9
+
+            dst = self._mutate(tmp, patch)
+            proc = verify_full7_object(dst)
+            self.assertNotEqual(proc.returncode, 0)
+            self.assertIn("bad section types", proc.stderr)
+            with self.assertRaises(ValueError):
+                Elf64Dyn(dst.read_bytes())
 
     def test_rejects_unaligned_got_slot(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:

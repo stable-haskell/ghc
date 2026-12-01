@@ -205,9 +205,14 @@ class Armv6ImageWriterTriad(unittest.TestCase):
 
     def test_positive_external_elf_verifier(self) -> None:
         hdr = emit_exec_header()
-        for tool, argv in (("llvm-readobj", ["--file-headers"]),
-                           ("llvm-objdump", ["--private-headers"]),
-                           ("readelf", ["-h"])):
+        # Each external tool names the ARM machine differently in LLVM 21:
+        # llvm-readobj prints "Machine: EM_ARM", llvm-objdump prints the
+        # "elf32-littlearm" file format, and readelf prints "Machine: ARM".
+        for tool, argv, marker in (("llvm-readobj", ["--file-headers"],
+                                    "EM_ARM"),
+                                   ("llvm-objdump", ["--private-headers"],
+                                    "elf32-littlearm"),
+                                   ("readelf", ["-h"], "ARM")):
             exe = shutil.which(tool)
             if exe is None:
                 continue
@@ -222,7 +227,7 @@ class Armv6ImageWriterTriad(unittest.TestCase):
             self.assertEqual(proc.returncode, 0,
                              "%s refused ARMv6 header:\n%s" % (tool,
                                                                proc.stderr))
-            self.assertIn("ARM", proc.stdout + proc.stderr)
+            self.assertIn(marker, proc.stdout + proc.stderr)
         hdr_struct = struct.Struct("<16sHHIIIIIHHHHHH")
         (e_ident, e_type, e_machine, e_version, e_entry, e_phoff, e_shoff,
          e_flags, e_ehsize, e_phentsize, e_phnum, e_shentsize, e_shnum,

@@ -308,7 +308,7 @@ class Elf64Dyn8:
         self.plt = data[plt["off"] : plt["off"] + plt["size"]]
         self._check_plt(plt["off"])
         rela = self.sections[4]
-        self._check(rela["type"] == 9, "ppc64-elf: .rela.dyn not RELA")
+        self._check(rela["type"] == 4, "ppc64-elf: .rela.dyn not SHT_RELA")
         self._check(
             rela["size"] == spec.rela_size, "ppc64-elf: bad .rela.dyn size"
         )
@@ -437,7 +437,7 @@ class Slice8Regression(unittest.TestCase):
         cls.make_output = ensure_built()
 
     def test_make_check_ppc64_ncg_green(self) -> None:
-        self.assertIn("ppc64-ncg: 962/962 passed", self.make_output)
+        self.assertIn("ppc64-ncg: 1093/1093 passed", self.make_output)
         self.assertNotIn("FAIL", self.make_output)
         for label in (
             "PASS s8-qcas-success",
@@ -552,12 +552,12 @@ class Slice8Positive(unittest.TestCase):
         cls.elf_b = Elf64Dyn8(cls.raw_b, CONSUMER_SPEC)
 
     def test_sections_valid(self) -> None:
-        self.assertEqual(self.elf_a.sections[4]["type"], 9)  # RELA
+        self.assertEqual(self.elf_a.sections[4]["type"], 4)  # SHT_RELA
         self.assertEqual(self.elf_a.sections[5]["type"], 11)  # DYNSYM
         self.assertEqual(len(self.elf_a.text), 124)
         self.assertEqual(len(self.elf_a.got), 16)
         self.assertEqual(len(self.elf_a.plt), 16)
-        self.assertEqual(self.elf_b.sections[4]["type"], 9)
+        self.assertEqual(self.elf_b.sections[4]["type"], 4)  # SHT_RELA
         self.assertEqual(self.elf_b.sections[5]["type"], 11)
         self.assertEqual(len(self.elf_b.text), 44)
         self.assertEqual(len(self.elf_b.got), 8)

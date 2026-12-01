@@ -15,7 +15,7 @@ CIE 1 for odd functions, with ``DW_CFA_restore`` and
 64-byte boundary crossing (``cannot cross 64B page``).
 
 Positive (+): ``make check-ppc64-ncg`` builds clean under the strict
-warning set and all 1091 checks pass, including the quadword
+warning set and all 1093 checks pass, including the quadword
 load/store execution, the GER2 accumulation (``11.0/24.5/38.0/41.25``),
 the SPN conversion (``1.5/-2.0`` plus the ``NaN`` lane), the split-CIE
 acceptance and the Full12 round trip (4 symbols, 2 ``R_PPC64_PCREL34``
@@ -37,7 +37,7 @@ negatives are pinned by the Haskell suite (``gNeg12``).
 Regression: the linked quadword pair head bytes, the GER2/conversion
 executions, the 32-byte CIE-pair head, the Full12 image head (24-byte
 ``ET_REL``/``EM_PPC64``/``EF_PPC64_ABI`` pins), determinism across
-repeated emissions and the full 1091 differential and refusal checks
+repeated emissions and the full 1093 differential and refusal checks
 replay through the ``make`` target.
 """
 from __future__ import annotations
@@ -322,7 +322,7 @@ class Slice12Regression(unittest.TestCase):
         cls.make_output = ensure_built()
 
     def test_make_check_ppc64_ncg_green(self) -> None:
-        self.assertIn("ppc64-ncg: 1091/1091 passed", self.make_output)
+        self.assertIn("ppc64-ncg: 1093/1093 passed", self.make_output)
         self.assertNotIn("FAIL", self.make_output)
         for label in (
             "PASS s12-plq-tmpl",
