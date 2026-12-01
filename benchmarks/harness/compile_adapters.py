@@ -10,6 +10,8 @@ from __future__ import annotations
 
 import os
 import shutil
+import subprocess
+import sys
 import zipfile
 from collections.abc import Sequence
 from dataclasses import dataclass, field
@@ -499,6 +501,79 @@ def boot_archive_provenance(
         }
     except Exception:  # noqa: BLE001 - provenance must never break a campaign
         return missing
+
+
+def ensure_fresh_boot_archive(
+    *,
+    build_root: Path | None = None,
+    source_repo: Path | None = None,
+    auto_refresh: bool = True,
+    refresh_script: Path | None = None,
+    timeout_s: int = 600,
+) -> dict:
+    """Guarantee ``.build/boot-archive`` matches the current compiler+RTS jars.
+
+    - Fast path (<50 ms): when ``boot_archive_provenance()`` reports
+      ``boot_archive_fresh == True`` and ``boot-archive.jar`` exists on disk,
+      returns immediately with ``{"status": "fresh", ...}``.
+    - Stale/missing path: when ``auto_refresh=True``, invokes
+      ``scripts/refresh_boot_archive.py`` and re-verifies cryptographic stamp
+      parity afterward; raises ``RuntimeError`` fail-closed if refresh fails or
+      the resulting archive is still stale. When ``auto_refresh=False``, raises
+      ``RuntimeError`` immediately without mutating disk.
+    """
+    root = Path(build_root) if build_root is not None else BUILD_ROOT
+    repo = Path(source_repo) if source_repo is not None else SOURCE_REPO
+    boot_jar = root / "boot-archive" / "boot-archive.jar"
+    prov = boot_archive_provenance(build_root=root, source_repo=repo)
+    if prov.get("boot_archive_fresh") and boot_jar.is_file():
+        return {"status": "fresh", **prov}
+    reason = (
+        "missing boot-archive.jar"
+        if not boot_jar.is_file()
+        else "boot-archive compiler/RTS SHA-256 stamp mismatch"
+    )
+    if not auto_refresh:
+        raise RuntimeError(
+            f"boot-archive is stale ({reason}); run "
+            f"`python3 scripts/refresh_boot_archive.py` before benchmarking."
+        )
+    script = (
+        Path(refresh_script)
+        if refresh_script is not None
+        else repo / "scripts" / "refresh_boot_archive.py"
+    )
+    if not script.is_file():
+        raise RuntimeError(
+            f"boot-archive is stale ({reason}) and refresh script is missing: "
+            f"{script}"
+        )
+    env = dict(os.environ)
+    if build_root is not None:
+        env["GHC_JVM_BUILD_ROOT"] = str(root)
+    proc = subprocess.run(
+        [sys.executable, str(script)],
+        cwd=str(repo),
+        env=env,
+        capture_output=True,
+        text=True,
+        timeout=timeout_s,
+    )
+    if proc.returncode != 0:
+        tail = (proc.stdout + "\n" + proc.stderr).strip().splitlines()[-10:]
+        raise RuntimeError(
+            f"auto-refresh of stale boot-archive failed (rc={proc.returncode}): "
+            + " | ".join(tail)
+        )
+    prov_after = boot_archive_provenance(build_root=root, source_repo=repo)
+    if not (prov_after.get("boot_archive_fresh") and boot_jar.is_file()):
+        raise RuntimeError(
+            "boot-archive is still stale after running refresh_boot_archive.py; "
+            "refusing to benchmark against mismatched compiler/RTS/boot-archive."
+        )
+    return {"status": "refreshed", **prov_after}
+
+
 FULL_BACKEND_FRONTEND = BUILD_ROOT / "frontend" / "bin" / "ghc-jvm-frontend"
 FULL_BACKEND_RTS_JAR = BUILD_ROOT / "jvm" / "ghc-jvm-rts.jar"
 FULL_BACKEND_BC_JAR = BUILD_ROOT / "deps" / "bcprov-jdk18on-1.83.jar"

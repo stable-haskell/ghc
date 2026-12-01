@@ -58,6 +58,7 @@ from compile_adapters import (  # noqa: E402
     boot_archive_provenance,
     build_command,
     build_composite_steps,
+    ensure_fresh_boot_archive,
     frontend_cotune_enabled,
     full_backend_provenance,
     generate_exports_stub_text,
@@ -3500,6 +3501,21 @@ def main(argv: list[str] | None = None) -> int:
     jdk_version, plat, host = capture_environment(args.java)
     ensure_supervisor_binary(out)
     prune_default = PRUNE_FOR_ARTIFACT[args.artifact][0]
+
+    # Guarantee boot-archive matches current compiler+RTS jars before building
+    # the shared Leyden AOT cache or compiling any JVM benchmark (fail-closed
+    # auto-refresh; <50ms no-op when already fresh).
+    _boot_state = ensure_fresh_boot_archive(
+        build_root=FULL_BACKEND_BUILD_ROOT,
+        source_repo=FULL_BACKEND_SOURCE_REPO,
+        auto_refresh=True,
+    )
+    if _boot_state.get("status") == "refreshed":
+        print(
+            "run_native_vs_jvm_bench: auto-refreshed stale boot-archive "
+            f"({_boot_state.get('boot_archive_compiler_rts_sha256')})",
+            flush=True,
+        )
 
     # Wave 19-5 default shared Leyden cache: build/reuse the content-hashed
     # RTS+boot-archive -XX:AOTCache ONCE at suite start (Temurin cold-e2e

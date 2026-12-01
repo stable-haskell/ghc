@@ -58,6 +58,7 @@ from compile_adapters import (  # noqa: E402
     aot_program_argv,
     boot_archive_provenance,
     build_command,
+    ensure_fresh_boot_archive,
     full_backend_provenance,
     generate_exports_stub_text,
     jvm_profile_defines,
@@ -3466,6 +3467,17 @@ def resolve_suite_aot(
     ``-Dghcjvm.aot=false``/explicit ``-XX:AOT*`` still force the plain
     ``-jar`` fallback (INV-COMP-003: provenance records the outcome).
     """
+    _boot_state = ensure_fresh_boot_archive(
+        build_root=BUILD_ROOT,
+        source_repo=SOURCE_REPO,
+        auto_refresh=True,
+    )
+    if _boot_state.get("status") == "refreshed":
+        print(
+            "run_nofib: auto-refreshed stale boot-archive "
+            f"({_boot_state.get('boot_archive_compiler_rts_sha256')})",
+            flush=True,
+        )
     return suite_aot_state(
         java=java, variant=aot_variant_for_jvm(variant),
         extra_jvm_flags=extra_jvm_flags, disabled=disabled,
