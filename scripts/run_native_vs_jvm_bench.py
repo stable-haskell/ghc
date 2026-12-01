@@ -122,6 +122,53 @@ TIER4_COLD_ONLY_CELL_IDS = frozenset(
 )
 
 
+def build_suite_aot_block(
+    aot_cache: object,
+    train_ms: object,
+    wall_start_s: object,
+    mode: str,
+) -> dict:
+    """Top-level ``"aot"`` telemetry block (pure, never raises).
+
+    Strictly OUTSIDE cell execution timings: ``aot_train_ms`` is the
+    one-time shared-cache training/preparation elapsed,
+    ``aot_cache_bytes`` the on-disk cache size, ``aot_cache_hit`` whether
+    the cache was reused pre-existing (mtime predates ``wall_start_s``)
+    rather than trained this campaign, and ``aot_mode`` one of
+    ``"full"`` / ``"core-slim"`` / ``"disabled"``. Malformed inputs
+    degrade to honest ``None``/``False``, never to fabricated numbers
+    (INV-TEST-002).
+    """
+    try:
+        train_value = float(train_ms)
+        if not math.isfinite(train_value) or train_value < 0:
+            train_value = None
+    except (TypeError, ValueError):
+        train_value = None
+    cache_bytes: int | None = None
+    cache_hit = False
+    try:
+        if aot_cache is not None:
+            probe = Path(str(aot_cache))
+            if probe.is_file():
+                cache_bytes = probe.stat().st_size
+                if isinstance(wall_start_s, (int, float)) and math.isfinite(
+                    wall_start_s
+                ):
+                    cache_hit = (
+                        probe.stat().st_mtime < float(wall_start_s)
+                    )
+    except (OSError, ValueError):
+        cache_bytes = None
+        cache_hit = False
+    return {
+        "aot_train_ms": train_value,
+        "aot_cache_bytes": cache_bytes,
+        "aot_cache_hit": bool(cache_hit),
+        "aot_mode": str(mode),
+    }
+
+
 def cell_execution_mode(cell: dict, campaign_mode: str) -> str:
     """Per-cell execution mode honoring Note [Tier-4 Cold-Only Cells].
 
@@ -3523,10 +3570,23 @@ def main(argv: list[str] | None = None) -> int:
     # back to plain -jar launches with zero warnings).
     _aot_variant = "temurin" if args.jvm in ("temurin", "both") else "graalvm"
     _aot_profile = "warm" if mode == "warm-jit" else "cold"
+    # AOT cache training/preparation is timed ONCE here, strictly outside
+    # cell execution timings; per-cell forks never include it (Lane 105:
+    # AOT is listed separately, not in perf).
+    _aot_wall_start_s = time.time()
+    _aot_train_start = time.monotonic()
     _aot_helper, _aot_shared, _aot_cache = suite_aot_state(
         java=args.java, variant=_aot_variant,
         extra_jvm_flags=jvm_extra_flags, disabled=args.no_aot_cache,
         training_profile=_aot_profile,
+    )
+    _aot_train_ms = (time.monotonic() - _aot_train_start) * 1000.0
+    _aot_mode = (
+        "disabled" if _aot_cache is None
+        else ("core-slim" if _aot_profile == "warm" else "full")
+    )
+    suite_aot_block = build_suite_aot_block(
+        _aot_cache, _aot_train_ms, _aot_wall_start_s, mode=_aot_mode,
     )
     suite_aot = (_aot_helper, _aot_shared, _aot_cache)
     if _aot_cache is not None:
@@ -4212,6 +4272,9 @@ def main(argv: list[str] | None = None) -> int:
         # INV-TEST-004: top-level canonical-hs-pipeline claim consumed by
         # run_ab_reeval.check_warm_provenance (fail-closed without it).
         "provenance": provenance_claim,
+        # Lane 105: one-time AOT training/preparation telemetry, strictly
+        # outside per-cell execution timings.
+        "aot": suite_aot_block,
     }
     if reuse_native is not None:
         for cell_summary in summary["cells"]:

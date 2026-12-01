@@ -3405,20 +3405,28 @@ def summarize_inner(records: list[dict]) -> dict:
     """Campaign inner-ratio summary over ``ok`` records (pure).
 
     ``inner_geomean_ratio`` is the geometric mean of per-benchmark
-    ``inner_ratio`` (JIT warmup curve without the sandbox/AMFI floor);
-    ``inner_p50``/``inner_p90`` are nearest-rank percentiles. Empty when
-    no passing record carries an inner ratio (e.g. agent unavailable):
-    callers record the shape regardless so JSON/consumer schemas are
-    stable across campaigns.
+    ``inner_ratio_jvm_native`` (canonical; legacy ``inner_ratio`` accepted
+    as a fallback for older payloads) — the JIT warmup curve without the
+    sandbox/AMFI floor; ``inner_p50``/``inner_p90`` are nearest-rank
+    percentiles. Empty when no passing record carries an inner ratio
+    (e.g. agent unavailable): callers record the shape regardless so
+    JSON/consumer schemas are stable across campaigns.
     """
+
+    def _record_inner_ratio(record: dict) -> object:
+        value = record.get("inner_ratio_jvm_native")
+        if value is None:
+            value = record.get("inner_ratio")
+        return value
+
     ratios = [
-        float(record["inner_ratio"])
+        float(_record_inner_ratio(record))
         for record in records
         if record.get("ok") is True
-        and isinstance(record.get("inner_ratio"), (int, float))
-        and not isinstance(record.get("inner_ratio"), bool)
-        and math.isfinite(float(record["inner_ratio"]))
-        and float(record["inner_ratio"]) > 0
+        and isinstance(_record_inner_ratio(record), (int, float))
+        and not isinstance(_record_inner_ratio(record), bool)
+        and math.isfinite(float(_record_inner_ratio(record)))
+        and float(_record_inner_ratio(record)) > 0
     ]
     if not ratios:
         return {
@@ -3435,6 +3443,71 @@ def summarize_inner(records: list[dict]) -> dict:
         "inner_geomean_ratio": geomean,
         "inner_p50": _percentileordered(ratios, 0.50),
         "inner_p90": _percentileordered(ratios, 0.90),
+    }
+
+
+def _startup_ms(wall_ms: object, inner_ms: object) -> float | None:
+    """JVM/native startup overhead: ``max(0.0, wall - inner)`` (pure).
+
+    Both inputs must be positive finite medians; anything else (including
+    a missing inner marker) degrades to None, never to zero or a
+    fabricated negative (INV-TEST-002). ``max`` clamps timer skew so a
+    marginally-larger inner marker never reports negative startup.
+    """
+    for value in (wall_ms, inner_ms):
+        if (
+            isinstance(value, bool)
+            or not isinstance(value, (int, float))
+            or not math.isfinite(float(value))
+            or float(value) <= 0
+        ):
+            return None
+    return max(0.0, float(wall_ms) - float(inner_ms))
+
+
+def build_suite_aot_block(
+    aot_cache: object,
+    train_ms: object,
+    wall_start_s: object,
+    mode: str,
+) -> dict:
+    """Top-level ``"aot"`` telemetry block (pure, never raises).
+
+    Strictly OUTSIDE benchmark execution timings: ``aot_train_ms`` is the
+    one-time shared-cache training/preparation elapsed, ``aot_cache_bytes``
+    the on-disk cache size, ``aot_cache_hit`` whether the cache was reused
+    pre-existing (mtime predates ``wall_start_s``) rather than trained this
+    campaign, and ``aot_mode`` one of ``"full"`` / ``"core-slim"`` /
+    ``"disabled"``. Malformed inputs degrade to honest ``None``/``False``,
+    never to fabricated numbers (INV-TEST-002).
+    """
+    try:
+        train_value = float(train_ms)
+        if not math.isfinite(train_value) or train_value < 0:
+            train_value = None
+    except (TypeError, ValueError):
+        train_value = None
+    cache_bytes: int | None = None
+    cache_hit = False
+    try:
+        if aot_cache is not None:
+            probe = Path(str(aot_cache))
+            if probe.is_file():
+                cache_bytes = probe.stat().st_size
+                if isinstance(wall_start_s, (int, float)) and math.isfinite(
+                    wall_start_s
+                ):
+                    cache_hit = (
+                        probe.stat().st_mtime < float(wall_start_s)
+                    )
+    except (OSError, ValueError):
+        cache_bytes = None
+        cache_hit = False
+    return {
+        "aot_train_ms": train_value,
+        "aot_cache_bytes": cache_bytes,
+        "aot_cache_hit": bool(cache_hit),
+        "aot_mode": str(mode),
     }
 
 
@@ -4237,6 +4310,17 @@ def run_benchmark(
         )
     else:
         record["inner_ratio"] = None
+    # Canonical compute-ratio name (kept alongside legacy ``inner_ratio``
+    # for backward compatibility): pure Haskell compute, excluding
+    # JVM/AOT startup. Startup overheads ride alongside wall medians but
+    # never alter them (INV-TEST-003).
+    record["inner_ratio_jvm_native"] = record["inner_ratio"]
+    record["jvm_startup_ms"] = _startup_ms(
+        record.get("jvm_ms_median"), record.get("jvm_inner_ms")
+    )
+    record["native_startup_ms"] = _startup_ms(
+        record.get("native_ms_median"), record.get("native_inner_ms")
+    )
     record.pop("_native_stdout", None)
     record.pop("_jvm_stdout", None)
     if not keep_work:
@@ -5007,9 +5091,19 @@ def run_campaign(args: argparse.Namespace) -> int:
     # vendor gate); --no-aot-cache / GHC_JVM_NO_AOT=1 / -Dghcjvm.aot=false /
     # explicit -XX:AOT* flags / pre-25 GraalVM / missing inputs fall back
     # to plain -jar launches with zero warnings (INV-COMP-003).
+    # AOT cache training/preparation is timed ONCE here, strictly outside
+    # benchmark execution timings; per-benchmark ``wall_ms`` medians below
+    # never include it (Lane 105: AOT is listed separately, not in perf).
+    aot_wall_start_s = time.time()
+    aot_train_start = time.monotonic()
     aot_helper, aot_shared, aot_cache = resolve_suite_aot(
         java=java, variant=args.jvm,
         extra_jvm_flags=jvm_extra_flags, disabled=args.no_aot_cache,
+    )
+    aot_train_ms = (time.monotonic() - aot_train_start) * 1000.0
+    aot_block = build_suite_aot_block(
+        aot_cache, aot_train_ms, aot_wall_start_s,
+        mode="disabled" if aot_cache is None else "full",
     )
     aot_triple = (aot_helper, aot_shared, aot_cache)
     if aot_cache is not None:
@@ -5205,6 +5299,7 @@ def run_campaign(args: argparse.Namespace) -> int:
             "shared_jar": str(aot_shared) if aot_shared is not None else None,
             "cache": str(aot_cache) if aot_cache is not None else None,
         },
+        "aot": aot_block,
         "summary": summary,
         "inner_summary": summarize_inner(records),
         "results": records,

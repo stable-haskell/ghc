@@ -1534,6 +1534,78 @@ def _nofib_variant(nofib_data: dict) -> str | None:
     return str(variant).strip().lower()
 
 
+def _valid_inner_ratio_value(entry: dict) -> float | None:
+    """Per-entry compute ratio, or None when absent/malformed (pure).
+
+    Prefers the canonical ``inner_ratio_jvm_native`` (pure Haskell
+    compute, excluding JVM/AOT startup) with a fallback to the legacy
+    ``inner_ratio`` spelling from older ``run_nofib.py`` payloads.
+    Non-positive/non-finite values are refused, never averaged in
+    (INV-TEST-002, INV-TEST-003).
+    """
+    for key in ("inner_ratio_jvm_native", "inner_ratio"):
+        value = entry.get(key)
+        if isinstance(value, bool):
+            continue
+        if isinstance(value, (int, float)) and math.isfinite(value):
+            if value > 0:
+                return float(value)
+    return None
+
+
+def _valid_startup_ms_value(entry: dict, key: str) -> float | None:
+    """Per-entry startup overhead in ms, or None when absent/malformed."""
+    value = entry.get(key)
+    if isinstance(value, bool):
+        return None
+    if (
+        isinstance(value, (int, float))
+        and math.isfinite(value)
+        and value >= 0
+    ):
+        return float(value)
+    return None
+
+
+def _sanitize_nofib_aot_block(raw: object) -> dict | None:
+    """Sanitized ``"aot"`` telemetry block, or None when unusable (pure).
+
+    Field-wise graceful degradation (INV-TEST-002): a malformed
+    ``aot_train_ms`` (negative/NaN/non-numeric) becomes ``None`` rather
+    than a fabricated number, and a non-dict payload drops the block
+    entirely. Never raises, never contaminates ratio statistics.
+    """
+    if not isinstance(raw, dict):
+        return None
+    train = raw.get("aot_train_ms")
+    train_ms: float | None = None
+    if (
+        isinstance(train, (int, float))
+        and not isinstance(train, bool)
+        and math.isfinite(train)
+        and train >= 0
+    ):
+        train_ms = float(train)
+    cache_bytes: int | None = None
+    raw_bytes = raw.get("aot_cache_bytes")
+    if (
+        isinstance(raw_bytes, (int, float))
+        and not isinstance(raw_bytes, bool)
+        and math.isfinite(raw_bytes)
+        and raw_bytes >= 0
+        and float(raw_bytes).is_integer()
+    ):
+        cache_bytes = int(raw_bytes)
+    mode = raw.get("aot_mode")
+    mode_str = str(mode).strip() if isinstance(mode, str) and mode.strip() else "unknown"
+    return {
+        "aot_train_ms": train_ms,
+        "aot_cache_bytes": cache_bytes,
+        "aot_cache_hit": raw.get("aot_cache_hit") is True,
+        "aot_mode": mode_str,
+    }
+
+
 def _build_nofib_summary(nofib_data: dict) -> dict:
     """Build a NoFib summary dict from byte-identical passes only.
 
@@ -1582,6 +1654,8 @@ def _build_nofib_summary(nofib_data: dict) -> dict:
         if isinstance(candidate, str) and candidate.strip():
             nofib_host = candidate
     benchmarks: dict[str, dict] = {}
+    inner_ratios: list[float] = []
+    jvm_startups: list[float] = []
     for entry in ok_entries:
         record: dict = {
             "category": str(entry.get("category", "unknown")),
@@ -1591,7 +1665,23 @@ def _build_nofib_summary(nofib_data: dict) -> dict:
         if native_ms is not None and jvm_ms is not None:
             record["native_ms"] = native_ms
             record["jvm_ms"] = jvm_ms
+        inner_ratio = _valid_inner_ratio_value(entry)
+        if inner_ratio is not None:
+            inner_ratios.append(inner_ratio)
+            record["inner_ratio_jvm_native"] = inner_ratio
+        jvm_startup = _valid_startup_ms_value(entry, "jvm_startup_ms")
+        if jvm_startup is not None:
+            jvm_startups.append(jvm_startup)
+            record["jvm_startup_ms"] = jvm_startup
+        native_startup = _valid_startup_ms_value(entry, "native_startup_ms")
+        if native_startup is not None:
+            record["native_startup_ms"] = native_startup
         benchmarks[str(entry.get("benchmark"))] = record
+    inner_geomean_ratio = safe_geomean(inner_ratios) if inner_ratios else None
+    ordered_startups = sorted(jvm_startups)
+    median_jvm_startup_ms = (
+        quantile(ordered_startups, 0.50) if ordered_startups else None
+    )
     summary: dict = {
         "benchmarks": benchmarks,
         "speed": _normalize_nofib_speed(nofib_data),
@@ -1630,6 +1720,22 @@ def _build_nofib_summary(nofib_data: dict) -> dict:
     }
     if nofib_host is not None:
         summary["host"] = nofib_host
+    # Lane 105: compute (inner, excl. JVM/AOT startup) and AOT training /
+    # startup overhead are ingested as SEPARATE values alongside — never
+    # inside — the wall-clock ``geomean_ratio`` (INV-TEST-003: the wall
+    # geomean above is byte-identical to before). Historical payloads
+    # without these fields degrade to ``None`` (rendered as ``—`` with a
+    # "pre-split wall only" note), never to fabricated numbers.
+    summary["inner_geomean_ratio"] = inner_geomean_ratio
+    summary["log10_inner_geomean_ratio"] = (
+        math.log10(inner_geomean_ratio)
+        if inner_geomean_ratio is not None
+        else None
+    )
+    summary["median_jvm_startup_ms"] = median_jvm_startup_ms
+    sanitized_aot = _sanitize_nofib_aot_block(nofib_data.get("aot"))
+    if sanitized_aot is not None:
+        summary["aot"] = sanitized_aot
     return summary
 
 
@@ -5282,6 +5388,9 @@ def render_markdown(history: dict) -> str:
     kpi_md = render_nofib_speed_kpi_markdown(snapshots)
     if kpi_md:
         out += [kpi_md, ""]
+    compute_aot_md = render_nofib_compute_aot_markdown(snapshots)
+    if compute_aot_md:
+        out += [compute_aot_md, ""]
     per_wave_md = render_per_wave_markdown(snapshots)
     if per_wave_md:
         out += [per_wave_md, ""]
@@ -5401,6 +5510,12 @@ def render_markdown(history: dict) -> str:
         "- `nofib_summary` is strictly Temurin (`jvm_variant == "
         "\"temurin\"`); GraalVM NoFib JSONs use "
         "`--ingest-graal-nofib-json` (`graal_nofib_summary`).",
+        "- NoFib compute vs AOT/startup split (Lane 105): "
+        "`inner_geomean_ratio` (pure Haskell compute, excl. JVM/AOT "
+        "startup) and the top-level `aot` block (`aot_train_ms`, "
+        "`aot_cache_bytes`, `aot_cache_hit`) are listed SEPARATELY from "
+        "the wall-clock geomean; AOT training is never in perf timings. "
+        "Pre-split snapshots render `— (pre-split wall only)`.",
         "- Canonical NoFib slots are strictly `fast`: `norm`/`slow` runs "
         "are rejected from `nofib_summary` / `graal_nofib_summary` and "
         "ingest via `--ingest-nofib-norm-json` / `--ingest-nofib-slow-json` "
@@ -7099,12 +7214,20 @@ def render_nofib_unified_markdown(snapshots: list[dict]) -> str:
         "Snapshots table._",
         "",
         "| Wave | Passed/Total | Overall geomean | p10 | p50 | p90 | "
-        "imaginary | spectral | shootout | real |",
-        "| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |",
+        "imaginary | spectral | shootout | real | "
+        "Compute geomean (inner) | AOT training / Startup |",
+        "| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | "
+        "--- | --- |",
     ]
     for short, snap in zip(shorts, table_snaps):
         nofib = snap.get("nofib_summary") or {}
         cats = nofib.get("category_geomeans") or {}
+        inner = nofib.get("inner_geomean_ratio")
+        inner_txt = (
+            fmt_ratio(float(inner))
+            if isinstance(inner, (int, float)) and math.isfinite(inner)
+            else "—"
+        )
         lines.append(
             f"| `{short}` | {nofib.get('passed')}/{nofib.get('total')} | "
             f"{fmt_ratio(nofib.get('geomean_ratio'))} | "
@@ -7114,7 +7237,9 @@ def render_nofib_unified_markdown(snapshots: list[dict]) -> str:
             f"{fmt_ratio(cats.get('imaginary'))} | "
             f"{fmt_ratio(cats.get('spectral'))} | "
             f"{fmt_ratio(cats.get('shootout'))} | "
-            f"{fmt_ratio(cats.get('real'))} |"
+            f"{fmt_ratio(cats.get('real'))} | "
+            f"{inner_txt} | "
+            f"{_nofib_aot_cell_text(nofib)} |"
         )
     lines.append("")
     return "\n".join(lines)
@@ -7140,6 +7265,20 @@ def render_nofib_unified_html(snapshots: list[dict]) -> str:
             f"<td class='num'>{fmt_ratio(((snap.get('nofib_summary') or {}).get('category_geomeans') or {}).get(cat))}</td>"
             for cat in ("imaginary", "spectral", "shootout", "real")
         )
+        + "".join(
+            f"<td class='num'>{xml_escape(_nofib_aot_cell_text(snap.get('nofib_summary') or {}))}</td>"
+            if cat == "aot"
+            else (
+                "<td class='num'>"
+                + (
+                    fmt_ratio((snap.get('nofib_summary') or {}).get('inner_geomean_ratio'))
+                    if isinstance((snap.get('nofib_summary') or {}).get('inner_geomean_ratio'), (int, float))
+                    else "—"
+                )
+                + "</td>"
+            )
+            for cat in ("compute", "aot")
+        )
         + "</tr>"
         for short, snap in zip(table_shorts, table_snaps)
     )
@@ -7148,13 +7287,16 @@ def render_nofib_unified_html(snapshots: list[dict]) -> str:
         "<p>Unified NoFib distribution across waves: each wave has its own "
         "hue-rotated color and sub-lane per category; light dots are "
         "per-benchmark ratios, dark vertical bars are per-wave category "
-        "geomeans. Failed/oracle-mismatched benchmarks excluded.</p>"
+        "geomeans. Failed/oracle-mismatched benchmarks excluded. "
+        "Compute (inner, excl. startup) and AOT training / startup are "
+        "separate columns: AOT training is never in perf timings.</p>"
         f"{nofib_legend_html(snapshot_short_labels(bearing))}"
         f"{svg_nofib_merged(snapshots)}"
         "<table><tr><th>Wave</th><th>Passed/Total</th>"
         "<th>Overall geomean</th><th>p10</th><th>p50</th><th>p90</th>"
         "<th>imaginary</th><th>spectral</th><th>shootout</th>"
-        "<th>real</th></tr>"
+        "<th>real</th><th>Compute geomean (inner)</th>"
+        "<th>AOT training / Startup</th></tr>"
         f"{rows}</table>"
     )
 
@@ -7405,6 +7547,96 @@ def render_nofib_speed_kpi_html(snapshots: list[dict]) -> str:
         "<table><tr><th>Runtime</th><th>Speed</th><th>Geomean</th>"
         "<th style='text-align:left'>Source</th></tr>"
         f"{body}</table>"
+    )
+
+
+def _nofib_aot_cell_text(summary: dict) -> str:
+    """``AOT training / startup`` cell text (``—`` when pre-split)."""
+    aot = summary.get("aot")
+    train_txt = "—"
+    if isinstance(aot, dict):
+        train = aot.get("aot_train_ms")
+        if isinstance(train, (int, float)) and math.isfinite(train):
+            train_txt = f"{fmt_ms(float(train))} ({aot.get('aot_mode', 'unknown')})"
+    startup = summary.get("median_jvm_startup_ms")
+    startup_txt = (
+        fmt_ms(float(startup))
+        if isinstance(startup, (int, float)) and math.isfinite(startup)
+        else "—"
+    )
+    if train_txt == "—" and startup_txt == "—":
+        return "— (pre-split wall only)"
+    return f"train {train_txt} / startup {startup_txt}"
+
+
+def render_nofib_compute_aot_markdown(snapshots: list[dict]) -> str:
+    """``1c · NoFib compute vs AOT training & startup`` Markdown card."""
+    bearing = [s for s in snapshots if isinstance(s.get("nofib_summary"), dict)]
+    if not bearing:
+        return ""
+    snap = bearing[-1]
+    summary = snap.get("nofib_summary") or {}
+    short = short_wave_label(str(snap.get("id", "")))
+    inner = summary.get("inner_geomean_ratio")
+    inner_txt = (
+        fmt_ratio(float(inner))
+        if isinstance(inner, (int, float)) and math.isfinite(inner)
+        else "— (pre-split wall only)"
+    )
+    lines = [
+        "## 1c · NoFib compute vs AOT training & startup",
+        "",
+        "_Compute (inner, excl. JVM/AOT startup) and AOT training / "
+        "startup overhead are two SEPARATE values: AOT training is never "
+        "in perf timings. `— (pre-split wall only)` marks snapshots "
+        "ingested before the split (their wall geomean stays authoritative; "
+        "nothing is fabricated)._",
+        "",
+        "| Wave | Compute geomean (inner, excl. startup) | "
+        "Median JVM startup | AOT training |",
+        "| --- | --- | --- | --- |",
+        f"| `{short}` | {inner_txt} | "
+        f"{fmt_ms(summary.get('median_jvm_startup_ms')) if isinstance(summary.get('median_jvm_startup_ms'), (int, float)) else '— (pre-split wall only)'} | "
+        f"{_nofib_aot_cell_text(summary)} |",
+        "",
+    ]
+    return "\n".join(lines)
+
+
+def render_nofib_compute_aot_html(snapshots: list[dict]) -> str:
+    """``1c · NoFib compute vs AOT training & startup`` HTML card."""
+    bearing = [s for s in snapshots if isinstance(s.get("nofib_summary"), dict)]
+    if not bearing:
+        return ""
+    snap = bearing[-1]
+    summary = snap.get("nofib_summary") or {}
+    short = xml_escape(short_wave_label(str(snap.get("id", ""))))
+    inner = summary.get("inner_geomean_ratio")
+    inner_txt = (
+        fmt_ratio(float(inner))
+        if isinstance(inner, (int, float)) and math.isfinite(inner)
+        else "— (pre-split wall only)"
+    )
+    startup = summary.get("median_jvm_startup_ms")
+    startup_txt = (
+        fmt_ms(float(startup))
+        if isinstance(startup, (int, float)) and math.isfinite(startup)
+        else "— (pre-split wall only)"
+    )
+    return (
+        "<h2>1c · NoFib compute vs AOT training &amp; startup</h2>"
+        "<p>Compute (inner, excl. JVM/AOT startup) and AOT training / "
+        "startup overhead are two separate values: AOT training is never "
+        "in perf timings. “— (pre-split wall only)” marks snapshots "
+        "ingested before the split.</p>"
+        "<table><tr><th>Wave</th>"
+        "<th>Compute geomean (inner, excl. startup)</th>"
+        "<th>Median JVM startup</th><th>AOT training</th></tr>"
+        f"<tr><td><code>{short}</code></td>"
+        f"<td class='num'>{xml_escape(inner_txt)}</td>"
+        f"<td class='num'>{xml_escape(startup_txt)}</td>"
+        f"<td class='num'>{xml_escape(_nofib_aot_cell_text(summary))}</td>"
+        "</tr></table>"
     )
 
 
@@ -11098,6 +11330,7 @@ def render_html(history: dict) -> str:
     pills_html = render_multibackend_filter_pills_html(history)
     extra_swatches = _multibackend_legend_swatches_html(history)
     nofib_kpi_html = render_nofib_speed_kpi_html(snapshots)
+    nofib_compute_aot_html = render_nofib_compute_aot_html(snapshots)
     latest_cells = (_sanitized_render_cells(snapshots[-1])
                     if snapshots and isinstance(snapshots[-1], dict) else {})
     lane98_cells, lane98_carried = apply_backend_carryforward(snapshots)
@@ -11142,6 +11375,7 @@ def render_html(history: dict) -> str:
         "cold series share their backend color (see labels); thin dashed "
         "lines are log-linear trendlines, not coverage</p>",
         *([nofib_kpi_html] if nofib_kpi_html else []),
+        *([nofib_compute_aot_html] if nofib_compute_aot_html else []),
         *([
             "<h2>2 · Category performance spider (log10 radial)</h2>",
             lane98_spider,

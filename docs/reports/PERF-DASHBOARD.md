@@ -151,6 +151,15 @@ _NoFib geomean per input-size speed on the latest snapshot. `last: <val> (<wave>
 | GraalVM | `slow` | 9.85x (103/118 · partial) | last: 9.85x @ `wave-40` |
 
 
+## 1c · NoFib compute vs AOT training & startup
+
+_Compute (inner, excl. JVM/AOT startup) and AOT training / startup overhead are two SEPARATE values: AOT training is never in perf timings. `— (pre-split wall only)` marks snapshots ingested before the split (their wall geomean stays authoritative; nothing is fabricated)._
+
+| Wave | Compute geomean (inner, excl. startup) | Median JVM startup | AOT training |
+| --- | --- | --- | --- |
+| `2026-12-01-post-865aa0f49-w94z` | — (pre-split wall only) | — (pre-split wall only) | — (pre-split wall only) |
+
+
 <details>
 <summary><strong>Per-wave optimizations</strong> (57 waves)</summary>
 
@@ -372,62 +381,62 @@ _Unpaired/unresolved cells excluded from the chart (24): `alex-happy-parsec-fron
 
 _Unified color-coded NoFib distribution: one sub-lane per wave in each category row (see HTML chart). Full snapshot ids stay in the Snapshots table._
 
-| Wave | Passed/Total | Overall geomean | p10 | p50 | p90 | imaginary | spectral | shootout | real |
-| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| `baseline` | 101/118 | 12.7x | 7.85x | 13.4x | 19.4x | 11.1x | 12.9x | 12.3x | 13.5x |
-| `wave-3` | 106/118 | 13.1x | 7.86x | 13.5x | 20.6x | 11.1x | 13.0x | 14.2x | 14.4x |
-| `wave-4` | 112/118 | 14.3x | 7.88x | 13.6x | 27.6x | 11.1x | 13.0x | 21.6x | 17.2x |
-| `wave-5` | 114/118 | 13.7x | 7.86x | 13.6x | 27.5x | 11.1x | 13.3x | 14.1x | 15.9x |
-| `wave-5b` | 114/118 | 7.56x | 5.41x | 7.50x | 10.2x | 5.95x | 7.47x | 9.36x | 8.23x |
-| `wave-6` | 114/118 | 7.15x | 5.02x | 6.92x | 10.5x | 5.72x | 6.82x | 9.22x | 8.16x |
-| `wave-7` | 114/118 | 5.84x | 4.22x | 5.75x | 8.08x | 4.36x | 5.82x | 7.52x | 6.35x |
-| `wave-8` | 114/118 | 5.83x | 4.24x | 5.74x | 7.98x | 4.69x | 5.73x | 8.00x | 6.20x |
-| `wave-9` | 114/118 | 8.71x | 5.96x | 8.75x | 11.9x | 7.83x | 8.22x | 11.7x | 9.51x |
-| `wave-10` | 114/118 | 7.03x | 5.03x | 6.87x | 9.68x | 5.47x | 7.17x | 10.0x | 7.06x |
-| `wave-11` | 114/118 | 6.81x | 4.89x | 6.80x | 9.12x | 5.68x | 6.69x | 9.13x | 7.16x |
-| `wave-12` | 114/118 | 6.81x | 4.38x | 6.86x | 9.70x | 5.61x | 6.40x | 9.07x | 7.81x |
-| `wave-13` | 114/118 | 5.91x | 4.30x | 5.71x | 8.16x | 4.63x | 5.80x | 8.37x | 6.32x |
-| `wave-14` | 114/118 | 6.16x | 4.43x | 5.98x | 8.28x | 5.10x | 5.90x | 8.22x | 6.80x |
-| `wave-15` | 114/118 | 5.62x | 4.30x | 5.44x | 7.66x | 4.69x | 5.40x | 8.00x | 6.06x |
-| `wave-16` | 114/118 | 6.94x | 4.85x | 7.04x | 9.75x | 5.62x | 6.83x | 8.25x | 7.57x |
-| `wave-17` | 114/118 | 6.90x | 4.67x | 6.89x | 9.76x | 5.47x | 6.83x | 8.28x | 7.49x |
-| `wave-18` | 114/118 | 7.21x | 5.03x | 7.24x | 9.84x | 5.91x | 7.11x | 8.46x | 7.84x |
-| `wave-19` | 114/118 | 5.35x | 3.84x | 5.30x | 7.54x | 4.29x | 5.23x | 6.52x | 5.89x |
-| `wave-20` | 114/118 | 5.33x | 3.87x | 5.25x | 7.66x | 4.31x | 5.21x | 6.10x | 5.96x |
-| `wave-21` | 114/118 | 6.41x | 4.51x | 6.41x | 8.80x | 5.03x | 6.33x | 7.40x | 7.09x |
-| `wave-25` | 114/118 | 6.11x | n/a | n/a | n/a | 4.95x | 6.28x | 7.20x | 6.16x |
-| `wave-26b` | 114/118 | 6.06x | 3.66x | 6.29x | 8.51x | 4.92x | 6.26x | 7.07x | 6.09x |
-| `wave-27` | 114/118 | 6.47x | 4.17x | 6.63x | 8.92x | 5.35x | 6.69x | 7.56x | 6.44x |
-| `wave-22a` | 114/118 | 6.17x | 3.68x | 6.38x | 8.63x | 5.00x | 6.38x | 7.23x | 6.19x |
-| `wave-21b` | 114/118 | 6.07x | 3.69x | 6.24x | 8.49x | 4.98x | 6.30x | 6.90x | 6.06x |
-| `wave-28` | 114/118 | 6.14x | 3.70x | 6.35x | 8.63x | 5.03x | 6.36x | 7.00x | 6.14x |
-| `wave-26a` | 114/118 | 6.59x | 4.24x | 6.77x | 9.05x | 5.41x | 6.82x | 7.50x | 6.58x |
-| `wave-24` | 114/118 | 6.36x | 3.94x | 6.58x | 9.03x | 5.08x | 6.58x | 7.16x | 6.47x |
-| `wave-28d` | 114/118 | 6.34x | 4.05x | 6.51x | 8.97x | 5.12x | 6.59x | 7.04x | 6.38x |
-| `wave-29` | 114/118 | 6.70x | 4.36x | 6.95x | 9.32x | 5.54x | 6.97x | 7.55x | 6.64x |
-| `wave-28c` | 114/118 | 6.26x | 4.09x | 6.44x | 8.94x | 5.13x | 6.50x | 6.87x | 6.26x |
-| `wave-30` | 114/118 | 6.54x | 4.33x | 6.77x | 8.88x | 5.46x | 6.85x | 7.13x | 6.42x |
-| `wave-31` | 114/118 | 5.98x | 3.84x | 6.27x | 8.35x | 4.86x | 6.26x | 6.69x | 5.92x |
-| `wave-32` | 114/118 | 6.23x | 3.98x | 6.36x | 8.62x | 4.87x | 6.59x | 6.91x | 6.18x |
-| `wave-33` | 114/118 | 6.63x | 4.40x | 7.02x | 8.95x | 5.23x | 7.10x | 7.47x | 6.37x |
-| `wave-33c` | 114/118 | 6.69x | 4.48x | 7.08x | 9.06x | 5.21x | 7.16x | 7.42x | 6.49x |
-| `wave-33d` | 114/118 | 6.75x | 4.41x | 7.08x | 9.19x | 5.27x | 7.13x | 7.41x | 6.69x |
-| `wave-34a` | 114/118 | 6.64x | 4.23x | 6.97x | 9.63x | 5.03x | 7.03x | 7.17x | 6.70x |
-| `wave-34b` | 114/118 | 6.63x | 4.24x | 6.88x | 9.58x | 5.06x | 6.99x | 7.26x | 6.70x |
-| `wave-34d` | 114/118 | 6.90x | 4.36x | 7.21x | 10.2x | 5.21x | 7.23x | 8.24x | 6.93x |
-| `wave-34k` | 114/118 | 7.03x | 4.49x | 7.34x | 10.3x | 5.63x | 7.22x | 7.52x | 7.29x |
-| `wave-29s` | 114/118 | 7.13x | 4.76x | 7.50x | 9.84x | 5.51x | 7.53x | 7.84x | 7.12x |
-| `wave-35d` | 114/118 | 6.53x | 4.15x | 6.67x | 9.31x | 5.14x | 6.97x | 7.09x | 6.35x |
-| `wave-35h` | 114/118 | 6.05x | 3.89x | 6.27x | 8.35x | 4.66x | 6.50x | 6.81x | 5.86x |
-| `wave-35i` | 114/118 | 5.98x | 3.94x | 6.20x | 8.33x | 4.61x | 6.39x | 6.86x | 5.81x |
-| `wave-36` | 114/118 | 5.86x | 3.39x | 6.27x | 8.58x | 4.35x | 6.26x | 5.38x | 6.08x |
-| `wave-37` | 114/118 | 5.47x | 3.40x | 5.73x | 7.93x | 4.15x | 5.89x | 4.78x | 5.59x |
-| `wave-38` | 114/118 | 5.71x | 3.51x | 6.10x | 8.10x | 4.36x | 6.26x | 5.30x | 5.57x |
-| `wave-39` | 114/118 | 5.91x | 3.74x | 6.25x | 8.48x | 4.53x | 6.49x | 5.20x | 5.80x |
-| `wave-40` | 114/118 | 19.9x | 11.8x | 22.4x | 31.0x | 15.5x | 23.2x | 18.1x | 17.3x |
-| `wave-43` | 103/118 | 21.1x | 12.4x | 23.5x | 36.3x | 16.2x | 24.5x | 18.3x | 18.7x |
-| `wave-44` | 112/118 | 18.9x | 9.84x | 22.1x | 32.9x | 15.8x | 23.0x | 14.8x | 15.2x |
-| `2026-12-01-post-865aa0f49-w94z` | 113/118 | 24.0x | 14.6x | 26.8x | 39.9x | 19.9x | 27.9x | 21.3x | 20.6x |
+| Wave | Passed/Total | Overall geomean | p10 | p50 | p90 | imaginary | spectral | shootout | real | Compute geomean (inner) | AOT training / Startup |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| `baseline` | 101/118 | 12.7x | 7.85x | 13.4x | 19.4x | 11.1x | 12.9x | 12.3x | 13.5x | — | — (pre-split wall only) |
+| `wave-3` | 106/118 | 13.1x | 7.86x | 13.5x | 20.6x | 11.1x | 13.0x | 14.2x | 14.4x | — | — (pre-split wall only) |
+| `wave-4` | 112/118 | 14.3x | 7.88x | 13.6x | 27.6x | 11.1x | 13.0x | 21.6x | 17.2x | — | — (pre-split wall only) |
+| `wave-5` | 114/118 | 13.7x | 7.86x | 13.6x | 27.5x | 11.1x | 13.3x | 14.1x | 15.9x | — | — (pre-split wall only) |
+| `wave-5b` | 114/118 | 7.56x | 5.41x | 7.50x | 10.2x | 5.95x | 7.47x | 9.36x | 8.23x | — | — (pre-split wall only) |
+| `wave-6` | 114/118 | 7.15x | 5.02x | 6.92x | 10.5x | 5.72x | 6.82x | 9.22x | 8.16x | — | — (pre-split wall only) |
+| `wave-7` | 114/118 | 5.84x | 4.22x | 5.75x | 8.08x | 4.36x | 5.82x | 7.52x | 6.35x | — | — (pre-split wall only) |
+| `wave-8` | 114/118 | 5.83x | 4.24x | 5.74x | 7.98x | 4.69x | 5.73x | 8.00x | 6.20x | — | — (pre-split wall only) |
+| `wave-9` | 114/118 | 8.71x | 5.96x | 8.75x | 11.9x | 7.83x | 8.22x | 11.7x | 9.51x | — | — (pre-split wall only) |
+| `wave-10` | 114/118 | 7.03x | 5.03x | 6.87x | 9.68x | 5.47x | 7.17x | 10.0x | 7.06x | — | — (pre-split wall only) |
+| `wave-11` | 114/118 | 6.81x | 4.89x | 6.80x | 9.12x | 5.68x | 6.69x | 9.13x | 7.16x | — | — (pre-split wall only) |
+| `wave-12` | 114/118 | 6.81x | 4.38x | 6.86x | 9.70x | 5.61x | 6.40x | 9.07x | 7.81x | — | — (pre-split wall only) |
+| `wave-13` | 114/118 | 5.91x | 4.30x | 5.71x | 8.16x | 4.63x | 5.80x | 8.37x | 6.32x | — | — (pre-split wall only) |
+| `wave-14` | 114/118 | 6.16x | 4.43x | 5.98x | 8.28x | 5.10x | 5.90x | 8.22x | 6.80x | — | — (pre-split wall only) |
+| `wave-15` | 114/118 | 5.62x | 4.30x | 5.44x | 7.66x | 4.69x | 5.40x | 8.00x | 6.06x | — | — (pre-split wall only) |
+| `wave-16` | 114/118 | 6.94x | 4.85x | 7.04x | 9.75x | 5.62x | 6.83x | 8.25x | 7.57x | — | — (pre-split wall only) |
+| `wave-17` | 114/118 | 6.90x | 4.67x | 6.89x | 9.76x | 5.47x | 6.83x | 8.28x | 7.49x | — | — (pre-split wall only) |
+| `wave-18` | 114/118 | 7.21x | 5.03x | 7.24x | 9.84x | 5.91x | 7.11x | 8.46x | 7.84x | — | — (pre-split wall only) |
+| `wave-19` | 114/118 | 5.35x | 3.84x | 5.30x | 7.54x | 4.29x | 5.23x | 6.52x | 5.89x | — | — (pre-split wall only) |
+| `wave-20` | 114/118 | 5.33x | 3.87x | 5.25x | 7.66x | 4.31x | 5.21x | 6.10x | 5.96x | — | — (pre-split wall only) |
+| `wave-21` | 114/118 | 6.41x | 4.51x | 6.41x | 8.80x | 5.03x | 6.33x | 7.40x | 7.09x | — | — (pre-split wall only) |
+| `wave-25` | 114/118 | 6.11x | n/a | n/a | n/a | 4.95x | 6.28x | 7.20x | 6.16x | — | — (pre-split wall only) |
+| `wave-26b` | 114/118 | 6.06x | 3.66x | 6.29x | 8.51x | 4.92x | 6.26x | 7.07x | 6.09x | — | — (pre-split wall only) |
+| `wave-27` | 114/118 | 6.47x | 4.17x | 6.63x | 8.92x | 5.35x | 6.69x | 7.56x | 6.44x | — | — (pre-split wall only) |
+| `wave-22a` | 114/118 | 6.17x | 3.68x | 6.38x | 8.63x | 5.00x | 6.38x | 7.23x | 6.19x | — | — (pre-split wall only) |
+| `wave-21b` | 114/118 | 6.07x | 3.69x | 6.24x | 8.49x | 4.98x | 6.30x | 6.90x | 6.06x | — | — (pre-split wall only) |
+| `wave-28` | 114/118 | 6.14x | 3.70x | 6.35x | 8.63x | 5.03x | 6.36x | 7.00x | 6.14x | — | — (pre-split wall only) |
+| `wave-26a` | 114/118 | 6.59x | 4.24x | 6.77x | 9.05x | 5.41x | 6.82x | 7.50x | 6.58x | — | — (pre-split wall only) |
+| `wave-24` | 114/118 | 6.36x | 3.94x | 6.58x | 9.03x | 5.08x | 6.58x | 7.16x | 6.47x | — | — (pre-split wall only) |
+| `wave-28d` | 114/118 | 6.34x | 4.05x | 6.51x | 8.97x | 5.12x | 6.59x | 7.04x | 6.38x | — | — (pre-split wall only) |
+| `wave-29` | 114/118 | 6.70x | 4.36x | 6.95x | 9.32x | 5.54x | 6.97x | 7.55x | 6.64x | — | — (pre-split wall only) |
+| `wave-28c` | 114/118 | 6.26x | 4.09x | 6.44x | 8.94x | 5.13x | 6.50x | 6.87x | 6.26x | — | — (pre-split wall only) |
+| `wave-30` | 114/118 | 6.54x | 4.33x | 6.77x | 8.88x | 5.46x | 6.85x | 7.13x | 6.42x | — | — (pre-split wall only) |
+| `wave-31` | 114/118 | 5.98x | 3.84x | 6.27x | 8.35x | 4.86x | 6.26x | 6.69x | 5.92x | — | — (pre-split wall only) |
+| `wave-32` | 114/118 | 6.23x | 3.98x | 6.36x | 8.62x | 4.87x | 6.59x | 6.91x | 6.18x | — | — (pre-split wall only) |
+| `wave-33` | 114/118 | 6.63x | 4.40x | 7.02x | 8.95x | 5.23x | 7.10x | 7.47x | 6.37x | — | — (pre-split wall only) |
+| `wave-33c` | 114/118 | 6.69x | 4.48x | 7.08x | 9.06x | 5.21x | 7.16x | 7.42x | 6.49x | — | — (pre-split wall only) |
+| `wave-33d` | 114/118 | 6.75x | 4.41x | 7.08x | 9.19x | 5.27x | 7.13x | 7.41x | 6.69x | — | — (pre-split wall only) |
+| `wave-34a` | 114/118 | 6.64x | 4.23x | 6.97x | 9.63x | 5.03x | 7.03x | 7.17x | 6.70x | — | — (pre-split wall only) |
+| `wave-34b` | 114/118 | 6.63x | 4.24x | 6.88x | 9.58x | 5.06x | 6.99x | 7.26x | 6.70x | — | — (pre-split wall only) |
+| `wave-34d` | 114/118 | 6.90x | 4.36x | 7.21x | 10.2x | 5.21x | 7.23x | 8.24x | 6.93x | — | — (pre-split wall only) |
+| `wave-34k` | 114/118 | 7.03x | 4.49x | 7.34x | 10.3x | 5.63x | 7.22x | 7.52x | 7.29x | — | — (pre-split wall only) |
+| `wave-29s` | 114/118 | 7.13x | 4.76x | 7.50x | 9.84x | 5.51x | 7.53x | 7.84x | 7.12x | — | — (pre-split wall only) |
+| `wave-35d` | 114/118 | 6.53x | 4.15x | 6.67x | 9.31x | 5.14x | 6.97x | 7.09x | 6.35x | — | — (pre-split wall only) |
+| `wave-35h` | 114/118 | 6.05x | 3.89x | 6.27x | 8.35x | 4.66x | 6.50x | 6.81x | 5.86x | — | — (pre-split wall only) |
+| `wave-35i` | 114/118 | 5.98x | 3.94x | 6.20x | 8.33x | 4.61x | 6.39x | 6.86x | 5.81x | — | — (pre-split wall only) |
+| `wave-36` | 114/118 | 5.86x | 3.39x | 6.27x | 8.58x | 4.35x | 6.26x | 5.38x | 6.08x | — | — (pre-split wall only) |
+| `wave-37` | 114/118 | 5.47x | 3.40x | 5.73x | 7.93x | 4.15x | 5.89x | 4.78x | 5.59x | — | — (pre-split wall only) |
+| `wave-38` | 114/118 | 5.71x | 3.51x | 6.10x | 8.10x | 4.36x | 6.26x | 5.30x | 5.57x | — | — (pre-split wall only) |
+| `wave-39` | 114/118 | 5.91x | 3.74x | 6.25x | 8.48x | 4.53x | 6.49x | 5.20x | 5.80x | — | — (pre-split wall only) |
+| `wave-40` | 114/118 | 19.9x | 11.8x | 22.4x | 31.0x | 15.5x | 23.2x | 18.1x | 17.3x | — | — (pre-split wall only) |
+| `wave-43` | 103/118 | 21.1x | 12.4x | 23.5x | 36.3x | 16.2x | 24.5x | 18.3x | 18.7x | — | — (pre-split wall only) |
+| `wave-44` | 112/118 | 18.9x | 9.84x | 22.1x | 32.9x | 15.8x | 23.0x | 14.8x | 15.2x | — | — (pre-split wall only) |
+| `2026-12-01-post-865aa0f49-w94z` | 113/118 | 24.0x | 14.6x | 26.8x | 39.9x | 19.9x | 27.9x | 21.3x | 20.6x | — | — (pre-split wall only) |
 
 
 ## 4b · NoFib speed stratification (`fast` / `norm` / `slow`)
@@ -911,6 +920,7 @@ _Standalone paired A/B runs (baseline flags off vs a single feature toggle on). 
 - Longitudinal wave snapshots require `--tier all` (39 cells including Tier-4 `json-parse-render`); partial `--tier 1,2,3` ingests are rejected unless `--allow-partial-tier` is passed.
 - `--reuse-native-from` preserves per-fork `native_fork_ns` / `native_geomean_ns` (never substituting the arithmetic-mean `native_mean_ns` into geometric-mean ratios) and keeps sub-tick `0 ns` cells (`bignum-arith-show:sentinel-t22671`) `unresolved`.
 - `nofib_summary` is strictly Temurin (`jvm_variant == "temurin"`); GraalVM NoFib JSONs use `--ingest-graal-nofib-json` (`graal_nofib_summary`).
+- NoFib compute vs AOT/startup split (Lane 105): `inner_geomean_ratio` (pure Haskell compute, excl. JVM/AOT startup) and the top-level `aot` block (`aot_train_ms`, `aot_cache_bytes`, `aot_cache_hit`) are listed SEPARATELY from the wall-clock geomean; AOT training is never in perf timings. Pre-split snapshots render `— (pre-split wall only)`.
 - Canonical NoFib slots are strictly `fast`: `norm`/`slow` runs are rejected from `nofib_summary` / `graal_nofib_summary` and ingest via `--ingest-nofib-norm-json` / `--ingest-nofib-slow-json` (`nofib_norm_summary` / `nofib_slow_summary`) and the GraalVM equivalents; per-benchmark `native_ms` / `jvm_ms` medians ride along for startup-cancelled marginal slopes.
 - Longitudinal `post-wave*` snapshots require `--claim-target <cell>[:<min_drop_pct>]` (default `>= 15%` drop on the wave's named sentinel cell) or `--min-geomean-drop-pct <pct>` (unless `--allow-plumbing-stage` is explicitly authorized); non-moving experiments belong in `--ingest-ab` (`opt-in` / `reject`).
 - Collateral regression caps ride along on every longitudinal `post-wave*` ingest (`--allow-plumbing-stage` opts out): paired warm geomean `+2%`, paired cold geomean `+5%`, per-cell warm `+25%` (baseline `jvm_warm_ms >= 5.0` ms, ratio *and* direct `jvm_ms` must both exceed the cap; `--allow-cell-regression <cell>` exempts named cells, recorded in `snapshot["method"]["allowed_cell_regressions"]`).
