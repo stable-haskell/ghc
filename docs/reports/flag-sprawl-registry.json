@@ -35,13 +35,13 @@
     ]
   },
   "summary": {
-    "total": 383,
+    "total": 386,
     "keep-user": 46,
     "keep-diagnostic": 76,
     "retire-commit-default": 42,
-    "retire-dead": 219,
+    "retire-dead": 222,
     "sysprop": 96,
-    "env": 273,
+    "env": 276,
     "compiler-flag": 14
   },
   "flags": [
@@ -6838,13 +6838,7 @@
         },
         {
           "file": "scripts/run_nofib.py",
-          "line": 2319,
-          "role": "mention",
-          "detail": "mention"
-        },
-        {
-          "file": "scripts/run_nofib.py",
-          "line": 2325,
+          "line": 2320,
           "role": "mention",
           "detail": "mention"
         },
@@ -6856,13 +6850,19 @@
         },
         {
           "file": "scripts/run_nofib.py",
-          "line": 5253,
+          "line": 2327,
           "role": "mention",
           "detail": "mention"
         },
         {
           "file": "scripts/run_nofib.py",
-          "line": 5263,
+          "line": 5265,
+          "role": "mention",
+          "detail": "mention"
+        },
+        {
+          "file": "scripts/run_nofib.py",
+          "line": 5275,
           "role": "mention",
           "detail": "mention"
         },
@@ -7654,13 +7654,13 @@
         },
         {
           "file": "scripts/run_nofib.py",
-          "line": 3275,
+          "line": 3276,
           "role": "mention",
           "detail": "mention"
         },
         {
           "file": "scripts/run_nofib.py",
-          "line": 3947,
+          "line": 3959,
           "role": "mention",
           "detail": "mention"
         },
@@ -9724,25 +9724,25 @@
         },
         {
           "file": "scripts/run_native_vs_jvm_bench.py",
-          "line": 2233,
+          "line": 2234,
           "role": "mention",
           "detail": "mention"
         },
         {
           "file": "scripts/run_nofib.py",
-          "line": 3465,
+          "line": 3466,
           "role": "mention",
           "detail": "mention"
         },
         {
           "file": "scripts/run_nofib.py",
-          "line": 4995,
+          "line": 5007,
           "role": "mention",
           "detail": "mention"
         },
         {
           "file": "scripts/run_nofib.py",
-          "line": 5290,
+          "line": 5302,
           "role": "mention",
           "detail": "mention"
         },
@@ -13004,13 +13004,13 @@
         },
         {
           "file": "scripts/run_upstream_runtests.py",
-          "line": 599,
+          "line": 600,
           "role": "mention",
           "detail": "mention"
         },
         {
           "file": "scripts/run_upstream_runtests.py",
-          "line": 665,
+          "line": 666,
           "role": "mention",
           "detail": "mention"
         },
@@ -15768,31 +15768,25 @@
         },
         {
           "file": "scripts/run_upstream_runtests.py",
-          "line": 482,
+          "line": 483,
           "role": "mention",
           "detail": "mention"
         },
         {
           "file": "scripts/run_upstream_runtests.py",
-          "line": 805,
+          "line": 806,
           "role": "mention",
           "detail": "shell-ref"
         },
         {
           "file": "scripts/run_upstream_runtests.py",
-          "line": 884,
+          "line": 885,
           "role": "mention",
           "detail": "shell-ref"
         },
         {
           "file": "scripts/run_upstream_runtests.py",
-          "line": 888,
-          "role": "mention",
-          "detail": "shell-ref"
-        },
-        {
-          "file": "scripts/run_upstream_runtests.py",
-          "line": 890,
+          "line": 889,
           "role": "mention",
           "detail": "shell-ref"
         },
@@ -15804,75 +15798,75 @@
         },
         {
           "file": "scripts/run_upstream_runtests.py",
-          "line": 893,
+          "line": 892,
           "role": "mention",
           "detail": "shell-ref"
         },
         {
           "file": "scripts/run_upstream_runtests.py",
-          "line": 897,
+          "line": 894,
           "role": "mention",
           "detail": "shell-ref"
         },
         {
           "file": "scripts/run_upstream_runtests.py",
-          "line": 902,
+          "line": 898,
           "role": "mention",
           "detail": "shell-ref"
         },
         {
           "file": "scripts/run_upstream_runtests.py",
-          "line": 904,
+          "line": 903,
           "role": "mention",
           "detail": "shell-ref"
         },
         {
           "file": "scripts/run_upstream_runtests.py",
-          "line": 923,
+          "line": 905,
+          "role": "mention",
+          "detail": "shell-ref"
+        },
+        {
+          "file": "scripts/run_upstream_runtests.py",
+          "line": 924,
           "role": "read",
           "detail": "get"
         },
         {
           "file": "scripts/run_upstream_runtests.py",
-          "line": 935,
+          "line": 936,
           "role": "mention",
           "detail": "shell-ref"
         },
         {
           "file": "scripts/run_upstream_runtests.py",
-          "line": 943,
+          "line": 944,
           "role": "mention",
           "detail": "shell-ref"
         },
         {
           "file": "scripts/run_upstream_runtests.py",
-          "line": 953,
+          "line": 954,
           "role": "mention",
           "detail": "shell-ref"
         },
         {
           "file": "scripts/run_upstream_runtests.py",
-          "line": 955,
+          "line": 956,
           "role": "mention",
           "detail": "shell-ref"
         },
         {
           "file": "scripts/run_upstream_runtests.py",
-          "line": 958,
+          "line": 959,
           "role": "mention",
           "detail": "shell-ref"
         },
         {
           "file": "scripts/run_upstream_runtests.py",
-          "line": 968,
+          "line": 969,
           "role": "mention",
           "detail": "mention"
-        },
-        {
-          "file": "scripts/run_upstream_runtests.py",
-          "line": 977,
-          "role": "mention",
-          "detail": "shell-ref"
         },
         {
           "file": "scripts/run_upstream_runtests.py",
@@ -15882,61 +15876,67 @@
         },
         {
           "file": "scripts/run_upstream_runtests.py",
-          "line": 1204,
+          "line": 979,
           "role": "mention",
           "detail": "shell-ref"
         },
         {
           "file": "scripts/run_upstream_runtests.py",
-          "line": 1508,
+          "line": 1205,
+          "role": "mention",
+          "detail": "shell-ref"
+        },
+        {
+          "file": "scripts/run_upstream_runtests.py",
+          "line": 1546,
           "role": "mention",
           "detail": "mention"
         },
         {
           "file": "scripts/run_upstream_runtests.py",
-          "line": 1521,
+          "line": 1559,
           "role": "mention",
           "detail": "mention"
         },
         {
           "file": "scripts/run_upstream_runtests.py",
-          "line": 1696,
+          "line": 1734,
           "role": "mention",
           "detail": "mention"
         },
         {
           "file": "scripts/run_upstream_runtests.py",
-          "line": 1702,
+          "line": 1740,
           "role": "read",
           "detail": "get"
         },
         {
           "file": "scripts/run_upstream_runtests.py",
-          "line": 1703,
+          "line": 1741,
           "role": "mention",
           "detail": "shell-ref"
         },
         {
           "file": "scripts/run_upstream_runtests.py",
-          "line": 1704,
+          "line": 1742,
           "role": "mention",
           "detail": "shell-ref"
         },
         {
           "file": "scripts/run_upstream_runtests.py",
-          "line": 2353,
+          "line": 2437,
           "role": "read",
           "detail": "get"
         },
         {
           "file": "scripts/run_upstream_runtests.py",
-          "line": 2449,
+          "line": 2533,
           "role": "mention",
           "detail": "mention"
         },
         {
           "file": "scripts/run_upstream_runtests.py",
-          "line": 2469,
+          "line": 2553,
           "role": "mention",
           "detail": "mention"
         },
@@ -16728,19 +16728,19 @@
         },
         {
           "file": "scripts/run_upstream_runtests.py",
-          "line": 1697,
+          "line": 1735,
           "role": "read",
           "detail": "get"
         },
         {
           "file": "scripts/run_upstream_runtests.py",
-          "line": 1699,
+          "line": 1737,
           "role": "mention",
           "detail": "shell-ref"
         },
         {
           "file": "scripts/run_upstream_runtests.py",
-          "line": 2302,
+          "line": 2386,
           "role": "mention",
           "detail": "shell-ref"
         },
@@ -16758,7 +16758,7 @@
         },
         {
           "file": "tests/foundation/test_run_upstream_runtests_config_triad.py",
-          "line": 82,
+          "line": 83,
           "role": "mention",
           "detail": "mention"
         },
@@ -16945,6 +16945,62 @@
       ]
     },
     {
+      "name": "GHC_STABLE_REV",
+      "kind": "env",
+      "bucket": "retire-dead",
+      "rationale": "Unread in production: referenced only in tests/Makefile or via bare mentions with no production reader. Delete the lookup/plumbing.",
+      "default": "stable-ghc-9.14",
+      "production_reads": 0,
+      "production_mentions": 0,
+      "test_refs": 2,
+      "override_refs": 0,
+      "hot_reads": 0,
+      "first_hot_read": "",
+      "values_seen": [],
+      "defining": [
+        {
+          "file": "tests/foundation/test_alpha1_stable_ghc_ng_cutover_triad.py",
+          "line": 17,
+          "role": "mention",
+          "detail": "mention"
+        },
+        {
+          "file": "tests/foundation/test_alpha1_stable_ghc_ng_cutover_triad.py",
+          "line": 55,
+          "role": "read",
+          "detail": "get=stable-ghc-9.14"
+        }
+      ]
+    },
+    {
+      "name": "GHC_STABLE_TREE",
+      "kind": "env",
+      "bucket": "retire-dead",
+      "rationale": "Unread in production: referenced only in tests/Makefile or via bare mentions with no production reader. Delete the lookup/plumbing.",
+      "default": "/Users/angerman/Projects/stable-haskell/ghc",
+      "production_reads": 0,
+      "production_mentions": 0,
+      "test_refs": 2,
+      "override_refs": 0,
+      "hot_reads": 0,
+      "first_hot_read": "",
+      "values_seen": [],
+      "defining": [
+        {
+          "file": "tests/foundation/test_alpha1_stable_ghc_ng_cutover_triad.py",
+          "line": 17,
+          "role": "mention",
+          "detail": "mention"
+        },
+        {
+          "file": "tests/foundation/test_alpha1_stable_ghc_ng_cutover_triad.py",
+          "line": 54,
+          "role": "read",
+          "detail": "get=/Users/angerman/Projects/stable-haskell/ghc"
+        }
+      ]
+    },
+    {
       "name": "GHC_TARGET_EMULATOR",
       "kind": "env",
       "bucket": "keep-diagnostic",
@@ -16978,19 +17034,19 @@
         },
         {
           "file": "scripts/run_upstream_runtests.py",
-          "line": 297,
+          "line": 298,
           "role": "mention",
           "detail": "mention"
         },
         {
           "file": "scripts/run_upstream_runtests.py",
-          "line": 302,
+          "line": 303,
           "role": "mention",
           "detail": "mention"
         },
         {
           "file": "scripts/run_upstream_runtests.py",
-          "line": 372,
+          "line": 373,
           "role": "mention",
           "detail": "mention"
         },
@@ -17097,6 +17153,28 @@
           "line": 356,
           "role": "mention",
           "detail": "mention"
+        }
+      ]
+    },
+    {
+      "name": "GHC_TOOLCHAIN_BIN",
+      "kind": "env",
+      "bucket": "retire-dead",
+      "rationale": "Unread in production: referenced only in tests/Makefile or via bare mentions with no production reader. Delete the lookup/plumbing.",
+      "default": "unset",
+      "production_reads": 0,
+      "production_mentions": 0,
+      "test_refs": 1,
+      "override_refs": 0,
+      "hot_reads": 0,
+      "first_hot_read": "",
+      "values_seen": [],
+      "defining": [
+        {
+          "file": "tests/foundation/test_alpha1_stable_ghc_ng_cutover_triad.py",
+          "line": 186,
+          "role": "mention",
+          "detail": "shell-ref"
         }
       ]
     },
@@ -17688,19 +17766,19 @@
         },
         {
           "file": "jvm/compiler/src/ghcjvm/compiler/Codegen.java",
-          "line": 26077,
+          "line": 26162,
           "role": "read",
           "detail": "Boolean.getBoolean=false"
         },
         {
           "file": "jvm/compiler/src/ghcjvm/compiler/Codegen.java",
-          "line": 27553,
+          "line": 27638,
           "role": "read",
           "detail": "Boolean.getBoolean=false"
         },
         {
           "file": "jvm/compiler/src/ghcjvm/compiler/Codegen.java",
-          "line": 31445,
+          "line": 31530,
           "role": "read",
           "detail": "Boolean.getBoolean=false"
         },
@@ -17998,43 +18076,43 @@
         },
         {
           "file": "scripts/run_native_vs_jvm_bench.py",
-          "line": 1322,
+          "line": 1323,
           "role": "override",
           "detail": "-Dflag"
         },
         {
           "file": "scripts/run_native_vs_jvm_bench.py",
-          "line": 1340,
+          "line": 1341,
           "role": "override",
           "detail": "-Dflag"
         },
         {
           "file": "scripts/run_native_vs_jvm_bench.py",
-          "line": 2233,
+          "line": 2234,
           "role": "override",
           "detail": "-D=false"
         },
         {
           "file": "scripts/run_nofib.py",
-          "line": 2628,
+          "line": 2629,
           "role": "override",
           "detail": "-Dflag"
         },
         {
           "file": "scripts/run_nofib.py",
-          "line": 3466,
+          "line": 3467,
           "role": "override",
           "detail": "-D=false"
         },
         {
           "file": "scripts/run_nofib.py",
-          "line": 4995,
+          "line": 5007,
           "role": "override",
           "detail": "-D=false"
         },
         {
           "file": "scripts/run_nofib.py",
-          "line": 5291,
+          "line": 5303,
           "role": "override",
           "detail": "-D=false"
         },
@@ -18188,13 +18266,13 @@
         },
         {
           "file": "scripts/run_native_vs_jvm_bench.py",
-          "line": 1478,
+          "line": 1479,
           "role": "override",
           "detail": "-D=<program>"
         },
         {
           "file": "scripts/run_native_vs_jvm_bench.py",
-          "line": 1545,
+          "line": 1546,
           "role": "override",
           "detail": "-D={program}"
         },
@@ -18268,19 +18346,19 @@
       "defining": [
         {
           "file": "scripts/run_native_vs_jvm_bench.py",
-          "line": 1423,
+          "line": 1424,
           "role": "override",
           "detail": "-D=..."
         },
         {
           "file": "scripts/run_native_vs_jvm_bench.py",
-          "line": 1444,
+          "line": 1445,
           "role": "override",
           "detail": "-D={text}"
         },
         {
           "file": "scripts/run_native_vs_jvm_bench.py",
-          "line": 2255,
+          "line": 2256,
           "role": "override",
           "detail": "-D=<per-fork-tmp>"
         }
@@ -22216,103 +22294,103 @@
         },
         {
           "file": "scripts/run_native_vs_jvm_bench.py",
-          "line": 1285,
+          "line": 1286,
           "role": "override",
           "detail": "-Dflag"
         },
         {
           "file": "scripts/run_native_vs_jvm_bench.py",
-          "line": 1325,
+          "line": 1326,
           "role": "override",
           "detail": "-Dflag"
         },
         {
           "file": "scripts/run_native_vs_jvm_bench.py",
-          "line": 1342,
+          "line": 1343,
           "role": "override",
           "detail": "-Dflag"
         },
         {
           "file": "scripts/run_native_vs_jvm_bench.py",
-          "line": 1357,
+          "line": 1358,
           "role": "override",
           "detail": "-Dflag"
         },
         {
           "file": "scripts/run_nofib.py",
-          "line": 2631,
+          "line": 2632,
           "role": "override",
           "detail": "-Dflag"
         },
         {
           "file": "scripts/run_nofib.py",
-          "line": 2647,
+          "line": 2648,
           "role": "override",
           "detail": "-Dflag"
         },
         {
           "file": "scripts/run_nofib.py",
-          "line": 2663,
+          "line": 2664,
           "role": "override",
           "detail": "-Dflag"
         },
         {
           "file": "scripts/run_nofib.py",
-          "line": 3274,
+          "line": 3275,
           "role": "override",
           "detail": "-D=true"
         },
         {
           "file": "scripts/run_nofib.py",
-          "line": 3304,
+          "line": 3305,
           "role": "override",
           "detail": "-D=true"
         },
         {
           "file": "scripts/run_nofib.py",
-          "line": 3353,
+          "line": 3354,
           "role": "override",
           "detail": "-D=true"
         },
         {
           "file": "scripts/run_nofib.py",
-          "line": 3357,
+          "line": 3358,
           "role": "override",
           "detail": "-D=true"
         },
         {
           "file": "scripts/run_nofib.py",
-          "line": 3576,
+          "line": 3588,
           "role": "override",
           "detail": "-D=true"
         },
         {
           "file": "scripts/run_nofib.py",
-          "line": 3784,
+          "line": 3796,
           "role": "override",
           "detail": "-D=true"
         },
         {
           "file": "scripts/run_nofib.py",
-          "line": 3926,
+          "line": 3938,
           "role": "override",
           "detail": "-D=true"
         },
         {
           "file": "scripts/run_nofib.py",
-          "line": 4842,
+          "line": 4854,
           "role": "override",
           "detail": "-D=true"
         },
         {
           "file": "scripts/run_nofib.py",
-          "line": 5015,
+          "line": 5027,
           "role": "override",
           "detail": "-D=true"
         },
         {
           "file": "scripts/run_nofib.py",
-          "line": 5018,
+          "line": 5030,
           "role": "override",
           "detail": "-D=true"
         },
@@ -22622,31 +22700,31 @@
         },
         {
           "file": "scripts/run_native_vs_jvm_bench.py",
-          "line": 1324,
+          "line": 1325,
           "role": "override",
           "detail": "-Dflag"
         },
         {
           "file": "scripts/run_native_vs_jvm_bench.py",
-          "line": 1341,
+          "line": 1342,
           "role": "override",
           "detail": "-Dflag"
         },
         {
           "file": "scripts/run_native_vs_jvm_bench.py",
-          "line": 1356,
+          "line": 1357,
           "role": "override",
           "detail": "-Dflag"
         },
         {
           "file": "scripts/run_nofib.py",
-          "line": 2630,
+          "line": 2631,
           "role": "override",
           "detail": "-Dflag"
         },
         {
           "file": "scripts/run_nofib.py",
-          "line": 2662,
+          "line": 2663,
           "role": "override",
           "detail": "-Dflag"
         },
@@ -24146,43 +24224,43 @@
         },
         {
           "file": "scripts/run_native_vs_jvm_bench.py",
-          "line": 1130,
+          "line": 1131,
           "role": "override",
           "detail": "-D=true"
         },
         {
           "file": "scripts/run_native_vs_jvm_bench.py",
-          "line": 1457,
+          "line": 1458,
           "role": "mention",
           "detail": "literal"
         },
         {
           "file": "scripts/run_native_vs_jvm_bench.py",
-          "line": 1485,
+          "line": 1486,
           "role": "override",
           "detail": "-D=true"
         },
         {
           "file": "scripts/run_native_vs_jvm_bench.py",
-          "line": 3255,
+          "line": 3256,
           "role": "override",
           "detail": "-D=true"
         },
         {
           "file": "scripts/run_nofib.py",
-          "line": 2992,
+          "line": 2993,
           "role": "mention",
           "detail": "literal"
         },
         {
           "file": "scripts/run_nofib.py",
-          "line": 3013,
+          "line": 3014,
           "role": "override",
           "detail": "-D=true"
         },
         {
           "file": "scripts/run_nofib.py",
-          "line": 4818,
+          "line": 4830,
           "role": "override",
           "detail": "-D=true"
         },
@@ -24503,18 +24581,18 @@
       "test_refs": 14,
       "override_refs": 13,
       "hot_reads": 4,
-      "first_hot_read": "jvm/compiler/src/ghcjvm/compiler/Codegen.java:24618",
+      "first_hot_read": "jvm/compiler/src/ghcjvm/compiler/Codegen.java:24703",
       "values_seen": [],
       "defining": [
         {
           "file": "jvm/compiler/src/ghcjvm/compiler/Codegen.java",
-          "line": 24613,
+          "line": 24698,
           "role": "override",
           "detail": "-Dflag"
         },
         {
           "file": "jvm/compiler/src/ghcjvm/compiler/Codegen.java",
-          "line": 24618,
+          "line": 24703,
           "role": "read",
           "detail": "parseBoolean(getProperty)=true"
         },
@@ -26454,13 +26532,13 @@
       "defining": [
         {
           "file": "scripts/run_native_vs_jvm_bench.py",
-          "line": 1320,
+          "line": 1321,
           "role": "override",
           "detail": "-Dflag"
         },
         {
           "file": "scripts/run_nofib.py",
-          "line": 2626,
+          "line": 2627,
           "role": "override",
           "detail": "-Dflag"
         },
@@ -26711,18 +26789,18 @@
       "test_refs": 20,
       "override_refs": 24,
       "hot_reads": 8,
-      "first_hot_read": "jvm/compiler/src/ghcjvm/compiler/Codegen.java:30832",
+      "first_hot_read": "jvm/compiler/src/ghcjvm/compiler/Codegen.java:30917",
       "values_seen": [],
       "defining": [
         {
           "file": "jvm/compiler/src/ghcjvm/compiler/Codegen.java",
-          "line": 30828,
+          "line": 30913,
           "role": "override",
           "detail": "-D=true}"
         },
         {
           "file": "jvm/compiler/src/ghcjvm/compiler/Codegen.java",
-          "line": 30832,
+          "line": 30917,
           "role": "read",
           "detail": "System.getProperty=false"
         },

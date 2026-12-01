@@ -35,8 +35,6 @@ committed to Git.
 
 ## Queued
 
-- [ ] **standing perf-freshness snapshot (auto) [latest snapshot 8.0h old]** `[id:bq-auto-014] [P1] [host:aarch64-darwin-3.lan] [timeout:14400s] [preset:perf-freshness-snapshot] [rule:perf-freshness]`
-
 ## Standing Auto-Refill
 
 When a builder is `idle` and `## Queued` holds no eligible job for it,
@@ -47,7 +45,7 @@ or one completed within its cooldown window.
 
 - [ ] **perf-freshness** — if the newest `docs/reports/perf-history.json` snapshot
   is older than 8h, queue a full Tier-all bench snapshot on
-  `aarch64-darwin-3.lan`. `[rule:perf-freshness] [host:aarch64-darwin-3.lan] [cooldown:8h] [priority:P1] [timeout:14400s] [preset:perf-freshness-snapshot]`
+  `aarch64-darwin-3.lan`. `[rule:perf-freshness] [host:aarch64-darwin-3.lan] [cooldown:24h] [priority:P2] [timeout:14400s] [preset:perf-freshness-snapshot]`
 - [ ] **stackage-next-shard** — if any `docs/reports/stackage-matrix-runs.json`
   cell is still `PENDING`, queue the next Stackage shard on any host.
   `[rule:stackage-next-shard] [host:any] [cooldown:15m] [priority:P1] [timeout:14400s] [preset:stackage-next-shard]`
@@ -63,16 +61,6 @@ or one completed within its cooldown window.
 Last 25 completed entries (newest last). Completed lines keep their
 `[rule:...]` provenance tag when they were auto-synthesized.
 
-- [x] **standing flagship-next-app (auto) [next pending app: cabal-install]** `[id:bq-auto-025] [P2] [host:aarch64-darwin-5.lan] [timeout:14400s] [preset:flagship-next-app] [rule:flagship-next-app] [rc:1] [dur:4s] [finished:2026-11-30T08:59:16Z]`
-- [x] **standing stock-runtests-refresh (auto) [stock run 605.1h old]** `[id:bq-auto-026] [P2] [host:aarch64-darwin-5.lan] [timeout:14400s] [preset:stock-runtests-refresh] [rule:stock-runtests-refresh] [rc:1] [dur:9s] [finished:2026-11-30T09:21:17Z]`
-- [x] **standing stackage-next-shard (auto) [568 cells pending (e.g. Diff)]** `[id:bq-auto-001] [P1] [host:aarch64-darwin-5.lan] [timeout:14400s] [preset:stackage-next-shard] [rule:stackage-next-shard] [rc:1] [dur:9s] [finished:2026-11-30T10:03:25Z]`
-- [x] **standing flagship-next-app (auto) [next pending app: cabal-install]** `[id:bq-auto-027] [P2] [host:aarch64-darwin-5.lan] [timeout:14400s] [preset:flagship-next-app] [rule:flagship-next-app] [rc:1] [dur:6s] [finished:2026-11-30T10:04:46Z]`
-- [x] **standing stock-runtests-refresh (auto) [stock run 606.3h old]** `[id:bq-auto-002] [P2] [host:aarch64-darwin-5.lan] [timeout:14400s] [preset:stock-runtests-refresh] [rule:stock-runtests-refresh] [rc:1] [dur:30s] [finished:2026-11-30T10:21:50Z]`
-- [x] **standing stackage-next-shard (auto) [568 cells pending (e.g. Diff)]** `[id:bq-auto-003] [P1] [host:aarch64-darwin-5.lan] [timeout:14400s] [preset:stackage-next-shard] [rule:stackage-next-shard] [rc:1] [dur:8s] [finished:2026-11-30T11:04:23Z]`
-- [x] **standing flagship-next-app (auto) [next pending app: cabal-install]** `[id:bq-auto-004] [P2] [host:aarch64-darwin-5.lan] [timeout:14400s] [preset:flagship-next-app] [rule:flagship-next-app] [rc:1] [dur:11s] [finished:2026-11-30T11:05:59Z]`
-- [x] **standing stock-runtests-refresh (auto) [stock run 607.3h old]** `[id:bq-auto-005] [P2] [host:aarch64-darwin-5.lan] [timeout:14400s] [preset:stock-runtests-refresh] [rule:stock-runtests-refresh] [rc:1] [dur:17s] [finished:2026-11-30T11:59:55Z]`
-- [x] **standing stackage-next-shard (auto) [568 cells pending (e.g. Diff)]** `[id:bq-auto-006] [P1] [host:aarch64-darwin-5.lan] [timeout:14400s] [preset:stackage-next-shard] [rule:stackage-next-shard] [rc:1] [dur:21s] [finished:2026-11-30T12:06:41Z]`
-- [x] **standing flagship-next-app (auto) [next pending app: cabal-install]** `[id:bq-auto-007] [P2] [host:aarch64-darwin-5.lan] [timeout:14400s] [preset:flagship-next-app] [rule:flagship-next-app] [rc:1] [dur:4s] [finished:2026-11-30T12:07:26Z]`
 - [x] **standing stock-runtests-refresh (auto) [stock run 609.0h old]** `[id:bq-auto-008] [P2] [host:aarch64-darwin-5.lan] [timeout:14400s] [preset:stock-runtests-refresh] [rule:stock-runtests-refresh] [rc:1] [dur:16s] [finished:2026-11-30T13:02:41Z]`
 - [x] **standing stackage-next-shard (auto) [568 cells pending (e.g. Diff)]** `[id:bq-auto-009] [P1] [host:aarch64-darwin-5.lan] [timeout:14400s] [preset:stackage-next-shard] [rule:stackage-next-shard] [rc:1] [dur:18s] [finished:2026-11-30T13:07:15Z]`
 - [x] **standing flagship-next-app (auto) [next pending app: cabal-install]** `[id:bq-auto-010] [P2] [host:aarch64-darwin-5.lan] [timeout:14400s] [preset:flagship-next-app] [rule:flagship-next-app] [rc:1] [dur:17s] [finished:2026-11-30T13:12:37Z]`
@@ -88,4 +76,14 @@ Last 25 completed entries (newest last). Completed lines keep their
 - [x] **standing stock-runtests-refresh (auto) [stock run 613.1h old]** `[id:bq-auto-020] [P2] [host:aarch64-darwin-5.lan] [timeout:14400s] [preset:stock-runtests-refresh] [rule:stock-runtests-refresh] [rc:1] [dur:14s] [finished:2026-11-30T17:05:42Z]`
 - [x] **standing stackage-next-shard (auto) [568 cells pending (e.g. Diff)]** `[id:bq-auto-021] [P1] [host:aarch64-darwin-5.lan] [timeout:14400s] [preset:stackage-next-shard] [rule:stackage-next-shard] [rc:1] [dur:18s] [finished:2026-11-30T17:16:50Z]`
 - [x] **standing flagship-next-app (auto) [next pending app: cabal-install]** `[id:bq-auto-022] [P2] [host:aarch64-darwin-5.lan] [timeout:14400s] [preset:flagship-next-app] [rule:flagship-next-app] [rc:1] [dur:6s] [finished:2026-11-30T17:18:13Z]`
+- [x] **standing stock-runtests-refresh (auto) [stock run 614.1h old]** `[id:bq-auto-023] [P2] [host:aarch64-darwin-5.lan] [timeout:14400s] [preset:stock-runtests-refresh] [rule:stock-runtests-refresh] [rc:1] [dur:20s] [finished:2026-11-30T18:06:36Z]`
+- [x] **standing stackage-next-shard (auto) [497 cells pending (e.g. Diff)]** `[id:bq-auto-024] [P1] [host:aarch64-darwin-5.lan] [timeout:14400s] [preset:stackage-next-shard] [rule:stackage-next-shard] [rc:1] [dur:20s] [finished:2026-11-30T18:21:28Z]`
+- [x] **standing flagship-next-app (auto) [next pending app: cabal-install]** `[id:bq-auto-025] [P2] [host:aarch64-darwin-5.lan] [timeout:14400s] [preset:flagship-next-app] [rule:flagship-next-app] [rc:1] [dur:3s] [finished:2026-11-30T18:22:11Z]`
+- [x] **standing stock-runtests-refresh (auto) [stock run 615.1h old]** `[id:bq-auto-001] [P2] [host:aarch64-darwin-5.lan] [timeout:14400s] [preset:stock-runtests-refresh] [rule:stock-runtests-refresh] [rc:1] [dur:2s] [finished:2026-11-30T19:11:42Z]`
+- [x] **standing stackage-next-shard (auto) [426 cells pending (e.g. Diff)]** `[id:bq-auto-026] [P1] [host:aarch64-darwin-5.lan] [timeout:14400s] [preset:stackage-next-shard] [rule:stackage-next-shard] [rc:1] [dur:18s] [finished:2026-11-30T19:30:51Z]`
+- [x] **standing flagship-next-app (auto) [next pending app: cabal-install]** `[id:bq-auto-027] [P2] [host:aarch64-darwin-5.lan] [timeout:14400s] [preset:flagship-next-app] [rule:flagship-next-app] [rc:1] [dur:4s] [finished:2026-11-30T19:31:34Z]`
+- [x] **standing stock-runtests-refresh (auto) [stock run 616.2h old]** `[id:bq-auto-002] [P2] [host:aarch64-darwin-5.lan] [timeout:14400s] [preset:stock-runtests-refresh] [rule:stock-runtests-refresh] [rc:1] [dur:19s] [finished:2026-11-30T20:15:52Z]`
+- [x] **standing stackage-next-shard (auto) [426 cells pending (e.g. Diff)]** `[id:bq-auto-003] [P1] [host:aarch64-darwin-5.lan] [timeout:14400s] [preset:stackage-next-shard] [rule:stackage-next-shard] [rc:1] [dur:3s] [finished:2026-11-30T20:48:43Z]`
+- [x] **standing flagship-next-app (auto) [next pending app: cabal-install]** `[id:bq-auto-004] [P2] [host:aarch64-darwin-5.lan] [timeout:14400s] [preset:flagship-next-app] [rule:flagship-next-app] [rc:1] [dur:4s] [finished:2026-11-30T20:49:47Z]`
+- [x] **standing stock-runtests-refresh (auto) [stock run 617.2h old]** `[id:bq-auto-005] [P2] [host:aarch64-darwin-5.lan] [timeout:14400s] [preset:stock-runtests-refresh] [rule:stock-runtests-refresh] [rc:1] [dur:4s] [finished:2026-11-30T21:20:51Z]`
 <!-- no completed entries yet -->

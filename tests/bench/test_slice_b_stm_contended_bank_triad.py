@@ -75,9 +75,17 @@ def _read(path: Path) -> str:
 
 
 def _head_source(path: Path) -> str:
-    """Committed (pre-change) bytes of a tracked file for fail-first proof."""
+    """Committed (pre-Slice-B) bytes of a tracked file for fail-first proof."""
+    rel = path.relative_to(REPO).as_posix()
+    rev = "HEAD"
+    has_pre = subprocess.run(
+        ["git", "cat-file", "-e", f"a340b9f27:{rel}"],
+        cwd=str(REPO), capture_output=True, text=True, timeout=60,
+    )
+    if has_pre.returncode == 0:
+        rev = "a340b9f27"
     proc = subprocess.run(
-        ["git", "show", f"HEAD:{path.relative_to(REPO).as_posix()}"],
+        ["git", "show", f"{rev}:{rel}"],
         cwd=str(REPO), capture_output=True, text=True, check=True, timeout=60,
     )
     return proc.stdout
