@@ -18,11 +18,13 @@ import ghcjvm.compiler.Jstg.Closure;
 import ghcjvm.compiler.Jstg.ConE;
 import ghcjvm.compiler.Jstg.ConRhs;
 import ghcjvm.compiler.Jstg.Expr;
+import ghcjvm.compiler.Jstg.Ident;
 import ghcjvm.compiler.Jstg.Lit;
 import ghcjvm.compiler.Jstg.LitArg;
 import ghcjvm.compiler.Jstg.LitE;
 import ghcjvm.compiler.Jstg.OpE;
 import ghcjvm.compiler.Jstg.Rep;
+import ghcjvm.compiler.Jstg.Rhs;
 import ghcjvm.compiler.Jstg.TickE;
 import ghcjvm.compiler.Jstg.LetE;
 import ghcjvm.compiler.Jstg.VarArg;
@@ -2281,7 +2283,26 @@ final class PureWorkerLowering {
         return laneOf(t.body(), scope);
       }
       if (e instanceof LetE l) {
-        return l.rec() ? null : laneOf(l.body(), scope);
+        // W34AE (slot3 slice C): thread let binders so a let-tailed arm
+        // (e.g. {@code let b = I# s in b}) keeps its lane instead of
+        // refusing with a null arm lane. Binders scope by declared rep
+        // exactly like the admission gates; shadowing overwrites, which is
+        // exact for lane agreement (evaluation proof stays in the eval
+        // sets, never in this lane map). A recursive let has no lane.
+        if (l.rec()) {
+          return null;
+        }
+        Map<String, Rep> inner = new LinkedHashMap<>(scope);
+        if (l.binds() != null) {
+          for (var b : l.binds()) {
+            if (b.binder() != null && b.binder().reps() != null
+                && b.binder().reps().size() == 1
+                && !b.binder().reps().get(0).isVoid()) {
+              inner.put(b.binder().id().key(), b.binder().reps().get(0));
+            }
+          }
+        }
+        return laneOf(l.body(), inner);
       }
       if (e instanceof App app && app.args().isEmpty() && scope.containsKey(app.fun().key())) {
         return scope.get(app.fun().key());
@@ -3036,8 +3057,20 @@ final class PureWorkerLowering {
                 || breps.get(0).isVoid() || breps.get(0).isRef() != f.isRef()) {
               return false;
             }
+            // W34AE (slot3 slice C): word-typed fields are always evaluated
+            // (unboxed values run no code); reference-typed fields may name
+            // lazy thunks, so they stay out of the evaluated set, and when
+            // they shadow an already-evaluated key the old proof drops (the
+            // fresh binding is lazy until re-proved). Mirrors the leaf
+            // {@code kase} threading exactly; without the removal a shadowed
+            // lazy field inherits the outer box's proof and the guarded
+            // word-bit site below loses its guard edge (fail-open).
             scope.put(a.binders().get(i).id().key(), breps.get(0));
-            eval.add(a.binders().get(i).id().key());
+            if (!f.isRef()) {
+              eval.add(a.binders().get(i).id().key());
+            } else {
+              eval.remove(a.binders().get(i).id().key());
+            }
           }
         }
       }
@@ -3382,11 +3415,23 @@ final class PureWorkerLowering {
       if (!expr(c.scrut(), scope, eval)) {
         return deny("CASE_SCRUT");
       }
+      Rep scrutLane = laneOf(c.scrut(), scope);
       Rep scrutRep = c.altType() == null ? null : c.altType().rep();
+      if (scrutRep == null) {
+        // W34AE (slot3 slice C): alg/poly cases carry no declared rep (the
+        // frontend files one only for prim/multi), which refused every data
+        // case here and kept the data-alternative threading below (and the
+        // scalar word-bit fast paths in the emitter) unreachable on
+        // frontend-shaped documents. The scrutinee's value lane is the case
+        // lane (exactly what the eager Codegen path cases on through
+        // alt_type.t(), never on a declared rep). An unknown lane still
+        // refuses below, and every downstream agreement gate stays exact, so
+        // only structurally proven shapes admit.
+        scrutRep = scrutLane;
+      }
       if (scrutRep == null || scrutRep.isVoid()) {
         return deny("CASE_SCRUT_REP");
       }
-      Rep scrutLane = laneOf(c.scrut(), scope);
       if (scrutLane == null || scrutLane.isRef() != scrutRep.isRef()) {
         return deny("CASE_SCRUT_LANE");
       }
@@ -3492,7 +3537,7 @@ final class PureWorkerLowering {
         // reference-typed fields may name lazy thunks, so they stay out
         // (a later use either needs no evaluation proof or takes the
         // guarded channel, both sound).
-        if (false && "data".equals(a.c()) && a.con() != null && a.binders() != null) {
+        if ("data".equals(a.c()) && a.con() != null && a.binders() != null) {
           List<Rep> armFields = conFields.apply(a.con().key());
           if (armFields != null && armFields.size() == a.binders().size()) {
             for (int i = 0; i < armFields.size(); i++) {
@@ -3506,6 +3551,15 @@ final class PureWorkerLowering {
               inner.put(a.binders().get(i).id().key(), armBreps.get(0));
               if (!armField.isRef()) {
                 innerEval.add(a.binders().get(i).id().key());
+              } else {
+                // A ref-typed field may name a lazy thunk, so the fresh
+                // binding is not evaluated. When it shadows an
+                // already-evaluated key (an outer box reused as a field
+                // name), drop that proof: the new binding is lazy until
+                // the ConE-forwarding below (or a later evaluation)
+                // re-proves it. Word-typed fields run no code, so their
+                // evaluated proof above stays exact.
+                innerEval.remove(a.binders().get(i).id().key());
               }
             }
           }
@@ -4768,6 +4822,231 @@ final class PureWorkerLowering {
   private static final MethodTypeDesc MT_J_INT_INT = MethodTypeDesc.of(CD_int, CD_int);
   private static final MethodTypeDesc MT_J_LONG_INT2 = MethodTypeDesc.of(CD_long, CD_int);
 
+  /**
+   * W34AE (slot3 slice C): a let-bound single-field box whose payload is
+   * kept in a raw-long local instead of a heap box. The payload local holds
+   * exactly the long the box would have carried (box-then-unbox is the
+   * identity on it), so every forwarded consumer observes bit-identical
+   * values with no allocation, no charge, no {@code unwrapIfCon}, no
+   * {@code checkcast}, and no {@code getfield}. Forwarding is sound only
+   * while the environment still binds the box key to this exact local (an
+   * inner scope that rebinds the key shadows it, and the forwarder
+   * deactivates by identity check).
+   */
+  record FwdBox(String conKey, Codegen.Local payload, Rep lane) {}
+
+  /**
+   * W34AE (slot3 slice C): true when {@code key} occurs free in {@code e}.
+   * A binder for the same key hides outer mentions (they name the inner
+   * binding, not {@code key}), so shadowing scopes are tracked exactly.
+   * Conservative on unknown shapes (reports a mention): every caller treats
+   * a reported mention as liveness, which can only decline a fast path.
+   */
+  static boolean mentionsKey(Expr e, String key) {
+    return mentionsKeyIn(e, key, false);
+  }
+
+  private static boolean mentionsArg(List<Arg> args, String key) {
+    if (args == null) {
+      return false;
+    }
+    for (Arg a : args) {
+      if (a instanceof VarArg va && va.id().key().equals(key)) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  static boolean mentionsKeyIn(Expr e, String key, boolean shadowed) {
+    if (e instanceof LitE) {
+      return false;
+    }
+    if (e instanceof TickE t) {
+      return mentionsKeyIn(t.body(), key, shadowed);
+    }
+    if (e instanceof App app) {
+      if (shadowed) {
+        return false;
+      }
+      return app.fun().key().equals(key) || mentionsArg(app.args(), key);
+    }
+    if (e instanceof ConE c) {
+      return !shadowed && mentionsArg(c.args(), key);
+    }
+    if (e instanceof OpE op) {
+      return !shadowed && mentionsArg(op.args(), key);
+    }
+    if (e instanceof LetE l) {
+      boolean sh = shadowed;
+      for (Bind b : l.binds()) {
+        if (!sh && rhsMentions(b.rhs(), key, false)) {
+          return true;
+        }
+        if (b.binder().id().key().equals(key)) {
+          sh = true;
+        }
+      }
+      return mentionsKeyIn(l.body(), key, sh);
+    }
+    if (e instanceof CaseE c) {
+      if (mentionsKeyIn(c.scrut(), key, shadowed)) {
+        return true;
+      }
+      boolean arm = shadowed;
+      if (c.binder() != null && c.binder().id() != null
+          && c.binder().id().key().equals(key)) {
+        arm = true;
+      }
+      if (c.alts() != null) {
+        for (Alt a : c.alts()) {
+          boolean ash = arm;
+          if (a.binders() != null) {
+            for (Binder b : a.binders()) {
+              if (b.id().key().equals(key)) {
+                ash = true;
+                break;
+              }
+            }
+          }
+          if (mentionsKeyIn(a.rhs(), key, ash)) {
+            return true;
+          }
+        }
+      }
+      return false;
+    }
+    return true;
+  }
+
+  private static boolean rhsMentions(Rhs rhs, String key, boolean shadowed) {
+    if (rhs instanceof ConRhs cr) {
+      return !shadowed && mentionsArg(cr.args(), key);
+    }
+    if (rhs instanceof Closure cl) {
+      if (!shadowed && cl.free() != null) {
+        for (Ident v : cl.free()) {
+          if (v.key().equals(key)) {
+            return true;
+          }
+        }
+      }
+      boolean sh = shadowed;
+      if (cl.args() != null) {
+        for (Binder b : cl.args()) {
+          if (b.id().key().equals(key)) {
+            sh = true;
+            break;
+          }
+        }
+      }
+      return mentionsKeyIn(cl.body(), key, sh);
+    }
+    return true;
+  }
+
+  /**
+   * W34AE (slot3 slice C): true when {@code key} is used in {@code e} in any
+   * position other than the directly-forwarded one (the single lifted actual
+   * of a saturated word-bit call site, whose emitter loads the payload local
+   * instead of the box). Shadowing binders hide outer mentions. Conservative
+   * on unknown shapes (reports an escape): every caller treats a reported
+   * escape as "materialize the box", which can only decline forwarding.
+   */
+  static boolean boxUseEscapes(Expr e, String key) {
+    return boxUseEscapesIn(e, key, false);
+  }
+
+  static boolean boxUseEscapesIn(Expr e, String key, boolean shadowed) {
+    if (e instanceof LitE) {
+      return false;
+    }
+    if (e instanceof TickE t) {
+      return boxUseEscapesIn(t.body(), key, shadowed);
+    }
+    if (e instanceof App app) {
+      if (!shadowed && app.fun().key().equals(key)) {
+        return true;
+      }
+      if (!shadowed && app.args() != null) {
+        boolean site =
+            WordBitCallSiteIntrinsic.isWordBitSite(app.fun(), app.args());
+        for (int i = 0; i < app.args().size(); i++) {
+          Arg a = app.args().get(i);
+          if (a instanceof VarArg va && va.id().key().equals(key)) {
+            // The single lifted actual of a saturated word-bit site is the
+            // forwarded position (the emitter loads the payload local); any
+            // other argument or function position escapes.
+            if (site && i == 0) {
+              continue;
+            }
+            return true;
+          }
+        }
+      }
+      return false;
+    }
+    if (e instanceof ConE c) {
+      return !shadowed && mentionsArg(c.args(), key);
+    }
+    if (e instanceof OpE op) {
+      return !shadowed && mentionsArg(op.args(), key);
+    }
+    if (e instanceof LetE l) {
+      boolean sh = shadowed;
+      for (Bind b : l.binds()) {
+        if (!sh && rhsEscapes(b.rhs(), key)) {
+          return true;
+        }
+        if (b.binder().id().key().equals(key)) {
+          sh = true;
+        }
+      }
+      return boxUseEscapesIn(l.body(), key, sh);
+    }
+    if (e instanceof CaseE c) {
+      if (boxUseEscapesIn(c.scrut(), key, shadowed)) {
+        return true;
+      }
+      boolean arm = shadowed;
+      if (c.binder() != null && c.binder().id() != null
+          && c.binder().id().key().equals(key)) {
+        arm = true;
+      }
+      if (c.alts() != null) {
+        for (Alt a : c.alts()) {
+          boolean ash = arm;
+          if (a.binders() != null) {
+            for (Binder b : a.binders()) {
+              if (b.id().key().equals(key)) {
+                ash = true;
+                break;
+              }
+            }
+          }
+          if (boxUseEscapesIn(a.rhs(), key, ash)) {
+            return true;
+          }
+        }
+      }
+      return false;
+    }
+    return true;
+  }
+
+  private static boolean rhsEscapes(Rhs rhs, String key) {
+    if (rhs instanceof ConRhs cr) {
+      // Constructor fields are never forwarded positions: any mention here
+      // needs the heap box.
+      return mentionsArg(cr.args(), key);
+    }
+    // A closure right-hand side captures its whole environment through the
+    // same paths the emitter cannot forward (or refuses, for recursion), so
+    // any mention escapes. Unreachable in admitted $pure bodies (the Scan
+    // and the emitter both demand ConRhs), but fail-closed regardless.
+    return rhsMentions(rhs, key, false);
+  }
+
   /** Value evaluator: leaves exactly one word/ref value on the stack. */
   private static final class Emitter {
     final Codegen.Method m;
@@ -4779,6 +5058,16 @@ final class PureWorkerLowering {
      * legacy ref/word behavior, so unconverted call sites stay correct.
      */
     final Map<Codegen.Local, Rep> lanes = new java.util.IdentityHashMap<>();
+    /**
+     * W34AE (slot3 slice C): payload locals for let-bound single-field
+     * boxes that never escape (see {@link #let}). A present entry means the
+     * box was never materialized; consumers in forwarded positions (word-bit
+     * site actuals) load {@link FwdBox#payload} instead of a heap box. An
+     * inner scope that rebinds the same key shadows the entry (detected by
+     * environment identity in {@link #fwdPayload}), and {@link #let}
+     * restores the previous entry on scope exit exactly like {@link #env}.
+     */
+    final Map<String, FwdBox> fwdBoxes = new HashMap<>();
     /** W16-5a: non-null while emitting a {@code $pureRec} worker body. */
     RecInfo rec;
     /** W16-5a: loop header for self-tail backedges. */
@@ -6464,7 +6753,7 @@ final class PureWorkerLowering {
       }
     }
 
-    /**
+    /*
      * W34AE: lower a saturated word-bit call site fully inline, leaving
      * the result box ({@code Con.W1}) on the stack. The shape mirrors
      * Codegen's {@code $direct} intrinsic bit-for-bit: unwrap the lifted
@@ -6485,7 +6774,16 @@ final class PureWorkerLowering {
      * same-box, {@code INT} for int-returning). Multi-result carrier
      * workers refuse (admission never places a site there).
      */
-    void wordBitValue(App app) throws Codegen.Failure {
+    /**
+     * W34AE (slot3 slice C): validated opcodes for one saturated word-bit
+     * call site. The int-returning family carries the {@code I#} box key
+     * proven present; the same-box family carries none (it reuses the input
+     * box's own info, or the input constructor's descriptor when the input
+     * forwarded from a payload local and was never materialized).
+     */
+    record WordBitPrep(int sameBox, int intOp, String iKey, String name) {}
+
+    WordBitPrep checkWordBit(App app) throws Codegen.Failure {
       if (multiOut != null) {
         throw new Codegen.Failure("pure worker: word-bit site in carrier worker");
       }
@@ -6512,37 +6810,90 @@ final class PureWorkerLowering {
           throw new Codegen.Failure("pure worker: word-bit I# box unavailable");
         }
       }
+      return new WordBitPrep(sameBox, intOp, iKey, name);
+    }
+
+    /**
+     * W34AE (slot3 slice C): the forwarded payload for a word-bit site
+     * actual, or null. A let-bound single-field box that never escapes is
+     * never materialized (see {@link #let}); its payload local already holds
+     * the raw long the box would have carried. The entry is live only while
+     * the environment still binds the box key to this exact local: an inner
+     * scope that rebinds the key (case and let binders shadow by environment
+     * replacement) deactivates the forwarder by identity, and the consumer
+     * falls back to the legacy box path.
+     */
+    FwdBox fwdPayload(App app) {
+      if (app.args() == null || app.args().size() != 1
+          || !(app.args().get(0) instanceof VarArg va)) {
+        return null;
+      }
+      FwdBox f = fwdBoxes.get(va.id().key());
+      if (f == null) {
+        return null;
+      }
+      if (!f.payload().equals(env.get(va.id().key()))) {
+        return null;
+      }
+      return f;
+    }
+
+    void wordBitValue(App app) throws Codegen.Failure {
+      WordBitPrep prep = checkWordBit(app);
+      WordBitLong raw = emitWordBitLong(app, prep);
+      emitWordBitBox(prep, raw);
+    }
+
+    /**
+     * W34AE (slot3 slice C): the unboxed result of one saturated word-bit
+     * site, left as a raw long on the stack. A forwarded payload local (see
+     * {@link #fwdPayload}) is already an evaluated long: it loads directly,
+     * skipping {@code unwrapIfCon}, the shape check, and the guard edge (a
+     * computed long runs no code, so no bailout can trigger). Any other
+     * actual takes the legacy unwrap path unchanged.
+     */
+    record WordBitLong(Codegen.Local info, FwdBox fwd) {}
+
+    WordBitLong emitWordBitLong(App app, WordBitPrep prep) throws Codegen.Failure {
       ClassDesc w1 = Codegen.shapeClass(Con.shape(1, 0));
-      loadArg(app.args().get(0));
-      m.cb.invokestatic(CD_THUNK, "unwrapIfCon", MT_THUNK_UNWRAP);
-      Codegen.Local unwrapped = tmp(Rep.LIFTED);
-      storeLocal(unwrapped);
-      boolean guarded = guardFlag != null && guardAbort != null;
-      loadLocal(unwrapped);
-      if (guarded) {
-        m.cb.instanceOf(w1);
-        bounceUsed = true;
-        m.cb.ifeq(guardAbort);
-        if (inTile) {
-          tileAbortTaken = true;
-        }
-        loadLocal(unwrapped);
-      }
-      m.cb.checkcast(w1);
-      Codegen.Local held = tmp(Rep.LIFTED);
-      storeLocal(held);
+      FwdBox fwd = fwdPayload(app);
       Codegen.Local info = null;
-      if (sameBox >= 0) {
+      if (fwd != null) {
+        loadLocal(fwd.payload());
+      } else {
+        loadArg(app.args().get(0));
+        m.cb.invokestatic(CD_THUNK, "unwrapIfCon", MT_THUNK_UNWRAP);
+        Codegen.Local unwrapped = tmp(Rep.LIFTED);
+        storeLocal(unwrapped);
+        boolean guarded = guardFlag != null && guardAbort != null;
+        loadLocal(unwrapped);
+        if (guarded) {
+          m.cb.instanceOf(w1);
+          bounceUsed = true;
+          m.cb.ifeq(guardAbort);
+          if (inTile) {
+            tileAbortTaken = true;
+          }
+          loadLocal(unwrapped);
+        }
+        m.cb.checkcast(w1);
+        Codegen.Local held = tmp(Rep.LIFTED);
+        storeLocal(held);
+        if (prep.sameBox() >= 0) {
+          loadLocal(held);
+          m.cb.getfield(w1, "info", Codegen.CD_INFO);
+          info = tmp(Rep.LIFTED);
+          storeLocal(info);
+        }
         loadLocal(held);
-        m.cb.getfield(w1, "info", Codegen.CD_INFO);
-        info = tmp(Rep.LIFTED);
-        storeLocal(info);
+        m.cb.getfield(w1, "w0", CD_long);
+        Codegen.Local w = tmp(Rep.INT);
+        storeLocal(w);
+        loadLocal(w);
       }
-      loadLocal(held);
-      m.cb.getfield(w1, "w0", CD_long);
-      Codegen.Local w = tmp(Rep.INT);
-      storeLocal(w);
-      loadLocal(w);
+      int sameBox = prep.sameBox();
+      int intOp = prep.intOp();
+      String name = prep.name();
       if (sameBox == WordBitCallSiteIntrinsic.BSWAP64
           || sameBox == WordBitCallSiteIntrinsic.BSWAP) {
         m.cb.invokestatic(CD_JLONG, "reverseBytes", MT_J_LONG_LONG);
@@ -6578,14 +6929,41 @@ final class PureWorkerLowering {
       } else {
         throw new Codegen.Failure("pure worker: bad word-bit operator " + name);
       }
+      return new WordBitLong(info, fwd);
+    }
+
+    /**
+     * W34AE (slot3 slice C): box the raw long on the stack into a fresh
+     * {@code Con.W1} result. The info edge mirrors the legacy path exactly:
+     * the input box's own info when the input materialized, the input
+     * constructor's descriptor when a same-box input forwarded from a payload
+     * local (the descriptor is bit-identically what {@link #con} would have
+     * stored, since skipped allocation charges nothing), and the {@code I#}
+     * descriptor for the int-returning family. Allocation charges mirror the
+     * eager intrinsic per family.
+     */
+    void emitWordBitBox(WordBitPrep prep, WordBitLong raw)
+        throws Codegen.Failure {
+      ClassDesc w1 = Codegen.shapeClass(Con.shape(1, 0));
       Codegen.Local r = tmp(Rep.INT);
       storeLocal(r);
       m.cb.new_(w1);
       m.cb.dup();
-      if (sameBox >= 0) {
-        loadLocal(info);
+      if (prep.sameBox() >= 0) {
+        if (raw.info() != null) {
+          loadLocal(raw.info());
+        } else {
+          if (raw.fwd() == null) {
+            throw new Codegen.Failure("pure worker: word-bit info unavailable");
+          }
+          int ci = ctx.consIndex(raw.fwd().conKey());
+          m.cb.aload(0);
+          m.cb.getfield(ctx.thisClass(), "cons", Codegen.CD_INFO_ARR);
+          EmitterSupport.pushInt(m.cb, ci);
+          m.cb.aaload();
+        }
       } else {
-        int ci = ctx.consIndex(iKey);
+        int ci = ctx.consIndex(prep.iKey());
         m.cb.aload(0);
         m.cb.getfield(ctx.thisClass(), "cons", Codegen.CD_INFO_ARR);
         EmitterSupport.pushInt(m.cb, ci);
@@ -6593,7 +6971,7 @@ final class PureWorkerLowering {
       }
       loadLocal(r);
       m.cb.invokespecial(w1, "<init>", MethodTypeDesc.of(CD_void, Codegen.CD_INFO, CD_long));
-      charge(sameBox >= 0 ? List.of(Rep.WORD) : List.of(Rep.INT));
+      charge(prep.sameBox() >= 0 ? List.of(Rep.WORD) : List.of(Rep.INT));
     }
 
     /** W20-4: guard-channel abort block: set the flag, return a dummy value. */
@@ -6667,25 +7045,123 @@ final class PureWorkerLowering {
       void run() throws Codegen.Failure;
     }
 
+    /**
+     * W34AE (slot3 slice C): a forwardable single-field box payload, or null
+     * when the box must materialize normally. Forwardable means: exactly one
+     * constructor argument over a single non-void unboxed (non-FP) field, a
+     * payload argument that loads as a raw long today (a literal, or a
+     * variable whose current local carries a non-float word lane), an
+     * argument that names no sibling bind of the same let group (no
+     * transitive box/value confusion), and no escaping use anywhere in the
+     * later sibling right-hand sides or the body (every remaining mention is
+     * the single lifted actual of a saturated word-bit call site, which
+     * loads the payload local instead of the box). Any gate missed returns
+     * null and the caller materializes the box exactly as before.
+     */
+    FwdBox tryForwardPayload(LetE l, int idx, Bind b, ConRhs cr) {
+      if (cr.args() == null || cr.args().size() != 1) {
+        return null;
+      }
+      List<Rep> fields;
+      try {
+        fields = ctx.conFields(cr.con().key());
+      } catch (Codegen.Failure e) {
+        return null;
+      }
+      if (fields == null || fields.size() != 1 || fields.get(0) == null
+          || fields.get(0).isVoid() || fields.get(0).isRef()
+          || isFloatKind(fields.get(0).kind())) {
+        return null;
+      }
+      Arg payload = cr.args().get(0);
+      if (payload instanceof LitArg la) {
+        String kind = la.lit() == null ? null : la.lit().kind();
+        if ("double".equals(kind) || "float".equals(kind)) {
+          return null;
+        }
+      } else if (payload instanceof VarArg va) {
+        if (va.id() == null) {
+          return null;
+        }
+        for (Bind sib : l.binds()) {
+          if (sib.binder().id().key().equals(va.id().key())) {
+            return null;
+          }
+        }
+        Codegen.Local src = env.get(va.id().key());
+        if (src == null) {
+          return null;
+        }
+        Rep lane = lanes.get(src);
+        if (lane == null) {
+          if (src.ref()) {
+            return null;
+          }
+        } else if (lane.isVoid() || lane.isRef() || isFloatKind(lane.kind())) {
+          return null;
+        }
+      } else {
+        return null;
+      }
+      String key = b.binder().id().key();
+      // Later siblings evaluate in order: a use in Bj's right-hand side
+      // sees this binding, while a later rebinding of the same key shadows
+      // it for everything after (including the body).
+      boolean sh = false;
+      for (int j = idx + 1; j < l.binds().size(); j++) {
+        Bind bj = l.binds().get(j);
+        if (!sh && rhsEscapes(bj.rhs(), key)) {
+          return null;
+        }
+        if (bj.binder().id().key().equals(key)) {
+          sh = true;
+        }
+      }
+      if (!sh && boxUseEscapes(l.body(), key)) {
+        return null;
+      }
+      return new FwdBox(cr.con().key(), null, fields.get(0));
+    }
+
     void let(LetE l, boolean tail) throws Codegen.Failure {
       if (l.rec()) {
         throw new Codegen.Failure("pure worker: recursive let");
       }
       List<String> keys = new ArrayList<>();
       List<Codegen.Local> prevs = new ArrayList<>();
-      for (var b : l.binds()) {
+      List<String> fwdKeys = new ArrayList<>();
+      List<FwdBox> fwdPrevs = new ArrayList<>();
+      for (int i = 0; i < l.binds().size(); i++) {
+        var b = l.binds().get(i);
         if (!(b.rhs() instanceof ConRhs cr)) {
           throw new Codegen.Failure("pure worker: non-constructor let");
         }
-        con(cr.con().key(), cr.args());
         if (b.binder().reps() == null || b.binder().reps().size() != 1
             || b.binder().reps().get(0).isVoid()) {
           throw new Codegen.Failure("pure worker: bad let binder");
         }
-        Codegen.Local t = tmp(b.binder().reps().get(0));
-        storeLocal(t);
+        // W34AE (slot3 slice C): a non-escaping single-field box never
+        // materializes: its payload long stores straight into a raw local
+        // and every word-bit consumer loads it instead of the box (see
+        // above). Any escaping use (or any gate surprise) materializes the
+        // box exactly as before.
+        FwdBox fwd = tryForwardPayload(l, i, b, cr);
+        if (fwd == null) {
+          con(cr.con().key(), cr.args());
+          Codegen.Local t = tmp(b.binder().reps().get(0));
+          storeLocal(t);
+          keys.add(b.binder().id().key());
+          prevs.add(env.put(b.binder().id().key(), t));
+          continue;
+        }
+        loadArg(cr.args().get(0));
+        Codegen.Local p = tmp(fwd.lane());
+        storeLocal(p);
         keys.add(b.binder().id().key());
-        prevs.add(env.put(b.binder().id().key(), t));
+        prevs.add(env.put(b.binder().id().key(), p));
+        fwdKeys.add(b.binder().id().key());
+        fwdPrevs.add(fwdBoxes.put(b.binder().id().key(),
+            new FwdBox(fwd.conKey(), p, fwd.lane())));
       }
       try {
         if (tail) {
@@ -6699,6 +7175,13 @@ final class PureWorkerLowering {
             env.remove(keys.get(i));
           } else {
             env.put(keys.get(i), prevs.get(i));
+          }
+        }
+        for (int i = 0; i < fwdKeys.size(); i++) {
+          if (fwdPrevs.get(i) == null) {
+            fwdBoxes.remove(fwdKeys.get(i));
+          } else {
+            fwdBoxes.put(fwdKeys.get(i), fwdPrevs.get(i));
           }
         }
       }
@@ -6726,7 +7209,21 @@ final class PureWorkerLowering {
         return;
       }
       Rep scrutRep = c.altType() == null ? null : c.altType().rep();
-      if (scrutRep == null || scrutRep.isVoid()) {
+      if (scrutRep == null) {
+        // W34AE (slot3 slice C): alg/poly cases carry no declared rep (see
+        // the Scan derivation above); route by alternative kind exactly like
+        // the eager Codegen dispatch on alt_type.t(). Admission already
+        // proved the scrutinee evaluates to a lifted value with
+        // constructor-exact alternatives, so the data path is sound; any
+        // other tagless shape still fails closed.
+        String t = c.altType() == null ? null : c.altType().t();
+        if ("alg".equals(t) || "poly".equals(t)) {
+          dataCase(c, tail);
+          return;
+        }
+        throw new Codegen.Failure("pure worker: bad case scrutinee type");
+      }
+      if (scrutRep.isVoid()) {
         throw new Codegen.Failure("pure worker: bad case scrutinee type");
       }
       if (!scrutRep.isRef()) {
@@ -7547,10 +8044,16 @@ final class PureWorkerLowering {
         m.cb.getfield(Codegen.CD_CON, "info", Codegen.CD_INFO);
         m.cb.getfield(Codegen.CD_INFO, "tag", CD_int);
         EmitterSupport.pushInt(m.cb, ctx.conTag(a.con().key()));
-        Label next = i + 1 < datas.size() ? m.cb.newLabel() : dfltLabel;
+        // W34AE (slot3 slice C): same single-bind discipline as the
+        // single-lane dataCase above (the last alternative falls through
+        // to the default label bound once below).
+        boolean last = i + 1 >= datas.size();
+        Label next = last ? dfltLabel : m.cb.newLabel();
         m.cb.if_icmpne(next);
         m.cb.goto_(arms.get(i));
-        m.cb.labelBinding(next);
+        if (!last) {
+          m.cb.labelBinding(next);
+        }
       }
       boolean afterScrutData = depthProven;
       boolean joinProvenData = true;
@@ -7785,9 +8288,92 @@ final class PureWorkerLowering {
       }
     }
 
+    /**
+     * W34AE (slot3 slice C): scalarize a single-alternative unboxed data
+     * case over a saturated word-bit call site directly into the field binder
+     * local. When the scrutinee is a word-bit site, the single data
+     * alternative binds exactly one non-void unboxed (non-FP) field, and the
+     * case binder is dead (absent, void, or never mentioned by the arm), the
+     * site's raw result long stores straight into the field binder: no
+     * {@code Con.W1} allocation, no heap charge, no {@code checkcast}, no
+     * {@code getfield} (mirroring {@code Codegen#matchScalarResult}, keyed
+     * strictly on alternative counts, binder lanes, and binder liveness never
+     * on callee identity). Any shape surprise returns false and the legacy
+     * box path runs unchanged.
+     */
+    boolean tryScalarWordBitCase(CaseE c, boolean tail) throws Codegen.Failure {
+      if (!(c.scrut() instanceof App app)
+          || !WordBitCallSiteIntrinsic.isWordBitSite(app.fun(), app.args())) {
+        return false;
+      }
+      if (c.alts() == null) {
+        return false;
+      }
+      Alt hit = null;
+      for (Alt a : c.alts()) {
+        if ("data".equals(a.c())) {
+          if (hit != null) {
+            return false;
+          }
+          hit = a;
+        } else if ("default".equals(a.c())) {
+          return false;
+        } else {
+          return false;
+        }
+      }
+      if (hit == null || hit.binders() == null || hit.binders().size() != 1) {
+        return false;
+      }
+      Binder f = hit.binders().get(0);
+      if (f.reps() == null || f.reps().size() != 1 || f.reps().get(0).isVoid()
+          || f.reps().get(0).isRef() || isFloatKind(f.reps().get(0).kind())) {
+        return false;
+      }
+      if (hit.con() == null) {
+        return false;
+      }
+      List<Rep> fields;
+      try {
+        fields = ctx.conFields(hit.con().key());
+      } catch (Codegen.Failure e) {
+        return false;
+      }
+      if (fields == null || fields.size() != 1 || fields.get(0) == null
+          || fields.get(0).isVoid() || fields.get(0).isRef()
+          || isFloatKind(fields.get(0).kind())) {
+        return false;
+      }
+      // The case binder names the scrutinee box, which is never
+      // materialized on this path: it must be absent, void, or dead in the
+      // arm (any mention keeps the legacy box so the binder stays bound).
+      if (c.binder() != null && c.binder().id() != null && c.binder().reps() != null
+          && c.binder().reps().size() == 1 && !c.binder().reps().get(0).isVoid()
+          && mentionsKey(hit.rhs(), c.binder().id().key())) {
+        return false;
+      }
+      WordBitPrep prep = checkWordBit(app);
+      WordBitLong raw = emitWordBitLong(app, prep);
+      Codegen.Local l = tmp(f.reps().get(0));
+      storeLocal(l);
+      final Alt arm = hit;
+      if (tail) {
+        scoped(f.id().key(), l, () -> tail(arm.rhs()));
+      } else {
+        scoped(f.id().key(), l, () -> value(arm.rhs()));
+      }
+      return true;
+    }
+
     void dataCase(CaseE c, boolean tail) throws Codegen.Failure {
       // W34E: charge a straight-line sibling spine once before its head call.
       fuelSpineHead(c, tail);
+      // W34AE (slot3 slice C): a scalarizable word-bit scrutinee never
+      // materializes its box (see above); the spine charge stays exact
+      // either way (the site is straight-line, like a primop).
+      if (tryScalarWordBitCase(c, tail)) {
+        return;
+      }
       value(c.scrut());
       Codegen.Local t = tmp(Rep.LIFTED);
       storeLocal(t);
@@ -7825,10 +8411,16 @@ final class PureWorkerLowering {
         m.cb.getfield(Codegen.CD_CON, "info", Codegen.CD_INFO);
         m.cb.getfield(Codegen.CD_INFO, "tag", CD_int);
         EmitterSupport.pushInt(m.cb, ctx.conTag(a.con().key()));
-        Label next = i + 1 < datas.size() ? m.cb.newLabel() : dfltLabel;
+        // W34AE (slot3 slice C): the last data alternative falls through
+        // to the default label (bound once below); binding it here as well
+        // would set the same label target twice and fail class emission.
+        boolean last = i + 1 >= datas.size();
+        Label next = last ? dfltLabel : m.cb.newLabel();
         m.cb.if_icmpne(next);
         m.cb.goto_(arms.get(i));
-        m.cb.labelBinding(next);
+        if (!last) {
+          m.cb.labelBinding(next);
+        }
       }
       // W21-5: disjoint-constructor forks get the same save/restore
       // discipline as primitive alternatives (see wordCase).
@@ -7879,6 +8471,16 @@ final class PureWorkerLowering {
       int ri = 0;
       List<String> added = new ArrayList<>();
       List<Codegen.Local> prevs = new ArrayList<>();
+      // W34AE (slot3 slice C): shadowed field binders drop any outer
+      // forwarded-payload entry for the same key (the known-ConRhs map)
+      // alongside the environment rebinding below. A lazy reference field
+      // shadows an evaluated outer box by key; without the removal the
+      // stale payload local would satisfy a later consumer, and the
+      // guarded word-bit site would load the wrong long with no guard
+      // edge. Word fields never forward, but dropping a stale entry is
+      // still exact.
+      List<String> fwdAdded = new ArrayList<>();
+      List<FwdBox> fwdPrevs = new ArrayList<>();
       for (int i = 0; i < fields.size(); i++) {
         boolean ref = fields.get(i).isRef();
         int index = ref ? ri++ : wi++;
@@ -7909,6 +8511,8 @@ final class PureWorkerLowering {
           storeLocal(l);
           added.add(a.binders().get(i).id().key());
           prevs.add(env.put(a.binders().get(i).id().key(), l));
+          fwdAdded.add(a.binders().get(i).id().key());
+          fwdPrevs.add(fwdBoxes.remove(a.binders().get(i).id().key()));
           continue;
         }
         if (!ref
@@ -7919,6 +8523,8 @@ final class PureWorkerLowering {
         storeLocal(l);
         added.add(a.binders().get(i).id().key());
         prevs.add(env.put(a.binders().get(i).id().key(), l));
+        fwdAdded.add(a.binders().get(i).id().key());
+        fwdPrevs.add(fwdBoxes.remove(a.binders().get(i).id().key()));
       }
       if (c.binder() != null && c.binder().reps() != null && c.binder().reps().size() == 1
           && !c.binder().reps().get(0).isVoid()) {
@@ -7933,12 +8539,16 @@ final class PureWorkerLowering {
         if (sl != null && bl.equals(sl)) {
           added.add(c.binder().id().key());
           prevs.add(env.put(c.binder().id().key(), scrut));
+          fwdAdded.add(c.binder().id().key());
+          fwdPrevs.add(fwdBoxes.remove(c.binder().id().key()));
         } else {
           Codegen.Local t = tmp(c.binder().reps().get(0));
           loadLocal(scrut);
           storeLocal(t);
           added.add(c.binder().id().key());
           prevs.add(env.put(c.binder().id().key(), t));
+          fwdAdded.add(c.binder().id().key());
+          fwdPrevs.add(fwdBoxes.remove(c.binder().id().key()));
         }
       }
       try {
@@ -7953,6 +8563,13 @@ final class PureWorkerLowering {
             env.remove(added.get(i));
           } else {
             env.put(added.get(i), prevs.get(i));
+          }
+        }
+        for (int i = 0; i < fwdAdded.size(); i++) {
+          if (fwdPrevs.get(i) == null) {
+            fwdBoxes.remove(fwdAdded.get(i));
+          } else {
+            fwdBoxes.put(fwdAdded.get(i), fwdPrevs.get(i));
           }
         }
       }

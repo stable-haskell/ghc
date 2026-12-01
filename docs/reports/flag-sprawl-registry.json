@@ -2232,13 +2232,13 @@
         },
         {
           "file": "scripts/ghc_testsuite_compiler_adapter.py",
-          "line": 1404,
+          "line": 1468,
           "role": "mention",
           "detail": "mention"
         },
         {
           "file": "tests/e2e/test_ghc_testsuite_compiler_adapter.py",
-          "line": 809,
+          "line": 871,
           "role": "mention",
           "detail": "mention"
         }
@@ -2894,13 +2894,13 @@
         },
         {
           "file": "tests/e2e/test_ghc_testsuite_compiler_adapter.py",
-          "line": 649,
+          "line": 699,
           "role": "mention",
           "detail": "mention"
         },
         {
           "file": "tests/e2e/test_ghc_testsuite_compiler_adapter.py",
-          "line": 706,
+          "line": 768,
           "role": "mention",
           "detail": "mention"
         }
@@ -5332,7 +5332,7 @@
         },
         {
           "file": "tests/foundation/test_reproducible_ghcd_jn_triad.py",
-          "line": 537,
+          "line": 538,
           "role": "mention",
           "detail": "mention"
         }
@@ -11862,7 +11862,7 @@
         },
         {
           "file": "tests/foundation/test_reproducible_ghcd_jn_triad.py",
-          "line": 538,
+          "line": 539,
           "role": "mention",
           "detail": "mention"
         }
@@ -15828,15 +15828,9 @@
         },
         {
           "file": "scripts/run_upstream_runtests.py",
-          "line": 915,
+          "line": 923,
           "role": "read",
           "detail": "get"
-        },
-        {
-          "file": "scripts/run_upstream_runtests.py",
-          "line": 927,
-          "role": "mention",
-          "detail": "shell-ref"
         },
         {
           "file": "scripts/run_upstream_runtests.py",
@@ -15846,97 +15840,103 @@
         },
         {
           "file": "scripts/run_upstream_runtests.py",
-          "line": 947,
+          "line": 943,
           "role": "mention",
           "detail": "shell-ref"
         },
         {
           "file": "scripts/run_upstream_runtests.py",
-          "line": 949,
+          "line": 953,
           "role": "mention",
           "detail": "shell-ref"
         },
         {
           "file": "scripts/run_upstream_runtests.py",
-          "line": 952,
+          "line": 955,
           "role": "mention",
           "detail": "shell-ref"
         },
         {
           "file": "scripts/run_upstream_runtests.py",
-          "line": 962,
+          "line": 958,
+          "role": "mention",
+          "detail": "shell-ref"
+        },
+        {
+          "file": "scripts/run_upstream_runtests.py",
+          "line": 968,
           "role": "mention",
           "detail": "mention"
         },
         {
           "file": "scripts/run_upstream_runtests.py",
-          "line": 971,
+          "line": 977,
           "role": "mention",
           "detail": "shell-ref"
         },
         {
           "file": "scripts/run_upstream_runtests.py",
-          "line": 972,
+          "line": 978,
           "role": "mention",
           "detail": "shell-ref"
         },
         {
           "file": "scripts/run_upstream_runtests.py",
-          "line": 1198,
+          "line": 1204,
           "role": "mention",
           "detail": "shell-ref"
         },
         {
           "file": "scripts/run_upstream_runtests.py",
-          "line": 1502,
+          "line": 1508,
           "role": "mention",
           "detail": "mention"
         },
         {
           "file": "scripts/run_upstream_runtests.py",
-          "line": 1515,
+          "line": 1521,
           "role": "mention",
           "detail": "mention"
         },
         {
           "file": "scripts/run_upstream_runtests.py",
-          "line": 1651,
+          "line": 1696,
           "role": "mention",
           "detail": "mention"
         },
         {
           "file": "scripts/run_upstream_runtests.py",
-          "line": 1657,
+          "line": 1702,
           "role": "read",
           "detail": "get"
         },
         {
           "file": "scripts/run_upstream_runtests.py",
-          "line": 1658,
+          "line": 1703,
           "role": "mention",
           "detail": "shell-ref"
         },
         {
           "file": "scripts/run_upstream_runtests.py",
-          "line": 1659,
+          "line": 1704,
           "role": "mention",
           "detail": "shell-ref"
         },
         {
           "file": "scripts/run_upstream_runtests.py",
-          "line": 2308,
+          "line": 2353,
           "role": "read",
           "detail": "get"
         },
         {
           "file": "scripts/run_upstream_runtests.py",
-          "line": 2395,
+          "line": 2449,
           "role": "mention",
           "detail": "mention"
         },
         {
           "file": "scripts/run_upstream_runtests.py",
-          "line": 2415,
+          "line": 2469,
           "role": "mention",
           "detail": "mention"
         },
@@ -16728,19 +16728,19 @@
         },
         {
           "file": "scripts/run_upstream_runtests.py",
-          "line": 1652,
+          "line": 1697,
           "role": "read",
           "detail": "get"
         },
         {
           "file": "scripts/run_upstream_runtests.py",
-          "line": 1654,
+          "line": 1699,
           "role": "mention",
           "detail": "shell-ref"
         },
         {
           "file": "scripts/run_upstream_runtests.py",
-          "line": 2257,
+          "line": 2302,
           "role": "mention",
           "detail": "shell-ref"
         },
@@ -16776,25 +16776,25 @@
         },
         {
           "file": "tests/foundation/test_run_upstream_runtests_sip_and_staging_triad.py",
-          "line": 1283,
+          "line": 1316,
           "role": "mention",
           "detail": "shell-ref"
         },
         {
           "file": "tests/foundation/test_run_upstream_runtests_sip_and_staging_triad.py",
-          "line": 1286,
+          "line": 1319,
           "role": "mention",
           "detail": "mention"
         },
         {
           "file": "tests/foundation/test_run_upstream_runtests_sip_and_staging_triad.py",
-          "line": 1363,
+          "line": 1396,
           "role": "mention",
           "detail": "shell-ref"
         },
         {
           "file": "tests/foundation/test_run_upstream_runtests_sip_and_staging_triad.py",
-          "line": 1369,
+          "line": 1402,
           "role": "mention",
           "detail": "mention"
         },
@@ -16996,7 +16996,7 @@
         },
         {
           "file": "tests/e2e/test_ghc_testsuite_compiler_adapter.py",
-          "line": 822,
+          "line": 884,
           "role": "mention",
           "detail": "mention"
         },
@@ -19342,8 +19342,8 @@
       "default": "false",
       "production_reads": 1,
       "production_mentions": 0,
-      "test_refs": 9,
-      "override_refs": 7,
+      "test_refs": 16,
+      "override_refs": 14,
       "hot_reads": 1,
       "first_hot_read": "jvm/compiler/src/ghcjvm/compiler/ImportDirectLowering.java:338",
       "values_seen": [],
@@ -19431,6 +19431,48 @@
           "line": 212,
           "role": "mention",
           "detail": "literal"
+        },
+        {
+          "file": "jvm/compiler/test/ghcjvm/compiler/WordBitWrapperPureRecCheck.java",
+          "line": 566,
+          "role": "override",
+          "detail": "setProperty=true"
+        },
+        {
+          "file": "jvm/compiler/test/ghcjvm/compiler/WordBitWrapperPureRecCheck.java",
+          "line": 625,
+          "role": "override",
+          "detail": "setProperty=true"
+        },
+        {
+          "file": "jvm/compiler/test/ghcjvm/compiler/WordBitWrapperPureRecCheck.java",
+          "line": 695,
+          "role": "override",
+          "detail": "setProperty=true"
+        },
+        {
+          "file": "jvm/compiler/test/ghcjvm/compiler/WordBitWrapperPureRecCheck.java",
+          "line": 739,
+          "role": "override",
+          "detail": "setProperty=true"
+        },
+        {
+          "file": "jvm/compiler/test/ghcjvm/compiler/WordBitWrapperPureRecCheck.java",
+          "line": 805,
+          "role": "override",
+          "detail": "setProperty=true"
+        },
+        {
+          "file": "jvm/compiler/test/ghcjvm/compiler/WordBitWrapperPureRecCheck.java",
+          "line": 859,
+          "role": "override",
+          "detail": "setProperty=true"
+        },
+        {
+          "file": "jvm/compiler/test/ghcjvm/compiler/WordBitWrapperPureRecCheck.java",
+          "line": 956,
+          "role": "override",
+          "detail": "setProperty=true"
         }
       ]
     },
@@ -23782,7 +23824,7 @@
         },
         {
           "file": "tests/bench/test_exception_unwind_sub2x_triad.py",
-          "line": 211,
+          "line": 213,
           "role": "mention",
           "detail": "literal"
         }
