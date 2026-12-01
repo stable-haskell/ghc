@@ -143,10 +143,10 @@ _NoFib geomean per input-size speed on the latest snapshot. `last: <val> (<wave>
 
 | Runtime | Speed | Geomean | Source |
 | --- | --- | --- | --- |
-| Temurin | `fast` | 18.9x (112/118 · partial) | last: 18.9x @ `wave-44` |
+| Temurin | `fast` | 24.0x (113/118 · partial) | `2026-12-01-post-865aa0f49-w94z` (current) |
 | Temurin | `norm` | 9.85x (110/118 · partial) | last: 9.85x @ `wave-44` |
 | Temurin | `slow` | 8.56x (106/118 · partial) | last: 8.56x @ `wave-40` |
-| GraalVM | `fast` | 25.5x (103/118 · partial) | last: 25.5x @ `wave-43` |
+| GraalVM | `fast` | 27.7x (113/118 · partial) | `2026-12-01-post-865aa0f49-w94z` (current) |
 | GraalVM | `norm` | 12.2x (110/118 · partial) | last: 12.2x @ `wave-44` |
 | GraalVM | `slow` | 9.85x (103/118 · partial) | last: 9.85x @ `wave-40` |
 
@@ -216,7 +216,7 @@ _High-level compiler & RTS optimizations per wave, with that wave's ingested war
 | `wave-44` | `8450ed3fe` | 1.33x | 11.1x | 18.9x | 9.85x | 8.56x (last: `wave-40`) | Post-Wave 44 (Full Tier 1-4 Warm/Cold + NoFib fast 112/118 + Temurin/Graal norm 110/118) |
 | `2026-11-30-post-w34z-darwin4` | `e314230a5` | 1.40x | 11.1x | n/a | 9.85x (last: `wave-44`) | 8.56x (last: `wave-40`) | Post-W34Z full cold+warm (darwin-4) |
 | `2026-11-30-post-d7fc4af90-w94` | `d7fc4af90` | 1.55x | 8.89x | n/a | 9.85x (last: `wave-44`) | 8.56x (last: `wave-40`) | Post-W94 Temurin+Graal Cold+Warm T1-3 & Temurin T4 (darwin-4/darwin-3) |
-| `2026-12-01-post-865aa0f49-w94z` | `865aa0f49` | 1.48x | 9.65x | n/a | 9.85x (last: `wave-44`) | 8.56x (last: `wave-40`) | Post-SLICE-AE Temurin+Graal Clean-Host Cold+Warm T1-4 (darwin-4) |
+| `2026-12-01-post-865aa0f49-w94z` | `865aa0f49` | 1.48x | 9.65x | 24.0x | 9.85x (last: `wave-44`) | 8.56x (last: `wave-40`) | Post-SLICE-AE Temurin+Graal Clean-Host Cold+Warm T1-4 (darwin-4) |
 
 _Waves: baseline, wave-2, wave-3, wave-4, wave-5, wave-5b, wave-6, wave-7, wave-8, wave-9, wave-10, wave-11, wave-12, wave-13, wave-14, wave-15, wave-16, wave-17, wave-18, wave-19, wave-20, wave-21, wave-25, wave-26b, wave-27, wave-22a, wave-21b, wave-28, wave-26a, wave-24, wave-28d, wave-29, wave-28c, wave-30, wave-31, wave-32, wave-33, wave-33c, wave-33d, wave-34a, wave-34b, wave-34d, wave-34k, wave-29s, wave-35d, wave-35h, wave-35i, wave-36, wave-37, wave-38, wave-39, wave-40, wave-43, wave-44, 2026-11-30-post-w34z-darwin4, 2026-11-30-post-d7fc4af90-w94, 2026-12-01-post-865aa0f49-w94z._
 
@@ -427,6 +427,7 @@ _Unified color-coded NoFib distribution: one sub-lane per wave in each category 
 | `wave-40` | 114/118 | 19.9x | 11.8x | 22.4x | 31.0x | 15.5x | 23.2x | 18.1x | 17.3x |
 | `wave-43` | 103/118 | 21.1x | 12.4x | 23.5x | 36.3x | 16.2x | 24.5x | 18.3x | 18.7x |
 | `wave-44` | 112/118 | 18.9x | 9.84x | 22.1x | 32.9x | 15.8x | 23.0x | 14.8x | 15.2x |
+| `2026-12-01-post-865aa0f49-w94z` | 113/118 | 24.0x | 14.6x | 26.8x | 39.9x | 19.9x | 27.9x | 21.3x | 20.6x |
 
 
 ## 4b · NoFib speed stratification (`fast` / `norm` / `slow`)
@@ -437,8 +438,8 @@ _Temurin and GraalVM NoFib geomeans stratified by input-size speed. `fast` is th
 
 | Speed | Runtime | Passed / Total | Geomean | log10 | p10 / p50 / p90 | imaginary | real | shootout | spectral |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| `fast` | Temurin | — | last: 18.9x @ `wave-44` (112/118 · partial) | — | — | — | — | — | — |
-| `fast` | GraalVM | — | last: 25.5x @ `wave-43` (103/118 · partial) | — | — | — | — | — | — |
+| `fast` | Temurin | 113/118 | 24.0x (113/118 · partial) | 1.381 | 14.6x / 26.8x / 39.9x | 19.9x | 20.6x | 21.3x | 27.9x |
+| `fast` | GraalVM | 113/118 | 27.7x (113/118 · partial) | 1.443 | 14.7x / 31.8x / 46.8x | 21.4x | 22.6x | 22.7x | 34.1x |
 | `norm` | Temurin | — | last: 9.85x @ `wave-44` (110/118 · partial) | — | — | — | — | — | — |
 | `norm` | GraalVM | — | last: 12.2x @ `wave-44` (110/118 · partial) | — | — | — | — | — | — |
 | `slow` | Temurin | — | last: 8.56x @ `wave-40` (106/118 · partial) | — | — | — | — | — | — |
@@ -504,7 +505,7 @@ _Temurin and GraalVM NoFib geomeans stratified by input-size speed. `fast` is th
 | `2026-11-30-post-wave44-darwin4` | `8450ed3fe` | 18.9x | 9.85x | n/a | n/a | 12.2x | n/a |
 | `2026-11-30-post-w34z-darwin4` | `e314230a5` | n/a | n/a | n/a | n/a | n/a | n/a |
 | `2026-11-30-post-d7fc4af90-w94` | `d7fc4af90` | n/a | n/a | n/a | n/a | n/a | n/a |
-| `2026-12-01-post-865aa0f49-w94z` | `865aa0f49` | n/a | n/a | n/a | n/a | n/a | n/a |
+| `2026-12-01-post-865aa0f49-w94z` | `865aa0f49` | 24.0x | n/a | n/a | 27.7x | n/a | n/a |
 
 
 ## NoFib input-size / time scaling (fast · norm · slow)
@@ -551,7 +552,7 @@ Commit cohort: same-commit (`865aa0f49`).
 | Concurrency & STM | 3.15x (5/6) | 5.72x (5/6) | n/a | n/a | n/a |
 | Exceptions & FFI | 2.97x (7/7) | 6.19x (7/7) | n/a | 0.31x (3/7) | n/a |
 | Cold Startup | 7.68x (4/4) | 8.38x (4/4) | n/a | n/a | n/a |
-| NoFib | 18.9x (112/118) | 12.2x (110/118) | n/a | n/a | n/a |
+| NoFib | 24.0x (113/118) | 27.7x (113/118) | n/a | n/a | n/a |
 
 ### Coverage accounting (Why N < M)
 
