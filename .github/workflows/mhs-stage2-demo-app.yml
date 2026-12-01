@@ -63,14 +63,25 @@ jobs:
       - name: Assert zero preinstalled GHC
         run: |
           set -euo pipefail
-          for d in "$HOME/.ghcup/bin" "$HOME/.cabal/bin" /opt/ghc/bin /usr/local/bin; do
-            if [ -x "$d/ghc" ]; then
-              PATH="$(printf '%s' "$PATH" | tr ':' '\n' | grep -vx "$d" | paste -sd: -)"
+          # Drop every PATH entry containing ghc (including Ubuntu's
+          # /usr/local/.ghcup/bin) so the smoke test provably uses only the
+          # unpacked Stage 2 GHC artifact.
+          new_path=
+          IFS=:
+          for d in $PATH; do
+            if [ -n "$d" ] && [ -x "$d/ghc" ]; then
+              continue
             fi
+            new_path="${new_path:+$new_path:}$d"
           done
+          unset IFS
+          PATH="$new_path"
           echo "PATH=$PATH" >> "$GITHUB_ENV"
           rm -rf "$HOME/.ghcup" 2>/dev/null || true
-          ! command -v ghc
+          if command -v ghc >/dev/null; then
+            echo "preinstalled ghc still on PATH: $(command -v ghc)" >&2
+            exit 1
+          fi
           echo "OK: no ghc on PATH before unpack"
 
       - name: Download Stage 2 bindist
