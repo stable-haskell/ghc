@@ -469,7 +469,7 @@
         {
           "id": "mb-s390x",
           "title": "s390x backend rebase, triad verification, and master integration",
-          "state": "READY_PARALLEL",
+          "state": "IN_FLIGHT",
           "resource_class": "M",
           "est_min": 90,
           "dep": "none"
