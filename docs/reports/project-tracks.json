@@ -399,7 +399,7 @@
       "priority": "P1"
     },
     {
-      "blocker": "Close remaining mb-dotnet (.NET 10 full 35/35 + NoFib-114 live parity; collatz $wgo$fiber CLR StackOverflow next)",
+      "blocker": "INV-TEST-004/005 real .hs -> MSTG -> Target qualification across CoreCLR .NET 10 (P0 slot8), LLVM Phase B (slot6), WasmGC (slot10), and s390x (slot9)",
       "checks": [
         "make check-multibackend",
         "python3 -m unittest tests.foundation.test_canonical_multibackend_phase3"
@@ -436,14 +436,38 @@
       "missing_to_100": [
         {
           "id": "mb-dotnet",
-          "title": ".NET 10 full 35/35 + NoFib-114 qualification",
+          "title": ".NET 10 (CoreCLR) real .hs -> MSTG -> IL full 35/35 + NoFib-114 qualification (ilverify + stdout parity)",
           "state": "IN_FLIGHT",
           "resource_class": "M",
-          "est_min": 30,
+          "est_min": 120,
+          "dep": "none"
+        },
+        {
+          "id": "mb-llvm",
+          "title": "LLVM Phase B real .hs -> MSTG -> LLVM bitcode Tier 3/4 + bytestring parity (llvm-bcanalyzer + opt -passes=verify)",
+          "state": "IN_FLIGHT",
+          "resource_class": "M",
+          "est_min": 120,
+          "dep": "none"
+        },
+        {
+          "id": "mb-wasmgc",
+          "title": "WasmGC real .hs -> MSTG -> WasmGC Tier 1-3 expansion (wasmtime compile + parity)",
+          "state": "IN_FLIGHT",
+          "resource_class": "M",
+          "est_min": 120,
+          "dep": "none"
+        },
+        {
+          "id": "mb-s390x",
+          "title": "s390x backend rebase, triad verification, and master integration",
+          "state": "READY_PARALLEL",
+          "resource_class": "M",
+          "est_min": 90,
           "dep": "none"
         }
       ],
-      "prod_pct": 96,
+      "prod_pct": 78,
       "sources": [
         "native-hs/canonical-multibackend",
         "native-hs/cil-writer",
@@ -460,7 +484,7 @@
         "cas-declscc"
       ],
       "short_title": "Multibackend (CLR/Wasm/LLVM)",
-      "priority": "P1"
+      "priority": "P0"
     },
     {
       "blocker": "Climb the Wave 5+ topological package build order and shim the C-FFI surface (zlib/cborg/sqlite).",
