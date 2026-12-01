@@ -1629,13 +1629,17 @@ def build_argv(args, facts, tools):
     # tool selections: exclude them positionally so a test name
     # containing "cabal" is never falsely rejected, while genuine
     # Cabal/Hadrian tool flags and executables anywhere else in the
-    # argv stay fail-closed.
+    # argv stay fail-closed. Also strip Nix store derivation names like
+    # ``/nix/store/<32-char-hash>-hadrian-source`` which merely name an
+    # upstream GHC source tree checkout rather than invoking Hadrian.
     only_positions = set()
     for i, tok in enumerate(argv):
         if tok == "--only" and i + 1 < len(argv):
             only_positions.add(i + 1)
     joined = " ".join(tok for i, tok in enumerate(argv)
                       if i not in only_positions).lower()
+    joined = re.sub(r"/nix/store/[a-z0-9]{32}-hadrian-source(?=/|\b)",
+                    "/nix/store/<ghc-src>", joined)
     if "hadrian" in joined or "cabal" in joined:
         raise ValueError("driver argv must stay zero-Hadrian/Cabal-free")
     return argv

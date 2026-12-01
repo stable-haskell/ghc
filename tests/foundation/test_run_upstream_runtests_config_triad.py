@@ -293,6 +293,43 @@ class FailClosedNegativeTest(unittest.TestCase):
                                  "--summary-file", str(root / "s.txt")])
             self.assertIn("utils", str(ctx.exception))
 
+    def test_nix_store_hadrian_source_path_allowed_while_real_hadrian_flag_refused(self):
+        # Regression (job-0092): Nix GHC source checkouts named
+        # /nix/store/<32char>-hadrian-source must not trip the
+        # zero-Hadrian/Cabal tool guard, while genuine hadrian/cabal
+        # tool tokens anywhere in argv must still fail closed.
+        args = runner.parse_args([
+            "--ghc-src", "/nix/store/2xqn6zk9cvyhziyj1xmm8xsb1zl308dn-hadrian-source",
+            "--config-file", "/nix/store/2xqn6zk9cvyhziyj1xmm8xsb1zl308dn-hadrian-source/testsuite/config/ghc",
+            "--hc", "/nix/store/yvg3dxx4hl7dn6r0m4vxzvgdw80zngyi-ghc-9.14/bin/ghc",
+            "--way", "normal",
+            "--junit", "/tmp/j.xml",
+            "--summary-file", "/tmp/s.txt",
+        ])
+        facts = dict(_FACTS)
+        tools = {
+            "ghc_pkg": "/nix/store/yvg3dxx4hl7dn6r0m4vxzvgdw80zngyi-ghc-9.14/bin/ghc-pkg",
+            "haddock": "",
+            "hpc": "",
+            "hp2ps": "",
+            "gs": "",
+            "unlit": "",
+            "timeout_prog": "/tmp/timeout",
+            "have_fast_bignum": "True",
+            "have_gdb": "False",
+            "have_readelf": "False",
+            "runtests": "/nix/store/2xqn6zk9cvyhziyj1xmm8xsb1zl308dn-hadrian-source/testsuite/driver/runtests.py",
+            "config_file": "/nix/store/2xqn6zk9cvyhziyj1xmm8xsb1zl308dn-hadrian-source/testsuite/config/ghc",
+            "rootdirs": ["/nix/store/2xqn6zk9cvyhziyj1xmm8xsb1zl308dn-hadrian-source/testsuite/tests"],
+        }
+        # Positive + regression: Nix store -hadrian-source checkout passes
+        argv = runner.build_argv(args, facts, tools)
+        self.assertTrue(any("2xqn6zk9cvyhziyj1xmm8xsb1zl308dn-hadrian-source" in a for a in argv))
+        # Negative: genuine hadrian tool invocation still fails closed
+        bad_tools = dict(tools, ghc_pkg="/usr/local/bin/hadrian-ghc-pkg")
+        with self.assertRaises(ValueError):
+            runner.build_argv(args, facts, bad_tools)
+
 
 if __name__ == "__main__":
     unittest.main()
