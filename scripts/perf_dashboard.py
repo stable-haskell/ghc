@@ -11226,12 +11226,19 @@ def render_html(history: dict) -> str:
             '<span class="swatch" style="background:#6b7280"></span>within ±5% ● '
             '<span class="swatch" style="background:#b91c1c"></span>'
             f"regressed &gt;5% ●{dumbbell_swatches}{coverage_legend}</p>",
-            "<h2>4 · Per-cell comparison table</h2>",
+        ]
+        comp_rows = comparison_rows(old.get("cells", {}), new.get("cells", {}))
+        parts += [
+            '<details class="per-cell-fold">'
+            '<summary style="cursor:pointer;list-style-position:outside;margin:18px 0 8px">'
+            '<h2 style="display:inline;margin:0">4 · Per-cell comparison table</h2>'
+            f' <span class="sub">({len(comp_rows)} cells — click to expand)</span>'
+            "</summary>",
             "<table><tr><th>Cell</th><th>Pre ratio</th><th>Post ratio</th>"
             "<th>Ratio gain (×)</th><th>JVM time speedup (×)</th>"
             "<th>log10 Δ</th></tr>",
         ]
-        for row in comparison_rows(old.get("cells", {}), new.get("cells", {})):
+        for row in comp_rows:
             gain = ("%.2fx" % row["ratio_gain"]) if row["ratio_gain"] else "n/a"
             jvm = (
                 ("%.2fx" % row["jvm_time_speedup"])
@@ -11251,7 +11258,7 @@ def render_html(history: dict) -> str:
                 f"<td class='num'>{jvm}</td>"
                 f"<td class='num'>{delta}</td></tr>"
             )
-        parts.append("</table>")
+        parts.append("</table></details>")
     multibackend_html = render_multibackend_html(history)
     if multibackend_html:
         parts.append(multibackend_html)
