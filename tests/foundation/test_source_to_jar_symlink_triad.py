@@ -150,10 +150,15 @@ class SymlinkSourceSandboxTests(unittest.TestCase):
         self.assertIn("jrSourceDisplay req", source)
         self.assertIn("jrDriverCwd", source)
         jar_main = JAR_MAIN.read_text(encoding="utf-8")
-        self.assertIn("canonicalizePath rawSrc", jar_main)
-        # Relative display spelling preserved: resolvePaths still
-        # returns the caller spelling first.
-        self.assertIn("return (display, src, out, cwd)", jar_main)
+        self.assertIn("canonicalizePath", jar_main)
+        self.assertIn("resolvePaths", jar_main)
+        self.assertIn("resolveSource", jar_main)
+        # Relative display spelling preserved: the resolved paths keep
+        # the caller spelling (display) beside the canonical source.
+        self.assertIn("rpDisplay", jar_main)
+        self.assertIn("rpSource", jar_main)
+        self.assertIn("rpCwd", jar_main)
+        self.assertIn("return (Right (raw, either (const absolute) id resolved))", jar_main)
         self.assertIn("symlinked entry", FRONTEND_POLICY_CHECK.read_text(encoding="utf-8"))
         self.assertIn("symlinkRootsLegs", SOURCE_TO_JAR_CHECK.read_text(encoding="utf-8"))
 

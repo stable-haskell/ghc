@@ -385,7 +385,8 @@ class SpliceScopedContractTest(unittest.TestCase):
     def test_regression_java_predicate_wired(self):
         text = HOOK_JAVA.read_text(encoding="utf-8")
         self.assertIn("static boolean hasExecutableSplice(", text)
-        self.assertIn("if (hasExecutableSplice(gate)) {", text)
+        self.assertIn("hasExecutableSplice(gate)", text)
+        self.assertIn("if (!spliceScoped || hasExecutableSplice(gate)) {", text)
         self.assertIn("Note [PureTH splice-scoped admission]", text)
 
     def test_regression_java_tables_untouched(self):

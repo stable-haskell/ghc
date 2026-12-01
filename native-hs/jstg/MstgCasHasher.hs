@@ -44,7 +44,7 @@ import qualified Data.ByteString.Lazy as BL
 import qualified Data.ByteString.Unsafe as BSU
 import Data.Bits ((.&.), (.|.), shiftR)
 import Data.Char (ord)
-import Data.List (elemIndex, intercalate, sort, sortBy)
+import Data.List (elemIndex, foldl', intercalate, sort, sortBy)
 import Data.Ord (comparing)
 import Data.Word (Word32, Word8)
 #ifdef darwin_HOST_OS

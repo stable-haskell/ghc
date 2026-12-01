@@ -35,6 +35,7 @@ writes, and trace lines), and STM retry wakes post under ONE lock section
 """
 from __future__ import annotations
 
+import shutil
 import subprocess
 import sys
 import unittest
@@ -65,11 +66,17 @@ def _method_body(src: str, signature: str) -> str:
 _BUILT = False
 
 
-def _ensure_built() -> None:
+def _ensure_built(test: unittest.TestCase | None = None) -> None:
     """Build rts + rts-test once per triad run (fulljavac is minutes, not seconds)."""
     global _BUILT
     if _BUILT:
         return
+    if shutil.which("java") is None or shutil.which("javac") is None:
+        if test is not None:
+            test.skipTest("java+javac not on PATH (non-Nix host); "
+                          "live JVM legs deferred")
+        raise unittest.SkipTest("java+javac not on PATH (non-Nix host); "
+                                "live JVM legs deferred")
     for module in ("rts", "rts-test"):
         build = REPO / "scripts" / "jvm_module_build_fast.py"
         subprocess.run(
@@ -138,7 +145,7 @@ class SingleLockRegression(unittest.TestCase):
                       "batch must use the lock-held post")
 
     def test_slot1_check_runs_green(self):
-        _ensure_built()
+        _ensure_built(self)
         for flags in (None, ["-Dghcjvm.fastRuntime=true"]):
             with self.subTest(flags=flags):
                 proc = _java_run("ghcjvm.rts.Slot1MVarSingleLockSub2xCheck", flags)
@@ -151,7 +158,7 @@ class SingleLockPositive(unittest.TestCase):
     """Valid inputs keep working: exact values, retained checks, budgets."""
 
     def test_slot1_check_positive_legs(self):
-        _ensure_built()
+        _ensure_built(self)
         proc = _java_run("ghcjvm.rts.Slot1MVarSingleLockSub2xCheck")
         self.assertEqual(proc.returncode, 0)
         for leg in ("ok slot1:pong-seed3-final",
@@ -169,7 +176,7 @@ class SingleLockPositive(unittest.TestCase):
                 self.assertIn(leg, proc.stdout, f"missing + leg {leg}")
 
     def test_retained_mvar_stm_checks_stay_green(self):
-        _ensure_built()
+        _ensure_built(self)
         for check in ("ghcjvm.rts.P2MVarThreadRingCheck",
                       "ghcjvm.rts.Wave7StmMVarPerfCheck",
                       "ghcjvm.rts.StmFusedPublishCheck",
@@ -185,7 +192,7 @@ class SingleLockPositive(unittest.TestCase):
 
     def test_wave42_budget_gates_stay_green(self):
         # The slice shrinks slow paths; the C2/inline budgets must still hold.
-        _ensure_built()
+        _ensure_built(self)
         for check in ("ghcjvm.rts.Wave42HotPathC2BudgetCheck",
                       "ghcjvm.rts.Wave42CapabilityInlineBudgetCheck"):
             with self.subTest(check=check):
@@ -213,7 +220,7 @@ class SingleLockNegative(unittest.TestCase):
     """Refusals and races fail closed: no consume, no park, no stale apply."""
 
     def test_slot1_check_negative_legs(self):
-        _ensure_built()
+        _ensure_built(self)
         proc = _java_run("ghcjvm.rts.Slot1MVarSingleLockSub2xCheck")
         self.assertEqual(proc.returncode, 0)
         for leg in ("ok slot1:tryops-plain-take-empty",

@@ -4,7 +4,8 @@
 
 Pass 3 outlines the cold arms of the two editable in-scope methods over
 HotSpot C2 ``FreqInlineSize`` (325 B): ``MVar.tryTakeSlow`` (332 B ->
-``tryTakePreClaimSlow`` + ``takeFullContendedLocked`` cold helpers) and
+flat-word fast prefix inline + ``takeFullContendedLocked`` cold helper;
+Slot 1 single-lock retired the monitor-only ``tryTakePreClaimSlow``) and
 ``StmTxn.reset`` (360 B -> ``resetUpperSlots`` + ``clearFlatScratch`` cold
 helpers). ``MVar.takeSlow`` (473 B) stays deliberately above budget (cold,
 never inlined into ``take``); ``Capability.drainInbox`` and every ``Stack``
@@ -95,8 +96,11 @@ class Pass3SourcesPresent(unittest.TestCase):
     def test_note_present_in_mvar(self) -> None:
         text = _read("MVar.java")
         self.assertIn("Note [" + NOTE_TITLE + "]", text)
-        self.assertIn("tryTakePreClaimSlow", text)
         self.assertIn("takeFullContendedLocked", text)
+        # Slot 1 single-lock retired the monitor-only pre-claim: the
+        # method declaration is gone; the Note records the deletion.
+        self.assertNotIn("private boolean tryTakePreClaimSlow(", text)
+        self.assertIn("tryTakePreClaimSlow", text)
 
     def test_note_referenced_from_sttxn(self) -> None:
         text = _read("StmTxn.java")
@@ -117,7 +121,8 @@ class Pass3SourcesPresent(unittest.TestCase):
             '"tryTakeSlow"',
             '"reset"',
             "w42cap-takeSlow-stays-cold",
-            "w42cap-slow-delegates-preclaim",
+            "w42cap-slow-inlines-flat-claim",
+            "w42cap-helper-preclaim-retired",
             "w42cap-slow-delegates-fulltake",
             "w42cap-reset-delegates-upper",
             "w42cap:ct-refill",
@@ -134,23 +139,29 @@ class Pass3GatesIntact(unittest.TestCase):
     def test_slow_keeps_locked_loop(self) -> None:
         text = _read("MVar.java")
         hot = text.split("private int tryTakeSlow(")[1].split(
-            "private boolean tryTakePreClaimSlow("
+            "private void takeFullContendedLocked("
         )[0]
         for token in (
-            "tryTakePreClaimSlow",
             "takeFullContendedLocked",
             "RtsLock.LOCK",
             "mvar-try-take-fail",
+            "compareAndSet",
         ):
             self.assertIn(token, hot, token)
+        # The retired monitor-only pre-claim must not be called back.
+        self.assertNotIn("tryTakePreClaimSlow(", hot)
 
-    def test_preclaim_keeps_claim(self) -> None:
+    def test_preclaim_retired_flat_claim_inline(self) -> None:
+        # Slot 1 single-lock retired the monitor-only pre-claim helper:
+        # the declaration is gone and the flat-word CAS claim lives
+        # inline in the tryTakeSlow RtsLock loop with identical results.
         text = _read("MVar.java")
-        cold = text.split("private boolean tryTakePreClaimSlow(")[1].split(
+        self.assertNotIn("private boolean tryTakePreClaimSlow(", text)
+        hot = text.split("private int tryTakeSlow(")[1].split(
             "private void takeFullContendedLocked("
         )[0]
         for token in ("compareAndSet", "mvar-try-take", "mvar-try-take-fail"):
-            self.assertIn(token, cold, token)
+            self.assertIn(token, hot, token)
 
     def test_fulltake_keeps_refill(self) -> None:
         text = _read("MVar.java")
@@ -175,9 +186,9 @@ class Pass3GatesIntact(unittest.TestCase):
         # shape, never on benchmark, symbol, or posture names.
         mvar = _read("MVar.java")
         hot = mvar.split("private int tryTakeSlow(")[1].split(
-            "private boolean tryTakePreClaimSlow("
+            "private void takeFullContendedLocked("
         )[0]
-        cold = mvar.split("private boolean tryTakePreClaimSlow(")[1].split(
+        cold = mvar.split("private void takeFullContendedLocked(")[1].split(
             "Caller holds RtsLock; null r[0]"
         )[0]
         txn = _read("StmTxn.java")
