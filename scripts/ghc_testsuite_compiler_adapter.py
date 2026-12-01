@@ -1271,6 +1271,66 @@ def restore_python_signals() -> None:
             signal.signal(number, signal.SIG_DFL)
 
 
+# Note [Adapter testsuite stderr normalization]
+# ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+# The installed CLI keeps its fixed failure wrapper on ITS stderr
+# (pinned by ``tests/e2e/test_native_cli_frontend_checks.py``):
+# ``source-to-jar refused: frontend failed: ProcExit <N>\n--- stderr ---\n``
+# ahead of the raw frontend diagnostics, with a ``Compiling <File>.hs``
+# progress line on stdout. Upstream ``testlib.simple_build`` compares the
+# raw GHC error diagnostics against golden ``.stderr`` files, so the
+# testsuite compiler seam strips exactly this chrome before the driver
+# sees stderr. Exit code and every diagnostic byte pass through 100%
+# intact (INV-TEST-003): only the anchored two-line wrapper prefix is
+# removed, and only when it matches byte-exactly. Anything else --
+# including a diagnostic that merely mentions the wrapper text -- passes
+# through untouched. Stdout streams verbatim (the ``Compiling`` progress
+# line is stdout, never part of the stderr golden comparison).
+_CLI_FAILURE_HEADER_RE = re.compile(
+    rb"source-to-jar refused: frontend failed: ProcExit [0-9]+\n--- stderr ---\n")
+
+
+def normalize_cli_stderr(data: bytes) -> bytes:
+    """Strip the installed-CLI failure wrapper prefix; identity otherwise.
+
+    Removes the anchored ``source-to-jar refused: frontend failed:
+    ProcExit <N>`` + ``--- stderr ---`` two-line prefix when present,
+    returning the raw frontend diagnostics unchanged. Any input without
+    that exact byte prefix (clean compiles, adapter refusals, genuine
+    GHC output) returns byte-identical.
+    """
+    match = _CLI_FAILURE_HEADER_RE.match(data)
+    if match is None:
+        return data
+    return data[match.end():]
+
+
+def run_compiler_and_forward(argv: list[str], env: dict[str, str]) -> int:
+    """Run the bound compiler, forward its output, preserve its exit.
+
+    ``argv[0]`` is the bound executable (sandbox or leased route from
+    :func:`compiler_exec`). Stdin is inherited; stdout is forwarded
+    byte-verbatim and stderr through :func:`normalize_cli_stderr` so
+    the fixed CLI wrapper is stripped before the upstream driver
+    compares it against golden ``.stderr`` files. The compiler's exit
+    code is preserved exactly; a signal death re-raises the same signal
+    on this process so the caller (driver/timeout) observes it exactly
+    as with ``execve``.
+    """
+    proc = subprocess.run(argv, stdin=sys.stdin, stdout=subprocess.PIPE,
+                          stderr=subprocess.PIPE, env=env, check=False)
+    sys.stdout.buffer.write(proc.stdout)
+    sys.stdout.buffer.flush()
+    sys.stderr.buffer.write(normalize_cli_stderr(proc.stderr))
+    sys.stderr.buffer.flush()
+    if proc.returncode < 0:
+        signum = -proc.returncode
+        signal.signal(signum, signal.SIG_DFL)
+        os.kill(os.getpid(), signum)
+        return 128 + signum  # unreachable; satisfies the return type
+    return proc.returncode
+
+
 def main(argv: list[str] | None = None, environ: Mapping[str, str] | None = None) -> int:
     args = list(sys.argv[1:] if argv is None else argv)
     env = dict(os.environ if environ is None else environ)
@@ -1298,10 +1358,14 @@ def main(argv: list[str] | None = None, environ: Mapping[str, str] | None = None
         # owned test root before launch. Exec preserves stdin/stdout/stderr,
         # exit and signal behavior; upstream timeout + outer guard own cleanup.
         clean = compiler_environment(env, target)
-        executable, prefix = compiler_exec(env, target, profile)
+        _, prefix = compiler_exec(env, target, profile)
         restore_python_signals()
-        os.execve(executable, [*prefix, *forwarded], clean)
-        raise AdapterError('exec unexpectedly returned')
+        # Run (not exec) so the fixed CLI failure wrapper is stripped
+        # from stderr (see Note [Adapter testsuite stderr normalization])
+        # before the upstream driver compares it against golden .stderr
+        # files. Exit code and signal behavior are preserved by
+        # run_compiler_and_forward.
+        return run_compiler_and_forward([*prefix, *forwarded], clean)
     except (AdapterError, OSError, UnicodeError, json.JSONDecodeError, RecursionError) as error:
         print(f'ghc-testsuite compiler adapter: {error}', file=sys.stderr)
         return 2

@@ -36,10 +36,6 @@ SPEC.loader.exec_module(adapter)
 CONFIG = ROOT / 'tests/ghc-testsuite/jvm-normal-config.py'
 
 
-class Executed(BaseException):
-    """A mocked successful exec cannot return to Python."""
-
-
 class AdapterTest(unittest.TestCase):
     def setUp(self):
         self.prefix = Path('/__jvm_harness_memory__/installed resources')
@@ -432,36 +428,65 @@ class AdapterTest(unittest.TestCase):
             with self.assertRaisesRegex(adapter.AdapterError, 'unsupported compiler flag'):
                 adapter.compile_arguments(['Main.hs', '-o', 'program', *flags])
 
-    def test_O2_reaches_exactly_one_sandbox_exec_with_no_stream_filter(self):
+    def test_O2_reaches_exactly_one_sandbox_run_with_fixed_chrome_stripped(self):
+        # Slot7 (job-0036/job-0074 ``should_fail`` stderr mismatches):
+        # the testsuite seam runs (not execs) the bound compiler exactly
+        # once so the fixed installed-CLI failure wrapper can be stripped
+        # from stderr before the upstream driver golden-compare. Only
+        # that chrome is removed: stdout is byte-verbatim, the raw
+        # diagnostic and the exit code pass through 100% intact
+        # (INV-TEST-003), and the CLI keeps its wrapper bytes on its own
+        # lane (see test_native_cli_frontend_checks).
         args = ['-O0', '-v0', 'NonNativeSwitch.hs', '-o', 'NonNativeSwitch',
                 '-dcore-lint', '-O2', '-dstg-lint', '-dcmm-lint', '-O2']
-        stdout, stderr = io.StringIO(), io.StringIO()
-        with redirect_stdout(stdout), redirect_stderr(stderr), \
+        proc = SimpleNamespace(returncode=1, stdout=b'Compiling NonNativeSwitch.hs\n',
+                               stderr=(b'source-to-jar refused: frontend failed: '
+                                       b'ProcExit 1\n--- stderr ---\n'
+                                       b'NonNativeSwitch.hs: bad\n'))
+        out, err = io.BytesIO(), io.BytesIO()
+        with mock.patch.object(sys, 'stdout', SimpleNamespace(buffer=out)), \
+                mock.patch.object(sys, 'stderr', SimpleNamespace(buffer=err)), \
                 mock.patch.object(adapter, 'restore_python_signals') as restore, \
-                mock.patch.object(os, 'execve', side_effect=Executed()) as execute:
-            with self.assertRaises(Executed):
-                adapter.main(args, self.env)
+                mock.patch.object(adapter.subprocess, 'run',
+                                  return_value=proc) as run:
+            rc = adapter.main(args, self.env)
+        self.assertEqual(rc, 1)
         restore.assert_called_once_with()
-        execute.assert_called_once()
-        self.assertEqual(execute.call_args.args[:2],
-                         (adapter.SANDBOX, [adapter.SANDBOX, '-f', str(self.profile),
-                                            str(self.compiler), *args]))
-        self.assertEqual((stdout.getvalue(), stderr.getvalue()), ('', ''))
+        run.assert_called_once()
+        self.assertEqual(run.call_args.args[0],
+                         [adapter.SANDBOX, '-f', str(self.profile),
+                          str(self.compiler), *args])
+        self.assertIs(run.call_args.kwargs['stdin'], sys.stdin)
+        self.assertIs(run.call_args.kwargs['stdout'], adapter.subprocess.PIPE)
+        self.assertIs(run.call_args.kwargs['stderr'], adapter.subprocess.PIPE)
+        self.assertFalse(run.call_args.kwargs['check'])
+        self.assertEqual(run.call_args.kwargs['env'],
+                         adapter.compiler_environment(self.env, adapter.load_target(self.env)))
+        self.assertEqual(out.getvalue(), b'Compiling NonNativeSwitch.hs\n')
+        self.assertEqual(err.getvalue(), b'NonNativeSwitch.hs: bad\n')
 
-    def test_exact_leased_installed_target_uses_one_direct_exec(self):
+    def test_exact_leased_installed_target_uses_one_direct_run(self):
         args = ['-O0', '-v0', 'cgrun003.hs', '-o', 'cgrun003', '-dcore-lint']
         env = dict(self.env, **{adapter.LEASE_ENV: '1',
                                 adapter.INSTALLED_COMMAND_ENV: str(self.compiler)})
-        stdout, stderr = io.StringIO(), io.StringIO()
-        with redirect_stdout(stdout), redirect_stderr(stderr), \
+        proc = SimpleNamespace(returncode=0, stdout=b'Compiling cgrun003.hs\nLinking cgrun003\n',
+                               stderr=b'')
+        out, err = io.BytesIO(), io.BytesIO()
+        with mock.patch.object(sys, 'stdout', SimpleNamespace(buffer=out)), \
+                mock.patch.object(sys, 'stderr', SimpleNamespace(buffer=err)), \
                 mock.patch.object(adapter, 'restore_python_signals') as restore, \
-                mock.patch.object(os, 'execve', side_effect=Executed()) as execute:
-            with self.assertRaises(Executed):
-                adapter.main(args, env)
+                mock.patch.object(adapter.subprocess, 'run',
+                                  return_value=proc) as run:
+            rc = adapter.main(args, env)
+        self.assertEqual(rc, 0)
         restore.assert_called_once_with()
-        execute.assert_called_once_with(str(self.compiler), [str(self.compiler), *args],
-                                        adapter.compiler_environment(env, adapter.load_target(env)))
-        self.assertEqual((stdout.getvalue(), stderr.getvalue()), ('', ''))
+        run.assert_called_once()
+        self.assertEqual(run.call_args.args[0], [str(self.compiler), *args])
+        self.assertEqual(run.call_args.kwargs['env'],
+                         adapter.compiler_environment(env, adapter.load_target(env)))
+        # Clean stderr (no fixed wrapper) forwards byte-identically.
+        self.assertEqual(out.getvalue(), b'Compiling cgrun003.hs\nLinking cgrun003\n')
+        self.assertEqual(err.getvalue(), b'')
 
     def test_leased_route_refuses_malformed_marker_or_unbound_target_before_exec(self):
         for marker, configured in (("0", str(self.compiler)), ("true", str(self.compiler)),
@@ -489,14 +514,20 @@ class AdapterTest(unittest.TestCase):
     def test_no_lease_preserves_single_sandbox_route_even_with_configured_target(self):
         args = ['-O0', 'Main.hs', '-o', 'prog']
         env = dict(self.env, **{adapter.INSTALLED_COMMAND_ENV: str(self.compiler)})
-        with mock.patch.object(adapter, 'restore_python_signals'), \
-                mock.patch.object(os, 'execve', side_effect=Executed()) as execute:
-            with self.assertRaises(Executed):
-                adapter.main(args, env)
-        execute.assert_called_once()
-        self.assertEqual(execute.call_args.args[:2],
-                         (adapter.SANDBOX, [adapter.SANDBOX, '-f', str(self.profile),
-                                            str(self.compiler), *args]))
+        proc = SimpleNamespace(returncode=0, stdout=b'', stderr=b'')
+        out, err = io.BytesIO(), io.BytesIO()
+        with mock.patch.object(sys, 'stdout', SimpleNamespace(buffer=out)), \
+                mock.patch.object(sys, 'stderr', SimpleNamespace(buffer=err)), \
+                mock.patch.object(adapter, 'restore_python_signals'), \
+                mock.patch.object(adapter.subprocess, 'run',
+                                  return_value=proc) as run:
+            rc = adapter.main(args, env)
+        self.assertEqual(rc, 0)
+        run.assert_called_once()
+        self.assertEqual(run.call_args.args[0],
+                         [adapter.SANDBOX, '-f', str(self.profile),
+                          str(self.compiler), *args])
+        self.assertEqual((out.getvalue(), err.getvalue()), (b'', b''))
 
     def test_original_O2_source_action_and_golden_remain_upstream_owned(self):
         source = adapter.PINNED_SOURCE / 'testsuite/tests/primops/should_run'
@@ -514,22 +545,30 @@ class AdapterTest(unittest.TestCase):
         self.assertEqual(adapter.compile_arguments(['-v0', 'Main.hs', '-o', 'prog']),
                          ['-O0', '-v0', 'Main.hs', '-o', 'prog'])
 
-    def test_quiet_exec_is_literal_without_adapter_output_or_profile_bypass(self):
+    def test_quiet_run_is_literal_besides_fixed_chrome_strip(self):
+        # Slot7: the seam adds no output of its own and bypasses no
+        # profile; the only transformation is the fixed-chrome stderr
+        # strip (here absent, so every byte is literal).
         args = ['-O0', '-v0', '-o', 'cgrun003', 'cgrun003.hs', '-v0']
-        stdout, stderr = io.StringIO(), io.StringIO()
-        with redirect_stdout(stdout), redirect_stderr(stderr), \
+        proc = SimpleNamespace(returncode=0, stdout=b'Compiling cgrun003.hs\n',
+                               stderr=b'cgrun003.hs: all good\n')
+        out, err = io.BytesIO(), io.BytesIO()
+        with mock.patch.object(sys, 'stdout', SimpleNamespace(buffer=out)), \
+                mock.patch.object(sys, 'stderr', SimpleNamespace(buffer=err)), \
                 mock.patch.object(adapter, 'restore_python_signals') as restore, \
-                mock.patch.object(os, 'execve', side_effect=Executed()) as execute:
+                mock.patch.object(adapter.subprocess, 'run',
+                                  return_value=proc) as run:
             ordered = mock.Mock()
             ordered.attach_mock(restore, 'restore')
-            ordered.attach_mock(execute, 'execute')
-            with self.assertRaises(Executed):
-                adapter.main(args, self.env)
-        self.assertEqual([call[0] for call in ordered.mock_calls], ['restore', 'execute'])
-        self.assertEqual(execute.call_args.args[0], adapter.SANDBOX)
-        self.assertEqual(execute.call_args.args[1], [adapter.SANDBOX, '-f', str(self.profile),
-                                                   str(self.compiler), *args])
-        self.assertEqual((stdout.getvalue(), stderr.getvalue()), ('', ''))
+            ordered.attach_mock(run, 'run')
+            rc = adapter.main(args, self.env)
+        self.assertEqual(rc, 0)
+        self.assertEqual([call[0] for call in ordered.mock_calls], ['restore', 'run'])
+        self.assertEqual(run.call_args.args[0],
+                         [adapter.SANDBOX, '-f', str(self.profile),
+                          str(self.compiler), *args])
+        self.assertEqual(out.getvalue(), b'Compiling cgrun003.hs\n')
+        self.assertEqual(err.getvalue(), b'cgrun003.hs: all good\n')
 
     def test_qualified_quiet_flag_preserves_order_repeats_and_optimization_default(self):
         args = ['--make', '-v0', '-o', 'program', 'Main.hs', '-O1', '-v0', '-O0']
@@ -622,27 +661,38 @@ class AdapterTest(unittest.TestCase):
             self.assertNotIn('unsupported compiler flag', err)
             execute.assert_not_called()
 
-    def test_exec_is_single_sandbox_with_original_fds_status_and_no_output_filter(self):
+    def test_run_is_single_sandbox_with_original_fds_status_and_chrome_only_filter(self):
+        # Slot7: one sandboxed compiler run with the caller's original
+        # fds/status semantics; stdout byte-verbatim, stderr with only
+        # the fixed CLI wrapper stripped. Credential/loader/RTS
+        # scrubbing is unchanged.
         env = dict(self.env, BENIGN_TEST_VALUE='kept', SSH_AUTH_SOCK='/private/agent',
                    OPENAI_API_KEY='not forwarded', NIX_CONFIG='not forwarded',
                    JAVA_TOOL_OPTIONS='not forwarded', GHCRTS='not forwarded',
                    DYLD_INSERT_LIBRARIES='not forwarded', JAVA_HOME='/ambient',
                    GHC_JVM_HOME='/ambient')
-        stdout, stderr = io.StringIO(), io.StringIO()
-        with redirect_stdout(stdout), redirect_stderr(stderr), \
+        proc = SimpleNamespace(returncode=2, stdout=b'',
+                               stderr=(b'source-to-jar refused: frontend failed: '
+                                       b'ProcExit 2\n--- stderr ---\n'
+                                       b'cgrun003.hs: bad\n'))
+        out, err = io.BytesIO(), io.BytesIO()
+        with mock.patch.object(sys, 'stdout', SimpleNamespace(buffer=out)), \
+                mock.patch.object(sys, 'stderr', SimpleNamespace(buffer=err)), \
                 mock.patch.object(adapter, 'restore_python_signals') as restore, \
-                mock.patch.object(os, 'execve', side_effect=Executed()) as execute:
+                mock.patch.object(adapter.subprocess, 'run',
+                                  return_value=proc) as run:
             ordered = mock.Mock()
             ordered.attach_mock(restore, 'restore')
-            ordered.attach_mock(execute, 'execute')
-            with self.assertRaises(Executed):
-                adapter.main(['-o', 'cgrun003', 'cgrun003.hs', '-O0'], env)
-        self.assertEqual([call[0] for call in ordered.mock_calls], ['restore', 'execute'])
-        argv, child_env = execute.call_args.args[1:]
-        self.assertEqual(execute.call_args.args[0], '/usr/bin/sandbox-exec')
+            ordered.attach_mock(run, 'run')
+            rc = adapter.main(['-o', 'cgrun003', 'cgrun003.hs', '-O0'], env)
+        self.assertEqual(rc, 2)
+        self.assertEqual([call[0] for call in ordered.mock_calls], ['restore', 'run'])
+        argv = run.call_args.args[0]
+        child_env = run.call_args.kwargs['env']
         self.assertEqual(argv, ['/usr/bin/sandbox-exec', '-f', str(self.profile),
                                 str(self.compiler), '-o', 'cgrun003', 'cgrun003.hs', '-O0'])
-        self.assertEqual((stdout.getvalue(), stderr.getvalue()), ('', ''))
+        self.assertEqual(out.getvalue(), b'')
+        self.assertEqual(err.getvalue(), b'cgrun003.hs: bad\n')
         self.assertEqual(child_env['BENIGN_TEST_VALUE'], 'kept')
         self.assertEqual(child_env['JAVA_HOME'], str(self.jdk))
         self.assertEqual(child_env['GHC_JVM_HOME'], str(self.prefix))
@@ -651,26 +701,38 @@ class AdapterTest(unittest.TestCase):
                     'GHCRTS', 'DYLD_INSERT_LIBRARIES', adapter.COMPILER_ENV, adapter.PROFILE_ENV):
             self.assertNotIn(key, child_env)
 
-    def test_exec_error_is_refusal_not_success(self):
-        with redirect_stderr(io.StringIO()), mock.patch.object(adapter, 'restore_python_signals'), \
-                mock.patch.object(os, 'execve', side_effect=OSError('exec refused')):
+    def test_run_error_is_refusal_not_success(self):
+        # A failed compiler launch (missing sandbox route, denied
+        # exec) is an adapter refusal (rc 2), never a pass.
+        err = io.StringIO()
+        with redirect_stderr(err), mock.patch.object(adapter, 'restore_python_signals'), \
+                mock.patch.object(adapter.subprocess, 'run',
+                                  side_effect=OSError('run refused')):
             self.assertEqual(adapter.main(['-o', 'prog', 'Main.hs'], self.env), 2)
+        self.assertIn('ghc-testsuite compiler adapter:', err.getvalue())
 
-    def test_qualified_options_reach_one_sandbox_exec_without_filtering(self):
+    def test_qualified_options_reach_one_sandbox_run_with_chrome_only_strip(self):
+        # Slot7: repeated lint/verbosity spellings ride verbatim in one
+        # sandboxed run; clean compiler output forwards byte-identical
+        # (no wrapper present, so the strip is the identity).
         args = ['-v0', '-dcore-lint', 'Main.hs', '-o', 'program', '-dstg-lint',
                 '-dcmm-lint', '-dcore-lint', '-v0']
-        stdout, stderr = io.StringIO(), io.StringIO()
-        with redirect_stdout(stdout), redirect_stderr(stderr), \
+        proc = SimpleNamespace(returncode=0, stdout=b'dump\n', stderr=b'')
+        out, err = io.BytesIO(), io.BytesIO()
+        with mock.patch.object(sys, 'stdout', SimpleNamespace(buffer=out)), \
+                mock.patch.object(sys, 'stderr', SimpleNamespace(buffer=err)), \
                 mock.patch.object(adapter, 'restore_python_signals') as restore, \
-                mock.patch.object(os, 'execve', side_effect=Executed()) as execute:
-            with self.assertRaises(Executed):
-                adapter.main(args, self.env)
+                mock.patch.object(adapter.subprocess, 'run',
+                                  return_value=proc) as run:
+            rc = adapter.main(args, self.env)
+        self.assertEqual(rc, 0)
         restore.assert_called_once_with()
-        execute.assert_called_once()
-        self.assertEqual(execute.call_args.args[:2],
-                         (adapter.SANDBOX, [adapter.SANDBOX, '-f', str(self.profile),
-                                            str(self.compiler), '-O0', *args]))
-        self.assertEqual((stdout.getvalue(), stderr.getvalue()), ('', ''))
+        run.assert_called_once()
+        self.assertEqual(run.call_args.args[0],
+                         [adapter.SANDBOX, '-f', str(self.profile),
+                          str(self.compiler), '-O0', *args])
+        self.assertEqual(out.getvalue(), b'dump\n')
+        self.assertEqual(err.getvalue(), b'')
 
     def test_restore_only_python_ignored_signal_cases_without_real_signal_changes(self):
         with mock.patch.object(adapter.signal, 'SIGXFZ', 10001, create=True), \

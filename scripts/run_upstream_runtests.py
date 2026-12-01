@@ -906,11 +906,19 @@ def resolve_ghc_pkg(hc, explicit, target=None, libdir=""):
     Jar-backend adapter runs (``libdir == ""`` from
     :func:`probe_adapter_info`) carry no GHC package database at all
     (the Slot-9 adapter refuses ``--print-libdir``/package queries
-    rather than inventing one), so a missing tool honestly resolves
-    to ``""`` instead of failing closed: ``--config ghc_pkg=`` stays
-    empty and ``have_fast_bignum`` stays ``False``.  Native runs and
-    jar runs with a real ``libdir`` keep the exact historical
-    fail-closed error.
+    rather than inventing one), so the target's own ``libdir`` stays
+    ``""`` and no ``--global-package-db`` pinning is ever applied for
+    the target (see :func:`main`: the :func:`ghc_pkg_wrapper` pin and
+    the ``have_fast_bignum`` probe both stay off for jar runs without
+    a libdir).  The driver itself still shells out to ``ghc-pkg field
+    <pkg> library-dirs`` for packages under test, so the *tool* must
+    resolve to a real version-compatible companion (sibling, env,
+    oracle host, or pinned Nix) exactly like a native run: resolving
+    to ``""`` makes every such query die as ``Command ' field ...
+    library-dirs' ... exit status 127`` (job-0074 ``s2/3``), which is
+    strictly worse than the fail-closed guidance below.  A barren
+    environment (no fallback anywhere) therefore fails closed with
+    the actionable error instead of returning ``""``.
     """
     env = os.environ.get("GHC_PKG") or ""
     if explicit and explicit != env:
@@ -937,8 +945,6 @@ def resolve_ghc_pkg(hc, explicit, target=None, libdir=""):
     host_tool = _oracle_host_tool(hc, "ghc-pkg")
     if host_tool:
         return host_tool
-    if libdir == "" and target is not None and is_jar_target(target):
-        return ""
     nix_tool = _pinned_nix_ghc_pkg()
     if nix_tool:
         return nix_tool
@@ -1524,6 +1530,48 @@ def test_mk_env_bundle(*, test_hc, ghc_pkg, hp2ps, hpc, runghc, test_cc,
     return bundle
 
 
+# Note [Zero-Hadrian/Cabal tool guard]
+# ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+# The guard refuses genuine Hadrian/Cabal tool invocations -- executable
+# basenames/paths (``hadrian-ghc-pkg``, ``/opt/cabal/bin/ghc``,
+# ``/tmp/hadrian-wrapper/timeout``), ``--hadrian*``/``--cabal*`` flags,
+# and bare ``hadrian``/``cabal`` words -- never source-tree paths.  A
+# Nix store GHC-source derivation component
+# (``<32-char-hash>-hadrian-source``) merely names the upstream checkout
+# (job-0092: ``staged-top`` under ``/nix/store/...-hadrian-source/...``)
+# and is explicitly allowed, so store checkouts never trip the guard.
+# ``--only`` test names (``bkpcabal01``) are exempt positionally by the
+# caller. Matching is per-token over path components, never a joined
+# substring, so a checkout path cannot smuggle a tool token and a tool
+# token cannot hide inside a longer word.
+_NIX_SOURCE_DERIVATION_RE = re.compile(r"[a-z0-9]{32}-hadrian-source")
+
+
+def _has_forbidden_tool_token(token) -> bool:
+    """True when an argv token invokes a Hadrian/Cabal tool.
+
+    Splits the token into path components and flag words; any
+    component naming Hadrian/Cabal (case-insensitive) refuses, except
+    a Nix store GHC-source derivation name (see Note
+    [Zero-Hadrian/Cabal tool guard]), which is a checkout path, not a
+    tool invocation. Non-string tokens never match (validation fails
+    them closed elsewhere).
+    """
+    if not isinstance(token, str):
+        return False
+    lowered = token.lower()
+    if "hadrian" not in lowered and "cabal" not in lowered:
+        return False
+    for part in re.split(r"[/\\=:]", token):
+        low = part.lower()
+        if "hadrian" not in low and "cabal" not in low:
+            continue
+        if _NIX_SOURCE_DERIVATION_RE.fullmatch(low):
+            continue
+        return True
+    return False
+
+
 def build_argv(args, facts, tools):
     """Assemble the exact upstream driver argv; never touches Hadrian/Cabal."""
     ghc_src = Path(args.ghc_src)
@@ -1629,19 +1677,16 @@ def build_argv(args, facts, tools):
     # tool selections: exclude them positionally so a test name
     # containing "cabal" is never falsely rejected, while genuine
     # Cabal/Hadrian tool flags and executables anywhere else in the
-    # argv stay fail-closed. Also strip Nix store derivation names like
-    # ``/nix/store/<32-char-hash>-hadrian-source`` which merely name an
-    # upstream GHC source tree checkout rather than invoking Hadrian.
+    # argv stay fail-closed.
     only_positions = set()
     for i, tok in enumerate(argv):
         if tok == "--only" and i + 1 < len(argv):
             only_positions.add(i + 1)
-    joined = " ".join(tok for i, tok in enumerate(argv)
-                      if i not in only_positions).lower()
-    joined = re.sub(r"/nix/store/[a-z0-9]{32}-hadrian-source(?=/|\b)",
-                    "/nix/store/<ghc-src>", joined)
-    if "hadrian" in joined or "cabal" in joined:
-        raise ValueError("driver argv must stay zero-Hadrian/Cabal-free")
+    for i, tok in enumerate(argv):
+        if i in only_positions:
+            continue
+        if _has_forbidden_tool_token(tok):
+            raise ValueError("driver argv must stay zero-Hadrian/Cabal-free")
     return argv
 
 
@@ -2339,7 +2384,16 @@ def main(argv=None) -> int:
         "unlit": resolve_tool("unlit", args.hc, ghc_pkg, args.unlit),
         "have_gdb": have_gdb,
         "have_readelf": have_readelf,
-        "have_fast_bignum": have_fast_bignum(ghc_pkg, facts["libdir"]),
+        # Jar runs without a target package db (libdir == "") make no
+        # GMP-bignum claim about the JVM target: probing the companion
+        # ghc-pkg's host database here would leak the *host* toolchain's
+        # bignum backend as a target fact. The companion tool itself is
+        # still resolved (driver ``field ... library-dirs`` mechanics),
+        # but the claim stays honestly False.
+        "have_fast_bignum": (False if (is_jar_target(args.target)
+                                       and not facts["libdir"])
+                             else have_fast_bignum(ghc_pkg,
+                                                   facts["libdir"])),
     }
     # Fail-open oracle-gap diagnostic: a bindist without the
     # settings-baked ``../bin/unlit`` fails every ``.lhs`` test, so say

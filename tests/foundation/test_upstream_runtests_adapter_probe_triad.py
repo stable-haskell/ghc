@@ -17,8 +17,9 @@ env key points at that prefix compiler:
   the box (``temurin-jar``/``graal-jar``/``jvm*`` with prefix or
   adapter ``--hc``), ``--way`` ``opt`` vs ``O2`` normalizes and
   forwards, ``--only CmpInt16`` passes through, the managed target
-  wrapper travels on both channels, and ``ghc-pkg`` honestly resolves
-  to empty on the libdir-less adapter route;
+  wrapper travels on both channels, and ``ghc-pkg`` resolves to a real
+  version-compatible companion on the libdir-less adapter route (never
+  empty: the driver shells out to ``ghc-pkg field ... library-dirs``);
 * negative (``-``): corrupt adapter output, a failing adapter probe,
   an adapter ``--hc`` without its env binding, native targets, and
   non-jar compiler basenames all fail closed (refuse corrupt input,
@@ -287,15 +288,43 @@ class JarRoutePositiveTest(unittest.TestCase):
             self.assertIn(runner.TARGET_WRAPPER_FILENAME,
                           " ".join(printed))
 
-    def test_ghc_pkg_empty_on_adapter_route(self):
-        # Valid boundary: the libdir-less adapter route honestly
-        # resolves to empty ghc-pkg (no invented package db), while
-        # the native route still fails closed.
-        self.assertEqual(
-            runner.resolve_ghc_pkg("/prefix/bin/jvm-unknown-java25-ghc",
-                                   None, "temurin-jar", ""), "")
-        with self.assertRaises(SystemExit):
-            runner.resolve_ghc_pkg("/usr/bin/ghc", None, "stock", "")
+    def test_ghc_pkg_companion_on_adapter_route_never_empty(self):
+        # Slot7 (job-0074 ``s2/3``): the libdir-less adapter route must
+        # NOT resolve to ``""`` -- the driver shells out to ``ghc-pkg
+        # field <pkg> library-dirs`` and an empty executable dies as
+        # ``Command ' field array library-dirs`` exit 127. A companion
+        # tool resolves exactly like a native run (the target's own
+        # libdir stays ``""``: no invented package db), a barren
+        # environment fails closed with guidance, and the native route
+        # still fails closed.
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            hc = _executable(root / "hc", "#!/bin/sh\nexit 0\n")
+            nixpkg = _executable(
+                root / "nixbin" / "ghc-pkg",
+                "#!/bin/sh\necho 'GHC package manager version 9.14.1'\n")
+            # NOTE: the package-tool env key is intentionally absent
+            # (same convention as the norm-triad helper): missing and
+            # empty take the same resolution path.
+            env = {"PATH": str(root / "nixbin"),
+                   "HSC2HS": "", "RUNGHC": "", "MAKE": "", "SHELL": "",
+                   "TIMEOUT_PROG": ""}
+            with mock.patch.dict(os.environ, env, clear=True):
+                with mock.patch.object(runner, "_NIX_TOOL_DIRS", ()):
+                    got = runner.resolve_ghc_pkg(str(hc), None,
+                                                 "temurin-jar", "")
+                    self.assertEqual(got, str(nixpkg))
+                    self.assertNotEqual(got, "")
+            with mock.patch.dict(os.environ,
+                                  {"PATH": ""}, clear=True):
+                with mock.patch.object(runner, "_NIX_TOOL_DIRS", ()):
+                    with self.assertRaises(SystemExit) as ctx:
+                        runner.resolve_ghc_pkg(str(hc), None,
+                                               "temurin-jar", "")
+                    self.assertIn("ghc-pkg", str(ctx.exception))
+                    with self.assertRaises(SystemExit):
+                        runner.resolve_ghc_pkg(str(hc), None,
+                                               "stock", str(root / "libdir"))
 
     def test_matrix_managed_covers_jar_keys(self):
         # Valid viewer corpus: the pixel matrix renders jar keys as

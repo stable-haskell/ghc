@@ -786,18 +786,51 @@ class GhcPkgSiblingNegativeTest(unittest.TestCase):
                                                    str(root / "libdir"))
                     self.assertIn(stale, str(ctx.exception))
 
-    def test_jar_adapter_without_db_stays_empty(self):
-        # Boundary: jar-backend adapter runs (no package db) honestly
-        # resolve to ``""`` instead of failing closed.
+    def test_jar_adapter_without_db_fails_closed_not_empty(self):
+        # Regression (job-0074 ``s2/3``): jar-backend adapter runs
+        # (no package db) must NOT resolve to ``""``: the driver shells
+        # out to ``ghc-pkg field <pkg> library-dirs`` anyway, and an
+        # empty executable dies as ``Command ' field array
+        # library-dirs' ... exit status 127``.  A barren environment
+        # (no fallback anywhere) now fails closed here with guidance
+        # instead of dying opaquely downstream.
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
             hc = root / "hc"
             _exe(hc)
             with mock.patch.dict(os.environ, _clear_tool_env(), clear=True):
                 with mock.patch.object(runner, "_NIX_TOOL_DIRS", ()):
+                    with self.assertRaises(SystemExit) as ctx:
+                        runner.resolve_ghc_pkg(str(hc), None,
+                                               "temurin-jar", "")
+                    self.assertIn("ghc-pkg", str(ctx.exception))
+
+    def test_jar_adapter_without_db_uses_compatible_nix_ghc_pkg(self):
+        # Positive: a version-compatible (``9.14``) Nix ``ghc-pkg`` is
+        # resolved for jar-backend runs too, so driver ``field ...
+        # library-dirs`` queries run against a real companion tool.
+        # The target's own ``libdir`` stays ``""`` (no invented target
+        # package db; see ``probe_adapter_info``), so no fake package
+        # DB claim leaks -- only the tool mechanics are shared.
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            hc = root / "hc"
+            _exe(hc)
+            nixbin = root / "nixbin"
+            nixbin.mkdir()
+            nixpkg = nixbin / "ghc-pkg"
+            nixpkg.write_text(
+                "#!/bin/sh\necho 'GHC package manager version 9.14.1'\n",
+                encoding="utf-8")
+            nixpkg.chmod(0o755)
+            env = _clear_tool_env()
+            env["PATH"] = str(nixbin)
+            with mock.patch.dict(os.environ, env, clear=True):
+                with mock.patch.object(runner, "_NIX_TOOL_DIRS", ()):
                     self.assertEqual(
                         runner.resolve_ghc_pkg(str(hc), None,
-                                               "temurin-jar", ""), "")
+                                               "temurin-jar", ""),
+                        str(nixpkg))
 
 
 class RunghcRootdirRegressionTest(unittest.TestCase):
