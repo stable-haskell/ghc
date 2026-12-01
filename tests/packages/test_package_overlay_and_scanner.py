@@ -48,9 +48,9 @@ REQUIRED_FIELDS = {
 OWNER = "Moritz Angermann <moritz@zw3rk.com>"
 SRI = re.compile(r"^sha256-[A-Za-z0-9+/]{43}=$")
 
-EXPECTED_TOTAL = 60
+EXPECTED_TOTAL = 62
 EXPECTED_CATEGORIES = {
-    "pure": 15,
+    "pure": 17,
     "bytes-text": 8,
     "compression": 2,
     "network-process-time": 12,
@@ -59,15 +59,15 @@ EXPECTED_CATEGORIES = {
     "build-tool": 2,
 }
 EXPECTED_CLASSIFICATIONS = {
-    "shim-required": 25,
-    "unchanged-pure": 6,
-    "ffi-allowlisted": 7,
+    "shim-required": 27,
+    "unchanged-pure": 7,
+    "ffi-allowlisted": 6,
     "unsupported-private-rts": 9,
     "boot-precompiled": 13,
 }
 EXPECTED_VERIFICATION = {
-    "scanner-verified-source": 49,
-    "cabal-metadata-pinned": 11,
+    "scanner-verified-source": 52,
+    "cabal-metadata-pinned": 10,
 }
 
 
@@ -170,6 +170,32 @@ class OverlaySchemaTest(unittest.TestCase):
             if p["verification_status"] == "scanner-verified-source":
                 self.assertIn("scanner(", p["notes"],
                               f"{p['name']} lacks scanner evidence in notes")
+
+    def test_snapshot_wave5_pins_match(self):
+        """Wave 5 overlay entries carry the exact Stackage snapshot SRI pins.
+
+        `Diff-1.0.2` and `dlist-1.0` are pinned in
+        `nix/stackage-914-snapshot.nix` (read-only oracle); the overlay must
+        repeat those hashes verbatim. Catches version drift and typos.
+        """
+        nix_text = (ROOT / "nix" / "stackage-914-snapshot.nix").read_text()
+        rows = re.findall(
+            r'"([^"]+)" = fetchurl \{\s+url = "([^"]+)";\s+hash = "([^"]+)";', nix_text)
+        snapshot = {}
+        for name, _url, want in rows:
+            m = re.match(r"^(.*?)-([0-9][0-9a-zA-Z.\-]*)$", name)
+            self.assertIsNotNone(m, f"unparseable snapshot nix key {name}")
+            snapshot[(m.group(1), m.group(2))] = want
+        by_name = {p["name"]: p for p in self.packages}
+        for name, version in (("Diff", "1.0.2"), ("dlist", "1.0")):
+            with self.subTest(package=name):
+                self.assertIn(name, by_name, f"{name} missing from overlay")
+                entry = by_name[name]
+                self.assertEqual(entry["version"], version)
+                key = (name, version)
+                self.assertIn(key, snapshot, f"{name}-{version} missing from snapshot nix")
+                self.assertEqual(entry["sha256"], snapshot[key],
+                                 f"hash drift for {name}-{version}")
 
 
 class ScannerUnitTest(unittest.TestCase):
@@ -424,6 +450,8 @@ class ScannerDirectoryTest(unittest.TestCase):
         second = scanner.scan_directory(root)
         self.assertEqual(first, second)
 
+    @unittest.skipUnless((ROOT / "native-hs" / "plan").is_dir(),
+                         "sparse lane worktree without native-hs/plan")
     def test_real_repo_comment_only_ffi_is_pure(self):
         # native-hs/plan documents FFI calls only inside Haskell line comments
         # (folded heir of the retired plan-model island, e.g.
@@ -433,6 +461,8 @@ class ScannerDirectoryTest(unittest.TestCase):
         self.assertGreater(report["files_scanned"], 0)
         self.assertEqual(report["classification"], "unchanged-pure")
 
+    @unittest.skipUnless((ROOT / "frontend" / "app").is_dir(),
+                         "sparse lane worktree without frontend/app")
     def test_real_repo_frontend_directory(self):
         report = scanner.scan_directory(ROOT / "frontend" / "app")
         self.assertGreater(report["files_scanned"], 0)

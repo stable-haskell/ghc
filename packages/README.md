@@ -1,24 +1,28 @@
 # Foundational package overlay (Goals 0016/0026)
 
-`status.json` (schema version 1) catalogs the 60-package foundational set
+`status.json` (schema version 2) catalogs the 62-package foundational set
 for the Cabal/package-ecosystem qualification: the 29 pinned Hackage
 bootstrap tarballs from `nix/cabal-bootstrap-hackage.nix` (exact `sha256`
-SRI hashes copied from that file), and 31 GHC 9.14 boot packages — the 14
-in-tree `libraries/*` units (including `system-cxx-std-lib`) from the
-pinned GHC source tree, the 15 stage2 ecosystem libraries at the oracle
-global-DB versions, plus `Cabal`/`Cabal-syntax` at the oracle global-DB
-versions.
+SRI hashes copied from that file), 2 Stackage Wave 5 Hackage packages
+pinned in `nix/stackage-914-snapshot.nix` (`Diff-1.0.2`, `dlist-1.0`,
+exact `sha256` SRI hashes copied from that file), and 31 GHC 9.14 boot
+packages — the 14 in-tree `libraries/*` units (including
+`system-cxx-std-lib`) from the pinned GHC source tree, the 15 stage2
+ecosystem libraries at the oracle global-DB versions, plus
+`Cabal`/`Cabal-syntax` at the oracle global-DB versions.
 
 ## Counts
 
-60 packages total. Per category: `pure` 15, `bytes-text` 8, `compression` 2,
+62 packages total. Per category: `pure` 17, `bytes-text` 8, `compression` 2,
 `network-process-time` 12, `crypto-ffi` 5, `boot-core` 16, `build-tool` 2.
-Per classification: `shim-required` 25, `unchanged-pure` 6,
-`ffi-allowlisted` 7, `unsupported-private-rts` 9, `boot-precompiled` 13.
-Per verification status (INV-TEST-002): `scanner-verified-source` 49
-(packages whose actual source tree in `/nix/store` was scanned),
-`cabal-metadata-pinned` 11 (Hackage packages whose sdist is only
-hash-pinned in `nix/cabal-bootstrap-hackage.nix`).
+Per classification: `shim-required` 27, `unchanged-pure` 7,
+`ffi-allowlisted` 6, `unsupported-private-rts` 9, `boot-precompiled` 13.
+Per verification status (INV-TEST-002): `scanner-verified-source` 52
+(packages whose actual source tree was scanned — `/nix/store` trees or
+hash-verified Hackage sdists unpacked offline and SRI-checked against
+their nix pin before scanning), `cabal-metadata-pinned` 10 (Hackage
+packages whose sdist is only hash-pinned in
+`nix/cabal-bootstrap-hackage.nix`).
 
 ## Fields
 
@@ -37,7 +41,10 @@ libraries from the pinned `.cabal`, empty when there are none),
 ## Provenance
 
 - Hackage hashes: `nix/cabal-bootstrap-hackage.nix` (copied verbatim;
-  `package-overlay-check` fails on any mismatch).
+  `package-overlay-check` fails on any mismatch), plus
+  `nix/stackage-914-snapshot.nix` for the Wave 5 additions (`Diff-1.0.2`,
+  `dlist-1.0`; copied verbatim, cross-checked by
+  `test_snapshot_wave5_pins_match`).
 - Licenses, `native_deps`, and C-source evidence: the pinned `.cabal`
   files from the Nix-store sdists where realized (18 of the 29
   bootstrap tarballs unpacked from `/nix/store/*-<pkg>-<ver>.tar.gz`

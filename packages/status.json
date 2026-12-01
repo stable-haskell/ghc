@@ -1,5 +1,5 @@
 {
-  "schema_version": 1,
+  "schema_version": 2,
   "overlay": "foundational overlay v1 for Goals 0016/0026: pinned Hackage bootstrap set, GHC 9.14 boot libraries, and core ecosystem packages.",
   "packages": [
     {
@@ -13,6 +13,34 @@
       "native_deps": [],
       "patches": [],
       "notes": "Pure-Haskell HTTP client on top of network; no C sources per pinned .cabal. Evidence: scanner(HTTP-4000.4.1.tar.gz): shim-required [cpp]; library sources use CPP, hence shim-required.",
+      "owner": "Moritz Angermann <moritz@zw3rk.com>",
+      "verification_status": "scanner-verified-source"
+    },
+    {
+      "name": "Diff",
+      "version": "1.0.2",
+      "category": "pure",
+      "classification": "unchanged-pure",
+      "license": "BSD-3-Clause",
+      "origin": "hackage-pinned",
+      "sha256": "sha256-zX4m09Xr9/LBp1Ja6+JR+8v/7ipjYttjS0viO541TYU=",
+      "native_deps": [],
+      "patches": [],
+      "notes": "Pure O(ND) diff algorithm; library deps base/array/pretty, no C sources per pinned .cabal. Evidence: scanner(Diff-1.0.2.tar.gz): unchanged-pure [] (5 files); tarball SRI verified against nix/stackage-914-snapshot.nix.",
+      "owner": "Moritz Angermann <moritz@zw3rk.com>",
+      "verification_status": "scanner-verified-source"
+    },
+    {
+      "name": "dlist",
+      "version": "1.0",
+      "category": "pure",
+      "classification": "shim-required",
+      "license": "BSD-3-Clause",
+      "origin": "hackage-pinned",
+      "sha256": "sha256-Fz1jcyi7Fz/MNl8w0p/0qUKSoeDlVYrrPfwR3oFRARU=",
+      "native_deps": [],
+      "patches": [],
+      "notes": "Difference lists; library deps base/deepseq, no C sources per pinned .cabal. Evidence: scanner(dlist-1.0.tar.gz): shim-required [cpp] (12 files; library Data/DList*.hs use CPP, hence shim-required); tarball SRI verified against nix/stackage-914-snapshot.nix.",
       "owner": "Moritz Angermann <moritz@zw3rk.com>",
       "verification_status": "scanner-verified-source"
     },
@@ -398,15 +426,17 @@
       "name": "zlib",
       "version": "0.7.1.0",
       "category": "compression",
-      "classification": "ffi-allowlisted",
+      "classification": "shim-required",
       "license": "BSD-3-Clause",
       "origin": "hackage-pinned",
       "sha256": "sha256-bt04trgd+NJ0lSqoWv+mloroayIx4dQpzovJCD5qVbw=",
-      "native_deps": [],
+      "native_deps": [
+        "z"
+      ],
       "patches": [],
-      "notes": "zlib binding over the system C library. Sdist not realized offline; metadata per Hackage.",
+      "notes": "zlib/gzip compression over the system C library (pkgconfig zlib by default, extra-libraries z fallback; bundled-c-zlib manual flag uses C sources via zlib-clib) plus cbits-extra/hs-zlib.c per pinned .cabal. Evidence: scanner(zlib-0.7.1.0.tar.gz): shim-required [cpp, ordinary_ffi] (15 files; library Codec/Compression/Zlib/*.hs/.hsc use CPP over FFI, hence shim-required); tarball SRI verified against nix/cabal-bootstrap-hackage.nix.",
       "owner": "Moritz Angermann <moritz@zw3rk.com>",
-      "verification_status": "cabal-metadata-pinned"
+      "verification_status": "scanner-verified-source"
     },
     {
       "name": "containers",
