@@ -109992,7 +109992,18 @@
           "/tmp/ingest_clean_master/d4-w94z14-clean-graal.json/summary.json",
           "/tmp/ingest_clean_master/d4-w94z12-cold-temurin.json/summary.json",
           "/tmp/ingest_clean_master/d4-w94z15-cold-graal.json/summary.json"
-        ]
+        ],
+        "backend_sources": {
+          "clr-bench": [
+            "docs/reports/canonical-multibackend-receipt.json"
+          ],
+          "llvm": [
+            "docs/reports/canonical-multibackend-receipt.json"
+          ],
+          "wasm": [
+            "docs/reports/canonical-multibackend-receipt.json"
+          ]
+        }
       },
       "host": "aarch64-darwin-4",
       "ncpu": 8,
@@ -110049,7 +110060,34 @@
           "sp_single_fiber_unbounded": null,
           "graalvm_warm_ratio": 0.3562362574688516,
           "graalvm_warm_ms": 4.777239138888889,
-          "graalvm_warm_native_ms": 13.410277777777779
+          "graalvm_warm_native_ms": 13.410277777777779,
+          "clr_net10_warm_ratio": null,
+          "clr_net10_warm_ms": null,
+          "clr_net10_warm_native_ms": null,
+          "backend_failures": {
+            "clr_net10": {
+              "status": "unsupported-canonical-gap",
+              "reason": "CANONICAL_COMPILE_UNSUPPORTED stage=emit-target reason=unsupported foreign operation: malloc [in multi case wild7 alts=[\"data:MkSolo#\"]] [in prim case main2_sat alts=[\"default\"]] [in prim case main2_sat alts=[\"default\"]] [in prim case ds9 alts=[\"lit\",\"default\"]]"
+            },
+            "wasmgc_wasmtime47": {
+              "status": "unsupported-canonical-gap",
+              "reason": "CANONICAL_COMPILE_UNSUPPORTED stage=emit-target reason=refuse-wasmgc: externref fields unsupported in constructor layouts: MstgIdent {miUnit = Just \"ghc-internal\", miModule = Just \"GHC.Internal.Ptr\", miNamespace = \"d\", miName = \"Ptr\", miParent = Nothing, miOrdinal = Nothing}"
+            }
+          },
+          "clr_net10_why_not": {
+            "status": "unsupported-canonical-gap",
+            "reason": "CANONICAL_COMPILE_UNSUPPORTED stage=emit-target reason=unsupported foreign operation: malloc [in multi case wild7 alts=[\"data:MkSolo#\"]] [in prim case main2_sat alts=[\"default\"]] [in prim case main2_sat alts=[\"default\"]] [in prim case ds9 alts=[\"lit\",\"default\"]]"
+          },
+          "llvm_phaseb_warm_ratio": 0.7887578336662926,
+          "llvm_phaseb_warm_ms": 9.607333333333333,
+          "llvm_phaseb_warm_native_ms": 12.180333333333333,
+          "wasmgc_wasmtime47_warm_ratio": null,
+          "wasmgc_wasmtime47_warm_ms": null,
+          "wasmgc_wasmtime47_warm_native_ms": null,
+          "wasmgc_wasmtime47_why_not": {
+            "status": "unsupported-canonical-gap",
+            "reason": "CANONICAL_COMPILE_UNSUPPORTED stage=emit-target reason=refuse-wasmgc: externref fields unsupported in constructor layouts: MstgIdent {miUnit = Just \"ghc-internal\", miModule = Just \"GHC.Internal.Ptr\", miNamespace = \"d\", miName = \"Ptr\", miParent = Nothing, miOrdinal = Nothing}"
+          }
         },
         "atomic-primops-cas:default": {
           "native_warm_ms": 0.6995555555555555,
@@ -110074,7 +110112,42 @@
           "sp_single_fiber_unbounded": null,
           "graalvm_warm_ratio": 9.90947780588803,
           "graalvm_warm_ms": 7.973017338888888,
-          "graalvm_warm_native_ms": 0.8267444444444445
+          "graalvm_warm_native_ms": 0.8267444444444445,
+          "clr_net10_warm_ratio": null,
+          "clr_net10_warm_ms": null,
+          "clr_net10_warm_native_ms": null,
+          "backend_failures": {
+            "clr_net10": {
+              "status": "target-execute-failed",
+              "reason": "target execution failed: Unhandled exception. System.InvalidCastException: Unable to cast object of type 'System.Object[]' to type 'GhcClr.Rts.GhcByteArray'.\n   at main.BenchmarkHarness$Code.main.Main.main2$l0$w(Object increments#0, Object lvl21#0, Object workers#0, Object seed#0, Object void#1, Int32 depth)\n   at main.BenchmarkHarness$Code.main.BenchmarkHarness.runBenchmark1$l2$w(Object $j1#0, Object bx#0, Object bx1#0, Object bx2#0, Object ds#0, Object ds4#0, Object ipv8#0, Object name#0, Object ds6#1, Object void#3, Int32 depth)\n   at main.BenchmarkHarness$Code.runBenchmark1$fiber(Object name#0, Object prepare#0, Object void#0, Int32 depth)\n   at main.BenchmarkHarness$Code.main5(Object void#0)\n   at main.BenchmarkHarness$Code.main(Object void#0)\n   at main.BenchmarkHarness$Code.Main(String[] args)\n"
+            },
+            "llvm_phaseb": {
+              "status": "unsupported-canonical-gap",
+              "reason": "CANONICAL_COMPILE_UNSUPPORTED stage=emit-target reason=MstgToLlvmBitcode: unsupported primop: writeIntArray#"
+            },
+            "wasmgc_wasmtime47": {
+              "status": "unsupported-canonical-gap",
+              "reason": "CANONICAL_COMPILE_UNSUPPORTED stage=emit-target reason=refuse-wasmgc: externref fields unsupported in constructor layouts: MstgIdent {miUnit = Just \"ghc-internal\", miModule = Just \"GHC.Internal.MVar\", miNamespace = \"d\", miName = \"MVar\", miParent = Nothing, miOrdinal = Nothing}"
+            }
+          },
+          "clr_net10_why_not": {
+            "status": "target-execute-failed",
+            "reason": "target execution failed: Unhandled exception. System.InvalidCastException: Unable to cast object of type 'System.Object[]' to type 'GhcClr.Rts.GhcByteArray'.\n   at main.BenchmarkHarness$Code.main.Main.main2$l0$w(Object increments#0, Object lvl21#0, Object workers#0, Object seed#0, Object void#1, Int32 depth)\n   at main.BenchmarkHarness$Code.main.BenchmarkHarness.runBenchmark1$l2$w(Object $j1#0, Object bx#0, Object bx1#0, Object bx2#0, Object ds#0, Object ds4#0, Object ipv8#0, Object name#0, Object ds6#1, Object void#3, Int32 depth)\n   at main.BenchmarkHarness$Code.runBenchmark1$fiber(Object name#0, Object prepare#0, Object void#0, Int32 depth)\n   at main.BenchmarkHarness$Code.main5(Object void#0)\n   at main.BenchmarkHarness$Code.main(Object void#0)\n   at main.BenchmarkHarness$Code.Main(String[] args)\n"
+          },
+          "llvm_phaseb_warm_ratio": null,
+          "llvm_phaseb_warm_ms": null,
+          "llvm_phaseb_warm_native_ms": null,
+          "llvm_phaseb_why_not": {
+            "status": "unsupported-canonical-gap",
+            "reason": "CANONICAL_COMPILE_UNSUPPORTED stage=emit-target reason=MstgToLlvmBitcode: unsupported primop: writeIntArray#"
+          },
+          "wasmgc_wasmtime47_warm_ratio": null,
+          "wasmgc_wasmtime47_warm_ms": null,
+          "wasmgc_wasmtime47_warm_native_ms": null,
+          "wasmgc_wasmtime47_why_not": {
+            "status": "unsupported-canonical-gap",
+            "reason": "CANONICAL_COMPILE_UNSUPPORTED stage=emit-target reason=refuse-wasmgc: externref fields unsupported in constructor layouts: MstgIdent {miUnit = Just \"ghc-internal\", miModule = Just \"GHC.Internal.MVar\", miNamespace = \"d\", miName = \"MVar\", miParent = Nothing, miOrdinal = Nothing}"
+          }
         },
         "bignum-arith-show:arith": {
           "native_warm_ms": 0.00956111111111111,
@@ -110102,7 +110175,34 @@
           "graalvm_warm_native_ms": 0.008877777777777778,
           "graalvm_cold_ratio": 32.26015658085389,
           "graalvm_cold_ms": 732.3345998980963,
-          "graalvm_cold_native_ms": 22.700900352502675
+          "graalvm_cold_native_ms": 22.700900352502675,
+          "clr_net10_warm_ratio": null,
+          "clr_net10_warm_ms": null,
+          "clr_net10_warm_native_ms": null,
+          "backend_failures": {
+            "clr_net10": {
+              "status": "unsupported-canonical-gap",
+              "reason": "CANONICAL_COMPILE_UNSUPPORTED stage=emit-target reason=unknown primop: copyAddrToByteArray# (4 args: [\"bigNatGuts\",\"mba\",\"lit\",\"lit\"]) [in multi case token alts=[\"data:(##)\",\"default\"]] [in multi case tup alts=[\"data:MkSolo#\",\"default\"]] [in prim case bigNatGuts alts=[\"default\"]]"
+            },
+            "wasmgc_wasmtime47": {
+              "status": "unsupported-canonical-gap",
+              "reason": "CANONICAL_COMPILE_UNSUPPORTED stage=emit-target reason=refuse-wasmgc: externref fields unsupported in constructor layouts: MstgIdent {miUnit = Just \"ghc-internal\", miModule = Just \"GHC.Internal.Bignum.Integer\", miNamespace = \"d\", miName = \"IN\", miParent = Nothing, miOrdinal = Nothing}"
+            }
+          },
+          "clr_net10_why_not": {
+            "status": "unsupported-canonical-gap",
+            "reason": "CANONICAL_COMPILE_UNSUPPORTED stage=emit-target reason=unknown primop: copyAddrToByteArray# (4 args: [\"bigNatGuts\",\"mba\",\"lit\",\"lit\"]) [in multi case token alts=[\"data:(##)\",\"default\"]] [in multi case tup alts=[\"data:MkSolo#\",\"default\"]] [in prim case bigNatGuts alts=[\"default\"]]"
+          },
+          "llvm_phaseb_warm_ratio": 4.871428571428571,
+          "llvm_phaseb_warm_ms": 0.11366666666666667,
+          "llvm_phaseb_warm_native_ms": 0.023333333333333334,
+          "wasmgc_wasmtime47_warm_ratio": null,
+          "wasmgc_wasmtime47_warm_ms": null,
+          "wasmgc_wasmtime47_warm_native_ms": null,
+          "wasmgc_wasmtime47_why_not": {
+            "status": "unsupported-canonical-gap",
+            "reason": "CANONICAL_COMPILE_UNSUPPORTED stage=emit-target reason=refuse-wasmgc: externref fields unsupported in constructor layouts: MstgIdent {miUnit = Just \"ghc-internal\", miModule = Just \"GHC.Internal.Bignum.Integer\", miNamespace = \"d\", miName = \"IN\", miParent = Nothing, miOrdinal = Nothing}"
+          }
         },
         "bignum-arith-show:sentinel-t22671": {
           "native_warm_ms": null,
@@ -110127,7 +110227,34 @@
           "sp_single_fiber_unbounded": null,
           "graalvm_cold_ratio": 0.3502249927020149,
           "graalvm_cold_ms": 1021.0874263844456,
-          "graalvm_cold_native_ms": 2915.51844574734
+          "graalvm_cold_native_ms": 2915.51844574734,
+          "clr_net10_warm_ratio": null,
+          "clr_net10_warm_ms": null,
+          "clr_net10_warm_native_ms": null,
+          "backend_failures": {
+            "clr_net10": {
+              "status": "unsupported-canonical-gap",
+              "reason": "CANONICAL_COMPILE_UNSUPPORTED stage=emit-target reason=unknown primop: copyAddrToByteArray# (4 args: [\"bigNatGuts\",\"mba\",\"lit\",\"lit\"]) [in multi case token alts=[\"data:(##)\",\"default\"]] [in multi case tup alts=[\"data:MkSolo#\",\"default\"]] [in prim case bigNatGuts alts=[\"default\"]]"
+            },
+            "wasmgc_wasmtime47": {
+              "status": "unsupported-canonical-gap",
+              "reason": "CANONICAL_COMPILE_UNSUPPORTED stage=emit-target reason=refuse-wasmgc: externref fields unsupported in constructor layouts: MstgIdent {miUnit = Just \"ghc-internal\", miModule = Just \"GHC.Internal.Bignum.Integer\", miNamespace = \"d\", miName = \"IN\", miParent = Nothing, miOrdinal = Nothing}"
+            }
+          },
+          "clr_net10_why_not": {
+            "status": "unsupported-canonical-gap",
+            "reason": "CANONICAL_COMPILE_UNSUPPORTED stage=emit-target reason=unknown primop: copyAddrToByteArray# (4 args: [\"bigNatGuts\",\"mba\",\"lit\",\"lit\"]) [in multi case token alts=[\"data:(##)\",\"default\"]] [in multi case tup alts=[\"data:MkSolo#\",\"default\"]] [in prim case bigNatGuts alts=[\"default\"]]"
+          },
+          "llvm_phaseb_warm_ratio": 1.0,
+          "llvm_phaseb_warm_ms": 0.0003333333333333333,
+          "llvm_phaseb_warm_native_ms": 0.0003333333333333333,
+          "wasmgc_wasmtime47_warm_ratio": null,
+          "wasmgc_wasmtime47_warm_ms": null,
+          "wasmgc_wasmtime47_warm_native_ms": null,
+          "wasmgc_wasmtime47_why_not": {
+            "status": "unsupported-canonical-gap",
+            "reason": "CANONICAL_COMPILE_UNSUPPORTED stage=emit-target reason=refuse-wasmgc: externref fields unsupported in constructor layouts: MstgIdent {miUnit = Just \"ghc-internal\", miModule = Just \"GHC.Internal.Bignum.Integer\", miNamespace = \"d\", miName = \"IN\", miParent = Nothing, miOrdinal = Nothing}"
+          }
         },
         "bignum-arith-show:show": {
           "native_warm_ms": 0.0618,
@@ -110155,7 +110282,34 @@
           "graalvm_warm_native_ms": 0.060083333333333336,
           "graalvm_cold_ratio": 31.490168746674616,
           "graalvm_cold_ms": 721.7975336528026,
-          "graalvm_cold_native_ms": 22.921361249581278
+          "graalvm_cold_native_ms": 22.921361249581278,
+          "clr_net10_warm_ratio": null,
+          "clr_net10_warm_ms": null,
+          "clr_net10_warm_native_ms": null,
+          "backend_failures": {
+            "clr_net10": {
+              "status": "unsupported-canonical-gap",
+              "reason": "CANONICAL_COMPILE_UNSUPPORTED stage=emit-target reason=unknown primop: copyAddrToByteArray# (4 args: [\"bigNatGuts\",\"mba\",\"lit\",\"lit\"]) [in multi case token alts=[\"data:(##)\",\"default\"]] [in multi case tup alts=[\"data:MkSolo#\",\"default\"]] [in prim case bigNatGuts alts=[\"default\"]]"
+            },
+            "wasmgc_wasmtime47": {
+              "status": "unsupported-canonical-gap",
+              "reason": "CANONICAL_COMPILE_UNSUPPORTED stage=emit-target reason=refuse-wasmgc: externref fields unsupported in constructor layouts: MstgIdent {miUnit = Just \"ghc-internal\", miModule = Just \"GHC.Internal.Bignum.Integer\", miNamespace = \"d\", miName = \"IN\", miParent = Nothing, miOrdinal = Nothing}"
+            }
+          },
+          "clr_net10_why_not": {
+            "status": "unsupported-canonical-gap",
+            "reason": "CANONICAL_COMPILE_UNSUPPORTED stage=emit-target reason=unknown primop: copyAddrToByteArray# (4 args: [\"bigNatGuts\",\"mba\",\"lit\",\"lit\"]) [in multi case token alts=[\"data:(##)\",\"default\"]] [in multi case tup alts=[\"data:MkSolo#\",\"default\"]] [in prim case bigNatGuts alts=[\"default\"]]"
+          },
+          "llvm_phaseb_warm_ratio": 20.015065913370996,
+          "llvm_phaseb_warm_ms": 3.5426666666666664,
+          "llvm_phaseb_warm_native_ms": 0.177,
+          "wasmgc_wasmtime47_warm_ratio": null,
+          "wasmgc_wasmtime47_warm_ms": null,
+          "wasmgc_wasmtime47_warm_native_ms": null,
+          "wasmgc_wasmtime47_why_not": {
+            "status": "unsupported-canonical-gap",
+            "reason": "CANONICAL_COMPILE_UNSUPPORTED stage=emit-target reason=refuse-wasmgc: externref fields unsupported in constructor layouts: MstgIdent {miUnit = Just \"ghc-internal\", miModule = Just \"GHC.Internal.Bignum.Integer\", miNamespace = \"d\", miName = \"IN\", miParent = Nothing, miOrdinal = Nothing}"
+          }
         },
         "bytearray-compare-copy:copy": {
           "native_warm_ms": 21.9238,
@@ -110180,7 +110334,34 @@
           "sp_single_fiber_unbounded": null,
           "graalvm_warm_ratio": 0.7671132919968989,
           "graalvm_warm_ms": 16.80952573888889,
-          "graalvm_warm_native_ms": 21.91231666666667
+          "graalvm_warm_native_ms": 21.91231666666667,
+          "clr_net10_warm_ratio": null,
+          "clr_net10_warm_ms": null,
+          "clr_net10_warm_native_ms": null,
+          "backend_failures": {
+            "clr_net10": {
+              "status": "target-execute-failed",
+              "reason": "target execution failed: Unhandled exception. System.InvalidCastException: Unable to cast object of type 'System.Object[]' to type 'GhcClr.Rts.GhcByteArray'.\n   at main.BenchmarkHarness$Code.main.Main.main2$l8$w(Object $j1#0, Object ds3#2, Object ipv1#2, Object ipv3#0, Object lvl21#0, Object lvl22#0, Object lvl23#0, Object n##0, Object seed#0, Object y#5, Int64 ds6#5, Int32 depth)\n   at main.BenchmarkHarness$Code.main.Main.main2$l0$w(Object ds#0, Object ds1#1, Object lvl21#0, Object lvl22#0, Object lvl23#0, Object seed#0, Object void#1, Int32 depth)\n   at main.BenchmarkHarness$Code.main.BenchmarkHarness.runBenchmark1$l2$w(Object $j1#0, Object bx#0, Object bx1#0, Object bx2#0, Object ds#0, Object ds4#0, Object ipv8#0, Object name#0, Object ds6#1, Object void#3, Int32 depth)\n   at main.BenchmarkHarness$Code.runBenchmark1$fiber(Object name#0, Object prepare#0, Object void#0, Int32 depth)\n   at main.BenchmarkHarness$Code.main5(Object void#0)\n   at main.BenchmarkHarness$Code.main(Object void#0)\n   at main.BenchmarkHarness$Code.Main(String[] args)\n"
+            },
+            "wasmgc_wasmtime47": {
+              "status": "unsupported-canonical-gap",
+              "reason": "CANONICAL_COMPILE_UNSUPPORTED stage=emit-target reason=refuse-wasmgc: unknown function: MstgIdent {miUnit = Just \"ghc-internal\", miModule = Just \"GHC.Internal.TopHandler\", miNamespace = \"v\", miName = \"runMainIO1\", miParent = Nothing, miOrdinal = Nothing}"
+            }
+          },
+          "clr_net10_why_not": {
+            "status": "target-execute-failed",
+            "reason": "target execution failed: Unhandled exception. System.InvalidCastException: Unable to cast object of type 'System.Object[]' to type 'GhcClr.Rts.GhcByteArray'.\n   at main.BenchmarkHarness$Code.main.Main.main2$l8$w(Object $j1#0, Object ds3#2, Object ipv1#2, Object ipv3#0, Object lvl21#0, Object lvl22#0, Object lvl23#0, Object n##0, Object seed#0, Object y#5, Int64 ds6#5, Int32 depth)\n   at main.BenchmarkHarness$Code.main.Main.main2$l0$w(Object ds#0, Object ds1#1, Object lvl21#0, Object lvl22#0, Object lvl23#0, Object seed#0, Object void#1, Int32 depth)\n   at main.BenchmarkHarness$Code.main.BenchmarkHarness.runBenchmark1$l2$w(Object $j1#0, Object bx#0, Object bx1#0, Object bx2#0, Object ds#0, Object ds4#0, Object ipv8#0, Object name#0, Object ds6#1, Object void#3, Int32 depth)\n   at main.BenchmarkHarness$Code.runBenchmark1$fiber(Object name#0, Object prepare#0, Object void#0, Int32 depth)\n   at main.BenchmarkHarness$Code.main5(Object void#0)\n   at main.BenchmarkHarness$Code.main(Object void#0)\n   at main.BenchmarkHarness$Code.Main(String[] args)\n"
+          },
+          "llvm_phaseb_warm_ratio": 0.6885249034822828,
+          "llvm_phaseb_warm_ms": 12.008333333333333,
+          "llvm_phaseb_warm_native_ms": 17.440666666666665,
+          "wasmgc_wasmtime47_warm_ratio": null,
+          "wasmgc_wasmtime47_warm_ms": null,
+          "wasmgc_wasmtime47_warm_native_ms": null,
+          "wasmgc_wasmtime47_why_not": {
+            "status": "unsupported-canonical-gap",
+            "reason": "CANONICAL_COMPILE_UNSUPPORTED stage=emit-target reason=refuse-wasmgc: unknown function: MstgIdent {miUnit = Just \"ghc-internal\", miModule = Just \"GHC.Internal.TopHandler\", miNamespace = \"v\", miName = \"runMainIO1\", miParent = Nothing, miOrdinal = Nothing}"
+          }
         },
         "bytearray-compare-copy:eq": {
           "native_warm_ms": 21.969638888888888,
@@ -110205,7 +110386,34 @@
           "sp_single_fiber_unbounded": null,
           "graalvm_warm_ratio": 0.8251974028188744,
           "graalvm_warm_ms": 18.121816455555553,
-          "graalvm_warm_native_ms": 21.960555555555555
+          "graalvm_warm_native_ms": 21.960555555555555,
+          "clr_net10_warm_ratio": null,
+          "clr_net10_warm_ms": null,
+          "clr_net10_warm_native_ms": null,
+          "backend_failures": {
+            "clr_net10": {
+              "status": "target-execute-failed",
+              "reason": "target execution failed: Unhandled exception. System.InvalidCastException: Unable to cast object of type 'System.Object[]' to type 'GhcClr.Rts.GhcByteArray'.\n   at main.BenchmarkHarness$Code.main.Main.main2$l8$w(Object $j1#0, Object ds3#2, Object ipv1#2, Object ipv3#0, Object lvl21#0, Object lvl22#0, Object lvl23#0, Object n##0, Object seed#0, Object y#5, Int64 ds6#5, Int32 depth)\n   at main.BenchmarkHarness$Code.main.Main.main2$l0$w(Object ds#0, Object ds1#1, Object lvl21#0, Object lvl22#0, Object lvl23#0, Object seed#0, Object void#1, Int32 depth)\n   at main.BenchmarkHarness$Code.main.BenchmarkHarness.runBenchmark1$l2$w(Object $j1#0, Object bx#0, Object bx1#0, Object bx2#0, Object ds#0, Object ds4#0, Object ipv8#0, Object name#0, Object ds6#1, Object void#3, Int32 depth)\n   at main.BenchmarkHarness$Code.runBenchmark1$fiber(Object name#0, Object prepare#0, Object void#0, Int32 depth)\n   at main.BenchmarkHarness$Code.main5(Object void#0)\n   at main.BenchmarkHarness$Code.main(Object void#0)\n   at main.BenchmarkHarness$Code.Main(String[] args)\n"
+            },
+            "wasmgc_wasmtime47": {
+              "status": "unsupported-canonical-gap",
+              "reason": "CANONICAL_COMPILE_UNSUPPORTED stage=emit-target reason=refuse-wasmgc: unknown function: MstgIdent {miUnit = Just \"ghc-internal\", miModule = Just \"GHC.Internal.TopHandler\", miNamespace = \"v\", miName = \"runMainIO1\", miParent = Nothing, miOrdinal = Nothing}"
+            }
+          },
+          "clr_net10_why_not": {
+            "status": "target-execute-failed",
+            "reason": "target execution failed: Unhandled exception. System.InvalidCastException: Unable to cast object of type 'System.Object[]' to type 'GhcClr.Rts.GhcByteArray'.\n   at main.BenchmarkHarness$Code.main.Main.main2$l8$w(Object $j1#0, Object ds3#2, Object ipv1#2, Object ipv3#0, Object lvl21#0, Object lvl22#0, Object lvl23#0, Object n##0, Object seed#0, Object y#5, Int64 ds6#5, Int32 depth)\n   at main.BenchmarkHarness$Code.main.Main.main2$l0$w(Object ds#0, Object ds1#1, Object lvl21#0, Object lvl22#0, Object lvl23#0, Object seed#0, Object void#1, Int32 depth)\n   at main.BenchmarkHarness$Code.main.BenchmarkHarness.runBenchmark1$l2$w(Object $j1#0, Object bx#0, Object bx1#0, Object bx2#0, Object ds#0, Object ds4#0, Object ipv8#0, Object name#0, Object ds6#1, Object void#3, Int32 depth)\n   at main.BenchmarkHarness$Code.runBenchmark1$fiber(Object name#0, Object prepare#0, Object void#0, Int32 depth)\n   at main.BenchmarkHarness$Code.main5(Object void#0)\n   at main.BenchmarkHarness$Code.main(Object void#0)\n   at main.BenchmarkHarness$Code.Main(String[] args)\n"
+          },
+          "llvm_phaseb_warm_ratio": 0.6235123951810758,
+          "llvm_phaseb_warm_ms": 11.351666666666667,
+          "llvm_phaseb_warm_native_ms": 18.206,
+          "wasmgc_wasmtime47_warm_ratio": null,
+          "wasmgc_wasmtime47_warm_ms": null,
+          "wasmgc_wasmtime47_warm_native_ms": null,
+          "wasmgc_wasmtime47_why_not": {
+            "status": "unsupported-canonical-gap",
+            "reason": "CANONICAL_COMPILE_UNSUPPORTED stage=emit-target reason=refuse-wasmgc: unknown function: MstgIdent {miUnit = Just \"ghc-internal\", miModule = Just \"GHC.Internal.TopHandler\", miNamespace = \"v\", miName = \"runMainIO1\", miParent = Nothing, miOrdinal = Nothing}"
+          }
         },
         "bytearray-compare-copy:first-diff": {
           "native_warm_ms": 21.853305555555554,
@@ -110230,7 +110438,34 @@
           "sp_single_fiber_unbounded": null,
           "graalvm_warm_ratio": 0.8471589477643948,
           "graalvm_warm_ms": 18.51376115,
-          "graalvm_warm_native_ms": 21.853744444444445
+          "graalvm_warm_native_ms": 21.853744444444445,
+          "clr_net10_warm_ratio": null,
+          "clr_net10_warm_ms": null,
+          "clr_net10_warm_native_ms": null,
+          "backend_failures": {
+            "clr_net10": {
+              "status": "target-execute-failed",
+              "reason": "target execution failed: Unhandled exception. System.InvalidCastException: Unable to cast object of type 'System.Object[]' to type 'GhcClr.Rts.GhcByteArray'.\n   at main.BenchmarkHarness$Code.main.Main.main2$l8$w(Object $j1#0, Object ds3#2, Object ipv1#2, Object ipv3#0, Object lvl21#0, Object lvl22#0, Object lvl23#0, Object n##0, Object seed#0, Object y#5, Int64 ds6#5, Int32 depth)\n   at main.BenchmarkHarness$Code.main.Main.main2$l0$w(Object ds#0, Object ds1#1, Object lvl21#0, Object lvl22#0, Object lvl23#0, Object seed#0, Object void#1, Int32 depth)\n   at main.BenchmarkHarness$Code.main.BenchmarkHarness.runBenchmark1$l2$w(Object $j1#0, Object bx#0, Object bx1#0, Object bx2#0, Object ds#0, Object ds4#0, Object ipv8#0, Object name#0, Object ds6#1, Object void#3, Int32 depth)\n   at main.BenchmarkHarness$Code.runBenchmark1$fiber(Object name#0, Object prepare#0, Object void#0, Int32 depth)\n   at main.BenchmarkHarness$Code.main5(Object void#0)\n   at main.BenchmarkHarness$Code.main(Object void#0)\n   at main.BenchmarkHarness$Code.Main(String[] args)\n"
+            },
+            "wasmgc_wasmtime47": {
+              "status": "unsupported-canonical-gap",
+              "reason": "CANONICAL_COMPILE_UNSUPPORTED stage=emit-target reason=refuse-wasmgc: unknown function: MstgIdent {miUnit = Just \"ghc-internal\", miModule = Just \"GHC.Internal.TopHandler\", miNamespace = \"v\", miName = \"runMainIO1\", miParent = Nothing, miOrdinal = Nothing}"
+            }
+          },
+          "clr_net10_why_not": {
+            "status": "target-execute-failed",
+            "reason": "target execution failed: Unhandled exception. System.InvalidCastException: Unable to cast object of type 'System.Object[]' to type 'GhcClr.Rts.GhcByteArray'.\n   at main.BenchmarkHarness$Code.main.Main.main2$l8$w(Object $j1#0, Object ds3#2, Object ipv1#2, Object ipv3#0, Object lvl21#0, Object lvl22#0, Object lvl23#0, Object n##0, Object seed#0, Object y#5, Int64 ds6#5, Int32 depth)\n   at main.BenchmarkHarness$Code.main.Main.main2$l0$w(Object ds#0, Object ds1#1, Object lvl21#0, Object lvl22#0, Object lvl23#0, Object seed#0, Object void#1, Int32 depth)\n   at main.BenchmarkHarness$Code.main.BenchmarkHarness.runBenchmark1$l2$w(Object $j1#0, Object bx#0, Object bx1#0, Object bx2#0, Object ds#0, Object ds4#0, Object ipv8#0, Object name#0, Object ds6#1, Object void#3, Int32 depth)\n   at main.BenchmarkHarness$Code.runBenchmark1$fiber(Object name#0, Object prepare#0, Object void#0, Int32 depth)\n   at main.BenchmarkHarness$Code.main5(Object void#0)\n   at main.BenchmarkHarness$Code.main(Object void#0)\n   at main.BenchmarkHarness$Code.Main(String[] args)\n"
+          },
+          "llvm_phaseb_warm_ratio": 3.0249812484373697,
+          "llvm_phaseb_warm_ms": 48.39566666666666,
+          "llvm_phaseb_warm_native_ms": 15.998666666666665,
+          "wasmgc_wasmtime47_warm_ratio": null,
+          "wasmgc_wasmtime47_warm_ms": null,
+          "wasmgc_wasmtime47_warm_native_ms": null,
+          "wasmgc_wasmtime47_why_not": {
+            "status": "unsupported-canonical-gap",
+            "reason": "CANONICAL_COMPILE_UNSUPPORTED stage=emit-target reason=refuse-wasmgc: unknown function: MstgIdent {miUnit = Just \"ghc-internal\", miModule = Just \"GHC.Internal.TopHandler\", miNamespace = \"v\", miName = \"runMainIO1\", miParent = Nothing, miOrdinal = Nothing}"
+          }
         },
         "bytearray-compare-copy:last-diff": {
           "native_warm_ms": 21.97172222222222,
@@ -110255,7 +110490,34 @@
           "sp_single_fiber_unbounded": null,
           "graalvm_warm_ratio": 0.869509665452347,
           "graalvm_warm_ms": 19.10529396111111,
-          "graalvm_warm_native_ms": 21.97228888888889
+          "graalvm_warm_native_ms": 21.97228888888889,
+          "clr_net10_warm_ratio": null,
+          "clr_net10_warm_ms": null,
+          "clr_net10_warm_native_ms": null,
+          "backend_failures": {
+            "clr_net10": {
+              "status": "target-execute-failed",
+              "reason": "target execution failed: Unhandled exception. System.InvalidCastException: Unable to cast object of type 'System.Object[]' to type 'GhcClr.Rts.GhcByteArray'.\n   at main.BenchmarkHarness$Code.main.Main.main2$l8$w(Object $j1#0, Object ds3#2, Object ipv1#2, Object ipv3#0, Object lvl21#0, Object lvl22#0, Object lvl23#0, Object n##0, Object seed#0, Object y#5, Int64 ds6#5, Int32 depth)\n   at main.BenchmarkHarness$Code.main.Main.main2$l0$w(Object ds#0, Object ds1#1, Object lvl21#0, Object lvl22#0, Object lvl23#0, Object seed#0, Object void#1, Int32 depth)\n   at main.BenchmarkHarness$Code.main.BenchmarkHarness.runBenchmark1$l2$w(Object $j1#0, Object bx#0, Object bx1#0, Object bx2#0, Object ds#0, Object ds4#0, Object ipv8#0, Object name#0, Object ds6#1, Object void#3, Int32 depth)\n   at main.BenchmarkHarness$Code.runBenchmark1$fiber(Object name#0, Object prepare#0, Object void#0, Int32 depth)\n   at main.BenchmarkHarness$Code.main5(Object void#0)\n   at main.BenchmarkHarness$Code.main(Object void#0)\n   at main.BenchmarkHarness$Code.Main(String[] args)\n"
+            },
+            "wasmgc_wasmtime47": {
+              "status": "unsupported-canonical-gap",
+              "reason": "CANONICAL_COMPILE_UNSUPPORTED stage=emit-target reason=refuse-wasmgc: unknown function: MstgIdent {miUnit = Just \"ghc-internal\", miModule = Just \"GHC.Internal.TopHandler\", miNamespace = \"v\", miName = \"runMainIO1\", miParent = Nothing, miOrdinal = Nothing}"
+            }
+          },
+          "clr_net10_why_not": {
+            "status": "target-execute-failed",
+            "reason": "target execution failed: Unhandled exception. System.InvalidCastException: Unable to cast object of type 'System.Object[]' to type 'GhcClr.Rts.GhcByteArray'.\n   at main.BenchmarkHarness$Code.main.Main.main2$l8$w(Object $j1#0, Object ds3#2, Object ipv1#2, Object ipv3#0, Object lvl21#0, Object lvl22#0, Object lvl23#0, Object n##0, Object seed#0, Object y#5, Int64 ds6#5, Int32 depth)\n   at main.BenchmarkHarness$Code.main.Main.main2$l0$w(Object ds#0, Object ds1#1, Object lvl21#0, Object lvl22#0, Object lvl23#0, Object seed#0, Object void#1, Int32 depth)\n   at main.BenchmarkHarness$Code.main.BenchmarkHarness.runBenchmark1$l2$w(Object $j1#0, Object bx#0, Object bx1#0, Object bx2#0, Object ds#0, Object ds4#0, Object ipv8#0, Object name#0, Object ds6#1, Object void#3, Int32 depth)\n   at main.BenchmarkHarness$Code.runBenchmark1$fiber(Object name#0, Object prepare#0, Object void#0, Int32 depth)\n   at main.BenchmarkHarness$Code.main5(Object void#0)\n   at main.BenchmarkHarness$Code.main(Object void#0)\n   at main.BenchmarkHarness$Code.Main(String[] args)\n"
+          },
+          "llvm_phaseb_warm_ratio": 3.0775502464922257,
+          "llvm_phaseb_warm_ms": 48.693,
+          "llvm_phaseb_warm_native_ms": 15.822000000000001,
+          "wasmgc_wasmtime47_warm_ratio": null,
+          "wasmgc_wasmtime47_warm_ms": null,
+          "wasmgc_wasmtime47_warm_native_ms": null,
+          "wasmgc_wasmtime47_why_not": {
+            "status": "unsupported-canonical-gap",
+            "reason": "CANONICAL_COMPILE_UNSUPPORTED stage=emit-target reason=refuse-wasmgc: unknown function: MstgIdent {miUnit = Just \"ghc-internal\", miModule = Just \"GHC.Internal.TopHandler\", miNamespace = \"v\", miName = \"runMainIO1\", miParent = Nothing, miOrdinal = Nothing}"
+          }
         },
         "bytestring-builder-binary:default": {
           "native_warm_ms": 8.067638888888888,
@@ -110280,7 +110542,42 @@
           "sp_single_fiber_unbounded": null,
           "graalvm_warm_ratio": 3.6510730154966473,
           "graalvm_warm_ms": 29.588674027777778,
-          "graalvm_warm_native_ms": 8.061433333333333
+          "graalvm_warm_native_ms": 8.061433333333333,
+          "clr_net10_warm_ratio": null,
+          "clr_net10_warm_ms": null,
+          "clr_net10_warm_native_ms": null,
+          "backend_failures": {
+            "clr_net10": {
+              "status": "unsupported-canonical-gap",
+              "reason": "CANONICAL_COMPILE_UNSUPPORTED stage=emit-target reason=unknown primop: minusAddr# (2 args: [\"ww1\",\"ww\"]) [in prim case go1_main2_sat alts=[\"default\"]] [in prim case lwild alts=[\"lit\",\"default\"]] [in data case wild1 alts=[\"data:BS\"]]"
+            },
+            "llvm_phaseb": {
+              "status": "target-execute-failed",
+              "reason": "target compile failed (not an honest gap): canonical-multibackend-compile: target=llvm-pb source=benchmarks/suite/tier2/bytestring-builder-binary/Main.hs entry=main\n"
+            },
+            "wasmgc_wasmtime47": {
+              "status": "unsupported-canonical-gap",
+              "reason": "CANONICAL_COMPILE_UNSUPPORTED stage=emit-target reason=refuse-wasmgc: externref fields unsupported in constructor layouts: MstgIdent {miUnit = Just \"bytestring-0.12.2.0\", miModule = Just \"Data.ByteString.Builder.Internal\", miNamespace = \"d\", miName = \"BufferFull\", miParent = Nothing, miOrdinal = Nothing}"
+            }
+          },
+          "clr_net10_why_not": {
+            "status": "unsupported-canonical-gap",
+            "reason": "CANONICAL_COMPILE_UNSUPPORTED stage=emit-target reason=unknown primop: minusAddr# (2 args: [\"ww1\",\"ww\"]) [in prim case go1_main2_sat alts=[\"default\"]] [in prim case lwild alts=[\"lit\",\"default\"]] [in data case wild1 alts=[\"data:BS\"]]"
+          },
+          "llvm_phaseb_warm_ratio": null,
+          "llvm_phaseb_warm_ms": null,
+          "llvm_phaseb_warm_native_ms": null,
+          "llvm_phaseb_why_not": {
+            "status": "target-execute-failed",
+            "reason": "target compile failed (not an honest gap): canonical-multibackend-compile: target=llvm-pb source=benchmarks/suite/tier2/bytestring-builder-binary/Main.hs entry=main\n"
+          },
+          "wasmgc_wasmtime47_warm_ratio": null,
+          "wasmgc_wasmtime47_warm_ms": null,
+          "wasmgc_wasmtime47_warm_native_ms": null,
+          "wasmgc_wasmtime47_why_not": {
+            "status": "unsupported-canonical-gap",
+            "reason": "CANONICAL_COMPILE_UNSUPPORTED stage=emit-target reason=refuse-wasmgc: externref fields unsupported in constructor layouts: MstgIdent {miUnit = Just \"bytestring-0.12.2.0\", miModule = Just \"Data.ByteString.Builder.Internal\", miNamespace = \"d\", miName = \"BufferFull\", miParent = Nothing, miOrdinal = Nothing}"
+          }
         },
         "carry-overflow:default": {
           "native_warm_ms": 13.38125,
@@ -110305,7 +110602,34 @@
           "sp_single_fiber_unbounded": null,
           "graalvm_warm_ratio": 2.109225318972834,
           "graalvm_warm_ms": 29.323783988888888,
-          "graalvm_warm_native_ms": 13.371583333333334
+          "graalvm_warm_native_ms": 13.371583333333334,
+          "clr_net10_warm_ratio": null,
+          "clr_net10_warm_ms": null,
+          "clr_net10_warm_native_ms": null,
+          "backend_failures": {
+            "clr_net10": {
+              "status": "target-execute-failed",
+              "reason": "target execution failed: Unhandled exception. GhcClr.Rts.BounceException: Exception of type 'GhcClr.Rts.BounceException' was thrown.\n   at main.BenchmarkHarness$Code.$lgo$fiber(Int64 y#0, Int64 x1#0, Int32 depth)\n   at main.BenchmarkHarness$Code.$lgo$fiber(Int64 y#0, Int64 x1#0, Int32 depth)\n   at main.BenchmarkHarness$Code.$lgo$fiber(Int64 y#0, Int64 x1#0, Int32 depth)\n   at main.BenchmarkHarness$Code.$lgo$fiber(Int64 y#0, Int64 x1#0, Int32 depth)\n   at main.BenchmarkHarness$Code.$lgo$fiber(Int64 y#0, Int64 x1#0, Int32 depth)\n   at main.BenchmarkHarness$Code.$lgo$fiber(Int64 y#0, Int64 x1#0, Int32 depth)\n   at main.BenchmarkHarness$Code.$lgo$fiber(Int64 y#0, Int64 x1#0, Int32 depth)\n   at main.BenchmarkHarness$Code.$lgo$fiber(Int64 y#0, Int64 x1#0, Int32 depth)\n   at main.BenchmarkHarness$Code.$lgo$fiber(Int64 y#0, Int64 x1#0, Int32 depth)\n   at main.BenchmarkHarness$Code.$lgo$fiber(Int64 y#0, Int64 x1#0, Int32 depth)\n   at main.BenchmarkHarness$Code.$lgo$fiber(Int64 y#0, Int64 x1#0, Int32 depth)\n   at main.BenchmarkHarness$Code.$lgo$fiber(Int64 y#0, Int64 x1#0, Int32 depth)\n   at main.BenchmarkHarness$Code.$lgo$fiber(Int64 y#0, Int64 x1#0, Int32 depth)\n   at main.BenchmarkHarness$Code.$lgo$fiber(Int64 y#0, Int64 x1#0, Int32 depth)\n   at main.BenchmarkHarness$Code.$lgo$fiber(Int64 y#0, Int64 x1#0, Int32 depth)\n   at main.BenchmarkHarness$Code.$lgo$fiber(Int64 y#0, Int64 x1#0, Int32 depth)\n   at main.BenchmarkHarness$Code.$lgo$fiber(Int64 y#0, Int64 x1#0, Int32 depth)\n   at main.BenchmarkHarness$Code.$lgo$fiber(Int64 y#0, Int64 x1#0, Int32 depth)\n   at main.BenchmarkHarness$Code.$lgo$fiber(Int64 y#0, Int64 x1#0, Int32 depth)\n   at main.BenchmarkHarness$Code.$lgo$fiber(Int64 y#0, Int64 x1#0, Int32 depth)\n   at main.BenchmarkHarness$Code.$lgo$fiber(Int64 y#0, Int64 x1#0, Int32 depth)\n   at main.BenchmarkHarness$Code.$lgo$fiber(Int64 y#0, Int64 x1#0, Int32 depth)\n   at main.BenchmarkHarness$Code.$lgo$fiber(Int64 y#0, Int64 x1#0, Int32 depth)\n   at main.BenchmarkHarness$Code.$lgo$fiber(Int64 y#"
+            },
+            "wasmgc_wasmtime47": {
+              "status": "unsupported-canonical-gap",
+              "reason": "CANONICAL_COMPILE_UNSUPPORTED stage=emit-target reason=refuse-wasmgc: externref fields unsupported in constructor layouts: MstgIdent {miUnit = Just \"ghc-internal\", miModule = Just \"GHC.Internal.Bignum.Integer\", miNamespace = \"d\", miName = \"IN\", miParent = Nothing, miOrdinal = Nothing}"
+            }
+          },
+          "clr_net10_why_not": {
+            "status": "target-execute-failed",
+            "reason": "target execution failed: Unhandled exception. GhcClr.Rts.BounceException: Exception of type 'GhcClr.Rts.BounceException' was thrown.\n   at main.BenchmarkHarness$Code.$lgo$fiber(Int64 y#0, Int64 x1#0, Int32 depth)\n   at main.BenchmarkHarness$Code.$lgo$fiber(Int64 y#0, Int64 x1#0, Int32 depth)\n   at main.BenchmarkHarness$Code.$lgo$fiber(Int64 y#0, Int64 x1#0, Int32 depth)\n   at main.BenchmarkHarness$Code.$lgo$fiber(Int64 y#0, Int64 x1#0, Int32 depth)\n   at main.BenchmarkHarness$Code.$lgo$fiber(Int64 y#0, Int64 x1#0, Int32 depth)\n   at main.BenchmarkHarness$Code.$lgo$fiber(Int64 y#0, Int64 x1#0, Int32 depth)\n   at main.BenchmarkHarness$Code.$lgo$fiber(Int64 y#0, Int64 x1#0, Int32 depth)\n   at main.BenchmarkHarness$Code.$lgo$fiber(Int64 y#0, Int64 x1#0, Int32 depth)\n   at main.BenchmarkHarness$Code.$lgo$fiber(Int64 y#0, Int64 x1#0, Int32 depth)\n   at main.BenchmarkHarness$Code.$lgo$fiber(Int64 y#0, Int64 x1#0, Int32 depth)\n   at main.BenchmarkHarness$Code.$lgo$fiber(Int64 y#0, Int64 x1#0, Int32 depth)\n   at main.BenchmarkHarness$Code.$lgo$fiber(Int64 y#0, Int64 x1#0, Int32 depth)\n   at main.BenchmarkHarness$Code.$lgo$fiber(Int64 y#0, Int64 x1#0, Int32 depth)\n   at main.BenchmarkHarness$Code.$lgo$fiber(Int64 y#0, Int64 x1#0, Int32 depth)\n   at main.BenchmarkHarness$Code.$lgo$fiber(Int64 y#0, Int64 x1#0, Int32 depth)\n   at main.BenchmarkHarness$Code.$lgo$fiber(Int64 y#0, Int64 x1#0, Int32 depth)\n   at main.BenchmarkHarness$Code.$lgo$fiber(Int64 y#0, Int64 x1#0, Int32 depth)\n   at main.BenchmarkHarness$Code.$lgo$fiber(Int64 y#0, Int64 x1#0, Int32 depth)\n   at main.BenchmarkHarness$Code.$lgo$fiber(Int64 y#0, Int64 x1#0, Int32 depth)\n   at main.BenchmarkHarness$Code.$lgo$fiber(Int64 y#0, Int64 x1#0, Int32 depth)\n   at main.BenchmarkHarness$Code.$lgo$fiber(Int64 y#0, Int64 x1#0, Int32 depth)\n   at main.BenchmarkHarness$Code.$lgo$fiber(Int64 y#0, Int64 x1#0, Int32 depth)\n   at main.BenchmarkHarness$Code.$lgo$fiber(Int64 y#0, Int64 x1#0, Int32 depth)\n   at main.BenchmarkHarness$Code.$lgo$fiber(Int64 y#"
+          },
+          "llvm_phaseb_warm_ratio": 6.790890996370448,
+          "llvm_phaseb_warm_ms": 116.002,
+          "llvm_phaseb_warm_native_ms": 17.082,
+          "wasmgc_wasmtime47_warm_ratio": null,
+          "wasmgc_wasmtime47_warm_ms": null,
+          "wasmgc_wasmtime47_warm_native_ms": null,
+          "wasmgc_wasmtime47_why_not": {
+            "status": "unsupported-canonical-gap",
+            "reason": "CANONICAL_COMPILE_UNSUPPORTED stage=emit-target reason=refuse-wasmgc: externref fields unsupported in constructor layouts: MstgIdent {miUnit = Just \"ghc-internal\", miModule = Just \"GHC.Internal.Bignum.Integer\", miNamespace = \"d\", miName = \"IN\", miParent = Nothing, miOrdinal = Nothing}"
+          }
         },
         "collatz:default": {
           "native_warm_ms": 3.3669944444444444,
@@ -110333,7 +110657,16 @@
           "graalvm_warm_native_ms": 3.3683833333333335,
           "graalvm_cold_ratio": 9.99419928289537,
           "graalvm_cold_ms": 826.5989269134526,
-          "graalvm_cold_native_ms": 82.70786918649289
+          "graalvm_cold_native_ms": 82.70786918649289,
+          "clr_net10_warm_ratio": 0.32811012991090704,
+          "clr_net10_warm_ms": 2.7866393333333335,
+          "clr_net10_warm_native_ms": 8.493,
+          "llvm_phaseb_warm_ratio": 0.5649729545551344,
+          "llvm_phaseb_warm_ms": 4.421666666666667,
+          "llvm_phaseb_warm_native_ms": 7.8263333333333325,
+          "wasmgc_wasmtime47_warm_ratio": 0.408434443836078,
+          "wasmgc_wasmtime47_warm_ms": 3.2324863333333336,
+          "wasmgc_wasmtime47_warm_native_ms": 7.914333333333333
         },
         "compile-module-graph:default": {
           "native_warm_ms": null,
@@ -110358,7 +110691,42 @@
           "sp_single_fiber_unbounded": null,
           "graalvm_cold_ratio": 23.760669161839118,
           "graalvm_cold_ms": 546.8717101340868,
-          "graalvm_cold_native_ms": 23.015837913032758
+          "graalvm_cold_native_ms": 23.015837913032758,
+          "clr_net10_warm_ratio": null,
+          "clr_net10_warm_ms": null,
+          "clr_net10_warm_native_ms": null,
+          "backend_failures": {
+            "clr_net10": {
+              "status": "unsupported-canonical-gap",
+              "reason": "CANONICAL_COMPILE_UNSUPPORTED stage=suite35: non-Haskell generator spec (generate_modules.py): no canonical .hs entry point for the .hs -> StgToMstg -> MstgOpt -> Target pipeline"
+            },
+            "llvm_phaseb": {
+              "status": "unsupported-canonical-gap",
+              "reason": "CANONICAL_COMPILE_UNSUPPORTED stage=suite35: non-Haskell generator spec (generate_modules.py): no canonical .hs entry point for the .hs -> StgToMstg -> MstgOpt -> Target pipeline"
+            },
+            "wasmgc_wasmtime47": {
+              "status": "unsupported-canonical-gap",
+              "reason": "CANONICAL_COMPILE_UNSUPPORTED stage=suite35: non-Haskell generator spec (generate_modules.py): no canonical .hs entry point for the .hs -> StgToMstg -> MstgOpt -> Target pipeline"
+            }
+          },
+          "clr_net10_why_not": {
+            "status": "unsupported-canonical-gap",
+            "reason": "CANONICAL_COMPILE_UNSUPPORTED stage=suite35: non-Haskell generator spec (generate_modules.py): no canonical .hs entry point for the .hs -> StgToMstg -> MstgOpt -> Target pipeline"
+          },
+          "llvm_phaseb_warm_ratio": null,
+          "llvm_phaseb_warm_ms": null,
+          "llvm_phaseb_warm_native_ms": null,
+          "llvm_phaseb_why_not": {
+            "status": "unsupported-canonical-gap",
+            "reason": "CANONICAL_COMPILE_UNSUPPORTED stage=suite35: non-Haskell generator spec (generate_modules.py): no canonical .hs entry point for the .hs -> StgToMstg -> MstgOpt -> Target pipeline"
+          },
+          "wasmgc_wasmtime47_warm_ratio": null,
+          "wasmgc_wasmtime47_warm_ms": null,
+          "wasmgc_wasmtime47_warm_native_ms": null,
+          "wasmgc_wasmtime47_why_not": {
+            "status": "unsupported-canonical-gap",
+            "reason": "CANONICAL_COMPILE_UNSUPPORTED stage=suite35: non-Haskell generator spec (generate_modules.py): no canonical .hs entry point for the .hs -> StgToMstg -> MstgOpt -> Target pipeline"
+          }
         },
         "exception-catch-unwind:async": {
           "native_warm_ms": 0.6370055555555556,
@@ -110383,7 +110751,42 @@
           "sp_single_fiber_unbounded": null,
           "graalvm_warm_ratio": 25.509973171561253,
           "graalvm_warm_ms": 15.781294944444445,
-          "graalvm_warm_native_ms": 0.6395555555555557
+          "graalvm_warm_native_ms": 0.6395555555555557,
+          "clr_net10_warm_ratio": null,
+          "clr_net10_warm_ms": null,
+          "clr_net10_warm_native_ms": null,
+          "backend_failures": {
+            "clr_net10": {
+              "status": "unsupported-canonical-gap",
+              "reason": "CANONICAL_COMPILE_UNSUPPORTED stage=link reason=link lint failed: [module.v:$fExceptionBenchExc_$cfromException.body.charge.alt0] unknown tycon: t:Typeable [module.v:lvl30__v_main_Main_u0:0.body.charge.alt0] unknown tycon: t:Typeable "
+            },
+            "llvm_phaseb": {
+              "status": "unsupported-canonical-gap",
+              "reason": "CANONICAL_COMPILE_UNSUPPORTED stage=link reason=link lint failed: [module.v:$fExceptionBenchExc_$cfromException.body.charge.alt0] unknown tycon: t:Typeable [module.v:lvl30__v_main_Main_u0:0.body.charge.alt0] unknown tycon: t:Typeable "
+            },
+            "wasmgc_wasmtime47": {
+              "status": "unsupported-canonical-gap",
+              "reason": "CANONICAL_COMPILE_UNSUPPORTED stage=link reason=link lint failed: [module.v:$fExceptionBenchExc_$cfromException.body.charge.alt0] unknown tycon: t:Typeable [module.v:lvl30__v_main_Main_u0:0.body.charge.alt0] unknown tycon: t:Typeable "
+            }
+          },
+          "clr_net10_why_not": {
+            "status": "unsupported-canonical-gap",
+            "reason": "CANONICAL_COMPILE_UNSUPPORTED stage=link reason=link lint failed: [module.v:$fExceptionBenchExc_$cfromException.body.charge.alt0] unknown tycon: t:Typeable [module.v:lvl30__v_main_Main_u0:0.body.charge.alt0] unknown tycon: t:Typeable "
+          },
+          "llvm_phaseb_warm_ratio": null,
+          "llvm_phaseb_warm_ms": null,
+          "llvm_phaseb_warm_native_ms": null,
+          "llvm_phaseb_why_not": {
+            "status": "unsupported-canonical-gap",
+            "reason": "CANONICAL_COMPILE_UNSUPPORTED stage=link reason=link lint failed: [module.v:$fExceptionBenchExc_$cfromException.body.charge.alt0] unknown tycon: t:Typeable [module.v:lvl30__v_main_Main_u0:0.body.charge.alt0] unknown tycon: t:Typeable "
+          },
+          "wasmgc_wasmtime47_warm_ratio": null,
+          "wasmgc_wasmtime47_warm_ms": null,
+          "wasmgc_wasmtime47_warm_native_ms": null,
+          "wasmgc_wasmtime47_why_not": {
+            "status": "unsupported-canonical-gap",
+            "reason": "CANONICAL_COMPILE_UNSUPPORTED stage=link reason=link lint failed: [module.v:$fExceptionBenchExc_$cfromException.body.charge.alt0] unknown tycon: t:Typeable [module.v:lvl30__v_main_Main_u0:0.body.charge.alt0] unknown tycon: t:Typeable "
+          }
         },
         "exception-catch-unwind:cancel-O0": {
           "native_warm_ms": 1.2550277777777779,
@@ -110408,7 +110811,42 @@
           "sp_single_fiber_unbounded": null,
           "graalvm_warm_ratio": 6.4156460315830435,
           "graalvm_warm_ms": 7.9517898166666665,
-          "graalvm_warm_native_ms": 1.2576722222222223
+          "graalvm_warm_native_ms": 1.2576722222222223,
+          "clr_net10_warm_ratio": null,
+          "clr_net10_warm_ms": null,
+          "clr_net10_warm_native_ms": null,
+          "backend_failures": {
+            "clr_net10": {
+              "status": "unsupported-canonical-gap",
+              "reason": "CANONICAL_COMPILE_UNSUPPORTED stage=link reason=link lint failed: [module.v:$fExceptionBenchExc_$cfromException.body.charge.alt0] unknown tycon: t:Typeable [module.v:lvl30__v_main_Main_u0:0.body.charge.alt0] unknown tycon: t:Typeable "
+            },
+            "llvm_phaseb": {
+              "status": "unsupported-canonical-gap",
+              "reason": "CANONICAL_COMPILE_UNSUPPORTED stage=link reason=link lint failed: [module.v:$fExceptionBenchExc_$cfromException.body.charge.alt0] unknown tycon: t:Typeable [module.v:lvl30__v_main_Main_u0:0.body.charge.alt0] unknown tycon: t:Typeable "
+            },
+            "wasmgc_wasmtime47": {
+              "status": "unsupported-canonical-gap",
+              "reason": "CANONICAL_COMPILE_UNSUPPORTED stage=link reason=link lint failed: [module.v:$fExceptionBenchExc_$cfromException.body.charge.alt0] unknown tycon: t:Typeable [module.v:lvl30__v_main_Main_u0:0.body.charge.alt0] unknown tycon: t:Typeable "
+            }
+          },
+          "clr_net10_why_not": {
+            "status": "unsupported-canonical-gap",
+            "reason": "CANONICAL_COMPILE_UNSUPPORTED stage=link reason=link lint failed: [module.v:$fExceptionBenchExc_$cfromException.body.charge.alt0] unknown tycon: t:Typeable [module.v:lvl30__v_main_Main_u0:0.body.charge.alt0] unknown tycon: t:Typeable "
+          },
+          "llvm_phaseb_warm_ratio": null,
+          "llvm_phaseb_warm_ms": null,
+          "llvm_phaseb_warm_native_ms": null,
+          "llvm_phaseb_why_not": {
+            "status": "unsupported-canonical-gap",
+            "reason": "CANONICAL_COMPILE_UNSUPPORTED stage=link reason=link lint failed: [module.v:$fExceptionBenchExc_$cfromException.body.charge.alt0] unknown tycon: t:Typeable [module.v:lvl30__v_main_Main_u0:0.body.charge.alt0] unknown tycon: t:Typeable "
+          },
+          "wasmgc_wasmtime47_warm_ratio": null,
+          "wasmgc_wasmtime47_warm_ms": null,
+          "wasmgc_wasmtime47_warm_native_ms": null,
+          "wasmgc_wasmtime47_why_not": {
+            "status": "unsupported-canonical-gap",
+            "reason": "CANONICAL_COMPILE_UNSUPPORTED stage=link reason=link lint failed: [module.v:$fExceptionBenchExc_$cfromException.body.charge.alt0] unknown tycon: t:Typeable [module.v:lvl30__v_main_Main_u0:0.body.charge.alt0] unknown tycon: t:Typeable "
+          }
         },
         "exception-catch-unwind:sync": {
           "native_warm_ms": 10.174855555555556,
@@ -110433,7 +110871,42 @@
           "sp_single_fiber_unbounded": null,
           "graalvm_warm_ratio": 8.11677274352402,
           "graalvm_warm_ms": 82.55422962222222,
-          "graalvm_warm_native_ms": 10.169205555555555
+          "graalvm_warm_native_ms": 10.169205555555555,
+          "clr_net10_warm_ratio": null,
+          "clr_net10_warm_ms": null,
+          "clr_net10_warm_native_ms": null,
+          "backend_failures": {
+            "clr_net10": {
+              "status": "unsupported-canonical-gap",
+              "reason": "CANONICAL_COMPILE_UNSUPPORTED stage=link reason=link lint failed: [module.v:$fExceptionBenchExc_$cfromException.body.charge.alt0] unknown tycon: t:Typeable [module.v:lvl30__v_main_Main_u0:0.body.charge.alt0] unknown tycon: t:Typeable "
+            },
+            "llvm_phaseb": {
+              "status": "unsupported-canonical-gap",
+              "reason": "CANONICAL_COMPILE_UNSUPPORTED stage=link reason=link lint failed: [module.v:$fExceptionBenchExc_$cfromException.body.charge.alt0] unknown tycon: t:Typeable [module.v:lvl30__v_main_Main_u0:0.body.charge.alt0] unknown tycon: t:Typeable "
+            },
+            "wasmgc_wasmtime47": {
+              "status": "unsupported-canonical-gap",
+              "reason": "CANONICAL_COMPILE_UNSUPPORTED stage=link reason=link lint failed: [module.v:$fExceptionBenchExc_$cfromException.body.charge.alt0] unknown tycon: t:Typeable [module.v:lvl30__v_main_Main_u0:0.body.charge.alt0] unknown tycon: t:Typeable "
+            }
+          },
+          "clr_net10_why_not": {
+            "status": "unsupported-canonical-gap",
+            "reason": "CANONICAL_COMPILE_UNSUPPORTED stage=link reason=link lint failed: [module.v:$fExceptionBenchExc_$cfromException.body.charge.alt0] unknown tycon: t:Typeable [module.v:lvl30__v_main_Main_u0:0.body.charge.alt0] unknown tycon: t:Typeable "
+          },
+          "llvm_phaseb_warm_ratio": null,
+          "llvm_phaseb_warm_ms": null,
+          "llvm_phaseb_warm_native_ms": null,
+          "llvm_phaseb_why_not": {
+            "status": "unsupported-canonical-gap",
+            "reason": "CANONICAL_COMPILE_UNSUPPORTED stage=link reason=link lint failed: [module.v:$fExceptionBenchExc_$cfromException.body.charge.alt0] unknown tycon: t:Typeable [module.v:lvl30__v_main_Main_u0:0.body.charge.alt0] unknown tycon: t:Typeable "
+          },
+          "wasmgc_wasmtime47_warm_ratio": null,
+          "wasmgc_wasmtime47_warm_ms": null,
+          "wasmgc_wasmtime47_warm_native_ms": null,
+          "wasmgc_wasmtime47_why_not": {
+            "status": "unsupported-canonical-gap",
+            "reason": "CANONICAL_COMPILE_UNSUPPORTED stage=link reason=link lint failed: [module.v:$fExceptionBenchExc_$cfromException.body.charge.alt0] unknown tycon: t:Typeable [module.v:lvl30__v_main_Main_u0:0.body.charge.alt0] unknown tycon: t:Typeable "
+          }
         },
         "ffi-downcall-upcall:callback": {
           "native_warm_ms": 1.5198555555555557,
@@ -110458,7 +110931,42 @@
           "sp_single_fiber_unbounded": null,
           "graalvm_warm_ratio": 3.07354820738059,
           "graalvm_warm_ms": 4.571906227777778,
-          "graalvm_warm_native_ms": 1.5037333333333334
+          "graalvm_warm_native_ms": 1.5037333333333334,
+          "clr_net10_warm_ratio": null,
+          "clr_net10_warm_ms": null,
+          "clr_net10_warm_native_ms": null,
+          "backend_failures": {
+            "clr_net10": {
+              "status": "unsupported-canonical-gap",
+              "reason": "CANONICAL_COMPILE_UNSUPPORTED stage=emit-target reason=unsupported foreign operation: bench_call_cb [in multi case wild5 alts=[\"data:MkSolo#\"]] [in prim case $wprepare_sat alts=[\"default\"]] [in prim case $wprepare_sat alts=[\"default\"]] [in prim case $wprepare_sat alts=[\"default\"]] [in prim case lwild1 alts=[\"lit\",\"default\"]]"
+            },
+            "llvm_phaseb": {
+              "status": "target-execute-failed",
+              "reason": "target execution failed: "
+            },
+            "wasmgc_wasmtime47": {
+              "status": "unsupported-canonical-gap",
+              "reason": "CANONICAL_COMPILE_UNSUPPORTED stage=emit-target reason=refuse-wasmgc: externref fields unsupported in constructor layouts: MstgIdent {miUnit = Just \"ghc-internal\", miModule = Just \"GHC.Internal.ForeignPtr\", miNamespace = \"d\", miName = \"CFinalizers\", miParent = Nothing, miOrdinal = Nothing}"
+            }
+          },
+          "clr_net10_why_not": {
+            "status": "unsupported-canonical-gap",
+            "reason": "CANONICAL_COMPILE_UNSUPPORTED stage=emit-target reason=unsupported foreign operation: bench_call_cb [in multi case wild5 alts=[\"data:MkSolo#\"]] [in prim case $wprepare_sat alts=[\"default\"]] [in prim case $wprepare_sat alts=[\"default\"]] [in prim case $wprepare_sat alts=[\"default\"]] [in prim case lwild1 alts=[\"lit\",\"default\"]]"
+          },
+          "llvm_phaseb_warm_ratio": null,
+          "llvm_phaseb_warm_ms": null,
+          "llvm_phaseb_warm_native_ms": null,
+          "llvm_phaseb_why_not": {
+            "status": "target-execute-failed",
+            "reason": "target execution failed: "
+          },
+          "wasmgc_wasmtime47_warm_ratio": null,
+          "wasmgc_wasmtime47_warm_ms": null,
+          "wasmgc_wasmtime47_warm_native_ms": null,
+          "wasmgc_wasmtime47_why_not": {
+            "status": "unsupported-canonical-gap",
+            "reason": "CANONICAL_COMPILE_UNSUPPORTED stage=emit-target reason=refuse-wasmgc: externref fields unsupported in constructor layouts: MstgIdent {miUnit = Just \"ghc-internal\", miModule = Just \"GHC.Internal.ForeignPtr\", miNamespace = \"d\", miName = \"CFinalizers\", miParent = Nothing, miOrdinal = Nothing}"
+          }
         },
         "ffi-downcall-upcall:foreignptr-finalize": {
           "native_warm_ms": 0.04759444444444444,
@@ -110483,7 +110991,34 @@
           "sp_single_fiber_unbounded": null,
           "graalvm_warm_ratio": 10.889656417292551,
           "graalvm_warm_ms": 0.5053946388888889,
-          "graalvm_warm_native_ms": 0.04763333333333333
+          "graalvm_warm_native_ms": 0.04763333333333333,
+          "clr_net10_warm_ratio": null,
+          "clr_net10_warm_ms": null,
+          "clr_net10_warm_native_ms": null,
+          "backend_failures": {
+            "clr_net10": {
+              "status": "unsupported-canonical-gap",
+              "reason": "CANONICAL_COMPILE_UNSUPPORTED stage=emit-target reason=unsupported foreign operation: bench_call_cb [in multi case wild5 alts=[\"data:MkSolo#\"]] [in prim case $wprepare_sat alts=[\"default\"]] [in prim case $wprepare_sat alts=[\"default\"]] [in prim case $wprepare_sat alts=[\"default\"]] [in prim case lwild1 alts=[\"lit\",\"default\"]]"
+            },
+            "wasmgc_wasmtime47": {
+              "status": "unsupported-canonical-gap",
+              "reason": "CANONICAL_COMPILE_UNSUPPORTED stage=emit-target reason=refuse-wasmgc: externref fields unsupported in constructor layouts: MstgIdent {miUnit = Just \"ghc-internal\", miModule = Just \"GHC.Internal.ForeignPtr\", miNamespace = \"d\", miName = \"CFinalizers\", miParent = Nothing, miOrdinal = Nothing}"
+            }
+          },
+          "clr_net10_why_not": {
+            "status": "unsupported-canonical-gap",
+            "reason": "CANONICAL_COMPILE_UNSUPPORTED stage=emit-target reason=unsupported foreign operation: bench_call_cb [in multi case wild5 alts=[\"data:MkSolo#\"]] [in prim case $wprepare_sat alts=[\"default\"]] [in prim case $wprepare_sat alts=[\"default\"]] [in prim case $wprepare_sat alts=[\"default\"]] [in prim case lwild1 alts=[\"lit\",\"default\"]]"
+          },
+          "llvm_phaseb_warm_ratio": 1.1893939393939394,
+          "llvm_phaseb_warm_ms": 0.05233333333333333,
+          "llvm_phaseb_warm_native_ms": 0.044,
+          "wasmgc_wasmtime47_warm_ratio": null,
+          "wasmgc_wasmtime47_warm_ms": null,
+          "wasmgc_wasmtime47_warm_native_ms": null,
+          "wasmgc_wasmtime47_why_not": {
+            "status": "unsupported-canonical-gap",
+            "reason": "CANONICAL_COMPILE_UNSUPPORTED stage=emit-target reason=refuse-wasmgc: externref fields unsupported in constructor layouts: MstgIdent {miUnit = Just \"ghc-internal\", miModule = Just \"GHC.Internal.ForeignPtr\", miNamespace = \"d\", miName = \"CFinalizers\", miParent = Nothing, miOrdinal = Nothing}"
+          }
         },
         "ffi-downcall-upcall:safe-downcall": {
           "native_warm_ms": 0.5038611111111111,
@@ -110508,7 +111043,34 @@
           "sp_single_fiber_unbounded": null,
           "graalvm_warm_ratio": 0.7650276853808469,
           "graalvm_warm_ms": 0.3730562333333333,
-          "graalvm_warm_native_ms": 0.4945
+          "graalvm_warm_native_ms": 0.4945,
+          "clr_net10_warm_ratio": null,
+          "clr_net10_warm_ms": null,
+          "clr_net10_warm_native_ms": null,
+          "backend_failures": {
+            "clr_net10": {
+              "status": "unsupported-canonical-gap",
+              "reason": "CANONICAL_COMPILE_UNSUPPORTED stage=emit-target reason=unsupported foreign operation: bench_call_cb [in multi case wild5 alts=[\"data:MkSolo#\"]] [in prim case $wprepare_sat alts=[\"default\"]] [in prim case $wprepare_sat alts=[\"default\"]] [in prim case $wprepare_sat alts=[\"default\"]] [in prim case lwild1 alts=[\"lit\",\"default\"]]"
+            },
+            "wasmgc_wasmtime47": {
+              "status": "unsupported-canonical-gap",
+              "reason": "CANONICAL_COMPILE_UNSUPPORTED stage=emit-target reason=refuse-wasmgc: externref fields unsupported in constructor layouts: MstgIdent {miUnit = Just \"ghc-internal\", miModule = Just \"GHC.Internal.ForeignPtr\", miNamespace = \"d\", miName = \"CFinalizers\", miParent = Nothing, miOrdinal = Nothing}"
+            }
+          },
+          "clr_net10_why_not": {
+            "status": "unsupported-canonical-gap",
+            "reason": "CANONICAL_COMPILE_UNSUPPORTED stage=emit-target reason=unsupported foreign operation: bench_call_cb [in multi case wild5 alts=[\"data:MkSolo#\"]] [in prim case $wprepare_sat alts=[\"default\"]] [in prim case $wprepare_sat alts=[\"default\"]] [in prim case $wprepare_sat alts=[\"default\"]] [in prim case lwild1 alts=[\"lit\",\"default\"]]"
+          },
+          "llvm_phaseb_warm_ratio": 0.05248807089297886,
+          "llvm_phaseb_warm_ms": 0.05133333333333333,
+          "llvm_phaseb_warm_native_ms": 0.978,
+          "wasmgc_wasmtime47_warm_ratio": null,
+          "wasmgc_wasmtime47_warm_ms": null,
+          "wasmgc_wasmtime47_warm_native_ms": null,
+          "wasmgc_wasmtime47_why_not": {
+            "status": "unsupported-canonical-gap",
+            "reason": "CANONICAL_COMPILE_UNSUPPORTED stage=emit-target reason=refuse-wasmgc: externref fields unsupported in constructor layouts: MstgIdent {miUnit = Just \"ghc-internal\", miModule = Just \"GHC.Internal.ForeignPtr\", miNamespace = \"d\", miName = \"CFinalizers\", miParent = Nothing, miOrdinal = Nothing}"
+          }
         },
         "ffi-downcall-upcall:unsafe-downcall": {
           "native_warm_ms": 0.04697222222222222,
@@ -110533,7 +111095,34 @@
           "sp_single_fiber_unbounded": null,
           "graalvm_warm_ratio": 10.21477524272743,
           "graalvm_warm_ms": 0.47456646666666663,
-          "graalvm_warm_native_ms": 0.04808888888888888
+          "graalvm_warm_native_ms": 0.04808888888888888,
+          "clr_net10_warm_ratio": null,
+          "clr_net10_warm_ms": null,
+          "clr_net10_warm_native_ms": null,
+          "backend_failures": {
+            "clr_net10": {
+              "status": "unsupported-canonical-gap",
+              "reason": "CANONICAL_COMPILE_UNSUPPORTED stage=emit-target reason=unsupported foreign operation: bench_call_cb [in multi case wild5 alts=[\"data:MkSolo#\"]] [in prim case $wprepare_sat alts=[\"default\"]] [in prim case $wprepare_sat alts=[\"default\"]] [in prim case $wprepare_sat alts=[\"default\"]] [in prim case lwild1 alts=[\"lit\",\"default\"]]"
+            },
+            "wasmgc_wasmtime47": {
+              "status": "unsupported-canonical-gap",
+              "reason": "CANONICAL_COMPILE_UNSUPPORTED stage=emit-target reason=refuse-wasmgc: externref fields unsupported in constructor layouts: MstgIdent {miUnit = Just \"ghc-internal\", miModule = Just \"GHC.Internal.ForeignPtr\", miNamespace = \"d\", miName = \"CFinalizers\", miParent = Nothing, miOrdinal = Nothing}"
+            }
+          },
+          "clr_net10_why_not": {
+            "status": "unsupported-canonical-gap",
+            "reason": "CANONICAL_COMPILE_UNSUPPORTED stage=emit-target reason=unsupported foreign operation: bench_call_cb [in multi case wild5 alts=[\"data:MkSolo#\"]] [in prim case $wprepare_sat alts=[\"default\"]] [in prim case $wprepare_sat alts=[\"default\"]] [in prim case $wprepare_sat alts=[\"default\"]] [in prim case lwild1 alts=[\"lit\",\"default\"]]"
+          },
+          "llvm_phaseb_warm_ratio": 0.459119496855346,
+          "llvm_phaseb_warm_ms": 0.024333333333333335,
+          "llvm_phaseb_warm_native_ms": 0.053,
+          "wasmgc_wasmtime47_warm_ratio": null,
+          "wasmgc_wasmtime47_warm_ms": null,
+          "wasmgc_wasmtime47_warm_native_ms": null,
+          "wasmgc_wasmtime47_why_not": {
+            "status": "unsupported-canonical-gap",
+            "reason": "CANONICAL_COMPILE_UNSUPPORTED stage=emit-target reason=refuse-wasmgc: externref fields unsupported in constructor layouts: MstgIdent {miUnit = Just \"ghc-internal\", miModule = Just \"GHC.Internal.ForeignPtr\", miNamespace = \"d\", miName = \"CFinalizers\", miParent = Nothing, miOrdinal = Nothing}"
+          }
         },
         "fib:default": {
           "native_warm_ms": 1.03495,
@@ -110561,7 +111150,16 @@
           "graalvm_warm_native_ms": 1.0371666666666666,
           "graalvm_cold_ratio": 17.373392841090094,
           "graalvm_cold_ms": 649.1713835684942,
-          "graalvm_cold_native_ms": 37.36583806665137
+          "graalvm_cold_native_ms": 37.36583806665137,
+          "clr_net10_warm_ratio": 0.6412060585509212,
+          "clr_net10_warm_ms": 1.8909166666666666,
+          "clr_net10_warm_native_ms": 2.949,
+          "llvm_phaseb_warm_ratio": 0.3051552993916106,
+          "llvm_phaseb_warm_ms": 0.9530000000000001,
+          "llvm_phaseb_warm_native_ms": 3.123,
+          "wasmgc_wasmtime47_warm_ratio": 0.705072647975078,
+          "wasmgc_wasmtime47_warm_ms": 1.8860693333333334,
+          "wasmgc_wasmtime47_warm_native_ms": 2.675
         },
         "higher-order-pap:fusion": {
           "native_warm_ms": 0.34574444444444447,
@@ -110586,7 +111184,34 @@
           "sp_single_fiber_unbounded": null,
           "graalvm_warm_ratio": 7.838387016722623,
           "graalvm_warm_ms": 2.649069683333333,
-          "graalvm_warm_native_ms": 0.34901111111111105
+          "graalvm_warm_native_ms": 0.34901111111111105,
+          "clr_net10_warm_ratio": null,
+          "clr_net10_warm_ms": null,
+          "clr_net10_warm_native_ms": null,
+          "backend_failures": {
+            "clr_net10": {
+              "status": "target-execute-failed",
+              "reason": "target execution failed: Unhandled exception. GhcClr.Rts.BounceException: Exception of type 'GhcClr.Rts.BounceException' was thrown.\n   at main.BenchmarkHarness$Code.$lgo$fiber(Int64 y#0, Int64 x1#0, Int32 depth)\n   at main.BenchmarkHarness$Code.$lgo$fiber(Int64 y#0, Int64 x1#0, Int32 depth)\n   at main.BenchmarkHarness$Code.$lgo$fiber(Int64 y#0, Int64 x1#0, Int32 depth)\n   at main.BenchmarkHarness$Code.$lgo$fiber(Int64 y#0, Int64 x1#0, Int32 depth)\n   at main.BenchmarkHarness$Code.$lgo$fiber(Int64 y#0, Int64 x1#0, Int32 depth)\n   at main.BenchmarkHarness$Code.$lgo$fiber(Int64 y#0, Int64 x1#0, Int32 depth)\n   at main.BenchmarkHarness$Code.$lgo$fiber(Int64 y#0, Int64 x1#0, Int32 depth)\n   at main.BenchmarkHarness$Code.$lgo$fiber(Int64 y#0, Int64 x1#0, Int32 depth)\n   at main.BenchmarkHarness$Code.$lgo$fiber(Int64 y#0, Int64 x1#0, Int32 depth)\n   at main.BenchmarkHarness$Code.$lgo$fiber(Int64 y#0, Int64 x1#0, Int32 depth)\n   at main.BenchmarkHarness$Code.$lgo$fiber(Int64 y#0, Int64 x1#0, Int32 depth)\n   at main.BenchmarkHarness$Code.$lgo$fiber(Int64 y#0, Int64 x1#0, Int32 depth)\n   at main.BenchmarkHarness$Code.$lgo$fiber(Int64 y#0, Int64 x1#0, Int32 depth)\n   at main.BenchmarkHarness$Code.$lgo$fiber(Int64 y#0, Int64 x1#0, Int32 depth)\n   at main.BenchmarkHarness$Code.$lgo$fiber(Int64 y#0, Int64 x1#0, Int32 depth)\n   at main.BenchmarkHarness$Code.$lgo$fiber(Int64 y#0, Int64 x1#0, Int32 depth)\n   at main.BenchmarkHarness$Code.$lgo$fiber(Int64 y#0, Int64 x1#0, Int32 depth)\n   at main.BenchmarkHarness$Code.$lgo$fiber(Int64 y#0, Int64 x1#0, Int32 depth)\n   at main.BenchmarkHarness$Code.$lgo$fiber(Int64 y#0, Int64 x1#0, Int32 depth)\n   at main.BenchmarkHarness$Code.$lgo$fiber(Int64 y#0, Int64 x1#0, Int32 depth)\n   at main.BenchmarkHarness$Code.$lgo$fiber(Int64 y#0, Int64 x1#0, Int32 depth)\n   at main.BenchmarkHarness$Code.$lgo$fiber(Int64 y#0, Int64 x1#0, Int32 depth)\n   at main.BenchmarkHarness$Code.$lgo$fiber(Int64 y#0, Int64 x1#0, Int32 depth)\n   at main.BenchmarkHarness$Code.$lgo$fiber(Int64 y#"
+            },
+            "wasmgc_wasmtime47": {
+              "status": "unsupported-canonical-gap",
+              "reason": "CANONICAL_COMPILE_UNSUPPORTED stage=emit-target reason=refuse-wasmgc: unknown function: MstgIdent {miUnit = Just \"ghc-internal\", miModule = Just \"GHC.Internal.TopHandler\", miNamespace = \"v\", miName = \"runMainIO1\", miParent = Nothing, miOrdinal = Nothing}"
+            }
+          },
+          "clr_net10_why_not": {
+            "status": "target-execute-failed",
+            "reason": "target execution failed: Unhandled exception. GhcClr.Rts.BounceException: Exception of type 'GhcClr.Rts.BounceException' was thrown.\n   at main.BenchmarkHarness$Code.$lgo$fiber(Int64 y#0, Int64 x1#0, Int32 depth)\n   at main.BenchmarkHarness$Code.$lgo$fiber(Int64 y#0, Int64 x1#0, Int32 depth)\n   at main.BenchmarkHarness$Code.$lgo$fiber(Int64 y#0, Int64 x1#0, Int32 depth)\n   at main.BenchmarkHarness$Code.$lgo$fiber(Int64 y#0, Int64 x1#0, Int32 depth)\n   at main.BenchmarkHarness$Code.$lgo$fiber(Int64 y#0, Int64 x1#0, Int32 depth)\n   at main.BenchmarkHarness$Code.$lgo$fiber(Int64 y#0, Int64 x1#0, Int32 depth)\n   at main.BenchmarkHarness$Code.$lgo$fiber(Int64 y#0, Int64 x1#0, Int32 depth)\n   at main.BenchmarkHarness$Code.$lgo$fiber(Int64 y#0, Int64 x1#0, Int32 depth)\n   at main.BenchmarkHarness$Code.$lgo$fiber(Int64 y#0, Int64 x1#0, Int32 depth)\n   at main.BenchmarkHarness$Code.$lgo$fiber(Int64 y#0, Int64 x1#0, Int32 depth)\n   at main.BenchmarkHarness$Code.$lgo$fiber(Int64 y#0, Int64 x1#0, Int32 depth)\n   at main.BenchmarkHarness$Code.$lgo$fiber(Int64 y#0, Int64 x1#0, Int32 depth)\n   at main.BenchmarkHarness$Code.$lgo$fiber(Int64 y#0, Int64 x1#0, Int32 depth)\n   at main.BenchmarkHarness$Code.$lgo$fiber(Int64 y#0, Int64 x1#0, Int32 depth)\n   at main.BenchmarkHarness$Code.$lgo$fiber(Int64 y#0, Int64 x1#0, Int32 depth)\n   at main.BenchmarkHarness$Code.$lgo$fiber(Int64 y#0, Int64 x1#0, Int32 depth)\n   at main.BenchmarkHarness$Code.$lgo$fiber(Int64 y#0, Int64 x1#0, Int32 depth)\n   at main.BenchmarkHarness$Code.$lgo$fiber(Int64 y#0, Int64 x1#0, Int32 depth)\n   at main.BenchmarkHarness$Code.$lgo$fiber(Int64 y#0, Int64 x1#0, Int32 depth)\n   at main.BenchmarkHarness$Code.$lgo$fiber(Int64 y#0, Int64 x1#0, Int32 depth)\n   at main.BenchmarkHarness$Code.$lgo$fiber(Int64 y#0, Int64 x1#0, Int32 depth)\n   at main.BenchmarkHarness$Code.$lgo$fiber(Int64 y#0, Int64 x1#0, Int32 depth)\n   at main.BenchmarkHarness$Code.$lgo$fiber(Int64 y#0, Int64 x1#0, Int32 depth)\n   at main.BenchmarkHarness$Code.$lgo$fiber(Int64 y#"
+          },
+          "llvm_phaseb_warm_ratio": 0.7829150154117129,
+          "llvm_phaseb_warm_ms": 0.5926666666666667,
+          "llvm_phaseb_warm_native_ms": 0.757,
+          "wasmgc_wasmtime47_warm_ratio": null,
+          "wasmgc_wasmtime47_warm_ms": null,
+          "wasmgc_wasmtime47_warm_native_ms": null,
+          "wasmgc_wasmtime47_why_not": {
+            "status": "unsupported-canonical-gap",
+            "reason": "CANONICAL_COMPILE_UNSUPPORTED stage=emit-target reason=refuse-wasmgc: unknown function: MstgIdent {miUnit = Just \"ghc-internal\", miModule = Just \"GHC.Internal.TopHandler\", miNamespace = \"v\", miName = \"runMainIO1\", miParent = Nothing, miOrdinal = Nothing}"
+          }
         },
         "higher-order-pap:opaque-pap": {
           "native_warm_ms": 0.32890555555555556,
@@ -110611,7 +111236,34 @@
           "sp_single_fiber_unbounded": null,
           "graalvm_warm_ratio": 3.4117503787585766,
           "graalvm_warm_ms": 1.2368257222222223,
-          "graalvm_warm_native_ms": 0.3298611111111111
+          "graalvm_warm_native_ms": 0.3298611111111111,
+          "clr_net10_warm_ratio": null,
+          "clr_net10_warm_ms": null,
+          "clr_net10_warm_native_ms": null,
+          "backend_failures": {
+            "clr_net10": {
+              "status": "target-execute-failed",
+              "reason": "target execution failed: Unhandled exception. GhcClr.Rts.BounceException: Exception of type 'GhcClr.Rts.BounceException' was thrown.\n   at main.BenchmarkHarness$Code.$lgo$fiber(Int64 y#0, Int64 x1#0, Int32 depth)\n   at main.BenchmarkHarness$Code.$lgo$fiber(Int64 y#0, Int64 x1#0, Int32 depth)\n   at main.BenchmarkHarness$Code.$lgo$fiber(Int64 y#0, Int64 x1#0, Int32 depth)\n   at main.BenchmarkHarness$Code.$lgo$fiber(Int64 y#0, Int64 x1#0, Int32 depth)\n   at main.BenchmarkHarness$Code.$lgo$fiber(Int64 y#0, Int64 x1#0, Int32 depth)\n   at main.BenchmarkHarness$Code.$lgo$fiber(Int64 y#0, Int64 x1#0, Int32 depth)\n   at main.BenchmarkHarness$Code.$lgo$fiber(Int64 y#0, Int64 x1#0, Int32 depth)\n   at main.BenchmarkHarness$Code.$lgo$fiber(Int64 y#0, Int64 x1#0, Int32 depth)\n   at main.BenchmarkHarness$Code.$lgo$fiber(Int64 y#0, Int64 x1#0, Int32 depth)\n   at main.BenchmarkHarness$Code.$lgo$fiber(Int64 y#0, Int64 x1#0, Int32 depth)\n   at main.BenchmarkHarness$Code.$lgo$fiber(Int64 y#0, Int64 x1#0, Int32 depth)\n   at main.BenchmarkHarness$Code.$lgo$fiber(Int64 y#0, Int64 x1#0, Int32 depth)\n   at main.BenchmarkHarness$Code.$lgo$fiber(Int64 y#0, Int64 x1#0, Int32 depth)\n   at main.BenchmarkHarness$Code.$lgo$fiber(Int64 y#0, Int64 x1#0, Int32 depth)\n   at main.BenchmarkHarness$Code.$lgo$fiber(Int64 y#0, Int64 x1#0, Int32 depth)\n   at main.BenchmarkHarness$Code.$lgo$fiber(Int64 y#0, Int64 x1#0, Int32 depth)\n   at main.BenchmarkHarness$Code.$lgo$fiber(Int64 y#0, Int64 x1#0, Int32 depth)\n   at main.BenchmarkHarness$Code.$lgo$fiber(Int64 y#0, Int64 x1#0, Int32 depth)\n   at main.BenchmarkHarness$Code.$lgo$fiber(Int64 y#0, Int64 x1#0, Int32 depth)\n   at main.BenchmarkHarness$Code.$lgo$fiber(Int64 y#0, Int64 x1#0, Int32 depth)\n   at main.BenchmarkHarness$Code.$lgo$fiber(Int64 y#0, Int64 x1#0, Int32 depth)\n   at main.BenchmarkHarness$Code.$lgo$fiber(Int64 y#0, Int64 x1#0, Int32 depth)\n   at main.BenchmarkHarness$Code.$lgo$fiber(Int64 y#0, Int64 x1#0, Int32 depth)\n   at main.BenchmarkHarness$Code.$lgo$fiber(Int64 y#"
+            },
+            "wasmgc_wasmtime47": {
+              "status": "unsupported-canonical-gap",
+              "reason": "CANONICAL_COMPILE_UNSUPPORTED stage=emit-target reason=refuse-wasmgc: unknown function: MstgIdent {miUnit = Just \"ghc-internal\", miModule = Just \"GHC.Internal.TopHandler\", miNamespace = \"v\", miName = \"runMainIO1\", miParent = Nothing, miOrdinal = Nothing}"
+            }
+          },
+          "clr_net10_why_not": {
+            "status": "target-execute-failed",
+            "reason": "target execution failed: Unhandled exception. GhcClr.Rts.BounceException: Exception of type 'GhcClr.Rts.BounceException' was thrown.\n   at main.BenchmarkHarness$Code.$lgo$fiber(Int64 y#0, Int64 x1#0, Int32 depth)\n   at main.BenchmarkHarness$Code.$lgo$fiber(Int64 y#0, Int64 x1#0, Int32 depth)\n   at main.BenchmarkHarness$Code.$lgo$fiber(Int64 y#0, Int64 x1#0, Int32 depth)\n   at main.BenchmarkHarness$Code.$lgo$fiber(Int64 y#0, Int64 x1#0, Int32 depth)\n   at main.BenchmarkHarness$Code.$lgo$fiber(Int64 y#0, Int64 x1#0, Int32 depth)\n   at main.BenchmarkHarness$Code.$lgo$fiber(Int64 y#0, Int64 x1#0, Int32 depth)\n   at main.BenchmarkHarness$Code.$lgo$fiber(Int64 y#0, Int64 x1#0, Int32 depth)\n   at main.BenchmarkHarness$Code.$lgo$fiber(Int64 y#0, Int64 x1#0, Int32 depth)\n   at main.BenchmarkHarness$Code.$lgo$fiber(Int64 y#0, Int64 x1#0, Int32 depth)\n   at main.BenchmarkHarness$Code.$lgo$fiber(Int64 y#0, Int64 x1#0, Int32 depth)\n   at main.BenchmarkHarness$Code.$lgo$fiber(Int64 y#0, Int64 x1#0, Int32 depth)\n   at main.BenchmarkHarness$Code.$lgo$fiber(Int64 y#0, Int64 x1#0, Int32 depth)\n   at main.BenchmarkHarness$Code.$lgo$fiber(Int64 y#0, Int64 x1#0, Int32 depth)\n   at main.BenchmarkHarness$Code.$lgo$fiber(Int64 y#0, Int64 x1#0, Int32 depth)\n   at main.BenchmarkHarness$Code.$lgo$fiber(Int64 y#0, Int64 x1#0, Int32 depth)\n   at main.BenchmarkHarness$Code.$lgo$fiber(Int64 y#0, Int64 x1#0, Int32 depth)\n   at main.BenchmarkHarness$Code.$lgo$fiber(Int64 y#0, Int64 x1#0, Int32 depth)\n   at main.BenchmarkHarness$Code.$lgo$fiber(Int64 y#0, Int64 x1#0, Int32 depth)\n   at main.BenchmarkHarness$Code.$lgo$fiber(Int64 y#0, Int64 x1#0, Int32 depth)\n   at main.BenchmarkHarness$Code.$lgo$fiber(Int64 y#0, Int64 x1#0, Int32 depth)\n   at main.BenchmarkHarness$Code.$lgo$fiber(Int64 y#0, Int64 x1#0, Int32 depth)\n   at main.BenchmarkHarness$Code.$lgo$fiber(Int64 y#0, Int64 x1#0, Int32 depth)\n   at main.BenchmarkHarness$Code.$lgo$fiber(Int64 y#0, Int64 x1#0, Int32 depth)\n   at main.BenchmarkHarness$Code.$lgo$fiber(Int64 y#"
+          },
+          "llvm_phaseb_warm_ratio": 0.26676887696435414,
+          "llvm_phaseb_warm_ms": 0.696,
+          "llvm_phaseb_warm_native_ms": 2.609,
+          "wasmgc_wasmtime47_warm_ratio": null,
+          "wasmgc_wasmtime47_warm_ms": null,
+          "wasmgc_wasmtime47_warm_native_ms": null,
+          "wasmgc_wasmtime47_why_not": {
+            "status": "unsupported-canonical-gap",
+            "reason": "CANONICAL_COMPILE_UNSUPPORTED stage=emit-target reason=refuse-wasmgc: unknown function: MstgIdent {miUnit = Just \"ghc-internal\", miModule = Just \"GHC.Internal.TopHandler\", miNamespace = \"v\", miName = \"runMainIO1\", miParent = Nothing, miOrdinal = Nothing}"
+          }
         },
         "integer-divmod:default": {
           "native_warm_ms": 1.3544777777777777,
@@ -110639,7 +111291,34 @@
           "graalvm_warm_native_ms": 1.36105,
           "graalvm_cold_ratio": 16.71788752315086,
           "graalvm_cold_ms": 877.7308445967091,
-          "graalvm_cold_native_ms": 52.50249730303739
+          "graalvm_cold_native_ms": 52.50249730303739,
+          "clr_net10_warm_ratio": null,
+          "clr_net10_warm_ms": null,
+          "clr_net10_warm_native_ms": null,
+          "backend_failures": {
+            "clr_net10": {
+              "status": "unsupported-canonical-gap",
+              "reason": "CANONICAL_COMPILE_UNSUPPORTED stage=emit-target reason=CilDllWriter: unknown method ext_ghc-internal.GHC.Internal.Bignum.Integer.integerQuotRem_x35_"
+            },
+            "wasmgc_wasmtime47": {
+              "status": "unsupported-canonical-gap",
+              "reason": "CANONICAL_COMPILE_UNSUPPORTED stage=emit-target reason=refuse-wasmgc: externref fields unsupported in constructor layouts: MstgIdent {miUnit = Just \"ghc-internal\", miModule = Just \"GHC.Internal.Bignum.Integer\", miNamespace = \"d\", miName = \"IN\", miParent = Nothing, miOrdinal = Nothing}"
+            }
+          },
+          "clr_net10_why_not": {
+            "status": "unsupported-canonical-gap",
+            "reason": "CANONICAL_COMPILE_UNSUPPORTED stage=emit-target reason=CilDllWriter: unknown method ext_ghc-internal.GHC.Internal.Bignum.Integer.integerQuotRem_x35_"
+          },
+          "llvm_phaseb_warm_ratio": 3.965733062118605,
+          "llvm_phaseb_warm_ms": 16.89666666666667,
+          "llvm_phaseb_warm_native_ms": 4.260666666666666,
+          "wasmgc_wasmtime47_warm_ratio": null,
+          "wasmgc_wasmtime47_warm_ms": null,
+          "wasmgc_wasmtime47_warm_native_ms": null,
+          "wasmgc_wasmtime47_why_not": {
+            "status": "unsupported-canonical-gap",
+            "reason": "CANONICAL_COMPILE_UNSUPPORTED stage=emit-target reason=refuse-wasmgc: externref fields unsupported in constructor layouts: MstgIdent {miUnit = Just \"ghc-internal\", miModule = Just \"GHC.Internal.Bignum.Integer\", miNamespace = \"d\", miName = \"IN\", miParent = Nothing, miOrdinal = Nothing}"
+          }
         },
         "json-parse-render:default": {
           "native_warm_ms": 329.3153388888889,
@@ -110667,7 +111346,42 @@
           "graalvm_warm_native_ms": 334.76889444444447,
           "graalvm_cold_ratio": 2.3656104372705142,
           "graalvm_cold_ms": 16911.34926973039,
-          "graalvm_cold_native_ms": 7148.831017689895
+          "graalvm_cold_native_ms": 7148.831017689895,
+          "clr_net10_warm_ratio": null,
+          "clr_net10_warm_ms": null,
+          "clr_net10_warm_native_ms": null,
+          "backend_failures": {
+            "clr_net10": {
+              "status": "unsupported-canonical-gap",
+              "reason": "CANONICAL_COMPILE_UNSUPPORTED stage=emit-target reason=unsupported higher-order global: ghc-internal.GHC.Internal.Classes.$fEqList_$s$fEqList1"
+            },
+            "llvm_phaseb": {
+              "status": "unsupported-canonical-gap",
+              "reason": "CANONICAL_COMPILE_UNSUPPORTED stage=emit-target reason=MstgToLlvmBitcode: unsupported primop: dataToTagSmall#"
+            },
+            "wasmgc_wasmtime47": {
+              "status": "unsupported-canonical-gap",
+              "reason": "CANONICAL_COMPILE_UNSUPPORTED stage=emit-target reason=refuse-wasmgc: unknown function: MstgIdent {miUnit = Just \"ghc-internal\", miModule = Just \"GHC.Internal.TopHandler\", miNamespace = \"v\", miName = \"runMainIO1\", miParent = Nothing, miOrdinal = Nothing}"
+            }
+          },
+          "clr_net10_why_not": {
+            "status": "unsupported-canonical-gap",
+            "reason": "CANONICAL_COMPILE_UNSUPPORTED stage=emit-target reason=unsupported higher-order global: ghc-internal.GHC.Internal.Classes.$fEqList_$s$fEqList1"
+          },
+          "llvm_phaseb_warm_ratio": null,
+          "llvm_phaseb_warm_ms": null,
+          "llvm_phaseb_warm_native_ms": null,
+          "llvm_phaseb_why_not": {
+            "status": "unsupported-canonical-gap",
+            "reason": "CANONICAL_COMPILE_UNSUPPORTED stage=emit-target reason=MstgToLlvmBitcode: unsupported primop: dataToTagSmall#"
+          },
+          "wasmgc_wasmtime47_warm_ratio": null,
+          "wasmgc_wasmtime47_warm_ms": null,
+          "wasmgc_wasmtime47_warm_native_ms": null,
+          "wasmgc_wasmtime47_why_not": {
+            "status": "unsupported-canonical-gap",
+            "reason": "CANONICAL_COMPILE_UNSUPPORTED stage=emit-target reason=refuse-wasmgc: unknown function: MstgIdent {miUnit = Just \"ghc-internal\", miModule = Just \"GHC.Internal.TopHandler\", miNamespace = \"v\", miName = \"runMainIO1\", miParent = Nothing, miOrdinal = Nothing}"
+          }
         },
         "mvar-pingpong:default": {
           "native_warm_ms": 0.7779611111111111,
@@ -110692,7 +111406,42 @@
           "sp_single_fiber_unbounded": null,
           "graalvm_warm_ratio": 10.740140762621705,
           "graalvm_warm_ms": 8.060870366666666,
-          "graalvm_warm_native_ms": 0.7660055555555555
+          "graalvm_warm_native_ms": 0.7660055555555555,
+          "clr_net10_warm_ratio": null,
+          "clr_net10_warm_ms": null,
+          "clr_net10_warm_native_ms": null,
+          "backend_failures": {
+            "clr_net10": {
+              "status": "target-execute-failed",
+              "reason": "target execution failed: Unhandled exception. System.NullReferenceException: Object reference not set to an instance of an object.\n   at GhcClr.Rts.GhcMVar.Put(GhcMVar mv, Object value)\n   at main.BenchmarkHarness$Code.main.Main.main2$l0(Object rounds#0, Object seed#0, Object void#1)\n   at main.BenchmarkHarness$Code.main.BenchmarkHarness.runBenchmark1$l2$w(Object $j1#0, Object bx#0, Object bx1#0, Object bx2#0, Object ds#0, Object ds4#0, Object ipv8#0, Object name#0, Object ds6#1, Object void#3, Int32 depth)\n   at main.BenchmarkHarness$Code.runBenchmark1$fiber(Object name#0, Object prepare#0, Object void#0, Int32 depth)\n   at main.BenchmarkHarness$Code.main12(Object void#0)\n   at main.BenchmarkHarness$Code.main(Object void#0)\n   at main.BenchmarkHarness$Code.Main(String[] args)\n"
+            },
+            "llvm_phaseb": {
+              "status": "unsupported-canonical-gap",
+              "reason": "CANONICAL_COMPILE_UNSUPPORTED stage=emit-target reason=MstgToLlvmBitcode: unknown identifier: AstIdent {identEntity = BindingEntity, identUnit = Just \"ghc-internal\", identModule = Just \"GHC.Internal.Conc.Sync\", identNamespace = \"v\", identName = \"forkIO2\", identParent = Nothing, identOrdinal = Nothing}"
+            },
+            "wasmgc_wasmtime47": {
+              "status": "unsupported-canonical-gap",
+              "reason": "CANONICAL_COMPILE_UNSUPPORTED stage=emit-target reason=refuse-wasmgc: unknown function: MstgIdent {miUnit = Just \"ghc-internal\", miModule = Just \"GHC.Internal.TopHandler\", miNamespace = \"v\", miName = \"runMainIO1\", miParent = Nothing, miOrdinal = Nothing}"
+            }
+          },
+          "clr_net10_why_not": {
+            "status": "target-execute-failed",
+            "reason": "target execution failed: Unhandled exception. System.NullReferenceException: Object reference not set to an instance of an object.\n   at GhcClr.Rts.GhcMVar.Put(GhcMVar mv, Object value)\n   at main.BenchmarkHarness$Code.main.Main.main2$l0(Object rounds#0, Object seed#0, Object void#1)\n   at main.BenchmarkHarness$Code.main.BenchmarkHarness.runBenchmark1$l2$w(Object $j1#0, Object bx#0, Object bx1#0, Object bx2#0, Object ds#0, Object ds4#0, Object ipv8#0, Object name#0, Object ds6#1, Object void#3, Int32 depth)\n   at main.BenchmarkHarness$Code.runBenchmark1$fiber(Object name#0, Object prepare#0, Object void#0, Int32 depth)\n   at main.BenchmarkHarness$Code.main12(Object void#0)\n   at main.BenchmarkHarness$Code.main(Object void#0)\n   at main.BenchmarkHarness$Code.Main(String[] args)\n"
+          },
+          "llvm_phaseb_warm_ratio": null,
+          "llvm_phaseb_warm_ms": null,
+          "llvm_phaseb_warm_native_ms": null,
+          "llvm_phaseb_why_not": {
+            "status": "unsupported-canonical-gap",
+            "reason": "CANONICAL_COMPILE_UNSUPPORTED stage=emit-target reason=MstgToLlvmBitcode: unknown identifier: AstIdent {identEntity = BindingEntity, identUnit = Just \"ghc-internal\", identModule = Just \"GHC.Internal.Conc.Sync\", identNamespace = \"v\", identName = \"forkIO2\", identParent = Nothing, identOrdinal = Nothing}"
+          },
+          "wasmgc_wasmtime47_warm_ratio": null,
+          "wasmgc_wasmtime47_warm_ms": null,
+          "wasmgc_wasmtime47_warm_native_ms": null,
+          "wasmgc_wasmtime47_why_not": {
+            "status": "unsupported-canonical-gap",
+            "reason": "CANONICAL_COMPILE_UNSUPPORTED stage=emit-target reason=refuse-wasmgc: unknown function: MstgIdent {miUnit = Just \"ghc-internal\", miModule = Just \"GHC.Internal.TopHandler\", miNamespace = \"v\", miName = \"runMainIO1\", miParent = Nothing, miOrdinal = Nothing}"
+          }
         },
         "nqueens:default": {
           "native_warm_ms": 7.68025,
@@ -110720,7 +111469,34 @@
           "graalvm_warm_native_ms": 7.683866666666667,
           "graalvm_cold_ratio": 6.0550423491626155,
           "graalvm_cold_ms": 1043.7105633226395,
-          "graalvm_cold_native_ms": 172.3704811853181
+          "graalvm_cold_native_ms": 172.3704811853181,
+          "clr_net10_warm_ratio": null,
+          "clr_net10_warm_ms": null,
+          "clr_net10_warm_native_ms": null,
+          "backend_failures": {
+            "clr_net10": {
+              "status": "target-execute-failed",
+              "reason": "target execution failed: "
+            },
+            "wasmgc_wasmtime47": {
+              "status": "unsupported-canonical-gap",
+              "reason": "CANONICAL_COMPILE_UNSUPPORTED stage=emit-target reason=refuse-wasmgc: unknown function: MstgIdent {miUnit = Just \"ghc-internal\", miModule = Just \"GHC.Internal.TopHandler\", miNamespace = \"v\", miName = \"runMainIO1\", miParent = Nothing, miOrdinal = Nothing}"
+            }
+          },
+          "clr_net10_why_not": {
+            "status": "target-execute-failed",
+            "reason": "target execution failed: "
+          },
+          "llvm_phaseb_warm_ratio": 1.7879507580255711,
+          "llvm_phaseb_warm_ms": 15.056333333333333,
+          "llvm_phaseb_warm_native_ms": 8.421,
+          "wasmgc_wasmtime47_warm_ratio": null,
+          "wasmgc_wasmtime47_warm_ms": null,
+          "wasmgc_wasmtime47_warm_native_ms": null,
+          "wasmgc_wasmtime47_why_not": {
+            "status": "unsupported-canonical-gap",
+            "reason": "CANONICAL_COMPILE_UNSUPPORTED stage=emit-target reason=refuse-wasmgc: unknown function: MstgIdent {miUnit = Just \"ghc-internal\", miModule = Just \"GHC.Internal.TopHandler\", miNamespace = \"v\", miName = \"runMainIO1\", miParent = Nothing, miOrdinal = Nothing}"
+          }
         },
         "primes:default": {
           "native_warm_ms": 0.47323333333333334,
@@ -110745,7 +111521,16 @@
           "sp_single_fiber_unbounded": null,
           "graalvm_warm_ratio": 3.7733263601510396,
           "graalvm_warm_ms": 1.7132634388888888,
-          "graalvm_warm_native_ms": 0.46753888888888895
+          "graalvm_warm_native_ms": 0.46753888888888895,
+          "clr_net10_warm_ratio": 0.3445632411067193,
+          "clr_net10_warm_ms": 0.46493066666666666,
+          "clr_net10_warm_native_ms": 1.3493333333333335,
+          "llvm_phaseb_warm_ratio": 1.3850957535387178,
+          "llvm_phaseb_warm_ms": 2.218,
+          "llvm_phaseb_warm_native_ms": 1.6013333333333333,
+          "wasmgc_wasmtime47_warm_ratio": 0.5103183962264152,
+          "wasmgc_wasmtime47_warm_ms": 0.6491250000000001,
+          "wasmgc_wasmtime47_warm_native_ms": 1.272
         },
         "rb-tree-map:default": {
           "native_warm_ms": 3.2606166666666665,
@@ -110773,7 +111558,34 @@
           "graalvm_warm_native_ms": 3.2636333333333334,
           "graalvm_cold_ratio": 12.210636708592977,
           "graalvm_cold_ms": 1008.0279866776017,
-          "graalvm_cold_native_ms": 82.55326980354947
+          "graalvm_cold_native_ms": 82.55326980354947,
+          "clr_net10_warm_ratio": null,
+          "clr_net10_warm_ms": null,
+          "clr_net10_warm_native_ms": null,
+          "backend_failures": {
+            "clr_net10": {
+              "status": "target-execute-failed",
+              "reason": "target execution failed: Unhandled exception. GhcClr.Rts.BounceException: Exception of type 'GhcClr.Rts.BounceException' was thrown.\n   at main.BenchmarkHarness$Code.$lgo1__v_main_Main_u0$fiber(Int64 y#0, Int64 x1#0, Int32 depth)\n   at main.BenchmarkHarness$Code.$lgo1__v_main_Main_u0$fiber(Int64 y#0, Int64 x1#0, Int32 depth)\n   at main.BenchmarkHarness$Code.$lgo1__v_main_Main_u0$fiber(Int64 y#0, Int64 x1#0, Int32 depth)\n   at main.BenchmarkHarness$Code.$lgo1__v_main_Main_u0$fiber(Int64 y#0, Int64 x1#0, Int32 depth)\n   at main.BenchmarkHarness$Code.$lgo1__v_main_Main_u0$fiber(Int64 y#0, Int64 x1#0, Int32 depth)\n   at main.BenchmarkHarness$Code.$lgo1__v_main_Main_u0$fiber(Int64 y#0, Int64 x1#0, Int32 depth)\n   at main.BenchmarkHarness$Code.$lgo1__v_main_Main_u0$fiber(Int64 y#0, Int64 x1#0, Int32 depth)\n   at main.BenchmarkHarness$Code.$lgo1__v_main_Main_u0$fiber(Int64 y#0, Int64 x1#0, Int32 depth)\n   at main.BenchmarkHarness$Code.$lgo1__v_main_Main_u0$fiber(Int64 y#0, Int64 x1#0, Int32 depth)\n   at main.BenchmarkHarness$Code.$lgo1__v_main_Main_u0$fiber(Int64 y#0, Int64 x1#0, Int32 depth)\n   at main.BenchmarkHarness$Code.$lgo1__v_main_Main_u0$fiber(Int64 y#0, Int64 x1#0, Int32 depth)\n   at main.BenchmarkHarness$Code.$lgo1__v_main_Main_u0$fiber(Int64 y#0, Int64 x1#0, Int32 depth)\n   at main.BenchmarkHarness$Code.$lgo1__v_main_Main_u0$fiber(Int64 y#0, Int64 x1#0, Int32 depth)\n   at main.BenchmarkHarness$Code.$lgo1__v_main_Main_u0$fiber(Int64 y#0, Int64 x1#0, Int32 depth)\n   at main.BenchmarkHarness$Code.$lgo1__v_main_Main_u0$fiber(Int64 y#0, Int64 x1#0, Int32 depth)\n   at main.BenchmarkHarness$Code.$lgo1__v_main_Main_u0$fiber(Int64 y#0, Int64 x1#0, Int32 depth)\n   at main.BenchmarkHarness$Code.$lgo1__v_main_Main_u0$fiber(Int64 y#0, Int64 x1#0, Int32 depth)\n   at main.BenchmarkHarness$Code.$lgo1__v_main_Main_u0$fiber(Int64 y#0, Int64 x1#0, Int32 depth)\n   at main.BenchmarkHarness$Code.$lgo1__v_main_Main_u0$fiber(Int64 y#0, Int64 x1#0, Int32 depth)\n   at main.BenchmarkHarness$Code.$lgo1__v_main_Ma"
+            },
+            "wasmgc_wasmtime47": {
+              "status": "unsupported-canonical-gap",
+              "reason": "CANONICAL_COMPILE_UNSUPPORTED stage=emit-target reason=refuse-wasmgc: unknown function: MstgIdent {miUnit = Just \"ghc-internal\", miModule = Just \"GHC.Internal.TopHandler\", miNamespace = \"v\", miName = \"runMainIO1\", miParent = Nothing, miOrdinal = Nothing}"
+            }
+          },
+          "clr_net10_why_not": {
+            "status": "target-execute-failed",
+            "reason": "target execution failed: Unhandled exception. GhcClr.Rts.BounceException: Exception of type 'GhcClr.Rts.BounceException' was thrown.\n   at main.BenchmarkHarness$Code.$lgo1__v_main_Main_u0$fiber(Int64 y#0, Int64 x1#0, Int32 depth)\n   at main.BenchmarkHarness$Code.$lgo1__v_main_Main_u0$fiber(Int64 y#0, Int64 x1#0, Int32 depth)\n   at main.BenchmarkHarness$Code.$lgo1__v_main_Main_u0$fiber(Int64 y#0, Int64 x1#0, Int32 depth)\n   at main.BenchmarkHarness$Code.$lgo1__v_main_Main_u0$fiber(Int64 y#0, Int64 x1#0, Int32 depth)\n   at main.BenchmarkHarness$Code.$lgo1__v_main_Main_u0$fiber(Int64 y#0, Int64 x1#0, Int32 depth)\n   at main.BenchmarkHarness$Code.$lgo1__v_main_Main_u0$fiber(Int64 y#0, Int64 x1#0, Int32 depth)\n   at main.BenchmarkHarness$Code.$lgo1__v_main_Main_u0$fiber(Int64 y#0, Int64 x1#0, Int32 depth)\n   at main.BenchmarkHarness$Code.$lgo1__v_main_Main_u0$fiber(Int64 y#0, Int64 x1#0, Int32 depth)\n   at main.BenchmarkHarness$Code.$lgo1__v_main_Main_u0$fiber(Int64 y#0, Int64 x1#0, Int32 depth)\n   at main.BenchmarkHarness$Code.$lgo1__v_main_Main_u0$fiber(Int64 y#0, Int64 x1#0, Int32 depth)\n   at main.BenchmarkHarness$Code.$lgo1__v_main_Main_u0$fiber(Int64 y#0, Int64 x1#0, Int32 depth)\n   at main.BenchmarkHarness$Code.$lgo1__v_main_Main_u0$fiber(Int64 y#0, Int64 x1#0, Int32 depth)\n   at main.BenchmarkHarness$Code.$lgo1__v_main_Main_u0$fiber(Int64 y#0, Int64 x1#0, Int32 depth)\n   at main.BenchmarkHarness$Code.$lgo1__v_main_Main_u0$fiber(Int64 y#0, Int64 x1#0, Int32 depth)\n   at main.BenchmarkHarness$Code.$lgo1__v_main_Main_u0$fiber(Int64 y#0, Int64 x1#0, Int32 depth)\n   at main.BenchmarkHarness$Code.$lgo1__v_main_Main_u0$fiber(Int64 y#0, Int64 x1#0, Int32 depth)\n   at main.BenchmarkHarness$Code.$lgo1__v_main_Main_u0$fiber(Int64 y#0, Int64 x1#0, Int32 depth)\n   at main.BenchmarkHarness$Code.$lgo1__v_main_Main_u0$fiber(Int64 y#0, Int64 x1#0, Int32 depth)\n   at main.BenchmarkHarness$Code.$lgo1__v_main_Main_u0$fiber(Int64 y#0, Int64 x1#0, Int32 depth)\n   at main.BenchmarkHarness$Code.$lgo1__v_main_Ma"
+          },
+          "llvm_phaseb_warm_ratio": 2.557872440574253,
+          "llvm_phaseb_warm_ms": 18.114,
+          "llvm_phaseb_warm_native_ms": 7.081666666666667,
+          "wasmgc_wasmtime47_warm_ratio": null,
+          "wasmgc_wasmtime47_warm_ms": null,
+          "wasmgc_wasmtime47_warm_native_ms": null,
+          "wasmgc_wasmtime47_why_not": {
+            "status": "unsupported-canonical-gap",
+            "reason": "CANONICAL_COMPILE_UNSUPPORTED stage=emit-target reason=refuse-wasmgc: unknown function: MstgIdent {miUnit = Just \"ghc-internal\", miModule = Just \"GHC.Internal.TopHandler\", miNamespace = \"v\", miName = \"runMainIO1\", miParent = Nothing, miOrdinal = Nothing}"
+          }
         },
         "rfib:default": {
           "native_warm_ms": 0.13281111111111113,
@@ -110798,7 +111610,26 @@
           "sp_single_fiber_unbounded": null,
           "graalvm_warm_ratio": 3.1362261288662387,
           "graalvm_warm_ms": 0.38405714999999996,
-          "graalvm_warm_native_ms": 0.13006666666666666
+          "graalvm_warm_native_ms": 0.13006666666666666,
+          "clr_net10_warm_ratio": null,
+          "clr_net10_warm_ms": null,
+          "clr_net10_warm_native_ms": null,
+          "backend_failures": {
+            "clr_net10": {
+              "status": "target-execute-failed",
+              "reason": "target execution failed: Unhandled exception. GhcClr.Rts.BounceException: Exception of type 'GhcClr.Rts.BounceException' was thrown.\n   at main.BenchmarkHarness$Code.appendChars$fiber(Object ds#0, Object ys#0, Int32 depth)\n   at main.BenchmarkHarness$Code.appendChars$fiber(Object ds#0, Object ys#0, Int32 depth)\n   at main.BenchmarkHarness$Code.appendChars$fiber(Object ds#0, Object ys#0, Int32 depth)\n   at main.BenchmarkHarness$Code.appendChars$fiber(Object ds#0, Object ys#0, Int32 depth)\n   at main.BenchmarkHarness$Code.appendChars$fiber(Object ds#0, Object ys#0, Int32 depth)\n   at main.BenchmarkHarness$Code.appendChars$fiber(Object ds#0, Object ys#0, Int32 depth)\n   at main.BenchmarkHarness$Code.appendChars$fiber(Object ds#0, Object ys#0, Int32 depth)\n   at main.BenchmarkHarness$Code.appendChars$fiber(Object ds#0, Object ys#0, Int32 depth)\n   at main.BenchmarkHarness$Code.appendChars$fiber(Object ds#0, Object ys#0, Int32 depth)\n   at main.BenchmarkHarness$Code.appendChars$fiber(Object ds#0, Object ys#0, Int32 depth)\n   at main.BenchmarkHarness$Code.appendChars$fiber(Object ds#0, Object ys#0, Int32 depth)\n   at main.BenchmarkHarness$Code.appendChars$fiber(Object ds#0, Object ys#0, Int32 depth)\n   at main.BenchmarkHarness$Code.appendChars$fiber(Object ds#0, Object ys#0, Int32 depth)\n   at main.BenchmarkHarness$Code.appendChars$fiber(Object ds#0, Object ys#0, Int32 depth)\n   at main.BenchmarkHarness$Code.appendChars$fiber(Object ds#0, Object ys#0, Int32 depth)\n   at main.BenchmarkHarness$Code.appendChars$fiber(Object ds#0, Object ys#0, Int32 depth)\n   at main.BenchmarkHarness$Code.appendChars$fiber(Object ds#0, Object ys#0, Int32 depth)\n   at main.BenchmarkHarness$Code.appendChars$fiber(Object ds#0, Object ys#0, Int32 depth)\n   at main.BenchmarkHarness$Code.appendChars$fiber(Object ds#0, Object ys#0, Int32 depth)\n   at main.BenchmarkHarness$Code.appendChars$fiber(Object ds#0, Object ys#0, Int32 depth)\n   at main.BenchmarkHarness$Code.appendChars$fiber(Object ds#0, Object ys#0, Int32 depth)\n  "
+            }
+          },
+          "clr_net10_why_not": {
+            "status": "target-execute-failed",
+            "reason": "target execution failed: Unhandled exception. GhcClr.Rts.BounceException: Exception of type 'GhcClr.Rts.BounceException' was thrown.\n   at main.BenchmarkHarness$Code.appendChars$fiber(Object ds#0, Object ys#0, Int32 depth)\n   at main.BenchmarkHarness$Code.appendChars$fiber(Object ds#0, Object ys#0, Int32 depth)\n   at main.BenchmarkHarness$Code.appendChars$fiber(Object ds#0, Object ys#0, Int32 depth)\n   at main.BenchmarkHarness$Code.appendChars$fiber(Object ds#0, Object ys#0, Int32 depth)\n   at main.BenchmarkHarness$Code.appendChars$fiber(Object ds#0, Object ys#0, Int32 depth)\n   at main.BenchmarkHarness$Code.appendChars$fiber(Object ds#0, Object ys#0, Int32 depth)\n   at main.BenchmarkHarness$Code.appendChars$fiber(Object ds#0, Object ys#0, Int32 depth)\n   at main.BenchmarkHarness$Code.appendChars$fiber(Object ds#0, Object ys#0, Int32 depth)\n   at main.BenchmarkHarness$Code.appendChars$fiber(Object ds#0, Object ys#0, Int32 depth)\n   at main.BenchmarkHarness$Code.appendChars$fiber(Object ds#0, Object ys#0, Int32 depth)\n   at main.BenchmarkHarness$Code.appendChars$fiber(Object ds#0, Object ys#0, Int32 depth)\n   at main.BenchmarkHarness$Code.appendChars$fiber(Object ds#0, Object ys#0, Int32 depth)\n   at main.BenchmarkHarness$Code.appendChars$fiber(Object ds#0, Object ys#0, Int32 depth)\n   at main.BenchmarkHarness$Code.appendChars$fiber(Object ds#0, Object ys#0, Int32 depth)\n   at main.BenchmarkHarness$Code.appendChars$fiber(Object ds#0, Object ys#0, Int32 depth)\n   at main.BenchmarkHarness$Code.appendChars$fiber(Object ds#0, Object ys#0, Int32 depth)\n   at main.BenchmarkHarness$Code.appendChars$fiber(Object ds#0, Object ys#0, Int32 depth)\n   at main.BenchmarkHarness$Code.appendChars$fiber(Object ds#0, Object ys#0, Int32 depth)\n   at main.BenchmarkHarness$Code.appendChars$fiber(Object ds#0, Object ys#0, Int32 depth)\n   at main.BenchmarkHarness$Code.appendChars$fiber(Object ds#0, Object ys#0, Int32 depth)\n   at main.BenchmarkHarness$Code.appendChars$fiber(Object ds#0, Object ys#0, Int32 depth)\n  "
+          },
+          "llvm_phaseb_warm_ratio": 0.3961038961038961,
+          "llvm_phaseb_warm_ms": 0.061,
+          "llvm_phaseb_warm_native_ms": 0.154,
+          "wasmgc_wasmtime47_warm_ratio": 1.3341475054229934,
+          "wasmgc_wasmtime47_warm_ms": 0.205014,
+          "wasmgc_wasmtime47_warm_native_ms": 0.15366666666666667
         },
         "self-compile-hello:backend": {
           "native_warm_ms": null,
@@ -110823,7 +111654,42 @@
           "sp_single_fiber_unbounded": null,
           "graalvm_cold_ratio": 24.344176290068205,
           "graalvm_cold_ms": 552.7930135269653,
-          "graalvm_cold_native_ms": 22.707402663383146
+          "graalvm_cold_native_ms": 22.707402663383146,
+          "clr_net10_warm_ratio": null,
+          "clr_net10_warm_ms": null,
+          "clr_net10_warm_native_ms": null,
+          "backend_failures": {
+            "clr_net10": {
+              "status": "target-execute-failed",
+              "reason": "cannot read metrics sidecars: [Errno 2] No such file or directory: '/tmp/nix-shell.zQWrIL/canonical-multibackend-suite35-oa2xd88c/tier4/self-compile-hello/backend/clr/native-metrics.txt'"
+            },
+            "llvm_phaseb": {
+              "status": "target-execute-failed",
+              "reason": "cannot read metrics sidecars: [Errno 2] No such file or directory: '/tmp/nix-shell.zQWrIL/canonical-multibackend-suite35-oa2xd88c/tier4/self-compile-hello/backend/llvm-pb/native-metrics.txt'"
+            },
+            "wasmgc_wasmtime47": {
+              "status": "unsupported-canonical-gap",
+              "reason": "CANONICAL_COMPILE_UNSUPPORTED stage=emit-target reason=refuse-wasmgc: unknown function: MstgIdent {miUnit = Just \"ghc-internal\", miModule = Just \"GHC.Internal.TopHandler\", miNamespace = \"v\", miName = \"runMainIO1\", miParent = Nothing, miOrdinal = Nothing}"
+            }
+          },
+          "clr_net10_why_not": {
+            "status": "target-execute-failed",
+            "reason": "cannot read metrics sidecars: [Errno 2] No such file or directory: '/tmp/nix-shell.zQWrIL/canonical-multibackend-suite35-oa2xd88c/tier4/self-compile-hello/backend/clr/native-metrics.txt'"
+          },
+          "llvm_phaseb_warm_ratio": null,
+          "llvm_phaseb_warm_ms": null,
+          "llvm_phaseb_warm_native_ms": null,
+          "llvm_phaseb_why_not": {
+            "status": "target-execute-failed",
+            "reason": "cannot read metrics sidecars: [Errno 2] No such file or directory: '/tmp/nix-shell.zQWrIL/canonical-multibackend-suite35-oa2xd88c/tier4/self-compile-hello/backend/llvm-pb/native-metrics.txt'"
+          },
+          "wasmgc_wasmtime47_warm_ratio": null,
+          "wasmgc_wasmtime47_warm_ms": null,
+          "wasmgc_wasmtime47_warm_native_ms": null,
+          "wasmgc_wasmtime47_why_not": {
+            "status": "unsupported-canonical-gap",
+            "reason": "CANONICAL_COMPILE_UNSUPPORTED stage=emit-target reason=refuse-wasmgc: unknown function: MstgIdent {miUnit = Just \"ghc-internal\", miModule = Just \"GHC.Internal.TopHandler\", miNamespace = \"v\", miName = \"runMainIO1\", miParent = Nothing, miOrdinal = Nothing}"
+          }
         },
         "self-compile-hello:source_composite": {
           "native_warm_ms": null,
@@ -110848,7 +111714,42 @@
           "sp_single_fiber_unbounded": null,
           "graalvm_cold_ratio": 24.33732748897757,
           "graalvm_cold_ms": 552.7773180393239,
-          "graalvm_cold_native_ms": 22.713147870885848
+          "graalvm_cold_native_ms": 22.713147870885848,
+          "clr_net10_warm_ratio": null,
+          "clr_net10_warm_ms": null,
+          "clr_net10_warm_native_ms": null,
+          "backend_failures": {
+            "clr_net10": {
+              "status": "target-execute-failed",
+              "reason": "cannot read metrics sidecars: [Errno 2] No such file or directory: '/tmp/nix-shell.zQWrIL/canonical-multibackend-suite35-oa2xd88c/tier4/self-compile-hello/source_composite/clr/native-metrics.txt'"
+            },
+            "llvm_phaseb": {
+              "status": "target-execute-failed",
+              "reason": "cannot read metrics sidecars: [Errno 2] No such file or directory: '/tmp/nix-shell.zQWrIL/canonical-multibackend-suite35-oa2xd88c/tier4/self-compile-hello/source_composite/llvm-pb/native-metrics.txt'"
+            },
+            "wasmgc_wasmtime47": {
+              "status": "unsupported-canonical-gap",
+              "reason": "CANONICAL_COMPILE_UNSUPPORTED stage=emit-target reason=refuse-wasmgc: unknown function: MstgIdent {miUnit = Just \"ghc-internal\", miModule = Just \"GHC.Internal.TopHandler\", miNamespace = \"v\", miName = \"runMainIO1\", miParent = Nothing, miOrdinal = Nothing}"
+            }
+          },
+          "clr_net10_why_not": {
+            "status": "target-execute-failed",
+            "reason": "cannot read metrics sidecars: [Errno 2] No such file or directory: '/tmp/nix-shell.zQWrIL/canonical-multibackend-suite35-oa2xd88c/tier4/self-compile-hello/source_composite/clr/native-metrics.txt'"
+          },
+          "llvm_phaseb_warm_ratio": null,
+          "llvm_phaseb_warm_ms": null,
+          "llvm_phaseb_warm_native_ms": null,
+          "llvm_phaseb_why_not": {
+            "status": "target-execute-failed",
+            "reason": "cannot read metrics sidecars: [Errno 2] No such file or directory: '/tmp/nix-shell.zQWrIL/canonical-multibackend-suite35-oa2xd88c/tier4/self-compile-hello/source_composite/llvm-pb/native-metrics.txt'"
+          },
+          "wasmgc_wasmtime47_warm_ratio": null,
+          "wasmgc_wasmtime47_warm_ms": null,
+          "wasmgc_wasmtime47_warm_native_ms": null,
+          "wasmgc_wasmtime47_why_not": {
+            "status": "unsupported-canonical-gap",
+            "reason": "CANONICAL_COMPILE_UNSUPPORTED stage=emit-target reason=refuse-wasmgc: unknown function: MstgIdent {miUnit = Just \"ghc-internal\", miModule = Just \"GHC.Internal.TopHandler\", miNamespace = \"v\", miName = \"runMainIO1\", miParent = Nothing, miOrdinal = Nothing}"
+          }
         },
         "stm-contended-bank:default": {
           "native_warm_ms": 0.39043888888888895,
@@ -110873,7 +111774,42 @@
           "sp_single_fiber_unbounded": null,
           "graalvm_warm_ratio": 12.422593395430432,
           "graalvm_warm_ms": 4.44454628888889,
-          "graalvm_warm_native_ms": 0.3811
+          "graalvm_warm_native_ms": 0.3811,
+          "clr_net10_warm_ratio": null,
+          "clr_net10_warm_ms": null,
+          "clr_net10_warm_native_ms": null,
+          "backend_failures": {
+            "clr_net10": {
+              "status": "target-execute-failed",
+              "reason": "target execution failed: Unhandled exception. GhcClr.Rts.NativeStubException: Exception of type 'GhcClr.Rts.NativeStubException' was thrown.\n   at GhcClr.Rts.GhcTVar.StmTVarNew(Object val)\n   at main.BenchmarkHarness$Code.$lgo3$fiber(Object lvl34#0, Object ds#0, Object void#0, Int32 depth)\n   at main.BenchmarkHarness$Code.main.Main.main2$l0$w(Object lvl34#0, Object lvl35#0, Object lvl36#0, Object lvl37#0, Object transfers#0, Object workers#0, Object seed#0, Object void#1, Int32 depth)\n   at main.BenchmarkHarness$Code.main.Main.main2$l0(Object lvl34#0, Object lvl35#0, Object lvl36#0, Object lvl37#0, Object transfers#0, Object workers#0, Object seed#0, Object void#1)\n   at main.BenchmarkHarness$Code.main.BenchmarkHarness.runBenchmark1$l2$w(Object $j1#0, Object bx#0, Object bx1#0, Object bx2#0, Object ds#0, Object ds4#0, Object ipv8#0, Object name#0, Object ds6#1, Object void#3, Int32 depth)\n   at main.BenchmarkHarness$Code.runBenchmark1$fiber(Object name#0, Object prepare#0, Object void#0, Int32 depth)\n   at main.BenchmarkHarness$Code.main5(Object void#0)\n   at main.BenchmarkHarness$Code.main(Object void#0)\n   at main.BenchmarkHarness$Code.Main(String[] args)\n"
+            },
+            "llvm_phaseb": {
+              "status": "unsupported-canonical-gap",
+              "reason": "CANONICAL_COMPILE_UNSUPPORTED stage=emit-target reason=MstgToLlvmBitcode: unsupported primop: readTVarIO#"
+            },
+            "wasmgc_wasmtime47": {
+              "status": "unsupported-canonical-gap",
+              "reason": "CANONICAL_COMPILE_UNSUPPORTED stage=emit-target reason=refuse-wasmgc: externref fields unsupported in constructor layouts: MstgIdent {miUnit = Just \"ghc-internal\", miModule = Just \"GHC.Internal.Conc.Sync\", miNamespace = \"d\", miName = \"TVar\", miParent = Nothing, miOrdinal = Nothing}"
+            }
+          },
+          "clr_net10_why_not": {
+            "status": "target-execute-failed",
+            "reason": "target execution failed: Unhandled exception. GhcClr.Rts.NativeStubException: Exception of type 'GhcClr.Rts.NativeStubException' was thrown.\n   at GhcClr.Rts.GhcTVar.StmTVarNew(Object val)\n   at main.BenchmarkHarness$Code.$lgo3$fiber(Object lvl34#0, Object ds#0, Object void#0, Int32 depth)\n   at main.BenchmarkHarness$Code.main.Main.main2$l0$w(Object lvl34#0, Object lvl35#0, Object lvl36#0, Object lvl37#0, Object transfers#0, Object workers#0, Object seed#0, Object void#1, Int32 depth)\n   at main.BenchmarkHarness$Code.main.Main.main2$l0(Object lvl34#0, Object lvl35#0, Object lvl36#0, Object lvl37#0, Object transfers#0, Object workers#0, Object seed#0, Object void#1)\n   at main.BenchmarkHarness$Code.main.BenchmarkHarness.runBenchmark1$l2$w(Object $j1#0, Object bx#0, Object bx1#0, Object bx2#0, Object ds#0, Object ds4#0, Object ipv8#0, Object name#0, Object ds6#1, Object void#3, Int32 depth)\n   at main.BenchmarkHarness$Code.runBenchmark1$fiber(Object name#0, Object prepare#0, Object void#0, Int32 depth)\n   at main.BenchmarkHarness$Code.main5(Object void#0)\n   at main.BenchmarkHarness$Code.main(Object void#0)\n   at main.BenchmarkHarness$Code.Main(String[] args)\n"
+          },
+          "llvm_phaseb_warm_ratio": null,
+          "llvm_phaseb_warm_ms": null,
+          "llvm_phaseb_warm_native_ms": null,
+          "llvm_phaseb_why_not": {
+            "status": "unsupported-canonical-gap",
+            "reason": "CANONICAL_COMPILE_UNSUPPORTED stage=emit-target reason=MstgToLlvmBitcode: unsupported primop: readTVarIO#"
+          },
+          "wasmgc_wasmtime47_warm_ratio": null,
+          "wasmgc_wasmtime47_warm_ms": null,
+          "wasmgc_wasmtime47_warm_native_ms": null,
+          "wasmgc_wasmtime47_why_not": {
+            "status": "unsupported-canonical-gap",
+            "reason": "CANONICAL_COMPILE_UNSUPPORTED stage=emit-target reason=refuse-wasmgc: externref fields unsupported in constructor layouts: MstgIdent {miUnit = Just \"ghc-internal\", miModule = Just \"GHC.Internal.Conc.Sync\", miNamespace = \"d\", miName = \"TVar\", miParent = Nothing, miOrdinal = Nothing}"
+          }
         },
         "tail-sum:int64": {
           "native_warm_ms": 3.5551055555555555,
@@ -110901,7 +111837,26 @@
           "graalvm_warm_native_ms": 3.5499944444444447,
           "graalvm_cold_ratio": 7.891746020280857,
           "graalvm_cold_ms": 767.8846038544324,
-          "graalvm_cold_native_ms": 97.30224488738736
+          "graalvm_cold_native_ms": 97.30224488738736,
+          "clr_net10_warm_ratio": 0.22788298109010013,
+          "clr_net10_warm_ms": 0.3414446666666667,
+          "clr_net10_warm_native_ms": 1.4983333333333333,
+          "llvm_phaseb_warm_ratio": 0.28875793291024476,
+          "llvm_phaseb_warm_ms": 0.42466666666666664,
+          "llvm_phaseb_warm_native_ms": 1.4706666666666668,
+          "wasmgc_wasmtime47_warm_ratio": null,
+          "wasmgc_wasmtime47_warm_ms": null,
+          "wasmgc_wasmtime47_warm_native_ms": null,
+          "backend_failures": {
+            "wasmgc_wasmtime47": {
+              "status": "target-execute-failed",
+              "reason": "wasmtime execution failed (rc=1): "
+            }
+          },
+          "wasmgc_wasmtime47_why_not": {
+            "status": "target-execute-failed",
+            "reason": "wasmtime execution failed (rc=1): "
+          }
         },
         "tail-sum:integer-tail": {
           "native_warm_ms": 8.782661111111112,
@@ -110929,7 +111884,34 @@
           "graalvm_warm_native_ms": 8.785155555555557,
           "graalvm_cold_ratio": 3.780275378568497,
           "graalvm_cold_ms": 764.1908444011888,
-          "graalvm_cold_native_ms": 202.1521629703522
+          "graalvm_cold_native_ms": 202.1521629703522,
+          "clr_net10_warm_ratio": null,
+          "clr_net10_warm_ms": null,
+          "clr_net10_warm_native_ms": null,
+          "backend_failures": {
+            "clr_net10": {
+              "status": "target-execute-failed",
+              "reason": "target execution failed: Unhandled exception. System.MissingMethodException: Method not found: 'System.Numerics.BigInteger System.Numerics.BigInteger.op_BitwiseXor(System.Numerics.BigInteger, System.Numerics.BigInteger)'.\n   at GhcClr.Rts.GhcBigNat.BigNatXor(GhcBigNat a, GhcBigNat b)\n   at main.BenchmarkHarness$Code.main.Main.main2$l0$w(Object lvl#0, Object n#0, Object nn#0, Object seed#0, Object void#1, Int32 depth)\n   at main.BenchmarkHarness$Code.main.BenchmarkHarness.runBenchmark1$l2$w(Object $j1#0, Object bx#0, Object bx1#0, Object bx2#0, Object ds#0, Object ds4#0, Object ipv8#0, Object name#0, Object ds6#1, Object void#3, Int32 depth)\n   at main.BenchmarkHarness$Code.runBenchmark1$fiber(Object name#0, Object prepare#0, Object void#0, Int32 depth)\n   at main.BenchmarkHarness$Code.main17(Object void#0)\n   at main.BenchmarkHarness$Code.main(Object void#0)\n   at main.BenchmarkHarness$Code.Main(String[] args)\n"
+            },
+            "wasmgc_wasmtime47": {
+              "status": "target-execute-failed",
+              "reason": "wasmtime execution failed (rc=1): "
+            }
+          },
+          "clr_net10_why_not": {
+            "status": "target-execute-failed",
+            "reason": "target execution failed: Unhandled exception. System.MissingMethodException: Method not found: 'System.Numerics.BigInteger System.Numerics.BigInteger.op_BitwiseXor(System.Numerics.BigInteger, System.Numerics.BigInteger)'.\n   at GhcClr.Rts.GhcBigNat.BigNatXor(GhcBigNat a, GhcBigNat b)\n   at main.BenchmarkHarness$Code.main.Main.main2$l0$w(Object lvl#0, Object n#0, Object nn#0, Object seed#0, Object void#1, Int32 depth)\n   at main.BenchmarkHarness$Code.main.BenchmarkHarness.runBenchmark1$l2$w(Object $j1#0, Object bx#0, Object bx1#0, Object bx2#0, Object ds#0, Object ds4#0, Object ipv8#0, Object name#0, Object ds6#1, Object void#3, Int32 depth)\n   at main.BenchmarkHarness$Code.runBenchmark1$fiber(Object name#0, Object prepare#0, Object void#0, Int32 depth)\n   at main.BenchmarkHarness$Code.main17(Object void#0)\n   at main.BenchmarkHarness$Code.main(Object void#0)\n   at main.BenchmarkHarness$Code.Main(String[] args)\n"
+          },
+          "llvm_phaseb_warm_ratio": 7.753942043815991,
+          "llvm_phaseb_warm_ms": 111.13466666666666,
+          "llvm_phaseb_warm_native_ms": 14.332666666666666,
+          "wasmgc_wasmtime47_warm_ratio": null,
+          "wasmgc_wasmtime47_warm_ms": null,
+          "wasmgc_wasmtime47_warm_native_ms": null,
+          "wasmgc_wasmtime47_why_not": {
+            "status": "target-execute-failed",
+            "reason": "wasmtime execution failed (rc=1): "
+          }
         },
         "tak:default": {
           "native_warm_ms": 0.1126111111111111,
@@ -110957,7 +111939,16 @@
           "graalvm_warm_native_ms": 0.10416111111111111,
           "graalvm_cold_ratio": 25.94019291150663,
           "graalvm_cold_ms": 588.5179828497061,
-          "graalvm_cold_native_ms": 22.687494455318785
+          "graalvm_cold_native_ms": 22.687494455318785,
+          "clr_net10_warm_ratio": 1.6902000000000001,
+          "clr_net10_warm_ms": 0.40001400000000004,
+          "clr_net10_warm_native_ms": 0.23666666666666666,
+          "llvm_phaseb_warm_ratio": 1.1676300578034682,
+          "llvm_phaseb_warm_ms": 0.33666666666666667,
+          "llvm_phaseb_warm_native_ms": 0.28833333333333333,
+          "wasmgc_wasmtime47_warm_ratio": 0.5595295186194369,
+          "wasmgc_wasmtime47_warm_ms": 0.20534733333333333,
+          "wasmgc_wasmtime47_warm_native_ms": 0.367
         },
         "thread-enumerate:default": {
           "native_warm_ms": 17.67157777777778,
@@ -110982,7 +111973,42 @@
           "sp_single_fiber_unbounded": null,
           "graalvm_warm_ratio": 0.8972634179363949,
           "graalvm_warm_ms": 15.840499805555554,
-          "graalvm_warm_native_ms": 17.627411111111112
+          "graalvm_warm_native_ms": 17.627411111111112,
+          "clr_net10_warm_ratio": null,
+          "clr_net10_warm_ms": null,
+          "clr_net10_warm_native_ms": null,
+          "backend_failures": {
+            "clr_net10": {
+              "status": "unsupported-canonical-gap",
+              "reason": "CANONICAL_COMPILE_UNSUPPORTED stage=emit-target reason=unknown primop: listThreads# (0 args: []) [in multi case ds9 alts=[\"data:MkSolo#\"]] [in prim case wild3 alts=[\"lit\",\"default\"]]"
+            },
+            "llvm_phaseb": {
+              "status": "unsupported-canonical-gap",
+              "reason": "CANONICAL_COMPILE_UNSUPPORTED stage=emit-target reason=MstgToLlvmBitcode: unsupported primop: yield#"
+            },
+            "wasmgc_wasmtime47": {
+              "status": "unsupported-canonical-gap",
+              "reason": "CANONICAL_COMPILE_UNSUPPORTED stage=emit-target reason=refuse-wasmgc: externref fields unsupported in constructor layouts: MstgIdent {miUnit = Just \"ghc-internal\", miModule = Just \"GHC.Internal.Conc.Sync\", miNamespace = \"d\", miName = \"ThreadId\", miParent = Nothing, miOrdinal = Nothing}"
+            }
+          },
+          "clr_net10_why_not": {
+            "status": "unsupported-canonical-gap",
+            "reason": "CANONICAL_COMPILE_UNSUPPORTED stage=emit-target reason=unknown primop: listThreads# (0 args: []) [in multi case ds9 alts=[\"data:MkSolo#\"]] [in prim case wild3 alts=[\"lit\",\"default\"]]"
+          },
+          "llvm_phaseb_warm_ratio": null,
+          "llvm_phaseb_warm_ms": null,
+          "llvm_phaseb_warm_native_ms": null,
+          "llvm_phaseb_why_not": {
+            "status": "unsupported-canonical-gap",
+            "reason": "CANONICAL_COMPILE_UNSUPPORTED stage=emit-target reason=MstgToLlvmBitcode: unsupported primop: yield#"
+          },
+          "wasmgc_wasmtime47_warm_ratio": null,
+          "wasmgc_wasmtime47_warm_ms": null,
+          "wasmgc_wasmtime47_warm_native_ms": null,
+          "wasmgc_wasmtime47_why_not": {
+            "status": "unsupported-canonical-gap",
+            "reason": "CANONICAL_COMPILE_UNSUPPORTED stage=emit-target reason=refuse-wasmgc: externref fields unsupported in constructor layouts: MstgIdent {miUnit = Just \"ghc-internal\", miModule = Just \"GHC.Internal.Conc.Sync\", miNamespace = \"d\", miName = \"ThreadId\", miParent = Nothing, miOrdinal = Nothing}"
+          }
         },
         "thread-ring:default": {
           "native_warm_ms": 2.7467722222222224,
@@ -111007,7 +112033,42 @@
           "sp_single_fiber_unbounded": null,
           "graalvm_warm_ratio": 5.169910041100204,
           "graalvm_warm_ms": 14.219488461111112,
-          "graalvm_warm_native_ms": 2.7502944444444446
+          "graalvm_warm_native_ms": 2.7502944444444446,
+          "clr_net10_warm_ratio": null,
+          "clr_net10_warm_ms": null,
+          "clr_net10_warm_native_ms": null,
+          "backend_failures": {
+            "clr_net10": {
+              "status": "target-execute-failed",
+              "reason": "target execution failed: Unhandled exception. System.NullReferenceException: Object reference not set to an instance of an object.\n   at main.BenchmarkHarness$Code.main.Main.main2$l1$w(Object hops#0, Object ipv1#2, Object ipv3#0, Object ipv5#0, Object seed#0, Object void#2, Int32 depth)\n   at main.BenchmarkHarness$Code.main.Main.main2$l0$w(Object hops#0, Object lvl17#0, Object lvl18#0, Object threads#0, Object seed#0, Object void#1, Int32 depth)\n   at main.BenchmarkHarness$Code.main.BenchmarkHarness.runBenchmark1$l2$w(Object $j1#0, Object bx#0, Object bx1#0, Object bx2#0, Object ds#0, Object ds4#0, Object ipv8#0, Object name#0, Object ds6#1, Object void#3, Int32 depth)\n   at main.BenchmarkHarness$Code.runBenchmark1$fiber(Object name#0, Object prepare#0, Object void#0, Int32 depth)\n   at main.BenchmarkHarness$Code.main5(Object void#0)\n   at main.BenchmarkHarness$Code.main(Object void#0)\n   at main.BenchmarkHarness$Code.Main(String[] args)\n"
+            },
+            "llvm_phaseb": {
+              "status": "unsupported-canonical-gap",
+              "reason": "CANONICAL_COMPILE_UNSUPPORTED stage=emit-target reason=MstgToLlvmBitcode: unknown identifier: AstIdent {identEntity = BindingEntity, identUnit = Just \"ghc-internal\", identModule = Just \"GHC.Internal.Conc.Sync\", identNamespace = \"v\", identName = \"forkIO2\", identParent = Nothing, identOrdinal = Nothing}"
+            },
+            "wasmgc_wasmtime47": {
+              "status": "unsupported-canonical-gap",
+              "reason": "CANONICAL_COMPILE_UNSUPPORTED stage=emit-target reason=refuse-wasmgc: externref fields unsupported in constructor layouts: MstgIdent {miUnit = Just \"ghc-internal\", miModule = Just \"GHC.Internal.MVar\", miNamespace = \"d\", miName = \"MVar\", miParent = Nothing, miOrdinal = Nothing}"
+            }
+          },
+          "clr_net10_why_not": {
+            "status": "target-execute-failed",
+            "reason": "target execution failed: Unhandled exception. System.NullReferenceException: Object reference not set to an instance of an object.\n   at main.BenchmarkHarness$Code.main.Main.main2$l1$w(Object hops#0, Object ipv1#2, Object ipv3#0, Object ipv5#0, Object seed#0, Object void#2, Int32 depth)\n   at main.BenchmarkHarness$Code.main.Main.main2$l0$w(Object hops#0, Object lvl17#0, Object lvl18#0, Object threads#0, Object seed#0, Object void#1, Int32 depth)\n   at main.BenchmarkHarness$Code.main.BenchmarkHarness.runBenchmark1$l2$w(Object $j1#0, Object bx#0, Object bx1#0, Object bx2#0, Object ds#0, Object ds4#0, Object ipv8#0, Object name#0, Object ds6#1, Object void#3, Int32 depth)\n   at main.BenchmarkHarness$Code.runBenchmark1$fiber(Object name#0, Object prepare#0, Object void#0, Int32 depth)\n   at main.BenchmarkHarness$Code.main5(Object void#0)\n   at main.BenchmarkHarness$Code.main(Object void#0)\n   at main.BenchmarkHarness$Code.Main(String[] args)\n"
+          },
+          "llvm_phaseb_warm_ratio": null,
+          "llvm_phaseb_warm_ms": null,
+          "llvm_phaseb_warm_native_ms": null,
+          "llvm_phaseb_why_not": {
+            "status": "unsupported-canonical-gap",
+            "reason": "CANONICAL_COMPILE_UNSUPPORTED stage=emit-target reason=MstgToLlvmBitcode: unknown identifier: AstIdent {identEntity = BindingEntity, identUnit = Just \"ghc-internal\", identModule = Just \"GHC.Internal.Conc.Sync\", identNamespace = \"v\", identName = \"forkIO2\", identParent = Nothing, identOrdinal = Nothing}"
+          },
+          "wasmgc_wasmtime47_warm_ratio": null,
+          "wasmgc_wasmtime47_warm_ms": null,
+          "wasmgc_wasmtime47_warm_native_ms": null,
+          "wasmgc_wasmtime47_why_not": {
+            "status": "unsupported-canonical-gap",
+            "reason": "CANONICAL_COMPILE_UNSUPPORTED stage=emit-target reason=refuse-wasmgc: externref fields unsupported in constructor layouts: MstgIdent {miUnit = Just \"ghc-internal\", miModule = Just \"GHC.Internal.MVar\", miNamespace = \"d\", miName = \"MVar\", miParent = Nothing, miOrdinal = Nothing}"
+          }
         },
         "thunk-sieve:default": {
           "native_warm_ms": 1.3753444444444445,
@@ -111032,7 +112093,34 @@
           "sp_single_fiber_unbounded": null,
           "graalvm_warm_ratio": 0.8302199272848462,
           "graalvm_warm_ms": 1.2276742944444443,
-          "graalvm_warm_native_ms": 1.3750777777777778
+          "graalvm_warm_native_ms": 1.3750777777777778,
+          "clr_net10_warm_ratio": null,
+          "clr_net10_warm_ms": null,
+          "clr_net10_warm_native_ms": null,
+          "backend_failures": {
+            "clr_net10": {
+              "status": "stdout-mismatch",
+              "reason": "stdout differs: native 65B vs target 47B; no ratio recorded"
+            },
+            "wasmgc_wasmtime47": {
+              "status": "unsupported-canonical-gap",
+              "reason": "CANONICAL_COMPILE_UNSUPPORTED stage=emit-target reason=refuse-wasmgc: unknown function: MstgIdent {miUnit = Just \"ghc-internal\", miModule = Just \"GHC.Internal.TopHandler\", miNamespace = \"v\", miName = \"runMainIO1\", miParent = Nothing, miOrdinal = Nothing}"
+            }
+          },
+          "clr_net10_why_not": {
+            "status": "stdout-mismatch",
+            "reason": "stdout differs: native 65B vs target 47B; no ratio recorded"
+          },
+          "llvm_phaseb_warm_ratio": 2.855174953959484,
+          "llvm_phaseb_warm_ms": 12.919666666666666,
+          "llvm_phaseb_warm_native_ms": 4.525,
+          "wasmgc_wasmtime47_warm_ratio": null,
+          "wasmgc_wasmtime47_warm_ms": null,
+          "wasmgc_wasmtime47_warm_native_ms": null,
+          "wasmgc_wasmtime47_why_not": {
+            "status": "unsupported-canonical-gap",
+            "reason": "CANONICAL_COMPILE_UNSUPPORTED stage=emit-target reason=refuse-wasmgc: unknown function: MstgIdent {miUnit = Just \"ghc-internal\", miModule = Just \"GHC.Internal.TopHandler\", miNamespace = \"v\", miName = \"runMainIO1\", miParent = Nothing, miOrdinal = Nothing}"
+          }
         },
         "word-bitops:direct": {
           "native_warm_ms": 17.15257222222222,
@@ -111057,7 +112145,34 @@
           "sp_single_fiber_unbounded": null,
           "graalvm_warm_ratio": 0.11825698739818874,
           "graalvm_warm_ms": 2.0329258777777777,
-          "graalvm_warm_native_ms": 17.165038888888887
+          "graalvm_warm_native_ms": 17.165038888888887,
+          "clr_net10_warm_ratio": null,
+          "clr_net10_warm_ms": null,
+          "clr_net10_warm_native_ms": null,
+          "backend_failures": {
+            "clr_net10": {
+              "status": "stdout-mismatch",
+              "reason": "stdout differs: native 103B vs target 63B; no ratio recorded"
+            },
+            "wasmgc_wasmtime47": {
+              "status": "unsupported-canonical-gap",
+              "reason": "CANONICAL_COMPILE_UNSUPPORTED stage=emit-target reason=refuse-wasmgc: unknown function: MstgIdent {miUnit = Just \"ghc-internal\", miModule = Just \"GHC.Internal.TopHandler\", miNamespace = \"v\", miName = \"runMainIO1\", miParent = Nothing, miOrdinal = Nothing}"
+            }
+          },
+          "clr_net10_why_not": {
+            "status": "stdout-mismatch",
+            "reason": "stdout differs: native 103B vs target 63B; no ratio recorded"
+          },
+          "llvm_phaseb_warm_ratio": 1.4908347804732585,
+          "llvm_phaseb_warm_ms": 28.330333333333332,
+          "llvm_phaseb_warm_native_ms": 19.003,
+          "wasmgc_wasmtime47_warm_ratio": null,
+          "wasmgc_wasmtime47_warm_ms": null,
+          "wasmgc_wasmtime47_warm_native_ms": null,
+          "wasmgc_wasmtime47_why_not": {
+            "status": "unsupported-canonical-gap",
+            "reason": "CANONICAL_COMPILE_UNSUPPORTED stage=emit-target reason=refuse-wasmgc: unknown function: MstgIdent {miUnit = Just \"ghc-internal\", miModule = Just \"GHC.Internal.TopHandler\", miNamespace = \"v\", miName = \"runMainIO1\", miParent = Nothing, miOrdinal = Nothing}"
+          }
         },
         "word-bitops:wrapper": {
           "native_warm_ms": 30.13445,
@@ -111082,7 +112197,930 @@
           "sp_single_fiber_unbounded": null,
           "graalvm_warm_ratio": 4.770884574478877,
           "graalvm_warm_ms": 143.7683402888889,
-          "graalvm_warm_native_ms": 30.129827777777777
+          "graalvm_warm_native_ms": 30.129827777777777,
+          "clr_net10_warm_ratio": null,
+          "clr_net10_warm_ms": null,
+          "clr_net10_warm_native_ms": null,
+          "backend_failures": {
+            "clr_net10": {
+              "status": "target-execute-failed",
+              "reason": "target execution failed: Unhandled exception. System.InvalidCastException: Unable to cast object of type 'GhcClr.Rts.ConData' to type 'System.Int64'.\n   at main.BenchmarkHarness$Code.wrapPop(Object eta#0)\n   at main.BenchmarkHarness$Code.main.Main.main2$l0$w(Object count#0, Object lvl20#0, Object useWrapper#0, Object seed#0, Object void#1, Int32 depth)\n   at main.BenchmarkHarness$Code.main.BenchmarkHarness.runBenchmark1$l2$w(Object $j1#0, Object bx#0, Object bx1#0, Object bx2#0, Object ds#0, Object ds4#0, Object ipv8#0, Object name#0, Object ds6#1, Object void#3, Int32 depth)\n   at main.BenchmarkHarness$Code.runBenchmark1$fiber(Object name#0, Object prepare#0, Object void#0, Int32 depth)\n   at main.BenchmarkHarness$Code.main5(Object void#0)\n   at main.BenchmarkHarness$Code.main(Object void#0)\n   at main.BenchmarkHarness$Code.Main(String[] args)\n"
+            },
+            "wasmgc_wasmtime47": {
+              "status": "unsupported-canonical-gap",
+              "reason": "CANONICAL_COMPILE_UNSUPPORTED stage=emit-target reason=refuse-wasmgc: unknown function: MstgIdent {miUnit = Just \"ghc-internal\", miModule = Just \"GHC.Internal.TopHandler\", miNamespace = \"v\", miName = \"runMainIO1\", miParent = Nothing, miOrdinal = Nothing}"
+            }
+          },
+          "clr_net10_why_not": {
+            "status": "target-execute-failed",
+            "reason": "target execution failed: Unhandled exception. System.InvalidCastException: Unable to cast object of type 'GhcClr.Rts.ConData' to type 'System.Int64'.\n   at main.BenchmarkHarness$Code.wrapPop(Object eta#0)\n   at main.BenchmarkHarness$Code.main.Main.main2$l0$w(Object count#0, Object lvl20#0, Object useWrapper#0, Object seed#0, Object void#1, Int32 depth)\n   at main.BenchmarkHarness$Code.main.BenchmarkHarness.runBenchmark1$l2$w(Object $j1#0, Object bx#0, Object bx1#0, Object bx2#0, Object ds#0, Object ds4#0, Object ipv8#0, Object name#0, Object ds6#1, Object void#3, Int32 depth)\n   at main.BenchmarkHarness$Code.runBenchmark1$fiber(Object name#0, Object prepare#0, Object void#0, Int32 depth)\n   at main.BenchmarkHarness$Code.main5(Object void#0)\n   at main.BenchmarkHarness$Code.main(Object void#0)\n   at main.BenchmarkHarness$Code.Main(String[] args)\n"
+          },
+          "llvm_phaseb_warm_ratio": 1.243046726887476,
+          "llvm_phaseb_warm_ms": 37.154666666666664,
+          "llvm_phaseb_warm_native_ms": 29.89,
+          "wasmgc_wasmtime47_warm_ratio": null,
+          "wasmgc_wasmtime47_warm_ms": null,
+          "wasmgc_wasmtime47_warm_native_ms": null,
+          "wasmgc_wasmtime47_why_not": {
+            "status": "unsupported-canonical-gap",
+            "reason": "CANONICAL_COMPILE_UNSUPPORTED stage=emit-target reason=refuse-wasmgc: unknown function: MstgIdent {miUnit = Just \"ghc-internal\", miModule = Just \"GHC.Internal.TopHandler\", miNamespace = \"v\", miName = \"runMainIO1\", miParent = Nothing, miOrdinal = Nothing}"
+          }
+        },
+        "huffman-codec-roundtrip:default": {
+          "native_warm_ms": null,
+          "jvm_warm_ms": null,
+          "warm_ratio": null,
+          "log10_warm_ratio": null,
+          "native_cold_ms": null,
+          "jvm_cold_ms": null,
+          "cold_ratio": null,
+          "ci_lo": null,
+          "ci_hi": null,
+          "warm_ci_lo": null,
+          "warm_ci_hi": null,
+          "cold_ci_lo": null,
+          "cold_ci_hi": null,
+          "max_loadavg_1m": null,
+          "noisy_host": false,
+          "alloc_bytes": null,
+          "spec_attempts": null,
+          "spec_successes": null,
+          "spec_aborts": null,
+          "sp_single_fiber_unbounded": null,
+          "clr_net10_warm_ratio": null,
+          "clr_net10_warm_ms": null,
+          "clr_net10_warm_native_ms": null,
+          "backend_failures": {
+            "clr_net10": {
+              "status": "unsupported-canonical-gap",
+              "reason": "CANONICAL_COMPILE_UNSUPPORTED stage=emit-target reason=unsupported higher-order global: ghc-internal.GHC.Internal.Word.$fEqWord8 [in data case wild3 alts=[\"data:False\",\"data:True\"]] [in data case $wprepare_sat alts=[\"default\"]] [in data case decoded alts=[\"default\"]] [in data case bits alts=[\"default\"]] [in multi case wild2 alts=[\"data:(#,,#)\"]] [in prim case ww2 alts=[\"default\"]]"
+            },
+            "llvm_phaseb": {
+              "status": "unsupported-canonical-gap",
+              "reason": "CANONICAL_COMPILE_UNSUPPORTED stage=emit-target reason=MstgToLlvmBitcode: unknown callee (external calls unsupported): AstIdent {identEntity = BindingEntity, identUnit = Just \"ghc-internal\", identModule = Just \"GHC.Internal.List\", identNamespace = \"v\", identName = \"reverse\", identParent = Nothing, identOrdinal = Nothing}"
+            },
+            "wasmgc_wasmtime47": {
+              "status": "unsupported-canonical-gap",
+              "reason": "CANONICAL_COMPILE_UNSUPPORTED stage=emit-target reason=refuse-wasmgc: externref fields unsupported in constructor layouts: MstgIdent {miUnit = Just \"ghc-internal\", miModule = Just \"GHC.Internal.ForeignPtr\", miNamespace = \"d\", miName = \"PlainPtr\", miParent = Nothing, miOrdinal = Nothing}"
+            }
+          },
+          "clr_net10_why_not": {
+            "status": "unsupported-canonical-gap",
+            "reason": "CANONICAL_COMPILE_UNSUPPORTED stage=emit-target reason=unsupported higher-order global: ghc-internal.GHC.Internal.Word.$fEqWord8 [in data case wild3 alts=[\"data:False\",\"data:True\"]] [in data case $wprepare_sat alts=[\"default\"]] [in data case decoded alts=[\"default\"]] [in data case bits alts=[\"default\"]] [in multi case wild2 alts=[\"data:(#,,#)\"]] [in prim case ww2 alts=[\"default\"]]"
+          },
+          "llvm_phaseb_warm_ratio": null,
+          "llvm_phaseb_warm_ms": null,
+          "llvm_phaseb_warm_native_ms": null,
+          "llvm_phaseb_why_not": {
+            "status": "unsupported-canonical-gap",
+            "reason": "CANONICAL_COMPILE_UNSUPPORTED stage=emit-target reason=MstgToLlvmBitcode: unknown callee (external calls unsupported): AstIdent {identEntity = BindingEntity, identUnit = Just \"ghc-internal\", identModule = Just \"GHC.Internal.List\", identNamespace = \"v\", identName = \"reverse\", identParent = Nothing, identOrdinal = Nothing}"
+          },
+          "wasmgc_wasmtime47_warm_ratio": null,
+          "wasmgc_wasmtime47_warm_ms": null,
+          "wasmgc_wasmtime47_warm_native_ms": null,
+          "wasmgc_wasmtime47_why_not": {
+            "status": "unsupported-canonical-gap",
+            "reason": "CANONICAL_COMPILE_UNSUPPORTED stage=emit-target reason=refuse-wasmgc: externref fields unsupported in constructor layouts: MstgIdent {miUnit = Just \"ghc-internal\", miModule = Just \"GHC.Internal.ForeignPtr\", miNamespace = \"d\", miName = \"PlainPtr\", miParent = Nothing, miOrdinal = Nothing}"
+          }
+        },
+        "incremental-ast-transform:inline-let": {
+          "native_warm_ms": null,
+          "jvm_warm_ms": null,
+          "warm_ratio": null,
+          "log10_warm_ratio": null,
+          "native_cold_ms": null,
+          "jvm_cold_ms": null,
+          "cold_ratio": null,
+          "ci_lo": null,
+          "ci_hi": null,
+          "warm_ci_lo": null,
+          "warm_ci_hi": null,
+          "cold_ci_lo": null,
+          "cold_ci_hi": null,
+          "max_loadavg_1m": null,
+          "noisy_host": false,
+          "alloc_bytes": null,
+          "spec_attempts": null,
+          "spec_successes": null,
+          "spec_aborts": null,
+          "sp_single_fiber_unbounded": null,
+          "clr_net10_warm_ratio": null,
+          "clr_net10_warm_ms": null,
+          "clr_net10_warm_native_ms": null,
+          "backend_failures": {
+            "clr_net10": {
+              "status": "unsupported-canonical-gap",
+              "reason": "CANONICAL_COMPILE_UNSUPPORTED stage=emit-target reason=unknown primop: plusAddr# (2 args: [\"bx\",\"ww\"]) [in prim case $wloop_$sgo_sat alts=[\"default\"]] [in prim case $wloop_$sgo_sat alts=[\"default\"]] [in prim case $wloop_$sgo_sat alts=[\"default\"]] [in prim case $wloop_$sgo_sat alts=[\"default\"]]"
+            },
+            "llvm_phaseb": {
+              "status": "unsupported-canonical-gap",
+              "reason": "CANONICAL_COMPILE_UNSUPPORTED stage=emit-target reason=MstgToLlvmBitcode: unknown callee (external calls unsupported): AstIdent {identEntity = BindingEntity, identUnit = Just \"ghc-internal\", identModule = Just \"GHC.Internal.Classes\", identNamespace = \"v\", identName = \"$fOrdList_$s$ccompare1\", identParent = Nothing, identOrdinal = Nothing}"
+            },
+            "wasmgc_wasmtime47": {
+              "status": "unsupported-canonical-gap",
+              "reason": "CANONICAL_COMPILE_UNSUPPORTED stage=emit-target reason=refuse-wasmgc: externref fields unsupported in constructor layouts: MstgIdent {miUnit = Just \"bytestring-0.12.2.0\", miModule = Just \"Data.ByteString.Internal.Type\", miNamespace = \"d\", miName = \"BS\", miParent = Nothing, miOrdinal = Nothing}"
+            }
+          },
+          "clr_net10_why_not": {
+            "status": "unsupported-canonical-gap",
+            "reason": "CANONICAL_COMPILE_UNSUPPORTED stage=emit-target reason=unknown primop: plusAddr# (2 args: [\"bx\",\"ww\"]) [in prim case $wloop_$sgo_sat alts=[\"default\"]] [in prim case $wloop_$sgo_sat alts=[\"default\"]] [in prim case $wloop_$sgo_sat alts=[\"default\"]] [in prim case $wloop_$sgo_sat alts=[\"default\"]]"
+          },
+          "llvm_phaseb_warm_ratio": null,
+          "llvm_phaseb_warm_ms": null,
+          "llvm_phaseb_warm_native_ms": null,
+          "llvm_phaseb_why_not": {
+            "status": "unsupported-canonical-gap",
+            "reason": "CANONICAL_COMPILE_UNSUPPORTED stage=emit-target reason=MstgToLlvmBitcode: unknown callee (external calls unsupported): AstIdent {identEntity = BindingEntity, identUnit = Just \"ghc-internal\", identModule = Just \"GHC.Internal.Classes\", identNamespace = \"v\", identName = \"$fOrdList_$s$ccompare1\", identParent = Nothing, identOrdinal = Nothing}"
+          },
+          "wasmgc_wasmtime47_warm_ratio": null,
+          "wasmgc_wasmtime47_warm_ms": null,
+          "wasmgc_wasmtime47_warm_native_ms": null,
+          "wasmgc_wasmtime47_why_not": {
+            "status": "unsupported-canonical-gap",
+            "reason": "CANONICAL_COMPILE_UNSUPPORTED stage=emit-target reason=refuse-wasmgc: externref fields unsupported in constructor layouts: MstgIdent {miUnit = Just \"bytestring-0.12.2.0\", miModule = Just \"Data.ByteString.Internal.Type\", miNamespace = \"d\", miName = \"BS\", miParent = Nothing, miOrdinal = Nothing}"
+          }
+        },
+        "graph-shortest-path:dijkstra": {
+          "native_warm_ms": null,
+          "jvm_warm_ms": null,
+          "warm_ratio": null,
+          "log10_warm_ratio": null,
+          "native_cold_ms": null,
+          "jvm_cold_ms": null,
+          "cold_ratio": null,
+          "ci_lo": null,
+          "ci_hi": null,
+          "warm_ci_lo": null,
+          "warm_ci_hi": null,
+          "cold_ci_lo": null,
+          "cold_ci_hi": null,
+          "max_loadavg_1m": null,
+          "noisy_host": false,
+          "alloc_bytes": null,
+          "spec_attempts": null,
+          "spec_successes": null,
+          "spec_aborts": null,
+          "sp_single_fiber_unbounded": null,
+          "clr_net10_warm_ratio": null,
+          "clr_net10_warm_ms": null,
+          "clr_net10_warm_native_ms": null,
+          "backend_failures": {
+            "clr_net10": {
+              "status": "unsupported-canonical-gap",
+              "reason": "CANONICAL_COMPILE_UNSUPPORTED stage=emit-target reason=unsupported higher-order global: ghc-internal.GHC.Internal.Read.$fReadInt2 [in multi case wild alts=[\"data:MkSolo#\",\"default\"]]"
+            },
+            "llvm_phaseb": {
+              "status": "unsupported-canonical-gap",
+              "reason": "CANONICAL_COMPILE_UNSUPPORTED stage=emit-target reason=MstgToLlvmBitcode: unknown callee (external calls unsupported): AstIdent {identEntity = BindingEntity, identUnit = Just \"containers-0.8\", identModule = Just \"Data.IntMap.Strict.Internal\", identNamespace = \"v\", identName = \"insertWithKey\", identParent = Nothing, identOrdinal = Nothing}"
+            },
+            "wasmgc_wasmtime47": {
+              "status": "unsupported-canonical-gap",
+              "reason": "CANONICAL_COMPILE_UNSUPPORTED stage=emit-target reason=refuse-wasmgc: unknown function: MstgIdent {miUnit = Just \"ghc-internal\", miModule = Just \"GHC.Internal.TopHandler\", miNamespace = \"v\", miName = \"runMainIO1\", miParent = Nothing, miOrdinal = Nothing}"
+            }
+          },
+          "clr_net10_why_not": {
+            "status": "unsupported-canonical-gap",
+            "reason": "CANONICAL_COMPILE_UNSUPPORTED stage=emit-target reason=unsupported higher-order global: ghc-internal.GHC.Internal.Read.$fReadInt2 [in multi case wild alts=[\"data:MkSolo#\",\"default\"]]"
+          },
+          "llvm_phaseb_warm_ratio": null,
+          "llvm_phaseb_warm_ms": null,
+          "llvm_phaseb_warm_native_ms": null,
+          "llvm_phaseb_why_not": {
+            "status": "unsupported-canonical-gap",
+            "reason": "CANONICAL_COMPILE_UNSUPPORTED stage=emit-target reason=MstgToLlvmBitcode: unknown callee (external calls unsupported): AstIdent {identEntity = BindingEntity, identUnit = Just \"containers-0.8\", identModule = Just \"Data.IntMap.Strict.Internal\", identNamespace = \"v\", identName = \"insertWithKey\", identParent = Nothing, identOrdinal = Nothing}"
+          },
+          "wasmgc_wasmtime47_warm_ratio": null,
+          "wasmgc_wasmtime47_warm_ms": null,
+          "wasmgc_wasmtime47_warm_native_ms": null,
+          "wasmgc_wasmtime47_why_not": {
+            "status": "unsupported-canonical-gap",
+            "reason": "CANONICAL_COMPILE_UNSUPPORTED stage=emit-target reason=refuse-wasmgc: unknown function: MstgIdent {miUnit = Just \"ghc-internal\", miModule = Just \"GHC.Internal.TopHandler\", miNamespace = \"v\", miName = \"runMainIO1\", miParent = Nothing, miOrdinal = Nothing}"
+          }
+        },
+        "lsm-sorted-run-merge:two-way": {
+          "native_warm_ms": null,
+          "jvm_warm_ms": null,
+          "warm_ratio": null,
+          "log10_warm_ratio": null,
+          "native_cold_ms": null,
+          "jvm_cold_ms": null,
+          "cold_ratio": null,
+          "ci_lo": null,
+          "ci_hi": null,
+          "warm_ci_lo": null,
+          "warm_ci_hi": null,
+          "cold_ci_lo": null,
+          "cold_ci_hi": null,
+          "max_loadavg_1m": null,
+          "noisy_host": false,
+          "alloc_bytes": null,
+          "spec_attempts": null,
+          "spec_successes": null,
+          "spec_aborts": null,
+          "sp_single_fiber_unbounded": null,
+          "clr_net10_warm_ratio": null,
+          "clr_net10_warm_ms": null,
+          "clr_net10_warm_native_ms": null,
+          "backend_failures": {
+            "clr_net10": {
+              "status": "unsupported-canonical-gap",
+              "reason": "CANONICAL_COMPILE_UNSUPPORTED stage=emit-target reason=unsupported higher-order global: ghc-internal.GHC.Internal.Classes.gtInt [in data case go1_main2_sat alts=[\"default\"]] [in data case wild2 alts=[\"data:[]\",\"data::\"]]"
+            },
+            "llvm_phaseb": {
+              "status": "unsupported-canonical-gap",
+              "reason": "CANONICAL_COMPILE_UNSUPPORTED stage=emit-target reason=MstgToLlvmBitcode: unknown callee (external calls unsupported): AstIdent {identEntity = BindingEntity, identUnit = Just \"containers-0.8\", identModule = Just \"Data.Set.Internal\", identNamespace = \"v\", identName = \"balanceL_\", identParent = Nothing, identOrdinal = Nothing}"
+            },
+            "wasmgc_wasmtime47": {
+              "status": "unsupported-canonical-gap",
+              "reason": "CANONICAL_COMPILE_UNSUPPORTED stage=emit-target reason=refuse-wasmgc: unknown function: MstgIdent {miUnit = Just \"ghc-internal\", miModule = Just \"GHC.Internal.TopHandler\", miNamespace = \"v\", miName = \"runMainIO1\", miParent = Nothing, miOrdinal = Nothing}"
+            }
+          },
+          "clr_net10_why_not": {
+            "status": "unsupported-canonical-gap",
+            "reason": "CANONICAL_COMPILE_UNSUPPORTED stage=emit-target reason=unsupported higher-order global: ghc-internal.GHC.Internal.Classes.gtInt [in data case go1_main2_sat alts=[\"default\"]] [in data case wild2 alts=[\"data:[]\",\"data::\"]]"
+          },
+          "llvm_phaseb_warm_ratio": null,
+          "llvm_phaseb_warm_ms": null,
+          "llvm_phaseb_warm_native_ms": null,
+          "llvm_phaseb_why_not": {
+            "status": "unsupported-canonical-gap",
+            "reason": "CANONICAL_COMPILE_UNSUPPORTED stage=emit-target reason=MstgToLlvmBitcode: unknown callee (external calls unsupported): AstIdent {identEntity = BindingEntity, identUnit = Just \"containers-0.8\", identModule = Just \"Data.Set.Internal\", identNamespace = \"v\", identName = \"balanceL_\", identParent = Nothing, identOrdinal = Nothing}"
+          },
+          "wasmgc_wasmtime47_warm_ratio": null,
+          "wasmgc_wasmtime47_warm_ms": null,
+          "wasmgc_wasmtime47_warm_native_ms": null,
+          "wasmgc_wasmtime47_why_not": {
+            "status": "unsupported-canonical-gap",
+            "reason": "CANONICAL_COMPILE_UNSUPPORTED stage=emit-target reason=refuse-wasmgc: unknown function: MstgIdent {miUnit = Just \"ghc-internal\", miModule = Just \"GHC.Internal.TopHandler\", miNamespace = \"v\", miName = \"runMainIO1\", miParent = Nothing, miOrdinal = Nothing}"
+          }
+        },
+        "mtl-service-pipeline:default": {
+          "native_warm_ms": null,
+          "jvm_warm_ms": null,
+          "warm_ratio": null,
+          "log10_warm_ratio": null,
+          "native_cold_ms": null,
+          "jvm_cold_ms": null,
+          "cold_ratio": null,
+          "ci_lo": null,
+          "ci_hi": null,
+          "warm_ci_lo": null,
+          "warm_ci_hi": null,
+          "cold_ci_lo": null,
+          "cold_ci_hi": null,
+          "max_loadavg_1m": null,
+          "noisy_host": false,
+          "alloc_bytes": null,
+          "spec_attempts": null,
+          "spec_successes": null,
+          "spec_aborts": null,
+          "sp_single_fiber_unbounded": null,
+          "clr_net10_warm_ratio": null,
+          "clr_net10_warm_ms": null,
+          "clr_net10_warm_native_ms": null,
+          "backend_failures": {
+            "clr_net10": {
+              "status": "unsupported-canonical-gap",
+              "reason": "CANONICAL_COMPILE_UNSUPPORTED stage=emit-target reason=CilDllWriter: unknown method ext_ghc-internal.GHC.Internal.List.reverse"
+            },
+            "llvm_phaseb": {
+              "status": "unsupported-canonical-gap",
+              "reason": "CANONICAL_COMPILE_UNSUPPORTED stage=emit-target reason=MstgToLlvmBitcode: unsupported primop: readTVar#"
+            },
+            "wasmgc_wasmtime47": {
+              "status": "unsupported-canonical-gap",
+              "reason": "CANONICAL_COMPILE_UNSUPPORTED stage=emit-target reason=refuse-wasmgc: externref fields unsupported in constructor layouts: MstgIdent {miUnit = Just \"main\", miModule = Just \"Types\", miNamespace = \"d\", miName = \"Env\", miParent = Nothing, miOrdinal = Nothing}"
+            }
+          },
+          "clr_net10_why_not": {
+            "status": "unsupported-canonical-gap",
+            "reason": "CANONICAL_COMPILE_UNSUPPORTED stage=emit-target reason=CilDllWriter: unknown method ext_ghc-internal.GHC.Internal.List.reverse"
+          },
+          "llvm_phaseb_warm_ratio": null,
+          "llvm_phaseb_warm_ms": null,
+          "llvm_phaseb_warm_native_ms": null,
+          "llvm_phaseb_why_not": {
+            "status": "unsupported-canonical-gap",
+            "reason": "CANONICAL_COMPILE_UNSUPPORTED stage=emit-target reason=MstgToLlvmBitcode: unsupported primop: readTVar#"
+          },
+          "wasmgc_wasmtime47_warm_ratio": null,
+          "wasmgc_wasmtime47_warm_ms": null,
+          "wasmgc_wasmtime47_warm_native_ms": null,
+          "wasmgc_wasmtime47_why_not": {
+            "status": "unsupported-canonical-gap",
+            "reason": "CANONICAL_COMPILE_UNSUPPORTED stage=emit-target reason=refuse-wasmgc: externref fields unsupported in constructor layouts: MstgIdent {miUnit = Just \"main\", miModule = Just \"Types\", miNamespace = \"d\", miName = \"Env\", miParent = Nothing, miOrdinal = Nothing}"
+          }
+        },
+        "self-codegen-corpus:default": {
+          "native_warm_ms": null,
+          "jvm_warm_ms": null,
+          "warm_ratio": null,
+          "log10_warm_ratio": null,
+          "native_cold_ms": null,
+          "jvm_cold_ms": null,
+          "cold_ratio": null,
+          "ci_lo": null,
+          "ci_hi": null,
+          "warm_ci_lo": null,
+          "warm_ci_hi": null,
+          "cold_ci_lo": null,
+          "cold_ci_hi": null,
+          "max_loadavg_1m": null,
+          "noisy_host": false,
+          "alloc_bytes": null,
+          "spec_attempts": null,
+          "spec_successes": null,
+          "spec_aborts": null,
+          "sp_single_fiber_unbounded": null,
+          "clr_net10_warm_ratio": null,
+          "clr_net10_warm_ms": null,
+          "clr_net10_warm_native_ms": null,
+          "backend_failures": {
+            "clr_net10": {
+              "status": "unsupported-canonical-gap",
+              "reason": "CANONICAL_COMPILE_UNSUPPORTED stage=emit-target reason=unsupported higher-order global: ghc-internal.GHC.Internal.Classes.gtInt [in data case $s$wdfs2_main2_sat alts=[\"default\"]] [in data case $s$wdfs2_main2_sat alts=[\"default\"]] [in data case radj alts=[\"default\"]] [in data case wild alts=[\"data:False\",\"data:True\"]]"
+            },
+            "llvm_phaseb": {
+              "status": "unsupported-canonical-gap",
+              "reason": "CANONICAL_COMPILE_UNSUPPORTED stage=emit-target reason=MstgToLlvmBitcode: unknown callee (external calls unsupported): AstIdent {identEntity = BindingEntity, identUnit = Just \"containers-0.8\", identModule = Just \"Data.Map.Internal\", identNamespace = \"v\", identName = \"balanceL_\", identParent = Nothing, identOrdinal = Nothing}"
+            },
+            "wasmgc_wasmtime47": {
+              "status": "unsupported-canonical-gap",
+              "reason": "CANONICAL_COMPILE_UNSUPPORTED stage=emit-target reason=refuse-wasmgc: externref fields unsupported in constructor layouts: MstgIdent {miUnit = Just \"bytestring-0.12.2.0\", miModule = Just \"Data.ByteString.Builder.Internal\", miNamespace = \"d\", miName = \"BufferFull\", miParent = Nothing, miOrdinal = Nothing}"
+            }
+          },
+          "clr_net10_why_not": {
+            "status": "unsupported-canonical-gap",
+            "reason": "CANONICAL_COMPILE_UNSUPPORTED stage=emit-target reason=unsupported higher-order global: ghc-internal.GHC.Internal.Classes.gtInt [in data case $s$wdfs2_main2_sat alts=[\"default\"]] [in data case $s$wdfs2_main2_sat alts=[\"default\"]] [in data case radj alts=[\"default\"]] [in data case wild alts=[\"data:False\",\"data:True\"]]"
+          },
+          "llvm_phaseb_warm_ratio": null,
+          "llvm_phaseb_warm_ms": null,
+          "llvm_phaseb_warm_native_ms": null,
+          "llvm_phaseb_why_not": {
+            "status": "unsupported-canonical-gap",
+            "reason": "CANONICAL_COMPILE_UNSUPPORTED stage=emit-target reason=MstgToLlvmBitcode: unknown callee (external calls unsupported): AstIdent {identEntity = BindingEntity, identUnit = Just \"containers-0.8\", identModule = Just \"Data.Map.Internal\", identNamespace = \"v\", identName = \"balanceL_\", identParent = Nothing, identOrdinal = Nothing}"
+          },
+          "wasmgc_wasmtime47_warm_ratio": null,
+          "wasmgc_wasmtime47_warm_ms": null,
+          "wasmgc_wasmtime47_warm_native_ms": null,
+          "wasmgc_wasmtime47_why_not": {
+            "status": "unsupported-canonical-gap",
+            "reason": "CANONICAL_COMPILE_UNSUPPORTED stage=emit-target reason=refuse-wasmgc: externref fields unsupported in constructor layouts: MstgIdent {miUnit = Just \"bytestring-0.12.2.0\", miModule = Just \"Data.ByteString.Builder.Internal\", miNamespace = \"d\", miName = \"BufferFull\", miParent = Nothing, miOrdinal = Nothing}"
+          }
+        },
+        "bernoulli:default": {
+          "native_warm_ms": null,
+          "jvm_warm_ms": null,
+          "warm_ratio": null,
+          "log10_warm_ratio": null,
+          "native_cold_ms": null,
+          "jvm_cold_ms": null,
+          "cold_ratio": null,
+          "ci_lo": null,
+          "ci_hi": null,
+          "warm_ci_lo": null,
+          "warm_ci_hi": null,
+          "cold_ci_lo": null,
+          "cold_ci_hi": null,
+          "max_loadavg_1m": null,
+          "noisy_host": false,
+          "alloc_bytes": null,
+          "spec_attempts": null,
+          "spec_successes": null,
+          "spec_aborts": null,
+          "sp_single_fiber_unbounded": null,
+          "clr_net10_warm_ratio": null,
+          "clr_net10_warm_ms": null,
+          "clr_net10_warm_native_ms": null,
+          "backend_failures": {
+            "clr_net10": {
+              "status": "unsupported-canonical-gap",
+              "reason": "CANONICAL_COMPILE_UNSUPPORTED stage=emit-target reason=CilDllWriter: unknown method ext_ghc-internal.GHC.Internal.Bignum.Integer.integerAbs"
+            },
+            "wasmgc_wasmtime47": {
+              "status": "unsupported-canonical-gap",
+              "reason": "CANONICAL_COMPILE_UNSUPPORTED stage=emit-target reason=refuse-wasmgc: externref fields unsupported in constructor layouts: MstgIdent {miUnit = Just \"ghc-internal\", miModule = Just \"GHC.Internal.Bignum.Integer\", miNamespace = \"d\", miName = \"IN\", miParent = Nothing, miOrdinal = Nothing}"
+            }
+          },
+          "clr_net10_why_not": {
+            "status": "unsupported-canonical-gap",
+            "reason": "CANONICAL_COMPILE_UNSUPPORTED stage=emit-target reason=CilDllWriter: unknown method ext_ghc-internal.GHC.Internal.Bignum.Integer.integerAbs"
+          },
+          "llvm_phaseb_warm_ratio": 6.189742873113471,
+          "llvm_phaseb_warm_ms": 73.82300000000001,
+          "llvm_phaseb_warm_native_ms": 11.926666666666668,
+          "wasmgc_wasmtime47_warm_ratio": null,
+          "wasmgc_wasmtime47_warm_ms": null,
+          "wasmgc_wasmtime47_warm_native_ms": null,
+          "wasmgc_wasmtime47_why_not": {
+            "status": "unsupported-canonical-gap",
+            "reason": "CANONICAL_COMPILE_UNSUPPORTED stage=emit-target reason=refuse-wasmgc: externref fields unsupported in constructor layouts: MstgIdent {miUnit = Just \"ghc-internal\", miModule = Just \"GHC.Internal.Bignum.Integer\", miNamespace = \"d\", miName = \"IN\", miParent = Nothing, miOrdinal = Nothing}"
+          }
+        },
+        "incremental-ast-transform:const-fold": {
+          "native_warm_ms": null,
+          "jvm_warm_ms": null,
+          "warm_ratio": null,
+          "log10_warm_ratio": null,
+          "native_cold_ms": null,
+          "jvm_cold_ms": null,
+          "cold_ratio": null,
+          "ci_lo": null,
+          "ci_hi": null,
+          "warm_ci_lo": null,
+          "warm_ci_hi": null,
+          "cold_ci_lo": null,
+          "cold_ci_hi": null,
+          "max_loadavg_1m": null,
+          "noisy_host": false,
+          "alloc_bytes": null,
+          "spec_attempts": null,
+          "spec_successes": null,
+          "spec_aborts": null,
+          "sp_single_fiber_unbounded": null,
+          "clr_net10_warm_ratio": null,
+          "clr_net10_warm_ms": null,
+          "clr_net10_warm_native_ms": null,
+          "backend_failures": {
+            "clr_net10": {
+              "status": "unsupported-canonical-gap",
+              "reason": "CANONICAL_COMPILE_UNSUPPORTED stage=emit-target reason=unknown primop: plusAddr# (2 args: [\"bx\",\"ww\"]) [in prim case $wloop_$sgo_sat alts=[\"default\"]] [in prim case $wloop_$sgo_sat alts=[\"default\"]] [in prim case $wloop_$sgo_sat alts=[\"default\"]] [in prim case $wloop_$sgo_sat alts=[\"default\"]]"
+            },
+            "llvm_phaseb": {
+              "status": "unsupported-canonical-gap",
+              "reason": "CANONICAL_COMPILE_UNSUPPORTED stage=emit-target reason=MstgToLlvmBitcode: unknown callee (external calls unsupported): AstIdent {identEntity = BindingEntity, identUnit = Just \"ghc-internal\", identModule = Just \"GHC.Internal.Classes\", identNamespace = \"v\", identName = \"$fOrdList_$s$ccompare1\", identParent = Nothing, identOrdinal = Nothing}"
+            },
+            "wasmgc_wasmtime47": {
+              "status": "unsupported-canonical-gap",
+              "reason": "CANONICAL_COMPILE_UNSUPPORTED stage=emit-target reason=refuse-wasmgc: externref fields unsupported in constructor layouts: MstgIdent {miUnit = Just \"bytestring-0.12.2.0\", miModule = Just \"Data.ByteString.Internal.Type\", miNamespace = \"d\", miName = \"BS\", miParent = Nothing, miOrdinal = Nothing}"
+            }
+          },
+          "clr_net10_why_not": {
+            "status": "unsupported-canonical-gap",
+            "reason": "CANONICAL_COMPILE_UNSUPPORTED stage=emit-target reason=unknown primop: plusAddr# (2 args: [\"bx\",\"ww\"]) [in prim case $wloop_$sgo_sat alts=[\"default\"]] [in prim case $wloop_$sgo_sat alts=[\"default\"]] [in prim case $wloop_$sgo_sat alts=[\"default\"]] [in prim case $wloop_$sgo_sat alts=[\"default\"]]"
+          },
+          "llvm_phaseb_warm_ratio": null,
+          "llvm_phaseb_warm_ms": null,
+          "llvm_phaseb_warm_native_ms": null,
+          "llvm_phaseb_why_not": {
+            "status": "unsupported-canonical-gap",
+            "reason": "CANONICAL_COMPILE_UNSUPPORTED stage=emit-target reason=MstgToLlvmBitcode: unknown callee (external calls unsupported): AstIdent {identEntity = BindingEntity, identUnit = Just \"ghc-internal\", identModule = Just \"GHC.Internal.Classes\", identNamespace = \"v\", identName = \"$fOrdList_$s$ccompare1\", identParent = Nothing, identOrdinal = Nothing}"
+          },
+          "wasmgc_wasmtime47_warm_ratio": null,
+          "wasmgc_wasmtime47_warm_ms": null,
+          "wasmgc_wasmtime47_warm_native_ms": null,
+          "wasmgc_wasmtime47_why_not": {
+            "status": "unsupported-canonical-gap",
+            "reason": "CANONICAL_COMPILE_UNSUPPORTED stage=emit-target reason=refuse-wasmgc: externref fields unsupported in constructor layouts: MstgIdent {miUnit = Just \"bytestring-0.12.2.0\", miModule = Just \"Data.ByteString.Internal.Type\", miNamespace = \"d\", miName = \"BS\", miParent = Nothing, miOrdinal = Nothing}"
+          }
+        },
+        "alex-happy-parsec-frontends:table-driven": {
+          "native_warm_ms": null,
+          "jvm_warm_ms": null,
+          "warm_ratio": null,
+          "log10_warm_ratio": null,
+          "native_cold_ms": null,
+          "jvm_cold_ms": null,
+          "cold_ratio": null,
+          "ci_lo": null,
+          "ci_hi": null,
+          "warm_ci_lo": null,
+          "warm_ci_hi": null,
+          "cold_ci_lo": null,
+          "cold_ci_hi": null,
+          "max_loadavg_1m": null,
+          "noisy_host": false,
+          "alloc_bytes": null,
+          "spec_attempts": null,
+          "spec_successes": null,
+          "spec_aborts": null,
+          "sp_single_fiber_unbounded": null,
+          "clr_net10_warm_ratio": null,
+          "clr_net10_warm_ms": null,
+          "clr_net10_warm_native_ms": null,
+          "backend_failures": {
+            "clr_net10": {
+              "status": "unsupported-canonical-gap",
+              "reason": "CANONICAL_COMPILE_UNSUPPORTED stage=emit-target reason=unsupported higher-order global: ghc-internal.GHC.Internal.Classes.$fOrdInt"
+            },
+            "llvm_phaseb": {
+              "status": "unsupported-canonical-gap",
+              "reason": "CANONICAL_COMPILE_UNSUPPORTED stage=emit-target reason=MstgToLlvmBitcode: cannot infer result type (type_reps missing) for: AstIdent {identEntity = BindingEntity, identUnit = Nothing, identModule = Nothing, identNamespace = \"v\", identName = \"$wlvl1_sat\", identParent = Nothing, identOrdinal = Just 0} at: AstApp (AstIdent {identEntity = BindingEntity, identUnit = Just \"ghc-internal\", identModule = Just \"GHC.Internal.Base\", identNamespace = \"v\", identName = \"++\", "
+            },
+            "wasmgc_wasmtime47": {
+              "status": "unsupported-canonical-gap",
+              "reason": "CANONICAL_COMPILE_UNSUPPORTED stage=emit-target reason=refuse-wasmgc: externref fields unsupported in constructor layouts: MstgIdent {miUnit = Just \"ghc-internal\", miModule = Just \"GHC.Internal.Arr\", miNamespace = \"d\", miName = \"Array\", miParent = Nothing, miOrdinal = Nothing}"
+            }
+          },
+          "clr_net10_why_not": {
+            "status": "unsupported-canonical-gap",
+            "reason": "CANONICAL_COMPILE_UNSUPPORTED stage=emit-target reason=unsupported higher-order global: ghc-internal.GHC.Internal.Classes.$fOrdInt"
+          },
+          "llvm_phaseb_warm_ratio": null,
+          "llvm_phaseb_warm_ms": null,
+          "llvm_phaseb_warm_native_ms": null,
+          "llvm_phaseb_why_not": {
+            "status": "unsupported-canonical-gap",
+            "reason": "CANONICAL_COMPILE_UNSUPPORTED stage=emit-target reason=MstgToLlvmBitcode: cannot infer result type (type_reps missing) for: AstIdent {identEntity = BindingEntity, identUnit = Nothing, identModule = Nothing, identNamespace = \"v\", identName = \"$wlvl1_sat\", identParent = Nothing, identOrdinal = Just 0} at: AstApp (AstIdent {identEntity = BindingEntity, identUnit = Just \"ghc-internal\", identModule = Just \"GHC.Internal.Base\", identNamespace = \"v\", identName = \"++\", "
+          },
+          "wasmgc_wasmtime47_warm_ratio": null,
+          "wasmgc_wasmtime47_warm_ms": null,
+          "wasmgc_wasmtime47_warm_native_ms": null,
+          "wasmgc_wasmtime47_why_not": {
+            "status": "unsupported-canonical-gap",
+            "reason": "CANONICAL_COMPILE_UNSUPPORTED stage=emit-target reason=refuse-wasmgc: externref fields unsupported in constructor layouts: MstgIdent {miUnit = Just \"ghc-internal\", miModule = Just \"GHC.Internal.Arr\", miNamespace = \"d\", miName = \"Array\", miParent = Nothing, miOrdinal = Nothing}"
+          }
+        },
+        "graph-shortest-path:bellman-ford": {
+          "native_warm_ms": null,
+          "jvm_warm_ms": null,
+          "warm_ratio": null,
+          "log10_warm_ratio": null,
+          "native_cold_ms": null,
+          "jvm_cold_ms": null,
+          "cold_ratio": null,
+          "ci_lo": null,
+          "ci_hi": null,
+          "warm_ci_lo": null,
+          "warm_ci_hi": null,
+          "cold_ci_lo": null,
+          "cold_ci_hi": null,
+          "max_loadavg_1m": null,
+          "noisy_host": false,
+          "alloc_bytes": null,
+          "spec_attempts": null,
+          "spec_successes": null,
+          "spec_aborts": null,
+          "sp_single_fiber_unbounded": null,
+          "clr_net10_warm_ratio": null,
+          "clr_net10_warm_ms": null,
+          "clr_net10_warm_native_ms": null,
+          "backend_failures": {
+            "clr_net10": {
+              "status": "unsupported-canonical-gap",
+              "reason": "CANONICAL_COMPILE_UNSUPPORTED stage=emit-target reason=unsupported higher-order global: ghc-internal.GHC.Internal.Read.$fReadInt2 [in multi case wild alts=[\"data:MkSolo#\",\"default\"]]"
+            },
+            "llvm_phaseb": {
+              "status": "unsupported-canonical-gap",
+              "reason": "CANONICAL_COMPILE_UNSUPPORTED stage=emit-target reason=MstgToLlvmBitcode: unknown callee (external calls unsupported): AstIdent {identEntity = BindingEntity, identUnit = Just \"containers-0.8\", identModule = Just \"Data.IntMap.Strict.Internal\", identNamespace = \"v\", identName = \"insertWithKey\", identParent = Nothing, identOrdinal = Nothing}"
+            },
+            "wasmgc_wasmtime47": {
+              "status": "unsupported-canonical-gap",
+              "reason": "CANONICAL_COMPILE_UNSUPPORTED stage=emit-target reason=refuse-wasmgc: unknown function: MstgIdent {miUnit = Just \"ghc-internal\", miModule = Just \"GHC.Internal.TopHandler\", miNamespace = \"v\", miName = \"runMainIO1\", miParent = Nothing, miOrdinal = Nothing}"
+            }
+          },
+          "clr_net10_why_not": {
+            "status": "unsupported-canonical-gap",
+            "reason": "CANONICAL_COMPILE_UNSUPPORTED stage=emit-target reason=unsupported higher-order global: ghc-internal.GHC.Internal.Read.$fReadInt2 [in multi case wild alts=[\"data:MkSolo#\",\"default\"]]"
+          },
+          "llvm_phaseb_warm_ratio": null,
+          "llvm_phaseb_warm_ms": null,
+          "llvm_phaseb_warm_native_ms": null,
+          "llvm_phaseb_why_not": {
+            "status": "unsupported-canonical-gap",
+            "reason": "CANONICAL_COMPILE_UNSUPPORTED stage=emit-target reason=MstgToLlvmBitcode: unknown callee (external calls unsupported): AstIdent {identEntity = BindingEntity, identUnit = Just \"containers-0.8\", identModule = Just \"Data.IntMap.Strict.Internal\", identNamespace = \"v\", identName = \"insertWithKey\", identParent = Nothing, identOrdinal = Nothing}"
+          },
+          "wasmgc_wasmtime47_warm_ratio": null,
+          "wasmgc_wasmtime47_warm_ms": null,
+          "wasmgc_wasmtime47_warm_native_ms": null,
+          "wasmgc_wasmtime47_why_not": {
+            "status": "unsupported-canonical-gap",
+            "reason": "CANONICAL_COMPILE_UNSUPPORTED stage=emit-target reason=refuse-wasmgc: unknown function: MstgIdent {miUnit = Just \"ghc-internal\", miModule = Just \"GHC.Internal.TopHandler\", miNamespace = \"v\", miName = \"runMainIO1\", miParent = Nothing, miOrdinal = Nothing}"
+          }
+        },
+        "alex-happy-parsec-frontends:parsec": {
+          "native_warm_ms": null,
+          "jvm_warm_ms": null,
+          "warm_ratio": null,
+          "log10_warm_ratio": null,
+          "native_cold_ms": null,
+          "jvm_cold_ms": null,
+          "cold_ratio": null,
+          "ci_lo": null,
+          "ci_hi": null,
+          "warm_ci_lo": null,
+          "warm_ci_hi": null,
+          "cold_ci_lo": null,
+          "cold_ci_hi": null,
+          "max_loadavg_1m": null,
+          "noisy_host": false,
+          "alloc_bytes": null,
+          "spec_attempts": null,
+          "spec_successes": null,
+          "spec_aborts": null,
+          "sp_single_fiber_unbounded": null,
+          "clr_net10_warm_ratio": null,
+          "clr_net10_warm_ms": null,
+          "clr_net10_warm_native_ms": null,
+          "backend_failures": {
+            "clr_net10": {
+              "status": "unsupported-canonical-gap",
+              "reason": "CANONICAL_COMPILE_UNSUPPORTED stage=emit-target reason=unsupported higher-order global: ghc-internal.GHC.Internal.Classes.$fOrdInt"
+            },
+            "llvm_phaseb": {
+              "status": "unsupported-canonical-gap",
+              "reason": "CANONICAL_COMPILE_UNSUPPORTED stage=emit-target reason=MstgToLlvmBitcode: cannot infer result type (type_reps missing) for: AstIdent {identEntity = BindingEntity, identUnit = Nothing, identModule = Nothing, identNamespace = \"v\", identName = \"$wlvl1_sat\", identParent = Nothing, identOrdinal = Just 0} at: AstApp (AstIdent {identEntity = BindingEntity, identUnit = Just \"ghc-internal\", identModule = Just \"GHC.Internal.Base\", identNamespace = \"v\", identName = \"++\", "
+            },
+            "wasmgc_wasmtime47": {
+              "status": "unsupported-canonical-gap",
+              "reason": "CANONICAL_COMPILE_UNSUPPORTED stage=emit-target reason=refuse-wasmgc: externref fields unsupported in constructor layouts: MstgIdent {miUnit = Just \"ghc-internal\", miModule = Just \"GHC.Internal.Arr\", miNamespace = \"d\", miName = \"Array\", miParent = Nothing, miOrdinal = Nothing}"
+            }
+          },
+          "clr_net10_why_not": {
+            "status": "unsupported-canonical-gap",
+            "reason": "CANONICAL_COMPILE_UNSUPPORTED stage=emit-target reason=unsupported higher-order global: ghc-internal.GHC.Internal.Classes.$fOrdInt"
+          },
+          "llvm_phaseb_warm_ratio": null,
+          "llvm_phaseb_warm_ms": null,
+          "llvm_phaseb_warm_native_ms": null,
+          "llvm_phaseb_why_not": {
+            "status": "unsupported-canonical-gap",
+            "reason": "CANONICAL_COMPILE_UNSUPPORTED stage=emit-target reason=MstgToLlvmBitcode: cannot infer result type (type_reps missing) for: AstIdent {identEntity = BindingEntity, identUnit = Nothing, identModule = Nothing, identNamespace = \"v\", identName = \"$wlvl1_sat\", identParent = Nothing, identOrdinal = Just 0} at: AstApp (AstIdent {identEntity = BindingEntity, identUnit = Just \"ghc-internal\", identModule = Just \"GHC.Internal.Base\", identNamespace = \"v\", identName = \"++\", "
+          },
+          "wasmgc_wasmtime47_warm_ratio": null,
+          "wasmgc_wasmtime47_warm_ms": null,
+          "wasmgc_wasmtime47_warm_native_ms": null,
+          "wasmgc_wasmtime47_why_not": {
+            "status": "unsupported-canonical-gap",
+            "reason": "CANONICAL_COMPILE_UNSUPPORTED stage=emit-target reason=refuse-wasmgc: externref fields unsupported in constructor layouts: MstgIdent {miUnit = Just \"ghc-internal\", miModule = Just \"GHC.Internal.Arr\", miNamespace = \"d\", miName = \"Array\", miParent = Nothing, miOrdinal = Nothing}"
+          }
+        },
+        "stm-orderbook-p99:default": {
+          "native_warm_ms": null,
+          "jvm_warm_ms": null,
+          "warm_ratio": null,
+          "log10_warm_ratio": null,
+          "native_cold_ms": null,
+          "jvm_cold_ms": null,
+          "cold_ratio": null,
+          "ci_lo": null,
+          "ci_hi": null,
+          "warm_ci_lo": null,
+          "warm_ci_hi": null,
+          "cold_ci_lo": null,
+          "cold_ci_hi": null,
+          "max_loadavg_1m": null,
+          "noisy_host": false,
+          "alloc_bytes": null,
+          "spec_attempts": null,
+          "spec_successes": null,
+          "spec_aborts": null,
+          "sp_single_fiber_unbounded": null,
+          "clr_net10_warm_ratio": null,
+          "clr_net10_warm_ms": null,
+          "clr_net10_warm_native_ms": null,
+          "backend_failures": {
+            "clr_net10": {
+              "status": "unsupported-canonical-gap",
+              "reason": "CANONICAL_COMPILE_UNSUPPORTED stage=link reason=link lint failed: [module.v:main1.body.charge.alt0.alt0.let-body.alt0.alt1.alt0.let.v:txt:0.body.charge.let-body.let-body.let.v:txt_main1_sat:3.body.charge.let.v:txt_main1_sat:4.single-entry.alt0] unknown tycon: t:Integer [module.v:main1.body.charge.alt0.alt0.let-body.alt0.alt1.alt0.let.v:txt:0.body.charge.let-body.let-body.let-body.let-body.let.v:txt_main1_sat:7.body.charge.let.v:txt_main1_sat:8.single-entry.alt0] unknown tycon: t:Integer [module.v:main1.body.charge.alt0.alt0.let-body.alt0.alt1.alt0.let.v:txt:0.body.charge.let-body.let-body.let-body.let-body.let-body.let-body.let.v:txt_main1_sat:11.body.charge.let.v:txt_main1_sat:12.single-entry.alt0] unknown tycon: t:Integer "
+            },
+            "llvm_phaseb": {
+              "status": "unsupported-canonical-gap",
+              "reason": "CANONICAL_COMPILE_UNSUPPORTED stage=link reason=link lint failed: [module.v:main1.body.charge.alt0.alt0.let-body.alt0.alt1.alt0.let.v:txt:0.body.charge.let-body.let-body.let.v:txt_main1_sat:3.body.charge.let.v:txt_main1_sat:4.single-entry.alt0] unknown tycon: t:Integer [module.v:main1.body.charge.alt0.alt0.let-body.alt0.alt1.alt0.let.v:txt:0.body.charge.let-body.let-body.let-body.let-body.let.v:txt_main1_sat:7.body.charge.let.v:txt_main1_sat:8.single-entry.alt0] unknown tycon: t:Integer [module.v:main1.body.charge.alt0.alt0.let-body.alt0.alt1.alt0.let.v:txt:0.body.charge.let-body.let-body.let-body.let-body.let-body.let-body.let.v:txt_main1_sat:11.body.charge.let.v:txt_main1_sat:12.single-entry.alt0] unknown tycon: t:Integer "
+            },
+            "wasmgc_wasmtime47": {
+              "status": "unsupported-canonical-gap",
+              "reason": "CANONICAL_COMPILE_UNSUPPORTED stage=link reason=link lint failed: [module.v:main1.body.charge.alt0.alt0.let-body.alt0.alt1.alt0.let.v:txt:0.body.charge.let-body.let-body.let.v:txt_main1_sat:3.body.charge.let.v:txt_main1_sat:4.single-entry.alt0] unknown tycon: t:Integer [module.v:main1.body.charge.alt0.alt0.let-body.alt0.alt1.alt0.let.v:txt:0.body.charge.let-body.let-body.let-body.let-body.let.v:txt_main1_sat:7.body.charge.let.v:txt_main1_sat:8.single-entry.alt0] unknown tycon: t:Integer [module.v:main1.body.charge.alt0.alt0.let-body.alt0.alt1.alt0.let.v:txt:0.body.charge.let-body.let-body.let-body.let-body.let-body.let-body.let.v:txt_main1_sat:11.body.charge.let.v:txt_main1_sat:12.single-entry.alt0] unknown tycon: t:Integer "
+            }
+          },
+          "clr_net10_why_not": {
+            "status": "unsupported-canonical-gap",
+            "reason": "CANONICAL_COMPILE_UNSUPPORTED stage=link reason=link lint failed: [module.v:main1.body.charge.alt0.alt0.let-body.alt0.alt1.alt0.let.v:txt:0.body.charge.let-body.let-body.let.v:txt_main1_sat:3.body.charge.let.v:txt_main1_sat:4.single-entry.alt0] unknown tycon: t:Integer [module.v:main1.body.charge.alt0.alt0.let-body.alt0.alt1.alt0.let.v:txt:0.body.charge.let-body.let-body.let-body.let-body.let.v:txt_main1_sat:7.body.charge.let.v:txt_main1_sat:8.single-entry.alt0] unknown tycon: t:Integer [module.v:main1.body.charge.alt0.alt0.let-body.alt0.alt1.alt0.let.v:txt:0.body.charge.let-body.let-body.let-body.let-body.let-body.let-body.let.v:txt_main1_sat:11.body.charge.let.v:txt_main1_sat:12.single-entry.alt0] unknown tycon: t:Integer "
+          },
+          "llvm_phaseb_warm_ratio": null,
+          "llvm_phaseb_warm_ms": null,
+          "llvm_phaseb_warm_native_ms": null,
+          "llvm_phaseb_why_not": {
+            "status": "unsupported-canonical-gap",
+            "reason": "CANONICAL_COMPILE_UNSUPPORTED stage=link reason=link lint failed: [module.v:main1.body.charge.alt0.alt0.let-body.alt0.alt1.alt0.let.v:txt:0.body.charge.let-body.let-body.let.v:txt_main1_sat:3.body.charge.let.v:txt_main1_sat:4.single-entry.alt0] unknown tycon: t:Integer [module.v:main1.body.charge.alt0.alt0.let-body.alt0.alt1.alt0.let.v:txt:0.body.charge.let-body.let-body.let-body.let-body.let.v:txt_main1_sat:7.body.charge.let.v:txt_main1_sat:8.single-entry.alt0] unknown tycon: t:Integer [module.v:main1.body.charge.alt0.alt0.let-body.alt0.alt1.alt0.let.v:txt:0.body.charge.let-body.let-body.let-body.let-body.let-body.let-body.let.v:txt_main1_sat:11.body.charge.let.v:txt_main1_sat:12.single-entry.alt0] unknown tycon: t:Integer "
+          },
+          "wasmgc_wasmtime47_warm_ratio": null,
+          "wasmgc_wasmtime47_warm_ms": null,
+          "wasmgc_wasmtime47_warm_native_ms": null,
+          "wasmgc_wasmtime47_why_not": {
+            "status": "unsupported-canonical-gap",
+            "reason": "CANONICAL_COMPILE_UNSUPPORTED stage=link reason=link lint failed: [module.v:main1.body.charge.alt0.alt0.let-body.alt0.alt1.alt0.let.v:txt:0.body.charge.let-body.let-body.let.v:txt_main1_sat:3.body.charge.let.v:txt_main1_sat:4.single-entry.alt0] unknown tycon: t:Integer [module.v:main1.body.charge.alt0.alt0.let-body.alt0.alt1.alt0.let.v:txt:0.body.charge.let-body.let-body.let-body.let-body.let.v:txt_main1_sat:7.body.charge.let.v:txt_main1_sat:8.single-entry.alt0] unknown tycon: t:Integer [module.v:main1.body.charge.alt0.alt0.let-body.alt0.alt1.alt0.let.v:txt:0.body.charge.let-body.let-body.let-body.let-body.let-body.let-body.let.v:txt_main1_sat:11.body.charge.let.v:txt_main1_sat:12.single-entry.alt0] unknown tycon: t:Integer "
+          }
+        },
+        "lsm-sorted-run-merge:heap-merge": {
+          "native_warm_ms": null,
+          "jvm_warm_ms": null,
+          "warm_ratio": null,
+          "log10_warm_ratio": null,
+          "native_cold_ms": null,
+          "jvm_cold_ms": null,
+          "cold_ratio": null,
+          "ci_lo": null,
+          "ci_hi": null,
+          "warm_ci_lo": null,
+          "warm_ci_hi": null,
+          "cold_ci_lo": null,
+          "cold_ci_hi": null,
+          "max_loadavg_1m": null,
+          "noisy_host": false,
+          "alloc_bytes": null,
+          "spec_attempts": null,
+          "spec_successes": null,
+          "spec_aborts": null,
+          "sp_single_fiber_unbounded": null,
+          "clr_net10_warm_ratio": null,
+          "clr_net10_warm_ms": null,
+          "clr_net10_warm_native_ms": null,
+          "backend_failures": {
+            "clr_net10": {
+              "status": "unsupported-canonical-gap",
+              "reason": "CANONICAL_COMPILE_UNSUPPORTED stage=emit-target reason=unsupported higher-order global: ghc-internal.GHC.Internal.Classes.gtInt [in data case go1_main2_sat alts=[\"default\"]] [in data case wild2 alts=[\"data:[]\",\"data::\"]]"
+            },
+            "llvm_phaseb": {
+              "status": "unsupported-canonical-gap",
+              "reason": "CANONICAL_COMPILE_UNSUPPORTED stage=emit-target reason=MstgToLlvmBitcode: unknown callee (external calls unsupported): AstIdent {identEntity = BindingEntity, identUnit = Just \"containers-0.8\", identModule = Just \"Data.Set.Internal\", identNamespace = \"v\", identName = \"balanceL_\", identParent = Nothing, identOrdinal = Nothing}"
+            },
+            "wasmgc_wasmtime47": {
+              "status": "unsupported-canonical-gap",
+              "reason": "CANONICAL_COMPILE_UNSUPPORTED stage=emit-target reason=refuse-wasmgc: unknown function: MstgIdent {miUnit = Just \"ghc-internal\", miModule = Just \"GHC.Internal.TopHandler\", miNamespace = \"v\", miName = \"runMainIO1\", miParent = Nothing, miOrdinal = Nothing}"
+            }
+          },
+          "clr_net10_why_not": {
+            "status": "unsupported-canonical-gap",
+            "reason": "CANONICAL_COMPILE_UNSUPPORTED stage=emit-target reason=unsupported higher-order global: ghc-internal.GHC.Internal.Classes.gtInt [in data case go1_main2_sat alts=[\"default\"]] [in data case wild2 alts=[\"data:[]\",\"data::\"]]"
+          },
+          "llvm_phaseb_warm_ratio": null,
+          "llvm_phaseb_warm_ms": null,
+          "llvm_phaseb_warm_native_ms": null,
+          "llvm_phaseb_why_not": {
+            "status": "unsupported-canonical-gap",
+            "reason": "CANONICAL_COMPILE_UNSUPPORTED stage=emit-target reason=MstgToLlvmBitcode: unknown callee (external calls unsupported): AstIdent {identEntity = BindingEntity, identUnit = Just \"containers-0.8\", identModule = Just \"Data.Set.Internal\", identNamespace = \"v\", identName = \"balanceL_\", identParent = Nothing, identOrdinal = Nothing}"
+          },
+          "wasmgc_wasmtime47_warm_ratio": null,
+          "wasmgc_wasmtime47_warm_ms": null,
+          "wasmgc_wasmtime47_warm_native_ms": null,
+          "wasmgc_wasmtime47_why_not": {
+            "status": "unsupported-canonical-gap",
+            "reason": "CANONICAL_COMPILE_UNSUPPORTED stage=emit-target reason=refuse-wasmgc: unknown function: MstgIdent {miUnit = Just \"ghc-internal\", miModule = Just \"GHC.Internal.TopHandler\", miNamespace = \"v\", miName = \"runMainIO1\", miParent = Nothing, miOrdinal = Nothing}"
+          }
+        },
+        "text-utf8-pipeline:default": {
+          "native_warm_ms": null,
+          "jvm_warm_ms": null,
+          "warm_ratio": null,
+          "log10_warm_ratio": null,
+          "native_cold_ms": null,
+          "jvm_cold_ms": null,
+          "cold_ratio": null,
+          "ci_lo": null,
+          "ci_hi": null,
+          "warm_ci_lo": null,
+          "warm_ci_hi": null,
+          "cold_ci_lo": null,
+          "cold_ci_hi": null,
+          "max_loadavg_1m": null,
+          "noisy_host": false,
+          "alloc_bytes": null,
+          "spec_attempts": null,
+          "spec_successes": null,
+          "spec_aborts": null,
+          "sp_single_fiber_unbounded": null,
+          "clr_net10_warm_ratio": null,
+          "clr_net10_warm_ms": null,
+          "clr_net10_warm_native_ms": null,
+          "backend_failures": {
+            "clr_net10": {
+              "status": "unsupported-canonical-gap",
+              "reason": "CANONICAL_COMPILE_UNSUPPORTED stage=link reason=link lint failed: [module.v:lvl130:0.body.charge.alt0] unknown tycon: t:Typeable "
+            },
+            "llvm_phaseb": {
+              "status": "unsupported-canonical-gap",
+              "reason": "CANONICAL_COMPILE_UNSUPPORTED stage=link reason=link lint failed: [module.v:lvl130:0.body.charge.alt0] unknown tycon: t:Typeable "
+            },
+            "wasmgc_wasmtime47": {
+              "status": "unsupported-canonical-gap",
+              "reason": "CANONICAL_COMPILE_UNSUPPORTED stage=link reason=link lint failed: [module.v:lvl130:0.body.charge.alt0] unknown tycon: t:Typeable "
+            }
+          },
+          "clr_net10_why_not": {
+            "status": "unsupported-canonical-gap",
+            "reason": "CANONICAL_COMPILE_UNSUPPORTED stage=link reason=link lint failed: [module.v:lvl130:0.body.charge.alt0] unknown tycon: t:Typeable "
+          },
+          "llvm_phaseb_warm_ratio": null,
+          "llvm_phaseb_warm_ms": null,
+          "llvm_phaseb_warm_native_ms": null,
+          "llvm_phaseb_why_not": {
+            "status": "unsupported-canonical-gap",
+            "reason": "CANONICAL_COMPILE_UNSUPPORTED stage=link reason=link lint failed: [module.v:lvl130:0.body.charge.alt0] unknown tycon: t:Typeable "
+          },
+          "wasmgc_wasmtime47_warm_ratio": null,
+          "wasmgc_wasmtime47_warm_ms": null,
+          "wasmgc_wasmtime47_warm_native_ms": null,
+          "wasmgc_wasmtime47_why_not": {
+            "status": "unsupported-canonical-gap",
+            "reason": "CANONICAL_COMPILE_UNSUPPORTED stage=link reason=link lint failed: [module.v:lvl130:0.body.charge.alt0] unknown tycon: t:Typeable "
+          }
+        },
+        "binary-protocol-codec:default": {
+          "native_warm_ms": null,
+          "jvm_warm_ms": null,
+          "warm_ratio": null,
+          "log10_warm_ratio": null,
+          "native_cold_ms": null,
+          "jvm_cold_ms": null,
+          "cold_ratio": null,
+          "ci_lo": null,
+          "ci_hi": null,
+          "warm_ci_lo": null,
+          "warm_ci_hi": null,
+          "cold_ci_lo": null,
+          "cold_ci_hi": null,
+          "max_loadavg_1m": null,
+          "noisy_host": false,
+          "alloc_bytes": null,
+          "spec_attempts": null,
+          "spec_successes": null,
+          "spec_aborts": null,
+          "sp_single_fiber_unbounded": null,
+          "clr_net10_warm_ratio": null,
+          "clr_net10_warm_ms": null,
+          "clr_net10_warm_native_ms": null,
+          "backend_failures": {
+            "clr_net10": {
+              "status": "unsupported-canonical-gap",
+              "reason": "CANONICAL_COMPILE_UNSUPPORTED stage=emit-target reason=unknown primop: writeWord8OffAddr# (3 args: [\"bx3\",\"lit\",\"x\"]) [in multi case s2 alts=[\"data:(##)\"]] [in data case wild2 alts=[\"data:BufferRange\"]]"
+            },
+            "llvm_phaseb": {
+              "status": "unsupported-canonical-gap",
+              "reason": "CANONICAL_COMPILE_UNSUPPORTED stage=emit-target reason=MstgToLlvmBitcode: unknown identifier: AstIdent {identEntity = BindingEntity, identUnit = Just \"bytestring-0.12.2.0\", identModule = Just \"Data.ByteString.Internal.Type\", identNamespace = \"v\", identName = \"empty\", identParent = Nothing, identOrdinal = Nothing}"
+            },
+            "wasmgc_wasmtime47": {
+              "status": "unsupported-canonical-gap",
+              "reason": "CANONICAL_COMPILE_UNSUPPORTED stage=emit-target reason=refuse-wasmgc: externref fields unsupported in constructor layouts: MstgIdent {miUnit = Just \"bytestring-0.12.2.0\", miModule = Just \"Data.ByteString.Builder.Internal\", miNamespace = \"d\", miName = \"BufferFull\", miParent = Nothing, miOrdinal = Nothing}"
+            }
+          },
+          "clr_net10_why_not": {
+            "status": "unsupported-canonical-gap",
+            "reason": "CANONICAL_COMPILE_UNSUPPORTED stage=emit-target reason=unknown primop: writeWord8OffAddr# (3 args: [\"bx3\",\"lit\",\"x\"]) [in multi case s2 alts=[\"data:(##)\"]] [in data case wild2 alts=[\"data:BufferRange\"]]"
+          },
+          "llvm_phaseb_warm_ratio": null,
+          "llvm_phaseb_warm_ms": null,
+          "llvm_phaseb_warm_native_ms": null,
+          "llvm_phaseb_why_not": {
+            "status": "unsupported-canonical-gap",
+            "reason": "CANONICAL_COMPILE_UNSUPPORTED stage=emit-target reason=MstgToLlvmBitcode: unknown identifier: AstIdent {identEntity = BindingEntity, identUnit = Just \"bytestring-0.12.2.0\", identModule = Just \"Data.ByteString.Internal.Type\", identNamespace = \"v\", identName = \"empty\", identParent = Nothing, identOrdinal = Nothing}"
+          },
+          "wasmgc_wasmtime47_warm_ratio": null,
+          "wasmgc_wasmtime47_warm_ms": null,
+          "wasmgc_wasmtime47_warm_native_ms": null,
+          "wasmgc_wasmtime47_why_not": {
+            "status": "unsupported-canonical-gap",
+            "reason": "CANONICAL_COMPILE_UNSUPPORTED stage=emit-target reason=refuse-wasmgc: externref fields unsupported in constructor layouts: MstgIdent {miUnit = Just \"bytestring-0.12.2.0\", miModule = Just \"Data.ByteString.Builder.Internal\", miNamespace = \"d\", miName = \"BufferFull\", miParent = Nothing, miOrdinal = Nothing}"
+          }
+        },
+        "wheel-sieve1:default": {
+          "native_warm_ms": null,
+          "jvm_warm_ms": null,
+          "warm_ratio": null,
+          "log10_warm_ratio": null,
+          "native_cold_ms": null,
+          "jvm_cold_ms": null,
+          "cold_ratio": null,
+          "ci_lo": null,
+          "ci_hi": null,
+          "warm_ci_lo": null,
+          "warm_ci_hi": null,
+          "cold_ci_lo": null,
+          "cold_ci_hi": null,
+          "max_loadavg_1m": null,
+          "noisy_host": false,
+          "alloc_bytes": null,
+          "spec_attempts": null,
+          "spec_successes": null,
+          "spec_aborts": null,
+          "sp_single_fiber_unbounded": null,
+          "clr_net10_warm_ratio": null,
+          "clr_net10_warm_ms": null,
+          "clr_net10_warm_native_ms": null,
+          "backend_failures": {
+            "clr_net10": {
+              "status": "unsupported-canonical-gap",
+              "reason": "CANONICAL_COMPILE_UNSUPPORTED stage=emit-target reason=CilDllWriter: unknown method ext_ghc-internal.GHC.Internal.Num.$fNumInt_$c_x43_"
+            },
+            "wasmgc_wasmtime47": {
+              "status": "unsupported-canonical-gap",
+              "reason": "CANONICAL_COMPILE_UNSUPPORTED stage=emit-target reason=refuse-wasmgc: unknown function: MstgIdent {miUnit = Just \"ghc-internal\", miModule = Just \"GHC.Internal.TopHandler\", miNamespace = \"v\", miName = \"runMainIO1\", miParent = Nothing, miOrdinal = Nothing}"
+            }
+          },
+          "clr_net10_why_not": {
+            "status": "unsupported-canonical-gap",
+            "reason": "CANONICAL_COMPILE_UNSUPPORTED stage=emit-target reason=CilDllWriter: unknown method ext_ghc-internal.GHC.Internal.Num.$fNumInt_$c_x43_"
+          },
+          "llvm_phaseb_warm_ratio": 6.280610412926391,
+          "llvm_phaseb_warm_ms": 23.322,
+          "llvm_phaseb_warm_native_ms": 3.7133333333333334,
+          "wasmgc_wasmtime47_warm_ratio": null,
+          "wasmgc_wasmtime47_warm_ms": null,
+          "wasmgc_wasmtime47_warm_native_ms": null,
+          "wasmgc_wasmtime47_why_not": {
+            "status": "unsupported-canonical-gap",
+            "reason": "CANONICAL_COMPILE_UNSUPPORTED stage=emit-target reason=refuse-wasmgc: unknown function: MstgIdent {miUnit = Just \"ghc-internal\", miModule = Just \"GHC.Internal.TopHandler\", miNamespace = \"v\", miName = \"runMainIO1\", miParent = Nothing, miOrdinal = Nothing}"
+          }
         }
       },
       "graalvm_warm": {
@@ -111104,6 +113142,96 @@
         "median_ratio": 16.71788752315086,
         "min_ratio": 0.3502249927020149,
         "max_ratio": 32.26015658085389
+      },
+      "clr_net10_warm": {
+        "paired_cells": 5,
+        "resolved_cells": 5,
+        "total_cells": 39,
+        "geomean_ratio": 0.4888630780214642,
+        "log10_geomean_ratio": -0.31081276211651965,
+        "median_ratio": 0.3445632411067193,
+        "min_ratio": 0.22788298109010013,
+        "max_ratio": 1.6902000000000001
+      },
+      "clr_net10_cold": {
+        "paired_cells": 0,
+        "resolved_cells": 0,
+        "total_cells": 39,
+        "geomean_ratio": null,
+        "log10_geomean_ratio": null,
+        "median_ratio": null,
+        "min_ratio": null,
+        "max_ratio": null
+      },
+      "llvm_phaseb_warm": {
+        "paired_cells": 29,
+        "resolved_cells": 29,
+        "total_cells": 39,
+        "geomean_ratio": 1.3805727427025283,
+        "log10_geomean_ratio": 0.14005929465655953,
+        "median_ratio": 1.243046726887476,
+        "min_ratio": 0.05248807089297886,
+        "max_ratio": 20.015065913370996
+      },
+      "llvm_phaseb_cold": {
+        "paired_cells": 0,
+        "resolved_cells": 0,
+        "total_cells": 39,
+        "geomean_ratio": null,
+        "log10_geomean_ratio": null,
+        "median_ratio": null,
+        "min_ratio": null,
+        "max_ratio": null
+      },
+      "wasmgc_wasmtime47_warm": {
+        "paired_cells": 5,
+        "resolved_cells": 5,
+        "total_cells": 39,
+        "geomean_ratio": 0.6427541073706461,
+        "log10_geomean_ratio": -0.1919551394183461,
+        "median_ratio": 0.5595295186194369,
+        "min_ratio": 0.408434443836078,
+        "max_ratio": 1.3341475054229934
+      },
+      "wasmgc_wasmtime47_cold": {
+        "paired_cells": 0,
+        "resolved_cells": 0,
+        "total_cells": 39,
+        "geomean_ratio": null,
+        "log10_geomean_ratio": null,
+        "median_ratio": null,
+        "min_ratio": null,
+        "max_ratio": null
+      },
+      "backend_provenance": {
+        "clr_net10": [
+          {
+            "source": "docs/reports/canonical-multibackend-receipt.json",
+            "verdict": "accept",
+            "reason": "INV-TEST-004: canonical-hs-pipeline provenance verified for 29 cell(s)"
+          }
+        ],
+        "clr_r2r": [
+          {
+            "source": "docs/reports/canonical-multibackend-receipt.json",
+            "verdict": "accept",
+            "reason": "INV-TEST-004: canonical-hs-pipeline provenance verified for 29 cell(s)"
+          }
+        ],
+        "llvm_phaseb": [
+          {
+            "source": "docs/reports/canonical-multibackend-receipt.json",
+            "verdict": "accept",
+            "reason": "INV-TEST-004: canonical-hs-pipeline provenance verified for 29 cell(s)"
+          }
+        ],
+        "wasmgc_wasmtime47": [
+          {
+            "source": "docs/reports/canonical-multibackend-receipt.json",
+            "verdict": "accept",
+            "reason": "INV-TEST-004: canonical-hs-pipeline provenance verified for 29 cell(s)"
+          }
+        ]
       }
     }
   ],

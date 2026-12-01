@@ -135,7 +135,7 @@ xychart-beta
     line [1.603, 1.428, 1.572, 1.521, 1.548, 1.284, 1.302, 1.248, 1.255, 1.296, 1.165, 1.181, 1.077, 1.257, 1.259, 1.209, 1.202, 1.219, 1.207, 1.178, 1.195, 1.088, 1.088, 1.086, 1.088, 1.092, 1.089, 1.087, 1.091, 1.096, 1.061, 1.023, 0.921, 0.925, 0.931, 0.901, 0.935, 0.932, 0.927, 0.926, 0.918, 0.911, 0.902, 0.897, 0.871, 0.861, 0.847, 0.796, 0.787, 0.794, 0.776, 1.056, 1.045, 1.044, 1.045, 0.949, 0.984]
 ```
 _Lines in order: 1=Temurin 25 warm, 2=Temurin 25 cold._
-_Additional multi-backend longitudinal points (plotted on the interactive SVG trend chart): GraalVM 25 warm `2.22x` (`log10 +0.347`, 37/37 warm-eligible (+4 cold-only) @ `2026-12-01-post-865aa0f49-w94z`); GraalVM 25 cold `10.5x` (`log10 +1.020`, 15/41 benchmarks @ `2026-12-01-post-865aa0f49-w94z`); CoreCLR 10 warm `0.69x` (`log10 -0.160`, 4/53 warm-eligible (+4 cold-only) @ `wave-43`); LLVM Phase B warm `1.34x` (`log10 +0.126`, 14/53 warm-eligible (+4 cold-only) @ `wave-43`)._
+_Additional multi-backend longitudinal points (plotted on the interactive SVG trend chart): GraalVM 25 warm `2.22x` (`log10 +0.347`, 37/53 warm-eligible (+4 cold-only) @ `2026-12-01-post-865aa0f49-w94z`); GraalVM 25 cold `10.5x` (`log10 +1.020`, 15/57 benchmarks @ `2026-12-01-post-865aa0f49-w94z`); CoreCLR 10 warm `0.49x` (`log10 -0.311`, 5/53 warm-eligible (+4 cold-only) @ `2026-12-01-post-865aa0f49-w94z`); LLVM Phase B warm `1.38x` (`log10 +0.140`, 29/53 warm-eligible (+4 cold-only) @ `2026-12-01-post-865aa0f49-w94z`); Wasmtime 47 warm `0.64x` (`log10 -0.192`, 5/53 warm-eligible (+4 cold-only) @ `2026-12-01-post-865aa0f49-w94z`)._
 
 ## 1b · NoFib speed geomeans (`fast` / `norm` / `slow`)
 
@@ -271,10 +271,26 @@ addr-scan-copy:default             |●--------------------------○------------
 tail-sum:int64                     |●------------------------○------------------------------|    29.9x →    0.16x (ratio gain 187.00x, JVM time 220.33x)
 word-bitops:direct                 |●--------------------------○----------------------------|    39.3x →    0.14x (ratio gain 288.51x, JVM time 338.18x)
 tail-sum:integer-tail              |●------------------------○------------------------------|    33.4x →    0.09x (ratio gain 354.64x, JVM time 577.01x)
+alex-happy-parsec-frontends:parsec ||-------------------------------------------------------|      n/a →      n/a (ratio gain n/a, JVM time n/a)
+alex-happy-parsec-frontends:table-driven ||-------------------------------------------------------|      n/a →      n/a (ratio gain n/a, JVM time n/a)
+bernoulli:default                  ||-------------------------------------------------------|      n/a →      n/a (ratio gain n/a, JVM time n/a)
 bignum-arith-show:sentinel-t22671  ||-------------------------------------------------------|      n/a →      n/a (ratio gain n/a, JVM time n/a)
+binary-protocol-codec:default      ||-------------------------------------------------------|      n/a →      n/a (ratio gain n/a, JVM time n/a)
 compile-module-graph:default       ||-------------------------------------------------------|      n/a →      n/a (ratio gain n/a, JVM time n/a)
+graph-shortest-path:bellman-ford   ||-------------------------------------------------------|      n/a →      n/a (ratio gain n/a, JVM time n/a)
+graph-shortest-path:dijkstra       ||-------------------------------------------------------|      n/a →      n/a (ratio gain n/a, JVM time n/a)
+huffman-codec-roundtrip:default    ||-------------------------------------------------------|      n/a →      n/a (ratio gain n/a, JVM time n/a)
+incremental-ast-transform:const-fold ||-------------------------------------------------------|      n/a →      n/a (ratio gain n/a, JVM time n/a)
+incremental-ast-transform:inline-let ||-------------------------------------------------------|      n/a →      n/a (ratio gain n/a, JVM time n/a)
+lsm-sorted-run-merge:heap-merge    ||-------------------------------------------------------|      n/a →      n/a (ratio gain n/a, JVM time n/a)
+lsm-sorted-run-merge:two-way       ||-------------------------------------------------------|      n/a →      n/a (ratio gain n/a, JVM time n/a)
+mtl-service-pipeline:default       ||-------------------------------------------------------|      n/a →      n/a (ratio gain n/a, JVM time n/a)
+self-codegen-corpus:default        ||-------------------------------------------------------|      n/a →      n/a (ratio gain n/a, JVM time n/a)
 self-compile-hello:backend         ||-------------------------------------------------------|      n/a →      n/a (ratio gain n/a, JVM time n/a)
 self-compile-hello:source_composite ||-------------------------------------------------------|      n/a →      n/a (ratio gain n/a, JVM time n/a)
+stm-orderbook-p99:default          ||-------------------------------------------------------|      n/a →      n/a (ratio gain n/a, JVM time n/a)
+text-utf8-pipeline:default         ||-------------------------------------------------------|      n/a →      n/a (ratio gain n/a, JVM time n/a)
+wheel-sieve1:default               ||-------------------------------------------------------|      n/a →      n/a (ratio gain n/a, JVM time n/a)
 ```
 
 ## Per-cell log10 comparison (mermaid)
@@ -288,7 +304,7 @@ xychart-beta
     bar [-0.506, 0.625, 0.857, 0.230, -0.110, -0.072, -0.071, -0.065, 0.262, 0.124, -0.072, 0.981, 0.519, 0.873, 0.223, 0.557, -0.269, 0.422, -0.220, 0.263, 0.273, 0.450, 0.283, 0.062, 0.246, 0.897, -0.797, -1.027, 0.245, -0.219, -0.140, -0.866, 0.647]
 ```
 
-_Unpaired/unresolved cells excluded from the chart (8): `bignum-arith-show:sentinel-t22671`, `compile-module-graph:default`, `mvar-pingpong:default`, `primes:default`, `rfib:default`, `self-compile-hello:backend`, `self-compile-hello:source_composite`, `thread-ring:default`._
+_Unpaired/unresolved cells excluded from the chart (24): `alex-happy-parsec-frontends:parsec`, `alex-happy-parsec-frontends:table-driven`, `bernoulli:default`, `bignum-arith-show:sentinel-t22671`, `binary-protocol-codec:default`, `compile-module-graph:default`, `graph-shortest-path:bellman-ford`, `graph-shortest-path:dijkstra`, `huffman-codec-roundtrip:default`, `incremental-ast-transform:const-fold`, `incremental-ast-transform:inline-let`, `lsm-sorted-run-merge:heap-merge`, `lsm-sorted-run-merge:two-way`, `mtl-service-pipeline:default`, `mvar-pingpong:default`, `primes:default`, `rfib:default`, `self-codegen-corpus:default`, `self-compile-hello:backend`, `self-compile-hello:source_composite`, `stm-orderbook-p99:default`, `text-utf8-pipeline:default`, `thread-ring:default`, `wheel-sieve1:default`._
 
 ## Per-cell comparison (pre → post)
 
@@ -327,14 +343,30 @@ _Unpaired/unresolved cells excluded from the chart (8): `bignum-arith-show:senti
 | `stm-contended-bank:default` | 0.339 | 24.21 | 63.6x | 0.390 | 2.85 | 7.90x | 8.06x | 8.48x | -0.906 |
 | `ffi-downcall-upcall:callback` | 1.82 | 25.57 | 13.0x | 1.52 | 2.50 | 1.67x | 7.80x | 10.22x | -0.892 |
 | `atomic-primops-cas:default` | 0.985 | 26.75 | 29.4x | 0.700 | 2.88 | 4.22x | 6.97x | 9.30x | -0.843 |
+| `alex-happy-parsec-frontends:parsec` | n/a | n/a | n/a | n/a | n/a | n/a | n/a | n/a | n/a |
+| `alex-happy-parsec-frontends:table-driven` | n/a | n/a | n/a | n/a | n/a | n/a | n/a | n/a | n/a |
+| `bernoulli:default` | n/a | n/a | n/a | n/a | n/a | n/a | n/a | n/a | n/a |
 | `bignum-arith-show:sentinel-t22671` | n/a | n/a | n/a | n/a | n/a | n/a | n/a | n/a | n/a |
+| `binary-protocol-codec:default` | n/a | n/a | n/a | n/a | n/a | n/a | n/a | n/a | n/a |
 | `compile-module-graph:default` | n/a | n/a | n/a | n/a | n/a | n/a | n/a | n/a | n/a |
+| `graph-shortest-path:bellman-ford` | n/a | n/a | n/a | n/a | n/a | n/a | n/a | n/a | n/a |
+| `graph-shortest-path:dijkstra` | n/a | n/a | n/a | n/a | n/a | n/a | n/a | n/a | n/a |
+| `huffman-codec-roundtrip:default` | n/a | n/a | n/a | n/a | n/a | n/a | n/a | n/a | n/a |
+| `incremental-ast-transform:const-fold` | n/a | n/a | n/a | n/a | n/a | n/a | n/a | n/a | n/a |
+| `incremental-ast-transform:inline-let` | n/a | n/a | n/a | n/a | n/a | n/a | n/a | n/a | n/a |
+| `lsm-sorted-run-merge:heap-merge` | n/a | n/a | n/a | n/a | n/a | n/a | n/a | n/a | n/a |
+| `lsm-sorted-run-merge:two-way` | n/a | n/a | n/a | n/a | n/a | n/a | n/a | n/a | n/a |
+| `mtl-service-pipeline:default` | n/a | n/a | n/a | n/a | n/a | n/a | n/a | n/a | n/a |
 | `mvar-pingpong:default` | n/a | n/a | n/a | 0.778 | 3.72 | 4.96x | n/a | n/a | n/a |
 | `primes:default` | n/a | n/a | n/a | 0.473 | 1.18 | 2.61x | n/a | n/a | n/a |
 | `rfib:default` | n/a | n/a | n/a | 0.133 | 0.163 | 1.34x | n/a | n/a | n/a |
+| `self-codegen-corpus:default` | n/a | n/a | n/a | n/a | n/a | n/a | n/a | n/a | n/a |
 | `self-compile-hello:backend` | n/a | n/a | n/a | n/a | n/a | n/a | n/a | n/a | n/a |
 | `self-compile-hello:source_composite` | n/a | n/a | n/a | n/a | n/a | n/a | n/a | n/a | n/a |
+| `stm-orderbook-p99:default` | n/a | n/a | n/a | n/a | n/a | n/a | n/a | n/a | n/a |
+| `text-utf8-pipeline:default` | n/a | n/a | n/a | n/a | n/a | n/a | n/a | n/a | n/a |
 | `thread-ring:default` | n/a | n/a | n/a | 2.75 | 8.49 | 3.10x | n/a | n/a | n/a |
+| `wheel-sieve1:default` | n/a | n/a | n/a | n/a | n/a | n/a | n/a | n/a | n/a |
 
 ## 4 · nofib distribution across waves
 
@@ -492,45 +524,41 @@ No directly measured multi-speed NoFib scaling data yet — ratio-projected seri
 | `2026-11-24-post-wave38-darwin4` | 1.27x (35/39) | 1.34x (35/35 warm-eligible (+4 cold-only)) | n/a (pending canonical .hs compile — INV-TEST-004) | n/a (pending canonical .hs compile — INV-TEST-004) | n/a (pending canonical .hs compile — INV-TEST-004) | n/a (pending canonical .hs compile — INV-TEST-004) | n/a (pending canonical .hs compile — INV-TEST-004) | n/a (pending canonical .hs compile — INV-TEST-004) |
 | `2026-11-24-post-wave39-darwin4` | 1.18x (35/39) | 1.23x (35/35 warm-eligible (+4 cold-only)) | n/a (pending canonical .hs compile — INV-TEST-004) | n/a (pending canonical .hs compile — INV-TEST-004) | n/a (pending canonical .hs compile — INV-TEST-004) | n/a (pending canonical .hs compile — INV-TEST-004) | n/a (pending canonical .hs compile — INV-TEST-004) | n/a (pending canonical .hs compile — INV-TEST-004) |
 | `2026-11-29-post-wave43-darwin3` | 1.46x (34/39) | 1.47x (34/53 warm-eligible (+4 cold-only)) | 0.69x (4/53 warm-eligible (+4 cold-only)) | n/a | n/a | n/a (pending canonical .hs compile — INV-TEST-004) | 1.34x (14/53 warm-eligible (+4 cold-only)) | n/a |
+| `2026-12-01-post-865aa0f49-w94z` | 1.48x (37/39) | 2.22x (37/53 warm-eligible (+4 cold-only)) | 0.49x (5/53 warm-eligible (+4 cold-only)) | n/a | n/a | n/a (pending canonical .hs compile — INV-TEST-004) | 1.38x (29/53 warm-eligible (+4 cold-only)) | 0.64x (5/53 warm-eligible (+4 cold-only)) |
 
-## Matched-cells head-to-head (`2026-11-29-post-wave43-darwin3`)
-
-_Latest snapshot `2026-12-01-post-865aa0f49-w94z` has no verified backend data; showing the most recent canonical snapshot `2026-11-29-post-wave43-darwin3` (carried forward)._
+## Matched-cells head-to-head (`2026-12-01-post-865aa0f49-w94z`)
 
 Each backend's geomean over the exact intersection of 4 cells resolved on every backend below (`log10(Target/Native) == 0.0` is parity).
 
 | Backend | Overall geomean | Matched geomean | Matched cells | Resolved cells |
 | --- | --- | --- | --- | --- |
-| Temurin 25 | 1.46x | 1.13x | 4 | 34 |
-| GraalVM 25 | 1.47x | 1.13x | 4 | 34 |
-| CoreCLR 10 | 0.69x | 0.69x | 4 | 4 |
-| LLVM Phase B | 1.34x | 0.73x | 4 | 14 |
-| WasmGC | n/a (0 resolved · 57 gaps) | n/a | 0 | 0 |
+| Temurin 25 | 1.48x | 1.24x | 4 | 37 |
+| GraalVM 25 | 2.22x | 2.11x | 4 | 37 |
+| CoreCLR 10 | 0.49x | 0.59x | 4 | 5 |
+| LLVM Phase B | 1.38x | 0.73x | 4 | 29 |
+| Wasmtime 47 | 0.64x | 0.54x | 4 | 5 |
 | NativeAOT | n/a (pending canonical .hs compile — INV-TEST-004) | n/a (pending canonical .hs compile — INV-TEST-004) | 0 | 0 |
 
-Commit cohort: mixed-commit carry-forward (Temurin 25/GraalVM 25 @ 865aa0f49 · CLR (.NET 10)/LLVM BC/WasmGC @ 260181df0).
+Commit cohort: same-commit (`865aa0f49`).
 
 ### Category spider (per-category geomean vs native)
 
-| Category | Temurin 25 | GraalVM 25 | CoreCLR 10 | LLVM Phase B |
-| --- | --- | --- | --- | --- |
-| Arith & Bignum | 1.00x (14/14) | 1.29x (14/14) | 0.69x (4/14) | 1.20x (11/14) |
-| Strings & Arrays | 0.91x (7/7) | 1.03x (7/7) | n/a | n/a |
-| Higher-Order & Laziness | 1.63x (4/4) | 2.91x (4/4) | n/a | 1.97x (3/4) |
-| Concurrency & STM | 3.15x (5/5) | 5.72x (5/5) | n/a | n/a |
-| Exceptions & FFI | 2.97x (7/7) | 6.19x (7/7) | n/a | n/a |
-| Cold Startup | 7.68x (4/4) | 8.38x (4/4) | n/a | n/a |
-| NoFib | 18.9x (112/118) | 12.2x (110/118) | n/a | n/a |
+| Category | Temurin 25 | GraalVM 25 | CoreCLR 10 | LLVM Phase B | Wasmtime 47 |
+| --- | --- | --- | --- | --- | --- |
+| Arith & Bignum | 1.00x (14/15) | 1.29x (14/15) | 0.49x (5/15) | 1.95x (15/15) | 0.64x (5/15) |
+| Strings & Arrays | 0.91x (7/7) | 1.03x (7/7) | n/a | 1.26x (5/7) | n/a |
+| Higher-Order & Laziness | 1.63x (4/4) | 2.91x (4/4) | n/a | 0.99x (4/4) | n/a |
+| Concurrency & STM | 3.15x (5/6) | 5.72x (5/6) | n/a | n/a | n/a |
+| Exceptions & FFI | 2.97x (7/7) | 6.19x (7/7) | n/a | 0.31x (3/7) | n/a |
+| Cold Startup | 7.68x (4/4) | 8.38x (4/4) | n/a | n/a | n/a |
+| NoFib | 18.9x (112/118) | 12.2x (110/118) | n/a | n/a | n/a |
 
 ### Coverage accounting (Why N < M)
 
 Warm-eligible denominator: cold-only single-shot cells are excluded by design. Present cold-only: `bignum-arith-show:sentinel-t22671`, `compile-module-graph:default`, `self-compile-hello:backend`, `self-compile-hello:source_composite`. Snapshot-absent cold-only: none.
 
-- Temurin 25: 37/37 warm-eligible
-- GraalVM 25: 37/37 warm-eligible
-- CoreCLR 10: 4/53 warm-eligible; compile-fail (17): `alex-happy-parsec-frontends:parsec`, `alex-happy-parsec-frontends:table-driven`, `binary-protocol-codec:default`, `higher-order-pap:fusion`, `higher-order-pap:opaque-pap`, `huffman-codec-roundtrip:default`, `lsm-sorted-run-merge:heap-merge`, `lsm-sorted-run-merge:two-way`, `mtl-service-pipeline:default`, `rb-tree-map:default`, `rfib:default`, `self-codegen-corpus:default`, `stm-orderbook-p99:default`, `tail-sum:int64`, `tail-sum:integer-tail`, `text-utf8-pipeline:default`, `thunk-sieve:default`; unsupported-primop (32): `addr-scan-copy:default`, `atomic-primops-cas:default`, `bernoulli:default`, `bignum-arith-show:arith`, `bignum-arith-show:show`, `bytearray-compare-copy:copy`, `bytearray-compare-copy:eq`, `bytearray-compare-copy:first-diff`, `bytearray-compare-copy:last-diff`, `bytestring-builder-binary:default`, `carry-overflow:default`, `exception-catch-unwind:async`, `exception-catch-unwind:cancel-O0`, `exception-catch-unwind:sync`, `ffi-downcall-upcall:callback`, `ffi-downcall-upcall:foreignptr-finalize`, `ffi-downcall-upcall:safe-downcall`, `ffi-downcall-upcall:unsafe-downcall`, `graph-shortest-path:bellman-ford`, `graph-shortest-path:dijkstra`, `incremental-ast-transform:const-fold`, `incremental-ast-transform:inline-let`, `integer-divmod:default`, `json-parse-render:default`, `mvar-pingpong:default`, `nqueens:default`, `stm-contended-bank:default`, `thread-enumerate:default`, `thread-ring:default`, `wheel-sieve1:default`, `word-bitops:direct`, `word-bitops:wrapper`
-- LLVM Phase B: 14/53 warm-eligible; compile-fail (15): `alex-happy-parsec-frontends:parsec`, `alex-happy-parsec-frontends:table-driven`, `bernoulli:default`, `binary-protocol-codec:default`, `bytearray-compare-copy:copy`, `bytearray-compare-copy:eq`, `bytearray-compare-copy:first-diff`, `bytearray-compare-copy:last-diff`, `huffman-codec-roundtrip:default`, `lsm-sorted-run-merge:heap-merge`, `lsm-sorted-run-merge:two-way`, `mtl-service-pipeline:default`, `self-codegen-corpus:default`, `stm-orderbook-p99:default`, `text-utf8-pipeline:default`; unsupported-primop (24): `addr-scan-copy:default`, `atomic-primops-cas:default`, `bignum-arith-show:arith`, `bignum-arith-show:show`, `bytestring-builder-binary:default`, `exception-catch-unwind:async`, `exception-catch-unwind:cancel-O0`, `exception-catch-unwind:sync`, `ffi-downcall-upcall:callback`, `ffi-downcall-upcall:foreignptr-finalize`, `ffi-downcall-upcall:safe-downcall`, `ffi-downcall-upcall:unsafe-downcall`, `graph-shortest-path:bellman-ford`, `graph-shortest-path:dijkstra`, `incremental-ast-transform:const-fold`, `incremental-ast-transform:inline-let`, `integer-divmod:default`, `json-parse-render:default`, `mvar-pingpong:default`, `nqueens:default`, `stm-contended-bank:default`, `thread-enumerate:default`, `thread-ring:default`, `wheel-sieve1:default`
-- Wasmtime 47: 0/53 warm-eligible; compile-fail (10): `alex-happy-parsec-frontends:parsec`, `alex-happy-parsec-frontends:table-driven`, `binary-protocol-codec:default`, `huffman-codec-roundtrip:default`, `lsm-sorted-run-merge:heap-merge`, `lsm-sorted-run-merge:two-way`, `mtl-service-pipeline:default`, `self-codegen-corpus:default`, `stm-orderbook-p99:default`, `text-utf8-pipeline:default`; unsupported-primop (40): `addr-scan-copy:default`, `atomic-primops-cas:default`, `bernoulli:default`, `bignum-arith-show:arith`, `bignum-arith-show:show`, `bytearray-compare-copy:copy`, `bytearray-compare-copy:eq`, `bytearray-compare-copy:first-diff`, `bytearray-compare-copy:last-diff`, `bytestring-builder-binary:default`, `carry-overflow:default`, `collatz:default`, `exception-catch-unwind:async`, `exception-catch-unwind:cancel-O0`, `exception-catch-unwind:sync`, `ffi-downcall-upcall:callback`, `ffi-downcall-upcall:foreignptr-finalize`, `ffi-downcall-upcall:safe-downcall`, `ffi-downcall-upcall:unsafe-downcall`, `graph-shortest-path:bellman-ford`, `graph-shortest-path:dijkstra`, `higher-order-pap:fusion`, `higher-order-pap:opaque-pap`, `incremental-ast-transform:const-fold`, `incremental-ast-transform:inline-let`, `integer-divmod:default`, `json-parse-render:default`, `mvar-pingpong:default`, `nqueens:default`, `primes:default`, `rb-tree-map:default`, `stm-contended-bank:default`, `tail-sum:int64`, `tail-sum:integer-tail`, `thread-enumerate:default`, `thread-ring:default`, `thunk-sieve:default`, `wheel-sieve1:default`, `word-bitops:direct`, `word-bitops:wrapper`; not-run (3): `fib:default`, `rfib:default`, `tak:default`
+- Temurin 25: 37/53 warm-eligible; not-run (16): `alex-happy-parsec-frontends:parsec`, `alex-happy-parsec-frontends:table-driven`, `bernoulli:default`, `binary-protocol-codec:default`, `graph-shortest-path:bellman-ford`, `graph-shortest-path:dijkstra`, `huffman-codec-roundtrip:default`, `incremental-ast-transform:const-fold`, `incremental-ast-transform:inline-let`, `lsm-sorted-run-merge:heap-merge`, `lsm-sorted-run-merge:two-way`, `mtl-service-pipeline:default`, `self-codegen-corpus:default`, `stm-orderbook-p99:default`, `text-utf8-pipeline:default`, `wheel-sieve1:default`
+- GraalVM 25: 37/53 warm-eligible; not-run (16): `alex-happy-parsec-frontends:parsec`, `alex-happy-parsec-frontends:table-driven`, `bernoulli:default`, `binary-protocol-codec:default`, `graph-shortest-path:bellman-ford`, `graph-shortest-path:dijkstra`, `huffman-codec-roundtrip:default`, `incremental-ast-transform:const-fold`, `incremental-ast-transform:inline-let`, `lsm-sorted-run-merge:heap-merge`, `lsm-sorted-run-merge:two-way`, `mtl-service-pipeline:default`, `self-codegen-corpus:default`, `stm-orderbook-p99:default`, `text-utf8-pipeline:default`, `wheel-sieve1:default`
 
 ## Quarantined Synthetic-Kernel Archive (Non-Head-to-Head — INV-TEST-004)
 
