@@ -49,7 +49,9 @@ supervises trusted native orchestration directly; generated frontend and guest
 stages retain their product-owned sandbox boundaries. The separate upstream
 target wrapper still applies the guest SB once. All routes preserve FDs/status.
 
-No executable is run by queries or configuration. Python here is a development
+No executable is run by queries; binding probes only the caller-bound
+native-cross binary (--numeric-version/--info, bounded argv, no shell).
+Python here is a development
 test tool and is not an installed production compilation dependency.
 """
 from __future__ import annotations
@@ -123,7 +125,12 @@ class NativeTarget:
 
     No JVM/JDK binding: test executables run directly under outer admission
     without the target wrapper. Facts below come ONLY from probing the
-    caller-bound installed binary; checkout build guards are never consulted.
+    caller-bound installed binary (``--numeric-version``/``--info`` via
+    :func:`_probe_native`); checkout build guards are never consulted.
+    Capability facts (``have_*``, ``rts_ways``, ...) render the probed
+    answers verbatim (see :func:`_query_native`); each keeps the lane's
+    historical constant only when the probe omits that key, so minimal
+    doubles keep binding while a real ``ghc --info`` always wins.
     """
     compiler: Path
     prefix: Path
@@ -136,6 +143,25 @@ class NativeTarget:
     arch: str
     wordsize: str
     libdir: str
+    have_ncg: bool | None = None
+    have_interp: bool = False
+    have_rts_linker: bool = True
+    unregisterised: bool = False
+    ghc_dynamic: bool = False
+    compiler_profiled: bool = False
+    compiler_debugged: bool = False
+    rts_ways: str = 'thr'
+    target_has_smp: bool = True
+    tables_next_to_code: bool = True
+    leading_underscore: bool = True
+
+    def __post_init__(self) -> None:
+        # A constructor that binds no probed NCG fact keeps the lane's
+        # historical backend derivation (ncg owns a code generator);
+        # :func:`load_native_target` always passes the probed answer
+        # explicitly, so a real ``--info`` still wins.
+        if self.have_ncg is None:
+            object.__setattr__(self, 'have_ncg', self.backend == 'ncg')
 
 
 def parse_way(raw: object) -> str:
@@ -367,6 +393,41 @@ def _probe_native(compiler: Path) -> tuple[str, dict[str, str]]:
     return text, pairs
 
 
+def _native_info_flag(pairs: dict[str, str], key: str, default: bool) -> bool:
+    """Bind one YES/NO capability from a probed ``--info`` pair table.
+
+    A missing key keeps the lane's historical constant (minimal probes
+    omit it); a present key must read exactly ``YES`` or ``NO``
+    (case/whitespace-insensitive) or the install refuses -- a probed
+    compiler that answers with a third spelling is foreign evidence,
+    never a guess.
+    """
+    if key not in pairs:
+        return default
+    value = pairs[key].strip().upper()
+    if value == 'YES':
+        return True
+    if value == 'NO':
+        return False
+    raise AdapterError('native compiler probe reports %r as %r: want YES or NO'
+                       % (key, pairs[key]))
+
+
+def _native_info_ways(pairs: dict[str, str]) -> str:
+    """Bind the probed ``RTS ways`` word list, or the historical constant.
+
+    A missing key keeps ``'thr'``; a present value must be a blank-separated
+    word list (the upstream ``rts_ways`` vocabulary) or the install refuses.
+    """
+    if 'RTS ways' not in pairs:
+        return 'thr'
+    ways = pairs['RTS ways'].strip()
+    if re.fullmatch(r'[A-Za-z0-9 _.-]*', ways) is None:
+        raise AdapterError('native compiler probe reports RTS ways %r: '
+                           'want blank-separated words' % (pairs['RTS ways'],))
+    return ways
+
+
 def load_native_target(environ: Mapping[str, str], variant: str) -> NativeTarget:
     """Bind a native-cross install structurally, then probe the binary only."""
     compiler = _absolute(environ.get(COMPILER_ENV, ''), COMPILER_ENV)
@@ -391,10 +452,41 @@ def load_native_target(environ: Mapping[str, str], variant: str) -> NativeTarget
     libdir = pairs['LibDir']
     if not libdir or '\0' in libdir:
         raise AdapterError('native compiler probe reports no LibDir')
+    backend = NATIVE_BACKENDS[variant]
+    # Note [Native capabilities are probed, not tabled]
+    # ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+    # The historical ``--info`` renderer below hardcoded every capability
+    # flag (``Have interpreter`` NO, ``Support SMP`` YES, ...) even though
+    # :func:`_probe_native` already fetches the live answers: the pairs
+    # table carries each one on a real install. Bind them here so the
+    # renderer and the harness seam report the compiler's own facts.
+    # Missing keys keep the historical constants (minimal probes omit
+    # them); present-but-foreign spellings refuse via the helpers above.
     return NativeTarget(compiler, prefix, version, _sha_file(compiler),
-                        variant, NATIVE_BACKENDS[variant], pairs['Target platform'],
+                        variant, backend, pairs['Target platform'],
                         pairs['target os string'], pairs['target arch string'],
-                        wordsize, libdir)
+                        wordsize, libdir,
+                        have_ncg=_native_info_flag(
+                            pairs, 'Have native code generator', backend == 'ncg'),
+                        have_interp=_native_info_flag(
+                            pairs, 'Have interpreter', False),
+                        have_rts_linker=_native_info_flag(
+                            pairs, 'target has RTS linker', True),
+                        unregisterised=_native_info_flag(
+                            pairs, 'Unregisterised', False),
+                        ghc_dynamic=_native_info_flag(
+                            pairs, 'GHC Dynamic', False),
+                        compiler_profiled=_native_info_flag(
+                            pairs, 'GHC Profiled', False),
+                        compiler_debugged=_native_info_flag(
+                            pairs, 'Debug on', False),
+                        rts_ways=_native_info_ways(pairs),
+                        target_has_smp=_native_info_flag(
+                            pairs, 'Support SMP', True),
+                        tables_next_to_code=_native_info_flag(
+                            pairs, 'Tables next to code', True),
+                        leading_underscore=_native_info_flag(
+                            pairs, 'Leading underscore', True))
 
 
 def jdk_vendor_variant(release_text: str) -> tuple[str, str]:
@@ -454,8 +546,19 @@ def query(option: str, target: InstalledTarget | NativeTarget) -> str:
     raise AdapterError(f'unsupported target query {option!r}; no host package/libdir fallback')
 
 
+def _yn(value: bool) -> str:
+    """Render a bound capability as the upstream ``YES``/``NO`` spelling."""
+    return 'YES' if value else 'NO'
+
+
 def _query_native(option: str, target: NativeTarget) -> str:
-    """Answer queries for a bound native-cross install from probed facts."""
+    """Answer queries for a bound native-cross install from probed facts.
+
+    Capability fields render the live ``--info`` answers bound by
+    :func:`load_native_target` (see Note [Native capabilities are probed,
+    not tabled]), never a hardcoded table: a real probe always wins, and
+    only key-omitting minimal probes fall back to the historical constants.
+    """
     if option == '--version':
         return (f'GHC native-cross testsuite adapter, GHC {target.ghc_version}; '
                 f'variant {target.harness_variant} ({target.backend}); '
@@ -467,11 +570,17 @@ def _query_native(option: str, target: NativeTarget) -> str:
                   ('target os string', target.os_name),
                   ('target arch string', target.arch),
                   ('target word size in bits', target.wordsize),
-                  ('Have native code generator', 'YES' if target.backend == 'ncg' else 'NO'),
-                  ('Have interpreter', 'NO'), ('target has RTS linker', 'YES'),
-                  ('Unregisterised', 'NO'), ('GHC Dynamic', 'NO'), ('GHC Profiled', 'NO'),
-                  ('Debug on', 'NO'), ('RTS ways', 'thr'), ('Support SMP', 'YES'),
-                  ('Tables next to code', 'YES'), ('Leading underscore', 'YES'),
+                  ('Have native code generator', _yn(target.have_ncg)),
+                  ('Have interpreter', _yn(target.have_interp)),
+                  ('target has RTS linker', _yn(target.have_rts_linker)),
+                  ('Unregisterised', _yn(target.unregisterised)),
+                  ('GHC Dynamic', _yn(target.ghc_dynamic)),
+                  ('GHC Profiled', _yn(target.compiler_profiled)),
+                  ('Debug on', _yn(target.compiler_debugged)),
+                  ('RTS ways', target.rts_ways),
+                  ('Support SMP', _yn(target.target_has_smp)),
+                  ('Tables next to code', _yn(target.tables_next_to_code)),
+                  ('Leading underscore', _yn(target.leading_underscore)),
                   ('Stage', '0'), ('LibDir', target.libdir),
                   ('cross compiling', 'YES'),
                   ('Harness variant', target.harness_variant),
@@ -1443,10 +1552,25 @@ def configure_harness(namespace: dict, adapter: Path, environ: Mapping[str, str]
                   'have_process', 'have_fast_bignum', 'in_tree_compiler',
                   'tables_next_to_code', 'leading_underscore'):
         setattr(config, field, False)
-    if isinstance(target, NativeTarget) and target.backend == 'ncg':
-        # The probed native compiler genuinely owns an NCG; the JVM route
-        # never does. have_llvm stays False (mirrors run_upstream_runtests).
-        config.have_ncg = True
+    if isinstance(target, NativeTarget):
+        # The probed native compiler reports its own capabilities (see
+        # Note [Native capabilities are probed, not tabled]); the JVM
+        # route never owns any of them. have_llvm stays False (mirrors
+        # run_upstream_runtests); profiling/dynamic/gdb/readelf lanes
+        # stay off (unclaimed, never inferred from the probe).
+        ways = target.rts_ways.split()
+        config.have_ncg = target.have_ncg
+        config.have_interp = target.have_interp
+        config.have_RTS_linker = target.have_rts_linker
+        config.unregisterised = target.unregisterised
+        config.ghc_dynamic = target.ghc_dynamic
+        config.compiler_profiled = target.compiler_profiled
+        config.compiler_debugged = target.compiler_debugged
+        config.debug_rts = 'debug' in ways
+        config.ghc_with_threaded_rts = 'thr' in ways
+        config.target_has_smp = target.target_has_smp
+        config.tables_next_to_code = target.tables_next_to_code
+        config.leading_underscore = target.leading_underscore
     config.have_vanilla = True  # unprofiled JVM mode; not native vanilla .a libraries
     config.libdir = ''  # no invented GHC target package database/libdir
     namespace.update(ghc_compiler_always_flags=shlex.join(flags),
