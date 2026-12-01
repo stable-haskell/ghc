@@ -5070,7 +5070,8 @@ def mermaid_trend_chart(snapshots: list[dict]) -> str:
                 cells_txt = _multibackend_series_cells(snapshots[last_idx], summary_key)
                 sparse_notes.append(
                     f"{label} `{fmt_ratio(last_val)}` "
-                    f"(`log10 {math.log10(last_val):+.3f}`, {cells_txt} benchmarks "
+                    f"(`log10 {math.log10(last_val):+.3f}`, {cells_txt}"
+                    f"{_cells_tooltip_noun(cells_txt)} "
                     f"@ `{labels[last_idx]}`)"
                 )
     nums = [v for _, vals in series for v in vals]
@@ -5538,6 +5539,15 @@ svg text { font-family: system-ui, sans-serif; }
 .legend { font-size: 0.85rem; color: #4b5563; }
 .swatch { display: inline-block; width: 12px; height: 12px; border-radius: 50%;
   margin: 0 4px -1px 12px; }
+.cohort-pill { display: inline-block; padding: 2px 10px; border-radius: 999px;
+  font-size: 0.8rem; font-weight: 600; border: 1px solid; margin-left: 8px;
+  vertical-align: middle; }
+.cohort-same { background: #dcfce7; color: #14532d; border-color: #16a34a; }
+.cohort-mixed { background: #fef3c7; color: #92400e; border-color: #d97706; }
+[data-theme="dark"] .cohort-same { background: #14532d; color: #dcfce7;
+  border-color: #22c55e; }
+[data-theme="dark"] .cohort-mixed { background: #78350f; color: #fde68a;
+  border-color: #d97706; }
 details.fold-section { margin: 14px auto; border: 1px solid #e5e7eb;
   border-radius: 6px; padding: 8px 14px; background: #f9fafb; }
 details.fold-section > summary { cursor: pointer; font-weight: 600;
@@ -5972,7 +5982,8 @@ def svg_trend(snapshots: list[dict], width: int = 880,
         for (x, y), (i, v) in zip(pts, indexed):
             cells_txt = _multibackend_series_cells(snapshots[i], summary_key)
             bench_suffix = (
-                f" ({xml_escape(cells_txt)} benchmarks)"
+                f" ({xml_escape(cells_txt)}"
+                f"{_cells_tooltip_noun(cells_txt)})"
                 if cells_txt != "n/a"
                 else ""
             )
@@ -6051,7 +6062,8 @@ def svg_trend(snapshots: list[dict], width: int = 880,
                 f'<circle cx="{x_of(i, n):.1f}" cy="{y_of(v):.1f}" r="4" '
                 f'{marker}>'
                 f"<title>{xml_escape(label)}: {fmt_ratio(v)} "
-                f"({xml_escape(cells_txt)} benchmarks){warn}</title></circle>"
+                f"({xml_escape(cells_txt)}"
+                f"{_cells_tooltip_noun(cells_txt)}){warn}</title></circle>"
             )
         parts.append("</g>")
     for slot, family, label, speed, _dashed, values in nofib_series:
@@ -6224,13 +6236,17 @@ def svg_dumbbell(old: dict, new: dict, old_label: str, new_label: str,
                     backend, b_info["label"])
                 header_title = (
                     f"{short_label} warm coverage "
-                    f"({carry_info['resolved']}/{carry_info['total']} cells, "
-                    f"carried from {carry_info['snap_id']}{gap_suffix})"
+                    f"({carry_info['resolved']} resolved warm cells, "
+                    f"carried from {carry_info['snap_id']}{gap_suffix}; "
+                    f"see Coverage accounting for the warm-eligible N/M)"
                 )
             else:
+                cold_n = sum(
+                    1 for cid in cell_ids if cid in COLD_ONLY_CELL_IDS)
                 header_title = (
                     f"{b_info['label']} warm coverage "
-                    f"({resolved_n}/{len(cell_ids)} cells{gap_suffix})"
+                    f"({resolved_n}/{len(cell_ids) - cold_n} "
+                    f"warm-eligible cells{gap_suffix})"
                 )
             parts.append(
                 f'<g data-backend="{backend}" data-family="{b_info["family"]}">'
@@ -8669,11 +8685,36 @@ def _multibackend_series_value(snapshot: dict, summary_key: str) -> float | None
     return None
 
 
+def _cells_tooltip_noun(cells_txt: str) -> str:
+    """``""`` after warm-eligible counts, ``" benchmarks"`` otherwise."""
+    if "warm-eligible" in cells_txt:
+        return ""
+    return " benchmarks"
+
+
+def _warm_eligible_cells_text(resolved: int, total: int,
+                              snapshot: dict) -> str:
+    """Warm tooltip count over the warm-eligible denominator.
+
+    The cold-only single-shot cells are subtracted from the denominator so
+    a snapshot that ran every warm-eligible cell reports ``38/38
+    warm-eligible`` instead of the misleading ``38/42``.
+    """
+    cells = snapshot.get("cells") or {}
+    cold = (sum(1 for cid in cells if cid in COLD_ONLY_CELL_IDS)
+            if isinstance(cells, dict) else 0)
+    eligible = max(0, total - cold)
+    suffix = f" (+{cold} cold-only)" if cold else ""
+    return f"{resolved}/{eligible} warm-eligible{suffix}"
+
+
 def _multibackend_series_cells(snapshot: dict, summary_key: str) -> str:
     """``resolved/total`` benchmark count for a trend series tooltip.
 
-    Non-JVM series report ``"n/a"`` without canonical ``accept``
-    provenance (INV-TEST-004).
+    Warm series report the warm-eligible denominator (cold-only single-shot
+    cells excluded — see Note [Lane 98 warm-eligible denominator]); cold
+    series keep the plain ``N/M`` count. Non-JVM series report ``"n/a"``
+    without canonical ``accept`` provenance (INV-TEST-004).
     """
     backend = _trend_series_backend(summary_key)
     if (backend is not None and isinstance(snapshot, dict)
@@ -8686,8 +8727,10 @@ def _multibackend_series_cells(snapshot: dict, summary_key: str) -> str:
     if summary_key == "suite_warm":
         summary = snapshot.get("suite_summary") or {}
         resolved = summary.get("paired_cells")
-        return f"{resolved}/{max(snap_total, resolved)}" if isinstance(
-            resolved, int) else "n/a"
+        if not isinstance(resolved, int):
+            return "n/a"
+        return _warm_eligible_cells_text(
+            resolved, max(snap_total, resolved), snapshot)
     if summary_key == "suite_cold":
         summary = snapshot.get("suite_summary") or {}
         resolved = summary.get("paired_cold_cells")
@@ -8708,7 +8751,11 @@ def _multibackend_series_cells(snapshot: dict, summary_key: str) -> str:
     total = summary.get("total_cells", snap_total)
     if isinstance(resolved, int) and isinstance(total, int):
         total = max(total, snap_total, resolved)
-    return f"{resolved}/{total}"
+    else:
+        return f"{resolved}/{total}"
+    if summary_key.endswith("_cold"):
+        return f"{resolved}/{total}"
+    return _warm_eligible_cells_text(resolved, total, snapshot)
 
 
 # --------------------------------------------------------------------------
@@ -8886,13 +8933,22 @@ def apply_backend_carryforward(
     return merged, carried
 
 
+_COVERAGE_LEADING_RE = re.compile(r"^\s*(\d+)\s*/\s*(\d+)")
+
+
 def _parse_cells_coverage(cells_txt: str) -> tuple[int, int] | None:
-    """``"N/M"`` coverage string to ``(N, M)`` (``"n/a"`` -> None)."""
+    """Leading ``N/M`` coverage pair in *cells_txt* (``"n/a"`` -> None).
+
+    Warm tooltips carry a ``"N/M warm-eligible (+K cold-only)"`` suffix;
+    only the leading pair feeds opacity/partial-coverage decisions.
+    """
     if not isinstance(cells_txt, str) or "/" not in cells_txt:
         return None
+    match = _COVERAGE_LEADING_RE.match(cells_txt)
+    if not match:
+        return None
     try:
-        num_s, den_s = cells_txt.split("/", 1)
-        return (int(num_s.strip()), int(den_s.strip()))
+        return (int(match.group(1)), int(match.group(2)))
     except (ValueError, AttributeError):
         return None
 
@@ -8996,6 +9052,774 @@ def _common_subset_tooltip_suffix(cells_prev: object, cells_cur: object,
     count, geo_prev, geo_cur = result
     return (f" common-set ({count}/{count}): {fmt_ratio(geo_prev)} "
             f"-&gt; {fmt_ratio(geo_cur)}")
+
+
+# --------------------------------------------------------------------------
+# Lane 98: Category Performance Spider, warm-eligible coverage accounting,
+# and same-commit cohort transparency
+# --------------------------------------------------------------------------
+#
+# Note [Lane 98 warm-eligible denominator]
+# ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+# Four single-shot harness cells never produce a warm (JIT steady-state)
+# measurement by design — their native harness runs once and exits, so
+# there is no ``native_warm_ms`` and no warm pair on any backend. They
+# are listed in ``COLD_ONLY_CELL_IDS`` and are EXCLUDED from every warm
+# ``N/M`` denominator: a snapshot that resolves every warm-eligible cell
+# reports ``38/38`` (warm-eligible), never ``38/42``. Missing warm cells
+# on any other cell are bucketed by :func:`classify_missing_reason` into
+# ``timeout`` / ``compile-fail`` / ``unsupported-primop`` / ``not-run``.
+# See Note [INV-TEST-002]: empty/missing cells never fabricate ``1.0x``.
+# --------------------------------------------------------------------------
+
+#: Cold-only single-shot cells (warm measurement impossible by design).
+COLD_ONLY_CELL_IDS: frozenset[str] = frozenset({
+    "bignum-arith-show:sentinel-t22671",
+    "compile-module-graph:default",
+    "self-compile-hello:backend",
+    "self-compile-hello:source_composite",
+})
+
+#: Missing-warm-cell reason buckets (classifier priority order).
+MISSING_REASONS: tuple[str, ...] = (
+    "cold-only",
+    "timeout",
+    "compile-fail",
+    "unsupported-primop",
+    "not-run",
+)
+
+#: Backends plotted on the category spider. Temurin/GraalVM resolve on the
+#: latest snapshot; the rest ride the canonical carry-forward merge
+#: (INV-TEST-004: only canonical-``accept`` sources ever carry).
+SPIDER_BACKENDS: tuple[str, ...] = (
+    "temurin",
+    "graalvm",
+    "clr_net10",
+    "llvm_phaseb",
+    "wasmgc_wasmtime47",
+)
+
+#: Spider categories: (display name, measurement kind). Bench cells map to
+#: a category via :func:`_spider_category`; ``NoFib`` aggregates backend
+#: NoFib summaries (carried forward when the latest snapshot has none).
+SPIDER_CATEGORIES: tuple[tuple[str, str], ...] = (
+    ("Arith & Bignum", "warm"),
+    ("Strings & Arrays", "warm"),
+    ("Higher-Order & Laziness", "warm"),
+    ("Concurrency & STM", "warm"),
+    ("Exceptions & FFI", "warm"),
+    ("Cold Startup", "cold"),
+    ("NoFib", "nofib"),
+)
+
+_TIMEOUT_RE = re.compile(
+    r"timeout|timed?\s*-?\s*out|deadline|exit_code=124", re.IGNORECASE)
+_UNSUPPORTED_RE = re.compile(
+    r"unsupported|unknown primop|refuse-|canonical-gap|not supported",
+    re.IGNORECASE)
+_COMPILE_FAIL_RE = re.compile(
+    r"compil|fail|mismatch|error|exception|abort|coredump|segfault",
+    re.IGNORECASE)
+
+
+def _spider_category(cell_id: str) -> str | None:
+    """Spider category for a benchmark cell id, else None.
+
+    Cold-only cells (present or historical) always map to ``Cold Startup``.
+    Unknown future cells return None so the spider never mislabels them;
+    they are reported via ``uncategorized`` in
+    :func:`spider_category_geomeans`.
+    """
+    if not isinstance(cell_id, str):
+        return None
+    if (cell_id in COLD_ONLY_CELL_IDS
+            or cell_id.startswith(("compile-module-graph:",
+                                   "self-compile-hello:"))):
+        return "Cold Startup"
+    if cell_id.startswith((
+            "bignum-arith-show:", "carry-overflow:", "collatz:", "fib:",
+            "integer-divmod:", "primes:", "rfib:", "tak:", "tail-sum:",
+            "thunk-sieve:", "wheel-sieve1:", "word-bitops:")):
+        return "Arith & Bignum"
+    if cell_id.startswith((
+            "addr-scan-copy:", "bytearray-compare-copy:",
+            "bytestring-builder-binary:", "json-parse-render:")):
+        return "Strings & Arrays"
+    if cell_id.startswith((
+            "higher-order-pap:", "nqueens:", "rb-tree-map:")):
+        return "Higher-Order & Laziness"
+    if cell_id.startswith((
+            "atomic-primops-cas:", "mvar-pingpong:", "stm-",
+            "thread-enumerate:", "thread-ring:")):
+        return "Concurrency & STM"
+    if cell_id.startswith((
+            "exception-catch-unwind:", "ffi-downcall-upcall:")):
+        return "Exceptions & FFI"
+    return None
+
+
+def _spider_ratio_key(backend: str, kind: str) -> str:
+    """Cell ratio key for *backend* under spider measurement *kind*."""
+    if kind == "cold":
+        if backend == "temurin":
+            return "cold_ratio"
+        return f"{backend}_cold_ratio"
+    if backend == "temurin":
+        return "warm_ratio"
+    return f"{backend}_warm_ratio"
+
+
+def classify_missing_reason(
+        cell_id: str, why: dict | None) -> str:
+    """Bucket a missing warm cell into one of :data:`MISSING_REASONS`.
+
+    ``cold-only`` wins for the design-cold cells; ``not-run`` covers both
+    cells with no failure record at all and records whose status text
+    matches no failure bucket (the raw status stays visible in the
+    accounting table so nothing is hidden).
+    """
+    if cell_id in COLD_ONLY_CELL_IDS:
+        return "cold-only"
+    if not isinstance(why, dict):
+        return "not-run"
+    text = f"{why.get('status') or ''} {why.get('reason') or ''}"
+    if _TIMEOUT_RE.search(text):
+        return "timeout"
+    if _UNSUPPORTED_RE.search(text):
+        return "unsupported-primop"
+    if _COMPILE_FAIL_RE.search(text):
+        return "compile-fail"
+    return "not-run"
+
+
+def warm_eligible_cell_ids(cells: dict) -> list[str]:
+    """Cell ids eligible for a warm measurement (cold-only excluded)."""
+    if not isinstance(cells, dict):
+        return []
+    return sorted(
+        cid for cid, entry in cells.items()
+        if isinstance(entry, dict) and cid not in COLD_ONLY_CELL_IDS)
+
+
+def coverage_accounting(
+        cells: dict,
+        backends: tuple[str, ...] = SPIDER_BACKENDS,
+) -> dict[str, dict]:
+    """Per-backend warm coverage over the warm-eligible denominator.
+
+    Returns ``{backend: {"resolved", "eligible", "missing", "cold_only"}}``
+    where ``missing`` maps each reason in :data:`MISSING_REASONS` to the
+    sorted cell ids bucketed there (empty buckets included) and
+    ``cold_only`` lists the cold-only cells present in *cells*.
+    """
+    eligible = warm_eligible_cell_ids(cells)
+    out: dict[str, dict] = {}
+    for backend in backends:
+        rkey = _spider_ratio_key(backend, "warm")
+        resolved = 0
+        missing: dict[str, list[str]] = {reason: [] for reason in MISSING_REASONS}
+        for cid in eligible:
+            entry = cells.get(cid)
+            ratio = (_positive_finite_number(entry.get(rkey))
+                     if isinstance(entry, dict) else None)
+            if ratio is not None:
+                resolved += 1
+                continue
+            why = (backend_why_not(entry, backend)
+                   if isinstance(entry, dict) else None)
+            missing[classify_missing_reason(cid, why)].append(cid)
+        out[backend] = {
+            "resolved": resolved,
+            "eligible": len(eligible),
+            "missing": missing,
+            "cold_only": sorted(
+                cid for cid in cells if cid in COLD_ONLY_CELL_IDS),
+        }
+    return out
+
+
+def _nofib_spider_sources(snapshots: list[dict]) -> dict[str, dict]:
+    """Most-recent NoFib geomean per backend (walking back from latest).
+
+    Temurin prefers ``nofib_summary`` over ``nofib_norm_summary``; GraalVM
+    prefers ``graal_nofib_summary`` over ``graal_nofib_norm_summary``.
+    Non-JVM slots resolve only with canonical ``accept`` provenance
+    (INV-TEST-004). Each entry carries ``geomean``/``passed``/``total``/
+    ``snapshot`` so tooltips stay honest about the source wave.
+    """
+    wants: dict[str, tuple[str, ...]] = {
+        "temurin": ("nofib_summary", "nofib_norm_summary"),
+        "graalvm": ("graal_nofib_summary", "graal_nofib_norm_summary"),
+        "clr_net10": ("clr_nofib_summary",),
+        "llvm_phaseb": ("llvm_phaseb_nofib_summary",),
+        "wasmgc_wasmtime47": ("wasmgc_nofib_summary",),
+    }
+    out: dict[str, dict] = {}
+    for snap in reversed(snapshots):
+        if not isinstance(snap, dict):
+            continue
+        for backend, slots in wants.items():
+            if backend in out:
+                continue
+            if (backend in NON_JVM_PROVENANCE_BACKENDS
+                    and not backend_has_canonical_accept(snap, backend)):
+                continue
+            for slot in slots:
+                summary = snap.get(slot)
+                if not isinstance(summary, dict):
+                    continue
+                value = _positive_finite_number(summary.get("geomean_ratio"))
+                if value is None:
+                    continue
+                coverage = _nofib_summary_coverage(summary)
+                out[backend] = {
+                    "geomean": value,
+                    "passed": coverage[0] if coverage else 0,
+                    "total": coverage[1] if coverage else 0,
+                    "snapshot": str(snap.get("id")),
+                }
+                break
+    return out
+
+
+def spider_category_geomeans(
+        render_cells: dict,
+        snapshots: list[dict] | None = None,
+) -> tuple[list[str], dict[str, dict[str, dict]], list[str]]:
+    """Per-category geomeans for the spider chart (INV-TEST-002 safe).
+
+    Returns ``(categories, series, uncategorized)`` where ``series`` maps
+    ``backend -> category -> {"geomean", "resolved", "total", "kind",
+    "source"}``. Backends/categories with no positive finite ratio simply
+    have no entry — callers must skip them, never fabricate ``1.0x``.
+    ``uncategorized`` lists warm-eligible cells no category claimed.
+    """
+    categories = [name for name, _ in SPIDER_CATEGORIES]
+    kinds = {name: kind for name, kind in SPIDER_CATEGORIES}
+    series: dict[str, dict[str, dict]] = {}
+    uncategorized: list[str] = []
+    cells = render_cells if isinstance(render_cells, dict) else {}
+    for backend in SPIDER_BACKENDS:
+        for name in categories:
+            kind = kinds[name]
+            if kind == "nofib":
+                continue
+            rkey = _spider_ratio_key(backend, kind)
+            cat_cells = [cid for cid in cells
+                         if _spider_category(cid) == name]
+            ratios = [
+                _positive_finite_number(cells[cid].get(rkey))
+                for cid in cat_cells
+                if isinstance(cells.get(cid), dict)
+            ]
+            ratios = [r for r in ratios if r is not None]
+            value = safe_geomean(ratios) if ratios else None
+            if value is None:
+                continue
+            series.setdefault(backend, {})[name] = {
+                "geomean": value,
+                "resolved": len(ratios),
+                "total": len(cat_cells),
+                "kind": kind,
+                "source": "cells",
+            }
+    if snapshots:
+        for backend, nofib in _nofib_spider_sources(snapshots).items():
+            if backend not in SPIDER_BACKENDS:
+                continue
+            series.setdefault(backend, {})["NoFib"] = {
+                "geomean": nofib["geomean"],
+                "resolved": nofib["passed"],
+                "total": nofib["total"],
+                "kind": "nofib",
+                "source": nofib["snapshot"],
+            }
+    for cid in warm_eligible_cell_ids(cells):
+        if _spider_category(cid) is None:
+            uncategorized.append(cid)
+    present = [name for name in categories
+               if any(name in cats for cats in series.values())]
+    return (present, series, sorted(uncategorized))
+
+
+def commit_cohort_status(
+        history: dict,
+        render_cells: dict | None = None,
+        carried: dict | None = None,
+) -> dict:
+    """Same-vs-mixed commit cohort for every plotted backend.
+
+    Temurin/GraalVM resolve on the latest snapshot commit; carried-forward
+    backends resolve on their carry-source snapshot commit. ``state`` is
+    ``"same"`` only when every plotted backend shares one exact commit
+    SHA, else ``"mixed"`` (``"unknown"`` when nothing is plotted).
+    """
+    snapshots = [s for s in history.get("snapshots", [])
+                 if isinstance(s, dict)]
+    if not snapshots:
+        return {"state": "unknown", "entries": [], "latest_commit": None,
+                "latest_id": None}
+    latest = snapshots[-1]
+    latest_commit = latest.get("commit")
+    latest_id = str(latest.get("id"))
+    if render_cells is None:
+        render_cells = _sanitized_render_cells(latest)
+    if carried is None:
+        carried = carried_backend_sources(snapshots)
+    entries: list[dict] = []
+    cells = render_cells if isinstance(render_cells, dict) else {}
+    for backend in ("temurin", "graalvm"):
+        if backend not in SPIDER_BACKENDS:
+            continue
+        rkey = _spider_ratio_key(backend, "warm")
+        resolved = sum(
+            1 for entry in cells.values()
+            if isinstance(entry, dict)
+            and _positive_finite_number(entry.get(rkey)) is not None)
+        if not resolved and backend != "temurin":
+            continue
+        entries.append({
+            "backend": backend,
+            "label": BACKENDS[backend]["label"],
+            "commit": latest_commit,
+            "snapshot": latest_id,
+            "carried": False,
+            "resolved": resolved,
+        })
+    for backend, info in (carried or {}).items():
+        if backend not in SPIDER_BACKENDS:
+            continue
+        idx = info.get("index")
+        src = (snapshots[idx] if isinstance(idx, int) and 0 <= idx < len(snapshots)
+               else {})
+        entries.append({
+            "backend": backend,
+            "label": _CARRYFORWARD_SHORT_LABELS.get(
+                backend, BACKENDS.get(backend, {}).get("label", backend)),
+            "commit": src.get("commit") if isinstance(src, dict) else None,
+            "snapshot": info.get("snap_id"),
+            "carried": True,
+            "resolved": info.get("resolved", 0),
+        })
+    commits = {entry["commit"] for entry in entries
+               if entry.get("commit")}
+    if not entries:
+        state = "unknown"
+    elif len(commits) <= 1:
+        state = "same"
+    else:
+        state = "mixed"
+    return {"state": state, "entries": entries,
+            "latest_commit": latest_commit, "latest_id": latest_id}
+
+
+def _short_sha(sha: object) -> str:
+    """First 9 hex chars of a commit SHA for pill display."""
+    text = str(sha) if sha is not None else ""
+    return text[:9] if text else "unknown"
+
+
+def cohort_backend_cells(
+        history: dict,
+        latest_cells: dict,
+        carried: dict | None,
+) -> dict[str, dict]:
+    """Per-backend cells at each plotted backend's own commit.
+
+    Temurin/GraalVM use the latest snapshot cells; carried-forward backends
+    use their carry-source snapshot cells so ``Why N < M`` accounting always
+    reflects the commit the numbers were actually measured at.
+    """
+    snapshots = [s for s in history.get("snapshots", [])
+                 if isinstance(s, dict)]
+    out: dict[str, dict] = {
+        "temurin": latest_cells,
+        "graalvm": latest_cells,
+    }
+    for backend, info in (carried or {}).items():
+        if backend not in SPIDER_BACKENDS:
+            continue
+        idx = info.get("index")
+        if isinstance(idx, int) and 0 <= idx < len(snapshots):
+            out[backend] = _sanitized_render_cells(snapshots[idx])
+    return out
+
+
+def cohort_coverage_accounting(
+        history: dict,
+        latest_cells: dict,
+        carried: dict | None,
+) -> tuple[dict[str, dict], dict[str, dict]]:
+    """``(accounting, cells_by_backend)`` at each backend's own commit."""
+    cells_by_backend = cohort_backend_cells(history, latest_cells, carried)
+    accounting: dict[str, dict] = {}
+    for backend, cells in cells_by_backend.items():
+        accounting[backend] = coverage_accounting(cells, (backend,))[backend]
+    return (accounting, cells_by_backend)
+
+
+def render_cohort_pill_html(status: dict) -> str:
+    """Commit-cohort transparency pill (green same / amber mixed).
+
+    Green ``Same-commit cohort (<sha>)`` only when every plotted backend
+    shares the exact commit SHA; otherwise amber ``Mixed-commit
+    carry-forward`` listing each backend group with its exact SHA so
+    commit/wave drift is visible rather than hidden.
+    """
+    if not isinstance(status, dict):
+        return ""
+    state = status.get("state")
+    entries = status.get("entries") or []
+    if state not in ("same", "mixed") or not entries:
+        return ""
+    detail = "; ".join(
+        f"{entry.get('label', entry.get('backend'))} @ "
+        f"{entry.get('commit')} ({entry.get('snapshot')})"
+        for entry in entries)
+    if state == "same":
+        sha = _short_sha(entries[0].get("commit"))
+        return (
+            '<span class="cohort-pill cohort-same" role="status" '
+            f'title="{xml_escape(detail)}">Same-commit cohort '
+            f"({xml_escape(sha)})</span>")
+    groups: dict[str, list[str]] = {}
+    for entry in entries:
+        groups.setdefault(
+            str(entry.get("commit") or "unknown"),
+            []).append(str(entry.get("label", entry.get("backend"))))
+    group_txt = " \u00b7 ".join(
+        f"{'/'.join(labels)} @ {_short_sha(sha)}"
+        for sha, labels in groups.items())
+    return (
+        '<span class="cohort-pill cohort-mixed" role="status" '
+        f'title="{xml_escape(detail)}">Mixed-commit carry-forward '
+        f"({xml_escape(group_txt)})</span>")
+
+
+def render_cohort_markdown_line(status: dict) -> str:
+    """One-line cohort statement for ``PERF-DASHBOARD.md``."""
+    if not isinstance(status, dict):
+        return ""
+    state = status.get("state")
+    entries = status.get("entries") or []
+    if state not in ("same", "mixed") or not entries:
+        return ""
+    if state == "same":
+        return (f"Commit cohort: same-commit "
+                f"(`{_short_sha(entries[0].get('commit'))}`).")
+    groups: dict[str, list[str]] = {}
+    for entry in entries:
+        groups.setdefault(
+            str(entry.get("commit") or "unknown"),
+            []).append(str(entry.get("label", entry.get("backend"))))
+    group_txt = " \u00b7 ".join(
+        f"{'/'.join(labels)} @ {_short_sha(sha)}"
+        for sha, labels in groups.items())
+    return f"Commit cohort: mixed-commit carry-forward ({group_txt})."
+
+
+def svg_spider(
+        categories: list[str],
+        series: dict[str, dict[str, dict]],
+        accounting: dict[str, dict] | None = None,
+        carried: dict | None = None,
+        width: int = 880,
+        height: int = 580,
+) -> str:
+    """Category Performance Spider/Radar on a log10 radial scale.
+
+    Rings at 0.5x, 1.0x (dashed parity), 2.0x, 5.0x, 10.0x (extended when a
+    category exceeds 10x); closer to the center means faster. Backends with
+    no resolved category leave a gap — missing data is never rendered as
+    ``1.0x`` (INV-TEST-002). Every marker carries a hover ``<title>``
+    with the exact category geomean and ``N/M`` cell coverage.
+    """
+    if not categories or not series:
+        return ""
+    plotted = [b for b in SPIDER_BACKENDS if b in series]
+    if not plotted:
+        return ""
+    vmax = 0.0
+    for backend in plotted:
+        for name in categories:
+            point = series[backend].get(name)
+            if isinstance(point, dict):
+                value = _positive_finite_number(point.get("geomean"))
+                if value is not None:
+                    vmax = max(vmax, value)
+    if not (vmax > 0 and math.isfinite(vmax)):
+        return ""
+    ticks = [0.5, 1.0, 2.0, 5.0, 10.0]
+    while vmax > ticks[-1] and len(ticks) < 10:
+        ticks.append(ticks[-1] * 2.0)
+    lo = math.log10(0.5)
+    hi = math.log10(ticks[-1])
+    cx = width / 2.0
+    cy = 252.0
+    radius = 195.0
+
+    def radius_of(value: float) -> float:
+        frac = (math.log10(value) - lo) / (hi - lo)
+        return max(7.0, min(radius, frac * radius))
+
+    def point_of(index: int, value: float) -> tuple[float, float]:
+        angle = -math.pi / 2.0 + index * 2.0 * math.pi / len(categories)
+        rad = radius_of(value)
+        return (cx + rad * math.cos(angle), cy + rad * math.sin(angle))
+
+    parts = [
+        f'<svg viewBox="0 0 {width} {height}" role="img" '
+        'aria-label="Category performance spider: per-category geomean '
+        'ratio vs native GHC on a log10 radial scale. 1.0x dashed ring is '
+        'parity; closer to the center is faster.">',
+        "<title>Category performance spider: per-category geomean ratio "
+        "vs native GHC (log10 radial scale; 1.0x dashed parity; closer to "
+        "center is faster; missing points mean no data, never 1.0x)"
+        "</title>",
+    ]
+    for tick in ticks:
+        rad = radius_of(tick)
+        dash_attr = 'stroke-dasharray="6 4" ' if tick == 1.0 else ""
+        parts.append(
+            f'<circle cx="{cx:.1f}" cy="{cy:.1f}" r="{rad:.1f}" fill="none" '
+            'stroke="currentColor" stroke-opacity="0.25" '
+            f"{dash_attr}/>"
+        )
+        label = "1.0x parity" if tick == 1.0 else f"{tick:g}x"
+        parts.append(
+            f'<text x="{cx:.1f}" y="{cy - rad - 4:.1f}" text-anchor="middle" '
+            'font-size="10" fill="currentColor" fill-opacity="0.75">'
+            f"{xml_escape(label)}</text>"
+        )
+    for index, name in enumerate(categories):
+        angle = -math.pi / 2.0 + index * 2.0 * math.pi / len(categories)
+        ex = cx + radius * math.cos(angle)
+        ey = cy + radius * math.sin(angle)
+        parts.append(
+            f'<line x1="{cx:.1f}" y1="{cy:.1f}" x2="{ex:.1f}" y2="{ey:.1f}" '
+            'stroke="currentColor" stroke-opacity="0.25"/>'
+        )
+        lx = cx + (radius + 22.0) * math.cos(angle)
+        ly = cy + (radius + 22.0) * math.sin(angle)
+        cos_a = math.cos(angle)
+        anchor = ("start" if cos_a > 0.3 else
+                  "end" if cos_a < -0.3 else "middle")
+        parts.append(
+            f'<text x="{lx:.1f}" y="{ly:.1f}" text-anchor="{anchor}" '
+            'font-size="11" fill="currentColor" fill-opacity="0.9">'
+            f"{xml_escape(name)}</text>"
+        )
+    for backend in plotted:
+        color = BACKENDS[backend]["color"]
+        label = BACKENDS[backend]["label"]
+        coords: list[tuple[float, float] | None] = []
+        for index, name in enumerate(categories):
+            point = series[backend].get(name)
+            value = (_positive_finite_number(point.get("geomean"))
+                     if isinstance(point, dict) else None)
+            coords.append(point_of(index, value) if value else None)
+        for index in range(len(categories)):
+            other = (index + 1) % len(categories)
+            if coords[index] is None or coords[other] is None:
+                continue
+            x1, y1 = coords[index]  # type: ignore[misc]
+            x2, y2 = coords[other]  # type: ignore[misc]
+            parts.append(
+                f'<line x1="{x1:.1f}" y1="{y1:.1f}" x2="{x2:.1f}" y2="{y2:.1f}" '
+                f'stroke="{color}" stroke-width="2" stroke-linecap="round"/>'
+            )
+        if all(coord is not None for coord in coords):
+            pts = " ".join(
+                f"{coord[0]:.1f},{coord[1]:.1f}"  # type: ignore[index]
+                for coord in coords if coord is not None)
+            parts.append(
+                f'<polygon points="{pts}" fill="{color}" fill-opacity="0.07" '
+                'stroke="none"/>'
+            )
+        for index, name in enumerate(categories):
+            if coords[index] is None:
+                continue
+            point = series[backend].get(name)
+            value = (point or {}).get("geomean")
+            resolved = (point or {}).get("resolved", 0)
+            total = (point or {}).get("total", 0)
+            kind = (point or {}).get("kind", "warm")
+            unit = ("cold cells" if kind == "cold"
+                    else "benchmarks" if kind == "nofib" else "warm cells")
+            source = (point or {}).get("source", "")
+            src_txt = (f", from {source}" if kind == "nofib" and source
+                       and source != "cells" else "")
+            tip = (f"{label} \u00b7 {name}: {fmt_ratio(value)} geomean "
+                   f"({resolved}/{total} {unit}{src_txt})")
+            x, y = coords[index]  # type: ignore[misc]
+            parts.append(
+                f'<circle cx="{x:.1f}" cy="{y:.1f}" r="4.5" fill="{color}">'
+                f"<title>{xml_escape(tip)}</title></circle>"
+            )
+    legend_y = cy + radius + 44.0
+    lx = 16.0
+    for backend in plotted:
+        color = BACKENDS[backend]["color"]
+        label = BACKENDS[backend]["label"]
+        acct = (accounting or {}).get(backend, {})
+        cov = ""
+        if isinstance(acct, dict) and acct.get("eligible"):
+            cov = f" {acct['resolved']}/{acct['eligible']} warm-eligible"
+            carry = (carried or {}).get(backend)
+            if carry is not None:
+                cov += f" (carried from {carry.get('snap_id')})"
+        parts.append(
+            f'<circle cx="{lx + 6:.1f}" cy="{legend_y - 4:.1f}" r="5" '
+            f'fill="{color}"/>'
+            f'<text x="{lx + 16:.1f}" y="{legend_y:.1f}" font-size="11" '
+            'fill="currentColor" fill-opacity="0.9">'
+            f"{xml_escape(label + cov)}</text>"
+        )
+        lx += 16 + 7 * (len(label + cov)) + 26.0
+        if lx > width - 40:
+            lx = 16.0
+            legend_y += 18.0
+    parts.append(
+        f'<text x="{cx:.1f}" y="{legend_y + 22:.1f}" text-anchor="middle" '
+        'font-size="11" fill="currentColor" fill-opacity="0.75">'
+        "Log10 radial scale; 1.0x dashed ring is parity with native GHC; "
+        "closer to the center is faster; gaps mean no data (never 1.0x)."
+        "</text>"
+    )
+    parts.append("</svg>")
+    return "\n".join(parts)
+
+
+def _missing_reason_summary(missing: dict[str, list[str]]) -> str:
+    """Compact ``reason(n)`` summary for tooltips (non-empty reasons)."""
+    bits = [f"{reason}({len(cells)})"
+            for reason in MISSING_REASONS
+            if (cells := missing.get(reason))]
+    return ", ".join(bits) if bits else "complete"
+
+
+def render_coverage_accounting_html(
+        accounting: dict[str, dict],
+        render_cells: dict,
+        snapshots: list[dict] | None = None,
+) -> str:
+    """Collapsible ``Why N < M`` coverage accounting (HTML ``<details>``).
+
+    Every plotted backend shows its warm ``N/M`` over the warm-eligible
+    denominator plus exact counts and cell names per missing reason; the
+    cold-only single-shot cells are listed once as excluded-by-design
+    (present and snapshot-absent alike).
+    """
+    if not isinstance(accounting, dict) or not accounting:
+        return ""
+    cells = render_cells if isinstance(render_cells, dict) else {}
+    present_cold = sorted(cid for cid in cells if cid in COLD_ONLY_CELL_IDS)
+    absent_cold = sorted(cid for cid in COLD_ONLY_CELL_IDS if cid not in cells)
+    head = ("<tr><th>Backend</th><th>Warm N/M "
+            "(warm-eligible)</th>" + "".join(
+                f"<th>{xml_escape(reason)}</th>"
+                for reason in MISSING_REASONS) + "</tr>")
+    rows: list[str] = []
+    for backend in SPIDER_BACKENDS:
+        acct = accounting.get(backend)
+        if not isinstance(acct, dict):
+            continue
+        label = BACKENDS.get(backend, {}).get("label", backend)
+        tip = (f"{label}: {acct['resolved']}/{acct['eligible']} "
+               f"warm-eligible; {_missing_reason_summary(acct['missing'])}")
+        tds = [f"<td>{xml_escape(label)}</td>",
+               f"<td class='num' title=\"{xml_escape(tip)}\">"
+               f"{acct['resolved']}/{acct['eligible']}</td>"]
+        for reason in MISSING_REASONS:
+            names = acct["missing"].get(reason, [])
+            if not names:
+                tds.append("<td class='num'>0</td>")
+                continue
+            listed = "<br>".join(
+                f"<code>{xml_escape(cid)}</code>" for cid in names)
+            tds.append(f"<td class='num'>{len(names)}<br>{listed}</td>")
+        rows.append("<tr>" + "".join(tds) + "</tr>")
+    cold_note = (
+        "Cold-only single-shot cells (no warm measurement by design, "
+        "excluded from every warm M): "
+        + (", ".join(f"<code>{xml_escape(cid)}</code>" for cid in present_cold)
+           if present_cold else "none on this snapshot")
+        + ". Snapshot-absent cold-only cells: "
+        + (", ".join(f"<code>{xml_escape(cid)}</code>" for cid in absent_cold)
+           if absent_cold else "none")
+        + ".")
+    return (
+        '<details class="fold-section">'
+        "<summary>Coverage accounting (Why N &lt; M) \u2014 warm-eligible "
+        "denominator with exact missing-cell reasons</summary>"
+        f"<p>{cold_note}</p>"
+        "<table>" + head + "".join(rows) + "</table></details>"
+    )
+
+
+def render_spider_markdown(
+        categories: list[str],
+        series: dict[str, dict[str, dict]],
+) -> str:
+    """Spider category geomeans as a Markdown table."""
+    plotted = [b for b in SPIDER_BACKENDS if b in series]
+    if not categories or not plotted:
+        return ""
+    header = ("| Category | "
+              + " | ".join(BACKENDS[b]["label"] for b in plotted) + " |")
+    out = ["### Category spider (per-category geomean vs native)", "",
+           header, "| --- | " + " | ".join(["---"] * len(plotted)) + " |"]
+    for name in categories:
+        cells_out = []
+        for backend in plotted:
+            point = series[backend].get(name)
+            if not isinstance(point, dict):
+                cells_out.append("n/a")
+                continue
+            cells_out.append(
+                f"{fmt_ratio(point.get('geomean'))} "
+                f"({point.get('resolved')}/{point.get('total')})")
+        out.append("| " + name + " | " + " | ".join(cells_out) + " |")
+    out += [""]
+    return "\n".join(out)
+
+
+def render_coverage_accounting_markdown(
+        accounting: dict[str, dict],
+        render_cells: dict,
+) -> str:
+    """``Why N < M`` coverage accounting as Markdown."""
+    if not isinstance(accounting, dict) or not accounting:
+        return ""
+    cells = render_cells if isinstance(render_cells, dict) else {}
+    present_cold = sorted(cid for cid in cells if cid in COLD_ONLY_CELL_IDS)
+    absent_cold = sorted(cid for cid in COLD_ONLY_CELL_IDS if cid not in cells)
+    out = ["### Coverage accounting (Why N < M)", "",
+           "Warm-eligible denominator: cold-only single-shot cells are "
+           "excluded by design. Present cold-only: "
+           + (", ".join(f"`{cid}`" for cid in present_cold)
+              if present_cold else "none")
+           + ". Snapshot-absent cold-only: "
+           + (", ".join(f"`{cid}`" for cid in absent_cold)
+              if absent_cold else "none")
+           + ".",
+           ""]
+    for backend in SPIDER_BACKENDS:
+        acct = accounting.get(backend)
+        if not isinstance(acct, dict):
+            continue
+        label = BACKENDS.get(backend, {}).get("label", backend)
+        bits = [f"{acct['resolved']}/{acct['eligible']} warm-eligible"]
+        for reason in MISSING_REASONS:
+            names = acct["missing"].get(reason, [])
+            if not names:
+                continue
+            bits.append(f"{reason} ({len(names)}): "
+                        + ", ".join(f"`{cid}`" for cid in names))
+        out.append(f"- {label}: " + "; ".join(bits))
+    out += [""]
+    return "\n".join(out)
 
 
 def svg_multibackend_trend(snapshots: list[dict], width: int = 880,
@@ -9142,7 +9966,8 @@ def svg_multibackend_trend(snapshots: list[dict], width: int = 880,
                 f'<circle cx="{x_of(i, n):.1f}" cy="{y_of(v):.1f}" r="4" '
                 f'{marker}>'
                 f"<title>{xml_escape(label)}: {fmt_ratio(v)} "
-                f"({xml_escape(cells_txt)} benchmarks){warn}</title></circle>"
+                f"({xml_escape(cells_txt)}"
+                f"{_cells_tooltip_noun(cells_txt)}){warn}</title></circle>"
             )
         parts.append("</g>")
     y_lab = base_y + 10
@@ -9245,6 +10070,16 @@ def render_multibackend_table_html(history: dict) -> str:
     render_cells = (render_snap[0].get("cells", {}) or {}
                     if render_snap else {})
     head = matched_head_to_head(render_cells)
+    mb_snapshots = [s for s in history.get("snapshots", []) or []
+                    if isinstance(s, dict)]
+    mb_latest = mb_snapshots[-1] if mb_snapshots else {}
+    mb_latest_cells = (_sanitized_render_cells(mb_latest)
+                       if isinstance(mb_latest, dict) else {})
+    mb_carried = carried_backend_sources(mb_snapshots)
+    mb_cohort = commit_cohort_status(history, mb_latest_cells, mb_carried)
+    mb_pill = render_cohort_pill_html(mb_cohort)
+    mb_acct, _ = cohort_coverage_accounting(
+        history, mb_latest_cells, mb_carried)
     quarantined_only = [
         backend for backend in NON_JVM_PROVENANCE_BACKENDS
         if backend not in head
@@ -9268,6 +10103,13 @@ def render_multibackend_table_html(history: dict) -> str:
         family = BACKENDS.get(backend, {}).get("family", "")
         overall = stats["overall_geomean"]
         matched = stats["matched_geomean"]
+        acct = mb_acct.get(backend, {})
+        acct_tip = ""
+        if isinstance(acct, dict) and acct.get("eligible"):
+            acct_tip = (
+                f" title=\"{xml_escape(label)}: "
+                f"{acct['resolved']}/{acct['eligible']} warm-eligible; "
+                f"{xml_escape(_missing_reason_summary(acct['missing']))}\"")
         rows.append(
             f"<tr data-backend='{xml_escape(backend)}' "
             f"data-family='{xml_escape(family)}'>"
@@ -9275,7 +10117,7 @@ def render_multibackend_table_html(history: dict) -> str:
             f"<td class='num'>{fmt_ratio(overall)}</td>"
             f"<td class='num'>{fmt_ratio(matched)}</td>"
             f"<td class='num'>{stats['matched_cells']}</td>"
-            f"<td class='num'>{stats['resolved_cells']}</td></tr>"
+            f"<td class='num'{acct_tip}>{stats['resolved_cells']}</td></tr>"
         )
     for backend in carried_gap_backends:
         _, gaps = _backend_cell_coverage(render_cells, backend)
@@ -9320,9 +10162,11 @@ def render_multibackend_table_html(history: dict) -> str:
             f"(carried forward).</p>"
         )
     table = (
-        "<h2>4 · Matched-cells head-to-head "
+        "<h2>5 · Matched-cells head-to-head "
         "(shared 1.00x native baseline)</h2>"
-        f"{carried_note}"
+        + (f'<p class="legend">Commit cohort: {mb_pill}</p>'
+           if mb_pill else "")
+        + f"{carried_note}"
         f"<p>Snapshot <code>{xml_escape(str(snap.get('id')))}</code>: each "
         f"backend's geomean over the exact intersection of "
         f"{matched_cells} cells resolved on every backend below "
@@ -10081,6 +10925,24 @@ def render_multibackend_markdown(history: dict) -> str:
                 f"| {label} | {QUARANTINE_TEXT} | {QUARANTINE_TEXT} | "
                 f"0 | 0 |")
         out += [""]
+    md_snaps = [s for s in history.get("snapshots", []) or []
+                if isinstance(s, dict)]
+    md_latest_cells = (_sanitized_render_cells(md_snaps[-1])
+                       if md_snaps else {})
+    md_cells, md_carried = apply_backend_carryforward(md_snaps)
+    md_cohort = commit_cohort_status(history, md_cells, md_carried)
+    cohort_line = render_cohort_markdown_line(md_cohort)
+    if cohort_line:
+        out += [cohort_line, ""]
+    md_cats, md_series, _ = spider_category_geomeans(md_cells, md_snaps)
+    spider_md = render_spider_markdown(md_cats, md_series)
+    if spider_md:
+        out += [spider_md]
+    md_acct, _ = cohort_coverage_accounting(
+        history, md_latest_cells, md_carried)
+    coverage_md = render_coverage_accounting_markdown(md_acct, md_latest_cells)
+    if coverage_md:
+        out += [coverage_md]
     quarantine_md = render_quarantine_archive_markdown(history)
     if quarantine_md:
         out += [quarantine_md, ""]
@@ -10093,6 +10955,19 @@ def render_html(history: dict) -> str:
     pills_html = render_multibackend_filter_pills_html(history)
     extra_swatches = _multibackend_legend_swatches_html(history)
     nofib_kpi_html = render_nofib_speed_kpi_html(snapshots)
+    latest_cells = (_sanitized_render_cells(snapshots[-1])
+                    if snapshots and isinstance(snapshots[-1], dict) else {})
+    lane98_cells, lane98_carried = apply_backend_carryforward(snapshots)
+    lane98_cohort = commit_cohort_status(history, lane98_cells, lane98_carried)
+    lane98_pill = render_cohort_pill_html(lane98_cohort)
+    lane98_acct, _ = cohort_coverage_accounting(
+        history, latest_cells, lane98_carried)
+    lane98_cats, lane98_series, _ = spider_category_geomeans(
+        lane98_cells, snapshots)
+    lane98_spider = svg_spider(
+        lane98_cats, lane98_series, lane98_acct, lane98_carried)
+    lane98_coverage = render_coverage_accounting_html(
+        lane98_acct, latest_cells)
     parts = [
         "<!DOCTYPE html>",
         '<html lang="en"><head><meta charset="utf-8">',
@@ -10109,6 +10984,8 @@ def render_html(history: dict) -> str:
         "parity 1x is 0.0, 10x is 1.0, 100x is 2.0. "
         "Hover any mark for exact values.</p>",
         "</header>",
+        *([f'<p class="legend">Commit cohort: {lane98_pill}</p>']
+          if lane98_pill else []),
         "<h2>1 · Longitudinal geomean trend (log10 y-axis)</h2>",
         *([pills_html] if pills_html else []),
         svg_trend(snapshots),
@@ -10122,6 +10999,16 @@ def render_html(history: dict) -> str:
         "cold series share their backend color (see labels); thin dashed "
         "lines are log-linear trendlines, not coverage</p>",
         *([nofib_kpi_html] if nofib_kpi_html else []),
+        *([
+            "<h2>2 · Category performance spider (log10 radial)</h2>",
+            lane98_spider,
+            '<p class="legend">Per-category geomean ratio vs native GHC. '
+            "Rings: 0.5x, 1.0x dashed parity, 2.0x, 5.0x, 10.0x "
+            "(log10 radial; closer to the center is faster). Hover any "
+            "marker for the exact category geomean and N/M cell coverage. "
+            "Gaps mean no resolved data on that backend (never 1.0x).</p>",
+            lane98_coverage,
+        ] if lane98_spider else []),
     ]
     prov_items = host_provenance_html_items(snapshots)
     if prov_items:
@@ -10182,7 +11069,7 @@ def render_html(history: dict) -> str:
             if _dumbbell_coverage_cols(new_render_cells) else ""
         )
         parts += [
-            "<h2>2 · Per-cell warm ratios: pre vs post (log x-axis)</h2>",
+            "<h2>3 · Per-cell warm ratios: pre vs post (log x-axis)</h2>",
             svg_dumbbell(
                 old_render_cells, new_render_cells,
                 str(old.get("id")), str(new.get("id")),
@@ -10196,7 +11083,7 @@ def render_html(history: dict) -> str:
             '<span class="swatch" style="background:#6b7280"></span>within ±5% ● '
             '<span class="swatch" style="background:#b91c1c"></span>'
             f"regressed &gt;5% ●{dumbbell_swatches}{coverage_legend}</p>",
-            "<h2>3 · Per-cell comparison table</h2>",
+            "<h2>4 · Per-cell comparison table</h2>",
             "<table><tr><th>Cell</th><th>Pre ratio</th><th>Post ratio</th>"
             "<th>Ratio gain (×)</th><th>JVM time speedup (×)</th>"
             "<th>log10 Δ</th></tr>",
