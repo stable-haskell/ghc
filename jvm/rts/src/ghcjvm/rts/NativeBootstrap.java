@@ -75,6 +75,11 @@ public final class NativeBootstrap {
    * chained; earlier selections stay selected (one-way, NOT
    * all-or-nothing). Package-private: startup wiring and same-package checks
    * only.
+   *
+   * <p>Pinned single-call contract (see {@code NativeBootstrapCheck}): one
+   * call selects all five lanes. Phased startup calls {@link
+   * #selectNativeCritical} early and {@link #selectNativeAuxiliary} after
+   * link instead; direct callers keep this single-call shape.
    */
   static void selectNative() {
     try {
@@ -89,6 +94,63 @@ public final class NativeBootstrap {
       throw new IllegalStateException(
           "NativeBootstrap selectNative failed at LibcStdioOps: " + e, e);
     }
+    try {
+      PosixTermOps.selectNativeProfile();
+    } catch (RuntimeException | Error e) {
+      throw new IllegalStateException(
+          "NativeBootstrap selectNative failed at PosixTermOps: " + e, e);
+    }
+    try {
+      IconvOps.selectNativeProfile();
+    } catch (RuntimeException | Error e) {
+      throw new IllegalStateException(
+          "NativeBootstrap selectNative failed at IconvOps: " + e, e);
+    }
+    try {
+      NativeMath.selectNativeProfile();
+    } catch (RuntimeException | Error e) {
+      throw new IllegalStateException(
+          "NativeBootstrap selectNative failed at NativeMath: " + e, e);
+    }
+  }
+
+  /**
+   * SLICE F phased selection, Hello-critical half: the fd + libc-stdio
+   * lanes only, in the pinned order (stdio still resolves from the bound
+   * fd library). Startup calls this first, before the jar scan and link,
+   * so the earliest path binds only what every program needs. One-way and
+   * idempotent like {@link #selectNative}; the first failure throws {@code
+   * IllegalStateException} naming the failed selector. Package-private:
+   * startup wiring and same-package checks only.
+   */
+  static void selectNativeCritical() {
+    try {
+      PosixFdOps.selectNativeProfile();
+    } catch (RuntimeException | Error e) {
+      throw new IllegalStateException(
+          "NativeBootstrap selectNative failed at PosixFdOps: " + e, e);
+    }
+    try {
+      LibcStdioOps.selectNativeProfile();
+    } catch (RuntimeException | Error e) {
+      throw new IllegalStateException(
+          "NativeBootstrap selectNative failed at LibcStdioOps: " + e, e);
+    }
+  }
+
+  /**
+   * SLICE F phased selection, deferred half: termios, iconv, and libm, in
+   * the pinned order, after the jar scan and link and before the run (see
+   * the {@code SLICE F deferred lanes} sites in {@link Main} and {@link
+   * JarMain}). Startup calls {@link #selectNativeCritical} first; this
+   * completes the same five-lane end state {@link #selectNative}
+   * establishes, so {@link #isNativeSelected} and all fail-closed gates
+   * observe exactly the historical values before any Haskell executes.
+   * One-way and idempotent; the first failure throws {@code
+   * IllegalStateException} naming the failed selector. Package-private:
+   * startup wiring and same-package checks only.
+   */
+  static void selectNativeAuxiliary() {
     try {
       PosixTermOps.selectNativeProfile();
     } catch (RuntimeException | Error e) {
@@ -131,7 +193,10 @@ public final class NativeBootstrap {
    * all-or-nothing). Requires {@code -Dghcjvm.posi.lib} for the
    * disposition lane; without it the PosixSignalOps selector refuses
    * loudly. The terminal lane binds getpid/kill from the proven
-   * PosixTermOps provider, so this must run after {@link #selectNative}.
+   * PosixTermOps provider, so this must run after {@link #selectNative}
+   * (direct callers) or after {@link #selectNativeAuxiliary} (phased
+   * startup, which completes the same five-lane end state) — never
+   * before the term lane binds.
    * Package-private: startup wiring and same-package checks only.
    */
   static void selectSignalNative() {

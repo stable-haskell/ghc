@@ -60,13 +60,54 @@ public final class StartupEvents {
     if (scheduler == null) {
       throw new NullPointerException("scheduler");
     }
+    TimerService timers = attachTimers(scheduler);
+    NioWait nio = attachNio(scheduler);
+    return new Handle(timers, nio);
+  }
+
+  /**
+   * SLICE F phased attach, timers half: attach the real-mode {@link
+   * TimerService} only (pure allocation, no OS channels). Cannot fail with
+   * {@code IOException}; startup calls this first so the scan/link window
+   * never pays for event resources. The scheduler runs no fiber between
+   * this call and {@link #attachNio}, so no blocking point can observe
+   * the timer-only interim.
+   *
+   * @param scheduler production scheduler, non-null
+   * @return the attached timer service
+   * @throws NullPointerException if {@code scheduler} is null
+   */
+  public static TimerService attachTimers(Scheduler scheduler) {
+    if (scheduler == null) {
+      throw new NullPointerException("scheduler");
+    }
     TimerService timers =
         new TimerService(
             TimerService.Mode.REAL,
             scheduler.recordsTrace() ? scheduler.trace : StmTxn.NO_TRACE);
     scheduler.attachTimers(timers);
+    return timers;
+  }
+
+  /**
+   * SLICE F phased attach, NIO half: create and attach the sandboxed
+   * {@code NioWait} device (the {@code Selector}/{@code Pipe} pair) at the
+   * last responsible moment before the run. Same failure contract as {@link
+   * #attach}: a failed {@code NioWait} constructor publishes nothing (its
+   * own constructor repair), timers stay attached, and the caller must
+   * treat the scheduler as timer-only or fault the startup.
+   *
+   * @param scheduler production scheduler, non-null
+   * @return the attached NIO wait device
+   * @throws NullPointerException if {@code scheduler} is null
+   * @throws IOException if the NIO selector/pipe cannot be opened
+   */
+  public static NioWait attachNio(Scheduler scheduler) throws IOException {
+    if (scheduler == null) {
+      throw new NullPointerException("scheduler");
+    }
     NioWait nio = new NioWait(scheduler.trace);
     scheduler.attachNio(nio);
-    return new Handle(timers, nio);
+    return nio;
   }
 }

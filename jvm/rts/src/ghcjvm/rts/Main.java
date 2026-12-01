@@ -73,6 +73,15 @@ public final class Main {
     if (argv.length == 1 && "--train-boot".equals(argv[0])) {
       System.exit(trainBoot());
     }
+    // SLICE F slim cold training entry: the shared-cache record/create
+    // runs {@code ghcjvm.rts.Main --train-boot-core} instead (see
+    // {@link #trainBootCore}): the same RTS turn plus only the core
+    // Prelude classes, so the archived {@code .aot} stays small and
+    // {@code Create VM} stays fast while the shared jar keeps every
+    // {@code hs/*} boot class for uncached fallback.
+    if (argv.length == 1 && "--train-boot-core".equals(argv[0])) {
+      System.exit(trainBootCore());
+    }
     int status = run(argv);
     if (status == SIGNAL_TERMINAL_PENDING) {
       // SOLE host-smashing delivery site (with the packaged JarMain
@@ -200,6 +209,179 @@ public final class Main {
       System.err.println("ghc-jvm: aot-train failed: " + e);
       return Abi.EXIT_LOAD;
     }
+  }
+
+  /**
+   * SLICE F slim cold Leyden shared-cache training turn (record/create
+   * entry {@code --train-boot-core}): the mandatory RTS turn ({@link
+   * AotWarmupMain#trainRts}) plus verification and definition of ONLY the
+   * core Prelude boot classes ({@link AotWarmupMain#BOOT_TRAINING_CLASSES})
+   * through the real {@link Loader} path. The full {@code --train-boot}
+   * above defines all {@code hs/*} boot classes into the record run,
+   * archiving a {@code ~125 MiB} {@code .aot} whose {@code Create VM} costs
+   * {@code 472-666ms}; the slim turn archives {@code ~19-30 MiB} with
+   * {@code Create VM} under {@code 90ms} while every uncached class still
+   * loads from the unchanged shared jar on demand (an AOT cache is purely
+   * an optimization, never a correctness input). Prints the {@code
+   * aot-warmup-ok} marker and returns 0. A missing core class or a failed
+   * check is a loud load refusal ({@link Abi#EXIT_LOAD}), never a silent
+   * partial training.
+   */
+  static int trainBootCore() {
+    try {
+      if (AotWarmupMain.trainRts() != 1) {
+        System.err.println("ghc-jvm: aot-train refused: RTS turn mismatch");
+        return Abi.EXIT_LOAD;
+      }
+      Map<String, byte[]> files = readCoreBootClasses();
+      Map<String, byte[]> linkJsons = readCoreBootLinkJsons(files.keySet());
+      if (files.isEmpty()) {
+        System.err.println("ghc-jvm: aot-train refused: no core hs/* boot module classes visible");
+        return Abi.EXIT_LOAD;
+      }
+      Loader loader = new Loader(files);
+      for (String internal : files.keySet()) {
+        int dollar = internal.indexOf('$');
+        String prefix = dollar >= 0 ? internal.substring(0, dollar) : internal;
+        loader.verify(internal, prefix);
+      }
+      List<String> mains = new ArrayList<>(files.keySet());
+      mains.sort(null);
+      loader.load(mains.get(0), mains.get(0));
+      ClassLoader appLoader = Main.class.getClassLoader();
+      for (String internal : mains) {
+        // Every core hs/* class and companion carries no <clinit>, so
+        // initialize=true is side-effect-free while forcing HotSpot link/verify
+        // during -XX:AOTMode=record so -XX:AOTCache archives pre-verified Klasses.
+        Class<?> cls = Class.forName(internal.replace('/', '.'), true, appLoader);
+        if (!WiredImage.sameCodeSource(cls, Main.class)) {
+          System.err.println("ghc-jvm: aot-train refused: shadowed boot class " + internal);
+          return Abi.EXIT_LOAD;
+        }
+      }
+      // Core-scoped boot-digest check (same table as the full turn, subset
+      // of entries): a count or digest mismatch is a loud load failure,
+      // never a partial training run.
+      Map<String, byte[]> bootDigests = WiredImage.readBootDigestsFromSameCodeSource(Main.class);
+      if (!bootDigests.isEmpty()) {
+        for (Map.Entry<String, byte[]> e : files.entrySet()) {
+          byte[] recorded = bootDigests.get(e.getKey() + ".class");
+          if (recorded == null
+              || !java.security.MessageDigest.isEqual(WiredImage.sha256(e.getValue()), recorded)) {
+            System.err.println(
+                "ghc-jvm: aot-train refused: boot-digests digest mismatch for " + e.getKey());
+            return Abi.EXIT_LOAD;
+          }
+        }
+        for (Map.Entry<String, byte[]> e : linkJsons.entrySet()) {
+          byte[] recorded = bootDigests.get(e.getKey());
+          if (recorded == null
+              || !java.security.MessageDigest.isEqual(WiredImage.sha256(e.getValue()), recorded)) {
+            System.err.println(
+                "ghc-jvm: aot-train refused: boot-digests digest mismatch for " + e.getKey());
+            return Abi.EXIT_LOAD;
+          }
+        }
+      }
+      // Same closing RTS turn as the full path, so JEP 515 archives Tier-4
+      // C2 profiles for Dispatcher, Fiber, RtsSwitchPoints, and BigNatOps
+      // alongside the pre-verified core boot classes above. Deliberately no
+      // linker warmup here: linking warms the same classes the use-time
+      // cold link compiles on demand, and skipping it keeps the record
+      // turn (and the archive) small.
+      int rts = AotWarmupMain.trainRts();
+      long sum = AotWarmupMain.WARMUP_N * (AotWarmupMain.WARMUP_N + 1) / 2;
+      System.out.println("aot-warmup-ok rts=" + rts + " boot=" + files.size() + " sum=" + sum);
+      return Abi.EXIT_OK;
+    } catch (Loader.Rejected | IOException | ClassNotFoundException | LinkageError e) {
+      System.err.println("ghc-jvm: aot-train load failed: " + e.getMessage());
+      return Abi.EXIT_LOAD;
+    } catch (Linker.Refused | Json.Refused e) {
+      System.err.println("ghc-jvm: aot-train refused: " + e.getMessage());
+      return Abi.EXIT_LINK;
+    } catch (RuntimeException e) {
+      System.err.println("ghc-jvm: aot-train failed: " + e);
+      return Abi.EXIT_LOAD;
+    }
+  }
+
+  /**
+   * Read ONLY the core Prelude boot classes for {@link #trainBootCore}:
+   * one {@code JarFile} pass fetching the indexed entries by exact name
+   * (or a classes-directory read of the same relative paths), never a
+   * full central-directory walk over all {@code hs/*} boot modules.
+   */
+  private static Map<String, byte[]> readCoreBootClasses() throws IOException {
+    Map<String, byte[]> files = new HashMap<>();
+    Path root;
+    try {
+      root = Path.of(
+          Main.class.getProtectionDomain().getCodeSource().getLocation().toURI());
+    } catch (URISyntaxException | RuntimeException e) {
+      throw new IOException("cannot locate code source: " + e.getMessage());
+    }
+    if (Files.isDirectory(root)) {
+      for (String internal : AotWarmupMain.BOOT_TRAINING_CLASSES) {
+        Path p = root.resolve(internal + ".class");
+        if (Files.isRegularFile(p)) {
+          files.put(internal, Files.readAllBytes(p));
+        }
+      }
+    } else {
+      try (JarFile jf = new JarFile(root.toFile())) {
+        for (String internal : AotWarmupMain.BOOT_TRAINING_CLASSES) {
+          JarEntry e = jf.getJarEntry(internal + ".class");
+          if (e == null || e.isDirectory()) {
+            continue;
+          }
+          try (InputStream in = jf.getInputStream(e)) {
+            files.put(internal, in.readAllBytes());
+          }
+        }
+      }
+    }
+    return files;
+  }
+
+  /**
+   * Read the {@code .link.json} manifests for exactly the core classes in
+   * {@code coreKeys} (same single-archive shape as {@link
+   * #readCoreBootClasses}; absent manifests simply yield an empty map and
+   * the digest check covers classes only).
+   */
+  private static Map<String, byte[]> readCoreBootLinkJsons(Set<String> coreKeys)
+      throws IOException {
+    Map<String, byte[]> files = new HashMap<>();
+    Path root;
+    try {
+      root = Path.of(
+          Main.class.getProtectionDomain().getCodeSource().getLocation().toURI());
+    } catch (URISyntaxException | RuntimeException e) {
+      throw new IOException("cannot locate code source: " + e.getMessage());
+    }
+    List<String> ordered = new ArrayList<>(coreKeys);
+    ordered.sort(null);
+    if (Files.isDirectory(root)) {
+      for (String internal : ordered) {
+        Path p = root.resolve(internal + ".link.json");
+        if (Files.isRegularFile(p)) {
+          files.put(internal + ".link.json", Files.readAllBytes(p));
+        }
+      }
+    } else {
+      try (JarFile jf = new JarFile(root.toFile())) {
+        for (String internal : ordered) {
+          JarEntry e = jf.getJarEntry(internal + ".link.json");
+          if (e == null || e.isDirectory()) {
+            continue;
+          }
+          try (InputStream in = jf.getInputStream(e)) {
+            files.put(internal + ".link.json", in.readAllBytes());
+          }
+        }
+      }
+    }
+    return files;
   }
 
   /**
@@ -553,14 +735,17 @@ public final class Main {
       return hsExit(usage("profile must be pure|native"));
     }
     // Explicit profile choice only: pure (default) selects nothing, native
-    // binds the four lanes plus the explicit signal pair once on the startup
-    // thread, before link and long before any capability exists. A selection
-    // failure is an environment failure (fail-closed gates, missing libc,
+    // binds the Hello-critical lanes once on the startup thread, before
+    // link and long before any capability exists. The auxiliary lanes
+    // (termios, iconv, libm) plus the explicit signal pair follow after
+    // link (see below), so the scan/link window never pays for them; the
+    // signal pair must never bind before the auxiliary lanes (its terminal
+    // lane requires their proven term provider). A selection failure is an
+    // environment failure (fail-closed gates, missing libc,
     // missing -Dghcjvm.posi.lib), never a silent pure run.
     if (profile.equals("native")) {
       try {
-        NativeBootstrap.selectNative();
-        NativeBootstrap.selectSignalNative();
+        NativeBootstrap.selectNativeCritical();
       } catch (IllegalStateException e) {
         MallocOps.flushCStdioIfNeeded();
         System.err.println("ghc-jvm: native profile selection failed: " + e.getMessage());
@@ -629,6 +814,21 @@ public final class Main {
       MallocOps.flushCStdioIfNeeded();
       System.err.println("ghc-jvm: load failed: " + e);
       return hsExit(Abi.EXIT_LOAD);
+    }
+    // SLICE F deferred lanes: termios/iconv/libm plus the signal pair bind
+    // here, after link and before any run (link-only included, preserving
+    // the pinned end state that selection completes even when nothing
+    // runs). The scan/link window above never pays for these lanes; any
+    // failure keeps the exact startup refusal (never a silent pure run).
+    if (profile.equals("native")) {
+      try {
+        NativeBootstrap.selectNativeAuxiliary();
+        NativeBootstrap.selectSignalNative();
+      } catch (IllegalStateException e) {
+        MallocOps.flushCStdioIfNeeded();
+        System.err.println("ghc-jvm: native profile selection failed: " + e.getMessage());
+        return hsExit(Abi.EXIT_LOAD);
+      }
     }
     if (linkOnly) {
       return hsExit(Abi.EXIT_OK);
@@ -777,8 +977,10 @@ public final class Main {
     if (profile.equals("native")) {
       StartupTimings.Scope nativePhase = StartupTimings.begin("rts_init");
       try {
-        NativeBootstrap.selectNative();
-        NativeBootstrap.selectSignalNative();
+        // SLICE F: Hello-critical lanes bind here; termios/iconv/libm plus
+        // the signal pair follow after link, before the run (below) — the
+        // signal pair must never bind before the auxiliary lanes.
+        NativeBootstrap.selectNativeCritical();
       } catch (IllegalStateException e) {
         MallocOps.flushCStdioIfNeeded();
         System.err.println("ghc-jvm: native profile selection failed: " + e.getMessage());
@@ -844,6 +1046,19 @@ public final class Main {
       MallocOps.flushCStdioIfNeeded();
       System.err.println("ghc-jvm: load failed: " + e);
       return hsExit(Abi.EXIT_LOAD);
+    }
+    // SLICE F deferred lanes (see run()): termios/iconv/libm plus the
+    // signal pair bind after link, before the run. Same refusal contract
+    // as the early selection above (fail-closed, never silent pure).
+    if (profile.equals("native")) {
+      try {
+        NativeBootstrap.selectNativeAuxiliary();
+        NativeBootstrap.selectSignalNative();
+      } catch (IllegalStateException e) {
+        MallocOps.flushCStdioIfNeeded();
+        System.err.println("ghc-jvm: native profile selection failed: " + e.getMessage());
+        return hsExit(Abi.EXIT_LOAD);
+      }
     }
     int status = runIo(
         jarPath, entryInfo, flushInfo, fuel, stackLimit, false, false, linker, programArgv);
@@ -914,6 +1129,39 @@ public final class Main {
   static int attachEvents(Scheduler s) {
     try {
       StartupEvents.attach(s);
+      return 0;
+    } catch (java.io.IOException e) {
+      return attachFailed(s, "event manager unavailable: " + e.getMessage());
+    } catch (RuntimeException | Error e) {
+      return attachFailed(s, "event manager unavailable: " + e);
+    }
+  }
+
+  /**
+   * SLICE F phased attach, timers half: attaches only the real-mode {@link
+   * TimerService} (pure allocation, no OS channels). Same typed status-4
+   * failure mapping as {@link #attachEvents}. Package-visible for the
+   * checks.
+   */
+  static int attachTimersOnly(Scheduler s) {
+    try {
+      StartupEvents.attachTimers(s);
+      return 0;
+    } catch (RuntimeException | Error e) {
+      return attachFailed(s, "event manager unavailable: " + e);
+    }
+  }
+
+  /**
+   * SLICE F phased attach, NIO half: creates and attaches the sandboxed
+   * {@code NioWait} device (the {@code Selector}/{@code Pipe} pair) at the
+   * last responsible moment before the run. Same typed status-4 failure
+   * mapping as {@link #attachEvents} (checked and unchecked faults alike).
+   * Package-visible for the checks.
+   */
+  static int attachNioOnly(Scheduler s) {
+    try {
+      StartupEvents.attachNio(s);
       return 0;
     } catch (java.io.IOException e) {
       return attachFailed(s, "event manager unavailable: " + e.getMessage());
@@ -1012,13 +1260,24 @@ public final class Main {
       }
       // Root validated first: invalid fuel/stack-limit returns usage before
       // any event resource exists (sched-repair review). Attach faults map
-      // to the typed status-4 path with bootstrap cleanup.
-      int attached = attachEvents(s);
+      // to the typed status-4 path with bootstrap cleanup. SLICE F: timers
+      // attach here; the Selector/Pipe pair follows immediately pre-run
+      // (see below), so the startup window never pays for NIO channels.
+      int attached = attachTimersOnly(s);
       if (attached != 0) {
         return attached;
       }
     } finally {
       rtsInitPhase.close();
+    }
+    // SLICE F deferred NIO: Selector/Pipe init at the last responsible
+    // moment — after link, argv capture, and timers, immediately before the
+    // first dispatch step (the first point any fiber could block). Same
+    // typed status-4 failure mapping as the eager path; nothing between
+    // the timers attach above and this point touches the scheduler.
+    int nioAttached = attachNioOnly(s);
+    if (nioAttached != 0) {
+      return nioAttached;
     }
     IoOutcome o = new IoOutcome();
     StartupTimings.Scope shutdownPhase = null;
@@ -1684,6 +1943,27 @@ public final class Main {
   static final Set<String> READJAR_FILTERED_SKIP_PREFIXES =
       Set.of("org/bouncycastle/", "ghcjvm/rts/", "NATIVE/");
 
+  /**
+   * SLICE F: entry prefixes the single-pass {@link LazyJar#scan} never
+   * stores sizes for. Filtered prefixes (above) can never be fetched, and
+   * {@code META-INF/} housekeeping (manifest, signatures, module info)
+   * outside {@code META-INF/ghcjvm/} (entry metadata, boot digests) and
+   * {@code META-INF/native/} (user FFI registration) is never fetched on
+   * the product path either. Names still enter {@link LazyJar#names} for
+   * identical duplicate/cap refusal; only the size map (and any later
+   * inflation) skips them, so one central-directory walk serves scan,
+   * duplicate refusal, and budgeting with no second pass.
+   */
+  static boolean isScanSkippedPrefix(String name) {
+    if (isFilteredJarPrefix(name)) {
+      return true;
+    }
+    if (!name.startsWith("META-INF/")) {
+      return false;
+    }
+    return !name.startsWith("META-INF/ghcjvm/") && !name.startsWith("META-INF/native/");
+  }
+
   static Map<String, byte[]> readJar(String path) throws IOException {
     return readJarInternal(path, false);
   }
@@ -1752,7 +2032,12 @@ public final class Main {
             if (!lazy.names.add(name)) {
               throw new IOException("program jar has duplicate entry " + name);
             }
-            lazy.sizes.put(name, e.getSize());
+            // SLICE F single-pass trim: skipped prefixes keep refusal
+            // parity (counted + duplicate-checked above) but store no
+            // size and are never inflated.
+            if (!isScanSkippedPrefix(name)) {
+              lazy.sizes.put(name, e.getSize());
+            }
             if (name.startsWith("META-INF/native/lib")) {
               nativeLibs.add(name);
             }
@@ -1807,6 +2092,32 @@ public final class Main {
       }
       if (!names.contains(name) || isFilteredJarPrefix(name)) {
         throw new IOException("program jar has no readable entry " + name);
+      }
+      return fetchChecked(name);
+    }
+
+    /**
+     * SLICE F: inflate one entry WITHOUT the filtered-prefix refusal, for
+     * the launcher-internal {@code NATIVE/} asset bind (which pins every
+     * byte against the signed {@code native.json} index instead of the
+     * program-linker allowlist). Same per-entry size, truncation, and
+     * cumulative caps as {@link #fetch}; absent names still refuse.
+     * Package-private: same-package launcher wiring only.
+     */
+    synchronized byte[] fetchAsset(String name) throws IOException {
+      if (closed) {
+        throw new IOException("program jar reader is closed: " + name);
+      }
+      if (!names.contains(name)) {
+        throw new IOException("program jar has no readable entry " + name);
+      }
+      return fetchChecked(name);
+    }
+
+    /** Shared inflate path behind {@link #fetch} and {@link #fetchAsset}. */
+    private synchronized byte[] fetchChecked(String name) throws IOException {
+      if (closed) {
+        throw new IOException("program jar reader is closed: " + name);
       }
       JarEntry e = jar.getJarEntry(name);
       if (e == null) {

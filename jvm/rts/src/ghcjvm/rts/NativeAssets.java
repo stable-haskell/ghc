@@ -164,10 +164,16 @@ public final class NativeAssets {
   static final Map<String, String> ROLE_PROPERTY =
       Map.of("signal", PosixSignalOps.LIB_PROPERTY);
 
-  /** Dirs with a shutdown hook already registered (dedupe; guarded by lock). */
+  /**
+   * SLICE F: dirs with a shutdown hook already registered (dedupe; guarded
+   * by lock), mapped to the registered hook thread so {@link
+   * #releasePackagedAssets} can unregister the hook when the dir is
+   * eagerly unlinked (no hook may fire at JVM exit for an already-removed
+   * dir).
+   */
   private static final Object HOOK_LOCK = new Object();
 
-  private static final Set<Path> HOOKED = new HashSet<>();
+  private static final Map<Path, Thread> HOOKED = new HashMap<>();
 
   /** Dirs actually returned by this binder in this JVM (owned-only release). */
   private static final Object OWNED_LOCK = new Object();
@@ -541,12 +547,27 @@ public final class NativeAssets {
    * the next bind repopulates.
    */
   static Path cachedFileForBytes(String fileName, byte[] bytes) {
+    if (fileName == null || bytes == null || bytes.length == 0) {
+      return null;
+    }
+    // SLICE F single-pass SHA-256: the caller's staged bytes are hashed
+    // exactly once here (the bind path passes its precomputed pin through
+    // the 3-arg overload below instead of re-hashing).
+    return cachedFileForBytes(fileName, bytes, sha256Hex(bytes));
+  }
+
+  /**
+   * SLICE F single-pass SHA-256 overload: {@code shaHex} must be {@code
+   * sha256Hex(bytes)} computed by the caller (the bind stages each asset
+   * once and reuses the pin for staging, cache populate, and
+   * verification). Package-private: same-package launcher wiring only.
+   */
+  static Path cachedFileForBytes(String fileName, byte[] bytes, String shaHex) {
     try {
-      if (fileName == null || bytes == null || bytes.length == 0) {
+      if (fileName == null || bytes == null || bytes.length == 0 || shaHex == null) {
         return null;
       }
       validateFileName(fileName, "cache entry " + fileName);
-      String shaHex = sha256Hex(bytes);
       Object ownerKey = currentOwnerKey();
       if (ownerKey == null) {
         return null;
@@ -580,8 +601,11 @@ public final class NativeAssets {
           || !ownerOnlyFile(cached)) {
         return null;
       }
+      // SLICE F single-pass SHA-256: compare the reread bytes against the
+      // staged bytes directly (constant-time equality, no second hash —
+      // strictly stronger than re-hashing and comparing digests).
       byte[] back = Files.readAllBytes(cached);
-      if (back.length == 0 || !sha256Hex(back).equals(shaHex)) {
+      if (back.length == 0 || !MessageDigest.isEqual(back, bytes)) {
         try {
           Files.deleteIfExists(cached);
         } catch (Exception ignored) {
@@ -605,14 +629,16 @@ public final class NativeAssets {
    * index/parent/target checks in {@link #bindPackagedAssets}.
    */
   private static boolean linkOrStoreCached(Path target, String fileName, byte[] bytes, String shaHex) {
-    Path cached = cachedFileForBytes(fileName, bytes);
+    // SLICE F single-pass SHA-256: forward the caller's precomputed pin
+    // (no re-hash of the staged bytes); the cache entry itself was just
+    // byte-verified inside cachedFileForBytes against these same bytes,
+    // so no second read+hash of the cache path is needed. Any anomaly
+    // still falls back (false), never refuses.
+    Path cached = cachedFileForBytes(fileName, bytes, shaHex);
     if (cached == null) {
       return false;
     }
     try {
-      if (!sha256Hex(Files.readAllBytes(cached)).equals(shaHex)) {
-        return false;
-      }
       Files.createLink(target, cached);
     } catch (Exception e) {
       try {
@@ -671,6 +697,38 @@ public final class NativeAssets {
    *     incomplete extraction before rethrowing.
    */
   public static Path bindPackagedAssets(Path jarPath) {
+    return bindPackagedAssetsCore(jarPath, null, true);
+  }
+
+  /**
+   * SLICE F: eager-unlink bind without the JVM-shutdown hook. Identical
+   * validation, staging, and refusal contract to {@link
+   * #bindPackagedAssets}; skips {@code registerShutdownRemoval} because the
+   * caller unlinks eagerly on every post-bind path (success and selection
+   * failure alike — see {@code JarMain}), so no hook could ever observe a
+   * not-yet-unlinked dir. Package-private: same-package launcher wiring
+   * only (the frozen two-method public surface is pinned by {@code
+   * NativeAssetsCheck}).
+   */
+  static Path bindPackagedAssetsNoHook(Path jarPath) {
+    return bindPackagedAssetsCore(jarPath, null, false);
+  }
+
+  /**
+   * SLICE F single-open bind: reuse the caller's already-open {@link
+   * Main.LazyJar} scan instead of opening the same archive a second time.
+   * The index and asset bytes inflate through the shared view ({@code
+   * fetchAsset}, pinned-sha verified exactly like the staged path); the
+   * caller must pass the archive the view scans. Package-private:
+   * same-package launcher wiring only.
+   */
+  static Path bindPackagedAssets(Path jarPath, Main.LazyJar lazy, boolean registerHook) {
+    Objects.requireNonNull(lazy, "REFUSED: NativeAssets lazy jar view must not be null");
+    return bindPackagedAssetsCore(jarPath, lazy, registerHook);
+  }
+
+  /** Shared bind core behind the three entry shapes above. */
+  private static Path bindPackagedAssetsCore(Path jarPath, Main.LazyJar lazy, boolean registerHook) {
     Objects.requireNonNull(jarPath, "REFUSED: NativeAssets jarPath must not be null");
     if (!Files.isRegularFile(jarPath)) {
       throw new IllegalStateException(
@@ -679,43 +737,84 @@ public final class NativeAssets {
     String layout = PosixTermOps.layoutName();
     List<Asset> selected;
     Map<Asset, byte[]> staged = new HashMap<>();
-    try (JarFile jar = new JarFile(jarPath.toFile())) {
-      JarEntry indexEntry = jar.getJarEntry(INDEX_ENTRY);
-      if (indexEntry == null) {
+    if (lazy != null) {
+      // Single-open product path: index + assets inflate through the
+      // caller's scan (no second JarFile open/parse). Every byte below is
+      // pinned-sha verified exactly once (the single SHA-256 pass per
+      // asset); absent entries refuse loudly, never synthesized.
+      try {
+        byte[] indexRaw = lazy.fetchAsset(INDEX_ENTRY);
+        if (indexRaw.length == 0) {
+          throw new IllegalStateException(
+              "REFUSED: NativeAssets index is empty (0 bytes): " + INDEX_ENTRY);
+        }
+        String indexJson = new String(indexRaw, StandardCharsets.UTF_8);
+        List<Asset> assets = parseIndex(indexJson);
+        selected = selectLayout(assets, layout);
+        for (Asset asset : selected) {
+          byte[] bytes = lazy.fetchAsset(JAR_ASSET_PREFIX + asset.path);
+          if (bytes.length == 0) {
+            throw new IllegalStateException(
+                "REFUSED: NativeAssets asset is empty (0 bytes): " + asset.path);
+          }
+          String actual = sha256Hex(bytes);
+          if (!actual.equals(asset.sha256)) {
+            throw new IllegalStateException(
+                "REFUSED: NativeAssets sha256 mismatch for "
+                    + asset.path
+                    + ": index pins "
+                    + asset.sha256
+                    + " but jar bytes hash to "
+                    + actual);
+          }
+          staged.put(asset, bytes);
+        }
+      } catch (IOException e) {
         throw new IllegalStateException(
-            "REFUSED: NativeAssets index missing: jar " + jarPath + " has no " + INDEX_ENTRY);
+            "REFUSED: NativeAssets cannot read jar " + jarPath + ": " + e, e);
       }
-      String indexJson = readUtf8(jar, indexEntry, INDEX_ENTRY);
-      List<Asset> assets = parseIndex(indexJson);
-      selected = selectLayout(assets, layout);
-      for (Asset asset : selected) {
-        // Integration seam: JarAsm stores native-dir files under NATIVE/
-        // while index paths stay native/<key>/<file>; the lookup joins both.
-        JarEntry entry = jar.getJarEntry(JAR_ASSET_PREFIX + asset.path);
-        if (entry == null) {
+    } else {
+      try (JarFile jar = new JarFile(jarPath.toFile())) {
+        JarEntry indexEntry = jar.getJarEntry(INDEX_ENTRY);
+        if (indexEntry == null) {
           throw new IllegalStateException(
-              "REFUSED: NativeAssets jar " + jarPath + " lacks indexed asset " + asset.path);
+              "REFUSED: NativeAssets index missing: jar " + jarPath + " has no " + INDEX_ENTRY);
         }
-        byte[] bytes = readBytes(jar, entry, asset.path);
-        if (bytes.length == 0) {
-          throw new IllegalStateException(
-              "REFUSED: NativeAssets asset is empty (0 bytes): " + asset.path);
+        String indexJson = readUtf8(jar, indexEntry, INDEX_ENTRY);
+        List<Asset> assets = parseIndex(indexJson);
+        selected = selectLayout(assets, layout);
+        for (Asset asset : selected) {
+          // Integration seam: JarAsm stores native-dir files under NATIVE/
+          // while index paths stay native/<key>/<file>; the lookup joins both.
+          JarEntry entry = jar.getJarEntry(JAR_ASSET_PREFIX + asset.path);
+          if (entry == null) {
+            throw new IllegalStateException(
+                "REFUSED: NativeAssets jar " + jarPath + " lacks indexed asset " + asset.path);
+          }
+          byte[] bytes = readBytes(jar, entry, asset.path);
+          if (bytes.length == 0) {
+            throw new IllegalStateException(
+                "REFUSED: NativeAssets asset is empty (0 bytes): " + asset.path);
+          }
+          // SLICE F single-pass SHA-256: each staged asset is hashed exactly
+          // once here; cache populate and post-write verification below reuse
+          // these bytes (byte equality, no re-hash).
+          String actual = sha256Hex(bytes);
+          if (!actual.equals(asset.sha256)) {
+            throw new IllegalStateException(
+                "REFUSED: NativeAssets sha256 mismatch for "
+                    + asset.path
+                    + ": index pins "
+                    + asset.sha256
+                    + " but jar bytes hash to "
+                    + actual);
+          }
+          staged.put(asset, bytes);
         }
-        String actual = sha256Hex(bytes);
-        if (!actual.equals(asset.sha256)) {
-          throw new IllegalStateException(
-              "REFUSED: NativeAssets sha256 mismatch for "
-                  + asset.path
-                  + ": index pins "
-                  + asset.sha256
-                  + " but jar bytes hash to "
-                  + actual);
-        }
-        staged.put(asset, bytes);
+      } catch (IOException e) {
+        throw new IllegalStateException(
+            "REFUSED: NativeAssets cannot read jar " + jarPath + ": " + e, e);
       }
-    } catch (IOException e) {
-      throw new IllegalStateException(
-          "REFUSED: NativeAssets cannot read jar " + jarPath + ": " + e, e);
     }
     Path dir = createOwnedDir();
     try {
@@ -750,6 +849,9 @@ public final class NativeAssets {
             cacheFallbackCount.incrementAndGet();
             writeFresh(target, bytes, asset.path);
           }
+          // SLICE F single-pass SHA-256: verify what landed on disk by
+          // byte equality against the staged bytes (already hashed once
+          // above) — no second hash pass over the asset.
           byte[] reread;
           try {
             reread = Files.readAllBytes(target);
@@ -757,7 +859,7 @@ public final class NativeAssets {
             throw new IllegalStateException(
                 "REFUSED: NativeAssets cannot verify written " + target + ": " + e, e);
           }
-          if (reread.length == 0 || !sha256Hex(reread).equals(asset.sha256)) {
+          if (reread.length == 0 || !MessageDigest.isEqual(reread, bytes)) {
             throw new IllegalStateException(
                 "REFUSED: NativeAssets post-write verification failed for " + target);
           }
@@ -768,7 +870,13 @@ public final class NativeAssets {
         System.setProperty(
             ROLE_PROPERTY.get(e.getKey()), e.getValue().toAbsolutePath().toString());
       }
-      registerShutdownRemoval(dir);
+      // SLICE F: eager-unlink callers (see JarMain) skip the shutdown hook
+      // — they release on every post-bind path, so no hook could ever fire
+      // on a not-yet-unlinked dir. Hooked binds keep the hook for the
+      // normal-exit cleanup of not-yet-unlinked dirs (tests included).
+      if (registerHook) {
+        registerShutdownRemoval(dir);
+      }
       bindCount.incrementAndGet();
       return dir;
     } catch (IllegalStateException e) {
@@ -816,6 +924,10 @@ public final class NativeAssets {
               + dir);
     }
     deleteRecursively(dir);
+    // SLICE F: the dir is eagerly unlinked — unregister its shutdown hook
+    // (if any) so no hook fires at JVM exit for an already-removed dir.
+    // Hook-less binds are a no-op here.
+    removeShutdownRemoval(abs);
   }
 
   /** Best-effort recursive delete; every failure is swallowed. */
@@ -1054,20 +1166,43 @@ public final class NativeAssets {
    * on this hook.
    */
   private static void registerShutdownRemoval(Path dir) {
+    Path abs = dir.toAbsolutePath().normalize();
+    Thread hook;
     synchronized (HOOK_LOCK) {
-      if (!HOOKED.add(dir.toAbsolutePath().normalize())) {
+      if (HOOKED.containsKey(abs)) {
         return;
       }
+      hook =
+          new Thread(
+              () -> deleteRecursively(dir), "ghcjvm-native-assets-cleanup-" + dir.getFileName());
+      hook.setDaemon(true);
+      HOOKED.put(abs, hook);
     }
-    Thread hook =
-        new Thread(
-            () -> deleteRecursively(dir), "ghcjvm-native-assets-cleanup-" + dir.getFileName());
-    hook.setDaemon(true);
     try {
       Runtime.getRuntime().addShutdownHook(hook);
     } catch (IllegalStateException | SecurityException ignored) {
       // JVM already shutting down: best-effort only; the product path unlinks
       // explicitly and never relies on this hook.
+    }
+  }
+
+  /**
+   * SLICE F: unregister the shutdown hook for an eagerly unlinked dir
+   * (best effort: a hook firing later would walk an already-removed dir).
+   * A JVM already in shutdown, or a denied removal, leaves the harmless
+   * hook in place — the hook itself only best-effort deletes.
+   */
+  private static void removeShutdownRemoval(Path abs) {
+    Thread hook;
+    synchronized (HOOK_LOCK) {
+      hook = HOOKED.remove(abs);
+    }
+    if (hook != null) {
+      try {
+        Runtime.getRuntime().removeShutdownHook(hook);
+      } catch (IllegalStateException | SecurityException ignored) {
+        // Best effort only; see above.
+      }
     }
   }
 

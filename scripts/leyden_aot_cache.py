@@ -17,11 +17,12 @@ baseline-vs-cached A/B isolates the AOT dimension:
   4. compare: N timed baseline forks (``java <prefix> -jar <jar>``) vs N cached forks.
 
 Shared RTS+``boot-archive`` cache (W19-5 library API below, Wave 35D
-training shape): the cache is recorded ONCE per suite over a
-content-hashed shared JAR (RTS classes + ``boot-archive`` + ``bcprov``)
-with the ``ghcjvm.rts.Main --train-boot`` training entrypoint — the RTS
-turn plus verification/definition of every ``hs/*`` boot-archive class
-(``hs/ghc-internal/*``, ``hs/base/*``) through the real ``Loader`` path
+training shape, SLICE F slim recording): the cache is recorded ONCE per
+suite over a content-hashed shared JAR (RTS classes + ``boot-archive`` +
+``bcprov``) with the ``ghcjvm.rts.Main --train-boot-core`` training
+entrypoint — the RTS turn plus verification/definition of only the core
+Prelude boot classes through the real ``Loader`` path (the shared JAR
+itself still carries every ``hs/*`` class for uncached on-demand load)
 — then every downstream program runs with the appended ``-cp`` prefix
 (``-cp <shared.jar>:<program.jar>
 -Dghcjvm.app.jar=<program.jar> ghcjvm.rts.JarMain``), which HotSpot maps
@@ -305,12 +306,19 @@ AOT_DISABLE_ENV = "GHC_JVM_NO_AOT"
 AOT_CACHE_DIR_ENV = "GHC_JVM_AOT_CACHE_DIR"
 AOT_PROPERTY_OFF = "-Dghcjvm.aot=false"
 
-#: Cache training entrypoint (Wave 35D cold-e2e default): the RTS turn plus
-#: every ``hs/*`` boot-archive class through ``AppClassLoader``.
+#: Cache training entrypoint (Wave 35D cold-e2e default, SLICE F slim):
+#: the RTS turn plus only the core Prelude classes through
+#: ``AppClassLoader`` (the full ``--train-boot`` defining every ``hs/*``
+#: class archived a ~125 MiB ``.aot`` with 472-666ms ``Create VM``; the
+#: slim turn archives ~19-30 MiB with ``Create VM`` under 90ms while every
+#: uncached class loads from the unchanged shared jar on demand).
 AOT_TRAIN_MAIN = "ghcjvm.rts.Main"
 #: Training args for :data:`AOT_TRAIN_MAIN` (no program; prints the
-#: ``aot-warmup-ok`` marker and refuses loudly without boot classes).
-AOT_TRAIN_ARGS = ["--train-boot"]
+#: ``aot-warmup-ok`` marker and refuses loudly without core boot classes).
+#: The ``--train-boot`` full-boot turn remains available in
+#: ``ghcjvm.rts.Main`` (diagnostics, comparisons) but is no longer the
+#: recording default.
+AOT_TRAIN_ARGS = ["--train-boot-core"]
 #: Warm-JIT RTS-only training entrypoint: archives Tier-4 C2 profiles for
 #: ``Dispatcher``, ``RtsSwitchPoints``, and ``BigNatOps`` without preloading
 #: all 207 un-executed ``hs/*`` boot classes (and zero-invocation JEP 515
@@ -349,7 +357,12 @@ AOT_LOG_STDERR = "-Xlog:aot:stderr"
 #: v10: v9 plus the v4 wired-image fill/arg ``Info`` shapes (deferred
 #: ``FUNC``/``CAF`` references resolve through lazy proxies/cells), so
 #: stale v9 caches missing the lazy-proxy/cell profile invalidate.
-SHARED_KEY_DOMAIN = "ghc-jvm-shared-leyden-v10"
+#: v11 (SLICE F): v10 with the slim ``--train-boot-core`` recording turn
+#: (RTS turn plus core Prelude classes only) replacing the full-boot
+#: ``--train-boot`` (every ``hs/*`` class), so stale v10 full-boot caches
+#: (``~125 MiB``, ``472-666ms Create VM``) invalidate in favor of slim
+#: caches (``~19-30 MiB``, ``Create VM`` under ``90ms``).
+SHARED_KEY_DOMAIN = "ghc-jvm-shared-leyden-v11"
 #: Warm-JIT RTS-only key domain (no ``hs/*`` boot classes in ``shared.jar``).
 SHARED_WARM_KEY_DOMAIN = "ghc-jvm-shared-leyden-warm-v1"
 
@@ -792,8 +805,8 @@ def ensure_shared_cache(
     """Build (once, atomically) and return the shared ``.aot`` cache path.
 
     No-op fast path when the content-hashed cache already exists. Record
-    and create both train ``ghcjvm.rts.Main --train-boot`` for ``"cold"``
-    (or ``ghcjvm.rts.AotWarmupMain`` for ``"warm"``) on
+    and create both train ``ghcjvm.rts.Main --train-boot-core`` for
+    ``"cold"`` (or ``ghcjvm.rts.AotWarmupMain`` for ``"warm"``) on
     exactly ``-cp <shared.jar>`` with the compact-headers
     polarity baked into the key, so use-time flags MUST match (the argv
     builders below enforce this). Concurrent processes serialize on a

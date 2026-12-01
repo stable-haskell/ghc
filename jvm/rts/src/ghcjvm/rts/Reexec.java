@@ -36,8 +36,17 @@ import java.util.regex.Pattern;
  * <p>Only {@code -Xrs} motivates the exec. Native access comes from the jar
  * manifest ({@code Enable-Native-Access: ALL-UNNAMED}, the assembler's job),
  * which is already in force before {@code main} runs — no
- * {@code --enable-native-access} flag appears anywhere in the exec argv, and
- * the user command stays {@code java -jar}.
+ * {@code --enable-native-access} flag appears in the exec argv, and the
+ * user command stays {@code java -jar}. Sole exception: when the user
+ * launched with {@code -XX:AOTCache=} PLUS the exact matching CLI grant
+ * {@code --enable-native-access=ALL-UNNAMED}, the grant rides along
+ * verbatim (see {@link #execArgv}): HotSpot archives the grant property
+ * into the cache at record time and refuses to map the archive when the
+ * use-time value differs, and the manifest grant alone arrives too late
+ * for that mapping check. A {@code -jar} launch mapping a shared cache
+ * stays out of contract (the supported shape is the {@code -cp
+ * shared:program} tail, which always carries the CLI grant); the
+ * forwarding only preserves a grant the user already gave.
  *
  * <p>Call sequence (the integrator wires this order; this helper documents
  * it): {@link #ensureGrants} FIRST, then {@link NativeAssets} binding, then
@@ -113,6 +122,14 @@ public final class Reexec {
 
   /** Flag prefix placing an explicit fast-runtime selection on the exec argv. */
   static final String FAST_RUNTIME_FLAG_PREFIX = "-Dghcjvm.fastRuntime=";
+
+  /**
+   * Exact CLI native-access grant, forwarded into the exec argv ONLY when
+   * an {@code -XX:AOTCache=} flag rides along (see {@link #execArgv}).
+   * Package-private for the checks; never public (the surface pin keeps
+   * exactly one public member).
+   */
+  static final String NATIVE_ACCESS_FLAG = "--enable-native-access=ALL-UNNAMED";
 
   /**
    * Wave 19-5 shared Leyden {@code -XX:AOTCache} environment contract
@@ -257,11 +274,36 @@ public final class Reexec {
 
   /**
    * Whether the REAL current VM was launched with an actual {@code -Xrs}
-   * flag, read from {@code RuntimeMXBean.getInputArguments}. The marker
-   * property is NOT consulted here: marker != proof. Fail-closed (false)
-   * when the MXBean is unavailable. Package-private for the checks.
+   * flag. SLICE F cold-start fast path: {@link
+   * ProcessHandle#current()}.{@code info().arguments()} (pure {@code
+   * java.base}, no module load) is consulted first — the post-exec image
+   * the launcher produces always carries a real {@code -Xrs} in its argv,
+   * so the common case returns without touching {@code java.management}
+   * at all. When the process arguments are unavailable (or lack {@code
+   * -Xrs}, e.g. env-injected flags), this falls back to {@code
+   * RuntimeMXBean.getInputArguments}, preserving the exact historical
+   * answer (including {@code JDK_JAVA_OPTIONS}-injected flags). The marker
+   * property is NOT consulted here: marker != proof (a forged marker
+   * without {@code -Xrs} still falls through to the exec path in {@link
+   * #ensureGrants}). Fail-closed (false) when both sources are
+   * unavailable. Package-private for the checks.
    */
   static boolean hasXrs() {
+    try {
+      var arguments = ProcessHandle.current().info().arguments();
+      if (arguments.isPresent()) {
+        for (String arg : arguments.get()) {
+          if ("-Xrs".equals(arg)) {
+            return true;
+          }
+        }
+        // Present but no -Xrs: fall through to the MXBean, which also
+        // observes env-injected flags (JDK_JAVA_OPTIONS) the raw argv
+        // cannot show.
+      }
+    } catch (RuntimeException e) {
+      // Process information unavailable: fall through to the MXBean below.
+    }
     List<String> inputArgs;
     try {
       inputArgs = ManagementFactory.getRuntimeMXBean().getInputArguments();
@@ -285,10 +327,13 @@ public final class Reexec {
    * properties, an explicit {@code -Dghcjvm.fastRuntime} selection when one
    * is set, the profiling selections ({@code -Dghcjvm.rts.prof},
    * {@code -Dghcjvm.rts.xc}, {@code -Dghcjvm.rts.profOutput}) when set
-   * (absent otherwise, so the pinned unset shape is unchanged), and
+   * (absent otherwise, so the pinned unset shape is unchanged), the exact
+   * CLI native-access grant when (and only when) an {@code -XX:AOTCache=}
+   * flag rides along with the grant on this image's command line, and
    * finally {@code -jar, selfJar, ...args}. Package-private:
-   * the legacy shape is pinned by {@code ReexecCheck}; production callers go
-   * through {@link #ensureGrants}.
+   * the legacy shape (no resource flags, hence no grant) is pinned by
+   * {@code ReexecCheck}; production callers go through {@link
+   * #ensureGrants}.
    */
   static List<String> execArgv(String javaBin, Path selfJar, List<String> args) {
     return execArgv(javaBin, selfJar, args, List.of(), null, null, null);
@@ -318,6 +363,18 @@ public final class Reexec {
     argv.add(MARKER_FLAG);
     for (String flag : resourceFlags) {
       if (allowlistedResourceFlag(flag)) argv.add(flag);
+    }
+    // Leyden grant preservation: when an -XX:AOTCache= flag rides into the
+    // exec'd image AND the user launched this image with the exact CLI
+    // grant, the grant rides along verbatim (before -jar, with the other
+    // JVM flags). HotSpot archives the grant into the cache at record time
+    // and reports a property mismatch instead of mapping when the use-time
+    // value differs; the manifest grant alone does not satisfy that
+    // early mapping check. Exact match only (any other spelling stays
+    // dropped, never normalized); without an AOTCache flag nothing is
+    // added, so the pinned no-grant-flag shape is unchanged.
+    if (aotCacheSelected(resourceFlags) && cliGrantPresent()) {
+      argv.add(NATIVE_ACCESS_FLAG);
     }
     if (tracePath != null && !tracePath.isBlank()) {
       argv.add("-Dghcjvm.startup.trace=" + tracePath);
@@ -355,6 +412,52 @@ public final class Reexec {
     argv.add(selfJar.toAbsolutePath().toString());
     argv.addAll(args);
     return Collections.unmodifiableList(argv);
+  }
+
+  /**
+   * Whether any of the resource flags selects a Leyden {@code -XX:AOTCache=}
+   * archive. The flags here already passed the path allowlist, so a plain
+   * prefix test is exact. Package-private for the checks.
+   */
+  static boolean aotCacheSelected(List<String> resourceFlags) {
+    for (String flag : resourceFlags) {
+      if (flag != null && flag.startsWith("-XX:AOTCache=")) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  /**
+   * Whether the REAL current VM was launched with the exact CLI grant
+   * {@code --enable-native-access=ALL-UNNAMED}. Consults the process
+   * arguments first (no module load on the launch path) and falls back to
+   * the MXBean (which also observes env-injected flags), mirroring {@link
+   * #hasXrs}. Fail-closed (false) when both sources are unavailable.
+   * Package-private for the checks.
+   */
+  static boolean cliGrantPresent() {
+    try {
+      var arguments = ProcessHandle.current().info().arguments();
+      if (arguments.isPresent()) {
+        for (String arg : arguments.get()) {
+          if (NATIVE_ACCESS_FLAG.equals(arg)) {
+            return true;
+          }
+        }
+        // Present but no grant: fall through to the MXBean, which also
+        // observes env-injected flags the raw argv cannot show.
+      }
+    } catch (RuntimeException e) {
+      // Process information unavailable: fall through to the MXBean below.
+    }
+    List<String> inputArgs;
+    try {
+      inputArgs = ManagementFactory.getRuntimeMXBean().getInputArguments();
+    } catch (RuntimeException e) {
+      return false;
+    }
+    return inputArgs != null && inputArgs.contains(NATIVE_ACCESS_FLAG);
   }
 
   /**

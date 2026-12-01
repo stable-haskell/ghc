@@ -242,14 +242,19 @@ public final class JarMain {
         StartupTimings.Scope selectPhase = StartupTimings.begin("native_select");
         try {
           try {
-            NativeBootstrap.selectNative();
-            NativeBootstrap.selectSignalNative();
+            // SLICE F: Hello-critical lanes bind here; termios/iconv/libm
+            // plus the signal pair follow after entry metadata, before the
+            // run (see below) — SignalTerminal requires the proven
+            // PosixTermOps provider from the auxiliary lanes, so the
+            // signal pair must never bind before them. No unlink here:
+            // the deferred signal lane dlopens the extracted signal asset
+            // below, so the owned dir unlinks only after every lane binds.
+            NativeBootstrap.selectNativeCritical();
           } catch (IllegalStateException e) {
             NativeAssets.releasePackagedAssets(ownedDir);
             System.err.println("ghc-jvm: native profile selection failed: " + e.getMessage());
             return Abi.EXIT_LOAD;
           }
-          NativeAssets.releasePackagedAssets(ownedDir);
         } finally {
           selectPhase.close();
         }
@@ -267,6 +272,7 @@ public final class JarMain {
         try {
           raw = lazy.fetch(ENTRY_RESOURCE);
         } catch (IOException e) {
+          NativeAssets.releasePackagedAssets(ownedDir);
           System.err.println("ghc-jvm: link refused: jar has no " + ENTRY_RESOURCE);
           return Abi.EXIT_LINK;
         }
@@ -284,12 +290,14 @@ public final class JarMain {
             Json.obj(Json.parsePrefix(raw, end), "entry.json");
         String entryRefusal = checkEntryRecord(record);
         if (entryRefusal != null) {
+          NativeAssets.releasePackagedAssets(ownedDir);
           System.err.println("ghc-jvm: link refused: entry.json: " + entryRefusal);
           return Abi.EXIT_LINK;
         }
         declaringModule = (String) record.get("declaring_module");
         rootId = Json.obj(record.get("entry"), "entry");
       } catch (Json.Refused e) {
+        NativeAssets.releasePackagedAssets(ownedDir);
         System.err.println("ghc-jvm: link refused: entry.json: " + e.getMessage());
         return Abi.EXIT_LINK;
       } finally {
@@ -298,8 +306,22 @@ public final class JarMain {
       // (5) The program, through the recorded root. argv0 = program jar path
       // (the app JAR, not the shared cache JAR, so runPackaged links user
       // modules from the program archive in -cp shared:program launches).
-      // (Native selection already succeeded above; runPackaged re-selects
-      // idempotently and keeps the fail-closed gate for direct callers.)
+      // SLICE F deferred lanes (termios/iconv/libm) plus the signal pair
+      // bind here, after entry metadata and before the run; the
+      // scan/bind/metadata window above never pays for them. (Critical
+      // lanes already bound above; runPackaged re-selects idempotently
+      // and keeps the fail-closed gate for direct callers.) The unlink
+      // lands here, after EVERY lane dlopened: the signal lane loads the
+      // extracted asset, so an earlier unlink would break its load.
+      try {
+        NativeBootstrap.selectNativeAuxiliary();
+        NativeBootstrap.selectSignalNative();
+      } catch (IllegalStateException e) {
+        NativeAssets.releasePackagedAssets(ownedDir);
+        System.err.println("ghc-jvm: native profile selection failed: " + e.getMessage());
+        return Abi.EXIT_LOAD;
+      }
+      NativeAssets.releasePackagedAssets(ownedDir);
       status = Main.runPackaged(
           lazy, appJar.toAbsolutePath().toString(), rootId, declaringModule, "native",
           args.toArray(new String[0]));
@@ -334,13 +356,26 @@ public final class JarMain {
   /**
    * Bind packaged native assets for a launch, reusing the single {@code
    * scan}-then-{@code bind} view: the index check reads {@code
-   * lazy.contains} (no second {@code JarFile} probe). Any bind refusal
-   * (missing asset, hash mismatch, unreadable jar) still fails loudly —
-   * only the absent-index case falls back, never a corrupt asset.
+   * lazy.contains} (no second {@code JarFile} probe), and when the assets
+   * live in the scanned archive itself the bind inflates through that same
+   * open view (no second {@code JarFile} open/parse at all). Any bind
+   * refusal (missing asset, hash mismatch, unreadable jar) still fails
+   * loudly — only the absent-index case falls back, never a corrupt asset.
+   * Both shapes skip the JVM-shutdown hook: this launcher unlinks eagerly
+   * on every post-bind path (success and selection failure alike), so no
+   * hook could ever observe a not-yet-unlinked dir.
    */
   static Path bindProgramAssets(Path selfJar, Path appJar, Main.LazyJar lazy) {
-    return NativeAssets.bindPackagedAssets(
-        selectBindJar(selfJar, appJar, lazy.contains(NativeAssets.INDEX_ENTRY)));
+    Path bindJar = selectBindJar(selfJar, appJar, lazy.contains(NativeAssets.INDEX_ENTRY));
+    Path appAbs = appJar.toAbsolutePath().normalize();
+    if (bindJar.toAbsolutePath().normalize().equals(appAbs)) {
+      // SLICE F single-open: assets live in the scanned program archive.
+      return NativeAssets.bindPackagedAssets(bindJar, lazy, false);
+    }
+    // Shared-cache -cp launch: assets live in the shared jar, a different
+    // archive from the scanned program jar, so bind from its own path
+    // (still eager-unlink, still no hook).
+    return NativeAssets.bindPackagedAssetsNoHook(bindJar);
   }
 
   /**
