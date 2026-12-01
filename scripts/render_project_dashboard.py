@@ -4761,12 +4761,83 @@ def collect_past_work_items(records: list[dict] | None,
 # the Local lanes). Dashboard-only refresh commits are excluded, and every
 # fallback tooltip carries "(from git log; uncalibrated)".
 _GITLOG_FALLBACK_SUBJECT_RE = re.compile(
-    r"Batch \d+ Slot \w+|Slot \d+|Lane \d+|"
-    r"^(?:feat|fix|perf|refactor|test|dashboard)\(|"
-    r"^(?:toolchain-|Suite35|W\d+|Wave \d+|cockpit-|variants:|stackage|flagship)")
+    r"Batch \d+ Slot \w+|Slot\s*\w+|Lane \d+|"
+    r"^(?:feat|fix|perf|refactor|test|dashboard|data|ui|chore|compiler|rts|llvm|clr|wasmgc)\(|"
+    r"^(?:toolchain-|Suite35|W\d+|Wave \d+|cockpit-|variants:|stackage|flagship)",
+    re.IGNORECASE)
 _GITLOG_FALLBACK_SKIP_RE = re.compile(r"refresh|re-render", re.IGNORECASE)
 _GITLOG_FALLBACK_WINDOW_MIN = 15
 _GITLOG_FALLBACK_MAX_BARS = 40
+
+
+def _collect_recent_remote_queue_past_items(
+        anchor_epoch: int,
+        existing_past: list[dict] | None,
+        x_n: int = 2) -> list[dict]:
+    """Supplement Gantt past bars with finished ``remote-queue.json`` jobs
+    not yet ingested into ``estimate-calibration.json`` (never raises)."""
+    qpath = Path("/tmp/jvm-ghc-events/remote-queue.json")
+    if not qpath.is_file():
+        return []
+    try:
+        raw = json.loads(qpath.read_text(encoding="utf-8"))
+        jobs = raw.get("jobs", []) if isinstance(raw, dict) else []
+    except (OSError, ValueError):
+        return []
+    have_ids = set()
+    for it in existing_past or []:
+        if isinstance(it, dict):
+            for key in ("id", "title"):
+                val = it.get(key)
+                if val:
+                    have_ids.add(str(val))
+    x_total = max(1, int(x_n))
+    x_lanes = [f"Remote-{i + 1}" for i in range(x_total)]
+    out: list[dict] = []
+    lane_idx = 0
+    for j in jobs:
+        if not isinstance(j, dict) or j.get("status") != "done":
+            continue
+        jid = str(j.get("id") or "").strip()
+        if not jid or jid in have_ids:
+            continue
+        s_ep = j.get("started_at")
+        f_ep = j.get("finished_at")
+        if not isinstance(s_ep, (int, float)) or not isinstance(f_ep, (int, float)):
+            continue
+        s_ep_i, f_ep_i = int(s_ep), int(f_ep)
+        if f_ep_i > anchor_epoch or f_ep_i < anchor_epoch - 24 * 3600:
+            continue
+        end_min = min(0, (f_ep_i - anchor_epoch) // 60)
+        start_min = min(end_min - 1, (s_ep_i - anchor_epoch) // 60)
+        dur = max(1, end_min - start_min)
+        label = str(j.get("label") or jid).strip()
+        host = str(j.get("host_affinity") or "").split(".")[0]
+        lane = x_lanes[lane_idx % len(x_lanes)]
+        lane_idx += 1
+        out.append({
+            "id": jid,
+            "title": f"{jid}: {label}" + (f" [{host}]" if host else ""),
+            "track_id": "remote-queue-live",
+            "track_title": "remote-queue-live",
+            "priority": "DONE",
+            "resource_class": "X",
+            "state": "DONE",
+            "raw_est_min": 0,
+            "est_min": 0,
+            "actual_min": dur,
+            "cal_factor": 1.0,
+            "est_stars": 0,
+            "est_ratio": None,
+            "start_min": int(start_min),
+            "end_min": int(end_min),
+            "ready_min": int(start_min),
+            "lane": lane,
+            "is_critical": False,
+            "is_past": True,
+            "window": f"{_fmt_past_offset(int(start_min))} -> {_fmt_past_offset(int(end_min))}",
+        })
+    return out
 
 
 def _git_log_fallback_cutoff(records: list[dict] | None,
@@ -4832,9 +4903,12 @@ def collect_git_log_fallback_items(
             continue
         if ctime > anchor:
             continue
-        if cutoff is not None and ctime <= cutoff:
-            continue
-        if cutoff is None and ctime <= anchor - 8 * 3600:
+        # Show commits newer than the latest calibrated timestamp OR within
+        # the last 12h so a single recent remote-queue calibration row never
+        # hides recent local commits on master (deduped by gitlog-<sha>).
+        min_window = anchor - 12 * 3600
+        eff_cutoff = min(cutoff, min_window) if cutoff is not None else min_window
+        if ctime <= eff_cutoff:
             continue
         if not _GITLOG_FALLBACK_SUBJECT_RE.search(subject):
             continue
@@ -5014,8 +5088,14 @@ def build_context(repo: Path, probe: bool,
             ctx["gantt"].get("past_items"))
     except Exception:
         _fallback = []
-    if _fallback:
+    try:
+        _rq_past = _collect_recent_remote_queue_past_items(
+            anchor_epoch, ctx["gantt"].get("past_items"))
+    except Exception:
+        _rq_past = []
+    if _fallback or _rq_past:
         ctx["gantt"]["past_items"].extend(_fallback)
+        ctx["gantt"]["past_items"].extend(_rq_past)
         try:
             ctx["gantt"]["lookback_min"] = max(
                 -int(p.get("start_min", 0))

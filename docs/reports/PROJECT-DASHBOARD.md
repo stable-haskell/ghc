@@ -1,6 +1,6 @@
 # GHC-JVM Project Dashboard
 
-HEAD `b91f33389` - master - Generated 2026-12-01 03:04 UTC.
+HEAD `e8ecbc00b` - master - Generated 2026-12-01 05:47 UTC.
 
 Sibling views: `perf-dashboard.html`, `estimation-dashboard.html`, `testsuite-pixel-normal.html`, `PERF-DASHBOARD.md`, `FLAG-SPRAWL-AUDIT.md`.
 
@@ -10,11 +10,11 @@ Sibling views: `perf-dashboard.html`, `estimation-dashboard.html`, `testsuite-pi
 - Upstream testsuite: 5,729/7,776 stock-passing (73.7%) on normal (-O0)
 - Ecosystem readiness: 0/71 pkgs PASS, 0/9 apps PASS (flagship 10/10 probes pass; stackage 568 cells PENDING)
 - TODO: 147 / 188 (78.2% [x]); flags: 122 permanent, 261 slated for retirement
-- Fleet: 157 commits / 24h; 26 worktrees tracked
+- Fleet: 135 commits / 24h; 27 worktrees tracked
 
 ## Commit Velocity (Hourly)
 
-Last 24h: 157 commits; 7d: 1180; 14d: 1587; 28d: 2166; 56d: 5703; Since 2026-08-20: 8,240 commits; peak 203/hr at 2026-09-21T20.
+Last 24h: 135 commits; 7d: 1181; 14d: 1588; 28d: 2167; 56d: 5704; Since 2026-08-20: 8,241 commits; peak 203/hr at 2026-09-21T20.
 
 
 ## Tracks (Engine % | Prod ghc and Corpus %)
@@ -117,7 +117,8 @@ Capacity and priority: P0 unblockers: 0 slices (0 IN_FLIGHT, 0 READY_PARALLEL); 
 
 ## Recent master Landings
 
-- `b91f33389` 2026-12-01 12:02 [GEN] feat(cockpit): add Live Activity & Signals Log and SSE toast notification popups (Lane 101)
+- `e8ecbc00b` 2026-12-01 12:34 [PIXEL] data(testsuite): ingest stock-stable-ghc 9.14 --use-test-mk baseline (8,526 PASS / 9 FAIL = 99.895%)
+- `a67784a40` 2026-12-01 12:02 [GEN] feat(cockpit): add Live Activity & Signals Log and SSE toast notification popups (Lane 101)
 - `1946ac136` 2026-12-01 11:57 [GEN] chore(cockpit): auto-ingest calibration samples in refresh_all_dashboards.py
 - `2b76e7ffc` 2026-12-01 11:36 [PIXEL] slot7: testsuite-adapter normalization (ProcExit chrome strip, ghc-pkg, store-path guard)
 - `06c9571f8` 2026-12-01 11:35 [GEN] slot4b: guard tak/fusion sub-2x mechanisms with INV-QUAL-007 triad
@@ -152,7 +153,6 @@ Capacity and priority: P0 unblockers: 0 slices (0 IN_FLIGHT, 0 READY_PARALLEL); 
 - `07566bfc4` 2026-12-01 04:28 [RTS] rts(slot1): single-lock MVar slow path + batched STM retry-wake post
 - `106604abb` 2026-12-01 04:33 [CONSOLIDATION] chore(flag-sprawl): resync test_refs post slot12/slot4b cherry-picks
 - `1f1de2140` 2026-12-01 04:30 [PERF] test(perf): reconcile dashboard + nofib-scaling tests with evolved renderer chrome
-- `0e369c4a0` 2026-12-01 04:28 [RTS] rts(exception): one-deep O(1) gate adoption, narrowed mask record, reference-first tags
 
 ## Dependency Graph
 
@@ -221,15 +221,15 @@ flowchart LR
     classDef doneC fill:#dcfce7,stroke:#16a34a,color:#166534
     classDef workC fill:#fef3c7,stroke:#d97706,color:#92400e
     class cas-declscc ccs-profiling pure-th zero-io-pkg-cas ghcd-daemon qual-consolidation jvm-performance flagship-probes done-core-jvm-rts done-resumable-irs done-llvm-bitcode-got done-direct-native-images done-artifact-abi done-host-vm-ffi done-perf-provenance-auditor done-transcript-archiver ncg-image-writer-depth pkgcas-v2-distributed doneC
-    class ccs-profiling closed-loop-remediation jvm-performance mstg-multibackend stackage-conformance testsuite-pixel workC
+    class closed-loop-remediation jvm-performance mstg-multibackend stackage-conformance testsuite-pixel workC
 ```
 
 
 ## Estimated Timeline (Gantt)
 
-Est. makespan: 27.2h (done ~2026-12-02 06:14 UTC); total work: 46.7h; effective parallelism: 1.7x; model: 6 Local L/M, 1 Build Lock, 2 Remote -j8.
+Est. makespan: 27.2h (done ~2026-12-02 08:57 UTC); total work: 46.7h; effective parallelism: 1.7x; model: 6 Local L/M, 1 Build Lock, 2 Remote -j8.
 
-Estimate calibration: 0.70x median actual/est over 221 samples (MAE 21.4m); calibrated ETA ~19.0h; P50 (nominal) ETA ~27.2h / P80 (conservative) ETA ~43.1h (80th-pct ratio 1.11x).
+Estimate calibration: 0.70x median actual/est over 222 samples (MAE 21.5m); calibrated ETA ~19.0h; P50 (nominal) ETA ~27.2h / P80 (conservative) ETA ~43.0h (80th-pct ratio 1.11x).
 
 - toolchain-liblink-alpha1/alpha1-stable-ghc-ng-cutover: +0h00m -> +1h00m on BuildLock-1 [P1 H 60m]
 - mstg-multibackend/mb-dotnet: +0h00m -> +0h20m on Local-1 [P1 M 20m (raw 30m · M 0.67x)]
@@ -253,7 +253,8 @@ Estimate calibration: 0.70x median actual/est over 221 samples (MAE 21.4m); cali
 
 ## Recent master Landings
 
-- `b91f33389` 2026-12-01 12:02 [GEN] feat(cockpit): add Live Activity & Signals Log and SSE toast notification popups (Lane 101)
+- `e8ecbc00b` 2026-12-01 12:34 [PIXEL] data(testsuite): ingest stock-stable-ghc 9.14 --use-test-mk baseline (8,526 PASS / 9 FAIL = 99.895%)
+- `a67784a40` 2026-12-01 12:02 [GEN] feat(cockpit): add Live Activity & Signals Log and SSE toast notification popups (Lane 101)
 - `1946ac136` 2026-12-01 11:57 [GEN] chore(cockpit): auto-ingest calibration samples in refresh_all_dashboards.py
 - `2b76e7ffc` 2026-12-01 11:36 [PIXEL] slot7: testsuite-adapter normalization (ProcExit chrome strip, ghc-pkg, store-path guard)
 - `06c9571f8` 2026-12-01 11:35 [GEN] slot4b: guard tak/fusion sub-2x mechanisms with INV-QUAL-007 triad
@@ -288,20 +289,19 @@ Estimate calibration: 0.70x median actual/est over 221 samples (MAE 21.4m); cali
 - `07566bfc4` 2026-12-01 04:28 [RTS] rts(slot1): single-lock MVar slow path + batched STM retry-wake post
 - `106604abb` 2026-12-01 04:33 [CONSOLIDATION] chore(flag-sprawl): resync test_refs post slot12/slot4b cherry-picks
 - `1f1de2140` 2026-12-01 04:30 [PERF] test(perf): reconcile dashboard + nofib-scaling tests with evolved renderer chrome
-- `0e369c4a0` 2026-12-01 04:28 [RTS] rts(exception): one-deep O(1) gate adoption, narrowed mask record, reference-first tags
 
 ## Remote Hosts
 
 - aarch64-darwin-1.lan: idle - reachable, queue idle
-- aarch64-darwin-3.lan: active - -B -u -c import os, re, sys\012driver = sys.argv[1]\012sys.argv = sys.argv[1:]\012driver_dir = os.path.dirname(os.path.a
-- aarch64-darwin-4.lan: idle - reachable, queue idle
-- aarch64-darwin-5.lan: idle - reachable, queue idle
+- aarch64-darwin-3.lan: active - scripts/run_native_vs_jvm_bench.py --tier 1,2,3 --mode warm --opt O1 --jvm temurin --budget-seconds 2400 --out /tmp/bq-p
+- aarch64-darwin-4.lan: active - - << "PY"\012import json\012d = json.load(open("/tmp/d4-w94z2-slice-b.json/summary.json"))\012for c in d.get("cells", []
+- aarch64-darwin-5.lan: active - -c "import os,shutil,subprocess,sys\ndef _nix_ok():\n  try:\n  import shutil as _sh\n  if not (os.path.isfile('flake.nix
 
 ## Remote Build Queue
 
-Running 3, queued 1, done 17, failed 0, cancelled 3.
-- job-0185: [P0] d3-stock-stable-ghc-use-test-mk-normal-v3-ghc914 on aarch64-darwin-3.lan: running
-- job-0209: [P0] d4-w94r-warm-t1-realgraal-1946ac136 on aarch64-darwin-4.lan: running
-- job-0210: [P0] d5-w94z22-strict-gate-triads-1946ac136 on aarch64-darwin-5.lan: running
-- job-0211: [P1] standing perf-freshness snapshot (auto) [latest snapshot 8.0h old] on aarch64-darwin-3.lan: queued
+Running 3, queued 1, done 15, failed 4, cancelled 1.
+- job-0246: [P1] standing perf-freshness snapshot (auto) [latest snapshot 8.0h old] on aarch64-darwin-3.lan: running
+- job-0269: [P0] d4-w94z2-slice-b-stm-ab-v2 on aarch64-darwin-4.lan: running
+- job-0271: [P0] d5-w94z27-slice-b-stm-suite-80x on aarch64-darwin-5.lan: running
+- job-0250: [P0] d3-w94p-testsuite-temurin-jar-rootdirs-s3b-nocabal-v3 on aarch64-darwin-3.lan: queued
 
