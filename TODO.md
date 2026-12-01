@@ -767,6 +767,9 @@ Keep dynamic/modular runtime linking intact (build-time pre-linking is intention
   - Add a **Cosmopolitan Libc** target profile to `stable-ghc-ng-9.14` emitting build-once, run-anywhere **APE** single-file executables (`x86_64` + `aarch64` fat binaries) runnable natively across Linux, macOS, Windows, FreeBSD, OpenBSD, and NetBSD with zero external runtime/libc dependencies.
 - [ ] **[milestone:post-alpha.1] Study & Evaluate Simon Marlow's Concurrency Substrate Paper ([`conc-substrate.pdf`](https://simonmar.github.io/bib/papers/conc-substrate.pdf)):**
   - Inspect [`https://simonmar.github.io/bib/papers/conc-substrate.pdf`](https://simonmar.github.io/bib/papers/conc-substrate.pdf) for reusable concurrency-substrate primitives, scheduler/async-exception/blocking-I/O designs, and further RTS/multi-backend ideas (JVM / CLR / WasmGC / native RTS).
+- [ ] **[milestone:post-alpha.1] Silent-on-Success, High-Context-on-Failure Builds, Tests & Tooling (Zero Success-Spam Logging):**
+  - Enforce the Unix Rule of Silence by default across builds, test runners, and CLI tools: `build X` should produce `X` (or warnings/errors + `X`) with **zero** routine per-step success spam polluting stdout, logs, agent context windows, or memory.
+  - Conversely, whenever **any** build, test, or check **fails**, emit a **self-contained, high-context structured diagnostic bundle** (exact failing command/seed/env/inputs, minimal reproducer, expected vs actual diff, and stack/phase context) instead of relying on incidentally printed prior log lines to guess what happened.
 
 
 
