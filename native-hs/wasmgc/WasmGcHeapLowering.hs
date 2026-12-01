@@ -828,6 +828,9 @@ probeHeapModule =
     , wmExports = [ExpFunc "run" 0, ExpFunc "dispatch" 1]
     , wmStart = Nothing
     , wmElems = [WasmElem [0]]
+    -- GC-pure probe: no linear memory (see Note [WASI
+    -- linear-memory operators] in 'WasmGcAst').
+    , wmMems = []
     }
 
 -- | Serialise the probe module and run every descriptor plus

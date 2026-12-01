@@ -88,6 +88,7 @@ NEGATIVE_LINES = (
     "PASS negative/corrupted-leb128-section-length",
     "PASS negative/truncated-linked-binary",
     "PASS negative/missing-start-export-symbol",
+    "PASS negative/linear-memory-export-refused",
 )
 
 # Real multi-function MSTG programs the e2e slice must carry.
@@ -293,7 +294,7 @@ class WasmGcCanonicalE2eTriad(unittest.TestCase):
             with self.subTest(line=line):
                 self.assertIn(line, self.output)
         self.assertNotIn("FAIL ", self.output)
-        self.assertRegex(self.output, r"e2e: 29/29 passed")
+        self.assertRegex(self.output, r"e2e: 30/30 passed")
 
     def test_pure_boundary_scope_only(self) -> None:
         """No benchmark emitters or neighbouring backends: INV-TEST-004."""

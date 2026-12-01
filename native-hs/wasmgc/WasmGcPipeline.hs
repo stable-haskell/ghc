@@ -298,12 +298,19 @@ buildNameSection wmod =
 
 -- | Build the @linking@ symbol table: one entry per export,
 -- functions in the function space and globals in the data space.
-buildLinkSymbols :: WasmModule -> [LinkSymbol]
-buildLinkSymbols wmod = concatMap oneExport (wmExports wmod)
+-- Linear-memory exports have no linking function\/data space (see
+-- Note [WASI linear-memory operators] in 'WasmGcAst'): e2e units
+-- are GC-pure, so a memory export is out of contract and fails
+-- closed with @e2e-pipeline:@ instead of being misclassified.
+buildLinkSymbols :: WasmModule -> Either String [LinkSymbol]
+buildLinkSymbols wmod = traverse oneExport (wmExports wmod)
   where
-    oneExport :: WasmExport -> [LinkSymbol]
-    oneExport (ExpFunc name idx) = [LinkSymbol SymFunc 0 idx name]
-    oneExport (ExpGlobal name idx) = [LinkSymbol SymData 0 idx name]
+    oneExport :: WasmExport -> Either String LinkSymbol
+    oneExport (ExpFunc name idx) = Right (LinkSymbol SymFunc 0 idx name)
+    oneExport (ExpGlobal name idx) = Right (LinkSymbol SymData 0 idx name)
+    oneExport (ExpMem name _) =
+      e2ePipelineErr
+        ("linear-memory export \"" ++ name ++ "\" has no linking symbol space")
 
 -- | Append the linked-sections triple behind the numeric sections:
 -- @name@, @linking@, @reloc.CODE@ (one real function-index fixup at
@@ -321,8 +328,8 @@ linkE2eBinary wmod = do
   case checkNameSection funcCount [] names of
     Right () -> Right ()
     Left err -> Left err
-  let syms = buildLinkSymbols wmod
-      codeIdx = codeSectionIndex sections
+  syms <- buildLinkSymbols wmod
+  let codeIdx = codeSectionIndex sections
       codeRelocs =
         if funcCount > 0 && codeSize > 0
           then [RelocEntry relocFunctionIndexLeb 0 0 0]

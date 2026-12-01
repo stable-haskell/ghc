@@ -3,8 +3,9 @@
 """Batch Slot 7 (mstg-multibackend, P1) triad: WasmGC writer full-depth check.
 
 `native-hs/wasmgc/WasmGcWriterCheck.hs` gains a Tier-3/4 end-to-end battery
-(7 hand-built MSTG programs: i64 arithmetic/quot-rem guards, bitwise/shift,
-Int64/Word64 lanes, f64 negate with DoubleBits, Float widening, sqrt;
+(10 hand-built MSTG programs: i64 arithmetic/quot-rem guards, bitwise/shift,
+Int64/Word64 lanes, word-lane arithmetic/conversions, bit-count/byteswap,
+f64 negate with DoubleBits, Float widening, sqrt, Double# spectral slice;
 dual-decoder `verifyWasmGcBytes` + `verifyPhase2Bytes` agreement, sim-oracle
 execution, 0x9A/0x9F opcode presence pins, external wasm-tools/wasmtime
 validation) plus an INV-QUAL-003 malformed-module refusal battery
@@ -15,7 +16,7 @@ exact pipeline-count pin is repaired to a non-rotting check.
 Triad layout (INV-QUAL-007): regression tests pin the exact repaired defect
 (the `"pipeline is 6 passes"` exact-count pin that broke when the optimizer
 pipeline grew 6 -> 11) and the presence of every new battery leg; positive
-tests recompute all 7 expected sim values plus the float bit-pattern decodes
+tests recompute all 10 expected sim values plus the float bit-pattern decodes
 in independent pure Python; negative tests verify fail-closed refusal
 (independent bit-flip/truncation/float-bits models plus the exact refusal
 needles the Haskell battery asserts).
@@ -26,6 +27,7 @@ no perf claims). The test never invokes a Haskell build.
 """
 from __future__ import annotations
 
+import math
 import re
 import struct
 import unittest
@@ -53,14 +55,19 @@ FORBIDDEN_IMPORTS = (
 )
 
 # Program -> expected sim values, mirroring tier34Programs in Haskell.
+# BitCount's sim channel is signed (@VI64 !Int64@): the wrapped unsigned
+# oracle 17351713545959842855 reads -1095030527749708761 here.
 EXPECTED_PROGRAMS = {
     "IntArith": [58],
     "BitwiseShift": [248],
     "Int64Conv": [3000000],
     "Word64": [8000000000],
+    "WordArith": [1008003000797],
+    "BitCount": [-1095030527749708761],
     "DoubleNeg": [-83],
     "FloatWide": [3],
     "Sqrt": [12],
+    "Spectral": [45],
 }
 
 # Refusal needles the Haskell battery asserts (both decoders where noted).
@@ -133,7 +140,7 @@ class FullDepthRegression(unittest.TestCase):
         self.assertIn("== tier34 ==", self.source)
         self.assertIn("== tier34refuse ==", self.source)
 
-    def test_all_seven_programs_present(self) -> None:
+    def test_all_ten_programs_present(self) -> None:
         """No program silently dropped from the battery."""
         table = parse_tier34_expected(self.source)
         self.assertEqual(EXPECTED_PROGRAMS, table)
@@ -221,6 +228,74 @@ class FullDepthPositiveSemantics(unittest.TestCase):
         """word64 lane addition above the 32-bit range, narrowed to int."""
         self.assertEqual([4000000000 + 4000000000], self.table["Word64"])
         self.assertLess(max(self.table["Word64"]), 1 << 63)
+
+    def test_word_arith_expectation(self) -> None:
+        """Word-lane family: conversions narrow, sums stay exact."""
+        word_sum = (
+            (4000000000 + 4000000000)          # word2Int(plusWord64(4e9,4e9))
+            + (1000000 * 1000000)              # word2Int(timesWord64(1e6,1e6))
+            + (2000000 + 1000000)              # int64ToInt(plusInt64(2e6,1e6))
+            + (7 + 35)                         # plusWord
+            + (300 - 58)                       # minusWord
+            + (6 * 7)                          # timesWord
+            + (511 & 0xFF)                     # narrow8Word
+            + 200                              # word8ToWord
+            + (100 // 7)                       # quotWord64
+            + (100 % 7)                        # remWord64
+        )
+        self.assertEqual([word_sum], self.table["WordArith"])
+        self.assertEqual([1008003000797], self.table["WordArith"])
+
+    def test_bit_count_expectation(self) -> None:
+        """popCnt/clz/ctz/byteswap over 0, maxBound, 1, 0x0123...EF.
+
+        The wrapping +# lane sums mod 2**64, then the signed sim
+        channel reinterprets the wrapped oracle as negative.
+        """
+        max_bound = 2**64 - 1
+        probe = 0x0123456789ABCDEF
+
+        def popcnt(x: int) -> int:
+            return bin(x).count("1")
+
+        def clz(x: int) -> int:
+            return 64 - x.bit_length() if x else 64
+
+        def ctz(x: int) -> int:
+            return 64 if x == 0 else (x & -x).bit_length() - 1
+
+        def byteswap(x: int) -> int:
+            return int.from_bytes(x.to_bytes(8, "big")[::-1], "big")
+
+        self.assertEqual(32, popcnt(probe))
+        self.assertEqual(7, clz(probe))
+        self.assertEqual(0, ctz(probe))
+        self.assertEqual(17279655951921914625, byteswap(probe))
+        unsigned = sum(
+            lane(v)
+            for v in (0, max_bound, 1, probe)
+            for lane in (popcnt, clz, ctz, byteswap)
+        ) % 2**64
+        self.assertEqual(17351713545959842855, unsigned)
+        self.assertEqual([unsigned - 2**64], self.table["BitCount"])
+
+    def test_spectral_expectation(self) -> None:
+        """Double# spectral slice: truncations plus six comparisons."""
+        arith = int(5.5 - 2.5) + int(1.5 * -2.0) + int(7.0 / 2.5) + int(41.0)
+        self.assertEqual(3 - 3 + 2 + 41, arith)
+        nan = math.nan
+        cmps = [
+            1.5 < 2.5,
+            nan <= 1.5,
+            nan > 2.5,
+            nan >= nan,
+            nan == nan,
+            nan != 1.0,
+        ]
+        self.assertEqual([True, False, False, False, False, True], cmps)
+        self.assertEqual([arith + sum(1 for c in cmps if c)],
+                         self.table["Spectral"])
+        self.assertEqual([45], self.table["Spectral"])
 
     def test_double_neg_expectation(self) -> None:
         """double2Int(negate(41.0 + 42.0)) = -83 via exact bit pattern."""

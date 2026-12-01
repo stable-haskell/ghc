@@ -56,6 +56,7 @@ import WasmGcAst
   , FuncType (..)
   , RecGroup (..)
   , SubType (..)
+  , WasmExport (..)
   , WasmModule (..)
   , WasmModuleSummary (..)
   , flattenTypes
@@ -537,36 +538,40 @@ positiveLeg passRef failRef triples = do
           case splitAll custom of
             Left _ ->
               report passRef failRef "positive/linked-sections-roundtrip" False
-            Right parts -> do
-              let expectNames = buildNameSection wmod
-                  expectSyms = buildLinkSymbols wmod
-                  funcCount =
-                    fromIntegral (length (wmImports wmod) + length (wmFuncs wmod))
-                  nameOk = any (== Right expectNames) (map decodeNameSection parts)
-                  linkOk = any isLink (map decodeLinkingSection parts)
-                  isLink (Right sec) = lkSymbols sec == expectSyms
-                  isLink (Left _) = False
-                  codeSecs =
-                    [ sec
-                    | Right sec <- map decodeRelocSection parts
-                    , rsTargetName sec == relocCodeSectionName
-                    ]
-                  dataSecs =
-                    [ sec
-                    | Right sec <- map decodeRelocSection parts
-                    , rsTargetName sec == relocDataSectionName
-                    ]
-                  relocOk =
-                    any (not . null . rsEntries) codeSecs
-                      && not (null dataSecs)
-                      && all (null . rsEntries) dataSecs
-              report passRef failRef "positive/linked-sections-roundtrip"
-                ( nameOk
-                    && linkOk
-                    && relocOk
-                    && isRight (requireLinkSymbols expectSyms)
-                    && checkNameSection funcCount [] expectNames == Right ()
-                )
+            Right parts ->
+              case buildLinkSymbols wmod of
+                Left _ ->
+                  report passRef failRef "positive/linked-sections-roundtrip" False
+                Right expectSyms -> do
+                  let expectNames = buildNameSection wmod
+                      funcCount =
+                        fromIntegral (length (wmImports wmod) + length (wmFuncs wmod))
+                      nameOk =
+                        any (== Right expectNames) (map decodeNameSection parts)
+                      linkOk = any isLink (map decodeLinkingSection parts)
+                      isLink (Right sec) = lkSymbols sec == expectSyms
+                      isLink (Left _) = False
+                      codeSecs =
+                        [ sec
+                        | Right sec <- map decodeRelocSection parts
+                        , rsTargetName sec == relocCodeSectionName
+                        ]
+                      dataSecs =
+                        [ sec
+                        | Right sec <- map decodeRelocSection parts
+                        , rsTargetName sec == relocDataSectionName
+                        ]
+                      relocOk =
+                        any (not . null . rsEntries) codeSecs
+                          && not (null dataSecs)
+                          && all (null . rsEntries) dataSecs
+                  report passRef failRef "positive/linked-sections-roundtrip"
+                    ( nameOk
+                        && linkOk
+                        && relocOk
+                        && isRight (requireLinkSymbols expectSyms)
+                        && checkNameSection funcCount [] expectNames == Right ()
+                    )
         _ ->
           report passRef failRef "positive/linked-sections-roundtrip" False
     checkStaticLink = do
@@ -649,17 +654,24 @@ negativeLeg passRef failRef triples = do
     _ -> do
       report passRef failRef "negative/corrupted-leb128-section-length" False
       report passRef failRef "negative/truncated-linked-binary" False
-  refusedAll passRef failRef "negative/missing-start-export-symbol" "e2e-pipeline:"
-    [ asUnit
-        (requireLinkSymbols
-           [ sym
-           | sym@(LinkSymbol _ _ _ name) <- buildLinkSymbols (headWmod triples)
-           , name /= "main"
-           ])
-    ]
+  case buildLinkSymbols (headWmod triples) of
+    Left _ ->
+      report passRef failRef "negative/missing-start-export-symbol" False
+    Right syms ->
+      refusedAll passRef failRef "negative/missing-start-export-symbol" "e2e-pipeline:"
+        [ asUnit
+            (requireLinkSymbols
+               [sym | sym@(LinkSymbol _ _ _ name) <- syms, name /= "main"])
+        ]
+  -- A linear-memory export has no linking function/data space, so the
+  -- e2e symbol table refuses it fail-closed instead of misclassifying
+  -- it (e2e units are GC-pure; see 'buildLinkSymbols').
+  refusedAll passRef failRef "negative/linear-memory-export-refused" "e2e-pipeline:"
+    [asUnit (buildLinkSymbols memExportMod)]
   where
     headWmod ((_, art, _) : _) = eaModule art
     headWmod [] = probeHeapModule
+    memExportMod = probeHeapModule {wmExports = [ExpMem "memory" 0]}
     corruptLength linked
       | BS.length linked < 10 = False
       | BS.index linked 8 /= 1 = False
