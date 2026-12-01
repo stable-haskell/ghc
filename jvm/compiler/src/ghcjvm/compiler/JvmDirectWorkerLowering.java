@@ -2031,6 +2031,23 @@ final class JvmDirectWorkerLowering {
         if (seedBad == null) {
           rec.put(m, true);
           changed = true;
+        } else if (all.containsKey(seedBad) && nodes.contains(seedBad)) {
+          // G2 fellow-target bootstrap, mirrored from the rooted path
+          // (See Note [General Strict-ADT Direct Worker Lowering]): a
+          // helper in a module with no cyclic top-level roots faces the
+          // same caller<->callee bootstrap deadlock (the helper waits on
+          // a fellow pure node while that node waits on an admitted
+          // caller), so it admits on the identical deopt-edge contract:
+          // the site aborts to the eager machine until the callee
+          // admits, and later fixpoint rounds upgrade it. Without this
+          // mirror, modules whose recursion lives entirely in lifted
+          // locals (worker/wrapper splits, join-point nests) admit
+          // strictly less than identical modules with a cyclic top-level
+          // member, for no semantic reason. Unknown targets still refuse
+          // fail-closed below, and the scrutinee/commit guards run
+          // unchanged afterwards.
+          rec.put(m, true);
+          changed = true;
         } else {
           layers.put(m, "TARGETS_UNRESOLVED:" + seedBad);
         }
