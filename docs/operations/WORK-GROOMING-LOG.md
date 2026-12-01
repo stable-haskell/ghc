@@ -70,3 +70,25 @@ Each entry records:
 1. Harvested & ingested unmodified `stock` GHC 9.14.1 `threaded2` (`job-0407`) into `docs/reports/testsuite-pixel-normal.json` (`runs=33`) and re-rendered `docs/reports/testsuite-pixel-normal.html` (`js-lint OK`).
 2. Verified all 6 HTML dashboards (`check_dashboard_js.py`), `sync_todo_tracks --check`, `render_estimation_dashboard --check`, and `generate_remediation_backlog --check` green.
 3. Kept `mstg-multibackend` (`P0`) and `testsuite-pixel` (`P1`) on active focus; no premature track promotions or demotions needed this pass.
+
+---
+
+## Pass #3 — 2026-12-02 04:26 JST (2026-12-01 19:26 UTC)
+
+### Findings Across Layers 1–5
+- **Layer 1 (Milestones):** `19 / 26` tracks `DONE`, `7` `ACTIVE`. Clean-host `2026-12-01-post-865aa0f49-w94z` now carries Temurin+Graal warm/cold, real same-source multibackend (`llvm-pb` `29/39`, `clr` `5/39`, `wasmgc` `5/39`), `NoFib fast` (`113/118`), and `NoFib norm` Temurin (`112/118` `10.98x`) + Graal (`112/118` `13.81x`, `fa85c1fb8`). All `6/6` unmodified `stock` GHC 9.14.1 `--use-test-mk` ways are complete (`1ba6af240`, `runs=35`, `0` framework failures, `0` missing libraries).
+- **Layer 2 (Tracks, `INV-TEST-005`):** Audited `19 DONE` / `7 ACTIVE` tracks — no premature closes or demotions needed; `testsuite-pixel` (`60%`) now has 100% `stock` + `stock-stable-ghc` 6-way baselines complete and shifts focus to `temurin-jar` / `graal-jar` conformance.
+- **Layer 3 (Slices & `TODO.md`):** `scripts/sync_todo_tracks.py --check` OK (`TODO.md` in sync).
+- **Layer 4 (Lanes & Jobs):**
+  - `0` orphaned `_supervise` PIDs — `3/3` remote hosts active (`darwin-3` `job-0503` perf-freshness, `darwin-4` `job-0494` `NoFib slow` Temurin, `darwin-5` `job-0502` `150x-soak`).
+  - `audit_token_burn.py`: **`STATUS: OPTIMAL`** (`tier1_neon` `9.0/hr`, `tier2_hydrogen` `26.5/hr`, `live=21` `muse-spark-1.3`, `wrong_model=0`, `no_session_log=0`, `tier2_tasks=1`, `invoke_subagent=0`).
+  - Worktrees `37`.
+- **Layer 5 (Signals):**
+  - `remediation-backlog.json`: `64` items (`16 P2 / 48 P3`).
+  - Caught recurring infra loop: `standing perf-freshness snapshot` (`job-0423 -> 0489 -> 0498 -> 0503`) runs 40m on `darwin-3` writing `/tmp/bq-perf-freshness/summary.json` without auto-ingesting into `perf-history.json`, so it re-queues continuously.
+  - Diagnosed `job-0500` (`temurin-jar` 6-dir normal suite, `0/449` in 17s): missing `GHC_JVM_TEST_COMPILER_PROFILE` / `GHC_JVM_TEST_RUNTIME_PROFILE` env vars (needs `scripts/ghc_testsuite_run.py` or explicit absolute profile paths).
+
+### Decisions & Actions Taken
+1. Routed exact `job-0500` root cause (`GHC_JVM_TEST_COMPILER_PROFILE` missing) to Hydrogen (`%1`) so `temurin-jar` conformance runs use `scripts/ghc_testsuite_run.py` or export the installed profile JSON paths.
+2. Flagged the `standing perf-freshness` non-ingesting re-queue loop (`job-0423/0489/0498/0503`) for Hydrogen to disable or wire auto-ingest.
+3. Logged Pass #3 cleanly in `docs/operations/WORK-GROOMING-LOG.md`.
