@@ -4972,6 +4972,7 @@ def build_context(repo: Path, probe: bool,
         "todo": todo, "flags": flags,
         "commits": commits, "worktrees": worktrees, "remotes": remotes,
         "queue": _queue_snapshot_for_render(repo),
+        "activity_signals": collect_activity_signals(),
         "pixel_series": collect_pixel_series(repo),
         "flag_series": collect_flag_series(repo),
         "todo_series": collect_todo_series(repo),
@@ -5216,6 +5217,36 @@ tr:last-child td { border-bottom: 0; }
 .feed .pill { flex: 0 0 auto; }
 .feed li.commit-row { min-width: 0; overflow: hidden; }
 .feed .subj { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+/* Note [Live Activity and Signals Log (Lane 101)]: compact card with
+   filter chips (All | Commits | Jobs | Signals) and a scrolling list.
+   Crisp CSS kind dots only (commit green, job amber, signal red; no
+   emoji). Static rows render for ``file://``; the live cockpit client
+   prepends ``/api/activity`` rows and ``event: activity`` diffs by id. */
+.activity-filters { display: flex; gap: 6px; flex-wrap: wrap; margin: 8px 0; }
+.activity-filters button { border: 1px solid var(--border-strong);
+  background: var(--bg-surface); color: var(--text-secondary);
+  border-radius: 999px; padding: 3px 12px; font-size: 12px; font-weight: 600;
+  cursor: pointer; font-family: inherit; }
+.activity-filters button:hover { background: var(--bg-hover);
+  color: var(--text-primary); }
+.activity-filters button.on { background: var(--text-primary);
+  color: var(--bg-page); border-color: var(--text-primary); }
+#activity-list { list-style: none; margin: 0; padding: 0; max-height: 340px;
+  overflow-y: auto; }
+#activity-list li { display: flex; gap: 8px; align-items: baseline;
+  padding: 5px 0; border-bottom: 1px solid var(--border-hairline);
+  font-size: 12.5px; min-width: 0; }
+#activity-list li:last-child { border-bottom: 0; }
+#activity-list .act-text { flex: 1 1 auto; min-width: 0; overflow: hidden;
+  text-overflow: ellipsis; white-space: nowrap; }
+#activity-list .act-when { color: var(--text-muted); font-size: 11.5px;
+  white-space: nowrap; flex: 0 0 auto;
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace; }
+.act-dot { display: inline-block; width: 8px; height: 8px; border-radius: 50%;
+  flex: 0 0 auto; background: var(--text-muted); }
+.act-dot.commit { background: var(--accent-complete); }
+.act-dot.job { background: var(--accent-active); }
+.act-dot.signal { background: var(--accent-blocked); }
 #commit-tip { position: fixed; display: none; z-index: 50; max-width: 520px;
   background: var(--bg-surface); color: var(--text-primary);
   border: 1px solid var(--border-strong); border-radius: 8px; padding: 10px 12px;
@@ -5512,7 +5543,9 @@ function centerNow(){document.querySelectorAll('.gantt-scroll-viewport').forEach
 var ganttZoom=1.0,ganttZoomMin=0.25,ganttZoomMax=8.0,ganttLastScale=0;function ganttActiveScroll(){var t=document.getElementById('gantt-track'),l=document.getElementById('gantt-lane');if(t&&t.style.display!=='none')return t.querySelector('.gantt-scroll-viewport');if(l&&l.style.display!=='none')return l.querySelector('.gantt-scroll-viewport');return (t&&t.querySelector('.gantt-scroll-viewport'))||(l&&l.querySelector('.gantt-scroll-viewport'))}function ganttApplyZoom(){var lb=document.getElementById('ganttZoomLabel');if(lb)lb.textContent=ganttZoom.toFixed(1)+'x';document.querySelectorAll('#gantt-lane .gantt-timeline-svg,#gantt-track .gantt-timeline-svg').forEach(function(sv){var b=parseFloat(sv.dataset.baseW||'0'),h=parseFloat(sv.dataset.baseH||'0');if(!(b>0)){b=parseFloat(sv.getAttribute('width'))||0;sv.dataset.baseW=String(b)}if(!(h>0)){h=parseFloat(sv.getAttribute('height'))||0;sv.dataset.baseH=String(h)}if(b>0&&h>0){sv.setAttribute('preserveAspectRatio','none');var w=Math.max(1,Math.round(b*ganttZoom));sv.style.width=w+'px';sv.style.minWidth=w+'px';sv.style.height=h+'px';sv.style.setProperty('--gantt-inv-x',String(1/ganttZoom));sv.querySelectorAll('rect.gantt-bar,rect.gantt-flight-stripes,clipPath rect').forEach(function(rc){var br=parseFloat(rc.dataset.baseRx||'0');if(!(br>0)){br=parseFloat(rc.getAttribute('rx'))||4;rc.dataset.baseRx=String(br)}rc.setAttribute('rx',(br/ganttZoom).toFixed(2));rc.setAttribute('ry',String(br))})}});try{ganttThinTicks()}catch(e){}}function ganttThinTicks(){try{document.querySelectorAll('#gantt-lane .gantt-timeline-svg,#gantt-track .gantt-timeline-svg').forEach(function(sv){var ticks=sv.querySelectorAll('.gantt-xtick');if(!ticks.length)return;var z=ganttZoom;var nowEl=sv.querySelector('.gantt-now');var nowX=nowEl?parseFloat(nowEl.getAttribute('x1')):NaN;var last=-1e15;for(var i=0;i<ticks.length;i++){var t=ticks[i];var x=parseFloat(t.getAttribute('data-x'));if(!isFinite(x))continue;var first=(i===0);var isNow=isFinite(nowX)&&Math.abs(x-nowX)<1.0;var show=first;if(!show){if(isNow){show=((x-last)*z>=8)}else{show=((x-last)*z>=56)}}t.style.display=show?'':'none';if(show)last=x}})}catch(e){}}function applyScale(s){if(typeof s==='number'&&isFinite(s)){ganttZoom=Math.min(ganttZoomMax,Math.max(ganttZoomMin,s));ganttApplyZoom()}}function ganttZoomAt(f,cx,sc){sc=sc||ganttActiveScroll();if(!sc)return;var old=sc.scrollWidth,nz=Math.min(ganttZoomMax,Math.max(ganttZoomMin,ganttZoom*f));if(nz===ganttZoom)return;var r=sc.getBoundingClientRect(),px=(cx==null?r.left+r.width/2:cx),fr=old>0?(px-r.left+sc.scrollLeft)/old:0;ganttZoom=nz;ganttApplyZoom();try{sc.scrollLeft=Math.max(0,fr*sc.scrollWidth-(px-r.left))}catch(e){}}function ganttZoomOut(){ganttZoomAt(1/1.35)}function ganttZoomIn(){ganttZoomAt(1.35)}function ganttZoomFit(){var sc=ganttActiveScroll();if(!sc)return;var sv=sc.querySelector('.gantt-timeline-svg'),b=sv?parseFloat(sv.dataset.baseW||sv.getAttribute('width'))||0:0;if(b>0&&sc.clientWidth>0)ganttZoom=Math.min(ganttZoomMax,Math.max(ganttZoomMin,sc.clientWidth/b));else ganttZoom=1.0;ganttApplyZoom();try{var n=sc.querySelector('.gantt-now');if(n)sc.scrollLeft=Math.max(0,parseFloat(n.getAttribute('x1'))*ganttZoom-sc.clientWidth*0.5)}catch(e){}}var ganttZoomOutEl=document.getElementById('ganttZoomOut'),ganttZoomInEl=document.getElementById('ganttZoomIn'),ganttZoomFitEl=document.getElementById('ganttZoomFit');if(ganttZoomOutEl)ganttZoomOutEl.addEventListener('click',ganttZoomOut);if(ganttZoomInEl)ganttZoomInEl.addEventListener('click',ganttZoomIn);if(ganttZoomFitEl)ganttZoomFitEl.addEventListener('click',ganttZoomFit);document.querySelectorAll('.gantt-scroll-viewport').forEach(function(sc){sc.addEventListener('wheel',function(e){if(!e.ctrlKey)return;e.preventDefault();ganttZoomAt(Math.exp(-e.deltaY*0.008),e.clientX,sc)},{passive:false});sc.addEventListener('gesturestart',function(e){e.preventDefault();ganttLastScale=0},{passive:false});sc.addEventListener('gesturechange',function(e){e.preventDefault();if(e.scale>0){if(ganttLastScale>0)ganttZoomAt(e.scale/ganttLastScale,e.clientX,sc);ganttLastScale=e.scale}},{passive:false});sc.addEventListener('gestureend',function(e){if(e)e.preventDefault();ganttLastScale=0},{passive:false})});ganttApplyZoom();
 var todoMsFilter='all';function todoMsApplyFilter(){var tb=document.getElementById('open-todos-body');if(!tb)return;tb.querySelectorAll('tr[data-ms]').forEach(function(r){var ms=r.getAttribute('data-ms');r.style.display=(todoMsFilter==='all'||ms===todoMsFilter)?'':'none'})}
 document.querySelectorAll('.todo-ms-filters button[data-ms-filter]').forEach(function(b){b.addEventListener('click',function(){todoMsFilter=b.getAttribute('data-ms-filter');document.querySelectorAll('.todo-ms-filters button').forEach(function(x){x.classList.toggle('on',x===b)});todoMsApplyFilter()})});
-document.querySelectorAll('.todo-ms-input').forEach(function(el){var lastSaved=el.value.trim(),inflight=false,tId=0;var st=el.nextElementSibling&&el.nextElementSibling.classList.contains('todo-ms-state')?el.nextElementSibling:null;function setState(cls,txt,autoHide){el.classList.remove('saving','saved','err');if(cls)el.classList.add(cls);if(st){st.className='todo-ms-state'+(cls?' show '+cls:'');st.textContent=txt||''}if(tId){clearTimeout(tId);tId=0}if(autoHide){tId=setTimeout(function(){el.classList.remove('saved');if(st){st.className='todo-ms-state';st.textContent=''}},2500)}}function syncDatalist(list){var dl=document.getElementById('todo-milestones-list');if(!dl||!Array.isArray(list))return;dl.innerHTML='';list.forEach(function(m){var o=document.createElement('option');o.value=m;dl.appendChild(o)})}function send(){try{if(document.documentElement.getAttribute('data-live')!=='1')return;var ms=el.value.trim();if(inflight||ms===lastSaved)return;inflight=true;setState('saving','Saving\\u2026',false);try{window.__cockpitMuteReloadUntil=Date.now()+20000}catch(e0){}var ln=parseInt(el.getAttribute('data-todo-line'),10)||0;fetch('/api/todo/milestone',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({line:ln,title:el.getAttribute('data-todo-title')||'',milestone:ms})}).then(function(r){return r.json().catch(function(){return{ok:false,error:'HTTP '+r.status}}).then(function(j){return{ok:r.ok&&j&&j.ok!==false,data:j}})}).then(function(res){inflight=false;if(res.ok){var savedMs=(res.data&&res.data.milestone)||'undecided';var disp=savedMs==='undecided'?'':savedMs;el.value=disp;lastSaved=disp;var tr=el.closest('tr');if(tr){tr.setAttribute('data-ms',savedMs);var sp=tr.querySelector('.todo-ms-static');if(sp)sp.textContent=savedMs}if(res.data&&res.data.milestones)syncDatalist(res.data.milestones);try{window.__cockpitMuteReloadUntil=Date.now()+20000}catch(e1){}setState('saved','\\u2713 Saved',true)}else{setState('err','\\u2717 '+((res.data&&res.data.error)||'Failed'),false)}}).catch(function(){inflight=false;setState('err','\\u2717 Network error',false)})}catch(e){inflight=false}}el.addEventListener('change',send);el.addEventListener('keydown',function(e){if(e&&e.key==='Enter'){e.preventDefault();send();el.blur()}})});"""
+document.querySelectorAll('.todo-ms-input').forEach(function(el){var lastSaved=el.value.trim(),inflight=false,tId=0;var st=el.nextElementSibling&&el.nextElementSibling.classList.contains('todo-ms-state')?el.nextElementSibling:null;function setState(cls,txt,autoHide){el.classList.remove('saving','saved','err');if(cls)el.classList.add(cls);if(st){st.className='todo-ms-state'+(cls?' show '+cls:'');st.textContent=txt||''}if(tId){clearTimeout(tId);tId=0}if(autoHide){tId=setTimeout(function(){el.classList.remove('saved');if(st){st.className='todo-ms-state';st.textContent=''}},2500)}}function syncDatalist(list){var dl=document.getElementById('todo-milestones-list');if(!dl||!Array.isArray(list))return;dl.innerHTML='';list.forEach(function(m){var o=document.createElement('option');o.value=m;dl.appendChild(o)})}function send(){try{if(document.documentElement.getAttribute('data-live')!=='1')return;var ms=el.value.trim();if(inflight||ms===lastSaved)return;inflight=true;setState('saving','Saving\\u2026',false);try{window.__cockpitMuteReloadUntil=Date.now()+20000}catch(e0){}var ln=parseInt(el.getAttribute('data-todo-line'),10)||0;fetch('/api/todo/milestone',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({line:ln,title:el.getAttribute('data-todo-title')||'',milestone:ms})}).then(function(r){return r.json().catch(function(){return{ok:false,error:'HTTP '+r.status}}).then(function(j){return{ok:r.ok&&j&&j.ok!==false,data:j}})}).then(function(res){inflight=false;if(res.ok){var savedMs=(res.data&&res.data.milestone)||'undecided';var disp=savedMs==='undecided'?'':savedMs;el.value=disp;lastSaved=disp;var tr=el.closest('tr');if(tr){tr.setAttribute('data-ms',savedMs);var sp=tr.querySelector('.todo-ms-static');if(sp)sp.textContent=savedMs}if(res.data&&res.data.milestones)syncDatalist(res.data.milestones);try{window.__cockpitMuteReloadUntil=Date.now()+20000}catch(e1){}setState('saved','\\u2713 Saved',true)}else{setState('err','\\u2717 '+((res.data&&res.data.error)||'Failed'),false)}}).catch(function(){inflight=false;setState('err','\\u2717 Network error',false)})}catch(e){inflight=false}}el.addEventListener('change',send);el.addEventListener('keydown',function(e){if(e&&e.key==='Enter'){e.preventDefault();send();el.blur()}})});
+var actFilter='all';function actApply(){var tb=document.getElementById('activity-list');if(!tb)return;tb.querySelectorAll('li[data-kind]').forEach(function(r){var k=r.getAttribute('data-kind');r.style.display=(actFilter==='all'||k===actFilter)?'':'none'})}
+document.querySelectorAll('#activity-panel button[data-activity-filter]').forEach(function(b){b.addEventListener('click',function(){actFilter=b.getAttribute('data-activity-filter');document.querySelectorAll('#activity-panel button[data-activity-filter]').forEach(function(x){x.classList.toggle('on',x===b)});actApply()})});"""
 
 
 def _fmt_float(value: object, digits: int = 2) -> str:
@@ -6247,6 +6280,154 @@ def render_feed(ctx: dict) -> str:
     return feed + '<div id="commit-tip" role="tooltip"></div>'
 
 
+# Note [Live Activity and Signals Log (Lane 101)]: the activity card shows
+# static rows for ``file://`` (recent commits plus queued/running/recent
+# jobs plus best-effort RCA/feedback signals, all HTML-escaped) and is
+# patched live over HTTP by ``dashboard_chrome.live_client_js``
+# (``/api/activity`` merge + ``event: activity`` prepend, deduped by
+# ``data-activity-id``). Filter chips are pure DOM toggles so they work on
+# ``file://`` too; the live client honors the active chip for new rows.
+_ACTIVITY_FILTERS = (("all", "All"), ("commit", "Commits"),
+                     ("job", "Jobs"), ("signal", "Signals"))
+
+
+def collect_activity_signals(limit: int = 8) -> list:
+    """Best-effort static RCA/feedback rows (never raises, file:// safe).
+
+    Called ONCE from :func:`build_context` (like the queue snapshot) so
+    every render of the same context stays byte-identical even while the
+    live RCA/feedback sinks keep changing underneath.
+    """
+    items: list = []
+    try:
+        import scripts.job_rca as _rca_mod  # type: ignore[no-redef]
+    except ImportError:
+        try:
+            import job_rca as _rca_mod  # type: ignore[no-redef]
+        except ImportError:
+            _rca_mod = None  # type: ignore[assignment]
+    if _rca_mod is not None:
+        try:
+            paths = sorted(Path(str(_rca_mod.rca_dir())).glob("*.json"),
+                           key=lambda p: p.stat().st_mtime,
+                           reverse=True)[:limit]
+            for path in paths:
+                try:
+                    mtime = float(path.stat().st_mtime)
+                    data = json.loads(path.read_text(encoding="utf-8"))
+                except (OSError, ValueError):
+                    continue
+                if not isinstance(data, dict):
+                    continue
+                jid = str(data.get("id") or data.get("job_id")
+                          or path.stem)
+                if not jid:
+                    continue
+                items.append({"id": "rca-" + jid + "-" + str(int(mtime)),
+                              "when": "",
+                              "text": "RCA " + jid + ": "
+                              + str(data.get("category") or "rca")})
+                if len(items) >= limit:
+                    break
+        except Exception:
+            pass
+    if len(items) < limit:
+        try:
+            from scripts import cockpit_server as _cs
+        except ImportError:
+            try:
+                import cockpit_server as _cs  # type: ignore[no-redef]
+            except ImportError:
+                _cs = None  # type: ignore[assignment]
+        if _cs is not None:
+            try:
+                lines = _cs.feedback_jsonl_path().read_text(
+                    encoding="utf-8").splitlines()[-limit:]
+            except (OSError, ValueError):
+                lines = []
+            for line in lines:
+                try:
+                    rec = json.loads(line)
+                except ValueError:
+                    continue
+                if not isinstance(rec, dict):
+                    continue
+                if str(rec.get("kind") or "") == "job-investigate":
+                    text = ("Investigate " + str(rec.get("id") or "?")
+                            + " [" + str(rec.get("status") or "?") + "]")
+                else:
+                    note = str(rec.get("note") or "").strip()
+                    text = ("Feedback: " + note[:80]) if note else \
+                        "Feedback note"
+                items.append({"id": "feedback-static-" + str(len(items)),
+                              "when": "", "text": text})
+                if len(items) >= limit:
+                    break
+    return items[:limit]
+
+
+def render_activity_panel(ctx: dict) -> str:
+    """Compact ``Live Activity and Signals Log`` card (static + live)."""
+    chips = []
+    for key, label in _ACTIVITY_FILTERS:
+        cls = " on" if key == "all" else ""
+        chips.append(
+            f'<button type="button" data-activity-filter="{_esc(key)}"'
+            f' class="{cls.strip()}">{_esc(label)}</button>'.replace(
+                ' class=""', ''))
+    rows = []
+    commits = ((ctx.get("commits") or {}).get("recent") or [])[:12]
+    for c in commits:
+        if not isinstance(c, dict):
+            continue
+        sha = str(c.get("sha") or "")
+        if not sha:
+            continue
+        text = str(c.get("subject") or sha)
+        rows.append(
+            f'<li data-kind="commit" data-activity-id="{_esc("commit-" + sha)}">'
+            f'<span class="act-dot commit" aria-hidden="true"></span>'
+            f'<span class="act-when">{_esc(c.get("when", ""))}</span>'
+            f'<span class="act-text">{_esc(text)}</span></li>')
+    queue = ctx.get("queue") if isinstance(ctx, dict) else None
+    if isinstance(queue, dict):
+        job_rows = []
+        for band in ("running", "recent"):
+            band_rows = queue.get(band, [])
+            if isinstance(band_rows, list):
+                job_rows.extend(band_rows)
+        for row in job_rows[:8]:
+            if not isinstance(row, dict) or not row.get("id"):
+                continue
+            jid = str(row.get("id"))
+            status = str(row.get("status") or "unknown")
+            label = str(row.get("label") or jid)
+            rows.append(
+                f'<li data-kind="job" data-activity-id="'
+                f'{_esc("job-" + jid + "-" + status)}">'
+                f'<span class="act-dot job" aria-hidden="true"></span>'
+                f'<span class="act-when">{_esc(status)}</span>'
+                f'<span class="act-text">{_esc(label)}</span></li>')
+    for item in (ctx.get("activity_signals") or []):
+        if not isinstance(item, dict):
+            continue
+        rows.append(
+            f'<li data-kind="signal" '
+            f'data-activity-id="{_esc(item.get("id", ""))}">'
+            f'<span class="act-dot signal" aria-hidden="true"></span>'
+            f'<span class="act-text">{_esc(item.get("text", ""))}</span></li>')
+    body = ('<ul id="activity-list">' + "".join(rows) + "</ul>") if rows else \
+        '<p class="k-sub">No activity yet.</p>'
+    return (
+        '<div class="card" id="activity-panel">'
+        '<h3 class="block">Live Activity and Signals Log</h3>'
+        '<p class="k-sub">Recent commits, remote job transitions and '
+        "RCA/feedback signals &middot; live via cockpit_server.py</p>"
+        '<div class="activity-filters" role="group" '
+        'aria-label="Filter activity">' + "".join(chips) + "</div>"
+        + body + "</div>")
+
+
 def _hm_peak_label(peak: dict) -> str:
     hour = (peak or {}).get("hour", "")
     count = (peak or {}).get("count", 0)
@@ -6638,7 +6819,8 @@ def render_html(ctx: dict) -> str:
         f'<div class="card">{render_worktrees(ctx)}</div>'
         f'<div class="card"><h3 class="block">Recent master Landings (Last 36 '
         f"Commits)</h3>{render_feed(ctx)}</div>"
-        "</div></section>")
+        "</div>"
+        f"{render_activity_panel(ctx)}</section>")
     tracks = (
         f'<section class="tracks-section"><h2>All {len(ctx["tracks"])} Big-Ticket Architecture and '
         'Qualification Tracks <span class="side">click a row to expand</span></h2>'
@@ -6662,6 +6844,9 @@ def render_html(ctx: dict) -> str:
         f'<div class="shell cockpit-page">{topbar}'
         f'<section><h2>Executive KPI Strip <span class="side">computed live from '
         f"repo state</span></h2>{kpi}</section>{live}{dep}{gantt}{tracks}{open_todos}{foot}</div>\n"
+        '<div id="cockpit-toast-stack" aria-live="polite"></div>\n'
+        '<button type="button" id="toastMuteBtn" aria-pressed="false" '
+        'title="Mute activity popups">Mute</button>\n'
         "<script>\n" + JS + "\n</script>\n"
         "<script>\n" + _theme_toggle_js() + "\n</script>\n"
         "<script>\n" + _redact_toggle_js() + "\n</script>\n"

@@ -328,6 +328,45 @@ body.annotate-mode, body.annotate-mode * { cursor: crosshair !important; }
 .cockpit-header #agent-quotas-panel { margin-left: auto; align-self: center;
   min-width: 0; max-width: 100%; display: flex; align-items: center;
   gap: 6px; }
+/* Note [In-sight toasts (Lane 101)]: crisp bottom-right activity popups
+  shared by every cockpit page via ``live_client_js``. Solid theme-token
+  surfaces only (no gradients, no blur); the left border color-codes the
+  kind (commit green, job amber, signal red); ``#toastMuteBtn`` persists
+  the mute choice in ``localStorage``. Hidden under ``file://`` because the
+  live client never builds them there. */
+#cockpit-toast-stack { position: fixed; right: 16px; bottom: 64px;
+  z-index: 10020; display: flex; flex-direction: column; gap: 8px;
+  max-width: min(360px, calc(100vw - 32px)); }
+.cockpit-toast { background: var(--bg-surface); color: var(--text-primary);
+  border: 1px solid var(--border-strong);
+  border-left: 3px solid var(--accent-prod); border-radius: 8px;
+  box-shadow: var(--shadow-card); padding: 8px 28px 8px 12px;
+  font-size: 12.5px; line-height: 1.4; position: relative;
+  animation: toast-in 0.18s ease-out; max-width: 100%; overflow: hidden; }
+.cockpit-toast[data-kind="commit"] { border-left-color: var(--accent-complete); }
+.cockpit-toast[data-kind="job"] { border-left-color: var(--accent-active); }
+.cockpit-toast[data-kind="signal"] { border-left-color: var(--accent-blocked); }
+.cockpit-toast .toast-title { font-weight: 700; display: block;
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.cockpit-toast .toast-body { color: var(--text-secondary); display: block;
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.cockpit-toast .toast-x { position: absolute; top: 4px; right: 4px;
+  border: none; background: none; color: var(--text-muted); cursor: pointer;
+  font-size: 13px; line-height: 1; padding: 2px 6px; font-family: inherit; }
+.cockpit-toast .toast-x:hover { color: var(--text-primary); }
+#toastMuteBtn { position: fixed; right: 16px; bottom: 16px; z-index: 10021;
+  border: 1px solid var(--border-strong); background: var(--bg-surface);
+  color: var(--text-secondary); border-radius: 999px; padding: 4px 12px;
+  font-size: 12px; font-weight: 600; cursor: pointer; font-family: inherit;
+  display: none; }
+[data-live="1"] #toastMuteBtn { display: inline-block; }
+#toastMuteBtn:hover { background: var(--bg-hover); color: var(--text-primary); }
+#toastMuteBtn[aria-pressed="true"] { border-color: var(--accent-active);
+  color: var(--accent-active); }
+@keyframes toast-in { from { opacity: 0; transform: translateY(8px); }
+  to { opacity: 1; transform: translateY(0); } }
+@media (prefers-reduced-motion: reduce) {
+  .cockpit-toast { animation: none; } }
 #agent-quotas-panel .quota-chips { display: flex; align-items: center;
   gap: 6px; flex-wrap: wrap; justify-content: flex-end; min-width: 0; }
 .quota-chip { position: relative; display: inline-flex; align-items: center; gap: 6px;
@@ -684,7 +723,11 @@ def live_client_js() -> str:
     ``#agent-quotas-panel`` (``patchQuotas``) in place whenever a
     ``live`` SSE payload (or ``/api/live``) carries
     ``remotes``/``queue``/``quotas``
-    (zero full-page flicker on 45s remote probes), and reloads (preserving
+    (zero full-page flicker on 45s remote probes), merges ``/api/activity``
+    into ``#activity-list`` (deduped by id), pops bottom-right
+    ``#cockpit-toast-stack`` toasts (max 4, 7s auto-dismiss, hover pause,
+    ``#toastMuteBtn`` persisted in ``localStorage``) for each
+    ``event: activity`` SSE payload, and reloads (preserving
     scroll position via ``sessionStorage``) only when a ``reload`` SSE event
     arrives (master HEAD or dashboard mtime change). When annotations,
     selections, or focused inputs are active (``isBusy()``) the reload is
@@ -696,6 +739,7 @@ def live_client_js() -> str:
         'document.documentElement.setAttribute("data-live","1")}'
         'catch(e){}'
         'if(location.protocol==="file:")return;'
+        'if(location.protocol!=="http:"&&location.protocol!=="https:")return;'
         + _job_log_modal_js() +
         'try{if(!document.querySelector('
         "'script[data-htmx-local]')&&!window.htmx){"
@@ -1012,6 +1056,91 @@ def live_client_js() -> str:
         'if(mt&&mt[myPage]!=null)myMtime=mt[myPage];'
         'patchLive(j)})'
         '.catch(function(){offline()})}catch(e){offline()}'
+        'var toastSeen={};'
+        'var toastMuted=false;'
+        'try{toastMuted='
+        'localStorage.getItem("ghc_jvm_toast_mute")==="1"}catch(e0){}'
+        'function toastSyncMute(){try{var mb='
+        'document.getElementById("toastMuteBtn");if(mb){'
+        'mb.setAttribute("aria-pressed",toastMuted?"true":"false");'
+        'mb.textContent=toastMuted?"Unmute":"Mute";'
+        'mb.title=toastMuted?"Unmute activity popups":'
+        '"Mute activity popups"}}catch(e0){}}'
+        'function toastSetMuted(m){toastMuted=!!m;'
+        'try{localStorage.setItem("ghc_jvm_toast_mute",'
+        'toastMuted?"1":"0")}catch(e0){}toastSyncMute()}'
+        'function toastEnsure(){var st='
+        'document.getElementById("cockpit-toast-stack");'
+        'if(!st){st=document.createElement("div");'
+        'st.id="cockpit-toast-stack";st.setAttribute("aria-live","polite");'
+        'try{document.body.appendChild(st)}catch(e0){return null}}'
+        'var mb=document.getElementById("toastMuteBtn");'
+        'if(!mb){mb=document.createElement("button");mb.type="button";'
+        'mb.id="toastMuteBtn";'
+        'try{document.body.appendChild(mb)}catch(e0){}}'
+        'if(mb&&!mb.getAttribute("data-wired")){'
+        'mb.setAttribute("data-wired","1");'
+        'try{mb.addEventListener("click",function(){'
+        'toastSetMuted(!toastMuted)})}catch(e0){}}'
+        'toastSyncMute();return st}'
+        'function toastArm(el,ms){var t=0,left=ms,end=0;'
+        'function arm(){end=Date.now()+left;'
+        't=setTimeout(function(){t=0;try{if(el.parentNode)'
+        'el.parentNode.removeChild(el)}catch(e0){}},left)}arm();'
+        'el.addEventListener("mouseenter",function(){if(t){clearTimeout(t);'
+        't=0;left=Math.max(0,end-Date.now())}});'
+        'el.addEventListener("mouseleave",function(){if(!t)arm()})}'
+        'function toastShow(kind,title,body,id){if(toastMuted)return;'
+        'try{var st=toastEnsure();if(!st)return;'
+        'if(id){if(toastSeen[id])return;toastSeen[id]=1}'
+        'var el=document.createElement("div");el.className="cockpit-toast";'
+        'el.setAttribute("data-kind",String(kind||"signal"));'
+        'var tt=document.createElement("span");tt.className="toast-title";'
+        'tt.textContent=String(title||"Activity");el.appendChild(tt);'
+        'if(body){var bd=document.createElement("span");'
+        'bd.className="toast-body";bd.textContent=String(body);'
+        'el.appendChild(bd)}'
+        'var x=document.createElement("button");x.type="button";'
+        'x.className="toast-x";x.setAttribute("aria-label","Dismiss");'
+        'x.textContent="x";'
+        'x.addEventListener("click",function(){try{if(el.parentNode)'
+        'el.parentNode.removeChild(el)}catch(e0){}});el.appendChild(x);'
+        'while(st.childNodes.length>=4){st.removeChild(st.lastChild)}'
+        'if(st.firstChild)st.insertBefore(el,st.firstChild);'
+        'else st.appendChild(el);toastArm(el,7000)}catch(e0){}}'
+        'function patchActivity(evs){'
+        'try{var ul=document.getElementById("activity-list");'
+        'if(!ul||!evs||!evs.length)return;'
+        'var f="all";'
+        'try{var on=document.querySelector('
+        "'#activity-panel button[data-activity-filter].on');"
+        'if(on)f=on.getAttribute("data-activity-filter")||"all"}'
+        'catch(e0){}'
+        'for(var i=evs.length-1;i>=0;i--){var e=evs[i]||{};'
+        'var id=String(e.id||"");'
+        'if(!id||ul.querySelector('
+        '\'[data-activity-id="\'+id+\'"]\'))continue;'
+        'var li=document.createElement("li");'
+        'var k=String(e.kind||"signal");'
+        'li.setAttribute("data-kind",k);'
+        'li.setAttribute("data-activity-id",id);'
+        'var dot=document.createElement("span");'
+        'dot.className="act-dot "+k;dot.setAttribute("aria-hidden","true");'
+        'li.appendChild(dot);'
+        'var tx=document.createElement("span");tx.className="act-text";'
+        'tx.textContent=String(e.title||id)'
+        '+(e.detail?" \\u2014 "+String(e.detail):"");'
+        'li.appendChild(tx);'
+        'if(f!=="all"&&k!==f)li.style.display="none";'
+        'if(ul.firstChild)ul.insertBefore(li,ul.firstChild);'
+        'else ul.appendChild(li);'
+        'while(ul.childNodes.length>60)ul.removeChild(ul.lastChild)}}'
+        'catch(e0){}}'
+        'try{toastEnsure()}catch(e0){}'
+        'try{fetch("/api/activity?limit=20")'
+        '.then(function(x){return x.json()})'
+        '.then(function(j){if(j&&j.events)patchActivity(j.events)})'
+        '.catch(function(){})}catch(e0){}'
         'try{var s=new EventSource("/events");'
         "s.onmessage=function(ev){var m=null;"
         "try{m=JSON.parse(ev.data||\"{}\")}catch(e2){return}"
@@ -1025,6 +1154,11 @@ def live_client_js() -> str:
         'try{if(r){r.classList.add("has-update");'
         'r.title="Update ready \\u2014 click to reload"}}catch(e3){}}'
         "else{doReload()}}};"
+        's.addEventListener("activity",function(ev){var m=null;'
+        'try{m=JSON.parse(ev.data||"{}")}catch(e2){return}'
+        'var evs=(m&&m.events)||[];patchActivity(evs);'
+        'for(var i=0;i<evs.length;i++){var e=evs[i]||{};'
+        'toastShow(e.kind,e.title,e.detail,e.id)}});'
         "s.onerror=function(){}}catch(e){}})();"
     )
 

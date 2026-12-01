@@ -11,8 +11,12 @@ Zero-dependency stdlib server that makes the 7 cockpit dashboards live at
   static files from the repo root with strict path-traversal protection
 - ``GET /api/live`` -> fast (<150ms) JSON: HEAD, recent commits,
   live muse count, worktree count, cached remotes, dashboard mtimes
+- ``GET /api/activity`` -> recent activity events (commits, remote job
+  transitions, RCA/feedback signals); ``limit`` clamped to 1..100,
+  optional ``kind`` filter (``commit``/``job``/``signal``), fail-closed
 - ``GET /events`` -> Server-Sent Events: ``live`` heartbeat every 5s plus
-  ``reload`` events when ``master`` HEAD or a dashboard HTML mtime advances
+  ``reload`` events when ``master`` HEAD or a dashboard HTML mtime advances,
+  plus ``event: activity`` diffs carrying only genuinely new activity events
 - ``POST /api/refresh`` -> serialized background ``refresh_all_dashboards.py``
   run (coalescing concurrent clicks), ``202 Accepted``
 
@@ -210,6 +214,245 @@ def _recent_commits(n: int = 5) -> list[dict]:
         commits.append({"sha": parts[0], "subject": parts[1],
                         "epoch": epoch})
     return commits
+
+
+# Note [Lane 101 activity feed]: ``collect_activity_events`` merges three
+# fail-closed sources into one newest-first feed for ``GET /api/activity``
+# and ``event: activity`` SSE diffs:
+# - commits: ``_recent_commits`` (real git epochs),
+# - jobs: ``remote_queue.snapshot()`` running + recent bands (transitions
+#   ``running``/``done``/``failed``/``cancelled``; epoch is the queue state
+#   file mtime as a last-change proxy),
+# - signals: saved RCA records (``*.json`` mtime) + ``cockpit-feedback.jsonl``
+#   tail (record ``epoch``). Missing/corrupt inputs yield empty partial
+#   lists, never an exception: ``/api/activity`` stays ``200`` and ``/events``
+#   keeps flowing.
+_ACTIVITY_KINDS = ("commit", "job", "signal")
+_ACTIVITY_DEFAULT_LIMIT = 50
+_ACTIVITY_MAX_LIMIT = 100
+
+
+def _clamp_activity_limit(limit: object) -> int:
+    """Clamp an activity ``limit`` to ``1..100`` (default 50, never raises)."""
+    try:
+        n = int(str(limit).strip()) if isinstance(limit, str) else int(limit)  # type: ignore[arg-type]
+    except (TypeError, ValueError):
+        return _ACTIVITY_DEFAULT_LIMIT
+    if n < 1:
+        return 1
+    if n > _ACTIVITY_MAX_LIMIT:
+        return _ACTIVITY_MAX_LIMIT
+    return n
+
+
+def _activity_commit_events(limit: int) -> list:
+    """Newest commits as activity events (fail closed to [])."""
+    try:
+        commits = _recent_commits(min(limit, 36))
+    except Exception:
+        return []
+    events = []
+    for c in commits or []:
+        if not isinstance(c, dict):
+            continue
+        sha = str(c.get("sha") or "")
+        if not sha:
+            continue
+        try:
+            epoch = float(c.get("epoch") or 0)
+        except (TypeError, ValueError):
+            epoch = 0.0
+        events.append({"id": "commit-" + sha, "kind": "commit",
+                       "title": str(c.get("subject") or sha),
+                       "detail": sha, "epoch": epoch})
+    return events
+
+
+def _activity_job_events() -> list:
+    """Running + recently finished queue jobs as events (fail closed)."""
+    try:
+        try:
+            from scripts import remote_queue as _rq
+        except ImportError:
+            import remote_queue as _rq  # type: ignore[no-redef]
+        snap = _rq.snapshot()
+    except Exception:
+        return []
+    if not isinstance(snap, dict):
+        return []
+    try:
+        state_path = _rq.resolve_state_file(None)
+        epoch = float(state_path.stat().st_mtime)
+    except (OSError, ValueError):
+        epoch = 0.0
+    rows = []
+    for band in ("running", "recent"):
+        band_rows = snap.get(band, [])
+        if isinstance(band_rows, list):
+            rows.extend(band_rows)
+    events = []
+    seen = set()
+    for row in rows:
+        if not isinstance(row, dict):
+            continue
+        jid = str(row.get("id") or "")
+        status = str(row.get("status") or "unknown")
+        if not jid or status not in ("running", "done", "failed",
+                                     "cancelled"):
+            continue
+        if (jid, status) in seen:
+            continue
+        seen.add((jid, status))
+        label = str(row.get("label") or jid)
+        host = str(row.get("host") or "any")
+        events.append({"id": "job-" + jid + "-" + status, "kind": "job",
+                       "title": label,
+                       "detail": status + " on " + host,
+                       "epoch": epoch, "status": status})
+    return events
+
+
+def _activity_signal_events(limit: int) -> list:
+    """Saved RCA records + feedback notes as events (fail closed)."""
+    events = []
+    try:
+        rca_dirname = None
+        try:
+            try:
+                from scripts import job_rca as _rca
+            except ImportError:
+                import job_rca as _rca  # type: ignore[no-redef]
+            rca_dirname = _rca.rca_dir()
+        except Exception:
+            rca_dirname = None
+        if rca_dirname:
+            cand = sorted(Path(str(rca_dirname)).glob("*.json"),
+                          key=lambda p: p.stat().st_mtime,
+                          reverse=True)[:limit]
+            for path in cand:
+                try:
+                    mtime = float(path.stat().st_mtime)
+                    data = json.loads(path.read_text(encoding="utf-8"))
+                except (OSError, ValueError):
+                    continue
+                if not isinstance(data, dict):
+                    continue
+                jid = str(data.get("id") or data.get("job_id")
+                          or path.stem)
+                if not jid:
+                    continue
+                cat = str(data.get("category") or "rca")
+                sev = str(data.get("severity") or "info")
+                events.append({"id": "rca-" + jid + "-" + str(int(mtime)),
+                               "kind": "signal",
+                               "title": "RCA " + jid + ": " + cat,
+                               "detail": sev, "epoch": mtime,
+                               "source": "rca"})
+    except Exception:
+        pass
+    try:
+        lines = []
+        try:
+            text = feedback_jsonl_path().read_text(encoding="utf-8")
+            lines = text.splitlines()[-limit:]
+        except (OSError, ValueError):
+            lines = []
+        for i, line in enumerate(lines):
+            try:
+                rec = json.loads(line)
+            except ValueError:
+                continue
+            if not isinstance(rec, dict):
+                continue
+            try:
+                epoch = float(rec.get("epoch") or 0)
+            except (TypeError, ValueError):
+                epoch = 0.0
+            kind = str(rec.get("kind") or "")
+            if kind == "job-investigate":
+                title = ("Investigate " + str(rec.get("id") or "?")
+                         + " [" + str(rec.get("status") or "?") + "]")
+                detail = str(rec.get("rca_summary") or
+                             rec.get("label") or "")[:160]
+            else:
+                note = str(rec.get("note") or "")
+                title = ("Feedback: " + note[:80]) if note else "Feedback note"
+                detail = (str(rec.get("page") or "")
+                          + " " + str(rec.get("selector") or "")).strip()
+            events.append({"id": "feedback-" + str(int(epoch)) + "-"
+                           + str(i),
+                           "kind": "signal", "title": title,
+                           "detail": detail, "epoch": epoch,
+                           "source": "feedback"})
+    except Exception:
+        pass
+    return events
+
+
+def _activity_sort_key(event: dict) -> tuple:
+    """Newest-first sort key (never raises on hostile epochs)."""
+    try:
+        epoch = float(event.get("epoch") or 0.0)
+    except (TypeError, ValueError):
+        epoch = 0.0
+    try:
+        ident = str(event.get("id") or "")
+    except Exception:
+        ident = ""
+    return (epoch, ident)
+
+
+def collect_activity_events(limit: int = 50,
+                            kind: object = None) -> list:
+    """Merged newest-first activity feed (never raises, never empty-raises).
+
+    *limit* is clamped to ``1..100`` (garbage -> 50); *kind* selects one of
+    ``commit``/``job``/``signal`` (unknown/empty -> all). Every event carries
+    ``id``/``kind``/``title``/``detail``/``epoch``.
+    """
+    try:
+        n = _clamp_activity_limit(limit)
+        selected = str(kind or "all").strip().lower()
+        if selected not in _ACTIVITY_KINDS:
+            selected = "all"
+        events: list = []
+        if selected in ("all", "commit"):
+            events.extend(_activity_commit_events(n))
+        if selected in ("all", "job"):
+            events.extend(_activity_job_events())
+        if selected in ("all", "signal"):
+            events.extend(_activity_signal_events(n))
+        events.sort(key=_activity_sort_key, reverse=True)
+        return events[:n]
+    except Exception:
+        return []
+
+
+def _diff_activity_events(known_ids: object, current: object) -> list:
+    """Events in *current* whose id is absent from *known_ids* (never raises).
+
+    The SSE loop snapshots ids at connect time so the initial backlog is
+    never pushed; only genuinely new events diff out afterwards.
+    """
+    try:
+        known = set(str(i) for i in (known_ids or []))
+    except Exception:
+        known = set()
+    fresh = []
+    try:
+        rows = list(current or [])  # type: ignore[arg-type]
+    except Exception:
+        return []
+    for event in rows:
+        if not isinstance(event, dict):
+            continue
+        try:
+            ident = str(event.get("id") or "")
+        except Exception:
+            continue
+        if ident and ident not in known:
+            fresh.append(event)
+    return fresh
 
 
 def _live_muse_count() -> int:
@@ -1487,6 +1730,20 @@ class CockpitHandler(BaseHTTPRequestHandler):
         if path == "/api/queue":
             self._send_json(queue_snapshot(self.state))
             return
+        if path == "/api/activity":
+            query = dict(parse_qsl(urlsplit(self.path).query,
+                                   keep_blank_values=True))
+            try:
+                events = collect_activity_events(
+                    query.get("limit", 50), query.get("kind"))
+            except Exception:
+                events = []
+            try:
+                self._send_json({"ok": True, "events": events,
+                                 "count": len(events)})
+            except Exception:
+                pass
+            return
         if path == "/api/queue/log":
             query = dict(parse_qsl(urlsplit(self.path).query,
                                    keep_blank_values=True))
@@ -1976,6 +2233,18 @@ class CockpitHandler(BaseHTTPRequestHandler):
         self.end_headers()
         assert self.wfile is not None
         last_gen = self.state.gen
+        # Note [Lane 101 no-spam activity diffing]: snapshot the ids of
+        # every known activity event at connect time so the pre-existing
+        # backlog is never pushed on page load/refresh; each heartbeat then
+        # diffs the current feed and emits ``event: activity`` only for
+        # genuinely new events.
+        try:
+            known_activity = set(
+                str(e.get("id") or "")
+                for e in collect_activity_events(limit=50))
+            known_activity.discard("")
+        except Exception:
+            known_activity = set()
         next_heartbeat = 0.0
         try:
             while True:
@@ -1999,16 +2268,32 @@ class CockpitHandler(BaseHTTPRequestHandler):
                                "epoch": head["epoch"], "remotes": remotes,
                                "queue": q_snap,
                                "quotas": quota_snapshot(self.state)})
+                    try:
+                        current = collect_activity_events(limit=50)
+                        fresh = _diff_activity_events(known_activity,
+                                                      current)
+                        known_activity = set(
+                            str(e.get("id") or "") for e in current
+                            if isinstance(e, dict))
+                        known_activity.discard("")
+                    except Exception:
+                        fresh = []
+                    if fresh:
+                        self._sse({"type": "activity", "events": fresh},
+                                  event="activity")
                     next_heartbeat = now + 5.0
                 else:
                     time.sleep(min(1.0, next_heartbeat - now))
         except (ConnectionError, BrokenPipeError, ValueError):
             return
 
-    def _sse(self, payload: dict) -> None:
+    def _sse(self, payload: dict, event: object = None) -> None:
         assert self.wfile is not None
-        line = "data: " + json.dumps(payload) + "\n\n"
-        self.wfile.write(line.encode("utf-8"))
+        text = ""
+        if event:
+            text += "event: " + str(event) + "\n"
+        text += "data: " + json.dumps(payload) + "\n\n"
+        self.wfile.write(text.encode("utf-8"))
         self.wfile.flush()
 
 
