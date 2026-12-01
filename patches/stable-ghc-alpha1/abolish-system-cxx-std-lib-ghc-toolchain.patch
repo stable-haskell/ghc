@@ -175,7 +175,7 @@ deleted file mode 100644
 diff --git a/hadrian/src/Rules/Generate.hs b/hadrian/src/Rules/Generate.hs
 --- a/hadrian/src/Rules/Generate.hs
 +++ b/hadrian/src/Rules/Generate.hs
-@@ -246,9 +246,9 @@ copyRules = do
+@@ -245,9 +245,9 @@ copyRules = do
          prefix -/- "html/**"           <~ return "utils/haddock/haddock-api/resources"
          prefix -/- "latex/**"          <~ return "utils/haddock/haddock-api/resources"
  
