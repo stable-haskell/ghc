@@ -2,7 +2,7 @@
 
 <!-- BEGIN:TRACKS-SYNC -->
 
-Active Tracks: 8/26 open (18/26 DONE) · Open Slices: 22 (canonical source: docs/reports/project-tracks.json)
+Active Tracks: 7/26 open (19/26 DONE) · Open Slices: 21 (canonical source: docs/reports/project-tracks.json)
 
 **Open Tracks** (`status != "DONE"`)
 
@@ -15,7 +15,6 @@ Active Tracks: 8/26 open (18/26 DONE) · Open Slices: 22 (canonical source: docs
 | `release-distribution` | P2 | ACTIVE | 95 | 75 | 1 |
 | `dependent-haskell` | P2 | ISOLATED | 90 | 90 | 0 |
 | `closed-loop-remediation` | P2 | ACTIVE | 70 | 60 | 2 |
-| `toolchain-liblink-alpha1` | P1 | ACTIVE | 90 | 65 | 1 |
 
 **Open Slices** (`missing_to_100[]`; only Slices are scheduled on the Gantt)
 
@@ -42,7 +41,6 @@ Active Tracks: 8/26 open (18/26 DONE) · Open Slices: 22 (canonical source: docs
 | `release-distribution` | `dist-live-signed-release-cut` | DEP_GATED | M | 60 | none | Live signed/notarized alpha.1 release cut (Apple .pkg notarization, live APT/DNF/ghcup hosting, Windows .msi test) |
 | `closed-loop-remediation` | `rem-p2-perf-sub2x` | IN_FLIGHT | M | 40 | none | Drain remaining >=2.0x suite cells & P2 perf regressions via remediation-backlog.json |
 | `closed-loop-remediation` | `rem-p3-pixel-clusters` | IN_FLIGHT | M | 35 | none | Drain top stock=PASS vs jvm!=PASS testsuite clusters (--next-filler) |
-| `toolchain-liblink-alpha1` | `alpha1-stable-ghc-ng-cutover` | READY_PARALLEL | H | 60 | none | Verify standalone liblink + abolished system-cxx-std-lib/ghc-toolchain inside live stable-ghc-ng-9.14 build |
 
 <!-- END:TRACKS-SYNC -->
 ## Overarching Quality Charter: Genuine Upstreamable GHC & Industrial-Compiler Standard

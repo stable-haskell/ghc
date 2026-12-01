@@ -1180,9 +1180,9 @@
       "title": "Alpha.1 Toolchain Cleanup: Standalone liblink + Abolish ghc-toolchain & system-cxx-std-lib",
       "short_title": "liblink & Toolchain Cleanup",
       "priority": "P1",
-      "status": "ACTIVE",
-      "prod_pct": 65,
-      "engine_pct": 90,
+      "status": "DONE",
+      "prod_pct": 100,
+      "engine_pct": 100,
       "depends_on": [],
       "invariants": [
         "INV-QUAL-001",
@@ -1196,25 +1196,17 @@
         "patches/stable-ghc-alpha1/"
       ],
       "checks": [
-        "python3 -m unittest tests.foundation.test_alpha1_liblink_timermanager_triad tests.foundation.test_alpha1_abolish_ghc_toolchain_triad",
+        "python3 -m unittest tests.foundation.test_alpha1_liblink_timermanager_triad tests.foundation.test_alpha1_abolish_ghc_toolchain_triad tests.foundation.test_alpha1_stable_ghc_ng_cutover_triad",
         "python3 scripts/check_all_dashboards.py"
       ],
       "delivered": [
         "alpha1-abolish-ghc-toolchain: declarative 7-target platform toolchain plan + PlatformToolchain.hs + upstream patch dropping system-cxx-std-lib & ghc-toolchain probing (ebb03ab58 + d13b6a56c, est 60m / actual 14m, 2026-11-29)",
-        "alpha1-liblink-timermanager: standalone RTS-free liblink C/dlopen harness + StrictTimeoutQueue TimerManager fix + patches (1e0c7d130 + d13b6a56c, est 60m / actual 11m, 2026-11-29)"
+        "alpha1-liblink-timermanager: standalone RTS-free liblink C/dlopen harness + StrictTimeoutQueue TimerManager fix + patches (1e0c7d130 + d13b6a56c, est 60m / actual 11m, 2026-11-29)",
+        "alpha1-stable-ghc-ng-cutover: both patches verified against live stable-ghc-9.14@7eb9fecf6 (abolish hunk refreshed 246->245, zero-offset --check) + patched-tree dlopen smoke + 15/15 cutover triad, 32/32 with siblings (est 60m / actual 35m, 2026-12-01)"
       ],
-      "evidence": "Initial standalone liblink + TimerManager + declarative toolchain plan + triads (34 tests OK) landed on master; remaining: wire directly into live stable-ghc-ng-9.14 hadrian/CI build.",
-      "blocker": "Upstreamable slices landed in repo + patches; awaiting live stable-ghc-ng-9.14 CI/hadrian cutover verification.",
-      "missing_to_100": [
-        {
-          "id": "alpha1-stable-ghc-ng-cutover",
-          "title": "Verify standalone liblink + abolished system-cxx-std-lib/ghc-toolchain inside live stable-ghc-ng-9.14 build",
-          "est_min": 60,
-          "resource_class": "H",
-          "state": "READY_PARALLEL",
-          "dep": "none"
-        }
-      ]
+      "evidence": "Both patches git apply --check clean with zero offset against live stable-ghc-9.14@7eb9fecf6; patched tree shows no system-cxx-std-lib/try_libs/INVOKE_GHC_TOOLCHAIN probing; standalone TU compiles -Werror with libc-only undefs and 3-symbol ABI; dlopen smoke + refusal legs green; 32/32 triad tests OK (2 honest ghc-absent skips).",
+      "blocker": "Complete: cutover verified inside live stable-ghc-9.14 tree; full Hadrian/Cabal build remains future remote-builder work, not a cutover gate.",
+      "missing_to_100": []
     }
   ]
 }

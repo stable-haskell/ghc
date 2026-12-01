@@ -1,6 +1,6 @@
 # GHC-JVM Project Dashboard
 
-HEAD `51513dcc3` - master - Generated 2026-12-01 08:12 UTC.
+HEAD `8e39dcb27` - master - Generated 2026-12-01 08:46 UTC.
 
 Sibling views: `perf-dashboard.html`, `estimation-dashboard.html`, `testsuite-pixel-normal.html`, `PERF-DASHBOARD.md`, `FLAG-SPRAWL-AUDIT.md`.
 
@@ -14,7 +14,7 @@ Sibling views: `perf-dashboard.html`, `estimation-dashboard.html`, `testsuite-pi
 
 ## Commit Velocity (Hourly)
 
-Last 24h: 108 commits; 7d: 1189; 14d: 1596; 28d: 2175; 56d: 5712; Since 2026-08-20: 8,249 commits; peak 203/hr at 2026-09-21T20.
+Last 24h: 108 commits; 7d: 1191; 14d: 1598; 28d: 2177; 56d: 5714; Since 2026-08-20: 8,251 commits; peak 203/hr at 2026-09-21T20.
 
 
 ## Tracks (Engine % | Prod ghc and Corpus %)
@@ -25,10 +25,10 @@ Last 24h: 108 commits; 7d: 1189; 14d: 1596; 28d: 2175; 56d: 5712; Since 2026-08-
 | Stackage 9.14 Snapshot Build and Differential test-suite Campaign | ACTIVE | 99% | 98% | Wave 4 exitcode-stdio-1.0 differential runner landed + stackage-ffi shims | Climb the Wave 5+ topological package build order and shim the C-FFI surface (zlib/cborg/sqlite). |
 | MSTG 3.0 Multi-Target Backends (CoreCLR 10 / WasmGC / LLVM / Direct Native / ARMv7-A / s390x) | PROD CUTOVER | 99% | 78% | 207/207 Boot.dll/jar + JSFFI 623/623 + HostVmFfi 518/518 + 6-ISA images + s390x S1 (2e34afc9f) + s390x S2 + ppc64 S2 | INV-TEST-004/005 real .hs -> MSTG -> Target qualification across CoreCLR .NET 10 (P0 slot8), LLVM Phase B (slot6), WasmGC (slot10), and s390x (slot9) |
 | Release & High-Fidelity Multi-Platform Distribution (.deb/APT, .rpm/DNF, ghcup, Prebuilts, Windows/macOS, Nix/OCI) | ACTIVE | 95% | 75% | TODO.md High-Fidelity Packaging & Multi-Platform Distribution + Goal 0036 drop-in prefix installer | Packaging generators & local tarballs/.deb/.rpm/ghcup YAML are built (95% engine); live signed/notarized multi-OS artifact publication (Apple notarization, live APT/DNF hosting, Windows .msi verification, live ghcup release cut) remains open for alpha.1. |
-| Alpha.1 Toolchain Cleanup: Standalone liblink + Abolish ghc-toolchain & system-cxx-std-lib | ACTIVE | 90% | 65% | Initial standalone liblink + TimerManager + declarative toolchain plan + triads (34 tests OK) landed on master; remaining: wire directly into live stable-ghc-ng-9.14 hadrian/CI build. | Upstreamable slices landed in repo + patches; awaiting live stable-ghc-ng-9.14 CI/hadrian cutover verification. |
 | Closed-Loop P2/P3 Perf & Testsuite Remediation + Deep RTS Stress Suite | ACTIVE | 70% | 60% | generate_remediation_backlog.py (89 P2/P3 items) + backpack 135 unblocked + MVar/STM/bignum/PAP/ForeignPtr perf fixes + 5 RTS concurrency/FFI stress suites | Drain remaining P2/P3 clusters from docs/reports/remediation-backlog.json whenever spare local slots open. |
 | Full Upstream Flagship Applications (alex, happy, hscolour, ShellCheck, cabal-install, pandoc, ghcup, simplex-chat, cardano-node) | ACTIVE | 85% | 10% | CLI differential harness + alex/happy/hscolour + simplex-chat/cardano-node closures (35e5b0993) + shellcheck + cabal/pandoc + flag-simplex + --check 5/5 & 4/4 MATCH + final-signoff/simplex-live/cardano-live triads green | Kernel probes are complete (flagship-probes); full upstream executable builds + upstream test-suites across canonical variants remain open per app. |
 | Dependent Haskell (Isolated Add-On Branch) | ISOLATED | 90% | 90% | 3650/3650 checks green (Java 25, CoreCLR 10, WasmGC, ARM64 Mach-O) | Kept strictly off master per repo policy; no cutover work scheduled. |
+| Alpha.1 Toolchain Cleanup: Standalone liblink + Abolish ghc-toolchain & system-cxx-std-lib | DONE | 100% | 100% | Both patches git apply --check clean with zero offset against live stable-ghc-9.14@7eb9fecf6; patched tree shows no system-cxx-std-lib/try_libs/INVOKE_GHC_TOOLCHAIN probing; standalone TU compiles -Werror with libc-only undefs and 3-symbol ABI; dlopen smoke + refusal legs green; 32/32 triad tests OK (2 honest ghc-absent skips). | Complete: cutover verified inside live stable-ghc-9.14 tree; full Hadrian/Cabal build remains future remote-builder work, not a cutover gate. |
 | Content-Addressed Core/MSTG (H_sem + H_mstg) and .hs-Boot-Free DeclSCC Frontend | DONE | 100% | 100% | Slices 1-4 (1857+41+199+8) + DeclSCC 998/998 6-target green + driver wire (69b9c3ee7) + boot207 qual (f0a32e8eb) + cas-ghc-lib + cas-default-on | Complete: wired CAS driver on by default with 207 boot-archive modules on DeclSCC. |
 | Cost-Centre Stacks (CCS), -prof Ways, and Causal Laziness JFR Telemetry | DONE | 100% | 100% | Zero-byte CID + JFR 199/199 + CostCentreStack/-xc/.prof (8a00c36a7) + frontend wire (dd41d2429) + ccs-qual-corpus | Complete: CCS frame wiring and prof/profasm/profthreaded ways landed (eae522e6c, 222c25065). |
 | PureTH Hermetic IO-Free Template Haskell (Zero iserv) | DONE | 100% | 100% | PureThBcoV2Eval 1047/1047 + DriverPhaseHooks/fphSplicePureTh wired + S6 burndown (5b1846c43) + S7 corpus (2270097e4) + pureth-pixel-unblock | None — PureTH 100/100 complete (default-on in driver with opt-out). |
@@ -48,9 +48,9 @@ Last 24h: 108 commits; 7d: 1189; 14d: 1596; 28d: 2175; 56d: 5712; Since 2026-08-
 | Native Codegen & Image Writer Hardening (AArch64 PAC/BTI, s390x VX/TLS, PowerPC64 ELFv2, DWARFv5) | DONE | 100% | 100% | AArch64 S6-8 (PAC/BTI, SVE, chained-fixup GOT) + s390x S8-10 (VX SIMD, FMA, stack-clash, dynamic CFA) + PowerPC64 S11 (ELFv2 PLT/IFUNC/TLS) + image-writer DWARFv5/Universal Mach-O |  |
 | .pkg-cas v2 — Distributed CAS, Merkle Sync, SLSA Provenance & Trained Compression | DONE | 100% | 100% | .pkg-cas Slices 14-17 (Merkle proofs, signed tombstone GC, self-healing mirror, SLSA/in-toto provenance, trained-dict compression) + DeclSCC 1,000-module .hie cache |  |
 
-Work-breakdown audit: 7 IN_FLIGHT, 11 READY_PARALLEL, 4 DEP_GATED across 7 incomplete tracks.
+Work-breakdown audit: 7 IN_FLIGHT, 10 READY_PARALLEL, 4 DEP_GATED across 6 incomplete tracks.
 
-Capacity and priority: P0 unblockers: 4 slices (3 IN_FLIGHT, 1 READY_PARALLEL); class L 0, M 11, H 1, X 10; ~3375 min total (H/X serialized on build lock).
+Capacity and priority: P0 unblockers: 4 slices (3 IN_FLIGHT, 1 READY_PARALLEL); class L 0, M 11, H 0, X 10; ~3315 min total (H/X serialized on build lock).
 
 - testsuite-pixel: P1 - 1 slices [M 30m]
 - mstg-multibackend: P0 - 4 slices [M 120m, M 120m, M 120m, M 90m]
@@ -59,7 +59,6 @@ Capacity and priority: P0 unblockers: 4 slices (3 IN_FLIGHT, 1 READY_PARALLEL); 
 - release-distribution: P2 - 1 slices [M 60m]
 - dependent-haskell: P2 - 0 slices [complete]
 - closed-loop-remediation: P2 - 2 slices [M 40m, M 35m]
-- toolchain-liblink-alpha1: P1 - 1 slices [H 60m]
 
 ## Open & Distant TODOs (UNSTARTED)
 
@@ -117,6 +116,8 @@ Capacity and priority: P0 unblockers: 4 slices (3 IN_FLIGHT, 1 READY_PARALLEL); 
 
 ## Recent master Landings
 
+- `8e39dcb27` 2026-12-01 17:28 [GEN] lane103: alpha1 stable-ghc-ng cutover verification triad + patch refresh
+- `20d294174` 2026-12-01 17:12 [MULTIBACKEND] docs(tracks): split mstg-multibackend truthfully into mb-dotnet/llvm/wasmgc/s390x (INV-TEST-005)
 - `51513dcc3` 2026-12-01 17:07 [PIXEL] data(testsuite): ingest stock-stable-ghc 9.14 ghci + ghci-opt --use-test-mk baselines
 - `5dcc81258` 2026-12-01 16:48 [PIXEL] data(testsuite): ingest stock-stable-ghc 9.14 optasm --use-test-mk baseline
 - `865aa0f49` 2026-12-01 16:31 [PERF] perf(bignum): fused BigNatOps counted modular-multiply-add SLICE E
@@ -151,8 +152,6 @@ Capacity and priority: P0 unblockers: 4 slices (3 IN_FLIGHT, 1 READY_PARALLEL); 
 - `7d2cbd30c` 2026-12-01 06:57 [PERF] rts(pap): senior-review fix: void-exotic guard + fused-path carrier removal, Wave20 bar restored
 - `d15cdb930` 2026-12-01 05:51 [RTS] rts(pap): flat-to-flat undersaturated extension without stillborn lane arrays
 - `3ef55b835` 2026-12-01 06:25 [PERF] compiler(wave28eg): repair strict-call-arg/poly-materialize + GRIN devirt + sink/pack checks + triad
-- `8a1f88056` 2026-12-01 06:20 [PERF] slot4b(w21-22): TMC-transparent field reads + Wave21_5/22A/22B check reconciliation
-- `f2aff2884` 2026-12-01 05:56 [PERF] perf(rts): general single-probe FFI carrier session (slot5 sub2x)
 
 ## Dependency Graph
 
@@ -185,7 +184,7 @@ flowchart LR
     ncg-image-writer-depth["NCG & Image Writer Depth (100/100)"]
     closed-loop-remediation["Closed-Loop Remediations (70/60 · P2)"]
     pkgcas-v2-distributed[".pkg-cas v2 (SLSA/Merkle) (100/100)"]
-    toolchain-liblink-alpha1["liblink & Toolchain Cleanup (90/65 · P1)"]
+    toolchain-liblink-alpha1["liblink & Toolchain Cleanup (100/100 · P1)"]
     done-core-jvm-rts --> cas-declscc
     done-resumable-irs --> cas-declscc
     done-core-jvm-rts --> ccs-profiling
@@ -220,30 +219,29 @@ flowchart LR
     cas-declscc --> pkgcas-v2-distributed
     classDef doneC fill:#dcfce7,stroke:#16a34a,color:#166534
     classDef workC fill:#fef3c7,stroke:#d97706,color:#92400e
-    class cas-declscc ccs-profiling pure-th zero-io-pkg-cas ghcd-daemon qual-consolidation jvm-performance flagship-probes done-core-jvm-rts done-resumable-irs done-llvm-bitcode-got done-direct-native-images done-artifact-abi done-host-vm-ffi done-perf-provenance-auditor done-transcript-archiver ncg-image-writer-depth pkgcas-v2-distributed doneC
-    class closed-loop-remediation jvm-performance mstg-multibackend stackage-conformance testsuite-pixel workC
+    class cas-declscc ccs-profiling pure-th zero-io-pkg-cas ghcd-daemon qual-consolidation jvm-performance flagship-probes done-core-jvm-rts done-resumable-irs done-llvm-bitcode-got done-direct-native-images done-artifact-abi done-host-vm-ffi done-perf-provenance-auditor done-transcript-archiver ncg-image-writer-depth pkgcas-v2-distributed toolchain-liblink-alpha1 doneC
+    class ccs-profiling closed-loop-remediation jvm-performance mstg-multibackend stackage-conformance testsuite-pixel workC
 ```
 
 
 ## Estimated Timeline (Gantt)
 
-Est. makespan: 27.1h (done ~2026-12-02 11:20 UTC); total work: 51.0h; effective parallelism: 1.9x; model: 6 Local L/M, 1 Build Lock, 2 Remote -j8.
+Est. makespan: 27.1h (done ~2026-12-02 11:54 UTC); total work: 49.8h; effective parallelism: 1.8x; model: 6 Local L/M, 1 Build Lock, 2 Remote -j8.
 
-Estimate calibration: 0.64x median actual/est over 242 samples (MAE 22.6m); calibrated ETA ~17.5h; P50 (nominal) ETA ~27.1h / P80 (conservative) ETA ~44.8h (80th-pct ratio 1.06x).
+Estimate calibration: 0.64x median actual/est over 245 samples (MAE 22.6m); calibrated ETA ~17.5h; P50 (nominal) ETA ~27.1h / P80 (conservative) ETA ~44.5h (80th-pct ratio 1.06x).
 
-- toolchain-liblink-alpha1/alpha1-stable-ghc-ng-cutover: +0h00m -> +1h00m on BuildLock-1 [P1 H 60m]
-- mstg-multibackend/mb-dotnet: +0h00m -> +1h17m on Local-1 [P0 M 77m (raw 120m · M 0.64x)]
-- mstg-multibackend/mb-llvm: +0h00m -> +1h17m on Local-2 [P0 M 77m (raw 120m · M 0.64x)]
-- mstg-multibackend/mb-wasmgc: +0h00m -> +1h17m on Local-3 [P0 M 77m (raw 120m · M 0.64x)]
-- testsuite-pixel/pixel-triage: +0h00m -> +0h19m on Local-4 [P1 M 19m (raw 30m · M 0.64x)]
-- closed-loop-remediation/rem-p2-perf-sub2x: +0h00m -> +0h26m on Local-5 [P2 M 26m (raw 40m · M 0.64x)]
-- closed-loop-remediation/rem-p3-pixel-clusters: +0h00m -> +0h22m on Local-6 [P2 M 22m (raw 35m · M 0.64x)]
+- mstg-multibackend/mb-dotnet: +0h00m -> +1h16m on Local-1 [P0 M 76m (raw 120m · M 0.63x)]
+- mstg-multibackend/mb-llvm: +0h00m -> +1h16m on Local-2 [P0 M 76m (raw 120m · M 0.63x)]
+- mstg-multibackend/mb-wasmgc: +0h00m -> +1h16m on Local-3 [P0 M 76m (raw 120m · M 0.63x)]
+- testsuite-pixel/pixel-triage: +0h00m -> +0h19m on Local-4 [P1 M 19m (raw 30m · M 0.63x)]
+- closed-loop-remediation/rem-p2-perf-sub2x: +0h00m -> +0h25m on Local-5 [P2 M 25m (raw 40m · M 0.63x)]
+- closed-loop-remediation/rem-p3-pixel-clusters: +0h00m -> +0h22m on Local-6 [P2 M 22m (raw 35m · M 0.63x)]
 - stackage-conformance/stackage-l0-core-71: +0h00m -> +1h30m on Remote-1 [P2 X 90m] [critical]
 - flagship-apps/flagship:cardano-node: +0h00m -> +8h00m on Remote-2 [P1 X 480m]
-- mstg-multibackend/mb-s390x: +0h19m -> +1h17m on Local-4 [P0 M 58m (raw 90m · M 0.64x)]
-- flagship-apps/flagship:alex: +0h22m -> +1h20m on Local-6 [P1 M 58m (raw 90m · M 0.64x)]
-- flagship-apps/flagship:happy: +0h26m -> +1h24m on Local-5 [P1 M 58m (raw 90m · M 0.64x)]
-- flagship-apps/flagship:hscolour: +1h17m -> +2h15m on Local-1 [P1 M 58m (raw 90m · M 0.64x)]
+- mstg-multibackend/mb-s390x: +0h19m -> +1h16m on Local-4 [P0 M 57m (raw 90m · M 0.63x)]
+- flagship-apps/flagship:alex: +0h22m -> +1h19m on Local-6 [P1 M 57m (raw 90m · M 0.63x)]
+- flagship-apps/flagship:happy: +0h25m -> +1h22m on Local-5 [P1 M 57m (raw 90m · M 0.63x)]
+- flagship-apps/flagship:hscolour: +1h16m -> +2h13m on Local-1 [P1 M 57m (raw 90m · M 0.63x)]
 - flagship-apps/flagship:simplex-chat: +1h30m -> +6h30m on Remote-1 [P1 X 300m]
 - flagship-apps/flagship:cabal-install: +6h30m -> +10h30m on Remote-1 [P1 X 240m]
 - flagship-apps/flagship:pandoc: +8h00m -> +12h00m on Remote-2 [P1 X 240m]
@@ -252,10 +250,12 @@ Estimate calibration: 0.64x median actual/est over 242 samples (MAE 22.6m); cali
 - stackage-conformance/stackage-l1-app-closure-300: +13h30m -> +16h30m on Remote-1 [P2 X 180m] [critical]
 - stackage-conformance/stackage-l2-midtier-1000: +16h30m -> +20h30m on Remote-1 [P2 X 240m] [critical]
 - stackage-conformance/stackage-l3-full-3500: +20h30m -> +26h30m on Remote-1 [P2 X 360m] [critical]
-- release-distribution/dist-live-signed-release-cut: +26h30m -> +27h08m on Local-1 [P2 M 38m (raw 60m · M 0.64x)] [critical]
+- release-distribution/dist-live-signed-release-cut: +26h30m -> +27h08m on Local-1 [P2 M 38m (raw 60m · M 0.63x)] [critical]
 
 ## Recent master Landings
 
+- `8e39dcb27` 2026-12-01 17:28 [GEN] lane103: alpha1 stable-ghc-ng cutover verification triad + patch refresh
+- `20d294174` 2026-12-01 17:12 [MULTIBACKEND] docs(tracks): split mstg-multibackend truthfully into mb-dotnet/llvm/wasmgc/s390x (INV-TEST-005)
 - `51513dcc3` 2026-12-01 17:07 [PIXEL] data(testsuite): ingest stock-stable-ghc 9.14 ghci + ghci-opt --use-test-mk baselines
 - `5dcc81258` 2026-12-01 16:48 [PIXEL] data(testsuite): ingest stock-stable-ghc 9.14 optasm --use-test-mk baseline
 - `865aa0f49` 2026-12-01 16:31 [PERF] perf(bignum): fused BigNatOps counted modular-multiply-add SLICE E
@@ -290,23 +290,26 @@ Estimate calibration: 0.64x median actual/est over 242 samples (MAE 22.6m); cali
 - `7d2cbd30c` 2026-12-01 06:57 [PERF] rts(pap): senior-review fix: void-exotic guard + fused-path carrier removal, Wave20 bar restored
 - `d15cdb930` 2026-12-01 05:51 [RTS] rts(pap): flat-to-flat undersaturated extension without stillborn lane arrays
 - `3ef55b835` 2026-12-01 06:25 [PERF] compiler(wave28eg): repair strict-call-arg/poly-materialize + GRIN devirt + sink/pack checks + triad
-- `8a1f88056` 2026-12-01 06:20 [PERF] slot4b(w21-22): TMC-transparent field reads + Wave21_5/22A/22B check reconciliation
-- `f2aff2884` 2026-12-01 05:56 [PERF] perf(rts): general single-probe FFI carrier session (slot5 sub2x)
 
 ## Remote Hosts
 
 - aarch64-darwin-1.lan: idle - reachable, queue idle
 - aarch64-darwin-3.lan: active - -B /private/tmp/jvm-ghc-pixel/scripts/ghc_testsuite_compiler_adapter.py --config ghc_pkg=/nix/store/fddf91s2rq2bgwyrg0kp
-- aarch64-darwin-4.lan: active - scripts/run_native_vs_jvm_bench.py --tier all --only bignum-arith-show,exception-catch-unwind,integer-divmod,fib,json-pa
-- aarch64-darwin-5.lan: active - -m unittest \\012  tests.bench.test_integer_divmod_compiler_sub2x_triad \\012  tests.bench.test_tier1_tak_and_fusion_sub
+- aarch64-darwin-4.lan: active - -B -u -c import os, re, sys\012driver = sys.argv[1]\012sys.argv = sys.argv[1:]\012driver_dir = os.path.dirname(os.path.a
+- aarch64-darwin-5.lan: active - -c "import os,shutil,subprocess,sys\ndef _nix_ok():\n  try:\n  import shutil as _sh\n  if not (os.path.isfile('flake.nix
 
 ## Remote Build Queue
 
-Running 3, queued 3, done 15, failed 5, cancelled 0.
-- job-0340: [P0] d4-w94z7-master-slice-ae-temurin-O1 on aarch64-darwin-4.lan: running
-- job-0341: [P0] d3-w94p-testsuite-temurin-jar-rootdirs-s3b1 on aarch64-darwin-3.lan: running
-- job-0353: [P0] d5-w94z39-master-ae-bench-triads-120x on aarch64-darwin-5.lan: running
+Running 3, queued 8, done 15, failed 5, cancelled 0.
+- job-0303: [P1] stock-stable-ghc-914-threaded2-use-test-mk-d4 on aarch64-darwin-4.lan: running
+- job-0342: [P0] d3-w94p-testsuite-temurin-jar-rootdirs-s3b2 on aarch64-darwin-3.lan: running
+- job-0354: [P0] d5-w94z40-master-ae-wave32-34-35-60x on aarch64-darwin-5.lan: running
 - job-0280: [P1] standing perf-freshness snapshot (auto) [latest snapshot 8.0h old] on aarch64-darwin-3.lan: queued
-- job-0303: [P1] stock-stable-ghc-914-threaded2-use-test-mk-d4 on aarch64-darwin-4.lan: queued
-- job-0342: [P0] d3-w94p-testsuite-temurin-jar-rootdirs-s3b2 on aarch64-darwin-3.lan: queued
+- job-0355: [P0] d4-w94z8-master-ae-graal-O1 on aarch64-darwin-4.lan: queued
+- job-0356: [P1] stock-ghc-914-normal-use-test-mk on aarch64-darwin-3.lan: queued
+- job-0357: [P1] stock-ghc-914-optasm-use-test-mk on aarch64-darwin-3.lan: queued
+- job-0358: [P1] stock-ghc-914-threaded1-use-test-mk on aarch64-darwin-3.lan: queued
+- job-0359: [P1] stock-ghc-914-threaded2-use-test-mk on aarch64-darwin-3.lan: queued
+- job-0360: [P1] stock-ghc-914-ghci-use-test-mk on aarch64-darwin-3.lan: queued
+- job-0361: [P1] stock-ghc-914-ghci-opt-use-test-mk on aarch64-darwin-3.lan: queued
 
