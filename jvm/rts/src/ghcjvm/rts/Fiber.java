@@ -1008,7 +1008,7 @@ public final class Fiber implements Stack {
 
   /**
    * The fiber's shared {@code $pure} / {@code $pureRec} abort/step cell
-   * (see Note [Shared pure abort cell]): created once per fiber, handed
+   * (See Note [Shared pure abort cell]): created once per fiber, handed
    * out zeroed on every root call. Generated code calls this instead of
    * allocating a fresh array per call site execution.
    */
