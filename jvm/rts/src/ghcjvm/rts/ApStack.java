@@ -3,6 +3,7 @@ package ghcjvm.rts;
 
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Objects;
 
 /**
  * Suspended computation packaged by asynchronous UPDATE unwind (raiseAsync).
@@ -107,7 +108,10 @@ public final class ApStack {
     }
 
     private FrameSnap(Info info, long[] words, Object[] refs, boolean cloneArrays) {
-      this.info = info;
+      // See Note [Fail-Closed Carrier Guards]: refuse a null Info where the
+      // snapshot is built; every restore path dereferences it (a mid-restore
+      // null would strand a half-pushed capture under the fault).
+      this.info = Objects.requireNonNull(info, "ApStack FrameSnap requires an Info");
       this.words = cloneArrays ? words.clone() : words;
       this.refs = cloneArrays ? refs.clone() : refs;
     }

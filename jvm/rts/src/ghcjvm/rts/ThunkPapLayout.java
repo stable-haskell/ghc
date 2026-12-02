@@ -260,6 +260,22 @@ public final class ThunkPapLayout {
    * nonptrs} entries: word slot {@code j} at byte {@code 8*ptrs+8j}),
    * 8-byte stride, one entry per field in field order. Offsets index
    * the THUNK data image directly (data index {@code = 16 + off}).
+   *
+   * <p>Note [Fail-Closed Carrier Guards]
+   * ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+   * The pure carrier facts stay total over small shapes and refuse
+   * before any allocation once a shape leaves the addressable range:
+   * run geometry is {@code int}-indexed, so a shape whose 8-byte-stride
+   * offsets exceed {@link Integer#MAX_VALUE} refuses here instead of
+   * allocating a gigabyte array or, worse, returning wrapped-negative
+   * offsets on a large heap. The same construction-time discipline
+   * covers {@link ApStack.FrameSnap} (a null {@code Info} is refused
+   * where the snapshot is built, never as a far-away {@code
+   * NullPointerException} mid-restore) and {@link CafRegistry} reads (a
+   * null key is refused like the write path, never as a host {@code
+   * ConcurrentHashMap} {@code NullPointerException}). Real producers
+   * stay far below the bound (register-bank snapshots); the guards
+   * change nothing on reachable shapes (INV-RTS-003/004 intact).
    */
   public static int[] offsetsFor(int ptrs, int nonptrs) {
     if (ptrs < 0 || nonptrs < 0) {
@@ -272,6 +288,12 @@ public final class ThunkPapLayout {
     } catch (ArithmeticException overflow) {
       throw new IllegalArgumentException(
           "ThunkPapLayout: field count overflows: " + ptrs + "p/" + nonptrs + "n");
+    }
+    // See Note [Fail-Closed Carrier Guards]: refuse before allocating.
+    if (fields > Integer.MAX_VALUE / WORD_BYTES) {
+      throw new IllegalArgumentException(
+          "ThunkPapLayout: field count exceeds addressable offsets for "
+              + ptrs + "p/" + nonptrs + "n");
     }
     int[] offsets = new int[fields];
     for (int i = 0; i < fields; i++) {

@@ -149,6 +149,11 @@ public final class CafRegistry {
    * visible only through the process-wide {@link #RUNTIME} instance.
    */
   public Object get(String key) {
+    // See Note [Fail-Closed Carrier Guards]: refuse a null key like the
+    // write path instead of leaking a host ConcurrentHashMap refusal.
+    if (key == null) {
+      throw new IllegalArgumentException("CAF key");
+    }
     Map<String, Object> pending = (this == RUNTIME) ? staged.get() : null;
     if (pending != null) {
       Object s = pending.get(key);
