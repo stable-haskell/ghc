@@ -17752,8 +17752,8 @@
       "default": "false",
       "production_reads": 66,
       "production_mentions": 0,
-      "test_refs": 505,
-      "override_refs": 315,
+      "test_refs": 511,
+      "override_refs": 320,
       "hot_reads": 66,
       "first_hot_read": "jvm/compiler/src/ghcjvm/compiler/Admission.java:1873",
       "values_seen": [],
@@ -21680,8 +21680,8 @@
       "default": "false",
       "production_reads": 27,
       "production_mentions": 1,
-      "test_refs": 476,
-      "override_refs": 371,
+      "test_refs": 479,
+      "override_refs": 374,
       "hot_reads": 28,
       "first_hot_read": "jvm/rts/src/ghcjvm/rts/Apply.java:36",
       "values_seen": [],
@@ -24608,8 +24608,8 @@
       "default": "unset",
       "production_reads": 1,
       "production_mentions": 1,
-      "test_refs": 20,
-      "override_refs": 20,
+      "test_refs": 25,
+      "override_refs": 25,
       "hot_reads": 2,
       "first_hot_read": "jvm/rts/src/ghcjvm/rts/RtsCounters.java:44",
       "values_seen": [],
@@ -24651,6 +24651,12 @@
           "detail": "-D=true"
         },
         {
+          "file": "jvm/rts/test/ghcjvm/rts/MVarBackoffCountersCheck.java",
+          "line": 7,
+          "role": "override",
+          "detail": "-D=true}"
+        },
+        {
           "file": "jvm/rts/test/ghcjvm/rts/RtsPhaseCountersCheck.java",
           "line": 10,
           "role": "override",
@@ -24677,6 +24683,30 @@
         {
           "file": "tests/bench/test_catch_sync_profile_triad.py",
           "line": 611,
+          "role": "override",
+          "detail": "-D=true"
+        },
+        {
+          "file": "tests/bench/test_rts_catch_sync_deep_triad.py",
+          "line": 30,
+          "role": "override",
+          "detail": "-D=true"
+        },
+        {
+          "file": "tests/bench/test_rts_catch_sync_deep_triad.py",
+          "line": 555,
+          "role": "override",
+          "detail": "-D=true"
+        },
+        {
+          "file": "tests/bench/test_rts_mvar_backoff_triad.py",
+          "line": 4,
+          "role": "override",
+          "detail": "-D=true"
+        },
+        {
+          "file": "tests/bench/test_rts_mvar_backoff_triad.py",
+          "line": 60,
           "role": "override",
           "detail": "-D=true"
         },
@@ -24922,8 +24952,8 @@
       "default": "false",
       "production_reads": 0,
       "production_mentions": 0,
-      "test_refs": 64,
-      "override_refs": 63,
+      "test_refs": 65,
+      "override_refs": 64,
       "hot_reads": 0,
       "first_hot_read": "",
       "values_seen": [],
