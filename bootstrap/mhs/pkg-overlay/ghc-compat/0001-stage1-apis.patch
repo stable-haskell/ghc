@@ -530,3 +530,14 @@ index 271f461..6e3aadf 100644
  import Data.Word
 
  type Word# = Word
+diff --git a/src/GHC/Stack.hs b/src/GHC/Stack.hs
+--- a/src/GHC/Stack.hs
++++ b/src/GHC/Stack.hs
+@@ -22,6 +22,7 @@ data CallStack
+   = EmptyCallStack
+   | PushCallStack [Char] SrcLoc CallStack
+   | FreezeCallStack CallStack
++  deriving (Eq, Show)
+ 
+ getCallStack :: CallStack -> [([Char], SrcLoc)]
+ getCallStack stk = case stk of
