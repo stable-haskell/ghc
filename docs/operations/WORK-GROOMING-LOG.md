@@ -199,3 +199,22 @@ Each entry records:
 1. Verified `TODO.md`, `estimation-dashboard.json` (`363` samples), and `remediation-backlog.json` (`66` items) in sync with zero drift.
 2. Flagged the `standing stackage-next-shard (auto)` no-op loop and burn/concurrency rebalance to Hydrogen (`%1`); verified `darwin-3` immediately picked up `job-0718`.
 3. Logged Pass #8 in `docs/operations/WORK-GROOMING-LOG.md`.
+
+---
+
+## Pass #9 — 2026-12-03 04:25 JST (2026-12-02 19:25 UTC)
+
+### Findings Across Layers 1–5
+- **Layer 1 (Milestones):** `28` tracks (`19 DONE`, `6 ACTIVE`, `1 QUALIFYING`, `1 PROD CUTOVER`, `1 ISOLATED`, `39` active/pending slices; `3` `RECURRING GATE` tracks verified). Major landings since Pass #8 (`c19890954 -> 1a619aa98`):
+  - **Perf & RTS:** Landed **Slice I** (`61bb8cfab`, direct `invokestatic` fast-call for forwarder-leaf chains), `3d9842957` (`rts-cold-link-deep`: memoize repeated descriptor validation per `Loader.check`), `d2bee6cd4` (`rts-stm-deep`: single-level chain-validation fast path), `efae97675` (`rts-catch-sync-deep`), `9aa7e756c` (`MVar` backoff-counters), `62af4f81c` (`counted-arith-direct` `W_SEL` long-compare fix), and `c6f4c6f80` (`wheel-phase-profile`).
+  - **Live Perf Milestones & Regression Catches:** Tier-1 warm geomean hit **`0.740x`** (`10/10` cells — 26% faster than native GHC `-O2`!) and Tier-3 cold dropped **`-16.2%`** (`20.11x -> 16.85x`). Caught two live pre-ingest regressions in `d4-w94z132-t2-warm` (`bignum-arith-show:arith` `9.09x -> 36.04x` from `5b5e4b1e0`/`62af4f81c` and `word-bitops` `11.76x`/`13.55x` from `332b6fdb6` `drop 1`) and alerted Hydrogen (`%1`) before ingest.
+  - **Ecosystem & Quality:** Stackage Waves 17–20 (`122 -> 144` overlay-qualified packages!), `pixel` adapter +28 evidenced diagnostic spellings (`85a2f9efe`, `fe1014038`), NoFib remaining-4 uniform bare-name fallback (`0ec3ad1d5`), and JMM/fail-closed audits (`1eed6cf81`, `24d07d0a4`, `6323d12f4`, `b06a5c643`, `a92cdbe88`).
+- **Layer 2 (Tracks, `INV-TEST-005`):** Audited all `19 DONE` / `9` active-or-isolated tracks — all percentages remain truthful pending post-regression-fix Snapshot #59 ingest and real target Stackage/flagship runs.
+- **Layer 3 (Slices & `TODO.md`):** `sync_todo_tracks --check OK`; `estimation-dashboard --check OK` (`380` samples, up from `363`).
+- **Layer 4 (Lanes & Jobs):** `3/3` remote builders busy and balanced (`darwin-4`: `job-0789` + `job-0790`/`0796` queued; `darwin-3`: `job-0795`; `darwin-5`: `job-0797`); `48` worktrees (`0` missing registrations to prune; active writer worktrees preserved).
+- **Layer 5 (Signals):** `remediation-backlog.json` `66` items (`15 P2 / 51 P3`, `--check OK`); `flag-sprawl-registry.json` `388` entries synced cleanly (`1a619aa98`).
+
+### Decisions & Actions Taken
+1. Verified `TODO.md`, `estimation-dashboard.json` (`380` samples), and `remediation-backlog.json` (`66` items) in sync with zero drift.
+2. Blocked ingest of `d4-w94z132-t2-warm` until the `bignum-arith-show:arith` (`36.04x`) and `word-bitops` (`drop 1`) regressions are resolved by Hydrogen (`%1`).
+3. Logged Pass #9 in `docs/operations/WORK-GROOMING-LOG.md`.
