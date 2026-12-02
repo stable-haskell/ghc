@@ -499,9 +499,9 @@ collectTypes m = goFuncs (goAliases (goGlobals ([], Map.empty)))
             Just t  -> addDeep t s1
       in s2
     resT tm pts v = case v of
-      ValArg i
-        | i >= 0 && i < length pts -> pts !! i
-        | otherwise -> werr ("argument index out of range: " ++ show i)
+      ValArg i -> case indexList pts i of
+        Just t -> t
+        Nothing -> werr ("argument index out of range: " ++ show i)
       ValTmp k -> case Map.lookup k tm of
         Just t  -> t
         Nothing -> werr ("forward reference in type collection: ValTmp "
@@ -521,9 +521,9 @@ collectTypes m = goFuncs (goAliases (goGlobals ([], Map.empty)))
           Just t  -> addDeep t s
           Nothing -> werr ("null-like constant without type context: "
                            ++ show c)
-      ValArg i
-        | i >= 0 && i < length pts -> addDeep (pts !! i) s
-        | otherwise -> werr ("argument index out of range: " ++ show i)
+      ValArg i -> case indexList pts i of
+        Just t -> addDeep t s
+        Nothing -> werr ("argument index out of range: " ++ show i)
       -- Forward references (loop back-edges) take the expected type,
       -- which instruction emission validates strictly.
       ValTmp k -> case Map.lookup k tm of
@@ -682,9 +682,9 @@ constTypeOf (ConstSub a _)       = constTypeOf a
 -- @extractvalue@\/@insertvalue@ checking).
 descendType :: LlvmType -> [Int] -> LlvmType
 descendType t [] = t
-descendType (TyStruct _ elts) (i : is)
-  | i >= 0 && i < length elts = descendType (elts !! i) is
-  | otherwise = werr ("aggregate index out of range: " ++ show (i, length elts))
+descendType (TyStruct _ elts) (i : is) = case indexList elts i of
+  Just t -> descendType t is
+  Nothing -> werr ("aggregate index out of range: " ++ show (i, length elts))
 descendType (TyArray _ elt) (_ : is) = descendType elt is
 descendType t (_ : _) = werr ("cannot index into type: " ++ show t)
 
@@ -902,9 +902,9 @@ funcTmpTypes pts insts =
             Nothing -> werr ("instruction produces no value: " ++ show d)
     opTy :: [Int] -> LlvmValue -> LlvmType
     opTy visiting (ValTmp k) = defTy visiting k
-    opTy _ (ValArg i)
-      | i >= 0 && i < length pts = pts !! i
-      | otherwise = werr ("argument index out of range: " ++ show i)
+    opTy _ (ValArg i) = case indexList pts i of
+      Just t -> t
+      Nothing -> werr ("argument index out of range: " ++ show i)
     opTy _ (ValGlobal _) = TyPtr
     opTy _ (ValConstTy t _) = t
     opTy _ (ValConst c) = case constTypeOf c of
@@ -1018,9 +1018,9 @@ buildFuncEnv env names base f = FuncEnv argTys base ctab clist ids tys blks
     -- forward references cannot be typed yet and are rejected loudly).
     resType :: Map Int LlvmType -> LlvmValue -> LlvmType
     resType tm v = case v of
-      ValArg i
-        | i >= 0 && i < length argTys -> argTys !! i
-        | otherwise -> werr ("argument index out of range: " ++ show i)
+      ValArg i -> case indexList argTys i of
+        Just t -> t
+        Nothing -> werr ("argument index out of range: " ++ show i)
       ValTmp k -> case Map.lookup k tm of
         Just t  -> t
         Nothing -> werr ("forward reference in result-type inquiry: ValTmp "
@@ -1078,13 +1078,13 @@ concreteType env fe expected v = case v of
            | otherwise -> werr ("constant type mismatch: expected "
                                 ++ show expected ++ " but got " ++ show t)
     Nothing -> expected
-  ValArg i
-    | i >= 0 && i < length (feArgTypes fe) ->
-        let t = feArgTypes fe !! i
-        in if t == expected then t
-           else werr ("argument type mismatch at index " ++ show i
-                      ++ ": expected " ++ show expected ++ " but got " ++ show t)
-    | otherwise -> werr ("argument index out of range: " ++ show i)
+  ValArg i -> case indexList (feArgTypes fe) i of
+    Just t
+      | t == expected -> t
+      | otherwise -> werr ("argument type mismatch at index " ++ show i
+                           ++ ": expected " ++ show expected
+                           ++ " but got " ++ show t)
+    Nothing -> werr ("argument index out of range: " ++ show i)
   ValTmp k -> case Map.lookup k (feInstTypes fe) of
     Just t | t == expected -> t
            | otherwise -> werr ("instruction result type mismatch: ValTmp "
@@ -1451,10 +1451,11 @@ emitInst env fe ab nextId inst = case inst of
     where
       lid = listId (envLists env) (envGroups env) (callAttrSets attrs)
       (_, ps, va) = splitFun ft
-      encodeArg (i, a)
-        | i >= 0 && i < length ps = [encSingle (ps !! i) a]
-        | va            = encPair (inferTy a) a
-        | otherwise     = werr "too many arguments for non-vararg call"
+      encodeArg (i, a) = case indexList ps i of
+        Just p  -> [encSingle p a]
+        Nothing
+          | va        -> encPair (inferTy a) a
+          | otherwise -> werr "too many arguments for non-vararg call"
   IRet Nothing ->
     emitAbbrev (faRetVoid ab) []
   IRet (Just (ty, v)) ->
@@ -1489,9 +1490,9 @@ emitInst env fe ab nextId inst = case inst of
         Just t  -> t
         Nothing -> werr ("cannot infer type of null-like constant: "
                          ++ show v)
-      ValArg i
-        | i >= 0 && i < length (feArgTypes fe) -> feArgTypes fe !! i
-        | otherwise -> werr ("argument index out of range: " ++ show i)
+      ValArg i -> case indexList (feArgTypes fe) i of
+        Just t -> t
+        Nothing -> werr ("argument index out of range: " ++ show i)
       ValTmp k -> case Map.lookup k (feInstTypes fe) of
         Just t  -> t
         Nothing -> werr ("unknown ValTmp: " ++ show k)
@@ -1530,13 +1531,14 @@ validateFunc f = pass1 `seq` pass2 `seq` pass3
                        (funBody f)
     -- Pass 1: shape of every block (so 'succs' below is total).
     pass1 = foldl' (\() b -> validateShape b) () blocks
-    validateShape blk = case blockInsts blk of
-      [] -> werr ("empty block: " ++ blockName blk)
-      is | not (isTerminator (last is)) ->
-               werr ("block does not end with a terminator: " ++ blockName blk)
-         | any isTerminator (init is) ->
-               werr ("terminator in the middle of block: " ++ blockName blk)
-         | otherwise -> ()
+    validateShape blk = case snocView (blockInsts blk) of
+      Nothing -> werr ("empty block: " ++ blockName blk)
+      Just (mid, t)
+        | not (isTerminator t) ->
+            werr ("block does not end with a terminator: " ++ blockName blk)
+        | any isTerminator mid ->
+            werr ("terminator in the middle of block: " ++ blockName blk)
+        | otherwise -> ()
     -- Pass 2: phi placement and entries.
     pass2 = foldl' (\() b -> validatePhis b) () blocks
     validatePhis blk =
@@ -1558,9 +1560,9 @@ validateFunc f = pass1 `seq` pass2 `seq` pass3
                     ++ " but predecessors are " ++ show preds)
          else ()
     checkPhi _ _ = ()
-    succs b = case blockInsts b of
-      [] -> werr ("internal: empty block in succs: " ++ blockName b)
-      is -> case last is of
+    succs b = case lastMay (blockInsts b) of
+      Nothing -> werr ("internal: empty block in succs: " ++ blockName b)
+      Just term -> case term of
         IBr t            -> [t]
         ICondBr _ t e    -> [t, e]
         ISwitch _ _ d cs -> d : map snd cs
@@ -1625,9 +1627,9 @@ validateFunc f = pass1 `seq` pass2 `seq` pass3
               Nothing -> ""
             producerNote _ = ""
         resTy tm v = case v of
-          ValArg i
-            | i >= 0 && i < length params -> params !! i
-            | otherwise -> werr ("argument index out of range: " ++ show i)
+          ValArg i -> case indexList params i of
+            Just t -> t
+            Nothing -> werr ("argument index out of range: " ++ show i)
           ValTmp k -> case Map.lookup k tm of
             Just t  -> t
             Nothing -> werr ("forward reference in cast validation: ValTmp "
@@ -1638,9 +1640,9 @@ validateFunc f = pass1 `seq` pass2 `seq` pass3
             Just t  -> t
             Nothing -> werr ("null-like constant in cast validation: " ++ show c)
         resTyC tm v = case v of
-          ValArg i
-            | i >= 0 && i < length params -> params !! i
-            | otherwise -> werr ("argument index out of range: " ++ show i)
+          ValArg i -> case indexList params i of
+            Just t -> t
+            Nothing -> werr ("argument index out of range: " ++ show i)
           ValTmp k -> case Map.lookup k tm of
             Just t  -> t
             Nothing -> werr ("unknown ValTmp in validation: ValTmp "
@@ -1730,10 +1732,10 @@ emitFunction env fe f = case validateFunc f of
             Nothing -> next
       emitBlock ab2 fe2 is next'
     resTy fe2 v = case v of
-      ValArg j
-        | j >= 0 && j < length (feArgTypes fe2) -> feArgTypes fe2 !! j
-        | otherwise -> werr ("result-type argument index out of range: "
-                             ++ show j)
+      ValArg j -> case indexList (feArgTypes fe2) j of
+        Just t -> t
+        Nothing -> werr ("result-type argument index out of range: "
+                         ++ show j)
       ValTmp k -> case Map.lookup k (feInstTypes fe2) of
         Just t  -> t
         Nothing -> werr ("unknown ValTmp: " ++ show k)

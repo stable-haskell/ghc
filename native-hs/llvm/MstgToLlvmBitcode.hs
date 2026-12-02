@@ -2174,12 +2174,22 @@ useString name len = do
 -- * Variables and applications
 -- ---------------------------------------------------------------------------
 
--- | Constructor-entity twin of a binding-entity reference. The
--- frontend spells bare nullary-constructor uses (such as @[]@ passed
--- to @itos@) with binding entity in the value namespace, while the
--- shared globals from 'declareNullaries' are keyed by constructor
--- identity; the twin bridges exactly that spelling gap. Anything
--- already carrying constructor (or tycon) entity maps to itself.
+-- Note [Prune Keeps Twin-Spelled Constructor Uses]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- The frontend spells bare nullary-constructor uses (such as @[]@
+-- passed to @itos@) with binding entity in the value namespace,
+-- while the shared globals from 'declareNullaries' are keyed by
+-- constructor identity. Every consumer that matches or resolves a
+-- constructor identity -- mode matching, capture resolution
+-- ('tryResolveFree'), nullary-global lookup -- must therefore
+-- normalize with 'conTwin' first: a twin-spelled use is the same
+-- constructor, and it must be kept (resolved against its shared
+-- global) rather than pruned or refused as an unknown identifier.
+-- Anything already carrying constructor (or tycon) entity maps to
+-- itself.
+--
+-- | Constructor-entity twin of a binding-entity reference (see Note
+-- [Prune Keeps Twin-Spelled Constructor Uses]).
 conTwin :: AstIdent -> AstIdent
 conTwin ident
   | identEntity ident == BindingEntity && identNamespace ident == "v" =
@@ -13448,9 +13458,8 @@ withFile1Builtin ctx args = case args of
       AstVar m
         -- Nullary mode constructors in value position carry the 'v'
         -- twin of the declared 'd' identity; normalize with 'conTwin'
-        -- before comparing.
-        -- See Note [Prune Keeps Twin-Spelled Constructor Uses] in
-        -- StgMultiTargetPipeline.
+        -- before comparing (see Note [Prune Keeps Twin-Spelled
+        -- Constructor Uses]).
         | conTwin m == writeModeIdent -> fst <$> internString "77"
         | conTwin m == appendModeIdent -> fst <$> internString "61"
         | conTwin m == readModeIdent -> fst <$> internString "72"

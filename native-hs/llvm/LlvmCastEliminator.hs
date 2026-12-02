@@ -174,9 +174,7 @@ resolveFold fm = go (1000000 :: Int)
 valTypeOf :: [LlvmType] -> Map String () -> Map Int (Maybe LlvmType)
           -> LlvmValue -> Maybe LlvmType
 valTypeOf argTys funcNames instTys v = case v of
-  ValArg i
-    | i >= 0 && i < length argTys -> Just (argTys !! i)
-    | otherwise -> Nothing
+  ValArg i -> indexList argTys i
   ValTmp k -> case Map.lookup k instTys of
     Just t -> t
     Nothing -> Nothing
@@ -236,8 +234,9 @@ instResultTypeOf r i = case i of
   _ -> Nothing
   where
     descend [] t = t
-    descend (k : ks) (TyStruct _ ts)
-      | k >= 0 && k < length ts = descend ks (ts !! k)
+    descend (k : ks) (TyStruct b ts) = case indexList ts k of
+      Just t -> descend ks t
+      Nothing -> TyStruct b ts
     descend _ t = t
     maskLen (ValConst (ConstVector cs)) = Just (fromIntegral (length cs))
     maskLen _ = Nothing
@@ -373,7 +372,11 @@ phaseA :: Ctx -> [LlvmInst] -> Map Int Int -> Map Int (Maybe LlvmType)
        -> (Map Int LlvmValue, Map Int LlvmInst)
 phaseA ctx flat ridOf tys = go (2 * length flat + 8) Map.empty Map.empty
   where
-    im = Map.fromList [(rid, flat !! fi) | (fi, rid) <- Map.toList ridOf]
+    im = Map.fromList
+      [(rid, inst)
+      | (fi, rid) <- Map.toList ridOf
+      , Just inst <- [indexList flat fi]
+      ]
     go 0 fm rw = (fm, rw)
     go fuel fm rw =
       let step (fmAcc, rwAcc, chg) (fi, inst) =
@@ -470,13 +473,9 @@ rewriteInst ctx im fm inst = case inst of
     -- constant final index.
     fieldTy (ValTmp j) = case Map.lookup j im of
       Just (IGetElementPtr _ _ (ValGlobal g) idxs) ->
-        case Map.lookup g (ctxTbl ctx) of
-          Just (_, tys')
-            | not (null idxs)
-            , ValConst (ConstInt _ k) <- last idxs
-            , k >= 0
-            , fromIntegral k < length tys' ->
-                Just (tys' !! fromIntegral k)
+        case (Map.lookup g (ctxTbl ctx), lastMay idxs) of
+          (Just (_, tys'), Just (ValConst (ConstInt _ k))) ->
+            indexList tys' (fromIntegral k)
           _ -> Nothing
       _ -> Nothing
     fieldTy _ = Nothing
@@ -508,7 +507,6 @@ rebuild :: Ctx -> [LlvmBlock] -> [Int] -> Map Int LlvmValue -> Set Int
         -> Map Int LlvmInst -> ([LlvmBlock], Bool)
 rebuild ctx blocks _lens fm drops rw = (newBlocks, changed)
   where
-    flat = concatMap blockInsts blocks
     (_, ridOf, _) = layout blocks
     kept fi = case Map.lookup fi ridOf of
       Just rid -> not (Map.member rid fm || Set.member rid drops)
@@ -524,16 +522,20 @@ rebuild ctx blocks _lens fm drops rw = (newBlocks, changed)
         -- reference defensively rather than inventing one.
         Nothing -> ValTmp k
       x -> substConst (ctxTbl ctx) x
-    build fi = substInst resolve base
+    build fi inst = substInst resolve base
       where
         base = case Map.lookup fi rw of
           Just inst' -> inst'
-          Nothing -> flat !! fi
+          Nothing -> inst
     buildBlocks _ [] = []
     buildBlocks start (blk : rest) =
       let len = length (blockInsts blk)
           fis = [start .. start + len - 1]
-          blk' = blk { blockInsts = [build fi | fi <- fis, kept fi] }
+          blk' = blk { blockInsts =
+            [build fi inst
+            | (fi, inst) <- zip fis (blockInsts blk)
+            , kept fi
+            ] }
       in blk' : buildBlocks (start + len) rest
     newBlocks = buildBlocks 0 blocks
     changed = not (Map.null fm && Set.null drops && Map.null rw)
@@ -555,7 +557,8 @@ deadPure ctx blocks
     drops = Set.fromList
       [ rid | (fi, rid) <- Map.toList ridOf
             , Map.findWithDefault 0 rid used == 0
-            , pureInst (flat !! fi) ]
+            , Just inst <- [indexList flat fi]
+            , pureInst inst ]
     pureInst (ICast _ _ _) = True
     pureInst (IBinop _ _ _ _ _) = True
     pureInst (ICmp _ _ _ _) = True
@@ -589,9 +592,7 @@ blockTypes ctx flat ridOf = Map.fromList (go Map.empty (zip [0 ..] flat))
        -> [(Int, Maybe LlvmType)]
     go _ [] = []
     go env ((fi, i) : rest) =
-      let r (ValArg n)
-            | n >= 0 && n < length argTys = Just (argTys !! n)
-            | otherwise = Nothing
+      let r (ValArg n) = indexList argTys n
           r (ValTmp k) = case Map.lookup k env of
             Just mt -> mt
             Nothing -> Nothing
