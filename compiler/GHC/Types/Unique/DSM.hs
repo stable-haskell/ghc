@@ -37,13 +37,7 @@ module GHC.Types.Unique.DSM
   )
   where
 
-#if defined(__MHS__)
--- ghc-compat's GHC.Exts has no oneShot.  It is only an inlining hint.
-oneShot :: a -> a
-oneShot x = x
-#else
 import GHC.Exts (oneShot)
-#endif
 import GHC.Prelude
 #if defined(__MHS__)
 -- ghc-compat's GHC.Word does not export Word64; Data.Word does.

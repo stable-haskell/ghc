@@ -58,13 +58,7 @@ import Control.Monad.Catch (MonadCatch, MonadMask, MonadThrow)
 import GHC.Utils.Monad
 import GHC.Utils.Logger
 import Control.Applicative (Alternative(..))
-#if defined(__MHS__)
--- ghc-compat's GHC.Exts has no oneShot.  It is only an inlining hint.
-oneShot :: a -> a
-oneShot x = x
-#else
 import GHC.Exts( oneShot )
-#endif
 import Control.Concurrent.MVar (newEmptyMVar, readMVar, putMVar)
 import Control.Concurrent (forkIO, killThread)
 

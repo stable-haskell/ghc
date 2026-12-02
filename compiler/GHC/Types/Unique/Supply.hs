@@ -45,12 +45,7 @@ import GHC.IO
 import GHC.Utils.Monad
 import Control.Monad
 import Data.Word
-#if defined(__MHS__)
-oneShot :: a -> a
-oneShot x = x
-#else
 import GHC.Exts( Ptr(..), noDuplicate#, oneShot )
-#endif
 import Foreign.Storable
 import GHC.Utils.Monad.State.Strict as Strict
 

@@ -9,13 +9,7 @@ module GHC.Utils.Monad.Codensity
 import Data.Kind ( Type )
 
 import GHC.Prelude
-#if defined(__MHS__)
--- ghc-compat's GHC.Exts has no oneShot.  It is only an inlining hint.
-oneShot :: a -> a
-oneShot x = x
-#else
 import GHC.Exts ( oneShot )
-#endif
 
 import Control.Monad.Fix
 import Control.Monad.IO.Class

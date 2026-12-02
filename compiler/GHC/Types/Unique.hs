@@ -62,11 +62,7 @@ import GHC.Utils.Word64 (intToWord64, word64ToInt)
 import GHC.Exts (indexCharOffAddr#, Char(..), Int(..))
 #endif
 
-#if defined(__MHS__)
-import Data.Word        ( Word64 )
-#else
 import GHC.Word         ( Word64 )
-#endif
 import Data.Char        ( chr, ord )
 
 import Language.Haskell.Syntax.Module.Name

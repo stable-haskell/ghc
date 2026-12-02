@@ -27,11 +27,7 @@ module GHC.Data.Maybe (
     ) where
 
 import GHC.Prelude
-#if defined(__MHS__)
-import GHC.Utils.Exception (catchException)
-#else
 import GHC.IO (catchException)
-#endif
 
 import Control.Monad
 import Control.Monad.Trans.Maybe
