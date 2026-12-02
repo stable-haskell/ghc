@@ -200,14 +200,22 @@ public final class ForeignPtrIntrinsic {
     ConcSyncIntrinsic.loadStatic(cb, thisClass, siUnit);
     ConcSyncIntrinsic.loadStatic(cb, thisClass, siNoFin);
     cb.invokestatic(CD_OPS, "addConcFinalizer", MT_ADD_CONC);
-    // FALLBACK (-1) runs the unmodified worker body; any dispatcher status returns verbatim
-    // (r[0] already matches the normal path: the fresh weak for the worker, the () value
-    // staged below for the wrappers).
+    // FALLBACK (-1) runs the unmodified worker body with registers untouched;
+    // RETURN stages the () value for the wrappers. Every other dispatcher
+    // status (a triggered weak-pass YIELD, a mkWeak# FAULT, ...) returns
+    // verbatim: the CAS above already committed, so falling through to the
+    // body would install the finalizer twice, and staging () would drop the
+    // fault the reference body raises. The worker path (void result) always
+    // returns verbatim; the wrapper path converts only RETURN.
     Label fallback = cb.newLabel();
     cb.dup();
     cb.ldc(ghcjvm.rts.ForeignPtrOps.FALLBACK);
     cb.if_icmpeq(fallback);
     if (kind == Kind.WRAPPER) {
+      Label direct = cb.newLabel();
+      cb.dup();
+      cb.ldc(Abi.RETURN);
+      cb.if_icmpne(direct);
       cb.pop();
       cb.aload(1);
       cb.getfield(CD_FIBER, "r", CD_Object.arrayType());
@@ -215,6 +223,7 @@ public final class ForeignPtrIntrinsic {
       ConcSyncIntrinsic.loadStatic(cb, thisClass, siUnit);
       cb.aastore();
       cb.ldc(Abi.RETURN);
+      cb.labelBinding(direct);
     }
     cb.ireturn();
     cb.labelBinding(fallback);
