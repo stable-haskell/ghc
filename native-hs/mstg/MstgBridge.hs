@@ -18,6 +18,7 @@ import Data.Maybe (fromMaybe)
 import qualified Data.Map.Strict as Map
 import qualified Data.Set as Set
 import Jstg.Ast hiding (DoubleBits, FieldReps, FloatBits, ForeignDynamic, ForeignStatic, UnboxedLayout)
+import MstgTotal (indexList)
 import qualified Jstg.Ast as JA
 import Jstg.Json (JVal (..))
 import MstgAst
@@ -382,12 +383,16 @@ lowerRhs env rhs = case rhs of
       | otherwise -> do
         fieldBinders <- mapM (\(i, rep) -> freshLocal ("sel" ++ show i) [rep]) (zip [0 :: Int ..] reps)
         scrutBinder <- freshLocal "selScrut" [MstgRep "lifted"]
-        let fieldIdent = mbIdent (fieldBinders !! field)
-            alt = MstgAlt (MDataAlt con) fieldBinders (MVar fieldIdent)
-            body = MCase (argToExpr scrut) scrutBinder (MAlgAlt tycon) [alt]
-        lowered <- lowerExpr env body
-        let free = [ident | MVarArg ident <- [scrut]]
-        return (fmap (\b -> AstClosure "single-entry" "current" (map toIdent free) [] b Nothing Nothing) lowered)
+        -- See Note [Total indexing over guarded lists] in MstgTotal.
+        case indexList fieldBinders field of
+          Nothing -> return (Left ("toJstgDoc: selector field out of range: " ++ show field))
+          Just fieldBinder -> do
+            let fieldIdent = mbIdent fieldBinder
+                alt = MstgAlt (MDataAlt con) fieldBinders (MVar fieldIdent)
+                body = MCase (argToExpr scrut) scrutBinder (MAlgAlt tycon) [alt]
+                free = [ident | MVarArg ident <- [scrut]]
+            lowered <- lowerExpr env body
+            return (fmap (\b -> AstClosure "single-entry" "current" (map toIdent free) [] b Nothing Nothing) lowered)
 
 thunkClosure :: LowerEnv -> String -> MstgExpr -> Fresh (Either String AstRhs)
 thunkClosure env update body = do
@@ -451,9 +456,13 @@ lowerExpr env expr = case expr of
       | otherwise -> do
         fieldBinders <- mapM (\(i, rep) -> freshLocal ("vsel" ++ show i) [rep]) (zip [0 :: Int ..] reps)
         scrutBinder <- freshLocal "vselScrut" [MstgRep "lifted"]
-        let fieldIdent = mbIdent (fieldBinders !! field)
-            alt = MstgAlt (MDataAlt con) fieldBinders (MVar fieldIdent)
-        lowerExpr env (MCase (argToExpr scrut) scrutBinder (MAlgAlt tycon) [alt])
+        -- See Note [Total indexing over guarded lists] in MstgTotal.
+        case indexList fieldBinders field of
+          Nothing -> return (Left ("toJstgDoc: selector field out of range: " ++ show field))
+          Just fieldBinder -> do
+            let fieldIdent = mbIdent fieldBinder
+                alt = MstgAlt (MDataAlt con) fieldBinders (MVar fieldIdent)
+            lowerExpr env (MCase (argToExpr scrut) scrutBinder (MAlgAlt tycon) [alt])
   MSpeculativeEval _ _ fallback -> lowerExpr env fallback
   MRegionVirtualCon con args -> case conLayout env con of
     Left err -> return (Left err)

@@ -24,6 +24,7 @@ module JvmClosureLower
   ) where
 
 import Data.Char (ord)
+import MstgTotal (hexDigitChar)
 
 -- | Closure flavour selected by arity and update flag.
 data ClosureKind = FunClosure | ThunkClosure deriving (Eq, Show)
@@ -80,7 +81,11 @@ escapeBase = concatMap enc
     hexDigits 0 = ""
     hexDigits n =
       let (q, r) = n `divMod` 16
-      in "0123456789abcdef" !! r : hexDigits q
+       in -- See Note [Total indexing over guarded lists] in MstgTotal:
+          -- 'divMod' 16 keeps 'r' in 0..15; the fallback is unreachable.
+          case hexDigitChar r of
+            Just c -> c : hexDigits q
+            Nothing -> '?' : hexDigits q
 
 -- | Static worker method name for a local closure binding.
 workerMethodName :: String -> Int -> String

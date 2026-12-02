@@ -69,6 +69,7 @@ import Data.Bits ((.&.), (.|.), shiftR)
 import Data.Char (ord)
 import Data.Word (Word32, Word8)
 import qualified MstgCasHasher as Cas
+import MstgTotal (hexDigitChar)
 
 -- ------------------------------------------------------------ target profile
 
@@ -642,7 +643,11 @@ toHex bytes = concatMap hexByte (B.unpack bytes)
       let hi = fromIntegral (word `shiftR` 4) :: Int
           lo = fromIntegral (word .&. 0xF) :: Int
        in [hexDigit hi, hexDigit lo]
-    hexDigit digit = "0123456789abcdef" !! digit
+    -- See Note [Total indexing over guarded lists] in MstgTotal:
+    -- the nibbles are masked to 0..15; the fallback is unreachable.
+    hexDigit digit = case hexDigitChar digit of
+      Just c -> c
+      Nothing -> '?'
 
 -- | Parse lowercase (or uppercase) hex back into bytes.
 fromHex :: String -> Either String B.ByteString
@@ -677,7 +682,11 @@ jsonString text = '"' : concatMap escape text ++ "\""
       | n == 0 = "0"
       | otherwise = reverse (hexOf n)
     hexOf 0 = ""
-    hexOf n = "0123456789abcdef" !! (n `mod` 16) : hexOf (n `div` 16)
+    -- See Note [Total indexing over guarded lists] in MstgTotal:
+    -- 'mod' 16 is provably 0..15; the fallback is unreachable.
+    hexOf n = case hexDigitChar (n `mod` 16) of
+      Just c -> c : hexOf (n `div` 16)
+      Nothing -> '?' : hexOf (n `div` 16)
 
 -- | Minimal JSON object parser for flat string\/number-valued objects.
 -- Returns @(key, rawValue)@ pairs where string values keep their quotes

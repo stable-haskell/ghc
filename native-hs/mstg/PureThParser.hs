@@ -17,6 +17,7 @@ module PureThParser
   ) where
 
 import Data.Char (isAlpha, isAlphaNum, isDigit, isSpace)
+import MstgTotal (snocView)
 import PureThAst
 
 -- | A parse failure with source position.
@@ -1594,12 +1595,17 @@ pForeign p = do
   (wordsBefore, p3) <- pForeignWords p2
   case wordsBefore of
     [] -> pfail p2 "expected calling convention and name"
-    _ -> do
-      let n = toName (last wordsBefore)
-          pre = unwords (init wordsBefore)
-      (_, p3a) <- eatSym "::" p3
-      (t, p4) <- pType p3a
-      Right (if isImport then ForeignD (ImportF "ccall" pre "" n t) else ForeignD (ExportF "ccall" pre n t), p4)
+    -- See Note [Total indexing over guarded lists] in MstgTotal: the
+    -- outer match pins 'wordsBefore' non-empty, so 'Nothing' below is
+    -- unreachable and fails closed instead of throwing.
+    _ -> case snocView wordsBefore of
+      Nothing -> pfail p2 "expected calling convention and name"
+      Just (preWords, lname) -> do
+        let n = toName lname
+            pre = unwords preWords
+        (_, p3a) <- eatSym "::" p3
+        (t, p4) <- pType p3a
+        Right (if isImport then ForeignD (ImportF "ccall" pre "" n t) else ForeignD (ExportF "ccall" pre n t), p4)
 
 -- | Words (identifiers and string literals) before the @::@ in a
 -- foreign declaration; the last word is the bound name.

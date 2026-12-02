@@ -142,6 +142,7 @@ import MstgOpt (MstgOptEnv (..), defaultOptEnv, defaultPipeline, runMstgPipeline
 import MstgToCilDll (mstgToDll, mstgToDllEntry)
 import MstgToJvmClass (jvmAssembleJar, mstgToJvmProgram)
 import MstgToLlvmBitcode (lowerDocWith)
+import MstgTotal (lastMay)
 import WasmGcClosureLayout (emitAndVerify, layoutClosureModule)
 import WasmGcWasiDriver
   ( PairedSpec (..)
@@ -653,9 +654,14 @@ totalizeCaseDefaults mm = mm {mstgItems = map totalItem (mstgItems mm)}
     totalAlt self (MstgAlt con binders body) = MstgAlt con binders (totalExpr self body)
     ensureDefault (Just self) alts = case alts of
       [] -> alts
-      _ -> case altConOf (last alts) of
-        MDefaultAlt -> alts
-        _ -> alts ++ [MstgAlt MDefaultAlt [] (MApp self [])]
+      -- See Note [Total indexing over guarded lists] in MstgTotal:
+      -- the outer match pins 'alts' non-empty, so 'Nothing' below is
+      -- unreachable and keeps the totalizer total instead of throwing.
+      _ -> case lastMay alts of
+        Nothing -> alts
+        Just l -> case altConOf l of
+          MDefaultAlt -> alts
+          _ -> alts ++ [MstgAlt MDefaultAlt [] (MApp self [])]
     ensureDefault Nothing alts = alts
     altConOf (MstgAlt con _ _) = con
 

@@ -20,6 +20,7 @@ import MstgBridge
 import MstgCodec
 import MstgLint (LintError (..), lintErrors)
 import MstgOpt
+import MstgTotal (hexDigitChar)
 import System.Environment (getArgs)
 import System.Exit (exitFailure)
 import System.IO (hPutStrLn, stderr)
@@ -397,4 +398,8 @@ quoteJson text = '"' : concatMap escape text ++ "\""
       | c < '\x20' = "\\u" ++ hex4 (fromEnum c)
       | otherwise = [c]
     hex4 n = [hexDigit ((n `div` 4096) `mod` 16), hexDigit ((n `div` 256) `mod` 16), hexDigit ((n `div` 16) `mod` 16), hexDigit (n `mod` 16)]
-    hexDigit d = "0123456789abcdef" !! d
+    -- See Note [Total indexing over guarded lists] in MstgTotal:
+    -- every index is a div/mod-16 residue; the fallback is unreachable.
+    hexDigit d = case hexDigitChar d of
+      Just c -> c
+      Nothing -> '?'

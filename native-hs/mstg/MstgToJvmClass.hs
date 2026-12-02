@@ -75,6 +75,7 @@ import qualified JvmClosureLower as Closure
 import qualified JvmPrimopLower as Primop
 import JvmPureRtsGen (pureRtsClasses)
 import MstgAst (MstgModule)
+import MstgTotal (indexList)
 import MstgBridge (toJstgDoc)
 
 -- ---------------------------------------------------------------------------
@@ -4319,10 +4320,15 @@ cConBoxed _name info args st = case ciClass info of
           [ ops ++ [storeTyped tmp vtype]
           | ((vtype, ops), tmp) <- zip split tmpSlots
           ]
+        -- See Note [Total indexing over guarded lists] in MstgTotal:
+        -- the 'length' guard pins the range; the total lookup below
+        -- keeps the element total instead of throwing.
         fieldLoads = concat
           [ if idx < length split
-              then let have = fst (split !! idx)
-                   in [loadTyped (tmpSlots !! idx) have] ++ coerceOps have want
+              then case (indexList split idx, indexList tmpSlots idx) of
+                (Just (have, _), Just tmp) ->
+                  [loadTyped tmp have] ++ coerceOps have want
+                _ -> zeroOps want
               else zeroOps want
           | (idx, want) <- zip [0 ..] (ciFields info)
           ]
@@ -4331,10 +4337,13 @@ cConBoxed _name info args st = case ciClass info of
       then do
         let fieldNames = ["f" ++ show idx | idx <- ([0 ..] :: [Int])]
             (objSlot, st3) = freshTemp VRef st2
+            -- See Note [Total indexing over guarded lists] in MstgTotal.
             patchFields = concat
-              [ let have = fst (split !! idx)
-                in [OLoadRef objSlot, loadTyped (tmpSlots !! idx) have] ++ coerceOps have want
-                ++ [OPutField cls field (fieldDesc want)]
+              [ case (indexList split idx, indexList tmpSlots idx) of
+                  (Just (have, _), Just tmp) ->
+                    [OLoadRef objSlot, loadTyped tmp have] ++ coerceOps have want
+                    ++ [OPutField cls field (fieldDesc want)]
+                  _ -> []
               | (idx, want, field) <- zip3 [0 ..] (ciFields info) fieldNames
               , idx < length split
               ]
@@ -5127,12 +5136,15 @@ recConPatch objSlot info split st = do
         [ ops ++ [storeTyped tmp vtype]
         | ((vtype, ops), tmp) <- zip split tmpSlots
         ]
+      -- See Note [Total indexing over guarded lists] in MstgTotal.
       patchFields = concat
-        [ [OLoadRef objSlot, loadTyped tmp have] ++ coerceOps have want
-          ++ [OPutField cls field (fieldDesc want)]
+        [ case (indexList split idx, indexList tmpSlots idx) of
+            (Just (have, _), Just tmp) ->
+              [OLoadRef objSlot, loadTyped tmp have] ++ coerceOps have want
+              ++ [OPutField cls field (fieldDesc want)]
+            _ -> []
         | (idx, want, field) <- zip3 [0 ..] fields fieldNames
         , idx < length split
-        , let (have, tmp) = (fst (split !! idx), tmpSlots !! idx)
         ]
   Right (storeVals ++ patchFields, st1)
 
@@ -5177,13 +5189,15 @@ cExtractFields _slot info binders st
       Right (s2, ops ++ zeroOps want ++ [storeTyped fieldSlot want] ++ tailOps)
     go _ _ [] s ops = Right (s, ops ++ [OPop])
     go cls idx (binder : rest) s ops
-      | idx < length fields = do
-          let fieldType = fields !! idx
-              want = binderWant binder
-          (fieldSlot, s1) <- allocLocal binder want s
-          let fieldOps = [ ODup, OGetField cls ("f" ++ show idx) (fieldDesc fieldType) ]
-                ++ coerceOps fieldType want ++ [storeTyped fieldSlot want]
-          go cls (idx + 1) rest s1 (ops ++ fieldOps)
+      -- See Note [Total indexing over guarded lists] in MstgTotal.
+      | idx < length fields = case indexList fields idx of
+          Nothing -> Left ("MstgToJvmClass: field index out of range: " ++ show idx)
+          Just fieldType -> do
+            let want = binderWant binder
+            (fieldSlot, s1) <- allocLocal binder want s
+            let fieldOps = [ ODup, OGetField cls ("f" ++ show idx) (fieldDesc fieldType) ]
+                  ++ coerceOps fieldType want ++ [storeTyped fieldSlot want]
+            go cls (idx + 1) rest s1 (ops ++ fieldOps)
       | otherwise = do
           (s1, tailOps) <- bindDefaults (binder : rest) s []
           Right (s1, ops ++ [OPop] ++ tailOps)

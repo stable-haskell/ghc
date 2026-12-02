@@ -24,6 +24,7 @@ import Data.Word (Word8, Word64)
 import qualified Data.ByteString as BS
 import Jstg.Json (JVal (..))
 import MstgAst
+import MstgTotal (hexDigitChar)
 
 -- | Binary framing magic: @BMSTG@ + major @3@ + two zero bytes.
 binaryMagic :: BS.ByteString
@@ -820,7 +821,11 @@ quoteStr text = '"' : concatMap escape text ++ "\""
               lo = 0xDC00 + (n .&. 0x3FF)
            in "\\u" ++ hex4 hi ++ "\\u" ++ hex4 lo
     hex4 n = [hexDigit ((n `shiftR` k) .&. 0xF) | k <- [12, 8, 4, 0]]
-    hexDigit d = "0123456789abcdef" !! d
+    -- See Note [Total indexing over guarded lists] in MstgTotal: the
+    -- masked nibbles are provably 0..15; the fallback is unreachable.
+    hexDigit d = case hexDigitChar d of
+      Just c -> c
+      Nothing -> '?'
 
 encodeMaybe :: (a -> SExp) -> Maybe a -> SExp
 encodeMaybe _ Nothing = SSym "-"
@@ -1098,8 +1103,16 @@ scanNumber input = do
     _ -> case more of
       (c : _) | not (isDelim c) -> Left "bad .mstg number suffix"
       _ ->
-        let n = read digits :: Integer
+        let n = digitsValue digits
          in Right (TInt (if neg then 0 - n else n), more)
+  where
+    -- Total decimal parse over 'span isDigit'-checked input: each
+    -- character is provably '0'..'9', so the fold cannot fail.
+    -- 'read' is banned (INV-QUAL-004 partial Prelude).
+    digitsValue :: String -> Integer
+    digitsValue = go 0
+    go acc [] = acc
+    go acc (d : ds) = go (acc * 10 + toInteger (fromEnum d - fromEnum '0')) ds
 
 scanStr :: String -> [Char] -> Either String (String, String)
 scanStr [] _ = Left "unterminated .mstg string"

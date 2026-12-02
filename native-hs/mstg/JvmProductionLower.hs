@@ -78,6 +78,7 @@ import MstgAst
   , MstgRhs (..)
   , miName
   )
+import MstgTotal (indexList)
 
 -- ---------------------------------------------------------------------------
 -- Public surface
@@ -270,24 +271,31 @@ lowerPrimop :: Env -> MstgOp -> [MstgArg] -> LowerState -> Either String ([Op], 
 lowerPrimop env (MPrimOp name) args st
   | name `elem` ["+#", "-#", "*#", "quotInt#", "quotWord#", "remInt#", "remWord#", "and#", "or#", "xor#"] = do
       checkArity name args 2
-      (aOps, st1) <- lowerExpr env (argExpr (args !! 0)) st
-      (bOps, st2) <- lowerExpr env (argExpr (args !! 1)) st1
+      a0 <- argAt name args 0
+      a1 <- argAt name args 1
+      (aOps, st1) <- lowerExpr env (argExpr a0) st
+      (bOps, st2) <- lowerExpr env (argExpr a1) st1
       Right (aOps ++ bOps ++ [binOp name], st2)
   | name == "negateInt#" = do
       checkArity name args 1
-      (aOps, st1) <- lowerExpr env (argExpr (args !! 0)) st
+      a0 <- argAt name args 0
+      (aOps, st1) <- lowerExpr env (argExpr a0) st
       Right (aOps ++ [OLongNeg], st1)
   | name == "not#" = do
       checkArity name args 1
-      (aOps, st1) <- lowerExpr env (argExpr (args !! 0)) st
+      a0 <- argAt name args 0
+      (aOps, st1) <- lowerExpr env (argExpr a0) st
       Right (aOps ++ [OPushLong (-1), OLongXor], st1)
   | name `elem` ["int2Word#", "word2Int#"] = do
       checkArity name args 1
-      lowerExpr env (argExpr (args !! 0)) st
+      a0 <- argAt name args 0
+      lowerExpr env (argExpr a0) st
   | name `elem` ["uncheckedShiftL#", "uncheckedShiftRL#", "uncheckedShiftRA#"] = do
       checkArity name args 2
-      (aOps, st1) <- lowerExpr env (argExpr (args !! 0)) st
-      (bOps, st2) <- lowerExpr env (argExpr (args !! 1)) st1
+      a0 <- argAt name args 0
+      a1 <- argAt name args 1
+      (aOps, st1) <- lowerExpr env (argExpr a0) st
+      (bOps, st2) <- lowerExpr env (argExpr a1) st1
       Right (aOps ++ bOps ++ [OLongToInt, shiftOp name], st2)
   | otherwise =
       Left ("production-rts: unsupported primop " ++ name
@@ -301,6 +309,15 @@ checkArity name args want
   | length args == want = Right ()
   | otherwise = Left ("production-rts: primop " ++ name ++ " has "
     ++ show (length args) ++ " arguments, want " ++ show want)
+
+-- Total primop argument lookup. See Note [Total indexing over guarded
+-- lists] in MstgTotal: every caller runs 'checkArity' first, so the
+-- 'Nothing' branch is unreachable and fails closed instead of throwing.
+argAt :: String -> [MstgArg] -> Int -> Either String MstgArg
+argAt name args i = case indexList args i of
+  Just a -> Right a
+  Nothing -> Left ("production-rts: primop " ++ name
+    ++ " argument index out of range: " ++ show i)
 
 binOp :: String -> Op
 binOp "+#" = OLongAdd

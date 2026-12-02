@@ -75,6 +75,7 @@ import qualified DeclSccToMstg as Decl
 import Jstg.Ast (bootArchiveAstEnvelope, readAstDocWithEnvelope)
 import Jstg.Json (parseJson)
 import MstgAst
+import MstgTotal (indexList)
 import MstgBridge (fromJstgDoc)
 import MstgCasHasher (hashRaw, hashToHex)
 import MstgCodec (freezeBinary, freezeText, thawBinary, thawText, utf8ToString)
@@ -405,7 +406,13 @@ topoModules mms = map (map (byKey Map.!)) layerKeys
     members (AcyclicSCC key) = [key]
     members (CyclicSCC group) = group
     idxOf = Map.fromList [(key, idx) | (idx, scc) <- tagged, key <- members scc]
-    at idx = snd (tagged !! idx)
+    -- See Note [Total indexing over guarded lists] in MstgTotal:
+    -- callers only pass positions drawn from 'tagged' itself, so the
+    -- fallback is unreachable; it keeps the function total instead of
+    -- throwing on a corrupt index.
+    at idx = case indexList tagged idx of
+      Just (_, scc) -> scc
+      Nothing -> CyclicSCC []
     sccDeps idx =
       Set.toList
         ( Set.fromList

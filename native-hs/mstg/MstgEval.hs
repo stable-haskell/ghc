@@ -21,6 +21,7 @@ import qualified Data.Map.Strict as Map
 import Data.List (find, isPrefixOf)
 import Data.Maybe (mapMaybe)
 import MstgAst
+import MstgTotal (indexList)
 
 -- | Weak-head-normal values. Thunk fields stay lazy behind 'VThunkRef'.
 data EvalValue
@@ -151,13 +152,19 @@ litValue lit = case lit of
 
 readDecimal :: String -> Maybe Integer
 readDecimal text = case text of
-  ('-' : rest) | validDigits rest -> Just (0 - read rest)
-  _ | validDigits text -> Just (read text)
+  ('-' : rest) | validDigits rest -> Just (0 - digitsValue rest)
+  _ | validDigits text -> Just (digitsValue text)
   _ -> Nothing
   where
     validDigits "0" = True
     validDigits (c : cs) = c >= '1' && c <= '9' && all (\d -> d >= '0' && d <= '9') cs
     validDigits _ = False
+    -- Total decimal parse over 'validDigits'-checked input: each
+    -- character is provably '0'..'9', so 'fromEnum' arithmetic cannot
+    -- fail. 'read' is banned (INV-QUAL-004 partial Prelude).
+    digitsValue = go 0
+    go acc [] = acc
+    go acc (d : ds) = go (acc * 10 + toInteger (fromEnum d - fromEnum '0')) ds
 
 -- Forcing and application.
 
@@ -184,11 +191,15 @@ forceAddr addr = do
       scrutVal <- forceVal =<< evalArg env scrut
       case scrutVal of
         VCon con2 vals
-          | con2 == con && field >= 0 && field < length vals -> do
-              val <- forceVal (vals !! field)
-              updateThunk addr (Evaluated val)
-              bumpForces
-              return val
+          | con2 == con && field >= 0 && field < length vals ->
+              -- See Note [Total indexing over guarded lists] in MstgTotal.
+              case indexList vals field of
+                Just v -> do
+                  val <- forceVal v
+                  updateThunk addr (Evaluated val)
+                  bumpForces
+                  return val
+                Nothing -> throwE "selector: field out of range"
         VCon _ _ -> throwE "selector: constructor mismatch"
         _ -> throwE "selector: scrutinee is not a constructor"
 

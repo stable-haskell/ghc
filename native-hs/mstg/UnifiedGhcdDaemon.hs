@@ -181,6 +181,7 @@ import System.Process
   , std_in
   , std_out
   )
+import MstgTotal (hexDigitChar)
 import Text.Read (readMaybe)
 
 import UnifiedCliFlags (CliFlags (..), DaemonMode (..), protocolModeCount)
@@ -498,7 +499,11 @@ fnv1aHex16 bs =
   in [hexDigit ((h `shiftR` s) .&. 0xf) | s <- [60, 56 .. 0]]
   where
     hexDigit :: Word64 -> Char
-    hexDigit n = "0123456789abcdef" !! fromIntegral n
+    -- See Note [Total indexing over guarded lists] in MstgTotal: the
+    -- masked nibble is provably 0..15; the fallback is unreachable.
+    hexDigit n = case hexDigitChar (fromIntegral n) of
+      Just c -> c
+      Nothing -> '?'
 
 -- | Default compiler id for an executable path: the 12-char FNV-1a
 -- prefix of its UTF-8 bytes, or @"default"@ when the path is empty.

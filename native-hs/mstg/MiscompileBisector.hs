@@ -15,6 +15,7 @@ module MiscompileBisector
 
 import System.CPUTime (getCPUTime)
 import DualWireCodec (IsResumableIr (..), freezeBin, thawBin)
+import MstgTotal (indexList)
 import PhasePipeline (IrToDo (..))
 
 -- | The pinpointed pass: its name, its 0-based index, and the
@@ -35,16 +36,23 @@ bisectPassChain observe passes input = do
   let checkpoints = scanl (\x p -> todoPass p x) input passes
       frozen = map freezeBin checkpoints
       refObs = observe input
-      hit i = case thawBin input (frozen !! i) of
-        Left e -> Left e
-        Right ir -> Right (observe ir /= refObs)
+      -- See Note [Total indexing over guarded lists] in MstgTotal:
+      -- 'i' ranges over 'frozen' positions by construction; the
+      -- 'Nothing' branch is an unreachable fail-closed backstop.
+      hit i = case indexList frozen i of
+        Nothing -> Left ("bisectPassChain: checkpoint index out of range: " ++ show i)
+        Just checkpoint -> case thawBin input checkpoint of
+          Left e -> Left e
+          Right ir -> Right (observe ir /= refObs)
   case findFirst hit 1 (length passes) of
     Left e -> return (Left e)
     Right Nothing -> return (Left "bisectPassChain: no divergent pass")
-    Right (Just j) -> do
-      end <- getCPUTime
-      let micros = (end - start) `div` 1000000
-      return (Right (BisectResult (todoName (passes !! (j - 1))) (j - 1) micros))
+    Right (Just j) -> case indexList passes (j - 1) of
+      Nothing -> return (Left "bisectPassChain: pass index out of range")
+      Just pass -> do
+        end <- getCPUTime
+        let micros = (end - start) `div` 1000000
+        return (Right (BisectResult (todoName pass) (j - 1) micros))
 
 -- | Smallest @k@ in @[lo..hi]@ whose checkpoint diverges, or 'Nothing'.
 -- 'hit 0' is the input itself and never diverges.
