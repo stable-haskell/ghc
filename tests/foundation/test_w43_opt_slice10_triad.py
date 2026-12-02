@@ -27,13 +27,18 @@ chain of any length compiles to one flat ``load``/``ladd`` sequence
 with a single terminal store. Multi-use and root intermediates keep
 the resident spill (the ``diamond`` a1 shape still verifies at its
 pinned 17 B). The retained allocator contract is unchanged (exactly
-``nodes().size()`` calls in index order, root still resident), the
-resident-resident add still routes through the reference ``IntFamily``
-``+#`` emitter, and recursion depth is bounded by ``MAX_NODES``.
+``nodes().size()`` calls in index order), the resident-resident add
+still routes through the reference ``IntFamily`` ``+#`` emitter, and
+recursion depth is bounded by ``MAX_NODES``.
 Measured ``op(J)J`` code_length (pre-fix -> post-fix): plusOne 10 ->
 10 (pin), chain 18 -> 14, chain3 26 -> 18, shared 22 -> 17, dup 10 ->
 10 (pin), diamond 17 -> 17 (pin), identity 4 -> 4 (pin), 20-link
-chain 162 -> 86. General use-count dispatch only: no benchmark,
+chain 162 -> 86. Re-baselined by later W43 slices (12/14/16 const
+folding and merged constants, slice 18 returning the worker root
+directly so no terminal spill remains, slice 20 canonicalizing zero
+longs to ``lconst_0``): plusOne/chain 6, chain3 10, shared 11, dup
+6, diamond 13, identity 2, longchain(20) 42, all with byte-identical
+workload outputs. General use-count dispatch only: no benchmark,
 symbol, or posture names in the touched region. Out of scope by
 construction (pinned boundary): the signed ``quotRemInt#``/narrow
 pairs keep their single ``ldiv``/``lrem`` instructions (slice-2 pin),
@@ -42,8 +47,9 @@ allocator needs no change.
 
 Positive (+): the chaining shape exists with its pins, the bytecode
 metrics below prove the per-link shuffles are gone from every worker
-shape (``javap -c`` corroboration, single terminal store on chained
-workers), the GHC 9.14 differential oracle below proves the chained
+shape (``javap -c`` corroboration, zero terminal stores since slice
+18 returns the root directly), the GHC 9.14 differential oracle below
+proves the chained
 workers compute exactly the native Haskell results on general programs
 (recursion, tight loops, closure composition, case dispatch through
 both workers, ADT folds, wraparound boundaries), no
@@ -62,9 +68,11 @@ environment reads.
 Regression: the pre-fix shape (single-use intermediates spilled
 unconditionally, ``chain`` at 18 B / ``chain3`` at 26 B / ``shared``
 at 22 B / 20-link at 162 B with a spill store per link) is gone --
-this file fails on it -- while the allocator contract, the root slot,
-the reference-``+#`` resident path, and the neighboring quotRem pins
-stay intact.
+this file fails on it (as it does on the intermediate 14 / 18 / 17 /
+86 B shapes) -- while the allocator contract, the reference-``+#``
+resident path, and the neighboring quotRem pins stay intact; the root
+slot is superseded by slice 18, which returns the worker root
+directly with zero terminal spill.
 """
 
 from __future__ import annotations
@@ -92,17 +100,22 @@ JAVA_HOME = Path(
     )
 )
 
-# Measured code_length bytes of `op(J)J` (pre-fix -> post-fix):
-# plusOne 10 -> 10, chain 18 -> 14, chain3 26 -> 18, shared 22 -> 17,
-# dup 10 -> 10, diamond 17 -> 17, identity 4 -> 4, longchain(20) 162 -> 86.
-PLUSONE_LEN = 10
-CHAIN_LEN = 14
-CHAIN3_LEN = 18
-SHARED_LEN = 17
-DUP_LEN = 10
-DIAMOND_LEN = 17
-IDENTITY_LEN = 4
-LONGCHAIN_LEN = 86
+# Measured code_length bytes of `op(J)J` (pre-fix -> post-fix ->
+# current): plusOne 10 -> 10 -> 6, chain 18 -> 14 -> 6, chain3 26 ->
+# 18 -> 10, shared 22 -> 17 -> 11, dup 10 -> 10 -> 6, diamond 17 ->
+# 17 -> 13, identity 4 -> 4 -> 2, longchain(20) 162 -> 86 -> 42. The
+# later steps are W43 slices 12/14/16 (const folding, merged
+# constants), slice 18 (worker root returned directly, terminal spill
+# dropped) and slice 20 (zero longs canonicalized to lconst_0); the GHC
+# differential oracles below stayed byte-identical through every step.
+PLUSONE_LEN = 6
+CHAIN_LEN = 6
+CHAIN3_LEN = 10
+SHARED_LEN = 11
+DUP_LEN = 6
+DIAMOND_LEN = 13
+IDENTITY_LEN = 2
+LONGCHAIN_LEN = 42
 
 
 def _read_ir(name: str) -> str:
@@ -675,7 +688,7 @@ class Slice10StaticShape(unittest.TestCase):
             "if (!forwarded[id]) {",
             "cb.lload(slot[id]);",
             "case IrV0.OP_PARAM -> cb.lload(argumentWordSlot);",
-            "case IrV0.OP_CONST_I64 -> cb.ldc(n.imm());",
+            "case IrV0.OP_CONST_I64 -> ldcLong(cb, n.imm());",
             "case IrV0.OP_PRIM_ADD_INT -> {",
             "emitValue(cb, func, slot, forwarded, argumentWordSlot, ops[0]);",
             "emitValue(cb, func, slot, forwarded, argumentWordSlot, ops[1]);",
@@ -684,8 +697,9 @@ class Slice10StaticShape(unittest.TestCase):
             with self.subTest(token=token):
                 self.assertIn(token, emit_value, token)
         # The recursion is genuine: emitValue calls itself for the
-        # forwarded-add operands (exactly two self-calls).
-        self.assertEqual(emit_value.count("emitValue(cb, func, slot,"), 2)
+        # forwarded-add operands (two slice-10 chain sites) plus the
+        # slice-14 identity survivor and the slice-16 merged survivor.
+        self.assertEqual(emit_value.count("emitValue(cb, func, slot,"), 4)
 
     def test_root_never_forwards(self) -> None:
         # A root intermediate must stay resident: the caller loads the
@@ -871,10 +885,12 @@ class Slice10BytecodeMetrics(Slice10DriverMixin, unittest.TestCase):
         self.assertEqual(table["op(J)J"], LONGCHAIN_LEN,
                          f"longchain op={table['op(J)J']}B want {LONGCHAIN_LEN}B")
 
-    def test_javap_chain_single_store(self) -> None:
+    def test_javap_chain_merged_no_store(self) -> None:
         # javap -c audit: the chained body is one flat load/ladd
-        # sequence with a single terminal store (pre-fix: a store per
-        # link, so this fails pre-fix on the store count).
+        # sequence with the root returned directly (zero terminal
+        # stores since slice 18) and the merged 3l survivor (later
+        # slices 12/16 fold the 1 + 2 pair; pre-fix: a store per link,
+        # so this fails pre-fix on the store count).
         assert self.driver_emit is not None
         dump = _javap_op(self.driver_emit, "S10chain")
         if dump is None:
@@ -888,18 +904,18 @@ class Slice10BytecodeMetrics(Slice10DriverMixin, unittest.TestCase):
                 break
         self.assertIsNotNone(section, "op missing from javap")
         assert section is not None
-        first_ladd = section.index("ladd")
-        first_lstore = section.index("lstore")
-        self.assertLess(first_ladd, first_lstore,
-                        "a spill store still precedes the first ladd")
-        self.assertEqual(section.count("lstore"), 1)
-        self.assertEqual(section.count("ladd"), 2)
+        self.assertIn("long 3l", section)
+        self.assertNotIn("long 1l", section)
+        self.assertNotIn("long 2l", section)
+        self.assertEqual(section.count("lstore"), 0)
+        self.assertEqual(section.count("ladd"), 1)
         for token in ("benchmark", "nofib", "plusOne", "applySucc"):
             self.assertNotIn(token, section, token)
 
-    def test_javap_chain3_single_store(self) -> None:
-        # The three-link chain likewise ends in exactly one store with
-        # three ladds: the recursion flattened the whole chain.
+    def test_javap_chain3_pairwise_no_store(self) -> None:
+        # The three-link chain merges pairwise with the root returned
+        # directly: 1l replays, 2 + 3 merge to 5l, zero terminal stores
+        # (pre-fix: a store per link, three ladds plus 2l and 3l).
         assert self.driver_emit is not None
         dump = _javap_op(self.driver_emit, "S10chain3")
         if dump is None:
@@ -913,8 +929,12 @@ class Slice10BytecodeMetrics(Slice10DriverMixin, unittest.TestCase):
                 break
         self.assertIsNotNone(section, "op missing from javap")
         assert section is not None
-        self.assertEqual(section.count("lstore"), 1)
-        self.assertEqual(section.count("ladd"), 3)
+        self.assertIn("long 1l", section)
+        self.assertIn("long 5l", section)
+        self.assertNotIn("long 2l", section)
+        self.assertNotIn("long 3l", section)
+        self.assertEqual(section.count("lstore"), 0)
+        self.assertEqual(section.count("ladd"), 2)
 
     def test_exact_small_values_live(self) -> None:
         # The driver checks exact small-input values internally over

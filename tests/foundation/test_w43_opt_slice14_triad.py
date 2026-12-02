@@ -27,21 +27,27 @@ the identity element -- the only value test in the dispatch) and both
 sites fold it. A forwarded identity materializes just the surviving
 operand in ``emitValue`` (no ``ldc``, no ``ladd``); a resident or root
 identity definition in ``emitInline`` becomes a plain copy
-(materialize survivor plus the terminal store, skipping the reference
-``+#`` emitter call). Multi-use and root contracts are intact:
-``identShared`` still spills its (now copied) value once for the two
-resident consumer loads, and the root slot still holds the result.
-The retained allocator contract is unchanged (exactly
-``nodes().size()`` calls in index order), the const+const fold keeps
-priority (``0 + 0`` still folds to one ``ldc`` there), non-identity
-adds still route through the reference ``IntFamily`` ``+#`` emitter,
-and recursion depth stays bounded by ``MAX_NODES``.
+(materialize survivor, skipping the reference ``+#`` emitter call).
+Multi-use and root contracts are intact: ``identShared`` still spills
+its (now copied) value once for the two resident consumer loads, and
+the root returns directly since slice 18. The retained allocator
+contract is unchanged (exactly ``nodes().size()`` calls in index
+order), the const+const fold keeps priority (``0 + 0`` still folds to
+one ``ldc`` there), non-identity adds still route through the
+reference ``IntFamily`` ``+#`` emitter, and recursion depth stays
+bounded by ``MAX_NODES``.
 Measured ``op(J)J`` code_length (pre-fix -> post-fix): identPlus 14 ->
 10, identChain 18 -> 10, identZero 14 -> 10, identShared 17 -> 13,
 identRoot 10 -> 6; plusOne 10 -> 10, chain 14 -> 14, dup 10 -> 10,
 diamond 17 -> 17, identity 4 -> 4, foldPlus 10 -> 10, foldChain 14 ->
 14, foldShared 21 -> 21, foldRoot 14 -> 14, foldWrap 10 -> 10,
-foldNeg 10 -> 10 (pins). General use-count/opcode dispatch only: the
+foldNeg 10 -> 10 (pins). Re-baselined by later W43 slices (16 merged
+constants, slice 18 returning the worker root directly so no terminal
+spill remains, slice 20 canonicalizing zero longs to ``lconst_0``):
+identPlus/identChain/identZero 6, identShared 9, identRoot 2,
+plusOne/chain 6, dup 6, diamond 13, identity 2, foldPlus/foldWrap/
+foldNeg/foldRoot 6, foldChain 10, foldShared 17, all with byte-identical
+workload outputs. General use-count/opcode dispatch only: the
 single ``0`` compared is the algebraic identity of ``+#``, not a
 benchmark, symbol, or workload constant. Out of scope by construction
 (pinned boundary): the T1 transport grammar is frozen (no new node
@@ -54,8 +60,9 @@ allocator needs no change.
 Positive (+): the identity shape exists with its pins, the bytecode
 metrics below prove the dead ``ldc 0``/``ladd`` pairs are gone from
 every identity worker shape (``javap -c`` corroboration, no ``long
-0l`` in any folded stream, single terminal store, ``ladd`` counts 1/
-1/1/1/0 across identPlus/identChain/identZero/identShared/identRoot),
+0l`` in any folded stream, zero terminal stores since slice 18
+returns the root directly, ``ladd`` counts 1/1/1/1/0 across
+identPlus/identChain/identZero/identShared/identRoot),
 the GHC 9.14 differential oracle below proves the folded workers
 compute exactly the native Haskell results on general programs
 (recursion, tight loops, closure composition, case dispatch through
@@ -75,10 +82,12 @@ environment reads.
 Regression: the pre-fix shape (identity adds replayed with
 ``ldc 0``/``ladd``, ``identPlus`` at 14 B / ``identChain`` at 18 B /
 ``identZero`` at 14 B / ``identShared`` at 17 B / ``identRoot`` at 10
-B) is gone -- this file fails on it -- while the allocator contract,
-the root slot, the reference-``+#`` resident path, the const+const
-fold, the multi-use/root residency, and the neighboring quotRem pins
-stay intact.
+B) is gone -- this file fails on it (as it does on the intermediate
+10 / 10 / 10 / 13 / 6 B shapes) -- while the allocator contract, the
+reference-``+#`` resident path, the const+const fold, the multi-use
+residency, and the neighboring quotRem pins stay intact; the root
+slot is superseded by slice 18, which returns the worker root
+directly with zero terminal spill.
 """
 
 from __future__ import annotations
@@ -107,26 +116,32 @@ JAVA_HOME = Path(
     )
 )
 
-# Measured code_length bytes of `op(J)J` (pre-fix -> post-fix):
-# identPlus 14 -> 10, identChain 18 -> 10, identZero 14 -> 10,
-# identShared 17 -> 13, identRoot 10 -> 6.
-IDENTPLUS_LEN = 10
-IDENTCHAIN_LEN = 10
-IDENTZERO_LEN = 10
-IDENTSHARED_LEN = 13
-IDENTROOT_LEN = 6
-# Slice-8/10/12 pins this slice must not disturb.
-PLUSONE_LEN = 10
-CHAIN_LEN = 14
-DUP_LEN = 10
-DIAMOND_LEN = 17
-IDENTITY_LEN = 4
-FOLDPLUS_LEN = 10
-FOLDCHAIN_LEN = 14
-FOLDSHARED_LEN = 21
-FOLDROOT_LEN = 14
-FOLDWRAP_LEN = 10
-FOLDNEG_LEN = 10
+# Measured code_length bytes of `op(J)J` (pre-fix -> post-fix ->
+# current): identPlus 14 -> 10 -> 6, identChain 18 -> 10 -> 6,
+# identZero 14 -> 10 -> 6, identShared 17 -> 13 -> 9, identRoot
+# 10 -> 6 -> 2. The later steps are W43 slice 16 (merged constants),
+# slice 18 (worker root returned directly, terminal spill dropped) and
+# slice 20 (zero longs canonicalized to lconst_0); the GHC
+# differential oracles below stayed byte-identical through every step.
+IDENTPLUS_LEN = 6
+IDENTCHAIN_LEN = 6
+IDENTZERO_LEN = 6
+IDENTSHARED_LEN = 9
+IDENTROOT_LEN = 2
+# Slice-8/10/12 pins this slice must not disturb (re-baselined by
+# slices 16/18/20; the GHC differential oracles below stayed
+# byte-identical).
+PLUSONE_LEN = 6
+CHAIN_LEN = 6
+DUP_LEN = 6
+DIAMOND_LEN = 13
+IDENTITY_LEN = 2
+FOLDPLUS_LEN = 6
+FOLDCHAIN_LEN = 10
+FOLDSHARED_LEN = 17
+FOLDROOT_LEN = 6
+FOLDWRAP_LEN = 6
+FOLDNEG_LEN = 6
 
 
 def _read_ir(name: str) -> str:
@@ -826,7 +841,7 @@ class Slice14StaticShape(unittest.TestCase):
         # one ldc there, and anything else still replays operands in
         # order with the same single ladd (slice-10 chains intact).
         body = _emit_value_body()
-        fold_at = body.index("cb.ldc(lhs.imm() + rhs.imm());")
+        fold_at = body.index("ldcLong(cb, lhs.imm() + rhs.imm());")
         ident_at = body.index("int surviving = identityOther(func, ops);")
         self.assertLess(fold_at, ident_at)
         for token in (
@@ -995,22 +1010,25 @@ class Slice14BytecodeMetrics(Slice14DriverMixin, unittest.TestCase):
 
     def test_identplus_code_length(self) -> None:
         # Single-use right identity inside a consumer: pre-fix 14 B,
-        # post-fix 10 B (fails pre-fix).
+        # post-fix 10 B, current 6 B (slices 18/20; fails pre-fix and
+        # on the 10 B shape).
         table = self._table("identPlus")
         self.assertEqual(table["op(J)J"], IDENTPLUS_LEN,
                          f"identPlus op={table['op(J)J']}B want {IDENTPLUS_LEN}B")
 
     def test_identchain_code_length(self) -> None:
         # Two stacked identities collapse together: pre-fix 18 B,
-        # post-fix 10 B (fails pre-fix; proves the fold composes
-        # through forwarded intermediates recursively).
+        # post-fix 10 B, current 6 B (slices 18/20; fails pre-fix and
+        # on the 10 B shape; proves the fold composes through
+        # forwarded intermediates recursively).
         table = self._table("identChain")
         self.assertEqual(table["op(J)J"], IDENTCHAIN_LEN,
                          f"identChain op={table['op(J)J']}B want {IDENTCHAIN_LEN}B")
 
     def test_identzero_code_length(self) -> None:
         # Left identity folds identically: pre-fix 14 B, post-fix
-        # 10 B (fails pre-fix; proves the 0 + x arm).
+        # 10 B, current 6 B (slices 18/20; fails pre-fix and on the
+        # 10 B shape; proves the 0 + x arm).
         table = self._table("identZero")
         self.assertEqual(table["op(J)J"], IDENTZERO_LEN,
                          f"identZero op={table['op(J)J']}B want {IDENTZERO_LEN}B")
@@ -1018,7 +1036,9 @@ class Slice14BytecodeMetrics(Slice14DriverMixin, unittest.TestCase):
     def test_identshared_multiuse_stays_resident(self) -> None:
         # Pin with a fold: the multi-use identity keeps one resident
         # spill, but the definition is now a plain copy (no ladd):
-        # pre-fix 17 B, post-fix 13 B (fails pre-fix).
+        # pre-fix 17 B, post-fix 13 B, current 9 B (slice 18 drops
+        # the terminal spill; the copy spill stays; fails pre-fix and
+        # on the 13 B shape).
         table = self._table("identShared")
         self.assertEqual(table["op(J)J"], IDENTSHARED_LEN,
                          f"identShared op={table['op(J)J']}B want {IDENTSHARED_LEN}B")
@@ -1026,14 +1046,16 @@ class Slice14BytecodeMetrics(Slice14DriverMixin, unittest.TestCase):
     def test_identroot_stays_resident_copy(self) -> None:
         # Pin with a fold: a root identity has no consumer to fold
         # into, so the definition becomes a plain copy: pre-fix 10 B,
-        # post-fix 6 B (fails pre-fix).
+        # post-fix 6 B, current 2 B (slice 18 returns the root
+        # directly; fails pre-fix and on the 6 B shape).
         table = self._table("identRoot")
         self.assertEqual(table["op(J)J"], IDENTROOT_LEN,
                          f"identRoot op={table['op(J)J']}B want {IDENTROOT_LEN}B")
 
     def test_slice8_10_12_pins_intact(self) -> None:
         # Pins: no identity shape exists here, so earlier-slice lengths
-        # are byte-identical.
+        # track the same slice-16/18/20 re-baseline (oracles
+        # byte-identical).
         want = {
             "plusOne": PLUSONE_LEN, "chain": CHAIN_LEN,
             "dup": DUP_LEN, "diamond": DIAMOND_LEN,
@@ -1047,50 +1069,52 @@ class Slice14BytecodeMetrics(Slice14DriverMixin, unittest.TestCase):
                 self.assertEqual(self._table(tag)["op(J)J"], length)
 
     def test_javap_identplus_single_ladd_no_zero(self) -> None:
-        # javap -c audit: load / ldc 5 / ladd with a single terminal
-        # store and no long 0l in the stream (pre-fix: two ladds plus
-        # a 0l, so this fails pre-fix on both counts).
+        # javap -c audit: load / ldc 5 / ladd with the root returned
+        # directly (no terminal store since slice 18) and no long 0l
+        # in the stream (pre-fix: two ladds plus a 0l, so this fails
+        # pre-fix on both counts).
         section = self._op_section("identPlus")
         self.assertIn("long 5l", section)
         self.assertNotIn("long 0l", section)
         self.assertEqual(section.count("ladd"), 1)
-        self.assertEqual(section.count("lstore"), 1)
+        self.assertEqual(section.count("lstore"), 0)
 
     def test_javap_identchain_both_links_gone(self) -> None:
-        # Both stacked identities collapse: one ladd, one store, one
+        # Both stacked identities collapse: one ladd, no store, one
         # surviving constant, no 0l (pre-fix: three ladds, two 0l).
         section = self._op_section("identChain")
         self.assertIn("long 5l", section)
         self.assertNotIn("long 0l", section)
         self.assertEqual(section.count("ladd"), 1)
-        self.assertEqual(section.count("lstore"), 1)
+        self.assertEqual(section.count("lstore"), 0)
 
     def test_javap_identzero_left_arm(self) -> None:
-        # The 0 + x arm folds identically: one ladd, one store, the 7l
+        # The 0 + x arm folds identically: one ladd, no store, the 7l
         # survivor, no 0l (pre-fix: two ladds plus a 0l).
         section = self._op_section("identZero")
         self.assertIn("long 7l", section)
         self.assertNotIn("long 0l", section)
         self.assertEqual(section.count("ladd"), 1)
-        self.assertEqual(section.count("lstore"), 1)
+        self.assertEqual(section.count("lstore"), 0)
 
     def test_javap_identshared_copy_plus_consumer_add(self) -> None:
         # Residency pin with a fold: the multi-use definition is a
         # plain copy (no ladd there) and the resident root routes
-        # through the reference emitter (one ladd total, two stores,
-        # no 0l anywhere; pre-fix: two ladds plus a 0l).
+        # through the reference emitter (one ladd total, one store
+        # since slice 18 drops the terminal spill -- the copy spill
+        # stays -- no 0l anywhere; pre-fix: two ladds plus a 0l).
         section = self._op_section("identShared")
         self.assertNotIn("long 0l", section)
-        self.assertEqual(section.count("lstore"), 2)
+        self.assertEqual(section.count("lstore"), 1)
         self.assertEqual(section.count("ladd"), 1)
 
     def test_javap_identroot_copy_no_ladd(self) -> None:
         # Residency pin with a fold: the root identity is a plain
-        # load/store copy (zero ladds, one store, no 0l; pre-fix: one
-        # ladd plus a 0l).
+        # load with the root returned directly (zero ladds, zero
+        # stores, no 0l; pre-fix: one ladd plus a 0l and a store).
         section = self._op_section("identRoot")
         self.assertNotIn("long 0l", section)
-        self.assertEqual(section.count("lstore"), 1)
+        self.assertEqual(section.count("lstore"), 0)
         self.assertEqual(section.count("ladd"), 0)
 
     def test_exact_small_values_live(self) -> None:

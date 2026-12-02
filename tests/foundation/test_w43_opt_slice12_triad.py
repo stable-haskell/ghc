@@ -23,20 +23,25 @@ on operand opcodes only, never on specific constant values, and Java
 GHC ``Int`` ``+#`` on the 64-bit model), so the folded constant is
 identical, including ``MAX + 1 == MIN`` wraparound and negative sums.
 Multi-use const-adds keep the resident spill (``foldShared`` still
-verifies at its pinned 21 B: one shared ``ldc``/``ldc``/``ladd``/store
-plus the reference ``+#`` consumer) and root const-adds stay resident
-(``foldRoot`` still verifies at its pinned 14 B), so shared values
-still load from one slot and the root-slot contract is intact. The
-retained allocator contract is unchanged (exactly ``nodes().size()``
-calls in index order), the resident-resident add still routes through
-the reference ``IntFamily`` ``+#`` emitter, and recursion depth stays
-bounded by ``MAX_NODES``.
+verifies at its pinned 17 B: one shared ``ldc``/``ldc``/``ladd``/store
+plus the reference ``+#`` consumer) while the root returns directly
+(``foldRoot`` at 6 B since slice 18), so shared values still load
+from one slot. The retained allocator contract is unchanged
+(exactly ``nodes().size()`` calls in index order), the
+resident-resident add still routes through the reference ``IntFamily``
+``+#`` emitter, and recursion depth stays bounded by ``MAX_NODES``.
 Measured ``op(J)J`` code_length (pre-fix -> post-fix): foldPlus 14 ->
 10, foldChain 18 -> 14, foldWrap 14 -> 10, foldNeg 14 -> 10,
 foldShared 21 -> 21 (pin), foldRoot 14 -> 14 (pin); plusOne 10 -> 10,
 chain 14 -> 14, dup 10 -> 10, diamond 17 -> 17, identity 4 -> 4 (pins).
-General use-count/opcode dispatch only: no benchmark, symbol, or
-constant-value names in the touched region. Out of scope by
+Re-baselined by later W43 slices (16 merged constants, slice 18
+returning the worker root directly so no terminal spill remains,
+slice 20 canonicalizing zero longs to ``lconst_0``): foldPlus/
+foldWrap/foldNeg/foldRoot 6, foldChain 10, foldShared 17, plusOne/
+chain 6, dup 6, diamond 13, identity 2, all with byte-identical
+workload outputs. General use-count/opcode dispatch only: no
+benchmark, symbol, or constant-value names in the touched region.
+Out of scope by
 construction (pinned boundary): the T1 transport grammar is frozen
 (no new node heads: sub/mul/compare stay unrepresentable in v0), the
 signed ``quotRemInt#``/narrow pairs keep their single ``ldiv``/``lrem``
@@ -45,8 +50,9 @@ untouched, and the ``Codegen`` allocator needs no change.
 
 Positive (+): the folding shape exists with its pins, the bytecode
 metrics below prove the dead triples are gone from every folded worker
-shape (``javap -c`` corroboration, single terminal store, ``long 12l``
-folded constant in the stream), the GHC 9.14 differential oracle below
+shape (``javap -c`` corroboration, zero terminal stores since slice
+18 returns the root directly, ``long 12l`` folded constant in the
+stream), the GHC 9.14 differential oracle below
 proves the folded workers compute exactly the native Haskell results
 on general programs (recursion, tight loops, closure composition,
 case dispatch through folded and plain workers, ADT folds,
@@ -66,9 +72,11 @@ environment reads.
 Regression: the pre-fix shape (single-use const+const adds replayed
 as ``ldc``/``ldc``/``ladd`` at the consumer, ``foldPlus`` at 14 B /
 ``foldChain`` at 18 B / ``foldWrap``/``foldNeg`` at 14 B) is gone --
-this file fails on it -- while the allocator contract, the root slot,
-the reference-``+#`` resident path, the multi-use/root residency, and
-the neighboring quotRem pins stay intact.
+this file fails on it (as it does on the intermediate 10 / 14 B
+shapes) -- while the allocator contract, the reference-``+#``
+resident path, the multi-use residency, and the neighboring quotRem
+pins stay intact; the root slot is superseded by slice 18, which
+returns the worker root directly with zero terminal spill.
 """
 
 from __future__ import annotations
@@ -96,21 +104,27 @@ JAVA_HOME = Path(
     )
 )
 
-# Measured code_length bytes of `op(J)J` (pre-fix -> post-fix):
-# foldPlus 14 -> 10, foldChain 18 -> 14, foldWrap 14 -> 10,
-# foldNeg 14 -> 10, foldShared 21 -> 21, foldRoot 14 -> 14.
-FOLDPLUS_LEN = 10
-FOLDCHAIN_LEN = 14
-FOLDSHARED_LEN = 21
-FOLDROOT_LEN = 14
-FOLDWRAP_LEN = 10
-FOLDNEG_LEN = 10
-# Slice-8/10 pins this slice must not disturb.
-PLUSONE_LEN = 10
-CHAIN_LEN = 14
-DUP_LEN = 10
-DIAMOND_LEN = 17
-IDENTITY_LEN = 4
+# Measured code_length bytes of `op(J)J` (pre-fix -> post-fix ->
+# current): foldPlus 14 -> 10 -> 6, foldChain 18 -> 14 -> 10, foldWrap
+# 14 -> 10 -> 6, foldNeg 14 -> 10 -> 6, foldShared 21 -> 21 -> 17
+# (residency pin: still no fold through a resident spill), foldRoot
+# 14 -> 14 -> 6. The later steps are W43 slice 16 (merged constants),
+# slice 18 (worker root returned directly, terminal spill dropped) and
+# slice 20 (zero longs canonicalized to lconst_0); the GHC
+# differential oracles below stayed byte-identical through every step.
+FOLDPLUS_LEN = 6
+FOLDCHAIN_LEN = 10
+FOLDSHARED_LEN = 17
+FOLDROOT_LEN = 6
+FOLDWRAP_LEN = 6
+FOLDNEG_LEN = 6
+# Slice-8/10 pins this slice must not disturb (re-baselined by slices
+# 16/18/20; the GHC differential oracles below stayed byte-identical).
+PLUSONE_LEN = 6
+CHAIN_LEN = 6
+DUP_LEN = 6
+DIAMOND_LEN = 13
+IDENTITY_LEN = 2
 
 
 def _read_ir(name: str) -> str:
@@ -707,7 +721,7 @@ class Slice12StaticShape(unittest.TestCase):
             "IrV0.Node rhs = func.nodes().get(ops[1]);",
             "lhs.opcode() == IrV0.OP_CONST_I64",
             "rhs.opcode() == IrV0.OP_CONST_I64",
-            "cb.ldc(lhs.imm() + rhs.imm());",
+            "ldcLong(cb, lhs.imm() + rhs.imm());",
         ):
             with self.subTest(token=token):
                 self.assertIn(token, body, token)
@@ -718,7 +732,7 @@ class Slice12StaticShape(unittest.TestCase):
         # symbol, or posture name participates. The exact computed-sum
         # token proves no hardcoded result.
         body = _emit_value_body()
-        self.assertIn("cb.ldc(lhs.imm() + rhs.imm());", body)
+        self.assertIn("ldcLong(cb, lhs.imm() + rhs.imm());", body)
         for token in ("nofib", "NoFib", "benchmark", "Benchmark",
                       "getName()", "foldPlus", "foldChain", "foldWrap",
                       "foldNeg", "foldShared", "foldRoot", "plusOne",
@@ -900,22 +914,25 @@ class Slice12BytecodeMetrics(Slice12DriverMixin, unittest.TestCase):
         raise AssertionError(f"op missing from javap of S12{tag}")
 
     def test_foldplus_code_length(self) -> None:
-        # Single-use const+const inner: pre-fix 14 B, post-fix 10 B
-        # (fails pre-fix).
+        # Single-use const+const inner: pre-fix 14 B, post-fix 10 B,
+        # current 6 B (slices 16/18/20; fails pre-fix and on the
+        # 10 B intermediate shape).
         table = self._table("foldPlus")
         self.assertEqual(table["op(J)J"], FOLDPLUS_LEN,
                          f"foldPlus op={table['op(J)J']}B want {FOLDPLUS_LEN}B")
 
     def test_foldchain_code_length(self) -> None:
         # Folded inner inside a longer chain: pre-fix 18 B, post-fix
-        # 14 B (fails pre-fix; proves the fold composes with chaining).
+        # 14 B, current 10 B (slices 16/18; fails pre-fix and on the
+        # 14 B shape; proves the fold composes with chaining).
         table = self._table("foldChain")
         self.assertEqual(table["op(J)J"], FOLDCHAIN_LEN,
                          f"foldChain op={table['op(J)J']}B want {FOLDCHAIN_LEN}B")
 
     def test_foldwrap_foldneg_code_lengths(self) -> None:
         # Wraparound and negative constant pairs fold identically:
-        # pre-fix 14 B each, post-fix 10 B (both fail pre-fix).
+        # pre-fix 14 B each, post-fix 10 B, current 6 B each (slices
+        # 18/20; both fail pre-fix and on the 10 B shape).
         for tag, want in (("foldWrap", FOLDWRAP_LEN),
                           ("foldNeg", FOLDNEG_LEN)):
             with self.subTest(tag=tag):
@@ -926,19 +943,22 @@ class Slice12BytecodeMetrics(Slice12DriverMixin, unittest.TestCase):
     def test_foldshared_multiuse_stays_resident(self) -> None:
         # Pin: the multi-use const-add keeps its spill (def-site
         # ldc/ldc/ladd/store) and the root routes through the reference
-        # emitter: 21 B both pre- and post-fix.
+        # emitter: 21 B pre- and post-fix, 17 B current (slice 18 drops
+        # the terminal spill; the def-site spill stays).
         table = self._table("foldShared")
         self.assertEqual(table["op(J)J"], FOLDSHARED_LEN)
 
     def test_foldroot_stays_resident(self) -> None:
-        # Pin: a root const-add has no consumer to fold into, so it
-        # keeps the resident spill: 14 B both pre- and post-fix.
+        # Pin: a root const-add has no consumer to fold into, so the
+        # folded constant still materializes at its site: pre-fix
+        # 14 B, post-fix 14 B, current 6 B (slice 18 returns the root
+        # directly; the unused argument homing spill stays).
         table = self._table("foldRoot")
         self.assertEqual(table["op(J)J"], FOLDROOT_LEN)
 
     def test_slice8_10_pins_intact(self) -> None:
-        # Pins: no folded shape exists here, so slice-8/10 lengths are
-        # byte-identical.
+        # Pins: no folded shape exists here, so slice-8/10 lengths track
+        # the same slice-16/18/20 re-baseline (oracles byte-identical).
         for tag, want in (("plusOne", PLUSONE_LEN), ("chain", CHAIN_LEN),
                           ("dup", DUP_LEN), ("diamond", DIAMOND_LEN),
                           ("identity", IDENTITY_LEN)):
@@ -947,57 +967,61 @@ class Slice12BytecodeMetrics(Slice12DriverMixin, unittest.TestCase):
 
     def test_javap_foldplus_single_folded_ldc(self) -> None:
         # javap -c audit: the folded body is load / ldc 12 / ladd with
-        # a single terminal store (pre-fix: two ladds and no 12l, so
-        # this fails pre-fix on the ladd count).
+        # the root returned directly (no terminal store since slice 18;
+        # pre-fix: two ladds and no 12l, so this fails pre-fix on the
+        # ladd count).
         section = self._op_section("foldPlus")
         self.assertIn("long 12l", section)
         self.assertEqual(section.count("ladd"), 1)
-        self.assertEqual(section.count("lstore"), 1)
-        first_ladd = section.index("ladd")
-        first_lstore = section.index("lstore")
-        self.assertLess(first_ladd, first_lstore,
-                        "a spill store still precedes the folded ladd")
+        self.assertEqual(section.count("lstore"), 0)
 
     def test_javap_foldchain_fold_inside_chain(self) -> None:
         # The three-link materialization folds the const pair and replays
-        # the rest: exactly two ladds, one store, both folded (12) and
+        # the rest: exactly two ladds, no store, both folded (12) and
         # replayed (100) constants present (pre-fix: three ladds).
         section = self._op_section("foldChain")
         self.assertIn("long 12l", section)
         self.assertIn("long 100l", section)
         self.assertEqual(section.count("ladd"), 2)
-        self.assertEqual(section.count("lstore"), 1)
+        self.assertEqual(section.count("lstore"), 0)
 
     def test_javap_foldwrap_folds_wraparound(self) -> None:
-        # MAX + 1 folds to one MIN constant (pre-fix: two ladds).
+        # MAX + 1 folds to one MIN constant with no terminal store
+        # (pre-fix: two ladds plus a store).
         section = self._op_section("foldWrap")
         self.assertIn("long -9223372036854775808l", section)
         self.assertEqual(section.count("ladd"), 1)
-        self.assertEqual(section.count("lstore"), 1)
+        self.assertEqual(section.count("lstore"), 0)
 
     def test_javap_foldneg_folds_negative(self) -> None:
-        # -5 + -7 folds to one -12 constant (pre-fix: two ladds).
+        # -5 + -7 folds to one -12 constant with no terminal store
+        # (pre-fix: two ladds plus a store).
         section = self._op_section("foldNeg")
         self.assertIn("long -12l", section)
         self.assertEqual(section.count("ladd"), 1)
-        self.assertEqual(section.count("lstore"), 1)
+        self.assertEqual(section.count("lstore"), 0)
 
     def test_javap_foldshared_keeps_two_ladds(self) -> None:
-        # Residency pin: the shared const-add still spills at its
-        # definition and the multi-use root still replays through the
-        # reference emitter (three stores, two ladds, identical
-        # pre/post).
+        # Residency pin: the shared const-add still replays 5/7/ladd at
+        # its definition and the multi-use root still replays through
+        # the reference emitter (two stores since slice 18 drops the
+        # terminal spill -- the argument homing and the def-site spill
+        # stay -- two ladds).
         section = self._op_section("foldShared")
-        self.assertEqual(section.count("lstore"), 3)
+        self.assertIn("long 5l", section)
+        self.assertIn("long 7l", section)
+        self.assertEqual(section.count("lstore"), 2)
         self.assertEqual(section.count("ladd"), 2)
 
     def test_javap_foldroot_keeps_resident_add(self) -> None:
-        # Residency pin: the root const-add still emits the full
-        # ldc/ldc/ladd/store triple (two stores, one ladd, identical
-        # pre/post).
+        # Residency pin: the root const-add still materializes its
+        # folded 12l at its site with no consumer to fold into (one
+        # store for the unused argument homing, zero ladds since the
+        # 5 + 7 pair folds; pre-fix: two ladds and no 12l).
         section = self._op_section("foldRoot")
-        self.assertEqual(section.count("lstore"), 2)
-        self.assertEqual(section.count("ladd"), 1)
+        self.assertIn("long 12l", section)
+        self.assertEqual(section.count("lstore"), 1)
+        self.assertEqual(section.count("ladd"), 0)
 
     def test_exact_small_values_live(self) -> None:
         # The driver checks exact small-input values internally over
@@ -1138,7 +1162,7 @@ class Slice12RegressionBudget(Slice12DriverMixin, unittest.TestCase):
         add_at = body.index("case IrV0.OP_PRIM_ADD_INT -> {")
         arm = body[add_at : add_at + 900]
         self.assertIn("OP_CONST_I64", arm)
-        self.assertIn("cb.ldc(lhs.imm() + rhs.imm());", arm)
+        self.assertIn("ldcLong(cb, lhs.imm() + rhs.imm());", arm)
         self.assertIn("return;", arm)
 
     def test_retained_inline_check_stays_green(self) -> None:
