@@ -1871,6 +1871,148 @@ public final class CatchFrame extends Code {
   }
 
   /**
+   * Wave 5a: shared wide-geometry envelope check for the two cold wide
+   * {@code catch#} install paths ({@link #materializeLazyWidePap} and {@link
+   * #tryInstallLazyWide}). True exactly for the structurally admissible
+   * shapes: {@code 0..4} reference lanes, {@code 0..2} word lanes, at most 6
+   * total lanes, no lane-mask bits above the total, and a lane-mask
+   * reference count that agrees with {@code refCount}. One site, so the
+   * Pap-building and the Pap-free installs can never disagree on which
+   * shapes are admissible (the triad pins their agreement differentially).
+   */
+  private static boolean checkLazyWideEnvelope(int refCount, int wordCount, int laneMask) {
+    if (refCount < 0 || refCount > 4 || wordCount < 0 || wordCount > 2
+        || refCount + wordCount > 6) {
+      return false;
+    }
+    int total = refCount + wordCount;
+    int mask = laneMask & 0x3F;
+    if ((mask >>> total) != 0) {
+      return false;
+    }
+    int refs = 0;
+    for (int i = 0; i < total; i++) {
+      if (((mask >>> i) & 1) != 0) {
+        refs++;
+      }
+    }
+    return refs == refCount;
+  }
+
+  /**
+   * Wave 5a: Pap-free install for a wide {@code catch#} on the dispatcher
+   * slow path (checking, armed async delivery, raised poll flags, drained
+   * fuel, or a {@code STACK_OVERFLOW} tag — the gates the direct {@code
+   * Pap} transfer declines). Installs the exact post-{@code
+   * Pap.enterWithRef} fiber state — the captured words then the captured
+   * references in free order plus the exception in the lanes, {@code next}
+   * = the handler entry — without materializing the intermediate heap
+   * {@code Pap} and without the {@code STANDARD_TRAMPOLINE} hop, exactly
+   * like {@link #installLazyNarrow} does for the narrow geometry. The mask
+   * transition, poll-skip arming, fault clearing, and delivery clearing
+   * match {@link #installHandler} bit for bit (including its {@code
+   * allowUserFfi} restore-push rule); lanes above the image are nulled or
+   * zeroed deterministically, and under a missing grant or checking the
+   * tail is cleared exactly like {@code enterWithRef}'s lane-clearing
+   * parity. Zero allocation on the install leg.
+   *
+   * <p>Fail-closed: returns {@code false} (the caller keeps the exact
+   * replaced {@code Pap} + {@code STANDARD_TRAMPOLINE} install) when the
+   * handler entry is not a plain {@code FUNCTION} or the counts/lane mask
+   * fall outside the admitted envelope (see {@link #checkLazyWideEnvelope}).
+   * The popped frame stays popped either way (the cold pop prologue already
+   * ran); only the install differs.
+   */
+  private static boolean tryInstallLazyWide(
+      Fiber f, Info handlerEntry, Object c0, Object c1, Object c2, Object c3,
+      long w0, long w1, int refCount, int wordCount, int laneMask,
+      Object argument, boolean allowUserFfi) {
+    if (handlerEntry == null
+        || handlerEntry.kind != Abi.FUNCTION
+        || !checkLazyWideEnvelope(refCount, wordCount, laneMask)) {
+      return false;
+    }
+    // Exact mask transition of installHandler above.
+    int raiseMask = f.mask;
+    if ((raiseMask != Abi.UNMASKED || f.topIsMaskFrame(raiseMask)) && allowUserFfi) {
+      // Native Exception.cmm:601 only pushes a mask restore frame when
+      // entering the handler from UNMASKED (changing mask to MASKED_INTERRUPTIBLE).
+    } else {
+      f.pushW(raiseMask);
+      f.pushMaskInfo();
+    }
+    f.mask = raiseMask == Abi.UNMASKED ? Abi.MASKED_INTERRUPTIBLE : raiseMask;
+    // Exact enterWithRef image: captured words in free order, captured
+    // references in free order, then the exception. Storage already
+    // separates the lanes (words in w0/w1, references in c0..c3), so the
+    // image is the lane prefixes, matching the materialized Pap's
+    // words-first/refs-first partition order.
+    if (wordCount >= 1) {
+      f.w[0] = w0;
+    }
+    if (wordCount >= 2) {
+      f.w[1] = w1;
+    }
+    if (refCount >= 1) {
+      f.r[0] = c0;
+    }
+    if (refCount >= 2) {
+      f.r[1] = c1;
+    }
+    if (refCount >= 3) {
+      f.r[2] = c2;
+    }
+    if (refCount >= 4) {
+      f.r[3] = c3;
+    }
+    f.r[refCount] = argument;
+    // Lanes above the image are cleared deterministically (no retention):
+    // the small prefix always, the tail exactly like enterWithRef's
+    // lane-clearing parity under a missing grant or checking.
+    for (int i = refCount + 1; i <= 4; i++) {
+      f.r[i] = null;
+    }
+    for (int i = wordCount; i < 2; i++) {
+      f.w[i] = 0L;
+    }
+    if (!allowUserFfi || f.checking) {
+      Arrays.fill(f.w, 2, Abi.REGISTER_CAPACITY, 0L);
+      Arrays.fill(f.r, 5, Abi.REGISTER_CAPACITY, null);
+    }
+    f.clearStackOverflowFault();
+    f.raised = null;
+    f.deliveringAsync = false;
+    f.skipAsyncPoll = true;
+    f.refreshPollFlags();
+    f.next = handlerEntry;
+    return true;
+  }
+
+  /**
+   * Wave 5a: cold {@code Pap} + standard-trampoline install tail of {@link
+   * Compiled#unwindLazyWide} for shapes {@link #tryInstallLazyWide}
+   * declines, outlined so the admissible-shape leg stays straight-line.
+   * Materializes the handler {@code Pap} (the single cold-path allocation,
+   * counted), then the exact standard-path install. Register, mask,
+   * poll-skip, and fuel effects are exactly the previously inline sequence.
+   */
+  private static int installWidePapCold(
+      Fiber f, Compiled.LazyCatchPop pop, Object argument, boolean allowUserFfi) {
+    Object closure = Compiled.materializeLazyWidePap(pop.handlerEntry, pop.c0, pop.c1, pop.c2,
+        pop.c3, pop.w0, pop.w1, pop.refCount, pop.wordCount, pop.laneMask);
+    if (closure == null) {
+      return f.fault("wide lazy catch frame carries refCount " + pop.refCount + " wordCount "
+          + pop.wordCount);
+    }
+    // Post-G/H phase attribution: the cold path materialized a Pap
+    // (fail-closed nulls allocate nothing and fault above uncounted).
+    RtsCounters.bumpSyncPapFallback();
+    f.r[1] = closure;
+    installHandler(f, STANDARD_TRAMPOLINE, argument, allowUserFfi);
+    return Abi.CONTINUE;
+  }
+
+  /**
    * Value placed in {@code r[0]} when a {@code catch#} handler is installed.
    *
    * <p>USER delivers {@link HsException#payload()}, the thrown Haskell value.
@@ -2325,15 +2467,6 @@ public final class CatchFrame extends Code {
       // Wave 29BA: shared argument + direct-transfer tails (see
       // unwindLazyArgument, directHandlerTransfer).
       Object argument = unwindLazyArgument(f, raised, tag, allowUserFfi);
-      Object closure = materializeLazyWidePap(pop.handlerEntry, pop.c0, pop.c1, pop.c2, pop.c3,
-          pop.w0, pop.w1, pop.refCount, pop.wordCount, pop.laneMask);
-      if (closure == null) {
-        return f.fault("wide lazy catch frame carries refCount " + pop.refCount + " wordCount "
-            + pop.wordCount);
-      }
-      // Post-G/H phase attribution: the cold path materialized a Pap
-      // (fail-closed nulls allocate nothing and fault above uncounted).
-      RtsCounters.bumpSyncPapFallback();
       if (allowUserFfi
           && !f.deliveringAsync
           && !f.checking
@@ -2341,11 +2474,26 @@ public final class CatchFrame extends Code {
           && f.fuel > 1
           && (raised == null
               || (tag != HsException.STACK_OVERFLOW && !HsException.STACK_OVERFLOW.equals(tag)))) {
+        Object closure = materializeLazyWidePap(pop.handlerEntry, pop.c0, pop.c1, pop.c2, pop.c3,
+            pop.w0, pop.w1, pop.refCount, pop.wordCount, pop.laneMask);
+        if (closure == null) {
+          return f.fault("wide lazy catch frame carries refCount " + pop.refCount + " wordCount "
+              + pop.wordCount);
+        }
+        // Post-G/H phase attribution: the cold path materialized a Pap
+        // (fail-closed nulls allocate nothing and fault above uncounted).
+        RtsCounters.bumpSyncPapFallback();
         return directHandlerTransfer(f, closure, argument);
       }
-      f.r[1] = closure;
-      installHandler(f, STANDARD_TRAMPOLINE, argument, allowUserFfi);
-      return Abi.CONTINUE;
+      // Wave 5a: Pap-free typed transfer for structurally admissible handlers
+      // (zero allocation, no trampoline hop); exotic shapes keep the exact
+      // Pap + STANDARD_TRAMPOLINE install (see installWidePapCold).
+      if (tryInstallLazyWide(f, pop.handlerEntry, pop.c0, pop.c1, pop.c2, pop.c3,
+          pop.w0, pop.w1, pop.refCount, pop.wordCount, pop.laneMask, argument,
+          allowUserFfi)) {
+        return Abi.CONTINUE;
+      }
+      return installWidePapCold(f, pop, argument, allowUserFfi);
     }
 
     /**
@@ -2365,24 +2513,14 @@ public final class CatchFrame extends Code {
      */
     private static Object materializeLazyWidePap(Info handlerEntry, Object c0, Object c1,
         Object c2, Object c3, long w0, long w1, int refCount, int wordCount, int laneMask) {
-      if (refCount < 0 || refCount > 4 || wordCount < 0 || wordCount > 2
-          || refCount + wordCount > 6) {
+      // Wave 5a: the envelope verdict is shared with tryInstallLazyWide (see
+      // checkLazyWideEnvelope), so the two installs admit exactly the same
+      // shapes; only the install differs.
+      if (!checkLazyWideEnvelope(refCount, wordCount, laneMask)) {
         return null;
       }
       int total = refCount + wordCount;
       int mask = laneMask & 0x3F;
-      if ((mask >>> total) != 0) {
-        return null;
-      }
-      int refs = 0;
-      for (int i = 0; i < total; i++) {
-        if (((mask >>> i) & 1) != 0) {
-          refs++;
-        }
-      }
-      if (refs != refCount) {
-        return null;
-      }
       Object[] allRefs = new Object[] {c0, c1, c2, c3};
       long[] allWords = new long[] {w0, w1};
       if (wordCount == 0 && refCount == 0) {
