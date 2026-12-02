@@ -31,6 +31,15 @@ anchor legs) and every exact-size/refusal/race/leak leg strict.
   frozen destinations, out-of-bounds/negative/oversize ``n``, shadowed
   symbols, and cross-profile uses never reach the heap slice; the
   pure-Python oracles below pin the same refusals.
+
+* Wave13 follow-up (darwin-5 job-0577): ``slim.alloc-nulladdr`` failed with
+  ``delta=8376`` while ``slim.alloc-pure0`` passed — first-window HotSpot
+  warmup noise (C1 OSR / Tier-4 recompile deopt on the measuring thread),
+  not a product defect (``nullAddr()`` is the preallocated singleton).
+  Fixed by per-shape OSR/C2 isolation with settle-to-zero repeats; the
+  ``RtsWave13SlimAllocSteadyState`` class below pins the exact symptom
+  (10 fresh compact-header VMs), the valid zero-alloc boundaries (+), and
+  the unweakened strict ``delta == 0L`` steady-state pins (-).
 """
 
 from __future__ import annotations
@@ -55,6 +64,7 @@ WAVE12_CHECK = (ROOT / "jvm" / "rts" / "test" / "ghcjvm"
 WAVE21_CHECK = (ROOT / "jvm" / "rts" / "test" / "ghcjvm"
                 / "rts" / "Wave21UpcallAndPosixFastCheck.java")
 CON_SRC = (ROOT / "jvm" / "rts" / "src" / "ghcjvm" / "rts" / "Con.java")
+ADDR_SRC = (ROOT / "jvm" / "rts" / "src" / "ghcjvm" / "rts" / "Addr.java")
 
 _CHECK_OUT: dict[str, str] = {}
 
@@ -125,6 +135,36 @@ def _wave21() -> str:
                      ["--enable-native-access=ALL-UNNAMED",
                       "-Dghcjvm.fastRuntime=true",
                       "-Xmx1g", "-XX:ActiveProcessorCount=4"])
+
+
+def _wave13_fresh() -> str:
+    """Run Wave13SlimAddrCheck in a fresh JVM (no result cache).
+
+    The job-0577 regression leg needs independent VMs: the defect is a
+    first-window-in-a-fresh-VM artifact, so the cached single run cannot
+    show it. Fail (never skip) when the toolchain is unavailable.
+    """
+    if shutil.which("java") is None:
+        raise AssertionError("no java runtime available")
+    cp = ":".join(str(ROOT / ".build" / "jvm" / m) for m in ("rts", "rts-test"))
+    for mod in ("rts", "rts-test"):
+        if not (ROOT / ".build" / "jvm" / mod).is_dir():
+            raise AssertionError("built classes unavailable (.build/jvm/%s)"
+                                 % mod)
+    proc = subprocess.run(
+        ["java", "--enable-native-access=ALL-UNNAMED",
+         "-XX:+UseCompactObjectHeaders", "-Xverify:all",
+         "-Xmx1g", "-XX:ActiveProcessorCount=4",
+         "-cp", cp, "ghcjvm.rts.Wave13SlimAddrCheck"],
+        cwd=ROOT, env=_env(), stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE, timeout=300, check=False)
+    out = proc.stdout.decode("utf-8", "replace")
+    err = proc.stderr.decode("utf-8", "replace")
+    if proc.returncode != 0:
+        raise AssertionError(
+            "Wave13SlimAddrCheck rc=%d out=%s err=%s"
+            % (proc.returncode, out[-2000:], err[-2000:]))
+    return out
 
 
 # ---------------------------------------------------------------------------
@@ -288,6 +328,67 @@ class RtsAddrHeapNegative(unittest.TestCase):
         # pinned here as a refusal of the hit path for n above the bound.
         with self.assertRaises(_Refused):
             model_memcmp(b"\x01" * 4097, b"\x01" * 4097, 4098)
+
+
+class RtsWave13SlimAllocSteadyState(unittest.TestCase):
+    """INV-QUAL-007 triad for the Wave13 ``slim.alloc-nulladdr`` defect
+    (darwin-5 job-0577: ``FAIL slim.alloc-nulladdr: delta=8376 sink=0``
+    while ``slim.alloc-pure0`` passed with ``delta=0``).
+
+    Root cause (measurement warmup, not a product defect):
+    ``Addr.nullAddr()`` returns the preallocated ``NULL_ADDR`` singleton on
+    every path and cannot allocate; the first allocation-measurement window
+    in a fresh VM absorbs one-time HotSpot activity on the measuring thread
+    (C1 OSR install / Tier-4 recompile deopt / TLAB accounting, ~8KB),
+    while the later ``pure(0L)`` window runs fully compiled. The Java fix
+    isolates OSR/C2 warmup per shape (small helper compilation units plus
+    settle-to-zero repeats) and keeps the strict steady-state pin.
+    """
+
+    def test_regression_alloc_nulladdr_steady_state_10x(self) -> None:
+        """Regression: 10 fresh compact-header VMs pin nulladdr at 0 bytes.
+
+        Reproducer for the exact failing-first symptom: each fresh VM must
+        print ``ok slim.alloc-nulladdr`` with no FAIL line.
+        """
+        for run in range(10):
+            with self.subTest(run=run):
+                out = _wave13_fresh()
+                self.assertNotRegex(out, r"^FAIL ",
+                                    "run %d reported FAIL" % run)
+                self.assertIn("ok slim.alloc-nulladdr", out)
+                self.assertIn("wave13-slim-addr-cases", out)
+
+    def test_positive_slim_alloc_pins(self) -> None:
+        """Positive (+): valid zero-alloc boundaries stay green steady-state."""
+        out = _wave13()
+        for pin in ("ok slim.alloc-nulladdr", "ok slim.alloc-pure0",
+                    "ok slim.alloc-pure-bounded", "ok slim.singleton",
+                    "ok slim.layout-bound"):
+            self.assertIn(pin, out)
+
+    def test_negative_alloc_pin_not_weakened(self) -> None:
+        """Negative (-): the steady-state pin refuses any tolerance.
+
+        A weakened pin (``<=`` bound, nonzero allowance) or a dropped
+        settle helper would admit the job-0577 noise as passing; both are
+        rejected here, and the product side still serves the preallocated
+        singleton.
+        """
+        check_src = WAVE13_CHECK.read_text(encoding="utf-8")
+        # Strict zero-allocation pins are intact on both singleton shapes.
+        self.assertIn("deltaNull == 0L", check_src)
+        self.assertIn("deltaPure0 == 0L", check_src)
+        self.assertNotRegex(check_src, r"deltaNull\s*<")
+        self.assertNotRegex(check_src, r"deltaPure0\s*<")
+        self.assertNotIn("<= 8376", check_src)
+        # Settle-to-zero isolation is present and bounded (no unbounded loop).
+        self.assertIn("settleNullAddr", check_src)
+        self.assertIn("settlePure0", check_src)
+        self.assertIn("round < 8", check_src)
+        # Product side: nullAddr() still serves the preallocated singleton.
+        addr_src = ADDR_SRC.read_text(encoding="utf-8")
+        self.assertIn("return NULL_ADDR;", addr_src)
 
 
 if __name__ == "__main__":

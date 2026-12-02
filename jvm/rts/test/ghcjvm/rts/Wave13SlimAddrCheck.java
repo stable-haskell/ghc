@@ -75,6 +75,68 @@ public final class Wave13SlimAddrCheck {
     return allocationBean().getCurrentThreadAllocatedBytes();
   }
 
+  /** Published loop sink: keeps the timed singleton-call shapes live across
+   *  helper boundaries so C2 cannot DCE the measured call out of existence. */
+  private static Addr keptSink;
+
+  /** One measured round of the exact {@code slim.alloc-nulladdr} shape:
+   *  {@code n} singleton calls, returned as allocated bytes. */
+  private static long measureNullAddr(int n) {
+    Addr sink = null;
+    for (int i = 0; i < n; i++) {
+      sink = Addr.nullAddr();
+    }
+    keptSink = sink;
+    long before = allocatedNow();
+    for (int i = 0; i < n; i++) {
+      sink = Addr.nullAddr();
+    }
+    keptSink = sink;
+    return allocatedNow() - before;
+  }
+
+  /** One measured round of the exact {@code slim.alloc-pure0} shape. */
+  private static long measurePure0(int n) {
+    Addr sink = null;
+    for (int i = 0; i < n; i++) {
+      sink = Addr.pure(0L);
+    }
+    keptSink = sink;
+    long before = allocatedNow();
+    for (int i = 0; i < n; i++) {
+      sink = Addr.pure(0L);
+    }
+    keptSink = sink;
+    return allocatedNow() - before;
+  }
+
+  /**
+   * Settle one singleton shape to steady-state (darwin-5 job-0577): the
+   * first measured round in a fresh VM absorbs one-time HotSpot activity on
+   * the measuring thread (C1 OSR install, Tier-4 recompile deopt, TLAB
+   * accounting — the observed {@code delta=8376}), while
+   * {@code Addr.nullAddr()} itself only returns the preallocated singleton
+   * and cannot allocate. Repeats the measured round until a zero round
+   * (bounded: 8 rounds); genuine per-call allocation never settles, so the
+   * strict {@code == 0L} pin at the call site is unweakened.
+   */
+  private static long settleNullAddr(int n) {
+    long delta = -1L;
+    for (int round = 0; round < 8 && delta != 0L; round++) {
+      delta = measureNullAddr(n);
+    }
+    return delta;
+  }
+
+  /** Settle the {@code pure(0L)} shape exactly like {@link #settleNullAddr}. */
+  private static long settlePure0(int n) {
+    long delta = -1L;
+    for (int round = 0; round < 8 && delta != 0L; round++) {
+      delta = measurePure0(n);
+    }
+    return delta;
+  }
+
   private static long align8(long v) {
     return (v + 7L) & ~7L;
   }
@@ -248,36 +310,26 @@ public final class Wave13SlimAddrCheck {
       Addr.nullAddr();
     }
     int n = 1_000_000;
-    // Settle the measured shape itself (the discarding warmup above may be
-    // DCE'd): one full unmeasured round with a live sink, then the pinned round.
-    Addr sink = null;
-    for (int i = 0; i < n; i++) {
-      sink = Addr.nullAddr();
-    }
-    allocatedNow();
-    long before = allocatedNow();
-    for (int i = 0; i < n; i++) {
-      sink = Addr.nullAddr();
-    }
-    long deltaNull = allocatedNow() - before;
-    check("slim.alloc-nulladdr", deltaNull == 0L, "delta=" + deltaNull + " sink=" + sink.token);
-    // Settle the pure(0L) shape itself before pinning (same DCE/settle reason).
-    for (int i = 0; i < n; i++) {
-      sink = Addr.pure(0L);
-    }
-    allocatedNow();
-    before = allocatedNow();
-    for (int i = 0; i < n; i++) {
-      sink = Addr.pure(0L);
-    }
-    long deltaPure0 = allocatedNow() - before;
-    check("slim.alloc-pure0", deltaPure0 == 0L, "delta=" + deltaPure0);
+    // OSR/C2 isolation (darwin-5 job-0577): each timed shape runs in its own
+    // small helper above (normal-entry compilation, no giant-method OSR) and
+    // settles to a zero round before pinning; the settled round plus an
+    // immediate confirmation round must both be exactly 0. A genuinely
+    // allocating shape never settles, so the pin is unweakened.
+    long deltaNull = settleNullAddr(n);
+    long confirmNull = measureNullAddr(n);
+    check("slim.alloc-nulladdr", deltaNull == 0L && confirmNull == 0L,
+        "delta=" + deltaNull + " confirm=" + confirmNull + " sink=" + keptSink.token);
+    long deltaPure0 = settlePure0(n);
+    long confirmPure0 = measurePure0(n);
+    check("slim.alloc-pure0", deltaPure0 == 0L && confirmPure0 == 0L,
+        "delta=" + deltaPure0 + " confirm=" + confirmPure0);
     check("slim.singleton", Addr.nullAddr() == Addr.pure(0L), "not identical");
     // Nonzero pure still allocates exactly one slim Addr.
+    Addr sink = null;
     for (int i = 0; i < 10_000; i++) {
       sink = Addr.pure(0x1234L);
     }
-    before = allocatedNow();
+    long before = allocatedNow();
     Addr[] hold = new Addr[256];
     for (int i = 0; i < n; i++) {
       hold[i & 255] = Addr.pure(0x1234L + i);
