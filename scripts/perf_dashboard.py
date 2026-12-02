@@ -7211,7 +7211,8 @@ def render_nofib_unified_markdown(snapshots: list[dict]) -> str:
         "",
         "_Unified color-coded NoFib distribution: one sub-lane per wave in "
         "each category row (see HTML chart). Full snapshot ids stay in the "
-        "Snapshots table._",
+        "Snapshots table. Denominator: 118 upstream GHC NoFib programs "
+        "(15 imaginary + 35 real + 8 shootout + 60 spectral)._",
         "",
         "| Wave | Passed/Total | Overall geomean | p10 | p50 | p90 | "
         "imaginary | spectral | shootout | real | "
@@ -7289,7 +7290,8 @@ def render_nofib_unified_html(snapshots: list[dict]) -> str:
         "per-benchmark ratios, dark vertical bars are per-wave category "
         "geomeans. Failed/oracle-mismatched benchmarks excluded. "
         "Compute (inner, excl. startup) and AOT training / startup are "
-        "separate columns: AOT training is never in perf timings.</p>"
+        "separate columns: AOT training is never in perf timings. "
+        f"Denominator: {xml_escape(NOFIB_DENOMINATOR_NOTE)}.</p>"
         f"{nofib_legend_html(snapshot_short_labels(bearing))}"
         f"{svg_nofib_merged(snapshots)}"
         "<table><tr><th>Wave</th><th>Passed/Total</th>"
@@ -7304,6 +7306,34 @@ def render_nofib_unified_html(snapshots: list[dict]) -> str:
 # --------------------------------------------------------------------------
 # NoFib speed stratification (fast / norm / slow)
 # --------------------------------------------------------------------------
+
+# Note [Lane 111 NoFib denominator]
+# ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+# NoFib ``Passed/Total`` denominators count the 118 upstream GHC NoFib
+# programs (15 imaginary + 35 real + 8 shootout + 60 spectral). A snapshot
+# reporting ``114/118`` passed all but four of those programs
+# byte-identical; the four missing never enter any geomean (INV-TEST-002,
+# INV-TEST-003). Every rendered NoFib section names this denominator so
+# readers never have to guess where ``118`` comes from.
+# --------------------------------------------------------------------------
+
+#: Upstream GHC NoFib program count by category (sums to 118).
+NOFIB_UPSTREAM_BREAKDOWN: tuple[tuple[str, int], ...] = (
+    ("imaginary", 15),
+    ("real", 35),
+    ("shootout", 8),
+    ("spectral", 60),
+)
+
+#: Total upstream GHC NoFib programs (15 + 35 + 8 + 60).
+NOFIB_UPSTREAM_TOTAL: int = sum(
+    count for _, count in NOFIB_UPSTREAM_BREAKDOWN)
+
+#: One-line denominator explainer embedded in every NoFib section.
+NOFIB_DENOMINATOR_NOTE: str = (
+    "118 upstream GHC NoFib programs "
+    "(15 imaginary + 35 real + 8 shootout + 60 spectral)"
+)
 
 _STRAT_TEMURIN_SPEEDS: tuple[tuple[str, str], ...] = (
     ("fast", "nofib_summary"),
@@ -7473,7 +7503,9 @@ def render_nofib_speed_kpi_markdown(snapshots: list[dict]) -> str:
         "`last: <val> (<wave>)` falls back to the latest non-null "
         "historical value when the newest snapshot has not ingested that "
         "speed yet (e.g. `slow` still awaiting its campaign). "
-        "`fast` is the canonical longitudinal slot._",
+        "`fast` is the canonical longitudinal slot. "
+        "Denominator: 118 upstream GHC NoFib programs "
+        "(15 imaginary + 35 real + 8 shootout + 60 spectral)._",
         "",
         "| Runtime | Speed | Geomean | Source |",
         "| --- | --- | --- | --- |",
@@ -7542,7 +7574,8 @@ def render_nofib_speed_kpi_html(snapshots: list[dict]) -> str:
         "<h2>1b · NoFib speed geomeans (fast / norm / slow)</h2>"
         "<p>NoFib geomean per input-size speed on the latest snapshot; "
         "<code>last:</code> falls back to the latest non-null historical "
-        "value when the newest snapshot has not ingested that speed yet.</p>"
+        "value when the newest snapshot has not ingested that speed yet. "
+        f"Denominator: {xml_escape(NOFIB_DENOMINATOR_NOTE)}.</p>"
         f"<p>{''.join(pills)}</p>"
         "<table><tr><th>Runtime</th><th>Speed</th><th>Geomean</th>"
         "<th style='text-align:left'>Source</th></tr>"
@@ -7787,10 +7820,153 @@ def _stratified_scaling_rows(
     return rows
 
 
-def _strat_speed_cell_md(cell: dict | None) -> str:
-    """``nat / jvm (ratio)`` cell text (``—`` when absent)."""
+# Note [Lane 111 missing multi-speed cells]
+# ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+# Historical ledger summaries store only byte-identical *passing*
+# benchmarks per speed (``summary["benchmarks"]``), so a benchmark absent
+# at one speed usually carries no recorded cause. :func:`_strat_missing_reason`
+# is honest about that: it surfaces a specific ``blocked`` /
+# ``compile-failed`` / ``jvm-run-failed`` / ``timeout`` badge only when the
+# speed summary actually records per-benchmark failure metadata (raw
+# ``results`` lists or ``failures``/``statuses`` maps from newer
+# ``run_nofib.py`` payloads); otherwise it renders ``unpaired
+# (blocked/timeout)`` (speed ingested but benchmark absent) or
+# ``not paired`` (speed never ingested, so no pair could form) — never a
+# fabricated specific error (INV-TEST-002).
+# --------------------------------------------------------------------------
+
+#: Summary keys that may carry per-benchmark failure metadata.
+_STRAT_FAILURE_METADATA_KEYS: tuple[str, ...] = (
+    "results",
+    "failures",
+    "failed",
+    "failed_benchmarks",
+    "benchmark_statuses",
+    "statuses",
+    "blocked",
+    "blocked_benchmarks",
+    "timeouts",
+    "compile_failures",
+)
+
+
+def _strat_lookup_bench_status(
+    summary: dict, benchmark: str,
+) -> str | None:
+    """Recorded failure status for ``benchmark``, else None (pure).
+
+    Tolerant of newer ``run_nofib.py`` payload shapes: raw ``results``
+    lists (``{"benchmark": ..., "status": ...}``) and ``{name: status}``
+    maps under any of :data:`_STRAT_FAILURE_METADATA_KEYS`, plus bare
+    name lists (treated as recorded-but-unspecified failures).
+    """
+    if not isinstance(summary, dict):
+        return None
+    for key in _STRAT_FAILURE_METADATA_KEYS:
+        meta = summary.get(key)
+        if isinstance(meta, dict) and benchmark in meta:
+            status = meta[benchmark]
+            if isinstance(status, dict):
+                for sub in ("status", "blocker", "note", "reason"):
+                    if isinstance(status.get(sub), str):
+                        return str(status[sub])
+                return "blocked"
+            if isinstance(status, str) and status.strip():
+                return status.strip()
+            return "blocked"
+        if isinstance(meta, (list, tuple)):
+            for entry in meta:
+                if isinstance(entry, dict) and entry.get("benchmark") == benchmark:
+                    for sub in ("status", "blocker", "note", "reason"):
+                        if isinstance(entry.get(sub), str):
+                            return str(entry[sub])
+                    return "blocked"
+                if isinstance(entry, str) and entry == benchmark:
+                    return "blocked"
+    return None
+
+
+def _strat_missing_reason(
+    benchmark: str, speed: str,
+    summaries_by_speed: dict[str, dict] | None,
+) -> tuple[str, str]:
+    """``(badge label, hover tooltip)`` for a benchmark absent at a speed.
+
+    ``not paired`` when the speed was never ingested (no pair could be
+    formed); a specific ``blocked`` / ``compile-failed`` /
+    ``jvm-run-failed`` / ``timeout`` label only when snapshot metadata
+    records that cause; otherwise the honest generic
+    ``unpaired (blocked/timeout)`` (INV-TEST-002: never fabricated).
+    """
+    summary = (
+        summaries_by_speed.get(speed)
+        if isinstance(summaries_by_speed, dict) else None
+    )
+    if not isinstance(summary, dict):
+        return (
+            "not paired",
+            f"{benchmark} at {speed}: speed not ingested in this "
+            "snapshot, so no multi-speed pair could be formed",
+        )
+    recorded = _strat_lookup_bench_status(summary, benchmark)
+    if recorded is None:
+        return (
+            "unpaired (blocked/timeout)",
+            f"{benchmark} at {speed}: absent from this speed's passing "
+            "set with no recorded cause (historical snapshots store "
+            "only passing benchmarks; never fabricated, INV-TEST-002)",
+        )
+    lowered = recorded.lower()
+    if "timeout" in lowered or "timed out" in lowered or "deadline" in lowered:
+        label = "timeout"
+    elif "compile" in lowered and (
+        "fail" in lowered or "error" in lowered
+    ):
+        label = "compile-failed"
+    elif "jvm-run-failed" in lowered or "jvm_run" in lowered:
+        label = "jvm-run-failed"
+    elif "missing-prerequisite" in lowered or "not-run" in lowered or (
+        "not run" in lowered
+    ):
+        label = "not paired"
+    else:
+        label = "blocked"
+    return (
+        label,
+        f"{benchmark} at {speed}: {recorded}",
+    )
+
+
+#: One-line legend explaining multi-speed missing cells (HTML + Markdown).
+_STRAT_MISSING_CELLS_LEGEND_MD: str = (
+    "Missing cells: `not paired` = speed never ingested here, so no pair "
+    "could be formed; `blocked` / `compile-failed` / `jvm-run-failed` / "
+    "`timeout` = recorded failure cause; `unpaired (blocked/timeout)` = "
+    "absent from this speed's passing set with no recorded cause "
+    "(historical snapshots store only passing benchmarks; never "
+    "fabricated, INV-TEST-002)."
+)
+
+
+def _strat_missing_badge_html(label: str, tooltip: str) -> str:
+    """Missing-cell badge (amber for failures, grey for never-ingested)."""
+    if label == "not paired":
+        style = ("background:#f3f4f6;color:#374151;border:1px solid #d1d5db;")
+    else:
+        style = ("background:#fef3c7;color:#92400e;border:1px solid #f59e0b;")
+    return (
+        f"<span style='display:inline-block;padding:1px 8px;"
+        f"border-radius:9999px;font-weight:600;{style}' "
+        f"title='{xml_escape(tooltip)}'>{xml_escape(label)}</span>"
+    )
+
+
+def _strat_speed_cell_md(
+    cell: dict | None, missing_text: str = "—",
+) -> str:
+    """``nat / jvm (ratio)`` cell text (``missing_text`` when absent)."""
     if not isinstance(cell, dict):
-        return "—"
+        return missing_text
     ratio = cell.get("ratio")
     ratio_txt = fmt_ratio(ratio) if isinstance(
         ratio, (int, float)) else "—"
@@ -7801,7 +7977,7 @@ def _strat_speed_cell_md(cell: dict | None) -> str:
         and isinstance(jvm, (int, float)) and math.isfinite(jvm)
     ):
         return f"`{native:.0f}ms` / `{jvm:.0f}ms` (`{ratio_txt}`)"
-    return f"`{ratio_txt}`" if ratio_txt != "n/a" else "—"
+    return f"`{ratio_txt}`" if ratio_txt != "n/a" else missing_text
 
 
 def _strat_summary_row_md(
@@ -7864,7 +8040,8 @@ def render_nofib_stratified_markdown(snapshots: list[dict]) -> str:
         "`slow` grow input sizes to cancel cold-start effects (marginal "
         "`ΔJVM/ΔNat`) and expose superlinear RTS/GC scaling. Speeds missing "
         "on the latest snapshot show the latest earlier value (`last:`) or "
-        "an explicit never-run note._",
+        "an explicit never-run note. Denominator: 118 upstream GHC NoFib "
+        "programs (15 imaginary + 35 real + 8 shootout + 60 spectral)._",
         "",
         "### Speed-stratified summary "
         f"(latest snapshot: `{latest.get('id')}`)",
@@ -8011,6 +8188,8 @@ def render_nofib_stratified_markdown(snapshots: list[dict]) -> str:
             "<summary><strong>All paired multi-speed NoFib benchmarks "
             f"({len(rows)})</strong></summary>",
             "",
+            _STRAT_MISSING_CELLS_LEGEND_MD,
+            "",
             "| Benchmark | fast (nat/jvm/ratio) | norm (nat/jvm/ratio) | "
             "slow (nat/jvm/ratio) | Nat Scale | JVM Scale | Amp | "
             "Marginal ΔJVM/ΔNat |",
@@ -8023,9 +8202,9 @@ def render_nofib_stratified_markdown(snapshots: list[dict]) -> str:
             marginal = row["marginal_ratio"]
             lines.append(
                 f"| `{row['benchmark']}` | "
-                f"{_strat_speed_cell_md(row['fast'])} | "
-                f"{_strat_speed_cell_md(row['norm'])} | "
-                f"{_strat_speed_cell_md(row['slow'])} | "
+                f"{_strat_speed_cell_md(row['fast'], _strat_missing_reason(row['benchmark'], 'fast', temurin)[0])} | "
+                f"{_strat_speed_cell_md(row['norm'], _strat_missing_reason(row['benchmark'], 'norm', temurin)[0])} | "
+                f"{_strat_speed_cell_md(row['slow'], _strat_missing_reason(row['benchmark'], 'slow', temurin)[0])} | "
                 f"{f'`{nat_scale:.2f}x`' if nat_scale is not None else '—'} | "
                 f"{f'`{jvm_scale:.2f}x`' if jvm_scale is not None else '—'} | "
                 f"{f'`{amp:.2f}x`' if amp is not None else '—'} | "
@@ -8155,6 +8334,219 @@ def svg_nofib_stratified(
         + " · log10 axis; GraalVM translucent · "
         + xml_escape(_COVERAGE_LEGEND_NOTE)
         + "</p>"
+    )
+    return "".join(parts) + legend
+
+
+#: Concentric spider rings (x native); the ``1x`` parity ring renders
+#: highlighted, the rest as light grid rings.
+_SPIDER_RINGS: tuple[float, ...] = (1.0, 2.0, 5.0, 10.0, 30.0)
+
+#: Spider spokes: overall geomean plus the four NoFib categories.
+_SPIDER_SPOKES: tuple[str, ...] = (
+    "overall", "imaginary", "real", "shootout", "spectral",
+)
+
+
+def _spider_series(
+    temurin: dict[str, dict], graal: dict[str, dict],
+) -> list[tuple[str, str, bool, dict[str, float]]]:
+    """``(label, color, dashed, {spoke: ratio})`` spider series.
+
+    Only positive finite ratios are kept (INV-TEST-002: missing or
+    non-positive cells never fabricate ``1.0x`` and never crash the
+    log10 mapping). Series are ordered Temurin ``fast``/``norm``/``slow``
+    first, then GraalVM in the same speed order.
+    """
+    series: list[tuple[str, str, bool, dict[str, float]]] = []
+    for speed in ("fast", "norm", "slow"):
+        for summaries, runtime, dashed in (
+            (temurin, "Temurin", False),
+            (graal, "GraalVM", True),
+        ):
+            summary = summaries.get(speed)
+            if not isinstance(summary, dict):
+                continue
+            values: dict[str, float] = {}
+            overall = summary.get("geomean_ratio")
+            if (
+                isinstance(overall, (int, float))
+                and not isinstance(overall, bool)
+                and math.isfinite(overall)
+                and overall > 0
+            ):
+                values["overall"] = float(overall)
+            cats = summary.get("category_geomeans")
+            if isinstance(cats, dict):
+                for spoke in _SPIDER_SPOKES[1:]:
+                    value = cats.get(spoke)
+                    if (
+                        isinstance(value, (int, float))
+                        and not isinstance(value, bool)
+                        and math.isfinite(value)
+                        and value > 0
+                    ):
+                        values[spoke] = float(value)
+            if values:
+                series.append((
+                    f"{runtime} {speed}",
+                    _STRAT_SPEED_COLORS[speed],
+                    dashed,
+                    values,
+                ))
+    return series
+
+
+def svg_nofib_speed_spider(
+    temurin: dict[str, dict], graal: dict[str, dict],
+    width: int = 560, height: int = 470,
+) -> str:
+    """Log-scale Spider/Radar diagram of speed-stratified NoFib geomeans.
+
+    Five radial spokes (``overall`` + the four NoFib categories) share a
+    log10 radius; concentric rings mark ``1x`` (highlighted native
+    parity), ``2x``, ``5x``, ``10x`` and ``30x``. Each present
+    ``(runtime, speed)`` pair renders an overlaid polygon (Temurin solid,
+    GraalVM dashed) with hover ``<title>`` tooltips carrying exact
+    ratios. Series with fewer than three valid spokes render vertex dots
+    only; missing/``None``/``NaN``/non-positive ratios are skipped, so
+    the output never contains a ``NaN`` coordinate.
+    """
+    series = _spider_series(temurin, graal)
+    if not series:
+        return ""
+    logs = [
+        math.log10(ratio)
+        for _, _, _, values in series
+        for ratio in values.values()
+    ]
+    lo = math.floor(min(logs + [0.0]))
+    if lo >= 0:
+        lo = -1
+    hi = max(max(logs), math.log10(_SPIDER_RINGS[-1]))
+    if hi <= lo:
+        hi = lo + 1
+    hi = hi + 0.08 * (hi - lo)
+    span = hi - lo
+
+    cx = width / 2.0
+    cy = height / 2.0 + 8.0
+    radius = min(width, height) / 2.0 - 62.0
+
+    def point(ratio: float, spoke_idx: int) -> tuple[float, float] | None:
+        frac = (math.log10(ratio) - lo) / span
+        angle = -math.pi / 2.0 + spoke_idx * 2.0 * math.pi / len(
+            _SPIDER_SPOKES)
+        r = max(0.0, min(1.0, frac)) * radius
+        x = cx + r * math.cos(angle)
+        y = cy + r * math.sin(angle)
+        if not (
+            math.isfinite(x) and math.isfinite(y) and math.isfinite(r)
+        ):
+            return None
+        return (x, y)
+
+    parts = [
+        f'<svg viewBox="0 0 {width} {height}" role="img" '
+        'aria-label="NoFib speed stratification spider, log10 radial">'
+    ]
+    for ring in _SPIDER_RINGS:
+        ring_log = math.log10(ring)
+        if not (lo - 1e-9 <= ring_log <= hi + 1e-9):
+            continue
+        r = max(0.0, min(1.0, (ring_log - lo) / span)) * radius
+        if not math.isfinite(r) or r < 0.5:
+            continue
+        if ring == 1.0:
+            parts.append(
+                f'<circle cx="{cx:.1f}" cy="{cy:.1f}" r="{r:.1f}" '
+                'fill="none" stroke="#0f766e" stroke-width="2" '
+                'stroke-dasharray="7 4">'
+                f"<title>1x native parity</title></circle>"
+                f'<text x="{cx + 4:.1f}" y="{cy - r - 4:.1f}" '
+                'font-size="11" font-weight="700" fill="#0f766e">'
+                "1x</text>"
+            )
+        else:
+            label = f"{ring:g}x"
+            parts.append(
+                f'<circle cx="{cx:.1f}" cy="{cy:.1f}" r="{r:.1f}" '
+                'fill="none" stroke="#d1d5db" stroke-width="1">'
+                f"<title>{label} vs native</title></circle>"
+                f'<text x="{cx + 4:.1f}" y="{cy - r - 4:.1f}" '
+                'font-size="10" fill="#6b7280">'
+                f"{label}</text>"
+            )
+    for idx, spoke in enumerate(_SPIDER_SPOKES):
+        angle = -math.pi / 2.0 + idx * 2.0 * math.pi / len(_SPIDER_SPOKES)
+        ex = cx + radius * math.cos(angle)
+        ey = cy + radius * math.sin(angle)
+        lx = cx + (radius + 16.0) * math.cos(angle)
+        ly = cy + (radius + 16.0) * math.sin(angle)
+        if not all(
+            math.isfinite(v) for v in (ex, ey, lx, ly)
+        ):
+            continue
+        anchor = (
+            "middle"
+            if abs(math.cos(angle)) < 0.35
+            else ("start" if math.cos(angle) > 0 else "end")
+        )
+        parts.append(
+            f'<line x1="{cx:.1f}" y1="{cy:.1f}" x2="{ex:.1f}" y2="{ey:.1f}" '
+            'stroke="#9ca3af" stroke-width="1"/>'
+            f'<text x="{lx:.1f}" y="{ly + 4:.1f}" text-anchor="{anchor}" '
+            f'font-size="12" fill="#1f2937">{xml_escape(spoke)}</text>'
+        )
+    for label, color, dashed, values in series:
+        pts: list[str] = []
+        dots: list[str] = []
+        for idx, spoke in enumerate(_SPIDER_SPOKES):
+            ratio = values.get(spoke)
+            if ratio is None:
+                continue
+            xy = point(ratio, idx)
+            if xy is None:
+                continue
+            pts.append(f"{xy[0]:.1f},{xy[1]:.1f}")
+            dots.append(
+                f'<circle cx="{xy[0]:.1f}" cy="{xy[1]:.1f}" r="3.5" '
+                f'fill="{color}">'
+                f"<title>{xml_escape(label)} {xml_escape(spoke)}: "
+                f"{fmt_ratio(ratio)}</title></circle>"
+            )
+        if len(pts) >= 3:
+            dash = ' stroke-dasharray="7 4"' if dashed else ""
+            fill_opacity = "0.05" if dashed else "0.09"
+            tip = " · ".join(
+                f"{spoke} {fmt_ratio(values[spoke])}"
+                for spoke in _SPIDER_SPOKES
+                if spoke in values
+            )
+            parts.append(
+                f'<polygon points="{" ".join(pts)}" fill="{color}" '
+                f'fill-opacity="{fill_opacity}" stroke="{color}" '
+                f'stroke-width="2"{dash}>'
+                f"<title>{xml_escape(label)}: {xml_escape(tip)}</title>"
+                "</polygon>"
+            )
+        parts.extend(dots)
+    parts.append("</svg>")
+    legend = (
+        '<p class="legend">'
+        + "".join(
+            f'<span class="swatch" style="'
+            + (
+                f"border:2px dashed {color};background:#fff"
+                if dashed
+                else f"background:{color}"
+            )
+            + f'"></span>{xml_escape(label)}'
+            for label, color, dashed, _ in series
+        )
+        + " · log10 radial spokes (overall + 4 NoFib categories); "
+        "rings 1x (parity, highlighted), 2x, 5x, 10x, 30x; "
+        "Temurin solid, GraalVM dashed · hover any vertex for exact ratios</p>"
     )
     return "".join(parts) + legend
 
@@ -8304,16 +8696,28 @@ def _strat_summary_rows_html(
     return "".join(rows)
 
 
-def _strat_scaling_row_html(row: dict) -> str:
-    """One scaling-table HTML row with color-coded badges."""
+def _strat_scaling_row_html(
+    row: dict, summaries_by_speed: dict[str, dict] | None = None,
+) -> str:
+    """One scaling-table HTML row with color-coded badges.
+
+    A benchmark absent at a speed renders an honest missing-cell badge
+    (:func:`_strat_missing_reason` with a hover ``title``) instead of an
+    opaque ``—`` dash.
+    """
     amp = row["amplification"]
     marginal = row["marginal_ratio"]
     nat_scale = row["native_scale"]
     jvm_scale = row["jvm_scale"]
 
-    def ratio_cell(cell: dict | None) -> str:
+    def ratio_cell(speed: str, cell: dict | None) -> str:
         if not isinstance(cell, dict):
-            return "<td class='num'>—</td>"
+            label, tooltip = _strat_missing_reason(
+                str(row["benchmark"]), speed, summaries_by_speed)
+            return (
+                "<td class='num'>"
+                f"{_strat_missing_badge_html(label, tooltip)}</td>"
+            )
         ratio = cell.get("ratio")
         txt = fmt_ratio(ratio) if isinstance(
             ratio, (int, float)) else "—"
@@ -8359,9 +8763,9 @@ def _strat_scaling_row_html(row: dict) -> str:
         jvm_scale, (int, float)) else "—"
     return (
         f"<tr><td>{xml_escape(row['benchmark'])}</td>"
-        f"{ratio_cell(row['fast'])}"
-        f"{ratio_cell(row['norm'])}"
-        f"{ratio_cell(row['slow'])}"
+        f"{ratio_cell('fast', row['fast'])}"
+        f"{ratio_cell('norm', row['norm'])}"
+        f"{ratio_cell('slow', row['slow'])}"
         f"<td class='num'>{nat_txt}</td>"
         f"<td class='num'>{jvm_txt}</td>"
         f"{amp_html}"
@@ -8384,9 +8788,11 @@ def render_nofib_stratified_html(snapshots: list[dict]) -> str:
         "cold-start effects (marginal <code>ΔJVM/ΔNat</code>) and expose "
         "superlinear RTS/GC scaling. Rows missing on the latest snapshot "
         "show the latest earlier value (<code>last:</code>) or an explicit "
-        "never-run note.</p>",
+        "never-run note. "
+        f"Denominator: {xml_escape(NOFIB_DENOMINATOR_NOTE)}.</p>",
         _strat_pills_html(snapshots, temurin, graal),
         svg_nofib_stratified(temurin, graal),
+        svg_nofib_speed_spider(temurin, graal),
         "<table><tr><th>Speed</th><th>Runtime</th><th>Passed/Total</th>"
         "<th>Geomean</th><th>log10</th><th>p10 / p50 / p90</th>"
         "<th>imaginary</th><th>real</th><th>shootout</th>"
@@ -8414,12 +8820,15 @@ def render_nofib_stratified_html(snapshots: list[dict]) -> str:
 
         def scaling_table(title: str, table_rows: list[dict],
                           open: bool = False) -> str:
-            body = "".join(_strat_scaling_row_html(r) for r in table_rows)
+            body = "".join(
+                _strat_scaling_row_html(r, temurin) for r in table_rows
+            )
             tag = '<details class="fold-section" open>' if open else \
                 '<details class="fold-section">'
             return (
                 f"{tag}<summary>{xml_escape(title)} "
                 f"({len(table_rows)})</summary>"
+                f"<p class='legend'>{xml_escape(_STRAT_MISSING_CELLS_LEGEND_MD)}</p>"
                 "<table><tr><th>Benchmark</th><th>R_fast</th><th>R_norm</th>"
                 "<th>R_slow</th><th>Nat Scale</th><th>JVM Scale</th>"
                 "<th>Amp</th><th>Marginal ΔJVM/ΔNat</th></tr>"
@@ -11372,6 +11781,7 @@ def render_html(history: dict) -> str:
         f"{_nofib_trend_legend_swatches_html(snapshots)} · y-axis: 0x floor, "
         "1x parity (dashed), "
         f"log10 scale above 1x · {xml_escape(_COVERAGE_LEGEND_NOTE)} · "
+        f"NoFib denominator: {xml_escape(NOFIB_DENOMINATOR_NOTE)} · "
         "cold series share their backend color (see labels); thin dashed "
         "lines are log-linear trendlines, not coverage</p>",
         *([nofib_kpi_html] if nofib_kpi_html else []),

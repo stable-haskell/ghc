@@ -139,7 +139,7 @@ _Additional multi-backend longitudinal points (plotted on the interactive SVG tr
 
 ## 1b · NoFib speed geomeans (`fast` / `norm` / `slow`)
 
-_NoFib geomean per input-size speed on the latest snapshot. `last: <val> (<wave>)` falls back to the latest non-null historical value when the newest snapshot has not ingested that speed yet (e.g. `slow` still awaiting its campaign). `fast` is the canonical longitudinal slot._
+_NoFib geomean per input-size speed on the latest snapshot. `last: <val> (<wave>)` falls back to the latest non-null historical value when the newest snapshot has not ingested that speed yet (e.g. `slow` still awaiting its campaign). `fast` is the canonical longitudinal slot. Denominator: 118 upstream GHC NoFib programs (15 imaginary + 35 real + 8 shootout + 60 spectral)._
 
 | Runtime | Speed | Geomean | Source |
 | --- | --- | --- | --- |
@@ -379,7 +379,7 @@ _Unpaired/unresolved cells excluded from the chart (24): `alex-happy-parsec-fron
 
 ## 4 · nofib distribution across waves
 
-_Unified color-coded NoFib distribution: one sub-lane per wave in each category row (see HTML chart). Full snapshot ids stay in the Snapshots table._
+_Unified color-coded NoFib distribution: one sub-lane per wave in each category row (see HTML chart). Full snapshot ids stay in the Snapshots table. Denominator: 118 upstream GHC NoFib programs (15 imaginary + 35 real + 8 shootout + 60 spectral)._
 
 | Wave | Passed/Total | Overall geomean | p10 | p50 | p90 | imaginary | spectral | shootout | real | Compute geomean (inner) | AOT training / Startup |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
@@ -441,7 +441,7 @@ _Unified color-coded NoFib distribution: one sub-lane per wave in each category 
 
 ## 4b · NoFib speed stratification (`fast` / `norm` / `slow`)
 
-_Temurin and GraalVM NoFib geomeans stratified by input-size speed. `fast` is the canonical longitudinal slot; `norm` / `slow` grow input sizes to cancel cold-start effects (marginal `ΔJVM/ΔNat`) and expose superlinear RTS/GC scaling. Speeds missing on the latest snapshot show the latest earlier value (`last:`) or an explicit never-run note._
+_Temurin and GraalVM NoFib geomeans stratified by input-size speed. `fast` is the canonical longitudinal slot; `norm` / `slow` grow input sizes to cancel cold-start effects (marginal `ΔJVM/ΔNat`) and expose superlinear RTS/GC scaling. Speeds missing on the latest snapshot show the latest earlier value (`last:`) or an explicit never-run note. Denominator: 118 upstream GHC NoFib programs (15 imaginary + 35 real + 8 shootout + 60 spectral)._
 
 ### Speed-stratified summary (latest snapshot: `2026-12-01-post-865aa0f49-w94z`)
 
@@ -559,13 +559,15 @@ _Marginal `ΔJVM/ΔNat` cancels the fixed cold-process startup offset on both si
 <details>
 <summary><strong>All paired multi-speed NoFib benchmarks (113)</strong></summary>
 
+Missing cells: `not paired` = speed never ingested here, so no pair could be formed; `blocked` / `compile-failed` / `jvm-run-failed` / `timeout` = recorded failure cause; `unpaired (blocked/timeout)` = absent from this speed's passing set with no recorded cause (historical snapshots store only passing benchmarks; never fabricated, INV-TEST-002).
+
 | Benchmark | fast (nat/jvm/ratio) | norm (nat/jvm/ratio) | slow (nat/jvm/ratio) | Nat Scale | JVM Scale | Amp | Marginal ΔJVM/ΔNat |
 | --- | --- | --- | --- | --- | --- | --- | --- |
-| `puzzle` | `124ms` / `5251ms` (`42.3x`) | `736ms` / `30367ms` (`41.2x`) | — | `5.94x` | `5.78x` | `0.97x` | **`41.02x`** |
-| `simple` | `78ms` / `4804ms` (`61.8x`) | `950ms` / `32591ms` (`34.3x`) | — | `12.21x` | `6.78x` | `0.56x` | **`31.86x`** |
+| `puzzle` | `124ms` / `5251ms` (`42.3x`) | `736ms` / `30367ms` (`41.2x`) | unpaired (blocked/timeout) | `5.94x` | `5.78x` | `0.97x` | **`41.02x`** |
+| `simple` | `78ms` / `4804ms` (`61.8x`) | `950ms` / `32591ms` (`34.3x`) | unpaired (blocked/timeout) | `12.21x` | `6.78x` | `0.56x` | **`31.86x`** |
 | `sphere` | `94ms` / `3965ms` (`42.2x`) | `695ms` / `16608ms` (`23.9x`) | `4562ms` / `89527ms` (`19.6x`) | `48.55x` | `22.58x` | `0.47x` | **`19.15x`** |
 | `cryptarithm1` | `215ms` / `5476ms` (`25.5x`) | `590ms` / `11891ms` (`20.2x`) | `3224ms` / `58546ms` (`18.2x`) | `15.02x` | `10.69x` | `0.71x` | **`17.64x`** |
-| `integrate` | `76ms` / `2276ms` (`30.1x`) | `475ms` / `8961ms` (`18.9x`) | — | `6.29x` | `3.94x` | `0.63x` | **`16.72x`** |
+| `integrate` | `76ms` / `2276ms` (`30.1x`) | `475ms` / `8961ms` (`18.9x`) | unpaired (blocked/timeout) | `6.29x` | `3.94x` | `0.63x` | **`16.72x`** |
 | `fluid` | `75ms` / `3672ms` (`48.9x`) | `454ms` / `12166ms` (`26.8x`) | `2465ms` / `43018ms` (`17.5x`) | `32.86x` | `11.72x` | `0.36x` | **`16.46x`** |
 | `mkhprog` | `109ms` / `2953ms` (`27.0x`) | `828ms` / `16167ms` (`19.5x`) | `4168ms` / `67889ms` (`16.3x`) | `38.16x` | `22.99x` | `0.60x` | **`16.00x`** |
 | `hartel/listcopy` | `79ms` / `2412ms` (`30.5x`) | `587ms` / `11047ms` (`18.8x`) | `3215ms` / `52016ms` (`16.2x`) | `40.67x` | `21.56x` | `0.53x` | **`15.82x`** |
@@ -575,7 +577,7 @@ _Marginal `ΔJVM/ΔNat` cancels the fixed cold-process startup offset on both si
 | `para` | `109ms` / `3536ms` (`32.4x`) | `661ms` / `12870ms` (`19.5x`) | `3608ms` / `54548ms` (`15.1x`) | `33.05x` | `15.43x` | `0.47x` | **`14.58x`** |
 | `reverse-complement` | `133ms` / `3281ms` (`24.7x`) | `1049ms` / `20673ms` (`19.7x`) | `1329ms` / `20340ms` (`15.3x`) | `10.01x` | `6.20x` | `0.62x` | **`14.26x`** |
 | `hartel/listcompr` | `79ms` / `2225ms` (`28.2x`) | `525ms` / `8534ms` (`16.2x`) | `2905ms` / `41276ms` (`14.2x`) | `36.79x` | `18.55x` | `0.50x` | **`13.82x`** |
-| `banner` | `95ms` / `2503ms` (`26.3x`) | `677ms` / `10308ms` (`15.2x`) | — | `7.12x` | `4.12x` | `0.58x` | **`13.42x`** |
+| `banner` | `95ms` / `2503ms` (`26.3x`) | `677ms` / `10308ms` (`15.2x`) | unpaired (blocked/timeout) | `7.12x` | `4.12x` | `0.58x` | **`13.42x`** |
 | `fem` | `139ms` / `3694ms` (`26.5x`) | `559ms` / `9825ms` (`17.6x`) | `2956ms` / `40132ms` (`13.6x`) | `21.20x` | `10.86x` | `0.51x` | **`12.94x`** |
 | `veritas` | `79ms` / `2828ms` (`35.7x`) | `469ms` / `9319ms` (`19.9x`) | `2928ms` / `38226ms` (`13.1x`) | `36.92x` | `13.52x` | `0.37x` | **`12.43x`** |
 | `hidden` | `79ms` / `3380ms` (`42.7x`) | `755ms` / `13583ms` (`18.0x`) | `3180ms` / `41793ms` (`13.1x`) | `40.13x` | `12.36x` | `0.31x` | **`12.39x`** |
@@ -673,7 +675,7 @@ _Marginal `ΔJVM/ΔNat` cancels the fixed cold-process startup offset on both si
 | `eff/S` | `412ms` / `1729ms` (`4.20x`) | `411ms` / `1482ms` (`3.60x`) | `687ms` / `1479ms` (`2.15x`) | `1.67x` | `0.86x` | `0.51x` | **`-0.91x`** |
 | `eff/VS` | `690ms` / `1445ms` (`2.09x`) | `679ms` / `1204ms` (`1.77x`) | `968ms` / `1191ms` (`1.23x`) | `1.40x` | `0.82x` | `0.59x` | **`-0.91x`** |
 | `eff/CSD` | `319ms` / `3430ms` (`10.7x`) | `320ms` / `3176ms` (`9.94x`) | `607ms` / `3157ms` (`5.20x`) | `1.90x` | `0.92x` | `0.48x` | **`-0.94x`** |
-| `maillist` | `530ms` / `4310ms` (`8.14x`) | — | — | — | — | — | — |
+| `maillist` | `530ms` / `4310ms` (`8.14x`) | unpaired (blocked/timeout) | unpaired (blocked/timeout) | — | — | — | — |
 
 </details>
 
