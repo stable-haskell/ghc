@@ -340,8 +340,20 @@ public final class DeviceWorker {
    * @param bytes the bytes to write (non-empty; ownership stays with caller)
    * @return the accepted count and/or the host failure, exactly as the single
    *     {@code write(2)} reported (a zero count means the host took nothing)
+   * @throws IllegalArgumentException when {@code lane} is null
+   * @throws IllegalStateException with a {@code REFUSED} prefix on a null
+   *     channel or null bytes (refused at the call site, never enqueued)
    */
   public static WriteOutcome write(Lane lane, FileChannel dst, byte[] bytes) {
+    if (lane == null) {
+      throw new IllegalArgumentException("lane");
+    }
+    if (dst == null) {
+      throw new IllegalStateException("REFUSED: DeviceWorker write with null channel");
+    }
+    if (bytes == null) {
+      throw new IllegalStateException("REFUSED: DeviceWorker write with null bytes");
+    }
     WriteTask t = new WriteTask(dst, bytes);
     laneFor(lane).submitAndAwait(t);
     checked(t);
@@ -355,6 +367,9 @@ public final class DeviceWorker {
    * @return true when the descriptor supports a position query
    */
   public static boolean seekable(FileChannel ch) {
+    if (ch == null) {
+      throw new IllegalStateException("REFUSED: DeviceWorker seekable with null channel");
+    }
     SeekTask t = new SeekTask(ch);
     TTY_LANE.submitAndAwait(t);
     checked(t);

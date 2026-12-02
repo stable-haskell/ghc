@@ -146,8 +146,8 @@ public final class UnsafeFfiFastPath {
   }
 
   /**
-   * Fail-closed eligibility gate for the pre-bound unsafe fast path (see
-   * Note [Unsafe FFI fast path]). Only the four exact {@code (symbol, sig)}
+   * Fail-closed eligibility gate for the pre-bound unsafe fast path.
+   * See Note [Unsafe FFI fast path]. Only the four exact {@code (symbol, sig)}
    * rows with a linked handle, reached as {@code ccall unsafe static}
    * non-wrapper calls, are eligible; everything else answers {@code false}
    * so the caller keeps the {@link MallocOps} plan path bit-for-bit. Never
