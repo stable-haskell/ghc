@@ -62,6 +62,26 @@ import java.util.List;
  * foreign index via {@link #removeSender}. A direct {@code blockedOn ==
  * target} pin with no index link is invisible to the death drain — direct
  * pins must link through {@link #link}.
+ *
+ * <p>Note [ThrowTo wait-index protocol]
+ * ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+ * INV-RTS-002 (delivery bookkeeping) and INV-RTS-004 (fences). Every live
+ * throwTo sender wait is exactly one edge in the owning scheduler's index,
+ * published under {@link RtsLock#LOCK} in the same critical section that
+ * publishes the park, and removed under the same lock in the same critical
+ * section that ends the wait. Link and death drain are therefore totally
+ * ordered: a park before DONE is drained; a DONE before park is refused by
+ * the targetDone fast paths, never indexed. Cancelling one {@link
+ * ThrowToBlocker} unlinks only that blocker's own edge, so a stale cancel
+ * can never disturb a newer registration for the same pair.
+ *
+ * <p>No {@code VarHandle} is needed. {@link RtsLock#LOCK} is the single
+ * mutation fence; the only lock-free reads are the volatile {@code
+ * waiterCount} emptiness probes (and caller-audited {@code hasWaiters}
+ * fast-path probes, whose verdict the owner message apply and the death
+ * drain re-check under the lock). The index mirrors {@code blockedOn}
+ * exactly and never retains settled waits, so it is administrative
+ * reachability, never a semantic root (INV-HEAP-002).
  */
 final class ThrowToWaitIndex {
   /**

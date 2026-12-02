@@ -10,6 +10,9 @@ import java.util.concurrent.atomic.AtomicBoolean;
  * after the sender is linked (OU-6). {@link #cancel} claims
  * {@link AsyncReq.State#PENDING}→{@link AsyncReq.State#REVOKED} on the
  * <em>sender's</em> owner path and never mutates the target's pending list.
+ *
+ * <p>Indexing, cancel granularity, and fence discipline:
+ * See Note [ThrowTo wait-index protocol] in {@link ThrowToWaitIndex}.
  */
 public final class ThrowToBlocker implements Blocker {
   private final Scheduler scheduler;

@@ -74,6 +74,11 @@ public final class HsException {
     return new HsException(SPACE_LEAK, producerSymbol);
   }
 
+  /**
+   * @return the thrown Haskell value, or null for control carriers (the
+   *     {@link #STM_RETRY} family and {@link #RESOURCE_CLOSED}) that match
+   *     on the tag only. Consumers must tolerate null.
+   */
   public Object payload() {
     return payload;
   }

@@ -14,18 +14,43 @@ public final class HaskellRuntimeException extends RuntimeException {
   private final String hsTag;
   private final transient Object hsPayload;
 
-  /** Structured failure converted from an {@link HsException}. */
+  /**
+   * Structured failure converted from an {@link HsException}. Fail-closed
+   * like the {@link HsException} tag contract: a null or empty tag throws
+   * instead of publishing a tagless failure (INV-RTS-002 null-safety).
+   */
   public HaskellRuntimeException(String hsTag, Object hsPayload) {
-    super("uncaught Haskell exception tag=" + hsTag);
+    super("uncaught Haskell exception tag=" + requireTag(hsTag));
     this.hsTag = hsTag;
     this.hsPayload = hsPayload;
   }
 
-  /** Unstructured trampoline failure (fault string, blocked fiber). */
+  /**
+   * Unstructured trampoline failure (fault string, blocked fiber). A null
+   * fault string is a caller bug and throws instead of publishing a
+   * messageless failure.
+   */
   public HaskellRuntimeException(String message) {
-    super(message);
+    super(requireMessage(message));
     this.hsTag = "HaskellRuntimeException";
     this.hsPayload = message;
+  }
+
+  private static String requireTag(String hsTag) {
+    if (hsTag == null) {
+      throw new NullPointerException("hsTag");
+    }
+    if (hsTag.isEmpty()) {
+      throw new IllegalArgumentException("hsTag");
+    }
+    return hsTag;
+  }
+
+  private static String requireMessage(String message) {
+    if (message == null) {
+      throw new NullPointerException("message");
+    }
+    return message;
   }
 
   /** The Haskell exception tag. */
