@@ -369,7 +369,7 @@ renderMAlt (MstgAlt con bs rhs) =
 -- while @N > 1@ checks every wave's cut-point SCCs on the
 -- deterministic parallel pool ('DeclSccReproWaves.checkCutWavesPar').
 -- Both schedules seal bit-for-bit identical schemes, digests, and
--- modules; see Note [Reproducible -jN Waves] in 'DeclSccReproWaves'.
+-- modules; See Note [Reproducible -jN Waves] in 'DeclSccReproWaves'.
 compileDeclUnit :: Int -> [(String, String)] -> IO (Either String DeclUnit)
 compileDeclUnit jobs files = do
   parsed <- parseUnitParallel files

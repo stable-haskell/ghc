@@ -14,7 +14,7 @@
 -- lists) fails closed loudly with zero linked bytes.
 --
 -- See Note [PkgCasV2 Remote E2E Signed Pull] in 'PkgCasRemoteE2E'
--- and Note [Deterministic PkgCas -jN Bundle] in 'PkgCasBundle'.
+-- and See Note [Deterministic PkgCas -jN Bundle] in 'PkgCasBundle'.
 module Main (main) where
 
 import Data.IORef (IORef, modifyIORef', newIORef, readIORef)

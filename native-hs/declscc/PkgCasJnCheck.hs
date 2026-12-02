@@ -13,7 +13,7 @@
 -- receipts over the real @.hs@ pipeline).
 --
 -- See Note [Deterministic PkgCas -jN Bundle] in 'PkgCasBundle' and
--- Note [Deterministic DeclScc Parallel Cache] in 'DeclSccCachePar'.
+-- See Note [Deterministic DeclScc Parallel Cache] in 'DeclSccCachePar'.
 module Main (main) where
 
 import Control.Concurrent (forkIO, newEmptyMVar, putMVar, takeMVar, threadDelay)

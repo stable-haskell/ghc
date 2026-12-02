@@ -63,7 +63,7 @@ import MstgAst (MstgModule (..))
 -- for @--jobs 1@ or @--jobs 8@ (or the inputs arrive in a different
 -- order or from a different workdir): compilation itself is scheduled
 -- through 'DeclSccToMstg.compileDeclUnit', whose parallel wave checker
--- merges in canonical task order (see Note [Reproducible -jN Waves]
+-- merges in canonical task order (See Note [Reproducible -jN Waves]
 -- in 'DeclSccReproWaves'), while every backend lane emits through the
 -- shared 'DeclSccTargets.emitTargetBytes' pipeline with sorted entries
 -- and fixed archive stamps. The target list below joins that contract:
