@@ -40,7 +40,7 @@ compilePhase2 profile mod_ entry cfg = do
   base <- compileModule profile mod_ entry
   bridged <- addWasiBridge cfg base
   let pm = Phase2Module bridged (maybe [] (: []) (p2Memory cfg))
-  Right (Phase2Result pm (emitPhase2Bytes pm))
+  Phase2Result pm <$> emitPhase2Bytes pm
 
 -- | Byte-only entry point for callers that do not need the AST.
 compilePhase2Bytes

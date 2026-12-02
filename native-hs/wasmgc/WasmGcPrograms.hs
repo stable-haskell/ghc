@@ -685,7 +685,7 @@ progMutVarAccum = WasmProgram "mutVarAccum" modul (gV modName "main") [] [55] Fa
 
 -- 13. Byte copy through the real GHC 9.14 spellings: @10@, @20@, @30@,
 -- @200@ land in the frozen destination and sum to @260@. Uses the
--- state-erased real names (see Note [Heap byte arrays in WasmGC] in
+-- state-erased real names (See Note [Heap byte arrays in WasmGC] in
 -- 'MstgToWasmGc'), so the stock evaluator refuses it (parity-exempt by
 -- design, like @byteArraySieve@).
 progByteArrayCopyReal :: WasmProgram

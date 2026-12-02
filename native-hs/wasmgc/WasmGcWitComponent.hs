@@ -33,7 +33,7 @@
 --   cyclic component instantiation graphs ('checkInstanceGraph'),
 --   un-lifted raw @i31ref@ values or linear pointers crossing a WIT
 --   boundary without a @cabi_realloc@ grant ('checkBoundaryCrossing';
---   see Note [Un-lifted boundary values]), and mismatched resource
+--   See Note [Un-lifted boundary values]), and mismatched resource
 --   handle owners across instances.
 --
 -- Note [Deterministic section order]
@@ -516,7 +516,7 @@ coversRegion base len ptr want =
   toInteger base <= toInteger ptr
     && toInteger ptr + toInteger want <= toInteger base + toInteger len
 
--- | Admit one boundary crossing (see Note [Un-lifted boundary
+-- | Admit one boundary crossing (See Note [Un-lifted boundary
 -- values]): lifted values cross freely, raw pointers need a covering
 -- region grant, and raw @i31ref@ scalars need an in-range value plus
 -- a scalar-lift grant.  Anything else fails closed.
@@ -744,10 +744,11 @@ encodeVecOf items = do
   payloads <- sequence items
   Right (L.encodeU32 (fromIntegral (length payloads)) ++ concat payloads)
 
--- | Encode one component unit deterministically (see Note
--- [Deterministic section order]): component magic plus sections @1@,
--- @5@, @7@, @8@, @10@, @11@ in ascending order, omitting the empty
--- optional sections.  A unit with no core modules is refused.
+-- | Encode one component unit deterministically
+-- (See Note [Deterministic section order]): component magic plus
+-- sections @1@, @5@, @7@, @8@, @10@, @11@ in ascending order,
+-- omitting the empty optional sections. A unit with no core modules
+-- is refused.
 encodeComponent :: ComponentUnit -> Either String ByteString
 encodeComponent unit = do
   if null (cuCoreModules unit)
@@ -798,7 +799,7 @@ knownSectionIds =
   [secCoreModule, secInstance, secCompType, secCanon, secImport, secExport]
 
 -- | Split the section area into @(id, payload)@ pairs, enforcing
--- strictly ascending ids (see Note [Deterministic section order])
+-- strictly ascending ids (See Note [Deterministic section order])
 -- and refusing truncation, overrun, and unknown ids.
 parseSections
   :: ByteString -> Int -> Maybe Word8 -> Either String [(Word8, ByteString)]

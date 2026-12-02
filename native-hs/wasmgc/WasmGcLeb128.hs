@@ -220,6 +220,22 @@ decodeF64 bs off
   where
     selected = [BS.index bs (off + i) | i <- ([0 .. 7] :: [Int])]
 
+-- Note [Lone surrogates encode as U+FFFD in WasmGC names]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- 'encodeCharUtf8' is total: every 'Char' maps to well-formed UTF-8.
+-- Lone surrogates (@U+D800@--@U+DFFF@) are reachable at the 'Char'
+-- type (e.g. via 'chr'), although no valid source text or decoded
+-- input can produce them. They have no UTF-8 encoding, so they map
+-- to the U+FFFD replacement character, matching the WHATWG Encoding
+-- Standard fail-closed rule: no crash, deterministic output, and the
+-- result still verifies. The catch-all arm is likewise U+FFFD:
+-- 'ord' never exceeds @0x10FFFF@, so that arm only witnesses
+-- totality. The 'encodeVec' length guard stays a loud internal
+-- invariant: a triggering payload would need 2^32 list cons cells
+-- (tens of gigabytes of heap), so reaching it means allocation
+-- already failed; silently truncating the length prefix would be
+-- worse than failing loudly.
+--
 -- | Prefix a byte payload with its 'Word32' length as unsigned LEB128.
 encodeVec :: [Word8] -> [Word8]
 encodeVec payload =
@@ -229,6 +245,8 @@ encodeVec payload =
        else encodeU32 (fromIntegral n) ++ payload
 
 -- | Encode one 'Char' as hand-rolled UTF-8 (1-4 bytes).
+-- Surrogates and out-of-range code points encode as U+FFFD
+-- (See Note [Lone surrogates encode as U+FFFD in WasmGC names]).
 encodeCharUtf8 :: Char -> [Word8]
 encodeCharUtf8 c
   | o < 0x80 = [fromIntegral o]
@@ -241,7 +259,7 @@ encodeCharUtf8 c
       , fromIntegral (0x80 .|. ((o `shiftR` 6) .&. 0x3F))
       , fromIntegral (0x80 .|. (o .&. 0x3F))
       ]
-  | o < 0xE000 = error "leb128: encodeName: surrogate code point"
+  | o < 0xE000 = replacementUtf8
   | o < 0x10000 =
       [ fromIntegral (0xE0 .|. (o `shiftR` 12))
       , fromIntegral (0x80 .|. ((o `shiftR` 6) .&. 0x3F))
@@ -253,9 +271,11 @@ encodeCharUtf8 c
       , fromIntegral (0x80 .|. ((o `shiftR` 6) .&. 0x3F))
       , fromIntegral (0x80 .|. (o .&. 0x3F))
       ]
-  | otherwise = error "leb128: encodeName: code point out of range"
+  | otherwise = replacementUtf8
   where
     o = ord c
+    -- U+FFFD REPLACEMENT CHARACTER in UTF-8.
+    replacementUtf8 = [0xEF, 0xBF, 0xBD]
 
 -- | Encode a 'String' as UTF-8 bytes with a U32 length prefix.
 encodeName :: String -> [Word8]

@@ -12,7 +12,7 @@
 -- * 'analyzePairedDriver' reads the linked 'MstgModule' and proves it
 --   is a harness driver: @main@ reaches a
 --   @BenchmarkHarness.runBenchmark*@ application (through
---   void-threading wrappers and @runMainIO1@, see Note [WASI
+--   void-threading wrappers and @runMainIO1@, See Note [WASI
 --   paired-CLI entry shapes]) over a benchmark name and a @prepare@
 --   closure. @prepare@ takes the harness parameters and returns the
 --   per-seed region, which is outlined to a top-level kernel closure
@@ -32,7 +32,7 @@
 -- * 'synthesizeWasiCli' links the really-compiled kernel 'WasmModule'
 --   with the five @wasi_snapshot_preview1@ imports it names
 --   (@args_sizes_get@, @args_get@, @fd_write@, @clock_time_get@,
---   @proc_exit@), one fixed 2-page linear memory (see Note [WASI
+--   @proc_exit@), one fixed 2-page linear memory (See Note [WASI
 --   linear-memory operators] in 'WasmGcAst'), and a synthesized
 --   @_start@ that replicates the harness driver exactly: the same
 --   @--warmup@\/@--iterations@\/@--seed@\/@--key=value@ argv grammar
@@ -148,7 +148,7 @@ import WasmGcTailAndWasiAst (shiftFuncIndices)
 -- only the harness glue (parse\/loop\/render\/time) is synthesized,
 -- exactly like the CLR @Main(string[])@ entry synthesis. See Note
 -- [WASI linear-memory operators] in 'WasmGcAst' for the memory
--- surface and Note [WASI paired-CLI memory map] below for layout.
+-- surface and See Note [WASI paired-CLI memory map] below for layout.
 -- ---------------------------------------------------------------------------
 
 -- | The WASI Preview 1 host module name.
@@ -440,7 +440,7 @@ isRunMainIO ident =
     && miModule ident `elem` map Just ["GHC.Internal.TopHandler", "GHC.TopHandler"]
 
 -- | A void-passing argument: the @void#@ token or a void binder.
--- Void formals carry no live value (see Note [Zero-width void
+-- Void formals carry no live value (See Note [Zero-width void
 -- binders in WasmGC] in 'MstgToWasmGc'); the names are the
 -- producer's own void vocabulary, never benchmark content.
 isVoidArg :: MstgArg -> Bool
@@ -460,8 +460,8 @@ dropVoidFormals binders =
 -- | Follow void-threading entry wrappers to the driver
 -- application. Post-opt entries are void closures delegating
 -- through @runMainIO1@ to the @runBenchmark1@ application; each
--- hop must pass only void, and the loop is fuel-bounded. See
--- Note [WASI paired-CLI entry shapes].
+-- hop must pass only void, and the loop is fuel-bounded.
+-- (See Note [WASI paired-CLI entry shapes]).
 resolveDriverApp :: MstgModule -> MstgIdent -> Either String (MstgIdent, [MstgArg])
 resolveDriverApp linked entry = go [] entry
   where
@@ -489,7 +489,7 @@ resolveDriverApp linked entry = go [] entry
 -- (through void-threading wrappers and @runMainIO1@) over a
 -- benchmark name and a @prepare@ closure; @prepare@ takes the
 -- harness parameters and returns the per-seed region, which is
--- outlined to a top-level kernel (see Note [WASI paired-CLI entry
+-- outlined to a top-level kernel (See Note [WASI paired-CLI entry
 -- shapes]). Every other shape refuses with @refuse-wasmgc:@.
 analyzePairedDriver :: MstgModule -> String -> Either String PairedSpec
 analyzePairedDriver linked entryName = do
@@ -700,8 +700,8 @@ isUnpackCString ident =
 
 -- | Modules implementing @read :: String -> Int@ (the @ReadP@
 -- pipeline @read@ specializes to). Only these modules may head a
--- @Just@-arm for the @maybe-read-lookup-pExtra@ substitution (see
--- Note [WASI paired-CLI entry shapes]).
+-- @Just@-arm for the @maybe-read-lookup-pExtra@ substitution
+-- (See Note [WASI paired-CLI entry shapes]).
 isReadMachinery :: MstgIdent -> Bool
 isReadMachinery ident =
   miModule ident `elem` map Just
@@ -786,7 +786,7 @@ analyzeParamCase linked env _binder fields inner = case fields of
         -- Fused boolean test: statically the missing-key arm. The
         -- runtime argv guard (string extras exit 1, integer
         -- parameters are never string-tested here) keeps this
-        -- sound; see Note [WASI paired-CLI entry shapes].
+        -- sound; See Note [WASI paired-CLI entry shapes].
         _ | key `notElem` intParamNames -> do
           b <- maybeBool nothingBody
           Right (Nothing, ABool b)

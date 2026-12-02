@@ -150,16 +150,18 @@ checkTailControls ref pair = do
         check ref (label ++ " static tail calls present") (calls + refs > 0)
         check ref (label ++ " peak within tail bound") (poPeakDepth (prepOutcome prep) <= 2)
         let degraded = degradeTailCalls base
-            degradedBytes = emitPhase2Bytes (Phase2Module degraded (pmMemories (prepPhase2 prep)))
-        case runPhase2Bytes defaultSimConfig degradedBytes (bkArgs kern) of
-          Left err -> check ref (label ++ " degraded unexpectedly failed: " ++ err) False
-          Right outD -> do
-            checkEq ref (label ++ " degraded values preserved") (poValues (prepOutcome prep)) (poValues outD)
-            check ref (label ++ " degraded depth grows") (poPeakDepth outD > 2)
-        let smallCap = defaultSimConfig {scMaxDepth = 1000}
-        case runPhase2Bytes smallCap degradedBytes (bkArgs kern) of
-          Left err -> check ref (label ++ " degraded stack refusal") ("stack overflow" `isInfixOf` err)
-          Right _ -> check ref (label ++ " degraded stack refusal (completed!)") False
+            smallCap = defaultSimConfig {scMaxDepth = 1000}
+        case emitPhase2Bytes (Phase2Module degraded (pmMemories (prepPhase2 prep))) of
+          Left err -> check ref (label ++ " degraded emit refused: " ++ err) False
+          Right degradedBytes -> do
+            case runPhase2Bytes defaultSimConfig degradedBytes (bkArgs kern) of
+              Left err -> check ref (label ++ " degraded unexpectedly failed: " ++ err) False
+              Right outD -> do
+                checkEq ref (label ++ " degraded values preserved") (poValues (prepOutcome prep)) (poValues outD)
+                check ref (label ++ " degraded depth grows") (poPeakDepth outD > 2)
+            case runPhase2Bytes smallCap degradedBytes (bkArgs kern) of
+              Left err -> check ref (label ++ " degraded stack refusal") ("stack overflow" `isInfixOf` err)
+              Right _ -> check ref (label ++ " degraded stack refusal (completed!)") False
         case runPhase2Bytes smallCap (prepBytes prep) (bkArgs kern) of
           Left err -> check ref (label ++ " tail survives small cap: " ++ err) False
           Right outT -> check ref (label ++ " tail peak under small cap") (poPeakDepth outT <= 2)
@@ -281,6 +283,7 @@ negImmutableSet =
     [ExpFunc "main" 0]
     Nothing
     []
+    []
 
 negTailMismatch :: WasmModule
 negTailMismatch =
@@ -296,6 +299,7 @@ negTailMismatch =
     [ExpFunc "main" 0]
     Nothing
     []
+    []
 
 negRefFuncNoElem :: WasmModule
 negRefFuncNoElem =
@@ -306,6 +310,7 @@ negRefFuncNoElem =
     []
     [ExpFunc "main" 0]
     Nothing
+    []
     []
 
 negForeignModule :: MstgModule

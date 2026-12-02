@@ -39,8 +39,8 @@
 -- * Sections are emitted in strictly ascending section-ID order
 --   (1,2,3,5,6,7,8,9,10) followed by a single custom section (id 0);
 --   empty sections are omitted. The memory section (5) carries the
---   single linear memory of Note [WASI linear-memory operators] in
---   'WasmGcAst' (closed limits); at most one memory is modeled.
+--   single linear memory (See Note [WASI linear-memory operators] in
+--   'WasmGcAst') (closed limits); at most one memory is modeled.
 -- * Linear memory: i32.load=0x28 i64.load=0x29 i32.load8_u=0x2D
 --   i32.store=0x36 i64.store=0x37 i32.store8=0x3A (each with an MVP
 --   @memarg@ of align+offset u32 LEB), memory.size=0x3F 0x00,
@@ -264,8 +264,8 @@ encExport (ExpMem n i) = L.encodeName n ++ [0x02] ++ L.encodeU32 i
 encElem :: WasmElem -> [Word8]
 encElem e = L.encodeU32 3 ++ [0x00] ++ encVecOf (weFuncIdxs e) L.encodeU32
 
--- | One memory definition: closed @0x01 initial maximum@ limits (see
--- Note [WASI linear-memory operators] in 'WasmGcAst').
+-- | One memory definition: closed @0x01 initial maximum@ limits
+-- (See Note [WASI linear-memory operators] in 'WasmGcAst').
 encMem :: WasmMem -> [Word8]
 encMem m = [0x01] ++ L.encodeU32 (memMinPages m) ++ L.encodeU32 (memMaxPages m)
 

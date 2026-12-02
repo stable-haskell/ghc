@@ -683,6 +683,11 @@ assemble partial = do
   funcs <- assembleFuncs flat nImp (partFuncTypes partial) (partCodes partial) (partNames partial)
   globals <- mapM assembleGlobal (partGlobals partial)
   exports <- mapM assembleExport (partExports partial)
+  -- Linear memories travel in 'pmMemories', never duplicated into
+  -- the base module: the base 'WasmModule' carries no memory section
+  -- (See Note [WASI linear-memory operators] in 'WasmGcAst'), so
+  -- 'writeWasm' emits no memory section and 'spliceMemorySection'
+  -- inserts exactly the decoded one on emission.
   let base =
         WasmModule
           (partTypes partial)
@@ -692,6 +697,7 @@ assemble partial = do
           exports
           (partStart partial)
           (map WasmElem (partElems partial))
+          []
   Right (Phase2Module base (partMemories partial))
   where
     resolveImport flat (m, f, tidx) = do

@@ -706,7 +706,7 @@ pGlobal bs o = do
     else Right (WasmGlobal mut t body, o3)
 
 -- | Parse one memory definition: closed @0x01 initial maximum@
--- limits (see Note [WASI linear-memory operators] in 'WasmGcAst').
+-- limits (See Note [WASI linear-memory operators] in 'WasmGcAst').
 pMem :: ByteString -> Off -> Either String (WasmMem, Off)
 pMem bs o = do
   (flags, o1) <- getByte bs o
@@ -859,7 +859,7 @@ data Kind = StructK | ArrayK | FuncK deriving (Eq)
 
 -- | Validation context: flattened types, one signature and one type
 -- index per function index (imports first), visible globals, and the
--- declared linear-memory count (see Note [WASI linear-memory
+-- declared linear-memory count (See Note [WASI linear-memory
 -- operators] in 'WasmGcAst').
 data Ctx = Ctx
   { cxTypes :: [SubType],
@@ -1003,8 +1003,8 @@ peekMatch cx es st
 sPush :: ValType -> St -> St
 sPush v st = st {stStack = Just v : stStack st}
 
--- | Require a declared linear memory for a memory access (see Note
--- [WASI linear-memory operators] in 'WasmGcAst').
+-- | Require a declared linear memory for a memory access
+-- (See Note [WASI linear-memory operators] in 'WasmGcAst').
 requireMem :: Ctx -> String -> Either String ()
 requireMem cx what
   | cxMems cx >= 1 = Right ()
@@ -1623,7 +1623,7 @@ checkModule mod_ = do
       }
 
 -- | Check one linear-memory definition: a single memory is
--- modeled (see Note [WASI linear-memory operators] in 'WasmGcAst'),
+-- modeled (See Note [WASI linear-memory operators] in 'WasmGcAst'),
 -- and its bounds must be well-formed 64 KiB pages.
 checkMem :: WasmMem -> Either String ()
 checkMem m
@@ -1743,7 +1743,7 @@ collectRefs = concatMap go
     go _ = []
 
 -- | Export summary entry: function signatures, @([], [type])@ for
--- globals, or @([], [])@ for the single linear memory (see Note [WASI
+-- globals, or @([], [])@ for the single linear memory (See Note [WASI
 -- linear-memory operators] in 'WasmGcAst': memories carry no value
 -- type, so the neutral signature is exact).
 summaryExport :: Ctx -> [WasmGlobal] -> WasmExport -> (String, ([ValType], [ValType]))

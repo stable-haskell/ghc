@@ -5,13 +5,13 @@
 -- Supported subset (fail closed with @refuse-wasmgc: ...@ otherwise):
 --
 -- * Binder rep spellings: @int@ (also @int8\/16\/32\/64@, @word*@,
---   @char@) becomes @i64@; @double@ (and @float@, widened — see
---   Note [Float widening]) becomes @f64@; @fun@ becomes a @funcref@
+--   @char@) becomes @i64@; @double@ (and @float@, widened)
+--   (See Note [Float widening]) becomes @f64@; @fun@ becomes a @funcref@
 --   of a resolved signature (the common one-argument shape is
 --   @$SigI64 = func(i64)->(i64)@); @ref:\<TyConName\>@ becomes
 --   @(ref null $Ty_\<name\>)@; @ref:ByteArr@ and @ref:MutVar@ denote
 --   the array\/mutvar types below; @lifted@ (and @boxed@, @unboxed@ —
---   see Note [Lifted heap references in WasmGC]) becomes
+--   See Note [Lifted heap references in WasmGC]) becomes
 --   @(ref null $Closure)@. Constructor field sorts come from
 --   the constructor's @FieldReps@ layout with the same convention
 --   (@ref@ fields must be self-recursive or generic heap references,
@@ -26,7 +26,7 @@
 --   parameters resolve to one concrete signature each by whole-module
 --   analysis of which functions flow into them; any parameter applied
 --   in function position counts as higher-order whatever its declared
---   spelling says (see Note [Applied parameters are funcref in
+--   spelling says (See Note [Applied parameters are funcref in
 --   WasmGC]); mutually recursive signatures that cannot be ordered
 --   backwards are refused.
 -- * Functions: every top-level 'MClosure' reachable from the entry
@@ -43,15 +43,15 @@
 --   decimal 'CharLit' become @i64.const@; @double@\/@float@ bit-pattern
 --   literals ('DoubleBits'\/'FloatBits') become @f64.const@; 'MVar';
 --   saturated 'MApp'\/'MDirectCall'\/'MPureRecCall'; single-result
---   'MOp' 'MPrimOp' in the Tier-3 families (see
---   Note [Tier-3 primop families]): @Int#@\/@Word#@\/@Int64#@\/@Word64#@
+--   'MOp' 'MPrimOp' in the Tier-3 families
+--   (See Note [Tier-3 primop families]): @Int#@\/@Word#@\/@Int64#@\/@Word64#@
 --   arithmetic, bitwise, shifts, comparisons and conversions on @i64@
 --   lanes, @Double#@\/@Float#@ arithmetic, comparisons and conversions
 --   on @f64@ lanes; multi-result primops (@quotRemInt#@, @plusWord2#@,
 --   @quotRemWord#@, ...) are refused; 'MCase' over an
 --   @i64@ scrutinee with 'MLitAlt' plus an optional trailing
 --   'MDefaultAlt' ('MPrimAlt' is accepted the same way; a missing
---   default traps, see Note [Exhaustive cases without a default in
+--   default traps, See Note [Exhaustive cases without a default in
 --   WasmGC]); 'MCase' 'MAlgAlt' with 'MDataAlt' plus an optional
 --   trailing 'MDefaultAlt' over declared constructors
 --   (tag dispatch via @struct.get 0@ plus an if-chain; fields are read
@@ -66,8 +66,8 @@
 --   with the tag followed by the fields); 'MSpeculativeEval' compiles
 --   the fast branch; 'MChargeBytes' and 'MTick' compile the body;
 --   tail 'MUnboxedReturn' yields multi-value results. Unboxed tuple
---   and sum constructors are declared with @UnboxedLayout@ (see
---   Note [Unboxed layouts in WasmGC]): declarations are accepted and
+--   and sum constructors are declared with @UnboxedLayout@
+--   (See Note [Unboxed layouts in WasmGC]): declarations are accepted and
 --   arity-checked, values only flow through 'MUnboxedReturn' \/
 --   'MMultiAlt' lanes, and every heap use is refused.
 -- * Intrinsics ('MPrimOp' spellings outside the evaluator's vocabulary,
@@ -77,7 +77,7 @@
 --   the real GHC 9.14 @ByteArray#@\/@MutableByteArray#@ spellings
 --   (@newByteArray#@, @writeWord8Array#@, @indexWord8Array#@,
 --   @copyByteArray#@, @compareByteArrays#@, @unsafeFreezeByteArray#@;
---   see Note [Heap byte arrays in WasmGC]), which erase @State#@ the
+--   See Note [Heap byte arrays in WasmGC]), which erase @State#@ the
 --   same way.
 -- * Thunks: a let-bound thunk whose body is closed, @i64@-sorted and
 --   not an intrinsic becomes a @thunk$\<ord\> () -> (i64)@ function with
@@ -94,11 +94,11 @@
 --  -carried bindings sound.
 -- * Bottom globals ('divZeroError', 'overflowError', 'error',
 --   'errorWithoutStackTrace', 'exitFailure' by exact GHC identity;
---   see Note [Bottom globals trap in WasmGC]) trap with
+--   See Note [Bottom globals trap in WasmGC]) trap with
 --   'unreachable' at nullary 'Int' positions; calls with arguments
 --   stay refused.
 -- * Non-recursive single-binding 'MLetNoEscape' groups lower exactly
---   like ordinary lets (see Note [No-escape lets in WasmGC]);
+--   like ordinary lets (See Note [No-escape lets in WasmGC]);
 --   recursive or multi-binding no-escape groups stay refused.
 -- * 'MStringItem' items are ignored. Everything else (foreign calls,
 --   'MPrimCall', 'MManagedSlice', 'MMakeHaskellWeak', 'MTmcLoop',
@@ -194,7 +194,7 @@ import WasmGcRepNorm (isHeapRep, normalizeModuleForWasmGc)
 -- adding a primop is adding a row. Multi-result primops (@quotRemInt#@,
 -- @plusWord2#@, @quotRemWord#@, ...) stay refused: 'MOp' produces one
 -- 'ValType' and unboxed multi-results only flow through
--- 'MUnboxedReturn' (see Note [Unboxed layouts in WasmGC]).
+-- 'MUnboxedReturn' (See Note [Unboxed layouts in WasmGC]).
 --
 -- Quotient semantics: 'quotInt#'/'remInt#' (and the @Int64#@ twins)
 -- guard the @minBound \`quot\` (-1)@ overflow with an explicit
@@ -224,12 +224,13 @@ import WasmGcRepNorm (isHeapRep, normalizeModuleForWasmGc)
 -- scratch local ('layLoopTmp', holding the loop index; every other
 -- operand fragment is re-emitted per iteration, which is sound because
 -- 'cmpIntArg'\/'cmpRefArg' fragments are effect-free per
--- Note [Quotient guards]). @br_if@ takes an @i32@ condition, so the
+-- (See Note [Quotient guards]). @br_if@ takes an @i32@ condition, so the
 -- @i64.ge_u@ tests are wrapped with @i32.wrap_i64@; the compare loop
 -- exits through the result-typed @block@ with @0@ (equal) or the first
 -- differing @a - b@ (@memcmp@ order, sign-consumed in tests). MSTG
--- carries these state-erased exactly like the direct-native lanes (see
--- Note [Heap byte arrays] in 'MstgToArm64Atoms'): @State#@ is threaded
+-- carries these state-erased exactly like the direct-native lanes
+-- (See Note [Heap byte arrays] in 'MstgToArm64Atoms'): @State#@ is
+-- threaded
 -- above MSTG. Boxed @Array#@\/@SmallArray#@ and multi-result carry
 -- primops stay refused (documented next gaps). 'WasmGcSimOracle'
 -- executes the loops ('progByteArrayCopyReal' in 'WasmGcPrograms').
@@ -344,7 +345,7 @@ isWasmBottom ident =
 -- User-facing failures ('error'/'errorWithoutStackTrace' with a
 -- message, 'exitFailure' with the exit token) are calls with
 -- arguments, unlike the nullary divisor errors above. Like the LLVM
--- backend's @errorBuiltin@ (see Note [Diagnostic Bottoms] in
+-- backend's @errorBuiltin@ (See Note [Diagnostic Bottoms] in
 -- 'MstgToLlvmBitcode'), the message is ignored and the call lowers
 -- to the 'unreachable' trap: a bottom never returns, so trapping is
 -- exact, and call-site arguments are variables or literals with no
@@ -461,7 +462,7 @@ narrowMask :: Integer -> [Instr] -> [Instr]
 narrowMask mask a = a ++ [I_I64Const mask, I_I64And]
 
 -- | Signed quotient/remainder with the @minBound \`quot\` (-1)@
--- overflow guard (see Note [Quotient guards]). The @then@ fragment
+-- overflow guard (See Note [Quotient guards]). The @then@ fragment
 -- computes the guarded result, the @else@ fragment divides.
 guardDivS :: [Instr] -> [Instr] -> [Instr] -> [Instr] -> [Instr]
 guardDivS thenCode divOp n d =
@@ -487,7 +488,7 @@ narrowS width a =
 
 -- | 64-bit byte-swap (@byteSwap64#@\/@byteSwap#@): WasmGC has no
 -- byte-reverse op, so the eight bytes are shifted into place, masked,
--- and or-ed (see Note [Tier-3 primop families] for why the duplicated
+-- and or-ed (See Note [Tier-3 primop families] for why the duplicated
 -- operand fragment stays sound: it is effect-free).
 byteSwap64 :: [Instr] -> [Instr]
 byteSwap64 a =
@@ -508,7 +509,7 @@ byteSwap64 a =
 -- See Note [Tier-3 primop families]: every name verified against
 -- @ghc-prim@ of the pinned GHC. @Word#@ bitwise operators are
 -- @Word#@-typed since GHC 9.14; @Double#@ arithmetic uses the @##@
--- spellings; @Float#@ rides @f64@ (see Note [Float widening]).
+-- spellings; @Float#@ rides @f64@ (See Note [Float widening]).
 primSpec :: String -> Maybe PrimSpec
 primSpec name = lookup name table
   where
@@ -707,8 +708,8 @@ intrinsicArgCounts =
 
 -- | Sorts before higher-order resolution. 'RRawFun' marks a
 -- higher-order position; 'RLifted' is a boxed heap value of
--- statically-unknown tycon (see Note [Lifted heap references in
--- WasmGC]); 'RVoid' is STG's zero-width @void@ (see Note [Zero-width
+-- statically-unknown tycon (See Note [Lifted heap references in
+-- WasmGC]); 'RVoid' is STG's zero-width @void@ (See Note [Zero-width
 -- void binders in WasmGC]); every other case is concrete.
 data RawSort
   = RInt
@@ -739,9 +740,9 @@ parseRep rep@(MstgRep spelling)
     tyIdent name = MstgIdent Nothing Nothing "t" name Nothing Nothing
 
 -- | Rep spellings of one binder; every compiled binder carries exactly
--- one lane, except STG's zero-width @void@ which carries none (see
--- Note [Zero-width void binders in WasmGC]). Multi-lane binders are
--- refused.
+-- one lane, except STG's zero-width @void@ which carries none
+-- (See Note [Zero-width void binders in WasmGC]). Multi-lane binders
+-- are refused.
 parseBinderRep :: MstgBinder -> Either String RawSort
 parseBinderRep binder = case binderReps binder of
   [rep] -> parseRep rep
@@ -756,8 +757,8 @@ binderLabel binder =
 
 -- | Indexed datatype layout: constructor and tycon indices into the
 -- leading recursive group, plus field sorts. 'teClosureIdx' is the
--- index of @$Closure@, the root every heap object subtypes (see
--- Note [Lifted heap references in WasmGC]).
+-- index of @$Closure@, the root every heap object subtypes
+-- (See Note [Lifted heap references in WasmGC]).
 data TypeEnv = TypeEnv
   { teConIdx :: Map.Map MstgIdent Word32
   , teConTycon :: Map.Map MstgIdent MstgIdent
@@ -879,8 +880,8 @@ buildTypeEnv mod_ = do
       }
   where
     -- Index of @$Closure@: the head of 'fullSubs', hence the root
-    -- every heap object subtypes (see
-    -- Note [Lifted heap references in WasmGC]).
+    -- every heap object subtypes
+    -- (See Note [Lifted heap references in WasmGC]).
     closureIdx = 0
     tyMap = Map.fromList [(tyconIdent ty, ty) | ty@(MstgTyCon _ _) <- mstgTyCons mod_]
     tyByName = Map.fromList [(miName (tyconIdent ty), tyconIdent ty) | ty@(MstgTyCon _ _) <- mstgTyCons mod_]
@@ -914,7 +915,7 @@ buildTypeEnv mod_ = do
       RExtern -> refuse "only int, double, lifted and self-recursive ref fields supported in layouts"
       RRawFun -> refuse "only int, double, lifted and self-recursive ref fields supported in layouts"
       -- Zero-width void never arises in field layouts (one spelling per
-      -- field; see Note [Zero-width void binders in WasmGC]).
+      -- field; See Note [Zero-width void binders in WasmGC]).
       RVoid -> refuse "only int, double, lifted and self-recursive ref fields supported in layouts"
     -- See Note [Unboxed layouts in WasmGC].
     conInfo tys (MstgDataCon con ty tag arity layout) = do
@@ -934,7 +935,7 @@ buildTypeEnv mod_ = do
     checkSelfField ty con field = case field of
       RInt -> Right ()
       RDouble -> Right ()
-      -- Generic heap fields (see Note [Lifted heap references in
+      -- Generic heap fields (See Note [Lifted heap references in
       -- WasmGC]): a polymorphic payload has no single home tycon, so
       -- any constructor may hold it as @(ref null $Closure)@.
       RLifted -> Right ()
@@ -946,7 +947,7 @@ buildTypeEnv mod_ = do
       RExtern -> refuse ("externref fields unsupported in constructor layouts: " ++ show con)
       RRawFun -> refuse ("higher-order fields unsupported: " ++ show con)
       -- Zero-width void never arises in field layouts (one spelling per
-      -- field; see Note [Zero-width void binders in WasmGC]).
+      -- field; See Note [Zero-width void binders in WasmGC]).
       RVoid -> refuse ("only self-recursive ref fields supported: " ++ show con)
 
 -- ------------------------------------------------------------ functions
@@ -959,7 +960,7 @@ data FunKey
   deriving (Eq, Ord, Show)
 
 -- | A compiled function before code generation: wasm name, parameter
--- binders, body and declared GHC result reps (see Note [Recursive
+-- binders, body and declared GHC result reps (See Note [Recursive
 -- result hypotheses use declared reps]).
 data FunDef = FunDef
   { fdName :: String
@@ -1352,8 +1353,8 @@ inferArmEnv te scrutSorts binder altType (MstgAlt altCon binders _) =
         RMutVar -> refuse "primitive case scrutinee must produce one int or double"
         RExtern -> refuse "primitive case scrutinee must produce one int or double"
         RRawFun -> refuse "primitive case scrutinee must produce one int or double"
-        -- Zero-width void carries no scrutinee value (see Note
-        -- [Zero-width void binders in WasmGC]).
+        -- Zero-width void carries no scrutinee value
+        -- (See Note [Zero-width void binders in WasmGC]).
         RVoid -> refuse "primitive case scrutinee must produce one int or double"
     MPolyAlt -> refuse "MPolyAlt is unsupported"
     MAlgAlt tycon -> do
@@ -1553,8 +1554,8 @@ tailLanes te callee env expr = case expr of
 --
 -- | Results of every function: direct tail-unboxed lanes win,
 -- otherwise the tail value sorts decide (single @i64@ for scalar
--- bodies, the generic closure or tycon sort for heap bodies -- see
--- Note [Lifted heap references in WasmGC]). Higher-order results are
+-- bodies, the generic closure or tycon sort for heap bodies)
+-- (See Note [Lifted heap references in WasmGC]). Higher-order results are
 -- refused. Call targets that are parameters or locals are assumed
 -- single-int here and verified at compile time; unknown globals are
 -- refused.
@@ -2002,8 +2003,8 @@ recLen te = case teRecGroup te of
 
 -- | Classify every let site in the given functions (in order),
 -- assigning thunk function names in encounter order. Recursive and
--- multi-binding lets (including 'MLetNoEscape') are refused (see
--- 'Note [No-escape lets in WasmGC]' above).
+-- multi-binding lets (including 'MLetNoEscape') are refused
+-- (See Note [No-escape lets in WasmGC] above).
 classifyAll
   :: TypeEnv
   -> (MstgIdent -> Either String [RawSort])
@@ -2051,7 +2052,7 @@ classifyAll te callee liftBind keys defs = go keys emptySt
       MLetNoEscape False [MstgBind binder rhs] body -> do
         cls <- classifyLet te callee liftBind key binder rhs
         -- A nullary join point that survived nullary join splicing has
-        -- a non-jump use (see Note [Nullary Join Splicing] in
+        -- a non-jump use (See Note [Nullary Join Splicing] in
         -- 'MstgOptGeneral'); strict lowering would evaluate its body
         -- unconditionally, so it fails closed here.
         _ <- case (rhs, cls) of
@@ -2116,8 +2117,8 @@ checkBinderRep binder raw = do
     True -> Right ()
     False -> refuse "binder rep disagrees with expected sort"
   where
-    -- The generic heap spelling agrees with any named heap sort (see
-    -- Note [Lifted heap references in WasmGC]): a @"lifted"@ binder
+    -- The generic heap spelling agrees with any named heap sort
+    -- (See Note [Lifted heap references in WasmGC]): a @"lifted"@ binder
     -- holds whatever the use site resolves to.
     sameRaw RLifted (RRefTy _) = True
     sameRaw (RRefTy _) RLifted = True
@@ -2319,7 +2320,7 @@ buildLayout ctx classMap thunkNames cyclic key globBase = do
               RMutVar -> Right ()
               RExtern -> Right ()
               -- Zero-width void never arises in field layouts (one
-              -- spelling per field; see Note [Zero-width void binders
+              -- spelling per field; See Note [Zero-width void binders
               -- in WasmGC]).
               RVoid -> refuse "void fields unsupported in layouts"
             (st1, _) <- allocStack st0 binder =<< concreteSort te (fields !! field)
@@ -2384,8 +2385,8 @@ buildLayout ctx classMap thunkNames cyclic key globBase = do
         _ <- case alts of
           [] -> refuse "case needs at least one alternative"
           _ -> Right ()
-        -- A missing trailing default is an exhaustive case (see
-        -- 'Note [Exhaustive cases without a default in WasmGC]' above):
+        -- A missing trailing default is an exhaustive case
+        -- (See Note [Exhaustive cases without a default in WasmGC] above):
         -- code generation traps the fallthrough, so layout only
         -- walks the scrutinee and every arm.
         st1 <- walkLay st scrut
@@ -2423,7 +2424,7 @@ buildLayout ctx classMap thunkNames cyclic key globBase = do
         RDouble -> Right ()
         RLifted -> Right ()
         -- Zero-width void takes a dummy word slot like every other
-        -- value sort (see Note [Zero-width void binders in WasmGC]).
+        -- value sort (See Note [Zero-width void binders in WasmGC]).
         RVoid -> Right ()
         RRefTy _ -> Right ()
         RByteArr -> Right ()
@@ -2475,7 +2476,7 @@ varSortOf info = case info of
 
 -- | Reverse index map: heap type index back to its raw sort (for
 -- moving between resolved and raw environments). Index zero is the
--- generic closure sort (see Note [Lifted heap references in WasmGC]).
+-- generic closure sort (See Note [Lifted heap references in WasmGC]).
 idxToRawMap :: TypeEnv -> Map.Map Word32 RawSort
 idxToRawMap te =
   Map.fromList ([(idx, RRefTy ty) | (ty, idx) <- Map.toList (teTyIdx te)])
@@ -2517,7 +2518,7 @@ data Ctx = Ctx
 -- (recursive 'MLetNoEscape', 'MTmcLoop', 'MManagedSlice',
 -- 'MSimdCountedLoop', 'MMakeHaskellWeak'); honest shape refusals
 -- stay with the downstream passes. See Note [Scope-correct free
--- variables] in 'MstgAst' and Note [No-escape lets in WasmGC].
+-- variables] in 'MstgAst' and See Note [No-escape lets in WasmGC].
 checkStraightLine :: MstgExpr -> Either String ()
 checkStraightLine expr = case expr of
   MLet _ binds body -> mapM_ checkRhs binds >> checkStraightLine body
@@ -2561,7 +2562,7 @@ data Env = Env
 -- | Tail results must match the enclosing function results.
 -- | Tail-position check: a non-tail position accepts anything; a
 -- tail position requires the produced sorts to satisfy the enclosing
--- results up to heap subtyping (see Note [Lifted heap references in
+-- results up to heap subtyping (See Note [Lifted heap references in
 -- WasmGC]).
 checkTail :: TypeEnv -> Env -> [ValType] -> Bool -> Either String ()
 checkTail te env sorts tail
@@ -2635,7 +2636,7 @@ forceSeq state val thunk scratch =
   ]
 
 -- | Materialize one variable use.
--- Bottom globals (see Note [Bottom globals trap in WasmGC]) trap
+-- Bottom globals (See Note [Bottom globals trap in WasmGC]) trap
 -- with the 'i64' lane: they only occur at 'Int' positions in the
 -- supported kernels, and any other position stays an honest gap
 -- via the caller's sort check.
@@ -2664,7 +2665,7 @@ cmpIntArg ctx env arg = case arg of
       VT_F64 -> refuse "argument sort disagrees (expected int)"
       VT_Ref _ -> refuse "argument sort disagrees (expected int)"
 
--- | One argument expected to be @f64@ (see Note [Float widening]).
+-- | One argument expected to be @f64@ (See Note [Float widening]).
 cmpDblArg :: Ctx -> Env -> MstgArg -> Either String [Instr]
 cmpDblArg ctx env arg = case arg of
   MLitArg lit -> (: []) . I_F64Const <$> litDouble lit
@@ -2677,7 +2678,7 @@ cmpDblArg ctx env arg = case arg of
       VT_Ref _ -> refuse "argument sort disagrees (expected double)"
 
 -- | Compile one primop operand against its Tier-3 lane
--- (see Note [Tier-3 primop families]).
+-- (See Note [Tier-3 primop families]).
 cmpPrimLane :: Ctx -> Env -> PrimLane -> MstgArg -> Either String [Instr]
 cmpPrimLane ctx env lane = case lane of
   LaneI64 -> cmpIntArg ctx env
@@ -2686,7 +2687,7 @@ cmpPrimLane ctx env lane = case lane of
 -- | One argument expected to be exactly the given reference sort
 -- (null literals are accepted for nullable sorts). A precise heap
 -- reference also satisfies a generic closure expectation: every heap
--- object subtypes @$Closure@ (see Note [Lifted heap references in
+-- object subtypes @$Closure@ (See Note [Lifted heap references in
 -- WasmGC]).
 cmpRefArg :: Ctx -> Env -> ValType -> MstgArg -> Either String [Instr]
 cmpRefArg ctx env expected arg = case arg of
@@ -2772,7 +2773,7 @@ cmpCall ctx env fun args tail = do
       | results == envResults env = (argCode ++ [ret], results)
       | otherwise = (argCode ++ plain ++ [I_Return], results)
 
--- | Compile a Tier-3 primop (see Note [Tier-3 primop families]) or an
+-- | Compile a Tier-3 primop (See Note [Tier-3 primop families]) or an
 -- effect intrinsic.
 cmpOp :: Ctx -> Env -> MstgOp -> [MstgArg] -> [MstgRep] -> Bool -> Either String ([Instr], [ValType])
 cmpOp ctx env op args resReps tail = case op of
@@ -2831,8 +2832,8 @@ laneOfArg ctx env arg = case arg of
   MLitArg NullAddrLit -> Right (VT_Ref (RefType True HT_Extern))
   MLitArg lit -> litSort lit
 
--- | Scratch loop-index local for the byte-copy\/compare loops (see
--- Note [Heap byte arrays in WasmGC]): allocated by the layout builder
+-- | Scratch loop-index local for the byte-copy\/compare loops
+-- (See Note [Heap byte arrays in WasmGC]): allocated by the layout builder
 -- exactly when the function uses @copyByteArray#@ or
 -- @compareByteArrays#@.
 loopTmpOf :: Ctx -> Env -> Either String Word32
@@ -2898,8 +2899,8 @@ byteCompareLoop ctx env ti tmp src soff dst doff n = do
 
 -- | Compile one of the effect intrinsics (the seven
 -- @wasmByteArray*#@\/@mutVar*#@ spellings plus the six real GHC 9.14
--- @ByteArray#@\/@MutableByteArray#@ spellings; see
--- Note [Heap byte arrays in WasmGC]).
+-- @ByteArray#@\/@MutableByteArray#@ spellings
+-- (See Note [Heap byte arrays in WasmGC]).
 cmpIntrinsic :: Ctx -> Env -> String -> [MstgArg] -> Bool -> Either String ([Instr], [ValType])
 cmpIntrinsic ctx env name args tail = do
   let te = cxTe ctx
@@ -3035,7 +3036,7 @@ cmpSel ctx env field con scrut tail = do
 -- | Compile a primitive case: the scrutinee is bound, then literal
 -- tests plus the trailing default (or an 'unreachable' trap when the
 -- case is exhaustive with no default) chain as nested ifs. Both
--- @i64@ (integer) and @f64@ (double, see Note [Float widening])
+-- @i64@ (integer) and @f64@ (double, See Note [Float widening])
 -- scrutinees are supported with lane-matching literals.
 cmpPrimCase :: Ctx -> Env -> MstgExpr -> MstgBinder -> [MstgAlt] -> Bool -> Either String ([Instr], [ValType])
 cmpPrimCase ctx env scrut binder alts tail = do
@@ -3054,9 +3055,9 @@ cmpPrimCase ctx env scrut binder alts tail = do
     Just d -> do
       (c, s) <- cmpExpr ctx env (altRhs d) tail
       return (c, s, altBinders d)
-    -- No trailing default: the case is exhaustive (see Note
-    -- [Exhaustive cases without a default in WasmGC]), so the
-    -- fallthrough traps.
+    -- No trailing default: the case is exhaustive
+    -- (See Note [Exhaustive cases without a default in WasmGC]),
+    -- so the fallthrough traps.
     Nothing -> Right ([I_Unreachable], [], [])
   resultT <- case tail of
     True -> singleResult env True
@@ -3119,8 +3120,8 @@ cmpPrimCase ctx env scrut binder alts tail = do
       return ([I_LocalGet binderIdx] ++ test ++ [I_If (BT_Val resultT) rhsCode rest])
 
 -- | Check a case arm against the case result: an 'unreachable'
--- trap arm (see Notes [Bottom globals trap in WasmGC] and
--- [Exhaustive cases without a default in WasmGC]) validates at any
+-- trap arm (See Note [Bottom globals trap in WasmGC] and
+-- See Note [Exhaustive cases without a default in WasmGC]) validates at any
 -- result type, so only genuinely value-producing arms are checked.
 checkArmSort :: Ctx -> Env -> ValType -> ([Instr], [ValType]) -> Either String ()
 checkArmSort ctx env resultT (rhsCode, rhsSorts) = case rhsCode of
@@ -3178,7 +3179,7 @@ cmpAlgCase ctx env scrut tycon binder alts tail = do
   (dataAlts, mDef) <- splitAlts alts
   (scrutCode, scrutSorts) <- cmpExpr ctx env scrut False
   -- A generic closure scrutinee is downcast to the scrutinized tycon
-  -- (see Note [Lifted heap references in WasmGC]); anything else must
+  -- (See Note [Lifted heap references in WasmGC]); anything else must
   -- match the tycon sort exactly.
   scrutCast <- case scrutSorts of
     [sort] | sort == tySort -> Right []
@@ -3188,9 +3189,9 @@ cmpAlgCase ctx env scrut tycon binder alts tail = do
   resultT <- singleResult env tail
   base <- case mDef of
     Just d -> cmpDefaultArm ctx env d binderIdx tySort resultT tail
-    -- No trailing default: the case is exhaustive (see Note
-    -- [Exhaustive cases without a default in WasmGC]), so the
-    -- fallthrough traps.
+    -- No trailing default: the case is exhaustive
+    -- (See Note [Exhaustive cases without a default in WasmGC]),
+    -- so the fallthrough traps.
     Nothing -> Right [I_Unreachable]
   chain <- foldr (wrapData binderIdx tyIdx resultT) (Right base) dataAlts
   return (scrutCode ++ scrutCast ++ [I_LocalSet binderIdx] ++ chain, [resultT])
@@ -3334,7 +3335,7 @@ cmpLet ctx env binder rhs body tail = do
       Just (VIStack sort idx) -> case cls of
         LCLifted _ -> refuse "lifted binding is not a plain local"
         -- The produced value may be a heap subtype of the declared
-        -- local sort (see Note [Lifted heap references in WasmGC]);
+        -- local sort (See Note [Lifted heap references in WasmGC]);
         -- storing it validates by subsumption.
         _ -> case heapSubtypeOf (cxTe ctx) produced sort of
           True -> Right idx
@@ -3554,7 +3555,7 @@ collectRefFuncs ctx order = dedup <$> concat <$> mapM (walkDef ctx) order
           MSingleEntry sub -> walkExpr params sub
           _ -> Right []
         callSite fun args
-          -- Bottoms trap (see Note [Diagnostic bottoms trap with
+          -- Bottoms trap (See Note [Diagnostic bottoms trap with
           -- arguments in WasmGC]): they contribute no reference targets.
           | isWasmBottom fun = Right []
           | otherwise = do
@@ -3657,7 +3658,7 @@ compileWith profile mod_ entry exportSpecs = do
       globOf = Map.fromList [(ident, FKTop ident) | ident <- topOrderReach]
   (rawRes, valRes) <- computeResults te allDefs globOf
   let rawCallee ident
-        -- Bottoms trap (see Note [Diagnostic bottoms trap with
+        -- Bottoms trap (See Note [Diagnostic bottoms trap with
         -- arguments in WasmGC]); every other callee resolves below.
         | isWasmBottom ident = Right [RInt]
         | isLocalIdent ident = Right [RInt]
@@ -3893,7 +3894,7 @@ valSortsResolved te idxToRaw callee env expr = case expr of
       RInt -> fmap ((,) ident) (concreteSort te raw)
       RDouble -> fmap ((,) ident) (concreteSort te raw)
       RLifted -> fmap ((,) ident) (concreteSort te raw)
-      -- Zero-width void takes a dummy word slot (see Note [Zero-width
+      -- Zero-width void takes a dummy word slot (See Note [Zero-width
       -- void binders in WasmGC]).
       RVoid -> fmap ((,) ident) (concreteSort te raw)
       RRefTy _ -> fmap ((,) ident) (concreteSort te raw)
@@ -3949,7 +3950,7 @@ litRaw lit = do
     VT_Ref _ -> refuse "literal sort is not a scalar lane"
 
 -- | The generic lifted-heap value sort: @(ref null $Closure)@, the
--- root every heap object subtypes (see Note [Lifted heap references
+-- root every heap object subtypes (See Note [Lifted heap references
 -- in WasmGC]).
 closureSort :: TypeEnv -> ValType
 closureSort te = VT_Ref (RefType True (HT_Var (teClosureIdx te)))
@@ -3960,14 +3961,14 @@ isClosureSort te sort = sort == closureSort te
 
 -- | Heap indices subtyping the generic closure: the closure itself,
 -- every tycon base and every constructor entry. The byte-array and
--- mutvar types do not extend @$Closure@ (see Note [Lifted heap
+-- mutvar types do not extend @$Closure@ (See Note [Lifted heap
 -- references in WasmGC]).
 closureSubIdxs :: TypeEnv -> Set.Set Word32
 closureSubIdxs te =
   Set.fromList (teClosureIdx te : Map.elems (teConIdx te) ++ Map.elems (teTyIdx te))
 
--- | Value-subtype bound for tail and argument positions (see
--- Note [Lifted heap references in WasmGC]): equal sorts admit each
+-- | Value-subtype bound for tail and argument positions
+-- (See Note [Lifted heap references in WasmGC]): equal sorts admit each
 -- other; a heap reference whose type extends @$Closure@ satisfies a
 -- generic closure expectation. Funcref, externref, scalar and
 -- non-closure heap lanes never admit.
@@ -3979,7 +3980,7 @@ heapSubtypeOf te actual want
       _ -> False
   | otherwise = False
 
--- | Bound for raw sorts inferred across case arms (see Note [Lifted
+-- | Bound for raw sorts inferred across case arms (See Note [Lifted
 -- heap references in WasmGC]): identical sorts join to themselves; a
 -- named heap sort joins with the generic heap sort to the generic
 -- sort. Anything else disagrees ('Nothing').
@@ -4018,14 +4019,14 @@ joinValLists te msg a b
 
 -- | Resolve a concrete raw sort to a wasm value type (higher-order
 -- positions are resolved separately by class analysis). 'RDouble'
--- covers @double@ and widened @float@ (see Note [Float widening]).
+-- covers @double@ and widened @float@ (See Note [Float widening]).
 concreteSort :: TypeEnv -> RawSort -> Either String ValType
 concreteSort te raw = case raw of
   RInt -> Right VT_I64
   RDouble -> Right VT_F64
   RLifted -> Right (closureSort te)
   -- Zero-width void: dummy word slot, mirroring
-  -- 'MstgToLlvmBitcode.argRepType' (see Note [Zero-width void binders
+  -- 'MstgToLlvmBitcode.argRepType' (See Note [Zero-width void binders
   -- in WasmGC]).
   RVoid -> Right VT_I64
   RRefTy ty -> do

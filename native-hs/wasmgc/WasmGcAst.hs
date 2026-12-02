@@ -179,7 +179,7 @@ data Instr
   | I_ExternConvertAny
   -- Linear-memory operators (MVP single-memory encoding: each
   -- load/store carries @align@ then @offset@ as u32 LEB immediates;
-  -- see Note [WASI linear-memory operators]).
+  -- See Note [WASI linear-memory operators]).
   | I_I32Load Word32 Word32
   | I_I64Load Word32 Word32
   | I_I32Load8U Word32 Word32
@@ -205,8 +205,8 @@ data WasmGlobal = WasmGlobal
   , wgInit :: [Instr]
   } deriving (Eq, Show)
 
--- | Exports: functions, globals, and linear memories by name (see
--- Note [WASI linear-memory operators]).
+-- | Exports: functions, globals, and linear memories by name
+-- (See Note [WASI linear-memory operators]).
 data WasmExport
   = ExpFunc String Word32
   | ExpGlobal String Word32
@@ -245,7 +245,7 @@ data WasmMem = WasmMem
 
 -- | A module: recursive type groups, imports, functions (each naming
 -- a flattened type index), globals, exports, optional start, element
--- segments, an optional single linear memory (see Note [WASI
+-- segments, an optional single linear memory (See Note [WASI
 -- linear-memory operators]) and function names for the name section.
 data WasmModule = WasmModule
   { wmTypes :: [RecGroup]

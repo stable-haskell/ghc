@@ -202,7 +202,7 @@ linkWasmModule mods entry = do
 linkWasmModules :: [MstgModule] -> MstgIdent -> Either String ByteString
 linkWasmModules mods entry = do
   linked <- linkWasmModule mods entry
-  Right (emitPhase2Bytes (Phase2Module linked []))
+  emitPhase2Bytes (Phase2Module linked [])
 
 -- | Merge, dead-strip, compile, bridge and emit one deterministic
 -- binary under a phase-2 configuration (WASI memories\/imports).
@@ -213,7 +213,7 @@ linkWasmModulesWith mods entry cfg = do
   reach <- linkReachable merged entry
   base <- compileModule wasmGcProfile (stripUnreachable merged reach) entry
   bridged <- addWasiBridge cfg base
-  Right (emitPhase2Bytes (Phase2Module bridged (maybe [] (: []) (p2Memory cfg))))
+  emitPhase2Bytes (Phase2Module bridged (maybe [] (: []) (p2Memory cfg)))
 
 -- | Lowercase hex manifest digest of linked bytes via the OS
 -- cryptographic library ('MstgCasHasher'); never hand-rolled.

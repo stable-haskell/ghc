@@ -7,7 +7,7 @@
 -- operation results of lifted type -- carries @"lifted"@ (see
 -- @StgToMstg.repJ@: @BoxedRep (Just Lifted)@; @BoxedRep Nothing@ yields
 -- @"boxed"@). The WasmGC lowering resolves those spellings to its
--- generic lifted-heap sort (see Note [Lifted heap references in
+-- generic lifted-heap sort (See Note [Lifted heap references in
 -- WasmGC] in MstgToWasmGc); this module owns the spelling vocabulary
 -- and the module-level completion the lowering relies on.
 module WasmGcRepNorm
@@ -32,8 +32,8 @@ import MstgAst
 -- JVM production lowerer already classifies into its generic reference
 -- lane ('JvmProductionLower.repLane'). All three denote a heap
 -- reference whose statically-known tycon (if any) is carried elsewhere;
--- the WasmGC lowering maps them to its generic closure sort (see
--- Note [Lifted heap references in WasmGC] in MstgToWasmGc).
+-- the WasmGC lowering maps them to its generic closure sort
+-- (See Note [Lifted heap references in WasmGC] in MstgToWasmGc).
 heapRepSpellings :: [String]
 heapRepSpellings = ["lifted", "boxed", "unboxed"]
 

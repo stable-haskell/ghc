@@ -298,10 +298,11 @@ buildNameSection wmod =
 
 -- | Build the @linking@ symbol table: one entry per export,
 -- functions in the function space and globals in the data space.
--- Linear-memory exports have no linking function\/data space (see
--- Note [WASI linear-memory operators] in 'WasmGcAst'): e2e units
--- are GC-pure, so a memory export is out of contract and fails
--- closed with @e2e-pipeline:@ instead of being misclassified.
+-- Linear-memory exports have no linking function\/data space
+-- (See Note [WASI linear-memory operators] in 'WasmGcAst'):
+-- e2e units are GC-pure, so a memory export is out of contract
+-- and fails closed with @e2e-pipeline:@ instead of being
+-- misclassified.
 buildLinkSymbols :: WasmModule -> Either String [LinkSymbol]
 buildLinkSymbols wmod = traverse oneExport (wmExports wmod)
   where

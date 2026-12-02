@@ -202,12 +202,16 @@ encodeMemorySection mems =
 -- sorts after function\/table and before global). Custom sections
 -- (id 0) stay last. Fails closed on malformed input.
 spliceMemorySection :: [Phase2Memory] -> ByteString -> Either String ByteString
-spliceMemorySection [] bs = Right bs
 spliceMemorySection mems bs = do
   checkPrefix bs
-  let body = B.drop 8 bs
-  inserted <- insertAt body
-  Right (B.take 8 bs <> B.pack inserted)
+  case mems of
+    -- No memories to splice: the input is returned unchanged, but the
+    -- header is still validated so truncated input fails closed.
+    [] -> Right bs
+    _ -> do
+      let body = B.drop 8 bs
+      inserted <- insertAt body
+      Right (B.take 8 bs <> B.pack inserted)
   where
     memBytes = encodeMemorySection mems
     checkPrefix input
@@ -239,12 +243,12 @@ spliceMemorySection mems bs = do
 
 -- | Emit deterministic phase-2 bytes for a module: the stock
 -- 'writeWasm' encoding plus the spliced memory section when the
--- module carries memories.
-emitPhase2Bytes :: Phase2Module -> ByteString
+-- module carries memories. Splice failures (truncated writer output,
+-- which never arises from 'writeWasm' itself) fail closed with
+-- 'Left' instead of raising.
+emitPhase2Bytes :: Phase2Module -> Either String ByteString
 emitPhase2Bytes pm =
-  case spliceMemorySection (pmMemories pm) (writeWasm (pmBase pm)) of
-    Right bs -> bs
-    Left err -> error err
+  spliceMemorySection (pmMemories pm) (writeWasm (pmBase pm))
 
 -- ---------------------------------------------------------------------------
 -- Tail-call helpers (Wasm 3.0 @0x12@\/@0x15@)

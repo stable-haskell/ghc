@@ -16,7 +16,7 @@
 -- @void@ with no representation lanes, refused pre-fix with @binder
 -- must carry exactly one rep lane@; the 'voidModule' fixture is
 -- producer-faithful (@binderReps = []@, void formal called with a
--- void actual) and covers the dummy-word repair (see Note [Zero-width
+-- void actual) and covers the dummy-word repair (See Note [Zero-width
 -- void binders in WasmGC] in MstgToWasmGc).
 module Main (main) where
 
@@ -135,8 +135,8 @@ fixtureModule =
     items = [MBindGroup False [entry]]
 
 -- | A zero-width @void@ binder: no representation lanes, exactly as
--- 'StgToMstg.idReps' records STG's zero-width void (see Note
--- [Zero-width void binders in WasmGC] in MstgToWasmGc).
+-- 'StgToMstg.idReps' records STG's zero-width void
+-- (See Note [Zero-width void binders in WasmGC] in MstgToWasmGc).
 voidB :: Integer -> MstgBinder
 voidB ord = MstgBinder (localIdent "void" ord) [] Nothing
 
@@ -260,10 +260,10 @@ positive ref = do
     (Left err, _) -> check ref ("raw fixture refused: " ++ err) False
     (_, Left err) -> check ref ("normalized fixture refused: " ++ err) False
   -- Zero-width void: a void formal binds, passes through a call, and
-  -- verifies, all through uniform dummy-word lanes (see Note
-  -- [Zero-width void binders in WasmGC] in MstgToWasmGc). The two
-  -- compilations are bound separately so the determinism leg is a
-  -- genuine relowering, not a reused value.
+  -- verifies, all through uniform dummy-word lanes
+  -- (See Note [Zero-width void binders in WasmGC] in MstgToWasmGc).
+  -- The two compilations are bound separately so the determinism
+  -- leg is a genuine relowering, not a reused value.
   let voidFirst = compileModule wasmGcProfile voidModule mainIdent
       voidSecond = compileModule wasmGcProfile voidModule mainIdent
   case voidFirst of
@@ -363,7 +363,7 @@ negative ref = do
   expectRefusal ref "multi-lane binder refused"
     "binder must carry exactly one rep lane"
     (compileModule wasmGcProfile twoLaneModule mainIdent)
-  -- A void scrutinee carries no primitive value (see Note [Zero-width
+  -- A void scrutinee carries no primitive value (See Note [Zero-width
   -- void binders in WasmGC] in MstgToWasmGc).
   let voidPrimEntry = MstgBind
         (MstgBinder mainIdent [liftedR] (Just False))

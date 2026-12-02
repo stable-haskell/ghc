@@ -545,7 +545,7 @@ t34Word64 =
       t34Op "int64ToInt#" [t34Var "i" 2] [t34IntR]
 
 -- Slot 7 Word-lane parity pin: the conversion + arithmetic family the
--- direct-native lanes now share with WasmGC (see Note [Word-lane
+-- direct-native lanes now share with WasmGC (See Note [Word-lane
 -- arithmetic and conversions] in MstgToArm64Atoms/MstgToX86_64Atoms).
 -- word2Int#(plusWord64#(4e9,4e9)) = 8000000000;
 -- narrow8Word#(511) = 255; word8ToWord#(200) = 200;
@@ -583,7 +583,7 @@ t34WordArith =
                                                 t34Op "+#" [t34Var "a8" 23, t34Var "ri" 8] [t34IntR]
 
 -- Slot 7 bit-count/byteswap pin: the direct-primop family the
--- direct-native lanes now share with WasmGC (see Note [Word bit-count
+-- direct-native lanes now share with WasmGC (See Note [Word bit-count
 -- and byteswap] in MstgToArm64Atoms/X86_64BinaryEncode and Note
 -- [Tier-3 primop families] in MstgToWasmGc). popCnt64#/clz64#/ctz64#/
 -- byteSwap64# over 0 and 1 plus popCnt#/clz#/ctz#/byteSwap# over
