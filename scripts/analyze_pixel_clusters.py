@@ -6,7 +6,7 @@ Reads the longitudinal ``(commits x tests x ways x targets)`` run store built
 by ``scripts/testsuite_pixel_matrix.py`` and reports, per ``(target, way)``
 facet in chronological commit order:
 
-1. **Parity deltas** against the ``stock-ghc-oracle`` baseline
+1. **Parity deltas** against the stock-oracle baseline
    (``PASS``, ``FAIL``, ``FAIL:COMPILE``, ``FAIL:COMPILE_TIMEOUT``,
    ``BLOCKED``, ``SKIPPED`` counts plus stock-``PASS`` match/regression
    tallies and commit-over-commit deltas).
@@ -25,7 +25,7 @@ Modes: ``--json <path>`` and ``--markdown <path>`` write reports,
 ``--summary <path>`` writes the compact JSON summary consumed by
 ``run_upstream_runtests.py --cluster-report``; ``--check`` runs the
 strict schema/parity gate (refuses corrupt stores, empty-outcome runs,
-a missing ``stock-ghc-oracle`` baseline, or duplicate/non-deterministic
+a missing stock-oracle baseline, or duplicate/non-deterministic
 run IDs) printing a one-line-per-facet summary and writing zero files.
 
 ``--by-error-sig`` adds commit-over-commit error-signature clustering:
@@ -67,6 +67,18 @@ DEFAULT_STORE = REPO / "docs" / "reports" / "testsuite-pixel-normal.json"
 DEFAULT_CATALOG = REPO / "docs" / "testing" / "testsuite-catalog.json"
 
 SCHEMA = 1
+
+# Stock-oracle baseline labels: the matrix ingestor canonicalizes the
+# legacy ``"stock-ghc-oracle"`` label to ``"stock"`` on ingest (see
+# ``STOCK_TARGETS`` in ``scripts/testsuite_pixel_matrix.py``), so both
+# spellings identify the baseline here.  Mirrors that registry; a label
+# outside this pair is a genuine non-stock facet, never a baseline.
+STOCK_TARGETS = ("stock", "stock-ghc-oracle")
+
+
+def is_stock_target(target) -> bool:
+    """True for either stock-oracle label (canonical or legacy)."""
+    return target in STOCK_TARGETS
 
 # Exact per-cell verdicts the run store may carry.  ``EXPECTED_BROKEN`` /
 # ``UNEXPECTED_PASS`` are accepted (the store carries them) but parity
@@ -234,7 +246,8 @@ class MissingBaselineError(StoreError):
     """The store is well-formed but carries no stock-oracle baseline.
 
     Unlike corruption, this is a missing prerequisite: cluster parity
-    needs a ``stock-ghc-oracle`` run to compare against.  Callers that
+    needs a stock-oracle run (canonical ``"stock"`` or legacy
+    ``"stock-ghc-oracle"``) to compare against.  Callers that
     can render honestly without clusters (the standalone HTML viewer)
     catch this specifically; every other gate still fails closed.
     """
@@ -332,15 +345,19 @@ def _run_sort_key(run):
 
 
 def pick_stock_baseline(runs):
-    """Return the earliest ``stock-ghc-oracle`` run (deterministic).
+    """Return the earliest stock-oracle run (deterministic).
+
+    Either stock label (canonical ``"stock"`` or legacy
+    ``"stock-ghc-oracle"``) identifies the baseline; the earliest run
+    by :func:`_run_sort_key` wins across both spellings.
 
     Raises :class:`MissingBaselineError` (a :class:`StoreError`) when no
     baseline run exists, so callers can tell a missing prerequisite
     apart from a corrupt store.
     """
-    stock = [r for r in runs if r["target"] == "stock-ghc-oracle"]
+    stock = [r for r in runs if is_stock_target(r.get("target"))]
     if not stock:
-        raise MissingBaselineError("missing stock-ghc-oracle baseline")
+        raise MissingBaselineError("missing stock-oracle baseline")
     stock.sort(key=_run_sort_key)
     return stock[0]
 
@@ -349,7 +366,7 @@ def facet_series(runs):
     """Group non-stock runs by ``(target, way)`` in chronological order."""
     groups: dict = {}
     for run in runs:
-        if run["target"] == "stock-ghc-oracle":
+        if is_stock_target(run.get("target")):
             continue
         groups.setdefault((run["target"], run["way"]), []).append(run)
     for key in groups:
@@ -507,7 +524,7 @@ def compute_error_sig_clusters(runs, by_id, closed_globs=()):
     :func:`compute_clusters`.
     """
     series = facet_series([r for r in runs
-                           if r.get("target") != "stock-ghc-oracle"])
+                           if not is_stock_target(r.get("target"))])
     clusters = []
     for (target, way), facet_runs in series.items():
         if len(facet_runs) < 2:
