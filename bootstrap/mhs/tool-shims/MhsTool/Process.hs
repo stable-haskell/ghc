@@ -263,7 +263,7 @@ showCommandForUser :: FilePath -> [String] -> String
 showCommandForUser cmd args = unwords (map quote (cmd : args))
   where
     quote s
-      | any (`elem` " \t\"'") s = show s
+      | any (`elem` (" \t\"'" :: String)) s = show s
       | otherwise                = s
 
 system :: String -> IO ExitCode
