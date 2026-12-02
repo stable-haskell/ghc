@@ -21680,8 +21680,8 @@
       "default": "false",
       "production_reads": 27,
       "production_mentions": 1,
-      "test_refs": 492,
-      "override_refs": 386,
+      "test_refs": 493,
+      "override_refs": 387,
       "hot_reads": 28,
       "first_hot_read": "jvm/rts/src/ghcjvm/rts/Apply.java:36",
       "values_seen": [],
@@ -21790,19 +21790,19 @@
         },
         {
           "file": "jvm/rts/src/ghcjvm/rts/Fiber.java",
-          "line": 4979,
+          "line": 4983,
           "role": "read",
           "detail": "Boolean.getBoolean=false"
         },
         {
           "file": "jvm/rts/src/ghcjvm/rts/Fiber.java",
-          "line": 5120,
+          "line": 5124,
           "role": "override",
           "detail": "-D=true}"
         },
         {
           "file": "jvm/rts/src/ghcjvm/rts/Fiber.java",
-          "line": 5127,
+          "line": 5131,
           "role": "read",
           "detail": "Boolean.getBoolean=false"
         },
@@ -25863,30 +25863,30 @@
       "test_refs": 3,
       "override_refs": 2,
       "hot_reads": 3,
-      "first_hot_read": "jvm/rts/src/ghcjvm/rts/Fiber.java:5128",
+      "first_hot_read": "jvm/rts/src/ghcjvm/rts/Fiber.java:5132",
       "values_seen": [],
       "defining": [
         {
           "file": "jvm/rts/src/ghcjvm/rts/Fiber.java",
-          "line": 5121,
+          "line": 5125,
           "role": "override",
           "detail": "-D=false}"
         },
         {
           "file": "jvm/rts/src/ghcjvm/rts/Fiber.java",
-          "line": 5128,
+          "line": 5132,
           "role": "read",
           "detail": "System.getProperty=unset"
         },
         {
           "file": "jvm/rts/src/ghcjvm/rts/Fiber.java",
-          "line": 5131,
+          "line": 5135,
           "role": "read",
           "detail": "parseBoolean(getProperty)=true"
         },
         {
           "file": "jvm/rts/src/ghcjvm/rts/Fiber.java",
-          "line": 5136,
+          "line": 5140,
           "role": "read",
           "detail": "parseBoolean(getProperty)=true"
         },
