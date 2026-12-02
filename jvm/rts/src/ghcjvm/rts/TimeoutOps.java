@@ -290,16 +290,29 @@ public final class TimeoutOps {
    * Arm one entry on {@code q}. Caller holds no locks. Invalidates the
    * single-fiber unbounded speculation exactly like {@link TimerService#arm}
    * (an armed timeout can interrupt an unbounded loop).
+   *
+   * <p>See Note [Timeout deadline saturation].
    */
   static TimeoutEntry arm(Queue q, Fiber target, long micros, Object justInfo, Object nothingValue) {
     long now = nowNanos();
+    // Note [Timeout deadline saturation]
+    // The old threshold test (micros > MAX/1000 - 1) left a residue window:
+    // micros just below the threshold still overflows when the live clock
+    // sits above (MAX - micros*1000) ~ always, since nanoTime is far past
+    // 1807ns ~ so a ~292k-year timeout wrapped to a negative deadline and
+    // fired immediately (never-early violated). Exact overflow detection on
+    // both the micros-to-nanos scale and the clock addition saturates every
+    // out-of-range deadline to Long.MAX_VALUE, which fireDue can never reach.
+    // micros <= 0 is out of contract (enterTimeout only arms micros > 0);
+    // exact arithmetic keeps in-range non-positive values due-or-past
+    // instead of wrapping; only a product that itself overflows saturates.
     long deadline;
-    if (micros > (Long.MAX_VALUE / 1_000L) - 1) {
-      // Saturate: beyond ~292k years the timer never fires (base would wrap
-      // the delay the same way in practice: unobservable).
+    try {
+      deadline = Math.addExact(now, Math.multiplyExact(micros, 1_000L));
+    } catch (ArithmeticException overflow) {
+      // Beyond ~292k years the timer never fires (base would wrap the delay
+      // the same way in practice: unobservable).
       deadline = Long.MAX_VALUE;
-    } else {
-      deadline = now + micros * 1_000L;
     }
     TimeoutEntry e = new TimeoutEntry(q, target, deadline, justInfo, nothingValue);
     synchronized (RtsLock.LOCK) {
