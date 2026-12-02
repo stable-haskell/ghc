@@ -6324,12 +6324,11 @@ public final class BigNatOps {
    * Pure-limb Stein GCD of trimmed magnitudes, or {@code null} when either
    * side exceeds {@link #GCD_LIMB_CAP} (caller falls back to BigInteger).
    * Zero inputs yield the other side trimmed (gcd(0,0) is empty). The
-   * working buffers are reused across steps ({@link #subLimbsInPlace},
-   * {@link #stripInPlace}: zero allocation per step); unequal trimmed
-   * lengths decide the larger side with no comparison scan, and equal
-   * lengths compare top-down (usually one limb) before a single in-place
-   * subtract-and-strip. At most two limbs per side short-circuit through
-   * the register-only Lehmer basecase ({@link #gcdLehmer2}).
+   * inputs are borrowed and never mutated: one working copy per side feeds
+   * the shared in-place core ({@link #gcdReduceInPlace}). Callers holding
+   * freshly allocated exact-length magnitudes (see {@link #gcdLimbsOwned})
+   * skip the working copies. At most two limbs per side short-circuit
+   * through the register-only Lehmer basecase ({@link #gcdLehmer2}).
    */
   static long[] gcdLimbsPure(long[] a, int an, long[] b, int bn) {
     while (an > 0 && a[an - 1] == 0L) {
@@ -6347,10 +6346,52 @@ public final class BigNatOps {
     if (an > GCD_LIMB_CAP || bn > GCD_LIMB_CAP) {
       return null;
     }
-    long[] u = Arrays.copyOf(a, an);
-    long[] v = Arrays.copyOf(b, bn);
-    int ulen = an;
-    int vlen = bn;
+    return gcdReduceInPlace(Arrays.copyOf(a, an), an, Arrays.copyOf(b, bn), bn);
+  }
+
+  /**
+   * Lane rts-gcd-dedup: caller-owned Stein GCD, bit-for-bit {@link
+   * #gcdLimbsPure} on the result. The inputs are consumed: {@code a[0..an)}
+   * and {@code b[0..bn)} must be freshly allocated caller-owned arrays with
+   * exact lengths ({@code a.length == an}, {@code b.length == bn}, as
+   * produced by {@link #magLimbsCons}, {@link #magLimbsNatCons}, or {@link
+   * #limbsOf} passed with {@code .length}). The Stein working buffers ARE
+   * the input arrays, so the second {@code Arrays.copyOf} pair is skipped
+   * and the single allocation-side copy is reduced in place; zero legs
+   * return the surviving owned side directly. Callers that read the
+   * magnitudes after the GCD (exact division, LCM multiply) must keep using
+   * {@link #gcdLimbsPure}: reducing owned buffers in place would corrupt
+   * the dividend or multiplicand (no aliasing leak of mutated limbs).
+   */
+  static long[] gcdLimbsOwned(long[] a, int an, long[] b, int bn) {
+    while (an > 0 && a[an - 1] == 0L) {
+      an--;
+    }
+    while (bn > 0 && b[bn - 1] == 0L) {
+      bn--;
+    }
+    if (an == 0) {
+      return b;
+    }
+    if (bn == 0) {
+      return a;
+    }
+    if (an > GCD_LIMB_CAP || bn > GCD_LIMB_CAP) {
+      return null;
+    }
+    return gcdReduceInPlace(a, an, b, bn);
+  }
+
+  /**
+   * Lane rts-gcd-dedup: shared in-place Stein core. The working buffers
+   * {@code u[0..ulen)}, {@code v[0..vlen)} are reused across steps ({@link
+   * #subLimbsInPlace}, {@link #stripInPlace}: zero allocation per step);
+   * unequal trimmed lengths decide the larger side with no comparison scan,
+   * and equal lengths compare top-down (usually one limb) before a single
+   * in-place subtract-and-strip. Both sides are known nonzero and within
+   * {@link #GCD_LIMB_CAP} here. Only the final shifted copy allocates.
+   */
+  private static long[] gcdReduceInPlace(long[] u, int ulen, long[] v, int vlen) {
     int tzU = ctzLimbs(u, ulen);
     int tzV = ctzLimbs(v, vlen);
     int shift = Math.min(tzU, tzV);
@@ -6583,6 +6624,9 @@ public final class BigNatOps {
     if (an <= 4 && bn <= 4) {
       // W16-4: 3-4 limb shapes ride the pure-limb Stein engine on
       // zero-copy staged limbs (no limbsOf traffic, no BigInteger).
+      // Lane rts-gcd-dedup: staging arrays are over-long (length 4 past
+      // the effective count), so the borrowed pure leg stays: the owned
+      // leg requires exact-length inputs.
       long[] g = gcdLimbsPure(
           new long[] {
             limbAt(av, an, 0), limbAt(av, an, 1), limbAt(av, an, 2), limbAt(av, an, 3)
@@ -6600,7 +6644,9 @@ public final class BigNatOps {
     if (an <= GCD_LIMB_CAP && bn <= GCD_LIMB_CAP) {
       long[] ma = limbsOf(av);
       long[] mb = limbsOf(bv);
-      long[] g = gcdLimbsPure(ma, ma.length, mb, mb.length);
+      // Lane rts-gcd-dedup: freshly copied magnitudes are reduced in place;
+      // the BigInteger fallback re-reads the ByteArrays, never the buffers.
+      long[] g = gcdLimbsOwned(ma, ma.length, mb, mb.length);
       if (g != null) {
         f.r[0] = pack(g, g.length);
         return true;
@@ -12198,7 +12244,10 @@ public final class BigNatOps {
     long[] ma = magLimbsCons(ca);
     long[] mb = magLimbsCons(cb);
     if (ma.length <= GCD_LIMB_CAP && mb.length <= GCD_LIMB_CAP) {
-      long[] g = gcdLimbsPure(ma, ma.length, mb, mb.length);
+      // Lane rts-gcd-dedup: freshly allocated magnitudes are reduced in
+      // place (no second copy); the BigInteger fallback re-derives from
+      // the Cons, never from the consumed buffers.
+      long[] g = gcdLimbsOwned(ma, ma.length, mb, mb.length);
       if (g != null) {
         f.r[0] = packSignedLimbs(f, g.length == 0 ? 0 : 1, g, infoIS, infoIP, infoIN);
         return true;
@@ -12270,7 +12319,8 @@ public final class BigNatOps {
     long[] ma = magLimbsCons(ca);
     long[] mb = magLimbsCons(cb);
     if (ma.length <= GCD_LIMB_CAP && mb.length <= GCD_LIMB_CAP) {
-      long[] g = gcdLimbsPure(ma, ma.length, mb, mb.length);
+      // Lane rts-gcd-dedup: same owned in-place reduction as integerGcd.
+      long[] g = gcdLimbsOwned(ma, ma.length, mb, mb.length);
       if (g != null) {
         Con r = packSignedLimbs(null, g.length == 0 ? 0 : 1, g, is, ip, in);
         chargeDirect(f, r, ca, cb);
@@ -12308,6 +12358,9 @@ public final class BigNatOps {
     long[] ma = magLimbsCons(ca);
     long[] mb = magLimbsCons(cb);
     if (ma.length <= GCD_LIMB_CAP && mb.length <= GCD_LIMB_CAP) {
+      // Lane rts-gcd-dedup: the borrowed pure leg stays here: ma/mb feed
+      // the exact division and multiply below, so reducing them in place
+      // would corrupt the dividend and multiplicand.
       long[] g = gcdLimbsPure(ma, ma.length, mb, mb.length);
       if (g != null && g.length != 0
           && ma.length <= QUOTREM_LIMB_CAP && g.length <= QUOTREM_LIMB_CAP) {
@@ -13205,6 +13258,9 @@ public final class BigNatOps {
         && de <= GCD_LIMB_CAP
         && ne <= QUOTREM_LIMB_CAP
         && de <= QUOTREM_LIMB_CAP) {
+      // Lane rts-gcd-dedup: the borrowed pure leg stays here: mn/md feed
+      // the exact divisions below, so reducing them in place would corrupt
+      // the numerators being divided.
       long[] gg = gcdLimbsPure(mn, ne, md, de);
       if (gg == null) {
         gg = limbsOf(fromBigInteger(
@@ -13589,7 +13645,10 @@ public final class BigNatOps {
       return true;
     }
     if (ma.length <= GCD_LIMB_CAP && mb.length <= GCD_LIMB_CAP) {
-      long[] g = gcdLimbsPure(ma, ma.length, mb, mb.length);
+      // Lane rts-gcd-dedup: freshly allocated magnitudes are reduced in
+      // place (no second copy); the BigInteger fallback re-derives from
+      // the Cons, never from the consumed buffers.
+      long[] g = gcdLimbsOwned(ma, ma.length, mb, mb.length);
       if (g != null) {
         f.r[0] = packUnsignedLimbs(f, g, infoNS, infoNB);
         return true;
@@ -13618,6 +13677,9 @@ public final class BigNatOps {
       return true;
     }
     if (ma.length <= GCD_LIMB_CAP && mb.length <= GCD_LIMB_CAP) {
+      // Lane rts-gcd-dedup: the borrowed pure leg stays here: ma/mb feed
+      // the exact division and multiply below, so reducing them in place
+      // would corrupt the dividend and multiplicand.
       long[] g = gcdLimbsPure(ma, ma.length, mb, mb.length);
       if (g != null && g.length != 0
           && ma.length <= QUOTREM_LIMB_CAP && g.length <= QUOTREM_LIMB_CAP) {
