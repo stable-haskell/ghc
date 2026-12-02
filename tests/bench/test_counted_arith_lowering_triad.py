@@ -19,9 +19,11 @@ re-runs the legacy runner from the entry formals. The legacy runner call
 is retained in the bytes as the fail-closed slow path.
 
 100% general (gates only on quad opcodes in ``isDirectOp``, register
-indices, and loop-invariant shapes; zero benchmark-name/symbol/constant
-special-casing, zero new product flags, zero behavior change: anything
-outside the direct vocabulary keeps the legacy call).
+indices, loop-invariant shapes, and a per-round helper-call budget;
+zero benchmark-name/symbol/constant special-casing, zero new product
+flags, zero behavior change: anything outside the direct vocabulary
+— or any per-round body beyond a small handful of helper-call quads —
+keeps the legacy call).
 
 INV-QUAL-007 triad mapping (``+``/``-`` legs live in the Java gate plus
 the Python oracles below; the regression legs pin the lane):
@@ -66,6 +68,10 @@ LIMIT = 5
 # The select legs pin the multi-branch stack shape behind the
 # b32$jvmDirect offset-385 mismatch (a COUNTED_OP_W_SEL quad whose long
 # condition the emitter must compare against zero before branching).
+# The multicall legs pin the helper-call profitability budget: a
+# five-link per-round add chain refuses the direct path (no
+# integerAddDirect in the bytes) and keeps the legacy runner, while a
+# two-link chain stays direct.
 REGRESSION_MARKERS = (
     "w34av-add-direct-emitted",
     "w34av-add-slowpath-retained",
@@ -73,6 +79,8 @@ REGRESSION_MARKERS = (
     "w34av-mod-slowpath-retained",
     "w34av-select-direct-emitted",
     "w34av-select-slowpath-retained",
+    "w34av-multicall-no-direct",
+    "w34av-multicall-legacy-emitted",
 )
 
 # Positive legs: valid behaviour that must stay green.
@@ -84,6 +92,9 @@ POSITIVE_MARKERS = (
     "w34av-select-exec-agrees",
     "w34av-select-wide-acc-agrees",
     "w34av-select-zero-trip-exits",
+    "w34av-twoadd-direct-emitted",
+    "w34av-twoadd-exec-agrees",
+    "w34av-multicall-exec-agrees",
     "w34av-time-direct-agrees",
 )
 
@@ -97,6 +108,8 @@ NEGATIVE_MARKERS = (
     "w34av-pin-bad-acc-zero-trip-refused",
     "w34av-select-badlit-refused-fallback",
     "w34av-select-badlit-exec-agrees",
+    "w34av-multicall-zero-trip-exits",
+    "w34av-multicall-raising-acc-refuses",
 )
 
 
@@ -184,6 +197,16 @@ class RegressionSourcePins(unittest.TestCase):
         text = LOWERING.read_text(encoding="utf-8")
         self.assertIn("if (litVal != 0L && litVal != 1L) {", text)
         self.assertIn("c.alts() == null || c.alts().size() != 2", text)
+
+    def test_helper_call_budget_declared_once(self) -> None:
+        # The profitability refusal the multicall legs pin: per-round
+        # bodies beyond a small handful of helper-call quads keep the
+        # legacy runner.
+        text = LOWERING.read_text(encoding="utf-8")
+        self.assertEqual(text.count("MAX_DIRECT_BODY_HELPER_CALLS"), 2)
+        self.assertIn("countDirectHelperCalls(body) > MAX_DIRECT_BODY_HELPER_CALLS", text)
+        self.assertEqual(text.count("boolean isDirectHelperCall("), 1)
+        self.assertEqual(text.count("int countDirectHelperCalls("), 1)
 
     def test_no_benchmark_symbol_special_casing(self) -> None:
         text = LOWERING.read_text(encoding="utf-8")

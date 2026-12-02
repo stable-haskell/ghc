@@ -7349,6 +7349,18 @@ final class JvmDirectWorkerLowering {
     // vocabulary, and the emitter falls back to the legacy call, which
     // keeps emitting the {@code runCountedIntegerLoop} reference the
     // Wave34AP gate pins.
+    //
+    // <p>Profitability: every Integer quad lowers to a {@code *Direct}
+    // helper invocation plus a null-gate and a fallback edge, while the
+    // legacy runner steps the same quad from scratch limb banks with no
+    // call and no edge (and additionally shape-matches multi-call
+    // bodies once per entry). The validator therefore admits the direct
+    // path only while the per-round body carries at most a small handful
+    // of helper-call quads (single-step recurrences: one or two); any
+    // larger body keeps the legacy call, which stays bit-identical on
+    // values, charges, and faults. Pure word quads stay unbounded: they
+    // lower to straight-line {@code long} bytecode the runner can only
+    // interpret, so the direct path strictly wins them at any count.
 
     /**
      * Direct-lowering register homes: {@code wRegs[r]} is the {@code
@@ -7540,6 +7552,15 @@ final class JvmDirectWorkerLowering {
           }
         }
       }
+      // See Note [Counted-Arith Direct Lowering] (profitability): the
+      // per-round body pays one helper invocation plus a null-gate and a
+      // fallback edge per Integer quad, so beyond a small handful of
+      // such quads the legacy runner wins and the direct path is
+      // unprofitable. Refusing here (before any emission) keeps the
+      // legacy call with identical values, charges, and faults.
+      if (countDirectHelperCalls(body) > MAX_DIRECT_BODY_HELPER_CALLS) {
+        return false;
+      }
       return true;
     }
 
@@ -7657,6 +7678,48 @@ final class JvmDirectWorkerLowering {
       defI[dst] = true;
       directIRegs[dst] = e.tmp(Rep.LIFTED);
       return true;
+    }
+
+    /**
+     * Per-round helper-call budget for the direct path (see the
+     * profitability gate in {@link #validateDirectQuads} and Note
+     * [Counted-Arith Direct Lowering]). At most this many Integer quads
+     * per round lower direct; any larger body keeps the legacy runner.
+     * Admitted single-step recurrences carry one or two helper calls per
+     * round, while multi-step arithmetic bodies carry an order of
+     * magnitude more, so the budget separates them structurally with
+     * headroom on both sides.
+     */
+    static final int MAX_DIRECT_BODY_HELPER_CALLS = 4;
+
+    /**
+     * True for quads the direct emitter lowers to a {@code *Direct}
+     * helper invocation (an accumulator or conversion step with a
+     * fail-closed {@code null} gate). Word and move quads lower to
+     * straight-line bytecode with no call.
+     */
+    static boolean isDirectHelperCall(int op) {
+      return op == BigNatOps.COUNTED_OP_INT_ADD
+          || op == BigNatOps.COUNTED_OP_INT_SUB
+          || op == BigNatOps.COUNTED_OP_INT_MUL
+          || op == BigNatOps.COUNTED_OP_INT_MOD
+          || op == BigNatOps.COUNTED_OP_INT_QUOT
+          || op == BigNatOps.COUNTED_OP_INT_REM
+          || op == BigNatOps.COUNTED_OP_INT_FROM_W;
+    }
+
+    /**
+     * Helper-call quads in one quad program (see {@link
+     * #isDirectHelperCall}).
+     */
+    static int countDirectHelperCalls(List<int[]> prog) {
+      int n = 0;
+      for (int[] q : prog) {
+        if (isDirectHelperCall(q[0])) {
+          n++;
+        }
+      }
+      return n;
     }
 
     /** True for every quad opcode the direct emitter lowers. */

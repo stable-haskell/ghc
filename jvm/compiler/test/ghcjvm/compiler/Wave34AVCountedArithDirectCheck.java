@@ -76,6 +76,11 @@ import java.util.Map;
  *   <li>Test 3b (direct entry pins): a non-{@code Integer} evaluated
  *   box is refused by the new direct entry gates, pinned via the
  *   bridge {@code jvmDirectAborts} counter.</li>
+ *   <li>Test 6 (helper-call profitability): a two-link {@code
+ *   integerAdd} chain per round stays inside the direct helper-call
+ *   budget and lowers direct; a five-link chain exceeds it, keeps the
+ *   legacy runner, and still executes the closed form exactly (plus
+ *   the zero-trip and raising-accumulator legs).</li>
  * </ul>
  *
  * <p>Standalone: {@code main} prints {@code
@@ -722,6 +727,144 @@ public final class Wave34AVCountedArithDirectCheck {
     check(true, "w34av-select-badlit-exec-agrees");
   }
 
+  // ------------------------------------------------ Test 6: helper-call profitability budget
+  //
+  // A chain of single-default {@code integerAdd} cases per round carries
+  // one helper call per link. A short chain (two adds) stays inside the
+  // direct helper-call budget and lowers direct; a long chain (five
+  // adds) exceeds it, so the validator refuses the direct path
+  // fail-closed and the worker keeps the legacy runner (See Note
+  // [Counted-Arith Direct Lowering], profitability, in {@code
+  // JvmDirectWorkerLowering}). Execution matches the closed form on
+  // every input either way, the zero-trip exit carries the initial
+  // accumulator, and a raising accumulator aborts through the legacy
+  // entry gates.
+
+  /**
+   * Counted-loop document chaining {@code adds} single-default {@code
+   * integerAdd} cases per round: each link feeds the next through a
+   * fresh int temporary, ending at the unique self tail.
+   */
+  private static Doc buildMultiAddLoopDoc(String module, int adds, long limit) {
+    ordSeq = 0;
+    String bignumUnit = "ghc-internal";
+    String bignumMod = "GHC.Internal.Bignum.Integer";
+    Ident isCon = conIdent(bignumUnit, bignumMod, "IS");
+    Ident stepExt = gid(bignumUnit, bignumMod, "integerAdd");
+    Ident entryTop = gid("w34av", module, "entry");
+    Ident goB = lid("go");
+    Ident accB = lid("acc");
+    Ident rB = lid("r");
+    Ident acc1B = lid("acc1");
+    Ident hdB = lid("hd");
+    Ident mB = lid("m");
+    Ident r1B = lid("r1");
+    Ident seedB = lid("seed");
+    List<Ident> linkB = new ArrayList<>();
+    for (int i = 0; i < adds; i++) {
+      linkB.add(lid("t" + i));
+    }
+    Expr tail = new App(goB, List.of(new VarArg(linkB.get(adds - 1)), new VarArg(r1B)));
+    for (int i = adds - 1; i >= 0; i--) {
+      Arg prev = i == 0 ? new VarArg(acc1B) : new VarArg(linkB.get(i - 1));
+      tail = singleDefault(
+          new App(stepExt, List.of(prev, new VarArg(mB))),
+          new Binder(linkB.get(i), LIFTED, false), algAlt(), tail);
+    }
+    Expr bump = singleDefault(
+        new OpE(primop("+#"), List.of(new VarArg(rB), new LitArg(intLit("1"))), INT, null),
+        new Binder(r1B, INT, false), primAlt(), tail);
+    Expr header = new CaseE(
+        new OpE(primop(">=#"), List.of(new VarArg(rB), new LitArg(intLit(Long.toString(limit)))), INT, null),
+        new Binder(hdB, INT, false), primAlt(),
+        List.of(
+            new Alt("default", null, null, List.of(), bump),
+            new Alt("lit", null, intLit("1"), List.of(), new App(acc1B, List.of()))));
+    Expr goBody = singleDefault(new App(accB, List.of()),
+        new Binder(acc1B, LIFTED, false), algAlt(), header);
+    Closure goCl = new Closure("reentrant", "dont-care", List.of(goB, mB),
+        List.of(new Binder(accB, LIFTED, false), new Binder(rB, INT, false)),
+        goBody, LIFTED, false);
+    Bind goBind = new Bind(new Binder(goB, LIFTED, false), goCl);
+    Expr entryBody = new LetE(false, true, List.of(goBind),
+        new App(goB, List.of(new VarArg(accB), new VarArg(seedB))));
+    Closure entryCl = new Closure("reentrant", "dont-care", List.of(),
+        List.of(new Binder(accB, LIFTED, false), new Binder(seedB, INT, false),
+            new Binder(mB, LIFTED, false)),
+        entryBody, LIFTED, false);
+    Map<String, Constructor> ctors = new LinkedHashMap<>();
+    ctors.put(isCon.key(), new Constructor(isCon,
+        tyconIdent(bignumUnit, bignumMod, "Integer"), 1, 1, List.of(Rep.INT), null));
+    Map<String, External> exts = new LinkedHashMap<>();
+    exts.put(stepExt.key(),
+        new External(stepExt, 2, "function", "", List.of(Rep.LIFTED, Rep.LIFTED), false));
+    return new Doc("w34av", module, List.of(),
+        List.of(new BindGroup(false,
+            List.of(new Bind(new Binder(entryTop, LIFTED, true), entryCl)))),
+        ctors, Map.of(), exts,
+        new Interface("bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb", Map.of()));
+  }
+
+  /** Closed form for the chained-add recurrence. */
+  private static BigInteger multiAddRef(BigInteger acc0, BigInteger m, long seed, long limit, int adds) {
+    if (seed >= limit) {
+      return acc0;
+    }
+    return acc0.add(m.multiply(BigInteger.valueOf(limit - seed)).multiply(BigInteger.valueOf(adds)));
+  }
+
+  private static void multiCallProfitabilityPin() throws Exception {
+    // Boundary: a two-link chain stays inside the budget and lowers direct.
+    Doc twoPre = buildMultiAddLoopDoc("TwoAddTest", 2, 5L);
+    JstgVerify.verify(twoPre);
+    OptCtx twoCtx = new OptCtx(true, 4);
+    Doc twoPost = JstgOpt.run(twoPre, "stream-fold", twoCtx);
+    JstgVerify.verify(twoPost);
+    Compiled twoC = compileDoc(twoPost);
+    checkLoader(twoC, "twoadd-post");
+    check(bytesContain(twoC.bytes(), "integerAddDirect"), "w34av-twoadd-direct-emitted");
+    for (long seed : new long[] {-1L, 0L, 2L, 5L, 6L}) {
+      BigInteger want = multiAddRef(BigInteger.ZERO, BigInteger.valueOf(3), seed, 5L, 2);
+      Run got = runLoopEntry(twoC, "TwoAddTest", conInteger(BigInteger.ZERO), seed,
+          BigInteger.valueOf(3));
+      if (got.abort() || !want.equals(got.value())) {
+        check(false, "w34av-twoadd-exec-seed-" + seed);
+      }
+    }
+    check(true, "w34av-twoadd-exec-agrees");
+    // Over budget: a five-link chain refuses the direct path fail-closed,
+    // keeps the legacy runner, and executes the closed form exactly.
+    Doc fivePre = buildMultiAddLoopDoc("FiveAddTest", 5, 5L);
+    JstgVerify.verify(fivePre);
+    OptCtx fiveCtx = new OptCtx(true, 4);
+    Doc fivePost = JstgOpt.run(fivePre, "stream-fold", fiveCtx);
+    JstgVerify.verify(fivePost);
+    Compiled fiveC = compileDoc(fivePost);
+    checkLoader(fiveC, "fiveadd-post");
+    check(!bytesContain(fiveC.bytes(), "integerAddDirect"), "w34av-multicall-no-direct");
+    check(bytesContain(fiveC.bytes(), "runCountedIntegerLoop"), "w34av-multicall-legacy-emitted");
+    BigInteger wide = BigInteger.TWO.pow(70).add(BigInteger.valueOf(12345));
+    for (long seed : new long[] {-1L, 0L, 2L, 4L}) {
+      for (BigInteger m : new BigInteger[] {BigInteger.ONE, BigInteger.valueOf(-7), wide}) {
+        BigInteger want = multiAddRef(BigInteger.ZERO, m, seed, 5L, 5);
+        Run got = runLoopEntry(fiveC, "FiveAddTest", conInteger(BigInteger.ZERO), seed, m);
+        if (got.abort() || !want.equals(got.value())) {
+          check(false, "w34av-multicall-exec-seed-" + seed + "-m-" + m);
+        }
+      }
+    }
+    check(true, "w34av-multicall-exec-agrees");
+    Run zeroTrip = runLoopEntry(
+        fiveC, "FiveAddTest", conInteger(BigInteger.valueOf(42)), 5L, BigInteger.valueOf(3));
+    check(!zeroTrip.abort() && BigInteger.valueOf(42).equals(zeroTrip.value()),
+        "w34av-multicall-zero-trip-exits");
+    Thunk raising = new Thunk(
+        Info.thunk(new NeverEntered(), 0, "w34av-unevaluated"), new long[0], new Object[0]);
+    raising.publishRaise(new HsException(HsException.USER, "w34av-boom"));
+    Run looping = runLoopEntry(fiveC, "FiveAddTest", raising, 0L, BigInteger.valueOf(3));
+    check(looping.abort(), "w34av-multicall-raising-acc-refuses");
+  }
+
   /** Thunk code that must never run: forcing it is a test failure. */
   private static final class NeverEntered extends Code {
     @Override
@@ -770,6 +913,7 @@ public final class Wave34AVCountedArithDirectCheck {
     directEntryRefusalPins();
     selectPipeline();
     selectRefusalPin();
+    multiCallProfitabilityPin();
     timingLeg();
     System.out.println(
         "Wave34AVCountedArithDirectCheck: " + passed + " passed, " + failed + " failed");
