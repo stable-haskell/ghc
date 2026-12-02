@@ -2847,6 +2847,59 @@ def _gantt_xw(start_min: int, end_min: int, label_w: int = 176,
     return x, w
 
 
+def _gantt_resolve_scale(items: list[dict],
+                         lookback_min: int | None = None,
+                         gaps: list[tuple[int, int]] | None = None,
+                         keep_min: int = IDLE_GAP_KEEP_MIN,
+                         label_w: int = 176) -> tuple[int, float, int, float]:
+    """Compute canonical ``(min_min, hour_px, span_min, disp_span)`` for Gantt SVGs.
+
+    Shared by ``_gantt_bars_svg`` and the pre-packed By-Track layout so By-Lane
+    bars, By-Track bars, connector arrows, axis ticks, and the red ``Now`` line
+    always share the exact same ``hour_px`` scale even when long history
+    triggers the 8000px SVG width cap.
+    """
+    hour_px = 90.0
+    clean_gaps = [(int(gs), int(ge)) for gs, ge in (gaps or [])
+                  if isinstance(gs, int) and isinstance(ge, int) and ge > gs]
+    if lookback_min is None:
+        try:
+            need = max([-int(i.get("start_min", 0))
+                        for i in items if isinstance(i, dict)] or [0])
+        except (TypeError, ValueError):
+            need = 0
+        lookback = max(0, need)
+    else:
+        try:
+            lookback = int(lookback_min)
+        except (TypeError, ValueError):
+            lookback = 0
+        if lookback < 0:
+            lookback = 0
+    has_past = lookback > 0 and any(
+        isinstance(i, dict) and i.get("is_past") for i in items)
+    try:
+        neg_need = max([-int(i.get("start_min", 0)) for i in items
+                        if isinstance(i, dict)] or [0])
+    except (TypeError, ValueError):
+        neg_need = 0
+    min_min = -max(lookback if has_past else 0, max(0, neg_need))
+    span_min = 0
+    disp_span = 0.0
+    if items:
+        max_end = max(int(i.get("end_min", 0)) for i in items)
+        min_start = min(int(i.get("start_min", 0)) for i in items)
+        min_start = min(min_start, min_min)
+        span_min = max(0, max_end - min_start)
+        disp_span = max(0.0, _gantt_comp(float(max_end), clean_gaps, keep_min)
+                        - _gantt_comp(float(min_start), clean_gaps, keep_min))
+        if disp_span > 0:
+            cap_px = (8000.0 - label_w - 16.0) / (disp_span / 60.0)
+            if cap_px < hour_px:
+                hour_px = max(8.0, cap_px)
+    return min_min, hour_px, span_min, disp_span
+
+
 def _gantt_pack_layout(items: list[dict], rows: list[tuple[str, str]],
                        label_w: int = 176, min_min: int = 0,
                        hour_px: int = 90, top: int = _GANTT_PAD_T,
@@ -3247,49 +3300,15 @@ def _gantt_bars_svg(items: list[dict], rows: list[tuple[str, str]],
     # midnight markers are never clipped. Timeline coordinates are
     # label-free; a caller-supplied ``layout`` must already be
     # timeline-local (built with ``label_w=0``).
-    top, hour_px = _GANTT_PAD_T, 90.0
+    top = _GANTT_PAD_T
     gaps = [(int(gs), int(ge)) for gs, ge in (gaps or [])
             if isinstance(gs, int) and isinstance(ge, int) and ge > gs]
-    if lookback_min is None:
-        try:
-            need = max([-int(i.get("start_min", 0))
-                        for i in items if isinstance(i, dict)] or [0])
-        except (TypeError, ValueError):
-            need = 0
-        lookback = max(0, need)
-    else:
-        try:
-            lookback = int(lookback_min)
-        except (TypeError, ValueError):
-            lookback = 0
-        if lookback < 0:
-            lookback = 0
-    has_past = lookback > 0 and any(
-        isinstance(i, dict) and i.get("is_past") for i in items)
-    # Straddling IN_FLIGHT bars (See Note [Gantt live in-flight span])
-    # start left of Now even with no past items: never clip a negative
-    # start, whatever the lookback window says.
-    try:
-        neg_need = max([-int(i.get("start_min", 0)) for i in items
-                        if isinstance(i, dict)] or [0])
-    except (TypeError, ValueError):
-        neg_need = 0
-    min_min = -max(lookback if has_past else 0, max(0, neg_need))
+    min_min, hour_px, span_min, disp_span = _gantt_resolve_scale(
+        items, lookback_min=lookback_min, gaps=gaps, keep_min=keep_min,
+        label_w=label_w)
+    has_past = min_min < 0
     c_min = _gantt_comp(float(min_min), gaps, keep_min)
-    plot_w = 180.0
-    span_min = 0
-    if items:
-        max_end = max(int(i.get("end_min", 0)) for i in items)
-        min_start = min(int(i.get("start_min", 0)) for i in items)
-        min_start = min(min_start, min_min)
-        span_min = max(0, max_end - min_start)
-        disp_span = max(0.0, _gantt_comp(float(max_end), gaps, keep_min)
-                        - _gantt_comp(float(min_start), gaps, keep_min))
-        if disp_span > 0:
-            cap_px = (8000.0 - label_w - 16.0) / (disp_span / 60.0)
-            if cap_px < hour_px:
-                hour_px = max(8.0, cap_px)
-        plot_w = max(180.0, disp_span / 60.0 * hour_px)
+    plot_w = max(180.0, disp_span / 60.0 * hour_px) if items else 180.0
     svg_w = label_w + plot_w + 16
     try:
         pad_l = max(64, int(label_w))
@@ -3693,9 +3712,13 @@ def render_gantt_section(ctx: dict) -> str:
         it["deps"] = dep_map.get(key, [])
         it["unblocks"] = unblock_map.get(key, [])
     # Timeline-local layout: connector coordinates start at x = 0, matching
-    # the label-free ``.gantt-timeline-svg`` (See Note [Gantt split panes]).
+    # the label-free ``.gantt-timeline-svg`` (See Note [Gantt split panes])
+    # and sharing the exact dynamic ``hour_px`` scale of ``_gantt_bars_svg``.
+    track_min_min, track_hour_px, _, _ = _gantt_resolve_scale(
+        all_items, lookback_min=lookback, gaps=gaps)
     track_layout = _gantt_pack_layout(all_items, track_rows, label_w=0,
-                                      min_min=min_min, gaps=gaps)
+                                      min_min=track_min_min,
+                                      hour_px=track_hour_px, gaps=gaps)
     track_extra = _gantt_track_edge_paths(items, dep_of_slice, depends_on,
                                           track_layout["by_obj"])
     # Note [Gantt DEP_GATED wait connectors]: intentional dependency waits
