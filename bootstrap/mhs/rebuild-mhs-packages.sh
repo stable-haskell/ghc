@@ -95,11 +95,11 @@ apply_overlay "$scratch/$compat" "$overlay"/ghc-compat/*.patch
 (cd "$scratch/lib" && MHSDIR="$mhs_src" "$mcabal_bin" install)
 (
   cd "$scratch/deepseq"
-  "$scratch/bin/mhs" -Pdeepseq-1.5.1.0 -i -i. -a -a"$CABALDIR/mhs-$version" \
+  MHSDIR="$CABALDIR/mhs-$version" "$scratch/bin/mhs" -Pdeepseq-1.5.1.0 -i -i. \
     Control.DeepSeq -o deepseq-1.5.1.0.pkg
-  "$scratch/bin/mhs" -Q deepseq-1.5.1.0.pkg "$CABALDIR/mhs-$version"
+  MHSDIR="$CABALDIR/mhs-$version" "$scratch/bin/mhs" -Q deepseq-1.5.1.0.pkg "$CABALDIR/mhs-$version"
 )
-(cd "$scratch/$compat" && "$mcabal_bin" install)
+(cd "$scratch/$compat" && MHSDIR="$CABALDIR/mhs-$version" "$mcabal_bin" install)
 built="$CABALDIR/mhs-$version"
 
 # Validate the complete set before publishing any artifact. Rename each
