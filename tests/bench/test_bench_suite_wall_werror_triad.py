@@ -71,7 +71,7 @@ if str(ROOT / "scripts") not in sys.path:
 import run_native_vs_jvm_bench as runner  # noqa: E402
 
 EXCLUDED_IDS = frozenset({"bignum-arith-show"})
-GHC_FLAGS = ["-O1", "-rtsopts", "-Wall", "-Werror"]
+WALL_WERROR_FLAGS = ["-O1", "-rtsopts", "-Wall", "-Werror"]
 BUILD_TIMEOUT_S = 240.0
 RUN_TIMEOUT_S = 120.0
 
@@ -147,7 +147,7 @@ class BenchSuiteWallWerrorTriad(unittest.TestCase):
                 continue
             out = cls.bindir / family
             argv = (
-                [cls.ghc, "--make", "-j2", *GHC_FLAGS]
+                [cls.ghc, "--make", "-j2", *WALL_WERROR_FLAGS]
                 + include_dirs
                 + [
                     "-outputdir",

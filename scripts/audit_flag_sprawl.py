@@ -731,6 +731,7 @@ KEEP_DIAG_EXACT = frozenset(
     [
         "ghcjvm.opt.lint",
         "ghcjvm.checkPrimBounds",
+        "ghcjvm.rts.counters",
         "ghcjvm.startup.trace",
         "ghcjvm.startup.noop.trace",
         "ghcjvm.tracejit",

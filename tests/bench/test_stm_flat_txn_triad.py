@@ -55,10 +55,22 @@ def _read(path: Path) -> str:
 
 
 def _head_source(path: Path) -> str:
-    """Committed (pre-change) bytes of a tracked file for fail-first proof."""
+    """Committed pre-change bytes of a tracked file for fail-first proof.
+
+    When testing uncommitted local changes, ``HEAD`` is pre-change; once the
+    introducing change is committed, resolve the parent commit immediately
+    before ``Note [Flat-Txn Direct-Slot Commit]`` appeared.
+    """
     rel = path.relative_to(REPO).as_posix()
+    rev_proc = subprocess.run(
+        ["git", "log", "-n", "1", "--reverse", "--format=%P",
+         "-S", "Note [Flat-Txn Direct-Slot Commit]", "--", rel],
+        cwd=str(REPO), capture_output=True, text=True, check=True, timeout=60,
+    )
+    parents = rev_proc.stdout.strip().split()
+    rev = parents[0] if parents else "HEAD"
     proc = subprocess.run(
-        ["git", "show", f"HEAD:{rel}"],
+        ["git", "show", f"{rev}:{rel}"],
         cwd=str(REPO), capture_output=True, text=True, check=True, timeout=60,
     )
     return proc.stdout
