@@ -25,10 +25,10 @@ import GHC.Exts
     word2Int#,
   )
 import GHC.Word (Word64 (W64#))
-import BenchmarkHarness (Params (..), runBenchmark)
+import BenchmarkHarness (Params (..), parseParam, runBenchmark)
 
 paramWords :: Params -> Int
-paramWords p = maybe 1_000_000 read (lookup "words" (pExtra p))
+paramWords p = parseParam p "words" 1_000_000
 
 paramVariant :: Params -> String
 paramVariant p = maybe "direct" id (lookup "variant" (pExtra p))
@@ -80,7 +80,7 @@ kernel :: Bool -> Int -> Int -> Int
 kernel useWrapper count seed =
   foldl' (+) 0 [mixWord useWrapper w | w <- words_]
   where
-    gen = take count (tail (iterate nextWord (fromIntegral seed)))
+    gen = take count (drop 1 (iterate nextWord (fromIntegral seed)))
     words_ = 0 : maxBound : minBound : gen
 
 prepare :: Params -> IO (Int -> IO Int)

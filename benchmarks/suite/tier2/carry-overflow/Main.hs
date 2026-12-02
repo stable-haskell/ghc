@@ -13,12 +13,10 @@ module Main (main) where
 import Data.Bits (finiteBitSize)
 import Data.List (foldl')
 import GHC.Exts
-import GHC.Int (Int (I#))
-import GHC.Word (Word (W#))
-import BenchmarkHarness (Params (..), runBenchmark)
+import BenchmarkHarness (Params (..), parseParam, runBenchmark)
 
 paramPairs :: Params -> Int
-paramPairs p = maybe 100_000 read (lookup "pairs" (pExtra p))
+paramPairs p = parseParam p "pairs" 100_000
 
 wordWidth :: Integer
 wordWidth = 2 ^ finiteBitSize (0 :: Word)

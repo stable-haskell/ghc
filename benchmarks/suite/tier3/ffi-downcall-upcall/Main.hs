@@ -18,7 +18,7 @@ import Data.Word (Word32)
 import Foreign.Concurrent (newForeignPtr)
 import Foreign.ForeignPtr hiding (newForeignPtr)
 import Foreign.Ptr (FunPtr, nullPtr)
-import BenchmarkHarness (Params (..), runBenchmark)
+import BenchmarkHarness (Params (..), parseParam, runBenchmark)
 
 foreign import ccall unsafe "bench_transform" c_transformUnsafe :: Word32 -> Word32
 foreign import ccall safe "bench_transform" c_transformSafe :: Word32 -> Word32
@@ -26,7 +26,7 @@ foreign import ccall "bench_call_cb" c_callCb :: FunPtr (Word32 -> IO Word32) ->
 foreign import ccall "wrapper" mkCallback :: (Word32 -> IO Word32) -> IO (FunPtr (Word32 -> IO Word32))
 
 paramCalls :: Params -> Int
-paramCalls p = maybe 10_000 read (lookup "calls" (pExtra p))
+paramCalls p = parseParam p "calls" 10_000
 
 paramVariant :: Params -> String
 paramVariant p = maybe "unsafe-downcall" id (lookup "variant" (pExtra p))

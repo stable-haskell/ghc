@@ -9,11 +9,10 @@ module Main (main) where
 
 import Control.Concurrent
 import Control.Exception (evaluate)
-import Control.Monad (replicateM_)
-import BenchmarkHarness (Params (..), runBenchmark)
+import BenchmarkHarness (Params (..), parseParam, runBenchmark)
 
 paramRounds :: Params -> Int
-paramRounds p = maybe 10_000 read (lookup "rounds" (pExtra p))
+paramRounds p = parseParam p "rounds" 10_000
 
 kernel :: Int -> Int -> IO Int
 kernel rounds seed = do

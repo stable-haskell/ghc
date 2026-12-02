@@ -16,10 +16,10 @@ import Data.Word (Word32, Word64, Word8)
 import qualified Data.ByteString as BS
 import qualified Data.ByteString.Builder as BB
 import qualified Data.ByteString.Lazy as BL
-import BenchmarkHarness (Params (..), runBenchmark)
+import BenchmarkHarness (Params (..), parseParam, runBenchmark)
 
 paramRecords :: Params -> Int
-paramRecords p = maybe 10_000 read (lookup "records" (pExtra p))
+paramRecords p = parseParam p "records" 10_000
 
 payloadByte :: Int -> Int -> Int -> Word8
 payloadByte seed i j = fromIntegral ((seed + i * 37 + j * 101) `mod` 251)

@@ -14,10 +14,9 @@
 module Main (main) where
 
 import GHC.Exts
-import GHC.Int (Int (I#))
 import GHC.IO (IO (..))
 import GHC.Word (Word8 (W8#))
-import BenchmarkHarness (Params (..), runBenchmark)
+import BenchmarkHarness (Params (..), parseParam, runBenchmark)
 
 -- Local wrappers over pinned primops (Section 9 safeguards).
 data MBA s = MBA (MutableByteArray# s)
@@ -65,10 +64,10 @@ checksumBA ba len = go 0 0
       | otherwise = go (acc + fromIntegral (indexBA ba i)) (i + 1)
 
 paramBytes :: Params -> Int
-paramBytes p = maybe 262_144 read (lookup "bytes" (pExtra p))
+paramBytes p = parseParam p "bytes" 262_144
 
 paramRounds :: Params -> Int
-paramRounds p = maybe 16 read (lookup "rounds" (pExtra p))
+paramRounds p = parseParam p "rounds" 16
 
 paramSubvariant :: Params -> String
 paramSubvariant p = case lookup "variant" (pExtra p) of

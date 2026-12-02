@@ -13,13 +13,13 @@ import Foreign.Marshal.Alloc (mallocBytes, free)
 import Foreign.Marshal.Utils (copyBytes)
 import Foreign.Ptr (Ptr, plusPtr)
 import Foreign.Storable (poke, peek)
-import BenchmarkHarness (Params (..), runBenchmark)
+import BenchmarkHarness (Params (..), parseParam, runBenchmark)
 
 paramBytes :: Params -> Int
-paramBytes p = maybe 262_144 read (lookup "bytes" (pExtra p))
+paramBytes p = parseParam p "bytes" 262_144
 
 paramRounds :: Params -> Int
-paramRounds p = maybe 16 read (lookup "rounds" (pExtra p))
+paramRounds p = parseParam p "rounds" 16
 
 patternByte :: Int -> Int -> Word8
 patternByte seed i = fromIntegral ((i * 31 + seed) `mod` 251)
@@ -54,14 +54,11 @@ roundOp bytes seed r = do
   pure chk
 
 prepare :: Params -> IO (Int -> IO Int)
-prepare params = do
-  let bytes = paramBytes params
-      rounds = paramRounds params
-  pure $ \seed -> go rounds 0 seed
+prepare params = pure $ \seed -> go rounds 0 seed
   where
     go 0 !acc _ = pure acc
     go k !acc sd = do
-      chk <- roundOp bytes rounds (sd + k) >>= \c -> pure c
+      chk <- roundOp bytes rounds (sd + k)
       go (k - 1) (acc + chk) sd
     (bytes, rounds) = (paramBytes params, paramRounds params)
 

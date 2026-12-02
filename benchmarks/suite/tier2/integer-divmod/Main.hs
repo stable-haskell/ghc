@@ -9,20 +9,20 @@
 module Main (main) where
 
 import Data.List (foldl')
-import BenchmarkHarness (Params (..), runBenchmark)
+import BenchmarkHarness (Params (..), parseParam, runBenchmark)
 
 paramBits :: Params -> Int
-paramBits p = maybe 256 read (lookup "bits" (pExtra p))
+paramBits p = parseParam p "bits" 256
 
 paramPairs :: Params -> Int
-paramPairs p = maybe 2000 read (lookup "pairs" (pExtra p))
+paramPairs p = parseParam p "pairs" 2000
 
 -- Deterministic signed value around 2^k.
 signedAround :: Int -> Int -> Int -> Integer
 signedAround seed i k =
   let mag = 2 ^ k :: Integer
-      span = 2 * mag + 1
-      v = (fromIntegral seed * 1103515245 + fromIntegral i * 12345) `mod` span
+      range = 2 * mag + 1
+      v = (fromIntegral seed * 1103515245 + fromIntegral i * 12345) `mod` range
    in v - mag
 
 pairAt :: Int -> Int -> Int -> (Integer, Integer)

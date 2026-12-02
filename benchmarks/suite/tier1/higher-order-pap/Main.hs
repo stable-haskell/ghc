@@ -10,7 +10,7 @@
 module Main (main) where
 
 import Data.List (foldl')
-import BenchmarkHarness (Params (..), runBenchmark)
+import BenchmarkHarness (Params (..), parseParam, runBenchmark)
 
 f :: Int -> Int -> Int -> Int
 f a b x = (x + a) * 33 + b
@@ -20,7 +20,7 @@ applyPAP :: (Int -> Int) -> Int -> Int
 applyPAP g x = g x
 
 paramItems :: Params -> Int
-paramItems p = maybe 50_000 read (lookup "items" (pExtra p))
+paramItems p = parseParam p "items" 50_000
 
 paramVariant :: Params -> String
 paramVariant p = maybe "opaque-pap" id (lookup "variant" (pExtra p))

@@ -6,10 +6,10 @@
 -- solutions are counted. No bitboard substitution.
 module Main (main) where
 
-import BenchmarkHarness (Params (..), runBenchmark)
+import BenchmarkHarness (Params (..), parseParam, runBenchmark)
 
 paramBoard :: Params -> Int
-paramBoard p = maybe 10 read (lookup "board" (pExtra p))
+paramBoard p = parseParam p "board" 10
 
 solve :: Int -> Int -> Int
 solve board rot = go 0 []

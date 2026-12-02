@@ -11,13 +11,13 @@ import Control.Concurrent
 import Control.Exception (evaluate)
 import Control.Monad (replicateM_)
 import GHC.Conc (listThreads)
-import BenchmarkHarness (Params (..), runBenchmark)
+import BenchmarkHarness (Params (..), parseParam, runBenchmark)
 
 paramWorkers :: Params -> Int
-paramWorkers p = maybe 32 read (lookup "workers" (pExtra p))
+paramWorkers p = parseParam p "workers" 32
 
 paramEnumerations :: Params -> Int
-paramEnumerations p = maybe 2000 read (lookup "enumerations" (pExtra p))
+paramEnumerations p = parseParam p "enumerations" 2000
 
 kernel :: Int -> Int -> Int -> IO Int
 kernel workers enumerations seed = do

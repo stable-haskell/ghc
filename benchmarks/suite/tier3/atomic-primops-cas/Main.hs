@@ -17,14 +17,13 @@ import Control.Exception (evaluate)
 import Control.Monad (forM_, replicateM_)
 import GHC.Exts
 import GHC.IO (IO (..))
-import GHC.Int (Int (I#))
-import BenchmarkHarness (Params (..), runBenchmark)
+import BenchmarkHarness (Params (..), parseParam, runBenchmark)
 
 paramWorkers :: Params -> Int
-paramWorkers p = maybe 4 read (lookup "workers" (pExtra p))
+paramWorkers p = parseParam p "workers" 4
 
 paramIncrements :: Params -> Int
-paramIncrements p = maybe 5000 read (lookup "increments" (pExtra p))
+paramIncrements p = parseParam p "increments" 5000
 
 -- Boxed wrapper: the raw array cannot travel in IO directly.
 data Cell s = Cell (MutableByteArray# s)

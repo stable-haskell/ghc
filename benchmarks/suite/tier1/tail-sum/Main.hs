@@ -8,10 +8,10 @@ module Main (main) where
 
 import Data.Bits (xor, (.&.))
 import Data.Int (Int64)
-import BenchmarkHarness (Params (..), runBenchmark)
+import BenchmarkHarness (Params (..), parseParam, runBenchmark)
 
 paramN :: Params -> Int
-paramN p = maybe 1_000_000 read (lookup "n" (pExtra p))
+paramN p = parseParam p "n" 1_000_000
 
 paramVariant :: Params -> String
 paramVariant p = maybe "int64" id (lookup "variant" (pExtra p))

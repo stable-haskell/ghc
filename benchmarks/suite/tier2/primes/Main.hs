@@ -6,7 +6,7 @@
 -- produce distinct stdout.
 module Main (main) where
 
-import BenchmarkHarness (Params (..), runBenchmark)
+import BenchmarkHarness (Params (..), parseParam, runBenchmark)
 
 isPrime :: Int -> Bool
 isPrime n
@@ -28,7 +28,7 @@ sumFirstPrimes = go 2 0 0
       | otherwise = go (cand + 1) acc count target
 
 paramN :: Params -> Int
-paramN p = maybe 2000 read (lookup "count" (pExtra p))
+paramN p = parseParam p "count" 2000
 
 prepare :: Params -> IO (Int -> IO Int)
 prepare params = do

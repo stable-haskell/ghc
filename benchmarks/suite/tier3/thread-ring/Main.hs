@@ -9,14 +9,14 @@ module Main (main) where
 
 import Control.Concurrent
 import Control.Exception (evaluate)
-import Control.Monad (replicateM_, forM_)
-import BenchmarkHarness (Params (..), runBenchmark)
+import Control.Monad (forM_, when)
+import BenchmarkHarness (Params (..), parseParam, runBenchmark)
 
 paramThreads :: Params -> Int
-paramThreads p = maybe 32 read (lookup "threads" (pExtra p))
+paramThreads p = parseParam p "threads" 32
 
 paramHops :: Params -> Int
-paramHops p = maybe 20_000 read (lookup "hops" (pExtra p))
+paramHops p = parseParam p "hops" 20_000
 
 kernel :: Int -> Int -> Int -> IO Int
 kernel threads hops seed = do
@@ -26,7 +26,9 @@ kernel threads hops seed = do
   let at i = ring !! (i `mod` threads)
   forM_ [0 .. threads - 1] $ \i ->
     forkIO (worker (at i) (at (i + 1)) (dones !! i) result) >> pure ()
-  putMVar (head ring) (Just seed)
+  case ring of
+    (first : _) -> putMVar first (Just seed)
+    [] -> error "thread-ring: threads must be >= 1"
   mapM_ takeMVar dones
   final <- takeMVar result
   let expected = seed + hops
@@ -52,6 +54,7 @@ prepare :: Params -> IO (Int -> IO Int)
 prepare params = do
   let threads = paramThreads params
       hops = paramHops params
+  when (threads < 1) (error "thread-ring: threads must be >= 1")
   pure $ \seed -> kernel threads hops seed >>= evaluate
 
 main :: IO ()

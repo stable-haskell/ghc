@@ -11,7 +11,7 @@
 module Main (main) where
 
 import Data.List (foldl')
-import BenchmarkHarness (Params (..), runBenchmark)
+import BenchmarkHarness (Params (..), parseParam, runBenchmark)
 
 data Color = R | B deriving (Eq, Show)
 
@@ -100,7 +100,7 @@ kernel nkeys seed
 
 prepare :: Params -> IO (Int -> IO Int)
 prepare params = do
-  let nkeys = maybe 10_000 read (lookup "keys" (pExtra params))
+  let nkeys = parseParam params "keys" 10_000
   pure $ \seed -> pure $! kernel nkeys seed
 
 main :: IO ()

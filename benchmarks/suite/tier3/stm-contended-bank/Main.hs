@@ -11,14 +11,14 @@ module Main (main) where
 import Control.Concurrent
 import Control.Concurrent.STM
 import Control.Exception (evaluate)
-import Control.Monad (forM_, replicateM_, when)
-import BenchmarkHarness (Params (..), runBenchmark)
+import Control.Monad (forM_, when)
+import BenchmarkHarness (Params (..), parseParam, runBenchmark)
 
 paramWorkers :: Params -> Int
-paramWorkers p = maybe 4 read (lookup "workers" (pExtra p))
+paramWorkers p = parseParam p "workers" 4
 
 paramTransfers :: Params -> Int
-paramTransfers p = maybe 2000 read (lookup "transfers" (pExtra p))
+paramTransfers p = parseParam p "transfers" 2000
 
 -- Deterministic retry round: waiter blocks on an empty account until the
 -- barrier releases the funder; orElse picks the first nonempty account.

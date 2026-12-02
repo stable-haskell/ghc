@@ -8,10 +8,10 @@
 module Main (main) where
 
 import Data.List (foldl')
-import BenchmarkHarness (Params (..), runBenchmark)
+import BenchmarkHarness (Params (..), parseParam, runBenchmark)
 
 paramPrimes :: Params -> Int
-paramPrimes p = maybe 600 read (lookup "primes" (pExtra p))
+paramPrimes p = parseParam p "primes" 600
 
 kernel :: Int -> Int -> Int
 kernel count seed = foldl' (+) 0 (take count (sieve [lo ..]))

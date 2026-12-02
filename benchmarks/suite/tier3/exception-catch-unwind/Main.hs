@@ -13,18 +13,17 @@ module Main (main) where
 
 import Control.Concurrent
 import Control.Exception
-import Control.Monad (replicateM_, when)
 import System.Timeout (timeout)
-import BenchmarkHarness (Params (..), runBenchmark)
+import BenchmarkHarness (Params (..), parseParam, runBenchmark)
 
 data BenchExc = BenchExc deriving (Show)
 instance Exception BenchExc
 
 paramDepth :: Params -> Int
-paramDepth p = maybe 64 read (lookup "depth" (pExtra p))
+paramDepth p = parseParam p "depth" 64
 
 paramRounds :: Params -> Int
-paramRounds p = maybe 2000 read (lookup "rounds" (pExtra p))
+paramRounds p = parseParam p "rounds" 2000
 
 paramVariant :: Params -> String
 paramVariant p = maybe "sync" id (lookup "variant" (pExtra p))

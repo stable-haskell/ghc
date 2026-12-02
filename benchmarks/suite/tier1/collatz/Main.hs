@@ -8,10 +8,10 @@
 module Main (main) where
 
 import Data.Int (Int64)
-import BenchmarkHarness (Params (..), runBenchmark)
+import BenchmarkHarness (Params (..), parseParam, runBenchmark)
 
 paramStarts :: Params -> Int
-paramStarts p = maybe 10_000 read (lookup "starts" (pExtra p))
+paramStarts p = parseParam p "starts" 10_000
 
 collatzLen :: Int64 -> Int
 collatzLen start = go start 0
