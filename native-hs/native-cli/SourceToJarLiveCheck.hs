@@ -319,7 +319,13 @@ check home supervisor sha fixtures owned maybeClasspath = do
             root :: Int -> String
             root i = "/nix/store/" ++ replicate 32 'a' ++ "-negative" ++ show i
             goodRoot = root 0
-            badSha bound = (if head bound == 'a' then 'b' else 'a') : tail bound
+            -- Total: the caller only ever passes the validated 64-hex
+            -- record SHA, but an empty bound must fail closed at the
+            -- grammar check below, never crash on partial head/tail
+            -- (See Note [Total terminal-op checks] in
+            -- ModuleStmEntrySeqHandlerCheck for the same discipline).
+            badSha [] = []
+            badSha (c : rest) = (if c == 'a' then 'b' else 'a') : rest
             expectRefusal label input = case parseEnvelopeProducerSeeds "negative-fixture" input of
               Left refusal | refusalCode refusal == MalformedResource && refusalExitCode refusal == 2 ->
                 putStrLn ("PASS " ++ label)

@@ -376,7 +376,7 @@ bestEffortBody rhs
       Left _ -> body
   where
     body = bodyOf rhs
-    -- Capped occurrence count (see Note [Join-inline budget]): an
+    -- Capped occurrence count (See Note [Join-inline budget]): an
     -- unbounded 'countNodes' would itself unfold a cascading join
     -- diamond per occurrence before the bound above ever ran.
     occSize = countNodesUpTo joinInlineMaxInputNodes body
@@ -405,7 +405,7 @@ inlineRefJoins top
   | otherwise = do
       (out, _, outSize) <- go 0 top
       -- Exact arithmetic below tracks every size; the recount defends
-      -- it and forces the result spine (see Note [Join-inline budget]).
+      -- it and forces the result spine (See Note [Join-inline budget]).
       unless (outSize <= budget && countNodes out <= budget)
         (Left "REF join inline budget exceeded: nested joins duplicate faulting code")
       pure out
@@ -684,7 +684,7 @@ countNodes e = case e of
 -- exhaustion fails closed, so a cascading join diamond reports past
 -- the bound after O(bound) visits instead of O(2^N). Every refusal
 -- path must count through this cap, never through 'countNodes'
--- directly (see Note [Join-inline budget]).
+-- directly (See Note [Join-inline budget]).
 countNodesUpTo :: Int -> AstExpr -> Int
 countNodesUpTo bound top = case go bound top of
   Just (_, n) -> n
@@ -1938,8 +1938,9 @@ lowerRefCaseMethods doc req alt = do
       | Just target <- key fun, target `elem` map mbId (mrBindings req) = do
           b <- case [b | b <- mrBindings req,mbId b == target] of [b] -> Right b; _ -> Left "REF local call declaration missing"
           vals <- mapM (value env) args
-          -- The contract replays exact representation spellings (see
-          -- Note [Nested data dispatch with multi-save resumes]): the
+          -- The contract replays exact representation spellings
+          -- (See Note [Nested data dispatch with multi-save resumes]):
+          -- the
           -- lane category drives bank staging while the spelling must
           -- agree with the declared target formals.
           unless (mbKind b == LM.KindFunction && mbArity b == Just (toInteger (length args))
