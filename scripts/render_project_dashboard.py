@@ -6743,6 +6743,14 @@ def render_tracks(ctx: dict) -> str:
         eng = float(t["engine_pct"])
         prod = float(t["prod_pct"])
         pri_pill = priority_pill(t.get("priority"))
+        cadence = str(t.get("cadence") or "finite")
+        cad_pill = (
+            '<span class="pill blue" title="Recurring standing qualification '
+            'gate: re-evaluates after commits/batches and only closes once '
+            'all implementation tracks are DONE and targets pass">'
+            'RECURRING GATE</span>'
+            if cadence == "recurring" else ""
+        )
         prod_kind = "prod"
         tags = " ".join(_esc(x) for x in t.get("invariants", []))
         delivered = "".join(f"<li>{_esc(d)}</li>" for d in t.get("delivered", []))
@@ -6761,11 +6769,14 @@ def render_tracks(ctx: dict) -> str:
         rows.append(
             f'<details class="track-row" id="track-{_esc(t["id"])}" '
             f'data-status="{_esc(t["status"])}" '
+            f'data-cadence="{_esc(cadence)}" '
             f'data-eng="{eng:.1f}" data-prod="{prod:.1f}">'
             "<summary>"
             f'<span><span class="t-title">{_esc(t["title"])}</span><br>'
             f'<span class="t-tags">{tags}</span></span>'
-            f"<span>{status_pill(t['status'])}{(' ' + pri_pill) if pri_pill else ''}</span>"
+            f"<span>{status_pill(t['status'])}"
+            f"{(' ' + pri_pill) if pri_pill else ''}"
+            f"{(' ' + cad_pill) if cad_pill else ''}</span>"
             f'<span class="t-num pct">{eng:.0f}%{_mini_bar(eng, "engine")}</span>'
             f'<span class="t-num pct">{prod:.0f}%{_mini_bar(prod, prod_kind)}</span>'
             f'<span class="t-ev">{_esc(t["evidence"])}</span>'

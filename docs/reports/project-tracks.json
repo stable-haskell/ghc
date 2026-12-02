@@ -393,7 +393,8 @@
           "est_min": 90,
           "dep": "none"
         }
-      ]
+      ],
+      "cadence": "recurring"
     },
     {
       "blocker": "Per-variant 100% all-ways pixel closure across stock, stock-stable-ghc, ghc-ng-ncg/llvm, temurin/graal-jar, temurin-ncg/llvm, clr, and wasmgc (INV-TEST-005)",
@@ -572,7 +573,8 @@
         "zero-io-pkg-cas"
       ],
       "short_title": "Pixel Matrix (10,796)",
-      "priority": "P1"
+      "priority": "P1",
+      "cadence": "recurring"
     },
     {
       "blocker": "INV-TEST-004/005 real .hs -> MSTG -> Target qualification across CoreCLR .NET 10 (P0 slot8), LLVM Phase B (slot6), and WasmGC (slot10)",
@@ -1305,7 +1307,8 @@
       ],
       "checks": [
         "python3 scripts/generate_remediation_backlog.py --check"
-      ]
+      ],
+      "cadence": "recurring"
     },
     {
       "id": "pkgcas-v2-distributed",

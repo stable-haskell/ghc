@@ -1503,6 +1503,42 @@ def _legacy_block(rec: dict) -> str:
     )
 
 
+def _compiler_provenance_bar(cell: dict) -> str:
+    """Render compiler binary/version/commit provenance inside a variant dossier."""
+    build = cell.get("build") if isinstance(cell.get("build"), dict) else {}
+    cmd = build.get("command") if isinstance(build.get("command"), list) else []
+    comp_bin = str(cell.get("compiler_bin") or (cmd[0] if cmd else "")).strip()
+    comp_ver = str(cell.get("compiler_version") or "").strip()
+    commit = str(cell.get("commit") or "").strip()
+    host = str(cell.get("host") or "").strip()
+    if not comp_bin and not comp_ver and not commit and not host:
+        return (
+            '<p class="notice compiler-prov">'
+            '<strong>Compiler provenance:</strong> not yet executed'
+            '</p>'
+        )
+    bits = []
+    if comp_bin:
+        bits.append(f'binary <code class="cmd">{_esc(comp_bin)}</code>')
+    if comp_ver:
+        bits.append(f'version <code class="cmd">{_esc(comp_ver)}</code>')
+    bits.append(f'commit <code class="cmd">{_esc(commit or "unrecorded")}</code>')
+    if host:
+        bits.append(f'host <code class="cmd">{_esc(host)}</code>')
+    warn = ""
+    if "multi-9.14.0.stable.1" in comp_bin:
+        warn = (
+            ' <span class="pill amber" title="Pre-fix ghcup stable-ghc build '
+            'lacking optimization flags (~2.47x slower than stock); rebuild '
+            'with optimized stable-ghc queued">PRE-FIX BUILD (rebuild queued)</span>'
+        )
+    return (
+        '<p class="notice compiler-prov">'
+        '<strong>Compiler provenance:</strong> '
+        + " · ".join(bits) + warn + "</p>"
+    )
+
+
 def render_dossiers(records: list[dict]) -> str:
     out = []
     for rec in records:
@@ -1544,6 +1580,7 @@ def render_dossiers(records: list[dict]) -> str:
                 f"{_esc(cell['status'])}</span> "
                 f"<span class=\"pill {comp['parity_class']}\">"
                 f"{_esc(comp['parity'])}</span></h3>"
+                f"{_compiler_provenance_bar(cell)}"
                 f"{_metric_chips(cell)}"
                 "<h3>Side-by-side vs stock oracle</h3>"
                 '<table class="grid"><thead><tr><th>Metric</th><th>Value '

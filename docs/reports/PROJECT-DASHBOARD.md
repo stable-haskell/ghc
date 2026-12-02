@@ -1,6 +1,6 @@
 # GHC-JVM Project Dashboard
 
-HEAD `89c8cc90d` - master - Generated 2026-12-02 09:05 UTC.
+HEAD `9b9f54029` - master - Generated 2026-12-02 10:24 UTC.
 
 Sibling views: `perf-dashboard.html`, `estimation-dashboard.html`, `testsuite-pixel-normal.html`, `PERF-DASHBOARD.md`, `FLAG-SPRAWL-AUDIT.md`.
 
@@ -10,11 +10,11 @@ Sibling views: `perf-dashboard.html`, `estimation-dashboard.html`, `testsuite-pi
 - Upstream testsuite: 5,729/7,776 stock-passing (73.7%) on normal (-O0)
 - Ecosystem readiness: 0/71 pkgs PASS, 0/9 apps PASS (flagship 10/10 probes pass; stackage 568 cells PENDING)
 - TODO: 147 / 190 (77.4% [x]); flags: 122 permanent, 264 slated for retirement
-- Fleet: 83 commits / 24h; 30 worktrees tracked
+- Fleet: 98 commits / 24h; 30 worktrees tracked
 
 ## Commit Velocity (Hourly)
 
-Last 24h: 83 commits; 7d: 1191; 14d: 1641; 28d: 2259; 56d: 5793; Since 2026-08-20: 8,335 commits; peak 203/hr at 2026-09-21T20.
+Last 24h: 98 commits; 7d: 1209; 14d: 1659; 28d: 2277; 56d: 5811; Since 2026-08-20: 8,353 commits; peak 203/hr at 2026-09-21T20.
 
 
 ## Tracks (Engine % | Prod ghc and Corpus %)
@@ -120,6 +120,24 @@ Capacity and priority: P0 unblockers: 9 slices (7 IN_FLIGHT, 2 READY_PARALLEL); 
 
 ## Recent master Landings
 
+- `9b9f54029` 2026-12-02 19:08 [PERF] wave29v: pair raised with deliveringAsync in committed-async leg + triad
+- `76aa41fc1` 2026-12-02 19:05 [CAS/IR] native-cli-plan-audit: total badSha, See Note casing, audit triad
+- `068d93527` 2026-12-02 19:08 [PERF] bench(sentinel-t22671): guard prepare 2^2^20 rendering to sentinel subvariant only
+- `a826617ee` 2026-12-02 19:03 [RTS] rts(slice-h): generalize BigNat serial show scratch, DC zero-copy & IntegerFastOps single-decode
+- `a39aa2269` 2026-12-02 18:54 [PERF] fix(bench): hoist sentinel-t22671 rendering into prepare for warm-jit
+- `b38611aab` 2026-12-02 18:51 [GEN] fix(jstg): canonicalize version-gate See Note xref in AstCheck
+- `a1121af32` 2026-12-02 18:50 [MULTIBACKEND] llvm-codegen-audit: lower-bound index guards + audit triad
+- `624a0f0d4` 2026-12-02 18:51 [STACKAGE] cockpit(stackage): fix cell-to-dossier click navigation and add explicit wall/RSS/suite labels + Cell Key legend
+- `60917c447` 2026-12-02 18:41 [PERF] driver-audit: fail-closed --reps parsing in NofibScalingRunner
+- `2d50446bb` 2026-12-02 18:31 [CAS/IR] declscc: fix Note cross-reference casing to satisfy quality audit
+- `3bf42cfc4` 2026-12-02 18:28 [PERF] fix(bench): scan comment-stripped Slice G sources instead of uncommitted git diff
+- `0425e1c83` 2026-12-02 18:16 [RTS] RTS Slice G: masked throwTo fast slot + fiber carrier recycling
+- `279e775b6` 2026-12-02 18:04 [PERF] Wave29 triage: reconcile BB/G/AX check pins with evolved semantics
+- `b4938159e` 2026-12-02 17:50 [CAS/IR] arm32-ncg: canonicalize Note xref case + xref triad
+- `569cf3d6c` 2026-12-02 17:52 [PERF] Stackage Wave 12: admit file-embed/optparse/regex-tdfa/tasty trio (97 -> 103)
+- `a908ef1c3` 2026-12-02 17:56 [GEN] Lane ppc64-ncg: normalize Note [Title] cross-references to See Note form
+- `efd2cff92` 2026-12-02 18:02 [GEN] test(got): add GOT split info-table + / - / regression triad
+- `7e8dab0ad` 2026-12-02 18:05 [PERF] docs(tracks): add perf-parity-100pct track with 7 per-section perf:* sub-cards (INV-TEST-005)
 - `89c8cc90d` 2026-12-02 17:48 [PIXEL] docs(tracks): decompose testsuite-pixel into per-variant 100% all-ways sub-cards (INV-TEST-005)
 - `51aa535b6` 2026-12-02 17:32 [GEN] mstg-core audit: repair dangling Note xref, duplicate refs, total --limit parse
 - `8d28138d7` 2026-12-02 16:09 [GEN] test(multiarch-direct): add INV-QUAL-007 triad for multiarch/direct NCG lane
@@ -138,24 +156,6 @@ Capacity and priority: P0 unblockers: 9 slices (7 IN_FLIGHT, 2 READY_PARALLEL); 
 - `89a147771` 2026-12-02 13:43 [GEN] test(ghcd): build lane-24 ghcd with -j2 under mandated parallel cap
 - `07c99e10e` 2026-12-02 13:34 [RTS] feat(bcov2): co-located sibling imports in ghc-bcov2 driver + triad pins
 - `ccd822546` 2026-12-02 13:39 [PERF] Stackage Wave 10 package expansion (86 -> 92)
-- `17e15275a` 2026-12-02 13:18 [GEN] test(rv64-ncg): fail-closed comparison lowering and INV-QUAL-007 triad
-- `a8e9f24c8` 2026-12-02 13:10 [PERF] Stackage Wave 9 package expansion (80 -> 86)
-- `8f176999e` 2026-12-02 12:35 [PERF] declscc boot-wave: lint handoff Note scope across bridge modules
-- `999d86c71` 2026-12-02 12:38 [PERF] Stackage Wave 8: add 6 pure/CPP-only packages to overlay
-- `a3d25b5c8` 2026-12-02 12:27 [GEN] ops(grooming): log Pass #5 (12:26 JST)
-- `557de7afb` 2026-12-02 12:13 [GEN] test(w43): resync stale slice10-15 triad pins to W13 enrollment + slices 18/20
-- `62f911b13` 2026-12-02 12:00 [CONSOLIDATION] test(arm32): track reloc/unwind fold members in island-fold pin
-- `74acbac4c` 2026-12-02 12:00 [PIXEL] Lane 113: fail-closed foreign-testsuite tree guard for run_upstream_runtests
-- `793992bf7` 2026-12-02 11:47 [MULTIBACKEND] test(wasmgc): pin parallel cold-build budget for canonical e2e gate
-- `a2304ef20` 2026-12-02 11:44 [PIXEL] reports(pixel): re-ingest stock 9.14.1 6 ways with verbatim runtests.py verdicts (Lane 112)
-- `04ebbc3e0` 2026-12-02 11:35 [PIXEL] pixel-matrix: keep upstream runtests.py verdicts verbatim on ingest
-- `82f901736` 2026-12-02 11:27 [GEN] test(pureth): extend purity-determinism triad to all twelve PureTh modules
-- `628dadb5f` 2026-12-02 11:19 [GEN] build(ncg): parallelize check-ppc64-ncg GHC build (-j4, 600s budget)
-- `c7e4e3b86` 2026-12-02 10:34 [GEN] test(flagship): add real-workload differential triad
-- `fa788200b` 2026-12-02 10:38 [PERF] Stackage Wave 7: add 6 pure/CPP-only packages to overlay
-- `5f940b59b` 2026-12-02 10:23 [GEN] test(w43): resync stale slice{7,8,16,22,23,26,28} triad pins to superseding improvements
-- `1f5d559d6` 2026-12-02 09:56 [PERF] Stackage Wave 6: add 6 pure CPP-only packages to overlay
-- `328c0ea7e` 2026-12-02 10:06 [RTS] fix(rts-triads): stabilize b66 stale-decline, W13 write enrollment, JMM publication triads
 
 ## Dependency Graph
 
@@ -227,36 +227,36 @@ flowchart LR
     classDef doneC fill:#dcfce7,stroke:#16a34a,color:#166534
     classDef workC fill:#fef3c7,stroke:#d97706,color:#92400e
     class cas-declscc ccs-profiling pure-th zero-io-pkg-cas ghcd-daemon qual-consolidation jvm-performance flagship-probes done-core-jvm-rts done-resumable-irs done-llvm-bitcode-got done-direct-native-images done-artifact-abi done-host-vm-ffi done-perf-provenance-auditor done-transcript-archiver ncg-image-writer-depth pkgcas-v2-distributed toolchain-liblink-alpha1 doneC
-    class cas-declscc closed-loop-remediation jvm-performance mstg-multibackend perf-parity-100pct stackage-conformance testsuite-pixel workC
+    class closed-loop-remediation ghcd-daemon jvm-performance mstg-multibackend perf-parity-100pct stackage-conformance testsuite-pixel workC
 ```
 
 
 ## Estimated Timeline (Gantt)
 
-Est. makespan: 31.5h (done ~2026-12-03 16:37 UTC); total work: 87.8h; effective parallelism: 2.8x; model: 12 Local L/M, 1 Build Lock, 3 Remote -j8.
+Est. makespan: 31.5h (done ~2026-12-03 17:56 UTC); total work: 87.9h; effective parallelism: 2.8x; model: 12 Local L/M, 1 Build Lock, 3 Remote -j8.
 
-Estimate calibration: 0.54x median actual/est over 346 samples (MAE 25.4m); calibrated ETA ~17.1h; P50 (nominal) ETA ~31.5h / P80 (conservative) ETA ~59.3h (80th-pct ratio 1.02x).
+Estimate calibration: 0.55x median actual/est over 350 samples (MAE 25.2m); calibrated ETA ~17.4h; P50 (nominal) ETA ~31.5h / P80 (conservative) ETA ~59.4h (80th-pct ratio 1.04x).
 
-- perf-parity-100pct/perf:nofib-118-coverage: -1h35m -> +0h05m on Local-1 [P0 M 79m (raw 150m · M 0.53x)]
-- mstg-multibackend/mb-dotnet: -11h35m -> +0h05m on Local-10 [P0 M 64m (raw 120m · M 0.53x)]
-- mstg-multibackend/mb-llvm: -11h35m -> +0h05m on Local-11 [P0 M 64m (raw 120m · M 0.53x)]
-- mstg-multibackend/mb-wasmgc: -11h35m -> +0h05m on Local-12 [P0 M 64m (raw 120m · M 0.53x)]
-- perf-parity-100pct/perf:suite37-warm-temurin: -2h05m -> +0h05m on Local-2 [P0 M 127m (raw 240m · M 0.53x)]
-- testsuite-pixel/pixel:temurin-jar: -12h05m -> +0h05m on Local-3 [P1 M 127m (raw 240m · M 0.53x)]
-- closed-loop-remediation/rem-p2-perf-sub2x: -11h35m -> +0h05m on Local-4 [P2 M 21m (raw 40m · M 0.53x)]
-- closed-loop-remediation/rem-p3-pixel-clusters: -11h35m -> +0h05m on Local-5 [P2 M 19m (raw 35m · M 0.53x)]
+- perf-parity-100pct/perf:nofib-118-coverage: -2h54m -> +0h05m on Local-1 [P0 M 80m (raw 150m · M 0.53x)]
+- mstg-multibackend/mb-dotnet: -12h54m -> +0h05m on Local-10 [P0 M 64m (raw 120m · M 0.53x)]
+- mstg-multibackend/mb-llvm: -12h54m -> +0h05m on Local-11 [P0 M 64m (raw 120m · M 0.53x)]
+- mstg-multibackend/mb-wasmgc: -12h54m -> +0h05m on Local-12 [P0 M 64m (raw 120m · M 0.53x)]
+- perf-parity-100pct/perf:suite37-warm-temurin: -3h24m -> +0h05m on Local-2 [P0 M 128m (raw 240m · M 0.53x)]
+- testsuite-pixel/pixel:temurin-jar: -13h24m -> +0h05m on Local-3 [P1 M 128m (raw 240m · M 0.53x)]
+- closed-loop-remediation/rem-p2-perf-sub2x: -12h54m -> +0h05m on Local-4 [P2 M 21m (raw 40m · M 0.53x)]
+- closed-loop-remediation/rem-p3-pixel-clusters: -12h54m -> +0h05m on Local-5 [P2 M 19m (raw 35m · M 0.53x)]
 - perf-parity-100pct/perf:compiler-self-perf: +0h00m -> +0h48m on Local-6 [P0 M 48m (raw 90m · M 0.53x)]
 - flagship-apps/flagship:alex: +0h00m -> +0h48m on Local-7 [P1 M 48m (raw 90m · M 0.53x)]
 - flagship-apps/flagship:happy: +0h00m -> +0h48m on Local-8 [P1 M 48m (raw 90m · M 0.53x)]
 - flagship-apps/flagship:hscolour: +0h00m -> +0h48m on Local-9 [P1 M 48m (raw 90m · M 0.53x)]
-- perf-parity-100pct/perf:cold-startup-aot: -1h35m -> +0h25m on Remote-1 [P0 X 120m]
-- perf-parity-100pct/perf:suite37-warm-graal: -1h35m -> +0h25m on Remote-2 [P0 X 120m]
-- testsuite-pixel/pixel:ghc-ng-llvm: -6h05m -> +0h05m on Remote-3 [P1 X 150m]
-- perf-parity-100pct/perf:nofib-118-sub2x: +1h19m -> +3h58m on Local-1 [P0 M 159m (raw 300m · M 0.53x)]
-- testsuite-pixel/pixel:ghc-ng-ncg: -6h05m -> +0h05m on Remote-1 [P1 X 120m]
-- testsuite-pixel/pixel:stock: -19h05m -> +0h05m on Remote-2 [P1 X 60m]
-- testsuite-pixel/pixel:stock-stable-ghc: -19h05m -> +0h05m on Remote-3 [P1 X 60m]
-- stackage-conformance/stackage-l0-core-71: -11h35m -> +0h05m on Remote-2 [P2 X 90m] [critical]
+- perf-parity-100pct/perf:cold-startup-aot: -2h54m -> +0h05m on Remote-1 [P0 X 120m]
+- perf-parity-100pct/perf:suite37-warm-graal: -2h54m -> +0h05m on Remote-2 [P0 X 120m]
+- testsuite-pixel/pixel:ghc-ng-llvm: -7h24m -> +0h05m on Remote-3 [P1 X 150m]
+- perf-parity-100pct/perf:nofib-118-sub2x: +1h20m -> +4h00m on Local-1 [P0 M 160m (raw 300m · M 0.53x)]
+- testsuite-pixel/pixel:ghc-ng-ncg: -7h24m -> +0h05m on Remote-1 [P1 X 120m]
+- testsuite-pixel/pixel:stock: -20h24m -> +0h05m on Remote-2 [P1 X 60m]
+- testsuite-pixel/pixel:stock-stable-ghc: -20h24m -> +0h05m on Remote-3 [P1 X 60m]
+- stackage-conformance/stackage-l0-core-71: -12h54m -> +0h05m on Remote-2 [P2 X 90m] [critical]
 - perf-parity-100pct/perf:multibackend-radar: +3h30m -> +7h30m on Remote-3 [P0 X 240m]
 - flagship-apps/flagship:cardano-node: +4h00m -> +12h00m on Remote-1 [P1 X 480m]
 - flagship-apps/flagship:simplex-chat: +4h30m -> +9h30m on Remote-2 [P1 X 300m]
@@ -276,6 +276,24 @@ Estimate calibration: 0.54x median actual/est over 346 samples (MAE 25.4m); cali
 
 ## Recent master Landings
 
+- `9b9f54029` 2026-12-02 19:08 [PERF] wave29v: pair raised with deliveringAsync in committed-async leg + triad
+- `76aa41fc1` 2026-12-02 19:05 [CAS/IR] native-cli-plan-audit: total badSha, See Note casing, audit triad
+- `068d93527` 2026-12-02 19:08 [PERF] bench(sentinel-t22671): guard prepare 2^2^20 rendering to sentinel subvariant only
+- `a826617ee` 2026-12-02 19:03 [RTS] rts(slice-h): generalize BigNat serial show scratch, DC zero-copy & IntegerFastOps single-decode
+- `a39aa2269` 2026-12-02 18:54 [PERF] fix(bench): hoist sentinel-t22671 rendering into prepare for warm-jit
+- `b38611aab` 2026-12-02 18:51 [GEN] fix(jstg): canonicalize version-gate See Note xref in AstCheck
+- `a1121af32` 2026-12-02 18:50 [MULTIBACKEND] llvm-codegen-audit: lower-bound index guards + audit triad
+- `624a0f0d4` 2026-12-02 18:51 [STACKAGE] cockpit(stackage): fix cell-to-dossier click navigation and add explicit wall/RSS/suite labels + Cell Key legend
+- `60917c447` 2026-12-02 18:41 [PERF] driver-audit: fail-closed --reps parsing in NofibScalingRunner
+- `2d50446bb` 2026-12-02 18:31 [CAS/IR] declscc: fix Note cross-reference casing to satisfy quality audit
+- `3bf42cfc4` 2026-12-02 18:28 [PERF] fix(bench): scan comment-stripped Slice G sources instead of uncommitted git diff
+- `0425e1c83` 2026-12-02 18:16 [RTS] RTS Slice G: masked throwTo fast slot + fiber carrier recycling
+- `279e775b6` 2026-12-02 18:04 [PERF] Wave29 triage: reconcile BB/G/AX check pins with evolved semantics
+- `b4938159e` 2026-12-02 17:50 [CAS/IR] arm32-ncg: canonicalize Note xref case + xref triad
+- `569cf3d6c` 2026-12-02 17:52 [PERF] Stackage Wave 12: admit file-embed/optparse/regex-tdfa/tasty trio (97 -> 103)
+- `a908ef1c3` 2026-12-02 17:56 [GEN] Lane ppc64-ncg: normalize Note [Title] cross-references to See Note form
+- `efd2cff92` 2026-12-02 18:02 [GEN] test(got): add GOT split info-table + / - / regression triad
+- `7e8dab0ad` 2026-12-02 18:05 [PERF] docs(tracks): add perf-parity-100pct track with 7 per-section perf:* sub-cards (INV-TEST-005)
 - `89c8cc90d` 2026-12-02 17:48 [PIXEL] docs(tracks): decompose testsuite-pixel into per-variant 100% all-ways sub-cards (INV-TEST-005)
 - `51aa535b6` 2026-12-02 17:32 [GEN] mstg-core audit: repair dangling Note xref, duplicate refs, total --limit parse
 - `8d28138d7` 2026-12-02 16:09 [GEN] test(multiarch-direct): add INV-QUAL-007 triad for multiarch/direct NCG lane
@@ -294,39 +312,21 @@ Estimate calibration: 0.54x median actual/est over 346 samples (MAE 25.4m); cali
 - `89a147771` 2026-12-02 13:43 [GEN] test(ghcd): build lane-24 ghcd with -j2 under mandated parallel cap
 - `07c99e10e` 2026-12-02 13:34 [RTS] feat(bcov2): co-located sibling imports in ghc-bcov2 driver + triad pins
 - `ccd822546` 2026-12-02 13:39 [PERF] Stackage Wave 10 package expansion (86 -> 92)
-- `17e15275a` 2026-12-02 13:18 [GEN] test(rv64-ncg): fail-closed comparison lowering and INV-QUAL-007 triad
-- `a8e9f24c8` 2026-12-02 13:10 [PERF] Stackage Wave 9 package expansion (80 -> 86)
-- `8f176999e` 2026-12-02 12:35 [PERF] declscc boot-wave: lint handoff Note scope across bridge modules
-- `999d86c71` 2026-12-02 12:38 [PERF] Stackage Wave 8: add 6 pure/CPP-only packages to overlay
-- `a3d25b5c8` 2026-12-02 12:27 [GEN] ops(grooming): log Pass #5 (12:26 JST)
-- `557de7afb` 2026-12-02 12:13 [GEN] test(w43): resync stale slice10-15 triad pins to W13 enrollment + slices 18/20
-- `62f911b13` 2026-12-02 12:00 [CONSOLIDATION] test(arm32): track reloc/unwind fold members in island-fold pin
-- `74acbac4c` 2026-12-02 12:00 [PIXEL] Lane 113: fail-closed foreign-testsuite tree guard for run_upstream_runtests
-- `793992bf7` 2026-12-02 11:47 [MULTIBACKEND] test(wasmgc): pin parallel cold-build budget for canonical e2e gate
-- `a2304ef20` 2026-12-02 11:44 [PIXEL] reports(pixel): re-ingest stock 9.14.1 6 ways with verbatim runtests.py verdicts (Lane 112)
-- `04ebbc3e0` 2026-12-02 11:35 [PIXEL] pixel-matrix: keep upstream runtests.py verdicts verbatim on ingest
-- `82f901736` 2026-12-02 11:27 [GEN] test(pureth): extend purity-determinism triad to all twelve PureTh modules
-- `628dadb5f` 2026-12-02 11:19 [GEN] build(ncg): parallelize check-ppc64-ncg GHC build (-j4, 600s budget)
-- `c7e4e3b86` 2026-12-02 10:34 [GEN] test(flagship): add real-workload differential triad
-- `fa788200b` 2026-12-02 10:38 [PERF] Stackage Wave 7: add 6 pure/CPP-only packages to overlay
-- `5f940b59b` 2026-12-02 10:23 [GEN] test(w43): resync stale slice{7,8,16,22,23,26,28} triad pins to superseding improvements
-- `1f5d559d6` 2026-12-02 09:56 [PERF] Stackage Wave 6: add 6 pure CPP-only packages to overlay
-- `328c0ea7e` 2026-12-02 10:06 [RTS] fix(rts-triads): stabilize b66 stale-decline, W13 write enrollment, JMM publication triads
 
 ## Remote Hosts
 
 - aarch64-darwin-1.lan: idle - reachable, queue idle
 - aarch64-darwin-3.lan: active - scripts/run_native_vs_jvm_bench.py --tier 1,2,3 --mode warm --opt O1 --jvm temurin --budget-seconds 2400 --out /tmp/bq-p
-- aarch64-darwin-4.lan: active - scripts/run_native_vs_jvm_bench.py --tier 1,2,3 --mode cold --opt O1 --jvm temurin --budget-seconds 2400 --out /tmp/d4-w
+- aarch64-darwin-4.lan: active - angerman         45091   0.0  0.8 437031472 127104   ??  SN    2:06AM   0:03.10 /nix/store/p0fy6lv6h3f4sbax86n6mh08fpzw3
 - aarch64-darwin-5.lan: idle - reachable, queue idle
 
 ## Remote Build Queue
 
-Running 2, queued 4, done 9, failed 9, cancelled 2.
-- job-0653: [P0] d4-w94z-temurin-cold on aarch64-darwin-4.lan: running
-- job-0658: [P2] standing perf-freshness snapshot (auto) [latest snapshot 20.6h old] on aarch64-darwin-3.lan: running
-- job-0654: [P0] d4-w94z-graal-warm on aarch64-darwin-4.lan: queued
-- job-0655: [P0] d4-w94z-graal-cold on aarch64-darwin-4.lan: queued
-- job-0656: [P0] d4-w94z-nofib-fast on aarch64-darwin-4.lan: queued
-- job-0657: [P0] d4-w94z29b-nofib-norm-graal-only on aarch64-darwin-4.lan: queued
+Running 2, queued 4, done 10, failed 4, cancelled 6.
+- job-0661: [P0] d4-w94z-graal-warm-all on aarch64-darwin-4.lan: running
+- job-0667: [P2] standing perf-freshness snapshot (auto) [latest snapshot 22.2h old] on aarch64-darwin-3.lan: running
+- job-0662: [P0] d4-w94z-graal-cold-all on aarch64-darwin-4.lan: queued
+- job-0663: [P0] d4-w94z-nofib-fast on aarch64-darwin-4.lan: queued
+- job-0664: [P0] d4-w94z29b-nofib-norm-graal-only on aarch64-darwin-4.lan: queued
+- job-0666: [P0] d4-w94z-temurin-t3-t4-warm-cold on aarch64-darwin-4.lan: queued
 
