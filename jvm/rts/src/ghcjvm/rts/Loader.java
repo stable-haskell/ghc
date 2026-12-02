@@ -440,6 +440,34 @@ public final class Loader extends ClassLoader {
   }
 
   /**
+   * Companion index over {@link #classes}, built once: every {@code $}-nested
+   * class filed under each of its {@code $}-truncated prefixes in {@link
+   * #classes} iteration order. Cold-start: defining every reachable module
+   * used to rescan all classes per module ({@code O(modules x classes)} with
+   * a concatenation per pair); the index serves each module's companions in
+   * the exact legacy order with zero per-module scan.
+   */
+  private java.util.Map<String, java.util.List<String>> companionsIndex;
+
+  private java.util.List<String> companionsOf(String modulePrefix) {
+    java.util.Map<String, java.util.List<String>> index = companionsIndex;
+    if (index == null) {
+      index = new java.util.HashMap<>();
+      for (String name : classes.keySet()) {
+        int i = 0;
+        while ((i = name.indexOf('$', i)) >= 0) {
+          index.computeIfAbsent(name.substring(0, i), k -> new java.util.ArrayList<>())
+              .add(name);
+          i++;
+        }
+      }
+      companionsIndex = index;
+    }
+    java.util.List<String> out = index.get(modulePrefix);
+    return out == null ? java.util.List.of() : out;
+  }
+
+  /**
    * ISO-05 Part 2: check and define every companion class nested directly
    * under the module namespace (e.g. {@code hs/main/M$Con_w4r4}) before the
    * module is instantiated. Each companion passes the same fail-closed
@@ -447,10 +475,7 @@ public final class Loader extends ClassLoader {
    * because verified wide-{@code Con} companions carry no {@code <clinit>}.
    */
   public void loadCompanions(String modulePrefix) throws Rejected {
-    for (String name : classes.keySet()) {
-      if (name.equals(modulePrefix) || !name.startsWith(modulePrefix + "$")) {
-        continue;
-      }
+    for (String name : companionsOf(modulePrefix)) {
       load(name, modulePrefix);
     }
   }
@@ -904,13 +929,25 @@ public final class Loader extends ClassLoader {
    * versa; only genuinely cross-module references take the direct-worker
    * rules. The trailing {@code $} separator keeps unrelated {@code hs/*}
    * prefixes apart.
+   *
+   * <p>Cold-start: the three separator checks below run once per {@code
+   * hs/*} constant-pool entry and once per {@code hs/*} bytecode invoke of
+   * every checked class. Comparing against the bare prefix plus an explicit
+   * separator character keeps the verdict identical to a {@code prefix +
+   * "$"} concatenation while allocating nothing per check.
    */
+  private static boolean startsWithDollar(String s, String prefix) {
+    return s.length() > prefix.length()
+        && s.charAt(prefix.length()) == '$'
+        && s.startsWith(prefix);
+  }
+
   private static boolean sameModule(String internalName, String modulePrefix, String owner) {
     return owner.equals(internalName)
         || owner.equals(modulePrefix)
-        || owner.startsWith(modulePrefix + "$")
-        || internalName.startsWith(owner + "$")
-        || owner.startsWith(internalName + "$");
+        || startsWithDollar(owner, modulePrefix)
+        || startsWithDollar(internalName, owner)
+        || startsWithDollar(owner, internalName);
   }
 
   /**

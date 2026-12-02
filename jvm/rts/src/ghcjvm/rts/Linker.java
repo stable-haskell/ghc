@@ -249,12 +249,32 @@ public final class Linker {
   record RootKey(
       String declaringModule, String entity, String unit, String module, String name, String ns) {}
 
+  /**
+   * Content-keyed view over one identity map for {@link #keyCache}. Two
+   * views are equal exactly when their maps carry the same mappings, and
+   * then the canonical render is byte-identical (the renderer sorts any
+   * unsorted map deterministically), so the cached string is always the
+   * string a fresh render would produce. A map that mutates after caching
+   * degrades to a redundant re-render, never to a wrong string: a lookup
+   * hashes current content, so changed content misses and re-renders.
+   */
+  private record MapKeyView(Map<?, ?> id) {}
+
   private final Map<EntryKey, Binding> entryIndex = new HashMap<>(4096);
   private final Set<EntryKey> ambiguousEntries = new HashSet<>(256);
   private final Map<RootKey, Binding> rootIndex = new HashMap<>(1024);
   private final List<Binding> fstableExports = new ArrayList<>();
   /** OPT-14: memoized {@link #prettyKey} renders (parse once per distinct key). */
   private final Map<String, String> prettyCache = new HashMap<>(1024);
+  /**
+   * Cold-start render cache: the same binding/constructor/static identities
+   * re-render once per link phase (reach, index, visit, static planning),
+   * so the second and later renders of equal content reuse the first
+   * render's string instead of re-walking the map and reallocating the
+   * builder, escapes, and result. The miss path is exactly the legacy
+   * render below, so emitted keys and every refusal are unchanged.
+   */
+  private final Map<MapKeyView, String> keyCache = new HashMap<>(4096);
   private final Map<String, Info> constructors = new HashMap<>(2048);
   private final Map<String, List<Object>> constructorReps = new HashMap<>(2048);
   /**
@@ -4248,6 +4268,13 @@ public final class Linker {
         prefixes.add(e.getValue().modulePrefix());
       }
     }
+    // Cold-start: the legacy loop rescanned every planned prefix per archive
+    // entry ({@code O(entries x modules)} with a concatenation per pair).
+    // Grouping entries by their {@code $}-truncated prefixes first serves
+    // each planned prefix in O(1); the fetched set is identical (an entry is
+    // a companion of a prefix exactly when the prefix is one of its {@code
+    // $}-truncated heads), and fetching stays prefix-independent.
+    Map<String, List<String>> entriesByPrefix = new HashMap<>();
     for (String name : lazyJar.entryNames()) {
       if (!name.endsWith(".class") || isSkippedLinkerEntry(name)) {
         continue;
@@ -4256,24 +4283,33 @@ public final class Linker {
       if (classes.containsKey(internal)) {
         continue;
       }
-      boolean companion = false;
-      for (String prefix : prefixes) {
-        if (internal.startsWith(prefix + "$")) {
-          companion = true;
-          break;
-        }
+      int i = 0;
+      while ((i = internal.indexOf('$', i)) >= 0) {
+        entriesByPrefix
+            .computeIfAbsent(internal.substring(0, i), k -> new ArrayList<>())
+            .add(name);
+        i++;
       }
-      if (!companion) {
+    }
+    for (String prefix : prefixes) {
+      List<String> hits = entriesByPrefix.get(prefix);
+      if (hits == null) {
         continue;
       }
-      byte[] bytes;
-      try {
-        bytes = lazyJar.fetch(name);
-      } catch (java.io.IOException e) {
-        throw new Loader.Rejected("no class " + internal + ": " + e.getMessage());
+      for (String name : hits) {
+        String internal = name.substring(0, name.length() - ".class".length());
+        if (classes.containsKey(internal)) {
+          continue;
+        }
+        byte[] bytes;
+        try {
+          bytes = lazyJar.fetch(name);
+        } catch (java.io.IOException e) {
+          throw new Loader.Rejected("no class " + internal + ": " + e.getMessage());
+        }
+        classes.put(internal, bytes);
+        classBytesByInternal.put(internal, bytes);
       }
-      classes.put(internal, bytes);
-      classBytesByInternal.put(internal, bytes);
     }
     this.loader = new Loader(classes);
     // Wave 39 cold-start: the plan phase already ran the identical static
@@ -6666,7 +6702,29 @@ public final class Linker {
    * {@link Json#render} refuses with {@code IllegalArgumentException}) is a
    * link {@link Refused}, never an unchecked exception.
    */
-  private static String key(Object id) throws Refused {
+  private String key(Object id) throws Refused {
+    if (id instanceof Map<?, ?> m) {
+      try {
+        String hit = keyCache.get(new MapKeyView(m));
+        if (hit != null) {
+          return hit;
+        }
+      } catch (RuntimeException ignored) {
+        // Hostile map view: fall through to the exact legacy render path.
+      }
+    }
+    String rendered = renderKey(id);
+    if (id instanceof Map<?, ?> m) {
+      try {
+        keyCache.putIfAbsent(new MapKeyView(m), rendered);
+      } catch (RuntimeException ignored) {
+        // Same: the render above already carries the verdict.
+      }
+    }
+    return rendered;
+  }
+
+  private static String renderKey(Object id) throws Refused {
     if (id == null) {
       throw new Refused("manifest missing or invalid id");
     }
