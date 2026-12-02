@@ -3269,7 +3269,19 @@ public final class Linker {
     Info[] imports = new Info[p.importModules().length];
     for (int j = 0; j < imports.length; j++) {
       String dep = p.importModules()[j];
-      if (dep != null && sccOf.get(dep) != self) {
+      if (dep == null) {
+        continue;
+      }
+      // Fail closed on an import naming no planned module: the old
+      // Integer-unboxing comparison faulted with an unchecked
+      // NullPointerException instead of the declared typed refusal (this
+      // method's contract is NullPointerException-free refusal).
+      Integer depScc = sccOf.get(dep);
+      if (depScc == null) {
+        throw new Loader.Rejected(p.className() + ": import " + dep + " of module " + module
+            + " is not a planned module");
+      }
+      if (depScc != self) {
         Code depCode = instances.get(dep);
         if (depCode == null) {
           throw new Loader.Rejected(p.className() + ": import " + dep
@@ -5796,9 +5808,20 @@ public final class Linker {
       if (dep == null) {
         continue;
       }
+      // Fail closed on an import naming no planned module (the fast-plan
+      // walk above refuses this shape explicitly; the old path faulted with
+      // an unchecked NullPointerException on the unboxed index).
       Integer depScc = sccOf.get(dep);
+      if (depScc == null) {
+        throw new Refused("link: import " + dep + " of " + module + " is not a planned module");
+      }
       if (depScc == self) {
-        imports[j] = fastOwnerCode(dep).info(p.importLabels()[j]);
+        Code depCode = fastOwnerCode(dep);
+        if (depCode == null) {
+          throw new Refused(
+              "link: intra-SCC import " + dep + " of " + module + " not defined before fill");
+        }
+        imports[j] = depCode.info(p.importLabels()[j]);
       }
     }
     for (CafFill f : p.cafFills()) {
