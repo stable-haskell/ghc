@@ -167,16 +167,28 @@ tyFreeVars t = case t of
   TForall vs b -> filter (`notElem` vs) (tyFreeVars b)
 
 -- | Lower multi-clause bindings (and single clauses with patterns)
--- into nested lambdas, lets, and cases. Clauses must all have the same
--- arity; use 'clauseArityOk' to check first. Matching is top-to-bottom:
--- every clause but the last gains wildcard fallthrough alternatives.
--- Generated match-binder names are chosen to avoid every name occurring
--- free or bound in the clauses. All clauses must share one arity; the
--- resolver refuses mixed-arity bindings before calling here.
-lowerClauses :: [([Pat], Expr)] -> Expr
-lowerClauses [] = error "lowerClauses: no clauses"
+-- into nested lambdas, lets, and cases. Clauses must be non-empty and
+-- must all share one arity: the resolver refuses empty and mixed-arity
+-- bindings ('UnitSymbolResolver' arity gate) before calling here, and
+-- this function itself fails closed on @[]@ so a degenerate binding
+-- can never escape as an uncaught exception. Matching is
+-- top-to-bottom: every clause but the last gains wildcard fallthrough
+-- alternatives. Generated match-binder names are chosen to avoid every
+-- name occurring free or bound in the clauses.
+--
+-- Empty clause lists fail closed: a value binding with zero clauses
+-- (@DVal v []@) or an instance method with zero clauses carries no
+-- right-hand side, so there is nothing to lower. 'lowerClauses' is
+-- therefore total (@[] -> Left@) and both resolver call sites
+-- ('UnitSymbolResolver' value bindings and instance methods) lift the
+-- refusal into 'ResError' with module attribution. The inner @chain []@
+-- arm is unreachable (it is only applied to the non-empty list already
+-- matched by 'lowerClauses') but stays total for the same reason: no
+-- partial operator remains on this path.
+lowerClauses :: [([Pat], Expr)] -> Either String Expr
+lowerClauses [] = Left "lowerClauses: no clauses"
 lowerClauses clauses@((firstPats, _) : _) =
-  ELam args (chain clauses)
+  ELam args <$> chain clauses
   where
     arity = length firstPats
     used = concatMap clauseNames clauses
@@ -190,9 +202,9 @@ lowerClauses clauses@((firstPats, _) : _) =
       PLit _ -> []
       PBool _ -> []
       PCon _ ps -> concatMap patVars ps
-    chain [c] = lowerOne c
-    chain (c : cs) = fall c (chain cs)
-    chain [] = error "lowerClauses: impossible"
+    chain [c] = Right (lowerOne c)
+    chain (c : cs) = fall c <$> chain cs
+    chain [] = Left "lowerClauses: no clauses"
     lowerOne (pats, body) = nest (zip args pats) body
     nest [] b = b
     nest ((a, p) : r) b = case p of

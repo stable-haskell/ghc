@@ -674,7 +674,11 @@ resolveUnit mods = do
         resolveOne sc cons mo (v, msig, cs) = do
           _ <- checkValName mo v
           let sigRefs = maybe [] (resolveTyRefs mo) msig
-          body <- resolveExprBody sc cons mo methodTable instIndex (lowerClauses cs)
+          -- Empty clause lists fail closed here (see 'lowerClauses').
+          lowered <- case lowerClauses cs of
+            Left err -> Left [ResError (modName mo) ("`" ++ v ++ "`: " ++ err)]
+            Right loweredBody -> Right loweredBody
+          body <- resolveExprBody sc cons mo methodTable instIndex lowered
           let refs = sort (nub [ q | RVar q <- universe body ])
               splice = case [ q | RSplice q <- universe body ] of
                 [] -> Nothing
@@ -758,7 +762,11 @@ resolveUnit mods = do
             }
         resolveMethod sc cons mo cls methodTys (v, cs) = do
           _ <- checkValName mo v
-          body <- resolveExprBody sc cons mo methodTable instIndex (lowerClauses cs)
+          -- Empty clause lists fail closed here (see 'lowerClauses').
+          lowered <- case lowerClauses cs of
+            Left err -> Left [ResError (modName mo) ("`" ++ v ++ "`: " ++ err)]
+            Right loweredBody -> Right loweredBody
+          body <- resolveExprBody sc cons mo methodTable instIndex lowered
           case lookup v methodTys of
             Just _ -> Right (v, body)
             Nothing -> Left [ResError (modName mo)

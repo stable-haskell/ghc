@@ -668,7 +668,10 @@ localBind b = case b of
     cls <- matchClauses mg
     case cls of
       [] -> Left "empty match group in local binding"
-      _ -> return [(name, lowerClauses cls)]
+      -- Empty clause lists fail closed in 'lowerClauses'.
+      _ -> do
+        lowered <- lowerClauses cls
+        return [(name, lowered)]
   H.PatBind{} ->
     Left "pattern bindings in where/let are outside the DeclSCC subset"
   _ -> Left "only function bindings are supported in where/let"
