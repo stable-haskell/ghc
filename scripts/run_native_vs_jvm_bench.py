@@ -178,6 +178,43 @@ TIER4_COLD_ONLY_CELL_IDS = frozenset(
 )
 
 
+def aot_training_profile_for_mode(mode: str) -> str:
+    """Shared-cache training profile for a campaign mode (pure).
+
+    Both single-shot modes reuse the RTS-only ``"warm"`` recording: each
+    program jar already embeds its own reachable ``hs/*`` set, so the
+    shared cache only needs the RTS turn. Phase-split keeps the full
+    boot-including ``"cold"`` recording. Unknown modes refuse loudly.
+    """
+    canonical = MODE_ALIASES.get(mode, mode)
+    if canonical in ("cold-e2e", "warm-jit"):
+        return "warm"
+    if canonical == "phase-split":
+        return "cold"
+    raise ValueError(
+        f"run_native_vs_jvm_bench: unknown AOT campaign mode {mode!r}"
+    )
+
+
+def aot_mode_label(aot_cache: object, training_profile: str) -> str:
+    """Suite telemetry label for a resolved shared cache (pure).
+
+    A missing cache always reports ``"disabled"``; otherwise the label
+    follows the training profile (``"warm"`` -> ``"core-slim"``,
+    ``"cold"`` -> ``"full"``). Unknown profiles refuse loudly.
+    """
+    if aot_cache is None:
+        return "disabled"
+    if training_profile == "warm":
+        return "core-slim"
+    if training_profile == "cold":
+        return "full"
+    raise ValueError(
+        "run_native_vs_jvm_bench: unknown AOT training profile "
+        f"{training_profile!r}"
+    )
+
+
 def build_suite_aot_block(
     aot_cache: object,
     train_ms: object,
@@ -3616,12 +3653,14 @@ def main(argv: list[str] | None = None) -> int:
             flush=True,
         )
 
-    # Wave 19-5 default shared Leyden cache: build/reuse the content-hashed
-    # RTS+boot-archive -XX:AOTCache ONCE at suite start (Temurin cold-e2e
-    # forks map it on the appended -cp prefix; every other shape falls
-    # back to plain -jar launches with zero warnings).
+    # Shared Leyden cache: build/reuse the content-hashed -XX:AOTCache
+    # ONCE at suite start (Temurin cold-e2e forks map it on the appended
+    # -cp prefix; every other shape falls back to plain -jar launches
+    # with zero warnings). Cold-e2e reuses the RTS-only warm recording
+    # (core-slim): program jars carry their own hs/* set, so archiving
+    # the whole boot set only slows training and mapping.
     _aot_variant = "temurin" if args.jvm in ("temurin", "both") else "graalvm"
-    _aot_profile = "warm" if mode == "warm-jit" else "cold"
+    _aot_profile = aot_training_profile_for_mode(mode)
     # AOT cache training/preparation is timed ONCE here, strictly outside
     # cell execution timings; per-cell forks never include it (Lane 105:
     # AOT is listed separately, not in perf).
@@ -3633,10 +3672,7 @@ def main(argv: list[str] | None = None) -> int:
         training_profile=_aot_profile,
     )
     _aot_train_ms = (time.monotonic() - _aot_train_start) * 1000.0
-    _aot_mode = (
-        "disabled" if _aot_cache is None
-        else ("core-slim" if _aot_profile == "warm" else "full")
-    )
+    _aot_mode = aot_mode_label(_aot_cache, _aot_profile)
     suite_aot_block = build_suite_aot_block(
         _aot_cache, _aot_train_ms, _aot_wall_start_s, mode=_aot_mode,
     )
