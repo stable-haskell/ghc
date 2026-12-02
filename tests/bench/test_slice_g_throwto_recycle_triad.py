@@ -276,27 +276,24 @@ class RegressionTests(unittest.TestCase):
         self.assertIn("f.threadId = ThreadId.forFiber(f);", sched)
 
     def test_no_benchmark_special_casing(self) -> None:
-        # Only Slice G additions are scanned (pre-existing file history is
-        # untouched): added diff lines of the RTS sources plus the whole of
-        # the new check file must carry no benchmark names or symbols.
-        diff = subprocess.run(
-            ["git", "diff", "--", str(FIBER), str(SCHEDULER), str(CAPABILITY)],
-            cwd=str(ROOT), capture_output=True, text=True, timeout=60)
-        self.assertEqual(diff.returncode, 0, msg="git diff failed")
-        added = "\n".join(
-            ln[1:] for ln in (diff.stdout or "").splitlines()
-            if ln.startswith("+") and not ln.startswith("+++"))
-        self.assertTrue(added.strip(), msg="no Slice G RTS diff found")
+        # Comment-stripped full source scan works both before and after commit
+        # (unlike uncommitted working-tree git diff) and catches any forbidden
+        # benchmark tokens or slice flags inside executable RTS/check code.
+        stripped: list[str] = []
+        for path in (FIBER, SCHEDULER, CAPABILITY, CHECK):
+            src = path.read_text(encoding="utf-8")
+            src = re.sub(r"/\*.*?\*/", "", src, flags=re.DOTALL)
+            stripped.append(
+                "\n".join(line.split("//")[0] for line in src.splitlines())
+            )
+        code = "\n".join(stripped)
+        lowered = code.lower()
         for token in FORBIDDEN_TOKENS:
-            self.assertNotIn(token, added.lower(),
-                             msg=f"Slice G diff mentions {token}")
-        check_src = CHECK.read_text()
-        for token in FORBIDDEN_TOKENS:
-            self.assertNotIn(token, check_src.lower(),
-                             msg=f"check mentions {token}")
+            self.assertNotIn(token.lower(), lowered,
+                             msg=f"Slice G code mentions {token}")
         # No new system properties or CLI flags for this slice.
-        self.assertNotIn("getProperty(\"ghcjvm.sliceg", added)
-        self.assertNotIn("getProperty(\"ghcjvm.slice-g", added)
+        self.assertNotIn('getProperty("ghcjvm.sliceg', code)
+        self.assertNotIn('getProperty("ghcjvm.slice-g', code)
         registry = FLAG_REGISTRY.read_text() if FLAG_REGISTRY.is_file() else ""
         self.assertNotIn("sliceg", registry.lower())
         self.assertNotIn("slice-g", registry.lower())
