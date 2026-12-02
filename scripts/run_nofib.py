@@ -1291,6 +1291,22 @@ def jvm_sources(plan: dict) -> list[Path]:
     return [twins.get(path, path) for path in plan["hs_files"]]
 
 
+def is_group_child(bench: NofibBenchmark) -> bool:
+    """True exactly for ``hartel``-style group children.
+
+    :py:func:`discover_benchmarks` expands a group directory into one
+    benchmark per child named ``"<group>/<name>"``; leaf benchmarks keep
+    plain names. The slash mirrors discovery with no per-benchmark
+    recognition and no tree I/O. Reading the parent ``Makefile`` for
+    ``SUBDIRS`` instead misfires on every leaf: the *category*
+    ``Makefile`` (``spectral/Makefile``, ...) always lists ``SUBDIRS``,
+    so every benchmark would stage group-shaped (``src/`` + a spare
+    ``-i`` root, silently shadowing any future category-level ``.hs``
+    helper into all its stages).
+    """
+    return "/" in bench.name
+
+
 def stage_benchmark(
     bench: NofibBenchmark, dest: Path, group: bool = False
 ) -> dict:
@@ -3760,8 +3776,8 @@ def run_benchmark(
         if path.exists():
             shutil.rmtree(path, ignore_errors=True)
         path.mkdir(parents=True, exist_ok=True)
-    is_group_child = bool(_read_subdirs(bench.directory.parent / "Makefile"))
-    plan = stage_benchmark(bench, stage_dir, group=is_group_child)
+    plan = stage_benchmark(
+        bench, stage_dir, group=is_group_child(bench))
     bench_id = f"{bench.category}/{bench.name}"
     # Vendored Hackage sources for SRC_DEPS benchmarks (secretary /
     # smallpt / ben-raytrace): the same `-i` roots feed both compilers,

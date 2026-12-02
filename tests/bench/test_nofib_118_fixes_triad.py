@@ -449,12 +449,14 @@ class DepMappingTests(unittest.TestCase):
              "primitive-0.9.1.0"])
 
     def test_bare_name_fallback(self) -> None:
-        # Mirrors _SUPPORT_EXPORTS: full bench_id hits; a bare bench_id
-        # hits only a bare table key. The campaign always passes full
-        # "category/name" ids, so bare ids stage nothing (same as the
-        # support export table, which likewise keys full ids only).
-        self.assertEqual(nofib.nofib_deps_for("secretary"), [])
-        self.assertEqual(nofib.nofib_deps_for("smallpt"), [])
+        # Uniform ``_bench_entry`` fallback (see
+        # ``test_nofib_remaining_triad.BenchEntryFallbackTests``): a bare
+        # id resolves its unique ``"<category>/<name>"`` entry, so bare
+        # ids stage the same deps as the full ids the campaign passes.
+        self.assertEqual(nofib.nofib_deps_for("secretary"), ["random-1.1"])
+        self.assertEqual(
+            nofib.nofib_deps_for("smallpt"),
+            ["unboxed-ref-0.4.0.0", "primitive-0.9.1.0"])
 
     def test_unknown_benchmark_stages_nothing(self) -> None:
         self.assertEqual(nofib.nofib_deps_for("imaginary/foo"), [])
