@@ -2,6 +2,7 @@
 package ghcjvm.compiler.opt;
 
 import ghcjvm.compiler.Jstg.Alt;
+import ghcjvm.compiler.Jstg.AltType;
 import ghcjvm.compiler.Jstg.App;
 import ghcjvm.compiler.Jstg.Arg;
 import ghcjvm.compiler.Jstg.Bind;
@@ -18,6 +19,7 @@ import ghcjvm.compiler.Jstg.Item;
 import ghcjvm.compiler.Jstg.LetE;
 import ghcjvm.compiler.Jstg.LitArg;
 import ghcjvm.compiler.Jstg.LitE;
+import ghcjvm.compiler.Jstg.Op;
 import ghcjvm.compiler.Jstg.OpE;
 import ghcjvm.compiler.Jstg.Rhs;
 import ghcjvm.compiler.Jstg.StringItem;
@@ -56,6 +58,20 @@ import java.util.Set;
  *   <li>{@code LetE} binder uniqueness within a single {@code BindGroup};
  *       no duplicated keys inside one {@code Closure.args()} list or one
  *       {@code Alt.binders()} list.</li>
+ *   <li>Case-shape and operation soundness: every {@code CaseE} carries a
+ *       known {@code AltType} ({@code poly}, {@code multi}, {@code alg},
+ *       or {@code prim}), every {@code Alt} kind is {@code default}, {@code
+ *       data} (with its constructor), or {@code lit} (with its literal),
+ *       and every {@code OpE} carries a non-null {@code Op} descriptor.
+ *       This mirrors the {@link ghcjvm.compiler.Reader} V6.3/V6.4 refusal
+ *       rules, so the lint gate attributes malformed shapes to the exact
+ *       offending pass instead of letting them die unlocated in {@link
+ *       ghcjvm.compiler.Writer} or code generation. A type-constructor-less
+ *       {@code alg} case is deliberately still accepted here: real
+ *       test-only documents case directly on constructors without naming a
+ *       tycon, and only the JSON wire format (guarded by {@link
+ *       ghcjvm.compiler.Reader}/{@link ghcjvm.compiler.Writer} themselves)
+ *       requires it.</li>
  * </ol>
  */
 public final class JstgVerify {
@@ -88,9 +104,8 @@ public final class JstgVerify {
         path.addLast("bindings[" + i + "]");
         if (item instanceof BindGroup g) {
           int j = 0;
-          for (Bind b : g.binds()) {
+          for (Bind b : groupBinds(g)) {
             path.addLast("bind[" + j + "]");
-            requireBinder(b.binder());
             String key = b.binder().id().key();
             if (!top.add(key)) {
               fail("duplicate top-level binding for " + key);
@@ -133,7 +148,7 @@ public final class JstgVerify {
     private void checkTopGroup(BindGroup g) {
       Set<String> gKeys = groupKeys(g);
       int j = 0;
-      for (Bind b : g.binds()) {
+      for (Bind b : groupBinds(g)) {
         path.addLast("bind[" + j + "]#" + pretty(b.binder()));
         checkRhs(b.rhs(), Map.of(), gKeys, "top-level");
         path.removeLast();
@@ -141,9 +156,23 @@ public final class JstgVerify {
       }
     }
 
+    /** Bindings of one group, failing closed on nulls (never an NPE). */
+    private List<Bind> groupBinds(BindGroup g) {
+      if (g.binds() == null) {
+        fail("null bind group");
+      }
+      for (Bind b : g.binds()) {
+        if (b == null) {
+          fail("null binding");
+        }
+        requireBinder(b.binder());
+      }
+      return g.binds();
+    }
+
     private Set<String> groupKeys(BindGroup g) {
       Set<String> keys = new HashSet<>();
-      for (Bind b : g.binds()) {
+      for (Bind b : groupBinds(g)) {
         keys.add(b.binder().id().key());
       }
       return keys;
@@ -155,6 +184,12 @@ public final class JstgVerify {
         path.addLast("closure");
         Map<String, String> scope = new HashMap<>(outer);
         Set<String> seenFree = new HashSet<>();
+        if (c.free() == null) {
+          fail("null closure free list in " + where + " closure");
+        }
+        if (c.args() == null) {
+          fail("null closure formals in " + where + " closure");
+        }
         for (Ident f : c.free()) {
           requireIdent(f, "free");
           String key = f.key();
@@ -255,6 +290,12 @@ public final class JstgVerify {
     private void collectRefs(
         Expr e, Map<String, Integer> inner, Set<String> free, Set<String> missing) {
       if (e instanceof App a) {
+        if (a.fun() == null || a.fun().key() == null) {
+          fail("null application function");
+        }
+        if (a.args() == null) {
+          fail("null argument list in application of " + a.fun().key());
+        }
         noteRef(a.fun().key(), inner, free, missing);
         for (Arg arg : a.args()) {
           if (arg instanceof VarArg v) {
@@ -262,12 +303,18 @@ public final class JstgVerify {
           }
         }
       } else if (e instanceof ConE c) {
+        if (c.args() == null) {
+          fail("null argument list");
+        }
         for (Arg arg : c.args()) {
           if (arg instanceof VarArg v) {
             noteRef(v.id().key(), inner, free, missing);
           }
         }
       } else if (e instanceof OpE o) {
+        if (o.args() == null) {
+          fail("null argument list");
+        }
         for (Arg arg : o.args()) {
           if (arg instanceof VarArg v) {
             noteRef(v.id().key(), inner, free, missing);
@@ -275,9 +322,25 @@ public final class JstgVerify {
         }
       } else if (e instanceof CaseE c) {
         collectRefs(c.scrut(), inner, free, missing);
+        if (c.binder() == null || c.binder().id() == null
+            || c.binder().id().key() == null) {
+          fail("null case binder");
+        }
+        if (c.alts() == null) {
+          fail("null alternatives");
+        }
         scopeAdd(inner, c.binder().id().key());
         for (Alt a : c.alts()) {
+          if (a == null) {
+            fail("null alternative");
+          }
+          if (a.binders() == null) {
+            fail("null alt binders");
+          }
           for (Binder b : a.binders()) {
+            if (b == null || b.id() == null || b.id().key() == null) {
+              fail("null alt binder");
+            }
             scopeAdd(inner, b.id().key());
           }
           collectRefs(a.rhs(), inner, free, missing);
@@ -287,8 +350,15 @@ public final class JstgVerify {
         }
         scopeRemove(inner, c.binder().id().key());
       } else if (e instanceof LetE l) {
+        if (l.binds() == null) {
+          fail("null let bindings");
+        }
         List<String> group = new java.util.ArrayList<>();
         for (Bind b : l.binds()) {
+          if (b == null || b.binder() == null || b.binder().id() == null
+              || b.binder().id().key() == null) {
+            fail("null let binder");
+          }
           group.add(b.binder().id().key());
         }
         if (l.rec()) {
@@ -298,10 +368,22 @@ public final class JstgVerify {
         }
         for (Bind b : l.binds()) {
           if (b.rhs() instanceof Closure c) {
+            if (c.args() == null) {
+              fail("null closure formals");
+            }
+            if (c.free() == null) {
+              fail("null closure free list");
+            }
             for (Binder a : c.args()) {
+              if (a == null || a.id() == null || a.id().key() == null) {
+                fail("null closure formal");
+              }
               scopeAdd(inner, a.id().key());
             }
             for (Ident f : c.free()) {
+              if (f == null || f.key() == null) {
+                fail("null closure free variable");
+              }
               noteRef(f.key(), inner, free, missing);
             }
             collectRefs(c.body(), inner, free, missing);
@@ -309,6 +391,9 @@ public final class JstgVerify {
               scopeRemove(inner, a.id().key());
             }
           } else if (b.rhs() instanceof ConRhs cr) {
+            if (cr.args() == null) {
+              fail("null argument list");
+            }
             for (Arg arg : cr.args()) {
               if (arg instanceof VarArg v) {
                 noteRef(v.id().key(), inner, free, missing);
@@ -342,6 +427,9 @@ public final class JstgVerify {
       if (e instanceof App a) {
         requireIdent(a.fun(), "app fun");
         needBound(a.fun().key(), scope, "application of " + a.fun().key());
+        if (a.args() == null) {
+          fail("null argument list in application of " + a.fun().key());
+        }
         for (Arg arg : a.args()) {
           if (arg instanceof VarArg v) {
             requireIdent(v.id(), "var arg");
@@ -354,10 +442,15 @@ public final class JstgVerify {
         requireIdent(c.con(), "con");
         checkConArgs(c.args(), scope);
       } else if (e instanceof OpE o) {
+        checkOp(o.op());
         checkConArgs(o.args(), scope);
       } else if (e instanceof LitE) {
         // No variable references.
       } else if (e instanceof CaseE c) {
+        checkAltType(c.altType());
+        if (c.alts() == null) {
+          fail("null alternatives");
+        }
         path.addLast("scrut");
         checkExpr(c.scrut(), scope);
         path.removeLast();
@@ -366,6 +459,7 @@ public final class JstgVerify {
         inner.put(c.binder().id().key(), "case binder");
         int i = 0;
         for (Alt a : c.alts()) {
+          checkAlt(a);
           path.addLast("alt[" + i + "]#" + a.c());
           Map<String, String> alt = new HashMap<>(inner);
           checkAltBindersUnique(a.binders());
@@ -380,6 +474,9 @@ public final class JstgVerify {
           i++;
         }
       } else if (e instanceof LetE l) {
+        if (l.binds() == null) {
+          fail("null let bindings");
+        }
         checkGroupUnique(l.binds());
         Map<String, String> with = new HashMap<>(scope);
         for (Bind b : l.binds()) {
@@ -420,7 +517,65 @@ public final class JstgVerify {
       return keys;
     }
 
+    /**
+     * Rule 5: the case kind is one {@link Reader} V6.4 accepts. A
+     * type-constructor-less {@code alg} case is accepted (see the class
+     * note): only the JSON wire format requires the tycon.
+     */
+    private void checkAltType(AltType t) {
+      if (t == null) {
+        fail("case has null alt_type");
+      }
+      if (t.t() == null) {
+        fail("case has null alt type kind");
+      }
+      switch (t.t()) {
+        case "poly", "multi", "alg", "prim" -> {}
+        default -> fail("unknown alt type " + t.t());
+      }
+    }
+
+    /** Rule 5: the alternative kind and its payload match Reader V6.4. */
+    private void checkAlt(Alt a) {
+      if (a == null) {
+        fail("null alternative");
+      }
+      if (a.c() == null) {
+        fail("alternative has null kind");
+      }
+      switch (a.c()) {
+        case "default" -> {}
+        case "data" -> {
+          if (a.con() == null) {
+            fail("data alternative has null constructor");
+          }
+        }
+        case "lit" -> {
+          if (a.lit() == null) {
+            fail("lit alternative has null literal");
+          }
+        }
+        default -> fail("unknown alternative kind " + a.c());
+      }
+    }
+
+    /** Rule 5: every operation carries the descriptor Reader V6.3 requires. */
+    private void checkOp(Op op) {
+      if (op == null) {
+        fail("op expression has null op");
+      }
+      if (op.k() == null) {
+        fail("op has null kind");
+      }
+      if (op.name() == null) {
+        fail("op has null name");
+      }
+    }
+
     private void checkConArgs(List<Arg> args, Map<String, String> scope) {
+      if (args == null) {
+        fail("null argument list");
+      }
       for (Arg arg : args) {
         if (arg instanceof VarArg v) {
           requireIdent(v.id(), "var arg");
@@ -434,6 +589,10 @@ public final class JstgVerify {
     private void checkGroupUnique(List<Bind> binds) {
       Set<String> seen = new HashSet<>();
       for (Bind b : binds) {
+        if (b == null) {
+          fail("null binding");
+        }
+        requireBinder(b.binder());
         String key = b.binder().id().key();
         if (!seen.add(key)) {
           fail("duplicate binder " + key + " in one let group");
@@ -444,6 +603,7 @@ public final class JstgVerify {
     private void checkArgsUnique(List<Binder> args) {
       Set<String> seen = new HashSet<>();
       for (Binder b : args) {
+        requireBinder(b);
         String key = b.id().key();
         if (!seen.add(key)) {
           fail("duplicate argument binder " + key);
@@ -452,8 +612,12 @@ public final class JstgVerify {
     }
 
     private void checkAltBindersUnique(List<Binder> binders) {
+      if (binders == null) {
+        fail("null alt binders");
+      }
       Set<String> seen = new HashSet<>();
       for (Binder b : binders) {
+        requireBinder(b);
         String key = b.id().key();
         if (!seen.add(key)) {
           fail("duplicate alt binder " + key);
