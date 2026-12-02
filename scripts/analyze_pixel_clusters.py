@@ -40,10 +40,9 @@ by ``(-count, signature, suite, runner)``.
 
 Cross-facet mode: ``--compare-facets BASE=OTHER`` (repeatable) compares
 the latest run of two ``(target, way)`` facets written as
-``target/way`` pairs, e.g. ``jvm-temurin/normal=jvm-temurin/O2`` for
-pure ``-O2`` optimization/lowering regressions or
-``jvm-temurin/normal=jvm-graal/normal`` for VM/JIT divergences.
-Unknown facets, malformed specs, and corrupt stores fail closed.
+``target/way`` pairs, e.g. ``temurin-jar/normal=graal-jar/normal``
+for VM/JIT divergences. Unknown facets, malformed specs, and corrupt
+stores fail closed.
 
 Remediation-delta mode: ``--delta`` diffs the latest two runs of every
 non-stock ``(target, way)`` facet (see :func:`compute_facet_delta`) and
@@ -158,11 +157,11 @@ def compute_cross_facet(base_run, other_run):
 
     ``pass_to_fail`` holds tests that PASS on the base facet yet land in
     ``REGRESSED`` (``FAIL``/``FAIL:COMPILE``/``FAIL:COMPILE_TIMEOUT``) on
-    the other facet -- the pure ``-O2`` lowering-regression signal when
-    base is ``jvm-temurin/normal`` and other is ``jvm-temurin/O2``.
+    the other facet -- the pure optimization-lowering signal when
+    base is a ``normal`` run and other is the matching ``O2`` run.
     ``fail_to_pass`` is the reverse direction; ``diverged`` is every
     test whose recorded status differs (the VM/JIT divergence signal
-    for ``jvm-temurin`` vs ``jvm-graal`` pairs).  ``transitions`` counts
+    for ``temurin-jar`` vs ``graal-jar`` pairs).  ``transitions`` counts
     each ``(base -> other)`` status pair, ordered by
     ``(-count, from, to)``.
     """
@@ -948,11 +947,16 @@ def _resolve_catalog(args):
     return None
 
 
-# Canonical cross-facet pairs for the auto-summary: the pure -O2
-# optimization/lowering pair plus the VM/JIT divergence pair.  Mirrors
+# Canonical cross-facet pairs for the auto-summary.  The first entry is
+# the canonical jar VM/JIT divergence pair and mirrors
 # ``testsuite_pixel_matrix.CANONICAL_CROSS_SPECS`` without importing it
-# (this module stays import-light for the viewer).
+# (this module stays import-light for the viewer).  The ``jvm-temurin``
+# / ``jvm-graal`` entries are the retired custom-runner spellings those
+# canonical targets alias; they stay resolvable so archived legacy
+# stores keep their auto-summary (see the lane-67 note beside
+# ``testsuite_pixel_matrix.CANONICAL_CROSS_SPECS``).
 CANONICAL_COMPARE_SPECS = (
+    "temurin-jar/normal=graal-jar/normal",
     "jvm-temurin/normal=jvm-temurin/O2",
     "jvm-temurin/normal=jvm-graal/normal",
 )
@@ -963,9 +967,10 @@ def default_compare_specs(runs):
 
     Returns the subset of :data:`CANONICAL_COMPARE_SPECS` whose facets
     both hold at least one run in *runs*; missing facets are skipped
-    (never fail closed) so stores without a ``jvm-graal`` facet still
-    get the ``normal``-vs-``O2`` diff.  Malformed canonical specs are
-    never emitted (they are constants validated here).
+    (never fail closed) so a store carrying only legacy facets still
+    gets its diff and a store without any paired facet gets none.
+    Malformed canonical specs are never emitted (they are constants
+    validated here).
     """
     have = {(r.get("target"), r.get("way")) for r in runs
             if isinstance(r, dict)}
@@ -996,7 +1001,7 @@ def build_parser():
                     metavar="BASE=OTHER",
                     help="cross-facet differential matrix for one "
                     "target/way=target/way pair (repeatable), e.g. "
-                    "jvm-temurin/normal=jvm-temurin/O2; unknown facets or "
+                    "temurin-jar/normal=graal-jar/normal; unknown facets or "
                     "malformed specs fail closed")
     ap.add_argument("--by-error-sig", action="store_true",
                     help="cluster commit-over-commit regressions "
