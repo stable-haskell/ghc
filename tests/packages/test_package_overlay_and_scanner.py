@@ -48,9 +48,9 @@ REQUIRED_FIELDS = {
 OWNER = "Moritz Angermann <moritz@zw3rk.com>"
 SRI = re.compile(r"^sha256-[A-Za-z0-9+/]{43}=$")
 
-EXPECTED_TOTAL = 74
+EXPECTED_TOTAL = 80
 EXPECTED_CATEGORIES = {
-    "pure": 27,
+    "pure": 33,
     "bytes-text": 8,
     "compression": 2,
     "network-process-time": 12,
@@ -59,14 +59,14 @@ EXPECTED_CATEGORIES = {
     "build-tool": 4,
 }
 EXPECTED_CLASSIFICATIONS = {
-    "shim-required": 38,
-    "unchanged-pure": 8,
+    "shim-required": 42,
+    "unchanged-pure": 10,
     "ffi-allowlisted": 6,
     "unsupported-private-rts": 9,
     "boot-precompiled": 13,
 }
 EXPECTED_VERIFICATION = {
-    "scanner-verified-source": 64,
+    "scanner-verified-source": 70,
     "cabal-metadata-pinned": 10,
 }
 
