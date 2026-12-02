@@ -103,8 +103,20 @@ public final class IntegerFastOps {
 
   /** Effective (non-zero-trimmed) limb count of a validated limb array. */
   private static int effLimbs(ByteArray ba, int n) {
-    long[] limbs = BigNatOps.limbsDirect(ba);
-    int eff = n;
+    return effOfLimbs(BigNatOps.limbsDirect(ba), n);
+  }
+
+  /**
+   * Slice H: effective limb count of an already-fetched limb array (trims
+   * high zero limbs without re-fetching the backing). Lets callers that
+   * need both the limbs and the count (the {@code 2^64} divisor legs
+   * below) decode the backing once instead of paying a second
+   * {@link BigNatOps#limbsDirect} fetch plus a second trim walk per
+   * operand. Pure function of its arguments; identical answers to
+   * {@link #effLimbs} on every input.
+   */
+  private static int effOfLimbs(long[] limbs, int n) {
+    int eff = Math.min(n, limbs.length);
     while (eff > 0 && limbs[eff - 1] == 0L) {
       eff--;
     }
@@ -140,11 +152,10 @@ public final class IntegerFastOps {
       return false;
     }
     ByteArray ba = (ByteArray) ((Con.R1) c).r0;
-    int eff = effLimbs(ba, ba.length() >>> 3);
-    if (eff != 2) {
+    long[] limbs = BigNatOps.limbsDirect(ba);
+    if (effOfLimbs(limbs, ba.length() >>> 3) != 2) {
       return false;
     }
-    long[] limbs = BigNatOps.limbsDirect(ba);
     return limbs[0] == 0L && limbs[1] == 1L;
   }
 
@@ -233,14 +244,16 @@ public final class IntegerFastOps {
         return (binOp == QUOT || binOp == DIV) ? BigNatOps.boxIS(f, 0L, isInfo) : ca;
       }
       // (2) Non-negative a divided/modded by 2^64 (IP([0L, 1L])): O(1) limb extraction.
+      // Slice H: single-decode (one limbsDirect fetch plus one trim walk;
+      // the old shape fetched and walked twice on the eff == 2 leg).
       if (ca.info == ipInfo && isTwoPow64IP(cb, ipInfo)) {
         ByteArray ba = (ByteArray) ((Con.R1) ca).r0;
-        int eff = effLimbs(ba, ba.length() >>> 3);
+        long[] limbs = BigNatOps.limbsDirect(ba);
+        int eff = effOfLimbs(limbs, ba.length() >>> 3);
         if (eff == 1) {
           return (binOp == QUOT || binOp == DIV) ? BigNatOps.boxIS(f, 0L, isInfo) : ca;
         }
         if (eff == 2) {
-          long[] limbs = BigNatOps.limbsDirect(ba);
           return (binOp == QUOT || binOp == DIV)
               ? evalFromWord(f, limbs[1], isInfo, ipInfo)
               : evalFromWord(f, limbs[0], isInfo, ipInfo);

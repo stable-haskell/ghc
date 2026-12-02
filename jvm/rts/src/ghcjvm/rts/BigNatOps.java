@@ -356,17 +356,21 @@ public final class BigNatOps {
    * than {@code 19.27 * eff + 1} digits), so the {@code 2 * CAP + 8}
    * chunk vector below can never overrun on a rented shape while the
    * work copy covers the in-place base-{@code 10^19} division exactly.
-   * The window covers 65-limb 4096-bit-plus-seed magnitudes and general
-   * multi-hundred-digit {@code Integer} rendering on the zero per-call
-   * allocation path; wider shapes allocate exact-size buffers on the
-   * same arithmetic.
+   *
+   * <p>Slice H: the cap covers the whole serial base-{@code 10^19} window
+   * (the divide-and-conquer engine takes over at 128 limbs), so every
+   * shape the serial engine serves rents the per-thread work copy, chunk
+   * vector, and top-chunk scratch with zero per-call allocation, and only
+   * genuinely wide divide-and-conquer shapes allocate exact-size buffers
+   * on the same arithmetic. The window is a general limb count, never a
+   * workload size.
    *
    * <p>Lane 5D: reusable per-thread decimal rendering scratch. Holds only
    * primitive {@code long[]}/{@code byte[]} buffers, so no {@code Closure}/
    * {@code Con} references are retained across calls (INV-HEAP-002). The
    * 19-byte scratch renders the variable-width top chunk.
    */
-  private static final int SHOW_SCRATCH_LIMB_CAP = 72;
+  private static final int SHOW_SCRATCH_LIMB_CAP = 128;
 
   private static final class ShowScratch {
     final long[] work = new long[SHOW_SCRATCH_LIMB_CAP];
@@ -14443,8 +14447,14 @@ public final class BigNatOps {
   private static byte[] decimalBytesDC(long[] mag, int eff) {
     // Peel fixed-width lower blocks (most significant last), then render
     // the variable-width top and concatenate top + blocks in order.
+    // Slice H: the first split reads the caller's array directly. No
+    // divide-and-conquer leg mutates its inputs (single-limb, same-length,
+    // and intrinsified legs allocate fresh outputs; Knuth D divides from a
+    // scratch copy via quotRemKnuth64On), so the opening copyOf was a
+    // redundant O(n) clone on every wide show; every later split already
+    // consumes locally-owned quotRemMag outputs.
     java.util.ArrayList<byte[]> lows = new java.util.ArrayList<>();
-    long[] cur = Arrays.copyOf(mag, eff);
+    long[] cur = mag;
     int curLen = eff;
     while (curLen > 16) {
       long[] pow;
@@ -14486,6 +14496,27 @@ public final class BigNatOps {
   }
 
   /**
+   * Slice H: pad a caller-owned divide-and-conquer half to exactly 16 limbs
+   * for the 4-way lockstep quarter renderer without cloning. Every
+   * {@link #quotRemMag} output is freshly allocated and caller-owned, so an
+   * already-16-limb half is rewound in place (its length is exact, no
+   * padding needed, and {@link #writeQuarters} divides it in place exactly
+   * like a copy); shorter halves still copy once into a zero-padded
+   * 16-limb work array (zero padding preserves the value; leading-zero
+   * limbs divide through as identity steps). Callers must only pass
+   * caller-owned arrays, never live backing or shared constants.
+   */
+  private static long[] pad16Owned(long[] mag, int eff) {
+    if (eff == 16 && mag.length == 16) {
+      return mag;
+    }
+    long[] out = new long[16];
+    int n = Math.min(eff, mag.length);
+    System.arraycopy(mag, 0, out, 0, n);
+    return out;
+  }
+
+  /**
    * W28F: exactly {@code chunks} (16, 32, or 64) nineteen-digit groups of
    * {@code mag} (a value below {@code 10^(19*chunks)}), zero-padded.
    * Splits recursively to {@code <= 16}-limb quarters rendered by
@@ -14494,7 +14525,7 @@ public final class BigNatOps {
   private static byte[] decimalFixedBlock(long[] mag, int eff, int chunks) {
     if (chunks == 16) {
       byte[] out = new byte[16 * 19];
-      long[] q0 = Arrays.copyOf(mag, 16);
+      long[] q0 = pad16Owned(mag, eff);
       writeQuarters(new long[][]{q0}, out, 0);
       return out;
     }
@@ -14514,8 +14545,8 @@ public final class BigNatOps {
       long[][] r = splitQuarters(loQ, effOf(loQ, loQ.length), POW_1E19_16);
       writeQuarters(new long[][]{r[1], r[0], q[1], q[0]}, out, 0);
     } else {
-      long[] q1 = Arrays.copyOf(hiQ, 16);
-      long[] q0 = Arrays.copyOf(loQ, 16);
+      long[] q1 = pad16Owned(hiQ, effOf(hiQ, hiQ.length));
+      long[] q0 = pad16Owned(loQ, effOf(loQ, loQ.length));
       writeQuarters(new long[][]{q0, q1}, out, 0);
     }
     return out;
@@ -14529,7 +14560,9 @@ public final class BigNatOps {
    */
   private static long[][] splitQuarters(long[] mag, int eff, long[] pow) {
     long[][] qr = quotRemMag(mag, eff, pow, pow.length);
-    return new long[][]{Arrays.copyOf(qr[0], 16), Arrays.copyOf(qr[1], 16)};
+    return new long[][]{
+        pad16Owned(qr[0], effOf(qr[0], qr[0].length)),
+        pad16Owned(qr[1], effOf(qr[1], qr[1].length))};
   }
 
   /**
@@ -14668,11 +14701,13 @@ public final class BigNatOps {
       return null;
     }
     int eff = probeEff(p);
-    // P2 sub2x remediation: zero-copy magnitude view. The decimal engines
-    // copy into their own work areas first (rented scratch below the limb
-    // cap, exact-size buffers above), so the backing is never mutated and
-    // the per-show clone vanishes on every shape (unpinned views read the
-    // live limbs; pinned/ragged backings keep the exact clone fallback).
+    // P2 sub2x remediation: zero-copy magnitude view. No decimal engine
+    // mutates its input (the serial engine divides a rented-scratch or
+    // exact-size work copy; the divide-and-conquer splits read the input
+    // array directly since quotRemMag never mutates its operands), so the
+    // backing is never mutated and the per-show clone vanishes on every
+    // shape (unpinned views read the live limbs; pinned/ragged backings
+    // keep the exact clone fallback).
     // Small words keep the trivial single-limb clone.
     long[] mag;
     if (c instanceof Con.W1) {
