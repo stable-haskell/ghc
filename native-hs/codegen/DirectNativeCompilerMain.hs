@@ -103,6 +103,11 @@ mergeModules (first : rest) =
 
 -- ------------------------------------------------------------ emit
 
+-- | Code-generator ABI per target. @win-arm64@ lowers with the
+-- @DarwinArm64@ code generator: 'PeArm64' accepts @DarwinArm64@ atoms
+-- only (see 'emitPeWithGot'), so the PE32+ proof is emission plus loader
+-- verification over Darwin-convention atoms; live execution remains a
+-- Mach-O/ELF matter.
 targetArch :: Target -> ArchABI
 targetArch TargetDarwin = DarwinArm64
 targetArch TargetLinux = LinuxArm64
@@ -172,10 +177,11 @@ runCompile opts = do
       bs <- B.readFile path
       either failWith return (decodeInput profile path bs)
 
--- | Emit the linked image for the requested target. @win-arm64@ reuses the
--- @LinuxArm64@ code generator (direct-SVC images carry the Linux syscall
--- convention; the @PE32+@ proof here is emission plus loader verification,
--- and live execution is a Mach-O/ELF matter).
+-- | Emit the linked image for the requested target. @win-arm64@ lowers with
+-- the @DarwinArm64@ code generator ('PeArm64' accepts @DarwinArm64@ atoms
+-- only, see 'emitPeWithGot'); the @PE32+@ proof here is emission plus
+-- loader verification over Darwin-convention atoms, and live execution is
+-- a Mach-O/ELF matter.
 emitFor :: Target -> FilePath -> [CodeAtom] -> CompiledNative -> Either String B.ByteString
 emitFor TargetDarwin _ reach cn =
   emitMachOWithGot reach (cnEntry cn) "app" (cnColdBytes cn) (cnGotSyms cn)
