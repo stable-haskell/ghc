@@ -44,6 +44,7 @@ module MstgJsFfiSites
   , lookupSiteIndex
   , lookupTopClosure
   , siteSnippet
+  , maxPlaceholder
   ) where
 
 import Data.Char (isDigit)
@@ -53,6 +54,7 @@ import Data.Word (Word32)
 
 import MstgAst
 import WasmGcAst
+import WasmGcJsFfiAst (PlaceholderIndexError (..), parsePlaceholderIndex)
 
 -- | One @javascript@ call site: snippet (static) or synthesized
 -- application (dynamic), safety, and resolved representation lanes for
@@ -105,18 +107,24 @@ checkSafety safety
   | otherwise = Left ("mstg-jsffi: unknown JavaScriptFFI safety: " ++ safety)
 
 -- | Highest @$k@ placeholder referenced by a snippet, failing closed
--- on a bare @$@ or @$0@ (template interpolation is out of scope for
--- compiler-emitted labels and refused).
+-- on a bare @$@, @$0@, or a past-'Int'-range index (template
+-- interpolation is out of scope for compiler-emitted labels and
+-- refused). See Note [Placeholder index bounds] in
+-- 'WasmGcJsFfiAst'.
 maxPlaceholder :: String -> Either String Int
 maxPlaceholder = go 0
   where
     go acc [] = Right acc
     go acc ('$' : rest) = case span isDigit rest of
       ([], _) -> Left "mstg-jsffi: bare $ without placeholder index in snippet"
-      (ds, rest')
-        | read ds <= (0 :: Int) ->
-            Left "mstg-jsffi: placeholder index must start at $1 in snippet"
-        | otherwise -> go (max acc (read ds)) rest'
+      (ds, rest') -> case parsePlaceholderIndex ds of
+        Left PlaceholderIndexZero ->
+          Left "mstg-jsffi: placeholder index must start at $1 in snippet"
+        Left PlaceholderIndexHuge ->
+          Left "mstg-jsffi: placeholder index out of range in snippet"
+        Left PlaceholderIndexMalformed ->
+          Left "mstg-jsffi: bare $ without placeholder index in snippet"
+        Right k -> go (max acc k) rest'
     go acc (_ : rest) = go acc rest
 
 -- | Validate a static snippet against its argument count.

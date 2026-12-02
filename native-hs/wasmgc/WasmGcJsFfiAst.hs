@@ -20,6 +20,8 @@ module WasmGcJsFfiAst
   , JsExportDecl (..)
   , parseJsType
   , renderJsType
+  , PlaceholderIndexError (..)
+  , parsePlaceholderIndex
   , parsePlaceholders
   , validateSnippet
   , snippetArity
@@ -111,11 +113,44 @@ isIOType :: JsType -> Bool
 isIOType (JT_IO _) = True
 isIOType _ = False
 
+-- Note [Placeholder index bounds]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- Placeholder digit runs are parsed as 'Integer' and refused unless
+-- they lie in @1 .. maxBound :: Int@ ('parsePlaceholderIndex').
+-- @read@ at type 'Int' wraps silently past 'maxBound' (two's
+-- complement wraparound with no exception), so a hostile snippet such
+-- as @$18446744073709551617@ (@2^64 + 1@, which wraps to @1@) would
+-- otherwise compute a garbage index instead of failing closed. Both
+-- the emitter-side 'parsePlaceholders' here and the compiler-side
+-- 'MstgJsFfiSites.maxPlaceholder' share 'parsePlaceholderIndex', so
+-- the bound holds on every path that consumes a placeholder.
+--
+-- | Why one placeholder digit run fails: @$0@, past-'Int'-range, or
+-- not digits at all. See Note [Placeholder index bounds].
+data PlaceholderIndexError
+  = PlaceholderIndexZero
+  | PlaceholderIndexHuge
+  | PlaceholderIndexMalformed
+  deriving (Eq, Show)
+
+-- | Parse one placeholder digit run, failing closed outside
+-- @1 .. maxBound :: Int@. Total on all inputs (a non-digit run is
+-- 'PlaceholderIndexMalformed'). See Note [Placeholder index bounds].
+parsePlaceholderIndex :: String -> Either PlaceholderIndexError Int
+parsePlaceholderIndex ds
+  | null ds || any (not . isDigit) ds = Left PlaceholderIndexMalformed
+  | n < 1 = Left PlaceholderIndexZero
+  | n > toInteger (maxBound :: Int) = Left PlaceholderIndexHuge
+  | otherwise = Right (fromInteger n)
+  where
+    n = read ds :: Integer
+
 -- | Collect every @$k@ positional placeholder index in a snippet,
 -- failing closed on a bare @$@ (not followed by digits or an
--- interpolation brace) or a @$0@.  Template-literal interpolation
--- (@${ ... }@) is descended into so @`${$1}`@ counts as a use of
--- @$1@; an unterminated interpolation fails closed.
+-- interpolation brace), a @$0@, or a past-'Int'-range index.
+-- See Note [Placeholder index bounds]. Template-literal
+-- interpolation (@${ ... }@) is descended into so @`${$1}`@ counts
+-- as a use of @$1@; an unterminated interpolation fails closed.
 parsePlaceholders :: String -> Either String [Int]
 parsePlaceholders = go
   where
@@ -127,11 +162,14 @@ parsePlaceholders = go
       Right (ks1 ++ ks2)
     go ('$' : rest) = case span isDigit rest of
       ([], _) -> Left "jsffi snippet: bare $ without placeholder index"
-      (ds, rest') ->
-        let k = read ds :: Int
-        in if k <= 0
-             then Left "jsffi snippet: placeholder index must start at $1"
-             else (k :) <$> go rest'
+      (ds, rest') -> case parsePlaceholderIndex ds of
+        Left PlaceholderIndexZero ->
+          Left "jsffi snippet: placeholder index must start at $1"
+        Left PlaceholderIndexHuge ->
+          Left "jsffi snippet: placeholder index out of range"
+        Left PlaceholderIndexMalformed ->
+          Left "jsffi snippet: bare $ without placeholder index"
+        Right k -> (k :) <$> go rest'
     go (_ : rest) = go rest
     -- Split a @${@-opened span at its matching close brace,
     -- honouring nesting and quoted spans (with backslash escapes).
