@@ -36,6 +36,28 @@ import java.util.function.Consumer;
 public final class EmitterSupport {
   private EmitterSupport() {}
 
+  /*
+   * Note [Constant-Divisor and Width Preconditions]
+   *
+   * <p>The width and constant-divisor emitters below are shared by every
+   * sized and magic-division family, so an out-of-contract input here would
+   * miscompile every call site identically. Each entry point enforces its
+   * contract up front (before touching the {@link CodeBuilder}, so a
+   * refusal never leaves half-emitted bytecode): {@link #narrow} accepts
+   * only widths {@code 1..64}; {@link #magicFor} accepts only {@link
+   * #isMagicDivisor} divisors (nonzero, not {@code Long.MIN_VALUE});
+   * {@link #emitQuotConstStack} additionally refuses a zero divisor (a
+   * zero constant divisor must keep the raising {@code ldiv}/{@code lrem}
+   * emitter so division by zero raises instead of miscomputing); and
+   * {@link #emitQuotWordPow2}/{@link #emitRemWordPow2} accept only {@link
+   * #isPow2Divisor} divisors. All in-tree callers already satisfy these
+   * contracts (widths are the fixed family sets, divisors are guarded at
+   * the {@code tryConstDiv} admission), so the guards change no valid
+   * emission; they fail future or unexpected callers closed with an
+   * attributed message instead of silent wrong code or a bare
+   * {@link ArithmeticException}.
+   */
+
   public static final MethodTypeDesc JJ_J = MethodTypeDesc.of(CD_long, CD_long, CD_long);
   public static final MethodTypeDesc JJ_I = MethodTypeDesc.of(CD_int, CD_long, CD_long);
   public static final MethodTypeDesc J_D = MethodTypeDesc.of(CD_double, CD_long);
@@ -141,8 +163,15 @@ public final class EmitterSupport {
     };
   }
 
-  /** Re-establishes the canonical form of a {@code bits}-wide value on the stack. */
+  /**
+   * Re-establishes the canonical form of a {@code bits}-wide value on the stack.
+   * See Note [Constant-Divisor and Width Preconditions].
+   */
   public static void narrow(CodeBuilder cb, int bits, boolean signed) {
+    if (bits < 1 || bits > 64) {
+      throw new IllegalArgumentException(
+          "narrow: width " + bits + " outside 1..64 (see Note [Constant-Divisor and Width Preconditions])");
+    }
     if (bits == 64) {
       return;
     }
@@ -407,8 +436,14 @@ public final class EmitterSupport {
    * divisors (exact: trunc(n,-ad) = -trunc(n,ad) for ad &gt;= 2; d = +/-1
    * never reach here). Folding the sign into {@code m} instead would break
    * the {@code multiplyHigh} addend, which assumes an unsigned magic.
+   * See Note [Constant-Divisor and Width Preconditions].
    */
   public static MagicDiv magicFor(long d) {
+    if (!isMagicDivisor(d)) {
+      throw new IllegalArgumentException(
+          "magicFor: divisor " + d + " must satisfy isMagicDivisor (nonzero, not Long.MIN_VALUE)"
+              + " (see Note [Constant-Divisor and Width Preconditions])");
+    }
     long ad = d < 0 ? -d : d;
     long two63 = 1L << 63;
     long t = two63;
@@ -449,8 +484,14 @@ public final class EmitterSupport {
    * hold the same dividend (reloaded for the m&lt;0 addend and the
    * truncation fixup). Never emits ldiv; {@code multiplyHigh} is
    * commutative so no operand swap is needed.
+   * See Note [Constant-Divisor and Width Preconditions].
    */
   public static void emitQuotConstStack(CodeBuilder cb, int numSlot, long d) {
+    if (d == 0) {
+      throw new IllegalArgumentException(
+          "emitQuotConstStack: zero divisor must keep the raising ldiv emitter"
+              + " so division by zero raises (see Note [Constant-Divisor and Width Preconditions])");
+    }
     if (d == 1) {
       return;
     }
@@ -623,8 +664,14 @@ public final class EmitterSupport {
   /**
    * Slot form of unsigned word quot by a power-of-two constant:
    * {@code q = n >>> k}. The divisor must satisfy {@link #isPow2Divisor}.
+   * See Note [Constant-Divisor and Width Preconditions].
    */
   public static void emitQuotWordPow2(CodeBuilder cb, int numSlot, long d, int resSlot) {
+    if (!isPow2Divisor(d)) {
+      throw new IllegalArgumentException(
+          "emitQuotWordPow2: divisor " + d + " must satisfy isPow2Divisor"
+              + " (see Note [Constant-Divisor and Width Preconditions])");
+    }
     cb.lload(numSlot);
     cb.bipush(Long.numberOfTrailingZeros(d));
     cb.lushr();
@@ -634,8 +681,14 @@ public final class EmitterSupport {
   /**
    * Slot form of unsigned word rem by a power-of-two constant:
    * {@code r = n & (d - 1)}. The divisor must satisfy {@link #isPow2Divisor}.
+   * See Note [Constant-Divisor and Width Preconditions].
    */
   public static void emitRemWordPow2(CodeBuilder cb, int numSlot, long d, int resSlot) {
+    if (!isPow2Divisor(d)) {
+      throw new IllegalArgumentException(
+          "emitRemWordPow2: divisor " + d + " must satisfy isPow2Divisor"
+              + " (see Note [Constant-Divisor and Width Preconditions])");
+    }
     cb.lload(numSlot);
     cb.ldc(d - 1);
     cb.land();

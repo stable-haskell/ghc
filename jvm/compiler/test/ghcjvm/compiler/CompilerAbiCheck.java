@@ -157,6 +157,9 @@ public final class CompilerAbiCheck {
     if (Wave3CodegenPerfCheck.run() != 0) {
       FAILURES.add("Wave3CodegenPerfCheck");
     }
+    if (CodegenEmitAuditCheck.run() != 0) {
+      FAILURES.add("CodegenEmitAuditCheck");
+    }
     if (Wave4DirectCallPerfCheck.run() != 0) {
       FAILURES.add("Wave4DirectCallPerfCheck");
     }
