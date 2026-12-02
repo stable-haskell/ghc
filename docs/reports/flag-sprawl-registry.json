@@ -774,7 +774,7 @@
         },
         {
           "file": "native-hs/driver/CanonicalMultibackendCompile.hs",
-          "line": 203,
+          "line": 206,
           "role": "read",
           "detail": "flag"
         },
@@ -9736,7 +9736,7 @@
         },
         {
           "file": "scripts/run_native_vs_jvm_bench.py",
-          "line": 2372,
+          "line": 2408,
           "role": "mention",
           "detail": "mention"
         },
@@ -18094,19 +18094,19 @@
         },
         {
           "file": "scripts/run_native_vs_jvm_bench.py",
-          "line": 1461,
+          "line": 1497,
           "role": "override",
           "detail": "-Dflag"
         },
         {
           "file": "scripts/run_native_vs_jvm_bench.py",
-          "line": 1479,
+          "line": 1515,
           "role": "override",
           "detail": "-Dflag"
         },
         {
           "file": "scripts/run_native_vs_jvm_bench.py",
-          "line": 2372,
+          "line": 2408,
           "role": "override",
           "detail": "-D=false"
         },
@@ -18290,13 +18290,13 @@
         },
         {
           "file": "scripts/run_native_vs_jvm_bench.py",
-          "line": 1617,
+          "line": 1653,
           "role": "override",
           "detail": "-D=<program>"
         },
         {
           "file": "scripts/run_native_vs_jvm_bench.py",
-          "line": 1684,
+          "line": 1720,
           "role": "override",
           "detail": "-D={program}"
         },
@@ -18370,19 +18370,19 @@
       "defining": [
         {
           "file": "scripts/run_native_vs_jvm_bench.py",
-          "line": 1562,
+          "line": 1598,
           "role": "override",
           "detail": "-D=..."
         },
         {
           "file": "scripts/run_native_vs_jvm_bench.py",
-          "line": 1583,
+          "line": 1619,
           "role": "override",
           "detail": "-D={text}"
         },
         {
           "file": "scripts/run_native_vs_jvm_bench.py",
-          "line": 2394,
+          "line": 2430,
           "role": "override",
           "detail": "-D=<per-fork-tmp>"
         }
@@ -21680,8 +21680,8 @@
       "default": "false",
       "production_reads": 27,
       "production_mentions": 1,
-      "test_refs": 498,
-      "override_refs": 392,
+      "test_refs": 499,
+      "override_refs": 393,
       "hot_reads": 28,
       "first_hot_read": "jvm/rts/src/ghcjvm/rts/Apply.java:36",
       "values_seen": [],
@@ -22318,25 +22318,25 @@
         },
         {
           "file": "scripts/run_native_vs_jvm_bench.py",
-          "line": 1424,
+          "line": 1460,
           "role": "override",
           "detail": "-Dflag"
         },
         {
           "file": "scripts/run_native_vs_jvm_bench.py",
-          "line": 1464,
+          "line": 1500,
           "role": "override",
           "detail": "-Dflag"
         },
         {
           "file": "scripts/run_native_vs_jvm_bench.py",
-          "line": 1481,
+          "line": 1517,
           "role": "override",
           "detail": "-Dflag"
         },
         {
           "file": "scripts/run_native_vs_jvm_bench.py",
-          "line": 1496,
+          "line": 1532,
           "role": "override",
           "detail": "-Dflag"
         },
@@ -22724,19 +22724,19 @@
         },
         {
           "file": "scripts/run_native_vs_jvm_bench.py",
-          "line": 1463,
+          "line": 1499,
           "role": "override",
           "detail": "-Dflag"
         },
         {
           "file": "scripts/run_native_vs_jvm_bench.py",
-          "line": 1480,
+          "line": 1516,
           "role": "override",
           "detail": "-Dflag"
         },
         {
           "file": "scripts/run_native_vs_jvm_bench.py",
-          "line": 1495,
+          "line": 1531,
           "role": "override",
           "detail": "-Dflag"
         },
@@ -24260,25 +24260,25 @@
         },
         {
           "file": "scripts/run_native_vs_jvm_bench.py",
-          "line": 1269,
+          "line": 1305,
           "role": "override",
           "detail": "-D=true"
         },
         {
           "file": "scripts/run_native_vs_jvm_bench.py",
-          "line": 1596,
+          "line": 1632,
           "role": "mention",
           "detail": "literal"
         },
         {
           "file": "scripts/run_native_vs_jvm_bench.py",
-          "line": 1624,
+          "line": 1660,
           "role": "override",
           "detail": "-D=true"
         },
         {
           "file": "scripts/run_native_vs_jvm_bench.py",
-          "line": 3394,
+          "line": 3430,
           "role": "override",
           "detail": "-D=true"
         },
@@ -24976,8 +24976,8 @@
       "default": "false",
       "production_reads": 0,
       "production_mentions": 0,
-      "test_refs": 72,
-      "override_refs": 71,
+      "test_refs": 73,
+      "override_refs": 72,
       "hot_reads": 0,
       "first_hot_read": "",
       "values_seen": [],
@@ -26846,7 +26846,7 @@
       "defining": [
         {
           "file": "scripts/run_native_vs_jvm_bench.py",
-          "line": 1459,
+          "line": 1495,
           "role": "override",
           "detail": "-Dflag"
         },
