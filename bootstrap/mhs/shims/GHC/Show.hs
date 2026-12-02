@@ -3,7 +3,7 @@
 -- string literals keep GHC's escape and line-break shape.
 module GHC.Show (showMultiLineString) where
 
-import Prelude
+import Prelude hiding (showChar, showString) hiding (showChar, showString)
 
 showMultiLineString :: String -> [String]
 showMultiLineString str = go '\"' str

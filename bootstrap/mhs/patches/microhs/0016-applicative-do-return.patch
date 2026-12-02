@@ -1,0 +1,13 @@
+--- a/src/MicroHs/TypeCheck.hs
++++ b/src/MicroHs/TypeCheck.hs
+@@ -3833,8 +3833,8 @@
+       in Just (foldr ELet appAll lets)
+   | otherwise = Nothing
+   where
+-    unPure (EApp (EVar p) b) | unIdent (unQualIdent p) == "pure" = Just b
+-    unPure (EOper (EVar p) [(op, b)]) | unIdent (unQualIdent p) == "pure", unIdent (unQualIdent op) == "$" = Just b
++    unPure (EApp (EVar p) b) | unIdent (unQualIdent p) `elem` ["pure", "return"] = Just b
++    unPure (EOper (EVar p) [(op, b)]) | unIdent (unQualIdent p) `elem` ["pure", "return"], unIdent (unQualIdent op) == "$" = Just b
+     unPure _ = Nothing
+     toStep (SBind (EVar x) e) | not (isConIdent x) = Just (Right (x, e))
+     toStep (SThen e) = Just (Right (dummyIdent, e))

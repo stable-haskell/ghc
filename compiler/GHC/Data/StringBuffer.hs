@@ -92,15 +92,10 @@ import GHC.Exts
 #endif
 
 import Foreign
+import GHC.ForeignPtr (unsafeWithForeignPtr)
 #if defined(__MHS__)
--- withForeignPtr, not GHC.ForeignPtr.unsafeWithForeignPtr.
-unsafeWithForeignPtr :: ForeignPtr a -> (Ptr a -> IO b) -> IO b
-unsafeWithForeignPtr = withForeignPtr
-
 inlinePerformIO :: IO a -> a
 inlinePerformIO = unsafePerformIO
-#else
-import GHC.ForeignPtr (unsafeWithForeignPtr)
 #endif
 
 -- -----------------------------------------------------------------------------

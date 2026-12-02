@@ -147,10 +147,9 @@ import Control.Monad    ( guard )
 import Control.Monad.IO.Class ( MonadIO, liftIO )
 import System.IO.Error as IO ( isDoesNotExistError )
 #if defined(__MHS__)
--- MicroHs's System.Directory has no renameFile or getModificationTime.
-import System.Directory ( doesDirectoryExist )
+-- MicroHs's System.Directory does not export getModificationTime.
+import System.Directory ( doesDirectoryExist, renameFile )
 import System.Directory.MTime ( getModificationTime )
-import Foreign.C.String (CString, withCString)
 #else
 import System.Directory ( doesDirectoryExist, getModificationTime, renameFile )
 #endif
@@ -1377,17 +1376,6 @@ fileHashIfExists f =
 -- and uses their modification time to skip work later,
 -- as otherwise a partially written file (e.g. due to crash or Ctrl+C)
 -- also results in a skip.
-
-#if defined(__MHS__)
-foreign import ccall "rename" c_rename :: CString -> CString -> IO Int
-
-renameFile :: FilePath -> FilePath -> IO ()
-renameFile src dst = do
-  r <- withCString src $ \s -> withCString dst $ \d -> c_rename s d
-  if r /= 0
-    then ioError (userError ("renameFile " ++ src ++ " -> " ++ dst ++ " failed"))
-    else return ()
-#endif
 
 withAtomicRename :: (MonadIO m) => FilePath -> (FilePath -> m a) -> m a
 withAtomicRename targetFile f = do

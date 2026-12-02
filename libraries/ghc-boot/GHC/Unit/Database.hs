@@ -1,9 +1,7 @@
 {-# OPTIONS_GHC -fno-warn-name-shadowing #-}
 
 {-# LANGUAGE CPP #-}
-#if !defined(__MHS__)
 {-# LANGUAGE DataKinds #-}
-#endif
 {-# LANGUAGE DeriveTraversable #-}
 {-# LANGUAGE LambdaCase #-}
 {-# LANGUAGE GADTs #-}
@@ -61,12 +59,7 @@ module GHC.Unit.Database
    , DbInstUnitId (..)
    , mapGenericUnitInfo
    -- * Read and write
-#if defined(__MHS__)
-   , DbReadOnly(..)
-   , DbReadWrite(..)
-#else
    , DbMode(..)
-#endif
    , DbOpenMode(..)
    , isDbOpenReadMode
    , readPackageDbForGhc
@@ -115,9 +108,6 @@ import GHC.IO.Handle.Lock
 import Control.Exception (Exception)
 #endif
 import System.Directory
-#if defined(__MHS__)
-import Foreign.C.String (CString, withCString)
-#endif
 
 -- | @ghc-boot@'s UnitInfo, serialized to the database.
 type DbUnitInfo      = GenericUnitInfo BS.ByteString BS.ByteString BS.ByteString BS.ByteString DbModule
@@ -406,17 +396,6 @@ unlockPackageDb (PackageDbLock hnd) = do
     hClose hnd
 
 -- | Mode to open a package db in.
-#if defined(__MHS__)
-data DbReadOnly = DbReadOnly
-data DbReadWrite = DbReadWrite
-
--- | 'DbOpenMode' holds a value of type @t@ but only in 'DbReadWrite' mode.  So
--- it is like 'Maybe' but with a type argument for the mode to enforce that the
--- mode is used consistently.
-data DbOpenMode mode t where
-  DbOpenReadOnly  ::      DbOpenMode DbReadOnly t
-  DbOpenReadWrite :: t -> DbOpenMode DbReadWrite t
-#else
 data DbMode = DbReadOnly | DbReadWrite
 
 -- | 'DbOpenMode' holds a value of type @t@ but only in 'DbReadWrite' mode.  So
@@ -425,7 +404,6 @@ data DbMode = DbReadOnly | DbReadWrite
 data DbOpenMode (mode :: DbMode) t where
   DbOpenReadOnly  ::      DbOpenMode 'DbReadOnly t
   DbOpenReadWrite :: t -> DbOpenMode 'DbReadWrite t
-#endif
 
 #if !defined(__MHS__)
 -- MicroHs rejects derived Functor for a GADT whose constructors refine
@@ -599,14 +577,6 @@ decodeFromFile file mode decoder = case mode of
 openBinaryTempFileWithDefaultPermissions :: FilePath -> String -> IO (FilePath, Handle)
 openBinaryTempFileWithDefaultPermissions = openBinaryTempFile
 
-foreign import ccall "rename" c_rename :: CString -> CString -> IO Int
-
--- System.Directory in MicroHs has no renameFile.
-renameFile :: FilePath -> FilePath -> IO ()
-renameFile src dst = do
-  r <- withCString src $ \s -> withCString dst $ \d -> c_rename s d
-  when (r /= 0) $
-    ioError (userError ("renameFile " ++ src ++ " -> " ++ dst ++ " failed"))
 #endif
 
 -- Copied from Cabal's Distribution.Simple.Utils.

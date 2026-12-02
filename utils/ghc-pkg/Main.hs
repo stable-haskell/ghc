@@ -137,10 +137,6 @@ instance F.Traversable (GhcPkg.DbOpenMode mode) where
   traverse _ GhcPkg.DbOpenReadOnly      = pure GhcPkg.DbOpenReadOnly
   traverse f (GhcPkg.DbOpenReadWrite x) = GhcPkg.DbOpenReadWrite <$> f x
 
-unwrapDbReadWrite :: GhcPkg.DbOpenMode GhcPkg.DbReadWrite a -> IO a
-unwrapDbReadWrite db_open = case db_open of
-  GhcPkg.DbOpenReadWrite x -> pure x
-
 -- MicroHs does not implement GHC.Generics, so Cabal-syntax's generic
 -- Binary InstalledPackageInfo methods have no body.  Only ghc-pkg itself
 -- reads the second section of package.cache (GHC stops after [DbUnitInfo]),
@@ -606,11 +602,7 @@ readPackageArg AsDefault str = Id <$> readGlobPkgId str
 -- Some commands operate  on multiple databases, with overlapping semantics:
 --      list, describe, field
 
-#if defined(__MHS__)
-data PackageDB mode
-#else
 data PackageDB (mode :: GhcPkg.DbMode)
-#endif
   = PackageDB {
       location, locationAbsolute :: !FilePath,
       -- We need both possibly-relative and definitely-absolute package
@@ -626,11 +618,7 @@ data PackageDB (mode :: GhcPkg.DbMode)
       packages :: [InstalledPackageInfo]
     }
 
-#if defined(__MHS__)
-type PackageDBStack = [PackageDB GhcPkg.DbReadOnly]
-#else
 type PackageDBStack = [PackageDB 'GhcPkg.DbReadOnly]
-#endif
         -- A stack of package databases.  Convention: head is the topmost
         -- in the stack.
 
@@ -850,13 +838,8 @@ getPkgDatabases verbosity mode use_user use_cache expand_vars my_flags = do
                then virt_global_conf
                else last db_flags
 
-#if defined(__MHS__)
-  (db_stack, db_to_operate_on) <- getDatabases mode top_dir mb_user_conf
-                                               flag_db_names final_stack top_db
-#else
   (db_stack, db_to_operate_on) <- getDatabases top_dir mb_user_conf
                                                flag_db_names final_stack top_db
-#endif
 
   let flag_db_stack = [ db | db_name <- flag_db_names,
                         db <- db_stack, location db == db_name ]
@@ -869,17 +852,8 @@ getPkgDatabases verbosity mode use_user use_cache expand_vars my_flags = do
 
   return (db_stack, db_to_operate_on, flag_db_stack)
   where
-#if defined(__MHS__)
-    getDatabases :: forall m. GhcPkg.DbOpenMode m DbModifySelector
-                 -> FilePath -> Maybe (FilePath, Bool) -> [FilePath]
-                 -> [FilePath] -> FilePath
-                 -> IO (PackageDBStack, GhcPkg.DbOpenMode m (PackageDB m))
-    getDatabases mode' top_dir mb_user_conf flag_db_names
-                 final_stack top_db = case mode' of
-#else
     getDatabases top_dir mb_user_conf flag_db_names
                  final_stack top_db = case mode of
-#endif
       -- When we open in read only mode, we simply read all of the databases/
       GhcPkg.DbOpenReadOnly -> do
         db_stack <- mapM readDatabase final_stack
@@ -887,25 +861,15 @@ getPkgDatabases verbosity mode use_user use_cache expand_vars my_flags = do
 
       -- The only package db we open in read write mode is the one on the top of
       -- the stack.
-#if defined(__MHS__)
-      GhcPkg.DbOpenReadWrite sel -> case sel of
-       TopOne -> do
-#else
       GhcPkg.DbOpenReadWrite TopOne -> do
-#endif
         (db_stack, mto_modify) <- stateSequence Nothing
           [ \case
               to_modify@(Just _) -> (, to_modify) <$> readDatabase db_path
               Nothing -> if db_path /= top_db
                 then (, Nothing) <$> readDatabase db_path
                 else do
-#if defined(__MHS__)
-                  db <- readParseDatabase verbosity mb_user_conf
-                                          mode' use_cache db_path
-#else
                   db <- readParseDatabase verbosity mb_user_conf
                                           mode use_cache db_path
-#endif
                     `catchException` couldntOpenDbForModification db_path
                   let ro_db = db { packageDbLock = GhcPkg.DbOpenReadOnly }
                   return (ro_db, Just db)
@@ -921,11 +885,7 @@ getPkgDatabases verbosity mode use_user use_cache expand_vars my_flags = do
       -- flag_db_names that contains specified package. Therefore we need to
       -- open each one in read/write mode first and decide whether it's for
       -- modification based on its contents.
-#if defined(__MHS__)
-       ContainsPkg pkgarg -> do
-#else
       GhcPkg.DbOpenReadWrite (ContainsPkg pkgarg) -> do
-#endif
         (db_stack, mto_modify) <- stateSequence Nothing
           [ \case
               to_modify@(Just _) -> (, to_modify) <$> readDatabase db_path
@@ -945,13 +905,8 @@ getPkgDatabases verbosity mode use_user use_cache expand_vars my_flags = do
                   -- to check if it's for modification first before throwing an
                   -- error, so we attempt to open it in read only mode.
                   Exception.handle openRo $ do
-#if defined(__MHS__)
-                    db <- readParseDatabase verbosity mb_user_conf
-                                            mode' use_cache db_path
-#else
                     db <- readParseDatabase verbosity mb_user_conf
                                             mode use_cache db_path
-#endif
                     let ro_db = db { packageDbLock = GhcPkg.DbOpenReadOnly }
                     if hasPkg db
                       then return (ro_db, Just db)
@@ -976,11 +931,7 @@ getPkgDatabases verbosity mode use_user use_cache expand_vars my_flags = do
           ++ db_path ++ " for modification: " ++ show e
 
         -- Parse package db in read-only mode.
-#if defined(__MHS__)
-        readDatabase :: FilePath -> IO (PackageDB GhcPkg.DbReadOnly)
-#else
         readDatabase :: FilePath -> IO (PackageDB 'GhcPkg.DbReadOnly)
-#endif
         readDatabase db_path = do
           db <- readParseDatabase verbosity mb_user_conf
                                   GhcPkg.DbOpenReadOnly use_cache db_path
@@ -1309,16 +1260,9 @@ registerPackage :: FilePath
                 -> IO ()
 registerPackage input verbosity my_flags multi_instance
                 expand_env_vars update force = do
-#if defined(__MHS__)
-  (db_stack, db_open, _flag_dbs) <-
-    getPkgDatabases verbosity (GhcPkg.DbOpenReadWrite TopOne)
-      True{-use user-} True{-use cache-} False{-expand vars-} my_flags
-  db_to_operate_on <- unwrapDbReadWrite db_open
-#else
   (db_stack, GhcPkg.DbOpenReadWrite db_to_operate_on, _flag_dbs) <-
     getPkgDatabases verbosity (GhcPkg.DbOpenReadWrite TopOne)
       True{-use user-} True{-use cache-} False{-expand vars-} my_flags
-#endif
 
   let to_modify = location db_to_operate_on
 
@@ -1394,11 +1338,7 @@ data DBOp = RemovePackage InstalledPackageInfo
 
 changeDB :: Verbosity
          -> [DBOp]
-#if defined(__MHS__)
-         -> PackageDB GhcPkg.DbReadWrite
-#else
          -> PackageDB 'GhcPkg.DbReadWrite
-#endif
          -> PackageDBStack
          -> IO ()
 changeDB verbosity cmds db db_stack = do
@@ -1407,13 +1347,8 @@ changeDB verbosity cmds db db_stack = do
   createDirectoryIfMissing True (location db'')
   changeDBDir verbosity cmds db'' db_stack
 
-#if defined(__MHS__)
-updateInternalDB :: PackageDB GhcPkg.DbReadWrite
-                 -> [DBOp] -> PackageDB GhcPkg.DbReadWrite
-#else
 updateInternalDB :: PackageDB 'GhcPkg.DbReadWrite
                  -> [DBOp] -> PackageDB 'GhcPkg.DbReadWrite
-#endif
 updateInternalDB db cmds = db{ packages = foldl do_cmd (packages db) cmds }
  where
   do_cmd pkgs (RemovePackage p) =
@@ -1425,11 +1360,7 @@ updateInternalDB db cmds = db{ packages = foldl do_cmd (packages db) cmds }
 
 changeDBDir :: Verbosity
             -> [DBOp]
-#if defined(__MHS__)
-            -> PackageDB GhcPkg.DbReadWrite
-#else
             -> PackageDB 'GhcPkg.DbReadWrite
-#endif
             -> PackageDBStack
             -> IO ()
 changeDBDir verbosity cmds db db_stack = do
@@ -1448,11 +1379,7 @@ changeDBDir verbosity cmds db db_stack = do
     do_cmd (AddPackage p)
 
 updateDBCache :: Verbosity
-#if defined(__MHS__)
-              -> PackageDB GhcPkg.DbReadWrite
-#else
               -> PackageDB 'GhcPkg.DbReadWrite
-#endif
               -> PackageDBStack
               -> IO ()
 updateDBCache verbosity db db_stack = do
@@ -1683,16 +1610,9 @@ modifyPackage
   -> Force
   -> IO ()
 modifyPackage fn pkgarg verbosity my_flags force = do
-#if defined(__MHS__)
-  (db_stack, db_open, _flag_dbs) <-
-    getPkgDatabases verbosity (GhcPkg.DbOpenReadWrite $ ContainsPkg pkgarg)
-      True{-use user-} True{-use cache-} False{-expand vars-} my_flags
-  db <- unwrapDbReadWrite db_open
-#else
   (db_stack, GhcPkg.DbOpenReadWrite db, _flag_dbs) <-
     getPkgDatabases verbosity (GhcPkg.DbOpenReadWrite $ ContainsPkg pkgarg)
       True{-use user-} True{-use cache-} False{-expand vars-} my_flags
-#endif
 
   let db_name = location db
       pkgs    = packages db
@@ -1731,16 +1651,9 @@ modifyPackage fn pkgarg verbosity my_flags force = do
 
 recache :: Verbosity -> [Flag] -> IO ()
 recache verbosity my_flags = do
-#if defined(__MHS__)
-  (_db_stack, db_open, _flag_dbs) <-
-    getPkgDatabases verbosity (GhcPkg.DbOpenReadWrite TopOne)
-      True{-use user-} False{-no cache-} False{-expand vars-} my_flags
-  db_to_operate_on <- unwrapDbReadWrite db_open
-#else
   (_db_stack, GhcPkg.DbOpenReadWrite db_to_operate_on, _flag_dbs) <-
     getPkgDatabases verbosity (GhcPkg.DbOpenReadWrite TopOne)
       True{-use user-} False{-no cache-} False{-expand vars-} my_flags
-#endif
   changeDB verbosity [] db_to_operate_on _db_stack
 
 -- -----------------------------------------------------------------------------
@@ -1968,11 +1881,7 @@ findPackage :: PackageArg -> [InstalledPackageInfo] -> [InstalledPackageInfo]
 findPackage pkgarg pkgs = filter (pkgarg `matchesPkg`) pkgs
 
 findPackagesByDB :: PackageDBStack -> PackageArg
-#if defined(__MHS__)
-                 -> IO [(PackageDB GhcPkg.DbReadOnly, [InstalledPackageInfo])]
-#else
                  -> IO [(PackageDB 'GhcPkg.DbReadOnly, [InstalledPackageInfo])]
-#endif
 findPackagesByDB db_stack pkgarg
   = case [ (db, matched)
          | db <- db_stack,
