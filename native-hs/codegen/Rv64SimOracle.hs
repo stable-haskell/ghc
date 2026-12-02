@@ -76,7 +76,7 @@ imageSpanCapI = 1073741824
 -- ------------------------------------------------------------ hex rendering
 
 hexDig :: Word8 -> Char
-hexDig n = "0123456789abcdef" !! fromIntegral n
+hexDig n = "0123456789abcdef" !! (fromIntegral n .&. 0xF)
 
 hex8 :: Word8 -> String
 hex8 w = [hexDig (w `shiftR` 4), hexDig (w .&. 0xF)]

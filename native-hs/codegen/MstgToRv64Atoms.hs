@@ -621,21 +621,21 @@ emitPrimOp env ctx op args b = case (op, args) of
       _ -> fullCmp cmp a c b0
     fullCmp cmp a c b0 = do
       b1 <- evalBinOperands a c b0
-      Right (finishCmp cmp b1)
+      finishCmp cmp b1
     finishCmp cmp b1 = case cmp of
       "==#" ->
-        emitW (encSltiu A0 T0 1) (emitW (encXor T0 T0 T1) b1)
+        Right (emitW (encSltiu A0 T0 1) (emitW (encXor T0 T0 T1) b1))
       "/=#" ->
-        emitW (encSltu A0 RZero T0) (emitW (encXor T0 T0 T1) b1)
+        Right (emitW (encSltu A0 RZero T0) (emitW (encXor T0 T0 T1) b1))
       "<#" ->
-        emitW (encSlt A0 T0 T1) b1
+        Right (emitW (encSlt A0 T0 T1) b1)
       "<=#" ->
-        emitW (encXori A0 T0 1) (emitW (encSlt T0 T1 T0) b1)
+        Right (emitW (encXori A0 T0 1) (emitW (encSlt T0 T1 T0) b1))
       ">#" ->
-        emitW (encSlt A0 T1 T0) b1
+        Right (emitW (encSlt A0 T1 T0) b1)
       ">=#" ->
-        emitW (encXori A0 T0 1) (emitW (encSlt T0 T0 T1) b1)
-      _ -> emitW (encSlt A0 T0 T1) b1
+        Right (emitW (encXori A0 T0 1) (emitW (encSlt T0 T0 T1) b1))
+      _ -> refuse ("unsupported comparison: " ++ cmp)
 
 -- ------------------------------------------------------------ expressions
 
@@ -999,20 +999,20 @@ emitPrimCase env scrut bndr alts isTail loopLabel ctx b =
       b1 <- evalFusedOperands e cc a c acc
       let (lTrue, b2) = newLabelR b1
           (lEnd, b3) = newLabelR b2
-          b4 = fuseBranch op lTrue b3
+      b4 <- fuseBranch op lTrue b3
       b6 <- emitExpr e rFalse tl ll cc b4
       let b7 = branchLocalR (encJal RZero) jRange lEnd b6
           b8 = defLabelR lTrue b7
       b9 <- emitExpr e rTrue tl ll cc b8
       Right (defLabelR lEnd b9)
     fuseBranch o l acc2 = case o of
-      "==#" -> branchLocalR (encBeq T0 T1) bRange l acc2
-      "/=#" -> branchLocalR (encBne T0 T1) bRange l acc2
-      "<#" -> branchLocalR (encBlt T0 T1) bRange l acc2
-      "<=#" -> branchLocalR (encBge T1 T0) bRange l acc2
-      ">#" -> branchLocalR (encBlt T1 T0) bRange l acc2
-      ">=#" -> branchLocalR (encBge T0 T1) bRange l acc2
-      _ -> branchLocalR (encBeq T0 T1) bRange l acc2
+      "==#" -> Right (branchLocalR (encBeq T0 T1) bRange l acc2)
+      "/=#" -> Right (branchLocalR (encBne T0 T1) bRange l acc2)
+      "<#" -> Right (branchLocalR (encBlt T0 T1) bRange l acc2)
+      "<=#" -> Right (branchLocalR (encBge T1 T0) bRange l acc2)
+      ">#" -> Right (branchLocalR (encBlt T1 T0) bRange l acc2)
+      ">=#" -> Right (branchLocalR (encBge T0 T1) bRange l acc2)
+      _ -> refuse ("unsupported fused comparison: " ++ o)
     evalFusedOperands e cc x y acc0 = do
       acc1 <- emitArgInto e cc T0 x acc0
       let acc2 = emitW (encSd T0 FP primScratchSlot) acc1
