@@ -6323,6 +6323,13 @@ final class JvmDirectWorkerLowering {
    * everything else goes per-round and taints its destination. Fresh
    * registers are allocated monotonically (at most one write each), so
    * an untainted register provably carries a loop-invariant value.
+   *
+   * <p>W34AV: admitted graphs additionally lower directly to typed JVM
+   * bytecode (See Note [Counted-Arith Direct Lowering]): word registers
+   * ride {@code long} locals, int registers ride {@code Con} locals, and
+   * every quad emits its operation inline. The hot path allocates no
+   * entry arrays and runs no prelude interpreter; the legacy runner
+   * stays as the fail-closed slow path for helper faults.
    */
   static final class CountedIntegerLoopPlan {
     /** One {@code long[]} initializer: a literal or a word local. */
@@ -7174,6 +7181,17 @@ final class JvmDirectWorkerLowering {
     }
 
     void emit(Emitter e) throws Codegen.Failure {
+      // See Note [Counted-Arith Direct Lowering]: the hot path lowers
+      // the admitted graph straight to typed bytecode; anything the
+      // direct validator refuses keeps the legacy runner call, so a
+      // direct miss stays a missed optimization, never a miscompile.
+      if (tryEmitDirect(e)) {
+        return;
+      }
+      emitLegacy(e);
+    }
+
+    void emitLegacy(Emitter e) throws Codegen.Failure {
       Codegen.Method m = e.m;
       Codegen.Local accLocal = e.env.get(accKey);
       Codegen.Local rLocal = e.env.get(rKey);
@@ -7186,6 +7204,39 @@ final class JvmDirectWorkerLowering {
         emitBoxedLimitUnbox(e);
         e.storeLocal(unboxedLimitTmp);
       }
+      Codegen.Local wordsTmp = exitUsesR ? e.tmp(Rep.LIFTED) : null;
+      emitLegacyRunnerCall(e, unboxedLimitTmp, wordsTmp);
+      boolean branchLive = e.live;
+      m.cb.dup();
+      Label ok = m.cb.newLabel();
+      m.cb.ifnonnull(ok);
+      m.cb.pop();
+      m.cb.aconst_null();
+      m.cb.areturn();
+      e.terminal();
+      e.bind("counted-loop", ok, branchLive);
+      storeCountedExit(e, accLocal, rLocal, wordsTmp);
+      try {
+        e.tail(exitRhs);
+      } catch (DeadCode d) {
+        // The exit RHS ended terminally on every path (a whole-body
+        // deopt or return): the live prefix plus any deopt jump already
+        // emitted stay; the shared epilogue binds the abort labels.
+      }
+    }
+
+    /**
+     * Shared legacy runner invocation: builds the entry {@code Object[]}
+     * / {@code long[]} from the worker formals, keeps the words array in
+     * {@code wordsTmp} when non-null, and calls {@code
+     * runCountedIntegerLoop}, leaving the answered {@code Con} (or {@code
+     * null} on deopt) on the stack. Both the legacy entry path and the
+     * direct slow path funnel through here, so fallback behavior is
+     * bit-identical to the historical emission.
+     */
+    void emitLegacyRunnerCall(Emitter e, Codegen.Local unboxedLimitTmp, Codegen.Local wordsTmp)
+        throws Codegen.Failure {
+      Codegen.Method m = e.m;
       m.cb.aload(1);
       EmitterSupport.pushInt(m.cb, cmpOp);
       e.loadArg(new VarArg(accIdent));
@@ -7212,24 +7263,24 @@ final class JvmDirectWorkerLowering {
         }
         m.cb.lastore();
       }
-      Codegen.Local wordsTmp = null;
-      if (exitUsesR) {
+      if (wordsTmp != null) {
         m.cb.dup();
-        wordsTmp = e.tmp(Rep.LIFTED);
         e.storeLocal(wordsTmp);
       }
       m.cb.ldc(preProg);
       m.cb.ldc(bodyProg);
       m.cb.invokestatic(CD_BIGNATOPS, "runCountedIntegerLoop", MT_COUNTED_LOOP);
-      boolean branchLive = e.live;
-      m.cb.dup();
-      Label ok = m.cb.newLabel();
-      m.cb.ifnonnull(ok);
-      m.cb.pop();
-      m.cb.aconst_null();
-      m.cb.areturn();
-      e.terminal();
-      e.bind("counted-loop", ok, branchLive);
+    }
+
+    /**
+     * Shared counted-loop exit stores: the answered accumulator to its
+     * home (plus the alias when the entry unwrap bound one) and the
+     * final counter word from the words array. The stack holds the
+     * answered {@code Con} on entry and is empty on exit.
+     */
+    void storeCountedExit(Emitter e, Codegen.Local accLocal, Codegen.Local rLocal,
+        Codegen.Local wordsTmp) {
+      Codegen.Method m = e.m;
       e.storeLocal(accLocal);
       if (accAliasKey != null) {
         e.env.put(accAliasKey, accLocal);
@@ -7240,13 +7291,635 @@ final class JvmDirectWorkerLowering {
         m.cb.laload();
         e.storeLocal(rLocal);
       }
+    }
+
+    // ---------------- Note [Counted-Arith Direct Lowering] ----------------
+    // W34AV: direct typed bytecode for admitted counted-arithmetic
+    // graphs. The historical emission packs every entry into an {@code
+    // Object[]} of invariant Integer references plus a {@code long[]}
+    // of counter/limit/invariant words, then interprets two quad
+    // programs (the once-per-entry prelude plus the per-round body) in
+    // the RTS runner. Small-limb counted loops (bignum-arith-show:arith
+    // and its kin) therefore pay per-entry array allocation plus a
+    // preparation {@code Con[]} and prelude interpretation on every
+    // worker entry.
+    //
+    // The direct path removes all three for structurally admitted
+    // graphs, generically over every quad opcode the planner admits
+    // (never by recognizing more benchmark shapes):
+    //
+    // <ul>
+    // <li>Word registers ride dedicated {@code long} locals, int
+    // registers ride dedicated {@code Con} locals. The accumulator and
+    // the counter keep their worker homes (the env slots the exit RHS
+    // reads), so at every poll/bounce safe point the live Haskell state
+    // is already materialized in its home slots (INV-STACK-003); on a
+    // yield/deopt abort the eager path re-runs from the entry formals,
+    // exactly like the interpreter discarding its scratch.</li>
+    // <li>Entry validation mirrors {@code prepareCountedLoop}: the
+    // accumulator and every invariant reference are unwrapped, peeked,
+    // and shape-checked (an invalid peek or a malformed Integer con
+    // bails to the eager path, including on the zero-trip exit, exactly
+    // like the runner's entry gates).</li>
+    // <li>Each prelude quad emits once on the entry spine; each body
+    // quad emits inline in the loop. Word operations are {@code long}
+    // bytecode with the runner's signed comparison semantics;
+    // {@code INT_FROM_W} keeps the runner's signed conversion
+    // (non-negative words convert directly, negative words convert via
+    // negate, and {@code Long.MIN_VALUE} lands on the canonical {@code
+    // IS} through the negate helper's small-value leg); {@code Integer}
+    // operations call the existing {@code *Direct} register helpers,
+    // which charge and fail closed exactly like the fellow-worker
+    // sites.</li>
+    // <li>The loop head tests the exit comparison first (so the
+    // zero-trip entry exits with the initial accumulator, as the
+    // runner's entry gate does), and every backedge runs the shared
+    // fuel/quantum poll before looping.</li>
+    // <li>Any {@code *Direct} helper {@code null} (zero divisor,
+    // missing link info) jumps to a slow path that rebuilds the entry
+    // arrays and runs the legacy runner from the entry formals, then
+    // rejoins the shared exit. Deterministic re-execution reaches the
+    // identical value or the identical abort, so the fallback keeps the
+    // runner's exact fault discipline (including the div-zero
+    // cooldown).</li>
+    // </ul>
+    //
+    // Fail-closed throughout: the pre-emission validator refuses any
+    // quad opcode, register index, or limit shape outside the admitted
+    // vocabulary, and the emitter falls back to the legacy call, which
+    // keeps emitting the {@code runCountedIntegerLoop} reference the
+    // Wave34AP gate pins.
+
+    /**
+     * Direct-lowering register homes: {@code wRegs[r]} is the {@code
+     * long} local for word register {@code r}, {@code iRegs[r]} the
+     * {@code Con} local for int register {@code r}. Register 0 of each
+     * lane aliases the worker homes (no copy, always materialized).
+     */
+    final Codegen.Local[] directWRegs = new Codegen.Local[64];
+    final Codegen.Local[] directIRegs = new Codegen.Local[64];
+    /** Scratch {@code long} local for the signed from-word negative leg. */
+    Codegen.Local directScratch;
+    /** {@code long[]} temp holding the words array for the slow path. */
+    Codegen.Local directWordsTmp;
+    /** Slow-path label, bound live only when a helper null-check targets it. */
+    Label directFallback;
+    /** True once a live helper null-check jumps to the slow path. */
+    boolean directFallbackRefd;
+
+    /**
+     * Emit the direct typed lowering when the admitted graph is fully
+     * within the direct vocabulary; return {@code false} without
+     * emitting anything otherwise (the caller keeps the legacy call).
+     */
+    boolean tryEmitDirect(Emitter e) throws Codegen.Failure {
+      Codegen.Method m = e.m;
+      boolean entryLive = e.live;
+      Codegen.Local accLocal = e.env.get(accKey);
+      Codegen.Local rLocal = e.env.get(rKey);
+      if (accLocal == null || rLocal == null || !accLocal.ref() || rLocal.ref()) {
+        return false;
+      }
+      if (!validateDirectQuads()) {
+        return false;
+      }
+      Codegen.Local unboxedLimitTmp = null;
+      if (limitIsBoxed) {
+        if (limitBoxedKey == null || e.env.get(limitBoxedKey) == null) {
+          return false;
+        }
+        unboxedLimitTmp = e.tmp(Rep.INT);
+      }
+      for (int r = 0; r < 64; r++) {
+        directWRegs[r] = null;
+        directIRegs[r] = null;
+      }
+      directWRegs[0] = rLocal;
+      directIRegs[0] = accLocal;
+      // Prove the register files and allocate every temporary before
+      // the first instruction (see collectDirectRegs).
+      if (!collectDirectRegs(e)) {
+        return false;
+      }
+      directScratch = e.tmp(Rep.INT);
+      directWordsTmp = e.tmp(Rep.LIFTED);
+      directFallback = m.cb.newLabel();
+      directFallbackRefd = false;
+      if (limitIsBoxed) {
+        emitBoxedLimitUnbox(e);
+        e.storeLocal(unboxedLimitTmp);
+      }
+      // Entry validation (mirrors prepareCountedLoop): force and
+      // shape-check the accumulator plus every invariant reference up
+      // front, so even a zero-trip exit observes the runner's entry
+      // gates instead of returning an unchecked box.
+      emitDirectPeekCon(e, accLocal);
+      for (int i = 0; i < invRefIdents.size(); i++) {
+        Codegen.Local home = e.tmp(Rep.LIFTED);
+        e.loadArg(new VarArg(invRefIdents.get(i)));
+        m.cb.invokestatic(CD_THUNK, "unwrapWhnf", MT_THUNK_UNWRAP);
+        e.peekOrAbort();
+        e.storeLocal(home);
+        emitDirectCheckCon(e, home);
+        directIRegs[i + 1] = home;
+      }
+      // Word invariants: literals and worker-formal words materialize
+      // into dedicated long locals (register 1 is the interpreter's
+      // limit slot and is never referenced by any quad).
+      for (int i = 2; i < wordInits.size(); i++) {
+        WordInit wi = wordInits.get(i);
+        Codegen.Local home = e.tmp(Rep.INT);
+        if (wi.isLit()) {
+          EmitterSupport.pushLong(m.cb, wi.lit());
+        } else {
+          e.loadArg(new VarArg(wi.var()));
+        }
+        e.storeLocal(home);
+        directWRegs[i] = home;
+      }
+      emitDirectQuads(e, pre);
+      Label loopHead = m.cb.newLabel();
+      m.cb.labelBinding(loopHead);
+      Label exitLab = m.cb.newLabel();
+      emitDirectExitTest(e, unboxedLimitTmp, exitLab);
+      emitDirectQuads(e, body);
+      e.fuelQuantum();
+      m.cb.goto_(loopHead);
+      e.terminal();
+      e.bind("counted-direct-fallback", directFallback, directFallbackRefd);
+      emitLegacyRunnerCall(e, unboxedLimitTmp, directWordsTmp);
+      boolean slowLive = e.live;
+      m.cb.dup();
+      Label slowOk = m.cb.newLabel();
+      m.cb.ifnonnull(slowOk);
+      m.cb.pop();
+      m.cb.aconst_null();
+      m.cb.areturn();
+      e.terminal();
+      e.bind("counted-direct-slow-ok", slowOk, slowLive);
+      storeCountedExit(e, accLocal, rLocal, directWordsTmp);
+      m.cb.goto_(exitLab);
+      e.terminal();
+      // The loop-head exit edge carries the entry liveness (nothing on
+      // the entry spine can terminate it), so the exit binds exactly
+      // then; the slow path rejoins live or dead alongside it.
+      e.bind("counted-direct-exit", exitLab, entryLive);
       try {
         e.tail(exitRhs);
       } catch (DeadCode d) {
-        // The exit RHS ended terminally on every path (a whole-body
-        // deopt or return): the live prefix plus any deopt jump already
-        // emitted stay; the shared epilogue binds the abort labels.
+        // Same convention as the legacy path: a terminal exit RHS
+        // leaves the live prefix plus the abort jumps in place.
       }
+      return true;
+    }
+
+    /**
+     * Literal loop limit, or {@code null} for variable/boxed limits.
+     * The planner records a literal limit as a lit {@code wordInits}
+     * slot 1; a boxed limit is a word variable in the same slot with
+     * {@code limitIsBoxed} set.
+     */
+    Long directLimitLit() {
+      if (limitIsBoxed || wordInits.size() <= 1 || !wordInits.get(1).isLit()) {
+        return null;
+      }
+      return wordInits.get(1).lit();
+    }
+
+    /**
+     * Refuse anything outside the direct vocabulary before emitting a
+     * single instruction: unknown quad opcodes, out-of-range registers,
+     * a referenced word limit slot (register 1 carries the interpreter's
+     * limit, never a quad operand), or an unsupported limit shape. Int
+     * register 1 stays admitted: it is the first invariant reference.
+     */
+    boolean validateDirectQuads() {
+      if (directLimitLit() == null && !limitIsBoxed) {
+        // A word-variable limit must sit in the limit slot with a bound
+        // variable; anything else has no direct materialization.
+        if (wordInits.size() <= 1
+            || wordInits.get(1).isLit()
+            || wordInits.get(1).var() == null) {
+          return false;
+        }
+      }
+      for (List<int[]> prog : List.of(pre, body)) {
+        for (int[] q : prog) {
+          if (q == null || q.length != 4) {
+            return false;
+          }
+          int op = q[0];
+          int dst = q[1];
+          int ra = q[2];
+          int rb = q[3];
+          if (!isDirectOp(op)) {
+            return false;
+          }
+          if (dst < 0 || dst >= 64 || ra < 0 || ra >= 64 || rb < 0) {
+            return false;
+          }
+          if (op == BigNatOps.COUNTED_OP_W_SEL) {
+            if (rb > 0xFFF) {
+              return false;
+            }
+            if (dst == 1 || ra == 1 || ((rb >>> 6) & 63) == 1 || (rb & 63) == 1) {
+              return false;
+            }
+          } else if (op == BigNatOps.COUNTED_OP_INT_FROM_W) {
+            if (rb >= 64 || ra == 1) {
+              return false;
+            }
+          } else if (op <= BigNatOps.COUNTED_OP_W_SEL) {
+            if (rb >= 64 || dst == 1 || ra == 1 || rb == 1) {
+              return false;
+            }
+          } else {
+            if (rb >= 64) {
+              return false;
+            }
+          }
+        }
+      }
+      return true;
+    }
+
+    /**
+     * Pre-emission register proof and temp allocation: walk both quad
+     * programs in emission order over the planner's two register files
+     * (word and int lanes are disjoint). Every source must be the
+     * carrier (register 0), a loop-invariant init slot, or a register
+     * an earlier quad defined; every non-carrier destination must be a
+     * fresh temporary (no invariant clobber, no redefinition). Temps
+     * are allocated here, before the first instruction, so emission
+     * itself cannot fail on an unbound register.
+     */
+    boolean collectDirectRegs(Emitter e) {
+      boolean[] defW = new boolean[64];
+      boolean[] defI = new boolean[64];
+      defW[0] = true;
+      defI[0] = true;
+      for (List<int[]> prog : List.of(pre, body)) {
+        for (int[] q : prog) {
+          int op = q[0];
+          int dst = q[1];
+          int ra = q[2];
+          int rb = q[3];
+          if (op == BigNatOps.COUNTED_OP_W_SEL) {
+            int t = (rb >>> 6) & 63;
+            int f = rb & 63;
+            if (!useWordReg(ra, defW) || !useWordReg(t, defW) || !useWordReg(f, defW)) {
+              return false;
+            }
+            if (!defWordReg(e, dst, defW)) {
+              return false;
+            }
+          } else if (op == BigNatOps.COUNTED_OP_INT_FROM_W) {
+            if (!useWordReg(ra, defW)) {
+              return false;
+            }
+            if (!defIntReg(e, dst, defI)) {
+              return false;
+            }
+          } else if (op <= BigNatOps.COUNTED_OP_W_SEL) {
+            if (!useWordReg(ra, defW) || !useWordReg(rb, defW)) {
+              return false;
+            }
+            if (!defWordReg(e, dst, defW)) {
+              return false;
+            }
+          } else {
+            if (op == BigNatOps.COUNTED_OP_INT_MOV) {
+              if (!useIntReg(ra, defI)) {
+                return false;
+              }
+            } else if (!useIntReg(ra, defI) || !useIntReg(rb, defI)) {
+              return false;
+            }
+            if (!defIntReg(e, dst, defI)) {
+              return false;
+            }
+          }
+        }
+      }
+      return true;
+    }
+
+    /** Word-lane source gate: carrier, invariant init, or defined temp. */
+    boolean useWordReg(int r, boolean[] defW) {
+      if (r == 0 || defW[r]) {
+        return true;
+      }
+      return r >= 2 && r < wordInits.size();
+    }
+
+    /** Int-lane source gate: carrier, invariant init, or defined temp. */
+    boolean useIntReg(int r, boolean[] defI) {
+      if (r == 0 || defI[r]) {
+        return true;
+      }
+      return r >= 1 && r <= invRefIdents.size();
+    }
+
+    /**
+     * Word-lane destination gate: the carrier redefines in place, an
+     * invariant init slot never takes a write, and any other register
+     * is a fresh temp allocated once here.
+     */
+    boolean defWordReg(Emitter e, int dst, boolean[] defW) {
+      if (dst == 0) {
+        return true;
+      }
+      if (dst >= 2 && dst < wordInits.size()) {
+        return false;
+      }
+      if (defW[dst]) {
+        return false;
+      }
+      defW[dst] = true;
+      directWRegs[dst] = e.tmp(Rep.INT);
+      return true;
+    }
+
+    /**
+     * Int-lane destination gate (same discipline as the word lane; the
+     * invariant range starts at 1, the first invariant reference).
+     */
+    boolean defIntReg(Emitter e, int dst, boolean[] defI) {
+      if (dst == 0) {
+        return true;
+      }
+      if (dst >= 1 && dst <= invRefIdents.size()) {
+        return false;
+      }
+      if (defI[dst]) {
+        return false;
+      }
+      defI[dst] = true;
+      directIRegs[dst] = e.tmp(Rep.LIFTED);
+      return true;
+    }
+
+    /** True for every quad opcode the direct emitter lowers. */
+    static boolean isDirectOp(int op) {
+      return op == BigNatOps.COUNTED_OP_W_MOV
+          || op == BigNatOps.COUNTED_OP_W_ADD
+          || op == BigNatOps.COUNTED_OP_W_SUB
+          || op == BigNatOps.COUNTED_OP_W_MUL
+          || op == BigNatOps.COUNTED_OP_W_NEG
+          || op == BigNatOps.COUNTED_OP_W_CMP_GE
+          || op == BigNatOps.COUNTED_OP_W_CMP_GT
+          || op == BigNatOps.COUNTED_OP_W_CMP_LE
+          || op == BigNatOps.COUNTED_OP_W_CMP_LT
+          || op == BigNatOps.COUNTED_OP_W_CMP_EQ
+          || op == BigNatOps.COUNTED_OP_W_CMP_NE
+          || op == BigNatOps.COUNTED_OP_W_SEL
+          || op == BigNatOps.COUNTED_OP_INT_MOV
+          || op == BigNatOps.COUNTED_OP_INT_FROM_W
+          || op == BigNatOps.COUNTED_OP_INT_ADD
+          || op == BigNatOps.COUNTED_OP_INT_SUB
+          || op == BigNatOps.COUNTED_OP_INT_MUL
+          || op == BigNatOps.COUNTED_OP_INT_MOD
+          || op == BigNatOps.COUNTED_OP_INT_QUOT
+          || op == BigNatOps.COUNTED_OP_INT_REM;
+    }
+
+    /**
+     * Loop-head exit test: when the header comparison holds, control
+     * leaves for the shared exit with the carriers already in their
+     * homes. Signed semantics match {@code evalCountedExit} exactly.
+     */
+    void emitDirectExitTest(Emitter e, Codegen.Local unboxedLimitTmp, Label exitLab)
+        throws Codegen.Failure {
+      Codegen.Method m = e.m;
+      e.loadLocal(directWRegs[0]);
+      Long limitLit = directLimitLit();
+      if (limitLit != null) {
+        EmitterSupport.pushLong(m.cb, limitLit);
+      } else if (limitIsBoxed) {
+        e.loadLocal(unboxedLimitTmp);
+      } else if (wordInits.size() > 1 && !wordInits.get(1).isLit()) {
+        e.loadArg(new VarArg(wordInits.get(1).var()));
+      } else {
+        throw new Codegen.Failure("counted-loop: direct limit not materialized");
+      }
+      m.cb.lcmp();
+      if (cmpOp == BigNatOps.COUNTED_CMP_GE) {
+        m.cb.ifge(exitLab);
+      } else if (cmpOp == BigNatOps.COUNTED_CMP_GT) {
+        m.cb.ifgt(exitLab);
+      } else if (cmpOp == BigNatOps.COUNTED_CMP_LE) {
+        m.cb.ifle(exitLab);
+      } else if (cmpOp == BigNatOps.COUNTED_CMP_LT) {
+        m.cb.iflt(exitLab);
+      } else if (cmpOp == BigNatOps.COUNTED_CMP_EQ) {
+        m.cb.ifeq(exitLab);
+      } else if (cmpOp == BigNatOps.COUNTED_CMP_NE) {
+        m.cb.ifne(exitLab);
+      } else {
+        throw new Codegen.Failure("counted-loop: direct exit comparison unknown");
+      }
+    }
+
+    /** Emit one quad program straight-line (prelude once, body per round). */
+    void emitDirectQuads(Emitter e, List<int[]> prog) throws Codegen.Failure {
+      for (int[] q : prog) {
+        emitDirectQuad(e, q[0], q[1], q[2], q[3]);
+      }
+    }
+
+    /** Lower a single admitted quad to typed JVM bytecode. */
+    void emitDirectQuad(Emitter e, int op, int dst, int ra, int rb) throws Codegen.Failure {
+      Codegen.Method m = e.m;
+      if (op == BigNatOps.COUNTED_OP_W_MOV) {
+        if (directWRegs[dst] == directWRegs[ra]) {
+          return;
+        }
+        e.loadLocal(directWRegs[ra]);
+        e.storeLocal(directWRegs[dst]);
+        return;
+      }
+      if (op == BigNatOps.COUNTED_OP_W_ADD
+          || op == BigNatOps.COUNTED_OP_W_SUB
+          || op == BigNatOps.COUNTED_OP_W_MUL) {
+        e.loadLocal(directWRegs[ra]);
+        e.loadLocal(directWRegs[rb]);
+        if (op == BigNatOps.COUNTED_OP_W_ADD) {
+          m.cb.ladd();
+        } else if (op == BigNatOps.COUNTED_OP_W_SUB) {
+          m.cb.lsub();
+        } else {
+          m.cb.lmul();
+        }
+        e.storeLocal(directWRegs[dst]);
+        return;
+      }
+      if (op == BigNatOps.COUNTED_OP_W_NEG) {
+        e.loadLocal(directWRegs[ra]);
+        m.cb.lneg();
+        e.storeLocal(directWRegs[dst]);
+        return;
+      }
+      if (op >= BigNatOps.COUNTED_OP_W_CMP_GE && op <= BigNatOps.COUNTED_OP_W_CMP_NE) {
+        e.loadLocal(directWRegs[ra]);
+        e.loadLocal(directWRegs[rb]);
+        m.cb.lcmp();
+        Label isTrue = m.cb.newLabel();
+        Label done = m.cb.newLabel();
+        if (op == BigNatOps.COUNTED_OP_W_CMP_GE) {
+          m.cb.ifge(isTrue);
+        } else if (op == BigNatOps.COUNTED_OP_W_CMP_GT) {
+          m.cb.ifgt(isTrue);
+        } else if (op == BigNatOps.COUNTED_OP_W_CMP_LE) {
+          m.cb.ifle(isTrue);
+        } else if (op == BigNatOps.COUNTED_OP_W_CMP_LT) {
+          m.cb.iflt(isTrue);
+        } else if (op == BigNatOps.COUNTED_OP_W_CMP_EQ) {
+          m.cb.ifeq(isTrue);
+        } else {
+          m.cb.ifne(isTrue);
+        }
+        m.cb.lconst_0();
+        m.cb.goto_(done);
+        m.cb.labelBinding(isTrue);
+        m.cb.lconst_1();
+        m.cb.labelBinding(done);
+        e.storeLocal(directWRegs[dst]);
+        return;
+      }
+      if (op == BigNatOps.COUNTED_OP_W_SEL) {
+        int t = (rb >>> 6) & 63;
+        int f = rb & 63;
+        e.loadLocal(directWRegs[ra]);
+        Label useFalse = m.cb.newLabel();
+        Label done = m.cb.newLabel();
+        m.cb.ifeq(useFalse);
+        e.loadLocal(directWRegs[t]);
+        m.cb.goto_(done);
+        m.cb.labelBinding(useFalse);
+        e.loadLocal(directWRegs[f]);
+        m.cb.labelBinding(done);
+        e.storeLocal(directWRegs[dst]);
+        return;
+      }
+      if (op == BigNatOps.COUNTED_OP_INT_MOV) {
+        if (directIRegs[dst] == directIRegs[ra]) {
+          return;
+        }
+        e.loadLocal(directIRegs[ra]);
+        e.storeLocal(directIRegs[dst]);
+        return;
+      }
+      if (op == BigNatOps.COUNTED_OP_INT_FROM_W) {
+        emitDirectFromWord(e, dst, ra);
+        return;
+      }
+      String helper;
+      if (op == BigNatOps.COUNTED_OP_INT_ADD) {
+        helper = "integerAddDirect";
+      } else if (op == BigNatOps.COUNTED_OP_INT_SUB) {
+        helper = "integerSubDirect";
+      } else if (op == BigNatOps.COUNTED_OP_INT_MUL) {
+        helper = "integerMulDirect";
+      } else if (op == BigNatOps.COUNTED_OP_INT_MOD) {
+        helper = "integerModDirect";
+      } else if (op == BigNatOps.COUNTED_OP_INT_QUOT) {
+        helper = "integerQuotDirect";
+      } else if (op == BigNatOps.COUNTED_OP_INT_REM) {
+        helper = "integerRemDirect";
+      } else {
+        throw new Codegen.Failure("counted-loop: direct quad opcode unknown");
+      }
+      m.cb.aload(1);
+      e.loadLocal(directIRegs[ra]);
+      e.loadLocal(directIRegs[rb]);
+      m.cb.invokestatic(CD_BIGNATOPS, helper, MT_BIGNUM_DIRECT);
+      emitDirectNullToSlow(e);
+      e.storeLocal(directIRegs[dst]);
+    }
+
+    /**
+     * Signed word-to-Integer conversion matching {@code
+     * countedFromSigned}: non-negative words convert directly, negative
+     * words convert by negating the converted magnitude (the negate
+     * helper canonicalizes {@code Long.MIN_VALUE} to {@code IS}, exactly
+     * like the runner's scratch register).
+     */
+    void emitDirectFromWord(Emitter e, int dst, int wsrc) {
+      Codegen.Method m = e.m;
+      e.loadLocal(directWRegs[wsrc]);
+      m.cb.dup2();
+      m.cb.lconst_0();
+      m.cb.lcmp();
+      Label nonNeg = m.cb.newLabel();
+      Label done = m.cb.newLabel();
+      m.cb.ifge(nonNeg);
+      m.cb.lneg();
+      e.storeLocal(directScratch);
+      m.cb.aload(1);
+      e.loadLocal(directScratch);
+      m.cb.invokestatic(CD_BIGNATOPS, "integerFromWordDirect", MT_BIGNUM_FROMWORD);
+      emitDirectNullToSlow(e);
+      m.cb.aload(1);
+      m.cb.swap();
+      m.cb.invokestatic(CD_BIGNATOPS, "integerNegateDirect", MT_BIGNUM_UNARY);
+      emitDirectNullToSlow(e);
+      e.storeLocal(directIRegs[dst]);
+      m.cb.goto_(done);
+      m.cb.labelBinding(nonNeg);
+      e.storeLocal(directScratch);
+      m.cb.aload(1);
+      e.loadLocal(directScratch);
+      m.cb.invokestatic(CD_BIGNATOPS, "integerFromWordDirect", MT_BIGNUM_FROMWORD);
+      emitDirectNullToSlow(e);
+      e.storeLocal(directIRegs[dst]);
+      m.cb.labelBinding(done);
+    }
+
+    /**
+     * Helper-null gate: a {@code null} answer leaves the slow path to
+     * re-run the entry from the formals (identical value or identical
+     * abort). The stack holds the helper answer on entry and is empty
+     * on every exit.
+     */
+    void emitDirectNullToSlow(Emitter e) {
+      Codegen.Method m = e.m;
+      boolean branchLive = e.live;
+      m.cb.dup();
+      Label ok = m.cb.newLabel();
+      m.cb.ifnonnull(ok);
+      m.cb.pop();
+      directFallbackRefd |= e.live;
+      m.cb.goto_(directFallback);
+      e.terminal();
+      e.bind("counted-direct-ok", ok, branchLive);
+    }
+
+    /**
+     * Entry peek plus shape gate for one {@code Con} home: unwrap to
+     * WHNF (thunk bails like the runner's entry), then run the value
+     * through the word reader, which fails closed on any malformed
+     * Integer exactly like {@code prepareCountedLoop}. The checked
+     * value stays in its home; the reader's word is discarded.
+     */
+    void emitDirectPeekCon(Emitter e, Codegen.Local home) {
+      Codegen.Method m = e.m;
+      e.loadLocal(home);
+      m.cb.invokestatic(CD_THUNK, "unwrapWhnf", MT_THUNK_UNWRAP);
+      e.peekOrAbort();
+      e.storeLocal(home);
+      emitDirectCheckCon(e, home);
+    }
+
+    /** Shape-check the {@code Con} in {@code home} (see above). */
+    void emitDirectCheckCon(Emitter e, Codegen.Local home) {
+      Codegen.Method m = e.m;
+      m.cb.aload(1);
+      e.loadLocal(home);
+      m.cb.invokestatic(CD_BIGNATOPS, "integerToWordDirect", MT_BIGNUM_TOINT);
+      e.flagPropagate(Rep.WORD);
+      // The surviving reader word is discarded; the checked value
+      // already sits in its home.
+      m.cb.pop2();
     }
 
     static Expr skipTicks(Expr e) {
