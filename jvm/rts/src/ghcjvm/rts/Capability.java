@@ -120,6 +120,81 @@ public final class Capability {
   final StackBankPool bankPool = new StackBankPool();
 
   /**
+   * Slice G: bounded per-{@link Capability} pool of scrubbed DONE {@link
+   * Fiber} carrier shells for short-lived {@code forkIO} fibers (see Note
+   * [Slice G fiber carrier recycling] in {@link Fiber}). Opportunistic
+   * (never semantic): a missed acquire allocates fresh, a declined release
+   * drops for GC. All methods are synchronized on the pool (a leaf lock:
+   * pool code never takes {@link RtsLock#LOCK} or any scheduler lock), so
+   * acquire outside the global lock and release under it are both safe.
+   */
+  final CarrierPool carrierPool = new CarrierPool();
+
+  /**
+   * Slice G carrier-shell pool. Fixed-size stack (no allocation on either
+   * path: acquire returns the shell itself, release stores it). Checkout
+   * matches the carrier's fixed stack limit against the forking parent's
+   * limit — a recycled shell keeps the stack limit it was built with, so a
+   * mismatched shell stays parked for a matching fork.
+   */
+  static final class CarrierPool {
+    /** Maximum retained shells per capability (Slice G tuning: 8). */
+    static final int MAX_CARRIERS = 8;
+
+    private final Fiber[] pool = new Fiber[MAX_CARRIERS];
+    private int size;
+    private long hits;
+    private long misses;
+
+    /** Take a scrubbed shell built for {@code stackLimit}, or null. */
+    synchronized Fiber acquire(int stackLimit) {
+      for (int i = size - 1; i >= 0; i--) {
+        Fiber f = pool[i];
+        if (f != null && f.stackLimit() == stackLimit) {
+          pool[i] = pool[size - 1];
+          pool[size - 1] = null;
+          size--;
+          f.inCarrierPool = false;
+          hits++;
+          return f;
+        }
+      }
+      misses++;
+      return null;
+    }
+
+    /**
+     * Offer a quiescent DONE shell back. The fiber must satisfy {@link
+     * Fiber#isQuiescentForCarrierReuse} (checked by the caller under {@link
+     * RtsLock#LOCK}); a full pool or a pooled-state violation declines
+     * for GC.
+     */
+    synchronized boolean release(Fiber f) {
+      if (f == null || f.inCarrierPool || size >= MAX_CARRIERS) {
+        return false;
+      }
+      pool[size++] = f;
+      f.inCarrierPool = true;
+      return true;
+    }
+
+    /** Retained shells (test introspection). */
+    synchronized int pooledCarriers() {
+      return size;
+    }
+
+    /** Successful checkouts since construction (test introspection). */
+    synchronized long acquireHits() {
+      return hits;
+    }
+
+    /** Empty-pool or limit-mismatch checkouts (test introspection). */
+    synchronized long acquireMisses() {
+      return misses;
+    }
+  }
+
+  /**
    * Owner inbox (W1.2 / WE-3). Append under {@link RtsLock#LOCK}; {@link #drainInbox}
    * polls under that lock then applies without holding it across apply (WD-4).
    *

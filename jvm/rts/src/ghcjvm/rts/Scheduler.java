@@ -1214,10 +1214,33 @@ public final class Scheduler implements Waker {
     if (cap < 0 || cap >= caps.size()) {
       throw new IllegalArgumentException("forkConfigured: cap " + cap);
     }
-    // W20-3: short-lived forkIO fibers reuse default-sized overflow banks
-    // from the capability pool when available (otherwise fresh).
-    Fiber f =
-        Fiber.newPooledScheduledFiber(this, cap, Abi.DEFAULT_FUEL, parent.stackLimit(), false);
+    // Slice G: short-lived forkIO fibers reuse a scrubbed DONE carrier
+    // shell from the capability pool when available (otherwise fresh).
+    // The shell keeps its stack limit: checkout matches it against the
+    // parent limit, so a pooled shell only serves same-limit forks.
+    Fiber f = null;
+    boolean recycledCarrier = false;
+    if (isFastRuntime()) {
+      Fiber shell = caps.get(cap).carrierPool.acquire(parent.stackLimit());
+      if (shell != null) {
+        shell.resetForCarrierReuse();
+        StackBankPool.BankPair banks = caps.get(cap).bankPool.acquire();
+        if (banks != null) {
+          shell.mountPooledBanks(banks.ws(), banks.rs());
+        } else {
+          shell.mountPooledBanks(
+              new long[Fiber.INITIAL_BANK_SLOTS], new Object[Fiber.INITIAL_BANK_SLOTS]);
+        }
+        f = shell;
+        recycledCarrier = true;
+      }
+    }
+    if (f == null) {
+      // W20-3: short-lived forkIO fibers reuse default-sized overflow banks
+      // from the capability pool when available (otherwise fresh).
+      f =
+          Fiber.newPooledScheduledFiber(this, cap, Abi.DEFAULT_FUEL, parent.stackLimit(), false);
+    }
     f.capId = cap;
     f.mask = parent.mask;
     f.scheduler = this;
@@ -1236,11 +1259,19 @@ public final class Scheduler implements Waker {
     // fiber ends single-fiber unbounded speculation at a global safepoint.
     RtsSwitchPoints.noteFiberSpawned();
     synchronized (RtsLock.LOCK) {
+      // Slice G: a recycled shell keeps its registry membership (a DONE
+      // fiber is never pruned) but consumes a fresh id and a fresh
+      // canonical holder, so live fibers never share an id and the
+      // holder invariant (holder.id == fiber.id) holds at every instant.
       f.id = allocId();
       f.threadId = ThreadId.forFiber(f);
-      registry.add(f);
-      censusEligible.add(f);
-      f.inCensusEligible = true;
+      if (!recycledCarrier) {
+        registry.add(f);
+      }
+      if (!f.inCensusEligible) {
+        censusEligible.add(f);
+        f.inCensusEligible = true;
+      }
       bumpThreadCensusLocked();
       enqueueLocked(f);
       if (recordTrace) {
@@ -3347,6 +3378,8 @@ public final class Scheduler implements Waker {
       }
       ackThrowers(f, "dead");
       drainOwnerInbox(c);
+      // Slice G: the death drain above leaves the shell quiescent; pool it.
+      maybeRecycleCarrier(f);
     } else if (st == Abi.FAULT) {
       synchronized (RtsLock.LOCK) {
         f.state = FiberState.DONE;
@@ -3722,6 +3755,9 @@ public final class Scheduler implements Waker {
         if (f.asyncHarness != null && !AsyncHarness.isFastRuntime()) {
           f.asyncHarness.noteDeath(f);
         }
+        // Slice G: fused DONE is quiescent by construction (no waiters,
+        // no pending, no inbox); pool the shell before chaining on.
+        maybeRecycleCarrier(f);
         next = tryChainNextLocked(c, self, root, stopOnRootDone, ran, maxSteps);
         if (next != null) {
           // D-128: the chained hop invalidates the retained set.
@@ -3887,6 +3923,8 @@ public final class Scheduler implements Waker {
         if (c.inboxPending) {
           drainOwnerInbox(c);
         }
+        // Slice G: the death drain above leaves the shell quiescent.
+        maybeRecycleCarrier(f);
       } else if (st == Abi.FAULT) {
         f.revertOwnedBlackholes();
         ackThrowers(f, "dead");
@@ -4260,6 +4298,7 @@ public final class Scheduler implements Waker {
     final OwnerActivity act;
     final boolean deadTarget;
     final String fastResult;
+    final ThrowToBlocker fastBlocker;
     synchronized (RtsLock.LOCK) {
       if (targetDone(target)) {
         // Wave 29W: fast dead path. The sender has nothing parked
@@ -4278,6 +4317,7 @@ public final class Scheduler implements Waker {
         act = null;
         deadTarget = true;
         fastResult = null;
+        fastBlocker = null;
       } else {
         c = caps.get(target.capId);
         Thread owner = c.carrier;
@@ -4294,15 +4334,32 @@ public final class Scheduler implements Waker {
           act = null;
           deadTarget = false;
           fastResult = direct;
+          fastBlocker = null;
         } else {
-          // D-015: build/validate the immutable message BEFORE registering
-          // any activity. MessageThrowTo rejects a null sender/exception,
-          // and that ordinary NPE must not leak a registered depth (nulls
-          // are already excluded above; this keeps the single check site).
-          msg = new MessageThrowTo(target, sender, ex, true);
-          act = onOwner ? OwnerActivity.begin(this, c) : null;
-          deadTarget = false;
-          fastResult = null;
+          // Slice G: masked-target single-slot fast path (see
+          // tryMaskedFastThrowToLocked). Installs the prepared request in
+          // the target's inline slot and parks the sender on an owner-side
+          // ThrowToBlocker with no post, no throwToRequests map entry, no
+          // pending-deque allocation, and no OwnerActivity open/close.
+          // Anything else runs the exact slow path below.
+          ThrowToBlocker fb = tryMaskedFastThrowToLocked(c, h, onOwner, sender, target, ex);
+          if (fb != null) {
+            msg = null;
+            act = null;
+            deadTarget = false;
+            fastResult = null;
+            fastBlocker = fb;
+          } else {
+            // D-015: build/validate the immutable message BEFORE registering
+            // any activity. MessageThrowTo rejects a null sender/exception,
+            // and that ordinary NPE must not leak a registered depth (nulls
+            // are already excluded above; this keeps the single check site).
+            msg = new MessageThrowTo(target, sender, ex, true);
+            act = onOwner ? OwnerActivity.begin(this, c) : null;
+            deadTarget = false;
+            fastResult = null;
+            fastBlocker = null;
+          }
         }
       }
     }
@@ -4312,6 +4369,14 @@ public final class Scheduler implements Waker {
     }
     if (fastResult != null) {
       return fastResult;
+    }
+    if (fastBlocker != null) {
+      // Slice G masked slot: the request is already queued inline on the
+      // target (mask-hidden, so no synchronous delivery is possible — the
+      // slow path would park here too); publish the sender park exactly
+      // like the slow owner path's blocked arm.
+      ThrowToBlocker.arrangePark(sender, fastBlocker);
+      return "blocked";
     }
     if (!onOwner) {
       // Foreign/unbound: prepare req + park; ThrowToBlocker.link posts (OU-6).
@@ -4505,6 +4570,66 @@ public final class Scheduler implements Waker {
   }
 
   /**
+   * Slice G masked-target single-slot fast path (see Note [Slice G masked
+   * throwTo slot] in {@link Fiber}). Caller holds {@link RtsLock#LOCK}
+   * (called from inside {@link #throwTo}'s initial section, same lock order
+   * as {@link AsyncHarness#tryDeliver}). When a {@code throwTo} arrives on
+   * a same-capability mask-hidden target with zero queued or deferred
+   * requests, installs the prepared {@link AsyncReq} in the target's inline
+   * slot and returns an owner-side {@link ThrowToBlocker} (no post, no
+   * {@code throwToRequests} map entry) for the sender park; the caller parks
+   * the sender exactly like the slow owner path's blocked arm and returns
+   * {@code "blocked"}. Returns {@code null} to run the exact slow path.
+   *
+   * <p>Entry filters mirror the slow path's blocked outcome bit-for-bit:
+   * {@link AsyncHarness#maskAllows} is false, so neither the owner path nor
+   * the inbox path could deliver synchronously — both would enqueue and
+   * park. The second sender finds {@link Fiber#hasPendingAsync} true and
+   * escalates to the exact slow path, whose newer deque entries drain
+   * before the older slot, preserving native LIFO order. Mask-bypassing
+   * kills, cross-capability and unbound targets, custom harnesses, foreign
+   * senders, tracing, migrations, and any live raise/defer state all
+   * decline untouched. General-purpose: no mask literals, no benchmark or
+   * symbol special-casing (INV-QUAL-006).
+   */
+  private ThrowToBlocker tryMaskedFastThrowToLocked(
+      Capability c, AsyncHarness h, boolean onOwner, Fiber sender, Fiber target, HsException ex) {
+    // Cheap structural gates first: no target mutation on decline.
+    if (!onOwner
+        || recordTrace
+        || sender.capId != target.capId
+        || pendingMigrationCount != 0
+        || h != c.async
+        || sender.scheduler != this
+        || target.scheduler != this
+        || sender.blockedOn != null
+        || target.deliveringAsync
+        || target.raised != null
+        || target.deferredAsync != null
+        || !isFastRuntime()
+        || !AsyncHarness.isFastRuntime()
+        || AsyncHarness.maskAllows(target)) {
+      return null;
+    }
+    // Queue gate: a settled slot occupant is garbage — drop it and proceed.
+    // Any live occupant (slot or deque) escalates to the exact slow path
+    // so a second sender's newer request drains first (native LIFO).
+    target.dropSettledMaskedSlot();
+    if (target.hasPendingAsync()) {
+      return null;
+    }
+    AsyncReq req = h.prepare(ex, throwToSource(sender), sender);
+    target.maskedSlot = req;
+    // The queued leg of the poll word changes here (mirrors enqueueAsync;
+    // NoAsyncThrow was already invalidated at throwTo entry).
+    target.refreshPollFlags();
+    MessageThrowTo msg = new MessageThrowTo(target, sender, ex, true);
+    // Owner already holds the target: no post (matches the slow owner
+    // path's postOnLink=false), no map entry, no OwnerActivity.
+    return new ThrowToBlocker(this, msg, req, false);
+  }
+
+  /**
    * Self-throw: raise immediately under every mask (no classify). Sets
    * {@link Fiber#deliveringAsync} so the DO-2 raise gate enters the RAISE arm.
    */
@@ -4645,6 +4770,40 @@ public final class Scheduler implements Waker {
 
   private static boolean targetDone(Fiber f) {
     return f.state == FiberState.DONE || f.faultMessage() != null;
+  }
+
+  /**
+   * Slice G: offer a DONE fiber's carrier shell to the capability-local
+   * pool (see Note [Slice G fiber carrier recycling] in {@link Fiber}).
+   * Fail-closed: {@link Fiber#isQuiescentForCarrierReuse} declines anything
+   * that is not a fully drained, released, unblocked DONE shell, and the
+   * pool declines when full — either way the fiber drops for GC exactly as
+   * before. Fast-runtime only, so default-mode behavior is bit-for-bit
+   * unchanged. May be called with or without {@link RtsLock#LOCK} (the pool
+   * is a leaf lock that never blocks on the global lock, same discipline
+   * as {@link StackBankPool}).
+   */
+  void maybeRecycleCarrier(Fiber f) {
+    if (!isFastRuntime() || !f.isQuiescentForCarrierReuse()) {
+      return;
+    }
+    int c = f.capId;
+    if (c < 0 || c >= caps.size()) {
+      return;
+    }
+    caps.get(c).carrierPool.release(f);
+  }
+
+  /**
+   * Slice G test seam: total carrier-shell checkouts served from the
+   * capability pools (sum over capabilities). Caller holds no lock.
+   */
+  long carrierReuseCountForTest() {
+    long n = 0L;
+    for (int i = 0, len = caps.size(); i < len; i++) {
+      n += caps.get(i).carrierPool.acquireHits();
+    }
+    return n;
   }
 
   /**

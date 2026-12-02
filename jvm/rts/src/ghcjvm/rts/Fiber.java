@@ -633,6 +633,219 @@ public final class Fiber implements Stack {
   }
 
   /**
+   * Note [Slice G fiber carrier recycling]
+   * ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+   * Short-lived {@code forkIO} fibers die carrying nothing but an empty
+   * shell: {@link #releaseDoneStorage} already returned the overflow banks
+   * to the capability {@link StackBankPool} and scrubbed every guest
+   * reference. Slice G additionally pools the shell itself in the
+   * capability-local {@link Capability#carrierPool} (bounded, same
+   * discipline as the bank pool): {@link Scheduler#forkConfigured} checks
+   * out a scrubbed shell instead of allocating a fresh {@code Fiber}, and
+   * the DONE death arms check one back in.
+   *
+   * <p>Identity contract (INV-RTS-002/INV-HEAP-002): a checkout consumes a
+   * fresh scheduler id ({@code allocId}, so the numeric domain stays
+   * strictly increasing and id-ordering oracles are unaffected) and
+   * installs a fresh canonical {@link ThreadId} holder — ids are never
+   * duplicated among LIVE fibers (a shell is only pooled after DONE
+   * publication, and a checkout re-publishes it as RUNNING), holder
+   * identity and {@code holder.id == fiber.id} hold at every instant, and
+   * hash/eq stay consistent because they are fiber-identity based. A
+   * holder retained past its thread's death still names the recycled
+   * shell object, exactly as a retained native {@code ThreadId#} (a TSO
+   * pointer) may alias a later thread reusing the freed TSO slot; this is
+   * target-defined and documented, never a stale reference or a semantic
+   * root (every reusable shell is fully scrubbed below).
+   *
+   * <p>Fail-closed check-in ({@link #isQuiescentForCarrierReuse}): only a
+   * scheduled, DONE, fully drained, unblocked, unbound, memo-consistent
+   * fiber with no STM/transaction residue is pooled; anything else (live
+   * fibers, escaped-state fibers that still carry waits, upcall/root
+   * shells, foreign schedulers) declines to plain GC. Double release is
+   * refused via {@link #inCarrierPool}.
+   */
+  boolean inCarrierPool;
+
+  /**
+   * Fail-closed check-in gate for {@link Capability#carrierPool}. Caller
+   * holds {@link RtsLock#LOCK}. Every clause must hold; a single violation
+   * declines (the fiber drops for GC exactly as before).
+   */
+  boolean isQuiescentForCarrierReuse() {
+    if (!scheduled || state != FiberState.DONE || inCarrierPool) {
+      return false;
+    }
+    if (blockedOn != null || waitToken != null || lastThrowToWaitIndex != null) {
+      return false;
+    }
+    if (deferredAsync != null || hasPendingAsync() || maskedSlot != null) {
+      return false;
+    }
+    if (raised != null || deliveringAsync || skipAsyncPoll || deferredLostToken != null) {
+      return false;
+    }
+    if (faultMessage() != null) {
+      return false;
+    }
+    if (currentTxn != null || stmWatchTokens != null || stmResumeBody != null) {
+      return false;
+    }
+    if (osBound || isRootFiber) {
+      return false;
+    }
+    if (stmTxnCache != null) {
+      return false;
+    }
+    ThreadId tid = threadId;
+    if (tid == null || tid.fiber != this) {
+      return false;
+    }
+    Scheduler s = scheduler;
+    if (s == null || capId < 0 || capId >= s.caps.size()) {
+      return false;
+    }
+    // Only shells whose banks were already returned at DONE (zero-length
+    // lanes) are pooled: a fiber that never released storage still pins
+    // live guest references and declines to plain GC.
+    if (ws == null || ws.length != 0 || rs == null || rs.length != 0) {
+      return false;
+    }
+    return true;
+  }
+
+  /**
+   * Attach stack banks to a recycled carrier shell (checked out from {@link
+   * Capability#carrierPool}, whose banks were returned at DONE). The pair
+   * is caller-owned from here until {@link #releaseDoneStorage} offers it
+   * back. Shapes are validated defensively.
+   */
+  void mountPooledBanks(long[] banksW, Object[] banksR) {
+    if (banksW == null
+        || banksR == null
+        || banksW.length != INITIAL_BANK_SLOTS
+        || banksR.length != INITIAL_BANK_SLOTS) {
+      throw new IllegalArgumentException("carrier banks have wrong shape");
+    }
+    this.ws = banksW;
+    this.rs = banksR;
+    this.allocatedStackSlots = 2L * INITIAL_BANK_SLOTS;
+    recomputeMax();
+  }
+
+  /**
+   * Scrub a recycled carrier shell back to constructor-equivalent state
+   * (see Note [Slice G fiber carrier recycling]). The shell keeps its
+   * scheduler, capability id, stack limit, fuel reset, checking mode, and
+   * pooled side-stack/causal scratch; the checkout assigns a fresh id, a
+   * fresh {@link ThreadId} holder, mask, entry, and run-queue publication.
+   * Every other mutable field — registers, handoff slots, waits, masks,
+   * async state, STM residue, limits, CCS, observability counters — resets
+   * so zero cross-fiber state leaks (INV-HEAP-002). Caller holds {@link
+   * RtsLock#LOCK}; the fiber is DONE and owned (not yet republished).
+   */
+  void resetForCarrierReuse() {
+    wsp = 0;
+    rsp = 0;
+    rhw = 0;
+    committedW = 0;
+    committedR = 0;
+    maxW = 0;
+    maxR = 0;
+    w = UNMOUNTED_W;
+    r = UNMOUNTED_R;
+    parkW0 = 0L;
+    parkW1 = 0L;
+    parkR0 = null;
+    parkR1 = null;
+    savedW = null;
+    savedR = null;
+    retAddrOwner = null;
+    retAddrOffset = 0L;
+    hasUnboxedAddrReturn = false;
+    unboxedStatus = 0;
+    next = null;
+    fuel = fuelReset;
+    yields = 0L;
+    framesPushed = 0L;
+    jvmDirectAbort = false;
+    jvmDirectCooldown = 0;
+    jvmDirectThunkStreak = 0;
+    jvmDirectEnters = 0L;
+    jvmDirectCommits = 0L;
+    jvmDirectAborts = 0L;
+    jvmDirectCharge = 0L;
+    runQueueCap = -1;
+    yieldToScheduler = false;
+    isRootFiber = false;
+    inAccelerator = false;
+    capabilityLocked = false;
+    osBound = false;
+    blockedOn = null;
+    waitToken = null;
+    lastThrowToWaitIndex = null;
+    if (mvarWaiterCache != null) {
+      mvarWaiterCache.edge = null;
+      mvarWaiterLive = false;
+    }
+    deferredAsync = null;
+    deferredLostToken = null;
+    pending = null;
+    maskedSlot = null;
+    stmWatchTokens = null;
+    currentTxn = null;
+    stmResumeBody = null;
+    stmResumeTrace = null;
+    stmTxnCache = null;
+    mask = Abi.UNMASKED;
+    deviceErrno = 0;
+    raised = null;
+    cachedUserException = null;
+    deliveringAsync = false;
+    skipAsyncPoll = false;
+    debugStepping = false;
+    currentCcs = CostCentreStack.EMPTY;
+    currentCostCenterId = 0L;
+    activeThunkUpdateDepth = 0;
+    mountedCap = null;
+    asyncHarness = null;
+    label = null;
+    fault = null;
+    // Cut the old canonical holder here (under the checkout lock, before
+    // the fresh id is assigned and forFiber re-memoizes): a pooled shell
+    // keeps its stale memo while parked so census legs never forge a
+    // holder with a pre-assign id, and exactly one fresh holder escapes
+    // per checkout. Previously escaped holders keep naming this shell
+    // object (target-defined TSO-slot aliasing, see the Note above).
+    threadId = null;
+    causalCallerCc = null;
+    causalProducerCc = null;
+    causalFrameRsp = null;
+    unchargedAllocBytes = 0L;
+    nurseryBufferingActive = false;
+    singleUnboundedSnap = false;
+    allocLimitEnabled = false;
+    allocCounter.set(0L);
+    limitDisabledForTest = false;
+    directDepth = 0;
+    unwindFastJumps = 0L;
+    unwindZeroUpdateFast = 0L;
+    lowestCatchRsp = Integer.MAX_VALUE;
+    syncCatchHint = -1;
+    topCatchRsp = Integer.MAX_VALUE;
+    topUpdateRsp = Integer.MIN_VALUE;
+    segLiveUpdates = 0;
+    specialTop = 0;
+    clearSpecials();
+    clearCausal();
+    listOpsScratch = null;
+    listOpsCooldown = 0;
+    cachedSpillWs = null;
+    cachedSpillRs = null;
+    refreshPollFlags();
+  }
+
+  /**
    * Exports a read-only view of the live explicit stack for cold cloning.
    * Call only with the executing fiber at a materialized safe point; see
    * {@link StackClone} for the capture discipline.
@@ -1342,6 +1555,34 @@ public final class Fiber implements Stack {
    * its requests until the death drain runs.
    */
   private ArrayDeque<AsyncReq> pending;
+
+  /**
+   * Note [Slice G masked throwTo slot]
+   * ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+   * A single inline pending-{@code throwTo} slot for a masked target with
+   * zero queued requests (INV-RTS-002). When {@code throwTo} arrives on a
+   * same-capability masked target that is mask-hidden ({@link
+   * AsyncHarness#maskAllows} false, so no synchronous delivery is possible)
+   * and has no queued or deferred request, the owner installs the prepared
+   * {@link AsyncReq} here instead of allocating the pending deque — the
+   * slow path's per-call {@code ArrayDeque} plus its map/register activity.
+   * The sender parks on the ordinary {@link ThrowToBlocker} (owner already
+   * holds the target, so no post and no {@code throwToRequests} map entry),
+   * keeping cancel/revoke, death-drain, and wait-index semantics identical
+   * to the slow path.
+   *
+   * <p>Ordering: the slot holds the OLDEST request. A second sender finds
+   * {@link #hasPendingAsync} true and takes the exact slow path, whose
+   * {@code addFirst} deque entries are all newer; {@link #pollAsync}
+   * therefore drains the deque head (newest) first and the slot last,
+   * preserving the native LIFO order (RaiseAsync.c:523-524). Unmask,
+   * death-drain, snapshot, and poll-word legs all observe the slot through
+   * the shared helpers below, so no delivery site needs a special case.
+   *
+   * <p>A settled (REVOKED/RAISED/RELEASED) slot is garbage: the fast-path
+   * entry drops it before reuse, and delivery skips it like any tombstone.
+   */
+  AsyncReq maskedSlot;
 
   private String fault;
 
@@ -2894,7 +3135,8 @@ public final class Fiber implements Stack {
         && !skipAsyncPoll
         && !debugStepping
         && deferredAsync == null
-        && (pending == null || pending.isEmpty())) {
+        && (pending == null || pending.isEmpty())
+        && maskedSlot == null) {
       return;
     }
     refreshPollFlags();
@@ -2992,7 +3234,9 @@ public final class Fiber implements Stack {
    * emptied deque allocated until {@link #releaseDoneStorage} scrubs it.
    */
   private boolean hasQueuedAsync() {
-    return deferredAsync != null || (this.pending != null && !this.pending.isEmpty());
+    return deferredAsync != null
+        || (this.pending != null && !this.pending.isEmpty())
+        || maskedSlot != null;
   }
 
   /**
@@ -4003,24 +4247,46 @@ public final class Fiber implements Stack {
   }
 
   boolean hasPendingAsync() {
-    return pending != null && !pending.isEmpty();
+    return (pending != null && !pending.isEmpty()) || maskedSlot != null;
   }
 
   int pendingAsyncCount() {
-    return pending == null ? 0 : pending.size();
+    return (pending == null ? 0 : pending.size()) + (maskedSlot == null ? 0 : 1);
+  }
+
+  /**
+   * Drop a settled Slice G masked-slot occupant (REVOKED/RAISED/RELEASED)
+   * so the slot is reusable. A live PENDING occupant is kept. Zero
+   * allocation; caller holds {@link RtsLock#LOCK}.
+   */
+  void dropSettledMaskedSlot() {
+    AsyncReq s = maskedSlot;
+    if (s != null && s.state() != AsyncReq.State.PENDING) {
+      maskedSlot = null;
+    }
   }
 
   /**
    * Pop the most recently enqueued pending request (LIFO). An emptied deque
    * stays allocated until {@link #drainPendingAsync} or {@link
    * #releaseDoneStorage} scrubs it, so a drained-but-live fiber still
-   * observes a non-null queue (the slow-path throwTo delivery shape).
+   * observes a non-null queue (the slow-path throwTo delivery shape). The
+   * Slice G masked slot holds the oldest request and drains last (see Note
+   * [Slice G masked throwTo slot]).
    */
   AsyncReq pollAsync() {
-    if (pending == null) {
-      return null;
+    if (pending != null) {
+      AsyncReq head = pending.pollFirst();
+      if (head != null) {
+        return head;
+      }
     }
-    return pending.pollFirst();
+    if (maskedSlot != null) {
+      AsyncReq s = maskedSlot;
+      maskedSlot = null;
+      return s;
+    }
+    return null;
   }
 
   /**
@@ -4033,29 +4299,46 @@ public final class Fiber implements Stack {
    * snapshot fails closed.
    */
   List<AsyncReq> pendingAsyncSnapshot() {
-    if (pending == null) {
+    if ((pending == null || pending.isEmpty()) && maskedSlot == null) {
       return List.of();
     }
-    return new ArrayList<>(pending);
+    java.util.ArrayList<AsyncReq> out =
+        new java.util.ArrayList<>(pendingAsyncCount());
+    if (pending != null) {
+      out.addAll(pending);
+    }
+    if (maskedSlot != null) {
+      out.add(maskedSlot);
+    }
+    return out;
   }
 
   /**
    * Clear pending queue on target death; returns drained requests. Wave
    * 29W: a null or empty queue drains to an immutable empty list and the
    * field is scrubbed back to {@code null} so no backing array outlives
-   * the drain (INV-HEAP-002).
+   * the drain (INV-HEAP-002). The Slice G masked slot drains with the
+   * queue (oldest last) and is scrubbed to {@code null} likewise.
    */
   java.util.List<AsyncReq> drainPendingAsync() {
+    AsyncReq slot = maskedSlot;
+    maskedSlot = null;
     if (pending == null || pending.isEmpty()) {
       pending = null;
-      return List.of();
+      if (slot == null) {
+        return List.of();
+      }
+      return new java.util.ArrayList<>(List.of(slot));
     }
-    java.util.ArrayList<AsyncReq> out = new java.util.ArrayList<>(pending.size());
+    java.util.ArrayList<AsyncReq> out = new java.util.ArrayList<>(pending.size() + 1);
     AsyncReq req;
     while ((req = pending.pollFirst()) != null) {
       out.add(req);
     }
     pending = null;
+    if (slot != null) {
+      out.add(slot);
+    }
     return out;
   }
 
