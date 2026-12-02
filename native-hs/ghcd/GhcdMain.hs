@@ -1713,6 +1713,12 @@ selfCheck = do
                        == Left ("type-bad-position: "
                                 ++ "type_at needs a positive line "
                                 ++ "and non-negative col")
+                  && mcpTypeAt mcpEp "LibM.hs" 2 1 (-1)
+                       == Left ("type-bad-depth: "
+                                ++ "type_at needs a non-negative depth")
+                  && mcpTypeAt mcpEp "LibM.hs" 2 1 100
+                       == Left ("type-no-symbol: no declaration at depth 100 "
+                                ++ "in LibM.hs:2:1")
                   && mcpEvalShadow mcpEp "" 8
                        == Left ("shadow-bad-expr: "
                                 ++ "eval_shadow needs a non-empty expression")

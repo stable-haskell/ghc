@@ -1178,8 +1178,8 @@ slice12MaxExprLen :: Int
 slice12MaxExprLen = 256
 
 -- | Tokens that mark a shadow expression unsafe to force: the shadow
--- peek never executes code, and these refuse before resolution. See
--- Note [Slice 12 cross-module type_at and eval_shadow].
+-- peek never executes code, and these refuse before resolution.
+-- See Note [Slice 12 cross-module type_at and eval_shadow].
 shadowUnsafeTokens :: [String]
 shadowUnsafeTokens =
   ["unsafe", "Unsafe", "unsafePerformIO", "foreign", "Foreign",
@@ -1221,8 +1221,8 @@ mcpResolveQualified ep spelling = case splitQualified spelling of
       [] -> Nothing
 
 -- | Span area for innermost selection: the smallest covering span
--- wins, ties break by name (the same order as 'mcpCallPrepare'). See
--- Note [Slice 12 cross-module type_at and eval_shadow].
+-- wins, ties break by name (the same order as 'mcpCallPrepare').
+-- See Note [Slice 12 cross-module type_at and eval_shadow].
 spanArea12 :: Span -> Int
 spanArea12 sp = (spanEndLine sp - spanStartLine sp) * 1000
                 + (spanEndCol sp - spanStartCol sp)
@@ -1262,16 +1262,18 @@ mcpTypeAt ep f l c depth
               Left ("type-no-symbol: no declaration at depth "
                     ++ show depth ++ " in " ++ f ++ ":"
                     ++ show l ++ ":" ++ show c)
-          | otherwise ->
-              let d = ordered !! depth
-              in Right (declName d
-                       , truncateDetail slice12MaxDetail (declSig d)
-                       , declSpan d)
+          | otherwise -> case drop depth ordered of
+              (d : _) -> Right (declName d
+                              , truncateDetail slice12MaxDetail (declSig d)
+                              , declSpan d)
+              [] -> Left ("type-no-symbol: no declaration at depth "
+                         ++ show depth ++ " in " ++ f ++ ":"
+                         ++ show l ++ ":" ++ show c)
 
 -- | Declaration span for a shadow answer: the resolved declaration's
 -- span, or the epoch file's null span when the name no longer
--- resolves (total: the dispatcher already resolved it once). See
--- Note [Slice 12 cross-module type_at and eval_shadow].
+-- resolves (total: the dispatcher already resolved it once).
+-- See Note [Slice 12 cross-module type_at and eval_shadow].
 mcpShadowSpan :: WorkspaceEpoch -> String -> Span
 mcpShadowSpan ep name = case mcpResolveQualified ep name of
   Just d -> declSpan d

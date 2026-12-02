@@ -80,6 +80,7 @@ BIN = OUT / "bin"
 
 STRICT_FLAGS = [
     "-O1",
+    "-j2",
     "-Wall",
     "-Werror",
     "-Wcompat",
@@ -620,7 +621,8 @@ class GhcdSlice5TriadTests(unittest.TestCase):
         text = check.stdout.decode("utf-8", "replace")
         for leg in ("green-cst-roundtrip", "lsp-initialize", "dap-codec",
                     "dap-engine-threads", "mcp-codec", "mcp-store",
-                    "mcp-tools"):
+                    "mcp-tools", "slice12-typeat", "slice12-mcp-fail-closed",
+                    "slice18-rename", "slice18-fail-closed"):
             self.assertIn("self-check %s: ok" % leg, text)
         self.assertIn("ghcd self-check: PASS", text)
 

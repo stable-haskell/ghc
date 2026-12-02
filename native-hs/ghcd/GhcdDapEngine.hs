@@ -2245,8 +2245,8 @@ renameSymbolCheck home old new
 -- diff]).
 splitModuleNew :: String -> Maybe String
 splitModuleNew s = case splitDots18 s of
-  (_first : _second : _rest) ->
-    Just (intercalate "." (init (splitDots18 s)))
+  segs@(_ : _ : _) ->
+    Just (intercalate "." (take (length segs - 1) segs))
   _bare -> Nothing
 
 -- | Dotted-spelling splitter (never empty). Local twin of the

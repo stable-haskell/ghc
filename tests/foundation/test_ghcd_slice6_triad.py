@@ -82,6 +82,7 @@ BIN = OUT / "bin"
 
 STRICT_FLAGS = [
     "-O1",
+    "-j2",
     "-Wall",
     "-Werror",
     "-Wcompat",

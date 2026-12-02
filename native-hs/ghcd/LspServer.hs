@@ -4364,8 +4364,8 @@ splitDots (c : rest) = case splitDots rest of
 -- rename WorkspaceEdit, highlights and lenses].
 newNameModule :: String -> Maybe String
 newNameModule s = case splitDots s of
-  (_first : _second : _rest) ->
-    Just (intercalate "." (init (splitDots s)))
+  segs@(_ : _ : _) ->
+    Just (intercalate "." (take (length segs - 1) segs))
   _bare -> Nothing
 
 -- | Generation-gated 'workspacePrepareRename': a stale @known@ epoch

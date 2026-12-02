@@ -76,6 +76,7 @@ BIN = OUT / "bin"
 
 STRICT_FLAGS = [
     "-O1",
+    "-j2",
     "-Wall",
     "-Werror",
     "-Wcompat",
@@ -91,6 +92,7 @@ MCP_FLAGS = STRICT_FLAGS + [
     "-rtsopts",
     "-hide-all-packages",
     "-package", "base",
+    "-package", "bytestring",
     "-package", "containers",
     "-package", "directory",
     "-package", "unix",
@@ -276,6 +278,7 @@ class GhcdSlice4TriadTests(unittest.TestCase):
                 "mcp-check",
                 MCP_FLAGS
                 + ["-inative-hs/ghcd", "-inative-hs/declscc",
+                   "-inative-hs/codegen",
                    "native-hs/ghcd/GhcdMcpCheck.hs",
                    "-o", str(BIN / "mcp-check")],
                 str(OUT / "mcp-obj"),
@@ -285,6 +288,7 @@ class GhcdSlice4TriadTests(unittest.TestCase):
                 "ghcd-mcp",
                 MCP_FLAGS
                 + ["-inative-hs/ghcd", "-inative-hs/declscc",
+                   "-inative-hs/codegen",
                    "native-hs/ghcd/GhcdMcpMain.hs",
                    "-o", str(BIN / "ghcd-mcp")],
                 str(OUT / "srv-obj"),
