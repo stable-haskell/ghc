@@ -387,12 +387,17 @@ public final class MVarFamily implements PrimopFamilySpi {
     String name = op.op().name();
     Primops.Spec spec = Primops.spec(name);
     List<Arg> args = op.args();
+    boolean isPut = "putMVar#".equals(name);
+    if (args.size() != (isPut ? 3 : 2)) {
+      throw new Codegen.Failure(isPut
+          ? name + " expects MVar#, value, and State# arguments"
+          : name + " expects MVar# and State# arguments");
+    }
     // W10-6: probe + second delivery copy on the fast-path hit; still far
     // below METHOD_CODE_MAX (the measured backstop lives in Codegen).
     ClassLimits.requireMethodCode(ctx.ownerPretty(name), 384);
 
-    boolean isPut = "putMVar#".equals(name);
-    boolean hasValue = !"putMVar#".equals(name); // take/read deliver r[0]
+    boolean hasValue = !isPut; // take/read deliver r[0]
     Codegen.Val mvar = ctx.argVal(args.get(0), m);
     if (!mvar.ref() || mvar.local() == null) {
       throw new Codegen.Failure(name + " expects an MVar# reference local");

@@ -100,6 +100,9 @@ public final class AnnotateStackFamily implements PrimopFamilySpi {
    */
   private static void emitAnnotate(
       OpE op, Codegen.Cont k, Codegen.Method m, CodegenCtx ctx) throws Codegen.Failure {
+    if (op.args().size() != 3) {
+      throw new Codegen.Failure("annotateStack# expects annotation, action, and State# arguments");
+    }
     Codegen.Val annotation = ctx.argVal(op.args().get(0), m);
     Codegen.Val action = ctx.argVal(op.args().get(1), m);
     if (!annotation.ref() || annotation.local() == null

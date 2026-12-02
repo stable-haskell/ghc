@@ -204,6 +204,9 @@ public final class WeakFamily implements PrimopFamilySpi {
       throws Codegen.Failure {
     String name = "mkWeak#";
     List<Arg> args = op.args();
+    if (args.size() != 4) {
+      throw new Codegen.Failure(name + " expects key, value, finalizer, and State# arguments");
+    }
     ClassLimits.requireMethodCode(ctx.ownerPretty(name), 256);
     int key = refArg(ctx, args, 0, m, name + " key");
     int val = refArg(ctx, args, 1, m, name + " value");
@@ -234,6 +237,9 @@ public final class WeakFamily implements PrimopFamilySpi {
       throws Codegen.Failure {
     String name = "mkWeakNoFinalizer#";
     List<Arg> args = op.args();
+    if (args.size() != 3) {
+      throw new Codegen.Failure(name + " expects key, value, and State# arguments");
+    }
     ClassLimits.requireMethodCode(ctx.ownerPretty(name), 256);
     int key = refArg(ctx, args, 0, m, name + " key");
     int val = refArg(ctx, args, 1, m, name + " value");
@@ -262,6 +268,10 @@ public final class WeakFamily implements PrimopFamilySpi {
       throws Codegen.Failure {
     String name = "addCFinalizerToWeak#";
     List<Arg> args = op.args();
+    if (args.size() != 6) {
+      throw new Codegen.Failure(
+          name + " expects function, data, flag, env, weak, and State# arguments");
+    }
     ClassLimits.requireMethodCode(ctx.ownerPretty(name), 320);
     int fp = refArg(ctx, args, 0, m, name + " function");
     int ptr = refArg(ctx, args, 1, m, name + " data pointer");
@@ -303,6 +313,9 @@ public final class WeakFamily implements PrimopFamilySpi {
       throws Codegen.Failure {
     String name = "deRefWeak#";
     List<Arg> args = op.args();
+    if (args.size() != 2) {
+      throw new Codegen.Failure(name + " expects a Weak# and State# arguments");
+    }
     ClassLimits.requireMethodCode(ctx.ownerPretty(name), 192);
     int weak = refArg(ctx, args, 0, m, name + " weak");
     boolean nonTail = !(k instanceof Codegen.Tail);
@@ -332,6 +345,9 @@ public final class WeakFamily implements PrimopFamilySpi {
       throws Codegen.Failure {
     String name = "finalizeWeak#";
     List<Arg> args = op.args();
+    if (args.size() != 2) {
+      throw new Codegen.Failure(name + " expects a Weak# and State# arguments");
+    }
     ClassLimits.requireMethodCode(ctx.ownerPretty(name), 192);
     int weak = refArg(ctx, args, 0, m, name + " weak");
     boolean nonTail = !(k instanceof Codegen.Tail);

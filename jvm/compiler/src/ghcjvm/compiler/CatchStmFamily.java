@@ -79,6 +79,9 @@ public final class CatchStmFamily implements PrimopFamilySpi {
    */
   private static void emitCatchStm(
       OpE op, Codegen.Cont k, Codegen.Method m, CodegenCtx ctx) throws Codegen.Failure {
+    if (op.args().size() != 3) {
+      throw new Codegen.Failure("catchSTM# expects action, handler, and State# arguments");
+    }
     Codegen.Val action = ctx.argVal(op.args().get(0), m);
     Codegen.Val handler = ctx.argVal(op.args().get(1), m);
     if (!action.ref() || action.local() == null || !handler.ref() || handler.local() == null) {

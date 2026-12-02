@@ -154,6 +154,9 @@ public final class WhereFromFamily implements PrimopFamilySpi {
       throws Codegen.Failure {
     String name = "whereFrom#";
     List<Arg> args = op.args();
+    if (args.size() != 3) {
+      throw new Codegen.Failure(name + " expects a value, an out buffer, and State# arguments");
+    }
     ClassLimits.requireMethodCode(ctx.ownerPretty(name), 192);
     int closure = refArg(ctx, args, 0, m, name + " closure");
     int out = refArg(ctx, args, 1, m, name + " out buffer");

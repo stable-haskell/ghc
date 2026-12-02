@@ -114,17 +114,26 @@ public final class StmFamily implements PrimopFamilySpi {
     return Set.of("atomically#", "retry#", "catchRetry#");
   }
 
+  /*
+   * Note [Lazy atomically action shape]
+   * ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+   * Slice B admits an {@code atomically#} action to the Pap-free lazy frame
+   * when it is a registered local {@code [VOID]} direct closure capturing
+   * at most 2 reference lanes and zero word lanes (see {@link
+   * #isLazy2AtomicallyAction}). Fail-closed: mask-wrapper actions keep the
+   * materialized path (their toggle still inlines around the inner
+   * invocation in {@code Codegen#emitInvokeActionVoid}), and any non-local,
+   * non-void, or wider shape keeps the exact materialized frame. The pushed
+   * lazy frame carries the entry plus the live capture locals, so sharing stays
+   * correct (each push snapshots the current captures); the cold legs
+   * materialize an equal {@code Pap} per push. The RTS half of the split
+   * (frame layout, commit protocol) is documented by the Slice-B Pap-free
+   * lazy frame note in {@link ghcjvm.rts.AtomicallyFrame}.
+   */
+
   /**
-   * Slice B: true when the {@code atomically#} action is a registered local
-   * {@code [VOID]} direct closure capturing at most 2 reference lanes and
-   * zero word lanes. Fail-closed: mask-wrapper actions keep the
-   * materialized path (their toggle still inlines around the inner invocation
-   * in {@code emitInvokeActionVoid}), and any non-local, non-void, or wider
-   * shape keeps the exact materialized frame. The pushed lazy frame carries
-   * the entry plus the live capture locals, so sharing stays correct (each
-   * push snapshots the current captures); the cold legs materialize an equal
-   * {@code Pap} per push. See Note [Slice-B Pap-Free Lazy Atomically Frame]
-   * in {@link ghcjvm.rts.AtomicallyFrame}.
+   * Slice B: true when the {@code atomically#} action has the lazy shape.
+   * See Note [Lazy atomically action shape].
    */
   private static boolean isLazy2AtomicallyAction(
       ghcjvm.compiler.Jstg.Arg actionArg, Codegen.Method m) {
@@ -173,6 +182,9 @@ public final class StmFamily implements PrimopFamilySpi {
    */
   private static void emitAtomically(
       OpE op, Codegen.Cont k, Codegen.Method m, CodegenCtx ctx) throws Codegen.Failure {
+    if (op.args().size() != 2) {
+      throw new Codegen.Failure("atomically# expects an action and State# arguments");
+    }
     Codegen cg = m.codegen();
     // Slice B: resolve the lazy shape before touching argVal (the shape gate
     // needs only the closure registration, never the Pap slot).
@@ -305,6 +317,9 @@ public final class StmFamily implements PrimopFamilySpi {
    */
   private static void emitCatchRetry(
       OpE op, Codegen.Cont k, Codegen.Method m, CodegenCtx ctx) throws Codegen.Failure {
+    if (op.args().size() != 3) {
+      throw new Codegen.Failure("catchRetry# expects left, right, and State# arguments");
+    }
     Codegen.Val left = ctx.argVal(op.args().get(0), m);
     Codegen.Val right = ctx.argVal(op.args().get(1), m);
     if (!left.ref() || left.local() == null || !right.ref() || right.local() == null) {

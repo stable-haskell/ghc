@@ -190,6 +190,9 @@ public final class ExceptionFamily implements PrimopFamilySpi {
    */
   private static void emitCatch(OpE op, Codegen.Cont k, Codegen.Method m, CodegenCtx ctx)
       throws Codegen.Failure {
+    if (op.args().size() != 3) {
+      throw new Codegen.Failure("catch# expects action, handler, and State# arguments");
+    }
     Codegen cg = m.codegen();
     // Wave 33F: an elided single-use action names no slot, so it is never
     // resolved with argVal; it is invoked directly at the apply site below.
@@ -558,6 +561,9 @@ public final class ExceptionFamily implements PrimopFamilySpi {
    */
   private static void emitMask(OpE op, Codegen.Cont k, Codegen.Method m, CodegenCtx ctx, int newMask)
       throws Codegen.Failure {
+    if (op.args().size() != 2) {
+      throw new Codegen.Failure(op.op().name() + " expects an action and State# arguments");
+    }
     Codegen cg = m.codegen();
     // Wave 33F: an elided single-use action names no slot, so it is never
     // resolved with argVal; it is invoked directly at the apply site below.

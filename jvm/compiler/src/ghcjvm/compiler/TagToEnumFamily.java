@@ -75,6 +75,9 @@ public final class TagToEnumFamily implements PrimopFamilySpi {
    */
   private static void emitTagToEnum(
       OpE op, Codegen.Cont k, Codegen.Method m, CodegenCtx ctx) throws Codegen.Failure {
+    if (op.args().size() != 1) {
+      throw new Codegen.Failure("tagToEnum# expects a single Int# argument");
+    }
     ctx.emitTagToEnum(op, k, m);
   }
 }

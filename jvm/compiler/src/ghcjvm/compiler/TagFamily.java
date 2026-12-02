@@ -93,6 +93,9 @@ public final class TagFamily implements PrimopFamilySpi {
   private static void emitDataToTag(
       OpE op, Codegen.Cont k, Codegen.Method m, CodegenCtx ctx) throws Codegen.Failure {
     String name = op.op().name();
+    if (op.args().size() != 1) {
+      throw new Codegen.Failure(name + " expects a single lifted argument");
+    }
     Codegen.Val target = ctx.argVal(op.args().get(0), m);
     if (!target.ref() || target.local() == null) {
       throw new Codegen.Failure(name + " expects a reference-lane argument local");

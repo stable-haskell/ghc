@@ -195,6 +195,9 @@ public final class ThreadFamily implements PrimopFamilySpi {
       OpE op, Codegen.Cont k, Codegen.Method m, CodegenCtx ctx) throws Codegen.Failure {
     String name = "killThread#";
     List<Arg> args = op.args();
+    if (args.size() != 3) {
+      throw new Codegen.Failure(name + " expects ThreadId#, exception, and State# arguments");
+    }
     ClassLimits.requireMethodCode(ctx.ownerPretty(name), 192);
 
     Codegen.Val tid = ctx.argVal(args.get(0), m);
