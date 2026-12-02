@@ -3,7 +3,7 @@
 -- encoding and ELF32 image suite (Class M).
 --
 -- With no arguments this runs the internal @+@ \/ @-@ \/ regression
--- triad (see Note [ARMv6 32-bit legality] in 'Armv6Config'): the exact
+-- triad (See Note [ARMv6 32-bit legality] in 'Armv6Config'): the exact
 -- ARMv7-only opcode refusals that failed before the fix
 -- (regression: @MOVW@\/@MOVT@\/@SDIV@\/@UDIV@ had no ARMv6 guard),
 -- valid boundary and real-corpus constants executing on the oracle

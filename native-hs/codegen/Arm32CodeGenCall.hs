@@ -93,11 +93,22 @@ assignArgs mode tys = go tys 0 0 (replicate 16 False)
          else let off = align ns 8
               in OnStack off : go ts ng (off + 8) usedS
     align x a = ((x + a - 1) `div` a) * a
-    firstFreeS used = case [s | s <- [0 .. 15], not (used !! s)] of
+    -- Note [Fail-closed VFP occupancy indexing]
+    -- @used@ is threaded from @replicate 16 False@ and every update below
+    -- preserves its length, so indices 0..15 are always in range on the
+    -- reachable path. 'slotFree' still reads through the total
+    -- 'drop'-and-match instead of the partial '(!!)', so a
+    -- shorter-than-expected list degrades to "slot occupied" -- and
+    -- allocation falls back to GPR\/stack -- instead of crashing.
+    slotFree :: [Bool] -> Int -> Bool
+    slotFree used s = case drop s used of
+      (False : _) -> True
+      _ -> False
+    firstFreeS used = case [s | s <- [0 .. 15], slotFree used s] of
       (s : _) -> Just (s, take s used ++ [True] ++ drop (s + 1) used)
       [] -> Nothing
     firstFreeD used =
-      case [d | d <- [0 .. 7], not (used !! (2 * d)) && not (used !! (2 * d + 1))] of
+      case [d | d <- [0 .. 7], slotFree used (2 * d) && slotFree used (2 * d + 1)] of
         (d : _) ->
           let mark u s = take s u ++ [True] ++ drop (s + 1) u
           in Just (d, mark (mark used (2 * d)) (2 * d + 1))

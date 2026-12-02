@@ -2,7 +2,7 @@
 -- | Standalone ARMv6 32-bit hard-float image-writer gate (Class M).
 --
 -- With no arguments this runs the internal @+@ \/ @-@ \/ regression
--- triad for 'Armv6ImageWriter' (see Note [ARMv6 hard-float image
+-- triad for 'Armv6ImageWriter' (See Note [ARMv6 hard-float image
 -- contract] there): the exact pre-fix gaps that failed before the
 -- module existed (regression: @e_flags@ without @EF_ARM_ABI_FLOAT_HARD@,
 -- missing @Tag_CPU_arch=ARMv6@ attributes, the @armv6-linux-gnueabihf@

@@ -211,7 +211,7 @@ data EhChainReport = EhChainReport
   deriving (Eq, Show)
 
 -- | CIE bytes (16 total: 4-byte length of 12 plus payload) for the lane
--- target under Note [Lane .eh_frame profile].
+-- target under (See Note [Lane .eh_frame profile]).
 cieBytes :: Arch -> B.ByteString
 cieBytes arch =
   BL.toStrict
@@ -243,7 +243,7 @@ fdeBytes fdeOff loc range =
     )
 
 -- | Emit the lane @.eh_frame@ section for @(initialLocation,
--- addressRange)@ extents (see Note [Lane .eh_frame profile]).
+-- addressRange)@ extents (See Note [Lane .eh_frame profile]).
 emitEhFrame :: Arch -> [(Word64, Word64)] -> Either String B.ByteString
 emitEhFrame arch exts = do
   checkExtents "emitEhFrame" maxBound exts
@@ -256,7 +256,7 @@ emitEhFrame arch exts = do
 -- | Audit a lane @.eh_frame@ section against @textSize@: walk every
 -- record, pin the CIE shape per target, resolve every FDE back-pointer
 -- to a previously seen CIE, and pin the sorted-disjoint FDE range
--- contract (see Note [Lane .eh_frame profile]).
+-- contract (See Note [Lane .eh_frame profile]).
 auditEhFrameChain :: Arch -> B.ByteString -> Word64 -> Either String EhChainReport
 auditEhFrameChain arch bs textSize = do
   if B.length bs < 16
@@ -372,7 +372,7 @@ data NcgReloc = NcgReloc
   }
   deriving (Eq, Show)
 
--- | One lane relocatable object (see Note [Relocatable objects]).
+-- | One lane relocatable object (See Note [Relocatable objects]).
 data NcgObject = NcgObject
   { oName :: String
   , oArch :: Arch
@@ -439,7 +439,7 @@ checkFuncs what textLen funcs = do
   checkExtents what (fromIntegral textLen) exts
 
 -- | Validate an object and emit its unwind tables
--- (see Note [Relocatable objects]).
+-- (See Note [Relocatable objects]).
 buildObject :: NcgObject -> Either String BuiltObject
 buildObject obj = do
   let textLen = B.length (oText obj)
@@ -478,7 +478,7 @@ buildObject obj = do
 -- See Note [Two-object link].
 
 -- | A linked image: merged text, global symbol addresses, and merged
--- verified unwind tables (see Note [Two-object link]).
+-- verified unwind tables (See Note [Two-object link]).
 data LinkedImage = LinkedImage
   { liArch :: Arch
   , liText :: B.ByteString
@@ -549,7 +549,7 @@ applyReloc syms text base rel = do
         Right v -> Right v
       patchLE32 text (fromIntegral base + rOff rel) val
 
--- | Link same-arch objects into one image (see Note [Two-object link]).
+-- | Link same-arch objects into one image (See Note [Two-object link]).
 linkObjects :: [NcgObject] -> Either String LinkedImage
 linkObjects [] = Left "linkObjects: no input objects"
 linkObjects objs@(firstObj : _) = do
@@ -642,7 +642,7 @@ linkObjects objs@(firstObj : _) = do
 -- See Note [Linked address ranges].
 
 -- | Emit the lane @.debug_aranges@ section for sorted address ranges
--- (see Note [Linked address ranges]).
+-- (See Note [Linked address ranges]).
 emitLinkedAranges :: [(Word64, Word64)] -> Either String B.ByteString
 emitLinkedAranges ranges = do
   checkExtents "emitLinkedAranges" maxBound ranges
@@ -668,7 +668,7 @@ emitLinkedAranges ranges = do
     )
 
 -- | Audit a lane @.debug_aranges@ section back to its ranges
--- (see Note [Linked address ranges]).
+-- (See Note [Linked address ranges]).
 auditLinkedAranges :: B.ByteString -> Either String [(Word64, Word64)]
 auditLinkedAranges bs = do
   if B.length bs < 28
@@ -736,14 +736,14 @@ newtype UnwindIndex = UnwindIndex
   }
   deriving (Eq, Show)
 
--- | Emit the portable unwind index (see Note [Portable unwind index]).
+-- | Emit the portable unwind index (See Note [Portable unwind index]).
 emitUnwindIndex :: [(Word64, Word64)] -> Either String UnwindIndex
 emitUnwindIndex exts = do
   checkExtents "emitUnwindIndex" maxBound exts
   Right (UnwindIndex exts)
 
 -- | Audit the portable unwind index against @textSize@
--- (see Note [Portable unwind index]).
+-- (See Note [Portable unwind index]).
 auditUnwindIndex :: UnwindIndex -> Word64 -> Either String [(Word64, Word64)]
 auditUnwindIndex (UnwindIndex exts) textSize = do
   checkExtents "auditUnwindIndex" textSize exts
@@ -782,7 +782,7 @@ shstrOffsets = go 0 laneSectionNames
     go off (n : rest) = off : go (off + length n + 1) rest
 
 -- | Emit a real relocatable ELF64 object for one lane object
--- (see Note [Lane ET_REL layout]).
+-- (See Note [Lane ET_REL layout]).
 emitRelocElf :: Arch -> NcgObject -> Either String B.ByteString
 emitRelocElf arch obj = do
   if oArch obj /= arch
@@ -970,7 +970,7 @@ relaBytesFor arch obj globals externals =
 
 -- | Decode the section headers of a lane object back to
 -- @(name, fileOffset, fileSize)@ triples in header order
--- (see Note [Lane ET_REL layout]).
+-- (See Note [Lane ET_REL layout]).
 decodeRelocElfSections :: B.ByteString -> Either String [(String, Word64, Word64)]
 decodeRelocElfSections bs = do
   magic <- getBytes bs 0 4
