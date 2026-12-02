@@ -126,6 +126,19 @@ def _pinned_ghc() -> str | None:
     return ghc
 
 
+def _decimal_len(value: int) -> int:
+    setter = getattr(sys, "set_int_max_str_digits", None)
+    getter = getattr(sys, "get_int_max_str_digits", None)
+    if setter is None or getter is None:
+        return len(str(value))
+    prev = getter()
+    setter(0)
+    try:
+        return len(str(value))
+    finally:
+        setter(prev)
+
+
 def _mix(checksum: int, result: int) -> int:
     return (1664525 * checksum + result + 1013904223) % 2**64
 
@@ -176,7 +189,7 @@ class PositiveBudgetAndOracleLaws(unittest.TestCase):
     """Valid behavior that must stay green."""
 
     def test_decimal_digit_count_law(self) -> None:
-        self.assertEqual(len(str(2**EXPECTED_BITS)), EXPECTED_DIGITS)
+        self.assertEqual(_decimal_len(2**EXPECTED_BITS), EXPECTED_DIGITS)
 
     def test_digit_count_bounds_law(self) -> None:
         value = 2**EXPECTED_BITS
@@ -233,7 +246,7 @@ class NegativeRefusalLaws(unittest.TestCase):
     def test_off_by_one_exponent_fails_gate(self) -> None:
         # 1048576 * log10(2) ~= 315652.55, so dividing by 16 (four bits)
         # drops at least one decimal digit: the gate discriminates.
-        self.assertNotEqual(len(str(2 ** (EXPECTED_BITS - 4))),
+        self.assertNotEqual(_decimal_len(2 ** (EXPECTED_BITS - 4)),
                             EXPECTED_DIGITS)
 
     def test_gate_message_stable_and_fail_closed(self) -> None:
