@@ -111,10 +111,11 @@ MHS_DEFS=(-DBOOTSTRAPPING -DBOOTSTRAP_TH -D__MHS__ "${NCG_DEF[@]}")
 # macos-latest has 7GB. That reservation stays swapped and the process
 # GC-stalls with rss under 2GB. Prelude did this after GHC.Tc.Types.Origin.
 # Phase 6b stage-06 did it after GHC.Hs.Syn.Type (cancelled at 360 minutes).
-# Finished stages in that job peaked under 1.8GB rss. 250M cells is 4GB.
-# CI prelude with that heap finished in 14m22s. Linux keeps the 700M default.
+# Finished stages in that job peaked under 1.8GB rss; ghc-pkg with real
+# GHC.Generics needs slightly more than 250M cells. 350M cells is 5.6GB,
+# which still fits in the 7GB macOS runner without swapping.
 if [ "$MHS_OS" = OSDarwin ]; then
-  MHS_HEAP=250M
+  MHS_HEAP=350M
 fi
 echo "mhs heap: MHS_HEAP=${MHS_HEAP:-700M} ($MHS_OS)"
 MHS_RTS=(+RTS -H"${MHS_HEAP:-700M}" -K64M -RTS)
