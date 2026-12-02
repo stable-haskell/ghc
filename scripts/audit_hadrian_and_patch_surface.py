@@ -12,10 +12,13 @@ for two defect classes:
   invasive edits to version-adapter-owned core files, patches that
   strengthen ``hadrian/`` build rules, and unparseable patch files.
 
-Narrative mentions (doc prose, code comments, docstrings, zero-Hadrian
-refusal guards, abolish-transition records, process-supervision markers)
-and UI redaction-token data (a 'hadrian' token inside a *REDACT*
-string-literal collection, e.g. dashboard blur regexes) are reported
+Narrative mentions (doc prose, code comments, docstrings including the
+line that opens a docstring region, zero-Hadrian refusal guards,
+abolish-transition records, process-supervision markers), UI
+redaction-token data (a 'hadrian' token inside a *REDACT* string-literal
+collection, e.g. dashboard blur regexes), and string-literal token data
+(a 'hadrian' mention glued into a longer identifier token such as a Nix
+store derivation regex, never a standalone tool token) are reported
 as non-blocking informational findings. Only code that *uses* Hadrian
 as a build system, and only patches that widen the invasive surface,
 block.
@@ -117,6 +120,56 @@ def _is_redact_collection_open(line: str) -> bool:
     return bool(match) and "REDACT" in match.group(1).upper()
 
 _PY_SINGLE_STRING_RE = re.compile(r"'(?:[^'\\\n]|\\.)*'|\"(?:[^\"\\\n]|\\.)*\"")
+
+_TRIPLE_QUOTE_RE = re.compile(r'"""|\'\'\'')
+
+_TOKEN_CHAR_RE = re.compile(r"[A-Za-z0-9_-]")
+
+
+def _hadrian_only_after_docstring_open(line: str) -> bool:
+    """True when *line* opens a docstring region and 'hadrian' occurs only
+    in the docstring text after the opening delimiter.
+
+    The opening ``\"\"\"``/``'''`` line is docstring content, not code: a
+    zero-Hadrian refusal guard described there (e.g. a ``def`` docstring
+    naming the refused tool) is narrative, never build coupling. A
+    'hadrian' in the code prefix before the delimiter keeps the normal
+    code classification, so executable references cannot launder through
+    this check.
+    """
+    match = _TRIPLE_QUOTE_RE.search(line)
+    if match is None:
+        return False
+    prefix, opened_text = line[: match.start()], line[match.end():]
+    return not HADRIAN_RE.search(prefix) and bool(HADRIAN_RE.search(opened_text))
+
+
+def _hadrian_only_embedded_token_data(line: str) -> bool:
+    """True when every 'hadrian' on the line is string-literal token data
+    glued into a longer identifier (e.g. a Nix store derivation regex
+    such as ``[a-z0-9]{32}-hadrian-source``), never a standalone tool
+    token.
+
+    A longer word is not a tool token (mirroring the zero-Hadrian argv
+    guard's own per-token semantics: a tool token cannot hide inside a
+    longer word, and a longer word never names a tool invocation). Only
+    single-line '...'/"..." spans count as string position, and only
+    ``[A-Za-z0-9_-]`` adjacency counts as glued, so code-position
+    mentions and ``hadrian/build``-style path references never launder
+    through this check.
+    """
+    spans = [(m.start(), m.end()) for m in _PY_SINGLE_STRING_RE.finditer(line)]
+    if not spans:
+        return False
+    for match in HADRIAN_RE.finditer(line):
+        start, end = match.start(), match.end()
+        if not any(open_ <= start and end <= close for open_, close in spans):
+            return False
+        before = line[start - 1] if start > 0 else ""
+        after = line[end] if end < len(line) else ""
+        if not (_TOKEN_CHAR_RE.match(before) or _TOKEN_CHAR_RE.match(after)):
+            return False
+    return True
 
 
 def _strip_py_single_line_strings(line: str) -> str:
@@ -301,10 +354,18 @@ def scan_hadrian_mentions(root: Path) -> list[Finding]:
                 continue
             stripped = line.strip()
             if suffix == ".py":
-                docstring_line = in_docstring
+                was_in_docstring = in_docstring
                 quotes = line.count('"""') + line.count("'''")
                 if quotes % 2 == 1:
                     in_docstring = not in_docstring
+                if was_in_docstring:
+                    docstring_line = True
+                elif quotes % 2 == 1:
+                    # False -> True: this line opens a docstring region;
+                    # its tail is docstring content, not code.
+                    docstring_line = _hadrian_only_after_docstring_open(line)
+                else:
+                    docstring_line = False
             else:
                 docstring_line = False
             if rel.startswith(ABOLISH_PATCH_PREFIX) or (
@@ -356,6 +417,14 @@ def scan_hadrian_mentions(root: Path) -> list[Finding]:
                         Finding(rel, lineno, "REDACT_TERM_ONLY", "info", False,
                                 "redaction-token data (UI blur alternation), "
                                 "not build coupling; executable references "
+                                "still block")
+                    )
+                elif _hadrian_only_embedded_token_data(line):
+                    findings.append(
+                        Finding(rel, lineno, "TOKEN_DATA", "info", False,
+                                "hadrian glued into a longer string token "
+                                "(derivation/regex datum), not a standalone "
+                                "tool reference; executable references "
                                 "still block")
                     )
                 elif (
