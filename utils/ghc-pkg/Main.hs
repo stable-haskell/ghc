@@ -834,7 +834,7 @@ getPkgDatabases verbosity mode use_user use_cache expand_vars my_flags = do
                then virt_global_conf
                else last db_flags
 
-  (db_stack, db_to_operate_on) <- getDatabases top_dir mb_user_conf
+  (db_stack, db_to_operate_on) <- getDatabases mode top_dir mb_user_conf
                                                flag_db_names final_stack top_db
 
   let flag_db_stack = [ db | db_name <- flag_db_names,
@@ -848,8 +848,12 @@ getPkgDatabases verbosity mode use_user use_cache expand_vars my_flags = do
 
   return (db_stack, db_to_operate_on, flag_db_stack)
   where
-    getDatabases top_dir mb_user_conf flag_db_names
-                 final_stack top_db = case mode of
+    getDatabases :: forall m. GhcPkg.DbOpenMode m DbModifySelector
+                 -> FilePath -> Maybe (FilePath, Bool) -> [FilePath]
+                 -> [FilePath] -> FilePath
+                 -> IO (PackageDBStack, GhcPkg.DbOpenMode m (PackageDB m))
+    getDatabases mode' top_dir mb_user_conf flag_db_names
+                 final_stack top_db = case mode' of
       -- When we open in read only mode, we simply read all of the databases/
       GhcPkg.DbOpenReadOnly -> do
         db_stack <- mapM readDatabase final_stack
@@ -857,70 +861,71 @@ getPkgDatabases verbosity mode use_user use_cache expand_vars my_flags = do
 
       -- The only package db we open in read write mode is the one on the top of
       -- the stack.
-      GhcPkg.DbOpenReadWrite TopOne -> do
-        (db_stack, mto_modify) <- stateSequence Nothing
-          [ \case
-              to_modify@(Just _) -> (, to_modify) <$> readDatabase db_path
-              Nothing -> if db_path /= top_db
-                then (, Nothing) <$> readDatabase db_path
-                else do
-                  db <- readParseDatabase verbosity mb_user_conf
-                                          mode use_cache db_path
-                    `catchException` couldntOpenDbForModification db_path
-                  let ro_db = db { packageDbLock = GhcPkg.DbOpenReadOnly }
-                  return (ro_db, Just db)
-          | db_path <- final_stack ]
-
-        to_modify <- case mto_modify of
-          Just db -> return db
-          Nothing -> die "no database selected for modification"
-
-        return (db_stack, GhcPkg.DbOpenReadWrite to_modify)
-
-      -- The package db we open in read write mode is the first one included in
-      -- flag_db_names that contains specified package. Therefore we need to
-      -- open each one in read/write mode first and decide whether it's for
-      -- modification based on its contents.
-      GhcPkg.DbOpenReadWrite (ContainsPkg pkgarg) -> do
-        (db_stack, mto_modify) <- stateSequence Nothing
-          [ \case
-              to_modify@(Just _) -> (, to_modify) <$> readDatabase db_path
-              Nothing -> if db_path `notElem` flag_db_names
-                then (, Nothing) <$> readDatabase db_path
-                else do
-                  let hasPkg :: PackageDB mode -> Bool
-                      hasPkg = not . null . findPackage pkgarg . packages
-
-                      openRo (e::IOError) = do
-                        db <- readDatabase db_path
-                        if hasPkg db
-                          then couldntOpenDbForModification db_path e
-                          else return (db, Nothing)
-
-                  -- If we fail to open the database in read/write mode, we need
-                  -- to check if it's for modification first before throwing an
-                  -- error, so we attempt to open it in read only mode.
-                  Exception.handle openRo $ do
+      GhcPkg.DbOpenReadWrite sel -> case sel of
+        TopOne -> do
+          (db_stack, mto_modify) <- stateSequence Nothing
+            [ \case
+                to_modify@(Just _) -> (, to_modify) <$> readDatabase db_path
+                Nothing -> if db_path /= top_db
+                  then (, Nothing) <$> readDatabase db_path
+                  else do
                     db <- readParseDatabase verbosity mb_user_conf
-                                            mode use_cache db_path
+                                            mode' use_cache db_path
+                      `catchException` couldntOpenDbForModification db_path
                     let ro_db = db { packageDbLock = GhcPkg.DbOpenReadOnly }
-                    if hasPkg db
-                      then return (ro_db, Just db)
-                      else do
-                        -- If the database is not for modification after all,
-                        -- drop the write lock as we are already finished with
-                        -- the database.
-                        case packageDbLock db of
-                          GhcPkg.DbOpenReadWrite lock ->
-                            GhcPkg.unlockPackageDb lock
-                        return (ro_db, Nothing)
-          | db_path <- final_stack ]
+                    return (ro_db, Just db)
+            | db_path <- final_stack ]
 
-        to_modify <- case mto_modify of
-          Just db -> return db
-          Nothing -> cannotFindPackage pkgarg Nothing
+          to_modify <- case mto_modify of
+            Just db -> return db
+            Nothing -> die "no database selected for modification"
 
-        return (db_stack, GhcPkg.DbOpenReadWrite to_modify)
+          return (db_stack, GhcPkg.DbOpenReadWrite to_modify)
+
+        -- The package db we open in read write mode is the first one included in
+        -- flag_db_names that contains specified package. Therefore we need to
+        -- open each one in read/write mode first and decide whether it's for
+        -- modification based on its contents.
+        ContainsPkg pkgarg -> do
+          (db_stack, mto_modify) <- stateSequence Nothing
+            [ \case
+                to_modify@(Just _) -> (, to_modify) <$> readDatabase db_path
+                Nothing -> if db_path `notElem` flag_db_names
+                  then (, Nothing) <$> readDatabase db_path
+                  else do
+                    let hasPkg :: PackageDB mode -> Bool
+                        hasPkg = not . null . findPackage pkgarg . packages
+
+                        openRo (e::IOError) = do
+                          db <- readDatabase db_path
+                          if hasPkg db
+                            then couldntOpenDbForModification db_path e
+                            else return (db, Nothing)
+
+                    -- If we fail to open the database in read/write mode, we need
+                    -- to check if it's for modification first before throwing an
+                    -- error, so we attempt to open it in read only mode.
+                    Exception.handle openRo $ do
+                      db <- readParseDatabase verbosity mb_user_conf
+                                              mode' use_cache db_path
+                      let ro_db = db { packageDbLock = GhcPkg.DbOpenReadOnly }
+                      if hasPkg db
+                        then return (ro_db, Just db)
+                        else do
+                          -- If the database is not for modification after all,
+                          -- drop the write lock as we are already finished with
+                          -- the database.
+                          case packageDbLock db of
+                            GhcPkg.DbOpenReadWrite lock ->
+                              GhcPkg.unlockPackageDb lock
+                          return (ro_db, Nothing)
+            | db_path <- final_stack ]
+
+          to_modify <- case mto_modify of
+            Just db -> return db
+            Nothing -> cannotFindPackage pkgarg Nothing
+
+          return (db_stack, GhcPkg.DbOpenReadWrite to_modify)
       where
         couldntOpenDbForModification :: FilePath -> IOError -> IO a
         couldntOpenDbForModification db_path e = die $ "Couldn't open database "
