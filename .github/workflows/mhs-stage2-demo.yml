@@ -26,7 +26,7 @@ on:
       cabal_mhs_ref:
         description: 'sh/microhs-cabal-install super-charge head'
         type: string
-        default: '41d768d91c50bce18903f7e0d72c4dbcada96399'
+        default: 'ee28acf2c3e0398aca5c589a684c08d096ec1227'
   pull_request:
     paths:
       - 'bootstrap/mhs/**'
@@ -169,7 +169,7 @@ jobs:
             phase2-self "Phase 2c — Self-compile super-charged MicroHs.Main" -- \
             bash -c "set -euo pipefail
               cd '$ROOT/_build/mhs-src'
-              MHSDIR=. ./bin/mhs -z -i -imhs -isrc -ilib -ilib/libmhs MicroHs.Main -ogenerated/mhs-patched.c
+              MHSDIR=. ./bin/mhs -z -a -a'$OUT/mhs-$MHS_VERSION' -i -imhs -isrc -ilib/libmhs MicroHs.Main -ogenerated/mhs-patched.c
               cc -O3 $STACK_FLAGS -DHEAP_CELLS=350000000 -DSTACK_SIZE=32000000 \
                 -Isrc/runtime -Isrc/runtime/unix \
                 src/runtime/main.c src/runtime/eval.c generated/mhs-patched.c \
@@ -360,7 +360,7 @@ jobs:
           mkdir -p _build
           : > _build/timing-phase4-5.tsv
           BASE="${{ inputs.cabal_base_ref || '73d3ffda3e' }}"
-          MHS_HEAD="${{ inputs.cabal_mhs_ref || '41d768d91c50bce18903f7e0d72c4dbcada96399' }}"
+          MHS_HEAD="${{ inputs.cabal_mhs_ref || 'ee28acf2c3e0398aca5c589a684c08d096ec1227' }}"
           # The MicroHs tip is two commits ahead of the cabal base. format-patch
           # plus git am rejects that graft (hooks-exe CallHooksExe.hs) even
           # though the commit's parent is the base. Check the tip out.

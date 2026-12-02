@@ -241,7 +241,7 @@ build_toolchain() {
     # Set MHSDIR=. so stage-0 mhs compiles patched src/ and lib/ from source
     # instead of picking up an installed MicroHs package from ~/.mcabal.
     rm -f "$WORK_DIR/mhs-toolchain.mhscache"
-    MHSDIR=. "$stage0" "${MHS_RTS[@]}" -C"$WORK_DIR/mhs-toolchain.mhscache" -z -i -imhs -isrc -ilib -ilib/libmhs MicroHs.Main -ogenerated/mhs-patched.c
+    MHSDIR=. "$stage0" "${MHS_RTS[@]}" -C"$WORK_DIR/mhs-toolchain.mhscache" -z -a -a"$TOOLCHAIN_DIR/mhs-$MHS_VERSION" -i -imhs -isrc -ilib/libmhs MicroHs.Main -ogenerated/mhs-patched.c
     mkdir -p "$mhs_prefix/bin"
     local stack_ldflags=()
     case "$(uname -s)" in
