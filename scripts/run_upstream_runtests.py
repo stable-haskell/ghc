@@ -128,6 +128,20 @@ def _isolated_tools():
 # executables run directly on the host).
 JAR_BACKEND_VARIANT_KEYS = frozenset({"temurin-jar", "graal-jar"})
 
+# Note [Pixel P0 ng ways: LLVM-backend variant keys]
+# ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+# ``ghc-ng-llvm``/``temurin-llvm`` are native LLVM-backend variants
+# (``backend="llvm"`` in ``scripts/compiler_variants.py``): their test
+# executables run directly on the host (unmanaged, like the NCG
+# variants), but the honest LLVM capability (upstream
+# ``testsuite/config/ghc`` gates its ``optllvm`` way on
+# ``not config.unregisterised and config.have_llvm``) must be reported
+# per target.  The standalone ``build_argv`` below therefore derives
+# ``config.have_llvm`` from this set instead of hardcoding ``False``
+# (which silently disabled ``optllvm`` on exactly the lanes that exist
+# to exercise LLVM); every other target keeps the historical ``False``.
+LLVM_BACKEND_VARIANT_KEYS = frozenset({"ghc-ng-llvm", "temurin-llvm"})
+
 # Matrix target labels with committed test/viewer coverage that predate
 # the canonical 8-variant scheme (kept accepted so stock-oracle and
 # earlier JVM-lane runs keep ingesting verbatim; new runs should use a
@@ -144,6 +158,19 @@ def is_managed_target(target) -> bool:
             or text in JAR_BACKEND_VARIANT_KEYS)
 
 
+def have_llvm_for_target(target) -> bool:
+    """True when the target backend is LLVM (upstream ``optllvm`` gate).
+
+    Canonical LLVM-backend variants (see Note [Pixel P0 ng ways:
+    LLVM-backend variant keys]) report ``config.have_llvm=True`` so the
+    upstream driver enables its ``optllvm`` way; every other target --
+    including an absent/unrecognized one -- keeps the historical
+    ``False`` (fail-closed default: never claim an LLVM toolchain the
+    variant does not own).
+    """
+    return str(target or "") in LLVM_BACKEND_VARIANT_KEYS
+
+
 def normalize_way(way):
     """Canonicalize ``--way`` optimization spellings (no validation).
 
@@ -158,15 +185,18 @@ def normalize_way(way):
 
 # Ways the standalone runner forwards, the pixel matrix ingests, and the
 # viewer labels (see ``way_display_label``/``GHCI_WAYS`` in
-# ``testsuite_pixel_matrix.py``): the batch ways ``normal``/``optasm``/``O2``,
-# the profiling ways, the threaded lanes, and the ghci lanes.  ``O2`` (and
-# its ``O1``/``opt`` spellings) are repo-level optimized ways forwarded
-# verbatim; the rest mirror upstream ``config/ghc`` ``way_flags`` keys.
+# ``testsuite_pixel_matrix.py``): the batch ways
+# ``normal``/``optasm``/``optllvm``/``O2``, the profiling ways, the
+# threaded lanes, and the ghci lanes.  ``O2`` (and its ``O1``/``opt``
+# spellings) are repo-level optimized ways forwarded verbatim; the rest
+# mirror upstream ``config/ghc`` ``way_flags`` keys (``optllvm`` is the
+# upstream LLVM optimized way, auto-enabled exactly when
+# ``config.have_llvm`` is honest per target).
 # Anything else fails closed here: the upstream driver only prints
 # ``WARNING: Unknown WAY ...`` and runs nothing, which would ingest as an
 # all-``NOT_RUN`` row and silently poison the pixel matrix.
 KNOWN_WAYS = frozenset({
-    "normal", "optasm", "O1", "opt", "O2",
+    "normal", "optasm", "optllvm", "O1", "opt", "O2",
     "prof", "profasm", "profthreaded",
     "threaded1", "threaded2", "threaded2_O2",
     "ghci", "ghci-opt",
@@ -1970,7 +2000,8 @@ def build_argv(args, facts, tools):
              "-e", "config.debug_rts=%s" % facts["debug_rts"],
              "-e", "ghc_with_native_codegen=%s" % facts["have_ncg"],
              "-e", "config.have_ncg=%s" % facts["have_ncg"],
-             "-e", "config.have_llvm=False",
+             "-e", "config.have_llvm=%s"
+             % have_llvm_for_target(getattr(args, "target", "")),
              "-e", "config.compiler_profiled=%s"
              % facts["compiler_profiled"],
              "-e", "config.have_RTS_linker=%s" % facts["have_rts_linker"],
@@ -2085,9 +2116,11 @@ def parse_args(argv=None):
                              "spell opt (-O1) via the --way=-O1 equals form "
                              "(a bare -O1 reads as a flag), O2 is -O2, "
                              "optasm is native-NCG-only and refused for "
-                             "managed targets; profiling ways prof/profasm/"
-                             "profthreaded pass through to the upstream "
-                             "driver)")
+                             "managed targets, optllvm is the LLVM "
+                             "optimized way (honest exactly on LLVM "
+                             "backends via config.have_llvm); profiling "
+                             "ways prof/profasm/profthreaded pass through "
+                             "to the upstream driver)")
     parser.add_argument("--only-way", default=None,
                         help="deprecated alias for --way")
     parser.add_argument("--threads", type=int,
