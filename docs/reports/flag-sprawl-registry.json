@@ -17752,8 +17752,8 @@
       "default": "false",
       "production_reads": 66,
       "production_mentions": 0,
-      "test_refs": 494,
-      "override_refs": 307,
+      "test_refs": 496,
+      "override_refs": 309,
       "hot_reads": 66,
       "first_hot_read": "jvm/compiler/src/ghcjvm/compiler/Admission.java:1873",
       "values_seen": [],
@@ -24602,8 +24602,8 @@
       "default": "unset",
       "production_reads": 1,
       "production_mentions": 1,
-      "test_refs": 7,
-      "override_refs": 4,
+      "test_refs": 10,
+      "override_refs": 7,
       "hot_reads": 2,
       "first_hot_read": "jvm/rts/src/ghcjvm/rts/RtsCounters.java:44",
       "values_seen": [],
@@ -24631,6 +24631,24 @@
           "line": 10,
           "role": "override",
           "detail": "-D=true}"
+        },
+        {
+          "file": "tests/bench/test_catch_sync_profile_triad.py",
+          "line": 29,
+          "role": "override",
+          "detail": "-D=true"
+        },
+        {
+          "file": "tests/bench/test_catch_sync_profile_triad.py",
+          "line": 105,
+          "role": "override",
+          "detail": "-D=true}"
+        },
+        {
+          "file": "tests/bench/test_catch_sync_profile_triad.py",
+          "line": 611,
+          "role": "override",
+          "detail": "-D=true"
         },
         {
           "file": "tests/bench/test_stm_flat_txn_triad.py",

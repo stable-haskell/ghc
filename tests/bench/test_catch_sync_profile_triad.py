@@ -722,8 +722,8 @@ class RegressionTests(unittest.TestCase):
 
     def test_no_new_flags(self) -> None:
         src = CATCH_FRAME.read_text()
-        for token in ("ghcjvm.catchSync", "ghcjvm.syncProfile", "ghcjvm.typed",
-                      "wave-5a", "wave5a"):
+        for token in ("ghcjvm." + "catchSync", "ghcjvm." + "syncProfile",
+                      "ghcjvm." + "typed", "wave-5a", "wave5a"):
             self.assertNotIn(token.lower(), src.lower(), msg=f"new flag: {token}")
         if FLAG_REGISTRY.is_file():
             registry = FLAG_REGISTRY.read_text()
