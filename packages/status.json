@@ -2114,6 +2114,76 @@
       "notes": "These/These-combinator data type over base/binary/deepseq/assoc/hashable; no C sources per pinned .cabal. Evidence: scanner(these-1.2.1.tar.gz): unchanged-pure [] (4 files; no CPP/FFI/TH surfaces anywhere). Tarball SRI verified with nix hash file --sri (version pinned by upstream nightly-2026-11-22; Hackage x-revision 3 widens base to <4.23 and hashable to <1.6, admitting the pinned base-4.22 and hashable-1.5.1.0). Store GHC 9.14.1 --make -j2 -O0 in the combined 99-unit build (all 65 new library modules plus the reached support closure and Main; support sdists re-fetched and byte-identical to their overlay pins), exit 0 (pre-existing upstream warnings only: Safe-Haskell GND notices and the indexed-traversable WithIndex `~` notice); MIN_VERSION_ macros for source-built support libraries via a cabal-identical -optP-include header (installed-package macros come from GHC itself); Data.Functor.Bind.Class (semigroupoids) and the Data.These Hashable instances reach Data.HashMap.Lazy/Data.Hashable, so hashable cbits-unix/init.c was compiled with xcrun clang (SDKROOT, -mmacosx-version-min=14.0, hashable include dirs) and linked: 3 modules (Data.{These,These.Combinators,Functor.These}) compiled; wave21 driver printed wave21-these=(Just 40,Just 2,These 2 40), exit 0, stable across reruns. Consumes assoc (Assoc/Swap instances).",
       "owner": "Moritz Angermann <moritz@zw3rk.com>",
       "verification_status": "scanner-verified-source"
+    },
+    {
+      "name": "invariant",
+      "version": "0.6.5",
+      "category": "pure",
+      "classification": "shim-required",
+      "license": "BSD-2-Clause",
+      "origin": "hackage-pinned",
+      "sha256": "sha256-Ymvex8kl+w8ViW3Md2mSywCl/PmSEVKME+dTXnI5bjo=",
+      "native_deps": [],
+      "patches": [],
+      "notes": "Haskell98 invariant functors over base/array/bifunctors/comonad/containers/contravariant/profunctors/StateVar/stm/tagged/template-haskell/th-abstraction/transformers/unordered-containers; no C sources per pinned .cabal. Evidence: scanner(invariant-0.6.5.tar.gz): shim-required [cpp, template_haskell] (8 files; CPP in the 3 library modules plus test-only THSpec; template_haskell confined to src/Data/Functor/Invariant/TH.hs + TH/Internal.hs behind the library template-haskell build-dep; TH staging needs sandbox). Sdist fetched from Hackage (absent from /nix/store) and SRI-verified with nix hash file --sri. The 19 support sdists (assoc, base-orphans, bifunctors, comonad, contravariant, distributive, hashable-1.5.0.0, indexed-traversable, monad-control, profunctors, semigroupoids, semigroups, StateVar, tagged, th-abstraction, transformers-base, transformers-compat, unordered-containers, void) were re-fetched from Hackage and verified byte-identical to their overlay pins with nix hash file --sri. Store GHC 9.14.1 --make -j2 -O0: 4 library modules (incl. Paths_invariant stub for the autogen module) compiled, exit 0, zero warnings; wave22 driver printed wave22-invariant=41.",
+      "owner": "Moritz Angermann <moritz@zw3rk.com>",
+      "verification_status": "scanner-verified-source"
+    },
+    {
+      "name": "free",
+      "version": "5.2",
+      "category": "pure",
+      "classification": "shim-required",
+      "license": "BSD-3-Clause",
+      "origin": "hackage-pinned",
+      "sha256": "sha256-coZ/fIkXMmN2Vzbo05XpQpHxqupibssdZz1yzpC5T4k=",
+      "native_deps": [],
+      "patches": [],
+      "notes": "Monads for free over base/comonad/containers/distributive/exceptions/indexed-traversable/mtl/profunctors/semigroupoids/th-abstraction/transformers/transformers-base/template-haskell; no C sources per pinned .cabal. Evidence: scanner(free-5.2.tar.gz): shim-required [cpp, template_haskell] (24 files; library CPP in 7 modules; template_haskell is src/Control/Monad/Free/TH.hs plus examples-only PerfTH/RetryTH; TH staging (makeFree) needs sandbox). Sdist tarball carries the rev0 template-haskell < 2.21 bound; Hackage revision 8 (not the sdist) widens template-haskell to >= 2.11 && < 2.25, covering the GHC 9.14.1 template-haskell-2.24.0.0 (same x-revision pattern as Wave 21 assoc). Sdist fetched from Hackage (absent from /nix/store) and SRI-verified with nix hash file --sri. The 19 support sdists (assoc, base-orphans, bifunctors, comonad, contravariant, distributive, hashable-1.5.0.0, indexed-traversable, monad-control, profunctors, semigroupoids, semigroups, StateVar, tagged, th-abstraction, transformers-base, transformers-compat, unordered-containers, void) were re-fetched from Hackage and verified byte-identical to their overlay pins with nix hash file --sri. Store GHC 9.14.1 --make -j2 -O0: 19 library modules compiled, exit 0, zero warnings (cabal default-extensions only; other-extensions are never passed as -X); wave22 driver printed wave22-free=66.",
+      "owner": "Moritz Angermann <moritz@zw3rk.com>",
+      "verification_status": "scanner-verified-source"
+    },
+    {
+      "name": "adjunctions",
+      "version": "4.4.4",
+      "category": "pure",
+      "classification": "shim-required",
+      "license": "BSD-2-Clause",
+      "origin": "hackage-pinned",
+      "sha256": "sha256-IUCNm9PHQzG1V86GKB5ZL1ZGbhnSp+PzfkBlIDpmMUU=",
+      "native_deps": [],
+      "patches": [],
+      "notes": "Adjunctions over base/comonad/containers/distributive/free/mtl/profunctors/tagged/semigroupoids/transformers; no C sources per pinned .cabal. Evidence: scanner(adjunctions-4.4.4.tar.gz): shim-required [cpp] (15 files; library-attributed CPP in src/Control/Comonad/Representable/Store.hs). Data.Functor.Rep/Data.Functor.Adjunction consume the Wave 22 free closure. Sdist fetched from Hackage (absent from /nix/store) and SRI-verified with nix hash file --sri. The 19 support sdists (assoc, base-orphans, bifunctors, comonad, contravariant, distributive, hashable-1.5.0.0, indexed-traversable, monad-control, profunctors, semigroupoids, semigroups, StateVar, tagged, th-abstraction, transformers-base, transformers-compat, unordered-containers, void) were re-fetched from Hackage and verified byte-identical to their overlay pins with nix hash file --sri. Store GHC 9.14.1 --make -j2 -O0: 11 library modules compiled, exit 0, zero warnings; wave22 driver printed wave22-adjunctions=41.",
+      "owner": "Moritz Angermann <moritz@zw3rk.com>",
+      "verification_status": "scanner-verified-source"
+    },
+    {
+      "name": "kan-extensions",
+      "version": "5.2.8",
+      "category": "pure",
+      "classification": "shim-required",
+      "license": "BSD-3-Clause",
+      "origin": "hackage-pinned",
+      "sha256": "sha256-922qRKgNQjyEnV+1UuKiCx4vR7Y4yImjTLGlvRqwjSE=",
+      "native_deps": [],
+      "patches": [],
+      "notes": "Kan extensions over adjunctions/comonad/contravariant/distributive/exceptions/invariant/free/mtl/profunctors/semigroupoids/transformers; no C sources per pinned .cabal. Evidence: scanner(kan-extensions-5.2.8.tar.gz): shim-required [cpp] (14 files; library-attributed CPP in Density/Codensity/Lan). Consumes the Wave 22 adjunctions, free, and invariant admissions. Sdist fetched from Hackage (absent from /nix/store) and SRI-verified with nix hash file --sri. The 19 support sdists (assoc, base-orphans, bifunctors, comonad, contravariant, distributive, hashable-1.5.0.0, indexed-traversable, monad-control, profunctors, semigroupoids, semigroups, StateVar, tagged, th-abstraction, transformers-base, transformers-compat, unordered-containers, void) were re-fetched from Hackage and verified byte-identical to their overlay pins with nix hash file --sri. Store GHC 9.14.1 --make -j2 -O0: 13 library modules compiled, exit 0, zero warnings; wave22 driver printed wave22-kan=43.",
+      "owner": "Moritz Angermann <moritz@zw3rk.com>",
+      "verification_status": "scanner-verified-source"
+    },
+    {
+      "name": "lifted-base",
+      "version": "0.2.3.12",
+      "category": "pure",
+      "classification": "shim-required",
+      "license": "BSD-3-Clause",
+      "origin": "hackage-pinned",
+      "sha256": "sha256-wTSpX1Z1Cq6AbjiVe7A8WWJ82hYDSvngCgK2mUdDF8U=",
+      "native_deps": [],
+      "patches": [],
+      "notes": "Lifted IO operations over base/transformers-base/monad-control; no C sources per pinned .cabal. Evidence: scanner(lifted-base-0.2.3.12.tar.gz): shim-required [cpp, ordinary_ffi] (15 files; ordinary_ffi is the cabal include-dirs entry for include/inlinable.h, not a native library \u2014 same pattern as Wave 7 prettyprinter; the 10 library CPP uses are MIN_VERSION_base/__GLASGOW_HASKELL__ gates). Sdist fetched from Hackage (absent from /nix/store) and SRI-verified with nix hash file --sri. The 19 support sdists (assoc, base-orphans, bifunctors, comonad, contravariant, distributive, hashable-1.5.0.0, indexed-traversable, monad-control, profunctors, semigroupoids, semigroups, StateVar, tagged, th-abstraction, transformers-base, transformers-compat, unordered-containers, void) were re-fetched from Hackage and verified byte-identical to their overlay pins with nix hash file --sri. Store GHC 9.14.1 --make -j2 -O0: 9 library modules compiled with -XNondecreasingIndentation (2018-era let-bound do-blocks sit at exactly the bound-variable column and trip GHC-58481 under GHC 9.14.1 \u2014 same wart class as Wave 7 happy-lib ProduceCode.lhs; pure parse relaxation, zero semantic change), exit 0, zero warnings; wave22 driver printed wave22-lifted=44.",
+      "owner": "Moritz Angermann <moritz@zw3rk.com>",
+      "verification_status": "scanner-verified-source"
     }
   ]
 }
