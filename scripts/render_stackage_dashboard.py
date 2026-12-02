@@ -825,7 +825,7 @@ def _pct_text(passed: int, total: int) -> str:
 def _tele_text(cell: dict) -> str:
     if cell["wall_seconds"] is None or cell["peak_rss_mb"] is None:
         return "no telemetry"
-    return f"{cell['wall_seconds']:.1f}s · {cell['peak_rss_mb']:.0f} MB"
+    return f"wall {cell['wall_seconds']:.1f}s · RSS {cell['peak_rss_mb']:.0f} MiB"
 
 
 def _ratio_text(value: float | None) -> str:
@@ -1006,22 +1006,38 @@ def render_matrix(records: list[dict]) -> str:
     for rec in records:
         has_diff, has_failure, has_built = _row_flags(rec)
         cells = []
+        dossier_id = _cell_anchor(rec["name"], "dossier")
         for cell in rec["cells"]:
             anchor = _cell_anchor(rec["name"], cell["variant"])
+            panel_id = f"{anchor}-panel"
             comp = rec["oracle"][cell["variant"]]
             v_pass, v_total = _suite_pass_total(cell)
-            suite_txt = (f"{v_pass}/{v_total}" if v_total
+            suite_txt = (f"suites {v_pass}/{v_total}" if v_total
                          else ("legacy only" if any(
                              _is_legacy_suite(s)
                              for s in cell["suites"]
-                             if isinstance(s, dict)) else "—"))
-            delta = ("oracle" if cell["variant"] == ORACLE_KEY
-                     else _ratio_text(comp["wall_ratio"]))
-            tip = (f"{rec['name']} on {cell['label']}: {cell['description']}")
+                             if isinstance(s, dict)) else "suites —"))
+            delta = ("oracle baseline" if cell["variant"] == ORACLE_KEY
+                     else (f"{comp['wall_ratio']:.2f}x wall"
+                           if comp["wall_ratio"] is not None else "n/a"))
+            wall_s = (f"{cell['wall_seconds']:.1f}s compile wall time"
+                      if cell["wall_seconds"] is not None else "no wall time")
+            rss_s = (f"{cell['peak_rss_mb']:.0f} MiB peak compiler RSS"
+                     if cell["peak_rss_mb"] is not None else "no RSS")
+            ratio_s = ("oracle baseline" if cell["variant"] == ORACLE_KEY
+                       else (f"{comp['wall_ratio']:.2f}x compile wall vs stock"
+                             if comp["wall_ratio"] is not None
+                             else "ratio vs stock n/a"))
+            tip = (f"{rec['name']} {rec['version']} on {cell['label']} · "
+                   f"status: {cell['status']} · {suite_txt} · "
+                   f"{wall_s} · {rss_s} · {ratio_s} · "
+                   "Click to open full dossier & telemetry chart below")
             oracle_cls = " oracle" if cell["variant"] == ORACLE_KEY else ""
             cells.append(
                 f"<td class=\"cell\"><a class=\"cell-link{oracle_cls}\" "
-                f"href=\"#{anchor}\" title=\"{_esc(tip)}\">"
+                f"href=\"#{anchor}\" data-panel=\"{_esc(panel_id)}\" "
+                f"data-dossier=\"{_esc(dossier_id)}\" "
+                f"title=\"{_esc(tip)}\">"
                 f"<span class=\"pill {cell['status_class']}\">"
                 f"{_esc(cell['status'])}</span>"
                 f"<span class=\"cell-suite\">{_esc(suite_txt)}</span>"
@@ -1069,6 +1085,14 @@ def render_matrix(records: list[dict]) -> str:
         '<option value="name">Name</option>'
         "</select></div>"
         "</div>"
+        '<div class="notice" style="margin:6px 0 8px">'
+        '<strong>Cell key:</strong> '
+        'Line 1 = build status (<code>PASS</code>/<code>FAIL</code>/<code>PENDING</code>) · '
+        'Line 2 = test suites passed/total (<code>suites N/M</code>) · '
+        'Line 3 = compile wall time (<code>wall Ns</code>) &amp; peak compiler memory (<code>RSS N MiB</code>) · '
+        'Line 4 = compile wall-time ratio vs <code>stock</code> oracle (<code>Nx wall</code>; lower is faster). '
+        '<strong>Click any cell</strong> to jump to and expand its full dossier, telemetry chart, and build logs below.'
+        '</div>'
         '<div class="card matrix-wrap"><table class="grid matrix" '
         'id="matrixTable">'
         f"<thead><tr><th>Package</th>{header_cells}</tr></thead><tbody>"
@@ -1205,20 +1229,50 @@ def render_telemetry_chart(cell: dict) -> str:
 
 FILTER_TABS_CHART_JS = """
 (function(){
+function openCellAnchor(rawId){
+  if(!rawId){return false;}
+  var id=rawId.charAt(0)==="#"?rawId.slice(1):rawId;
+  if(!id){return false;}
+  var panel=document.getElementById(id+"-panel")||document.getElementById(id);
+  if(!panel){return false;}
+  var det=panel.tagName==="DETAILS"?panel:(panel.closest?panel.closest("details.dossier"):null);
+  if(det){det.open=true;}
+  if(det&&panel.classList&&panel.classList.contains("vpanel")){
+    var pid=panel.id;
+    det.querySelectorAll(".vtab").forEach(function(b){
+      b.classList.toggle("active",b.getAttribute("data-panel")===pid);
+    });
+    det.querySelectorAll(".vpanel").forEach(function(p){
+      p.classList.toggle("active",p.id===pid);
+    });
+  }
+  var target=det||panel;
+  if(target&&target.scrollIntoView){
+    target.scrollIntoView({behavior:"smooth",block:"start"});
+  }
+  if(det){
+    det.style.outline="2px solid var(--accent-active, #f59e0b)";
+    setTimeout(function(){det.style.outline="";},1800);
+  }
+  return true;
+}
 function openHash(){
   var h=location.hash;
   if(!h||h.length<2){return;}
-  var el=document.getElementById(h.slice(1));
-  if(el&&el.tagName==="DETAILS"){el.open=true;}
+  openCellAnchor(h.slice(1));
 }
 window.addEventListener("hashchange",openHash);
 openHash();
 document.querySelectorAll("a.cell-link").forEach(function(a){
-  a.addEventListener("click",function(){
-    var id=a.getAttribute("href");
-    if(!id||id.charAt(0)!=="#"){return;}
-    var el=document.getElementById(id.slice(1));
-    if(el&&el.tagName==="DETAILS"){el.open=true;}
+  a.addEventListener("click",function(ev){
+    var pid=a.getAttribute("data-panel")||a.getAttribute("href");
+    if(openCellAnchor(pid)){
+      ev.preventDefault();
+      var href=a.getAttribute("href");
+      if(href&&href.charAt(0)==="#"&&history&&history.replaceState){
+        history.replaceState(null,"",href);
+      }
+    }
   });
 });
 function applyFilters(){
