@@ -31,7 +31,11 @@ instruction, including every fail-closed refusal arm.
 Measured over four recursive identity-chain workers (``Int#``,
 ``Word#``, ``Int64#``, ``Word64#``) pre-fix -> post-fix:
 ``CodeAttribute.code_length`` 485 -> 449 (int), 485 -> 449 (word),
-403 -> 383 (int64), 485 -> 449 (word64): -128 B. The 50 folded
+403 -> 383 (int64), 485 -> 449 (word64): -128 B. Re-baselined by the
+binder-slot aliasing and guard hardening after this slice: 449 ->
+373 (int), 449 -> 437 (word), 383 -> 371 (int64), 449 -> 437
+(word64), with the opcode census below unchanged and byte-identical
+workload outputs. The 50 folded
 identity sites (14 per 7-op lane times two chains, 8 on the 4-op
 int64 lane) each shed their identity push plus their op. Opcode
 census over the four ``$pureRec`` methods: ``lsub`` 20 -> 12 (the 8
@@ -81,7 +85,8 @@ properties, or environment reads exist in the touched regions.
 Regression: the pre-fix shape (bare load/load/op at identity sites --
 int worker at 485 B, ``lmul``/``land``/``lor``/``lxor``/``lshl``/
 ``lshr``/``lushr`` present in ``$pureRec``) is gone -- this file fails
-on it -- while the non-identity emission (the ``n - 1`` decrements, the
+on it (as it does on the 449/449/449/383 intermediate shape) -- while
+the non-identity emission (the ``n - 1`` decrements, the
 fuel take/refill/restore pairs, the step/base ``ladd`` pairs, the
 ``==#`` dispatch, the ``lconst``/``ldc`` loads, the
 ``EmitterSupport`` reference emitters, the slice-18/20
@@ -118,9 +123,13 @@ JAVA_HOME = Path(
 )
 
 # Measured post-fix pins over the four $pureRec workers in bind order
-# (idI, idW, idI64, idW64; pre-fix -> post-fix): int 485 -> 449, word
-# 485 -> 449, int64 403 -> 383, word64 485 -> 449 (-128 B).
-PURE_LENS = (383, 449, 449, 449)
+# (idI, idW, idI64, idW64; pre-fix -> post-fix -> current): int
+# 485 -> 449 -> 373, word 485 -> 449 -> 437, int64 403 -> 383 -> 371,
+# word64 485 -> 449 -> 437. The later steps are the binder-slot
+# aliasing and guard hardening after this slice; the opcode census
+# below is unchanged and the GHC differential oracles stayed
+# byte-identical.
+PURE_LENS = (371, 373, 437, 437)
 CENSUS = {
     "pureRecMethods": 4,
     "jvmDirectMethods": 0,
@@ -1204,8 +1213,10 @@ class Slice26BytecodeMetrics(Slice26DriverMixin, unittest.TestCase):
         cls._ensure_driver()
 
     def test_purerec_code_lengths(self) -> None:
-        # Int/word/word64 lanes 485 -> 449, int64 lane 403 -> 383.
-        # Fails pre-fix (485/485/403/485).
+        # Int/word/word64 lanes 485 -> 449 -> (373, 437, 437), int64
+        # lane 403 -> 383 -> 371 (later steps: binder-slot aliasing
+        # plus guard hardening). Fails pre-fix (485/485/403/485) and on
+        # the 449/449/449/383 intermediate shape.
         table = _parse_code_lengths(self._emitted_bytes())
         got = sorted(v for k, v in table.items() if "$pureRec" in k)
         self.assertEqual(len(got), 4, f"want 4 $pureRec methods: {sorted(table)}")

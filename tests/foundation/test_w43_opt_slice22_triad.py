@@ -28,7 +28,12 @@ participates. Measured ``b0$pureRec`` ``CodeAttribute.code_length``
 opcode census over the worker (pre-fix -> post-fix): ``lconst_0``
 3 -> 16, ``lconst_1`` 1 -> 14, long ``ldc2_w`` 42 -> 16 (the 16 that
 remain are literal operand loads -- comparison/add constants and the
-4096 pure quantum -- a different, out-of-scope site).
+4096 pure quantum -- a different, out-of-scope site). Re-baselined by
+later W43 lowering work (slice 23 canonicalizes FP and long literal
+loads, slice 26 folds scalar identities, binder-slot aliasing drops
+dead case-lane copies): 614 -> 480, ``lconst_0`` 16 -> 21,
+``lconst_1`` 14 -> 20, long ``ldc2_w`` 16 -> 5, with byte-identical
+workload outputs and the same canonical tail shape.
 
 Scope note: the slice brief names ``MstgToJvmClass.java`` (a
 ``codegen/`` worker emitter). No such file exists in this worktree
@@ -47,8 +52,8 @@ loads (``ldc2_w // long 5l`` etc. stay ``ldc2_w``), the FP
 Positive (+): the canonical-tail shape exists with its pins (both
 files, all six signed branch lanes plus the word/int64/char lanes),
 the opcode census below proves every comparison tail is now
-``lconst`` (``javap -c`` corroboration over the same method: 16
-``lconst_0`` + 14 ``lconst_1``, 16 remaining long ``ldc2_w`` all
+``lconst`` (``javap -c`` corroboration over the same method: 21
+``lconst_0`` + 20 ``lconst_1``, 5 remaining long ``ldc2_w`` all
 literal loads), the live driver below proves the recursive worker
 stays 100% inside ``$pureRec`` (one pushed frame) and computes
 exactly the pre-fix values on general inputs (termination plus all
@@ -69,7 +74,8 @@ the pre-existing ``jvmDirect`` kill switches).
 
 Regression: the pre-fix shape (``m.cb.ldc(0L)`` / ``m.cb.ldc(1L)``
 in either ``cmpBranch`` -- pureRec worker at 666 B, 3/1/42 census)
-is gone -- this file fails on it -- while the non-tail emission
+is gone -- this file fails on it (as it does on the intermediate
+614 B, 16/14/16 shape) -- while the non-tail emission
 (the ``lcmp``/bias prefix, the literal loads, the
 ``EmitterSupport.compare`` reference, the slice-18/20 ``IrBodyEmitter``
 pins, the admission verdicts, and the ``$pureRec``/``goCmp`` linkage
@@ -109,10 +115,10 @@ JAVA_HOME = Path(
 # long ldc2_w 42 -> 16. The +13/+13/-26 delta is exactly the 13
 # comparison tails (6 + 6 + termination) x 2 slots; the 3/1 residual
 # pre-fix lconsts and the 16 remaining ldc2_w are non-tail code.
-PURE_LEN = 614
-PURE_LCONST0 = 16
-PURE_LCONST1 = 14
-PURE_LDC2W_LONG = 16
+PURE_LEN = 480
+PURE_LCONST0 = 21
+PURE_LCONST1 = 20
+PURE_LDC2W_LONG = 5
 
 INPUTS = (0, 1, 2, 5, 10, 40)
 
@@ -814,8 +820,10 @@ class Slice22BytecodeMetrics(Slice22DriverMixin, unittest.TestCase):
         cls._ensure_driver()
 
     def test_purerec_code_length(self) -> None:
-        # 666 B pre-fix -> 614 B post-fix: 13 tails x 2 slots x 2 B.
-        # Fails pre-fix (666).
+        # 666 B pre-fix -> 614 B post-fix -> 480 B current (later
+        # lowering work: 13 tails x 2 slots x 2 B, then slices 23/26
+        # plus binder-slot aliasing). Fails pre-fix (666) and on the
+        # 614 B intermediate shape.
         table = _parse_code_lengths(self._emitted_bytes())
         key = next((k for k in table if "$pureRec" in k), None)
         self.assertIsNotNone(key, f"no $pureRec method in {sorted(table)}")
@@ -824,8 +832,9 @@ class Slice22BytecodeMetrics(Slice22DriverMixin, unittest.TestCase):
                          f"$pureRec {key}={table[key]}B want {PURE_LEN}B")
 
     def test_opcode_census(self) -> None:
-        # 3 -> 16 lconst_0, 1 -> 14 lconst_1, 42 -> 16 long ldc2_w.
-        # Fails pre-fix on all three counts.
+        # 3 -> 16 -> 21 lconst_0, 1 -> 14 -> 20 lconst_1,
+        # 42 -> 16 -> 5 long ldc2_w. Fails pre-fix on all three counts
+        # and on the 16/14/16 intermediate shape.
         tally = type(self).driver_tally
         self.assertEqual(tally["pureRecMethods"], "1")
         self.assertEqual(tally["jvmDirectMethods"], "0")
@@ -839,7 +848,7 @@ class Slice22BytecodeMetrics(Slice22DriverMixin, unittest.TestCase):
     def test_javap_purerec_tails_lconst(self) -> None:
         # Independent corroboration of the in-driver ClassFile-API
         # census: javap -c over the same method shows the same
-        # 16/14/16 split, and every branch tail ends on lconst.
+        # 21/20/5 split, and every branch tail ends on lconst.
         assert type(self).driver_emit is not None
         assert type(self).driver_class is not None
         section = _javap_section(type(self).driver_emit,

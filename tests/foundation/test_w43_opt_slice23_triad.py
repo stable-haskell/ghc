@@ -35,7 +35,11 @@ Measured over six recursive workers (``Int#``, ``Word#``, ``Float#``,
 ``CodeAttribute.code_length`` 462 -> 442 (x4 int lanes), 464 -> 438
 (double), 339 -> 322 (float): -123 B = 190 pool-load bytes removed
 (51 ``ldc2_w`` + 5 ``ldc_w`` + 11 ``ldc``) minus 67 single-byte pushes
-added. Opcode census over the six ``$pureRec`` methods: ``ldc2_w``
+added. Re-baselined by later W43 lowering work (slice 26 plus
+binder-slot aliasing): 442 -> (406, 422, 422, 422) int lanes,
+438 -> 402 (double), 322 -> 294 (float), with the opcode census below
+unchanged and byte-identical workload outputs. Opcode census over the
+six ``$pureRec`` methods: ``ldc2_w``
 93 -> 42, ``ldc_w`` 55 -> 50, ``ldc`` 11 -> 0, ``lconst_0`` 38 -> 63,
 ``lconst_1`` 11 -> 32, ``dconst_0``/``dconst_1`` 0/0 -> 2/3,
 ``fconst_0``/``fconst_1``/``fconst_2`` 0/0/0 -> 2/2/1, ``iconst_0`` 6
@@ -85,7 +89,8 @@ kill switches).
 Regression: the pre-fix shape (bare ``m.cb.ldc(0.0)`` /
 ``m.cb.ldc(0L)`` / ``m.cb.ldc(0)`` literal loads, pre-fix
 462/464/339 B workers with a 93/55/11 ``ldc2_w``/``ldc_w``/``ldc``
-census) is gone -- this file fails on it -- while the non-literal
+census) is gone -- this file fails on it (as it does on the
+442/438/322 intermediate shape) -- while the non-literal
 emission (masks, quantum/tile/fuel constants, ``-1L``/``MIN_VALUE``
 loads, the slice-22 ``cmpBranch`` tails, the admission verdicts, and
 the ``$pureRec`` linkage shape) stays intact.
@@ -119,11 +124,15 @@ JAVA_HOME = Path(
 )
 
 # Measured post-fix pins over the six $pureRec workers
-# (pre-fix -> post-fix): int lanes 462 -> 442 (x4), double 464 -> 438,
-# float 339 -> 322 (-123 B = 190 pool-load bytes out, 67 push bytes in).
-PURE_LENS_INT = (442, 442, 442, 442)
-PURE_LEN_DOUBLE = 438
-PURE_LEN_FLOAT = 322
+# (pre-fix -> post-fix -> current): int lanes 462 -> 442 -> (406, 422,
+# 422, 422), double 464 -> 438 -> 402, float 339 -> 322 -> 294. The
+# later steps are W43 slice 26 (scalar-identity peephole) and the
+# binder-slot aliasing/general guard hardening after it; the opcode
+# census below is unchanged and the GHC differential oracles stayed
+# byte-identical.
+PURE_LENS_INT = (406, 422, 422, 422)
+PURE_LEN_DOUBLE = 402
+PURE_LEN_FLOAT = 294
 CENSUS = {
     "pureRecMethods": 6,
     "dconst0": 2,
@@ -1120,12 +1129,14 @@ class Slice23BytecodeMetrics(Slice23DriverMixin, unittest.TestCase):
         cls._ensure_driver()
 
     def test_purerec_code_lengths(self) -> None:
-        # Int lanes 462 -> 442 (x4), double 464 -> 438, float 339 ->
-        # 322 (-123 B). Fails pre-fix (462/464/339).
+        # Int lanes 462 -> 442 -> (406, 422, 422, 422), double
+        # 464 -> 438 -> 402, float 339 -> 322 -> 294 (later steps:
+        # slice 26 plus binder-slot aliasing). Fails pre-fix
+        # (462/464/339) and on the 442/438/322 intermediate shape.
         table = _parse_code_lengths(self._emitted_bytes())
         got = sorted(v for k, v in table.items() if "$pureRec" in k)
         self.assertEqual(len(got), 6, f"want 6 $pureRec methods: {sorted(table)}")
-        self.assertEqual(got, [322, 438, 442, 442, 442, 442],
+        self.assertEqual(got, [294, 402, 406, 422, 422, 422],
                          f"$pureRec lengths={got}")
         for key, value in table.items():
             if "$pureRec" not in key:

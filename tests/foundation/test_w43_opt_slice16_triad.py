@@ -47,7 +47,14 @@ merged root no longer loads it), longchain(20) 86 -> 46; plusOne 10
 -> 10, foldChain 14 -> 14, foldShared 21 -> 21, foldRoot 14 -> 14,
 foldWrap 10 -> 10, foldNeg 10 -> 10, identPlus 10 -> 10, identChain
 10 -> 10, identZero 10 -> 10, identShared 13 -> 13, identRoot 6 -> 6
-(pins). General use-count/opcode dispatch only: the merge sums
+(pins). Current re-baseline after W43 slices 18 (root returned
+directly, terminal spill dropped) and 20 (zero longs to
+``lconst_0``): mergePlus/mergeLeft/mergeRight/mergeWrap/mergeNeg 6,
+mergeChain/chain3/foldChain 10, chain/plusOne/foldPlus/foldWrap/
+foldNeg/identPlus/identChain/identZero 6, mergeShared/foldShared 17,
+shared10 11, longchain 42, dup 6, diamond 13, identity/identRoot 2,
+foldRoot 6, identShared 9 -- same shapes and literals, denser
+encoding, byte-identical workload outputs. General use-count/opcode dispatch only: the merge sums
 whatever two constants the shape carries and compares no immediate,
 no benchmark, symbol, or workload constant participates in the
 dispatch. Out of scope by construction (pinned boundary): the T1
@@ -65,16 +72,21 @@ the older chain pins are superseded -- slice-8 (chain 18, shared 22),
 slice-10 (chain 14, chain3 18, shared 17, longchain 86), slice-12
 (chain 14), slice-14 (chain 14) -- exactly as slice-10 superseded
 slice-8's chain/shared pins. Every other pin in those files is
-byte-identical under this slice.
+byte-identical under this slice. Conversely, W43 slices 18 and 20
+supersede this file's byte counts (same convention as above): the
+merge shapes, the merge-vs-residency pins, and the differential
+oracles are unchanged, only the terminal-spill and zero-load encoding
+moved.
 
 Positive (+): the merge shape exists with its pins, the bytecode
 metrics below prove the dead per-link ``ldc``/``ladd`` pairs are gone
 from every merged worker shape (``javap -c`` corroboration, merged
 literals 12l/107l/MIN/-12l present, consumed literals 5l/7l/100l/1l
 absent from merged streams, ``ladd`` counts 1/1/1/1/1/1/2 across
-mergePlus/mergeLeft/mergeRight/mergeWrap/mergeNeg/mergeChain plus the
+mergePlus/mergeLeft/mergeRight/mergeWrap/mergeNeg/mergeChain with zero
+terminal stores since slice 18 returns the root directly, plus the
 pairwise 10-``ladd`` longchain and the unmerged 3-``ladd``
-mergeShared pin), the GHC 9.14 differential oracle below proves the
+mergeShared pin with its one inner spill kept), the GHC 9.14 differential oracle below proves the
 merged workers compute exactly the native Haskell results on general
 programs (recursion, tight loops, closure composition, twice/branch
 dispatch across merged shapes, ADT folds, wraparound at
@@ -95,10 +107,11 @@ new flags, system properties, or environment reads.
 Regression: the pre-fix shape (chains replayed per-link
 ``ldc``/``ladd``, ``mergePlus`` at 14 B / ``mergeChain`` at 18 B /
 ``longchain`` at 86 B / ``chain`` at 14 B) is gone -- this file fails
-on it -- while the allocator contract, the root slot, the
-reference-``+#`` resident path, the const+const and identity folds,
-the multi-use/root residency, and the neighboring quotRem pins stay
-intact.
+on it (as it does on the intermediate 10/14/46 B shapes) -- while the
+allocator contract, the reference-``+#`` resident path, the
+const+const and identity folds, the multi-use/root residency, and the
+neighboring quotRem pins stay intact; the root slot is superseded by
+slice 18, which returns the worker root directly.
 """
 
 from __future__ import annotations
@@ -127,38 +140,44 @@ JAVA_HOME = Path(
     )
 )
 
-# Measured code_length bytes of `op(J)J` (pre-fix -> post-fix):
-# mergePlus 14 -> 10, mergeLeft 14 -> 10, mergeRight 14 -> 10,
-# mergeChain 18 -> 14, mergeWrap 14 -> 10, mergeNeg 14 -> 10,
-# mergeShared 21 -> 21 (residency pin), chain 14 -> 10,
-# chain3 18 -> 14, shared10 17 -> 15, longchain(20) 86 -> 46.
-MERGEPLUS_LEN = 10
-MERGELEFT_LEN = 10
-MERGERIGHT_LEN = 10
-MERGECHAIN_LEN = 14
-MERGEWRAP_LEN = 10
-MERGENEG_LEN = 10
-MERGESHARED_LEN = 21
-CHAIN_LEN = 10
-CHAIN3_LEN = 14
-SHARED10_LEN = 15
-LONGCHAIN_LEN = 46
-# Pins this slice must not disturb.
-PLUSONE_LEN = 10
-DUP_LEN = 10
-DIAMOND_LEN = 17
-IDENTITY_LEN = 4
-FOLDPLUS_LEN = 10
-FOLDCHAIN_LEN = 14
-FOLDSHARED_LEN = 21
-FOLDROOT_LEN = 14
-FOLDWRAP_LEN = 10
-FOLDNEG_LEN = 10
-IDENTPLUS_LEN = 10
-IDENTCHAIN_LEN = 10
-IDENTZERO_LEN = 10
-IDENTSHARED_LEN = 13
-IDENTROOT_LEN = 6
+# Measured code_length bytes of `op(J)J` (pre-fix -> slice-16 post-fix
+# -> current): mergePlus 14 -> 10 -> 6, mergeLeft 14 -> 10 -> 6,
+# mergeRight 14 -> 10 -> 6, mergeChain 18 -> 14 -> 10, mergeWrap
+# 14 -> 10 -> 6, mergeNeg 14 -> 10 -> 6, mergeShared 21 -> 21 -> 17
+# (residency pin: still no merge through a resident spill), chain
+# 14 -> 10 -> 6, chain3 18 -> 14 -> 10, shared10 17 -> 15 -> 11,
+# longchain(20) 86 -> 46 -> 42. The later steps are W43 slice 18
+# (worker root returned directly, terminal spill dropped) and slice 20
+# (zero longs canonicalized to lconst_0); the GHC differential oracles
+# below stayed byte-identical through both steps.
+MERGEPLUS_LEN = 6
+MERGELEFT_LEN = 6
+MERGERIGHT_LEN = 6
+MERGECHAIN_LEN = 10
+MERGEWRAP_LEN = 6
+MERGENEG_LEN = 6
+MERGESHARED_LEN = 17
+CHAIN_LEN = 6
+CHAIN3_LEN = 10
+SHARED10_LEN = 11
+LONGCHAIN_LEN = 42
+# Pins this slice must not disturb (re-baselined by slices 18/20; the
+# GHC differential oracles below stayed byte-identical).
+PLUSONE_LEN = 6
+DUP_LEN = 6
+DIAMOND_LEN = 13
+IDENTITY_LEN = 2
+FOLDPLUS_LEN = 6
+FOLDCHAIN_LEN = 10
+FOLDSHARED_LEN = 17
+FOLDROOT_LEN = 6
+FOLDWRAP_LEN = 6
+FOLDNEG_LEN = 6
+IDENTPLUS_LEN = 6
+IDENTCHAIN_LEN = 6
+IDENTZERO_LEN = 6
+IDENTSHARED_LEN = 9
+IDENTROOT_LEN = 2
 
 
 def _read_ir(name: str) -> str:
@@ -958,7 +977,7 @@ class Slice16StaticShape(unittest.TestCase):
             "int mergedFrom = mergeOther(func, forwarded, ops, merged);",
             "if (mergedFrom >= 0) {",
             "emitValue(cb, func, slot, forwarded, argumentWordSlot, mergedFrom);",
-            "cb.ldc(merged[0]);",
+            "ldcLong(cb, merged[0]);",
             "cb.ladd();",
             "cb.lstore(slot[i]);",
         ):
@@ -975,7 +994,7 @@ class Slice16StaticShape(unittest.TestCase):
             "int mergedFrom = mergeOther(func, forwarded, ops, merged);",
             "if (mergedFrom >= 0) {",
             "emitValue(cb, func, slot, forwarded, argumentWordSlot, mergedFrom);",
-            "cb.ldc(merged[0]);",
+            "ldcLong(cb, merged[0]);",
             "cb.ladd();",
             "return;",
             "cb.ladd();",
@@ -1009,7 +1028,7 @@ class Slice16StaticShape(unittest.TestCase):
         # genuine chain merges. Anything else still replays operands in
         # order with the same single ladd (slice-10 chains intact).
         body = _emit_value_body()
-        fold_at = body.index("cb.ldc(lhs.imm() + rhs.imm());")
+        fold_at = body.index("ldcLong(cb, lhs.imm() + rhs.imm());")
         ident_at = body.index("int surviving = identityOther(func, ops);")
         merge_at = body.index("int mergedFrom = mergeOther(")
         self.assertLess(fold_at, ident_at)
@@ -1197,87 +1216,97 @@ class Slice16BytecodeMetrics(Slice16DriverMixin, unittest.TestCase):
         raise AssertionError(f"op missing from javap of S16{tag}")
 
     def test_mergeplus_code_length(self) -> None:
-        # Single-use right-nested chain: pre-fix 14 B, post-fix 10 B
-        # (fails pre-fix).
+        # Single-use right-nested chain: pre-fix 14 B, post-fix 10 B,
+        # current 6 B (slices 18/20: root returned directly). Fails
+        # pre-fix and on the 10 B intermediate shape.
         table = self._table("mergePlus")
         self.assertEqual(table["op(J)J"], MERGEPLUS_LEN,
                          f"mergePlus op={table['op(J)J']}B want {MERGEPLUS_LEN}B")
 
     def test_mergeleft_code_length(self) -> None:
         # The outer const sits on the left: pre-fix 14 B, post-fix 10
-        # B (fails pre-fix; proves the c2 + m arm).
+        # B, current 6 B (slices 18/20). Fails pre-fix; proves the
+        # c2 + m arm.
         table = self._table("mergeLeft")
         self.assertEqual(table["op(J)J"], MERGELEFT_LEN,
                          f"mergeLeft op={table['op(J)J']}B want {MERGELEFT_LEN}B")
 
     def test_mergeright_code_length(self) -> None:
         # The inner const sits on the left: pre-fix 14 B, post-fix 10
-        # B (fails pre-fix; proves the inner-side arm).
+        # B, current 6 B (slices 18/20). Fails pre-fix; proves the
+        # inner-side arm.
         table = self._table("mergeRight")
         self.assertEqual(table["op(J)J"], MERGERIGHT_LEN,
                          f"mergeRight op={table['op(J)J']}B want {MERGERIGHT_LEN}B")
 
     def test_mergechain_code_length(self) -> None:
         # Two stacked chains merge one level per nesting: pre-fix 18
-        # B, post-fix 14 B (fails pre-fix; proves pairwise collapse).
+        # B, post-fix 14 B, current 10 B (slices 18/20). Fails pre-fix;
+        # proves pairwise collapse.
         table = self._table("mergeChain")
         self.assertEqual(table["op(J)J"], MERGECHAIN_LEN,
                          f"mergeChain op={table['op(J)J']}B want {MERGECHAIN_LEN}B")
 
     def test_mergewrap_code_length(self) -> None:
         # Wraparound merge folds MAX + 1 to MIN: pre-fix 14 B,
-        # post-fix 10 B (fails pre-fix).
+        # post-fix 10 B, current 6 B (slices 18/20). Fails pre-fix.
         table = self._table("mergeWrap")
         self.assertEqual(table["op(J)J"], MERGEWRAP_LEN,
                          f"mergeWrap op={table['op(J)J']}B want {MERGEWRAP_LEN}B")
 
     def test_mergeneg_code_length(self) -> None:
         # Negative constants merge identically: pre-fix 14 B,
-        # post-fix 10 B (fails pre-fix).
+        # post-fix 10 B, current 6 B (slices 18/20). Fails pre-fix.
         table = self._table("mergeNeg")
         self.assertEqual(table["op(J)J"], MERGENEG_LEN,
                          f"mergeNeg op={table['op(J)J']}B want {MERGENEG_LEN}B")
 
     def test_mergeshared_multiuse_stays_resident(self) -> None:
         # Pin: the multi-use inner keeps one resident spill and never
-        # merges -- pre-fix 21 B, post-fix 21 B (fails if the merge
-        # ever fires through a resident spill).
+        # merges -- pre-fix 21 B, post-fix 21 B, current 17 B (slice 18
+        # drops the terminal spill; the inner still spills once). Fails
+        # if the merge ever fires through a resident spill.
         table = self._table("mergeShared")
         self.assertEqual(table["op(J)J"], MERGESHARED_LEN,
                          f"mergeShared op={table['op(J)J']}B want {MERGESHARED_LEN}B")
 
     def test_chain_code_length(self) -> None:
         # The slice-10 chain shape merges too: pre-fix 14 B, post-fix
-        # 10 B (fails pre-fix; supersedes the slice-10/12/14 pin).
+        # 10 B, current 6 B (slices 18/20). Fails pre-fix; supersedes
+        # the slice-10/12/14 pin.
         table = self._table("chain")
         self.assertEqual(table["op(J)J"], CHAIN_LEN,
                          f"chain op={table['op(J)J']}B want {CHAIN_LEN}B")
 
     def test_chain3_code_length(self) -> None:
         # Two-level chain merges one pair: pre-fix 18 B, post-fix 14
-        # B (fails pre-fix; supersedes the slice-10 pin).
+        # B, current 10 B (slices 18/20). Fails pre-fix; supersedes the
+        # slice-10 pin.
         table = self._table("chain3")
         self.assertEqual(table["op(J)J"], CHAIN3_LEN,
                          f"chain3 op={table['op(J)J']}B want {CHAIN3_LEN}B")
 
     def test_shared10_code_length(self) -> None:
         # The shared const keeps its one spill while the merged root
-        # no longer loads it: pre-fix 17 B, post-fix 15 B (fails
-        # pre-fix; supersedes the slice-10 pin).
+        # no longer loads it: pre-fix 17 B, post-fix 15 B, current 11 B
+        # (slices 18/20). Fails pre-fix; supersedes the slice-10 pin.
         table = self._table("shared10")
         self.assertEqual(table["op(J)J"], SHARED10_LEN,
                          f"shared10 op={table['op(J)J']}B want {SHARED10_LEN}B")
 
     def test_longchain_code_length(self) -> None:
         # The 20-link chain collapses pairwise: pre-fix 86 B,
-        # post-fix 46 B (fails pre-fix; supersedes the slice-10 pin).
+        # post-fix 46 B, current 42 B (slices 18/20). Fails pre-fix;
+        # supersedes the slice-10 pin.
         table = self._table("longchain")
         self.assertEqual(table["op(J)J"], LONGCHAIN_LEN,
                          f"longchain op={table['op(J)J']}B want {LONGCHAIN_LEN}B")
 
     def test_pins_intact(self) -> None:
         # Pins: no merge shape exists here, so earlier-slice lengths
-        # are byte-identical.
+        # track the slice-18/20 re-baseline exactly (same shapes the
+        # slice-8/10/12/14 pins below assert, re-measured after the root
+        # is returned directly and zero longs become lconst_0).
         want = {
             "plusOne": PLUSONE_LEN, "dup": DUP_LEN,
             "diamond": DIAMOND_LEN, "identity": IDENTITY_LEN,
@@ -1293,35 +1322,36 @@ class Slice16BytecodeMetrics(Slice16DriverMixin, unittest.TestCase):
                 self.assertEqual(self._table(tag)["op(J)J"], length)
 
     def test_javap_mergeplus_single_ladd_merged(self) -> None:
-        # load / ldc 12 / ladd with a single terminal store and no
-        # consumed literal in the stream (pre-fix: two ladds plus 5l
-        # and 7l, so this fails pre-fix on both counts).
+        # load / ldc 12 / ladd with the root returned directly (no
+        # terminal store since slice 18) and no consumed literal in the
+        # stream (pre-fix: two ladds plus 5l and 7l, so this fails
+        # pre-fix on both counts).
         section = self._op_section("mergePlus")
         self.assertIn("long 12l", section)
         self.assertNotIn("long 5l", section)
         self.assertNotIn("long 7l", section)
         self.assertEqual(section.count("ladd"), 1)
-        self.assertEqual(section.count("lstore"), 1)
+        self.assertEqual(section.count("lstore"), 0)
 
     def test_javap_mergeleft_outer_const_side(self) -> None:
-        # The c2 + m arm folds identically: one ladd, one store, the
+        # The c2 + m arm folds identically: one ladd, no store, the
         # 12l survivor (pre-fix: two ladds plus 5l and 7l).
         section = self._op_section("mergeLeft")
         self.assertIn("long 12l", section)
         self.assertNotIn("long 5l", section)
         self.assertNotIn("long 7l", section)
         self.assertEqual(section.count("ladd"), 1)
-        self.assertEqual(section.count("lstore"), 1)
+        self.assertEqual(section.count("lstore"), 0)
 
     def test_javap_mergeright_inner_const_side(self) -> None:
-        # The inner-left-const arm folds identically: one ladd, one
+        # The inner-left-const arm folds identically: one ladd, no
         # store, the 12l survivor (pre-fix: two ladds plus 5l/7l).
         section = self._op_section("mergeRight")
         self.assertIn("long 12l", section)
         self.assertNotIn("long 5l", section)
         self.assertNotIn("long 7l", section)
         self.assertEqual(section.count("ladd"), 1)
-        self.assertEqual(section.count("lstore"), 1)
+        self.assertEqual(section.count("lstore"), 0)
 
     def test_javap_mergechain_pairwise(self) -> None:
         # One merge per nesting level: the 5l link replays and the
@@ -1333,31 +1363,32 @@ class Slice16BytecodeMetrics(Slice16DriverMixin, unittest.TestCase):
         self.assertNotIn("long 7l", section)
         self.assertNotIn("long 100l", section)
         self.assertEqual(section.count("ladd"), 2)
-        self.assertEqual(section.count("lstore"), 1)
+        self.assertEqual(section.count("lstore"), 0)
 
     def test_javap_mergewrap_min_literal(self) -> None:
-        # MAX + 1 wraps to the MIN literal: one ladd, one store, no
+        # MAX + 1 wraps to the MIN literal: one ladd, no store, no
         # MAX literal left (pre-fix: two ladds plus MAX and 1l).
         section = self._op_section("mergeWrap")
         self.assertIn("long -9223372036854775808l", section)
         self.assertNotIn("long 9223372036854775807l", section)
         self.assertEqual(section.count("ladd"), 1)
-        self.assertEqual(section.count("lstore"), 1)
+        self.assertEqual(section.count("lstore"), 0)
 
     def test_javap_mergen_egatives(self) -> None:
-        # Negative constants merge identically: one ladd, one store,
+        # Negative constants merge identically: one ladd, no store,
         # the -12l survivor (pre-fix: two ladds plus -5l and -7l).
         section = self._op_section("mergeNeg")
         self.assertIn("long -12l", section)
         self.assertNotIn("long -5l", section)
         self.assertNotIn("long -7l", section)
         self.assertEqual(section.count("ladd"), 1)
-        self.assertEqual(section.count("lstore"), 1)
+        self.assertEqual(section.count("lstore"), 0)
 
     def test_javap_mergeshared_no_merge_through_spill(self) -> None:
         # Residency pin: the multi-use inner spills once and both the
         # chain link and the root replay through it -- three ladds
-        # (inner definition, chain-link replay, root) with two stores,
+        # (inner definition, chain-link replay, root) with one store
+        # (slice 18 drops the terminal spill; the inner spill stays),
         # and no merged literal anywhere.
         section = self._op_section("mergeShared")
         self.assertIn("long 5l", section)
@@ -1365,17 +1396,17 @@ class Slice16BytecodeMetrics(Slice16DriverMixin, unittest.TestCase):
         self.assertNotIn("long 12l", section)
         self.assertNotIn("long 17l", section)
         self.assertEqual(section.count("ladd"), 3)
-        self.assertEqual(section.count("lstore"), 2)
+        self.assertEqual(section.count("lstore"), 1)
 
     def test_javap_chain_merged(self) -> None:
-        # The slice-10 chain shape merges: one ladd, one store, the
+        # The slice-10 chain shape merges: one ladd, no store, the
         # 3l survivor (pre-fix: two ladds plus 1l and 2l).
         section = self._op_section("chain")
         self.assertIn("long 3l", section)
         self.assertNotIn("long 1l", section)
         self.assertNotIn("long 2l", section)
         self.assertEqual(section.count("ladd"), 1)
-        self.assertEqual(section.count("lstore"), 1)
+        self.assertEqual(section.count("lstore"), 0)
 
     def test_javap_chain3_pairwise(self) -> None:
         # One surviving link plus one merged pair: 1l replays, 2 + 3
@@ -1386,26 +1417,27 @@ class Slice16BytecodeMetrics(Slice16DriverMixin, unittest.TestCase):
         self.assertNotIn("long 2l", section)
         self.assertNotIn("long 3l", section)
         self.assertEqual(section.count("ladd"), 2)
-        self.assertEqual(section.count("lstore"), 1)
+        self.assertEqual(section.count("lstore"), 0)
 
     def test_javap_shared10_spill_kept_root_merged(self) -> None:
         # The multi-use const keeps its one spill (7l stays) while the
-        # merged root loads only the 14l survivor: one ladd, two
-        # stores (pre-fix: two ladds).
+        # merged root loads only the 14l survivor: one ladd, one store
+        # (slice 18 drops the terminal spill; the const spill stays).
         section = self._op_section("shared10")
         self.assertIn("long 14l", section)
         self.assertIn("long 7l", section)
         self.assertEqual(section.count("ladd"), 1)
-        self.assertEqual(section.count("lstore"), 2)
+        self.assertEqual(section.count("lstore"), 1)
 
     def test_javap_longchain_pairwise_collapse(self) -> None:
         # Ten merged pairs, twenty consumed ones gone: only 2l in the
-        # stream, ten ladds, one store (pre-fix: twenty ladds plus 1l).
+        # stream, ten ladds, no store (slice 18 returns the root
+        # directly; pre-fix: twenty ladds plus 1l).
         section = self._op_section("longchain")
         self.assertIn("long 2l", section)
         self.assertNotIn("long 1l", section)
         self.assertEqual(section.count("ladd"), 10)
-        self.assertEqual(section.count("lstore"), 1)
+        self.assertEqual(section.count("lstore"), 0)
 
     def test_exact_small_values_live(self) -> None:
         # The driver checks exact small-input values internally over
@@ -1531,8 +1563,9 @@ class Slice16GatesIntact(Slice16DriverMixin, unittest.TestCase):
 
     def test_merge_refuses_both_constant_inner(self) -> None:
         # A both-constant inner still folds const+const (foldPlus pins
-        # 10 B): the merge never claims it, so const-fold priority is
-        # observable in the metrics, not just the source order.
+        # 6 B after the slice-18/20 re-baseline): the merge never claims
+        # it, so const-fold priority is observable in the metrics, not
+        # just the source order.
         assert self.driver_emit is not None
         table = _parse_code_lengths(
             (self.driver_emit / "S16foldPlus.class").read_bytes()

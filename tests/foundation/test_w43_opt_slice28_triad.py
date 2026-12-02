@@ -33,7 +33,13 @@ only its two frame pops inline. Measured post-fix: ``tryDirectVoid``
 134 B, ``tryDirectRR`` -> 130 B; helpers ``directGuard`` 94 B,
 ``directReturn`` 13 B, ``enterOrDrainVoid`` 70 B,
 ``faultNonFunctionVoid`` 30 B, ``tryDirectVoidWords``/``Refs`` 74 B
-each (all independently inlinable). The shared tails stay over the
+each (all independently inlinable). Re-baselined by the Wave34AJ
+follow-up (``059a37b9c``): the speculative gate splits into
+``drainGateOpen`` (unchanged discipline plus the fast-packaging flag)
+and ``directGateOpen`` (same discipline, no packaging flag) so
+slow-mode lazy-unwrapped entries keep the direct handle, and
+``directGuard`` grows 94 -> 113 B -- still far under the cliff, same
+gate order, same declines, all other helper budgets unchanged. The shared tails stay over the
 cliff by design and are pinned present-but-cold: ``foldDrained`` 413 B
 (now shared by k=2/3/4) and ``combineDrainedGeneral`` 519 B (slice 27
 pin). General lane dispatch only: no benchmark, symbol, or posture
@@ -79,7 +85,8 @@ environment reads exist in the touched regions.
 
 Regression: the pre-fix shapes (monolithic 409 B ``tryDirectVoid``,
 335 B ``applyVoid``, 444 B ``combineDrained2``, seven inline guard
-prefixes) are gone -- this file fails on them -- while the gate order,
+prefixes) are gone -- this file fails on them (as it does on the
+intermediate 94 B ``directGuard`` shape) -- while the gate order,
 the arm order, the fault texts, the lane/rep correspondence, and the
 neighboring budget pins stay intact.
 """
@@ -629,7 +636,7 @@ HOT_BUDGETS = (
 
 # Small helpers: present, non-trivial, independently inlinable.
 HELPER_BUDGETS = (
-    (DIRECT_GUARD_DESC, 94),
+    (DIRECT_GUARD_DESC, 113),
     (DIRECT_RETURN_DESC, 13),
     (ENTER_OR_DRAIN_VOID_DESC, 70),
     (FAULT_NON_FUNCTION_VOID_DESC, 30),

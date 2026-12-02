@@ -24,7 +24,12 @@ home value directly (argument slot / ``ldc``) before the same single
 resident-operand path still routes through the reference ``IntFamily``
 ``+#`` emitter, and multi-use / root / self-operand leaves keep the
 resident spill. Measured ``op(J)J`` code_length: plusOne 16 B -> 10 B,
-two-add chain 28 B -> 18 B, shared-const 23 B -> 22 B. General
+two-add chain 28 B -> 18 B, shared-const 23 B -> 22 B. Re-baselined by
+later W43 slices (10/12/14/16 chain folding and merged constants,
+slice 18 returning the worker root directly so no terminal spill
+remains, slice 20 canonicalizing zero longs to ``lconst_0``): plusOne
+6 B, two-add chain 6 B, shared-const 11 B, all with byte-identical
+workload outputs. General
 use-count dispatch only: no benchmark, symbol, or posture names in the
 touched region. Out of scope by construction (pinned boundary): the
 signed ``quotRemInt#``/narrow pairs keep their single ``ldiv``/``lrem``
@@ -50,9 +55,11 @@ environment reads.
 
 Regression: the pre-fix shape (unconditional def-site spill of every
 leaf, plusOne ``op`` at 16 B with stores before the first ``ladd``) is
-gone -- this file fails on it -- while the allocator contract, the root
-slot, the reference-``+#`` resident path, and the neighboring quotRem
-pins stay intact.
+gone -- this file fails on it (as it does on the intermediate
+slice-16-era 10 B shape) -- while the allocator contract, the
+reference-``+#`` resident path, and the neighboring quotRem pins stay
+intact; the root slot is superseded by slice 18, which returns the
+worker root directly with zero terminal spill.
 """
 
 from __future__ import annotations
@@ -80,11 +87,16 @@ JAVA_HOME = Path(
     )
 )
 
-# Measured code_length bytes of `op(J)J` (pre-fix -> post-fix):
-# plusOne 16 -> 10, two-add chain 28 -> 18, shared-const 23 -> 22.
-PLUSONE_LEN = 10
-CHAIN_LEN = 18
-SHARED_LEN = 22
+# Measured code_length bytes of `op(J)J` (pre-fix -> post-fix ->
+# current): plusOne 16 -> 10 -> 6, two-add chain 28 -> 18 -> 6,
+# shared-const 23 -> 22 -> 11. The later steps are W43 slices
+# 10/12/14/16 (chain folding, merged constants), slice 18 (worker
+# root returned directly, terminal spill dropped), and slice 20
+# (zero longs canonicalized to lconst_0); the GHC differential
+# oracles below stayed byte-identical through every step.
+PLUSONE_LEN = 6
+CHAIN_LEN = 6
+SHARED_LEN = 11
 
 
 def _read_ir(name: str) -> str:
@@ -94,7 +106,7 @@ def _read_ir(name: str) -> str:
 def _emit_inline_body() -> str:
     text = _read_ir("IrBodyEmitter.java")
     start = text.index("public static int emitInline(")
-    end = text.index("private static void loadOperand(")
+    end = text.index("private static void emitValue(")
     return text[start:end]
 
 
@@ -671,8 +683,11 @@ class Slice8BytecodeMetrics(Slice8DriverMixin, unittest.TestCase):
 
     def test_javap_forwarded_shape(self) -> None:
         # javap -c audit: the plusOne body is a pure home-load sequence
-        # (no def-site spill before the first ladd, exactly one store and
-        # two loads). Pre-fix fails: three stores precede any ladd.
+        # (argument slot / ldc straight into the single ladd, root
+        # returned directly: zero spill stores, one load). Pre-fix fails:
+        # three stores precede any ladd; the slice-16-era shape (one
+        # store, two loads) fails too since slice 18 drops the terminal
+        # spill by returning the root directly.
         assert self.driver_emit is not None
         dump = _javap_op(self.driver_emit, "S8plusOne")
         if dump is None:
@@ -686,12 +701,11 @@ class Slice8BytecodeMetrics(Slice8DriverMixin, unittest.TestCase):
                 break
         self.assertIsNotNone(section, "op missing from javap")
         assert section is not None
-        first_ladd = section.index("ladd")
-        first_lstore = section.index("lstore")
-        self.assertLess(first_ladd, first_lstore,
-                        "a spill store still precedes the first ladd")
-        self.assertEqual(section.count("lstore"), 1)
-        self.assertEqual(section.count("lload"), 2)
+        self.assertIn("ladd", section)
+        self.assertNotIn("lstore", section,
+                         "a spill store survives in the forwarded worker")
+        self.assertEqual(section.count("lload"), 1)
+        self.assertEqual(section.count("ladd"), 1)
         for token in ("benchmark", "nofib", "plusOne", "applySucc"):
             self.assertNotIn(token, section, token)
 

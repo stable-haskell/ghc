@@ -21,9 +21,15 @@ under the cliff with headroom for C2 to inline it into ``drainApply``; one
 canonical general body remains out of line. General stack-depth dispatch
 only: no benchmark, symbol, or posture names in the touched regions. Out of
 scope by construction (pinned boundary): the fixed-arity unrolled folds
-(``combineDrained2`` 444 B, ``foldDrained`` 413 B, ``tryDirectVoid`` 409 B,
-``applyVoid`` 335 B) are inherent hot shape dispatch with no cold arm to
-outline -- documented, present, untouched.
+(``foldDrained``, the ``combineDrained1/3/4`` frame pops, ``tryDirectVoid``,
+``applyVoid``) are inherent hot shape dispatch with no cold arm to
+outline -- documented, present. Re-baselined by W43 slice 28
+(``06abaab91``): ``combineDrained2`` keeps only its two frame pops
+inline and rides the shared ``foldDrained`` tail with a void fourth
+lane (444 B -> 152 B), ``combineDrained3`` rides it with a live fourth
+lane and ``combineDrained4`` with ``foldOneMore``; the canonical
+lane/rep tail lives in ``foldDrained`` and the fixed-arm oracle below
+reads it there.
 
 Positive (+): the delegation shape exists with its pins, the oracle below
 proves the general helper folds exactly the same lanes/reps/arityLeft as
@@ -349,11 +355,14 @@ class Slice7CombineOracle(unittest.TestCase):
     """Positive (+): general helper folds exactly the fixed-arm field set."""
 
     def test_lane_append_order_matches_fixed_arms(self) -> None:
-        # Head first, then top-down pops, in both spellings: the fixed
-        # arms unroll per-slot (k0, k1, ...) while the general helper
-        # loops kinds[i]; both append head before any pop.
+        # Head first, then top-down pops, in both spellings: the shared
+        # fold tail appends per-slot (head, k0, k1, k2) while the general
+        # helper loops kinds[i]; both append head before any pop. The
+        # canonical tail moved into foldDrained under W43 slice 28
+        # (combineDrained2/3 ride it with a void/live fourth lane), so
+        # the fixed-arm oracle reads foldDrained.
         general = _general_body()
-        fixed = _method_body(_read("Apply.java"), "Pap combineDrained2(")
+        fixed = _method_body(_read("Apply.java"), "Pap foldDrained(")
         for token in (
             "if (headKind == HEAD_WORD) {",
             "} else if (headKind == HEAD_REF) {",
@@ -390,11 +399,15 @@ class Slice7CombineOracle(unittest.TestCase):
 
     def test_arity_left_contract_matches(self) -> None:
         # combineDrained consumes the head plus k frames: every arm ends
-        # undersaturated by exactly 1 + its depth.
+        # undersaturated by exactly 1 + its depth. Under W43 slice 28
+        # the multi-frame arms delegate to the shared foldDrained tail
+        # with an explicit aritySub (3/4), and foldDrained applies it.
         src = _read("Apply.java")
         for marker, want in (
             ("Pap combineDrained1(", "pap.arityLeft - 2"),
-            ("Pap combineDrained2(", "pap.arityLeft - 3"),
+            ("Pap combineDrained2(", "k1, w1, r1, HEAD_VOID, 0L, null, 3);"),
+            ("Pap combineDrained3(", "k2, w2, r2, 4);"),
+            ("Pap foldDrained(", "pap.arityLeft - aritySub"),
             ("Pap combineDrainedGeneral(", "pap.arityLeft - 1 - k"),
         ):
             with self.subTest(marker=marker):
@@ -410,8 +423,11 @@ class Slice7CombineOracle(unittest.TestCase):
         )
 
     def test_fixed_arms_untouched_boundary(self) -> None:
-        # Pinned out-of-scope boundary: the fixed-arity folds keep their
-        # bodies (inherent hot shape dispatch, no cold arm to outline).
+        # Pinned boundary (re-baselined by W43 slice 28): the fixed-arity
+        # folds keep their hot shape dispatch, and the multi-frame arms
+        # ride the shared foldDrained tail instead of inlining a second
+        # lane/rep copy (same delegation slice 28 pins for
+        # combineDrained2).
         src = _read("Apply.java")
         for marker in (
             "Pap combineDrained2(",
@@ -421,6 +437,17 @@ class Slice7CombineOracle(unittest.TestCase):
         ):
             with self.subTest(marker=marker):
                 self.assertIn(marker, src, marker)
+        for marker in (
+            "Pap combineDrained2(",
+            "Pap combineDrained3(",
+            "Pap combineDrained4(",
+        ):
+            with self.subTest(delegates=marker):
+                body = _method_body(src, marker)
+                self.assertIn("foldDrained(", body, marker)
+                for token in ("grownWords(", "grownRefs(",
+                              "Pap.concatReps("):
+                    self.assertNotIn(token, body, marker + "/" + token)
 
 
 class Slice7RegressionBudget(unittest.TestCase):
