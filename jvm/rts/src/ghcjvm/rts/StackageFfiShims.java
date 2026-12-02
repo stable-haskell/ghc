@@ -218,6 +218,7 @@ public final class StackageFfiShims {
     private final ByteArrayOutputStream out = new ByteArrayOutputStream();
     private long totalIn;
     private boolean finished;
+    private boolean closed;
 
     /** Creates a stream at the given level (0-9). */
     public DeflateStream(int level) {
@@ -227,8 +228,11 @@ public final class StackageFfiShims {
       this.def = new Deflater(level, false);
     }
 
-    /** Feeds one chunk; refused after {@link #finish()}. */
+    /** Feeds one chunk; refused after {@link #finish()} or {@link #close()}. */
     public void addInput(byte[] chunk) {
+      if (closed) {
+        throw new ShimException("DeflateStream: stream is closed");
+      }
       if (chunk == null) {
         throw new ShimException("DeflateStream: null chunk");
       }
@@ -245,6 +249,9 @@ public final class StackageFfiShims {
 
     /** Finishes the stream and returns the compressed bytes. */
     public byte[] finish() {
+      if (closed) {
+        throw new ShimException("DeflateStream: stream is closed");
+      }
       if (finished) {
         throw new ShimException("DeflateStream: double finish");
       }
@@ -273,6 +280,7 @@ public final class StackageFfiShims {
 
     @Override
     public void close() {
+      closed = true;
       def.end();
     }
   }
@@ -282,12 +290,16 @@ public final class StackageFfiShims {
     private final Inflater inf = new Inflater(false);
     private final ByteArrayOutputStream out = new ByteArrayOutputStream();
     private boolean finished;
+    private boolean closed;
 
     /** Creates an empty decompression stream. */
     public InflateStream() {}
 
-    /** Feeds one chunk; refused after {@link #finish(int)}. */
+    /** Feeds one chunk; refused after {@link #finish(int)} or {@link #close()}. */
     public void addInput(byte[] chunk) {
+      if (closed) {
+        throw new ShimException("InflateStream: stream is closed");
+      }
       if (chunk == null) {
         throw new ShimException("InflateStream: null chunk");
       }
@@ -303,6 +315,9 @@ public final class StackageFfiShims {
      * and returns the decompressed bytes.
      */
     public byte[] finish(int maxOut) {
+      if (closed) {
+        throw new ShimException("InflateStream: stream is closed");
+      }
       if (maxOut < 0 || maxOut > MAX_ZLIB_OUTPUT_BYTES) {
         throw new ShimException("InflateStream: maxOut out of range");
       }
@@ -348,6 +363,7 @@ public final class StackageFfiShims {
 
     @Override
     public void close() {
+      closed = true;
       inf.end();
     }
   }
@@ -424,7 +440,7 @@ public final class StackageFfiShims {
 
   /**
    * Encodes a full-range unsigned 64-bit integer (major type 0, {@code
-   * 0..2^64-1}; see Note [Unsigned 64-bit CBOR integers]) from its raw
+   * 0..2^64-1}; See Note [Unsigned 64-bit CBOR integers]) from its raw
    * 64-bit pattern. Width selection uses unsigned comparison, so
    * patterns {@code >= 2^63} (negative as a signed {@code long}, e.g.
    * {@code -1L} for {@code 2^64-1}) encode to the canonical 8-byte
@@ -462,7 +478,7 @@ public final class StackageFfiShims {
 
   /**
    * Recovers the unsigned {@code 0..2^64-1} magnitude of a raw 64-bit
-   * CBOR uint pattern (see Note [Unsigned 64-bit CBOR integers]).
+   * CBOR uint pattern (See Note [Unsigned 64-bit CBOR integers]).
    */
   public static BigInteger toUnsignedBigInteger(long bits) {
     return BigInteger.valueOf(bits).and(MASK_UINT64);
@@ -631,7 +647,7 @@ public final class StackageFfiShims {
 
   /**
    * Encodes a {@code double} in the canonical shortest floating-point
-   * width (see Note [CBOR binary floats]): NaN as {@code 0xF97E00},
+   * width (See Note [CBOR binary floats]): NaN as {@code 0xF97E00},
    * then half, single, or double whichever is the narrowest
    * bit-identical roundtrip.
    */
@@ -753,7 +769,7 @@ public final class StackageFfiShims {
       // Shortest-form enforcement (RFC 8949 §4.2.1 core determinism).
       // Unsigned comparison: an 8-byte argument with the high bit set
       // (uint 2^63..2^64-1) is a large magnitude, never a negative
-      // value (see Note [Unsigned 64-bit CBOR integers]).
+      // value (See Note [Unsigned 64-bit CBOR integers]).
       long min;
       if (width == 1) {
         min = 24;
@@ -1052,7 +1068,7 @@ public final class StackageFfiShims {
 
     /**
      * Unsigned {@code 0..2^64-1} magnitude of a {@link Kind#UINT}
-     * value (see Note [Unsigned 64-bit CBOR integers]); refused for
+     * value (See Note [Unsigned 64-bit CBOR integers]); refused for
      * every other kind.
      */
     public BigInteger uintValue() {
@@ -1458,6 +1474,12 @@ public final class StackageFfiShims {
       if (closed) {
         throw new ShimException("sqlite: statement is closed");
       }
+      // A statement dies with its database: stepping, binding, or reading
+      // columns after MemDb.close() fails closed instead of silently
+      // operating on a retired database.
+      if (db.closed) {
+        throw new ShimException("sqlite: database is closed");
+      }
     }
 
     private void requireParam(int i) {
@@ -1861,7 +1883,7 @@ public final class StackageFfiShims {
     } catch (IOException e) {
       throw new ShimException("readdir: unreadable (" + e.getMessage() + ")");
     }
-    // Code-point order (see Note [Code-point directory order]):
+    // Code-point order (See Note [Code-point directory order]):
     // UTF-16-unit order would mis-sort astral-plane names against BMP
     // names at or above the surrogate range.
     names.sort((a, b) -> Arrays.compare(

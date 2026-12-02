@@ -281,7 +281,7 @@ public final class StackageFfiShimsCheck {
   }
 
   private static void positiveFloats() {
-    // Canonical widths (see Note [CBOR binary floats] in
+    // Canonical widths (See Note [CBOR binary floats] in
     // StackageFfiShims): half when the half roundtrip is bit-identical
     // (this keeps 0.0, -0.0, and both infinities in two bytes), single
     // when the float roundtrip is bit-identical, else double.
@@ -435,7 +435,7 @@ public final class StackageFfiShimsCheck {
           StackageFfiShims.CborValue.decode(enc).num == v, hexOf(enc));
     }
     // Full unsigned 64-bit roundtrips, crossing the 2^63 bit-pattern
-    // boundary (see Note [Unsigned 64-bit CBOR integers]).
+    // boundary (See Note [Unsigned 64-bit CBOR integers]).
     long[] upatterns = {0L, 24L, 256L, 65536L, 4294967295L, 4294967296L,
         Long.MAX_VALUE, Long.MIN_VALUE, -2L, -1L};
     for (long bits : upatterns) {
@@ -863,7 +863,7 @@ public final class StackageFfiShimsCheck {
       check("posix:stat:missing-false", !StackageFfiShims.pathExists(
           tmp.resolve("w6-no-such-file").toString()), "missing");
       List<String> names = StackageFfiShims.listDirectory(dp);
-      // Exact code-point order (see Note [Code-point directory order]
+      // Exact code-point order (See Note [Code-point directory order]
       // in StackageFfiShims): U+E000 before U+10000. Under the old
       // UTF-16-unit sort the astral name came first and this failed.
       List<String> want = List.of("a.txt", "b.txt",
