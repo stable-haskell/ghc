@@ -425,19 +425,26 @@ class Wave14NegativeTest(unittest.TestCase):
                                  f"{name} must stay out without a compiling wave admission")
 
     def test_pinned_scratch_deps_refused_overlay_entry(self):
-        # hashable-1.5.1.0 and atomic-counter-0.1.2.4 were consumed as
-        # snapshot-pinned scratch sources only; like test-framework before
-        # its Wave 13 admission, they enter the overlay only with their
-        # own future wave admission.
-        by_version = {(p["name"], p["version"])
+        # Wave 15 admitted hashable-1.5.1.0 and atomic-counter-0.1.2.4
+        # with full compile + driver evidence, superseding the wave 14
+        # refusal for those versions (like test-framework before its
+        # Wave 13 admission). The graduation is asserted here; the full
+        # + / - / regression triad lives in
+        # test_stackage_wave15_shims_triad.py.
+        by_version = {(p["name"], p["version"]): p
                       for p in load_overlay()["packages"]}
         for key in (("hashable", "1.5.1.0"),
                     ("atomic-counter", "0.1.2.4")):
             with self.subTest(package=f"{key[0]}-{key[1]}"):
-                self.assertNotIn(key, by_version,
-                                 f"{key} must stay out until its own wave admission")
+                self.assertIn(key, by_version,
+                              f"{key} admitted by wave 15")
                 pins = load_nix_pins("nix/stackage-914-snapshot.nix")
                 self.assertIn(key, pins, f"{key} expected SRI-pinned in snapshot")
+                self.assertEqual(by_version[key]["sha256"], pins[key],
+                                 f"hash drift for {key}")
+                self.assertEqual(by_version[key]["verification_status"],
+                                 "scanner-verified-source",
+                                 f"{key} must be scanner-verified")
 
     def test_wave14_wrong_versions_refused_overlay_entry(self):
         # Near-miss versions without snapshot pins must not alias Wave 14.

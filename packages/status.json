@@ -1610,6 +1610,48 @@
       "notes": "zlib/gzip compression over the system C library (extra-libraries z fallback) plus cbits-extra/hs-zlib.c per pinned .cabal. Evidence: scanner(zlib-0.7.1.1.tar.gz): shim-required [cpp, ordinary_ffi] (15 files; Stream.hsc carries CPP + CApiFFI); library-attributed (Codec/) shim-required [cpp, ordinary_ffi]. Tarball SRI verified against nix/stackage-914-snapshot.nix. Store GHC 9.14.1 --make -j2 -O0: hsc2hs on Stream.hsc (SDK sysroot, cabal-style MIN_VERSION_base/MIN_VERSION_bytestring emulation header for the 4.22.0/0.12.2.0 global DB) then 6 library modules compiled, exit 0, zero warnings; cbits-extra/hs-zlib.c compiled with clang; wave14 driver printed wave14-zlib=True (linked against the SDK libz.tbd), exit 0.",
       "owner": "Moritz Angermann <moritz@zw3rk.com>",
       "verification_status": "scanner-verified-source"
+    },
+    {
+      "name": "hashable",
+      "version": "1.5.1.0",
+      "category": "bytes-text",
+      "classification": "unsupported-private-rts",
+      "license": "BSD-3-Clause",
+      "origin": "hackage-pinned",
+      "sha256": "sha256-7Qt8EM6Syf/kVCDa3DjG0520hv82M/8TVnzJ9195sRI=",
+      "native_deps": [],
+      "patches": [],
+      "notes": "Hashing typeclasses over base/bytestring/containers/deepseq/text/os-string/filepath; the cbits-unix/init.c + cbits-win/init.c c-sources apply only under the manual random-initial-seed flag (default False), so the default build ships no C objects per pinned .cabal. Evidence: scanner(hashable-1.5.1.0.tar.gz): whole-tree unsupported-private-rts [cpp, foreign_import_prim, ordinary_ffi] (23 files); library-attributed (src/) unsupported-private-rts [cpp, foreign_import_prim, ordinary_ffi] (10 files; Class.hs/LowLevel.hs/FFI.hs declare UnliftedFFITypes + GHCForeignImportPrim (INV-FFI-003)). Tarball SRI verified with nix hash file --sri against nix/stackage-914-snapshot.nix. Store GHC 9.14.1 --make -j2 -O0 (-I include + -I xxHash-0.8.3 for HsXXHash.h, cabal other-extensions): 10 library modules compiled, exit 0, zero warnings; wave15 driver printed wave15-hashable=7470880270862875068, exit 0.",
+      "owner": "Moritz Angermann <moritz@zw3rk.com>",
+      "verification_status": "scanner-verified-source"
+    },
+    {
+      "name": "atomic-counter",
+      "version": "0.1.2.4",
+      "category": "crypto-ffi",
+      "classification": "unsupported-private-rts",
+      "license": "Apache-2.0",
+      "origin": "hackage-pinned",
+      "sha256": "sha256-sQHo3txm2gUaFgIih9mwXC3LL1T5c/sJKYs0hs1j7C8=",
+      "native_deps": [],
+      "patches": [],
+      "notes": "Mutable atomic counters over base only; the default build uses Counter.cmm (impl(ghc >= 9.4), -DUSE_CMM) while the manual no-cmm flag selects the pure-Haskell fallback. Evidence: scanner(atomic-counter-0.1.2.4.tar.gz): whole-tree unsupported-private-rts [cpp, foreign_import_prim, handwritten_cmm] (9 files; Counter.cmm is a library cmm-source unless no-cmm); library-attributed (src/) unsupported-private-rts [cpp, foreign_import_prim] (4 files; Unlifted.hs declares GHCForeignImportPrim + UnliftedFFITypes (INV-FFI-003)). Tarball SRI verified with nix hash file --sri against nix/stackage-914-snapshot.nix. Store GHC 9.14.1 --make -j2 -O0 (pure-Haskell no-cmm fallback, no -DUSE_CMM): 4 library modules compiled, exit 0, zero warnings; wave15 driver printed wave15-atomic=42, exit 0.",
+      "owner": "Moritz Angermann <moritz@zw3rk.com>",
+      "verification_status": "scanner-verified-source"
+    },
+    {
+      "name": "os-string",
+      "version": "2.0.8",
+      "category": "bytes-text",
+      "classification": "unsupported-private-rts",
+      "license": "BSD-3-Clause",
+      "origin": "hackage-pinned",
+      "sha256": "sha256-AnlCed0wKC57DUWoYN2lDuJqkrFGH12kVF9i2rQXJoY=",
+      "native_deps": [],
+      "patches": [],
+      "notes": "OS strings over base/bytestring/deepseq/exceptions/template-haskell; no C sources per pinned .cabal. Evidence: scanner(os-string-2.0.8.tar.gz): whole-tree unsupported-private-rts [cpp, foreign_import_prim, ordinary_ffi, template_haskell] (30 files; template_haskell in Common.hs/Internal.hs/Internal/Types.hs staging needs sandbox); library-attributed (System/) unsupported-private-rts [cpp, foreign_import_prim, ordinary_ffi, template_haskell] (12 files; Internal.hs + Data/ByteString/Short/Internal.hs declare UnliftedFFITypes (INV-FFI-003)). Tarball SRI verified with nix hash file --sri against nix/stackage-914-snapshot.nix. Store GHC 9.14.1 --make -j2 -O0 (-XCPP -XPatternGuards): 11 library modules compiled, exit 0, zero warnings; wave15 driver printed wave15-osstring=True, exit 0.",
+      "owner": "Moritz Angermann <moritz@zw3rk.com>",
+      "verification_status": "scanner-verified-source"
     }
   ]
 }

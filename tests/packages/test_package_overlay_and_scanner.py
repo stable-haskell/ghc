@@ -48,13 +48,13 @@ REQUIRED_FIELDS = {
 OWNER = "Moritz Angermann <moritz@zw3rk.com>"
 SRI = re.compile(r"^sha256-[A-Za-z0-9+/]{43}=$")
 
-EXPECTED_TOTAL = 114
+EXPECTED_TOTAL = 117
 EXPECTED_CATEGORIES = {
     "pure": 60,
-    "bytes-text": 8,
+    "bytes-text": 10,
     "compression": 4,
     "network-process-time": 17,
-    "crypto-ffi": 5,
+    "crypto-ffi": 6,
     "boot-core": 16,
     "build-tool": 4,
 }
@@ -62,11 +62,11 @@ EXPECTED_CLASSIFICATIONS = {
     "shim-required": 72,
     "unchanged-pure": 13,
     "ffi-allowlisted": 6,
-    "unsupported-private-rts": 10,
+    "unsupported-private-rts": 13,
     "boot-precompiled": 13,
 }
 EXPECTED_VERIFICATION = {
-    "scanner-verified-source": 104,
+    "scanner-verified-source": 107,
     "cabal-metadata-pinned": 10,
 }
 
@@ -195,6 +195,36 @@ class OverlaySchemaTest(unittest.TestCase):
                 key = (name, version)
                 self.assertIn(key, snapshot, f"{name}-{version} missing from snapshot nix")
                 self.assertEqual(entry["sha256"], snapshot[key],
+                                 f"hash drift for {name}-{version}")
+
+    def test_snapshot_wave15_pins_match(self):
+        """Wave 15 overlay entries carry the exact Stackage snapshot SRI pins.
+
+        `hashable-1.5.1.0`, `atomic-counter-0.1.2.4`, and
+        `os-string-2.0.8` are pinned in
+        `nix/stackage-914-snapshot.nix` (read-only oracle); the overlay
+        must repeat those hashes verbatim. Catches version drift and
+        typos. The older bootstrap versions stay under their own
+        `cabal-bootstrap-hackage.nix` oracle (see
+        `test_nix_hashes_match_exactly`).
+        """
+        nix_text = (ROOT / "nix" / "stackage-914-snapshot.nix").read_text()
+        rows = re.findall(
+            r'"([^"]+)" = fetchurl \{\s+url = "([^"]+)";\s+hash = "([^"]+)";', nix_text)
+        snapshot = {}
+        for name, _url, want in rows:
+            m = re.match(r"^(.*?)-([0-9][0-9a-zA-Z.\-]*)$", name)
+            self.assertIsNotNone(m, f"unparseable snapshot nix key {name}")
+            snapshot[(m.group(1), m.group(2))] = want
+        by_version = {(p["name"], p["version"]): p for p in self.packages}
+        for name, version in (("hashable", "1.5.1.0"),
+                              ("atomic-counter", "0.1.2.4"),
+                              ("os-string", "2.0.8")):
+            with self.subTest(package=name):
+                key = (name, version)
+                self.assertIn(key, by_version, f"{name}-{version} missing from overlay")
+                self.assertIn(key, snapshot, f"{name}-{version} missing from snapshot nix")
+                self.assertEqual(by_version[key]["sha256"], snapshot[key],
                                  f"hash drift for {name}-{version}")
 
     def test_snapshot_wave14_pins_match(self):
