@@ -1021,8 +1021,13 @@ public final class Weak {
    * under the instance monitor, with every allocation before the winning CAS,
    * so allocation failure leaves the weak LIVE (retryable next pass) and never
    * orphans claimed work. Returns the frozen {@link WeakTrace.Death} delivery
-   * record on a win, {@code null} on a loss (another claim won first). The
-   * caller pre-sizes its output lists so publishing the record grows nothing.
+   * record on a win, {@code null} on a loss (another claim won first, or the
+   * C backing failed validation after the batch pre-check — e.g. a concurrent
+   * {@code ghcjvm.allowUserFfi} flip — so the weak stays LIVE instead of
+   * throwing mid-commit past already-claimed siblings
+   * (See Note [Weak Drain Invalid-Finalizer Abort] in WeakTrace)). The
+   * caller pre-sizes its output lists so publishing the record grows
+   * nothing.
    */
   static WeakTrace.Death claimPassDeath(Weak w) {
     synchronized (w) {
@@ -1045,8 +1050,15 @@ public final class Weak {
       }
       // D-099: validate before the winning claim so a refusal leaves the
       // weak LIVE (retryable next pass) instead of dropping the Death
-      // record's Haskell action after the claim already won.
-      validateCFinalizers(due == null ? List.of() : due);
+      // record's Haskell action after the claim already won. A refusal here
+      // (only reachable on a concurrent admission-flag flip after the batch
+      // pre-check) is a lost claim, never a mid-commit throw past
+      // already-claimed siblings.
+      try {
+        validateCFinalizers(due == null ? List.of() : due);
+      } catch (IllegalStateException e) {
+        return null;
+      }
       WeakTrace.Death death =
           new WeakTrace.Death(w, triple[0], triple[1], triple[2], due);
       int witness = (int) STATE.compareAndExchange(w, LIVE, DEAD);

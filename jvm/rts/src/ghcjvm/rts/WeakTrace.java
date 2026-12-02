@@ -88,6 +88,21 @@ import java.util.List;
  * backing (the record maps it to an immutable empty list) and the ephemeron
  * {@code key -> value} edge is still propagated while the key is live, so
  * {@code deRefWeak#} observes the same {@code LIVE -> DEAD} transitions.
+ *
+ * <p>Note [Weak Drain Invalid-Finalizer Abort]
+ * <p>A C finalizer admitted at attach time can fail validation at pass time:
+ * the admission predicate re-reads {@code ghcjvm.allowUserFfi} live, so a
+ * flag drift between {@code addCFinalizerToWeak#} and the pass (or any
+ * future admission/validation skew) turns a once-valid entry invalid. The
+ * commit phase therefore pre-validates every death candidate before the
+ * first claim, and a refusal is a fail-closed pass abort (zero deaths,
+ * zero clears, hard-cap bookkeeping runs), never an exception past {@code
+ * notePass}: escaping would skip the pass bookkeeping, leave the owed pass
+ * pending, and stall the coordinator idle retry behind an ever-failing pass
+ * whose hard-cap arm never engages. The per-weak static validator still
+ * throws (D-099 unit contract); only the drive converts the batch refusal
+ * into an abort. The explicit {@code finalizeWeak#} path keeps its
+ * pre-claim throw with the weak left LIVE.
  */
 public final class WeakTrace {
   /**
@@ -638,10 +653,20 @@ public final class WeakTrace {
       ArrayList<Death> records = new ArrayList<>(deaths.size());
       ledger.beforeCommit(deaths.size());
       // D-099: pre-validate every dead weak's C finalizers BEFORE the claiming
-      // loop, so an invalid finalizer in a multi-weak batch throws before ANY
-      // weak is claimed (no lost Haskell Death record).
-      for (Weak w : deaths) {
-        w.validateCFinalizers();
+      // loop, so an invalid finalizer in a multi-weak batch aborts before ANY
+      // weak is claimed (no lost Haskell Death record). A validation refusal
+      // is a fail-closed pass abort (zero deaths, every weak stays LIVE with
+      // its triple intact, hard-cap bookkeeping runs), never an exception
+      // past notePass: the admission predicate is re-read live
+      // (ghcjvm.allowUserFfi), so a flag drift between attach and pass must
+      // not escape the pass gate and stall the idle retry behind an
+      // ever-pending pass. See Note [Weak Drain Invalid-Finalizer Abort].
+      try {
+        for (Weak w : deaths) {
+          w.validateCFinalizers();
+        }
+      } catch (IllegalStateException e) {
+        return abort(weaks, e.getMessage());
       }
       for (Weak w : deaths) {
         Death d = Weak.claimPassDeath(w);
