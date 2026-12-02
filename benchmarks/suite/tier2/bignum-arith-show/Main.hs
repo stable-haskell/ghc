@@ -93,16 +93,21 @@ prepare params = do
   let bits = paramBits params
       rounds = paramRounds params
       sub = paramSubvariant params
-      rendering = show ((2 :: Integer) ^ sentinelBits + fromIntegral sentinelSeed)
-      renderedLen = length rendering
-  if renderedLen /= sentinelDigits
-    then error "bignum-arith-show: sentinel decimal length mismatch"
-    else pure ()
+  str <-
+    if sub == "sentinel-t22671"
+      then do
+        let rendering = show ((2 :: Integer) ^ sentinelBits + fromIntegral sentinelSeed)
+            renderedLen = length rendering
+        if renderedLen /= sentinelDigits
+          then error "bignum-arith-show: sentinel decimal length mismatch"
+          else pure rendering
+      else pure []
   pure $ \seed ->
-    pure $! case sub of
-      "show" -> showKernel bits seed
-      "sentinel-t22671" -> sentinelFold rendering seed
-      _ -> fromInteger (arithKernel bits rounds seed `mod` 2147483647)
+    let rendering = str
+     in pure $! case sub of
+          "show" -> showKernel bits seed
+          "sentinel-t22671" -> sentinelFold rendering seed
+          _ -> fromInteger (arithKernel bits rounds seed `mod` 2147483647)
 
 main :: IO ()
 main = runBenchmark "bignum-arith-show" prepare
