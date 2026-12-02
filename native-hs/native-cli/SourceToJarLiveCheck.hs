@@ -294,7 +294,7 @@ check home supervisor sha fixtures owned maybeClasspath = do
               assert (name ++ ": reuse leg carries no boot compile argv")
                 (jsBootArgv receipt == Nothing && jsBootStageArgv receipt == Nothing)
             _ -> ioError (userError (name ++ ": native claim must carry a boot-library receipt"))
-          successOn name out (Right receipt)
+          successOn name out (Right receipt :: Either JarFailure JarSuccess)
       success name result = successOn name output result
       -- Producer-record negative cases (fixtures minted under owned,
       -- never in the install): the missing/stale/noncovering-record
@@ -326,7 +326,7 @@ check home supervisor sha fixtures owned maybeClasspath = do
             -- ModuleStmEntrySeqHandlerCheck for the same discipline).
             badSha [] = []
             badSha (c : rest) = (if c == 'a' then 'b' else 'a') : rest
-            expectRefusal label input = case parseEnvelopeProducerSeeds "negative-fixture" input of
+            expectRefusal label seedsInput = case parseEnvelopeProducerSeeds "negative-fixture" seedsInput of
               Left refusal | refusalCode refusal == MalformedResource && refusalExitCode refusal == 2 ->
                 putStrLn ("PASS " ++ label)
               _ -> ioError (userError ("producer record refusal missing: " ++ label))
@@ -497,7 +497,7 @@ check home supervisor sha fixtures owned maybeClasspath = do
         let ann line = modifyIORef' seen (line :) >> putStrLn line
         outcome <- runCounted name (action ann) request
         linesSeen <- reverse <$> readIORef seen
-        phases linesSeen
+        _ <- phases linesSeen
         successNativeOn name out (fmap fst outcome)
         copyFile out (owned </> (name ++ ".jar"))
   plant autoOut
@@ -605,6 +605,7 @@ checkReceipt java layout boot output receipt = do
       assert "envelope producer staged argv wraps the observed logical producer argv"
         (maybe False (wrappedAs envArgv) (jsEnvelopeStageArgv receipt))
       case jsBootReuse receipt of
+        Nothing -> ioError (userError "native route must carry a boot-library receipt: no legacy fallback")
         Just (BootCompiled _ _ _) -> do
           assert "boot-only compile evidence pins boot docs without entry gate or fresh module" (jsBootArgv receipt == Just expectedBoot)
           assert "boot compile staged argv wraps the observed logical boot argv"
