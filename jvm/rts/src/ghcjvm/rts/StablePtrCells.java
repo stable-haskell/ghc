@@ -159,6 +159,16 @@ public final class StablePtrCells {
     return Addr.pure(bits);
   }
 
+  /**
+   * Fail-closed raw-word encoding (see Note [Stable FFI audit] in {@code
+   * RtsStableFfiAuditCheck}): only native addresses and registered
+   * StablePtr carriers have a word meaning. Null and every other value
+   * refuse loudly — the lifted profile refuses the same inputs through
+   * {@code refuseNullValue} + {@code requireCarrier}, so silently
+   * persisting {@code 0L} here would be a profile-divergent fail-open.
+   * Decoding foreign (C-written) words is unchanged: unknown words still
+   * decode as pure addresses, which is that lane's native-pointer purpose.
+   */
   private static long encodeRawStablePtr(Object value) {
     if (value instanceof Addr a) {
       return a.wordBits();
@@ -166,7 +176,9 @@ public final class StablePtrCells {
     if (value instanceof StableTable.StablePtr sp) {
       return sp.id;
     }
-    return 0L;
+    throw new IllegalStateException(
+        "REFUSED: raw-word StablePtr store with non-word value "
+            + (value == null ? "null" : value.getClass().getName()));
   }
 
   /**
