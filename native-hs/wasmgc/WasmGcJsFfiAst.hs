@@ -28,7 +28,7 @@ module WasmGcJsFfiAst
   , isIOType
   ) where
 
-import Data.Char (isAlphaNum, isDigit, isSpace)
+import Data.Char (digitToInt, isAlphaNum, isDigit, isSpace)
 import Data.List (nub, sort)
 
 -- | Import safety: @unsafe@ runs synchronously on the calling thread;
@@ -143,7 +143,10 @@ parsePlaceholderIndex ds
   | n > toInteger (maxBound :: Int) = Left PlaceholderIndexHuge
   | otherwise = Right (fromInteger n)
   where
-    n = read ds :: Integer
+    -- Total decimal fold ('read' is partial): the guard above
+    -- ensures a non-empty all-digit run, so the fold agrees with
+    -- 'read' exactly. See Note [Placeholder index bounds].
+    n = foldl' (\acc d -> acc * 10 + toInteger (digitToInt d)) 0 ds
 
 -- | Collect every @$k@ positional placeholder index in a snippet,
 -- failing closed on a bare @$@ (not followed by digits or an

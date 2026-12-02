@@ -114,13 +114,13 @@
 -- Output is deterministic: type indices follow declaration order,
 -- functions follow top-level order (then synthetics), signatures are
 -- deduplicated in first-use order, and every table uses ordered maps.
-module MstgToWasmGc (compileModule, compileModuleWithJsExports) where
+module MstgToWasmGc (compileModule, compileModuleWithJsExports, parseDecimal) where
 
 import Prelude hiding (tail)
 import Control.Monad (foldM, (<=<))
 import qualified Data.Map.Strict as Map
 import qualified Data.Set as Set
-import Data.Char (isDigit)
+import Data.Char (digitToInt, isDigit)
 import Data.List (nub)
 import Data.Word (Word32, Word64)
 import GHC.Float (castWord32ToFloat, castWord64ToDouble)
@@ -403,8 +403,15 @@ parseDecimal text = parseDigits text
 
 parseDigits :: String -> Maybe Integer
 parseDigits (c : cs)
-  | c >= '1' && c <= '9' && all isDigit cs = Just (read (c : cs))
+  | c >= '1' && c <= '9' && all isDigit cs = Just (digitsValue (c : cs))
+  | otherwise = Nothing
 parseDigits _ = Nothing
+
+-- | Total decimal fold for a guarded non-empty all-digit run.
+-- 'read' is partial, so the run is accumulated by hand; on the
+-- guarded domain the value agrees with 'read' exactly.
+digitsValue :: String -> Integer
+digitsValue = foldl' (\acc d -> acc * 10 + toInteger (digitToInt d)) 0
 
 intRepSpellings :: [String]
 intRepSpellings =
