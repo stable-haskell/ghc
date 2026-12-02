@@ -379,15 +379,8 @@ dumpPassResult :: Logger
                -> CoreProgram -> [CoreRule]
                -> IO ()
 dumpPassResult logger dump_core_sizes name_ppr_ctx mb_flag hdr extra_info binds rules
-#if defined(__MHS__)
-  -- mhs forM_ is list-only; Maybe case instead (same semantics).
-  = do { case mb_flag of
-           Just flag -> logDumpFile logger (mkDumpStyle name_ppr_ctx) flag hdr FormatCore dump_doc
-           Nothing -> return ()
-#else
   = do { forM_ mb_flag $ \flag -> do
            logDumpFile logger (mkDumpStyle name_ppr_ctx) flag hdr FormatCore dump_doc
-#endif
 
          -- Report result size
          -- This has the side effect of forcing the intermediate to be evaluated

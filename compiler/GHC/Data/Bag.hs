@@ -30,12 +30,7 @@ module GHC.Data.Bag (
 
 import GHC.Prelude
 
-#if defined(__MHS__)
-import Data.Foldable ( toList )
-import Data.Traversable ( mapAccumL )
-#else
 import GHC.Exts ( IsList(..) )
-#endif
 import GHC.Utils.Outputable
 import GHC.Utils.Misc
 import GHC.Utils.Monad

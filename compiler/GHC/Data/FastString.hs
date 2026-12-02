@@ -258,16 +258,9 @@ instance Show FastString where
 
 instance Data FastString where
   -- don't traverse?
-#if defined(__MHS__)
-  -- MicroHs Data.Data has no abstractConstr.
-  toConstr _   = fsConstr
-  gunfold _ _  = error "gunfold"
-  dataTypeOf _ = fsDataType
-#else
   toConstr _   = abstractConstr "FastString"
   gunfold _ _  = error "gunfold"
   dataTypeOf _ = mkNoRepType "FastString"
-#endif
 
 #if defined(__MHS__)
 fsConstr :: Constr

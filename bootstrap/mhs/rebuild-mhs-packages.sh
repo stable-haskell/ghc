@@ -1,0 +1,100 @@
+#!/usr/bin/env bash
+# Rebuild the MicroHs stage1 libraries in an isolated mcabal registry.
+# Usage: MHS_BIN=... MCABAL_BIN=... MHS_SRC=... PKG_OUT_DIR=... $0
+set -euo pipefail
+
+: "${MHS_BIN:?set MHS_BIN to the patched MicroHs compiler}"
+: "${MCABAL_BIN:?set MCABAL_BIN to the MicroHs package builder}"
+: "${MHS_SRC:?set MHS_SRC to the MicroHs source checkout}"
+: "${PKG_OUT_DIR:?set PKG_OUT_DIR to the local packages directory}"
+
+overlay="$(cd "$(dirname "$0")/pkg-overlay" && pwd)"
+absolute() {
+  (cd "$(dirname "$1")" && printf '%s/%s\n' "$(pwd -P)" "$(basename "$1")")
+}
+mhs_bin="$(absolute "$MHS_BIN")"
+mcabal_bin="$(absolute "$MCABAL_BIN")"
+mhs_src="$(cd "$MHS_SRC" && pwd -P)"
+version="$("$mhs_bin" --numeric-version)"
+if [ "$version" != 0.17.3.0 ]; then
+  echo "Package overlay requires MicroHs 0.17.3.0 (found $version)" >&2
+  exit 1
+fi
+if [ "$(basename "$PKG_OUT_DIR")" != packages ] || [ -L "$PKG_OUT_DIR" ]; then
+  echo "PKG_OUT_DIR must be a local directory named packages" >&2
+  exit 1
+fi
+
+mkdir -p "$PKG_OUT_DIR"
+registry="$(cd "$PKG_OUT_DIR/.." && pwd -P)"
+case "$registry/" in
+  "$(cd "$HOME" && pwd -P)"/.mcabal/*)
+    echo "The package overlay requires a registry outside ~/.mcabal" >&2
+    exit 1
+    ;;
+esac
+
+scratch="$(mktemp -d "$registry/.stage1-packages.XXXXXXXX")"
+trap 'rm -rf "$scratch"' EXIT
+
+cp -R "$mhs_src/lib" "$scratch/lib"
+mkdir -p "$scratch/lib/Control/Monad" "$scratch/lib/Data/List" "$scratch/bin"
+cp "$scratch/lib/Control/Monad.hs" "$scratch/lib/Control/Monad/Internal.hs"
+cp "$scratch/lib/Data/List.hs" "$scratch/lib/Data/List/Internal.hs"
+(
+  cd "$scratch/lib"
+  for patch in "$overlay"/base/*.patch; do
+    patch -s -p1 --batch --forward < "$patch"
+  done
+)
+cp -R "$overlay/base/Control" "$overlay/base/Data" "$overlay/base/Prelude.hs" "$scratch/lib/"
+
+cp -R "$overlay/deepseq" "$overlay/ghc-compat" "$scratch/"
+mkdir -p "$scratch/deepseq/Control"
+mv "$scratch/lib/Control/DeepSeq.hs" "$scratch/deepseq/Control/DeepSeq.hs"
+sed 's/import {-# SOURCE #-} Data.Typeable/import Data.Typeable/' \
+  "$scratch/deepseq/Control/DeepSeq.hs" > "$scratch/deepseq/Control/DeepSeq.hs.tmp"
+mv "$scratch/deepseq/Control/DeepSeq.hs.tmp" "$scratch/deepseq/Control/DeepSeq.hs"
+cp "$mhs_src/LICENSE" "$scratch/deepseq/LICENSE"
+
+# mcabal invokes mhs by name. Put the caller's compiler ahead of the tools
+# that supplied mcabal and cpphs, and make its dependency registry explicit.
+export MHS_OVERLAY_COMPILER="$mhs_bin"
+export MHS_OVERLAY_HEAP="${MHS_OVERLAY_HEAP:-120M}"
+export CABALDIR="$scratch/registry"
+export PATH="$scratch/bin:$(dirname "$mhs_bin"):$(dirname "$mcabal_bin"):$PATH"
+cat > "$scratch/bin/mhs" <<'WRAPPER'
+#!/usr/bin/env sh
+exec "$MHS_OVERLAY_COMPILER" +RTS -H"$MHS_OVERLAY_HEAP" -K64M -RTS "$@"
+WRAPPER
+chmod +x "$scratch/bin/mhs"
+unset MHSDIR
+
+# Base must use its boot modules from source. The other two builds resolve
+# their imports through the freshly installed base and deepseq index.
+(cd "$scratch/lib" && MHSDIR="$mhs_src" "$mcabal_bin" install)
+(cd "$scratch/deepseq" && "$mcabal_bin" install)
+(cd "$scratch/ghc-compat" && "$mcabal_bin" install)
+built="$CABALDIR/mhs-$version"
+
+# Validate the complete set before publishing any artifact. Rename each
+# file into place so a pre-existing package symlink is replaced locally.
+for package in "base-$version" deepseq-1.5.1.0 ghc-compat-0.5.11.0; do
+  test -s "$built/packages/$package.pkg"
+done
+while IFS= read -r -d '' file; do
+  relative="${file#"$built"/}"
+  parent="$(dirname "$relative")"
+  while [ "$parent" != . ]; do
+    if [ -L "$registry/$parent" ]; then
+      echo "Package registry contains a symlinked directory: $registry/$parent" >&2
+      exit 1
+    fi
+    parent="$(dirname "$parent")"
+  done
+done < <(find "$built" -type f -print0)
+while IFS= read -r -d '' file; do
+  relative="${file#"$built"/}"
+  mkdir -p "$(dirname "$registry/$relative")"
+  mv -f "$file" "$registry/$relative"
+done < <(find "$built" -type f -print0)

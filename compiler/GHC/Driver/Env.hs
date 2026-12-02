@@ -192,14 +192,6 @@ hscPluginEnv hsc_env
       rawSettings a == rawSettings b &&
       topDir a == topDir b
 
-#if defined(__MHS__)
--- MicroHs's System.Directory has no makeAbsolute; resolve relative paths
--- against getCurrentDirectory.
-makeAbsolute :: FilePath -> IO FilePath
-makeAbsolute p
-  | isRelative p = (</> p) <$> getCurrentDirectory
-  | otherwise    = return p
-#endif
 
 newPluginEnv :: HscEnv -> IO HscEnv
 newPluginEnv hsc_env = do

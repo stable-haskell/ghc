@@ -236,13 +236,6 @@ import System.Directory
 import System.Process
 #if defined(__MHS__)
 import GHC.SysTools.Process (getProcessExitCode)
-
--- MicroHs's System.Directory has no canonicalizePath; absolutize relative
--- paths against getCurrentDirectory for Stage 1.
-canonicalizePath :: FilePath -> IO FilePath
-canonicalizePath p = case p of
-  ('/':_) -> return p
-  _       -> (\cwd -> cwd ++ "/" ++ p) <$> getCurrentDirectory
 #endif
 import qualified GHC.InfoProv as InfoProv
 

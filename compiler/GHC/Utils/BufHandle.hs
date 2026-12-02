@@ -137,15 +137,6 @@ bPutPtrString b@(BufHandle buf r hdl) l@(PtrString a len) = l `seq` do
                 copyBytes (buf `plusPtr` i) a len
                 writeFastMutInt r (i+len)
 
-#if defined(__MHS__)
--- Foreign.Marshal.Utils.fillBytes is not in the MicroHs base.
-fillBytes :: Ptr Word8 -> Word8 -> Int -> IO ()
-fillBytes p byte n = go 0
-  where
-    go i
-      | i >= n    = return ()
-      | otherwise = pokeElemOff p i byte >> go (i + 1)
-#endif
 
 -- | Replicate an 8-bit character
 bPutReplicate :: BufHandle -> Int -> Char -> IO ()

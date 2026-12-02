@@ -209,11 +209,7 @@ mapSndM = traverse . traverse
 
 -- | Monadic version of concatMap
 concatMapM :: (Monad m, Traversable f) => (a -> m [b]) -> f a -> m [b]
-#if defined(__MHS__)
-concatMapM f xs = liftM fold (traverse f xs)
-#else
 concatMapM f xs = liftM concat (mapM f xs)
-#endif
 {-# INLINE concatMapM #-}
 -- It's better to inline to inline this than to specialise
 --     concatMapM :: (Monad m) => (a -> m [b]) -> [a] -> m [b]
@@ -242,11 +238,7 @@ andM m1 m2 = m1 >>= \x -> if x then m2 else return False
 
 -- | Monadic version of foldl that discards its result
 foldlM_ :: (Monad m, Foldable t) => (a -> b -> m a) -> a -> t b -> m ()
-#if defined(__MHS__)
-foldlM_ f z xs = void (foldlM f z xs)
-#else
 foldlM_ = foldM_
-#endif
 
 -- | Monadic version of 'foldMap'
 foldMapM :: (Applicative m, Foldable t, Monoid b) => (a -> m b) -> t a -> m b

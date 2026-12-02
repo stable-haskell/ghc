@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Build GHC stage1 artefacts with MicroHs (mhs 0.16.12.0).
+# Build GHC stage1 artefacts with MicroHs (mhs 0.17.3.0).
 #
 #   bootstrap/mhs/build-stage1-mhs.sh [toolchain|tools|ghc-boot|compiler|ghc|test|all]
 #
@@ -27,6 +27,8 @@
 #                    else $HOME/.mcabal/bin/mhs.
 #   MHS_STAGE1_OUT   Output directory (default: $ROOT/_build/mhs-stage1).
 #   MHS_FORCE_REBUILD=1  Rebuild stages whose checkpoints already exist.
+#   MCABAL_BIN      Optional package builder override for the toolchain.
+#   MHS_PACKAGE_SEED  Optional source registry for other Stage 1 dependencies.
 #   MHS_FROM_STAGE   Resume staged compilation from this stage (e.g. 02-utils-data).
 set -euo pipefail
 
@@ -53,8 +55,8 @@ SHARE_DIR="$OUT/share"
 mkdir -p "$TOOLCHAIN_DIR/bin" "$CACHE_DIR" "$AUTOGEN" "$WORK_DIR" "$BIN_DIR" "$LOG_DIR" "$SHARE_DIR"
 
 MHS_VERSION="0.17.3.0"
-MHS_REPO_URL="${MHS_REPO_URL:-https://github.com/stable-haskell/MicroHs.git}"
-MHS_COMMIT="${MHS_COMMIT:-29504a984d2779e8813e019cd29dc03b20f86ed2}"
+MHS_REPO_URL="${MHS_REPO_URL:-https://github.com/augustss/MicroHs.git}"
+MHS_COMMIT="${MHS_COMMIT:-b8f17c8b}"
 
 # --- compiler selection -------------------------------------------------------
 # Respect an explicit caller override; otherwise prefer the toolchain we built,
@@ -177,23 +179,17 @@ write_if_changed() {
 }
 
 # --- toolchain ----------------------------------------------------------------
-# Patched MicroHs 0.16.12.0, following build-cabal-mhs.sh: apply the stage1
-# patch (falling back to the cabal checkout's microhs-full.patch), self-compile
-# MicroHs.Main, relink with the C runtime, and point MHS_PREFIX at it.
-# Everything is installed under $OUT/toolchain; $HOME/.mcabal is only read.
+# Self-compile the pinned MicroHs, then install the package overlay in
+# its local registry. MHS_SRC can point to a separately patched checkout.
 build_toolchain() {
   local mhs_prefix="$TOOLCHAIN_DIR"
   local mhs_bin="$mhs_prefix/bin/mhs"
-  local stamp="$mhs_prefix/.mhs-stage1-toolchain-v1.stamp"
+  local stamp="$mhs_prefix/.mhs-stage1-toolchain-v2.stamp"
   if [ -x "$mhs_bin" ] && [ -f "$stamp" ] && [ "${MHS_FORCE_REBUILD:-0}" != "1" ]; then
     echo "=== [toolchain] Reusing MicroHs $MHS_VERSION in $mhs_prefix ==="
     "$mhs_bin" --version
     return 0
   fi
-  # NOTE: $HOME/.mcabal/bin/mhs is the UNPATCHED upstream 0.16.12.0 and must
-  # never satisfy the toolchain: always build $TOOLCHAIN_DIR/bin/mhs when it
-  # (or its stamp) is missing.
-
   local mhs_src="${MHS_SRC:-}"
   local owns_mhs_src=0
   if [ -z "$mhs_src" ]; then
@@ -212,31 +208,25 @@ build_toolchain() {
       git -C "$mhs_src" clean -fd 2>/dev/null || true
       git -C "$mhs_src" fetch origin "$MHS_COMMIT" 2>/dev/null || true
       git -C "$mhs_src" checkout "$MHS_COMMIT"
+      for patch in "$ROOT"/bootstrap/mhs/patches/microhs/*.patch; do
+        git -C "$mhs_src" apply "$patch"
+      done
     fi
   fi
 
-  # 1. Self-compile MicroHs.Main to C with a stage-0 mhs (seed bin/mhs,
-  #    ~/.mcabal/bin/mhs, $STAGE0_MHS, or mhs on PATH). Never `make install`
-  #    (that would recompile every package / copy everything).
+  # Build the unmodified C bootstrap executable and helper tools as needed.
+  local stage0="${STAGE0_MHS:-$mhs_src/bin/mhs}"
+  local mcabal="${MCABAL_BIN:-$mhs_src/bin/mcabal}"
+  local cpphs="${CPPHS_BIN:-$mhs_src/bin/cpphs}"
+  if [ ! -x "$stage0" ] || [ ! -x "$mcabal" ] || [ ! -x "$cpphs" ]; then
+    make -C "$mhs_src" bin/mhs bin/mcabal bin/cpphs
+  fi
+  export PATH="$(dirname "$cpphs"):$PATH"
   echo "=== [toolchain] Self-compiling MicroHs.Main ==="
   (
     cd "$mhs_src"
-    local stage0=""
-    if [ -n "${STAGE0_MHS:-}" ] && [ -x "$STAGE0_MHS" ]; then
-      stage0="$STAGE0_MHS"
-    elif [ -x "$mhs_src/bin/mhs" ]; then
-      stage0="$mhs_src/bin/mhs"
-    elif [ -x "$HOME/.mcabal/bin/mhs" ]; then
-      stage0="$HOME/.mcabal/bin/mhs"
-    elif [ -n "$(command -v mhs || true)" ]; then
-      stage0="$(command -v mhs)"
-    fi
-    if [ -z "$stage0" ]; then
-      echo "ERROR: no stage-0 mhs (set STAGE0_MHS or install ~/.mcabal/bin/mhs)" >&2
-      exit 1
-    fi
     # Set MHSDIR=. so stage-0 mhs compiles patched src/ and lib/ from source
-    # instead of picking up unpatched MicroHs-0.16.12.0.pkg from ~/.mcabal.
+    # instead of picking up an installed MicroHs package from ~/.mcabal.
     rm -f "$WORK_DIR/mhs-toolchain.mhscache"
     MHSDIR=. "$stage0" "${MHS_RTS[@]}" -C"$WORK_DIR/mhs-toolchain.mhscache" -z -i -imhs -isrc -ilib -ilib/libmhs MicroHs.Main -ogenerated/mhs-patched.c
     mkdir -p "$mhs_prefix/bin"
@@ -252,39 +242,30 @@ build_toolchain() {
   [ -x "$mhs_bin" ] || { echo "ERROR: toolchain link produced no $mhs_bin" >&2; exit 1; }
   "$mhs_bin" --version
 
-  # 2. Zero-bloat package access: MicroHs resolves MHSDIR relative to
-  #    <bindir>/../mhs-0.16.12.0, so symlink the toolchain's package dir at
-  #    the ~/.mcabal packages (read-only use) plus cpphs next to mhs
-  #    (mhs shells out to `cpphs` for -XCPP).
-  mkdir -p "$mhs_prefix/bin"
-  rm -rf "$mhs_prefix/mhs-$MHS_VERSION"
-  mkdir -p "$mhs_prefix/mhs-$MHS_VERSION/src"
-  if [ -d "$HOME/.mcabal/mhs-$MHS_VERSION" ]; then
-    for entry in "$HOME/.mcabal/mhs-$MHS_VERSION"/*; do
-      [ "$(basename "$entry")" = "src" ] && continue
-      ln -sfn "$entry" "$mhs_prefix/mhs-$MHS_VERSION/$(basename "$entry")"
-    done
+  # Packages and their lookup files must live in a writable local registry.
+  local seed="${MHS_PACKAGE_SEED:-$HOME/.mcabal/mhs-$MHS_VERSION}"
+  local registry="$mhs_prefix/mhs-$MHS_VERSION"
+  local runtime="$registry/packages/MicroHs-$MHS_VERSION/data"
+  if [ -d "$seed" ] && [ "$(cd "$seed" && pwd -P)" = "$registry" ]; then
+    echo "MHS_PACKAGE_SEED must differ from $registry" >&2
+    exit 1
   fi
-  cp -R "$mhs_src/src/runtime" "$mhs_prefix/mhs-$MHS_VERSION/src/runtime"
-  # Installed-mode mhs links <bindir>/../mhs-VERSION/packages/MicroHs-VERSION/data/src/runtime,
-  # so overlay the patched runtime there too (packages/ itself stays shared read-only).
-  if [ -d "$HOME/.mcabal/mhs-$MHS_VERSION/packages" ]; then
-    rm -f "$mhs_prefix/mhs-$MHS_VERSION/packages"
-    mkdir -p "$mhs_prefix/mhs-$MHS_VERSION/packages"
-    for entry in "$HOME/.mcabal/mhs-$MHS_VERSION"/packages/*; do
-      [ "$(basename "$entry")" = "MicroHs-$MHS_VERSION" ] && continue
-      ln -sfn "$entry" "$mhs_prefix/mhs-$MHS_VERSION/packages/$(basename "$entry")"
-    done
-    mkdir -p "$mhs_prefix/mhs-$MHS_VERSION/packages/MicroHs-$MHS_VERSION/data/src"
-    ln -sfn "$HOME/.mcabal/mhs-$MHS_VERSION/packages/MicroHs-$MHS_VERSION/data/mhs.conf" \
-      "$mhs_prefix/mhs-$MHS_VERSION/packages/MicroHs-$MHS_VERSION/data/mhs.conf"
-    rm -rf "$mhs_prefix/mhs-$MHS_VERSION/packages/MicroHs-$MHS_VERSION/data/src/runtime"
-    cp -R "$mhs_src/src/runtime" \
-      "$mhs_prefix/mhs-$MHS_VERSION/packages/MicroHs-$MHS_VERSION/data/src/runtime"
+  rm -rf "$registry"
+  mkdir -p "$registry/packages"
+  if [ -d "$seed" ]; then
+    cp -RL "$seed/." "$registry/"
   fi
-  if [ ! -x "$mhs_prefix/bin/cpphs" ] && [ -x "$HOME/.mcabal/bin/cpphs" ]; then
-    ln -sfn "$HOME/.mcabal/bin/cpphs" "$mhs_prefix/bin/cpphs"
+  mkdir -p "$runtime/src"
+  rm -rf "$runtime/src/runtime"
+  cp -R "$mhs_src/src/runtime" "$runtime/src/runtime"
+  if [ ! -f "$runtime/mhs.conf" ]; then
+    make -C "$mhs_src" machdep
+    cp "$mhs_src/mhs.conf" "$runtime/mhs.conf"
   fi
+  cp "$cpphs" "$mhs_prefix/bin/cpphs"
+
+  MHS_BIN="$mhs_bin" MCABAL_BIN="$mcabal" MHS_SRC="$mhs_src" \
+    PKG_OUT_DIR="$registry/packages" "$ROOT/bootstrap/mhs/rebuild-mhs-packages.sh"
   touch "$stamp"
   ls -lh "$mhs_bin"
 }
@@ -753,7 +734,7 @@ EOF
     -I"$cabal_mhs_src/Cabal/src" \
     -I"$cabal_mhs_src/mhs-compat-shims/cbits" \
     -I"$ROOT/bootstrap/mhs/cbits" \
-    -DBOOTSTRAPPED_CABAL=1 -DBOOTSTRAPPING \
+    -DBOOTSTRAPPED_CABAL=1 -DBOOTSTRAPPING '-DMIN_VERSION_Cabal_syntax(a,b,c)=1' \
     -optc "-include$ROOT/bootstrap/mhs/cbits/mhs_tool_posix.h" \
     -C"$WORK_DIR/ghc-pkg.mhscache" \
     -o "$BIN_DIR/ghc-pkg.bin" "$ROOT/utils/ghc-pkg/Main.hs" \

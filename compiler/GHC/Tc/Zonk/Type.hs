@@ -1478,19 +1478,10 @@ zonkStmt _zBody (XStmtLR (ApplicativeStmt body_ty args mb_join))
            ; return $ (new_op, new_arg) : new_args }
     zonk_args_rev [] = return []
 
-#if defined(__MHS__)
-    zonk_arg (ApplicativeArgOne fail_op pat expr isBody)
-      = do { new_expr <- zonkLExpr expr
-           ; new_fail <- case fail_op of
-                           Nothing -> return Nothing
-                           Just op -> Just <$> (don'tBind (zonkSyntaxExpr op))
-           ; return (ApplicativeArgOne new_fail pat new_expr isBody) }
-#else
     zonk_arg (ApplicativeArgOne fail_op pat expr isBody)
       = do { new_expr <- zonkLExpr expr
            ; new_fail <- forM fail_op $ don'tBind . zonkSyntaxExpr
            ; return (ApplicativeArgOne new_fail pat new_expr isBody) }
-#endif
     zonk_arg (ApplicativeArgMany x stmts ret pat ctxt)
       = runZonkBndrT (zonkStmts zonkLExpr stmts) $ \ new_stmts ->
         do { new_ret <- zonkExpr ret

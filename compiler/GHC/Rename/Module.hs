@@ -322,18 +322,9 @@ rnSrcWarnDecls bndr_set decls'
 
 rnWarningTxt :: WarningTxt GhcPs -> RnM (WarningTxt GhcRn)
 rnWarningTxt (WarningTxt mb_cat st wst) = do
-#if defined(__MHS__)
-  -- mhs forM_ is list-only; Maybe case instead (same semantics).
-  case mb_cat of
-    Just (L _ (InWarningCategory _ _ (L loc cat))) ->
-      unless (validWarningCategory cat) $
-        addErrAt (locA loc) (TcRnInvalidWarningCategory cat)
-    Nothing -> return ()
-#else
   forM_ mb_cat $ \(L _ (InWarningCategory _ _ (L loc cat))) ->
     unless (validWarningCategory cat) $
       addErrAt (locA loc) (TcRnInvalidWarningCategory cat)
-#endif
   wst' <- traverse (traverse rnHsDoc) wst
   pure (WarningTxt mb_cat st wst')
 rnWarningTxt (DeprecatedTxt st wst) = do

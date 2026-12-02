@@ -2171,18 +2171,8 @@ mkStmtTreeOptimal stmts =
                | left_cost > right_cost
                -> ((StmtTreeOne (stmt_arr ! lo), 1), (right,right_cost))
                | otherwise ->
-#if defined(__MHS__)
-                 -- MicroHs's `minimumBy` needs `Foldable1`, which has no `[]`
-                 -- instance: fold a first-minimal pick over the (non-empty)
-                 -- candidate list instead. Same result as `minimumBy`.
-                 let { cands = map (\k -> (arr ! (lo,k), arr ! (k+1,hi))) (toList ks)
-                     ; pick x y = if cost y < cost x then y else x }
-                 in case cands of { c:cs -> foldl pick c cs
-                                  ; [] -> panic "mkStmtTree" }
-#else
                  minimumBy (comparing cost)
                  [ (arr ! (lo,k), arr ! (k+1,hi)) | k <- ks ]
-#endif
            where
              (left, left_cost) = arr ! (lo,hi-1)
              (right, right_cost) = arr ! (lo+1,hi)

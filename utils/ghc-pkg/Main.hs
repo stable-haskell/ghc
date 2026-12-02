@@ -59,20 +59,16 @@ import qualified Data.Version as Version
 import System.FilePath as FilePath
 import qualified System.FilePath.Posix as FilePath.Posix
 #if defined(__MHS__)
-import System.Directory ( createDirectoryIfMissing )
+import System.Directory ( getXdgDirectory, createDirectoryIfMissing, getAppUserDataDirectory,
+                          XdgDirectory ( XdgData ) )
 import System.Directory.MTime ( getModificationTime )
-import MhsTool.Directory ( getXdgDirectory, getAppUserDataDirectory, XdgDirectory ( XdgData ) )
 #else
 import System.Directory ( getXdgDirectory, createDirectoryIfMissing, getAppUserDataDirectory,
                           getModificationTime, XdgDirectory ( XdgData ) )
 #endif
 import Text.Printf
 
-#if defined(__MHS__)
-import Prelude hiding (Foldable(..), elem, foldl, foldl1, foldr, foldr1, length, maximum, minimum, null, product, sum)
-#else
 import Prelude hiding (Foldable(..))
-#endif
 import Data.Foldable (Foldable(..))
 
 import System.Console.GetOpt

@@ -135,11 +135,7 @@ import qualified GHC.Data.Strict as Strict
 import GHC.Utils.Outputable( JoinPointHood(..) )
 
 import Control.DeepSeq
-#if defined(__MHS__)
-import Control.Monad            ( when, unless, forM_, void )
-#else
 import Control.Monad            ( when, (<$!>), unless, forM_, void )
-#endif
 import Foreign hiding (bit, setBit, clearBit, shiftL, shiftR, void)
 import Data.Array
 import Data.Array.IO

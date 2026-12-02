@@ -572,12 +572,6 @@ decodeFromFile file mode decoder = case mode of
         loc = "GHC.Unit.Database.readPackageDb"
 #endif
 
-#if defined(__MHS__)
--- MicroHs has openBinaryTempFile, not the permissions variant.
-openBinaryTempFileWithDefaultPermissions :: FilePath -> String -> IO (FilePath, Handle)
-openBinaryTempFileWithDefaultPermissions = openBinaryTempFile
-
-#endif
 
 -- Copied from Cabal's Distribution.Simple.Utils.
 writeFileAtomic :: FilePath -> BS.Lazy.ByteString -> IO ()

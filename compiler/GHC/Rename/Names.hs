@@ -1285,11 +1285,7 @@ filterImports hsc_env iface decl_spec (Just (want_hiding, L l import_items))
             run_lookup def m = case m of
               Failed err -> do
                 msgs <- lookup_err_msgs err
-#if defined(__MHS__)
-                forM_ (NE.toList msgs) $ \msg -> addErr (TcRnImportLookup msg)
-#else
                 forM_ msgs $ \msg -> addErr (TcRnImportLookup msg)
-#endif
                 return def
               Succeeded a -> return a
 
@@ -2172,11 +2168,7 @@ warnUnusedImport rdr_env (L loc decl, used, unused)
                                  , name <- ieNames ie
                                  , name `elem` unused ]
   , loc1 : locs <- unused_locs
-#if defined(__MHS__)
-  , let span = foldr1 combineSrcSpans ( loc1 : locs )
-#else
   , let span = foldr1 combineSrcSpans ( loc1 NE.:| locs )
-#endif
   = addDiagnosticAt span (TcRnUnusedImport decl (UnusedImportSome sort_unused))
 
   -- Some imports are unused

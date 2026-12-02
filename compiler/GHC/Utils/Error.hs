@@ -80,17 +80,7 @@ import GHC.Unit.Module.Warnings
 import System.Exit      ( ExitCode(..), exitWith )
 import Data.List        ( sortBy )
 import Data.Function
-#if defined(__MHS__)
--- MicroHs's Debug.Trace provides no eventlog hook; progress events are
--- diagnostics-only under __MHS__ (no-op preserves all observable behaviour).
-import Debug.Trace hiding (traceEventIO, traceMarkerIO)
-traceEventIO :: String -> IO ()
-traceEventIO _ = return ()
-traceMarkerIO :: String -> IO ()
-traceMarkerIO _ = return ()
-#else
 import Debug.Trace
-#endif
 import Control.Monad
 import Control.Monad.IO.Class
 import Control.Monad.Catch as MC (handle)

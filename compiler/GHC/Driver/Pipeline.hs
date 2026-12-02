@@ -443,13 +443,7 @@ link' logger tmpfs fc dflags unit_env batch_attempt_linking mHscMessager hpt
 
         linking_needed <- linkingNeeded logger dflags unit_env staticLink linkables pkg_deps
 
-#if defined(__MHS__)
-        -- MicroHs's forM_ is list-only (no Foldable generalisation).
-        -- Same meaning.
-        forM_ (maybeToList mHscMessager) $ \hscMessage -> hscMessage linking_needed
-#else
         forM_ mHscMessager $ \hscMessage -> hscMessage linking_needed
-#endif
         if not (gopt Opt_ForceRecomp dflags) && (linking_needed == UpToDate)
            then do debugTraceMsg logger 2 (text exe_file <+> text "is up to date, linking not required.")
                    return Succeeded

@@ -161,9 +161,6 @@ import Data.Bifunctor   ( first, second )
 import Data.Char        ( isUpper, isAlphaNum, isSpace, chr, ord, isDigit, toUpper
                         , isHexDigit, digitToInt )
 import Data.Foldable    ( Foldable (toList) )
-#if defined(__MHS__)
-import qualified Data.Foldable as Foldable
-#endif
 import Data.Int
 import Data.Ratio       ( (%) )
 import Data.Ord         ( comparing )
@@ -254,11 +251,7 @@ chkAppend :: [a] -> [a] -> [a]
 -- Checks for the second argument being empty
 -- Used in situations where that situation is common
 chkAppend xs ys
-#if defined(__MHS__)
-  | List.null ys   = xs
-#else
   | null ys   = xs
-#endif
   | otherwise = xs ++ ys
 
 {-
@@ -413,11 +406,7 @@ lengthIs lst n
   | n < 0
   = False
   | otherwise
-#if defined(__MHS__)
-  = atLength List.null False lst n
-#else
   = atLength null False lst n
-#endif
 
 -- | @(lengthIsNot xs n) = (length xs /= n)@
 lengthIsNot :: [a] -> Int -> Bool
@@ -431,11 +420,7 @@ lengthAtMost lst n
   | n < 0
   = False
   | otherwise
-#if defined(__MHS__)
-  = atLength List.null True lst n
-#else
   = atLength null True lst n
-#endif
 
 -- | @(lengthLessThan xs n) == (length xs < n)@
 lengthLessThan :: [a] -> Int -> Bool
@@ -484,11 +469,7 @@ isSingleton [_] = True
 isSingleton _   = False
 
 notNull :: Foldable f => f a -> Bool
-#if defined(__MHS__)
-notNull = not . Foldable.null
-#else
 notNull = not . null
-#endif
 
 -- | Utility function to go from a singleton list to it's element.
 --
@@ -605,13 +586,8 @@ sortWith f = List.sortBy (\x y -> compare (f x) (f y))
 #endif
 
 minWith :: Ord b => (a -> b) -> [a] -> a
-#if defined(__MHS__)
-minWith get_key xs = assert (not (List.null xs) )
-                     Partial.head (sortWith get_key xs)
-#else
 minWith get_key xs = assert (not (null xs) )
                      Partial.head (sortWith get_key xs)
-#endif
 
 nubSort :: Ord a => [a] -> [a]
 nubSort = Set.toAscList . Set.fromList
@@ -795,11 +771,7 @@ dropTail n xs
 -- Pay attention to the short-circuit (&&)! The order of its arguments is the only
 -- difference between dropWhileEnd and dropWhileEndLE.
 dropWhileEndLE :: (a -> Bool) -> [a] -> [a]
-#if defined(__MHS__)
-dropWhileEndLE p = foldr (\x r -> if List.null r && p x then [] else x:r) []
-#else
 dropWhileEndLE p = foldr (\x r -> if null r && p x then [] else x:r) []
-#endif
 
 -- | @spanEnd p l == reverse (span p (reverse l))@. The first list
 -- returns actually comes after the second list (when you look at the
@@ -818,11 +790,7 @@ last2 = uncurry (liftA2 (,)) . List.foldl' (\(_,x2) x -> (x2, Just x)) (Nothing,
 
 lastMaybe :: [a] -> Maybe a
 lastMaybe [] = Nothing
-#if defined(__MHS__)
-lastMaybe (x:xs) = Just $ NEL.last (x:|xs)
-#else
 lastMaybe (x:xs) = Just $ last (x:|xs)
-#endif
 
 -- | @onJust x m f@ applies f to the value inside the Just or returns the default.
 onJust :: b -> Maybe a -> (a->b) -> b
@@ -1207,20 +1175,12 @@ readHexRational__ :: String -> Maybe Rational
 readHexRational__ ('0' : x : rest)
   | x == 'X' || x == 'x' =
   do let (front,rest2) = span' isHexDigit rest
-#if defined(__MHS__)
-     guard (not (List.null front))
-#else
      guard (not (null front))
-#endif
      let frontNum = steps 16 0 front
      case rest2 of
        '.' : rest3 ->
           do let (back,rest4) = span' isHexDigit rest3
-#if defined(__MHS__)
-             guard (not (List.null back))
-#else
              guard (not (null back))
-#endif
              let backNum = steps 16 frontNum back
                  exp1    = -4 * length back
              case rest4 of
@@ -1240,11 +1200,7 @@ readHexRational__ ('0' : x : rest)
   mk n e = fromInteger n * 2^^e
 
   dec cs = case span' isDigit cs of
-#if defined(__MHS__)
-             (ds,"") | not (List.null ds) -> Just (steps 10 0 ds)
-#else
              (ds,"") | not (null ds) -> Just (steps 10 0 ds)
-#endif
              _ -> Nothing
 
   steps base n ds = List.foldl' (step base) n ds
@@ -1285,20 +1241,12 @@ readHexSignificandExponentPair__ :: String -> Maybe (Integer, Integer)
 readHexSignificandExponentPair__ ('0' : x : rest)
   | x == 'X' || x == 'x' =
   do let (front,rest2) = span' isHexDigit rest
-#if defined(__MHS__)
-     guard (not (List.null front))
-#else
      guard (not (null front))
-#endif
      let frontNum = steps 16 0 front
      case rest2 of
        '.' : rest3 ->
           do let (back,rest4) = span' isHexDigit rest3
-#if defined(__MHS__)
-             guard (not (List.null back))
-#else
              guard (not (null back))
-#endif
              let backNum = steps 16 frontNum back
                  exp1    = -4 * length back
              case rest4 of
@@ -1318,11 +1266,7 @@ readHexSignificandExponentPair__ ('0' : x : rest)
   mk n e = (n, fromIntegral e)
 
   dec cs = case span' isDigit cs of
-#if defined(__MHS__)
-             (ds,"") | not (List.null ds) -> Just (steps 10 0 ds)
-#else
              (ds,"") | not (null ds) -> Just (steps 10 0 ds)
-#endif
              _ -> Nothing
 
   steps base n ds = foldl' (step base) n ds
@@ -1555,11 +1499,7 @@ type HasDebugCallStack = (() :: Constraint)
 #endif
 
 mapMaybe' :: Foldable f => (a -> Maybe b) -> f a -> [b]
-#if defined(__MHS__)
-mapMaybe' f = Foldable.foldr g []
-#else
 mapMaybe' f = foldr g []
-#endif
   where
     g x rest
       | Just y <- f x = y : rest
@@ -1568,11 +1508,7 @@ mapMaybe' f = foldr g []
 foldr1WithDefault :: Foldable f => a -> (a -> a -> a) -> f a -> a
 foldr1WithDefault defaultA f xs = case nonEmpty (toList xs) of
     Nothing -> defaultA
-#if defined(__MHS__)
-    Just (xs1 :: NonEmpty a) -> F1.foldr1 f xs1
-#else
     Just (xs1 :: NonEmpty a) -> foldr1 f xs1
-#endif
 {-# SPECIALIZE foldr1WithDefault :: a -> (a -> a -> a) -> [a] -> a #-}
 
 foldl1WithDefault' :: Foldable f => a -> (a -> a -> a) -> f a -> a
