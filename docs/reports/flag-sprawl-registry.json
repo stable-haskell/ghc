@@ -2220,19 +2220,19 @@
       "defining": [
         {
           "file": "scripts/ghc_testsuite_compiler_adapter.py",
-          "line": 71,
+          "line": 73,
           "role": "mention",
           "detail": "mention"
         },
         {
           "file": "scripts/ghc_testsuite_compiler_adapter.py",
-          "line": 71,
+          "line": 73,
           "role": "set",
           "detail": "set"
         },
         {
           "file": "scripts/ghc_testsuite_compiler_adapter.py",
-          "line": 1468,
+          "line": 1592,
           "role": "mention",
           "detail": "mention"
         },
@@ -2888,7 +2888,7 @@
       "defining": [
         {
           "file": "scripts/ghc_testsuite_compiler_adapter.py",
-          "line": 1228,
+          "line": 1337,
           "role": "mention",
           "detail": "mention"
         },
@@ -5354,7 +5354,7 @@
       "defining": [
         {
           "file": "scripts/ghc_testsuite_compiler_adapter.py",
-          "line": 76,
+          "line": 78,
           "role": "mention",
           "detail": "mention"
         },
@@ -6838,31 +6838,31 @@
         },
         {
           "file": "scripts/run_nofib.py",
-          "line": 2320,
+          "line": 2381,
           "role": "mention",
           "detail": "mention"
         },
         {
           "file": "scripts/run_nofib.py",
-          "line": 2326,
+          "line": 2387,
           "role": "mention",
           "detail": "mention"
         },
         {
           "file": "scripts/run_nofib.py",
-          "line": 2327,
+          "line": 2388,
           "role": "mention",
           "detail": "mention"
         },
         {
           "file": "scripts/run_nofib.py",
-          "line": 5360,
+          "line": 5421,
           "role": "mention",
           "detail": "mention"
         },
         {
           "file": "scripts/run_nofib.py",
-          "line": 5370,
+          "line": 5431,
           "role": "mention",
           "detail": "mention"
         },
@@ -7654,13 +7654,13 @@
         },
         {
           "file": "scripts/run_nofib.py",
-          "line": 3276,
+          "line": 3337,
           "role": "mention",
           "detail": "mention"
         },
         {
           "file": "scripts/run_nofib.py",
-          "line": 4032,
+          "line": 4093,
           "role": "mention",
           "detail": "mention"
         },
@@ -9268,12 +9268,18 @@
       "default": "unset",
       "production_reads": 0,
       "production_mentions": 0,
-      "test_refs": 1,
+      "test_refs": 2,
       "override_refs": 0,
       "hot_reads": 0,
       "first_hot_read": "",
       "values_seen": [],
       "defining": [
+        {
+          "file": "tests/e2e/test_temurin_primop_triage_triad.py",
+          "line": 503,
+          "role": "read",
+          "detail": "get"
+        },
         {
           "file": "tests/foundation/test_testsuite_fail_bucket_18b_triad.py",
           "line": 180,
@@ -9368,7 +9374,7 @@
       "defining": [
         {
           "file": "scripts/ghc_testsuite_compiler_adapter.py",
-          "line": 75,
+          "line": 77,
           "role": "mention",
           "detail": "mention"
         },
@@ -9730,19 +9736,19 @@
         },
         {
           "file": "scripts/run_nofib.py",
-          "line": 3539,
+          "line": 3600,
           "role": "mention",
           "detail": "mention"
         },
         {
           "file": "scripts/run_nofib.py",
-          "line": 5091,
+          "line": 5152,
           "role": "mention",
           "detail": "mention"
         },
         {
           "file": "scripts/run_nofib.py",
-          "line": 5397,
+          "line": 5458,
           "role": "mention",
           "detail": "mention"
         },
@@ -11492,7 +11498,7 @@
         },
         {
           "file": "scripts/ghc_testsuite_compiler_adapter.py",
-          "line": 1221,
+          "line": 1330,
           "role": "mention",
           "detail": "mention"
         },
@@ -12962,7 +12968,7 @@
         },
         {
           "file": "scripts/ghc_testsuite_compiler_adapter.py",
-          "line": 72,
+          "line": 74,
           "role": "mention",
           "detail": "mention"
         },
@@ -13098,7 +13104,7 @@
       "defining": [
         {
           "file": "scripts/ghc_testsuite_compiler_adapter.py",
-          "line": 73,
+          "line": 75,
           "role": "mention",
           "detail": "mention"
         },
@@ -13642,7 +13648,7 @@
         },
         {
           "file": "scripts/ghc_testsuite_compiler_adapter.py",
-          "line": 74,
+          "line": 76,
           "role": "mention",
           "detail": "mention"
         },
@@ -15402,7 +15408,7 @@
         },
         {
           "file": "scripts/ghc_testsuite_compiler_adapter.py",
-          "line": 1220,
+          "line": 1329,
           "role": "mention",
           "detail": "mention"
         }
@@ -15748,7 +15754,7 @@
       "default": "unset",
       "production_reads": 3,
       "production_mentions": 28,
-      "test_refs": 46,
+      "test_refs": 47,
       "override_refs": 4,
       "hot_reads": 0,
       "first_hot_read": "",
@@ -16696,7 +16702,7 @@
       "default": "unset",
       "production_reads": 1,
       "production_mentions": 6,
-      "test_refs": 39,
+      "test_refs": 40,
       "override_refs": 10,
       "hot_reads": 0,
       "first_hot_read": "",
@@ -16795,6 +16801,12 @@
         {
           "file": "tests/foundation/test_run_upstream_runtests_sip_and_staging_triad.py",
           "line": 1402,
+          "role": "mention",
+          "detail": "mention"
+        },
+        {
+          "file": "tests/foundation/test_testinfra_slice3_upstream_native_triad.py",
+          "line": 273,
           "role": "mention",
           "detail": "mention"
         },
@@ -16935,12 +16947,6 @@
           "line": 1099,
           "role": "mention",
           "detail": "mention"
-        },
-        {
-          "file": "tests/test_demo_bootlib_index.py",
-          "line": 37,
-          "role": "mention",
-          "detail": "mention"
         }
       ]
     },
@@ -17058,25 +17064,25 @@
         },
         {
           "file": "tests/foundation/test_ncg_armv6_image_writer_triad.py",
-          "line": 249,
+          "line": 254,
           "role": "mention",
           "detail": "mention"
         },
         {
           "file": "tests/foundation/test_ncg_armv6_image_writer_triad.py",
-          "line": 258,
+          "line": 263,
           "role": "mention",
           "detail": "mention"
         },
         {
           "file": "tests/foundation/test_ncg_armv6_image_writer_triad.py",
-          "line": 314,
+          "line": 319,
           "role": "mention",
           "detail": "mention"
         },
         {
           "file": "tests/foundation/test_ncg_armv6_image_writer_triad.py",
-          "line": 382,
+          "line": 387,
           "role": "mention",
           "detail": "mention"
         }
@@ -18094,25 +18100,25 @@
         },
         {
           "file": "scripts/run_nofib.py",
-          "line": 2629,
+          "line": 2690,
           "role": "override",
           "detail": "-Dflag"
         },
         {
           "file": "scripts/run_nofib.py",
-          "line": 3540,
+          "line": 3601,
           "role": "override",
           "detail": "-D=false"
         },
         {
           "file": "scripts/run_nofib.py",
-          "line": 5091,
+          "line": 5152,
           "role": "override",
           "detail": "-D=false"
         },
         {
           "file": "scripts/run_nofib.py",
-          "line": 5398,
+          "line": 5459,
           "role": "override",
           "detail": "-D=false"
         },
@@ -22318,79 +22324,79 @@
         },
         {
           "file": "scripts/run_nofib.py",
-          "line": 2632,
+          "line": 2693,
           "role": "override",
           "detail": "-Dflag"
         },
         {
           "file": "scripts/run_nofib.py",
-          "line": 2648,
+          "line": 2709,
           "role": "override",
           "detail": "-Dflag"
         },
         {
           "file": "scripts/run_nofib.py",
-          "line": 2664,
+          "line": 2725,
           "role": "override",
           "detail": "-Dflag"
         },
         {
           "file": "scripts/run_nofib.py",
-          "line": 3275,
+          "line": 3336,
           "role": "override",
           "detail": "-D=true"
         },
         {
           "file": "scripts/run_nofib.py",
-          "line": 3305,
+          "line": 3366,
           "role": "override",
           "detail": "-D=true"
         },
         {
           "file": "scripts/run_nofib.py",
-          "line": 3354,
+          "line": 3415,
           "role": "override",
           "detail": "-D=true"
         },
         {
           "file": "scripts/run_nofib.py",
-          "line": 3358,
+          "line": 3419,
           "role": "override",
           "detail": "-D=true"
         },
         {
           "file": "scripts/run_nofib.py",
-          "line": 3661,
+          "line": 3722,
           "role": "override",
           "detail": "-D=true"
         },
         {
           "file": "scripts/run_nofib.py",
-          "line": 3869,
+          "line": 3930,
           "role": "override",
           "detail": "-D=true"
         },
         {
           "file": "scripts/run_nofib.py",
-          "line": 4011,
+          "line": 4072,
           "role": "override",
           "detail": "-D=true"
         },
         {
           "file": "scripts/run_nofib.py",
-          "line": 4938,
+          "line": 4999,
           "role": "override",
           "detail": "-D=true"
         },
         {
           "file": "scripts/run_nofib.py",
-          "line": 5121,
+          "line": 5182,
           "role": "override",
           "detail": "-D=true"
         },
         {
           "file": "scripts/run_nofib.py",
-          "line": 5124,
+          "line": 5185,
           "role": "override",
           "detail": "-D=true"
         },
@@ -22718,13 +22724,13 @@
         },
         {
           "file": "scripts/run_nofib.py",
-          "line": 2631,
+          "line": 2692,
           "role": "override",
           "detail": "-Dflag"
         },
         {
           "file": "scripts/run_nofib.py",
-          "line": 2663,
+          "line": 2724,
           "role": "override",
           "detail": "-Dflag"
         },
@@ -24248,19 +24254,19 @@
         },
         {
           "file": "scripts/run_nofib.py",
-          "line": 2993,
+          "line": 3054,
           "role": "mention",
           "detail": "literal"
         },
         {
           "file": "scripts/run_nofib.py",
-          "line": 3014,
+          "line": 3075,
           "role": "override",
           "detail": "-D=true"
         },
         {
           "file": "scripts/run_nofib.py",
-          "line": 4914,
+          "line": 4975,
           "role": "override",
           "detail": "-D=true"
         },
@@ -26538,7 +26544,7 @@
         },
         {
           "file": "scripts/run_nofib.py",
-          "line": 2627,
+          "line": 2688,
           "role": "override",
           "detail": "-Dflag"
         },
