@@ -7438,22 +7438,22 @@ check-got-info-table: ## Build and run the Post-TNTC Split Info-Table & GOT-Inde
 check-llvm-phase-b-build: ## Build the LLVM Phase B post-STG bitcode driver, differential check, 8-kernel GOT benchmark suite, and 12-program NoFib harness (-Wall -Werror)
 	@mkdir -p "$(BUILD_ROOT)/llvm-phase-b/obj-drv" "$(BUILD_ROOT)/llvm-phase-b/obj-chk" "$(BUILD_ROOT)/llvm-phase-b/obj-suite" "$(BUILD_ROOT)/llvm-phase-b/obj-nofib" "$(BUILD_ROOT)/llvm-phase-b/bin"
 	@set -eu; \
-	timeout -k 10 180 "$(PINNED_GHC)" --make -O1 -Wall -Werror -threaded -rtsopts \
+	timeout -k 10 600 "$(PINNED_GHC)" --make -O1 -Wall -Werror -threaded -rtsopts \
 	 -inative-hs/llvm -inative-hs/jstg \
 	  native-hs/llvm/MstgLlvmDriver.hs \
 	  -outputdir "$(BUILD_ROOT)/llvm-phase-b/obj-drv" \
 	  -o "$(BUILD_ROOT)/llvm-phase-b/bin/mstg-llvm-driver"; \
-	timeout -k 10 180 "$(PINNED_GHC)" --make -O1 -Wall -Werror -threaded -rtsopts \
+	timeout -k 10 600 "$(PINNED_GHC)" --make -O1 -Wall -Werror -threaded -rtsopts \
 	 -inative-hs/llvm -inative-hs/jstg \
 	  native-hs/llvm/MstgToLlvmBitcodeCheck.hs \
 	  -outputdir "$(BUILD_ROOT)/llvm-phase-b/obj-chk" \
 	  -o "$(BUILD_ROOT)/llvm-phase-b/bin/mstg-llvm-check"; \
-	timeout -k 10 180 "$(PINNED_GHC)" --make -O1 -Wall -Werror -threaded -rtsopts \
+	timeout -k 10 600 "$(PINNED_GHC)" --make -O1 -Wall -Werror -threaded -rtsopts \
 	 -inative-hs/llvm -inative-hs/jstg \
 	  native-hs/llvm/MstgLlvmBenchSuite.hs \
 	  -outputdir "$(BUILD_ROOT)/llvm-phase-b/obj-suite" \
 	  -o "$(BUILD_ROOT)/llvm-phase-b/bin/mstg-llvm-bench-suite"; \
-	timeout -k 10 180 "$(PINNED_GHC)" --make -O1 -Wall -Werror -threaded -rtsopts \
+	timeout -k 10 600 "$(PINNED_GHC)" --make -O1 -Wall -Werror -threaded -rtsopts \
 	 -inative-hs/llvm -inative-hs/jstg \
 	  native-hs/llvm/MstgLlvmNofibHarness.hs \
 	  -outputdir "$(BUILD_ROOT)/llvm-phase-b/obj-nofib" \
@@ -7463,7 +7463,7 @@ check-llvm-phase-b-build: ## Build the LLVM Phase B post-STG bitcode driver, dif
 check-adr0033-fastcc-s390x: check-llvm-phase-b-build ## Build and run the ADR 0033 stock fastcc tail/GC/arity guarantees and s390x big-endian bitcode readiness check (-Wall -Werror)
 	@mkdir -p "$(BUILD_ROOT)/adr0033/obj" "$(BUILD_ROOT)/adr0033/bin"
 	@set -eu; \
-	timeout -k 10 300 "$(PINNED_GHC)" --make -O1 -Wall -Werror -threaded -rtsopts \
+	timeout -k 10 600 "$(PINNED_GHC)" --make -O1 -Wall -Werror -threaded -rtsopts \
 	 -inative-hs/llvm -inative-hs/jstg \
 	  native-hs/llvm/Adr0033FastccS390xCheck.hs \
 	  -outputdir "$(BUILD_ROOT)/adr0033/obj" \

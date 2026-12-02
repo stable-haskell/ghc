@@ -280,7 +280,7 @@ class S390xNcgSlice3Triad(unittest.TestCase):
     def test_regression_suite_passes(self) -> None:
         self.assertEqual(self.suite_returncode, 0, self.suite_stderr)
         self.assertIn(
-            "s390x-reloc-unwind: 517/517 checks passed", self.suite_stdout
+            "s390x-reloc-unwind: 627/627 checks passed", self.suite_stdout
         )
 
     def test_regression_tls_reloc_numbers(self) -> None:

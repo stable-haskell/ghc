@@ -11,8 +11,11 @@
 --   and explicit @s390x@ @E-m:e-...@ datalayout emission;
 -- * leading @ptr noalias nonnull %cap@ on runtime-aware workers
 --   (and its absence on pure arithmetic workers);
--- * uniform-signature @musttail@ on mutual tail calls plus the
---   bounded @cap->directDepth@ tick on cross-signature tail calls;
+-- * uniform-signature @musttail@ on mutual tail calls, a @tail@
+--   hint (no fuel tick) on register-only cross-signature tail calls,
+--   and the bounded @cap->directDepth@ tick on the residual fallback
+--   (unknown/dynamic callees and result-mismatched direct calls,
+--   See Note [ADR-0033 Shape-Table Fuel Contract]);
 -- * target-aware high-arity overflow packing (register file capped
 --   at the GPR budget, overflow in a packed caller-allocated
 --   struct, deterministic declaration-order lanes);
@@ -45,11 +48,12 @@ import Data.IORef (IORef, modifyIORef', newIORef, readIORef)
 import Data.List (isInfixOf)
 import qualified Data.Map.Strict as Map
 import System.Directory (createDirectoryIfMissing, doesFileExist)
-import System.Environment (lookupEnv)
+import System.Environment (getEnvironment, lookupEnv)
 import System.Exit (ExitCode (..), exitFailure, exitSuccess)
 import System.FilePath ((</>))
 import System.IO (hPutStrLn, stderr)
-import System.Process (readProcessWithExitCode)
+import System.Process (CreateProcess (env), proc, readCreateProcessWithExitCode,
+                       readProcessWithExitCode)
 import qualified Data.ByteString as BS
 
 import Jstg.Ast
@@ -80,6 +84,56 @@ clangS390xBin :: IO FilePath
 clangS390xBin =
   envDefault "CLANG_S390X_BIN"
     "/nix/store/fy71z4s85kl6114vz7ksp3m5z4fz275k-clang-wrapper-21.1.8/bin/clang"
+
+-- Note [ADR-0033 Shape-Table Fuel Contract]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- The tail-call shape table (See Note [Tail-Call Fastcc Continuation
+-- Jumps] in MstgToLlvmBitcode) refines the original ADR 0033
+-- mitigation-1 rule ("every non-uniform tail call ticks the bounded
+-- direct-depth fuel"). Register-only callees with differing
+-- parameters now cross by a @tail@ hint -- only registers cross, so
+-- no caller-stack address can dangle wherever the backend honors
+-- it -- and carry no fuel tick; the bounded 'capDirectDepthInit'
+-- fuel keeps ticking only on the residual fallback (unknown or
+-- result-mismatched direct calls, which lower to a direct call plus
+-- return). The @fuel:@ assertions below pin this refined contract:
+-- @docTick@ covers the @tail@-hint shape, @docTickFallback@ covers
+-- the ticking fallback, so the fuel mechanism itself stays covered
+-- on the path where it still exists.
+--
+-- Note [ADR-0033 s390x Hardening Scrub]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- The nix clang wrapper injects @-fzero-call-used-regs=used-gpr@
+-- whenever @zerocallusedregs@ is in @NIX_HARDENING_ENABLE@ (the
+-- default dev-shell environment), but the @s390x@ backend rejects
+-- that option outright -- for any value, including an explicit
+-- opt-out spelling -- so cross-assembling through the wrapper fails
+-- inside @nix develop@ while succeeding outside it. The @tool:@
+-- leg therefore scrubs only the @zerocallusedregs@ token from the
+-- @clang@ child's @NIX_HARDENING_ENABLE@ ('scrubS390xHardening'):
+-- every other hardening flag is preserved byte-for-byte, the scrub
+-- applies to the cross-assembling child only, and the object still
+-- has to pin @EM_S390@/@ELFDATA2MSB@ below, so the scrub cannot
+-- mask a codegen regression.
+
+-- | Drop only the @zerocallusedregs@ token (rejected by the
+-- @s390x@ backend, See Note [ADR-0033 s390x Hardening Scrub]).
+scrubS390xHardening :: [(String, String)] -> [(String, String)]
+scrubS390xHardening = map scrubOne
+  where
+    scrubOne (k, v)
+      | k == "NIX_HARDENING_ENABLE" =
+          (k, unwords (filter (/= "zerocallusedregs") (words v)))
+      | otherwise = (k, v)
+
+-- | Run the cross-assembling @clang@ with the hardened-environment
+-- scrub applied (fail-closed: the child still assembles with every
+-- other hardening flag intact).
+runClangS390x :: FilePath -> [String] -> IO (ExitCode, String, String)
+runClangS390x clang args = do
+  current <- getEnvironment
+  readCreateProcessWithExitCode
+    ((proc clang args) { env = Just (scrubS390xHardening current) }) ""
 
 -- ---------------------------------------------------------------------------
 -- * Harness (every 'check' is one assertion)
@@ -185,8 +239,9 @@ docPingPong = mkDoc "Main"
       (Just [intRep]) Nothing
 
 -- | Cross-signature tail call: @add2x x y = x +# y@ called from a
--- one-parameter @main@. The signatures differ, so the tail call
--- decrements the bounded direct-depth fuel instead of @musttail@.
+-- one-parameter @main@. The signatures differ but both sides are
+-- register-only, so the tail call carries a @tail@ hint and no fuel
+-- tick (See Note [ADR-0033 Shape-Table Fuel Contract]).
 docTick :: AstDoc
 docTick = mkDoc "Main"
   [ AstBind (topBinder "Main" "add2x") add2xRhs
@@ -202,6 +257,39 @@ docTick = mkDoc "Main"
     mainBinder = topBinder "Main" "main"
     mainRhs = AstClosure "static" "" [] [s]
       (AstApp (topIdent "Main" "add2x") [litInt 1, litInt 2])
+      (Just [intRep]) Nothing
+
+-- | Fallback-fuel tail call: @main f = f 1@ applies an unknown
+-- function value in tail position. No shape-table branch covers a
+-- dynamic callee, so the residual fallback decrements the bounded
+-- direct-depth fuel and lowers to a direct call plus return
+-- (See Note [ADR-0033 Shape-Table Fuel Contract]).
+docTickFallback :: AstDoc
+docTickFallback = mkDoc "Main"
+  [ AstBind mainBinder mainRhs
+  ]
+  where
+    -- A same-shaped static candidate (@inc :: int -> int@): a
+    -- let-outlined function registers as a generic-apply candidate,
+    -- so the fallback dispatch below has a surviving arm and the
+    -- fragment lowers instead of refusing loudly. @g@ aliases @inc@
+    -- as a heap thunk, so the tail call @g 1@ goes through an
+    -- unknown function value (the residual fallback) while @main@
+    -- itself keeps void formals.
+    x = localIdent 5 "x"
+    incIdent = localIdent 6 "inc"
+    incBinder = AstBinder incIdent [] Nothing
+    incRhs = mkFunRhs [] [AstBinder x [intRep] Nothing]
+      (AstOp (PrimOp "+#") [AstVar x, litInt 1] [intRep] Nothing)
+      [intRep]
+    gIdent = localIdent 7 "g"
+    gBinder = AstBinder gIdent [] Nothing
+    gRhs = mkFunRhs [incIdent] [] (AstApp incIdent []) [liftedRep]
+    s = AstBinder (localIdent 3 "s") [] Nothing
+    mainBinder = topBinder "Main" "main"
+    mainRhs = AstClosure "static" "" [] [s]
+      (AstLet True [AstBind incBinder incRhs, AstBind gBinder gRhs]
+        (AstApp gIdent [litInt 1]))
       (Just [intRep]) Nothing
 
 -- | Nine-parameter worker plus an integer @main@: on @s390x@
@@ -320,6 +408,10 @@ allInsts func = case funBody func of
 isMustTail :: LlvmInst -> Bool
 isMustTail (ICall TailMustTail _ _ _ _ _) = True
 isMustTail _ = False
+
+isTailHint :: LlvmInst -> Bool
+isTailHint (ICall TailCall _ _ _ _ _) = True
+isTailHint _ = False
 
 isAllocCall :: LlvmInst -> Bool
 isAllocCall (ICall _ _ _ (ValGlobal "mstg.alloc") _ _) = True
@@ -601,8 +693,27 @@ pureChecks totalRef failedRef = do
     return (case hostTick >>= findFunc `flip` codeName "Main" "main" of
       Just func -> not (any isMustTail (funcCalls func))
       Nothing -> False)
-  okTickCounts <- ck "fuel: cross-signature tail call ticks directDepth" $
+  okTickHint <- ck "tail: register-only cross-signature call carries tail hint" $
     return (case hostTick >>= findFunc `flip` codeName "Main" "main" of
+      Just func -> any isTailHint (funcCalls func)
+      Nothing -> False)
+  okTickNoFuel <- ck "fuel: tail-hint shape skips the depth tick" $
+    return (case hostTick >>= findFunc `flip` codeName "Main" "main" of
+      Just func -> not (any isCapRef (allInsts func))
+      Nothing -> False)
+  hostTickFb <- case lowerHost docTickFallback of
+    Left err -> do
+      hPutStrLn stderr ("lowerHost docTickFallback failed: " ++ err)
+      return Nothing
+    Right modul -> return (Just modul)
+  okTickFbLowers <- ck "fuel: dynamic-callee tail call lowers" $
+    return (hostTickFb /= Nothing)
+  okTickFbNoMusttail <- ck "fuel: dynamic-callee tail call is not musttail" $
+    return (case hostTickFb >>= findFunc `flip` codeName "Main" "main" of
+      Just func -> not (any isMustTail (funcCalls func))
+      Nothing -> False)
+  okTickFbCounts <- ck "fuel: dynamic-callee tail call ticks directDepth" $
+    return (case hostTickFb >>= findFunc `flip` codeName "Main" "main" of
       Just func -> any isCapRef (allInsts func)
       Nothing -> False)
   hostOv9 <- case lowerHost docOverflow9 of
@@ -777,7 +888,8 @@ pureChecks totalRef failedRef = do
     , okS390xAdd2, okS390xTriple, okS390xLayoutEmit, okS390xDiffers
     , okS390xPureCapless, okCapGlobal, okFiberGlobal, okPingLowers
     , okPingMusttail, okPongMusttail, okMainMusttail, okNoTickOnMusttail
-    , okTickLowers, okTickNoMusttail, okTickCounts, okOv9HostLowers
+    , okTickLowers, okTickNoMusttail, okTickHint, okTickNoFuel
+    , okTickFbLowers, okTickFbNoMusttail, okTickFbCounts, okOv9HostLowers
     , okOv9HostShape, okOv9HostLoads, okOv9S390xLowers, okOv9S390xShape
     , okOv9S390xLoads, okOv9CallerFrame, okOv9cLowers, okOv9cCap
     , okOv9cLoads, okMergeCount, okMergeSize, okMergeRebase, okSplitKept
@@ -837,9 +949,17 @@ toolChecks totalRef failedRef = do
       readProcessWithExitCode (l21 </> "llvm-dis") ["-o", "-", bcPath] ""
     return (code == ExitSuccess
       && "target triple = \"s390x-ibm-linux-gnu\"" `isInfixOf` out)
+  okScrubDrops <- ck "tool: hardening scrub drops zerocallusedregs" $
+    return (scrubS390xHardening [("NIX_HARDENING_ENABLE", "pic relro zerocallusedregs fortify")]
+      == [("NIX_HARDENING_ENABLE", "pic relro fortify")])
+  okScrubKeeps <- ck "tool: hardening scrub keeps other vars byte-for-byte" $
+    return (scrubS390xHardening [("PATH", "/bin"), ("NIX_HARDENING_ENABLE", "pic relro")]
+      == [("PATH", "/bin"), ("NIX_HARDENING_ENABLE", "pic relro")]
+      && scrubS390xHardening [("OTHER", "zerocallusedregs")]
+        == [("OTHER", "zerocallusedregs")])
   okClang <- ck "tool: clang assembles s390x .bc (--target=s390x)" $ do
-    (code, _out, err) <- readProcessWithExitCode clang
-      ["--target=s390x-ibm-linux-gnu", "-c", bcPath, "-o", objPath] ""
+    (code, _out, err) <- runClangS390x clang
+      ["--target=s390x-ibm-linux-gnu", "-c", bcPath, "-o", objPath]
     when (code /= ExitSuccess) (hPutStrLn stderr (take 2000 err))
     return (code == ExitSuccess)
   okMachine <- ck "tool: object machine is EM_S390 (22)" $ do
@@ -864,6 +984,7 @@ toolChecks totalRef failedRef = do
           ["-passes=verify", "-disable-output", hostBc]
   return (and
     [ okBc, okBcanalyzer, okVerify, okDisLayout, okDisTriple
+    , okScrubDrops, okScrubKeeps
     , okClang, okMachine, okEndian, okHostVerify
     ])
 
