@@ -1652,6 +1652,76 @@
       "notes": "OS strings over base/bytestring/deepseq/exceptions/template-haskell; no C sources per pinned .cabal. Evidence: scanner(os-string-2.0.8.tar.gz): whole-tree unsupported-private-rts [cpp, foreign_import_prim, ordinary_ffi, template_haskell] (30 files; template_haskell in Common.hs/Internal.hs/Internal/Types.hs staging needs sandbox); library-attributed (System/) unsupported-private-rts [cpp, foreign_import_prim, ordinary_ffi, template_haskell] (12 files; Internal.hs + Data/ByteString/Short/Internal.hs declare UnliftedFFITypes (INV-FFI-003)). Tarball SRI verified with nix hash file --sri against nix/stackage-914-snapshot.nix. Store GHC 9.14.1 --make -j2 -O0 (-XCPP -XPatternGuards): 11 library modules compiled, exit 0, zero warnings; wave15 driver printed wave15-osstring=True, exit 0.",
       "owner": "Moritz Angermann <moritz@zw3rk.com>",
       "verification_status": "scanner-verified-source"
+    },
+    {
+      "name": "StateVar",
+      "version": "1.2.2",
+      "category": "pure",
+      "classification": "shim-required",
+      "license": "BSD-3-Clause",
+      "origin": "hackage-pinned",
+      "sha256": "sha256-Xks52jlWVqWYJ7AoBQiq/ccDNXmLUOXW/VJZYCYlGCU=",
+      "native_deps": [],
+      "patches": [],
+      "notes": "State variables (IORef/STM/TVar getters/setters) over base/stm/transformers; no C sources per pinned .cabal. Evidence: scanner(StateVar-1.2.2.tar.gz): whole-tree shim-required [cpp] (3 files; .cabal default other-extensions CPP + src/Data/StateVar.hs uses CPP); library-attributed (src/) shim-required [cpp] (1 file). Tarball SRI verified with nix hash file --sri against nix/stackage-914-snapshot.nix (version pinned by upstream nightly-2026-11-22). Store GHC 9.14.1 --make -j2 -O0 (-XCPP + cabal DeriveDataTypeable/MultiParamTypeClasses/FunctionalDependencies/FlexibleInstances/TypeFamilies): 1 library module compiled, exit 0 (one pre-existing -Wderiving-typeable warning only); combined 38-module wave16 --make linked and the wave16 driver printed wave16-statevar=42, exit 0, stable across reruns.",
+      "owner": "Moritz Angermann <moritz@zw3rk.com>",
+      "verification_status": "scanner-verified-source"
+    },
+    {
+      "name": "distributive",
+      "version": "0.6.3",
+      "category": "pure",
+      "classification": "shim-required",
+      "license": "BSD-3-Clause",
+      "origin": "hackage-pinned",
+      "sha256": "sha256-rusCiiPbn5sHPiSmvXZrebnVjCtAewa/MylsJ+kmS6o=",
+      "native_deps": [],
+      "patches": [],
+      "notes": "Distributive functors over base/transformers (+tagged under the default tagged flag); no C sources per pinned .cabal. Evidence: scanner(distributive-0.6.3.tar.gz): whole-tree shim-required [cpp, template_haskell] (5 files; template_haskell is test-only tests/GenericsSpec.hs); library-attributed (src/) shim-required [cpp] (2 files; src/Data/Distributive.hs uses CPP). Tarball SRI verified with nix hash file --sri against nix/stackage-914-snapshot.nix (version pinned by upstream nightly-2026-11-22). Store GHC 9.14.1 --make -j2 -O0 (-XCPP): 2 library modules compiled, exit 0, zero warnings; combined 38-module wave16 --make linked and the wave16 driver printed wave16-distributive=Identity [1,2,3], exit 0, stable across reruns.",
+      "owner": "Moritz Angermann <moritz@zw3rk.com>",
+      "verification_status": "scanner-verified-source"
+    },
+    {
+      "name": "contravariant",
+      "version": "1.5.6",
+      "category": "pure",
+      "classification": "shim-required",
+      "license": "BSD-3-Clause",
+      "origin": "hackage-pinned",
+      "sha256": "sha256-ZfMmA1TuX9Hyx//FTP+Z0it5TCVPBTc0l5rTeCDm7+M=",
+      "native_deps": [],
+      "patches": [],
+      "notes": "Contravariant functors/Divisible over base/transformers (+StateVar under the default StateVar flag); the main Data.Functor.Contravariant module ships in base-4.22, so the package exposes Compose/Divisible/Generic; no C sources per pinned .cabal. Evidence: scanner(contravariant-1.5.6.tar.gz): whole-tree shim-required [cpp] (5 files); library-attributed (src/) shim-required [cpp] (3 files). Tarball SRI verified with nix hash file --sri against nix/stackage-914-snapshot.nix (version pinned by upstream nightly-2026-11-22). Store GHC 9.14.1 --make -j2 -O0 (-XCPP -Wno-star-is-type): 3 library modules compiled, exit 0 (pre-existing Safe-Haskell GeneralizedNewtypeDeriving warnings only); combined 38-module wave16 --make linked and the wave16 driver printed wave16-contravariant=True + wave16-divisible=True, exit 0, stable across reruns.",
+      "owner": "Moritz Angermann <moritz@zw3rk.com>",
+      "verification_status": "scanner-verified-source"
+    },
+    {
+      "name": "indexed-traversable",
+      "version": "0.1.5",
+      "category": "pure",
+      "classification": "shim-required",
+      "license": "BSD-2-Clause",
+      "origin": "hackage-pinned",
+      "sha256": "sha256-ZCNZfTUorGbFS+qrn1QIQpwKKbjLmMRaFkXyVa73/vA=",
+      "native_deps": [],
+      "patches": [],
+      "notes": "Indexed foldables/traversables over array/base/containers/transformers; no C sources per pinned .cabal. Evidence: scanner(indexed-traversable-0.1.5.tar.gz): whole-tree shim-required [cpp] (8 files); library-attributed (src/) shim-required [cpp] (7 files; 4 exposed WithIndex.* modules + CoerceCompat/GhcList/WithIndex internals). Tarball SRI verified with nix hash file --sri against nix/stackage-914-snapshot.nix (version pinned by upstream nightly-2026-11-22). Store GHC 9.14.1 --make -j2 -O0 (-XCPP): 7 library modules compiled, exit 0 (one pre-existing -Wtype-equality-out-of-scope warning in WithIndex.hs:241 only); combined 38-module wave16 --make linked and the wave16 driver printed wave16-indexed=[10,21], exit 0, stable across reruns.",
+      "owner": "Moritz Angermann <moritz@zw3rk.com>",
+      "verification_status": "scanner-verified-source"
+    },
+    {
+      "name": "comonad",
+      "version": "5.0.10",
+      "category": "pure",
+      "classification": "shim-required",
+      "license": "BSD-3-Clause",
+      "origin": "hackage-pinned",
+      "sha256": "sha256-6XOd8r9ZRJWAYqTqc73jvzXAh5zuCUTt9/Bb6/mT+cE=",
+      "native_deps": [],
+      "patches": [],
+      "notes": "Comonads and comonad transformers over base/containers/tagged/transformers (+distributive/indexed-traversable under default flags); no C sources per pinned .cabal. Evidence: scanner(comonad-5.0.10.tar.gz): whole-tree shim-required [cpp] (17 files; CPP in comonad.cabal default other-extensions + 4 src modules); library-attributed (src/) shim-required [cpp] (15 files; 4 use CPP). Tarball SRI verified with nix hash file --sri against nix/stackage-914-snapshot.nix (version pinned by upstream nightly-2026-11-22). Store GHC 9.14.1 --make -j2 -O0 (-XCPP + cabal RankNTypes/MultiParamTypeClasses/FunctionalDependencies/FlexibleInstances/UndecidableInstances): 15 library modules compiled, exit 0 (pre-existing Safe-Haskell GeneralizedNewtypeDeriving warnings only); combined 38-module wave16 --make linked and the wave16 driver printed wave16-comonad=7, exit 0, stable across reruns.",
+      "owner": "Moritz Angermann <moritz@zw3rk.com>",
+      "verification_status": "scanner-verified-source"
     }
   ]
 }

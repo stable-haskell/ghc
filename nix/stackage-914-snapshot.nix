@@ -26,10 +26,13 @@
   "call-stack-0.4.0" = fetchurl { url = "https://hackage.haskell.org/package/call-stack-0.4.0/call-stack-0.4.0.tar.gz"; hash = "sha256-QwvPijQE9+VTGVc8C4B7E1aUbwyPKJuz2a+yecY2uHs="; };
   "code-page-0.2.1" = fetchurl { url = "https://hackage.haskell.org/package/code-page-0.2.1/code-page-0.2.1.tar.gz"; hash = "sha256-svkOGcYe2Kb/cpX38SPUqZE8eQ1M8sYCm8KZKT/bKqo="; };
   "colour-2.3.7" = fetchurl { url = "https://hackage.haskell.org/package/colour-2.3.7/colour-2.3.7.tar.gz"; hash = "sha256-HzsQVWdavk4zYoAMyb96ubkt/fIaH2yCslJhEnC+loA="; };
+  "comonad-5.0.10" = fetchurl { url = "https://hackage.haskell.org/package/comonad-5.0.10/comonad-5.0.10.tar.gz"; hash = "sha256-6XOd8r9ZRJWAYqTqc73jvzXAh5zuCUTt9/Bb6/mT+cE="; };
   "containers-0.8" = fetchurl { url = "https://hackage.haskell.org/package/containers-0.8/containers-0.8.tar.gz"; hash = "sha256-scESf/V7b4RNCzDOpUpiwByhRqSe1JU0hb4a84mpS9g="; };
+  "contravariant-1.5.6" = fetchurl { url = "https://hackage.haskell.org/package/contravariant-1.5.6/contravariant-1.5.6.tar.gz"; hash = "sha256-ZfMmA1TuX9Hyx//FTP+Z0it5TCVPBTc0l5rTeCDm7+M="; };
   "deepseq-1.5.1.0" = fetchurl { url = "https://hackage.haskell.org/package/deepseq-1.5.1.0/deepseq-1.5.1.0.tar.gz"; hash = "sha256-P06H46vgYBeFVRA0rn6vJy9+hlqOmMbtvEFdR9hY4Xs="; };
   "directory-1.3.10.0" = fetchurl { url = "https://hackage.haskell.org/package/directory-1.3.10.0/directory-1.3.10.0.tar.gz"; hash = "sha256-gOdPH5zY+I9w4jCytA6WUFfMobZvvhUQEcRC0Lpz5fc="; };
   "directory-ospath-streaming-0.3" = fetchurl { url = "https://hackage.haskell.org/package/directory-ospath-streaming-0.3/directory-ospath-streaming-0.3.tar.gz"; hash = "sha256-fobuT00XyY9JQ+o+IkRIVjhwEj4ZpdDSq0uHTvXxD0I="; };
+  "distributive-0.6.3" = fetchurl { url = "https://hackage.haskell.org/package/distributive-0.6.3/distributive-0.6.3.tar.gz"; hash = "sha256-rusCiiPbn5sHPiSmvXZrebnVjCtAewa/MylsJ+kmS6o="; };
   "dlist-1.0" = fetchurl { url = "https://hackage.haskell.org/package/dlist-1.0/dlist-1.0.tar.gz"; hash = "sha256-Fz1jcyi7Fz/MNl8w0p/0qUKSoeDlVYrrPfwR3oFRARU="; };
   "doctest-parallel-0.4.1" = fetchurl { url = "https://hackage.haskell.org/package/doctest-parallel-0.4.1/doctest-parallel-0.4.1.tar.gz"; hash = "sha256-urAczMMugBhkPO8B6MqlwIsTtm+m8KUg19AUxQN+qgU="; };
   "edit-distance-0.2.2.1" = fetchurl { url = "https://hackage.haskell.org/package/edit-distance-0.2.2.1/edit-distance-0.2.2.1.tar.gz"; hash = "sha256-PoiF7i9WrU2pQPBDro+YHuL+M2tejkuj90Ns/09SbEo="; };
@@ -46,6 +49,7 @@
   "hostname-1.0" = fetchurl { url = "https://hackage.haskell.org/package/hostname-1.0/hostname-1.0.tar.gz"; hash = "sha256-m0PasbbaUh81aFsgVV2gBzjI4TbrlyRYx4YkJAapz1w="; };
   "hspec-expectations-0.8.4" = fetchurl { url = "https://hackage.haskell.org/package/hspec-expectations-0.8.4/hspec-expectations-0.8.4.tar.gz"; hash = "sha256-e43efiMOz9qQyV/YBHiyRKReaGAvs91KdvRxBhm+If8="; };
   "if-0.1.0.0" = fetchurl { url = "https://hackage.haskell.org/package/if-0.1.0.0/if-0.1.0.0.tar.gz"; hash = "sha256-KPZz6Gfb4PUTJNl/y3iEZzo0kSWTdGUgpHARaxZ6FB0="; };
+  "indexed-traversable-0.1.5" = fetchurl { url = "https://hackage.haskell.org/package/indexed-traversable-0.1.5/indexed-traversable-0.1.5.tar.gz"; hash = "sha256-ZCNZfTUorGbFS+qrn1QIQpwKKbjLmMRaFkXyVa73/vA="; };
   "mtl-2.3.1" = fetchurl { url = "https://hackage.haskell.org/package/mtl-2.3.1/mtl-2.3.1.tar.gz"; hash = "sha256-IXjxy2D+Kky3gIJ6K/urAbVu7ZL39QLcco/s2fVs3Kc="; };
   "nanospec-0.2.2" = fetchurl { url = "https://hackage.haskell.org/package/nanospec-0.2.2/nanospec-0.2.2.tar.gz"; hash = "sha256-zxTMwrKWyRAADNw+tRs3OJs+uUE5OEuVVdt5uBKFleU="; };
   "optparse-applicative-0.19.0.0" = fetchurl { url = "https://hackage.haskell.org/package/optparse-applicative-0.19.0.0/optparse-applicative-0.19.0.0.tar.gz"; hash = "sha256-zxau79ghcwx3OER/p8a3rafKHJzCVADWTvKDKU00WHE="; };
@@ -61,6 +65,7 @@
   "regex-posix-0.96.0.2" = fetchurl { url = "https://hackage.haskell.org/package/regex-posix-0.96.0.2/regex-posix-0.96.0.2.tar.gz"; hash = "sha256-flcEYMNcXe7FTRukYwXdtGecfUquhPYx3Qxh2q6qgVA="; };
   "regex-tdfa-1.3.2.7" = fetchurl { url = "https://hackage.haskell.org/package/regex-tdfa-1.3.2.7/regex-tdfa-1.3.2.7.tar.gz"; hash = "sha256-kJtQ0MtwO72PDmJ+2l1xAbz8fDcyBbLhohh+msz5qGI="; };
   "splitmix-0.1.3.2" = fetchurl { url = "https://hackage.haskell.org/package/splitmix-0.1.3.2/splitmix-0.1.3.2.tar.gz"; hash = "sha256-ph1OizD1oWUm19MRcbZ0rnkk0iB/N4Bg0TNjvYeU3ow="; };
+  "StateVar-1.2.2" = fetchurl { url = "https://hackage.haskell.org/package/StateVar-1.2.2/StateVar-1.2.2.tar.gz"; hash = "sha256-Xks52jlWVqWYJ7AoBQiq/ccDNXmLUOXW/VJZYCYlGCU="; };
   "stm-2.5.3.1" = fetchurl { url = "https://hackage.haskell.org/package/stm-2.5.3.1/stm-2.5.3.1.tar.gz"; hash = "sha256-67BGU5HtzmeH6VS+8NAkbsAHsskJa3whrWmrfYAmMOc="; };
   "syb-0.7.4" = fetchurl { url = "https://hackage.haskell.org/package/syb-0.7.4/syb-0.7.4.tar.gz"; hash = "sha256-3crKmD9noXDAz9vQN6Jod5iA4vm1f5MTXqzLauTF2j8="; };
   "tagged-0.8.10" = fetchurl { url = "https://hackage.haskell.org/package/tagged-0.8.10/tagged-0.8.10.tar.gz"; hash = "sha256-F+95HrTK8xSjtLFYgnoPH0tpXCokrwh18J49jBD1bF0="; };
