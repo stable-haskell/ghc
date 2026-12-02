@@ -10,7 +10,7 @@
 -- Usage: @NofibScalingRunner [--reps N] [--only prog,...]@
 module Main (main) where
 
-import Data.Char (toLower)
+import Data.Char (intToDigit, toLower)
 import Data.List (intercalate)
 import Data.Time.Clock (diffUTCTime, getCurrentTime)
 import Data.IORef (newIORef, readIORef, writeIORef)
@@ -35,12 +35,13 @@ jsonStr s = '"' : concatMap esc s ++ "\""
     esc c
       | c < ' '   = "\\u" ++ hex4 (fromEnum c)
       | otherwise = [c]
-    hex4 n = let h = "0123456789abcdef"
-             in [ h !! ((n `div` 4096) `mod` 16)
-                , h !! ((n `div` 256) `mod` 16)
-                , h !! ((n `div` 16) `mod` 16)
-                , h !! (n `mod` 16)
-                ]
+    -- Total: the caller passes 'fromEnum c' (never negative), so each
+    -- 'mod 16' index lands in @[0..15]@ where 'intToDigit' is defined.
+    hex4 n = [ intToDigit ((n `div` 4096) `mod` 16)
+             , intToDigit ((n `div` 256) `mod` 16)
+             , intToDigit ((n `div` 16) `mod` 16)
+             , intToDigit (n `mod` 16)
+             ]
 
 -- | Force full evaluation of a kernel output string.
 forceOut :: String -> IO ()
@@ -102,11 +103,23 @@ timeCell prog tier repsWanted = do
       l <- return $! length o
       go ref (k - 1) (acc + l)
 
-parseArgs :: [String] -> (Int, [String])
+-- | Total read of the @--reps@ count: a fully-consumed 'Int' literal
+-- (negative values keep their historical meaning and select the
+-- auto-sized count downstream). Anything else is a usage error, never
+-- a 'Prelude.read' exception.
+readReps :: String -> Maybe Int
+readReps s = case (reads s :: [(Int, String)]) of
+  [(n, "")] -> Just n
+  [] -> Nothing
+  (_ : _) -> Nothing
+
+parseArgs :: [String] -> Either String (Int, [String])
 parseArgs = go 0 []
   where
-    go reps only [] = (reps, only)
-    go _ only ("--reps" : n : rest) = go (read n) only rest
+    go reps only [] = Right (reps, only)
+    go _ only ("--reps" : n : rest) = case readReps n of
+      Just r -> go r only rest
+      Nothing -> Left ("invalid --reps value: " ++ n ++ " (want an integer)")
     go reps _ ("--only" : names : rest) =
       go reps (splitComma names) rest
     go reps only (_ : rest) = go reps only rest
@@ -117,29 +130,33 @@ parseArgs = go 0 []
 main :: IO ()
 main = do
   args <- getArgs
-  let (repsOverride, only) = parseArgs args
-  let progs = case only of
-        [] -> nofibScalingCorpus
-        names -> [ p | p <- nofibScalingCorpus, progName p `elem` names ]
-  if null progs
-    then do
-      hPutStrLn stderr "nofib-scaling: no matching programs"
+  case parseArgs args of
+    Left err -> do
+      hPutStrLn stderr ("nofib-scaling: " ++ err)
       exitFailure
-    else do
-      -- Sacrificial first cell: absorbs one-time per-process GMP/RTS
-      -- warmup so the recorded cells all start from steady state.
-      case progs of
-        (p0 : _) -> do
-          let (firstFast, _, _) = progTiers p0
-          _ <- timeCell p0 firstFast 1
-          return ()
-        [] -> return ()
-      cells <- mapM (runProgram repsOverride) progs
-      putStrLn "{"
-      putStrLn "  \"cells\": ["
-      putStrLn (intercalate ",\n" cells)
-      putStrLn "  ]"
-      putStrLn "}"
+    Right (repsOverride, only) -> do
+      let progs = case only of
+            [] -> nofibScalingCorpus
+            names -> [ p | p <- nofibScalingCorpus, progName p `elem` names ]
+      if null progs
+        then do
+          hPutStrLn stderr "nofib-scaling: no matching programs"
+          exitFailure
+        else do
+          -- Sacrificial first cell: absorbs one-time per-process GMP/RTS
+          -- warmup so the recorded cells all start from steady state.
+          case progs of
+            (p0 : _) -> do
+              let (firstFast, _, _) = progTiers p0
+              _ <- timeCell p0 firstFast 1
+              return ()
+            [] -> return ()
+          cells <- mapM (runProgram repsOverride) progs
+          putStrLn "{"
+          putStrLn "  \"cells\": ["
+          putStrLn (intercalate ",\n" cells)
+          putStrLn "  ]"
+          putStrLn "}"
   where
     runProgram repsOverride prog = do
       let (fast, norm, slow) = progTiers prog
