@@ -457,6 +457,9 @@ EOF
     mkdir -p "$alex_boot"
     "$BIN_DIR/happy" "$alex_src/src/Parser.y" -o "$alex_boot/Parser.hs"
     cp "$alex_src/boot/Scan.hs" "$alex_boot/Scan.hs"
+    find "$alex_src/src" "$alex_boot" -name '*.hs' -exec sed -i.bak -E \
+      's/(`(notE|e)lem`[[:space:]]+)("([^"\\]|\\.)*")/\1(\3 :: String)/g' {} +
+    find "$alex_src/src" "$alex_boot" -name '*.hs.bak' -delete
 
     run_logged "$LOG_DIR/alex.log" \
       "$MHS_BIN" "${MHS_RTS[@]}" -z -s \
