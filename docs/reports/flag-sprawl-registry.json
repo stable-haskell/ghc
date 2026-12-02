@@ -17752,8 +17752,8 @@
       "default": "false",
       "production_reads": 66,
       "production_mentions": 0,
-      "test_refs": 511,
-      "override_refs": 320,
+      "test_refs": 513,
+      "override_refs": 322,
       "hot_reads": 66,
       "first_hot_read": "jvm/compiler/src/ghcjvm/compiler/Admission.java:1873",
       "values_seen": [],
@@ -21680,8 +21680,8 @@
       "default": "false",
       "production_reads": 27,
       "production_mentions": 1,
-      "test_refs": 479,
-      "override_refs": 374,
+      "test_refs": 484,
+      "override_refs": 379,
       "hot_reads": 28,
       "first_hot_read": "jvm/rts/src/ghcjvm/rts/Apply.java:36",
       "values_seen": [],
@@ -21939,24 +21939,24 @@
       "test_refs": 6,
       "override_refs": 7,
       "hot_reads": 1,
-      "first_hot_read": "jvm/rts/src/ghcjvm/rts/Loader.java:1641",
+      "first_hot_read": "jvm/rts/src/ghcjvm/rts/Loader.java:1667",
       "values_seen": [],
       "defining": [
         {
           "file": "jvm/rts/src/ghcjvm/rts/Loader.java",
-          "line": 1621,
+          "line": 1647,
           "role": "override",
           "detail": "-D=true"
         },
         {
           "file": "jvm/rts/src/ghcjvm/rts/Loader.java",
-          "line": 1636,
+          "line": 1662,
           "role": "override",
           "detail": "-Dflag"
         },
         {
           "file": "jvm/rts/src/ghcjvm/rts/Loader.java",
-          "line": 1641,
+          "line": 1667,
           "role": "read",
           "detail": "parseBoolean(getProperty)=false"
         },
@@ -22009,24 +22009,24 @@
       "test_refs": 6,
       "override_refs": 7,
       "hot_reads": 1,
-      "first_hot_read": "jvm/rts/src/ghcjvm/rts/Loader.java:1652",
+      "first_hot_read": "jvm/rts/src/ghcjvm/rts/Loader.java:1678",
       "values_seen": [],
       "defining": [
         {
           "file": "jvm/rts/src/ghcjvm/rts/Loader.java",
-          "line": 1622,
+          "line": 1648,
           "role": "override",
           "detail": "-Dflag"
         },
         {
           "file": "jvm/rts/src/ghcjvm/rts/Loader.java",
-          "line": 1646,
+          "line": 1672,
           "role": "override",
           "detail": "-D=com.acme.*"
         },
         {
           "file": "jvm/rts/src/ghcjvm/rts/Loader.java",
-          "line": 1652,
+          "line": 1678,
           "role": "read",
           "detail": "System.getProperty="
         },
@@ -24608,8 +24608,8 @@
       "default": "unset",
       "production_reads": 1,
       "production_mentions": 1,
-      "test_refs": 25,
-      "override_refs": 25,
+      "test_refs": 27,
+      "override_refs": 27,
       "hot_reads": 2,
       "first_hot_read": "jvm/rts/src/ghcjvm/rts/RtsCounters.java:44",
       "values_seen": [],
@@ -24707,6 +24707,18 @@
         {
           "file": "tests/bench/test_rts_mvar_backoff_triad.py",
           "line": 60,
+          "role": "override",
+          "detail": "-D=true"
+        },
+        {
+          "file": "tests/bench/test_rts_stm_deep_triad.py",
+          "line": 5,
+          "role": "override",
+          "detail": "-D=true"
+        },
+        {
+          "file": "tests/bench/test_rts_stm_deep_triad.py",
+          "line": 420,
           "role": "override",
           "detail": "-D=true"
         },
