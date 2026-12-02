@@ -115,3 +115,28 @@ Each entry records:
 1. Verified `TODO.md` and `estimation-dashboard.json` (`311` samples) in sync with zero drift.
 2. Sent firm token-burn batching reminder to Hydrogen (`%1`) to hold `tier2_hydrogen <= 35/hr` via a single `25–30m` harvest/refill timer while keeping `muse` concurrency high.
 3. Logged Pass #4 cleanly in `docs/operations/WORK-GROOMING-LOG.md`.
+
+---
+
+## Pass #5 — 2026-12-02 12:26 JST (2026-12-02 03:26 UTC)
+
+### Findings Across Layers 1–5
+- **Layer 1 (Milestones):** `19 / 26` tracks `DONE`, `7` `ACTIVE`. Major landings since Pass #4:
+  - **Gantt `IN_FLIGHT` fix (`4d371a510`):** Default slots raised `6/2 -> 12/3` and all 9 active `IN_FLIGHT` bars anchored across `Now`.
+  - **Lane 111 (`ee3c5c35c`):** `perf-dashboard.html` `118` NoFib denominator breakdown, Section `4b` log-scale Spider/Radar SVG, and multi-speed missing-cell status badges.
+  - **Lane 112 (`04ebbc3e0` + `a2304ef20`):** `ingest_runtests()` verbatim verdicts (`apply_gates=False`), restoring exact upstream `runtests.py` pass counts (`runs=41`).
+  - **Lane 113 (`74acbac4c`):** Mechanical fail-closed same-tree compiler/testsuite guard in `scripts/run_upstream_runtests.py` (`16/16` triad OK).
+  - **Hydrogen parallel tracks:** `mb-s390x` (`794d7ca30`), WasmGC (`f04394063`/`793992bf7`), Stackage Waves 6–7 (`+12` packages), `PureTh` 12-module triad (`82f901736`), flagship differential triad (`c7e4e3b86`), and W43/W13 triad reconciliation (`5f940b59b`/`328c0ea7e`).
+- **Layer 2 (Tracks, `INV-TEST-005`):** Audited all `19 DONE` / `7 ACTIVE` tracks — all active `prod_pct` values remain truthful pending post-Slices-A..F sweep ingestion & multibackend/flagship receipts.
+- **Layer 3 (Slices & `TODO.md`):** `sync_todo_tracks --check` OK; `estimation-dashboard --check` OK (`336` samples, up from `311`).
+- **Layer 4 (Lanes & Jobs):**
+  - `0` orphaned `_supervise` PIDs; `3/3` remote hosts 100% active (`darwin-3` `job-0629` running 52m cleanly post-disk-cleanup + `job-0630..0632` queued; `darwin-4` `job-0588` `post-slices-af-nofib-norm` + `job-0617/0618` queued; `darwin-5` `job-0634` `full-28x-w43-packages-200x-soak`).
+  - Disk health restored: `darwin-3` `123 MiB -> 14 GiB` free (`93%`), `darwin-4` `5.1 GiB -> 16 GiB` free (`92%`), `darwin-5` `59 GiB` free (`72%`).
+  - `muse_fleet`: `live=22` (`wrong_model=0`, `no_session_log=0`, `tier2_tasks=1`, `invoke_subagent=0`); `tier2_hydrogen` trending down (`88.0/hr -> 64.0/hr -> 55.0/hr`).
+  - Pruned `4` stale/missing worktree registrations (`worktrees_after=42`).
+- **Layer 5 (Signals):** `remediation-backlog.json` `64` items (`16 P2 / 48 P3`); W43 `slice{10,11,13,14,15}` reconciliation ruling sent to Hydrogen.
+
+### Decisions & Actions Taken
+1. Pruned `4` stale/missing worktree registrations safely while preserving all active Hydrogen/subagent worktrees.
+2. Verified `TODO.md` and `estimation-dashboard.json` (`336` samples) in sync with zero drift.
+3. Logged Pass #5 cleanly in `docs/operations/WORK-GROOMING-LOG.md`.
