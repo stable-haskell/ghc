@@ -24,3 +24,7 @@
 0024-typecheck-import-traversal-explicitly-for-self-hosti.patch	simplify	typecheck: import traversal explicitly for self-hosting
 0025-base-keep-ap-and-liftM-on-monadic-binds.patch	simplify	base: keep ap and liftM on monadic binds
 0026-lib-hide-GHC.Generics.prec-in-Data.Functor.Classes.patch	simplify	lib: hide GHC.Generics.prec in Data.Functor.Classes
+0027-Honor-ApplicativeDo-when-desugaring-do-blocks.patch	simplify	Honor ApplicativeDo when desugaring do blocks
+0028-Invalidate-old-family-caches-and-match-the-Applicati.patch	simplify	Invalidate old family caches and match the
+0029-Load-generic-representations-only-for-Generic-derivi.patch	simplify	Load generic representations only for Generic deriving
+0030-Require-owning-class-instances-for-associated-family.patch	simplify	Require owning class instances for associated family

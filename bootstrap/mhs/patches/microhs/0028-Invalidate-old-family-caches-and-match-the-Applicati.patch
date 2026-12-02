@@ -1,0 +1,105 @@
+From 82ec4be1f562cce375a53a1f51a9bc7500db5f29 Mon Sep 17 00:00:00 2001
+From: Moritz Angermann <moritz@zw3rk.com>
+Date: Wed, 2 Dec 2026 18:34:20 +0900
+Subject: [PATCH 28/30] Invalidate old family caches and match the
+ ApplicativeDo default
+
+---
+ src/MicroHs/Compile.hs      |  8 ++++----
+ src/MicroHs/CompileCache.hs | 22 ++++++++++++----------
+ 2 files changed, 16 insertions(+), 14 deletions(-)
+
+diff --git a/src/MicroHs/Compile.hs b/src/MicroHs/Compile.hs
+index be4c1315..4441a629 100644
+--- a/src/MicroHs/Compile.hs
++++ b/src/MicroHs/Compile.hs
+@@ -87,13 +87,13 @@ loadEmbedded flags ach =
+ getCached :: Flags -> IO Cache
+ getCached flags | not (readCache flags) = return emptyCache
+ getCached flags = do
+-  mcash <- loadCached mhsVersion (cacheName flags)
++  mcash <- loadCached mhsVersion (applicativeDo flags) (cacheName flags)
+   case mcash of
+     NoCacheFile ->
+       return emptyCache
+     OtherCompiler -> do
+       when (verbosityGT flags 0) $
+-        putStrLn $ "Ignoring saved cache " ++ show (cacheName flags) ++ ", it was written by another compiler"
++        putStrLn $ "Ignoring saved cache " ++ show (cacheName flags) ++ ", its compiler version, cache format or options differ"
+       return emptyCache
+     LoadedCache cash -> do
+       when (loading flags || verbosityGT flags 0) $
+@@ -105,7 +105,7 @@ maybeSaveCache flags cash =
+   when (writeCache flags) $ do
+     when (verbosityGT flags 0) $
+       putStrLn $ "Saving cache " ++ show (cacheName flags)
+-    saveCache mhsVersion (cacheName flags) cash
++    saveCache mhsVersion (applicativeDo flags) (cacheName flags) cash
+ 
+ -- Load the real modules for imported boot modules.
+ -- Doing so can result in more boot imports, so we recurse.
+@@ -258,7 +258,7 @@ compileModule flags impt mn pathfn file = do
+       c' <- get
+       when (writeCache flags && null (getBoots c') &&
+             (hadBoots || length (cachedNonPkgModuleNames c') `rem` 120 == 0)) $
+-        liftIO $ saveCache mhsVersion (cacheName flags) (clearWorking c')
++        liftIO $ saveCache mhsVersion (applicativeDo flags) (cacheName flags) (clearWorking c')
+     ImpBoot   -> return ()
+   -- It is possible to do a GC with reductions (System.Mem.performGCWithReduction)
+   -- here, after the first module has been compiled.  By then many CAFs and partial
+diff --git a/src/MicroHs/CompileCache.hs b/src/MicroHs/CompileCache.hs
+index 74600ffe..12f066e4 100644
+--- a/src/MicroHs/CompileCache.hs
++++ b/src/MicroHs/CompileCache.hs
+@@ -153,20 +153,22 @@ addPackage mf p c = c{
+ -- must not be read.
+ -- Change cacheFormat when the layout of the cache changes.
+ cacheFormat :: Int
+-cacheFormat = 1
++cacheFormat = 2
+ 
+--- The first line of the cache file, for a compiler version.
+-cacheHeader :: String -> BS.ByteString
+-cacheHeader version = BS.pack $ "MicroHs cache, compiler " ++ version ++ ", format " ++ show cacheFormat ++ "\n"
++-- The first line of the cache file, for a compiler version and CLI default.
++cacheHeader :: String -> Bool -> BS.ByteString
++cacheHeader version appDo = BS.pack $
++  "MicroHs cache, compiler " ++ version ++ ", format " ++ show cacheFormat ++
++  (if appDo then ", -XApplicativeDo" else "") ++ "\n"
+ 
+ -- Write the cache atomically: fully write a temporary file, then
+ -- rename it over the destination, so an interrupt or crash can never
+ -- leave a truncated cache behind.
+-saveCache :: String -> FilePath -> Cache -> IO ()
+-saveCache version fn cash = do
++saveCache :: String -> Bool -> FilePath -> Cache -> IO ()
++saveCache version appDo fn cash = do
+   let tmp = fn ++ ".tmp"
+   h <- openBinaryFile tmp WriteMode
+-  BS.hPut h (cacheHeader version)
++  BS.hPut h (cacheHeader version appDo)
+   hSerialize h (forceCache cash)
+   hClose h
+   renameFile tmp fn
+@@ -176,15 +178,15 @@ data LoadedCache
+   | OtherCompiler                       -- the cache was written by another compiler
+   | LoadedCache Cache
+ 
+-loadCached :: String -> FilePath -> IO LoadedCache
+-loadCached version fn = do
++loadCached :: String -> Bool -> FilePath -> IO LoadedCache
++loadCached version appDo fn = do
+   mhin <- openBinaryFileM fn ReadMode
+   case mhin of
+     Nothing ->
+       return NoCacheFile
+     Just hin -> do
+       bs <- BS.hGetContents hin
+-      let hdr = cacheHeader version
++      let hdr = cacheHeader version appDo
+       if hdr `BS.isPrefixOf` bs then
+         LoadedCache <$> readSerializedBS (BS.drop (BS.length hdr) bs)
+       else
+-- 
+2.54.0
+
