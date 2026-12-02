@@ -566,9 +566,17 @@ public final class Loader extends ClassLoader {
     java.util.Set<String> directWorkers = directWorkerOwners(internalName, modulePrefix, model);
     java.util.ArrayList<InvokeDynamicEntry> indys = new java.util.ArrayList<>();
     java.util.ArrayList<DynamicConstantPoolEntry> condys = new java.util.ArrayList<>();
+    // Cold-start: the same lane descriptors recur hundreds of times per
+    // class, so each repeat would re-pay the exemption probes plus a full
+    // MethodTypeDesc parse for an identical string. The verdict is a pure
+    // function of the (owner, prefix, desc) triple — the first two fixed
+    // for this check — so a per-call pass set skips only repeats of
+    // strings that already passed at an earlier position. A refusal aborts
+    // the check, so refused strings are never recorded and never replayed.
+    java.util.Set<String> descriptorPasses = new java.util.HashSet<>();
     for (PoolEntry e : model.constantPool()) {
       if (e instanceof InvokeDynamicEntry indy) {
-        descriptor(internalName, modulePrefix, indy.nameAndType().type().stringValue());
+        descriptorCached(internalName, modulePrefix, indy.nameAndType().type().stringValue(), descriptorPasses);
         indys.add(indy);
       } else if (e instanceof DynamicConstantPoolEntry dyn) {
         // Wave 22B: CONSTANT_Dynamic is allowlisted strictly for
@@ -613,9 +621,9 @@ public final class Loader extends ClassLoader {
           hostDescriptor(internalName, mre.type().stringValue());
         }
       } else if (e instanceof NameAndTypeEntry nt) {
-        descriptor(internalName, modulePrefix, nt.type().stringValue());
+        descriptorCached(internalName, modulePrefix, nt.type().stringValue(), descriptorPasses);
       } else if (e instanceof MethodTypeEntry mt) {
-        descriptor(internalName, modulePrefix, mt.descriptor().stringValue());
+        descriptorCached(internalName, modulePrefix, mt.descriptor().stringValue(), descriptorPasses);
       }
     }
     // Zero-bytecode-decode fast path: without a cross-module hs/* worker
@@ -1590,6 +1598,24 @@ public final class Loader extends ClassLoader {
     } catch (IllegalArgumentException e) {
       throw new Rejected(owner + ": malformed descriptor " + desc);
     }
+  }
+
+  /**
+   * Memoized {@link #descriptor} for one {@link #check} call. The first
+   * occurrence of a descriptor string validates exactly as before (same
+   * calls, same order, same refusal object); a repeat of a string that
+   * already passed is skipped. Refused strings are never recorded: the
+   * first refusal aborts the check, so no verdict is ever replayed and no
+   * verdict ever crosses classes, links, or owners (owner and prefix are
+   * fixed for the whole call).
+   */
+  private static void descriptorCached(String owner, String prefix, String desc,
+      java.util.Set<String> passes) throws Rejected {
+    if (passes.contains(desc)) {
+      return;
+    }
+    descriptor(owner, prefix, desc);
+    passes.add(desc);
   }
 
   private static void classDesc(String owner, String prefix, ClassDesc d) throws Rejected {
