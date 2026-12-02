@@ -358,21 +358,29 @@ final class BigNatFastArithShow {
     // an > bn from here.
     long[][] tq;
     if (an == 5 && bn == 1) {
+      // W-lane read-once 5x1 chain: each dividend limb is consumed twice
+      // below (quotient digit and remainder update), so it is read once
+      // into a local (6 reads, was 11) and the chain runs read-free.
       long b0 = conLimb(cb, 0);
       if (b0 == 0L) {
         return null;
       }
+      long a4 = conLimb(ca, 4);
+      long a3 = conLimb(ca, 3);
+      long a2 = conLimb(ca, 2);
+      long a1 = conLimb(ca, 1);
+      long a0 = conLimb(ca, 0);
       long rem = 0L;
-      long q4 = quot128(rem, conLimb(ca, 4), b0);
-      rem = conLimb(ca, 4) - q4 * b0;
-      long q3 = quot128(rem, conLimb(ca, 3), b0);
-      rem = conLimb(ca, 3) - q3 * b0;
-      long q2 = quot128(rem, conLimb(ca, 2), b0);
-      rem = conLimb(ca, 2) - q2 * b0;
-      long q1 = quot128(rem, conLimb(ca, 1), b0);
-      rem = conLimb(ca, 1) - q1 * b0;
-      long q0 = quot128(rem, conLimb(ca, 0), b0);
-      rem = conLimb(ca, 0) - q0 * b0;
+      long q4 = quot128(rem, a4, b0);
+      rem = a4 - q4 * b0;
+      long q3 = quot128(rem, a3, b0);
+      rem = a3 - q3 * b0;
+      long q2 = quot128(rem, a2, b0);
+      rem = a2 - q2 * b0;
+      long q1 = quot128(rem, a1, b0);
+      rem = a1 - q1 * b0;
+      long q0 = quot128(rem, a0, b0);
+      rem = a0 - q0 * b0;
       int qn = 5;
       if (q4 == 0L) {
         qn = 4;
@@ -589,21 +597,29 @@ final class BigNatFastArithShow {
     }
     // an > bn from here.
     if (an == 5 && bn == 1) {
+      // W-lane read-once 5x1 chain: each dividend limb is consumed twice
+      // below (quotient digit and remainder update), so it is read once
+      // into a local (6 reads, was 11) and the chain runs read-free.
       long b0 = conLimb(cb, 0);
       if (b0 == 0L) {
         return null;
       }
+      long a4 = conLimb(ca, 4);
+      long a3 = conLimb(ca, 3);
+      long a2 = conLimb(ca, 2);
+      long a1 = conLimb(ca, 1);
+      long a0 = conLimb(ca, 0);
       long rem = 0L;
-      long q4 = quot128(rem, conLimb(ca, 4), b0);
-      rem = conLimb(ca, 4) - q4 * b0;
-      long q3 = quot128(rem, conLimb(ca, 3), b0);
-      rem = conLimb(ca, 3) - q3 * b0;
-      long q2 = quot128(rem, conLimb(ca, 2), b0);
-      rem = conLimb(ca, 2) - q2 * b0;
-      long q1 = quot128(rem, conLimb(ca, 1), b0);
-      rem = conLimb(ca, 1) - q1 * b0;
-      long q0 = quot128(rem, conLimb(ca, 0), b0);
-      rem = conLimb(ca, 0) - q0 * b0;
+      long q4 = quot128(rem, a4, b0);
+      rem = a4 - q4 * b0;
+      long q3 = quot128(rem, a3, b0);
+      rem = a3 - q3 * b0;
+      long q2 = quot128(rem, a2, b0);
+      rem = a2 - q2 * b0;
+      long q1 = quot128(rem, a1, b0);
+      rem = a1 - q1 * b0;
+      long q0 = quot128(rem, a0, b0);
+      rem = a0 - q0 * b0;
       int qn = 5;
       if (q4 == 0L) {
         qn = 4;
