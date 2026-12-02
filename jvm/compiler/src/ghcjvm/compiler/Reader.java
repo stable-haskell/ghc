@@ -555,12 +555,28 @@ public final class Reader {
   static Lit lit(Object o) throws Refused {
     Map<String, Object> m = obj(o, "literal");
     String l = str(get(m, "l", "literal"), "l");
+    // Every kind carries its exact canonical payload: contradictory extra
+    // keys (a "bits" beside a number's "type"/"value", ...) are corrupt
+    // input and refuse here instead of being silently ignored downstream.
+    // The null-addr arm below already enforced this precedent.
     return switch (l) {
-      case "number" -> new Lit(l, str(get(m, "type", "number"), "type"), str(get(m, "value", "number"), "value"), null, null, null, null, null);
-      case "char" -> new Lit(l, null, str(get(m, "value", "char"), "value"), null, null, null, null, null);
-      case "float", "double" -> new Lit(l, null, null, str(get(m, "bits", l), "bits"), null, null, null, null);
-      case "string" -> new Lit(l, null, null, null,
-          stringBytes(get(m, "bytes", "string"), "V7.2: string literal bytes"), null, null, null);
+      case "number" -> {
+        exactKeys(m, Set.of("l", "type", "value"), "V7.2 literal");
+        yield new Lit(l, str(get(m, "type", "number"), "type"), str(get(m, "value", "number"), "value"), null, null, null, null, null);
+      }
+      case "char" -> {
+        exactKeys(m, Set.of("l", "value"), "V7.2 literal");
+        yield new Lit(l, null, str(get(m, "value", "char"), "value"), null, null, null, null, null);
+      }
+      case "float", "double" -> {
+        exactKeys(m, Set.of("bits", "l"), "V7.2 literal");
+        yield new Lit(l, null, null, str(get(m, "bits", l), "bits"), null, null, null, null);
+      }
+      case "string" -> {
+        exactKeys(m, Set.of("bytes", "l"), "V7.2 literal");
+        yield new Lit(l, null, null, null,
+            stringBytes(get(m, "bytes", "string"), "V7.2: string literal bytes"), null, null, null);
+      }
       case "null-addr" -> {
         // Exact shape: {l:null-addr} with no extra keys ("l" presence
         // was already enforced above, so size != 1 means extras).
@@ -569,8 +585,12 @@ public final class Reader {
         }
         yield new Lit(l, null, null, null, null, null, null, null);
       }
-      case "rubbish" -> new Lit(l, null, null, null, null, reps(get(m, "reps", "rubbish")), null, null);
+      case "rubbish" -> {
+        exactKeys(m, Set.of("l", "reps"), "V7.2 literal");
+        yield new Lit(l, null, null, null, null, reps(get(m, "reps", "rubbish")), null, null);
+      }
       case "label" -> {
+        exactKeys(m, Set.of("l", "name", "what"), "V7.2 literal");
         String what = str(get(m, "what", "label"), "what");
         if (!LABEL_WHAT.contains(what)) {
           throw new Refused("V7.2: label what must be function or data, not " + what);
@@ -635,10 +655,22 @@ public final class Reader {
         Map<String, Object> at = obj(get(m, "alt_type", "case"), "alt_type");
         String t = str(get(at, "t", "alt_type"), "t");
         AltType altType = switch (t) {
-          case "poly" -> new AltType(t, 0, null, null);
-          case "multi" -> new AltType(t, num(get(at, "arity", "multi"), "arity"), null, null);
-          case "alg" -> new AltType(t, 0, ident(get(at, "tycon", "alg")), null);
-          case "prim" -> new AltType(t, 0, null, rep(str(get(at, "rep", "prim"), "rep")));
+          case "poly" -> {
+            exactKeys(at, Set.of("t"), "V6.4 alt type");
+            yield new AltType(t, 0, null, null);
+          }
+          case "multi" -> {
+            exactKeys(at, Set.of("arity", "t"), "V6.4 alt type");
+            yield new AltType(t, num(get(at, "arity", "multi"), "arity"), null, null);
+          }
+          case "alg" -> {
+            exactKeys(at, Set.of("t", "tycon"), "V6.4 alt type");
+            yield new AltType(t, 0, ident(get(at, "tycon", "alg")), null);
+          }
+          case "prim" -> {
+            exactKeys(at, Set.of("rep", "t"), "V6.4 alt type");
+            yield new AltType(t, 0, null, rep(str(get(at, "rep", "prim"), "rep")));
+          }
           default -> throw new Refused("V6.4: unknown alt type " + t);
         };
         List<Alt> alts = new ArrayList<>();
@@ -650,12 +682,25 @@ public final class Reader {
           for (Object b : arr(get(am, "binders", "alt"), "binders")) {
             bs.add(binder(b));
           }
-          alts.add(new Alt(
-              c,
-              c.equals("data") ? ident(get(con, "con", "data alt")) : null,
-              c.equals("lit") ? lit(get(con, "lit", "lit alt")) : null,
-              List.copyOf(bs),
-              expr(get(am, "rhs", "alt"), version, sink)));
+          Expr rhs = expr(get(am, "rhs", "alt"), version, sink);
+          // Fail closed on an unknown alternative tag: any string other
+          // than default/data/lit is corrupt input (an Alt with null
+          // payloads would silently miscompile downstream).
+          alts.add(switch (c) {
+            case "default" -> {
+              exactKeys(con, Set.of("c"), "V6.4 alt con");
+              yield new Alt(c, null, null, List.copyOf(bs), rhs);
+            }
+            case "data" -> {
+              exactKeys(con, Set.of("c", "con"), "V6.4 alt con");
+              yield new Alt(c, ident(get(con, "con", "data alt")), null, List.copyOf(bs), rhs);
+            }
+            case "lit" -> {
+              exactKeys(con, Set.of("c", "lit"), "V6.4 alt con");
+              yield new Alt(c, null, lit(get(con, "lit", "lit alt")), List.copyOf(bs), rhs);
+            }
+            default -> throw new Refused("V6.4: unknown alt con " + c);
+          });
         }
         // SHOW-A1 V6.4'c: the empty-alts shape needs 2.2-draft.
         // (Replaces the SAC-1 blanket refusal: 2.0/2.1 still refuse here.)

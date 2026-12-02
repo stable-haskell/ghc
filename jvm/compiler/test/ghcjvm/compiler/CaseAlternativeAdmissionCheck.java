@@ -21,7 +21,10 @@ import java.util.Set;
  * binder, constructor table and RHS as their positive twins. Both a lone arm
  * and an arm beside DEFAULT are checked: merely ignoring an arm is not refusal.
  * Unknown alternative kinds are deliberately direct-Reader defensive inputs,
- * not claims of schema validity. No protected validator or producer is changed.
+ * not claims of schema validity: the Reader refuses them with its V6.4
+ * diagnostic before Admission ever sees them, while known-but-misplaced
+ * kinds still reach Admission's typed dispatch refusal and the emitter
+ * backstop below. No protected validator or producer is changed.
  *
  * <p>The separately labelled emitter backstops force an admitted Verdict using
  * the existing package API. Only the exact owned Codegen.Failure counts; null
@@ -166,7 +169,7 @@ public final class CaseAlternativeAdmissionCheck {
     return new Fixture(doc, entry, new Admission(Map.of(doc.module(), doc)));
   }
 
-  private static Fixture ordinary(String type, String kind, boolean besideDefault) throws Json.Refused {
+  private static Map<String, Object> ordinaryValue(String type, String kind, boolean besideDefault) {
     boolean multi = type.equals("multi");
     boolean word = type.equals("prim");
     List<Object> alts = new ArrayList<>();
@@ -174,8 +177,30 @@ public final class CaseAlternativeAdmissionCheck {
     alts.add(alt(kind, List.of(), rhs()));
     Object body = caseBody(type, multi ? con(List.of()) : use("subject"),
         multi ? List.of() : List.of(word ? "int" : "lifted"), 0, "int", alts);
-    return read(document(List.of(function("entry", List.of(binder("seed", List.of("int")),
-        binder("subject", List.of(word ? "int" : "lifted"))), body, false)), multi, 0));
+    return document(List.of(function("entry", List.of(binder("seed", List.of("int")),
+        binder("subject", List.of(word ? "int" : "lifted"))), body, false)), multi, 0);
+  }
+
+  private static Fixture ordinary(String type, String kind, boolean besideDefault) throws Json.Refused {
+    return read(ordinaryValue(type, kind, besideDefault));
+  }
+
+  /**
+   * Unknown alternative kinds refuse in the Reader with the V6.4
+   * diagnostic (fail-closed at the front door); they never reach
+   * Admission or the emitter. The exact diagnostic is pinned, like the
+   * Admission refusals below.
+   */
+  private static void readerRefuses(String label, String type, String kind, boolean besideDefault) {
+    Map<String, Object> value = ordinaryValue(type, kind, besideDefault);
+    try {
+      Reader.read(Json.render(value).getBytes(StandardCharsets.UTF_8));
+    } catch (Json.Refused refusal) {
+      check(label + " direct-Reader typed refusal",
+          ("V6.4: unknown alt con " + kind).equals(refusal.getMessage()), refusal.getMessage());
+      return;
+    }
+    throw new AssertionError(label + ": unknown alternative kind was accepted");
   }
 
   private static String diagnostic(String type, String kind) {
@@ -213,6 +238,10 @@ public final class CaseAlternativeAdmissionCheck {
       for (boolean besideDefault : new boolean[] {false, true}) {
         String type = pair.get(0), kind = pair.get(1);
         String label = type + "/" + kind + (besideDefault ? " beside DEFAULT" : " alone");
+        if (kind.equals("mystery") || kind.equals("DEFAULT")) {
+          readerRefuses(label, type, kind, besideDefault);
+          continue;
+        }
         Fixture fixture = ordinary(type, kind, besideDefault);
         refused(label, fixture, diagnostic(type, kind));
         emitterRefuses(label, fixture, diagnostic(type, kind));
