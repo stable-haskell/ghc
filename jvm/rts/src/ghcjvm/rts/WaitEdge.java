@@ -21,6 +21,11 @@ package ghcjvm.rts;
  * live token, so the stale wake is applied instead of refused and counted.
  * Every {@code MVar} park mints a fresh edge (all blockers keep fresh
  * edges, no exceptions).
+ *
+ * <p>See Note [TVar Commit-to-Wake Lock Order and Watcher Census] in
+ * {@link TVar}: this edge is the terminal node of the
+ * {@code commitLock -> RtsLock -> edge} order (lock-free CAS settlement or a
+ * release store already under {@link RtsLock#LOCK}, never a blocking lock).
  */
 public final class WaitEdge {
   public enum Kind {

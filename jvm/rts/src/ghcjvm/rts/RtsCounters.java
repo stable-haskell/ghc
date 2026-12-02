@@ -36,6 +36,11 @@ import java.util.concurrent.atomic.LongAdder;
  * shutdown when both the trace and these counters are enabled; the
  * existing phase-record schema is untouched (no new keys on phase
  * records, no behavior change when disabled).
+ *
+ * <p>See Note [TVar Commit-to-Wake Lock Order and Watcher Census] in
+ * {@link TVar} for the fail-closed discipline this gate shares with the
+ * TVar watcher census (garbage fails closed to disabled; no zero-cost
+ * hot-path branch when disabled).
  */
 public final class RtsCounters {
   private RtsCounters() {}

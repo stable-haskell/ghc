@@ -16,6 +16,11 @@ package ghcjvm.rts;
  * {@code LOCK} after that write, or (b) the owner's acquisition of the
  * {@link Message} that was published via {@link Waker#postToOwner} while the
  * same lock was held. Goal 0023 must not silently replace this edge.
+ *
+ * <p>See Note [TVar Commit-to-Wake Lock Order and Watcher Census] in
+ * {@link TVar}: this lock is the middle node of the
+ * {@code commitLock -> RtsLock -> edge} order (nests inside per-TVar commit
+ * locks, never the reverse; {@link WaitEdge} settlement never blocks).
  */
 public final class RtsLock {
   /** Sole shared monitor for D2's first implementation. */

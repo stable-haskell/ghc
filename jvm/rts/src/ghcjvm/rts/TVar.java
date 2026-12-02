@@ -15,6 +15,58 @@ import java.util.concurrent.locks.ReentrantLock;
  * watchers are FIFO; cancel removes exactly once.
  */
 public final class TVar {
+  /*
+   * Note [TVar Commit-to-Wake Lock Order and Watcher Census]
+   * ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+   * The three ordering rules every TVar/STM retry path obeys (INV-RTS-004).
+   * Production evidence: all parks hold the ordered commit set across
+   * registration ({@link StmTxn} park paths), all drains hold it across the
+   * claim, and the cancel boundary pre-cancels the group before any edge
+   * settlement ({@link StmTxn#clearWatchesOnWake}).
+   *
+   * <p>1. Acquisition order is commitLock -> RtsLock -> edge, never reverse.
+   * {@code commitLock} (this per-TVar {@link ReentrantLock}, ordered across
+   * TVars by {@link #lockOrderId}) serializes validation, publication, and
+   * watch registration for this cell. {@link RtsLock#LOCK} nests inside it
+   * as the leaf section for watcher-queue, {@code edges}, census, and group
+   * claim/cancel mutation; it is also taken standalone (leaf) by reads such
+   * as {@link #waitEdges}, {@link #pruneDeadEdges}, and {@link #cancelWatch}.
+   * {@code commitLock} is never acquired while holding {@code RtsLock}.
+   * {@link StmRetryGroup} methods take only {@code RtsLock} (reentrantly
+   * under an outer section), adding no new lock edge. {@link WaitEdge} is
+   * the terminal node: settlement is a lock-free {@code VarHandle} CAS
+   * ({@link WaitEdge#tryAwake}, {@link WaitEdge#tryCancel}) or a release
+   * store already under {@code RtsLock} ({@link WaitEdge#awakeUnderLock}),
+   * so no path blocks on an edge.
+   *
+   * <p>2. VarHandle barrier table. Publication is payload-before-version:
+   * {@code VALUE.setRelease} then {@code VERSION.setRelease} (ADR 0013 L1).
+   * Readers use acquire triples (value, version, value with reference
+   * comparison) bounded by {@link #SNAPSHOT_OPTIMISTIC_TRIPLES} with a
+   * {@code commitLock} fallback, so no torn new-version/old-value pair
+   * escapes. {@code watcherCount} is a volatile census: +1 under
+   * {@code RtsLock} at link, zeroed under {@code commitLock} + {@code RtsLock}
+   * when the queue drains, -1 under {@code RtsLock} only on a successful
+   * {@link #cancelWatch} removal (no underflow: the decrement sits strictly
+   * inside the removal branch). The lock-free {@code watcherCount == 0} fast
+   * path in the commit writers is sound for insertions because every
+   * production insertion ({@link #watchGrouped} callers) holds this cell's
+   * {@code commitLock}; removals need no such premise since they can only
+   * send the fast path down the slow path. {@link WaitEdge} state is
+   * volatile with exactly-once CAS transitions; {@link StmRetryGroup} state
+   * is plain and guarded solely by {@code RtsLock}.
+   *
+   * <p>3. Fail-closed bounds. The optimistic snapshot prefix is bounded, the
+   * commit locks are explicit nonfair {@code ReentrantLock}s released in
+   * reverse order, {@link #cancelWatch} removes at most one watch and
+   * reports stale/double cancels as {@code false}, {@link #lockOrderId} is
+   * unique per TVar (never {@link System#identityHashCode}, which would make
+   * commit lock order insertion-dependent), and {@link RtsCounters} folds
+   * its {@code "true"}-only gate once (any other spelling fails closed to
+   * disabled). See Note [Single-Carrier Identity for Non-CAS MVar/STM Fast
+   * Paths] in {@link RtsSwitchPoints} for the single-carrier lanes, whose
+   * post-release census read is ordered by this same publication rule.
+   */
   private static final VarHandle VERSION;
   private static final VarHandle VALUE;
 

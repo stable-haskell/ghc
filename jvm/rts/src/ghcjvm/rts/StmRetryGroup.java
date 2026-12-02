@@ -14,6 +14,11 @@ package ghcjvm.rts;
  * is the sole linearization guard: no group-lock-to-{@code RtsLock} ordering
  * is introduced (this object takes no other lock) and no new JMM modes are
  * added (plain fields guarded by {@link RtsLock#LOCK}).
+ *
+ * <p>See Note [TVar Commit-to-Wake Lock Order and Watcher Census] in
+ * {@link TVar} for the {@code commitLock -> RtsLock -> edge} acquisition
+ * order this claim protocol nests inside (this object takes no other lock,
+ * so no reverse edge exists).
  */
 final class StmRetryGroup {
   private enum State {
