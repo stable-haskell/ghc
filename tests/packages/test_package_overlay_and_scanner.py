@@ -48,25 +48,25 @@ REQUIRED_FIELDS = {
 OWNER = "Moritz Angermann <moritz@zw3rk.com>"
 SRI = re.compile(r"^sha256-[A-Za-z0-9+/]{43}=$")
 
-EXPECTED_TOTAL = 132
+EXPECTED_TOTAL = 139
 EXPECTED_CATEGORIES = {
-    "pure": 75,
+    "pure": 81,
     "bytes-text": 10,
     "compression": 4,
-    "network-process-time": 17,
+    "network-process-time": 18,
     "crypto-ffi": 6,
     "boot-core": 16,
     "build-tool": 4,
 }
 EXPECTED_CLASSIFICATIONS = {
-    "shim-required": 83,
-    "unchanged-pure": 17,
-    "ffi-allowlisted": 6,
+    "shim-required": 88,
+    "unchanged-pure": 18,
+    "ffi-allowlisted": 7,
     "unsupported-private-rts": 13,
     "boot-precompiled": 13,
 }
 EXPECTED_VERIFICATION = {
-    "scanner-verified-source": 122,
+    "scanner-verified-source": 129,
     "cabal-metadata-pinned": 10,
 }
 
@@ -317,6 +317,41 @@ class OverlaySchemaTest(unittest.TestCase):
                               ("safe", "0.3.21"),
                               ("stm-split", "0.0.2.1"),
                               ("concurrent-split", "0.0.1.1")):
+            with self.subTest(package=name):
+                key = (name, version)
+                self.assertIn(key, by_version, f"{name}-{version} missing from overlay")
+                self.assertIn(key, snapshot, f"{name}-{version} missing from snapshot nix")
+                self.assertEqual(by_version[key]["sha256"], snapshot[key],
+                                 f"hash drift for {name}-{version}")
+
+    def test_snapshot_wave19_pins_match(self):
+        """Wave 19 overlay entries carry the exact Stackage snapshot SRI pins.
+
+        `clock-0.8.4`, `data-default-0.8.0.2`,
+        `data-default-class-0.2.0.0`, `extensible-exceptions-0.1.1.4`,
+        `transformers-base-0.4.6.1`, `mmorph-1.2.2`, and
+        `monad-control-1.0.3.1` are pinned in
+        `nix/stackage-914-snapshot.nix` (read-only oracle); the overlay
+        must repeat those hashes verbatim. Catches version drift and
+        typos. All seven versions are dictated by upstream
+        nightly-2026-11-22.
+        """
+        nix_text = (ROOT / "nix" / "stackage-914-snapshot.nix").read_text()
+        rows = re.findall(
+            r'"([^"]+)" = fetchurl \{\s+url = "([^"]+)";\s+hash = "([^"]+)";', nix_text)
+        snapshot = {}
+        for name, _url, want in rows:
+            m = re.match(r"^(.*?)-([0-9][0-9a-zA-Z.\-]*)$", name)
+            self.assertIsNotNone(m, f"unparseable snapshot nix key {name}")
+            snapshot[(m.group(1), m.group(2))] = want
+        by_version = {(p["name"], p["version"]): p for p in self.packages}
+        for name, version in (("clock", "0.8.4"),
+                              ("data-default", "0.8.0.2"),
+                              ("data-default-class", "0.2.0.0"),
+                              ("extensible-exceptions", "0.1.1.4"),
+                              ("transformers-base", "0.4.6.1"),
+                              ("mmorph", "1.2.2"),
+                              ("monad-control", "1.0.3.1")):
             with self.subTest(package=name):
                 key = (name, version)
                 self.assertIn(key, by_version, f"{name}-{version} missing from overlay")
