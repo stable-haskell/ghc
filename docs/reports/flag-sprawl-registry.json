@@ -2232,7 +2232,7 @@
         },
         {
           "file": "scripts/ghc_testsuite_compiler_adapter.py",
-          "line": 1611,
+          "line": 1711,
           "role": "mention",
           "detail": "mention"
         },
@@ -2888,7 +2888,7 @@
       "defining": [
         {
           "file": "scripts/ghc_testsuite_compiler_adapter.py",
-          "line": 1356,
+          "line": 1456,
           "role": "mention",
           "detail": "mention"
         },
@@ -6844,31 +6844,31 @@
         },
         {
           "file": "scripts/run_nofib.py",
-          "line": 2381,
+          "line": 2400,
           "role": "mention",
           "detail": "mention"
         },
         {
           "file": "scripts/run_nofib.py",
-          "line": 2387,
+          "line": 2406,
           "role": "mention",
           "detail": "mention"
         },
         {
           "file": "scripts/run_nofib.py",
-          "line": 2388,
+          "line": 2407,
           "role": "mention",
           "detail": "mention"
         },
         {
           "file": "scripts/run_nofib.py",
-          "line": 5421,
+          "line": 5438,
           "role": "mention",
           "detail": "mention"
         },
         {
           "file": "scripts/run_nofib.py",
-          "line": 5431,
+          "line": 5448,
           "role": "mention",
           "detail": "mention"
         },
@@ -7660,13 +7660,13 @@
         },
         {
           "file": "scripts/run_nofib.py",
-          "line": 3337,
+          "line": 3354,
           "role": "mention",
           "detail": "mention"
         },
         {
           "file": "scripts/run_nofib.py",
-          "line": 4093,
+          "line": 4110,
           "role": "mention",
           "detail": "mention"
         },
@@ -9742,19 +9742,19 @@
         },
         {
           "file": "scripts/run_nofib.py",
-          "line": 3600,
+          "line": 3617,
           "role": "mention",
           "detail": "mention"
         },
         {
           "file": "scripts/run_nofib.py",
-          "line": 5152,
+          "line": 5169,
           "role": "mention",
           "detail": "mention"
         },
         {
           "file": "scripts/run_nofib.py",
-          "line": 5458,
+          "line": 5475,
           "role": "mention",
           "detail": "mention"
         },
@@ -11510,7 +11510,7 @@
         },
         {
           "file": "scripts/ghc_testsuite_compiler_adapter.py",
-          "line": 1349,
+          "line": 1449,
           "role": "mention",
           "detail": "mention"
         },
@@ -15420,7 +15420,7 @@
         },
         {
           "file": "scripts/ghc_testsuite_compiler_adapter.py",
-          "line": 1348,
+          "line": 1448,
           "role": "mention",
           "detail": "mention"
         }
@@ -18112,25 +18112,25 @@
         },
         {
           "file": "scripts/run_nofib.py",
-          "line": 2690,
+          "line": 2709,
           "role": "override",
           "detail": "-Dflag"
         },
         {
           "file": "scripts/run_nofib.py",
-          "line": 3601,
+          "line": 3618,
           "role": "override",
           "detail": "-D=false"
         },
         {
           "file": "scripts/run_nofib.py",
-          "line": 5152,
+          "line": 5169,
           "role": "override",
           "detail": "-D=false"
         },
         {
           "file": "scripts/run_nofib.py",
-          "line": 5459,
+          "line": 5476,
           "role": "override",
           "detail": "-D=false"
         },
@@ -20844,19 +20844,19 @@
         },
         {
           "file": "jvm/rts/src/ghcjvm/rts/Thunk.java",
-          "line": 975,
+          "line": 991,
           "role": "read",
           "detail": "parseBoolean(getProperty)=true"
         },
         {
           "file": "jvm/rts/src/ghcjvm/rts/Thunk.java",
-          "line": 985,
+          "line": 1001,
           "role": "override",
           "detail": "-Dflag"
         },
         {
           "file": "jvm/rts/src/ghcjvm/rts/Thunk.java",
-          "line": 991,
+          "line": 1007,
           "role": "read",
           "detail": "parseBoolean(getProperty)=true"
         },
@@ -21010,19 +21010,19 @@
         },
         {
           "file": "jvm/rts/src/ghcjvm/rts/Thunk.java",
-          "line": 966,
+          "line": 982,
           "role": "override",
           "detail": "-Dflag"
         },
         {
           "file": "jvm/rts/src/ghcjvm/rts/Thunk.java",
-          "line": 973,
+          "line": 989,
           "role": "read",
           "detail": "parseBoolean(getProperty)=true"
         },
         {
           "file": "jvm/rts/src/ghcjvm/rts/Thunk.java",
-          "line": 980,
+          "line": 996,
           "role": "read",
           "detail": "parseBoolean(getProperty)=true"
         },
@@ -21680,8 +21680,8 @@
       "default": "false",
       "production_reads": 27,
       "production_mentions": 1,
-      "test_refs": 473,
-      "override_refs": 368,
+      "test_refs": 476,
+      "override_refs": 371,
       "hot_reads": 28,
       "first_hot_read": "jvm/rts/src/ghcjvm/rts/Apply.java:36",
       "values_seen": [],
@@ -22342,79 +22342,79 @@
         },
         {
           "file": "scripts/run_nofib.py",
-          "line": 2693,
+          "line": 2712,
           "role": "override",
           "detail": "-Dflag"
         },
         {
           "file": "scripts/run_nofib.py",
-          "line": 2709,
+          "line": 2728,
           "role": "override",
           "detail": "-Dflag"
         },
         {
           "file": "scripts/run_nofib.py",
-          "line": 2725,
+          "line": 2744,
           "role": "override",
           "detail": "-Dflag"
         },
         {
           "file": "scripts/run_nofib.py",
-          "line": 3336,
+          "line": 3353,
           "role": "override",
           "detail": "-D=true"
         },
         {
           "file": "scripts/run_nofib.py",
-          "line": 3366,
+          "line": 3383,
           "role": "override",
           "detail": "-D=true"
         },
         {
           "file": "scripts/run_nofib.py",
-          "line": 3415,
+          "line": 3432,
           "role": "override",
           "detail": "-D=true"
         },
         {
           "file": "scripts/run_nofib.py",
-          "line": 3419,
+          "line": 3436,
           "role": "override",
           "detail": "-D=true"
         },
         {
           "file": "scripts/run_nofib.py",
-          "line": 3722,
+          "line": 3739,
           "role": "override",
           "detail": "-D=true"
         },
         {
           "file": "scripts/run_nofib.py",
-          "line": 3930,
+          "line": 3947,
           "role": "override",
           "detail": "-D=true"
         },
         {
           "file": "scripts/run_nofib.py",
-          "line": 4072,
+          "line": 4089,
           "role": "override",
           "detail": "-D=true"
         },
         {
           "file": "scripts/run_nofib.py",
-          "line": 4999,
+          "line": 5016,
           "role": "override",
           "detail": "-D=true"
         },
         {
           "file": "scripts/run_nofib.py",
-          "line": 5182,
+          "line": 5199,
           "role": "override",
           "detail": "-D=true"
         },
         {
           "file": "scripts/run_nofib.py",
-          "line": 5185,
+          "line": 5202,
           "role": "override",
           "detail": "-D=true"
         },
@@ -22742,13 +22742,13 @@
         },
         {
           "file": "scripts/run_nofib.py",
-          "line": 2692,
+          "line": 2711,
           "role": "override",
           "detail": "-Dflag"
         },
         {
           "file": "scripts/run_nofib.py",
-          "line": 2724,
+          "line": 2743,
           "role": "override",
           "detail": "-Dflag"
         },
@@ -24284,19 +24284,19 @@
         },
         {
           "file": "scripts/run_nofib.py",
-          "line": 3054,
+          "line": 3071,
           "role": "mention",
           "detail": "literal"
         },
         {
           "file": "scripts/run_nofib.py",
-          "line": 3075,
+          "line": 3092,
           "role": "override",
           "detail": "-D=true"
         },
         {
           "file": "scripts/run_nofib.py",
-          "line": 4975,
+          "line": 4992,
           "role": "override",
           "detail": "-D=true"
         },
@@ -24800,31 +24800,31 @@
         },
         {
           "file": "jvm/rts/src/ghcjvm/rts/Thunk.java",
-          "line": 5008,
+          "line": 5027,
           "role": "override",
           "detail": "-Dflag"
         },
         {
           "file": "jvm/rts/src/ghcjvm/rts/Thunk.java",
-          "line": 5018,
+          "line": 5037,
           "role": "read",
           "detail": "parseBoolean(getProperty)=true"
         },
         {
           "file": "jvm/rts/src/ghcjvm/rts/Thunk.java",
-          "line": 5028,
+          "line": 5047,
           "role": "read",
           "detail": "parseBoolean(getProperty)=true"
         },
         {
           "file": "jvm/rts/src/ghcjvm/rts/Thunk.java",
-          "line": 5042,
+          "line": 5061,
           "role": "read",
           "detail": "parseBoolean(getProperty)=true"
         },
         {
           "file": "jvm/rts/src/ghcjvm/rts/Thunk.java",
-          "line": 5742,
+          "line": 5761,
           "role": "override",
           "detail": "-Dflag"
         },
@@ -25908,19 +25908,19 @@
         },
         {
           "file": "jvm/rts/src/ghcjvm/rts/Thunk.java",
-          "line": 976,
+          "line": 992,
           "role": "read",
           "detail": "parseBoolean(getProperty)=true"
         },
         {
           "file": "jvm/rts/src/ghcjvm/rts/Thunk.java",
-          "line": 986,
+          "line": 1002,
           "role": "override",
           "detail": "-Dflag"
         },
         {
           "file": "jvm/rts/src/ghcjvm/rts/Thunk.java",
-          "line": 992,
+          "line": 1008,
           "role": "read",
           "detail": "parseBoolean(getProperty)=true"
         },
@@ -26077,18 +26077,18 @@
       "test_refs": 1,
       "override_refs": 1,
       "hot_reads": 1,
-      "first_hot_read": "jvm/rts/src/ghcjvm/rts/Thunk.java:711",
+      "first_hot_read": "jvm/rts/src/ghcjvm/rts/Thunk.java:727",
       "values_seen": [],
       "defining": [
         {
           "file": "jvm/rts/src/ghcjvm/rts/Thunk.java",
-          "line": 703,
+          "line": 719,
           "role": "override",
           "detail": "-Dflag"
         },
         {
           "file": "jvm/rts/src/ghcjvm/rts/Thunk.java",
-          "line": 711,
+          "line": 727,
           "role": "read",
           "detail": "System.getProperty=true"
         },
@@ -26798,7 +26798,7 @@
         },
         {
           "file": "scripts/run_nofib.py",
-          "line": 2688,
+          "line": 2707,
           "role": "override",
           "detail": "-Dflag"
         },
