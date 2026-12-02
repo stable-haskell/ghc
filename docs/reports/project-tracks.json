@@ -380,7 +380,8 @@
           "state": "IN_FLIGHT",
           "resource_class": "X",
           "est_min": 90,
-          "dep": "none"
+          "dep": "none",
+          "started_at": "2026-12-01T14:00:00Z"
         },
         {
           "id": "pixel-jvm-conformance-triage",
@@ -388,7 +389,8 @@
           "state": "IN_FLIGHT",
           "resource_class": "M",
           "est_min": 180,
-          "dep": "none"
+          "dep": "none",
+          "started_at": "2026-12-01T21:00:00Z"
         }
       ],
       "prod_pct": 60,
@@ -448,7 +450,8 @@
           "state": "IN_FLIGHT",
           "resource_class": "M",
           "est_min": 120,
-          "dep": "none"
+          "dep": "none",
+          "started_at": "2026-12-01T21:30:00Z"
         },
         {
           "id": "mb-llvm",
@@ -456,7 +459,8 @@
           "state": "IN_FLIGHT",
           "resource_class": "M",
           "est_min": 120,
-          "dep": "none"
+          "dep": "none",
+          "started_at": "2026-12-01T21:30:00Z"
         },
         {
           "id": "mb-wasmgc",
@@ -464,7 +468,8 @@
           "state": "IN_FLIGHT",
           "resource_class": "M",
           "est_min": 120,
-          "dep": "none"
+          "dep": "none",
+          "started_at": "2026-12-01T21:30:00Z"
         },
         {
           "id": "mb-s390x",
@@ -472,7 +477,8 @@
           "state": "IN_FLIGHT",
           "resource_class": "M",
           "est_min": 90,
-          "dep": "none"
+          "dep": "none",
+          "started_at": "2026-12-01T20:47:00Z"
         }
       ],
       "prod_pct": 78,
@@ -543,7 +549,8 @@
           "state": "IN_FLIGHT",
           "resource_class": "X",
           "est_min": 90,
-          "dep": "stackage-w5b-aeson-net"
+          "dep": "stackage-w5b-aeson-net",
+          "started_at": "2026-12-01T21:30:00Z"
         },
         {
           "id": "stackage-l1-app-closure-300",
@@ -1121,7 +1128,8 @@
           "state": "IN_FLIGHT",
           "resource_class": "M",
           "est_min": 40,
-          "dep": "none"
+          "dep": "none",
+          "started_at": "2026-12-01T21:30:00Z"
         },
         {
           "id": "rem-p3-pixel-clusters",
@@ -1129,7 +1137,8 @@
           "state": "IN_FLIGHT",
           "resource_class": "M",
           "est_min": 35,
-          "dep": "none"
+          "dep": "none",
+          "started_at": "2026-12-01T21:30:00Z"
         }
       ],
       "sources": [

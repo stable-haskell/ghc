@@ -4129,8 +4129,8 @@ def live_in_flight_started(tracks: list[dict],
         return {}
 
 
-def compute_gantt_schedule(tracks: list[dict], local_lm_slots: int = 6,
-                           local_h_slots: int = 1, remote_x_slots: int = 2,
+def compute_gantt_schedule(tracks: list[dict], local_lm_slots: int = 12,
+                           local_h_slots: int = 1, remote_x_slots: int = 3,
                            now: datetime.datetime | None = None,
                            past_records: list[dict] | None = None,
                            lookback_min: int | None = None,
@@ -4169,11 +4169,11 @@ def compute_gantt_schedule(tracks: list[dict], local_lm_slots: int = 6,
     straddle Now (See Note [Gantt live in-flight span]).
     """
     lm_n = max(1, int(local_lm_slots)) if isinstance(local_lm_slots, int) \
-        and not isinstance(local_lm_slots, bool) else 6
+        and not isinstance(local_lm_slots, bool) else 12
     h_n = max(1, int(local_h_slots)) if isinstance(local_h_slots, int) \
         and not isinstance(local_h_slots, bool) else 1
     x_n = max(1, int(remote_x_slots)) if isinstance(remote_x_slots, int) \
-        and not isinstance(remote_x_slots, bool) else 2
+        and not isinstance(remote_x_slots, bool) else 3
     lanes = {"lm": [f"Local-{i + 1}" for i in range(lm_n)],
              "h": [f"BuildLock-{i + 1}" for i in range(h_n)],
              "x": [f"Remote-{i + 1}" for i in range(x_n)]}
