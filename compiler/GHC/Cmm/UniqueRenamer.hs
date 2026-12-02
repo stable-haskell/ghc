@@ -15,13 +15,7 @@ module GHC.Cmm.UniqueRenamer
 import GHC.Prelude
 import GHC.Utils.Monad.State.Strict
 import Data.Tuple (swap)
-#if defined(__MHS__)
--- MicroHs (ghc-compat) GHC.Word only provides unboxed-word pattern
--- synonyms, not the sized Word64 type used here, which lives in Data.Word.
-import Data.Word (Word64)
-#else
 import GHC.Word
-#endif
 import GHC.Cmm
 import GHC.Cmm.CLabel
 import GHC.Cmm.Dataflow.Block

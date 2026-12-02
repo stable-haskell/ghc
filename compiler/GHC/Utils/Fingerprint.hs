@@ -26,7 +26,7 @@ module GHC.Utils.Fingerprint (
 import GHC.Prelude.Basic
 
 import Foreign
-import System.IO.Unsafe (unsafeDupablePerformIO)
+import GHC.IO
 import Numeric          ( readHex )
 
 import qualified Data.ByteString as BS

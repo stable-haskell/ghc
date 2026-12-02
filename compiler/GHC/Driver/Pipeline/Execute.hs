@@ -39,12 +39,6 @@ import GHC.Tc.Types
 import GHC.Types.Error
 import GHC.Driver.Errors.Types
 import GHC.Fingerprint
-#if defined(__MHS__)
--- Installed ghc-compat GHC.Fingerprint (shadowing the fuller shim) provides
--- only Fingerprint(..) and fingerprint0; getFileHash lives in
--- GHC.Utils.Fingerprint in the __MHS__ view (same file-hash semantics).
-import GHC.Utils.Fingerprint (getFileHash)
-#endif
 import GHC.Utils.Logger
 import GHC.Utils.TmpFs
 import GHC.Platform

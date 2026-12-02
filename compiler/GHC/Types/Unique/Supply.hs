@@ -35,17 +35,18 @@ import GHC.Prelude
 import GHC.Types.Unique
 import GHC.Utils.Panic.Plain
 
+import qualified GHC.IO.Unsafe as Unsafe
 #if defined(__MHS__)
-import System.IO.Unsafe ( unsafeInterleaveIO )
 import Foreign.Ptr ( Ptr )
 #else
-import GHC.IO
+import GHC.IO (IO(IO), unIO)
+import GHC.Exts ( Ptr(..), noDuplicate# )
 #endif
 
 import GHC.Utils.Monad
 import Control.Monad
 import Data.Word
-import GHC.Exts( Ptr(..), noDuplicate#, oneShot )
+import GHC.Exts ( oneShot )
 import Foreign.Storable
 import GHC.Utils.Monad.State.Strict as Strict
 
@@ -225,7 +226,7 @@ mkSplitUniqSupply c = mk_supply
   where
     !tag = mkTag c
     mk_supply :: IO UniqSupply
-    mk_supply = unsafeInterleaveIO $ do
+    mk_supply = Unsafe.unsafeInterleaveIO $ do
       u  <- genSym
       s1 <- mk_supply
       s2 <- mk_supply
@@ -245,7 +246,7 @@ genSym = do
     return u
 #else
 mkSplitUniqSupply c
-  = unsafeDupableInterleaveIO (IO mk_supply)
+  = Unsafe.unsafeDupableInterleaveIO (IO mk_supply)
 
   where
      !tag = mkTag c
@@ -258,8 +259,8 @@ mkSplitUniqSupply c
         case noDuplicate# s0 of { s1 ->
         case unIO genSym s1 of { (# s2, u #) ->
         -- deferred IO computations
-        case unIO (unsafeDupableInterleaveIO (IO mk_supply)) s2 of { (# s3, x #) ->
-        case unIO (unsafeDupableInterleaveIO (IO mk_supply)) s3 of { (# s4, y #) ->
+        case unIO (Unsafe.unsafeDupableInterleaveIO (IO mk_supply)) s2 of { (# s3, x #) ->
+        case unIO (Unsafe.unsafeDupableInterleaveIO (IO mk_supply)) s3 of { (# s4, y #) ->
         (# s4, MkSplitUniqSupply (tag .|. u) x y #)
         }}}}
 

@@ -135,11 +135,7 @@ import qualified Data.Foldable1 as F1
 import Data.List.NonEmpty  ( NonEmpty(..), last, nonEmpty )
 #endif
 
-#if defined(__MHS__)
--- ghc-internal GHC.Exts is unboxed.  ghc-compat's copy has no sortWith.
-#else
 import GHC.Exts hiding (toList)
-#endif
 import GHC.Stack (HasCallStack)
 import GHC.Data.List
 
@@ -579,11 +575,6 @@ isSortedBy cmp = sorted
 *                                                                      *
 ************************************************************************
 -}
-
-#if defined(__MHS__)
-sortWith :: Ord b => (a -> b) -> [a] -> [a]
-sortWith f = List.sortBy (\x y -> compare (f x) (f y))
-#endif
 
 minWith :: Ord b => (a -> b) -> [a] -> a
 minWith get_key xs = assert (not (null xs) )
@@ -1486,16 +1477,10 @@ mulHi a b = fromIntegral (r `shiftR` 32)
          r = fromIntegral a * fromIntegral b
 
 -- | A call stack constraint, but only when 'isDebugOn'.
-#if defined(__MHS__)
--- MicroHs crashes while kind-checking (() :: Constraint).
--- HasCallStack is a solved global instance in this bootstrap.
-type HasDebugCallStack = HasCallStack
-#else
 #if defined(DEBUG)
 type HasDebugCallStack = HasCallStack
 #else
 type HasDebugCallStack = (() :: Constraint)
-#endif
 #endif
 
 mapMaybe' :: Foldable f => (a -> Maybe b) -> f a -> [b]

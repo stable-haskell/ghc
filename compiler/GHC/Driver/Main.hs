@@ -1082,12 +1082,7 @@ iface_core_bindings iface wcb_mod_location =
       wcb_modBreaks
     }
   where
-#if defined(__MHS__)
-    -- MicroHs pattern synonyms are positional-only (no `Pat { field }`).
-    ModIface _ mi_module _ _ _ _ _ _ _ _ _ _ mi_simplified_core _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ = iface
-#else
     ModIface {mi_module, mi_simplified_core} = iface
-#endif
 
 -- | Return an 'IO' that hydrates Core bindings and compiles them to bytecode if
 -- the interface contains any, using the supplied type env for typechecking.

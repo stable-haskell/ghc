@@ -59,7 +59,6 @@ module GHC.Data.StringBuffer
 
 #if defined(__MHS__)
 import GHC.Prelude.Basic
-import GHC.Utils.Fingerprint (Fingerprint(..), fingerprintData)
 #else
 import GHC.Prelude
 #endif
@@ -70,8 +69,8 @@ import GHC.Utils.Encoding
 import GHC.Utils.IO.Unsafe
 import GHC.Utils.Panic.Plain
 import GHC.Utils.Exception      ( bracket_ )
-import GHC.Fingerprint
 #endif
+import GHC.Fingerprint
 
 #if !defined(__MHS__)
 import Data.Maybe

@@ -40,11 +40,7 @@ import GHC.Utils.Outputable
 
 import Data.Data hiding (Fixity)
 import qualified Data.ByteString as B
-#if defined(__MHS__)
-import Data.TypeLits
-#else
 import GHC.TypeLits
-#endif
 
 -- | Should source spans be removed from output.
 data BlankSrcSpan = BlankSrcSpan | BlankSrcSpanFile | NoBlankSrcSpan

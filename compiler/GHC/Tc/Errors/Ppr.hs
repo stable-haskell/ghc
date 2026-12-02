@@ -151,10 +151,6 @@ instance HasDefaultDiagnosticOpts TcRnMessageOpts where
 
 instance Diagnostic TcRnMessage where
   type DiagnosticOpts TcRnMessage = TcRnMessageOpts
-#if defined(__MHS__)
-  -- mhs does not apply the default `type DiagnosticHint a = GhcHint`.
-  type DiagnosticHint TcRnMessage = GhcHint
-#endif
   diagnosticMessage opts = \case
     TcRnUnknownMessage (UnknownDiagnostic f _ m)
       -> diagnosticMessage (f opts) m

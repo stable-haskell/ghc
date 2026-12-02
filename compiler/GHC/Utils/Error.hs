@@ -1,4 +1,3 @@
-{-# LANGUAGE CPP #-}
 {-# LANGUAGE ViewPatterns    #-}
 
 {-
@@ -84,13 +83,7 @@ import Debug.Trace
 import Control.Monad
 import Control.Monad.IO.Class
 import Control.Monad.Catch as MC (handle)
-#if defined(__MHS__)
--- ghc-compat's GHC.Conc has no allocation counter.  Timings then report
--- zero allocation, which is honest: MicroHs exposes no such counter.
-import Data.Int (Int64)
-#else
 import GHC.Conc         ( getAllocationCounter )
-#endif
 import System.CPUTime
 import Data.List.NonEmpty (NonEmpty (..))
 import qualified Data.List.NonEmpty as NE
@@ -387,11 +380,6 @@ withTiming :: MonadIO m
                            -- (often either @const ()@ or 'rnf')
            -> m a          -- ^ The body of the phase to be timed
            -> m a
-#if defined(__MHS__)
-getAllocationCounter :: IO Int64
-getAllocationCounter = return 0
-#endif
-
 withTiming logger what force action =
   withTiming' logger what force PrintTimings action
 

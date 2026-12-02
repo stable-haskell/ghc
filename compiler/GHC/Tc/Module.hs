@@ -51,11 +51,7 @@ import GHC.Driver.Env
 import GHC.Driver.Plugins
 import GHC.Driver.DynFlags
 import GHC.Driver.Config.Diagnostic
-#if defined(__MHS__)
-import System.IO.Unsafe ( unsafeInterleaveIO )
-#else
 import GHC.IO.Unsafe ( unsafeInterleaveIO )
-#endif
 
 import GHC.Tc.Errors.Hole.Plugin ( HoleFitPluginR (..) )
 import GHC.Tc.Errors.Types

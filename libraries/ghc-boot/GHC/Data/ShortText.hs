@@ -58,21 +58,10 @@ import System.FilePath (isPathSeparator)
 {-| A 'ShortText' is a modified UTF-8 encoded string meant for short strings like
 file paths, module descriptions, etc.
 -}
-#if defined(__MHS__)
-newtype ShortText = ShortText { contents :: SBS.ShortByteString }
-  deriving stock (Show)
-  deriving newtype (Eq, Ord, Semigroup, Monoid, NFData)
-
--- binary-mhs has Binary ByteString, not Binary ShortByteString.
-instance Binary ShortText where
-  put (ShortText bs) = put (SBS.fromShort bs)
-  get = fmap (ShortText . SBS.toShort) get
-#else
 newtype ShortText = ShortText { contents :: SBS.ShortByteString
                               }
                               deriving stock (Show)
                               deriving newtype (Eq, Ord, Binary, Semigroup, Monoid, NFData)
-#endif
 
 -- We don't want to derive this one from ShortByteString since that one won't handle
 -- UTF-8 characters correctly.

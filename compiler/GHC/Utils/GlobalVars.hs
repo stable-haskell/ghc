@@ -24,15 +24,7 @@ where
 
 import GHC.Prelude.Basic
 
-#if defined(__MHS__)
--- ghc-compat's GHC.Conc.Sync has no sharedCAF.  A single static binary
--- is already shared, so there is nothing to look up.
--- (Same general type as GHC.Conc.Sync.sharedCAF in non-__MHS__ builds.)
-sharedCAF :: a -> (Ptr a -> IO (Ptr a)) -> IO a
-sharedCAF x _ = return x
-#else
 import GHC.Conc.Sync ( sharedCAF )
-#endif
 
 import System.IO.Unsafe
 import Data.IORef

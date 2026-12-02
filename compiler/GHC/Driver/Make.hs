@@ -960,12 +960,7 @@ these modules together.
 -- | Simple wrapper around MVar which allows a functor instance.
 data ResultVar b = forall a . ResultVar (a -> b) (MVar (Maybe a))
 
-#if defined(__MHS__)
-instance Functor ResultVar where
-  fmap g (ResultVar f v) = ResultVar (g . f) v
-#else
 deriving instance Functor ResultVar
-#endif
 
 mkResultVar :: MVar (Maybe a) -> ResultVar a
 mkResultVar = ResultVar id

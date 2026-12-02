@@ -1,4 +1,3 @@
-{-# LANGUAGE CPP #-}
 {-# LANGUAGE UnboxedTuples, PatternSynonyms, DerivingVia #-}
 module GHC.Types.Unique.DSM
   (
@@ -39,12 +38,7 @@ module GHC.Types.Unique.DSM
 
 import GHC.Exts (oneShot)
 import GHC.Prelude
-#if defined(__MHS__)
--- ghc-compat's GHC.Word does not export Word64; Data.Word does.
-import Data.Word (Word64)
-#else
 import GHC.Word
-#endif
 import Control.Monad.Fix
 import GHC.Types.Unique
 import qualified GHC.Utils.Monad.State.Strict as Strict
@@ -171,13 +165,7 @@ instance MonadGetUnique USM.UniqSM where
 -- uniq supply over a Monad. Specifically, it is used in the `Stream` of Cmm
 -- decls.
 newtype UniqDSMT m result = UDSMT' (DUniqSupply -> m (result, DUniqSupply))
-#if defined(__MHS__)
--- MHS cannot derive Functor here (needs Functor m through the arrow).
-instance Functor m => Functor (UniqDSMT m) where
-  fmap f (UDSMT' g) = UDSMT' $ \s -> fmap (\(a, s') -> (f a, s')) (g s)
-#else
   deriving (Functor)
-#endif
 
 -- Similar to GHC.Utils.Monad.State.Strict, using Note [The one-shot state monad trick]
 -- Using the one-shot trick is necessary for performance.

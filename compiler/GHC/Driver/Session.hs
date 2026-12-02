@@ -880,14 +880,8 @@ parseDynamicFilePragma :: MonadIO m => Logger -> DynFlags -> [Located String]
 parseDynamicFilePragma = parseDynamicFlagsFull flagsDynamic False
 
 newtype CmdLineP s a = CmdLineP (forall m. (Monad m) => StateT s m a)
-#if !defined(__MHS__)
   deriving (Functor)
-#endif
 
-#if defined(__MHS__)
-instance Functor (CmdLineP s) where
-  fmap f (CmdLineP k) = CmdLineP (fmap f k)
-#endif
 
 instance Monad (CmdLineP s) where
     CmdLineP k >>= f = CmdLineP (k >>= \x -> case f x of CmdLineP g -> g)

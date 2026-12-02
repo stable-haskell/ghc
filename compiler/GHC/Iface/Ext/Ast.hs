@@ -801,41 +801,12 @@ data HiePassEv p where
   HieRn :: HiePassEv 'Renamed
   HieTc :: HiePassEv 'Typechecked
 
-#if defined(__MHS__)
--- MicroHs does not know tuple types this large: nest the superclass
--- context so no single tuple exceeds six constraints. Drops the
--- self-referential HiePass (NoGhcTcPass p) superclass (a cycle for
--- instance HiePass 'Renamed); otherwise same constraints as GHC.
-class (( NoGhcTcPass p ~ 'Renamed
-       , ModifyState (IdGhcP p)
-       , Data (GRHS  (GhcPass p) (LocatedA (HsExpr (GhcPass p))))
-       , Data (Match (GhcPass p) (LocatedA (HsExpr (GhcPass p))))
-       , Data (Match (GhcPass p) (LocatedA (HsCmd  (GhcPass p))))
-       )
-      ,( Data (Stmt  (GhcPass p) (LocatedA (HsExpr (GhcPass p))))
-       , Data (Stmt  (GhcPass p) (LocatedA (HsCmd  (GhcPass p))))
-       , Data (HsExpr (GhcPass p))
-       , Data (HsCmd  (GhcPass p))
-       , Data (HsCmdTop (GhcPass p))
-       , Data (GRHS (GhcPass p) (LocatedA (HsCmd (GhcPass p))))
-       )
-      ,( Data (HsUntypedSplice (GhcPass p))
-       , Data (HsTypedSplice (GhcPass p))
-       , Data (HsLocalBinds (GhcPass p))
-       , Data (FieldOcc (GhcPass p))
-       , Data (HsTupArg (GhcPass p))
-       , Data (IPBind (GhcPass p))
-       )
-      ,( ToHie (Context (Located (IdGhcP p)))
-       , ToHie (Context (Located (IdOccGhcP p)))
-       , Anno (IdGhcP p) ~ SrcSpanAnnN
-       , Anno (IdOccGhcP p) ~ SrcSpanAnnN
-       , Typeable p
-       , IsPass p
-       ))
-#else
-class ( HiePass (NoGhcTcPass p)
-      , NoGhcTcPass p ~ 'Renamed
+-- MicroHs cannot resolve the cyclic superclass for HiePass 'Renamed.
+class (
+#if !defined(__MHS__)
+        HiePass (NoGhcTcPass p),
+#endif
+        NoGhcTcPass p ~ 'Renamed
       , ModifyState (IdGhcP p)
       , Data (GRHS  (GhcPass p) (LocatedA (HsExpr (GhcPass p))))
       , Data (Match (GhcPass p) (LocatedA (HsExpr (GhcPass p))))
@@ -859,7 +830,6 @@ class ( HiePass (NoGhcTcPass p)
       , Typeable p
       , IsPass p
       )
-#endif
       => HiePass p where
   hiePass :: HiePassEv p
 

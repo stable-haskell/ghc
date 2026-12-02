@@ -262,13 +262,6 @@ instance Data FastString where
   gunfold _ _  = error "gunfold"
   dataTypeOf _ = mkNoRepType "FastString"
 
-#if defined(__MHS__)
-fsConstr :: Constr
-fsConstr = mkConstrTag fsDataType "FastString" 1 [] Prefix
-
-fsDataType :: DataType
-fsDataType = mkDataType "FastString" [fsConstr]
-#endif
 
 instance NFData FastString where
   rnf fs = seq fs ()
