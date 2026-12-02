@@ -63,11 +63,12 @@ def _head_source(path: Path) -> str:
     """
     rel = path.relative_to(REPO).as_posix()
     rev_proc = subprocess.run(
-        ["git", "log", "-n", "1", "--reverse", "--format=%P",
+        ["git", "log", "--reverse", "--format=%P",
          "-S", "Note [Flat-Txn Direct-Slot Commit]", "--", rel],
         cwd=str(REPO), capture_output=True, text=True, check=True, timeout=60,
     )
-    parents = rev_proc.stdout.strip().split()
+    lines = [ln.strip() for ln in rev_proc.stdout.splitlines() if ln.strip()]
+    parents = lines[0].split() if lines else []
     rev = parents[0] if parents else "HEAD"
     proc = subprocess.run(
         ["git", "show", f"{rev}:{rel}"],
