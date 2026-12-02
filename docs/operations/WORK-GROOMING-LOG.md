@@ -218,3 +218,22 @@ Each entry records:
 1. Verified `TODO.md`, `estimation-dashboard.json` (`380` samples), and `remediation-backlog.json` (`66` items) in sync with zero drift.
 2. Blocked ingest of `d4-w94z132-t2-warm` until the `bignum-arith-show:arith` (`36.04x`) and `word-bitops` (`drop 1`) regressions are resolved by Hydrogen (`%1`).
 3. Logged Pass #9 in `docs/operations/WORK-GROOMING-LOG.md`.
+
+---
+
+## Pass #10 — 2026-12-03 08:25 JST (2026-12-02 23:25 UTC)
+
+### Findings Across Layers 1–5
+- **Layer 1 (Milestones):** `28` tracks (`19 DONE`, `6 ACTIVE`, `1 QUALIFYING`, `1 PROD CUTOVER`, `1 ISOLATED`, `39` active/pending slices; `3` `P0` tracks: `perf-parity-100pct`, `testsuite-pixel`, `mstg-multibackend`). Major landings since Pass #9 (`9c2a1595a -> a47b5d02b`):
+  - **P0 Reprioritization & Pause:** Promoted `testsuite-pixel` to **`P0`** (`3b966adf1`), paused `stackage-conformance` (at **`155`** overlay-qualified packages after Wave 22 `97fefa7cb`) and `flagship-apps` via `[paused:true]` in `BUILDQUEUE.md` (`7aae690eb`), redirecting 100% of `muse` + remote capacity onto the 3 `P0` tracks.
+  - **Perf & JFR Attribution:** GraalVM 25 Tier-1 warm hit **`0.680x`** (`8/8`), Temurin Tier-1 warm held **`0.759x`** (`10/10`), Tier-2 cold dropped **`-21%` to `-23%`** (`910ms -> 708-716ms`), and Tier-3 cold/phase dropped **`-20.0%`** (`20.11x -> 16.08x`). Completed JFR attribution (`job-0805`, `job-0806`), landed `417dcac7f` (`nofib-118-closure`), `48559b7a2` (`rts(bigint-ops-opt)` `5x1` `quot128`), and `1a134c16f` (`ForeignPtr` wrapper fast path).
+  - **P0 Pixel & Audits:** Landed `a47b5d02b` (`pixel-ng-ways` honest `have_llvm` + `optllvm`), `295b96618` (`pixel-stock-closures`), `3bff6ac7d` (`pixel-temurin-drain`), and deep fail-closed audits across `rts`, `compiler`, `hs-llvm`, `hs-mstg-ghcd`, and `scripts`.
+- **Layer 2 (Tracks, `INV-TEST-005`):** Audited all `19 DONE` / `9` active-or-isolated tracks — all percentages truthful; `3` recurring standing gates (`perf-parity-100pct`, `testsuite-pixel`, `closed-loop-remediation`) verified active.
+- **Layer 3 (Slices & `TODO.md`):** `sync_todo_tracks --check OK`; `estimation-dashboard --check OK` (`395` samples, up from `380`).
+- **Layer 4 (Lanes & Jobs):** Reaped stuck `job-0796` and recovered `darwin-4` disk (`116 MiB / 100% -> 22 GiB free / 43%`). Currently `darwin-3` running `job-0868` (`perf-freshness`) with `job-0869` (`pixel-stock-914-v2`) queued, `darwin-4` running `job-0870` (`nofib5-and-jfr-tails`). `51` worktrees (`0` missing registrations to prune; active writer worktrees preserved).
+- **Layer 5 (Signals):** `remediation-backlog.json` `66` items (`15 P2 / 51 P3`, `--check OK`); `flag-sprawl-registry.json` `388` entries synced cleanly.
+
+### Decisions & Actions Taken
+1. Verified `TODO.md`, `estimation-dashboard.json` (`395` samples), and `remediation-backlog.json` (`66` items) in sync with zero drift.
+2. Verified `[paused:true]` in `BUILDQUEUE.md` stopped the `standing stackage-next-shard (auto)` repeat loop on `darwin-5`.
+3. Logged Pass #10 in `docs/operations/WORK-GROOMING-LOG.md`.
