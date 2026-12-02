@@ -510,6 +510,12 @@ def probe_compiler(hc):
 
     Returns the ``-e``/``--config`` tail values; raises ``SystemExit``
     with a actionable message when the compiler cannot be probed.
+    The facts additionally carry the compiler version identity used by
+    :func:`verify_testsuite_tree_matches_compiler` (``ghc_numeric_version``
+    from ``<hc> --numeric-version``, probed after ``--info`` so a
+    direct ``--info`` failure keeps its exact historical error;
+    ``project_version`` / ``project_commit`` from ``<hc> --info``,
+    empty when the compiler does not report them).
     """
     try:
         proc = subprocess.run([hc, "--info"], capture_output=True, text=True,
@@ -550,6 +556,19 @@ def probe_compiler(hc):
     if not wordsize:
         raise SystemExit("cannot determine word size from `ghc --info` "
                          "output of %s" % hc)
+    try:
+        numeric = subprocess.run([hc, "--numeric-version"],
+                                 capture_output=True, text=True,
+                                 timeout=60, check=False)
+    except (OSError, subprocess.SubprocessError) as exc:
+        raise SystemExit("cannot probe compiler %s: %s" % (hc, exc))
+    if numeric.returncode != 0:
+        raise SystemExit("cannot probe compiler %s: `<hc> --numeric-version` "
+                         "failed%s%s" % (hc, numeric.stdout, numeric.stderr))
+    numeric_version = (numeric.stdout or "").strip()
+    if _parse_ghc_version(numeric_version) is None:
+        raise SystemExit("cannot probe compiler %s: `<hc> --numeric-version` "
+                         "reported unparseable %r" % (hc, numeric_version))
     facts = {
         "platform": info.get("Target platform", ""),
         "os": os_name,
@@ -572,6 +591,13 @@ def probe_compiler(hc):
         "leading_underscore": yes("Leading underscore"),
         "libdir": info.get("LibDir", ""),
         "stage": info.get("Stage", "2") or "2",
+        # Compiler version identity for the foreign-testsuite guard
+        # (see verify_testsuite_tree_matches_compiler): the exact
+        # release from --numeric-version plus the optional --info
+        # project fields (empty when the compiler omits them).
+        "ghc_numeric_version": numeric_version,
+        "project_version": info.get("Project version", ""),
+        "project_commit": info.get("Project Git commit id", ""),
     }
     if not facts["libdir"]:
         try:
@@ -715,6 +741,26 @@ def probe_adapter_info(hc, python):
             "cannot parse %s --info output for compiler %s "
             "(%s=%s)" % (adapter, hc, COMPILER_ADAPTER_ENV,
                          env.get(COMPILER_ADAPTER_ENV)))
+    try:
+        numeric = subprocess.run(
+            [python, "-B", str(adapter), "--numeric-version"],
+            capture_output=True, text=True, timeout=60, env=env,
+            check=False)
+    except (OSError, subprocess.SubprocessError):
+        numeric = None
+    numeric_version = ((numeric.stdout if numeric is not None
+                        and numeric.returncode == 0 else "")
+                       or "").strip()
+    if _parse_ghc_version(numeric_version) is None:
+        # The adapter always answers --numeric-version with its pinned
+        # frontend release; fall back to the --info project field
+        # (same value by construction) before failing closed.
+        numeric_version = info.get("Project version", "").strip()
+    if _parse_ghc_version(numeric_version) is None:
+        raise SystemExit(
+            "cannot determine compiler version for %s via %s "
+            "(%s=%s)" % (hc, adapter, COMPILER_ADAPTER_ENV,
+                         env.get(COMPILER_ADAPTER_ENV)))
     wordsize = info.get("target word size in bits", "").strip() or "64"
     if not wordsize.isdigit():
         raise SystemExit(
@@ -743,6 +789,11 @@ def probe_adapter_info(hc, python):
         "leading_underscore": _adapter_yes(info, "Leading underscore"),
         "libdir": "",
         "stage": "0",
+        # Pinned-frontend version identity (the adapter has no
+        # package-db commit of its own: project_commit stays "").
+        "ghc_numeric_version": numeric_version,
+        "project_version": info.get("Project version", ""),
+        "project_commit": "",
     }
 
 
@@ -1522,6 +1573,258 @@ def validate_ghc_src(ghc_src, *, require_utils=False, config_file=None):
     return src
 
 
+# Note [Foreign testsuite tree guard]
+# ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+# Lane 113 incident: unmodified ``stock`` GHC 9.14.1 was accidentally
+# run against the ``stable-ghc-9.14`` ``testsuite/`` tree, which
+# contains ~25 post-9.14.1 regression tests (``T26465*``, ``T26537``,
+# ``T26681``, ``prog-mhu005*``, ...) absent from stock 9.14.1,
+# producing ~25 false version-skew failures.  The guard below fails
+# closed (non-zero exit, actionable diagnostic) whenever the compiler
+# under test (``--hc``) and the testsuite tree (``--ghc-src``) do not
+# belong to the same release, before anything stages or runs:
+#
+# * the compiler identity comes from ``<hc> --numeric-version`` and
+#   ``<hc> --info`` (``Project version`` / ``Project Git commit id``),
+#   captured into the probed facts by :func:`probe_compiler` (native)
+#   or :func:`probe_adapter_info` (JVM wrapper route, whose pinned
+#   frontend version the adapter reports);
+# * the ``--target`` class decides the strictness: ``stock`` /
+#   ``stock-ghc-oracle`` demand the EXACT same release (a stock
+#   bindist must run the stock tree), every other target
+#   (``stock-stable-ghc``, ``ghc-ng-*``, ``temurin-*``,
+#   ``graal-*``, legacy ``jvm*``) demands only the same major.minor
+#   (a JVM wrapper run against its pinned ``stable-ghc-9.14`` tree
+#   keeps working seamlessly: same 9.14 frontend, no patch check);
+# * the tree identity comes from ``configure.ac`` (``AC_INIT``) or the
+#   ``VERSION`` file, plus the git ``HEAD`` commit when ``.git`` is
+#   present, plus known post-9.14.1 sentinel tests below;
+# * ``--allow-foreign-testsuite`` is the explicit opt-in for
+#   intentional cross-tree diagnostic comparisons: it logs a loud
+#   warning and the returned record carries
+#   ``foreign_testsuite_override=True`` instead of refusing.
+STOCK_EXACT_TARGETS = frozenset({"stock", "stock-ghc-oracle"})
+
+# Post-9.14.1 regression tests proving a tree is newer than stock
+# 9.14.1 (see Note above): exact tree-relative paths plus filename
+# prefixes scanned under ``testsuite/tests`` (a stock 9.14.1 tree
+# owns none of these names; ticket-numbered and ``prog-mhu*`` names
+# never predate the release they were filed against).
+FOREIGN_TESTSUITE_SENTINELS = frozenset({
+    "testsuite/tests/patsyn/should_compile/T26465b.hs",
+    "testsuite/tests/ghci/prog-mhu005",
+})
+FOREIGN_TESTSUITE_SENTINEL_PREFIXES = frozenset({
+    "T26465", "T26537", "T26681", "prog-mhu005",
+})
+
+_VERSION_RE = re.compile(r"(\d+)\.(\d+)(?:\.(\d+))?")
+_AC_INIT_RE = re.compile(
+    r"AC_INIT\(\s*\[[^\]]*\]\s*,\s*\[([0-9]+\.[0-9]+(?:\.[0-9]+)?)\]")
+
+
+def _parse_ghc_version(text):
+    """Parse ``X.Y[.Z]`` into ``(major, minor, patch)`` (patch ``0``).
+
+    Returns ``None`` when the text carries no parseable release.
+    """
+    match = _VERSION_RE.search(str(text or ""))
+    if match is None:
+        return None
+    return (int(match.group(1)), int(match.group(2)),
+            int(match.group(3) or 0))
+
+
+def compiler_tree_version(ghc_src):
+    """Tree release ``((major, minor, patch), raw, source)``.
+
+    Reads ``configure.ac`` (``AC_INIT``) first, then the ``VERSION``
+    file.  Fails closed (``SystemExit``) when neither yields a
+    version: running a version-unidentifiable tree can never be
+    proven version-matched.
+    """
+    src = Path(ghc_src)
+    configure = src / "configure.ac"
+    try:
+        text = configure.read_text(encoding="utf-8")
+    except OSError:
+        text = ""
+    if text:
+        match = _AC_INIT_RE.search(text)
+        if match is not None:
+            parsed = _parse_ghc_version(match.group(1))
+            if parsed is not None:
+                return parsed, match.group(1), "configure.ac"
+    version_file = src / "VERSION"
+    try:
+        raw = version_file.read_text(encoding="utf-8").strip().split()
+    except OSError:
+        raw = []
+    if raw:
+        parsed = _parse_ghc_version(raw[0])
+        if parsed is not None and _VERSION_RE.fullmatch(raw[0].strip()):
+            return parsed, raw[0].strip(), "VERSION"
+    raise SystemExit(
+        "cannot determine testsuite tree version: no readable GHC "
+        "release in %s nor %s (pass the matching --ghc-src tree for "
+        "the compiler under test, or override explicitly with "
+        "--allow-foreign-testsuite)" % (configure, version_file))
+
+
+def tree_head_commit(ghc_src):
+    """Tree git ``HEAD`` commit hash, or ``""`` when unavailable.
+
+    Reads ``.git/HEAD`` (resolving ``ref:`` pointers to the ref
+    file); a store checkout without ``.git`` (or an unreadable one)
+    honestly reports ``""`` and the guard skips the commit check
+    rather than inventing an identity.
+    """
+    head = Path(ghc_src) / ".git" / "HEAD"
+    try:
+        text = head.read_text(encoding="utf-8").strip()
+    except OSError:
+        return ""
+    if text.startswith("ref:"):
+        try:
+            ref = (Path(ghc_src) / ".git"
+                   / text[4:].strip()).read_text(encoding="utf-8").strip()
+        except OSError:
+            return ""
+        return ref.split()[0] if ref.split() else ""
+    return text.split()[0] if text.split() else ""
+
+
+def testsuite_sentinels_present(ghc_src):
+    """Sorted post-9.14.1 sentinel markers found under ``ghc_src``.
+
+    Exact :data:`FOREIGN_TESTSUITE_SENTINELS` paths (file or
+    directory) plus any ``testsuite/tests`` entry whose basename
+    starts with a :data:`FOREIGN_TESTSUITE_SENTINEL_PREFIXES`
+    prefix.  Returns ``[]`` for a clean (matching-era) tree.
+    """
+    src = Path(ghc_src)
+    found = set()
+    for rel in FOREIGN_TESTSUITE_SENTINELS:
+        if os.path.lexists(str(src / rel)):
+            found.add(rel)
+    tests = src / "testsuite" / "tests"
+    if tests.is_dir():
+        for root, dirs, files in os.walk(tests):
+            for name in dirs + files:
+                for prefix in FOREIGN_TESTSUITE_SENTINEL_PREFIXES:
+                    if name.startswith(prefix):
+                        found.add(os.path.join(
+                            os.path.relpath(root, str(src)), name))
+                        break
+    return sorted(found)
+
+
+def verify_testsuite_tree_matches_compiler(hc, ghc_src, target, *,
+                                           allow_foreign=False,
+                                           facts=None, python=None):
+    """Fail closed unless ``ghc_src`` is the compiler's own testsuite tree.
+
+    ``facts`` is the :func:`probe_compiler_for_target` dict (probed
+    when omitted); it must carry ``ghc_numeric_version`` (and
+    preferably ``project_commit``).  The tree must exist as a
+    ``testsuite/`` checkout with a readable release identity (see
+    :func:`compiler_tree_version`); then:
+
+    * major.minor must match for every target;
+    * ``stock`` / ``stock-ghc-oracle`` additionally demand the exact
+      patch release, equal git commits (when both sides expose one),
+      and no post-9.14.1 sentinel tests for compilers at or before
+      9.14.1 (the Lane 113 incident shape).
+
+    Returns the match record (compiler/tree versions, commits,
+    sentinels, ``foreign_testsuite_override``).  On mismatch raises
+    ``SystemExit`` naming the expected ``--ghc-src`` and the
+    ``--allow-foreign-testsuite`` override; with ``allow_foreign``
+    set, logs a loud warning and returns the record with
+    ``foreign_testsuite_override=True`` instead.
+    """
+    if facts is None:
+        facts = probe_compiler_for_target(
+            hc, target, python or sys.executable)
+    numeric = str(facts.get("ghc_numeric_version") or "").strip()
+    compiler_version = _parse_ghc_version(numeric)
+    if compiler_version is None:
+        raise SystemExit(
+            "cannot determine compiler version identity for %s "
+            "(no ghc_numeric_version in probed facts; pass the "
+            "matching --ghc-src tree for the compiler under test, "
+            "or override explicitly with --allow-foreign-testsuite)"
+            % (hc,))
+    src = Path(ghc_src)
+    if not (src / "testsuite").is_dir():
+        raise SystemExit(
+            "no testsuite tree at %s (pass the matching --ghc-src "
+            "tree for the compiler under test, or override "
+            "explicitly with --allow-foreign-testsuite)"
+            % (src / "testsuite",))
+    tree_version, tree_raw, tree_source = compiler_tree_version(ghc_src)
+    compiler_commit = str(facts.get("project_commit") or "").strip()
+    tree_commit = tree_head_commit(ghc_src)
+    sentinels = (testsuite_sentinels_present(ghc_src)
+                 if target in STOCK_EXACT_TARGETS else [])
+    # Raw release spellings for diagnostics (a compiler reporting
+    # "9.14" must read as "9.14", never as normalized "9.14.0").
+    compiler_label = "%d.%d.%d" % compiler_version
+    problems = []
+    if compiler_version[:2] != tree_version[:2]:
+        problems.append(
+            "major.minor mismatch: compiler %s is GHC %s but the "
+            "--ghc-src tree is GHC %s (%s %s)" % (
+                hc, numeric, tree_raw, tree_source, ghc_src))
+    elif target in STOCK_EXACT_TARGETS:
+        if compiler_version != tree_version:
+            problems.append(
+                "stock patch mismatch: unmodified stock compiler %s "
+                "is GHC %s but the --ghc-src tree is GHC %s (%s); "
+                "a stock release must run its own tree" % (
+                    hc, numeric, tree_raw, tree_source))
+        if compiler_commit and tree_commit and compiler_commit != tree_commit:
+            problems.append(
+                "commit mismatch: compiler %s reports Project Git "
+                "commit id %s but the --ghc-src tree HEAD is %s; "
+                "a stock release must run its own tree" % (
+                    hc, compiler_commit, tree_commit))
+        if sentinels and compiler_version <= (9, 14, 1):
+            problems.append(
+                "post-9.14.1 tests present in a stock %s tree: %s "
+                "(these tests do not exist in stock %s; the tree is "
+                "newer than the compiler)" % (
+                    numeric, ", ".join(sentinels[:8])
+                    + (" (and %d more)" % (len(sentinels) - 8)
+                       if len(sentinels) > 8 else ""),
+                    numeric))
+    record = {
+        "compiler": str(hc),
+        "target": target,
+        "compiler_version": compiler_label,
+        "compiler_commit": compiler_commit,
+        "tree": str(ghc_src),
+        "tree_version": "%d.%d.%d" % tree_version,
+        "tree_source": tree_source,
+        "tree_commit": tree_commit,
+        "sentinels": sentinels,
+        "foreign_testsuite_override": False,
+    }
+    if not problems:
+        return record
+    detail = "; ".join(problems)
+    if allow_foreign:
+        _warn("allowing foreign testsuite tree "
+              "(foreign_testsuite_override=True): %s; cross-tree "
+              "diagnostic comparison only" % detail)
+        record["foreign_testsuite_override"] = True
+        return record
+    raise SystemExit(
+        "refusing foreign testsuite tree: %s (pass the matching "
+        "--ghc-src tree for %s, or override explicitly with "
+        "--allow-foreign-testsuite)" % (detail, hc))
+
+
 def resolve_test_cc(explicit=None):
     """C compiler for makefile recipes (``TEST_CC``), or ``""``.
 
@@ -1735,6 +2038,13 @@ def parse_args(argv=None):
     parser.add_argument("--ghc-src", default=os.environ.get("GHC_SRC"),
                         help="GHC source tree (owns testsuite/driver/; "
                              "default: $GHC_SRC)")
+    parser.add_argument("--allow-foreign-testsuite", action="store_true",
+                        default=False,
+                        help="run even when the --ghc-src testsuite tree "
+                             "does not match the --hc compiler release "
+                             "(explicit opt-in for cross-tree diagnostic "
+                             "comparison only; logs a loud warning and "
+                             "records foreign_testsuite_override=True)")
     parser.add_argument("--hc", default=os.environ.get("TEST_HC"),
                         help="compiler under test (default: $TEST_HC)")
     parser.add_argument("--ghc-pkg", default=os.environ.get("GHC_PKG"),
@@ -2409,6 +2719,17 @@ def main(argv=None) -> int:
                 if getattr(args, "use_test_mk", False)
                 else DEFAULT_COMPILER_ALWAYS_FLAGS)
         args.always_flags = base + (" " + extra if extra else "")
+    python = args.python or os.environ.get("PYTHON") or sys.executable
+    facts = probe_compiler_for_target(args.hc, args.target, python)
+    # Lane 113 foreign-testsuite guard: fail closed BEFORE staging or
+    # running anything when the testsuite tree is not the compiler's
+    # own release (unmodified stock 9.14.1 vs a post-9.14.1
+    # stable-ghc tree produced ~25 false skew failures).  The facts
+    # above already carry the compiler version identity, so the
+    # guard performs no further probing here.
+    verify_testsuite_tree_matches_compiler(
+        args.hc, args.ghc_src, args.target,
+        allow_foreign=args.allow_foreign_testsuite, facts=facts)
     staged = stage_writable_top(args.ghc_src, args.top)
     if staged is not None:
         src_top = args.top or str(Path(args.ghc_src) / "testsuite")
@@ -2425,8 +2746,6 @@ def main(argv=None) -> int:
                 args.summary_file = str(
                     Path(staged_root) / Path(args.summary_file).name)
         print("staged-top: %s -> %s" % (src_top, staged))
-    python = args.python or os.environ.get("PYTHON") or sys.executable
-    facts = probe_compiler_for_target(args.hc, args.target, python)
     # Jar-backend runs delegate TEST_HC through the compiler adapter:
     # the raw prefix wrapper answers no --info and cannot serve as
     # the driver's compiler seam (Slot-9-owned adapter; this runner

@@ -106,6 +106,10 @@ _FACTS = {
     "dynamic_rts": False, "target_has_smp": True,
     "tables_next_to_code": True, "leading_underscore": True,
     "libdir": "/tmp/fake-lib", "stage": "2",
+    # Compiler version identity for the Lane 113 foreign-testsuite
+    # guard (stock 9.14.1, matching the configure.ac below).
+    "ghc_numeric_version": "9.14.1", "project_version": "9.14.1",
+    "project_commit": "",
 }
 
 _TOOLS = {"ghc_pkg": "/tmp/fake-ghc-pkg", "timeout_prog": "/tmp/fake-timeout",
@@ -117,6 +121,13 @@ _TOOLS = {"ghc_pkg": "/tmp/fake-ghc-pkg", "timeout_prog": "/tmp/fake-timeout",
 def _fake_tree(root, name="ghc-src"):
     """Minimal ``--ghc-src`` tree (driver + config + one test dir)."""
     src = root / name
+    # Release identity for the Lane 113 foreign-testsuite guard
+    # (stock 9.14.1, matching _FACTS above).
+    (src / "configure.ac").parent.mkdir(parents=True, exist_ok=True)
+    (src / "configure.ac").write_text(
+        "AC_INIT([The Glorious Haskell Compilation System], [9.14.1],\n"
+        "        [glasgow-haskell-bugs@haskell.org], [ghc])\n",
+        encoding="utf-8")
     (src / "testsuite" / "driver").mkdir(parents=True)
     (src / "testsuite" / "driver" / "runtests.py").write_text(
         "# driver\n", encoding="utf-8")

@@ -67,11 +67,22 @@ FACTS = {
     "target_has_smp": True, "tables_next_to_code": True,
     "leading_underscore": True,
     "libdir": "/tmp/fake-lib", "stage": "2",
+    # Compiler version identity for the Lane 113 foreign-testsuite
+    # guard (stock 9.14.1, matching the configure.ac below).
+    "ghc_numeric_version": "9.14.1", "project_version": "9.14.1",
+    "project_commit": "",
 }
 
 
 def _stub_tree(root):
     ghc_src = root / "ghc-src"
+    # Release identity for the Lane 113 foreign-testsuite guard
+    # (stock 9.14.1, matching FACTS above).
+    ghc_src.mkdir(parents=True, exist_ok=True)
+    (ghc_src / "configure.ac").write_text(
+        "AC_INIT([The Glorious Haskell Compilation System], [9.14.1],\n"
+        "        [glasgow-haskell-bugs@haskell.org], [ghc])\n",
+        encoding="utf-8")
     (ghc_src / "testsuite" / "driver").mkdir(parents=True)
     (ghc_src / "testsuite" / "driver" / "runtests.py").write_text(
         "# driver\n", encoding="utf-8")

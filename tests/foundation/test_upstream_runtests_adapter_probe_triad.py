@@ -94,6 +94,13 @@ def _info_less_jvm_binary(directory):
 
 def _stub_tree(root):
     ghc_src = root / "ghc-src"
+    # Release identity for the Lane 113 foreign-testsuite guard
+    # (9.14 tree, matching the adapter's pinned 9.14 frontend).
+    ghc_src.mkdir(parents=True, exist_ok=True)
+    (ghc_src / "configure.ac").write_text(
+        "AC_INIT([The Glorious Haskell Compilation System], [9.14.1],\n"
+        "        [glasgow-haskell-bugs@haskell.org], [ghc])\n",
+        encoding="utf-8")
     (ghc_src / "testsuite" / "driver").mkdir(parents=True)
     (ghc_src / "testsuite" / "driver" / "runtests.py").write_text(
         "# driver\n", encoding="utf-8")
@@ -110,6 +117,11 @@ def _usage_error_router(hc, adapter_stdout=_ADAPTER_INFO, adapter_rc=0,
         if list(argv[:2]) == [hc, "--info"]:
             return subprocess.CompletedProcess(
                 argv, 2, "", "unrecognized arguments: --info")
+        if argv[-1] == "--numeric-version":
+            # The live adapter reports its pinned frontend release;
+            # a version probe (never a target invocation) is not
+            # recorded in ``seen``.
+            return subprocess.CompletedProcess(argv, 0, "9.14.1\n", "")
         if seen is not None:
             seen.append((list(argv), dict(kwargs.get("env") or {})))
         body = (adapter_stdout, "") if adapter_rc == 0 else ("", "boom")

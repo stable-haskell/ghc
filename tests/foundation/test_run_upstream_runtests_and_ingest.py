@@ -135,6 +135,11 @@ class RuntestsDryRunRegressionTest(unittest.TestCase):
             "target_has_smp": True, "tables_next_to_code": True,
             "leading_underscore": True,
             "libdir": "/tmp/fake-lib", "stage": "2",
+            # Compiler version identity for the Lane 113
+            # foreign-testsuite guard (stock 9.14.1, matching the
+            # configure.ac written beside the inline tree below).
+            "ghc_numeric_version": "9.14.1",
+            "project_version": "9.14.1", "project_commit": "",
         }
         old = (runner.probe_compiler, runner.resolve_timeout_prog,
                runner.resolve_ghc_pkg, runner.have_fast_bignum,
@@ -153,6 +158,15 @@ class RuntestsDryRunRegressionTest(unittest.TestCase):
             with tempfile.TemporaryDirectory() as tmp:
                 root = Path(tmp)
                 ghc_src = root / "ghc-src"
+                # Release identity for the Lane 113
+                # foreign-testsuite guard (stock 9.14.1, matching
+                # the facts above).
+                ghc_src.mkdir(parents=True, exist_ok=True)
+                (ghc_src / "configure.ac").write_text(
+                    "AC_INIT([The Glorious Haskell Compilation System], "
+                    "[9.14.1],\n"
+                    "        [glasgow-haskell-bugs@haskell.org], [ghc])\n",
+                    encoding="utf-8")
                 (ghc_src / "testsuite" / "driver").mkdir(parents=True)
                 (ghc_src / "testsuite" / "driver" / "runtests.py").write_text(
                     "# driver\n", encoding="utf-8")
@@ -444,6 +458,11 @@ class RuntestsO2WayRegressionTest(unittest.TestCase):
         "target_has_smp": True, "tables_next_to_code": True,
         "leading_underscore": True,
         "libdir": "/tmp/fake-lib", "stage": "2",
+        # Compiler version identity for the Lane 113
+        # foreign-testsuite guard (stock 9.14.1, matching the
+        # configure.ac written beside each inline tree below).
+        "ghc_numeric_version": "9.14.1",
+        "project_version": "9.14.1", "project_commit": "",
     }
 
     def _dry_run(self, extra_args):
@@ -464,6 +483,15 @@ class RuntestsO2WayRegressionTest(unittest.TestCase):
             with tempfile.TemporaryDirectory() as tmp:
                 root = Path(tmp)
                 ghc_src = root / "ghc-src"
+                # Release identity for the Lane 113
+                # foreign-testsuite guard (stock 9.14.1, matching
+                # self._FACTS above).
+                ghc_src.mkdir(parents=True, exist_ok=True)
+                (ghc_src / "configure.ac").write_text(
+                    "AC_INIT([The Glorious Haskell Compilation System], "
+                    "[9.14.1],\n"
+                    "        [glasgow-haskell-bugs@haskell.org], [ghc])\n",
+                    encoding="utf-8")
                 (ghc_src / "testsuite" / "driver").mkdir(parents=True)
                 (ghc_src / "testsuite" / "driver" / "runtests.py").write_text(
                     "# driver\n", encoding="utf-8")
@@ -509,7 +537,11 @@ class RuntestsO2WayRegressionTest(unittest.TestCase):
         # Live: the real ``ghc --info`` / ``ghc-pkg`` / ``timeout.py``
         # probes feed the ``O2`` driver argv end to end (no test
         # execution, so this stays cheap while proving the standalone
-        # interaction against the realized GHC 9.14 tree).
+        # interaction against the realized GHC 9.14 tree).  The Lane
+        # 113 foreign-testsuite guard is explicitly overridden: dev
+        # realizations may vendor the driver tree (e.g. a builder
+        # workspace whose root configure.ac is not a GHC release),
+        # and this plumbing probe intentionally accepts that skew.
         import io
         from contextlib import redirect_stdout
         hc, ghc_pkg, ghc_src = LIVE
@@ -523,7 +555,8 @@ class RuntestsO2WayRegressionTest(unittest.TestCase):
                     "--way", "O2", "--threads", "2",
                     "--junit", str(root / "junit.xml"),
                     "--summary-file", str(root / "summary.txt"),
-                    "--only", "T1789_2", "--dry-run"])
+                    "--only", "T1789_2", "--dry-run",
+                    "--allow-foreign-testsuite"])
             self.assertEqual(rc, 0)
             printed = buf.getvalue()
             self.assertIn("--way O2", printed)
@@ -858,6 +891,10 @@ class RuntestsStoreMergeTest(unittest.TestCase):
     def test_live_multidir_two_way_smoke_merges(self):
         # Live: the real 3-directory subset passes under both ways and
         # both rows land in one merged store via --ingest-into chaining.
+        # The Lane 113 foreign-testsuite guard is explicitly overridden
+        # (see test_live_o2_dry_run_probes_real_toolchain): dev
+        # realizations may vendor the driver tree, and this smoke run
+        # intentionally accepts that skew as a diagnostic comparison.
         hc, ghc_pkg, ghc_src = LIVE
         rootdirs = [
             str(Path(ghc_src) / "testsuite" / "tests" / d)
@@ -880,7 +917,8 @@ class RuntestsStoreMergeTest(unittest.TestCase):
                     "--only", "T1789_2", "--only", "ColumnPragma",
                     "--only", "tc001", "--ingest-into", store,
                     "--catalog", str(CATALOG),
-                    "--commit", "live-%s" % way])
+                    "--commit", "live-%s" % way,
+                    "--allow-foreign-testsuite"])
                 self.assertEqual(rc, 0, way)
             merged = json.loads(Path(store).read_text(encoding="utf-8"))
             self.assertEqual(len(merged["runs"]), 2)
@@ -895,14 +933,22 @@ class RuntestsStoreMergeTest(unittest.TestCase):
                     outcomes["typecheck/should_compile:tc001"], "PASS")
 
 
-def _write_fake_hc(root, info_text):
-    """Executable fake ``ghc`` answering ``--info`` (real probe path)."""
+def _write_fake_hc(root, info_text, numeric_version="9.14.1"):
+    """Executable fake ``ghc`` answering ``--info`` (real probe path).
+
+    Also answers ``--numeric-version`` (``$HC_NUMERIC_VERSION`` when
+    set, else ``numeric_version``) for the Lane 113
+    foreign-testsuite guard's compiler identity probe.
+    """
     info = root / "info.txt"
     info.write_text(info_text, encoding="utf-8")
     hc = root / "hc"
     hc.write_text(
         "#!/bin/sh\nif [ \"x$1\" = \"x--info\" ]; then "
-        "cat \"$HC_INFO\"; exit 0; fi\necho /fake-lib\n",
+        "cat \"$HC_INFO\"; exit 0; fi\n"
+        "if [ \"x$1\" = \"x--numeric-version\" ]; then "
+        "echo \"${HC_NUMERIC_VERSION:-%s}\"; exit 0; fi\n"
+        "echo /fake-lib\n" % numeric_version,
         encoding="utf-8")
     hc.chmod(0o755)
     return str(hc), {"HC_INFO": str(info)}
@@ -1160,6 +1206,15 @@ class RuntestsMakefileEnvRegressionTest(unittest.TestCase):
             root = Path(tmp)
             hc, pkg, hsc2hs, _ = self._oracle(root)
             src = root / "ghc-src"
+            # Release identity for the Lane 113
+            # foreign-testsuite guard (stock 9.14.1, matching the
+            # fake_hc --numeric-version below).
+            src.mkdir(parents=True, exist_ok=True)
+            (src / "configure.ac").write_text(
+                "AC_INIT([The Glorious Haskell Compilation System], "
+                "[9.14.1],\n"
+                "        [glasgow-haskell-bugs@haskell.org], [ghc])\n",
+                encoding="utf-8")
             (src / "testsuite" / "driver").mkdir(parents=True)
             (src / "testsuite" / "driver" / "runtests.py").write_text(
                 _FAKE_DRIVER, encoding="utf-8")
@@ -1312,6 +1367,14 @@ class RuntestsMakefileEnvRegressionTest(unittest.TestCase):
                                            "8", "64")
             fake_hc, hc_env = _write_fake_hc(root, info)
             summary = root / "s.txt"
+            # Release identity for the Lane 113
+            # foreign-testsuite guard (stock 9.14.1, matching the
+            # fake_hc --numeric-version below).
+            (src / "configure.ac").write_text(
+                "AC_INIT([The Glorious Haskell Compilation System], "
+                "[9.14.1],\n"
+                "        [glasgow-haskell-bugs@haskell.org], [ghc])\n",
+                encoding="utf-8")
             old = (runner.probe_compiler, runner.resolve_timeout_prog,
                    runner.have_fast_bignum, runner.have_gdb_readelf)
 
@@ -1364,6 +1427,15 @@ class RuntestsMakefileEnvRegressionTest(unittest.TestCase):
             pkg.write_text("#!/bin/sh\nexit 0\n", encoding="utf-8")
             pkg.chmod(0o755)
             src = root / "ghc-src"
+            # Release identity for the Lane 113
+            # foreign-testsuite guard (stock 9.14.1, matching the
+            # fake_hc --numeric-version below).
+            src.mkdir(parents=True, exist_ok=True)
+            (src / "configure.ac").write_text(
+                "AC_INIT([The Glorious Haskell Compilation System], "
+                "[9.14.1],\n"
+                "        [glasgow-haskell-bugs@haskell.org], [ghc])\n",
+                encoding="utf-8")
             (src / "testsuite" / "driver").mkdir(parents=True)
             (src / "testsuite" / "driver" / "runtests.py").write_text(
                 _FAKE_DRIVER, encoding="utf-8")
