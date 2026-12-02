@@ -53,12 +53,12 @@ boot = validateBootPipelineStages objectSchema
 small = validatePipelineStages objectSchema
 
 document :: String -> String -> String -> String -> String -> String
-document bindings constructors externals producer required =
+document bindings constructors externals producerDoc required =
   "{\"bindings\":" ++ bindings ++ ",\"constructors\":" ++ constructors
   ++ ",\"externals\":" ++ externals ++ ",\"format\":\"jstg\""
   ++ ",\"interface\":{\"hash\":\"0123456789abcdef0123456789abcdef\",\"imports\":[]}"
   ++ ",\"module\":{\"name\":\"M\",\"unit\":\"main\"},\"opt\":\"O1\",\"opt_flags\":[]"
-  ++ ",\"producer\":" ++ producer
+  ++ ",\"producer\":" ++ producerDoc
   ++ ",\"profile\":{\"jstg_abi\":\"jstg-2.2-draft\",\"machine_model\":\"jvm64\","
   ++ "\"profile_id\":\"p\",\"source_profile\":\"s\",\"word_bits\":64}"
   ++ ",\"requires\":" ++ required ++ ",\"tycons\":[],\"version\":\"2.2-draft\"}"

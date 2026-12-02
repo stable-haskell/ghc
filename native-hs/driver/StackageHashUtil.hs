@@ -101,22 +101,27 @@ bytesToHex = concatMap h
        in [hex !! (x `div` 16), hex !! (x `mod` 16)]
     hex = "0123456789abcdef" :: String
 
--- | Standard base64 encoding (3 bytes -\> 4 chars).
+-- | Standard base64 encoding (3 bytes -\> 4 chars). Every table index
+-- is reduced modulo the 64-character alphabet, so the function is
+-- total over all 'Int' inputs: byte-range inputs (the only ones the
+-- 'hexBytes' and 'nixBase32Decode' producers emit) take an identical
+-- code path to before, since every in-contract index is already
+-- below 64.
 base64Encode :: [Int] -> String
 base64Encode [] = ""
 base64Encode [b1] =
-  [b64Alphabet !! (b1 `div` 4), b64Alphabet !! ((b1 `mod` 4) * 16)] ++ "=="
+  [b64Alphabet !! ((b1 `div` 4) `mod` 64), b64Alphabet !! (((b1 `mod` 4) * 16) `mod` 64)] ++ "=="
 base64Encode [b1, b2] =
-  [ b64Alphabet !! (b1 `div` 4)
-  , b64Alphabet !! ((b1 `mod` 4) * 16 + b2 `div` 16)
-  , b64Alphabet !! ((b2 `mod` 16) * 4)
+  [ b64Alphabet !! ((b1 `div` 4) `mod` 64)
+  , b64Alphabet !! (((b1 `mod` 4) * 16 + b2 `div` 16) `mod` 64)
+  , b64Alphabet !! (((b2 `mod` 16) * 4) `mod` 64)
   ]
     ++ "="
 base64Encode (b1:b2:b3:rest) =
-  [ b64Alphabet !! (b1 `div` 4)
-  , b64Alphabet !! ((b1 `mod` 4) * 16 + b2 `div` 16)
-  , b64Alphabet !! ((b2 `mod` 16) * 4 + b3 `div` 64)
-  , b64Alphabet !! (b3 `mod` 64)
+  [ b64Alphabet !! ((b1 `div` 4) `mod` 64)
+  , b64Alphabet !! (((b1 `mod` 4) * 16 + b2 `div` 16) `mod` 64)
+  , b64Alphabet !! (((b2 `mod` 16) * 4 + b3 `div` 64) `mod` 64)
+  , b64Alphabet !! ((b3 `mod` 64) `mod` 64)
   ]
     ++ base64Encode rest
 
