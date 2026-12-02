@@ -149,6 +149,14 @@ public final class StartupTimings {
     long endNanos = System.nanoTime();
     closeActive(endNanos);
     appendRecord(boundary, exitStatus, Math.max(0L, endNanos - imageStartNanos));
+    // Post-G/H phase attribution: when RTS counters are enabled, append
+    // their deterministic snapshot as a separate record. The phase records
+    // above are byte-identical to the counters-off shape (no new keys, no
+    // schema change); only this additive line appears, and only with both
+    // ghcjvm.startup.trace and ghcjvm.rts.counters set.
+    if (RtsCounters.ENABLED) {
+      appendCountersRecord(Math.max(0L, endNanos - imageStartNanos));
+    }
     finished = true;
   }
 
@@ -181,6 +189,40 @@ public final class StartupTimings {
           .append(",\"exclusive_ns\":").append(value.exclusiveNanos).append('}');
     }
     record.append("]}\n");
+    try (FileChannel channel = FileChannel.open(destination,
+        StandardOpenOption.CREATE, StandardOpenOption.WRITE, StandardOpenOption.APPEND)) {
+      ByteBuffer bytes = StandardCharsets.UTF_8.encode(record.toString());
+      while (bytes.hasRemaining()) channel.write(bytes);
+      channel.force(true);
+    } catch (IOException | SecurityException ignored) {
+      // Diagnostics cannot alter application streams, status, or Haskell outcome.
+    }
+  }
+
+  /**
+   * Append the deterministic {@link RtsCounters} snapshot as its own JSON
+   * line. The envelope mirrors {@link #appendRecord} (same image, pid,
+   * clock, observed nanos, flags) with boundary {@code "rts_counters"} and
+   * a {@code "counters"} object in place of the {@code "phases"} array, so
+   * existing phase-record readers see an additive line, never a changed
+   * schema. Called only when {@link RtsCounters#ENABLED} holds.
+   */
+  private void appendCountersRecord(long observedNanos) {
+    StringBuilder record = new StringBuilder(512);
+    record.append("{\"image_id\":\"").append(imageId)
+        .append("\",\"pid\":").append(processId())
+        .append(",\"boundary\":\"rts_counters\"")
+        .append(",\"clock\":\"local_System.nanoTime\"")
+        .append(",\"observed_image_nanos\":").append(Math.max(0L, observedNanos))
+        .append(",\"jvm_uptime_at_image_start_ms\":");
+    if (jvmUptimeAtImageStartMillis == null) record.append("null");
+    else record.append(jvmUptimeAtImageStartMillis);
+    record.append(",\"exit_status\":null")
+        .append(",\"safe_vm_flags\":").append(safeVmFlags())
+        .append(",\"trace_configured\":true")
+        .append(",\"unattributed\":\"JVM startup/exec overhead and other untimed launcher/runtime work; compare only outer wall time\"")
+        .append(",\"counters\":").append(RtsCounters.reportJson())
+        .append("}\n");
     try (FileChannel channel = FileChannel.open(destination,
         StandardOpenOption.CREATE, StandardOpenOption.WRITE, StandardOpenOption.APPEND)) {
       ByteBuffer bytes = StandardCharsets.UTF_8.encode(record.toString());

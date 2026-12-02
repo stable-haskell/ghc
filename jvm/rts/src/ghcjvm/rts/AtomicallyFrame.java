@@ -338,6 +338,8 @@ public final class AtomicallyFrame extends Code {
     StmTxn.Outcome out = txn.finish(f, false);
     if (out == StmTxn.Outcome.COMMITTED) {
       f.currentTxn = parent;
+      // Post-G/H phase attribution: dispatcher-bypass inline commit.
+      RtsCounters.bumpStmDirectCommit();
       // Slice B: the queued-async probe rides behind the no-async-throw
       // switchpoint (same shape as MaskFrame.finishInline): verdict-identical,
       // skips the virtual isEmpty call while no throwTo was ever queued.
@@ -389,6 +391,8 @@ public final class AtomicallyFrame extends Code {
     StmTxn.Outcome out = txn.finish(f, false);
     if (out == StmTxn.Outcome.COMMITTED) {
       f.currentTxn = parent;
+      // Post-G/H phase attribution: dispatcher-bypass inline commit.
+      RtsCounters.bumpStmDirectCommit();
       // Slice B: same no-async-throw gate as finishInline above.
       if (f.pollFlags != 0 || (!RtsSwitchPoints.isNoAsyncThrow() && f.hasPendingAsync())) {
         f.fuel = 0L;

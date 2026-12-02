@@ -1580,6 +1580,9 @@ public final class CatchFrame extends Code {
    * #tryUnwindSyncRaiseScanSlow}; keeping one copy keeps both callers small.
    */
   private static int finishRaiseInline(Fiber f, HsException raised) {
+    // Post-G/H phase attribution: a synchronous raise committed to the
+    // handler inline (every inline geometry funnels through here).
+    RtsCounters.bumpSyncHandlerTransfer();
     Object argument = handlerArgument(raised);
     Object resolved = Compiled.resolveRtsExceptionCaf(argument);
     if (resolved != null) {
@@ -1676,15 +1679,22 @@ public final class CatchFrame extends Code {
    */
   private static Object materializeLazyPap(
       Info handlerEntry, Object c0, Object c1, int freeCount) {
+    Object out;
     if (freeCount == 0) {
-      return new Pap.C0(handlerEntry, 2);
+      out = new Pap.C0(handlerEntry, 2);
     } else if (freeCount == 1) {
-      return new Pap.R1(handlerEntry, c0, 2);
+      out = new Pap.R1(handlerEntry, c0, 2);
     } else if (freeCount == 2) {
-      return new Pap.R2(handlerEntry, c0, c1, 2);
+      out = new Pap.R2(handlerEntry, c0, c1, 2);
     } else {
-      return null;
+      out = null;
     }
+    // Post-G/H phase attribution: the cold path materialized a Pap
+    // (fail-closed nulls allocate nothing and are not counted).
+    if (out != null) {
+      RtsCounters.bumpSyncPapFallback();
+    }
+    return out;
   }
 
   /**
@@ -2321,6 +2331,9 @@ public final class CatchFrame extends Code {
         return f.fault("wide lazy catch frame carries refCount " + pop.refCount + " wordCount "
             + pop.wordCount);
       }
+      // Post-G/H phase attribution: the cold path materialized a Pap
+      // (fail-closed nulls allocate nothing and fault above uncounted).
+      RtsCounters.bumpSyncPapFallback();
       if (allowUserFfi
           && !f.deliveringAsync
           && !f.checking

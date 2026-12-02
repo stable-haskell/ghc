@@ -280,10 +280,14 @@ public final class StmTxn {
         t.reset(trace);
       }
       t.singleCapMounted = singleCap;
+      // Post-G/H phase attribution: a parentless root transaction started.
+      RtsCounters.bumpStmRootStarted();
       return t;
     }
     StmTxn fresh = new StmTxn(trace);
     fresh.singleCapMounted = singleCap;
+    // Post-G/H phase attribution: a parentless root transaction started.
+    RtsCounters.bumpStmRootStarted();
     return fresh;
   }
 
@@ -1801,6 +1805,25 @@ public final class StmTxn {
 
   public Outcome finish(Fiber fiber, boolean asRetry) {
     Outcome out = finishInner(fiber, asRetry);
+    // Post-G/H phase attribution: root completions by outcome. Nested
+    // ({@code orElse}/{@code catchStm}) children merge into their parent
+    // and are not counted separately; only parentless roots settle here.
+    if (RtsCounters.ENABLED && parent == null) {
+      if (out == Outcome.COMMITTED) {
+        // Flat (inline-only log, no overflow maps) XOR general.
+        if (flatFast) {
+          RtsCounters.bumpStmFlatCommit();
+        } else {
+          RtsCounters.bumpStmGeneralCommit();
+        }
+      } else if (out == Outcome.ABORTED) {
+        RtsCounters.bumpStmAbort();
+      } else if (out == Outcome.CONFLICT) {
+        RtsCounters.bumpStmConflictRetry();
+      } else if (out == Outcome.RETRY) {
+        RtsCounters.bumpStmRetryPark();
+      }
+    }
     // W17-4 pool: a parentless root is dropped by every caller on
     // COMMITTED/ABORTED (Stm.atomically loops with a fresh transaction,
     // AtomicallyFrame re-enters or parks under a fresh one), so stash it

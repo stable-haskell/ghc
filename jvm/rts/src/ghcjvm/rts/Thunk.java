@@ -4613,11 +4613,18 @@ public sealed class Thunk implements Blocker
     if (RtsSwitchPoints.isSingleCarrierFast()) {
       if (stateOrPayload == UNEVAL_SENTINEL) {
         stateOrPayload = f;
+        // Post-G/H phase attribution: the black-hole claim was won.
+        RtsCounters.bumpBlackholeClaim();
         return true;
       }
       return false;
     }
-    return STATE_OR_PAYLOAD.compareAndSet(this, UNEVAL_SENTINEL, f);
+    boolean won = STATE_OR_PAYLOAD.compareAndSet(this, UNEVAL_SENTINEL, f);
+    if (won) {
+      // Post-G/H phase attribution: the black-hole claim was won.
+      RtsCounters.bumpBlackholeClaim();
+    }
+    return won;
   }
 
   /** Test/harness: push the UPDATE frame and point {@code f} at the body. */
@@ -5286,6 +5293,8 @@ public sealed class Thunk implements Blocker
       f.r[0] = cur;
       return Abi.ENTER;
     }
+    // Post-G/H phase attribution: the black-hole claim was won.
+    RtsCounters.bumpBlackholeClaim();
     if (!f.reserveCurrentSegment(0, 2)) {
       cur.revertBlackhole();
       f.leaveDirect();
@@ -5625,6 +5634,8 @@ public sealed class Thunk implements Blocker
       f.r[0] = cur;
       return Abi.ENTER;
     }
+    // Post-G/H phase attribution: the black-hole claim was won.
+    RtsCounters.bumpBlackholeClaim();
     if (!f.reserveCurrentSegment(0, 2)) {
       cur.revertBlackhole();
       f.leaveDirect();
@@ -5866,6 +5877,8 @@ public sealed class Thunk implements Blocker
           f.r[0] = cur;
           return Abi.ENTER;
         }
+        // Post-G/H phase attribution: the black-hole claim was won.
+        RtsCounters.bumpBlackholeClaim();
         if (!f.reserveCurrentSegment(0, 2)) {
           cur.revertBlackhole();
           f.leaveDirect();
@@ -6026,6 +6039,9 @@ public sealed class Thunk implements Blocker
   }
 
   private int beginEvaluation(Fiber f) {
+    // Post-G/H phase attribution: the black-hole claim was won (the caller
+    // verified the slot held UNEVALUATED before committing to this path).
+    RtsCounters.bumpBlackholeClaim();
     if (!f.reserve(0, 2)) {
       // D-013: the claim (CAS won in enter, owner recorded) is live but no
       // update frame was pushed, so no unwind will sweep it. Revert to

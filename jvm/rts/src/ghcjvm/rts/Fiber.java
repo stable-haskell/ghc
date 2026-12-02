@@ -2013,6 +2013,8 @@ public final class Fiber implements Stack {
     } else if (i == ThunkUpdate.frame()) {
       topUpdateRsp = postPushRsp;
       segLiveUpdates++;
+      // Post-G/H phase attribution: an update frame was pushed.
+      RtsCounters.bumpUpdateFramePush();
     }
     if (kind == Info.UNWIND_CATCH || lowestCatchRsp != Integer.MAX_VALUE) {
       noteSpecialPushSlow(i, postPushRsp);
@@ -2838,6 +2840,8 @@ public final class Fiber implements Stack {
     if (fiber.state != FiberState.RUNNING) {
       throw new IllegalStateException("park requires FiberState.RUNNING, got " + fiber.state);
     }
+    // Post-G/H phase attribution: the park is committed (all guards above passed).
+    RtsCounters.bumpPark();
     // W14-2: snapshot the live resumption registers into the parked handoff
     // slots (and detach from capability scratch) BEFORE blocker.link, while
     // still confined to the parking carrier per WE-1. Foreign handoffs then

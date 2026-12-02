@@ -1240,6 +1240,9 @@ public final class Scheduler implements Waker {
       // from the capability pool when available (otherwise fresh).
       f =
           Fiber.newPooledScheduledFiber(this, cap, Abi.DEFAULT_FUEL, parent.stackLimit(), false);
+      // Post-G/H phase attribution: a fresh fiber was allocated (either the
+      // carrier pool missed/declined or pooling is off in this mode).
+      RtsCounters.bumpCarrierPoolMiss();
     }
     f.capId = cap;
     f.mask = parent.mask;
@@ -2093,6 +2096,8 @@ public final class Scheduler implements Waker {
       // The wait ended: drop the (target, fiber) wait-index edge, if any.
       unlinkThrowToWaiter(blocker, fiber);
       enqueueLocked(fiber);
+      // Post-G/H phase attribution: the BLOCKED fiber was woken and queued.
+      RtsCounters.bumpWake();
       if (blocker instanceof Blocker b2) {
         b2.afterWake(fiber, token);
       }
@@ -4308,6 +4313,8 @@ public final class Scheduler implements Waker {
             && !recordTrace
             && sender.scheduler == this
             && sender.blockedOn == null) {
+          // Post-G/H phase attribution: throwTo at an already-dead target.
+          RtsCounters.bumpThrowToDead();
           return "dead";
         }
         c = null;
@@ -4365,9 +4372,11 @@ public final class Scheduler implements Waker {
     }
     if (deadTarget) {
       releaseThrowToSender(sender, target, "dead");
+      RtsCounters.bumpThrowToDead();
       return "dead";
     }
     if (fastResult != null) {
+      RtsCounters.bumpThrowToDirect();
       return fastResult;
     }
     if (fastBlocker != null) {
@@ -4376,6 +4385,7 @@ public final class Scheduler implements Waker {
       // slow path would park here too); publish the sender park exactly
       // like the slow owner path's blocked arm.
       ThrowToBlocker.arrangePark(sender, fastBlocker);
+      RtsCounters.bumpThrowToMaskedSlot();
       return "blocked";
     }
     if (!onOwner) {
@@ -4385,6 +4395,7 @@ public final class Scheduler implements Waker {
       ThrowToBlocker blocker = new ThrowToBlocker(this, msg, req, true);
       throwToRequests.put(msg, req);
       ThrowToBlocker.arrangePark(sender, blocker);
+      RtsCounters.bumpThrowToSlowBlocked();
       if (recordTrace) {
         synchronized (RtsLock.LOCK) {
           trace.add("throwto-block " + sender.id + " target=" + target.id);
@@ -4439,6 +4450,17 @@ public final class Scheduler implements Waker {
         act.markNormal();
       }
       act.close();
+    }
+    // Post-G/H phase attribution: the slow owner path settled here (the
+    // fast direct/masked/dead arms returned above with their own counts).
+    // The outer ENABLED gate folds the whole attribution away when
+    // counters are off, so the hot path keeps zero extra branches.
+    if (RtsCounters.ENABLED) {
+      if ("blocked".equals(result)) {
+        RtsCounters.bumpThrowToSlowBlocked();
+      } else if ("delivered".equals(result)) {
+        RtsCounters.bumpThrowToSlowDelivered();
+      }
     }
     return result;
   }

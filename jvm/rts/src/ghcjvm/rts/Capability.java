@@ -156,6 +156,8 @@ public final class Capability {
           size--;
           f.inCarrierPool = false;
           hits++;
+          // Post-G/H phase attribution: a scrubbed DONE shell was reused.
+          RtsCounters.bumpCarrierPoolHit();
           return f;
         }
       }
