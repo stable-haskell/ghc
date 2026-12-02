@@ -24,6 +24,10 @@ hadrian/src/Rules/Generate.hs and
 libraries/system-cxx-std-lib/system-cxx-std-lib.cabal all exist there;
 none of them lives in this repository.
 
+hadrian/src/Rules/Generate.hs loses the system-cxx-std-lib install rule
+by pure deletion (no replacement text in-tree); the abolition rationale
+lives here and in docs/architecture/ALPHA1-ABOLISH-GHC-TOOLCHAIN.md.
+
 diff --git a/m4/fp_find_cxx_std_lib.m4 b/m4/fp_find_cxx_std_lib.m4
 --- a/m4/fp_find_cxx_std_lib.m4
 +++ b/m4/fp_find_cxx_std_lib.m4
@@ -175,16 +179,12 @@ deleted file mode 100644
 diff --git a/hadrian/src/Rules/Generate.hs b/hadrian/src/Rules/Generate.hs
 --- a/hadrian/src/Rules/Generate.hs
 +++ b/hadrian/src/Rules/Generate.hs
-@@ -245,9 +245,9 @@ copyRules = do
+@@ -245,9 +245,6 @@ copyRules = do
          prefix -/- "html/**"           <~ return "utils/haddock/haddock-api/resources"
          prefix -/- "latex/**"          <~ return "utils/haddock/haddock-api/resources"
  
 -        forM_ [Inplace, Final] $ \iplace ->
 -          root -/- relativePackageDbPath (PackageDbLoc stage iplace) -/- systemCxxStdLibConf %> \file -> do
 -            copyFile ("mk" -/- "system-cxx-std-lib-1.0.conf") file
-+        -- The fake C++ standard library unit is abolished: no package
-+        -- database entry is installed here; C++ link words come from the
-+        -- declarative platform-toolchain plan instead.
- 
  generateRules :: Rules ()
  generateRules = do
