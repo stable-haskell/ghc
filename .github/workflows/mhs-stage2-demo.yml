@@ -26,7 +26,7 @@ on:
       cabal_mhs_ref:
         description: 'sh/microhs-cabal-install super-charge head'
         type: string
-        default: '838abba9bacd4e928413aad728a7e11d9f01aa72'
+        default: '41d768d91c50bce18903f7e0d72c4dbcada96399'
   pull_request:
     paths:
       - 'bootstrap/mhs/**'
@@ -360,7 +360,7 @@ jobs:
           mkdir -p _build
           : > _build/timing-phase4-5.tsv
           BASE="${{ inputs.cabal_base_ref || '73d3ffda3e' }}"
-          MHS_HEAD="${{ inputs.cabal_mhs_ref || '838abba9bacd4e928413aad728a7e11d9f01aa72' }}"
+          MHS_HEAD="${{ inputs.cabal_mhs_ref || '41d768d91c50bce18903f7e0d72c4dbcada96399' }}"
           # The MicroHs tip is two commits ahead of the cabal base. format-patch
           # plus git am rejects that graft (hooks-exe CallHooksExe.hs) even
           # though the commit's parent is the base. Check the tip out.
