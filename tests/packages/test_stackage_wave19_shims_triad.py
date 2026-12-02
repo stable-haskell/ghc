@@ -107,10 +107,11 @@ WAVE19_DRIVER_TOKENS = {
     "monad-control": ("wave19-control=7",),
 }
 
-# Packages deliberately refused Wave 19 entry: assoc's .cabal bound
-# (base >=4.12 && <4.21) rejects the pinned base-4.22, transitively
-# blocking bifunctors, profunctors, and semigroupoids; doctest-parallel
-# and ghc-exactprint stay locked to the GHC 9.12 AST API; the Wave 18
+# Packages deliberately refused Wave 19 entry: doctest-parallel
+# and ghc-exactprint stay locked to the GHC 9.12 AST API
+# (assoc/bifunctors/profunctors/semigroupoids graduated in Wave 21 via
+# the assoc x-revision 2 base widening; see
+# test_stackage_wave21_shims_triad.py); the Wave 18
 # probes vector-stream (base <4.20), data-fix (base <4.21), fail
 # (base <4.9), and foldable1-classes-compat (base <4.22) stay
 # bound-blocked at base-4.22, indexed-traversable-instances needs the
@@ -121,8 +122,7 @@ WAVE19_DRIVER_TOKENS = {
 # (Control.Monad.Primitive); Wave 20 admits primitive-0.9.1.0 with a
 # compiling admission and graduates MonadRandom, so it is no longer
 # in this refusal list (see test_stackage_wave20_shims_triad.py).
-WAVE19_BLOCKED = ("assoc", "bifunctors", "profunctors", "semigroupoids",
-                  "doctest-parallel", "ghc-exactprint", "vector-stream",
+WAVE19_BLOCKED = ("doctest-parallel", "ghc-exactprint", "vector-stream",
                   "data-fix", "fail", "foldable1-classes-compat",
                   "indexed-traversable-instances",
                   "unliftio-core", "old-locale")
@@ -462,10 +462,9 @@ class Wave19NegativeTest(unittest.TestCase):
         self.assertIn("template_haskell", report["surfaces"])
 
     def test_bound_blocked_packages_refused_overlay_entry(self):
-        # assoc-1.1.1's .cabal bound (base >=4.12 && <4.21) rejects the
-        # pinned base-4.22, transitively blocking bifunctors,
-        # profunctors, and semigroupoids; doctest-parallel and
-        # ghc-exactprint stay locked to the GHC 9.12 AST API; the Wave
+        # doctest-parallel and ghc-exactprint stay locked to the GHC 9.12
+        # AST API (assoc/bifunctors/profunctors/semigroupoids graduated
+        # in Wave 21 via the assoc x-revision 2 base widening); the Wave
         # 18 probes vector-stream (base <4.20), data-fix (base <4.21),
         # fail (base <4.9), and foldable1-classes-compat (base <4.22)
         # bounds reject base-4.22, indexed-traversable-instances needs

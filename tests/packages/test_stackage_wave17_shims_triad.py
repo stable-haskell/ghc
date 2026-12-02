@@ -81,12 +81,13 @@ WAVE17_DRIVER_TOKENS = {
     "reflection": ("wave17-reflection=12",),
 }
 
-# Packages deliberately refused Wave 17 entry: assoc's .cabal bound
-# (base >=4.12 && <4.21) rejects the pinned base-4.22, transitively
-# blocking bifunctors/profunctors/semigroupoids; doctest-parallel and
+# Packages deliberately refused Wave 17 entry: doctest-parallel and
 # ghc-exactprint stay locked to the GHC 9.12 AST API (per Wave 13).
-WAVE17_BLOCKED = ("assoc", "bifunctors", "profunctors", "semigroupoids",
-                  "doctest-parallel", "ghc-exactprint")
+# assoc/bifunctors/profunctors/semigroupoids graduated in Wave 21 (the
+# assoc Hackage x-revision 2 widens base past 4.22 with a compiling
+# admission), so they are no longer in this refusal list
+# (see test_stackage_wave21_shims_triad.py).
+WAVE17_BLOCKED = ("doctest-parallel", "ghc-exactprint")
 
 # R14 marker: unique to the Wave 17 overlay entries. The pre-change
 # tree is the marker commit's first parent; while the fix is still
@@ -371,10 +372,9 @@ class Wave17NegativeTest(unittest.TestCase):
         self.assertIn("template_haskell", report["surfaces"])
 
     def test_bound_blocked_packages_refused_overlay_entry(self):
-        # assoc-1.1.1's .cabal bound (base >=4.12 && <4.21) rejects the
-        # pinned base-4.22, transitively blocking bifunctors,
-        # profunctors, and semigroupoids; doctest-parallel and
-        # ghc-exactprint stay locked to the GHC 9.12 AST API.
+        # doctest-parallel and ghc-exactprint stay locked to the GHC 9.12
+        # AST API. (assoc/bifunctors/profunctors/semigroupoids graduated
+        # in Wave 21 via the assoc x-revision 2 base widening.)
         by_name = {p["name"] for p in load_overlay()["packages"]}
         for name in WAVE17_BLOCKED:
             with self.subTest(package=name):

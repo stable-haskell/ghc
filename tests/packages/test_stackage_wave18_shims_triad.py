@@ -107,17 +107,18 @@ WAVE18_DRIVER_TOKENS = {
     "concurrent-split": ("wave18-concsplit=5", "wave18-concchan=13"),
 }
 
-# Packages deliberately refused Wave 18 entry: assoc's .cabal bound
-# (base >=4.12 && <4.21) rejects the pinned base-4.22, transitively
-# blocking bifunctors, profunctors, and semigroupoids; doctest-parallel
-# and ghc-exactprint stay locked to the GHC 9.12 AST API; the newly
+# Packages deliberately refused Wave 18 entry: doctest-parallel and
+# ghc-exactprint stay locked to the GHC 9.12 AST API; the newly
 # probed vector-stream-0.1.0.1 (base <4.20), data-fix-0.3.4
 # (base <4.21), fail-4.9.0.0 (base <4.9), and
 # foldable1-classes-compat-0.1.3 (base <4.22) are bound-blocked at
 # base-4.22, and indexed-traversable-instances-0.1.2.1 needs the
 # unadmitted vector package.
-WAVE18_BLOCKED = ("assoc", "bifunctors", "profunctors", "semigroupoids",
-                  "doctest-parallel", "ghc-exactprint", "vector-stream",
+# assoc/bifunctors/profunctors/semigroupoids graduated in Wave 21 (the
+# assoc Hackage x-revision 2 widens base past 4.22 with a compiling
+# admission), so they are no longer in this refusal list
+# (see test_stackage_wave21_shims_triad.py).
+WAVE18_BLOCKED = ("doctest-parallel", "ghc-exactprint", "vector-stream",
                   "data-fix", "fail", "foldable1-classes-compat",
                   "indexed-traversable-instances")
 
@@ -425,10 +426,9 @@ class Wave18NegativeTest(unittest.TestCase):
         self.assertIn("template_haskell", report["surfaces"])
 
     def test_bound_blocked_packages_refused_overlay_entry(self):
-        # assoc-1.1.1's .cabal bound (base >=4.12 && <4.21) rejects the
-        # pinned base-4.22, transitively blocking bifunctors,
-        # profunctors, and semigroupoids; doctest-parallel and
-        # ghc-exactprint stay locked to the GHC 9.12 AST API; the
+        # doctest-parallel and ghc-exactprint stay locked to the GHC 9.12
+        # AST API (assoc/bifunctors/profunctors/semigroupoids graduated
+        # in Wave 21 via the assoc x-revision 2 base widening); the
         # newly probed vector-stream (base <4.20), data-fix
         # (base <4.21), fail (base <4.9), and
         # foldable1-classes-compat (base <4.22) bounds reject

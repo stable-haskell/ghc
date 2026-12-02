@@ -48,9 +48,9 @@ REQUIRED_FIELDS = {
 OWNER = "Moritz Angermann <moritz@zw3rk.com>"
 SRI = re.compile(r"^sha256-[A-Za-z0-9+/]{43}=$")
 
-EXPECTED_TOTAL = 144
+EXPECTED_TOTAL = 150
 EXPECTED_CATEGORIES = {
-    "pure": 85,
+    "pure": 91,
     "bytes-text": 11,
     "compression": 4,
     "network-process-time": 18,
@@ -59,14 +59,14 @@ EXPECTED_CATEGORIES = {
     "build-tool": 4,
 }
 EXPECTED_CLASSIFICATIONS = {
-    "shim-required": 92,
-    "unchanged-pure": 18,
+    "shim-required": 97,
+    "unchanged-pure": 19,
     "ffi-allowlisted": 7,
     "unsupported-private-rts": 14,
     "boot-precompiled": 13,
 }
 EXPECTED_VERIFICATION = {
-    "scanner-verified-source": 134,
+    "scanner-verified-source": 140,
     "cabal-metadata-pinned": 10,
 }
 
@@ -383,6 +383,41 @@ class OverlaySchemaTest(unittest.TestCase):
                                      "sha256-LjDOwCezE8nheU0yZjXY/F95tr9udYCrSwAYba3IhRA="),
                                     ("cereal", "0.5.8.3",
                                      "sha256-mZBSIGYbJuW9kRML2XclVJOGCKWx1xckCm6zMRIeD2o=")):
+            with self.subTest(package=name):
+                key = (name, version)
+                self.assertIn(key, by_version, f"{name}-{version} missing from overlay")
+                self.assertEqual(by_version[key]["sha256"], want,
+                                 f"hash drift for {name}-{version}")
+
+    def test_snapshot_wave21_pins_match(self):
+        """Wave 21 overlay entries carry the exact lane-verified SRI pins.
+
+        `assoc-1.1.1`, `bifunctors-5.6.3`, `profunctors-5.6.3`,
+        `semigroupoids-6.0.2`, `either-5.0.3`, and `these-1.2.1` are NOT
+        pinned in `nix/stackage-914-snapshot.nix` (that 101-entry oracle
+        is exhausted: only the honestly-blocked
+        `doctest-parallel`/`ghc-exactprint` are missing from the
+        overlay), so the overlay must repeat the `nix hash file --sri`
+        Hackage hashes verified in-lane verbatim. Catches version
+        drift and typos. All six versions are dictated by upstream
+        nightly-2026-11-22; the assoc `x-revision: 2` (base <4.23),
+        either `x-revision: 3`, and these `x-revision: 3`
+        (base <4.23, hashable <1.6) Hackage revisions admit the pinned
+        base-4.22 and hashable-1.5.1.0.
+        """
+        by_version = {(p["name"], p["version"]): p for p in self.packages}
+        for name, version, want in (("assoc", "1.1.1",
+                                     "sha256-IxFJt/7wn13ZWvUSKGFeOyltvQ+q3soFPgZEpLE7D/Y="),
+                                    ("bifunctors", "5.6.3",
+                                     "sha256-rXo1fwIvTHgMUFBA1z8cBqT9aXtKC6thI7vXO1XYEVw="),
+                                    ("profunctors", "5.6.3",
+                                     "sha256-ucb0JzaNLoEeTEi1kAUhhnJFj9LwCgLL77i+nHUcDvM="),
+                                    ("semigroupoids", "6.0.2",
+                                     "sha256-5IJY5JVCJF72xY1/QZqD0dGrkbAT2Sw7XIx8BI2qoS4="),
+                                    ("either", "5.0.3",
+                                     "sha256-bWZpHoSVWpCi0Wn3HPUcg9dsFBY1y42ipg3f/KSASAE="),
+                                    ("these", "1.2.1",
+                                     "sha256-F9bZMzZe2r+AGHAELBQDvdN8xTAPqi/MqYDezasi5N4=")):
             with self.subTest(package=name):
                 key = (name, version)
                 self.assertIn(key, by_version, f"{name}-{version} missing from overlay")
