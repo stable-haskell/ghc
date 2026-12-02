@@ -57,6 +57,19 @@ import qualified Data.Map.Strict as Map
 import Data.Word (Word16, Word32, Word64, Word8)
 import qualified Data.ByteString as B
 
+-- Note [GOT split info-table]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- The post-TNTC closure contract splits every info table in two. The hot
+-- 64-bit header word @(infoId << 32) | (conTag << 8) | kind@ travels with
+-- the heap closure: @case@ extracts the tag with one shift plus one mask
+-- and indirect entry indexes the dense @__ghc_entry_got[infoId]@ slot, so
+-- @.text@ stays 100% pure instructions. The cold 'ColdInfoEntry' side
+-- array in @.rodata@ carries the GC pointer bitmap, SRT offset, and
+-- cost-center identity. Closure-kind codes 0-5 are frozen on disk: the
+-- 28-byte cold record stores the code in one byte and
+-- 'closureKindFromCode' rejects anything else fail-closed, so renumbering
+-- 'ClosureKind' without a format migration corrupts every cold image.
+
 -- ---------------------------------------------------------------------------
 -- * Closure kinds and the packed 64-bit header
 -- ---------------------------------------------------------------------------
@@ -75,6 +88,8 @@ data ClosureKind
   deriving (Eq, Ord, Enum, Bounded, Show)
 
 -- | Stable on-disk code for a closure kind (0-5).
+--
+-- See Note [GOT split info-table] for why codes 0-5 are frozen.
 closureKindCode :: ClosureKind -> Word8
 closureKindCode k = case k of
   KindCon -> 0
@@ -85,15 +100,13 @@ closureKindCode k = case k of
   KindStackFrame -> 5
 
 -- | Decode a kind code; anything outside 0-5 is rejected.
+--
+-- The guard shape keeps the function total without a catch-all branch:
+-- 'ClosureKind' 'toEnum' is defined exactly on @[0..5]@.
 closureKindFromCode :: Word8 -> Maybe ClosureKind
-closureKindFromCode w = case w of
-  0 -> Just KindCon
-  1 -> Just KindThunk
-  2 -> Just KindInd
-  3 -> Just KindFun
-  4 -> Just KindPap
-  5 -> Just KindStackFrame
-  _ -> Nothing
+closureKindFromCode w
+  | w <= 5 = Just (toEnum (fromIntegral w))
+  | otherwise = Nothing
 
 -- | Pack @(infoId, conTag, kind)@ into one 64-bit closure header word.
 packClosureHeader :: InfoId -> Word16 -> ClosureKind -> Word64
@@ -305,10 +318,12 @@ traceHeapViaColdInfoTable lookCold heap roots = go roots [] []
             if length payload < total
               then Left ("traceHeap: short payload at " ++ show a)
               else Right ()
-            let ptrs =
-                  [ payload !! i
-                  | i <- [0 .. fromIntegral (iePtrWords entry) - 1]
-                  , (iePtrBitmap entry `shiftR` i) .&. 1 == 1
+            let nPtrs = fromIntegral (iePtrWords entry) :: Int
+                ptrs =
+                  [ w
+                  | (j, w) <- zip [0 ..] payload
+                  , j < nPtrs
+                  , (iePtrBitmap entry `shiftR` j) .&. 1 == 1
                   ]
             go (ptrs ++ work) (a : seen) (a : acc)
 

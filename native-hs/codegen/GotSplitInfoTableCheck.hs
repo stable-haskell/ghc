@@ -13,6 +13,9 @@
 -- Build and run on @aarch64-darwin@ (GHC 9.14, LLVM 21.1.8\/16.0.6,
 -- @\/usr\/bin\/clang@ all installed locally there); artifacts stay under a
 -- fresh @\/tmp@ directory, never in the worktree.
+--
+-- The header/tag/GOT/cold-table contract under test is
+-- See Note [GOT split info-table] in GotInfoLayout.
 module Main (main) where
 
 import qualified Data.ByteString as B
@@ -66,8 +69,8 @@ ok ref name cond = do
 
 okFails :: Counts -> String -> Either String a -> IO ()
 okFails ref name r = case r of
-  Left _ -> bump ref True
-  Right _ -> bump ref False >> hPutStrLn stderr ("FAIL (expected failure): " ++ name)
+  Left _err -> bump ref True
+  Right _val -> bump ref False >> hPutStrLn stderr ("FAIL (expected failure): " ++ name)
 
 expectRight :: Counts -> String -> Either String a -> IO a
 expectRight ref name r = case r of
@@ -287,22 +290,18 @@ llvmAuditChecks ref = do
   ok ref "got-global" (any ((== "__ghc_entry_got") . globName) (modGlobals m))
   ok ref "info-global" (any ((== "__ghc_info_table") . globName) (modGlobals m))
   ok ref "got-len"
-    (case [g | g <- modGlobals m, globName g == "__ghc_entry_got"] of
-      [g] -> globInit g == Just (ConstArray (map ConstGlobalAddr gotEntryNames))
-      _ -> False)
+    (map globInit [g | g <- modGlobals m, globName g == "__ghc_entry_got"]
+      == [Just (ConstArray (map ConstGlobalAddr gotEntryNames))])
   ok ref "info-const"
-    (case [g | g <- modGlobals m, globName g == "__ghc_info_table"] of
-      [g] -> globIsConst g
-      _ -> False)
+    (map globIsConst [g | g <- modGlobals m, globName g == "__ghc_info_table"]
+      == [True])
   ok ref "dead-present" (any ((== gotDeadAtom) . funName) (modFuncs m))
   ok ref "main-ccc"
-    (case [f | f <- modFuncs m, funName f == "main"] of
-      [f] -> funCallConv f == CCC && funLinkage f == LExternal
-      _ -> False)
+    ([(funCallConv f, funLinkage f) | f <- modFuncs m, funName f == "main"]
+      == [(CCC, LExternal)])
   ok ref "entries-fastcc"
-    (all (\n -> case [f | f <- modFuncs m, funName f == n] of
-      [f] -> funCallConv f == CCFast
-      _ -> False) gotEntryNames)
+    (all (\n -> [funCallConv f | f <- modFuncs m, funName f == n] == [CCFast])
+      gotEntryNames)
   ok ref "module-triple" (modTriple m == "aarch64-apple-darwin")
   ok ref "expected-values" (gotProgramValues == [84, 24, 7])
 
@@ -430,9 +429,8 @@ gotMachOChecks ref dir = do
   where
     patchSame im v = do
       r <- patchGotEntrySlot im v
-      return (case r of
-        Left _ -> Left "already holds target" :: Either String ()
-        Right _ -> Right ())
+      let already = "already holds target"
+      return (either (const (Left already)) (const (Right ())) r :: Either String ())
 
 -- ---------------------------------------------------------------------------
 -- * K. ELF emission with GOT snapshot (10)
