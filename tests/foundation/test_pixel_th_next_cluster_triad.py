@@ -577,12 +577,16 @@ class AdapterContractTest(unittest.TestCase):
         # ``-fno-show-error-context`` / ``-fdefer-typed-holes`` /
         # ``-funclutter-valid-hole-fits`` / ``-w`` diagnostic members;
         # batch5 moved the evidenced ``-ddump-simpl`` dump out of the
-        # refusal pins. Refusal pins below are unchanged.)
+        # refusal pins; the temurin-cluster-diag lane added the
+        # evidenced ``-dsuppress-unfoldings`` / ``-dkeep-comments``
+        # normalization members (same exactness: pinned tuple, no
+        # generic escape). Refusal pins below are unchanged.)
         self.assertEqual(
             self.adapter._OUTPUT_NORMALIZATION_FLAGS,
             ("-dsuppress-uniques", "-dsuppress-idinfo",
              "-dno-typeable-binds", "-dppr-debug",
-             "-dsuppress-all", "-dsuppress-ticks"))
+             "-dsuppress-all", "-dsuppress-ticks",
+             "-dsuppress-unfoldings", "-dkeep-comments"))
         self.assertEqual(
             self.adapter._ORACLE_DUMP_FLAGS,
             ("-ddump-splices", "-ddump-deriv", "-ddump-tc"))

@@ -634,10 +634,19 @@ _BLESSED_PACKAGE = "template-haskell"
 # (``simplCore/should_compile`` members). Pure rendering options: no
 # codegen, no execution model, no package surface. The pinned frontend
 # honors each identically to stock.
+# The temurin-jar/normal residual (``runtests:temurin-jar:normal:7d09fba6d``,
+# oracle-PASS rows the adapter refused) evidenced two further pure
+# rendering spellings the same way, validated loudly by the pinned
+# frontend (``Session.hs``: ``flagSpec "suppress-unfoldings"`` renders
+# as the ``-d`` spelling; ``dkeep-comments`` is an ordinary flag
+# there): ``-dsuppress-unfoldings`` (3 ``simplCore/should_compile``
+# rows) and ``-dkeep-comments`` (3 ``parser/should_compile`` rows,
+# paired with the already-riding ``-ddump-parsed-ast``).
 _OUTPUT_NORMALIZATION_FLAGS = (
     "-dsuppress-uniques", "-dsuppress-idinfo",
     "-dno-typeable-binds", "-dppr-debug",
     "-dsuppress-all", "-dsuppress-ticks",
+    "-dsuppress-unfoldings", "-dkeep-comments",
 )
 
 # Oracle-compared diagnostic dumps the cluster's ``compile`` goldens
@@ -769,12 +778,22 @@ _DUMP_CONTROL_FLAGS = (
 # ``extra_hc_opts`` the pinned frontend validates loudly):
 # ``-ddump-types`` (58 rows), ``-ddump-rule-firings`` (10),
 # ``-ddump-rules`` (10), ``-ddump-parsed-ast`` (9) and ``-ddump-spec``
-# (5).  Still-unevidenced unbounded dumps (``-ddump-tc-trace``, ...)
+# (5). The temurin-jar/normal residual
+# (``runtests:temurin-jar:normal:7d09fba6d``, oracle-PASS rows the
+# adapter refused) evidenced four further unbounded dump siblings the
+# same way (per-test ``extra_hc_opts`` the pinned frontend validates
+# loudly; ordinary ``make_ord_flag`` dumps in ``Session.hs``):
+# ``-ddump-parsed`` (52 rows: the ``haddock`` compile family plus one
+# ``warnings`` row), ``-ddump-prep`` (3 ``core-to-stg``/``simplCore``
+# rows), ``-ddump-stg-final`` (3 ``core-to-stg``/``simplCore`` rows)
+# and ``-ddump-ds`` (3 ``deSugar``/``patsyn`` rows).
+# Still-unevidenced unbounded dumps (``-ddump-tc-trace``, ...)
 # stay refused.
 _UNBOUNDED_DUMP_FLAGS = (
     "-ddump-simpl",
     "-ddump-types", "-ddump-rule-firings", "-ddump-rules",
     "-ddump-parsed-ast", "-ddump-spec",
+    "-ddump-parsed", "-ddump-prep", "-ddump-stg-final", "-ddump-ds",
 )
 
 # C-source lane marker: upstream ``testlib.simple_build`` appends
