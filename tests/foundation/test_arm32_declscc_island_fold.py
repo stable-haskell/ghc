@@ -59,9 +59,12 @@ ARM32_MEMBERS = (
     "Arm32Phase0And5LiveCheck.hs",
     "Arm32Ppr.hs",
     "Arm32Regs.hs",
+    "Arm32RelocEncode.hs",
+    "Arm32RelocUnwindCheck.hs",
     "Arm32SimOracle.hs",
     "Arm32Thumb2GotEval.hs",
     "Arm32ToolchainDetect.hs",
+    "Arm32UnwindTables.hs",
     "Elf32Verifier.hs",
     "Elf32Writer.hs",
     "MstgToArm32Atoms.hs",
@@ -116,7 +119,7 @@ class Arm32DeclsccIslandFoldTests(unittest.TestCase):
 
     def test_unified_directories_present(self) -> None:
         expected = (
-            ("codegen", ARM32_MEMBERS, 32),
+            ("codegen", ARM32_MEMBERS, 35),
             ("declscc", DECLSCC_MEMBERS, 14),
         )
         for dirname, members, count in expected:
