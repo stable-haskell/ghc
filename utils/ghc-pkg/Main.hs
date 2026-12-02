@@ -1261,9 +1261,10 @@ registerPackage :: FilePath
                 -> IO ()
 registerPackage input verbosity my_flags multi_instance
                 expand_env_vars update force = do
-  (db_stack, GhcPkg.DbOpenReadWrite db_to_operate_on, _flag_dbs) <-
+  (db_stack, db_open, _flag_dbs) <-
     getPkgDatabases verbosity (GhcPkg.DbOpenReadWrite TopOne)
       True{-use user-} True{-use cache-} False{-expand vars-} my_flags
+  db_to_operate_on <- unwrapDbReadWrite db_open
 
   let to_modify = location db_to_operate_on
 
@@ -1611,9 +1612,10 @@ modifyPackage
   -> Force
   -> IO ()
 modifyPackage fn pkgarg verbosity my_flags force = do
-  (db_stack, GhcPkg.DbOpenReadWrite db, _flag_dbs) <-
+  (db_stack, db_open, _flag_dbs) <-
     getPkgDatabases verbosity (GhcPkg.DbOpenReadWrite $ ContainsPkg pkgarg)
       True{-use user-} True{-use cache-} False{-expand vars-} my_flags
+  db <- unwrapDbReadWrite db_open
 
   let db_name = location db
       pkgs    = packages db
@@ -1652,10 +1654,14 @@ modifyPackage fn pkgarg verbosity my_flags force = do
 
 recache :: Verbosity -> [Flag] -> IO ()
 recache verbosity my_flags = do
-  (_db_stack, GhcPkg.DbOpenReadWrite db_to_operate_on, _flag_dbs) <-
+  (_db_stack, db_open, _flag_dbs) <-
     getPkgDatabases verbosity (GhcPkg.DbOpenReadWrite TopOne)
       True{-use user-} False{-no cache-} False{-expand vars-} my_flags
+  db_to_operate_on <- unwrapDbReadWrite db_open
   changeDB verbosity [] db_to_operate_on _db_stack
+
+unwrapDbReadWrite :: GhcPkg.DbOpenMode 'GhcPkg.DbReadWrite a -> IO a
+unwrapDbReadWrite (GhcPkg.DbOpenReadWrite x) = pure x
 
 -- -----------------------------------------------------------------------------
 -- Listing packages
