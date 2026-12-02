@@ -72,7 +72,7 @@ export CABALDIR="$scratch/registry"
 export PATH="$scratch/bin:$(dirname "$mhs_bin"):$(dirname "$mcabal_bin"):$PATH"
 cat > "$scratch/bin/mhs" <<'WRAPPER'
 #!/usr/bin/env sh
-exec "$MHS_OVERLAY_COMPILER" +RTS -H"$MHS_OVERLAY_HEAP" -K64M -RTS "$@"
+exec "$MHS_OVERLAY_COMPILER" +RTS -H"$MHS_OVERLAY_HEAP" -K64M -RTS ${MHS_OVERLAY_PKG_FLAGS:-} "$@"
 WRAPPER
 chmod +x "$scratch/bin/mhs"
 unset MHSDIR
@@ -91,15 +91,17 @@ apply_overlay "$scratch/$compat" "$overlay"/ghc-compat/*.patch
 
 # Base must use its boot modules from source. Build deepseq directly with mhs
 # because mcabal implicitly requires ghc-compat for non-base packages, while our
-# patched ghc-compat depends on deepseq (for NFData Fingerprint).
+# patched ghc-compat depends on deepseq (for NFData Fingerprint). Pin MHSDIR to
+# mhs_src (for mhs.conf) and pass -a -a$CABALDIR/mhs-$version via the wrapper so
+# mhs never loads the stage-0 upstream generated/base.pkg from ~/.mcabal.
 (cd "$scratch/lib" && MHSDIR="$mhs_src" "$mcabal_bin" install)
 (
   cd "$scratch/deepseq"
-  MHSDIR="$CABALDIR/mhs-$version" "$scratch/bin/mhs" -Pdeepseq-1.5.1.0 -i -i. \
-    Control.DeepSeq -o deepseq-1.5.1.0.pkg
-  MHSDIR="$CABALDIR/mhs-$version" "$scratch/bin/mhs" -Q deepseq-1.5.1.0.pkg "$CABALDIR/mhs-$version"
+  MHSDIR="$mhs_src" MHS_OVERLAY_PKG_FLAGS="-a -a$CABALDIR/mhs-$version" \
+    "$scratch/bin/mhs" -Pdeepseq-1.5.1.0 -i -i. Control.DeepSeq -o deepseq-1.5.1.0.pkg
+  MHSDIR="$mhs_src" "$scratch/bin/mhs" -Q deepseq-1.5.1.0.pkg "$CABALDIR/mhs-$version"
 )
-(cd "$scratch/$compat" && MHSDIR="$CABALDIR/mhs-$version" "$mcabal_bin" install)
+(cd "$scratch/$compat" && MHSDIR="$mhs_src" MHS_OVERLAY_PKG_FLAGS="-a -a$CABALDIR/mhs-$version" "$mcabal_bin" install)
 built="$CABALDIR/mhs-$version"
 
 # Validate the complete set before publishing any artifact. Rename each
