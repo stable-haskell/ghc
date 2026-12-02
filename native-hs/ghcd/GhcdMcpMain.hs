@@ -12,12 +12,13 @@
 module Main (main) where
 
 import Control.Concurrent (forkIO)
+import Control.Exception (SomeException, try)
 import Data.List (isSuffixOf, partition)
 import Data.Map.Strict (Map)
 import qualified Data.Map.Strict as Map
 import System.Environment (getArgs)
 import System.Exit (exitFailure)
-import System.IO (BufferMode (..), hGetLine, hPutStrLn, hSetBuffering, stdin, stdout, isEOF)
+import System.IO (BufferMode (..), hGetLine, hPutStrLn, hSetBuffering, stdin, stdout, stderr, isEOF)
 import System.Posix.Files (setFileMode, unionFileModes, ownerReadMode, ownerWriteMode)
 import GhcDiagnosticsJson
 import GhcdMcpCore
@@ -28,22 +29,57 @@ import GhcdMcpTools (collectHoles, parseWorkspaceFile, toolNames)
 import GhcdMcpTransport
 import GhcdMcpTypes
 
+-- Note [Standalone entry fail-closed contract]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- The standalone @ghcd-mcp@ entry accepts exactly the shapes in the
+-- module header: one transport flag (@--stdio@, @--listen PORT@,
+-- @--uds PATH@) followed only by @--seed FILE@ pairs, or exactly
+-- @--diagnostics-json FILE@. Anything else (unknown flags, a dangling
+-- @--seed@ without a file, combined extras) is refused fail-closed:
+-- 'seedsOf' answers 'Nothing' and the process dies on the usage line
+-- without starting any surface, mirroring the unified @ghcd --mcp@
+-- refusal (See Note [Unified CLI dispatch] in @GhcdMain@).
+--
+-- The stdio loop is total over abrupt pipe closes: a throw on read
+-- or write ends the loop quietly instead of escaping as an uncaught
+-- exception.
+-- Seed files are read strictly inside 'try' ('readSeed'), so a
+-- missing or unreadable seed is reported on stderr with a nonzero
+-- exit before any surface starts; a lazy-IO throw must never escape
+-- mid-serve.
 main :: IO ()
 main = do
   args <- getArgs
   case args of
-    ("--stdio" : rest) -> serveStdio (seedsOf rest)
+    ("--stdio" : rest) -> case seedsOf rest of
+      Just seeds -> serveStdio seeds
+      Nothing -> die usageMcp
     ("--listen" : portS : rest) -> case reads portS of
-      [(p, "")] -> serveTcp p (seedsOf rest)
+      [(p, "")] -> case seedsOf rest of
+        Just seeds -> serveTcp p seeds
+        Nothing -> die usageMcp
       _nonPort -> die ("bad port: " ++ portS)
-    ("--uds" : path : rest) -> serveUds path (seedsOf rest)
-    ("--diagnostics-json" : file : _) -> emitDiagnostics file
-    _usage -> die ("usage: ghcd-mcp (--stdio|--listen PORT|--uds PATH) [--seed FILE]... | --diagnostics-json FILE\ntools: " ++ unwords toolNames)
+    ("--uds" : path : rest) -> case seedsOf rest of
+      Just seeds -> serveUds path seeds
+      Nothing -> die usageMcp
+    ("--diagnostics-json" : [file]) -> emitDiagnostics file
+    _usage -> die usageMcp
   where
-    seedsOf xs = [f | ("--seed", f) <- pairs xs]
-    pairs (a : b : rest) = (a, b) : pairs rest
-    pairs _ = []
     die msg = putStrLn msg >> exitFailure
+
+-- | Usage line printed on fail-closed refusal
+-- (See Note [Standalone entry fail-closed contract]).
+usageMcp :: String
+usageMcp =
+  "usage: ghcd-mcp (--stdio|--listen PORT|--uds PATH) [--seed FILE]... | --diagnostics-json FILE\ntools: " ++ unwords toolNames
+
+-- | Parse @[--seed FILE]...@; 'Nothing' on any other shape
+-- (unknown flags, a dangling @--seed@).
+-- See Note [Standalone entry fail-closed contract].
+seedsOf :: [String] -> Maybe [FilePath]
+seedsOf [] = Just []
+seedsOf ("--seed" : f : xs) = (f :) <$> seedsOf xs
+seedsOf _badShape = Nothing
 
 -- | Install seed files as committed base epoch 0. Parsing is pure and
 -- in-memory; no disk writes occur (the seed reads are the operator's own
@@ -54,7 +90,7 @@ main = do
 initStore :: [FilePath] -> IO RpcEnv
 initStore seeds = do
   store <- newStore
-  texts <- mapM (\f -> fmap (\t -> (f, t)) (readFile f)) seeds
+  texts <- mapM readSeed seeds
   let files = [(f, lines t) | (f, t) <- texts]
       (hsTexts, wsTexts) = partition (\(f, _t) -> ".hs" `isSuffixOf` f) texts
       step :: Map SymId DeclRecord -> (FilePath, String) -> Map SymId DeclRecord
@@ -69,23 +105,51 @@ initStore seeds = do
   _ <- baseEpoch store files (Map.toList m0)
   pure (RpcEnv store)
 
+-- | Strictly read one seed file. The length forces the lazy read, so
+-- a missing or unreadable file raises here, inside 'try', and is
+-- reported on stderr instead of escaping mid-serve as an uncaught
+-- exception. See Note [Standalone entry fail-closed contract].
+readSeed :: FilePath -> IO (FilePath, String)
+readSeed f = do
+  et <- try (do t <- readFile f
+                length t `seq` return t) :: IO (Either SomeException String)
+  case et of
+    Left e -> do
+      hPutStrLn stderr ("ghcd-mcp: cannot read input " ++ show f ++ ": " ++ show e)
+      exitFailure
+    Right t -> return (f, t)
+
 serveStdio :: [FilePath] -> IO ()
 serveStdio seeds = do
   hSetBuffering stdin LineBuffering
   hSetBuffering stdout LineBuffering
   env <- initStore seeds
-  let loop = do
-        done <- isEOF
-        if done
-          then pure ()
-          else do
-            line <- hGetLine stdin
-            resp <- dispatch env line
-            case resp of
-              Just r -> hPutStrLn stdout r
-              Nothing -> pure ()
-            loop
-  loop
+  loop env
+  where
+    -- Total over abrupt pipe closes: a throw on read ends the loop
+    -- quietly. See Note [Standalone entry fail-closed contract].
+    loop :: RpcEnv -> IO ()
+    loop env = do
+      mdone <- try isEOF :: IO (Either SomeException Bool)
+      case mdone of
+        Left _e -> pure ()
+        Right True -> pure ()
+        Right False -> do
+          mline <- try (hGetLine stdin) :: IO (Either SomeException String)
+          case mline of
+            Left _e2 -> pure ()
+            Right line -> do
+              resp <- dispatch env line
+              case resp of
+                Just r -> do
+                  ok <- tryEmitLine r
+                  if ok then loop env else pure ()
+                Nothing -> loop env
+    tryEmitLine s = do
+      r <- try (hPutStrLn stdout s) :: IO (Either SomeException ())
+      case r of
+        Left _e -> pure False
+        Right () -> pure True
 
 serveConn :: RpcEnv -> FdSock -> IO ()
 serveConn env conn = do
@@ -142,7 +206,7 @@ serveUds path seeds = do
 -- through the miniature checker below.
 emitDiagnostics :: FilePath -> IO ()
 emitDiagnostics file = do
-  text <- readFile file
+  (_f, text) <- readSeed file
   if ".hs" `isSuffixOf` file
     then do
       diags <- diagnoseHsText file text
