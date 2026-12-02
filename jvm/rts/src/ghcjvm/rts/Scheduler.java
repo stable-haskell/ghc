@@ -1937,6 +1937,14 @@ public final class Scheduler implements Waker {
         unlinkThrowToWaiter(blocker, fiber);
       }
       enqueueLocked(c, fiber);
+      // ThrowToFairnessWakeAttribution: the bypass applied a real owner wake
+      // (BLOCKED fiber requeued with matching token), so attribute it exactly
+      // like the inbox fallback's applyWake does below. Structural outcome
+      // only (no benchmark, symbol, or workload identity anywhere on this
+      // path); without this bump, contended MVar hand-offs that take the
+      // zero-allocation bypass stay invisible to ghcjvm.rts.counters while
+      // inbox-fallback wakes count, and park/wake pairings never close.
+      RtsCounters.bumpWake();
       // The bypass applies the wake with zero allocation, but traced
       // harnesses still observe the identical post line the fallback emits
       // (MVarCheck pins its presence before drain).
@@ -1995,6 +2003,10 @@ public final class Scheduler implements Waker {
       fiber.state = FiberState.READY;
       unlinkThrowToWaiter(b, fiber);
       enqueueLocked(c, fiber);
+      // ThrowToFairnessWakeAttribution: same real owner wake as the bypass
+      // above and the inbox fallback below — attribute it so direct resource
+      // wakes close the park/wake pairing under ghcjvm.rts.counters=true.
+      RtsCounters.bumpWake();
       return true;
     }
     return false;
