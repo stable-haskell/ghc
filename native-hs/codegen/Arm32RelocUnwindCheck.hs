@@ -3,7 +3,7 @@
 -- simulator for the ARMv7-A NCG slice (Class M).
 --
 -- With no arguments this runs the internal @+@ \/ @-@ \/ regression
--- triad (see Note [ARM32 relocation bounds] in 'Arm32RelocEncode'):
+-- triad (See Note [ARM32 relocation bounds] in 'Arm32RelocEncode'):
 -- exact binary word goldens and relocation outcomes that failed before
 -- the fix (regression), valid boundary and real-corpus inputs
 -- (positive @+@), and out-of-range \/ misaligned \/ corrupt inputs that
