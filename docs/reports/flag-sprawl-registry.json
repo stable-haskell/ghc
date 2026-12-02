@@ -36,10 +36,10 @@
   },
   "summary": {
     "total": 387,
-    "keep-user": 46,
+    "keep-user": 47,
     "keep-diagnostic": 77,
     "retire-commit-default": 42,
-    "retire-dead": 222,
+    "retire-dead": 221,
     "sysprop": 97,
     "env": 276,
     "compiler-flag": 14
@@ -2232,7 +2232,7 @@
         },
         {
           "file": "scripts/ghc_testsuite_compiler_adapter.py",
-          "line": 1592,
+          "line": 1611,
           "role": "mention",
           "detail": "mention"
         },
@@ -2888,7 +2888,7 @@
       "defining": [
         {
           "file": "scripts/ghc_testsuite_compiler_adapter.py",
-          "line": 1337,
+          "line": 1356,
           "role": "mention",
           "detail": "mention"
         },
@@ -11510,7 +11510,7 @@
         },
         {
           "file": "scripts/ghc_testsuite_compiler_adapter.py",
-          "line": 1330,
+          "line": 1349,
           "role": "mention",
           "detail": "mention"
         },
@@ -15420,7 +15420,7 @@
         },
         {
           "file": "scripts/ghc_testsuite_compiler_adapter.py",
-          "line": 1329,
+          "line": 1348,
           "role": "mention",
           "detail": "mention"
         }
@@ -17753,7 +17753,7 @@
       "production_reads": 66,
       "production_mentions": 0,
       "test_refs": 496,
-      "override_refs": 309,
+      "override_refs": 310,
       "hot_reads": 66,
       "first_hot_read": "jvm/compiler/src/ghcjvm/compiler/Admission.java:1873",
       "values_seen": [],
@@ -23935,17 +23935,23 @@
     {
       "name": "ghcjvm.profile",
       "kind": "sysprop",
-      "bucket": "retire-dead",
-      "rationale": "Believed user-facing or diagnostic (curated contract name) but zero production readers: either wire it into production code or delete the tests/docs that reference it.",
+      "bucket": "keep-user",
+      "rationale": "Supported user-facing runtime/driver contract.",
       "default": "unset",
       "production_reads": 0,
       "production_mentions": 0,
       "test_refs": 16,
-      "override_refs": 16,
+      "override_refs": 17,
       "hot_reads": 0,
       "first_hot_read": "",
       "values_seen": [],
       "defining": [
+        {
+          "file": "scripts/profile_wheel_first_force.py",
+          "line": 304,
+          "role": "override",
+          "detail": "-D=native"
+        },
         {
           "file": "jvm/compiler/test/ghcjvm/compiler/Wave29VJvmDirectUnsafeFfiAndAtomicCasCheck.java",
           "line": 774,
@@ -24138,8 +24144,8 @@
       "default": "unset",
       "production_reads": 1,
       "production_mentions": 4,
-      "test_refs": 33,
-      "override_refs": 48,
+      "test_refs": 34,
+      "override_refs": 50,
       "hot_reads": 3,
       "first_hot_read": "jvm/rts/src/ghcjvm/rts/Reexec.java:108",
       "values_seen": [],
@@ -24243,6 +24249,12 @@
         {
           "file": "scripts/measure_jar_startup.py",
           "line": 414,
+          "role": "override",
+          "detail": "-D=true"
+        },
+        {
+          "file": "scripts/profile_wheel_first_force.py",
+          "line": 301,
           "role": "override",
           "detail": "-D=true"
         },
@@ -24375,12 +24387,6 @@
         {
           "file": "jvm/rts/test/ghcjvm/rts/ReexecCheck.java",
           "line": 495,
-          "role": "override",
-          "detail": "-D+const"
-        },
-        {
-          "file": "jvm/rts/test/ghcjvm/rts/ReexecCheck.java",
-          "line": 735,
           "role": "override",
           "detail": "-D+const"
         }
@@ -24602,8 +24608,8 @@
       "default": "unset",
       "production_reads": 1,
       "production_mentions": 1,
-      "test_refs": 10,
-      "override_refs": 7,
+      "test_refs": 13,
+      "override_refs": 13,
       "hot_reads": 2,
       "first_hot_read": "jvm/rts/src/ghcjvm/rts/RtsCounters.java:44",
       "values_seen": [],
@@ -24625,6 +24631,24 @@
           "line": 51,
           "role": "read",
           "detail": "System.getProperty=unset"
+        },
+        {
+          "file": "scripts/profile_wheel_first_force.py",
+          "line": 9,
+          "role": "override",
+          "detail": "-D=true"
+        },
+        {
+          "file": "scripts/profile_wheel_first_force.py",
+          "line": 19,
+          "role": "override",
+          "detail": "-Dflag"
+        },
+        {
+          "file": "scripts/profile_wheel_first_force.py",
+          "line": 306,
+          "role": "override",
+          "detail": "-D=true"
         },
         {
           "file": "jvm/rts/test/ghcjvm/rts/RtsPhaseCountersCheck.java",
@@ -24653,6 +24677,24 @@
         {
           "file": "tests/bench/test_stm_flat_txn_triad.py",
           "line": 366,
+          "role": "override",
+          "detail": "-D=true"
+        },
+        {
+          "file": "tests/bench/test_wheel_first_force_phase_triad.py",
+          "line": 6,
+          "role": "override",
+          "detail": "-D=true"
+        },
+        {
+          "file": "tests/bench/test_wheel_first_force_phase_triad.py",
+          "line": 15,
+          "role": "override",
+          "detail": "-Dflag"
+        },
+        {
+          "file": "tests/bench/test_wheel_first_force_phase_triad.py",
+          "line": 102,
           "role": "override",
           "detail": "-D=true"
         },
@@ -26484,8 +26526,8 @@
       "default": "unset",
       "production_reads": 2,
       "production_mentions": 1,
-      "test_refs": 11,
-      "override_refs": 14,
+      "test_refs": 13,
+      "override_refs": 18,
       "hot_reads": 3,
       "first_hot_read": "jvm/rts/src/ghcjvm/rts/Reexec.java:258",
       "values_seen": [],
@@ -26527,6 +26569,18 @@
           "detail": "-D=<owned"
         },
         {
+          "file": "scripts/profile_wheel_first_force.py",
+          "line": 8,
+          "role": "override",
+          "detail": "-D=true"
+        },
+        {
+          "file": "scripts/profile_wheel_first_force.py",
+          "line": 305,
+          "role": "override",
+          "detail": "-D={trace.resolve("
+        },
+        {
           "file": "jvm/rts/test/ghcjvm/rts/StartupTimingsCheck.java",
           "line": 29,
           "role": "override",
@@ -26553,6 +26607,18 @@
         {
           "file": "jvm/rts/test/ghcjvm/rts/StartupTimingsCheck.java",
           "line": 171,
+          "role": "override",
+          "detail": "-Dflag"
+        },
+        {
+          "file": "tests/bench/test_wheel_first_force_phase_triad.py",
+          "line": 6,
+          "role": "override",
+          "detail": "-D=true"
+        },
+        {
+          "file": "tests/bench/test_wheel_first_force_phase_triad.py",
+          "line": 101,
           "role": "override",
           "detail": "-Dflag"
         },
