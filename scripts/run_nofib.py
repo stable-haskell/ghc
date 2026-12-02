@@ -39,7 +39,7 @@ import time
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Iterator
+from typing import Iterator, TypeVar
 
 ROOT = Path(__file__).resolve().parents[1]
 HARNESS_DIR = ROOT / "benchmarks" / "harness"
@@ -1943,6 +1943,30 @@ def _driver_compile(
 #: the frozen program must NOT be re-exported with a different interface:
 #: ``bytestring`` (``shootout/fasta`` needs an ``-O2``-only specialization)
 #: stays a closure-producer fix and is deliberately absent here.
+_T = TypeVar("_T")
+
+
+def _bench_entry(mapping: dict[str, _T], bench_id: str, default: _T) -> _T:
+    """Per-benchmark map lookup with a real bare-name fallback.
+
+    The full ``"<category>/<name>"`` id wins, then a bare-name key, then
+    the unique key sharing the same basename (``hartel``-style group
+    children arrive as ``"<category>/<group>/<name>"`` while maps key the
+    shorter form). An ambiguous basename fails closed to ``default``
+    instead of guessing. No benchmark names live here: the rule is
+    uniform over every per-benchmark map.
+    """
+    if bench_id in mapping:
+        return mapping[bench_id]
+    short = bench_id.split("/")[-1]
+    if short in mapping:
+        return mapping[short]
+    hits = [key for key in mapping if key.split("/")[-1] == short]
+    if len(hits) == 1:
+        return mapping[hits[0]]
+    return default
+
+
 _SUPPORT_EXPORTS: dict[str, list[tuple[str, str, str, list[str], list[str]]]] = {
     "spectral/last-piece": [
         ("pretty-1.1.3.6", "*-pretty-1.1.3.6-src", "src",
@@ -1991,8 +2015,7 @@ def export_support_jstg(
     a missing source tree, or a failed export — the caller then compiles
     without support docs and the driver refusal names the gap exactly).
     """
-    short = bench_id.split("/")[-1]
-    entries = _SUPPORT_EXPORTS.get(bench_id, _SUPPORT_EXPORTS.get(short, []))
+    entries = _bench_entry(_SUPPORT_EXPORTS, bench_id, [])
     if not entries:
         return [], [], None
     support_dir.mkdir(parents=True, exist_ok=True)
@@ -2140,9 +2163,7 @@ _NOFIB_SRC_DEPS: dict[str, list[str]] = {
 
 def nofib_deps_for(bench_id: str) -> list[str]:
     """Vendored dependency names for ``bench_id`` (bare-name fallback)."""
-    if bench_id in _NOFIB_SRC_DEPS:
-        return list(_NOFIB_SRC_DEPS[bench_id])
-    return list(_NOFIB_SRC_DEPS.get(bench_id.split("/")[-1], []))
+    return list(_bench_entry(_NOFIB_SRC_DEPS, bench_id, []))
 
 
 def _extract_dep_tarball(dep: str, dest: Path) -> Path | None:
@@ -2361,9 +2382,7 @@ def frontend_opt_for(bench_id: str) -> str:
     """Frontend ``-O`` level for ``bench_id`` (default ``-O1``)."""
     if _FRONTEND_OPT_CLI is not None:
         return _FRONTEND_OPT_CLI
-    if bench_id in _FRONTEND_OPT_OVERRIDES:
-        return _FRONTEND_OPT_OVERRIDES[bench_id]
-    return _FRONTEND_OPT_OVERRIDES.get(bench_id.split("/")[-1], "-O1")
+    return _bench_entry(_FRONTEND_OPT_OVERRIDES, bench_id, "-O1")
 
 
 #: W25 selective GHC frontend co-tuning passes, appended after the
@@ -2890,9 +2909,7 @@ def jvm_heap_for(bench_id: str) -> str:
     listed in :py:data:`_JVM_HEAP_OVERRIDES`; everything else keeps the
     campaign default so heap use stays comparable across the baseline.
     """
-    if bench_id in _JVM_HEAP_OVERRIDES:
-        return _JVM_HEAP_OVERRIDES[bench_id]
-    return _JVM_HEAP_OVERRIDES.get(bench_id.split("/")[-1], "-Xmx1g")
+    return _bench_entry(_JVM_HEAP_OVERRIDES, bench_id, "-Xmx1g")
 
 
 #: Perf Wave 11-6 (JEP 519, JDK 25 product flag): compact object headers.
