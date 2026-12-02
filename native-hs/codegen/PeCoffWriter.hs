@@ -497,25 +497,29 @@ buildImport rdataRVA idataOff dlls
     hintOffs = take (length allSyms) (scanl (+) hintBase hintLens)
     nameBase = hintBase + sum hintLens
     dllNameOffs = take d (scanl (+) nameBase [length dn + 1 | (dn, _) <- dlls])
-    starts = take d (scanl (+) 0 counts)
-    hintAt di si = hintOffs !! (starts !! di + si)
+    -- One row per DLL pairs the entry with its own table offsets and
+    -- its own slice of hint offsets, so no table is ever indexed
+    -- positionally (hintOffs carries exactly one entry per imported
+    -- symbol, and counts partitions them back per DLL).
+    rows = zip3 dlls (zip3 iltOffs iatOffs dllNameOffs) (splitCounts counts hintOffs)
+    splitCounts [] _ = []
+    splitCounts (c : cs) xs = let (h, t) = splitAt c xs in h : splitCounts cs t
     descs =
-      mconcat [desc di | di <- [0 .. d - 1]]
+      mconcat [desc ilt iat nmOff | (_, (ilt, iat, nmOff), _) <- rows]
         <> BB.byteString (B.replicate 20 0)
-    desc di =
+    desc ilt iat nmOff =
       mconcat
-        [ w32i (rdataRVA + iltOffs !! di) -- OriginalFirstThunk
+        [ w32i (rdataRVA + ilt) -- OriginalFirstThunk
         , BB.word32LE 0 -- TimeDateStamp
         , BB.word32LE 0 -- ForwarderChain
-        , w32i (rdataRVA + dllNameOffs !! di) -- Name
-        , w32i (rdataRVA + iatOffs !! di) -- FirstThunk
+        , w32i (rdataRVA + nmOff) -- Name
+        , w32i (rdataRVA + iat) -- FirstThunk
         ]
-    iltAll = mconcat [thunkArray di | di <- [0 .. d - 1]]
-    iatAll = mconcat [thunkArray di | di <- [0 .. d - 1]]
-    thunkArray di =
-      let ss = snd (dlls !! di)
-       in mconcat [w64i (rdataRVA + hintAt di si) | si <- [0 .. length ss - 1]]
-            <> BB.word64LE 0
+    iltAll = mconcat [thunkArray r | r <- rows]
+    iatAll = mconcat [thunkArray r | r <- rows]
+    thunkArray (_, _, hs) =
+      mconcat [w64i (rdataRVA + h) | h <- hs]
+        <> BB.word64LE 0
     hints = mconcat [hintEntry s | (_, s) <- allSyms]
     hintEntry s =
       BB.word16LE 0 <> BB.byteString (strBytes s)

@@ -264,7 +264,11 @@ buildSysvHash symNames nbucket =
     fill bks chs [] = (bks, chs)
     fill bks chs ((i, nm) : rest) =
       let b = fromIntegral (elfHash nm) `mod` nbucket
-          old = bks !! b
+          -- Total lookup: b < nbucket = length bks (replaceAt preserves
+          -- length), so the fallthrough below is unreachable.
+          old = case drop b bks of
+            (w : _) -> w
+            [] -> 0
        in fill (replaceAt b (fromIntegral i) bks) (replaceAt i old chs) rest
 
 -- | Dynamic-relocation type numbers. @R_*_RELATIVE@ carries the absolute

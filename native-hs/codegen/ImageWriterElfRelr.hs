@@ -11,18 +11,19 @@
 --
 -- ELF64 side: 'encodeRelr' packs sorted absolute relocation offsets
 -- into the @SHT_RELR@ address-plus-bitmap word stream, and
--- 'decodeRelr' recovers them exactly (see Note [RELR packing]);
+-- 'decodeRelr' recovers them exactly (See Note [RELR packing]);
 -- 'emitRelrDynamic'\/'auditRelrDynamic' pin the @DT_RELR@\/@DT_RELRSZ@\/
 -- @DT_RELRENT@ dynamic tags that describe the packed section in a PIE
--- binary (see Note [RELR dynamic contract]).
+-- binary (See Note [RELR dynamic contract]).
 --
 -- Mach-O side: 'emitRelrMachO' assembles a complete standalone
 -- @MH_EXECUTE@ image (@__PAGEZERO@, @__TEXT@, @__DATA_CONST@,
 -- @__LINKEDIT@, @LC_MAIN@, @LC_BUILD_VERSION@, @LC_LOAD_DYLINKER@,
 -- @LC_DYLD_CHAINED_FIXUPS@, @LC_FUNCTION_STARTS@, @LC_DATA_IN_CODE@,
 -- ad-hoc @LC_CODE_SIGNATURE@) whose page directory
--- 'ImageWriterCodesign' verifies (see Note [Standalone Mach-O
--- layout]); 'auditRelrMachO' replays that audit and additionally pins
+-- 'ImageWriterCodesign' verifies
+-- (See Note [Standalone Mach-O layout]); 'auditRelrMachO' replays that
+-- audit and additionally pins
 -- @__PAGEZERO@, @__LINKEDIT@ table coverage, @LC_MAIN@,
 -- @LC_DATA_IN_CODE@, and @W^X@.
 --
@@ -110,19 +111,19 @@ import MstgCasHasher (sha256)
 
 -- ------------------------------------------------------------ constants
 
--- | @SHT_RELR@ section-header type; see Note [RELR dynamic contract].
+-- | @SHT_RELR@ section-header type; See Note [RELR dynamic contract].
 shtRelr :: Word32
 shtRelr = 19
 
--- | @DT_RELR@ dynamic tag; see Note [RELR dynamic contract].
+-- | @DT_RELR@ dynamic tag; See Note [RELR dynamic contract].
 dtRelr :: Word64
 dtRelr = 36
 
--- | @DT_RELRSZ@ dynamic tag; see Note [RELR dynamic contract].
+-- | @DT_RELRSZ@ dynamic tag; See Note [RELR dynamic contract].
 dtRelrsz :: Word64
 dtRelrsz = 35
 
--- | @DT_RELRENT@ dynamic tag; see Note [RELR dynamic contract].
+-- | @DT_RELRENT@ dynamic tag; See Note [RELR dynamic contract].
 dtRelrent :: Word64
 dtRelrent = 37
 
@@ -215,7 +216,7 @@ expectEq what want got
 -- ------------------------------------------------------------ RELR codec
 
 -- | Validate emission inputs: strictly ascending 8-byte-aligned
--- offsets; see Note [RELR packing].
+-- offsets; See Note [RELR packing].
 checkRelrInput :: [Word64] -> Either String ()
 checkRelrInput = go Nothing
   where
@@ -236,8 +237,8 @@ checkRelrInput = go Nothing
         Nothing -> Right ()
       go (Just o) rest
 
--- | Pack validated offsets into address-plus-bitmap words; see
--- Note [RELR packing].
+-- | Pack validated offsets into address-plus-bitmap words
+-- (See Note [RELR packing]).
 encodeWords :: Maybe Word64 -> Word64 -> [Word64] -> [B.ByteString]
 encodeWords _ bitmap [] = [putU64LE (bitmap .|. 1) | bitmap /= 0]
 encodeWords Nothing _ (o : rest) = putU64LE o : encodeWords (Just o) 0 rest
@@ -251,13 +252,13 @@ encodeWords (Just b) bitmap (o : rest) =
     flush = [putU64LE (bitmap .|. 1) | bitmap /= 0]
 
 -- | Pack sorted absolute relocation offsets into the @SHT_RELR@
--- address-plus-bitmap word stream; see Note [RELR packing].
+-- address-plus-bitmap word stream; See Note [RELR packing].
 encodeRelr :: [Word64] -> Either String B.ByteString
 encodeRelr offs = do
   checkRelrInput offs
   Right (B.concat (encodeWords Nothing 0 offs))
 
--- | Apply the set bits of one bitmap word; see Note [RELR packing].
+-- | Apply the set bits of one bitmap word; See Note [RELR packing].
 applyBitmapBits :: Word64 -> Word64 -> Word64 -> [Word64] -> Int -> Either String (Word64, [Word64])
 applyBitmapBits word base high acc i
   | i > fromIntegral relrBitmapSlots = Right (high, acc)
@@ -277,7 +278,7 @@ applyBitmapBits word base high acc i
 -- | Decode the RELR word stream; the accumulator holds decoded
 -- offsets in reverse and @last@ is the high-water mark (seeded to 0,
 -- which sits below every valid first address because the first word
--- must be a nonzero 8-byte-aligned address); see Note [RELR packing].
+-- must be a nonzero 8-byte-aligned address); See Note [RELR packing].
 decodeLoop :: Maybe Word64 -> Word64 -> [Word64] -> [Word64] -> Either String [Word64]
 decodeLoop _ _ acc [] = Right (reverse acc)
 decodeLoop mbase high acc (w : rest) =
@@ -303,7 +304,7 @@ decodeLoop mbase high acc (w : rest) =
       decodeLoop (Just b) high' acc' rest
 
 -- | Recover the absolute relocation offsets from a packed @SHT_RELR@
--- word stream; see Note [RELR packing].
+-- word stream; See Note [RELR packing].
 decodeRelr :: B.ByteString -> Either String [Word64]
 decodeRelr bs = do
   if B.length bs `mod` fromIntegral relrEntsize /= 0
@@ -330,8 +331,8 @@ auditRelr bs expected = do
 -- ------------------------------------------------------------ RELR dynamic tags
 
 -- | Build the four-entry @.dynamic@ fragment describing a packed
--- @SHT_RELR@ section of @nwords@ words at @addr@; see
--- Note [RELR dynamic contract].
+-- @SHT_RELR@ section of @nwords@ words at @addr@
+-- (See Note [RELR dynamic contract]).
 emitRelrDynamic :: Word64 -> Int -> B.ByteString
 emitRelrDynamic addr nwords =
   B.concat
@@ -342,7 +343,7 @@ emitRelrDynamic addr nwords =
     ]
 
 -- | Audit a @.dynamic@ fragment against the decoded RELR @wordCount@;
--- see Note [RELR dynamic contract].
+-- See Note [RELR dynamic contract].
 auditRelrDynamic :: B.ByteString -> Int -> Either String RelrDynamicReport
 auditRelrDynamic bs wordCount = do
   if B.length bs `mod` 16 /= 0 || B.length bs == 0
@@ -407,11 +408,11 @@ csMagicCodedir = 0xFADE0C02
 csVersion = 0x20400
 csFlags = 0x2 -- CS_ADHOC only (exactly what `codesign -s -` emits)
 
--- | Canonical ARM64 image base; see Note [Standalone Mach-O layout].
+-- | Canonical ARM64 image base; See Note [Standalone Mach-O layout].
 relrImgBase :: Word64
 relrImgBase = 0x100000000
 
--- | Apple Silicon segment alignment (16 KB); see Note [Standalone Mach-O layout].
+-- | Apple Silicon segment alignment (16 KB); See Note [Standalone Mach-O layout].
 relrSegAlign :: Int
 relrSegAlign = 0x4000
 
@@ -445,7 +446,7 @@ word64be w = BL.toStrict (BB.toLazyByteString (BB.word64BE w))
 
 -- | Build the @CS_CodeDirectory@ blob over @codeLimit@ bytes with the
 -- given page digests; mirrors the contract 'ImageWriterCodesign'
--- audits (see Note [Standalone Mach-O layout]).
+-- audits (See Note [Standalone Mach-O layout]).
 buildRelrCodedir :: Int -> B.ByteString -> Int -> Int -> [B.ByteString] -> B.ByteString
 buildRelrCodedir codeLimit identBytes identPad nSlots hashes =
   B.concat
@@ -476,8 +477,8 @@ buildRelrCodedir codeLimit identBytes identPad nSlots hashes =
 
 -- | Build a real @dyld_chained_fixups_header@ plus starts table for
 -- @nsegs@ segments with zero imports and no chains (a zeroed starts
--- table, mirroring clang output that Apple verifies); see
--- Note [Standalone Mach-O layout].
+-- table, mirroring clang output that Apple verifies)
+-- (See Note [Standalone Mach-O layout]).
 emitRelrFixups :: Int -> B.ByteString
 emitRelrFixups nsegs =
   let startsLen = 4 + 4 * nsegs
@@ -495,7 +496,7 @@ emitRelrFixups nsegs =
         ]
 
 -- | Assemble a complete standalone @arm64@ @MH_EXECUTE@ image for one
--- freestanding entry stub; see Note [Standalone Mach-O layout].
+-- freestanding entry stub; See Note [Standalone Mach-O layout].
 emitRelrMachO :: B.ByteString -> String -> Either String B.ByteString
 emitRelrMachO code ident = do
   if B.null code
@@ -785,8 +786,8 @@ readSegFields bs off = do
 -- load commands, @__PAGEZERO@, @LC_FUNCTION_STARTS@, @LC_MAIN@, and
 -- @W^X@ structurally first (so those pins fire before any page digest
 -- is recomputed), then replays the ad-hoc codesign audit over the same
--- bytes for the page-directory proof; see
--- Note [Standalone Mach-O layout].
+-- bytes for the page-directory proof
+-- (See Note [Standalone Mach-O layout]).
 auditRelrMachO :: B.ByteString -> Either String RelrMachOReport
 auditRelrMachO bs = do
   magic <- getU32LE bs 0

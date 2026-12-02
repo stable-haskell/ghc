@@ -86,10 +86,10 @@ ok ref name cond = do
 
 okFails :: Counts -> String -> Either String a -> IO ()
 okFails ref name r = case r of
-  Left _ -> bump ref True
   Right _ -> do
     bump ref False
     hPutStrLn stderr ("FAIL (expected failure): " ++ name)
+  Left _ -> bump ref True
 
 okContains :: Counts -> String -> String -> String -> IO ()
 okContains ref name needle haystack = ok ref name (contains needle haystack)
@@ -301,8 +301,8 @@ unitXdata ref = do
   okFails ref "xd-neg-trailing" (auditXdata (B.snoc multi 0x00))
   badVer <- expectRight ref "xd-patch-version" (patchU8 multi 0 0x09)
   case auditXdata badVer of
-    Left e -> okContains ref "xd-neg-flags" "version+flags" e
     Right _ -> ok ref "xd-neg-flags" False
+    Left e -> okContains ref "xd-neg-flags" "version+flags" e
   badOp <- expectRight ref "xd-patch-opcode" (patchU8 multi 5 0x0D)
   okFails ref "xd-neg-bad-opcode" (auditXdata badOp)
   -- A single-opcode frame carries two zero padding bytes at offsets 6-7.
@@ -371,8 +371,8 @@ unitChained ref = do
   chainOff <- expectRight ref "cf-chainoff" (getU32LEc blob 20)
   ok ref "cf-chainoff-val" (chainOff == 40)
   ok ref "cf-size" (B.length blob == 40 + 8 * length chainedTargets)
-  -- Positive: the payload fits one Codesign page (see Note
-  -- [Chained-fixups rebase contract] in 'ImageWriterPeChained').
+  -- Positive: the payload fits one Codesign page
+  -- (See Note [Chained-fixups rebase contract] in 'ImageWriterPeChained').
   ok ref "cf-page-bound" (B.length blob <= 4096)
   rep <- expectRight ref "cf-audit" (auditChainedFixups blob)
   ok ref "cf-report-base" (cfrImageBase rep == imageBase)
@@ -393,12 +393,12 @@ unitChained ref = do
   okFails ref "cf-neg-version" (auditChainedFixups badVer)
   badStride <- expectRight ref "cf-patch-stride" (patchU32LE blob 12 7)
   case auditChainedFixups badStride of
-    Left e -> okContains ref "cf-neg-stride" "stride" e
     Right _ -> ok ref "cf-neg-stride" False
+    Left e -> okContains ref "cf-neg-stride" "stride" e
   badOff <- expectRight ref "cf-patch-chainoff" (patchU32LE blob 20 44)
   case auditChainedFixups badOff of
-    Left e -> okContains ref "cf-neg-chainoff" "chain" e
     Right _ -> ok ref "cf-neg-chainoff" False
+    Left e -> okContains ref "cf-neg-chainoff" "chain" e
   okFails ref "cf-neg-trunc-header" (auditChainedFixups (B.take 24 blob))
   okFails ref "cf-neg-trunc-chain" (auditChainedFixups (B.take (B.length blob - 4) blob))
   okFails ref "cf-neg-trailing" (auditChainedFixups (B.snoc blob 0x00))
@@ -436,8 +436,8 @@ unitWX ref = do
     "wx-neg-text-noexec"
     (auditSectionWX [SectionPerm ".text" 0x40000040, SectionPerm ".pdata" 0x40000040])
   case auditSectionWX [SectionPerm ".text" 0xE0000020] of
-    Left e -> okContains ref "wx-neg-message" "W^X" e
     Right _ -> ok ref "wx-neg-message" False
+    Left e -> okContains ref "wx-neg-message" "W^X" e
 
 -- ------------------------------------------------------------ integration + external oracles
 
@@ -461,8 +461,8 @@ unitIntegration ref = do
   let loadFlagsOff = fromIntegral phoff + 56 + 4
   wxImg <- expectRight ref "int-elf-patch-wx" (patchU32LE elfImg loadFlagsOff 7)
   case auditElfImage wxImg of
-    Left e -> okContains ref "int-elf-neg-wx" "W+X" e
     Right _ -> ok ref "int-elf-neg-wx" False
+    Left e -> okContains ref "int-elf-neg-wx" "W+X" e
   return (macho, elfImg)
 
 runTool :: Counts -> FilePath -> [String] -> IO ()
@@ -470,8 +470,8 @@ runTool ref tool args = do
   found <- findExecutable tool
   case found of
     Nothing -> putStrLn ("SKIP: " ++ tool ++ " not on PATH (oracle deferred)")
-    Just _ -> do
-      (code, out, err) <- readProcessWithExitCode tool args ""
+    Just toolPath -> do
+      (code, out, err) <- readProcessWithExitCode toolPath args ""
       let pass = code == ExitSuccess && not (null out)
       ok ref ("ext-" ++ tool) pass
       if pass

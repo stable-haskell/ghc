@@ -11,16 +11,16 @@
 -- failure.
 --
 -- Mach-O side: 'emitFunctionStarts' compresses a sorted function-address
--- list into the @LC_FUNCTION_STARTS@ ULEB128 delta stream (see
--- Note [Function-starts delta encoding]), and 'emitUnwindInfo' builds
+-- list into the @LC_FUNCTION_STARTS@ ULEB128 delta stream
+-- (See Note [Function-starts delta encoding]), and 'emitUnwindInfo' builds
 -- the single-regular-page @__TEXT,__unwind_info@ section body that the
 -- ad-hoc @LC_CODE_SIGNATURE@ page directory in 'ImageWriterCodesign'
--- signs alongside (see Note [Synthetic unwind profile]).
+-- signs alongside (See Note [Synthetic unwind profile]).
 --
 -- ELF side: 'emitBuildIdNote' builds the @SHT_NOTE@ @.note.gnu.build-id@
 -- payload carrying the SHA-256 @NT_GNU_BUILD_ID@ digest over the
--- deterministic code+rodata canonical sections (see
--- Note [Build-ID canonical digest]); 'auditNotePlacement' pins the
+-- deterministic code+rodata canonical sections
+-- (See Note [Build-ID canonical digest]); 'auditNotePlacement' pins the
 -- @PT_NOTE@ 4-byte file-offset alignment, while executable-permission
 -- proof stays with 'ImageWriterElfAudit.auditElfImage' (@W^X@).
 module ImageWriterUnwindBuildId
@@ -270,8 +270,8 @@ emitUnwindInfo entries = do
       | enc == 0 = Left "unwind: zero compact-unwind encoding"
       | otherwise = checkEntries True off rest
 
--- | Audit a synthetic @__unwind_info@ section body; see
--- Note [Synthetic unwind profile].
+-- | Audit a synthetic @__unwind_info@ section body
+-- (See Note [Synthetic unwind profile]).
 auditUnwindInfo :: B.ByteString -> Either String UnwindReport
 auditUnwindInfo bs = do
   if B.length bs < 28
@@ -365,7 +365,7 @@ emitBuildIdNote code rodata =
     ]
 
 -- | Audit a @.note.gnu.build-id@ payload against its canonical
--- sections; see Note [Build-ID canonical digest].
+-- sections; See Note [Build-ID canonical digest].
 auditBuildIdNote :: B.ByteString -> B.ByteString -> B.ByteString -> Either String BuildIdReport
 auditBuildIdNote note code rodata = do
   if B.length note < 48

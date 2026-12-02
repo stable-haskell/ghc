@@ -190,17 +190,16 @@ parseElf32 bs = do
   segs <- mapM (readSeg bs) [phoff + 32 * i | i <- [0 .. nph - 1]]
   mapM_ checkSegBounds segs
   loads <- Right [s | s <- segs, segType s == 1]
-  if length loads /= 3
-    then Left "elf32: want exactly 3 PT_LOAD segments"
-    else Right ()
   dynSegs <- Right [s | s <- segs, segType s == 2]
   -- Roles are positional by file offset (text, rodata, data); exact
   -- flag values are a 'verifyElf32' contract check, so flag
   -- corruptions report as W^X/flag violations, not missing segments.
+  -- The three-way match below is total: any other arity fails closed
+  -- with the same contract message.
   let sorted = sortBy (comparing segOff) loads
-      rxSeg = sorted !! 0
-      rSeg = sorted !! 1
-      rwSeg = sorted !! 2
+  (rxSeg, rSeg, rwSeg) <- case sorted of
+    [a, b, c] -> Right (a, b, c)
+    _ -> Left "elf32: want exactly 3 PT_LOAD segments"
   dynSeg <- case dynSegs of
     (s : _) -> Right s
     [] -> Left "elf32: no PT_DYNAMIC segment"
@@ -214,10 +213,10 @@ parseElf32 bs = do
     then Left "elf32: implausible PT_DYNAMIC size"
     else Right ()
   dynTags <- mapM (readDyn bs dynFileOff) [0 .. dynLen `div` 8 - 1]
-  case dynTags of
+  case reverse dynTags of
     [] -> Left "elf32: empty .dynamic"
-    _ ->
-      if fst (last dynTags) /= 0
+    (t : _) ->
+      if fst t /= 0
         then Left "elf32: .dynamic not DT_NULL terminated"
         else Right ()
   let need :: Word32 -> String -> Either String Word32

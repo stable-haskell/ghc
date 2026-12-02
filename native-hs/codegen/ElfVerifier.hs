@@ -441,10 +441,10 @@ verifyElfShared machine bs = do
     else Right ()
   let nDyn = fromIntegral (dynSecSize `div` 16) :: Int
   tags <- mapM (readDyn (fromIntegral dynSecOff)) [0 .. nDyn - 1]
-  case tags of
+  case reverse tags of
     [] -> Left "elf-shared: empty .dynamic"
-    _ ->
-      if fst (last tags) /= 0
+    (t : _) ->
+      if fst t /= 0
         then Left "elf-shared: .dynamic not DT_NULL terminated"
         else Right ()
   let need tag what want = case lookup tag tags of
@@ -496,7 +496,11 @@ verifyElfShared machine bs = do
         fillHash bks chs [] = (bks, chs)
         fillHash bks chs ((i, nm) : rest) =
           let b = fromIntegral (sysvHash nm) `mod` nb
-              old = bks !! b
+              -- Total lookup: b < nb = length bks (updHash preserves
+              -- length), so the fallthrough below is unreachable.
+              old = case drop b bks of
+                (w : _) -> w
+                [] -> 0
            in fillHash (updHash b (fromIntegral i) bks) (updHash i old chs) rest
         updHash _ _ [] = []
         updHash 0 x (_ : xs) = x : xs
@@ -772,4 +776,10 @@ verifyElfWithGot kind machine bs = do
       expectEq "elf-got: rela sym" 0 sym
       expectEq "elf-got: rela type" wantRel rtype
       expectEq "elf-got: rela offset" (gotVma + fromIntegral (j * 8)) ro
-      expectEq "elf-got: rela addend" (slots !! j) addend
+      -- Total lookup: callers range @j@ over [0 .. nRela - 1] after
+      -- pinning @nRela == nGot == length slots@, so the fallthrough
+      -- below is unreachable.
+      wantAddend <- case drop j slots of
+        (w : _) -> Right w
+        [] -> Left "elf-got: rela slot out of range"
+      expectEq "elf-got: rela addend" wantAddend addend

@@ -65,10 +65,10 @@ ok ref name cond = do
 
 okFails :: Counts -> String -> Either String a -> IO ()
 okFails ref name r = case r of
-  Left _ -> bump ref True
   Right _ -> do
     bump ref False
     hPutStrLn stderr ("FAIL (expected failure): " ++ name)
+  Left _ -> bump ref True
 
 okContains :: Counts -> String -> String -> String -> IO ()
 okContains ref name needle haystack = ok ref name (contains needle haystack)
@@ -199,13 +199,13 @@ unitMacho ref = do
   filesize <- expectRight ref "macho-filesize" (getU64LEc img (textOff + 48))
   badAlign <- expectRight ref "macho-patch-align" (patchU64LE img (textOff + 48) (filesize + 1))
   case auditMachOCodesign badAlign of
-    Left e -> okContains ref "macho-neg-align" "alignment" e
     Right _ -> ok ref "macho-neg-align" False
+    Left e -> okContains ref "macho-neg-align" "alignment" e
   badMax <- expectRight ref "macho-patch-max" (patchU32LE img (textOff + 56) 7)
   badWX <- expectRight ref "macho-patch-init" (patchU32LE badMax (textOff + 60) 7)
   case auditMachOCodesign badWX of
-    Left e -> okContains ref "macho-neg-wx" "W+X" e
     Right _ -> ok ref "macho-neg-wx" False
+    Left e -> okContains ref "macho-neg-wx" "W+X" e
   badSect <- expectRight ref "macho-patch-sect" (patchU32LE img (textOff + 72 + 52) 0xFFFFFF)
   okFails ref "macho-neg-overlap" (auditMachOCodesign badSect)
   return img
@@ -240,8 +240,8 @@ unitElf ref = do
   let load1 = fromIntegral phoff + 56
   wxImg <- expectRight ref "elf-patch-wx" (patchU32LE img (load1 + 4) 7)
   case auditElfImage wxImg of
-    Left e -> okContains ref "elf-neg-wx" "W+X" e
     Right _ -> ok ref "elf-neg-wx" False
+    Left e -> okContains ref "elf-neg-wx" "W+X" e
   return img
 
 unitEhFrame :: Counts -> IO ()

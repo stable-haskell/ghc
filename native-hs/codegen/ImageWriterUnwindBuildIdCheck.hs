@@ -79,10 +79,10 @@ ok ref name cond = do
 
 okFails :: Counts -> String -> Either String a -> IO ()
 okFails ref name r = case r of
-  Left _ -> bump ref True
   Right _ -> do
     bump ref False
     hPutStrLn stderr ("FAIL (expected failure): " ++ name)
+  Left _ -> bump ref True
 
 okContains :: Counts -> String -> String -> String -> IO ()
 okContains ref name needle haystack = ok ref name (contains needle haystack)
@@ -198,8 +198,8 @@ unitFunctionStarts ref = do
   -- backwards, which is the unsigned encoding of a negative delta.
   let wrapStream = B.pack (replicate 9 0xFF ++ [0x01, 0x01, 0x00])
   case decodeFunctionStarts wrapStream of
-    Left e -> okContains ref "fs-neg-negative-wrap" "negative" e
     Right _ -> ok ref "fs-neg-negative-wrap" False
+    Left e -> okContains ref "fs-neg-negative-wrap" "negative" e
   return multi
 
 -- ------------------------------------------------------------ unwind unit
@@ -229,8 +229,8 @@ unitUnwind ref = do
   okFails ref "uw-neg-trunc-entries" (auditUnwindInfo (B.take (B.length body - 4) body))
   okFails ref "uw-neg-trailing" (auditUnwindInfo (B.snoc body 0x00))
   case auditUnwindInfo (flipByte 0 body) of
-    Left e -> okContains ref "uw-neg-version" "version" e
     Right _ -> ok ref "uw-neg-version" False
+    Left e -> okContains ref "uw-neg-version" "version" e
   return body
 
 -- ------------------------------------------------------------ build-ID unit
@@ -283,8 +283,8 @@ unitIntegration ref = do
   let loadFlagsOff = fromIntegral phoff + 56 + 4
   wxImg <- expectRight ref "int-elf-patch-wx" (patchU32LE elfImg loadFlagsOff 7)
   case auditElfImage wxImg of
-    Left e -> okContains ref "int-elf-neg-wx" "W+X" e
     Right _ -> ok ref "int-elf-neg-wx" False
+    Left e -> okContains ref "int-elf-neg-wx" "W+X" e
   return (macho, elfImg)
 
 runTool :: Counts -> FilePath -> [String] -> IO ()
@@ -292,8 +292,8 @@ runTool ref tool args = do
   found <- findExecutable tool
   case found of
     Nothing -> putStrLn ("SKIP: " ++ tool ++ " not on PATH (oracle deferred)")
-    Just _ -> do
-      (code, out, err) <- readProcessWithExitCode tool args ""
+    Just toolPath -> do
+      (code, out, err) <- readProcessWithExitCode toolPath args ""
       let pass = code == ExitSuccess && not (null out)
       ok ref ("ext-" ++ tool) pass
       if pass

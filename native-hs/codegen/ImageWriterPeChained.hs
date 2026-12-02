@@ -11,17 +11,17 @@
 -- negative probes expect failure.
 --
 -- PE32+ side: 'emitPdata' builds the sorted @RUNTIME_FUNCTION@ table
--- (see Note [PE unwind tables]), 'emitXdata' builds the @UNWIND_INFO@
--- prolog/opcode frames (see Note [PE unwind tables]), and
+-- (See Note [PE unwind tables]), 'emitXdata' builds the @UNWIND_INFO@
+-- prolog/opcode frames (See Note [PE unwind tables]), and
 -- 'emitTlsDirectory'\/'emitTlsCallbacks' build the
 -- @IMAGE_TLS_DIRECTORY64@ plus its callback table
--- (see Note [TLS callback contract]). 'auditSectionWX' pins @W^X@
+-- (See Note [TLS callback contract]). 'auditSectionWX' pins @W^X@
 -- across @.pdata@\/@.text@.
 --
 -- Mach-O side: 'emitChainedFixups' builds the
 -- @LC_DYLD_CHAINED_FIXUPS@ header\/starts\/rebase-bind chain whose
 -- payload fits one 4 KB page of the ad-hoc @LC_CODE_SIGNATURE@ page
--- directory (see Note [Chained-fixups rebase contract]).
+-- directory (See Note [Chained-fixups rebase contract]).
 module ImageWriterPeChained
   ( RuntimeFunction (..)
   , PdataReport (..)
@@ -92,7 +92,7 @@ import Data.Word (Word8, Word32, Word64)
 
 -- ------------------------------------------------------------ reports
 
--- | One @RUNTIME_FUNCTION@ entry; see Note [PE unwind tables].
+-- | One @RUNTIME_FUNCTION@ entry; See Note [PE unwind tables].
 data RuntimeFunction = RuntimeFunction
   { rfBegin :: Word32
   , rfEnd :: Word32
@@ -107,7 +107,7 @@ data PdataReport = PdataReport
   }
   deriving (Eq, Show)
 
--- | One @UNWIND_INFO@ frame; see Note [PE unwind tables].
+-- | One @UNWIND_INFO@ frame; See Note [PE unwind tables].
 data PeUnwind = PeUnwind
   { puPrologSize :: Word8
   , puOpcodes :: [(Word8, Word8)]
@@ -166,7 +166,7 @@ chainedImageSpan :: Word64
 chainedImageSpan = 0x4000000
 
 -- | At most @(4096 - 40) \/ 8@ targets: the payload fits one 4 KB
--- @LC_CODE_SIGNATURE@ page; see Note [Chained-fixups rebase contract].
+-- @LC_CODE_SIGNATURE@ page; See Note [Chained-fixups rebase contract].
 chainedMaxTargets :: Int
 chainedMaxTargets = 507
 
@@ -231,7 +231,7 @@ encodeRuntimeFunction :: RuntimeFunction -> B.ByteString
 encodeRuntimeFunction f =
   B.pack (putU32LE (rfBegin f) ++ putU32LE (rfEnd f) ++ putU32LE (rfUnwind f))
 
--- | Build the sorted @.pdata@ table; see Note [PE unwind tables].
+-- | Build the sorted @.pdata@ table; See Note [PE unwind tables].
 emitPdata :: [RuntimeFunction] -> Either String B.ByteString
 emitPdata fns = do
   checkEntries False 0 0 fns
@@ -261,7 +261,7 @@ readRuntimeFunction bs off = do
   Right (RuntimeFunction begin end unwind)
 
 -- | Audit a @.pdata@ table against its @.text@ and @.xdata@ bounds;
--- see Note [PE unwind tables].
+-- See Note [PE unwind tables].
 auditPdata :: B.ByteString -> Word32 -> Word32 -> Word32 -> Word32 -> Either String PdataReport
 auditPdata bs textBegin textEnd xdataBegin xdataEnd = do
   if B.length bs `mod` 12 /= 0
@@ -303,7 +303,7 @@ auditPdata bs textBegin textEnd xdataBegin xdataEnd = do
 
 -- ------------------------------------------------------------ .xdata
 
--- | Build one @UNWIND_INFO@ frame; see Note [PE unwind tables].
+-- | Build one @UNWIND_INFO@ frame; See Note [PE unwind tables].
 encodeUnwind :: PeUnwind -> Either String B.ByteString
 encodeUnwind u = do
   let ops = puOpcodes u
@@ -330,13 +330,13 @@ encodeUnwind u = do
           Left "pechained: unknown unwind opcode"
       | otherwise = checkOrder off False rest
 
--- | Build the @.xdata@ frame array; see Note [PE unwind tables].
+-- | Build the @.xdata@ frame array; See Note [PE unwind tables].
 emitXdata :: [PeUnwind] -> Either String B.ByteString
 emitXdata entries = do
   frames <- mapM encodeUnwind entries
   Right (B.concat frames)
 
--- | Audit an @.xdata@ frame array; see Note [PE unwind tables].
+-- | Audit an @.xdata@ frame array; See Note [PE unwind tables].
 auditXdata :: B.ByteString -> Either String XdataReport
 auditXdata bs = do
   entries <- parseRecords 0 []
@@ -390,8 +390,8 @@ auditXdata bs = do
 
 -- ------------------------------------------------------------ .tls
 
--- | Build the 40-byte @IMAGE_TLS_DIRECTORY64@; see
--- Note [TLS callback contract].
+-- | Build the 40-byte @IMAGE_TLS_DIRECTORY64@
+-- (See Note [TLS callback contract]).
 emitTlsDirectory :: Word64 -> Word64 -> Word64 -> Word64 -> Either String B.ByteString
 emitTlsDirectory rawStart rawEnd indexVA callbacksVA = do
   if rawStart >= rawEnd
@@ -418,7 +418,7 @@ emitTlsDirectory rawStart rawEnd indexVA callbacksVA = do
     )
 
 -- | Build the callback table: one 8-byte VA per callback plus the
--- zero terminator; see Note [TLS callback contract].
+-- zero terminator; See Note [TLS callback contract].
 emitTlsCallbacks :: [Word64] -> Either String B.ByteString
 emitTlsCallbacks [] = Left "pechained: empty TLS callback table"
 emitTlsCallbacks cbs = do
@@ -433,7 +433,7 @@ emitTlsCallbacks cbs = do
       | otherwise = checkEntries c False rest
 
 -- | Audit a @.tls@ directory plus its callback table; callbacks must
--- land inside executable @.text@; see Note [TLS callback contract].
+-- land inside executable @.text@; See Note [TLS callback contract].
 auditTlsDirectory :: B.ByteString -> B.ByteString -> Word64 -> Word32 -> Word32 -> Either String TlsReport
 auditTlsDirectory dir cbs imageBase textBegin textEnd = do
   if B.length dir < 40
@@ -522,8 +522,8 @@ auditTlsDirectory dir cbs imageBase textBegin textEnd = do
 
 -- ------------------------------------------------------------ chained fixups
 
--- | Build the @LC_DYLD_CHAINED_FIXUPS@ payload; see
--- Note [Chained-fixups rebase contract].
+-- | Build the @LC_DYLD_CHAINED_FIXUPS@ payload
+-- (See Note [Chained-fixups rebase contract]).
 emitChainedFixups :: Word64 -> [Word64] -> Either String B.ByteString
 emitChainedFixups imageBase targets = do
   if imageBase > (maxBound :: Word64) - chainedImageSpan
@@ -556,8 +556,8 @@ emitChainedFixups imageBase targets = do
         then Left "pechained: chained-fixup target outside image bounds"
         else Right ()
 
--- | Audit an @LC_DYLD_CHAINED_FIXUPS@ payload; see
--- Note [Chained-fixups rebase contract].
+-- | Audit an @LC_DYLD_CHAINED_FIXUPS@ payload
+-- (See Note [Chained-fixups rebase contract]).
 auditChainedFixups :: B.ByteString -> Either String ChainedFixupsReport
 auditChainedFixups bs = do
   if B.length bs < chainedHeaderSize

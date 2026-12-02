@@ -303,7 +303,15 @@ parseExports bs secs sizeImage rva size
       if and (zipWith (\(a, _) (b, _) -> a < b) pairs (drop 1 pairs))
         then Right ()
         else Left "pe: export names not sorted"
-      Right [(nm, funcRVAs !! fromIntegral o) | (nm, o) <- pairs]
+      -- Total lookup: every ordinal @o@ was range-checked against @nF@
+      -- above and @length funcRVAs == nF@, so the fallthrough below is
+      -- unreachable.
+      mapM
+        ( \(nm, o) -> case drop (fromIntegral o) funcRVAs of
+            (rva : _) -> Right (nm, rva)
+            [] -> Left "pe: export ordinal out of range"
+        )
+        pairs
 
 -- | Read a NUL-terminated name at an RVA (non-empty, bounded).
 readName :: B.ByteString -> [Sect] -> Word32 -> Either String String

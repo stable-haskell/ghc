@@ -81,10 +81,10 @@ ok ref name cond = do
 
 okFails :: Counts -> String -> Either String a -> IO ()
 okFails ref name r = case r of
-  Left _ -> bump ref True
   Right _ -> do
     bump ref False
     hPutStrLn stderr ("FAIL (expected failure): " ++ name)
+  Left _ -> bump ref True
 
 okContains :: Counts -> String -> String -> String -> IO ()
 okContains ref name needle haystack = ok ref name (contains needle haystack)
@@ -262,15 +262,15 @@ unitRelr ref = do
   -- Negative: a first word with its LSB set is a bitmap without a
   -- base (odd/even parity inversion on an address word).
   case decodeRelr (B.pack [0x01, 0x10, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00]) of
-    Left e -> okContains ref "rr-neg-parity-base" "parity" e
     Right _ -> ok ref "rr-neg-parity-base" False
+    Left e -> okContains ref "rr-neg-parity-base" "parity" e
   -- Negative: flipping a bitmap word's LSB back to 0 collapses it to
   -- a tiny even address below the high-water mark.
   let bitmapOff = B.length golden - 8
   flippedBitmap <- expectRight ref "rr-flip-bitmap" (patchU32LE golden bitmapOff 2)
   case decodeRelr flippedBitmap of
-    Left e -> okContains ref "rr-neg-parity-bitmap" "unaligned" e
     Right _ -> ok ref "rr-neg-parity-bitmap" False
+    Left e -> okContains ref "rr-neg-parity-bitmap" "unaligned" e
   -- Negative: an even word off the 8-byte stride is refused.
   let badStride =
         B.concat
@@ -278,8 +278,8 @@ unitRelr ref = do
           , B.pack [0x02, 0x20, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00]
           ]
   case decodeRelr badStride of
-    Left e -> okContains ref "rr-neg-stride" "stride" e
     Right _ -> ok ref "rr-neg-stride" False
+    Left e -> okContains ref "rr-neg-stride" "stride" e
   -- Negative: an empty bitmap word (only the marker bit) is refused.
   let emptyBitmap = B.concat [B.take 8 golden, B.pack [0x01, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00]]
   okFails ref "rr-neg-empty-bitmap" (decodeRelr emptyBitmap)
@@ -290,8 +290,8 @@ unitRelr ref = do
           , B.pack [0x00, 0x08, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00]
           ]
   case decodeRelr nonAsc of
-    Left e -> okContains ref "rr-neg-nonascending" "non-ascending" e
     Right _ -> ok ref "rr-neg-nonascending" False
+    Left e -> okContains ref "rr-neg-nonascending" "non-ascending" e
   return dense
 
 -- ------------------------------------------------------------ dynamic unit
@@ -320,12 +320,12 @@ unitDynamic ref = do
   okFails ref "dyn-neg-missing-entrent" (auditRelrDynamic noEnt nwords)
   badEnt <- expectRight ref "dyn-patch-entsize" (patchU64LE dyn 40 16)
   case auditRelrDynamic badEnt nwords of
-    Left e -> okContains ref "dyn-neg-bad-entsize" "DT_RELRENT" e
     Right _ -> ok ref "dyn-neg-bad-entsize" False
+    Left e -> okContains ref "dyn-neg-bad-entsize" "DT_RELRENT" e
   badSize <- expectRight ref "dyn-patch-relrsz" (patchU64LE dyn 24 (fromIntegral nwords * 8 + 8))
   case auditRelrDynamic badSize nwords of
-    Left e -> okContains ref "dyn-neg-bad-relrsz" "DT_RELRSZ" e
     Right _ -> ok ref "dyn-neg-bad-relrsz" False
+    Left e -> okContains ref "dyn-neg-bad-relrsz" "DT_RELRSZ" e
   noNull <- expectRight ref "dyn-drop-null" (Right (B.take 48 dyn))
   okFails ref "dyn-neg-missing-null" (auditRelrDynamic noNull nwords)
   return dyn
@@ -355,7 +355,7 @@ unitMachO ref = do
   _ <- expectRight ref "macho-has-funcstarts" (findCmdOff img 0x26)
   -- Regression: the chained payload is a real dyld header (version 0,
   -- starts at 32, zero imports with format 1) over four chainless
-  -- segments; see Note [Standalone Mach-O layout].
+  -- segments; See Note [Standalone Mach-O layout].
   fixDataOff <- expectRight ref "macho-fixdataoff" (getU32LEc img (fixOff + 8))
   fixDataSize <- expectRight ref "macho-fixdatasize" (getU32LEc img (fixOff + 12))
   ok ref "macho-fixsize" (fixDataSize == 52)
@@ -387,8 +387,8 @@ unitMachO ref = do
   badMax <- expectRight ref "macho-patch-max" (patchU32LE img (textOff + 56) 7)
   badWX <- expectRight ref "macho-patch-init" (patchU32LE badMax (textOff + 60) 7)
   case auditRelrMachO badWX of
-    Left e -> okContains ref "macho-neg-wx" "W+X" e
     Right _ -> ok ref "macho-neg-wx" False
+    Left e -> okContains ref "macho-neg-wx" "W+X" e
   pzOff <- expectRight ref "macho-pzoff" (findSegOff img "__PAGEZERO")
   -- Shrink the guard page in lockstep (vmaddr 0x4000, matching
   -- vmsize) so the shared codesign disjointness proof still holds and
@@ -396,27 +396,27 @@ unitMachO ref = do
   shrunkAddr <- expectRight ref "macho-patch-pzaddr" (patchU64LE img (pzOff + 24) 0x4000)
   badVmaddr <- expectRight ref "macho-patch-pzsize-addr" (patchU64LE shrunkAddr (pzOff + 32) 0xFFFFC000)
   case auditRelrMachO badVmaddr of
-    Left e -> okContains ref "macho-neg-pagezero-addr" "vmaddr" e
     Right _ -> ok ref "macho-neg-pagezero-addr" False
+    Left e -> okContains ref "macho-neg-pagezero-addr" "vmaddr" e
   -- A shorter (but still aligned and disjoint) guard vmsize keeps the
   -- shared audit green and trips only the lane's vmsize pin.
   badVmsize <- expectRight ref "macho-patch-pzsize" (patchU64LE img (pzOff + 32) 0xFFFFC000)
   case auditRelrMachO badVmsize of
-    Left e -> okContains ref "macho-neg-pagezero-size" "vmsize" e
     Right _ -> ok ref "macho-neg-pagezero-size" False
+    Left e -> okContains ref "macho-neg-pagezero-size" "vmsize" e
   fsOff <- expectRight ref "macho-fsoff" (findCmdOff img 0x26)
   emptyFs <- expectRight ref "macho-patch-fs" (patchU32LE img (fsOff + 12) 0)
   okFails ref "macho-neg-empty-funcstarts" (auditRelrMachO emptyFs)
   -- A flipped chained-payload byte breaks the covering page digest.
   case auditRelrMachO (flipByte (fromIntegral fixDataOff) img) of
-    Left e -> okContains ref "macho-neg-fixups-tamper" "page hash" e
     Right _ -> ok ref "macho-neg-fixups-tamper" False
+    Left e -> okContains ref "macho-neg-fixups-tamper" "page hash" e
   -- A shrunken __LINKEDIT file range strands every dyld table outside
   -- it while the tables stay decodable.
   smallLink <- expectRight ref "macho-patch-linksize" (patchU32LE img (linkOff + 48) 8)
   case auditRelrMachO smallLink of
-    Left e -> okContains ref "macho-neg-outside-linkedit" "__LINKEDIT" e
     Right _ -> ok ref "macho-neg-outside-linkedit" False
+    Left e -> okContains ref "macho-neg-outside-linkedit" "__LINKEDIT" e
   -- ELF side: a W+X PT_LOAD on real emitter output still fails the
   -- Slot 8D W^X audit (covers the ELF writable+exec negative).
   let atoms = [mkAtom LinuxArm64 "s8b.entry" ret42 B.empty 4 [] ["main"] []]
@@ -426,8 +426,8 @@ unitMachO ref = do
   let loadFlagsOff = fromIntegral phoff + 56 + 4
   wxImg <- expectRight ref "elf-patch-wx" (patchU32LE elfImg loadFlagsOff 7)
   case auditElfImage wxImg of
-    Left e -> okContains ref "elf-neg-wx" "W+X" e
     Right _ -> ok ref "elf-neg-wx" False
+    Left e -> okContains ref "elf-neg-wx" "W+X" e
   return (img, elfImg)
 
 runTool :: Counts -> FilePath -> [String] -> IO ()
@@ -435,8 +435,8 @@ runTool ref tool args = do
   found <- findExecutable tool
   case found of
     Nothing -> putStrLn ("SKIP: " ++ tool ++ " not on PATH (oracle deferred)")
-    Just _ -> do
-      (code, out, err) <- readProcessWithExitCode tool args ""
+    Just toolPath -> do
+      (code, out, err) <- readProcessWithExitCode toolPath args ""
       let pass = code == ExitSuccess && not (null out)
       ok ref ("ext-" ++ tool) pass
       if pass
@@ -452,8 +452,8 @@ runExitOnly ref name tool args = do
   found <- findExecutable tool
   case found of
     Nothing -> putStrLn ("SKIP: " ++ tool ++ " not on PATH (oracle deferred)")
-    Just _ -> do
-      (code, _out, err) <- readProcessWithExitCode tool args ""
+    Just toolPath -> do
+      (code, _out, err) <- readProcessWithExitCode toolPath args ""
       let pass = code == ExitSuccess
       ok ref ("ext-" ++ name) pass
       if pass

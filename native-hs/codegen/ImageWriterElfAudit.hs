@@ -28,8 +28,23 @@ import Data.Bits ((.&.), (.|.), shiftL, shiftR)
 import Data.List (sortOn)
 import Data.Word (Word32, Word64)
 
+-- Note [Full .eh_frame chain audit]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- The first version of this auditor validated only the opening CIE and
+-- ignored every byte after it, so a truncated FDE, a dangling
+-- CIE-pointer, or trailing garbage all passed silently. The auditor now
+-- walks the full record chain: every record carries a 32-bit length
+-- (extended 64-bit lengths are outside the lane profile and refused),
+-- CIE records (id 0) must carry version 1, FDE records (id nonzero)
+-- must point back at a previously seen CIE start via the standard
+-- @cieStart = fieldOff - ciePointer@ arithmetic, the first record must
+-- be a CIE, and the chain must consume the section exactly (no trailing
+-- bytes, no zero-length terminators). The opening CIE length is still
+-- reported for the historical 'ehLength' readers.
+-- See Note [Full .eh_frame chain audit].
+
 -- | Facts for a well-formed @.eh_frame@ section: the opening CIE length
--- plus the full record-chain census (see Note [Full .eh_frame chain audit]).
+-- plus the full record-chain census (See Note [Full .eh_frame chain audit]).
 data EhFrameInfo = EhFrameInfo
   { ehLength :: Int
   , ehCieCount :: Int
@@ -101,25 +116,10 @@ expectEq what want got
 
 -- ------------------------------------------------------------ .eh_frame
 
--- Note [Full .eh_frame chain audit]
--- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
--- The first version of this auditor validated only the opening CIE and
--- ignored every byte after it, so a truncated FDE, a dangling
--- CIE-pointer, or trailing garbage all passed silently. The auditor now
--- walks the full record chain: every record carries a 32-bit length
--- (extended 64-bit lengths are outside the lane profile and refused),
--- CIE records (id 0) must carry version 1, FDE records (id nonzero)
--- must point back at a previously seen CIE start via the standard
--- @cieStart = fieldOff - ciePointer@ arithmetic, the first record must
--- be a CIE, and the chain must consume the section exactly (no trailing
--- bytes, no zero-length terminators). The opening CIE length is still
--- reported for the historical 'ehLength' readers.
--- See Note [Full .eh_frame chain audit].
-
 -- | Validate a raw @.eh_frame@ section body: the first record must be a
 -- CIE (id 0, version 1) whose declared length stays inside the section,
 -- and every following record must be a well-formed CIE or FDE that
--- consumes the section exactly (see Note [Full .eh_frame chain audit]).
+-- consumes the section exactly (See Note [Full .eh_frame chain audit]).
 -- An absent section is not an error here; callers map absence to
 -- 'Nothing'. Empty, truncated, or trailing-garbage bodies fail closed.
 checkEhFrameBytes :: B.ByteString -> Either String EhFrameInfo
