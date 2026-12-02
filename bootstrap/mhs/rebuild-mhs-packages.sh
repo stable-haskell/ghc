@@ -37,19 +37,24 @@ esac
 scratch="$(mktemp -d "$registry/.stage1-packages.XXXXXXXX")"
 trap 'rm -rf "$scratch"' EXIT
 
+apply_overlay() {
+  local dir="$1" patch_file
+  shift
+  for patch_file in "$@"; do
+    # The scratch registry can be inside the GHC worktree.
+    GIT_CEILING_DIRECTORIES="$scratch" git -C "$dir" apply --check "$patch_file"
+    GIT_CEILING_DIRECTORIES="$scratch" git -C "$dir" apply "$patch_file"
+  done
+}
+
 cp -R "$mhs_src/lib" "$scratch/lib"
 mkdir -p "$scratch/lib/Control/Monad" "$scratch/lib/Data/List" "$scratch/bin"
 cp "$scratch/lib/Control/Monad.hs" "$scratch/lib/Control/Monad/Internal.hs"
 cp "$scratch/lib/Data/List.hs" "$scratch/lib/Data/List/Internal.hs"
-(
-  cd "$scratch/lib"
-  for patch in "$overlay"/base/*.patch; do
-    patch -s -p1 --batch --forward < "$patch"
-  done
-)
-cp -R "$overlay/base/Control" "$overlay/base/Data" "$overlay/base/Prelude.hs" "$scratch/lib/"
+apply_overlay "$scratch/lib" "$overlay"/base/*.patch
+cp -R "$overlay/base/Control" "$overlay/base/Data" "$scratch/lib/"
 
-cp -R "$overlay/deepseq" "$overlay/ghc-compat" "$scratch/"
+cp -R "$overlay/deepseq" "$scratch/"
 mkdir -p "$scratch/deepseq/Control"
 mv "$scratch/lib/Control/DeepSeq.hs" "$scratch/deepseq/Control/DeepSeq.hs"
 sed 's/import {-# SOURCE #-} Data.Typeable/import Data.Typeable/' \
@@ -61,6 +66,8 @@ cp "$mhs_src/LICENSE" "$scratch/deepseq/LICENSE"
 # that supplied mcabal and cpphs, and make its dependency registry explicit.
 export MHS_OVERLAY_COMPILER="$mhs_bin"
 export MHS_OVERLAY_HEAP="${MHS_OVERLAY_HEAP:-120M}"
+compat=ghc-compat-0.5.11.0
+archive="${CABALDIR:-$HOME/.mcabal}/packages/$compat.tar.gz"
 export CABALDIR="$scratch/registry"
 export PATH="$scratch/bin:$(dirname "$mhs_bin"):$(dirname "$mcabal_bin"):$PATH"
 cat > "$scratch/bin/mhs" <<'WRAPPER'
@@ -70,16 +77,28 @@ WRAPPER
 chmod +x "$scratch/bin/mhs"
 unset MHSDIR
 
+if [ ! -f "$archive" ]; then
+  archive="$CABALDIR/packages/$compat.tar.gz"
+  "$mcabal_bin" update
+  "$mcabal_bin" fetch ghc-compat
+  if [ ! -f "$archive" ]; then
+    echo "Expected $compat.tar.gz from mcabal; use a cache containing that version" >&2
+    exit 1
+  fi
+fi
+tar -xzf "$archive" -C "$scratch"
+apply_overlay "$scratch/$compat" "$overlay"/ghc-compat/*.patch
+
 # Base must use its boot modules from source. The other two builds resolve
 # their imports through the freshly installed base and deepseq index.
 (cd "$scratch/lib" && MHSDIR="$mhs_src" "$mcabal_bin" install)
 (cd "$scratch/deepseq" && "$mcabal_bin" install)
-(cd "$scratch/ghc-compat" && "$mcabal_bin" install)
+(cd "$scratch/$compat" && "$mcabal_bin" install)
 built="$CABALDIR/mhs-$version"
 
 # Validate the complete set before publishing any artifact. Rename each
 # file into place so a pre-existing package symlink is replaced locally.
-for package in "base-$version" deepseq-1.5.1.0 ghc-compat-0.5.11.0; do
+for package in "base-$version" deepseq-1.5.1.0 "$compat"; do
   test -s "$built/packages/$package.pkg"
 done
 while IFS= read -r -d '' file; do

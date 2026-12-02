@@ -1660,3 +1660,154 @@
  import Data.Maybe_Type
  import Data.Num
  import Data.Ord
+diff --git a/Prelude.hs b/Prelude.hs
+index 8ec6909..fbf96fd 100644
+--- a/Prelude.hs
++++ b/Prelude.hs
+@@ -45,7 +45,7 @@ module Prelude(
+ import qualified Prelude()              -- do not import Prelude
+ import Control.Applicative(Applicative(..))
+ import Control.Error(error, undefined, errorWithoutStackTrace)
+-import Control.Monad(Monad(..), mapM, mapM_, sequence, sequence_, (=<<))
++import Control.Monad.Internal as Control.Monad (Monad(..), (=<<))
+ import Control.Monad.Fail(MonadFail(..))
+ import Data.Bool(Bool(..), (&&), (||), not, otherwise)
+ import Data.Bounded(Bounded(..))
+@@ -57,7 +57,7 @@ import Data.Enum(Enum(..))
+ import Data.Eq(Eq(..))
+ import Data.Float(Float)
+ import Data.Floating(Floating(..))
+-import Data.Foldable(Foldable(foldMap))
++import Data.Foldable (Foldable (foldMap, foldr, foldl, foldr1, foldl1, null, length, elem, maximum, minimum, sum, product), and, or, any, all, concat, concatMap, notElem, mapM_, sequence_)
+ import Data.Fractional(Fractional(..), (^^), realToFrac)
+ import Data.Function(id, const, (.), flip, ($), seq, ($!), until, asTypeOf)
+ import Data.Functor(Functor(..), (<$>))
+@@ -65,13 +65,13 @@ import Data.Int.Int(Int)
+ import Data.Integer(Integer)
+ import Data.Integral(Integral(quot, rem, div, mod, quotRem, divMod, toInteger),
+                      fromIntegral, gcd, lcm, even, odd, (^))
+-import Data.List([](..), map, (++), filter, head, last, tail, init, null, length, (!!),
+-                 reverse, foldl, foldl1, foldr, foldr1, and, or, any, all,
+-                 sum, product, concat, concatMap, maximum, minimum,
+-                 scanl, scanl1, scanr, scanr1, iterate, repeat, replicate, cycle,
+-                 take, drop, splitAt, takeWhile, dropWhile, span, break,
+-                 elem, notElem, lookup, zip, zip3, zipWith, zipWith3, unzip, unzip3,
+-                 lines, words, unlines, unwords)
++import Data.List.Internal as Data.List
++  ( [] (..), map, (++), filter, head, last, tail, init, (!!), reverse
++  , scanl, scanl1, scanr, scanr1, iterate, repeat, replicate, cycle
++  , take, drop, splitAt, takeWhile, dropWhile, span, break
++  , lookup, zip, zip3, zipWith, zipWith3, unzip, unzip3
++  , lines, words, unlines, unwords
++  )
+ import Data.Maybe(Maybe(..), maybe)
+ import Data.Monoid.Internal(Monoid(..), Semigroup((<>)))
+ import Data.Num(Num((+), (-), (*), negate, abs, signum, fromInteger), subtract)
+@@ -81,7 +81,7 @@ import Data.Real(Real(..))
+ import Data.RealFloat(RealFloat(..))
+ import Data.RealFrac(RealFrac(..))
+ import Data.String(IsString(..), lines, unlines, words, unwords)
+-import Data.Traversable(Traversable(traverse, sequenceA))
++import Data.Traversable(Traversable(..))
+ import Data.Tuple(fst, snd, curry, uncurry)
+ import Data.Word.Word(Word)
+ import System.IO(IO, putChar, putStr, putStrLn, print, getChar, getLine, getContents, interact,
+diff --git a/System/Semaphore.hs b/System/Semaphore.hs
+new file mode 100644
+index 0000000..1418de3
+--- /dev/null
++++ b/System/Semaphore.hs
+@@ -0,0 +1,81 @@
++-- MicroHs ships no System.Semaphore package.  This provides the API
++-- used by compiler/GHC/Driver/MakeSem.hs (non-wasm branch),
++-- compiler/GHC/Driver/MakeAction.hs, compiler/GHC/Driver/Errors/Ppr.hs,
++-- compiler/GHC/Driver/Errors/Types.hs and
++-- compiler/GHC/Driver/Session.hs, implemented as an in-process
++-- single-token semaphore: a one-slot 'MVar' carried by the token, so
++-- 'waitOnSemaphore' blocks until 'releaseSemaphoreToken' is called.
++-- Stage1 never coordinates with an external jobserver, so local
++-- semantics are exact for our purposes.
++module System.Semaphore
++  ( SemaphoreError(..)
++  , SemaphoreIdentifier
++  , SemaphoreToken
++  , ClientSemaphore
++  , SemaphoreProtocolVersion
++  , semaphoreVersion
++  , getSemaphoreProtocolVersion
++  , AbstractSem(..)
++  , withAbstractSem
++  , openSemaphore
++  , waitOnSemaphore
++  , releaseSemaphoreToken
++  ) where
++
++import Prelude
++
++import Control.Concurrent.MVar (MVar, newMVar, takeMVar, putMVar)
++import Control.Exception (Exception, IOException, bracket_)
++
++-- | Identifier of a system semaphore (from @-jsem@).  Uninterpreted here.
++type SemaphoreIdentifier = String
++
++-- | Protocol version of the semaphore interface.
++data SemaphoreProtocolVersion = SemaphoreProtocolVersion Int
++  deriving (Eq, Ord, Show)
++
++-- | The protocol version this shim speaks.
++semaphoreVersion :: SemaphoreProtocolVersion
++semaphoreVersion = SemaphoreProtocolVersion 1
++
++-- | Project a protocol version to its version number.
++getSemaphoreProtocolVersion :: SemaphoreProtocolVersion -> Int
++getSemaphoreProtocolVersion (SemaphoreProtocolVersion v) = v
++
++-- | Errors from opening or using a system semaphore.
++data SemaphoreError
++  = SemaphoreAlreadyExists SemaphoreIdentifier
++  | SemaphoreDoesNotExist SemaphoreIdentifier
++  | SemaphoreIncompatibleVersion SemaphoreProtocolVersion SemaphoreProtocolVersion
++  | SemaphoreOtherError IOException
++  deriving (Show)
++
++instance Exception SemaphoreError
++
++-- | Handle on an opened (here: in-process) semaphore: a one-slot token box.
++newtype ClientSemaphore = ClientSemaphore (MVar ())
++
++-- | A token acquired from a 'ClientSemaphore'; carries the box to release.
++data SemaphoreToken = SemaphoreToken (MVar ())
++
++-- | Open the named semaphore.  Always succeeds in-process with a fresh
++-- single-token semaphore; the name is uninterpreted.
++openSemaphore :: SemaphoreIdentifier -> IO (Either SemaphoreError ClientSemaphore)
++openSemaphore _ = fmap (Right . ClientSemaphore) (newMVar ())
++
++-- | Acquire the token, blocking until it is available.
++waitOnSemaphore :: ClientSemaphore -> IO SemaphoreToken
++waitOnSemaphore (ClientSemaphore mv) = do
++  takeMVar mv
++  return (SemaphoreToken mv)
++
++-- | Release a previously acquired token.
++releaseSemaphoreToken :: SemaphoreToken -> IO ()
++releaseSemaphoreToken (SemaphoreToken mv) = putMVar mv ()
++
++-- | A process-local counting semaphore.
++data AbstractSem = AbstractSem { acquireSem :: IO (), releaseSem :: IO () }
++
++-- | Run an action while holding the semaphore.
++withAbstractSem :: AbstractSem -> IO a -> IO a
++withAbstractSem sem = bracket_ (acquireSem sem) (releaseSem sem)
+diff --git a/base.cabal b/base.cabal
+index 83a5279..2896bba 100644
+--- a/base.cabal
++++ b/base.cabal
+@@ -216,6 +216,7 @@ library base
+         System.Mem.Weak
+         System.Posix.Types
+         System.Process
++        System.Semaphore
+         System.RTS
+         System.Timeout
+         Text.Printf

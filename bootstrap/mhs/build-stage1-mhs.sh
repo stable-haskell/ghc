@@ -185,11 +185,24 @@ build_toolchain() {
   local mhs_prefix="$TOOLCHAIN_DIR"
   local mhs_bin="$mhs_prefix/bin/mhs"
   local stamp="$mhs_prefix/.mhs-stage1-toolchain-v2.stamp"
-  if [ -x "$mhs_bin" ] && [ -f "$stamp" ] && [ "${MHS_FORCE_REBUILD:-0}" != "1" ]; then
+  local toolchain_key
+  toolchain_key="$(
+    cd "$ROOT/bootstrap/mhs"
+    {
+      printf '%s\n' "$MHS_COMMIT"
+      {
+        find patches/microhs -maxdepth 1 -type f -name '*.patch' -print0
+        find pkg-overlay -type f -print0
+      } | LC_ALL=C sort -z | xargs -0 shasum -a 256
+    } | shasum -a 256
+  )"
+  if [ -x "$mhs_bin" ] && [ -f "$stamp" ] && [ "$(cat "$stamp")" = "$toolchain_key" ] \
+      && [ "${MHS_FORCE_REBUILD:-0}" != "1" ]; then
     echo "=== [toolchain] Reusing MicroHs $MHS_VERSION in $mhs_prefix ==="
     "$mhs_bin" --version
     return 0
   fi
+  rm -f "$stamp"
   local mhs_src="${MHS_SRC:-}"
   local owns_mhs_src=0
   if [ -z "$mhs_src" ]; then
@@ -266,7 +279,7 @@ build_toolchain() {
 
   MHS_BIN="$mhs_bin" MCABAL_BIN="$mcabal" MHS_SRC="$mhs_src" \
     PKG_OUT_DIR="$registry/packages" "$ROOT/bootstrap/mhs/rebuild-mhs-packages.sh"
-  touch "$stamp"
+  printf '%s\n' "$toolchain_key" | write_if_changed "$stamp"
   ls -lh "$mhs_bin"
 }
 
@@ -630,10 +643,14 @@ build_ghc_pkg() {
   fi
   echo "=== [ghc-pkg] (mhs) ==="
   local cabal_mhs_src="${CABAL_MHS_SRC:-$OUT/cabal-mhs-src}"
-  if [ -d "$ROOT/_build/mhs-cabal-src/.git" ]; then
+  if [ -z "${CABAL_MHS_SRC:-}" ] && [ -d "$ROOT/_build/mhs-cabal-src/.git" ]; then
     cabal_mhs_src="$ROOT/_build/mhs-cabal-src"
   fi
   if [ ! -d "$cabal_mhs_src/Cabal" ] || [ ! -d "$cabal_mhs_src/Cabal-syntax" ]; then
+    if [ -n "${CABAL_MHS_SRC:-}" ]; then
+      echo "ERROR: $cabal_mhs_src is missing Cabal or Cabal-syntax" >&2
+      exit 1
+    fi
     CABAL_MHS_REPO="${CABAL_MHS_REPO:-https://github.com/stable-haskell/cabal.git}"
     CABAL_MHS_REF="${CABAL_MHS_REF:-sh/microhs-cabal-install}"
     echo "--- cloning $CABAL_MHS_REPO ($CABAL_MHS_REF) ---"
@@ -645,6 +662,12 @@ build_ghc_pkg() {
     exit 1
   fi
   install_binary_shim_files "$cabal_mhs_src"
+  # Use the installed stage1 APIs when the Cabal checkout also supplies them.
+  local cabal_shims="$WORK_DIR/ghc-pkg-cabal-shims"
+  rm -rf "$cabal_shims"
+  cp -R "$cabal_mhs_src/mhs-compat-shims/src" "$cabal_shims"
+  rm -f "$cabal_shims"/GHC/{Base,Clock,Conc/Sync,Environment,Fingerprint,Fingerprint/Type,Stack,Stack/Types}.hs \
+    "$cabal_shims/System/Semaphore.hs"
   # Paths_Cabal (version only; Distribution.Simple.Utils imports it).
   local ghc_pkg_autogen="$WORK_DIR/ghc-pkg-autogen"
   local cabal_version
@@ -697,7 +720,7 @@ EOF
     -i"$ghc_pkg_autogen" \
     -i"$cabal_mhs_src/Cabal-syntax/src" \
     -i"$cabal_mhs_src/Cabal/src" \
-    -i"$cabal_mhs_src/mhs-compat-shims/src" \
+    -i"$cabal_shims" \
     -I"$cabal_mhs_src/Cabal-syntax/src" \
     -I"$cabal_mhs_src/Cabal/src" \
     -I"$cabal_mhs_src/mhs-compat-shims/cbits" \
@@ -727,7 +750,7 @@ EOF
     -i"$ghc_pkg_autogen" \
     -i"$cabal_mhs_src/Cabal-syntax/src" \
     -i"$cabal_mhs_src/Cabal/src" \
-    -i"$cabal_mhs_src/mhs-compat-shims/src" \
+    -i"$cabal_shims" \
     -I"$AUTOGEN/include" -I"$ROOT/compiler" \
     -I"$ROOT/bootstrap/mhs/include" \
     -I"$cabal_mhs_src/Cabal-syntax/src" \
@@ -1026,15 +1049,17 @@ PY
 
 install_binary_shim_files() {
   local dest="$OUT/binary-shim"
-  if [ ! -f "$dest/Data/Binary.hs" ] \
-      || [ ! -f "$dest/Data/Binary/Get.hs" ] \
-      || [ ! -f "$dest/Data/Binary/Put.hs" ]; then
   local cabal_mhs_src="${1:-${CABAL_MHS_SRC:-$OUT/cabal-mhs-src}}"
-  if [ ! -f "$cabal_mhs_src/mhs-compat-shims/src/Data/Binary.hs" ] \
+  if [ -z "${1:-${CABAL_MHS_SRC:-}}" ] \
+      && [ ! -f "$cabal_mhs_src/mhs-compat-shims/src/Data/Binary.hs" ] \
       && [ -d "$ROOT/_build/mhs-cabal-src/mhs-compat-shims/src" ]; then
     cabal_mhs_src="$ROOT/_build/mhs-cabal-src"
   fi
   if [ ! -f "$cabal_mhs_src/mhs-compat-shims/src/Data/Binary.hs" ]; then
+    if [ -n "${1:-${CABAL_MHS_SRC:-}}" ]; then
+      echo "ERROR: $cabal_mhs_src has no Data/Binary.hs" >&2
+      exit 1
+    fi
     local repo="${CABAL_MHS_REPO:-https://github.com/stable-haskell/cabal.git}"
     local ref="${CABAL_MHS_REF:-sh/microhs-cabal-install}"
     echo "--- cloning $repo ($ref) for the Data.Binary shim ---"
@@ -1050,7 +1075,6 @@ install_binary_shim_files() {
   cp -f "$src/Data/Binary.hs" "$dest/Data/Binary.hs"
   cp -f "$src/Data/Binary/Get.hs" "$dest/Data/Binary/Get.hs"
   cp -f "$src/Data/Binary/Put.hs" "$dest/Data/Binary/Put.hs"
-  fi
   add_binary_shim_prelude \
     "$dest/Data/Binary.hs" \
     "$dest/Data/Binary/Get.hs" \
