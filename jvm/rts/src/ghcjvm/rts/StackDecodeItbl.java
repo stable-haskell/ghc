@@ -49,8 +49,9 @@ import java.util.concurrent.ConcurrentHashMap;
  * RET_FUN is {@code stg_gc_fun} and our apply frames carry no function).
  * MASK maps to info-only RET_SMALL with its one saved-mask word. PROFILE
  * maps to a generic return carrying one reference (never ANN: there is no
- * genuine Haskell annotation to coerce). STM frames map to their native
- * frame types with no fabricated code/result fields. There is no RET_BCO or
+ * genuine Haskell annotation to coerce). STM frames (ATOMICALLY, CATCH_RETRY,
+ * CATCH_STM) map to their native frame types with no fabricated code/result
+ * fields. There is no RET_BCO or
  * RET_FUN arm: the never-emit invariant is tested, and any frame outside the
  * mapped set faults closed.
  *
@@ -95,6 +96,8 @@ public final class StackDecodeItbl {
   public static final int TAG_ATOMICALLY_FRAME = 55;
   /** Native CATCH_RETRY_FRAME tag. */
   public static final int TAG_CATCH_RETRY_FRAME = 56;
+  /** Native CATCH_STM_FRAME tag (follows CATCH_RETRY_FRAME in declaration order). */
+  public static final int TAG_CATCH_STM_FRAME = 57;
 
   /** Largest small-bitmap payload in bits (64-bit profile, 6 size bits). */
   public static final int SMALL_BITMAP_MAX = 58;
@@ -368,6 +371,9 @@ public final class StackDecodeItbl {
     }
     if (info == CatchRetryFrame.frame()) {
       return TAG_CATCH_RETRY_FRAME;
+    }
+    if (info == CatchStmFrame.frame()) {
+      return TAG_CATCH_STM_FRAME;
     }
     if (info == AtomicallyFrame.frame()) {
       return TAG_ATOMICALLY_FRAME;
