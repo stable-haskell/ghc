@@ -48,6 +48,17 @@ emArm = 40
 sttFunc :: Word8
 sttFunc = 2
 
+-- HS-CODEGEN-REMAINING-AUDIT-TOTAL-INDEX: every list index in this
+-- binary reader is total. 'atIndex' fails closed with 'Left' instead of
+-- the partial '(!!)', so no guard can silently drift out of sync with
+-- its indexing site.
+atIndex :: [a] -> Int -> String -> Either String a
+atIndex xs i what
+  | i < 0 = Left ("index out of range (" ++ what ++ ")")
+  | otherwise = case drop i xs of
+      (x : _) -> Right x
+      [] -> Left ("index out of range (" ++ what ++ ")")
+
 -- | One section header plus its raw bytes.
 data ElfSection = ElfSection
   { secIndex :: !Int -- ^ Section index
@@ -126,8 +137,10 @@ parseElf32Object bytes = do
   if magic /= [0x7f, 0x45, 0x4c, 0x46]
     then Left "not an ELF object (bad magic)"
     else Right ()
-  if bytes !! 4 /= 1 then Left "not a 32-bit (ELFCLASS32) object" else Right ()
-  if bytes !! 5 /= 1 then Left "not a little-endian object" else Right ()
+  eclass <- atIndex bytes 4 "ELF header class"
+  if eclass /= 1 then Left "not a 32-bit (ELFCLASS32) object" else Right ()
+  edata <- atIndex bytes 5 "ELF header data encoding"
+  if edata /= 1 then Left "not a little-endian object" else Right ()
   if u16 16 /= 1 then Left ("not relocatable (e_type=" ++ show (u16 16) ++ ")") else Right ()
   if fromIntegral (u16 18) /= emArm then Left ("not EM_ARM (e_machine=" ++ show (u16 18) ++ ")") else Right ()
   let shoff = u32 32
@@ -159,12 +172,8 @@ parseElf32Object bytes = do
           let w o = le32 (drop (off + o) bytes)
           in Right (w 0, w 4, w 8, w 12, w 16, w 20, w 24, w 28, w 32, w 36)
     sectionBytes shdrs idx = do
-      let n = fromIntegral idx
-      if n >= length shdrs
-        then Left "e_shstrndx out of range"
-        else
-          let (_, _, _, _, off, size, _, _, _, _) = shdrs !! n
-          in sliceBytes (fromIntegral off) (fromIntegral size)
+      (_, _, _, _, off, size, _, _, _, _) <- atIndex shdrs (fromIntegral idx) "section header"
+      sliceBytes (fromIntegral off) (fromIntegral size)
     sectionBytesByIndex sections idx =
       case [s | s <- sections, secIndex s == idx] of
         (s : _) -> Right (secBytes s)
@@ -181,13 +190,13 @@ parseElf32Object bytes = do
     mkSymbol strtab ent = do
       if length ent < 16
         then Left "truncated symbol table"
-        else
+        else do
+          info <- atIndex ent 12 "symbol table entry"
           let name = cstr strtab (fromIntegral (le32 ent))
               value = le32 (drop 4 ent)
               size = le32 (drop 8 ent)
-              info = ent !! 12
               shndx = le16 (drop 14 ent)
-          in Right (ElfSymbol name value size (info `shiftR` 4) (info .&. 0xF) shndx)
+          Right (ElfSymbol name value size (info `shiftR` 4) (info .&. 0xF) shndx)
     parseRelSection sections sec = do
       symtabIdx <- case [s | s <- sections, secIndex s == fromIntegral (secLink sec)] of
         (_ : _) -> Right ()
@@ -247,21 +256,21 @@ linkObject obj bases extSym gotEntry = go (poRelocs obj) [] []
     symAddr 0 = Right (0, False)
     symAddr i
       | i >= length (poSymbols obj) = Left ("symbol index out of range: " ++ show i)
-      | otherwise =
-          let s = poSymbols obj !! i
-              isFunc = symType s == sttFunc
+      | otherwise = do
+          s <- atIndex (poSymbols obj) i "symbol table"
+          let isFunc = symType s == sttFunc
               thumb = isFunc && symValue s .&. 1 == 1
               addr = symValue s .&. 0xFFFFFFFE
-          in if symShndx s /= 0
-               then do
-                 b <- sectionBase (fromIntegral (symShndx s))
-                 return (b + addr, thumb)
-               else case extSym (symName s) of
-                 Just a -> Right (a .&. 0xFFFFFFFE, thumb || a .&. 1 == 1)
-                 Nothing -> Left ("unresolved symbol: " ++ symName s)
-    symNameOf i
-      | i < length (poSymbols obj) = symName (poSymbols obj !! i)
-      | otherwise = "<sym" ++ show i ++ ">"
+          if symShndx s /= 0
+            then do
+              b <- sectionBase (fromIntegral (symShndx s))
+              return (b + addr, thumb)
+            else case extSym (symName s) of
+              Just a -> Right (a .&. 0xFFFFFFFE, thumb || a .&. 1 == 1)
+              Nothing -> Left ("unresolved symbol: " ++ symName s)
+    symNameOf i =
+      either (const ("<sym" ++ show i ++ ">")) symName
+        (atIndex (poSymbols obj) i "symbol table")
     symAddrOf sym = symAddrOf' sym
       where
         symAddrOf' (SymInfo a _) = a

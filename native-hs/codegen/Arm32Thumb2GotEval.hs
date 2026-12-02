@@ -136,9 +136,16 @@ gotBranchCost :: Isa -> GotDecoupledEntry -> Int
 gotBranchCost isa _ = procTextBytes isa (Proc "got-branch" 0 1)
 
 -- | Minimal hex renderer for diagnostics (no @Numeric@ dependency).
+-- HS-CODEGEN-REMAINING-AUDIT-TOTAL-INDEX: total nibble rendering;
+-- 'hexNibble' agrees with the old 16-entry table on @0 .. 15@ and maps
+-- anything else to @'?'@ instead of the partial '(!!)'.
 showHexAddr :: Int -> String
 showHexAddr n = go n ""
   where
-    digits = "0123456789abcdef"
     go 0 acc = if null acc then "0" else acc
-    go m acc = go (m `div` 16) (digits !! (m `mod` 16) : acc)
+    go m acc = go (m `div` 16) (hexNibble (m `mod` 16) : acc)
+    hexNibble :: Int -> Char
+    hexNibble r
+      | r >= 0 && r <= 9 = toEnum (fromEnum '0' + r)
+      | r >= 10 && r <= 15 = toEnum (fromEnum 'a' + r - 10)
+      | otherwise = '?'

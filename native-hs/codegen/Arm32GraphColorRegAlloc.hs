@@ -314,17 +314,22 @@ splitBlocks is = map Block (reverse final)
 -- | Successors by block index: conditional branches take the target
 -- plus fall-through, unconditional branches take the target only,
 -- calls fall through, and indirect jumps\/returns are terminal.
+-- HS-CODEGEN-REMAINING-AUDIT-TOTAL-INDEX: block indexing is total.
+-- 'blockSuccs'/'livenessFixpoint' walk @zip [0 ..] blocks@ instead of
+-- @blocks !! b@, and the last-instruction dispatch matches on
+-- @reverse@ instead of the partial 'last', so no guard can drift out
+-- of sync with its indexing site.
 blockSuccs :: [Block] -> Map.Map Int [Int]
-blockSuccs blocks = Map.fromList [(b, succOf b) | b <- [0 .. length blocks - 1]]
+blockSuccs blocks = Map.fromList [(b, succOf b blk) | (b, blk) <- zip [0 ..] blocks]
   where
     labelOf = Map.fromList
       [ (lbl, b)
       | (b, blk) <- zip [0 ..] blocks
       , (_, ILabel lbl) <- take 1 (bInstrs blk)
       ]
-    succOf b = case bInstrs (blocks !! b) of
+    succOf b blk = case reverse (bInstrs blk) of
       [] -> fall b
-      ins -> case snd (last ins) of
+      (_, li) : _rest -> case li of
         IB c lbl
           | c == C_AL -> maybeToList (Map.lookup lbl labelOf)
           | otherwise -> maybeToList (Map.lookup lbl labelOf) ++ fall b
@@ -359,7 +364,7 @@ livenessFixpoint
 livenessFixpoint blocks succs ud cfg = go initIn initOut
   where
     n = length blocks
-    uds = Map.fromList [(b, ud cfg (blocks !! b)) | b <- [0 .. n - 1]]
+    uds = Map.fromList [(b, ud cfg blk) | (b, blk) <- zip [0 ..] blocks]
     initIn = Map.fromList [(b, Set.empty) | b <- [0 .. n - 1]]
     initOut = Map.fromList [(b, Set.empty) | b <- [0 .. n - 1]]
     go liveIn liveOut =

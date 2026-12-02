@@ -693,14 +693,21 @@ stepProg prog addr w cpu
         let (cpu', jumped) = execOp prog addr op cpu
         in if jumped then cpu' else cpu'{cpuPc = addr + 4}
 
+-- HS-CODEGEN-REMAINING-AUDIT-TOTAL-INDEX: total nibble rendering;
+-- 'hexNibble' agrees with the old 16-entry table on @0 .. 15@ and maps
+-- anything else to @'?'@ instead of the partial '(!!)'.
 showHexW :: Word32 -> String
 showHexW v = reverse (take 8 (digits v ++ repeat '0'))
   where
     digits 0 = "0"
     digits x =
       let (q, r) = x `divMod` 16
-      in hexDigit r : if q == 0 then [] else digits q
-    hexDigit r = "0123456789ABCDEF" !! fromIntegral r
+      in hexNibble (fromIntegral r) : if q == 0 then [] else digits q
+    hexNibble :: Int -> Char
+    hexNibble r
+      | r >= 0 && r <= 9 = toEnum (fromEnum '0' + r)
+      | r >= 10 && r <= 15 = toEnum (fromEnum 'A' + r - 10)
+      | otherwise = '?'
 
 -- 32-bit add\/subtract with carry and overflow.
 addCarry :: Word32 -> Word32 -> Bool -> (Word32, Bool, Bool)

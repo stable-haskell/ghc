@@ -114,25 +114,17 @@ LANE_TITLES = (
 
 # Residual partial uses audited as safe-by-construction: every ``!!``
 # index below is either bounds-checked on the preceding lines or masked
-# to a 16-entry literal (``mod 16`` / ``.&. 0xF`` / ``divMod 16``), and
-# both ``init``/``last`` sites operate on provably non-empty lists.
+# to a 16-entry literal (``mod 16`` / ``.&. 0xF`` / ``divMod 16``).
 # Pinned as (file, operator) pairs: a new partial anywhere in the lane
 # scope fails the negative leg until it is audited and pinned here.
+# The 13 ``Arm32*`` entries formerly pinned here (``Arm32ElfRelocLoader``,
+# ``Arm32GraphColorRegAlloc``, ``Arm32NcgCheck``, ``Arm32SimOracle``,
+# ``Arm32Thumb2GotEval``) were eliminated by the hs-codegen-remaining
+# audit, which made every site total (``atIndex`` failing closed with
+# ``Left``, ``zip [0 ..]`` traversal, ``reverse``-based last-element
+# checks, arithmetic nibble rendering); they must NOT be re-added.
 AUDITED_RESIDUAL_PARTIALS = sorted(
     [
-        ("Arm32ElfRelocLoader.hs", "!!"),
-        ("Arm32ElfRelocLoader.hs", "!!"),
-        ("Arm32ElfRelocLoader.hs", "!!"),
-        ("Arm32ElfRelocLoader.hs", "!!"),
-        ("Arm32ElfRelocLoader.hs", "!!"),
-        ("Arm32ElfRelocLoader.hs", "!!"),
-        ("Arm32GraphColorRegAlloc.hs", "!!"),
-        ("Arm32GraphColorRegAlloc.hs", "!!"),
-        ("Arm32GraphColorRegAlloc.hs", "last"),
-        ("Arm32NcgCheck.hs", "init"),
-        ("Arm32NcgCheck.hs", "last"),
-        ("Arm32SimOracle.hs", "!!"),
-        ("Arm32Thumb2GotEval.hs", "!!"),
         ("Armv6ImageWriter.hs", "!!"),
         ("Armv6ImageWriterCheck.hs", "!!"),
     ]

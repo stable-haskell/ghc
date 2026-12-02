@@ -952,7 +952,11 @@ gFloatSoft =
                       (Reg64 (Gpr 4) (Gpr 5))
                       (Reg64 (Gpr 0) (Gpr 1))
                  ++ [IBxReg regLr]
-         in softClean (drop 1 (init seqIns))
+             -- HS-CODEGEN-REMAINING-AUDIT-TOTAL-INDEX: total middle
+             -- slice; 'take (length xs - 2) (drop 1 xs)' agrees with
+             -- 'drop 1 (init xs)' wherever the partial is defined.
+             trimEnds = take (length seqIns - 2) (drop 1 seqIns)
+         in softClean trimEnds
               && case execAt 0x10000 seqIns
                         [("__aeabi_dsub", SymInfo 0x40000 False)]
                         aeabiHooks
@@ -1696,7 +1700,11 @@ gDwarfGot =
   , ("dw-startproc", Dw.pprCfi Dw.CfiStartProc == "\t.cfi_startproc")
   , ("dw-offset", Dw.pprCfi (Dw.CfiOffset 14 (-4)) == "\t.cfi_offset 14, -4")
   , ("dw-prologue-len", length Dw.framePrologue == 5)
-  , ("dw-prologue-lr", last Dw.framePrologue == Dw.CfiOffset 14 (-4))
+  , ("dw-prologue-lr", case reverse Dw.framePrologue of
+      (x : _rest) -> x == Dw.CfiOffset 14 (-4)
+      [] -> False)
+      -- HS-CODEGEN-REMAINING-AUDIT-TOTAL-INDEX: total last-element
+      -- check; agrees with 'last' on the (non-empty) prologue.
   , ( "dw-density"
     , let p = TG.Proc "m" 60 40
       in TG.procTextBytes TG.A32 p == 400 && TG.procTextBytes TG.T32 p == 280)
