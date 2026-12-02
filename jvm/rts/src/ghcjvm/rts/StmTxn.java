@@ -1294,6 +1294,30 @@ public final class StmTxn {
     return !chainReadsValid();
   }
 
+  /*
+   * Note [Single-Level Chain Validation]
+   * ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+   * When this transaction is a root, the validation chain is exactly
+   * [this]: the union set is this transaction's own read set and the
+   * ordered acquisition is this transaction's own {@code lockOrderId}
+   * order. The general path below would build a one-element chain list,
+   * an {@code IdentityHashMap} union, and a sorted order list (plus sort
+   * run arrays) for the identical check {@link #validateReads} already
+   * performs: same ordered commit locks, same authoritative {@link
+   * #readsValidLocked} under the held locks, plus the sound optimistic
+   * pre-lock scan (versions increase monotonically, so a stale plain
+   * observation implies the locked check would fail too). The fast path
+   * therefore validates identically with zero chain/set/order
+   * allocation — the dominant {@code catchSTM#}/{@code orElse} shape
+   * (parent directly under {@code atomically#}) pays no union
+   * construction per nested commit. Generality: the discriminator is
+   * nesting depth only (single-level vs deeper chains on any workload) —
+   * no workload, account, or benchmark identity anywhere on this path
+   * (INV-QUAL-006). Deeper chains keep the exact general path below.
+   * INV-RTS-004: the global {@code lockOrderId} acquisition order and the
+   * acquire-load validation pairing with every release publication are
+   * unchanged on both paths.
+   */
   /**
    * Full-chain read-set validation: every level from this transaction to
    * the root is checked against live TVar versions under ONE union-lock
@@ -1303,6 +1327,12 @@ public final class StmTxn {
    * (INV-STACK-001). Read-only: no merge, no condemnation, no watches.
    */
   private boolean chainReadsValid() {
+    // See Note [Single-Level Chain Validation]: a root's chain is [this],
+    // so its union validation is exactly validateReads (same ordered locks,
+    // same authoritative check) with zero chain/set/order allocation.
+    if (parent == null) {
+      return validateReads();
+    }
     List<StmTxn> chain = new ArrayList<>();
     for (StmTxn txn = this; txn != null; txn = txn.parent) {
       chain.add(txn);
