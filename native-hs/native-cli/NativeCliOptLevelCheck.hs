@@ -71,6 +71,17 @@ pipeline req = pipelineRequest req (installLayout "/owned/install")
 arguments :: JarRequest -> [String]
 arguments = srToolArgs . plFrontend . pipeline
 
+-- | Total last-element equality: the empty list compares False instead
+-- of raising @Prelude.last: empty list@, so a degenerate frontend argv
+-- fails the control instead of crashing the checker (fail closed).
+-- Both call sites below pass non-empty argv by construction (the
+-- builders always append the source target), so this agrees with the
+-- old @last@ comparison on every reachable input.
+endsWith :: [String] -> String -> Bool
+endsWith xs want = case reverse xs of
+  (y : _) -> y == want
+  [] -> False
+
 expectedArgs :: String -> [String] -> [String]
 expectedArgs level flags = ["--jstg-out", "/owned/jstg", level] ++ flags
   ++ ["-no-link", "-no-user-package-db", "-package-env", "-", "-outputdir", "/owned/ghc", "-i/owned/source", source]
@@ -150,8 +161,8 @@ argvControls = do
         source `notElem` arguments bareDisplay
           && source `notElem` arguments subDisplay)
     , ("discovery-target-stays-canonical-absolute",
-        last (frontendBaseArgs bareDisplay "/owned/ghc") == source
-          && last (frontendCompileArgs bareDisplay "/owned/ghc") == "Main.hs")
+        frontendBaseArgs bareDisplay "/owned/ghc" `endsWith` source
+          && frontendCompileArgs bareDisplay "/owned/ghc" `endsWith` "Main.hs")
     , ("O2-before-ordered-repeated-checks", arguments configured == expectedArgs "-O2"
         ["-dstg-lint", "-dcore-lint", "-dstg-lint"])
     , ("auto-prune-share-frontend-argv", arguments configured == arguments (configured {jrPrune = False}))
