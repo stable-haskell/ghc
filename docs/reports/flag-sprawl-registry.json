@@ -21680,8 +21680,8 @@
       "default": "false",
       "production_reads": 27,
       "production_mentions": 1,
-      "test_refs": 491,
-      "override_refs": 385,
+      "test_refs": 492,
+      "override_refs": 386,
       "hot_reads": 28,
       "first_hot_read": "jvm/rts/src/ghcjvm/rts/Apply.java:36",
       "values_seen": [],
@@ -24608,27 +24608,27 @@
       "default": "unset",
       "production_reads": 1,
       "production_mentions": 1,
-      "test_refs": 27,
-      "override_refs": 27,
+      "test_refs": 29,
+      "override_refs": 28,
       "hot_reads": 2,
-      "first_hot_read": "jvm/rts/src/ghcjvm/rts/RtsCounters.java:44",
+      "first_hot_read": "jvm/rts/src/ghcjvm/rts/RtsCounters.java:49",
       "values_seen": [],
       "defining": [
         {
           "file": "jvm/rts/src/ghcjvm/rts/RtsCounters.java",
-          "line": 43,
+          "line": 48,
           "role": "override",
           "detail": "-D=true}."
         },
         {
           "file": "jvm/rts/src/ghcjvm/rts/RtsCounters.java",
-          "line": 44,
+          "line": 49,
           "role": "mention",
           "detail": "literal"
         },
         {
           "file": "jvm/rts/src/ghcjvm/rts/RtsCounters.java",
-          "line": 51,
+          "line": 56,
           "role": "read",
           "detail": "System.getProperty=unset"
         },
@@ -24661,6 +24661,12 @@
           "line": 10,
           "role": "override",
           "detail": "-D=true}"
+        },
+        {
+          "file": "jvm/rts/test/ghcjvm/rts/TVarCountersJmmCheck.java",
+          "line": 299,
+          "role": "read",
+          "detail": "System.getProperty=unset"
         },
         {
           "file": "jvm/rts/test/ghcjvm/rts/ThrowToFairnessCountersCheck.java",
@@ -24811,6 +24817,12 @@
           "line": 519,
           "role": "mention",
           "detail": "literal"
+        },
+        {
+          "file": "tests/foundation/test_rts_tvar_counters_jmm_triad.py",
+          "line": 366,
+          "role": "override",
+          "detail": "-D=true"
         }
       ]
     },
@@ -24964,8 +24976,8 @@
       "default": "false",
       "production_reads": 0,
       "production_mentions": 0,
-      "test_refs": 69,
-      "override_refs": 68,
+      "test_refs": 70,
+      "override_refs": 69,
       "hot_reads": 0,
       "first_hot_read": "",
       "values_seen": [],
