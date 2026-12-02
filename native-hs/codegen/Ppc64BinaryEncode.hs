@@ -93,8 +93,8 @@
 -- @R_PPC64_GOT_PCREL34=133@), the VSX byte permute @PXXPERM@, the
 -- with-update store @PSTDU@ behind the ELFv2 variadic parameter save
 -- area (See Note [PowerPC64 GOT PCREL34 large model],
--- Note [PowerPC64 VSX byte permute] and
--- Note [PowerPC64 ELFv2 variadic save area]). A Slice 9 pair carries a
+-- See Note [PowerPC64 VSX byte permute] and
+-- See Note [PowerPC64 ELFv2 variadic save area]). A Slice 9 pair carries a
 -- 64-byte containment contract enforced without disturbing established
 -- layouts: @RK_GOT_PCREL34@ pairs must not cross a 64-byte boundary at
 -- link time, and @plwa@ (@LWZ@-suffix) pairs must not cross one at
@@ -412,8 +412,8 @@
 -- 'matConst' materialises @16@ into a scratch register with @LI@ whenever
 -- a shift is needed. The scratch is @%r0@ (the ELFv2 volatile scratch
 -- register), or @%r12@ when the destination itself is @%r0@. Kernels must
--- not keep live values in @%r0@\/@%r12@ across 'matConst'. See
--- Note [PowerPC64 LI/ORI/SLD materialisation].
+-- not keep live values in @%r0@\/@%r12@ across 'matConst'.
+-- (See Note [PowerPC64 LI/ORI/SLD materialisation].)
 module Ppc64BinaryEncode
   ( Reg (..)
   , mkReg
@@ -1229,8 +1229,8 @@ collectLabels = go 0
 -- nine instructions. Signed-16 values are a single 'PLI'; values below
 -- @2^32@ use @LI\/ORIS\/ORI@ without shifts; wider values shift each
 -- non-leading chunk into place (see Note [PowerPC64 LI\/ORI\/SLD
--- materialisation]). A shift needs an amount register (see
--- Note [PowerPC64 shift-amount scratch]).
+-- materialisation]). A shift needs an amount register
+-- (See Note [PowerPC64 shift-amount scratch]).
 matConst :: Reg -> Word64 -> [PpcInstr]
 matConst r w
   | sw >= -32768 && sw <= 32767 = [PLI r (fromIntegral sw)]
@@ -1755,7 +1755,7 @@ relocNumber k = case k of
 -- field (or the low 16-bit @D@ field of an @LWZ@ @plwa@ suffix, where it
 -- lands scaled by 4)
 -- (See Note [PowerPC64 PC-relative prefixed loads and stores] and
--- Note [PowerPC64 GOT PCREL34 large model]).
+-- See Note [PowerPC64 GOT PCREL34 large model]).
 -- Fails closed on misaligned or out-of-range targets, on a prefix
 -- without the PC-relative @R@ bit, on a suffix with a nonzero @RA@
 -- field (@R=1@ PC-relative pairs address relative to the prefix

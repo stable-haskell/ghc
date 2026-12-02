@@ -965,7 +965,11 @@ loadProcMulti base objs extras
   | otherwise = do
       laid <- mapM layoutOne objs
       let sizes = [size | (_, _, size) <- laid]
-          starts = init (scanl (+) 0 sizes)
+          -- Total prefix offsets: 'scanl' yields one more element than
+          -- 'sizes', so 'take (length sizes)' drops the total instead of
+          -- the partial 'init' (which is safe here only because 'null objs'
+          -- fails closed above; see INV-QUAL-004).
+          starts = take (length sizes) (scanl (+) 0 sizes)
           shiftLabs (start, (_, labs, _)) =
             [(l, start + off) | (l, off) <- labs]
           labelOffs = concat (zipWith (curry shiftLabs) starts laid)
