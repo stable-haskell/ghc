@@ -422,8 +422,17 @@ public final class Wave29BBRealBootBracketAndSyncUnwindCheck {
     return n;
   }
 
-  private static int countTryEnterDirect(byte[] bytes) throws Exception {
-    return countInvokes(bytes, "ghcjvm/rts/Fiber", "tryEnterDirect");
+  /**
+   * Wave 29H: {@code $direct} workers enter through either identical direct-entry
+   * discipline — {@link ghcjvm.rts.Fiber#tryEnterDirect} (24-deep) or {@link
+   * ghcjvm.rts.Fiber#tryEnterApplyDirect} (256-deep under the fast gates so a
+   * 64-deep {@code bracket_} saturation chain stays inline). Both grant on the
+   * same {@code directDepth} field with the same fuel/inbox terms; the lazy
+   * {@code catch#} cold arms that build the heap {@code Pap} ride either one.
+   */
+  private static int countTryEnterGrants(byte[] bytes) throws Exception {
+    return countInvokes(bytes, "ghcjvm/rts/Fiber", "tryEnterDirect")
+        + countInvokes(bytes, "ghcjvm/rts/Fiber", "tryEnterApplyDirect");
   }
 
   private static void emitRealShape(String tag, String mod, List<Bind> binds, int minLazy,
@@ -449,7 +458,7 @@ public final class Wave29BBRealBootBracketAndSyncUnwindCheck {
         legacy += countInvokes(b, "ghcjvm/rts/CatchFrame", "pushCompiledWithPop");
         papNews += countNewPap(b);
         papOfs += countPapOf(b);
-        tryEnters += countTryEnterDirect(b);
+        tryEnters += countTryEnterGrants(b);
         lazyPop += countInvokes(b, "ghcjvm/rts/CatchFrame", "popCompiledLazy2Inline")
             + countInvokes(b, "ghcjvm/rts/CatchFrame", "popCompiledLazyWideInline");
         lazyUnwind += countInvokes(b, "ghcjvm/rts/CatchFrame", "tryUnwindSyncRaiseLazy2Inline")
@@ -473,7 +482,7 @@ public final class Wave29BBRealBootBracketAndSyncUnwindCheck {
       check("w29bb[" + tag + "]: lazy sync unwind present", lazyUnwind >= 1,
           "no lazy unwind");
       check("w29bb[" + tag + "]: Pap.of* within direct cold arms", papOfs <= tryEnters,
-          "papOfs=" + papOfs + " tryEnters=" + tryEnters);
+          "papOfs=" + papOfs + " tryEnters=" + tryEnters + " (tryEnterDirect+tryEnterApplyDirect)");
       if (expectFold) {
         check("w29bb[" + tag + "]: folded markers present",
             withNested >= 1 && finishNested >= 1,

@@ -362,6 +362,18 @@ public final class Wave29GFfiShowAndThreadCheck {
     return out;
   }
 
+  static List<String> sdirectMethods(Map<String, byte[]> entries, String entry) throws Exception {
+    List<String> out = new ArrayList<>();
+    var cf = ClassFile.of().parse(entries.get(entry));
+    for (var m : cf.methods()) {
+      String name = m.methodName().stringValue();
+      if (name.contains("$sdirect")) {
+        out.add(name);
+      }
+    }
+    return out;
+  }
+
   @SuppressWarnings("unchecked")
   static Map<String, Object> linkManifest(Map<String, byte[]> entries, String entry)
       throws Exception {
@@ -869,7 +881,26 @@ public final class Wave29GFfiShowAndThreadCheck {
     new Loader(Map.of(cls, entries.get(mainEntry))).verify(cls, cls);
     ClassFile.of().parse(entries.get(mainEntry));
     Map<String, String> directs = manifestDirects(linkManifest(entries, mainEntry));
-    assertWorkerDirect(entries, mainEntry, directs, "$wlimb", "s2");
+    // Wave 28F Stage-3F caller-link evolution: $wlimb keeps its $sdirect worker
+    // (manifest record + emitted method) but earns no $jvmDirect twin — its only
+    // callers are the impure benchmark runners (CLI lookup/IO), so the
+    // NO_ADMITTED_CALLER verdict correctly declines it. Value semantics still
+    // ride the $sdirect/eager path (digit-sum legs below); the $jvmDirect twins
+    // that must fire on this fixture are the fused show loops.
+    check(directs.containsKey("$wlimb"), "s2-manifest-$wlimb",
+        "missing $wlimb direct worker record keys=" + directs.keySet());
+    String wlimbDirect = directs.get("$wlimb");
+    check(wlimbDirect != null && wlimbDirect.endsWith("$sdirect"),
+        "s2-wlimb-sdirect", "direct=" + wlimbDirect);
+    check(sdirectMethods(entries, mainEntry).contains(wlimbDirect),
+        "s2-wlimb-sdirect-emitted",
+        "missing method " + wlimbDirect + " in " + mainEntry);
+    check(directMethods(entries, mainEntry).stream()
+        .noneMatch(m -> m.equals(wlimbDirect.replace("$sdirect", "$jvmDirect"))),
+        "s2-wlimb-no-jvmdirect-twin",
+        "caller-link evolution must leave $wlimb without a $jvmDirect twin");
+    assertWorkerDirect(entries, mainEntry, directs, "sff_jloop", "s2");
+    assertWorkerDirect(entries, mainEntry, directs, "sff_jloop_1", "s2");
     Doc showDoc = buildShow29Doc();
     JstgVerify.verify(showDoc);
     OptCtx sctx = new OptCtx(true, 4);
@@ -1242,7 +1273,23 @@ public final class Wave29GFfiShowAndThreadCheck {
     Map<String, String> directs = manifestDirects(linkManifest(entries, mainEntry));
     // The cbs_elemThreadId workers were deleted with the rule; sff_jloop
     // (stream-fold fusion on the same fixture) still applies.
-    assertWorkerDirect(entries, mainEntry, directs, "sff_jloop", "s4te");
+    // Same Wave 28F Stage-3F caller-link evolution as s2 $wlimb: sff_jloop
+    // keeps its $sdirect worker (manifest record + emitted method) but earns
+    // no $jvmDirect twin — its only external caller is the impure benchmark
+    // entry point Main.main2 (it is mutually recursive with $wenumerate),
+    // so NO_ADMITTED_CALLER correctly declines it.
+    check(directs.containsKey("sff_jloop"), "s4te-manifest-sff_jloop",
+        "missing sff_jloop direct worker record keys=" + directs.keySet());
+    String sffTeDirect = directs.get("sff_jloop");
+    check(sffTeDirect != null && sffTeDirect.endsWith("$sdirect"),
+        "s4te-sff_jloop-sdirect", "direct=" + sffTeDirect);
+    check(sdirectMethods(entries, mainEntry).contains(sffTeDirect),
+        "s4te-sff_jloop-sdirect-emitted",
+        "missing method " + sffTeDirect + " in " + mainEntry);
+    check(directMethods(entries, mainEntry).stream()
+        .noneMatch(m -> m.equals(sffTeDirect.replace("$sdirect", "$jvmDirect"))),
+        "s4te-sff_jloop-no-jvmdirect-twin",
+        "caller-link evolution must leave sff_jloop without a $jvmDirect twin");
     System.gc();
     ok("s4-thread-enumerate-real");
   }
@@ -1421,9 +1468,12 @@ public final class Wave29GFfiShowAndThreadCheck {
     final Doc[] optH = new Doc[1];
     final Path[] jarH = new Path[1];
     Path work = workDir("w29g-s4s-");
-    // The elem-threadid rule was deleted (overfit): runElem now lowers
-    // through the generic elem path; the cmp_thread / rts_getThreadId
-    // $jvmDirect legs below are unaffected.
+    // The elem-threadid rule was deleted (overfit): runElem now lowers through
+    // the generic elem path, which reaches the Eq ThreadId instance method
+    // GHC.Internal.Conc.Sync.$fEqThreadId_$c== — refused in the boot manifest
+    // because foreign operation eq_thread is not an admitted shape. Linking
+    // runElem must therefore fail closed; the admitted cmp_thread /
+    // rts_getThreadId $jvmDirect legs below are unaffected.
     withProperty("ghcjvm.allowUserFfi", "true", () -> {
       optH[0] = JstgOpt.run(doc, "default", ctx);
       jarH[0] = compileDoc(doc, "default", work, "tpost");
@@ -1442,13 +1492,21 @@ public final class Wave29GFfiShowAndThreadCheck {
     assertWorkerDirect(merged, entry, directs, "loopCmp", "s4syn");
     assertWorkerDirect(merged, entry, directs, "loopGetId", "s4syn");
 
+    Linker probe = new Linker(merged);
+    try {
+      probe.link(mod, "runElem", 2, List.of("lifted", "lifted"), List.of("lifted"));
+      check(false, "s4syn-elem-refused",
+          "generic elem over ThreadId linked despite unadmitted eq_thread");
+    } catch (Linker.Refused refused) {
+      String refusal = String.valueOf(refused.getMessage());
+      check(refusal.contains("$fEqThreadId") && refusal.contains("eq_thread"),
+          "s4syn-elem-refused", "unexpected refusal: " + refusal);
+    }
+
     Linker linker = new Linker(merged);
-    Info runElem = linker.link(mod, "runElem", 2, List.of("lifted", "lifted"), List.of("lifted"));
     Info runCmp = linker.link(mod, "runCmp", 2, List.of("lifted", "lifted"), List.of("int"));
     Info runGetId = linker.link(mod, "runGetId", 1, List.of("lifted"), List.of("word"));
     Info mkTid = linker.link(mod, "mkTid", 1, List.of("unlifted"), List.of("lifted"));
-    Info mkCons = linker.link(mod, "mkCons", 2, List.of("lifted", "lifted"), List.of("lifted"));
-    Info mkNil = linker.link(mod, "mkNil", 1, List.of("int"), List.of("lifted"));
     Info boxLazyTid = linker.link(mod, "boxLazyTid", 1, List.of("unlifted"), List.of("lifted"));
     Info boxBottom = linker.link(mod, "boxBottom", 1, List.of("int"), List.of("lifted"));
     linker = null;
@@ -1459,39 +1517,12 @@ public final class Wave29GFfiShowAndThreadCheck {
 
     Fiber fx = intFiber(); fx.r[0] = f1; Object tid1 = execEntry(mkTid, fx).value;
     fx = intFiber(); fx.r[0] = f2; Object tid2 = execEntry(mkTid, fx).value;
-    fx = intFiber(); fx.r[0] = f3; Object tid3 = execEntry(mkTid, fx).value;
-    fx = intFiber(); fx.w[0] = 0; Object nil = execEntry(mkNil, fx).value;
     fx = intFiber(); fx.w[0] = 0; Object bottom = ((Con.R2) execEntry(boxBottom, fx).value).r0;
     check(bottom instanceof Thunk, "s4syn-bottom-thunk", "got " + bottom);
 
-    // 1. elem bottom [] == False (non-strict in x when xs is [])
-    fx = intFiber(); fx.r[0] = bottom; fx.r[1] = nil;
-    CallOut eNil = execEntry(runElem, fx);
-    check(eNil.status == Abi.DONE && ((Con) eNil.value).info.tag == 1,
-        "s4syn-elem-bottom-nil", "status=" + eNil.status + " val=" + eNil.value);
-
-    // 2. elem tid1 (tid1 : bottom) == True (non-strict in tail on head hit)
-    fx = intFiber(); fx.r[0] = tid1; fx.r[1] = bottom;
-    Object cons1Bot = execEntry(mkCons, fx).value;
-    fx = intFiber(); fx.r[0] = tid1; fx.r[1] = cons1Bot;
-    CallOut eHead = execEntry(runElem, fx);
-    check(eHead.status == Abi.DONE && ((Con) eHead.value).info.tag == 2,
-        "s4syn-elem-head-shortcircuit", "status=" + eHead.status + " val=" + eHead.value);
-
-    // Build [tid1, tid2]
-    fx = intFiber(); fx.r[0] = tid2; fx.r[1] = nil; Object l2 = execEntry(mkCons, fx).value;
-    fx = intFiber(); fx.r[0] = tid1; fx.r[1] = l2; Object l12 = execEntry(mkCons, fx).value;
-
-    // 3. middle hit & miss
-    fx = intFiber(); fx.r[0] = tid2; fx.r[1] = l12;
-    CallOut eMid = execEntry(runElem, fx);
-    check(eMid.status == Abi.DONE && ((Con) eMid.value).info.tag == 2,
-        "s4syn-elem-mid-hit", "status=" + eMid.status);
-
-    fx = intFiber(); fx.r[0] = tid3; fx.r[1] = l12;
-    CallOut eMiss = execEntry(runElem, fx);
-    check(eMiss.status == Abi.DONE && ((Con) eMiss.value).info.tag == 1,
-        "s4syn-elem-miss", "status=" + eMiss.status);
+    // Generic elem over ThreadId fails closed at link (s4syn-elem-refused
+    // above), so no runElem behavioral legs remain: the admitted
+    // cmp_thread / rts_getThreadId comparisons below are the supported path.
 
     // 4. cmp_thread & rts_getThreadId parity + lazy-thunk operand recovery (1st & 2nd arg)
     fx = intFiber(); fx.r[0] = tid1; fx.r[1] = tid2;

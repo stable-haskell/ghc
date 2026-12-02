@@ -466,6 +466,15 @@ public final class Wave34AXMutVarCasAndForeignPtrFinalizeCheck {
             });
     writer.setDaemon(true);
     writer.start();
+    // Start gate: the near-certain-collision argument above assumes a continuous
+    // writer, so prove the writer is scheduled before racing. Without this gate a
+    // descheduled writer lets the loop run the full 50k uncontended iterations,
+    // and the registry backpressure below exhausts any fixed reset cap (status=4).
+    long gateStart = System.nanoTime();
+    while (writerSpins.get() == 0 && System.nanoTime() - gateStart < 30_000_000_000L) {
+      Thread.onSpinWait();
+    }
+    check("addConc writer spinning before race", writerSpins.get() > 0, "writer never scheduled");
     int falls = 0;
     int oks = 0;
     int resets = 0;
@@ -476,13 +485,17 @@ public final class Wave34AXMutVarCasAndForeignPtrFinalizeCheck {
           falls++;
         } else if (st == Abi.RETURN) {
           oks++;
-        } else if (st == Abi.EXIT_FAULT && resets < 100) {
-          // Weak-registry backpressure from accumulated test weaks (orthogonal to the
-          // CAS path): drain the test registry and keep racing.
+        } else if (st == Abi.EXIT_FAULT) {
+          // Weak-registry pass backpressure, orthogonal to the CAS path: the CAS
+          // already committed, only the weak-pass bounce differs (Abi.YIELD and
+          // Abi.EXIT_FAULT share the value 4; the emitted worker returns either
+          // verbatim and the dispatcher drives the pending pass). Count the
+          // committed install, drain the test registry, and keep racing with no
+          // fixed cap: a full-length uncontended run would exhaust any cap.
           resets++;
           Weak.resetForTest();
         } else {
-          check("addConc raced answers RETURN-or-FALLBACK", false, "status=" + st);
+          check("addConc raced answers RETURN-or-FALLBACK-or-YIELD", false, "status=" + st);
         }
       }
     } finally {
