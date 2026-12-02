@@ -514,9 +514,10 @@
 @@ -28,7 +28,7 @@
      minimumBy,
      ) where
- import Data.Foldable      (Foldable, foldlM, foldr)
+-import Data.Foldable      (Foldable, foldlM, foldr)
 -import Data.List          ([](..), foldl, foldl')
-+import Data.List.Internal          ([](..), foldl, foldl')
++import Data.Foldable      (Foldable, foldl, foldlM, foldr)
++import Data.List.Internal ([](..), foldl')
  import Data.List.NonEmpty (NonEmpty (..))
  import Data.Maybe
  import Data.Semigroup
@@ -1109,7 +1110,7 @@
  --  , findExecutables
  --  , findExecutablesInDirectories
  --  , findFile
-@@ -73,15 +73,17 @@
+@@ -73,15 +73,18 @@
  import qualified Prelude(); import MiniPrelude
  import Data.Int.Int64
  import Control.Exception(bracket)
@@ -1123,13 +1124,14 @@
 +import Data.List.Internal (intercalate, stripPrefix)
  import Foreign.Marshal.Alloc
  import Foreign.Ptr
++import Mhs.Builtin
  import System.IO
 -import System.IO.Error(catchIOError, ioError)
 +import System.IO.Error (catchIOError, ioError, mkIOError, isDoesNotExistError, IOErrorType(InappropriateType))
  import System.Environment
  
  data DIR
-@@ -301,3 +303,125 @@
+@@ -301,3 +304,125 @@
  
  getFileSize :: FilePath -> IO Integer
  getFileSize fp = toInteger <$> withCAString fp (throwErrnoIfMinus1 "getFileSize" . c_getFileSize)
