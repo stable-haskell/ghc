@@ -1,20 +1,20 @@
 # GHC-JVM Project Dashboard
 
-HEAD `702ccd113` - master - Generated 2026-12-02 12:10 UTC.
+HEAD `10b1fd4c8` - master - Generated 2026-12-02 20:49 UTC.
 
 Sibling views: `perf-dashboard.html`, `estimation-dashboard.html`, `testsuite-pixel-normal.html`, `PERF-DASHBOARD.md`, `FLAG-SPRAWL-AUDIT.md`.
 
 ## Executive KPIs
 
-- JVM warm geomean (Temurin 25): 1.48x vs ghc -O2 (13/37 < 1.0x, 24/37 < 2.0x)
+- JVM warm geomean (Temurin 25): 1.58x vs ghc -O2 (13/39 < 1.0x, 23/39 < 2.0x)
 - Upstream testsuite: 5,729/7,776 stock-passing (73.7%) on normal (-O0)
 - Ecosystem readiness: 0/71 pkgs PASS, 0/9 apps PASS (flagship 10/10 probes pass; stackage 568 cells PENDING)
-- TODO: 147 / 190 (77.4% [x]); flags: 122 permanent, 264 slated for retirement
-- Fleet: 109 commits / 24h; 35 worktrees tracked
+- TODO: 147 / 190 (77.4% [x]); flags: 124 permanent, 264 slated for retirement
+- Fleet: 178 commits / 24h; 36 worktrees tracked
 
 ## Commit Velocity (Hourly)
 
-Last 24h: 109 commits; 7d: 1222; 14d: 1672; 28d: 2290; 56d: 5824; Since 2026-08-20: 8,366 commits; peak 203/hr at 2026-09-21T20.
+Last 24h: 178 commits; 7d: 1203; 14d: 1724; 28d: 2356; 56d: 5910; Since 2026-08-20: 8,457 commits; peak 203/hr at 2026-09-21T20.
 
 
 ## Tracks (Engine % | Prod ghc and Corpus %)
@@ -37,7 +37,7 @@ Last 24h: 109 commits; 7d: 1222; 14d: 1672; 28d: 2290; 56d: 5824; Since 2026-08-
 | Zero-Temp-File Pipeline, -dynamic-too Abolition, and Zero-Copy mmap .pkg-cas | DONE | 100% | 100% | 128B-stride .pkg-cas v1 + NativeHsCpp/NativeUnlit + legacy .hi projector + P1 S6 (ed890ea26) + cpp oracle (c3c94d951) + pkgcas-dynamic-too | Complete: WO-P1 zero-/tmp default-on cutover landed (16f0697ee). |
 | Resident Single-Engine Daemon (ghcd --lsp / --dap / --mcp) | DONE | 100% | 100% | GreenCst + SidecarShard + zero-deopt DapRuntimeGate/stepBack + single binary (0be295bd9) + jcstress (c73ae13) + hls wrapper (b4395f1f4) + fuzz207 + install cutover | Complete: GreenCst commutation proven over 207 boot modules; single ghcd binary is the default install. |
 | INV-QUAL-001..007 native-hs/* Island Consolidation and Flag-Sprawl Retirement | DONE | 100% | 100% | 228 -> 12 dirs (100.0% retired toward GHC.* hierarchy) | None -- qual-consolidation closed: 12 unified homes restored (d13b6a56c) + 384 flag-sprawl registry verified via audit --check. |
-| JVM Runtime and JstgOpt Performance (Waves 1-41 to <2.0x / <1.0x Native) | DONE | 100% | 100% | 1.48x warm 37/37 Temurin (13/37 <1.0x, 24/37 <2.0x) - NoFib 24.04x | Complete: perf-tier5 and perf-w41-promo landed and verified (18300eef6, 3c62da1cf). |
+| JVM Runtime and JstgOpt Performance (Waves 1-41 to <2.0x / <1.0x Native) | DONE | 100% | 100% | 1.58x warm 39/39 Temurin (13/39 <1.0x, 23/39 <2.0x) - NoFib 21.13x | Complete: perf-tier5 and perf-w41-promo landed and verified (18300eef6, 3c62da1cf). |
 | Flagship Kernel Probes & FFM Boundary Admission Harness (10/10 Probes) | DONE | 100% | 100% | 10/10 kernel probes byte-identical + FFM boundary contract pins + flagship-dashboard telemetry matrix (54/72 probed, 18/18 triad green). | Complete (kernel probes & harness done; full upstream app builds tracked individually under flagship-apps). |
 | Core JVM Compiler, RTS, Explicit Stack, STM/Async, Weak/Ephemerons, and FFM (Goals 0000-0035) | DONE | 100% | 100% | Zero-Python jvm-unknown-java25-ghc + 207/207 boot-archive + full RTS/FFM stack | Complete. |
 | Resumable, Losslessly Round-Trippable Compiler IRs (Core | STG | USTG | MSTG | Cmm | Bitcode) | DONE | 100% | 100% | 362/362 checks green (5089a57de), dual binary/S-expr codecs, <2ms pass bisector | Complete. |
@@ -52,10 +52,10 @@ Last 24h: 109 commits; 7d: 1222; 14d: 1672; 28d: 2290; 56d: 5824; Since 2026-08-
 
 Work-breakdown audit: 15 IN_FLIGHT, 12 READY_PARALLEL, 12 DEP_GATED across 8 incomplete tracks.
 
-Capacity and priority: P0 unblockers: 9 slices (7 IN_FLIGHT, 2 READY_PARALLEL); class L 0, M 15, H 0, X 24; ~6825 min total (H/X serialized on build lock).
+Capacity and priority: P0 unblockers: 15 slices (12 IN_FLIGHT, 3 READY_PARALLEL); class L 0, M 15, H 0, X 24; ~6825 min total (H/X serialized on build lock).
 
 - perf-parity-100pct: P0 - 7 slices [M 240m, X 120m, X 120m, M 150m, M 300m, X 240m, M 90m]
-- testsuite-pixel: P1 - 10 slices [X 60m, X 60m, X 120m, X 150m, M 240m, X 180m, X 180m, X 180m, X 240m, X 240m]
+- testsuite-pixel: P0 - 10 slices [X 60m, X 60m, X 120m, X 150m, M 240m, X 180m, X 180m, X 180m, X 240m, X 240m]
 - mstg-multibackend: P0 - 3 slices [M 120m, M 120m, M 120m]
 - stackage-conformance: P2 - 4 slices [X 90m, X 180m, X 240m, X 360m]
 - flagship-apps: P1 - 9 slices [M 90m, M 90m, M 90m, X 120m, X 240m, X 240m, X 180m, X 300m, X 480m]
@@ -122,42 +122,42 @@ Capacity and priority: P0 unblockers: 9 slices (7 IN_FLIGHT, 2 READY_PARALLEL); 
 
 ## Recent master Landings
 
-- `702ccd113` 2026-12-02 20:12 [GEN] pure-compiler-driver audit: total partial-Prelude uses, canonical note refs
-- `e86739400` 2026-12-02 20:12 [GEN] bcov2-codegen-audit: total checkSectionExtents + INV-QUAL-007 triad
-- `9befedffb` 2026-12-02 20:22 [GEN] wasm-gc(core-audit): fail-closed splice, canonical Note xrefs, Phase2Check wmMems arity
-- `c5b5cec16` 2026-12-02 20:24 [GEN] driver-audit: fail-closed snapshot size parse + Note xref normalization
-- `e2b024e84` 2026-12-02 20:28 [PIXEL] feat(matrix): record compiler provenance on executed cells
-- `c4afdb2e9` 2026-12-02 20:27 [STACKAGE] ops(grooming): 5-layer Pass #7 — recurring gates verified, Slices G/H + Stackage 109 landed, Astra >5x RCA launched
-- `ccd39e79e` 2026-12-02 19:57 [PERF] bench(suite): use qualified Data.List.foldl' for GHC 9.8 + 9.14 -Wall -Werror cleanly
-- `0f45bee89` 2026-12-02 19:46 [PERF] stackage-wave13: admit ghc-paths, th-lift, th-quasiquoter, test-framework{,-hunit,-quickcheck2} (103 -> 109) + triad
-- `332b6fdb6` 2026-12-02 19:37 [PERF] bench(suite): warning-clean -Wall -Werror sweep, parseParam migration, thread-ring guard
-- `0ad5c2df8` 2026-12-02 17:20 [GEN] ghcd slices 3-6: totality repairs (init/!!) + INV-QUAL-007 depth-overflow pins
-- `4d517252b` 2026-12-02 19:27 [MULTIBACKEND] test(llvm-phaseb): add INV-QUAL-007 audit triad for LlvmPhaseB* suite
-- `217d20e99` 2026-12-02 19:28 [GEN] test(sentinel-t22671): uncap Python int_max_str_digits around 315k-digit assertions
-- `a8505a300` 2026-12-02 19:25 [PERF] cockpit: tag recurring standing gates (pixel/perf/remediation) & surface Stackage compiler provenance
-- `9b9f54029` 2026-12-02 19:08 [PERF] wave29v: pair raised with deliveringAsync in committed-async leg + triad
-- `76aa41fc1` 2026-12-02 19:05 [CAS/IR] native-cli-plan-audit: total badSha, See Note casing, audit triad
-- `068d93527` 2026-12-02 19:08 [PERF] bench(sentinel-t22671): guard prepare 2^2^20 rendering to sentinel subvariant only
-- `a826617ee` 2026-12-02 19:03 [RTS] rts(slice-h): generalize BigNat serial show scratch, DC zero-copy & IntegerFastOps single-decode
-- `a39aa2269` 2026-12-02 18:54 [PERF] fix(bench): hoist sentinel-t22671 rendering into prepare for warm-jit
-- `b38611aab` 2026-12-02 18:51 [GEN] fix(jstg): canonicalize version-gate See Note xref in AstCheck
-- `a1121af32` 2026-12-02 18:50 [MULTIBACKEND] llvm-codegen-audit: lower-bound index guards + audit triad
-- `624a0f0d4` 2026-12-02 18:51 [STACKAGE] cockpit(stackage): fix cell-to-dossier click navigation and add explicit wall/RSS/suite labels + Cell Key legend
-- `60917c447` 2026-12-02 18:41 [PERF] driver-audit: fail-closed --reps parsing in NofibScalingRunner
-- `2d50446bb` 2026-12-02 18:31 [CAS/IR] declscc: fix Note cross-reference casing to satisfy quality audit
-- `3bf42cfc4` 2026-12-02 18:28 [PERF] fix(bench): scan comment-stripped Slice G sources instead of uncommitted git diff
-- `0425e1c83` 2026-12-02 18:16 [RTS] RTS Slice G: masked throwTo fast slot + fiber carrier recycling
-- `279e775b6` 2026-12-02 18:04 [PERF] Wave29 triage: reconcile BB/G/AX check pins with evolved semantics
-- `b4938159e` 2026-12-02 17:50 [CAS/IR] arm32-ncg: canonicalize Note xref case + xref triad
-- `569cf3d6c` 2026-12-02 17:52 [PERF] Stackage Wave 12: admit file-embed/optparse/regex-tdfa/tasty trio (97 -> 103)
-- `a908ef1c3` 2026-12-02 17:56 [GEN] Lane ppc64-ncg: normalize Note [Title] cross-references to See Note form
-- `efd2cff92` 2026-12-02 18:02 [GEN] test(got): add GOT split info-table + / - / regression triad
-- `7e8dab0ad` 2026-12-02 18:05 [PERF] docs(tracks): add perf-parity-100pct track with 7 per-section perf:* sub-cards (INV-TEST-005)
-- `89c8cc90d` 2026-12-02 17:48 [PIXEL] docs(tracks): decompose testsuite-pixel into per-variant 100% all-ways sub-cards (INV-TEST-005)
-- `51aa535b6` 2026-12-02 17:32 [GEN] mstg-core audit: repair dangling Note xref, duplicate refs, total --limit parse
-- `8d28138d7` 2026-12-02 16:09 [GEN] test(multiarch-direct): add INV-QUAL-007 triad for multiarch/direct NCG lane
-- `a41045a17` 2026-12-02 16:08 [PERF] packages: Stackage Wave 11 overlay qualification (92 -> 97)
-- `89b41459e` 2026-12-02 16:28 [MULTIBACKEND] wasmgc audit: fix fail-open placeholder index bounds in JSFFI parsers + triad
+- `10b1fd4c8` 2026-12-03 05:34 [GEN] chore(flag-audit): sync registry after Batch 39 harvest
+- `0a5c25dcb` 2026-12-03 05:33 [RTS] rts: map CatchStmFrame to native CATCH_STM_FRAME tag in StackDecodeItbl
+- `80a475e83` 2026-12-03 05:33 [RTS] rts(concurrency-ops): fail-closed Timeout deadline saturation + audit triad
+- `fd470777d` 2026-12-03 05:33 [RTS] rts-misc-frames-audit: fail-closed use-after-close refusals + Note anchors + triad
+- `a48202df3` 2026-12-03 05:33 [STACKAGE] fix(compiler-codegen-emit): fail-closed width/divisor preconditions in shared emitters + triad
+- `52abdf56d` 2026-12-03 05:27 [GEN] tests(pap-apply): inspect committed fix diff before dirty tree in AuditScope
+- `5fd75a9f3` 2026-12-03 05:10 [CAS/IR] compiler-opt: JstgVerify rule-5 case-shape/OpE soundness + triad
+- `73c36c09f` 2026-12-03 05:01 [GEN] chore(flag-audit): sync registry after fiber-sched harvest
+- `0b92857b2` 2026-12-03 04:59 [RTS] rts: UnderflowFrame.unwind fail-closed on corrupt SavedSegment link
+- `f875bee7e` 2026-12-03 04:48 [GEN] chore(flag-audit): sync registry after TVar JMM harvest
+- `5980931c8` 2026-12-03 04:46 [RTS] rts: canonical TVar commit-to-wake Note plus JMM/retry-group/counters triad
+- `ac1bb28bb` 2026-12-03 04:33 [GEN] chore(flag-audit): sync registry after Batch 38 harvest
+- `946957035` 2026-12-03 04:32 [RTS] audit(hs-plan): totalize lastMaybe, close tree-check assert paren + triad
+- `66bc1f265` 2026-12-03 04:32 [GEN] fix(compiler-jstg-audit): fail-closed Reader for unknown alt tags and corrupt literal shapes + triad
+- `e3e524c56` 2026-12-03 04:32 [RTS] rts-dispatcher-linker-audit: fail-closed unplanned-import refusals + triad
+- `69a950164` 2026-12-03 04:32 [RTS] rts-pap-apply-audit: fail-closed negative tags + Note anchor + triad
+- `657ef7812` 2026-12-03 04:32 [PERF] stackage-wave21: admit assoc/bifunctors/profunctors/semigroupoids/either/these (150 packages)
+- `e6710fada` 2026-12-03 04:32 [CAS/IR] hs-declscc-pkgcas-audit: total lowerClauses, fail-closed empty bindings
+- `9c2a1595a` 2026-12-03 04:27 [STACKAGE] ops(grooming): 5-layer Pass #9 — Tier-1 0.740x, Stackage 144, pre-ingest regressions gated
+- `1a619aa98` 2026-12-03 03:58 [GEN] chore(flag-audit): sync registry after Batch 35 harvest
+- `24d07d0a4` 2026-12-03 03:41 [RTS] rts: throwTo blocker fail-closed audit + triad
+- `71abe985a` 2026-12-03 03:49 [GEN] hs-native-cli-other: fix latent partial last in opt-level checker + triad
+- `1f7567213` 2026-12-03 03:57 [RTS] fix(test): avoid -n 1 --reverse truncation in test_stm_flat_txn_triad
+- `2227aa3dd` 2026-12-03 03:40 [GEN] chore(flag-audit): sync registry after Batch 33-34 harvest
+- `d2bee6cd4` 2026-12-03 03:23 [RTS] rts-stm-deep: single-level chain-validation fast path + triad
+- `91d12b73a` 2026-12-03 03:18 [GEN] fix(validator): order non-numeric rules after numbered sections
+- `6323d12f4` 2026-12-03 03:11 [GEN] fix(hs-codegen-elf-macho-audit): fail-closed ELF ident bounds in ElfVerifier
+- `1eed6cf81` 2026-12-03 02:51 [RTS] rts-blackhole-caf-jmm-audit: wake/cancel/CAF-seal JMM audit + triad
+- `a6c5d4e79` 2026-12-03 03:12 [GEN] hs-ghcd-audit: fail-closed standalone ghcd-mcp entry + audit triad
+- `3e4904935` 2026-12-03 02:48 [PERF] Stackage Wave 20: admit void/primitive/MonadRandom/tf-random/cereal (139 -> 144) + triad
+- `17c2a1f00` 2026-12-03 03:03 [CONSOLIDATION] wasmgc(native-audit): total decimal folds replacing partial read + INV-QUAL-007 triad
+- `3d9842957` 2026-12-03 03:07 [RTS] rts-cold-link-deep: memoize repeated descriptor validation per Loader.check
+- `edfc62e14` 2026-12-03 02:56 [RTS] chore(flag-audit): sync registry after Batch 31-32 RTS+JSTG harvest
+- `9aa7e756c` 2026-12-03 02:44 [RTS] rts: MVar backoff-counters probe + triad
+- `379adb5f0` 2026-12-03 02:50 [GEN] hs-jstg-audit: JSTG source audit triad (GHC gate + subtree pins + regression)
+- `0b6616ee2` 2026-12-03 02:42 [RTS] rts-stable-ffi-audit: fail-closed raw-word StablePtr store + triad
 
 ## Dependency Graph
 
@@ -173,7 +173,7 @@ flowchart LR
     qual-consolidation["Island + Flag Consolidation (100/100)"]
     jvm-performance["JVM Perf (Waves <2x/<1x) (100/100)"]
     perf-parity-100pct["Perf Parity (Suite/NoFib) (80/52 · P0)"]
-    testsuite-pixel["Pixel Matrix (10,796) (99/60 · P1)"]
+    testsuite-pixel["Pixel Matrix (10,796) (99/60 · P0)"]
     mstg-multibackend["Multibackend (CLR/Wasm/LLVM) (99/82 · P0)"]
     stackage-conformance["Stackage 9.14 Campaign (99/25 · P2)"]
     flagship-probes["Flagship Probes (10/10) (100/100)"]
@@ -234,109 +234,105 @@ flowchart LR
     classDef doneC fill:#dcfce7,stroke:#16a34a,color:#166534
     classDef workC fill:#fef3c7,stroke:#d97706,color:#92400e
     class cas-declscc ccs-profiling pure-th zero-io-pkg-cas ghcd-daemon qual-consolidation jvm-performance flagship-probes done-core-jvm-rts done-resumable-irs done-llvm-bitcode-got done-direct-native-images done-artifact-abi done-host-vm-ffi done-perf-provenance-auditor done-transcript-archiver ncg-image-writer-depth pkgcas-v2-distributed toolchain-liblink-alpha1 doneC
-    class closed-loop-remediation jvm-performance mstg-multibackend perf-parity-100pct stackage-conformance testsuite-pixel zero-io-pkg-cas workC
+    class closed-loop-remediation jvm-performance mstg-multibackend perf-parity-100pct stackage-conformance testsuite-pixel workC
 ```
 
 
 ## Estimated Timeline (Gantt)
 
-Est. makespan: 42.6h (done ~2026-12-04 06:46 UTC); total work: 98.9h; effective parallelism: 2.3x; model: 12 Local L/M, 1 Build Lock, 3 Remote -j8.
+Est. makespan: 43.6h (done ~2026-12-04 16:23 UTC); total work: 98.6h; effective parallelism: 2.3x; model: 12 Local L/M, 1 Build Lock, 3 Remote -j8.
 
-Estimate calibration: 0.56x median actual/est over 354 samples (MAE 25.0m); calibrated ETA ~23.7h; P50 (nominal) ETA ~42.6h / P80 (conservative) ETA ~80.7h (80th-pct ratio 1.05x).
+Estimate calibration: 0.53x median actual/est over 390 samples (MAE 25.3m); calibrated ETA ~23.2h; P50 (nominal) ETA ~43.6h / P80 (conservative) ETA ~85.2h (80th-pct ratio 1.04x).
 
-- perf-parity-100pct/perf:nofib-118-coverage: -4h40m -> +0h05m on Local-1 [P0 M 80m (raw 150m · M 0.53x)]
-- mstg-multibackend/mb-dotnet: -14h40m -> +0h05m on Local-10 [P0 M 64m (raw 120m · M 0.53x)]
-- mstg-multibackend/mb-llvm: -14h40m -> +0h05m on Local-11 [P0 M 64m (raw 120m · M 0.53x)]
-- mstg-multibackend/mb-wasmgc: -14h40m -> +0h05m on Local-12 [P0 M 64m (raw 120m · M 0.53x)]
-- perf-parity-100pct/perf:suite37-warm-temurin: -5h10m -> +0h05m on Local-2 [P0 M 128m (raw 240m · M 0.53x)]
-- testsuite-pixel/pixel:temurin-jar: -15h10m -> +0h05m on Local-3 [P1 M 128m (raw 240m · M 0.53x)]
-- closed-loop-remediation/rem-p2-perf-sub2x: -14h40m -> +0h05m on Local-4 [P2 M 21m (raw 40m · M 0.53x)]
-- closed-loop-remediation/rem-p3-pixel-clusters: -14h40m -> +0h05m on Local-5 [P2 M 19m (raw 35m · M 0.53x)]
-- perf-parity-100pct/perf:compiler-self-perf: +0h00m -> +0h48m on Local-6 [P0 M 48m (raw 90m · M 0.53x)]
-- flagship-apps/flagship:alex: +0h00m -> +0h48m on Local-7 [P1 M 48m (raw 90m · M 0.53x)]
-- flagship-apps/flagship:happy: +0h00m -> +0h48m on Local-8 [P1 M 48m (raw 90m · M 0.53x)]
-- flagship-apps/flagship:hscolour: +0h00m -> +0h48m on Local-9 [P1 M 48m (raw 90m · M 0.53x)]
-- perf-parity-100pct/perf:cold-startup-aot: -4h40m -> +0h05m on Remote-1 [P0 X 120m]
-- perf-parity-100pct/perf:suite37-warm-graal: -4h40m -> +0h05m on Remote-2 [P0 X 120m]
-- testsuite-pixel/pixel:ghc-ng-llvm: -9h10m -> +0h05m on Remote-3 [P1 X 150m]
-- perf-parity-100pct/perf:nofib-118-sub2x: +1h20m -> +4h00m on Local-1 [P0 M 160m (raw 300m · M 0.53x)]
-- testsuite-pixel/pixel:ghc-ng-ncg: -9h10m -> +0h05m on Remote-1 [P1 X 120m]
-- testsuite-pixel/pixel:stock: -22h10m -> +0h05m on Remote-2 [P1 X 60m]
-- testsuite-pixel/pixel:stock-stable-ghc: -22h10m -> +0h05m on Remote-3 [P1 X 60m]
-- stackage-conformance/stackage-l0-core-71: -14h40m -> +0h05m on Remote-2 [P2 X 90m] [critical]
-- perf-parity-100pct/perf:multibackend-radar: +3h30m -> +7h30m on Remote-3 [P0 X 240m]
-- flagship-apps/flagship:cardano-node: +4h00m -> +12h00m on Remote-1 [P1 X 480m]
-- flagship-apps/flagship:simplex-chat: +4h30m -> +9h30m on Remote-2 [P1 X 300m]
-- flagship-apps/flagship:cabal-install: +7h30m -> +11h30m on Remote-3 [P1 X 240m]
-- flagship-apps/flagship:pandoc: +9h30m -> +13h30m on Remote-2 [P1 X 240m]
-- flagship-apps/flagship:ghcup: +11h30m -> +14h30m on Remote-3 [P1 X 180m]
-- flagship-apps/flagship:ShellCheck: +12h00m -> +14h00m on Remote-1 [P1 X 120m]
-- testsuite-pixel/pixel:clr: +13h30m -> +17h30m on Remote-2 [P1 X 240m]
-- testsuite-pixel/pixel:wasmgc: +14h00m -> +18h00m on Remote-1 [P1 X 240m]
-- testsuite-pixel/pixel:graal-jar: +14h30m -> +17h30m on Remote-3 [P1 X 180m]
-- testsuite-pixel/pixel:temurin-llvm: +17h30m -> +20h30m on Remote-2 [P1 X 180m]
-- testsuite-pixel/pixel:temurin-ncg: +17h30m -> +20h30m on Remote-3 [P1 X 180m]
-- stackage-conformance/stackage-l1-app-closure-300: +18h00m -> +21h00m on Remote-1 [P2 X 180m] [critical]
-- stackage-conformance/stackage-l2-midtier-1000: +21h00m -> +25h00m on Remote-1 [P2 X 240m] [critical]
-- stackage-conformance/stackage-l3-full-3500: +25h00m -> +31h00m on Remote-1 [P2 X 360m] [critical]
-- release-distribution/dist-live-signed-release-cut: +31h00m -> +31h32m on Local-1 [P2 M 32m (raw 60m · M 0.53x)] [critical]
-- unified-ghc-single-binary/unified:fold-ghcd-into-ghc: +31h32m -> +32h36m on Local-1 [P1 M 64m (raw 120m · M 0.53x)] [critical]
-- unified-ghc-single-binary/unified:haskell-jvm-backend: +32h36m -> +38h36m on Remote-1 [P1 X 360m] [critical]
-- unified-ghc-single-binary/unified:hadrian-upstream-build: +38h36m -> +42h36m on Remote-1 [P1 X 240m] [critical]
+- testsuite-pixel/pixel:temurin-jar: -23h49m -> +0h05m on Local-1 [P0 M 126m (raw 240m · M 0.52x)]
+- perf-parity-100pct/perf:nofib-118-coverage: -13h19m -> +0h05m on Local-10 [P0 M 79m (raw 150m · M 0.52x)]
+- mstg-multibackend/mb-dotnet: -23h19m -> +0h05m on Local-11 [P0 M 63m (raw 120m · M 0.52x)]
+- mstg-multibackend/mb-llvm: -23h19m -> +0h05m on Local-12 [P0 M 63m (raw 120m · M 0.52x)]
+- mstg-multibackend/mb-wasmgc: -23h19m -> +0h05m on Local-2 [P0 M 63m (raw 120m · M 0.52x)]
+- perf-parity-100pct/perf:suite37-warm-temurin: -13h49m -> +0h05m on Local-3 [P0 M 126m (raw 240m · M 0.52x)]
+- closed-loop-remediation/rem-p2-perf-sub2x: -23h19m -> +0h05m on Local-4 [P2 M 21m (raw 40m · M 0.52x)]
+- closed-loop-remediation/rem-p3-pixel-clusters: -23h19m -> +0h05m on Local-5 [P2 M 18m (raw 35m · M 0.52x)]
+- perf-parity-100pct/perf:compiler-self-perf: +0h00m -> +0h47m on Local-6 [P0 M 47m (raw 90m · M 0.52x)]
+- flagship-apps/flagship:alex: +0h00m -> +0h47m on Local-7 [P1 M 47m (raw 90m · M 0.52x)]
+- flagship-apps/flagship:happy: +0h00m -> +0h47m on Local-8 [P1 M 47m (raw 90m · M 0.52x)]
+- flagship-apps/flagship:hscolour: +0h00m -> +0h47m on Local-9 [P1 M 47m (raw 90m · M 0.52x)]
+- testsuite-pixel/pixel:ghc-ng-llvm: -17h49m -> +0h05m on Remote-1 [P0 X 150m]
+- perf-parity-100pct/perf:cold-startup-aot: -13h19m -> +0h05m on Remote-2 [P0 X 120m]
+- perf-parity-100pct/perf:suite37-warm-graal: -13h19m -> +0h05m on Remote-3 [P0 X 120m]
+- perf-parity-100pct/perf:nofib-118-sub2x: +1h19m -> +3h56m on Local-10 [P0 M 157m (raw 300m · M 0.52x)]
+- testsuite-pixel/pixel:ghc-ng-ncg: -17h49m -> +0h05m on Remote-2 [P0 X 120m]
+- testsuite-pixel/pixel:stock: -30h49m -> +0h05m on Remote-3 [P0 X 60m]
+- testsuite-pixel/pixel:stock-stable-ghc: -30h49m -> +0h05m on Remote-1 [P0 X 60m]
+- stackage-conformance/stackage-l0-core-71: -23h19m -> +0h05m on Remote-3 [P2 X 90m] [critical]
+- perf-parity-100pct/perf:multibackend-radar: +3h30m -> +7h30m on Remote-1 [P0 X 240m]
+- testsuite-pixel/pixel:clr: +4h00m -> +8h00m on Remote-2 [P0 X 240m]
+- testsuite-pixel/pixel:wasmgc: +4h30m -> +8h30m on Remote-3 [P0 X 240m]
+- testsuite-pixel/pixel:graal-jar: +7h30m -> +10h30m on Remote-1 [P0 X 180m]
+- testsuite-pixel/pixel:temurin-llvm: +8h00m -> +11h00m on Remote-2 [P0 X 180m]
+- testsuite-pixel/pixel:temurin-ncg: +8h30m -> +11h30m on Remote-3 [P0 X 180m]
+- flagship-apps/flagship:cardano-node: +10h30m -> +18h30m on Remote-1 [P1 X 480m]
+- flagship-apps/flagship:simplex-chat: +11h00m -> +16h00m on Remote-2 [P1 X 300m]
+- flagship-apps/flagship:cabal-install: +11h30m -> +15h30m on Remote-3 [P1 X 240m]
+- flagship-apps/flagship:pandoc: +15h30m -> +19h30m on Remote-3 [P1 X 240m]
+- flagship-apps/flagship:ghcup: +16h00m -> +19h00m on Remote-2 [P1 X 180m]
+- flagship-apps/flagship:ShellCheck: +18h30m -> +20h30m on Remote-1 [P1 X 120m]
+- stackage-conformance/stackage-l1-app-closure-300: +19h00m -> +22h00m on Remote-2 [P2 X 180m] [critical]
+- stackage-conformance/stackage-l2-midtier-1000: +22h00m -> +26h00m on Remote-1 [P2 X 240m] [critical]
+- stackage-conformance/stackage-l3-full-3500: +26h00m -> +32h00m on Remote-1 [P2 X 360m] [critical]
+- release-distribution/dist-live-signed-release-cut: +32h00m -> +32h31m on Local-1 [P2 M 31m (raw 60m · M 0.52x)] [critical]
+- unified-ghc-single-binary/unified:fold-ghcd-into-ghc: +32h31m -> +33h34m on Local-1 [P1 M 63m (raw 120m · M 0.52x)] [critical]
+- unified-ghc-single-binary/unified:haskell-jvm-backend: +33h34m -> +39h34m on Remote-1 [P1 X 360m] [critical]
+- unified-ghc-single-binary/unified:hadrian-upstream-build: +39h34m -> +43h34m on Remote-1 [P1 X 240m] [critical]
 
 ## Recent master Landings
 
-- `702ccd113` 2026-12-02 20:12 [GEN] pure-compiler-driver audit: total partial-Prelude uses, canonical note refs
-- `e86739400` 2026-12-02 20:12 [GEN] bcov2-codegen-audit: total checkSectionExtents + INV-QUAL-007 triad
-- `9befedffb` 2026-12-02 20:22 [GEN] wasm-gc(core-audit): fail-closed splice, canonical Note xrefs, Phase2Check wmMems arity
-- `c5b5cec16` 2026-12-02 20:24 [GEN] driver-audit: fail-closed snapshot size parse + Note xref normalization
-- `e2b024e84` 2026-12-02 20:28 [PIXEL] feat(matrix): record compiler provenance on executed cells
-- `c4afdb2e9` 2026-12-02 20:27 [STACKAGE] ops(grooming): 5-layer Pass #7 — recurring gates verified, Slices G/H + Stackage 109 landed, Astra >5x RCA launched
-- `ccd39e79e` 2026-12-02 19:57 [PERF] bench(suite): use qualified Data.List.foldl' for GHC 9.8 + 9.14 -Wall -Werror cleanly
-- `0f45bee89` 2026-12-02 19:46 [PERF] stackage-wave13: admit ghc-paths, th-lift, th-quasiquoter, test-framework{,-hunit,-quickcheck2} (103 -> 109) + triad
-- `332b6fdb6` 2026-12-02 19:37 [PERF] bench(suite): warning-clean -Wall -Werror sweep, parseParam migration, thread-ring guard
-- `0ad5c2df8` 2026-12-02 17:20 [GEN] ghcd slices 3-6: totality repairs (init/!!) + INV-QUAL-007 depth-overflow pins
-- `4d517252b` 2026-12-02 19:27 [MULTIBACKEND] test(llvm-phaseb): add INV-QUAL-007 audit triad for LlvmPhaseB* suite
-- `217d20e99` 2026-12-02 19:28 [GEN] test(sentinel-t22671): uncap Python int_max_str_digits around 315k-digit assertions
-- `a8505a300` 2026-12-02 19:25 [PERF] cockpit: tag recurring standing gates (pixel/perf/remediation) & surface Stackage compiler provenance
-- `9b9f54029` 2026-12-02 19:08 [PERF] wave29v: pair raised with deliveringAsync in committed-async leg + triad
-- `76aa41fc1` 2026-12-02 19:05 [CAS/IR] native-cli-plan-audit: total badSha, See Note casing, audit triad
-- `068d93527` 2026-12-02 19:08 [PERF] bench(sentinel-t22671): guard prepare 2^2^20 rendering to sentinel subvariant only
-- `a826617ee` 2026-12-02 19:03 [RTS] rts(slice-h): generalize BigNat serial show scratch, DC zero-copy & IntegerFastOps single-decode
-- `a39aa2269` 2026-12-02 18:54 [PERF] fix(bench): hoist sentinel-t22671 rendering into prepare for warm-jit
-- `b38611aab` 2026-12-02 18:51 [GEN] fix(jstg): canonicalize version-gate See Note xref in AstCheck
-- `a1121af32` 2026-12-02 18:50 [MULTIBACKEND] llvm-codegen-audit: lower-bound index guards + audit triad
-- `624a0f0d4` 2026-12-02 18:51 [STACKAGE] cockpit(stackage): fix cell-to-dossier click navigation and add explicit wall/RSS/suite labels + Cell Key legend
-- `60917c447` 2026-12-02 18:41 [PERF] driver-audit: fail-closed --reps parsing in NofibScalingRunner
-- `2d50446bb` 2026-12-02 18:31 [CAS/IR] declscc: fix Note cross-reference casing to satisfy quality audit
-- `3bf42cfc4` 2026-12-02 18:28 [PERF] fix(bench): scan comment-stripped Slice G sources instead of uncommitted git diff
-- `0425e1c83` 2026-12-02 18:16 [RTS] RTS Slice G: masked throwTo fast slot + fiber carrier recycling
-- `279e775b6` 2026-12-02 18:04 [PERF] Wave29 triage: reconcile BB/G/AX check pins with evolved semantics
-- `b4938159e` 2026-12-02 17:50 [CAS/IR] arm32-ncg: canonicalize Note xref case + xref triad
-- `569cf3d6c` 2026-12-02 17:52 [PERF] Stackage Wave 12: admit file-embed/optparse/regex-tdfa/tasty trio (97 -> 103)
-- `a908ef1c3` 2026-12-02 17:56 [GEN] Lane ppc64-ncg: normalize Note [Title] cross-references to See Note form
-- `efd2cff92` 2026-12-02 18:02 [GEN] test(got): add GOT split info-table + / - / regression triad
-- `7e8dab0ad` 2026-12-02 18:05 [PERF] docs(tracks): add perf-parity-100pct track with 7 per-section perf:* sub-cards (INV-TEST-005)
-- `89c8cc90d` 2026-12-02 17:48 [PIXEL] docs(tracks): decompose testsuite-pixel into per-variant 100% all-ways sub-cards (INV-TEST-005)
-- `51aa535b6` 2026-12-02 17:32 [GEN] mstg-core audit: repair dangling Note xref, duplicate refs, total --limit parse
-- `8d28138d7` 2026-12-02 16:09 [GEN] test(multiarch-direct): add INV-QUAL-007 triad for multiarch/direct NCG lane
-- `a41045a17` 2026-12-02 16:08 [PERF] packages: Stackage Wave 11 overlay qualification (92 -> 97)
-- `89b41459e` 2026-12-02 16:28 [MULTIBACKEND] wasmgc audit: fix fail-open placeholder index bounds in JSFFI parsers + triad
+- `10b1fd4c8` 2026-12-03 05:34 [GEN] chore(flag-audit): sync registry after Batch 39 harvest
+- `0a5c25dcb` 2026-12-03 05:33 [RTS] rts: map CatchStmFrame to native CATCH_STM_FRAME tag in StackDecodeItbl
+- `80a475e83` 2026-12-03 05:33 [RTS] rts(concurrency-ops): fail-closed Timeout deadline saturation + audit triad
+- `fd470777d` 2026-12-03 05:33 [RTS] rts-misc-frames-audit: fail-closed use-after-close refusals + Note anchors + triad
+- `a48202df3` 2026-12-03 05:33 [STACKAGE] fix(compiler-codegen-emit): fail-closed width/divisor preconditions in shared emitters + triad
+- `52abdf56d` 2026-12-03 05:27 [GEN] tests(pap-apply): inspect committed fix diff before dirty tree in AuditScope
+- `5fd75a9f3` 2026-12-03 05:10 [CAS/IR] compiler-opt: JstgVerify rule-5 case-shape/OpE soundness + triad
+- `73c36c09f` 2026-12-03 05:01 [GEN] chore(flag-audit): sync registry after fiber-sched harvest
+- `0b92857b2` 2026-12-03 04:59 [RTS] rts: UnderflowFrame.unwind fail-closed on corrupt SavedSegment link
+- `f875bee7e` 2026-12-03 04:48 [GEN] chore(flag-audit): sync registry after TVar JMM harvest
+- `5980931c8` 2026-12-03 04:46 [RTS] rts: canonical TVar commit-to-wake Note plus JMM/retry-group/counters triad
+- `ac1bb28bb` 2026-12-03 04:33 [GEN] chore(flag-audit): sync registry after Batch 38 harvest
+- `946957035` 2026-12-03 04:32 [RTS] audit(hs-plan): totalize lastMaybe, close tree-check assert paren + triad
+- `66bc1f265` 2026-12-03 04:32 [GEN] fix(compiler-jstg-audit): fail-closed Reader for unknown alt tags and corrupt literal shapes + triad
+- `e3e524c56` 2026-12-03 04:32 [RTS] rts-dispatcher-linker-audit: fail-closed unplanned-import refusals + triad
+- `69a950164` 2026-12-03 04:32 [RTS] rts-pap-apply-audit: fail-closed negative tags + Note anchor + triad
+- `657ef7812` 2026-12-03 04:32 [PERF] stackage-wave21: admit assoc/bifunctors/profunctors/semigroupoids/either/these (150 packages)
+- `e6710fada` 2026-12-03 04:32 [CAS/IR] hs-declscc-pkgcas-audit: total lowerClauses, fail-closed empty bindings
+- `9c2a1595a` 2026-12-03 04:27 [STACKAGE] ops(grooming): 5-layer Pass #9 — Tier-1 0.740x, Stackage 144, pre-ingest regressions gated
+- `1a619aa98` 2026-12-03 03:58 [GEN] chore(flag-audit): sync registry after Batch 35 harvest
+- `24d07d0a4` 2026-12-03 03:41 [RTS] rts: throwTo blocker fail-closed audit + triad
+- `71abe985a` 2026-12-03 03:49 [GEN] hs-native-cli-other: fix latent partial last in opt-level checker + triad
+- `1f7567213` 2026-12-03 03:57 [RTS] fix(test): avoid -n 1 --reverse truncation in test_stm_flat_txn_triad
+- `2227aa3dd` 2026-12-03 03:40 [GEN] chore(flag-audit): sync registry after Batch 33-34 harvest
+- `d2bee6cd4` 2026-12-03 03:23 [RTS] rts-stm-deep: single-level chain-validation fast path + triad
+- `91d12b73a` 2026-12-03 03:18 [GEN] fix(validator): order non-numeric rules after numbered sections
+- `6323d12f4` 2026-12-03 03:11 [GEN] fix(hs-codegen-elf-macho-audit): fail-closed ELF ident bounds in ElfVerifier
+- `1eed6cf81` 2026-12-03 02:51 [RTS] rts-blackhole-caf-jmm-audit: wake/cancel/CAF-seal JMM audit + triad
+- `a6c5d4e79` 2026-12-03 03:12 [GEN] hs-ghcd-audit: fail-closed standalone ghcd-mcp entry + audit triad
+- `3e4904935` 2026-12-03 02:48 [PERF] Stackage Wave 20: admit void/primitive/MonadRandom/tf-random/cereal (139 -> 144) + triad
+- `17c2a1f00` 2026-12-03 03:03 [CONSOLIDATION] wasmgc(native-audit): total decimal folds replacing partial read + INV-QUAL-007 triad
+- `3d9842957` 2026-12-03 03:07 [RTS] rts-cold-link-deep: memoize repeated descriptor validation per Loader.check
+- `edfc62e14` 2026-12-03 02:56 [RTS] chore(flag-audit): sync registry after Batch 31-32 RTS+JSTG harvest
+- `9aa7e756c` 2026-12-03 02:44 [RTS] rts: MVar backoff-counters probe + triad
+- `379adb5f0` 2026-12-03 02:50 [GEN] hs-jstg-audit: JSTG source audit triad (GHC gate + subtree pins + regression)
+- `0b6616ee2` 2026-12-03 02:42 [RTS] rts-stable-ffi-audit: fail-closed raw-word StablePtr store + triad
 
 ## Remote Hosts
 
 - aarch64-darwin-1.lan: idle - reachable, queue idle
-- aarch64-darwin-3.lan: active - scripts/run_native_vs_jvm_bench.py --tier 1,2,3 --mode warm --opt O1 --jvm temurin --budget-seconds 2400 --out /tmp/bq-p
-- aarch64-darwin-4.lan: active - scripts/run_nofib.py --jvm temurin --speed fast --forks 4 --out /tmp/d4-w94z-post-af-nofib-fast-temurin.json --report /t
-- aarch64-darwin-5.lan: active - -m unittest tests.bench.test_slot2_mvar_dispatch_trim_triad tests.bench.test_slice_a_exc_unwind_triad tests.bench.test_s
+- aarch64-darwin-3.lan: active - scripts/run_native_vs_jvm_bench.py --tier 2 --only bernoulli,carry-overflow,integer-divmod,primes,rfib,wheel-sieve1,addr
+- aarch64-darwin-4.lan: idle - reachable, queue idle
+- aarch64-darwin-5.lan: idle - reachable, queue idle
 
 ## Remote Build Queue
 
-Running 3, queued 3, done 9, failed 7, cancelled 4.
-- job-0663: [P0] d4-w94z-nofib-fast on aarch64-darwin-4.lan: running
-- job-0673: [P0] d5-w94z125e-clean-head-packages-rts-250x-soak on aarch64-darwin-5.lan: running
-- job-0675: [P2] standing perf-freshness snapshot (auto) [latest snapshot 23.8h old] on aarch64-darwin-3.lan: running
-- job-0664: [P0] d4-w94z29b-nofib-norm-graal-only on aarch64-darwin-4.lan: queued
-- job-0666: [P0] d4-w94z-temurin-t3-t4-warm-cold on aarch64-darwin-4.lan: queued
-- job-0676: [P0] d3-w94z-stackage-l0-stock-stable-ghc on aarch64-darwin-3.lan: queued
+Running 2, queued 0, done 14, failed 6, cancelled 0.
+- job-0834: [P0] d3-w94z134d-t2-graal-and-t1-cold-jfr on aarch64-darwin-3.lan: running
+- job-0840: [P0] d4-w94z134e-t4-ffi-jfr on aarch64-darwin-4.lan: running
 

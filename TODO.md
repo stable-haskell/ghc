@@ -9,7 +9,7 @@ Active Tracks: 9/28 open (19/28 DONE) · Open Slices: 39 (canonical source: docs
 | Track | Priority | Status | Eng% | Prod% | Open slices |
 | --- | --- | --- | --- | --- | --- |
 | `perf-parity-100pct` | P0 | ACTIVE | 80 | 52 | 7 |
-| `testsuite-pixel` | P1 | QUALIFYING | 99 | 60 | 10 |
+| `testsuite-pixel` | P0 | QUALIFYING | 99 | 60 | 10 |
 | `mstg-multibackend` | P0 | PROD CUTOVER | 99 | 82 | 3 |
 | `stackage-conformance` | P2 | ACTIVE | 99 | 25 | 4 |
 | `flagship-apps` | P1 | ACTIVE | 85 | 10 | 9 |
