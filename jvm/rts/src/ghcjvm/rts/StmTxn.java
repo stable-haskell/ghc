@@ -1462,10 +1462,33 @@ public final class StmTxn {
     // (versions increase monotonically, so staleness implies the locked
     // check would fail too), never commit a stale transaction (the
     // authoritative check re-reads under the commit locks).
-    for (int i = 0; i < inlineSize; i++) {
-      if (keyAt(i).versionPlain() != snapVerAt(i)) {
-        return true;
-      }
+    // Flat-txn lane (Astra 5b, see Note [Flat-Txn Direct-Slot Commit]): the
+    // inline scan below names the slots directly — same plain loads, same
+    // slot order and short-circuit, zero keyAt/snapVerAt dispatch.
+    int sz = inlineSize;
+    if (sz > 0 && t0.versionPlain() != sv0) {
+      return true;
+    }
+    if (sz > 1 && t1.versionPlain() != sv1) {
+      return true;
+    }
+    if (sz > 2 && t2.versionPlain() != sv2) {
+      return true;
+    }
+    if (sz > 3 && t3.versionPlain() != sv3) {
+      return true;
+    }
+    if (sz > 4 && t4.versionPlain() != sv4) {
+      return true;
+    }
+    if (sz > 5 && t5.versionPlain() != sv5) {
+      return true;
+    }
+    if (sz > 6 && t6.versionPlain() != sv6) {
+      return true;
+    }
+    if (sz > 7 && t7.versionPlain() != sv7) {
+      return true;
     }
     if (overflowReads != null) {
       // Indexed walk over the insertion-ordered overflow keys: zero
@@ -1484,10 +1507,34 @@ public final class StmTxn {
   /** Caller holds the ordered commit locks. True when every read snapshot still matches. */
   private boolean readsValidLocked() {
     // W29F: primitive version compare — no Snapshot materialization.
-    for (int i = 0; i < inlineSize; i++) {
-      if (keyAt(i).version() != snapVerAt(i)) {
-        return false;
-      }
+    // Flat-txn lane (Astra 5b, see Note [Flat-Txn Direct-Slot Commit]): the
+    // inline scan below names the slots directly — same acquire loads, same
+    // slot order and short-circuit, zero keyAt/snapVerAt dispatch. The
+    // overflow tail is unchanged.
+    int sz = inlineSize;
+    if (sz > 0 && t0.version() != sv0) {
+      return false;
+    }
+    if (sz > 1 && t1.version() != sv1) {
+      return false;
+    }
+    if (sz > 2 && t2.version() != sv2) {
+      return false;
+    }
+    if (sz > 3 && t3.version() != sv3) {
+      return false;
+    }
+    if (sz > 4 && t4.version() != sv4) {
+      return false;
+    }
+    if (sz > 5 && t5.version() != sv5) {
+      return false;
+    }
+    if (sz > 6 && t6.version() != sv6) {
+      return false;
+    }
+    if (sz > 7 && t7.version() != sv7) {
+      return false;
     }
     if (overflowReads != null) {
       // Wave 40 (WO-P9): indexed walk over the insertion-ordered overflow
@@ -1504,6 +1551,29 @@ public final class StmTxn {
     return true;
   }
 
+  /*
+   * Note [Flat-Txn Direct-Slot Commit]
+   * ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+   * The multi-carrier flat commit (validate + ordered lock + publish +
+   * unlock over the inline log) is the measured dominant share of a
+   * parentless multi-TVar transaction (Astra item 5b profiling over
+   * 4-8 TVar read-all/write-all commit shapes with
+   * ``ghcjvm.rts.counters=true``: commit ~50-65% of the cycle,
+   * log-build ~35-50%, ``AtomicallyFrame`` push/finish ~0%).
+   * The old loops re-dispatched the ``keyAt``/``snapVerAt``/``writeAt``
+   * slot switches on every access — the ordered selection in {@link
+   * #lockInlineN} alone paid ~n^2/2 dispatches per commit — so the inline
+   * scans below name the slots (``t0..t7``, ``sv0..sv7``, ``w0..w7``)
+   * directly: same loads (acquire stays acquire, plain stays plain), same
+   * slot order and short-circuit, same ``lockOrderId`` order (ids are
+   * unique, so selection over the cached locals matches the old order
+   * exactly), same partial-acquire unwind, same validate-all-before-
+   * publish-any atomicity (validation and publication stay two separate
+   * passes under the held locks). Generality: the shape is slot-count
+   * only (1-8 distinct TVars on any workload) — no workload, account, or
+   * benchmark identity anywhere on this path (INV-QUAL-006).
+   */
+
   /**
    * Wave 40 (WO-P9): acquire the commit locks of inline slots {@code
    * [0, n)} in {@code lockOrderId} order with zero allocation. The minimum
@@ -1512,41 +1582,152 @@ public final class StmTxn {
    * unlocking needs no order record — any release order is sound for
    * reentrant {@link TVar#commitLock}s, so {@link #unlockInlineN} releases
    * by reverse slot order. Partial acquisition is unwound on {@link
-   * Throwable} so a failed acquire never leaks a held lock.
+   * Throwable} so a failed acquire never leaks a held lock. Flat-txn lane
+   * (see Note [Flat-Txn Direct-Slot Commit]): slots and ids are cached in
+   * locals once, so selection runs with zero further slot dispatch.
    */
   private void lockInlineN(int n) {
+    TVar a0 = n > 0 ? t0 : null;
+    TVar a1 = n > 1 ? t1 : null;
+    TVar a2 = n > 2 ? t2 : null;
+    TVar a3 = n > 3 ? t3 : null;
+    TVar a4 = n > 4 ? t4 : null;
+    TVar a5 = n > 5 ? t5 : null;
+    TVar a6 = n > 6 ? t6 : null;
+    TVar a7 = n > 7 ? t7 : null;
+    long k0 = n > 0 ? a0.lockOrderId : Long.MAX_VALUE;
+    long k1 = n > 1 ? a1.lockOrderId : Long.MAX_VALUE;
+    long k2 = n > 2 ? a2.lockOrderId : Long.MAX_VALUE;
+    long k3 = n > 3 ? a3.lockOrderId : Long.MAX_VALUE;
+    long k4 = n > 4 ? a4.lockOrderId : Long.MAX_VALUE;
+    long k5 = n > 5 ? a5.lockOrderId : Long.MAX_VALUE;
+    long k6 = n > 6 ? a6.lockOrderId : Long.MAX_VALUE;
+    long k7 = n > 7 ? a7.lockOrderId : Long.MAX_VALUE;
     int picked = 0;
     try {
-      for (int k = 0; k < n; k++) {
+      for (int round = 0; round < n; round++) {
         long best = Long.MAX_VALUE;
         int bi = -1;
-        for (int i = 0; i < n; i++) {
-          if ((picked & (1 << i)) != 0) {
-            continue;
-          }
-          long id = keyAt(i).lockOrderId;
-          if (id < best) {
-            best = id;
-            bi = i;
-          }
+        if ((picked & 1) == 0 && k0 < best) {
+          best = k0;
+          bi = 0;
         }
-        keyAt(bi).commitLock.lock();
+        if ((picked & 2) == 0 && k1 < best) {
+          best = k1;
+          bi = 1;
+        }
+        if ((picked & 4) == 0 && k2 < best) {
+          best = k2;
+          bi = 2;
+        }
+        if ((picked & 8) == 0 && k3 < best) {
+          best = k3;
+          bi = 3;
+        }
+        if ((picked & 16) == 0 && k4 < best) {
+          best = k4;
+          bi = 4;
+        }
+        if ((picked & 32) == 0 && k5 < best) {
+          best = k5;
+          bi = 5;
+        }
+        if ((picked & 64) == 0 && k6 < best) {
+          best = k6;
+          bi = 6;
+        }
+        if ((picked & 128) == 0 && k7 < best) {
+          best = k7;
+          bi = 7;
+        }
+        switch (bi) {
+          case 0:
+            a0.commitLock.lock();
+            break;
+          case 1:
+            a1.commitLock.lock();
+            break;
+          case 2:
+            a2.commitLock.lock();
+            break;
+          case 3:
+            a3.commitLock.lock();
+            break;
+          case 4:
+            a4.commitLock.lock();
+            break;
+          case 5:
+            a5.commitLock.lock();
+            break;
+          case 6:
+            a6.commitLock.lock();
+            break;
+          case 7:
+            a7.commitLock.lock();
+            break;
+          default:
+            throw new AssertionError("lockInlineN: no unpicked slot");
+        }
         picked |= (1 << bi);
       }
     } catch (Throwable t) {
-      for (int i = 0; i < n; i++) {
-        if ((picked & (1 << i)) != 0) {
-          keyAt(i).commitLock.unlock();
-        }
+      if ((picked & 1) != 0) {
+        a0.commitLock.unlock();
+      }
+      if ((picked & 2) != 0) {
+        a1.commitLock.unlock();
+      }
+      if ((picked & 4) != 0) {
+        a2.commitLock.unlock();
+      }
+      if ((picked & 8) != 0) {
+        a3.commitLock.unlock();
+      }
+      if ((picked & 16) != 0) {
+        a4.commitLock.unlock();
+      }
+      if ((picked & 32) != 0) {
+        a5.commitLock.unlock();
+      }
+      if ((picked & 64) != 0) {
+        a6.commitLock.unlock();
+      }
+      if ((picked & 128) != 0) {
+        a7.commitLock.unlock();
       }
       throw t;
     }
   }
 
-  /** Release inline commit locks in reverse slot order (any order is sound). */
+  /**
+   * Release inline commit locks in reverse slot order (any order is sound).
+   * Flat-txn lane (see Note [Flat-Txn Direct-Slot Commit]): direct-slot
+   * unlocks, zero {@code keyAt} dispatch.
+   */
   private void unlockInlineN(int n) {
-    for (int i = n - 1; i >= 0; i--) {
-      keyAt(i).commitLock.unlock();
+    if (n > 7) {
+      t7.commitLock.unlock();
+    }
+    if (n > 6) {
+      t6.commitLock.unlock();
+    }
+    if (n > 5) {
+      t5.commitLock.unlock();
+    }
+    if (n > 4) {
+      t4.commitLock.unlock();
+    }
+    if (n > 3) {
+      t3.commitLock.unlock();
+    }
+    if (n > 2) {
+      t2.commitLock.unlock();
+    }
+    if (n > 1) {
+      t1.commitLock.unlock();
+    }
+    if (n > 0) {
+      t0.commitLock.unlock();
     }
   }
 
@@ -1972,16 +2153,58 @@ public final class StmTxn {
         // Wave 45: writes publish through TVar.publishWriteLocked — the
         // version re-check is dead here (readsValidLocked above ran under
         // these same locks, so no writer can interleave).
+        // Flat-txn lane (see Note [Flat-Txn Direct-Slot Commit]): direct
+        // slots — same publication, same lazily allocated deferred list,
+        // zero keyAt/snapVerAt/writeAt dispatch.
         int wm = writeMask;
-        for (int i = 0; i < n; i++) {
-          if ((wm & (1 << i)) == 0) {
-            continue;
+        int census = Integer.bitCount(wm);
+        if ((wm & 1) != 0) {
+          if (deferred == null && t0.hasWatchers()) {
+            deferred = new ArrayList<>(census);
           }
-          TVar tv = keyAt(i);
-          if (deferred == null && tv.hasWatchers()) {
-            deferred = new ArrayList<>(Integer.bitCount(wm));
+          t0.publishWriteLocked(sv0, w0, deferred);
+        }
+        if ((wm & 2) != 0) {
+          if (deferred == null && t1.hasWatchers()) {
+            deferred = new ArrayList<>(census);
           }
-          tv.publishWriteLocked(snapVerAt(i), writeAt(i), deferred);
+          t1.publishWriteLocked(sv1, w1, deferred);
+        }
+        if ((wm & 4) != 0) {
+          if (deferred == null && t2.hasWatchers()) {
+            deferred = new ArrayList<>(census);
+          }
+          t2.publishWriteLocked(sv2, w2, deferred);
+        }
+        if ((wm & 8) != 0) {
+          if (deferred == null && t3.hasWatchers()) {
+            deferred = new ArrayList<>(census);
+          }
+          t3.publishWriteLocked(sv3, w3, deferred);
+        }
+        if ((wm & 16) != 0) {
+          if (deferred == null && t4.hasWatchers()) {
+            deferred = new ArrayList<>(census);
+          }
+          t4.publishWriteLocked(sv4, w4, deferred);
+        }
+        if ((wm & 32) != 0) {
+          if (deferred == null && t5.hasWatchers()) {
+            deferred = new ArrayList<>(census);
+          }
+          t5.publishWriteLocked(sv5, w5, deferred);
+        }
+        if ((wm & 64) != 0) {
+          if (deferred == null && t6.hasWatchers()) {
+            deferred = new ArrayList<>(census);
+          }
+          t6.publishWriteLocked(sv6, w6, deferred);
+        }
+        if ((wm & 128) != 0) {
+          if (deferred == null && t7.hasWatchers()) {
+            deferred = new ArrayList<>(census);
+          }
+          t7.publishWriteLocked(sv7, w7, deferred);
         }
       } else {
         // Wave 29AS: traced write application is outlined (test/observed
