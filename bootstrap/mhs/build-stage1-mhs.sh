@@ -735,7 +735,9 @@ build_ghc_pkg() {
   local cabal_version
   cabal_version="$(grep -m1 '^version:' "$cabal_mhs_src/Cabal/Cabal.cabal" | awk '{print $2}')"
   [ -n "$cabal_version" ] || { echo "ERROR: no version in Cabal.cabal" >&2; exit 1; }
-  mkdir -p "$ghc_pkg_autogen"
+  mkdir -p "$ghc_pkg_autogen/Distribution/Fields"
+  "$BIN_DIR/alex" -o "$ghc_pkg_autogen/Distribution/Fields/Lexer.hs" \
+    "$cabal_mhs_src/Cabal-syntax/src/Distribution/Fields/Lexer.x"
   write_if_changed "$ghc_pkg_autogen/Paths_Cabal.hs" <<EOF
 module Paths_Cabal (version) where
 import Data.Version (Version(..))
