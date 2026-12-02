@@ -560,18 +560,19 @@ readRepoDirEntries dir = do
         Left why -> pure (Left ("executable jar: directory zip unreadable for " ++ dir ++ ": " ++ why))
         Right entries -> pure (Right entries)
 
+-- | The self-hosted graph check validates the compiled program, never the
+-- input: run it once per process at the 'main' and 'runWorkerLoop' entry
+-- points instead of once per compilation, so batch/worker compilations do
+-- not repay container and prune-plan construction per request.
 compileToJarBytes :: CliOptions -> IO (Either String BS.ByteString)
 compileToJarBytes opts = do
-  case verifySelfHostedGraph of
-    Left why -> pure (Left ("self-hosted compiler: " ++ why))
-    Right () -> do
-      docGroupsResult <- loadAllDocs (optInputs opts)
-      case docGroupsResult of
+  docGroupsResult <- loadAllDocs (optInputs opts)
+  case docGroupsResult of
+    Left why -> pure (Left why)
+    Right docs ->
+      case lowerDocsToEnvelopes (optDocHash opts) (optSrcHash opts) docs >>= envelopeRaws of
         Left why -> pure (Left why)
-        Right docs ->
-          case lowerDocsToEnvelopes (optDocHash opts) (optSrcHash opts) docs >>= envelopeRaws of
-            Left why -> pure (Left why)
-            Right user -> assembleWithRepo opts user
+        Right user -> assembleWithRepo opts user
   where
     loadAllDocs [] = pure (Right [])
     loadAllDocs (p : ps) = do
@@ -712,9 +713,14 @@ sanitizeWorkerMsg = take 1000 . map clean
 -- the same 'compileToJarBytes' path as one-shot mode.
 runWorkerLoop :: WorkerOptions -> IO ()
 runWorkerLoop wopts = do
-  hSetBuffering stdin LineBuffering
-  hSetBuffering stdout LineBuffering
-  loop
+  case verifySelfHostedGraph of
+    Left why -> do
+      hPutStrLn stderr ("ghc-on-jvm: self-hosted compiler: " ++ why)
+      exitFailure
+    Right () -> do
+      hSetBuffering stdin LineBuffering
+      hSetBuffering stdout LineBuffering
+      loop
   where
     loop :: IO ()
     loop = do
@@ -786,7 +792,9 @@ main = do
       let outPath = case optOutJar opts of
             Just p -> p
             Nothing -> defaultOutJar (optInputs opts)
-      jarResult <- compileToJarBytes opts
+      jarResult <- case verifySelfHostedGraph of
+        Left why -> pure (Left ("self-hosted compiler: " ++ why))
+        Right () -> compileToJarBytes opts
       case jarResult of
         Left why -> do
           hPutStrLn stderr ("ghc-on-jvm: " ++ why)
