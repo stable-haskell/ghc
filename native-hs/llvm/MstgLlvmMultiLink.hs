@@ -146,10 +146,14 @@ instRefs inst = case inst of
 -- | Names referenced by one operand.
 valRefs :: LlvmValue -> Set String
 valRefs val = case val of
+  -- Only globals and constants reference symbols (no wildcard) so a
+  -- future 'LlvmValue' constructor fails the '-Wall -Werror' gate
+  -- until it is classified here.
   ValGlobal name -> Set.singleton name
   ValConst c -> constRefs c
   ValConstTy _ c -> constRefs c
-  _ -> Set.empty
+  ValArg _ -> Set.empty
+  ValTmp _ -> Set.empty
 
 -- | Names referenced by one constant.
 constRefs :: LlvmConst -> Set String
@@ -166,7 +170,18 @@ constRefs c = case c of
     constRefs b `Set.union` Set.unions (map constRefs idxs)
   ConstAdd a b -> constRefs a `Set.union` constRefs b
   ConstSub a b -> constRefs a `Set.union` constRefs b
-  _ -> Set.empty
+  -- Leaf constants reference no symbols (no wildcard) so a future
+  -- 'LlvmConst' constructor fails the '-Wall -Werror' gate until it is
+  -- classified here.
+  ConstInt {} -> Set.empty
+  ConstFloat {} -> Set.empty
+  ConstDouble {} -> Set.empty
+  ConstNull -> Set.empty
+  ConstUndef -> Set.empty
+  ConstPoison -> Set.empty
+  ConstZeroInit -> Set.empty
+  ConstCString {} -> Set.empty
+  ConstDataArray {} -> Set.empty
 
 -- | Names defined or declared by a module (functions plus globals):
 -- everything a 'ValGlobal' may legally resolve to.

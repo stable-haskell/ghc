@@ -44,6 +44,9 @@ module LlvmBitcodeAst
   , RMWOp (..)
   , TailKind (..)
   , LlvmInst (..)
+  , indexList
+  , lastMay
+  , snocView
   ) where
 
 import Data.ByteString (ByteString)
@@ -352,3 +355,45 @@ data LlvmInst
   | ISwitch !LlvmType !LlvmValue !String ![(LlvmConst, String)]
   | IUnreachable
   deriving (Eq, Show)
+
+-- ---------------------------------------------------------------------------
+-- * Total indexing
+-- ---------------------------------------------------------------------------
+
+-- Note [Total Indexing]
+-- ~~~~~~~~~~~~~~~~~~~~~
+-- List indexing and end access across the LLVM backend must be total:
+-- 'Prelude.!!', 'Prelude.last' and 'Prelude.init' throw on
+-- out-of-range or empty inputs, and the quality gate
+-- (@scripts/lint_ghc_quality.py@) flags every use. The helpers below
+-- fail closed with 'Nothing' instead, so call sites stay total while
+-- behaving identically on every previously reachable input:
+--
+-- * 'indexList' resolves a positional index ('ValTmp' result numbers,
+--   block indices, struct fields) exactly where the matching 'Prelude.!!'
+--   guard (@i >= 0 && i < length xs@) used to hold.
+-- * 'lastMay' resolves a trailing element (block terminators, @getelementptr@
+--   index lists) where the list was already matched non-empty.
+-- * 'snocView' splits @(init, last)@ pairs (terminator checks, trampoline
+--   index shapes) in one total pass.
+
+-- | Total positional lookup: 'Just' the element exactly when
+-- @0 <= i < length xs@, 'Nothing' otherwise.
+indexList :: [a] -> Int -> Maybe a
+indexList xs i = case drop i xs of
+  (y : _) | i >= 0 -> Just y
+  _ -> Nothing
+
+-- | Total trailing element: 'Just' the last element of a non-empty
+-- list, 'Nothing' for @[]@.
+lastMay :: [a] -> Maybe a
+lastMay xs = case reverse xs of
+  (y : _) -> Just y
+  [] -> Nothing
+
+-- | Total @(init, last)@ split: 'Just' the leading elements plus the
+-- trailing element of a non-empty list, 'Nothing' for @[]@.
+snocView :: [a] -> Maybe ([a], a)
+snocView xs = case reverse xs of
+  (l : rs) -> Just (reverse rs, l)
+  [] -> Nothing

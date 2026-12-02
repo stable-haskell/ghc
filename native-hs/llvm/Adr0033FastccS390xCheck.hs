@@ -727,7 +727,7 @@ pureChecks totalRef failedRef = do
     return (case hostOv9 >>= findFunc `flip` codeName "Main" "w9" of
       Just func ->
         length (funParams func) == 8
-        && last (funParams func) == (TyPtr, [])
+        && indexList (funParams func) 7 == Just (TyPtr, [])
       Nothing -> False)
   okOv9HostLoads <- ck "overflow: host entry materializes 2 lanes" $
     return (case hostOv9 >>= findFunc `flip` codeName "Main" "w9" of
@@ -747,7 +747,7 @@ pureChecks totalRef failedRef = do
     return (case s390xOv9 >>= findFunc `flip` codeName "Main" "w9" of
       Just func ->
         length (funParams func) == 5
-        && last (funParams func) == (TyPtr, [])
+        && indexList (funParams func) 4 == Just (TyPtr, [])
       Nothing -> False)
   okOv9S390xLoads <- ck "overflow: s390x entry materializes 5 lanes" $
     return (case s390xOv9 >>= findFunc `flip` codeName "Main" "w9" of

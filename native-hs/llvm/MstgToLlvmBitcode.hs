@@ -27,7 +27,7 @@
 --   same-layout spilling callees (via the caller's incoming
 --   @%overflow@ slot), and heap-allocated spilling shapes lower to
 --   @musttail@ wherever the counts verify and to @tail@ otherwise
---   (see Note [Tail-Call Fastcc Continuation Jumps]), so direct
+--   (See Note [Tail-Call Fastcc Continuation Jumps]), so direct
 --   self/mutual/worker-loop tail recursion holds O(1) native stack
 --   at any depth. Closure dispatches (whose tail-mode arms return
 --   directly) and apply trampolines carry @tail@.
@@ -110,14 +110,13 @@
 -- unpack NUL-terminated C strings into genuine @C#@-boxed @[Char]@
 -- spines (Latin-1 and validated UTF-8 respectively); 'eqString'
 -- compares @[Char]@ spines exactly; 'zip' pairs two lifted spines;
--- 'lookup' searches an assoc list with structural key equality (see
--- Note [Structural Assoc Lookup]);
+-- 'lookup' searches an assoc list with structural key equality (See Note [Structural Assoc Lookup]);
 -- 'map' applies a lifted-to-lifted function over a lifted spine
--- (strict spine, see Note [Strict Higher-Order List Combinators]);
+-- (strict spine, See Note [Strict Higher-Order List Combinators]);
 -- 'fst' projects the first component of a lifted pair (only as a
 -- 'map' function argument, see Note [Strict Higher-Order List
 -- Combinators]); 'getArgs' (the @allocaBytesAligned#@\/@getArgs2@
--- combination, see Note [Program Arguments]) materializes the program
+-- combination, See Note [Program Arguments]) materializes the program
 -- argument vector as a @[String]@ spine skipping @argv[0]@;
 -- 'withFile1' opens, brackets, and closes a file handle (see Note
 -- [Harness File Writes]); 'ByteArray#'/'MutableByteArray#' are zeroed
@@ -129,7 +128,7 @@
 -- 'memmove'/'memcmp'/'memset' family, see Note [Byte-Array Bulk
 -- Operations]); freezing is identity (same pointer, no copy),
 -- 'MutVar#' cells are single fresh words, and 'MVar#' cells are a
--- full\/empty flag plus one value slot (see Note [MVar Cells]);
+-- full\/empty flag plus one value slot (See Note [MVar Cells]);
 -- 'noDuplicate#' on an erased state token is identity.
 -- State tokens are operationally null: every effect is plain memory
 -- sequencing, which is exactly what the LLVM optimizer observes.
@@ -138,7 +137,7 @@
 -- higher-order values (closures with arguments used as values or
 -- passed as arguments, except 'ShowS'-shaped functions captured in
 -- constructor fragments and the strict 'map'\/'fst' combinator
--- fragment of Note [Strict Higher-Order List Combinators]),
+-- fragment of See Note [Strict Higher-Order List Combinators]),
 -- partial application and arity mismatches,
 -- foreign imports (other than the admitted monotonic-clock family;
 -- See Note [Monotonic Clock Foreign Calls]), primcalls, vector
@@ -189,6 +188,7 @@ import qualified Data.ByteString as BS
 import Data.Char (isAlpha, isAlphaNum, isDigit, ord)
 import Debug.Trace (trace)
 import Data.List (find, isInfixOf, isPrefixOf, isSuffixOf, nub, sortBy)
+import Data.Maybe (fromMaybe)
 import qualified Data.Map.Strict as Map
 import qualified Data.Set as Set
 import Data.Word (Word32, Word64)
@@ -219,7 +219,7 @@ funTag = -3
 
 -- | Black-hole tag: written by 'mstg.forceThunk' on entry to a thunk
 -- under evaluation and replaced by the indirection tag on completion
--- (see Note [Thunk Blackholing and Update Frames]). Disjoint from
+-- (See Note [Thunk Blackholing and Update Frames]). Disjoint from
 -- every other tag (including the @-5@ parser token, see
 -- 'readTokTag'), so no existing tag switch can observe it: the
 -- only path that reads it aborts the program deterministically.
@@ -380,9 +380,10 @@ sigCallParams sig
 sigUserRegs :: Sig -> [LlvmType]
 sigUserRegs sig
   | null (sigOverflow sig) = sigCallParams sig
-  | otherwise = case sigCallParams sig of
-      [] -> []
-      regs -> init regs
+  -- See Note [Total Indexing] in 'LlvmBitcodeAst': 'take' with a
+  -- negative count yields '[]' (matching the old empty case) and drops
+  -- the trailing packed-overflow slot otherwise.
+  | otherwise = take (length (sigCallParams sig) - 1) (sigCallParams sig)
 
 -- | Environment values: plain SSA values, local function references
 -- (outlined @let@ functions applied to their captured free-variable
@@ -420,16 +421,15 @@ data ClosureSite = ClosureSite
 -- capability-carrying function). 'stBswap' accumulates the
 -- @llvm.bswap.iN@ widths used by the module, 'stBitIntrin'
 -- accumulates the exact canonical bit-manipulation intrinsic names
--- (see Note [Canonical Bit-Manipulation Lowering] and Note
--- [Canonical Carry Lowering]), and 'stIntrins' accumulates the
+-- (See Note [Canonical Bit-Manipulation Lowering] and See Note [Canonical Carry Lowering]), and 'stIntrins' accumulates the
 -- boxed-dictionary count intrinsics ('ICtpop'/'ICtlz'/'ICttz') so
 -- their declarations can be emitted once. 'stClosures' accumulates every outlined
 -- function (top-level, local, rec-group member) as a generic-apply
--- candidate (see Note [First-Class Function Values]). 'stCode' is
+-- candidate (See Note [First-Class Function Values]). 'stCode' is
 -- the dedicated module-level code-label counter: outlining sites
 -- ('freshCode') draw from it, so dispatch and helper emission
 -- (which draw from 'stFresh') can never shift an outlined label
--- (see Note [Closure Registry Pre-Pass]).
+-- (See Note [Closure Registry Pre-Pass]).
 data St = St
   { stNext :: !Int
   , stDone :: [LlvmBlock]
@@ -501,8 +501,7 @@ lookupEnv :: AstIdent -> M (Maybe EnvVal)
 lookupEnv ident = M $ \st ->
   Right (lookup ident (stEnv st), st)
 
--- | Register an outlined function as a generic-apply candidate (see
--- Note [First-Class Function Values]). Idempotent per code label:
+-- | Register an outlined function as a generic-apply candidate (See Note [First-Class Function Values]). Idempotent per code label:
 -- re-registering replaces the entry, so shared outlining paths can
 -- register without coordination.
 registerClosure :: String -> Sig -> [LlvmType] -> M ()
@@ -556,7 +555,7 @@ getClosures = M $ \st -> Right (stClosures st, st)
 -- order, so the single pass would refuse at the same site. Seeding
 -- can only add candidates; a site whose surviving candidates then
 -- disagree on the result type refuses loudly per the contract in
--- Note [First-Class Function Values].
+-- See Note [First-Class Function Values].
 -- See Note [First-Class Function Values] at 'dispatchApply' and
 -- 'registerClosure'.
 collectClosureRegistry :: Ctx -> [AstBind] -> M [ClosureSite]
@@ -1182,7 +1181,7 @@ findCon ctx ident =
     isWanted (AstConstructor con _ _ _ _) = con == ident
 
 -- | Version-tolerant constructor lookup for external (non-home-unit)
--- library constructors (see Note [ByteString Builder Workers]):
+-- library constructors (See Note [ByteString Builder Workers]):
 -- match by defining module and constructor name only, ignoring the
 -- package\/unit (which pins the exact dependency version and rots
 -- across pins). Prefers the linked document's own entry (tag and
@@ -1353,7 +1352,7 @@ builtinInferredType callee
   | isBaseFn callee "GHC.Internal.Show" "itos" = Just [TyPtr]
   | isBaseFn callee "GHC.Internal.Show" "$fShowCallStack_itos'" = Just [TyPtr]
   | isBaseFn callee "GHC.Internal.Show" "showWord" = Just [TyPtr]
-  -- Boxed fixed-width byte swaps (see Note [Boxed Word Byte Swaps]):
+  -- Boxed fixed-width byte swaps (See Note [Boxed Word Byte Swaps]):
   -- each takes and returns one boxed word.
   | isBaseFn callee "GHC.Internal.Word" "byteSwap16" = Just [TyPtr]
   | isBaseFn callee "GHC.Internal.Word" "byteSwap32" = Just [TyPtr]
@@ -1379,8 +1378,7 @@ builtinInferredType callee
   | isBaseFn callee "GHC.Internal.List" "iterate" = Just [TyPtr]
   | isBaseFn callee "GHC.Internal.List" "lvl" = Just [TyPtr]
   | isBaseFn callee "GHC.Internal.List" "$wlenAcc" = Just [i64]
-  -- 'cycle1'\/'head1' take the call stack and never return (see
-  -- Note [Empty-List Error Closures]): the value is unreachable, so
+  -- 'cycle1'\/'head1' take the call stack and never return (See Note [Empty-List Error Closures]): the value is unreachable, so
   -- the lifted spelling is never observed.
   | isBaseFn callee "GHC.Internal.List" "cycle1" = Just [TyPtr]
   | isBaseFn callee "GHC.Internal.List" "head1" = Just [TyPtr]
@@ -1415,8 +1413,7 @@ builtinInferredType callee
       Just [TyStruct False [TyPtr, TyPtr]]
   | isBaseFn callee "GHC.Internal.Bignum.Integer" "integerNe" = Just [TyPtr]
   | isBaseFn callee "GHC.Internal.Bignum.Integer" "integerGe" = Just [TyPtr]
-  -- Unboxed 'Integer' comparisons return a bare 'Int#' 0\/1 (see
-  -- Note [Canonical Integer Bignum Lowering]).
+  -- Unboxed 'Integer' comparisons return a bare 'Int#' 0\/1 (See Note [Canonical Integer Bignum Lowering]).
   | isBaseFn callee "GHC.Internal.Bignum.Integer" "integerEq#" = Just [i64]
   | isBaseFn callee "GHC.Internal.Bignum.Integer" "integerNe#" = Just [i64]
   | isBaseFn callee "GHC.Internal.Bignum.Integer" "integerLt#" = Just [i64]
@@ -1437,7 +1434,7 @@ builtinInferredType callee
   | isBaseFn callee "GHC.Internal.Num" "$fNumInt_$csignum" = Just [TyPtr]
   | isBaseFn callee "GHC.Internal.Num" "$fNumInt_$cfromInteger" = Just [TyPtr]
   -- Finalizer-list execution returns its unit through the
-  -- single-field struct (see Note [ForeignPtr Finalizers]).
+  -- single-field struct (See Note [ForeignPtr Finalizers]).
   | isBaseFn callee "GHC.Internal.ForeignPtr" "addForeignPtrConcFinalizer2" =
       Just [TyStruct False [TyPtr]]
   | isBaseFn callee "GHC.Internal.Bignum.Integer" "integerAnd" = Just [TyPtr]
@@ -1450,7 +1447,7 @@ builtinInferredType callee
       Just [i64]
   | isBaseFn callee "GHC.Internal.Real" "$w$spowImpl1" = Just [TyPtr]
   -- The @(^)@ specialization at @Integer -> Integer -> Integer@
-  -- (see Note [Integer Big-Exponent Power]): the pinned oracle
+  -- (See Note [Integer Big-Exponent Power]): the pinned oracle
   -- exposes no unfolding for the @USPEC powImpl @Integer @Integer@
   -- rule, so the call survives to the backend and lowers through
   -- 'mstg.integerPow' after an exact range check.
@@ -1472,9 +1469,7 @@ builtinInferredType callee
   | isSuffixedBaseFn "GHC.Internal.Text.Read" "readEither" callee = Just [TyPtr]
   | isBaseFn callee "GHC.Internal.Err" "errorWithoutStackTrace" =
       Just [TyPtr]
-  -- Bottoms infer as pointers since their value never observes (see
-  -- Note [Diagnostic Bottoms] and Note [Frozen Call Stacks and IO
-  -- Errors]): 'moduleError' and the 'ioError' family trap; the
+  -- Bottoms infer as pointers since their value never observes (See Note [Diagnostic Bottoms] and See Note [Frozen Call Stacks and IO Errors]): 'moduleError' and the 'ioError' family trap; the
   -- 'withFrozenCallStack' entry is only valid with the 'ioError'
   -- bodies its lowering accepts, so the approximation can never
   -- materialize a mistyped value.
@@ -1634,7 +1629,7 @@ coerceTo (val, from) to
 -- clobbered-stack garbage. Spilling tail calls therefore always
 -- lower as plain calls; only register-only shapes keep their tail
 -- marker. Purely a codegen-safety demotion, never a semantics change
--- (see Note [Tail-Call Fastcc Continuation Jumps]).
+-- (See Note [Tail-Call Fastcc Continuation Jumps]).
 tailKindFor :: Sig -> TailKind -> TailKind
 tailKindFor sig tk
   | null (sigOverflow sig) = tk
@@ -1659,8 +1654,7 @@ directCall :: TailKind -> Ctx -> String -> Sig -> [LlvmValue] -> M LlvmValue
 directCall tk ctx name sig argVals =
   directCallKeep (tailKindFor sig tk) ctx name sig argVals
 
--- | Direct call that keeps the requested 'TailKind' verbatim (see
--- Note [Apply Trampoline Tail Calls]): the caller guarantees no
+-- | Direct call that keeps the requested 'TailKind' verbatim (See Note [Apply Trampoline Tail Calls]): the caller guarantees no
 -- caller-stack address crosses the jump, so the marker survives even
 -- for spilling shapes. The whole-module prototype assertion still
 -- applies unchanged.
@@ -1778,7 +1772,7 @@ prepareCallActuals name sig actuals = do
     coerceTo' (v, t) want = coerceTo (v, t) want
 
 -- | Call a callee known by signature with heap-allocated packed
--- overflow (see Note [Apply Trampoline Tail Calls]): like 'callWith',
+-- overflow (See Note [Apply Trampoline Tail Calls]): like 'callWith',
 -- but overflow lanes travel in a 'heapOverflowArgs' cell and the jump
 -- keeps its 'TailKind' via 'directCallKeep', so a tail-position cross
 -- never forwards a caller-stack address and never consumes a native
@@ -2331,7 +2325,7 @@ lowerAppPlain tk ctx callee args = do
 -- 'applyClosure', 'emitApplyTramp' and 'registerClosure'.
 
 -- | Materialize a function reference as a first-class heap closure
--- object (see Note [First-Class Function Values]).
+-- object (See Note [First-Class Function Values]).
 materializeClosure :: String -> [(LlvmValue, LlvmType)] -> M (LlvmValue, LlvmType)
 materializeClosure code freevals = do
   let codePtr = ValConstTy TyPtr (ConstGlobalAddr code)
@@ -2345,7 +2339,7 @@ explicitCS cs =
   drop (length (csCapSlots cs)) (sigUserRegs (csSig cs) ++ sigOverflow (csSig cs))
 
 -- | Results carrying no observable value: LLVM @void@ and the empty
--- struct (see Note [First-Class Function Values]).
+-- struct (See Note [First-Class Function Values]).
 isUnitRet :: LlvmType -> Bool
 isUnitRet TyVoid = True
 isUnitRet (TyStruct False []) = True
@@ -2386,7 +2380,7 @@ applyClosure tk ctx callee fv args =
   applyClosureOn tk ctx callee fv args Nothing
 
 -- | Apply an unknown closure object with an independently pinned
--- result type (see Note [Expected-Type Higher-Order Apply]): keep
+-- result type (See Note [Expected-Type Higher-Order Apply]): keep
 -- only the candidates returning exactly the expected type, then
 -- dispatch as usual. Refuses loudly on an empty set.
 applyClosureExpected
@@ -2414,8 +2408,7 @@ applyClosureOn tk ctx callee fv args mWant
       actuals <- mapM lowerArg args
       applyClosureVals tk ctx callee fv actuals mWant
 
--- | Apply an unknown closure object to already-lowered actuals (see
--- Note [First-Class Function Values]): the shared filtering and
+-- | Apply an unknown closure object to already-lowered actuals (See Note [First-Class Function Values]): the shared filtering and
 -- dispatch core behind 'applyClosureOn', reused by builtins that
 -- materialize their own actuals (notably the 'ForeignPtr'
 -- finalizer runner, whose state actual is repackaged, not spelled
@@ -2496,8 +2489,7 @@ applyClosureVals tk ctx callee fv actuals mWant = do
 
 -- | Emit the code-pointer dispatch over the candidate functions and
 -- join the trampoline results in a phi (see Note [First-Class
--- Function Values]). In tail mode (anything but 'TailNone', see
--- Note [Tail-Call Fastcc Continuation Jumps]) every arm returns its
+-- Function Values]). In tail mode (anything but 'TailNone', See Note [Tail-Call Fastcc Continuation Jumps]) every arm returns its
 -- trampoline call directly with no join block, so a mutual tail
 -- cycle through closures holds O(1) native stack.
 dispatchApply
@@ -2584,7 +2576,7 @@ dispatchApply tk ctx _callee fv coerced matching retTy = do
       goTail codeP objP coercedP rest tailRet
 
 -- | Call one candidate's apply trampoline with the forced object and
--- the coerced site actuals (see Note [First-Class Function Values]).
+-- the coerced site actuals (See Note [First-Class Function Values]).
 -- The 'TailKind' marks the trampoline call (see Note [Tail-Call
 -- Fastcc Continuation Jumps]).
 emitApplyCall :: TailKind -> ClosureSite -> LlvmValue -> [LlvmValue] -> M LlvmValue
@@ -2687,7 +2679,7 @@ emitApplyTramp ctx cs = do
 -- See Note [Unboxed Tuple Returns] at 'lowerCon' and 'conLayoutOf'.
 
 -- | Constructor value: unboxed multi-value constructors build the
--- anonymous struct (see Note [Unboxed Tuple Returns]); a state-erased
+-- anonymous struct (See Note [Unboxed Tuple Returns]); a state-erased
 -- multi-lane constructor applied to its single value returns that
 -- value directly, as does a state-erased 'MkSolo#' value shape with a
 -- single lifted payload; every other constructor keeps the explicit
@@ -2822,7 +2814,7 @@ oneRet ts name =
     )
 
 -- | Allocate the 1-based 'tag'-th constructor of tycon 'tc' with
--- zeroed payload slots (see Note [tagToEnum 1-based data tags]).
+-- zeroed payload slots (See Note [tagToEnum 1-based data tags]).
 allocTagCon :: Ctx -> AstIdent -> LlvmValue -> M (LlvmValue, LlvmType)
 allocTagCon ctx tc tag = do
   let cons =
@@ -3040,11 +3032,12 @@ keepAliveRaw ctx rawArgs retTys = case rawArgs of
     -- The continuation takes its captures then the state (the same
     -- freevals-plus-arguments convention 'runMainIO1' and
     -- 'withFile1' demand): the state rides the last slot.
-    actuals <- case sigParams funSig of
-      [] -> lowerFail
+    -- See Note [Total Indexing] in 'LlvmBitcodeAst': the state rides
+    -- the last slot, so the non-empty parameter list splits totally.
+    actuals <- case snocView (sigParams funSig) of
+      Nothing -> lowerFail
         "MstgToLlvmBitcode: keepAlive# continuation takes no state"
-      params -> do
-        let wantTy = last params
+      Just (_, wantTy) -> do
         sActual <- coerceTo (sVal, sTy) wantTy
         pure (freevals ++ [(sActual, wantTy)])
     (v, t) <- callWith TailNone ctx code funSig actuals
@@ -3058,7 +3051,7 @@ keepAliveRaw ctx rawArgs retTys = case rawArgs of
 -- instructions; multi-value results (quotRem, seq#, state pairs) map
 -- to struct builds; tagToEnum# allocates from the constructor table.
 -- See Note [Canonical Bit-Manipulation Lowering] for the
--- bit-counting intrinsics and Note [Canonical Carry Lowering] for
+-- bit-counting intrinsics and See Note [Canonical Carry Lowering] for
 -- the multi-word carry primops.
 lowerPrimop
   :: Ctx
@@ -3138,7 +3131,7 @@ lowerPrimop ctx name args rets tycon = case name of
   "ltWord64#" -> intCmp False ICmpUlt
   "leWord64#" -> intCmp False ICmpUle
   -- 'Word64#' shift spellings GHC 9.14 emits for fixed-width shifts
-  -- (see Note [Fixed-Width Word Arithmetic]): same two's-complement
+  -- (See Note [Fixed-Width Word Arithmetic]): same two's-complement
   -- lane as 'Word#', unsigned shift semantics.
   "uncheckedShiftL64#" -> intBinop False BShl
   "uncheckedShiftRL64#" -> intBinop False BLShr
@@ -3310,7 +3303,7 @@ lowerPrimop ctx name args rets tycon = case name of
   "indexWord8Array#" -> indexWord8Array
   "readWord8Array#" -> readWord8Array
   "writeWord8Array#" -> writeWord8Array
-  -- Raw-address byte lane (see Note [Address Byte Lane]).
+  -- Raw-address byte lane (See Note [Address Byte Lane]).
   "indexWord8OffAddr#" -> indexWord8OffAddr
   "readWord8OffAddr#" -> readWord8OffAddr
   "writeWord8OffAddr#" -> writeWord8OffAddr
@@ -3326,7 +3319,7 @@ lowerPrimop ctx name args rets tycon = case name of
   "newMutVar#" -> newMutVar
   "readMutVar#" -> readMutVar
   "writeMutVar#" -> writeMutVar
-  -- 'MVar#' synchronization cells (see Note [MVar Cells]): a
+  -- 'MVar#' synchronization cells (See Note [MVar Cells]): a
   -- full/empty flag plus one value slot, lowered inline with the
   -- same single-threaded semantics the canonical benchmarks observe.
   "newMVar#" -> newMVar
@@ -3383,7 +3376,7 @@ lowerPrimop ctx name args rets tycon = case name of
       ("MstgToLlvmBitcode: unsupported primop: " ++ name)
   where
     -- Carry primops lower through the canonical with-overflow
-    -- intrinsics (see Note [Canonical Carry Lowering] and
+    -- intrinsics (See Note [Canonical Carry Lowering] and
     -- 'carryPrim' below): exact high words and 0/1 carry flags,
     -- verified against the pinned native oracle.
     intBinop signed op = case args of
@@ -3634,7 +3627,7 @@ lowerPrimop ctx name args rets tycon = case name of
     -- therefore the argument plus one; emitting the raw argument
     -- mis-takes every 'True' for 'False', and a '0#' result builds a
     -- tag-0 object that the forcer mistakes for an unevaluated thunk
-    -- (see Note [Thunk Blackholing and Update Frames]).
+    -- (See Note [Thunk Blackholing and Update Frames]).
     tagToEnum = case (args, tycon) of
       ([a], Just tc) -> do
         ret <- oneRet rets name
@@ -3658,7 +3651,7 @@ lowerPrimop ctx name args rets tycon = case name of
     touch = case args of
       [_, s] -> pure s
       _ -> lowerFail "MstgToLlvmBitcode: touch# needs 2 args"
-    -- Note [Stable Pointers Without a Collector] at 'makeStablePtr'.
+    -- See Note [Stable Pointers Without a Collector] at 'makeStablePtr'.
     makeStablePtr = case args of
       [(obj, TyPtr), _s] -> do
         ret <- oneRet rets name
@@ -3738,7 +3731,7 @@ lowerPrimop ctx name args rets tycon = case name of
       [n, _s] -> do
         bytes <- coerceI64 n
         -- Header-consistent buffer: word 0 holds the word count
-        -- @ceil(bytes/8)@ (see Note [Byte-Array Bulk Operations]),
+        -- @ceil(bytes/8)@ (See Note [Byte-Array Bulk Operations]),
         -- so a frozen 'IP'/'IN' magnitude decodes with the count
         -- 'intDecode' expects (see Note [Canonical Integer Bignum
         -- Lowering]); words @1..@ hold the bytes, zero-padded by
@@ -3824,7 +3817,7 @@ lowerPrimop ctx name args rets tycon = case name of
         _ <- emit (IStore byte slot Nothing False)
         buildStruct rets []
       _ -> lowerFail "MstgToLlvmBitcode: writeWord8Array# needs 4 args"
-    -- Raw address byte slot (see Note [Address Byte Lane]): GEP over
+    -- Raw address byte slot (See Note [Address Byte Lane]): GEP over
     -- the @i8@ lane with a true byte offset. Unlike 'bufByteSlot',
     -- an 'Addr#' points at real memory, so there is no word-0 count
     -- header to skip.
@@ -3862,7 +3855,7 @@ lowerPrimop ctx name args rets tycon = case name of
     copyByteArray = case args of
       [src, so, dst, do_, n, _s] -> copyBytes src so dst do_ n
       _ -> lowerFail "MstgToLlvmBitcode: copyByteArray# needs 6 args"
-    -- 'copyAddrToByteArray#' (see Note [Byte-Array Bulk Operations]):
+    -- 'copyAddrToByteArray#' (See Note [Byte-Array Bulk Operations]):
     -- @Addr# -> MutableByteArray# -> Int# -> Int# -> State# -> State#@.
     -- The source address is absolute (small-'BigNat' literal decoding
     -- copies from a static string), so unlike 'copyBytes' there is no
@@ -3903,7 +3896,7 @@ lowerPrimop ctx name args rets tycon = case name of
       _ -> lowerFail "MstgToLlvmBitcode: copyAddrToAddrNonOverlapping# needs 4 args"
     -- Shared overlap-safe copy core: @memmove@ is a sound
     -- implementation for both the immutable-source and the
-    -- mutable-source primop (see Note [Byte-Array Bulk Operations]).
+    -- mutable-source primop (See Note [Byte-Array Bulk Operations]).
     copyBytes src so dst do_ n = do
       x <- bufByteSlot src so
       y <- bufByteSlot dst do_
@@ -4041,7 +4034,7 @@ lowerPrimop ctx name args rets tycon = case name of
         (ValGlobal "mstg.alloc")
         [intConst i64 16] [ANoAlias])
     -- Both allocation primops take only the state token and return
-    -- an empty cell (see Note [MVar Cells]).
+    -- an empty cell (See Note [MVar Cells]).
     newEmptyCell = do
       cell <- mvarAlloc
       mvarSetFull cell False
@@ -4237,8 +4230,12 @@ bindFieldBinders obj k (binder : rest) = do
 
 -- | Struct component by index (indices are checked by callers).
 structElem :: LlvmType -> Int -> LlvmType
-structElem (TyStruct _ tys) idx
-  | idx >= 0 && idx < length tys = tys !! idx
+-- See Note [Total Indexing] in 'LlvmBitcodeAst': the total lookup below
+-- is the old two-sided bounds guard (@idx >= 0 && idx < length tys@)
+-- with the same @i64@ fallback for out-of-range indices.
+structElem (TyStruct _ tys) idx = case indexList tys idx of
+  Just t -> t
+  Nothing -> i64
 structElem _ _ = i64
 
 -- | Extract a struct component value.
@@ -4272,7 +4269,7 @@ extractComponent sval sty idx = do
 -- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 -- A state-erased unboxed pair @(# s, x #)@ reaches the backend with the
 -- state token dropped upstream, so the single remaining payload IS the
--- value (see Note [Unboxed Tuple Returns]): 'lowerCon' returns a
+-- value (See Note [Unboxed Tuple Returns]): 'lowerCon' returns a
 -- single lifted payload directly and never heap-allocates that shape.
 -- The optimizer spells the fully erased pair as the single-field
 -- @MkSolo# [x]@ ('MUnboxedReturn' over a 'MMultiAlt 1' case), so the
@@ -4343,7 +4340,7 @@ lowerScrutinee ctx scrut alttype alts = case scrut of
   _ -> lowerVal ctx scrut
 
 -- | A bottom callee in scrutinee position (see Note [Diagnostic
--- Bottoms] and Note [Frozen Call Stacks and IO Errors]): the call
+-- Bottoms] and See Note [Frozen Call Stacks and IO Errors]): the call
 -- traps, so no alternative is reachable. The call still lowers first
 -- (emitting the abort into the dead path), then the scrutinee value
 -- is an 'undef' shaped by the lanes the alternatives bind (their
@@ -4705,7 +4702,7 @@ lowerVal ctx expr = case expr of
       -- leading parameters (no explicit actuals): this is exactly a
       -- jump to a nullary local function or join point. Packed
       -- captures ride the overflow struct ('callWith' packs them, the
-      -- callee unpacks them per Note [Spilled Capture Environment]),
+      -- callee unpacks them per See Note [Spilled Capture Environment]),
       -- so only the no-explicit-arguments shape matters, never the
       -- register budget. Anything else (a function expecting explicit
       -- arguments) stays a loud 'lowerVar' refusal, as before.
@@ -4807,7 +4804,7 @@ lowerTail ctx self sig expr = case expr of
           -- genuine tail call, not a value: route it through
           -- 'lowerDirectTail' so it carries @musttail@ or a @tail@
           -- hint instead of consuming a native frame per iteration
-          -- (see Note [Tail-Call Fastcc Continuation Jumps]).
+          -- (See Note [Tail-Call Fastcc Continuation Jumps]).
           -- Unknown callees keep the value-position lowering below.
           foundJoin <- lookupEnv joinCallee
           case foundJoin of
@@ -4896,7 +4893,7 @@ finishDirectTail tk calleeSig name argVals = do
       pure ()
 
 -- | Heap-allocate a spilling callee's overflow argument struct for a
--- tail call (see Note [Tail-Call Fastcc Continuation Jumps]): one
+-- tail call (See Note [Tail-Call Fastcc Continuation Jumps]): one
 -- libc-'malloc' cell holding the overflow lanes in declaration
 -- order. Every backend lane is at most 8 bytes wide with at most
 -- 8-byte alignment ('repType'), so 8 bytes per lane always covers
@@ -4991,7 +4988,7 @@ lowerDirectTail ctx _self sig callee args = do
           -- Any other spilling callee: heap-allocate the overflow
           -- struct so no caller-stack address crosses the jump, then
           -- @musttail@ when the counts verify, else a @tail@ hint
-          -- (see Note [Tail-Call Fastcc Continuation Jumps]).
+          -- (See Note [Tail-Call Fastcc Continuation Jumps]).
           (capVs, keptU, ovfU) <- tailCallActuals calleeSig freevals args
           heap <- heapOverflowArgs calleeSig ovfU
           let tk =
@@ -5130,7 +5127,7 @@ isBaseFn ident modName target =
     && identName ident == target
 
 -- | Version-tolerant variant of 'isBaseFn' for GHC-generated
--- specialization workers (see Note [Read-Int Token Lowering]): GHC
+-- specialization workers (See Note [Read-Int Token Lowering]): GHC
 -- numbers '$w$sreadNumber<N>', '$fReadInt<N>' and 'readEither<N>'
 -- per module, so the pinned '@...2@'\/'@...7@'\/'@...8@' spellings
 -- only match modules whose specialization census happens to agree.
@@ -5205,7 +5202,7 @@ isIoErrorFn f =
     || isBaseFn f "GHC.Internal.IO.Exception" "ioException"
 
 -- | A 'withFrozenCallStack' application whose body is an 'ioError'
--- raise (see Note [Frozen Call Stacks and IO Errors]): the frozen
+-- raise (See Note [Frozen Call Stacks and IO Errors]): the frozen
 -- evidence supplies the body's own evidence argument, so the whole
 -- application traps exactly like the 'ioError' bottom itself. Any
 -- other body shape refuses loudly at lowering ('withFrozenCallStack'
@@ -5218,7 +5215,7 @@ isWfcErrorTail callee args =
       (_ : AstVar f : _) -> isIoErrorFn f
       _ -> False
 
--- | Bottom callees (see Note [Diagnostic Bottoms] and the
+-- | Bottom callees (See Note [Diagnostic Bottoms] and the
 -- division-error helpers): calls that trap and never produce a value.
 -- A tail call to one returns the expected type's 'undef' in the dead
 -- continuation block (see 'retBottom') instead of coercing the
@@ -5295,8 +5292,7 @@ tupleOf ts = TyStruct False ts
 -- ('resolveCompleted'), dropping names that resolve without an
 -- environment entry (zero-width @void@ actuals, erased state
 -- tokens, nullary base constants, standard handles, 'Eq'
--- dictionaries and the synthesized 'fst' projection, see
--- 'lowerVar' and Note [Strict Higher-Order List Combinators]).
+-- dictionaries and the synthesized 'fst' projection, see 'lowerVar' and See Note [Strict Higher-Order List Combinators]).
 -- 'keepDeclared' repairs the stale side: declared entries the body
 -- never uses (e.g. a variable abstracted into a nested closure's
 -- parameters without updating the enclosing list, as in the
@@ -5319,7 +5315,7 @@ freeInArg (AstVar ident) = [ident]
 freeInArg (AstLitArg _) = []
 
 -- | Free variables referenced by an expression, in order of first
--- occurrence (see Note [Case-Binder Capture Completion]). The
+-- occurrence (See Note [Case-Binder Capture Completion]). The
 -- traversal mirrors lowering's binding structure ('lowerVal' binds
 -- the case scrutinee binder and alternative binders before their
 -- bodies, 'lowerLetBinds' binds let binders, 'emitFunCode' binds
@@ -5348,13 +5344,13 @@ freeInExpr expr = case expr of
 
 -- | Free variables referenced by one case alternative: the body
 -- minus the alternative binders (the scrutinee binder is removed by
--- 'freeInExpr', see Note [Case-Binder Capture Completion]).
+-- 'freeInExpr', See Note [Case-Binder Capture Completion]).
 freeInAlt :: AstAlt -> [AstIdent]
 freeInAlt (AstAlt _ binders body) =
   filter (`notElem` map binderIdent binders) (freeInExpr body)
 
 -- | Free variables referenced by one binding's right-hand side
--- (see Note [Case-Binder Capture Completion]): a nested closure
+-- (See Note [Case-Binder Capture Completion]): a nested closure
 -- contributes its body minus its own parameters (bound, never free
 -- from the outside), exactly as lowering binds them in 'emitFunCode'.
 freeInBind :: AstBind -> [AstIdent]
@@ -5367,11 +5363,11 @@ freeInBind (AstBind _ rhs) = case rhs of
 -- them without an environment entry: the zero-width void actual,
 -- the erased state token, and nullary base constants (see
 -- 'lowerVar'); the standard handles (compared by identity in
--- 'hPutStr2Builtin', see Note [Standard Handles]); and
+-- 'hPutStr2Builtin', See Note [Standard Handles]); and
 -- GHC-generated 'Eq' dictionaries (matched by identity and ignored
--- in 'lookupBuiltin', see Note [Structural Assoc Lookup]); and the
+-- in 'lookupBuiltin', See Note [Structural Assoc Lookup]); and the
 -- external 'fst' projection (matched by identity and synthesized in
--- 'mapBuiltin', see Note [Strict Higher-Order List Combinators]).
+-- 'mapBuiltin', See Note [Strict Higher-Order List Combinators]).
 keepFree :: AstIdent -> Bool
 keepFree ident
   | isVoidPrim ident = False
@@ -5384,7 +5380,7 @@ keepFree ident
       Nothing -> True
 
 -- | GHC-generated 'Eq' dictionary identifier (see 'isEqDictArg' and
--- Note [Structural Assoc Lookup]): matched by identity at 'lookup'
+-- See Note [Structural Assoc Lookup]): matched by identity at 'lookup'
 -- use sites and never resolved through the environment, so it needs
 -- no capture.
 isEqDictIdent :: AstIdent -> Bool
@@ -5519,7 +5515,7 @@ checkNonRecSelf binder free =
 -- direct @fastcc@ code with captured free variables as leading
 -- parameters, zero heap allocation -- instead of a thunk object. A
 -- value-position occurrence materializes it as a first-class
--- closure object instead (see Note [First-Class Function Values]).
+-- closure object instead (See Note [First-Class Function Values]).
 lowerLocalBind :: Ctx -> AstBind -> M ()
 lowerLocalBind ctx (AstBind binder rhs) = case rhs of
   AstClosure update _ free args body _ _ -> do
@@ -5683,7 +5679,7 @@ memberInfo ctx expandRecFree types (AstBind binder rhs) = do
 
 -- | Bind one outlined member: allocate thunk objects, register function
 -- references (function members also join the generic-apply registry;
--- see Note [First-Class Function Values]).
+-- See Note [First-Class Function Values]).
 bindMember :: Member -> M ()
 bindMember info
   | mThunk info = do
@@ -5915,7 +5911,18 @@ emitFunCode ctx self code sig caps argBinders fellows body = do
       -- See Note [Spilled Capture Environment] at 'slotVal'.
       let slotVal pos ty
             | keptUser (capOff + pos) = (ValArg (capOff + pos), ty)
-            | otherwise = (ovfVals !! (capOff + pos - (limit - 1)), ty)
+            -- See Note [Spilled Capture Environment] (above): past the
+            -- register budget every slot rides the packed @%overflow@
+            -- struct, so the lookup below always succeeds; an
+            -- unreachable mismatch fails loudly instead of throwing
+            -- 'Prelude.!!'. See Note [Total Indexing] in
+            -- 'LlvmBitcodeAst'.
+            | otherwise =
+                ( fromMaybe
+                    (error "MstgToLlvmBitcode.slotVal: overflow slot out of range")
+                    (indexList ovfVals (capOff + pos - (limit - 1)))
+                , ty
+                )
           -- See Note [Spilled Capture Environment].
           rebind _ [] = []
           rebind i (CapVal ident (_, t) : rest) =
@@ -5971,11 +5978,13 @@ checkBlocks blocks = mapM_ check blocks
     entryName = case blocks of
       (b : _) -> blockName b
       [] -> "<no-blocks>"
-    check blk = case blockInsts blk of
-      [] -> lowerFail ("MstgToLlvmBitcode: empty block: " ++ blockName blk
+    -- See Note [Total Indexing] in 'LlvmBitcodeAst': one total split
+    -- covers both the empty block and the trailing-terminator check.
+    check blk = case snocView (blockInsts blk) of
+      Nothing -> lowerFail ("MstgToLlvmBitcode: empty block: " ++ blockName blk
                         ++ " (entry " ++ entryName ++ ")")
-      insts
-        | isTerminator (last insts) -> pure ()
+      Just (_, term)
+        | isTerminator term -> pure ()
         | otherwise ->
             lowerFail
               ("MstgToLlvmBitcode: block without terminator: "
@@ -6173,9 +6182,16 @@ bindTopArgs sig args = do
   let bind (j, (b, ty))
         | capOff + j < nKept =
             bindEnv (binderIdent b) (EVVal (ValArg (capOff + j)) ty)
+        -- Packed overflow arguments reload from the trailing
+        -- @ptr %overflow@ register (see 'bindTopArgs' above), so the
+        -- lookup below always succeeds; an unreachable mismatch fails
+        -- loudly instead of throwing 'Prelude.!!'. See Note [Total
+        -- Indexing] in 'LlvmBitcodeAst'.
         | otherwise =
             bindEnv (binderIdent b)
-              (EVVal (ovfVals !! (capOff + j - (limit - 1))) ty)
+              (EVVal (fromMaybe
+                (error "MstgToLlvmBitcode.bindTopArgs: overflow slot out of range")
+                (indexList ovfVals (capOff + j - (limit - 1)))) ty)
   mapM_ bind (zip [0 :: Int ..] (zip args argTys))
 
 -- | Top-level function: direct form, or an SSA phi backedge loop when
@@ -6247,13 +6263,27 @@ lowerLoopFun ctx funName self sig linkage args body = do
         if packed
           then loadOverflowArgs sig (ValArg (limit - 1))
           else pure []
+      -- Register-kept slots circulate as header phis (see 'patchLoop'
+      -- below); packed overflow slots reload per iteration, so both
+      -- lookups below always succeed. An unreachable mismatch fails
+      -- loudly instead of throwing 'Prelude.!!'. See Note [Total
+      -- Indexing] in 'LlvmBitcodeAst'.
       let bindArg (j, (b, ty))
             | capOff + j < nPhi =
                 bindEnv (binderIdent b)
-                  (EVVal (phis !! (capOff + j)) (ptys !! (capOff + j)))
+                  (EVVal (phiAt (capOff + j)) (ptyAt (capOff + j)))
             | otherwise =
                 bindEnv (binderIdent b)
-                  (EVVal (ovfVals !! (capOff + j - (limit - 1))) ty)
+                  (EVVal (ovfAt (capOff + j - (limit - 1))) ty)
+          phiAt k = fromMaybe
+            (error "MstgToLlvmBitcode.lowerLoopFun: phi index out of range")
+            (indexList phis k)
+          ptyAt k = fromMaybe
+            (error "MstgToLlvmBitcode.lowerLoopFun: param type index out of range")
+            (indexList ptys k)
+          ovfAt k = fromMaybe
+            (error "MstgToLlvmBitcode.lowerLoopFun: overflow slot out of range")
+            (indexList ovfVals k)
       mapM_ bindArg (zip [0 :: Int ..] (zip args argTys))
       lowerTail ctx self sig body)
   patched <- patchLoop hdr entry ptys nPhi backs blocks
@@ -6288,10 +6318,19 @@ patchLoop hdr entry ptys nPhi backs blocks = mapM patch blocks
       | otherwise =
           lowerFail
             "MstgToLlvmBitcode: self tail call arity differs from parameters"
+    -- 'checkBack' above fails closed unless every backedge carries
+    -- exactly @nPhi@ values, and @kept@ holds exactly @nPhi@ entries,
+    -- so the lookup below always succeeds; an unreachable mismatch
+    -- fails loudly instead of throwing 'Prelude.!!'. See Note [Total
+    -- Indexing] in 'LlvmBitcodeAst'.
     completed =
-      [ IPhi ty ((ValArg i, entry) : [(vals !! i, b) | (b, vals) <- backs])
+      [ IPhi ty ((ValArg i, entry) : [(backVal i b vals, b) | (b, vals) <- backs])
       | (i, ty) <- zip [0 :: Int ..] kept
       ]
+      where
+        backVal i _ vals = fromMaybe
+          (error "MstgToLlvmBitcode.patchLoop: backedge value index out of range")
+          (indexList vals i)
 
 -- | Top-level nullary closure: a memoized global thunk object plus
 -- a uniform 'thunkCodeTy' code function. Payload 0 is the code
@@ -6409,17 +6448,17 @@ putcharDecl =
   mkDecl "putchar" LExternal CCC i32 [(i32, [])] [] []
 
 -- | External POSIX @write@ declaration (file-descriptor byte output
--- for 'mstg.putErr'; see Note [Standard Handles]).
+-- for 'mstg.putErr'; See Note [Standard Handles]).
 writeDecl :: LlvmFunc
 writeDecl =
   mkDecl "write" LExternal CCC i64 [(i32, []), (TyPtr, []), (i64, [])] [] []
 
--- | External @exit@ declaration (see Note [Diagnostic Bottoms]).
+-- | External @exit@ declaration (See Note [Diagnostic Bottoms]).
 exitDecl :: LlvmFunc
 exitDecl =
   mkDecl "exit" LExternal CCC TyVoid [(i32, [])] [] [ANoreturn]
 
--- | External libc file declarations (see Note [Harness File Writes]):
+-- | External libc file declarations (See Note [Harness File Writes]):
 -- 'fopen'/'fclose' bracket withFile handles, 'fwrite'/'fputc' sink
 -- bytes, 'strlen' sizes NUL-terminated paths, 'free' releases the
 -- packed path buffer after 'fopen' has consumed it.
@@ -6450,15 +6489,15 @@ freeDecl =
 --
 -- * 'hPutStr2' on the 'stdout' handle writes a @[Char]@ heap spine
 --   byte by byte with 'putchar', and on the 'stderr' handle with
---   POSIX 'write' to file descriptor 2 (see Note [Standard Handles]),
+--   POSIX 'write' to file descriptor 2 (See Note [Standard Handles]),
 --   appending @'\n'@ when its flag is the 'True' constructor
 --   ('hPutStrLn'); any other handle or a malformed spine aborts
 --   loudly instead of misprinting.
 -- * 'GHC.Internal.Err.error' prints its message to file descriptor 2
 --   and aborts; 'GHC.Internal.System.Exit.exitFailure' exits with
---   status 1 (see Note [Diagnostic Bottoms]).
+--   status 1 (See Note [Diagnostic Bottoms]).
 -- * 'hSetBuffering1' is a write-through no-op returning the state
---   (see Note [Buffering Is Write-Through]).
+--   (See Note [Buffering Is Write-Through]).
 -- * 'itos'/'showWord' render exact decimal digits (correct for every
 --   'Int#'/'Word#', including 'minBound', via unsigned arithmetic).
 -- * 'show' for 'Double' computes the shortest round-trip decimal with
@@ -6485,7 +6524,7 @@ freeDecl =
 -- the handle argument by identity and dispatches to a fixed descriptor
 -- ('stdout' to file descriptor 1 via 'putchar' in 'mstg.putStr',
 -- 'stderr' to file descriptor 2 via POSIX 'write' in 'mstg.putErr').
--- 'withFile1' (see Note [Harness File Writes]) passes the 'FILE*' its
+-- 'withFile1' (See Note [Harness File Writes]) passes the 'FILE*' its
 -- 'fopen' returned through the same boundary. No other handle has a
 -- lowering, so any other handle refuses loudly at compile time; a
 -- malformed spine or a short write traps at run time.
@@ -6504,7 +6543,7 @@ freeDecl =
 -- native oracle proves it); a genuine trigger fails loudly instead of
 -- continuing with a fabricated value. The nullary division-error
 -- helpers ('divZeroError', 'overflowError') trap the same way, as do
--- the 'ioError' family (see Note [Frozen Call Stacks and IO Errors]),
+-- the 'ioError' family (See Note [Frozen Call Stacks and IO Errors]),
 -- 'Data.ByteString.moduleError' (the bytestring bounds-error bottom:
 -- semantically 'error' with a module prefix, so the same
 -- force-print-trap contract; its unit is matched version-agnostically
@@ -6561,11 +6600,11 @@ conIdent modName name =
     Nothing
     Nothing
 
--- | The 'stdout' handle (see Note [Standard Handles]).
+-- | The 'stdout' handle (See Note [Standard Handles]).
 stdoutIdent :: AstIdent
 stdoutIdent = baseIdent "GHC.Internal.IO.Handle.FD" "stdout"
 
--- | The 'stderr' handle (see Note [Standard Handles]).
+-- | The 'stderr' handle (See Note [Standard Handles]).
 stderrIdent :: AstIdent
 stderrIdent = baseIdent "GHC.Internal.IO.Handle.FD" "stderr"
 
@@ -6971,7 +7010,7 @@ emitPutStrHelp tags = do
       [(TyPtr, []), (TyInt 1, [])] [] [] blocks)
 
 -- | @mstg.putErr(s, nl)@: like 'mstg.putStr' but to file descriptor 2
--- via POSIX 'write' (see Note [Standard Handles]). The byte goes
+-- via POSIX 'write' (See Note [Standard Handles]). The byte goes
 -- through a one-byte caller-owned stack slot; a short write traps.
 emitPutErrHelp :: RtTags -> M ()
 emitPutErrHelp tags = do
@@ -7093,7 +7132,7 @@ ensureHelper name emitHelp = do
     False -> emitHelp
 
 -- | @mstg.eqString(s1, s2) -> i1@: exact @[Char]@ spine equality
--- (see Note [Strict Higher-Order List Combinators]). Iterative phi
+-- (See Note [Strict Higher-Order List Combinators]). Iterative phi
 -- loop: O(1) native stack at any spine length; length mismatch or
 -- any codepoint mismatch yields @0@, two exhausted spines yield
 -- @1@. Malformed spines trap loudly.
@@ -7211,7 +7250,7 @@ emitZipHelp ctx pairTag tags = do
   addFunc (mkFunc name LInternal CCFast TyPtr [(TyPtr, []), (TyPtr, [])] [] [] blocks)
 
 -- | @mstg.fst(p) -> ptr@: project the first component of a lifted
--- pair (see Note [Strict Higher-Order List Combinators]). The tag
+-- pair (See Note [Strict Higher-Order List Combinators]). The tag
 -- must be the document's @(,)@ tag; anything else traps loudly
 -- instead of misprojecting.
 emitFstHelp :: Integer -> M ()
@@ -7275,7 +7314,7 @@ emitGetArgsHelp ctx tags = do
   addFunc (mkFunc name LInternal CCFast TyPtr [] [] [] blocks)
 
 -- | @mstg.packCString(spine) -> ptr@: pack a @[Char]@ spine into a
--- NUL-terminated @malloc@'d buffer (see Note [Harness File Writes]).
+-- NUL-terminated @malloc@'d buffer (See Note [Harness File Writes]).
 -- Latin-1 encoding matching 'unpackCString#'; any codepoint above
 -- @0xFF@ traps loudly instead of truncating. Two traversals, no
 -- libc string calls: 'mstg.packLen' counts the spine, then
@@ -7305,7 +7344,7 @@ emitPackCStringHelp tags = do
     (mkFunc name LInternal CCFast TyPtr [(TyPtr, [])] [] [] blocks)
 
 -- | @mstg.packLen(spine) -> i64@: count @[Char]@ cons cells
--- (see Note [Harness File Writes]). Malformed spines trap loudly.
+-- (See Note [Harness File Writes]). Malformed spines trap loudly.
 emitPackLenHelp :: RtTags -> M ()
 emitPackLenHelp tags = do
   let name = "mstg.packLen"
@@ -7397,7 +7436,7 @@ emitPackFillHelp tags = do
 
 -- | @mstg.putFile(file, spine, nl)@: write a @[Char]@ spine to a
 -- @FILE*@ with 'fwrite', appending @'\\n'@ via 'fputc' when @nl@ is
--- set (see Note [Harness File Writes]). Returns the state as a
+-- set (See Note [Harness File Writes]). Returns the state as a
 -- one-field struct for the awaiting 'Solo#' case, exactly like
 -- 'mstg.putStr'. A short write traps loudly.
 emitPutFileHelp :: RtTags -> M ()
@@ -8093,7 +8132,7 @@ foreignStaticCall conv safety label isFunc args retTys
 --   a tag, @-5@, disjoint from every tag the backend produces --
 --   notably the black-hole tag @-4@, on which 'mstg.forceThunk'
 --   aborts; @-5@ falls through to the pass-through arm. See
---   'readTokTag' and Note [Thunk Blackholing and Update Frames]):
+--   'readTokTag' and See Note [Thunk Blackholing and Update Frames]):
 --   each continuation is a pure value the minting never evaluates,
 --   and 'ReadP.run' interprets the token with the same read-'Int'
 --   lexical rules either way (maximal munch yields exactly one pair
@@ -8132,7 +8171,7 @@ foreignStaticCall conv safety label isFunc args retTys
 -- both sides (native raises, the target aborts; both nonzero, never
 -- a fabricated value). Error-message strings ('readEither2\/5' CAFs)
 -- are never forced: 'errorWithoutStackTrace' ignores its message and
--- aborts (see Note [Diagnostic Bottoms]), since the message may name
+-- aborts (See Note [Diagnostic Bottoms]), since the message may name
 -- an unmaterializable external CAF.
 -- See Note [Canonical Integer Bignum Lowering] for the bignum core
 -- the same benchmarks need.
@@ -8141,7 +8180,7 @@ foreignStaticCall conv safety label isFunc args retTys
 i128 :: LlvmType
 i128 = TyInt 128
 
--- | Parser-token tag (see Note [Read-Int Token Lowering]): disjoint
+-- | Parser-token tag (See Note [Read-Int Token Lowering]): disjoint
 -- from thunk (0), indirection (-1), file-handle (-2), function (-3),
 -- the black-hole tag (-4, see Note [Thunk Blackholing and Update
 -- Frames]) and every positive data tag. @-4@ is deliberately NOT
@@ -8174,7 +8213,7 @@ intConIdent :: String -> AstIdent
 intConIdent = conIdent "GHC.Internal.Bignum.Integer"
 
 -- | Resolve the integer constructor tags from the linked document's
--- own table (see Note [Canonical Integer Bignum Lowering]). A
+-- own table (See Note [Canonical Integer Bignum Lowering]). A
 -- missing entry is a loud lowering failure, never a guessed tag.
 resolveIntTags :: Ctx -> M IntTags
 resolveIntTags ctx = do
@@ -8472,7 +8511,7 @@ numIntFromIntegerBuiltin ctx args = case args of
 
 -- | Unbox one 'Int' method argument: a bare word passes through,
 -- a heap object is entered and unboxed through the 'I#'\/'W#' box
--- family (see Note [Box Family Unboxing]).
+-- family (See Note [Box Family Unboxing]).
 unboxIntArg :: AstArg -> M LlvmValue
 unboxIntArg arg = do
   (val, ty) <- lowerArg arg
@@ -8624,7 +8663,7 @@ integerPowBuiltin ctx args = case args of
 -- See Note [Integer Big-Exponent Power] at 'powImpl2Builtin'.
 --
 -- | @powImpl_$spowImpl2 base exp@: exact @Integer@ power with a heap
--- 'Integer' exponent (see Note [Integer Big-Exponent Power]). The
+-- 'Integer' exponent (See Note [Integer Big-Exponent Power]). The
 -- base and the exponent are forced like every other bignum entry
 -- point; a non-heap argument refuses at compile time, and only an
 -- unrepresentable result traps at runtime (fail-closed, never a
@@ -8762,7 +8801,7 @@ wordPowBuiltin _ctx args = case args of
 
 -- | Specialized 'Ratio Integer' pair builtin: call the named helper
 -- with two forced heap arguments and reify the @(num, den)@ struct
--- (see Note [Canonical Integer Bignum Lowering]).
+-- (See Note [Canonical Integer Bignum Lowering]).
 ratioPairBuiltin :: Ctx -> [AstArg] -> String -> M (LlvmValue, LlvmType)
 ratioPairBuiltin ctx args name = case args of
   [xArg, yArg] -> do
@@ -8804,7 +8843,7 @@ ratioPlusBuiltin ctx args = case args of
     "MstgToLlvmBitcode: mstg.ratioPlus needs 4 heap arguments"
 
 -- | The @read @Int@ precision argument in either pipeline-legitimate
--- form (see Note [Read-Int Token Lowering]): the foreign
+-- form (See Note [Read-Int Token Lowering]): the foreign
 -- @ReadPrec.minPrec@ external, or its manifest-constant home-unit
 -- alias (@Prec 0@ re-homed under the linking module, same occurrence
 -- name and namespace, unit and module present, no parent
@@ -8821,7 +8860,7 @@ isReadMinPrec ident =
     && identUnit ident /= Nothing
     && identModule ident /= Nothing
 
--- | 'ReadP' @pure@ continuation (see Note [Read-Int Token Lowering]):
+-- | 'ReadP' @pure@ continuation (See Note [Read-Int Token Lowering]):
 -- the @reads :: String -> [(Int, String)]@ chain passes the 'ReadP'
 -- 'Applicative' @pure@ method where the @read@ chain passes
 -- @readEither<N>@. The instance dictionary stem takes the same
@@ -8921,7 +8960,7 @@ readEitherFullBuiltin ctx args = case args of
 
 -- | 'errorWithoutStackTrace': ignore the message (it may name an
 -- unmaterializable external CAF) and abort (see Note [Read-Int Token
--- Lowering] and Note [Diagnostic Bottoms]).
+-- Lowering] and See Note [Diagnostic Bottoms]).
 errorNoStackBuiltin :: [AstArg] -> M (LlvmValue, LlvmType)
 errorNoStackBuiltin _ = do
   _ <- emit
@@ -9087,7 +9126,7 @@ emitIntegerNormN = emitIntHelper "mstg.integerNormN" i64 [(TyPtr, []), (i64, [])
   pure ()
 
 -- | @mstg.integerCopyDown(dst, src, k)@: copy limbs @0..k-1@
--- (see Note [Canonical Integer Bignum Lowering]).
+-- (See Note [Canonical Integer Bignum Lowering]).
 emitIntegerCopyDown :: M ()
 emitIntegerCopyDown =
   emitIntHelper "mstg.integerCopyDown" TyVoid [(TyPtr, []), (TyPtr, []), (i64, [])] $ do
@@ -9245,7 +9284,7 @@ emitIntegerDivMag =
     pure ()
 
 -- | Shared @Div@\/@Mod@\/@DivMod@\/@QuotRem@ core with a floor flag
--- (see Note [Canonical Integer Bignum Lowering]).
+-- (See Note [Canonical Integer Bignum Lowering]).
 emitIntegerDivModQR :: IntTags -> M ()
 emitIntegerDivModQR tags =
   emitIntHelper "mstg.integerDivModQR" (TyStruct False [TyPtr, TyPtr])
@@ -9464,7 +9503,7 @@ emitIntegerSub tags = emitIntegerBinOp tags "mstg.integerSub"
     sBNeg <- emitV (IBinop BSub [] i64 (intConst i64 0) sB)
     emitIntegerAddBody tags sA nA pA sBNeg nB pB)
 
--- | @mstg.integerMul@ (see Note [Canonical Integer Bignum Lowering]).
+-- | @mstg.integerMul@ (See Note [Canonical Integer Bignum Lowering]).
 emitIntegerMul :: IntTags -> M ()
 emitIntegerMul tags = emitIntegerBinOp tags "mstg.integerMul"
   (\ sA nA pA sB nB pB -> do
@@ -9549,7 +9588,7 @@ emitIntegerToIntOp tags =
     pure ()
 
 -- | @mstg.integerPow(base, exp)@: exponentiation by squaring; negative
--- exponents trap (see Note [Canonical Integer Bignum Lowering]).
+-- exponents trap (See Note [Canonical Integer Bignum Lowering]).
 emitIntegerPowOp :: IntTags -> M ()
 emitIntegerPowOp tags =
   emitIntHelper "mstg.integerPow" TyPtr [(TyPtr, []), (i64, [])] $ do
@@ -9570,7 +9609,7 @@ emitIntegerPowOp tags =
     pure ()
 
 -- | Power loop: @loop(r, b, e) = e == 0 ? r : loop(e`&`1 ? r*b : r,
--- b*b, e>>1)@ (see Note [Canonical Integer Bignum Lowering]).
+-- b*b, e>>1)@ (See Note [Canonical Integer Bignum Lowering]).
 emitIntegerPowLoop :: M ()
 emitIntegerPowLoop =
   emitIntHelper "mstg.integerPowLoop" TyPtr [(TyPtr, []), (TyPtr, []), (i64, [])] $ do
@@ -9685,8 +9724,7 @@ emitIntegerHelpers tags = do
   emitRatioPlus
 
 -- | @mstg.integerGcd(a, b) -> Integer@: the non-negative greatest
--- common divisor via Euclid's loop on the truncating remainder (see
--- Note [Canonical Integer Bignum Lowering]). Magnitudes shrink every
+-- common divisor via Euclid's loop on the truncating remainder (See Note [Canonical Integer Bignum Lowering]). Magnitudes shrink every
 -- step, so the self-recursion terminates; @gcd 0 0 = 0@ exactly like
 -- the pinned oracle (no trap). The result is always non-negative
 -- (zero encodes as 'IS' @0@ through 'intEncode').
@@ -9895,7 +9933,7 @@ emitRatioReduce tags =
 
 -- | @mstg.ratioPercent(x, y) -> {num, den}@: the pinned-9.14
 -- @GHC.Internal.Real.(%)@ worker shape @x % y = reduce (x * signum y)
--- (abs y)@ (see Note [Canonical Integer Bignum Lowering]):
+-- (abs y)@ (See Note [Canonical Integer Bignum Lowering]):
 -- @3 % (-2) = -3/:2@, @0 % (-5) = 0/:1@ per the oracle. A zero
 -- denominator traps; otherwise the sign-folded pair reduces through
 -- 'mstg.ratioReduce'.
@@ -9964,7 +10002,7 @@ emitRatioPlus =
     pure ()
 
 -- | Load a 'C#' codepoint as a zero-extended 'i64' (ASCII comparisons
--- only; see Note [Read-Int Token Lowering]).
+-- only; See Note [Read-Int Token Lowering]).
 charCode :: LlvmValue -> M LlvmValue
 charCode box = do
   forced <- forceObj box
@@ -9975,7 +10013,7 @@ charCode box = do
 -- | Gate a list spine: 'Nil' runs @nilM@, a cons cell runs @consM@
 -- with @(headBox, tailRaw)@, anything else traps loudly. Validity is
 -- gated up front with an explicit trap block, so the join only ever
--- sees well-formed arms (see Note [Read-Int Token Lowering]).
+-- sees well-formed arms (See Note [Read-Int Token Lowering]).
 gateCons :: ReadTags -> LlvmValue -> LlvmType
   -> M (LlvmValue, LlvmType)
   -> (LlvmValue -> LlvmValue -> LlvmValue -> M (LlvmValue, LlvmType))
@@ -10013,7 +10051,7 @@ gateTagVal obj want = do
   beginBlock tOk
   pure ()
 
--- | Checked 'C#' codepoint load (see Note [Read-Int Token Lowering]).
+-- | Checked 'C#' codepoint load (See Note [Read-Int Token Lowering]).
 checkedCharCode :: ReadTags -> LlvmValue -> M LlvmValue
 checkedCharCode tags box = do
   forced <- forceObj box
@@ -10021,7 +10059,7 @@ checkedCharCode tags box = do
   charCode forced
 
 -- | @mstg.readSkipWs(s) -> ptr@: drop leading @[\\t\\n\\r ]@
--- (see Note [Read-Int Token Lowering]).
+-- (See Note [Read-Int Token Lowering]).
 emitReadSkipWs :: ReadTags -> M ()
 emitReadSkipWs tags =
   emitIntHelper "mstg.readSkipWs" TyPtr [(TyPtr, [])] $ do
@@ -10060,7 +10098,7 @@ emitReadSkipWs tags =
     pure ()
 
 -- | @mstg.readHead(s) -> i64@: head codepoint, or -1 on 'Nil'
--- (see Note [Read-Int Token Lowering]).
+-- (See Note [Read-Int Token Lowering]).
 emitReadHead :: ReadTags -> M ()
 emitReadHead tags =
   emitIntHelper "mstg.readHead" i64 [(TyPtr, [])] $ do
@@ -10073,7 +10111,7 @@ emitReadHead tags =
     pure ()
 
 -- | Digit value and validity for a codepoint in the given base
--- (see Note [Read-Int Token Lowering]).
+-- (See Note [Read-Int Token Lowering]).
 readDigit :: LlvmValue -> LlvmValue -> M (LlvmValue, LlvmValue)
 readDigit c base = do
   is10 <- emitV (ICmp ICmpEq i64 base (intConst i64 10))
@@ -10109,7 +10147,7 @@ readDigit c base = do
   pure (dv, valid)
 
 -- | @mstg.readDigits(s, base, acc, count) -> {acc, count, tail}@:
--- maximal digit munch (see Note [Read-Int Token Lowering]).
+-- maximal digit munch (See Note [Read-Int Token Lowering]).
 emitReadDigits :: ReadTags -> M ()
 emitReadDigits tags =
   emitIntHelper "mstg.readDigits" (TyStruct False [i64, i64, TyPtr])
@@ -10147,7 +10185,7 @@ emitReadDigits tags =
     pure ()
 
 -- | @mstg.readIntRun(parser, str) -> [(Int, String)]@: interpret the
--- token parser (see Note [Read-Int Token Lowering]).
+-- token parser (See Note [Read-Int Token Lowering]).
 emitReadIntRun :: ReadTags -> M ()
 emitReadIntRun tags =
   emitIntHelper "mstg.readIntRun" TyPtr [(TyPtr, []), (TyPtr, [])] $ do
@@ -10224,7 +10262,7 @@ emitReadIntRun tags =
     pure ()
 
 -- | @mstg.readEitherFull(xs) -> [a]@: keep pairs with an empty
--- remainder (see Note [Read-Int Token Lowering]).
+-- remainder (See Note [Read-Int Token Lowering]).
 emitReadEitherFull :: ReadTags -> M ()
 emitReadEitherFull tags =
   emitIntHelper "mstg.readEitherFull" TyPtr [(TyPtr, [])] $ do
@@ -10503,7 +10541,7 @@ lowerBuiltinApp ctx callee args
       Just <$> itosBuiltin ctx args
   | isBaseFn callee "GHC.Internal.Show" "showWord" =
       Just <$> showWordBuiltin ctx args
-  -- Boxed fixed-width byte swaps (see Note [Boxed Word Byte Swaps]).
+  -- Boxed fixed-width byte swaps (See Note [Boxed Word Byte Swaps]).
   | isBaseFn callee "GHC.Internal.Word" "byteSwap16" =
       Just <$> byteSwapWordBuiltin ctx args 16
   | isBaseFn callee "GHC.Internal.Word" "byteSwap32" =
@@ -10541,15 +10579,15 @@ lowerBuiltinApp ctx callee args
       Just <$> bitsWord64Builtin ctx args ICtlz
   | isBaseFn callee "GHC.Internal.Word" "$fFiniteBitsWord64_$ccountTrailingZeros" =
       Just <$> bitsWord64Builtin ctx args ICttz
-  -- List index worker (see Note [List Index Worker]): call stack,
+  -- List index worker (See Note [List Index Worker]): call stack,
   -- spine and bare 'Int#' index in, element out.
   | isBaseFn callee "GHC.Internal.List" "$w!!" =
       Just <$> indexBuiltin ctx args
-  -- List take worker (see Note [List Unsafe Take]): bare 'Int#'
+  -- List take worker (See Note [List Unsafe Take]): bare 'Int#'
   -- count and spine in, prefix list out.
   | isBaseFn callee "GHC.Internal.List" "$wunsafeTake" =
       Just <$> unsafeTakeBuiltin ctx args
-  -- Lazy infinite spine builder (see Note [List Iterate]): known
+  -- Lazy infinite spine builder (See Note [List Iterate]): known
   -- lifted-to-lifted function and variable seed in, spine out.
   | isBaseFn callee "GHC.Internal.List" "iterate" =
       Just <$> iterateBuiltin ctx args
@@ -10557,7 +10595,7 @@ lowerBuiltinApp ctx callee args
   -- Tail Empty]): call stack in, never returns.
   | isBaseFn callee "GHC.Internal.List" "lvl" =
       Just <$> tailEmptyBuiltin args
-  -- List length worker (see Note [List Length Worker]): spine plus
+  -- List length worker (See Note [List Length Worker]): spine plus
   -- bare 'Int#' accumulator in, bare 'Int#' out.
   | isBaseFn callee "GHC.Internal.List" "$wlenAcc" =
       Just <$> lenAccBuiltin ctx args
@@ -10573,7 +10611,7 @@ lowerBuiltinApp ctx callee args
       Just <$> errorBuiltin ctx args
   | isBaseFn callee "GHC.Internal.System.Exit" "exitFailure" =
       Just <$> exitFailureBuiltin args
-  -- 'Data.ByteString.moduleError' (see Note [Diagnostic Bottoms]):
+  -- 'Data.ByteString.moduleError' (See Note [Diagnostic Bottoms]):
   -- the bytestring bounds-error bottom; same fail-loudly contract
   -- as 'error'. The unit is version-pinned (see 'isExtFn'), so only
   -- the (module, name) pair is matched.
@@ -10593,7 +10631,7 @@ lowerBuiltinApp ctx callee args
       Just <$> bsPackLenBytesBuiltin ctx args
   | isExtFn callee "Data.ByteString.Lazy.Internal" "$wgoLen" =
       Just <$> bsGoLenBuiltin ctx callee args
-  -- 'patError' (see Note [Diagnostic Bottoms]): the incomplete-
+  -- 'patError' (See Note [Diagnostic Bottoms]): the incomplete-
   -- pattern bottom (@Addr# -> a@); the unboxed message names no
   -- materializable value, so it aborts like 'errorWithoutStackTrace'.
   | isBaseFn callee "GHC.Internal.Control.Exception.Base" "patError" =
@@ -10680,7 +10718,7 @@ lowerBuiltinApp ctx callee args
       Just <$> integerBitwiseBuiltin ctx args 2
   | isBaseFn callee "GHC.Internal.Bignum.Integer" "integerToInt#" =
       Just <$> integerToIntBuiltin ctx args
-  -- 'Word#' to 'Integer' conversion (see Note [Integer From Word]):
+  -- 'Word#' to 'Integer' conversion (See Note [Integer From Word]):
   -- one bare word in, one heap 'Integer' out.
   | isBaseFn callee "GHC.Internal.Bignum.Integer" "integerFromWord#" =
       Just <$> integerFromWordBuiltin ctx args
@@ -10715,7 +10753,7 @@ lowerBuiltinApp ctx callee args
       Just <$> ratioReduceBuiltin ctx args
   | isBaseFn callee "GHC.Internal.Real" "$w$s$c+" =
       Just <$> ratioPlusBuiltin ctx args
-  -- 'read @Int' chain (see Note [Read-Int Token Lowering]): the
+  -- 'read @Int' chain (See Note [Read-Int Token Lowering]): the
   -- version-tolerant worker shapes ('$w$sreadNumber<N>',
   -- 'readEither<N>'); anything else falls through. The filter keeps
   -- the digit-suffixed-only match so a partial application of the
@@ -10726,7 +10764,7 @@ lowerBuiltinApp ctx callee args
       Just <$> readRunBuiltin ctx args
   | isSuffixedBaseFn "GHC.Internal.Text.Read" "readEither" callee =
       Just <$> readEitherFullBuiltin ctx args
-  -- 'errorWithoutStackTrace' (see Note [Diagnostic Bottoms]): the
+  -- 'errorWithoutStackTrace' (See Note [Diagnostic Bottoms]): the
   -- message may name an unmaterializable external CAF, so unlike
   -- 'error' the message is never forced or printed; the abort is the
   -- whole observable behavior on the taken path.
@@ -11125,7 +11163,7 @@ tailEmptyBuiltin args = case args of
 -- @case xs of { [] -> head1 cs; ... }@. Entering one means the
 -- pinned oracle raises (exiting nonzero), so the lowering traps
 -- loudly instead of returning a fabricated value, exactly like
--- 'lvl' (see Note [List Tail Empty]). Any other arity is a loud
+-- 'lvl' (See Note [List Tail Empty]). Any other arity is a loud
 -- refusal, never a guessed closure.
 -- See Note [Empty-List Error Closures] at 'emptyListBottomBuiltin'.
 emptyListBottomBuiltin :: [AstArg] -> M (LlvmValue, LlvmType)
@@ -11224,7 +11262,7 @@ emitAppendHelp tags = do
 -- read-then-write is observably atomic. Running a finalizer list
 -- ('addForeignPtrConcFinalizer2') walks the spine and applies each
 -- 'IO ()' action to the state through the shared generic-apply
--- dispatch (see Note [First-Class Function Values]): heads are
+-- dispatch (See Note [First-Class Function Values]): heads are
 -- ordinary outlined functions, so the true callee always survives
 -- the registry filter while same-shaped impostors drop out. The
 -- unit result is the shared @()@ global (actions return it too).
@@ -11321,7 +11359,7 @@ runForeignPtrFinalizersBuiltin ctx args = case args of
     "MstgToLlvmBitcode: addForeignPtrConcFinalizer2 needs a finalizer list and state"
 
 -- | @mstg.runFinalizers(xs, s) -> ptr@: run one Haskell finalizer
--- list synchronously (see Note [ForeignPtr Finalizers]). Direct
+-- list synchronously (See Note [ForeignPtr Finalizers]). Direct
 -- self-recursion: each level runs one 'IO ()' action, so the
 -- native stack grows with the finalizer list exactly like the
 -- 'IO' sequencing it replaces; finalizer lists are short by
@@ -11405,7 +11443,7 @@ unsafeTakeBuiltin ctx args = case args of
     "MstgToLlvmBitcode: $wunsafeTake needs a count and a spine"
 
 -- | @mstg.unsafeTake(n, spine) -> ptr@: strict prefix onto a
--- bare-'Int#' count (see Note [List Unsafe Take]). A flat
+-- bare-'Int#' count (See Note [List Unsafe Take]). A flat
 -- destination-passing loop, never native self-recursion: @n <= 0@ or
 -- @[]@ yields a fresh tag-only @[]@ object (observably identical to
 -- the shared global: immutable nullaries carry no identity), the
@@ -11709,7 +11747,7 @@ bsPackLenBytesBuiltin ctx args = case args of
     "MstgToLlvmBitcode: $wunsafePackLenBytes needs a length and a spine"
 
 -- | @mstg.bsPackFill(buf, n, xs) -> i64@: fill the zeroed buffer
--- from the @[Word8]@ spine (see Note [ByteString Builder Workers]),
+-- from the @[Word8]@ spine (See Note [ByteString Builder Workers]),
 -- returning the byte count. @[]@ ends the fill; a cons cell unboxes
 -- its @W8#@ head (tag-checked) and stores the low byte, trapping on
 -- overrun; anything else traps.
@@ -11813,7 +11851,7 @@ bsCheckedAdd a b = do
   pure s
 
 -- | @mstg.bsGoLenSum(xs) -> i64@: checked length of a lazy spine
--- (see Note [ByteString Builder Workers]). @Empty@ ends the sum; a
+-- (See Note [ByteString Builder Workers]). @Empty@ ends the sum; a
 -- @Chunk@ adds its length lane with checked addition and recurses on
 -- the tail; anything else traps.
 emitBsGoLenSumHelp :: Ctx -> BsTags -> M ()
@@ -11898,7 +11936,7 @@ emitBsGoCopyLoop tags xs dst = do
   pure (out, TyPtr)
 
 -- | @Data.ByteString.Builder.Internal.$wwrappedBytesCopyStep@
--- (see Note [ByteString Builder Workers]): @(src, contents, len,
+-- (See Note [ByteString Builder Workers]): @(src, contents, len,
 -- step, dst, dstEnd, state)@ in, the @BuildSignal@ out (the state
 -- lane is erased, so the pair is a single object). The whole @$wgo@
 -- loop is delegated to the registered backend continuation (see
@@ -11951,7 +11989,7 @@ ensureBsCopyCont ctx callee = do
   ensureHelper "mstg.bsFinalStep" (emitBsFinalStepHelp ctx)
 
 -- | @mstg.bsCopyStepCont(src, contents, len, step, range, state)@
--- (see Note [ByteString Builder Workers]): the backend @$wgo@ loop
+-- (See Note [ByteString Builder Workers]): the backend @$wgo@ loop
 -- for the wrapped copy step, mirroring the pinned unfolding lane for
 -- lane. Fits: copy and apply the step to the advanced range.
 -- Overflows: copy what fits and return @BufferFull@ with a fresh
@@ -12044,7 +12082,7 @@ bsNewBuffer plainPtrTag n = do
   pure (fpc, base, end)
 
 -- | Prepend the filled prefix @[base, op)@ as a flat lazy @Chunk@
--- ahead of @tail@ (see Note [ByteString Builder Workers]); an empty
+-- ahead of @tail@ (See Note [ByteString Builder Workers]); an empty
 -- prefix links @tail@ directly, exactly like @wrapChunk@.
 bsPrependChunk :: BsTags -> LlvmValue -> LlvmValue -> LlvmValue -> LlvmValue -> M LlvmValue
 bsPrependChunk tags base op fpc rest = do
@@ -12275,7 +12313,7 @@ iterateBuiltin ctx args = case args of
         caps <- resolveCaptured ctx [xIdent]
         emitIterateStepHelp ctx tags stepCode appCode funCode funSig caps xIdent
         -- The initial tail captures the first application, never the
-        -- bare seed (see Note [List Iterate]): forcing @t0@ runs
+        -- bare seed (See Note [List Iterate]): forcing @t0@ runs
         -- stepCode with the capture as its seed and builds the head
         -- from that capture, so capturing @x0@ would duplicate the
         -- seed as the second spine element. The capture shape mirrors
@@ -12382,7 +12420,7 @@ indexBuiltin ctx args = case args of
     "MstgToLlvmBitcode: $w!! needs a call stack, a spine and an Int# index"
 
 -- | @mstg.index(spine, idx) -> ptr@: strict spine indexing onto a
--- bare-'Int#' index (see Note [List Index Worker]). Direct
+-- bare-'Int#' index (See Note [List Index Worker]). Direct
 -- self-recursion (the supported fragment's rule for tail recursion,
 -- exactly like 'mstg.revAppend'): a negative index or @[]@ traps
 -- loudly, index 0 returns the lazy head element, and a positive
@@ -12430,7 +12468,7 @@ emitIndexHelp tags = do
   addFunc (mkFunc name LInternal CCFast TyPtr [(TyPtr, []), (i64, [])] [] [] blocks)
 
 -- | @mstg.lenAcc(spine, acc) -> i64@: strict spine length onto a
--- bare-'Int#' accumulator (see Note [List Length Worker]). Direct
+-- bare-'Int#' accumulator (See Note [List Length Worker]). Direct
 -- self-recursion (the supported fragment's rule for tail recursion,
 -- exactly like 'mstg.revAppend'): @[]@ returns the accumulator, a
 -- cons forces its tail and recurs with @acc+1@ (wrapping 'add' is
@@ -12580,7 +12618,7 @@ reverse1Builtin args = case args of
 -- 'emitZipHelp' and 'emitFstHelp'.
 --
 -- | @eqString s1 s2@: exact @[Char]@ spine equality as a shared
--- 'Bool' nullary (see Note [Strict Higher-Order List Combinators]).
+-- 'Bool' nullary (See Note [Strict Higher-Order List Combinators]).
 -- See Note [Strict Higher-Order List Combinators].
 eqStringBuiltin :: Ctx -> [AstArg] -> M (LlvmValue, LlvmType)
 eqStringBuiltin ctx args = case args of
@@ -12767,7 +12805,7 @@ emitMapLoop ctx loopName loopSig funCode funSig frees tags = do
 -- 'emitLookupKeyEq' and 'emitLookupLoop'.
 
 -- | Document tags the assoc-lookup builtins resolve once per document
--- (see Note [Structural Assoc Lookup]).
+-- (See Note [Structural Assoc Lookup]).
 data LookupTags = LookupTags
   { lkCons :: Integer
   , lkNil :: Integer
@@ -12777,7 +12815,7 @@ data LookupTags = LookupTags
   }
 
 -- | Resolve the assoc-lookup tags from the document's own constructor
--- table (see Note [Structural Assoc Lookup]). A missing entry is a
+-- table (See Note [Structural Assoc Lookup]). A missing entry is a
 -- loud failure, never a guessed tag.
 resolveLookupTags :: Ctx -> M LookupTags
 resolveLookupTags ctx = do
@@ -12788,8 +12826,7 @@ resolveLookupTags ctx = do
   pure
     (LookupTags (rtCons tags) (rtNil tags) pairTag justTag nothingTag)
 
--- | GHC-generated 'Eq' dictionary argument of a 'lookup' call (see
--- Note [Structural Assoc Lookup]): the '$fEq' occurrence family from a
+-- | GHC-generated 'Eq' dictionary argument of a 'lookup' call (See Note [Structural Assoc Lookup]): the '$fEq' occurrence family from a
 -- base 'Eq' module, or a specialization thereof (the '$s$' marker GHC
 -- adds when specializing, which user code never carries).
 isEqDictArg :: AstArg -> Bool
@@ -12825,7 +12862,7 @@ ensureLookupCore tags = do
   ensureHelper "mstg.lookupLoop" (emitLookupLoop tags)
 
 -- | @mstg.keyEq(a, b) -> i1@: structural key equality at SPINE level
--- (see Note [Structural Assoc Lookup]). Both sides are forced;
+-- (See Note [Structural Assoc Lookup]). Both sides are forced;
 -- differing tags trap (ill-typed). @[]@ equals @[]@; @(:)@ compares
 -- heads with 'mstg.keyEqBox' and tails recursively with 'mstg.keyEq';
 -- anything else traps loudly. Boxes never reach this helper: element
@@ -12893,7 +12930,7 @@ emitLookupKeyEq tags =
     pure ()
 
 -- | @mstg.keyEqBox(a, b) -> i1@: payload equality at ELEMENT level
--- (see Note [Structural Assoc Lookup]). Both sides are forced;
+-- (See Note [Structural Assoc Lookup]). Both sides are forced;
 -- differing tags trap (ill-typed). 'Char'/'Int'/'Word' boxes compare
 -- by payload word. A @(:)@ cell here is an ill-typed element (nested
 -- spines are compared by 'mstg.keyEq', never here) and traps loudly,
@@ -13051,13 +13088,13 @@ unpackAppendCStringUtf8Builtin ctx args = case args of
 
 -- | @hPutStr2 h str True s@: write a @[Char]@ spine, appending
 -- @\'\\n\'@ for the 'True' flag. The handle selects the sink by
--- identity (see Note [Standard Handles]): 'stdout' writes to file
+-- identity (See Note [Standard Handles]): 'stdout' writes to file
 -- descriptor 1 via 'mstg.putStr', 'stderr' to file descriptor 2 via
 -- 'mstg.putErr'. Any other handle must be a 'withFile1' file object
--- (see Note [Harness File Writes]): its tag is checked against
+-- (See Note [Harness File Writes]): its tag is checked against
 -- 'fileHandleTag' and the bytes sink through 'mstg.putFile' with the
 -- @FILE*@ from payload 0; any other tag traps loudly.
--- See Note [Standard Handles] and Note [Harness File Writes].
+-- See Note [Standard Handles] and See Note [Harness File Writes].
 hPutStr2Builtin :: Ctx -> [AstArg] -> M (LlvmValue, LlvmType)
 hPutStr2Builtin ctx args = case args of
   [hArg, sArg, nlArg, stArg] -> do
@@ -13124,7 +13161,7 @@ hPutStr2Builtin ctx args = case args of
   _ -> lowerFail "MstgToLlvmBitcode: hPutStr2 needs 4 args"
 
 -- | @error cs msg@: print the forced message prefix to file
--- descriptor 2 and abort (see Note [Diagnostic Bottoms]). The
+-- descriptor 2 and abort (See Note [Diagnostic Bottoms]). The
 -- 'CallStack' argument is never inspected (it is pure data whose
 -- construction cannot diverge), so it is not lowered. Any other
 -- argument shape refuses loudly.
@@ -13176,7 +13213,7 @@ errorBuiltin ctx args = case args of
 -- behind 'mallocBytes', or the 'PushCallStack' 'ioException3'\/
 -- 'ioError5' metadata behind the frozen evidence), and
 -- 'errorWithoutStackTrace' sets the precedent of ignoring the
--- payload (see Note [Diagnostic Bottoms]). Any other body shape
+-- payload (See Note [Diagnostic Bottoms]). Any other body shape
 -- refuses loudly: a body that must observe the frozen stack
 -- (notably 'getCallStack') cannot be served without a call-stack
 -- representation, and guessing one would be silent miscompilation.
@@ -13184,13 +13221,13 @@ errorBuiltin ctx args = case args of
 -- 'withFrozenCallStackBuiltin', 'isIoErrorFn' and 'isWfcErrorTail'.
 
 -- | @ioError ev exc s@\/@ioError1 ev exc s@\/@ioException ev exc s@:
--- abort (see Note [Frozen Call Stacks and IO Errors]). The
+-- abort (See Note [Frozen Call Stacks and IO Errors]). The
 -- evidence, exception and state arguments are never lowered: the
 -- exception payload may name an unmaterializable external CAF (like
 -- the allocation-site strings behind 'mallocBytes'), so forcing it
 -- would refuse programs whose abort path is perfectly servable;
 -- 'errorWithoutStackTrace' sets the precedent of ignoring the
--- payload (see Note [Diagnostic Bottoms]). Any other arity refuses
+-- payload (See Note [Diagnostic Bottoms]). Any other arity refuses
 -- loudly.
 ioErrorBuiltin :: [AstArg] -> M (LlvmValue, LlvmType)
 ioErrorBuiltin args = case args of
@@ -13226,7 +13263,7 @@ withFrozenCallStackBuiltin _ctx args = case args of
        ++ show (length args) ++ " args")
 
 -- | @exitFailure s@: exit the process with status 1
--- (see Note [Diagnostic Bottoms]).
+-- (See Note [Diagnostic Bottoms]).
 -- See Note [Diagnostic Bottoms].
 exitFailureBuiltin :: [AstArg] -> M (LlvmValue, LlvmType)
 exitFailureBuiltin args = case args of
@@ -13243,7 +13280,7 @@ exitFailureBuiltin args = case args of
   _ -> lowerFail "MstgToLlvmBitcode: exitFailure needs the state token"
 
 -- | @moduleError ev dict msg@: the bytestring bounds-error bottom
--- (see Note [Diagnostic Bottoms]). Same fail-loudly contract as
+-- (See Note [Diagnostic Bottoms]). Same fail-loudly contract as
 -- 'error': force the message to WHNF, write it to descriptor 2, and
 -- trap. The call-stack evidence and implicit-parameter dictionary
 -- are ignored (never materialized, like every other bottom). Any
@@ -13287,7 +13324,7 @@ patErrorBuiltin args = case args of
   _ -> lowerFail "MstgToLlvmBitcode: patError needs one message"
 
 -- | @hSetBuffering1 h mode s@: write-through no-op returning the state
--- (see Note [Buffering Is Write-Through]). The handle must be a
+-- (See Note [Buffering Is Write-Through]). The handle must be a
 -- variable naming a standard handle; the mode must lower to a
 -- 'Buffering' constructor (any of the three modes is accepted, as all
 -- are byte-identical under write-through). Anything else refuses
@@ -13384,18 +13421,18 @@ wallocaGetArgsBuiltin ctx args = case args of
 -- 'emitPackCStringHelp', 'emitPutFileHelp' and 'hPutStr2Builtin'.
 --
 -- | A 'withFile1' file-handle object tag. Disjoint from every tag
--- the backend produces (see Note [Harness File Writes]).
+-- the backend produces (See Note [Harness File Writes]).
 fileHandleTag :: Integer
 fileHandleTag = -2
 
--- | 'IOMode' constructor identities (see Note [Harness File Writes]).
+-- | 'IOMode' constructor identities (See Note [Harness File Writes]).
 writeModeIdent, appendModeIdent, readModeIdent :: AstIdent
 writeModeIdent = conIdent "GHC.Internal.IO.IOMode" "WriteMode"
 appendModeIdent = conIdent "GHC.Internal.IO.IOMode" "AppendMode"
 readModeIdent = conIdent "GHC.Internal.IO.IOMode" "ReadMode"
 
 -- | @withFile1 [path, mode, action, state]@: open, bracket, and
--- close (see Note [Harness File Writes]).
+-- close (See Note [Harness File Writes]).
 -- See Note [Harness File Writes].
 withFile1Builtin :: Ctx -> [AstArg] -> M (LlvmValue, LlvmType)
 withFile1Builtin ctx args = case args of
@@ -13484,13 +13521,15 @@ runMainIO1Builtin ctx args = case args of
         "MstgToLlvmBitcode: runMainIO1 needs a known function action"
     let params = sigParams sig
     (sVal, sTy) <- lowerArg sArg
-    actuals <- case (params, freevals) of
-      ([], _) -> lowerFail
+    -- See Note [Total Indexing] in 'LlvmBitcodeAst': the state rides
+    -- the last slot, so a non-empty parameter list splits totally.
+    actuals <- case snocView params of
+      Nothing -> lowerFail
         "MstgToLlvmBitcode: runMainIO1 action takes no state"
-      _ | length params == length freevals + 1 -> do
-              let wantTy = last params
-              sActual <- coerceTo (sVal, sTy) wantTy
-              pure (freevals ++ [(sActual, wantTy)])
+      Just (_, wantTy)
+        | length params == length freevals + 1 -> do
+            sActual <- coerceTo (sVal, sTy) wantTy
+            pure (freevals ++ [(sActual, wantTy)])
         | otherwise -> lowerFail
             "MstgToLlvmBitcode: runMainIO1 action shape unsupported"
     (v, t) <- callWith TailNone ctx name sig actuals
@@ -13644,7 +13683,7 @@ emitIntPartPadHelp = do
       [(i64, []), (TyPtr, []), (i64, []), (i64, []), (TyPtr, [])] [] [] blocks)
 
 -- | @mstg.countDigits(r) -> i64@: decimal digit count of @r@
--- (see Note [Integer ShowsPrec Worker]). Every call site passes
+-- (See Note [Integer ShowsPrec Worker]). Every call site passes
 -- @r < 10^18@, so the self-recursion depth is bounded by 18
 -- (native stack frames, like 'mstg.append').
 emitCountDigitsHelp :: M ()
@@ -14490,7 +14529,7 @@ mstgAllocSlow =
 -- 'mstgForce'.
 --
 -- | Single-threaded memoizing thunk forcing with update-on-first-force
--- and blackholing (see Note [Thunk Blackholing and Update Frames]).
+-- and blackholing (See Note [Thunk Blackholing and Update Frames]).
 -- The argument and result are opaque 'TyPtr', and the result is
 -- always the object holding the value: a thunk is blackholed, then
 -- entered, updated to indirection, and its result object returned; a
@@ -15241,8 +15280,7 @@ mainActuals sig = do
     ov -> (: []) <$> buildOverflowStruct sig (replicate (length ov) voidDummy)
   pure (capVs ++ replicate (length (sigCallParams sig)) voidDummy ++ ovfPtr)
 
--- | Prefix an @IO@ entry body with the argument-vector stash (see
--- Note [Program Arguments]): @main(i32 %argc, ptr %argv)@ stores
+-- | Prefix an @IO@ entry body with the argument-vector stash (See Note [Program Arguments]): @main(i32 %argc, ptr %argv)@ stores
 -- the count (sign-extended to @i64@) and the vector into
 -- @mstg.argc@ and @mstg.argv@, then enters the body at
 -- @entry.cont@.

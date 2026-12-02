@@ -38,6 +38,7 @@ import LlvmCastEliminator (constTypeOf, instResultTypeOf, producesResult)
 
 import Data.Map.Strict (Map)
 import qualified Data.Map.Strict as Map
+import Data.Maybe (fromMaybe)
 import Data.Set (Set)
 import qualified Data.Set as Set
 
@@ -207,7 +208,11 @@ lintFunc fnMap syms funcNames f = case funBody f of
           | db == bi ->
               [LintScopeViolation fname
                 ("tmp %" ++ show k ++ ": used before definition")]
-          | Set.member db (doms !! bi) -> []
+          -- See Note [Total Indexing]: @bi@ ranges over block indices
+          -- and @doms@ holds one set per block, so the lookup below
+          -- always succeeds; the empty-set default only fires on an
+          -- unreachable internal mismatch (reported, never a crash).
+          | Set.member db (fromMaybe Set.empty (indexList doms bi)) -> []
           | otherwise ->
               [LintScopeViolation fname
                 ("tmp %" ++ show k
@@ -222,7 +227,10 @@ lintFunc fnMap syms funcNames f = case funBody f of
           [LintScopeViolation fname ("tmp %" ++ show k ++ ": out of range")]
         Just (db, _)
           | db == p -> []
-          | Set.member db (doms !! p) -> []
+          -- See Note [Total Indexing]: @p@ is a block index into the
+          -- per-block @doms@ list; the default only fires on an
+          -- unreachable internal mismatch (reported, never a crash).
+          | Set.member db (fromMaybe Set.empty (indexList doms p)) -> []
           | otherwise ->
               [LintScopeViolation fname
                 ("tmp %" ++ show k
@@ -338,9 +346,9 @@ buildTypes argTs funcs insts rids = go Map.empty (zip rids insts)
 resolver :: [LlvmType] -> Set String -> Map Int LlvmType
          -> LlvmValue -> Maybe LlvmType
 resolver argTs funcs env v = case v of
-  ValArg n
-    | n >= 0 && n < length argTs -> Just (argTs !! n)
-    | otherwise -> Nothing
+  -- See Note [Total Indexing]: total positional lookup with the same
+  -- fail-closed 'Nothing' the old two-sided guard produced.
+  ValArg n -> indexList argTs n
   ValTmp k -> Map.lookup k env
   ValConst c -> constTypeOf c
   ValConstTy t _ -> Just t
@@ -352,7 +360,9 @@ resolver argTs funcs env v = case v of
 -- no edge; they are reported separately).
 predLists :: [LlvmBlock] -> Map String Int -> [[Int]]
 predLists blocks idx =
-  [[i | i <- [0 .. n - 1], j `elem` (succs !! i)] | j <- [0 .. n - 1]]
+  -- See Note [Total Indexing]: zipping pairs each block index with its
+  -- own successor list instead of re-indexing by position.
+  [[i | (i, ss) <- zip [0 ..] succs, j `elem` ss] | j <- [0 .. n - 1]]
   where
     n :: Int
     n = length blocks
@@ -394,11 +404,18 @@ dominators n preds = fixpoint initial
       where
         step :: Int -> Set Int
         step 0 = Set.singleton 0
-        step i = case preds !! i of
-          [] -> Set.singleton i
-          (p : ps) ->
+        -- See Note [Total Indexing]: @step@ runs over @[0 .. n - 1]@
+        -- with one predecessor list and dominator set per block, so
+        -- every lookup below succeeds; the defaults only fire on an
+        -- unreachable internal mismatch (treated as an unreachable
+        -- block, reported downstream, never a crash).
+        step i = case indexList preds i of
+          Just (p : ps) ->
             Set.insert i (foldl Set.intersection
-                            (ds !! p) [ds !! q | q <- ps])
+                            (fromMaybe Set.empty (indexList ds p))
+                            [fromMaybe Set.empty (indexList ds q)
+                            | q <- ps])
+          _ -> Set.singleton i
 
 -- ---------------------------------------------------------------------------
 -- * Terminators and labels
@@ -407,25 +424,51 @@ dominators n preds = fixpoint initial
 -- | True for block terminators.
 isTerminator :: LlvmInst -> Bool
 isTerminator i = case i of
+  -- Every terminator enumerates 'True'; every other constructor is an
+  -- explicit 'False' (no wildcard) so a future 'LlvmInst' constructor
+  -- fails the '-Wall -Werror' gate until it is classified here.
   IRet _ -> True
   IBr _ -> True
   ICondBr _ _ _ -> True
   ISwitch _ _ _ _ -> True
   IUnreachable -> True
-  _ -> False
+  IBinop {} -> False
+  IFNeg {} -> False
+  ICast {} -> False
+  ICmp {} -> False
+  FCmp {} -> False
+  ISelect {} -> False
+  IAlloca {} -> False
+  IGetElementPtr {} -> False
+  ILoad {} -> False
+  IStore {} -> False
+  ILoadAtomic {} -> False
+  IStoreAtomic {} -> False
+  IFence {} -> False
+  ICmpXchg {} -> False
+  IAtomicRMW {} -> False
+  IPhi {} -> False
+  IExtractValue {} -> False
+  IInsertValue {} -> False
+  IExtractElement {} -> False
+  IInsertElement {} -> False
+  IShuffleVector {} -> False
+  ICall {} -> False
 
 -- | One block must end with exactly one terminator and hold none
 -- elsewhere; empty blocks are missing-terminator violations.
 checkTerm :: String -> LlvmBlock -> [LintIssue]
-checkTerm fname blk = case blockInsts blk of
-  [] ->
+checkTerm fname blk = case snocView (blockInsts blk) of
+  -- See Note [Total Indexing]: one total split covers both the empty
+  -- block and the @(init, last)@ terminator checks.
+  Nothing ->
     [LintBadTerminator fname
       (blockName blk ++ ": empty block, missing terminator")]
-  insts
-    | not (isTerminator (last insts)) ->
+  Just (leading, term)
+    | not (isTerminator term) ->
         [LintBadTerminator fname
           (blockName blk ++ ": does not end in a terminator")]
-    | any isTerminator (init insts) ->
+    | any isTerminator leading ->
         [LintBadTerminator fname
           (blockName blk ++ ": terminator before the end")]
     | otherwise -> []
@@ -442,11 +485,37 @@ blockLabels blk = concatMap instLabels (blockInsts blk)
 -- | Labels referenced by one instruction.
 instLabels :: LlvmInst -> [String]
 instLabels i = case i of
+  -- Only control-flow instructions reference labels; every other
+  -- constructor is an explicit '[]' (no wildcard) so a future
+  -- 'LlvmInst' constructor fails the '-Wall -Werror' gate until it is
+  -- classified here.
   IBr d -> [d]
   ICondBr _ x y -> [x, y]
   ISwitch _ _ d cs -> d : map snd cs
   IPhi _ arms -> map snd arms
-  _ -> []
+  IBinop {} -> []
+  IFNeg {} -> []
+  ICast {} -> []
+  ICmp {} -> []
+  FCmp {} -> []
+  ISelect {} -> []
+  IAlloca {} -> []
+  IGetElementPtr {} -> []
+  ILoad {} -> []
+  IStore {} -> []
+  ILoadAtomic {} -> []
+  IStoreAtomic {} -> []
+  IFence {} -> []
+  ICmpXchg {} -> []
+  IAtomicRMW {} -> []
+  IExtractValue {} -> []
+  IInsertValue {} -> []
+  IExtractElement {} -> []
+  IInsertElement {} -> []
+  IShuffleVector {} -> []
+  ICall {} -> []
+  IRet {} -> []
+  IUnreachable -> []
 
 -- ---------------------------------------------------------------------------
 -- * Operands and constants
@@ -487,9 +556,14 @@ instOperands i = case i of
 -- | Constants embedded directly in a value.
 constsInVal :: LlvmValue -> [LlvmConst]
 constsInVal v = case v of
+  -- Only constant operands embed constants (no wildcard) so a future
+  -- 'LlvmValue' constructor fails the '-Wall -Werror' gate until it is
+  -- classified here.
   ValConst c -> [c]
   ValConstTy _ c -> [c]
-  _ -> []
+  ValArg _ -> []
+  ValTmp _ -> []
+  ValGlobal _ -> []
 
 -- | Global names addressed anywhere inside a constant.
 constGlobals :: LlvmConst -> [String]
@@ -505,7 +579,18 @@ constGlobals c = case c of
   ConstGep _ _ b idxs -> constGlobals b ++ concatMap constGlobals idxs
   ConstAdd a b -> constGlobals a ++ constGlobals b
   ConstSub a b -> constGlobals a ++ constGlobals b
-  _ -> []
+  -- Leaf constants carry no globals (no wildcard) so a future
+  -- 'LlvmConst' constructor fails the '-Wall -Werror' gate until it is
+  -- classified here.
+  ConstInt {} -> []
+  ConstFloat {} -> []
+  ConstDouble {} -> []
+  ConstNull -> []
+  ConstUndef -> []
+  ConstPoison -> []
+  ConstZeroInit -> []
+  ConstCString {} -> []
+  ConstDataArray {} -> []
 
 -- | True when a constant launders a pointer through an integer
 -- ('ConstPtrToInt'\/'ConstIntToPtr' anywhere inside).
@@ -521,7 +606,19 @@ constLaunders c = case c of
   ConstStruct cs -> any constLaunders cs
   ConstAdd a b -> constLaunders a || constLaunders b
   ConstSub a b -> constLaunders a || constLaunders b
-  _ -> False
+  -- Non-composite constants launder nothing (no wildcard) so a future
+  -- 'LlvmConst' constructor fails the '-Wall -Werror' gate until it is
+  -- classified here.
+  ConstInt {} -> False
+  ConstFloat {} -> False
+  ConstDouble {} -> False
+  ConstNull -> False
+  ConstUndef -> False
+  ConstPoison -> False
+  ConstZeroInit -> False
+  ConstGlobalAddr {} -> False
+  ConstCString {} -> False
+  ConstDataArray {} -> False
 
 -- | True for a redundant pointer-to-pointer constant bitcast over a
 -- global address, mirroring the audit's constant gate.
@@ -537,23 +634,54 @@ constRedundant c = case c of
   ConstStruct cs -> any constRedundant cs
   ConstAdd a b -> constRedundant a || constRedundant b
   ConstSub a b -> constRedundant a || constRedundant b
-  _ -> False
+  -- Non-bitcast constants are never redundant bitcasts (no wildcard)
+  -- so a future 'LlvmConst' constructor fails the '-Wall -Werror' gate
+  -- until it is classified here.
+  ConstInt {} -> False
+  ConstFloat {} -> False
+  ConstDouble {} -> False
+  ConstNull -> False
+  ConstUndef -> False
+  ConstPoison -> False
+  ConstZeroInit -> False
+  ConstGlobalAddr {} -> False
+  ConstCString {} -> False
+  ConstDataArray {} -> False
+  ConstPtrToInt {} -> False
+  ConstIntToPtr {} -> False
 
 -- | True for opaque pointer destination types.
 isPtrDest :: LlvmType -> Bool
 isPtrDest TyPtr = True
 isPtrDest (TyPtrAddr _) = True
-isPtrDest _ = False
+-- Every other type is explicitly not a pointer destination (no
+-- wildcard) so a future 'LlvmType' constructor fails the
+-- '-Wall -Werror' gate until it is classified here.
+isPtrDest TyVoid = False
+isPtrDest (TyInt _) = False
+isPtrDest TyFloat = False
+isPtrDest TyDouble = False
+isPtrDest (TyArray _ _) = False
+isPtrDest (TyVector _ _) = False
+isPtrDest (TyStruct _ _) = False
+isPtrDest (TyFun _ _ _) = False
+isPtrDest TyLabel = False
+isPtrDest TyMetadata = False
 
 -- | True when a value statically carries an opaque pointer, mirroring
 -- the audit's operand classification (argument\/temporary types plus
 -- global addresses).
 isPtrOperand :: Map Int LlvmType -> Map Int LlvmType -> LlvmValue -> Bool
 isPtrOperand atys itys v = case v of
+  -- Only arguments, temporaries and global addresses count (no
+  -- wildcard) so a future 'LlvmValue' constructor fails the
+  -- '-Wall -Werror' gate until it is classified here.
   ValArg n -> isPtrTy (Map.lookup n atys)
   ValTmp k -> isPtrTy (Map.lookup k itys)
+  ValGlobal _ -> False
   ValConst (ConstGlobalAddr _) -> True
-  _ -> False
+  ValConst _ -> False
+  ValConstTy _ _ -> False
   where
     isPtrTy :: Maybe LlvmType -> Bool
     isPtrTy (Just TyPtr) = True

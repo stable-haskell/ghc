@@ -64,7 +64,7 @@ import LlvmCastEliminator (producesResult)
 import Data.Bits ((.&.), (.|.), shiftL, xor)
 import Data.Map.Strict (Map)
 import qualified Data.Map.Strict as Map
-import Data.Maybe (mapMaybe)
+import Data.Maybe (fromMaybe, mapMaybe)
 import Data.Set (Set)
 import qualified Data.Set as Set
 
@@ -338,11 +338,16 @@ dceFix blocks acc =
         [(k, 1 :: Int) | i <- flat, k <- tmpUsesOf i]
       drops :: Set Int
       drops = Set.fromList
+        -- See Note [Total Indexing]: @ridOf@ maps result ids to
+        -- positions in this very @flat@ list, so the lookup below
+        -- always succeeds; the guard only filters an unreachable
+        -- internal mismatch (kept, never dropped, never a crash).
         [ rid
         | (fi, rid) <- Map.toList ridOf
         , Map.findWithDefault 0 rid used == 0
-        , producesResult (flat !! fi)
-        , not (isEffectInst (flat !! fi))
+        , Just inst <- [indexList flat fi]
+        , producesResult inst
+        , not (isEffectInst inst)
         ]
   in if Set.null drops
        then (blocks, acc)
@@ -352,6 +357,11 @@ dceFix blocks acc =
 -- that dead-code elimination must never drop.
 isEffectInst :: LlvmInst -> Bool
 isEffectInst i = case i of
+  -- Every effectful instruction enumerates 'True'; every pure
+  -- instruction is an explicit 'False' (no wildcard) so a future
+  -- 'LlvmInst' constructor fails the '-Wall -Werror' gate until it is
+  -- classified here. Missing an effectful constructor would let DCE
+  -- drop it, so this list must stay exhaustive.
   ICall _ _ _ _ _ _ -> True
   ILoad _ _ _ _ -> True
   ILoadAtomic _ _ _ _ _ -> True
@@ -366,7 +376,19 @@ isEffectInst i = case i of
   ICondBr _ _ _ -> True
   ISwitch _ _ _ _ -> True
   IUnreachable -> True
-  _ -> False
+  IBinop {} -> False
+  IFNeg {} -> False
+  ICast {} -> False
+  ICmp {} -> False
+  FCmp {} -> False
+  ISelect {} -> False
+  IGetElementPtr {} -> False
+  IPhi {} -> False
+  IExtractValue {} -> False
+  IInsertValue {} -> False
+  IExtractElement {} -> False
+  IInsertElement {} -> False
+  IShuffleVector {} -> False
 
 -- ---------------------------------------------------------------------------
 -- * GOT devirtualization
@@ -417,25 +439,36 @@ arrInit g = case globInit g of
 resolveGotSlot :: Map String [LlvmConst] -> Map String LlvmFunc
                -> String -> Integer -> CallConv -> LlvmType -> Maybe String
 resolveGotSlot gots fns got k cc fty = case Map.lookup got gots of
-  Just cs
-    | k >= 0 && k < fromIntegral (length cs) ->
-        case cs !! fromIntegral k of
-          ConstGlobalAddr t -> case Map.lookup t fns of
-            Just target
-              | funCallConv target == cc
-              , fty == TyFun (funRetType target)
-                             (map fst (funParams target))
-                             False -> Just t
-            _ -> Nothing
-          _ -> Nothing
-    | otherwise -> Nothing
+  -- See Note [Total Indexing]: the slot lookup below is the old
+  -- two-sided bounds guard (@k >= 0 && k < length cs@) in total form.
+  Just cs -> case indexList cs (fromIntegral k) of
+    Just (ConstGlobalAddr t) -> case Map.lookup t fns of
+      Just target
+        | funCallConv target == cc
+        , fty == TyFun (funRetType target)
+                       (map fst (funParams target))
+                       False -> Just t
+      _ -> Nothing
+    _ -> Nothing
   Nothing -> Nothing
 
 -- | True for opaque pointer types.
 isPtrTy :: LlvmType -> Bool
 isPtrTy TyPtr = True
 isPtrTy (TyPtrAddr _) = True
-isPtrTy _ = False
+-- Every other type is explicitly not a pointer (no wildcard) so a
+-- future 'LlvmType' constructor fails the '-Wall -Werror' gate until
+-- it is classified here.
+isPtrTy TyVoid = False
+isPtrTy (TyInt _) = False
+isPtrTy TyFloat = False
+isPtrTy TyDouble = False
+isPtrTy (TyArray _ _) = False
+isPtrTy (TyVector _ _) = False
+isPtrTy (TyStruct _ _) = False
+isPtrTy (TyFun _ _ _) = False
+isPtrTy TyLabel = False
+isPtrTy TyMetadata = False
 
 -- | Devirtualize the indirect calls of one function.
 devirtFunc :: Map String [LlvmConst] -> Map String LlvmFunc
@@ -524,9 +557,13 @@ devirtFunc gots fns f = case funBody f of
             Set.fromList [l | l <- loads, isDeadLoad l]
           prodUsers :: Map Int [Int]
           prodUsers = Map.fromListWith (++)
+            -- See Note [Total Indexing]: @ridHere@ maps result ids to
+            -- positions in this very @flatHere@ list, so the lookup
+            -- below always succeeds.
             [ (k, [urid])
             | (fi, urid) <- Map.toList ridHere
-            , k <- tmpUsesOf (flatHere !! fi)
+            , Just inst <- [indexList flatHere fi]
+            , k <- tmpUsesOf inst
             ]
           nonProdUse :: Set Int
           nonProdUse =
@@ -534,7 +571,9 @@ devirtFunc gots fns f = case funBody f of
           nonProd :: Int -> [Int]
           nonProd fi = case Map.lookup fi ridHere of
             Just _ -> []
-            Nothing -> tmpUsesOf (flatHere !! fi)
+            -- See Note [Total Indexing]: @fi@ positions @flatHere@;
+            -- an unreachable mismatch contributes no uses.
+            Nothing -> maybe [] tmpUsesOf (indexList flatHere fi)
           deadGeps :: [Int]
           deadGeps =
             [ g
@@ -591,11 +630,13 @@ findTrampoline gots f = case funBody f of
       , isPtrTy et
       , isPtrTy lty
       , Map.member got gots
-      , not (null idxs)
-      , all isZero (init idxs)
-      , ValArg a <- last idxs
-      , a >= 0, a < np
-      , TyInt _ <- fst (params !! a)
+      -- See Note [Total Indexing]: the single total split below
+      -- replaces the old @not (null idxs)@ guard plus 'Prelude.init' /
+      -- 'Prelude.last'; the parameter lookup is the old two-sided
+      -- bounds guard in total form.
+      , Just (iniIdxs, ValArg a) <- snocView idxs
+      , all isZero iniIdxs
+      , Just (TyInt _, _) <- indexList params a
       , Just g == Map.lookup 0 ridOf
       , Just l == Map.lookup 1 ridOf
       , Just c == Map.lookup 2 ridOf
@@ -668,8 +709,14 @@ bypassFunc gots fns tramps f = case funBody f of
             | Just tf <- Map.lookup callee fns
             , cc == trampCC t
             , ftyc == TyFun (funRetType tf) (map fst (funParams tf)) False
+            -- See Note [Total Indexing]: two-sided total lookup; the
+            -- old guard only checked the upper bound, so a negative
+            -- index argument would have thrown instead of refusing
+            -- the rewrite.
+            , trampIdxArg t >= 0
             , trampIdxArg t < length cargs
-            , ValConst (ConstInt _ k) <- cargs !! trampIdxArg t
+            , Just (ValConst (ConstInt _ k)) <-
+                indexList cargs (trampIdxArg t)
             , Just target <- resolveGotSlot gots fns (trampGot t) k
                                 (trampCC t) (trampFunTy t)
             , Just targetF <- Map.lookup target fns
@@ -687,9 +734,10 @@ bypassFunc gots fns tramps f = case funBody f of
 
 -- | The constant final index of a @getelementptr@ index list, if any.
 constIdx :: [LlvmValue] -> Maybe Integer
-constIdx [] = Nothing
-constIdx idxs = case last idxs of
-  ValConst (ConstInt _ k) -> Just k
+-- See Note [Total Indexing]: the empty list and the trailing-element
+-- match collapse into one total lookup.
+constIdx idxs = case lastMay idxs of
+  Just (ValConst (ConstInt _ k)) -> Just k
   _ -> Nothing
 
 -- ---------------------------------------------------------------------------
@@ -790,10 +838,14 @@ refsInGlobal g = case globInit g of
 -- | Symbols referenced by one operand.
 refsInVal :: LlvmValue -> [String]
 refsInVal v = case v of
+  -- Only globals and constants reference symbols (no wildcard) so a
+  -- future 'LlvmValue' constructor fails the '-Wall -Werror' gate
+  -- until it is classified here.
   ValGlobal g -> [g]
   ValConst c -> refsInConst c
   ValConstTy _ c -> refsInConst c
-  _ -> []
+  ValArg _ -> []
+  ValTmp _ -> []
 
 -- | Global names addressed anywhere inside a constant.
 refsInConst :: LlvmConst -> [String]
@@ -809,7 +861,18 @@ refsInConst c = case c of
   ConstGep _ _ b idxs -> refsInConst b ++ concatMap refsInConst idxs
   ConstAdd a b -> refsInConst a ++ refsInConst b
   ConstSub a b -> refsInConst a ++ refsInConst b
-  _ -> []
+  -- Leaf constants reference no symbols (no wildcard) so a future
+  -- 'LlvmConst' constructor fails the '-Wall -Werror' gate until it is
+  -- classified here.
+  ConstInt {} -> []
+  ConstFloat {} -> []
+  ConstDouble {} -> []
+  ConstNull -> []
+  ConstUndef -> []
+  ConstPoison -> []
+  ConstZeroInit -> []
+  ConstCString {} -> []
+  ConstDataArray {} -> []
 
 -- ---------------------------------------------------------------------------
 -- * Shared SSA helpers
@@ -909,7 +972,13 @@ substInst s i = case i of
 -- | Result-index to instruction map for one flat function body.
 instMapOf :: [LlvmInst] -> Map Int Int -> Map Int LlvmInst
 instMapOf flat ridOf =
-  Map.fromList [(rid, flat !! fi) | (fi, rid) <- Map.toList ridOf]
+  -- See Note [Total Indexing]: @ridOf@ maps result ids to positions in
+  -- this very @flat@ list, so the lookup below always succeeds; the
+  -- guard only filters an unreachable internal mismatch.
+  Map.fromList
+    [(rid, inst)
+    | (fi, rid) <- Map.toList ridOf
+    , Just inst <- [indexList flat fi]]
 
 -- | Rebuild blocks dropping the given result indices, renumbering
 -- survivors densely: dropped folds\/dead code vanish and every kept
@@ -939,7 +1008,13 @@ rebuildDrop blocks drops = buildBlocks 0 blocks
         Nothing -> ValTmp k
       _ -> v
     build :: Int -> LlvmInst
-    build fi = substInst resolve (flat !! fi)
+    -- See Note [Total Indexing]: @fi@ ranges over positions kept from
+    -- this very @flat@ list, so the lookup below always succeeds; an
+    -- unreachable mismatch fails loudly instead of throwing
+    -- 'Prelude.!!'.
+    build fi = substInst resolve
+      (fromMaybe (error "BitcodeOpt: rebuild index out of range")
+        (indexList flat fi))
     buildBlocks :: Int -> [LlvmBlock] -> [LlvmBlock]
     buildBlocks _ [] = []
     buildBlocks start (blk : rest) =
