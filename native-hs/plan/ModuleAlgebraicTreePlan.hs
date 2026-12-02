@@ -406,7 +406,8 @@ atMay xs index = case drop index xs of
 
 lastMaybe :: [a] -> Maybe a
 lastMaybe [] = Nothing
-lastMaybe xs = Just (last xs)
+lastMaybe [only] = Just only
+lastMaybe (_ : rest) = lastMaybe rest
 
 readInteger :: String -> Maybe Integer
 readInteger spelling = case reads spelling of

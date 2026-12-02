@@ -37,7 +37,7 @@ main = do
       && heightTreeRecursiveThunkCaptures (algebraicTreeFunction plan)
         == map (:[]) (reverse (heightTreeBranchFields (algebraicTreeFunction plan)))
       && [treeCellTag cell | cell <- algebraicTreeCells plan, treeCellConstructor cell == heightTreeBranchConstructor (algebraicTreeFunction plan)]
-        == replicate 5 2
+        == replicate 5 2)
   assert "entry references include the reentrant worker and source-owned numeric call spines"
     (map LM.identName (algebraicTreeRefs plan) == ["height", "max", "$fOrdInt", "+", "$fNumInt"])
   assert "request constructor order is preserved in source-derived local constructor indexes"
