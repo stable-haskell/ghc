@@ -1722,6 +1722,62 @@
       "notes": "Comonads and comonad transformers over base/containers/tagged/transformers (+distributive/indexed-traversable under default flags); no C sources per pinned .cabal. Evidence: scanner(comonad-5.0.10.tar.gz): whole-tree shim-required [cpp] (17 files; CPP in comonad.cabal default other-extensions + 4 src modules); library-attributed (src/) shim-required [cpp] (15 files; 4 use CPP). Tarball SRI verified with nix hash file --sri against nix/stackage-914-snapshot.nix (version pinned by upstream nightly-2026-11-22). Store GHC 9.14.1 --make -j2 -O0 (-XCPP + cabal RankNTypes/MultiParamTypeClasses/FunctionalDependencies/FlexibleInstances/UndecidableInstances): 15 library modules compiled, exit 0 (pre-existing Safe-Haskell GeneralizedNewtypeDeriving warnings only); combined 38-module wave16 --make linked and the wave16 driver printed wave16-comonad=7, exit 0, stable across reruns.",
       "owner": "Moritz Angermann <moritz@zw3rk.com>",
       "verification_status": "scanner-verified-source"
+    },
+    {
+      "name": "Only",
+      "version": "0.1",
+      "category": "pure",
+      "classification": "unchanged-pure",
+      "license": "BSD-3-Clause",
+      "origin": "hackage-pinned",
+      "sha256": "sha256-q3qhk+jCV9O9prCzwcvPdM2qhasIyyDC3WK6JIwasmU=",
+      "native_deps": [],
+      "patches": [],
+      "notes": "Canonical anonymous 1-tuple type over base/deepseq (DeriveGeneric/DeriveDataTypeable/DeriveFunctor/Safe, no CPP/TH/FFI); library is a single module Data.Tuple.Only, no C sources per pinned .cabal. Evidence: scanner(Only-0.1.tar.gz): whole-tree unchanged-pure [] (3 files); library-attributed (src/) unchanged-pure []. Tarball SRI verified with nix hash file --sri against nix/stackage-914-snapshot.nix (version pinned by upstream nightly-2026-11-22). Store GHC 9.14.1 --make -j2 -O0 (-XCPP): 1 library module compiled, exit 0 (one pre-existing -Wderiving-typeable warning: Typeable auto-derived since GHC 8; plus the store-GHC default GeneralizedNewtypeDeriving Safe-Haskell notice, both pre-existing upstream warts); wave17 driver printed wave17-only=42, exit 0, stable across reruns.",
+      "owner": "Moritz Angermann <moritz@zw3rk.com>",
+      "verification_status": "scanner-verified-source"
+    },
+    {
+      "name": "OneTuple",
+      "version": "0.4.3",
+      "category": "pure",
+      "classification": "shim-required",
+      "license": "BSD-3-Clause",
+      "origin": "hackage-pinned",
+      "sha256": "sha256-ZD0fSOY0gKxtA6jwq1l21mUnybQrH8qB0b83PRAJnGs=",
+      "native_deps": [],
+      "patches": [],
+      "notes": "Singleton-tuple Solo compatibility package over base/ghc-prim/template-haskell (default flags base-ge-4-15/base-ge-4-16 on, so no base-orphans/foldable1/hashable deps); on base>=4.18 Solo is re-exported from GHC.Tuple, OneTuple pattern synonym kept for migration; no C sources per pinned .cabal. Evidence: scanner(OneTuple-0.4.3.tar.gz): whole-tree shim-required [cpp, template_haskell] (7 files; template_haskell in src/Data/Tuple/Solo/TH.hs + test-only th.hs); library-attributed (src/) shim-required [cpp, template_haskell] (3 files; Solo.hs MIN_VERSION_base CPP, TH.hs re-exports tupE from TH on template-haskell>=2.17). Tarball SRI verified with nix hash file --sri against nix/stackage-914-snapshot.nix (version pinned by upstream nightly-2026-11-22). Store GHC 9.14.1 --make -j2 -O0 (-XCPP): 3 library modules compiled, exit 0, zero warnings (OneTuple.hs carries a pre-existing upstream DEPRECATED migration pragma, silenced only in the wave17 driver via -Wno-deprecations); wave17 driver printed wave17-solo=True + wave17-onetuple=7, exit 0, stable across reruns.",
+      "owner": "Moritz Angermann <moritz@zw3rk.com>",
+      "verification_status": "scanner-verified-source"
+    },
+    {
+      "name": "th-compat",
+      "version": "0.1.7",
+      "category": "pure",
+      "classification": "shim-required",
+      "license": "BSD-3-Clause",
+      "origin": "hackage-pinned",
+      "sha256": "sha256-nibxIjDTiuVtz5T4wTl5ncO3N280NNNc50hHoKJP1f8=",
+      "native_deps": [],
+      "patches": [],
+      "notes": "Backward/forward-compatible Quote/Code backport over base/template-haskell (filepath/directory deps apply only for ghc<9.4, unused at pinned GHC 9.14); single-module library Language.Haskell.TH.Syntax.Compat selecting the native TH>=2.17 Quote/Code path under pinned template-haskell-2.24.0.0; no C sources per pinned .cabal. Evidence: scanner(th-compat-0.1.7.tar.gz): whole-tree shim-required [cpp, template_haskell] (6 files; tests/ carry hspec TH staging); library-attributed (src/) shim-required [cpp, template_haskell] (1 file; MIN_VERSION_template_haskell CPP selecting re-export vs shim branches). Tarball SRI verified with nix hash file --sri against nix/stackage-914-snapshot.nix (version pinned by upstream nightly-2026-11-22; older th-compat-0.1.6 stays under the cabal-bootstrap-hackage.nix oracle). Store GHC 9.14.1 --make -j2 -O0 (-XCPP): 1 library module compiled, exit 0, zero warnings; the wave17 driver printed wave17-thcompat=LitE (StringL \"hi\") (liftStringQuote via runQ), exit 0, stable across reruns.",
+      "owner": "Moritz Angermann <moritz@zw3rk.com>",
+      "verification_status": "scanner-verified-source"
+    },
+    {
+      "name": "reflection",
+      "version": "2.1.9",
+      "category": "pure",
+      "classification": "shim-required",
+      "license": "BSD-3-Clause",
+      "origin": "hackage-pinned",
+      "sha256": "sha256-xqfV5BrQ7hoFxmCs9P00sh84Mw7sFl0ka3//s5jln7M=",
+      "native_deps": [],
+      "patches": [],
+      "notes": "Implicit-configuration reflection over base/template-haskell (default flags template-haskell on, slow off: fast/Data/Reflection.hs is the built library; slow/ is an unsupported fallback, examples/tests unbuilt); no C sources per pinned .cabal. Evidence: scanner(reflection-2.1.9.tar.gz): whole-tree shim-required [cpp, template_haskell] (12 files; examples/tests carry extra CPP); library-attributed (fast/) shim-required [cpp, template_haskell] (1 file; MIN_VERSION_template_haskell CPP gating the reifyNat TH path, MIN_VERSION_base CPP). Tarball SRI verified with nix hash file --sri against nix/stackage-914-snapshot.nix (version pinned by upstream nightly-2026-11-22). Store GHC 9.14.1 --make -j2 -O0 (-XCPP; built without the cabal Trustworthy default-extension, a Safe-Haskell annotation with zero codegen effect, module infers Unsafe): 1 library module compiled, exit 0 (20 pre-existing upstream -Wstar-is-type warnings); wave17 driver printed wave17-reflection=12 (reify 6 reflect-sum), exit 0, stable across reruns.",
+      "owner": "Moritz Angermann <moritz@zw3rk.com>",
+      "verification_status": "scanner-verified-source"
     }
   ]
 }
