@@ -78,11 +78,23 @@ expectEq what want got
   | want == got = Right ()
   | otherwise = Left ("elf: " ++ what ++ ": want " ++ show want ++ ", got " ++ show got)
 
+-- Note [Elf ident bounds]
+-- ELF-MACHO-AUDIT-IDENT-BOUNDS: the identification bytes @e_ident[EI_CLASS]@,
+-- @e_ident[EI_DATA]@ and @e_ident[EI_VERSION]@ live at offsets 4-6, past the
+-- 4-byte magic. 'getBytes' on @bs 0 4@ only proves 4 bytes, so every entry
+-- point below must establish @B.length bs >= 7@ before indexing offsets
+-- 4-6: an unguarded 'B.index' would escape the @Either String@ contract as
+-- an impure @index too large@ exception instead of failing closed.
+
 -- | Verify an ELF image against the expected kind and machine.
 verifyElf :: ElfKind -> ElfMachine -> B.ByteString -> Either String ElfInfo
 verifyElf kind machine bs = do
   magic <- getBytes bs 0 4
   expectEq "magic" (B.pack [0x7F, 0x45, 0x4C, 0x46]) magic
+  -- See Note [Elf ident bounds].
+  if B.length bs < 7
+    then Left "elf: image shorter than ELF64 ident"
+    else Right ()
   expectEq "class ELF64" 2 (B.index bs 4)
   expectEq "data LSB" 1 (B.index bs 5)
   expectEq "version" 1 (B.index bs 6)
@@ -241,6 +253,10 @@ verifyElfShared :: ElfMachine -> B.ByteString -> Either String ElfSharedInfo
 verifyElfShared machine bs = do
   magic <- getBytes bs 0 4
   expectEq "magic" (B.pack [0x7F, 0x45, 0x4C, 0x46]) magic
+  -- See Note [Elf ident bounds].
+  if B.length bs < 7
+    then Left "elf-shared: image shorter than ELF64 ident"
+    else Right ()
   expectEq "class ELF64" 2 (B.index bs 4)
   expectEq "data LSB" 1 (B.index bs 5)
   expectEq "version" 1 (B.index bs 6)
@@ -561,6 +577,10 @@ verifyElfWithGot :: ElfKind -> ElfMachine -> B.ByteString -> Either String ElfGo
 verifyElfWithGot kind machine bs = do
   magic <- getBytes bs 0 4
   expectEq "magic" (B.pack [0x7F, 0x45, 0x4C, 0x46]) magic
+  -- See Note [Elf ident bounds].
+  if B.length bs < 7
+    then Left "elf-got: image shorter than ELF64 ident"
+    else Right ()
   expectEq "class ELF64" 2 (B.index bs 4)
   expectEq "data LSB" 1 (B.index bs 5)
   expectEq "version" 1 (B.index bs 6)
