@@ -423,15 +423,23 @@ class RtsPinnedCafJmmPositiveTest(unittest.TestCase):
         slot.claim()
         seen: list[object] = []
         stop = threading.Event()
+        seen_published = threading.Event()
 
         def reader() -> None:
             while not stop.is_set():
-                seen.append(slot.read())
+                v = slot.read()
+                seen.append(v)
+                if v == "v":
+                    seen_published.set()
 
         threads = [threading.Thread(target=reader) for _ in range(4)]
         for th in threads:
             th.start()
         slot.publish("v")
+        self.assertTrue(
+            seen_published.wait(5),
+            "no reader observed the published value within 5s",
+        )
         stop.set()
         for th in threads:
             th.join(30)

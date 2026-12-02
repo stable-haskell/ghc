@@ -20,16 +20,20 @@ loop: ``readInt8`` at 328 B and ``writeInt8`` at 463 B (``javap -c`` /
 ``CodeAttribute.codeLength()``), so C2 can never inline them into their
 callers.
 
-Fix: each accessor keeps its three hottest zero-volatile/zero-fence lanes
-inline and delegates the rest verbatim to its ``Slow`` companion
-(``readInt8Slow``/``writeInt8Slow``): the D2a epoch fallback lane plus the
-exact D2 locked tail (same gate order, same ``synchronized (ensurePin())``
-monitor, same epoch enter/re-check/drain discipline, same
-frozen/bounds/lifted precedence). Measured ``readInt8`` drops 328 B ->
-159 B and ``writeInt8`` drops 463 B -> 254 B, back under the cliff with
-headroom for C2 to inline both; one canonical slow body per lane remains
-out of line. General lane dispatch only: no benchmark, symbol, or posture
-names in the touched regions.
+Fix: the ``readInt8`` accessor keeps its three hottest
+zero-volatile/zero-fence lanes inline and delegates the rest verbatim to
+``readInt8Slow``; the ``writeInt8`` accessor (W13-fix, INV-RTS-004)
+delegates every store verbatim to ``writeInt8Slow`` because the retired
+unenrolled store lanes could land after a concurrent pin-copy/shrink-zero
+(lost update) or tear on concurrent same-word ``words[]`` RMWs. Both Slow
+companions carry the D2a epoch fallback lane plus the exact D2 locked
+tail (same gate order, same ``synchronized (ensurePin())`` monitor, same
+epoch enter/re-check/drain discipline, same frozen/bounds/lifted
+precedence, exact-width segment stores). Measured ``readInt8`` drops
+328 B -> 159 B and ``writeInt8`` drops 463 B -> 254 B, back under the
+cliff with headroom for C2 to inline both; one canonical slow body per
+lane remains out of line. General lane dispatch only: no benchmark,
+symbol, or posture names in the touched regions.
 
 Positive (+): the delegation shape exists with its pins, the oracle below
 proves the slow helpers answer exactly like the pre-fix inline lanes (an
@@ -431,7 +435,10 @@ class Slice9DelegationShape(unittest.TestCase):
         self.assertIn("private void writeInt8Slow(int i, byte v)", _bytearray_src())
 
     def test_hot_entries_keep_three_lanes_inline(self) -> None:
-        # The hottest zero-volatile/zero-fence lanes stay in the hot body.
+        # The hottest zero-volatile/zero-fence lanes stay in the hot READ
+        # body. The hot WRITE body (W13-fix) enrolls every fast store in
+        # the striped epoch via writeInt8Slow, so no unenrolled lane may
+        # remain inline there (see the negative leg below).
         for marker in (
             "unpinnedBirthFast()",
             "singleCapWords()",
@@ -439,7 +446,21 @@ class Slice9DelegationShape(unittest.TestCase):
         ):
             with self.subTest(marker=marker):
                 self.assertIn(marker, _read_body(), "read/" + marker)
-                self.assertIn(marker, _write_body(), "write/" + marker)
+
+    def test_hot_write_rejects_unenrolled_lanes(self) -> None:
+        # Negative (-): stale unenrolled store claims fail closed. The hot
+        # write body must not pin any retired zero-volatile/zero-fence
+        # lane; it delegates verbatim to the enrolled epoch lane.
+        write = _write_body()
+        for marker in (
+            "unpinnedBirthFast()",
+            "singleCapWords()",
+            "zeroFence()",
+        ):
+            with self.subTest(marker=marker):
+                self.assertNotIn(marker, write, "write/" + marker)
+        self.assertIn("writeInt8Slow(i, v);", write, "write delegate")
+        self.assertIn("W13-fix", write, "write enrollment pin")
 
     def test_hot_entries_run_no_locked_tail(self) -> None:
         # The D2a epoch lane and the D2 locked tail moved out: no monitor,
@@ -475,11 +496,12 @@ class Slice9DelegationShape(unittest.TestCase):
         self.assertIn('refuseIfLiftedIntersect("writeInt8", i, 1);', write_slow)
 
     def test_gate_order_preserved(self) -> None:
-        # The frozen guard still precedes every store lane: the hot write
-        # body checks !frozen before delegating, and the slow helper
-        # re-checks !frozen on the epoch lane plus mutate() under the monitor.
+        # W13-fix: the hot write body carries no store lane at all, so the
+        # frozen guard lives entirely in the slow helper: !frozen on the
+        # epoch lane plus mutate() under the monitor (same precedence).
         write = _write_body()
-        self.assertLess(write.index("!frozen"), write.index("writeInt8Slow(i, v);"))
+        self.assertIn("writeInt8Slow(i, v);", write, "write delegate")
+        self.assertNotIn("!frozen", write, "no inline frozen check")
         write_slow = _write_slow_body()
         self.assertLess(
             write_slow.index("!frozen"), write_slow.index("synchronized (ensurePin()) {")
@@ -490,12 +512,14 @@ class Slice9DelegationShape(unittest.TestCase):
 
     def test_note_crossrefs(self) -> None:
         src = _bytearray_src()
-        # Exactly one definition (same-file duplicates are lint errors)
-        # plus four See references (both hot bodies, both slow helpers).
-        self.assertEqual(src.count("Note [" + NOTE_TITLE + "]"), 5)
-        self.assertEqual(src.count("See Note [" + NOTE_TITLE + "]"), 4)
+        # Exactly one definition (the read javadoc) plus three See
+        # references (the hot read body plus both slow-helper javadocs).
+        # The hot write body carries the W13-fix enrollment comment and
+        # no Note crossref of its own.
+        self.assertEqual(src.count("Note [" + NOTE_TITLE + "]"), 4)
+        self.assertEqual(src.count("See Note [" + NOTE_TITLE + "]"), 3)
         self.assertIn("See Note [" + NOTE_TITLE + "]", _read_body())
-        self.assertIn("See Note [" + NOTE_TITLE + "]", _write_body())
+        self.assertNotIn("See Note [" + NOTE_TITLE + "]", _write_body())
         # The slow helpers' See references live in their javadoc headers,
         # just above the method bodies.
         self.assertIn(

@@ -7,16 +7,20 @@ Diagnosis (Wave 43 general compiler/RTS optimization, INV-QUAL-006):
 write lane ``ByteArray.writeFloat`` at 383 B, over HotSpot C2
 ``FreqInlineSize`` (325 B), so C2 can never inline it into 32-bit float
 loops; its ``readFloat`` sibling sits at 312 B, 13 B under the cliff and
-one growth spurt from falling off. Each keeps its three hottest
+one growth spurt from falling off. ``readFloat`` keeps its three hottest
 zero-volatile/zero-fence lanes inline and delegates the rest verbatim to
-its Slow companion (``readFloatSlow``/``writeFloatSlow``): the D2a epoch
-fallback lane plus the exact D2 locked tail (same gate order, same
-``synchronized (ensurePin())`` monitor, same epoch enter/re-check/drain
-discipline, same frozen/bounds/lifted precedence, same raw-bit NaN
-preservation, aligned ``words[]`` lane plus straddling ``load32Heap`` /
-``store32Heap`` composition preserved). Measured readFloat drops
-312 B -> 151 B and writeFloat drops 383 B -> 178 B; one canonical slow
-body per lane remains out of line.
+``readFloatSlow``; ``writeFloat`` (W13-fix, INV-RTS-004) delegates every
+store verbatim to ``writeFloatSlow`` because the retired unenrolled
+``words[]``/``store32Heap`` store lanes skipped the striped epoch (late
+stores vs pin-copy/shrink-zero, same-word RMW tearing). Both Slow
+companions carry the D2a epoch fallback lane plus the exact D2 locked
+tail (same gate order, same ``synchronized (ensurePin())`` monitor, same
+epoch enter/re-check/drain discipline, same frozen/bounds/lifted
+precedence, same raw-bit NaN preservation, aligned ``words[]`` lane plus
+straddling ``load32Heap`` composition on the read side and the
+exact-width ``VH_F32_PLAIN`` lane on the write side). Measured readFloat
+drops 312 B -> 151 B and writeFloat drops 383 B -> 178 B; one canonical
+slow body per lane remains out of line.
 
 The 32-bit word composers were inspected bit by bit for the Slice 11
 ``store64Heap`` defect class (second-word mask shifted by ``64 - shift``
@@ -29,8 +33,9 @@ word keeps only its top ``32 - done`` bits via ``>>> (32 - done) <<
 done`` -- the exact complementary-mask mirror of the slice-11-fixed 64-bit
 composer, so no stale-merge or zeroed-neighbor defect exists here. The
 float lanes add one more bit-exactness dimension -- NaN payload
-preservation. All moved lanes convert through ``floatToRawIntBits`` /
-``intBitsToFloat`` (never the canonicalizing ``floatToIntBits``), so
+preservation. The read lanes convert through ``intBitsToFloat`` and the
+write Slow lane stores through the exact-width ``VH_F32_PLAIN`` handle
+(never the canonicalizing ``floatToIntBits`` anywhere), so
 signaling/payload NaNs round-trip bit-exactly on every lane exactly like
 the little-endian ``VH_F32_PLAIN`` VarHandle; a canonicalizing conversion
 would fail the payload-NaN specials below. No composer or conversion fix
@@ -563,7 +568,10 @@ class Slice17DelegationShape(unittest.TestCase):
         )
 
     def test_hot_entries_keep_three_lanes_inline(self) -> None:
-        # The hottest zero-volatile/zero-fence lanes stay in the hot body.
+        # The hottest zero-volatile/zero-fence lanes stay in the hot READ
+        # body. The hot WRITE body (W13-fix) enrolls every fast store in
+        # the striped epoch via writeFloatSlow, so no unenrolled lane may
+        # remain inline there (see the negative leg below).
         for marker in (
             "unpinnedBirthFast()",
             "singleCapWords()",
@@ -571,7 +579,24 @@ class Slice17DelegationShape(unittest.TestCase):
         ):
             with self.subTest(marker=marker):
                 self.assertIn(marker, _read_body(), "read/" + marker)
-                self.assertIn(marker, _write_body(), "write/" + marker)
+
+    def test_hot_write_rejects_unenrolled_lanes(self) -> None:
+        # Negative (-): stale unenrolled store claims fail closed. The hot
+        # write body must not pin any retired zero-volatile/zero-fence
+        # lane or words[] composer; it delegates verbatim to the enrolled
+        # epoch lane.
+        write = _write_body()
+        for marker in (
+            "unpinnedBirthFast()",
+            "singleCapWords()",
+            "zeroFence()",
+            "store32Heap",
+            "floatToRawIntBits(",
+        ):
+            with self.subTest(marker=marker):
+                self.assertNotIn(marker, write, "write/" + marker)
+        self.assertIn("writeFloatSlow(i, v);", write, "write delegate")
+        self.assertIn("W13-fix", write, "write enrollment pin")
 
     def test_hot_entries_run_no_locked_tail(self) -> None:
         # The D2a epoch lane and the D2 locked tail moved out: no monitor,
@@ -615,16 +640,14 @@ class Slice17DelegationShape(unittest.TestCase):
         # (W13-fix): the composer lives on the hot zero-volatile lanes.
         self.assertNotIn("store32Heap", write_slow, "no RMW under monitor")
 
-    def test_hot_write_uses_fixed_composer(self) -> None:
-        # Both hot zero-volatile write lanes compose straddling stores
-        # through store32Heap (whose mask this slice audits and finds
-        # correct); the slow helper never touches it (see above).
-        self.assertEqual(
-            _write_body().count(
-                "store32Heap(words, i, Float.floatToRawIntBits(v))"
-            ),
-            2,
-        )
+    def test_hot_read_uses_fixed_composer(self) -> None:
+        # Both hot zero-volatile read lanes compose through load32Heap
+        # (whose mask this slice audits and finds correct); the hot write
+        # body carries no composer at all (W13-fix: the write Slow helper
+        # stores exact-width VH lanes, never a words[] RMW -- see above).
+        self.assertEqual(_read_body().count("load32Heap(words, i)"), 2)
+        self.assertNotIn("store32Heap", _write_body(), "no RMW inline")
+        self.assertNotIn("load32Heap", _write_body(), "no composer inline")
 
     def test_load_store32_composer_masks(self) -> None:
         # Slice-11 defect-class guard: the 32-bit composers mirror the
@@ -649,9 +672,12 @@ class Slice17DelegationShape(unittest.TestCase):
         )
 
     def test_raw_bit_conversion_never_canonicalizes(self) -> None:
-        # NaN payload preservation: every moved lane converts through the
-        # raw-bit pair; the canonicalizing floatToIntBits must appear in
-        # none of the four bodies or payload NaNs would not round-trip.
+        # NaN payload preservation: the read lanes convert through the
+        # raw-bit intBitsToFloat; the write Slow helper stores the float
+        # value directly through the exact-width VarHandle lane (no
+        # conversion of any kind). The canonicalizing floatToIntBits must
+        # appear in none of the four bodies or payload NaNs would not
+        # round-trip; the hot write body converts nothing at all.
         for body, tag in (
             (_read_body(), "read"),
             (_write_body(), "write"),
@@ -666,19 +692,16 @@ class Slice17DelegationShape(unittest.TestCase):
         ):
             with self.subTest(entry=tag):
                 self.assertIn("intBitsToFloat(", body, tag)
-        # The hot write lanes convert via floatToRawIntBits for the
-        # words[] composer; the slow helper stores the float value
-        # directly through the exact-width VarHandle lane (no conversion
-        # of any kind, hence no canonicalization risk there either).
-        self.assertIn("floatToRawIntBits(", _write_body(), "write")
+        self.assertNotIn("floatToRawIntBits(", _write_body(), "write")
         self.assertIn("VH_F32_PLAIN", _write_slow_body(), "write-slow")
 
     def test_gate_order_preserved(self) -> None:
-        # The frozen guard still precedes every store lane: the hot write
-        # body checks !frozen before delegating, and the slow helper
-        # re-checks !frozen on the epoch lane plus mutate() under the monitor.
+        # W13-fix: the hot write body carries no store lane at all, so the
+        # frozen guard lives entirely in the slow helper: !frozen on the
+        # epoch lane plus mutate() under the monitor (same precedence).
         write = _write_body()
-        self.assertLess(write.index("!frozen"), write.index("writeFloatSlow(i, v);"))
+        self.assertIn("writeFloatSlow(i, v);", write, "write delegate")
+        self.assertNotIn("!frozen", write, "no inline frozen check")
         write_slow = _write_slow_body()
         self.assertLess(
             write_slow.index("!frozen"), write_slow.index("synchronized (ensurePin()) {")
@@ -689,12 +712,19 @@ class Slice17DelegationShape(unittest.TestCase):
 
     def test_note_crossrefs(self) -> None:
         src = _bytearray_src()
-        # Two definitions (both hot javadocs) plus four See references
-        # (both hot bodies, both slow helpers).
-        self.assertEqual(src.count("Note [" + NOTE_TITLE + "]"), 6)
-        self.assertEqual(src.count("See Note [" + NOTE_TITLE + "]"), 4)
+        # Two definitions (the read javadoc plus the write delegation
+        # javadoc) plus three See references (the hot read body plus both
+        # slow-helper javadocs). The hot write body carries the W13-fix
+        # enrollment comment and no Note crossref of its own.
+        self.assertEqual(src.count("Note [" + NOTE_TITLE + "]"), 5)
+        self.assertEqual(src.count("See Note [" + NOTE_TITLE + "]"), 3)
         self.assertIn("See Note [" + NOTE_TITLE + "]", _read_body())
-        self.assertIn("See Note [" + NOTE_TITLE + "]", _write_body())
+        self.assertNotIn("See Note [" + NOTE_TITLE + "]", _write_body())
+        self.assertIn(
+            "Note [" + NOTE_TITLE + "]: Wave 43 delegates to",
+            src,
+        )
+        self.assertIn("{@link #writeFloatSlow}", src)
         # The slow helpers' See references live in their javadoc headers,
         # just above the method bodies.
         self.assertIn(

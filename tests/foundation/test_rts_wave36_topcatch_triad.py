@@ -267,9 +267,15 @@ public class SlotB66TopCatchProbe {
         System.exit(1);
       }
       t.installUpdateFrameForTest(f);
+      // Balanced pop decays the tracked top to MIN_VALUE once zero updates
+      // remain, so re-stage the exact pre-decay stale-high value: with zero
+      // live updates left, a stale-high tracked top must still decline the
+      // O(1) fast leg (never misfire) while the exact scan + walk delivers.
+      int staleHigh = f.topUpdateRsp;
       Object updatee = f.popThunkUpdatee();
       expect(updatee == (Object) t, "stale-pop");
       f.dropTopSpecialIf(ThunkUpdate.frame());
+      f.topUpdateRsp = staleHigh;
       filler(f, 1);
       f.mask = Abi.UNMASKED;
       f.next = new Raiser(payload).self;

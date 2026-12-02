@@ -17,17 +17,18 @@ Siblings ``copy`` (262 B), ``tryCopyFast`` (319 B) and ``compare``
 ``Thunk.enterForCaseReturnSlow`` (901 B) and ``Weak.addC`` (350 B) stay
 pinned out of scope for this slice.
 
-Fix: ``setRange`` keeps its two hottest zero-volatile/zero-fence fill
-lanes inline (the W20-1 single-capability ``words[]`` masked fill and
-the D2b zero-fence direct slice fill) and delegates the rest verbatim
-to its ``Slow`` companion (``setRangeSlow``): the D2a epoch-guarded
-slice-fill lane plus the exact D2 locked tail (same gate order, same
-``synchronized (ensurePin())`` monitor, same epoch enter/re-check/drain
-discipline, same frozen/bounds/lifted precedence). Measured
-``setRange`` drops 438 B -> 189 B, back under the cliff with headroom
-for C2 to inline it; one canonical slow body (257 B) remains out of
-line. General lane dispatch only: no benchmark, symbol, or posture
-names in the touched regions. No ``VarHandle`` ordering changes
+Fix: ``setRange`` (W13-fix, INV-RTS-004) delegates every fill verbatim
+to its ``Slow`` companion (``setRangeSlow``) because the retired
+unenrolled fill lanes tore against concurrent same-word stores (the
+``words[]`` masked fill) and could land after a concurrent shrink-zero
+(the zero-fence slice fill). The Slow body carries the D2a
+epoch-guarded slice-fill lane plus the exact D2 locked tail (same gate
+order, same ``synchronized (ensurePin())`` monitor, same epoch
+enter/re-check/drain discipline, same frozen/bounds/lifted precedence).
+Measured ``setRange`` drops 438 B -> 189 B, back under the cliff with
+headroom for C2 to inline it; one canonical slow body (257 B) remains
+out of line. General lane dispatch only: no benchmark, symbol, or
+posture names in the touched regions. No ``VarHandle`` ordering changes
 (INV-RTS-004): the fill path uses ``MemorySegment.fill`` (no volatile
 lane) and the epoch enter/re-check/drain moves verbatim.
 
@@ -55,8 +56,8 @@ environment reads.
 
 Regression: the pre-fix shape (monolithic ``setRange`` at 438 B, no
 ``Slow`` helper, locked tail inline) is gone -- this file fails on it --
-while the two inline lanes, the cold tail, the refusal precedence, and
-the neighboring budget pins stay intact.
+while the enrolled delegation, the cold tail, the refusal precedence,
+and the neighboring budget pins stay intact.
 """
 
 from __future__ import annotations
@@ -507,15 +508,26 @@ class Slice24DelegationShape(unittest.TestCase):
             _bytearray_src(),
         )
 
-    def test_hot_entry_keeps_two_lanes_inline(self) -> None:
-        # The hottest zero-volatile/zero-fence lanes stay in the hot body.
+    def test_hot_entry_delegates_to_enrolled_lane(self) -> None:
+        # W13-fix: the hot body carries no fill lane at all; every fill
+        # enrolls in the striped epoch via setRangeSlow (same gate order,
+        # bounds, frozen/lifted precedence).
+        hot = _hot_body()
+        self.assertIn("setRangeSlow(offset, len, value);", hot, "delegate")
+        self.assertIn("W13-fix", hot, "enrollment pin")
+
+    def test_hot_entry_rejects_unenrolled_fill_lanes(self) -> None:
+        # Negative (-): stale unenrolled fill claims fail closed. The hot
+        # body must not pin any retired zero-volatile/zero-fence fill
+        # lane or words[] fill helper.
+        hot = _hot_body()
         for marker in (
             "singleCapWords()",
             "zeroFence()",
             "fillWords(words, offset, len, value)",
         ):
             with self.subTest(marker=marker):
-                self.assertIn(marker, _hot_body(), "hot/" + marker)
+                self.assertNotIn(marker, hot, "hot/" + marker)
 
     def test_hot_entry_runs_no_locked_tail(self) -> None:
         # The D2a epoch lane and the D2 locked tail moved out: no monitor,
@@ -549,11 +561,12 @@ class Slice24DelegationShape(unittest.TestCase):
                 self.assertIn(token, slow, "slow/" + token)
 
     def test_gate_order_preserved(self) -> None:
-        # The frozen guard still precedes every store lane: the hot body
-        # checks !frozen before delegating, and the slow helper re-checks
-        # !frozen on the epoch lane plus mutate() under the monitor.
+        # W13-fix: the hot body carries no fill lane at all, so the frozen
+        # guard lives entirely in the slow helper: !frozen on the epoch
+        # lane plus mutate() under the monitor (same precedence).
         hot = _hot_body()
-        self.assertLess(hot.index("!frozen"), hot.index("setRangeSlow(offset, len, value);"))
+        self.assertIn("setRangeSlow(offset, len, value);", hot, "delegate")
+        self.assertNotIn("!frozen", hot, "no inline frozen check")
         slow = _slow_body()
         self.assertLess(
             slow.index("!frozen"), slow.index("synchronized (ensurePin()) {")
@@ -564,11 +577,12 @@ class Slice24DelegationShape(unittest.TestCase):
 
     def test_note_crossrefs(self) -> None:
         src = _bytearray_src()
-        # Exactly one definition (same-file duplicates are lint errors)
-        # plus two See references (hot body, slow helper javadoc).
-        self.assertEqual(src.count("Note [" + NOTE_TITLE + "]"), 3)
-        self.assertEqual(src.count("See Note [" + NOTE_TITLE + "]"), 2)
-        self.assertIn("See Note [" + NOTE_TITLE + "]", _hot_body())
+        # Exactly one definition (the setRange delegation javadoc) plus
+        # one See reference (the slow-helper javadoc). The hot body
+        # carries the W13-fix enrollment comment and no Note crossref.
+        self.assertEqual(src.count("Note [" + NOTE_TITLE + "]"), 2)
+        self.assertEqual(src.count("See Note [" + NOTE_TITLE + "]"), 1)
+        self.assertNotIn("See Note [" + NOTE_TITLE + "]", _hot_body())
         self.assertIn(
             "See Note [" + NOTE_TITLE + "]: the epoch-guarded slice-fill lane plus the exact\n"
             "   * D2 locked tail of {@link #setRange}",
