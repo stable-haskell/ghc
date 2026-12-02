@@ -125,6 +125,15 @@ readShdr bs shBase shstrOff i = do
   sentsize <- getU64 bs (base + 56)
   Right (Shdr nm stype sflags addr off size link info salign sentsize)
 
+-- | Total section-header lookup. The image under check always carries
+-- exactly the 10 headers 'verifyRv64ElfPie' parsed, addressed by literal
+-- indices; this helper fails closed with 'Left' instead of partial list
+-- indexing if that ever stops holding.
+atShdr :: [Shdr] -> Int -> Either String Shdr
+atShdr shs i = case drop i shs of
+  (s : _) | i >= 0 -> Right s
+  _ -> Left "rv64elf-pie: section index out of range"
+
 -- | One parsed @Elf64_Sym@ (skipping the null entry): @(name, value)@.
 readRv64Sym :: B.ByteString -> Int -> Int -> Int -> Either String (String, Word64)
 readRv64Sym bs symOff strOff i = do
@@ -262,13 +271,12 @@ verifyRv64ElfPie bs = do
   shstrOff <- getU64 bs (shBase + 9 * 64 + 24)
   shdrs <- mapM (readShdr bs shBase (fromIntegral shstrOff)) [0 .. 9]
   expectEq "section names" ["", ".text", ".rodata", ".rodata.ghc_info", ".got", ".rela.dyn", ".dynamic", ".symtab", ".strtab", ".shstrtab"] (map shName shdrs)
-  let shAt i = shdrs !! i
-      withinR what s = do
+  let withinR what s = do
         unless (shOff s >= lrOff && shOff s + shSize s <= lrOff + lrFilesz)
           (Left ("rv64elf-pie: " ++ what ++ " outside PT_LOAD R"))
         expectEq (what ++ " vaddr") (lrVma + (shOff s - lrOff)) (shAddr s)
   -- .text matches the RX load; the entry lands inside.
-  let textSh = shAt 1
+  textSh <- atShdr shdrs 1
   expectEq ".text type" 1 (shType textSh)
   expectEq ".text flags" 6 (shFlags textSh)
   expectEq "text file range" (lrxOff, lrxFilesz) (shOff textSh, shSize textSh)
@@ -276,11 +284,11 @@ verifyRv64ElfPie bs = do
   unless (eEntry >= shAddr textSh && eEntry < shAddr textSh + shSize textSh)
     (Left "rv64elf-pie: entry outside .text")
   -- .rodata and the cold table live in the R load.
-  let roSh = shAt 2
+  roSh <- atShdr shdrs 2
   expectEq ".rodata type" 1 (shType roSh)
   expectEq ".rodata flags" 2 (shFlags roSh)
   withinR ".rodata" roSh
-  let coldSh = shAt 3
+  coldSh <- atShdr shdrs 3
   expectEq ".rodata.ghc_info type" 1 (shType coldSh)
   expectEq ".rodata.ghc_info flags" 2 (shFlags coldSh)
   withinR ".rodata.ghc_info" coldSh
@@ -289,7 +297,7 @@ verifyRv64ElfPie bs = do
     (Left "rv64elf-pie: cold table length not a multiple of 28")
   mapM_ (checkColdRecord coldBlob) [0 .. B.length coldBlob `div` 28 - 1]
   -- .got: 8-byte aligned slots inside the RW load.
-  let gotSh = shAt 4
+  gotSh <- atShdr shdrs 4
   expectEq ".got type" 1 (shType gotSh)
   expectEq ".got flags" 3 (shFlags gotSh)
   expectEq ".got entsize" 8 (shEntsize gotSh)
@@ -306,8 +314,8 @@ verifyRv64ElfPie bs = do
       gotOffI = fromIntegral (shOff gotSh) :: Int
   slots <- mapM (getU64 bs . (gotOffI +) . (* 8)) [0 .. nGot - 1]
   -- .symtab/.strtab linkage and symbols.
-  let symSh = shAt 7
-      strSh = shAt 8
+  symSh <- atShdr shdrs 7
+  strSh <- atShdr shdrs 8
   expectEq ".symtab type" 2 (shType symSh)
   expectEq ".symtab link" 8 (shLink symSh)
   expectEq ".symtab info" 1 (shInfo symSh)
@@ -325,7 +333,7 @@ verifyRv64ElfPie bs = do
   textBlob <- getBytes bs (fromIntegral (shOff textSh)) (fromIntegral (shSize textSh))
   mapM_ (checkSlot textBlob (shAddr textSh) syms) slots
   -- .rela.dyn: one RELATIVE entry per slot, addend equals the slot value.
-  let relaSh = shAt 5
+  relaSh <- atShdr shdrs 5
   expectEq ".rela.dyn type" 4 (shType relaSh)
   expectEq ".rela.dyn flags" 2 (shFlags relaSh)
   expectEq ".rela.dyn link" 7 (shLink relaSh)
@@ -341,7 +349,7 @@ verifyRv64ElfPie bs = do
   expectEq ".rela.dyn count" nGot nRela
   mapM_ (checkRela relaOffI (shAddr gotSh) nSyms slots) [0 .. nRela - 1]
   -- .dynamic: DT_NULL terminated with matching RELA tags.
-  let dynSh = shAt 6
+  dynSh <- atShdr shdrs 6
   expectEq ".dynamic type" 6 (shType dynSh)
   expectEq ".dynamic link" 8 (shLink dynSh)
   expectEq ".dynamic info" 0 (shInfo dynSh)
@@ -357,7 +365,9 @@ verifyRv64ElfPie bs = do
   tags <- mapM (readDyn dynOffI) [0 .. nDyn - 1]
   case tags of
     [] -> Left "rv64elf-pie: empty .dynamic"
-    _ -> unless (fst (last tags) == 0) (Left "rv64elf-pie: .dynamic not DT_NULL terminated")
+    _ -> case reverse tags of
+      ((tag0, _) : _) -> unless (tag0 == 0) (Left "rv64elf-pie: .dynamic not DT_NULL terminated")
+      [] -> Left "rv64elf-pie: empty .dynamic"
   let need tag what want = case lookup tag tags of
         Nothing -> Left ("rv64elf-pie: missing dynamic tag " ++ what)
         Just got -> expectEq ("rv64elf-pie: bad " ++ what) want got
@@ -396,7 +406,10 @@ verifyRv64ElfPie bs = do
       unless (sym < nSyms) (Left "rv64elf-pie: rela sym out of bounds")
       expectEq "rv64elf-pie: rela type" 3 rtype
       expectEq "rv64elf-pie: rela offset" (gotVma + fromIntegral (j * 8)) ro
-      expectEq "rv64elf-pie: rela addend" (slots !! j) addend
+      want <- case drop j slots of
+        (w : _) | j >= 0 -> Right w
+        _ -> Left "rv64elf-pie: rela slot out of range"
+      expectEq "rv64elf-pie: rela addend" want addend
     readDyn :: Int -> Int -> Either String (Word64, Word64)
     readDyn base j = do
       t <- getU64 bs (base + j * 16)

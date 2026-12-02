@@ -76,7 +76,11 @@ imageSpanCapI = 1073741824
 -- ------------------------------------------------------------ hex rendering
 
 hexDig :: Word8 -> Char
-hexDig n = "0123456789abcdef" !! (fromIntegral n .&. 0xF)
+hexDig n
+  | v < 10 = toEnum (fromEnum '0' + v)
+  | otherwise = toEnum (fromEnum 'a' + v - 10)
+  where
+    v = fromIntegral (n .&. 0xF) :: Int
 
 hex8 :: Word8 -> String
 hex8 w = [hexDig (w `shiftR` 4), hexDig (w .&. 0xF)]
@@ -672,7 +676,9 @@ runRv64ImageIO bs slide fuel = runSimIO $ do
       imageLen = fromInteger imageLenI :: Int
   secs <- hoistE (mapM (parseSectAt bs (ehShoff eh)) (idxs (ehShnum eh)))
   if ehShstrndx eh >= ehShnum eh then simFail "sim: bad e_shstrndx" else return ()
-  let shstrSec = secs !! fromIntegral (ehShstrndx eh)
+  shstrSec <- case drop (fromIntegral (ehShstrndx eh)) secs of
+    (s : _) -> return s
+    [] -> simFail "sim: bad e_shstrndx"
   hoistE (checkRange fileLen (toInteger (shOffI shstrSec)) (toInteger (shSizeI shstrSec)) "shstrtab")
   let shstr = B.take (fromIntegral (shSizeI shstrSec)) (B.drop (fromIntegral (shOffI shstrSec)) bs)
   named <- mapM (\s -> do nm <- hoistE (getCStr shstr (fromIntegral (shNameI s))); return (nm, s)) secs

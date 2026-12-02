@@ -74,6 +74,10 @@ module MstgToRv64Atoms
   , compileRv64ModuleWithEntry
   , compileRv64AstDoc
   , rv64LinkReachable
+  , argRegs
+  , applyRegs
+  , laneRegs
+  , indexReg
   ) where
 
 import qualified Data.ByteString as B
@@ -387,6 +391,15 @@ laneRegs = [A0, A1, A2, A3]
 applyRegs :: [Reg]
 applyRegs = [A1, A2, A3, A4, A5, A6, A7]
 
+-- | Total register-vector lookup. Arity guards ('stageArgs' plus explicit
+-- length checks) keep every call site in range; this helper fails closed
+-- with 'refuse' instead of partial list indexing if one is ever
+-- bypassed, so an out-of-range index is a 'Left', never an exception.
+indexReg :: String -> [Reg] -> Int -> Either String Reg
+indexReg what regs i = case drop i regs of
+  (r : _) | i >= 0 -> Right r
+  _ -> refuse (what ++ " register index out of range: " ++ show i)
+
 -- ------------------------------------------------------------ shared runtime
 
 -- | Entry prelude: @mmap@ a 16 MB bump arena, pin it in @S11@. Fails
@@ -669,8 +682,8 @@ emitCallArgs :: Env -> Ctx -> [MstgArg] -> AsmR -> Either String AsmR
 emitCallArgs env ctx args b0 = do
   b1 <- stageArgs "call arity exceeds 8 arguments" 8 env ctx args b0
   let n = length args
-      loadReg acc i = emitW (encLd (argRegs !! i) FP (scratchOff i)) acc
-      b2 = foldl loadReg b1 [0 .. n - 1]
+  regs <- mapM (indexReg "call argument" argRegs) [0 .. n - 1]
+  let b2 = foldl (\acc (i, r) -> emitW (encLd r FP (scratchOff i)) acc) b1 (zip [(0 :: Int) ..] regs)
   Right b2
 
 -- | Emit a direct call; tail self-calls become a loop jump.
@@ -708,8 +721,8 @@ emitApply env ctx cloIdent args b = do
   b1 <- stageArgs "closure application exceeds 7 arguments" 7 env ctx args b
   let n = length args
       b2 = emitVarMove A0 loc b1
-      loadA acc i = emitW (encLd (applyRegs !! i) FP (scratchOff i)) acc
-      b3 = foldl loadA b2 [0 .. n - 1]
+  regs <- mapM (indexReg "closure-apply argument" applyRegs) [0 .. n - 1]
+  let b3 = foldl (\acc (i, r) -> emitW (encLd r FP (scratchOff i)) acc) b2 (zip [(0 :: Int) ..] regs)
       b4 = emitW (encLd T1 A0 0) b3
       b5 = emitW (encSrli T1 T1 32) b4
       b6 = emitFixupR (encAuipc T2 0) Rv64GotAuipc (ctxGotBase ctx) 0 b5
@@ -770,7 +783,8 @@ emitTupleArgs :: Env -> Ctx -> [MstgArg] -> AsmR -> Either String AsmR
 emitTupleArgs env ctx args b0 = do
   b1 <- stageArgs "unboxed tuple exceeds 4 lanes" 4 env ctx args b0
   let n = length args
-  Right (foldl (\acc i -> emitW (encLd (laneRegs !! i) FP (scratchOff i)) acc) b1 [0 .. n - 1])
+  regs <- mapM (indexReg "tuple lane" laneRegs) [0 .. n - 1]
+  Right (foldl (\acc (i, r) -> emitW (encLd r FP (scratchOff i)) acc) b1 (zip [(0 :: Int) ..] regs))
 
 -- | Single-field selector: @a0 = payload[n]@ of the heap object.
 -- Applied to a thunk variable this projects the memo cell itself
@@ -973,15 +987,14 @@ emitTupleCase env scrut _bndr alts isTail loopLabel ctx b = case alts of
         then refuse "unboxed tuple exceeds 4 lanes"
         else Right ()
       offs <- allocSlots e (length binders)
-      let pairs = zip [0 ..] offs
-          e2 =
+      regs <- mapM (indexReg "tuple lane" laneRegs) (take (length offs) [(0 :: Int) ..])
+      let e2 =
             e
               { envSlots =
                   Map.fromList (zip (map binderIdent binders) offs)
                     `Map.union` envSlots e
               }
-          acc1 = foldl storeLane acc pairs
-          storeLane a (i, off) = emitW (encSd (laneRegs !! i) FP off) a
+          acc1 = foldl (\a (off, r) -> emitW (encSd r FP off) a) acc (zip offs regs)
       emitExpr e2 rhs isTail loopLabel ctx acc1
 
 -- | Lower @case@ on an unboxed scalar: fused comparison branches when
@@ -1163,10 +1176,10 @@ emitFunction ctx binder rhs = case rhs of
     let env0 = emptyEnv sym (ctxFunSlots ctx)
         b0 = emitPrologue emptyAsmR
     offs <- allocSlots env0 (length args)
+    argRs <- mapM (indexReg "function argument" argRegs) (take (length offs) [(0 :: Int) ..])
     let (lLoop, b1a) = newLabelR b0
         b2 = defLabelR lLoop b1a
-        b4 = foldl spillArg b2 (zip [0 ..] offs)
-        spillArg acc (i, off) = emitW (encSd (argRegs !! i) FP off) acc
+        b4 = foldl (\acc (off, r) -> emitW (encSd r FP off) acc) b2 (zip offs argRs)
         env1 =
           env0
             { envSlots =
