@@ -808,10 +808,14 @@ extractLinkUnit bs = do
     | i <- [0 .. B.length relaBytes `div` 24 - 1]]
   Right (LinkUnit (B.length textBytes) syms relas)
   where
+    -- Total bounds-checked indexing: the guarded partial list index
+    -- would throw an impure exception past the guard on any future
+    -- edit, so the drop-match fails closed in 'Either' instead
+    -- (INV-QUAL-004).
     atHdr :: [SecHeader] -> Int -> Either String SecHeader
-    atHdr hs i
-      | i < 0 || i >= length hs = Left "s390x-link: section index out of range"
-      | otherwise = Right (hs !! i)
+    atHdr hs i = case drop i hs of
+      (h : _) | i >= 0 -> Right h
+      _ -> Left "s390x-link: section index out of range"
     singleSec :: String -> [SecHeader] -> Either String SecHeader
     singleSec _ [h] = Right h
     singleSec want _ = Left ("s390x-link: bad " ++ want ++ " section")
@@ -898,11 +902,13 @@ linkRelocObjects objs = do
               else Left
                 ("s390x-link: unresolved UNDEF reference `"
                   ++ linkName s ++ "`")
+    -- Total bounds-checked indexing (see 'atHdr' above): the guarded
+    -- partial list index is replaced by a drop-match that fails closed
+    -- in 'Either' (INV-QUAL-004).
     atSym :: LinkUnit -> Int -> Either String LinkSym
-    atSym u idx
-      | idx < 1 || idx > length (unitSyms u) =
-          Left "s390x-link: symbol index out of range"
-      | otherwise = Right (unitSyms u !! (idx - 1))
+    atSym u idx = case drop (idx - 1) (unitSyms u) of
+      (s : _) | idx >= 1 -> Right s
+      _ -> Left "s390x-link: symbol index out of range"
 
 -- ---------------------------------------------------------------------------
 -- Slice 11 ELF64 @.init_array@\/@.fini_array@ and @.dynamic@ tags.

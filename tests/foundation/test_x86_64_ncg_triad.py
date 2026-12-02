@@ -82,6 +82,25 @@ BASE_PACKAGES = [
 CHECK_EXTRA_PACKAGES = ["process"]
 INCLUDE_DIRS = ["native-hs/codegen", "native-hs/mstg", "native-hs/jstg"]
 
+# Full-tree fallback for sibling modules outside a sparse worktree
+# (e.g. ``MstgCasHasher`` in ``native-hs/jstg``). Worktree sources take
+# precedence; a missing worktree dir falls back to the full tree so the
+# strict builds keep working in sparse checkouts. This changes only the
+# ``-i`` search path, never any assertion, oracle, or threshold.
+FULL_TREE = Path("/Users/angerman/Projects/zw3rk/jvm-ghc")
+
+
+def include_args() -> list[str]:
+    args = ["-i%s" % inc for inc in INCLUDE_DIRS]
+    for sub in ("codegen", "mstg", "jstg", "driver",
+                "frontend-tools", "plan"):
+        if (ROOT / "native-hs" / sub).is_dir():
+            continue
+        fallback = FULL_TREE / "native-hs" / sub
+        if fallback.is_dir():
+            args.append("-i%s" % fallback)
+    return args
+
 NIX_GHC = "/nix/store/yvg3dxx4hl7dn6r0m4vxzvgdw80zngyi-ghc-jvm-native-oracle-9.14/bin/ghc"
 NIX_LLVM_MC = "/nix/store/0jqhv6bkz6inag7sgzzy0289sy6fvjr4-llvm-21.1.8/bin/llvm-mc"
 
@@ -291,7 +310,7 @@ def build_main(source: Path, binary: Path, extra_packages: list[str]) -> None:
     pkg_args: list[str] = []
     for pkg in BASE_PACKAGES + extra_packages:
         pkg_args += ["-package", pkg]
-    include_args: list[str] = ["-i%s" % inc for inc in INCLUDE_DIRS]
+    inc_args: list[str] = include_args()
     cmd = [
         ghc_binary(),
         "--make",
@@ -300,7 +319,7 @@ def build_main(source: Path, binary: Path, extra_packages: list[str]) -> None:
         "-rtsopts",
         "-hide-all-packages",
         *pkg_args,
-        *include_args,
+        *inc_args,
         "-main-is",
         "Main",
         str(source),

@@ -472,140 +472,180 @@ decodeAt code pc = do
   b0 <- fetchByte 0
   len <- maybe (Left ("s390x: unknown opcode " ++ show b0)) Right (instrLength b0)
   bs <- mapM fetchByte [0 .. fromIntegral (len - 1)]
+  -- Total byte window: 'mapM' above yields exactly 'len' bytes and
+  -- 'instrLength' only returns 2, 4, or 6, so each arm below
+  -- destructures its proven shape. Anything else fails closed with
+  -- 'Left' instead of throwing a partial list-index exception
+  -- (INV-QUAL-004).
   case (b0, len) of
-    (0x07, 2) -> Right (MBCR reg4 reg0, 2)
-      where
-        reg4 = fromIntegral ((bs !! 1) `shiftR` 4)
-        reg0 = fromIntegral ((bs !! 1) .&. 0xF)
+    (0x07, 2) -> case bs of
+      (_ : x1 : _) -> Right
+        (MBCR (fromIntegral (x1 `shiftR` 4)) (fromIntegral (x1 .&. 0xF)), 2)
+      _ -> Left "s390x: truncated instruction"
     -- RRE is 4 bytes: @B9@, op, unused @00@, @(r1, r2)@. The
     -- unused third byte is ignored (hardware ignores it too).
-    (0xB9, 4) -> decodeRRE (bs !! 1) (fromIntegral ((bs !! 3) `shiftR` 4))
-      (fromIntegral ((bs !! 3) .&. 0xF))
-    (0xA7, 4) -> decodeRIA
-      (fromIntegral ((bs !! 1) `shiftR` 4))
-      (fromIntegral ((bs !! 1) .&. 0xF))
-      (sx16 (drop 2 bs))
-    (0xC0, 6) -> decodeRIL
-      (fromIntegral ((bs !! 1) `shiftR` 4))
-      (fromIntegral ((bs !! 1) .&. 0xF))
-      (fromIntegral (get32 (drop 2 bs)) :: Int32)
-    (0xC2, 6) -> decodeRILC2
-      (fromIntegral ((bs !! 1) `shiftR` 4))
-      (fromIntegral ((bs !! 1) .&. 0xF))
-      (fromIntegral (get32 (drop 2 bs)) :: Int32)
-    (0xC4, 6) -> decodeRILC4
-      (fromIntegral ((bs !! 1) `shiftR` 4))
-      (fromIntegral ((bs !! 1) .&. 0xF))
-      (fromIntegral (get32 (drop 2 bs)) :: Int32)
-    (0xC6, 6) -> decodeEXRL
-      (fromIntegral ((bs !! 1) `shiftR` 4))
-      (fromIntegral ((bs !! 1) .&. 0xF))
-      (fromIntegral (get32 (drop 2 bs)) :: Int32)
-    (0xEC, 6) -> decodeCGIJ
-      (fromIntegral ((bs !! 1) `shiftR` 4))
-      (fromIntegral ((bs !! 1) .&. 0xF))
-      (sx16 (take 2 (drop 2 bs)))
-      (bs !! 5)
-      (sx8 (bs !! 4))
-    (0x60, 4) -> decodeRXA MSTD
-      (fromIntegral ((bs !! 1) `shiftR` 4))
-      (fromIntegral ((bs !! 2) `shiftR` 4))
-      (disp12 (bs !! 2) (bs !! 3))
-    (0x68, 4) -> decodeRXA MLD
-      (fromIntegral ((bs !! 1) `shiftR` 4))
-      (fromIntegral ((bs !! 2) `shiftR` 4))
-      (disp12 (bs !! 2) (bs !! 3))
-    (0xB2, 4) -> decodeB2 (bs !! 1)
-      (fromIntegral ((bs !! 3) `shiftR` 4))
-      (fromIntegral ((bs !! 3) .&. 0xF))
-    (0xB3, 4) -> decodeB3 (bs !! 1) (bs !! 2)
-      (fromIntegral ((bs !! 3) `shiftR` 4))
-      (fromIntegral ((bs !! 3) .&. 0xF))
-    (0xBA, 4) -> Right
-      (MCS
-        (fromIntegral ((bs !! 1) `shiftR` 4))
-        (fromIntegral ((bs !! 1) .&. 0xF))
-        (disp12 (bs !! 2) (bs !! 3))
-        (fromIntegral ((bs !! 2) `shiftR` 4)), 4)
-    (0xE3, 6) -> decodeRXY (bs !! 5)
-      (fromIntegral ((bs !! 1) `shiftR` 4))
-      (fromIntegral ((bs !! 2) `shiftR` 4))
-      (rxyDisp (bs !! 5) (bs !! 2) (bs !! 3) (bs !! 4))
+    (0xB9, 4) -> case bs of
+      (_ : x1 : _ : x3 : _) ->
+        decodeRRE x1 (fromIntegral ((x3) `shiftR` 4))
+          (fromIntegral ((x3) .&. 0xF))
+      _ -> Left "s390x: truncated instruction"
+    (0xA7, 4) -> case bs of
+      (_ : x1 : _) -> decodeRIA
+        (fromIntegral ((x1) `shiftR` 4))
+        (fromIntegral ((x1) .&. 0xF))
+        (sx16 (drop 2 bs))
+      _ -> Left "s390x: truncated instruction"
+    (0xC0, 6) -> case bs of
+      (_ : x1 : _) -> decodeRIL
+        (fromIntegral ((x1) `shiftR` 4))
+        (fromIntegral ((x1) .&. 0xF))
+        (fromIntegral (get32 (drop 2 bs)) :: Int32)
+      _ -> Left "s390x: truncated instruction"
+    (0xC2, 6) -> case bs of
+      (_ : x1 : _) -> decodeRILC2
+        (fromIntegral ((x1) `shiftR` 4))
+        (fromIntegral ((x1) .&. 0xF))
+        (fromIntegral (get32 (drop 2 bs)) :: Int32)
+      _ -> Left "s390x: truncated instruction"
+    (0xC4, 6) -> case bs of
+      (_ : x1 : _) -> decodeRILC4
+        (fromIntegral ((x1) `shiftR` 4))
+        (fromIntegral ((x1) .&. 0xF))
+        (fromIntegral (get32 (drop 2 bs)) :: Int32)
+      _ -> Left "s390x: truncated instruction"
+    (0xC6, 6) -> case bs of
+      (_ : x1 : _) -> decodeEXRL
+        (fromIntegral ((x1) `shiftR` 4))
+        (fromIntegral ((x1) .&. 0xF))
+        (fromIntegral (get32 (drop 2 bs)) :: Int32)
+      _ -> Left "s390x: truncated instruction"
+    (0xEC, 6) -> case bs of
+      (_ : x1 : _ : _ : x4 : x5 : _) -> decodeCGIJ
+        (fromIntegral ((x1) `shiftR` 4))
+        (fromIntegral ((x1) .&. 0xF))
+        (sx16 (take 2 (drop 2 bs)))
+        x5
+        (sx8 x4)
+      _ -> Left "s390x: truncated instruction"
+    (0x60, 4) -> case bs of
+      (_ : x1 : x2 : x3 : _) -> decodeRXA MSTD
+        (fromIntegral ((x1) `shiftR` 4))
+        (fromIntegral ((x2) `shiftR` 4))
+        (disp12 x2 x3)
+      _ -> Left "s390x: truncated instruction"
+    (0x68, 4) -> case bs of
+      (_ : x1 : x2 : x3 : _) -> decodeRXA MLD
+        (fromIntegral ((x1) `shiftR` 4))
+        (fromIntegral ((x2) `shiftR` 4))
+        (disp12 x2 x3)
+      _ -> Left "s390x: truncated instruction"
+    (0xB2, 4) -> case bs of
+      (_ : x1 : _ : x3 : _) -> decodeB2 x1
+        (fromIntegral ((x3) `shiftR` 4))
+        (fromIntegral ((x3) .&. 0xF))
+      _ -> Left "s390x: truncated instruction"
+    (0xB3, 4) -> case bs of
+      (_ : x1 : x2 : x3 : _) -> decodeB3 x1 x2
+        (fromIntegral ((x3) `shiftR` 4))
+        (fromIntegral ((x3) .&. 0xF))
+      _ -> Left "s390x: truncated instruction"
+    (0xBA, 4) -> case bs of
+      (_ : x1 : x2 : x3 : _) -> Right
+        (MCS
+          (fromIntegral ((x1) `shiftR` 4))
+          (fromIntegral ((x1) .&. 0xF))
+          (disp12 x2 x3)
+          (fromIntegral ((x2) `shiftR` 4)), 4)
+      _ -> Left "s390x: truncated instruction"
+    (0xE3, 6) -> case bs of
+      (_ : x1 : x2 : x3 : x4 : x5 : _) -> decodeRXY x5
+        (fromIntegral ((x1) `shiftR` 4))
+        (fromIntegral ((x2) `shiftR` 4))
+        (rxyDisp x5 x2 x3 x4)
+      _ -> Left "s390x: truncated instruction"
     -- SS-a @D7@ group: only @XC@ (length byte plus two 12-bit
     -- displacement\/base pairs) in the Slice 10 subset.
-    (0xD7, 6) -> Right
-      (MXC
-        (fromIntegral (bs !! 1))
-        (disp12 (bs !! 2) (bs !! 3))
-        (fromIntegral ((bs !! 2) `shiftR` 4))
-        (disp12 (bs !! 4) (bs !! 5))
-        (fromIntegral ((bs !! 4) `shiftR` 4)), 6)
-    (0xED, 6) -> decodeRXE (bs !! 5)
-      (fromIntegral ((bs !! 1) `shiftR` 4))
-      (fromIntegral ((bs !! 2) `shiftR` 4))
-      (disp20 (bs !! 2) (bs !! 3) (bs !! 4))
-    (0xE7, 6) -> decodeVX (bs !! 5)
-      (fromIntegral ((bs !! 1) `shiftR` 4))
-      (fromIntegral ((bs !! 1) .&. 0xF))
-      (fromIntegral ((bs !! 2) `shiftR` 4))
-      (sx16 (drop 2 (take 4 bs)))
-      (fromIntegral ((bs !! 4) `shiftR` 4))
-      (fromIntegral ((bs !! 4) .&. 0xF))
-    (0xEB, 6)
-      | bs !! 5 == 0x0C -> Right
-          (MSRLG
-            (fromIntegral ((bs !! 1) `shiftR` 4))
-            (fromIntegral ((bs !! 1) .&. 0xF))
-            (disp20 (bs !! 2) (bs !! 3) (bs !! 4))
-            (fromIntegral ((bs !! 2) `shiftR` 4)), 6)
-      | bs !! 5 == 0x0D -> Right
-          (MSLLG
-            (fromIntegral ((bs !! 1) `shiftR` 4))
-            (fromIntegral ((bs !! 1) .&. 0xF))
-            (disp20 (bs !! 2) (bs !! 3) (bs !! 4))
-            (fromIntegral ((bs !! 2) `shiftR` 4)), 6)
-      | bs !! 5 == 0xE2 -> Right
-          (MLOCG
-            (fromIntegral ((bs !! 1) `shiftR` 4))
-            (fromIntegral ((bs !! 1) .&. 0xF))
-            (disp20 (bs !! 2) (bs !! 3) (bs !! 4))
-            (fromIntegral ((bs !! 2) `shiftR` 4)), 6)
-      | bs !! 5 == 0xE3 -> Right
-          (MSTOCG
-            (fromIntegral ((bs !! 1) `shiftR` 4))
-            (fromIntegral ((bs !! 1) .&. 0xF))
-            (disp20 (bs !! 2) (bs !! 3) (bs !! 4))
-            (fromIntegral ((bs !! 2) `shiftR` 4)), 6)
-      | bs !! 5 == 0x30 -> Right
-          (MCSG
-            (fromIntegral ((bs !! 1) `shiftR` 4))
-            (fromIntegral ((bs !! 1) .&. 0xF))
-            (disp12 (bs !! 2) (bs !! 3))
-            (fromIntegral ((bs !! 2) `shiftR` 4)), 6)
-      | bs !! 5 == 0x3E -> Right
-          (MCDSG
-            (fromIntegral ((bs !! 1) `shiftR` 4))
-            (fromIntegral ((bs !! 1) .&. 0xF))
-            (disp12 (bs !! 2) (bs !! 3))
-            (fromIntegral ((bs !! 2) `shiftR` 4)), 6)
-      | bs !! 5 == 0x24 -> Right
-          (MSTMG
-            (fromIntegral ((bs !! 1) `shiftR` 4))
-            (fromIntegral ((bs !! 1) .&. 0xF))
-            (disp12 (bs !! 2) (bs !! 3))
-            (fromIntegral ((bs !! 2) `shiftR` 4)), 6)
-      | bs !! 5 == 0x04 -> Right
-          (MLMG
-            (fromIntegral ((bs !! 1) `shiftR` 4))
-            (fromIntegral ((bs !! 1) .&. 0xF))
-            (disp12 (bs !! 2) (bs !! 3))
-            (fromIntegral ((bs !! 2) `shiftR` 4)), 6)
-      | bs !! 5 == 0x7A -> Right
-          (MAGSI
-            (disp20 (bs !! 2) (bs !! 3) (bs !! 4))
-            (fromIntegral ((bs !! 2) `shiftR` 4))
-            (sx8 (bs !! 1)), 6)
-      | otherwise -> Left "s390x: unknown EB op"
+    (0xD7, 6) -> case bs of
+      (_ : x1 : x2 : x3 : x4 : x5 : _) -> Right
+        (MXC
+          (fromIntegral x1)
+          (disp12 x2 x3)
+          (fromIntegral ((x2) `shiftR` 4))
+          (disp12 x4 x5)
+          (fromIntegral ((x4) `shiftR` 4)), 6)
+      _ -> Left "s390x: truncated instruction"
+    (0xED, 6) -> case bs of
+      (_ : x1 : x2 : x3 : x4 : x5 : _) -> decodeRXE x5
+        (fromIntegral ((x1) `shiftR` 4))
+        (fromIntegral ((x2) `shiftR` 4))
+        (disp20 x2 x3 x4)
+      _ -> Left "s390x: truncated instruction"
+    (0xE7, 6) -> case bs of
+      (_ : x1 : x2 : _ : x4 : x5 : _) -> decodeVX x5
+        (fromIntegral ((x1) `shiftR` 4))
+        (fromIntegral ((x1) .&. 0xF))
+        (fromIntegral ((x2) `shiftR` 4))
+        (sx16 (drop 2 (take 4 bs)))
+        (fromIntegral ((x4) `shiftR` 4))
+        (fromIntegral ((x4) .&. 0xF))
+      _ -> Left "s390x: truncated instruction"
+    (0xEB, 6) -> case bs of
+      (_ : x1 : x2 : x3 : x4 : x5 : _)
+        | x5 == 0x0C -> Right
+            (MSRLG
+              (fromIntegral ((x1) `shiftR` 4))
+              (fromIntegral ((x1) .&. 0xF))
+              (disp20 x2 x3 x4)
+              (fromIntegral ((x2) `shiftR` 4)), 6)
+        | x5 == 0x0D -> Right
+            (MSLLG
+              (fromIntegral ((x1) `shiftR` 4))
+              (fromIntegral ((x1) .&. 0xF))
+              (disp20 x2 x3 x4)
+              (fromIntegral ((x2) `shiftR` 4)), 6)
+        | x5 == 0xE2 -> Right
+            (MLOCG
+              (fromIntegral ((x1) `shiftR` 4))
+              (fromIntegral ((x1) .&. 0xF))
+              (disp20 x2 x3 x4)
+              (fromIntegral ((x2) `shiftR` 4)), 6)
+        | x5 == 0xE3 -> Right
+            (MSTOCG
+              (fromIntegral ((x1) `shiftR` 4))
+              (fromIntegral ((x1) .&. 0xF))
+              (disp20 x2 x3 x4)
+              (fromIntegral ((x2) `shiftR` 4)), 6)
+        | x5 == 0x30 -> Right
+            (MCSG
+              (fromIntegral ((x1) `shiftR` 4))
+              (fromIntegral ((x1) .&. 0xF))
+              (disp12 x2 x3)
+              (fromIntegral ((x2) `shiftR` 4)), 6)
+        | x5 == 0x3E -> Right
+            (MCDSG
+              (fromIntegral ((x1) `shiftR` 4))
+              (fromIntegral ((x1) .&. 0xF))
+              (disp12 x2 x3)
+              (fromIntegral ((x2) `shiftR` 4)), 6)
+        | x5 == 0x24 -> Right
+            (MSTMG
+              (fromIntegral ((x1) `shiftR` 4))
+              (fromIntegral ((x1) .&. 0xF))
+              (disp12 x2 x3)
+              (fromIntegral ((x2) `shiftR` 4)), 6)
+        | x5 == 0x04 -> Right
+            (MLMG
+              (fromIntegral ((x1) `shiftR` 4))
+              (fromIntegral ((x1) .&. 0xF))
+              (disp12 x2 x3)
+              (fromIntegral ((x2) `shiftR` 4)), 6)
+        | x5 == 0x7A -> Right
+            (MAGSI
+              (disp20 x2 x3 x4)
+              (fromIntegral ((x2) `shiftR` 4))
+              (sx8 x1), 6)
+        | otherwise -> Left "s390x: unknown EB op"
+      _ -> Left "s390x: truncated instruction"
     _ -> Left "s390x: unknown opcode shape"
   where
     fetchByte :: Word64 -> Either String Word8
