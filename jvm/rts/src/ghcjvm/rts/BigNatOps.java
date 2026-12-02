@@ -14371,8 +14371,23 @@ public final class BigNatOps {
     System.arraycopy(mag, 0, w, 0, eff);
     // `2^512 < 10^155`: at most 9 nineteen-digit chunks.
     long[] chunks = rented ? s.chunks : new long[10];
-    int nc = 0;
-    int top = eff;
+    int nc = emitChunksTiny(w, eff, chunks, 0);
+    byte[] scratch = rented ? s.scratch19 : new byte[19];
+    return finishDecimalBytes(chunks, nc, scratch);
+  }
+
+  /**
+   * Lane decimal-stream: single-quantum base-{@code 10^19} remainder
+   * emission over {@code w[0..top)} (general 64-bit limb window, zero
+   * workload-specific special-casing). Appends one 19-digit remainder per
+   * division pass starting at {@code chunks[nc]} and returns the updated
+   * count. The caller owns {@code w} (rented scratch or an exact-size work
+   * copy); {@code chunks} must hold at least {@code nc + 2 * top + 1}
+   * entries. Shared verbatim by the tiny renderer, the serial two-quantum
+   * tail, and the streamed {@code [Char]} builder below, so every consumer
+   * observes the identical chunk vector.
+   */
+  private static int emitChunksTiny(long[] w, int top, long[] chunks, int nc) {
     while (top > 0) {
       long rem = 0L;
       for (int i = top - 1; i >= 0; i--) {
@@ -14387,8 +14402,25 @@ public final class BigNatOps {
         top--;
       }
     }
-    byte[] scratch = rented ? s.scratch19 : new byte[19];
-    return finishDecimalBytes(chunks, nc, scratch);
+    return nc;
+  }
+
+  /**
+   * Lane decimal-stream: dual-quantum base-{@code 10^19} remainder emission
+   * over {@code w[0..top)} (general 64-bit limb window, zero
+   * workload-specific special-casing). Runs the two-chunk
+   * {@link #divPass2Chunks} passes while at least two limbs remain, then the
+   * single-quantum tail, appending starting at {@code chunks[nc]} and
+   * returning the updated count. Same ownership contract as
+   * {@link #emitChunksTiny}; shared by the serial byte renderer and the
+   * streamed {@code [Char]} builder below.
+   */
+  private static int emitChunksSerial2(long[] w, int top, long[] chunks, int nc) {
+    while (top >= 2) {
+      top = divPass2Chunks(w, top, chunks, nc);
+      nc += 2;
+    }
+    return emitChunksTiny(w, top, chunks, nc);
   }
 
   /**
@@ -14402,21 +14434,273 @@ public final class BigNatOps {
    * keeps the rented {@code ShowScratch} path allocation-free.
    */
   private static byte[] finishDecimalBytes(long[] chunks, int nc, byte[] scratch) {
+    int total = decimalDigitCount(chunks, nc, scratch);
+    byte[] out = new byte[total];
+    renderChunksInto(chunks, nc, scratch, out, 0);
+    return out;
+  }
+
+  /**
+   * Lane decimal-stream: serial show shape thresholds as named general limb
+   * counts (zero workload-specific special-casing). {@link #SHOW_TINY_MAX}
+   * selects the single-quantum renderer; {@link #SHOW_DC_THRESHOLD} is the
+   * serial-vs-divide-and-conquer crossover shared by
+   * {@link #decimalBytesBase}, {@link #decimalBytesWrapped}, and
+   * {@link #prependDecimalChunks} (leave the divide-and-conquer engine in
+   * place at and above it; stream chunks below it).
+   */
+  private static final int SHOW_TINY_MAX = 8;
+  private static final int SHOW_DC_THRESHOLD = 128;
+
+  /** Lane decimal-stream: shared immutable sign/paren affixes (never mutated). */
+  private static final byte[] PREFIX_NEG = new byte[]{(byte) '-'};
+  private static final byte[] PREFIX_NEG_PAREN = new byte[]{(byte) '(', (byte) '-'};
+  private static final byte[] SUFFIX_PAREN = new byte[]{(byte) ')'};
+
+  /**
+   * Lane decimal-stream: exact ASCII digit count of a 19-digit chunk vector
+   * (general chunk arithmetic, zero workload-specific special-casing). The
+   * top chunk renders at minimal width into {@code scratch} (leading zeros
+   * stripped, exactly like {@link #finishDecimalBytes}); every lower chunk
+   * contributes exactly 19 digits.
+   */
+  private static int decimalDigitCount(long[] chunks, int nc, byte[] scratch) {
+    write19(scratch, 0, chunks[nc - 1]);
+    int first = 0;
+    while (first < 18 && scratch[first] == (byte) '0') {
+      first++;
+    }
+    return (19 - first) + (nc - 1) * 19;
+  }
+
+  /**
+   * Lane decimal-stream: render a 19-digit chunk vector into {@code out} at
+   * {@code pos} (general byte-consumer emission, zero workload-specific
+   * special-casing). The top chunk lands at minimal width followed by every
+   * lower chunk zero-padded to 19 digits via {@link #write19}; byte-identical
+   * to {@link #finishDecimalBytes}. Returns the end position. The
+   * caller-supplied 19-byte scratch keeps the rented
+   * {@code ShowScratch} path allocation-free.
+   */
+  private static int renderChunksInto(
+      long[] chunks, int nc, byte[] scratch, byte[] out, int pos) {
     write19(scratch, 0, chunks[nc - 1]);
     int first = 0;
     while (first < 18 && scratch[first] == (byte) '0') {
       first++;
     }
     int topLen = 19 - first;
-    int total = topLen + (nc - 1) * 19;
-    byte[] out = new byte[total];
-    System.arraycopy(scratch, first, out, 0, topLen);
-    int pos = topLen;
+    System.arraycopy(scratch, first, out, pos, topLen);
+    pos += topLen;
     for (int i = nc - 2; i >= 0; i--) {
       write19(out, pos, chunks[i]);
       pos += 19;
     }
+    return pos;
+  }
+
+  /**
+   * Lane decimal-stream: ASCII decimal bytes of a trimmed magnitude with
+   * caller-supplied byte affixes, rendered in a single pass into one
+   * exact-size buffer (general byte-consumer emission, zero
+   * workload-specific special-casing). Below {@link #SHOW_DC_THRESHOLD} the
+   * serial engine divides into the rented (or exact-size) chunk vector and
+   * the digits land directly at their final offset, so no intermediate
+   * digits array plus prefix/suffix repack is allocated or copied; at and
+   * above it (and on the intrinsified {@link BigInteger} leg) the
+   * established legs render first and the affixes assemble around them,
+   * exactly as before. Byte-identical to render-then-wrap on every shape.
+   */
+  static byte[] decimalBytesWrapped(long[] mag, int eff, byte[] prefix, byte[] suffix) {
+    int pre = prefix == null ? 0 : prefix.length;
+    int suf = suffix == null ? 0 : suffix.length;
+    if (eff <= 0 || eff >= SHOW_DC_THRESHOLD) {
+      byte[] digits = eff <= 0 ? new byte[]{(byte) '0'} : decimalBytesFromEff(mag, eff);
+      if (pre == 0 && suf == 0) {
+        return digits;
+      }
+      byte[] out = new byte[pre + digits.length + suf];
+      int pos = 0;
+      if (pre != 0) {
+        System.arraycopy(prefix, 0, out, 0, pre);
+        pos = pre;
+      }
+      System.arraycopy(digits, 0, out, pos, digits.length);
+      pos += digits.length;
+      if (suf != 0) {
+        System.arraycopy(suffix, 0, out, pos, suf);
+      }
+      return out;
+    }
+    // P2 remediation: shapes through `SHOW_SCRATCH_LIMB_CAP` rent the
+    // per-thread work copy, chunk vector, and top-chunk scratch (zero
+    // per-call allocation); wider shapes allocate exact-size buffers on the
+    // same arithmetic.
+    ShowScratch s = eff <= SHOW_SCRATCH_LIMB_CAP ? SHOW_SCRATCH.get() : null;
+    long[] w = (s != null) ? s.work : new long[eff];
+    System.arraycopy(mag, 0, w, 0, eff);
+    long[] chunks = (s != null) ? s.chunks : new long[2 * eff + 4];
+    int nc = eff <= SHOW_TINY_MAX
+        ? emitChunksTiny(w, eff, chunks, 0)
+        : emitChunksSerial2(w, eff, chunks, 0);
+    byte[] scratch = (s != null) ? s.scratch19 : new byte[19];
+    int total = decimalDigitCount(chunks, nc, scratch);
+    byte[] out = new byte[pre + total + suf];
+    int pos = 0;
+    if (pre != 0) {
+      System.arraycopy(prefix, 0, out, 0, pre);
+      pos = pre;
+    }
+    pos = renderChunksInto(chunks, nc, scratch, out, pos);
+    if (suf != 0) {
+      System.arraycopy(suffix, 0, out, pos, suf);
+    }
     return out;
+  }
+
+  /**
+   * Lane decimal-stream: per-character {@code [Char]} spine prepender over a
+   * general byte stream (zero workload-specific special-casing). Caches one
+   * {@code C#} closure per digit value plus the sign/paren cells, batches
+   * the exact {@code nChars * (charBytes + consBytes)} guest charge with the
+   * same per-1024-char debit cadence as
+   * {@link #prependDigitsFromAscii}, and retains no {@code Closure}
+   * references after the call (INV-HEAP-002).
+   */
+  private static final class CharPrepender {
+    final Fiber f;
+    final Info infoCons;
+    final Info infoChar;
+    final Con[] digitCache = new Con[10];
+    final long perChar;
+    Con dashCache;
+    Con openCache;
+    Con closeCache;
+    Object out;
+    long acc;
+    int sinceChunk;
+
+    CharPrepender(Fiber f, Object tail, Info infoCons, Info infoChar) {
+      this.f = f;
+      this.out = tail;
+      this.infoCons = infoCons;
+      this.infoChar = infoChar;
+      long chBytes = (infoChar != null && infoChar.hasSemanticFieldReps()) ? infoChar.chargeBytes : 0L;
+      long consBytes = (infoCons != null && infoCons.hasSemanticFieldReps()) ? infoCons.chargeBytes : 0L;
+      this.perChar = chBytes + consBytes;
+    }
+
+    void add(byte b) {
+      Con ch;
+      if (b >= '0' && b <= '9') {
+        int d = b - '0';
+        ch = digitCache[d];
+        if (ch == null) {
+          ch = Con.boxChar(infoChar, (long) b);
+          digitCache[d] = ch;
+        }
+      } else if (b == '-') {
+        if (dashCache == null) {
+          dashCache = Con.boxChar(infoChar, (long) '-');
+        }
+        ch = dashCache;
+      } else if (b == '(') {
+        if (openCache == null) {
+          openCache = Con.boxChar(infoChar, (long) '(');
+        }
+        ch = openCache;
+      } else if (b == ')') {
+        if (closeCache == null) {
+          closeCache = Con.boxChar(infoChar, (long) ')');
+        }
+        ch = closeCache;
+      } else {
+        ch = Con.boxChar(infoChar, (long) (b & 0xFF));
+      }
+      Con cell = new Con.R2(infoCons, ch, out);
+      out = cell;
+      if (perChar != 0L) {
+        acc += perChar;
+        if (++sinceChunk == 1024) {
+          AllocationCharge.chargeAfterSuccess(f, acc);
+          acc = 0L;
+          sinceChunk = 0;
+        }
+      }
+    }
+
+    void finish() {
+      if (acc != 0L) {
+        AllocationCharge.chargeAfterSuccess(f, acc);
+      }
+    }
+  }
+
+  /**
+   * Lane decimal-stream: build the {@code [Char]} spine directly from the
+   * serial base-{@code 10^19} chunk vector with caller-supplied byte affixes
+   * (general byte-consumer emission, zero workload-specific special-casing).
+   * The engine divides into the rented (or exact-size) chunk vector exactly
+   * like {@link #decimalBytesBase}, then streams least-significant chunk
+   * first, each chunk right-to-left, prepending onto {@code tail} — so no
+   * intermediate digits {@code byte[]} is allocated or walked twice, and no
+   * prefix/suffix repack buffer is built. Guest-visible result and charge
+   * are byte-identical to render-then-prepend (same cells, same
+   * {@code C#} sharing, same exact total with the same debit cadence).
+   * Callers pass serial-window shapes ({@code 0 <= eff} below
+   * {@link #SHOW_DC_THRESHOLD}); wider shapes keep the established
+   * render-then-prepend legs.
+   */
+  private static Object prependDecimalChunks(
+      Fiber f, long[] mag, int eff, byte[] prefix, byte[] suffix,
+      Object tail, Info infoCons, Info infoChar) {
+    int pre = prefix == null ? 0 : prefix.length;
+    int suf = suffix == null ? 0 : suffix.length;
+    CharPrepender p = new CharPrepender(f, tail, infoCons, infoChar);
+    if (eff <= 0) {
+      for (int i = suf - 1; i >= 0; i--) {
+        p.add(suffix[i]);
+      }
+      p.add((byte) '0');
+      for (int i = pre - 1; i >= 0; i--) {
+        p.add(prefix[i]);
+      }
+      p.finish();
+      return p.out;
+    }
+    // Same rented-or-exact division workspace as the serial byte renderer.
+    ShowScratch s = eff <= SHOW_SCRATCH_LIMB_CAP ? SHOW_SCRATCH.get() : null;
+    long[] w = (s != null) ? s.work : new long[eff];
+    System.arraycopy(mag, 0, w, 0, eff);
+    long[] chunks = (s != null) ? s.chunks : new long[2 * eff + 4];
+    int nc = eff <= SHOW_TINY_MAX
+        ? emitChunksTiny(w, eff, chunks, 0)
+        : emitChunksSerial2(w, eff, chunks, 0);
+    byte[] chunkBuf = (s != null) ? s.scratch19 : new byte[19];
+    // Suffix (rightmost output) first, then chunks least-significant first.
+    for (int i = suf - 1; i >= 0; i--) {
+      p.add(suffix[i]);
+    }
+    for (int i = 0; i < nc - 1; i++) {
+      write19(chunkBuf, 0, chunks[i]);
+      for (int j = 18; j >= 0; j--) {
+        p.add(chunkBuf[j]);
+      }
+    }
+    // Top chunk at minimal width, then the prefix (leftmost output) last.
+    write19(chunkBuf, 0, chunks[nc - 1]);
+    int first = 0;
+    while (first < 18 && chunkBuf[first] == (byte) '0') {
+      first++;
+    }
+    for (int j = 18; j >= first; j--) {
+      p.add(chunkBuf[j]);
+    }
+    for (int i = pre - 1; i >= 0; i--) {
+      p.add(prefix[i]);
+    }
+    p.finish();
+    return p.out;
   }
 
   /**
@@ -14440,7 +14724,7 @@ public final class BigNatOps {
     }
     // W35B: `<= 8` limbs render on the dedicated tiny path (single
     // `divideUnsigned` per limb, `DEC_QUADS` formatting, no chunk vector).
-    if (eff <= 8) {
+    if (eff <= SHOW_TINY_MAX) {
       return decimalBytesTiny(mag, eff);
     }
     // W34AU-fix (javap-verified on the real bignum-arith-show Main.hs):
@@ -14450,7 +14734,7 @@ public final class BigNatOps {
     // ~0.093ms, while decimalBytesDC's POW_1E19_32 split pays
     // multi-precision division plus sub-array allocation overhead
     // (~0.139ms). Keep decimalBytesDC for >= 128 limbs where it wins.
-    if (eff >= 128) {
+    if (eff >= SHOW_DC_THRESHOLD) {
       return decimalBytesDC(mag, eff);
     }
     // P2 remediation: shapes through `SHOW_SCRATCH_LIMB_CAP` rent the
@@ -14466,25 +14750,7 @@ public final class BigNatOps {
       w = Arrays.copyOf(mag, eff);
     }
     long[] chunks = s != null ? s.chunks : new long[2 * eff + 4];
-    int nc = 0;
-    int top = eff;
-    while (top >= 2) {
-      top = divPass2Chunks(w, top, chunks, nc);
-      nc += 2;
-    }
-    while (top > 0) {
-      long rem = 0L;
-      for (int i = top - 1; i >= 0; i--) {
-        long limb = w[i];
-        long qi = divQuot1e19(rem, limb);
-        w[i] = qi;
-        rem = limb - qi * DEC_CHUNK;
-      }
-      chunks[nc++] = rem;
-      while (top > 0 && w[top - 1] == 0L) {
-        top--;
-      }
-    }
+    int nc = emitChunksSerial2(w, eff, chunks, 0);
     // Minimal digits of the top chunk via a 19-digit scratch + strip.
     byte[] scratch = s != null ? s.scratch19 : new byte[19];
     return finishDecimalBytes(chunks, nc, scratch);
@@ -14781,14 +15047,12 @@ public final class BigNatOps {
     if (eff > SHOW_LIMB_CAP) {
       return null;
     }
-    byte[] digits = decimalBytesFromEff(mag, eff);
     if (sign >= 0) {
-      return digits;
+      return decimalBytesFromEff(mag, eff);
     }
-    byte[] out = new byte[digits.length + 1];
-    out[0] = (byte) '-';
-    System.arraycopy(digits, 0, out, 1, digits.length);
-    return out;
+    // Lane decimal-stream: the sign lands at its final offset in the single
+    // exact-size buffer; no intermediate digits array plus repack.
+    return decimalBytesWrapped(mag, eff, PREFIX_NEG, null);
   }
 
   /**
@@ -14962,8 +15226,14 @@ public final class BigNatOps {
         mag = readMagLimbsNoCopy(c, eff);
       }
       if (eff <= SHOW_LIMB_CAP) {
-        byte[] bytes = decimalBytesFromEff(mag, eff);
-        f.r[0] = prependDigitsFromAscii(f, bytes, 0, bytes.length, cs, infoCons, infoChar);
+        if (eff < SHOW_DC_THRESHOLD) {
+          // Lane decimal-stream: stream the serial chunks straight into the
+          // `[Char]` spine; no intermediate digits `byte[]`, no second walk.
+          f.r[0] = prependDecimalChunks(f, mag, eff, null, null, cs, infoCons, infoChar);
+        } else {
+          byte[] bytes = decimalBytesFromEff(mag, eff);
+          f.r[0] = prependDigitsFromAscii(f, bytes, 0, bytes.length, cs, infoCons, infoChar);
+        }
         return true;
       }
     } else if (pIsSign != PROBE_INVALID) {
@@ -15028,6 +15298,20 @@ public final class BigNatOps {
       }
       if (eff <= SHOW_LIMB_CAP) {
         boolean neg = probeSign(pCs) < 0;
+        if (eff < SHOW_DC_THRESHOLD) {
+          // Lane decimal-stream: stream the serial chunks straight into the
+          // `[Char]` spine with the sign/parens as affixes; no intermediate
+          // digits `byte[]`, no prefix/suffix repack buffer.
+          if (!neg) {
+            f.r[0] = prependDecimalChunks(f, mag, eff, null, null, r, infoCons, infoChar);
+          } else if (p > 6) {
+            f.r[0] = prependDecimalChunks(
+                f, mag, eff, PREFIX_NEG_PAREN, SUFFIX_PAREN, r, infoCons, infoChar);
+          } else {
+            f.r[0] = prependDecimalChunks(f, mag, eff, PREFIX_NEG, null, r, infoCons, infoChar);
+          }
+          return true;
+        }
         byte[] digits = decimalBytesFromEff(mag, eff);
         if (!neg) {
           f.r[0] = prependDigitsFromAscii(f, digits, 0, digits.length, r, infoCons, infoChar);
