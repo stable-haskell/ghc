@@ -154,12 +154,19 @@ class Wave5PositiveTest(unittest.TestCase):
         })
 
     def test_wave5_sri_pins_match_nix_oracles(self):
+        # Version-exact lookup: since Wave 14 the overlay may carry several
+        # versions of one name (bootstrap + snapshot pins side by side).
+        by_version = {(p["name"], p["version"]): p
+                      for p in load_overlay()["packages"]}
         for name, version, nix_rel, _want in WAVE5_PINNED:
             with self.subTest(package=name):
                 pins = load_nix_pins(nix_rel)
                 self.assertIn((name, version), pins,
                               f"{name}-{version} missing from {nix_rel}")
-                self.assertEqual(self.by_name[name]["sha256"], pins[(name, version)],
+                self.assertIn((name, version), by_version,
+                              f"{name}-{version} missing from overlay")
+                self.assertEqual(by_version[(name, version)]["sha256"],
+                                 pins[(name, version)],
                                  f"hash drift for {name}-{version}")
 
 

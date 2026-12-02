@@ -48,25 +48,25 @@ REQUIRED_FIELDS = {
 OWNER = "Moritz Angermann <moritz@zw3rk.com>"
 SRI = re.compile(r"^sha256-[A-Za-z0-9+/]{43}=$")
 
-EXPECTED_TOTAL = 109
+EXPECTED_TOTAL = 114
 EXPECTED_CATEGORIES = {
-    "pure": 58,
+    "pure": 60,
     "bytes-text": 8,
-    "compression": 2,
-    "network-process-time": 16,
+    "compression": 4,
+    "network-process-time": 17,
     "crypto-ffi": 5,
     "boot-core": 16,
     "build-tool": 4,
 }
 EXPECTED_CLASSIFICATIONS = {
-    "shim-required": 67,
+    "shim-required": 72,
     "unchanged-pure": 13,
     "ffi-allowlisted": 6,
     "unsupported-private-rts": 10,
     "boot-precompiled": 13,
 }
 EXPECTED_VERIFICATION = {
-    "scanner-verified-source": 99,
+    "scanner-verified-source": 104,
     "cabal-metadata-pinned": 10,
 }
 
@@ -195,6 +195,38 @@ class OverlaySchemaTest(unittest.TestCase):
                 key = (name, version)
                 self.assertIn(key, snapshot, f"{name}-{version} missing from snapshot nix")
                 self.assertEqual(entry["sha256"], snapshot[key],
+                                 f"hash drift for {name}-{version}")
+
+    def test_snapshot_wave14_pins_match(self):
+        """Wave 14 overlay entries carry the exact Stackage snapshot SRI pins.
+
+        `async-2.2.6`, `splitmix-0.1.3.2`,
+        `directory-ospath-streaming-0.3`, `tar-0.7.2.0`, and `zlib-0.7.1.1`
+        are pinned in `nix/stackage-914-snapshot.nix` (read-only oracle);
+        the overlay must repeat those hashes verbatim. Catches version
+        drift and typos. The older bootstrap versions stay under their own
+        `cabal-bootstrap-hackage.nix` oracle (see
+        `test_nix_hashes_match_exactly`).
+        """
+        nix_text = (ROOT / "nix" / "stackage-914-snapshot.nix").read_text()
+        rows = re.findall(
+            r'"([^"]+)" = fetchurl \{\s+url = "([^"]+)";\s+hash = "([^"]+)";', nix_text)
+        snapshot = {}
+        for name, _url, want in rows:
+            m = re.match(r"^(.*?)-([0-9][0-9a-zA-Z.\-]*)$", name)
+            self.assertIsNotNone(m, f"unparseable snapshot nix key {name}")
+            snapshot[(m.group(1), m.group(2))] = want
+        by_version = {(p["name"], p["version"]): p for p in self.packages}
+        for name, version in (("async", "2.2.6"),
+                              ("splitmix", "0.1.3.2"),
+                              ("directory-ospath-streaming", "0.3"),
+                              ("tar", "0.7.2.0"),
+                              ("zlib", "0.7.1.1")):
+            with self.subTest(package=name):
+                key = (name, version)
+                self.assertIn(key, by_version, f"{name}-{version} missing from overlay")
+                self.assertIn(key, snapshot, f"{name}-{version} missing from snapshot nix")
+                self.assertEqual(by_version[key]["sha256"], snapshot[key],
                                  f"hash drift for {name}-{version}")
 
 

@@ -1538,6 +1538,78 @@
       "notes": "QuickCheck-2 provider for test-framework; single module Test.Framework.Providers.QuickCheck2 over test-framework + QuickCheck (+random); no C sources per pinned .cabal. Library carries CPP (cabal Other-Extensions CPP plus #if !MIN_VERSION_QuickCheck(2,12,0) guards, true for pinned QuickCheck-2.17.1.0 so legacy code is excluded), hence shim-required. Evidence: scanner(test-framework-quickcheck2-0.3.0.7.tar.gz): shim-required [cpp] (2 files: module + cabal Other-Extensions); library-attributed (Test/) shim-required [cpp]. Tarball SRI verified against nix/stackage-914-snapshot.nix. Scratch dep sdist QuickCheck-2.17.1.0 fetched from Hackage and SRI-verified against the snapshot pin. Store GHC 9.14.1 --make -j2 -O0 (with the wave13 test-framework closure on the import path): provider + 25 QuickCheck modules compiled, exit 0 (pre-existing upstream x-partial warnings only); wave13 driver printed wave13-rev: [OK, passed 100 tests], exit 0.",
       "owner": "Moritz Angermann <moritz@zw3rk.com>",
       "verification_status": "scanner-verified-source"
+    },
+    {
+      "name": "async",
+      "version": "2.2.6",
+      "category": "pure",
+      "classification": "shim-required",
+      "license": "BSD-3-Clause",
+      "origin": "hackage-pinned",
+      "sha256": "sha256-FIVxvBiAAxASQdpsSRMdBzJOY6iO0oOoTe8ulpRZlhk=",
+      "native_deps": [],
+      "patches": [],
+      "notes": "Concurrency combinators over base/hashable/stm/unordered-containers; no C sources per pinned .cabal. Evidence: scanner(async-2.2.6.tar.gz): shim-required [cpp] (10 files: Control/Concurrent/Async/Internal.hs + Control/Concurrent/Async/Warden.hs + cabal CPP); library-attributed (Control/) shim-required [cpp]. Tarball SRI verified against nix/stackage-914-snapshot.nix. Scratch dep sdists hashable-1.5.1.0, unordered-containers-0.2.21 fetched from Hackage and SRI-verified against the snapshot pins. Store GHC 9.14.1 --make -j2 -O0 (hashable + unordered-containers sources on the import path): 4 library modules compiled, exit 0 (one pre-existing upstream unused-import warning in Async/Internal.hs only); wave14 driver printed wave14-async=[2,4,6], exit 0.",
+      "owner": "Moritz Angermann <moritz@zw3rk.com>",
+      "verification_status": "scanner-verified-source"
+    },
+    {
+      "name": "splitmix",
+      "version": "0.1.3.2",
+      "category": "pure",
+      "classification": "shim-required",
+      "license": "BSD-3-Clause",
+      "origin": "hackage-pinned",
+      "sha256": "sha256-ph1OizD1oWUm19MRcbZ0rnkk0iB/N4Bg0TNjvYeU3ow=",
+      "native_deps": [],
+      "patches": [],
+      "notes": "SplitMix PRNG over base/deepseq with per-OS C seeding; no C sources compiled for the library on non-C fallback (SPLITMIX_INIT_C selects cbits-apple/init.c on darwin). Evidence: scanner(splitmix-0.1.3.2.tar.gz): shim-required [cpp, ordinary_ffi] (10 files; template_haskell is tests-only splitmix-th-test.hs; ordinary_ffi is the cabal c-sources stanza plus Init.hs/SplitMix32.hs FFI, the javascript imports guarded by __GHCJS__); library-attributed (src/) shim-required [cpp, ordinary_ffi]. Tarball SRI verified against nix/stackage-914-snapshot.nix. Store GHC 9.14.1 --make -j2 -O0 -DSPLITMIX_INIT_C=1 (per cabal impl(ghc) stanza): 3 library modules compiled, exit 0, zero warnings; cbits-apple/init.c compiled with clang (-DSPLITMIX_INIT_C, Security framework); wave14 driver printed wave14-splitmix=1275548033995301424, exit 0.",
+      "owner": "Moritz Angermann <moritz@zw3rk.com>",
+      "verification_status": "scanner-verified-source"
+    },
+    {
+      "name": "directory-ospath-streaming",
+      "version": "0.3",
+      "category": "network-process-time",
+      "classification": "shim-required",
+      "license": "Apache-2.0",
+      "origin": "hackage-pinned",
+      "sha256": "sha256-fobuT00XyY9JQ+o+IkRIVjhwEj4ZpdDSq0uHTvXxD0I=",
+      "native_deps": [],
+      "patches": [],
+      "notes": "Streaming directory traversal on atomic-counter/filepath/os-string (default flag(os-string)); no C sources per pinned .cabal. Evidence: scanner(directory-ospath-streaming-0.3.tar.gz): shim-required [cpp, template_haskell] (9 files; test-only TH in TestMain.hs); library-attributed (src/) shim-required [cpp, template_haskell] (genuine [osp|..|]/[pstr|..|] quasiquotes in Streaming/Internal/Raw.hs staging against global filepath-1.5.4.0, hence TH staging needs sandbox). Tarball SRI verified against nix/stackage-914-snapshot.nix. Scratch dep sdist atomic-counter-0.1.2.4 fetched from Hackage and SRI-verified against the snapshot pin; built with the pure-Haskell no-cmm fallback (Counter.cmm excluded). Store GHC 9.14.1 --make -j2 -O0 (atomic-counter sources on the import path): 7 library modules compiled, exit 0, zero warnings; wave14 driver printed wave14-stream=3, exit 0.",
+      "owner": "Moritz Angermann <moritz@zw3rk.com>",
+      "verification_status": "scanner-verified-source"
+    },
+    {
+      "name": "tar",
+      "version": "0.7.2.0",
+      "category": "compression",
+      "classification": "shim-required",
+      "license": "BSD-3-Clause",
+      "origin": "hackage-pinned",
+      "sha256": "sha256-2E53sCgCTqz0Mk6AWqLv9EeKYknH2fJYjJcnP0G4jV4=",
+      "native_deps": [],
+      "patches": [],
+      "notes": "Pure tar archive codec over base/array/bytestring/containers/deepseq/directory/directory-ospath-streaming/file-io/filepath/os-string/time/transformers; no C sources per pinned .cabal. Evidence: scanner(tar-0.7.2.0.tar.gz): shim-required [cpp, template_haskell] (33 files; template_haskell is test-only except the genuine [PS.pstr|././@LongLink|] quasiquote in Codec/Archive/Tar/Types.hs staging against global filepath, hence TH staging needs sandbox); library-attributed (Codec/) shim-required [cpp, template_haskell]. Tarball SRI verified against nix/stackage-914-snapshot.nix. Store GHC 9.14.1 --make -j2 -O0 (wave14 directory-ospath-streaming + scratch atomic-counter sources on the import path): 16 tar-internal library modules compiled, exit 0, zero warnings; wave14 driver printed wave14-tar=1, exit 0.",
+      "owner": "Moritz Angermann <moritz@zw3rk.com>",
+      "verification_status": "scanner-verified-source"
+    },
+    {
+      "name": "zlib",
+      "version": "0.7.1.1",
+      "category": "compression",
+      "classification": "shim-required",
+      "license": "BSD-3-Clause",
+      "origin": "hackage-pinned",
+      "sha256": "sha256-v5WrAe2SS+gArd6hlfulypfsafN4No9v9Ga9wpZmwcE=",
+      "native_deps": [
+        "z"
+      ],
+      "patches": [],
+      "notes": "zlib/gzip compression over the system C library (extra-libraries z fallback) plus cbits-extra/hs-zlib.c per pinned .cabal. Evidence: scanner(zlib-0.7.1.1.tar.gz): shim-required [cpp, ordinary_ffi] (15 files; Stream.hsc carries CPP + CApiFFI); library-attributed (Codec/) shim-required [cpp, ordinary_ffi]. Tarball SRI verified against nix/stackage-914-snapshot.nix. Store GHC 9.14.1 --make -j2 -O0: hsc2hs on Stream.hsc (SDK sysroot, cabal-style MIN_VERSION_base/MIN_VERSION_bytestring emulation header for the 4.22.0/0.12.2.0 global DB) then 6 library modules compiled, exit 0, zero warnings; cbits-extra/hs-zlib.c compiled with clang; wave14 driver printed wave14-zlib=True (linked against the SDK libz.tbd), exit 0.",
+      "owner": "Moritz Angermann <moritz@zw3rk.com>",
+      "verification_status": "scanner-verified-source"
     }
   ]
 }
