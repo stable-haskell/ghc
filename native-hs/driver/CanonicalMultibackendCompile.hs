@@ -197,13 +197,11 @@ runCompile opts = do
 -- Canonical worker disambiguation (shared implementation)
 -- ---------------------------------------------------------------------------
 
--- See Note [Canonical Worker Disambiguation] in 'StgMultiTargetPipeline':
--- this driver disambiguates via the shared 'disambiguateTopBinders'
--- (single entry resolution, lexical shadowing, @(unit, module, unique)@
--- qualification) before 'mergeForLink', then links with @-dmstg-lint@
--- on. The forensic @renamed=@ count comes from the shared
--- 'countRenamed'.
-
--- (The rename map, module rewrite, and exact-match helper live in
--- 'StgMultiTargetPipeline'.)
--- See Note [Canonical Worker Disambiguation] there.
+-- Note [Canonical Worker Disambiguation]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- This driver disambiguates the link unit via the shared
+-- 'disambiguateTopBinders' (imported from 'StgMultiTargetPipeline':
+-- single entry resolution, lexical shadowing, @(unit, module,
+-- unique)@ qualification) before 'mergeForLink', then links with
+-- @-dmstg-lint@ on. The forensic @renamed=@ count comes from the
+-- shared 'countRenamed'.

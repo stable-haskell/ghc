@@ -68,6 +68,17 @@
 -- See Note [Column-zero directives] in NativeHsCpp.
 -- See Note [Linemarker emission] in NativeHsCpp.
 -- See Note [Toolchain built-in padding] in NativeHsCpp.
+--
+-- Note [HsCppCheck fail-closed manifest and tool bindings]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- The manifest is a closed vocabulary: @parity@ and @neg@ are the only
+-- case kinds, and @-D@\/@-U@\/@-I@ are the only flags. Anything else
+-- (a typo'd kind, an unknown flag) refuses instead of silently
+-- shrinking the suite or running the reference and native sides under
+-- different flags. The @HSCPP_CLANG@ override is probed before use,
+-- and every reference invocation is guarded against 'IOException' so
+-- a missing tool surfaces as a @CaseFail@, never an uncaught throw.
+-- See Note [HsCppCheck refusal triad].
 module Main (main) where
 
 import Control.Exception (IOException, bracket, evaluate, try)
@@ -106,19 +117,24 @@ data CaseResult
   | CaseFail !String
   deriving (Eq, Show)
 
--- | Parse @manifest.txt@ (skips blanks and @#@ comments).
-parseManifest :: String -> [CorpusCase]
-parseManifest content = case lines content of
-  [] -> []
-  l : rest ->
-    let ws = words l
-    in case ws of
-      ("parity" : rel : args) ->
-        Parity rel (dropDashes args) : parseManifest (unlines rest)
-      ("neg" : rel : args) ->
-        Neg rel (dropDashes args) : parseManifest (unlines rest)
-      _ -> parseManifest (unlines rest)
+-- | Parse @manifest.txt@ (skips blanks and @#@ comments).  Unknown
+-- case kinds refuse: a typo'd line must never silently shrink the
+-- suite.  See Note [HsCppCheck fail-closed manifest and tool bindings].
+parseManifest :: String -> Either String [CorpusCase]
+parseManifest content = go (lines content) (1 :: Int)
   where
+    go ls n = case ls of
+      [] -> Right []
+      l : rest -> case words l of
+        [] -> go rest (n + 1)
+        ("#" : _) -> go rest (n + 1)
+        ("parity" : rel : args) ->
+          fmap (Parity rel (dropDashes args) :) (go rest (n + 1))
+        ("neg" : rel : args) ->
+          fmap (Neg rel (dropDashes args) :) (go rest (n + 1))
+        (kind : _) ->
+          Left ("manifest line " ++ show n ++ ": unknown case kind "
+            ++ show kind)
     dropDashes args = case args of
       "--" : xs -> xs
       xs -> xs
@@ -158,14 +174,40 @@ probeTool bin argv = do
     Right (Just (ExitSuccess, _, _)) -> return True
     _ -> return False
 
+-- | Run the reference tool with a wall-clock bound.  An 'IOException'
+-- (missing binary, permission failure) becomes a 'Left' message, never
+-- an uncaught throw.  See Note [HsCppCheck fail-closed manifest and
+-- tool bindings].
+runReference
+  :: FilePath -> FilePath -> [String]
+  -> IO (Either String (ExitCode, String, String))
+runReference workDir bin argv = do
+  result <- try (withDir workDir (timeout 120000000
+    (readProcessWithExitCode bin argv ""))) :: IO
+      (Either IOException (Maybe (ExitCode, String, String)))
+  case result of
+    Left err -> return (Left ("reference tool failed: " ++ show err))
+    Right Nothing -> return (Left "reference tool timed out")
+    Right (Just (exitCode, out, _)) -> return (Right (exitCode, out, ""))
+
 -- | Read a tool choice: @HSCPP_CLANG@, else @clang@, else @cpp@.
 -- Returns the binary and whether it is clang-style (needs @-E -x c@).
--- Exits loudly when neither reference tool exists.
+-- Exits loudly when neither reference tool exists; the override is
+-- probed too, so a dangling @HSCPP_CLANG@ refuses on a clean line
+-- instead of crashing mid-run.
+-- See Note [HsCppCheck fail-closed manifest and tool bindings].
 pickTool :: IO (FilePath, Bool)
 pickTool = do
   override <- lookupEnv "HSCPP_CLANG"
   case override of
-    Just bin -> return (bin, True)
+    Just bin -> do
+      ok <- probeTool bin ["--version"]
+      if ok
+        then return (bin, True)
+        else do
+          hPutStrLn stderr
+            ("HsCppCheck: HSCPP_CLANG tool unusable: " ++ bin)
+          exitFailure
     Nothing -> do
       clangOk <- probeTool "clang" ["--version"]
       if clangOk
@@ -179,12 +221,16 @@ pickTool = do
                 "HsCppCheck: neither clang nor cpp is available"
               exitFailure
 
--- | Reference argv for one case (clang-style or cpp-style).
-referenceArgv :: Bool -> FilePath -> [String] -> (FilePath, [String])
-referenceArgv isClang rel extra =
+-- | Reference argv for one case (clang-style or cpp-style).  The
+-- binary is the probed tool choice, so an @HSCPP_CLANG@ override takes
+-- real effect instead of being silently ignored.
+-- See Note [HsCppCheck fail-closed manifest and tool bindings].
+referenceArgv
+  :: FilePath -> Bool -> FilePath -> [String] -> (FilePath, [String])
+referenceArgv tool isClang rel extra =
   if isClang
-    then ("clang", ["-E", "-undef", "-traditional", "-x", "c", rel] ++ extra)
-    else ("cpp", ["-undef", "-traditional", rel] ++ extra)
+    then (tool, ["-E", "-undef", "-traditional", "-x", "c", rel] ++ extra)
+    else (tool, ["-undef", "-traditional", rel] ++ extra)
 
 -- | Measure the toolchain padding run from reference output: blanks
 -- between @# 1 \"\<built-in\>\" 3@ and @# 1 \"\<command line\>\" 1@.
@@ -208,13 +254,16 @@ measurePadding output = countAfter (lines output)
             else n
 
 -- | Map manifest clang args to native flags and include dirs.
-toNativeConfig :: Int -> [String] -> CppConfig
-toNativeConfig padding args =
-  let (flags, dirs) = foldArgs args [] []
-  in CppConfig flags dirs padding
+-- Unknown flags refuse: dropping them would run the two sides under
+-- different flags.  See Note [HsCppCheck fail-closed manifest and
+-- tool bindings].
+toNativeConfig :: Int -> [String] -> Either String CppConfig
+toNativeConfig padding args = case foldArgs args [] [] of
+  Left err -> Left err
+  Right (flags, dirs) -> Right (CppConfig flags dirs padding)
   where
     foldArgs as flags dirs = case as of
-      [] -> (reverse flags, reverse dirs)
+      [] -> Right (reverse flags, reverse dirs)
       "-I" : dir : rest -> foldArgs rest flags (dir : dirs)
       "-D" : def : rest -> foldArgs rest (CppDefine def : flags) dirs
       "-U" : name : rest -> foldArgs rest (CppUndef name : flags) dirs
@@ -224,7 +273,7 @@ toNativeConfig padding args =
           Just name -> foldArgs rest (CppUndef name : flags) dirs
           Nothing -> case stripPrefix "-I" a of
             Just dir -> foldArgs rest flags (dir : dirs)
-            Nothing -> foldArgs rest flags dirs
+            Nothing -> Left ("unknown manifest flag: " ++ a)
     stripPrefix p s =
       if take (length p) s == p
         then Just (drop (length p) s)
@@ -246,65 +295,70 @@ firstDiff expected actual = go 1 (lines expected) (lines actual)
 -- directory, and so does the native side, so include search and
 -- linemarker display paths agree.
 runParity
-  :: Bool -> FilePath -> Int -> CorpusCase -> IO CaseResult
-runParity isClang workDir padding (Parity rel extra) = do
-  let (bin, argv) = referenceArgv isClang rel extra
-  refResult <- withDir workDir (timeout 120000000
-    (readProcessWithExitCode bin argv ""))
+  :: FilePath -> Bool -> FilePath -> Int -> CorpusCase -> IO CaseResult
+runParity tool isClang workDir padding (Parity rel extra) = do
+  let (bin, argv) = referenceArgv tool isClang rel extra
+  refResult <- runReference workDir bin argv
   case refResult of
-    Nothing ->
-      return (CaseFail ("parity " ++ rel ++ ": reference tool timed out"))
-    Just (refExit, refOut, _) -> case refExit of
+    Left msg ->
+      return (CaseFail ("parity " ++ rel ++ ": " ++ msg))
+    Right (refExit, refOut, _) -> case refExit of
       ExitFailure code ->
         return (CaseFail ("parity " ++ rel
           ++ ": reference refused (exit " ++ show code ++ ")"))
-      ExitSuccess -> do
-        nativeResult <- withDir workDir (do
-          content <- readStrict rel
-          cppPreprocess (toNativeConfig padding extra) rel content)
-        case nativeResult of
-          Left err ->
-            return (CaseFail ("parity " ++ rel ++ ": native refused: "
-              ++ show err))
-          Right nativeOut ->
-            if nativeOut == refOut
-              then return (CasePass ("parity " ++ rel ++ " ("
-                ++ show (length (lines refOut)) ++ " lines)"))
-              else case firstDiff refOut nativeOut of
-                Nothing ->
-                  return (CaseFail ("parity " ++ rel
-                    ++ ": outputs differ in trailing newline"))
-                Just (n, e, a) ->
-                  return (CaseFail ("parity " ++ rel
-                    ++ ": first diff at line " ++ show n
-                    ++ "\n  ref:    " ++ e ++ "\n  native: " ++ a))
-runParity _ _ _ (Neg rel _) =
+      ExitSuccess -> case toNativeConfig padding extra of
+        Left msg ->
+          return (CaseFail ("parity " ++ rel ++ ": " ++ msg))
+        Right cfg -> do
+          nativeResult <- withDir workDir (do
+            content <- readStrict rel
+            cppPreprocess cfg rel content)
+          case nativeResult of
+            Left err ->
+              return (CaseFail ("parity " ++ rel ++ ": native refused: "
+                ++ show err))
+            Right nativeOut ->
+              if nativeOut == refOut
+                then return (CasePass ("parity " ++ rel ++ " ("
+                  ++ show (length (lines refOut)) ++ " lines)"))
+                else case firstDiff refOut nativeOut of
+                  Nothing ->
+                    return (CaseFail ("parity " ++ rel
+                      ++ ": outputs differ in trailing newline"))
+                  Just (n, e, a) ->
+                    return (CaseFail ("parity " ++ rel
+                      ++ ": first diff at line " ++ show n
+                      ++ "\n  ref:    " ++ e ++ "\n  native: " ++ a))
+runParity _ _ _ _ (Neg rel _) =
   return (CaseFail ("internal: parity runner got neg case " ++ rel))
 
 -- | Run one refusal case: both must fail, without hanging.
-runNeg :: Bool -> FilePath -> Int -> CorpusCase -> IO CaseResult
-runNeg isClang workDir padding (Neg rel extra) = do
-  let (bin, argv) = referenceArgv isClang rel extra
-  refResult <- withDir workDir (timeout 120000000
-    (readProcessWithExitCode bin argv ""))
+runNeg
+  :: FilePath -> Bool -> FilePath -> Int -> CorpusCase -> IO CaseResult
+runNeg tool isClang workDir padding (Neg rel extra) = do
+  let (bin, argv) = referenceArgv tool isClang rel extra
+  refResult <- runReference workDir bin argv
   case refResult of
-    Nothing ->
-      return (CaseFail ("neg " ++ rel ++ ": reference tool timed out"))
-    Just (refExit, _, _) -> case refExit of
+    Left msg ->
+      return (CaseFail ("neg " ++ rel ++ ": " ++ msg))
+    Right (refExit, _, _) -> case refExit of
       ExitSuccess ->
         return (CaseFail ("neg " ++ rel
           ++ ": reference accepted malformed input"))
-      ExitFailure _ -> do
-        nativeResult <- withDir workDir (do
-          content <- readStrict rel
-          cppPreprocess (toNativeConfig padding extra) rel content)
-        case nativeResult of
-          Left _ ->
-            return (CasePass ("neg " ++ rel ++ " (both refused)"))
-          Right _ ->
-            return (CaseFail ("neg " ++ rel ++ ": native accepted "
-              ++ "malformed input"))
-runNeg _ _ _ (Parity rel _) =
+      ExitFailure _ -> case toNativeConfig padding extra of
+        Left msg ->
+          return (CaseFail ("neg " ++ rel ++ ": " ++ msg))
+        Right cfg -> do
+          nativeResult <- withDir workDir (do
+            content <- readStrict rel
+            cppPreprocess cfg rel content)
+          case nativeResult of
+            Left _ ->
+              return (CasePass ("neg " ++ rel ++ " (both refused)"))
+            Right _ ->
+              return (CaseFail ("neg " ++ rel ++ ": native accepted "
+                ++ "malformed input"))
+runNeg _ _ _ _ (Parity rel _) =
   return (CaseFail ("internal: neg runner got parity case " ++ rel))
 
 -- | Run an action with the working directory pointed at the scratch root.
@@ -323,14 +377,13 @@ runAll corpusDir workDir = do
   (bin, isClang) <- pickTool
   let probeRel = "__probe__.hs"
   writeFile (combine workDir probeRel) "x = 1\n"
-  let (probeBin, probeArgv) = referenceArgv isClang probeRel []
-  probeResult <- withDir workDir (timeout 120000000
-    (readProcessWithExitCode probeBin probeArgv ""))
+  let (probeBin, probeArgv) = referenceArgv bin isClang probeRel []
+  probeResult <- runReference workDir probeBin probeArgv
   case probeResult of
-    Nothing -> do
-      hPutStrLn stderr "HsCppCheck: reference probe timed out"
+    Left msg -> do
+      hPutStrLn stderr ("HsCppCheck: reference probe failed: " ++ msg)
       exitFailure
-    Just (probeExit, probeOut, _) -> case probeExit of
+    Right (probeExit, probeOut, _) -> case probeExit of
       ExitFailure code -> do
         hPutStrLn stderr ("HsCppCheck: reference probe refused (exit "
           ++ show code ++ ")")
@@ -349,20 +402,26 @@ runAll corpusDir workDir = do
               putStrLn ("HsCppCheck: tool=" ++ bin
                 ++ " padding=" ++ show padding)
               manifest <- readStrict (combine corpusDir "manifest.txt")
-              runCases isClang workDir padding (parseManifest manifest)
+              case parseManifest manifest of
+                Left msg -> do
+                  hPutStrLn stderr ("HsCppCheck: " ++ msg)
+                  exitFailure
+                Right cases ->
+                  runCases bin isClang workDir padding cases
 
 -- | Run every case, preserving manifest order.
-runCases :: Bool -> FilePath -> Int -> [CorpusCase] -> IO [CaseResult]
-runCases isClang workDir padding cases = case cases of
+runCases
+  :: FilePath -> Bool -> FilePath -> Int -> [CorpusCase] -> IO [CaseResult]
+runCases tool isClang workDir padding cases = case cases of
   [] -> return []
   c : rest -> do
     r <- runOne c
-    rs <- runCases isClang workDir padding rest
+    rs <- runCases tool isClang workDir padding rest
     return (r : rs)
   where
     runOne cc = case cc of
-      Parity _ _ -> runParity isClang workDir padding cc
-      Neg _ _ -> runNeg isClang workDir padding cc
+      Parity _ _ -> runParity tool isClang workDir padding cc
+      Neg _ _ -> runNeg tool isClang workDir padding cc
 
 -- | Report results; exit 0 iff every case passed.
 report :: [CaseResult] -> IO ()
