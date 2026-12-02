@@ -43,7 +43,9 @@ import java.util.List;
  * {@link Fiber} or {@code null}) wrapped in a private
  * {@link BoxedPayload} so unit tests round-trip losslessly.
  *
- * <p>R3F-4 happens-before chain (INV-RTS-004), single-word form. Since R3-4 an
+ * <p>Note [Thunk Single-Word Claim-Publish-Revert]
+ * ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+ * R3F-4 happens-before chain (INV-RTS-004), single-word form. Since R3-4 an
  * {@link #INDIRECTION} over an {@link ApStack} can be re-claimed and
  * re-published, so a reader that acquired an old INDIRECTION may read a
  * payload written later by a different publisher. The single acquire of the
@@ -53,6 +55,18 @@ import java.util.List;
  * atomically one reference and can never tear. The remaining benign race is
  * <em>which</em> payload is seen: entering a stale suspension re-claims
  * (a lost CAS retries into park-or-share), never a torn object.
+ *
+ * <p>Protocol summary for the cross-referenced sites: claim is
+ * {@code UNEVAL_SENTINEL ->} owner (plain store on the registered
+ * single-carrier lane, else one {@code compareAndSet}); publish is one
+ * release store ({@code setRelease}, or a release CAS on the uncontended
+ * fast path) after draining waiters under {@link RtsLock#LOCK}; revert is
+ * a witness CAS back to {@code UNEVAL_SENTINEL} (or to the intact
+ * suspension) under the same lock with waiters woken exactly once. Every
+ * reader pairs with the publisher through one {@code getAcquire}; no
+ * unique live Haskell state ever rests only in Java locals or frames
+ * (INV-STACK-001..005), and no CAF state rides {@code <clinit>}
+ * (INV-RTS-003).
  *
  * <p>Zero-CAS single-carrier fast path (WO-NOFIB-D). While {@link
  * RtsSwitchPoints#isSingleCarrierFast()} holds — the calling thread is the
@@ -81,6 +95,7 @@ import java.util.List;
  * widening discipline); the fallback single-word CAS keeps L2/L5
  * single-evaluation atomic on every non-fast path at one CAS per thunk
  * lifetime, exactly as before.
+ * See Note [Thunk Single-Word Claim-Publish-Revert].
  *
  * <p>Waiters live in the {@link ContendedBlackhole}, allocated lazily on
  * first contention. Every waiter-affecting mutation (slow-path publish,
@@ -167,6 +182,7 @@ public sealed class Thunk implements Blocker
   private static final class BoxedPayload {
     final Object value;
 
+    // See Note [Thunk Single-Word Claim-Publish-Revert].
     BoxedPayload(Object value) {
       this.value = value;
     }
@@ -4299,6 +4315,7 @@ public sealed class Thunk implements Blocker
    * the class javadoc), otherwise the single {@code getAcquire} (R3F-4: pairs
    * with the publisher's release store; state and payload stay atomically one
    * reference). Locked sections keep their explicit acquire reads.
+   * See Note [Thunk Single-Word Claim-Publish-Revert].
    */
   Object slotAcquire() {
     if (RtsSwitchPoints.isSingleCarrierFast()) {
@@ -4784,6 +4801,7 @@ public sealed class Thunk implements Blocker
    * {@link Fiber} or {@code null} published as a Haskell value in synthetic
    * unit tests) are wrapped in a {@link BoxedPayload} and round-trip
    * through {@link #payload()}.
+   * See Note [Thunk Single-Word Claim-Publish-Revert].
    *
    * <p>W20-3 lock-free fast path: while the slot still holds the bare
    * claiming {@link Fiber}, no {@link ContendedBlackhole} was ever installed
@@ -4978,6 +4996,7 @@ public sealed class Thunk implements Blocker
    * any lost CAS) returns {@link Abi#ENTER} to re-resolve: a self-blackhole
    * still raises {@code <<loop>>} via {@link #parkWaiter}, and a published
    * value is shared via {@link #enterIndirectee}.
+   * See Note [Thunk Single-Word Claim-Publish-Revert].
    */
     int claimUnevaluated(Fiber f) {
     // M1: enforce the causal space-leak limit BEFORE the blackhole claim
@@ -5979,6 +5998,7 @@ public sealed class Thunk implements Blocker
    * itself, so there is no separate owner write that could land after the
    * revert CAS and erase a new claimer's owner. The witness CAS only
    * succeeds while the slot still holds the observed black hole.
+   * See Note [Thunk Single-Word Claim-Publish-Revert].
    */
   public void revertBlackhole() {
     synchronized (RtsLock.LOCK) {
@@ -6021,6 +6041,7 @@ public sealed class Thunk implements Blocker
    * under the lock both before and after linking, so a concurrent link
    * missed by the drain still observes the published state itself
    * (INV-RTS-004).
+   * See Note [Thunk Single-Word Claim-Publish-Revert].
    */
     void postWake(Waiter w) {
     if (!Thread.holdsLock(RtsLock.LOCK)) {
@@ -6140,6 +6161,7 @@ public sealed class Thunk implements Blocker
    * CAS returns null and the caller re-resolves (shares the published value
    * or retries on revert) instead of overwriting the published value with
    * the black hole (ADR 0013 L1/L3).
+   * See Note [Thunk Single-Word Claim-Publish-Revert].
    */
   private ContendedBlackhole installContended(Fiber owner) {
     ContendedBlackhole cb = new ContendedBlackhole();
