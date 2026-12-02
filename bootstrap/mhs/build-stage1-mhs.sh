@@ -853,6 +853,19 @@ EOF
     git -C "$hsc_src" fetch origin "$hsc_commit" 2>/dev/null || true
     git -C "$hsc_src" checkout -- . 2>/dev/null || true
     git -C "$hsc_src" checkout "$hsc_commit"
+    # MicroHs 0.17.3.0 properly imports class methods via Foldable(..), so
+    # Data.Foldable.{elem,length,...} collide with Prelude's Data.List exports
+    # when MIN_VERSION_base is undefined.
+    python3 -c '
+import pathlib, sys
+for rel in ("src/Common.hs", "src/DirectCodegen.hs"):
+    p = pathlib.Path(sys.argv[1]) / rel
+    s = p.read_text()
+    old = "import Data.Foldable            ( Foldable(..) )"
+    new = "import Prelude hiding (Foldable(..), elem, foldl, foldl1, foldr, foldr1, length, maximum, minimum, null, product, sum)\nimport Data.Foldable            ( Foldable(..) )"
+    if old in s and "elem, foldl, foldl1" not in s:
+        p.write_text(s.replace(old, new, 1))
+' "$hsc_src"
     cp "$hsc_src/data/template-hsc.h" "$SHARE_DIR/hsc2hs/template-hsc.h"
     ( cd "$hsc_src" && run_logged "$LOG_DIR/hsc2hs.log" \
       "$MHS_BIN" "${MHS_RTS[@]}" -z -s -XCPP "${MHS_DEFS[@]}" \
