@@ -297,6 +297,105 @@
       "priority": "DONE"
     },
     {
+      "id": "perf-parity-100pct",
+      "short_title": "Perf Parity (Suite/NoFib)",
+      "title": "Full-Coverage Performance Parity (<2.0x / ~1.0x across Suite-37, NoFib-118, Cold/AOT & Multi-Backend)",
+      "status": "ACTIVE",
+      "priority": "P0",
+      "engine_pct": 80,
+      "prod_pct": 52,
+      "depends_on": [
+        "jvm-performance",
+        "done-perf-provenance-auditor"
+      ],
+      "invariants": [
+        "INV-TEST-004",
+        "INV-TEST-005",
+        "INV-QUAL-006"
+      ],
+      "sources": [
+        "benchmarks/suite",
+        "scripts/run_native_vs_jvm_bench.py",
+        "scripts/run_nofib.py",
+        "scripts/perf_dashboard.py",
+        "docs/reports/perf-history.json"
+      ],
+      "checks": [
+        "python3 scripts/perf_dashboard.py --check",
+        "python3 scripts/check_dashboard_js.py docs/reports/perf-dashboard.html"
+      ],
+      "evidence": "Warm geomean 1.48x (24/37 <2.0x, 13/37 <1.0x); NoFib slow Temurin 6.825x (-20.3% vs wave40); Lane 105 AOT/compute separation (ac35838d7); 39 real INV-TEST-004 multibackend cells (9197985e9)",
+      "blocker": "13/37 warm cells >=2.0x (top: exception-catch-unwind:async 9.56x, stm-contended-bank 7.90x), 5-10 missing NoFib cells, NoFib slow 6.83x -> <2.0x, and full multi-backend/cold-AOT coverage",
+      "delivered": [
+        "Waves 1-41 + Slices A-F landed on master (warm geomean 24.71x -> 1.48x, NoFib slow 8.563x -> 6.825x)",
+        "Lane 105: AOT training/startup vs inner Haskell compute telemetry separation (ac35838d7)",
+        "Lane 111: 118 NoFib denominator breakdown, Section 4b log-scale Spider/Radar SVG, missing-cell badges (ee3c5c35c)",
+        "Real same-source .hs multibackend baseline: llvm-pb 29/39 (1.381x), clr 5/39 (0.489x), wasmgc 5/39 (0.643x) (9197985e9)"
+      ],
+      "missing_to_100": [
+        {
+          "id": "perf:suite37-warm-temurin",
+          "title": "Suite-37 warm Temurin 25: 37/37 cells <2.0x (currently 24/37; drain exception-catch-unwind:async 9.56x, stm-contended-bank 7.90x, sync 7.47x, bignum 7.19x, mvar 4.96x)",
+          "state": "IN_FLIGHT",
+          "resource_class": "M",
+          "est_min": 240,
+          "dep": "none",
+          "started_at": "2026-12-02T07:00:00Z"
+        },
+        {
+          "id": "perf:suite37-warm-graal",
+          "title": "Suite-37 warm GraalVM 25: 37/37 full coverage & <2.0x longitudinal parity with Temurin",
+          "state": "IN_FLIGHT",
+          "resource_class": "X",
+          "est_min": 120,
+          "dep": "none",
+          "started_at": "2026-12-02T07:30:00Z"
+        },
+        {
+          "id": "perf:cold-startup-aot",
+          "title": "Suite-37 cold-startup & AOT floor (Temurin + Graal): full 37/37 sweeps with separated aot_train_ms/jvm_startup_ms vs inner compute",
+          "state": "IN_FLIGHT",
+          "resource_class": "X",
+          "est_min": 120,
+          "dep": "none",
+          "started_at": "2026-12-02T07:30:00Z"
+        },
+        {
+          "id": "perf:nofib-118-coverage",
+          "title": "NoFib 118/118 full coverage across fast/norm/slow on Temurin + Graal (close 5-10 missing/failing cells)",
+          "state": "IN_FLIGHT",
+          "resource_class": "M",
+          "est_min": 150,
+          "dep": "none",
+          "started_at": "2026-12-02T07:30:00Z"
+        },
+        {
+          "id": "perf:nofib-118-sub2x",
+          "title": "NoFib-118 steady-state (slow) geomean 6.83x -> <2.0x (~1.0x) via general-purpose RTS/MSTG optimizations (INV-QUAL-006)",
+          "state": "READY_PARALLEL",
+          "resource_class": "M",
+          "est_min": 300,
+          "dep": "perf:nofib-118-coverage"
+        },
+        {
+          "id": "perf:multibackend-radar",
+          "title": "Multi-backend INV-TEST-004 same-source .hs perf coverage across Suite-37 + NoFib-118 (llvm-pb 29/39, clr 5/39, wasmgc 5/39, ghc-ng-ncg/llvm -> 100%)",
+          "state": "DEP_GATED",
+          "resource_class": "X",
+          "est_min": 240,
+          "dep": "mb-llvm"
+        },
+        {
+          "id": "perf:compiler-self-perf",
+          "title": "Compiler self-performance budgets: 207-module boot-phase-timing, RSS, and wall-time for ghc-ng vs stock (INV-QUAL-006)",
+          "state": "READY_PARALLEL",
+          "resource_class": "M",
+          "est_min": 90,
+          "dep": "none"
+        }
+      ]
+    },
+    {
       "blocker": "Per-variant 100% all-ways pixel closure across stock, stock-stable-ghc, ghc-ng-ncg/llvm, temurin/graal-jar, temurin-ncg/llvm, clr, and wasmgc (INV-TEST-005)",
       "checks": [
         "make check-pixel-matrix",

@@ -2,12 +2,13 @@
 
 <!-- BEGIN:TRACKS-SYNC -->
 
-Active Tracks: 7/26 open (19/26 DONE) · Open Slices: 29 (canonical source: docs/reports/project-tracks.json)
+Active Tracks: 8/27 open (19/27 DONE) · Open Slices: 36 (canonical source: docs/reports/project-tracks.json)
 
 **Open Tracks** (`status != "DONE"`)
 
 | Track | Priority | Status | Eng% | Prod% | Open slices |
 | --- | --- | --- | --- | --- | --- |
+| `perf-parity-100pct` | P0 | ACTIVE | 80 | 52 | 7 |
 | `testsuite-pixel` | P1 | QUALIFYING | 99 | 60 | 10 |
 | `mstg-multibackend` | P0 | PROD CUTOVER | 99 | 82 | 3 |
 | `stackage-conformance` | P2 | ACTIVE | 99 | 25 | 4 |
@@ -20,6 +21,13 @@ Active Tracks: 7/26 open (19/26 DONE) · Open Slices: 29 (canonical source: docs
 
 | Track | Slice | State | Class | Est(min) | Dep | Title |
 | --- | --- | --- | --- | --- | --- | --- |
+| `perf-parity-100pct` | `perf:suite37-warm-temurin` | IN_FLIGHT | M | 240 | none | Suite-37 warm Temurin 25: 37/37 cells <2.0x (currently 24/37; drain exception-catch-unwind:async 9.56x, stm-contended-bank 7.90x, sync 7.47x, bignum 7.19x, mvar 4.96x) |
+| `perf-parity-100pct` | `perf:suite37-warm-graal` | IN_FLIGHT | X | 120 | none | Suite-37 warm GraalVM 25: 37/37 full coverage & <2.0x longitudinal parity with Temurin |
+| `perf-parity-100pct` | `perf:cold-startup-aot` | IN_FLIGHT | X | 120 | none | Suite-37 cold-startup & AOT floor (Temurin + Graal): full 37/37 sweeps with separated aot_train_ms/jvm_startup_ms vs inner compute |
+| `perf-parity-100pct` | `perf:nofib-118-coverage` | IN_FLIGHT | M | 150 | none | NoFib 118/118 full coverage across fast/norm/slow on Temurin + Graal (close 5-10 missing/failing cells) |
+| `perf-parity-100pct` | `perf:nofib-118-sub2x` | READY_PARALLEL | M | 300 | perf:nofib-118-coverage | NoFib-118 steady-state (slow) geomean 6.83x -> <2.0x (~1.0x) via general-purpose RTS/MSTG optimizations (INV-QUAL-006) |
+| `perf-parity-100pct` | `perf:multibackend-radar` | DEP_GATED | X | 240 | mb-llvm | Multi-backend INV-TEST-004 same-source .hs perf coverage across Suite-37 + NoFib-118 (llvm-pb 29/39, clr 5/39, wasmgc 5/39, ghc-ng-ncg/llvm -> 100%) |
+| `perf-parity-100pct` | `perf:compiler-self-perf` | READY_PARALLEL | M | 90 | none | Compiler self-performance budgets: 207-module boot-phase-timing, RSS, and wall-time for ghc-ng vs stock (INV-QUAL-006) |
 | `testsuite-pixel` | `pixel:stock` | IN_FLIGHT | X | 60 | none | stock 9.14.1 matching-tree baseline to 100% of run-eligible across all 6 ways (normal 99.61% 8,580/8,614; triage remaining 34 macOS/env deltas) |
 | `testsuite-pixel` | `pixel:stock-stable-ghc` | IN_FLIGHT | X | 60 | none | stock-stable-ghc 9.14 baseline to 100% across all 6 ways (normal 99.86%; Nix oracle rebuild for 5 fixed tests + remaining 7 macOS/hpc deltas) |
 | `testsuite-pixel` | `pixel:ghc-ng-ncg` | IN_FLIGHT | X | 120 | none | ghc-ng-ncg (native -fasm) to 100% of stock-passing across all 6 ways (sharded on mac-3) |
