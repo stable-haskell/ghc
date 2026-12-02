@@ -395,13 +395,19 @@ foldPrim op typ a b = do
 
 readDecimalLit :: String -> Maybe Integer
 readDecimalLit text = case text of
-  ('-' : rest) | validDigits rest -> Just (0 - read rest)
-  _ | validDigits text -> Just (read text)
+  ('-' : rest) | validDigits rest -> Just (0 - digitsValue rest)
+  _ | validDigits text -> Just (digitsValue text)
   _ -> Nothing
   where
     validDigits "0" = True
     validDigits (c : cs) = c >= '1' && c <= '9' && all (\d -> d >= '0' && d <= '9') cs
     validDigits _ = False
+    -- Total decimal parse over 'validDigits'-checked input: each
+    -- character is provably '0'..'9', so 'fromEnum' arithmetic cannot
+    -- fail. 'read' is banned (INV-QUAL-004 partial Prelude).
+    digitsValue = go 0
+    go acc [] = acc
+    go acc (d : ds) = go (acc * 10 + toInteger (fromEnum d - fromEnum '0')) ds
 
 wrap :: String -> Integer -> Integer
 wrap typ n = case typ of

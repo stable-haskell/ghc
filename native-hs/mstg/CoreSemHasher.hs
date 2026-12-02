@@ -805,28 +805,56 @@ dataConDepKeys dc =
       CastTy ty _ -> tyKindKeysWith bound ty
       CoercionTy _ -> Set.empty
 
+-- Note [Fail-closed WL indexing]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- The Weisfeiler-Lehman canonicalizer addresses members by position
+-- in @[0 .. k-1]@. List indexing ('!!') is banned (INV-QUAL-004
+-- partial Prelude): every position list is materialized once into a
+-- 'Map Int' ('posMap') and read back through 'lookupPos', which
+-- returns a deterministic default for out-of-range positions instead
+-- of crashing. All callers range over @[0 .. k-1]@, so the defaults
+-- never fire on reachable inputs and canonical hashes are unchanged;
+-- an out-of-range index (a caller bug) degrades to a stable order,
+-- never an exception.
+--
+-- | Total positional lookup over a dense position list. Out-of-range
+-- positions return the default. See Note [Fail-closed WL indexing].
+lookupPos :: a -> Map Int a -> Int -> a
+lookupPos def m i = Map.findWithDefault def i m
+
+-- | Materialize a position list for total lookup.
+posMap :: [a] -> Map Int a
+posMap xs = Map.fromList (zip [0 ..] xs)
+
 -- | 1D Weisfeiler-Lehman color refinement over the directed
 -- intra-SCC call multigraph. Returns declaration positions sorted by
 -- @(finalColor, preHash)@ (stable by position). Positions sharing
 -- both color and 'preHash' are structurally symmetric and need the
 -- permutation search in 'resolveSccOrder'.
+-- See Note [Fail-closed WL indexing].
 wlCanonicalOrder :: [BS.ByteString] -> [[Int]] -> [Int]
 wlCanonicalOrder preHashes outEdges =
   let colors = wlColors preHashes outEdges
-  in sortBy (comparing (\i -> (colors !! i, preHashes !! i))) [0 .. length preHashes - 1]
+      colorAt = lookupPos (-1) (posMap colors)
+      hashAt = lookupPos BS.empty (posMap preHashes)
+  in sortBy (comparing (\i -> (colorAt i, hashAt i))) [0 .. length preHashes - 1]
 
 -- | 1D WL colors to fixpoint (bounded by member count).
+-- See Note [Fail-closed WL indexing].
 wlColors :: [BS.ByteString] -> [[Int]] -> [Int]
 wlColors preHashes outEdges = go (replicate k 0) 0
   where
     k = length preHashes
+    hashAt = lookupPos BS.empty (posMap preHashes)
+    edgeAt = lookupPos [] (posMap outEdges)
     go colors it
       | it >= k = colors
       | otherwise =
-          let sig i = (preHashes !! i, sortBy compare (map (colors !!) (outEdges !! i)))
+          let colorAt = lookupPos (-1) (posMap colors)
+              sig i = (hashAt i, sortBy compare (map colorAt (edgeAt i)))
               uniqSigs = Set.toList (Set.fromList (map sig [0 .. k - 1]))
               rank = Map.fromList (zip uniqSigs [0 ..])
-              colors' = map (\i -> rank Map.! sig i) [0 .. k - 1]
+              colors' = map (\i -> Map.findWithDefault (-1) (sig i) rank) [0 .. k - 1]
           in if colors' == colors then colors else go colors' (it + 1)
 
 -- | Resolve canonical slot order for one SCC: WL base order plus
@@ -845,17 +873,24 @@ resolveSccOrder
 resolveSccOrder uniqs preHashes outEdges encodeFinal = do
   let k = length uniqs
       colors = wlColors preHashes outEdges
-      baseOrder = sortBy (comparing (\i -> (colors !! i, preHashes !! i))) [0 .. k - 1]
+      -- See Note [Fail-closed WL indexing].
+      colorAt = lookupPos (-1) (posMap colors)
+      hashAt = lookupPos BS.empty (posMap preHashes)
+      baseOrder = sortBy (comparing (\i -> (colorAt i, hashAt i))) [0 .. k - 1]
       groups = groupTies baseOrder
       groupTies [] = []
       groupTies (i : is) =
-        let (tied, rest) = span (\j -> colors !! j == colors !! i && preHashes !! j == preHashes !! i) is
+        let (tied, rest) = span (\j -> colorAt j == colorAt i && hashAt j == hashAt i) is
         in (i : tied) : groupTies rest
   finalOrder <- searchGroups groups baseOrder
-  let idxMap = Map.fromList (zip [uniqs !! i | i <- finalOrder] [0 ..])
-      encs = encodeFinal [uniqs !! i | i <- finalOrder] idxMap
-  return ([uniqs !! i | i <- finalOrder], encs)
+  let orderedU = map uniqAt finalOrder
+      idxMap = Map.fromList (zip orderedU [0 ..])
+      encs = encodeFinal orderedU idxMap
+  return (orderedU, encs)
   where
+    -- Total member lookup shared by the result and the permutation
+    -- scorer. See Note [Fail-closed WL indexing].
+    uniqAt = lookupPos 0 (posMap uniqs)
     searchGroups [] order = Right order
     searchGroups (g : gs) order
       | length g <= 1 = searchGroups gs order
@@ -875,8 +910,8 @@ resolveSccOrder uniqs preHashes outEdges encodeFinal = do
           post = drop (length g) rest
       in pre ++ p ++ post
     encsOf cand =
-      encodeFinal [uniqs !! i | i <- cand]
-        (Map.fromList (zip [uniqs !! i | i <- cand] [0 ..]))
+      let orderedC = map uniqAt cand
+      in encodeFinal orderedC (Map.fromList (zip orderedC [0 ..]))
 
 -- | Hash one 'TyCon' SCC with the WL pipeline shared with values.
 hashTyConScc
