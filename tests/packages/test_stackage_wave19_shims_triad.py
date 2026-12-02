@@ -116,13 +116,16 @@ WAVE19_DRIVER_TOKENS = {
 # bound-blocked at base-4.22, indexed-traversable-instances needs the
 # unadmitted vector package, and the newly probed unliftio-core-0.2.1.0
 # (base >=4.9 && <4.17) and old-locale-1.0.0.7 (base >=4.2 && <4.9)
-# bounds reject base-4.22 while MonadRandom-0.6.2.1 imports the
-# unadmitted primitive package (Control.Monad.Primitive).
+# bounds reject base-4.22. MonadRandom-0.6.2.1 was refused at Wave 19
+# for importing the then-unadmitted primitive package
+# (Control.Monad.Primitive); Wave 20 admits primitive-0.9.1.0 with a
+# compiling admission and graduates MonadRandom, so it is no longer
+# in this refusal list (see test_stackage_wave20_shims_triad.py).
 WAVE19_BLOCKED = ("assoc", "bifunctors", "profunctors", "semigroupoids",
                   "doctest-parallel", "ghc-exactprint", "vector-stream",
                   "data-fix", "fail", "foldable1-classes-compat",
                   "indexed-traversable-instances",
-                  "unliftio-core", "old-locale", "MonadRandom")
+                  "unliftio-core", "old-locale")
 
 # R16 marker: unique to the Wave 19 overlay entries (quote-free so it
 # matches the raw JSON bytes). The pre-change tree is the marker
@@ -468,8 +471,8 @@ class Wave19NegativeTest(unittest.TestCase):
         # bounds reject base-4.22, indexed-traversable-instances needs
         # the unadmitted vector package, and the newly probed
         # unliftio-core (base <4.17) and old-locale (base <4.9) bounds
-        # reject base-4.22 while MonadRandom needs the unadmitted
-        # primitive package.
+        # reject base-4.22. (MonadRandom graduated in Wave 20 once
+        # primitive landed with a compiling admission.)
         by_name = {p["name"] for p in load_overlay()["packages"]}
         for name in WAVE19_BLOCKED:
             with self.subTest(package=name):

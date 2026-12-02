@@ -48,10 +48,10 @@ REQUIRED_FIELDS = {
 OWNER = "Moritz Angermann <moritz@zw3rk.com>"
 SRI = re.compile(r"^sha256-[A-Za-z0-9+/]{43}=$")
 
-EXPECTED_TOTAL = 139
+EXPECTED_TOTAL = 144
 EXPECTED_CATEGORIES = {
-    "pure": 81,
-    "bytes-text": 10,
+    "pure": 85,
+    "bytes-text": 11,
     "compression": 4,
     "network-process-time": 18,
     "crypto-ffi": 6,
@@ -59,14 +59,14 @@ EXPECTED_CATEGORIES = {
     "build-tool": 4,
 }
 EXPECTED_CLASSIFICATIONS = {
-    "shim-required": 88,
+    "shim-required": 92,
     "unchanged-pure": 18,
     "ffi-allowlisted": 7,
-    "unsupported-private-rts": 13,
+    "unsupported-private-rts": 14,
     "boot-precompiled": 13,
 }
 EXPECTED_VERIFICATION = {
-    "scanner-verified-source": 129,
+    "scanner-verified-source": 134,
     "cabal-metadata-pinned": 10,
 }
 
@@ -357,6 +357,36 @@ class OverlaySchemaTest(unittest.TestCase):
                 self.assertIn(key, by_version, f"{name}-{version} missing from overlay")
                 self.assertIn(key, snapshot, f"{name}-{version} missing from snapshot nix")
                 self.assertEqual(by_version[key]["sha256"], snapshot[key],
+                                 f"hash drift for {name}-{version}")
+
+    def test_snapshot_wave20_pins_match(self):
+        """Wave 20 overlay entries carry the exact lane-verified SRI pins.
+
+        `void-0.7.4`, `primitive-0.9.1.0`, `MonadRandom-0.6.2.1`,
+        `tf-random-0.5`, and `cereal-0.5.8.3` are NOT pinned in
+        `nix/stackage-914-snapshot.nix` (that 101-entry oracle is
+        exhausted: only the honestly-blocked
+        `doctest-parallel`/`ghc-exactprint` are missing from the
+        overlay), so the overlay must repeat the `nix hash file --sri`
+        Hackage hashes verified in-lane verbatim. Catches version
+        drift and typos. All five versions are dictated by upstream
+        nightly-2026-11-22.
+        """
+        by_version = {(p["name"], p["version"]): p for p in self.packages}
+        for name, version, want in (("void", "0.7.4",
+                                     "sha256-Yf95CWHts0/WU+YvnzcCB5L0FvMpsS6HVJFp5/Yk/fk="),
+                                    ("primitive", "0.9.1.0",
+                                     "sha256-RLTeQYE8e8Xbilf4fDYSoGm2UIaUYmi6FlCXJS69PXY="),
+                                    ("MonadRandom", "0.6.2.1",
+                                     "sha256-sxA7R1+mz00U7xsbzgtLAAJtcLaOiEKs/oe4lOSxeLY="),
+                                    ("tf-random", "0.5",
+                                     "sha256-LjDOwCezE8nheU0yZjXY/F95tr9udYCrSwAYba3IhRA="),
+                                    ("cereal", "0.5.8.3",
+                                     "sha256-mZBSIGYbJuW9kRML2XclVJOGCKWx1xckCm6zMRIeD2o=")):
+            with self.subTest(package=name):
+                key = (name, version)
+                self.assertIn(key, by_version, f"{name}-{version} missing from overlay")
+                self.assertEqual(by_version[key]["sha256"], want,
                                  f"hash drift for {name}-{version}")
 
     def test_snapshot_wave14_pins_match(self):
