@@ -333,17 +333,25 @@ class Wave7NegativeTest(unittest.TestCase):
         self.assertEqual(report["classification"], "unsupported-private-rts")
         self.assertIn("foreign_import_prim", report["surfaces"])
 
-    def test_semigroups_unpinned_refused_overlay_entry(self):
-        # semigroups has no SRI sdist pin in either nix oracle, so the
-        # overlay must refuse it until a nix-lane SRI prefetch pin exists.
-        by_name = {p["name"]: p for p in load_overlay()["packages"]}
-        self.assertNotIn("semigroups", by_name,
-                         "semigroups must stay out without an SRI pin")
+    def test_semigroups_pinned_only_at_wave18_version(self):
+        # Wave 18 fulfilled this test's entry condition (a nix-lane SRI
+        # prefetch pin): exactly semigroups-0.20.1 is pinned (snapshot
+        # nix only) and admitted. Every other version stays refused in
+        # both oracles and overlay.
+        by_version = {(p["name"], p["version"])
+                      for p in load_overlay()["packages"]}
+        self.assertIn(("semigroups", "0.20.1"), by_version,
+                      "wave18-admitted semigroups-0.20.1 missing")
         for nix_rel in ("nix/stackage-914-snapshot.nix",
                         "nix/cabal-bootstrap-hackage.nix"):
             pins = load_nix_pins(nix_rel)
-            self.assertFalse(any(n == "semigroups" for (n, _v) in pins),
-                             f"semigroups unexpectedly SRI-pinned in {nix_rel}")
+            pinned = sorted(v for (n, v) in pins if n == "semigroups")
+            if nix_rel == "nix/stackage-914-snapshot.nix":
+                self.assertEqual(pinned, ["0.20.1"],
+                                 "snapshot nix must pin exactly semigroups-0.20.1")
+            else:
+                self.assertEqual(pinned, [],
+                                 "bootstrap nix must not pin semigroups")
 
     def test_wave7_wrong_versions_refused_overlay_entry(self):
         # Near-miss versions without snapshot pins must not alias Wave 7.

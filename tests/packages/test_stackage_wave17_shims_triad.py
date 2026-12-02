@@ -97,7 +97,7 @@ R14_MARKER = "wave17-only=42"
 def resolve_pre_change_commit() -> str:
     """Resolve the pre-R14 tree: marker commit's parent, else HEAD."""
     r = subprocess.run(
-        ["git", "log", "-n", "1", "--reverse", "--format=%P",
+        ["git", "log", "-n", "1", "--format=%P",
          "-S", R14_MARKER, "--", "packages/status.json"],
         capture_output=True, text=True, cwd=ROOT)
     parents = (r.stdout or "").strip().split()
