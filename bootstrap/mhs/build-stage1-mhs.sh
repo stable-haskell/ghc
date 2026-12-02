@@ -400,10 +400,11 @@ getDataDir = do
     Nothing -> return "$SHARE_DIR/happy"
 EOF
 
-    # FTP Prelude.elem + OverloadedStrings makes `c \`elem\` "{};="` ambiguous in AttrGrammar.hs.
-    sed -i.bak 's/c `elem` "{};="/c `elem` ("{};=" :: String)/g' \
-      "$happy_shadow/lib/frontend/src/Happy/Frontend/AttrGrammar.hs"
-    rm -f "$happy_shadow/lib/frontend/src/Happy/Frontend/AttrGrammar.hs.bak"
+    # MicroHs enables OverloadedStrings globally, so FTP Prelude.elem/notElem
+    # on a string literal leaves Foldable ambiguous unless typed as String.
+    find "$happy_shadow" -name '*.hs' -exec sed -i.bak -E \
+      's/(`(notE|e)lem`[[:space:]]+)("([^"\\]|\\.)*")/\1(\3 :: String)/g' {} +
+    find "$happy_shadow" -name '*.hs.bak' -delete
 
     run_logged "$LOG_DIR/happy.log" \
       "$MHS_BIN" "${MHS_RTS[@]}" -z -s \
