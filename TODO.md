@@ -2,13 +2,13 @@
 
 <!-- BEGIN:TRACKS-SYNC -->
 
-Active Tracks: 7/26 open (19/26 DONE) · Open Slices: 21 (canonical source: docs/reports/project-tracks.json)
+Active Tracks: 7/26 open (19/26 DONE) · Open Slices: 29 (canonical source: docs/reports/project-tracks.json)
 
 **Open Tracks** (`status != "DONE"`)
 
 | Track | Priority | Status | Eng% | Prod% | Open slices |
 | --- | --- | --- | --- | --- | --- |
-| `testsuite-pixel` | P1 | QUALIFYING | 99 | 60 | 2 |
+| `testsuite-pixel` | P1 | QUALIFYING | 99 | 60 | 10 |
 | `mstg-multibackend` | P0 | PROD CUTOVER | 99 | 82 | 3 |
 | `stackage-conformance` | P2 | ACTIVE | 99 | 25 | 4 |
 | `flagship-apps` | P1 | ACTIVE | 85 | 10 | 9 |
@@ -20,8 +20,16 @@ Active Tracks: 7/26 open (19/26 DONE) · Open Slices: 21 (canonical source: docs
 
 | Track | Slice | State | Class | Est(min) | Dep | Title |
 | --- | --- | --- | --- | --- | --- | --- |
-| `testsuite-pixel` | `pixel-stock-100pct` | IN_FLIGHT | X | 90 | none | Complete 7-way stock + stock-stable-ghc 9.14 baselines toward 100% (6/6 stock-stable-ghc refreshed; stock 9.14.1 queued on mac-3) |
-| `testsuite-pixel` | `pixel-jvm-conformance-triage` | IN_FLIGHT | M | 180 | none | Ingest fresh post-adapter temurin-jar/graal-jar testsuite shards and drain FAIL:COMPILE + timeout clusters |
+| `testsuite-pixel` | `pixel:stock` | IN_FLIGHT | X | 60 | none | stock 9.14.1 matching-tree baseline to 100% of run-eligible across all 6 ways (normal 99.61% 8,580/8,614; triage remaining 34 macOS/env deltas) |
+| `testsuite-pixel` | `pixel:stock-stable-ghc` | IN_FLIGHT | X | 60 | none | stock-stable-ghc 9.14 baseline to 100% across all 6 ways (normal 99.86%; Nix oracle rebuild for 5 fixed tests + remaining 7 macOS/hpc deltas) |
+| `testsuite-pixel` | `pixel:ghc-ng-ncg` | IN_FLIGHT | X | 120 | none | ghc-ng-ncg (native -fasm) to 100% of stock-passing across all 6 ways (sharded on mac-3) |
+| `testsuite-pixel` | `pixel:ghc-ng-llvm` | IN_FLIGHT | X | 150 | none | ghc-ng-llvm (native LLVM) to 100% of stock-passing across all 6 ways (sharded on mac-3) |
+| `testsuite-pixel` | `pixel:temurin-jar` | IN_FLIGHT | M | 240 | none | temurin-jar (Temurin 25 .jar) to 100% of stock-passing across all 6 ways (normal 73.7% 5,729/7,776; drain FAIL:COMPILE/RUN & BLOCKED clusters) |
+| `testsuite-pixel` | `pixel:graal-jar` | READY_PARALLEL | X | 180 | pixel:temurin-jar | graal-jar (GraalVM 25 .jar) to 100% of stock-passing across all 6 ways (parity with temurin-jar) |
+| `testsuite-pixel` | `pixel:temurin-ncg` | DEP_GATED | X | 180 | pixel:temurin-jar | temurin-ncg (JVM-hosted ghc-ng emitting native NCG) to 100% across all 6 ways |
+| `testsuite-pixel` | `pixel:temurin-llvm` | DEP_GATED | X | 180 | pixel:ghc-ng-llvm | temurin-llvm (JVM-hosted ghc-ng emitting native LLVM) to 100% across all 6 ways |
+| `testsuite-pixel` | `pixel:clr` | DEP_GATED | X | 240 | mb-dotnet | clr (.NET 10 CoreCLR backend) to 100% of stock-passing across all applicable ways |
+| `testsuite-pixel` | `pixel:wasmgc` | DEP_GATED | X | 240 | mb-wasmgc | wasmgc (WasmGC / Wasmtime backend) to 100% of stock-passing across all applicable ways |
 | `mstg-multibackend` | `mb-dotnet` | IN_FLIGHT | M | 120 | none | .NET 10 (CoreCLR) real .hs -> MSTG -> IL full 35/35 + NoFib-114 qualification (ilverify + stdout parity) |
 | `mstg-multibackend` | `mb-llvm` | IN_FLIGHT | M | 120 | none | LLVM Phase B real .hs -> MSTG -> LLVM bitcode Tier 3/4 + bytestring parity (llvm-bcanalyzer + opt -passes=verify) |
 | `mstg-multibackend` | `mb-wasmgc` | IN_FLIGHT | M | 120 | none | WasmGC real .hs -> MSTG -> WasmGC Tier 1-3 expansion (wasmtime compile + parity) |

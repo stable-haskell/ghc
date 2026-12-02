@@ -297,7 +297,7 @@
       "priority": "DONE"
     },
     {
-      "blocker": "Finish jvm-temurin opt (-O1) facet, then triage 902 FAIL:COMPILE + 1371 timeout cells and open the graal + O2 facets.",
+      "blocker": "Per-variant 100% all-ways pixel closure across stock, stock-stable-ghc, ghc-ng-ncg/llvm, temurin/graal-jar, temurin-ncg/llvm, clr, and wasmgc (INV-TEST-005)",
       "checks": [
         "make check-pixel-matrix",
         "python3 -m unittest tests.foundation.test_testsuite_pixel_matrix"
@@ -375,22 +375,89 @@
       ],
       "missing_to_100": [
         {
-          "id": "pixel-stock-100pct",
-          "title": "Complete 7-way stock + stock-stable-ghc 9.14 baselines toward 100% (6/6 stock-stable-ghc refreshed; stock 9.14.1 queued on mac-3)",
+          "id": "pixel:stock",
+          "title": "stock 9.14.1 matching-tree baseline to 100% of run-eligible across all 6 ways (normal 99.61% 8,580/8,614; triage remaining 34 macOS/env deltas)",
           "state": "IN_FLIGHT",
           "resource_class": "X",
-          "est_min": 90,
+          "est_min": 60,
           "dep": "none",
           "started_at": "2026-12-01T14:00:00Z"
         },
         {
-          "id": "pixel-jvm-conformance-triage",
-          "title": "Ingest fresh post-adapter temurin-jar/graal-jar testsuite shards and drain FAIL:COMPILE + timeout clusters",
+          "id": "pixel:stock-stable-ghc",
+          "title": "stock-stable-ghc 9.14 baseline to 100% across all 6 ways (normal 99.86%; Nix oracle rebuild for 5 fixed tests + remaining 7 macOS/hpc deltas)",
+          "state": "IN_FLIGHT",
+          "resource_class": "X",
+          "est_min": 60,
+          "dep": "none",
+          "started_at": "2026-12-01T14:00:00Z"
+        },
+        {
+          "id": "pixel:ghc-ng-ncg",
+          "title": "ghc-ng-ncg (native -fasm) to 100% of stock-passing across all 6 ways (sharded on mac-3)",
+          "state": "IN_FLIGHT",
+          "resource_class": "X",
+          "est_min": 120,
+          "dep": "none",
+          "started_at": "2026-12-02T03:00:00Z"
+        },
+        {
+          "id": "pixel:ghc-ng-llvm",
+          "title": "ghc-ng-llvm (native LLVM) to 100% of stock-passing across all 6 ways (sharded on mac-3)",
+          "state": "IN_FLIGHT",
+          "resource_class": "X",
+          "est_min": 150,
+          "dep": "none",
+          "started_at": "2026-12-02T03:00:00Z"
+        },
+        {
+          "id": "pixel:temurin-jar",
+          "title": "temurin-jar (Temurin 25 .jar) to 100% of stock-passing across all 6 ways (normal 73.7% 5,729/7,776; drain FAIL:COMPILE/RUN & BLOCKED clusters)",
           "state": "IN_FLIGHT",
           "resource_class": "M",
-          "est_min": 180,
+          "est_min": 240,
           "dep": "none",
           "started_at": "2026-12-01T21:00:00Z"
+        },
+        {
+          "id": "pixel:graal-jar",
+          "title": "graal-jar (GraalVM 25 .jar) to 100% of stock-passing across all 6 ways (parity with temurin-jar)",
+          "state": "READY_PARALLEL",
+          "resource_class": "X",
+          "est_min": 180,
+          "dep": "pixel:temurin-jar"
+        },
+        {
+          "id": "pixel:temurin-ncg",
+          "title": "temurin-ncg (JVM-hosted ghc-ng emitting native NCG) to 100% across all 6 ways",
+          "state": "DEP_GATED",
+          "resource_class": "X",
+          "est_min": 180,
+          "dep": "pixel:temurin-jar"
+        },
+        {
+          "id": "pixel:temurin-llvm",
+          "title": "temurin-llvm (JVM-hosted ghc-ng emitting native LLVM) to 100% across all 6 ways",
+          "state": "DEP_GATED",
+          "resource_class": "X",
+          "est_min": 180,
+          "dep": "pixel:ghc-ng-llvm"
+        },
+        {
+          "id": "pixel:clr",
+          "title": "clr (.NET 10 CoreCLR backend) to 100% of stock-passing across all applicable ways",
+          "state": "DEP_GATED",
+          "resource_class": "X",
+          "est_min": 240,
+          "dep": "mb-dotnet"
+        },
+        {
+          "id": "pixel:wasmgc",
+          "title": "wasmgc (WasmGC / Wasmtime backend) to 100% of stock-passing across all applicable ways",
+          "state": "DEP_GATED",
+          "resource_class": "X",
+          "est_min": 240,
+          "dep": "mb-wasmgc"
         }
       ],
       "prod_pct": 60,
