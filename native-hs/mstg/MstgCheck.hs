@@ -28,6 +28,7 @@ import System.Environment (getArgs)
 import System.Exit (ExitCode (..), exitFailure, exitSuccess)
 import System.IO (BufferMode (..), hClose, hPutStrLn, hSetBinaryMode, hSetBuffering, stderr, stdout)
 import System.Process (StdStream (..), createProcess, proc, std_err, std_in, std_out, waitForProcess)
+import Text.Read (readMaybe)
 
 -- Harness.
 
@@ -905,7 +906,7 @@ main = do
   args <- getArgs
   let bootOverride = flagValue "--boot" args
       mstgOptBin = flagValue "--mstg-opt" args
-      limit = maybe maxBound read (flagValue "--limit" args) :: Int
+  limit <- parseLimit (flagValue "--limit" args)
   putStrLn "== MSTG 3.0 Phase 0 checks =="
   -- A. Synthetic codec round-trips.
   okA1 <- runCheck "codec synthetic binary identity" (thawBinary (freezeBinary allNodesModule) == Right allNodesModule)
@@ -991,6 +992,16 @@ main = do
         ]
   putStrLn (show (length (filter id allOk)) ++ "/" ++ show (length allOk) ++ " check groups green")
   if and allOk then exitSuccess else exitFailure
+
+-- | Total @--limit@ parse: absent means unbounded, malformed input is
+-- refused on stderr with a nonzero exit instead of a 'read' crash.
+parseLimit :: Maybe String -> IO Int
+parseLimit Nothing = return maxBound
+parseLimit (Just text) = case readMaybe text of
+  Just n -> return n
+  Nothing -> do
+    hPutStrLn stderr ("mstg-check: bad --limit value: " ++ text)
+    exitFailure
 
 flagValue :: String -> [String] -> Maybe String
 flagValue _ [] = Nothing

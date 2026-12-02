@@ -733,11 +733,11 @@ repsOf what t = case typePrimRep_maybe t of
 idReps :: Id -> Ex [MstgRep]
 idReps i = repsOf ("binder " ++ occOf i) (idType i)
 
--- See Note [Representation-polymorphic operation results] in
--- @GhcJvm.Frontend.Export@: a closed result type keeps the whole-type
--- derivation, a type mentioning variables splits into unboxed-tuple lanes,
--- and only the five never-returning raise primops may use the @"lifted"@
--- placeholder for an unknowable lane.
+-- Note [Representation-polymorphic operation results]
+-- A closed result type keeps the whole-type derivation, a type mentioning
+-- variables splits into unboxed-tuple lanes, and only the five
+-- never-returning raise primops may use the @"lifted"@ placeholder for an
+-- unknowable lane (see 'neverReturningRaisePrimops').
 opResultReps :: StgOp -> Type -> Ex [MstgRep]
 opResultReps (StgPrimOp p) ty
   | isEmptyVarSet (tyCoVarsOfType ty) = case typePrimRep_maybe ty of

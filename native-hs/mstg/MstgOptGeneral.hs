@@ -721,7 +721,7 @@ uniquifyLocals expr = fst (go Set.empty Map.empty base expr)
        in (rhs' : rest', bound2, next2)
 
 -- | Replace every tail-position bare occurrence of a nullary join
--- binder by the join body (see Note [Nullary Join Splicing]).
+-- binder by the join body (See Note [Nullary Join Splicing]).
 -- 'Nothing' vetoes the whole splice: a non-tail, argument-position,
 -- or mismatched-arity occurrence, or a worker-tier call marking,
 -- cannot carry jump semantics.
@@ -1308,9 +1308,8 @@ tryContify rec binds body = case traverse closureBody binds of
 --   one default alternative and the inner case exactly one branch, so
 --   no alternative is duplicated; the moved body must not capture
 --   branch binders. Strict forcing order is unchanged (the inner case
---   is evaluated first either way), so the rewrite is
---   evaluator-identical and exposes manifest scrutinees to R3. See
---   Note [Case-of-Case Default Floating].
+--   is evaluated first either way), so the rewrite is evaluator-identical
+--   and exposes manifest scrutinees to R3. See Note [Case-of-Case Default Floating].
 --
 -- * R5 (strict constructor projection): @let p = C v1 .. vn in body@
 --   where @p@ occurs free exactly once, as the scrutinee of a @case@
@@ -1768,7 +1767,7 @@ tryFuseJoin [MstgBind binder rhs] body False = fuseJoinSingle binder rhs body
 tryFuseJoin _ _ _ = Nothing
 
 -- | R-join: inline a non-recursive function closure at its unique
--- saturated call site (see Note [Single-Use Join Inlining]).
+-- saturated call site (See Note [Single-Use Join Inlining]).
 fuseJoinSingle :: MstgBinder -> MstgRhs -> MstgExpr -> Maybe MstgExpr
 fuseJoinSingle binder rhs body = case rhs of
   MClosure _ _ _ args@(_ : _) closureBody _ _ ->
@@ -2032,8 +2031,8 @@ substJoinArg target actual = go Set.empty
 
 -- | True when an expression binds a nested function closure
 -- (@MClosure@ right-hand side): inlining across one would need
--- declared capture-list surgery, so the join stays put instead (see
--- Note [Single-Use Join Inlining]).
+-- declared capture-list surgery, so the join stays put instead
+-- (See Note [Single-Use Join Inlining]).
 hasClosureRhs :: MstgExpr -> Bool
 hasClosureRhs expr = case expr of
   MApp _ _ -> False

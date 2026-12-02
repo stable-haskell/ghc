@@ -163,8 +163,8 @@ data TargetArtifact = TargetArtifact
 -- Items, data constructors, tycons and externals concatenate; externals
 -- that resolve to a home top-level binder in the merged scope are dropped
 -- (uses address the home binder first), as are duplicate constructor,
--- tycon and external rows and exact-duplicate top-level bindings (see
--- Note [Merge Drops Exact-Duplicate Bindings]). Name collisions are deliberately tolerated
+-- tycon and external rows and exact-duplicate top-level bindings
+-- (See Note [Merge Drops Exact-Duplicate Bindings]). Name collisions are deliberately tolerated
 -- here: GHC emits synthetic same-named binders (e.g. the @:Main@ program
 -- @main@ next to the user's @Main.main@) that dead-code pruning removes
 -- before any backend sees the module. The merged module keeps the first
@@ -525,7 +525,7 @@ valueTwin con
 -- spells those as 'MVar' (see Note [List ADT Value Constructors] in
 -- @JstgToCil@). Candidates are safe: 'pruneDeadFromEntry' intersects
 -- with the declared constructors modulo the value-namespace twin
--- (see Note [Prune Keeps Twin-Spelled Constructor Uses]), and a
+-- (See Note [Prune Keeps Twin-Spelled Constructor Uses]), and a
 -- module-local binder can never match a module-qualified constructor
 -- declaration.
 conIdentsOf :: MstgRhs -> Set.Set MstgIdent
