@@ -308,7 +308,7 @@ parseExports bs secs sizeImage rva size
       -- unreachable.
       mapM
         ( \(nm, o) -> case drop (fromIntegral o) funcRVAs of
-            (rva : _) -> Right (nm, rva)
+            (fnRva : _) -> Right (nm, fnRva)
             [] -> Left "pe: export ordinal out of range"
         )
         pairs
