@@ -5804,6 +5804,34 @@ def render_html(catalog, runs_data, title="Testsuite pixel matrix",
 # CLI
 # --------------------------------------------------------------------------
 
+def _resolve_ingest_commit(commit, target=None):
+    """Resolve --commit for --from-runtests: auto-resolve git HEAD, refuse UNKNOWN."""
+    if commit is not None:
+        cleaned = str(commit).strip()
+        if cleaned.upper() == "UNKNOWN":
+            raise ValueError(
+                "refusing UNKNOWN commit; pass --commit <sha-or-release> "
+                "or omit to auto-resolve git HEAD"
+            )
+        if cleaned:
+            return cleaned
+    try:
+        out = subprocess.run(
+            ["git", "rev-parse", "--short", "HEAD"],
+            capture_output=True, text=True, timeout=10, check=False,
+        )
+        sha = (out.stdout or "").strip()
+        if out.returncode == 0 and sha:
+            return sha
+    except OSError:
+        pass
+    if target and str(target).strip().lower() == "stock":
+        return "stock-ghc-9.14.1"
+    raise ValueError(
+        "could not resolve --commit from git HEAD; pass --commit explicitly"
+    )
+
+
 def cmd_ingest(args):
     if args.from_runtests is not None and (not args.target or not args.way):
         raise SystemExit("ingest: --from-runtests requires --target and --way")
@@ -5811,13 +5839,18 @@ def cmd_ingest(args):
             and args.from_runtests is None):
         raise SystemExit("ingest: --source-way requires --from-runtests")
     try:
+        resolved_commit = (
+            _resolve_ingest_commit(args.commit, args.target)
+            if args.from_runtests is not None
+            else (args.commit or "UNKNOWN")
+        )
         runs = build_runs(args.catalog, ledger_path=args.ledger,
                           campaign_path=args.campaign, stock_path=args.stock,
                           matrix_run_paths=args.matrix_run,
                           runtests_junit=args.from_runtests,
                           runtests_summary=args.runtests_summary,
                           target=args.target, way=args.way,
-                          commit=args.commit,
+                          commit=resolved_commit,
                           source_way=getattr(args, "source_way", None))
     except ValueError as exc:
         raise SystemExit("ingest: %s" % exc)
@@ -6055,8 +6088,9 @@ def main(argv=None):
                         "summary (default: --way; pass --source-way normal "
                         "with --way opt/O2 for single-way opt/O2 runs "
                         "whose evidence is labeled normal)")
-    p.add_argument("--commit", default="UNKNOWN",
-                   help="implementation commit for --from-runtests")
+    p.add_argument("--commit", default=None,
+                   help="implementation commit for --from-runtests "
+                        "(default: auto-resolved git HEAD; UNKNOWN refused)")
     p.add_argument("--out", required=True,
                    help="run store to write; when the file already holds "
                         "a compatible store, new runs merge in (same "
