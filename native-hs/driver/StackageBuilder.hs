@@ -719,7 +719,7 @@ stanzaCcOptions rs = concatMap words (stanzaField rs "cc-options")
 -- them; every other package keeps its stanza options alone.
 --
 -- | @-D@ defines standing in for @ghc-paths@' @Setup.hs@ configure
--- step (see Note [ghc-paths configure defines]). Total: every probe
+-- step (See Note [ghc-paths configure defines]). Total: every probe
 -- has a deterministic fallback (empty lib\/doc dir), so a degraded
 -- toolchain still yields a compiling module rather than an exception.
 ghcPathsCppOptions :: Toolchain -> IO [String]
@@ -1093,8 +1093,9 @@ stanzaLinkOpts rs =
 -- decided before either leg runs.
 nativeCodeSkip :: CabalFile -> FilePath -> IO (Maybe String)
 nativeCodeSkip cf srcDir = do
-  -- All library stanzas (see Note [Internal sublibraries share one
-  -- build unit]): native code in ANY stanza rules the JVM leg out.
+  -- All library stanzas
+  -- (See Note [Internal sublibraries share one build unit]): native
+  -- code in ANY stanza rules the JVM leg out.
   let libs = libraryStanzas cf
   case [s | s <- libs, not (null (stanzaCSources srcDir s))] of
     (s:_) ->
@@ -1595,8 +1596,9 @@ generatePathsModule pkg ver unpackedDir outDir = do
 -- @Configure@ package shipping no script keeps the old path (later
 -- stages fail honestly if generated inputs were truly needed).
 -- @Custom@-setup packages (@Setup.hs@ hooks such as ghc-paths' defines)
--- stay out of scope: their hooks run Haskell, not a script (see
--- Note [ghc-paths configure defines] for the synthesis precedent).
+-- stay out of scope: their hooks run Haskell, not a script
+-- (See Note [ghc-paths configure defines] for the synthesis
+-- precedent).
 --
 -- | The package's @build-type:@ read from its @.cabal@ file (@""@ when
 -- the file is missing or unreadable, i.e. Simple semantics).
@@ -1611,9 +1613,10 @@ packageBuildType srcDir = do
         Left _ -> return ""
         Right content -> return (cabalBuildType content)
 
--- | Run a @Configure@-type package's own @configure@ script (see
--- Note [Configure packages run their own configure script]). Non-Configure
--- packages and Configure packages shipping no script are a no-op success.
+-- | Run a @Configure@-type package's own @configure@ script
+-- (See Note [Configure packages run their own configure script]).
+-- Non-Configure packages and Configure packages shipping no script
+-- are a no-op success.
 runConfigureScript :: Toolchain -> FilePath -> String -> IO (Either String ())
 runConfigureScript tc srcDir buildType
   | map toLower (trimAscii buildType) /= "configure" = return (Right ())
@@ -1798,7 +1801,7 @@ compileLibrary tc _tp cf srcDir buildDir upstreamHiDirs upstreamIncDirs depVers 
   where
     buildIt = do
       -- Every library stanza (main plus internal sublibraries, if any;
-      -- see Note [Internal sublibraries share one build unit]) compiles
+      -- See Note [Internal sublibraries share one build unit]) compiles
       -- into the single package unit. Head-only selection silently
       -- dropped whole stanzas (attoparsec's main library).
       let libs = libraryStanzas cf
@@ -1827,7 +1830,7 @@ compileLibrary tc _tp cf srcDir buildDir upstreamHiDirs upstreamIncDirs depVers 
                       writeCabalMacros buildDir (cfName cf) (cfVersion cf) depVers
                       createDirectoryIfMissing True buildDir
                       -- Configure-step defines for @ghc-paths@ (only that
-                      -- package; see Note [ghc-paths configure defines]).
+                      -- package; See Note [ghc-paths configure defines]).
                       -- Every other package keeps its stanza options alone.
                       extraCppOpts <-
                         if cfName cf == "ghc-paths"

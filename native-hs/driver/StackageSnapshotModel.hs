@@ -232,15 +232,26 @@ parseSource "tier-prefetch" = SourceTierPrefetch
 parseSource "test-infra" = SourceTestInfra
 parseSource _ = SourceSnapshotNightly
 
+-- Note [Total snapshot size parse]
+-- The minimal lexer admits @-+eE.@ into 'JNum' lexemes, so a corrupt
+-- snapshot record (@\"size\": -@, @\"size\": 1.5@) reaches 'parseEntry'
+-- as a lexeme partial 'read' cannot parse. 'readEntrySize' parses the
+-- lexeme totally and refuses with 'Left' instead of throwing.
+readEntrySize :: String -> Either String Integer
+readEntrySize x = case reads x of
+  [(n, "")] -> Right n
+  _ -> Left "entry.size"
+
 parseEntry :: JsonVal -> Either String PackageEntry
 parseEntry (JObj fs) = do
   n <- maybe (Left "entry.name") Right (lookupF "name" fs >>= asStr)
   v <- maybe (Left "entry.version") Right (lookupF "version" fs >>= asStr)
   hk <- maybe (Left "entry.hashKind") Right (lookupF "hashKind" fs >>= asStr)
   h <- maybe (Left "entry.hash") Right (lookupF "hash" fs >>= asStr)
-  let sz = case lookupF "size" fs of
-        Just (JNum x) -> Just (read x :: Integer)
-        _ -> Nothing
+  -- See Note [Total snapshot size parse].
+  sz <- case lookupF "size" fs of
+    Just (JNum x) -> fmap Just (readEntrySize x)
+    _ -> pure Nothing
   src <- maybe (Left "entry.source") Right (lookupF "source" fs >>= asStr)
   let url = lookupF "url" fs >>= asStr
   Right

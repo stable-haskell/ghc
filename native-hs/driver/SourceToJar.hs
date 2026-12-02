@@ -455,8 +455,8 @@ data JarRequest = JarRequest
   -- | Compile-only (@-c@, or @--make@ without @-o@) mode: run the real
   -- GHC frontend per source and publish its object/interface outputs,
   -- with no @Main@ entry requirement and no JAR link. The pinned CLI
-  -- computes this bit (see 'Note [Adapter compile-only lane]' in the
-  -- testsuite adapter); the library only obeys it.
+  -- computes this bit (See Note [Compile-only output placement] in
+  -- the testsuite adapter); the library only obeys it.
   , jrCompileOnly :: !Bool
   -- | Extra source modules beyond the entry: (caller spelling,
   -- canonical absolute) pairs, mirroring 'jrSourceDisplay'/'jrSource'
@@ -3068,7 +3068,7 @@ frontendImportDir spelling = case takeDirectory spelling of
 -- 'frontendCompileArgs'). Mirrors the reference step. The staged
 -- @-outputdir@ below stays the SOLE placement flag: caller
 -- @-outputdir@/@-hidir@/@-odir@/@-hiedir@ spellings never ride here
--- (see 'Note [Compile-only output placement]').
+-- (See Note [Compile-only output placement]).
 frontendFlagCore :: JarRequest -> FilePath -> [String]
 frontendFlagCore req ghcDir =
   [ jrOpt req ]
@@ -3447,7 +3447,7 @@ compilerStageInputs frontendInvocation frontendTarget supInvocation supTarget
     -- The parent stage directory and the policy directory are NOT
     -- added to readable or writable paths: the grant is the leaf
     -- only, never the parent. Source roots cover the symlinked
-    -- entry (see Note [Symlinked entry source readable roots]).
+    -- entry (See Note [Symlinked entry source readable roots]).
     { readablePaths = nub (entrySourceReadableRoots req canonicalSrc ++ [ghcDir, stage </> "child-tmp"] ++ toolReads)
     , writableRoots = [jstgDir, ghcDir, stage </> "child-tmp"]
     , allowedExecs = nub ([supInvocation, supTarget, frontendInvocation, frontendTarget,
@@ -3491,9 +3491,9 @@ envelopeStageInputs
 envelopeStageInputs supInvocation supTarget toolInvocation toolTarget shaInvocation shaTarget
     req canonicalSrc stage jstgDir (toolReads, pathVar) =
   StageInputs
-    -- Source roots cover the symlinked entry (see Note [Symlinked
-    -- entry source readable roots]); 'nub' keeps the allowlist
-    -- duplicate-free as 'validPathList' requires.
+    -- Source roots cover the symlinked entry
+    -- (See Note [Symlinked entry source readable roots]); 'nub'
+    -- keeps the allowlist duplicate-free as 'validPathList' requires.
     { readablePaths = sort (nub (toolReads ++ [stage, jstgDir, toolTarget, shaTarget,
         takeDirectory toolTarget, takeDirectory shaTarget] ++ entrySourceReadableRoots req canonicalSrc))
     , writableRoots = [stage]
@@ -3730,7 +3730,7 @@ data CompileOnlySuccess = CompileOnlySuccess
 -- identity preflight first (no output created), then one thin staged
 -- frontend run per source (real GHC typecheck and object/interface
 -- emission, real diagnostics on failure), then GHC-faithful artifact
--- publication (see 'Note [Compile-only output placement]'). No @Main@
+-- publication (See Note [Compile-only output placement]). No @Main@
 -- entry requirement, no Java compile, no JAR link, no boot gate (no
 -- boot document is read on this lane; the staged sandbox, the bound
 -- schema check at the CLI, and the optional batched resource
@@ -3844,9 +3844,9 @@ runCompileOnlyStages verifier timing ann req stage = do
                     Right executed ->
                       runSources penv resources layout rest (index + 1) (argvEv ++ [executed])
 
--- | Publish compile-only artifacts with GHC-faithful placement (see
--- 'Note [Compile-only output placement]'). Every emitted object or
--- interface file is copied once; destinations that do not exist
+-- | Publish compile-only artifacts with GHC-faithful placement
+-- (See Note [Compile-only output placement]). Every emitted object
+-- or interface file is copied once; destinations that do not exist
 -- refuse (GHC fails the same way). A failed build creates nothing:
 -- copies happen only after every source compiled successfully.
 publishCompileOnly :: JarRequest -> FilePath -> [[String]] -> IO (Either JarFailure CompileOnlySuccess)

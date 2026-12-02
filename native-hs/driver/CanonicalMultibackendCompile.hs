@@ -205,5 +205,5 @@ runCompile opts = do
 -- 'countRenamed'.
 
 -- (The rename map, module rewrite, and exact-match helper live in
--- 'StgMultiTargetPipeline'; see Note [Canonical Worker
--- Disambiguation] there.)
+-- 'StgMultiTargetPipeline'.)
+-- See Note [Canonical Worker Disambiguation] there.

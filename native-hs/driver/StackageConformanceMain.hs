@@ -1317,8 +1317,8 @@ buildLibOne tc _snap entryMap cfMap work sdists builtLibs bootVers bootUnits see
           -- installed boot unit ids, then built library deps as their
           -- own @name-ver@ unit ids (only units that exist as
           -- installed @.hi@ files may appear in a unit @depends:@
-          -- field; see Note [Wave depends name exact installed unit
-          -- ids] in StackageBuilder).
+          -- field
+          -- (See Note [Wave depends name exact installed unit ids] in StackageBuilder).
           unitDepVers =
             bootUnits
               ++ [(blName b, blName b ++ "-" ++ blVersion b) | b <- depLibs]

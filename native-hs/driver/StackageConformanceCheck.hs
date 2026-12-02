@@ -1326,8 +1326,9 @@ testWave3UnitDb ctx = do
   check ctx (wavePkgDb "/w/work" == "/w/work/pkgdb") "pkgdb path"
   check ctx (pkgDbFlag Nothing == []) "pkgdb flag absent"
   check ctx (pkgDbFlag (Just "/w/pkgdb") == ["-package-db", "/w/pkgdb"]) "pkgdb flag present"
-  -- Registration names EXACT installed unit ids (see Note [Wave
-  -- depends name exact installed unit ids] in StackageBuilder): hashed
+  -- Registration names EXACT installed unit ids
+  -- (See Note [Wave depends name exact installed unit ids] in StackageBuilder):
+  -- hashed
   -- nixpkgs toolchains install @base-4.19.2.0-89e1@, unhashed ones
   -- @base-4.22.0.0@. The table carries full ids; lookup never appends.
   check ctx (dependsUnitIds [("base", "base-4.22.0.0"), ("splitmix", "splitmix-0.1.3.2")] ["base", "splitmix"] == ["base-4.22.0.0", "splitmix-0.1.3.2"]) "unit deps exact"

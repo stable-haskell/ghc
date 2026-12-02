@@ -386,9 +386,9 @@ isKnownField k =
 
 -- | Top-level @build-type:@ of a raw @.cabal@ file (@""@ when absent):
 -- the package property (@Simple@\/@Configure@\/@Custom@\/...) deciding
--- whether the driver runs the package's own @configure@ script before
--- compiling (see Note [Configure packages run their own configure
--- script] in 'StackageBuilder'). Only column-0 lines count: indented
+-- whether the driver runs the package's own @configure@ script before compiling
+-- (See Note [Configure packages run their own configure script] in 'StackageBuilder').
+-- Only column-0 lines count: indented
 -- lines are stanza fields or continuations, never package properties
 -- (mirroring 'classifyLine'); the match is case-insensitive and the
 -- value is trimmed.
@@ -443,8 +443,8 @@ parseCabalFile tp flagOverrides raw name =
       (_, libFields) = splitImplicitLibrary topFields
       expanded = expandCommon rest
       -- A package's libraries (main plus named internal sublibraries)
-      -- compile as ONE build unit; see
-      -- Note [Internal sublibraries share one build unit].
+      -- compile as ONE build unit
+      -- (See Note [Internal sublibraries share one build unit]).
       merged = mergeLibraryStanzas expanded
       finalStanzas
         | any ((== "library") . rsKind) merged = merged
@@ -459,7 +459,7 @@ parseCabalFile tp flagOverrides raw name =
 
 -- | Partition top-level fields into package-header fields (kept top) and
 -- library fields (synthesized into an implicit @library@ stanza when the
--- file names none; see Note [Implicit top-level library]). A continuation
+-- file names none; See Note [Implicit top-level library]). A continuation
 -- line (empty key) follows its preceding field's classification.
 splitImplicitLibrary
   :: [(String, [String])]
@@ -480,7 +480,7 @@ splitImplicitLibrary = go True
 -- its implicit library (Cabal package-description fields). Everything else
 -- at top level (stanza fields such as @exposed-modules@,
 -- @build-depends@, @hs-source-dirs@, plus unknown @x-@ fields) belongs to
--- the implicit library; see Note [Implicit top-level library].
+-- the implicit library; See Note [Implicit top-level library].
 packageHeaderFields :: [String]
 packageHeaderFields =
   [ "name", "version", "cabal-version", "synopsis", "description"
