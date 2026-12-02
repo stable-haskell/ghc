@@ -620,5 +620,19 @@ class Slice12Negative(unittest.TestCase):
             decode_pref_pair(0x06000000, 0xE8800100, 0x1003C)
 
 
+class Slice12BuildPin(unittest.TestCase):
+    """Pin the ``check-ppc64-ncg`` build budget (single test, no binary)."""
+
+    def test_build_step_uses_parallel_make_with_600s_budget(self) -> None:
+        text = (REPO_ROOT / "Makefile").read_text()
+        start = text.index("check-ppc64-ncg:")
+        end = text.index("check-got-info-table:", start)
+        block = text[start:end]
+        self.assertIn("timeout -k 10 600", block)
+        self.assertIn("--make -j4", block)
+        # The run-step test threshold stays untouched at 60s.
+        self.assertIn("timeout -k 5 60", block)
+
+
 if __name__ == "__main__":
     unittest.main()
