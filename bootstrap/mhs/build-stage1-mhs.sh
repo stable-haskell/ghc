@@ -918,6 +918,9 @@ EOF
     git -C "$hsc_src" fetch origin "$hsc_commit" 2>/dev/null || true
     git -C "$hsc_src" checkout -- . 2>/dev/null || true
     git -C "$hsc_src" checkout "$hsc_commit"
+    find "$hsc_src/src" -name '*.hs' -exec sed -i.bak -E \
+      's/(`(notE|e)lem`[[:space:]]+)("([^"\\]|\\.)*")/\1(\3 :: String)/g' {} +
+    find "$hsc_src/src" -name '*.hs.bak' -delete
     cp "$hsc_src/data/template-hsc.h" "$SHARE_DIR/hsc2hs/template-hsc.h"
     ( cd "$hsc_src" && run_logged "$LOG_DIR/hsc2hs.log" \
       "$MHS_BIN" "${MHS_RTS[@]}" -z -s -XCPP "${MHS_DEFS[@]}" \
