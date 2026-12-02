@@ -468,7 +468,7 @@ takeCallArgs ctx = go (0 :: Int) ""
       ')' : rest ->
         if depth == 0
           then do
-            args <- splitArgs acc
+            args <- splitArgs ctx acc
             Right (args, rest)
           else go (depth - 1) (acc ++ ")") rest
       c : rest -> go depth (acc ++ [c]) rest
@@ -590,7 +590,7 @@ tokenizeIf ctx = go . skipSpaces
       c : rest ->
         if isDigit c
           then do
-            (val, rest2) <- parseIfNumber (c : rest)
+            (val, rest2) <- parseIfNumber ctx (c : rest)
             fmap (TokNum val :) (go (skipSpaces rest2))
           else if isIdentStart c
             then fmap (TokNum 0 :) (go (skipSpaces (skipName rest)))
@@ -618,9 +618,11 @@ tokenizeIf ctx = go . skipSpaces
       [] -> Nothing
 
 -- | Parse a preprocessor integer literal (decimal, octal, @0x@ hex,
--- @0b@ binary) with @uUlL@ suffixes.  Floats are fatal.
-parseIfNumber :: String -> Either CppError (Integer, String)
-parseIfNumber s = case s of
+-- @0b@ binary) with @uUlL@ suffixes.  Floats are fatal.  Every refusal
+-- carries the directive coordinates: a past revision reported @""@ and
+-- line @0@ here, sending users to a file that does not exist.
+parseIfNumber :: LineCtx -> String -> Either CppError (Integer, String)
+parseIfNumber ctx s = case s of
   '0' : 'x' : rest -> hexNum rest 0 False
   '0' : 'X' : rest -> hexNum rest 0 False
   '0' : 'b' : rest -> binNum rest 0 False
@@ -628,8 +630,8 @@ parseIfNumber s = case s of
   '0' : _ -> octNum s 0 False
   _ -> decNum s 0 False
   where
-    bad = Left (CppError "" 0 "invalid integer constant")
-    badFloat = Left (CppError "" 0 "floating point literal in preprocessor expression")
+    bad = Left (CppError (lcFile ctx) (lcLine ctx) "invalid integer constant")
+    badFloat = Left (CppError (lcFile ctx) (lcLine ctx) "floating point literal in preprocessor expression")
     octNum t acc seen = case t of
       d : ds ->
         if d >= '0' && d <= '7'
@@ -664,7 +666,7 @@ parseIfNumber s = case s of
       [] -> if seen then checkSuffix t acc else bad
     checkSuffix t acc = case stripSuffix t of
       Just rest -> Right (acc, rest)
-      Nothing -> Left (CppError "" 0 "invalid suffix on integer constant")
+      Nothing -> Left (CppError (lcFile ctx) (lcLine ctx) "invalid suffix on integer constant")
     stripSuffix t =
       let (uCount, lCount, rest) = countSuffix t 0 0
       in if uCount <= 1 && lCount <= 2 then Just rest else Nothing
@@ -1834,14 +1836,14 @@ parseParams file line s = go [] s
 -- | Split a call argument list (text just inside the outer parens) on
 -- top-level commas.  Strings, character literals and nested parens shield
 -- commas; @()@ is one empty argument.
-splitArgs :: String -> Either CppError [String]
-splitArgs = go "" (0 :: Int)
+splitArgs :: LineCtx -> String -> Either CppError [String]
+splitArgs ctx = go "" (0 :: Int)
   where
     go acc depth t = case t of
       [] ->
         if depth == 0
           then Right [acc]
-          else Left (CppError "" 0 "unterminated argument list")
+          else Left (CppError (lcFile ctx) (lcLine ctx) "unterminated argument list")
       '"' : _ ->
         let (lit, rest) = takeString t
         in go (acc ++ lit) depth rest
@@ -1852,7 +1854,7 @@ splitArgs = go "" (0 :: Int)
       '(' : rest -> go (acc ++ "(") (depth + 1) rest
       ')' : rest ->
         if depth == 0
-          then Left (CppError "" 0 "unbalanced ) in argument list")
+          then Left (CppError (lcFile ctx) (lcLine ctx) "unbalanced ) in argument list")
           else go (acc ++ ")") (depth - 1) rest
       ',' : rest ->
         if depth == 0
