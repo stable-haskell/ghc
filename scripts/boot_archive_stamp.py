@@ -71,11 +71,21 @@ def _collect_files(base: Path, rel_dir: Path, suffix: str) -> list[tuple[str, by
     if not directory.is_dir():
         return []
     out: list[tuple[str, bytes]] = []
-    for path in sorted(directory.rglob(f"*{suffix}")):
+    try:
+        candidates = sorted(directory.rglob(f"*{suffix}"))
+    except OSError as exc:
+        raise StampError(f"cannot scan {directory} for *{suffix} files: {exc}")
+    for path in candidates:
         if not path.is_file():
             continue
-        rel = path.relative_to(base).as_posix()
-        out.append((rel, path.read_bytes()))
+        try:
+            rel = path.relative_to(base).as_posix()
+        except ValueError as exc:
+            raise StampError(f"cannot relativize {path} under {base}: {exc}")
+        try:
+            out.append((rel, path.read_bytes()))
+        except OSError as exc:
+            raise StampError(f"cannot read {path}: {exc}")
     return out
 
 
@@ -116,12 +126,19 @@ def _collect_jar_entries(root: Path) -> list[tuple[str, bytes]]:
         if not jar_path.is_file():
             continue
         prefix = rel_jar.as_posix()
-        with zipfile.ZipFile(jar_path) as jar:
-            for info in jar.infolist():
-                if info.is_dir():
-                    continue
-                # Namespace by jar so identical class names cannot collide.
-                entries.append((f"{prefix}!{info.filename}", jar.read(info.filename)))
+        try:
+            with zipfile.ZipFile(jar_path) as jar:
+                for info in jar.infolist():
+                    if info.is_dir():
+                        continue
+                    # Namespace by jar so identical class names cannot collide.
+                    entries.append(
+                        (f"{prefix}!{info.filename}", jar.read(info.filename))
+                    )
+        except zipfile.BadZipFile as exc:
+            raise StampError(f"corrupt jar {jar_path}: {exc}")
+        except OSError as exc:
+            raise StampError(f"cannot read jar {jar_path}: {exc}")
     entries.sort(key=lambda item: item[0])
     return entries
 
@@ -187,7 +204,7 @@ def read_closure_stamps(closure_dir: Path) -> dict[str, str | None]:
     stamp_file = closure_dir / CLOSURE_FILENAME
     try:
         text = stamp_file.read_text(encoding="utf-8")
-    except OSError:
+    except (OSError, UnicodeDecodeError):
         return {key: None for key in STAMP_KEYS}
     return parse_recorded_stamps(text)
 
@@ -199,10 +216,16 @@ def stamp(
     if not evidence_path.is_file():
         raise StampError(f"evidence file not found: {evidence_path}")
     digests = compute_digests(root)
-    text = evidence_path.read_text(encoding="utf-8")
+    try:
+        text = evidence_path.read_text(encoding="utf-8")
+    except (OSError, UnicodeDecodeError) as exc:
+        raise StampError(f"cannot read evidence {evidence_path}: {exc}")
     updated = stamp_evidence_text(text, digests)
     if updated != text:
-        evidence_path.write_text(updated, encoding="utf-8")
+        try:
+            evidence_path.write_text(updated, encoding="utf-8")
+        except OSError as exc:
+            raise StampError(f"cannot write evidence {evidence_path}: {exc}")
     if closure_dir is not None:
         if not closure_dir.is_dir():
             print(
@@ -213,17 +236,34 @@ def stamp(
         else:
             stamp_file = closure_dir / CLOSURE_FILENAME
             payload = "".join(f"{key}: {digests[key]}\n" for key in STAMP_KEYS)
-            if not stamp_file.is_file() or stamp_file.read_text(
-                encoding="utf-8"
-            ) != payload:
-                stamp_file.write_text(payload, encoding="utf-8")
+            try:
+                current = (
+                    stamp_file.read_text(encoding="utf-8")
+                    if stamp_file.is_file()
+                    else None
+                )
+            except (OSError, UnicodeDecodeError) as exc:
+                raise StampError(f"cannot read closure stamp {stamp_file}: {exc}")
+            if current != payload:
+                try:
+                    stamp_file.write_text(payload, encoding="utf-8")
+                except OSError as exc:
+                    raise StampError(
+                        f"cannot write closure stamp {stamp_file}: {exc}"
+                    )
     return digests
 
 
 def check(
     evidence_path: Path, root: Path, closure_dir: Path | None = None
 ) -> dict[str, object]:
-    """Compare recorded stamps against current digests (never raises)."""
+    """Compare recorded stamps against current digests.
+
+    Evidence problems (missing/unreadable/unstamped/stale) are reported
+    as ``unstamped``/``stale`` dicts. Raises ``StampError`` only when the
+    current digests themselves are uncomputable (no sources, corrupt
+    jars); ``main()`` maps that to an ``error`` report, exit 2.
+    """
     current = compute_digests(root)
     if not evidence_path.is_file():
         return {
@@ -233,7 +273,17 @@ def check(
             "current": current,
             "diagnostic": f"evidence file not found: {evidence_path}",
         }
-    recorded = parse_recorded_stamps(evidence_path.read_text(encoding="utf-8"))
+    try:
+        evidence_text = evidence_path.read_text(encoding="utf-8")
+    except (OSError, UnicodeDecodeError) as exc:
+        return {
+            "status": STATUS_UNSTAMPED,
+            "evidence": str(evidence_path),
+            "recorded": {key: None for key in STAMP_KEYS},
+            "current": current,
+            "diagnostic": f"evidence unreadable {evidence_path}: {exc}",
+        }
+    recorded = parse_recorded_stamps(evidence_text)
     if any(recorded[key] is None for key in STAMP_KEYS):
         missing = ", ".join(key for key in STAMP_KEYS if recorded[key] is None)
         return {

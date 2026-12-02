@@ -23,18 +23,40 @@ DEFAULT_ROOT = Path(__file__).resolve().parents[1]
 MANIFEST = "MANIFEST.json"
 HASH_FILES = frozenset({"MANIFEST.json", "SHA256SUMS"})
 
+#: Fail-closed ceiling (seconds) for every git probe. A hung git must
+#: report FAIL loudly instead of wedging the readiness gate forever.
+GIT_TIMEOUT_S = 60
+
 
 def run(root: Path, *args: str) -> subprocess.CompletedProcess[str]:
+    # May raise OSError (git missing/unexecutable) or TimeoutExpired;
+    # check() maps those to FAIL fail-closed. A git that runs but exits
+    # non-zero (e.g. rev-parse outside a work tree) still returns normally
+    # so the "not a git repository yet" OK path keeps working.
     return subprocess.run(
         args,
         cwd=root,
         text=True,
         stdout=subprocess.PIPE,
         stderr=subprocess.PIPE,
+        timeout=GIT_TIMEOUT_S,
     )
 
 
 def check(root: Path) -> int:
+    # Transport failures (missing git, hung git) fail closed here; the
+    # inner body keeps its historical return codes byte-identical.
+    try:
+        return _check_inner(root)
+    except (OSError, subprocess.TimeoutExpired) as exc:
+        print(
+            "manifest-fresh-check: FAIL — git probe failed: %s" % (exc,),
+            file=sys.stderr,
+        )
+        return 1
+
+
+def _check_inner(root: Path) -> int:
     if run(root, "git", "rev-parse", "--is-inside-work-tree").returncode != 0:
         print("manifest-fresh-check: OK (not a git repository yet)")
         return 0

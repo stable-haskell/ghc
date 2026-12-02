@@ -119,6 +119,16 @@ UNIT_FOR_LIB = {
     "libraries/base": "base",
 }
 
+#: Fail-closed ceilings (seconds) for every child process this script
+#: spawns. A hung JVM or frontend must abort the refresh loudly instead
+#: of wedging automation forever.
+FRONTEND_EXPORT_TIMEOUT_S = 600
+REEXPORT_TIMEOUT_S = 600
+JAR_BUILD_TIMEOUT_S = 600
+STAMP_TIMEOUT_S = 300
+EMIT_TIMEOUT_S = 300
+JAVA_VERSION_TIMEOUT_S = 60
+
 
 def doc_stem(doc_name: str) -> str:
     """Index doc name to module stem: ``X.jstg.json`` -> ``X``."""
@@ -217,20 +227,30 @@ def sha256_file(path: Path) -> str:
 
 def build_stored_links_jar(boot_jar: Path, out_stored_jar: Path) -> int:
     count = 0
-    with zipfile.ZipFile(boot_jar, "r") as src, zipfile.ZipFile(
-        out_stored_jar, "w"
-    ) as dst:
-        for info in src.infolist():
-            if info.is_dir() or not info.filename.endswith(".link.json"):
-                continue
-            payload = src.read(info.filename)
-            zi = zipfile.ZipInfo(
-                filename=info.filename, date_time=(1980, 1, 1, 0, 0, 0)
-            )
-            zi.compress_type = zipfile.ZIP_STORED
-            zi.external_attr = 0o644 << 16
-            dst.writestr(zi, payload, compress_type=zipfile.ZIP_STORED)
-            count += 1
+    try:
+        with zipfile.ZipFile(boot_jar, "r") as src, zipfile.ZipFile(
+            out_stored_jar, "w"
+        ) as dst:
+            for info in src.infolist():
+                if info.is_dir() or not info.filename.endswith(".link.json"):
+                    continue
+                payload = src.read(info.filename)
+                zi = zipfile.ZipInfo(
+                    filename=info.filename, date_time=(1980, 1, 1, 0, 0, 0)
+                )
+                zi.compress_type = zipfile.ZIP_STORED
+                zi.external_attr = 0o644 << 16
+                dst.writestr(zi, payload, compress_type=zipfile.ZIP_STORED)
+                count += 1
+    except zipfile.BadZipFile as exc:
+        raise SystemExit(
+            f"refresh_boot_archive: corrupt boot jar {boot_jar}: {exc}"
+        )
+    except OSError as exc:
+        raise SystemExit(
+            f"refresh_boot_archive: cannot rebuild stored links jar "
+            f"from {boot_jar}: {exc}"
+        )
     return count
 
 
@@ -530,8 +550,24 @@ def export_staged_docs(
             targets=[source for _, source, _ in triples],
         )
         log_path = log_dir / f"stage-{unit}.log"
-        with log_path.open("wb") as log_f:
-            proc = subprocess.run(argv, stdout=log_f, stderr=subprocess.STDOUT)
+        try:
+            with log_path.open("wb") as log_f:
+                proc = subprocess.run(
+                    argv,
+                    stdout=log_f,
+                    stderr=subprocess.STDOUT,
+                    timeout=FRONTEND_EXPORT_TIMEOUT_S,
+                )
+        except subprocess.TimeoutExpired as exc:
+            raise SystemExit(
+                f"refresh_boot_archive: staged export for unit {unit} timed out "
+                f"after {FRONTEND_EXPORT_TIMEOUT_S}s: {exc}"
+            )
+        except OSError as exc:
+            raise SystemExit(
+                f"refresh_boot_archive: staged export for unit {unit} "
+                f"failed to spawn {argv[0]}: {exc}"
+            )
         if proc.returncode != 0:
             tail = log_path.read_text(encoding="utf-8", errors="replace")[-2000:]
             raise SystemExit(
@@ -551,7 +587,8 @@ def export_staged_docs(
                 raise SystemExit(
                     f"refresh_boot_archive: staged doc for {stem} is not JSON: {exc}"
                 )
-            if not isinstance(obj, dict) or obj.get("module", {}).get("name") != stem:
+            module = obj.get("module") if isinstance(obj, dict) else None
+            if not isinstance(module, dict) or module.get("name") != stem:
                 raise SystemExit(
                     f"refresh_boot_archive: staged doc for {stem} carries a "
                     "foreign module name"
@@ -595,8 +632,24 @@ def reexport_docs(
                 str(source),
             ]
             log_path = log_dir / f"reexport-{doc.stem}.log"
-            with log_path.open("wb") as log_f:
-                proc = subprocess.run(cmd, stdout=log_f, stderr=subprocess.STDOUT)
+            try:
+                with log_path.open("wb") as log_f:
+                    proc = subprocess.run(
+                        cmd,
+                        stdout=log_f,
+                        stderr=subprocess.STDOUT,
+                        timeout=REEXPORT_TIMEOUT_S,
+                    )
+            except subprocess.TimeoutExpired as exc:
+                raise SystemExit(
+                    f"refresh_boot_archive: re-export of {doc.name} timed out "
+                    f"after {REEXPORT_TIMEOUT_S}s: {exc}"
+                )
+            except OSError as exc:
+                raise SystemExit(
+                    f"refresh_boot_archive: re-export of {doc.name} "
+                    f"failed to spawn {cmd[0]}: {exc}"
+                )
             if proc.returncode != 0:
                 tail = log_path.read_text(encoding="utf-8", errors="replace")[-2000:]
                 raise SystemExit(
@@ -668,6 +721,46 @@ def resolve_staging_request(
     return wanted
 
 
+def _load_json_object(path: Path, what: str) -> dict:
+    """Read ``path`` as a JSON object, failing closed with a message."""
+    try:
+        obj = json.loads(path.read_text(encoding="utf-8"))
+    except OSError as exc:
+        raise SystemExit(f"refresh_boot_archive: cannot read {what} {path}: {exc}")
+    except (ValueError, UnicodeDecodeError) as exc:
+        raise SystemExit(f"refresh_boot_archive: {what} {path} is not JSON: {exc}")
+    if not isinstance(obj, dict):
+        raise SystemExit(
+            f"refresh_boot_archive: {what} {path} must be a JSON object"
+        )
+    return obj
+
+
+def _resolve_index_doc(boot_dir: Path, rel: object) -> Path:
+    """Resolve an index ``path`` entry inside ``boot_dir`` (fail closed).
+
+    Absolute paths and ``..`` escapes are refused: an index entry must
+    never pull the refresh (or a reader) outside the boot directory.
+    """
+    if not isinstance(rel, str) or not rel:
+        raise SystemExit(
+            f"refresh_boot_archive: bootlib.index.json holds a non-string "
+            f"doc path: {rel!r}"
+        )
+    if os.path.isabs(rel):
+        raise SystemExit(
+            f"refresh_boot_archive: refusing absolute boot doc path: {rel!r}"
+        )
+    candidate = boot_dir / rel
+    if os.path.commonpath(
+        [os.path.abspath(candidate), os.path.abspath(boot_dir)]
+    ) != os.path.abspath(boot_dir):
+        raise SystemExit(
+            f"refresh_boot_archive: boot doc escapes boot dir: {rel!r}"
+        )
+    return candidate
+
+
 def refresh(
     repo_root: Path,
     *,
@@ -698,8 +791,37 @@ def refresh(
     if not licenses_dir.is_dir():
         raise SystemExit(f"refresh_boot_archive: missing licenses dir: {licenses_dir}")
 
-    index_obj = json.loads(index_path.read_text(encoding="utf-8"))
-    old_manifest = json.loads(old_manifest_path.read_text(encoding="utf-8"))
+    index_obj = _load_json_object(index_path, "bootlib.index.json")
+    old_manifest = _load_json_object(old_manifest_path, "boot-archive-manifest.json")
+    if not isinstance(index_obj.get("docs"), list) or not index_obj["docs"]:
+        raise SystemExit(
+            "refresh_boot_archive: bootlib.index.json lists 0 docs"
+        )
+    for entry in index_obj["docs"]:
+        if not isinstance(entry, dict) or not isinstance(entry.get("path"), str):
+            raise SystemExit(
+                "refresh_boot_archive: bootlib.index.json holds a doc "
+                f"entry without a string path: {entry!r}"
+            )
+    for key in (
+        "frontend_sha256",
+        "feature_manifest_sha256",
+        "profile",
+        "writer_version",
+        "producer",
+    ):
+        if key not in old_manifest:
+            raise SystemExit(
+                "refresh_boot_archive: boot-archive-manifest.json "
+                f"is missing required key {key!r}"
+            )
+    if not isinstance(old_manifest["profile"], dict) or not isinstance(
+        old_manifest["producer"], dict
+    ):
+        raise SystemExit(
+            "refresh_boot_archive: boot-archive-manifest.json has a "
+            "non-object profile/producer"
+        )
     core_stems = {doc_stem(str(e["path"]).split("/")[-1]) for e in index_obj["docs"]}
 
     # Boot-inventory staging: export snapshot-absent modules (the pinned
@@ -752,13 +874,10 @@ def refresh(
 
     docs: list[Path] = []
     for entry in index_obj["docs"]:
-        rel = entry["path"]
-        p = Path(rel) if os.path.isabs(rel) else (boot_dir / rel)
+        p = _resolve_index_doc(boot_dir, entry["path"])
         if not p.is_file():
             raise SystemExit(f"refresh_boot_archive: missing boot doc: {p}")
         docs.append(p)
-    if not docs:
-        raise SystemExit("refresh_boot_archive: bootlib.index.json lists 0 docs")
 
     # Wave 22A: optional JSTG re-export from pinned GHC 9.14 source in
     # dependency (index) order. Without it the refresh stays a fast
@@ -842,8 +961,24 @@ def refresh(
             str(tmp_jar),
             *[str(d) for d in docs],
         ]
-        with tmp_log.open("wb") as log_f:
-            proc = subprocess.run(cmd, stdout=log_f, stderr=subprocess.STDOUT)
+        try:
+            with tmp_log.open("wb") as log_f:
+                proc = subprocess.run(
+                    cmd,
+                    stdout=log_f,
+                    stderr=subprocess.STDOUT,
+                    timeout=JAR_BUILD_TIMEOUT_S,
+                )
+        except subprocess.TimeoutExpired as exc:
+            raise SystemExit(
+                "refresh_boot_archive: compiler jar build timed out after "
+                f"{JAR_BUILD_TIMEOUT_S}s: {exc}"
+            )
+        except OSError as exc:
+            raise SystemExit(
+                "refresh_boot_archive: compiler jar build "
+                f"failed to spawn {cmd[0]}: {exc}"
+            )
         if proc.returncode != 0:
             tail = tmp_log.read_text(encoding="utf-8", errors="replace")[-2000:]
             raise SystemExit(
@@ -861,15 +996,46 @@ def refresh(
         bcprov_sha = sha256_file(bcprov_jar)
         front_sha = old_manifest["frontend_sha256"]
         feature_sha = old_manifest["feature_manifest_sha256"]
-        ghc_ver = old_manifest.get("toolchain", {}).get("ghc_version") or old_manifest["profile"]["ghc_version"]
+        toolchain = old_manifest.get("toolchain")
+        if not isinstance(toolchain, dict):
+            toolchain = {}
+        ghc_ver = toolchain.get("ghc_version") or old_manifest["profile"].get(
+            "ghc_version"
+        )
+        if not ghc_ver:
+            raise SystemExit(
+                "refresh_boot_archive: boot-archive-manifest.json has no "
+                "toolchain.ghc_version or profile.ghc_version"
+            )
+        if "jdk_profile" not in old_manifest["profile"]:
+            raise SystemExit(
+                "refresh_boot_archive: boot-archive-manifest.json "
+                "profile is missing required key 'jdk_profile'"
+            )
+        if "kind" not in old_manifest["producer"]:
+            raise SystemExit(
+                "refresh_boot_archive: boot-archive-manifest.json "
+                "producer is missing required key 'kind'"
+            )
         profile = old_manifest["profile"]
 
-        ver_proc = subprocess.run(
-            [str(java_bin), "-version"],
-            capture_output=True,
-            text=True,
-            check=True,
-        )
+        try:
+            ver_proc = subprocess.run(
+                [str(java_bin), "-version"],
+                capture_output=True,
+                text=True,
+                check=True,
+                timeout=JAVA_VERSION_TIMEOUT_S,
+            )
+        except subprocess.TimeoutExpired as exc:
+            raise SystemExit(
+                "refresh_boot_archive: java -version timed out after "
+                f"{JAVA_VERSION_TIMEOUT_S}s: {exc}"
+            )
+        except (subprocess.CalledProcessError, OSError) as exc:
+            raise SystemExit(
+                f"refresh_boot_archive: java -version failed: {exc}"
+            )
         java_ver_lines = (ver_proc.stderr or ver_proc.stdout).splitlines()[:3]
         java_version = ";".join(java_ver_lines) + ";"
 
@@ -911,7 +1077,28 @@ def refresh(
         ]
         if closure_dir.is_dir():
             stamp_cmd.extend(["--closure-dir", str(closure_dir)])
-        subprocess.run(stamp_cmd, check=True, capture_output=True, text=True)
+        try:
+            subprocess.run(
+                stamp_cmd,
+                check=True,
+                capture_output=True,
+                text=True,
+                timeout=STAMP_TIMEOUT_S,
+            )
+        except subprocess.TimeoutExpired as exc:
+            raise SystemExit(
+                "refresh_boot_archive: boot_archive_stamp timed out after "
+                f"{STAMP_TIMEOUT_S}s: {exc}"
+            )
+        except subprocess.CalledProcessError as exc:
+            raise SystemExit(
+                "refresh_boot_archive: boot_archive_stamp failed "
+                f"(rc={exc.returncode}): {(exc.stderr or exc.stdout or '').strip()[-2000:]}"
+            )
+        except OSError as exc:
+            raise SystemExit(
+                f"refresh_boot_archive: boot_archive_stamp failed to spawn: {exc}"
+            )
 
         receipt_sha = sha256_file(tmp_evidence)
 
@@ -963,7 +1150,25 @@ def refresh(
             "--out",
             str(tmp_manifest),
         ]
-        subprocess.run(emit_cmd, cwd=str(tmp), check=True)
+        try:
+            subprocess.run(
+                emit_cmd, cwd=str(tmp), check=True, timeout=EMIT_TIMEOUT_S
+            )
+        except subprocess.TimeoutExpired as exc:
+            raise SystemExit(
+                "refresh_boot_archive: emit_boot_archive_manifest timed out "
+                f"after {EMIT_TIMEOUT_S}s: {exc}"
+            )
+        except subprocess.CalledProcessError as exc:
+            raise SystemExit(
+                "refresh_boot_archive: emit_boot_archive_manifest failed "
+                f"(rc={exc.returncode})"
+            )
+        except OSError as exc:
+            raise SystemExit(
+                "refresh_boot_archive: emit_boot_archive_manifest "
+                f"failed to spawn: {exc}"
+            )
 
         tmp_arch_sha = tmp / "boot-archive.jar.sha256"
         tmp_arch_sha.write_text(f"{arch_sha}\n", encoding="utf-8")
