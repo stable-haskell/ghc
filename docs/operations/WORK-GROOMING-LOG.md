@@ -162,3 +162,21 @@ Each entry records:
 1. Closed completed `mb-s390x` slice in `docs/reports/project-tracks.json` (`mstg-multibackend` `prod_pct: 78 -> 82`).
 2. Synced `TODO.md` (`sync_todo_tracks.py --sync` + `--check`), re-rendered `docs/reports/project-dashboard.{html,json}` and `docs/reports/PROJECT-DASHBOARD.md`, and verified `check_dashboard_js.py`.
 3. Logged Pass #6 in `docs/operations/WORK-GROOMING-LOG.md`.
+
+---
+
+## Pass #7 — 2026-12-02 20:26 JST (2026-12-02 11:26 UTC)
+
+### Findings Across Layers 1–5
+- **Layer 1 (Milestones):** `27` tracks (`19 DONE`, `5 ACTIVE`, `1 QUALIFYING`, `1 PROD CUTOVER`, `1 ISOLATED`, `36` active/pending slices). Major landings since Pass #6:
+  - **Roadmap & Cockpit (`INV-TEST-005`):** Decomposed `testsuite-pixel` into 10 per-variant `pixel:*` sub-cards (`89c8cc90d`), added `perf-parity-100pct` with 7 per-section `perf:*` sub-cards (`7e8dab0ad`), tagged `testsuite-pixel`, `perf-parity-100pct`, and `closed-loop-remediation` as `RECURRING GATE` standing gates (`a8505a300`), and fixed `stackage-dashboard.html` click-to-dossier navigation + explicit `wall`/`RSS`/`suites` labels + compiler provenance bar (`624a0f0d4`, `a8505a300`).
+  - **Perf & Ecosystem:** Landed **Slice G** (`0425e1c83`, masked `throwTo` fast slot + `Fiber` carrier recycling), **Slice H** (`a826617ee`, `BigNat` serial show scratch + DC zero-copy + `IntegerFastOps` single-decode), Stackage Waves 11–13 (`92 -> 109` packages), and warning-clean `-Wall -Werror` benchmark suite sweep (`332b6fdb6`, `ccd39e79e`).
+- **Layer 2 (Tracks, `INV-TEST-005`):** Audited all `19 DONE` / `8` active-or-isolated tracks — all percentages truthful; `3` recurring standing gates explicitly marked `cadence: recurring`.
+- **Layer 3 (Slices & `TODO.md`):** `sync_todo_tracks --check OK`; `estimation-dashboard --check OK` (`352` samples, up from `336` in Pass #5).
+- **Layer 4 (Lanes & Jobs):** `3/3` remote hosts active (`running=3`, `queued=3` — `darwin-5` recovered from `/nix/store` permission error); `42` worktrees (`0` missing registrations to prune).
+- **Layer 5 (Signals):** `remediation-backlog.json` `64` items (`16 P2 / 48 P3`); launched independent senior `gpt-6-astra` (`codex exec -m gpt-6-astra -s read-only`) deep forensic RCA across all 5 `> 5x` perf clusters (`Tier-4 self-compile`, `exception-catch-unwind`, `bignum/bernoulli`, `stm-contended-bank`, and `wheel-sieve1` cold cliff).
+
+### Decisions & Actions Taken
+1. Verified `TODO.md` and `estimation-dashboard.json` (`352` samples) in sync with zero drift.
+2. Launched read-only `gpt-6-astra` deep RCA on all `> 5x` perf clusters (results will be presented in a dedicated artifact for prioritization).
+3. Logged Pass #7 in `docs/operations/WORK-GROOMING-LOG.md`.
