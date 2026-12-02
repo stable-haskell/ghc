@@ -35,12 +35,12 @@
     ]
   },
   "summary": {
-    "total": 387,
+    "total": 388,
     "keep-user": 47,
     "keep-diagnostic": 77,
     "retire-commit-default": 42,
-    "retire-dead": 221,
-    "sysprop": 97,
+    "retire-dead": 222,
+    "sysprop": 98,
     "env": 276,
     "compiler-flag": 14
   },
@@ -17752,8 +17752,8 @@
       "default": "false",
       "production_reads": 66,
       "production_mentions": 0,
-      "test_refs": 496,
-      "override_refs": 310,
+      "test_refs": 505,
+      "override_refs": 315,
       "hot_reads": 66,
       "first_hot_read": "jvm/compiler/src/ghcjvm/compiler/Admission.java:1873",
       "values_seen": [],
@@ -17784,19 +17784,19 @@
         },
         {
           "file": "jvm/compiler/src/ghcjvm/compiler/Codegen.java",
-          "line": 26162,
+          "line": 26349,
           "role": "read",
           "detail": "Boolean.getBoolean=false"
         },
         {
           "file": "jvm/compiler/src/ghcjvm/compiler/Codegen.java",
-          "line": 27638,
+          "line": 27825,
           "role": "read",
           "detail": "Boolean.getBoolean=false"
         },
         {
           "file": "jvm/compiler/src/ghcjvm/compiler/Codegen.java",
-          "line": 31530,
+          "line": 31717,
           "role": "read",
           "detail": "Boolean.getBoolean=false"
         },
@@ -19594,7 +19594,7 @@
       "defining": [
         {
           "file": "jvm/compiler/src/ghcjvm/compiler/Codegen.java",
-          "line": 21447,
+          "line": 21460,
           "role": "override",
           "detail": "-Dflag"
         },
@@ -21680,8 +21680,8 @@
       "default": "false",
       "production_reads": 27,
       "production_mentions": 1,
-      "test_refs": 463,
-      "override_refs": 361,
+      "test_refs": 473,
+      "override_refs": 368,
       "hot_reads": 28,
       "first_hot_read": "jvm/rts/src/ghcjvm/rts/Apply.java:36",
       "values_seen": [],
@@ -24608,8 +24608,8 @@
       "default": "unset",
       "production_reads": 1,
       "production_mentions": 1,
-      "test_refs": 13,
-      "override_refs": 13,
+      "test_refs": 20,
+      "override_refs": 20,
       "hot_reads": 2,
       "first_hot_read": "jvm/rts/src/ghcjvm/rts/RtsCounters.java:44",
       "values_seen": [],
@@ -24657,6 +24657,12 @@
           "detail": "-D=true}"
         },
         {
+          "file": "jvm/rts/test/ghcjvm/rts/ThrowToFairnessCountersCheck.java",
+          "line": 14,
+          "role": "override",
+          "detail": "-D=true}"
+        },
+        {
           "file": "tests/bench/test_catch_sync_profile_triad.py",
           "line": 29,
           "role": "override",
@@ -24671,6 +24677,42 @@
         {
           "file": "tests/bench/test_catch_sync_profile_triad.py",
           "line": 611,
+          "role": "override",
+          "detail": "-D=true"
+        },
+        {
+          "file": "tests/bench/test_rts_throwto_fairness_triad.py",
+          "line": 12,
+          "role": "override",
+          "detail": "-D=true"
+        },
+        {
+          "file": "tests/bench/test_rts_throwto_fairness_triad.py",
+          "line": 257,
+          "role": "override",
+          "detail": "-D=true"
+        },
+        {
+          "file": "tests/bench/test_rts_throwto_fairness_triad.py",
+          "line": 282,
+          "role": "override",
+          "detail": "-D=true"
+        },
+        {
+          "file": "tests/bench/test_rts_throwto_fairness_triad.py",
+          "line": 285,
+          "role": "override",
+          "detail": "-D=true"
+        },
+        {
+          "file": "tests/bench/test_rts_throwto_fairness_triad.py",
+          "line": 320,
+          "role": "override",
+          "detail": "-D=true"
+        },
+        {
+          "file": "tests/bench/test_rts_throwto_fairness_triad.py",
+          "line": 376,
           "role": "override",
           "detail": "-D=true"
         },
@@ -24741,18 +24783,18 @@
       "test_refs": 14,
       "override_refs": 13,
       "hot_reads": 4,
-      "first_hot_read": "jvm/compiler/src/ghcjvm/compiler/Codegen.java:24703",
+      "first_hot_read": "jvm/compiler/src/ghcjvm/compiler/Codegen.java:24890",
       "values_seen": [],
       "defining": [
         {
           "file": "jvm/compiler/src/ghcjvm/compiler/Codegen.java",
-          "line": 24698,
+          "line": 24885,
           "role": "override",
           "detail": "-Dflag"
         },
         {
           "file": "jvm/compiler/src/ghcjvm/compiler/Codegen.java",
-          "line": 24703,
+          "line": 24890,
           "role": "read",
           "detail": "parseBoolean(getProperty)=true"
         },
@@ -26497,6 +26539,28 @@
       ]
     },
     {
+      "name": "ghcjvm.slicei",
+      "kind": "sysprop",
+      "bucket": "retire-dead",
+      "rationale": "Unread in production: referenced only in tests/Makefile or via bare mentions with no production reader. Delete the lookup/plumbing.",
+      "default": "unset",
+      "production_reads": 0,
+      "production_mentions": 0,
+      "test_refs": 1,
+      "override_refs": 0,
+      "hot_reads": 0,
+      "first_hot_read": "",
+      "values_seen": [],
+      "defining": [
+        {
+          "file": "tests/bench/test_slice_i_direct_leaf_triad.py",
+          "line": 208,
+          "role": "mention",
+          "detail": "literal"
+        }
+      ]
+    },
+    {
       "name": "ghcjvm.startup.noop.trace",
       "kind": "sysprop",
       "bucket": "retire-dead",
@@ -26985,18 +27049,18 @@
       "test_refs": 20,
       "override_refs": 24,
       "hot_reads": 8,
-      "first_hot_read": "jvm/compiler/src/ghcjvm/compiler/Codegen.java:30917",
+      "first_hot_read": "jvm/compiler/src/ghcjvm/compiler/Codegen.java:31104",
       "values_seen": [],
       "defining": [
         {
           "file": "jvm/compiler/src/ghcjvm/compiler/Codegen.java",
-          "line": 30913,
+          "line": 31100,
           "role": "override",
           "detail": "-D=true}"
         },
         {
           "file": "jvm/compiler/src/ghcjvm/compiler/Codegen.java",
-          "line": 30917,
+          "line": 31104,
           "role": "read",
           "detail": "System.getProperty=false"
         },
