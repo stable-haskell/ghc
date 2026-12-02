@@ -9,7 +9,7 @@
 -- (@#! /nix/store/.../bin/bash@, space after the bang) is covered as
 -- an exact-shape row; the caller IO that observes real heads and
 -- resolves the chain stays with SourceToJar and its admitted build.
-module Main where
+module Main (main) where
 
 import FrontendExecBinding
   ( ChainStep (..)
