@@ -113,8 +113,7 @@ lPtr n k = MstgBinder (lId n k) [ptrRep] Nothing
 numA :: Integer -> MstgArg
 numA n = MLitArg (NumberLit "int" (show n))
 
--- | A @Double#@ bit-pattern literal (see Note [Double-precision floating
--- point] in 'MstgToArm64Atoms').
+-- | A @Double#@ bit-pattern literal (See Note [Double-precision floating point] in MstgToArm64Atoms).
 dblA :: String -> MstgArg
 dblA hex = MLitArg (DoubleBits hex)
 
@@ -1067,7 +1066,7 @@ sumLets (first : more) k = go first more k
         (go ("t" ++ show j, j) rest (j + 1))
 
 -- | @newByteArray#@\/@writeWord8Array#@\/@indexWord8Array#@ over one
--- 16-byte cell (see Note [Heap byte arrays] in 'MstgToArm64Atoms'):
+-- 16-byte cell (See Note [Heap byte arrays] in MstgToArm64Atoms):
 -- slots 0, 1, 2 and 15 hold @65@, @66@, @255@ and @7@, the four reads
 -- sum to @393@ (writes yield @0@). Every effect binding is used, so no
 -- write is dropped as a dead thunk.

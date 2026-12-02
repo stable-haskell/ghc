@@ -868,13 +868,14 @@ runJobCli job = do
 -- replaces the extension with @.jar@.
 defaultOutputJar :: [FilePath] -> FilePath
 defaultOutputJar [] = "Main.jar"
-defaultOutputJar sources = case last sources of
-  "-" -> "Main.jar"
-  lastSrc
+defaultOutputJar sources = case reverse sources of
+  (lastSrc : _)
+    | lastSrc == "-" -> "Main.jar"
     | ".jstg.json" `isSuffixOf` lastSrc ->
         take (length lastSrc - length ".jstg.json") lastSrc ++ ".jar"
     | ".jstg" `isSuffixOf` lastSrc -> replaceExtension lastSrc ".jar"
     | otherwise -> replaceExtension lastSrc ".jar"
+  [] -> "Main.jar"
 
 -- | Ensure one JSTG document ends with a newline so multi-module
 -- output stays clean newline-delimited JSON on stdout.

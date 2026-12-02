@@ -568,12 +568,10 @@ parseStubPrototypes txt = concatMap parseLine (lines txt)
       in if "extern " `isPrefixOf` s && ";" `isSuffixOf` s
         then case break (== '(') (drop 7 s) of
           (decl, '(' : rest) ->
-            let declWs = words decl
-            in if null declWs
-              then []
-              else
-                let name = last declWs
-                    ret = unwords (init declWs)
+            case reverse (words decl) of
+              [] -> []
+              (name : retRev) ->
+                let ret = unwords (reverse retRev)
                     params = takeWhile (/= ')') rest
                 in if validCIdent name && "..." `notElem` words (map commaToSpace params)
                   then [ExportProto ret name (parseParams params)]
@@ -590,16 +588,16 @@ parseStubPrototypes txt = concatMap parseLine (lines txt)
     -- the test-dylib compile cannot see (@HsFFI.h@ only), so drop it as a
     -- whole word and reattach a @*@-prefixed name (@*@cif@) to its type.
     namedParam i p =
-      case [w | w <- words p, w /= "STG_UNUSED"] of
+      case reverse [w | w <- words p, w /= "STG_UNUSED"] of
         [] -> ("int", "p" ++ show i)
-        ws ->
-          let rawNm = last ws
-              stars = takeWhile (== '*') rawNm
+        (rawNm : tipeRev) ->
+          let stars = takeWhile (== '*') rawNm
               nm = dropWhile (== '*') rawNm
-              tn = unwords (init ws) ++ (if null stars then "" else " " ++ stars)
-          in if validCIdent nm && not (null (unwords (init ws)))
+              tipe = unwords (reverse tipeRev)
+              tn = tipe ++ (if null stars then "" else " " ++ stars)
+          in if validCIdent nm && not (null tipe)
             then (tn, nm)
-            else (unwords ws, "p" ++ show i)
+            else (unwords (reverse (rawNm : tipeRev)), "p" ++ show i)
     splitComma = splitOn ','
     splitOn _ [] = [""]
     splitOn c (x : xs)

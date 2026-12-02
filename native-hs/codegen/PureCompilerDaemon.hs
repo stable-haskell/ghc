@@ -432,7 +432,11 @@ fnv1aHex12 bs =
   in [hexDigit ((masked `shiftR` s) .&. 0xf) | s <- [44,40 .. 0]]
   where
     hexDigit :: Word64 -> Char
-    hexDigit n = "0123456789abcdef" !! fromIntegral n
+    hexDigit n
+      | d < 10 = toEnum (fromEnum '0' + fromIntegral d)
+      | otherwise = toEnum (fromEnum 'a' + fromIntegral d - 10)
+      where
+        d = n .&. 0xf
 
 -- | Default compiler id for an executable path: the 12-char FNV-1a
 -- hash of its UTF-8 bytes, or 'defaultDaemonCompilerId' when the path

@@ -715,9 +715,9 @@ compileExprTail ctx env repEnv shapeEnv expr = case expr of
 selectorField :: Ctx -> MstgIdent -> Int -> Cg (Bool, Int)
 selectorField ctx con n = case Map.lookup con (cxLayouts ctx) of
   Just (FieldReps reps)
-    | n >= 0 && n < length reps ->
-        let r = reps !! n
-        in pure (not (isRefRep r), n)
+    | n >= 0 -> case drop n reps of
+        (r : _) -> pure (not (isRefRep r), n)
+        [] -> error ("MstgToBcoV2: unknown selector layout: " ++ miName con)
   Just (UnboxedLayout _) -> pure (True, n)
   _ -> error ("MstgToBcoV2: unknown selector layout: " ++ miName con)
 

@@ -2396,7 +2396,11 @@ jstgArtifactKey version flags canonicalBytes =
           step acc b = (acc `xor` fromIntegral b) * 1099511628211
       in [hexNybble ((h `shiftR` s) .&. 0xf) | s <- [60, 56 .. 0]]
     hexNybble :: Word64 -> Char
-    hexNybble n = "0123456789abcdef" !! fromIntegral n
+    hexNybble n
+      | d < 10 = toEnum (fromEnum '0' + fromIntegral d)
+      | otherwise = toEnum (fromEnum 'a' + fromIntegral d - 10)
+      where
+        d = n .&. 0xf
 
 -- | Disk path for one artifact key. Keys are 32 hex digits, so the
 -- name is path-safe by construction.
