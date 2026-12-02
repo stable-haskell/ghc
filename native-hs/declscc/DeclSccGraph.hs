@@ -140,10 +140,11 @@ valueGraphCut ru =
 
 -- | Deterministic SCC label: sorted occurrence names joined with
 -- @+@. Occurrence-only by construction, so file splits and declaration
--- order never leak into the label. See Note [Granular Decl-SCC Cutoff]
--- in 'DeclSccGranularCutoff'. This is the bare analysis label; the
--- lowering work key ('DeclSccToMstg.sccKeyOf') adds the @scc:@ prefix
--- carried by cached store entries.
+-- order never leak into the label.
+-- See Note [Granular Decl-SCC Cutoff] in 'DeclSccGranularCutoff'. This
+-- is the bare analysis label; the lowering work key
+-- ('DeclSccToMstg.sccKeyOf') adds the @scc:@ prefix carried by cached
+-- store entries.
 declSccLabelOf :: [QName] -> String
 declSccLabelOf scc = intercalate "+" (sort (map qnameOcc scc))
 

@@ -124,7 +124,11 @@ validateUnit unit = do
       if relKind r >= 1 && relKind r <= 6
         then Right ()
         else Left (pkgCasCorrupt "build" 0 0 "relKind: code 1..6 required")
-      if fromIntegral (relOff r) + 4 <= codeLen
+      -- Width-aware end bound: kind 6 patches eight bytes (the reader's
+      -- 'verifyRelocs' rule), every other kind patches four. A fixed +4
+      -- here would emit packs the verifier refuses.
+      let width = if relKind r == 6 then 8 else 4
+      if fromIntegral (relOff r) + width <= codeLen
         then Right ()
         else Left (pkgCasCorrupt "build" 0 0 "reloc past end of code")
       if fromIntegral (relTarget r) < nAtoms

@@ -1482,6 +1482,11 @@ resolveExport
   -> IO (Either PkgCasError (Maybe (B.ByteString, Word32, Word32)))
 resolveExport pack fromMod fromOcc fromNs = go 0 fromMod fromOcc
   where
+    -- Local-target test uses the unit's self hash: 'aiTargetHash'
+    -- carries @sha256(targetUnitId)@ (see 'PkgCasWriter.buildStrSec'),
+    -- so comparing against the raw unit-id bytes would never fire and
+    -- alias chains would return their first edge unchased.
+    selfH = sha256 (packUnitId pack)
     go depth curMod curOcc
       | depth > maxReexportDepth =
           return (Left (pkgCasCorrupt "STR.avail" 0 0 "re-export depth exceeded"))
@@ -1494,7 +1499,7 @@ resolveExport pack fromMod fromOcc fromNs = go 0 fromMod fromOcc
                ] of
             [] -> return (Right Nothing)
             [a] ->
-              if aiTargetHash a == packUnitId pack
+              if aiTargetHash a == selfH
                 then
                   case [ b
                        | b <- packAvails pack
