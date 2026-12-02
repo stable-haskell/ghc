@@ -674,7 +674,19 @@ _ORACLE_DUMP_FLAGS = ("-ddump-splices", "-ddump-deriv", "-ddump-tc")
 # hole-fit rows) and ``-w`` (a ``typecheck`` row suppressing every
 # warning). The pinned frontend implements each identically to stock
 # (``Session.hs``: ``fmax-refinement-hole-fits`` /
-# ``show-error-context`` are ordinary ``f`` flags). The
+# ``show-error-context`` are ordinary ``f`` flags). The temurin-jar
+# residual (oracle-PASS rows the adapter refused) evidenced four
+# sibling spellings the same way (``Session.hs`` ``flagSpec``
+# entries the pinned frontend validates loudly):
+# ``-fdefer-out-of-scope-variables`` (a ``rep-poly``
+# compile_fail golden), ``-fdefer-diagnostics`` (a ``driver``
+# multimod golden), the negative polarity
+# ``-fno-defer-typed-holes`` (a ``typecheck`` compile_fail golden,
+# beside the riding positive) and
+# ``-fsort-by-subsumption-hole-fits`` (a ``typecheck`` hole-fit
+# golden, beside the riding hole-fit display toggles).
+# Pure diagnostic behavior: no codegen,
+# no execution model, no package surface. The
 # execution-model toggle ``-fexternal-interpreter`` stays refused
 # (no interpreter on this lane); ``-fobject-code`` rides below as an
 # exact codegen spelling.
@@ -684,6 +696,8 @@ _DIAGNOSTIC_TOGGLES = (
     "-fno-max-refinement-hole-fits", "-fno-show-error-context",
     "-fdefer-typed-holes", "-funclutter-valid-hole-fits",
     "-w",
+    "-fdefer-out-of-scope-variables", "-fdefer-diagnostics",
+    "-fno-defer-typed-holes", "-fsort-by-subsumption-hole-fits",
 )
 
 # Type-printing toggles the cluster's ``compile`` / ``compile_fail``
@@ -694,11 +708,21 @@ _DIAGNOSTIC_TOGGLES = (
 # ``perf/compiler`` rows) and ``-fprint-typechecker-elaboration``
 # (``typecheck`` / ``roles`` rows). Pure error/dump rendering: no
 # codegen, no execution model, no package surface. The pinned frontend
-# honors each identically to stock.
+# honors each identically to stock. The temurin-jar/normal residual
+# (``runtests:temurin-jar:normal:7d09fba6d``, oracle-PASS rows the
+# adapter refused) evidenced three sibling spellings the same way
+# (``Session.hs`` ``flagSpec`` entries the pinned frontend validates
+# loudly): ``-fprint-explicit-coercions`` (two ``dependent`` /
+# ``rep-poly`` compile_fail goldens), ``-fprint-equality-relations``
+# (two ``partial-sigs`` goldens) and the negative polarity
+# ``-fno-print-explicit-kinds`` (a ``dependent`` compile_fail
+# golden).
 _PRINT_TOGGLES = (
     "-fprint-explicit-foralls", "-fprint-explicit-kinds",
     "-fprint-explicit-runtime-reps", "-fprint-expanded-synonyms",
     "-fprint-typechecker-elaboration",
+    "-fprint-explicit-coercions", "-fprint-equality-relations",
+    "-fno-print-explicit-kinds",
 )
 
 # Exact lint spellings evidenced by live upstream ``all.T`` rows:
@@ -716,10 +740,14 @@ _LINT_FLAGS = (
 # ``-fwrite-interface`` (multimod ``-fno-code -fwrite-interface``
 # lanes in the ``driver`` and ``splice-imports`` suites). The pinned
 # CLI owns per-module interface output and validates every combination
-# loudly; the adapter only forwards the token verbatim. Neighboring
-# pipeline, codegen, and interpreter spellings stay refused.
+# loudly; the adapter only forwards the token verbatim. The residual
+# replay evidenced one sibling spelling the same way (ordinary
+# ``make_ord_flag`` in ``Session.hs``): ``-no-keep-hi-files`` (a
+# ``driver`` golden). Neighboring pipeline, codegen, and
+# interpreter spellings stay refused.
 _INTERFACE_SPELLINGS = (
     "-fwrite-interface",
+    "-no-keep-hi-files",
 )
 
 # Exact codegen spellings evidenced by live upstream ``all.T`` rows:
@@ -786,14 +814,27 @@ _DUMP_CONTROL_FLAGS = (
 # ``-ddump-parsed`` (52 rows: the ``haddock`` compile family plus one
 # ``warnings`` row), ``-ddump-prep`` (3 ``core-to-stg``/``simplCore``
 # rows), ``-ddump-stg-final`` (3 ``core-to-stg``/``simplCore`` rows)
-# and ``-ddump-ds`` (3 ``deSugar``/``patsyn`` rows).
-# Still-unevidenced unbounded dumps (``-ddump-tc-trace``, ...)
+# and ``-ddump-ds`` (3 ``deSugar``/``patsyn`` rows). The residual
+# replay (oracle-PASS rows the adapter refused) evidenced five
+# further unbounded dump siblings the same way (ordinary
+# ``make_ord_flag`` / ``flagSpec`` dumps in ``Session.hs`` the pinned
+# frontend validates loudly): ``-ddump-rn`` (a ``qualifieddo``
+# golden), ``-ddump-rn-ast`` (two ``parser`` goldens),
+# ``-ddump-tc-ast`` (a ``parser`` golden), ``-ddump-rule-rewrites``
+# (a ``simplCore`` golden) and ``-ddump-cmm-from-stg`` (a
+# ``codeGen`` golden).
+# Still-unevidenced or multi-pin dumps (``-ddump-tc-trace`` -- pinned
+# closed by seven existing triad legs -- ``-ddump-json`` -- pinned
+# closed by two -- plus ``-ddump-rn-trace`` / ``-ddump-if-trace``,
+# whose only live rows stay refused on the ``--backpack`` lane)
 # stay refused.
 _UNBOUNDED_DUMP_FLAGS = (
     "-ddump-simpl",
     "-ddump-types", "-ddump-rule-firings", "-ddump-rules",
     "-ddump-parsed-ast", "-ddump-spec",
     "-ddump-parsed", "-ddump-prep", "-ddump-stg-final", "-ddump-ds",
+    "-ddump-rn", "-ddump-rn-ast", "-ddump-tc-ast",
+    "-ddump-rule-rewrites", "-ddump-cmm-from-stg",
 )
 
 # C-source lane marker: upstream ``testlib.simple_build`` appends
@@ -831,13 +872,23 @@ _RTS_LINK_FLAGS = (
 # ``-fprint-error-index-links=never`` (exact ``=never`` spellings:
 # keep ``comp.stderr`` byte-stable and link-free for golden
 # comparison, exactly like the native oracle run). Pure rendering: no
-# codegen, no execution model, no package surface. No generic
-# ``=``-payload escape: every other ``=`` spelling
-# (``-dppr-cols=200``, ``-frefinement-level-hole-fits=2``, ...) stays
-# refused.
+# codegen, no execution model, no package surface. The residual
+# replay evidenced four sibling rendering spellings the same way
+# (``Session.hs`` ``flagSpec`` / ``make_ord_flag`` entries the pinned
+# frontend validates loudly): ``-fdiagnostics-as-json`` (two
+# ``driver`` json goldens), ``-ferror-spans`` (a ``warnings``
+# caret golden) and the paired polarities
+# ``-fdiagnostics-color=always`` (``ghc-e`` / ``warnings``
+# compile_fail goldens) and ``-fprint-error-index-links=always``
+# (a ``typecheck`` compile_fail golden). No generic ``=``-payload
+# escape:
+# every other ``=`` spelling (``-dppr-cols=200``,
+# ``-frefinement-level-hole-fits=2``, ...) stays refused.
 _RENDERING_FLAGS = (
     "-fshow-warning-groups", "-fno-diagnostics-show-caret",
     "-fdiagnostics-color=never", "-fprint-error-index-links=never",
+    "-fdiagnostics-as-json", "-ferror-spans",
+    "-fdiagnostics-color=always", "-fprint-error-index-links=always",
 )
 
 # Warning-behavior spelling from the default line:
@@ -854,8 +905,48 @@ _WARNING_ERROR_FLAGS = (
 # Debug-output suppression from the default line:
 # ``-dno-debug-output``. Keeps ``comp.stderr`` free of frontend debug
 # chatter for golden comparison, exactly like the native oracle run.
+# The residual replay evidenced the paired positive polarity
+# ``-ddebug-output`` the same way (ordinary ``make_ord_flag`` in
+# ``Session.hs``; two ``simplCore`` goldens and a ``driver`` golden
+# record the debug chatter): the pinned frontend emits it
+# byte-identically to stock, so forwarding preserves exit-code and
+# golden semantics.
 _DEBUG_OUTPUT_FLAGS = (
-    "-dno-debug-output",
+    "-dno-debug-output", "-ddebug-output",
+)
+
+# Check-output spellings evidenced by live upstream ``all.T`` rows:
+# ``-drule-check`` (a ``driver`` compile_fail golden) and
+# ``-dinline-check`` (a ``driver`` golden and a ``simplCore``
+# golden). Ordinary ``make_ord_flag`` entries in ``Session.hs``:
+# the check output goes to stdout, which testlib redirects into
+# ``comp.stderr`` and compares honestly against the golden, exactly
+# like the admitted unbounded dumps. Pure rendering: no codegen, no
+# execution model, no package surface. The pinned frontend validates
+# each loudly.
+_CHECK_OUTPUT_FLAGS = (
+    "-drule-check", "-dinline-check",
+)
+
+# No-link mode evidenced by a live upstream row:
+# ``-no-link`` (a ``driver`` multimod golden). A pure pipeline mode
+# on this lane (compile without linking, like the ``-c`` shape):
+# the installed CLI owns link/no-link and validates the combination
+# loudly. Neighboring link/packaging spellings stay refused.
+_NO_LINK_FLAGS = (
+    "-no-link",
+)
+
+# Version-macro suppression evidenced by a live upstream row:
+# ``-fno-version-macros`` (a ``driver`` compile_and_run golden). An
+# ordinary ``flagSpec`` entry in ``Session.hs`` controlling CPP
+# version-macro defines; the pinned frontend implements it
+# identically to stock. Pure preprocessing content: no codegen, no
+# execution model, no package surface. The positive polarity and
+# neighboring preprocessor selectors (``-D`` / ``-U`` / ``-I``,
+# ``-pgmP``) stay refused.
+_VERSION_MACRO_FLAGS = (
+    "-fno-version-macros",
 )
 
 # A GHC ``--make`` target word: a bare identifier or dotted path.
@@ -1068,10 +1159,12 @@ def compile_arguments(argv: list[str]) -> list[str]:
     (``_PACKAGE_DB_SUPPRESSION_FLAGS``), the RTS link option
     (``_RTS_LINK_FLAGS``), diagnostic-rendering spellings
     (``_RENDERING_FLAGS``), the warning-behavior spelling
-    (``_WARNING_ERROR_FLAGS``), and debug-output suppression
-    (``_DEBUG_OUTPUT_FLAGS``) -- every one forwarded verbatim and
-    validated loudly by the pinned frontend, exactly like the native
-    oracle run. The remaining valid GHC families ride by pinned
+    (``_WARNING_ERROR_FLAGS``), debug-output suppression
+    (``_DEBUG_OUTPUT_FLAGS``), check-output spellings
+    (``_CHECK_OUTPUT_FLAGS``), the no-link mode (``_NO_LINK_FLAGS``),
+    and version-macro suppression (``_VERSION_MACRO_FLAGS``) -- every
+    one forwarded verbatim and validated loudly by the pinned
+    frontend, exactly like the native oracle run. The remaining valid GHC families ride by pinned
     grammar, never by test name: bare ``-O`` (the documented
     ``-O1`` alias, carried by driver ``compile`` rows), ``-v1``
     verbosity (driver multimod rows), ``-fwarn-`` / ``-fno-warn-``
@@ -1109,9 +1202,10 @@ def compile_arguments(argv: list[str]) -> list[str]:
     ``-Wx-...``, warning categories) and the remaining ``-W``
     ``=``-payload spellings (``-Werror=x-dangerous``,
     ``-Wwarn=...``, ``-Wno-error=...``), other ``=``-payload
-    spellings beyond the pinned ``=never`` rendering pair and the
-    evidenced ``-with-rtsopts=`` value form (``-dppr-cols=200``,
-    ``-frefinement-level-hole-fits=2``, ``-rtsopts=all``),
+    spellings beyond the pinned ``=never`` / ``=always`` rendering
+    pairs and the evidenced ``-with-rtsopts=`` value form
+    (``-dppr-cols=200``, ``-frefinement-level-hole-fits=2``,
+    ``-rtsopts=all``),
     non-``.hs`` inputs
     (``.lhs``, ``.hs-boot``, ``.cmm``: literate tests run under the
     ``literate`` way, never selected on this seam, and the JVM
@@ -1199,7 +1293,13 @@ def compile_arguments(argv: list[str]) -> list[str]:
         elif arg in _WARNING_ERROR_FLAGS:
             forwarded.append(arg)  # exact warning-behavior spelling; real GHC validates
         elif arg in _DEBUG_OUTPUT_FLAGS:
-            forwarded.append(arg)  # exact debug suppression; real GHC validates
+            forwarded.append(arg)  # exact debug-output spelling; real GHC validates
+        elif arg in _CHECK_OUTPUT_FLAGS:
+            forwarded.append(arg)  # exact check-output spelling; real GHC validates
+        elif arg in _NO_LINK_FLAGS:
+            forwarded.append(arg)  # exact no-link mode; pinned CLI owns link/no-link
+        elif arg in _VERSION_MACRO_FLAGS:
+            forwarded.append(arg)  # exact version-macro spelling; real GHC validates
         elif arg in _HADDOCK_FLAGS:
             forwarded.append(arg)  # exact doc-mode spelling; real GHC validates
         elif arg in _SOURCE_PATH_FLAGS:

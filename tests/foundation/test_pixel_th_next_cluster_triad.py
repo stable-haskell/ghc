@@ -596,7 +596,14 @@ class AdapterContractTest(unittest.TestCase):
              "-fenable-th-splice-warnings", "-fno-max-valid-hole-fits",
              "-fno-max-refinement-hole-fits", "-fno-show-error-context",
              "-fdefer-typed-holes", "-funclutter-valid-hole-fits",
-             "-w"))
+             "-w",
+             "-fdefer-out-of-scope-variables", "-fdefer-diagnostics",
+             "-fno-defer-typed-holes",
+             "-fsort-by-subsumption-hole-fits"))
+        # Contract expansion (pixel-adapter-residual lane): the four
+        # residual diagnostic siblings above rode after this triad
+        # with their own + / - / regression triad
+        # (test_pixel_adapter_residual_triad); nothing was removed.
 
     def test_positive_cluster_flag_argvs_forward(self):
         # Positive (+): the exact failing-first harness argvs -- every

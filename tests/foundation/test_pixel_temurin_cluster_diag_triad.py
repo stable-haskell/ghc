@@ -292,7 +292,13 @@ class DumpRenderingPositiveTest(unittest.TestCase):
              "-ddump-types", "-ddump-rule-firings", "-ddump-rules",
              "-ddump-parsed-ast", "-ddump-spec",
              "-ddump-parsed", "-ddump-prep", "-ddump-stg-final",
-             "-ddump-ds"))
+             "-ddump-ds",
+             "-ddump-rn", "-ddump-rn-ast", "-ddump-tc-ast",
+             "-ddump-rule-rewrites", "-ddump-cmm-from-stg"))
+        # Contract expansion (pixel-adapter-residual lane): the five
+        # residual dump siblings above rode after this triad with
+        # their own + / - / regression triad
+        # (test_pixel_adapter_residual_triad); nothing was removed.
 
     def test_jar_route_still_delegates_through_adapter(self):
         runner = _current_runner()

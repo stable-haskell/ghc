@@ -497,8 +497,11 @@ class Batch5NegativeTest(unittest.TestCase):
     def test_negative_neighbor_spellings_refuse(self):
         # No generic namespace escape around the new tables: near-miss
         # spellings, bare -i (which would clear the import path),
-        # the GHCi flag, non-=never rendering payloads and unknown
-        # flags still refuse.
+        # the GHCi flag, non-=never/=always rendering payloads and
+        # unknown flags still refuse. (The paired
+        # -fdiagnostics-color=always polarity rode after this triad
+        # in the pixel-adapter-residual lane with its own triad, so
+        # its argv left this list; nothing else was removed.)
         for argv in (["-o", "prog", "Main.hs", "-fno-dump-with-foo"],
                      ["-o", "prog", "Main.hs", "-fdump-with-ways-foo"],
                      ["-o", "prog", "Main.hs", "-fno-dump-with-ways="],
@@ -509,8 +512,6 @@ class Batch5NegativeTest(unittest.TestCase):
                      ["-o", "prog", "Main.hs", "-i"],
                      ["-o", "prog", "Main.hs", "-i-foo"],
                      ["--make", "M", "-ignore-dot-ghci"],
-                     ["-o", "prog", "Main.hs",
-                      "-fdiagnostics-color=always"],
                      ["-o", "prog", "Main.hs",
                       "-fprint-error-index-links=yes"],
                      ["-o", "prog", "Main.hs", "-Werror=x-dangerous"],
