@@ -37,9 +37,7 @@ import GHC.Prelude
 
 import GHC.Driver.DynFlags
 import {-# SOURCE #-} GHC.Driver.Hooks
-#if !defined(__MHS__)
 import GHC.IO (catchException)
-#endif
 import GHC.Utils.Exception
 import GHC.Unit.Module
 import GHC.Utils.Panic
