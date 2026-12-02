@@ -14567,6 +14567,19 @@ final class Codegen {
       m.cb.ireturn();
       return;
     }
+    // Slice I: saturated non-tail same-module call to a 1-formal forwarder
+    // chain (single-use NOINLINE-style wrappers over a known target): bypass
+    // the wrapper hop and lower the call against the ultimate function
+    // instead, so the wrapper's Fiber frame push/pop disappears from the
+    // fast path (See Note [Slice-I Forwarder-Chain Fast-Call]). Fail-closed:
+    // any resolution miss keeps the legacy path below byte-identically.
+    if (own && !(k instanceof Tail) && m.scc == null && workerBypassAllowed()) {
+      Ident ultimate = resolveForwarderTarget(f, callee, vals);
+      if (ultimate != null && !ultimate.key().equals(f.key())) {
+        app(new App(ultimate, args), k, m);
+        return;
+      }
+    }
     // W11-1 cross-module arithmetic fast path (quotInt/remInt/divInt/modInt).
     if (!own && emitBaseArithCallSite(f, top, callee, vals, k, m)) {
       return;
@@ -23860,6 +23873,180 @@ final class Codegen {
       }
     }
     return idx;
+  }
+
+  /*
+   * Note [Slice-I Forwarder-Chain Fast-Call]
+   *
+   * <p>A saturated non-tail same-module call {@code f x} where {@code f} is
+   * a 1-formal FUNCTION whose body is a saturated call of its one formal
+   * to another function {@code g} (a single-use forwarder of the shape a
+   * frontend leaves behind a {@code NOINLINE} wrapper: {@code f eta = g
+   * eta}) is lowered as the ultimate call {@code u x} instead,
+   * where {@code u} is the end of the forwarder chain (an imported FUNCTION
+   * or an admitted same-module pure leaf with a {@code $pure} worker). The
+   * wrapper hop's Fiber frame push/pop disappears; the ultimate call keeps
+   * its own exact path (inline import fast path, {@code $pure} worker,
+   * {@code $direct} link, or the generic bounce) with all of its existing
+   * gates re-checked.
+   *
+   * <p>Soundness is definitional unfolding, not analysis: {@code f x} and
+   * {@code u x} evaluate the same applications in the same order with the
+   * same sharing. Every link carries exactly one argument to a callee of
+   * arity exactly one, so saturation is preserved end to end (no PAP is
+   * created or destroyed); there are no lets, cases, or extra evaluation.
+   * Only {@code FUNCTION} links qualify: a {@code THUNK} link would change
+   * memoization, and unknown/refused callees keep the legacy path. The
+   * actual must ride the ultimate formal's lane, adjacent link formals must
+   * agree lane-for-lane, and both ends must agree on the single result lane
+   * (declined otherwise, so hand-built documents can never mix lanes through
+   * the bypass). The chain is cycle-guarded
+   * and bounded to four hops (a compile-time work cap, not a semantic
+   * bound); anything longer or cyclic declines. Ticks are transparent
+   * (they carry no semantics); profiling builds decline via {@link
+   * #workerBypassAllowed} so attribution frames are preserved; SCC
+   * interiors decline so plan routing is untouched; tail calls keep the
+   * bounce path (the dispatcher safe point).
+   *
+   * <p>INV-STACK-004 holds because no new runtime protocol is introduced:
+   * the ultimate call runs under its own existing {@code tryEnterDirect} /
+   * {@code leaveDirect} discipline (bounded {@code directDepth}, fuel, and
+   * inbox checks) with the legacy eager path as failover, so Java nesting
+   * stays bounded and every suspend still reaches a dispatcher safe point.
+   * INV-QUAL-006 holds because the gate keys only on arity-one saturated
+   * shapes, {@code FUNCTION} kind, and verdict bits: no workload, module,
+   * or symbol recognition beyond the pre-existing per-path gates the
+   * ultimate call already owns.
+   */
+
+  /**
+   * Slice I: ultimate target of a saturated 1-formal forwarder chain
+   * starting at {@code f} (See Note [Slice-I Forwarder-Chain Fast-Call]),
+   * or null when the chain does not resolve (fail-closed: the caller keeps
+   * its legacy path byte-identically). {@code vals} are this call site's
+   * evaluated actuals (void formals already excluded): the ultimate must
+   * agree with them lane-for-lane and result-for-result, so a hand-built
+   * document can never route a reference actual into a word formal (or mix
+   * result lanes) through the bypass.
+   */
+  private Ident resolveForwarderTarget(Ident f, Closure callee, List<Val> vals) {
+    if (vals.size() != 1) {
+      return null;
+    }
+    Boolean resultRef = singleResultLane(callee);
+    if (resultRef == null) {
+      return null;
+    }
+    Set<String> seen = new HashSet<>();
+    seen.add(f.key());
+    Closure cur = callee;
+    for (int hops = 0; hops < 4; hops++) {
+      if (cur.args().size() != 1 || isVoidFormal(cur.args().get(0))) {
+        return null;
+      }
+      Expr body = cur.body();
+      while (body instanceof TickE t) {
+        body = t.body();
+      }
+      if (!(body instanceof App link)) {
+        return null;
+      }
+      if (link.args().size() != 1 || !(link.args().get(0) instanceof VarArg v)
+          || v.id() == null || !v.id().key().equals(cur.args().get(0).id().key())) {
+        return null;
+      }
+      Ident g = link.fun();
+      if (g == null || g.isLocal()) {
+        return null;
+      }
+      Admission.Top gt = admission.top(g);
+      if (gt == null || gt.kind() != Admission.TopKind.FUNCTION || gt.arity() != 1) {
+        return null;
+      }
+      if (!(gt.bind().rhs() instanceof Closure gcl)) {
+        return null;
+      }
+      if (gcl.args().size() != 1 || isVoidFormal(gcl.args().get(0))) {
+        return null;
+      }
+      if (!formalsAgree(cur.args().get(0), gcl.args().get(0))) {
+        return null;
+      }
+      if (!laneAgrees(vals.get(0), gcl.args().get(0))) {
+        return null;
+      }
+      if (!resultRef.equals(singleResultLane(gcl))) {
+        return null;
+      }
+      if (!seen.add(g.key())) {
+        return null;
+      }
+      if (g.module() == null || !g.module().equals(doc.module())) {
+        return g;
+      }
+      PureWorkerLowering.Verdict gv =
+          pureVerdicts.getOrDefault(g.key(), PureWorkerLowering.Verdict.NONE);
+      if (gv.leaf() && gv.multi() == null && !gv.pureRec()) {
+        return g;
+      }
+      cur = gcl;
+    }
+    return null;
+  }
+
+  /**
+   * Slice I: word/reference lane agreement between one evaluated call
+   * actual and one callee formal (See Note [Slice-I Forwarder-Chain
+   * Fast-Call]). Admission guarantees the match on frontend documents; a
+   * mismatch on a hand-built document declines the bypass instead of
+   * miscompiling.
+   */
+  private static boolean laneAgrees(Val actual, Binder formal) {
+    if (formal.reps() == null || formal.reps().size() != 1) {
+      return false;
+    }
+    return actual.ref() == formal.reps().get(0).isRef();
+  }
+
+  /**
+   * Slice I: word/reference lane agreement between two single-rep formals
+   * (See Note [Slice-I Forwarder-Chain Fast-Call]). Every forwarder link
+   * carries its one formal straight through, so adjacent links must agree
+   * lane-for-lane; a mismatch declines the bypass instead of retargeting an
+   * ill-typed chain.
+   */
+  private static boolean formalsAgree(Binder a, Binder b) {
+    if (a.reps() == null || a.reps().size() != 1) {
+      return false;
+    }
+    if (b.reps() == null || b.reps().size() != 1) {
+      return false;
+    }
+    return a.reps().get(0).isRef() == b.reps().get(0).isRef();
+  }
+
+  /**
+   * Slice I: reference-lane bit of the single non-void result of {@code
+   * cl}, or null when there is no single non-void result (See Note
+   * [Slice-I Forwarder-Chain Fast-Call]). The caller declines the bypass
+   * unless both ends agree, so closures with zero or several results never
+   * participate.
+   */
+  private static Boolean singleResultLane(Closure cl) {
+    if (cl.typeReps() == null) {
+      return null;
+    }
+    Boolean out = null;
+    for (Rep r : cl.typeReps()) {
+      if (r.isVoid()) {
+        continue;
+      }
+      if (out != null) {
+        return null;
+      }
+      out = r.isRef();
+    }
+    return out;
   }
 
   /**
