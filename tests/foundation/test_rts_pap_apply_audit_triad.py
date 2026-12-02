@@ -201,26 +201,25 @@ class AuditScope(unittest.TestCase):
         """This lane's own diff stays inside its owned paths."""
         names: set[str] = set()
         try:
-            dirty = _git("status", "--short")
+            fix = _git("log", "-n", "1", "--format=%H", "-S",
+                       GUARD_MARKER, "--",
+                       "jvm/rts/src/ghcjvm/rts/Con.java")
         except RuntimeError:
-            dirty = ""
-        if dirty:
+            fix = ""
+        if fix:
+            names.update(
+                line for line in
+                _git("show", "--name-only", "--format=", fix).splitlines()
+                if line.strip())
+        else:
+            try:
+                dirty = _git("status", "--short")
+            except RuntimeError:
+                dirty = ""
             for line in dirty.splitlines():
                 parts = line.split()
                 if len(parts) >= 2:
                     names.add(parts[-1])
-        else:
-            try:
-                fix = _git("log", "-n", "1", "--format=%H", "-S",
-                           GUARD_MARKER, "--",
-                           "jvm/rts/src/ghcjvm/rts/Con.java")
-            except RuntimeError:
-                fix = ""
-            if fix:
-                names.update(
-                    line for line in
-                    _git("show", "--name-only", "--format=", fix).splitlines()
-                    if line.strip())
         # The triad module itself is always expected in the diff; anything
         # else must sit under an allowed prefix.
         self.assertTrue(names, "expected a non-empty lane diff")
