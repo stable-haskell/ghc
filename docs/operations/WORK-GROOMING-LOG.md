@@ -180,3 +180,22 @@ Each entry records:
 1. Verified `TODO.md` and `estimation-dashboard.json` (`352` samples) in sync with zero drift.
 2. Launched read-only `gpt-6-astra` deep RCA on all `> 5x` perf clusters (results will be presented in a dedicated artifact for prioritization).
 3. Logged Pass #7 in `docs/operations/WORK-GROOMING-LOG.md`.
+
+---
+
+## Pass #8 — 2026-12-03 00:25 JST (2026-12-02 15:25 UTC)
+
+### Findings Across Layers 1–5
+- **Layer 1 (Milestones):** `28` tracks (`19 DONE`, `6 ACTIVE`, `1 QUALIFYING`, `1 PROD CUTOVER`, `1 ISOLATED`, `39` active/pending slices). Major landings since Pass #7:
+  - **Architecture (`alpha.2`):** Established **`INV-COMP-007`**, **`Goal 0037`**, and the `alpha.2` **`unified-ghc-single-binary`** track (`79296363d`, 3 slices: fold `ghcd` into `ghc` -> in-process Haskell `GHC.Driver.Backend.JVM` -> upstream-identical `./boot && ./configure && hadrian/build`), plus `alpha2-unified-ghc-prep` Hadrian audit triad (`e3b2bec3d`).
+  - **Astra Approved `> 5x` Perf Plan Executed:** Landed single-copy GCD (`3e46df4ee`), default-off RTS phase counters (`5c600bb2e`), Tier-4 `type=compile` vs `cold-e2e` separation (`2746dc89c`/`f31ff7ee4`), cold `core-slim` AOT (`e6a6f6716`), `counted-arith-direct` typed JVM lowering (`5b5e4b1e0`), Pap-free wide-lazy catch transfer (`550449d10`), streaming `BigNat` decimal show (`cf033c83c`), STM flat-transaction direct-slot commit (`8f97a0121`), and `rts-cold-link` (`017fc0cf0`).
+  - **Perf & Stackage Refreshes:** Ingested complete **Snapshot #58** (`2026-12-02-post-527db397b-w94z`, `39` warm cells `1.581x`, Graal warm `42/42` `1.926x`, Graal cold `43/43` `13.142x`, NoFib `fast` **`114/118`** byte-identical); rebuilt L0 `stock-stable-ghc` with optimized Nix `stable-ghc` (`2.47x -> 0.18x` median wall ratio) and advanced Stackage overlay Waves 14–16 (`109 -> 122` packages).
+- **Layer 2 (Tracks, `INV-TEST-005`):** Audited all `19 DONE` / `9` active-or-isolated tracks — all percentages truthful; `3` recurring standing gates (`testsuite-pixel`, `perf-parity-100pct`, `closed-loop-remediation`) verified active.
+- **Layer 3 (Slices & `TODO.md`):** `sync_todo_tracks --check OK`; `estimation-dashboard --check OK` (`363` samples, up from `352`).
+- **Layer 4 (Lanes & Jobs):** `darwin-4` running `job-0707` (`post-gi-temurin-warm-cold` measuring all 6 patched `> 5x` clusters), `darwin-3` running `job-0718` (`ncg-ffi-foundation-verify`); `46` worktrees (`0` missing registrations to prune; active writer worktrees preserved). Caught `standing stackage-next-shard (auto)` no-op repeat loop on `darwin-5` (`job-0687..0699`) and flagged to Hydrogen (`%1`) along with `muse` refill + `25–30m` harvest timer cadence.
+- **Layer 5 (Signals):** `remediation-backlog.json` `66` items (`15 P2 / 51 P3` — P2 down `16 -> 15`, `--check OK`); `flag-sprawl-registry.json` `387` entries (`ghcjvm.rts.counters` cleanly registered in `c8ce11c79`).
+
+### Decisions & Actions Taken
+1. Verified `TODO.md`, `estimation-dashboard.json` (`363` samples), and `remediation-backlog.json` (`66` items) in sync with zero drift.
+2. Flagged the `standing stackage-next-shard (auto)` no-op loop and burn/concurrency rebalance to Hydrogen (`%1`); verified `darwin-3` immediately picked up `job-0718`.
+3. Logged Pass #8 in `docs/operations/WORK-GROOMING-LOG.md`.
