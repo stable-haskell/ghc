@@ -1,0 +1,87 @@
+From 1be2445e3b4e321d20abcd6c940f4b835312c485 Mon Sep 17 00:00:00 2001
+From: Moritz Angermann <moritz@zw3rk.com>
+Date: Wed, 2 Dec 2026 15:47:19 +0900
+Subject: [PATCH 25/26] base: keep ap and liftM on monadic binds
+
+---
+ lib/Control/Monad.hs | 36 ++++++++++++++++++++++++++++--------
+ tests/AppDoRet.hs    |  5 +++--
+ 2 files changed, 31 insertions(+), 10 deletions(-)
+
+diff --git a/lib/Control/Monad.hs b/lib/Control/Monad.hs
+index 43d2599c..686bd8f8 100644
+--- a/lib/Control/Monad.hs
++++ b/lib/Control/Monad.hs
+@@ -168,21 +168,41 @@ unless p ma = if p then pure () else ma
+ 
+ -----
+ 
++-- These functions can implement Functor and Applicative methods. Use
++-- explicit binds so ApplicativeDo cannot make those methods recursive.
+ liftM :: forall m r a1 . (Monad m) => (a1 -> r) -> m a1 -> m r
+-liftM f m1 = do { x1 <- m1; return (f x1) }
++liftM f m1 = m1 >>= \ x1 -> return (f x1)
+ liftM2 :: forall m r a1 a2 . (Monad m) => (a1 -> a2 -> r) -> m a1 -> m a2 -> m r
+-liftM2 f m1 m2 = do { x1 <- m1; x2 <- m2; return (f x1 x2) }
++liftM2 f m1 m2 =
++  m1 >>= \ x1 ->
++  m2 >>= \ x2 ->
++  return (f x1 x2)
+ liftM3 :: forall m r a1 a2 a3 . (Monad m) => (a1 -> a2 -> a3 -> r) -> m a1 -> m a2 -> m a3 -> m r
+-liftM3 f m1 m2 m3 = do { x1 <- m1; x2 <- m2; x3 <- m3; return (f x1 x2 x3) }
++liftM3 f m1 m2 m3 =
++  m1 >>= \ x1 ->
++  m2 >>= \ x2 ->
++  m3 >>= \ x3 ->
++  return (f x1 x2 x3)
+ liftM4 :: forall m r a1 a2 a3 a4 . (Monad m) => (a1 -> a2 -> a3 -> a4 -> r) -> m a1 -> m a2 -> m a3 -> m a4 -> m r
+-liftM4 f m1 m2 m3 m4 = do { x1 <- m1; x2 <- m2; x3 <- m3; x4 <- m4; return (f x1 x2 x3 x4) }
++liftM4 f m1 m2 m3 m4 =
++  m1 >>= \ x1 ->
++  m2 >>= \ x2 ->
++  m3 >>= \ x3 ->
++  m4 >>= \ x4 ->
++  return (f x1 x2 x3 x4)
+ liftM5 :: forall m r a1 a2 a3 a4 a5 . (Monad m) => (a1 -> a2 -> a3 -> a4 -> a5 -> r) -> m a1 -> m a2 -> m a3 -> m a4 -> m a5 -> m r
+-liftM5 f m1 m2 m3 m4 m5 = do { x1 <- m1; x2 <- m2; x3 <- m3; x4 <- m4; x5 <- m5; return (f x1 x2 x3 x4 x5) }
++liftM5 f m1 m2 m3 m4 m5 =
++  m1 >>= \ x1 ->
++  m2 >>= \ x2 ->
++  m3 >>= \ x3 ->
++  m4 >>= \ x4 ->
++  m5 >>= \ x5 ->
++  return (f x1 x2 x3 x4 x5)
+ 
+ ap :: forall m a b . Monad m => m (a -> b) -> m a -> m b
+-ap f a = do
+-  f' <- f
+-  a' <- a
++ap f a =
++  f >>= \ f' ->
++  a >>= \ a' ->
+   return (f' a')
+ 
+ -----
+diff --git a/tests/AppDoRet.hs b/tests/AppDoRet.hs
+index 64a1f36d..2d79470d 100644
+--- a/tests/AppDoRet.hs
++++ b/tests/AppDoRet.hs
+@@ -1,7 +1,7 @@
+ -- ApplicativeDo with `return` and a `let` mentioning a bound variable.
+ module AppDoRet(main) where
+ 
+-import Prelude (IO, Int, Maybe(..), (+), (*), print, return)
++import Prelude (IO, Int, Maybe(..), (+), (*), (<*>), (=<<), print, pure, return)
+ 
+ f :: Maybe Int -> Maybe Int
+ f m = do
+@@ -17,4 +17,5 @@ shadowed =
+     return y
+ 
+ main :: IO ()
+-main = print (f (Just 21), f Nothing, shadowed)
++-- IO implements (<*>) with ap, which must still use monadic binds.
++main = print =<< (pure (,,) <*> pure (f (Just 21)) <*> pure (f Nothing) <*> pure shadowed)
+-- 
+2.54.0
+

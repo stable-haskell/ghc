@@ -15,3 +15,14 @@
 0015-main-read-and-write-compilation-cache-under-fno-code.patch	-	Read and write compilation cache under -fno-code
 0016-applicative-do-return.patch	typecheck	Recognize return in ApplicativeDo blocks
 0017-import-hiding-scc-and-type-family-exports.patch	parser+typecheck	Preserve SCC layout, distinguish bare constructor imports, and export type families
+0016-compiler-fix-import-hiding-layout-and-stage1-type-ch.patch	simplify	compiler: fix import hiding, layout, and stage1 type
+0017-deriving-generate-linear-enum-code-and-expand-Functo.patch	simplify	deriving: generate linear enum code and expand Functor
+0018-typecheck-export-families-and-instantiate-associated.patch	simplify	typecheck: export families and instantiate associated
+0019-typecheck-generate-record-pattern-synonym-selectors.patch	simplify	typecheck: generate record pattern synonym selectors
+0020-tests-exercise-family-superclasses-and-explicit-type.patch	simplify	tests: exercise family superclasses and explicit type
+0021-typecheck-use-the-base-Maybe-API-for-associated-data.patch	simplify	typecheck: use the base Maybe API for associated data
+0022-generics-derive-balanced-Rep-types-and-metadata.patch	simplify	generics: derive balanced Rep types and metadata
+0023-deriving-expand-newtype-synonyms-before-eta-reductio.patch	simplify	deriving: expand newtype synonyms before eta reduction
+0024-typecheck-import-traversal-explicitly-for-self-hosti.patch	simplify	typecheck: import traversal explicitly for self-hosting
+0025-base-keep-ap-and-liftM-on-monadic-binds.patch	simplify	base: keep ap and liftM on monadic binds
+0026-lib-hide-GHC.Generics.prec-in-Data.Functor.Classes.patch	simplify	lib: hide GHC.Generics.prec in Data.Functor.Classes

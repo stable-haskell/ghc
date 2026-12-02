@@ -1,0 +1,785 @@
+From b4406265925a146c542fc2a839ac6e243adf779a Mon Sep 17 00:00:00 2001
+From: Moritz Angermann <moritz@zw3rk.com>
+Date: Wed, 2 Dec 2026 15:06:42 +0900
+Subject: [PATCH 22/26] generics: derive balanced Rep types and metadata
+
+---
+ lib/GHC/Generics.hs      | 245 ++++++++++++++++++++++++++++++++++-----
+ lib/Mhs/Builtin.hs       |   2 +
+ src/MicroHs/Builtin.hs   |   6 +
+ src/MicroHs/Compile.hs   |   9 +-
+ src/MicroHs/Deriving.hs  |  90 +++++++++++++-
+ src/MicroHs/Flags.hs     |  13 ++-
+ src/MicroHs/Main.hs      |   9 --
+ src/MicroHs/TCMonad.hs   |   1 +
+ src/MicroHs/TypeCheck.hs |  48 ++++++--
+ tests/GenericRep.hs      |  53 +++++++++
+ tests/GenericRep.ref     |   7 ++
+ tests/GenericRepTypes.hs |  17 +++
+ tests/all.tests          |   1 +
+ 13 files changed, 447 insertions(+), 54 deletions(-)
+ create mode 100644 tests/GenericRep.hs
+ create mode 100644 tests/GenericRep.ref
+ create mode 100644 tests/GenericRepTypes.hs
+
+diff --git a/lib/GHC/Generics.hs b/lib/GHC/Generics.hs
+index 9139d74e..1936b120 100644
+--- a/lib/GHC/Generics.hs
++++ b/lib/GHC/Generics.hs
+@@ -1,4 +1,3 @@
+--- This is a dummy module so deriving Generic can be spoofed.
+ module GHC.Generics(
+   -- * Generic representation types
+     V1, U1(..), Par1(..), Rec1(..), K1(..), M1(..)
+@@ -14,13 +13,13 @@ module GHC.Generics(
+   , D1, C1, S1, D, C, S
+ 
+   -- * Meta-information
+-  -- , Datatype(..), Constructor(..), Selector(..)
+-  -- , Fixity(..), FixityI(..), Associativity(..), prec
+-  -- , SourceUnpackedness(..), SourceStrictness(..), DecidedStrictness(..)
+-  -- , Meta(..)
++  , Datatype(..), Constructor(..), Selector(..)
++  , Fixity(..), FixityI(..), Associativity(..), prec
++  , SourceUnpackedness(..), SourceStrictness(..), DecidedStrictness(..)
++  , Meta(..)
+ 
+   -- * Generic type classes
+-  , Generic(..), Rep
++  , Generic(..)
+   , Generic1(..), Rep1
+ 
+   -- * Generic wrapper
+@@ -33,25 +32,23 @@ import Control.Monad(MonadPlus(..))
+ import Control.Monad.Fix
+ import Data.Coerce(coerce)
+ import Data.Traversable
++import Data.Proxy(Proxy(..))
++import Data.TypeLits(KnownNat(..), KnownSymbol(..), Nat, Symbol)
+ 
+ -----------------
+ -- Imports for 'deriving instance'
+ --import Data.Complex
+ import Data.Int
+ import Data.Monoid
+-import Data.Ratio
++import Data.Ratio_Type(Ratio(..))
+ import Data.Tuple
+ import Data.Word
+ -----------------
+ 
+ class Generic a where
++  type Rep a :: Type -> Type
+   from :: a -> Rep a x
+   to :: Rep a x -> a
+-  from _ = errGeneric
+-  to _ = errGeneric
+-
+-type Rep :: Type -> Type -> Type
+-data Rep a x
+ 
+ type Generic1 :: forall (k :: Kind) . (k -> Type) -> Constraint
+ class Generic1 f where
+@@ -64,7 +61,7 @@ type Rep1 :: forall (k :: Kind) . (k -> Type) -> k -> Type
+ data Rep1 f a
+ 
+ errGeneric :: a
+-errGeneric = error "MicroHs does not implement Generic yet"
++errGeneric = error "MicroHs does not implement Generic1 yet"
+ 
+ --------------------------------------------------------------------------------
+ -- 'Generic' wrapper
+@@ -366,8 +363,7 @@ deriving instance Foldable f => Foldable (M1 i c f)
+ deriving instance Traversable f => Traversable (M1 i c f)
+ 
+ -- | Meta-information (constructor names, etc.)
+-type M1 :: forall (k :: Kind) . Type -> Type -> (k -> Type) -> k -> Type
+--- XXX: c :: Meta
++type M1 :: forall (k :: Kind) . Type -> Meta -> (k -> Type) -> k -> Type
+ newtype M1 i c f p =
+     M1 { unM1 :: f p }
+   deriving ( Eq       -- ^ @since base-4.7.0.0
+@@ -513,6 +509,150 @@ type C1 = M1 C
+ -- | Type synonym for encoding meta-information for record selectors
+ type S1 = M1 S
+ 
++--------------------------------------------------------------------------------
++-- Metadata
++--------------------------------------------------------------------------------
++
++data Meta = MetaData Symbol Symbol Symbol Bool
++          | MetaCons Symbol FixityI Bool
++          | MetaSel (Maybe Symbol) SourceUnpackedness SourceStrictness DecidedStrictness
++
++data Fixity = Prefix | Infix Associativity Int
++  deriving (Eq, Ord, Read, Show)
++
++data FixityI = PrefixI | InfixI Associativity Nat
++
++data Associativity = LeftAssociative | RightAssociative | NotAssociative
++  deriving (Eq, Ord, Read, Show)
++
++data SourceUnpackedness = NoSourceUnpackedness | SourceNoUnpack | SourceUnpack
++  deriving (Eq, Ord, Read, Show)
++
++data SourceStrictness = NoSourceStrictness | SourceLazy | SourceStrict
++  deriving (Eq, Ord, Read, Show)
++
++data DecidedStrictness = DecidedLazy | DecidedStrict | DecidedUnpack
++  deriving (Eq, Ord, Read, Show)
++
++prec :: Fixity -> Int
++prec Prefix = 10
++prec (Infix _ n) = n
++
++class Datatype (d :: Meta) where
++  datatypeName :: forall (k :: Kind) (t :: Meta -> (k -> Type) -> k -> Type) f a . t d f a -> String
++  moduleName   :: forall (k :: Kind) (t :: Meta -> (k -> Type) -> k -> Type) f a . t d f a -> String
++  packageName  :: forall (k :: Kind) (t :: Meta -> (k -> Type) -> k -> Type) f a . t d f a -> String
++  isNewtype    :: forall (k :: Kind) (t :: Meta -> (k -> Type) -> k -> Type) f a . t d f a -> Bool
++  isNewtype _ = False
++
++instance (KnownSymbol name, KnownSymbol mdl, KnownSymbol pkg, KnownBool nt)
++    => Datatype ('MetaData name mdl pkg nt) where
++  datatypeName _ = symbolVal (Proxy :: Proxy name)
++  moduleName   _ = symbolVal (Proxy :: Proxy mdl)
++  packageName  _ = symbolVal (Proxy :: Proxy pkg)
++  isNewtype    _ = boolVal (Proxy :: Proxy nt)
++
++class Constructor (c :: Meta) where
++  conName     :: forall (k :: Kind) (t :: Meta -> (k -> Type) -> k -> Type) f a . t c f a -> String
++  conFixity   :: forall (k :: Kind) (t :: Meta -> (k -> Type) -> k -> Type) f a . t c f a -> Fixity
++  conIsRecord :: forall (k :: Kind) (t :: Meta -> (k -> Type) -> k -> Type) f a . t c f a -> Bool
++  conFixity _ = Prefix
++  conIsRecord _ = False
++
++instance (KnownSymbol name, KnownFixity fix, KnownBool record)
++    => Constructor ('MetaCons name fix record) where
++  conName     _ = symbolVal (Proxy :: Proxy name)
++  conFixity   _ = fixityVal (Proxy :: Proxy fix)
++  conIsRecord _ = boolVal   (Proxy :: Proxy record)
++
++class Selector (s :: Meta) where
++  selName                 :: forall (k :: Kind) (t :: Meta -> (k -> Type) -> k -> Type) f a . t s f a -> String
++  selSourceUnpackedness   :: forall (k :: Kind) (t :: Meta -> (k -> Type) -> k -> Type) f a . t s f a -> SourceUnpackedness
++  selSourceStrictness     :: forall (k :: Kind) (t :: Meta -> (k -> Type) -> k -> Type) f a . t s f a -> SourceStrictness
++  selDecidedStrictness    :: forall (k :: Kind) (t :: Meta -> (k -> Type) -> k -> Type) f a . t s f a -> DecidedStrictness
++
++instance (KnownSelectorName name, KnownUnpackedness u, KnownStrictness s, KnownDecidedStrictness d)
++    => Selector ('MetaSel name u s d) where
++  selName               _ = selectorNameVal      (Proxy :: Proxy name)
++  selSourceUnpackedness _ = unpackednessVal      (Proxy :: Proxy u)
++  selSourceStrictness   _ = strictnessVal        (Proxy :: Proxy s)
++  selDecidedStrictness  _ = decidedStrictnessVal (Proxy :: Proxy d)
++
++class KnownBool (b :: Bool) where
++  boolVal :: Proxy b -> Bool
++
++instance KnownBool 'False where
++  boolVal _ = False
++
++instance KnownBool 'True where
++  boolVal _ = True
++
++class KnownSelectorName (s :: Maybe Symbol) where
++  selectorNameVal :: Proxy s -> String
++
++instance KnownSelectorName 'Nothing where
++  selectorNameVal _ = ""
++
++instance KnownSymbol name => KnownSelectorName ('Just name) where
++  selectorNameVal _ = symbolVal (Proxy :: Proxy name)
++
++class KnownFixity (f :: FixityI) where
++  fixityVal :: Proxy f -> Fixity
++
++instance KnownFixity 'PrefixI where
++  fixityVal _ = Prefix
++
++instance (KnownAssociativity a, KnownNat n) => KnownFixity ('InfixI a n) where
++  fixityVal _ = Infix (associativityVal (Proxy :: Proxy a)) (fromInteger (natVal (Proxy :: Proxy n)))
++
++class KnownAssociativity (a :: Associativity) where
++  associativityVal :: Proxy a -> Associativity
++
++instance KnownAssociativity 'LeftAssociative where
++  associativityVal _ = LeftAssociative
++
++instance KnownAssociativity 'RightAssociative where
++  associativityVal _ = RightAssociative
++
++instance KnownAssociativity 'NotAssociative where
++  associativityVal _ = NotAssociative
++
++class KnownUnpackedness (u :: SourceUnpackedness) where
++  unpackednessVal :: Proxy u -> SourceUnpackedness
++
++instance KnownUnpackedness 'NoSourceUnpackedness where
++  unpackednessVal _ = NoSourceUnpackedness
++
++instance KnownUnpackedness 'SourceNoUnpack where
++  unpackednessVal _ = SourceNoUnpack
++
++instance KnownUnpackedness 'SourceUnpack where
++  unpackednessVal _ = SourceUnpack
++
++class KnownStrictness (s :: SourceStrictness) where
++  strictnessVal :: Proxy s -> SourceStrictness
++
++instance KnownStrictness 'NoSourceStrictness where
++  strictnessVal _ = NoSourceStrictness
++
++instance KnownStrictness 'SourceLazy where
++  strictnessVal _ = SourceLazy
++
++instance KnownStrictness 'SourceStrict where
++  strictnessVal _ = SourceStrict
++
++class KnownDecidedStrictness (s :: DecidedStrictness) where
++  decidedStrictnessVal :: Proxy s -> DecidedStrictness
++
++instance KnownDecidedStrictness 'DecidedLazy where
++  decidedStrictnessVal _ = DecidedLazy
++
++instance KnownDecidedStrictness 'DecidedStrict where
++  decidedStrictnessVal _ = DecidedStrict
++
++instance KnownDecidedStrictness 'DecidedUnpack where
++  decidedStrictnessVal _ = DecidedUnpack
++
+ --------------------------------------------------------------------------------
+ -- Derived instances
+ --------------------------------------------------------------------------------
+@@ -520,20 +660,69 @@ type S1 = M1 S
+ -- deriving Data.Complex causes a cycle.
+ -- Maybe break up this module to keep the Rep types in another module?
+ 
+-deriving instance Generic Bool
+-deriving instance Generic Char
+-deriving instance Generic Int
+-deriving instance Generic Int8
+-deriving instance Generic Int16
+-deriving instance Generic Int32
+-deriving instance Generic Int64
+-deriving instance Generic Integer
+-deriving instance Generic Word
+-deriving instance Generic Word8
+-deriving instance Generic Word16
+-deriving instance Generic Word32
+-deriving instance Generic Word64
++-- Primitive and abstract numeric types are opaque to generic consumers.
++-- Keep their existing instances and carry their values as a single leaf.
++instance Generic Char where
++  type Rep Char = Rec0 Char
++  from = K1
++  to = unK1
++
++instance Generic Int where
++  type Rep Int = Rec0 Int
++  from = K1
++  to = unK1
++
++instance Generic Int8 where
++  type Rep Int8 = Rec0 Int8
++  from = K1
++  to = unK1
++
++instance Generic Int16 where
++  type Rep Int16 = Rec0 Int16
++  from = K1
++  to = unK1
++
++instance Generic Int32 where
++  type Rep Int32 = Rec0 Int32
++  from = K1
++  to = unK1
++
++instance Generic Int64 where
++  type Rep Int64 = Rec0 Int64
++  from = K1
++  to = unK1
++
++instance Generic Integer where
++  type Rep Integer = Rec0 Integer
++  from = K1
++  to = unK1
++
++instance Generic Word where
++  type Rep Word = Rec0 Word
++  from = K1
++  to = unK1
++
++instance Generic Word8 where
++  type Rep Word8 = Rec0 Word8
++  from = K1
++  to = unK1
++
++instance Generic Word16 where
++  type Rep Word16 = Rec0 Word16
++  from = K1
++  to = unK1
++
++instance Generic Word32 where
++  type Rep Word32 = Rec0 Word32
++  from = K1
++  to = unK1
++
++instance Generic Word64 where
++  type Rep Word64 = Rec0 Word64
++  from = K1
++  to = unK1
+ 
++deriving instance Generic Bool
+ --deriving instance Generic (Complex a)
+ deriving instance Generic [a]
+ deriving instance Generic (Maybe a)
+diff --git a/lib/Mhs/Builtin.hs b/lib/Mhs/Builtin.hs
+index fbe1ee36..a7c7b707 100644
+--- a/lib/Mhs/Builtin.hs
++++ b/lib/Mhs/Builtin.hs
+@@ -19,6 +19,7 @@ module Mhs.Builtin(
+   module Data.Functor,
+   module Data.Ix,
+   (!!),
++  module Data.Maybe_Type,
+   module Data.Ord,
+   module Data.Num,
+   module Data.Records,
+@@ -61,6 +62,7 @@ import Data.Function((.), id, flip)
+ import Data.Functor(Functor(..), (<$>))
+ import Data.Ix(Ix(range, unsafeIndex, inRange, unsafeRangeSize))
+ import Data.List((!!))
++import Data.Maybe_Type(Maybe(..))
+ import Data.Ord(Ord(..), Ordering(..))
+ import Data.Num(Num((+), (-), (*), fromInteger, negate))
+ import Data.Proxy(Proxy(..))
+diff --git a/src/MicroHs/Builtin.hs b/src/MicroHs/Builtin.hs
+index 50b4c2ca..26090849 100644
+--- a/src/MicroHs/Builtin.hs
++++ b/src/MicroHs/Builtin.hs
+@@ -3,6 +3,7 @@ module MicroHs.Builtin(
+   builtinMdlQ,
+   mkBuiltin,
+   mkBuiltinQ,
++  genericsMdl, genericsAlias,
+   ) where
+ import qualified Prelude(); import MHSPrelude
+ import MicroHs.Ident
+@@ -24,3 +25,8 @@ mkBuiltin loc name = qualIdent builtinMdl (mkIdentSLoc loc name)
+ -- Identifier for a builtin that is already renamed.
+ mkBuiltinQ :: SLoc -> String -> Ident
+ mkBuiltinQ loc name = qualIdent builtinMdlQ (mkIdentSLoc loc name)
++
++-- Qualifier for the representation types and constructors used by deriving.
++genericsMdl, genericsAlias :: Ident
++genericsMdl = mkIdent "GHC.Generics"
++genericsAlias = mkIdent "G@"
+diff --git a/src/MicroHs/Compile.hs b/src/MicroHs/Compile.hs
+index 4487c3dd..f05257b2 100644
+--- a/src/MicroHs/Compile.hs
++++ b/src/MicroHs/Compile.hs
+@@ -275,9 +275,14 @@ compileModuleP flags impt mdl@(EModule _ _ defs) = do
+   (impMdls, _, tImps) <- unzip3 <$> mapM (uncurry $ compileModuleCached flags) imported
+ 
+   t3 <- liftIO getTimeMilli
+-  glob <- gets getCacheTables
++  cash <- get
+   let
+-    (tmdl, glob', syms, tcstate) = typeCheck flags glob impt (zip specs impMdls) mdl
++    -- Deriving uses the full representation interface even when Generic
++    -- is imported through a re-export or a restricted import list.
++    genericImport = ImportSpec ImpNormal True genericsMdl (Just genericsAlias) Nothing
++    generic = maybe [] (\tm -> [(genericImport, tm)]) (lookupCache genericsMdl cash)
++    (tmdl, glob', syms, tcstate) =
++      typeCheck flags (getCacheTables cash) impt (zip specs impMdls ++ generic) mdl
+   modify $ setCacheTables glob'
+   dumpIf flags Dtypecheck $
+     liftIO $ putStrLn $ "type checked:\n" ++ showTModule showEDefs tmdl ++ "-----\n"
+diff --git a/src/MicroHs/Deriving.hs b/src/MicroHs/Deriving.hs
+index 8e3ff9f3..79ae7c37 100644
+--- a/src/MicroHs/Deriving.hs
++++ b/src/MicroHs/Deriving.hs
+@@ -1006,12 +1006,92 @@ anyclassDer mctx _ lhs cls = do
+ 
+ --------------------------------------------
+ 
++-- Split at the midpoint for both the representation type and the
++-- corresponding term. This gives sums and products logarithmic depth.
++balanced :: b -> (a -> b) -> (b -> b -> b) -> [a] -> b
++balanced empty leaf branch = go
++  where
++    go [] = empty
++    go [a] = leaf a
++    go as = let (ls, rs) = splitAt (length as `div` 2) as
++            in branch (go ls) (go rs)
++
+ derGeneric :: Deriver
+-derGeneric mctx 0 lhs cs egeneric = do
+-  hdr <- mkHdr mctx lhs cs egeneric
+-  let
+-    inst = Instance hdr [] []
+-  return [inst]
++derGeneric mctx 0 lhs@(name, vars) cs egeneric = do
++  hdr <- mkHdr mctx lhs [] egeneric
++  mn <- getDefModuleName mctx
++  here <- gets moduleName
++  pkg <- gets modulePackage
++  dtable <- gets dataTable
++  fixity <- getFixLookup mctx
++  let loc = getSLoc egeneric
++      ty = last (snd (getApp (dropForallContext hdr)))
++      args = snd (getApp ty)
++      fieldSub = zip (map idKindIdent vars) args
++      qname = qualIdent mn name
++      isNewtype = case M.lookup qname dtable of
++                    Just Newtype{} -> True
++                    _              -> False
++      genericName = if here == genericsMdl then genericsMdl else genericsAlias
++      gen s = qualIdent genericName (mkIdentSLoc loc s)
++      app s = tApps (gen s)
++      atom s = app s []
++      prom s = atom ("'" ++ s)
++      lit = ELit loc . LStr
++      builtin s = mkBuiltin loc s
++      bool b = EVar $ builtin (if b then "'True" else "'False")
++      -- Standalone base instances may also be compiled from source when
++      -- no package build is active.
++      declaredPackage = if here == genericsMdl && pkg == "main" then "base" else pkg
++      datatypeMeta = app "'MetaData" [lit (unIdent name), lit (unIdent mn), lit declaredPackage, bool isNewtype]
++      constructorMeta (Constr _ _ c infx fs) =
++        app "'MetaCons" [lit (unIdent c), constructorFixity c infx, bool (isRecord fs)]
++      constructorFixity c True =
++        let (assoc, precedence) = fixity c
++            associativity = case assoc of
++                              AssocLeft  -> "LeftAssociative"
++                              AssocRight -> "RightAssociative"
++                              AssocNone  -> "NotAssociative"
++        in app "'InfixI" [prom associativity, ELit loc (LInteger (toInteger precedence))]
++      constructorFixity _ False = prom "PrefixI"
++      isRecord (Right _) = True
++      isRecord (Left _)  = False
++      fieldInfo (Left fs) = [ (EVar (builtin "'Nothing"), strict) | (strict, _) <- fs ]
++      fieldInfo (Right fs) =
++        [ (tApps (builtin "'Just") [lit (unIdent f)], strict) | (f, (strict, _)) <- fs ]
++      selector ((label, strict), fieldTy) =
++        let strictness = if strict then "SourceStrict" else "NoSourceStrictness"
++            decided = if strict then "DecidedStrict" else "DecidedLazy"
++            meta = app "'MetaSel" [label, prom "NoSourceUnpackedness", prom strictness, prom decided]
++        in app "S1" [meta, app "Rec0" [EQVar (subst fieldSub fieldTy) kType]]
++      constructor c@(Constr _ _ _ _ fs) =
++        app "C1" [constructorMeta c, balanced (atom "U1") selector (bin ":*:") (zip (fieldInfo fs) (conFieldTys c))]
++      bin s a b = app s [a, b]
++      rep = app "D1" [datatypeMeta, balanced (atom "V1") constructor (bin ":+:") cs]
++      tyInst = TypeInst [] (qualIdent genericsMdl (mkIdentSLoc loc "Rep")) [ty] rep
++
++      wrap s e = app s [e]
++      m1 = wrap "M1"
++      field = m1 . wrap "K1"
++      conTerms c =
++        let (pat, xs) = mkPat c "x$"
++        in (pat, m1 (balanced (atom "U1") field (bin ":*:") xs))
++      sumTerms = balanced [] (\c -> [conTerms c]) combine cs
++      combine ls rs = tag "L1" ls ++ tag "R1" rs
++      tag con = map (\(pat, repr) -> (pat, wrap con repr))
++      x = EVar (mkIdentSLoc loc "x$")
++      emptyCase = ECase x []
++      fromEqns = case sumTerms of
++                   [] -> [eEqn [x] (m1 emptyCase)]
++                   _  -> [eEqn [pat] (m1 repr) | (pat, repr) <- sumTerms]
++      toEqns = case sumTerms of
++                 [] -> [eEqn [m1 x] emptyCase]
++                 _  -> [eEqn [m1 repr] pat | (pat, repr) <- sumTerms]
++      methods = [Fcn (mkIdentSLoc loc "from") fromEqns, Fcn (mkIdentSLoc loc "to") toEqns]
++  unless (all vanilla cs) $ void (cannotDerive lhs egeneric)
++  return [Instance hdr (tyInst : methods) []]
++  where
++    vanilla (Constr vs ctx _ _ _) = null vs && null ctx
+ derGeneric _ _ lhs _ e = cannotDerive lhs e
+ 
+ derGeneric1 :: Deriver
+diff --git a/src/MicroHs/Flags.hs b/src/MicroHs/Flags.hs
+index 185f39aa..55636649 100644
+--- a/src/MicroHs/Flags.hs
++++ b/src/MicroHs/Flags.hs
+@@ -1,9 +1,12 @@
+ module MicroHs.Flags(
+   Flags(..), verbosityGT, defaultFlags,
+   DumpFlag(..), dumpIf, applyXFlag,
+-  wantGMP) where
++  wantGMP, splitNameVer) where
+ import qualified Prelude(); import MHSPrelude
++import Data.Char(isDigit)
+ import MicroHs.Config
++import MicroHs.Error(mhsError)
++import MicroHs.Lex(readInt)
+ 
+ data Flags = Flags {
+   verbose    :: Int,        -- verbosity level
+@@ -110,3 +113,11 @@ applyXFlag f "ImplicitPrelude"   = Just f{ noImplicitPrelude = False }
+ applyXFlag f "CPP"               = Just f{ doCPP = True }
+ applyXFlag f "NoCPP"             = Just f{ doCPP = False }
+ applyXFlag _ _                   = Nothing
++
++splitNameVer :: String -> (String, Version)
++splitNameVer s =
++  case span (\ c -> isDigit c || c == '.') (reverse s) of
++    (rver, '-':rname) | not (null is)  -> (reverse rname, makeVersion is)
++      where is = readVersion (reverse rver)
++    _ -> mhsError $ "package name not of the form name-version:" ++ show s
++  where readVersion = map readInt . words . map (\ c -> if c == '.' then ' ' else c)
+diff --git a/src/MicroHs/Main.hs b/src/MicroHs/Main.hs
+index c7714a7d..3849d5da 100644
+--- a/src/MicroHs/Main.hs
++++ b/src/MicroHs/Main.hs
+@@ -23,7 +23,6 @@ import MicroHs.FFI
+ import MicroHs.Flags
+ import MicroHs.Ident
+ import MicroHs.Interactive
+-import MicroHs.Lex(readInt)
+ import MicroHs.List
+ import MicroHs.MakeCArray
+ import MicroHs.Package
+@@ -287,14 +286,6 @@ mainNoCode flags amns = do
+   when (verbose flags > 0) $
+     putStrLn $ "Build time " ++ show (t2 - t1) ++ " ms"
+ 
+-splitNameVer :: String -> (String, Version)
+-splitNameVer s =
+-  case span (\ c -> isDigit c || c == '.') (reverse s) of
+-    (rver, '-':rname) | not (null is)  -> (reverse rname, makeVersion is)
+-      where is = readVersion (reverse rver)
+-    _ -> mhsError $ "package name not of the form name-version:" ++ show s
+-  where readVersion = map readInt . words . map (\ c -> if c == '.' then ' ' else c)
+-
+ -- Take a file name of a package, or just a package name,
+ -- return the full name of the package file.
+ -- It's an error if no unique package can be found.
+diff --git a/src/MicroHs/TCMonad.hs b/src/MicroHs/TCMonad.hs
+index 7fde8c86..c6f2b44e 100644
+--- a/src/MicroHs/TCMonad.hs
++++ b/src/MicroHs/TCMonad.hs
+@@ -216,6 +216,7 @@ data Ctx
+ 
+ data TCState = TC {
+   moduleName  :: IdentModule,           -- current module name
++  modulePackage :: String,              -- package being built, or main
+   unique      :: Int,                   -- unique number
+   fixTable    :: FixTable,              -- fixities, indexed by QIdent
+   typeTable   :: TypeTable,             -- type symbol table
+diff --git a/src/MicroHs/TypeCheck.hs b/src/MicroHs/TypeCheck.hs
+index fb779f1b..e8297833 100644
+--- a/src/MicroHs/TypeCheck.hs
++++ b/src/MicroHs/TypeCheck.hs
+@@ -230,7 +230,7 @@ typeCheck flags globs impt aimps (EModule mn exps defs) =
+     tc =
+       case defs of
+         SetTCState tcs : _ -> xTCStateToTCState tcs  -- hack to set the saved TCState
+-        _ -> mkTCState mn globs imps
++        _ -> mkTCState mn (maybe "main" (fst . splitNameVer) (buildPkg flags)) globs imps
+   in case tcRun (tcDefs flags impt defs) tc of
+        (tds, tcs) ->
+          let
+@@ -517,8 +517,8 @@ mkTModule tds tcs =
+ getAssocs :: (HasCallStack) => AssocTable -> Ident -> [ValueExport]
+ getAssocs at ai = fromMaybe [] $ M.lookup ai at
+ 
+-mkTCState :: IdentModule -> GlobTables -> [(ImportSpec, TModule a)] -> TCState
+-mkTCState mdlName globs mdls =
++mkTCState :: IdentModule -> String -> GlobTables -> [(ImportSpec, TModule a)] -> TCState
++mkTCState mdlName pkg globs mdls =
+   let
+     allValues :: ValueTable
+     allValues =
+@@ -585,6 +585,7 @@ mkTCState mdlName globs mdls =
+     quals = nub $ mdlName : [ fromMaybe mn mas | (ImportSpec _ _ _ mas _, TModule mn _ _ _ _ _) <- mdls ]
+ 
+   in TC { moduleName = mdlName,
++          modulePackage = pkg,
+           unique = 1,
+           fixTable = addPrimFixs allFixes,
+           typeTable = foldr (uncurry stInsertGlbA) allTypes (primTypes ++ primPromotedTypes),
+@@ -645,16 +646,17 @@ withTypeTable ta = do
+   otcm <- gets tcMode
+   vt <- gets valueTable
+   tt <- gets typeTable
+-  putValueTable tt            -- use type table as value table
+   let
+     tcm = succ otcm
+-    next = case tcm of { TCType -> primKindTable; TCKind -> primSortTable; _ -> undefined }
+-  putTypeTable next           -- use kind/sort table as type table
++    next = case tcm of { TCType -> primKindTable; TCKind -> vt; _ -> stEmpty }
++  putValueTable (if tcm == TCSort then primSortTable else tt)
++  -- Keep the type names in scope during sort checking for DataKinds.
++  putTypeTable next
+   putTCMode tcm
+   a <- ta
+   tt' <- gets valueTable
+   putValueTable vt
+-  putTypeTable tt'
++  putTypeTable (if tcm == TCSort then tt else tt')
+   putTCMode otcm
+   return a
+ 
+@@ -1606,8 +1608,16 @@ unifyR loc o t1@(EApp f1 a1) t2@(EApp f2 a2) = do
+     case (getAppM t1, getAppM t2) of
+       (Just (h1, as1), Just (h2, as2))
+         | h1 == h2, Just (_, fi) <- mfi1, not (famDecomposable fi) ->
+-            -- Same-headed non-injective family: never decompose (P0-2).
+-            unifyStuck loc o t1 t2
++            if length as1 > famArity fi && length as2 > famArity fi
++              then do
++                -- A reduced family may erase the extra arguments. Split
++                -- the applications only if both saturated heads stay stuck.
++                r1 <- derefUVar t1 >>= expandSynFam
++                r2 <- derefUVar t2 >>= expandSynFam
++                if eqEType r1 t1 && eqEType r2 t2
++                  then do { unifyR loc o f1 f2; unifyR loc o a1 a2 }
++                  else unifyR loc o r1 r2
++              else unifyStuck loc o t1 t2
+         | h1 == h2, length as1 == length as2 ->
+             mapM_ (\ (x, y) -> unifyR loc o x y) (zip as1 as2)
+         | h1 == h2 -> unifyStuck loc o t1 t2
+@@ -1780,6 +1790,15 @@ tLookupV i = do
+         STOne (Entry e s) -> return (sloc e, s)
+         STMany es | [Entry e s] <- nub es -> return (sloc e, s)
+         _ -> tLookup (msgTCMode tcm) i
++    STNone | tcm == TCKind && isConIdent i -> do
++      types <- gets typeTable
++      case stLookupST i types of
++        STOne (Entry e k) -> do
++          (ks, r) <- getArrows . dropForall <$> derefUVar k
++          if eqEType r kType && all (eqEType kType) ks then
++            return (sloc e, foldr (const (sArrow sKind)) sKind ks)
++          else tLookup (msgTCMode tcm) i
++        _ -> tLookup (msgTCMode tcm) i
+     _ -> tLookup (msgTCMode tcm) i       -- generate the error normally
+ 
+ tInst :: HasCallStack => Expr -> EType -> T (Expr, EType)
+@@ -2011,6 +2030,17 @@ tcAddInfix _ = return ()
+ -- Kind check type definitions
+ tcDefsType :: HasCallStack => [EDef] -> T [EDef]
+ tcDefsType ds = withTypeTable $ do
++  -- Local datatypes can occur in kind signatures before their own
++  -- declarations are checked. Give their promoted names a provisional
++  -- sort from the declaration's arity.
++  kinds <- gets typeTable
++  mn <- gets moduleName
++  let addKind (i, args) tab =
++        let qi = qualIdent mn i
++            entry = Entry (EVar qi) (foldr (const (sArrow sKind)) sKind args)
++        in stInsertGlbU i [entry] (stInsertGlbQ qi [entry] tab)
++      kindHeads = [lhs | Data lhs _ _ <- ds] ++ [lhs | Newtype lhs _ _ <- ds]
++  putTypeTable (foldr addKind kinds kindHeads)
+   kindSigs <- getKindSigns ds
+   mapM_ (addTypeKind kindSigs) ds              -- Add the kind of each type to the environment
+   mapM_ (addFamHead kindSigs) ds              -- Register family heads (flavor/arity/kinds)
+diff --git a/tests/GenericRep.hs b/tests/GenericRep.hs
+new file mode 100644
+index 00000000..295929ed
+--- /dev/null
++++ b/tests/GenericRep.hs
+@@ -0,0 +1,53 @@
++module GenericRep(main) where
++
++import GHC.Generics (Generic(..), Generically(..), V1, U1(..), K1(..), M1(..), (:+:)(..), (:*:)(..),
++                     D1, C1, S1, Meta(..), Datatype(..), Constructor(..), Selector(..))
++import GenericRepTypes
++
++class Describe (f :: Type -> Type) where
++  describe :: f p -> String
++
++instance Describe U1 where
++  describe U1 = "U1"
++
++instance Show a => Describe (K1 i a) where
++  describe (K1 a) = show a
++
++instance (Describe f, Describe g) => Describe (f :+: g) where
++  describe (L1 f) = "L" ++ describe f
++  describe (R1 g) = "R" ++ describe g
++
++instance (Describe f, Describe g) => Describe (f :*: g) where
++  describe (f :*: g) = "(" ++ describe f ++ "," ++ describe g ++ ")"
++
++instance (Datatype m, Describe f) => Describe (D1 m f) where
++  describe d@(M1 f) =
++    show (datatypeName d, moduleName d, packageName d, isNewtype d) ++ " " ++ describe f
++
++instance (Constructor m, Describe f) => Describe (C1 m f) where
++  describe c@(M1 f) =
++    show (conName c, conFixity c, conIsRecord c) ++ " " ++ describe f
++
++instance (Selector m, Describe f) => Describe (S1 m f) where
++  describe s@(M1 f) =
++    show (selName s, selSourceUnpackedness s, selSourceStrictness s, selDecidedStrictness s)
++      ++ ":" ++ describe f
++
++describeGeneric :: (Generic a, Describe (Rep a)) => a -> String
++describeGeneric x = describe (from x)
++
++roundtrip :: (Eq a, Generic a) => a -> Bool
++roundtrip x = to (from x) == x
++
++emptyRep :: D1 ('MetaData "Never" "GenericRepTypes" "main" False) V1 () -> Never
++emptyRep = to
++
++nodes :: [Node Bool]
++nodes = [Empty, Fields 2 True [False], 7 :@: False, Other, One True]
++
++main :: IO ()
++main = do
++  let Generically box = Generically (Box [7]) <> Generically (Box [8])
++  print (all roundtrip nodes, roundtrip box)
++  mapM_ (putStrLn . describeGeneric) nodes
++  putStrLn (describeGeneric box)
+diff --git a/tests/GenericRep.ref b/tests/GenericRep.ref
+new file mode 100644
+index 00000000..884353b8
+--- /dev/null
++++ b/tests/GenericRep.ref
+@@ -0,0 +1,7 @@
++(True,True)
++("Node","GenericRepTypes","main",False) LL("Empty",Prefix,False) U1
++("Node","GenericRepTypes","main",False) LR("Fields",Prefix,True) (("count",NoSourceUnpackedness,SourceStrict,DecidedStrict):2,(("value",NoSourceUnpackedness,NoSourceStrictness,DecidedLazy):True,("children",NoSourceUnpackedness,NoSourceStrictness,DecidedLazy):[False]))
++("Node","GenericRepTypes","main",False) RL(":@:",Infix RightAssociative 6,False) (("",NoSourceUnpackedness,NoSourceStrictness,DecidedLazy):7,("",NoSourceUnpackedness,NoSourceStrictness,DecidedLazy):False)
++("Node","GenericRepTypes","main",False) RRL("Other",Prefix,False) U1
++("Node","GenericRepTypes","main",False) RRR("One",Prefix,False) ("",NoSourceUnpackedness,NoSourceStrictness,DecidedLazy):True
++("Box","GenericRepTypes","main",True) ("Box",Prefix,True) ("unBox",NoSourceUnpackedness,NoSourceStrictness,DecidedLazy):[7,8]
+diff --git a/tests/GenericRepTypes.hs b/tests/GenericRepTypes.hs
+new file mode 100644
+index 00000000..020bb79e
+--- /dev/null
++++ b/tests/GenericRepTypes.hs
+@@ -0,0 +1,17 @@
++module GenericRepTypes(Node(..), Box(..), Never) where
++
++import GHC.Generics (Generic)
++
++infixr 6 :@:
++
++data Node a
++  = Empty
++  | Fields { count :: !Int, value :: a, children :: [a] }
++  | Int :@: a
++  | Other
++  | One a
++  deriving (Eq, Generic)
++
++newtype Box = Box { unBox :: [Int] } deriving (Eq, Generic)
++
++data Never deriving Generic
+diff --git a/tests/all.tests b/tests/all.tests
+index fdd818a0..b837438a 100644
+--- a/tests/all.tests
++++ b/tests/all.tests
+@@ -142,6 +142,7 @@ DataKinds
+ PolyFFI
+ TypeFam
+ FamilyExports
++GenericRep
+ 
+ # Compiler simplification regressions
+ AppDoRet
+-- 
+2.54.0
+

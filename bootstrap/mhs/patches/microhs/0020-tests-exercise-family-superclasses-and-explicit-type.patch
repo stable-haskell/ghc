@@ -1,0 +1,40 @@
+From 2fe7af5ebc5f3c269c726e940da05cf2904efee7 Mon Sep 17 00:00:00 2001
+From: Moritz Angermann <moritz@zw3rk.com>
+Date: Wed, 2 Dec 2026 15:05:21 +0900
+Subject: [PATCH 20/26] tests: exercise family superclasses and explicit type
+ hiding
+
+---
+ tests/FamilyExportsAux.hs | 2 +-
+ tests/HidePun.hs          | 2 +-
+ 2 files changed, 2 insertions(+), 2 deletions(-)
+
+diff --git a/tests/FamilyExportsAux.hs b/tests/FamilyExportsAux.hs
+index acdc210b..d18f6cf5 100644
+--- a/tests/FamilyExportsAux.hs
++++ b/tests/FamilyExportsAux.hs
+@@ -8,7 +8,7 @@ type family Open a
+ data family Box a
+ data instance Box Bool = BoolBox Bool
+ 
+-class Node a where
++class Ord (Key a) => Node a where
+   type Key a
+   type Key a = Maybe a
+   type Payload a b
+diff --git a/tests/HidePun.hs b/tests/HidePun.hs
+index 1b76d130..ada144c8 100644
+--- a/tests/HidePun.hs
++++ b/tests/HidePun.hs
+@@ -3,7 +3,7 @@ module HidePun(main) where
+ 
+ import HidePunAux hiding (Foo)
+ import qualified HidePunAux as TypeOnly hiding (Foo())
+-import Prelude (IO, print)
++import Prelude (IO, Eq, Show, print)
+ 
+ data Foo = Foo deriving (Eq, Show)
+ 
+-- 
+2.54.0
+

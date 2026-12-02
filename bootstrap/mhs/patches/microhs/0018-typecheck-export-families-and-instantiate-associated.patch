@@ -1,0 +1,816 @@
+From 0bc191e2c18fb9def73451a06ee107f9ee144932 Mon Sep 17 00:00:00 2001
+From: Moritz Angermann <moritz@zw3rk.com>
+Date: Wed, 2 Dec 2026 15:03:26 +0900
+Subject: [PATCH 18/26] typecheck: export families and instantiate associated
+ defaults
+
+---
+ src/MicroHs/TCMonad.hs     |  13 +-
+ src/MicroHs/TypeCheck.hs   | 406 ++++++++++++++++++++++++++-----------
+ tests/FamilyExports.hs     |  35 ++++
+ tests/FamilyExports.ref    |   4 +
+ tests/FamilyExportsAux.hs  |  17 ++
+ tests/FamilyExportsInst.hs |  21 ++
+ tests/all.tests            |   1 +
+ 7 files changed, 380 insertions(+), 117 deletions(-)
+ create mode 100644 tests/FamilyExports.hs
+ create mode 100644 tests/FamilyExports.ref
+ create mode 100644 tests/FamilyExportsAux.hs
+ create mode 100644 tests/FamilyExportsInst.hs
+
+diff --git a/src/MicroHs/TCMonad.hs b/src/MicroHs/TCMonad.hs
+index a2009add..7fde8c86 100644
+--- a/src/MicroHs/TCMonad.hs
++++ b/src/MicroHs/TCMonad.hs
+@@ -163,12 +163,23 @@ data FamFlavor
+   = OpenTypeFam    -- open type family; instances may be added by any module
+   | ClosedTypeFam  -- closed type family; fixed ordered equation list
+   | DataFamily     -- data family; injective in all parameters
+-  deriving (Eq, Show)
++  | AssociatedFam FamFlavor FamAssoc
++  deriving (Show)
+ 
+ instance NFData FamFlavor where
+   rnf OpenTypeFam = ()
+   rnf ClosedTypeFam = ()
+   rnf DataFamily = ()
++  rnf (AssociatedFam flavor assoc) = rnf flavor `seq` rnf assoc
++
++data FamAssoc = FamAssoc
++  { famOwner :: Ident                -- qualified class name
++  , famClassArgs :: [Maybe Int]       -- class argument for each family parameter
++  , famDefault :: Maybe FamEqn        -- template, instantiated for each class instance
++  } deriving (Show)
++
++instance NFData FamAssoc where
++  rnf (FamAssoc a b c) = rnf a `seq` rnf b `seq` rnf c
+ 
+ -- One family equation: forall famEqnVars. famEqnPats ~ famEqnRhs.
+ -- For open families each instance is one equation; for closed families
+diff --git a/src/MicroHs/TypeCheck.hs b/src/MicroHs/TypeCheck.hs
+index ddabb6a9..b82f19c2 100644
+--- a/src/MicroHs/TypeCheck.hs
++++ b/src/MicroHs/TypeCheck.hs
+@@ -93,7 +93,7 @@ mergeFamInfo f1 f2
+   | famArity f1 /= famArity f2 || not (sameKinds f1 f2) =
+       errorMessage (getSLoc dummyIdent) "conflicting family declarations"
+   | otherwise =
+-      case (famFlavor f1, famFlavor f2) of
++      case (baseFamFlavor f1, baseFamFlavor f2) of
+         (OpenTypeFam, OpenTypeFam) -> mergeEqns
+         (DataFamily, DataFamily) -> mergeEqns
+         (ClosedTypeFam, ClosedTypeFam)
+@@ -118,6 +118,18 @@ mergeFamInfo f1 f2
+     eqFamEqn (FamEqn vs1 ps1 r1 _) (FamEqn vs2 ps2 r2 _) =
+       length vs1 == length vs2 && and (zipWith eqEType ps1 ps2) && eqEType r1 r2
+ 
++baseFamFlavor :: FamInfo -> FamFlavor
++baseFamFlavor fi =
++  case famFlavor fi of
++    AssociatedFam flavor _ -> flavor
++    flavor -> flavor
++
++familyAssoc :: FamInfo -> Maybe FamAssoc
++familyAssoc fi =
++  case famFlavor fi of
++    AssociatedFam _ assoc -> Just assoc
++    _ -> Nothing
++
+ -- Pure overlap check for merging family tables across modules (no T
+ -- monad available here).  Freshens deterministically, unifies, and
+ -- compares right-hand sides under the most general unifier.  Synonym
+@@ -148,7 +160,7 @@ overlapPure e1 e2 =
+ -- type families only where annotated (and non-empty annotation required).
+ famInjArg :: FamInfo -> Int -> Bool
+ famInjArg fi j =
+-  case famFlavor fi of
++  case baseFamFlavor fi of
+     DataFamily -> True
+     _ -> j < length (famInj fi) && famInj fi !! j
+ 
+@@ -177,13 +189,15 @@ deleteModuleGlobTables mn insts g =
+     -- Drop families declared by the removed module, and drop its open
+     -- equations from families declared elsewhere (P1-13).
+     delFam (f, fi)
+-      | qualOf f == mn = Nothing
++      | isOwnFamily f = Nothing
+       | otherwise =
+-          case famFlavor fi of
+-            OpenTypeFam ->
+-              let eqs' = filter ((/= mn) . famEqnDefModule) (famEqns fi)
+-              in  Just (f, fi { famEqns = eqs' })
+-            _ -> Just (f, fi)
++          case baseFamFlavor fi of
++            ClosedTypeFam -> Just (f, fi)
++            _ -> Just (f, fi { famEqns = filter ((/= mn) . famEqnDefModule) (famEqns fi) })
++    isOwnFamily f =
++      case stripPrefix (unIdent mn ++ ".") (unIdent f) of
++        Just rest@(c:_) -> not (isUpperX c && '.' `elem` rest)
++        _ -> False
+ 
+ type Symbols = (SymTab, SymTab)
+ 
+@@ -212,7 +226,7 @@ typeCheck :: Flags -> GlobTables -> ImpType -> [(ImportSpec, TModule a)] -> EMod
+ typeCheck flags globs impt aimps (EModule mn exps defs) =
+ --  trace (unlines $ map (showTModuleExps . snd) aimps) $
+   let
+-    imps = map filterImports aimps
++    imps = map (filterImports (gFamTable globs)) aimps
+     tc =
+       case defs of
+         SetTCState tcs : _ -> xTCStateToTCState tcs  -- hack to set the saved TCState
+@@ -225,8 +239,10 @@ typeCheck flags globs impt aimps (EModule mn exps defs) =
+            allMdls = thisMdl : impMdls
+            (texps, vexps) =
+              let tys = typeTable tcs; vals = valueTable tcs; ast = assocTable tcs in
+-             unzip $ map (getTVExps impMap tys vals ast) (gatherAssoc tys vals ast exps)
+-             where impMap = M.fromListWith (++) [(i, [m]) | (i, m) <- allMdls]
++             unzip $ map (getTVExps impMap tys vals ast families) (gatherAssoc tys vals ast exps)
++             where
++               families = associatedFamilyExports (famTable tcs) (concatMap (tTypeExps . snd) allMdls)
++               impMap = M.fromListWith (++) [(i, [m]) | (i, m) <- allMdls]
+            fexps = map (tFixDefs . snd) allMdls
+            sexps = synTable tcs
+            dexps = dataTable tcs
+@@ -253,9 +269,9 @@ tModule mn fs ts vs ds bs =
+     vseq [] = ()
+     vseq (ValueExport _ e:xs) = e `seq` vseq xs
+ 
+-filterImports :: forall a . (ImportSpec, TModule a) -> (ImportSpec, TModule a)
+-filterImports it@(ImportSpec _ _ _ _ Nothing, _) = it
+-filterImports (imp@(ImportSpec _ _ _ _ (Just (hide, is))), TModule mn fx ts vs ds a) =
++filterImports :: forall a . M.Map FamInfo -> (ImportSpec, TModule a) -> (ImportSpec, TModule a)
++filterImports _ it@(ImportSpec _ _ _ _ Nothing, _) = it
++filterImports ft (imp@(ImportSpec _ _ _ _ (Just (hide, is))), TModule mn fx ts vs ds a) =
+   let
+     keep x xs = elem x xs /= hide
+     -- A bare uppercase `C` (ImpTypeAbs) names a type/class and/or a data
+@@ -275,7 +291,14 @@ filterImports (imp@(ImportSpec _ _ _ _ (Just (hide, is))), TModule mn fx ts vs d
+            if hide then []
+            else [ ve | TypeExport _ _ ves <- ts, ve@(ValueExport i _) <- ves, i `elem` ivs ]
+     aits = [ i | ImpTypeAll i <- is ]         -- all T(..) imports
+-    its  = [ i | ImpTypeSome i _ <- is ] ++ aits ++
++    familyChildren = associatedFamilyExports ft ts
++    importChildren i select =
++      [ f | TypeExport i' e _ <- ts, i == i'
++          , TypeExport f _ _ <- fromMaybe [] (M.lookup (tyQIdent e) familyChildren)
++          , select f ]
++    families = nub (concat [ importChildren i (const True) | i <- aits ] ++
++                    concat [ importChildren i (`elem` xs) | ImpTypeSome i xs <- is ])
++    its  = [ i | ImpTypeSome i _ <- is ] ++ aits ++ families ++
+            if hide then iabs else iabst
+     -- A bare `C` in a positive list acts like `C()` when `C` is a type.
+     tss  = [ (i, xs) | ImpTypeSome i xs <- is ] ++ [ (i, []) | i <- iabs ]
+@@ -294,6 +317,7 @@ filterImports (imp@(ImportSpec _ _ _ _ (Just (hide, is))), TModule mn fx ts vs d
+       else
+         let ok xs (ValueExport i _) = i `elem` ivs || i `elem` xs || isDefaultMethodId i in
+         [ TypeExport i e                 ves  | TypeExport i e ves <- ts, i `elem` aits ] ++
++        [ TypeExport i e (filter (ok []) ves) | TypeExport i e ves <- ts, i `elem` families, i `notElem` aits ] ++
+         [ TypeExport i e (filter (ok xs) ves) | TypeExport i e ves <- ts, (i', xs) <- tss, i == i' ]
+   in
+     (if hide then
+@@ -328,31 +352,43 @@ gatherAssoc tys vals ast exps =
+   in  map gather exps
+ 
+ -- Type and value exports
+-getTVExps :: forall a . M.Map [TModule a] -> TypeTable -> ValueTable -> AssocTable -> ExportItem ->
++associatedFamilyExports :: M.Map FamInfo -> [TypeExport] -> M.Map [TypeExport]
++associatedFamilyExports ft ts =
++  M.fromListWith (unionBy sameType)
++    [ (famOwner assoc, [t]) | t@(TypeExport _ e _) <- ts
++                            , Just fi <- [M.lookup (tyQIdent e) ft]
++                            , Just assoc <- [familyAssoc fi] ]
++  where sameType (TypeExport i e _) (TypeExport i' e' _) = i == i' && e == e'
++
++getTVExps :: forall a . M.Map [TModule a] -> TypeTable -> ValueTable -> AssocTable -> M.Map [TypeExport] -> ExportItem ->
+              ([TypeExport], [ValueExport])
+-getTVExps impMap _ _ _ (ExpModule m) =
++getTVExps impMap _ _ _ _ (ExpModule m) =
+   -- Export all modules with name m
+   case M.lookup m impMap of
+     Just ms ->
+       case unzip [ (te, ve) | TModule _ _ te ve _ _ <- ms ] of
+         (tes, ves) -> (concat tes, concat ves)
+     _ -> errorMessage (getSLoc m) $ "undefined module: " ++ showIdent m
+-getTVExps _ tys vals ast (ExpTypeSome ti is) =
++getTVExps _ tys vals ast families (ExpTypeSome ti is) =
+   let e = expLookup ti tys
+       assc = getAssocs ast $ tyQIdent e   -- all associated values
++      fams = fromMaybe [] (M.lookup (tyQIdent e) families)
++      familyNamed i (TypeExport f _ _) = unQualIdent i == f
++      selected = if dotDotIdent `elem` is then fams else filter (\ f -> any (`familyNamed` f) is) fams
+       ves = concatMap one is
+       one i | i == dotDotIdent = assc          -- '..' means all associated values
+             | otherwise =
+               case filter (\ (ValueExport i' _) -> i == i' || isDefaultMethodOfId i i') assc of
+                 es@(_:_) -> es                 -- Pick the assocaited value if it exists
+-                [] -> [ValueExport (unQualIdent i) $ expLookup i vals]
++                [] | any (familyNamed i) fams -> []
++                   | otherwise -> [ValueExport (unQualIdent i) $ expLookup i vals]
+                                                -- otherwise, just look up a pattern synonym.
+                                                -- This might accidentally pick up a constructor from
+                                                -- another type, but it doesn't really matter.
+-  in ([TypeExport (unQualIdent ti) e ves], [])
++  in (TypeExport (unQualIdent ti) e ves : selected, [])
+ 
+-getTVExps _ _ vals _ (ExpValue i) = ([], [ValueExport (unQualIdent i) (expLookup i vals)])
+-getTVExps _ _ _ _ (ExpDefault _) = ([], [])
++getTVExps _ _ vals _ _ (ExpValue i) = ([], [ValueExport (unQualIdent i) (expLookup i vals)])
++getTVExps _ _ _ _ _ (ExpDefault _) = ([], [])
+ 
+ expLookup :: Ident -> SymTab -> Entry
+ expLookup i m = either throw id $ stLookup "export" i m
+@@ -446,15 +482,27 @@ mkTModule tds tcs =
+ 
+     -- All top level values possible to export.
+     ves = [ ValueExport i (ventry i t') | Sign is t <- tds, let t' = expandSyn' st t, i <- is ] ++
+-          [ ValueExport i (ventry i t') | ForImp _ _ _ qi t <- tds, let t' = expandSyn' st t, let i = unQualIdent qi ]
++          [ ValueExport i (ventry i t') | ForImp _ _ _ qi t <- tds, let t' = expandSyn' st t, let i = unQualIdent qi ] ++
++          [ ve | (q, fam) <- M.toList instanceTypes, fam `notElem` localFamilies, ve <- getAssocs at q ]
+       where st = synTable tcs
+ 
+     -- All top level types possible to export.
+     tes =
+-      [ TypeExport i (tentry i) (assoc i) | Data    (i, _) _ _ <- tds ] ++
+-      [ TypeExport i (tentry i) (assoc i) | Newtype (i, _) _ _ <- tds ] ++
++      [ TypeExport i (tentry i) (assoc i) | Data    (i, _) _ _ <- tds, not (isInstanceType i) ] ++
++      [ TypeExport i (tentry i) (assoc i) | Newtype (i, _) _ _ <- tds, not (isInstanceType i) ] ++
+       [ TypeExport i (tentry i) (assoc i) | Class _ (i, _) _ _ <- tds ] ++
+-      [ TypeExport i (tentry i) []        | Type    (i, _) _   <- tds ]
++      [ TypeExport i (tentry i) []        | Type    (i, _) _   <- tds ] ++
++      [ TypeExport i (tentry i) (assoc i) | i <- families ]
++
++    families = concatMap declaredFamilies tds
++    localFamilies = map (qualIdent mn) families
++    instanceTypes = dataInstanceTypes mn (famTable tcs)
++    isInstanceType i = isJust (M.lookup (qualIdent mn i) instanceTypes)
++
++    declaredFamilies (TypeFam (i, _) _ _ _) = [i]
++    declaredFamilies (DataFam (i, _) _) = [i]
++    declaredFamilies (Class _ _ _ ms) = concatMap declaredFamilies ms
++    declaredFamilies _ = []
+ 
+     -- All fixity declaration.
+     fes = [ (qualIdent mn i, fx) | Infix fx is <- tds, i <- is ]
+@@ -1071,9 +1119,11 @@ famFuelLimit = 1000
+ -- key silently miss same-module families and treat F Int as rigid.
+ famLookup :: HasCallStack => M.Map FamInfo -> Ident -> Ident -> Maybe (Ident, FamInfo)
+ famLookup ft mn h =
+-  case [(q, fi) | q <- nub [h, qualIdent mn (unQualIdent h)], Just fi <- [M.lookup q ft]] of
+-    (q, fi) : _ -> Just (q, fi)
+-    [] -> Nothing
++  case M.lookup h ft of
++    Just fi -> Just (h, fi)
++    Nothing | qualOf h == mkIdent "" -> (,) q <$> M.lookup q ft
++            | otherwise -> Nothing
++  where q = qualIdent mn h
+ 
+ -- Non-failing family lookup in the current module's naming.
+ findFam :: HasCallStack => Ident -> T (Maybe (Ident, FamInfo))
+@@ -1354,7 +1404,7 @@ matchFamEqn fam args = do
+             Just h -> return (Just (eApps h (drop (famArity fi) args')))
+       | otherwise ->
+           let isFam h = isJust (famLookup ft mn h)
+-          in case famFlavor fi of
++          in case baseFamFlavor fi of
+             ClosedTypeFam -> matchClosed isFam args' (famEqns fi)
+             _ -> matchOpen isFam args' (famEqns fi)
+   where
+@@ -1594,7 +1644,9 @@ unifyR loc o t1           t2                         = do
+ -- injective: improvement goes through the solver (tryFamInjImprove), which
+ -- checks apartness properly.
+ famDecomposable :: FamInfo -> Bool
+-famDecomposable fi = famFlavor fi == DataFamily
++famDecomposable fi = case baseFamFlavor fi of
++  DataFamily -> True
++  _ -> False
+ 
+ -- A constraint involving a stuck family application: in TCExpr defer the
+ -- whole constraint to the solver; elsewhere reduce and decide.
+@@ -1874,6 +1926,11 @@ tcDefs flags impt ds = do
+   setDefault dste                                     -- set current defaults
+   dste' <- tcDefsValue dste                           -- type check all value definitions
+   mapM_ addAssocs dste'
++  thisModule <- gets moduleName
++  instTypes <- dataInstanceTypes thisModule <$> gets famTable
++  forM_ (M.toList instTypes) $ \ (con, fam) -> do
++    at <- gets assocTable
++    addAssocTable fam (getAssocs at fam ++ getAssocs at con)
+ 
+   case impt of
+     ImpNormal -> do
+@@ -2017,7 +2074,7 @@ tcExpandClassInst flags impt dst = do
+         mn <- gets moduleName
+         addInstTable (concatMap (bootTypeables mn) dsf)
+         return dsf
+-      ImpNormal -> concat <$> mapM doDeriving dsf       -- Add derived instances
++      ImpNormal -> concat <$> mapM deriveAndCheckFams dsf
+   dumpIf flags Dderive $
+     tcTrace' $ "derived:\n" ++ showEDefs dsd
+   res <- concat <$> mapM expandInst dsd                        -- Expand all instance definitions
+@@ -2029,6 +2086,10 @@ tcExpandClassInst flags impt dst = do
+   case impt of
+     ImpBoot -> return res
+     ImpNormal -> return res
++  where
++    -- Source instances already installed their equations during kind checking.
++    deriveAndCheckFams d@Instance{} = return [d]
++    deriveAndCheckFams d = doDeriving d >>= mapM checkGeneratedFams
+ 
+ -- Check&rename the given kinds, also insert the type variables in the symbol table.
+ withVks :: forall a . HasCallStack => [IdKind] -> ([IdKind] -> T a) -> T a
+@@ -2124,14 +2185,13 @@ tcDefType def = do
+     Data    lhs cs ds      -> withLHS lhs $ \ lhs' -> cm kType       <$> ((:[]) <$> (Data    lhs'  <$> mapM tcConstr cs <*> mapM (tcDeriving lhs') ds))
+     Newtype lhs c  ds      -> withLHS lhs $ \ lhs' -> cm kType       <$> ((:[]) <$> (Newtype lhs'  <$> tcConstr c       <*> mapM (tcDeriving lhs') ds))
+     Type    lhs t          -> withLHS lhs $ \ lhs' -> first              ((:[]) . (Type    lhs')) <$> tInferTypeT t
+-    Class   ctx lhs fds ms -> withLHS lhs $ \ lhs' -> cm kConstraint <$> ((:[]) <$> (Class         <$> tcCtx ctx <*> return lhs' <*> mapM tcFD fds <*> (tcClassFams ms >>= mapM tcMethod)))
++    Class   ctx lhs fds ms -> withLHS lhs $ \ lhs' -> cm kConstraint <$> ((:[]) <$> (Class         <$> tcCtx ctx <*> return lhs' <*> mapM tcFD fds <*> (tcClassFams lhs' ms >>= mapM tcMethod)))
+     Sign      is t         ->                                            ((:[]) . Sign      is)   <$> tCheckTypeTImpl QImpl kType t
+     ForImp cc sf ie i t    ->                                            ((:[]) . ForImp cc sf ie i) <$> tCheckTypeTImpl QImpl kType t
+     Instance ct m e        -> do
+       ct' <- tCheckTypeTImpl QExpl kConstraint ct
+-      (m', dm) <- tcInstanceFams m
+-      (e', de) <- tcInstanceFams e
+-      return (Instance ct' m' e' : dm ++ de)
++      (m', e', ds) <- tcInstanceFams ct' m e
++      return (Instance ct' m' e' : ds)
+     Default mc ts          ->                                            ((:[]) . Default (Just c)) <$> mapM (tcDefault c) ts
+                                                                            where c = fromMaybe num mc
+ -- We cant't do this now, because the classTable has not been fully populated yet.
+@@ -2144,7 +2204,7 @@ tcDefType def = do
+     DataFam (fam, vks) mk  -> withLHS (fam, vks) $ \ (_, vks') -> do
+                                        (famDef, kres) <- tcDataFam fam vks' mk
+                                        return ([famDef], kres)
+-    DataInst isNew vks i pats cs ds -> (:[]) <$> tcDataInst isNew vks i pats cs ds
++    DataInst isNew vks i pats cs ds -> (:[]) <$> tcDataInst Nothing isNew vks i pats cs ds
+     _                      -> return [def]
+  where
+    cm = flip (,)
+@@ -2163,9 +2223,6 @@ tcDefType def = do
+ -- Families live in a dedicated global table with a proper ADT (FamInfo in
+ -- MicroHs.TCMonad), never string-encoded; given family equalities live in
+ -- ctxTables (FamEqTable) so local evidence stays scoped (no impEqTable).
+--- Families are module-local in this commit (mkTModule exports only
+--- Data/Newtype/Class/Type); the global plumbing (merge/delete) is in place
+--- for future cross-module support.
+ 
+ -- Pre-pass over a module's declarations: register every family head
+ -- (flavor, arity, injectivity, parameter/result kinds, type-table kind) so
+@@ -2179,19 +2236,23 @@ addFamHead kdefs def =
+       regHead i vks mk (if isJust meqns then ClosedTypeFam else OpenTypeFam) inj
+     DataFam (i, vks) mk ->
+       regHead i vks mk DataFamily []
+-    Class _ _ _ ms ->
+-      mapM_ classFam ms
++    Class _ (cls, clvs) _ ms -> do
++      mn <- gets moduleName
++      let owner = qualIdent mn cls
++      mapM_ (classFam owner (map idKindIdent clvs)) ms
+     _ -> return ()
+   where
+-    classFam (TypeFam (i, vks) mk inj _) = regHead i vks mk OpenTypeFam inj
+-    classFam (DataFam (i, vks) mk) = regHead i vks mk DataFamily []
+-    classFam _ = return ()
++    classFam owner clvs d =
++      let associated k vks =
++            AssociatedFam k (FamAssoc owner (map ((`elemIndex` clvs) . idKindIdent) vks) Nothing)
++      in case d of
++        TypeFam (i, vks) mk inj _ -> regHead i vks mk (associated OpenTypeFam vks) inj
++        DataFam (i, vks) mk -> regHead i vks mk (associated DataFamily vks) []
++        _ -> return ()
+     regHead i vks mk flav inj = do
+       mn <- gets moduleName
+       let arity = length vks
+-          inj' = if null inj then replicate arity False
+-                 else if flav == DataFamily then replicate arity True
+-                 else inj
++          inj' = if null inj then replicate arity False else inj
+       (paramKs, resK) <- tcFamHeadKinds vks mk
+       -- A standalone kind signature determines the kind (P1-4); its
+       -- arity must match the head's.
+@@ -2233,10 +2294,17 @@ lookupFam :: Ident -> T (Ident, FamInfo)
+ lookupFam i = do
+   ft <- gets famTable
+   mn <- gets moduleName
+-  let qs = nub [i, qualIdent mn (unQualIdent i)]
+-  case [(q, fi) | q <- qs, Just fi <- [M.lookup q ft]] of
+-    (q, fi) : _ -> return (q, fi)
+-    [] -> tcError (getSLoc i) $ "unknown type family " ++ showIdent i
++  case famLookup ft mn i of
++    Just found -> return found
++    Nothing -> tcError (getSLoc i) $ "unknown type family " ++ showIdent i
++
++-- Resolve instance heads through the type table, including import aliases.
++lookupVisibleFam :: Ident -> T (Ident, FamInfo)
++lookupVisibleFam i = do
++  (t, _) <- tLookupV i
++  case t of
++    EVar q -> lookupFam q
++    _ -> tcError (getSLoc i) $ "unknown type family " ++ showIdent i
+ 
+ -- The declared family kind (standalone signature or default) must agree
+ -- with the head's parameter/result kinds (P1-4).
+@@ -2283,16 +2351,20 @@ tcClosedEqn qfam paramKs resK (TypeEqn vks pats rhs) =
+ -- kind-checked, and non-coincident overlaps rejected (P0-4).
+ tcTypeInst :: [IdKind] -> Ident -> [EType] -> EType -> T EDef
+ tcTypeInst vks i pats rhs = do
+-  (qfam, fi) <- lookupFam i
+-  case famFlavor fi of
++  (qfam, fi) <- lookupVisibleFam i
++  eqn <- tcOpenFamEqn vks qfam fi pats rhs
++  registerTypeInst qfam eqn
++  return (TypeInst vks qfam (famEqnPats eqn) (famEqnRhs eqn))
++
++tcOpenFamEqn :: [IdKind] -> Ident -> FamInfo -> [EType] -> EType -> T FamEqn
++tcOpenFamEqn vks qfam fi pats rhs = do
++  case baseFamFlavor fi of
+     OpenTypeFam -> return ()
+-    DataFamily -> tcError (getSLoc i) $
++    DataFamily -> tcError (getSLoc qfam) $
+       "type instance for data family " ++ showIdent qfam ++ "; use data instance"
+-    ClosedTypeFam -> tcError (getSLoc i) $
++    _ -> tcError (getSLoc qfam) $
+       "type instance for closed family " ++ showIdent qfam
+-  eqn <- checkFamEqn qfam (famParamKs fi) (famResK fi) vks pats rhs
+-  registerTypeInst qfam eqn
+-  return (TypeInst vks qfam (famEqnPats eqn) (famEqnRhs eqn))
++  checkFamEqn qfam (famParamKs fi) (famResK fi) vks pats rhs
+ 
+ -- Kind-check one family equation (closed equation or open instance).
+ -- Explicitly quantified variables keep their written kinds; every other
+@@ -2486,18 +2558,25 @@ tcDataFam fam vksWritten mk = do
+   let vks' = zipWith (\ (IdKind v _) k -> IdKind v k) vksWritten paramKs
+   return (DataFam (fam, vks') mk, resK)
+ 
++-- Associate data instance constructors with their source family, while
++-- keeping the generated representation type out of source-level exports.
++dataInstanceTypes :: IdentModule -> M.Map FamInfo -> M.Map Ident
++dataInstanceTypes mn ft = M.fromList
++  [ (getAppCon (famEqnRhs eqn), fam) | (fam, fi) <- M.toList ft, famDecomposable fi
++                                    , eqn <- famEqns fi, famEqnDefModule eqn == mn ]
++
+ -- Check a 'data/newtype instance': elaborate to a hidden synthetic
+ -- Data/Newtype declaration so construction, pattern matching, and deriving
+ -- reuse the entire existing pipeline. The family application itself keeps
+ -- its injectivity metadata in the family table for the solver.
+-tcDataInst :: Bool -> [IdKind] -> Ident -> [EType] -> [Constr] -> [Deriving] -> T EDef
+-tcDataInst isNew vksDecl i pats cs ds = do
+-  (qfam, fi) <- lookupFam i
+-  case famFlavor fi of
++tcDataInst :: Maybe [(Ident, [EType])] -> Bool -> [IdKind] -> Ident -> [EType] -> [Constr] -> [Deriving] -> T EDef
++tcDataInst heads isNew vksDecl i pats cs ds = do
++  (qfam, fi) <- lookupVisibleFam i
++  case baseFamFlavor fi of
+     DataFamily -> return ()
+     OpenTypeFam -> tcError (getSLoc i) $
+       "data instance for type family " ++ showIdent qfam
+-    ClosedTypeFam -> tcError (getSLoc i) $
++    _ -> tcError (getSLoc i) $
+       "data instance for closed family " ++ showIdent qfam
+   unless (length pats == famArity fi) $
+     tcError (getSLoc i) $ "family instance has " ++ show (length pats) ++
+@@ -2521,6 +2600,7 @@ tcDataInst isNew vksDecl i pats cs ds = do
+       tcError (getSLoc pats) $ "quantified variable not used in left-hand side: " ++
+         unwords (map showIdent unused)
+     return (allDecl', pats'', cs')
++  forM_ heads $ \ hs -> checkAssocInst hs qfam fi pats'
+   syn <- newIdent (getSLoc i) (unIdent (unQualIdent qfam) ++ "$DInst")
+   mn <- gets moduleName
+   -- Register the family equation D pats ~> D$DInst$N args (with overlap
+@@ -2549,51 +2629,136 @@ tcDataInst isNew vksDecl i pats cs ds = do
+           Right fs -> Right <$> mapM (\ (f, (s, t)) -> (,) f . (,) s <$> tCheckTypeT kType t) fs
+         return (Constr evks' ectx' c inf ets')
+ 
+--- Extract associated family declarations from a class body, check them as
+--- families, and drop them from the method list. Associated defaults and
+--- associated data instances need per-instance instantiation via ClassInfo
+--- defaults and are rejected with a clean error.
+-tcClassFams :: [EBind] -> T [EBind]
+-tcClassFams ms = go ms []
++-- Kind-check associated family declarations and check defaults separately:
++-- a default is a template, never an open equation by itself.
++tcClassFams :: LHS -> [EBind] -> T [EBind]
++tcClassFams (cls, clvs) ms = do
++  mn <- gets moduleName
++  let owner = qualIdent mn cls
++  ms' <- mapM checkDecl [ m | m <- ms, not (isTypeInst m) ]
++  mapM_ (checkDefault owner) [ (vks, i, pats, rhs) | TypeInst vks i pats rhs <- ms ]
++  return ms'
+   where
+-    go [] acc = return (reverse acc)
+-    go (m : ms') acc =
+-      case m of
+-        TypeFam (fam, vks) mk inj meqns -> do
+-          _ <- tcTypeFam fam vks inj mk meqns
+-          go ms' acc
+-        DataFam (fam, vks) mk -> do
+-          _ <- tcDataFam fam vks mk
+-          go ms' acc
+-        TypeInst _ i _ _ ->
+-          tcError (getSLoc i) "associated type defaults are not supported"
+-        DataInst _ _ i _ _ _ ->
+-          tcError (getSLoc i) "associated data instances are not supported"
+-        _ -> go ms' (m : acc)
+-
+--- Extract associated type/data instances from an instance body, check them
+--- as top-level instances, and drop them from the bindings. Family
+--- declarations do not belong in instance bodies.  Generated
+--- data/newtype instance declarations are returned alongside the
+--- remaining bindings so the caller can splice them into the top-level
+--- definitions (their constructors must enter scope and desugar).
+-tcInstanceFams :: [EBind] -> T ([EBind], [EDef])
+-tcInstanceFams bs = go bs [] []
++    isTypeInst TypeInst{} = True
++    isTypeInst _ = False
++
++    checkDecl (TypeFam (fam, vks) mk inj eqns) = do
++      checkParams fam vks
++      fst <$> tcTypeFam fam vks inj mk eqns
++    checkDecl (DataFam (fam, vks) mk) = do
++      checkParams fam vks
++      fst <$> tcDataFam fam vks mk
++    checkDecl (DataInst _ _ i _ _ _) =
++      tcError (getSLoc i) "associated data instances are not supported in a class"
++    checkDecl m = return m
++
++    checkParams fam vks = do
++      (_, fi) <- lookupFam fam
++      multCheck (map idKindIdent vks)
++      case familyAssoc fi of
++        Just assoc -> sequence_
++          [ unify (getSLoc fam) k ck
++          | (k, Just n) <- zip (famParamKs fi) (famClassArgs assoc)
++          , let IdKind _ ck = clvs !! n ]
++        Nothing -> impossible
++
++    checkDefault owner (vks, i, pats, rhs) = do
++      (qfam, fi) <- lookupVisibleFam i
++      case famFlavor fi of
++        AssociatedFam OpenTypeFam assoc | famOwner assoc == owner -> do
++          when (isJust (famDefault assoc)) $
++            tcError (getSLoc i) $ "duplicate associated type default for " ++ showIdent i
++          let vs = [ v | EVar v <- pats, not (isConIdent v) ]
++              named = filter (not . isDummyIdent) vs
++          unless (length vs == length pats && length named == length (nub named)) $
++            tcError (getSLoc i) "associated type default requires distinct variable parameters"
++          eqn <- tcOpenFamEqn vks qfam fi pats rhs
++          let assoc' = assoc { famDefault = Just eqn }
++          modify $ \ ts -> ts { famTable =
++            M.insert qfam (fi { famFlavor = AssociatedFam OpenTypeFam assoc' }) (famTable ts) }
++        _ -> tcError (getSLoc i) $ "not an associated type of " ++ showIdent owner
++
++-- Explicit instance equations take precedence over defaults. The defaults
++-- use the instance's class arguments in the positions shared with the
++-- family declaration, and fresh variables in the remaining positions.
++tcInstanceFams :: EConstraint -> [EBind] -> [EBind] -> T ([EBind], [EBind], [EDef])
++tcInstanceFams ct ms bs = do
++  let (vks, _, headTy) = splitContext ct
++  heads <- map getApp <$> expandTup headTy
++  (ms', mdata, mfams) <- checkBinds heads ms
++  (bs', bdata, bfams) <- checkBinds heads bs
++  instanceDefaults vks heads (mfams ++ bfams)
++  return (ms', bs', mdata ++ bdata)
+   where
+-    go [] ms ds = return (reverse ms, reverse ds)
+-    go (b : bs') ms ds =
++    checkBinds heads = foldM (one heads) ([], [], []) >=> \ (bs', ds, fs) ->
++      return (reverse bs', reverse ds, fs)
++    one heads (xs, ds, fs) b =
+       case b of
+         TypeInst vks i pats rhs -> do
+-          _ <- tcTypeInst vks i pats rhs
+-          go bs' ms ds
++          (qfam, fi) <- lookupVisibleFam i
++          eqn <- tcOpenFamEqn vks qfam fi pats rhs
++          checkAssocInst heads qfam fi (famEqnPats eqn)
++          registerTypeInst qfam eqn
++          return (xs, ds, qfam : fs)
+         DataInst isNew vks i pats cs dss -> do
+-          d <- tcDataInst isNew vks i pats cs dss
+-          go bs' ms (d : ds)
++          d <- tcDataInst (Just heads) isNew vks i pats cs dss
++          return (xs, d : ds, fs)
+         TypeFam (fam, _) _ _ _ ->
+           tcError (getSLoc fam) "family declaration in instance body"
+         DataFam (fam, _) _ ->
+           tcError (getSLoc fam) "family declaration in instance body"
+-        _ -> go bs' (b : ms) ds
++        _ -> return (b : xs, ds, fs)
++
++checkAssocInst :: [(Ident, [EType])] -> Ident -> FamInfo -> [EType] -> T ()
++checkAssocInst heads qfam fi pats =
++  case familyAssoc fi of
++    Nothing -> return ()
++    Just assoc ->
++      case lookup (famOwner assoc) heads of
++        Just args | and [ eqEType p (args !! n) | (p, Just n) <- zip pats (famClassArgs assoc) ] -> return ()
++        _ -> tcError (getSLoc qfam) $ "associated family instance does not match its class instance: " ++ showIdent qfam
++
++instanceDefaults :: [IdKind] -> [(Ident, [EType])] -> [Ident] -> T ()
++instanceDefaults vks heads already = do
++  ft <- gets famTable
++  mn <- gets moduleName
++  sequence_
++    [ do
++        let vars = [ v | EVar v <- famEqnPats template ]
++            fresh v = EVar <$> newIdent (getSLoc v) (unIdent v)
++        pats <- zipWithM (\ v arg -> maybe (fresh v) (return . (args !!)) arg) vars (famClassArgs assoc)
++        let rhs = subst (zip vars pats) (famEqnRhs template)
++            newVks = [ IdKind v k | (EVar v, Nothing, k) <- zip3 pats (famClassArgs assoc) (famParamKs fi) ]
++            fv = freeTyVars pats
++            binders = filter ((`elem` fv) . idKindIdent) (vks ++ newVks)
++        registerTypeInst qfam (FamEqn binders pats rhs mn)
++    | (qfam, fi) <- M.toList ft, Just assoc <- [familyAssoc fi]
++    , Just template <- [famDefault assoc], Just args <- [lookup (famOwner assoc) heads]
++    , qfam `notElem` already ]
++
++-- Compiler-generated instance heads and family patterns already use
++-- canonical type names and have been kind-checked. Only the RHS needs
++-- to be checked here, in the scope of the instance's type variables.
++checkGeneratedFams :: EDef -> T EDef
++checkGeneratedFams (Instance hdr ms bs) = do
++  let (vks, _, headTy) = splitContext hdr
++      (eqns, ms') = partition isTypeInst ms
++  heads <- map getApp <$> expandTup headTy
++  mn <- gets moduleName
++  withTypeTable $ do
++    forM_ eqns $ \ (TypeInst _ qfam pats rhs) -> do
++      (_, fi) <- lookupFam qfam
++      checkAssocInst heads qfam fi pats
++      let pvs = freeTyVars pats
++          iks = filter ((`elem` pvs) . idKindIdent) vks
++      rhs' <- withExtVals [ (i, k) | IdKind i k <- iks ] $ tCheckTypeT (famResK fi) rhs
++      zonkFamEqn qfam (FamEqn iks pats rhs' mn) >>= registerTypeInst qfam
++    instanceDefaults vks heads [ qfam | TypeInst _ qfam _ _ <- eqns ]
++  return (Instance hdr ms' bs)
++  where
++    isTypeInst TypeInst{} = True
++    isTypeInst _ = False
++checkGeneratedFams d = return d
+ 
+ -- Resolve the family table after kind checking: dereference unification
+ -- variables in parameter kinds, result kinds, and equations. Leftover kind
+@@ -2606,22 +2771,31 @@ zonkFamTable = do
+   putFamTable (M.fromList ft')
+   where
+     zonkFam (q, fi) = do
+-      pks <- mapM zonkKind (famParamKs fi)
+-      rk <- zonkKind (famResK fi)
+-      eqns <- mapM (zonkEqn q) (famEqns fi)
+-      return (q, fi { famParamKs = pks, famResK = rk, famEqns = eqns })
+-    zonkKind k = mapEType zonkEU <$> (derefUVar k >>= expandSyn)
+-      where
+-        zonkEU (EUVar _) = kType
+-        zonkEU t = t
+-    zonkEqn q eqn = do
+-      vs <- mapM (\ (IdKind v k) -> IdKind v <$> zonkKind k) (famEqnVars eqn)
+-      ps <- mapM (\ p -> derefUVar p >>= expandSyn) (famEqnPats eqn)
+-      r <- derefUVar (famEqnRhs eqn) >>= expandSyn
+-      let amb = concatMap euvarsOf (r : ps)
+-      unless (null amb) $
+-        tcError (getSLoc q) "ambiguous type variable in family equation"
+-      return eqn { famEqnVars = vs, famEqnPats = ps, famEqnRhs = r }
++      pks <- mapM zonkFamKind (famParamKs fi)
++      rk <- zonkFamKind (famResK fi)
++      eqns <- mapM (zonkFamEqn q) (famEqns fi)
++      flavor <- case famFlavor fi of
++        AssociatedFam k assoc -> do
++          dflt <- traverse (zonkFamEqn q) (famDefault assoc)
++          return $ AssociatedFam k (assoc { famDefault = dflt })
++        flavor -> return flavor
++      return (q, fi { famFlavor = flavor, famParamKs = pks, famResK = rk, famEqns = eqns })
++
++zonkFamKind :: EKind -> T EKind
++zonkFamKind k = mapEType zonkEU <$> (derefUVar k >>= expandSyn)
++  where
++    zonkEU (EUVar _) = kType
++    zonkEU t = t
++
++zonkFamEqn :: Ident -> FamEqn -> T FamEqn
++zonkFamEqn q eqn = do
++  vs <- mapM (\ (IdKind v k) -> IdKind v <$> zonkFamKind k) (famEqnVars eqn)
++  ps <- mapM (\ p -> derefUVar p >>= expandSyn) (famEqnPats eqn)
++  r <- derefUVar (famEqnRhs eqn) >>= expandSyn
++  let amb = concatMap euvarsOf (r : ps)
++  unless (null amb) $
++    tcError (getSLoc q) "ambiguous type variable in family equation"
++  return eqn { famEqnVars = vs, famEqnPats = ps, famEqnRhs = r }
+ 
+ -- All unification variables in a type (complete traversal, unlike uvarsOf).
+ euvarsOf :: EType -> [Int]
+diff --git a/tests/FamilyExports.hs b/tests/FamilyExports.hs
+new file mode 100644
+index 00000000..e7a66cdb
+--- /dev/null
++++ b/tests/FamilyExports.hs
+@@ -0,0 +1,35 @@
++module FamilyExports (main) where
++
++import FamilyExportsAux (Closed, Open, Box(..), Node(Key, Payload, Details, key))
++import FamilyExportsInst
++
++closed :: Closed Int
++closed = True
++
++open :: Open Bool
++open = "open"
++
++fromBoolBox :: Box Bool -> Bool
++fromBoolBox (BoolBox b) = b
++
++fromIntBox :: Box Int -> Int
++fromIntBox (IntBox n) = n
++
++defaultKey :: Key Int
++defaultKey = key (42 :: Int)
++
++overriddenKey :: Key Bool
++overriddenKey = key True
++
++payload :: Payload Int String
++payload = ("payload", 7)
++
++details :: Details Int
++details = mkDetails 5
++
++main :: IO ()
++main = do
++  print (closed, open)
++  print (fromBoolBox (BoolBox True), fromIntBox (IntBox 3))
++  print (defaultKey, overriddenKey)
++  print (payload, unDetails details)
+diff --git a/tests/FamilyExports.ref b/tests/FamilyExports.ref
+new file mode 100644
+index 00000000..58c69023
+--- /dev/null
++++ b/tests/FamilyExports.ref
+@@ -0,0 +1,4 @@
++(True,"open")
++(True,3)
++(Just 42,"True")
++(("payload",7),5)
+diff --git a/tests/FamilyExportsAux.hs b/tests/FamilyExportsAux.hs
+new file mode 100644
+index 00000000..acdc210b
+--- /dev/null
++++ b/tests/FamilyExportsAux.hs
+@@ -0,0 +1,17 @@
++module FamilyExportsAux (Closed, Open, Box(..), Node(..)) where
++
++type family Closed a where
++  Closed Int = Bool
++
++type family Open a
++
++data family Box a
++data instance Box Bool = BoolBox Bool
++
++class Node a where
++  type Key a
++  type Key a = Maybe a
++  type Payload a b
++  type Payload x y = (y, x)
++  data Details a
++  key :: a -> Key a
+diff --git a/tests/FamilyExportsInst.hs b/tests/FamilyExportsInst.hs
+new file mode 100644
+index 00000000..3fe3143f
+--- /dev/null
++++ b/tests/FamilyExportsInst.hs
+@@ -0,0 +1,21 @@
++module FamilyExportsInst (pattern IntBox, mkDetails, unDetails) where
++
++import qualified FamilyExportsAux as Family
++import FamilyExportsAux (Node(..))
++
++type instance Family.Open Bool = String
++data instance Family.Box Int = IntBox Int
++
++instance Node Int where
++  data Details Int = IntDetails Int
++  key = Just
++
++instance Node Bool where
++  type Key Bool = String
++  key = show
++
++mkDetails :: Int -> Details Int
++mkDetails = IntDetails
++
++unDetails :: Details Int -> Int
++unDetails (IntDetails i) = i
+diff --git a/tests/all.tests b/tests/all.tests
+index dcbcc7ff..9ad6f8db 100644
+--- a/tests/all.tests
++++ b/tests/all.tests
+@@ -140,6 +140,7 @@ NoImpPrelude
+ DataKinds
+ PolyFFI
+ TypeFam
++FamilyExports
+ 
+ # Compiler simplification regressions
+ AppDoRet
+-- 
+2.54.0
+
