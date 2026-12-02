@@ -64,6 +64,7 @@ ROOT = Path(__file__).resolve().parents[2]
 SCRIPTS = ROOT / "scripts"
 LIB = ROOT / "native-hs/declscc/DeclSccBootWaveBridge.hs"
 CHECK = ROOT / "native-hs/declscc/DeclSccBootWaveBridgeCheck.hs"
+HANDOFF = ROOT / "native-hs/declscc/DeclSccPkgCasHandoff.hs"
 MAKEFILE = ROOT / "Makefile"
 
 
@@ -82,8 +83,11 @@ lint = _load("lint_ghc_quality")
 # New .hs files owned by this slice: lint-clean means no NEW violation
 # classes beyond the repo's accepted declscc style (loud catch-all
 # refusals predate this slice and gate green on the untouched tree).
+# HANDOFF defines Note [PkgCas Handoff], which the bridge's handoff
+# section See-references across modules (same convention as the -jN
+# triad scoping BUNDLE/CACHE alongside its check).
 NEW_HS_FILES = [LIB, CHECK]
-EDITED_HS_FILES: list[Path] = []
+EDITED_HS_FILES: list[Path] = [HANDOFF]
 
 
 class BootWaveFiles(unittest.TestCase):
