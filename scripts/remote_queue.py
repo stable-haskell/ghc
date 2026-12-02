@@ -47,12 +47,14 @@ per finished builder job.
 from __future__ import annotations
 
 import argparse
+import contextlib
 import fcntl
 import json
 import os
 import shlex
 import subprocess
 import sys
+import tempfile
 import time
 from pathlib import Path
 
@@ -136,45 +138,132 @@ def _empty_state() -> dict:
             "jobs": []}
 
 
+class _CorruptState(ValueError):
+    """Internal: the state file holds corrupt JSON or an unknown schema.
+
+    Writers translate this into a fail-closed refusal (never a rewrite);
+    readers translate it into an empty queue view.
+    """
+
+
+def _lock_path_for(path: Path) -> Path:
+    """Sidecar lock file for *path* (the flock lives here, never raises).
+
+    The ``flock`` guards the queue on this sidecar so the data file itself
+    can be replaced atomically (temp file + ``os.replace``): truncating
+    the live file in place would leave a torn empty/partial file when the
+    writer crashes mid-rewrite.  Locking the data-file descriptor instead
+    would not exclude a writer that opens the replaced path afterwards,
+    so every locked writer and reader below goes through this sidecar.
+    """
+    return Path(str(path) + ".lock")
+
+
+def _fsync_dir(directory: str) -> None:
+    """Persist a directory entry after a rename (best effort)."""
+    try:
+        fd = os.open(directory or ".", os.O_RDONLY)
+    except OSError:
+        return
+    try:
+        os.fsync(fd)
+    except OSError:
+        pass
+    finally:
+        os.close(fd)
+
+
+def _atomic_write_json(path: Path, state: dict) -> None:
+    """Write *state* to *path* atomically (temp file + rename, both fsynced).
+
+    The live path is never truncated, so a crash at any point leaves either
+    the previous complete state or the new complete state -- never a torn
+    file.  Raises :exc:`OSError` when the temp file, rename, or sync fails.
+    """
+    directory = str(path.parent) or "."
+    os.makedirs(directory, exist_ok=True)
+    fd, tmp = tempfile.mkstemp(dir=directory, prefix=".rq-",
+                               suffix=".tmp")
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as fh:
+            fh.write(json.dumps(state, indent=2, sort_keys=True) + "\n")
+            fh.flush()
+            os.fsync(fh.fileno())
+        os.replace(tmp, path)
+        _fsync_dir(directory)
+    except Exception:
+        try:
+            os.unlink(tmp)
+        except OSError:
+            pass
+        raise
+
+
+@contextlib.contextmanager
+def _locked_state(path: Path, exclusive: bool):
+    """Hold the sidecar lock and yield a read-modify-write guard.
+
+    On entry the current state is loaded: a missing file reads as an
+    empty queue, while corrupt JSON (or an unknown schema) raises
+    :exc:`_CorruptState`.  Call ``guard.commit(state)`` to persist via an
+    atomic rename; exiting without ``commit`` leaves the file
+    byte-identical.  Raises :exc:`OSError` when the lock or directory is
+    unusable (callers fail closed).
+    """
+    path = Path(path)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    lock_path = _lock_path_for(path)
+
+    class _Guard:
+        def __init__(self) -> None:
+            self.state: dict = _empty_state()
+
+        def commit(self, state: dict) -> None:
+            state["schema_version"] = SCHEMA_VERSION
+            state["updated_at"] = time.time()
+            _atomic_write_json(path, state)
+
+    guard = _Guard()
+    with open(lock_path, "a+", encoding="utf-8") as lf:
+        fcntl.flock(lf, fcntl.LOCK_EX if exclusive else fcntl.LOCK_SH)
+        try:
+            if path.exists():
+                try:
+                    with open(path, "r", encoding="utf-8") as fh:
+                        data = json.load(fh)
+                except (OSError, ValueError) as exc:
+                    raise _CorruptState(
+                        f"state file {path} holds corrupt JSON") from exc
+                if not isinstance(data, dict) or \
+                        not isinstance(data.get("jobs"), list):
+                    raise _CorruptState(
+                        f"state file {path} has an unknown schema")
+                guard.state = data
+            yield guard
+        finally:
+            fcntl.flock(lf, fcntl.LOCK_UN)
+
+
 def _read_state_locked(path: Path) -> dict:
-    """Read state under an exclusive lock; missing/corrupt -> empty queue.
+    """Read state under a shared lock; missing/corrupt -> empty queue.
 
     Corrupt JSON fails closed to an empty queue in memory but is never
-    written back by a read-only caller (writers re-validate first).
+    written back by a read-only caller (writers re-validate first and
+    refuse to append).
     """
-    path.parent.mkdir(parents=True, exist_ok=True)
-    if not path.exists():
-        return _empty_state()
     try:
-        with open(path, "r", encoding="utf-8") as fh:
-            fcntl.flock(fh, fcntl.LOCK_SH)
-            try:
-                data = json.load(fh)
-            finally:
-                fcntl.flock(fh, fcntl.LOCK_UN)
-    except (OSError, ValueError):
+        with _locked_state(path, exclusive=False) as guard:
+            return guard.state
+    except (OSError, _CorruptState):
+        # Lock file unusable or state corrupt: fail closed to an empty
+        # queue view without touching the file.
         return _empty_state()
-    if not isinstance(data, dict) or not isinstance(data.get("jobs"), list):
-        return _empty_state()
-    return data
 
 
 def _write_state_locked(path: Path, state: dict) -> None:
     """Atomically rewrite state under an exclusive lock."""
-    path.parent.mkdir(parents=True, exist_ok=True)
-    state["schema_version"] = SCHEMA_VERSION
-    state["updated_at"] = time.time()
-    blob = json.dumps(state, indent=2, sort_keys=True) + "\n"
-    with open(path, "a+", encoding="utf-8") as fh:
-        fcntl.flock(fh, fcntl.LOCK_EX)
-        try:
-            fh.seek(0)
-            fh.truncate(0)
-            fh.write(blob)
-            fh.flush()
-            os.fsync(fh.fileno())
-        finally:
-            fcntl.flock(fh, fcntl.LOCK_UN)
+    with _locked_state(Path(path), exclusive=True) as guard:
+        guard.commit(state)
 
 
 def _fail(msg: str) -> int:
@@ -224,21 +313,9 @@ def cmd_enqueue(args: argparse.Namespace) -> int:
     if problem is not None:
         return _fail(problem)
     path = resolve_state_file(args.state_file)
-    path.parent.mkdir(parents=True, exist_ok=True)
-    with open(path, "a+", encoding="utf-8") as fh:
-        fcntl.flock(fh, fcntl.LOCK_EX)
-        try:
-            fh.seek(0)
-            raw = fh.read()
-            try:
-                state = json.loads(raw) if raw.strip() else _empty_state()
-            except ValueError:
-                return _fail(f"state file {path} holds corrupt JSON; "
-                             "refusing to append")
-            if not isinstance(state, dict) or \
-                    not isinstance(state.get("jobs"), list):
-                return _fail(f"state file {path} has an unknown schema; "
-                             "refusing to append")
+    try:
+        with _locked_state(path, exclusive=True) as guard:
+            state = guard.state
             job = {
                 "id": _next_id(state["jobs"]),
                 "label": args.label.strip(),
@@ -257,15 +334,11 @@ def cmd_enqueue(args: argparse.Namespace) -> int:
                     getattr(args, "quiet_on_success", False)),
             }
             state["jobs"].append(job)
-            state["schema_version"] = SCHEMA_VERSION
-            state["updated_at"] = time.time()
-            fh.seek(0)
-            fh.truncate(0)
-            fh.write(json.dumps(state, indent=2, sort_keys=True) + "\n")
-            fh.flush()
-            os.fsync(fh.fileno())
-        finally:
-            fcntl.flock(fh, fcntl.LOCK_UN)
+            guard.commit(state)
+    except _CorruptState as exc:
+        return _fail(f"{exc}; refusing to append")
+    except OSError as exc:
+        return _fail(f"cannot write state file {path}: {exc}")
     print(json.dumps({"id": job["id"], "status": "queued",
                       "label": job["label"],
                       "host_affinity": job["host_affinity"],
@@ -295,16 +368,9 @@ def cmd_cancel(args: argparse.Namespace) -> int:
     path = resolve_state_file(args.state_file)
     if not path.exists():
         return _fail(f"unknown job id {args.id!r} (no queue state yet)")
-    with open(path, "r+", encoding="utf-8") as fh:
-        fcntl.flock(fh, fcntl.LOCK_EX)
-        try:
-            try:
-                state = json.load(fh)
-            except ValueError:
-                return _fail(f"state file {path} holds corrupt JSON")
-            if not isinstance(state, dict) or \
-                    not isinstance(state.get("jobs"), list):
-                return _fail(f"state file {path} has an unknown schema")
+    try:
+        with _locked_state(path, exclusive=True) as guard:
+            state = guard.state
             job = _find(state, args.id)
             if job is None:
                 return _fail(f"unknown job id {args.id!r}")
@@ -314,14 +380,11 @@ def cmd_cancel(args: argparse.Namespace) -> int:
             job["status"] = "cancelled"
             job["finished_at"] = time.time()
             _prune_completed(state)
-            state["updated_at"] = time.time()
-            fh.seek(0)
-            fh.truncate(0)
-            fh.write(json.dumps(state, indent=2, sort_keys=True) + "\n")
-            fh.flush()
-            os.fsync(fh.fileno())
-        finally:
-            fcntl.flock(fh, fcntl.LOCK_UN)
+            guard.commit(state)
+    except _CorruptState as exc:
+        return _fail(f"{exc}; refusing to cancel")
+    except OSError as exc:
+        return _fail(f"cannot write state file {path}: {exc}")
     print(json.dumps({"id": args.id, "status": "cancelled"}, sort_keys=True))
     return 0
 
@@ -335,16 +398,9 @@ def cmd_complete(args: argparse.Namespace) -> int:
     path = resolve_state_file(args.state_file)
     if not path.exists():
         return _fail(f"unknown job id {args.id!r} (no queue state yet)")
-    with open(path, "r+", encoding="utf-8") as fh:
-        fcntl.flock(fh, fcntl.LOCK_EX)
-        try:
-            try:
-                state = json.load(fh)
-            except ValueError:
-                return _fail(f"state file {path} holds corrupt JSON")
-            if not isinstance(state, dict) or \
-                    not isinstance(state.get("jobs"), list):
-                return _fail(f"state file {path} has an unknown schema")
+    try:
+        with _locked_state(path, exclusive=True) as guard:
+            state = guard.state
             job = _find(state, args.id)
             if job is None:
                 return _fail(f"unknown job id {args.id!r}")
@@ -355,15 +411,12 @@ def cmd_complete(args: argparse.Namespace) -> int:
             job["rc"] = rc
             job["finished_at"] = time.time()
             _prune_completed(state)
-            state["updated_at"] = time.time()
-            fh.seek(0)
-            fh.truncate(0)
-            fh.write(json.dumps(state, indent=2, sort_keys=True) + "\n")
-            fh.flush()
-            os.fsync(fh.fileno())
+            guard.commit(state)
             status = job["status"]
-        finally:
-            fcntl.flock(fh, fcntl.LOCK_UN)
+    except _CorruptState as exc:
+        return _fail(f"{exc}; refusing to complete")
+    except OSError as exc:
+        return _fail(f"cannot write state file {path}: {exc}")
     print(json.dumps({"id": args.id, "status": status, "rc": rc},
                      sort_keys=True))
     return 0
@@ -469,14 +522,26 @@ def _load_hosts(remotes_json: str) -> list[dict] | None:
     return None
 
 
+def _enqueued_key(job: dict) -> float:
+    """Sort key for ``enqueued_at`` that never raises on corrupt entries.
+
+    A garbage timestamp sorts as epoch (oldest) instead of crashing the
+    dispatcher; the job itself stays eligible.
+    """
+    try:
+        return float(job.get("enqueued_at") or 0)
+    except (TypeError, ValueError):
+        return 0.0
+
+
 def _pick_job(queued: list[dict], host: str) -> dict | None:
     """Highest-priority (P0 < P1 < P2, FIFO tie-break) queued job for host."""
     cands = [j for j in queued
-             if j.get("host_affinity") in ("any", host)]
+             if isinstance(j, dict) and j.get("host_affinity") in ("any", host)]
     if not cands:
         return None
     cands.sort(key=lambda j: (PRIORITY_RANK.get(j.get("priority"), 99),
-                              float(j.get("enqueued_at") or 0),
+                              _enqueued_key(j),
                               str(j.get("id"))))
     return cands[0]
 
@@ -630,21 +695,9 @@ def dispatch_once(hosts: list[dict] | None = None,
         return []
     launch = launcher or (lambda sf, job, host: _launch(sf, job, host))
     assignments: list[dict] = []
-    with open(path, "a+", encoding="utf-8") as fh:
-        try:
-            fcntl.flock(fh, fcntl.LOCK_EX)
-        except OSError:
-            return []
-        try:
-            fh.seek(0)
-            raw = fh.read()
-            try:
-                state = json.loads(raw) if raw.strip() else _empty_state()
-            except ValueError:
-                return []
-            if not isinstance(state, dict) or \
-                    not isinstance(state.get("jobs"), list):
-                return []
+    try:
+        with _locked_state(path, exclusive=True) as guard:
+            state = guard.state
             busy = {str(j.get("assigned_host")) for j in state["jobs"]
                     if isinstance(j, dict) and j.get("status") == "running"
                     and j.get("assigned_host")}
@@ -674,20 +727,11 @@ def dispatch_once(hosts: list[dict] | None = None,
                                     "dry_run": False})
                 busy.add(host)
             if not dry_run and to_launch:
-                state["updated_at"] = time.time()
-                fh.seek(0)
-                fh.truncate(0)
-                fh.write(json.dumps(state, indent=2, sort_keys=True) + "\n")
-                fh.flush()
-                try:
-                    os.fsync(fh.fileno())
-                except OSError:
-                    pass
-        finally:
-            try:
-                fcntl.flock(fh, fcntl.LOCK_UN)
-            except OSError:
-                pass
+                guard.commit(state)
+    except (OSError, _CorruptState):
+        # Unusable lock dir or corrupt state: fail closed with no
+        # assignments and no state change (never raises).
+        return []
     if not dry_run:
         for job, host in to_launch:
             try:
@@ -697,24 +741,16 @@ def dispatch_once(hosts: list[dict] | None = None,
             if not ok:
                 # Launch failed: revert to queued so the job is not stuck.
                 try:
-                    with open(path, "r+", encoding="utf-8") as fh2:
-                        fcntl.flock(fh2, fcntl.LOCK_EX)
-                        try:
-                            st = json.load(fh2)
-                            hit = _find(st, str(job.get("id")))
-                            if hit is not None and \
-                                    hit.get("status") == "running":
-                                hit["status"] = "queued"
-                                hit["assigned_host"] = None
-                                hit["started_at"] = None
-                            st["updated_at"] = time.time()
-                            fh2.seek(0)
-                            fh2.truncate(0)
-                            fh2.write(json.dumps(st, indent=2,
-                                                 sort_keys=True) + "\n")
-                        finally:
-                            fcntl.flock(fh2, fcntl.LOCK_UN)
-                except (OSError, ValueError):
+                    with _locked_state(path, exclusive=True) as guard:
+                        st = guard.state
+                        hit = _find(st, str(job.get("id")))
+                        if hit is not None and \
+                                hit.get("status") == "running":
+                            hit["status"] = "queued"
+                            hit["assigned_host"] = None
+                            hit["started_at"] = None
+                        guard.commit(st)
+                except (OSError, _CorruptState):
                     pass
                 assignments = [a for a in assignments
                                if a.get("id") != job.get("id")]

@@ -56,6 +56,7 @@ import os
 import re
 import subprocess
 import sys
+import tempfile
 from pathlib import Path
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
@@ -998,6 +999,69 @@ def load_baseline(path):
     return []
 
 
+class BaselineError(ValueError):
+    """Raised when an explicit ``--baseline`` file cannot be loaded."""
+
+
+def load_baseline_strict(path):
+    """Load baseline suppressions, failing closed on unreadable input.
+
+    Returns the suppression list.  Raises :exc:`BaselineError` when the
+    file is missing, undecodable, or not valid JSON: silently ignoring a
+    corrupt baseline would either hide legacy violations or surprise the
+    caller with unsuppressed findings, so the CLI refuses to run instead.
+    """
+    try:
+        with open(path, encoding="utf-8") as handle:
+            data = json.load(handle)
+    except (OSError, ValueError) as exc:
+        raise BaselineError(
+            "cannot load baseline %r: %s" % (str(path), exc)) from exc
+    if isinstance(data, dict):
+        entries = data.get("suppress", [])
+    else:
+        entries = []
+    if not isinstance(entries, list):
+        raise BaselineError(
+            "cannot load baseline %r: 'suppress' is not a list" % str(path))
+    return entries
+
+
+def _atomic_write_text(path: Path, text: str) -> None:
+    """Write *text* to *path* atomically (temp file + rename, both fsynced).
+
+    The destination is never truncated in place, so a crash mid-write
+    leaves the previous artifact (or nothing) rather than a torn file.
+    """
+    out = Path(path)
+    out.parent.mkdir(parents=True, exist_ok=True)
+    directory = str(out.parent) or "."
+    fd, tmp = tempfile.mkstemp(dir=directory, prefix=".lint-",
+                               suffix=".tmp")
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as handle:
+            handle.write(text)
+            handle.flush()
+            os.fsync(handle.fileno())
+        os.replace(tmp, out)
+        try:
+            dir_fd = os.open(directory, os.O_RDONLY)
+        except OSError:
+            return
+        try:
+            os.fsync(dir_fd)
+        except OSError:
+            pass
+        finally:
+            os.close(dir_fd)
+    except Exception:
+        try:
+            os.unlink(tmp)
+        except OSError:
+            pass
+        raise
+
+
 def baseline_covers(entry, finding):
     """True when a baseline entry suppresses ``finding``."""
     want_path = entry.get("path", "")
@@ -1342,26 +1406,33 @@ def main(argv=None):
         print(render_triad_text(results))
         if args.json:
             out = Path(args.json)
-            out.parent.mkdir(parents=True, exist_ok=True)
-            with open(out, "w", encoding="utf-8") as handle:
-                json.dump(
+            _atomic_write_text(
+                out,
+                json.dumps(
                     triad_payload(
                         results,
                         rev=rev,
                         staged=args.staged,
                         require_triad=args.require_triad,
                     ),
-                    handle,
                     indent=2,
                     sort_keys=True,
                 )
-                handle.write("\n")
+                + "\n",
+            )
         failed = any(
             item["required"] and not item["passed"] for item in results
         )
         return 1 if failed else 0
 
-    baseline = load_baseline(args.baseline) if args.baseline else []
+    if args.baseline:
+        try:
+            baseline = load_baseline_strict(args.baseline)
+        except BaselineError as exc:
+            print("ghc-quality: error: %s" % exc, file=sys.stderr)
+            return 2
+    else:
+        baseline = []
     roots = [Path(p) for p in args.paths]
     only = None
     if args.since:
@@ -1382,25 +1453,22 @@ def main(argv=None):
 
     if args.json:
         out = Path(args.json)
-        out.parent.mkdir(parents=True, exist_ok=True)
         payload = {
             "findings": findings,
             "summary": summarize(findings),
             "notes": note_stats,
         }
-        with open(out, "w", encoding="utf-8") as handle:
-            json.dump(payload, handle, indent=2, sort_keys=True)
-            handle.write("\n")
+        _atomic_write_text(
+            out, json.dumps(payload, indent=2, sort_keys=True) + "\n")
     if args.report:
         out = Path(args.report)
-        out.parent.mkdir(parents=True, exist_ok=True)
         scope_label = ", ".join(
             os.path.relpath(p, os.getcwd()) for p in args.paths
         )
         if args.since:
             scope_label += " (since %s)" % args.since
-        with open(out, "w", encoding="utf-8") as handle:
-            handle.write(render_report(findings, note_stats, scope_label))
+        _atomic_write_text(out, render_report(findings, note_stats,
+                                             scope_label))
 
     summary = summarize(findings)
     print(

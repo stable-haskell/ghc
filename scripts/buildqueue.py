@@ -171,9 +171,18 @@ def _parse_checkbox(line: str, lineno: int) -> dict | None:
 
 
 def parse_queue_file(path: str = DEFAULT_QUEUE) -> dict:
-    """Parse the queue file. Returns sections, jobs, rules, and raw lines."""
-    with open(path, "r", encoding="utf-8") as fh:
-        lines = fh.readlines()
+    """Parse the queue file. Returns sections, jobs, rules, and raw lines.
+
+    Raises :exc:`QueueError` (fail closed, queue left unmodified) when the
+    file is missing-as-a-directory, undecodable, or otherwise unreadable.
+    """
+    try:
+        with open(path, "r", encoding="utf-8") as fh:
+            lines = fh.readlines()
+    except FileNotFoundError:
+        raise
+    except (OSError, ValueError) as exc:
+        raise QueueError(f"cannot read queue file {path}: {exc}") from exc
     queued: list[dict] = []
     completed: list[dict] = []
     rules: list[dict] = []
@@ -275,6 +284,8 @@ def validate_queue(path: str = DEFAULT_QUEUE) -> list[str]:
         parsed = parse_queue_file(path)
     except FileNotFoundError:
         return [f"queue file not found: {path}"]
+    except QueueError as exc:
+        return [str(exc)]
     except OSError as exc:
         return [f"cannot read queue file {path}: {exc}"]
     errors: list[str] = []
@@ -336,6 +347,7 @@ def _atomic_replace_locked(fd: int, path: str, lines: list[str]) -> None:
             fh.flush()
             os.fsync(fh.fileno())
         os.replace(tmp_path, path)
+        _fsync_dir(directory)
     except Exception:
         try:
             os.unlink(tmp_path)
@@ -451,6 +463,20 @@ def load_runtime(runtime_path: str = DEFAULT_RUNTIME) -> dict:
     return {"running": {}}
 
 
+def _fsync_dir(directory: str) -> None:
+    """Persist a directory entry after a rename (best effort)."""
+    try:
+        fd = os.open(directory or ".", os.O_RDONLY)
+    except OSError:
+        return
+    try:
+        os.fsync(fd)
+    except OSError:
+        pass
+    finally:
+        os.close(fd)
+
+
 def save_runtime(data: dict, runtime_path: str = DEFAULT_RUNTIME) -> None:
     directory = os.path.dirname(os.path.abspath(runtime_path)) or "."
     os.makedirs(directory, exist_ok=True)
@@ -459,7 +485,10 @@ def save_runtime(data: dict, runtime_path: str = DEFAULT_RUNTIME) -> None:
         with os.fdopen(tmp_fd, "w", encoding="utf-8") as fh:
             json.dump(data, fh, indent=2, sort_keys=True)
             fh.write("\n")
+            fh.flush()
+            os.fsync(fh.fileno())
         os.replace(tmp_path, runtime_path)
+        _fsync_dir(directory)
     except Exception:
         try:
             os.unlink(tmp_path)
@@ -613,9 +642,22 @@ def complete(
     if host not in HOSTS:
         raise QueueError(f"unknown host [{host}]")
     job["host"] = host
-    job["rc"] = int(rc)
-    job["dur"] = dur if isinstance(dur, str) else format_duration_s(int(dur))
-    parse_duration_s(job["dur"])
+    try:
+        job["rc"] = int(rc)
+    except (TypeError, ValueError) as exc:
+        raise QueueError(f"invalid [rc:{rc}]: {exc}") from exc
+    if isinstance(dur, str):
+        dur_s = dur
+    else:
+        try:
+            dur_s = format_duration_s(int(dur))
+        except (TypeError, ValueError) as exc:
+            raise QueueError(f"invalid [dur:{dur}]: {exc}") from exc
+    try:
+        parse_duration_s(dur_s)
+    except QueueError as exc:
+        raise QueueError(f"invalid [dur:{dur_s}]: {exc}") from exc
+    job["dur"] = dur_s
     if finished is None:
         finished = (
             datetime.datetime.now(datetime.timezone.utc)
@@ -623,7 +665,10 @@ def complete(
             .isoformat()
             .replace("+00:00", "Z")
         )
-    datetime.datetime.fromisoformat(finished.replace("Z", "+00:00"))
+    try:
+        datetime.datetime.fromisoformat(finished.replace("Z", "+00:00"))
+    except (AttributeError, TypeError, ValueError) as exc:
+        raise QueueError(f"bad [finished:{finished}]: {exc}") from exc
     job["finished"] = finished
 
     def _mut(lines: list[str]) -> list[str]:
@@ -1638,90 +1683,61 @@ def sync_into_remote_queue(
     if not specs:
         return result
     # Single locked read-modify-write so concurrent ticks never fork ids.
+    # The sidecar ``remote_queue`` guard keeps the lock while the data file
+    # is replaced atomically: a crash can never leave a torn state file.
     try:
-        with open(rq_path, "a+", encoding="utf-8") as fh:
-            try:
-                _fcntl_flock(fh, True)
-            except OSError:
-                result["error"] = "cannot lock remote state file"
-                return {"imported": [], "standing": [],
-                        "skipped": result.get("skipped", 0),
-                        "error": result.get("error")}
-            try:
-                fh.seek(0)
-                raw = fh.read()
-                try:
-                    fresh = (json.loads(raw) if raw.strip()
-                             else {"schema_version": 1, "jobs": []})
-                except ValueError:
-                    result["error"] = (
-                        f"state file {rq_path} holds corrupt JSON; "
-                        "refusing to append")
-                    return {"imported": [], "standing": [],
-                            "skipped": result.get("skipped", 0),
-                            "error": result.get("error")}
-                if not isinstance(fresh, dict) or \
-                        not isinstance(fresh.get("jobs"), list):
-                    result["error"] = (
-                        f"state file {rq_path} has an unknown schema; "
-                        "refusing to append")
-                    return {"imported": [], "standing": [],
-                            "skipped": result.get("skipped", 0),
-                            "error": result.get("error")}
-                f_ids, f_bq, f_labels, f_rules, _ = _live_sets(
-                    fresh.get("jobs", []))
-                now = time.time()
-                for spec in specs:
-                    if (spec["bq_id"] in f_ids or spec["bq_id"] in f_bq
-                            or spec["label"] in f_labels):
-                        _note_skip()
-                        continue
-                    if ("rule" in spec and spec["kind"] == "standing"
-                            and spec["rule"] in f_rules):
-                        _note_skip()
-                        continue
-                    problem = _rq._validate_enqueue(
-                        spec["label"], spec["cmd"],
-                        spec["host_affinity"], spec["priority"],
-                        float(spec["timeout_s"]))
-                    if problem is not None:
-                        _note_skip()
-                        continue
-                    job = {
-                        "id": _rq._next_id(fresh["jobs"]),
-                        "label": spec["label"],
-                        "cmd": spec["cmd"],
-                        "host_affinity": spec["host_affinity"],
-                        "priority": spec["priority"],
-                        "status": "queued",
-                        "assigned_host": None,
-                        "remote_log": None,
-                        "enqueued_at": now,
-                        "started_at": None,
-                        "finished_at": None,
-                        "rc": None,
-                        "timeout_s": int(spec["timeout_s"]),
-                        "bq_id": spec["bq_id"],
-                    }
-                    if "rule" in spec:
-                        job["rule"] = spec["rule"]
-                    fresh["jobs"].append(job)
-                    f_ids.add(str(job["id"]))
-                    f_bq.add(str(spec["bq_id"]))
-                    f_labels.add(str(spec["label"]))
-                    if "rule" in spec:
-                        f_rules.add(str(spec["rule"]))
-                    result[spec["kind"]].append(job["id"])
-                _rq._prune_completed(fresh)
-                fresh["schema_version"] = _rq.SCHEMA_VERSION
-                fresh["updated_at"] = time.time()
-                fh.seek(0)
-                fh.truncate(0)
-                fh.write(json.dumps(fresh, indent=2, sort_keys=True) + "\n")
-                fh.flush()
-                os.fsync(fh.fileno())
-            finally:
-                _fcntl_flock(fh, False)
+        with _rq._locked_state(rq_path, exclusive=True) as guard:
+            fresh = guard.state
+            f_ids, f_bq, f_labels, f_rules, _ = _live_sets(
+                fresh.get("jobs", []))
+            now = time.time()
+            for spec in specs:
+                if (spec["bq_id"] in f_ids or spec["bq_id"] in f_bq
+                        or spec["label"] in f_labels):
+                    _note_skip()
+                    continue
+                if ("rule" in spec and spec["kind"] == "standing"
+                        and spec["rule"] in f_rules):
+                    _note_skip()
+                    continue
+                problem = _rq._validate_enqueue(
+                    spec["label"], spec["cmd"],
+                    spec["host_affinity"], spec["priority"],
+                    float(spec["timeout_s"]))
+                if problem is not None:
+                    _note_skip()
+                    continue
+                job = {
+                    "id": _rq._next_id(fresh["jobs"]),
+                    "label": spec["label"],
+                    "cmd": spec["cmd"],
+                    "host_affinity": spec["host_affinity"],
+                    "priority": spec["priority"],
+                    "status": "queued",
+                    "assigned_host": None,
+                    "remote_log": None,
+                    "enqueued_at": now,
+                    "started_at": None,
+                    "finished_at": None,
+                    "rc": None,
+                    "timeout_s": int(spec["timeout_s"]),
+                    "bq_id": spec["bq_id"],
+                }
+                if "rule" in spec:
+                    job["rule"] = spec["rule"]
+                fresh["jobs"].append(job)
+                f_ids.add(str(job["id"]))
+                f_bq.add(str(spec["bq_id"]))
+                f_labels.add(str(spec["label"]))
+                if "rule" in spec:
+                    f_rules.add(str(spec["rule"]))
+                result[spec["kind"]].append(job["id"])
+            _rq._prune_completed(fresh)
+            guard.commit(fresh)
+    except _rq._CorruptState as exc:
+        return {"imported": [], "standing": [],
+                "skipped": result.get("skipped", 0),
+                "error": f"{exc}; refusing to append"}
     except OSError:
         return {"imported": [], "standing": [],
                 "skipped": result.get("skipped", 0),

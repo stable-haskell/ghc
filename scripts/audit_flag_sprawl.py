@@ -29,6 +29,7 @@ import json
 import os
 import re
 import sys
+import tempfile
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -1147,13 +1148,53 @@ def render_report(entries: list[Entry]) -> str:
     return "\n".join(lines)
 
 
+def _fsync_dir(directory: str) -> None:
+    """Persist a directory entry after a rename (best effort)."""
+    try:
+        fd = os.open(directory or ".", os.O_RDONLY)
+    except OSError:
+        return
+    try:
+        os.fsync(fd)
+    except OSError:
+        pass
+    finally:
+        os.close(fd)
+
+
+def _atomic_write_text(path: Path, text: str) -> None:
+    """Write *text* to *path* atomically (temp file + rename, both fsynced).
+
+    The registry and report are never truncated in place, so a crash
+    mid-write leaves the previous artifacts (or nothing) rather than a
+    torn file that ``--check`` would then misread as drift.
+    """
+    out = Path(path)
+    out.parent.mkdir(parents=True, exist_ok=True)
+    directory = str(out.parent) or "."
+    fd, tmp = tempfile.mkstemp(dir=directory, prefix=".sprawl-",
+                               suffix=".tmp")
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as handle:
+            handle.write(text)
+            handle.flush()
+            os.fsync(handle.fileno())
+        os.replace(tmp, out)
+        _fsync_dir(directory)
+    except Exception:
+        try:
+            os.unlink(tmp)
+        except OSError:
+            pass
+        raise
+
+
 def cmd_write(root: Path, registry_path: Path, report_path: Path) -> int:
     flags = scan_root(root)
     entries = build_inventory(flags)
     doc = registry_doc(entries)
-    registry_path.parent.mkdir(parents=True, exist_ok=True)
-    registry_path.write_text(json.dumps(doc, indent=2) + "\n", encoding="utf-8")
-    report_path.write_text(render_report(entries), encoding="utf-8")
+    _atomic_write_text(registry_path, json.dumps(doc, indent=2) + "\n")
+    _atomic_write_text(report_path, render_report(entries))
     print(f"wrote {len(entries)} flags -> {registry_path} + {report_path}")
     return 0
 
