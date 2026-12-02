@@ -1245,12 +1245,20 @@ public final class Wave29VJvmDirectUnsafeFfiAndAtomicCasCheck {
       boolean raisedIntact, long tickDelta) {}
 
   /**
-   * One raised-fiber leg: {@code f.raised} set before first dispatch, so
-   * the $jvmDirect pre-call gate must yield before C executes; the eager
-   * re-execution runs the ticks, then delivers the uncaught exception at
-   * the bare {@code Stop} frame ({@code FAULT}, never {@code RAISE}).
-   * Returns the terminal status, fault text, commit delta, raised flag,
-   * and C ticks executed during the leg (eager-only count).
+   * One raised-fiber leg: a committed async raise installed before first
+   * dispatch, so the dispatcher delivers at entry with zero C executions.
+   * Every production committed raise pairs {@code f.raised} with {@code
+   * f.deliveringAsync} (see {@code Dispatcher.applyCancelResult}, {@code
+   * AsyncHarness.tryDeliver}, and the scheduler throwTo sites); a bare
+   * {@code f.raised} with a normal entry continuation is RTS-unreachable
+   * (sync raises unwind immediately through {@code Fiber.raise}, while an
+   * uncommitted poll state takes {@code CONTINUE} into the $jvmDirect
+   * entry gate, yields, and runs the mandated eager fallback, which
+   * executes the first downcall once before its post-call check
+   * delivers). The bare {@code Stop} frame has no handler, so delivery
+   * unwinds to {@code FAULT} (never {@code RAISE}). Returns the terminal
+   * status, fault text, commit delta, raised flag, and C ticks executed
+   * during the leg (zero: no worker entry, no eager run).
    */
   private static RaisedOutcome raisedLeg(Map<String, byte[]> merged, String tag)
       throws Exception {
@@ -1281,6 +1289,9 @@ public final class Wave29VJvmDirectUnsafeFfiAndAtomicCasCheck {
     f.w[2] = 10L;
     f.next = info;
     f.raised = new HsException(HsException.STACK_OVERFLOW, RtsExceptions.stackOverflow());
+    // Committed-async pairing (see the leg javadoc): without it the leg
+    // simulates an RTS-unreachable hybrid and observes one eager tick.
+    f.deliveringAsync = true;
     long commitsBefore = f.jvmDirectCommits;
     int status = Abi.YIELD;
     int guard = 0;
