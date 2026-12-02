@@ -150,7 +150,7 @@ unitLinker ref = do
   (store, atoms) <- expectRight ref "lower-fib20" (programStore ProgFib20)
   entryAtom <- expectRight ref "entry-atom" (headE "fib20 atoms" atoms)
   reach <- expectRight ref "reachable-fib20" (linkReachable DarwinArm64 store "_main")
-  reachHead <- expectRight ref "reachable-head" (headE "reachable fib20" reach)
+  reachHead <- expectRight ref "reachable-first" (headE "reachable fib20" reach)
   ok ref "dce-drops-decoys" (length reach == length atoms)
   ok ref "entry-first" (atomId reachHead == "prog.fib20.entry")
   ok ref "order-deterministic" (linkReachable DarwinArm64 store "_main" == Right reach)
