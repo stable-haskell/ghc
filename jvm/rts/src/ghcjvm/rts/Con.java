@@ -597,6 +597,10 @@ public abstract class Con {
    * serve tag-keyed fast paths that carry no static identity.
    */
   private static Info anonInfo(int tag, int refs, int words) {
+    if (tag < 0) {
+      throw new IllegalArgumentException(
+          "anonymous constructor tag must be >= 0, got " + tag);
+    }
     byte[] reps = new byte[refs + words];
     for (int i = 0; i < refs; i++) {
       reps[i] = Abi.REP_REF;
@@ -610,7 +614,8 @@ public abstract class Con {
   /**
    * Zero-allocation anonymous nullary constructor for
    * {@code 0 <= tag < 64} (the {@link #OF0_CACHE} singleton); a fresh
-   * anonymous {@link C0} for tags outside the cache range.
+   * anonymous {@link C0} for tags above the cache range. Negative tags
+   * are refused: constructor tags are {@code >= 0} (see {@link Info#tag}).
    */
   public static Con of0(int tag) {
     if (tag >= 0 && tag < OF0_CACHE.length) {

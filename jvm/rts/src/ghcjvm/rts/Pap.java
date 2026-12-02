@@ -1824,7 +1824,7 @@ public abstract sealed class Pap
     // wordCount/refCount/copyWordsInto/copyRefsInto dispatch across the 10
     // sealed Pap subclasses); behavior identical to the virtual calls.
     // W43: the two count switches now read the shared sealed tableswitches
-    // (Apply.wordCountOf/refCountOf, see Note [W42 Pap Saturation Fast Path])
+    // (Apply.wordCountOf/refCountOf, See Note [W42 Pap Saturation Fast Path])
     // instead of carrying a second inline copy: one call site each keeps this
     // saturating-drain entry under C2 FreqInlineSize so it inlines into
     // Apply.drainApply on hot higher-order-Pap loops. Same values, same
