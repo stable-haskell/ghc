@@ -328,9 +328,16 @@ public final class CatchFrame extends Code {
    * compiled catch Info. The 1W3R reservation happens atomically before any
    * mutation, so a failed reservation leaves no partial frame. Returns false
    * when reserve fails (raised is set).
+   *
+   * <p>Fail-closed on a null trampoline or handler closure: returns false
+   * with zero mutation (same convention as the lazy pushers below), so a
+   * bad install faults at the push site instead of corrupting the unwind.
    */
   public static boolean pushCompiled(
       Fiber f, Info trampoline, Object handlerClosure, int savedMask) {
+    if (trampoline == null || handlerClosure == null) {
+      return false;
+    }
     if (!f.reserve(1, 3)) {
       return false;
     }
@@ -353,6 +360,11 @@ public final class CatchFrame extends Code {
    */
   public static boolean pushCompiledWithPop(
       Fiber f, Info trampoline, Object handlerClosure, int savedMask, Info popCatch) {
+    // Fail-closed on a null trampoline, handler closure, or popCatch (same
+    // convention as pushCompiled and the lazy pushers): zero mutation.
+    if (trampoline == null || handlerClosure == null || popCatch == null) {
+      return false;
+    }
     if (!f.reserve(1, 4)) {
       return false;
     }
@@ -2034,8 +2046,12 @@ public final class CatchFrame extends Code {
     // equal spelling still match via equals. Verdict-identical: either
     // test grants exactly when the tag spells "user".
     String tag = raised.tag();
-    if (tag == HsException.USER || HsException.USER.equals(tag) || raised.payload() != null) {
-      return raised.payload();
+    // Single payload fetch: payload() reads a final field, so one read
+    // serves both the null test and the return (was two virtual calls per
+    // handler install on this hot path).
+    Object payload = raised.payload();
+    if (tag == HsException.USER || HsException.USER.equals(tag) || payload != null) {
+      return payload;
     }
     return raised;
   }
@@ -2521,8 +2537,10 @@ public final class CatchFrame extends Code {
       }
       int total = refCount + wordCount;
       int mask = laneMask & 0x3F;
-      Object[] allRefs = new Object[] {c0, c1, c2, c3};
-      long[] allWords = new long[] {w0, w1};
+      // Tiny shapes first: the 0..2-reference / 0-word envelopes below use
+      // only the direct capture locals (identical to the partitioned refs by
+      // the envelope verdict above), so they return before the scratch
+      // partition arrays are allocated — two fewer heap arrays per build.
       if (wordCount == 0 && refCount == 0) {
         return new Pap.C0(handlerEntry, 2);
       }
@@ -2532,6 +2550,8 @@ public final class CatchFrame extends Code {
       if (wordCount == 0 && refCount == 2) {
         return new Pap.R2(handlerEntry, c0, c1, 2);
       }
+      Object[] allRefs = new Object[] {c0, c1, c2, c3};
+      long[] allWords = new long[] {w0, w1};
       // Partition free order into words-first / refs-first storage with
       // plain per-lane cursors: the i-th reference in free order is the
       // next reference slot, and likewise for words.
