@@ -1,7 +1,7 @@
 From 8d52ac1b6a7f4a54362f80c4f5ac87e8c4858da4 Mon Sep 17 00:00:00 2001
 From: Moritz Angermann <moritz@zw3rk.com>
 Date: Tue, 1 Dec 2026 12:58:20 +0900
-Subject: [PATCH 02/13] flags: support -XNoImplicitPrelude and LANGUAGE
+Subject: [PATCH 02/14] flags: support -XNoImplicitPrelude and LANGUAGE
  [No]ImplicitPrelude
 
 Refs: https://github.com/augustss/MicroHs/issues/365

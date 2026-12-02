@@ -1,7 +1,7 @@
 From 1649ec73bc7852fbb1621f7dea91401104b76062 Mon Sep 17 00:00:00 2001
 From: Moritz Angermann <moritz@zw3rk.com>
 Date: Wed, 2 Dec 2026 00:59:55 +0900
-Subject: [PATCH 09/13] typecheck+deriving: harden
+Subject: [PATCH 09/14] typecheck+deriving: harden
  TypeFamilies/DataKinds/GADT/records and fix derRead nullary precedence
 
 ---

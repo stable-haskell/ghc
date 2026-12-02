@@ -11,3 +11,4 @@
 0011-lib-expose-System.IO.Internal-in-base.cabal-for-hand.patch	stdlib	Expose `System.IO.Internal` in `base.cabal` for handle FFI compatibility
 0012-typecheck-cache-defer-EUVar-headed-constraints-in-so.patch	typecheck+cache	Defer EUVar-headed constraints in `solveMany` and stream uncompressed `saveCache`
 0013-typecheck-desugar-ApplicativeDo-compatible-do-blocks.patch	cabal	Desugar `ApplicativeDo`-compatible `do` blocks via `fmap`/`<*>`
+0014-deriving-handle-deriving-via-Generically-for-data-ty.patch	cabal	Handle `deriving via Generically` for data types via `derSemigroup`/`derMonoid`

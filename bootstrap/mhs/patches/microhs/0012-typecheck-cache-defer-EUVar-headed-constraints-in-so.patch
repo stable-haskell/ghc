@@ -1,7 +1,7 @@
 From a58914e665934ecc017b2a72f677a2c4904f0f5e Mon Sep 17 00:00:00 2001
 From: Moritz Angermann <moritz@zw3rk.com>
 Date: Wed, 2 Dec 2026 02:52:25 +0900
-Subject: [PATCH 12/13] typecheck+cache: defer EUVar-headed constraints in
+Subject: [PATCH 12/14] typecheck+cache: defer EUVar-headed constraints in
  solveMany and stream uncompressed saveCache
 
 ---

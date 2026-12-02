@@ -1,7 +1,7 @@
 From d736b7a410dafed77cc9d1a63d626d1ced0fb5a4 Mon Sep 17 00:00:00 2001
 From: Moritz Angermann <moritz@zw3rk.com>
 Date: Tue, 1 Dec 2026 17:22:06 +0900
-Subject: [PATCH 07/13] typecheck: harden TypeFamilies, DataKinds, and GADT
+Subject: [PATCH 07/14] typecheck: harden TypeFamilies, DataKinds, and GADT
  solving
 
 Replace string-encoded family entries with a typed FamInfo/FamEqn table carrying flavor, arity, injectivity, and defining module. Keep stuck family givens in ctxTables-scoped FamEqTable with re-normalization instead of a leaking global implication table.

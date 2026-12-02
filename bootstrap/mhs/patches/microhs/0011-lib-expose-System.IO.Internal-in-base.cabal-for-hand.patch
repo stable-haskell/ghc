@@ -1,7 +1,7 @@
 From e959549ae017587841e53194fe5b64e9b5079f00 Mon Sep 17 00:00:00 2001
 From: Moritz Angermann <moritz@zw3rk.com>
 Date: Wed, 2 Dec 2026 01:51:49 +0900
-Subject: [PATCH 11/13] lib: expose System.IO.Internal in base.cabal for handle
+Subject: [PATCH 11/14] lib: expose System.IO.Internal in base.cabal for handle
  FFI compatibility
 
 ---

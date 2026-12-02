@@ -1,7 +1,7 @@
 From 24d9554e973fba38f26db00be018951dfc8e4459 Mon Sep 17 00:00:00 2001
 From: Moritz Angermann <moritz@zw3rk.com>
 Date: Tue, 1 Dec 2026 13:27:09 +0900
-Subject: [PATCH 03/13] compile: extend .hs-boot knot-tying, atomic cache
+Subject: [PATCH 03/14] compile: extend .hs-boot knot-tying, atomic cache
  saves, faster abstraction
 
 Run loadBoots and loadDependencies in compileMany so -P and -fno-code

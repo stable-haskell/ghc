@@ -1,0 +1,28 @@
+From ea8b25dfabbc631ad9342798a2ddba68cac31fd5 Mon Sep 17 00:00:00 2001
+From: Moritz Angermann <moritz@zw3rk.com>
+Date: Wed, 2 Dec 2026 09:42:07 +0900
+Subject: [PATCH 14/14] deriving: handle deriving via Generically for data
+ types via derSemigroup/derMonoid
+
+---
+ src/MicroHs/Deriving.hs | 6 ++++--
+ 1 file changed, 4 insertions(+), 2 deletions(-)
+
+diff --git a/src/MicroHs/Deriving.hs b/src/MicroHs/Deriving.hs
+index 11956726..1cfeee45 100644
+--- a/src/MicroHs/Deriving.hs
++++ b/src/MicroHs/Deriving.hs
+@@ -37,9 +37,11 @@ deriveStrat mctx newt lhs cs strat (narg, acls) =  -- narg is the number of argu
+     DerStock                      -> deriveNoHdr mctx narg lhs cs  cls
+     DerNewtype | newt             -> newtypeDer  mctx narg lhs  c acls =<< getVia narg lhs c
+     DerAnyClass                   -> anyclassDer mctx narg lhs     cls
+-    DerVia via                    -> newtypeDer  mctx narg lhs  c acls via
++    DerVia via | not newt && isGenerically via -> deriveNoHdr mctx narg lhs cs  cls
++               | otherwise                     -> newtypeDer  mctx narg lhs  c acls via
+     _                             -> cannotDerive lhs cls
+-  where useNewt d = unIdent (getAppCon d) `notElem`
++  where isGenerically v = unIdent (unQualIdent (getAppCon v)) == "Generically"
++        useNewt d = unIdent (getAppCon d) `notElem`
+           ["Data.Data_Class.Data", "Data.Typeable.Typeable", "GHC.Generics.Generic", "GHC.Generics.Generic1",
+            "Language.Haskell.TH.Syntax.Lift", "Text.Read.Internal.Read", "Text.Show.Show"]
+ 

@@ -1,7 +1,7 @@
 From f6636d2588ffb7e6f884dcf8a15833a4acca17d3 Mon Sep 17 00:00:00 2001
 From: Moritz Angermann <moritz@zw3rk.com>
 Date: Tue, 1 Dec 2026 22:07:43 +0900
-Subject: [PATCH 08/13] lib+tests: fix Serialize hClose leak and add regression
+Subject: [PATCH 08/14] lib+tests: fix Serialize hClose leak and add regression
  tests for NoImplicitPrelude, DataKinds, PolyFFI, TypeFamilies
 
 ---

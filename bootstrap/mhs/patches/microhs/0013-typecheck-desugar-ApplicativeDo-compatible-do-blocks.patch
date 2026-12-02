@@ -1,7 +1,7 @@
 From 31ff40481c153980e40f2de3b2442cc4652e02a1 Mon Sep 17 00:00:00 2001
 From: Moritz Angermann <moritz@zw3rk.com>
 Date: Wed, 2 Dec 2026 07:10:38 +0900
-Subject: [PATCH 13/13] typecheck: desugar ApplicativeDo-compatible do blocks
+Subject: [PATCH 13/14] typecheck: desugar ApplicativeDo-compatible do blocks
  via fmap/<*>
 
 ---

@@ -1,7 +1,7 @@
 From a3124497cc3d716a12ca7e08a32a0e32b245d109 Mon Sep 17 00:00:00 2001
 From: Moritz Angermann <moritz@zw3rk.com>
 Date: Tue, 1 Dec 2026 12:55:03 +0900
-Subject: [PATCH 01/13] runtime: guard T_NEG64 overflow check with
+Subject: [PATCH 01/14] runtime: guard T_NEG64 overflow check with
  WANT_OVERFLOW
 
 Upstream already guards T_NEG for Int; the Int64 negation path was
