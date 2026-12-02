@@ -383,6 +383,42 @@ def cell_key(cell: dict, runtime: str, mode: str, opt: str) -> str:
     return f"{cell['id']}:{cell['variant']}:{runtime}:{mode}:{opt}"
 
 
+# Note [Budget-Truncated Campaigns]:
+# `--budget-seconds` stops the campaign loop between cells. The cells
+# that never execute must stay machine-readable on the summary
+# (``skipped_cells``) and must never be covered by the top-level
+# provenance claim: ``canonical_source_sha256`` names exactly the
+# executed cells, so a truncated campaign is never mistaken for a
+# complete one downstream (INV-TEST-002, INV-TEST-004).
+def split_completed_cells(
+    cells: Sequence[dict], completed_count: int
+) -> tuple[list[dict], list[str]]:
+    """Executed cells plus skipped ``<family>:<variant>`` slugs (pure).
+
+    Splits the selected cells at ``completed_count``: the executed
+    prefix keeps full cell dicts (for provenance scoping) while the
+    unexecuted suffix is reduced to stable slugs. Never raises on
+    malformed input (fail-closed to empty).
+    """
+    if isinstance(cells, (str, bytes)):
+        return [], []
+    try:
+        total = list(cells or [])
+    except TypeError:
+        return [], []
+    try:
+        done = int(completed_count)
+    except (TypeError, ValueError):
+        done = 0
+    done = max(0, min(done, len(total)))
+    skipped: list[str] = []
+    for cell in total[done:]:
+        if not isinstance(cell, dict):
+            continue
+        skipped.append(f"{cell.get('id')}:{cell.get('variant')}")
+    return total[:done], skipped
+
+
 def load_resume(path: Path) -> set[str]:
     done = set()
     with path.open(encoding="utf-8") as fh:
@@ -3736,10 +3772,13 @@ def main(argv: list[str] | None = None) -> int:
                             )
                             rec["type"] = "compile"
                             raw.write(json.dumps(rec) + "\n")
+        completed_count = 0
+        budget_exhausted = False
         for cell in cells:
             if time.monotonic() > deadline:
                 print("run_native_vs_jvm_bench: campaign budget exhausted",
                       file=sys.stderr)
+                budget_exhausted = True
                 break
             seed_base = calibration["inputs"].get(cell["id"], {}).get(
                 "seed_base", args.seed
@@ -4275,6 +4314,7 @@ def main(argv: list[str] | None = None) -> int:
                         "status": "skipped-no-program",
                     }
                     write_calibration(out, calibrated)
+            completed_count += 1
 
     flat: dict[str, dict[str, list]] = {}
     for ck, series in samples_by_cell.items():
@@ -4310,6 +4350,12 @@ def main(argv: list[str] | None = None) -> int:
             if records:
                 sidecar_by_cell[sidecar_key] = aggregate_sidecar_metrics(
                     records)
+    # See Note [Budget-Truncated Campaigns]: the canary and the
+    # provenance claim cover exactly the executed cells, never cells
+    # the budget break skipped.
+    executed_cells, skipped_cells = split_completed_cells(
+        cells, completed_count
+    )
     # INV-TEST-004: genuine campaign canary over the compiled artifacts
     # (never hardcoded: False when nothing compiled or a side fails).
     # Native and JVM execute identical program argv by construction (the
@@ -4317,15 +4363,15 @@ def main(argv: list[str] | None = None) -> int:
     # only the launcher prefix differs), hence same_argv=True.
     try:
         canary_passed = run_bench_two_seed_canary(
-            cells, programs, mode=mode, opt=args.opt, java=args.java,
-            profile=args.profile, jvm_extra_flags=jvm_extra_flags,
-            aot=suite_aot, out=out, timeout_s=DEFAULT_FORK_TIMEOUT_S,
-            seed_base=args.seed,
+            executed_cells, programs, mode=mode, opt=args.opt,
+            java=args.java, profile=args.profile,
+            jvm_extra_flags=jvm_extra_flags, aot=suite_aot, out=out,
+            timeout_s=DEFAULT_FORK_TIMEOUT_S, seed_base=args.seed,
         )
     except Exception:  # noqa: BLE001 - canary never breaks a campaign
         canary_passed = False
     provenance_claim = build_bench_provenance(
-        cells, oracle_mismatches=oracle_mismatches,
+        executed_cells, oracle_mismatches=oracle_mismatches,
         canary_passed=canary_passed, same_argv=True,
     )
     summary = {
@@ -4360,6 +4406,13 @@ def main(argv: list[str] | None = None) -> int:
         # INV-TEST-004: top-level canonical-hs-pipeline claim consumed by
         # run_ab_reeval.check_warm_provenance (fail-closed without it).
         "provenance": provenance_claim,
+        # See Note [Budget-Truncated Campaigns]: machine-readable
+        # truncation record so ingest never mistakes a truncated
+        # campaign for a complete one.
+        "budget_exhausted": budget_exhausted,
+        "completed_cells": completed_count,
+        "selected_cells": len(cells),
+        "skipped_cells": skipped_cells,
         # Lane 105: one-time AOT training/preparation telemetry, strictly
         # outside per-cell execution timings.
         "aot": suite_aot_block,
@@ -4482,7 +4535,10 @@ def main(argv: list[str] | None = None) -> int:
 
     json_path = args.json or (out / "summary.json")
     json_path.write_text(json.dumps(summary, indent=2) + "\n", encoding="utf-8")
-    print(f"wrote {raw_path} and {json_path} ({len(cells)} cells selected)")
+    print(
+        f"wrote {raw_path} and {json_path} "
+        f"({completed_count}/{len(cells)} cells completed)"
+    )
     return 0
 
 
