@@ -8,7 +8,7 @@
 -- negative-to-Natural conversions occur.
 module Main (main) where
 
-import Data.List (foldl')
+import qualified Data.List as List
 import BenchmarkHarness (Params (..), parseParam, runBenchmark)
 
 paramBits :: Params -> Int
@@ -52,7 +52,7 @@ prepare params = do
       pairs = paramPairs params
   pure $ \seed ->
     let !(a, b) =
-          foldl'
+          List.foldl'
             ( \(x, y) i ->
                 let (dq, dr) = checkPair (pairAt seed i bits)
                  in (x + dq, y + dr)

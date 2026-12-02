@@ -14,7 +14,7 @@
 module Main (main) where
 
 import Data.Bits (countLeadingZeros, countTrailingZeros, popCount)
-import Data.List (foldl')
+import qualified Data.List as List
 import Data.Word (Word16, Word32, Word64, Word8, byteSwap64)
 import GHC.Exts
   ( Int (..),
@@ -78,7 +78,7 @@ mixWord useWrapper w =
 
 kernel :: Bool -> Int -> Int -> Int
 kernel useWrapper count seed =
-  foldl' (+) 0 [mixWord useWrapper w | w <- words_]
+  List.foldl' (+) 0 [mixWord useWrapper w | w <- words_]
   where
     gen = take count (drop 1 (iterate nextWord (fromIntegral seed)))
     words_ = 0 : maxBound : minBound : gen

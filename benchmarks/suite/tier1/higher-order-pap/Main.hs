@@ -9,7 +9,7 @@
 -- never mixed with the opaque one.
 module Main (main) where
 
-import Data.List (foldl')
+import qualified Data.List as List
 import BenchmarkHarness (Params (..), parseParam, runBenchmark)
 
 f :: Int -> Int -> Int -> Int
@@ -28,7 +28,7 @@ paramVariant p = maybe "opaque-pap" id (lookup "variant" (pExtra p))
 -- Fresh closures per invocation; the application stays behind the boundary.
 opaqueKernel :: Int -> Int -> Int
 opaqueKernel items seed =
-  foldl' (\acc i -> acc + applyPAP (mkPAP i) (seed + i)) 0 [0 .. items - 1]
+  List.foldl' (\acc i -> acc + applyPAP (mkPAP i) (seed + i)) 0 [0 .. items - 1]
   where
     mkPAP i =
       let a = seed + 7919 * i
@@ -37,7 +37,7 @@ opaqueKernel items seed =
 
 fusionKernel :: Int -> Int -> Int
 fusionKernel items seed =
-  foldl'
+  List.foldl'
     (\acc i -> acc + f (seed + 7919 * i) (seed * 31 + 104_729 * i) (seed + i))
     0
     [0 .. items - 1]

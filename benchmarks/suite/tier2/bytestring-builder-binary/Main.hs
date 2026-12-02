@@ -11,7 +11,7 @@
 module Main (main) where
 
 import Data.Bits (shiftL, (.|.))
-import Data.List (foldl')
+import qualified Data.List as List
 import Data.Word (Word32, Word64, Word8)
 import qualified Data.ByteString as BS
 import qualified Data.ByteString.Builder as BB
@@ -37,13 +37,13 @@ readWord64LE :: BS.ByteString -> Int -> Word64
 readWord64LE bs o
   | o + 8 > BS.length bs = error "bytestring-builder-binary: bounds"
   | otherwise =
-      foldl' (\acc k -> acc .|. fromIntegral (BS.index bs (o + k)) `shiftL` (8 * k)) 0 [0 .. 7]
+      List.foldl' (\acc k -> acc .|. fromIntegral (BS.index bs (o + k)) `shiftL` (8 * k)) 0 [0 .. 7]
 
 readWord32LE :: BS.ByteString -> Int -> Word32
 readWord32LE bs o
   | o + 4 > BS.length bs = error "bytestring-builder-binary: bounds"
   | otherwise =
-      foldl' (\acc k -> acc .|. fromIntegral (BS.index bs (o + k)) `shiftL` (8 * k)) 0 [0 .. 3]
+      List.foldl' (\acc k -> acc .|. fromIntegral (BS.index bs (o + k)) `shiftL` (8 * k)) 0 [0 .. 3]
 
 recordSize :: Int
 recordSize = 8 + 4 + 32
@@ -58,7 +58,7 @@ verifyRecord bs seed i base =
         else
           if payload /= BS.pack [payloadByte seed i j | j <- [0 .. 31]]
             then error "bytestring-builder-binary: payload mismatch"
-            else foldl' (\acc k -> acc + fromIntegral (BS.index bs (base + k))) 0 [0 .. recordSize - 1]
+            else List.foldl' (\acc k -> acc + fromIntegral (BS.index bs (base + k))) 0 [0 .. recordSize - 1]
   where
     wid = readWord64LE bs base
     tag = readWord32LE bs (base + 8)
@@ -70,7 +70,7 @@ prepare params = do
   pure $ \seed -> do
     let stream = BL.toStrict (BB.toLazyByteString (mconcat [encodeRecord seed i | i <- [0 .. records - 1]]))
         !_ = BS.length stream -- force the complete encoded stream
-    pure $! foldl' (+) 0 [verifyRecord stream seed i (i * recordSize) | i <- [0 .. records - 1]]
+    pure $! List.foldl' (+) 0 [verifyRecord stream seed i (i * recordSize) | i <- [0 .. records - 1]]
 
 main :: IO ()
 main = runBenchmark "bytestring-builder-binary" prepare

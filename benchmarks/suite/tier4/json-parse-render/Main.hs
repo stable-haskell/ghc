@@ -12,7 +12,7 @@
 module Main (main) where
 
 import Data.Char (ord)
-import Data.List (foldl')
+import qualified Data.List as List
 import BenchmarkHarness (Params (..), runBenchmark)
 import Jstg.Json (JVal (..), parseJson)
 
@@ -21,8 +21,8 @@ forceJVal JNull = ()
 forceJVal (JBool _) = ()
 forceJVal (JNum s) = length s `seq` ()
 forceJVal (JStr s) = length s `seq` ()
-forceJVal (JArr xs) = foldl' (\() v -> forceJVal v) () xs
-forceJVal (JObj kvs) = foldl' (\() (k, v) -> length k `seq` forceJVal v) () kvs
+forceJVal (JArr xs) = List.foldl' (\() v -> forceJVal v) () xs
+forceJVal (JObj kvs) = List.foldl' (\() (k, v) -> length k `seq` forceJVal v) () kvs
 
 countNodes :: JVal -> Int
 countNodes JNull = 1
@@ -93,7 +93,7 @@ kernel template seed =
     Right v1 ->
       forceJVal v1 `seq`
         let rendered = renderJSON v1
-            bytes = foldl' (\a c -> a + ord c) 0 rendered
+            bytes = List.foldl' (\a c -> a + ord c) 0 rendered
          in case parseJson rendered of
               Left e -> error ("json-parse-render: reparse failed: " ++ e)
               Right v2 ->

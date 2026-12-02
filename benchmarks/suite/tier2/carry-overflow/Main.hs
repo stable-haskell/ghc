@@ -11,7 +11,7 @@
 module Main (main) where
 
 import Data.Bits (finiteBitSize)
-import Data.List (foldl')
+import qualified Data.List as List
 import GHC.Exts
 import BenchmarkHarness (Params (..), parseParam, runBenchmark)
 
@@ -75,7 +75,7 @@ prepare params = do
     let ws = corpus seed
         nw = length ws
         !(a, b) =
-          foldl'
+          List.foldl'
             ( \(x, y) i ->
                 let (da, db) = probe (ws !! (i `mod` nw)) (ws !! ((i * 7 + 1) `mod` nw))
                  in (x + da, y + db)

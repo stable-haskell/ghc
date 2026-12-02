@@ -7,14 +7,14 @@
 -- and folded.
 module Main (main) where
 
-import Data.List (foldl')
+import qualified Data.List as List
 import BenchmarkHarness (Params (..), parseParam, runBenchmark)
 
 paramPrimes :: Params -> Int
 paramPrimes p = parseParam p "primes" 600
 
 kernel :: Int -> Int -> Int
-kernel count seed = foldl' (+) 0 (take count (sieve [lo ..]))
+kernel count seed = List.foldl' (+) 0 (take count (sieve [lo ..]))
   where
     lo = 2 + seed `mod` 2
     sieve (p : xs) = p : sieve [x | x <- xs, x `mod` p /= 0]

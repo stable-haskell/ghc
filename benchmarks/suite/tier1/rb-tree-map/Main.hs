@@ -10,7 +10,7 @@
 -- local implementation keeps the core ADT workload package-free.
 module Main (main) where
 
-import Data.List (foldl')
+import qualified Data.List as List
 import BenchmarkHarness (Params (..), parseParam, runBenchmark)
 
 data Color = R | B deriving (Eq, Show)
@@ -90,10 +90,10 @@ kernel nkeys seed
   | blackHeight tree < 0 = error "rb-tree-map: red/black invariant violation"
   | not (checkNoRedRed tree) = error "rb-tree-map: red/red violation"
   | not (checkStrictlyOrdered inorderKeys) = error "rb-tree-map: ordering violation"
-  | otherwise = valuesSum + foldl' (+) 0 hits
+  | otherwise = valuesSum + List.foldl' (+) 0 hits
   where
     keys_ = [nextLCG seed i `mod` (2 * nkeys) | i <- [0 .. nkeys - 1]]
-    tree = foldl' (\t (k, v) -> insert k v t) E (zip keys_ [0 ..])
+    tree = List.foldl' (\t (k, v) -> insert k v t) E (zip keys_ [0 ..])
     hits = [v | k <- take 1000 keys_, Just v <- [lookupT k tree]]
     inorderKeys = foldInorder (\k _ acc -> k : acc) [] tree
     valuesSum = foldInorder (\_ v acc -> v + acc) 0 tree
