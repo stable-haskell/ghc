@@ -16,7 +16,7 @@ module Main where
 import LinkMetadata (decodeManifest, encodeManifest, manifestSummary)
 import System.Environment (getArgs, getProgName)
 import System.Exit (exitFailure)
-import System.IO (hPutStrLn, putStr, stderr)
+import System.IO (hPutStrLn, stderr)
 
 main :: IO ()
 main = do
