@@ -1,9 +1,9 @@
 # Foundational package overlay (Goals 0016/0026)
 
-`status.json` (schema version 2) catalogs the 92-package foundational set
+`status.json` (schema version 2) catalogs the 97-package foundational set
 for the Cabal/package-ecosystem qualification: the 29 pinned Hackage
 bootstrap tarballs from `nix/cabal-bootstrap-hackage.nix` (exact `sha256`
-SRI hashes copied from that file), 32 Stackage Wave 5/6/7/8/9/10 Hackage packages
+SRI hashes copied from that file), 37 Stackage Wave 5/6/7/8/9/10/11 Hackage packages
 pinned in `nix/stackage-914-snapshot.nix` (Wave 5: `Diff-1.0.2`,
 `dlist-1.0`; Wave 6: `call-stack-0.4.0`, `unbounded-delays-0.1.1.1`,
 `transformers-compat-0.7.2`, `HUnit-1.6.2.0`, `syb-0.7.4`,
@@ -17,6 +17,11 @@ Wave 10: `terminal-size-0.3.4`, `code-page-0.2.1`,
 `th-abstraction-0.7.2.0`, `ansi-wl-pprint-1.1.1`,
 `prettyprinter-ansi-terminal-1.1.4`,
 `prettyprinter-compat-ansi-wl-pprint-1.1.1`;
+Wave 11: `edit-distance-0.2.2.1` (already in the overlay since the
+original 60-package set, here re-qualified with full Wave 11 scanner
+and driver evidence), `generic-deriving-1.14.7`,
+`unordered-containers-0.2.21`, `QuickCheck-2.17.1.0`,
+`generic-random-1.5.0.1`, `quickcheck-classes-base-0.6.2.0`;
 exact `sha256` SRI hashes copied from that file),
 and 31 GHC 9.14 boot packages — the 14 in-tree `libraries/*` units
 (including `system-cxx-std-lib`) from the pinned GHC source tree, the 15
@@ -25,11 +30,11 @@ stage2 ecosystem libraries at the oracle global-DB versions, plus
 
 ## Counts
 
-92 packages total. Per category: `pure` 41, `bytes-text` 8, `compression` 2,
+97 packages total. Per category: `pure` 46, `bytes-text` 8, `compression` 2,
 `network-process-time` 16, `crypto-ffi` 5, `boot-core` 16, `build-tool` 4.
-Per classification: `shim-required` 52, `unchanged-pure` 12,
+Per classification: `shim-required` 57, `unchanged-pure` 12,
 `ffi-allowlisted` 6, `unsupported-private-rts` 9, `boot-precompiled` 13.
-Per verification status (INV-TEST-002): `scanner-verified-source` 82
+Per verification status (INV-TEST-002): `scanner-verified-source` 87
 (packages whose actual source tree was scanned — `/nix/store` trees or
 hash-verified Hackage sdists unpacked offline and SRI-checked against
 their nix pin before scanning), `cabal-metadata-pinned` 10 (Hackage
@@ -71,8 +76,9 @@ libraries from the pinned `.cabal`, empty when there are none),
   Wave 6 triad's `test_wave6_sri_pins_match_nix_oracles`, the Wave 7
   triad's `test_wave7_sri_pins_match_nix_oracles`, the Wave 8
   triad's `test_wave8_sri_pins_match_nix_oracles`, the Wave 9
-  triad's `test_wave9_sri_pins_match_nix_oracles`, and the Wave 10
-  triad's `test_wave10_sri_pins_match_nix_oracles`).
+  triad's `test_wave9_sri_pins_match_nix_oracles`, the Wave 10
+  triad's `test_wave10_sri_pins_match_nix_oracles`, and the Wave 11
+  triad's `test_wave11_sri_pins_match_nix_oracles`).
 - Licenses, `native_deps`, and C-source evidence: the pinned `.cabal`
   files from the Nix-store sdists where realized (18 of the 29
   bootstrap tarballs plus the Wave 5/6 sdists, all 6 Wave 7 sdists,
@@ -115,8 +121,28 @@ libraries from the pinned `.cabal`, empty when there are none),
   `prettyprinter-compat=compatok`,
   `prettyprinter-ansi-terminal="\ESC[0;91mwave10\ESC[0m"`);
   per-entry evidence in `status.json`).
+  None of the 6 Wave 11 sdists was realized in `/nix/store` either
+  (one of the six, `edit-distance-0.2.2.1`, was already an overlay
+  member since the original 60-package set and is re-qualified here
+  with full Wave 11 evidence); all 6 were fetched from Hackage,
+  SRI-checked with `nix hash file --sri` against
+  `nix/stackage-914-snapshot.nix`, and scanned before their library
+  modules were compiled with store GHC 9.14.1 `--make -j2`
+  (plus a `/tmp` scratch package db registering the SRI-matched
+  `splitmix`/`random`/`hashable`/`th-abstraction`/`QuickCheck` dep
+  closure) with a combined deterministic driver
+  (`edit-distance=3`, `generic-deriving=GD`,
+  `unordered-containers=Just 'a'`, `quickcheck=7`,
+  `GENERIC_RANDOM_TOKEN`, `quickcheck-classes-base=Eq`);
+  per-entry evidence in `status.json`). The `edit-distance` top
+  module is `Safe`-marked while GHC 9.14.1 enables
+  `GeneralizedNewtypeDeriving` by default, so its `EditCosts`/`Bits`
+  deps infer `Unsafe` and plain `--make` stops at the Safe-import
+  check; `-XNoGeneralizedNewtypeDeriving` compiles all 7 library
+  modules with exit 0 (pre-existing upstream Safe-Haskell wart,
+  recorded per-entry).
 - Classifications are scanner-verified claims. The authoritative surface
-  evidence comes from `scripts/package_surface_scanner.py`: 82 entries
+  evidence comes from `scripts/package_surface_scanner.py`: 87 entries
   record the scanner verdict for their source tree in
   `notes` (whole-tree plus library-attributed verdicts where test-only
   or build-artifact findings differ — e.g. `transformers-compat` records
