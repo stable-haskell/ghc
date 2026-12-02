@@ -7710,7 +7710,7 @@ check-wasmgc-gc-heap: ## Build and run the WasmGC typed reference/struct heap lo
 check-wasmgc-canonical-e2e: ## Build and run the canonical end-to-end .hs -> MSTG -> WasmGC slice check (real multi-function MSTG programs, linked name/linking/reloc sections, exception-tag & WASI parity, structural & fail-closed triad)
 	@mkdir -p "$(BUILD_ROOT)/native-cli/wasmgc-e2e-obj" "$(BUILD_ROOT)/native-cli/bin"
 	@set -eu; \
-	timeout -k 10 180 "$(PINNED_GHC)" --make -O1 -Wall -Werror -Wcompat -Wincomplete-uni-patterns -Wincomplete-record-updates -Widentities -Wredundant-constraints -Wmissing-export-lists -threaded -rtsopts -hide-all-packages \
+	timeout -k 60 600 "$(PINNED_GHC)" --make -j4 -O1 -Wall -Werror -Wcompat -Wincomplete-uni-patterns -Wincomplete-record-updates -Widentities -Wredundant-constraints -Wmissing-export-lists -threaded -rtsopts -hide-all-packages \
 	  -package base -package bytestring -package containers -package directory -package filepath -package process \
 	 -inative-hs/wasmgc -inative-hs/mstg -inative-hs/jstg \
 	  -main-is Main native-hs/wasmgc/WasmGcCanonicalE2eCheck.hs \

@@ -318,6 +318,19 @@ class WasmGcCanonicalE2eTriad(unittest.TestCase):
         for flag in ("-Wcompat", "-Wincomplete-uni-patterns", "-Wmissing-export-lists"):
             with self.subTest(flag=flag):
                 self.assertIn(flag, target_block)
+        # Regression: the cold 22-module --make build (MstgToWasmGc plus
+        # the MSTG/JSTG stack) overruns a 180s single-threaded budget
+        # (timeout KILL, Error 137), so the build step stays parallel
+        # (-j4) with a 600s budget matching the other GHC --make gates.
+        # The 180s run-step budget below is a test threshold and is
+        # intentionally not pinned here.
+        self.assertIn("--make -j4", target_block)
+        build_line = next(
+            line
+            for line in target_block.splitlines()
+            if "--make -j4" in line
+        )
+        self.assertIn("timeout -k 60 600", build_line)
         phony_hits = [
             line
             for line in text.splitlines()
