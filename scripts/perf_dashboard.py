@@ -1036,6 +1036,11 @@ def bench_cells_to_map(
     """
     out: dict[str, dict[str, float]] = {}
     for entry in cells:
+        if is_compile_receipt(entry):
+            # See Note [Tier-4 Compile vs Cold-E2E Split]: compiler
+            # self-performance never enters runtime maps, even when the
+            # receipt carries runtime-shaped fields.
+            continue
         if entry.get("runtime") != runtime:
             continue
         parts = _bench_cell_parts(entry)
@@ -1140,6 +1145,10 @@ def bench_failed_cell_ids(
     failed: dict[str, set[str]] = {"warm": set(), "cold": set()}
     accepted = bench_cells_to_map(cells, runtime=runtime)
     for entry in cells:
+        if is_compile_receipt(entry):
+            # Compile receipts are not runtime failures (see Note
+            # [Tier-4 Compile vs Cold-E2E Split]).
+            continue
         if entry.get("runtime") != runtime:
             continue
         parts = _bench_cell_parts(entry)
@@ -1154,6 +1163,389 @@ def bench_failed_cell_ids(
         if not present:
             failed[kind].add(cell_id)
     return failed
+
+
+# --------------------------------------------------------------------------
+# Tier-4 compile vs cold-e2e split
+# --------------------------------------------------------------------------
+#
+# Note [Tier-4 Compile vs Cold-E2E Split]
+# ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+# ``run_native_vs_jvm_bench.py`` emits two fundamentally different
+# Tier-4 telemetry kinds that must never be conflated (INV-TEST-002):
+#
+# * ``type == "compile"`` receipts (``--compile`` campaigns) time the
+#   *compiler itself* (``compile_cell`` ``wall_ns`` per compiler/scope).
+#   These are compiler self-performance.
+# * runtime campaign cells (``mode == "cold-e2e"``) execute the already
+#   built tiny Tier-4 binaries (``compile-module-graph``,
+#   ``self-compile-hello``) as fresh single-shot processes. Their
+#   ``~22.7x`` ratios measure binary *startup*, never compilation.
+#
+# A ``type == "compile"`` receipt is therefore refused by every runtime
+# map below (even when it carries runtime-shaped fields), and Tier-4
+# runtime rows are always labeled with their actual ``cold-e2e``
+# runtime mode. Snapshots without compile telemetry carry an honest
+# ``UNRUN`` compile summary instead of falling back to cold-e2e
+# startup ratios. Classification is driven purely by the receipt
+# ``type``/``mode`` fields, never by benchmark-name fast paths
+# (INV-QUAL-006).
+# --------------------------------------------------------------------------
+
+#: Receipt ``type`` value marking compiler self-performance telemetry
+#: (``run_native_vs_jvm_bench.py --compile`` ``compile_cell`` records).
+COMPILE_RECEIPT_TYPE = "compile"
+
+#: Compile summary status when no ``type == "compile"`` telemetry has
+#: been ingested for the snapshot (never a cold-e2e fallback ratio).
+COMPILE_STATUS_UNRUN = "UNRUN"
+
+#: Compile summary status when compile telemetry is recorded.
+COMPILE_STATUS_RECORDED = "recorded"
+
+#: Cell-id prefixes of the Tier-4 single-shot runtime programs. These
+#: execute as ``cold-e2e`` binary startup measurements by design (see
+#: Note [Tier-4 Cold-Only Single-Shot Cells] in
+#: ``run_native_vs_jvm_bench.py``); the prefixes only drive honest
+#: display labeling, never ratio math.
+TIER4_RUNTIME_CELL_PREFIXES: tuple[str, ...] = (
+    "compile-module-graph:",
+    "self-compile-hello:",
+)
+
+
+def receipt_kind(entry: object) -> str:
+    """Telemetry kind of one campaign record: ``"compile"`` or ``"runtime"``.
+
+    Pure: only the receipt ``type`` field decides. ``type == "compile"``
+    marks compiler self-performance (``--compile``); anything else
+    (absent, blank, or any other value) is runtime execution telemetry.
+    """
+    if isinstance(entry, dict):
+        raw = entry.get("type")
+        if isinstance(raw, str) and raw.strip().lower() == COMPILE_RECEIPT_TYPE:
+            return "compile"
+    return "runtime"
+
+
+def is_compile_receipt(entry: object) -> bool:
+    """True only for ``type == "compile"`` self-performance receipts."""
+    return receipt_kind(entry) == "compile"
+
+
+def is_tier4_runtime_cell(cell_id: object) -> bool:
+    """True for Tier-4 single-shot runtime program cells (display label).
+
+    These cells only ever carry ``cold-e2e`` binary execution/startup
+    measurements, never compiler self-performance.
+    """
+    return (
+        isinstance(cell_id, str)
+        and cell_id.startswith(TIER4_RUNTIME_CELL_PREFIXES)
+    )
+
+
+def _compile_cell_key(entry: dict) -> str | None:
+    """Self-performance key for one compile receipt, else None.
+
+    Keys fan out over compiler x scope (``--compile`` matrices one
+    ``(modules, functions, seed)`` triple out over compilers, scopes,
+    prunes, and opts), so the key carries all four coordinates.
+    """
+    benchmark = entry.get("benchmark")
+    variant = entry.get("variant")
+    compiler = entry.get("compiler")
+    scope = entry.get("scope")
+    if not benchmark or not variant or not compiler or not scope:
+        return None
+    return f"{benchmark}:{variant}:{compiler}:{scope}"
+
+
+def _compile_wall_ms(entry: dict) -> float | None:
+    """Compile wall time in ms for one receipt, else None (pure).
+
+    Only genuine ``ok`` measurements with a strictly positive finite
+    ``wall_ns`` qualify; timeouts, failures, and missing toolchains
+    never enter self-performance metrics (INV-TEST-002).
+    """
+    if entry.get("status") != "ok":
+        return None
+    wall_ns = entry.get("wall_ns")
+    if isinstance(wall_ns, bool):
+        return None
+    if (
+        not isinstance(wall_ns, (int, float))
+        or not math.isfinite(wall_ns)
+        or wall_ns <= 0
+    ):
+        return None
+    return float(wall_ns) / 1e6
+
+
+def compile_cells_to_map(cells: list[dict]) -> dict[str, dict[str, object]]:
+    """Reduce ``type == "compile"`` receipts to self-performance metrics.
+
+    Returns ``{compile_key: {benchmark, variant, compiler, scope,
+    wall_ms, status}}`` over ``ok`` receipts with positive finite
+    ``wall_ns`` only. Runtime cells (``type != "compile"``), failed or
+    censored compiles, and malformed records are refused silently and
+    never averaged in (INV-TEST-002, INV-TEST-003).
+    """
+    out: dict[str, dict[str, object]] = {}
+    for entry in cells:
+        if not isinstance(entry, dict) or not is_compile_receipt(entry):
+            continue
+        key = _compile_cell_key(entry)
+        if key is None:
+            continue
+        wall_ms = _compile_wall_ms(entry)
+        if wall_ms is None:
+            continue
+        out[key] = {
+            "benchmark": entry.get("benchmark"),
+            "variant": entry.get("variant"),
+            "compiler": entry.get("compiler"),
+            "scope": entry.get("scope"),
+            "wall_ms": wall_ms,
+            "status": entry.get("status"),
+        }
+    return out
+
+
+def compile_failed_cell_ids(cells: list[dict]) -> set[str]:
+    """Compile keys present but carrying no usable self-perf measurement.
+
+    Used to clear stale recorded compiles on re-ingest (mirroring
+    :func:`bench_failed_cell_ids` for runtime cells).
+    """
+    failed: set[str] = set()
+    accepted = compile_cells_to_map(cells)
+    for entry in cells:
+        if not isinstance(entry, dict) or not is_compile_receipt(entry):
+            continue
+        key = _compile_cell_key(entry)
+        if key is None:
+            continue
+        if key not in accepted:
+            failed.add(key)
+    return failed
+
+
+def build_compile_summary(
+    compile_cells: dict | None,
+) -> dict:
+    """Honest compiler self-performance summary for a snapshot.
+
+    ``compile_cells`` maps compile keys to measurement dicts (see
+    :func:`compile_cells_to_map`). Missing, empty, or malformed input
+    yields ``status == "UNRUN"`` with a ``"not yet recorded"`` note —
+    never a cold-e2e startup fallback (INV-TEST-002).
+    """
+    cells: dict[str, dict[str, object]] = {}
+    if isinstance(compile_cells, dict):
+        for key, value in compile_cells.items():
+            if not isinstance(key, str) or not isinstance(value, dict):
+                continue
+            wall_ms = value.get("wall_ms")
+            if (
+                isinstance(wall_ms, bool)
+                or not isinstance(wall_ms, (int, float))
+                or not math.isfinite(wall_ms)
+                or wall_ms <= 0
+            ):
+                continue
+            cells[key] = dict(value)
+    if not cells:
+        return {
+            "status": COMPILE_STATUS_UNRUN,
+            "cells": {},
+            "count": 0,
+            "note": (
+                "compiler self-performance not yet recorded "
+                "(no type=\"compile\" telemetry ingested; "
+                "cold-e2e Tier-4 startup ratios are runtime "
+                "measurements, never a compiler substitute)"
+            ),
+        }
+    return {
+        "status": COMPILE_STATUS_RECORDED,
+        "cells": cells,
+        "count": len(cells),
+        "note": (
+            f"{len(cells)} compiler self-performance measurement(s) "
+            "from type=\"compile\" telemetry"
+        ),
+    }
+
+
+def tier4_split_section(snapshot: dict) -> dict:
+    """Data model separating Tier-4 runtime rows from self-performance.
+
+    Returns ``{"runtime_cells", "compile"}`` where ``runtime_cells``
+    lists Tier-4 runtime-only cells resolved in the snapshot cold map
+    (each explicitly labeled ``mode == "cold-e2e"`` binary
+    execution/startup, never compiler self-performance) and
+    ``compile`` is the snapshot ``compile_summary`` (``UNRUN`` with a
+    ``"not yet recorded"`` note when no compile telemetry exists).
+    Pure; malformed snapshots degrade to empty rows + ``UNRUN``.
+    """
+    runtime_cells: list[dict] = []
+    cells = snapshot.get("cells") if isinstance(snapshot, dict) else None
+    if isinstance(cells, dict):
+        for cell_id in sorted(cells):
+            if not is_tier4_runtime_cell(cell_id):
+                continue
+            entry = cells.get(cell_id)
+            if not isinstance(entry, dict):
+                continue
+            ratio = entry.get("cold_ratio")
+            if (
+                isinstance(ratio, bool)
+                or not isinstance(ratio, (int, float))
+                or not math.isfinite(ratio)
+                or ratio <= 0
+            ):
+                continue
+            runtime_cells.append({
+                "cell": cell_id,
+                "mode": "cold-e2e",
+                "what": (
+                    "runtime binary execution/startup "
+                    "(not compiler self-performance)"
+                ),
+                "native_ms": entry.get("native_cold_ms"),
+                "jvm_ms": entry.get("jvm_cold_ms"),
+                "cold_ratio": float(ratio),
+            })
+    raw_summary = (
+        snapshot.get("compile_summary")
+        if isinstance(snapshot, dict) else None
+    )
+    compile_cells = (
+        raw_summary.get("cells")
+        if isinstance(raw_summary, dict) else None
+    )
+    compile_summary = build_compile_summary(
+        compile_cells if isinstance(compile_cells, dict) else None
+    )
+    if isinstance(raw_summary, dict) and isinstance(
+        raw_summary.get("status"), str
+    ):
+        compile_summary["status"] = str(raw_summary["status"])
+    return {"runtime_cells": runtime_cells, "compile": compile_summary}
+
+
+def render_tier4_split_markdown(snapshot: dict) -> str:
+    """Markdown table/panel for the Tier-4 compile vs runtime split."""
+    section = tier4_split_section(snapshot)
+    snap_id = snapshot.get("id", "?") if isinstance(snapshot, dict) else "?"
+    out = [
+        "## Tier-4 runtime vs compiler self-performance "
+        f"(`{snap_id}`)",
+        "",
+        "_Tier-4 single-shot programs (`compile-module-graph`, "
+        "`self-compile-hello`) run as `mode: \"cold-e2e\"` runtime binary "
+        "execution/startup; their ratios never measure the compiler. "
+        "Compiler self-performance comes only from `type: \"compile\"` "
+        "telemetry (`--compile`)._",
+        "",
+        "| Cell | Mode | Native ms | JVM ms | Cold ratio | What it measures |",
+        "| --- | --- | --- | --- | --- | --- |",
+    ]
+    rows = section["runtime_cells"]
+    if rows:
+        for row in rows:
+            out.append(
+                f"| `{row['cell']}` | `{row['mode']}` | "
+                f"{fmt_ms(row['native_ms'])} | {fmt_ms(row['jvm_ms'])} | "
+                f"{fmt_ratio(row['cold_ratio'])} | {row['what']} |"
+            )
+    else:
+        out.append(
+            "| _no Tier-4 runtime cells resolved_ | n/a | n/a | n/a | n/a | "
+            "no cold-e2e Tier-4 binary executions recorded |"
+        )
+    out += ["", "### Compiler self-performance", ""]
+    compile_summary = section["compile"]
+    if compile_summary["status"] == COMPILE_STATUS_RECORDED:
+        out += [
+            "| Compile cell | Compiler | Scope | Wall ms |",
+            "| --- | --- | --- | --- |",
+        ]
+        for key in sorted(compile_summary["cells"]):
+            entry = compile_summary["cells"][key]
+            out.append(
+                f"| `{key}` | `{entry.get('compiler')}` | "
+                f"`{entry.get('scope')}` | "
+                f"{fmt_ms(entry.get('wall_ms'))} |"
+            )
+    else:
+        out.append(
+            f"`{COMPILE_STATUS_UNRUN}` \u2014 {compile_summary['note']}"
+        )
+    out.append("")
+    return "\n".join(out)
+
+
+def render_tier4_split_html(snapshot: dict) -> str:
+    """HTML panel for the Tier-4 compile vs runtime split."""
+    section = tier4_split_section(snapshot)
+    snap_id = snapshot.get("id", "?") if isinstance(snapshot, dict) else "?"
+    parts = [
+        "<section class=\"tier4-split\">",
+        f"<h2>4c \u00b7 Tier-4 runtime vs compiler self-performance "
+        f"(<code>{xml_escape(str(snap_id))}</code>)</h2>",
+        "<p class=\"legend\">Tier-4 single-shot programs run as "
+        "<code>mode: &quot;cold-e2e&quot;</code> runtime binary "
+        "execution/startup; their ratios never measure the compiler. "
+        "Compiler self-performance comes only from "
+        "<code>type: &quot;compile&quot;</code> telemetry "
+        "(<code>--compile</code>).</p>",
+        "<table><tr><th>Cell</th><th>Mode</th><th>Native ms</th>"
+        "<th>JVM ms</th><th>Cold ratio</th><th>What it measures</th></tr>",
+    ]
+    rows = section["runtime_cells"]
+    if rows:
+        for row in rows:
+            parts.append(
+                f"<tr><td>{xml_escape(str(row['cell']))}</td>"
+                f"<td><code>{xml_escape(str(row['mode']))}</code></td>"
+                f"<td class='num'>{fmt_ms(row['native_ms'])}</td>"
+                f"<td class='num'>{fmt_ms(row['jvm_ms'])}</td>"
+                f"<td class='num'>{fmt_ratio(row['cold_ratio'])}</td>"
+                f"<td>{xml_escape(str(row['what']))}</td></tr>"
+            )
+    else:
+        parts.append(
+            "<tr><td><i>no Tier-4 runtime cells resolved</i></td>"
+            "<td>n/a</td><td class='num'>n/a</td>"
+            "<td class='num'>n/a</td><td class='num'>n/a</td>"
+            "<td>no cold-e2e Tier-4 binary executions recorded</td></tr>"
+        )
+    parts.append("</table>")
+    parts.append("<h3>Compiler self-performance</h3>")
+    compile_summary = section["compile"]
+    if compile_summary["status"] == COMPILE_STATUS_RECORDED:
+        parts.append(
+            "<table><tr><th>Compile cell</th><th>Compiler</th>"
+            "<th>Scope</th><th>Wall ms</th></tr>"
+        )
+        for key in sorted(compile_summary["cells"]):
+            entry = compile_summary["cells"][key]
+            parts.append(
+                f"<tr><td>{xml_escape(str(key))}</td>"
+                f"<td><code>{xml_escape(str(entry.get('compiler')))}</code></td>"
+                f"<td><code>{xml_escape(str(entry.get('scope')))}</code></td>"
+                f"<td class='num'>{fmt_ms(entry.get('wall_ms'))}</td></tr>"
+            )
+        parts.append("</table>")
+    else:
+        parts.append(
+            f"<p><code>{COMPILE_STATUS_UNRUN}</code> \u2014 "
+            f"{xml_escape(str(compile_summary['note']))}</p>"
+        )
+    parts.append("</section>")
+    return "\n".join(parts)
 
 
 # --------------------------------------------------------------------------
@@ -1397,6 +1789,7 @@ def make_snapshot(
     ncpu: int | float | None = None,
     max_loadavg_1m: float | None = None,
     noisy_host: bool | None = None,
+    compile_cells: dict | None = None,
 ) -> dict:
     """Assemble a snapshot object for the history ledger."""
     tiers = tier_map if tier_map is not None else load_tier_map()
@@ -1442,6 +1835,10 @@ def make_snapshot(
             "cold": tier_geomeans(cells, tiers, "cold_ratio"),
         },
         "cells": cells,
+        # Compiler self-performance rides alongside runtime cells but is
+        # never derived from them: missing compile telemetry stays
+        # UNRUN (see Note [Tier-4 Compile vs Cold-E2E Split]).
+        "compile_summary": build_compile_summary(compile_cells),
     }
     return snapshot
 
@@ -5471,6 +5868,8 @@ def render_markdown(history: dict) -> str:
                 f"{delta_txt} |"
             )
         out += [""]
+    if snapshots:
+        out += [render_tier4_split_markdown(snapshots[-1])]
     nofib_md = render_nofib_unified_markdown(snapshots)
     if nofib_md:
         out += [nofib_md, ""]
@@ -11903,6 +12302,8 @@ def render_html(history: dict) -> str:
                 f"<td class='num'>{delta}</td></tr>"
             )
         parts.append("</table></details>")
+    if snapshots:
+        parts.append(render_tier4_split_html(snapshots[-1]))
     multibackend_html = render_multibackend_html(history)
     if multibackend_html:
         parts.append(multibackend_html)
@@ -12467,6 +12868,19 @@ def main(argv: list[str] | None = None) -> int:
         sources = []
         bench_env: dict = {}
         bench_noisy = False
+        # Compiler self-performance accumulates like runtime cells: each
+        # file clears its failed compiles before applying accepted ones,
+        # and an existing snapshot's recorded compiles carry forward when
+        # the new files carry none (see Note [Tier-4 Compile vs
+        # Cold-E2E Split]).
+        compile_cells: dict[str, dict[str, object]] = {}
+        if existing is not None:
+            _existing_compile = existing.get("compile_summary") or {}
+            _existing_compile_cells = _existing_compile.get("cells")
+            if isinstance(_existing_compile_cells, dict):
+                for _ckey, _cval in _existing_compile_cells.items():
+                    if isinstance(_ckey, str) and isinstance(_cval, dict):
+                        compile_cells[_ckey] = dict(_cval)
         for bench_path in args.ingest_bench_json:
             cells = load_bench_cells(bench_path)
             sources.append(str(bench_path))
@@ -12501,6 +12915,9 @@ def main(argv: list[str] | None = None) -> int:
                 warm.pop(cell_id, None)
             for cell_id in failed["cold"]:
                 cold.pop(cell_id, None)
+            for bad_compile_key in compile_failed_cell_ids(cells):
+                compile_cells.pop(bad_compile_key, None)
+            compile_cells.update(compile_cells_to_map(cells))
             file_warm, file_cold = _split_bench_map(bench_cells_to_map(cells))
             warm.update(file_warm)
             cold.update(file_cold)
@@ -12551,6 +12968,7 @@ def main(argv: list[str] | None = None) -> int:
             ncpu=bench_env.get("ncpu"),
             max_loadavg_1m=bench_env.get("max_loadavg_1m"),
             noisy_host=bench_noisy if bench_env else None,
+            compile_cells=compile_cells,
         )
         # GraalVM per-cell keys + summaries ride on the rebuilt snapshot
         # (only when GraalVM data is present, so Temurin-only histories
