@@ -148,13 +148,16 @@ def _head_source():
     """Pre-change adapter source for the failing-first comparison.
 
     Resolves the parent commit before this lane's marker
-    (``git log -n 1 --reverse --format=%P -S <marker>``) so the
-    comparison never pins bare ``HEAD:`` once later commits land;
-    falls back to ``HEAD`` while the fix is still uncommitted.
+    (``git log --reverse --format=%P -S <marker>``, first line) so
+    the comparison never pins bare ``HEAD:`` once later commits
+    land; falls back to ``HEAD`` while the fix is still uncommitted.
+    No ``-n 1``: that flag limits before the pickaxe filters on
+    this toolchain, silently degrading to ``HEAD`` once the marker
+    commit stops being newest.
     """
     try:
         proc = subprocess.run(
-            ["git", "log", "-n", "1", "--reverse", "--format=%P",
+            ["git", "log", "--reverse", "--format=%P",
              "-S", MARKER, "--",
              "scripts/ghc_testsuite_compiler_adapter.py"],
             capture_output=True, text=True, timeout=60, cwd=str(REPO),
@@ -164,7 +167,10 @@ def _head_source():
     if proc.returncode != 0:
         raise unittest.SkipTest("git log failed: %s"
                                 % ((proc.stderr or proc.stdout or "").strip()))
-    parent = (proc.stdout or "").strip().split()
+    lines = [(line or "").strip().split()
+             for line in (proc.stdout or "").splitlines()]
+    lines = [words for words in lines if words]
+    parent = lines[0] if lines else []
     rev = parent[0] if parent else "HEAD"
     try:
         blob = subprocess.run(
