@@ -334,6 +334,25 @@ public final class Wave34AVCountedArithDirectCheck {
    * the unique self tail.
    */
   private static Doc buildLoopDoc(String module, String stepOp, long limit) {
+    return buildLoopDocSel(module, stepOp, limit, null);
+  }
+
+  /**
+   * Counted-loop variant whose counter bump threads a two-arm word
+   * select, exercising the multi-branch stack shape behind the
+   * {@code b32$jvmDirect} offset-385 mismatch: the bump scrutinee is
+   * {@code case r ==# 2 of { lit L -> r +# 1; default -> r +# 2 }}
+   * (planned to a {@code COUNTED_OP_W_SEL} quad when {@code L} is
+   * {@code "1"}). A non-{@code 0/1} {@code selectLit} (e.g. {@code
+   * "2"}) is outside the direct vocabulary and refuses the counted
+   * lane fail-closed. Only the add step is supported here.
+   */
+  private static Doc buildSelectLoopDoc(String module, long limit, String selectLit) {
+    return buildLoopDocSel(module, "integerAdd", limit, selectLit);
+  }
+
+  private static Doc buildLoopDocSel(
+      String module, String stepOp, long limit, String selectBadLit) {
     ordSeq = 0;
     String bignumUnit = "ghc-internal";
     String bignumMod = "GHC.Internal.Bignum.Integer";
@@ -356,8 +375,23 @@ public final class Wave34AVCountedArithDirectCheck {
     Expr step = singleDefault(
         new App(stepExt, List.of(new VarArg(xB), new VarArg(mB))),
         new Binder(tB, LIFTED, false), algAlt(), selfTail);
+    Expr bumpScrut = new OpE(primop("+#"),
+        List.of(new VarArg(rB), new LitArg(intLit("1"))), INT, null);
+    if (selectBadLit != null) {
+      Ident wB = lid("w");
+      Expr add1 = new OpE(primop("+#"),
+          List.of(new VarArg(rB), new LitArg(intLit("1"))), INT, null);
+      Expr add2 = new OpE(primop("+#"),
+          List.of(new VarArg(rB), new LitArg(intLit("2"))), INT, null);
+      String litVal = selectBadLit;
+      Expr selScrut = new OpE(primop("==#"),
+          List.of(new VarArg(rB), new LitArg(intLit("2"))), INT, null);
+      bumpScrut = new CaseE(selScrut, new Binder(wB, INT, false), primAlt(),
+          List.of(new Alt("lit", null, intLit(litVal), List.of(), add1),
+              new Alt("default", null, null, List.of(), add2)));
+    }
     Expr bump = singleDefault(
-        new OpE(primop("+#"), List.of(new VarArg(rB), new LitArg(intLit("1"))), INT, null),
+        bumpScrut,
         new Binder(r1B, INT, false), primAlt(), step);
     Expr round = bump;
     if (viaCounter) {
@@ -577,6 +611,117 @@ public final class Wave34AVCountedArithDirectCheck {
     check(zeroTrip.aborts() >= 1, "w34av-pin-bad-acc-zero-trip-refused");
   }
 
+  // ------------------------------------------------ Test 5: word select in the loop body
+  //
+  // Multi-branch counted-arithmetic stack shape behind the {@code
+  // b32$jvmDirect} offset-385 mismatch: the counter bump selects
+  // between two next words on {@code r ==# 2} (a {@code
+  // COUNTED_OP_W_SEL} quad whose long condition the fixed emitter
+  // compares against zero before branching). The class must verify
+  // under {@link Loader} on both the pre- and post-optimizer documents,
+  // keep the legacy runner as the fail-closed slow path, and execute
+  // the reference recurrence on both select legs, wide accumulators,
+  // and the zero-trip exit.
+
+  private static BigInteger selectRef(BigInteger acc0, BigInteger m, long seed, long limit) {
+    BigInteger acc = acc0;
+    long r = seed;
+    while (r < limit) {
+      acc = acc.add(m);
+      r = r == 2L ? r + 1 : r + 2;
+    }
+    return acc;
+  }
+
+  private static void selectPipeline() throws Exception {
+    Doc pre = buildSelectLoopDoc("SelectTest", 5L, "1");
+    JstgVerify.verify(pre);
+    OptCtx ctx = new OptCtx(true, 4);
+    Doc post = JstgOpt.run(pre, "stream-fold", ctx);
+    JstgVerify.verify(post);
+    Compiled preC = compileDoc(pre);
+    Compiled postC = compileDoc(post);
+    checkLoader(preC, "select-pre");
+    checkLoader(postC, "select-post");
+    check(bytesContain(preC.bytes(), "integerAddDirect"), "w34av-select-direct-emitted-pre");
+    check(bytesContain(postC.bytes(), "integerAddDirect"), "w34av-select-direct-emitted");
+    check(bytesContain(postC.bytes(), "runCountedIntegerLoop"), "w34av-select-slowpath-retained");
+    BigInteger wide = BigInteger.TWO.pow(70).add(BigInteger.valueOf(12345));
+    for (long seed : new long[] {-1L, 0L, 1L, 2L, 4L, 5L, 6L}) {
+      for (BigInteger m : new BigInteger[] {
+          BigInteger.ONE, BigInteger.valueOf(-7), wide}) {
+        BigInteger want = selectRef(BigInteger.ZERO, m, seed, 5L);
+        for (Compiled c : List.of(preC, postC)) {
+          Run got = runLoopEntry(c, "SelectTest", conInteger(BigInteger.ZERO), seed, m);
+          if (got.abort() || !want.equals(got.value())) {
+            check(false, "w34av-select-exec-seed-" + seed + "-m-" + m);
+          }
+        }
+      }
+    }
+    check(true, "w34av-select-exec-agrees");
+    for (BigInteger acc0 : new BigInteger[] {
+        BigInteger.valueOf(7), BigInteger.TWO.pow(80).negate()}) {
+      for (long seed : new long[] {-1L, 5L}) {
+        BigInteger want = selectRef(acc0, BigInteger.valueOf(3), seed, 5L);
+        Run got = runLoopEntry(postC, "SelectTest", conInteger(acc0), seed, BigInteger.valueOf(3));
+        if (got.abort() || !want.equals(got.value())) {
+          check(false, "w34av-select-wide-acc-" + acc0 + "-seed-" + seed);
+        }
+      }
+    }
+    check(true, "w34av-select-wide-acc-agrees");
+    Run zeroTrip = runLoopEntry(
+        postC, "SelectTest", conInteger(BigInteger.valueOf(42)), 5L, BigInteger.valueOf(3));
+    check(!zeroTrip.abort() && BigInteger.valueOf(42).equals(zeroTrip.value()),
+        "w34av-select-zero-trip-exits");
+  }
+
+  // ------------------------------------------------ Test 5b: out-of-vocabulary select refuses
+  //
+  // A select on a non-{@code 0/1} literal is outside the direct
+  // vocabulary ({@code compileWordSel} admits only {@code 0}/{@code 1}
+  // arms): the plan refuses fail-closed, the worker still verifies
+  // under {@link Loader}, executes the reference recurrence exactly,
+  // and carries no counted-loop slow path (the counted lane never
+  // engaged).
+
+  /**
+   * Reference for the refused shape: the comparison answer is always
+   * {@code 0}/{@code 1}, so a {@code lit 2} arm never matches and the
+   * default arm ({@code r +# 2}) runs every round.
+   */
+  private static BigInteger selectBadRef(BigInteger acc0, BigInteger m, long seed, long limit) {
+    BigInteger acc = acc0;
+    long r = seed;
+    while (r < limit) {
+      acc = acc.add(m);
+      r = r + 2;
+    }
+    return acc;
+  }
+
+  private static void selectRefusalPin() throws Exception {
+    Doc pre = buildSelectLoopDoc("BadSelectTest", 5L, "2");
+    JstgVerify.verify(pre);
+    OptCtx ctx = new OptCtx(true, 4);
+    Doc post = JstgOpt.run(pre, "stream-fold", ctx);
+    JstgVerify.verify(post);
+    Compiled postC = compileDoc(post);
+    checkLoader(postC, "select-badlit-post");
+    check(!bytesContain(postC.bytes(), "runCountedIntegerLoop"),
+        "w34av-select-badlit-refused-fallback");
+    for (long seed : new long[] {-1L, 0L, 2L, 5L}) {
+      BigInteger want = selectBadRef(BigInteger.ZERO, BigInteger.valueOf(3), seed, 5L);
+      Run got = runLoopEntry(postC, "BadSelectTest", conInteger(BigInteger.ZERO), seed,
+          BigInteger.valueOf(3));
+      if (got.abort() || !want.equals(got.value())) {
+        check(false, "w34av-select-badlit-exec-seed-" + seed);
+      }
+    }
+    check(true, "w34av-select-badlit-exec-agrees");
+  }
+
   /** Thunk code that must never run: forcing it is a test failure. */
   private static final class NeverEntered extends Code {
     @Override
@@ -623,6 +768,8 @@ public final class Wave34AVCountedArithDirectCheck {
     modPipeline();
     entryGateRefusals();
     directEntryRefusalPins();
+    selectPipeline();
+    selectRefusalPin();
     timingLeg();
     System.out.println(
         "Wave34AVCountedArithDirectCheck: " + passed + " passed, " + failed + " failed");

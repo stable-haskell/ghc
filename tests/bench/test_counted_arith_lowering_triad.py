@@ -63,11 +63,16 @@ CHECK = ROOT / "jvm/compiler/test/ghcjvm/compiler/Wave34AVCountedArithDirectChec
 LIMIT = 5
 
 # Regression legs: the newly pinned remediation shapes (fail pre-fix).
+# The select legs pin the multi-branch stack shape behind the
+# b32$jvmDirect offset-385 mismatch (a COUNTED_OP_W_SEL quad whose long
+# condition the emitter must compare against zero before branching).
 REGRESSION_MARKERS = (
     "w34av-add-direct-emitted",
     "w34av-add-slowpath-retained",
     "w34av-mod-direct-emitted",
     "w34av-mod-slowpath-retained",
+    "w34av-select-direct-emitted",
+    "w34av-select-slowpath-retained",
 )
 
 # Positive legs: valid behaviour that must stay green.
@@ -76,6 +81,9 @@ POSITIVE_MARKERS = (
     "w34av-add-wide-acc-agrees",
     "w34av-mod-exec-agrees",
     "w34av-gate-valid-acc-zero-trip-exits",
+    "w34av-select-exec-agrees",
+    "w34av-select-wide-acc-agrees",
+    "w34av-select-zero-trip-exits",
     "w34av-time-direct-agrees",
 )
 
@@ -87,6 +95,8 @@ NEGATIVE_MARKERS = (
     "w34av-gate-raising-acc-zero-trip-refuses",
     "w34av-pin-bad-acc-looping-refused",
     "w34av-pin-bad-acc-zero-trip-refused",
+    "w34av-select-badlit-refused-fallback",
+    "w34av-select-badlit-exec-agrees",
 )
 
 
@@ -108,6 +118,34 @@ def _signed_from_word(w: int) -> int:
     return w if w < (1 << 63) else w - (1 << 64)
 
 
+def _sel_ref(acc0: int, m: int, seed: int, limit: int = 5, threshold: int = 2) -> int:
+    """Reference for the select-bump recurrence (W_SEL leg, both legs)."""
+    acc, r = acc0, seed
+    while r < limit:
+        acc += m
+        r = r + 1 if r == threshold else r + 2
+    return acc
+
+
+def _sel_traj(seed: int, limit: int = 5, threshold: int = 2, *, good: bool):
+    """Counter trajectory of the select recurrence (good vs refused)."""
+    rs, r = [], seed
+    while r < limit:
+        rs.append(r)
+        r = r + 1 if (good and r == threshold) else r + 2
+    return rs
+
+
+def _sel_bad_ref(acc0: int, m: int, seed: int, limit: int = 5) -> int:
+    """Reference for the refused select shape: a 0/1 answer never equals
+    literal 2, so the default arm (r + 2) runs every round."""
+    acc, r = acc0, seed
+    while r < limit:
+        acc += m
+        r += 2
+    return acc
+
+
 class RegressionSourcePins(unittest.TestCase):
     """Regression: the new lane and its slow path exist (fail pre-fix)."""
 
@@ -127,6 +165,25 @@ class RegressionSourcePins(unittest.TestCase):
         # Definition plus the legacy-entry and slow-path call sites.
         self.assertEqual(text.count("emitLegacyRunnerCall("), 3)
         self.assertIn("runCountedIntegerLoop", text)
+
+    def test_wsel_long_condition_compared_before_branch(self) -> None:
+        # The offset-385 regression: the W_SEL emitter must compare the
+        # long (category-2) condition against zero before branching, so
+        # the int branch consumes no residue and both successors join
+        # with an empty stack. A bare ifeq on the loaded long leaves a
+        # residue word on both paths and desynchronizes every join.
+        text = LOWERING.read_text(encoding="utf-8")
+        head = text.index("if (op == BigNatOps.COUNTED_OP_W_SEL) {", text.index("void emitDirectQuad"))
+        block = text[head:head + 800]
+        self.assertLess(block.index("m.cb.lconst_0"), block.index("m.cb.lcmp"))
+        self.assertLess(block.index("m.cb.lcmp"), block.index("m.cb.ifeq"))
+
+    def test_wsel_vocabulary_gates_intact(self) -> None:
+        # The out-of-vocabulary refusal the negative leg pins: only 0/1
+        # select literals (exactly two arms) admit the direct lane.
+        text = LOWERING.read_text(encoding="utf-8")
+        self.assertIn("if (litVal != 0L && litVal != 1L) {", text)
+        self.assertIn("c.alts() == null || c.alts().size() != 2", text)
 
     def test_no_benchmark_symbol_special_casing(self) -> None:
         text = LOWERING.read_text(encoding="utf-8")
@@ -177,6 +234,22 @@ class PositiveOracleGrid(unittest.TestCase):
         self.assertEqual(_signed_from_word(2**64 - 1), -1)
         self.assertEqual(_signed_from_word(2**64 - 3), -3)
 
+    def test_select_both_legs(self) -> None:
+        # Both select arms execute: seed 2 takes r+1 first, every other
+        # seed takes r+2 first; hand-traced trajectories below.
+        self.assertEqual(_sel_ref(0, 3, 2), 3 * 2)  # 2->3->5
+        self.assertEqual(_sel_ref(0, 3, 1), 3 * 2)  # 1->3->5
+        self.assertEqual(_sel_ref(0, 3, 0), 3 * 3)  # 0->2->3->5
+        self.assertEqual(_sel_ref(0, 3, -1), 3 * 3)  # -1->1->3->5
+        self.assertEqual(_sel_ref(0, 3, 4), 3 * 1)  # 4->6
+
+    def test_select_wide_and_zero_trip(self) -> None:
+        self.assertEqual(_sel_ref(7, 3, -1), 7 + 3 * 3)
+        self.assertEqual(_sel_ref(-(2**80), 3, -1), -(2**80) + 3 * 3)
+        for seed in (5, 6, 10**6):
+            self.assertEqual(_sel_ref(42, 3, seed), 42)
+            self.assertEqual(_sel_bad_ref(42, 3, seed), 42)
+
 
 class NegativeRefusalLaws(unittest.TestCase):
     """Negative (-): refusal laws for the counted-loop contract."""
@@ -202,6 +275,22 @@ class NegativeRefusalLaws(unittest.TestCase):
             for d in (1, 2, 3, 7, 100):
                 m = n % d
                 self.assertTrue(0 <= m < d, f"bound {n} {d}")
+
+    def test_bad_select_takes_default_every_round(self) -> None:
+        # A 0/1 comparison answer never equals literal 2: the default arm
+        # runs every round, so the refused shape still has an exact law.
+        for seed in (-1, 0, 1, 2, 4, 5):
+            want_rounds = 0
+            r = seed
+            while r < 5:
+                want_rounds += 1
+                r += 2
+            self.assertEqual(_sel_bad_ref(0, 3, seed), 3 * want_rounds)
+        # The two shapes are genuinely different recurrences (the good
+        # shape steers through r == 2 with +1), even where the round
+        # counts coincide for limit 5.
+        self.assertEqual([r for r in _sel_traj(0, good=True)], [0, 2, 3])
+        self.assertEqual([r for r in _sel_traj(0, good=False)], [0, 2, 4])
 
 
 def _java_runs() -> bool:

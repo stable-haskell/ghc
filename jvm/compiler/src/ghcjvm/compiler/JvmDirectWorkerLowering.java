@@ -7789,7 +7789,14 @@ final class JvmDirectWorkerLowering {
       if (op == BigNatOps.COUNTED_OP_W_SEL) {
         int t = (rb >>> 6) & 63;
         int f = rb & 63;
+        // The condition rides the long lane (category-2): branching on it
+        // with ifeq would pop a single slot and leave a residue word on
+        // both successors, desynchronizing every downstream join (the
+        // b32$jvmDirect offset-385 stack mismatch). Compare against zero
+        // first so the branch consumes the int comparison result.
         e.loadLocal(directWRegs[ra]);
+        m.cb.lconst_0();
+        m.cb.lcmp();
         Label useFalse = m.cb.newLabel();
         Label done = m.cb.newLabel();
         m.cb.ifeq(useFalse);
