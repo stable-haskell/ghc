@@ -59,8 +59,9 @@ Structure (INV-QUAL-007 `+` / `-` / regression triad):
   nix oracle verbatim.
 - `Wave12NegativeTest`: adversarial inputs fail closed — smuggled
   private-RTS surfaces never classify pure/shim, and unadmitted
-  packages (`test-framework`, near-miss versions) are refused overlay
-  entry.
+  packages (post-wave-13: `doctest-parallel` / `ghc-exactprint`,
+  near-miss versions) are refused overlay entry. (`test-framework`
+  was refused here only until its wave 13 admission.)
 """
 import json
 import re
@@ -448,14 +449,26 @@ class Wave12NegativeTest(unittest.TestCase):
         self.assertEqual(report["classification"], "unsupported-private-rts")
         self.assertIn("handwritten_cmm", report["surfaces"])
 
-    def test_test_framework_pinned_but_refused_overlay_entry(self):
-        # test-framework-0.8.2.3 stays out of this wave.
+    def test_blocked_packages_pinned_but_refused_overlay_entry(self):
+        # Wave 13 admitted test-framework-0.8.2.3 with full compile +
+        # driver evidence, superseding the wave 12 refusal for that package.
+        # The refusal target moves to the genuinely blocked packages:
+        # doctest-parallel-0.4.1 and ghc-exactprint-1.12.1.0 stay out
+        # (ghc-exactprint is locked to the GHC 9.12 AST API and fails
+        # against the pinned 9.14.1 ghc API; doctest-parallel imports
+        # its parsers and is transitively blocked).
         by_name = {p["name"]: p for p in load_overlay()["packages"]}
-        self.assertNotIn("test-framework", by_name,
-                         "test-framework must stay out without a wave admission")
+        self.assertIn("test-framework", by_name,
+                      "test-framework admitted by wave 13")
+        for name in ("doctest-parallel", "ghc-exactprint"):
+            with self.subTest(package=name):
+                self.assertNotIn(name, by_name,
+                                 f"{name} must stay out without a compiling wave admission")
         pins = load_nix_pins("nix/stackage-914-snapshot.nix")
-        self.assertIn(("test-framework", "0.8.2.3"), pins,
-                      "test-framework-0.8.2.3 expected SRI-pinned in snapshot")
+        self.assertIn(("doctest-parallel", "0.4.1"), pins,
+                      "doctest-parallel-0.4.1 expected SRI-pinned in snapshot")
+        self.assertIn(("ghc-exactprint", "1.12.1.0"), pins,
+                      "ghc-exactprint-1.12.1.0 expected SRI-pinned in snapshot")
 
     def test_wave12_wrong_versions_refused_overlay_entry(self):
         # Near-miss versions without snapshot pins must not alias Wave 12.
