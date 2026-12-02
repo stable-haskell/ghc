@@ -1907,7 +1907,11 @@ public final class Fiber implements Stack {
     recomputeMax();
   }
 
-  /** Restore the segment under an underflow frame (Goal 0007). */
+  /**
+   * Restore the segment under an underflow frame (Goal 0007). Callers must
+   * validate the link first (See Note [Underflow link fail-closed] in {@link
+   * UnderflowFrame}): this method trusts the segment it is given.
+   */
   void restoreSegment(SavedSegment prev) {
     committedW -= prev.wsp;
     committedR -= prev.rsp;
