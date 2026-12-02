@@ -1,4 +1,3 @@
-{-# LANGUAGE CPP #-}
 {-# LANGUAGE LambdaCase, RecordWildCards, MagicHash, UnboxedTuples, PatternSynonyms, ExplicitNamespaces #-}
 module GHC.Cmm.UniqueRenamer
   ( detRenameCmmGroup
@@ -135,12 +134,10 @@ detRenameCmmGroup dufm group = swap (runState (mapM detRenameCmmDecl group) dufm
     detRenameCmmGraph (CmmGraph entry bs)
       = CmmGraph <$> detRenameLabel entry <*> detRenameGraph bs
 
-#if defined(__MHS__)
     -- MicroHs does not refine the GADT result for the signature-less local;
     -- state the principal type explicitly. Deterministic (DWrap) graphs in,
     -- LabelMap graphs out. Same meaning.
     detRenameGraph :: Graph' DWrap Block CmmNode e x -> DetRnM (Graph CmmNode e x)
-#endif
     detRenameGraph = \case
       GNil  -> pure GNil
       GUnit block -> GUnit <$> detRenameBlock block

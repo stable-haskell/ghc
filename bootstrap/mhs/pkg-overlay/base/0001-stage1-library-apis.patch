@@ -927,7 +927,7 @@
 +  void (c_memset (castPtr ptr) (fromIntegral byte) (intToCSize count))
 --- a/GHC/Generics.hs
 +++ b/GHC/Generics.hs
-@@ -29,16 +29,17 @@
+@@ -29,7 +29,7 @@
    ) where
  
  import Control.Applicative(Alternative(..))
@@ -936,33 +936,6 @@
  import Control.Monad.Fix
  import Data.Coerce(coerce)
  import Data.Traversable
- import Data.Proxy(Proxy(..))
- import Data.TypeLits(KnownNat(..), KnownSymbol(..), Nat, Symbol)
- 
- -----------------
- -- Imports for 'deriving instance'
- --import Data.Complex
- import Data.Monoid
-+import qualified Data.Semigroup as Semigroup
- import Data.Ratio_Type(Ratio(..))
- import Data.Tuple
-@@ -659,6 +660,7 @@
- -- Maybe break up this module to keep the Rep types in another module?
- 
- deriving instance Generic Bool
-+deriving instance Generic Ordering
- --deriving instance Generic (Complex a)
- deriving instance Generic [a]
- deriving instance Generic (Maybe a)
-@@ -691,6 +693,8 @@
- deriving instance Generic (First a)
- deriving instance Generic (Last a)
- deriving instance Generic (Ap f a)
-+deriving instance Generic (Semigroup.First a)
-+deriving instance Generic (Semigroup.Last a)
- deriving instance Generic1 First
- deriving instance Generic1 Last
- deriving instance Generic1 (Ap f)
 --- a/Mhs/Array.hs
 +++ b/Mhs/Array.hs
 @@ -25,7 +25,7 @@
