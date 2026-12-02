@@ -8,6 +8,7 @@ present; otherwise uses a POSIX process-group collector in this module.
 """
 from __future__ import annotations
 
+import contextlib
 import json
 import os
 import shutil
@@ -15,6 +16,7 @@ import signal
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -94,6 +96,79 @@ def _own_process_group() -> None:
     os.setpgid(0, 0)
 
 
+_ACTIVE_PGIDS: dict[int, bool] = {}
+_PREV_SIGNAL_HANDLERS: dict[int, object] = {}
+
+
+def _terminate_pgid(pgid: int, *, graceful_sigterm: bool) -> None:
+    if graceful_sigterm:
+        try:
+            os.kill(pgid, 0)
+        except ProcessLookupError:
+            return
+        except PermissionError:
+            pass
+        try:
+            os.killpg(pgid, signal.SIGTERM)
+        except (ProcessLookupError, PermissionError, ChildProcessError):
+            return
+        deadline = time.monotonic() + 0.5
+        while time.monotonic() < deadline:
+            try:
+                wpid, _ = os.waitpid(pgid, os.WNOHANG)
+                if wpid == pgid:
+                    return
+            except ChildProcessError:
+                return
+            except OSError:
+                pass
+            try:
+                os.kill(pgid, 0)
+            except ProcessLookupError:
+                return
+            time.sleep(0.01)
+    try:
+        os.killpg(pgid, signal.SIGKILL)
+    except (ProcessLookupError, PermissionError, ChildProcessError):
+        pass
+
+
+def _kill_active_pgids() -> None:
+    for pgid, graceful in list(_ACTIVE_PGIDS.items()):
+        _terminate_pgid(pgid, graceful_sigterm=graceful)
+
+
+def _fatal_signal_handler(signum: int, frame: object) -> None:
+    _kill_active_pgids()
+    prev = _PREV_SIGNAL_HANDLERS.get(signum, signal.SIG_DFL)
+    signal.signal(
+        signum,
+        prev if callable(prev) or prev in (signal.SIG_DFL, signal.SIG_IGN) else signal.SIG_DFL,
+    )
+    if callable(prev):
+        prev(signum, frame)
+        return
+    raise SystemExit(128 + signum)
+
+
+@contextlib.contextmanager
+def track_child_pgid(pgid: int, *, graceful_sigterm: bool = False):
+    """Register a child process group so outer SIGTERM/SIGHUP/exit kills it."""
+    if threading.current_thread() is threading.main_thread():
+        for sig in (signal.SIGTERM, signal.SIGHUP):
+            if sig not in _PREV_SIGNAL_HANDLERS:
+                prev = signal.getsignal(sig)
+                _PREV_SIGNAL_HANDLERS[sig] = prev
+                if prev != signal.SIG_IGN:
+                    signal.signal(sig, _fatal_signal_handler)
+    _ACTIVE_PGIDS[pgid] = graceful_sigterm
+    try:
+        yield
+    finally:
+        _ACTIVE_PGIDS.pop(pgid, None)
+        _terminate_pgid(pgid, graceful_sigterm=graceful_sigterm)
+
+
 def ensure_supervisor_binary(cache_dir: Path | None = None) -> Path | None:
     """Compile bench_supervisor.c once and cache the binary.
 
@@ -165,19 +240,28 @@ def _run_via_supervisor(
             *argv,
         ]
         start_ns = time.clock_gettime(time.CLOCK_MONOTONIC)
-        try:
-            proc = subprocess.run(
-                cmd,
-                capture_output=True,
-                timeout=timeout_s + 30.0,
-                env=env,
-                cwd=str(cwd) if cwd is not None else None,
-            )
-        except (OSError, subprocess.TimeoutExpired):
-            return None
+        proc = subprocess.Popen(
+            cmd,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            stdin=subprocess.DEVNULL,
+            start_new_session=True,
+            env=env,
+            cwd=str(cwd) if cwd is not None else None,
+        )
+        with track_child_pgid(proc.pid, graceful_sigterm=True):
+            try:
+                stdout_b, _ = proc.communicate(timeout=timeout_s + 30.0)
+            except (OSError, subprocess.TimeoutExpired):
+                _terminate_pgid(proc.pid, graceful_sigterm=True)
+                try:
+                    proc.wait(timeout=5.0)
+                except (OSError, subprocess.TimeoutExpired):
+                    pass
+                return None
         wall_ns = time.clock_gettime(time.CLOCK_MONOTONIC) - start_ns
         try:
-            report = json.loads(proc.stdout.decode("utf-8").splitlines()[-1])
+            report = json.loads(stdout_b.decode("utf-8").splitlines()[-1])
         except (IndexError, ValueError, UnicodeDecodeError):
             return None
         kind = str(report.get("exit_kind", "exit"))
@@ -335,13 +419,9 @@ def run_supervised(
                 stderr_truncated=False,
                 censored=True,
             )
-        outcome, status, ru = _wait4_reap(proc.pid, timeout_s=timeout_s)
+        with track_child_pgid(proc.pid):
+            outcome, status, ru = _wait4_reap(proc.pid, timeout_s=timeout_s)
         end_ns = time.clock_gettime(time.CLOCK_MONOTONIC)
-        # No descendant may survive: clean reaps kill the group too.
-        try:
-            os.killpg(proc.pid, signal.SIGKILL)
-        except (ProcessLookupError, PermissionError, ChildProcessError):
-            pass
         raw_out = _read_temp(out_tmp, stdout_limit)
         raw_err = _read_temp(err_tmp, stderr_limit)
         if outcome == "timeout":

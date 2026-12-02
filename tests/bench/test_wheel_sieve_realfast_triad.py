@@ -509,14 +509,24 @@ public final class RealFastPerfDriver {
         !RealFastOps.percentPairToScratch(f, six, zero, INFO_IS, INFO_IP, INFO_IN));
     ok("real-percent-differential");
 
-    // +: 1/2 + 1/3 = 5/6 (already reduced).
+    // +: 1/2 + 1/3 = 5/6 and asymmetric 2/3 + 3/5 = 19/15 (already reduced).
+    // Note: GHC.Internal.Real.$w$s$c+ takes (num1, den1, num2, den2).
+    // On the asymmetric pair 2/3 + 3/5, pre-fix numerator*numerator wrongly
+    // emitted d = 2*3 = 6 -> 19/6 instead of 19/15 (causing Bernoulli B_m growth).
     Object one = conInteger(BigInteger.ONE);
     Object two = conInteger(BigInteger.valueOf(2));
     Object three = conInteger(BigInteger.valueOf(3));
+    Object five = conInteger(BigInteger.valueOf(5));
     check("plus",
-        RealFastOps.plusPairToScratch(f, two, one, three, one, INFO_IS, INFO_IP, INFO_IN));
+        RealFastOps.plusPairToScratch(f, one, two, one, three, INFO_IS, INFO_IP, INFO_IN));
     check("plus-n", decodeInteger(f.r[0]).equals(BigInteger.valueOf(5)));
     check("plus-d", decodeInteger(f.r[1]).equals(BigInteger.valueOf(6)));
+    check("plus-asym",
+        RealFastOps.plusPairToScratch(f, two, three, three, five, INFO_IS, INFO_IP, INFO_IN));
+    check("plus-asym-n", decodeInteger(f.r[0]).equals(BigInteger.valueOf(19)));
+    check("plus-asym-d", decodeInteger(f.r[1]).equals(BigInteger.valueOf(15)));
+    check("plus-zero-den-declines",
+        !RealFastOps.plusPairToScratch(f, one, zero, one, three, INFO_IS, INFO_IP, INFO_IN));
     ok("real-plus-differential");
 
     // Unevaluated arguments decline without forcing (never entered).

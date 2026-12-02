@@ -98,8 +98,10 @@ public final class RealFastOps {
   }
 
   /**
-   * {@code $w$s$c+ ww ww1 ww2 ww3}: {@code reduce (ww1*ww2 + ww3*ww)
-   * (ww*ww2)} with the unfolding's forcing order.
+   * {@code $w$s$c+ ww ww1 ww2 ww3}: {@code reduce (ww*ww3 + ww2*ww1)
+   * (ww1*ww3)} with the unfolding's forcing order ({@code ww1}, {@code ww},
+   * {@code ww3}, {@code ww2}, where {@code ww=num1}, {@code ww1=den1},
+   * {@code ww2=num2}, {@code ww3=den2} in {@code GHC.Internal.Real.$w$s$c+}).
    */
   public static boolean plusPairToScratch(Fiber f, Object ww, Object ww1,
       Object ww2, Object ww3, Info isInfo, Info ipInfo, Info inInfo) {
@@ -109,11 +111,11 @@ public final class RealFastOps {
         || BigNatOps.unwrapEvaluatedCon(ww2) == null) {
       return false;
     }
-    if (!BigNatOps.integerMul(f, ww1, ww2, isInfo, ipInfo, inInfo)) {
+    if (!BigNatOps.integerMul(f, ww, ww3, isInfo, ipInfo, inInfo)) {
       return false;
     }
     Object t1 = f.r[0];
-    if (!BigNatOps.integerMul(f, ww3, ww, isInfo, ipInfo, inInfo)) {
+    if (!BigNatOps.integerMul(f, ww2, ww1, isInfo, ipInfo, inInfo)) {
       return false;
     }
     Object t2 = f.r[0];
@@ -121,7 +123,7 @@ public final class RealFastOps {
       return false;
     }
     Object n = f.r[0];
-    if (!BigNatOps.integerMul(f, ww, ww2, isInfo, ipInfo, inInfo)) {
+    if (!BigNatOps.integerMul(f, ww1, ww3, isInfo, ipInfo, inInfo)) {
       return false;
     }
     Object d = f.r[0];

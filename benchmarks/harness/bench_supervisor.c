@@ -51,6 +51,17 @@
 #include <time.h>
 #include <unistd.h>
 
+static volatile sig_atomic_t g_child_pgid = 0;
+
+static void forward_fatal_signal(int sig) {
+    pid_t pg = (pid_t)g_child_pgid;
+    if (pg > 0) {
+        (void)kill(-pg, SIGKILL);
+    }
+    signal(sig, SIG_DFL);
+    raise(sig);
+}
+
 static uint64_t now_ns(void) {
     struct timespec ts;
     clock_gettime(CLOCK_MONOTONIC, &ts);
@@ -165,6 +176,7 @@ int main(int argc, char **argv) {
         return 2;
     }
 
+    pid_t orig_ppid = getppid();
     uint64_t t0 = now_ns();
     pid_t pid = fork();
     if (pid < 0) {
@@ -183,6 +195,14 @@ int main(int argc, char **argv) {
         execvp(argv[cmd_at], &argv[cmd_at]);
         _exit(127);
     }
+    /* Ensure child group is created even before parent checks, and wire
+     * signal forwarding so outer SIGTERM/SIGINT/SIGHUP kills never orphan the
+     * child's separate process group (e.g. outer campaign timeout). */
+    (void)setpgid(pid, pid);
+    g_child_pgid = pid;
+    signal(SIGTERM, forward_fatal_signal);
+    signal(SIGINT, forward_fatal_signal);
+    signal(SIGHUP, forward_fatal_signal);
     close(out_fd);
     close(err_fd);
 
@@ -201,6 +221,15 @@ int main(int argc, char **argv) {
             break;
         }
         if (w < 0 && errno != EINTR) break;
+        if (getppid() != orig_ppid) {
+            /* Outer runner died (SIGTERM/SIGKILL): killpg immediately so no
+             * PPID=1 child orphan can keep spinning. */
+            killpg(pid, SIGKILL);
+            do {
+                w = wait4(pid, &status, 0, &ru);
+            } while (w < 0 && errno == EINTR);
+            return 143;
+        }
         if (now_ns() >= deadline) {
             timed_out = 1;
             killpg(pid, SIGKILL);
@@ -217,6 +246,7 @@ int main(int argc, char **argv) {
     uint64_t t1 = now_ns();
 
     /* No descendant may survive this supervisor, even on a clean exit. */
+    g_child_pgid = 0;
     killpg(pid, SIGKILL);
 
     long out_kept = 0, err_kept = 0;

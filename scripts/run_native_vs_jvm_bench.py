@@ -24,6 +24,7 @@ import platform as platform_mod
 import re
 import shlex
 import shutil
+import signal
 import socket
 import subprocess
 import sys
@@ -45,7 +46,62 @@ from collectors import (  # noqa: E402
     normalize_rss,
     run_supervised,
     split_daemon_accounting,
+    track_child_pgid,
 )
+
+
+def _run_in_process_group(
+    argv: Sequence[str],
+    *,
+    timeout_s: float,
+    cwd: str | Path | None = None,
+    env: dict[str, str] | None = None,
+    capture_output: bool = True,
+    check: bool = False,
+) -> subprocess.CompletedProcess[bytes]:
+    """Run ``argv`` in its own session and kill its process group on timeout/abort."""
+    proc = subprocess.Popen(
+        list(argv),
+        stdout=subprocess.PIPE if capture_output else None,
+        stderr=subprocess.PIPE if capture_output else None,
+        stdin=subprocess.DEVNULL,
+        start_new_session=True,
+        cwd=str(cwd) if cwd is not None else None,
+        env=env,
+    )
+    with track_child_pgid(proc.pid):
+        try:
+            stdout_b, stderr_b = proc.communicate(timeout=timeout_s)
+        except subprocess.TimeoutExpired as exc:
+            try:
+                os.killpg(proc.pid, signal.SIGKILL)
+            except (ProcessLookupError, PermissionError):
+                pass
+            try:
+                out_tail, err_tail = proc.communicate(timeout=5.0)
+            except (OSError, subprocess.TimeoutExpired):
+                out_tail, err_tail = b"", b""
+            raise subprocess.TimeoutExpired(
+                exc.cmd, exc.timeout, output=out_tail, stderr=err_tail
+            ) from exc
+        except BaseException:
+            try:
+                os.killpg(proc.pid, signal.SIGKILL)
+            except (ProcessLookupError, PermissionError):
+                pass
+            try:
+                proc.wait(timeout=5.0)
+            except (OSError, subprocess.TimeoutExpired):
+                pass
+            raise
+    completed = subprocess.CompletedProcess(
+        argv, proc.returncode, stdout_b or b"", stderr_b or b""
+    )
+    if check and proc.returncode != 0:
+        raise subprocess.CalledProcessError(
+            proc.returncode, argv, output=completed.stdout, stderr=completed.stderr
+        )
+    return completed
 from compile_adapters import (  # noqa: E402
     BUILD_ROOT as FULL_BACKEND_BUILD_ROOT,
     COMPILERS,
@@ -622,14 +678,13 @@ def materialize_module_graph(cell: dict, build_dir: Path) -> Path:
                 return main_hs
     srcgen.mkdir(parents=True, exist_ok=True)
     try:
-        proc = subprocess.run(
+        proc = _run_in_process_group(
             [sys.executable, str(generator),
              "--modules", str(modules),
              "--functions", str(functions),
              "--seed", "0",
              "--out", str(srcgen)],
-            capture_output=True,
-            timeout=120.0,
+            timeout_s=120.0,
         )
     except (OSError, subprocess.TimeoutExpired) as exc:
         raise CompileRefused(f"module-graph generation failed: {exc}")
@@ -811,9 +866,8 @@ def _run_full_backend_frontend(
         *[str(p) for p in hs_files],
     ]
     try:
-        proc = _subprocess.run(
-            argv, capture_output=True, timeout=120.0, cwd=str(staging),
-            env=env,
+        proc = _run_in_process_group(
+            argv, timeout_s=120.0, cwd=str(staging), env=env,
         )
     except _subprocess.TimeoutExpired:
         raise
@@ -862,7 +916,7 @@ def _compile_full_backend_c(
         *[str(p) for p in c_files], str(stub_c), "-o", str(dylib),
     ]
     try:
-        proc = _subprocess.run(argv, capture_output=True, timeout=120.0)
+        proc = _run_in_process_group(argv, timeout_s=120.0)
     except _subprocess.TimeoutExpired:
         raise
     except OSError as exc:
@@ -948,7 +1002,7 @@ def warm_persistent_compilers(
             output=probe_dir / "warm.jar", opt="O1",
             repo_root=repo_root, socket=out / "ghcd.sock", profile="native",
         )
-        subprocess.run(argv, capture_output=True, timeout=180, check=False)
+        _run_in_process_group(argv, timeout_s=180.0, check=False)
     except Exception:  # noqa: BLE001
         pass
 
@@ -1015,7 +1069,7 @@ def compile_cell(
     def _timed(argv: list[str]) -> dict:
         start_ns = time.clock_gettime_ns(time.CLOCK_MONOTONIC)
         try:
-            proc = subprocess.run(argv, capture_output=True, timeout=timeout_s)
+            proc = _run_in_process_group(argv, timeout_s=timeout_s)
             wall_ns = time.clock_gettime_ns(time.CLOCK_MONOTONIC) - start_ns
             return {
                 "wall_ns": wall_ns,
@@ -2954,7 +3008,7 @@ def maybe_perf_rerun(
             "--", *base_argv, *benchmark_argv,
         ]
         try:
-            proc = subprocess.run(argv, capture_output=True, timeout=timeout_s)
+            proc = _run_in_process_group(argv, timeout_s=timeout_s)
             summary["tool"] = "perf-stat"
             summary["returncode"] = proc.returncode
             summary["stderr_tail"] = proc.stderr.decode(
@@ -3378,9 +3432,7 @@ def maybe_jfr_rerun(
         failed or its output did not parse.
         """
         try:
-            proc = subprocess.run(
-                run_argv, capture_output=True, timeout=600.0
-            )
+            proc = _run_in_process_group(run_argv, timeout_s=600.0)
         except (OSError, subprocess.TimeoutExpired) as exc:
             return None, None, str(exc)
         if proc.returncode != 0 or not recording.is_file():
@@ -3391,9 +3443,9 @@ def maybe_jfr_rerun(
         except OSError:
             return None, "jfr rerun failed", None
         try:
-            dump = subprocess.run(
+            dump = _run_in_process_group(
                 ["jfr", "print", "--json", str(recording)],
-                capture_output=True, timeout=300.0,
+                timeout_s=300.0,
             )
             if dump.returncode != 0:
                 return (

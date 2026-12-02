@@ -121,6 +121,55 @@ class CleanupTests(unittest.TestCase):
         self.assertFalse(result.censored)
         self.assertIn(b"hello", result.stdout)
 
+    def test_sigterm_to_runner_kills_child_process_group(self) -> None:
+        """Outer SIGTERM to a waiting runner must not leave a PPID=1 child orphan."""
+        from collectors import ensure_supervisor_binary
+
+        if ensure_supervisor_binary() is None:
+            self.skipTest("no C compiler available to build bench_supervisor")
+        marker = Path(tempfile.gettempdir()) / f"bench-sigterm-{os.getpid()}"
+        if marker.exists():
+            marker.unlink()
+        runner_code = (
+            "import sys, os, time, pathlib; "
+            "sys.path.insert(0, %r); "
+            "from collectors import run_supervised; "
+            "child = 'import time, os, pathlib; "
+            "pathlib.Path(os.environ[\"BENCH_MARKER\"]).write_text(str(os.getpid())); "
+            "time.sleep(60)'; "
+            "run_supervised([sys.executable, '-c', child], timeout_s=30.0)"
+            % str(HARNESS)
+        )
+        env = dict(os.environ, BENCH_MARKER=str(marker))
+        runner = subprocess.Popen(
+            [sys.executable, "-c", runner_code],
+            env=env,
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+        )
+        try:
+            deadline = time.monotonic() + 10.0
+            while time.monotonic() < deadline and not marker.exists():
+                time.sleep(0.05)
+            self.assertTrue(marker.exists(), "supervised child did not start")
+            child_pid = int(marker.read_text(encoding="utf-8").strip())
+            time.sleep(0.2)
+            runner.terminate()
+            runner.wait(timeout=5.0)
+            time.sleep(0.5)
+            alive = True
+            try:
+                os.kill(child_pid, 0)
+            except ProcessLookupError:
+                alive = False
+            self.assertFalse(alive, "child process survived SIGTERM to supervised runner")
+        finally:
+            if runner.poll() is None:
+                runner.kill()
+                runner.wait(timeout=5.0)
+            if marker.exists():
+                marker.unlink()
+
 
 class DaemonSeparationTests(unittest.TestCase):
     def test_client_and_server_costs_stay_separate(self) -> None:
