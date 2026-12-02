@@ -168,7 +168,7 @@ class InstallCutoverTriadTests(unittest.TestCase):
         cls.ghcd_bin.parent.mkdir(parents=True)
         proc = subprocess.run(
             [cls.ghc] + GHCD_FLAGS
-            + ["--make", "native-hs/ghcd/GhcdMain.hs",
+            + ["-j2", "--make", "native-hs/ghcd/GhcdMain.hs",
                "-inative-hs/ghcd", "-inative-hs/declscc",
                "-inative-hs/codegen",
                "-outputdir", str(cls.tmp / "ghcd-obj"),
