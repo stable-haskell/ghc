@@ -47,7 +47,7 @@
    ) where
  import Prelude hiding(union)
 -import qualified Data.List
-+import qualified Data.List.Internal
++import qualified Data.List.Internal as Data.List
  
  newtype Set a = Set [a]
  
@@ -69,7 +69,7 @@
  import qualified Control.Concurrent.STM.Internal.Map as Map
  import qualified Control.Concurrent.STM.Internal.Set as Set
 -import Data.List
-+import Data.List.Internal
++import Data.List.Internal as Data.List
  import Data.IORef
  import Data.Maybe
  import Data.Typeable     
