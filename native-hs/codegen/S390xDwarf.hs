@@ -335,7 +335,7 @@ expressionOp col blk
 -- fails closed in 'decodeDwarfExpr' instead of entering the unwind
 -- tables. This Note is the unwind half of the Slice 10 codegen Notes
 -- (See Note [s390x Slice 10 stack clash probes] and Note [s390x Slice
--- 10 TLS GD\/LD relaxation] in S390xBinaryEncode) and is referenced by
+-- 10 TLS GD/LD relaxation] in S390xBinaryEncode) and is referenced by
 -- the Slice 10 checks in S390xRelocUnwindCheck.
 
 -- | @DW_CFA_def_cfa_expression@ rule: @DW_CFA_def_cfa_expression block@

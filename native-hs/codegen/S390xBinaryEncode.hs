@@ -553,7 +553,7 @@ data SRelocKind
 -- shared 'halfwordReloc' choke point, and the static addend must be
 -- zero (the tag marks the call for GD-to-LE\/LD-to-LE relaxation, like
 -- the zero addend of @R_390_JMP_SLOT@; 'checkRelaAddend' and
--- 'resolveReloc' fail both closed). See Note [s390x Slice 10 TLS GD\/LD
+-- 'resolveReloc' fail both closed). See Note [s390x Slice 10 TLS GD/LD
 -- relaxation] for the relaxation shape.
 --
 -- The Slice 11 large-TOC pair sits further along the same System V
@@ -1996,7 +1996,7 @@ resolveReloc kind site target = case kind of
   RK_TLS_GDCALL -> do
     -- The tagged resolver call resolves like @R_390_PLT32DBL@
     -- (against the resolver PLT slot @L@); See Note [s390x Slice 10
-    -- TLS GD\/LD relaxation].
+    -- TLS GD/LD relaxation].
     h <- halfwordReloc "TLS_GDCALL" site target
     Right (be32 h)
   RK_TLS_LDCALL -> do
@@ -2110,7 +2110,7 @@ stackProbeLoop prefix cnt tmp frameSize = do
 -- offset and must fit signed-32. Fails closed on non-call windows, on
 -- destinations that would clobber @%r14@ (the call link) or @%r15@
 -- (the stack pointer), and on out-of-range offsets.
--- See Note [s390x Slice 10 TLS GD\/LD relaxation].
+-- See Note [s390x Slice 10 TLS GD/LD relaxation].
 relaxTlsCallToLE :: SRelocKind -> [Word8] -> Word64 -> Either String [Word8]
 relaxTlsCallToLE kind bytes tpOff = do
   case kind of
@@ -2137,12 +2137,12 @@ relaxTlsCallToLE kind bytes tpOff = do
     _ -> Left "s390x: TLS call window is not LARL+BRASL"
 
 -- | Relax a General-Dynamic call window to Local-Exec.
--- See Note [s390x Slice 10 TLS GD\/LD relaxation].
+-- See Note [s390x Slice 10 TLS GD/LD relaxation].
 relaxTlsGdToLE :: [Word8] -> Word64 -> Either String [Word8]
 relaxTlsGdToLE = relaxTlsCallToLE RK_TLS_GDCALL
 
 -- | Relax a Local-Dynamic call window to Local-Exec.
--- See Note [s390x Slice 10 TLS GD\/LD relaxation].
+-- See Note [s390x Slice 10 TLS GD/LD relaxation].
 relaxTlsLdToLE :: [Word8] -> Word64 -> Either String [Word8]
 relaxTlsLdToLE = relaxTlsCallToLE RK_TLS_LDCALL
 

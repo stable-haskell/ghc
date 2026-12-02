@@ -46,7 +46,7 @@
 -- Slice 7 adds @SLLG@ shifts, @LOCG@\/@STOCG@ conditional 64-bit
 -- loads\/stores (taken exactly when the @M3@ mask selects the current
 -- condition code, CC itself unchanged; See Note [s390x conditional
--- load\/store] in S390xBinaryEncode), and @LRL@\/@STRL@ 32-bit
+-- load and store] in S390xBinaryEncode), and @LRL@\/@STRL@ 32-bit
 -- PC-relative literal-pool access (low word only, high word preserved;
 -- misaligned pool addresses trap; See Note [s390x literal pool] in
 -- S390xBinaryEncode). The access-register thread pointer (@(%a0 <<
@@ -83,7 +83,7 @@
 -- frame with an exhausted counter, and the relaxed Local-Exec window
 -- executes to the loaded TP-relative offset.
 -- See Note [s390x Slice 10 stack clash probes] and Note [s390x Slice 10
--- TLS GD\/LD relaxation] in S390xBinaryEncode.
+-- TLS GD/LD relaxation] in S390xBinaryEncode.
 --
 -- Slice 11 adds the long-branch island and large-TOC execution: the
 -- island shape (@LARL@\/@LG@\/@BR@) resolves through the seeded GOT
