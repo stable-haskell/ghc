@@ -539,12 +539,7 @@ hscParse' mod_summary
  | otherwise = do
     dflags <- getDynFlags
     logger <- getLogger
-#if defined(__MHS__)
-    -- SCC is profiling-only; an SCC pragma in a do-block mistypes under MHS.
-    withTiming logger
-#else
     {-# SCC "Parser" #-} withTiming logger
-#endif
                 (text "Parser"<+>brackets (ppr $ ms_mod mod_summary))
                 (const ()) $ do
     let src_filename  = ms_hspp_file mod_summary
@@ -1966,13 +1961,8 @@ hscSimplify' plugins ds_result = do
         else liftIO $ initializePlugins
                     $ hscUpdateFlags (\dflags -> foldr addPluginModuleName dflags plugins)
                       hsc_env
-#if defined(__MHS__)
-    -- SCC is profiling-only; an SCC pragma in a do-block mistypes under MHS.
-    liftIO $ core2core hsc_env_with_plugins ds_result
-#else
     {-# SCC "Core2Core" #-}
       liftIO $ core2core hsc_env_with_plugins ds_result
-#endif
 
 --------------------------------------------------------------
 -- Interface generators

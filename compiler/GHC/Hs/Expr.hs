@@ -115,12 +115,8 @@ type PostTcTable = [(Name, PostTcExpr)]
 -- noSyntaxExpr would be ambiguous.
 type instance SyntaxExpr (GhcPass p) = SyntaxExprGhc p
 
-#if defined(__MHS__)
 type SyntaxExprGhc :: Pass -> Data.Kind.Type
 type family SyntaxExprGhc p = r | r -> p where
-#else
-type family SyntaxExprGhc (p :: Pass) = (r :: Data.Kind.Type) | r -> p where
-#endif
   SyntaxExprGhc 'Parsed      = NoExtField
   SyntaxExprGhc 'Renamed     = SyntaxExprRn
   SyntaxExprGhc 'Typechecked = SyntaxExprTc

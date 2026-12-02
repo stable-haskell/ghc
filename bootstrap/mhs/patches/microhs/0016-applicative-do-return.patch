@@ -1,3 +1,6 @@
+From: Moritz Angermann <moritz@zw3rk.com>
+Subject: Recognize return in ApplicativeDo blocks
+
 --- a/src/MicroHs/TypeCheck.hs
 +++ b/src/MicroHs/TypeCheck.hs
 @@ -3833,8 +3833,8 @@

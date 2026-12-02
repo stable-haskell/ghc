@@ -125,12 +125,6 @@ import GHC.Hs.Type
 import GHC.Hs.Lit
 import Language.Haskell.Syntax.Decls
 import Language.Haskell.Syntax.Extension
-#if defined(__MHS__)
--- MicroHs does not re-resolve the XUnannotated type family through
--- GHC.Hs.Type's export list; import it directly for the nlHsFunTy
--- local signature below. Non-__MHS__ builds are unaffected.
-import Language.Haskell.Syntax.Type (XUnannotated)
-#endif
 import GHC.Hs.Extension
 import GHC.Parser.Annotation
 

@@ -14,3 +14,4 @@
 0014-deriving-handle-deriving-via-Generically-for-data-ty.patch	cabal	Handle `deriving via Generically` for data types via `derSemigroup`/`derMonoid`
 0015-main-read-and-write-compilation-cache-under-fno-code.patch	-	Read and write compilation cache under -fno-code
 0016-applicative-do-return.patch	typecheck	Recognize return in ApplicativeDo blocks
+0017-import-hiding-scc-and-type-family-exports.patch	parser+typecheck	Preserve SCC layout, distinguish bare constructor imports, and export type families

@@ -77,9 +77,6 @@ import GHC.Driver.Backend
 import GHC.Hs hiding (HoleError)
 
 import GHC.Tc.Errors.Types
-#if defined(__MHS__)
-import qualified GHC.Tc.Errors.Types as TcErrorsTypes
-#endif
 import GHC.Tc.Errors.Hole.FitTypes
 import GHC.Tc.Types.BasicTypes
 import GHC.Tc.Types.Constraint
@@ -4558,15 +4555,10 @@ pprMismatchMsg ctxt
 
     count_args ty = count isVisiblePiTyBinder $ fst $ splitPiTys ty
 
-#if defined(__MHS__)
     -- mhs splits `;`-separated equations of one binding into two bindings
     -- ("Multiply defined"); newline-separate them instead (same semantics).
     ppr_torc TypeLike       = text "type"
     ppr_torc ConstraintLike = text "constraint"
-#else
-    ppr_torc TypeLike       = text "type";
-    ppr_torc ConstraintLike = text "constraint"
-#endif
 
     describe_rep :: RuntimeRepType -> Maybe SDoc
     -- describe_rep IntRep            = Just "an IntRep"
@@ -5021,13 +5013,7 @@ pprHoleError _ (Hole { hole_ty, hole_occ = rdr }) OutOfScopeHole
       | boring_type = hang herald 2 (ppr rdr)
       | otherwise   = hang herald 2 (pp_rdr_with_type rdr hole_ty)
     boring_type = isTyVarTy hole_ty
-#if defined(__MHS__)
--- mhs cannot disambiguate the HoleError constructor by expected type
--- (GHC.Tc.Errors.Types vs GHC.Hs.Expr); qualify it (same semantics).
-pprHoleError ctxt (Hole { hole_ty, hole_occ}) (TcErrorsTypes.HoleError sort other_tvs hole_skol_info) =
-#else
 pprHoleError ctxt (Hole { hole_ty, hole_occ}) (HoleError sort other_tvs hole_skol_info) =
-#endif
   vcat [ hole_msg
        , tyvars_msg
        , case sort of { ExprHole {} -> expr_hole_hint; _ -> type_hole_hint } ]

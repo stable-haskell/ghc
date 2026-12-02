@@ -325,11 +325,7 @@ tcExpr (HsHole (HoleVar locc@(L _ occ))) res_ty
                                        -- (#18491)
        ; return (HsHole (HoleVar locc, her))
        }
-#if defined(__MHS__)
-tcExpr (HsHole GHC.Hs.HoleError) _ =
-#else
 tcExpr (HsHole HoleError) _ =
-#endif
   panic "GHC.Tc.Gen.Expr: tcExpr: HoleError: Not implemented"
 
 tcExpr e@(HsLit x lit) res_ty
