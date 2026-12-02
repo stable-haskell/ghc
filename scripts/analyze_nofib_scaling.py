@@ -20,16 +20,51 @@ from __future__ import annotations
 
 import argparse
 import json
+import math
+import sys
 from pathlib import Path
+
+
+def _clean_ms(value: object) -> float | None:
+    """Finite positive millisecond timing, else None (fail closed).
+
+    Only genuine ``int``/``float`` timings enter scaling ratios: ``bool``
+    is refused outright (``True`` would otherwise fabricate ``1.0`` ms
+    medians and ratios), and non-finite ``inf``/``-inf``/``nan`` never
+    enter a ratio (``nan`` already failed the ``> 0`` comparison, but
+    ``inf`` passed it and leaked ``inf`` ratios into the report).
+    """
+    if isinstance(value, bool):
+        return None
+    if not isinstance(value, (int, float)):
+        return None
+    if not math.isfinite(value) or value <= 0:
+        return None
+    return float(value)
 
 
 def _load_ok(path: Path | None) -> dict[str, dict]:
     if path is None:
         return {}
-    data = json.loads(path.read_text(encoding="utf-8"))
+    try:
+        raw = path.read_text(encoding="utf-8")
+    except OSError as exc:
+        raise ValueError(f"cannot read NoFib JSON {path}: {exc}") from None
+    try:
+        data = json.loads(raw)
+    except ValueError as exc:
+        raise ValueError(f"invalid NoFib JSON {path}: {exc}") from None
+    if not isinstance(data, dict):
+        raise ValueError(
+            f"invalid NoFib JSON {path}: top level must be an object")
     rows = data.get("results") or data.get("benchmarks") or []
+    if not isinstance(rows, list):
+        raise ValueError(
+            f"invalid NoFib JSON {path}: 'results' must be a list")
     out: dict[str, dict] = {}
     for r in rows:
+        if not isinstance(r, dict):
+            continue
         status = str(r.get("status", ""))
         nat = r.get("native_ms_median")
         if nat is None:
@@ -37,16 +72,17 @@ def _load_ok(path: Path | None) -> dict[str, dict]:
         jvm = r.get("jvm_ms_median")
         if jvm is None:
             jvm = r.get("jvm_median_ms")
-        if status.startswith("ok") and isinstance(nat, (int, float)) and isinstance(jvm, (int, float)):
-            if nat > 0 and jvm > 0:
-                bname = r.get("benchmark") or r.get("name") or ""
-                key = f"{r.get('category', '')}/{bname}".strip("/")
-                out[key] = {
-                    "native_ms": float(nat),
-                    "jvm_ms": float(jvm),
-                    "ratio": float(jvm) / float(nat),
-                    "args": r.get("args", []),
-                }
+        nat_ms = _clean_ms(nat)
+        jvm_ms = _clean_ms(jvm)
+        if status.startswith("ok") and nat_ms is not None and jvm_ms is not None:
+            bname = r.get("benchmark") or r.get("name") or ""
+            key = f"{r.get('category', '')}/{bname}".strip("/")
+            out[key] = {
+                "native_ms": nat_ms,
+                "jvm_ms": jvm_ms,
+                "ratio": jvm_ms / nat_ms,
+                "args": r.get("args", []),
+            }
     return out
 
 
@@ -132,11 +168,28 @@ def main() -> int:
     ap.add_argument("--out-md", type=Path, default=None)
     ap.add_argument("--out-json", type=Path, default=None)
     args = ap.parse_args()
+    if args.fast is None and args.norm is None and args.slow is None:
+        print("analyze_nofib_scaling: at least one of "
+              "--fast/--norm/--slow is required", file=sys.stderr)
+        return 2
+    if (not math.isfinite(args.min_native_delta_ms)
+            or args.min_native_delta_ms <= 0):
+        print("analyze_nofib_scaling: --min-native-delta-ms must be "
+              f"a finite positive number, got {args.min_native_delta_ms!r}",
+              file=sys.stderr)
+        return 2
+    try:
+        fast = _load_ok(args.fast)
+        norm = _load_ok(args.norm)
+        slow = _load_ok(args.slow)
+    except ValueError as exc:
+        print(f"analyze_nofib_scaling: {exc}", file=sys.stderr)
+        return 2
 
     rows = compute_scaling_rows(
-        _load_ok(args.fast),
-        _load_ok(args.norm),
-        _load_ok(args.slow),
+        fast,
+        norm,
+        slow,
         min_native_delta_ms=args.min_native_delta_ms,
     )
     md = render_markdown(rows)
